@@ -428,6 +428,33 @@ else
     echo "  SKIP  words parity: no python3"
 fi
 
+echo "== 1d. a long body and deep blocks: the walk keeps its own stack (AGORA-1049)"
+# One function of 3000 statements, then an `if … else` chain 330 deep (its
+# core IR's blocks nest 661 deep): a term as long as its body and as deep as
+# its blocks. The walk is one loop over frames of its own, so the native
+# stack it needs does not grow with either: it runs in 1 MB, the main
+# thread's stack on Windows (the limit is set where the shell can set it).
+# Walked by recursion, this program overflowed even 8 MB.
+awk -v n=3000 -v d=330 'BEGIN {
+    print "@ main → i {"; print "    : ~ i x 0"
+    for (k = 0; k < n; k++) print "    = x + x 1"
+    s = ""; for (k = 0; k < d; k++) s = s "? == x " k " { = x " k + 1 " } { "
+    s = s "= x 0"; for (k = 0; k < d; k++) s = s " }"
+    print "    " s; print "    ^ x"; print "}" }' > "$TMP/long.nu"
+"$NURLC" --emit-core "$TMP/long.nu" > "$TMP/long.core" 2> /dev/null || bad "long: nurlc --emit-core"
+ldepth=$(awk '$1 == "if" || $1 == "scope" { d++; if (d > m) m = d } $1 == "end" { d-- } END { print m + 0 }' "$TMP/long.core")
+# (the cap only where the shell can set it: elsewhere the run is the
+# inherited stack's, and the capped check is reported as skipped)
+lcap=0; ( ulimit -s 1024 ) 2> /dev/null && lcap=1
+rc=$( (if [ "$lcap" = 1 ]; then ulimit -s 1024; fi; "$CERT" translate "$TMP/long.core" > "$TMP/out" 2> "$TMP/err"; echo $?) )
+nite=$(grep -o '(\.ite ' "$TMP/out" | wc -l | tr -d ' ')
+nasg=$(grep -o '(\.assign 1 ' "$TMP/out" | wc -l | tr -d ' ')
+lstack="a 1 MB stack"; [ "$lcap" = 1 ] || lstack="the inherited stack"
+if [ "$rc" = 0 ] && [ "$ldepth" -ge 600 ] && grep -q '^def P : Prog := \[fn0\]$' "$TMP/out" && [ "$nite" = 330 ] && [ "$nasg" = 3331 ]; then
+    ok "a body of 3000 statements and blocks $ldepth deep translates in $lstack, every statement in its term"
+else bad "a long, deep body in $lstack (exit $rc, blocks $ldepth deep, $nite ite, $nasg assignments)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+[ "$lcap" = 1 ] || echo "  SKIP  the 1 MB cap: this shell cannot set ulimit -s"
+
 echo
 echo "translate: $pass passed, $fail failed"
 [ "$fail" = 0 ]

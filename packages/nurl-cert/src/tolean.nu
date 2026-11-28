@@ -2054,22 +2054,144 @@ $ `coreir.nu`
 // bound around that statement's term, `(.letv q (.expr .any) …)`, so each
 // time the statement runs (each round of a loop around it) they are any
 // number again. (The term of `a` holds the rest of the list, whose own
-// temporaries its own call binds, inside: the temporaries left at the end
+// temporaries its own walk binds, inside: the temporaries left at the end
 // of t.lits past where it stood on entry are exactly those of `a`.)
+//
+// AGORA-1049: the walk keeps its own stack. A statement's term holds the
+// rest of its list and a block's its body, so walked by recursion the
+// native stack grew with the length of a body and with how deep its
+// blocks nest, and a long function (thousands of statements, an `if` …
+// `else` chain hundreds deep) overflowed it. Here each walk of a list
+// (list `li`, statements [a, b), tail `ti`: TlRun) is a step of one loop,
+// and what a statement still does once a part of it is translated is a
+// frame (__st_step makes it, __st_resume takes it back): the steps run in
+// the recursion's order, so every number the translation draws (__fresh,
+// __lit_temp) and every term is the one it made. Memory is the frames
+// (a few integers each) and the terms not yet used, on the heap.
 @ __stmts TlMod m inout TlSt t ( Vec i ) ls i a i b s tail → !String String {
-    : i n0 ( vec_len [i] . t lits )
-    : ~ String st \ ( __stmts_ m t ls a b tail )
-    : ~ i q - ( vec_len [i] . t lits ) 1
-    ~ >= q n0 {
-        = st ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns ( vec_at [i] . t lits q ) ) ) ( string_data st ) )
-        : ?i _o ( vec_pop [i] . t lits )
-        = q - q 1
+    : ~ TlRun r @ TlRun { ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) T 0 a b 0 }
+    ( vec_push [( Vec i )] . r lists ( vec_clone [i] ls ) )
+    ( vec_push [String] . r tails ( string_from tail ) )
+    ( vec_push [String] . r tails ( string_from `.skip` ) )
+    ~ T {
+        ? . r calling {
+            // a walk begins: what t.lits holds past this length when its
+            // term is made are its first statement's temporaries (WRAP)
+            ( vec_push [i] . r fr ( vec_len [i] . t lits ) )
+            ( vec_push [i] . r fr 1 )
+            : b _s \ ( __st_step m t r )
+        } {
+            : i nf ( vec_len [i] . r fr )
+            ? == nf 0 { break } {}
+            : ~ b bare F
+            ? == ( vec_at [i] . r fr - nf 1 ) 1 {
+                // (a WRAP with no temporaries to bind leaves the term as it is)
+                = bare <= ( vec_len [i] . t lits ) ( vec_at [i] . r fr - nf 2 )
+            } {}
+            ? bare { : b _w ( vec_truncate [i] . r fr - nf 2 ) } { : b _r \ ( __st_resume m t r ) }
+        }
     }
-    ^ @ !String String { T st }
+    ^ @ !String String { T ( __rpop r ) }
 }
 
-@ __stmts_ TlMod m inout TlSt t ( Vec i ) ls i a i b s tail → !String String {
-    ? >= a b { ^ @ !String String { T ( string_from tail ) } } {}
+// The walk of __stmts (AGORA-1049). `lists`: the lists of statements
+// (0 the function's; a list ending in `ret` adds its copy with the exit
+// last, for as long as it is walked). `tails`: what a list ends in (0 the
+// function's tail, 1 `.skip`, then each loop's body while its condition's
+// statements are walked). `sv`: the terms made and not yet used, a stack
+// (a frame finds its own on top). `fr`: the frames, each its fields then
+// its kind (__fr_n). The walk being begun: list `li`, statements [a, b),
+// tail `ti`; `calling` is F once its term is made (on top of `sv`).
+: TlRun {
+    ( Vec ( Vec i ) ) lists
+    ( Vec String ) tails
+    ( Vec String ) sv
+    ( Vec i ) fr
+    b calling
+    i li
+    i a
+    i b
+    i ti
+}
+
+// The frames' kinds and fields (`sv`: the terms each has on top of it):
+//   1 WRAP n0            bind the temporaries past n0 around the term
+//   2 SEQ                the statement's term, then the rest (sv: it)
+//   3 RETX               a list ending in `ret`: its exit after it
+//   4 SCOPE li j b ti    a block's term made: the rest from j + 1
+//   5 LOOP1 li a j k b ti  a loop's body made: its condition's statements
+//   6 LOOP2 li k b ti    the condition's made: the rest from k + 1
+//   7 FE li k b ti x ix wv v  a foreach's body made
+//   8 IF1 li ba bb k b ti  then-arm made, the else-arm next (sv: condition)
+//   9 IF2 li k b ti      both arms made (sv: condition, then-arm)
+//  10 M1 li j b ti mv aT bT  a match's None arm made, its other next
+//  11 M2 li j b ti mv    both arms made (sv: the None arm)
+//  12 CLO r0 x y         the rest made: the closure literal bound over it
+//  13 CALLIND r0 x       the rest made: the call through a closure
+//  14 LET r0 x y call    the rest made: the `let` bound over it
+//  15 EVAL r0 h          the rest made: the `eval` before it (h: 0 a call,
+//                        1 a call through a closure, 2 another value)
+@ __fr_n i k → i {
+    ? | == k 2 == k 3 { ^ 0 } {}
+    ? == k 1 { ^ 1 } {}
+    ? | == k 13 == k 15 { ^ 2 } {}
+    ? == k 12 { ^ 3 } {}
+    ? | | | == k 4 == k 6 == k 9 == k 14 { ^ 4 } {}
+    ? == k 11 { ^ 5 } {}
+    ? | == k 5 == k 8 { ^ 6 } {}
+    ? == k 10 { ^ 7 } {}
+    ^ 8
+}
+
+// Field k of the frame whose fields start at fr[base].
+@ __frf TlRun r i base i k → i { ^ ( vec_at [i] . r fr + base k ) }
+
+// Begin the walk of list li's statements [a, b), ending in tail ti.
+@ __rcall inout TlRun r i li i a i b i ti → v {
+    = . r calling T
+    = . r li li
+    = . r a a
+    = . r b b
+    = . r ti ti
+}
+
+// A term made: the walk's, or a part a frame waits for.
+@ __rval inout TlRun r String x → v {
+    ( vec_push [String] . r sv x )
+    = . r calling F
+}
+
+@ __rpop inout TlRun r → String {
+    ?? ( vec_pop [String] . r sv ) {
+        T x → { ^ x }
+        F → {}
+    }
+    ( panic `internal: a frame with no term of its own` )
+    ^ ( string_new )
+}
+
+// Statement k of list li, and its word j (__ls_word: past lim stops the run).
+@ __rl TlRun r i li i k → i { ^ ( vec_at [i] ( vec_at [( Vec i )] . r lists li ) k ) }
+
+@ __rlw TlMod m i p TlRun r i li i k i lim i j → s {
+    ? >= k lim { ( panic `internal: a block the core IR does not close` ) } {}
+    ^ ( __lw m p ( __rl r li k ) j )
+}
+
+// st_step: the walk r begins (list li, statements [a, b), tail ti): its
+// term made, or its first statement's frame pushed and the part it waits
+// for begun.
+@ __st_step TlMod m inout TlSt t inout TlRun r → !b String {
+    : i li . r li
+    : i a . r a
+    : i b . r b
+    : i ti . r ti
+    : ( Vec i ) ls ( vec_at [( Vec i )] . r lists li )
+    ? >= a b {
+        : String x ( string_clone ( vec_at [String] . r tails ti ) )
+        ( __rval r x )
+        ^ @ !b String { T T }
+    } {}
     : i p . t p
     // the last statement that is not a `line` or a `drop`
     : ~ i e - b 1
@@ -2088,9 +2210,11 @@ $ `coreir.nu`
         : ~ i k a
         ~ < k e { ( vec_push [i] body ( vec_at [i] ls k ) ) = k + k 1 }
         ( vec_push [i] body - -1 ( vec_at [i] ls e ) )
-        : String inner \ ( __stmts m t body 0 ( vec_len [i] body ) `.skip` )
-        : String ex ( __f1 `(.exit %)` ( string_data ( __ns . t depth ) ) )
-        ^ ( __ok ( __seq ( string_data inner ) ( string_data ex ) ) )
+        : i nb ( vec_len [i] body )
+        ( vec_push [( Vec i )] . r lists body )
+        ( vec_push [i] . r fr 3 )
+        ( __rcall r - ( vec_len [( Vec i )] . r lists ) 1 0 nb 1 )
+        ^ @ !b String { T T }
     } {}
     : i r0 ( vec_at [i] ls a )
     : s w ( __lw m p r0 0 )
@@ -2107,7 +2231,7 @@ $ `coreir.nu`
         : String lt \ ( __lean_ty m t ( __vtyd m p k `i64` ) )
         ? | ! ( __eq ( string_data lt ) `.int` ) & ( __vhas m p k ) ( __eq ( __vtyd m p k `` ) `i8*` ) {
             : ( Vec i ) dead ( __views_of m t k )
-            ? < r0 0 { ^ @ !String String { F ( __u m p `a drop whose place in the body is unknown` ) } } {}
+            ? < r0 0 { ^ @ !b String { F ( __u m p `a drop whose place in the body is unknown` ) } } {}
             : i nl ( __nl m p )
             : i nd ( vec_len [i] dead )
             : ~ i l + r0 1
@@ -2129,7 +2253,7 @@ $ `coreir.nu`
                             : ~ i d 0
                             ~ < d nd {
                                 ? ( __is_v ( string_data tok ) ( vec_at [i] dead d ) ) {
-                                    ^ @ !String String { F ( __u m p `a temporary, or a view of it, read after its drop` ) }
+                                    ^ @ !b String { F ( __u m p `a temporary, or a view of it, read after its drop` ) }
                                 } {}
                                 = d + d 1
                             }
@@ -2141,14 +2265,21 @@ $ `coreir.nu`
                 = l + l 1
             }
         } {}
-        ^ ( __stmts m t ls + a 1 b tail )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
     } {}
-    ? ( __eq w `line` ) { ^ ( __stmts m t ls + a 1 b tail ) } {}
+    ? ( __eq w `line` ) {
+        // (its WRAP, on top, binds nothing: a `line` draws no temporary,
+        // and the walk after it binds every one that walk draws)
+        : b _w ( vec_truncate [i] . r fr - ( vec_len [i] . r fr ) 2 )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
+    } {}
     ? ( __eq w `scope` ) {
         : i j ( __block_of m p ls + a 1 b )
-        : String x \ ( __stmts m t ls + a 1 j `.skip` )
-        : String y \ ( __stmts m t ls + j 1 b tail )
-        ^ ( __ok ( __seq ( string_data x ) ( string_data y ) ) )
+        ( vec_push [i] . r fr li ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 4 )
+        ( __rcall r li + a 1 j 1 )
+        ^ @ !b String { T T }
     } {}
     ? ( __eq w `loop` ) {
         // `loop <condition> loopcond op <body> end`: a block around A2's
@@ -2163,25 +2294,16 @@ $ `coreir.nu`
             ? ( __opener ww ) { = depth + depth 1 } { ? ( __eq ww `end` ) { = depth - depth 1 } {} }
             = j + j 1
         }
-        : s c ( __ls_word m p ls j b 1 )
+        // (its operand, read again once the body is made: the run stops
+        // here if the loop has none)
+        : s _c ( __ls_word m p ls j b 1 )
         : i k ( __block_of m p ls + j 1 b )
         // (the body is a block of its own: `continue` leaves it, `exit 0`,
         // and `break` leaves it and the loop's, `exit 1`)
         = . t depth + . t depth 2
-        : String inner_body \ ( __stmts m t ls + j 1 k `.skip` )
-        = . t depth - . t depth 1
-        : ~ String inner ( string_new )
-        ? | ( __eq c `T` ) ( __eq c `1` ) {
-            // `~ T { … }`: no condition, the body block alone
-            = inner ( __f1 `(.block %)` ( string_data inner_body ) )
-        } {
-            : String o \ ( __operand0 m t c )
-            = inner ( __f2 `(.ite % (.block %) (.exit 0))` ( string_data o ) ( string_data inner_body ) )
-        }
-        : String loop_body \ ( __stmts m t ls + a 1 j ( string_data inner ) )
-        = . t depth - . t depth 1
-        : String rest \ ( __stmts m t ls + k 1 b tail )
-        ^ ( __ok ( __seq ( string_data ( __f1 `(.block (.loop %))` ( string_data loop_body ) ) ) ( string_data rest ) ) )
+        ( vec_push [i] . r fr li ) ( vec_push [i] . r fr a ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 5 )
+        ( __rcall r li + j 1 k 1 )
+        ^ @ !b String { T T }
     } {}
     ? ( __eq w `foreach` ) {
         // `foreach x v … end` over a Vec: the loop holds a borrow of the
@@ -2192,33 +2314,25 @@ $ `coreir.nu`
         ( __need m p r0 3 )
         : s xs h2
         : i xid ? ( __isdig_from xs 1 ) ( __pint_from xs 1 ) -1
-        ? ! ( __sw ( __vtyd m p xid `` ) `%Vec__` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `foreach over %` xs ) ) ) } } {}
+        ? ! ( __sw ( __vtyd m p xid `` ) `%Vec__` ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `foreach over %` xs ) ) ) } } {}
         : String lt \ ( __lean_ty m t ( __vty m p xid ) )
-        ? ( __has ( string_data lt ) `(.slice` ) { ^ @ !String String { F ( __u m p `foreach over a Vec of views` ) } } {}
+        ? ( __has ( string_data lt ) `(.slice` ) { ^ @ !b String { F ( __u m p `foreach over a Vec of views` ) } } {}
         : i v \ ( __pvar m t xs )
         : i x ( __var t ( __pint h1 ) )
-        : i i ( __fresh t )
+        : i ix ( __fresh t )
         : i wv ( __fresh t )
         ( vec_push [i] . t elems x )
         = . t depth + . t depth 2
-        : String inner \ ( __stmts m t ls + a 1 k `.skip` )
-        = . t depth - . t depth 2
-        : String is ( __ns i )
-        : String ws ( __ns wv )
-        : String step ( __f2 `(.assign % (.expr (.add (.var %) (.lit 1))))` ( string_data is ) ( string_data is ) )
-        : String each ( __f5 `(.letv % (.sat % (.var %)) (.seq % %))` ( string_data ( __ns x ) ) ( string_data ws ) ( string_data is ) ( string_data step ) ( string_data inner ) )
-        : String lp ( __f4 `(.loop (.ite (.lt (.var %) (.slen %)) (.block %) (.exit 0)))` ( string_data is ) ( string_data ws ) ( string_data each ) `` )
-        : String blk ( __f5 `(.block (.letv % (.expr (.lit 0)) (.letv % (.view %) %)))` ( string_data is ) ( string_data ws ) ( string_data ( __ns v ) ) ( string_data lp ) `` )
-        : String rest \ ( __stmts m t ls + k 1 b tail )
-        ^ ( __ok ( __seq ( string_data blk ) ( string_data rest ) ) )
+        ( vec_push [i] . r fr li ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr x ) ( vec_push [i] . r fr ix ) ( vec_push [i] . r fr wv ) ( vec_push [i] . r fr v ) ( vec_push [i] . r fr 7 )
+        ( __rcall r li + a 1 k 1 )
+        ^ @ !b String { T T }
     } {}
-    ? ( __eq w `break` ) {
-        : String rest \ ( __stmts m t ls + a 1 b tail )
-        ^ ( __ok ( __seq `(.exit 1)` ( string_data rest ) ) )
-    } {}
-    ? ( __eq w `continue` ) {
-        : String rest \ ( __stmts m t ls + a 1 b tail )
-        ^ ( __ok ( __seq `(.exit 0)` ( string_data rest ) ) )
+    ? | ( __eq w `break` ) ( __eq w `continue` ) {
+        : String ex ( string_from ? ( __eq w `break` ) `(.exit 1)` `(.exit 0)` )
+        ( vec_push [String] . r sv ex )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
     } {}
     ? ( __eq w `match` ) {
         // an option's match: `isl` is 1 for its first variant, None (`F`)
@@ -2268,18 +2382,17 @@ $ `coreir.nu`
                 = q + q 1
             }
             ( string_push_str lst `]` )
-            ^ @ !String String { F ( __u m p ( string_data ( __f1 `match arms %` ( string_data lst ) ) ) ) }
+            ^ @ !b String { F ( __u m p ( string_data ( __f1 `match arms %` ( string_data lst ) ) ) ) }
         } {}
         : ~ i iT 0
         ? ! ( __eq ( string_data ( vec_at [String] arms 0 ) ) `T` ) { = iT 1 } {}
         : i iF - 1 iT
         ( __need m p r0 2 )
         : i mv \ ( __pvar m t h1 )
-        : String sf \ ( __stmts m t ls ( vec_at [i] arm_a iF ) ( vec_at [i] arm_b iF ) `.skip` )
-        : String st \ ( __stmts m t ls ( vec_at [i] arm_a iT ) ( vec_at [i] arm_b iT ) `.skip` )
-        : String ite ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns mv ) ) ( string_data sf ) ( string_data st ) )
-        : String rest \ ( __stmts m t ls + j 1 b tail )
-        ^ ( __ok ( __seq ( string_data ite ) ( string_data rest ) ) )
+        ( vec_push [i] . r fr li ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr mv )
+        ( vec_push [i] . r fr ( vec_at [i] arm_a iT ) ) ( vec_push [i] . r fr ( vec_at [i] arm_b iT ) ) ( vec_push [i] . r fr 10 )
+        ( __rcall r li ( vec_at [i] arm_a iF ) ( vec_at [i] arm_b iF ) 1 )
+        ^ @ !b String { T T }
     } {}
     ? ( __eq w `if` ) {
         : i j ( __block_of m p ls + a 1 b )
@@ -2293,11 +2406,10 @@ $ `coreir.nu`
         } {}
         ( __need m p r0 2 )
         : String c \ ( __operand0 m t h1 )
-        : String sa \ ( __stmts m t ls + a 1 j `.skip` )
-        : String sb \ ( __stmts m t ls ba bb `.skip` )
-        : String ite ( __f3 `(.ite % % %)` ( string_data c ) ( string_data sa ) ( string_data sb ) )
-        : String rest \ ( __stmts m t ls + k 1 b tail )
-        ^ ( __ok ( __seq ( string_data ite ) ( string_data rest ) ) )
+        ( vec_push [String] . r sv c )
+        ( vec_push [i] . r fr li ) ( vec_push [i] . r fr ba ) ( vec_push [i] . r fr bb ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 8 )
+        ( __rcall r li + a 1 j 1 )
+        ^ @ !b String { T T }
     } {}
     ? | ( __eq w `ret` ) ( __eq w `retnx` ) {
         // (`retnx`: the result set, its exit placed after the list, above)
@@ -2324,8 +2436,10 @@ $ `coreir.nu`
         ? ( __eq w `retnx` ) { = ex asg } {
             = ex ( __f2 `(.seq % (.exit %))` ( string_data asg ) ( string_data ( __ns . t depth ) ) )
         }
-        : String rest \ ( __stmts m t ls + a 1 b tail )
-        ^ ( __ok ( __seq ( string_data ex ) ( string_data rest ) ) )
+        ( vec_push [String] . r sv ex )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
     } {}
     ? ( __eq w `let` ) { ( __need m p r0 3 ) } {}
     ? & ( __eq w `let` ) ! | | ( __eq h2 `call` ) ( __eq h2 `closure` ) ( __eq h2 `callind` ) {
@@ -2340,17 +2454,18 @@ $ `coreir.nu`
                 : String rv \ ( __rhs m t r0 2 ( __pint h1 ) T pre F )
                 : String inner ( __f3 `(.seq (.assign % (%)) (.exit %))` ( string_data ( __ns . t rslot ) ) ( string_data rv ) ( string_data ( __ns . t depth ) ) )
                 : String ex ( __wrap pre ( string_data inner ) )
-                : String rest \ ( __stmts m t ls + q 1 b tail )
-                ^ ( __ok ( __seq ( string_data ex ) ( string_data rest ) ) )
+                ( vec_push [String] . r sv ex )
+                ( vec_push [i] . r fr 2 )
+                ( __rcall r li + q 1 b ti )
+                ^ @ !b String { T T }
             } {}
         } {}
     } {}
     ? & ( __eq w `let` ) ( __eq h2 `closure` ) {
         : i x ( __var t ( __pint h1 ) )
-        : String rest \ ( __stmts m t ls + a 1 b tail )
-        : Pre pre ( __pre_new )
-        : String rv \ ( __closure_lit m t r0 2 ( __pint h1 ) pre )
-        ^ ( __ok ( __wrap pre ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+        ( vec_push [i] . r fr r0 ) ( vec_push [i] . r fr x ) ( vec_push [i] . r fr ( __pint h1 ) ) ( vec_push [i] . r fr 12 )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
     } {}
     ? & & | ( __eq w `let` ) ( __eq w `assign` ) > ( __lnw m p r0 ) 3 & ( __eq h2 `use` ) ( __vref ( __lw m p r0 3 ) ) {
         : i y ( __pint_from ( __lw m p r0 3 ) 1 )
@@ -2358,69 +2473,279 @@ $ `coreir.nu`
         ? & clo | ( __eq w `assign` ) != ( __vkind m p y ) 2 {
             // a closure moves only from the temporary its literal made into
             // its binding; given another binding, nurlc copies it, unseen here
-            ^ @ !String String { F ( __u m p `a closure bound from another binding` ) }
+            ^ @ !b String { F ( __u m p `a closure bound from another binding` ) }
         } {}
     } {}
     ? & ( __eq w `let` ) ( __eq h2 `callind` ) {
         : i x ( __var t ( __pint h1 ) )
-        : String rest \ ( __stmts m t ls + a 1 b tail )
-        ^ ( __callind m t r0 2 ( string_data rest ) x )
+        ( vec_push [i] . r fr r0 ) ( vec_push [i] . r fr x ) ( vec_push [i] . r fr 13 )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
     } {}
     ? ( __eq w `let` ) {
         : i x ( __var t ( __pint h1 ) )
-        : String rest \ ( __stmts m t ls + a 1 b tail )
-        : b d ( __is_dtor m ( __vtyd m p ( __pint h1 ) `` ) )
-        ? ( __eq h2 `call` ) {
-            ? d {
-                // a call's owned destructor value goes to its `letd` first
-                // thing in A2 (A2-drop.3a), not translated yet
-                ^ @ !String String { F ( __u m p `a destructor value a call hands back` ) }
-            } {}
-            : String got \ ( __intrinsic m t r0 2 ( string_data rest ) x )
-            ? > ( string_len got ) 0 { ^ @ !String String { T got } } {}
-            ^ ( __call m t r0 2 ( string_data rest ) x )
-        } {}
-        : Pre pre ( __pre_new )
-        : String rv \ ( __rhs m t r0 2 ( __pint h1 ) T pre F )
-        ? d {
-            // a value of a destructor type: a `letd` binding, whose scope's
-            // end runs the destructor on it (the IR's `drop` lines are that end)
-            : String _u \ ( __dtor_of m t ( __vty m p ( __pint h1 ) ) )
-            : i f ( __dtor_f m ( __vty m p ( __pint h1 ) ) )
-            ^ ( __ok ( __wrap pre ( string_data ( __f4 `(.letd % % (%) %)` ( string_data ( __ns x ) ) ( string_data ( __ns f ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
-        } {}
-        ^ ( __ok ( __wrap pre ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+        ( vec_push [i] . r fr r0 ) ( vec_push [i] . r fr x ) ( vec_push [i] . r fr ( __pint h1 ) ) ( vec_push [i] . r fr ? ( __eq h2 `call` ) 1 0 ) ( vec_push [i] . r fr 14 )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
     } {}
     ? ( __eq w `eval` ) {
-        : String rest \ ( __stmts m t ls + a 1 b tail )
-        ( __need m p r0 2 )
-        ? ( __eq h1 `call` ) { ^ ( __call m t r0 1 ( string_data rest ) ( __nil ) ) } {}
-        ? ( __eq h1 `callind` ) { ^ ( __callind m t r0 1 ( string_data rest ) ( __nil ) ) } {}
-        : i x ( __fresh t )
-        : Pre pre ( __pre_new )
-        : String rv \ ( __rhs m t r0 1 ( __nil ) T pre F )
-        ^ ( __ok ( __wrap pre ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+        ( vec_push [i] . r fr r0 ) ( vec_push [i] . r fr ? ( __eq h1 `call` ) 0 ? ( __eq h1 `callind` ) 1 2 ) ( vec_push [i] . r fr 15 )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
     } {}
     ? ( __eq w `assign` ) {
         ( __need m p r0 2 )
-        ? ! ( __vref h1 ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `store to %` h1 ) ) ) } } {}
+        ? ! ( __vref h1 ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `store to %` h1 ) ) ) } } {}
         : i y ( __pint_from h1 1 )
         ? & ( __vhas m p y ) ( __eq ( __vtyd m p y `` ) `void` ) {
             // a join's value that no one takes (a `void` holder): nothing moves
-            ^ ( __stmts m t ls + a 1 b tail )
+            ( __rcall r li + a 1 b ti )
+            ^ @ !b String { T T }
         } {}
         ? ( __is_dtor m ( __vtyd m p y `` ) ) {
             // a destructor binding is given no other value (A2's `letd`)
-            ^ @ !String String { F ( __u m p `a destructor binding assigned` ) }
+            ^ @ !b String { F ( __u m p `a destructor binding assigned` ) }
         } {}
         : Pre pre ( __pre_new )
         : String rv \ ( __rhs m t r0 2 y T pre T )
         : i x \ ( __pvar m t h1 )
         : String a1 ( __wrap pre ( string_data ( __f2 `(.assign % (%))` ( string_data ( __ns x ) ) ( string_data rv ) ) ) )
-        : String rest \ ( __stmts m t ls + a 1 b tail )
-        ^ ( __ok ( __seq ( string_data a1 ) ( string_data rest ) ) )
+        ( vec_push [String] . r sv a1 )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
     } {}
-    ^ @ !String String { F ( __u m p ( string_data ( __f1 `statement %` w ) ) ) }
+    ^ @ !b String { F ( __u m p ( string_data ( __f1 `statement %` w ) ) ) }
+}
+
+// st_resume: the frame on top of r.fr, the term it waited for on top of
+// r.sv: what its statement does with it, which makes its term or begins
+// the next part it waits for. (Its fields are read first, then it leaves.)
+@ __st_resume TlMod m inout TlSt t inout TlRun r → !b String {
+    : i nf ( vec_len [i] . r fr )
+    : i kind ( vec_at [i] . r fr - nf 1 )
+    : i base - - nf 1 ( __fr_n kind )
+    : ~ i f0 0
+    ? > kind 3 { = f0 ( __frf r base 0 ) } {}
+    : i p . t p
+    ? == kind 1 {
+        // WRAP n0: the temporaries the statement at the walk's start consumes
+        : i n0 ( __frf r base 0 )
+        : b _t ( vec_truncate [i] . r fr base )
+        : ~ String st ( __rpop r )
+        : ~ i q - ( vec_len [i] . t lits ) 1
+        ~ >= q n0 {
+            = st ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns ( vec_at [i] . t lits q ) ) ) ( string_data st ) )
+            : ?i _o ( vec_pop [i] . t lits )
+            = q - q 1
+        }
+        ( __rval r st )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 2 {
+        : b _t ( vec_truncate [i] . r fr base )
+        : String rest ( __rpop r )
+        : String s1 ( __rpop r )
+        ( __rval r ( __seq ( string_data s1 ) ( string_data rest ) ) )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 3 {
+        : b _t ( vec_truncate [i] . r fr base )
+        : String inner ( __rpop r )
+        : ?( Vec i ) _l ( vec_pop [( Vec i )] . r lists )
+        : String ex ( __f1 `(.exit %)` ( string_data ( __ns . t depth ) ) )
+        ( __rval r ( __seq ( string_data inner ) ( string_data ex ) ) )
+        ^ @ !b String { T T }
+    } {}
+    // (every other kind has a field 0: a list, or a statement)
+    : i f1 ( __frf r base 1 )
+    ? == kind 4 {
+        // SCOPE li j b ti: the block's term stays on top for SEQ
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : b _t ( vec_truncate [i] . r fr base )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r f0 + f1 1 f2 f3 )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 5 {
+        // LOOP1 li a j k b ti
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : i f4 ( __frf r base 4 )
+        : i f5 ( __frf r base 5 )
+        : b _t ( vec_truncate [i] . r fr base )
+        = . t depth - . t depth 1
+        : String inner_body ( __rpop r )
+        : s c ( __rlw m p r f0 f2 f4 1 )
+        : ~ String inner ( string_new )
+        ? | ( __eq c `T` ) ( __eq c `1` ) {
+            // `~ T { … }`: no condition, the body block alone
+            = inner ( __f1 `(.block %)` ( string_data inner_body ) )
+        } {
+            : String o \ ( __operand0 m t c )
+            = inner ( __f2 `(.ite % (.block %) (.exit 0))` ( string_data o ) ( string_data inner_body ) )
+        }
+        ( vec_push [String] . r tails inner )
+        ( vec_push [i] . r fr f0 ) ( vec_push [i] . r fr f3 ) ( vec_push [i] . r fr f4 ) ( vec_push [i] . r fr f5 ) ( vec_push [i] . r fr 6 )
+        ( __rcall r f0 + f1 1 f2 - ( vec_len [String] . r tails ) 1 )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 6 {
+        // LOOP2 li k b ti
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : b _t ( vec_truncate [i] . r fr base )
+        : String loop_body ( __rpop r )
+        : ?String _l ( vec_pop [String] . r tails )
+        = . t depth - . t depth 1
+        ( vec_push [String] . r sv ( __f1 `(.block (.loop %))` ( string_data loop_body ) ) )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r f0 + f1 1 f2 f3 )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 7 {
+        // FE li k b ti x ix wv v
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : i f4 ( __frf r base 4 )
+        : i f5 ( __frf r base 5 )
+        : i f6 ( __frf r base 6 )
+        : i f7 ( __frf r base 7 )
+        : b _t ( vec_truncate [i] . r fr base )
+        : String inner ( __rpop r )
+        = . t depth - . t depth 2
+        : String is ( __ns f5 )
+        : String ws ( __ns f6 )
+        : String step ( __f2 `(.assign % (.expr (.add (.var %) (.lit 1))))` ( string_data is ) ( string_data is ) )
+        : String each ( __f5 `(.letv % (.sat % (.var %)) (.seq % %))` ( string_data ( __ns f4 ) ) ( string_data ws ) ( string_data is ) ( string_data step ) ( string_data inner ) )
+        : String lp ( __f4 `(.loop (.ite (.lt (.var %) (.slen %)) (.block %) (.exit 0)))` ( string_data is ) ( string_data ws ) ( string_data each ) `` )
+        : String blk ( __f5 `(.block (.letv % (.expr (.lit 0)) (.letv % (.view %) %)))` ( string_data is ) ( string_data ws ) ( string_data ( __ns f7 ) ) ( string_data lp ) `` )
+        ( vec_push [String] . r sv blk )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r f0 + f1 1 f2 f3 )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 8 {
+        // IF1 li ba bb k b ti: the then-arm stays on top for IF2
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : i f4 ( __frf r base 4 )
+        : i f5 ( __frf r base 5 )
+        : b _t ( vec_truncate [i] . r fr base )
+        ( vec_push [i] . r fr f0 ) ( vec_push [i] . r fr f3 ) ( vec_push [i] . r fr f4 ) ( vec_push [i] . r fr f5 ) ( vec_push [i] . r fr 9 )
+        ( __rcall r f0 f1 f2 1 )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 9 {
+        // IF2 li k b ti
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : b _t ( vec_truncate [i] . r fr base )
+        : String sb ( __rpop r )
+        : String sa ( __rpop r )
+        : String c ( __rpop r )
+        ( vec_push [String] . r sv ( __f3 `(.ite % % %)` ( string_data c ) ( string_data sa ) ( string_data sb ) ) )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r f0 + f1 1 f2 f3 )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 10 {
+        // M1 li j b ti mv aT bT: the None arm stays on top for M2
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : i f4 ( __frf r base 4 )
+        : i f5 ( __frf r base 5 )
+        : i f6 ( __frf r base 6 )
+        : b _t ( vec_truncate [i] . r fr base )
+        ( vec_push [i] . r fr f0 ) ( vec_push [i] . r fr f1 ) ( vec_push [i] . r fr f2 ) ( vec_push [i] . r fr f3 ) ( vec_push [i] . r fr f4 ) ( vec_push [i] . r fr 11 )
+        ( __rcall r f0 f5 f6 1 )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 11 {
+        // M2 li j b ti mv
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : i f4 ( __frf r base 4 )
+        : b _t ( vec_truncate [i] . r fr base )
+        : String st ( __rpop r )
+        : String sf ( __rpop r )
+        ( vec_push [String] . r sv ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns f4 ) ) ( string_data sf ) ( string_data st ) ) )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r f0 + f1 1 f2 f3 )
+        ^ @ !b String { T T }
+    } {}
+    // (the rest of the list made: the statement's term around it)
+    : i r0 f0
+    : i x f1
+    : ~ i f2 0
+    : ~ i f3 0
+    ? >= ( __fr_n kind ) 3 { = f2 ( __frf r base 2 ) } {}
+    ? == kind 14 { = f3 ( __frf r base 3 ) } {}
+    : b _t ( vec_truncate [i] . r fr base )
+    : String rest ( __rpop r )
+    ? == kind 12 {
+        // CLO r0 x y
+        : Pre pre ( __pre_new )
+        : String rv \ ( __closure_lit m t r0 2 f2 pre )
+        ( __rval r ( __wrap pre ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 13 {
+        // CALLIND r0 x
+        : String got \ ( __callind m t r0 2 ( string_data rest ) x )
+        ( __rval r got )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 14 {
+        // LET r0 x y call
+        : i y f2
+        : b d ( __is_dtor m ( __vtyd m p y `` ) )
+        ? == f3 1 {
+            ? d {
+                // a call's owned destructor value goes to its `letd` first
+                // thing in A2 (A2-drop.3a), not translated yet
+                ^ @ !b String { F ( __u m p `a destructor value a call hands back` ) }
+            } {}
+            : String got \ ( __intrinsic m t r0 2 ( string_data rest ) x )
+            ? > ( string_len got ) 0 {
+                ( __rval r got )
+                ^ @ !b String { T T }
+            } {}
+            : String cl \ ( __call m t r0 2 ( string_data rest ) x )
+            ( __rval r cl )
+            ^ @ !b String { T T }
+        } {}
+        : Pre pre ( __pre_new )
+        : String rv \ ( __rhs m t r0 2 y T pre F )
+        ? d {
+            // a value of a destructor type: a `letd` binding, whose scope's
+            // end runs the destructor on it (the IR's `drop` lines are that end)
+            : String _u \ ( __dtor_of m t ( __vty m p y ) )
+            : i f ( __dtor_f m ( __vty m p y ) )
+            ( __rval r ( __wrap pre ( string_data ( __f4 `(.letd % % (%) %)` ( string_data ( __ns x ) ) ( string_data ( __ns f ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+            ^ @ !b String { T T }
+        } {}
+        ( __rval r ( __wrap pre ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+        ^ @ !b String { T T }
+    } {}
+    // EVAL r0 h
+    ( __need m p r0 2 )
+    ? == f1 0 {
+        : String cl \ ( __call m t r0 1 ( string_data rest ) ( __nil ) )
+        ( __rval r cl )
+        ^ @ !b String { T T }
+    } {}
+    ? == f1 1 {
+        : String cl \ ( __callind m t r0 1 ( string_data rest ) ( __nil ) )
+        ( __rval r cl )
+        ^ @ !b String { T T }
+    } {}
+    : i xe ( __fresh t )
+    : Pre pre ( __pre_new )
+    : String rv \ ( __rhs m t r0 1 ( __nil ) T pre F )
+    ( __rval r ( __wrap pre ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns xe ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+    ^ @ !b String { T T }
 }
 
 // read_caps: a closure's captures read out of its environment (variable
@@ -3432,15 +3757,23 @@ $ `coreir.nu`
     : i nfn ( vec_len [i] prog )
     : i main_ix ( __mget names `main` )
     ? < main_ix 0 { ^ @ !String String { F ( string_from `no main` ) } } {}
-    : TlMod m @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) }
-    : ( Vec ( Vec i ) ) moved ( __moved_caps m )
-    : TlMod m1 @ TlMod { . m ir . m prog . m names . m dtor . m flg . m sinkp moved F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) }
+    // One module, its later fields filled in place once the earlier ones
+    // are known: a module made again from another's fields copies the whole
+    // core IR, which took a quarter of a large program's translation and two
+    // more copies of the IR in memory (AGORA-1049)
+    : ~ TlMod mm @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) }
+    : ( Vec ( Vec i ) ) moved ( __moved_caps mm )
+    = . mm moved moved
     : ( Vec ( Vec i ) ) sendv ( vec_new [( Vec i )] )
     : ( Vec ( Vec i ) ) sendc ( vec_new [( Vec i )] )
     : ( Vec i ) spawned ( vec_new [i] )
     : ( Vec String ) serr ( vec_new [String] )
-    : b threaded ( __spawn_scan m1 sendv sendc spawned serr )
-    : TlMod mm @ TlMod { . m1 ir . m1 prog . m1 names . m1 dtor . m1 flg . m1 sinkp . m1 moved threaded sendv sendc spawned serr }
+    : b threaded ( __spawn_scan mm sendv sendc spawned serr )
+    = . mm threaded threaded
+    = . mm sendv sendv
+    = . mm sendc sendc
+    = . mm spawned spawned
+    = . mm serr serr
     : ( Vec i ) wsig ( vec_new [i] )
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
