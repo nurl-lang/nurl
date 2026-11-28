@@ -270,17 +270,33 @@ theorem vec_shrink_to_fit_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : Li
 
 /-! ### Slice refinements (2) -/
 
-/-- `slice_from_vec__`: a borrowed view over the `Vec`'s live buffer from 0. -/
-def sliceFromVec (v : RVec) (d : Nat) : VView := ⟨d, 0, v.len⟩
+/-- `slice_from_vec__`: a borrowed view over a `Vec`'s live buffer when
+    allocated, or `none` (empty slice of length 0) when `v.data = none`. -/
+def sliceFromVec (v : RVec) : Option VView :=
+  v.data.map fun d => ⟨d, 0, v.len⟩
 
-theorem slice_from_vec_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} {d : Nat}
-    (ha : Agree2 m h) (hr : Rep h v es) (hd : v.data = some d) :
-    VRep h (sliceFromVec v d) es ∧ m.alloc d = true ∧ Agree2 m h := by
-  obtain ⟨hld, hsz, hcell⟩ := rep_some hr hd
-  have hlc := hr.2.1
-  refine ⟨⟨hr.1, hld, by show 0 + v.len ≤ h.size d; omega, fun i hi => by
-    show h.cell d (0 + i) = some es[i]; rw [Nat.zero_add]; exact hcell i hi⟩,
-    ha.1 ▸ hld, ha⟩
+theorem slice_from_vec_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
+    (ha : Agree2 m h) (hr : Rep h v es) :
+    ((v.data = none ∧ sliceFromVec v = none ∧ v.len = 0 ∧ es = []) ∨
+     (∃ d, v.data = some d ∧ sliceFromVec v = some ⟨d, 0, v.len⟩ ∧
+       VRep h ⟨d, 0, v.len⟩ es ∧ m.alloc d = true)) ∧
+    Agree2 m h := by
+  refine ⟨?_, ha⟩
+  cases hd : v.data with
+  | none =>
+    have h0 := rep_none hr hd
+    have hlc := hr.2.1
+    have hl := hr.1
+    have hlen0 : v.len = 0 := by omega
+    have hes : es = [] := List.eq_nil_of_length_eq_zero (by omega)
+    exact Or.inl ⟨rfl, by simp [sliceFromVec, hd], hlen0, hes⟩
+  | some d =>
+    obtain ⟨hld, hsz, hcell⟩ := rep_some hr hd
+    have hlc := hr.2.1
+    exact Or.inr ⟨d, rfl, by simp [sliceFromVec, hd],
+      ⟨hr.1, hld, by show 0 + v.len ≤ h.size d; omega, fun i hi => by
+        show h.cell d (0 + i) = some es[i]; rw [Nat.zero_add]; exact hcell i hi⟩,
+      ha.1 ▸ hld⟩
 
 theorem slice_len_refines {m : A2.Mem} {h : Heap α} {w : VView} {es : List α}
     (ha : Agree2 m h) (hr : VRep h w es) :
