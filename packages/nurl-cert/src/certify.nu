@@ -24,6 +24,7 @@ $ `manifest.nu`
 $ `tolean.nu`
 $ `words.nu`
 $ `caps.nu`
+$ `summaries.nu`
 $ `coverage.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/thread.nu`
@@ -480,7 +481,7 @@ open A2 C
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
 // cert_enc_ids), each a row (AGORA-1029). `assumed_rows`: one row per
 // assumed function (AGORA-1033).
-@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b elab ( Vec String ) enc ( Vec AssumedRow ) assumed_rows b caps → Json {
+@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b elab ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps → Json {
     // the claims a shared row backs: M.race too, for a threaded program
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     : s muc ? threads `M.unsafe M.safe M.leak M.race` `M.unsafe M.safe M.leak`
@@ -521,8 +522,14 @@ open A2 C
         `compiler/nurlc.nu (--emit-core), packages/nurl-cert/src/tolean.nu` `nurl-cert's translator (untrusted; tested by tests/translate_test.sh, and over the certify corpus compared with formal/C's elabIR, tools/ncore/elab_parity.sh)` mc ) )
     }
     ( json_arr_push L ( mj_row `library-summaries` `the standard library as the term has it: its calls are A2 primitives and declared summaries`
-    `the library's unsafe base follows formal/B's models by inspection, not by proof (AGORA-1014 ties each to its theorem)`
-    `packages/nurl-cert/src/tolean.nu, formal/B` `the NURL formal model (claude-formal)` mc ) )
+    `each library summary used by the program is tied to its formal/B/Summaries.lean theorem or listed as assumed below (AGORA-1014)`
+    `packages/nurl-cert/src/tolean.nu, formal/B/Summaries.lean, formal/B/SUMMARIES.md` `the NURL formal model (claude-formal)` mc ) )
+    : i nls ( vec_len [LibSumRow] lib_sums )
+    : ~ i lsi 0
+    ~ < lsi nls {
+        ( json_arr_push L ( cert_lib_summary_row ( vec_at [LibSumRow] lib_sums lsi ) mc ) )
+        = lsi + lsi 1
+    }
     ( json_arr_push L ( mj_row `llvm` `LLVM: the IR to machine code` `the claims are about the program's model; phase D validates the drops, nothing proves codegen`
     `the LLVM IR hash in this manifest` `the LLVM project` mc ) )
     ( json_arr_push L ( mj_row `linker` `the linker` `it joins the program with the C runtime` `the build` `the toolchain's linker` mc ) )
@@ -1087,6 +1094,25 @@ open A2 C
     ( mj_int pg `slots` nv )
     ( mj_set m `program` pg )
 
+    // Library-boundary summaries (AGORA-1014): read B.summaryTable from
+    // formal/B/Summaries.lean and mechanically verify every library summary
+    // used by non-assumed own functions has a row.
+    : ( Vec String ) assumed_names ( vec_new [String] )
+    : ~ i ani 0
+    ~ < ani ( vec_len [AssumedRow] assumed_rows ) {
+        ( vec_push [String] assumed_names ( string_clone . ( vec_at [AssumedRow] assumed_rows ani ) name ) )
+        = ani + ani 1
+    }
+    : ( Vec LibSumRow ) sum_tab ?? ( cert_load_summaries ( string_data formal ) ) {
+        T x → x
+        F e → { ^ ( __ct_fail ( string_data e ) ) }
+    }
+    : ( Vec LibSumRow ) lib_sums ?? ( cert_core_lib_summaries ( string_data . r1 out ) sum_tab assumed_names . tr ok ) {
+        T x → x
+        F e → { ^ ( __ct_fail ( string_data e ) ) }
+    }
+    : ( Vec String ) lib_premise_ids ( cert_lib_summary_premise_ids lib_sums )
+
     // the encodings the kernel's term rests on, each a ledger row
     : ~ ( Vec String ) enc ( vec_new [String] )
     ? elab { = enc ( cert_enc_ids ( string_data . tr lean ) ) } {}
@@ -1096,7 +1122,7 @@ open A2 C
         : String st ?? ( vec_get [String] statuses k ) { T x → ( string_clone x ) F → ( string_from `open` ) }
         : ( Vec String ) ax ?? ( vec_get [( Vec String )] axioms k ) { T x → ( vec_clone [String] x ) F → ( vec_new [String] ) }
         : String why ? ( nc_is st `open` ) ( string_clone reason ) ( string_new )
-        : String prem ( cert_claim_premises prof k elab enc assumed_ids )
+        : String prem ( cert_claim_premises prof k elab enc assumed_ids lib_premise_ids )
         ( json_arr_push cl ( __ct_claim ( cert_claim_id k ) ( cert_claim_lean k ) ( string_data st )
         ( cert_claim_sentence threads cond k ) ( cert_claim_sentence_fi threads cond k ) ( string_data why ) ax ( string_data prem ) ) )
         = k + k 1
@@ -1283,7 +1309,7 @@ open A2 C
     ( mj_str vs `lean_toolchain` ( string_data tc ) )
     ( mj_set m `versions` vs )
 
-    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads elab enc assumed_rows caps ) )
+    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads elab enc assumed_rows lib_sums caps ) )
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )

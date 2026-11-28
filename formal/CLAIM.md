@@ -2363,4 +2363,10 @@ Even when every phase is done, these remain trusted rather than proven
   2011). It is cited, not mechanized. It applies because safe NURL's
   atomics are all `seq_cst` (`nurl_atomic_i64_*`) and its locks are the
   runtime's;
+- the standard library's summary boundary is tracked in [`B/SUMMARIES.md`](B/SUMMARIES.md)
+  (generated from `B/Summaries.lean`, AGORA-1014): 22 modeled operations have Phase B → A2/A3
+  refinement theorems (`proved`), and 18 C-runtime / OS primitives are explicitly listed as
+  `assumed` (and appear in each certificate's ledger and claim premises when used).
+  `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic and
+  read-only stub runtime function in `C.Elab` has a row;
 - the C runtime, LLVM, the linker and the operating system.

@@ -16,6 +16,8 @@ on:
       - '!formal/rules/**'
       - 'packages/nurl-cert/**'
       - 'tools/ncore/**'
+      - 'tools/cert_summaries.py'
+      - 'examples/**'
       - 'compiler/nurlc.nu'
       - 'stdlib/runtime_core.c'
       - 'stdlib/caps.tsv'
@@ -30,6 +32,8 @@ on:
       - '!formal/rules/**'
       - 'packages/nurl-cert/**'
       - 'tools/ncore/**'
+      - 'tools/cert_summaries.py'
+      - 'examples/**'
       - 'compiler/nurlc.nu'
       - 'stdlib/runtime_core.c'
       - 'stdlib/caps.tsv'
@@ -98,6 +102,8 @@ jobs:
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
         run: packages/nurl-cert/tests/nurl-cert_test.sh
+      - name: Library-boundary summary table (AGORA-1014)
+        run: python3 tools/cert_summaries.py --check --nurlc ./build/nurlc
       - name: Coverage of the certify corpus, function by function (AGORA-1015)
         # The four large corpora run nightly (certify-coverage.yml).
         env:

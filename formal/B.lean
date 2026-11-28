@@ -9,6 +9,7 @@ public import B.Channel
 public import B.Cycle
 public import B.Size
 public import B.StdRc
+public import B.Summaries
 
 @[expose] public section
 
