@@ -5,42 +5,32 @@ public import C.A2Call
 @[expose] public section
 
 /-!
-# C7x: A2's `exit`, decided by obligations (AGORA-970, AGORA-975)
+# C7x: A2's `exit`, decided by obligations on `CtxT` (AGORA-970, AGORA-975, AGORA-1053)
 
 `checkStmt2` is sound for every exit context `ξ` and never looks at it, so it
-cannot give `exit n`'s premise `ξ.up n Γ`. `checkX` returns, beside the end
-context, the obligations its exits put on `ξ`: a list of `(n, Γ)`, each to
-hold as `ξ n Γ`. Its soundness: for every `ξ` meeting them, `StmtT` holds.
+cannot give `exit n`'s premise `ξ.up n Γ`. `checkXTc` returns, beside the end
+context (as a `CtxT Entry`), the obligations its exits put on `ξ`: a list of
+`(n, T)`, each to hold as `ξ n T.get`, deduplicated on merge and under scope
+exit. Its soundness: for every `ξ` meeting them, `StmtT` holds.
 A scope's body hands its obligations out through `Exits.under` (the scope's
-end is checked at each one, `EndOK`, and the exit goes on from
-`exitScope`); a block discharges its own (`n = 0`, the context is the
-block's end) and hands the rest out one level up (`Exits.blk`). An `exit`
-ends in its own context; a branch that ends in an `exit` takes the other
-branch's end when the exit's rule allows it (`exitToB`), as a panicking
-branch does. Any statement `checkStmt2` accepts has no obligation.
+end is checked at each one via `exitScopeTree`, using `rootsT` to skip
+subtrees that do not name the variable); a block discharges its own (`n = 0`,
+the context is the block's end) and hands the rest out one level up
+(`Exits.blk`). An `exit` ends in its own context; a branch that ends in an
+`exit` takes the other branch's end when the exit's rule allows it
+(`exitToTree`), as a panicking branch does. Any statement `checkStmt2Tc`
+accepts has no obligation. `Stmt.src` is checked once at entry (`chk := !s.src`)
+just as in `checkStmt2T`.
 -/
 
 namespace C
 
 open A2
 
-/-- The obligations an exit puts on the exits context. -/
+/-- The obligations an exit puts on the exits context (function-context view). -/
 abbrev Obl := List (Nat × Ctx)
 
 def OblOK (ξ : Exits) (E : Obl) : Prop := ∀ e ∈ E, ξ e.1 e.2
-
-theorem OblOK.append {ξ : Exits} {E1 E2 : Obl} (h : OblOK ξ (E1 ++ E2)) : OblOK ξ E1 ∧ OblOK ξ E2 :=
-  ⟨fun e he => h e (List.mem_append_left _ he), fun e he => h e (List.mem_append_right _ he)⟩
-
-/-- Through a scope of `x`: each exit ends `x`'s scope there. -/
-def oblUnder (x : Var) (E : Obl) : Obl := E.map fun e => (e.1, exitScope x e.2)
-
-theorem oblUnder_ok {ξ : Exits} {x : Var} {E : Obl} {D : List Var}
-    (hE : ∀ e ∈ E, Supported2 e.2 D) (hend : E.all (fun e => endOK2B D e.2 x) = true)
-    (h : OblOK ξ (oblUnder x E)) : OblOK (ξ.under x) E := by
-  intro e he
-  refine ⟨endOK2B_sound (hE e he) (List.all_eq_true.mp hend e he), ?_⟩
-  exact h (e.1, exitScope x e.2) (List.mem_map.mpr ⟨e, he, rfl⟩)
 
 /-- `Exits.underD`'s clause on the binding at an exit, decided: no borrowed
     parameter, and a `letd`'s if its type holds views. -/
@@ -59,79 +49,8 @@ theorem underDB_sound {Γ : Ctx} {x : Var} (h : underDB Γ x = true) :
   · rw [hh] at hv; cases hv
   · exact hv
 
-/-- Through a destructor frame of `x` (`letd`): as `oblUnder_ok`, with
-    `Exits.underD`'s clause on `x` at each exit. -/
-theorem oblUnderD_ok {ξ : Exits} {x : Var} {E : Obl} {D : List Var}
-    (hE : ∀ e ∈ E, Supported2 e.2 D) (hend : E.all (fun e => endOK2B D e.2 x && underDB e.2 x) = true)
-    (h : OblOK ξ (oblUnder x E)) : OblOK (ξ.underD x) E := by
-  intro e he
-  have := List.all_eq_true.mp hend e he
-  simp only [Bool.and_eq_true] at this
-  refine ⟨endOK2B_sound (hE e he) this.1, underDB_sound this.2, ?_⟩
-  exact h (e.1, exitScope x e.2) (List.mem_map.mpr ⟨e, he, rfl⟩)
-
-/-- Out of a block whose end is `Δ`: an exit of it (`0`) is from `Δ`
-    itself; one further out goes one level up. -/
-def oblBlkOKB (D : List Var) (Δ : Ctx) (E : Obl) : Bool :=
-  E.all fun e => e.1 != 0 || D.all (fun v => e.2 v == Δ v)
-
-def oblBlk (E : Obl) : Obl := E.filterMap fun e => match e.1 with
-  | 0 => none
-  | n + 1 => some (n, e.2)
-
-theorem oblBlk_ok {ξ : Exits} {Δ : Ctx} {E : Obl} {D : List Var} (hΔ : Supported2 Δ D)
-    (hE : ∀ e ∈ E, Supported2 e.2 D) (hb : oblBlkOKB D Δ E = true) (h : OblOK ξ (oblBlk E)) :
-    OblOK (ξ.blk Δ) E := by
-  intro ⟨n, Γe⟩ he
-  cases n with
-  | zero =>
-    have := List.all_eq_true.mp hb _ he
-    simp only [bne_self_eq_false, Bool.false_or] at this
-    exact Or.inl (eq_of_agree2 (hE _ he) hΔ this)
-  | succ m =>
-    exact h (m, Γe) (List.mem_filterMap.mpr ⟨(m + 1, Γe), he, rfl⟩)
-
-/-- With no exit of the block's own, the block's exits are its body's, one
-    level up, whatever its end. -/
-theorem oblBlk_noZero {ξ : Exits} {Δ : Ctx} {E : Obl} (hz : ∀ e ∈ E, e.1 ≠ 0) (h : OblOK ξ (oblBlk E)) :
-    OblOK (ξ.blk Δ) E := by
-  intro ⟨n, Γe⟩ he
-  cases n with
-  | zero => exact absurd rfl (hz _ he)
-  | succ m => exact h (m, Γe) (List.mem_filterMap.mpr ⟨(m + 1, Γe), he, rfl⟩)
-
-/-- AGORA-980 follow-up: a block's end joined with the contexts its own
-    exits (`0`) leave from, as an `ite`'s arms are joined. -/
-def blkJoin (Δ : Ctx) : Obl → Ctx
-  | [] => Δ
-  | (0, Γe) :: E => blkJoin (joinCand Δ Γe) E
-  | _ :: E => blkJoin Δ E
-
-theorem blkJoin_supported {D : List Var} {Δ : Ctx} (hΔ : Supported2 Δ D) :
-    ∀ {E : Obl}, Supported2 (blkJoin Δ E) D
-  | [] => hΔ
-  | (0, _) :: E => blkJoin_supported (E := E) (joinCand_supported hΔ)
-  | (_ + 1, _) :: E => blkJoin_supported (E := E) hΔ
-
-/-- ... each of its exits reaching an end weaker than its own context
-    (`Exits.blk`'s `Weaker`), decided. -/
-def oblBlkWkB (D : List Var) (Δ : Ctx) (E : Obl) : Bool :=
-  E.all fun e => e.1 != 0 || weaker2B D e.2 Δ
-
-theorem oblBlkWk_ok {ξ : Exits} {Δ : Ctx} {E : Obl} {D : List Var} (hΔ : Supported2 Δ D)
-    (hE : ∀ e ∈ E, Supported2 e.2 D) (hb : oblBlkWkB D Δ E = true) (h : OblOK ξ (oblBlk E)) :
-    OblOK (ξ.blk Δ) E := by
-  intro ⟨n, Γe⟩ he
-  cases n with
-  | zero =>
-    have := List.all_eq_true.mp hb _ he
-    simp only [bne_self_eq_false, Bool.false_or] at this
-    exact Or.inr (weaker2B_sound (hE _ he) hΔ this)
-  | succ m =>
-    exact h (m, Γe) (List.mem_filterMap.mpr ⟨(m + 1, Γe), he, rfl⟩)
-
 /-- An exit from `Γ` may end in `Δ` (`StmtT.exit`'s conditions on the two),
-    decided over the domain. -/
+    decided over the domain (kept for `XSound`'s external signature). -/
 def exitToB (D : List Var) (Γ Δ : Ctx) : Bool :=
   ctxWF2B D Δ && nameWFB D Δ && freshOKB D Δ &&
   D.all fun v => (Γ v).isSome == (Δ v).isSome &&
@@ -151,9 +70,7 @@ def exitToB (D : List Var) (Γ Δ : Ctx) : Bool :=
     on the context left from and the one ended in. -/
 theorem exitToB_parts {D : List Var} {Γ Δ : Ctx}
     (hs : Supported2 Γ D) (hsΔ : Supported2 Δ D) (h : exitToB D Γ Δ = true) :
-    CtxWF Δ ∧ NameWF Δ ∧ (∀ v, (Γ v).isSome = (Δ v).isSome) ∧
-      (∀ v E, Δ v = some E → ∃ E0, Γ v = some E0 ∧ E.mode = E0.mode ∧ E.ty = E0.ty ∧ (E0.fixed → E = E0)) ∧
-      DKeep Γ Δ [] ∧ DStay Γ Δ [] ∧ (FreshOK Γ → FreshOK Δ) := by
+    PanicPrem Γ Δ := by
   simp only [exitToB, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨⟨hwf, hnw⟩, hfr⟩, hall⟩ := h
   have hv : ∀ v, ((Γ v).isSome == (Δ v).isSome) = true ∧ _ := fun v => by
@@ -204,94 +121,392 @@ theorem exitToB_parts {D : List Var} {Γ Δ : Ctx}
       · exfalso; simp [hdb, hos] at h0
       · exact ⟨E, rfl, h0.1, h0.2⟩
 
-theorem exitToB_sound {P : Prog} {ξ : Exits} {D : List Var} {Γ Δ : Ctx} {F : List Var} {n : Nat}
-    (hs : Supported2 Γ D) (hsΔ : Supported2 Δ D) (h : exitToB D Γ Δ = true) (hx : ξ n Γ) :
-    StmtT P ξ Γ F (.exit n) Δ := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToB_parts hs hsΔ h
-  exact .exit (Or.inl hx) h1 h2 h3 h4 h5 h6 h7
+theorem exit_of_prem {P : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {n : Nat}
+    (hp : PanicPrem Γ Δ) (hx : ξ n Γ) : StmtT P ξ Γ F (.exit n) Δ :=
+  .exit (Or.inl hx) hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2.1 hp.2.2.2.2.2.1 hp.2.2.2.2.2.2
 
-/-- The context a loop ends in, for the block around it: where its first
-    exit of that block leaves from, or its own start when it has none. -/
-def loopEnd (Γ : Ctx) : Obl → Ctx
-  | [] => Γ
-  | (0, Γe) :: _ => Γe
-  | _ :: E => loopEnd Γ E
+theorem panic_of_prem {P : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var}
+    (hp : PanicPrem Γ Δ) : StmtT P ξ Γ F .panic Δ :=
+  .panic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2.1 hp.2.2.2.2.2.1 hp.2.2.2.2.2.2
 
-theorem loopEnd_supported {Γ : Ctx} {D : List Var} (hs : Supported2 Γ D) :
-    ∀ {E : Obl}, (∀ e ∈ E, Supported2 e.2 D) → Supported2 (loopEnd Γ E) D
+/-- Single-slot `exitTo` check on two `Option Entry` values. -/
+def exitToOpt (oΓ oΔ : Option Entry) : Bool :=
+  match oΔ, oΓ with
+  | some E, some E0 =>
+    decide (E.mode = E0.mode) && decide (E.ty = E0.ty) &&
+    (!fixedB E0 || decide (E = E0)) &&
+    (!(E.dbind && E.mode.ownSlot && (decide (E.ty ≠ .int) || decide (E.mode = .rootb))) ||
+      (E0.dbind && E0.mode.ownSlot && (decide (E0.ty ≠ .int) || decide (E0.mode = .rootb)) &&
+        E.vdeps.all fun d => d.kind.isName || decide (d ∈ E0.vdeps))) &&
+    (!(E0.dbind && E0.mode.ownSlot) || (E.dbind && E.mode.ownSlot))
+  | none, none => true
+  | _, _ => false
+
+theorem exitToOpt_sound {oΓ oΔ : Option Entry} (h : exitToOpt oΓ oΔ = true) :
+    oΓ.isSome = oΔ.isSome ∧
+    (∀ E, oΔ = some E → ∃ E0, oΓ = some E0 ∧ E.mode = E0.mode ∧ E.ty = E0.ty ∧ (E0.fixed → E = E0)) ∧
+    (∀ E, oΔ = some E → E.dbind = true → E.mode.ownSlot = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
+      ∃ E0, oΓ = some E0 ∧ E0.dbind = true ∧ E0.mode.ownSlot = true ∧
+        (E0.ty ≠ .int ∨ E0.mode = .rootb) ∧ ∀ d ∈ E.vdeps, d.kind.isName = false → d ∈ E0.vdeps) ∧
+    (∀ E0, oΓ = some E0 → E0.dbind = true → E0.mode.ownSlot = true →
+      ∃ E, oΔ = some E ∧ E.dbind = true ∧ E.mode.ownSlot = true) := by
+  cases oΔ with
+  | none =>
+    cases oΓ with
+    | none => exact ⟨rfl, fun _ h1 => (by cases h1), fun _ h1 => (by cases h1), fun _ h1 => (by cases h1)⟩
+    | some _ => simp [exitToOpt] at h
+  | some E =>
+    cases oΓ with
+    | none => simp [exitToOpt] at h
+    | some E0 =>
+      simp only [exitToOpt, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true',
+        List.all_eq_true] at h
+      obtain ⟨⟨⟨⟨hm, ht⟩, hf⟩, hk⟩, hst⟩ := h
+      refine ⟨rfl, fun E' hE' => ?_, fun E' hE' hdb hos hty => ?_, fun E0' hE0' hdb hos => ?_⟩
+      · cases hE'
+        refine ⟨E0, rfl, hm, ht, fun hfx => ?_⟩
+        rcases hf with h0 | h0
+        · exact absurd hfx (fixedB_sound h0)
+        · exact h0
+      · cases hE'
+        rcases hk with hk | hk
+        · exfalso; revert hk; simp [hdb, hos]; rcases hty with h0 | h0 <;> simp [h0]
+        · obtain ⟨⟨⟨hd0, ho0⟩, ht0⟩, hvd⟩ := hk
+          refine ⟨E0, rfl, hd0, ho0, ?_, fun d hd hn => ?_⟩
+          · rcases ht0 with h0 | h0
+            · exact Or.inl h0
+            · exact Or.inr h0
+          · have := hvd d hd; simp [hn] at this; exact this
+      · cases hE0'
+        rcases hst with h0 | h0
+        · exfalso; simp [hdb, hos] at h0
+        · exact ⟨E, rfl, h0.1, h0.2⟩
+
+/-- Simultaneous tree-walk entry check for `exitTo` / `panicTo`
+    (structurally recursive on the first tree so it reduces in the kernel). -/
+def exitToEntriesTree : CtxT Entry → CtxT Entry → Bool
+  | .empty, TΔ => allNoneTree TΔ
+  | .node v l r, .empty => v.isNone && allNoneTree l && allNoneTree r
+  | .node v1 l1 r1, .node v2 l2 r2 =>
+    exitToOpt v1 v2 && exitToEntriesTree l1 l2 && exitToEntriesTree r1 r2
+
+theorem exitToEntriesTree_sound : ∀ {TΓ TΔ : CtxT Entry}, exitToEntriesTree TΓ TΔ = true →
+    ∀ v, exitToOpt (TΓ.get v) (TΔ.get v) = true
+  | .empty, TΔ, h, v => by
+    have h2 := allNoneTree_sound h v
+    simp [CtxT.get, h2, exitToOpt]
+  | .node val l r, .empty, h, v => by
+    have h1 := allNoneTree_sound (T := .node val l r) h v
+    rw [h1]; rfl
+  | .node v1 l1 r1, .node v2 l2 r2, h, v => by
+    simp only [exitToEntriesTree, Bool.and_eq_true] at h
+    obtain ⟨⟨hv, hl⟩, hr⟩ := h
+    unfold CtxT.get
+    split
+    · exact hv
+    · split
+      · exact exitToEntriesTree_sound hl _
+      · exact exitToEntriesTree_sound hr _
+
+/-- Tree-native `exitToB` / `panicToB`. -/
+def exitToTree (TΓ TΔ : CtxT Entry) : Bool :=
+  wfTree TΔ && freshOKTree TΔ && exitToEntriesTree TΓ TΔ
+
+theorem exitToTree_parts {TΓ TΔ : CtxT Entry} (h : exitToTree TΓ TΔ = true) :
+    PanicPrem TΓ.get TΔ.get := by
+  simp only [exitToTree, Bool.and_eq_true] at h
+  obtain ⟨⟨hwf, hfr⟩, hent⟩ := h
+  obtain ⟨hcw, hnw⟩ := wfTree_sound hwf
+  have hall := fun v => exitToOpt_sound (exitToEntriesTree_sound hent v)
+  refine ⟨hcw, hnw, fun v => (hall v).1, fun v E hE => (hall v).2.1 E hE,
+    fun v E hE hdb hos hty _ => (hall v).2.2.1 E hE hdb hos hty,
+    fun v E0 hE0 hdb hos _ => (hall v).2.2.2 E0 hE0 hdb hos,
+    fun _ => freshOKTree_sound hfr⟩
+
+theorem exitToSelf_prem {T : CtxT Entry} (h : wfTree T = true) : PanicPrem T.get T.get := by
+  obtain ⟨hwf, hnw⟩ := wfTree_sound h
+  exact ⟨hwf, hnw, fun _ => rfl, fun _ E hE => ⟨E, hE, rfl, rfl, fun _ => rfl⟩,
+    DKeep.refl _ [], DStay.refl _ [], id⟩
+
+/-! ### Tree-backed exit obligations -/
+
+/-- Exit obligations with tree-backed contexts. -/
+abbrev OblT := List (Nat × CtxT Entry)
+
+def OblOKT (ξ : Exits) (E : OblT) : Prop := ∀ e ∈ E, ξ e.1 e.2.get
+
+/-- Insert an obligation at the front, dropping any later duplicate (same exit
+    depth and equal tree) so first-occurrence order is preserved for `loopEndT`. -/
+def addObl (e : Nat × CtxT Entry) (E : OblT) : OblT :=
+  e :: E.filter (fun e' => !(e'.1 == e.1 && e'.2.eq e.2))
+
+theorem addObl_supported {D : List Var} {e : Nat × CtxT Entry} {E : OblT}
+    (he : Supported2 e.2.get D) (hE : ∀ x ∈ E, Supported2 x.2.get D) :
+    ∀ x ∈ addObl e E, Supported2 x.2.get D := by
+  intro x hx
+  simp only [addObl, List.mem_cons, List.mem_filter] at hx
+  rcases hx with rfl | ⟨hx', _⟩
+  · exact he
+  · exact hE x hx'
+
+theorem addObl_ok {ξ : Exits} {e : Nat × CtxT Entry} {E : OblT}
+    (h : OblOKT ξ (addObl e E)) : ξ e.1 e.2.get ∧ OblOKT ξ E := by
+  have hhead : ξ e.1 e.2.get := h e (List.mem_cons_self ..)
+  refine ⟨hhead, fun x hx => ?_⟩
+  by_cases heq : (x.1 == e.1 && x.2.eq e.2) = true
+  · simp only [Bool.and_eq_true, beq_iff_eq] at heq
+    rw [heq.1, CtxT.eq_sound heq.2]
+    exact hhead
+  · have hkeep : (!(x.1 == e.1 && x.2.eq e.2)) = true := by simp [heq]
+    exact h x (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hx, hkeep⟩))
+
+theorem addObl_mem_tail {e x : Nat × CtxT Entry} {E : OblT} (hx : x ∈ E) :
+    ∃ x' ∈ addObl e E, x'.1 = x.1 ∧ x'.2.get = x.2.get := by
+  by_cases heq : (x.1 == e.1 && x.2.eq e.2) = true
+  · simp only [Bool.and_eq_true, beq_iff_eq] at heq
+    exact ⟨e, List.mem_cons_self .., heq.1.symm, (CtxT.eq_sound heq.2).symm⟩
+  · have hkeep : (!(x.1 == e.1 && x.2.eq e.2)) = true := by simp [heq]
+    exact ⟨x, List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hx, hkeep⟩), rfl, rfl⟩
+
+theorem addObl_mem_head {e : Nat × CtxT Entry} {E : OblT} :
+    e ∈ addObl e E :=
+  List.mem_cons_self ..
+
+/-- Merge two obligation lists, deduplicating equal `(depth, tree)` pairs. -/
+def mergeObl (E1 E2 : OblT) : OblT :=
+  match E1, E2 with
+  | [], _ => E2
+  | _, [] => E1
+  | _, _ => E1.foldr addObl E2
+
+theorem mergeObl_foldr_supported {D : List Var} : ∀ {E1 E2 : OblT},
+    (∀ e ∈ E1, Supported2 e.2.get D) → (∀ e ∈ E2, Supported2 e.2.get D) →
+    ∀ e ∈ E1.foldr addObl E2, Supported2 e.2.get D
+  | [], _, _, h2 => h2
+  | a :: _, _, h1, h2 =>
+    addObl_supported (h1 a (List.mem_cons_self ..))
+      (mergeObl_foldr_supported (fun e he => h1 e (List.mem_cons_of_mem _ he)) h2)
+
+theorem mergeObl_supported {D : List Var} {E1 E2 : OblT}
+    (h1 : ∀ e ∈ E1, Supported2 e.2.get D) (h2 : ∀ e ∈ E2, Supported2 e.2.get D) :
+    ∀ e ∈ mergeObl E1 E2, Supported2 e.2.get D := by
+  unfold mergeObl
+  cases E1 with
+  | nil => exact h2
+  | cons a t =>
+    cases E2 with
+    | nil => exact h1
+    | cons b u => exact mergeObl_foldr_supported h1 h2
+
+theorem mergeObl_foldr_ok {ξ : Exits} : ∀ {E1 E2 : OblT},
+    OblOKT ξ (E1.foldr addObl E2) → OblOKT ξ E1 ∧ OblOKT ξ E2
+  | [], _, h => ⟨fun _ he => (by cases he), h⟩
+  | a :: t, E2, h => by
+    obtain ⟨ha, hrest⟩ := addObl_ok h
+    obtain ⟨ht, h2⟩ := mergeObl_foldr_ok hrest
+    refine ⟨fun e he => ?_, h2⟩
+    rcases List.mem_cons.mp he with rfl | he'
+    · exact ha
+    · exact ht e he'
+
+theorem mergeObl_ok {ξ : Exits} {E1 E2 : OblT}
+    (h : OblOKT ξ (mergeObl E1 E2)) : OblOKT ξ E1 ∧ OblOKT ξ E2 := by
+  unfold mergeObl at h
+  cases E1 with
+  | nil => exact ⟨fun _ he => (by cases he), h⟩
+  | cons a t =>
+    cases E2 with
+    | nil => exact ⟨h, fun _ he => (by cases he)⟩
+    | cons b u => exact mergeObl_foldr_ok h
+
+theorem mergeObl_foldr_mem_right : ∀ {E1 E2 : OblT} {e : Nat × CtxT Entry},
+    e ∈ E2 → ∃ e' ∈ E1.foldr addObl E2, e'.1 = e.1 ∧ e'.2.get = e.2.get
+  | [], _, e, he => ⟨e, he, rfl, rfl⟩
+  | _ :: _, _, _, he => by
+    obtain ⟨e1, h1, hn1, hg1⟩ := mergeObl_foldr_mem_right he
+    obtain ⟨e2, h2, hn2, hg2⟩ := addObl_mem_tail h1
+    exact ⟨e2, h2, hn2.trans hn1, hg2.trans hg1⟩
+
+theorem mergeObl_mem_right {E1 E2 : OblT} {e : Nat × CtxT Entry}
+    (he : e ∈ E2) : ∃ e' ∈ mergeObl E1 E2, e'.1 = e.1 ∧ e'.2.get = e.2.get := by
+  unfold mergeObl
+  cases E1 with
+  | nil => exact ⟨e, he, rfl, rfl⟩
+  | cons _ _ =>
+    cases E2 with
+    | nil => cases he
+    | cons _ _ => exact mergeObl_foldr_mem_right he
+
+/-- Single-pass `oblUnder` on `OblT`: checks `EndOK` and leaves `x`'s scope
+    on each obligation via `exitScopeTree` (with `rootsT` skip and `kill`-elision),
+    deduplicating the resulting obligations. -/
+def oblUnderT (x : Var) : OblT → Option OblT
+  | [] => some []
+  | (n, T) :: rest =>
+    match exitScopeTree T x with
+    | some T' => (oblUnderT x rest).map (addObl (n, T'))
+    | none => none
+
+theorem oblUnderT_sound {x : Var} {D : List Var} : ∀ {E E' : OblT},
+    (∀ e ∈ E, Supported2 e.2.get D) → oblUnderT x E = some E' →
+    (∀ e ∈ E', Supported2 e.2.get D) ∧ ∀ ξ, OblOKT ξ E' → OblOKT (ξ.under x) E
+  | [], E', _, h => by
+    simp only [oblUnderT, Option.some.injEq] at h; subst h
+    exact ⟨fun _ he => (by cases he), fun _ _ _ he => (by cases he)⟩
+  | (n, T) :: rest, E', hE, h => by
+    unfold oblUnderT at h
+    split at h
+    · rename_i T' hT'
+      cases hrest : oblUnderT x rest with
+      | none => simp [hrest] at h
+      | some Erest =>
+        simp only [hrest, Option.map_some, Option.some.injEq] at h; subst h
+        obtain ⟨hend, hget⟩ := exitScopeTree_sound hT'
+        have hsT' : Supported2 T'.get D := by
+          rw [hget]; exact supported2_exitScope (hE (n, T) (List.mem_cons_self ..)) x
+        obtain ⟨hsR, hokR⟩ := oblUnderT_sound (fun e he => hE e (List.mem_cons_of_mem _ he)) hrest
+        refine ⟨addObl_supported hsT' hsR, fun ξ hξ e he => ?_⟩
+        obtain ⟨hhead, htail⟩ := addObl_ok hξ
+        rcases List.mem_cons.mp he with rfl | he'
+        · rw [hget] at hhead; exact ⟨hend, hhead⟩
+        · exact hokR ξ htail e he'
+    · cases h
+
+/-- Single-pass `oblUnderD` on `OblT` (for `letd`). -/
+def oblUnderDT (x : Var) : OblT → Option OblT
+  | [] => some []
+  | (n, T) :: rest =>
+    if underDB T.get x then
+      match exitScopeTree T x with
+      | some T' => (oblUnderDT x rest).map (addObl (n, T'))
+      | none => none
+    else none
+
+theorem oblUnderDT_sound {x : Var} {D : List Var} : ∀ {E E' : OblT},
+    (∀ e ∈ E, Supported2 e.2.get D) → oblUnderDT x E = some E' →
+    (∀ e ∈ E', Supported2 e.2.get D) ∧ ∀ ξ, OblOKT ξ E' → OblOKT (ξ.underD x) E
+  | [], E', _, h => by
+    simp only [oblUnderDT, Option.some.injEq] at h; subst h
+    exact ⟨fun _ he => (by cases he), fun _ _ _ he => (by cases he)⟩
+  | (n, T) :: rest, E', hE, h => by
+    unfold oblUnderDT at h
+    split at h
+    · rename_i hud
+      split at h
+      · rename_i T' hT'
+        cases hrest : oblUnderDT x rest with
+        | none => simp [hrest] at h
+        | some Erest =>
+          simp only [hrest, Option.map_some, Option.some.injEq] at h; subst h
+          obtain ⟨hend, hget⟩ := exitScopeTree_sound hT'
+          have hsT' : Supported2 T'.get D := by
+            rw [hget]; exact supported2_exitScope (hE (n, T) (List.mem_cons_self ..)) x
+          obtain ⟨hsR, hokR⟩ := oblUnderDT_sound (fun e he => hE e (List.mem_cons_of_mem _ he)) hrest
+          refine ⟨addObl_supported hsT' hsR, fun ξ hξ e he => ?_⟩
+          obtain ⟨hhead, htail⟩ := addObl_ok hξ
+          rcases List.mem_cons.mp he with rfl | he'
+          · rw [hget] at hhead; exact ⟨hend, underDB_sound hud, hhead⟩
+          · exact hokR ξ htail e he'
+      · cases h
+    · cases h
+
+def oblBlkOKT (TΔ : CtxT Entry) (E : OblT) : Bool :=
+  E.all fun e => e.1 != 0 || e.2.eq TΔ
+
+def oblBlkT (E : OblT) : OblT := E.filterMap fun e => match e.1 with
+  | 0 => none
+  | n + 1 => some (n, e.2)
+
+theorem oblBlkT_supported {D : List Var} {E : OblT} (hE : ∀ e ∈ E, Supported2 e.2.get D) :
+    ∀ e ∈ oblBlkT E, Supported2 e.2.get D := by
+  intro e he
+  obtain ⟨e', he', hm⟩ := List.mem_filterMap.mp he
+  cases hn : e'.1 with
+  | zero => simp [hn] at hm
+  | succ m => simp only [hn, Option.some.injEq] at hm; subst hm; exact hE e' he'
+
+theorem oblBlkT_ok {ξ : Exits} {TΔ : CtxT Entry} {E : OblT}
+    (hb : oblBlkOKT TΔ E = true) (h : OblOKT ξ (oblBlkT E)) :
+    OblOKT (ξ.blk TΔ.get) E := by
+  intro ⟨n, Te⟩ he
+  cases n with
+  | zero =>
+    have := List.all_eq_true.mp hb _ he
+    simp only [bne_self_eq_false, Bool.false_or] at this
+    exact Or.inl (CtxT.eq_sound this)
+  | succ m =>
+    exact h (m, Te) (List.mem_filterMap.mpr ⟨(m + 1, Te), he, rfl⟩)
+
+theorem oblBlkT_noZero {ξ : Exits} {Δ : Ctx} {E : OblT}
+    (hz : ∀ e ∈ E, e.1 ≠ 0) (h : OblOKT ξ (oblBlkT E)) :
+    OblOKT (ξ.blk Δ) E := by
+  intro ⟨n, Te⟩ he
+  cases n with
+  | zero => exact absurd rfl (hz _ he)
+  | succ m => exact h (m, Te) (List.mem_filterMap.mpr ⟨(m + 1, Te), he, rfl⟩)
+
+def blkJoinT (TΔ : CtxT Entry) : OblT → CtxT Entry
+  | [] => TΔ
+  | (0, Te) :: E => blkJoinT (joinCandTree TΔ Te) E
+  | _ :: E => blkJoinT TΔ E
+
+theorem blkJoinT_supported {D : List Var} {TΔ : CtxT Entry} (hΔ : Supported2 TΔ.get D) :
+    ∀ {E : OblT}, Supported2 (blkJoinT TΔ E).get D
+  | [] => hΔ
+  | (0, _) :: E => blkJoinT_supported (E := E) (joinCandTree_supported hΔ)
+  | (_ + 1, _) :: E => blkJoinT_supported (E := E) hΔ
+
+def oblBlkWkT (TΔ : CtxT Entry) (E : OblT) : Bool :=
+  E.all fun e => e.1 != 0 || weaker2Tree e.2 TΔ
+
+theorem oblBlkWkT_ok {ξ : Exits} {TΔ : CtxT Entry} {E : OblT}
+    (hb : oblBlkWkT TΔ E = true) (h : OblOKT ξ (oblBlkT E)) :
+    OblOKT (ξ.blk TΔ.get) E := by
+  intro ⟨n, Te⟩ he
+  cases n with
+  | zero =>
+    have := List.all_eq_true.mp hb _ he
+    simp only [bne_self_eq_false, Bool.false_or] at this
+    exact Or.inr (weaker2Tree_sound this)
+  | succ m =>
+    exact h (m, Te) (List.mem_filterMap.mpr ⟨(m + 1, Te), he, rfl⟩)
+
+def loopEndT (T : CtxT Entry) : OblT → CtxT Entry
+  | [] => T
+  | (0, Te) :: _ => Te
+  | _ :: E => loopEndT T E
+
+theorem loopEndT_supported {T : CtxT Entry} {D : List Var} (hs : Supported2 T.get D) :
+    ∀ {E : OblT}, (∀ e ∈ E, Supported2 e.2.get D) → Supported2 (loopEndT T E).get D
   | [], _ => hs
-  | (0, Γe) :: E, h => h (0, Γe) (List.mem_cons_self ..)
-  | (_ + 1, _) :: E, h => loopEnd_supported (E := E) hs (fun e he => h e (List.mem_cons_of_mem _ he))
+  | (0, Te) :: _, h => h (0, Te) (List.mem_cons_self ..)
+  | (_ + 1, _) :: E, h => loopEndT_supported (E := E) hs (fun e he => h e (List.mem_cons_of_mem _ he))
 
-/-- The statement contains an `exit`. `checkStmt2` decides no exit, so it
-    refuses every such statement: `checkX` does not ask it first (`pre2`),
-    and a binding's body is not scanned once per binding around an exit
-    (github#2242's review, A2Exit l.204). -/
-def hasExit : Stmt → Bool
-  | .exit _ => true
-  | .seq a b => hasExit a || hasExit b
-  | .ite _ a b => hasExit a || hasExit b
-  | .letv _ _ s | .letcall _ _ _ s | .while _ s | .scope _ s | .rbind _ s | .frozen _ s
-  | .letrec _ _ s | .catchR _ _ s | .unpair _ _ _ s | .callc _ _ _ _ _ s | .letd _ _ _ s
-  | .scopeD _ _ s | .withLock _ _ s | .scopeL _ _ _ s | .withElem _ _ _ s | .callcE _ _ _ _ s
-  | .block s | .loop s | .takeB _ _ _ s => hasExit s
-  | .skip | .assign _ _ | .push _ _ | .free _ | .panic | .edit _ _ _ | .insert _ _ _ => false
-
-/-- The statement contains a `loop` (whose weakening round is handled by
-    `checkX` rather than `checkStmt2`). -/
-def hasLoop : Stmt → Bool
-  | .loop _ => true
-  | .seq a b => hasLoop a || hasLoop b
-  | .ite _ a b => hasLoop a || hasLoop b
-  | .letv _ _ s | .letcall _ _ _ s | .while _ s | .scope _ s | .rbind _ s | .frozen _ s
-  | .letrec _ _ s | .catchR _ _ s | .unpair _ _ _ s | .callc _ _ _ _ _ s | .letd _ _ _ s
-  | .scopeD _ _ s | .withLock _ _ s | .scopeL _ _ _ s | .withElem _ _ _ s | .callcE _ _ _ _ s
-  | .block s | .takeB _ _ _ s => hasLoop s
-  | .exit _ | .skip | .assign _ _ | .push _ _ | .free _ | .panic | .edit _ _ _ | .insert _ _ _ => false
-
-/-- `checkStmt2T` (wrapped to `Ctx`), asked only of a statement with no `exit`:
-    `some (some Δ)` means accepted, `some none` means refused (with no `loop`
-    needing `checkX`'s weakening round, so `checkX` stops immediately), `none`
-    means `checkX` is needed. -/
-def pre2T (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List Var) (Γ : Ctx) (F : List Var) (s : Stmt) :
-    Option (Option Ctx) :=
-  if hasExit s then none
-  else match checkStmt2T P RT C D (tblOf D Γ) F s with
-    | some TΔ => some (some TΔ.get)
-    | none => if hasLoop s then none else some none
-
-theorem pre2T_some {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List Var} {Γ : Ctx} {F : List Var} {s : Stmt}
-    {Δ : Ctx} (h : pre2T P RT C D Γ F s = some (some Δ)) :
-    ∃ TΔ, checkStmt2T P RT C D (tblOf D Γ) F s = some TΔ ∧ Δ = TΔ.get := by
-  unfold pre2T at h
-  split at h
-  · cases h
-  · split at h
-    · rename_i TΔ hT
-      simp only [Option.some.injEq] at h
-      exact ⟨TΔ, hT, h.symm⟩
-    · split at h <;> cases h
-
-/-- What `checkX` finds: the end context, the obligations on the exits
-    context, and, for a statement that ends in an exit, that exit's depth
-    and the context it leaves from (so a branch may end it elsewhere). -/
+/-- What `checkX` finds (function-context view, kept for external signature). -/
 structure XR where
   Δ : Ctx
   E : Obl
   tail : Option (Nat × Ctx)
 
-/-- AGORA-994: the exit a block ends in, one level up: its body's, when the
-    body ends in an exit further out and has no exit of the block's own. -/
-def blkTail (r : XR) : Option (Nat × Ctx) :=
+/-- What `checkXTc` finds (tree-backed). -/
+structure XRT where
+  Δ : CtxT Entry
+  E : OblT
+  tail : Option (Nat × CtxT Entry)
+
+def XRT.toXR (r : XRT) : XR :=
+  ⟨r.Δ.get, r.E.map (fun e => (e.1, e.2.get)), r.tail.map (fun t => (t.1, t.2.get))⟩
+
+def blkTailT (r : XRT) : Option (Nat × CtxT Entry) :=
   match r.tail with
-  | some (m + 1, Γe) => if r.E.all (fun e => e.1 != 0) then some (m, Γe) else none
+  | some (m + 1, Te) => if r.E.all (fun e => e.1 != 0) then some (m, Te) else none
   | _ => none
 
-theorem blkTail_some {r : XR} {n : Nat} {Γe : Ctx} (h : blkTail r = some (n, Γe)) :
-    r.tail = some (n + 1, Γe) ∧ ∀ e ∈ r.E, e.1 ≠ 0 := by
-  unfold blkTail at h
+theorem blkTailT_some {r : XRT} {n : Nat} {Te : CtxT Entry} (h : blkTailT r = some (n, Te)) :
+    r.tail = some (n + 1, Te) ∧ ∀ e ∈ r.E, e.1 ≠ 0 := by
+  unfold blkTailT at h
   split at h
-  · rename_i m Γ0 ht
+  · rename_i m T0 ht
     split at h
     · rename_i hall
       simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
@@ -301,589 +516,559 @@ theorem blkTail_some {r : XR} {n : Nat} {Γe : Ctx} (h : blkTail r = some (n, Γ
     · cases h
   · cases h
 
-def checkXT (P : Prog) (RT : RhsTreeDec) (R : RhsDec) (C : CallDec) (D : List Var) : Ctx → List Var → Stmt → Option XR
-  | Γ, _, .exit n => if exitToB D Γ Γ then some ⟨Γ, [(n, Γ)], some (n, Γ)⟩ else none
-  | Γ, F, .seq a b =>
-    match pre2T P RT C D Γ F (.seq a b) with
-    | some (some Δ) => some ⟨Δ, [], none⟩
-    | some none => none
-    | none =>
-      if b.src then
-        match checkXT P RT R C D Γ F a with
-        | some ra =>
-          match checkXT P RT R C D ra.Δ F b with
-          | some rb => some ⟨rb.Δ, ra.E ++ rb.E, rb.tail⟩
+/-- AGORA-1053: single-pass tree-backed statement + exit checker.
+    `chk = false` means the whole statement has already passed `Stmt.src`, so
+    sub-statements skip redundant `Stmt.src` walks (as in `checkStmt2Tc`).
+    No `pre2T` / `hasExit` / `hasLoop` scans are performed. -/
+def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List Var) :
+    CtxT Entry → List Var → Stmt → Option XRT
+  | T, _, .exit n => if wfTree T then some ⟨T, [(n, T)], some (n, T)⟩ else none
+  | T, F, .seq a b =>
+    if !chk || b.src then
+      match checkXTc chk P RT C D T F a with
+      | some ra =>
+        if ra.E.isEmpty then checkXTc chk P RT C D ra.Δ F b
+        else match checkXTc chk P RT C D ra.Δ F b with
+          | some rb => some ⟨rb.Δ, mergeObl ra.E rb.E, rb.tail⟩
           | none => none
-        | none => none
-      else none
-  | Γ, F, .block s =>
-    match pre2T P RT C D Γ F (.block s) with
-    | some (some Δ) => some ⟨Δ, [], none⟩
-    | some none => none
-    | none =>
-      match checkXT P RT R C D Γ F s with
-      | some r =>
-        if oblBlkOKB D r.Δ r.E then
-          -- (AGORA-994: a body with no exit of the block's own that ends in an
-          -- exit further out makes the block end in it, one level up)
-          some ⟨r.Δ, oblBlk r.E, blkTail r⟩
-        -- (AGORA-980 follow-up: an exit of the block from a context the end
-        -- may be weakened to, `Exits.blk`: the end joined with the exits',
-        -- as an `ite`'s arms are; a `return` from inside a loop beside a
-        -- fall-off result)
-        else if ctxWF2B D Γ && nameWFB D Γ && weaker2B D r.Δ (blkJoin r.Δ r.E) &&
-            oblBlkWkB D (blkJoin r.Δ r.E) r.E then
-          some ⟨blkJoin r.Δ r.E, oblBlk r.E, none⟩
-        else none
       | none => none
-  | Γ, F, .ite c a b =>
-    match pre2T P RT C D Γ F (.ite c a b) with
-    | some (some Δ) => some ⟨Δ, [], none⟩
-    | some none => none
-    | none =>
-      if a.src ∧ b.src ∧ checkExpr2 Γ c then
-        match checkXT P RT R C D Γ F a, checkXT P RT R C D Γ F b with
-        | some ra, some rb =>
-          if D.all (fun v => ra.Δ v == rb.Δ v) then some ⟨ra.Δ, ra.E ++ rb.E, none⟩
-          -- (a direct panic arm first, into the other arm's end, as
-          -- checkStmt2's: an exit arm's own obligation stays as it is;
-          -- github#2242's review)
-          else if isPanic a && panicToB D Γ rb.Δ then some ⟨rb.Δ, ra.E ++ rb.E, none⟩
-          else if isPanic b && panicToB D Γ ra.Δ then some ⟨ra.Δ, ra.E ++ rb.E, none⟩
-          else match ra.tail, rb.tail with
-            -- (both arms end in an exit and the first leaves the innermost
-            -- block: that block's end is its context, so the second arm is
-            -- retargeted there first, not the first to the second's;
-            -- github#2242's review, A2Exit l.193)
-            | some (0, Γea), some (_, Γeb) =>
-              if exitToB D Γeb ra.Δ then some ⟨ra.Δ, ra.E ++ rb.E, none⟩
-              else if exitToB D Γea rb.Δ then some ⟨rb.Δ, ra.E ++ rb.E, none⟩ else none
-            | some (_, Γe), _ => if exitToB D Γe rb.Δ then some ⟨rb.Δ, ra.E ++ rb.E, none⟩ else none
-            | none, some (_, Γe) => if exitToB D Γe ra.Δ then some ⟨ra.Δ, ra.E ++ rb.E, none⟩ else none
-            -- (C7w: the arms' ends joined by weakening, as `checkStmt2`'s)
-            | none, none =>
-              match joinIte2 D Γ ra.Δ rb.Δ with
-              | some J => some ⟨J, ra.E ++ rb.E, none⟩
-              | none => none
-        | _, _ => none
-      else none
-  | Γ, F, .letv x r s =>
-    match pre2T P RT C D Γ F (.letv x r s) with
-    | some (some Δ) => some ⟨Δ, [], none⟩
-    | some none => none
-    | none =>
-      if s.src ∧ Γ x = none ∧ x ∉ F then
-        match R Γ F r with
-        | some (E, Γ1) =>
-          if decide (E.mode = .own → E.ty.holdsDtor = false) then
-            match checkXT P RT R C D (setE Γ1 x E) F s with
-            | some rs =>
-              if rs.E.all (fun e => endOK2B D e.2 x) then
-                match exitScopeStep D rs.Δ x with
-                | some Δ' => some ⟨Δ', oblUnder x rs.E, none⟩
-                | none => none
-              else none
-            | none => none
-          else none
-        | none => none
-      else none
-  | Γ, F, .scope x s =>
-    -- (a run-time scope's body may exit: each exit ends `x`'s scope as its
-    -- end does; github#2242's review)
-    match pre2T P RT C D Γ F (.scope x s) with
-    | some (some Δ) => some ⟨Δ, [], none⟩
-    | some none => none
-    | none =>
-      match Γ x with
-      | some E =>
-        if decide (E.mode ≠ .rootb) && decide (x ∉ F) then
-          match checkXT P RT R C D Γ F s with
-          | some rs =>
-            if endOK2B D rs.Δ x && rs.E.all (fun e => endOK2B D e.2 x) then
-              some ⟨exitScope x rs.Δ, oblUnder x rs.E, none⟩
-            else none
-          | none => none
+    else none
+  | T, F, .block s =>
+    match checkXTc chk P RT C D T F s with
+    | some r =>
+      if oblBlkOKT r.Δ r.E then
+        some ⟨r.Δ, oblBlkT r.E, blkTailT r⟩
+      else
+        let TJ := blkJoinT r.Δ r.E
+        if wfTree T && weaker2Tree r.Δ TJ && oblBlkWkT TJ r.E then
+          some ⟨TJ, oblBlkT r.E, none⟩
         else none
-      | none => none
-  | Γ, F, .letd x f r s =>
-    -- (a destructor frame's body may exit: each exit ends `x`'s scope as its
-    -- end does, under `Exits.underD`; AGORA-975)
-    match pre2T P RT C D Γ F (.letd x f r s) with
-    | some (some Δ) => some ⟨Δ, [], none⟩
-    | some none => none
-    | none =>
-      if s.src ∧ Γ x = none ∧ x ∉ F ∧ x ∉ s.assigns then
-        match R Γ F r with
-        | some (E, Γ1) =>
-          match letdTys f E.ty with
-          | some (t, τ) =>
-            if decide (E.mode = .own) && t.isStruct && !t.hasFn &&
-                letdFnB P f t E.ty x s && takeOKB P Γ r then
-              match checkXT P RT R C D (setE Γ1 x (Entry.arm { E with ty := τ, held := E.held })) F s with
-              | some rs =>
-                if endOK2B D rs.Δ x && rs.E.all (fun e => endOK2B D e.2 x && underDB e.2 x) then
-                  some ⟨exitScope x rs.Δ, oblUnder x rs.E, none⟩
-                else none
-              | none => none
-            else none
-          | none => none
-        | none => none
-      else none
-  | Γ, F, .letcall x f args s =>
-    match pre2T P RT C D Γ F (.letcall x f args s) with
-    | some (some Δ) => some ⟨Δ, [], none⟩
-    | some none => none
-    | none =>
-      if s.src ∧ Γ x = none ∧ x ∉ F ∧ dtorHeadB P f x s then
-        match C Γ F f args with
-        | some (E, Γ1) =>
-          match checkXT P RT R C D (ctxOfTbl <| settleL2 D (x :: args) (setE Γ1 x E)) F s with
-          | some rs =>
-            if endOK2B D rs.Δ x && rs.E.all (fun e => endOK2B D e.2 x) then
-              some ⟨exitScope x rs.Δ, oblUnder x rs.E, none⟩
-            else none
-          | none => none
-        | none => none
-      else none
-  | Γ, F, .loop s =>
-    match pre2T P RT C D Γ F (.loop s) with
-    | some (some Δ) => some ⟨Δ, [], none⟩
-    | some none => none
-    | none =>
-      if s.src then
-        match checkXT P RT R C D Γ F s with
-        | some rs =>
-          if D.all (fun v => rs.Δ v == Γ v) && exitToB D Γ (loopEnd Γ rs.E) then
-            some ⟨loopEnd Γ rs.E, rs.E, none⟩
-          -- (C7w: a round that ends weaker than it started, a binding moved
-          -- and given back, or not: the loop runs from the join of both)
-          else if weaker2B D Γ (ctxOfList (joinTbl D Γ rs.Δ)) then
-            match checkXT P RT R C D (ctxOfList (joinTbl D Γ rs.Δ)) F s with
-            | some rj =>
-              if weaker2B D (ctxOfList (joinTbl D Γ rs.Δ)) (ctxOfList (joinTbl D Γ rs.Δ)) && weaker2B D rj.Δ (ctxOfList (joinTbl D Γ rs.Δ)) &&
-                  exitToB D (ctxOfList (joinTbl D Γ rs.Δ)) (loopEnd (ctxOfList (joinTbl D Γ rs.Δ)) rj.E) then
-                some ⟨loopEnd (ctxOfList (joinTbl D Γ rs.Δ)) rj.E, rj.E, none⟩
-              else none
-            | none => none
-          else none
-        | none => none
-      else none
-  | Γ, F, s =>
-    match checkStmt2T P RT C D (tblOf D Γ) F s with
-    | some TΔ => some ⟨TΔ.get, [], none⟩
     | none => none
+  | T, F, .ite c a b =>
+    if (!chk || a.src) ∧ (!chk || b.src) ∧ checkExpr2 T.get c then
+      match checkXTc chk P RT C D T F a, checkXTc chk P RT C D T F b with
+      | some ra, some rb =>
+        let E := mergeObl ra.E rb.E
+        if ra.Δ.eq rb.Δ then some ⟨ra.Δ, E, none⟩
+        else if isPanic a && exitToTree T rb.Δ then some ⟨rb.Δ, E, none⟩
+        else if isPanic b && exitToTree T ra.Δ then some ⟨ra.Δ, E, none⟩
+        else match ra.tail, rb.tail with
+          | some (0, Tea), some (_, Teb) =>
+            if exitToTree Teb ra.Δ then some ⟨ra.Δ, E, none⟩
+            else if exitToTree Tea rb.Δ then some ⟨rb.Δ, E, none⟩ else none
+          | some (_, Te), _ => if exitToTree Te rb.Δ then some ⟨rb.Δ, E, none⟩ else none
+          | none, some (_, Te) => if exitToTree Te ra.Δ then some ⟨ra.Δ, E, none⟩ else none
+          | none, none =>
+            match joinIte2Tree T ra.Δ rb.Δ with
+            | some TJ => some ⟨TJ, E, none⟩
+            | none => none
+      | _, _ => none
+    else none
+  | T, F, .letv x r s =>
+    if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F then
+      match RT T F r with
+      | some (E, T1) =>
+        if decide (E.mode = .own → E.ty.holdsDtor = false) then
+          match checkXTc chk P RT C D (T1.set x (some E)) F s with
+          | some rs =>
+            match oblUnderT x rs.E with
+            | some E' =>
+              match exitScopeTree rs.Δ x with
+              | some TΔ' => some ⟨TΔ', E', none⟩
+              | none => none
+            | none => none
+          | none => none
+        else none
+      | none => none
+    else none
+  | T, F, .scope x s =>
+    match T.get x with
+    | some E =>
+      if decide (E.mode ≠ .rootb) && decide (x ∉ F) then
+        match checkXTc chk P RT C D T F s with
+        | some rs =>
+          match oblUnderT x rs.E with
+          | some E' =>
+            match exitScopeTree rs.Δ x with
+            | some TΔ' => some ⟨TΔ', E', none⟩
+            | none => none
+          | none => none
+        | none => none
+      else none
+    | none => none
+  | T, F, .letd x f r s =>
+    if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ x ∉ s.assigns then
+      match RT T F r with
+      | some (E, T1) =>
+        match letdTys f E.ty with
+        | some (t, τ) =>
+          if decide (E.mode = .own) && t.isStruct && !t.hasFn &&
+              letdFnB P f t E.ty x s && takeOKB P T.get r then
+            match checkXTc chk P RT C D (T1.set x (some (Entry.arm { E with ty := τ, held := E.held }))) F s with
+            | some rs =>
+              match oblUnderDT x rs.E with
+              | some E' =>
+                match exitScopeTree rs.Δ x with
+                | some TΔ' => some ⟨TΔ', E', none⟩
+                | none => none
+              | none => none
+            | none => none
+          else none
+        | none => none
+      | none => none
+    else none
+  | T, F, .letcall x f args s =>
+    if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s then
+      match C T.get F f args with
+      | some (E, Γ1) =>
+        match checkXTc chk P RT C D (settleL2 D (x :: args) (setE Γ1 x E)) F s with
+        | some rs =>
+          match oblUnderT x rs.E with
+          | some E' =>
+            match exitScopeTree rs.Δ x with
+            | some TΔ' => some ⟨TΔ', E', none⟩
+            | none => none
+          | none => none
+        | none => none
+      | none => none
+    else none
+  | T, F, .loop s =>
+    if !chk || s.src then
+      match checkXTc chk P RT C D T F s with
+      | some rs =>
+        let Tle := loopEndT T rs.E
+        if rs.Δ.eq T && exitToTree T Tle then
+          some ⟨Tle, rs.E, none⟩
+        else
+          let TJ := joinCandTree T rs.Δ
+          if weaker2Tree T TJ then
+            match checkXTc chk P RT C D TJ F s with
+            | some rj =>
+              let Tjle := loopEndT TJ rj.E
+              if weaker2Tree TJ TJ && weaker2Tree rj.Δ TJ && exitToTree TJ Tjle then
+                some ⟨Tjle, rj.E, none⟩
+              else none
+            | none => none
+          else none
+      | none => none
+    else none
+  | T, F, s =>
+    match checkStmt2Tc chk P RT C D T F s with
+    | some TΔ => some ⟨TΔ, [], none⟩
+    | none => none
+
+def checkXT (P : Prog) (RT : RhsTreeDec) (_R : RhsDec) (C : CallDec) (D : List Var)
+    (Γ : Ctx) (F : List Var) (s : Stmt) : Option XR :=
+  (checkXTc (!s.src) P RT C D (tblOf D Γ) F s).map XRT.toXR
 
 def checkX (P : Prog) (R : RhsDec) (C : CallDec) (D : List Var) : Ctx → List Var → Stmt → Option XR :=
   checkXT P (rhsTreeOf D R) R C D
 
-/-- What `checkX` proves of a statement. -/
+/-- What `checkX` proves of a statement (function-context view). -/
 def XSound (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (s : Stmt) (r : XR) : Prop :=
   Supported2 r.Δ D ∧ (∀ e ∈ r.E, Supported2 e.2 D) ∧ (∀ ξ, OblOK ξ r.E → StmtT P ξ Γ F s r.Δ) ∧
     ∀ n Γe, r.tail = some (n, Γe) → Supported2 Γe D ∧ (n, Γe) ∈ r.E ∧
       ∀ Δ', Supported2 Δ' D → exitToB D Γe Δ' = true → ∀ ξ, OblOK ξ r.E → StmtT P ξ Γ F s Δ'
 
-theorem xsound_of_check2 {P : Prog} {R : RhsDec} {C : CallDec} {D : List Var} (hR : R.OK D) (hC : C.OK P D)
-    {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (hs : Supported2 Γ D) (hD : ∀ v ∈ s.vars, v ∈ D)
-    (h : checkStmt2 P R C D Γ F s = some Δ) : XSound P D Γ F s ⟨Δ, [], none⟩ := by
-  refine ⟨(checkStmt2_sound hR hC (ξ := .none) hs hD h).2, fun e he => (by cases he),
-    fun ξ _ => (checkStmt2_sound hR hC hs hD h).1, fun n Γe ht => (by cases ht)⟩
+/-- What `checkXTc` proves of a statement (tree-backed view). -/
+def XSoundT (P : Prog) (D : List Var) (T : CtxT Entry) (F : List Var) (s : Stmt) (r : XRT) : Prop :=
+  Supported2 r.Δ.get D ∧ (∀ e ∈ r.E, Supported2 e.2.get D) ∧
+    (∀ ξ, OblOKT ξ r.E → StmtT P ξ T.get F s r.Δ.get) ∧
+    ∀ n Te, r.tail = some (n, Te) → Supported2 Te.get D ∧ (∃ e ∈ r.E, e.1 = n ∧ e.2.get = Te.get) ∧
+      ∀ Δ', PanicPrem Te.get Δ' → ∀ ξ, OblOKT ξ r.E → StmtT P ξ T.get F s Δ'
 
-theorem xsound_of_check2T {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List Var} (hRT : RT.OK D) (hC : C.OK P D)
-    {Γ : Ctx} {F : List Var} {s : Stmt} {TΔ : CtxT Entry} (hs : Supported2 Γ D) (hD : ∀ v ∈ s.vars, v ∈ D)
-    (h : checkStmt2T P RT C D (tblOf D Γ) F s = some TΔ) : XSound P D Γ F s ⟨TΔ.get, [], none⟩ := by
-  have hself : (tblOf D Γ).get = Γ := ctxOfTbl_self hs
-  have hsT : Supported2 (tblOf D Γ).get D := by rwa [hself]
-  refine ⟨(checkStmt2T_sound hRT hC (ξ := .none) hsT hD h).2, fun e he => (by cases he),
-    fun ξ _ => ?_, fun n Γe ht => (by cases ht)⟩
-  have ht := (checkStmt2T_sound hRT hC (ξ := ξ) hsT hD h).1
-  rwa [hself] at ht
-
-theorem xsound_of_pre2T {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List Var} (hRT : RT.OK D) (hC : C.OK P D)
-    {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (hs : Supported2 Γ D) (hD : ∀ v ∈ s.vars, v ∈ D)
-    (h : pre2T P RT C D Γ F s = some (some Δ)) : XSound P D Γ F s ⟨Δ, [], none⟩ := by
-  obtain ⟨TΔ, hT, rfl⟩ := pre2T_some h
-  exact xsound_of_check2T hRT hC hs hD hT
-
-theorem checkXT_sound {P : Prog} {RT : RhsTreeDec} {R : RhsDec} {C : CallDec} {D : List Var}
-    (hRT : RT.OK D) (hR : R.OK D) (hC : C.OK P D) :
-    ∀ {s : Stmt} {Γ : Ctx} {F : List Var} {r : XR}, Supported2 Γ D → (∀ v ∈ s.vars, v ∈ D) →
-      checkXT P RT R C D Γ F s = some r → XSound P D Γ F s r := by
+theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List Var}
+    (hRT : RT.OK D) (hC : C.OK P D) :
+    ∀ {s : Stmt} {T : CtxT Entry} {F : List Var} {r : XRT},
+      (chk = true ∨ s.src = true) → Supported2 T.get D → (∀ v ∈ s.vars, v ∈ D) →
+      checkXTc chk P RT C D T F s = some r → XSoundT P D T F s r := by
   intro s
   induction s with
   | exit n =>
-    intro Γ F r hs hD h
-    simp only [checkXT] at h
+    intro T F r _ hs _ h
+    simp only [checkXTc] at h
     split at h
-    · rename_i hx
+    · rename_i hwf
       simp only [Option.some.injEq] at h; subst h
-      refine ⟨hs, fun e he => ?_, fun ξ hξ => exitToB_sound hs hs hx (hξ _ (List.mem_singleton_self _)),
-        fun n' Γe ht => ?_⟩
+      refine ⟨hs, fun e he => ?_, fun ξ hξ => exit_of_prem (exitToSelf_prem hwf) (hξ _ (List.mem_singleton_self _)),
+        fun n' Te ht => ?_⟩
       · simp only [List.mem_singleton] at he; subst he; exact hs
       · simp only [Option.some.injEq, Prod.mk.injEq] at ht; obtain ⟨rfl, rfl⟩ := ht
-        exact ⟨hs, List.mem_singleton_self _, fun Δ' hΔ' hto ξ hξ =>
-          exitToB_sound hs hΔ' hto (hξ _ (List.mem_singleton_self _))⟩
+        exact ⟨hs, ⟨(n, T), List.mem_singleton_self _, rfl, rfl⟩, fun Δ' hprem ξ hξ =>
+          exit_of_prem hprem (hξ _ (List.mem_singleton_self _))⟩
     · cases h
   | seq a b iha ihb =>
-    intro Γ F r hs hD h
-    simp only [checkXT] at h
+    intro T F r hck hs hD h
+    simp only [checkXTc] at h
     split at h
-    · rename_i Δ h0
-      simp only [Option.some.injEq] at h; subst h
-      exact xsound_of_pre2T hRT hC hs hD h0
-    · cases h
-    · split at h
-      · rename_i hsrc
+    · rename_i hsrc0
+      have hsrc := chkSrc hsrc0 (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.2))
+      split at h
+      · rename_i ra hra
         split at h
-        · rename_i ra hra
-          split at h
+        · rename_i hempty
+          have hEa : ra.E = [] := by cases h0 : ra.E <;> simp [h0] at hempty ⊢
+          obtain ⟨sa, _, ta, _⟩ := iha (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.1))
+            hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hra
+          obtain ⟨sb, eb, tb, tlb⟩ := ihb (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.2))
+            sa (fun v hv => hD v (by simp [Stmt.vars, hv])) h
+          refine ⟨sb, eb, fun ξ hξ => ?_, fun n Te ht => ?_⟩
+          · exact .seq hsrc (ta ξ (fun _ he => by rw [hEa] at he; cases he)) (tb ξ hξ)
+          · obtain ⟨hse, hm, hre⟩ := tlb n Te ht
+            exact ⟨hse, hm, fun Δ' hprem ξ hξ =>
+              .seq hsrc (ta ξ (fun _ he => by rw [hEa] at he; cases he)) (hre Δ' hprem ξ hξ)⟩
+        · split at h
           · rename_i rb hrb
             simp only [Option.some.injEq] at h; subst h
-            obtain ⟨sa, ea, ta, _⟩ := iha hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hra
-            obtain ⟨sb, eb, tb, tlb⟩ := ihb sa (fun v hv => hD v (by simp [Stmt.vars, hv])) hrb
-            refine ⟨sb, fun e he => ?_, fun ξ hξ => ?_, fun n Γe ht => ?_⟩
-            · rcases List.mem_append.mp he with he | he
-              · exact ea e he
-              · exact eb e he
-            · obtain ⟨h1, h2⟩ := OblOK.append hξ
+            obtain ⟨sa, ea, ta, _⟩ := iha (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.1))
+              hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hra
+            obtain ⟨sb, eb, tb, tlb⟩ := ihb (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.2))
+              sa (fun v hv => hD v (by simp [Stmt.vars, hv])) hrb
+            refine ⟨sb, mergeObl_supported ea eb, fun ξ hξ => ?_, fun n Te ht => ?_⟩
+            · obtain ⟨h1, h2⟩ := mergeObl_ok hξ
               exact .seq hsrc (ta ξ h1) (tb ξ h2)
-            · obtain ⟨hse, hm, hre⟩ := tlb n Γe ht
-              refine ⟨hse, List.mem_append_right _ hm, fun Δ' hs' hto ξ hξ => ?_⟩
-              obtain ⟨h1, h2⟩ := OblOK.append hξ
-              exact .seq hsrc (ta ξ h1) (hre Δ' hs' hto ξ h2)
+            · obtain ⟨hse, ⟨e0, hm, hn0, hg0⟩, hre⟩ := tlb n Te ht
+              obtain ⟨e1, hm1, hn1, hg1⟩ := mergeObl_mem_right hm
+              refine ⟨hse, ⟨e1, hm1, hn1.trans hn0, hg1.trans hg0⟩, fun Δ' hprem ξ hξ => ?_⟩
+              obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+              exact .seq hsrc (ta ξ h1) (hre Δ' hprem ξ h2)
           · cases h
-        · cases h
       · cases h
+    · cases h
   | block s ih =>
-    intro Γ F r hs hD h
-    simp only [checkXT] at h
+    intro T F r hck hs hD h
+    simp only [checkXTc] at h
     split at h
-    · rename_i Δ h0
-      simp only [Option.some.injEq] at h; subst h
-      exact xsound_of_pre2T hRT hC hs hD h0
-    · cases h
-    · split at h
-      · rename_i r0 hr0
-        split at h
-        · rename_i hb
+    · rename_i r0 hr0
+      obtain ⟨s0, e0, t0, tl0⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+        hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr0
+      split at h
+      · rename_i hb
+        simp only [Option.some.injEq] at h; subst h
+        refine ⟨s0, oblBlkT_supported e0, fun ξ hξ => .block (t0 _ (oblBlkT_ok hb hξ)), fun n Te ht => ?_⟩
+        obtain ⟨ht0, hz⟩ := blkTailT_some ht
+        obtain ⟨sT, ⟨e0, hmem, hn0, hg0⟩, hre⟩ := tl0 (n + 1) Te ht0
+        refine ⟨sT, ⟨(n, e0.2), List.mem_filterMap.mpr ⟨e0, hmem, by simp [hn0]⟩, rfl, hg0⟩, fun Δ' hprem ξ hξ => ?_⟩
+        exact .block (hre Δ' hprem _ (oblBlkT_noZero hz hξ))
+      · split at h
+        · rename_i hj
+          simp only [Bool.and_eq_true] at hj
+          obtain ⟨⟨hwfT, hwk⟩, hbw⟩ := hj
           simp only [Option.some.injEq] at h; subst h
-          obtain ⟨s0, e0, t0, tl0⟩ := ih hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr0
-          refine ⟨s0, fun e he => ?_, fun ξ hξ => .block (t0 _ (oblBlk_ok s0 e0 hb hξ)), fun n Γe ht => ?_⟩
-          · obtain ⟨e', he', hm⟩ := List.mem_filterMap.mp he
-            cases hn : e'.1 with
-            | zero => simp [hn] at hm
-            | succ m =>
-              simp only [hn, Option.some.injEq] at hm; subst hm
-              exact e0 e' he'
-          · -- the block ends in its body's exit, one level up
-            obtain ⟨ht0, hz⟩ := blkTail_some ht
-            obtain ⟨sΓ, hmem, hre⟩ := tl0 (n + 1) Γe ht0
-            refine ⟨sΓ, List.mem_filterMap.mpr ⟨(n + 1, Γe), hmem, rfl⟩, fun Δ' hΔ' hto ξ hξ => ?_⟩
-            exact .block (hre Δ' hΔ' hto _ (oblBlk_noZero hz hξ))
-        · split at h
-          · rename_i hj
-            simp only [Bool.and_eq_true] at hj
-            obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hj
-            simp only [Option.some.injEq] at h; subst h
-            obtain ⟨s0, e0, t0, _⟩ := ih hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr0
-            have sj := blkJoin_supported (E := r0.E) s0
-            have wΓ := weaker_self2 hs h1 h2
-            refine ⟨sj, fun e he => ?_, fun ξ hξ =>
-              .block (.sub wΓ (t0 _ (oblBlkWk_ok sj e0 h4 hξ)) (Or.inr (weaker2B_sound s0 sj h3))),
-              fun n Γe ht => (by cases ht)⟩
-            obtain ⟨e', he', hm⟩ := List.mem_filterMap.mp he
-            cases hn : e'.1 with
-            | zero => simp [hn] at hm
-            | succ m =>
-              simp only [hn, Option.some.injEq] at hm; subst hm
-              exact e0 e' he'
-          · cases h
-      · cases h
-  | ite c a b iha ihb =>
-    intro Γ F r hs hD h
-    simp only [checkXT] at h
-    split at h
-    · rename_i Δ h0
-      simp only [Option.some.injEq] at h; subst h
-      exact xsound_of_pre2T hRT hC hs hD h0
+          have sj := blkJoinT_supported (E := r0.E) s0
+          obtain ⟨hcw, hnw⟩ := wfTree_sound hwfT
+          exact ⟨sj, oblBlkT_supported e0, fun ξ hξ =>
+            .block (.sub (Weaker.refl hcw hnw) (t0 _ (oblBlkWkT_ok hbw hξ)) (Or.inr (weaker2Tree_sound hwk))),
+            fun _ _ ht => by cases ht⟩
+        · cases h
     · cases h
-    · split at h
-      · rename_i hc
-        obtain ⟨ha, hb, hce⟩ := hc
+  | ite c a b iha ihb =>
+    intro T F r hck hs hD h
+    simp only [checkXTc] at h
+    split at h
+    · rename_i hc
+      obtain ⟨ha0, hb0, hce⟩ := hc
+      have ha := chkSrc ha0 (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.1))
+      have hb := chkSrc hb0 (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.2))
+      split at h
+      · rename_i ra rb hra hrb
+        obtain ⟨sa, ea, ta, tla⟩ := iha (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.1))
+          hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hra
+        obtain ⟨sb, eb, tb, tlb⟩ := ihb (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.2))
+          hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hrb
+        have hE := mergeObl_supported ea eb
         split at h
-        · rename_i ra rb hra hrb
-          obtain ⟨sa, ea, ta, tla⟩ := iha hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hra
-          obtain ⟨sb, eb, tb, tlb⟩ := ihb hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hrb
-          have hE : ∀ e ∈ ra.E ++ rb.E, Supported2 e.2 D := fun e he => by
-            rcases List.mem_append.mp he with he | he
-            · exact ea e he
-            · exact eb e he
-          split at h
-          · rename_i hag
+        · rename_i hag
+          simp only [Option.some.injEq] at h; subst h
+          have heq := CtxT.eq_sound hag
+          refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+          obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+          exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (heq ▸ tb ξ h2)
+        · split at h
+          · rename_i hp
+            simp only [Bool.and_eq_true] at hp
             simp only [Option.some.injEq] at h; subst h
-            have heq := eq_of_agree2 sa sb hag
-            refine ⟨sa, hE, fun ξ hξ => ?_, fun n Γe ht => (by cases ht)⟩
-            obtain ⟨h1, h2⟩ := OblOK.append hξ
-            exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (heq ▸ tb ξ h2)
+            have hap := isPanic_eq hp.1; subst hap
+            refine ⟨sb, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+            obtain ⟨_, h2⟩ := mergeObl_ok hξ
+            exact .ite ha hb (checkExpr2_sound hce) (panic_of_prem (exitToTree_parts hp.2)) (tb ξ h2)
           · split at h
-            · rename_i hp
+            · rename_i _ hp
               simp only [Bool.and_eq_true] at hp
               simp only [Option.some.injEq] at h; subst h
-              have hap := isPanic_eq hp.1
-              subst hap
-              refine ⟨sb, hE, fun ξ hξ => ?_, fun n Γe ht => (by cases ht)⟩
-              obtain ⟨_, h2⟩ := OblOK.append hξ
-              exact .ite ha hb (checkExpr2_sound hce) (panicToB_sound hs sb hp.2) (tb ξ h2)
+              have hbp := isPanic_eq hp.1; subst hbp
+              refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+              obtain ⟨h1, _⟩ := mergeObl_ok hξ
+              exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (panic_of_prem (exitToTree_parts hp.2))
             · split at h
-              · rename_i _ hp
-                simp only [Bool.and_eq_true] at hp
-                simp only [Option.some.injEq] at h; subst h
-                have hbp := isPanic_eq hp.1
-                subst hbp
-                refine ⟨sa, hE, fun ξ hξ => ?_, fun n Γe ht => (by cases ht)⟩
-                obtain ⟨h1, _⟩ := OblOK.append hξ
-                exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (panicToB_sound hs sa hp.2)
-              · split at h
-                · rename_i Γea m Γeb hta htb
-                  split at h
-                  · rename_i hto
-                    simp only [Option.some.injEq] at h; subst h
-                    obtain ⟨_, _, hre⟩ := tlb m Γeb htb
-                    refine ⟨sa, hE, fun ξ hξ => ?_, fun n' Γe' ht => (by cases ht)⟩
-                    obtain ⟨h1, h2⟩ := OblOK.append hξ
-                    exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (hre ra.Δ sa hto ξ h2)
-                  · split at h
-                    · rename_i _ hto
-                      simp only [Option.some.injEq] at h; subst h
-                      obtain ⟨_, _, hre⟩ := tla 0 Γea hta
-                      refine ⟨sb, hE, fun ξ hξ => ?_, fun n' Γe' ht => (by cases ht)⟩
-                      obtain ⟨h1, h2⟩ := OblOK.append hξ
-                      exact .ite ha hb (checkExpr2_sound hce) (hre rb.Δ sb hto ξ h1) (tb ξ h2)
-                    · cases h
-                · rename_i n Γe hta _
-                  split at h
-                  · rename_i hto
-                    simp only [Option.some.injEq] at h; subst h
-                    obtain ⟨hse, _, hre⟩ := tla n Γe hta
-                    refine ⟨sb, hE, fun ξ hξ => ?_, fun n' Γe' ht => (by cases ht)⟩
-                    obtain ⟨h1, h2⟩ := OblOK.append hξ
-                    exact .ite ha hb (checkExpr2_sound hce) (hre rb.Δ sb hto ξ h1) (tb ξ h2)
-                  · cases h
-                · rename_i n Γe hta htb
-                  split at h
-                  · rename_i hto
-                    simp only [Option.some.injEq] at h; subst h
-                    obtain ⟨hse, _, hre⟩ := tlb n Γe htb
-                    refine ⟨sa, hE, fun ξ hξ => ?_, fun n' Γe' ht => (by cases ht)⟩
-                    obtain ⟨h1, h2⟩ := OblOK.append hξ
-                    exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (hre ra.Δ sa hto ξ h2)
-                  · cases h
+              · rename_i Tea m Teb hta htb
+                split at h
+                · rename_i hto
+                  simp only [Option.some.injEq] at h; subst h
+                  obtain ⟨_, _, hre⟩ := tlb m Teb htb
+                  refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                  obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+                  exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (hre ra.Δ.get (exitToTree_parts hto) ξ h2)
                 · split at h
-                  · rename_i J hj
+                  · rename_i _ hto
                     simp only [Option.some.injEq] at h; subst h
-                    obtain ⟨sj, wΓ, wa, wb⟩ := joinIte2_sound hs sa sb hj
-                    refine ⟨sj, hE, fun ξ hξ => ?_, fun n' Γe' ht => (by cases ht)⟩
-                    obtain ⟨k1, k2⟩ := OblOK.append hξ
-                    exact .ite ha hb (checkExpr2_sound hce)
-                      (.sub wΓ (ta ξ k1) (Or.inr wa))
-                      (.sub wΓ (tb ξ k2) (Or.inr wb))
+                    obtain ⟨_, _, hre⟩ := tla 0 Tea hta
+                    refine ⟨sb, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                    obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+                    exact .ite ha hb (checkExpr2_sound hce) (hre rb.Δ.get (exitToTree_parts hto) ξ h1) (tb ξ h2)
                   · cases h
-        · cases h
+              · rename_i n Te hta _
+                split at h
+                · rename_i hto
+                  simp only [Option.some.injEq] at h; subst h
+                  obtain ⟨_, _, hre⟩ := tla n Te hta
+                  refine ⟨sb, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                  obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+                  exact .ite ha hb (checkExpr2_sound hce) (hre rb.Δ.get (exitToTree_parts hto) ξ h1) (tb ξ h2)
+                · cases h
+              · rename_i n Te hta htb
+                split at h
+                · rename_i hto
+                  simp only [Option.some.injEq] at h; subst h
+                  obtain ⟨_, _, hre⟩ := tlb n Te htb
+                  refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                  obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+                  exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (hre ra.Δ.get (exitToTree_parts hto) ξ h2)
+                · cases h
+              · split at h
+                · rename_i TJ hj
+                  simp only [Option.some.injEq] at h; subst h
+                  obtain ⟨sj, wΓ, wa, wb⟩ := joinIte2Tree_sound sa hj
+                  refine ⟨sj, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                  obtain ⟨k1, k2⟩ := mergeObl_ok hξ
+                  exact .ite ha hb (checkExpr2_sound hce)
+                    (.sub wΓ (ta ξ k1) (Or.inr wa))
+                    (.sub wΓ (tb ξ k2) (Or.inr wb))
+                · cases h
       · cases h
+    · cases h
   | letv x r s ih =>
-    intro Γ F rr hs hD h
-    simp only [checkXT] at h
+    intro T F rr hck hs hD h
+    simp only [checkXTc] at h
     split at h
-    · rename_i Δ h0
-      simp only [Option.some.injEq] at h; subst h
-      exact xsound_of_pre2T hRT hC hs hD h0
-    · cases h
-    · split at h
-      · rename_i hc
-        obtain ⟨hsrc, hx, hF⟩ := hc
+    · rename_i hc
+      obtain ⟨hsrc0, hx, hF⟩ := hc
+      have hsrc := chkSrc hsrc0 (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+      split at h
+      · rename_i E T1 hr
         split at h
-        · rename_i E Γ1 hr
+        · rename_i hnd
           split at h
-          · rename_i hnd
+          · rename_i rs hrs
             split at h
-            · rename_i rs hrs
+            · rename_i E' hE'
               split at h
-              · rename_i hendE
-                split at h
-                · rename_i Δ' hstep
-                  simp only [Option.some.injEq] at h; subst h
-                  obtain ⟨hrt, hs1⟩ := hR Γ F r E Γ1 hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr
-                  obtain ⟨s0, e0, t0, _⟩ := ih (supported2_setE hs1 (hD x (by simp [Stmt.vars])) E)
-                    (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
-                  obtain ⟨hend, rfl⟩ := exitScopeStep_sound s0 hstep
-                  refine ⟨supported2_exitScope s0 x, fun e he => ?_, fun ξ hξ => ?_, fun n Γe ht => (by cases ht)⟩
-                  · obtain ⟨e', he', rfl⟩ := List.mem_map.mp he
-                    exact supported2_exitScope (e0 e' he') x
-                  · exact .letv hsrc hx hF hrt (t0 _ (oblUnder_ok e0 hendE hξ)) hend
-                      (of_decide_eq_true hnd)
-                · cases h
+              · rename_i TΔ' hstep
+                simp only [Option.some.injEq] at h; subst h
+                obtain ⟨hrt, hs1⟩ := hRT T F r E T1 hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr
+                have hset : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
+                have hs2 : Supported2 (T1.set x (some E)).get D := by
+                  rw [hset]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
+                obtain ⟨s0, e0, t0, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+                  hs2 (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
+                obtain ⟨heE', hokE'⟩ := oblUnderT_sound e0 hE'
+                obtain ⟨hend, hΔ⟩ := exitScopeTree_sound hstep
+                unfold XSoundT; simp only [hΔ]
+                refine ⟨supported2_exitScope s0 x, heE', fun ξ hξ => ?_, fun _ _ ht => (by cases ht)⟩
+                have t0' := t0 _ (hokE' ξ hξ)
+                rw [hset] at t0'
+                exact .letv hsrc hx hF hrt t0' hend (of_decide_eq_true hnd)
               · cases h
             · cases h
           · cases h
         · cases h
       · cases h
+    · cases h
   | scope x s ih =>
-    intro Γ F rr hs hD h
-    simp only [checkXT] at h
+    intro T F rr hck hs hD h
+    simp only [checkXTc] at h
     split at h
-    · rename_i Δ h0
-      simp only [Option.some.injEq] at h; subst h
-      exact xsound_of_pre2T hRT hC hs hD h0
-    · cases h
-    · split at h
-      · rename_i E hE
-        split at h
-        · rename_i hc
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-          split at h
-          · rename_i rs hrs
-            split at h
-            · rename_i he
-              simp only [Option.some.injEq] at h; subst h
-              simp only [Bool.and_eq_true] at he
-              obtain ⟨hend, hendE⟩ := he
-              obtain ⟨s0, e0, t0, _⟩ := ih hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
-              refine ⟨supported2_exitScope s0 x, fun e he => ?_, fun ξ hξ => ?_, fun n Γe ht => (by cases ht)⟩
-              · obtain ⟨e', he', rfl⟩ := List.mem_map.mp he
-                exact supported2_exitScope (e0 e' he') x
-              · exact .scope ⟨E, hE, hc.1⟩ hc.2 (t0 _ (oblUnder_ok e0 hendE hξ)) (endOK2B_sound s0 hend)
-            · cases h
-          · cases h
-        · cases h
-      · cases h
-  | letd x f r s ih =>
-    intro Γ F rr hs hD h
-    simp only [checkXT] at h
-    split at h
-    · rename_i Δ h0
-      simp only [Option.some.injEq] at h; subst h
-      exact xsound_of_pre2T hRT hC hs hD h0
-    · cases h
-    · split at h
+    · rename_i E hE
+      split at h
       · rename_i hc
-        obtain ⟨hsrc, hx, hF, hna⟩ := hc
-        split at h
-        · rename_i E Γ1 hr
-          split at h
-          · rename_i t τ hty
-            split at h
-            · rename_i hc2
-              simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hc2
-              obtain ⟨⟨⟨⟨hm, hst⟩, hfn⟩, hdt⟩, htk⟩ := hc2
-              split at h
-              · rename_i rs hrs
-                split at h
-                · rename_i he
-                  simp only [Option.some.injEq] at h; subst h
-                  simp only [Bool.and_eq_true] at he
-                  obtain ⟨hend, hendE⟩ := he
-                  obtain ⟨hrt, hs1⟩ := hR Γ F r E Γ1 hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr
-                  obtain ⟨s0, e0, t0, _⟩ := ih (supported2_setE hs1 (hD x (by simp [Stmt.vars])) _)
-                    (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
-                  refine ⟨supported2_exitScope s0 x, fun e he => ?_, fun ξ hξ => ?_, fun n Γe ht => (by cases ht)⟩
-                  · obtain ⟨e', he', rfl⟩ := List.mem_map.mp he
-                    exact supported2_exitScope (e0 e' he') x
-                  · exact .letd hsrc hx hF hrt hm (letdTys_sound hty) hst hfn
-                      ⟨letdFnB_sound hdt, takeOKB_sound htk⟩ (HeldUp.refl Γ1 E)
-                      (t0 _ (oblUnderD_ok e0 hendE hξ)) (endOK2B_sound s0 hend) hna
-                · cases h
-              · cases h
-            · cases h
-          · cases h
-        · cases h
-      · cases h
-  | letcall x f args s ih =>
-    intro Γ F rr hs hD h
-    simp only [checkXT] at h
-    split at h
-    · rename_i Δ h0
-      simp only [Option.some.injEq] at h; subst h
-      exact xsound_of_pre2T hRT hC hs hD h0
-    · cases h
-    · split at h
-      · rename_i hc
-        obtain ⟨hsrc, hx, hF, hdk⟩ := hc
-        split at h
-        · rename_i E Γ1 hcall
-          split at h
-          · rename_i rs hrs
-            split at h
-            · rename_i he
-              simp only [Option.some.injEq] at h; subst h
-              simp only [Bool.and_eq_true] at he
-              obtain ⟨hend, hendE⟩ := he
-              obtain ⟨hct, hs1⟩ := hC Γ F f args E Γ1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
-              have hs2 := supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
-              obtain ⟨s0, e0, t0, _⟩ := ih (settleL2_supported _)
-                (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
-              refine ⟨supported2_exitScope s0 x, fun e he => ?_, fun ξ hξ => ?_, fun n Γe ht => (by cases ht)⟩
-              · obtain ⟨e', he', rfl⟩ := List.mem_map.mp he
-                exact supported2_exitScope (e0 e' he') x
-              · exact .letcall hsrc hx hF hct (stmtT_settleIn2 hs2 _ (t0 _ (oblUnder_ok e0 hendE hξ)))
-                  (endOK2B_sound s0 hend)
-                  (dtorHeadB_sound hdk)
-            · cases h
-          · cases h
-        · cases h
-      · cases h
-  | loop s ih =>
-    intro Γ F r hs hD h
-    simp only [checkXT] at h
-    split at h
-    · rename_i Δ h0
-      simp only [Option.some.injEq] at h; subst h
-      exact xsound_of_pre2T hRT hC hs hD h0
-    · cases h
-    · split at h
-      · rename_i hsrc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
         split at h
         · rename_i rs hrs
           split at h
-          · rename_i hc
-            simp only [Bool.and_eq_true] at hc
-            obtain ⟨hag, hto⟩ := hc
-            simp only [Option.some.injEq] at h; subst h
-            obtain ⟨s0, e0, t0, _⟩ := ih hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
-            have heq := eq_of_agree2 s0 hs hag
-            have hsl := loopEnd_supported hs e0
-            obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToB_parts hs hsl hto
-            refine ⟨hsl, e0, fun ξ hξ => ?_, fun n Γe ht => (by cases ht)⟩
-            exact .loop hsrc (heq ▸ t0 ξ hξ) h1 h2 h3 h4 h5 h6 h7
-          · split at h
-            · rename_i hwj
+          · rename_i E' hE'
+            split at h
+            · rename_i TΔ' hstep
+              simp only [Option.some.injEq] at h; subst h
+              obtain ⟨s0, e0, t0, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h))
+                hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
+              obtain ⟨heE', hokE'⟩ := oblUnderT_sound e0 hE'
+              obtain ⟨hend, hΔ⟩ := exitScopeTree_sound hstep
+              unfold XSoundT; simp only [hΔ]
+              exact ⟨supported2_exitScope s0 x, heE',
+                fun ξ hξ => .scope ⟨E, hE, hc.1⟩ hc.2 (t0 _ (hokE' ξ hξ)) hend,
+                fun _ _ ht => (by cases ht)⟩
+            · cases h
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  | letd x f r s ih =>
+    intro T F rr hck hs hD h
+    simp only [checkXTc] at h
+    split at h
+    · rename_i hc
+      obtain ⟨hsrc0, hx, hF, hna⟩ := hc
+      have hsrc := chkSrc hsrc0 (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+      split at h
+      · rename_i E T1 hr
+        split at h
+        · rename_i t τ hty
+          split at h
+          · rename_i hc2
+            simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hc2
+            obtain ⟨⟨⟨⟨hm, hst⟩, hfn⟩, hdt⟩, htk⟩ := hc2
+            split at h
+            · rename_i rs hrs
               split at h
-              · rename_i rj hrj
+              · rename_i E' hE'
                 split at h
-                · rename_i hc
-                  simp only [Bool.and_eq_true] at hc
-                  obtain ⟨⟨hjj, hwd⟩, hto⟩ := hc
+                · rename_i TΔ' hstep
                   simp only [Option.some.injEq] at h; subst h
-                  have sJ := joinTbl_supported D Γ rs.Δ
-                  obtain ⟨s0, e0, t0, _⟩ := ih sJ (fun v hv => hD v (by simp [Stmt.vars, hv])) hrj
-                  have hsl := loopEnd_supported sJ e0
-                  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToB_parts sJ hsl hto
-                  refine ⟨hsl, e0, fun ξ hξ => ?_, fun n Γe ht => (by cases ht)⟩
-                  exact .sub (weaker2B_sound hs sJ hwj)
-                    (.loop hsrc (.sub (weaker2B_sound sJ sJ hjj) (t0 ξ hξ)
-                      (Or.inr (weaker2B_sound s0 sJ hwd))) h1 h2 h3 h4 h5 h6 h7)
-                    (Or.inl rfl)
+                  obtain ⟨hrt, hs1⟩ := hRT T F r E T1 hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr
+                  have hset : (T1.set x (some (Entry.arm { E with ty := τ, held := E.held }))).get =
+                      setE T1.get x (Entry.arm { E with ty := τ, held := E.held }) := set_get_eq_upd
+                  have hs2 : Supported2 (T1.set x (some (Entry.arm { E with ty := τ, held := E.held }))).get D := by
+                    rw [hset]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) _
+                  obtain ⟨s0, e0, t0, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+                    hs2 (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
+                  obtain ⟨heE', hokE'⟩ := oblUnderDT_sound e0 hE'
+                  obtain ⟨hend, hΔ⟩ := exitScopeTree_sound hstep
+                  unfold XSoundT; simp only [hΔ]
+                  refine ⟨supported2_exitScope s0 x, heE', fun ξ hξ => ?_, fun _ _ ht => (by cases ht)⟩
+                  have t0' := t0 _ (hokE' ξ hξ)
+                  rw [hset] at t0'
+                  exact .letd hsrc hx hF hrt hm (letdTys_sound hty) hst hfn
+                    ⟨letdFnB_sound hdt, takeOKB_sound htk⟩ (HeldUp.refl T1.get E)
+                    t0' hend hna
                 · cases h
               · cases h
             · cases h
+          · cases h
         · cases h
       · cases h
+    · cases h
+  | letcall x f args s ih =>
+    intro T F rr hck hs hD h
+    simp only [checkXTc] at h
+    split at h
+    · rename_i hc
+      obtain ⟨hsrc0, hx, hF, hdk⟩ := hc
+      have hsrc := chkSrc hsrc0 (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+      split at h
+      · rename_i E Γ1 hcall
+        split at h
+        · rename_i rs hrs
+          split at h
+          · rename_i E' hE'
+            split at h
+            · rename_i TΔ' hstep
+              simp only [Option.some.injEq] at h; subst h
+              obtain ⟨hct, hs1⟩ := hC T.get F f args E Γ1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
+              have hs2 := supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
+              obtain ⟨s0, e0, t0, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+                (settleL2_supported _) (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
+              obtain ⟨heE', hokE'⟩ := oblUnderT_sound e0 hE'
+              obtain ⟨hend, hΔ⟩ := exitScopeTree_sound hstep
+              unfold XSoundT; simp only [hΔ]
+              exact ⟨supported2_exitScope s0 x, heE',
+                fun ξ hξ => .letcall hsrc hx hF hct (stmtT_settleIn2 hs2 _ (t0 _ (hokE' ξ hξ))) hend
+                  (dtorHeadB_sound hdk),
+                fun _ _ ht => (by cases ht)⟩
+            · cases h
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  | loop s ih =>
+    intro T F r hck hs hD h
+    simp only [checkXTc] at h
+    split at h
+    · rename_i hsrc0
+      have hsrc := chkSrc hsrc0 (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+      split at h
+      · rename_i rs hrs
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true] at hc
+          obtain ⟨hag, hto⟩ := hc
+          simp only [Option.some.injEq] at h; subst h
+          obtain ⟨_, e0, t0, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+            hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
+          have heq := CtxT.eq_sound hag
+          have hsl := loopEndT_supported hs e0
+          obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToTree_parts hto
+          refine ⟨hsl, e0, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+          exact .loop hsrc (heq ▸ t0 ξ hξ) h1 h2 h3 h4 h5 h6 h7
+        · split at h
+          · rename_i hwj
+            split at h
+            · rename_i rj hrj
+              split at h
+              · rename_i hc
+                simp only [Bool.and_eq_true] at hc
+                obtain ⟨⟨hjj, hwd⟩, hto⟩ := hc
+                simp only [Option.some.injEq] at h; subst h
+                have sJ := joinCandTree_supported (Tb := rs.Δ) hs
+                obtain ⟨_, e0, t0, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+                  sJ (fun v hv => hD v (by simp [Stmt.vars, hv])) hrj
+                have hsl := loopEndT_supported sJ e0
+                obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToTree_parts hto
+                refine ⟨hsl, e0, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                exact .sub (weaker2Tree_sound hwj)
+                  (.loop hsrc (.sub (weaker2Tree_sound hjj) (t0 ξ hξ)
+                    (Or.inr (weaker2Tree_sound hwd))) h1 h2 h3 h4 h5 h6 h7)
+                  (Or.inl rfl)
+              · cases h
+            · cases h
+          · cases h
+      · cases h
+    · cases h
   | _ =>
-    intro Γ F r hs hD h
-    simp only [checkXT] at h
+    intro T F r hck hs hD h
+    simp only [checkXTc] at h
     split at h
     · rename_i TΔ h0
       simp only [Option.some.injEq] at h; subst h
-      exact xsound_of_check2T hRT hC hs hD h0
+      refine ⟨(checkStmt2Tc_sound hRT hC (ξ := .none) hck hs hD h0).2, fun _ he => (by cases he),
+        fun ξ _ => (checkStmt2Tc_sound hRT hC hck hs hD h0).1, fun _ _ ht => (by cases ht)⟩
     · cases h
+
+theorem checkXT_sound {P : Prog} {RT : RhsTreeDec} {R : RhsDec} {C : CallDec} {D : List Var}
+    (hRT : RT.OK D) (_hR : R.OK D) (hC : C.OK P D) :
+    ∀ {s : Stmt} {Γ : Ctx} {F : List Var} {r : XR}, Supported2 Γ D → (∀ v ∈ s.vars, v ∈ D) →
+      checkXT P RT R C D Γ F s = some r → XSound P D Γ F s r := by
+  intro s Γ F r hs hD h
+  unfold checkXT at h
+  cases hT : checkXTc (!s.src) P RT C D (tblOf D Γ) F s with
+  | none => simp [hT] at h
+  | some rt =>
+    simp only [hT, Option.map_some, Option.some.injEq] at h; subst h
+    have hself : (tblOf D Γ).get = Γ := ctxOfTbl_self hs
+    have hsT : Supported2 (tblOf D Γ).get D := by rwa [hself]
+    have hck : (!s.src) = true ∨ s.src = true := by cases s.src <;> simp
+    obtain ⟨hΔ, hE, hst, htl⟩ := checkXTc_sound hRT hC hck hsT hD hT
+    rw [hself] at hst
+    refine ⟨hΔ, fun e he => ?_, fun ξ hξ => hst ξ (fun e he => hξ (e.1, e.2.get) (List.mem_map.mpr ⟨e, he, rfl⟩)),
+      fun n Γe ht => ?_⟩
+    · obtain ⟨e', he', rfl⟩ := List.mem_map.mp he
+      exact hE e' he'
+    · simp only [XRT.toXR, Option.map_eq_some_iff] at ht
+      obtain ⟨⟨n', Te⟩, hte, heq⟩ := ht
+      simp only [Prod.mk.injEq] at heq; obtain ⟨rfl, rfl⟩ := heq
+      obtain ⟨hsTe, ⟨e0, hmem, hn0, hg0⟩, hre⟩ := htl n' Te hte
+      refine ⟨hsTe, List.mem_map.mpr ⟨e0, hmem, by simp [hn0, hg0]⟩, fun Δ' hΔ' hto ξ hξ => ?_⟩
+      have := hre Δ' (exitToB_parts hsTe hΔ' hto) ξ (fun e he => hξ (e.1, e.2.get) (List.mem_map.mpr ⟨e, he, rfl⟩))
+      rwa [hself] at this
 
 theorem checkX_sound {P : Prog} {R : RhsDec} {C : CallDec} {D : List Var} (hR : R.OK D) (hC : C.OK P D) :
     ∀ {s : Stmt} {Γ : Ctx} {F : List Var} {r : XR}, Supported2 Γ D → (∀ v ∈ s.vars, v ∈ D) →

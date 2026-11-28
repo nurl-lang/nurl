@@ -756,6 +756,18 @@ if [ "$lrc" = 0 ] && grep -q "M.safe proved" "$L/out" && grep -q "term: Cert.ela
     && ( cd "$L" && "$C" verify long.cert --formal "$ROOT/formal" > "$L/vout" 2>&1 ); then
     ok "a function of 3000 statements: accepted, its term the kernel's (Cert.elab), and it verifies"
 else bad "a function of 3000 statements (certify rc $lrc)"; tail -5 "$L/out"; tail -5 "$L/vout" 2> /dev/null; fi
+# AGORA-1053: a generated function of 2000 statements with an early return
+# every 10 (200 early returns) certifies in the kernel profile, its term the
+# kernel's, and verifies. checkXTc runs directly on CtxT with deduplicated
+# obligations (OblT), memoized wfSimpleT/freshSimpleT skips, single-pass
+# Stmt.src, and tail-recursive seq when the left side has no obligations.
+LE="$P/long_exit"; rm -rf "$LE"; mkdir -p "$LE"
+awk -v n=2000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) { print "    = x + x 1"; if (k % 10 == 9) print "    ? == x " k*7+3 " { ^ x } {}" } print "    ^ x"; print "}" }' > "$LE/main.nu"
+( cd "$LE" && "$C" certify main.nu "${CA[@]}" --out "$LE/long_exit.cert" > "$LE/out" 2>&1 ); lerc=$?
+if [ "$lerc" = 0 ] && grep -q "M.safe proved" "$LE/out" && grep -q "term: Cert.elab" "$LE/out" \
+    && ( cd "$LE" && "$C" verify long_exit.cert --formal "$ROOT/formal" > "$LE/vout" 2>&1 ); then
+    ok "a function of 2000 statements with an early return every 10: accepted, its term the kernel's (Cert.elab), and it verifies"
+else bad "a function of 2000 statements with early returns (certify rc $lerc)"; tail -5 "$LE/out"; tail -5 "$LE/vout" 2> /dev/null; fi
 # Lean's explanation of a failed decision fails on this term too: the
 # refusal is proved by the kernel in a run of its own, not read off a message.
 "$C" certify compiler/tests/option_payload_chain_forty_deep_compiles_fast.nu "${CA[@]}" --out "$D/ref.cert" > "$D/rout" 2>&1; rrc=$?
