@@ -133,7 +133,30 @@
       "additionalProperties": false,
       "properties": {
         "path": {
-          "type": "string"
+          "$ref": "#/$defs/name"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))[^/\\\\:]+(?:/[^/\\\\:]+)*$",
+      "description": "A source file's name, as nurlc gives it (AGORA-1032): stdlib/... for the library, else relative to the program's root, '/' between its parts, none of them empty, '.' or '..', and no '\\' or ':'. A bundle names no machine's paths."
+    },
+    "binfile": {
+      "type": "object",
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(?!\\.\\.?$)[^/\\\\:]+$",
+          "description": "the binary's file name only, no directory"
         },
         "sha256": {
           "$ref": "#/$defs/sha256"
@@ -178,7 +201,7 @@
       "additionalProperties": false,
       "properties": {
         "source": {
-          "type": "string"
+          "$ref": "#/$defs/name"
         },
         "verdict": {
           "enum": [
@@ -334,6 +357,7 @@
               "name",
               "file",
               "line",
+              "lines",
               "status",
               "reason"
             ],
@@ -343,10 +367,15 @@
                 "type": "string"
               },
               "file": {
-                "type": "string"
+                "$ref": "#/$defs/name"
               },
               "line": {
                 "type": "string"
+              },
+              "lines": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "the lines the function spans, counted by certify from the compiled sources"
               },
               "status": {
                 "enum": [
@@ -402,7 +431,7 @@
           "description": "Elab.lean: present exactly when the bundle has it, which records that the kernel built the term from the core IR's words (Cert.elab; nurl-cert 0.2.0)"
         },
         "binary": {
-          "$ref": "#/$defs/file"
+          "$ref": "#/$defs/binfile"
         },
         "caps_lean": {
           "$ref": "#/$defs/sha256",

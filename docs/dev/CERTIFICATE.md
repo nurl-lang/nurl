@@ -462,7 +462,7 @@ profile     "kernel" | "fast"
 program     { source, verdict: accepted | refused | unsupported | error, reason, slots }
 claims      [ { id, lean, status, sentence { en, fi }, reason, axioms [..], premises [ledger ids] } ]
             M.safe, M.leak, (a threaded program) M.race, M.unsafe, then N.cap, in this order
-coverage    { functions: [ { name, file, line, status, reason } ], <status>: count }
+coverage    { functions: [ { name, file, line, lines, status, reason } ], <status>: count }
 hashes      { sources: [ { path, sha256 } ], core_ir, llvm_ir?, program_lean?, claims_lean?,
               elab_lean?, caps_lean?, caps_tsv?, binary?: { path, sha256 } }
 capabilities? { runs [..], functions: [ { index, name, classes [..] } ],
@@ -480,9 +480,39 @@ ledger      [ { id, what, why, where, vouches, claims [..] } ]
   (`C.certOK2B P entry 1 = false`, or A3's, by `decide +kernel`). The
   reason then reads `… is false, proved by the kernel`, and without that
   proof the verdict is `error` (AGORA-1034).
+- **Names, not paths** (AGORA-1032). A bundle is made on one machine and
+  read on others, so it names no file by a path of the machine it was made
+  on. The program's root is the directory the build compiles from, `--root`
+  or the working directory: a package's root, whose `deps/<name>/` holds its
+  dependencies. certify runs nurlc there, with `$NURL_STDLIB` set to
+  `--stdlib`, so every import resolves as the build resolves it. Every
+  file is then named as nurlc names it, in the core IR, its records and its
+  unsafe report, and in `program.source`, `hashes.sources` and
+  `coverage.functions`. A file of the library is `stdlib/…`. Any other file
+  is its path relative to the root, `/` between its parts: `src/main.nu`,
+  `deps/<name>/src/x.nu`. The `stdlib/` prefix is how the translator,
+  `nurl-cert words` and `C.Elab.elabIR` tell the library's functions from
+  the program's. A program, or a file it imports, that does not lie under
+  the root certifies nothing. Neither does a root that holds a `stdlib/`
+  of its own other than the library's. nurlc resolves an import from the
+  working directory before `$NURL_STDLIB`, so such a root's files would be
+  read as the library's and left out of the program. The library's files
+  are always hashed from `--stdlib`. verify fails a bundle with a name that is
+  absolute, holds a `\` or `:`, or climbs out with `..`. So one package
+  gives the same bundle wherever it lies on a machine. Across hosts, the
+  names, Program.core and the Lean files depend on no machine either: for
+  the 40 packages compared on Linux and Windows they were byte-identical,
+  and the manifests differed only in `hashes.llvm_ir`, the hash of the host
+  target's LLVM IR. `verify` reads the sources under its own root (`--root`, else
+  the working directory), the library's from `--stdlib`.
+  `hashes.binary.path` is the binary's file name only.
+- `coverage.functions[].lines`: the lines a function spans, from its first
+  line to the next function's in the same file, the last one to the
+  file's end. certify counts it from the bytes nurlc compiled, so
+  `nurl-cert coverage` makes the table from the bundles alone.
 - `hashes.sources`: every file the compile read, hashed as the bytes
   nurlc compiled. `nurlc --list-sources=TAG` prints each snapshot it
-  reads on stderr: a line `source:TAG <length> <real path>`, then the
+  reads on stderr: a line `source:TAG <length> <name>`, then the
   bytes, then a newline. TAG is fresh and random per run, so no line a
   diagnostic quotes from a source can pass for a record. A path holding a
   newline stops the compile. certify hashes those bytes and requires each
@@ -645,7 +675,7 @@ hash updated: the translation is a ledger row. With Elab.lean it can, for
 the step from Program.core on: the kernel refuses any term but the one
 `C.Elab.elabIR` builds from Program.core's words. `verify --rebuild` checks
 the whole step where nurlc and the translator are at hand: it runs
-`nurlc --emit-core` on the recorded sources and the translator on
+`nurlc --emit-core` on the recorded sources, from the program's root, and the translator on
 Program.core again, and compares both byte for byte. The selftest swaps
 another program's term into a bundle without Elab.lean: plain verify
 passes it, and `--rebuild` refuses it. Signing a bundle (an in-toto statement) is out of

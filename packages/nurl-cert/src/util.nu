@@ -96,6 +96,142 @@ $ `stdlib/std/path.nu`
     }
 }
 
+// ── Names of source files (AGORA-1032) ───────────────────────────────
+//
+// A bundle names a source file as nurlc does (its core IR, its records):
+// `stdlib/…` for the library, else the path relative to the program's root,
+// `/` between its parts. A bundle is made on one machine and read on
+// others, so no name in it may depend on the machine, nor hold anyone's
+// paths: none is absolute, has a drive or a `\`, or climbs out with `..`.
+
+// Is `name` such a name: relative, its parts separated by `/`, none of
+// them empty, `.` or `..`, and no `\` or `:` in it?
+@ nc_portable_name s name → b {
+    : ( Slice u ) t ( slice_of_str name )
+    : i n ( slice_len [u] t )
+    ? == n 0 { ^ F } {}
+    : ~ i a 0
+    ~ <= a n {
+        : ~ i z a
+        ~ & < z n != ( slice_byte t z ) 47 {
+            : i c ( slice_byte t z )
+            ? | == c 92 == c 58 { ^ F } {}
+            = z + z 1
+        }
+        : i len - z a
+        ? == len 0 { ^ F } {}
+        ? & == len 1 == ( slice_byte t a ) 46 { ^ F } {}
+        ? & & == len 2 == ( slice_byte t a ) 46 == ( slice_byte t + a 1 ) 46 { ^ F } {}
+        = a + z 1
+    }
+    ^ T
+}
+
+// `path` without its `.` parts (`<cwd>/.`, `./main.nu`, `a/./b`): the
+// same file, spelled the one way nc_rel_under and nc_portable_name read.
+// A `..` part stays (it is not resolved as text: through a symlink it
+// climbs elsewhere), and so does a leading root.
+@ nc_drop_dots s path → String {
+    : ( Slice u ) t ( slice_of_str path )
+    : i n ( slice_len [u] t )
+    : ~ String o ( string_new )
+    : ~ i a 0
+    ~ < a n {
+        : ~ i z a
+        ~ & < z n ! ( __nc_sep ( slice_byte t z ) ) { = z + z 1 }
+        : b dot & == - z a 1 == ( slice_byte t a ) 46
+        ? ! dot {
+            ( string_push_window o t a - z a )
+            ? < z n { ( string_push_char o ( slice_byte t z ) ) } {}
+        } {}
+        = a + z 1
+    }
+    // (a trailing separator a dropped last part left behind)
+    : ~ i m ( string_len o )
+    ~ & > m 1 ( __nc_sep ( string_get o - m 1 ) ) {
+        = o ( string_substr o 0 - m 1 )
+        = m - m 1
+    }
+    ^ o
+}
+
+// `path` (absolute) as a name under `root` (absolute): its parts below
+// root, joined by `/`; none when it does not lie under root. On Windows
+// either separator counts and letters compare without case, as the file
+// system does.
+@ nc_rel_under s root s path → ?String {
+    : ( Slice u ) r ( slice_of_str root )
+    : ( Slice u ) p ( slice_of_str path )
+    : ~ i rn ( slice_len [u] r )
+    : i pn ( slice_len [u] p )
+    : b win ( nc_backslash_sep )
+    ~ & > rn 0 ( __nc_sep ( slice_byte r - rn 1 ) ) { = rn - rn 1 }
+    ? >= rn pn { ^ @ ?String { F } } {}
+    : ~ i k 0
+    ~ < k rn {
+        : i a ( slice_byte r k )
+        : i b ( slice_byte p k )
+        : b same ? win | & ( __nc_sep a ) ( __nc_sep b ) == ( __nc_upper a ) ( __nc_upper b ) == a b
+        ? ! same { ^ @ ?String { F } } {}
+        = k + k 1
+    }
+    ? ! ( __nc_sep ( slice_byte p rn ) ) { ^ @ ?String { F } } {}
+    : String o ( string_new )
+    : ~ i j + rn 1
+    ~ < j pn {
+        : i c ( slice_byte p j )
+        ? & win == c 92 { ( string_push_char o 47 ) } { ( string_push_char o c ) }
+        = j + j 1
+    }
+    ^ @ ?String { T o }
+}
+
+// The file a source name is read from, the root being the working
+// directory: a `stdlib/…` name from the selected standard library's root
+// `stdlib` (--stdlib), never from the root (certify refuses a root with a
+// `stdlib/` of its own, cert_root_ok); any other name from the root.
+@ nc_src_path s stdlib s name → String {
+    ? ( string_starts_with ( string_from name ) `stdlib/` ) { ^ ( nc_join stdlib name ) } {}
+    ^ ( string_from name )
+}
+
+// Are directories `a` and `b` the same directory (their canonical paths, on
+// Windows compared as its file system compares names)? F when either
+// cannot be resolved.
+@ nc_same_dir s a s b → b {
+    : String ca ?? ( path_canonical @ Path { ( string_from a ) } ) { T p → ( string_from ( path_str p ) ) F → { ^ F } }
+    : String cb ?? ( path_canonical @ Path { ( string_from b ) } ) { T p → ( string_from ( path_str p ) ) F → { ^ F } }
+    : ( Slice u ) x ( slice_of_str ( string_data ca ) )
+    : ( Slice u ) y ( slice_of_str ( string_data cb ) )
+    : ~ i xn ( slice_len [u] x )
+    : ~ i yn ( slice_len [u] y )
+    ~ & > xn 1 ( __nc_sep ( slice_byte x - xn 1 ) ) { = xn - xn 1 }
+    ~ & > yn 1 ( __nc_sep ( slice_byte y - yn 1 ) ) { = yn - yn 1 }
+    ? != xn yn { ^ F } {}
+    : b win ( nc_backslash_sep )
+    : ~ i k 0
+    ~ < k xn {
+        : i c ( slice_byte x k )
+        : i d ( slice_byte y k )
+        : b same ? win | & ( __nc_sep c ) ( __nc_sep d ) == ( __nc_upper c ) ( __nc_upper d ) == c d
+        ? ! same { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// May a program be certified from the working directory, its root, with
+// the standard library's root `stdlib`? Not when the root holds a
+// `stdlib/` directory that is not the library's own: nurlc resolves an
+// import from the working directory before $NURL_STDLIB, so `stdlib/…`
+// would be the root's files, read as the library's and left out of the
+// program (and, holding `core/vec.nu`, trusted as the library). A root
+// whose `stdlib/` is the library's (the checkout's own) may.
+@ cert_root_ok s stdlib → b {
+    : b has ?? ( fs_stat `stdlib` ) { T st → ( stat_is_dir st ) F _ → F }
+    ? ! has { ^ T } {}
+    ^ ( nc_same_dir `stdlib` ( string_data ( nc_join stdlib `stdlib` ) ) )
+}
 // The lowercase hex sha256 of a file's bytes, or none when it cannot be
 // read.
 @ nc_sha256_file s path → ?String {

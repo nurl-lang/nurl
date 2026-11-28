@@ -4192,7 +4192,9 @@ unsafe @ note_unsafe_item s pos s what → v {
     ~ & > k 0 & >= # i . pp k 48 <= # i . pp k 57 { = k - k 1 }
     : i fl ? & > k 0 & < k - n 1 == # i . pp k 58 k n
     ? ( bck_trusted_file ( nurl_str_slice pos 0 fl ) ) { ^ v } {}
-    : s rec ( nurl_str_cat3 pos ` ` what )
+    // (the file by the name the core IR gives it: bck_core_file_name)
+    : s at ? < fl n ( nurl_str_cat ( bck_core_file_name ( nurl_str_slice pos 0 fl ) ) ( nurl_str_slice pos fl - n fl ) ) pos
+    : s rec ( nurl_str_cat3 at ` ` what )
     ? == 0 g_unsafe_seen { = g_unsafe_seen ( nurl_sym_new ) } {}
     ? != 0 ( nurl_str_len ( nurl_sym_get g_unsafe_seen rec ) ) { ^ v } {}
     ( nurl_sym_def g_unsafe_seen rec `1` )
@@ -26124,7 +26126,7 @@ unsafe @ eng_print_types → v {
     = g_core_serial_next + g_core_serial_next 1
     = g_core_serial g_core_serial_next
     = g_core_fname ( __core_in fname )
-    = g_core_ffile ( __core_in file )
+    = g_core_ffile ( __core_in ( bck_core_file_name file ) )
     = g_core_fret 0
     = g_core_fline line
     = g_core_fflags flags
@@ -58011,6 +58013,59 @@ unsafe @ bck_trusted_file s path → b {
     }
     ( nurl_sym_def g_trust_memo path ? r `1` `0` )
     ^ r
+}
+
+// The name a source file goes by in what a compile hands out about its
+// files: the core IR's `fn` lines (file column), `--list-sources`' records
+// and `--unsafe-report`'s lines. A file of the stdlib tree
+// (bck_trusted_file) is `stdlib/` and its path inside that tree, with `/`
+// between the parts; any other file is the path it was read by, `.` and
+// `..` resolved as text (__lex_normalize): relative to the working
+// directory for a program given by a relative path, so `src/x.nu` and
+// `deps/<name>/src/y.nu` from a package's root. No name depends on the
+// machine: not on where the stdlib or the package lies, nor on the
+// symlinks a `deps/` entry is made of. A certificate made from these
+// names is the same bytes on every machine, and holds no one's paths
+// (AGORA-1032). The readers of the core IR (nurl-cert's translator and
+// words, C.Elab.elabIR) tell the library from the program by the
+// `stdlib/` prefix alone.
+: ~ i g_core_fname_memo 0  // path → its name
+unsafe @ bck_core_file_name s path → s {
+    ? == g_core_fname_memo 0 { = g_core_fname_memo ( nurl_sym_new ) } {}
+    ? != 0 ( nurl_sym_len g_core_fname_memo path ) { ^ ( nurl_sym_get g_core_fname_memo path ) } {}
+    : ~ s name ( __lex_normalize path )
+    ? ( bck_trusted_file path ) {
+        : s key ( __trust_key path )
+        : ~ s rest ( nurl_str_cat g_trust_roots `` )
+        : ~ b found F
+        ~ & ! found != 0 ( nurl_str_len rest ) {
+            : i k ( nurl_str_find rest `\n` )
+            : s root ( nurl_str_slice rest 0 k )
+            = rest ( nurl_str_slice rest + k 1 - - ( nurl_str_len rest ) k 1 )
+            ? != 0 ( nurl_str_starts key root ) {
+                : i rn ( nurl_str_len root )
+                = name ( nurl_str_cat `stdlib/` ( nurl_str_slice key rn - ( nurl_str_len key ) rn ) )
+                = found T
+            } {}
+        }
+    } {}
+    // One name, one file: `deps/link/../x.nu` is `deps/x.nu` as text, but
+    // the file system reads it through `deps/link`, so two files could go
+    // by one name, and a record or a certificate's hash would name the
+    // wrong one. Two files (canonical keys, __canon_import_key) under one
+    // name stop the compile, as a name holding a newline does.
+    : s owner_key ( nurl_str_cat `file:` name )
+    : s canon ( __canon_import_key path )
+    : s owner ( nurl_sym_get g_core_fname_memo owner_key )
+    ? & != 0 ( nurl_str_len owner ) ! ( seq owner canon ) {
+        ( nurl_eprint `nurlc: two source files go by the name '` )
+        ( nurl_eprint name )
+        ( nurl_eprintln `' (a path climbs out of a symlinked directory with ..): import each by one path` )
+        ( nurl_exit 2 )
+    } {}
+    ( nurl_sym_def g_core_fname_memo owner_key canon )
+    ( nurl_sym_def g_core_fname_memo path name )
+    ^ name
 }
 
 @ bck_unsafe_ctx → b {
@@ -121405,8 +121460,10 @@ unsafe @ __dce_index i mlen → i {
 
 // `--list-sources=TAG`: each source file the compile reads, once, on
 // stderr, as a record
-//   source:TAG <length> <real path>\n<the snapshot's bytes>\n
-// (AGORA-1019). The bytes are the snapshot the compile reads, so a
+//   source:TAG <length> <name>\n<the snapshot's bytes>\n
+// (AGORA-1019), the name the core IR gives the file (bck_core_file_name:
+// `stdlib/…` for the library, else the path it was read by; no machine's
+// paths, AGORA-1032). The bytes are the snapshot the compile reads, so a
 // certificate's hashes are of exactly what made its core IR. TAG is the
 // caller's: a fresh random one per run, so no line a diagnostic quotes
 // from a source can pass for a record. Every read goes through
@@ -121444,7 +121501,7 @@ unsafe @ __dce_index i mlen → i {
     : s key ( __canon_import_key path )
     ( nurl_sym_def t key text )
     ( nurl_sym_def t ( nurl_str_cat `seen:` key ) `1` )
-    ? != g_list_sources 0 { ( __list_source key text ) } {}
+    ? != g_list_sources 0 { ( __list_source ( bck_core_file_name path ) text ) } {}
 }
 
 @ compiler_read_source s path → s {
@@ -121453,7 +121510,7 @@ unsafe @ __dce_index i mlen → i {
     : s seen_key ( nurl_str_cat `seen:` key )
     ? == 0 ( nurl_sym_len t seen_key ) {
         : s source ( nurl_read_file path )
-        ? & != g_list_sources 0 != # i source 0 { ( __list_source key source ) } {}
+        ? & != g_list_sources 0 != # i source 0 { ( __list_source ( bck_core_file_name path ) source ) } {}
         ( nurl_sym_def t key source )
         ( nurl_sym_def t seen_key `1` )
     } {}

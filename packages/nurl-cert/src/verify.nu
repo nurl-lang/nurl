@@ -26,6 +26,7 @@ $ `wasm.nu`
     b rebuild
     String nurlc
     String stdlib
+    String root
 }
 
 : Tally {
@@ -95,6 +96,7 @@ $ `wasm.nu`
     ( __vf_check t ( nc_is schema CERT_SCHEMA ) `the manifest's schema is nurl-cert/2` ( string_data schema ) )
     : String prof ( mj_get_str m `profile` )
     ( __vf_check t ( cert_profile_ok ( string_data prof ) ) `the profile is kernel or fast` ( string_data prof ) )
+    ( __vf_portable t m )
     // A threaded program's claims are A3's (one more, M.race): it is
     // threaded when its Program.lean, held to the grammar, names spawns.
     // A conditional certificate names assumed functions (C.Complete).
@@ -182,7 +184,11 @@ $ `wasm.nu`
     : b caps ( __vf_has m `hashes.caps_lean` )
     ( __vf_structure t m ( string_data prof ) threads cond elab enc assumed_ids assumed_rows caps )
 
-    // The sources.
+    // The sources, by their names under the program's root (--root, else
+    // the working directory; the library's from --stdlib unless the root
+    // has its own): the files of a package, unpacked anywhere.
+    : String sback ?? ( env_cwd ) { T c → c F _ → ( string_from `/` ) }
+    : b in_sroot ?? ( env_chdir ( string_data . o root ) ) { T _ → T F _ → F }
     : ~ i k 0
     : ~ b more T
     : ~ b srcs_ok T
@@ -193,7 +199,7 @@ $ `wasm.nu`
             T pj → {
                 : String p ( string_from ( json_as_str pj ) )
                 : String want ( mj_get_str m ( string_data ( __vf_path `hashes.sources.` k `.sha256` ) ) )
-                ?? ( nc_sha256_file ( string_data p ) ) {
+                ?? ( nc_sha256_file ( string_data ( nc_src_path ( string_data . o stdlib ) ( string_data p ) ) ) ) {
                     T h → {
                         ? ! ( string_eq h want ) {
                             = srcs_ok F
@@ -212,6 +218,8 @@ $ `wasm.nu`
             F → { = more F }
         }
     }
+    ?? ( env_chdir ( string_data sback ) ) { T _ → {} F _ → {} }
+    ? ! in_sroot { = srcs_ok F = src_detail ( string_from `cannot enter the root (--root)` ) } {}
     : String srcs_what ( string_from `every source file hashes as recorded (` )
     ( string_push_int srcs_what k )
     ( string_push_str srcs_what `)` )
@@ -442,8 +450,14 @@ $ `wasm.nu`
     // verify takes from the translation ledger row, checked.
     ? . o rebuild {
         : String src ( mj_get_str m `program.source` )
+        // from the program's root (--root, else the working directory), as
+        // certify ran it (AGORA-1032): the library from --stdlib, a
+        // package's deps/ from the root, the program by its name there
         : String back ?? ( env_cwd ) { T c → c F _ → ( string_from `/` ) }
-        ?? ( env_chdir ( string_data . o stdlib ) ) { T _ → {} F _ → {} }
+        : b env_ok ( cert_nurlc_env ( string_data . o stdlib ) )
+        : b in_root ?? ( env_chdir ( string_data . o root ) ) { T _ → T F _ → F }
+        : b root_ok & & env_ok in_root ( cert_root_ok ( string_data . o stdlib ) )
+        ( __vf_check t root_ok `--rebuild: nurlc runs from the program's root (--root), which holds no stdlib/ but the library's` ( string_data . o root ) )
         : ( Vec String ) a1 ( vec_new [String] )
         ( vec_push [String] a1 ( string_from `--emit-core` ) )
         : String tag ( rand_hex_str 16 )
@@ -451,7 +465,9 @@ $ `wasm.nu`
         ( string_push_str tag_arg ( string_data tag ) )
         ( vec_push [String] a1 tag_arg )
         ( vec_push [String] a1 ( string_clone src ) )
-        : Run r1 ( nc_run ( string_data . o nurlc ) a1 )
+        // (no compile from a root that failed that check: nurlc would read
+        // its files; the checks below then fail on a run never started)
+        : Run r1 ? root_ok ( nc_run ( string_data . o nurlc ) a1 ) @ Run { F -1 ( string_new ) ( string_new ) }
         ?? ( env_chdir ( string_data back ) ) { T _ → {} F _ → {} }
         : String core_have ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
         ( __vf_check t & & . r1 started == . r1 code 0 ( string_eq . r1 out core_have )
@@ -461,7 +477,8 @@ $ `wasm.nu`
         : ( Vec String ) rp ( vec_new [String] )
         : ( Vec String ) rs ( vec_new [String] )
         : ( Vec String ) rrest ( vec_new [String] )
-        : b rec_ok ( cert_records . r1 err ( string_data tag ) rp rs rrest )
+        : ( Vec i ) rnl ( vec_new [i] )
+        : b rec_ok ( cert_records . r1 err ( string_data tag ) rp rs rnl rrest )
         : ( Vec String ) mp ( vec_new [String] )
         : ( Vec String ) ms ( vec_new [String] )
         : ~ i q 0
@@ -515,6 +532,37 @@ $ `wasm.nu`
 // names, sentences and premises, and the trust ledger exactly as certify
 // writes it for this profile and these unsafe rows. A manifest that drops
 // or rewrites what the claims rest on does not verify.
+
+// A bundle names no machine's paths (AGORA-1032): the program, every
+// source and every function's file by a name relative to the program's
+// root (or `stdlib/…`), and the binary by its file name only. A bundle made
+// on one machine is read on others; a path of the one it was made on means
+// nothing there and tells what it should not.
+@ __vf_portable inout Tally t Json m → v {
+    // (a flag, not the name's text: an empty name is rejected too)
+    : ~ b bad F
+    : ~ String badp ( string_new )
+    : String ps ( mj_get_str m `program.source` )
+    ? ! ( nc_portable_name ( string_data ps ) ) { = bad T = badp ( string_from `program.source ` ) ( string_push_str badp ( string_data ps ) ) } {}
+    : ~ i q 0
+    ~ ( __vf_has m ( string_data ( __vf_path `hashes.sources.` q `` ) ) ) {
+        : String sp ( mj_get_str m ( string_data ( __vf_path `hashes.sources.` q `.path` ) ) )
+        ? & ! bad ! ( nc_portable_name ( string_data sp ) ) { = bad T = badp ( string_from `hashes.sources ` ) ( string_push_str badp ( string_data sp ) ) } {}
+        = q + q 1
+    }
+    = q 0
+    ~ ( __vf_has m ( string_data ( __vf_path `coverage.functions.` q `` ) ) ) {
+        : String fp ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` q `.file` ) ) )
+        ? & ! bad ! ( nc_portable_name ( string_data fp ) ) { = bad T = badp ( string_from `coverage.functions.file ` ) ( string_push_str badp ( string_data fp ) ) } {}
+        = q + q 1
+    }
+    ? ( __vf_has m `hashes.binary` ) {
+        : String bp ( mj_get_str m `hashes.binary.path` )
+        : b plain & ( nc_portable_name ( string_data bp ) ) ! ( string_contains bp `/` )
+        ? & ! bad ! plain { = bad T = badp ( string_from `hashes.binary.path ` ) ( string_push_str badp ( string_data bp ) ) } {}
+    } {}
+    ( __vf_check t ! bad `the bundle names no machine's paths: every file relative to the program's root` ( string_data badp ) )
+}
 
 @ __vf_has Json m s path → b { ^ ?? ( json_get m path ) { T _ → T F → F } }
 
@@ -635,7 +683,9 @@ $ `wasm.nu`
     : ~ i f 0
     ~ ( __vf_has m ( string_data ( __vf_path `coverage.functions.` f `` ) ) ) {
         : String fp ( __vf_path `coverage.functions.` f `` )
-        ( __vf_obj m ( string_data fp ) `name file line status reason` `` bad )
+        ( __vf_obj m ( string_data fp ) `name file line lines status reason` `` bad )
+        : String flp ( __vf_path `coverage.functions.` f `.lines` )
+        ? ! ?? ( json_get m ( string_data flp ) ) { T j → ( __vf_count j ) F → F } { ( string_push_str bad ( string_data flp ) ) ( string_push_str bad ` ` ) } {}
         : String fps ( string_from `` )
         ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.name ` ) ) )
         ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.file ` ) ) )

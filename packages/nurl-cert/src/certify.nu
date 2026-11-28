@@ -24,6 +24,7 @@ $ `manifest.nu`
 $ `tolean.nu`
 $ `words.nu`
 $ `caps.nu`
+$ `coverage.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/channel.nu`
@@ -39,6 +40,7 @@ $ `stdlib/std/channel.nu`
     String lean
     String binary
     String stdlib
+    String root
 }
 
 // ── The translation (one interface) ──────────────────────────────────
@@ -124,12 +126,13 @@ open A2 C
 // ── What nurlc says ──────────────────────────────────────────────────
 
 // The records of a `--list-sources=TAG` run (nurlc prints them on stderr):
-//   source:TAG <length> <path>\n<length bytes>\n
-// each path into `paths` and the sha256 of the bytes nurlc compiled into
-// `shas`, and every other line of stderr into `rest`. F when a record is
+//   source:TAG <length> <name>\n<length bytes>\n
+// each name into `paths`, the sha256 of the bytes nurlc compiled into
+// `shas` and their number of lines into `nls`, and every other line of
+// stderr into `rest`. F when a record is
 // cut short. A line a diagnostic quotes from a source cannot pass for a
 // record: TAG is fresh and random per run.
-@ cert_records String err s tag ( Vec String ) paths ( Vec String ) shas ( Vec String ) rest → b {
+@ cert_records String err s tag ( Vec String ) paths ( Vec String ) shas ( Vec i ) nls ( Vec String ) rest → b {
     : String head ( string_from `source:` )
     ( string_push_str head tag )
     ( string_push_str head ` ` )
@@ -160,9 +163,15 @@ open A2 C
             ( string_push_window path t + p 1 - - z p 1 )
             : i start + z 1
             ? > + start len n { ^ F } {}
-            : ( Vec u ) bytes ( slice_to_vec [u] ( slice_window [u] t start len ) )
+            : ( Slice u ) win ( slice_window [u] t start len )
+            : ( Vec u ) bytes ( slice_to_vec [u] win )
+            : ~ i nl 0
+            : ~ i q 0
+            ~ < q len { ? == ( slice_byte win q ) 10 { = nl + nl 1 } {} = q + q 1 }
+            ? & > len 0 != ( slice_byte win - len 1 ) 10 { = nl + nl 1 } {}
             ( vec_push [String] paths path )
             ( vec_push [String] shas ( bytes_to_hex ( sha256_pure bytes ) ) )
+            ( vec_push [i] nls nl )
             = a + + start len 1
         } {
             : String l ( string_new )
@@ -200,6 +209,18 @@ open A2 C
             T l → { ? ( __ct_is_report_line l ) { ( vec_push [String] out ( string_clone l ) ) } {} }
             F _ → {}
         }
+        = k + k 1
+    }
+    ^ out
+}
+
+// The file each source name is read from (nc_src_path).
+@ __ct_src_paths s stdlib ( Vec String ) names → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i n ( vec_len [String] names )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_push [String] out ( nc_src_path stdlib ( string_data ( vec_at [String] names k ) ) ) )
         = k + k 1
     }
     ^ out
@@ -718,7 +739,6 @@ open A2 C
 
 @ cert_certify CertOpts o → i {
     : s out ( string_data . o out )
-    : s src ( string_data . o src )
     : s prof ( string_data . o prof )
     ? ! ( nc_mkdirs out ) { ^ ( __ct_fail `cannot create the bundle directory` ) } {}
     // A bundle is written whole or not at all: an old Claims.lean must not
@@ -729,14 +749,44 @@ open A2 C
     ?? ( file_delete ( string_data ( nc_join out `Caps.lean` ) ) ) { T _ → {} F _ → {} }
     ?? ( file_delete ( string_data ( nc_join out `caps.tsv` ) ) ) { T _ → {} F _ → {} }
 
-    // nurlc runs from the standard library's root: the core IR then names
-    // the library's files `stdlib/…`, which is how the translation tells
-    // the library from the program (the source path is absolute).
-    : String back ?? ( env_cwd ) { T c → c F _ → ( string_from `/` ) }
-    ?? ( env_chdir ( string_data . o stdlib ) ) {
-        T _ → {}
-        F _ → { ^ ( __ct_fail `cannot enter the standard library's root (--stdlib / $NURL_STDLIB)` ) }
+    // nurlc runs where the build runs it, from the program's root (--root,
+    // else the working directory), so it resolves every import as the build
+    // does: a package's `deps/<name>/…` from its root, the library from
+    // $NURL_STDLIB, which is set to --stdlib for it. The program is named
+    // relative to the root, and so is every file nurlc names (the core IR,
+    // its records, its unsafe report): `src/main.nu`, `deps/<name>/…`, and
+    // `stdlib/…` for the library, which is how the translation tells the
+    // library from the program. A bundle is made on one machine and read on
+    // others: it names no file by a path of the machine it was made on
+    // (AGORA-1032).
+    // (the root resolved by the file system, as a directory that exists:
+    // `--root ..` or a root through a symlink is the directory it names,
+    // with no `..` read as text. The program's path is not resolved: a part
+    // of a package, `src/` say, may itself be a link, and the program is
+    // named by the path it is given under the root.)
+    : String root_c ?? ( path_canonical @ Path { ( string_clone . o root ) } ) {
+        T p → ( string_from ( path_str p ) )
+        F → { ^ ( __ct_fail `cannot resolve the root (--root): no such directory` ) }
     }
+    : String root_nd ( nc_drop_dots ( string_data root_c ) )
+    : String src_nd ( nc_drop_dots ( string_data . o src ) )
+    : String relp ?? ( nc_rel_under ( string_data root_nd ) ( string_data src_nd ) ) {
+        T x → x
+        F → { ^ ( __ct_fail `the program does not lie under its root (--root, else the working directory): a certificate names its files relative to the root` ) }
+    }
+    ? ! ( nc_portable_name ( string_data relp ) ) {
+        ^ ( __ct_fail `the program's path under its root climbs out of it or is not a plain relative path` )
+    } {}
+    : s src ( string_data relp )
+    : String back ?? ( env_cwd ) { T c → c F _ → ( string_from `/` ) }
+    ? ! ( cert_nurlc_env ( string_data . o stdlib ) ) { ^ ( __ct_fail `cannot set NURL_STDLIB for nurlc` ) } {}
+    ?? ( env_chdir ( string_data . o root ) ) {
+        T _ → {}
+        F _ → { ^ ( __ct_fail `cannot enter the root (--root)` ) }
+    }
+    ? ! ( cert_root_ok ( string_data . o stdlib ) ) {
+        ^ ( __ct_fail `the program's root holds a stdlib/ of its own, not the standard library (--stdlib): nurlc would read its files as the library's; certify from a root without one` )
+    } {}
 
     // 1. nurlc: the core IR and the files it read.
     : ( Vec String ) a1 ( vec_new [String] )
@@ -762,10 +812,24 @@ open A2 C
     // need not be: the recorded hash is still of the compiled bytes.
     : ( Vec String ) sources ( vec_new [String] )
     : ( Vec String ) shas ( vec_new [String] )
+    : ( Vec i ) src_lines ( vec_new [i] )
     : ( Vec String ) rest1 ( vec_new [String] )
-    ? ! ( cert_records . r1 err ( string_data tag ) sources shas rest1 ) { ^ ( __ct_fail `nurlc's list of sources is cut short` ) } {}
+    ? ! ( cert_records . r1 err ( string_data tag ) sources shas src_lines rest1 ) { ^ ( __ct_fail `nurlc's list of sources is cut short` ) } {}
     ? == 0 ( vec_len [String] sources ) { ^ ( __ct_fail `nurlc listed no sources` ) } {}
-    : ( Vec String ) disk ( __ct_hash_all sources )
+    // Every file the program is made of lies under its root or is the
+    // library's: one outside (an import that climbs out with `..`, or one
+    // given by an absolute path) would put that machine's path in the
+    // bundle, so the program certifies nothing.
+    : ~ i qs 0
+    ~ < qs ( vec_len [String] sources ) {
+        : String nm ( string_clone ( vec_at [String] sources qs ) )
+        ? ! ( nc_portable_name ( string_data nm ) ) {
+            ( nc_eprint2 `nurl-cert: a source file outside the program's root: ` ( string_data nm ) )
+            ^ ( __ct_fail `a certificate names its files relative to the program's root; certify from a root that holds every file` )
+        } {}
+        = qs + qs 1
+    }
+    : ( Vec String ) disk ( __ct_hash_all ( __ct_src_paths ( string_data . o stdlib ) sources ) )
     ? ! ( cert_same shas disk ) {
         ^ ( __ct_fail `a source file on disk is not the bytes nurlc compiled (changed during the run?); nothing is certified` )
     } {}
@@ -773,8 +837,8 @@ open A2 C
     // 2. nurlc: the LLVM IR and the unsafe report, and nurlc's version. They
     // go only into the manifest, so they run on a thread while the
     // translation and Lean run (`__ct_compile2`), and are read after Lean.
-    // The thread starts them here, with the standard library's root the
-    // working directory, which no step changes until they are read
+    // The thread starts them here, with the root the working directory,
+    // which no step changes until they are read
     // (Lean's run sets its toolchain in the environment, `cert_lean_env`).
     : ( Vec String ) a2 ( vec_new [String] )
     ( vec_push [String] a2 ( string_from `--unsafe-report` ) )
@@ -976,6 +1040,16 @@ open A2 C
     // 5. The manifest.
     : ( Vec FnRow ) fns ( cert_functions ( string_data . r1 out ) )
     : i nf ( vec_len [FnRow] fns )
+    // each function's span in lines, counted here from the snapshots nurlc
+    // compiled (cov_span): a bundle's coverage table reads no source file
+    : ( Vec CovFn ) cfs ( vec_new [CovFn] )
+    : ~ i cj 0
+    ~ < cj nf {
+        : FnRow cr ( vec_at [FnRow] fns cj )
+        : i cl ?? ( string_to_int . cr line ) { T x → x F _ → 0 }
+        ( vec_push [CovFn] cfs @ CovFn { ( string_clone . cr file ) cl ( string_new ) ( string_new ) ( string_clone . cr name ) } )
+        = cj + cj 1
+    }
     // Assumed functions' ledger rows and premise ids (AGORA-1033).
     : ( Vec AssumedRow ) assumed_rows ( vec_new [AssumedRow] )
     : ( Vec String ) assumed_ids ( vec_new [String] )
@@ -1039,7 +1113,8 @@ open A2 C
     : ( Vec String ) sources2 ( vec_new [String] )
     : ( Vec String ) shas2 ( vec_new [String] )
     : ( Vec String ) rest2 ( vec_new [String] )
-    : b rec2 ( cert_records . r2 err ( string_data tag2 ) sources2 shas2 rest2 )
+    : ( Vec i ) nls2 ( vec_new [i] )
+    : b rec2 ( cert_records . r2 err ( string_data tag2 ) sources2 shas2 nls2 rest2 )
     ? | | ! rec2 ! ( cert_same sources sources2 ) ! ( cert_same shas shas2 ) {
         ^ ( __ct_fail `the compile for the LLVM IR and the unsafe report read other source bytes than the first; nothing is certified` )
     } {}
@@ -1128,6 +1203,7 @@ open A2 C
                 ( mj_str fo `name` ( string_data . f name ) )
                 ( mj_str fo `file` ( string_data . f file ) )
                 ( mj_str fo `line` ( string_data . f line ) )
+                ( mj_int fo `lines` ( cov_span cfs j sources src_lines ) )
                 ( mj_str fo `status` ( string_data st ) )
                 ( mj_str fo `reason` ( string_data why ) )
                 ( json_arr_push fa fo )
@@ -1183,7 +1259,12 @@ open A2 C
     } {}
     ? > ( string_len . o binary ) 0 {
         : Json bo ( json_obj_new )
-        ( mj_str bo `path` ( string_data . o binary ) )
+        // (its file name only: the directory is the machine's)
+        : String bname ( path_basename ( string_data . o binary ) )
+        ? | ! ( nc_portable_name ( string_data bname ) ) ( string_contains bname `/` ) {
+            ^ ( __ct_fail `the binary's file name (--binary) is not a plain file name: it has a colon, a backslash or a dot-dot part` )
+        } {}
+        ( mj_str bo `path` ( string_data bname ) )
         ?? ( nc_sha256_file ( string_data . o binary ) ) {
             T h → ( mj_str bo `sha256` ( string_data h ) )
             F → { ^ ( __ct_fail `cannot read the binary given with --binary` ) }
