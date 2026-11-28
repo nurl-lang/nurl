@@ -911,7 +911,7 @@ open A2 C
         // stubs) get no Elab.lean in this step (AGORA-1033).
         : ~ b try_elab F
         ? ( cert_elab_candidate ( string_data . tr lean ) ) {
-            ?? ( cert_elab_lean . r1 out threads cond ) {
+            ?? ( cert_elab_lean . r1 out threads cond ( cert_rec_depth . tr lean ) ) {
                 T el → { = try_elab ( nc_write ( string_data elab_path ) ( string_data el ) ) }
                 F → {}
             }

@@ -19,3 +19,18 @@
     and 1.7 GB instead of 57 s and 5.3 GB. One of 1000 statements now
     certifies (87 s, 8.5 GB) where Lean ran out of 14 GB before.
   - The 62 certify programs give the same manifests, in the same time.
+
+### Fixed
+
+- **A long program's term is the kernel's again (`Cert.elab`)**
+  (AGORA-1051). Reducing `C.Elab.elabIs` recurses as deep as the term
+  nests. Past Lean's default bound it stopped with "`decide` failed to
+  reduce", so a deep term (1000 statements) fell back to trusting the
+  translator. Elab.lean now carries the bound that Program.lean already
+  carries (`cert_rec_depth`). It sits on its theorem alone,
+  `set_option maxRecDepth N in`, so in the one-file run it reaches no
+  other file's text. A term that needs no bound gets no line, and its
+  Elab.lean is byte for byte what it was. `verify` writes the same file
+  and compares it. A bundle with a deep term certified before this change
+  has an Elab.lean without the line, so `verify` now refuses it: certify
+  it again. The repository holds none.
