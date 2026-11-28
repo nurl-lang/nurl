@@ -374,6 +374,13 @@ $ `coreir.nu`
     ( Vec String ) lends
     // spawn wrapper j's interface (the spawned closure's σ), -1 not yet seen
     ( Vec i ) wsig
+    // (AGORA-1009) function ft_p's tables, built once on first need
+    // (__ft_build), by a variable's place in its `vids`: the source of its
+    // one binding (__bind_once, -1 for none), and whether it is a literal
+    // temporary handed back as it is (__agg_ret)
+    i ft_p
+    ( Vec i ) ft_src
+    ( Vec b ) ft_ret
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -1544,13 +1551,43 @@ $ `coreir.nu`
 // …a place under it, `v<k>/…` (C.Elab's placeW)?
 @ __is_place_under s w i k → b { ^ ( __sw w ( string_data ( __f1 `v%/` ( string_data ( __ns k ) ) ) ) ) }
 
-// The variable a `: ~` cursor `y` is bound from: `y`'s only `let`, `let y
-// use vZ`, where no `foreach` binds `y` and no `assign` stores into it (a
-// cursor never given another value), and Z a parameter or a mutable
-// binding (the search stops at a `let` from anything else). -1 else.
-// (C.Elab's bindOnce.)
-@ __bind_once TlMod m i p i y → i {
-    : ~ i src -1
+// Is word `w` a variable as nurlc prints it, `v<k>`: k, else -1.
+@ __var_id s w → i {
+    ? ! ( __vref w ) { ^ -1 } {}
+    : i k ( __pint_from w 1 )
+    ? ! ( __is_var w k ) { ^ -1 } {}
+    ^ k
+}
+
+// …and a place, `v<k>` or `v<k>/…`: k, else -1.
+@ __place_id s w → i {
+    : i sl ( nurl_str_find w `/` )
+    ? < sl 0 { ^ ( __var_id w ) } {}
+    : String r ( __sl w 0 sl )
+    ^ ( __var_id ( string_data r ) )
+}
+
+// Function p's tables (TlSt.ft_*), built in one pass over its lines and
+// kept until another function asks: the costs of the questions below are
+// then a lookup, not a pass a question. (A long function asked once a
+// literal's operand was quadratic in its length: nurlc's own core IR.)
+//   ft_src: the variable's one binding, as __bind_once reads it: the Z of
+//     its only `let y use vZ`, -1 where it has no such one, more than one
+//     `let`, a `foreach` that binds it or an `assign` that stores into it;
+//   ft_ret: a literal temporary handed back as it is: `ret vT`, or an
+//     operand of a literal that is (the least such set, C.Elab's aggRet).
+@ __ft_build TlMod m inout TlSt t → v {
+    : i p . t p
+    ? == . t ft_p p { ^ } {}
+    : CoreFn fn ( vec_at [CoreFn] . . m ir fns ( __cf m p ) )
+    : i nv ( vec_len [i] . fn vids )
+    : ( Vec i ) lets ( vec_new [i] )
+    : ( Vec i ) src ( vec_new [i] )
+    : ( Vec b ) bad ( vec_new [b] )
+    : ( Vec b ) ret ( vec_new [b] )
+    : ~ i k 0
+    ~ < k nv { ( vec_push [i] lets 0 ) ( vec_push [i] src -1 ) ( vec_push [b] bad F ) ( vec_push [b] ret F ) = k + k 1 }
+    : ( Vec i ) aggs ( vec_new [i] )
     : i nl ( __nl m p )
     : ~ i l 0
     ~ < l nl {
@@ -1558,27 +1595,87 @@ $ `coreir.nu`
         ? > nw 1 {
             : s w0 ( __wd m p l 0 )
             : s w1 ( __wd m p l 1 )
-            ? & ( __eq w0 `let` ) ( __is_id w1 y ) {
-                ? >= src 0 { ^ -1 } {}
-                ? ! & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ -1 } {}
-                = src ( __pint_from ( __wd m p l 3 ) 1 )
-                : i kz ( __vkind m p src )
-                ? ! | == kz 0 & == kz 1 != 0 & ( __vflags m p src ) 1 { ^ -1 } {}
-            } {
-                ? & ( __eq w0 `foreach` ) ( __is_id w1 y ) { ^ -1 } {}
-                ? & ( __eq w0 `assign` ) | ( __is_var w1 y ) ( __is_place_under w1 y ) { ^ -1 } {}
-            }
+            ? & ( __eq w0 `let` ) ( __isdig w1 ) {
+                : i y ( __pint w1 )
+                : i q ( core_var_pos fn y )
+                ? & >= q 0 ( __is_id w1 y ) {
+                    ( vec_put [i] lets q + ( vec_at [i] lets q ) 1 )
+                    ? & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ( vec_put [i] src q ( __pint_from ( __wd m p l 3 ) 1 ) ) } { ( vec_put [i] src q -1 ) }
+                } {}
+                ? & > nw 2 ( __eq ( __wd m p l 2 ) `agg` ) { ( vec_push [i] aggs l ) } {}
+            } {}
+            ? & ( __eq w0 `foreach` ) ( __isdig w1 ) {
+                : i y ( __pint w1 )
+                : i q ( core_var_pos fn y )
+                ? & >= q 0 ( __is_id w1 y ) { ( vec_put [b] bad q T ) } {}
+            } {}
+            ? ( __eq w0 `assign` ) {
+                : i y ( __place_id w1 )
+                : i q ? < y 0 -1 ( core_var_pos fn y )
+                ? >= q 0 { ( vec_put [b] bad q T ) } {}
+            } {}
+            ? & == nw 2 ( __eq w0 `ret` ) {
+                : i y ( __var_id w1 )
+                : i q ? < y 0 -1 ( core_var_pos fn y )
+                ? >= q 0 { ( vec_put [b] ret q T ) } {}
+            } {}
         } {}
         = l + l 1
     }
-    ^ src
+    // (handed back through the literals that are, to a fixed point)
+    : ~ b changed T
+    ~ changed {
+        = changed F
+        : ~ i a 0
+        ~ < a ( vec_len [i] aggs ) {
+            : i la ( vec_at [i] aggs a )
+            : i qk ( core_var_pos fn ( __pint ( __wd m p la 1 ) ) )
+            ? & >= qk 0 ( vec_at [b] ret qk ) {
+                : i nw ( __nw m p la )
+                : ~ i j 5
+                ~ < j nw {
+                    : i y ( __var_id ( __wd m p la j ) )
+                    : i q ? < y 0 -1 ( core_var_pos fn y )
+                    ? & >= q 0 ! ( vec_at [b] ret q ) { ( vec_put [b] ret q T ) = changed T } {}
+                    = j + j 1
+                }
+            } {}
+            = a + a 1
+        }
+    }
+    = k 0
+    ~ < k nv {
+        ? | != ( vec_at [i] lets k ) 1 ( vec_at [b] bad k ) { ( vec_put [i] src k -1 ) } {}
+        = k + k 1
+    }
+    = . t ft_p p
+    = . t ft_src src
+    = . t ft_ret ret
+}
+
+// The variable a `: ~` cursor `y` is bound from: `y`'s only `let`, `let y
+// use vZ`, where no `foreach` binds `y` and no `assign` stores into it (a
+// cursor never given another value), and Z a parameter or a mutable
+// binding. -1 else. (C.Elab's bindOnce.)
+@ __bind_once TlMod m inout TlSt t i y → i {
+    ( __ft_build m t )
+    : i p . t p
+    : CoreFn fn ( vec_at [CoreFn] . . m ir fns ( __cf m p ) )
+    : i q ( core_var_pos fn y )
+    ? < q 0 { ^ -1 } {}
+    : i z ( vec_at [i] . t ft_src q )
+    ? < z 0 { ^ -1 } {}
+    : i kz ( __vkind m p z )
+    ? ! | == kz 0 & == kz 1 != 0 & ( __vflags m p z ) 1 { ^ -1 } {}
+    ^ z
 }
 
 // The parameter variable `y` names in function `p`: `y` itself if it is
 // a parameter the function does not take (no `sink`, declared or the
 // walk's), or the parameter a `: ~` cursor of it is over (__bind_once: a
 // cursor of a cursor too). -1 else. (C.Elab's curParam.)
-@ __cur_param TlMod m i p i y0 → i {
+@ __cur_param TlMod m inout TlSt t i y0 → i {
+    : i p . t p
     : ~ i y y0
     : ~ i fuel 64
     ~ > fuel 0 {
@@ -1589,7 +1686,7 @@ $ `coreir.nu`
         } {}
         // (a cursor over a parameter, in a function that has one)
         ? | | != ky 1 == 0 & ( __vflags m p y ) 1 == ( __np m p ) 0 { ^ -1 } {}
-        : i z ( __bind_once m p y )
+        : i z ( __bind_once m t y )
         ? < z 0 { ^ -1 } {}
         = y z
         = fuel - fuel 1
@@ -1599,26 +1696,14 @@ $ `coreir.nu`
 
 // Is the literal bound to temporary `tv` handed back as it is — `ret vT`,
 // or an operand of a literal that is (nurlc's agg_returned/agg_nested,
-// whose fields are lent to the caller, not copied)? (C.Elab's aggRet.)
-@ __agg_ret TlMod m i p i tv i fuel → b {
-    ? == fuel 0 { ^ T } {}
-    : i nl ( __nl m p )
-    : ~ i l 0
-    ~ < l nl {
-        : i nw ( __nw m p l )
-        ? & & == nw 2 ( __eq ( __wd m p l 0 ) `ret` ) ( __is_var ( __wd m p l 1 ) tv ) { ^ T } {}
-        ? & & > nw 2 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `agg` ) ( __isdig ( __wd m p l 1 ) ) {
-            : ~ b has F
-            : ~ i j 5
-            ~ < j nw {
-                ? ( __is_var ( __wd m p l j ) tv ) { = has T } {}
-                = j + j 1
-            }
-            ? & has ( __agg_ret m p ( __pint ( __wd m p l 1 ) ) - fuel 1 ) { ^ T } {}
-        } {}
-        = l + l 1
-    }
-    ^ F
+// whose fields are lent to the caller, not copied)? (C.Elab's aggRet;
+// __ft_build's table.)
+@ __agg_ret TlMod m inout TlSt t i tv → b {
+    ( __ft_build m t )
+    : CoreFn fn ( vec_at [CoreFn] . . m ir fns ( __cf m . t p ) )
+    : i q ( core_var_pos fn tv )
+    ? < q 0 { ^ F } {}
+    ^ ( vec_at [b] . t ft_ret q )
 }
 
 // Is the literal bound to temporary `tv` an argument of the call the
@@ -1694,8 +1779,8 @@ $ `coreir.nu`
     ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) { ^ @ !i String { T x } } {}
     : i ky ( __vkind m p y )
     ? ! | & == ky 0 == 0 & ( __vflags m p y ) 4 & == ky 1 != 0 & ( __vflags m p y ) 1 { ^ @ !i String { T x } } {}
-    ? < ( __cur_param m p y ) 0 { ^ @ !i String { T x } } {}
-    ? ( __agg_ret m p dest 64 ) { ^ @ !i String { T x } } {}
+    ? < ( __cur_param m t y ) 0 { ^ @ !i String { T x } } {}
+    ? ( __agg_ret m t dest ) { ^ @ !i String { T x } } {}
     // (A literal nurlc marks as keeping a field the lend it is,
     // CORE_VF_AGGLEND, is a lend only handed back as it is: taken by anything
     // else it is copied there (check.py's lit_lendcopy). Read as copied at
@@ -3983,7 +4068,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     : ~ TlSt t @ TlSt { ( vec_new [String] ) nfn ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) }
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
     : ~ String out ( string_from ? threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
     // Every function is translated, also after one that is not (AGORA-1015):

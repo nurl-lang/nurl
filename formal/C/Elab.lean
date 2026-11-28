@@ -1773,7 +1773,8 @@ def curParam (c : Ctx) : Nat → Nat → Option Nat
 
 /-- Is the literal bound to temporary `tv` handed back as it is (`ret vT`,
     or an operand of a literal that is: `__agg_ret`)? Its fields are lent
-    to the caller there, not copied. -/
+    to the caller there, not copied. (With the body's length as the fuel,
+    the least such set: what the translator's table holds.) -/
 def aggRet (body : List (List W)) : Nat → Nat → Bool
   | 0, _ => true
   | f + 1, tv =>
@@ -1852,7 +1853,7 @@ def copyNeed (c : Ctx) (dest y : Nat) : Bool :=
   match lastVar c.rvars y with
   | some (_, ky, fl, irty) =>
     paramOrCursor c y ky fl && (ky == 0 || c.np != 0) && (startsW irty vecTyB || irty == kString) &&
-    (curParam c 64 y).isSome && !aggRet c.body 64 dest &&
+    (curParam c 64 y).isSome && !aggRet c.body (c.body.length + 1) dest &&
     !(bitB (c.flags dest) 10 && !aggTaken dest c.body)
   | none => false
 
