@@ -411,14 +411,18 @@ theorem freshOKTree_sound {T : CtxT Entry} (h : freshOKTree T = true) : FreshOK 
 def weakerOpt (o1 o2 : Option Entry) : Bool :=
   match o1, o2 with
   | none, none => true
-  | some E1, some E2 => entryWeaker2B E1 E2
+  | some E1, some E2 => E1 == E2 || entryWeaker2B E1 E2
   | _, _ => false
 
 theorem weakerOpt_sound {o1 o2 : Option Entry} (h : weakerOpt o1 o2 = true) :
     (o1 = none ↔ o2 = none) ∧ ∀ E1 E2, o1 = some E1 → o2 = some E2 → EntryWeaker E1 E2 := by
   cases o1 <;> cases o2 <;> simp [weakerOpt] at h
   · exact ⟨Iff.rfl, fun _ _ h1 _ => by cases h1⟩
-  · exact ⟨by simp, fun _ _ h1 h2 => by cases h1; cases h2; exact entryWeaker2B_sound h⟩
+  · refine ⟨by simp, fun _ _ h1 h2 => ?_⟩
+    cases h1; cases h2
+    rcases h with heq | hw
+    · subst heq; exact EntryWeaker.refl _
+    · exact entryWeaker2B_sound hw
 
 /-- Every slot in `T` is `none` (structurally recursive on `T`). -/
 def allNoneTree : CtxT Entry → Bool

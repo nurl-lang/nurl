@@ -235,45 +235,42 @@ abbrev OblT := List (Nat × CtxT Entry)
 
 def OblOKT (ξ : Exits) (E : OblT) : Prop := ∀ e ∈ E, ξ e.1 e.2.get
 
-/-- Insert an obligation, dropping duplicates (same exit depth and equal tree). -/
+/-- Insert an obligation at the front, dropping any later duplicate (same exit
+    depth and equal tree) so first-occurrence order is preserved for `loopEndT`. -/
 def addObl (e : Nat × CtxT Entry) (E : OblT) : OblT :=
-  if E.any (fun e' => e'.1 == e.1 && e'.2.eq e.2) then E else e :: E
+  e :: E.filter (fun e' => !(e'.1 == e.1 && e'.2.eq e.2))
 
 theorem addObl_supported {D : List Var} {e : Nat × CtxT Entry} {E : OblT}
     (he : Supported2 e.2.get D) (hE : ∀ x ∈ E, Supported2 x.2.get D) :
     ∀ x ∈ addObl e E, Supported2 x.2.get D := by
-  unfold addObl; split
-  · exact hE
-  · intro x hx
-    rcases List.mem_cons.mp hx with rfl | hx'
-    · exact he
-    · exact hE x hx'
+  intro x hx
+  simp only [addObl, List.mem_cons, List.mem_filter] at hx
+  rcases hx with rfl | ⟨hx', _⟩
+  · exact he
+  · exact hE x hx'
 
 theorem addObl_ok {ξ : Exits} {e : Nat × CtxT Entry} {E : OblT}
     (h : OblOKT ξ (addObl e E)) : ξ e.1 e.2.get ∧ OblOKT ξ E := by
-  unfold addObl at h
-  split at h
-  · rename_i hany
-    obtain ⟨e', he', heq⟩ := List.any_eq_true.mp hany
-    simp only [Bool.and_eq_true, beq_iff_eq] at heq
-    have h1 := h e' he'
-    rw [heq.1, CtxT.eq_sound heq.2] at h1
-    exact ⟨h1, h⟩
-  · exact ⟨h e (List.mem_cons_self ..), fun x hx => h x (List.mem_cons_of_mem _ hx)⟩
+  have hhead : ξ e.1 e.2.get := h e (List.mem_cons_self ..)
+  refine ⟨hhead, fun x hx => ?_⟩
+  by_cases heq : (x.1 == e.1 && x.2.eq e.2) = true
+  · simp only [Bool.and_eq_true, beq_iff_eq] at heq
+    rw [heq.1, CtxT.eq_sound heq.2]
+    exact hhead
+  · have hkeep : (!(x.1 == e.1 && x.2.eq e.2)) = true := by simp [heq]
+    exact h x (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hx, hkeep⟩))
 
-theorem addObl_mem_tail {e x : Nat × CtxT Entry} {E : OblT} (hx : x ∈ E) : x ∈ addObl e E := by
-  unfold addObl; split
-  · exact hx
-  · exact List.mem_cons_of_mem _ hx
+theorem addObl_mem_tail {e x : Nat × CtxT Entry} {E : OblT} (hx : x ∈ E) :
+    ∃ x' ∈ addObl e E, x'.1 = x.1 ∧ x'.2.get = x.2.get := by
+  by_cases heq : (x.1 == e.1 && x.2.eq e.2) = true
+  · simp only [Bool.and_eq_true, beq_iff_eq] at heq
+    exact ⟨e, List.mem_cons_self .., heq.1.symm, (CtxT.eq_sound heq.2).symm⟩
+  · have hkeep : (!(x.1 == e.1 && x.2.eq e.2)) = true := by simp [heq]
+    exact ⟨x, List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hx, hkeep⟩), rfl, rfl⟩
 
 theorem addObl_mem_head {e : Nat × CtxT Entry} {E : OblT} :
-    ∃ e' ∈ addObl e E, e'.1 = e.1 ∧ e'.2.get = e.2.get := by
-  unfold addObl; split
-  · rename_i hany
-    obtain ⟨e', he', heq⟩ := List.any_eq_true.mp hany
-    simp only [Bool.and_eq_true, beq_iff_eq] at heq
-    exact ⟨e', he', heq.1, CtxT.eq_sound heq.2⟩
-  · exact ⟨e, List.mem_cons_self .., rfl, rfl⟩
+    e ∈ addObl e E :=
+  List.mem_cons_self ..
 
 /-- Merge two obligation lists, deduplicating equal `(depth, tree)` pairs. -/
 def mergeObl (E1 E2 : OblT) : OblT :=
@@ -323,15 +320,18 @@ theorem mergeObl_ok {ξ : Exits} {E1 E2 : OblT}
     | cons b u => exact mergeObl_foldr_ok h
 
 theorem mergeObl_foldr_mem_right : ∀ {E1 E2 : OblT} {e : Nat × CtxT Entry},
-    e ∈ E2 → e ∈ E1.foldr addObl E2
-  | [], _, _, he => he
-  | _ :: _, _, _, he => addObl_mem_tail (mergeObl_foldr_mem_right he)
+    e ∈ E2 → ∃ e' ∈ E1.foldr addObl E2, e'.1 = e.1 ∧ e'.2.get = e.2.get
+  | [], _, e, he => ⟨e, he, rfl, rfl⟩
+  | _ :: _, _, _, he => by
+    obtain ⟨e1, h1, hn1, hg1⟩ := mergeObl_foldr_mem_right he
+    obtain ⟨e2, h2, hn2, hg2⟩ := addObl_mem_tail h1
+    exact ⟨e2, h2, hn2.trans hn1, hg2.trans hg1⟩
 
 theorem mergeObl_mem_right {E1 E2 : OblT} {e : Nat × CtxT Entry}
-    (he : e ∈ E2) : e ∈ mergeObl E1 E2 := by
+    (he : e ∈ E2) : ∃ e' ∈ mergeObl E1 E2, e'.1 = e.1 ∧ e'.2.get = e.2.get := by
   unfold mergeObl
   cases E1 with
-  | nil => exact he
+  | nil => exact ⟨e, he, rfl, rfl⟩
   | cons _ _ =>
     cases E2 with
     | nil => cases he
@@ -674,7 +674,7 @@ def XSound (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (s : Stmt) (r : X
 def XSoundT (P : Prog) (D : List Var) (T : CtxT Entry) (F : List Var) (s : Stmt) (r : XRT) : Prop :=
   Supported2 r.Δ.get D ∧ (∀ e ∈ r.E, Supported2 e.2.get D) ∧
     (∀ ξ, OblOKT ξ r.E → StmtT P ξ T.get F s r.Δ.get) ∧
-    ∀ n Te, r.tail = some (n, Te) → Supported2 Te.get D ∧ (n, Te) ∈ r.E ∧
+    ∀ n Te, r.tail = some (n, Te) → Supported2 Te.get D ∧ (∃ e ∈ r.E, e.1 = n ∧ e.2.get = Te.get) ∧
       ∀ Δ', PanicPrem Te.get Δ' → ∀ ξ, OblOKT ξ r.E → StmtT P ξ T.get F s Δ'
 
 theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List Var}
@@ -694,7 +694,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
         fun n' Te ht => ?_⟩
       · simp only [List.mem_singleton] at he; subst he; exact hs
       · simp only [Option.some.injEq, Prod.mk.injEq] at ht; obtain ⟨rfl, rfl⟩ := ht
-        exact ⟨hs, List.mem_singleton_self _, fun Δ' hprem ξ hξ =>
+        exact ⟨hs, ⟨(n, T), List.mem_singleton_self _, rfl, rfl⟩, fun Δ' hprem ξ hξ =>
           exit_of_prem hprem (hξ _ (List.mem_singleton_self _))⟩
     · cases h
   | seq a b iha ihb =>
@@ -727,8 +727,9 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
             refine ⟨sb, mergeObl_supported ea eb, fun ξ hξ => ?_, fun n Te ht => ?_⟩
             · obtain ⟨h1, h2⟩ := mergeObl_ok hξ
               exact .seq hsrc (ta ξ h1) (tb ξ h2)
-            · obtain ⟨hse, hm, hre⟩ := tlb n Te ht
-              refine ⟨hse, mergeObl_mem_right hm, fun Δ' hprem ξ hξ => ?_⟩
+            · obtain ⟨hse, ⟨e0, hm, hn0, hg0⟩, hre⟩ := tlb n Te ht
+              obtain ⟨e1, hm1, hn1, hg1⟩ := mergeObl_mem_right hm
+              refine ⟨hse, ⟨e1, hm1, hn1.trans hn0, hg1.trans hg0⟩, fun Δ' hprem ξ hξ => ?_⟩
               obtain ⟨h1, h2⟩ := mergeObl_ok hξ
               exact .seq hsrc (ta ξ h1) (hre Δ' hprem ξ h2)
           · cases h
@@ -746,8 +747,8 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
         simp only [Option.some.injEq] at h; subst h
         refine ⟨s0, oblBlkT_supported e0, fun ξ hξ => .block (t0 _ (oblBlkT_ok hb hξ)), fun n Te ht => ?_⟩
         obtain ⟨ht0, hz⟩ := blkTailT_some ht
-        obtain ⟨sT, hmem, hre⟩ := tl0 (n + 1) Te ht0
-        refine ⟨sT, List.mem_filterMap.mpr ⟨(n + 1, Te), hmem, rfl⟩, fun Δ' hprem ξ hξ => ?_⟩
+        obtain ⟨sT, ⟨e0, hmem, hn0, hg0⟩, hre⟩ := tl0 (n + 1) Te ht0
+        refine ⟨sT, ⟨(n, e0.2), List.mem_filterMap.mpr ⟨e0, hmem, by simp [hn0]⟩, rfl, hg0⟩, fun Δ' hprem ξ hξ => ?_⟩
         exact .block (hre Δ' hprem _ (oblBlkT_noZero hz hξ))
       · split at h
         · rename_i hj
@@ -1064,8 +1065,8 @@ theorem checkXT_sound {P : Prog} {RT : RhsTreeDec} {R : RhsDec} {C : CallDec} {D
     · simp only [XRT.toXR, Option.map_eq_some_iff] at ht
       obtain ⟨⟨n', Te⟩, hte, heq⟩ := ht
       simp only [Prod.mk.injEq] at heq; obtain ⟨rfl, rfl⟩ := heq
-      obtain ⟨hsTe, hmem, hre⟩ := htl n' Te hte
-      refine ⟨hsTe, List.mem_map.mpr ⟨(n', Te), hmem, rfl⟩, fun Δ' hΔ' hto ξ hξ => ?_⟩
+      obtain ⟨hsTe, ⟨e0, hmem, hn0, hg0⟩, hre⟩ := htl n' Te hte
+      refine ⟨hsTe, List.mem_map.mpr ⟨e0, hmem, by simp [hn0, hg0]⟩, fun Δ' hΔ' hto ξ hξ => ?_⟩
       have := hre Δ' (exitToB_parts hsTe hΔ' hto) ξ (fun e he => hξ (e.1, e.2.get) (List.mem_map.mpr ⟨e, he, rfl⟩))
       rwa [hself] at this
 

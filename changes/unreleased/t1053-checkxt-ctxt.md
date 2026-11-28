@@ -1,12 +1,13 @@
 ### Performance
 
-- **The kernel's check of a body with early returns (`checkXT`) now runs in
-  linear time on `CtxT` instead of growing cubically, and a 2000-statement
-  function with an early return every 10 statements certifies in the kernel
-  profile** (AGORA-1053). Previously, any `exit` inside a function caused
-  `pre2T` to fall back to `checkXT` on a function `Ctx` at every enclosing
-  binding, repeatedly walking `hasExit`, `hasLoop`, `Stmt.src`, the full
-  domain `D`, and growing exit-obligation chains.
+- **The kernel's check of a body with early returns (`checkXT`) moves onto
+  `CtxT` with deduplicated obligations and linear scaling on the early-return
+  generator; a 2000-statement function with an early return every 10
+  statements certifies in the kernel profile** (AGORA-1053). Previously, any
+  `exit` inside a function caused `pre2T` to fall back to `checkXT` on a
+  function `Ctx` at every enclosing binding, repeatedly walking `hasExit`,
+  `hasLoop`, `Stmt.src`, the full domain `D`, and growing exit-obligation
+  chains.
   - **`checkXTc` on `CtxT`** (`formal/C/A2Exit.lean`): replaces `pre2T` /
     `hasExit` / `hasLoop` with a single-pass tree-backed checker (`CtxT Entry`)
     that checks `Stmt.src` once at entry (`chk := !s.src`), uses `RT`,
@@ -14,8 +15,9 @@
     `joinIte2Tree`, and tail-recursive `seq` when the left side has no
     obligations.
   - **Deduplicated tree obligations (`OblT`)**: `mergeObl` and `oblUnderT` /
-    `oblUnderDT` deduplicate equal `(depth, CtxT)` obligations as scopes exit,
-    keeping obligation lists bounded instead of growing with every early return.
+    `oblUnderDT` deduplicate equal `(depth, CtxT)` obligations (preserving
+    first-occurrence order) as scopes exit, bounding repeated equal
+    obligations rather than distinct ones.
   - **Memoized subtree fast paths (`formal/C/A2Weaker.lean`)**: `wfSimpleT`
     and `freshSimpleT` are pure functions of a `CtxT` subtree so the kernel
     caches them across shared subtrees, letting `wfTree` and `freshOKTree`
