@@ -17,6 +17,7 @@ $ `manifest.nu`
 $ `certify.nu`
 $ `caps.nu`
 $ `wasm.nu`
+$ `summaries.nu`
 
 : VerOpts {
     String bundle
@@ -179,10 +180,37 @@ $ `wasm.nu`
         }
         ( __vf_check t assumed_ok `assumed functions in Program.lean match Program.core and coverage.functions` `` )
     } {}
+    // Library-boundary summaries (AGORA-1014): load B.summaryTable from
+    // formal/B/Summaries.lean and verify every library summary used by
+    // non-assumed own functions in Program.core has a matching row.
+    : ( Vec String ) assumed_names ( vec_new [String] )
+    : ~ i ani 0
+    ~ < ani ( vec_len [AssumedRow] assumed_rows ) {
+        ( vec_push [String] assumed_names ( string_clone . ( vec_at [AssumedRow] assumed_rows ani ) name ) )
+        = ani + ani 1
+    }
+    : ~ ( Vec LibSumRow ) lib_sums ( vec_new [LibSumRow] )
+    : ~ b lib_sum_ok F
+    : ~ String lib_sum_err ( string_new )
+    ?? ( cert_load_summaries ( string_data . o formal ) ) {
+        T stab → {
+            : String core_ls ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
+            ?? ( cert_core_lib_summaries ( string_data core_ls ) stab assumed_names . sh0 ok ) {
+                T ls → {
+                    = lib_sums ls
+                    = lib_sum_ok T
+                }
+                F e → { = lib_sum_err e }
+            }
+        }
+        F e → { = lib_sum_err e }
+    }
+    ( __vf_check t lib_sum_ok `library summaries match formal/B/Summaries.lean` ( string_data lib_sum_err ) )
+    : ( Vec String ) lib_premise_ids ( cert_lib_summary_premise_ids lib_sums )
     // N.cap is proved in the bundle when the manifest records Caps.lean's
     // hash (AGORA-1013): Caps.lean, caps.tsv and `capabilities` are there
     : b caps ( __vf_has m `hashes.caps_lean` )
-    ( __vf_structure t m ( string_data prof ) threads cond elab enc assumed_ids assumed_rows caps )
+    ( __vf_structure t m ( string_data prof ) threads cond elab enc assumed_ids assumed_rows lib_premise_ids lib_sums caps )
 
     // The sources, by their names under the program's root (--root, else
     // the working directory; the library's from --stdlib unless the root
@@ -566,7 +594,7 @@ $ `wasm.nu`
 
 @ __vf_has Json m s path → b { ^ ?? ( json_get m path ) { T _ → T F → F } }
 
-@ __vf_structure inout Tally t Json m s prof b threads b cond b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows b caps → v {
+@ __vf_structure inout Tally t Json m s prof b threads b cond b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps → v {
     // the top-level members, exactly
     : ( Vec String ) keys ( json_obj_keys m )
     : ( Vec String ) want ( string_split ( string_from ? caps `schema tool profile program claims coverage hashes versions ledger capabilities` `schema tool profile program claims coverage hashes versions ledger` ) ` ` )
@@ -707,7 +735,7 @@ $ `wasm.nu`
     ~ <= c nc {
         : s id ? == c nc `M.unsafe` ( cert_claim_id c )
         : s lean ? == c nc `` ( cert_claim_lean c )
-        : String prem_c ( cert_claim_premises prof c elab enc assumed_ids )
+        : String prem_c ( cert_claim_premises prof c elab enc assumed_ids lib_premise_ids )
         : s prem ? == c nc `unsafe-report` ( string_data prem_c )
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.id` ) ) ) id ) { = claims_ok F } {}
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.lean` ) ) ) lean ) { = claims_ok F } {}
@@ -768,7 +796,7 @@ $ `wasm.nu`
             F → { = more F }
         }
     }
-    : Json lw ( cert_ledger prof urows threads elab enc assumed_rows caps )
+    : Json lw ( cert_ledger prof urows threads elab enc assumed_rows lib_sums caps )
     : String lws ( json_stringify lw )
     : String lhs ?? ( json_get m `ledger` ) { T j → ( json_stringify j ) F → ( string_new ) }
     ( __vf_check t ( string_eq lws lhs ) `the trust ledger is the one certify writes (no row dropped or reworded)` `` )

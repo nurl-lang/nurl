@@ -100,7 +100,7 @@ $ `words.nu`
 // encodings the term uses (`enc`, cert_enc_ids), AGORA-1029; without it,
 // the translator. Conditional certificates also rest on each `assumed-fn:*`
 // ledger row (`assumed_ids`, AGORA-1033).
-@ cert_claim_premises s prof i k b elab ( Vec String ) enc ( Vec String ) assumed_ids → String {
+@ cert_claim_premises s prof i k b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec String ) lib_premise_ids → String {
     : String p ( string_from `lean-kernel claim-definitions` )
     ? elab {
         ( string_push_str p ` core-ir-words` )
@@ -113,6 +113,13 @@ $ `words.nu`
         }
     } { ( string_push_str p ` translation` ) }
     ( string_push_str p ` library-summaries` )
+    : i nl ( vec_len [String] lib_premise_ids )
+    : ~ i lj 0
+    ~ < lj nl {
+        ( string_push_char p 32 )
+        ( string_push_str p ( string_data ( vec_at [String] lib_premise_ids lj ) ) )
+        = lj + lj 1
+    }
     ? != 0 ( nurl_str_eq prof `fast` ) { ( string_push_str p ` lean-compiler` ) } {}
     ? == k 2 { ( string_push_str p ` drf-sc` ) } {}
     : i na ( vec_len [String] assumed_ids )

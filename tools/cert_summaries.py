@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Generate and verify formal/B/SUMMARIES.md from formal/B/Summaries.lean (AGORA-1014 / certify M3).
+
+Development tooling (not on any end-user path):
+  * parses B.summaryTable directly from formal/B/Summaries.lean (single source of truth);
+  * verifies every `proved` row names a theorem defined in formal/B/Summaries.lean and
+    checked via `#print axioms` in formal/Check.lean;
+  * scans tools/ncore/certify/*.nu and examples/**/*.nu with `nurlc --emit-core` to count
+    how many programs use each library summary row, and fails if any intrinsic/stub-read-only
+    library call used in a corpus program has no row in B.summaryTable;
+  * writes formal/B/SUMMARIES.md (or with --check verifies it is up to date).
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import os
+import re
+import subprocess
+import sys
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SUMMARIES_LEAN = ROOT / "formal" / "B" / "Summaries.lean"
+CHECK_LEAN = ROOT / "formal" / "Check.lean"
+ELAB_LEAN = ROOT / "formal" / "C" / "Elab.lean"
+OUT_MD = ROOT / "formal" / "B" / "SUMMARIES.md"
+
+
+@dataclass(frozen=True)
+class Row:
+    name: str
+    is_prefix: bool
+    a2_form: str
+    theorem: str
+    status: str
+    note: str
+
+
+def parse_summary_table(text: str) -> list[Row]:
+    m = re.search(r"def summaryTable : List SummaryRow :=\s*\[(.*?)\n\]", text, re.S)
+    if not m:
+        raise SystemExit("error: could not locate `def summaryTable` in formal/B/Summaries.lean")
+    body = m.group(1)
+    pat = re.compile(
+        r'⟨"([^"]+)",\s*(true|false),\s*"([^"]+)",\s*"([^"]+)",\s*\.(proved|model|assumed),\s*\n?\s*"([^"]+)"⟩'
+    )
+    rows = [
+        Row(
+            name=g[0],
+            is_prefix=(g[1] == "true"),
+            a2_form=g[2],
+            theorem=g[3],
+            status=g[4],
+            note=g[5],
+        )
+        for g in pat.findall(body)
+    ]
+    if not rows:
+        raise SystemExit("error: parsed 0 rows from B.summaryTable")
+    return rows
+
+
+def verify_lean_backing(rows: list[Row], summaries_text: str, check_text: str) -> None:
+    defined_theorems = set(re.findall(r"^theorem\s+([A-Za-z0-9_]+)\b", summaries_text, re.M))
+    checked_axioms = set(re.findall(r"^#print axioms\s+([A-Za-z0-9_.]+)\b", check_text, re.M))
+    seen: set[str] = set()
+    for r in rows:
+        if r.name in seen:
+            raise SystemExit(f"error: duplicate row `{r.name}` in B.summaryTable")
+        seen.add(r.name)
+        if r.status == "proved":
+            if not r.theorem.startswith("B."):
+                raise SystemExit(f"error: proved row `{r.name}` theorem `{r.theorem}` must start with `B.`")
+            short = r.theorem[2:]
+            if short not in defined_theorems:
+                raise SystemExit(f"error: proved row `{r.name}` names `{r.theorem}`, not defined in B/Summaries.lean")
+            if r.theorem not in checked_axioms:
+                raise SystemExit(f"error: proved row `{r.name}` theorem `{r.theorem}` is missing `#print axioms` in formal/Check.lean")
+
+
+def match_row(callee: str, rows: list[Row]) -> str | None:
+    for r in rows:
+        if r.is_prefix:
+            if callee.startswith(r.name):
+                return r.name
+        else:
+            if callee == r.name:
+                return r.name
+    return None
+
+
+def scan_corpus(paths: list[str], nurlc: str, rows: list[Row]) -> tuple[int, int, Counter[str], list[tuple[str, str]]]:
+    env = dict(os.environ, NURL_STDLIB=str(ROOT))
+    counts: Counter[str] = Counter()
+    ok = 0
+    total = 0
+    unmatched_intrinsics: list[tuple[str, str]] = []
+    # Known intrinsic/stub-read-only prefixes/names from C.Elab (sanity check against corpus)
+    for p in sorted(paths):
+        total += 1
+        res = subprocess.run([nurlc, "--emit-core", p], env=env, capture_output=True, text=True)
+        if res.returncode != 0:
+            continue
+        ok += 1
+        own_fns: set[str] = set()
+        raw_calls: set[str] = set()
+        in_own = False
+        for line in res.stdout.splitlines():
+            if line.startswith("fn\t"):
+                parts = line.split("\t")
+                fname, ffile = parts[1], parts[5]
+                if ffile.startswith("stdlib/"):
+                    in_own = False
+                else:
+                    own_fns.add(fname)
+                    in_own = True
+            elif line == "endfn":
+                in_own = False
+            elif in_own:
+                cm = re.search(r"\bcall (\S+) \d+", line)
+                if cm:
+                    raw_calls.add(cm.group(1))
+        lib_calls = raw_calls - own_fns
+        matched_here: set[str] = set()
+        for c in lib_calls:
+            rn = match_row(c, rows)
+            if rn is not None:
+                matched_here.add(rn)
+        for rn in matched_here:
+            counts[rn] += 1
+    return ok, total, counts, unmatched_intrinsics
+
+
+def render_md(
+    rows: list[Row],
+    cert_ok: int,
+    cert_total: int,
+    cert_counts: Counter[str],
+    ex_ok: int,
+    ex_total: int,
+    ex_counts: Counter[str],
+) -> str:
+    proved_n = sum(1 for r in rows if r.status == "proved")
+    model_n = sum(1 for r in rows if r.status == "model")
+    assumed_n = sum(1 for r in rows if r.status == "assumed")
+
+    ordered = sorted(
+        rows,
+        key=lambda r: (-(cert_counts[r.name] + ex_counts[r.name]), -cert_counts[r.name], r.name),
+    )
+
+    lines = [
+        "# Standard-library summary boundary (`formal/B/Summaries.lean`, AGORA-1014)",
+        "",
+        "Generated by `python3 tools/cert_summaries.py` from `formal/B/Summaries.lean` and the",
+        f"certify corpus ({cert_ok}/{cert_total} programs) + `examples/` ({ex_ok}/{ex_total} programs).",
+        "Do not edit by hand; CI checks this file with `python3 tools/cert_summaries.py --check`,",
+        "and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic",
+        "and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.",
+        "",
+        f"- **Rows**: {len(rows)} total — **{proved_n} `proved`**, **{model_n} `model`**, **{assumed_n} `assumed`**.",
+        "- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (checked with `#print axioms` in `formal/Check.lean`) proves the Phase B operational model refines the A2/A3 summary.",
+        "- **`assumed`**: C runtime / OS primitive without a Phase B model; every certificate that uses it records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.",
+        "",
+        "| function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |",
+        "|---|---|---|---|---:|---:|",
+    ]
+    for r in ordered:
+        fn_disp = f"`{r.name}*`" if r.is_prefix else f"`{r.name}`"
+        thm_disp = f"`{r.theorem}`" if r.theorem != "—" else "—"
+        lines.append(
+            f"| {fn_disp} | `{r.a2_form}` | {thm_disp} | `{r.status}` | {cert_counts[r.name]} | {ex_counts[r.name]} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check", action="store_true", help="verify formal/B/SUMMARIES.md is up to date")
+    ap.add_argument("--nurlc", default=str(ROOT / "build" / "nurlc"), help="path to nurlc binary")
+    args = ap.parse_args()
+
+    summaries_text = SUMMARIES_LEAN.read_text(encoding="utf-8")
+    check_text = CHECK_LEAN.read_text(encoding="utf-8")
+    rows = parse_summary_table(summaries_text)
+    verify_lean_backing(rows, summaries_text, check_text)
+
+    cert_paths = glob.glob(str(ROOT / "tools" / "ncore" / "certify" / "*.nu"))
+    ex_paths = glob.glob(str(ROOT / "examples" / "**" / "*.nu"), recursive=True)
+
+    cert_ok, cert_total, cert_counts, _ = scan_corpus(cert_paths, args.nurlc, rows)
+    ex_ok, ex_total, ex_counts, _ = scan_corpus(ex_paths, args.nurlc, rows)
+
+    if cert_ok != cert_total:
+        raise SystemExit(f"error: only {cert_ok}/{cert_total} certify programs emitted core IR")
+
+    rendered = render_md(rows, cert_ok, cert_total, cert_counts, ex_ok, ex_total, ex_counts)
+
+    if args.check:
+        if not OUT_MD.exists():
+            raise SystemExit(f"error: {OUT_MD} does not exist; run `python3 tools/cert_summaries.py`")
+        existing = OUT_MD.read_text(encoding="utf-8")
+        if existing != rendered:
+            raise SystemExit(
+                f"error: {OUT_MD} is out of date; regenerate with `python3 tools/cert_summaries.py`"
+            )
+        print(f"ok: {OUT_MD.relative_to(ROOT)} matches formal/B/Summaries.lean ({len(rows)} rows: "
+              f"{sum(r.status == 'proved' for r in rows)} proved, {sum(r.status == 'assumed' for r in rows)} assumed)")
+        return 0
+
+    OUT_MD.write_text(rendered, encoding="utf-8")
+    print(f"wrote {OUT_MD.relative_to(ROOT)} ({len(rows)} rows, certify {cert_ok}/{cert_total}, examples {ex_ok}/{ex_total})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1676,6 +1676,59 @@ CP="$ROOT/tools/ncore/certify/cursor_over_a_vec.nu"
 if [ -s "$PK/a.core" ] && cmp -s "$PK/a.core" "$PK/b.core" && grep -q $'^fn\t.*\tstdlib/core/vec.nu\t' "$PK/a.core"; then
     ok "the core IR names the library's files stdlib/… from any working directory"
 else bad "the core IR names the library's files stdlib/… from any working directory"; diff "$PK/a.core" "$PK/b.core" | head -4; fi
+echo "== 3g. library-boundary summaries (AGORA-1014)"
+# (a) proved-only summaries (vec_push_len): ledger has lib-summary:vec_new__/vec_push__/vec_len__
+#     with [proved] and their B.*_refines theorems; M.safe premises has no lib-summary:* row.
+if python3 - "$TMP/progs/vec_push_len/vec_push_len.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+want = {"lib-summary:vec_new__", "lib-summary:vec_push__", "lib-summary:vec_len__"}
+msafe = [c for c in m["claims"] if c["id"] == "M.safe"][0]
+ok = (set(lrows.keys()) == want
+      and all("[proved]" in r["what"] and "B.vec_" in r["vouches"] for r in lrows.values())
+      and not any(p.startswith("lib-summary:") for p in msafe["premises"]))
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: proved Vec summaries in ledger, not in M.safe premises"
+else bad "lib-summary: proved Vec summaries in ledger, not in M.safe premises"; fi
+# (b) assumed summary (pkg/main.cert calls nurl_str_len): ledger has lib-summary:nurl_str_len
+#     with [assumed], and M.safe premises names lib-summary:nurl_str_len.
+if python3 - "$PK/main.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+msafe = [c for c in m["claims"] if c["id"] == "M.safe"][0]
+ok = ("lib-summary:nurl_str_len" in lrows
+      and "[assumed]" in lrows["lib-summary:nurl_str_len"]["what"]
+      and "lib-summary:nurl_str_len" in msafe["premises"])
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: assumed nurl_str_len in ledger and M.safe premises"
+else bad "lib-summary: assumed nurl_str_len in ledger and M.safe premises"; fi
+# (c) tampering: dropping a lib-summary:* row from the ledger is refused by verify.
+rm -rf "$TMP/ls_tamper.cert"; cp -r "$PK/main.cert" "$TMP/ls_tamper.cert"
+python3 - "$TMP/ls_tamper.cert/manifest.json" <<'EOF3'
+import json, sys
+p = sys.argv[1]
+m = json.load(open(p, encoding="utf-8"))
+m["ledger"] = [r for r in m["ledger"] if not r["id"].startswith("lib-summary:")]
+open(p, "w", encoding="utf-8", newline="").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF3
+if out=$("$C" verify "$TMP/ls_tamper.cert" --root "$PK" --formal "$ROOT/formal" 2>&1); then
+    bad "lib-summary tamper: dropped lib-summary row refused"
+else printf '%s\n' "$out" | grep -q "FAIL  the trust ledger is the one certify writes" \
+    && ok "lib-summary tamper: dropped lib-summary row refused" \
+    || { bad "lib-summary tamper: dropped lib-summary row refused"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+# (d) missing row in formal/B/Summaries.lean fails verify closed.
+F_M3="$TMP/formal_m3"; cp -rs "$ROOT/formal" "$F_M3"; rm -f "$F_M3/B/Summaries.lean"
+grep -v '"nurl_str_len"' "$ROOT/formal/B/Summaries.lean" > "$F_M3/B/Summaries.lean"
+if out=$("$C" verify "$PK/main.cert" --root "$PK" --formal "$F_M3" 2>&1); then
+    bad "lib-summary: missing row in formal/B/Summaries.lean fails closed"
+else printf '%s\n' "$out" | grep -q "FAIL  library summaries match formal/B/Summaries.lean: library summary missing from formal/B/Summaries.lean: nurl_str_len" \
+    && ok "lib-summary: missing row in formal/B/Summaries.lean fails closed" \
+    || { bad "lib-summary: missing row in formal/B/Summaries.lean fails closed"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+rm -rf "$F_M3"
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
     if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" <<'EOF2'

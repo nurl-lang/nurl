@@ -1021,6 +1021,40 @@ import D
 #print axioms B.packedPush_room
 #print axioms B.packedPush_ok
 #print axioms B.packedPush_release
+-- Phase B10 (AGORA-1014 / certify M3): library-boundary summary refinements & table completeness
+#print axioms B.vec_new_refines
+#print axioms B.vec_push_refines
+#print axioms B.vec_push_empty_refines
+#print axioms B.vec_len_refines
+#print axioms B.vec_at_refines
+#print axioms B.vec_free_refines
+#print axioms B.vec_clear_refines
+#print axioms B.vec_truncate_refines
+#print axioms B.vec_reserve_refines
+#print axioms B.vec_shrink_to_fit_refines
+#print axioms B.slice_from_vec_refines
+#print axioms B.slice_len_refines
+#print axioms B.string_from_refines
+#print axioms B.string_data_refines
+#print axioms B.string_len_refines
+#print axioms B.string_push_str_refines
+#print axioms B.string_free_refines
+#print axioms B.chan_new_refines
+#print axioms B.chan_share_refines
+#print axioms B.chan_send_refines
+#print axioms B.chan_recv_refines
+#print axioms B.chan_try_recv_refines
+#print axioms B.chan_close_refines
+-- Kernel-checked completeness: every intrinsic and read-only stub runtime function in C.Elab
+-- has a row in B.summaryTable, and no row name is duplicated.
+example :
+    (C.Elab.intrinsicExact.all fun w =>
+      B.summaryTable.any fun r => !r.isPrefix && C.Elab.bytesOf r.name == w) &&
+    (C.Elab.intrinsicPrefix.all fun w =>
+      B.summaryTable.any fun r => r.isPrefix && C.Elab.bytesOf r.name == w) &&
+    (C.Elab.stubExtraNonThru.all fun w =>
+      B.summaryTable.any fun r => !r.isPrefix && C.Elab.bytesOf r.name == w) &&
+    ((B.summaryTable.map (·.name)).eraseDups.length == B.summaryTable.length) = true := by decide +kernel
 -- Phase C0: an executable checker for A1's straight-line fragment, sound against A1's typing
 #print axioms C.checkExpr_sound
 #print axioms C.inferRhs_sound

@@ -84,7 +84,7 @@ formal/
                    C14: a threaded program's, C/Cert3.lean;
                    C16: which functions a program's runs can enter, N.cap, C/Caps.lean,
                    C/Caps3.lean, on A2/Reach.lean and A3/Reach.lean)
-  B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`)
+  B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`, B10: library-boundary summary refinements `B/Summaries.lean` + generated `B/SUMMARIES.md`)
   check.sh         builds the proof and checks it has no sorry and no new axiom
   lean-toolchain, lakefile.toml, A1.lean, A2.lean, A3.lean, Check.lean
   A1/              the A1 proof (Lean 4, core library only)
