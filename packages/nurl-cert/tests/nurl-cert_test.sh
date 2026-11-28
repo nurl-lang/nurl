@@ -1425,6 +1425,15 @@ open(os.path.join(d, "pure_unknown.wasm"), "wb").write(mk_wasm([("host", "secret
 open(os.path.join(d, "prints_ok.wasm"), "wb").write(mk_wasm([("wasi_snapshot_preview1", "fd_write", 0)]))
 open(os.path.join(d, "prints_net.wasm"), "wb").write(mk_wasm([("wasi_snapshot_preview1", "fd_write", 0), ("nurl_net", "tcp_connect", 0)]))
 open(os.path.join(d, "bad.wasm"), "wb").write(b"\x00asm\x01\x00\x00\x00\x02\x7f")
+# Valid wasm v2 module with datacount (section 12) before code (section 10).
+open(os.path.join(d, "datacount.wasm"), "wb").write(
+    b"\x00asm\x01\x00\x00\x00" + sec(1, uleb(1) + b"\x60\x00\x00")
+    + sec(3, uleb(1) + uleb(0)) + sec(12, uleb(0)) + sec(10, uleb(1) + uleb(2) + b"\x00\x0b")
+)
+# Invalid UTF-8 (0xff) in global import name.
+open(os.path.join(d, "bad_utf8.wasm"), "wb").write(
+    b"\x00asm\x01\x00\x00\x00" + sec(2, uleb(1) + b"\x01\xff\x01a\x03\x7f\x00")
+)
 EOF3
 # Pure program + pure.wasm (only memory import): verifies with wasm check ok.
 "$C" certify "$ROOT/tools/ncore/certify/vec_push_len.nu" "${CA[@]}" --binary "$NC/pure.wasm" --out "$NC/wpure.cert" > "$NC/wpure.cout" 2>&1
@@ -1461,6 +1470,17 @@ if ! "$C" verify "$NC/wbad.cert" --formal "$ROOT/formal" --binary "$NC/bad.wasm"
     && grep -q "FAIL  wasm imports match N.cap:" "$NC/wbad.vout"; then
     ok "wasm import check: malformed wasm fails closed"
 else bad "wasm import check: malformed wasm fails closed"; cat "$NC/wbad.vout" | head -15; fi
+# Wasm v2 datacount (12) before code (10): verifies; invalid UTF-8 import name: fails closed.
+"$C" certify "$ROOT/tools/ncore/certify/vec_push_len.nu" "${CA[@]}" --binary "$NC/datacount.wasm" --out "$NC/wdc.cert" > "$NC/wdc.cout" 2>&1
+if "$C" verify "$NC/wdc.cert" --formal "$ROOT/formal" --binary "$NC/datacount.wasm" > "$NC/wdc.vout" 2>&1 \
+    && grep -q "ok    wasm imports match N.cap" "$NC/wdc.vout"; then
+    ok "wasm import check: datacount (12) before code (10) verifies"
+else bad "wasm import check: datacount (12) before code (10) verifies"; cat "$NC/wdc.vout" | head -15; fi
+"$C" certify "$ROOT/tools/ncore/certify/vec_push_len.nu" "${CA[@]}" --binary "$NC/bad_utf8.wasm" --out "$NC/wutf.cert" > "$NC/wutf.cout" 2>&1
+if ! "$C" verify "$NC/wutf.cert" --formal "$ROOT/formal" --binary "$NC/bad_utf8.wasm" > "$NC/wutf.vout" 2>&1 \
+    && grep -q "FAIL  wasm imports match N.cap: invalid UTF-8" "$NC/wutf.vout"; then
+    ok "wasm import check: invalid UTF-8 import name fails closed"
+else bad "wasm import check: invalid UTF-8 import name fails closed"; cat "$NC/wutf.vout" | head -15; fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then

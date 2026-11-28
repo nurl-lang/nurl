@@ -51,8 +51,28 @@ $ `caps.nu`
     ^ @ !i String { F ( string_from `unreachable` ) }
 }
 
-// Read a length-prefixed UTF-8 name within `[0, lim)`. Rejects NUL bytes so
-// C-string comparisons can never be truncated.
+// Read an unsigned 64-bit LEB128 integer at `pos` within `[0, lim)` (for
+// memory64 limits). Rejects truncated encodings, more than 10 bytes, and
+// 10th-byte overflow (bits 1..6 set).
+@ __wm_u64 ( Vec u ) data i lim inout i pos → !i String {
+    : ~ i count 0
+    ~ T {
+        ? >= pos lim { ^ @ !i String { F ( string_from `truncated wasm LEB128` ) } } {}
+        : i byte # i ( vec_at [u] data pos )
+        = pos + pos 1
+        = count + count 1
+        ? > count 10 { ^ @ !i String { F ( string_from `wasm LEB128 exceeds 64 bits` ) } } {}
+        ? & == count 10 > & byte 126 0 {
+            ^ @ !i String { F ( string_from `wasm LEB128 overflows u64` ) }
+        } {}
+        ? == & byte 128 0 { ^ @ !i String { T 0 } } {}
+    }
+    ^ @ !i String { F ( string_from `unreachable` ) }
+}
+
+// Read a length-prefixed UTF-8 name within `[0, lim)`. Validates strict RFC
+// 3629 UTF-8 (no overlongs, surrogates, or code points above U+10FFFF) and
+// rejects NUL bytes so C-string comparisons can never be truncated.
 @ __wm_name ( Vec u ) data i lim inout i pos → !String String {
     : i n ?? ( __wm_u32 data lim pos ) {
         T v → v
@@ -62,26 +82,120 @@ $ `caps.nu`
     : String out ( string_new )
     : ~ i k 0
     ~ < k n {
-        : i b # i ( vec_at [u] data + pos k )
-        ? == b 0 { ^ @ !String String { F ( string_from `wasm import name holds a NUL byte` ) } } {}
-        ( string_push_char out b )
-        = k + k 1
+        : i b0 # i ( vec_at [u] data + pos k )
+        ? == b0 0 { ^ @ !String String { F ( string_from `wasm import name holds a NUL byte` ) } } {}
+        ? < b0 128 {
+            ( string_push_char out b0 )
+            = k + k 1
+        } {
+            ? & >= b0 194 <= b0 223 {
+                ? >= + k 1 n { ^ @ !String String { F ( string_from `invalid UTF-8 in wasm import name` ) } } {}
+                : i b1 # i ( vec_at [u] data + + pos k 1 )
+                ? != & b1 192 128 { ^ @ !String String { F ( string_from `invalid UTF-8 in wasm import name` ) } } {}
+                ( string_push_char out b0 )
+                ( string_push_char out b1 )
+                = k + k 2
+            } {
+                ? & >= b0 224 <= b0 239 {
+                    ? >= + k 2 n { ^ @ !String String { F ( string_from `invalid UTF-8 in wasm import name` ) } } {}
+                    : i b1 # i ( vec_at [u] data + + pos k 1 )
+                    : i b2 # i ( vec_at [u] data + + pos k 2 )
+                    ? | != & b1 192 128 != & b2 192 128 {
+                        ^ @ !String String { F ( string_from `invalid UTF-8 in wasm import name` ) }
+                    } {}
+                    ? | & == b0 224 < b1 160 & == b0 237 >= b1 160 {
+                        ^ @ !String String { F ( string_from `invalid UTF-8 in wasm import name` ) }
+                    } {}
+                    ( string_push_char out b0 )
+                    ( string_push_char out b1 )
+                    ( string_push_char out b2 )
+                    = k + k 3
+                } {
+                    ? & >= b0 240 <= b0 244 {
+                        ? >= + k 3 n { ^ @ !String String { F ( string_from `invalid UTF-8 in wasm import name` ) } } {}
+                        : i b1 # i ( vec_at [u] data + + pos k 1 )
+                        : i b2 # i ( vec_at [u] data + + pos k 2 )
+                        : i b3 # i ( vec_at [u] data + + pos k 3 )
+                        ? | | != & b1 192 128 != & b2 192 128 != & b3 192 128 {
+                            ^ @ !String String { F ( string_from `invalid UTF-8 in wasm import name` ) }
+                        } {}
+                        ? | & == b0 240 < b1 144 & == b0 244 >= b1 144 {
+                            ^ @ !String String { F ( string_from `invalid UTF-8 in wasm import name` ) }
+                        } {}
+                        ( string_push_char out b0 )
+                        ( string_push_char out b1 )
+                        ( string_push_char out b2 )
+                        ( string_push_char out b3 )
+                        = k + k 4
+                    } {
+                        ^ @ !String String { F ( string_from `invalid UTF-8 in wasm import name` ) }
+                    }
+                }
+            }
+        }
     }
     = pos + pos n
     ^ @ !String String { T out }
 }
 
 // Skip a wasm limits descriptor (flags + min [+ max]) within `[0, lim)`.
-@ __wm_skip_limits ( Vec u ) data i lim inout i pos → !i String {
+// `is_mem` distinguishes memory limits (may set shared=0x02 with max=0x01 and
+// memory64=0x04) from table limits (only 0x00 or 0x01).
+@ __wm_skip_limits ( Vec u ) data i lim inout i pos b is_mem → !i String {
     ? >= pos lim { ^ @ !i String { F ( string_from `truncated wasm limits` ) } } {}
     : i flags # i ( vec_at [u] data pos )
     = pos + pos 1
-    ? > flags 7 { ^ @ !i String { F ( string_from `invalid wasm limits flags` ) } } {}
-    ?? ( __wm_u32 data lim pos ) { T _ → {} F e → { ^ @ !i String { F e } } }
-    ? != & flags 1 0 {
+    ? ! is_mem {
+        ? & != flags 0 != flags 1 {
+            ^ @ !i String { F ( string_from `invalid wasm table limits flags` ) }
+        } {}
+    } {
+        : b valid_mem | | | | | == flags 0 == flags 1 == flags 3 == flags 4 == flags 5 == flags 7
+        ? ! valid_mem {
+            ^ @ !i String { F ( string_from `invalid wasm memory limits flags` ) }
+        } {}
+    }
+    : b mem64 & is_mem != & flags 4 0
+    ? mem64 {
+        ?? ( __wm_u64 data lim pos ) { T _ → {} F e → { ^ @ !i String { F e } } }
+        ? != & flags 1 0 {
+            ?? ( __wm_u64 data lim pos ) { T _ → {} F e → { ^ @ !i String { F e } } }
+        } {}
+    } {
         ?? ( __wm_u32 data lim pos ) { T _ → {} F e → { ^ @ !i String { F e } } }
-    } {}
+        ? != & flags 1 0 {
+            ?? ( __wm_u32 data lim pos ) { T _ → {} F e → { ^ @ !i String { F e } } }
+        } {}
+    }
     ^ @ !i String { T 0 }
+}
+
+// Specification order of non-custom wasm sections (section 12 `datacount`
+// precedes section 10 `code`; section 13 `tag` precedes section 6 `global`).
+// Returns -1 for unknown section ids.
+@ __wm_sec_ord i sec_id → i {
+    ? == sec_id 1 { ^ 1 } {}
+    ? == sec_id 2 { ^ 2 } {}
+    ? == sec_id 3 { ^ 3 } {}
+    ? == sec_id 4 { ^ 4 } {}
+    ? == sec_id 5 { ^ 5 } {}
+    ? == sec_id 13 { ^ 6 } {}
+    ? == sec_id 6 { ^ 7 } {}
+    ? == sec_id 7 { ^ 8 } {}
+    ? == sec_id 8 { ^ 9 } {}
+    ? == sec_id 9 { ^ 10 } {}
+    ? == sec_id 12 { ^ 11 } {}
+    ? == sec_id 10 { ^ 12 } {}
+    ? == sec_id 11 { ^ 13 } {}
+    ^ -1
+}
+
+@ __wm_reftype_ok i b → b {
+    ^ | == b 112 == b 111
+}
+
+@ __wm_valtype_ok i b → b {
+    ^ | | | | | | == b 127 == b 126 == b 125 == b 124 == b 123 == b 112 == b 111
 }
 
 // Parse the import section (id 2) of a WebAssembly binary.
@@ -98,17 +212,18 @@ $ `caps.nu`
     } {}
     : ( Vec WasmImp ) imps ( vec_new [WasmImp] )
     : ~ i pos 8
-    : ~ i last_sec 0
+    : ~ i last_ord 0
     : ~ b seen_imp F
     ~ < pos len {
         : i sec_id # i ( vec_at [u] data pos )
         = pos + pos 1
-        ? > sec_id 12 { ^ @ !( Vec WasmImp ) String { F ( string_from `unknown wasm section id` ) } } {}
         ? > sec_id 0 {
-            ? <= sec_id last_sec {
+            : i ord ( __wm_sec_ord sec_id )
+            ? < ord 0 { ^ @ !( Vec WasmImp ) String { F ( string_from `unknown wasm section id` ) } } {}
+            ? <= ord last_ord {
                 ^ @ !( Vec WasmImp ) String { F ( string_from `out-of-order or duplicate wasm section` ) }
             } {}
-            = last_sec sec_id
+            = last_ord ord
         } {}
         : i sec_sz ?? ( __wm_u32 data len pos ) {
             T v → v
@@ -141,25 +256,31 @@ $ `caps.nu`
                     ?? ( __wm_u32 data sec_end pos ) { T _ → {} F e → { ^ @ !( Vec WasmImp ) String { F e } } }
                 } {
                     ? == kind 1 {
-                        // table: reftype (1 byte) + limits
+                        // table: reftype (0x70 funcref | 0x6F externref) + limits
                         ? >= pos sec_end { ^ @ !( Vec WasmImp ) String { F ( string_from `truncated wasm table import` ) } } {}
+                        : i rt # i ( vec_at [u] data pos )
+                        ? ! ( __wm_reftype_ok rt ) { ^ @ !( Vec WasmImp ) String { F ( string_from `invalid wasm table reference type` ) } } {}
                         = pos + pos 1
-                        ?? ( __wm_skip_limits data sec_end pos ) { T _ → {} F e → { ^ @ !( Vec WasmImp ) String { F e } } }
+                        ?? ( __wm_skip_limits data sec_end pos F ) { T _ → {} F e → { ^ @ !( Vec WasmImp ) String { F e } } }
                     } {
                         ? == kind 2 {
                             // memory: limits
-                            ?? ( __wm_skip_limits data sec_end pos ) { T _ → {} F e → { ^ @ !( Vec WasmImp ) String { F e } } }
+                            ?? ( __wm_skip_limits data sec_end pos T ) { T _ → {} F e → { ^ @ !( Vec WasmImp ) String { F e } } }
                         } {
                             ? == kind 3 {
-                                // global: valtype (1 byte) + mut (0 or 1)
+                                // global: valtype + mut (0 or 1)
                                 ? > + pos 2 sec_end { ^ @ !( Vec WasmImp ) String { F ( string_from `truncated wasm global import` ) } } {}
+                                : i vt # i ( vec_at [u] data pos )
+                                ? ! ( __wm_valtype_ok vt ) { ^ @ !( Vec WasmImp ) String { F ( string_from `invalid wasm global value type` ) } } {}
                                 : i mutb # i ( vec_at [u] data + pos 1 )
                                 ? & != mutb 0 != mutb 1 { ^ @ !( Vec WasmImp ) String { F ( string_from `invalid wasm global mutability` ) } } {}
                                 = pos + pos 2
                             } {
                                 ? == kind 4 {
-                                    // tag: attr (1 byte) + typeidx
+                                    // tag: attr (must be 0) + typeidx
                                     ? >= pos sec_end { ^ @ !( Vec WasmImp ) String { F ( string_from `truncated wasm tag import` ) } } {}
+                                    : i attr # i ( vec_at [u] data pos )
+                                    ? != attr 0 { ^ @ !( Vec WasmImp ) String { F ( string_from `invalid wasm tag attribute` ) } } {}
                                     = pos + pos 1
                                     ?? ( __wm_u32 data sec_end pos ) { T _ → {} F e → { ^ @ !( Vec WasmImp ) String { F e } } }
                                 } {
