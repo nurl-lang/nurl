@@ -351,16 +351,24 @@ $ `caps.nu`
                 ^ ( string_new )
             } { ^ ( string_from `stdio.in/fd/fs.read` ) }
         } {}
-        ? | | | | | | | | | | | | | | | |
+        // Read-side / neutral descriptor operations: allowed when N.cap names
+        // `fd`, `fs.write`, or `fs.read`.
+        ? | | | | | | | | | |
         ( __wm_eq name `fd_close` ) ( __wm_eq name `fd_seek` ) ( __wm_eq name `fd_tell` )
         ( __wm_eq name `fd_fdstat_get` ) ( __wm_eq name `fd_fdstat_set_flags` ) ( __wm_eq name `fd_fdstat_set_rights` )
-        ( __wm_eq name `fd_filestat_get` ) ( __wm_eq name `fd_filestat_set_size` ) ( __wm_eq name `fd_filestat_set_times` )
-        ( __wm_eq name `fd_pread` ) ( __wm_eq name `fd_pwrite` ) ( __wm_eq name `fd_sync` )
-        ( __wm_eq name `fd_datasync` ) ( __wm_eq name `fd_advise` ) ( __wm_eq name `fd_allocate` )
+        ( __wm_eq name `fd_filestat_get` ) ( __wm_eq name `fd_pread` ) ( __wm_eq name `fd_advise` )
         ( __wm_eq name `fd_renumber` ) ( __wm_eq name `poll_oneoff` ) {
             ? | | ( __wm_has doors `fd` ) ( __wm_has doors `fs.write` ) ( __wm_has doors `fs.read` ) {
                 ^ ( string_new )
             } { ^ ( string_from `fd` ) }
+        } {}
+        // Mutating descriptor operations: always require `fs.write` so a
+        // bundle claiming only `fs.read` ("never creates, writes or removes
+        // files") cannot pass with a write-capable WASI import.
+        ? | | | | |
+        ( __wm_eq name `fd_pwrite` ) ( __wm_eq name `fd_filestat_set_size` ) ( __wm_eq name `fd_filestat_set_times` )
+        ( __wm_eq name `fd_allocate` ) ( __wm_eq name `fd_sync` ) ( __wm_eq name `fd_datasync` ) {
+            ? ( __wm_has doors `fs.write` ) { ^ ( string_new ) } { ^ ( string_from `fs.write` ) }
         } {}
         ? | | | | ( __wm_eq name `fd_prestat_get` ) ( __wm_eq name `fd_prestat_dir_name` )
         ( __wm_eq name `fd_readdir` ) ( __wm_eq name `path_filestat_get` ) ( __wm_eq name `path_readlink` ) {
@@ -368,14 +376,14 @@ $ `caps.nu`
                 ^ ( string_new )
             } { ^ ( string_from `fs.meta` ) }
         } {}
-        ? ( __wm_eq name `path_open` ) {
-            ? | ( __wm_has doors `fs.write` ) ( __wm_has doors `fs.read` ) {
-                ^ ( string_new )
-            } { ^ ( string_from `fs.read/fs.write` ) }
-        } {}
-        ? | | | | | | ( __wm_eq name `path_create_directory` ) ( __wm_eq name `path_unlink_file` )
-        ( __wm_eq name `path_remove_directory` ) ( __wm_eq name `path_rename` )
-        ( __wm_eq name `path_link` ) ( __wm_eq name `path_symlink` ) ( __wm_eq name `path_filestat_set_times` ) {
+        // `path_open` can create or truncate files depending on runtime
+        // oflags/rights, which the import section alone cannot constrain;
+        // erring wide (matching `fopen` in stdlib/caps.tsv), it requires
+        // `fs.write` rather than `fs.read` alone.
+        ? | | | | | | | ( __wm_eq name `path_open` ) ( __wm_eq name `path_create_directory` )
+        ( __wm_eq name `path_unlink_file` ) ( __wm_eq name `path_remove_directory` )
+        ( __wm_eq name `path_rename` ) ( __wm_eq name `path_link` )
+        ( __wm_eq name `path_symlink` ) ( __wm_eq name `path_filestat_set_times` ) {
             ? ( __wm_has doors `fs.write` ) { ^ ( string_new ) } { ^ ( string_from `fs.write` ) }
         } {}
         ? ( __wm_eq name `sock_accept` ) {
