@@ -148,16 +148,70 @@ theorem vec_free_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
       show A2.upd m.alloc d false = upd h.live d false
       rw [ha.1]; rfl
 
-private theorem freesL_int_eq {a a' : Nat → Bool} {ds : List A2.Val}
-    (hfr : A2.FreesL a ds a') (hint : ∀ e ∈ ds, ∃ k, e = .int k) : a' = a := by
-  induction ds generalizing a with
-  | nil => cases hfr; rfl
-  | cons e rest ih =>
-    cases hfr with
-    | cons hf hrest =>
-      obtain ⟨k, rfl⟩ := hint e (by simp)
-      cases hf
-      exact ih hrest (fun x hx => hint x (by simp [hx]))
+mutual
+/-- Phase B element-drop pass over a heap: releases every allocation owned by
+    a value (or list of values), mirroring `A2.Frees` / `A2.FreesL`. Used to
+    drop the tail `es.drop n` handed back by `B.truncate`. -/
+def dropVal (h : Heap A2.Val) : A2.Val → Option (Heap A2.Val)
+  | .int _ | .view _ _ _ | .arc _ _ | .lk _ | .cell _ | .href _ => some h
+  | .node _ c d es =>
+    match h.free c with
+    | none => none
+    | some h1 =>
+      match h1.free d with
+      | none => none
+      | some h2 => dropVals h2 es
+  | .pair v w => (dropVal h v).bind fun h1 => dropVal h1 w
+  | .inl v => dropVal h v
+  | .inr v => dropVal h v
+  | .pkg _ _ _ v _ => dropVal h v
+
+def dropVals (h : Heap A2.Val) : List A2.Val → Option (Heap A2.Val)
+  | [] => some h
+  | e :: rest => (dropVal h e).bind fun h1 => dropVals h1 rest
+end
+
+mutual
+private theorem dropVal_frees {h : Heap A2.Val} {e : A2.Val} {a' : Nat → Bool}
+    (hfr : A2.Frees h.live e a') :
+    ∃ h', dropVal h e = some h' ∧ h'.live = a' ∧ h'.nid = h.nid := by
+  cases hfr with
+  | int | view | arc | lk | cell => exact ⟨h, rfl, rfl, rfl⟩
+  | @node _ _ t c d es hc hd hrest =>
+    let h1 : Heap A2.Val := { h with live := upd h.live c false }
+    let h2 : Heap A2.Val := { h1 with live := upd h1.live d false }
+    have hfc : h.free c = some h1 := by simp [Heap.free, hc, h1]
+    have hfd : h1.free d = some h2 := by
+      have hd1 : h1.live d = true := hd
+      simp [Heap.free, hd1, h2]
+    obtain ⟨h', hdv, hlv, hnid⟩ := dropVals_freesL (h := h2) hrest
+    exact ⟨h', by simp [dropVal, hfc, hfd, hdv], hlv, hnid⟩
+  | @pair _ a1 _ v w hv hw =>
+    obtain ⟨h1, hd1, hl1, hn1⟩ := dropVal_frees (h := h) hv
+    subst hl1
+    obtain ⟨h2, hd2, hl2, hn2⟩ := dropVal_frees (h := h1) hw
+    exact ⟨h2, by simp [dropVal, hd1, hd2], hl2, hn2.trans hn1⟩
+  | @inl _ _ v hv =>
+    obtain ⟨h1, hd1, hl1, hn1⟩ := dropVal_frees (h := h) hv
+    exact ⟨h1, by simp [dropVal, hd1], hl1, hn1⟩
+  | @inr _ _ v hv =>
+    obtain ⟨h1, hd1, hl1, hn1⟩ := dropVal_frees (h := h) hv
+    exact ⟨h1, by simp [dropVal, hd1], hl1, hn1⟩
+  | @pkg _ _ _ _ _ v _ hv =>
+    obtain ⟨h1, hd1, hl1, hn1⟩ := dropVal_frees (h := h) hv
+    exact ⟨h1, by simp [dropVal, hd1], hl1, hn1⟩
+
+private theorem dropVals_freesL {h : Heap A2.Val} {ds : List A2.Val} {a' : Nat → Bool}
+    (hfr : A2.FreesL h.live ds a') :
+    ∃ h', dropVals h ds = some h' ∧ h'.live = a' ∧ h'.nid = h.nid := by
+  cases hfr with
+  | nil => exact ⟨h, rfl, rfl, rfl⟩
+  | @cons _ a1 _ e rest hf hrest =>
+    obtain ⟨h1, hd1, hl1, hn1⟩ := dropVal_frees (h := h) hf
+    subst hl1
+    obtain ⟨h2, hd2, hl2, hn2⟩ := dropVals_freesL (h := h1) hrest
+    exact ⟨h2, by simp [dropVals, hd1, hd2], hl2, hn2.trans hn1⟩
+end
 
 theorem vec_clear_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : RVec} {es : List A2.Val}
     {b : Bool} {x o : A2.Var} {T T' : A2.Val} {t : A2.Ty} {c d : Nat} {a' : Nat → Bool}
@@ -165,17 +219,17 @@ theorem vec_clear_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : RVec
     (hno : A2.NodeOf m x o T t c d es)
     (hfr : A2.FreesL m.alloc es a')
     (hrepl : A2.Repl (.node t c d es) (.node t c d []) T T') :
-    ∃ v', truncate h v 0 = some (true, es, v') ∧ Rep h v' [] ∧ v'.data = v.data ∧ Agree2 m h ∧
+    ∃ v' h', truncate h v 0 = some (true, es, v') ∧ Rep h v' [] ∧ v'.data = v.data ∧
+      dropVals h es = some h' ∧
       A2.Step P m (.edit b x (.trunc (.lit 0)))
         (.ok ({ m with alloc := a' }.set o ⟨true, some T'⟩) .skip) ∧
-      ((∀ e ∈ es, ∃ k, e = .int k) →
-        Agree2 ({ m with alloc := a' }.set o ⟨true, some T'⟩) h) := by
+      Agree2 ({ m with alloc := a' }.set o ⟨true, some T'⟩) h' := by
   obtain ⟨v', ht, hr', hd, _⟩ := truncate_ok (n := 0) hr (Nat.zero_le _)
-  refine ⟨v', by simpa using ht, by simpa using hr', hd, ha,
+  have hfr' : A2.FreesL h.live es a' := ha.1 ▸ hfr
+  obtain ⟨h', hdv, hlv, hnid⟩ := dropVals_freesL hfr'
+  refine ⟨v', h', by simpa using ht, by simpa using hr', hd, hdv,
     A2.Step.editTrunc A2.Eval.lit hno (by simpa using hfr) (by simpa using hrepl),
-    fun hint => ?_⟩
-  have heq : a' = m.alloc := freesL_int_eq hfr hint
-  exact ⟨by show a' = h.live; rw [heq, ha.1], ha.2⟩
+    ⟨hlv.symm, ha.2.trans hnid.symm⟩⟩
 
 theorem vec_truncate_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : RVec} {es : List A2.Val}
     {b : Bool} {x o : A2.Var} {i : A2.Expr} {n : Nat} {T T' : A2.Val} {t : A2.Ty} {c d : Nat}
@@ -185,16 +239,17 @@ theorem vec_truncate_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : R
     (hno : A2.NodeOf m x o T t c d es)
     (hfr : A2.FreesL m.alloc (es.drop n) a')
     (hrepl : A2.Repl (.node t c d es) (.node t c d (es.take n)) T T') :
-    ∃ v', truncate h v n = some (true, es.drop n, v') ∧ Rep h v' (es.take n) ∧
-      v'.data = v.data ∧ es.take n ++ es.drop n = es ∧ Agree2 m h ∧
+    ∃ v' h', truncate h v n = some (true, es.drop n, v') ∧ Rep h v' (es.take n) ∧
+      v'.data = v.data ∧ es.take n ++ es.drop n = es ∧
+      dropVals h (es.drop n) = some h' ∧
       A2.Step P m (.edit b x (.trunc i))
         (.ok ({ m with alloc := a' }.set o ⟨true, some T'⟩) .skip) ∧
-      ((∀ e ∈ es.drop n, ∃ k, e = .int k) →
-        Agree2 ({ m with alloc := a' }.set o ⟨true, some T'⟩) h) := by
+      Agree2 ({ m with alloc := a' }.set o ⟨true, some T'⟩) h' := by
   obtain ⟨v', ht, hr', hd, hsp⟩ := truncate_ok (n := n) hr hn
-  refine ⟨v', ht, hr', hd, hsp, ha, A2.Step.editTrunc he hno hfr hrepl, fun hint => ?_⟩
-  have heq : a' = m.alloc := freesL_int_eq hfr hint
-  exact ⟨by show a' = h.live; rw [heq, ha.1], ha.2⟩
+  have hfr' : A2.FreesL h.live (es.drop n) a' := ha.1 ▸ hfr
+  obtain ⟨h', hdv, hlv, hnid⟩ := dropVals_freesL hfr'
+  exact ⟨v', h', ht, hr', hd, hsp, hdv, A2.Step.editTrunc he hno hfr hrepl,
+    ⟨hlv.symm, ha.2.trans hnid.symm⟩⟩
 
 theorem vec_reserve_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} (n : Nat)
     (ha : Agree2 m h) (hw : h.WF) (hr : Rep h v es) :
@@ -285,7 +340,7 @@ theorem vec_shrink_to_fit_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : Li
                   cell := upd h.cell h.nid (fun i => if i < h.size d ∧ i < v.len then h.cell d i else none),
                   nid := h.nid + 1 },
                 ⟨some h.nid, v.len, v.len⟩,
-                by simp [hd, Heap.realloc, hld], ?_, ?_, rfl, Or.inr (Or.inr ⟨d, rfl, by rw [ha.2], ?_, ?_⟩)⟩
+                by simp [Heap.realloc, hld], ?_, ?_, rfl, Or.inr (Or.inr ⟨d, rfl, by rw [ha.2], ?_, ?_⟩)⟩
         · refine ⟨hl, Nat.le_refl _, ?_⟩
           simp only [upd, ↓reduceIte, true_and]
           intro i hi
