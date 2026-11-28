@@ -1813,6 +1813,86 @@ def aggTakenGo (it vt : W) : List (List W) → Bool
 
 def aggTaken (tv : Nat) (body : List (List W)) : Bool := aggTakenGo (idW tv) (varW tv) body
 
+/-- Blocks opened between a cursor's `let` and its `assign` (`__split_ok`):
+    every one is closed again, and none around the `let` ends (an `end`,
+    `else` or `arm` at depth 0). -/
+def depthOK : List (List W) → Nat → Bool
+  | [], d => d == 0
+  | l :: ls, d =>
+    match l with
+    | w :: _ =>
+      if w == kScope || w == kIf || w == kLoop || w == kMatch || w == kForeach || w == kDefer then depthOK ls (d + 1)
+      else if w == kEnd || w == kElse || w == kArm then
+        if d == 0 then false else depthOK ls (if w == kEnd then d - 1 else d)
+      else depthOK ls d
+    | [] => depthOK ls d
+
+/-- The lines of a split candidate `y` (`__split_ok`'s scan): its only
+    `let` (`let y use vZ`, Z allowed by `src`) and its only `assign` (of the
+    whole variable), as line numbers, with no `foreach` binding it and no
+    closure literal capturing it. `iw`, `vw`, `pw`: `y`'s id, variable and
+    place words. -/
+def splitScan (src : Nat → Bool) (iw vw : W) (pw : List Nat) :
+    List (List W) → Nat → Option Nat → Option Nat → Option (Nat × Nat)
+  | [], _, some lk, some la => some (lk, la)
+  | [], _, _, _ => none
+  | l :: ls, i, lk, la =>
+    match l with
+    | w0 :: w1 :: rest =>
+      if w0 == kLet && w1 == iw then
+        match lk with
+        | some _ => none
+        | none =>
+          match rest with
+          | [w2, w3] =>
+            if w2 == kUse then
+              match vref w3 with
+              | some z => if src z then splitScan src iw vw pw ls (i + 1) (some i) la else none
+              | none => none
+            else none
+          | _ => none
+      else if w0 == kForeach && w1 == iw then none
+      else if w0 == kAssign && w1 == vw then
+        match la with
+        | some _ => none
+        | none => splitScan src iw vw pw ls (i + 1) lk (some i)
+      else if w0 == kAssign && startsW w1 pw then none
+      else if (match rest with
+          | w2 :: ops => w2 == kClosure && ops.any (· == vw)
+          | [] => false) then none
+      else splitScan src iw vw pw ls (i + 1) lk la
+    | _ => splitScan src iw vw pw ls (i + 1) lk la
+
+/-- A `: ~` cursor given a value of its own, `assign vY use vT`
+    (`__split_ok`): T a temporary, Y a cursor of a `Vec` or a `String`
+    bound once, `let Y use vZ` (Z a parameter or a mutable binding), in the
+    same list as this `assign` and before it, and given no other value.
+    From the `assign` on, nurlc's Y owns what it was given and lends what it
+    was over no more: the rest of the list reads a fresh A2 variable bound
+    to the value, where A2's `assign` of an owner to a borrow has no rule.
+    `more`: the `assign`'s words after its target. T, or none. -/
+def splitS (c : Ctx) (y : Nat) (more : List W) : Option Nat :=
+  match more with
+  | [w2, w3] =>
+    if w2 != kUse then none
+    else match vref w3 with
+      | none => none
+      | some tv =>
+        if c.kind tv != some 2 then none
+        else match lastVar c.rvars y with
+          | some (_, 1, fl, irty) =>
+            if !bitB fl 0 || !(startsW irty vecTyB || irty == kString) then none
+            else
+              let src := fun z => match lastVar c.rvars z with
+                | some (_, kz, fz, _) => paramOrCursor c z kz fz
+                | none => false
+              match splitScan src (idW y) (varW y) (placeW y) c.body 0 none none with
+              | some (lk, la) =>
+                if lk < la && depthOK ((c.body.drop (lk + 1)).take (la - lk - 1)) 0 then some tv else none
+              | none => none
+          | _ => none
+  | _ => none
+
 /-- The loop around `body` that reads `y`'s elements in order, each lent to
     `e` (`__copy_loop`'s frame). -/
 def copyFrame (ix e y : Nat) (body : Stmt) : Stmt :=
@@ -1916,27 +1996,36 @@ def rhsS (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
     else match vref w with
       | none => M.fail
       | some y =>
-        if c.int y then pure ([], .expr (.var (c.var y)))
-        else if !c.obj y then M.fail
+        -- (each variable's `v` line read once: a lookup is the kernel's
+        -- dearest step here; the answers are `c.int`, `c.obj`, `c.kind`,
+        -- `c.flags`, `c.ty` and `tyD`'s on it)
+        match lastVar c.rvars y with
+        | none => pure ([], .expr (.var (c.var y)))
+        | some (_, ky0, fl0, ty0) =>
+        if intTy ty0 then pure ([], .expr (.var (c.var y)))
+        else if (tyOf c.cl ty0).isNone then M.fail
         else
-          let ky := c.kind y
-          let fy := c.flags y
-          let kd := dest.bind c.kind
+          let ky := some ky0
+          let fy := flagsOf c y fl0
+          let dr := dest.bind (lastVar c.rvars)
+          let kd := dr.map (·.2.1)
           let fd := match dest with
-            | some d => c.flags d
+            | some d => flagsOf c d (match dr with
+              | some (_, _, fl, _) => fl
+              | none => 0)
             | none => 0
-          let ys := tyD c.rvars y kEmpty == kI8p
+          let ys := ty0 == kI8p
           let fy6 := !bitB fy 1 && !bitB fy 2
           if !asg && dest.isSome && kd == some 1 && bitB fd 0 && (ky == some 0 || ky == some 1) then
             pure ([], .borrow (c.var y))
           else if asg && ky == some 0 && fy6 && !ys && kd != some 0 then M.fail
           else if asg && ky == some 0 && fy6 && kd == some 0 && bitB fd 1 && !ys &&
-              (match dest with
-               | some d => (lastVar c.rvars d).isSome && tyD c.rvars y kEmpty == tyD c.rvars d kEmpty
+              (match dr with
+               | some (_, _, _, tyd) => ty0 == tyd
                | none => false) then
             -- (the parameter's type a Vec's: `.new` of its element type; a
             -- slice is not copied, `a copy of a … parameter`)
-            match c.ty y with
+            match tyOf c.cl ty0 with
             | some (.vec el) => do
               let x ← M.fresh
               pure ([(x, .expr (.len (c.var y)))], .new el)
@@ -2068,6 +2157,33 @@ def letS (c : Ctx) (ws : List W) (k : Nat) (dt : Option Nat) (r : Stmt) : M Stmt
     match dt with
     | some fi => pure (wrapPre pre (.letd (c.var k) fi rv r))
     | none => pure (wrapPre pre (.letv (c.var k) rv r))
+
+/-- `assign y r` (AGORA-1009): a store, or a cursor given a value of its
+    own (`sp`, `splitS`), whose rest of its list reads a fresh variable
+    bound to it (the translator's SPLIT frame). What it makes before the
+    rest (`asgPre`: the store's right-hand side, or the fresh variable) and
+    its term over the rest (`asgTerm`: the rest is made as for a store, and
+    the cursor's number in it renamed to the fresh variable's, so `go`
+    recurses with its context unchanged: a context it changed would no
+    longer be the fixed parameter it is, and cost every statement). -/
+def asgPre (c : Ctx) (y : Nat) (more : List W) :
+    M (List (Nat × Rhs) × Rhs × List (Nat × Rhs × Stmt) × Nat) :=
+  match splitS c y more with
+  | some _ => do
+    let x2 ← M.fresh
+    pure ([], .expr .any, [], x2)
+  | none => do
+    let (pre, rv, cps) ← rhsC c more (some y) true
+    pure (pre, rv, cps, 0)
+
+def asgTerm (c : Ctx) (y : Nat) (more : List W) (pre : List (Nat × Rhs)) (rv : Rhs)
+    (cps : List (Nat × Rhs × Stmt)) (x2 : Nat) (r : Stmt) : Stmt :=
+  match splitS c y more with
+  | some tv =>
+    -- (the rest, made with the cursor's own number, reads `x2` there)
+    let yv := c.var y
+    .letv x2 (.var (c.var tv)) (r.rename fun v => if v == yv then x2 else v)
+  | none => wrapCopies cps (seqS (wrapPre pre (.assign (c.var y) rv)) r)
 
 /-- `let k r` whose value is returned at once: a literal there is lent,
     never copied (`aggRet`). -/
@@ -2646,6 +2762,46 @@ def retR (c : Ctx) (h : W) : Option Rhs :=
       else none
     | none => none
 
+/-- A `let`'s head (out of `go`, which the kernel unfolds once a
+    statement: its size costs every statement): the variable, its type's
+    destructor (a `letd`: step 8), and the lines after it where its value
+    is returned at once (`retAt`). A closure bound from another binding is
+    refused here (the translator's check, made before the value returned
+    at once too: stricter). -/
+def letHead (c : Ctx) (h1 h2 : W) (more : List W) (rest : List Item) :
+    M (Nat × Option Nat × Option (List Item)) := do
+  let k ← M.lift (idOf h1)
+  if h2 == kUse && cloCopied c more false then M.fail
+  -- (a binding of a destructor type is a `letd`, and its value is never
+  -- returned at once: the translator's rule)
+  let dt := c.cl.dtorF (tyD c.rvars k kEmpty)
+  let atOnce := !(h2 == kCall || h2 == kClosure || h2 == kCallind) && dt.isNone
+  pure (k, dt, if atOnce then retAt h1 (rest.dropWhile isLD) else none)
+
+/-- `let x r` returned at once, over the rest `r`: the result takes `rv`. -/
+def retTerm (c : Ctx) (pre : List (Nat × Rhs)) (rv : Rhs) (d : Nat) (r : Stmt) : Stmt :=
+  seqS (wrapPre pre (.seq (.assign c.rslot rv) (.exit d))) r
+
+/-- `let k …` over the rest `r` (a destructor value a call hands back is
+    refused, as the translator refuses it; one through a closure too,
+    stricter). -/
+def letRest (c : Ctx) (k : Nat) (h2 : W) (more : List W) (dt : Option Nat) (r : Stmt) : M Stmt :=
+  if h2 == kCall then if dt.isSome then M.fail else callAny c more (some (c.var k)) r
+  else if h2 == kClosure then do
+    let (pre, rv) ← cloLitS c more k
+    pure (wrapPre pre (.letv (c.var k) rv r))
+  else if h2 == kCallind then if dt.isSome then M.fail else callindS c more (some (c.var k)) r
+  else letS c (h2 :: more) k dt r
+
+/-- `eval …` over the rest `r`. -/
+def evalRest (c : Ctx) (h1 : W) (more : List W) (r : Stmt) : M Stmt :=
+  if h1 == kCall then callAny c more none r
+  else if h1 == kCallind then callindS c more none r
+  else do
+    let x ← M.fresh
+    let (pre, rv) ← rhsS c (h1 :: more) none false
+    pure (wrapPre pre (.letv x rv r))
+
 /-- The statements `items` as one A2 statement ending in `tail`
     (`__stmts`): each binding scoped over what follows it, and the
     temporaries of the untracked numbers a statement consumes bound around
@@ -2743,9 +2899,9 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
             -- (step 8) a destructor binding is given no other value
             else if (c.cl.dtorF (tyD c.rvars y kEmpty)).isSome then M.fail
             else do
-              let (pre, rv, cps) ← rhsC c more (some y) true
+              let (pre, rv, cps, x2) ← asgPre c y more
               let r ← go c f false rest tail
-              pure (wrapCopies cps (seqS (wrapPre pre (.assign (c.var y) rv)) r))
+              pure (asgTerm c y more pre rv cps x2 r)
           | .scope b => do
             let x ← go c f true b .skip
             let y ← go c f false rest tail
