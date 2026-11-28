@@ -31,6 +31,9 @@ if [ -z "${NURLC:-}" ]; then
     [ "$WIN" = 1 ] && NURLC="$ROOT/build/nurlc.exe"
 fi
 [ -x "$NURLC" ] || { echo "lib_root: $NURLC not found — run ./build.sh" >&2; exit 2; }
+# Absolute before any cd: a relative override (NURLC=build/nurlc) names the
+# checkout's compiler, not a path inside the package.
+NURLC="$(cd "$(dirname "$NURLC")" && pwd)/$(basename "$NURLC")"
 # A native Windows nurlc reads its environment as Windows paths.
 LIB="$ROOT"
 [ "$WIN" = 1 ] && LIB="$(cygpath -m "$ROOT")"
@@ -156,7 +159,21 @@ grep -q 'no such file in the library' "$WORK/nolib.err" && ! poisoned nolib \
     && ok "a \$NURL_STDLIB without a library: no fallback to ./stdlib" \
     || bad "a \$NURL_STDLIB without a library: no fallback to ./stdlib" "$(head -1 "$WORK/nolib.err")"
 
-# 10. On Windows a library import may be written with `\`.
+# 10. A library path is read as text: `.` and `..` inside stdlib/ resolve
+#     there, and a path that climbs out of stdlib/ is no library import.
+printf '$ `stdlib/std/../core/string.nu`\n@ main → i { ^ 0 }\n' > "$P/src/dd.nu"
+nc dd src/dd.nu && ! poisoned dd && ok "stdlib/std/../core/string.nu: the library's" \
+    || bad "stdlib/std/../core/string.nu: the library's" "$(head -2 "$WORK/dd.err")"
+printf '$ `stdlib/../lib_root_nowhere.nu`\n@ main → i { ^ 0 }\n' > "$P/src/out.nu"
+if nc out src/out.nu; then
+    bad "stdlib/../x.nu climbs out of the library: not a library import" "compiled"
+elif grep -q "cannot open import 'lib_root_nowhere.nu'" "$WORK/out.err" && ! grep -q 'in the library' "$WORK/out.err"; then
+    ok "stdlib/../x.nu climbs out of the library: not a library import"
+else
+    bad "stdlib/../x.nu climbs out of the library: not a library import" "$(head -1 "$WORK/out.err")"
+fi
+
+# 11. On Windows a library import may be written with `\`.
 if [ "$WIN" = 1 ]; then
     printf '$ `stdlib\\core\\string.nu`\n@ main → i { ^ 0 }\n' > "$P/src/bs.nu"
     nc bs src/bs.nu && ! poisoned bs && ok "stdlib\\core\\string.nu (Windows): the library's" \

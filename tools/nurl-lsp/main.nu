@@ -933,23 +933,30 @@ unsafe @ __path_to_uri s path → String {
     : String dir ( path_dirname importer )
     : String installed ( env_var_or `NURL_STDLIB` `` )
     : s root ( __get_workspace_root )
-    ? ( __is_library_path rel ) {
+    // Read as text first (`./`, `.` and `..` resolved), as the compiler
+    // does: `./stdlib/x.nu` is a library path, `stdlib/../x.nu` is not.
+    : String norm ( path_normalize rel )
+    ? ( __is_library_path ( string_data norm ) ) {
         : s lroot ? > ( string_len installed ) 0 ( string_data installed ) root
-        : String exact ( path_join lroot rel )
+        : String exact ( path_join lroot ( string_data norm ) )
         ? ( file_exists ( string_data exact ) ) {
             ^ exact
         } {}
         ? == 0 ( nurl_str_ends rel `.nu` ) {
-            : String with_nu ( path_join lroot ( nurl_str_cat rel `.nu` ) )
+            : String with_nu ( path_join lroot ( nurl_str_cat ( string_data norm ) `.nu` ) )
             ? ( file_exists ( string_data with_nu ) ) {
                 ^ with_nu
             } {}
         } {}
-        ^ ( string_from rel )
+        // A miss answers the library's path, which does not exist: the
+        // indexer skips it and never reads a same-named workspace file.
+        ^ exact
     } {}
+    // A path that climbed out of stdlib/ is the path it leads to.
+    : s look ? ( __is_library_path rel ) ( string_data norm ) rel
     : ~ i pass 0
     ~ < pass 2 {
-        : s name ? == pass 0 ( nurl_str_cat rel `` ) ( nurl_str_cat rel `.nu` )
+        : s name ? == pass 0 ( nurl_str_cat look `` ) ( nurl_str_cat look `.nu` )
         ? ( path_is_absolute name ) {
             ? ( file_exists name ) {
                 ^ ( string_from name )

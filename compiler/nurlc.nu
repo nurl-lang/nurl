@@ -58031,6 +58031,20 @@ unsafe @ __lib_root → s {
     ^ & != 0 ( nurl_str_starts p `stdlib` ) | == c 47 == c 92
 }
 
+// A copy of `p` with every `\` written `/`: a library path is read with
+// either separator (__norm_import_path).
+unsafe @ __fwd_slashes s p → s {
+    : s r ( nurl_str_cat p `` )
+    : *u rp # *u r
+    : i n ( nurl_str_len r )
+    : ~ i i 0
+    ~ < i n {
+        ? == & # i . rp i 255 92 { = . rp i # u 47 } {}
+        = i + i 1
+    }
+    ^ r
+}
+
 // The file a library path names: the path under the selected root.
 @ __lib_join s p → s {
     : s r ( __lib_root )
@@ -117303,16 +117317,25 @@ unsafe @ __dirname s p → s {
     // `stdlib/` is never reached (AGORA-1050). A miss answers the
     // library's path, so the error names where the file was looked for
     // and no other file is read in its place.
+    //
+    // The path is read as text first: `\` as `/`, then `.` and `..`
+    // resolved (__lex_normalize). Only what still names `stdlib/` after
+    // that resolves in the library, so `stdlib/../x.nu` cannot reach a
+    // file beside the library's tree. Such a path is no library import:
+    // it is the path it leads to, `x.nu`, read as any other.
     ? ( __names_lib cur ) {
-        : s lp ( __lib_join cur )
-        ? == ( nurl_file_exists lp ) 1 { ^ lp } {}
-        : i ln ( nurl_str_len cur )
-        ? & >= ln 3 & == ( nurl_str_get cur - ln 3 ) 46
-        & == ( nurl_str_get cur - ln 2 ) 110 == ( nurl_str_get cur - ln 1 ) 117
-        { ^ lp } {}
-        : s lpn ( nurl_str_cat lp `.nu` )
-        ? == ( nurl_file_exists lpn ) 1 { ^ lpn } {}
-        ^ lp
+        : s nc ( __lex_normalize ( __fwd_slashes cur ) )
+        ? ( __names_lib nc ) {
+            : s lp ( __lib_join nc )
+            ? == ( nurl_file_exists lp ) 1 { ^ lp } {}
+            : i ln ( nurl_str_len nc )
+            ? & >= ln 3 & == ( nurl_str_get nc - ln 3 ) 46
+            & == ( nurl_str_get nc - ln 2 ) 110 == ( nurl_str_get nc - ln 1 ) 117
+            { ^ lp } {}
+            : s lpn ( nurl_str_cat lp `.nu` )
+            ? == ( nurl_file_exists lpn ) 1 { ^ lpn } {}
+            ^ lp
+        } { = cur nc }
     } {}
     // Importer-relative first: a path that exists next to the importing
     // file resolves to THAT file, regardless of cwd. This lets a multi-
