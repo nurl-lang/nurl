@@ -443,12 +443,17 @@ awk -v n=3000 -v d=330 'BEGIN {
     print "    " s; print "    ^ x"; print "}" }' > "$TMP/long.nu"
 "$NURLC" --emit-core "$TMP/long.nu" > "$TMP/long.core" 2> /dev/null || bad "long: nurlc --emit-core"
 ldepth=$(awk '$1 == "if" || $1 == "scope" { d++; if (d > m) m = d } $1 == "end" { d-- } END { print m + 0 }' "$TMP/long.core")
-rc=$( (ulimit -s 1024 2> /dev/null; "$CERT" translate "$TMP/long.core" > "$TMP/out" 2> "$TMP/err"; echo $?) )
+# (the cap only where the shell can set it: elsewhere the run is the
+# inherited stack's, and the capped check is reported as skipped)
+lcap=0; ( ulimit -s 1024 ) 2> /dev/null && lcap=1
+rc=$( (if [ "$lcap" = 1 ]; then ulimit -s 1024; fi; "$CERT" translate "$TMP/long.core" > "$TMP/out" 2> "$TMP/err"; echo $?) )
 nite=$(grep -o '(\.ite ' "$TMP/out" | wc -l | tr -d ' ')
 nasg=$(grep -o '(\.assign 1 ' "$TMP/out" | wc -l | tr -d ' ')
+lstack="a 1 MB stack"; [ "$lcap" = 1 ] || lstack="the inherited stack"
 if [ "$rc" = 0 ] && [ "$ldepth" -ge 600 ] && grep -q '^def P : Prog := \[fn0\]$' "$TMP/out" && [ "$nite" = 330 ] && [ "$nasg" = 3331 ]; then
-    ok "a body of 3000 statements and blocks $ldepth deep translates in a 1 MB stack, every statement in its term"
-else bad "a long, deep body (exit $rc, blocks $ldepth deep, $nite ite, $nasg assignments)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+    ok "a body of 3000 statements and blocks $ldepth deep translates in $lstack, every statement in its term"
+else bad "a long, deep body in $lstack (exit $rc, blocks $ldepth deep, $nite ite, $nasg assignments)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+[ "$lcap" = 1 ] || echo "  SKIP  the 1 MB cap: this shell cannot set ulimit -s"
 
 echo
 echo "translate: $pass passed, $fail failed"

@@ -13,7 +13,7 @@
   draws and every term it builds are the ones the recursion built: on all
   5565 programs of the certify, holes, examples, tests and packages corpora,
   all 26453 function terms and every reason for refusing a function are
-  byte-identical. The translation now runs in a 256 KB stack.
+  byte-identical.
   `translate_test.sh` 1d translates a body of 3000 statements, with blocks
   nested 661 deep, in a 1 MB stack, the size of the main thread's stack on
   Windows.
