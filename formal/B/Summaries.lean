@@ -1,6 +1,7 @@
 module
 
 public import A2.Syntax
+public import A2.Semantics
 public import B.Vec
 public import B.String
 public import B.Rc
@@ -147,18 +148,33 @@ theorem vec_free_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
       show A2.upd m.alloc d false = upd h.live d false
       rw [ha.1]; rfl
 
-theorem vec_clear_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
-    (ha : Agree2 m h) (hr : Rep h v es) :
-    ∃ v', truncate h v 0 = some (true, es, v') ∧ Rep h v' [] ∧ v'.data = v.data ∧ Agree2 m h := by
+theorem vec_clear_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : RVec} {es : List A2.Val}
+    {b : Bool} {x o : A2.Var} {T T' : A2.Val} {t : A2.Ty} {c d : Nat} {a' : Nat → Bool}
+    (ha : Agree2 m h) (hr : Rep h v es)
+    (hno : A2.NodeOf m x o T t c d es)
+    (hfr : A2.FreesL m.alloc es a')
+    (hrepl : A2.Repl (.node t c d es) (.node t c d []) T T') :
+    ∃ v', truncate h v 0 = some (true, es, v') ∧ Rep h v' [] ∧ v'.data = v.data ∧ Agree2 m h ∧
+      A2.Step P m (.edit b x (.trunc (.lit 0)))
+        (.ok ({ m with alloc := a' }.set o ⟨true, some T'⟩) .skip) := by
   obtain ⟨v', ht, hr', hd, _⟩ := truncate_ok (n := 0) hr (Nat.zero_le _)
-  exact ⟨v', by simpa using ht, by simpa using hr', hd, ha⟩
+  refine ⟨v', by simpa using ht, by simpa using hr', hd, ha, ?_⟩
+  exact A2.Step.editTrunc A2.Eval.lit hno (by simpa using hfr) (by simpa using hrepl)
 
-theorem vec_truncate_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} {n : Nat}
-    (ha : Agree2 m h) (hr : Rep h v es) (hn : n ≤ es.length) :
+theorem vec_truncate_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : RVec} {es : List A2.Val}
+    {b : Bool} {x o : A2.Var} {i : A2.Expr} {n : Nat} {T T' : A2.Val} {t : A2.Ty} {c d : Nat}
+    {a' : Nat → Bool}
+    (ha : Agree2 m h) (hr : Rep h v es) (hn : n ≤ es.length)
+    (he : A2.Eval m i n)
+    (hno : A2.NodeOf m x o T t c d es)
+    (hfr : A2.FreesL m.alloc (es.drop n) a')
+    (hrepl : A2.Repl (.node t c d es) (.node t c d (es.take n)) T T') :
     ∃ v', truncate h v n = some (true, es.drop n, v') ∧ Rep h v' (es.take n) ∧
-      v'.data = v.data ∧ es.take n ++ es.drop n = es ∧ Agree2 m h := by
+      v'.data = v.data ∧ es.take n ++ es.drop n = es ∧ Agree2 m h ∧
+      A2.Step P m (.edit b x (.trunc i))
+        (.ok ({ m with alloc := a' }.set o ⟨true, some T'⟩) .skip) := by
   obtain ⟨v', ht, hr', hd, hsp⟩ := truncate_ok (n := n) hr hn
-  exact ⟨v', ht, hr', hd, hsp, ha⟩
+  exact ⟨v', ht, hr', hd, hsp, ha, A2.Step.editTrunc he hno hfr hrepl⟩
 
 theorem vec_reserve_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} (n : Nat)
     (ha : Agree2 m h) (hw : h.WF) (hr : Rep h v es) :
