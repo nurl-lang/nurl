@@ -293,7 +293,7 @@ $ `wasm.nu`
             ( __vf_hash t m bundle `Elab.lean` `elab_lean` )
             : String core_text ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
             : String ehave ?? ( nc_read ( string_data elab_path ) ) { T x → x F → ( string_new ) }
-            : b esame ?? ( cert_elab_lean core_text threads cond ) { T w → ( string_eq w ehave ) F → F }
+            : b esame ?? ( cert_elab_lean core_text threads cond ( cert_rec_depth ptext ) ) { T w → ( string_eq w ehave ) F → F }
             ( __vf_check t esame `Elab.lean is Program.core's words and the template, byte for byte`
             `its words, statement or proof are not what nurl-cert makes of Program.core` )
         } {}

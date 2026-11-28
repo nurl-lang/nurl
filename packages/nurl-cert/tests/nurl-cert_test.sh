@@ -733,6 +733,16 @@ dfresh; sed -i "3d" "$P/w/Program.lean"; rehash program_lean "$P/w/Program.lean"
 expect_fail "a deep term's bound dropped" "Program.lean only defines the program"
 efresh; sed -i "2a set_option maxRecDepth 4096" "$P/w/Program.lean"; rehash program_lean "$P/w/Program.lean"
 expect_fail "a bound on a term that needs none" "Program.lean only defines the program"
+# AGORA-1051: the kernel's decision of the term's elaboration recurses as
+# deep as the term nests, so Elab.lean carries the same bound, on its
+# theorem alone (`set_option … in`); a term that needs none gets none
+if grep -qx "set_option maxRecDepth $dn in" "$D/deep.cert/Elab.lean" && ! grep -q 'maxRecDepth' "$E/Elab.lean"; then
+    ok "a deep term's Elab.lean has Program.lean's bound on its theorem, a shallow one's none"
+else bad "a deep term's Elab.lean has no 'set_option maxRecDepth $dn in' (or a shallow one has a bound)"; fi
+dfresh; sed -i "/^set_option maxRecDepth $dn in\$/d" "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
+expect_fail "a deep term's Elab.lean without its bound" "Elab.lean is Program.core's words and the template"
+dfresh; sed -i "s/^set_option maxRecDepth $dn in\$/set_option maxRecDepth $((dn + 1)) in/" "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
+expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's words and the template"
 # Lean's explanation of a failed decision fails on this term too: the
 # refusal is proved by the kernel in a run of its own, not read off a message.
 "$C" certify compiler/tests/option_payload_chain_forty_deep_compiles_fast.nu "${CA[@]}" --out "$D/ref.cert" > "$D/rout" 2>&1; rrc=$?

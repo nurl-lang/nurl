@@ -355,7 +355,22 @@ $ `words.nu`
 // a keyword of Lean, hence `«elab»`; Lean prints the name `Cert.elab`.)
 // A threaded program's (`threads`: Program.lean names its spawns) is
 // about `C.Elab.elabIR3`, which builds the spawn wrappers too (step 10).
-@ cert_elab_lean String core b threads b cond → ?String {
+// AGORA-1051: the elaborator's bound the term's depth asks for (`depth`:
+// `cert_rec_depth` of Program.lean, 0 for none), on the theorem alone
+// (`set_option … in`): the kernel's decision of a long program's elaboration
+// recurses as deep as its term nests, past Lean's default bound, as
+// Program.lean's own definition does. Scoped to the theorem, it reaches no
+// other file's text in the one-file run (lean.nu, `__lt_combined`).
+@ __el_bound String o i depth → v {
+    ( string_push_char o 10 )
+    ? > depth 0 {
+        ( string_push_str o `set_option maxRecDepth ` )
+        ( string_push_int o depth )
+        ( string_push_str o ` in\n` )
+    } {}
+}
+
+@ cert_elab_lean String core b threads b cond i depth → ?String {
     ? ! ( cert_words_ok core ) { ^ @ ?String { F } } {}
     : String w ( cert_words ( string_data core ) )
     : String o ( string_with_cap + ( string_len w ) 1024 )
@@ -369,21 +384,25 @@ $ `words.nu`
     ( string_push_str o `noncomputable ` )
     ( string_push_str o ( string_data w ) )
     ? & threads cond {
-        ( string_push_str o `\n/-- The term (P, spawns, entry) with stubs at assumed is C.Elab.elabIR3Cond's of those words (formal/C/Elab.lean). -/\n` )
+        ( __el_bound o depth )
+        ( string_push_str o `/-- The term (P, spawns, entry) with stubs at assumed is C.Elab.elabIR3Cond's of those words (formal/C/Elab.lean). -/\n` )
         ( string_push_str o `theorem «elab» : C.Elab.elabIR3Cond ir assumed = some (P, spawns, entry) :=\n` )
         ( string_push_str o `  C.Elab.elabIs3Cond_sound _ _ _ _ _ (by decide +kernel)\n\n` )
     } {
         ? threads {
-            ( string_push_str o `\n/-- The term (P, spawns, entry) is C.Elab.elabIR3's of those words (formal/C/Elab.lean). -/\n` )
+            ( __el_bound o depth )
+            ( string_push_str o `/-- The term (P, spawns, entry) is C.Elab.elabIR3's of those words (formal/C/Elab.lean). -/\n` )
             ( string_push_str o `theorem «elab» : C.Elab.elabIR3 ir = some (P, spawns, entry) :=\n` )
             ( string_push_str o `  C.Elab.elabIs3_sound _ _ _ _ (by decide +kernel)\n\n` )
         } {
             ? cond {
-                ( string_push_str o `\n/-- The term (P, entry) with stubs at assumed is C.Elab.elabIRCond's of those words (formal/C/Elab.lean). -/\n` )
+                ( __el_bound o depth )
+                ( string_push_str o `/-- The term (P, entry) with stubs at assumed is C.Elab.elabIRCond's of those words (formal/C/Elab.lean). -/\n` )
                 ( string_push_str o `theorem «elab» : C.Elab.elabIRCond ir assumed = some (P, entry) :=\n` )
                 ( string_push_str o `  C.Elab.elabIsCond_sound _ _ _ _ (by decide +kernel)\n\n` )
             } {
-                ( string_push_str o `\n/-- The term (P, entry) is C.Elab.elabIR's of those words (formal/C/Elab.lean). -/\n` )
+                ( __el_bound o depth )
+                ( string_push_str o `/-- The term (P, entry) is C.Elab.elabIR's of those words (formal/C/Elab.lean). -/\n` )
                 ( string_push_str o `theorem «elab» : C.Elab.elabIR ir = some (P, entry) :=\n` )
                 ( string_push_str o `  C.Elab.elabIs_sound _ _ _ (by decide +kernel)\n\n` )
             }

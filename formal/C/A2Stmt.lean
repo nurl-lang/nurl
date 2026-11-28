@@ -154,12 +154,90 @@ theorem endOK2B_sound {D : List Var} {Γ : Ctx} {x : Var} (hs : Supported2 Γ D)
   simp only [endOK2B, Bool.and_eq_true] at h
   exact ⟨noPinB_sound hs h.1.1, dtorSafeB_sound hs h.1.2, dbindSafeB_sound hs h.2⟩
 
+/-- AGORA-1051: does `E` depend on `x` at all (a dependency rooted at `x`)?
+    Every per-entry test of ending, moving or replacing `x` (`endOKEntry`,
+    `moveOKEntry`, `hits`, `NoPin`'s) holds of an entry that does not, so the
+    context walks ask this first: one look at the entry's dependency list
+    instead of the whole test, for the entries (most of them) that do not
+    name `x`. -/
+def rootIn (x : Var) (E : Entry) : Bool := E.vdeps.any (fun d => d.root == x)
+
+theorem rootIn_false {x : Var} {E : Entry} (h : rootIn x E = false) : ∀ d ∈ E.vdeps, d.root ≠ x := by
+  intro d hd hr
+  have := List.any_eq_false.mp h d hd
+  simp [hr] at this
+
+theorem hits_of_rootIn {e : Eff} {hv : Bool} {x : Var} {E : Entry} (h : rootIn x E = false) :
+    hits e hv x E = false := by
+  have hn := rootIn_false h
+  simp only [hits, Bool.and_eq_false_iff]
+  right
+  exact List.any_eq_false.mpr fun d hd => by simp [hn d hd]
+
+theorem hitsMem_of_rootIn {e : Eff} {hv : Bool} {x : Var} {E : Entry} (h : rootIn x E = false) :
+    hitsMem e hv x E = false := by
+  have hn := rootIn_false h
+  simp only [hitsMem, Bool.and_eq_false_iff]
+  right
+  exact List.any_eq_false.mpr fun d hd => by simp [hn d hd]
+
+/-- `NoPin`'s test of one entry for `x`. -/
+def noPinEntry (x : Var) (E : Entry) : Bool :=
+  !(decide (E.mode = .rootb)) || E.vdeps.all (fun d => decide (d.kind.bound = .none) || decide (d.root ≠ x))
+
+theorem noPinEntry_of_rootIn {x : Var} {E : Entry} (h : rootIn x E = false) : noPinEntry x E = true := by
+  have hn := rootIn_false h
+  simp only [noPinEntry, Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true]
+  exact Or.inr fun d hd => by simp [hn d hd]
+
+/-- AGORA-1051: `NoPin` decided on a `CtxT` by a walk of its entries, not by
+    a lookup of every variable of the domain (`noPinB D T.get x`): each
+    lookup walked the tree from its root, so a statement's check cost the
+    domain's size times the tree's depth. -/
+def noPinT (x : Var) : CtxT Entry → Bool
+  | .empty => true
+  | .node val l r =>
+    (match val with
+     | some E => !rootIn x E || noPinEntry x E
+     | none => true) && noPinT x l && noPinT x r
+
+theorem noPinT_get {x : Var} : ∀ {T : CtxT Entry}, noPinT x T = true →
+    ∀ p E, T.get p = some E → E.mode = .rootb → ∀ d ∈ E.vdeps, d.kind.bound ≠ .none → d.root ≠ x
+  | .empty, _, p, E, hE => by simp [CtxT.get] at hE
+  | .node val l r, h, p, E, hE => by
+    simp only [noPinT, Bool.and_eq_true] at h
+    obtain ⟨⟨hv, hl⟩, hr⟩ := h
+    unfold CtxT.get at hE
+    split at hE
+    · subst hE
+      intro hm d hd hb
+      simp only [Bool.or_eq_true, Bool.not_eq_true'] at hv
+      rcases hv with h0 | h0
+      · exact rootIn_false h0 d hd
+      · simp only [noPinEntry, hm, decide_true, Bool.not_true, Bool.false_or, List.all_eq_true] at h0
+        have := h0 d hd
+        simp only [hb, decide_false, Bool.false_or, decide_eq_true_eq] at this
+        exact this
+    · split at hE
+      · exact noPinT_get hl _ _ hE
+      · exact noPinT_get hr _ _ hE
+
+theorem noPinT_sound {x : Var} {T : CtxT Entry} (h : noPinT x T = true) : NoPin T.get x :=
+  fun p E hE hm d hd hb => noPinT_get h p E hE hm d hd hb
+
 /-- Single-entry `EndOK` check for variable `x`. -/
 def endOKEntry (x : Var) (E : Entry) : Bool :=
   (!(decide (E.mode = .rootb)) || E.vdeps.all (fun d => decide (d.kind.bound = .none) || decide (d.root ≠ x))) &&
   (!E.dtor || !E.mode.ownSlot || !hitsMem .replace false x E) &&
   (!E.dbind || !E.mode.ownSlot || !(decide (E.ty ≠ .int ∨ E.mode = .rootb)) ||
     E.vdeps.all (fun d => d.kind.isName || decide (d.root ≠ x)))
+
+theorem endOKEntry_of_rootIn {x : Var} {E : Entry} (h : rootIn x E = false) : endOKEntry x E = true := by
+  have hn := rootIn_false h
+  have hm := hitsMem_of_rootIn (e := .replace) (hv := false) h
+  simp only [endOKEntry, hm, Bool.not_false, Bool.or_true, Bool.and_true, Bool.and_eq_true, Bool.or_eq_true,
+    Bool.not_eq_true', List.all_eq_true]
+  exact ⟨Or.inr fun d hd => by simp [hn d hd], Or.inr fun d hd => by simp [hn d hd]⟩
 
 /-- Single-pass `EndOK` check that also tracks whether any entry in `D` is hit
     by `kill .replace false x`. Returns `none` if `EndOK` fails, `some true` if
@@ -287,7 +365,12 @@ def endOK2TreeGo (x : Var) : CtxT Entry → Bool → Option Bool
       | some nh1 => endOK2TreeGo x r nh1
       | none => none
     | some E =>
-      if endOKEntry x E then
+      -- (AGORA-1051: an entry that does not name `x` passes and is not hit)
+      if !rootIn x E then
+        match endOK2TreeGo x l noHit with
+        | some nh1 => endOK2TreeGo x r nh1
+        | none => none
+      else if endOKEntry x E then
         match endOK2TreeGo x l (noHit && !hits .replace false x E) with
         | some nh1 => endOK2TreeGo x r nh1
         | none => none
@@ -329,30 +412,54 @@ theorem endOK2TreeGo_sound {x : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
     | some E0 =>
       simp only at h
       split at h
-      · rename_i he0
+      · rename_i hr0
+        have hr : rootIn x E0 = false := by simpa using hr0
         split at h
         · rename_i nh1 hl
           obtain ⟨hokL, hnhL⟩ := endOK2TreeGo_sound hl
           obtain ⟨hokR, hnhR⟩ := endOK2TreeGo_sound h
-          refine ⟨fun v E hE => ?_, fun hr => ?_⟩
+          refine ⟨fun v E hE => ?_, fun hr' => ?_⟩
           · unfold CtxT.get at hE
             split at hE
-            · cases hE; exact he0
+            · cases hE; exact endOKEntry_of_rootIn hr
             · split at hE
               · exact hokL _ E hE
               · exact hokR _ E hE
-          · obtain ⟨h1, hallR⟩ := hnhR hr
+          · obtain ⟨h1, hallR⟩ := hnhR hr'
             obtain ⟨ha, hallL⟩ := hnhL h1
-            simp only [Bool.and_eq_true, Bool.not_eq_true'] at ha
-            refine ⟨ha.1, fun v E hE => ?_⟩
+            refine ⟨ha, fun v E hE => ?_⟩
             unfold CtxT.get at hE
             split at hE
-            · cases hE; exact ha.2
+            · cases hE; exact hits_of_rootIn hr
             · split at hE
               · exact hallL _ E hE
               · exact hallR _ E hE
         · cases h
-      · cases h
+      · split at h
+        · rename_i he0
+          split at h
+          · rename_i nh1 hl
+            obtain ⟨hokL, hnhL⟩ := endOK2TreeGo_sound hl
+            obtain ⟨hokR, hnhR⟩ := endOK2TreeGo_sound h
+            refine ⟨fun v E hE => ?_, fun hr => ?_⟩
+            · unfold CtxT.get at hE
+              split at hE
+              · cases hE; exact he0
+              · split at hE
+                · exact hokL _ E hE
+                · exact hokR _ E hE
+            · obtain ⟨h1, hallR⟩ := hnhR hr
+              obtain ⟨ha, hallL⟩ := hnhL h1
+              simp only [Bool.and_eq_true, Bool.not_eq_true'] at ha
+              refine ⟨ha.1, fun v E hE => ?_⟩
+              unfold CtxT.get at hE
+              split at hE
+              · cases hE; exact ha.2
+              · split at hE
+                · exact hallL _ E hE
+                · exact hallR _ E hE
+          · cases h
+        · cases h
 
 theorem kill_eq_self_of_noHits {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var}
     (h : ∀ v E, Γ v = some E → hits e hv x E = false) : kill e hv x Γ = Γ := by
@@ -400,6 +507,13 @@ def moveOKEntry (y : Var) (E : Entry) : Bool :=
   (!(decide (E.mode = .rootb)) || E.vdeps.all (fun d => decide (d.kind.bound = .none) || decide (d.root ≠ y))) &&
   (!E.dtor || !E.mode.ownSlot || !hitsMem .replace false y E)
 
+theorem moveOKEntry_of_rootIn {y : Var} {E : Entry} (h : rootIn y E = false) : moveOKEntry y E = true := by
+  have hn := rootIn_false h
+  have hm := hitsMem_of_rootIn (e := .replace) (hv := false) h
+  simp only [moveOKEntry, hm, Bool.not_false, Bool.or_true, Bool.and_true, Bool.or_eq_true,
+    Bool.not_eq_true', List.all_eq_true]
+  exact Or.inr fun d hd => by simp [hn d hd]
+
 def moveOKTreeGo (y : Var) : CtxT Entry → Bool → Option Bool
   | .empty, noHit => some noHit
   | .node val l r, noHit =>
@@ -409,7 +523,12 @@ def moveOKTreeGo (y : Var) : CtxT Entry → Bool → Option Bool
       | some nh1 => moveOKTreeGo y r nh1
       | none => none
     | some E =>
-      if moveOKEntry y E then
+      -- (AGORA-1051: an entry that does not name `y` passes and is not hit)
+      if !rootIn y E then
+        match moveOKTreeGo y l noHit with
+        | some nh1 => moveOKTreeGo y r nh1
+        | none => none
+      else if moveOKEntry y E then
         match moveOKTreeGo y l (noHit && !hits .replace false y E) with
         | some nh1 => moveOKTreeGo y r nh1
         | none => none
@@ -451,30 +570,54 @@ theorem moveOKTreeGo_sound {y : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
     | some E0 =>
       simp only at h
       split at h
-      · rename_i he0
+      · rename_i hr0
+        have hr : rootIn y E0 = false := by simpa using hr0
         split at h
         · rename_i nh1 hl
           obtain ⟨hokL, hnhL⟩ := moveOKTreeGo_sound hl
           obtain ⟨hokR, hnhR⟩ := moveOKTreeGo_sound h
-          refine ⟨fun v E hE => ?_, fun hr => ?_⟩
+          refine ⟨fun v E hE => ?_, fun hr' => ?_⟩
           · unfold CtxT.get at hE
             split at hE
-            · cases hE; exact he0
+            · cases hE; exact moveOKEntry_of_rootIn hr
             · split at hE
               · exact hokL _ E hE
               · exact hokR _ E hE
-          · obtain ⟨h1, hallR⟩ := hnhR hr
+          · obtain ⟨h1, hallR⟩ := hnhR hr'
             obtain ⟨ha, hallL⟩ := hnhL h1
-            simp only [Bool.and_eq_true, Bool.not_eq_true'] at ha
-            refine ⟨ha.1, fun v E hE => ?_⟩
+            refine ⟨ha, fun v E hE => ?_⟩
             unfold CtxT.get at hE
             split at hE
-            · cases hE; exact ha.2
+            · cases hE; exact hits_of_rootIn hr
             · split at hE
               · exact hallL _ E hE
               · exact hallR _ E hE
         · cases h
-      · cases h
+      · split at h
+        · rename_i he0
+          split at h
+          · rename_i nh1 hl
+            obtain ⟨hokL, hnhL⟩ := moveOKTreeGo_sound hl
+            obtain ⟨hokR, hnhR⟩ := moveOKTreeGo_sound h
+            refine ⟨fun v E hE => ?_, fun hr => ?_⟩
+            · unfold CtxT.get at hE
+              split at hE
+              · cases hE; exact he0
+              · split at hE
+                · exact hokL _ E hE
+                · exact hokR _ E hE
+            · obtain ⟨h1, hallR⟩ := hnhR hr
+              obtain ⟨ha, hallL⟩ := hnhL h1
+              simp only [Bool.and_eq_true, Bool.not_eq_true'] at ha
+              refine ⟨ha.1, fun v E hE => ?_⟩
+              unfold CtxT.get at hE
+              split at hE
+              · cases hE; exact ha.2
+              · split at hE
+                · exact hallL _ E hE
+                · exact hallR _ E hE
+          · cases h
+        · cases h
 
 theorem moveOK_of_all_entry {Γ : Ctx} {y : Var}
     (h : ∀ v E, Γ v = some E → moveOKEntry y E = true) : NoPin Γ y ∧ DtorSafe Γ .replace false y := by
@@ -1917,7 +2060,7 @@ def checkStmt2T (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List Var) : CtxT
       match RT T F r with
       | some (E, T1) =>
         if assignModes2 Ex E && decide (E.ty = Ex.ty) && decide (x ∉ roots E.vdeps) && (T1.get x).isSome &&
-            noPinB D T.get x && !Ex.dbind && takeOKB P T.get r then
+            noPinT x T && !Ex.dbind && takeOKB P T.get r then
           match moveOKTreeGo x T1 true with
           | some true => some (T1.set x (some { E with mode := Ex.mode }))
           | some false => some ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode }))
@@ -2016,7 +2159,7 @@ def checkStmt2T (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List Var) : CtxT
     match T.get v with
     | some Ev =>
       if s.src ∧ T.get x = none ∧ x ∉ F ∧ Ev.mode = .own ∧ v ∉ s.vars then
-        if checkExpr2 T.get i && noPinB D T.get v && dtorSafeB D T.get .replace false v then
+        if checkExpr2 T.get i && noPinT v T && dtorSafeB D T.get .replace false v then
           match RT (T.map (killE .replace false v)) F (.pop v) with
           | some (E, T1) =>
             if E.ty.dtorFree then
@@ -2113,7 +2256,7 @@ def checkStmt2T (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List Var) : CtxT
           | some sig =>
             if k.src ∧ T.get x = none ∧ x ∉ F ∧ sig.lends = [] ∧ sig.rholds = [] ∧ sig.outHolds = [] ∧
                 (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
-              if (sendLeB q || q.drops) && canDoB2 Ec.mode .replace && noPinB D T.get c &&
+              if (sendLeB q || q.drops) && canDoB2 Ec.mode .replace && noPinT c T &&
                   dtorSafeB D T.get .replace false c && noThruB P σ then
                 match callcEArgB T.get Ec ms q sig zs with
                 | some _ =>
@@ -2154,7 +2297,7 @@ def checkStmt2T (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List Var) : CtxT
       | some (a, b) =>
         if s.src && E.live && canDoB2 E.mode .replace && decide (y ∉ F) && decide (T.get x = none) &&
             decide (T.get z = none) && decide (x ≠ z) && decide (x ∉ F) && decide (z ∉ F) &&
-            noPinB D T.get y && dtorSafeB D T.get .replace false y &&
+            noPinT y T && dtorSafeB D T.get .replace false y &&
             (!a.holdsDtor || (decide (x ∈ s.movedFirst) && decide (x ∉ s.assigns))) &&
             (!b.holdsDtor || (decide (z ∈ s.movedFirst) && decide (z ∉ s.assigns))) then
           match checkStmt2T P RT C D (tblOf D (setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
@@ -2263,7 +2406,7 @@ theorem checkStmt2T_sound {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List V
                   setE (kill .replace false x T1.get) x { E with mode := Ex.mode } := by
                 rw [set_get_eq_upd, hk]; rfl
               rw [heq]
-              exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinB_sound hs hp)
+              exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)
                 hds hdb (takeOKB_sound htk),
                 supported2_setE (supported2_kill hs1 _ _ _) (hD x (by simp [Stmt.vars])) _⟩
             · rename_i hg
@@ -2274,7 +2417,7 @@ theorem checkStmt2T_sound {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List V
                   setE (kill .replace false x T1.get) x { E with mode := Ex.mode } := by
                 rw [set_get_eq_upd, map_killE_get]; rfl
               rw [heq]
-              exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinB_sound hs hp)
+              exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)
                 hds hdb (takeOKB_sound htk),
                 supported2_setE (supported2_kill hs1 _ _ _) (hD x (by simp [Stmt.vars])) _⟩
             · split at h
@@ -2284,7 +2427,7 @@ theorem checkStmt2T_sound {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List V
                     setE (kill .replace false x T1.get) x { E with mode := Ex.mode } := by
                   rw [set_get_eq_upd, map_killE_get]; rfl
                 rw [heq]
-                exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinB_sound hs hp)
+                exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)
                   (dtorSafeB_sound hs1 hds) hdb (takeOKB_sound htk),
                   supported2_setE (supported2_kill hs1 _ _ _) (hD x (by simp [Stmt.vars])) _⟩
               · cases h
@@ -2556,7 +2699,7 @@ theorem checkStmt2T_sound {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List V
                       (fun w hw => by simp [Stmt.vars] at hw; rcases hw with hw | hw <;> subst hw <;> assumption) h0
                     obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
                     rw [hΔ]
-                    exact ⟨.withElem hsrc hx hF hEv hm (checkExpr2_sound hi) (noPinB_sound hs hnp)
+                    exact ⟨.withElem hsrc hx hF hEv hm (checkExpr2_sound hi) (noPinT_sound hnp)
                       (dtorSafeB_sound hs hds) hrt t1 t2 (noIdxB_sound s2 hnx) he hvs hdf,
                       supported2_exitScope s2 x⟩
                   · cases h
@@ -2752,7 +2895,7 @@ theorem checkStmt2T_sound {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List V
                         · exact Or.inr hq
                       rw [hΔ]
                       exact ⟨.callcE (b := b0) hsrc hx hF hEc (fnTysOf_some hms) (canDoB2_sound hcd) hq' hj hsig
-                        (callcEArgB_sound harg) hle hrh hoh (noPinB_sound hs hnp) (dtorSafeB_sound hs hds) hct t0
+                        (callcEArgB_sound harg) hle hrh hoh (noPinT_sound hnp) (dtorSafeB_sound hs hds) hct t0
                         he (noThruB_sound hnt) hdk, supported2_exitScope s0 x⟩
                     · cases h
                   · cases h
@@ -2836,7 +2979,7 @@ theorem checkStmt2T_sound {P : Prog} {RT : RhsTreeDec} {C : CallDec} {D : List V
               rw [hT1] at hex hΔ
               rw [hΔ]
               refine ⟨.unpair hsrc hE hl (canDoB2_sound hcd) (unpairTyB_some hp) hyF hx hz hxz hxF hzF t0
-                (noPinB_sound hs hp1) (dtorSafeB_sound hs hd1) hez hex (fun hh => ?_) (fun hh => ?_),
+                (noPinT_sound hp1) (dtorSafeB_sound hs hd1) hez hex (fun hh => ?_) (fun hh => ?_),
                 supported2_exitScope (supported2_exitScope s0 z) x⟩
               · rcases hdx with h0 | h0
                 · rw [hh] at h0; cases h0
