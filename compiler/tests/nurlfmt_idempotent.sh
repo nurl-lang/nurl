@@ -145,11 +145,15 @@ for rel in "${FILES[@]}"; do
     # `unsafe` only inside a stdlib tree (the `stdlib/` its imports
     # resolve into), so it is compiled as `stdlib/…` — the original from
     # the repository, the formatted text from inside a copy of the tree.
+    # Each compile names its own tree the library ($NURL_STDLIB, the only
+    # tree nurlc reads `stdlib/…` from and trusts, AGORA-1050). It is the
+    # working directory in both, so library paths stay `stdlib/…` and the
+    # two IRs can be compared byte for byte.
     # Every other file is compiled by its copy's path under
     # $TMPDIR/tree, first with the original text, then the formatted one.
     FMT_SRC="$TMPDIR/tree/$rel"
     if [[ "$rel" == stdlib/* ]]; then
-        if ! "$NURLC" "$rel" >"$IR_ORIG" 2>/dev/null; then
+        if ! NURL_STDLIB="$ROOT_DIR" "$NURLC" "$rel" >"$IR_ORIG" 2>/dev/null; then
             # The original itself doesn't compile standalone (probably a
             # fragment). Skip the IR pass without flagging.
             SKIPPED_IR=$((SKIPPED_IR + 1))
@@ -170,7 +174,7 @@ for rel in "${FILES[@]}"; do
         fi
         cp "$PASS1" "$FMT_SRC"
         FMT_OK=1
-        (cd "$TMPDIR/tree" && "$NURLC" "$rel" >"$IR_FMT" 2>/dev/null) || FMT_OK=0
+        (cd "$TMPDIR/tree" && NURL_STDLIB="$TMPDIR/tree" "$NURLC" "$rel" >"$IR_FMT" 2>/dev/null) || FMT_OK=0
         cp "$ROOT_DIR/$rel" "$FMT_SRC"
     else
         mkdir -p "$(dirname "$FMT_SRC")" && cp "$ROOT_DIR/$rel" "$FMT_SRC"

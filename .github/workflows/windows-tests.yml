@@ -146,6 +146,13 @@ jobs:
         run: call build.bat
         shell: cmd
 
+      - name: A package's own stdlib/ is not the library (AGORA-1050)
+        # build.sh runs this check on Linux; Git Bash runs the same script
+        # here against build\nurlc.exe.
+        if: ${{ !inputs.update_goldens }}
+        shell: bash
+        run: bash compiler/tests/lib_root.sh
+
       - name: nurl.bat builds and runs a program (zig, then clang)
         if: ${{ !inputs.update_goldens }}
         shell: pwsh

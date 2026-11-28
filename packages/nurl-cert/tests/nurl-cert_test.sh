@@ -1611,8 +1611,9 @@ echo '@ shared → i { ^ 0 }' > "$TMP/shared.nu"
 printf '$ `../../shared.nu`\n@ main → i { ^ ( shared ) }\n' > "$PK3/src/main.nu"
 if out=$(cd "$PK3" && "$C" certify src/main.nu "${CA[@]}" --out "$PK3/main.cert" 2>&1); then bad "an import that climbs out of the root certifies nothing"
 else case "$out" in *"outside the program's root: ../shared.nu"*) ok "an import that climbs out of the root certifies nothing" ;; *) bad "an import that climbs out of the root certifies nothing ($out)" ;; esac; fi
-# A root that holds a stdlib/ of its own (here one file of it): nurlc would
-# read it as the library's, and its body would be left out of the program.
+# A root that holds a stdlib/ of its own (here one file of it). nurlc no
+# longer reads or trusts it as the library's (AGORA-1050); certify still
+# refuses such a root, as defence in depth.
 PK4="$TMP/pkg4"; mkdir -p "$PK4/src" "$PK4/stdlib/core"
 cp "$ROOT/stdlib/core/string.nu" "$PK4/stdlib/core/string.nu"
 printf '$ `stdlib/core/string.nu`\n@ main → i { ^ ( nurl_str_len `ab` ) }\n' > "$PK4/src/main.nu"
@@ -1631,29 +1632,24 @@ if [ "$rc" != 0 ] && [ ! -e "$TMP/stub.runs" ] && printf '%s\n' "$out" | grep -q
     ok "--rebuild from a root with its own stdlib/: refused, and nurlc is not run"
 else bad "--rebuild from a root with its own stdlib/: refused, and nurlc is not run (rc $rc, runs $(cat "$TMP/stub.runs" 2>/dev/null | wc -l))"; printf '%s\n' "$out" | grep -E 'FAIL|verif' | head -6; fi
 fi
-# A `stdlib/…` import a package's own directory satisfies beside the importer
-# (nurlc tries the importer's directory first), here under the name of a file
-# the library has too (core/pair.nu): the package's file is read, not the
-# library's, and it is the program's, named src/stdlib/…, translated and
-# proved with it, not left out as the library's nor stubbed.
+# A `stdlib/…` import resolves in the selected library only (AGORA-1050),
+# never in a `stdlib/` the package keeps beside the importer, even under the
+# name of a file the library has (core/pair.nu). The package's file is
+# poison: read, it would stop the compile.
 PK6="$TMP/pkg6"; mkdir -p "$PK6/src/stdlib/core"
-echo '@ shadow_fn → i { ^ 7 }' > "$PK6/src/stdlib/core/pair.nu"
-printf '$ `stdlib/core/pair.nu`\n@ main → i { ^ - ( shadow_fn ) 7 }\n' > "$PK6/src/main.nu"
+echo 'POISON ( ( (' > "$PK6/src/stdlib/core/pair.nu"
+printf '$ `stdlib/core/pair.nu`\n@ main → i { ^ 0 }\n' > "$PK6/src/main.nu"
 ( cd "$PK6" && "$C" certify src/main.nu "${CA[@]}" --out "$PK6/main.cert" ) > "$PK6.out" 2>&1; src6=$?
 if [ "$src6" = 0 ] && python3 - "$PK6/main.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
-rows = {r["name"]: r for r in m["coverage"]["functions"]}
 srcs = [s["path"] for s in m["hashes"]["sources"]]
-sf = rows.get("shadow_fn", {})
 ok = (m["program"]["verdict"] == "accepted"
-      and sf.get("file") == "src/stdlib/core/pair.nu" and sf.get("status") == "proved"
-      and "src/stdlib/core/pair.nu" in srcs and "stdlib/core/pair.nu" not in srcs
-      and not any(l["id"].startswith("assumed-fn:") for l in m["ledger"]))
+      and "stdlib/core/pair.nu" in srcs and "src/stdlib/core/pair.nu" not in srcs)
 sys.exit(0 if ok else 1)
 EOF3
-then ok "a stdlib/ beside the importer: the package's file (src/stdlib/core/pair.nu), not the library's, is the program's, proved with it"
-else bad "a stdlib/ beside the importer: the package's file (src/stdlib/core/pair.nu), not the library's, is the program's, proved with it (rc $src6)"; tail -3 "$PK6.out"; fi
+then ok "a stdlib/ beside the importer is not reached: stdlib/core/pair.nu is the library's"
+else bad "a stdlib/ beside the importer is not reached: stdlib/core/pair.nu is the library's (rc $src6)"; tail -3 "$PK6.out"; fi
 # Two files under one name: `deps/link/../x.nu` is `deps/x.nu` as text, but
 # the file system reads it through the symlink. nurlc stops. (On Windows a
 # path's `..` is resolved as text before any link is followed: no such pair.)

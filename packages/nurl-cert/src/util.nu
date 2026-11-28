@@ -222,11 +222,13 @@ $ `stdlib/std/path.nu`
 
 // May a program be certified from the working directory, its root, with
 // the standard library's root `stdlib`? Not when the root holds a
-// `stdlib/` directory that is not the library's own: nurlc resolves an
-// import from the working directory before $NURL_STDLIB, so `stdlib/…`
-// would be the root's files, read as the library's and left out of the
-// program (and, holding `core/vec.nu`, trusted as the library). A root
-// whose `stdlib/` is the library's (the checkout's own) may.
+// `stdlib/` directory that is not the library's own. nurlc resolves
+// `stdlib/…` in $NURL_STDLIB only and trusts no other tree (AGORA-1050),
+// so such a directory is no longer read as the library. The refusal
+// stays as defence in depth: a bundle names library files `stdlib/…`,
+// and a root holding a second tree by that name is one a reader could
+// confuse with the library. A root whose `stdlib/` is the library's (the
+// checkout's own) may.
 @ cert_root_ok s stdlib → b {
     : b has ?? ( fs_stat `stdlib` ) { T st → ( stat_is_dir st ) F _ → F }
     ? ! has { ^ T } {}

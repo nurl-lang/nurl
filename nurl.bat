@@ -154,7 +154,13 @@ for %%I in ("%OUTBASE%") do set "OUTNAME=%%~nxI"
 REM Values inserted through delayed expansion are not parsed as command
 REM operators and their embedded ! characters are not expanded again.
 setlocal EnableDelayedExpansion
-if not defined NURL_STDLIB set "NURL_STDLIB=!SCRIPTDIR!"
+REM The library is this driver's own toolchain's: the runtime objects it
+REM links lie beside it in stdlib\, so the stdlib it compiles against must
+REM too. nurlc resolves every `stdlib/...` import in NURL_STDLIB and trusts
+REM no other tree; a package's own stdlib\ is neither reached nor trusted
+REM (AGORA-1050). Set, not defaulted, so a user-wide NURL_STDLIB naming
+REM another toolchain cannot pair its library with this one's runtime.
+set "NURL_STDLIB=!SCRIPTDIR!"
 if not defined STDIN_NAME if not exist "!SRCFILE!" (
     echo ERROR: Source file not found: !SRCFILE!
     exit /b 1

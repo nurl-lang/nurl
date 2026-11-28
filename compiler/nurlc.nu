@@ -1162,12 +1162,8 @@ unsafe @ __home_defines s src s name b is_type → b {
 // dependency order — core, std, ext, then the rest — so the most basic
 // home wins.
 unsafe @ __stdlib_home_of s name b is_type → s {
-    : ~ s root `stdlib`
-    ? == ( nurl_file_exists `stdlib/core/vec.nu` ) 1 {} {
-        : s env ( getenv `NURL_STDLIB` )
-        ? == # i env 0 { ^ `` } {}
-        = root ( nurl_str_cat env `/stdlib` )
-    }
+    : s root ( __lib_stdlib_dir )
+    ? == ( nurl_file_exists ( nurl_str_cat root `/core/vec.nu` ) ) 1 {} { ^ `` }
     : s dirs `core std ext net dist fs hal`
     : ~ i dpos 0
     : i dn ( nurl_str_len dirs )
@@ -57953,18 +57949,118 @@ unsafe @ __sx_nested s sx → b {
     } {}
 }
 
+// ── The selected library (AGORA-1050) ───────────────────────────────
+//
+// The library is one tree: `stdlib/` under one selected root. The root is
+// $NURL_STDLIB when it is set and not empty, and the working directory
+// only when it is not. The drivers (nurl.sh, nurl.bat, the installed
+// shims) set it to their own toolchain, build.sh and build.bat to the
+// checkout, and nurl-cert to its --stdlib. Every import that names the
+// library (`stdlib/…`) resolves in that tree and nowhere else
+// (__norm_import_path). Only a file inside it is trusted as the library
+// (bck_trusted_file) or named `stdlib/…` (bck_core_file_name).
+//
+// The working directory used to be tried first and trusted too. A package
+// that shipped a `stdlib/` of its own then replaced library functions for
+// itself and its dependencies. With a `stdlib/core/vec.nu` in it, its
+// files used raw memory unchecked and unlisted by --unsafe-report.
+//
+// __lib_root answers `` for the working directory. It does so too when
+// $NURL_STDLIB names the working directory itself (the checkout's own
+// build, the corpus): such a compile spells library paths `stdlib/…` as
+// it always has, so its output does not change.
+: ~ b g_lib_root_done F
+: ~ s g_lib_root ``  // `` = the working directory, else the root as $NURL_STDLIB gave it
+
+// Do two trust keys (__trust_key) name one directory? A POSIX key is
+// compared byte for byte. A Windows key (it does not start with `/`) is
+// compared without regard to ASCII case, as the file system compares
+// names: `c:\users\x\nurl` (a %~dp0 as typed) and `C:\Users\x\nurl`
+// (the working directory) are one directory.
+unsafe @ __trust_key_eq s a s b → b {
+    : i n ( nurl_str_len a )
+    ? != n ( nurl_str_len b ) { ^ F } {}
+    : *u pa # *u a
+    : *u pb # *u b
+    : b fold & > n 0 != & # i . pa 0 255 47
+    : ~ i i 0
+    ~ < i n {
+        : ~ i ca & # i . pa i 255
+        : ~ i cb & # i . pb i 255
+        ? fold {
+            ? & >= ca 65 <= ca 90 { = ca + ca 32 } {}
+            ? & >= cb 65 <= cb 90 { = cb + cb 32 } {}
+        } {}
+        ? != ca cb { ^ F } {}
+        = i + i 1
+    }
+    ^ T
+}
+
+// unsafe: g_lib_root is set once, on the first call, and only read after;
+// the compiler runs on one thread, so no reader races the assignment.
+unsafe @ __lib_root → s {
+    ? g_lib_root_done { ^ ( nurl_str_cat g_lib_root `` ) } {}
+    = g_lib_root_done T
+    : s env ( getenv `NURL_STDLIB` )
+    ? == # i env 0 { ^ `` } {}
+    : *u ep # *u env
+    : ~ i n ( nurl_str_len env )
+    // A trailing separator names the same root: nurl.bat's %~dp0 ends in
+    // `\`. A drive's own root (`C:\`) and `/` keep theirs.
+    ~ & > n 1 & | == & # i . ep - n 1 255 47 == & # i . ep - n 1 255 92
+    != & # i . ep - n 2 255 58 { = n - n 1 }
+    ? == n 0 { ^ `` } {}
+    : s r ( nurl_str_slice env 0 n )
+    ? ( __trust_key_eq ( __trust_key r ) ( __trust_key `.` ) ) {} { = g_lib_root r }
+    ^ ( nurl_str_cat g_lib_root `` )
+}
+
+// The library tree: `stdlib`, or `<root>/stdlib`.
+@ __lib_stdlib_dir → s {
+    : s r ( __lib_root )
+    ? == 0 ( nurl_str_len r ) { ^ `stdlib` } {}
+    ^ ( nurl_str_cat r `/stdlib` )
+}
+
+// Does a path name the library? `stdlib/…`, or `stdlib\…` as a Windows
+// author may write it: either resolves in the library only.
+@ __names_lib s p → b {
+    ? < ( nurl_str_len p ) 7 { ^ F } {}
+    : i c ( nurl_str_get p 6 )
+    ^ & != 0 ( nurl_str_starts p `stdlib` ) | == c 47 == c 92
+}
+
+// The file a library path names: the path under the selected root.
+@ __lib_join s p → s {
+    : s r ( __lib_root )
+    ? == 0 ( nurl_str_len r ) { ^ ( nurl_str_cat p `` ) } {}
+    ^ ( nurl_str_cat3 r `/` p )
+}
+
+// Is `path`, as __norm_import_path answered it, a library import's? The
+// selected root's `stdlib/` (or `stdlib\`) begins it.
+@ __is_lib_import_path s path → b {
+    : s r ( __lib_root )
+    ? == 0 ( nurl_str_len r ) { ^ ( __names_lib path ) } {}
+    : i rn + ( nurl_str_len r ) 1
+    ? == 0 ( nurl_str_starts path ( nurl_str_cat r `/` ) ) { ^ F } {}
+    ^ ( __names_lib ( nurl_str_slice path rn - ( nurl_str_len path ) rn ) )
+}
+
 // ── Raw memory and `unsafe` (docs/SOUND_COMPLETE_PLAN.md, P1) ───────
 //
 // The stdlib is the vouched-for base: its files may use raw memory. So may
 // the body of a function declared `unsafe` (and the closures inside it).
 //
-// The stdlib is the tree its imports resolve into — `stdlib/` under the
-// working directory, or under $NURL_STDLIB (__norm_import_path) — and a
-// file belongs to it when its canonical path lies inside one of those, not
-// when its path merely names a directory `stdlib`: a program's own
-// `…/stdlib/x.nu` is the program's code, held to every rule.
+// The stdlib is the tree its imports resolve into: `stdlib/` under the
+// selected root (__lib_root). A file belongs to it when its canonical path
+// lies inside that tree, not when its path merely names a directory
+// `stdlib`. A program's own `…/stdlib/x.nu` is the program's code, held to
+// every rule, and so is a `stdlib/` in the working directory when the
+// library is another one.
 : ~ i g_trust_memo 0  // source path → `1` / `0`: bck_trusted_file's answer
-: ~ s g_trust_roots ``  // the canonical stdlib roots, each ending in `/`, `\n`-separated
+: ~ s g_trust_roots ``  // the canonical stdlib root, ending in `/` and `\n` (none when it holds no core/vec.nu)
 
 // The key a path is trusted by: its canonical form, with Windows'
 // separator read as `/`. realpath there is _fullpath (runtime_core.c),
@@ -57995,10 +58091,7 @@ unsafe @ bck_trusted_file s path → b {
     ? == 0 ( nurl_str_len path ) { ^ F } {}
     ? == g_trust_memo 0 {
         = g_trust_memo ( nurl_sym_new )
-        : s r1 ( __trust_root `stdlib` )
-        : s env ( getenv `NURL_STDLIB` )
-        : s r2 ? != # i env 0 ( __trust_root ( nurl_str_cat env `/stdlib` ) ) ``
-        = g_trust_roots ( nurl_str_cat r1 r2 )
+        = g_trust_roots ( __trust_root ( __lib_stdlib_dir ) )
     } {}
     : s hit ( nurl_sym_get g_trust_memo path )
     ? != 0 ( nurl_str_len hit ) { ^ ( seq hit `1` ) } {}
@@ -58048,7 +58141,20 @@ unsafe @ bck_core_file_name s path → s {
                 = found T
             } {}
         }
-    } {}
+    } {
+        // Only the library's files go by `stdlib/…`; the readers of the
+        // core IR take that prefix to mean library code. A file of the
+        // program whose path would read so (a `stdlib/` directory in the
+        // working directory when the library is another tree, reached as
+        // the program itself or by `src/../stdlib/x.nu`) stops the compile.
+        // It is never certified as the library.
+        ? ( __names_lib name ) {
+            ( nurl_eprint `nurlc: '` )
+            ( nurl_eprint name )
+            ( nurl_eprintln `' is not a file of the selected library ($NURL_STDLIB's stdlib/, or the working directory's when it is not set), yet its name would read as one: a program's own directory cannot be called stdlib/ at its root` )
+            ( nurl_exit 2 )
+        } {}
+    }
     // One name, one file: `deps/link/../x.nu` is `deps/x.nu` as text, but
     // the file system reads it through `deps/link`, so two files could go
     // by one name, and a record or a certificate's hash would name the
@@ -103107,9 +103213,9 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
         ? in_whitelist {} {
             : s sentinel ( nurl_str_cat `stdlib/runtime.` norm )
             // Resolve the sentinel the SAME way as `$`-imports (__norm_import_path):
-            // CWD-relative first — keeps the in-tree build / bootstrap byte-identical —
-            // then $NURL_STDLIB, so an INSTALLED toolchain compiling from an arbitrary
-            // directory (or a registry package) finds the shipped sentinel. A bare
+            // in the selected library only (__lib_root), so an INSTALLED toolchain
+            // compiling from an arbitrary directory (or a registry package) finds the
+            // shipped sentinel, and a package cannot ship one of its own. A bare
             // CWD-relative check here meant a user building a compress.nu-importing
             // program outside the stdlib tree got a bogus "no build-time sentinel" error.
             ? == ( nurl_file_exists ( __norm_import_path sentinel ) ) 1 {} {
@@ -113847,6 +113953,12 @@ unsafe @ __import_allowed s path → b {
         ^
     } {}
     ? == ( nurl_file_exists path ) 1 { ^ } {}
+    ? ( __is_lib_import_path path ) {
+        ( die_pos lex iline icol ( nurl_str_cat ( nurl_str_cat3
+        `cannot open import '` path `' — no such file in the library. A 'stdlib/…' import is read from the selected library only: $NURL_STDLIB, or the working directory when that is not set` )
+        `; check the spelling (stdlib modules are written e.g. 'stdlib/core/vec.nu').` ) )
+        ^
+    } {}
     ( die_pos lex iline icol ( nurl_str_cat ( nurl_str_cat3
     `cannot open import '` path `' — no such file. The path is tried relative to the importing file's directory, the working directory, and $NURL_STDLIB, in that order` )
     `; check the spelling (stdlib modules are written e.g. 'stdlib/core/vec.nu'), or run nurlc from the project root.` ) )
@@ -117185,14 +117297,30 @@ unsafe @ __dirname s p → s {
         { = cur ( nurl_str_slice cur 2 - n 2 ) }
         { = done T }
     }
+    // An import that names the library resolves in the selected library
+    // (__lib_root) and nowhere else: not beside the importer, not in the
+    // working directory unless that is the library. A package's own
+    // `stdlib/` is never reached (AGORA-1050). A miss answers the
+    // library's path, so the error names where the file was looked for
+    // and no other file is read in its place.
+    ? ( __names_lib cur ) {
+        : s lp ( __lib_join cur )
+        ? == ( nurl_file_exists lp ) 1 { ^ lp } {}
+        : i ln ( nurl_str_len cur )
+        ? & >= ln 3 & == ( nurl_str_get cur - ln 3 ) 46
+        & == ( nurl_str_get cur - ln 2 ) 110 == ( nurl_str_get cur - ln 1 ) 117
+        { ^ lp } {}
+        : s lpn ( nurl_str_cat lp `.nu` )
+        ? == ( nurl_file_exists lpn ) 1 { ^ lpn } {}
+        ^ lp
+    } {}
     // Importer-relative first: a path that exists next to the importing
     // file resolves to THAT file, regardless of cwd. This lets a multi-
     // file package reference its own modules (`$ `verify.nu``) and have
     // them resolve whether the package is built standalone, from the
-    // monorepo root, or consumed as a `deps/<name>` dependency. stdlib /
-    // deps / cwd-rooted paths don't exist beside the importer, so they
-    // fall through to the cwd + $NURL_STDLIB lookup below — keeping the
-    // bootstrap and existing imports byte-identical.
+    // monorepo root, or consumed as a `deps/<name>` dependency. deps /
+    // cwd-rooted paths don't exist beside the importer, so they fall
+    // through to the cwd + $NURL_STDLIB lookup below.
     : s sf ( vis_current_src_file )
     ? != # i sf 0 {
         : s dir ( __dirname sf )
@@ -117201,16 +117329,12 @@ unsafe @ __dirname s p → s {
             ? == ( nurl_file_exists rel ) 1 { ^ rel } {}
         } {}
     } {}
-    // A cwd-relative hit wins next — this is the monorepo / in-tree
-    // build, and keeps the bootstrap behaviour byte-identical (every
-    // stdlib path resolves cwd-relative during self-host).
+    // A cwd-relative hit wins next: a package's `deps/<name>/…` from its
+    // root, a monorepo path from the checkout's.
     ? == ( nurl_file_exists cur ) 1 { ^ cur } {}
-    // Otherwise consult $NURL_STDLIB: an *installed* toolchain points it
-    // at the prefix that contains `stdlib/`, so a program built from an
-    // arbitrary directory (or a registry-installed package whose own
-    // `$ `stdlib/...`` imports must resolve) finds the shipped stdlib
-    // without vendoring it. No env / no hit → return cur unchanged and
-    // let the normal "cannot read file" error fire.
+    // Otherwise consult $NURL_STDLIB, the toolchain's prefix. No env /
+    // no hit → return cur unchanged and let the normal "cannot read
+    // file" error fire.
     : s root ( getenv `NURL_STDLIB` )
     ? != # i root 0 {
         : s joined ( nurl_str_cat3 root `/` cur )

@@ -924,12 +924,29 @@ unsafe @ __path_to_uri s path → String {
     ^ ( lsp_get LtIndexed `:root` )
 }
 
-// Match the compiler's importer-relative, workspace and installed-stdlib
-// search, retrying with .nu only after every as-written tier misses.
+// Match the compiler's search. A library path (`stdlib/…`) resolves in the
+// selected library only: $NURL_STDLIB, else the workspace (AGORA-1050).
+// Any other path is tried beside the importer, then in the workspace, then
+// in the installed toolchain. Either retries with .nu only after every
+// as-written tier misses.
 @ __resolve_import_path s rel s importer → String {
     : String dir ( path_dirname importer )
     : String installed ( env_var_or `NURL_STDLIB` `` )
     : s root ( __get_workspace_root )
+    ? ( __is_library_path rel ) {
+        : s lroot ? > ( string_len installed ) 0 ( string_data installed ) root
+        : String exact ( path_join lroot rel )
+        ? ( file_exists ( string_data exact ) ) {
+            ^ exact
+        } {}
+        ? == 0 ( nurl_str_ends rel `.nu` ) {
+            : String with_nu ( path_join lroot ( nurl_str_cat rel `.nu` ) )
+            ? ( file_exists ( string_data with_nu ) ) {
+                ^ with_nu
+            } {}
+        } {}
+        ^ ( string_from rel )
+    } {}
     : ~ i pass 0
     ~ < pass 2 {
         : s name ? == pass 0 ( nurl_str_cat rel `` ) ( nurl_str_cat rel `.nu` )
@@ -956,6 +973,13 @@ unsafe @ __path_to_uri s path → String {
         ? != 0 ( nurl_str_ends rel `.nu` ) { = pass 2 } { = pass + pass 1 }
     }
     ^ ( string_from rel )
+}
+
+// `stdlib/…`, or `stdlib\…` as a Windows author may write it.
+@ __is_library_path s p → b {
+    ? < ( nurl_str_len p ) 7 { ^ F } {}
+    : i c ( nurl_str_get p 6 )
+    ^ & != 0 ( nurl_str_starts p `stdlib` ) | == c 47 == c 92
 }
 
 // Walk `content` and collect every `$ `path`` import as raw relative

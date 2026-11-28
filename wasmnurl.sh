@@ -113,6 +113,15 @@ case "$SRC_DIR" in
     "$PWD"|"$PWD"/*) ;;
     *) WASMTIME_DIRS+=(--dir="$SRC_DIR") ;;
 esac
+# The library is this toolchain's stdlib/ (AGORA-1050: nurlc resolves
+# `stdlib/…` imports in $NURL_STDLIB only, else in the working
+# directory). From the checkout's root the working directory is that
+# library already, and the guest sees no environment. From anywhere else,
+# expose the toolchain's directory and name it the library, so a stdlib/
+# in the working directory is neither read nor trusted.
+if [[ "$(pwd -P)" != "$(cd "$SCRIPT_DIR" && pwd -P)" ]]; then
+    WASMTIME_DIRS+=(--dir="$SCRIPT_DIR" --env "NURL_STDLIB=$SCRIPT_DIR")
+fi
 
 if [[ $EMIT_IR -eq 1 ]]; then
     echo "[1/1] $SRCFILE → $LLFILE  (via nurlc.wasm)"

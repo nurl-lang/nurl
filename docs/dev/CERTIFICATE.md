@@ -495,9 +495,10 @@ ledger      [ { id, what, why, where, vouches, claims [..] } ]
   `nurl-cert words` and `C.Elab.elabIR` tell the library's functions from
   the program's. A program, or a file it imports, that does not lie under
   the root certifies nothing. Neither does a root that holds a `stdlib/`
-  of its own other than the library's. nurlc resolves an import from the
-  working directory before `$NURL_STDLIB`, so such a root's files would be
-  read as the library's and left out of the program. The library's files
+  of its own other than the library's. nurlc resolves `stdlib/…` in
+  `$NURL_STDLIB` only and trusts no other tree (AGORA-1050), and it refuses
+  to name a file outside the library `stdlib/…`. The refusal stays as
+  defence in depth. The library's files
   are always hashed from `--stdlib`. verify fails a bundle with a name that is
   absolute, holds a `\` or `:`, or climbs out with `..`. So one package
   gives the same bundle wherever it lies on a machine. Across hosts, the
