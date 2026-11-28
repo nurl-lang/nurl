@@ -2380,12 +2380,14 @@ def retRhs (c : Ctx) (ws : List W) (k : Nat) : M (List (Nat × Rhs) × Rhs) := d
     parameter the callee does not declare `inout` (which could put another
     value in the cursor's own slot) it is the owner handed on (`mvRoot`). -/
 def argVar (c : Ctx) (callee : CoreFn) (j k : Nat) : Nat :=
-  if bitB (match lastVar callee.rvars j with
-      | some (_, _, fl, _) => fl
-      | none => 0) 1 then c.var k
-  else match mvRoot c 64 k with
-    | some root => c.var root
-    | none => c.var k
+  -- (the cursor first: an argument that is none costs one lookup)
+  match mvRoot c 64 k with
+  | some root =>
+    if bitB (match lastVar callee.rvars j with
+        | some (_, _, fl, _) => fl
+        | none => 0) 1 then c.var k
+    else c.var root
+  | none => c.var k
 
 /-- A call's arguments (`__call`): an untracked number is a temporary of
     its own, bound around the call; one handed to a raw-string parameter
