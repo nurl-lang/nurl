@@ -1815,14 +1815,15 @@ def aggTaken (tv : Nat) (body : List (List W)) : Bool := aggTakenGo (idW tv) (va
 
 /-- Blocks opened between a cursor's `let` and its `assign` (`__split_ok`):
     every one is closed again, and none around the `let` ends (an `end`,
-    `else` or `arm` at depth 0). -/
+    `else`, `arm` or a loop's `loopcond` at depth 0: the condition's
+    statements are a list of their own). -/
 def depthOK : List (List W) → Nat → Bool
   | [], d => d == 0
   | l :: ls, d =>
     match l with
     | w :: _ =>
       if w == kScope || w == kIf || w == kLoop || w == kMatch || w == kForeach || w == kDefer then depthOK ls (d + 1)
-      else if w == kEnd || w == kElse || w == kArm then
+      else if w == kEnd || w == kElse || w == kArm || w == kLoopcond then
         if d == 0 then false else depthOK ls (if w == kEnd then d - 1 else d)
       else depthOK ls d
     | [] => depthOK ls d
@@ -2067,7 +2068,7 @@ def mvOperandS (c : Ctx) (dest y : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :
         | none => pure (c.var root, [])
       else
         match c.ty y, (c.body.drop first).head? with
-        | some (.vec el), some (kLet :: wk :: kAgg :: _ :: wn :: _) =>
+        | some (.vec el), some (kLet :: wk :: kAgg :: kDash :: wn :: _) =>
           match natOf wk, natOf wn with
           | some k1, some nf =>
             -- the first literal's holder: the statement after it, past `line`s

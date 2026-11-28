@@ -1722,7 +1722,9 @@ $ `coreir.nu`
                 ? ! & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ -1 } {}
                 : i z ( __pint_from ( __wd m p l 3 ) 1 )
                 : i kz ( __vkind m p z )
-                ? ! | == kz 0 & == kz 1 != 0 & ( __vflags m p z ) 1 { ^ -1 } {}
+                // (a parameter the function does not take, or a mutable
+                // binding: C.Elab's paramOrCursor)
+                ? ! | & == kz 0 == 0 & ( __vflags m p z ) 4 & == kz 1 != 0 & ( __vflags m p z ) 1 { ^ -1 } {}
                 = lk l
             } {}
             ? & ( __eq w0 `foreach` ) ( __is_id w1 y ) { ^ -1 } {}
@@ -1751,7 +1753,7 @@ $ `coreir.nu`
     ~ < l la {
         : s w ( __wd m p l 0 )
         ? ( __opener w ) { = depth + depth 1 } {
-            ? | | ( __eq w `end` ) ( __eq w `else` ) ( __eq w `arm` ) {
+            ? | | | ( __eq w `end` ) ( __eq w `else` ) ( __eq w `arm` ) ( __eq w `loopcond` ) {
                 ? == depth 0 { ^ -1 } {}
                 ? ( __eq w `end` ) { = depth - depth 1 } {}
             } {}
@@ -1942,14 +1944,15 @@ $ `coreir.nu`
 }
 
 // Lines a+1 .. b-1 close every block they open, and none around line a
-// ends (an `end`, `else` or `arm` at depth 0): line b is in line a's list.
+// ends (an `end`, `else`, `arm` or a loop's `loopcond` at depth 0): line b
+// is in line a's list.
 @ __same_list TlMod m i p i a i b → b {
     : ~ i depth 0
     : ~ i l + a 1
     ~ < l b {
         : s w ( __wd m p l 0 )
         ? ( __opener w ) { = depth + depth 1 } {
-            ? | | ( __eq w `end` ) ( __eq w `else` ) ( __eq w `arm` ) {
+            ? | | | ( __eq w `end` ) ( __eq w `else` ) ( __eq w `arm` ) ( __eq w `loopcond` ) {
                 ? == depth 0 { ^ F } {}
                 ? ( __eq w `end` ) { = depth - depth 1 } {}
             } {}
@@ -2019,6 +2022,9 @@ $ `coreir.nu`
     : String el ( __sl ( string_data ty ) 6 -1 )
     : ~ i src -1
     ? & ( __eq ( __wd m p first 0 ) `let` ) ( __eq ( __wd m p first 2 ) `agg` ) {
+        // (a struct's literal: an option's or a result's, whose layout is
+        // no struct's, is not read here)
+        ? ! ( __eq ( __wd m p first 3 ) `-` ) { ^ @ !i String { T x } } {}
         : i k1 ( __pint ( __wd m p first 1 ) )
         : i nf ( __pint ( __wd m p first 4 ) )
         : i nl ( __nl m p )
@@ -3547,6 +3553,10 @@ $ `coreir.nu`
     = . t named ( vec_new [i] )
     = . t prms ( vec_new [i] )
     = . t lits ( vec_new [i] )
+    // (a split's mapping a failed translation left behind is no next
+    // function's)
+    = . t ren_k ( vec_new [i] )
+    = . t ren_v ( vec_new [i] )
     = . t cpv ( vec_new [i] )
     = . t cpr ( vec_new [String] )
     = . t cps ( vec_new [String] )
