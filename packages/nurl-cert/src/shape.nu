@@ -213,9 +213,12 @@ $ `stdlib/core/slice.nu`
 // (`text` as a String, read to its own length: a NUL byte is a byte the
 // grammar refuses, not the end of the file Lean goes on reading)
 // The `maxRecDepth` a term needs, from its deepest nesting of parentheses
-// d: about 2 per level (measured on A2 statement chains: depth 202, 402
-// and 802 needed 422, 824 and 1611), so 2d + 128. 0 when Lean's default,
-// 512, covers it, and the file has no `set_option` line.
+// d: about 2 per level on short A2 statement chains (depth 202, 402 and 802
+// needed 422, 824 and 1611), but more on long ones (AGORA-1052: depth 6008
+// needed 15180, a 3000-statement body; depth 6998 needed 18757, the same with
+// an `if … else` chain 330 deep), so 4d + 128, which leaves room above both.
+// 0 when Lean's default, 512, covers it, and the file has no `set_option`
+// line.
 @ cert_rec_depth String text → i {
     : ( Slice u ) t ( string_bytes text )
     : i n ( slice_len [u] t )
@@ -232,7 +235,7 @@ $ `stdlib/core/slice.nu`
         }
         = k + k 1
     }
-    : i need + * 2 m 128
+    : i need + * 4 m 128
     ? <= need 512 { ^ 0 } {}
     ^ need
 }
