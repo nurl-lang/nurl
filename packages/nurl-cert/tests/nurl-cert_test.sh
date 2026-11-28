@@ -743,6 +743,19 @@ dfresh; sed -i "/^set_option maxRecDepth $dn in\$/d" "$P/w/Elab.lean"; rehash el
 expect_fail "a deep term's Elab.lean without its bound" "Elab.lean is Program.core's words and the template"
 dfresh; sed -i "s/^set_option maxRecDepth $dn in\$/set_option maxRecDepth $((dn + 1)) in/" "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
 expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's words and the template"
+# AGORA-1049/1051/1052: a generated function of 3000 statements certifies,
+# its term the kernel's, and verifies. The translator walks it with a stack
+# of its own; the checker's context walks skip subtrees that do not name the
+# variable and ask a source statement's `src` once, so the kernel's verdict
+# grows with the body, not with its square; the term's bound is the one its
+# depth asks for (4d + 128). About 2 minutes and 7 GB of Lean, one run.
+L="$P/long"; rm -rf "$L"; mkdir -p "$L"
+awk -v n=3000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) print "    = x + x 1"; print "    ^ x"; print "}" }' > "$L/main.nu"
+( cd "$L" && "$C" certify main.nu "${CA[@]}" --out "$L/long.cert" > "$L/out" 2>&1 ); lrc=$?
+if [ "$lrc" = 0 ] && grep -q "M.safe proved" "$L/out" && grep -q "term: Cert.elab" "$L/out" \
+    && ( cd "$L" && "$C" verify long.cert --formal "$ROOT/formal" > "$L/vout" 2>&1 ); then
+    ok "a function of 3000 statements: accepted, its term the kernel's (Cert.elab), and it verifies"
+else bad "a function of 3000 statements (certify rc $lrc)"; tail -5 "$L/out"; tail -5 "$L/vout" 2> /dev/null; fi
 # Lean's explanation of a failed decision fails on this term too: the
 # refusal is proved by the kernel in a run of its own, not read off a message.
 "$C" certify compiler/tests/option_payload_chain_forty_deep_compiles_fast.nu "${CA[@]}" --out "$D/ref.cert" > "$D/rout" 2>&1; rrc=$?
