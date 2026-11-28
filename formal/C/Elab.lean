@@ -2007,9 +2007,13 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
             -- (step 8) a destructor struct of one field: its field's
             -- value and the padding, a temporary of its own
             if (c.cl.dtorF (tyD c.rvars d kEmpty)).isSome then do
-              let v ← (if op == kC then M.litTemp else M.lift ((vref op).map c.var))
+              -- (a borrowed parameter copied in as in any literal: `fieldVarS`)
+              let (v, cp) ← (if op == kC then do
+                  let lt ← M.litTemp
+                  pure (lt, [])
+                else fieldVarS c d op)
               let lt ← M.litTemp
-              pure ([], .pair v lt, [])
+              pure ([], .pair v lt, cp)
             else if op == kC then pure ([], .expr .any, [])
             else match vref op with
               | some y => if c.int y then pure ([], .expr (.var (c.var y)), []) else do
