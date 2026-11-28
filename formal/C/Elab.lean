@@ -1920,6 +1920,186 @@ def copyLoop (x y : Nat) : Ty → M Stmt
     pure (copyFrame ix e y (.letv x2 (.new el2) (.seq inner (.push x x2))))
   | _ => M.fail
 
+/-! #### A cursor over a local owner, stored by value (AGORA-1009) -/
+
+/-- Variable `y`'s only `let` (its line and words), where nothing else
+    binds it or stores into it (no second `let`, no `foreach`, no
+    `assign`): the translator's `ft_once` / `ft_lline` (`__ft_build`). -/
+def varInfo (iw vw : W) (pw : List Nat) : List (List W) → Nat → Option (Nat × List W) → Option (Nat × List W)
+  | [], _, seen => seen
+  | l :: ls, i, seen =>
+    match l with
+    | w0 :: w1 :: _ =>
+      if w0 == kLet && w1 == iw then
+        match seen with
+        | some _ => none
+        | none => varInfo iw vw pw ls (i + 1) (some (i, l))
+      else if (w0 == kForeach && w1 == iw) || (w0 == kAssign && (w1 == vw || startsW w1 pw)) then none
+      else varInfo iw vw pw ls (i + 1) seen
+    | _ => varInfo iw vw pw ls (i + 1) seen
+
+def infoOf (c : Ctx) (y : Nat) : Option (Nat × List W) := varInfo (idW y) (varW y) (placeW y) c.body 0 none
+
+/-- The line of variable `k`'s first `let` (the translator's `ft_lline`). -/
+def firstLet (iw : W) : List (List W) → Nat → Option Nat
+  | [], _ => none
+  | l :: ls, i =>
+    match l with
+    | w0 :: w1 :: _ => if w0 == kLet && w1 == iw then some i else firstLet iw ls (i + 1)
+    | _ => firstLet iw ls (i + 1)
+
+/-- The words of variable `k`'s first `let` (`iw`: its id word). -/
+def firstLetW (iw : W) : List (List W) → Option (List W)
+  | [] => none
+  | l :: ls =>
+    match l with
+    | w0 :: w1 :: _ => if w0 == kLet && w1 == iw then some l else firstLetW iw ls
+    | _ => firstLetW iw ls
+
+/-- The local binding a `: ~` cursor `y` is over, through cursors of
+    cursors (`__mv_root`): bound once and given no other value, an owner of
+    its own (bound from a temporary, a call, a literal or a match's
+    payload). -/
+def mvRoot (c : Ctx) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | f + 1, y =>
+    match lastVar c.rvars y with
+    | some (_, 1, fl, _) =>
+      if !bitB fl 0 then none
+      -- (its first `let` a cursor's, `use vZ` of a binding, first: the
+      -- search stops there; only a cursor's whole body is read)
+      else if !(match firstLetW (idW y) c.body with
+        | some [_, _, w2, w3] => w2 == kUse && (match vref w3 with
+          | some z => c.kind z == some 1
+          | none => false)
+        | _ => false) then none
+      else match infoOf c y with
+        | some (_, [_, _, w2, w3]) =>
+          if w2 != kUse then none
+          else match vref w3 with
+            | some z =>
+              match lastVar c.rvars z with
+              | some (_, 1, flz, _) =>
+                let zi := infoOf c z
+                let zz := match zi with
+                  | some (_, [_, _, u2, u3]) => if u2 == kUse then vref u3 else none
+                  | _ => none
+                let zcur := bitB flz 0 && (match zz with
+                  | some q => c.kind q == some 0 || c.kind q == some 1
+                  | none => false)
+                if zcur then mvRoot c f z
+                else match zi with
+                  | some (_, _ :: _ :: v2 :: _) =>
+                    if v2 == kUse then (match zz with
+                      | some q => if c.kind q == some 2 then some z else none
+                      | none => none)
+                    else if v2 == kCall || v2 == kAgg || v2 == kPayload then some z else none
+                  | _ => none
+              | _ => none
+            | none => none
+        | _ => none
+    | _ => none
+
+/-- The option a root bound by `let z payload vO T 0` is the payload of
+    (`__mv_payload`): a local owner bound once. -/
+def mvPayload (c : Ctx) (z : Nat) : Option Nat :=
+  match infoOf c z with
+  | some (_, [_, _, w2, wo, w4, w5]) =>
+    if w2 == kPayload && w4 == kT && w5 == kZero then
+      match vref wo with
+      | some o => if c.kind o == some 1 && (infoOf c o).isSome then some o else none
+      | none => none
+    else none
+  | _ => none
+
+/-- The lines that store `y` (`vt`) by value, in order (`__mv_sites`): a
+    literal naming it, a `vec_push` of it. -/
+def mvSites (vt : W) : List (List W) → Nat → List Nat
+  | [], _ => []
+  | l :: ls, i =>
+    let here := match l with
+      | kLet :: _ :: kAgg :: _ :: _ :: ops => ops.any (· == vt)
+      | [kEval, kCall, f, _, _, w5] => startsB f vecPushB && w5 == vt
+      | _ => false
+    if here then i :: mvSites vt ls (i + 1) else mvSites vt ls (i + 1)
+
+/-- No line of `ls` names variable `h` (`vw`, a place under it: `pw`). -/
+def notNamed (vw : W) (pw : List Nat) (ls : List (List W)) : Bool :=
+  ls.all fun l => l.all fun w => !(w == vw || startsW w pw)
+
+/-- The lines strictly between `a` and `b`. -/
+def between (body : List (List W)) (a b : Nat) : List (List W) := (body.drop (a + 1)).take (b - a - 1)
+
+/-- Does `fieldVarS` look for a cursor over a local owner (`__field_var`'s
+    path past `__cur_param`): a `Vec` or `String` cursor, the literal not
+    handed back, kept as nurlc keeps it (`CORE_VF_AGGLEND`), and no
+    parameter under it. -/
+def mvGate (c : Ctx) (dest y : Nat) : Bool :=
+  match lastVar c.rvars y with
+  | some (_, 1, fl, irty) =>
+    bitB fl 0 && (startsW irty vecTyB || irty == kString) && (curParam c 64 y).isNone &&
+    -- (a cursor over a local owner at all, first: the search stops at the
+    -- operand's own `let`, where the scans below read the whole body)
+    (mvRoot c 64 y).isSome &&
+    !aggRet c.body (c.body.length + 1) dest && !(bitB (c.flags dest) 10 && !aggTaken dest c.body)
+  | _ => false
+
+/-- Operand `y` of the literal bound to `dest` (`__mv_operand`): its first
+    store by value moves the owner through the cursor (the owner's
+    variable; a payload taken out of its option, `.taker`); a later one
+    copies the value from the field of the first literal's holder, where
+    nothing names that holder in between. Every store in the cursor's own
+    list. (A `vec_push` is outside the subset: `intrP` refuses a `Vec` of
+    `Vec`s.) -/
+def mvOperandS (c : Ctx) (dest y : Nat) : M (Nat × List (Nat × Rhs × Stmt)) := do
+  let x := c.var y
+  match mvRoot c 64 y, firstLet (idW dest) c.body 0, firstLet (idW y) c.body 0 with
+  | some root, some cur, some ly =>
+    match mvSites (varW y) c.body 0 with
+    | first :: _ =>
+      if ly ≥ first || cur < first || !depthOK (between c.body ly first) 0 || !depthOK (between c.body ly cur) 0 then
+        pure (x, [])
+      else if cur == first then
+        match mvPayload c root with
+        | some o => do
+          let pv ← M.fresh
+          pure (pv, [(pv, .taker (c.var o), .skip)])
+        | none => pure (c.var root, [])
+      else
+        match c.ty y, (c.body.drop first).head? with
+        | some (.vec el), some (kLet :: wk :: kAgg :: _ :: wn :: _) =>
+          match natOf wk, natOf wn with
+          | some k1, some nf =>
+            -- the first literal's holder: the statement after it, past `line`s
+            match ((c.body.drop (first + 1)).dropWhile (fun l => l.head? == some kLine)).head?,
+                (((c.body.drop (first + 1)).zip (List.range c.body.length)).dropWhile
+                  (fun p => p.1.head? == some kLine)).head? with
+            | some [kLet, wq, kUse, wk2], some (_, off) =>
+              let q := first + 1 + off
+              match natOf wq with
+              | some h =>
+                if wk2 != varW k1 || !notNamed (varW h) (placeW h) (between c.body q cur) then pure (x, [])
+                else
+                  match ((((c.body.drop first).head?.getD []).drop 5).take nf).idxOf? (varW y) with
+                  | some fi => do
+                    -- (the field read through the pairs, as `fieldTemp`)
+                    let (rd, src) ← (if nf == 1 then pure ([], c.var h) else do
+                      let (pre, cur0) ← sndChain fi (c.var h)
+                      if fi + 1 < nf then do
+                        let f1 ← M.fresh
+                        pure (pre ++ [(f1, .fst cur0)], f1)
+                      else pure (pre, cur0))
+                    let cv ← M.fresh
+                    let lp ← copyLoop cv src el
+                    pure (cv, rd.map (fun b => (b.1, b.2, Stmt.skip)) ++ [(cv, .new el, lp)])
+                  | none => pure (x, [])
+              | none => pure (x, [])
+            | _, _ => pure (x, [])
+          | _, _ => pure (x, [])
+        | _, _ => pure (x, [])
+    | [] => pure (x, [])
+  | _, _, _ => pure (x, [])
+
 /-- An operand of a literal bound to `dest` (`__field_var`): its variable,
     or, where nurlc copies it into the literal, a fresh variable and the
     copy that gives it its value (bound around the statement, `wrapCopies`).
@@ -1939,7 +2119,8 @@ def copyNeed (c : Ctx) (dest y : Nat) : Bool :=
 
 def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × Stmt)) := do
   let y ← M.lift (vref op)
-  if !copyNeed c dest y then pure (c.var y, [])
+  if !copyNeed c dest y then
+    if mvGate c dest y then mvOperandS c dest y else pure (c.var y, [])
   else match c.ty y with
     | some (.vec el) => do
       let cv ← M.fresh
@@ -2140,7 +2321,9 @@ def rhsC (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
 /-- The copies around `st`, each `(.letv x r (.seq loop …))`, the first
     made outermost (`__stmts`'s `t.cpv`). -/
 def wrapCopies (cps : List (Nat × Rhs × Stmt)) (st : Stmt) : Stmt :=
-  cps.foldr (fun q acc => .letv q.1 q.2.1 (.seq q.2.2 acc)) st
+  cps.foldr (fun q acc => match q.2.2 with
+    | .skip => .letv q.1 q.2.1 acc
+    | lp => .letv q.1 q.2.1 (.seq lp acc)) st
 
 /-- `let k r` (not a call's, a closure literal's or a closure call's: `go`),
     over the rest `r`: a `letd` for a destructor type (`dt`), the copies
