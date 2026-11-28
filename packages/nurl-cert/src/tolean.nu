@@ -2490,6 +2490,14 @@ $ `coreir.nu`
             ? ( __eq op `c` ) { = a ( __lit_temp t ) } {
                 ? ( __has op `/` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
                 = a \ ( __pvar m t op )
+                // (AGORA-1009) a `: ~` cursor over a local owner shares the
+                // owner's handle: handed to a parameter the callee does not
+                // declare `inout` (which could put another value in the
+                // cursor's own slot), it is the owner handed on (__mv_root)
+                ? == 0 & ( __vflags m fi j ) 2 {
+                    : i root ( __mv_root m t ( __pint_from op 1 ) )
+                    ? >= root 0 { = a ( __var t root ) } {}
+                } {}
             }
         }
         ? > j 0 { ( string_push_str args `, ` ) } {}
