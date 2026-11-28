@@ -1813,6 +1813,87 @@ def aggTakenGo (it vt : W) : List (List W) → Bool
 
 def aggTaken (tv : Nat) (body : List (List W)) : Bool := aggTakenGo (idW tv) (varW tv) body
 
+/-- Blocks opened between a cursor's `let` and its `assign` (`__split_ok`):
+    every one is closed again, and none around the `let` ends (an `end`,
+    `else`, `arm` or a loop's `loopcond` at depth 0: the condition's
+    statements are a list of their own). -/
+def depthOK : List (List W) → Nat → Bool
+  | [], d => d == 0
+  | l :: ls, d =>
+    match l with
+    | w :: _ =>
+      if w == kScope || w == kIf || w == kLoop || w == kMatch || w == kForeach || w == kDefer then depthOK ls (d + 1)
+      else if w == kEnd || w == kElse || w == kArm || w == kLoopcond then
+        if d == 0 then false else depthOK ls (if w == kEnd then d - 1 else d)
+      else depthOK ls d
+    | [] => depthOK ls d
+
+/-- The lines of a split candidate `y` (`__split_ok`'s scan): its only
+    `let` (`let y use vZ`, Z allowed by `src`) and its only `assign` (of the
+    whole variable), as line numbers, with no `foreach` binding it and no
+    closure literal capturing it. `iw`, `vw`, `pw`: `y`'s id, variable and
+    place words. -/
+def splitScan (src : Nat → Bool) (iw vw : W) (pw : List Nat) :
+    List (List W) → Nat → Option Nat → Option Nat → Option (Nat × Nat)
+  | [], _, some lk, some la => some (lk, la)
+  | [], _, _, _ => none
+  | l :: ls, i, lk, la =>
+    match l with
+    | w0 :: w1 :: rest =>
+      if w0 == kLet && w1 == iw then
+        match lk with
+        | some _ => none
+        | none =>
+          match rest with
+          | [w2, w3] =>
+            if w2 == kUse then
+              match vref w3 with
+              | some z => if src z then splitScan src iw vw pw ls (i + 1) (some i) la else none
+              | none => none
+            else none
+          | _ => none
+      else if w0 == kForeach && w1 == iw then none
+      else if w0 == kAssign && w1 == vw then
+        match la with
+        | some _ => none
+        | none => splitScan src iw vw pw ls (i + 1) lk (some i)
+      else if w0 == kAssign && startsW w1 pw then none
+      else if (match rest with
+          | w2 :: ops => w2 == kClosure && ops.any (· == vw)
+          | [] => false) then none
+      else splitScan src iw vw pw ls (i + 1) lk la
+    | _ => splitScan src iw vw pw ls (i + 1) lk la
+
+/-- A `: ~` cursor given a value of its own, `assign vY use vT`
+    (`__split_ok`): T a temporary, Y a cursor of a `Vec` or a `String`
+    bound once, `let Y use vZ` (Z a parameter or a mutable binding), in the
+    same list as this `assign` and before it, and given no other value.
+    From the `assign` on, nurlc's Y owns what it was given and lends what it
+    was over no more: the rest of the list reads a fresh A2 variable bound
+    to the value, where A2's `assign` of an owner to a borrow has no rule.
+    `more`: the `assign`'s words after its target. T, or none. -/
+def splitS (c : Ctx) (y : Nat) (more : List W) : Option Nat :=
+  match more with
+  | [w2, w3] =>
+    if w2 != kUse then none
+    else match vref w3 with
+      | none => none
+      | some tv =>
+        if c.kind tv != some 2 then none
+        else match lastVar c.rvars y with
+          | some (_, 1, fl, irty) =>
+            if !bitB fl 0 || !(startsW irty vecTyB || irty == kString) then none
+            else
+              let src := fun z => match lastVar c.rvars z with
+                | some (_, kz, fz, _) => paramOrCursor c z kz fz
+                | none => false
+              match splitScan src (idW y) (varW y) (placeW y) c.body 0 none none with
+              | some (lk, la) =>
+                if lk < la && depthOK ((c.body.drop (lk + 1)).take (la - lk - 1)) 0 then some tv else none
+              | none => none
+          | _ => none
+  | _ => none
+
 /-- The loop around `body` that reads `y`'s elements in order, each lent to
     `e` (`__copy_loop`'s frame). -/
 def copyFrame (ix e y : Nat) (body : Stmt) : Stmt :=
@@ -1840,6 +1921,186 @@ def copyLoop (x y : Nat) : Ty → M Stmt
     pure (copyFrame ix e y (.letv x2 (.new el2) (.seq inner (.push x x2))))
   | _ => M.fail
 
+/-! #### A cursor over a local owner, stored by value (AGORA-1009) -/
+
+/-- Variable `y`'s only `let` (its line and words), where nothing else
+    binds it or stores into it (no second `let`, no `foreach`, no
+    `assign`): the translator's `ft_once` / `ft_lline` (`__ft_build`). -/
+def varInfo (iw vw : W) (pw : List Nat) : List (List W) → Nat → Option (Nat × List W) → Option (Nat × List W)
+  | [], _, seen => seen
+  | l :: ls, i, seen =>
+    match l with
+    | w0 :: w1 :: _ =>
+      if w0 == kLet && w1 == iw then
+        match seen with
+        | some _ => none
+        | none => varInfo iw vw pw ls (i + 1) (some (i, l))
+      else if (w0 == kForeach && w1 == iw) || (w0 == kAssign && (w1 == vw || startsW w1 pw)) then none
+      else varInfo iw vw pw ls (i + 1) seen
+    | _ => varInfo iw vw pw ls (i + 1) seen
+
+def infoOf (c : Ctx) (y : Nat) : Option (Nat × List W) := varInfo (idW y) (varW y) (placeW y) c.body 0 none
+
+/-- The line of variable `k`'s first `let` (the translator's `ft_lline`). -/
+def firstLet (iw : W) : List (List W) → Nat → Option Nat
+  | [], _ => none
+  | l :: ls, i =>
+    match l with
+    | w0 :: w1 :: _ => if w0 == kLet && w1 == iw then some i else firstLet iw ls (i + 1)
+    | _ => firstLet iw ls (i + 1)
+
+/-- The words of variable `k`'s first `let` (`iw`: its id word). -/
+def firstLetW (iw : W) : List (List W) → Option (List W)
+  | [] => none
+  | l :: ls =>
+    match l with
+    | w0 :: w1 :: _ => if w0 == kLet && w1 == iw then some l else firstLetW iw ls
+    | _ => firstLetW iw ls
+
+/-- The local binding a `: ~` cursor `y` is over, through cursors of
+    cursors (`__mv_root`): bound once and given no other value, an owner of
+    its own (bound from a temporary, a call, a literal or a match's
+    payload). -/
+def mvRoot (c : Ctx) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | f + 1, y =>
+    match lastVar c.rvars y with
+    | some (_, 1, fl, _) =>
+      if !bitB fl 0 then none
+      -- (its first `let` a cursor's, `use vZ` of a binding, first: the
+      -- search stops there; only a cursor's whole body is read)
+      else if !(match firstLetW (idW y) c.body with
+        | some [_, _, w2, w3] => w2 == kUse && (match vref w3 with
+          | some z => c.kind z == some 1
+          | none => false)
+        | _ => false) then none
+      else match infoOf c y with
+        | some (_, [_, _, w2, w3]) =>
+          if w2 != kUse then none
+          else match vref w3 with
+            | some z =>
+              match lastVar c.rvars z with
+              | some (_, 1, flz, _) =>
+                let zi := infoOf c z
+                let zz := match zi with
+                  | some (_, [_, _, u2, u3]) => if u2 == kUse then vref u3 else none
+                  | _ => none
+                let zcur := bitB flz 0 && (match zz with
+                  | some q => c.kind q == some 0 || c.kind q == some 1
+                  | none => false)
+                if zcur then mvRoot c f z
+                else match zi with
+                  | some (_, _ :: _ :: v2 :: _) =>
+                    if v2 == kUse then (match zz with
+                      | some q => if c.kind q == some 2 then some z else none
+                      | none => none)
+                    else if v2 == kCall || v2 == kAgg || v2 == kPayload then some z else none
+                  | _ => none
+              | _ => none
+            | none => none
+        | _ => none
+    | _ => none
+
+/-- The option a root bound by `let z payload vO T 0` is the payload of
+    (`__mv_payload`): a local owner bound once. -/
+def mvPayload (c : Ctx) (z : Nat) : Option Nat :=
+  match infoOf c z with
+  | some (_, [_, _, w2, wo, w4, w5]) =>
+    if w2 == kPayload && w4 == kT && w5 == kZero then
+      match vref wo with
+      | some o => if c.kind o == some 1 && (infoOf c o).isSome then some o else none
+      | none => none
+    else none
+  | _ => none
+
+/-- The lines that store `y` (`vt`) by value, in order (`__mv_sites`): a
+    literal naming it, a `vec_push` of it. -/
+def mvSites (vt : W) : List (List W) → Nat → List Nat
+  | [], _ => []
+  | l :: ls, i =>
+    let here := match l with
+      | kLet :: _ :: kAgg :: _ :: _ :: ops => ops.any (· == vt)
+      | [kEval, kCall, f, _, _, w5] => startsB f vecPushB && w5 == vt
+      | _ => false
+    if here then i :: mvSites vt ls (i + 1) else mvSites vt ls (i + 1)
+
+/-- No line of `ls` names variable `h` (`vw`, a place under it: `pw`). -/
+def notNamed (vw : W) (pw : List Nat) (ls : List (List W)) : Bool :=
+  ls.all fun l => l.all fun w => !(w == vw || startsW w pw)
+
+/-- The lines strictly between `a` and `b`. -/
+def between (body : List (List W)) (a b : Nat) : List (List W) := (body.drop (a + 1)).take (b - a - 1)
+
+/-- Does `fieldVarS` look for a cursor over a local owner (`__field_var`'s
+    path past `__cur_param`): a `Vec` or `String` cursor, the literal not
+    handed back, kept as nurlc keeps it (`CORE_VF_AGGLEND`), and no
+    parameter under it. -/
+def mvGate (c : Ctx) (dest y : Nat) : Bool :=
+  match lastVar c.rvars y with
+  | some (_, 1, fl, irty) =>
+    bitB fl 0 && (startsW irty vecTyB || irty == kString) && (curParam c 64 y).isNone &&
+    -- (a cursor over a local owner at all, first: the search stops at the
+    -- operand's own `let`, where the scans below read the whole body)
+    (mvRoot c 64 y).isSome &&
+    !aggRet c.body (c.body.length + 1) dest && !(bitB (c.flags dest) 10 && !aggTaken dest c.body)
+  | _ => false
+
+/-- Operand `y` of the literal bound to `dest` (`__mv_operand`): its first
+    store by value moves the owner through the cursor (the owner's
+    variable; a payload taken out of its option, `.taker`); a later one
+    copies the value from the field of the first literal's holder, where
+    nothing names that holder in between. Every store in the cursor's own
+    list. (A `vec_push` is outside the subset: `intrP` refuses a `Vec` of
+    `Vec`s.) -/
+def mvOperandS (c : Ctx) (dest y : Nat) : M (Nat × List (Nat × Rhs × Stmt)) := do
+  let x := c.var y
+  match mvRoot c 64 y, firstLet (idW dest) c.body 0, firstLet (idW y) c.body 0 with
+  | some root, some cur, some ly =>
+    match mvSites (varW y) c.body 0 with
+    | first :: _ =>
+      if ly ≥ first || cur < first || !depthOK (between c.body ly first) 0 || !depthOK (between c.body ly cur) 0 then
+        pure (x, [])
+      else if cur == first then
+        match mvPayload c root with
+        | some o => do
+          let pv ← M.fresh
+          pure (pv, [(pv, .taker (c.var o), .skip)])
+        | none => pure (c.var root, [])
+      else
+        match c.ty y, (c.body.drop first).head? with
+        | some (.vec el), some (kLet :: wk :: kAgg :: kDash :: wn :: _) =>
+          match natOf wk, natOf wn with
+          | some k1, some nf =>
+            -- the first literal's holder: the statement after it, past `line`s
+            match ((c.body.drop (first + 1)).dropWhile (fun l => l.head? == some kLine)).head?,
+                (((c.body.drop (first + 1)).zip (List.range c.body.length)).dropWhile
+                  (fun p => p.1.head? == some kLine)).head? with
+            | some [kLet, wq, kUse, wk2], some (_, off) =>
+              let q := first + 1 + off
+              match natOf wq with
+              | some h =>
+                if wk2 != varW k1 || !notNamed (varW h) (placeW h) (between c.body q cur) then pure (x, [])
+                else
+                  match ((((c.body.drop first).head?.getD []).drop 5).take nf).idxOf? (varW y) with
+                  | some fi => do
+                    -- (the field read through the pairs, as `fieldTemp`)
+                    let (rd, src) ← (if nf == 1 then pure ([], c.var h) else do
+                      let (pre, cur0) ← sndChain fi (c.var h)
+                      if fi + 1 < nf then do
+                        let f1 ← M.fresh
+                        pure (pre ++ [(f1, .fst cur0)], f1)
+                      else pure (pre, cur0))
+                    let cv ← M.fresh
+                    let lp ← copyLoop cv src el
+                    pure (cv, rd.map (fun b => (b.1, b.2, Stmt.skip)) ++ [(cv, .new el, lp)])
+                  | none => pure (x, [])
+              | none => pure (x, [])
+            | _, _ => pure (x, [])
+          | _, _ => pure (x, [])
+        | _, _ => pure (x, [])
+    | [] => pure (x, [])
+  | _, _, _ => pure (x, [])
+
 /-- An operand of a literal bound to `dest` (`__field_var`): its variable,
     or, where nurlc copies it into the literal, a fresh variable and the
     copy that gives it its value (bound around the statement, `wrapCopies`).
@@ -1859,7 +2120,8 @@ def copyNeed (c : Ctx) (dest y : Nat) : Bool :=
 
 def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × Stmt)) := do
   let y ← M.lift (vref op)
-  if !copyNeed c dest y then pure (c.var y, [])
+  if !copyNeed c dest y then
+    if mvGate c dest y then mvOperandS c dest y else pure (c.var y, [])
   else match c.ty y with
     | some (.vec el) => do
       let cv ← M.fresh
@@ -1916,27 +2178,36 @@ def rhsS (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
     else match vref w with
       | none => M.fail
       | some y =>
-        if c.int y then pure ([], .expr (.var (c.var y)))
-        else if !c.obj y then M.fail
+        -- (each variable's `v` line read once: a lookup is the kernel's
+        -- dearest step here; the answers are `c.int`, `c.obj`, `c.kind`,
+        -- `c.flags`, `c.ty` and `tyD`'s on it)
+        match lastVar c.rvars y with
+        | none => pure ([], .expr (.var (c.var y)))
+        | some (_, ky0, fl0, ty0) =>
+        if intTy ty0 then pure ([], .expr (.var (c.var y)))
+        else if (tyOf c.cl ty0).isNone then M.fail
         else
-          let ky := c.kind y
-          let fy := c.flags y
-          let kd := dest.bind c.kind
+          let ky := some ky0
+          let fy := flagsOf c y fl0
+          let dr := dest.bind (lastVar c.rvars)
+          let kd := dr.map (·.2.1)
           let fd := match dest with
-            | some d => c.flags d
+            | some d => flagsOf c d (match dr with
+              | some (_, _, fl, _) => fl
+              | none => 0)
             | none => 0
-          let ys := tyD c.rvars y kEmpty == kI8p
+          let ys := ty0 == kI8p
           let fy6 := !bitB fy 1 && !bitB fy 2
           if !asg && dest.isSome && kd == some 1 && bitB fd 0 && (ky == some 0 || ky == some 1) then
             pure ([], .borrow (c.var y))
           else if asg && ky == some 0 && fy6 && !ys && kd != some 0 then M.fail
           else if asg && ky == some 0 && fy6 && kd == some 0 && bitB fd 1 && !ys &&
-              (match dest with
-               | some d => (lastVar c.rvars d).isSome && tyD c.rvars y kEmpty == tyD c.rvars d kEmpty
+              (match dr with
+               | some (_, _, _, tyd) => ty0 == tyd
                | none => false) then
             -- (the parameter's type a Vec's: `.new` of its element type; a
             -- slice is not copied, `a copy of a … parameter`)
-            match c.ty y with
+            match tyOf c.cl ty0 with
             | some (.vec el) => do
               let x ← M.fresh
               pure ([(x, .expr (.len (c.var y)))], .new el)
@@ -2051,7 +2322,9 @@ def rhsC (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
 /-- The copies around `st`, each `(.letv x r (.seq loop …))`, the first
     made outermost (`__stmts`'s `t.cpv`). -/
 def wrapCopies (cps : List (Nat × Rhs × Stmt)) (st : Stmt) : Stmt :=
-  cps.foldr (fun q acc => .letv q.1 q.2.1 (.seq q.2.2 acc)) st
+  cps.foldr (fun q acc => match q.2.2 with
+    | .skip => .letv q.1 q.2.1 acc
+    | lp => .letv q.1 q.2.1 (.seq lp acc)) st
 
 /-- `let k r` (not a call's, a closure literal's or a closure call's: `go`),
     over the rest `r`: a `letd` for a destructor type (`dt`), the copies
@@ -2068,6 +2341,33 @@ def letS (c : Ctx) (ws : List W) (k : Nat) (dt : Option Nat) (r : Stmt) : M Stmt
     match dt with
     | some fi => pure (wrapPre pre (.letd (c.var k) fi rv r))
     | none => pure (wrapPre pre (.letv (c.var k) rv r))
+
+/-- `assign y r` (AGORA-1009): a store, or a cursor given a value of its
+    own (`sp`, `splitS`), whose rest of its list reads a fresh variable
+    bound to it (the translator's SPLIT frame). What it makes before the
+    rest (`asgPre`: the store's right-hand side, or the fresh variable) and
+    its term over the rest (`asgTerm`: the rest is made as for a store, and
+    the cursor's number in it renamed to the fresh variable's, so `go`
+    recurses with its context unchanged: a context it changed would no
+    longer be the fixed parameter it is, and cost every statement). -/
+def asgPre (c : Ctx) (y : Nat) (more : List W) :
+    M (List (Nat × Rhs) × Rhs × List (Nat × Rhs × Stmt) × Nat) :=
+  match splitS c y more with
+  | some _ => do
+    let x2 ← M.fresh
+    pure ([], .expr .any, [], x2)
+  | none => do
+    let (pre, rv, cps) ← rhsC c more (some y) true
+    pure (pre, rv, cps, 0)
+
+def asgTerm (c : Ctx) (y : Nat) (more : List W) (pre : List (Nat × Rhs)) (rv : Rhs)
+    (cps : List (Nat × Rhs × Stmt)) (x2 : Nat) (r : Stmt) : Stmt :=
+  match splitS c y more with
+  | some tv =>
+    -- (the rest, made with the cursor's own number, reads `x2` there)
+    let yv := c.var y
+    .letv x2 (.var (c.var tv)) (r.rename fun v => if v == yv then x2 else v)
+  | none => wrapCopies cps (seqS (wrapPre pre (.assign (c.var y) rv)) r)
 
 /-- `let k r` whose value is returned at once: a literal there is lent,
     never copied (`aggRet`). -/
@@ -2646,6 +2946,46 @@ def retR (c : Ctx) (h : W) : Option Rhs :=
       else none
     | none => none
 
+/-- A `let`'s head (out of `go`, which the kernel unfolds once a
+    statement: its size costs every statement): the variable, its type's
+    destructor (a `letd`: step 8), and the lines after it where its value
+    is returned at once (`retAt`). A closure bound from another binding is
+    refused here (the translator's check, made before the value returned
+    at once too: stricter). -/
+def letHead (c : Ctx) (h1 h2 : W) (more : List W) (rest : List Item) :
+    M (Nat × Option Nat × Option (List Item)) := do
+  let k ← M.lift (idOf h1)
+  if h2 == kUse && cloCopied c more false then M.fail
+  -- (a binding of a destructor type is a `letd`, and its value is never
+  -- returned at once: the translator's rule)
+  let dt := c.cl.dtorF (tyD c.rvars k kEmpty)
+  let atOnce := !(h2 == kCall || h2 == kClosure || h2 == kCallind) && dt.isNone
+  pure (k, dt, if atOnce then retAt h1 (rest.dropWhile isLD) else none)
+
+/-- `let x r` returned at once, over the rest `r`: the result takes `rv`. -/
+def retTerm (c : Ctx) (pre : List (Nat × Rhs)) (rv : Rhs) (d : Nat) (r : Stmt) : Stmt :=
+  seqS (wrapPre pre (.seq (.assign c.rslot rv) (.exit d))) r
+
+/-- `let k …` over the rest `r` (a destructor value a call hands back is
+    refused, as the translator refuses it; one through a closure too,
+    stricter). -/
+def letRest (c : Ctx) (k : Nat) (h2 : W) (more : List W) (dt : Option Nat) (r : Stmt) : M Stmt :=
+  if h2 == kCall then if dt.isSome then M.fail else callAny c more (some (c.var k)) r
+  else if h2 == kClosure then do
+    let (pre, rv) ← cloLitS c more k
+    pure (wrapPre pre (.letv (c.var k) rv r))
+  else if h2 == kCallind then if dt.isSome then M.fail else callindS c more (some (c.var k)) r
+  else letS c (h2 :: more) k dt r
+
+/-- `eval …` over the rest `r`. -/
+def evalRest (c : Ctx) (h1 : W) (more : List W) (r : Stmt) : M Stmt :=
+  if h1 == kCall then callAny c more none r
+  else if h1 == kCallind then callindS c more none r
+  else do
+    let x ← M.fresh
+    let (pre, rv) ← rhsS c (h1 :: more) none false
+    pure (wrapPre pre (.letv x rv r))
+
 /-- The statements `items` as one A2 statement ending in `tail`
     (`__stmts`): each binding scoped over what follows it, and the
     temporaries of the untracked numbers a statement consumes bound around
@@ -2743,9 +3083,9 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
             -- (step 8) a destructor binding is given no other value
             else if (c.cl.dtorF (tyD c.rvars y kEmpty)).isSome then M.fail
             else do
-              let (pre, rv, cps) ← rhsC c more (some y) true
+              let (pre, rv, cps, x2) ← asgPre c y more
               let r ← go c f false rest tail
-              pure (wrapCopies cps (seqS (wrapPre pre (.assign (c.var y) rv)) r))
+              pure (asgTerm c y more pre rv cps x2 r)
           | .scope b => do
             let x ← go c f true b .skip
             let y ← go c f false rest tail

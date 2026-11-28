@@ -382,6 +382,16 @@ $ `coreir.nu`
     ( Vec i ) ft_src
     ( Vec b ) ft_ret
     ( Vec b ) ft_taken
+    // …the line of a variable's (first) `let` (-1: none), and whether it
+    // is bound once and given no other value (no second `let`, no
+    // `foreach`, no `assign` into it)
+    ( Vec i ) ft_lline
+    ( Vec b ) ft_once
+    // (AGORA-1009) cursors split at their `assign` (__split_ok): from the
+    // `assign` on, variable ren_k[j] is A2 variable ren_v[j] (a stack, the
+    // newest last; a SPLIT frame takes its entry off when its rest is made)
+    ( Vec i ) ren_k
+    ( Vec i ) ren_v
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -1062,6 +1072,11 @@ $ `coreir.nu`
 // ── A function (the prototype's `Fn`) ────────────────────────────────────
 
 @ __var TlSt t i k → i {
+    : ~ i rj - ( vec_len [i] . t ren_k ) 1
+    ~ >= rj 0 {
+        ? == ( vec_at [i] . t ren_k rj ) k { ^ ( vec_at [i] . t ren_v rj ) } {}
+        = rj - rj 1
+    }
     ? . t has_vmap {
         : i q ( core_bsearch . t vmap_ids k )
         ? < q 0 { ( panic `internal: a closure's variable the function does not declare` ) } {}
@@ -1590,8 +1605,10 @@ $ `coreir.nu`
     : ( Vec b ) ret ( vec_new [b] )
     : ( Vec b ) taken ( vec_new [b] )
     : ( Vec b ) tseen ( vec_new [b] )
+    : ( Vec i ) lline ( vec_new [i] )
+    : ( Vec b ) once ( vec_new [b] )
     : ~ i k 0
-    ~ < k nv { ( vec_push [i] lets 0 ) ( vec_push [i] src -1 ) ( vec_push [b] bad F ) ( vec_push [b] ret F ) ( vec_push [b] taken F ) ( vec_push [b] tseen F ) = k + k 1 }
+    ~ < k nv { ( vec_push [i] lets 0 ) ( vec_push [i] src -1 ) ( vec_push [b] bad F ) ( vec_push [b] ret F ) ( vec_push [b] taken F ) ( vec_push [b] tseen F ) ( vec_push [i] lline -1 ) ( vec_push [b] once F ) = k + k 1 }
     : ( Vec i ) aggs ( vec_new [i] )
     : i nl ( __nl m p )
     : ~ i l 0
@@ -1605,6 +1622,7 @@ $ `coreir.nu`
                 : i q ( core_var_pos fn y )
                 ? & >= q 0 ( __is_id w1 y ) {
                     ( vec_put [i] lets q + ( vec_at [i] lets q ) 1 )
+                    ? == ( vec_at [i] lets q ) 1 { ( vec_put [i] lline q l ) } {}
                     ? & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ( vec_put [i] src q ( __pint_from ( __wd m p l 3 ) 1 ) ) } { ( vec_put [i] src q -1 ) }
                 } {}
                 ? & > nw 2 ( __eq ( __wd m p l 2 ) `agg` ) {
@@ -1659,13 +1677,91 @@ $ `coreir.nu`
     }
     = k 0
     ~ < k nv {
-        ? | != ( vec_at [i] lets k ) 1 ( vec_at [b] bad k ) { ( vec_put [i] src k -1 ) } {}
+        ? | != ( vec_at [i] lets k ) 1 ( vec_at [b] bad k ) { ( vec_put [i] src k -1 ) } { ( vec_put [b] once k T ) }
         = k + k 1
     }
     = . t ft_p p
     = . t ft_src src
     = . t ft_ret ret
     = . t ft_taken taken
+    = . t ft_lline lline
+    = . t ft_once once
+}
+
+// A `: ~` cursor given a value of its own (AGORA-1009): `assign vY use vT`
+// (statement sr), T a temporary, Y a cursor of a `Vec` or a `String`
+// bound once, `let Y use vZ` (Z a parameter or a mutable binding), in the
+// same list as this `assign` and before it, and given no other value: no
+// other `assign` or `foreach` names it, no closure literal captures it.
+// From the `assign` on, nurlc's Y owns what it was given and lends what it
+// was over no more: the rest of the list reads a fresh A2 variable, bound
+// to the value (a SPLIT frame), where A2's `assign` of an owner to a borrow
+// has no rule. T, or -1 where it is no such `assign`. (C.Elab's splitOK.)
+@ __split_ok TlMod m inout TlSt t i sr → i {
+    : i p . t p
+    ? != ( __lnw m p sr ) 4 { ^ -1 } {}
+    ? ! & ( __eq ( __lw m p sr 2 ) `use` ) ( __vref ( __lw m p sr 3 ) ) { ^ -1 } {}
+    : i y ( __var_id ( __lw m p sr 1 ) )
+    ? < y 0 { ^ -1 } {}
+    : i tv ( __pint_from ( __lw m p sr 3 ) 1 )
+    ? != ( __vkind m p tv ) 2 { ^ -1 } {}
+    ? | != ( __vkind m p y ) 1 == 0 & ( __vflags m p y ) 1 { ^ -1 } {}
+    : s irty ( __vtyd m p y `` )
+    ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) { ^ -1 } {}
+    : i nl ( __nl m p )
+    : ~ i lk -1
+    : ~ i la -1
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? > nw 1 {
+            : s w0 ( __wd m p l 0 )
+            : s w1 ( __wd m p l 1 )
+            ? & ( __eq w0 `let` ) ( __is_id w1 y ) {
+                ? >= lk 0 { ^ -1 } {}
+                ? ! & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ -1 } {}
+                : i z ( __pint_from ( __wd m p l 3 ) 1 )
+                : i kz ( __vkind m p z )
+                // (a parameter the function does not take, or a mutable
+                // binding: C.Elab's paramOrCursor)
+                ? ! | & == kz 0 == 0 & ( __vflags m p z ) 4 & == kz 1 != 0 & ( __vflags m p z ) 1 { ^ -1 } {}
+                = lk l
+            } {}
+            ? & ( __eq w0 `foreach` ) ( __is_id w1 y ) { ^ -1 } {}
+            ? & ( __eq w0 `assign` ) >= ( __place_id w1 ) 0 {
+                ? == ( __place_id w1 ) y {
+                    ? | >= la 0 ! ( __is_var w1 y ) { ^ -1 } {}
+                    = la l
+                } {}
+            } {}
+            ? & > nw 2 ( __eq ( __wd m p l 2 ) `closure` ) {
+                : ~ i j 3
+                ~ < j nw {
+                    ? ( __is_var ( __wd m p l j ) y ) { ^ -1 } {}
+                    = j + j 1
+                }
+            } {}
+        } {}
+        = l + l 1
+    }
+    : i rr ? < sr 0 - -1 sr sr
+    ? | | < lk 0 != la rr >= lk la { ^ -1 } {}
+    // (in the same list: between them every block opened is closed, and
+    // none around the `let` ends)
+    : ~ i depth 0
+    = l + lk 1
+    ~ < l la {
+        : s w ( __wd m p l 0 )
+        ? ( __opener w ) { = depth + depth 1 } {
+            ? | | | ( __eq w `end` ) ( __eq w `else` ) ( __eq w `arm` ) ( __eq w `loopcond` ) {
+                ? == depth 0 { ^ -1 } {}
+                ? ( __eq w `end` ) { = depth - depth 1 } {}
+            } {}
+        }
+        = l + l 1
+    }
+    ? != depth 0 { ^ -1 } {}
+    ^ tv
 }
 
 // The variable a `: ~` cursor `y` is bound from: `y`'s only `let`, `let y
@@ -1752,6 +1848,226 @@ $ `coreir.nu`
     ^ F
 }
 
+// ── A cursor over a local owner, stored by value (AGORA-1009) ─────────
+
+// Variable k's place in function t.p's `vids` (-1: none), and its tables.
+@ __fpos TlMod m inout TlSt t i k → i {
+    : CoreFn fn ( vec_at [CoreFn] . . m ir fns ( __cf m . t p ) )
+    ^ ( core_var_pos fn k )
+}
+
+@ __fsrc TlMod m inout TlSt t i k → i {
+    ( __ft_build m t )
+    : i q ( __fpos m t k )
+    ? < q 0 { ^ -1 } {}
+    ^ ( vec_at [i] . t ft_src q )
+}
+
+@ __fonce TlMod m inout TlSt t i k → b {
+    ( __ft_build m t )
+    : i q ( __fpos m t k )
+    ? < q 0 { ^ F } {}
+    ^ ( vec_at [b] . t ft_once q )
+}
+
+@ __flline TlMod m inout TlSt t i k → i {
+    ( __ft_build m t )
+    : i q ( __fpos m t k )
+    ? < q 0 { ^ -1 } {}
+    ^ ( vec_at [i] . t ft_lline q )
+}
+
+// The local binding a `: ~` cursor `y` is over, through cursors of
+// cursors (each a mutable binding bound once, `let y use vZ`): one bound
+// once and given no other value, itself no second name of a binding. -1
+// else (a cursor over a parameter is __cur_param's). (C.Elab's mvRoot.)
+@ __mv_root TlMod m inout TlSt t i y0 → i {
+    : i p . t p
+    : ~ i y y0
+    : ~ i fuel 64
+    ~ > fuel 0 {
+        ? | != ( __vkind m p y ) 1 == 0 & ( __vflags m p y ) 1 { ^ -1 } {}
+        : i z ( __fsrc m t y )
+        ? < z 0 { ^ -1 } {}
+        ? != ( __vkind m p z ) 1 { ^ -1 } {}
+        : i zz ( __fsrc m t z )
+        : b zcur & & != 0 & ( __vflags m p z ) 1 >= zz 0 | == ( __vkind m p zz ) 0 == ( __vkind m p zz ) 1
+        ? zcur { = y z = fuel - fuel 1 } {
+            ? ! ( __fonce m t z ) { ^ -1 } {}
+            : i lz ( __flline m t z )
+            ? < lz 0 { ^ -1 } {}
+            : s w2 ( __wd m p lz 2 )
+            // (an owner of its own: bound from a temporary, a call or a
+            // literal, or a match's payload; not another binding's name)
+            ? ( __eq w2 `use` ) { ? | < zz 0 != ( __vkind m p zz ) 2 { ^ -1 } {} } {
+                ? ! | | ( __eq w2 `call` ) ( __eq w2 `agg` ) ( __eq w2 `payload` ) { ^ -1 } {}
+            }
+            ^ z
+        }
+    }
+    ^ -1
+}
+
+// The option a root bound by `let z payload vO T 0` is the payload of: O,
+// a local owner bound once; -1 for a root that is no payload.
+@ __mv_payload TlMod m inout TlSt t i z → i {
+    : i p . t p
+    : i lz ( __flline m t z )
+    ? | < lz 0 != ( __nw m p lz ) 6 { ^ -1 } {}
+    ? ! & & ( __eq ( __wd m p lz 2 ) `payload` ) ( __eq ( __wd m p lz 4 ) `T` ) ( __eq ( __wd m p lz 5 ) `0` ) { ^ -1 } {}
+    : i o ( __var_id ( __wd m p lz 3 ) )
+    ? < o 0 { ^ -1 } {}
+    ? | != ( __vkind m p o ) 1 ! ( __fonce m t o ) { ^ -1 } {}
+    ^ o
+}
+
+// The lines that store `y` by value, in order: a literal naming it (`let K
+// agg … vY …`) or a `vec_push` of it (`eval call vec_push__… 2 vD vY`).
+@ __mv_sites TlMod m i p i y → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? & & > nw 5 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) {
+            : ~ b has F
+            : ~ i j 5
+            ~ < j nw { ? ( __is_var ( __wd m p l j ) y ) { = has T } {} = j + j 1 }
+            ? has { ( vec_push [i] out l ) } {}
+        } {}
+        ? & & == nw 6 ( __eq ( __wd m p l 0 ) `eval` ) & ( __eq ( __wd m p l 1 ) `call` ) ( __sw ( __wd m p l 2 ) `vec_push__` ) {
+            ? ( __is_var ( __wd m p l 5 ) y ) { ( vec_push [i] out l ) } {}
+        } {}
+        = l + l 1
+    }
+    ^ out
+}
+
+// Lines a+1 .. b-1 close every block they open, and none around line a
+// ends (an `end`, `else`, `arm` or a loop's `loopcond` at depth 0): line b
+// is in line a's list.
+@ __same_list TlMod m i p i a i b → b {
+    : ~ i depth 0
+    : ~ i l + a 1
+    ~ < l b {
+        : s w ( __wd m p l 0 )
+        ? ( __opener w ) { = depth + depth 1 } {
+            ? | | | ( __eq w `end` ) ( __eq w `else` ) ( __eq w `arm` ) ( __eq w `loopcond` ) {
+                ? == depth 0 { ^ F } {}
+                ? ( __eq w `end` ) { = depth - depth 1 } {}
+            } {}
+        }
+        = l + l 1
+    }
+    ^ == depth 0
+}
+
+// No line a+1 .. b-1 names variable h (`vH`, `vH/…`).
+@ __not_named TlMod m i p i a i b i h → b {
+    : ~ i l + a 1
+    ~ < l b {
+        : i nw ( __nw m p l )
+        : ~ i j 0
+        ~ < j nw {
+            : s w ( __wd m p l j )
+            ? | ( __is_var w h ) ( __is_place_under w h ) { ^ F } {}
+            = j + j 1
+        }
+        = l + l 1
+    }
+    ^ T
+}
+
+// A copy (or a read) the statement makes before it runs: `x`, bound to
+// `r` and filled by `lp` (`` for none) around it (t.cpv, __stmts).
+@ __cp_add inout TlSt t i x String r String lp → v {
+    ( vec_push [i] . t cpv x )
+    ( vec_push [String] . t cpr r )
+    ( vec_push [String] . t cps lp )
+}
+
+// Operand `op` of the store at line `cur` (a literal's field, a
+// `vec_push`'s element): where it is a `: ~` cursor over a local owner,
+// what nurlc stores (check.py's "cm" hand-over). Its first store by value
+// moves the owner through it (the owner's variable; a match's payload is
+// taken out of its option, `.taker`); a later one copies the value from
+// where it went: the field of the literal's holder, or the element of the
+// `Vec` it was pushed into, read there, where nothing names that holder in
+// between. Every store in the cursor's own list. The variable stored, as
+// __pvar answers for any other operand. (C.Elab's mvOperand.)
+@ __mv_operand TlMod m inout TlSt t s op i cur → !i String {
+    : i x \ ( __pvar m t op )
+    : i p . t p
+    : i y ( __pint_from op 1 )
+    : s irty ( __vtyd m p y `` )
+    ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) { ^ @ !i String { T x } } {}
+    : i root ( __mv_root m t y )
+    ? < root 0 { ^ @ !i String { T x } } {}
+    : i o ( __mv_payload m t root )
+    : ( Vec i ) sites ( __mv_sites m p y )
+    ? == ( vec_len [i] sites ) 0 { ^ @ !i String { T x } } {}
+    : i first ( vec_at [i] sites 0 )
+    : i ly ( __flline m t y )
+    ? | | < ly 0 >= ly first < cur first { ^ @ !i String { T x } } {}
+    ? | ! ( __same_list m p ly first ) ! ( __same_list m p ly cur ) { ^ @ !i String { T x } } {}
+    ? == cur first {
+        ? < o 0 { ^ @ !i String { T ( __var t root ) } } {}
+        : i pv ( __fresh t )
+        ( __cp_add t pv ( __f1 `.taker %` ( string_data ( __ns ( __var t o ) ) ) ) ( string_new ) )
+        ^ @ !i String { T pv }
+    } {}
+    // (a later store: a copy of what the first one stored, where it went)
+    : String ty \ ( __lean_ty m t irty )
+    ? ! ( __sw ( string_data ty ) `(.vec ` ) { ^ @ !i String { T x } } {}
+    : String el ( __sl ( string_data ty ) 6 -1 )
+    : ~ i src -1
+    ? & ( __eq ( __wd m p first 0 ) `let` ) ( __eq ( __wd m p first 2 ) `agg` ) {
+        // (a struct's literal: an option's or a result's, whose layout is
+        // no struct's, is not read here)
+        ? ! ( __eq ( __wd m p first 3 ) `-` ) { ^ @ !i String { T x } } {}
+        : i k1 ( __pint ( __wd m p first 1 ) )
+        : i nf ( __pint ( __wd m p first 4 ) )
+        : i nl ( __nl m p )
+        : ~ i q + first 1
+        ~ & < q nl & > ( __nw m p q ) 0 ( __eq ( __wd m p q 0 ) `line` ) { = q + q 1 }
+        ? >= q nl { ^ @ !i String { T x } } {}
+        ? ! & & == ( __nw m p q ) 4 & ( __eq ( __wd m p q 0 ) `let` ) ( __eq ( __wd m p q 2 ) `use` ) ( __is_var ( __wd m p q 3 ) k1 ) { ^ @ !i String { T x } } {}
+        : i h ( __pint ( __wd m p q 1 ) )
+        ? ! ( __not_named m p q cur h ) { ^ @ !i String { T x } } {}
+        : ~ i fi -1
+        : ~ i j 5
+        ~ & < j + 5 nf < fi 0 { ? ( __is_var ( __wd m p first j ) y ) { = fi - j 5 } {} = j + j 1 }
+        ? < fi 0 { ^ @ !i String { T x } } {}
+        : ~ i at ( __var t h )
+        ? > nf 1 {
+            : ~ i k 0
+            ~ < k fi {
+                : i s1 ( __fresh t )
+                ( __cp_add t s1 ( __f1 `.snd %` ( string_data ( __ns at ) ) ) ( string_new ) )
+                = at s1
+                = k + k 1
+            }
+            ? < fi - nf 1 {
+                : i f1 ( __fresh t )
+                ( __cp_add t f1 ( __f1 `.fst %` ( string_data ( __ns at ) ) ) ( string_new ) )
+                = at f1
+            } {}
+        } {}
+        = src at
+    } {
+        // (pushed: the element of the `Vec` it went into, at any index)
+        : i d ( __var_id ( __wd m p first 4 ) )
+        ? | < d 0 ! ( __not_named m p first cur d ) { ^ @ !i String { T x } } {}
+        : i e ( __fresh t )
+        ( __cp_add t e ( __f1 `.at % .any` ( string_data ( __ns ( __var t d ) ) ) ) ( string_new ) )
+        = src e
+    }
+    : i c ( __fresh t )
+    : String lp \ ( __copy_loop m t c src ( string_data el ) )
+    ( __cp_add t c ( __f1 `.new %` ( string_data el ) ) lp )
+    ^ @ !i String { T c }
+}
+
 // The loop that gives `x`, a fresh `Vec` of element type `el` (A2's
 // spelling), a copy of `y`'s elements, read in order: a number or a view
 // pushed as it is, a `Vec` copied in its turn (a `String`'s text is a
@@ -1797,8 +2113,12 @@ $ `coreir.nu`
     ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) { ^ @ !i String { T x } } {}
     : i ky ( __vkind m p y )
     ? ! | & == ky 0 == 0 & ( __vflags m p y ) 4 & == ky 1 != 0 & ( __vflags m p y ) 1 { ^ @ !i String { T x } } {}
-    ? < ( __cur_param m t y ) 0 { ^ @ !i String { T x } } {}
     ? ( __agg_ret m t dest ) { ^ @ !i String { T x } } {}
+    ? < ( __cur_param m t y ) 0 {
+        // (not over a parameter: a cursor over a local owner, maybe)
+        ? & != 0 & ( __vflags m p dest ) 1024 ! ( __agg_taken_by_call m t dest ) { ^ @ !i String { T x } } {}
+        ^ ( __mv_operand m t op ( __flline m t dest ) )
+    } {}
     // (A literal nurlc marks as keeping a field the lend it is,
     // CORE_VF_AGGLEND, is a lend only handed back as it is: taken by anything
     // else it is copied there (check.py's lit_lendcopy). Read as copied at
@@ -1981,7 +2301,11 @@ $ `coreir.nu`
     } {}
     ? & & ( __sw f `vec_push__` ) == n 2 == x ( __nil ) {
         : i v \ ( __argvar m t ( __opw m t r off 3 n 0 ) )
-        : i y \ ( __argvar m t ( __opw m t r off 3 n 1 ) )
+        : s yop ( __opw m t r off 3 n 1 )
+        // (AGORA-1009: a cursor over a local owner pushed by value: what
+        // nurlc pushes, __mv_operand)
+        : ~ i y 0
+        ? ( __vref yop ) { = y \ ( __mv_operand m t yop ? < r 0 - -1 r r ) } { = y \ ( __argvar m t yop ) }
         : String vs ( __ns v )
         : ~ String st ( __seq ( string_data ( __f2 `(.push % %)` ( string_data vs ) ( string_data ( __ns y ) ) ) ) rest )
         : String el \ ( __vec_elem m t f `vec_push__` )
@@ -2424,8 +2748,11 @@ $ `coreir.nu`
 //  14 LET r0 x y call    the rest made: the `let` bound over it
 //  15 EVAL r0 h          the rest made: the `eval` before it (h: 0 a call,
 //                        1 a call through a closure, 2 another value)
+//  16 SPLIT x2           the rest made: a cursor's own value bound over it
+//                        (__split_ok; t.ren_* maps the cursor to x2 there)
 @ __fr_n i k → i {
     ? | == k 2 == k 3 { ^ 0 } {}
+    ? == k 16 { ^ 1 } {}
     ? | | == k 1 == k 13 == k 15 { ^ 2 } {}
     ? == k 12 { ^ 3 } {}
     ? | | | == k 4 == k 6 == k 9 == k 14 { ^ 4 } {}
@@ -2798,6 +3125,19 @@ $ `coreir.nu`
             // a destructor binding is given no other value (A2's `letd`)
             ^ @ !b String { F ( __u m p `a destructor binding assigned` ) }
         } {}
+        : i sp ( __split_ok m t r0 )
+        ? >= sp 0 {
+            // a cursor given a value of its own: the rest of the list
+            // reads a fresh variable bound to it (SPLIT)
+            : String rv ( __f1 `.var %` ( string_data ( __ns ( __var t sp ) ) ) )
+            : i x2 ( __fresh t )
+            ( vec_push [i] . t ren_k y )
+            ( vec_push [i] . t ren_v x2 )
+            ( vec_push [String] . r sv rv )
+            ( vec_push [i] . r fr x2 ) ( vec_push [i] . r fr 16 )
+            ( __rcall r li + a 1 b ti )
+            ^ @ !b String { T T }
+        } {}
         : Pre pre ( __pre_new )
         : String rv \ ( __rhs m t r0 2 y T pre T )
         : i x \ ( __pvar m t h1 )
@@ -2831,7 +3171,12 @@ $ `coreir.nu`
         : ~ String st ( __rpop r )
         : ~ i cq - ( vec_len [i] . t cpv ) 1
         ~ >= cq c0 {
-            : String w ( __f4 `(.letv % (%) (.seq % %))` ( string_data ( __ns ( vec_at [i] . t cpv cq ) ) ) ( string_data ( vec_at [String] . t cpr cq ) ) ( string_data ( vec_at [String] . t cps cq ) ) ( string_data st ) )
+            : ~ String w ( string_new )
+            ? == ( string_len ( vec_at [String] . t cps cq ) ) 0 {
+                = w ( __f3 `(.letv % (%) %)` ( string_data ( __ns ( vec_at [i] . t cpv cq ) ) ) ( string_data ( vec_at [String] . t cpr cq ) ) ( string_data st ) )
+            } {
+                = w ( __f4 `(.letv % (%) (.seq % %))` ( string_data ( __ns ( vec_at [i] . t cpv cq ) ) ) ( string_data ( vec_at [String] . t cpr cq ) ) ( string_data ( vec_at [String] . t cps cq ) ) ( string_data st ) )
+            }
             = st w
             : ?i _c ( vec_pop [i] . t cpv )
             : ?String _r ( vec_pop [String] . t cpr )
@@ -2845,6 +3190,18 @@ $ `coreir.nu`
             = q - q 1
         }
         ( __rval r st )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 16 {
+        // SPLIT x2: the rest made, the cursor's own value bound over it;
+        // the cursor reads what it did before again (its entry leaves)
+        : i x2 ( __frf r base 0 )
+        : b _t ( vec_truncate [i] . r fr base )
+        : String rest ( __rpop r )
+        : String rv ( __rpop r )
+        : ?i _k ( vec_pop [i] . t ren_k )
+        : ?i _v ( vec_pop [i] . t ren_v )
+        ( __rval r ( __f3 `(.letv % (%) %)` ( string_data ( __ns x2 ) ) ( string_data rv ) ( string_data rest ) ) )
         ^ @ !b String { T T }
     } {}
     ? == kind 2 {
@@ -3196,6 +3553,10 @@ $ `coreir.nu`
     = . t named ( vec_new [i] )
     = . t prms ( vec_new [i] )
     = . t lits ( vec_new [i] )
+    // (a split's mapping a failed translation left behind is no next
+    // function's)
+    = . t ren_k ( vec_new [i] )
+    = . t ren_v ( vec_new [i] )
     = . t cpv ( vec_new [i] )
     = . t cpr ( vec_new [String] )
     = . t cps ( vec_new [String] )
@@ -4086,7 +4447,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     : ~ TlSt t @ TlSt { ( vec_new [String] ) nfn ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) }
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
     : ~ String out ( string_from ? threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
     // Every function is translated, also after one that is not (AGORA-1015):
