@@ -160,12 +160,14 @@ theorem vec_truncate_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α
   obtain ⟨v', ht, hr', hd, hsp⟩ := truncate_ok (n := n) hr hn
   exact ⟨v', ht, hr', hd, hsp, ha⟩
 
-theorem vec_reserve_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} {d : Nat} (n : Nat)
-    (ha : Agree2 m h) (hw : h.WF) (hr : Rep h v es) (hd : v.data = some d) :
+theorem vec_reserve_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} (n : Nat)
+    (ha : Agree2 m h) (hw : h.WF) (hr : Rep h v es) :
     ∃ h' v', reserve h v n = some (h', v') ∧ Rep h' v' es ∧ h'.WF ∧
       v.len + n ≤ v'.cap ∧ v'.len = v.len ∧
-      ((v'.data = some d ∧ Agree2 m h') ∨
-       (v'.data = some m.nid ∧
+      ((v'.data = v.data ∧ Agree2 m h') ∨
+       (v.data = none ∧ v'.data = some m.nid ∧
+        Agree2 { m with alloc := A2.upd m.alloc m.nid true, nid := m.nid + 1 } h') ∨
+       (∃ d, v.data = some d ∧ v'.data = some m.nid ∧
         Agree2 { m with alloc := A2.upd (A2.upd m.alloc d false) m.nid true, nid := m.nid + 1 } h')) := by
   have hlc := hr.2.1
   unfold reserve
@@ -175,15 +177,24 @@ theorem vec_reserve_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
     refine ⟨h1, v1, he, hr1, hw1, hroom, hlen, ?_⟩
     obtain ⟨hal, hn⟩ := ha
     rcases hbuf with ⟨rfl, rfl⟩ | ⟨hd1, hn1, hl1, _⟩
-    · exact Or.inl ⟨hd, ⟨hal, hn⟩⟩
-    · rw [hd] at hl1
-      refine Or.inr ⟨by rw [hd1, hn], ?_, ?_⟩
-      · show A2.upd (A2.upd m.alloc d false) m.nid true = h1.live
-        rw [hl1, hal, hn]; rfl
-      · show m.nid + 1 = h1.nid
-        rw [hn1, hn]
+    · exact Or.inl ⟨rfl, ⟨hal, hn⟩⟩
+    · cases hd : v.data with
+      | none =>
+        rw [hd] at hl1
+        refine Or.inr (Or.inl ⟨rfl, by rw [hd1, hn], ?_, ?_⟩)
+        · show A2.upd m.alloc m.nid true = h1.live
+          rw [hl1, hal, hn]; rfl
+        · show m.nid + 1 = h1.nid
+          rw [hn1, hn]
+      | some d =>
+        rw [hd] at hl1
+        refine Or.inr (Or.inr ⟨d, rfl, by rw [hd1, hn], ?_, ?_⟩)
+        · show A2.upd (A2.upd m.alloc d false) m.nid true = h1.live
+          rw [hl1, hal, hn]; rfl
+        · show m.nid + 1 = h1.nid
+          rw [hn1, hn]
   · rw [ite_eq_right hc]
-    exact ⟨h, v, rfl, hr, hw, by omega, rfl, Or.inl ⟨hd, ha⟩⟩
+    exact ⟨h, v, rfl, hr, hw, by omega, rfl, Or.inl ⟨rfl, ha⟩⟩
 
 /-- `vec_shrink_to_fit__`: keep the buffer when `len = cap`, free it when
     `len = 0`, otherwise reallocate to exact capacity `len`. -/
@@ -194,62 +205,68 @@ def shrinkToFit (h : Heap α) (v : RVec) : Option (Heap α × RVec) :=
     | none => none
     | some d => (h.realloc d v.len).map fun (h', d') => (h', ⟨some d', v.len, v.len⟩)
 
-theorem vec_shrink_to_fit_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} {d : Nat}
-    (ha : Agree2 m h) (hw : h.WF) (hr : Rep h v es) (hd : v.data = some d) :
+theorem vec_shrink_to_fit_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
+    (ha : Agree2 m h) (hw : h.WF) (hr : Rep h v es) :
     ∃ h' v', shrinkToFit h v = some (h', v') ∧ Rep h' v' es ∧ h'.WF ∧ v'.cap = v'.len ∧
-      ((v'.data = some d ∧ Agree2 m h') ∨
-       (v'.data = none ∧ es = [] ∧
+      ((v'.data = v.data ∧ Agree2 m h') ∨
+       (∃ d, v.data = some d ∧ v'.data = none ∧ es = [] ∧
         Agree2 { m with alloc := A2.upd m.alloc d false } h') ∨
-       (v'.data = some m.nid ∧
+       (∃ d, v.data = some d ∧ v'.data = some m.nid ∧
         Agree2 { m with alloc := A2.upd (A2.upd m.alloc d false) m.nid true, nid := m.nid + 1 } h')) := by
   have hl : v.len = es.length := hr.1
   have hlc : v.len ≤ v.cap := hr.2.1
-  obtain ⟨hld, hsz, hcell⟩ := rep_some hr hd
   unfold shrinkToFit
   by_cases heq : v.len = v.cap
   · rw [ite_eq_left heq]
-    exact ⟨h, v, rfl, hr, hw, heq.symm, Or.inl ⟨hd, ha⟩⟩
+    exact ⟨h, v, rfl, hr, hw, heq.symm, Or.inl ⟨rfl, ha⟩⟩
   · rw [ite_eq_right heq]
-    by_cases hz : v.len = 0
-    · rw [ite_eq_left hz]
-      have hes : es = [] := List.eq_nil_of_length_eq_zero (by omega)
-      subst hes
-      refine ⟨{ h with live := upd h.live d false }, ⟨none, 0, 0⟩,
-        by simp [free, hd, Heap.free, hld], ⟨rfl, Nat.le_refl 0, by simp⟩, ?_, rfl, Or.inr (Or.inl ⟨rfl, rfl, ?_, ha.2⟩)⟩
-      · intro b hb
-        show (upd h.live d false) b = false
-        simp only [upd]
-        split
-        · rfl
-        · exact hw b hb
-      · show A2.upd m.alloc d false = upd h.live d false
-        rw [ha.1]; rfl
-    · rw [ite_eq_right hz]
-      have hdn : d ≠ h.nid := fun e => by
-        subst e; rw [hw h.nid (Nat.le_refl _)] at hld; exact absurd hld (by simp)
-      refine ⟨{ live := upd (upd h.live d false) h.nid true,
-                size := upd h.size h.nid v.len,
-                cell := upd h.cell h.nid (fun i => if i < h.size d ∧ i < v.len then h.cell d i else none),
-                nid := h.nid + 1 },
-              ⟨some h.nid, v.len, v.len⟩,
-              by simp [hd, Heap.realloc, hld], ?_, ?_, rfl, Or.inr (Or.inr ⟨by rw [ha.2], ?_, ?_⟩)⟩
-      · refine ⟨hl, Nat.le_refl _, ?_⟩
-        simp only [upd, ↓reduceIte, true_and]
-        intro i hi
-        rw [ite_eq_left (by omega)]
-        exact hcell i hi
-      · intro b hb
-        dsimp only at hb
-        show (upd (upd h.live d false) h.nid true) b = false
-        simp only [upd]
-        rw [ite_eq_right (by omega)]
-        split
-        · rfl
-        · exact hw b (by omega)
-      · show A2.upd (A2.upd m.alloc d false) m.nid true = upd (upd h.live d false) h.nid true
-        rw [ha.1, ha.2]; rfl
-      · show m.nid + 1 = h.nid + 1
-        rw [ha.2]
+    cases hd : v.data with
+    | none =>
+      have h0 := rep_none hr hd
+      omega
+    | some d =>
+      obtain ⟨hld, hsz, hcell⟩ := rep_some hr hd
+      by_cases hz : v.len = 0
+      · rw [ite_eq_left hz]
+        have hes : es = [] := List.eq_nil_of_length_eq_zero (by omega)
+        subst hes
+        refine ⟨{ h with live := upd h.live d false }, ⟨none, 0, 0⟩,
+          by simp [free, hd, Heap.free, hld], ⟨rfl, Nat.le_refl 0, by simp⟩, ?_, rfl,
+          Or.inr (Or.inl ⟨d, rfl, rfl, rfl, ?_, ha.2⟩)⟩
+        · intro b hb
+          show (upd h.live d false) b = false
+          simp only [upd]
+          split
+          · rfl
+          · exact hw b hb
+        · show A2.upd m.alloc d false = upd h.live d false
+          rw [ha.1]; rfl
+      · rw [ite_eq_right hz]
+        have hdn : d ≠ h.nid := fun e => by
+          subst e; rw [hw h.nid (Nat.le_refl _)] at hld; exact absurd hld (by simp)
+        refine ⟨{ live := upd (upd h.live d false) h.nid true,
+                  size := upd h.size h.nid v.len,
+                  cell := upd h.cell h.nid (fun i => if i < h.size d ∧ i < v.len then h.cell d i else none),
+                  nid := h.nid + 1 },
+                ⟨some h.nid, v.len, v.len⟩,
+                by simp [hd, Heap.realloc, hld], ?_, ?_, rfl, Or.inr (Or.inr ⟨d, rfl, by rw [ha.2], ?_, ?_⟩)⟩
+        · refine ⟨hl, Nat.le_refl _, ?_⟩
+          simp only [upd, ↓reduceIte, true_and]
+          intro i hi
+          rw [ite_eq_left (by omega)]
+          exact hcell i hi
+        · intro b hb
+          dsimp only at hb
+          show (upd (upd h.live d false) h.nid true) b = false
+          simp only [upd]
+          rw [ite_eq_right (by omega)]
+          split
+          · rfl
+          · exact hw b (by omega)
+        · show A2.upd (A2.upd m.alloc d false) m.nid true = upd (upd h.live d false) h.nid true
+          rw [ha.1, ha.2]; rfl
+        · show m.nid + 1 = h.nid + 1
+          rw [ha.2]
 
 /-! ### Slice refinements (2) -/
 
@@ -562,42 +579,42 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/vec.nu: live in-bounds element read, heap unchanged"⟩,
   ⟨"vec_free__", true, "(.seq (.free v) rest)", "B.vec_free_refines", .proved,
     "stdlib/core/vec.nu: frees buffer once; double free refused"⟩,
-  ⟨"vec_clear__", true, "(.seq (.clear v) rest)", "B.vec_clear_refines", .proved,
+  ⟨"vec_clear__", true, "(.seq (.edit true b (.trunc (.lit 0))) rest)", "B.vec_clear_refines", .proved,
     "stdlib/core/vec.nu: truncate to 0, drops elements once"⟩,
-  ⟨"vec_truncate__", true, "(.seq (.clear v) rest)", "B.vec_truncate_refines", .proved,
+  ⟨"vec_truncate__", true, "(.seq (.edit true b (.trunc i)) rest)", "B.vec_truncate_refines", .proved,
     "stdlib/core/vec.nu: truncate to n, drops tail once"⟩,
-  ⟨"vec_reserve__", true, "(.seq (.realloc v) rest)", "B.vec_reserve_refines", .proved,
-    "stdlib/core/vec.nu: keeps buffer or reallocates to len+n"⟩,
-  ⟨"vec_shrink_to_fit__", true, "(.seq (.realloc v) rest)", "B.vec_shrink_to_fit_refines", .proved,
+  ⟨"vec_reserve__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_reserve_refines", .proved,
+    "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates to len+n"⟩,
+  ⟨"vec_shrink_to_fit__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len"⟩,
   -- Slice (2 proved)
-  ⟨"slice_from_vec__", true, "(.letv x (.slice v) rest)", "B.slice_from_vec_refines", .proved,
+  ⟨"slice_from_vec__", true, "(.letv x (.view v) rest)", "B.slice_from_vec_refines", .proved,
     "stdlib/core/slice.nu: borrowed VView over live Vec buffer"⟩,
   ⟨"slice_len__", true, "(.letv x (.expr (.slen w)) rest)", "B.slice_len_refines", .proved,
     "stdlib/core/slice.nu: reads live view length, heap unchanged"⟩,
   -- String (5 proved)
   ⟨"string_from", false, "(.letv x (.new .int) rest)", "B.string_from_refines", .proved,
     "stdlib/core/string.nu: allocates fresh NUL-terminated copy; source intact"⟩,
-  ⟨"string_data", false, "(.letv x (.slice s) rest)", "B.string_data_refines", .proved,
+  ⟨"string_data", false, "(.letv x (.view s) rest)", "B.string_data_refines", .proved,
     "stdlib/core/string.nu: live NUL-terminated byte view, heap unchanged"⟩,
   ⟨"string_len", false, "(.letv x (.expr (.len s)) rest)", "B.string_len_refines", .proved,
     "stdlib/core/string.nu: reads live length, heap unchanged"⟩,
-  ⟨"string_push_str", false, "(.seq (.realloc s) rest)", "B.string_push_str_refines", .proved,
+  ⟨"string_push_str", false, "(.seq (.edit true b (.push c)) rest)", "B.string_push_str_refines", .proved,
     "stdlib/core/string.nu: appends distinct source bytes, preserves NUL, at most one realloc"⟩,
   ⟨"string_free", false, "(.seq (.free s) rest)", "B.string_free_refines", .proved,
     "stdlib/core/string.nu: frees buffer once; double free refused"⟩,
   -- Channel (6 proved)
-  ⟨"chan_new__", true, "(.letv x (.chanNew T) rest)", "B.chan_new_refines", .proved,
+  ⟨"chan_new__", true, "(.letv x (.lockNew (.prod (.vec T) .int) p) rest)", "B.chan_new_refines", .proved,
     "stdlib/std/channel.nu + rcbox: fresh empty open channel, refcount=1"⟩,
-  ⟨"Channel_share__", true, "(.letv x (.chanShare c) rest)", "B.chan_share_refines", .proved,
+  ⟨"Channel_share__", true, "(.letv x (.lockClone c) rest)", "B.chan_share_refines", .proved,
     "stdlib/std/channel.nu + rcbox: increments refcount on live handle"⟩,
-  ⟨"chan_send__", true, "(.seq (.chanSend c v) rest)", "B.chan_send_refines", .proved,
+  ⟨"chan_send__", true, "(.letv x (.chanSend c v) rest)", "B.chan_send_refines", .proved,
     "stdlib/std/channel.nu: moves value in if open, returns if closed (B.conservation)"⟩,
-  ⟨"chan_recv__", true, "(.letv x (.chanRecv c true) rest)", "B.chan_recv_refines", .proved,
+  ⟨"chan_recv__", true, "(.letv x (.chanRecv true c) rest)", "B.chan_recv_refines", .proved,
     "stdlib/std/channel.nu: pops front or .nothing when closed+empty (B.recv_steps)"⟩,
-  ⟨"chan_try_recv__", true, "(.letv x (.chanRecv c false) rest)", "B.chan_try_recv_refines", .proved,
+  ⟨"chan_try_recv__", true, "(.letv x (.chanRecv false c) rest)", "B.chan_try_recv_refines", .proved,
     "stdlib/std/channel.nu: non-blocking receive, pops front or .nothing"⟩,
-  ⟨"chan_close__", true, "(.seq (.chanClose c) rest)", "B.chan_close_refines", .proved,
+  ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .proved,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values"⟩,
   -- Runtime & OS primitives (18 assumed)
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,

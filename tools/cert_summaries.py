@@ -39,33 +39,103 @@ class Row:
     note: str
 
 
+def strip_lean_comments(text: str) -> str:
+    """Strip Lean line comments (`-- ...`) and nested block comments (`/- ... -/`),
+    preserving string literals so commented-out directives or table rows are ignored."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    depth = 0
+    in_str = False
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if depth > 0:
+            if c == "/" and nxt == "-":
+                depth += 1
+                i += 2
+            elif c == "-" and nxt == "/":
+                depth -= 1
+                i += 2
+            else:
+                if c == "\n":
+                    out.append("\n")
+                i += 1
+        elif in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+            else:
+                if c == '"':
+                    in_str = False
+                i += 1
+        else:
+            if c == '"':
+                in_str = True
+                out.append(c)
+                i += 1
+            elif c == "/" and nxt == "-":
+                depth = 1
+                i += 2
+            elif c == "-" and nxt == "-":
+                while i < n and text[i] != "\n":
+                    i += 1
+            else:
+                out.append(c)
+                i += 1
+    if depth != 0:
+        raise SystemExit("error: unterminated Lean block comment")
+    return "".join(out)
+
+
 def parse_summary_table(text: str) -> list[Row]:
-    m = re.search(r"def summaryTable : List SummaryRow :=\s*\[(.*?)\n\]", text, re.S)
+    clean = strip_lean_comments(text)
+    m = re.search(r"def summaryTable : List SummaryRow :=\s*\[(.*?)\n\]", clean, re.S)
     if not m:
         raise SystemExit("error: could not locate `def summaryTable` in formal/B/Summaries.lean")
     body = m.group(1)
-    pat = re.compile(
-        r'⟨"([^"]+)",\s*(true|false),\s*"([^"]+)",\s*"([^"]+)",\s*\.(proved|model|assumed),\s*\n?\s*"([^"]+)"⟩'
+    entry_pat = re.compile(
+        r'\s*⟨\s*"([^"]+)"\s*,\s*(true|false)\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*\.(proved|model|assumed)\s*,\s*"([^"]*)"\s*⟩\s*(,?)'
     )
-    rows = [
-        Row(
-            name=g[0],
-            is_prefix=(g[1] == "true"),
-            a2_form=g[2],
-            theorem=g[3],
-            status=g[4],
-            note=g[5],
+    rows: list[Row] = []
+    pos = 0
+    n = len(body)
+    while pos < n:
+        ws = re.match(r"\s*", body[pos:])
+        assert ws is not None
+        pos += ws.end()
+        if pos >= n:
+            break
+        em = entry_pat.match(body, pos)
+        if not em:
+            snippet = body[pos : pos + 80].replace("\n", "\\n")
+            raise SystemExit(f"error: unrecognized entry in B.summaryTable at offset {pos}: {snippet!r}")
+        rows.append(
+            Row(
+                name=em.group(1),
+                is_prefix=(em.group(2) == "true"),
+                a2_form=em.group(3),
+                theorem=em.group(4),
+                status=em.group(5),
+                note=em.group(6),
+            )
         )
-        for g in pat.findall(body)
-    ]
+        comma = em.group(7)
+        pos = em.end()
+        rem = body[pos:].strip()
+        if rem and not comma:
+            raise SystemExit(f"error: missing comma after B.summaryTable row `{em.group(1)}`")
     if not rows:
         raise SystemExit("error: parsed 0 rows from B.summaryTable")
     return rows
 
 
 def verify_lean_backing(rows: list[Row], summaries_text: str, check_text: str) -> None:
-    defined_theorems = set(re.findall(r"^theorem\s+([A-Za-z0-9_]+)\b", summaries_text, re.M))
-    checked_axioms = set(re.findall(r"^#print axioms\s+([A-Za-z0-9_.]+)\b", check_text, re.M))
+    clean_summaries = strip_lean_comments(summaries_text)
+    clean_check = strip_lean_comments(check_text)
+    defined_theorems = set(re.findall(r"^theorem\s+([A-Za-z0-9_]+)\b", clean_summaries, re.M))
+    checked_axioms = set(re.findall(r"^#print axioms\s+([A-Za-z0-9_.]+)\b", clean_check, re.M))
     seen: set[str] = set()
     for r in rows:
         if r.name in seen:
@@ -197,6 +267,8 @@ def main() -> int:
 
     if cert_ok != cert_total:
         raise SystemExit(f"error: only {cert_ok}/{cert_total} certify programs emitted core IR")
+    if ex_ok != ex_total:
+        raise SystemExit(f"error: only {ex_ok}/{ex_total} examples/ programs emitted core IR")
 
     rendered = render_md(rows, cert_ok, cert_total, cert_counts, ex_ok, ex_total, ex_counts)
 

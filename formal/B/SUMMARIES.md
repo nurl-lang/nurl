@@ -16,39 +16,39 @@ and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.
 | `nurl_print` | `stub read-only (non-thru)` | — | `assumed` | 0 | 60 |
 | `vec_push__*` | `(.seq (.push v e) rest)` | `B.vec_push_refines` | `proved` | 33 | 24 |
 | `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `proved` | 22 | 23 |
-| `string_data` | `(.letv x (.slice s) rest)` | `B.string_data_refines` | `proved` | 6 | 37 |
+| `string_data` | `(.letv x (.view s) rest)` | `B.string_data_refines` | `proved` | 6 | 37 |
 | `string_from` | `(.letv x (.new .int) rest)` | `B.string_from_refines` | `proved` | 11 | 18 |
 | `nurl_str_to_int` | `stub read-only (non-thru)` | — | `assumed` | 0 | 17 |
 | `string_len` | `(.letv x (.expr (.len s)) rest)` | `B.string_len_refines` | `proved` | 8 | 7 |
 | `nurl_str_len` | `(.letv x (.expr (.slen/.len a)) rest)` | — | `assumed` | 3 | 12 |
-| `string_push_str` | `(.seq (.realloc s) rest)` | `B.string_push_str_refines` | `proved` | 2 | 13 |
+| `string_push_str` | `(.seq (.edit true b (.push c)) rest)` | `B.string_push_str_refines` | `proved` | 2 | 13 |
 | `nurl_str_eq` | `stub read-only (non-thru)` | — | `assumed` | 0 | 14 |
 | `nurl_println_int` | `(.letv _ (.expr a) rest)` | — | `assumed` | 7 | 6 |
 | `nurl_println` | `(.letv _ (.expr (.var/.len/.slen a)) rest)` | — | `assumed` | 6 | 1 |
 | `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 5 | 2 |
 | `nurl_print_int` | `stub read-only (non-thru)` | — | `assumed` | 0 | 7 |
-| `slice_from_vec__*` | `(.letv x (.slice v) rest)` | `B.slice_from_vec_refines` | `proved` | 6 | 0 |
+| `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 6 | 0 |
 | `slice_len__*` | `(.letv x (.expr (.slen w)) rest)` | `B.slice_len_refines` | `proved` | 6 | 0 |
 | `nurl_str_cat` | `(.letv x (.new .int) rest) [reads both args]` | — | `assumed` | 5 | 1 |
-| `chan_new__*` | `(.letv x (.chanNew T) rest)` | `B.chan_new_refines` | `proved` | 5 | 0 |
-| `chan_send__*` | `(.seq (.chanSend c v) rest)` | `B.chan_send_refines` | `proved` | 5 | 0 |
+| `chan_new__*` | `(.letv x (.lockNew (.prod (.vec T) .int) p) rest)` | `B.chan_new_refines` | `proved` | 5 | 0 |
+| `chan_send__*` | `(.letv x (.chanSend c v) rest)` | `B.chan_send_refines` | `proved` | 5 | 0 |
 | `thread_join` | `(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))` | — | `assumed` | 4 | 1 |
 | `nurl_eprint` | `stub read-only (non-thru)` | — | `assumed` | 0 | 5 |
-| `chan_recv__*` | `(.letv x (.chanRecv c true) rest)` | `B.chan_recv_refines` | `proved` | 4 | 0 |
+| `chan_recv__*` | `(.letv x (.chanRecv true c) rest)` | `B.chan_recv_refines` | `proved` | 4 | 0 |
 | `thread_spawn_owned` | `(.letcall _ @W@ [c] rest)` | — | `assumed` | 4 | 0 |
-| `chan_close__*` | `(.seq (.chanClose c) rest)` | `B.chan_close_refines` | `proved` | 3 | 0 |
+| `chan_close__*` | `(.letv x (.chanClose c) rest)` | `B.chan_close_refines` | `proved` | 3 | 0 |
 | `vec_free__*` | `(.seq (.free v) rest)` | `B.vec_free_refines` | `proved` | 3 | 0 |
-| `vec_clear__*` | `(.seq (.clear v) rest)` | `B.vec_clear_refines` | `proved` | 2 | 1 |
-| `vec_reserve__*` | `(.seq (.realloc v) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 0 |
+| `vec_clear__*` | `(.seq (.edit true b (.trunc (.lit 0))) rest)` | `B.vec_clear_refines` | `proved` | 2 | 1 |
+| `vec_reserve__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 0 |
 | `nurl_str_find` | `stub read-only (non-thru)` | — | `assumed` | 0 | 2 |
-| `Channel_share__*` | `(.letv x (.chanShare c) rest)` | `B.chan_share_refines` | `proved` | 1 | 0 |
+| `Channel_share__*` | `(.letv x (.lockClone c) rest)` | `B.chan_share_refines` | `proved` | 1 | 0 |
 | `string_free` | `(.seq (.free s) rest)` | `B.string_free_refines` | `proved` | 1 | 0 |
-| `vec_shrink_to_fit__*` | `(.seq (.realloc v) rest)` | `B.vec_shrink_to_fit_refines` | `proved` | 1 | 0 |
+| `vec_shrink_to_fit__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_shrink_to_fit_refines` | `proved` | 1 | 0 |
 | `nurl_eprintln` | `stub read-only (non-thru)` | — | `assumed` | 0 | 1 |
-| `chan_try_recv__*` | `(.letv x (.chanRecv c false) rest)` | `B.chan_try_recv_refines` | `proved` | 0 | 0 |
+| `chan_try_recv__*` | `(.letv x (.chanRecv false c) rest)` | `B.chan_try_recv_refines` | `proved` | 0 | 0 |
 | `nurl_alloc_count` | `stub read-only (non-thru)` | — | `assumed` | 0 | 0 |
 | `nurl_free_count` | `stub read-only (non-thru)` | — | `assumed` | 0 | 0 |
 | `nurl_str_cmp` | `stub read-only (non-thru)` | — | `assumed` | 0 | 0 |
 | `nurl_str_ends` | `stub read-only (non-thru)` | — | `assumed` | 0 | 0 |
 | `nurl_str_starts` | `stub read-only (non-thru)` | — | `assumed` | 0 | 0 |
-| `vec_truncate__*` | `(.seq (.clear v) rest)` | `B.vec_truncate_refines` | `proved` | 0 | 0 |
+| `vec_truncate__*` | `(.seq (.edit true b (.trunc i)) rest)` | `B.vec_truncate_refines` | `proved` | 0 | 0 |
