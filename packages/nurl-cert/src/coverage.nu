@@ -7,7 +7,8 @@
 //   - the reasons of the `unsupported` ones, most frequent first.
 // A function's span is its first line up to the next function's in the same
 // file (a closure's lines are its own, not its parent's), the last one's to
-// the file's end. Functions that start on the same line (a generic's
+// the file's end; certify counts it and records it (`lines`), so the table
+// reads no source file. Functions that start on the same line (a generic's
 // instances) count its lines once, with the first of them. A reason is
 // counted without the function's name in front and with its variable ids
 // and parenthesised details left out, so one family is one row.
@@ -114,38 +115,39 @@ $ `manifest.nu`
 
 @ __cov_word i c → b { ^ | | ( __cov_digit c ) & >= c 97 <= c 122 | & >= c 65 <= c 90 == c 95 }
 
-// The number of lines of file `path`, 0 when it cannot be read; kept in
-// `paths`/`counts` once read.
-@ __cov_file_lines ( Vec String ) paths ( Vec i ) counts s path → i {
-    : i n ( vec_len [String] paths )
+// The number of lines of the file named `name`: its count in `names` /
+// `counts` (the snapshots nurlc compiled, counted by certify), 0 when it is
+// not there.
+@ __cov_file_lines ( Vec String ) names ( Vec i ) counts s name → i {
+    : i n ( vec_len [String] names )
     : ~ i k 0
     ~ < k n {
-        ? ( nc_is ( vec_at [String] paths k ) path ) { ^ ( vec_at [i] counts k ) } {}
+        ? ( nc_is ( vec_at [String] names k ) name ) { ^ ( vec_at [i] counts k ) } {}
         = k + k 1
     }
+    ^ 0
+}
+
+// The number of lines in `text`, a last line with no newline counted.
+@ cov_text_lines s text → i {
+    : ( Slice u ) t ( slice_of_str text )
+    : i m ( slice_len [u] t )
     : ~ i lines 0
-    ?? ( nc_read path ) {
-        T text → {
-            : ( Slice u ) t ( slice_of_str ( string_data text ) )
-            : i m ( slice_len [u] t )
-            : ~ i j 0
-            ~ < j m {
-                ? == ( slice_byte t j ) 10 { = lines + lines 1 } {}
-                = j + j 1
-            }
-            ? & > m 0 != ( slice_byte t - m 1 ) 10 { = lines + lines 1 } {}
-        }
-        F → {}
+    : ~ i j 0
+    ~ < j m {
+        ? == ( slice_byte t j ) 10 { = lines + lines 1 } {}
+        = j + j 1
     }
-    ( vec_push [String] paths ( string_from path ) )
-    ( vec_push [i] counts lines )
+    ? & > m 0 != ( slice_byte t - m 1 ) 10 { = lines + lines 1 } {}
     ^ lines
 }
 
 // The span of function `k` of `fns` (one bundle's functions): up to the
-// next function's first line in the same file, else the file's end; 0 for
-// a function that starts where an earlier one does.
-@ __cov_span ( Vec CovFn ) fns i k ( Vec String ) paths ( Vec i ) counts → i {
+// next function's first line in the same file, else the file's end (its
+// line count in `names` / `counts`); 0 for a function that starts where an
+// earlier one does. certify records it in each `coverage.functions` row
+// (`lines`), so a bundle's table needs no source file (AGORA-1032).
+@ cov_span ( Vec CovFn ) fns i k ( Vec String ) names ( Vec i ) counts → i {
     : CovFn f ( vec_at [CovFn] fns k )
     : i n ( vec_len [CovFn] fns )
     // (functions that start on one line of one file, as the instances of a
@@ -165,7 +167,7 @@ $ `manifest.nu`
         = j + j 1
     }
     ? < next 0 {
-        : i fl ( __cov_file_lines paths counts ( string_data . f file ) )
+        : i fl ( __cov_file_lines names counts ( string_data . f file ) )
         = next + fl 1
     } {}
     : i sp - next . f line
@@ -194,9 +196,8 @@ $ `manifest.nu`
     : ( Vec CovRow ) verdicts ( vec_new [CovRow] )
     : ( Vec CovRow ) stats ( vec_new [CovRow] )
     : ( Vec CovRow ) reasons ( vec_new [CovRow] )
-    : ( Vec String ) paths ( vec_new [String] )
-    : ( Vec i ) counts ( vec_new [i] )
     : ~ i nprog 0
+
     : ~ i nfn 0
     : ~ i nlines 0
     : i ne ( vec_len [String] ents )
@@ -226,7 +227,9 @@ $ `manifest.nu`
                             : ~ i k 0
                             ~ < k nf {
                                 : CovFn fn ( vec_at [CovFn] fns k )
-                                : i sp ( __cov_span fns k paths counts )
+                                // (the span certify counted: `lines`)
+                                : String lp ( __cov_path k `lines` )
+                                : i sp ?? ( json_get m ( string_data lp ) ) { T v → ( json_as_int v ) F → 0 }
                                 = nfn + nfn 1
                                 = nlines + nlines sp
                                 ( __cov_add stats ( string_data . fn status ) sp ( string_data . fn name ) )

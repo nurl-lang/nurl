@@ -46,6 +46,19 @@
 #     not translated yet, fail closed (unsupported, N.cap open);
 #     and verify fails on each of: the list, the capability table, a class,
 #     a sentence or the status edited.
+#  3f. A package with dependencies (AGORA-1032): certified from its root,
+#     whose deps/ holds its dependency and which has no stdlib/, it gets a
+#     bundle that names every file relative to the root (src/main.nu,
+#     deps/greet/…, stdlib/…) and holds no path of the machine; the same
+#     package in another directory gives the same manifest, core IR and term
+#     byte for byte; the bundle verifies (--root, from the other copy, and
+#     --rebuild from another directory); a program outside its root, an
+#     import that climbs out of it and a root holding a stdlib/ of its own
+#     certify nothing, nor does a --binary whose file name is not plain;
+#     two files under one name (through a symlink) stop nurlc; `--root .`
+#     and `./src/main.nu` give the same bundle; a manifest naming a
+#     machine's path, or an empty one, does not verify; and the core IR of a program is the
+#     same bytes from two working directories.
 # ============================================================
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -62,7 +75,11 @@ build_prog() {
     else "$ROOT/nurl.sh" "$@" "$src" "$dst"; fi
 }
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# (under the checkout, the root every certify here runs from: a bundle names
+# its files relative to the program's root, and a file outside it certifies
+# nothing, AGORA-1032)
+mkdir -p "$ROOT/build"
+TMP="$(mktemp -d "$ROOT/build/nurl-cert-test.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
 fail=0
 pass=0
 ok()  { pass=$((pass + 1)); echo "  ok    $1"; }
@@ -1336,10 +1353,11 @@ else bad "a def fn<k> with a huge index: refused at once, the capabilities not m
 kfresh
 python3 - "$NC/k/Program.lean" <<'EOF3'
 import re, sys
-p = sys.argv[1]; t = open(p).read()
+p = sys.argv[1]; t = open(p, encoding="utf-8", newline="").read()
 k = len(re.findall(r"^def fn\d+ : Fn :=", t, re.M))
 t = t.replace("def P : Prog", "def fn%d : Fn :=\n  .letcall 0 999 [] .skip\n\ndef P : Prog" % k, 1)
-open(p, "w").write(t)
+# (newline="": the file's own LF ends, which Windows' text mode would make CRLF)
+open(p, "w", encoding="utf-8", newline="").write(t)
 EOF3
 krehash program_lean "$NC/k/Program.lean"
 kexpect "an unreached definition naming an undeclared function: refused" "the capabilities can be made again from the bundle: .*names one it does not declare"
@@ -1349,7 +1367,8 @@ kexpect "an unreached definition naming an undeclared function: refused" "the ca
 SL="$NC/sl"; mkdir -p "$SL/stdlib"
 for e in "$ROOT"/stdlib/*; do [ "$(basename "$e")" = caps.tsv ] || ln -s "$e" "$SL/stdlib/"; done
 grep -v $'^nurl_println\t' "$ROOT/stdlib/caps.tsv" > "$SL/stdlib/caps.tsv"
-"$C" certify "$NC/prints.nu" "${CA[@]}" --stdlib "$SL" --out "$NC/unk.cert" > "$NC/unk.out" 2>&1 || true
+# (from a root with no stdlib/ of its own: the checkout's is not this library)
+( cd "$NC" && "$C" certify prints.nu "${CA[@]}" --stdlib "$SL" --out "$NC/unk.cert" ) > "$NC/unk.out" 2>&1 || true
 if python3 - "$NC/unk.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1]))
@@ -1362,7 +1381,7 @@ sys.exit(0 if ok else 1)
 EOF3
 then ok "a runtime function the table does not class: no \"never\", its effects are not bounded"
 else bad "a runtime function the table does not class: no \"never\", its effects are not bounded"; grep -i "n.cap\|error" "$NC/unk.out" | head -5; fi
-"$C" verify "$NC/unk.cert" --formal "$ROOT/formal" > "$NC/unk.vout" 2>&1 \
+"$C" verify "$NC/unk.cert" --root "$NC" --stdlib "$SL" --formal "$ROOT/formal" > "$NC/unk.vout" 2>&1 \
     && ok "the ffi.unknown bundle verifies" || { bad "the ffi.unknown bundle verifies"; grep -v '^  ok' "$NC/unk.vout" | head -5; }
 # (k) an optional part's import Lean cannot load (a formal tree with no
 # built C.Caps): the claims are checked again alone and stand; N.cap is open
@@ -1482,9 +1501,184 @@ if ! "$C" verify "$NC/wutf.cert" --formal "$ROOT/formal" --binary "$NC/bad_utf8.
     ok "wasm import check: invalid UTF-8 import name fails closed"
 else bad "wasm import check: invalid UTF-8 import name fails closed"; cat "$NC/wutf.vout" | head -15; fi
 
+echo "== 3f. a package with dependencies, certified from its root; no machine's paths (AGORA-1032)"
+# A package's root holds deps/<name>/, as an installed package's does, and no
+# stdlib/: certify compiles from the root, where the build compiles, so the
+# dependency resolves there and the library from $NURL_STDLIB. Every file is
+# named relative to the root (the library stdlib/…): a bundle holds no path
+# of the machine it was made on.
+PK="$TMP/pkg"; mkdir -p "$PK/src" "$PK/deps/greet/src"
+cat > "$PK/deps/greet/src/greet.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+@ greet_len s who → i { ^ + ( nurl_str_len who ) 1 }
+EOF3
+cat > "$PK/src/main.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `deps/greet/src/greet.nu`
+@ main → i { ^ - ( greet_len `abc` ) 4 }
+EOF3
+( cd "$PK" && "$C" certify src/main.nu "${CA[@]}" --out "$PK/main.cert" ) > "$PK/out" 2>&1; prc=$?
+if [ "$prc" = 0 ] && [ -f "$PK/main.cert/manifest.json" ]; then ok "a package with a deps/ import certifies from its root"
+else bad "a package with a deps/ import certifies from its root (rc $prc)"; tail -5 "$PK/out"; fi
+# The dependency's function is the program's own (its file is deps/…), no
+# function of the library is (each is named stdlib/… and left out), and
+# every name in the bundle is relative to the root.
+if python3 - "$PK/main.cert/manifest.json" "$PK/main.cert/Program.core" <<'EOF3'
+import json, re, sys
+NAME = re.compile(r"^(?!.*(?:^|/)\.\.?(?:/|$))[^/\\:]+(?:/[^/\\:]+)*$")
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = {r["name"]: r["file"] for r in m["coverage"]["functions"]}
+files = {l.split("\t")[5] for l in open(sys.argv[2], encoding="utf-8") if l.startswith("fn\t")}
+srcs = [s["path"] for s in m["hashes"]["sources"]]
+names = [m["program"]["source"]] + srcs + list(rows.values()) + list(files)
+ok = (m["program"]["source"] == "src/main.nu" and "root" not in m["program"]
+      and rows.get("greet_len") == "deps/greet/src/greet.nu" and rows.get("main") == "src/main.nu"
+      and not any(f.startswith("stdlib/") for f in rows.values())
+      and "stdlib/core/string.nu" in files and "stdlib/core/string.nu" in srcs
+      and all(NAME.match(n) for n in names)
+      and all(isinstance(r["lines"], int) and r["lines"] >= 1 for r in m["coverage"]["functions"]))
+sys.exit(0 if ok else 1)
+EOF3
+then ok "names relative to the root: src/main.nu, deps/greet/…, stdlib/…; the library's functions left out; each function's lines"
+else bad "names relative to the root: src/main.nu, deps/greet/…, stdlib/…; the library's functions left out; each function's lines"; fi
+# No file of the bundle holds the checkout's path, in any spelling.
+leak=0
+spells=("$ROOT")
+[ "$WIN" = 1 ] && spells+=("$(cygpath -m "$ROOT")" "$(cygpath -w "$ROOT")")
+for spell in "${spells[@]}"; do
+    grep -rqiF -- "$spell" "$PK/main.cert" && leak=1
+done
+[ "$leak" = 0 ] && ok "no file of the bundle holds a path of the machine" || { bad "no file of the bundle holds a path of the machine"; grep -rliF -- "$ROOT" "$PK/main.cert"; }
+# The same package elsewhere (another directory, deeper) gives the same bytes.
+PK2="$TMP/elsewhere/a/b/pkg"; mkdir -p "$PK2"; cp -r "$PK/src" "$PK/deps" "$PK2/"
+( cd "$PK2" && "$C" certify src/main.nu "${CA[@]}" --out "$PK2/main.cert" ) > "$PK2.out" 2>&1
+same=1
+for f in manifest.json Program.core Program.lean Elab.lean; do
+    [ -e "$PK/main.cert/$f" ] || continue
+    cmp -s "$PK/main.cert/$f" "$PK2/main.cert/$f" || { same=0; echo "    differs: $f"; }
+done
+[ "$same" = 1 ] && ok "the same package in another directory: the same manifest, core IR and term, byte for byte" \
+    || bad "the same package in another directory: the same manifest, core IR and term, byte for byte"
+"$C" verify "$PK/main.cert" --root "$PK" --formal "$ROOT/formal" > "$PK/vout" 2>&1 \
+    && ok "the package's bundle verifies (--root)" || { bad "the package's bundle verifies (--root)"; grep -v '^  ok' "$PK/vout" | head -5; }
+( cd "$PK2" && "$C" verify "$PK/main.cert" --formal "$ROOT/formal" ) > "$PK/vout2" 2>&1 \
+    && ok "the bundle verifies against the other copy of the package, from its root" \
+    || { bad "the bundle verifies against the other copy of the package, from its root"; grep -v '^  ok' "$PK/vout2" | head -5; }
+( cd "$TMP" && "$C" verify "$PK/main.cert" --rebuild --root "$PK" --nurlc "$NURLC" --formal "$ROOT/formal" ) > "$PK/rout" 2>&1 \
+    && ok "the package's bundle verifies with --rebuild --root, run from another directory" \
+    || { bad "the package's bundle verifies with --rebuild --root, run from another directory"; grep -v '^  ok' "$PK/rout" | head -5; }
+# `--root ..` from a directory inside the root names that root (resolved by
+# the file system, not as text).
+mkdir -p "$PK/sub"
+( cd "$PK/sub" && "$C" certify "$PK/src/main.nu" --root .. "${CA[@]}" --out "$TMP/dotdot.cert" ) > "$TMP/dotdot.out" 2>&1
+cmp -s "$PK/main.cert/manifest.json" "$TMP/dotdot.cert/manifest.json" \
+    && ok "--root .. from inside the root: the same bundle" || { bad "--root .. from inside the root: the same bundle"; tail -3 "$TMP/dotdot.out"; }
+# `--root .` and `./src/main.nu` name the same program in the same root.
+( cd "$PK" && "$C" certify ./src/main.nu --root . "${CA[@]}" --out "$TMP/dots.cert" ) > "$TMP/dots.out" 2>&1
+cmp -s "$PK/main.cert/manifest.json" "$TMP/dots.cert/manifest.json" \
+    && ok "--root . and ./src/main.nu: the same bundle" || { bad "--root . and ./src/main.nu: the same bundle"; tail -3 "$TMP/dots.out"; }
+# Fail closed: a program outside its root, and an import that climbs out of
+# it, certify nothing; a bundle whose manifest names a machine's path does
+# not verify.
+echo '@ main → i { ^ 0 }' > "$TMP/outside.nu"
+if out=$(cd "$PK" && "$C" certify "$TMP/outside.nu" "${CA[@]}" --out "$TMP/outside.cert" 2>&1); then bad "a program outside its root certifies nothing"
+else case "$out" in *"does not lie under its root"*) ok "a program outside its root certifies nothing" ;; *) bad "a program outside its root certifies nothing ($out)" ;; esac; fi
+PK3="$TMP/pkg3"; mkdir -p "$PK3/src"
+echo '@ shared → i { ^ 0 }' > "$TMP/shared.nu"
+printf '$ `../../shared.nu`\n@ main → i { ^ ( shared ) }\n' > "$PK3/src/main.nu"
+if out=$(cd "$PK3" && "$C" certify src/main.nu "${CA[@]}" --out "$PK3/main.cert" 2>&1); then bad "an import that climbs out of the root certifies nothing"
+else case "$out" in *"outside the program's root: ../shared.nu"*) ok "an import that climbs out of the root certifies nothing" ;; *) bad "an import that climbs out of the root certifies nothing ($out)" ;; esac; fi
+# A root that holds a stdlib/ of its own (here one file of it): nurlc would
+# read it as the library's, and its body would be left out of the program.
+PK4="$TMP/pkg4"; mkdir -p "$PK4/src" "$PK4/stdlib/core"
+cp "$ROOT/stdlib/core/string.nu" "$PK4/stdlib/core/string.nu"
+printf '$ `stdlib/core/string.nu`\n@ main → i { ^ ( nurl_str_len `ab` ) }\n' > "$PK4/src/main.nu"
+if out=$(cd "$PK4" && "$C" certify src/main.nu "${CA[@]}" --out "$PK4/main.cert" 2>&1); then bad "a root with a stdlib/ of its own certifies nothing"
+else case "$out" in *"holds a stdlib/ of its own"*) ok "a root with a stdlib/ of its own certifies nothing" ;; *) bad "a root with a stdlib/ of its own certifies nothing ($out)" ;; esac; fi
+# --rebuild from such a root fails without running nurlc (a stub that
+# records each run stands in for it; a script runs as nurlc off Windows).
+if [ "$WIN" = 1 ]; then echo "  SKIP  --rebuild from a root with its own stdlib/ runs no nurlc: the stub is a shell script"
+else
+# (the package's own sources, so verify gets as far as --rebuild, and a
+# stdlib/ beside them)
+PK7="$TMP/pkg7"; mkdir -p "$PK7"; cp -r "$PK/src" "$PK/deps" "$PK7/"; cp -r "$PK4/stdlib" "$PK7/"
+printf '#!/bin/sh\necho run >> "%s"\nexit 1\n' "$TMP/stub.runs" > "$TMP/stub-nurlc"; chmod +x "$TMP/stub-nurlc"
+out=$("$C" verify "$PK/main.cert" --rebuild --root "$PK7" --nurlc "$TMP/stub-nurlc" --formal "$ROOT/formal" 2>&1); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$TMP/stub.runs" ] && printf '%s\n' "$out" | grep -q "FAIL  --rebuild: nurlc runs from the program's root"; then
+    ok "--rebuild from a root with its own stdlib/: refused, and nurlc is not run"
+else bad "--rebuild from a root with its own stdlib/: refused, and nurlc is not run (rc $rc, runs $(cat "$TMP/stub.runs" 2>/dev/null | wc -l))"; printf '%s\n' "$out" | grep -E 'FAIL|verif' | head -6; fi
+fi
+# A `stdlib/…` import a package's own directory satisfies beside the importer
+# (nurlc tries the importer's directory first), here under the name of a file
+# the library has too (core/pair.nu): the package's file is read, not the
+# library's, and it is the program's, named src/stdlib/…, translated and
+# proved with it, not left out as the library's nor stubbed.
+PK6="$TMP/pkg6"; mkdir -p "$PK6/src/stdlib/core"
+echo '@ shadow_fn → i { ^ 7 }' > "$PK6/src/stdlib/core/pair.nu"
+printf '$ `stdlib/core/pair.nu`\n@ main → i { ^ - ( shadow_fn ) 7 }\n' > "$PK6/src/main.nu"
+( cd "$PK6" && "$C" certify src/main.nu "${CA[@]}" --out "$PK6/main.cert" ) > "$PK6.out" 2>&1; src6=$?
+if [ "$src6" = 0 ] && python3 - "$PK6/main.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = {r["name"]: r for r in m["coverage"]["functions"]}
+srcs = [s["path"] for s in m["hashes"]["sources"]]
+sf = rows.get("shadow_fn", {})
+ok = (m["program"]["verdict"] == "accepted"
+      and sf.get("file") == "src/stdlib/core/pair.nu" and sf.get("status") == "proved"
+      and "src/stdlib/core/pair.nu" in srcs and "stdlib/core/pair.nu" not in srcs
+      and not any(l["id"].startswith("assumed-fn:") for l in m["ledger"]))
+sys.exit(0 if ok else 1)
+EOF3
+then ok "a stdlib/ beside the importer: the package's file (src/stdlib/core/pair.nu), not the library's, is the program's, proved with it"
+else bad "a stdlib/ beside the importer: the package's file (src/stdlib/core/pair.nu), not the library's, is the program's, proved with it (rc $src6)"; tail -3 "$PK6.out"; fi
+# Two files under one name: `deps/link/../x.nu` is `deps/x.nu` as text, but
+# the file system reads it through the symlink. nurlc stops. (On Windows a
+# path's `..` is resolved as text before any link is followed: no such pair.)
+if [ "$WIN" = 1 ]; then echo "  SKIP  two files under one name: Windows resolves .. as text"
+else
+PK5="$TMP/pkg5"; mkdir -p "$PK5/src" "$PK5/deps" "$PK5/other/inner"
+echo '@ x_a → i { ^ 1 }' > "$PK5/deps/x.nu"; echo '@ x_b → i { ^ 2 }' > "$PK5/other/x.nu"
+ln -s ../other/inner "$PK5/deps/link"
+printf '$ `deps/x.nu`\n$ `deps/link/../x.nu`\n@ main → i { ^ + ( x_a ) ( x_b ) }\n' > "$PK5/src/main.nu"
+out=$(cd "$PK5" && "$NURLC" --emit-core --list-sources=t src/main.nu 2>&1 >/dev/null); rc=$?
+if [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q "two source files go by the name 'deps/x.nu'"; then ok "two files under one name: nurlc stops"
+else bad "two files under one name: nurlc stops (rc $rc)"; printf '%s\n' "$out" | grep -v '^source:' | head -3; fi
+# a binary whose file name is not a plain one is not recorded
+cp "$PK/src/main.nu" "$TMP/bin:x"
+if out=$(cd "$PK" && "$C" certify src/main.nu "${CA[@]}" --binary "$TMP/bin:x" --out "$TMP/binx.cert" 2>&1); then bad "a --binary whose file name has a colon: refused"
+else case "$out" in *"not a plain file name"*) ok "a --binary whose file name has a colon: refused" ;; *) bad "a --binary whose file name has a colon: refused ($out)" ;; esac; fi
+fi
+cp -r "$PK/main.cert" "$TMP/empty.cert"
+python3 - "$TMP/empty.cert/manifest.json" <<'EOF3'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p, encoding="utf-8"))
+m["program"]["source"] = ""
+open(p, "w", encoding="utf-8", newline="").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF3
+if out=$("$C" verify "$TMP/empty.cert" --root "$PK" --formal "$ROOT/formal" 2>&1); then bad "a manifest with an empty program.source: refused"
+else printf '%s\n' "$out" | grep -q "FAIL  the bundle names no machine's paths" && ok "a manifest with an empty program.source: refused" \
+    || { bad "a manifest with an empty program.source: refused"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+cp -r "$PK/main.cert" "$TMP/abs.cert"
+python3 - "$TMP/abs.cert/manifest.json" "$PK" <<'EOF3'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p, encoding="utf-8"))
+m["program"]["source"] = sys.argv[2] + "/src/main.nu"
+open(p, "w", encoding="utf-8", newline="").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF3
+if out=$("$C" verify "$TMP/abs.cert" --root "$PK" --formal "$ROOT/formal" 2>&1); then bad "a manifest naming a machine's path: refused"
+else printf '%s\n' "$out" | grep -q "FAIL  the bundle names no machine's paths" && ok "a manifest naming a machine's path: refused" \
+    || { bad "a manifest naming a machine's path: refused"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+# The core IR of one program is the same bytes from the stdlib's root and
+# from a directory with no stdlib/ (the library then found by $NURL_STDLIB).
+CP="$ROOT/tools/ncore/certify/cursor_over_a_vec.nu"
+"$NURLC" --emit-core "$CP" > "$PK/a.core" 2> /dev/null
+( cd "$TMP" && "$NURLC" --emit-core "$CP" ) > "$PK/b.core" 2> /dev/null
+if [ -s "$PK/a.core" ] && cmp -s "$PK/a.core" "$PK/b.core" && grep -q $'^fn\t.*\tstdlib/core/vec.nu\t' "$PK/a.core"; then
+    ok "the core IR names the library's files stdlib/… from any working directory"
+else bad "the core IR names the library's files stdlib/… from any working directory"; diff "$PK/a.core" "$PK/b.core" | head -4; fi
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json <<'EOF2'
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0

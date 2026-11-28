@@ -76,44 +76,64 @@ programs() {
                 echo "$b $f"
             done ;;
         packages)
-            for f in packages/*/src/main.nu; do echo "$(basename "$(dirname "$(dirname "$f")")") $ROOT/$f"; done ;;
+            # (each from its own root, $OUT/roots/<name>, made by pkg_roots)
+            for f in packages/*/src/main.nu; do echo "$(basename "$(dirname "$(dirname "$f")")") src/main.nu"; done ;;
     esac
 }
 
 # A package imports its dependencies as `deps/<name>/…`, which nurlc looks
-# up in the working directory too: the packages are certified from a
-# directory whose `deps/` links every in-tree package under its manifest
-# name, as an installed package's root has them (tools/tree_sweep.sh does
-# the same). On Windows a link is a directory junction, which needs no
-# privilege.
+# up in the working directory: each package is certified from a root of its
+# own, as an installed package's, whose `src` is the package's and whose
+# `deps/` links every in-tree package under its manifest name
+# (tools/tree_sweep.sh links them the same way). A bundle names its files
+# relative to that root (src/main.nu, deps/<name>/…), never by a path of
+# this machine (AGORA-1032). On Windows a link is a directory junction,
+# which needs no privilege.
 link_dir() {
     case "$(uname -s)" in
         MINGW*|MSYS*|CYGWIN*) cmd //c mklink //J "$(cygpath -w "$1")" "$(cygpath -w "$2")" > /dev/null ;;
         *) ln -sfn "$2" "$1" ;;
     esac
 }
-pkg_root() {
-    local r="$OUT/pkgroot" pd name
-    mkdir -p "$r/deps"
+pkg_roots() {
+    local d="$OUT/deps" pd name f n
+    mkdir -p "$d" "$OUT/roots"
     for pd in packages/*/; do
         pd="${pd%/}"; pd="${pd#packages/}"
         [ -f "packages/$pd/nurl.toml" ] || continue
         name="$(sed -n 's/^name[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "packages/$pd/nurl.toml" | head -1)"
-        [ -n "$name" ] && [ ! -e "$r/deps/$name" ] && link_dir "$r/deps/$name" "$ROOT/packages/$pd"
+        [ -n "$name" ] && [ ! -e "$d/$name" ] && link_dir "$d/$name" "$ROOT/packages/$pd"
     done
-    echo "$r"
+    # (a root holds what the package holds, its nurl.toml among them, which
+    # `( pkg_version )` reads; directories linked, files copied, and its
+    # deps/ the shared one)
+    local e b
+    for f in packages/*/src/main.nu; do
+        n="$(basename "$(dirname "$(dirname "$f")")")"
+        mkdir -p "$OUT/roots/$n"
+        for e in "$ROOT/packages/$n"/*; do
+            b="$(basename "$e")"
+            [ "$b" = deps ] && continue
+            [ -e "$OUT/roots/$n/$b" ] && continue
+            if [ -d "$e" ]; then link_dir "$OUT/roots/$n/$b" "$e"; else cp "$e" "$OUT/roots/$n/$b"; fi
+        done
+        [ -e "$OUT/roots/$n/deps" ] || link_dir "$OUT/roots/$n/deps" "$d"
+    done
 }
 
 table="$OUT/table.md"
 : > "$table"
 for c in "${corpora[@]}"; do
     mkdir -p "$OUT/$c"
-    wd="$ROOT"
-    [ "$c" = packages ] && wd="$(pkg_root)"
-    # (xargs appends `<name> <source>` as $4 and $5)
-    programs "$c" | ( cd "$wd" && xargs -P "$JOBS" -L 1 sh -c \
-        '[ -f "$1/$4.cert/manifest.json" ] || "$0" certify "$5" --out "$1/$4.cert" --nurlc "$2" --formal "$3" > "$1/$4.log" 2>&1; :' \
-        "$CERT" "$OUT/$c" "$NURLC" "$ROOT/formal" ) 2>/dev/null || true
+    roots=""
+    [ "$c" = packages ] && { pkg_roots; roots="$OUT/roots"; }
+    # (xargs appends `<name> <source>` as $6 and $7: names of the checkout's
+    # files, with no space. A program is certified from $5/<name> when $5 is
+    # given (a package's own root), else from the checkout, $4. The
+    # directories are fixed arguments, so a space in them stays in one.)
+    programs "$c" | xargs -P "$JOBS" -L 1 sh -c \
+        '[ -f "$1/$6.cert/manifest.json" ] || { if [ -n "$5" ]; then cd "$5/$6"; else cd "$4"; fi && "$0" certify "$7" --out "$1/$6.cert" --nurlc "$2" --formal "$3"; } > "$1/$6.log" 2>&1; :' \
+        "$CERT" "$OUT/$c" "$NURLC" "$ROOT/formal" "$ROOT" "$roots" 2>/dev/null || true
     "$CERT" coverage "$OUT/$c" | sed "1s|^### .*|### $c|" >> "$table"
     # A program with no bundle is counted and named, not left out: nurl-cert
     # stopped before its manifest (it does not compile, say); its log is
