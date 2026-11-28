@@ -148,6 +148,17 @@ theorem vec_free_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
       show A2.upd m.alloc d false = upd h.live d false
       rw [ha.1]; rfl
 
+private theorem freesL_int_eq {a a' : Nat → Bool} {ds : List A2.Val}
+    (hfr : A2.FreesL a ds a') (hint : ∀ e ∈ ds, ∃ k, e = .int k) : a' = a := by
+  induction ds generalizing a with
+  | nil => cases hfr; rfl
+  | cons e rest ih =>
+    cases hfr with
+    | cons hf hrest =>
+      obtain ⟨k, rfl⟩ := hint e (by simp)
+      cases hf
+      exact ih hrest (fun x hx => hint x (by simp [hx]))
+
 theorem vec_clear_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : RVec} {es : List A2.Val}
     {b : Bool} {x o : A2.Var} {T T' : A2.Val} {t : A2.Ty} {c d : Nat} {a' : Nat → Bool}
     (ha : Agree2 m h) (hr : Rep h v es)
@@ -156,10 +167,15 @@ theorem vec_clear_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : RVec
     (hrepl : A2.Repl (.node t c d es) (.node t c d []) T T') :
     ∃ v', truncate h v 0 = some (true, es, v') ∧ Rep h v' [] ∧ v'.data = v.data ∧ Agree2 m h ∧
       A2.Step P m (.edit b x (.trunc (.lit 0)))
-        (.ok ({ m with alloc := a' }.set o ⟨true, some T'⟩) .skip) := by
+        (.ok ({ m with alloc := a' }.set o ⟨true, some T'⟩) .skip) ∧
+      ((∀ e ∈ es, ∃ k, e = .int k) →
+        Agree2 ({ m with alloc := a' }.set o ⟨true, some T'⟩) h) := by
   obtain ⟨v', ht, hr', hd, _⟩ := truncate_ok (n := 0) hr (Nat.zero_le _)
-  refine ⟨v', by simpa using ht, by simpa using hr', hd, ha, ?_⟩
-  exact A2.Step.editTrunc A2.Eval.lit hno (by simpa using hfr) (by simpa using hrepl)
+  refine ⟨v', by simpa using ht, by simpa using hr', hd, ha,
+    A2.Step.editTrunc A2.Eval.lit hno (by simpa using hfr) (by simpa using hrepl),
+    fun hint => ?_⟩
+  have heq : a' = m.alloc := freesL_int_eq hfr hint
+  exact ⟨by show a' = h.live; rw [heq, ha.1], ha.2⟩
 
 theorem vec_truncate_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : RVec} {es : List A2.Val}
     {b : Bool} {x o : A2.Var} {i : A2.Expr} {n : Nat} {T T' : A2.Val} {t : A2.Ty} {c d : Nat}
@@ -172,9 +188,13 @@ theorem vec_truncate_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {v : R
     ∃ v', truncate h v n = some (true, es.drop n, v') ∧ Rep h v' (es.take n) ∧
       v'.data = v.data ∧ es.take n ++ es.drop n = es ∧ Agree2 m h ∧
       A2.Step P m (.edit b x (.trunc i))
-        (.ok ({ m with alloc := a' }.set o ⟨true, some T'⟩) .skip) := by
+        (.ok ({ m with alloc := a' }.set o ⟨true, some T'⟩) .skip) ∧
+      ((∀ e ∈ es.drop n, ∃ k, e = .int k) →
+        Agree2 ({ m with alloc := a' }.set o ⟨true, some T'⟩) h) := by
   obtain ⟨v', ht, hr', hd, hsp⟩ := truncate_ok (n := n) hr hn
-  exact ⟨v', ht, hr', hd, hsp, ha, A2.Step.editTrunc he hno hfr hrepl⟩
+  refine ⟨v', ht, hr', hd, hsp, ha, A2.Step.editTrunc he hno hfr hrepl, fun hint => ?_⟩
+  have heq : a' = m.alloc := freesL_int_eq hfr hint
+  exact ⟨by show a' = h.live; rw [heq, ha.1], ha.2⟩
 
 theorem vec_reserve_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} (n : Nat)
     (ha : Agree2 m h) (hw : h.WF) (hr : Rep h v es) :
