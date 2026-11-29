@@ -1210,6 +1210,14 @@ example :
 #print axioms D.checkCFGs_sound
 #print axioms D.checkCFG_prefix_sound
 #print axioms D.checkCFGs_prefix_sound
+#print axioms D.walkOps_pathPre
+#print axioms D.walkRet_pathIn
+#print axioms D.refutesPre_sound
+#print axioms D.refutesRet_sound
+#print axioms D.refutesPre_no_witness
+#print axioms D.refutesRet_no_witness
+#print axioms D.walkOpsB_walkOps
+#print axioms D.refutesKeep_sound
 #print axioms D.wBranch_safe
 #print axioms D.wJournal_safe
 -- Phase D4: simulation tie between D's concrete frame and A2's per-frame semantics (D/Tie.lean, AGORA-1017)
