@@ -3220,6 +3220,33 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
         ⟨(S.liftE y Ey).ty, .own, true, [], (S.liftE y Ey).held, false, false, false, false⟩ := by
       simp [liftE, hrb, liftMode, rds, hos, S.heldA_own hos, show Mode.ownSlot .own = true from rfl]
     rw [he]; exact EntryWeaker.refl _
+  | @takeS y Ey b hy hl hty hhv hcan hdb hyF _ hds =>
+    -- AGORA-1054: as `take`'s, an `inout .replace` parameter's take is its
+    -- caller's owner's; the payload is `taker`'s
+    have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
+    have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
+    have hos := hcan.ownSlot
+    have hrb : Ey.mode ≠ .rootb := fun e => by rw [e] at hos; cases hos
+    have hm3' : Ey.mode = .own ∨ Ey.mode = .inout .replace ∨ Ey.mode = .bor := by
+      rcases canDo_replace_cases hcan with e | e
+      · exact Or.inl e
+      · exact Or.inr (Or.inl e)
+    have hvt : (Ty.sum .int b).holdsView = false := by simp [Ty.holdsView, hhv]
+    have hal : Allowed S .replace false y := by
+      have := allowed_canDo' hab hy hcan
+      rwa [hty, show (Ty.sum .int b).elem = .sum .int b from rfl, hvt] at this
+    have hctx : S.canon (setE (kill .replace false y Γa) y ⟨Ey.ty, Ey.mode, true, [], [], false, false, false, false⟩) =
+        setE (kill .replace false (S.ρ y) (S.canon Γa)) (S.ρ y)
+          ⟨(S.subE (S.liftE y Ey)).ty, (S.subE (S.liftE y Ey)).mode, true, [], [], false, false, false, false⟩ := by
+      rw [canon_setEs h _ hpy, canon_kill h hab hal hpy (hab.notReg hy (fun h' => by have := hcan.ownSlot; rw [h'] at this; cases this)),
+        subE_ty, subE_mode, liftE_ty y hrb, liftE_mode y hrb]
+      congr 1
+      simp [subE, liftE, hrb, rds, hos, ownHeld, hty, hvt]
+    rw [hctx]
+    exact ⟨_, RhsT.takeS hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty y hrb]; exact hty) hhv
+      (by rw [subE_mode, liftE_mode y hrb]; exact canDo_lift hcan) (by simp [liftE, hrb, hdb]) (h.Fcout y)
+      (NoPin.lift h hab (bnd_replace hab hy hm3')) (DtorSafe.canon h hal hds),
+      fun x => by rw [S.compE_subE]; exact S.subE_weaker (compE_lift h hab hy b x)⟩
   | @copyRoot y Ey hy hl hm =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
@@ -6141,6 +6168,9 @@ theorem RhsT.absOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
   | @taker y Ey _ _ hy _ hm _ _ _ =>
     exact (hab.kill _ _ _).setE' hab hy rfl rfl (by rw [hm]; simp) (fun hf => absurd hf (by simp [hm]))
   | @take y Ey _ hy _ _ _ hcan =>
+    exact (hab.kill _ _ _).setE' hab hy rfl rfl
+      (fun e => by have := hcan.ownSlot; rw [e] at this; cases this) (fun _ => ⟨rfl, rfl⟩)
+  | @takeS y Ey _ hy _ _ _ hcan =>
     exact (hab.kill _ _ _).setE' hab hy rfl rfl
       (fun e => by have := hcan.ownSlot; rw [e] at this; cases this) (fun _ => ⟨rfl, rfl⟩)
   | _ => exact hab

@@ -2218,6 +2218,92 @@ theorem rhs_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : R
       obtain ⟨E0, h0, rfl⟩ := hr
       simp [h0]
 
+/-- AGORA-1054: a take out of an option's place (`RhsT.takeS`,
+    `EvalR.takeS`): the whole value moves out (`rhs_move`), `y` is given
+    `none` (`inl 0`, a value that owns no address, `out_ownNoView`), and the
+    payload is what `taker` makes of the moved value (`out_part`). -/
+theorem rhs_takeS {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    {y : Var} {E : Entry} {b : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .sum .int b)
+    (hhv : b.holdsView = false)
+    (hcan : canDo E.mode .replace) (hyF : y ∉ F) (hno : NoHeld Γ y) (hpin : NoPin Γ y)
+    (hds : DtorSafe Γ .replace false y)
+    {p : Val} (hT : m.st y = some ⟨true, some (.inr p)⟩) :
+    RhsPost m (m.set y ⟨true, some (.inl (.int 0))⟩) Γ
+      (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩) F ∧
+    RhsOut (m.set y ⟨true, some (.inl (.int 0))⟩)
+      (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
+      (compE E b) p p.owns := by
+  have hm : E.mode = .own := by
+    rcases hcan with h | ⟨b', h, _⟩
+    · exact h
+    · exact absurd h (hi.noInout y E b' hy)
+  have hok : (Ty.sum .int b).ok = true := by have := hi.tyok hy; rwa [hty] at this
+  -- the move of the whole value
+  obtain ⟨post1, out1⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none hno _ _) hT hds
+  let m1 := m.set y ⟨true, none⟩
+  let Γ1 := setE (kill .replace false y Γ) y { E with live := false, dtor := false }
+  have hy1 : Γ1 y = some { E with live := false, dtor := false } := by simp [Γ1, setE]
+  have hanch1 : RootbAnch Γ1 F := hanch_of hanch post1.cmode post1.rootb
+  -- `none`: an `inl 0`, which owns no address and holds no view
+  have hvf0 : (Ty.sum .int b).holdsView = false := by simp [Ty.holdsView, hhv]
+  have hw0 : WFv (Ty.sum .int b) (.inl (.int 0)) := WFv.inl WFv.int
+  have out2 : RhsOut m1 Γ1 ⟨.sum .int b, .own, true, [], [], false, false, false, false⟩
+      (.inl (.int 0)) true :=
+    out_ownNoView hok hvf0 (fun u k q h => by cases h with | inl h => cases h) (by simp [Ty.owning]) hw0
+      (by simp [Val.ids]) (by simp [Val.ids]) (by simp [Val.ids]) (by simp [Val.ids])
+  have hds1 : DtorSafe Γ1 .replace false y := (hds.kill _ _ _).setE_off rfl
+  have post3 := assign_post hanch1 hy1 hyF (NoHeld.of_rootb hno post1.cmode post1.rootb) (Or.inl ⟨hm, rfl⟩)
+    (RhsPost.same post1.inv) out2 ⟨rfl, rfl⟩ (by rw [hty]) (by simp [roots, Entry.vdeps, Mode.ownSlot])
+    (by simp [m1] : m1.st y = some ⟨true, none⟩) DropSlot.moved (hpin.of post1.cmode post1.rootb) hds1
+  have hmem : ({ m1 with alloc := m1.alloc }.set y ⟨true, some (.inl (.int 0))⟩) =
+      m.set y ⟨true, some (.inl (.int 0))⟩ := by
+    simp only [m1, Mem.set]; congr 1; funext v; simp only [upd]; split <;> simp [*]
+  have hctx : setE (kill .replace false y Γ1) y
+        { (⟨.sum .int b, .own, true, [], [], false, false, false, false⟩ : Entry) with mode := E.mode } =
+      setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩ := by
+    funext v
+    by_cases hv : v = y
+    · subst hv; simp [Γ1, setE, hty]
+    · simp only [Γ1, setE, upd_ne _ _ hv, kill]
+      cases Γ v <;> simp [killE_idem]
+  simp only at post3
+  rw [hmem, hctx] at post3
+  refine ⟨post1.trans post3, ?_⟩
+  -- the moved value, where `y` holds `none` (the store is `m1`'s but at `y`)
+  let m3 := m.set y ⟨true, some (.inl (.int 0))⟩
+  have hb3 : m3.blk = m1.blk := rfl
+  obtain ⟨_, hwv, _, hnd, hal1, hdis1, hsf, hnp1⟩ := out1.valOwn rfl
+  have hnint : E.ty ≠ .int := by rw [hty]; simp
+  have hvfE : E.ty.holdsView = false := by rw [hty]; exact hvf0
+  have out3 : RhsOut m3 (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
+      ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩ (.inr p) true := by
+    refine ⟨rfl, Or.inl rfl, rfl, out1.tyok, fun hn r hr => post3.root (out1.wf hn r hr),
+      fun _ => ⟨by rw [hty]; rfl, hwv, ViewsOK.none hvfE _ _,
+        hnd, fun i hi' => hal1 i hi', fun x U hU i hi' hiU => ?_, hsf, fun i hi' hp => hnp1 i hi' hp⟩,
+      (fun h => by cases h), fun _ => ?_, out1.held, out1.pkgs, (fun _ => (out1.shares rfl).of_blk hb3),
+      fun i hn => by
+        obtain ⟨_, o, l, hv⟩ := hn.own rfl
+        exact absurd hv (hwv.noView hvfE)⟩
+    · rcases ownedAt_set.mp hU with ⟨_, h⟩ | ⟨hxy, h⟩
+      · cases h; simp [Val.ids] at hiU
+      · exact hdis1 x U (ownedAt_set.mpr (Or.inr ⟨hxy, h⟩)) i hi' hiU
+    · refine (out1.names (Or.inl hnint)).transport (fun r Er hrE hr hl' hh' ho' => ?_) (fun _ h => h)
+      by_cases hry : r = y
+      · subst hry; simp [setE] at hr; rw [← hr] at hl'; simp at hl'
+      · refine ⟨Er, ?_, hl', hh', rfl, rfl⟩
+        simp only [setE, upd_ne _ _ hry, kill]
+        simp only [setE, upd_ne _ _ hry, kill, Option.map_eq_some_iff] at hr
+        obtain ⟨E0, h0, rfl⟩ := hr
+        simp [h0]
+  -- the payload, as `taker` makes it
+  obtain ⟨hok2, hne, hwf, hvi, hai⟩ := take_facts (G := fun _ => False) (Or.inl hty) (hi.tyok hy)
+  have hw := hwf _ hwv
+  cases hw with
+  | inr hwb =>
+    exact out_part out3 hne hwb (Sub.inr (Sub.refl _))
+      (fun s x h => hvi _ s x (ViewIn.inr h)) (by simp) hok2.2
+      (fun u k q h => hai _ u k q (ArcIn.inr h))
+
 theorem idsL_replicate_int (n k : Nat) : idsL (List.replicate n (Val.int k)) = [] := by
   induction n with
   | zero => rfl
@@ -2650,9 +2736,14 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       obtain ⟨⟨bl', hbl', hrd⟩, _⟩ := hi.lends_val ha hl hty hv
       rw [hbl'] at hbk; cases hbk; rw [hrd]
       exact ⟨RhsPost.same hi, out_arcGet hi ha hl hty hhv hfn hv⟩
-  | take hy hl hty hhv hcan _ hyF hpin hds =>
+  | @take y E t hy hl hty hhv hcan _ hyF hpin hds =>
     cases he with
     | take hT => exact rhs_take hi hanch hy hl hty hhv hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hpin hds hT
+    | takeS hT => exact (hi.take_vec_inr hy hl hty hcan hT).elim
+  | @takeS y E b hy hl hty hhv hcan _ hyF hpin hds =>
+    cases he with
+    | take hT => exact (hi.takeS_node hy hl hty hcan hT).elim
+    | takeS hT => exact rhs_takeS hi hanch hy hl hty hhv hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hpin hds hT
 
 /-- `= x r`: the right-hand side runs, `x`'s old value is dropped, and `x`
     takes the new one. -/

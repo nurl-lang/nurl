@@ -160,6 +160,16 @@ theorem TakeVal.capsInp {m m1 : Mem} {y : Var} {v : Val} {w : Var} (ht : TakeVal
   | own hv => exact ⟨h.slot hv, h.set (fun _ e => by cases e)⟩
   | bor hv => exact ⟨h.slot hv, h⟩
 
+/-- AGORA-1054: `none` (`inl 0`, what a take leaves in an option's place)
+    holds no package and no handle: every part of it keeps the clause. -/
+theorem ValCapsInp.inl0 {w : Var} : ∀ n, Sub n (Val.inl (Val.int 0)) → ValCapsInp n w := by
+  intro n hn
+  cases hn with
+  | refl =>
+    exact ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he)
+      (fun e hc => by cases hc with | inl => exact ValCapsInp.int _ w)
+  | inl hs => cases hs; exact ValCapsInp.int _ w
+
 /-- **What a right-hand side yields, and the store it leaves, keep the
     clause at a root that is none of its variables.** -/
 theorem EvalR.capsInp {m m1 : Mem} {Γ : Ctx} {r : Rhs} {v : Val} {o : Bool} {w : Var}
@@ -218,6 +228,11 @@ theorem EvalR.capsInp {m m1 : Mem} {Γ : Ctx} {r : Rhs} {v : Val} {o : Bool} {w 
   | getr hv => exact ⟨((h.slot hv).child Child.inr).lend, h⟩
   | takel hv => exact ⟨(h.slot hv).child Child.inl, h.set (fun _ e => by cases e)⟩
   | taker hv => exact ⟨(h.slot hv).child Child.inr, h.set (fun _ e => by cases e)⟩
+  | takeS hv =>
+    -- AGORA-1054: the payload is the option's; the place keeps `inl 0`
+    refine ⟨(h.slot hv).child Child.inr, h.set (fun V e => ?_)⟩
+    cases e
+    exact ValCapsInp.inl0 _ (Sub.refl _)
   | pack h1 =>
     -- a closure literal's captures are the right-hand side's variables
     obtain ⟨hv, hm1⟩ := h1.capsInp h

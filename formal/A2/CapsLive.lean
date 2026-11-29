@@ -78,6 +78,7 @@ theorem RhsT.liveBack {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : 
   | lockRestore _ _ _ hy _ _ hpa => exact hpa.liveBack
   | @takel y Ey _ _ hy _ _ _ _ _ => exact (LiveBack.kill Γ .replace false _).setDead _ _ rfl
   | @take y Ey hl hy => exact (LiveBack.kill Γ .replace false _).setLive hy (by assumption) _
+  | @takeS y Ey hb hy => exact (LiveBack.kill Γ .replace false _).setLive hy (by assumption) _
   | @taker y Ey _ _ hy _ _ _ _ _ => exact (LiveBack.kill Γ .replace false _).setDead _ _ rfl
   | _ => exact LiveBack.refl Γ
 
@@ -478,6 +479,11 @@ theorem RhsT.liveCapsSt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
       refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
       cases hc with | elem he => simp at he
     | child he _ => simp at he
+  case takeS =>
+    -- AGORA-1054: the place keeps `inl 0`, which holds no package and no handle
+    refine LiveCaps.set h' (fun V e => ?_)
+    cases e
+    exact ⟨ValCapsInp.inl0, fun c hc => by cases hc with | inl hs => cases hs⟩
   all_goals first
     | exact h'
     | exact h'.set_none _ _
@@ -820,6 +826,7 @@ theorem RhsT.liveCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
     | (cases hc with | child he _ => simp at he)
     | exact h.tgt hM (by assumption) (by assumption) (by assumption) hc
     | exact (hM.slot_no_href (by assumption) hc).elim
+    | exact (hM.slot_no_href (by assumption) (Sub.inr hc)).elim
 
 /-- A node in the slots a typed right-hand side leaves was in the slots
     before, or is clean (the read slot shrunk, or given an empty node). -/
@@ -874,6 +881,17 @@ theorem RhsT.st_back {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry
         refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
         cases hc with | elem he => simp at he
       | child he _ => simp at he
+    | takeS hv => exact hset _ _ _ ValCapsInp.inl0 x t n hx hsn
+  case takeS =>
+    cases he with
+    | take hv =>
+      refine hset' _ _ _ (fun n hsn => ?_) rfl x t n hx hsn
+      cases hsn with
+      | refl =>
+        refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
+        cases hc with | elem he => simp at he
+      | child he _ => simp at he
+    | takeS hv => exact hset _ _ _ ValCapsInp.inl0 x t n hx hsn
   case pair =>
     cases he with
     | pair h1 h2 =>
@@ -1772,6 +1790,10 @@ theorem RhsT.frameCapsSt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
   case pack =>
     obtain ht : TakeVal _ _ _ _ := by assumption
     exact ht.frameCaps h
+  case takeS =>
+    refine FrameCaps.set h (fun V e => ?_)
+    cases e
+    exact ⟨ValCapsInp.inl0, fun c hc => by cases hc with | inl hs => cases hs⟩
   all_goals first
     | exact h
     | exact h.set_none _ _
@@ -1913,6 +1935,7 @@ theorem RhsT.readsCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
     | (cases hc with | child he _ => simp at he)
     | exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).2 _ hc
     | exact (hM.slot_no_href (by assumption) hc).elim
+    | exact (hM.slot_no_href (by assumption) (Sub.inr hc)).elim
 
 
 theorem RhsT.readsSt_back {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry} {Γ1 : Ctx}
@@ -1967,6 +1990,17 @@ theorem RhsT.readsSt_back {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
         cases hc with | elem he => simp at he
       | child he _ => simp at he
+    | takeS hv => exact hset _ _ _ ValCapsInp.inl0 x t n hx hsn
+  case takeS =>
+    cases he with
+    | take hv =>
+      refine hset' _ _ _ (fun n hsn => ?_) rfl x t n hx hsn
+      cases hsn with
+      | refl =>
+        refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
+        cases hc with | elem he => simp at he
+      | child he _ => simp at he
+    | takeS hv => exact hset _ _ _ ValCapsInp.inl0 x t n hx hsn
   case pair =>
     cases he with
     | pair h1 h2 =>

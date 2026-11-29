@@ -103,6 +103,7 @@ theorem EvalR.borFree {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
   | getr _ => exact ⟨hb, fun _ => lendOf_ids _⟩
   | takel _ => exact ⟨hb.set _ (SlotFree.own _), fun h => ids_nonNode h⟩
   | taker _ => exact ⟨hb.set _ (SlotFree.own _), fun h => ids_nonNode h⟩
+  | takeS _ => exact ⟨hb.set _ (SlotFree.own _), fun h => ids_nonNode h⟩
   | pack h1 => exact ⟨(TakeVal.borFree h1 hb).1, fun h => by cases h⟩
   | arcNew h1 _ => exact ⟨((TakeVal.borFree h1 hb).1).of_st rfl, fun h => by cases h⟩
   | lockNew h1 _ => exact ⟨((TakeVal.borFree h1 hb).1).of_st rfl, fun h => by cases h⟩

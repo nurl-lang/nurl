@@ -163,6 +163,12 @@ theorem EvalR.ownedId {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
   | taker hy =>
     exact ⟨fun _ i hi => .inl (OwnedId.of_slot hy (by simpa using hi)),
       fun i hi => .inl (OwnedId.set_none hi)⟩
+  -- AGORA-1054: the payload was the option's; `inl 0` owns no address
+  | takeS hy =>
+    refine ⟨fun _ i hi => .inl (OwnedId.of_slot hy (by simpa using hi)), fun i hi => ?_⟩
+    rcases OwnedId.set_some hi with ⟨_, h⟩ | h
+    · simp [Val.ids] at h
+    · exact .inl h
   | pack h1 =>
     obtain ⟨a1, b1⟩ := TakeVal.ownedId h1 hb
     exact ⟨fun _ i hi => .inl (a1 i (by simpa using hi)), fun i hi => .inl (b1 i hi)⟩

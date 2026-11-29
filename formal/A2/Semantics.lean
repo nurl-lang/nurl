@@ -970,6 +970,16 @@ inductive EvalR (m : Mem) : Rhs → RRes → Prop
       EvalR m (.take y) (.ok (.node t c d es) true
         (({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 } : Mem).set y
           ⟨true, some (.node t m.nid (m.nid + 1) [])⟩))
+  /-- AGORA-1054: ... and out of an option's place: its payload moves out,
+      owned (as `taker`'s does), and the slot keeps `none` (`inl 0`), so `y`
+      stays live — the code of nurlc's run-once closure, which gives a
+      capture away and marks it taken in its environment.  Taken already, the
+      take panics (`takeSP`), as a later run does (`core_capture_taken`). -/
+  | takeS {y : Var} {v : Val} :
+      m.st y = some ⟨true, some (.inr v)⟩ →
+      EvalR m (.take y) (.ok v v.owns (m.set y ⟨true, some (.inl (.int 0))⟩))
+  | takeSP {y : Var} {v : Val} :
+      m.st y = some ⟨true, some (.inl v)⟩ → EvalR m (.take y) .panic
 
 /-! ### Calls
 

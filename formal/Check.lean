@@ -1250,3 +1250,7 @@ example :
 #print axioms A2.GiveWitness.exit_gives_back
 #print axioms C.GiveWitness.leftByBreak_typed
 #print axioms C.GiveWitness.freedThenLeft_refused
+-- a run-once closure: its code takes the capture out of its environment, an option (C/TakeSWitness.lean, AGORA-1054)
+#print axioms C.TakeSWitness.once_typed
+#print axioms C.TakeSWitness.once_entry_ok
+#print axioms C.TakeSWitness.lent_refused

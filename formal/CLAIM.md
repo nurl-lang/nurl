@@ -554,6 +554,17 @@ the LLVM / C11 memory model rather than redefining it.
   empties the slot on exactly the runs the callee takes it is phase C / D.
   A `Vec` of views handed on this way, and a library handle (a cell share,
   not a `Vec`), stay outside the claim.
+
+  A run-once closure is inside the claim (AGORA-1054): a closure whose body
+  gives its capture to a `sink` owns it in its environment and marks it
+  taken there where it gives it away; a later run that uses it panics
+  (agora #463). A2 has the step: the environment is an option of the
+  capture, the closure's code takes it `inout .replace`, and a take out of
+  an option's place (`RhsT.takeS`, `EvalR.takeS`) moves the payload out,
+  leaves `none`, and panics on `none` (`C/TakeSWitness.lean`,
+  `A2/TAKE_DESIGN.md`). The translation gives this form to a closure of
+  one capture read once, in its body's first statement; any other run-once
+  closure is translated as before and refused by the checker.
 - **A3** *(proven)* — the theorem with threads: a well-typed program has no data
   race. Proven under sequential consistency, where a race is two threads'
   next steps touching one address, one of them writing, not both atomic.
