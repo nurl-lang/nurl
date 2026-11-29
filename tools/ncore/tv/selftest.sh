@@ -43,8 +43,10 @@ if [ "\$1" = tv ]; then
   out="\$("$NURL_CERT" "\$@" --refute-lean "\$f")"; rc=\$?
   printf '%s\n' "\$out"
   # every refusal of this run must come with a theorem: its count, recorded
-  n=\$(printf '%s\n' "\$out" | tail -1 | sed -n 's/.*mismatch \([0-9][0-9]*\).*/\1/p')
-  if [ "\${n:-0}" -gt 0 ]; then echo "\$n" > "\$f.expect"; else rm -f "\$f"; fi
+  n=\$(printf '%s\n' "\$out" | tail -1 | sed -n 's/^validated [0-9]*, unsupported [0-9]*, mismatch \([0-9][0-9]*\).*/\1/p')
+  # no summary (the refutation not written, a crash): a sentinel the gate checks
+  [ -n "\$n" ] || { printf '%s\n' "\$*" > "\$f.broken"; n=0; }
+  if [ "\$n" -gt 0 ]; then echo "\$n" > "\$f.expect"; else rm -f "\$f"; fi
   exit \$rc
 fi
 exec "$NURL_CERT" "\$@"
@@ -694,6 +696,10 @@ bmut a_copy_through_a_long_chain_from_a_tracked_slot "a raw free, copy or destru
   'if ($0 ~ /call void @__dropif_String\(/) { print "  %d0 = getelementptr i8, ptr " BS ", i64 0"; for (i = 1; i <= 20; i++) printf "  %%d%d = getelementptr i8, ptr %%d%d, i64 1\n", i, i - 1; print "  call void @llvm.memcpy.p0.p0.i64(ptr %d20, ptr %d20, i64 0, i1 false)" } print'
 
 # The Lean route of every refusal (AGORA-1056)
+for br in "$REF_DIR"/*.broken; do
+  [ -e "$br" ] || continue
+  echo "FAIL: a tv run printed no summary, so its refusals were not counted: $(cat "$br")"; fail=1
+done
 refuted=0; prot=0; expected=0
 for ex in "$REF_DIR"/*.expect; do
   [ -e "$ex" ] || continue

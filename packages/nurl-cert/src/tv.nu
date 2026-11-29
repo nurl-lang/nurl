@@ -2828,6 +2828,8 @@ $ `tv_core.nu`
                                     } {
                                         // Unknown bool (`maybe` or `live` at join): conditional `OP_DROP`
                                         ? == sk SS_REL {
+                                            // the second release is in the graph: it fails as a step
+                                            ( vec_push [TvOp] ops @ TvOp { OP_DROP si 0 } )
                                             ^ ( __tv_res_mis_at fname `slot released twice or after sink` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                         } {}
                                         : TvOp dop @ TvOp { OP_DROP si 0 }
