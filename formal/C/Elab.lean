@@ -3416,13 +3416,14 @@ def stubAdd (cs : List Nat) (g : Nat) : List Nat :=
   if cs.contains g then cs else cs ++ [g]
 
 def stubRv (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
-    (views : List Nat) (rw : List W) (callees : List Nat) (thru : Bool) :
+    (views : List Nat) (tv : List Nat) (rw : List W) (callees : List Nat) (thru : Bool) :
     Option (List Nat × Bool) :=
   match rw with
   | kUse :: _ | kAgg :: _ | kScalar :: _ | kPayload :: _ | kClosure :: _ => some (callees, thru)
   | kCallind :: _ :: c0 :: _ => do
     let vid ← vref c0
-    let ty ← vlOf cl fn.rvars views [] vid
+    -- (AGORA-1054: a run-once closure's value is of its own interface, `__vlean`)
+    let ty ← vlOf cl fn.rvars views [] vid tv
     match ty with
     | .fn [σ] _ => some (stubAdd callees σ, thru)
     | _ => none
@@ -3442,17 +3443,17 @@ def stubRv (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
   | _ => none
 
 def stubScan (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
-    (views : List Nat) : List (List W) → List Nat → Bool → Option (List Nat × Bool)
+    (views : List Nat) (tv : List Nat) : List (List W) → List Nat → Bool → Option (List Nat × Bool)
   | [], callees, thru => some (callees, thru)
   | l :: ls, callees, thru =>
     match l with
-    | [] => stubScan tops names cl fn views ls callees thru
+    | [] => stubScan tops names cl fn views tv ls callees thru
     | w0 :: rest =>
       if w0 == kLine || w0 == kNop || w0 == kScope || w0 == kEnd || w0 == kIf || w0 == kElse ||
           w0 == kMatch || w0 == kArm || w0 == kLoop || w0 == kLoopcond || w0 == kForeach ||
           w0 == kBreak || w0 == kContinue || w0 == kDrop || w0 == kRet || w0 == kRetnx ||
           w0 == kDefer then
-        stubScan tops names cl fn views ls callees thru
+        stubScan tops names cl fn views tv ls callees thru
       else if w0 == kLet then
         match rest with
         | vidW :: rv => do
@@ -3461,25 +3462,25 @@ def stubScan (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
             | some (_, some df) => some (stubAdd callees df)
             | some (_, none) => none
             | none => some callees
-          let (c2, t2) ← stubRv tops names cl fn views rv callees' thru
-          stubScan tops names cl fn views ls c2 t2
+          let (c2, t2) ← stubRv tops names cl fn views tv rv callees' thru
+          stubScan tops names cl fn views tv ls c2 t2
         | _ => none
       else if w0 == kAssign then
         match rest with
         | _ :: rv => do
-          let (c2, t2) ← stubRv tops names cl fn views rv callees thru
-          stubScan tops names cl fn views ls c2 t2
+          let (c2, t2) ← stubRv tops names cl fn views tv rv callees thru
+          stubScan tops names cl fn views tv ls c2 t2
         | _ => none
       else if w0 == kEval then do
-        let (c2, t2) ← stubRv tops names cl fn views rest callees thru
-        stubScan tops names cl fn views ls c2 t2
+        let (c2, t2) ← stubRv tops names cl fn views tv rest callees thru
+        stubScan tops names cl fn views tv ls c2 t2
       else none
 
 /-- Build a stub `Fn` for an assumed function (AGORA-1036): its signature
     from `fn`/`v`/`sum` (without requiring local variable types to be in the
     subset), and a body `.seq s .panic` whose `Stmt.calls` and `Stmt.hasThru`
     match the real body's. -/
-def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) :
+def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) (tv : List Nat := []) :
     Option (Fn × List (Nat × Nat)) := do
   if startsB fn.name closureB then none
   let rt ← tyOf cl fn.ret
@@ -3500,7 +3501,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let params ← (List.range fn.np).mapM fun j =>
     (vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j, ·)
   let names := prog.map (·.name)
-  let (callees, thru) ← stubScan tops names cl fn views fn.body [] false
+  let (callees, thru) ← stubScan tops names cl fn views tv fn.body [] false
   let s0 : Stmt := if thru then .edit true 0 (.trunc (.lit 0)) else .skip
   let s := callees.foldr (fun g acc =>
     match acc with
@@ -3952,7 +3953,7 @@ def elabLTA (ls : Lines) (A : List Nat) : Option (Bool × Prog × List Nat × St
   -- literal can pack (stricter: the translator translates it)
   if cl.tys.isEmpty && names.any (startsB · closureB) then none
   let PW ← (idxFrom 0 (prog.zip (svs.zip tvs))).mapM fun e =>
-    if A.contains e.1 then fnStubElab tops prog cl e.2.1 else fnElab tops prog cl e.2.1 e.2.2.1 e.2.2.2
+    if A.contains e.1 then fnStubElab tops prog cl e.2.1 e.2.2.2 else fnElab tops prog cl e.2.1 e.2.2.1 e.2.2.2
   let I ← (idxFrom cl.base cl.tys).mapM fun e => ifaceFn cl.tyls cl.dts e.1 e.2
   -- (step 10) one spawn wrapper per spawned code, after the interfaces
   let recs := (PW.map (·.2)).flatten
