@@ -1859,6 +1859,14 @@ $ `coreir.nu`
     ^ | | | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push` )
 }
 
+// Does program function `fi` (`f`) change what its parameter `j` is
+// handed: a `sink` or `inout` one, declared or as its summary says
+// (__mode's facts)?
+@ __param_changes TlMod m i fi s f i j → b {
+    ? != 0 & ( __vflags m fi j ) 6 { ^ T } {}
+    ^ > ( string_len ( __summary_change m f j ) ) 0
+}
+
 // Does the body ls[a+1 .. k-1] change the element `x` (or a `: ~` cursor
 // bound over it in the body): its buffer changed by a library call, `x`
 // handed to a program function, or a loop over it whose body changes its
@@ -1885,12 +1893,16 @@ $ `coreir.nu`
         ? & > nw 4 & ( __eq ( __wd m p ll 0 ) `let` ) ( __eq ( __wd m p ll 2 ) `call` ) { = k0 3 } {}
         ? >= k0 0 {
             : s f ( __wd m p ll k0 )
-            : b prog >= ( __mget . m names f ) 0
+            : i fi ( __mget . m names f )
             : ~ i q + k0 2
             ~ < q nw {
                 : i v ( __var_id ( __wd m p ll q ) )
                 ? & >= v 0 ( __in names v ) {
-                    ? | prog & ( __changer f ) == q + k0 2 { ^ T } {}
+                    // (a program function changes what it is handed only
+                    // where its parameter is `sink` or `inout`, declared or
+                    // its summary's: one it only reads changes nothing)
+                    ? & >= fi 0 ( __param_changes m fi f - q + k0 2 ) { ^ T } {}
+                    ? & ( __changer f ) == q + k0 2 { ^ T } {}
                 } {}
                 = q + q 1
             }
