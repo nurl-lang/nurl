@@ -194,11 +194,13 @@ jobs:
           NURL_STDLIB: ${{ github.workspace }}
         run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
       - name: nurl.sh --certify binds the object; verify --binary reproduces it
+        shell: bash
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
           NURL_STDLIB: ${{ github.workspace }}
         run: |
-          set -eu
+          # pipefail: a failing verify must fail the step through its tee
+          set -euo pipefail
           d="$RUNNER_TEMP/bind"; mkdir -p "$d"
           cp tools/ncore/certify/vec_push_len.nu "$d/vpl.nu"
           cd "$d"
