@@ -29,12 +29,17 @@ modifying `D.checkA` / `D.validated_safe`:
    - Instead of enumerating exponentially many paths (a function with 22
      sequential conditionals like `joins_each_freeing_a_different_vec.nu` has
      2^22 = 4,194,304 paths, and loops have unboundedly many), `checkCFG`
-     verifies in one linear pass that every block transition preserves the
-     witnessed abstract state (`Abs`) and every return block releases all live
-     blocks and leaves the journal empty.
-   - `checkCFG_sound`: if `checkCFG n cfg invs = true`, then **every** path of
-     any length through `cfg` from entry block `0` to any return block runs
-     safely (`runJC ops Fr.init [] [] [] = true`).
+     makes one pass over the blocks and their edges, without enumerating
+     paths, checking that every block maps its witnessed abstract state
+     (`Abs`) into each successor's and that every return block releases all
+     live blocks and leaves the journal empty. The invariants are computed
+     outside Lean (by nurl-cert's worklist); Lean only checks them.
+   - `checkCFG_sound`: if `checkCFG n cfg invs = true`, then every path of
+     any length through `cfg` from entry block `0` to a return block runs
+     safely and leak-free (`runJC ops JState.init = true`).
+   - `checkCFG_prefix_sound`: every finite execution from block `0`, also one
+     that stops at a panicking call, ends in an `unreachable` block or never
+     returns, performs no failing step (`runJCPre ops JState.init = true`).
 -/
 
 namespace D
@@ -183,7 +188,7 @@ theorem runJC_map_toJOp (os : List Op) (fr : Fr) (live : List Nat) :
     | none => rfl
     | some p => simpa using ih p.1 p.2
 
-/-! ## Abstract domain for linear-time CFG verification -/
+/-! ## Abstract domain for CFG verification without path enumeration -/
 
 /-- Abstract ownership state of a single slot.
     - `empty`: `flg = false`, `val = none` (uninitialized or `put`)
@@ -397,7 +402,7 @@ def subAbs (a b : Abs) : Bool :=
   (List.zipWith (subSlot ps) a.st b.st).all id &&
   b.st.all fun y => match y.grp? with | some gb => gb < b.nextG | none => true
 
-/-! ## CFG definition and linear-time verified checker -/
+/-! ## CFG definition and the checker -/
 
 structure Block where
   ops : List JOp
@@ -415,7 +420,8 @@ inductive PathIn (cfg : CFG) : Nat → List JOp → Prop where
       cfg[i]? = some blk → j ∈ blk.succs → PathIn cfg j rest →
       PathIn cfg i (blk.ops ++ rest)
 
-/-- One-pass linear CFG checker against witnessed block invariants `invs`.
+/-- One pass over the blocks and their edges, without enumerating paths,
+    against witnessed block invariants `invs`.
     Return blocks (`succs = []`, `isRet = true`) require `retOK post`;
     non-returning blocks (`unreachable`: `succs = []`, `isRet = false`) still
     check every op (including `panicPt`) via `stepBlock` without requiring `retOK`. -/
@@ -1965,11 +1971,12 @@ theorem checkCFG_path_sound {cfg : CFG} {invs : List Abs}
       exact stepBlock_sound hi hsb rest (fun st' hi' => ih hinvJ (subAbs_sound hi' hsub))
 
 /-- **D3 Crown Theorem (`checkCFG_sound`)**: If `checkCFG n cfg invs = true`,
-    then **every** path `ops` of any length through `cfg` from entry block `0`
-    to any return block runs safely (`runJC ops JState.init = true`): no double
+    then every path `ops` of any length through `cfg` from entry block `0`
+    to a return block (`PathIn`) runs safely (`runJC ops JState.init = true`): no double
     free, no use-after-free, no read-after-release, no borrowed-parameter drop
     or sink handover, no double sink handover, no leak at return, and at every
-    panicking call the panic journal drains every live block exactly once. -/
+    panicking call the panic journal drains every live block exactly once.
+    Executions that do not reach a return are `checkCFG_prefix_sound`'s. -/
 theorem checkCFG_sound (n : Nat) (cfg : CFG) (invs : List Abs)
     (h : checkCFG n cfg invs = true) :
     ∀ ops, PathIn cfg 0 ops → runJC ops JState.init = true := by
@@ -2034,6 +2041,152 @@ theorem checkCFGs_sound (fns : List FnCFG) (h : checkCFGs fns = true) :
   intro f hf ops hp
   unfold checkCFGs at h
   exact checkCFG_sound f.slots f.cfg f.invs (List.all_eq_true.mp h f hf) ops hp
+
+/-! ## Prefix safety: every finite execution, not only those that return
+
+`checkCFG_sound` speaks of paths that end in a return block. A run can also
+stop part way: at a panicking call (whose `panicPt` drained the journal),
+inside a block that ends in `unreachable`, or anywhere on a path that never
+returns. `checkCFG` checks the operations of every block whatever its
+terminator, so every such prefix is safe as well: no step of it is a double
+free, a use after release, a release of a borrowed block, or a journal drain
+that frees a block twice, frees a borrowed one, or leaves one live. -/
+
+/-- No step of the run fails (the run may stop anywhere; nothing is required
+    of the state it stops in). -/
+def runJCPre : List JOp → JState → Bool
+  | [], _ => true
+  | o :: os, st =>
+    match stepJC st o with
+    | some st' => runJCPre os st'
+    | none => false
+
+/-- Finite executions from block `i`: a prefix of one block's operations, or a
+    whole block followed by an execution from one of its successors. -/
+inductive PathPre (cfg : CFG) : Nat → List JOp → Prop where
+  | stop {i : Nat} {blk : Block} {pre : List JOp} :
+      cfg[i]? = some blk → pre <+: blk.ops → PathPre cfg i pre
+  | edge {i j : Nat} {blk : Block} {rest : List JOp} :
+      cfg[i]? = some blk → j ∈ blk.succs → PathPre cfg j rest →
+      PathPre cfg i (blk.ops ++ rest)
+
+/-- Every path to a return block is, in particular, a finite execution. -/
+theorem PathIn.toPathPre {cfg : CFG} {i : Nat} {ops : List JOp} (h : PathIn cfg i ops) :
+    PathPre cfg i ops := by
+  induction h with
+  | ret hci _ _ => exact .stop hci (List.prefix_refl _)
+  | edge hci hj _ ih => exact .edge hci hj ih
+
+/-- `stepBlock` soundness for runs that may stop anywhere in the block or go
+    on with `rest` from any state the post-invariant describes. -/
+theorem stepBlock_pre {os : List JOp} {abs abs' : Abs} {st : JState}
+    (hi : AbsInv abs st) (hs : stepBlock os abs = some abs') :
+    (∀ pre, pre <+: os → runJCPre pre st = true) ∧
+    (∀ rest, (∀ st', AbsInv abs' st' → runJCPre rest st' = true) →
+      runJCPre (os ++ rest) st = true) := by
+  induction os generalizing abs st with
+  | nil =>
+    simp only [stepBlock, Option.some.injEq] at hs; subst hs
+    refine ⟨fun pre hp => ?_, fun rest hrest => hrest st hi⟩
+    rw [List.prefix_nil.mp hp]; rfl
+  | cons o os ih =>
+    simp only [stepBlock] at hs
+    cases h1 : stepAbs abs o with
+    | none => simp [h1] at hs
+    | some abs1 =>
+      simp only [h1] at hs
+      obtain ⟨st1, hsc, ⟨hi1⟩⟩ := stepAbs_sound hi h1
+      obtain ⟨ihp, ihr⟩ := ih hi1 hs
+      refine ⟨fun pre hp => ?_, fun rest hrest => ?_⟩
+      · cases pre with
+        | nil => rfl
+        | cons p ps =>
+          obtain ⟨rfl, hps⟩ := List.cons_prefix_cons.mp hp
+          simp only [runJCPre, hsc]
+          exact ihp ps hps
+      · simp only [List.cons_append, runJCPre, hsc]
+        exact ihr rest hrest
+
+/-- The per-block facts `checkCFG` establishes, as a proposition. -/
+theorem checkCFG_blocks {n : Nat} {cfg : CFG} {invs : List Abs}
+    (h : checkCFG n cfg invs = true) :
+    (∃ inv0, invs[0]? = some inv0 ∧ subAbs (Abs.init n) inv0 = true) ∧
+    ∀ i, i < cfg.length →
+      ∃ blk inv post, cfg[i]? = some blk ∧ invs[i]? = some inv ∧
+        stepBlock blk.ops inv = some post ∧
+        (blk.succs = [] → blk.isRet = true → retOK post = true) ∧
+        ∀ j ∈ blk.succs, ∃ invJ, invs[j]? = some invJ ∧ subAbs post invJ = true := by
+  unfold checkCFG at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  obtain ⟨⟨_, _⟩, hrest⟩ := h
+  cases h0 : invs[0]? with
+  | none => simp [h0] at hrest
+  | some inv0 =>
+    simp only [h0, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hrest
+    obtain ⟨hsub0, hblksB⟩ := hrest
+    refine ⟨⟨inv0, rfl, hsub0⟩, fun i hi => ?_⟩
+    have hb := hblksB i hi
+    cases hci : cfg[i]? with
+    | none => simp [hci] at hb
+    | some blk =>
+      cases hinvi : invs[i]? with
+      | none => simp [hci, hinvi] at hb
+      | some inv =>
+        simp only [hci, hinvi] at hb
+        cases hsb : stepBlock blk.ops inv with
+        | none => simp [hsb] at hb
+        | some post =>
+          simp only [hsb] at hb
+          refine ⟨blk, inv, post, rfl, rfl, hsb, fun hnil hret => ?_, fun j hj => ?_⟩
+          · simpa [hnil, hret] using hb
+          · have hne : blk.succs.isEmpty = false := by
+              cases h : blk.succs with
+              | nil => rw [h] at hj; cases hj
+              | cons _ _ => rfl
+            simp only [hne, Bool.false_eq_true, ↓reduceIte, List.all_eq_true] at hb
+            have hbj := hb j hj
+            cases hjinv : invs[j]? with
+            | none => simp [hjinv] at hbj
+            | some invJ => exact ⟨invJ, rfl, by simpa [hjinv] using hbj⟩
+
+/-- **Prefix safety (`checkCFG_prefix_sound`)**: if `checkCFG n cfg invs = true`,
+    no finite execution from entry block `0` — one that returns, one that stops
+    at a panicking call, one that ends in a block terminated by `unreachable`,
+    or one cut off anywhere — performs a failing step: no double free, no use
+    after release, no release or sink handover of a borrowed block, and at every
+    `panicPt` the journal drains every live block exactly once. -/
+theorem checkCFG_prefix_sound (n : Nat) (cfg : CFG) (invs : List Abs)
+    (h : checkCFG n cfg invs = true) :
+    ∀ ops, PathPre cfg 0 ops → runJCPre ops JState.init = true := by
+  obtain ⟨⟨inv0, h0, hsub0⟩, hblks⟩ := checkCFG_blocks h
+  suffices key : ∀ {i : Nat} {ops : List JOp}, PathPre cfg i ops →
+      ∀ {inv : Abs} {st : JState}, invs[i]? = some inv → AbsInv inv st →
+        runJCPre ops st = true from
+    fun ops hp => key hp h0 (subAbs_sound (absInv_init n) hsub0)
+  intro i ops hp
+  induction hp with
+  | @stop i blk pre hci hpre =>
+    intro inv st hinv hi
+    obtain ⟨blk', inv', post, hci', hinv', hsb, _, _⟩ :=
+      hblks i (List.getElem?_eq_some_iff.mp hci).1
+    rw [hci] at hci'; cases hci'
+    rw [hinv] at hinv'; cases hinv'
+    exact (stepBlock_pre hi hsb).1 pre hpre
+  | @edge i j blk rest hci hj _ ih =>
+    intro inv st hinv hi
+    obtain ⟨blk', inv', post, hci', hinv', hsb, _, hsucc⟩ :=
+      hblks i (List.getElem?_eq_some_iff.mp hci).1
+    rw [hci] at hci'; cases hci'
+    rw [hinv] at hinv'; cases hinv'
+    obtain ⟨invJ, hinvJ, hsub⟩ := hsucc j hj
+    exact (stepBlock_pre hi hsb).2 rest (fun st' hi' => ih hinvJ (subAbs_sound hi' hsub))
+
+/-- Prefix safety for every function of a program's `Drops.lean` certificate. -/
+theorem checkCFGs_prefix_sound (fns : List FnCFG) (h : checkCFGs fns = true) :
+    ∀ f ∈ fns, ∀ ops, PathPre f.cfg 0 ops → runJCPre ops JState.init = true := by
+  intro f hf ops hp
+  unfold checkCFGs at h
+  exact checkCFG_prefix_sound f.slots f.cfg f.invs (List.all_eq_true.mp h f hf) ops hp
 
 /-! ## Witnesses -/
 

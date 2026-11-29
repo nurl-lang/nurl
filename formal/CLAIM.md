@@ -8,7 +8,8 @@
 > models of the library pieces it names are proven (B1–B9), C's verified
 > checker decides A1–A3 and certifies one program at a time (C13, C14:
 > `nurl --certify`, `docs/dev/CERTIFICATE.md`, with the translation from
-> nurlc's core IR a trusted step), and D is under way (D0–D2); the
+> nurlc's core IR a trusted step), and D is proven for the drop paths of the
+> LLVM IR (D2–D4, below; values are not yet in it); the
 > README's phase table says what each covers. A certificate also states
 > which functions a run can enter (C16, `N.cap`, below).
 
@@ -1138,6 +1139,48 @@ the LLVM / C11 memory model rather than redefining it.
   well-typed, so safe code built on it inherits the theorem.
 - **C** — every program nurlc accepts is well-typed in the formal rules.
 - **D** — the code nurlc generates behaves as the formal semantics says.
+  *(Proven for drop paths, D2–D4, AGORA-1017.)* What is proven: for a
+  function's LLVM drop-path graph (`D.FnCFG`: its blocks' stores, flag
+  updates, `__dropif` calls, reads, hand-ons and journal registrations,
+  and its edges) that `D.checkCFG` accepts, every path from the entry to a
+  return runs with no double free, no use after release, no release or
+  hand-on of a borrowed parameter, nothing live at the return, and a panic
+  journal that at every call that may panic releases every live block
+  exactly once (`D.checkCFG_sound`); and no finite run, also one that
+  stops at a panic, in an `unreachable` block or never returns, takes a
+  failing step (`D.checkCFG_prefix_sound`). `D/Tie.lean` ties those
+  operations to A2's frame: what A2 releases at a scope's end, an early
+  exit, a panic's unwinding, a `free`, a fresh overwrite and a move into a
+  fresh slot or out to a `sink` is what the path's operations release
+  (`D.Tie.FrameRel`, `tie_dropSlot`, `tie_exit_scopes`,
+  `tie_panic_accepted`, `tie_sink_jop`, `tie_frame_end_no_leak`).
+  What is not proven: that `D.FnCFG` is the LLVM's. nurl-cert's extractor
+  (`packages/nurl-cert/src/llvm_ir.nu`, `tv.nu`) builds it and is trusted
+  (`llvm-path-extractor`); it fails closed, so a function it cannot read
+  whole is `unsupported` with its reason rather than read in part: a
+  drop flag whose address leaves the function, a release of memory that
+  is not one of the function's slots (an `inout` slot of another frame, a
+  destructor helper), a raw free or copy of memory a tracked value owns,
+  a journal registration of a slot it does not track (a closure frame, a
+  raw string), a block whose terminator it does not read, a release under
+  a flag whose value it does not know. What it assumes, and so what the
+  `llvm-path-extractor` row covers: a callee with no summary (a runtime
+  function of the C runtime) borrows the values passed to it; a release
+  (`__dropif`) or a clone does not itself panic; an owning parameter the
+  function neither stores, hands on nor releases is not checked for a
+  leak; memory the model does not track (raw strings, closure
+  environments) is outside its claim. Values (that the LLVM computes what
+  the model says) are not in D yet.
+  **`M.safe`'s premise chain, the binary link.** A certificate's
+  `coverage.functions[].binary` says, per own function, which link holds:
+  `proved-path-model` (its `D.FnCFG` is in `Drops.lean` and Lean proved
+  `Cert.drops_safe` for it in the kernel), `validated` (its paths were
+  extracted and accepted, but the proof is not the kernel's: the `fast`
+  profile's `native_decide`, or no Lean run for a program that is not
+  accepted), or `unsupported`
+  (`binary_reason` says why). A claim's `binary_status` is the weakest of
+  its functions', and its `effective_status` the claim's model status
+  joined with it (`docs/dev/CERTIFICATE.md`).
 
 Until B, C and D are done, the theorem is about the rules; the standard
 library, the compiler and the code generator are part of the trusted base.
@@ -2370,13 +2413,16 @@ Even when every phase is done, these remain trusted rather than proven
   `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic and
   read-only stub runtime function in `C.Elab` has a row;
 - **Phase D (LLVM drop paths, AGORA-1017):** `D/Path.lean` proves that any CFG accepted by
-  `D.checkCFGs` never double-frees, never uses a freed slot, never frees or sinks a borrowed
-  parameter, never leaks at return, and drains every live owned slot once on panic (`D.checkCFGs_sound`),
-  and `D/Tie.lean` ties those frame operations to A2's `DropSlot`, `exitScopes`, and panic unwinding
-  (`FrameRel`, `tie_dropSlot`, `tie_exit_scopes`, `tie_panic_journal`, `tie_frame_end_no_leak`).
-  Each certified bundle saves `Program.ll` and `Drops.lean` and proves `Cert.drops_safe` in Lean.
+  `D.checkCFGs` never double-frees, never uses a released block, never frees or hands on a borrowed
+  parameter, never leaks at return, and drains every live owned block once on panic
+  (`D.checkCFGs_sound`), and that no finite run of it takes a failing step (`D.checkCFGs_prefix_sound`);
+  `D/Tie.lean` ties those frame operations to A2's `DropSlot`, `exitScopes`, and panic unwinding
+  (`FrameRel`, `tie_dropSlot`, `tie_exit_scopes`, `tie_panic_accepted`, `tie_frame_end_no_leak`).
+  Every bundle nurlc compiled saves `Program.ll`. `Drops.lean` is in the bundle only when at least one
+  own function's drop paths were extracted and Lean proved `Cert.drops_safe` for them; otherwise the
+  bundle has none, and those functions' `binary` says why.
   What remains trusted on the Phase D path: the pure-NURL LLVM-to-`D.FnCFG` extractor
   (`llvm-path-extractor` in the trust ledger, re-run by `verify` and tested by `tools/ncore/tv/selftest.sh`
-  and the certify corpus), functions whose LLVM drop patterns are outside the extractor's supported
-  fragment (reported explicitly as `binary: unsupported` with `binary_reason`), and
-  LLVM's lowering from IR to machine code, the linker, the C runtime, and the operating system.
+  and the certify corpus), which fails closed (`binary: unsupported` with `binary_reason` for a function
+  outside the fragment it reads), and LLVM's lowering from IR to machine code, the linker, the C runtime,
+  and the operating system.

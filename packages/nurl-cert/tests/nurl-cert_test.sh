@@ -1840,6 +1840,11 @@ dfresh; edit_manifest 'm["claims"][0]["binary_status"] = "unsupported"'
 expect_fail "Phase D tamper: claims[0].binary_status edited" "M claims binary_status and effective_status match Phase D"
 dfresh; edit_manifest 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "llvm-path-extractor"]'
 expect_fail "Phase D tamper: llvm-path-extractor row dropped from ledger" "the trust ledger is the one certify writes"
+# a row's status is the status of the function it names: rows' names swapped
+dfresh; edit_manifest 'f = m["coverage"]["functions"]
+if len(f) > 1: f[0]["name"], f[1]["name"] = f[1]["name"], f[0]["name"]
+else: f[0]["name"] = f[0]["name"] + "_other"'
+expect_fail "Phase D tamper: coverage.functions rows' names swapped" "coverage.functions binary statuses match Phase D extraction"
 
 # (d) B.bind end-to-end via nurl.sh --certify and verify --binary (Linux/macOS)
 BB_MANIFEST=""
@@ -1866,6 +1871,18 @@ else
         rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"
         edit_manifest 'm["build"]["cc"] = "/usr/bin/clang"'
         expect_fail "B.bind tamper: non-portable build.cc refused" "the bundle names no machine's paths"
+        # The compiler and its switches are the bundle's: verify runs only a
+        # clang with the switches nurl.sh records, never another program.
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"; rm -f "$TMP/bind_ran"
+        edit_manifest "m['build']['cc'] = 'sh'; m['build']['flags'] = ['-c', 'touch $TMP/bind_ran']"
+        expect_fail "B.bind tamper: build.cc another program, not run" "build.cc is not a clang verify replays" --binary "$BB/vpl"
+        if [ -e "$TMP/bind_ran" ]; then bad "B.bind tamper: verify ran the bundle's build.cc"; else ok "B.bind tamper: the bundle's build.cc did not run"; fi
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"
+        edit_manifest 'm["build"]["flags"] = m["build"]["flags"] + ["-fplugin=x.so"]'
+        expect_fail "B.bind tamper: a switch verify does not replay" "build.flags has a switch verify does not replay" --binary "$BB/vpl"
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"
+        edit_manifest 'm["build"]["flags"] = m["build"]["flags"] + ["-Xclang", "-load"]'
+        expect_fail "B.bind tamper: -Xclang with another switch" "build.flags has a switch verify does not replay" --binary "$BB/vpl"
     fi
 fi
 

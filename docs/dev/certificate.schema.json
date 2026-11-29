@@ -275,6 +275,20 @@
               }
             },
             {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "binary_status"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "effective_status"
+                    ]
+                  }
+                ]
+              },
               "properties": {
                 "id": {
                   "const": "M.unsafe"
@@ -291,6 +305,20 @@
               }
             },
             {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "binary_status"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "effective_status"
+                    ]
+                  }
+                ]
+              },
               "properties": {
                 "id": {
                   "const": "N.cap"
@@ -349,6 +377,20 @@
               }
             },
             {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "binary_status"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "effective_status"
+                    ]
+                  }
+                ]
+              },
               "properties": {
                 "id": {
                   "const": "M.unsafe"
@@ -365,6 +407,20 @@
               }
             },
             {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "binary_status"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "effective_status"
+                    ]
+                  }
+                ]
+              },
               "properties": {
                 "id": {
                   "const": "N.cap"
@@ -604,13 +660,27 @@
       "properties": {
         "cc": {
           "type": "string",
-          "pattern": "^(?!\\.\\.?$)[^/\\\\:]+$"
+          "pattern": "^(clang(-[0-9]+)?|cc)(\\.exe)?$",
+          "description": "the clang verify --binary replays the object with (a plain name; nothing else is run)"
         },
         "flags": {
           "type": "array",
           "items": {
-            "type": "string"
-          }
+            "enum": [
+              "-O0",
+              "-O1",
+              "-O2",
+              "-O3",
+              "-Os",
+              "-Oz",
+              "-flto",
+              "-flto=thin",
+              "-Wno-override-module",
+              "-Xclang",
+              "-opaque-pointers"
+            ]
+          },
+          "description": "the switches nurl.sh --certify passes; -Xclang only before -opaque-pointers (verify refuses anything else)"
         }
       }
     }

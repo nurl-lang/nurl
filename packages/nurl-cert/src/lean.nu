@@ -609,6 +609,16 @@ $ `stdlib/ext/json.nu`
     : b any_opt | | has_elab has_caps has_drops
     : b opt_err | | ( cert_lean_has_error elog ) ( cert_lean_has_error klog ) ( cert_lean_has_error dlog )
     : b elab_failed & & & & any_opt . r started == . r code 1 opt_err ! ( cert_lean_has_error log )
+    // An import header Lean cannot load with Drops.lean's D.Path: check the
+    // rest again without it before giving up Elab and Caps as well (the
+    // nested run falls back to the claims alone if that fails too).
+    ? & & & herr has_drops ! cerr ! ok0 {
+        : LeanRun again ( cert_lean_check3 lean formal bundle work has_elab has_caps F )
+        : String dnote ( string_from `Lean could not load the imports with the optional parts' (` )
+        ( string_push_str dnote ( string_data ( string_trim log ) ) )
+        ( string_push_str dnote `); the rest was checked again without Drops.lean` )
+        ^ @ LeanRun { . again ran . again log . again elab_ran . again elab_log . again caps_ran . again caps_log F dnote }
+    } {}
     ? & & any_opt ! | ok0 elab_failed ! cerr {
         : LeanRun again ( cert_lean_check3 lean formal bundle work F F F )
         : String note ( string_new )

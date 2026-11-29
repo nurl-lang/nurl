@@ -47,6 +47,14 @@ $ `llvm_ir.nu`
     ( HashMap String i ) may_panic
     ( HashMap String i ) known_fn
     ( HashMap String i ) under_recover
+    // D0c (--sums): llvm functions whose result is a fresh owned value (a
+    // summary with no `ret_unowned=1` and no `rviews`): a call result the
+    // model tracks as a temporary (AGORA-1017 review)
+    ( HashMap String i ) ret_fresh
+    // D0c (--sums): per summary (aligned with sink_arity), the indices that
+    // are `keeps=` and not `sink=`: the callee keeps the value, which may
+    // still be read through the caller's slot while the keeper lives
+    ( Vec ( Vec i ) ) keep_idxs
 }
 
 @ tv_ctx_new → TvCtx {
@@ -64,6 +72,8 @@ $ `llvm_ir.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
+        ( map_new [String i] )
+        ( vec_new [( Vec i )] )
     }
 }
 
@@ -97,6 +107,16 @@ $ `llvm_ir.nu`
     ^ v
 }
 
+@ tv_vec_has_s ( Vec String ) v s x → b {
+    : i n ( vec_len [String] v )
+    : ~ i k 0
+    ~ < k n {
+        ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] v k ) ) x ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 @ tv_vec_has_i ( Vec i ) v i x → b {
     : i n ( vec_len [i] v )
     : ~ i k 0
@@ -109,12 +129,17 @@ $ `llvm_ir.nu`
 
 // D0c: load `sum` lines (sink=/keeps= indices) and `mem_forget` callers from core IR.
 @ tv_ctx_load_sums TvCtx ctx s core_text → v {
-    : ( Vec String ) ls ( nc_lines core_text )
-    : i nl ( vec_len [String] ls )
+    // a line at a time: the core IR's text is not split up front
+    : ( Slice u ) ct ( slice_of_str core_text )
+    : i ctn ( slice_len [u] ct )
+    : ~ i ca 0
     : ~ String cur ( string_new )
-    : ~ i k 0
-    ~ < k nl {
-        : String raw ( string_clone ( vec_at [String] ls k ) )
+    ~ < ca ctn {
+        : ~ i cz ca
+        ~ & < cz ctn != ( slice_byte ct cz ) 10 { = cz + cz 1 }
+        : String raw ( string_new )
+        ( string_push_window raw ct ca - cz ca )
+        = ca + cz 1
         : ( Vec String ) cols ( string_split raw `\t` )
         : i nc ( vec_len [String] cols )
         ? > nc 0 {
@@ -134,15 +159,21 @@ $ `llvm_ir.nu`
                 : i ar ( __tv_parse_uint ( string_data ( vec_at [String] cols 2 ) ) )
                 ? >= ar 0 {
                     : ( Vec i ) idxs ( vec_new [i] )
+                    : ( Vec i ) sinks_only ( vec_new [i] )
+                    : ( Vec i ) keeps_only ( vec_new [i] )
+                    : ~ b fresh T
                     : ~ i ci 3
                     ~ < ci nc {
                         : String kv ( string_clone ( vec_at [String] cols ci ) )
+                        ? | ( nc_is kv `ret_unowned=1` ) & ( string_starts_with kv `rviews=` ) ! ( nc_is kv `rviews=:` ) { = fresh F } {}
                         : ~ String rest ( string_new )
+                        : ~ b is_keep F
                         ? ( string_starts_with kv `sink=` ) {
                             = rest ( string_substr kv 5 - ( string_len kv ) 5 )
                         } {
                             ? ( string_starts_with kv `keeps=` ) {
                                 = rest ( string_substr kv 6 - ( string_len kv ) 6 )
+                                = is_keep T
                             } {}
                         }
                         ? > ( string_len rest ) 0 {
@@ -154,6 +185,9 @@ $ `llvm_ir.nu`
                                 ? & >= idx 0 ! ( tv_vec_has_i idxs idx ) {
                                     ( vec_push [i] idxs idx )
                                 } {}
+                                ? >= idx 0 {
+                                    ? is_keep { ( vec_push [i] keeps_only idx ) } { ( vec_push [i] sinks_only idx ) }
+                                } {}
                                 = wi + wi 1
                             }
                         } {}
@@ -162,12 +196,21 @@ $ `llvm_ir.nu`
                     : String lln ( tv_ll_name ( string_data ( vec_at [String] cols 1 ) ) )
                     : i slot_i ( vec_len [i] . ctx sink_arity )
                     ( ll_map_set . ctx sink_of ( string_data lln ) slot_i )
+                    ? fresh { ( ll_map_set . ctx ret_fresh ( string_data lln ) 1 ) } {}
                     ( vec_push [i] . ctx sink_arity ar )
                     ( vec_push [( Vec i )] . ctx sink_idxs idxs )
+                    : ( Vec i ) kept ( vec_new [i] )
+                    : i nko ( vec_len [i] keeps_only )
+                    : ~ i ki 0
+                    ~ < ki nko {
+                        : i kx ( vec_at [i] keeps_only ki )
+                        ? ! ( tv_vec_has_i sinks_only kx ) { ( vec_push [i] kept kx ) } {}
+                        = ki + ki 1
+                    }
+                    ( vec_push [( Vec i )] . ctx keep_idxs kept )
                 } {}
             } {}
         } {}
-        = k + k 1
     }
 }
 
@@ -703,12 +746,17 @@ $ `llvm_ir.nu`
         }
         = fi + fi 1
     }
-    // Scan ll_text for `@nurl_\w+(` on call lines
-    : ( Vec String ) lls ( nc_lines ll_text )
-    : i nll ( vec_len [String] lls )
-    : ~ i k 0
-    ~ < k nll {
-        : String l ( string_clone ( vec_at [String] lls k ) )
+    // Scan ll_text for `@nurl_\w+(` on call lines (a line at a time: the
+    // module's text is not split up front)
+    : ( Slice u ) lt ( slice_of_str ll_text )
+    : i ltn ( slice_len [u] lt )
+    : ~ i la 0
+    ~ < la ltn {
+        : ~ i lz la
+        ~ & < lz ltn != ( slice_byte lt lz ) 10 { = lz + lz 1 }
+        : String l ( string_new )
+        ( string_push_window l lt la - lz la )
+        = la + lz 1
         ? & ( string_contains l `call ` ) ( string_contains l `@nurl_` ) {
             : LlCall pc ( ll_parse_call ( string_data l ) )
             ? & . pc has_callee ( string_starts_with . pc callee `@nurl_` ) {
@@ -719,7 +767,6 @@ $ `llvm_ir.nu`
                 } {}
             } {}
         } {}
-        = k + k 1
     }
     // Query `nurlc --may-panic=...` when `nurlc` is provided; otherwise use
     // the built-in runtime table (`__tv_rt_may_panic`, matching `nurlc`).
@@ -1578,8 +1625,13 @@ $ `llvm_ir.nu`
     } {
         ( string_push_str o `private theorem drops_ok : D.checkCFGs dropCFGs = true := by decide +kernel\n\n` )
     }
-    ( string_push_str o `theorem drops_safe : ∀ f ∈ dropCFGs, ∀ ops, D.PathIn f.cfg 0 ops → D.runJC ops D.JState.init = true :=\n` )
-    ( string_push_str o `  D.checkCFGs_sound dropCFGs drops_ok\n\n` )
+    // Both halves: every path to a return runs safely and leak-free, and
+    // no finite execution (one stopping at a panic, in an `unreachable`
+    // block, or never returning) takes a failing step.
+    ( string_push_str o `theorem drops_safe :\n` )
+    ( string_push_str o `    (∀ f ∈ dropCFGs, ∀ ops, D.PathIn f.cfg 0 ops → D.runJC ops D.JState.init = true) ∧\n` )
+    ( string_push_str o `    (∀ f ∈ dropCFGs, ∀ ops, D.PathPre f.cfg 0 ops → D.runJCPre ops D.JState.init = true) :=\n` )
+    ( string_push_str o `  ⟨D.checkCFGs_sound dropCFGs drops_ok, D.checkCFGs_prefix_sound dropCFGs drops_ok⟩\n\n` )
     ( string_push_str o `#print axioms drops_safe\n\n` )
     ( string_push_str o `end Cert\n` )
     ^ o

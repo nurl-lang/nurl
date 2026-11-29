@@ -13,10 +13,10 @@ This module proves the simulation between A2's operational semantics
 (`formal/A2/Semantics.lean`) for the local frame of one function and D2/D3's
 path model (`D.Drops`, `D.Path`): the values A2 releases at each scope end,
 each early exit (`exit n`, early `^`), each panic unwinding through active
-scopes, each overwrite (`assign`), each explicit `free`, and each move
-(`letv`/`assign` of `.var`, `sink` handover) are **exact** matches for the
-stores, flag updates, `__dropif` calls, and panic-journal registrations/drains
-of an accepted D path.
+scopes, each overwrite by a fresh allocation (`assign x (.new t)`), each
+explicit `free`, and each move (`letv` of `.var` into a fresh slot, `sink`
+handover) are **exact** matches for the stores, flag updates, `__dropif`
+calls, and panic-journal registrations/drains of an accepted D path.
 
 ## Covered A2 constructs
 
@@ -26,17 +26,24 @@ Within a single function frame whose local slots are `S : List A2.Var`:
   `D.Op.put x`);
 - `letv x (.var y) s` moving an owned local `y` (`EvalR.moveOwn` →
   `[D.Op.copy x y, D.Op.off y]`);
-- `assign x r` (overwrite with `DropSlot` of `x`'s old value + store of new
-  value → `[D.Op.drop x, ...]` for `.new`, unowned `r`, or `.var y` move);
+- `assign x (.new t)` (overwrite with `DropSlot` of `x`'s old value + a fresh
+  allocation → `[D.Op.drop x, D.Op.off x, D.Op.new x]`). An overwrite whose
+  right-hand side is unowned or a `.var y` move is not stated here;
 - `free x` (`Step.free` → `[D.Op.drop x, D.Op.off x]`);
 - `scope x .skip` (`Step.scopeSkip` / `DropSlot` → `[D.Op.drop x, D.Op.off x]`);
 - `block s` / `exit n` (`A2.ExitAt` / `Step.blockExit`, covering `break`,
   `continue`, and early `^`: unwinding plain scopes innermost-first →
   `(exitScopes e).flatMap (fun x => [.drop x, .off x])`);
 - `panic` unwinding through active scopes (`Step.scopeP` innermost-first →
-  `D.drainJ fr jr live` on the panic journal);
+  `D.drainJ fr jr live` on the panic journal): `tie_panic_journal` drains the
+  scope stack, `tie_panic_accepted` the journal D3 accepted; both release
+  exactly the frame's live blocks, and the order of the release is not part
+  of the claim (the blocks are distinct, so it cannot cause a double free);
 - `sink` handover to a callee or caller (`TakeVal.own` / `BindParams.sink` →
-  `D.Op.clr x`).
+  `D.Op.clr x`, `tie_sink_handover`; and D3's `JOp.sink x`, which leaves the
+  flag set, `tie_sink_jop`: the frame after it is A2's but for `x`'s stale
+  flag, D3 refuses every later use of that flag, and the `off x` that clears
+  it gives A2's frame exactly).
 
 ## Constructs left out (today's `unsupported` in phase D)
 
@@ -719,6 +726,35 @@ theorem tie_sink_handover {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
         simp only [D.upd, hyx, hzx, ↓reduceIte] at hfy hfz
         exact hr.uniqOwner y z c hyS hzS hcL hvy hfy hvz hfz }
 
+/-- **Tie 6b (`D.JOp.sink`, the handover the extractor emits)**: D3's `sink x`
+    releases the same block as `clr x` but leaves `x`'s flag set. The frame it
+    leaves differs from A2's (`FrameRel` after the move) only in that flag; an
+    accepted path never reads it while it is stale (`stepAbs` puts `x` in
+    `SState.rel`, on which `drop`, `clr`, `dropForce`, `sink`, `read` and a
+    `panicPt` with `x` journaled all fail), and the `off x` that clears it
+    yields A2's frame exactly. -/
+theorem tie_sink_jop {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
+    {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
+    {x : Var} (hxS : x ∈ S) {v : Val} (hst : m.st x = some ⟨true, some v⟩)
+    (lentB : List Nat) (jr : List (D.Slot × D.Slot)) :
+    ∃ b, b ∈ live ∧ fr.val x = some b ∧ ownMap b = v.ids ∧
+      D.stepJC ⟨fr, live, lentB, jr⟩ (.sink x) = some ⟨fr, live.erase b, lentB, jr⟩ ∧
+      D.stepJC ⟨fr, live.erase b, lentB, jr⟩ (.off x) =
+        some ⟨⟨fr.val, D.upd fr.flg x false, fr.next⟩, live.erase b, lentB, jr⟩ ∧
+      FrameRel S (m.set x ⟨true, none⟩) ⟨fr.val, D.upd fr.flg x false, fr.next⟩
+        (live.erase b) ownMap := by
+  obtain ⟨fr', live', b, hbL, hvx, hids, hstep, hlive', hrel⟩ := tie_sink_handover hr hxS hst
+  have hfx : fr.flg x = true := by
+    have hown := hr.ownIff x hxS
+    rw [hst] at hown
+    obtain ⟨c, _, hvc, hfc, _⟩ := hown
+    exact hfc
+  have hfr' : fr' = ⟨fr.val, D.upd fr.flg x false, fr.next⟩ := by
+    simp [D.stepC, hfx, hvx, hbL] at hstep
+    exact hstep.1.symm
+  subst hfr' hlive'
+  exact ⟨b, hbL, hvx, hids, by simp [D.stepJC, hvx, hbL], by simp [D.stepJC], hrel⟩
+
 /-- **Tie 7 (Overwrite: `assign x (.new t)`)**: A2's `Step.assign` (`DropSlot` of old
     value + `EvalR.new` + store) matches `[.drop x, .off x, .new x]`. -/
 theorem tie_assign_new {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
@@ -879,11 +915,13 @@ private theorem drainGo_upd_flg_ne (fr : D.Fr) (x : Var) (b0 : Bool) :
     · simp only [hfl]; exact drainGo_upd_flg_ne fr x b0 ys live hnot'
 
 /-- **Tie 9 (Panic journal drain ↔ A2 panic unwinding)**:
-    When `xs` is the frame's active scope stack (no duplicates, all in `S`, and
-    every currently owned slot of `S` is registered in `xs`), A2's panic
-    unwinding (`UnwindP` / `Step.scopeP` across `xs`) frees the **exact same
-    blocks** as D3's panic journal drain `D.drainGo fr (xs.map fun x => (x, x)) live`,
-    so:
+    When `xs` is the frame's active scope stack (all in `S`, and every
+    currently owned slot of `S` is in `xs`), A2's panic unwinding (`UnwindP` /
+    `Step.scopeP` across `xs`) frees the same blocks as a journal drain over
+    that stack, `D.drainGo fr (xs.map fun x => (x, x)) live`. The journal D3
+    accepted at the `panicPt` need not list the slots in the scope stack's
+    order; `tie_panic_accepted` relates that journal to A2 by the blocks it
+    releases. Here:
     1. `D.drainJ fr (xs.map fun x => (x, x)) live = true` (every live block of
        the frame is released exactly once, no double free, no leak);
     2. After A2's panic unwinding finishes at `m'`, EVERY address owned by any
@@ -1021,6 +1059,22 @@ theorem tie_panic_journal {P : Prog} {S : List Var} {xs : List Var} {m m' : Mem}
             have hyx : y ≠ x := fun e => by subst e; simp [D.upd] at hfyM
             simp only [D.upd, hyx, ↓reduceIte] at hfyM
             exact ⟨y, hyS, by simp [hyx, hyNot], hfyM, hvyM⟩
+
+/-- **Tie 9b (the accepted journal)**: at a `panicPt` D3 accepted (`panicOK`
+    under `AbsInv`), draining the frame's recorded journal `st.jr` releases
+    every live block exactly once (`panicOK_sound`), and A2's unwinding of the
+    scope stack frees every address those same blocks own. The two release the
+    same set of blocks, the frame's `live`; their order is not compared. -/
+theorem tie_panic_accepted {P : Prog} {S : List Var} {xs : List Var} {m m' : Mem}
+    {abs : D.Abs} {st : D.JState} {ownMap : Nat → List Nat}
+    (hi : D.AbsInv abs st) (hp : D.panicOK abs = true)
+    (hxsS : ∀ x ∈ xs, x ∈ S)
+    (hxsCov : ∀ x ∈ S, st.fr.flg x = true → x ∈ xs)
+    (hr : FrameRel S m st.fr st.live ownMap)
+    (hu : UnwindP P xs m m') :
+    D.drainJ st.fr st.jr st.live = true ∧
+    (∀ b ∈ st.live, ∀ i ∈ ownMap b, m'.alloc i = false) :=
+  ⟨D.panicOK_sound hi hp, (tie_panic_journal hxsS hxsCov hr hu).2⟩
 
 /-! ## Tie 10: Frame-end leak freedom from D's acceptance -/
 

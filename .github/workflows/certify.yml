@@ -97,6 +97,7 @@ jobs:
       - name: Phase D LLVM drop validator and Lean kernel selftest (AGORA-1017)
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          NURL_TV_REQUIRE_LEAN: "1"
         run: bash tools/ncore/tv/selftest.sh
       - name: The translator - fail closed
         env:

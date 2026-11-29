@@ -625,6 +625,72 @@ open A2 C
     ^ & & > ( string_len cs ) 0 ( nc_portable_name cc ) ! ( string_contains cs `/` )
 }
 
+// `verify --binary` runs `build.cc` with `build.flags` to replay the object.
+// Both come from the bundle, so only what nurl.sh --certify itself records is
+// replayed: a clang by its plain name (`clang`, `clang-<N>`, or `cc`, which
+// nurl.sh takes only when it is clang; `.exe` allowed), and the optimisation,
+// LTO, opaque-pointer and warning switches it passes. Anything else (another
+// program, `-fplugin=`, `-Xclang -load`, `-o`, a response file) would let a
+// bundle run code of its choice on the verifier's machine. "" when it replays.
+@ __ct_is_digits String t i from → b {
+    : i n ( string_len t )
+    ? >= from n { ^ F } {}
+    : ~ i k from
+    ~ < k n {
+        : i c ( string_get t k )
+        ? | < c 48 > c 57 { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+@ cert_replay_cc_ok s cc → b {
+    : ~ String c ( string_from cc )
+    ? ( string_ends_with c `.exe` ) { = c ( string_substr c 0 - ( string_len c ) 4 ) } {}
+    ? | ( nc_is c `clang` ) ( nc_is c `cc` ) { ^ T } {}
+    ^ & ( string_starts_with c `clang-` ) ( __ct_is_digits c 6 )
+}
+
+@ __ct_replay_flag s f → b {
+    : String w ( string_from `-O0 -O1 -O2 -O3 -Os -Oz -flto -flto=thin -Wno-override-module` )
+    : ( Vec String ) ok ( string_split w ` ` )
+    : i n ( vec_len [String] ok )
+    : ~ i k 0
+    ~ < k n {
+        ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] ok k ) ) f ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ cert_replay_build_why s cc ( Vec String ) flags → String {
+    ? ! ( cert_replay_cc_ok cc ) {
+        : String w ( string_from `build.cc is not a clang verify replays: ` )
+        ( string_push_str w cc )
+        ^ w
+    } {}
+    : i n ( vec_len [String] flags )
+    : ~ i k 0
+    ~ < k n {
+        : s f ( string_data ( vec_at [String] flags k ) )
+        : ~ b ok ( __ct_replay_flag f )
+        // `-Xclang` only as the pair `-Xclang -opaque-pointers`.
+        ? & ! ok & != 0 ( nurl_str_eq f `-Xclang` ) < + k 1 n {
+            ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] flags + k 1 ) ) `-opaque-pointers` ) {
+                = ok T
+                = k + k 1
+            } {}
+        } {}
+        ? ! ok {
+            : String w ( string_from `build.flags has a switch verify does not replay: ` )
+            ( string_push_str w f )
+            ^ w
+        } {}
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
 // `elab`: the bundle has Elab.lean, so the term is the kernel's
 // (`Cert.elab`): the translation is what is left of it, the core IR's
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
@@ -684,7 +750,11 @@ open A2 C
         `D.checkCFGs_sound proves the path model and D.Tie ties it to A2's frame semantics; the extractor from LLVM text to D.FnCFG is tested by selftest.sh and the certify corpus, not mechanized`
         `packages/nurl-cert/src/llvm_ir.nu, packages/nurl-cert/src/tv.nu, formal/D/Path.lean, formal/D/Tie.lean` `nurl-cert (pure NURL, re-run by verify)` mc ) )
     } {}
-    ( json_arr_push L ( mj_row `llvm` `LLVM: the IR to machine code` `Drops.lean proves the LLVM IR's drop paths in Lean (D.checkCFGs_sound, tied to A2 by D.Tie); LLVM's lowering from IR to machine code is assumed`
+    // What the row says is proved is what Drops.lean holds: the functions
+    // whose `binary` is proved-path-model, or none when there is no Drops.lean.
+    : s llvm_why ? drops `Drops.lean proves the drop paths of the own functions coverage.functions marks binary proved-path-model, in Lean (D.checkCFGs_sound, D.checkCFGs_prefix_sound, tied to A2 by D.Tie); the others' are not proved; LLVM's lowering from IR to machine code is assumed`
+    `no Drops.lean: the LLVM IR's drop paths are not proved; LLVM's lowering from IR to machine code is assumed`
+    ( json_arr_push L ( mj_row `llvm` `LLVM: the IR to machine code` llvm_why
     `the LLVM IR hash in this manifest` `the LLVM project` mc ) )
     ( json_arr_push L ( mj_row `linker` `the linker` `it joins the program with the C runtime` `the build` `the toolchain's linker` mc ) )
     ( json_arr_push L ( mj_row `os` `the operating system` `memory, threads and files are the kernel's` `the host` `the OS vendor` mc ) )
@@ -1095,6 +1165,11 @@ open A2 C
         ? ! compiled {
             ^ ( __ct_fail `cannot bind --obj: nurlc did not produce LLVM IR` )
         } {}
+        // The object binds the IR it was compiled from: that IR is --llvm-ir,
+        // checked above to be nurlc's output byte for byte.
+        ? == 0 ( string_len . o llvm_ir ) {
+            ^ ( __ct_fail `--obj needs --llvm-ir, the LLVM IR the object was compiled from` )
+        } {}
         ? ! ( cert_portable_cc ( string_data . o cc ) ) {
             ^ ( __ct_fail `--obj requires a portable compiler name with --cc (plain command name, no path separators)` )
         } {}
@@ -1103,6 +1178,12 @@ open A2 C
             F → { ^ ( __ct_fail `cannot read the object file given with --obj` ) }
         }
         = build_flags ( cert_split_flags ( string_data . o cc_flags ) )
+        : String rwhy ( cert_replay_build_why ( string_data . o cc ) build_flags )
+        ? > ( string_len rwhy ) 0 {
+            : String fw ( string_from `--obj: ` )
+            ( string_push_str fw ( string_data rwhy ) )
+            ^ ( __ct_fail ( string_data fw ) )
+        } {}
     } {}
 
     : String ll_path ( nc_join out `Program.ll` )
@@ -1121,10 +1202,8 @@ open A2 C
         = verdict ( string_from `error` )
         = reason ( string_from `LLVM drop validation failed: ` )
         ( string_push_str reason ( string_data . de mismatch_reason ) )
-        ? wrote_prog {
-            ?? ( file_delete ( string_data prog_path ) ) { T _ → {} F _ → {} }
-            = wrote_prog F
-        } {}
+        // Program.lean stays, hashed as on the accepted path: verify reads
+        // the claim template's shape (threads, conditional) from it.
     } {}
 
     // 4. Lean: the claims, checked (plus optional Elab, Caps, Drops in one run).

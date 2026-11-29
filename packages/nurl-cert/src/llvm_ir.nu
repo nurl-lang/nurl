@@ -559,6 +559,8 @@ $ `util.nu`
 }
 
 @ ll_dropif s line → LlPair {
+    // (no `@__dropif_` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@__dropif_` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : LlCall c ( ll_parse_call line )
     ? | ! . c has_callee ! ( string_starts_with . c callee `@__dropif_` ) {
         ^ @ LlPair { 0 ( string_new ) ( string_new ) }
@@ -576,6 +578,8 @@ $ `util.nu`
 }
 
 @ ll_dropifv s line → LlPair {
+    // (no `@__dropifv_` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@__dropifv_` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : LlCall c ( ll_parse_call line )
     ? | ! . c has_callee ! ( string_starts_with . c callee `@__dropifv_` ) {
         ^ @ LlPair { 0 ( string_new ) ( string_new ) }
@@ -601,6 +605,8 @@ $ `util.nu`
 }
 
 @ ll_cloneif s line b keyed → LlClone {
+    // (no `@__nurl_cloneif` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@__nurl_cloneif` ) 0 { ^ @ LlClone { 0 ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } {}
     : LlCall c ( ll_parse_call line )
     : s pre ? keyed `@__nurl_cloneifk_` `@__nurl_cloneif_`
     ? | ! . c has_callee ! ( string_starts_with . c callee pre ) {
@@ -745,6 +751,8 @@ $ `util.nu`
 }
 
 @ ll_jpush2 s line → LlPair {
+    // (no `@nurl_journal_push_drop2` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@nurl_journal_push_drop2` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : LlCall c ( ll_parse_call line )
     ? | ! . c has_callee ! ( nc_is . c callee `@nurl_journal_push_drop2` ) {
         ^ @ LlPair { 0 ( string_new ) ( string_new ) }
@@ -769,6 +777,8 @@ $ `util.nu`
 }
 
 @ ll_jforget s line → ?String {
+    // (no `@nurl_journal_forget_slot` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@nurl_journal_forget_slot` ) 0 { ^ @ ?String { F } } {}
     : LlCall c ( ll_parse_call line )
     ? | ! . c has_callee ! ( nc_is . c callee `@nurl_journal_forget_slot` ) {
         ^ @ ?String { F }
@@ -785,6 +795,8 @@ $ `util.nu`
 }
 
 @ ll_clearif s line → LlPair {
+    // (no `@__nurl_clear_if` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@__nurl_clear_if` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : LlCall c ( ll_parse_call line )
     ? | ! . c has_callee ! ( nc_is . c callee `@__nurl_clear_if` ) {
         ^ @ LlPair { 0 ( string_new ) ( string_new ) }
@@ -988,6 +1000,39 @@ $ `util.nu`
     ^ o
 }
 
+// Drop trailing metadata attachments (`, !dbg !12`, `, !llvm.loop !7`) from an
+// instruction line, so a terminator's operands are read without them. Only
+// the `, !<kind> !<N>` form is taken off; any other trailing text stays, and
+// a line the matchers then cannot read is unsupported, not skipped.
+@ __ll_strip_attach String line → String {
+    : ~ String o ( string_clone line )
+    : ~ b more T
+    ~ more {
+        = more F
+        : ( Slice u ) t ( slice_of_str ( string_data o ) )
+        : i n ( slice_len [u] t )
+        // `![0-9]+` at the end
+        : ~ i z n
+        ~ & > z 0 ( ll_is_digit ( slice_byte t - z 1 ) ) { = z - z 1 }
+        ? & & < z n > z 1 == ( slice_byte t - z 1 ) 33 {
+            // ` ` before it, then `!<kind>`
+            : i sp - z 2
+            ? & >= sp 0 == ( slice_byte t sp ) 32 {
+                : ~ i q sp
+                ~ & > q 0 ( ll_is_reg_ch ( slice_byte t - q 1 ) ) { = q - q 1 }
+                // q points at the kind's first char; `!` before it, `, ` before that
+                ? & & & < q sp >= - q 3 0 == ( slice_byte t - q 1 ) 33 & == ( slice_byte t - q 2 ) 32 == ( slice_byte t - q 3 ) 44 {
+                    : String cut ( string_new )
+                    ( string_push_window cut t 0 - q 3 )
+                    = o cut
+                    = more T
+                } {}
+            } {}
+        } {}
+    }
+    ^ o
+}
+
 // Scan `text` for `@__dropifv?_([\w.]+)\(` and record each name in `owning_names`.
 @ __ll_scan_dropif_names s line ( HashMap String i ) owning_names → v {
     : ( Slice u ) t ( slice_of_str line )
@@ -1031,17 +1076,23 @@ $ `util.nu`
     : ( Vec String ) named_vals ( vec_new [String] )
     : ( HashMap String i ) named_idx ( map_new [String i] )
     : ~ b has_recover F
-    : ( Vec String ) ls ( nc_lines text )
-    : i nl ( vec_len [String] ls )
+    // The lines are read one at a time, not split up front: the module's
+    // text and the functions' lines are what is held at once.
+    : ( Slice u ) tx ( slice_of_str text )
+    : i tn ( slice_len [u] tx )
+    : ~ i ta 0
     : ~ b in_fn F
     : ~ String cur_name ( string_new )
     : ~ ( Vec String ) cur_params ( vec_new [String] )
     : ~ ( Vec String ) cur_ptypes ( vec_new [String] )
     : ~ b cur_unread F
     : ~ ( Vec LlBlock ) cur_blocks ( vec_new [LlBlock] )
-    : ~ i k 0
-    ~ < k nl {
-        : String raw ( string_clone ( vec_at [String] ls k ) )
+    ~ < ta tn {
+        : ~ i tz ta
+        ~ & < tz tn != ( slice_byte tx tz ) 10 { = tz + tz 1 }
+        : String raw ( string_new )
+        ( string_push_window raw tx ta - tz ta )
+        = ta + tz 1
         : s rs ( string_data raw )
         ? ( string_contains raw `@__dropif` ) {
             ( __ll_scan_dropif_names rs owning_names )
@@ -1112,7 +1163,7 @@ $ `util.nu`
                     = cur_unread F
                     = cur_blocks ( vec_new [LlBlock] )
                 } {
-                    : String line ( __ll_strip_comment rs )
+                    : String line ( __ll_strip_attach ( __ll_strip_comment rs ) )
                     ? > ( string_len ( string_trim line ) ) 0 {
                         ?? ( __ll_label ( string_data line ) ) {
                             T lab → {
@@ -1135,7 +1186,6 @@ $ `util.nu`
                 }
             } {}
         }
-        = k + k 1
     }
     // Resolve OWNING_T from `__dropif_` and `__dropifv_` definitions
     : i nf ( vec_len [LlFn] fns )

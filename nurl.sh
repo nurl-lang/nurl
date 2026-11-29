@@ -1259,6 +1259,12 @@ if [ "$CERTIFY" -eq 1 ] && [ "$USING_ZIG" != "1" ] && [ "$DEBUG_INFO" -eq 0 ] \
     # B.bind (AGORA-1017): compile the single LLVM IR module deterministically
     # via stdin (`-x ir -`) into an object file whose sha256 `nurl-cert verify
     # --binary` can reproduce byte for byte from the bundle's `Program.ll`.
+    # Only when nurlc ran with no target switch (`NURLC_CPU` empty, so x86-64
+    # hosts): nurl-cert compiles the program again itself, with no switch,
+    # and binds the IR only if it is these bytes; on AArch64 (`--target=aarch64`)
+    # and other hosts (`--no-cpu-dispatch`) the two would differ, so the
+    # bundle there carries no `hashes.object` and `verify --binary` checks the
+    # binary's hash without replaying an object.
     CERT_OBJ="$LINK_STAGE/cert.o"
     CERT_CC_BASE="$(basename "$CLANG")"
     # shellcheck disable=SC2086

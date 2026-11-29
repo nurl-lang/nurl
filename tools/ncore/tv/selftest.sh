@@ -19,6 +19,12 @@ if [ -n "$LEAN_BIN" ] && [ -d "$ROOT/formal/.lake/build/lib/lean" ]; then
 else
   LEAN_BIN=""
 fi
+# CI sets NURL_TV_REQUIRE_LEAN=1: the kernel check of every positive control
+# is then part of the run, and its absence a failure, not a skip.
+if [ "${NURL_TV_REQUIRE_LEAN:-0}" = 1 ] && [ -z "$LEAN_BIN" ]; then
+  echo "FAIL: NURL_TV_REQUIRE_LEAN=1, but no lean or no built formal/.lake/build/lib/lean"; exit 1
+fi
+lean_checks=0
 # f's registers, read from its LLVM (an edit names them; their numbers move
 # with nurlc's code generation): v's and w's slots and flags, in the order
 # they are allocated, and the condition of the branch
@@ -41,6 +47,7 @@ vok() {
   ! echo "$out" | grep -q "$fn[: ]" || return 1
   if [ -n "$LEAN_BIN" ]; then
     "$LEAN_BIN" --threads=2 "$TMP/vok_drops.lean" >/dev/null 2>&1 || return 1
+    lean_checks=$((lean_checks + 1))
   fi
 }
 vok __nurl_fn.f "$TMP/a.ll" || { echo "FAIL: the unedited program does not validate"; fail=1; }
@@ -567,6 +574,13 @@ case "$("$NURL_CERT" tv "$TMP/thand.ll" --protect "$TMP/t.protect" --sums "$TMP/
   *"mismatch 1") echo "ok: never_moved_temporary_handed_to_a_sink caught (D0d)" ;;
   *) echo "FAIL: never_moved_temporary_handed_to_a_sink not caught"; fail=1 ;;
 esac
+# A temporary (`mk`'s result, fresh by its summary) released twice: the
+# model takes it up at its first release, so the second is seen
+awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0} { print; if (m && /call void @__dropifv_Vec__i64\(/) print }' "$TMP/t.ll" > "$TMP/ttwice.ll"
+case "$("$NURL_CERT" tv "$TMP/ttwice.ll" --protect "$TMP/t.protect" --sums "$TMP/t.core" | tail -1)" in
+  *"mismatch 1") echo "ok: a_temporary_released_twice caught" ;;
+  *) echo "FAIL: a_temporary_released_twice not caught"; fail=1 ;;
+esac
 # D0d: `v` moved into `eat` on the then arm only, in the IR; the LLVM's arms
 # swapped, so it is handed on the else arm (and released on the then arm):
 # each path is consistent, only the IR's arm tells
@@ -590,4 +604,47 @@ case "$("$NURL_CERT" tv "$TMP/armswap.ll" --protect "$TMP/arm.protect" --sums "$
   *"mismatch 1") echo "ok: one_arm_move_handed_on_the_other_arm caught (D0d)" ;;
   *) echo "FAIL: one_arm_move_handed_on_the_other_arm not caught"; fail=1 ;;
 esac
+# Fail-closed extraction (AGORA-1017 review). `done` is set by `setit`
+# through its address: no branch may be pruned on the value stored before
+# the call, and what the extractor cannot read makes the function
+# unsupported, not read in part.
+B="$D/a_callee_sets_the_bool_a_release_is_under.nu"
+"$NURLC" "$B" > "$TMP/b.ll" || exit 1
+"$NURLC" --emit-core "$B" > "$TMP/b.core" || exit 1
+vok _nurl_main "$TMP/b.ll" --sums "$TMP/b.core" || { echo "FAIL: the callee-set bool program does not validate"; fail=1; }
+# main's String slot, its drop flag, and the bool, in allocation order
+read -r BS BF BB <<< "$(awk '/define i64 @_nurl_main\(/{m=1} m && /^}/{m=0}
+  m && /= alloca %String$/ && !s { s = $1 } m && /= alloca i1$/ { if (!f) f = $1; else if (!b) b = $1 }
+  END { print s, f, b }' "$TMP/b.ll")"
+[ -n "$BB" ] || { echo "FAIL: main's slot, flag and bool are not found in the LLVM"; fail=1; }
+bmut() {  # bmut <name> <expected: "mismatch" or an unsupported reason> <awk program over main's lines>
+  awk -v BS="$BS" -v BF="$BF" -v BB="$BB" "/define i64 @_nurl_main\\(/{m=1} m && /^}/{m=0} {if (m) { $3 } else print}" "$TMP/b.ll" > "$TMP/$1.ll"
+  out="$("$NURL_CERT" tv "$TMP/$1.ll" --sums "$TMP/b.core" -v)"
+  if [ "$2" = mismatch ]; then
+    case "$(echo "$out" | tail -1)" in *"mismatch 1") echo "ok: $1 caught" ;; *) echo "FAIL: $1 not caught"; fail=1 ;; esac
+  elif echo "$out" | grep -qF "unsupported: _nurl_main: $2"; then
+    echo "ok: $1 unsupported"
+  else
+    echo "FAIL: $1 not unsupported ($2)"; fail=1
+  fi
+}
+# the release's flag left set after the hand-on to string_free: a double
+# free on the path where setit set `done` (the extractor used to prune it)
+bmut flag_clear_missing_on_a_branch_a_callee_decides mismatch 'if ($0 == "  store i1 0, i1* " BF) next; print'
+bmut drop_flag_address_handed_to_a_callee "a drop flag whose address leaves the function" \
+  'print; if ($0 ~ /call void @__nurl_fn.string_free\(/) print "  call void @__nurl_fn.setit(i1* " BF ")"'
+bmut raw_free_of_a_tracked_value "a raw free, copy or destructor call on memory a tracked value owns" \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print "  %q3 = extractvalue %String %q1, 0"; print "  call void @nurl_free(i8* %q3)" } print'
+bmut destructor_called_on_a_tracked_value "a raw free, copy or destructor call on memory a tracked value owns" \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print "  call void @__drop_String(%String %q1)" } print'
+bmut value_used_after_its_release "a value used after it may have been released or handed on" \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print; print "  %q2 = call i64 @__nurl_fn.string_len(%String %q1)"; next } print'
+bmut a_terminator_not_read "a block whose terminator is not read" \
+  'if ($0 ~ /call void @__nurl_fn.string_free\(/) { print; getline; print "  callbr void asm \"\", \"!i\"() to label %end_3 [label %end_3]"; next } print'
+
+if [ -n "$LEAN_BIN" ]; then
+  echo "Lean kernel: $lean_checks positive controls' Drops.lean checked"
+else
+  echo "Lean kernel: not run (no lean or no built formal/); set NURL_TV_REQUIRE_LEAN=1 to require it"
+fi
 exit $fail
