@@ -39,6 +39,13 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# The library this build compiles against, and the corpus tests, is this
+# checkout's stdlib/: nurlc resolves every `stdlib/…` import in
+# $NURL_STDLIB and trusts no other tree (AGORA-1050). Set, not defaulted,
+# so a user-wide NURL_STDLIB naming an installed toolchain cannot stand in
+# for the checkout's library.
+export NURL_STDLIB="$SCRIPT_DIR"
+
 # Wire up the version-controlled git hooks (idempotent; only in a work-tree
 # checkout). The pre-commit hook keeps staged .nu files nurlfmt-canonical.
 if [[ -d .githooks ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -771,6 +778,8 @@ if (( RUN_TESTS == 1 )); then
     # (stderr, which no golden captures for a program that compiles).
     # import_roots: `--import-root` / NURL_IMPORT_ROOTS keep a compile of
     # untrusted source from reading files outside its roots.
+    # lib_root: a `stdlib/` the package keeps at its root is neither read
+    # for a library import nor trusted as the library (AGORA-1050).
     # nesting_limit: `--max-nesting` / NURL_MAX_NESTING / a fixed limit
     # stop a deeply nested program with a diagnostic, not a stack overflow.
     # agg_no_phi_ir: a struct / enum / option / result crosses a join or a
@@ -783,8 +792,8 @@ if (( RUN_TESTS == 1 )); then
     # engine_end_line: the line a use of an ended loan names as where it
     # ended is on a path that reaches the use, in the engine and in
     # tools/ncore/check.py (that half needs python3).
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + aggregate joins IR + core IR + engine end lines + unsafe report + import roots + nesting limit" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir agg_no_phi_ir core_ir engine_end_line unsafe_report import_roots nesting_limit
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + aggregate joins IR + core IR + engine end lines + unsafe report + import roots + library root + nesting limit" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir agg_no_phi_ir core_ir engine_end_line unsafe_report import_roots lib_root nesting_limit
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

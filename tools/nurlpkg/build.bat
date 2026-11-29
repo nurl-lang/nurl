@@ -22,6 +22,10 @@ if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
 pushd "%SCRIPT_DIR%\..\.." >nul
 set "ROOT_DIR=%CD%"
 popd >nul
+REM nurlpkg is built against this checkout's stdlib\ (AGORA-1050: nurlc
+REM resolves `stdlib/...` imports in NURL_STDLIB only), whatever a
+REM user-wide NURL_STDLIB names.
+set "NURL_STDLIB=%ROOT_DIR%"
 
 set "NURLC=%ROOT_DIR%\build\nurlc.exe"
 set "RUNTIME=%ROOT_DIR%\stdlib\runtime.o"

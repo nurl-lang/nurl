@@ -87,8 +87,13 @@ class SanitizerToolchainTest(unittest.TestCase):
         (prefix / 'stdlib').mkdir()
         shutil.copy2(ROOT / 'nurl.sh', prefix / 'nurl.sh')
         shutil.copy2(ROOT / 'build/nurlc', prefix / 'build/nurlc')
+        # The library's source directories are copied, not linked: a driver
+        # compiles against its own stdlib/ (AGORA-1050), trusted by canonical
+        # path, and a linked directory would lead out of the tree.
         for entry in (ROOT / 'stdlib').iterdir():
-            if entry.name not in ('runtime_san.o', 'runtime_debug.o'):
+            if entry.is_dir():
+                shutil.copytree(entry, prefix / 'stdlib' / entry.name)
+            elif entry.name not in ('runtime_san.o', 'runtime_debug.o'):
                 (prefix / 'stdlib' / entry.name).symlink_to(entry)
         return prefix
 

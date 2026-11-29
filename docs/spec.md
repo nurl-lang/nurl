@@ -175,9 +175,20 @@ returns `v`.)
 ### 3.2 `$`-imports
 
 A `$ "path"` declaration inline-compiles the `.nu` file at `path` into
-the current module. The path is tried relative to the **importing
-file's** directory first, then the compiler's current working directory,
-then `$NURL_STDLIB`; a path without the `.nu` suffix is retried with it
+the current module.
+
+A path that names the standard library, `stdlib/…`, resolves in the
+**selected library** and nowhere else. That is `stdlib/` under
+`$NURL_STDLIB`, or under the working directory when `$NURL_STDLIB` is not
+set. The drivers (`nurl.sh`, `nurl.bat`, the installed shims) set it to
+their own toolchain. Only files of that tree are the library: they may use
+raw memory, and `--unsafe-report` leaves them out. A `stdlib/` directory a
+package keeps at its root or beside a file is the package's own code. A
+library import never reaches it, and it is held to every rule.
+
+Any other path is tried relative to the **importing file's** directory
+first, then the compiler's current working directory, then
+`$NURL_STDLIB`; a path without the `.nu` suffix is retried with it
 after all three miss. A package's source therefore imports a sibling as
 `name.nu` — which resolves whether the package is built from its own
 root or installed under a consumer's `deps/<pkg>/` — never as

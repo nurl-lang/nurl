@@ -1492,6 +1492,12 @@ all are closed, each a probe CI now holds:
 - a source whose path merely contains `/stdlib/`, which was compiled as
   the trusted standard library: only a file inside the real standard
   library tree (where `stdlib/` imports resolve) is trusted.
+- a package's own `stdlib/` directory, built from the package's root.
+  `stdlib/` imports resolved there first, replacing library functions
+  for the package and its dependencies, and with a `core/vec.nu` in it
+  the directory was trusted as the library. Now `stdlib/` imports resolve
+  in the selected library only (`$NURL_STDLIB`, else the working
+  directory), and only that tree is trusted (AGORA-1050).
 - a zero value of a type that has none: a struct literal that left out a
   `Vec`, a library handle or a closure field, an enum literal that left
   out such a payload, an option or result literal that gave only its tag,

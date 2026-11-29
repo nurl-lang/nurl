@@ -19,6 +19,13 @@ set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
 pushd "%SCRIPT_DIR%" >nul
 
+REM The library this build compiles against, and the corpus tests, is this
+REM checkout's stdlib\: nurlc resolves every `stdlib/...` import in
+REM %NURL_STDLIB% and trusts no other tree (AGORA-1050). Set, not
+REM defaulted, so a user-wide NURL_STDLIB naming an installed toolchain
+REM cannot stand in for the checkout's library.
+set "NURL_STDLIB=%SCRIPT_DIR%"
+
 REM --no-tests: bootstrap only (fixed point), skip the test suite. Used by
 REM the release workflow, which packages the toolchain rather than gating
 REM tests (CI does that separately). Mirrors build.sh --no-tests.

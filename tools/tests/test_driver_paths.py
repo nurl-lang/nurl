@@ -21,6 +21,18 @@ class DriverPathsTest(unittest.TestCase):
         cls.toolchain = cls.directory / 'tool chain'
         (cls.toolchain / 'build').mkdir(parents=True)
         (cls.toolchain / 'stdlib').mkdir()
+        # A driver compiles against its own toolchain's stdlib/ (AGORA-1050),
+        # so this one carries a copy of the library's sources beside the
+        # runtime object built below. A copy, not links: the library is
+        # trusted by canonical path, and a link would lead out of the tree.
+        for entry in (ROOT / 'stdlib').iterdir():
+            if entry.name.startswith('runtime'):
+                continue
+            if entry.is_dir():
+                shutil.copytree(entry, cls.toolchain / 'stdlib' / entry.name,
+                                ignore=shutil.ignore_patterns('*.o', '*.a'))
+            elif entry.suffix == '.nu':
+                shutil.copy2(entry, cls.toolchain / 'stdlib' / entry.name)
         shutil.copy2(ROOT / 'nurl.sh', cls.toolchain / 'nurl.sh')
         shutil.copy2(ROOT / 'build/nurlc', cls.toolchain / 'build/nurlc')
         cls.clang = os.environ.get('CLANG', 'clang')

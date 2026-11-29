@@ -211,6 +211,15 @@ class WindowsProcess(unittest.TestCase):
         shutil.copy2(ROOT / 'nurl.bat', prefix / 'nurl.bat')
         shutil.copy2(ROOT / 'build/nurlc.exe', prefix / 'build/nurlc.exe')
         shutil.copy2(ROOT / 'stdlib/runtime.o', prefix / 'stdlib/runtime.o')
+        # A driver compiles against its own toolchain's stdlib/ (AGORA-1050),
+        # so this one carries a copy of the library's sources.
+        only_sources = lambda d, names: [n for n in names
+                                         if not n.endswith('.nu') and not (Path(d) / n).is_dir()]
+        for entry in (ROOT / 'stdlib').iterdir():
+            if entry.is_dir():
+                shutil.copytree(entry, prefix / 'stdlib' / entry.name, ignore=only_sources)
+            elif entry.suffix == '.nu':
+                shutil.copy2(entry, prefix / 'stdlib' / entry.name)
         return prefix
 
     def produced(self, directory):

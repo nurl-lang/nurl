@@ -118,6 +118,15 @@ set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+# The library is this driver's own toolchain's: the stdlib/runtime.o it
+# links lies beside it, so the stdlib/ it compiles against must too.
+# $NURL_STDLIB names the one tree nurlc resolves every `stdlib/…` import in
+# and trusts as the library; a package's own stdlib/ directory is neither
+# reached nor trusted (AGORA-1050). Set here, not defaulted, so a
+# user-wide NURL_STDLIB naming another toolchain cannot pair that
+# toolchain's library with this one's runtime.
+export NURL_STDLIB="$SCRIPT_DIR"
+
 # nurl_cert_bin: the certificate tool (packages/nurl-cert): $NURL_CERT,
 # else next to this script, else on PATH.
 nurl_cert_bin() {
