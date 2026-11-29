@@ -1,0 +1,3 @@
+### Fixed
+
+- **nurl-cert: a loop whose body only reads its element through a call keeps the loop's view** (AGORA-1009, review of github#2410). The withElem rule of AGORA-1009 part 5 counted every program function that a loop's element is handed to as changing it. It hands the element over with `withElem` there, which ends a live cursor over the container. A program that read that cursor after the loop was refused. Now a call counts as a change only where the callee's parameter is `sink` or `inout`, declared or as its summary says. The new hole probe `loop_element_read_by_a_call_beside_a_cursor_over_its_container_runs_clean` certifies, and no other verdict changes.
