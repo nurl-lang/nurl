@@ -1091,6 +1091,8 @@ example :
 #print axioms C.inferRhs2p_ok
 -- Phase C7x: A2's exit, decided by obligations on the exits context
 #print axioms C.checkX_sound
+-- AGORA-1055: a scope around a body that always exits ends where the exit's rule allows
+#print axioms C.tail_under
 -- Phase C11: A2 end to end - a program the checker accepts never gets stuck from the empty store
 #print axioms C.checked_program_safe2
 -- Phase C12: A3 end to end - a checked program's makes and run are memory-safe, race-free and leak-free
@@ -1233,3 +1235,6 @@ example :
 #print axioms C.ResultWitness.code_typed
 #print axioms C.ResultWitness.viewThenMove_typed
 #print axioms C.ResultWitness.moveThenView_refused
+-- an inner loop left at once after the outer element is cleared (C/TailWitness.lean, AGORA-1055)
+#print axioms C.TailWitness.leftAtOnce_typed
+#print axioms C.TailWitness.goesOn_refused
