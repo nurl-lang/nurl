@@ -31,6 +31,13 @@
         "not-claimed"
       ]
     },
+    "binary_status": {
+      "enum": [
+        "proved-path-model",
+        "validated",
+        "unsupported"
+      ]
+    },
     "claim": {
       "type": "object",
       "required": [
@@ -54,6 +61,14 @@
         },
         "status": {
           "$ref": "#/$defs/status"
+        },
+        "binary_status": {
+          "$ref": "#/$defs/binary_status",
+          "description": "Phase D LLVM drop-path status across own functions (M claims)"
+        },
+        "effective_status": {
+          "$ref": "#/$defs/status",
+          "description": "status at the binary level including assumed toolchain rows (M claims)"
         },
         "sentence": {
           "type": "object",
@@ -232,6 +247,10 @@
           "maxItems": 4,
           "prefixItems": [
             {
+              "required": [
+                "binary_status",
+                "effective_status"
+              ],
               "properties": {
                 "id": {
                   "const": "M.safe"
@@ -242,6 +261,10 @@
               }
             },
             {
+              "required": [
+                "binary_status",
+                "effective_status"
+              ],
               "properties": {
                 "id": {
                   "const": "M.leak"
@@ -284,6 +307,10 @@
           "maxItems": 5,
           "prefixItems": [
             {
+              "required": [
+                "binary_status",
+                "effective_status"
+              ],
               "properties": {
                 "id": {
                   "const": "M.safe"
@@ -294,6 +321,10 @@
               }
             },
             {
+              "required": [
+                "binary_status",
+                "effective_status"
+              ],
               "properties": {
                 "id": {
                   "const": "M.leak"
@@ -304,6 +335,10 @@
               }
             },
             {
+              "required": [
+                "binary_status",
+                "effective_status"
+              ],
               "properties": {
                 "id": {
                   "const": "M.race"
@@ -359,7 +394,9 @@
               "line",
               "lines",
               "status",
-              "reason"
+              "reason",
+              "binary",
+              "binary_reason"
             ],
             "additionalProperties": false,
             "properties": {
@@ -388,6 +425,12 @@
                 ]
               },
               "reason": {
+                "type": "string"
+              },
+              "binary": {
+                "$ref": "#/$defs/binary_status"
+              },
+              "binary_reason": {
                 "type": "string"
               }
             }
@@ -429,6 +472,14 @@
         "elab_lean": {
           "$ref": "#/$defs/sha256",
           "description": "Elab.lean: present exactly when the bundle has it, which records that the kernel built the term from the core IR's words (Cert.elab; nurl-cert 0.2.0)"
+        },
+        "drops_lean": {
+          "$ref": "#/$defs/sha256",
+          "description": "Drops.lean: present when Phase D proved Cert.drops_safe over the LLVM drop-path CFGs (AGORA-1017)"
+        },
+        "object": {
+          "$ref": "#/$defs/sha256",
+          "description": "B.bind: sha256 of the object file compiled deterministically from Program.ll (reproduced by verify --binary)"
         },
         "binary": {
           "$ref": "#/$defs/binfile"
@@ -538,6 +589,27 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "description": "B.bind (AGORA-1017): portable compiler name and flags used to compile Program.ll into hashes.object",
+      "required": [
+        "cc",
+        "flags"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "cc": {
+          "type": "string",
+          "pattern": "^(?!\\.\\.?$)[^/\\\\:]+$"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       }

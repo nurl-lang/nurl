@@ -33,6 +33,7 @@ $ `certify.nu`
 $ `verify.nu`
 $ `words.nu`
 $ `coverage.nu`
+$ `tv.nu`
 
 @ __usage → v {
     ( nurl_print `nurl-cert — memory-safety certificates for NURL programs\n\n` )
@@ -41,7 +42,9 @@ $ `coverage.nu`
     ( nurl_print `  nurl-cert verify <prog.cert> [options]  check a bundle again (no nurlc needed)\n` )
     ( nurl_print `  nurl-cert translate <prog.core>         print the Lean term of a core IR (nurlc --emit-core)\n` )
     ( nurl_print `  nurl-cert words <prog.core>             print the core IR as Lean data (C.Elab.IR)\n` )
-    ( nurl_print `  nurl-cert coverage <dir>                the coverage table of the bundles dir/*.cert (Markdown)\n\n` )
+    ( nurl_print `  nurl-cert coverage <dir>                the coverage table of the bundles dir/*.cert (Markdown)\n` )
+    ( nurl_print `  nurl-cert tv <prog.ll> [options]        validate LLVM drops and extract D.FnCFG (Phase D)\n` )
+    ( nurl_print `  nurl-cert tvir <prog.core> <prog.g.ll>  list never-moved bindings and temporaries from core IR\n\n` )
     ( nurl_print `Options:\n` )
     ( nurl_print `  --out DIR        the bundle (default <prog>.cert)\n` )
     ( nurl_print `  --profile P      kernel (default: the Lean kernel decides, standard axioms only)\n` )
@@ -64,14 +67,26 @@ $ `coverage.nu`
     ( args_flag p `help` 104 `show this help` )
     ( args_flag p `version` 118 `print the version and exit` )
     ( args_flag p `rebuild` 0 `verify: make the core IR and the term again (needs nurlc)` )
+    ( args_flag p `journal` 0 `tv: check panic journal registrations (D1)` )
+    ( args_flag p `verbose` 0 `tv: print unsupported functions` )
     ( args_opt p `out` 111 `DIR` `the bundle` )
     ( args_opt p `profile` 0 `P` `kernel or fast` )
     ( args_opt p `binary` 0 `FILE` `the built program` )
+    ( args_opt p `llvm-ir` 0 `FILE` `certify: LLVM IR from the build (B.bind)` )
+    ( args_opt p `obj` 0 `FILE` `certify: object file compiled from --llvm-ir (B.bind)` )
+    ( args_opt p `cc` 0 `NAME` `certify: portable compiler name for --obj (e.g. clang)` )
+    ( args_opt p `cc-flags` 0 `FLAGS` `certify: compiler flags for --obj (e.g. "-O2")` )
     ( args_opt p `formal` 0 `DIR` `the formal/ tree` )
     ( args_opt p `nurlc` 0 `PATH` `the compiler` )
     ( args_opt p `lean` 0 `PATH` `Lean` )
     ( args_opt p `stdlib` 0 `DIR` `the standard library's root` )
     ( args_opt p `root` 0 `DIR` `the program's root` )
+    ( args_opt p `sums` 0 `FILE` `tv: core IR for sink/keeps summaries (D0c)` )
+    ( args_opt p `protect` 0 `FILE` `tv: protected bindings file (D0b/D0d)` )
+    ( args_opt p `g-ll` 0 `FILE` `tv: --g LLVM IR for core-IR binding protection (D0b/D0d)` )
+    ( args_opt p `core` 0 `FILE` `tv: core IR for may-panic analysis (D1)` )
+    ( args_opt p `emit-lean` 0 `FILE` `tv: write Drops.lean for validated functions` )
+    ( args_opt p `fn` 0 `NAME` `tv: check only the named LLVM function` )
     ^ p
 }
 
@@ -129,13 +144,17 @@ $ `coverage.nu`
     : String nurlc ( __opt_cmd p `nurlc` `NURLC` `nurlc` )
     : String lean ( __opt_cmd p `lean` `LEAN` `lean` )
     : String binary ( __opt_abs p `binary` `` `` )
+    : String llvm_ir ( __opt_abs p `llvm-ir` `` `` )
+    : String obj ( __opt_abs p `obj` `` `` )
+    : String cc ( __opt p `cc` `` `` )
+    : String cc_flags ( __opt p `cc-flags` `` `` )
     : String sl_dflt ( nc_join ( string_data formal ) `..` )
     : String stdlib ( __opt_abs p `stdlib` `NURL_STDLIB` ( string_data sl_dflt ) )
     // nurlc runs where the build runs it: a package's `deps/<name>/…`
     // imports resolve from its root, the working directory (AGORA-1032)
     : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
     : String root ( __opt_abs p `root` `` ( string_data cwd ) )
-    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root }
+    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root llvm_ir obj cc cc_flags }
     ^ ( cert_certify o )
 }
 
@@ -215,17 +234,163 @@ $ `coverage.nu`
     }
 }
 
+// `tvir`: print never-moved bindings, one-arm moves, and never-moved call temporaries.
+@ __cmd_tvir String core_path String gll_path → i {
+    : String core ?? ( nc_read ( string_data core_path ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data core_path ) )
+            ^ 1
+        }
+    }
+    : String gll ?? ( nc_read ( string_data gll_path ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data gll_path ) )
+            ^ 1
+        }
+    }
+    : ~ TvCtx ctx ( tv_ctx_new )
+    : String out ( tv_ctx_load_protect_ir ctx ( string_data core ) ( string_data gll ) )
+    ( nurl_print ( string_data out ) )
+    ^ 0
+}
+
+// `tv`: validate LLVM IR drops and optionally emit `Drops.lean` (Phase D).
+@ __cmd_tv ArgParser p String ll_path → i {
+    : String ll_text ?? ( nc_read ( string_data ll_path ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data ll_path ) )
+            ^ 1
+        }
+    }
+    : LlMod m ( ll_parse_module ( string_data ll_text ) )
+    : ~ TvCtx ctx ( tv_ctx_new )
+    : String sums_path ( __opt p `sums` `` `` )
+    ? > ( string_len sums_path ) 0 {
+        ?? ( nc_read ( string_data sums_path ) ) {
+            T ct → ( tv_ctx_load_sums ctx ( string_data ct ) )
+            F → {
+                ( nc_eprint2 `nurl-cert: cannot read ` ( string_data sums_path ) )
+                ^ 1
+            }
+        }
+    } {}
+    : String prot_path ( __opt p `protect` `` `` )
+    ? > ( string_len prot_path ) 0 {
+        ?? ( nc_read ( string_data prot_path ) ) {
+            T pt → ( tv_ctx_load_protect_file ctx ( string_data pt ) )
+            F → {
+                ( nc_eprint2 `nurl-cert: cannot read ` ( string_data prot_path ) )
+                ^ 1
+            }
+        }
+    } {}
+    : String gll_path ( __opt p `g-ll` `` `` )
+    : String core_path ( __opt p `core` `` `` )
+    ? & > ( string_len gll_path ) 0 | > ( string_len sums_path ) 0 > ( string_len core_path ) 0 {
+        : String csrc ? > ( string_len sums_path ) 0 ( string_clone sums_path ) ( string_clone core_path )
+        ?? ( nc_read ( string_data csrc ) ) {
+            T ct → {
+                ?? ( nc_read ( string_data gll_path ) ) {
+                    T gt → { : String _p ( tv_ctx_load_protect_ir ctx ( string_data ct ) ( string_data gt ) ) }
+                    F → {
+                        ( nc_eprint2 `nurl-cert: cannot read ` ( string_data gll_path ) )
+                        ^ 1
+                    }
+                }
+            }
+            F → {
+                ( nc_eprint2 `nurl-cert: cannot read ` ( string_data csrc ) )
+                ^ 1
+            }
+        }
+    } {}
+    : b want_j ( args_present p `journal` )
+    : b journal & want_j . m has_recover
+    : String nurlc ( __opt_cmd p `nurlc` `NURLC` `nurlc` )
+    ? & journal > ( string_len core_path ) 0 {
+        ?? ( nc_read ( string_data core_path ) ) {
+            T ct → ( tv_ctx_load_may_panic ctx ( string_data ct ) ( string_data ll_text ) ( string_data nurlc ) )
+            F → {
+                ( nc_eprint2 `nurl-cert: cannot read ` ( string_data core_path ) )
+                ^ 1
+            }
+        }
+    } {}
+    : String only_fn ( __opt p `fn` `` `` )
+    : ( HashMap String i ) only_map ( map_new [String i] )
+    : b filter_only > ( string_len only_fn ) 0
+    ? filter_only { ( ll_map_set only_map ( string_data only_fn ) 1 ) } {}
+    : ( Vec TvFnRes ) res ( tv_check_module m ctx want_j only_map filter_only )
+    : b verb | ( args_present p `verbose` ) ( args_present p `version` )
+    : ~ i ok 0
+    : ~ i uns 0
+    : ~ i bad 0
+    : ~ i jok 0
+    : i nr ( vec_len [TvFnRes] res )
+    : ~ i ri 0
+    ~ < ri nr {
+        : TvFnRes r ( vec_at [TvFnRes] res ri )
+        ? == . r status 0 {
+            = ok + ok 1
+            ? . r journal_checked { = jok + jok 1 } {}
+        } {
+            ? == . r status 2 {
+                = bad + bad 1
+                ( nurl_println ( string_data . r reason ) )
+            } {
+                = uns + uns 1
+            }
+        }
+        = ri + ri 1
+    }
+    ? verb {
+        = ri 0
+        ~ < ri nr {
+            : TvFnRes r ( vec_at [TvFnRes] res ri )
+            ? == . r status 1 {
+                ( nurl_print `unsupported: ` )
+                ( nurl_println ( string_data . r reason ) )
+            } {}
+            = ri + ri 1
+        }
+    } {}
+    : String lean_out ( __opt p `emit-lean` `` `` )
+    ? > ( string_len lean_out ) 0 {
+        : String prof ( __opt p `profile` `` `kernel` )
+        : String dl ( tv_emit_drops_lean res ( nc_is prof `fast` ) )
+        ? ! ( nc_write ( string_data lean_out ) ( string_data dl ) ) {
+            ( nc_eprint2 `nurl-cert: cannot write ` ( string_data lean_out ) )
+            ^ 1
+        } {}
+    } {}
+    : String sum ( string_from `validated ` )
+    ( string_push_int sum ok )
+    ( string_push_str sum `, unsupported ` )
+    ( string_push_int sum uns )
+    ( string_push_str sum `, mismatch ` )
+    ( string_push_int sum bad )
+    ? journal {
+        ( string_push_str sum `, journal-checked ` )
+        ( string_push_int sum jok )
+    } {}
+    ( nurl_println ( string_data sum ) )
+    ^ ? > bad 0 3 0
+}
+
 @ main → i {
     : ArgParser p ( __mkparser )
     : ( Vec String ) argv ( __argv )
     : ~ i rc 0
     ? ( args_parse p argv ) {
-        ? ( args_present p `version` ) {
+        : i np ( args_positional_count p )
+        ? & ( args_present p `version` ) == np 0 {
             ( nurl_print `nurl-cert ` )
             ( nurl_print NURLCERT_VERSION )
             ( nurl_print `\n` )
         } {
-            : i np ( args_positional_count p )
             ? | ( args_present p `help` ) < np 2 {
                 ( __usage )
                 ? ! ( args_present p `help` ) { = rc 2 } {}
@@ -238,9 +403,21 @@ $ `coverage.nu`
                         ? ( nc_is cmd `words` ) { = rc ( __cmd_words arg ) } {
                             ? ( nc_is cmd `translate` ) { = rc ( __cmd_translate arg ) } {
                                 ? ( nc_is cmd `coverage` ) { = rc ( __cmd_coverage arg ) } {
-                                    ( nurl_eprint `nurl-cert: unknown command: ` )
-                                    ( nurl_eprintln ( string_data cmd ) )
-                                    = rc 2
+                                    ? ( nc_is cmd `tv` ) { = rc ( __cmd_tv p arg ) } {
+                                        ? ( nc_is cmd `tvir` ) {
+                                            ? < np 3 {
+                                                ( nurl_eprintln `nurl-cert: tvir expects <prog.core> <prog.g.ll>` )
+                                                = rc 2
+                                            } {
+                                                : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
+                                                = rc ( __cmd_tvir arg arg2 )
+                                            }
+                                        } {
+                                            ( nurl_eprint `nurl-cert: unknown command: ` )
+                                            ( nurl_eprintln ( string_data cmd ) )
+                                            = rc 2
+                                        }
+                                    }
                                 }
                             }
                         }

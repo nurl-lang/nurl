@@ -26,6 +26,7 @@ $ `words.nu`
 $ `caps.nu`
 $ `summaries.nu`
 $ `coverage.nu`
+$ `tv.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/channel.nu`
@@ -42,6 +43,11 @@ $ `stdlib/std/channel.nu`
     String binary
     String stdlib
     String root
+    // Optional B.bind build inputs (from `nurl.sh --certify`):
+    String llvm_ir
+    String obj
+    String cc
+    String cc_flags
 }
 
 // ── The translation (one interface) ──────────────────────────────────
@@ -476,12 +482,155 @@ open A2 C
     `assumed (not translated; checked only by signature and call summary)` ? caps ( string_data ( __ct_with_ncap mc ) ) mc )
 }
 
+// ── Phase D: LLVM drop extraction (shared by certify and verify) ──────
+
+: DropsExtract {
+    b has_mismatch
+    String mismatch_reason
+    i n_proved
+    i n_unsup
+    String drops_lean
+    // parallel to `fns`: 0 = ok (in Drops.lean), 1 = unsupported, 2 = mismatch
+    ( Vec i ) fn_status
+    ( Vec String ) fn_reason
+}
+
+// Run pure-NURL drop validation and `D.FnCFG` extraction over the program's
+// own functions `fns` from `ll_text` and `core_text` (AGORA-1017).
+// Pure and deterministic: requires no `nurlc` invocation in either certify or verify.
+@ cert_extract_drops s ll_text s core_text ( Vec FnRow ) fns s prof → DropsExtract {
+    : LlMod lm ( ll_parse_module ll_text )
+    : ~ TvCtx ctx ( tv_ctx_new )
+    ( tv_ctx_load_sums ctx core_text )
+    : b want_j . lm has_recover
+    ? want_j {
+        ( tv_ctx_load_may_panic ctx core_text ll_text `` )
+    } {}
+    : ( HashMap String i ) only ( map_new [String i] )
+    : i nf ( vec_len [FnRow] fns )
+    : ~ i k 0
+    ~ < k nf {
+        : String lln ( tv_ll_name ( string_data . ( vec_at [FnRow] fns k ) name ) )
+        ( ll_map_set only ( string_data lln ) 1 )
+        = k + k 1
+    }
+    : ( Vec TvFnRes ) res ( tv_check_module lm ctx want_j only T )
+    : ( HashMap String i ) res_idx ( map_new [String i] )
+    : i nr ( vec_len [TvFnRes] res )
+    = k 0
+    ~ < k nr {
+        ( ll_map_set res_idx ( string_data . ( vec_at [TvFnRes] res k ) name ) k )
+        = k + k 1
+    }
+    : ( Vec i ) fn_st ( vec_new [i] )
+    : ( Vec String ) fn_why ( vec_new [String] )
+    : ~ b has_mis F
+    : ~ String mis_why ( string_new )
+    : ~ i n_ok 0
+    : ~ i n_un 0
+    = k 0
+    ~ < k nf {
+        : String lln ( tv_ll_name ( string_data . ( vec_at [FnRow] fns k ) name ) )
+        : i ri ( ll_map_get res_idx ( string_data lln ) )
+        ? >= ri 0 {
+            : TvFnRes r ( vec_at [TvFnRes] res ri )
+            ( vec_push [i] fn_st . r status )
+            ( vec_push [String] fn_why ( string_clone . r reason ) )
+            ? == . r status 0 {
+                = n_ok + n_ok 1
+            } {
+                ? == . r status 2 {
+                    ? ! has_mis {
+                        = has_mis T
+                        = mis_why ( string_clone . r reason )
+                    } {}
+                } {
+                    = n_un + n_un 1
+                }
+            }
+        } {
+            ( vec_push [i] fn_st 1 )
+            ( vec_push [String] fn_why ( string_from `function not present in LLVM IR` ) )
+            = n_un + n_un 1
+        }
+        = k + k 1
+    }
+    : String dl ? & ! has_mis > n_ok 0 ( tv_emit_drops_lean res != 0 ( nurl_str_eq prof `fast` ) ) ( string_new )
+    ^ @ DropsExtract { has_mis mis_why n_ok n_un dl fn_st fn_why }
+}
+
+// Aggregate Phase D binary status across all own functions:
+// `proved-path-model` when every own function is `proved-path-model`,
+// `validated` when every own function is `proved-path-model` or `validated`,
+// `unsupported` otherwise (or when there are no own functions / no LLVM IR).
+@ cert_agg_binary_status ( Vec String ) bin_statuses → s {
+    : i n ( vec_len [String] bin_statuses )
+    ? == n 0 { ^ `unsupported` } {}
+    : ~ b all_proved T
+    : ~ i k 0
+    ~ < k n {
+        : String st ( string_clone ( vec_at [String] bin_statuses k ) )
+        ? ( nc_is st `unsupported` ) { ^ `unsupported` } {}
+        ? ! ( nc_is st `proved-path-model` ) { = all_proved F } {}
+        = k + k 1
+    }
+    ^ ? all_proved `proved-path-model` `validated`
+}
+
+// Per-function Phase D binary status (`coverage.functions[].binary`).
+@ cert_fn_bin_st b compiled i fst b accepted b drops s prof → s {
+    ? ! compiled { ^ `unsupported` } {}
+    ? == fst 0 {
+        ? drops {
+            ^ ? != 0 ( nurl_str_eq prof `kernel` ) `proved-path-model` `validated`
+        } {}
+        ? accepted { ^ `unsupported` } {}
+        ^ `validated`
+    } {}
+    ^ `unsupported`
+}
+
+// Per-function Phase D binary reason (`coverage.functions[].binary_reason`).
+@ cert_fn_bin_why b compiled i fst String fwhy b accepted b drops String drops_err → String {
+    ? ! compiled { ^ ( string_from `no LLVM IR (nurlc did not compile the program)` ) } {}
+    ? == fst 0 {
+        ? | drops ! accepted { ^ ( string_new ) } {}
+        : String o ( string_from `Lean did not prove Cert.drops_safe: ` )
+        ( string_push_str o ( string_data drops_err ) )
+        ^ o
+    } {}
+    ^ ( string_clone fwhy )
+}
+
+// Split space-separated compiler flags into a clean array (dropping empty parts).
+@ cert_split_flags s raw → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : String s0 ( string_trim ( string_from raw ) )
+    ? == 0 ( string_len s0 ) { ^ out } {}
+    : ( Vec String ) parts ( string_split s0 ` ` )
+    : i n ( vec_len [String] parts )
+    : ~ i k 0
+    ~ < k n {
+        : String p ( string_trim ( vec_at [String] parts k ) )
+        ? > ( string_len p ) 0 { ( vec_push [String] out p ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// Portable compiler command name for `build.cc`: a plain executable name
+// with no path separator or drive letter (e.g. `clang`, `clang-18`).
+@ cert_portable_cc s cc → b {
+    : String cs ( string_from cc )
+    ^ & & > ( string_len cs ) 0 ( nc_portable_name cc ) ! ( string_contains cs `/` )
+}
+
 // `elab`: the bundle has Elab.lean, so the term is the kernel's
 // (`Cert.elab`): the translation is what is left of it, the core IR's
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
 // cert_enc_ids), each a row (AGORA-1029). `assumed_rows`: one row per
 // assumed function (AGORA-1033).
-@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b elab ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps → Json {
+@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b elab ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops → Json {
     // the claims a shared row backs: M.race too, for a threaded program
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     : s muc ? threads `M.unsafe M.safe M.leak M.race` `M.unsafe M.safe M.leak`
@@ -530,7 +679,12 @@ open A2 C
         ( json_arr_push L ( cert_lib_summary_row ( vec_at [LibSumRow] lib_sums lsi ) mc ) )
         = lsi + lsi 1
     }
-    ( json_arr_push L ( mj_row `llvm` `LLVM: the IR to machine code` `the claims are about the program's model; phase D validates the drops, nothing proves codegen`
+    ? drops {
+        ( json_arr_push L ( mj_row `llvm-path-extractor` `the LLVM CFG/path extractor (packages/nurl-cert/src/llvm_ir.nu, tv.nu) that lowers Program.ll into Drops.lean for D.checkCFGs`
+        `D.checkCFGs_sound proves the path model and D.Tie ties it to A2's frame semantics; the extractor from LLVM text to D.FnCFG is tested by selftest.sh and the certify corpus, not mechanized`
+        `packages/nurl-cert/src/llvm_ir.nu, packages/nurl-cert/src/tv.nu, formal/D/Path.lean, formal/D/Tie.lean` `nurl-cert (pure NURL, re-run by verify)` mc ) )
+    } {}
+    ( json_arr_push L ( mj_row `llvm` `LLVM: the IR to machine code` `Drops.lean proves the LLVM IR's drop paths in Lean (D.checkCFGs_sound, tied to A2 by D.Tie); LLVM's lowering from IR to machine code is assumed`
     `the LLVM IR hash in this manifest` `the LLVM project` mc ) )
     ( json_arr_push L ( mj_row `linker` `the linker` `it joins the program with the C runtime` `the build` `the toolchain's linker` mc ) )
     ( json_arr_push L ( mj_row `os` `the operating system` `memory, threads and files are the kernel's` `the host` `the OS vendor` mc ) )
@@ -703,6 +857,14 @@ open A2 C
     ^ c
 }
 
+// M claim with Phase D binary status and effective status (spec §4, AGORA-1017).
+@ __ct_claim_m s id s lean s status s bin_status s eff_status s en s fi s reason ( Vec String ) axioms s premises → Json {
+    : Json c ( __ct_claim id lean status en fi reason axioms premises )
+    ( mj_str c `binary_status` bin_status )
+    ( mj_str c `effective_status` eff_status )
+    ^ c
+}
+
 // The second compile (the LLVM IR and the unsafe report) and nurlc's
 // version, on a thread: a channel the two runs come back on, in that
 // order. Where no thread starts, both run here first.
@@ -755,6 +917,8 @@ open A2 C
     ?? ( file_delete ( string_data ( nc_join out `Elab.lean` ) ) ) { T _ → {} F _ → {} }
     ?? ( file_delete ( string_data ( nc_join out `Caps.lean` ) ) ) { T _ → {} F _ → {} }
     ?? ( file_delete ( string_data ( nc_join out `caps.tsv` ) ) ) { T _ → {} F _ → {} }
+    ?? ( file_delete ( string_data ( nc_join out `Program.ll` ) ) ) { T _ → {} F _ → {} }
+    ?? ( file_delete ( string_data ( nc_join out `Drops.lean` ) ) ) { T _ → {} F _ → {} }
 
     // nurlc runs where the build runs it, from the program's root (--root,
     // else the working directory), so it resolves every import as the build
@@ -884,12 +1048,86 @@ open A2 C
         = reason ( string_clone . tr why )
     }
     ?? ( file_delete ( string_data prog_path ) ) { T _ → {} F _ → {} }
-    : b wrote_prog ( nc_is verdict `accepted` )
+    : ~ b wrote_prog ( nc_is verdict `accepted` )
     ? wrote_prog {
         ? ! ( nc_write ( string_data prog_path ) ( string_data . tr lean ) ) { ^ ( __ct_fail `cannot write Program.lean` ) } {}
     } {}
 
-    // 4. Lean: the claims, checked.
+    // 3b. Receive the second compile (LLVM IR + unsafe report) before Lean
+    // runs, so Phase D drop extraction can produce Drops.lean for the same
+    // Lean process (AGORA-1017). nurlc --version still runs on the thread.
+    : Run r2 ( __ct_compile2_next c2 )
+    ? ! . r2 started { ^ ( __ct_fail `nurlc did not start` ) } {}
+    : ( Vec String ) sources2 ( vec_new [String] )
+    : ( Vec String ) shas2 ( vec_new [String] )
+    : ( Vec String ) rest2 ( vec_new [String] )
+    : ( Vec i ) nls2 ( vec_new [i] )
+    : b rec2 ( cert_records . r2 err ( string_data tag2 ) sources2 shas2 nls2 rest2 )
+    ? | | ! rec2 ! ( cert_same sources sources2 ) ! ( cert_same shas shas2 ) {
+        ^ ( __ct_fail `the compile for the LLVM IR and the unsafe report read other source bytes than the first; nothing is certified` )
+    } {}
+    // nurlc's own borrow walk may refuse a program the core IR still
+    // describes: it has no LLVM IR then, and its unsafe report is cut short.
+    : b compiled == . r2 code 0
+    : String llvm_sha ? compiled ( nc_sha256_text ( string_data . r2 out ) ) ( string_new )
+    : ( Vec String ) unsafe_rows ( __ct_unsafe_rows rest2 )
+
+    // B.bind: when --llvm-ir is supplied (e.g. from `nurl.sh --certify`),
+    // it must match the exact LLVM IR bytes nurlc produced here.
+    ? > ( string_len . o llvm_ir ) 0 {
+        ? ! compiled {
+            ^ ( __ct_fail `cannot bind --llvm-ir: nurlc did not produce LLVM IR` )
+        } {}
+        ?? ( nc_sha256_file ( string_data . o llvm_ir ) ) {
+            T h → {
+                ? ! ( string_eq h llvm_sha ) {
+                    ^ ( __ct_fail `the LLVM IR given with --llvm-ir differs from nurlc's output; nothing is certified` )
+                } {}
+            }
+            F → { ^ ( __ct_fail `cannot read the LLVM IR given with --llvm-ir` ) }
+        }
+    } {}
+    // B.bind: when --obj is supplied, hash it and validate portable --cc.
+    : b has_obj > ( string_len . o obj ) 0
+    : ~ String obj_sha ( string_new )
+    : ~ ( Vec String ) build_flags ( vec_new [String] )
+    ? has_obj {
+        ? ! compiled {
+            ^ ( __ct_fail `cannot bind --obj: nurlc did not produce LLVM IR` )
+        } {}
+        ? ! ( cert_portable_cc ( string_data . o cc ) ) {
+            ^ ( __ct_fail `--obj requires a portable compiler name with --cc (plain command name, no path separators)` )
+        } {}
+        ?? ( nc_sha256_file ( string_data . o obj ) ) {
+            T h → { = obj_sha h }
+            F → { ^ ( __ct_fail `cannot read the object file given with --obj` ) }
+        }
+        = build_flags ( cert_split_flags ( string_data . o cc_flags ) )
+    } {}
+
+    : String ll_path ( nc_join out `Program.ll` )
+    ? compiled {
+        ? ! ( nc_write ( string_data ll_path ) ( string_data . r2 out ) ) { ^ ( __ct_fail `cannot write Program.ll` ) } {}
+    } {}
+
+    // Own functions (used by both Phase D drop extraction and coverage).
+    : ( Vec FnRow ) fns ( cert_functions ( string_data . r1 out ) )
+    : i nf ( vec_len [FnRow] fns )
+
+    // Phase D: pure-NURL drop validation and D.FnCFG extraction (AGORA-1017).
+    : DropsExtract de ? compiled ( cert_extract_drops ( string_data . r2 out ) ( string_data . r1 out ) fns prof )
+    @ DropsExtract { F ( string_new ) 0 nf ( string_new ) ( vec_new [i] ) ( vec_new [String] ) }
+    ? & compiled . de has_mismatch {
+        = verdict ( string_from `error` )
+        = reason ( string_from `LLVM drop validation failed: ` )
+        ( string_push_str reason ( string_data . de mismatch_reason ) )
+        ? wrote_prog {
+            ?? ( file_delete ( string_data prog_path ) ) { T _ → {} F _ → {} }
+            = wrote_prog F
+        } {}
+    } {}
+
+    // 4. Lean: the claims, checked (plus optional Elab, Caps, Drops in one run).
     : String formal ( string_clone . o formal )
     : ( Vec ( Vec String ) ) axioms ( vec_new [( Vec String )] )
     : ( Vec String ) statuses ( vec_new [String] )
@@ -897,6 +1135,11 @@ open A2 C
     : ~ b elab F
     // why a candidate the checker accepts has no Cert.elab (printed)
     : ~ String elab_why ( string_new )
+    // Phase D (Drops.lean)
+    : String drops_path ( nc_join out `Drops.lean` )
+    : ~ b try_drops F
+    : ~ b drops F
+    : ~ String drops_err ( string_new )
     // N.cap: attempted, proved, why not, and what the manifest says of it
     : String caps_path ( nc_join out `Caps.lean` )
     : String ctab_path ( nc_join out `caps.tsv` )
@@ -943,12 +1186,16 @@ open A2 C
             }
             F → { = caps_why ( string_from `no capability table (stdlib/caps.tsv) under the standard library's root` ) }
         }
+        // Phase D: write Drops.lean when at least one own function extracted cleanly.
+        ? & & compiled ! . de has_mismatch > . de n_proved 0 {
+            = try_drops ( nc_write ( string_data drops_path ) ( string_data . de drops_lean ) )
+        } {}
         : String work ( nc_join out `.build` )
         // A fresh directory for the one Lean file the check runs
-        // (`cert_lean_check`: the bundle's modules, combined).
+        // (`cert_lean_check3`: the bundle's modules, combined).
         ?? ( dir_remove_all ( string_data work ) ) { T _ → {} F _ → {} }
         ( nc_mkdirs ( string_data work ) )
-        : LeanRun lr ( cert_lean_check2 ( string_data . o lean ) ( string_data formal ) out ( string_data work ) try_elab try_caps )
+        : LeanRun lr ( cert_lean_check3 ( string_data . o lean ) ( string_data formal ) out ( string_data work ) try_elab try_caps try_drops )
         ? ( cert_lean_refused . lr log ) {
             = verdict ( string_from `refused` )
             = reason ( string_from ? & threads cond `the verified checker refuses the program (C.certOK3BA is false)`
@@ -982,8 +1229,16 @@ open A2 C
             = elab_why ( __ct_first_err . lr elab_log )
             ? == 0 ( string_len elab_why ) { = elab_why ( string_from `Lean did not prove it on the standard axioms` ) } {}
         } {}
+        // Phase D: keep Drops.lean only when the program is accepted and Lean
+        // proved Cert.drops_safe under the profile's axioms.
+        = drops & & try_drops ( nc_is verdict `accepted` ) ( cert_drops_proved lr prof )
+        ? & & try_drops ( nc_is verdict `accepted` ) ! drops {
+            = drops_err ( __ct_first_err . lr drops_log )
+            ? == 0 ( string_len drops_err ) { = drops_err ( string_from `Lean did not prove Cert.drops_safe under the profile's axioms` ) } {}
+        } {}
         ?? ( dir_remove_all ( string_data work ) ) { T _ → {} F _ → {} }
         ? ! elab { ?? ( file_delete ( string_data elab_path ) ) { T _ → {} F _ → {} } } {}
+        ? ! drops { ?? ( file_delete ( string_data drops_path ) ) { T _ → {} F _ → {} } } {}
         = caps & & try_caps ( nc_is verdict `accepted` ) ( cert_caps_proved lr )
         ? caps {
             ?? ( cert_lean_axioms . lr caps_log `Cert.n_cap` ) {
@@ -1044,9 +1299,29 @@ open A2 C
         }
     }
 
+    // Receive nurlc's version from the thread and restore working directory.
+    : Run r3 ( __ct_compile2_next c2 )
+    ( thread_join . c2 th )
+    ?? ( env_chdir ( string_data back ) ) { T _ → {} F _ → {} }
+    : String nurlc_ver ( __ct_first_line . r3 out )
+
     // 5. The manifest.
-    : ( Vec FnRow ) fns ( cert_functions ( string_data . r1 out ) )
-    : i nf ( vec_len [FnRow] fns )
+    // Phase D per-function binary status and aggregate binary status.
+    : b acc ( nc_is verdict `accepted` )
+    : ( Vec String ) bin_statuses ( vec_new [String] )
+    : ( Vec String ) bin_reasons ( vec_new [String] )
+    : ~ i bj 0
+    ~ < bj nf {
+        : i b_fst ? & compiled < bj ( vec_len [i] . de fn_status ) ( vec_at [i] . de fn_status bj ) 1
+        : String b_fwhy ? & compiled < bj ( vec_len [String] . de fn_reason ) ( string_clone ( vec_at [String] . de fn_reason bj ) ) ( string_new )
+        : s bst ( cert_fn_bin_st compiled b_fst acc drops prof )
+        : String bwhy ( cert_fn_bin_why compiled b_fst b_fwhy acc drops drops_err )
+        ( vec_push [String] bin_statuses ( string_from bst ) )
+        ( vec_push [String] bin_reasons bwhy )
+        = bj + bj 1
+    }
+    : s bin_agg ( cert_agg_binary_status bin_statuses )
+
     // each function's span in lines, counted here from the snapshots nurlc
     // compiled (cov_span): a bundle's coverage table reads no source file
     : ( Vec CovFn ) cfs ( vec_new [CovFn] )
@@ -1122,35 +1397,13 @@ open A2 C
         : String st ?? ( vec_get [String] statuses k ) { T x → ( string_clone x ) F → ( string_from `open` ) }
         : ( Vec String ) ax ?? ( vec_get [( Vec String )] axioms k ) { T x → ( vec_clone [String] x ) F → ( vec_new [String] ) }
         : String why ? ( nc_is st `open` ) ( string_clone reason ) ( string_new )
-        : String prem ( cert_claim_premises prof k elab enc assumed_ids lib_premise_ids )
-        ( json_arr_push cl ( __ct_claim ( cert_claim_id k ) ( cert_claim_lean k ) ( string_data st )
+        : String prem ( cert_claim_premises prof k elab enc assumed_ids lib_premise_ids drops )
+        : s eff ( cert_m_effective_status ( string_data st ) bin_agg )
+        ( json_arr_push cl ( __ct_claim_m ( cert_claim_id k ) ( cert_claim_lean k ) ( string_data st ) bin_agg eff
         ( cert_claim_sentence threads cond k ) ( cert_claim_sentence_fi threads cond k ) ( string_data why ) ax ( string_data prem ) ) )
         = k + k 1
     }
     // M.unsafe: what nurlc's report says.
-    // 2, read: the compile on the thread, and nurlc's version.
-    : Run r2 ( __ct_compile2_next c2 )
-    : Run r3 ( __ct_compile2_next c2 )
-    ( thread_join . c2 th )
-    ?? ( env_chdir ( string_data back ) ) { T _ → {} F _ → {} }
-    ? ! . r2 started { ^ ( __ct_fail `nurlc did not start` ) } {}
-    // This compile read the sources again: its LLVM IR and its unsafe
-    // report count only when it read the very bytes the first run did.
-    : ( Vec String ) sources2 ( vec_new [String] )
-    : ( Vec String ) shas2 ( vec_new [String] )
-    : ( Vec String ) rest2 ( vec_new [String] )
-    : ( Vec i ) nls2 ( vec_new [i] )
-    : b rec2 ( cert_records . r2 err ( string_data tag2 ) sources2 shas2 nls2 rest2 )
-    ? | | ! rec2 ! ( cert_same sources sources2 ) ! ( cert_same shas shas2 ) {
-        ^ ( __ct_fail `the compile for the LLVM IR and the unsafe report read other source bytes than the first; nothing is certified` )
-    } {}
-    // nurlc's own borrow walk may refuse a program the core IR still
-    // describes: it has no LLVM IR then, and its unsafe report is cut short.
-    : b compiled == . r2 code 0
-    : String llvm_sha ? compiled ( nc_sha256_text ( string_data . r2 out ) ) ( string_new )
-    : ( Vec String ) unsafe_rows ( __ct_unsafe_rows rest2 )
-    : String nurlc_ver ( __ct_first_line . r3 out )
-
     : i nu ( vec_len [String] unsafe_rows )
     : String uen ? == nu 0 ( string_from `It contains no hand-vouched (unsafe) code outside the standard library.` )
     ( string_from `It contains hand-vouched (unsafe) code outside the standard library: see the ledger rows unsafe-*.` )
@@ -1232,6 +1485,8 @@ open A2 C
                 ( mj_int fo `lines` ( cov_span cfs j sources src_lines ) )
                 ( mj_str fo `status` ( string_data st ) )
                 ( mj_str fo `reason` ( string_data why ) )
+                ( mj_str fo `binary` ( string_data ( vec_at [String] bin_statuses j ) ) )
+                ( mj_str fo `binary_reason` ( string_data ( vec_at [String] bin_reasons j ) ) )
                 ( json_arr_push fa fo )
             }
             F _ → {}
@@ -1279,9 +1534,19 @@ open A2 C
     ? elab {
         ?? ( nc_sha256_file ( string_data elab_path ) ) { T h → ( mj_str hs `elab_lean` ( string_data h ) ) F → {} }
     } {}
+    ? drops {
+        ?? ( nc_sha256_file ( string_data drops_path ) ) { T h → ( mj_str hs `drops_lean` ( string_data h ) ) F → {} }
+    } {}
     ? caps {
         ?? ( nc_sha256_file ( string_data caps_path ) ) { T h → ( mj_str hs `caps_lean` ( string_data h ) ) F → {} }
         ?? ( nc_sha256_file ( string_data ctab_path ) ) { T h → ( mj_str hs `caps_tsv` ( string_data h ) ) F → {} }
+    } {}
+    ? has_obj {
+        ( mj_str hs `object` ( string_data obj_sha ) )
+        : Json bld ( json_obj_new )
+        ( mj_str bld `cc` ( string_data . o cc ) )
+        ( mj_set bld `flags` ( mj_strs build_flags ) )
+        ( mj_set m `build` bld )
     } {}
     ? > ( string_len . o binary ) 0 {
         : Json bo ( json_obj_new )
@@ -1309,7 +1574,7 @@ open A2 C
     ( mj_str vs `lean_toolchain` ( string_data tc ) )
     ( mj_set m `versions` vs )
 
-    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads elab enc assumed_rows lib_sums caps ) )
+    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads elab enc assumed_rows lib_sums caps drops ) )
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )
@@ -1350,6 +1615,20 @@ open A2 C
             ( nurl_print `  Cert.elab not proved: ` )
             ( nurl_println ( string_data elab_why ) )
         } {}
+        ? drops {
+            ( nurl_print `  drops: Drops.lean (` )
+            ( nurl_print_int . de n_proved )
+            ( nurl_print `/` )
+            ( nurl_print_int nf )
+            ( nurl_print ` own functions ` )
+            ( nurl_print ? != 0 ( nurl_str_eq prof `kernel` ) `proved-path-model` `validated` )
+            ( nurl_println `)` )
+        } {
+            ? > ( string_len drops_err ) 0 {
+                ( nurl_print `  Cert.drops_safe not proved: ` )
+                ( nurl_println ( string_data drops_err ) )
+            } {}
+        }
         ^ ? all 0 1
     } {}
     ? ( nc_is verdict `refused` ) { ^ 3 } {}

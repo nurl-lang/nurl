@@ -396,7 +396,7 @@ fi
 # NURL_SPLIT_MIN=BYTES moves the per-part floor.
 SPLIT_N=0
 if [ $EMIT_IR -eq 0 ] && [ $EMIT_ASM -eq 0 ] && [ $DEBUG_INFO -eq 0 ] \
-   && [ $COVERAGE -eq 0 ] && [ "${NURL_SAN:-0}" != "1" ]; then
+   && [ $COVERAGE -eq 0 ] && [ "${NURL_SAN:-0}" != "1" ] && [ $CERTIFY -eq 0 ]; then
     case "${CLI_OPT:-${NURL_OPT:--O2}}" in
         -O0) ;;
         *)
@@ -1251,7 +1251,23 @@ fi
 # `-l` libraries to govern them.
 ZIG_OPT_FIX=""
 [ "$USING_ZIG" = "1" ] && ZIG_OPT_FIX="-Xclang $OPT"
-if [ "$SPLIT_N" -gt 0 ]; then
+CERT_OBJ=""
+CERT_CC_BASE=""
+CERT_CC_FLAGS=""
+if [ "$CERTIFY" -eq 1 ] && [ "$USING_ZIG" != "1" ] && [ "$DEBUG_INFO" -eq 0 ] \
+   && [ "$COVERAGE" -eq 0 ] && [ "${NURL_SAN:-0}" != "1" ] && [ -z "$NURLC_DIAG" ] && [ -z "$NURLC_CPU" ]; then
+    # B.bind (AGORA-1017): compile the single LLVM IR module deterministically
+    # via stdin (`-x ir -`) into an object file whose sha256 `nurl-cert verify
+    # --binary` can reproduce byte for byte from the bundle's `Program.ll`.
+    CERT_OBJ="$LINK_STAGE/cert.o"
+    CERT_CC_BASE="$(basename "$CLANG")"
+    # shellcheck disable=SC2086
+    CERT_CC_FLAGS="$(echo $OPT $LTO_FLAG $OPAQUE_FLAGS $QUIET_FLAGS)"
+    # shellcheck disable=SC2086
+    cc_run $CERT_CC_FLAGS -c -x ir - -o "$CERT_OBJ" < "$LLFILE"
+    # shellcheck disable=SC2086
+    cc_run $OPT $LTO_FLAG $LTO_TUNE_FLAGS $AS_NEEDED $OPAQUE_FLAGS $QUIET_FLAGS "$CERT_OBJ" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
+elif [ "$SPLIT_N" -gt 0 ]; then
     # Lower the parts at once, then thin-link them. `-flto=thin` stands
     # in for `-flto`: runtime.o's bitcode still needs an LTO link, and
     # ThinLTO's summaries carry inlining across the parts and across the
@@ -1348,6 +1364,10 @@ if [ "$CERTIFY" -eq 1 ]; then
     echo "Certifying: $OUTBASE.cert"
     # A child, not exec: the EXIT trap still cleans the link staging.
     __rc=0
-    "$__cert" certify "$SRCFILE" --binary "$OUTBASE" --out "$OUTBASE.cert" --nurlc "$NURLC" || __rc=$?
+    if [ -n "$CERT_OBJ" ] && [ -f "$CERT_OBJ" ]; then
+        "$__cert" certify "$SRCFILE" --binary "$OUTBASE" --llvm-ir "$LLFILE" --obj "$CERT_OBJ" --cc "$CERT_CC_BASE" --cc-flags "$CERT_CC_FLAGS" --out "$OUTBASE.cert" --nurlc "$NURLC" || __rc=$?
+    else
+        "$__cert" certify "$SRCFILE" --binary "$OUTBASE" --out "$OUTBASE.cert" --nurlc "$NURLC" || __rc=$?
+    fi
     exit "$__rc"
 fi

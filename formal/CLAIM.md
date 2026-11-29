@@ -2369,4 +2369,14 @@ Even when every phase is done, these remain trusted rather than proven
   `assumed` (and appear in each certificate's ledger and claim premises when used).
   `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic and
   read-only stub runtime function in `C.Elab` has a row;
-- the C runtime, LLVM, the linker and the operating system.
+- **Phase D (LLVM drop paths, AGORA-1017):** `D/Path.lean` proves that any CFG accepted by
+  `D.checkCFGs` never double-frees, never uses a freed slot, never frees or sinks a borrowed
+  parameter, never leaks at return, and drains every live owned slot once on panic (`D.checkCFGs_sound`),
+  and `D/Tie.lean` ties those frame operations to A2's `DropSlot`, `exitScopes`, and panic unwinding
+  (`FrameRel`, `tie_dropSlot`, `tie_exit_scopes`, `tie_panic_journal`, `tie_frame_end_no_leak`).
+  Each certified bundle saves `Program.ll` and `Drops.lean` and proves `Cert.drops_safe` in Lean.
+  What remains trusted on the Phase D path: the pure-NURL LLVM-to-`D.FnCFG` extractor
+  (`llvm-path-extractor` in the trust ledger, re-run by `verify` and tested by `tools/ncore/tv/selftest.sh`
+  and the certify corpus), functions whose LLVM drop patterns are outside the extractor's supported
+  fragment (reported explicitly as `binary: unsupported` with `binary_reason`), and
+  LLVM's lowering from IR to machine code, the linker, the C runtime, and the operating system.

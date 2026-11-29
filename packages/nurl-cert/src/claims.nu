@@ -100,7 +100,7 @@ $ `words.nu`
 // encodings the term uses (`enc`, cert_enc_ids), AGORA-1029; without it,
 // the translator. Conditional certificates also rest on each `assumed-fn:*`
 // ledger row (`assumed_ids`, AGORA-1033).
-@ cert_claim_premises s prof i k b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec String ) lib_premise_ids → String {
+@ cert_claim_premises s prof i k b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec String ) lib_premise_ids b drops → String {
     : String p ( string_from `lean-kernel claim-definitions` )
     ? elab {
         ( string_push_str p ` core-ir-words` )
@@ -120,6 +120,7 @@ $ `words.nu`
         ( string_push_str p ( string_data ( vec_at [String] lib_premise_ids lj ) ) )
         = lj + lj 1
     }
+    ? drops { ( string_push_str p ` llvm-path-extractor` ) } {}
     ? != 0 ( nurl_str_eq prof `fast` ) { ( string_push_str p ` lean-compiler` ) } {}
     ? == k 2 { ( string_push_str p ` drf-sc` ) } {}
     : i na ( vec_len [String] assumed_ids )
@@ -130,6 +131,20 @@ $ `words.nu`
         = aj + aj 1
     }
     ^ p
+}
+
+// Effective status of an M claim (spec §4): weakest on its premise chain
+// (model status, binary drop status across own functions, and the assumed
+// toolchain rows: llvm-path-extractor, llvm, linker, os, c-runtime).
+// An `open` model claim stays `open`; a discharged claim (`proved`, `validated`,
+// or `assumed`) is `assumed` at the binary level because LLVM, the linker,
+// the OS and the C runtime are assumed ledger rows.
+@ cert_m_effective_status s model_st s bin_st → s {
+    ? != 0 ( nurl_str_eq model_st `open` ) { ^ `open` } {}
+    ? != 0 ( nurl_str_eq model_st `refuted` ) { ^ `refuted` } {}
+    ? != 0 ( nurl_str_eq model_st `not-claimed` ) { ^ `not-claimed` } {}
+    ? != 0 ( nurl_str_eq bin_st `unsupported` ) { ^ `assumed` } {}
+    ^ `assumed`
 }
 
 // The three axioms every Lean proof may rest on, and nothing else under
