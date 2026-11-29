@@ -1850,8 +1850,9 @@ expect_fail "Phase D tamper: coverage.functions rows' names swapped" "coverage.f
 BB_MANIFEST=""
 # the object is bound by a clang build (the zig backend, a --debug, coverage
 # or sanitizer build carry no hashes.object): the cases run with clang
+# (a configured $CLANG first, as nurl.sh takes it, then nurl.sh's names)
 BB_CLANG=""
-for c in clang clang-23 clang-22 clang-21 clang-20 clang-19 clang-18 clang-17 clang-16 clang-15 clang-14; do
+for c in ${CLANG:-} clang clang-23 clang-22 clang-21 clang-20 clang-19 clang-18 clang-17 clang-16 clang-15 clang-14; do
     command -v "$c" > /dev/null 2>&1 && { BB_CLANG="$c"; break; }
 done
 if [ "$WIN" = 1 ]; then
