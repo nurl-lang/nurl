@@ -1429,6 +1429,48 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
   premises) verifies as the weaker bundle; with the kernel's rows kept,
   its ledger and its premises fail.
 
+## The runtime's read-only calls (AGORA-1059)
+
+- The subset's library calls gain the runtime's calls that only read.
+  Before, `nurl_print` and its neighbours were known to the stub
+  classifier alone (`stubExtraNonThru`), so a function that printed
+  without a newline was outside the subset. Each is now the reads it
+  makes, in the translator (`__intrinsic_`: `__rt_text_out`,
+  `__rt_num_out`, `__rt_text_cmp`) and in `C.Elab.intrP` (`textOutP`,
+  `numOutP`, `textCmpB`), rule for rule:
+  - `nurl_print`, `nurl_eprint`, `nurl_eprintln`: as `nurl_println`, the
+    read of the text (a view's length, an owner's);
+  - `nurl_print_int`, `nurl_eprint_int`, `nurl_eprintln_int`: as
+    `nurl_println_int`, the read of a number;
+  - `nurl_str_eq`, `nurl_str_cmp`, `nurl_str_starts`, `nurl_str_ends`,
+    `nurl_str_find` (two texts) and `nurl_str_to_int` (one): each text
+    argument's read, the first innermost (`readsWrap`), and the answer a
+    number the model does not track (`.expr .any`, AGORA-1030), so both
+    arms of a test on it are checked;
+  - `nurl_free_count`, `nurl_alloc_count`: such a number;
+  - `nurl_str_int`: the number's read, then a fresh buffer (`.new .int`);
+    `nurl_str_cat3` and `nurl_str_cat4` as `nurl_str_cat`; `nurl_strdup`
+    as `string_from`.
+- **The library boundary.** Each has a row in `B.summaryTable`, `assumed`
+  (the C runtime, or the library's wrapper over libc's `strcmp`,
+  `strncmp`, `strstr`, `atoll`), with its A2 form. `stubExtraNonThru` is
+  gone: every name the stub classifier takes is an intrinsic
+  (`stubNonThruB`), and `formal/Check.lean` now also proves that every
+  row of the table names an intrinsic, so the table holds no stale row.
+- **A program's own function named like a library call.** A program that
+  does not import the library's module may define its own `string_len`
+  or `nurl_str_eq`. The translator made the library's construct of a call
+  by its name alone, so such a call was read as the library's (fail open,
+  on the translator's path only: `elabIR` refuses such a program whole).
+  A call of a name the program defines is now a call of that function
+  (`__intrinsic`), checked against its body. `elabIR` stays stricter.
+- **Fail closed.** A call of one with another operand count, or a
+  comparison handed a number where it reads text, is no construct
+  (`unsupported`; `elabIR`: `none`), as before for `nurl_println`.
+- **Witness.** `formal/C/ElabWitness.lean`'s conditional witness named
+  `nurl_print` as its construct outside the subset; it now uses raw text
+  assigned from another binding (`= x a`), which is.
+
 ## Next
 
 **`elab` in Lean (route b)**, in formal/C/Elab.lean: the translator's

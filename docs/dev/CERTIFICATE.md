@@ -205,7 +205,7 @@ then about the program with its stubs, and N.cap is `assumed`, as its M
 claims are, on each assumed function's row (`assumed-fn:<name>`). The
 assumed function's own classes are read off its real calls in the core
 IR, as any other's are, so a program with a call the translation does not
-cover (a `nurl_print`, a file write) still gets the class of it.
+cover (a file write) still gets the class of it.
 
 For every class, `capabilities.classes` gives one shortest chain of calls
 from a function of the list to the runtime function that has it, each

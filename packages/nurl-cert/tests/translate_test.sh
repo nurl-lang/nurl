@@ -236,6 +236,43 @@ if [ "$rc" = 0 ] && [ -n "$q" ] && case "$inloop" in *"(.letv $q (.expr .any) (.
     ok "a call's untracked argument in a loop is bound in the loop's body (fresh each round)"
 else bad "a call's untracked argument in a loop is bound in the loop's body (exit $rc, temporary ${q:-none})"; fi
 
+echo "== 1a. the runtime's read-only calls (AGORA-1059)"
+# `nurl_print`, `nurl_eprint`, `nurl_str_eq`, … are the reads they make: a
+# text argument's read is checked live (`.slen` of a view, `.len` of an
+# owner), a scalar answer is a number the model does not track.
+"$NURLC" --emit-core tools/ncore/certify/runtime_text_written_out.nu > "$TMP/rt.core" 2> /dev/null || bad "rt: nurlc --emit-core"
+rc=$(tl "$TMP/rt.core")
+if [ "$rc" = 0 ] && grep -q '(\.expr (\.slen ' "$TMP/out" && ! grep -q 'nurl_print' "$TMP/err"; then
+    ok "a program that writes text out translates, its views' reads in the term"
+else bad "a program that writes text out translates (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+"$NURLC" --emit-core tools/ncore/certify/runtime_texts_compared.nu > "$TMP/rc.core" 2> /dev/null || bad "rc: nurlc --emit-core"
+rc=$(tl "$TMP/rc.core")
+if [ "$rc" = 0 ] && grep -q '(\.expr \.any)' "$TMP/out"; then ok "a program that compares texts translates, each answer an untracked number"
+else bad "a program that compares texts translates (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+# A call of one with another operand count is no construct: refused.
+awk '/^fn\tmain\t/{m=1} m && /^eval call nurl_print 1 / && !d {print "eval call nurl_print 2 " $5 " " $5; d=1; next} {print}' \
+    "$TMP/rt.core" > "$TMP/rt2.core"
+expect_unsupported "nurl_print of two operands" "$TMP/rt2.core" "call of nurl_print, not in the program"
+# A comparison handed a number where it reads text: refused, not read as a number.
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nscope\nlet 0 use c\neval call nurl_str_eq 2 v0 c\nret c\nend\nendfn\n' > "$TMP/rt3.core"
+expect_unsupported "nurl_str_eq of a number" "$TMP/rt3.core" "nurl_str_eq of a .int"
+# A function of the program's own named like a library call (a program that
+# does not import the library's module may define one) is the program's:
+# its call is a call of that function, never the library's construct.
+printf '@ nurl_str_to_int s x → i { ^ 7 }\n\n@ main → i {\n    ^ ( nurl_str_to_int `12` )\n}\n' > "$TMP/own.nu"
+"$NURLC" --emit-core "$TMP/own.nu" > "$TMP/own.core" 2> /dev/null || bad "own: nurlc --emit-core"
+rc=$(tl "$TMP/own.core")
+if [ "$rc" = 0 ] && grep -A2 '^def fn1 : Fn' "$TMP/out" | grep -q '(\.letcall [0-9]* 0 \['; then
+    ok "a program's own nurl_str_to_int is called, not read as the library's"
+else bad "a program's own nurl_str_to_int is called, not read as the library's (exit $rc)"; grep -A2 '^def fn1 : Fn' "$TMP/out" | head -3; fi
+printf '@ string_len i q → i { ^ + q 1 }\n\n@ main → i {\n    : i k 3\n    ^ ( string_len k )\n}\n' > "$TMP/own2.nu"
+"$NURLC" --emit-core "$TMP/own2.nu" > "$TMP/own2.core" 2> /dev/null || bad "own2: nurlc --emit-core"
+rc=$(tl "$TMP/own2.core")
+if [ "$rc" = 0 ] && grep -A2 '^def fn1 : Fn' "$TMP/out" | grep -q '(\.letcall [0-9]* 0 \[' \
+    && ! grep -A2 '^def fn1 : Fn' "$TMP/out" | grep -q '(\.len '; then
+    ok "a program's own string_len is called, not read as the library's"
+else bad "a program's own string_len is called, not read as the library's (exit $rc)"; grep -A2 '^def fn1 : Fn' "$TMP/out" | head -3; fi
+
 echo "== 1b. threads (A3)"
 # A program that spawns (`thread_spawn_owned`) is translated for A3: the
 # closure of class `send`, a spawn wrapper, `def spawns`, the claim

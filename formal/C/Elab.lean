@@ -314,7 +314,15 @@ of the library calls `intrS` lowers (`vec_new`, `vec_push`, `vec_len`,
 `vec_at`, `vec_free`, `string_from`, `string_len`, `string_free`,
 `nurl_str_cat`, `nurl_str_len`; step 5: `string_data`, `slice_from_vec`,
 `slice_len`, `nurl_println`, `vec_clear`, `vec_truncate`, `vec_reserve`,
-`vec_shrink_to_fit`, `string_push_str`; step 6: `nurl_println_int`). A
+`vec_shrink_to_fit`, `string_push_str`; step 6: `nurl_println_int`;
+AGORA-1059, the runtime's calls that only read: `nurl_print`,
+`nurl_eprint`, `nurl_eprintln` (as `nurl_println`), `nurl_print_int`,
+`nurl_eprint_int`, `nurl_eprintln_int` (as `nurl_println_int`),
+`nurl_str_eq`, `nurl_str_cmp`, `nurl_str_starts`, `nurl_str_ends`,
+`nurl_str_find`, `nurl_str_to_int` (each text argument's read, the answer a
+number the model does not track), `nurl_free_count`, `nurl_alloc_count`
+(such a number), and the ones that answer fresh text: `nurl_str_int`,
+`nurl_str_cat3`, `nurl_str_cat4`, `nurl_strdup`). A
 closure's code (`__closure_…`) is a function of its environment, its
 parameters and its captures by name; a literal packs the code with its
 captures by value (`.pack`), a call through a closure value is `.callc` of
@@ -935,10 +943,28 @@ example : cloTysB [] [] (bytesOf "{ i64 (i8*, i8*)*, i8* }") = none ∧
     (`__intrinsic_`): a function of the program of such a name, or with
     such a prefix, is refused. -/
 def intrinsicExact : List (List Nat) := [
+  [110, 117, 114, 108, 95, 97, 108, 108, 111, 99, 95, 99, 111, 117, 110, 116],
+  [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116],
+  [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 95, 105, 110, 116],
+  [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110],
+  [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116],
+  [110, 117, 114, 108, 95, 102, 114, 101, 101, 95, 99, 111, 117, 110, 116],
+  [110, 117, 114, 108, 95, 112, 114, 105, 110, 116],
+  [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 95, 105, 110, 116],
   [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110],
   [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116],
   [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116],
+  [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51],
+  [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52],
+  [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 109, 112],
+  [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 110, 100, 115],
+  [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 113],
+  [110, 117, 114, 108, 95, 115, 116, 114, 95, 102, 105, 110, 100],
+  [110, 117, 114, 108, 95, 115, 116, 114, 95, 105, 110, 116],
   [110, 117, 114, 108, 95, 115, 116, 114, 95, 108, 101, 110],
+  [110, 117, 114, 108, 95, 115, 116, 114, 95, 115, 116, 97, 114, 116, 115],
+  [110, 117, 114, 108, 95, 115, 116, 114, 95, 116, 111, 95, 105, 110, 116],
+  [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112],
   [115, 116, 114, 105, 110, 103, 95, 100, 97, 116, 97],
   [115, 116, 114, 105, 110, 103, 95, 102, 114, 101, 101],
   [115, 116, 114, 105, 110, 103, 95, 102, 114, 111, 109],
@@ -968,18 +994,138 @@ def intrinsicPrefix : List (List Nat) := [
 
 /-- The two lists are the names `__intrinsic_` tests. -/
 example : intrinsicExact = [
-    "nurl_println", "nurl_println_int", "nurl_str_cat", "nurl_str_len", "string_data",
-    "string_free", "string_from", "string_len", "string_push_str", "thread_join",
-    "thread_spawn_owned"].map bytesOf := by decide +kernel
+    "nurl_alloc_count", "nurl_eprint", "nurl_eprint_int", "nurl_eprintln", "nurl_eprintln_int",
+    "nurl_free_count", "nurl_print", "nurl_print_int", "nurl_println", "nurl_println_int",
+    "nurl_str_cat", "nurl_str_cat3", "nurl_str_cat4", "nurl_str_cmp", "nurl_str_ends",
+    "nurl_str_eq", "nurl_str_find", "nurl_str_int", "nurl_str_len", "nurl_str_starts",
+    "nurl_str_to_int", "nurl_strdup", "string_data", "string_free", "string_from", "string_len",
+    "string_push_str", "thread_join", "thread_spawn_owned"].map bytesOf := by decide +kernel
 example : intrinsicPrefix = [
     "chan_close__", "Channel_share__", "chan_new__", "chan_recv__", "chan_send__",
     "chan_try_recv__", "slice_from_vec__", "slice_len__", "vec_at__", "vec_clear__",
     "vec_free__", "vec_len__", "vec_new__", "vec_push__", "vec_reserve__",
     "vec_shrink_to_fit__", "vec_truncate__"].map bytesOf := by decide +kernel
 
-def intrinsicName (f : W) : Bool :=
+/-- The first four bytes of a library call's name, as the number they are
+    in a word (its low 32 bits): `nurl`, `stri`, `slic`, `thre`, `vec_`,
+    `chan`, `Chan`. Every name of the two lists starts with one
+    (`intrinsicKeys_all`). -/
+def intrinsicKeys : List Nat := [0x6c72756e, 0x69727473, 0x63696c73, 0x65726874, 0x5f636576, 0x6e616863, 0x6e616843]
+
+/-- The low 32 bits four bytes are in a word. -/
+def lo4 : List Nat → Nat
+  | [a, b, c, d] => a + 256 * b + 65536 * c + 16777216 * d
+  | _ => 0
+
+example : intrinsicKeys = ["nurl", "stri", "slic", "thre", "vec_", "chan", "Chan"].map
+    (fun w => lo4 (bytesOf w)) := by decide +kernel
+
+/-- Is `f` a library call the translator makes a construct of, by its
+    name's bytes (`intrinsicName_eq`: this is the test)? -/
+def intrinsicNameL (f : W) : Bool :=
   let cs := wordOf f
   intrinsicExact.any (· == cs) || intrinsicPrefix.any (prefixN · cs)
+
+/-- The same answer, asked the cheap way first: a word whose first four
+    bytes start no library call's name (one remainder and seven
+    comparisons of numbers in the kernel) is none, with no byte of it read.
+    A call of a function of the program's own, which most calls are, costs
+    that and no more (AGORA-1059: the lists grew, a call's test did not). -/
+def intrinsicName (f : W) : Bool :=
+  intrinsicKeys.contains (f % 4294967296) && intrinsicNameL f
+
+/-- A word whose bytes start `p :: ps`, read with fuel `f`: its last byte
+    is `p`, and the rest start `ps`. -/
+theorem prefixN_wordGo_cons (p : Nat) (ps : List Nat) (f n : Nat)
+    (h : prefixN (p :: ps) (wordGo f n) = true) :
+    n % 256 = p ∧ prefixN ps (wordGo (f - 1) (n / 256)) = true := by
+  cases f with
+  | zero => simp [wordGo, prefixN] at h
+  | succ f =>
+    by_cases hn : n < 256
+    · simp [wordGo, hn, prefixN] at h
+    · simp only [wordGo, hn, ite_false, prefixN, Bool.and_eq_true, beq_iff_eq] at h
+      exact ⟨h.1.symm, by simpa using h.2⟩
+
+/-- A number's four last base-256 digits are its low 32 bits. -/
+theorem lo4_of_digits (a b c d f : Nat) (h1 : f % 256 = a) (h2 : f / 256 % 256 = b)
+    (h3 : f / 256 / 256 % 256 = c) (h4 : f / 256 / 256 / 256 % 256 = d) :
+    f % 4294967296 = a + 256 * b + 65536 * c + 16777216 * d := by
+  have d1 := Nat.div_add_mod f 256
+  have d2 := Nat.div_add_mod (f / 256) 256
+  have d3 := Nat.div_add_mod (f / 256 / 256) 256
+  have d4 := Nat.div_add_mod (f / 256 / 256 / 256) 256
+  have hlt : a + 256 * b + 65536 * c + 16777216 * d < 4294967296 := by omega
+  generalize f / 256 / 256 / 256 / 256 = q4 at *
+  generalize f / 256 / 256 / 256 = q3 at *
+  generalize f / 256 / 256 = q2 at *
+  generalize f / 256 = q1 at *
+  have hf : f = (a + 256 * b + 65536 * c + 16777216 * d) + 4294967296 * q4 := by omega
+  rw [hf, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hlt]
+
+/-- Four bytes a word starts with are its low 32 bits. -/
+theorem prefixN_lo4 (q : List Nat) (hq : q.length = 4) (f : W)
+    (h : prefixN q (wordOf f) = true) : f % 4294967296 = lo4 q := by
+  match q, hq with
+  | [a, b, c, d], _ =>
+    unfold wordOf at h
+    obtain ⟨h1, h⟩ := prefixN_wordGo_cons _ _ _ _ h
+    obtain ⟨h2, h⟩ := prefixN_wordGo_cons _ _ _ _ h
+    obtain ⟨h3, h⟩ := prefixN_wordGo_cons _ _ _ _ h
+    obtain ⟨h4, _⟩ := prefixN_wordGo_cons _ _ _ _ h
+    simp only [lo4]
+    exact lo4_of_digits a b c d f h1 h2 h3 h4
+
+/-- A prefix's first bytes are a prefix. -/
+theorem prefixN_take (n : Nat) (p cs : List Nat) (h : prefixN p cs = true) :
+    prefixN (p.take n) cs = true := by
+  induction p generalizing n cs with
+  | nil => simp [prefixN]
+  | cons a as ih =>
+    cases n with
+    | zero => simp [prefixN]
+    | succ n =>
+      cases cs with
+      | nil => simp [prefixN] at h
+      | cons c cs =>
+        simp only [prefixN, Bool.and_eq_true] at h
+        simp only [List.take_succ_cons, prefixN, Bool.and_eq_true]
+        exact ⟨h.1, ih n cs h.2⟩
+
+/-- Equal bytes are a prefix. -/
+theorem prefixN_of_beq (p cs : List Nat) (h : (p == cs) = true) : prefixN p cs = true := by
+  have he : p = cs := by simpa using h
+  subst he
+  induction p with
+  | nil => simp [prefixN]
+  | cons a as ih => simp [prefixN, ih]
+
+/-- Every library call's name is at least four bytes, the first four one
+    of `intrinsicKeys`. -/
+theorem intrinsicKeys_all : (intrinsicExact ++ intrinsicPrefix).all
+    (fun p => (p.take 4).length == 4 && intrinsicKeys.contains (lo4 (p.take 4))) = true := by
+  decide +kernel
+
+/-- The cheap test first changes no answer: `intrinsicName` is the test of
+    the name's bytes against the two lists, for every word. -/
+theorem intrinsicName_eq (f : W) : intrinsicName f = intrinsicNameL f := by
+  unfold intrinsicName
+  cases hL : intrinsicNameL f with
+  | false => simp
+  | true =>
+    have hall := intrinsicKeys_all
+    rw [List.all_eq_true] at hall
+    have key : ∀ p, p ∈ intrinsicExact ++ intrinsicPrefix → prefixN p (wordOf f) = true →
+        intrinsicKeys.contains (f % 4294967296) = true := by
+      intro p hp hpre
+      have hp' := hall p hp
+      simp only [Bool.and_eq_true, beq_iff_eq] at hp'
+      rw [prefixN_lo4 (p.take 4) hp'.1 f (prefixN_take 4 p _ hpre)]
+      exact hp'.2
+    simp only [intrinsicNameL, Bool.or_eq_true, List.any_eq_true] at hL
+    rcases hL with ⟨p, hp, hb⟩ | ⟨p, hp, hb⟩
+    · rw [key p (List.mem_append_left _ hp) (prefixN_of_beq p _ hb)]; rfl
+    · rw [key p (List.mem_append_right _ hp) hb]; rfl
 
 /-- The library calls of the subset (`__intrinsic_`), by name or prefix. -/
 def strCatB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116]
@@ -1018,6 +1164,40 @@ example : [stringDataB, stringPushStrB, printlnB, sliceFromVecB, sliceLenB, vecC
 /-- `nurl_println_int` (step 6). -/
 def printlnIntB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116]
 example : printlnIntB = bytesOf "nurl_println_int" ∧ intrinsicExact.contains printlnIntB := by decide +kernel
+
+/-- The runtime's calls that only read (AGORA-1059; `__rt_text_out`,
+    `__rt_num_out`, `__rt_text_cmp`): a text or a number written out, two
+    texts compared or searched, a text parsed, the allocation counters;
+    and the ones that answer fresh text (`nurl_str_int`, `nurl_str_cat3`,
+    `nurl_str_cat4`, `nurl_strdup`). -/
+def printB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116]
+def eprintB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116]
+def eprintlnB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110]
+def printIntB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 95, 105, 110, 116]
+def eprintIntB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 95, 105, 110, 116]
+def eprintlnIntB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116]
+def strEqB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 113]
+def strCmpB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 109, 112]
+def strStartsB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 115, 116, 97, 114, 116, 115]
+def strEndsB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 110, 100, 115]
+def strFindB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 102, 105, 110, 100]
+def strToIntB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 116, 111, 95, 105, 110, 116]
+def freeCountB : List Nat := [110, 117, 114, 108, 95, 102, 114, 101, 101, 95, 99, 111, 117, 110, 116]
+def allocCountB : List Nat := [110, 117, 114, 108, 95, 97, 108, 108, 111, 99, 95, 99, 111, 117, 110, 116]
+def strIntB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 105, 110, 116]
+def strCat3B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51]
+def strCat4B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52]
+def strdupB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112]
+def textCmpB : List (List Nat) := [strEqB, strCmpB, strStartsB, strEndsB, strFindB]
+example : [printB, eprintB, eprintlnB, printIntB, eprintIntB, eprintlnIntB, strEqB, strCmpB,
+    strStartsB, strEndsB, strFindB, strToIntB, freeCountB, allocCountB, strIntB, strCat3B,
+    strCat4B, strdupB] = ["nurl_print", "nurl_eprint", "nurl_eprintln", "nurl_print_int",
+    "nurl_eprint_int", "nurl_eprintln_int", "nurl_str_eq", "nurl_str_cmp", "nurl_str_starts",
+    "nurl_str_ends", "nurl_str_find", "nurl_str_to_int", "nurl_free_count", "nurl_alloc_count",
+    "nurl_str_int", "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup"].map bytesOf ∧
+    [printB, eprintB, eprintlnB, printIntB, eprintIntB, eprintlnIntB, strEqB, strCmpB,
+      strStartsB, strEndsB, strFindB, strToIntB, freeCountB, allocCountB, strIntB, strCat3B,
+      strCat4B, strdupB].all (intrinsicExact.contains ·) := by decide +kernel
 
 /-! #### Channels (step 9)
 
@@ -2494,6 +2674,16 @@ def readWrap (c : Ctx) (op : W) (st : Stmt) : M (List (Nat × Rhs) × Stmt) :=
     let (fp, e) ← readP c op
     pure (fp, .letv tt (.expr e) st)
 
+/-- The reads of the text operands `ops` around `st`, the first innermost
+    (`__intrinsic_`'s loop over a call's operands: `nurl_str_cat`, the
+    comparisons). -/
+def readsWrap (c : Ctx) : List W → Stmt → M (List (Nat × Rhs) × Stmt)
+  | [], st => pure ([], st)
+  | o :: os, st => do
+    let (p0, st0) ← readWrap c o st
+    let (p1, st1) ← readsWrap c os st0
+    pure (p0 ++ p1, st1)
+
 /-- A change of the elements of the buffer `y` (the A2 variable the
     argument `op` is read into, `rdF`) through a borrow of it
     (`__edit_through`): `(.letv b (.borrow y) (.edit true b e))`. The
@@ -2506,6 +2696,54 @@ def editS (c : Ctx) (op : W) (y : Nat) (e : Edit) : M Stmt :=
     let b ← M.fresh
     pure (.letv b (.borrow y) (.edit true b e))
 
+/-- A text written out (`nurl_println`; AGORA-1059: `nurl_print`,
+    `nurl_eprint`, `nurl_eprintln`): it reads its argument (a literal:
+    nothing): a view's length, an owner's, anything else's value. -/
+def textOutP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  match ops, x0 with
+  | [o0], none => if o0 == kC then pure ([], rest) else do
+      let (fp, y) ← rdF c o0
+      let e ← (match rdTy c o0 with
+        | some (.slice _) => pure (Expr.slen y)
+        | some (.vec _) => pure (.len y)
+        | some _ => pure (.var y)
+        | none => M.fail)
+      let tt ← M.fresh
+      pure (fp, .letv tt (.expr e) rest)
+  | _, _ => M.fail
+
+/-- A number written out (step 6, `nurl_println_int`; AGORA-1059:
+    `nurl_print_int`, `nurl_eprint_int`, `nurl_eprintln_int`): it reads a
+    number, nothing of memory past the read (a literal: nothing); a `let x`
+    of it is refused (stricter: the translator falls through to a call,
+    which drops `x`). -/
+def numOutP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  match ops, x0 with
+  | [o0], none => if o0 == kC then pure ([], rest) else do
+      let y ← M.fresh
+      let e ← M.lift (operandE c o0)
+      pure ([], .letv y (.expr e) rest)
+  | _, _ => M.fail
+
+/-- A fresh buffer copied from the text it reads (`string_from`;
+    AGORA-1059: `nurl_strdup`). -/
+def freshCopyP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  match ops with
+  | [o0] => do
+    let x ← xfS x0
+    readWrap c o0 (.letv x (.new .int) rest)
+  | _ => M.fail
+
+/-- A call's answer that is a number the model does not track (`.any`),
+    bound where the call has a variable. -/
+def anyS (x0 : Option Nat) (rest : Stmt) : Stmt :=
+  match x0 with
+  | none => rest
+  | some x => .letv x (.expr .any) rest
+
 /-- A library call of the subset as A2's construct (`__intrinsic_`), into
     `x0` (`none`: no variable), then `rest`: `vec_new` (`.new`), `vec_push`
     (`.push`), `vec_len` and `string_len` (`.len`), `vec_free` and
@@ -2516,7 +2754,13 @@ def editS (c : Ctx) (op : W) (y : Nat) (e : Edit) : M Stmt :=
     `nurl_println` (its read), and the changes through a borrow:
     `vec_clear` and `vec_truncate` (`.edit … (.trunc i)`), `vec_reserve` and
     `vec_shrink_to_fit` (a push that may move the buffer and a cut back to
-    its length), `string_push_str` (a push, then the read of the text). The
+    its length), `string_push_str` (a push, then the read of the text).
+    AGORA-1059: the runtime's calls that only read are the reads they make
+    (`textOutP`, `numOutP`: a text's or a number's read; `textCmpB` and
+    `nurl_str_to_int`: each text's read, then any number; the counters: any
+    number), and `nurl_str_int`, `nurl_str_cat3`, `nurl_str_cat4` and
+    `nurl_strdup` a fresh buffer after their reads; their names are tested
+    after every other one's, so they cost the older calls nothing. The
     element of a `Vec` is a number, or raw text held in it (`str`, a view:
     a raw string pushed into it is viewed, `.view`). Any other library call
     is outside the subset; so are the forms the translator lowers by
@@ -2573,12 +2817,7 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
       let (p1, st') ← readWrap c o1 st
       pure (p0 ++ p1, st')
     | _ => M.fail
-  else if fb == stringFromB then
-    match ops with
-    | [o0] => do
-      let x ← xfS x0
-      readWrap c o0 (.letv x (.new .int) rest)
-    | _ => M.fail
+  else if fb == stringFromB then freshCopyP c ops x0 rest
   else if fb == strLenB then
     match ops with
     | [o0] => if o0 == kC then M.fail else do
@@ -2617,20 +2856,7 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
         let (fp, y) ← rdF c o0
         pure (fp, .letv x (.expr (.slen y)) rest)
     | _ => M.fail
-  else if fb == printlnB then
-    -- it reads its argument (a literal: nothing): a view's length, an
-    -- owner's, anything else's value
-    match ops, x0 with
-    | [o0], none => if o0 == kC then pure ([], rest) else do
-        let (fp, y) ← rdF c o0
-        let e ← (match rdTy c o0 with
-          | some (.slice _) => pure (Expr.slen y)
-          | some (.vec _) => pure (.len y)
-          | some _ => pure (.var y)
-          | none => M.fail)
-        let tt ← M.fresh
-        pure (fp, .letv tt (.expr e) rest)
-    | _, _ => M.fail
+  else if fb == printlnB then textOutP c ops x0 rest
   else if prefixN vecClearB fb || prefixN vecTruncB fb then
     -- the Vec changed through a borrow: its elements past the new length
     -- dropped; a `let x` of it is any number
@@ -2681,16 +2907,7 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
           let tt ← M.fresh
           pure (fp0 ++ fp1, seqS (.seq st (.letv tt (.expr e) .skip)) rest)
     | _, _ => M.fail
-  else if fb == printlnIntB then
-    -- (step 6) it reads a number: nothing of memory past the read (a
-    -- literal: nothing); a `let x` of it is refused (stricter: the
-    -- translator falls through to a call, which drops `x`)
-    match ops, x0 with
-    | [o0], none => if o0 == kC then pure ([], rest) else do
-        let y ← M.fresh
-        let e ← M.lift (operandE c o0)
-        pure ([], .letv y (.expr e) rest)
-    | _, _ => M.fail
+  else if fb == printlnIntB then numOutP c ops x0 rest
   else if prefixN chanNewB fb then
     -- (step 9) a lock block of a fresh queue and a 0 flag (A3.4)
     match ops with
@@ -2768,6 +2985,37 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
       match x0 with
       | none => pure ([], .letv u (.expr (.var y)) rest)
       | some x => pure ([], .letv u (.expr (.var y)) (.letv x (.expr .any) rest))
+    | _ => M.fail
+  -- (AGORA-1059) the runtime's calls that only read, tested after every
+  -- name above, whose tests they add nothing to
+  else if fb == printB || fb == eprintB || fb == eprintlnB then textOutP c ops x0 rest
+  else if textCmpB.contains fb || fb == strToIntB then
+    -- it reads its text arguments, each read checked live, and answers a
+    -- number the model does not track
+    if ops.length != (if fb == strToIntB then 1 else 2) then M.fail
+    else readsWrap c ops (anyS x0 rest)
+  else if fb == strIntB then
+    -- a number's digits: a fresh string, the number read first
+    match ops with
+    | [o0] => do
+      let x ← xfS x0
+      if o0 == kC then pure ([], .letv x (.new .int) rest) else do
+        let y ← M.fresh
+        let e ← M.lift (operandE c o0)
+        pure ([], .letv y (.expr e) (.letv x (.new .int) rest))
+    | _ => M.fail
+  else if fb == printIntB || fb == eprintIntB || fb == eprintlnIntB then numOutP c ops x0 rest
+  else if fb == strCat3B || fb == strCat4B then
+    -- a fresh string from the ones it reads, each read checked live
+    if ops.length != (if fb == strCat3B then 3 else 4) then M.fail
+    else do
+      let x ← xfS x0
+      readsWrap c ops (.letv x (.new .int) rest)
+  else if fb == strdupB then freshCopyP c ops x0 rest
+  else if fb == freeCountB || fb == allocCountB then
+    -- the runtime's counters: a number the model does not track
+    match ops with
+    | [] => pure ([], anyS x0 rest)
     | _ => M.fail
   else M.fail
 
@@ -3375,14 +3623,13 @@ def stubThruB (f : W) : Bool :=
   cs == stringPushStrB || prefixN vecClearB cs || prefixN vecTruncB cs ||
     prefixN vecReserveB cs || prefixN vecShrinkB cs
 
-def stubExtraNonThru : List (List Nat) :=
-  ["nurl_print", "nurl_print_int", "nurl_eprint", "nurl_eprintln", "nurl_free_count",
-   "nurl_alloc_count", "nurl_str_eq", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends",
-   "nurl_str_find", "nurl_str_to_int"].map bytesOf
-
+/-- A library call of a stub that changes no element through a borrow
+    (`__stub_is_nonthru_intr`): every name `intrinsicName` takes but a
+    spawn and the changes through a borrow (the runtime's read-only calls
+    are among them since AGORA-1059). -/
 def stubNonThruB (f : W) : Bool :=
   if f == kSpawnW || stubThruB f then false
-  else intrinsicName f || f == kJoinW || stubExtraNonThru.any (· == wordOf f)
+  else intrinsicName f || f == kJoinW
 
 def stubAdd (cs : List Nat) (g : Nat) : List Nat :=
   if cs.contains g then cs else cs ++ [g]
