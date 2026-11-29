@@ -40,8 +40,11 @@ cat > "$TMP/nurl-cert-ref" <<WRAP
 #!/usr/bin/env bash
 if [ "\$1" = tv ]; then
   f="$REF_DIR/r\$\$.\$RANDOM.lean"
-  "$NURL_CERT" "\$@" --refute-lean "\$f"; rc=\$?
-  grep -q "^-- " "\$f" 2>/dev/null || rm -f "\$f"
+  out="\$("$NURL_CERT" "\$@" --refute-lean "\$f")"; rc=\$?
+  printf '%s\n' "\$out"
+  # every refusal of this run must come with a theorem: its count, recorded
+  n=\$(printf '%s\n' "\$out" | tail -1 | sed -n 's/.*mismatch \([0-9][0-9]*\).*/\1/p')
+  if [ "\${n:-0}" -gt 0 ]; then echo "\$n" > "\$f.expect"; else rm -f "\$f"; fi
   exit \$rc
 fi
 exec "$NURL_CERT" "\$@"
@@ -691,7 +694,13 @@ bmut a_copy_through_a_long_chain_from_a_tracked_slot "a raw free, copy or destru
   'if ($0 ~ /call void @__dropif_String\(/) { print "  %d0 = getelementptr i8, ptr " BS ", i64 0"; for (i = 1; i <= 20; i++) printf "  %%d%d = getelementptr i8, ptr %%d%d, i64 1\n", i, i - 1; print "  call void @llvm.memcpy.p0.p0.i64(ptr %d20, ptr %d20, i64 0, i1 false)" } print'
 
 # The Lean route of every refusal (AGORA-1056)
-refuted=0; prot=0
+refuted=0; prot=0; expected=0
+for ex in "$REF_DIR"/*.expect; do
+  [ -e "$ex" ] || continue
+  rf="${ex%.expect}"; want=$(cat "$ex"); expected=$((expected + want))
+  have=0; [ -e "$rf" ] && have=$(grep -c "^theorem no_witness_\|^theorem hands_on_" "$rf")
+  [ "$have" = "$want" ] || { echo "FAIL: $want refusals, $have refutations in $(basename "$rf")"; fail=1; }
+done
 for rf in "$REF_DIR"/*.lean; do
   [ -e "$rf" ] || continue
   refuted=$((refuted + $(grep -c "^theorem no_witness_" "$rf")))
@@ -703,8 +712,13 @@ for rf in "$REF_DIR"/*.lean; do
     "$LEAN_BIN" --threads=2 "$rf" > "$rf.out" 2>&1 || { echo "FAIL: the kernel does not check the refutations in $(basename "$rf")"; sed 's/^/    /' "$rf.out" | head -20; fail=1; }
   fi
 done
-echo "Lean route: $refuted refusals with a failing run in the kernel (no invariants accept their graphs), $prot with a run that hands on what the core IR never moves (D0b/D0d)"
-[ "$refuted" -gt 0 ] || { echo "FAIL: no refusal reached the kernel"; fail=1; }
+[ $((refuted + prot)) = "$expected" ] || { echo "FAIL: $expected refusals, $((refuted + prot)) refutations"; fail=1; }
+[ "$expected" -gt 0 ] || { echo "FAIL: no refusal was refuted"; fail=1; }
+if [ -n "$LEAN_BIN" ]; then
+  echo "Lean route: $expected refusals, each refuted in the kernel: $refuted with a failing run (no invariants accept their graphs), $prot with a run that hands on what the core IR never moves (D0b/D0d)"
+else
+  echo "Lean route: $expected refusals with a refutation written, NOT kernel-checked (no lean or no built formal/; set NURL_TV_REQUIRE_LEAN=1 to require it)"
+fi
 if [ -n "$LEAN_BIN" ]; then
   echo "Lean kernel: $lean_checks positive controls' Drops.lean checked"
 else

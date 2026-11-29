@@ -1136,11 +1136,14 @@ $ `tv_core.nu`
 @ tv_check_fn LlFn f LlMod m TvCtx ctx b journal → TvFnRes {
     : ~ String lax ( string_new )
     : TvFnRes r ( __tv_check_fn_lax f m ctx journal lax )
-    ? & == . r status 1 > ( string_len lax ) 0 {
+    // a recorded refusal is a refusal, whatever the walk ended in
+    ? & != . r status 2 > ( string_len lax ) 0 {
         : String w ( string_clone lax )
-        ( string_push_str w ` (and then ` )
-        ( string_push_str w ( string_data . r reason ) )
-        ( string_push_str w `)` )
+        ? == . r status 1 {
+            ( string_push_str w ` (and then ` )
+            ( string_push_str w ( string_data . r reason ) )
+            ( string_push_str w `)` )
+        } {}
         ^ ( __tv_res_mis ( string_data . f name ) ( string_data w ) )
     } {}
     ^ r
@@ -1623,7 +1626,8 @@ $ `tv_core.nu`
         }
         = li + li 1
     }
-    ? ! has_own { ^ ( __tv_res_trivial fname journal ) } {}
+    // (not when a refusal is recorded: the walk then reads the graph for it)
+    ? & ! has_own == 0 ( string_len lax_mis ) { ^ ( __tv_res_trivial fname journal ) } {}
 
     // Check no drop flag is given a computed i1 value
     = li 0
@@ -3105,6 +3109,8 @@ $ `tv_core.nu`
                                 ? >= vs 0 {
                                     : i sk ( vec_at [i] . abs sk vs )
                                     ? == sk SS_LENT {
+                                        // the return hands the borrowed block on: in the graph, it fails as a step
+                                        ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
                                         ^ ( __tv_res_mis_at fname `returns a parameter it only borrows as its own` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                     } {}
                                     // a value that moved into a slot: returning it hands on
