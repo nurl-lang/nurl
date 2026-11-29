@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **A loop that changes its element certifies** (AGORA-1009). Where the body changes the element, each round hands it over with A2's `withElem` and gives it back after the body, in place of a view the element could not be changed through. Nested loops work too: formal C's checker now takes a `withElem` body that holds a loop. Two more hole probes that run clean certify.
 - **A cursor over a local owner handed to a function certifies** (AGORA-1009). Handed to a parameter its callee does not declare `inout`, the cursor is the owner handed on, since it shares the owner's handle. `C.Elab.elabIR` builds the same term. One more hole probe that runs clean certifies.
 - **A cursor over a local owner stored by value certifies** (AGORA-1009). Its first store moves the owner through it (`.taker` for a match's payload), and a later store copies from where the value went. This is nurlc's hand-over; before, the checker refused the stored borrow. `C.Elab.elabIR` builds the same term. Three more hole probes that run clean certify.
 - **A cursor given a value of its own certifies** (AGORA-1009). A `: ~` cursor of a `Vec` or a `String`, bound once and then given a fresh value by its only `=` in the same list, owns that value from there. The rest of its list now reads a fresh A2 variable bound to it, where before the owner was assigned to the cursor's borrow and the checker refused it. `C.Elab.elabIR` builds the same term. Two more hole probes that run clean certify.

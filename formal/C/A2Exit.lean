@@ -516,6 +516,42 @@ theorem blkTailT_some {r : XRT} {n : Nat} {Te : CtxT Entry} (h : blkTailT r = so
     · cases h
   · cases h
 
+/-- (AGORA-1009) `withElem v i x s`'s checks before its body (`checkXTc`'s
+    case): its result where `checkStmt2Tc` checks it whole (`.inl`), else
+    the context its body is checked in (`.inr`): `StmtT.withElem`'s premises
+    on `v`, `x`, `i` and the element `.pop v` hands over. -/
+def withElemPreXT (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List Var)
+    (T : CtxT Entry) (F : List Var) (v : Var) (i : Expr) (x : Var) (s : Stmt) : Option (XRT ⊕ CtxT Entry) :=
+  match checkStmt2Tc chk P RT C D T F (.withElem v i x s) with
+  | some TΔ => some (.inl ⟨TΔ, [], none⟩)
+  | none =>
+    match T.get v with
+    | some Ev =>
+      if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ Ev.mode = .own ∧ v ∉ s.vars then
+        if checkExpr2 T.get i && noPinT v T && dtorSafeB D T.get .replace false v then
+          match RT (T.map (killE .replace false v)) F (.pop v) with
+          | some (E, T1) => if E.ty.dtorFree then some (.inr (T1.set x (some E))) else none
+          | none => none
+        else none
+      else none
+    | none => none
+
+/-- ... and after it (`rs`, the body's result): no exit leaving the body,
+    the element given back (`pushBT`, `noIdxB`) and its scope ended. -/
+def withElemPostXT (D : List Var) (F : List Var) (v x : Var) : Option XRT → Option XRT
+  | some rs =>
+    if rs.E.isEmpty then
+      match pushBT D rs.Δ.get F v x with
+      | some TΔ =>
+        if noIdxB D TΔ.get v then
+          match exitScopeTree TΔ x with
+          | some T' => some ⟨T', [], none⟩
+          | none => none
+        else none
+      | none => none
+    else none
+  | none => none
+
 /-- AGORA-1053: single-pass tree-backed statement + exit checker.
     `chk = false` means the whole statement has already passed `Stmt.src`, so
     sub-statements skip redundant `Stmt.src` walks (as in `checkStmt2Tc`).
@@ -652,6 +688,17 @@ def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List V
           else none
       | none => none
     else none
+  -- (AGORA-1009) an element handed over: as `checkStmt2Tc` checks it, or,
+  -- where its body holds exits of its own (a loop's), the body checked here
+  -- with them, none of them leaving it (`StmtT.withElem`'s body is typed
+  -- with no exits: `.none`). (The checks around the body are `withElemPreXT`
+  -- and `withElemPostXT`, out of this function: the kernel unfolds it once
+  -- a statement, and a long case here costs every program.)
+  | T, F, .withElem v i x s =>
+    match withElemPreXT chk P RT C D T F v i x s with
+    | some (.inl r) => some r
+    | some (.inr T1) => withElemPostXT D F v x (checkXTc chk P RT C D T1 F s)
+    | none => none
   | T, F, s =>
     match checkStmt2Tc chk P RT C D T F s with
     | some TΔ => some ⟨TΔ, [], none⟩
@@ -1032,6 +1079,84 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
             · cases h
           · cases h
       · cases h
+    · cases h
+  | withElem v i x s ih =>
+    intro T F r hck hs hD h
+    simp only [checkXTc] at h
+    split at h
+    · -- checked whole by `checkStmt2Tc`
+      rename_i r0 hpre
+      simp only [Option.some.injEq] at h; subst h
+      simp only [withElemPreXT] at hpre
+      split at hpre
+      · rename_i TΔ h0
+        simp only [Option.some.injEq, Sum.inl.injEq] at hpre; subst hpre
+        exact ⟨(checkStmt2Tc_sound hRT hC (ξ := .none) hck hs hD h0).2, fun _ he => (by cases he),
+          fun ξ _ => (checkStmt2Tc_sound hRT hC hck hs hD h0).1, fun _ _ ht => (by cases ht)⟩
+      · repeat (first | (split at hpre) | (cases hpre))
+    · -- the body checked here, with its own exits
+      rename_i T1 hpre
+      simp only [withElemPreXT] at hpre
+      split at hpre
+      · cases hpre
+      · split at hpre
+        · rename_i Ev hEv
+          split at hpre
+          · rename_i hc
+            obtain ⟨hsrc, hx, hF, hm, hvs⟩ := hc
+            have hsrc := chkSrc hsrc (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
+            split at hpre
+            · rename_i hc2
+              simp only [Bool.and_eq_true] at hc2
+              obtain ⟨⟨hi, hnp⟩, hds⟩ := hc2
+              split at hpre
+              · rename_i E T1' hpop
+                split at hpre
+                · rename_i hdf
+                  simp only [Option.some.injEq, Sum.inr.injEq] at hpre; subst hpre
+                  simp only [withElemPostXT] at h
+                  split at h
+                  · rename_i rs hrs
+                    split at h
+                    · rename_i hE
+                      split at h
+                      · rename_i T0 h0
+                        split at h
+                        · rename_i hnx
+                          split at h
+                          · rename_i T' hT'
+                            simp only [Option.some.injEq] at h; subst h
+                            have hvD : v ∈ D := hD v (by simp [Stmt.vars])
+                            have hxD : x ∈ D := hD x (by simp [Stmt.vars])
+                            have hkm : (T.map (killE .replace false v)).get = kill .replace false v T.get := map_killE_get
+                            obtain ⟨hrt, hs1⟩ := hRT (T.map (killE .replace false v)) F (.pop v) E T1'
+                              (by rw [hkm]; exact supported2_kill hs .replace false v)
+                              (fun w hw => by simp [Rhs.vars] at hw; subst hw; exact hvD) hpop
+                            rw [hkm] at hrt
+                            have hset : (T1'.set x (some E)).get = setE T1'.get x E := set_get_eq_upd
+                            obtain ⟨sΔ, _, tb, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
+                              (by rw [hset]; exact supported2_setE hs1 hxD E) (fun w hw => hD w (by simp [Stmt.vars, hw])) hrs
+                            have hE0 : rs.E = [] := List.isEmpty_iff.mp hE
+                            have t1 := tb .none (fun e he => by rw [hE0] at he; cases he)
+                            rw [hset] at t1
+                            obtain ⟨t2, s2⟩ := pushBT_sound (P := P) (ξ := .none) sΔ
+                              (fun w hw => by simp [Stmt.vars] at hw; rcases hw with hw | hw <;> subst hw <;> assumption) h0
+                            obtain ⟨he, hΔ⟩ := exitScopeTree_sound hT'
+                            refine ⟨by rw [hΔ]; exact supported2_exitScope s2 x, fun _ he' => (by cases he'),
+                              fun ξ _ => ?_, fun _ _ ht => (by cases ht)⟩
+                            rw [hΔ]
+                            exact .withElem hsrc hx hF hEv hm (checkExpr2_sound hi) (noPinT_sound hnp)
+                              (dtorSafeB_sound hs hds) hrt t1 t2 (noIdxB_sound s2 hnx) he hvs hdf
+                          · cases h
+                        · cases h
+                      · cases h
+                    · cases h
+                  · cases h
+                · cases hpre
+              · cases hpre
+            · cases hpre
+          · cases hpre
+        · cases hpre
     · cases h
   | _ =>
     intro T F r hck hs hD h

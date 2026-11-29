@@ -392,6 +392,9 @@ $ `coreir.nu`
     // newest last; a SPLIT frame takes its entry off when its rest is made)
     ( Vec i ) ren_k
     ( Vec i ) ren_v
+    // (AGORA-1009) the loop elements handed over by `withElem` around the
+    // statement walked (__we_ok): each an owner of the loop's body
+    ( Vec i ) we
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -1848,6 +1851,104 @@ $ `coreir.nu`
     ^ F
 }
 
+// ── A loop that changes its element: A2's withElem (AGORA-1009) ────────
+
+// Is the call at line l one that changes its first operand's buffer (a
+// push, a clear, a cut, a reserve, a shrink, a String grown)?
+@ __changer s f → b {
+    ^ | | | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push` )
+}
+
+// Does the body ls[a+1 .. k-1] change the element `x` (or a `: ~` cursor
+// bound over it in the body): its buffer changed by a library call, `x`
+// handed to a program function, or a loop over it whose body changes its
+// own element?
+@ __elem_changed TlMod m inout TlSt t ( Vec i ) ls i a i k i x i fuel → b {
+    ? == fuel 0 { ^ F } {}
+    : i p . t p
+    : ( Vec i ) names ( vec_new [i] )
+    ( vec_push [i] names x )
+    : ~ i j + a 1
+    ~ < j k {
+        : i l ( vec_at [i] ls j )
+        : i ll ? < l 0 - -1 l l
+        : i nw ( __nw m p ll )
+        ? & & == nw 4 ( __eq ( __wd m p ll 0 ) `let` ) ( __eq ( __wd m p ll 2 ) `use` ) {
+            : i src ( __var_id ( __wd m p ll 3 ) )
+            ? & >= src 0 ( __in names src ) {
+                : i c ( __pint ( __wd m p ll 1 ) )
+                ? & == ( __vkind m p c ) 1 != 0 & ( __vflags m p c ) 1 { ( vec_push [i] names c ) } {}
+            } {}
+        } {}
+        : ~ i k0 -1
+        ? & > nw 3 & ( __eq ( __wd m p ll 0 ) `eval` ) ( __eq ( __wd m p ll 1 ) `call` ) { = k0 2 } {}
+        ? & > nw 4 & ( __eq ( __wd m p ll 0 ) `let` ) ( __eq ( __wd m p ll 2 ) `call` ) { = k0 3 } {}
+        ? >= k0 0 {
+            : s f ( __wd m p ll k0 )
+            : b prog >= ( __mget . m names f ) 0
+            : ~ i q + k0 2
+            ~ < q nw {
+                : i v ( __var_id ( __wd m p ll q ) )
+                ? & >= v 0 ( __in names v ) {
+                    ? | prog & ( __changer f ) == q + k0 2 { ^ T } {}
+                } {}
+                = q + q 1
+            }
+        } {}
+        ? & == nw 3 ( __eq ( __wd m p ll 0 ) `foreach` ) {
+            : i ov ( __var_id ( __wd m p ll 2 ) )
+            ? & >= ov 0 ( __in names ov ) {
+                : i k2 ( __block_of m p ls + j 1 k )
+                ? ( __elem_changed m t ls j k2 ( __pint ( __wd m p ll 1 ) ) - fuel 1 ) { ^ T } {}
+            } {}
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// `foreach x v` (ls[a], its `end` ls[k]) as A2's withElem, each element
+// handed over to the body and given back after it: where the body changes
+// the element (__elem_changed), `v` is an owner of this function's (a
+// local bound once from a value of its own, or an element an outer loop
+// hands over so) that the body does not name, the element is no number,
+// and nothing in the body leaves the loop (`break`, `continue`, `ret`:
+// A2's withElem body has no exits; nurlc leaves the element in place).
+@ __we_ok TlMod m inout TlSt t ( Vec i ) ls i a i k i v i x → b {
+    : i p . t p
+    ? != ( __vkind m p v ) 1 { ^ F } {}
+    ? ! ( __in . t we v ) {
+        ? ! ( __fonce m t v ) { ^ F } {}
+        : i lv ( __flline m t v )
+        ? < lv 0 { ^ F } {}
+        : s w2 ( __wd m p lv 2 )
+        ? ( __eq w2 `use` ) {
+            : i z ( __fsrc m t v )
+            ? | < z 0 != ( __vkind m p z ) 2 { ^ F } {}
+        } {
+            ? ! | ( __eq w2 `call` ) ( __eq w2 `agg` ) { ^ F } {}
+        }
+    } {}
+    : s xty ( __vtyd m p x `` )
+    ? ! | ( __sw xty `%Vec__` ) ( __eq xty `%String` ) { ^ F } {}
+    : ~ i j + a 1
+    ~ < j k {
+        : i l ( vec_at [i] ls j )
+        : i ll ? < l 0 - -1 l l
+        : s w0 ( __lws m p l 0 )
+        ? | | | ( __eq w0 `break` ) ( __eq w0 `continue` ) ( __eq w0 `ret` ) ( __eq w0 `retnx` ) { ^ F } {}
+        : i nw ( __nw m p ll )
+        : ~ i q 0
+        ~ < q nw {
+            : s w ( __wd m p ll q )
+            ? | ( __is_var w v ) ( __is_place_under w v ) { ^ F } {}
+            = q + q 1
+        }
+        = j + j 1
+    }
+    ^ ( __elem_changed m t ls a k x 16 )
+}
+
 // ── A cursor over a local owner, stored by value (AGORA-1009) ─────────
 
 // Variable k's place in function t.p's `vids` (-1: none), and its tables.
@@ -1896,6 +1997,8 @@ $ `coreir.nu`
         : i zz ( __fsrc m t z )
         : b zcur & & != 0 & ( __vflags m p z ) 1 >= zz 0 | == ( __vkind m p zz ) 0 == ( __vkind m p zz ) 1
         ? zcur { = y z = fuel - fuel 1 } {
+            // (a loop element `withElem` hands over: the body's own owner)
+            ? ( __in . t we z ) { ^ z } {}
             ? ! ( __fonce m t z ) { ^ -1 } {}
             : i lz ( __flline m t z )
             ? < lz 0 { ^ -1 } {}
@@ -2754,6 +2857,8 @@ $ `coreir.nu`
 //   5 LOOP1 li a j k b ti  a loop's body made: its condition's statements
 //   6 LOOP2 li k b ti    the condition's made: the rest from k + 1
 //   7 FE li k b ti x ix wv v  a foreach's body made
+//  17 FEW li k b ti x ix wv v the same, its element handed over by
+//                        `withElem` (__we_ok; t.we holds x meanwhile)
 //   8 IF1 li ba bb k b ti  then-arm made, the else-arm next (sv: condition)
 //   9 IF2 li k b ti      both arms made (sv: condition, then-arm)
 //  10 M1 li j b ti mv aT bT  a match's None arm made, its other next
@@ -2955,9 +3060,13 @@ $ `coreir.nu`
         : i x ( __var t ( __pint h1 ) )
         : i ix ( __fresh t )
         : i wv ( __fresh t )
-        ( vec_push [i] . t elems x )
         = . t depth + . t depth 2
-        ( vec_push [i] . r fr li ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr x ) ( vec_push [i] . r fr ix ) ( vec_push [i] . r fr wv ) ( vec_push [i] . r fr v ) ( vec_push [i] . r fr 7 )
+        // (AGORA-1009) a loop that changes its element: each one handed
+        // over by `withElem` (FEW, __we_ok), an owner of the body's, not an
+        // element read through the loop's view (t.elems)
+        : b we ( __we_ok m t ls a k xid ( __pint h1 ) )
+        ? we { ( vec_push [i] . t we ( __pint h1 ) ) } { ( vec_push [i] . t elems x ) }
+        ( vec_push [i] . r fr li ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr x ) ( vec_push [i] . r fr ix ) ( vec_push [i] . r fr wv ) ( vec_push [i] . r fr v ) ( vec_push [i] . r fr ? we 17 7 )
         ( __rcall r li + a 1 k 1 )
         ^ @ !b String { T T }
     } {}
@@ -3303,6 +3412,29 @@ $ `coreir.nu`
         ( __rcall r f0 + f1 1 f2 f3 )
         ^ @ !b String { T T }
     } {}
+    ? == kind 17 {
+        // FEW li k b ti x ix wv v: the element handed over by `withElem`
+        // for the body (stepping the index first), given back after it
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : i f4 ( __frf r base 4 )
+        : i f5 ( __frf r base 5 )
+        : i f7 ( __frf r base 7 )
+        : b _t ( vec_truncate [i] . r fr base )
+        : String inner ( __rpop r )
+        : ?i _w ( vec_pop [i] . t we )
+        = . t depth - . t depth 2
+        : String is ( __ns f5 )
+        : String vs ( __ns f7 )
+        : String step ( __f2 `(.assign % (.expr (.add (.var %) (.lit 1))))` ( string_data is ) ( string_data is ) )
+        : String each ( __f5 `(.withElem % (.var %) % (.seq % %))` ( string_data vs ) ( string_data is ) ( string_data ( __ns f4 ) ) ( string_data step ) ( string_data inner ) )
+        : String lp ( __f4 `(.loop (.ite (.lt (.var %) (.len %)) (.block %) (.exit 0)))` ( string_data is ) ( string_data vs ) ( string_data each ) `` )
+        : String blk ( __f3 `(.block (.letv % (.expr (.lit 0)) %))` ( string_data is ) ( string_data lp ) `` )
+        ( vec_push [String] . r sv blk )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r f0 + f1 1 f2 f3 )
+        ^ @ !b String { T T }
+    } {}
     ? == kind 8 {
         // IF1 li ba bb k b ti: the then-arm stays on top for IF2
         : i f2 ( __frf r base 2 )
@@ -3572,6 +3704,7 @@ $ `coreir.nu`
     // function's)
     = . t ren_k ( vec_new [i] )
     = . t ren_v ( vec_new [i] )
+    = . t we ( vec_new [i] )
     = . t cpv ( vec_new [i] )
     = . t cpr ( vec_new [String] )
     = . t cps ( vec_new [String] )
@@ -4462,7 +4595,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     : ~ TlSt t @ TlSt { ( vec_new [String] ) nfn ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
     : ~ String out ( string_from ? threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
     // Every function is translated, also after one that is not (AGORA-1015):
