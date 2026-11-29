@@ -253,7 +253,9 @@ prog.cert/
   (and `certify --obj` refuses it). nurl.sh passes nurlc's target switch on to
   certify (`--nurlc-target aarch64` or `no-cpu-dispatch`, recorded in
   `build.nurlc_flags`), so the IR certify compiles is the build's and the object
-  is bound on every host.
+  is bound on every host for a clang build. A build with the zig backend,
+  `--debug`, coverage or `NURL_SAN=1` binds no object: the bundle has no
+  `hashes.object`, and `verify --binary` checks the binary's hash only.
   `Cert.drops_safe` states both halves of D3: every path to a return is safe and
   leak-free (`D.checkCFGs_sound`), and no finite run takes a failing step
   (`D.checkCFGs_prefix_sound`).

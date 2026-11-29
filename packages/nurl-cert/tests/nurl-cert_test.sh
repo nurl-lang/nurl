@@ -1848,12 +1848,20 @@ expect_fail "Phase D tamper: coverage.functions rows' names swapped" "coverage.f
 
 # (d) B.bind end-to-end via nurl.sh --certify and verify --binary (Linux/macOS)
 BB_MANIFEST=""
+# the object is bound by a clang build (the zig backend, a --debug, coverage
+# or sanitizer build carry no hashes.object): the cases run with clang
+BB_CLANG=""
+for c in clang clang-23 clang-22 clang-21 clang-20 clang-19 clang-18 clang-17 clang-16 clang-15 clang-14; do
+    command -v "$c" > /dev/null 2>&1 && { BB_CLANG="$c"; break; }
+done
 if [ "$WIN" = 1 ]; then
     echo "  SKIP  B.bind via nurl.sh --certify (Unix driver only)"
+elif [ -z "$BB_CLANG" ]; then
+    echo "  SKIP  B.bind via nurl.sh --certify (no clang: the object is bound by a clang build)"
 else
     BB="$TMP/bbind"; mkdir -p "$BB"
     cp tools/ncore/certify/vec_push_len.nu "$BB/vpl.nu"
-    if NURL_CERT="$C" "$ROOT/nurl.sh" --certify "$BB/vpl.nu" "$BB/vpl" > "$BB/build.log" 2>&1 \
+    if NURL_ZIG=/nonexistent CLANG="$BB_CLANG" NURL_CERT="$C" "$ROOT/nurl.sh" --certify "$BB/vpl.nu" "$BB/vpl" > "$BB/build.log" 2>&1 \
         && "$C" verify "$BB/vpl.cert" --binary "$BB/vpl" --formal "$ROOT/formal" > "$BB/verify.log" 2>&1 \
         && grep -q "ok    B.bind: re-compiling Program.ll reproduces hashes.object byte for byte" "$BB/verify.log" \
         && grep -q '"object":' "$BB/vpl.cert/manifest.json" \
