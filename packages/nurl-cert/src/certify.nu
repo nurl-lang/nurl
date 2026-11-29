@@ -48,6 +48,10 @@ $ `stdlib/std/channel.nu`
     String obj
     String cc
     String cc_flags
+    // nurl.sh's target switch for nurlc (`--target=aarch64` on AArch64,
+    // `--no-cpu-dispatch` on other hosts that are not x86-64; empty on
+    // x86-64): certify compiles with it, so its LLVM IR is the build's
+    String nurlc_target
 }
 
 // ── The translation (one interface) ──────────────────────────────────
@@ -625,6 +629,15 @@ open A2 C
     ^ & & > ( string_len cs ) 0 ( nc_portable_name cc ) ! ( string_contains cs `/` )
 }
 
+// `--nurlc-target NAME`: nurl.sh's target switch for nurlc, by name
+// (`aarch64` → `--target=aarch64`, `no-cpu-dispatch` → `--no-cpu-dispatch`);
+// "" for none or any other name.
+@ cert_nurlc_target_switch s name → String {
+    ? != 0 ( nurl_str_eq name `aarch64` ) { ^ ( string_from `--target=aarch64` ) } {}
+    ? != 0 ( nurl_str_eq name `no-cpu-dispatch` ) { ^ ( string_from `--no-cpu-dispatch` ) } {}
+    ^ ( string_new )
+}
+
 // `verify --binary` runs `build.cc` with `build.flags` to replay the object.
 // Both come from the bundle, so only what nurl.sh --certify itself records is
 // replayed: a clang by its plain name (`clang`, `clang-<N>`, or `cc`, which
@@ -1029,9 +1042,16 @@ open A2 C
         ^ ( __ct_fail `the program's root holds a stdlib/ of its own, not the standard library (--stdlib): nurlc would read its files as the library's; certify from a root without one` )
     } {}
 
+    // nurlc's target switch: only the ones nurl.sh passes
+    : String tsw ( cert_nurlc_target_switch ( string_data . o nurlc_target ) )
+    ? & > ( string_len . o nurlc_target ) 0 == 0 ( string_len tsw ) {
+        ^ ( __ct_fail `--nurlc-target is aarch64 or no-cpu-dispatch (the target switches nurl.sh passes nurlc)` )
+    } {}
+
     // 1. nurlc: the core IR and the files it read.
     : ( Vec String ) a1 ( vec_new [String] )
     ( vec_push [String] a1 ( string_from `--emit-core` ) )
+    ? > ( string_len tsw ) 0 { ( vec_push [String] a1 ( string_clone tsw ) ) } {}
     : String tag ( rand_hex_str 16 )
     : String tag_arg ( string_from `--list-sources=` )
     ( string_push_str tag_arg ( string_data tag ) )
@@ -1083,6 +1103,7 @@ open A2 C
     // (Lean's run sets its toolchain in the environment, `cert_lean_env`).
     : ( Vec String ) a2 ( vec_new [String] )
     ( vec_push [String] a2 ( string_from `--unsafe-report` ) )
+    ? > ( string_len tsw ) 0 { ( vec_push [String] a2 ( string_clone tsw ) ) } {}
     : String tag2 ( rand_hex_str 16 )
     : String tag2_arg ( string_from `--list-sources=` )
     ( string_push_str tag2_arg ( string_data tag2 ) )
@@ -1625,6 +1646,10 @@ open A2 C
         : Json bld ( json_obj_new )
         ( mj_str bld `cc` ( string_data . o cc ) )
         ( mj_set bld `flags` ( mj_strs build_flags ) )
+        // the target switch Program.ll was compiled with (none on x86-64)
+        : ( Vec String ) nfl ( vec_new [String] )
+        ? > ( string_len tsw ) 0 { ( vec_push [String] nfl ( string_clone tsw ) ) } {}
+        ( mj_set bld `nurlc_flags` ( mj_strs nfl ) )
         ( mj_set m `build` bld )
     } {}
     ? > ( string_len . o binary ) 0 {

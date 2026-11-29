@@ -839,9 +839,19 @@ $ `summaries.nu`
     ( __vf_sha m `hashes.object` has_build bad )
     ? != has_build ( __vf_has m `hashes.object` ) { ( string_push_str bad `build/hashes.object ` ) } {}
     ? has_build {
-        ( __vf_obj m `build` `cc flags` `` bad )
+        ( __vf_obj m `build` `cc flags` `nurlc_flags` bad )
         ( __vf_strings m `build.cc` bad )
         ( __vf_str_array m `build.flags` bad )
+        ? ( __vf_has m `build.nurlc_flags` ) { ( __vf_str_array m `build.nurlc_flags` bad ) } {}
+        // only nurl.sh's target switches
+        : ~ i nfi 0
+        ~ ( __vf_has m ( string_data ( __vf_path `build.nurlc_flags.` nfi `` ) ) ) {
+            : String nf ( mj_get_str m ( string_data ( __vf_path `build.nurlc_flags.` nfi `` ) ) )
+            ? ! | ( nc_is nf `--target=aarch64` ) ( nc_is nf `--no-cpu-dispatch` ) {
+                ( string_push_str bad `build.nurlc_flags ` )
+            } {}
+            = nfi + nfi 1
+        }
     } {}
     ? caps {
         ( __vf_obj m `capabilities` `runs functions classes` `` bad )

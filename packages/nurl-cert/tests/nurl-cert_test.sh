@@ -1848,15 +1848,21 @@ expect_fail "Phase D tamper: coverage.functions rows' names swapped" "coverage.f
 
 # (d) B.bind end-to-end via nurl.sh --certify and verify --binary (Linux/macOS)
 BB_MANIFEST=""
+# the object is bound by a clang build (the zig backend, a --debug, coverage
+# or sanitizer build carry no hashes.object): the cases run with clang
+# (a configured $CLANG first, as nurl.sh takes it, then nurl.sh's names)
+BB_CLANG=""
+for c in ${CLANG:-} clang clang-23 clang-22 clang-21 clang-20 clang-19 clang-18 clang-17 clang-16 clang-15 clang-14; do
+    command -v "$c" > /dev/null 2>&1 && { BB_CLANG="$c"; break; }
+done
 if [ "$WIN" = 1 ]; then
     echo "  SKIP  B.bind via nurl.sh --certify (Unix driver only)"
-elif case "$(uname -m)" in x86_64 | amd64) false ;; *) true ;; esac; then
-    # nurl.sh binds the object only where nurlc runs with no target switch
-    echo "  SKIP  B.bind via nurl.sh --certify (object binding is x86-64 only: nurl.sh, NURLC_CPU)"
+elif [ -z "$BB_CLANG" ]; then
+    echo "  SKIP  B.bind via nurl.sh --certify (no clang: the object is bound by a clang build)"
 else
     BB="$TMP/bbind"; mkdir -p "$BB"
     cp tools/ncore/certify/vec_push_len.nu "$BB/vpl.nu"
-    if NURL_CERT="$C" "$ROOT/nurl.sh" --certify "$BB/vpl.nu" "$BB/vpl" > "$BB/build.log" 2>&1 \
+    if NURL_ZIG=/nonexistent CLANG="$BB_CLANG" NURL_CERT="$C" "$ROOT/nurl.sh" --certify "$BB/vpl.nu" "$BB/vpl" > "$BB/build.log" 2>&1 \
         && "$C" verify "$BB/vpl.cert" --binary "$BB/vpl" --formal "$ROOT/formal" > "$BB/verify.log" 2>&1 \
         && grep -q "ok    B.bind: re-compiling Program.ll reproduces hashes.object byte for byte" "$BB/verify.log" \
         && grep -q '"object":' "$BB/vpl.cert/manifest.json" \
@@ -1888,6 +1894,28 @@ else
         expect_fail "B.bind tamper: -Xclang with another switch" "build.flags has a switch verify does not replay" --binary "$BB/vpl"
         # a changed Program.ll is not compiled at all: the replay only runs on
         # a bundle that passed every earlier check
+        # a target switch (nurl.sh's on a host that is not x86-64): certify
+        # compiles with it, so the IR it binds is the build's on every host
+        "$ROOT/build/nurlc" --no-cpu-dispatch "$BB/vpl.nu" > "$BB/ncd.ll"
+        BFL="$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["build"]["flags"]))' "$BB_MANIFEST")"
+        BCC="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build"]["cc"])' "$BB_MANIFEST")"
+        # shellcheck disable=SC2086
+        "$BCC" $BFL -c -x ir - -o "$BB/ncd.o" < "$BB/ncd.ll"
+        if "$C" certify "$BB/vpl.nu" --binary "$BB/ncd.o" --llvm-ir "$BB/ncd.ll" --obj "$BB/ncd.o" --cc "$BCC" --cc-flags "$BFL" \
+               --nurlc-target no-cpu-dispatch --out "$BB/ncd.cert" --nurlc "$ROOT/build/nurlc" > "$BB/ncd.log" 2>&1 \
+            && grep -q '"--no-cpu-dispatch"' "$BB/ncd.cert/manifest.json" \
+            && "$C" verify "$BB/ncd.cert" --binary "$BB/ncd.o" --formal "$ROOT/formal" > "$BB/ncdv.log" 2>&1 \
+            && grep -q "ok    B.bind: re-compiling Program.ll reproduces hashes.object byte for byte" "$BB/ncdv.log"; then
+            ok "B.bind with a target switch (--nurlc-target no-cpu-dispatch): bound and reproduced"
+        else
+            bad "B.bind with a target switch (--nurlc-target no-cpu-dispatch)"; tail -8 "$BB/ncd.log" "$BB/ncdv.log" 2>/dev/null
+        fi
+        # without the switch, certify's IR is not the build's: refused
+        if "$C" certify "$BB/vpl.nu" --binary "$BB/ncd.o" --llvm-ir "$BB/ncd.ll" --obj "$BB/ncd.o" --cc "$BCC" --cc-flags "$BFL" \
+               --out "$BB/ncd2.cert" --nurlc "$ROOT/build/nurlc" > "$BB/ncd2.log" 2>&1; then
+            bad "B.bind: IR built with a target switch bound without it"
+        elif grep -q "differs from nurlc's output" "$BB/ncd2.log"; then ok "B.bind: IR built with a target switch is refused without it"
+        else bad "B.bind: IR built with a target switch is refused without it"; tail -5 "$BB/ncd2.log"; fi
         rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"; printf '\n; changed\n' >> "$P/w/Program.ll"
         expect_fail "B.bind tamper: Program.ll changed, not replayed" "B.bind: re-compiling Program.ll reproduces hashes.object byte for byte: not replayed" --binary "$BB/vpl"
     fi

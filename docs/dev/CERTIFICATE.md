@@ -250,8 +250,12 @@ prog.cert/
   `nurl.sh` records: a clang by its plain name (`clang`, `clang-<N>`, `cc`) and the
   switches `-O0`…`-O3`, `-Os`, `-Oz`, `-flto`, `-flto=thin`, `-Wno-override-module`
   and `-Xclang -opaque-pointers`; anything else fails the check without running
-  (and `certify --obj` refuses it). The object is bound only on hosts where nurlc
-  runs with no target switch (x86-64); elsewhere the bundle has no `hashes.object`.
+  (and `certify --obj` refuses it). nurl.sh passes nurlc's target switch on to
+  certify (`--nurlc-target aarch64` or `no-cpu-dispatch`, recorded in
+  `build.nurlc_flags`), so the IR certify compiles is the build's and the object
+  is bound on every host for a clang build. A build with the zig backend,
+  `--debug`, coverage or `NURL_SAN=1` binds no object: the bundle has no
+  `hashes.object`, and `verify --binary` checks the binary's hash only.
   `Cert.drops_safe` states both halves of D3: every path to a return is safe and
   leak-free (`D.checkCFGs_sound`), and no finite run takes a failing step
   (`D.checkCFGs_prefix_sound`).

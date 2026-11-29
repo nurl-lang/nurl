@@ -1255,16 +1255,13 @@ CERT_OBJ=""
 CERT_CC_BASE=""
 CERT_CC_FLAGS=""
 if [ "$CERTIFY" -eq 1 ] && [ "$USING_ZIG" != "1" ] && [ "$DEBUG_INFO" -eq 0 ] \
-   && [ "$COVERAGE" -eq 0 ] && [ "${NURL_SAN:-0}" != "1" ] && [ -z "$NURLC_DIAG" ] && [ -z "$NURLC_CPU" ]; then
+   && [ "$COVERAGE" -eq 0 ] && [ "${NURL_SAN:-0}" != "1" ] && [ -z "$NURLC_DIAG" ]; then
     # B.bind (AGORA-1017): compile the single LLVM IR module deterministically
     # via stdin (`-x ir -`) into an object file whose sha256 `nurl-cert verify
     # --binary` can reproduce byte for byte from the bundle's `Program.ll`.
-    # Only when nurlc ran with no target switch (`NURLC_CPU` empty, so x86-64
-    # hosts): nurl-cert compiles the program again itself, with no switch,
-    # and binds the IR only if it is these bytes; on AArch64 (`--target=aarch64`)
-    # and other hosts (`--no-cpu-dispatch`) the two would differ, so the
-    # bundle there carries no `hashes.object` and `verify --binary` checks the
-    # binary's hash without replaying an object.
+    # nurl-cert compiles the program again itself and binds the IR only if
+    # it is these bytes, so it is given nurlc's target switch too
+    # (`--nurlc-target`, below): on every host the object is bound.
     CERT_OBJ="$LINK_STAGE/cert.o"
     CERT_CC_BASE="$(basename "$CLANG")"
     # shellcheck disable=SC2086
@@ -1370,10 +1367,18 @@ if [ "$CERTIFY" -eq 1 ]; then
     echo "Certifying: $OUTBASE.cert"
     # A child, not exec: the EXIT trap still cleans the link staging.
     __rc=0
+    # nurlc's target switch, by name (nurl-cert compiles with the same one)
+    __tgt=""
+    case "$NURLC_CPU" in
+        --target=aarch64) __tgt="aarch64" ;;
+        --no-cpu-dispatch) __tgt="no-cpu-dispatch" ;;
+    esac
+    set --
+    [ -n "$__tgt" ] && set -- --nurlc-target "$__tgt"
     if [ -n "$CERT_OBJ" ] && [ -f "$CERT_OBJ" ]; then
-        "$__cert" certify "$SRCFILE" --binary "$OUTBASE" --llvm-ir "$LLFILE" --obj "$CERT_OBJ" --cc "$CERT_CC_BASE" --cc-flags "$CERT_CC_FLAGS" --out "$OUTBASE.cert" --nurlc "$NURLC" || __rc=$?
+        "$__cert" certify "$SRCFILE" --binary "$OUTBASE" --llvm-ir "$LLFILE" --obj "$CERT_OBJ" --cc "$CERT_CC_BASE" --cc-flags "$CERT_CC_FLAGS" --out "$OUTBASE.cert" --nurlc "$NURLC" "$@" || __rc=$?
     else
-        "$__cert" certify "$SRCFILE" --binary "$OUTBASE" --out "$OUTBASE.cert" --nurlc "$NURLC" || __rc=$?
+        "$__cert" certify "$SRCFILE" --binary "$OUTBASE" --out "$OUTBASE.cert" --nurlc "$NURLC" "$@" || __rc=$?
     fi
     exit "$__rc"
 fi

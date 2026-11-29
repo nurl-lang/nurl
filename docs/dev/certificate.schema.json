@@ -651,7 +651,7 @@
     },
     "build": {
       "type": "object",
-      "description": "B.bind (AGORA-1017): portable compiler name and flags used to compile Program.ll into hashes.object",
+      "description": "B.bind (AGORA-1017): portable compiler name and flags used to compile Program.ll into hashes.object, and nurlc's target switch",
       "required": [
         "cc",
         "flags"
@@ -681,6 +681,16 @@
             ]
           },
           "description": "the switches nurl.sh --certify passes; -Xclang only before -opaque-pointers (verify refuses anything else)"
+        },
+        "nurlc_flags": {
+          "type": "array",
+          "description": "the target switch nurlc compiled Program.ll with, as nurl.sh passes it (none on x86-64)",
+          "items": {
+            "enum": [
+              "--target=aarch64",
+              "--no-cpu-dispatch"
+            ]
+          }
         }
       }
     }

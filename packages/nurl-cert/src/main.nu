@@ -76,6 +76,7 @@ $ `tv.nu`
     ( args_opt p `obj` 0 `FILE` `certify: object file compiled from --llvm-ir (B.bind)` )
     ( args_opt p `cc` 0 `NAME` `certify: portable compiler name for --obj (e.g. clang)` )
     ( args_opt p `cc-flags` 0 `FLAGS` `certify: compiler flags for --obj (e.g. "-O2")` )
+    ( args_opt p `nurlc-target` 0 `SWITCH` `certify: nurlc's target switch, as nurl.sh passes it: aarch64 (--target=aarch64) or no-cpu-dispatch` )
     ( args_opt p `formal` 0 `DIR` `the formal/ tree` )
     ( args_opt p `nurlc` 0 `PATH` `the compiler` )
     ( args_opt p `lean` 0 `PATH` `Lean` )
@@ -149,13 +150,14 @@ $ `tv.nu`
     : String obj ( __opt_abs p `obj` `` `` )
     : String cc ( __opt p `cc` `` `` )
     : String cc_flags ( __opt p `cc-flags` `` `` )
+    : String nurlc_target ( __opt p `nurlc-target` `` `` )
     : String sl_dflt ( nc_join ( string_data formal ) `..` )
     : String stdlib ( __opt_abs p `stdlib` `NURL_STDLIB` ( string_data sl_dflt ) )
     // nurlc runs where the build runs it: a package's `deps/<name>/…`
     // imports resolve from its root, the working directory (AGORA-1032)
     : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
     : String root ( __opt_abs p `root` `` ( string_data cwd ) )
-    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root llvm_ir obj cc cc_flags }
+    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root llvm_ir obj cc cc_flags nurlc_target }
     ^ ( cert_certify o )
 }
 
