@@ -927,11 +927,10 @@ $ `tv_core.nu`
         // no link (the slot was written again, or two paths disagree): the
         // model cannot tell whether the block is still there
         ? < mt 0 { ^ F } {}
+        // the slot the value moved into must still hold it readably: moved
+        // on again (cleared) is as unknown as released
         : TvOp mrop @ TvOp { OP_READ mt 0 }
-        ? ! ( tv_step_abs abs mrop ) {
-            // released, or moved on: readable only if it moved on
-            ^ != ( vec_at [i] . abs sk mt ) SS_REL
-        } {}
+        ? ! ( tv_step_abs abs mrop ) { ^ F } {}
         ( vec_push [TvOp] ops mrop )
         ^ T
     } {}
@@ -1008,10 +1007,11 @@ $ `tv_core.nu`
 // followed back through `extractvalue`, `getelementptr`, casts, `load`,
 // `phi` and `select` (not through calls: a call's result is its own).
 @ __tv_derives_tracked TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx s reg ( HashMap String i ) seen i depth → b {
-    ? > depth 16 { ^ T } {}
     ? ! ( ll_is_reg reg ) { ^ F } {}
-    // a register already walked adds no source (a phi cycle)
+    // a register already walked adds no source (a phi cycle); `seen` bounds
+    // the walk, the depth only the recursion (fail closed past it)
     ? ( ll_map_has seen reg ) { ^ F } {}
+    ? > depth 4096 { ^ T } {}
     ( ll_map_set seen reg 1 )
     ? | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) ( ll_map_has slot_idx reg ) { ^ T } {}
     : i di ( ll_map_get . pi def_idx reg )

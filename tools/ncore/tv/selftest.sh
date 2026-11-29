@@ -641,6 +641,27 @@ bmut value_used_after_its_release "a value used after it may have been released 
   'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print; print "  %q2 = call i64 @__nurl_fn.string_len(%String %q1)"; next } print'
 bmut a_terminator_not_read "a block whose terminator is not read" \
   'if ($0 ~ /call void @__nurl_fn.string_free\(/) { print; getline; print "  callbr void asm \"\", \"!i\"() to label %end_3 [label %end_3]"; next } print'
+# A memory copy through a pointer of a 17-edge phi cycle that starts at a
+# global derives from no tracked memory: validated (the derivation walk
+# stops at a register it has seen). The same copy through a chain of 20
+# GEPs from the tracked String slot is unsupported.
+BG=$(awk '/define i64 @_nurl_main\(/{m=1} m && /^}/{m=0} m && match($0, /@\.str\.[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }' "$TMP/b.ll")
+awk -v BG="$BG" '/define i64 @_nurl_main\(/{m=1} m && /^}/{m=0}
+  { if (m && $0 == "  ret i64 0") {
+      print "  br label %cyc"; print "cyc:"
+      print "  %c0 = phi ptr [ " BG ", %end_3 ], [ %c17, %cyc ]"
+      for (i = 1; i <= 17; i++) printf "  %%c%d = getelementptr i8, ptr %%c%d, i64 1\n", i, i - 1
+      print "  call void @llvm.memcpy.p0.p0.i64(ptr %c17, ptr %c0, i64 0, i1 false)"
+      print "  %cc = icmp eq ptr %c17, null"; print "  br i1 %cc, label %cyc, label %out"
+      print "out:"; print "  ret i64 0"; next }
+    print }' "$TMP/b.ll" > "$TMP/bcyc.ll"
+if "$NURL_CERT" tv "$TMP/bcyc.ll" --sums "$TMP/b.core" -v | grep -q "_nurl_main[: ]"; then
+  echo "FAIL: a_copy_through_a_17_edge_phi_cycle_from_a_global is not validated"; fail=1
+else
+  echo "ok: a_copy_through_a_17_edge_phi_cycle_from_a_global validated"
+fi
+bmut a_copy_through_a_long_chain_from_a_tracked_slot "a raw free, copy or destructor call on memory a tracked value owns" \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %d0 = getelementptr i8, ptr " BS ", i64 0"; for (i = 1; i <= 20; i++) printf "  %%d%d = getelementptr i8, ptr %%d%d, i64 1\n", i, i - 1; print "  call void @llvm.memcpy.p0.p0.i64(ptr %d20, ptr %d20, i64 0, i1 false)" } print'
 
 if [ -n "$LEAN_BIN" ]; then
   echo "Lean kernel: $lean_checks positive controls' Drops.lean checked"
