@@ -2119,11 +2119,11 @@ $ `tv_core.nu`
                         }
                         ? ( ll_map_has . meta reg_maybe ( string_data . mc1 src ) ) { ( ll_map_set . meta reg_maybe res 1 ) } {}
                     } {
+                        // a clone that may run reads its source: it must still be there
+                        ? ! ( __tv_use_read abs ops meta ( string_data . mc1 src ) ) {
+                            ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
+                        } {}
                         ? & == kv 1 == fl 1 {
-                            // the clone reads its source: it must still be there
-                            ? ! ( __tv_use_read abs ops meta ( string_data . mc1 src ) ) {
-                                ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
-                            } {}
                             : i vr ( __tv_get_vslot vslot_map total_slots res abs )
                             : TvOp nop @ TvOp { OP_NEW vr 0 }
                             ( vec_push [TvOp] ops nop )
@@ -2149,10 +2149,11 @@ $ `tv_core.nu`
                     }
                     ( ll_map_del . meta reg_slot res )
                     ( ll_map_del . meta reg_maybe res )
+                    // a clone that may run (condition true or not known) reads its source
+                    ? & != fl 0 ! ( __tv_use_read abs ops meta ( string_data . mc0 src ) ) {
+                        ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
+                    } {}
                     ? == fl 1 {
-                        ? ! ( __tv_use_read abs ops meta ( string_data . mc0 src ) ) {
-                            ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
-                        } {}
                         : i vr ( __tv_get_vslot vslot_map total_slots res abs )
                         : TvOp nop @ TvOp { OP_NEW vr 0 }
                         ( vec_push [TvOp] ops nop )
@@ -3012,7 +3013,7 @@ $ `tv_core.nu`
                                     } {}
                                     // a value that moved into a slot: returning it hands on
                                     // what that slot holds, which the model does not follow
-                                    ? & == sk SS_CLEARED >= ( __tv_moved_slot_of meta vs ) 0 {
+                                    ? == sk SS_CLEARED {
                                         ^ ( __tv_res_unsup fname `returns a value it moved into a slot` )
                                     } {}
                                     ? | == sk SS_REL >= ( tv_ss_grp abs vs ) 0 {
@@ -3126,7 +3127,7 @@ $ `tv_core.nu`
                     } {}
                     // A phi forwarding a tracked value: its result would be one
                     // more name of the block that the model does not follow.
-                    ? & >= vs 0 ( string_starts_with ( string_trim rhs ) `phi ` ) {
+                    ? & | >= vs 0 ( ll_map_has . meta agg_of rn ) ( string_starts_with ( string_trim rhs ) `phi ` ) {
                         ^ ( __tv_res_unsup fname `a tracked value forwarded through a phi` )
                     } {}
                     ? ! ( string_starts_with ( string_trim rhs ) `phi ` ) {
