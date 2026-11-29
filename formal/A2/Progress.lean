@@ -549,9 +549,10 @@ theorem progress_editB {P : Prog} {m : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : 
       exact ⟨_, Step.editSetOOB hev htk hno (by omega) hfr⟩
 
 /-- Agora #871: no exit is about to leave a statement typed under no exit. -/
-theorem exitAt_none {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} {m : Mem}
+theorem exitAt_none {P : Prog} (hsk : SrcCase P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} {m : Mem}
     (ht : StmtT P .none Γ F s Δ) {n : Nat} {e : Stmt} (he : ExitAt s n e) (hi : Inv m Γ F s) : False := by
-  obtain ⟨_, _, h2, -⟩ := ExitAt.typed ht he hi.wf hi.names hi.toMInv.fresh hi.anch (fun v hv => hv) .none
+  obtain ⟨_, _, h2, -⟩ := ExitAt.typed hsk ht he hi.wf hi.names hi.toMInv.fresh hi.anch
+    (fun _ E h => ⟨E, h, rfl⟩) (fun v hv => hv) .none
   exact Exits.none_up h2
 
 /-- AGORA-889: `takeB` steps: the node `x` names is found as for `editB`; in
@@ -578,7 +579,7 @@ theorem progress_takeB {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv
 /-- Progress for every statement but a call, given the call case: it has
     finished, waits, is about to take an exit (Agora #871: inside a block,
     which takes it), or steps. -/
-theorem progress {P : Prog}
+theorem progress {P : Prog} (hsk : SrcCase P)
     (hcall : ∀ {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {k : Stmt}
       {E : Entry} {Γ1 : Ctx} {m : Mem}, Γ x = none → CallT P Γ F f args E Γ1 → MInv m Γ →
       ∃ r, Step P m (.letcall x f args k) r)
@@ -615,6 +616,17 @@ theorem progress {P : Prog}
     · cases r with
       | ok m' k' => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.blockIn hr⟩
       | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.blockP hr⟩
+  | @give _ Γ Δ1 Δ F w x n k _ _ _ _ ih _ =>
+    -- AGORA-1058: an element's frame: at its body's end the give-back runs
+    intro m hcd hi
+    have hik : Inv m Γ F k := hi.respine rfl (fun v hv => by simp [Stmt.vars, hv]) hi.catchOK hi.pinIn hi.dtorIn
+    rcases ih hcd hik with rfl | hbl | ⟨n', e, hex⟩ | ⟨r, hr⟩
+    · exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.giveSkip⟩
+    · exact Or.inr (Or.inl hbl)
+    · exact Or.inr (Or.inr (Or.inl ⟨n', _, ExitAt.give hex⟩))
+    · cases r with
+      | ok m' k' => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.giveIn hr⟩
+      | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.giveP hr⟩
   | sub hw _ _ ih => exact fun hcd hi => ih hcd (hi.weaker hw)
   | seq _ _ _ iha _ =>
     intro m hcd hi
@@ -692,7 +704,7 @@ theorem progress {P : Prog}
         exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.scopeLSkip hrl fun sl' h => by rw [hsl] at h; cases h; exact hck⟩
       · exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.scopeLFail hsl hck⟩
     · exact Or.inr (Or.inl hbl)
-    · exact (exitAt_none hsB hex hi0).elim
+    · exact (exitAt_none hsk hsB hex hi0).elim
     · cases r with
       | ok m' k' => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.scopeLIn hr⟩
       | panic m1 =>
@@ -778,7 +790,7 @@ theorem progress {P : Prog}
     rcases ih hcd hi0 with rfl | hbl | ⟨n, e, hex⟩ | ⟨r, hr⟩
     · exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.rbindSkip hpb⟩
     · exact Or.inr (Or.inl hbl)
-    · exact (exitAt_none hsB hex hi0).elim
+    · exact (exitAt_none hsk hsB hex hi0).elim
     · cases r with
       | ok m' k' => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.rbindIn hr⟩
       | panic m1 =>
@@ -791,7 +803,7 @@ theorem progress {P : Prog}
     rcases ih hcd (hi.frozenIn hz) with h | hbl | ⟨n, e, hex⟩ | ⟨r, hr⟩
     · subst h; exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.frozenSkip⟩
     · exact Or.inr (Or.inl hbl)
-    · exact (exitAt_none hsB hex (hi.frozenIn hz)).elim
+    · exact (exitAt_none hsk hsB hex (hi.frozenIn hz)).elim
     · cases r with
       | ok m' k' => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.frozenIn hr⟩
       | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.frozenP hr⟩
@@ -925,7 +937,7 @@ theorem progress {P : Prog}
     rcases ih hcd hi.catchIn with rfl | hbl | ⟨n, e, hex⟩ | ⟨r, hr⟩
     · exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.catchSkip⟩
     · exact Or.inr (Or.inl hbl)
-    · exact (exitAt_none hsB hex hi.catchIn).elim
+    · exact (exitAt_none hsk hsB hex hi.catchIn).elim
     · cases r with
       | ok m' s' => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.catchIn hr⟩
       | panic m1 =>

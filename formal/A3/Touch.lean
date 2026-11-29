@@ -77,7 +77,7 @@ theorem Step.panic_st {P : Prog} {m m1 : Mem} {s : Stmt} (h : Step P m s (.panic
     split at hv
     · cases hv
     · exact ih rfl v sl hv
-  | frozenP _ ih | blockP _ ih => cases hr; exact ih rfl
+  | frozenP _ ih | blockP _ ih | giveP _ ih => cases hr; exact ih rfl
   | assignP _ => cases hr; exact fun _ _ h => h
   | panic => cases hr; exact fun _ _ h => h
   | waitPanic _ => cases hr; exact fun _ _ h => h
@@ -176,6 +176,15 @@ theorem TypedAt.block {P : Prog} {m : Mem} {s : Stmt} (h : TypedAt P m (.block s
   generalize hs : Stmt.block s = s0 at ht
   induction ht with
   | block hb _ => cases hs; exact ⟨_, _, _, _, hb, hi⟩
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
+
+theorem TypedAt.give {P : Prog} {m : Mem} {v x : Var} {n : Nat} {s : Stmt}
+    (h : TypedAt P m (.give v n x s)) : TypedAt P m s := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
+  generalize hs : Stmt.give v n x s = s0 at ht
+  induction ht with
+  | give _ hb _ _ _ _ => cases hs; exact ⟨_, _, _, _, hb, hi⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
@@ -302,6 +311,7 @@ theorem touch_seen {P : Prog} {m m1 : Mem} {s : Stmt} {i : Nat} {w : Bool}
   | editSetI he => exact .inr ⟨rfl, eReads_seen he⟩
   | scope _ ih => exact ih hty.scope
   | block _ ih => exact ih hty.block
+  | give _ ih => exact ih hty.give
   | scopeEnd hx hi => exact .inl ⟨_, _, hx, hi⟩
   | scopeUnwind hs hx hi => exact .inl ⟨_, _, Step.panic_st hs _ _ hx, hi⟩
   | rbind _ ih => exact ih hty.rbind

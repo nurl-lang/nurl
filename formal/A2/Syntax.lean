@@ -1339,6 +1339,11 @@ inductive Stmt where
                                                           -- of the node `x` names moves out of
                                                           -- its owner's tree to the new owner
                                                           -- `y`, for `body`
+  | give (v : Var) (n : Nat) (x : Var) (body : Stmt)      -- run time, AGORA-1058: the frame of an
+                                                          -- element handed over (`withElem`): at
+                                                          -- `body`'s end, and on an exit through
+                                                          -- it, `x`'s value goes back into `v` at
+                                                          -- index `n` (`insert`)
 
 
 /-- A3.5: a library's in-place change of its state (`pncounter_inc a …`,

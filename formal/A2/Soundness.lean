@@ -35,14 +35,14 @@ theorem preservation {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : S
 theorem progress' {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P .none Γ F s Δ) {m : Mem} (hcd : MemCodes P m) (hi : Inv m Γ F s) :
     s = .skip ∨ Blocked m s ∨ ∃ r, Step P m s r := by
-  rcases progress (fun hx hc hi => callProgress hx hc hi)
+  rcases progress (srcCase hP) (fun hx hc hi => callProgress hx hc hi)
     (fun hx _ hc htc hj hσ hhd hcT hnz hcd hi => cloProgress hP hx hc htc hj hσ hhd hcT hnz hcd hi)
     (fun hx hc htc hcan hj hσ hsp hcT hcd hi => handProgress hx hc htc hcan hj hσ hsp hcT hcd hi) ht hcd hi
     with h | h | ⟨_, _, he⟩ | h
   · exact Or.inl h
   · exact Or.inr (Or.inl h)
   -- Agora #871: no exit leaves a program's top level
-  · exact (exitAt_none ht he hi).elim
+  · exact (exitAt_none (srcCase hP) ht he hi).elim
   · exact Or.inr (Or.inr h)
 
 /-- Every binding is bound by a run-time scope the statement is inside of:

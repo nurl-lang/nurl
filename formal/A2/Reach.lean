@@ -294,6 +294,7 @@ def Stmt.fnsIn (A : Nat → Prop) : Stmt → Prop
   | .withElem _ _ _ s => s.fnsIn A
   | .callcE _ _ _ _ s => s.fnsIn A
   | .block s => s.fnsIn A
+  | .give _ _ _ s => s.fnsIn A
   | .loop s => s.fnsIn A
   | .takeB _ _ _ s => s.fnsIn A
   -- (each constructor written out: a wildcard's equation lemma negates all
@@ -325,7 +326,7 @@ theorem Stmt.fnsIn_rename (ρ : Var → Var) (s : Stmt) : (s.rename ρ).fnsIn A 
   | ite c a b iha ihb => simp only [Stmt.rename, Stmt.fnsIn, iha, ihb]
   | letcall _ _ _ _ ih | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ ih | letrec _ _ _ ih
   | catchR _ _ _ ih | unpair _ _ _ _ ih | callc _ _ _ _ _ _ ih | scopeD _ _ _ ih | withLock _ _ _ ih
-  | scopeL _ _ _ _ ih | withElem _ _ _ _ ih | callcE _ _ _ _ _ ih | block _ ih | loop _ ih
+  | scopeL _ _ _ _ ih | withElem _ _ _ _ ih | callcE _ _ _ _ _ ih | block _ ih | give _ _ _ _ ih | loop _ ih
   | takeB _ _ _ _ ih =>
     simp only [Stmt.rename, Stmt.fnsIn, ih]
   | _ => exact Iff.rfl
@@ -338,6 +339,7 @@ theorem ExitAt.fnsIn {s e : Stmt} {n : Nat} (h : ExitAt s n e) (hs : s.fnsIn A) 
   | scope _ ih => exact ih hs
   | scopeD _ ih => exact ⟨hs.1, ih hs.2⟩
   | block _ ih => exact ih hs
+  | give _ ih => exact ih hs
 
 theorem wrapParams_fns {s : Stmt} (hs : s.fnsIn A) :
     ∀ (ps : List (PMode × Ty)) (base i : Nat), (wrapParams ps base i s).fnsIn A := by
@@ -572,7 +574,7 @@ theorem fns_step {P : Prog} (hP : ProgFns A P) {m : Mem} {s : Stmt} {r : Res} (h
   | scopeSkip _ _ =>
     intro hm _; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     exact ⟨(hm.of_st rfl).remove _, trivial⟩
-  | scopeIn _ ih | rbindIn _ ih | frozenIn _ ih | blockIn _ ih | catchIn _ ih =>
+  | scopeIn _ ih | rbindIn _ ih | frozenIn _ ih | blockIn _ ih | giveIn _ ih | catchIn _ ih =>
     intro hm hs; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     obtain ⟨h1, h2⟩ := (ih hm hs).1 _ _ rfl; exact ⟨h1, h2⟩
   | scopeLIn _ ih =>
@@ -616,10 +618,10 @@ theorem fns_step {P : Prog} (hP : ProgFns A P) {m : Mem} {s : Stmt} {r : Res} (h
   | frozenSkip | catchSkip =>
     intro hm _; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     exact ⟨hm, trivial⟩
-  | frozenP _ ih | blockP _ ih =>
+  | frozenP _ ih | blockP _ ih | giveP _ ih =>
     intro hm hs; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     exact (ih hm hs).2 _ rfl
-  | blockSkip =>
+  | blockSkip | giveSkip =>
     intro hm _; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     exact ⟨hm, trivial⟩
   | blockExit he =>
@@ -660,7 +662,7 @@ theorem fns_step {P : Prog} (hP : ProgFns A P) {m : Mem} {s : Stmt} {r : Res} (h
   | withElem hn hv _ _ _ _ =>
     intro hm hs; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     have hT := hm.slot hv
-    refine ⟨(hm.set (fun V e => ?_)).set (fun V e => ?_), hs, trivial⟩
+    refine ⟨(hm.set (fun V e => ?_)).set (fun V e => ?_), hs⟩
     · cases e
       refine pkgFns_node (fun e he => ?_)
       rcases List.mem_append.mp he with he | he
@@ -922,6 +924,9 @@ theorem step_agree {P P' : Prog} (hag : Agree A P P') {m : Mem} {s : Stmt} {r : 
   | blockSkip => intro _ _; exact .blockSkip
   | blockExit h1 => intro _ _; exact .blockExit h1
   | blockP _ ih => intro hm hs; exact .blockP (ih hm hs)
+  | giveIn _ ih => intro hm hs; exact .giveIn (ih hm hs)
+  | giveSkip => intro _ _; exact .giveSkip
+  | giveP _ ih => intro hm hs; exact .giveP (ih hm hs)
   | loop => intro _ _; exact .loop
 
 /-- Programs that agree on `A` both name only `A` there. -/

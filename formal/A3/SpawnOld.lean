@@ -73,6 +73,7 @@ theorem Redex.eq {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) : s = K r :=
   | rbind _ ih => subst ih; rfl
   | frozen _ ih => subst ih; rfl
   | block _ ih => subst ih; rfl
+  | give _ ih => subst ih; rfl
   | catchR _ ih => subst ih; rfl
   | scopeD _ ih => subst ih; rfl
   | scopeL _ ih => subst ih; rfl
@@ -87,6 +88,7 @@ theorem Redex.spine_eq {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {y y' 
   | rbind _ ih => simp only [Stmt.spine, ih]
   | frozen _ ih => exact ih
   | block _ ih => exact ih
+  | give _ ih => exact ih
   | catchR _ ih => exact ih
   | scopeD _ ih => simp only [Stmt.spine, ih]
   | scopeL _ ih => simp only [Stmt.spine, ih]
@@ -112,6 +114,10 @@ theorem Redex.vars_sub {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {y y' 
     simp only [Stmt.vars, List.mem_append] at hv ⊢
     exact hv.imp_right (ih v)
   | block _ ih => exact ih
+  | give _ ih =>
+    intro v hv
+    simp only [Stmt.vars, List.mem_cons] at hv ⊢
+    exact hv.imp_right (fun h => h.imp_right (ih v))
   | catchR _ ih =>
     intro v hv
     simp only [Stmt.vars, List.mem_cons] at hv ⊢
@@ -145,6 +151,10 @@ theorem Redex.killVars_sub {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {y
     exact hv.imp_right (ih v)
   | frozen _ ih => exact ih
   | block _ ih => exact ih
+  | give _ ih =>
+    intro v hv
+    simp only [Stmt.killVars, List.mem_cons] at hv ⊢
+    exact hv.imp_right (fun h => h.imp_right (ih v))
   | catchR _ ih =>
     intro v hv
     simp only [Stmt.killVars, List.mem_cons] at hv ⊢
@@ -198,6 +208,11 @@ theorem Redex.under_kv_sub {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {y
     split
     · exact ih
     · exact (Redex.block h').killVars_sub hy
+  | give h' ih =>
+    simp only [Stmt.under, h'.spine_eq hsp]
+    split
+    · exact ih
+    · exact (Redex.give h').killVars_sub hy
   | catchR h' ih =>
     simp only [Stmt.under, h'.spine_eq hsp]
     split
@@ -227,6 +242,7 @@ theorem Redex.catchFrames_back {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r
   | rbind _ ih => simpa [Stmt.catchFrames] using ih
   | frozen _ ih => simpa [Stmt.catchFrames] using ih
   | block _ ih => simpa [Stmt.catchFrames] using ih
+  | give _ ih => simpa [Stmt.catchFrames] using ih
   | scopeD _ ih => simpa [Stmt.catchFrames] using ih
   | scopeL _ ih => simpa [Stmt.catchFrames] using ih
   | @catchR x0 m00 _ _ _ h' ih =>
@@ -259,6 +275,7 @@ theorem Redex.catchOK {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {m : Me
   | rbind _ ih => exact ih hc'
   | frozen _ ih => exact ih hc'
   | block _ ih => exact ih hc'
+  | give _ ih => exact ih hc'
   | catchR h ih =>
     obtain ⟨h1, h2, h3, h4, h5⟩ := hc'
     have hsp := Redex.spine_eq h hy
@@ -277,6 +294,7 @@ theorem Redex.pinOK {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {Γ : Ctx
     exact ⟨by rw [Redex.spine_eq h hy]; exact h1, ih h2⟩
   | frozen _ ih => exact ih hp'
   | block _ ih => exact ih hp'
+  | give _ ih => exact ih hp'
   | catchR _ ih => exact ih hp'
   | scopeD _ ih => exact ih hp'
   | scopeL _ ih => exact ih hp'
@@ -296,6 +314,7 @@ theorem Redex.dtorPinOK {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {Γ :
       rw [Redex.spine_eq h hy]; exact h1 E hE hd hos hn d hdd hnm, ih h2⟩
   | frozen _ ih => exact ih hp'
   | block _ ih => exact ih hp'
+  | give _ ih => exact ih hp'
   | catchR _ ih => exact ih hp'
   | scopeD h ih =>
     obtain ⟨h1, h2⟩ := hp'
@@ -315,6 +334,7 @@ theorem Redex.codesOK {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {P : Pr
   | rbind _ ih => exact ih hy'
   | frozen _ ih => exact ih hy'
   | block _ ih => exact ih hy'
+  | give _ ih => exact ih hy'
   | catchR _ ih => exact ih hy'
   | scopeD _ ih => exact ih hy'
   | scopeL _ ih => exact ih hy'
@@ -329,6 +349,7 @@ theorem Redex.step {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {P : Prog}
   | rbind _ ih => exact Step.rbindIn ih
   | frozen _ ih => exact Step.frozenIn ih
   | block _ ih => exact Step.blockIn ih
+  | give _ ih => exact Step.giveIn ih
   | catchR _ ih => exact Step.catchIn ih
   | scopeD _ ih => exact Step.scopeDIn ih
   | scopeL _ ih => exact Step.scopeLIn ih
@@ -414,6 +435,15 @@ theorem Redex.typed {s r : Stmt} {K : Stmt → Stmt} (hR : Redex s K r) {P : Pro
     generalize hS : Stmt.block s = S at ht hi
     induction ht with
     | block hs _ => cases hS; exact ih _ _ _ _ hs (hi.respine rfl (fun v hv => hv) hi.catchOK hi.pinIn hi.dtorIn)
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw)
+    | _ => cases hS
+  | @give w x n s r K _ ih =>
+    intro ξ Γ F Δ ht hi
+    generalize hS : Stmt.give w n x s = S at ht hi
+    induction ht with
+    | give _ hs _ _ _ _ =>
+      cases hS
+      exact ih _ _ _ _ hs (hi.respine rfl (fun v hv => by simp [Stmt.vars, hv]) hi.catchOK hi.pinIn hi.dtorIn)
     | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw)
     | _ => cases hS
 
@@ -508,6 +538,16 @@ theorem Redex.plug {s r : Stmt} {K : Stmt → Stmt} (hR : Redex s K r) {P : Prog
     | block hs _ =>
       cases hS
       exact StmtT.block (ih hsp hkv hhole _ _ _ _ hs (hi.respine rfl (fun v hv => hv) hi.catchOK hi.pinIn hi.dtorIn))
+    | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS (hi.weaker hw)) ho
+    | _ => cases hS
+  | @give w x n s r K _ ih =>
+    intro ξ Γ F Δ ht hi
+    generalize hS : Stmt.give w n x s = S at ht hi
+    induction ht with
+    | give hwF hs hpu hnix _ _ =>
+      cases hS
+      exact StmtT.give hwF (ih hsp hkv hhole _ _ _ _ hs
+        (hi.respine rfl (fun v hv => by simp [Stmt.vars, hv]) hi.catchOK hi.pinIn hi.dtorIn)) hpu hnix
     | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS (hi.weaker hw)) ho
     | _ => cases hS
 
@@ -865,6 +905,7 @@ theorem Redex.codes_hole {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {P :
   | rbind _ ih => exact ih hs
   | frozen _ ih => exact ih hs
   | block _ ih => exact ih hs
+  | give _ ih => exact ih hs
   | catchR _ ih => exact ih hs
   | scopeD _ ih => exact ih hs
   | scopeL _ ih => exact ih hs

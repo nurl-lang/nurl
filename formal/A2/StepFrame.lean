@@ -96,7 +96,7 @@ theorem panic_none {P : Prog} {m m1 : Mem} {s : Stmt} (hst : Step P m s (.panic 
   generalize hr : Res.panic m1 = r at hst
   induction hst generalizing m1 with
   | letvP _ | assignP _ | panic => cases hr; exact fun _ h => h
-  | seqP _ ih | frozenP _ ih | blockP _ ih => cases hr; exact ih rfl
+  | seqP _ ih | frozenP _ ih | blockP _ ih | giveP _ ih => cases hr; exact ih rfl
   | @scopeP _ y _ _ _ _ _ _ ih | @rbindP _ y _ _ _ _ ih | @scopeDPMoved _ y _ _ _ _ ih =>
     cases hr; intro v hv
     simp only [Mem.remove_st]
@@ -120,7 +120,7 @@ theorem panic_spine {P : Prog} {m m1 : Mem} {s : Stmt} (hst : Step P m s (.panic
   generalize hr : Res.panic m1 = r at hst
   induction hst generalizing m1 with
   | letvP _ | assignP _ | panic => cases hr; intro v hv; simp [Stmt.spine] at hv
-  | seqP _ ih | frozenP _ ih | blockP _ ih => cases hr; exact ih rfl
+  | seqP _ ih | frozenP _ ih | blockP _ ih | giveP _ ih => cases hr; exact ih rfl
   | @scopeP _ y _ _ _ _ _ _ ih | @rbindP _ y _ _ _ _ ih | @scopeDPMoved _ y _ _ _ _ ih =>
     cases hr; intro v hv
     simp only [Mem.remove_st]
@@ -221,7 +221,7 @@ theorem step_new {P : Prog} {m m' : Mem} {s s' : Stmt} (hst : Step P m s (.ok m'
   induction hst generalizing m' s' with
   | seqSkip | iteT _ _ | iteF _ | «while» | frozenSkip | catchSkip | scopeLFail _ _ =>
     cases hr; intro v h h'; exact absurd h h'
-  | seqL _ ih | scopeIn _ ih | rbindIn _ ih | frozenIn _ ih | blockIn _ ih | catchIn _ ih | scopeDIn _ ih | scopeLIn _ ih =>
+  | seqL _ ih | scopeIn _ ih | rbindIn _ ih | frozenIn _ ih | blockIn _ ih | giveIn _ ih | catchIn _ ih | scopeDIn _ ih | scopeLIn _ ih =>
     cases hr; intro v h h'
     have := ih rfl v h h'
     simp only [Stmt.spine, List.mem_cons]; first | exact this | exact Or.inr this
@@ -372,7 +372,7 @@ theorem step_new {P : Prog} {m m' : Mem} {s s' : Stmt} (hst : Step P m s (.ok m'
     · subst hvy; simp [Stmt.spine]
     · rw [Mem.set_st, upd_ne _ _ hvy] at h'
       exact absurd h (Mem.set_bound_ne_none hno.2.2.1 h')
-  | blockSkip | blockExit _ | loop =>
+  | blockSkip | blockExit _ | loop | giveSkip =>
     cases hr; intro v h h'; exact absurd h h'
   | _ => cases hr
 
@@ -381,7 +381,7 @@ theorem step_gone {P : Prog} {m m' : Mem} {s s' : Stmt} (hst : Step P m s (.ok m
     (hck : CatchOK m s) : ∀ v ∈ s.spine, v ∉ s'.spine → m'.st v = none := by
   generalize hr : Res.ok m' s' = r at hst
   induction hst generalizing m' s' with
-  | seqL _ ih | frozenIn _ ih | blockIn _ ih =>
+  | seqL _ ih | frozenIn _ ih | blockIn _ ih | giveIn _ ih =>
     cases hr; intro v h h'; exact ih hck rfl v h h'
   | catchIn _ ih =>
     cases hr; intro v h h'; exact ih hck.2.2.2.2 rfl v h h'

@@ -95,6 +95,7 @@ def stmtGlobsB (GT : GTy) : Stmt → Bool
   | .withElem _ _ _ s => stmtGlobsB GT s
   | .callcE _ _ _ _ s => stmtGlobsB GT s
   | .block s => stmtGlobsB GT s
+  | .give _ _ _ s => stmtGlobsB GT s
   | .loop s => stmtGlobsB GT s
   | .takeB _ _ _ s => stmtGlobsB GT s
   | .skip | .push _ _ | .free _ | .panic | .edit _ _ _ | .insert _ _ _ | .exit _ => true

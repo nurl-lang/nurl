@@ -69,6 +69,7 @@ def _root_.A2.Stmt.nm : Stmt → List Var
   | .withElem v i x s => x :: v :: i.vars ++ s.nm
   | .callcE x c _ zs s => x :: c :: zs ++ s.nm
   | .block s => s.nm
+  | .give v _ x s => x :: v :: s.nm
   | .exit _ => []
   | .loop s => s.nm
   | .takeB x i y s => y :: x :: i.vars ++ s.nm
@@ -88,6 +89,9 @@ theorem _root_.A2.ExitAt.nm {s e : Stmt} {n : Nat} (h : ExitAt s n e) {v : Var} 
     simp only [Stmt.nm, List.mem_cons] at hv ⊢
     exact hv.imp_right ih
   | block _ ih => exact ih hv
+  | give _ ih =>
+    simp only [Stmt.nm, List.mem_cons] at hv ⊢
+    exact hv.imp_right (fun h => h.imp_right ih)
 
 theorem nm_rename (ρ : Var → Var) (s : Stmt) : (s.rename ρ).nm = s.nm.map ρ := by
   induction s <;> simp_all [Stmt.rename, Stmt.nm, Rhs.vars_rename, Expr.vars_rename, Edit.vars_rename]
@@ -260,6 +264,7 @@ def CapShr (P : Prog) (st : Var → Option Slot) (nv : Nat) : Stmt → Prop
   | .catchR _ _ s => CapShr P st nv s
   | .scopeL _ _ _ s => CapShr P st nv s
   | .block s => CapShr P st nv s
+  | .give _ _ _ s => CapShr P st nv s
   | .callc _ c j _σ zs _ => ∀ o fs te ms env cs f fn, st c = some ⟨o, some (.pkg fs te ms env cs)⟩ →
       fs[j]? = some f → P[f]? = some fn → ∀ p ∈ fn.params.zip (nv :: zs ++ cs.map (·.1)),
       p.1.1 ≠ .inp → p.2 ∈ nv :: zs ∨ ∀ o' w, st p.2 = some ⟨o', some w⟩ → ¬ Shr w
@@ -374,6 +379,16 @@ theorem Step.keepSlot {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
   | frozenP _ ih | blockP _ ih =>
     intro hck y o w hy hw hyn hlt
     exact ⟨(ih hck hy hw hyn hlt).1, fun _ _ he => by cases he⟩
+  | giveIn _ ih =>
+    intro hck y o w hy hw hyn hlt
+    simp only [Stmt.nm, List.mem_cons, not_or] at hyn
+    obtain ⟨h1, h2⟩ := ih hck hy hw hyn.2.2 hlt
+    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; nm_close⟩
+  | giveP _ ih =>
+    intro hck y o w hy hw hyn hlt
+    simp only [Stmt.nm, List.mem_cons, not_or] at hyn
+    exact ⟨(ih hck hy hw hyn.2.2 hlt).1, fun _ _ he => by cases he⟩
+  | giveSkip => intro _ y _ _ _ _ hyn _; exact ⟨rfl, fun _ _ he => by cases he; nm_close⟩
   | @assign m1 x r v o0 sl a' _ he hx hd =>
     intro _ y o w _ _ hyn _
     simp only [Stmt.nm, List.mem_cons, not_or] at hyn
@@ -666,6 +681,7 @@ theorem TypedAt.capShr {P : Prog} {m : Mem} (hcd : MemCodes P m) :
   | catchR _ _ _ ih => exact fun h => ih h.catchR
   | scopeL _ _ _ _ ih => exact fun h => ih h.scopeL
   | block _ ih => exact fun h => ih h.block
+  | give _ _ _ _ ih => exact fun h => ih h.give
   | callc x c j σ zs k _ =>
     intro h
     obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
@@ -702,6 +718,7 @@ def LkRoots (st : Var → Option Slot) : List Var → Stmt → Prop
     (∃ y o w, st y = some ⟨o, some w⟩ ∧ (w = .lk k ∨ w = .cell k) ∧ y ∉ s.nm ∧ (o = false → y ∈ R)) ∧
       LkRoots st R s
   | R, .block s => LkRoots st R s
+  | R, .give _ _ _ s => LkRoots st R s
   | _, _ => True
 
 /-- A check-out through a borrow is through a borrowed parameter, bound by an
@@ -716,6 +733,7 @@ def RbOK (st : Var → Option Slot) : List Var → Stmt → Prop
   | R, .scopeL _ _ _ s => RbOK st R s
   | R, .withLock a _ _ => ∀ v, st a = some ⟨false, v⟩ → a ∈ R
   | R, .block s => RbOK st R s
+  | R, .give _ _ _ s => RbOK st R s
   | _, _ => True
 
 /-- A statement inside no frame has nothing to keep. -/
@@ -730,6 +748,7 @@ theorem lkRoots_nil (st : Var → Option Slot) : ∀ {s : Stmt} (R : List Var), 
   | catchR _ _ _ ih => exact ih
   | scopeL _ _ _ _ _ => intro _ h; cases h
   | block _ ih => exact ih
+  | give _ _ _ _ ih => exact ih
   | _ => exact fun _ _ => trivial
 
 /-- A frame's root, from the spine's. -/
@@ -752,6 +771,7 @@ theorem LkRoots.root {st : Var → Option Slot} : ∀ {s : Stmt} {R : List Var},
       exact ⟨y, o, w, hy, hw⟩
     · exact ih hl.2 hm
   | block _ ih => exact ih
+  | give _ _ _ _ ih => exact ih
   | _ => intro _ _ _ _ hm; simp [Stmt.lfr] at hm
 
 /-! ### `RbOK` from the typing -/
@@ -895,6 +915,15 @@ theorem rbOK_of {P : Prog} {m : Mem} : ∀ (s : Stmt) {ξ : Exits} {Γ : Ctx} {F
       exact ih0 (hi.weaker hw) hs (fun p E hp hm => by
         obtain ⟨E0, h0, hm0⟩ := Weaker.rootb hw hp hm; exact hR p E0 h0 hm0)
     | _ => cases hs
+  | give w n x b ih =>
+    intro ξ Γ F Δ R ht hi hR
+    generalize hs : Stmt.give w n x b = s0 at ht hR
+    induction ht with
+    | give _ hb _ _ _ _ => cases hs; exact ih R hb hi hR
+    | sub hw _ _ ih0 =>
+      exact ih0 (hi.weaker hw) hs (fun p E hp hm => by
+        obtain ⟨E0, h0, hm0⟩ := Weaker.rootb hw hp hm; exact hR p E0 h0 hm0)
+    | _ => cases hs
   | _ => intros; trivial
 
 /-- **A thread's step keeps each frame's root**: the step of a frame's body
@@ -964,6 +993,7 @@ theorem Step.lkRoots {P : Prog} (hP : ProgOK P) {m m' : Mem} {s s' : Stmt} (h : 
     obtain ⟨⟨y, o, w, hy, hw, _, hyR⟩, _⟩ := hl
     exact ⟨⟨y, o, w, hy, hw, by simp [Stmt.nm], hyR⟩, trivial⟩
   | blockIn _ ih => cases hr; intro ht hck hnv hrb hl; have h1 := ih rfl ht.block hck hnv hrb hl; exact h1
+  | giveIn _ ih => cases hr; intro ht hck hnv hrb hl; have h1 := ih rfl ht.give hck hnv hrb hl; exact h1
   | blockSkip => cases hr; intro _ _ _ _ _; exact lkRoots_nil _ _ rfl
   | blockExit he => cases hr; intro _ _ _ _ _; exact lkRoots_nil _ _ he.lfr
   | loop =>
@@ -987,6 +1017,7 @@ theorem Redex.nm_sub {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {y : Var
   | scopeD _ ih => exact ih (fun h => hy (List.mem_cons_of_mem _ h))
   | scopeL _ ih => exact ih (fun h => hy (List.mem_cons_of_mem _ h))
   | block _ ih => exact ih hy
+  | give _ ih => exact ih (fun h => hy (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h)))
 
 theorem Redex.nm_mono {s r r' : Stmt} {K : Stmt → Stmt} (h : Redex s K r)
     (hr : ∀ y, y ∉ r.nm → y ∉ r'.nm) : ∀ y, y ∉ s.nm → y ∉ (K r').nm := by
@@ -1002,6 +1033,10 @@ theorem Redex.nm_mono {s r r' : Stmt} {K : Stmt → Stmt} (h : Redex s K r)
     exact ⟨hy.1, ih hr y hy.2⟩
   | frozen _ ih => exact ih hr
   | block _ ih => exact ih hr
+  | give _ ih =>
+    intro y hy
+    simp only [Stmt.nm, List.mem_cons, not_or] at hy ⊢
+    exact ⟨hy.1, hy.2.1, ih hr y hy.2.2⟩
 
 /-- A redex replaced by one inside no frame, that names no more and changes
     only slots the old one names, keeps every frame's root around it. -/
@@ -1020,6 +1055,7 @@ theorem Redex.lkRoots {s r r' : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {st 
     obtain ⟨⟨y, o, w, hy, hw, hyn, hyR⟩, hlb⟩ := hl
     exact ⟨⟨y, o, w, (hst y (hb.nm_sub hyn)).trans hy, hw, hb.nm_mono hnm y hyn, hyR⟩, ih hlb hnm hst⟩
   | block _ ih => exact ih hl hnm hst
+  | give _ ih => exact ih hl hnm hst
 
 /-- The root of a frame on a statement's spine: a borrowed one is bound by
     an `rbind` around the frame. -/
@@ -1077,6 +1113,12 @@ theorem Redex.lkRoot {s : Stmt} {K : Stmt → Stmt} {k : Nat} {u : Ty} {x : Var}
     rcases hyR ho with h | ⟨K', s', h⟩
     · exact .inl h
     · exact .inr ⟨_, _, .block h⟩
+  | give _ ih =>
+    obtain ⟨y, o, w, hy, hw, hyn, hyR⟩ := ih hl hr
+    refine ⟨y, o, w, hy, hw, hyn, fun ho => ?_⟩
+    rcases hyR ho with h | ⟨K', s', h⟩
+    · exact .inl h
+    · exact .inr ⟨_, _, .give h⟩
   | scopeL _ ih =>
     obtain ⟨y, o, w, hy, hw, hyn, hyR⟩ := ih hl.2 hr
     refine ⟨y, o, w, hy, hw, hyn, fun ho => ?_⟩

@@ -590,6 +590,7 @@ theorem CatchOK.sweepR {R : Val → Prop} {m : Mem} (hR : ∀ v, m.vals v → R 
   | .withElem .., _ => trivial
   | .callcE .., _ => trivial
   | .block k, h => CatchOK.sweepR hR (s := k) h
+  | .give _ _ _ k, h => CatchOK.sweepR hR (s := k) h
   | .exit .., _ => trivial
   | .loop .., _ => trivial
   | .takeB .., _ => trivial

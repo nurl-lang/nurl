@@ -43,6 +43,7 @@ theorem Redex.globs_hole {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {GT 
   | scopeD _ ih => exact ih hs
   | scopeL _ ih => exact ih hs
   | block _ ih => exact ih hs
+  | give _ ih => exact ih hs
 
 theorem Redex.globsAt {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {GT : GTy} {y y' : Stmt}
     (hy : y.globsAt GT) (hy' : (K y').globsAt GT) : (K y).globsAt GT := by
@@ -56,6 +57,7 @@ theorem Redex.globsAt {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {GT : G
   | scopeD _ ih => exact ih hy'
   | scopeL _ ih => exact ih hy'
   | block _ ih => exact ih hy'
+  | give _ ih => exact ih hy'
 
 /-- Every thread of a configuration reads its globals at their declared types. -/
 def Cfg.globsAt (C : Cfg) (GT : GTy) : Prop := ∀ t ∈ C.ths, t.s.globsAt GT

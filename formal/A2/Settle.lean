@@ -31,6 +31,7 @@ inductive Reapable : Stmt → Prop
   | scopeD {x : Var} {f : Nat} {s : Stmt} : Reapable s → Reapable (.scopeD x f s)
   | scopeL {k : Nat} {t : Ty} {x : Var} {s : Stmt} : Reapable s → Reapable (.scopeL k t x s)
   | block {s : Stmt} : Reapable s → Reapable (.block s)
+  | give {v x : Var} {n : Nat} {s : Stmt} : Reapable s → Reapable (.give v n x s)
 
 /-- Every typed statement is one: a source form is source (its body, the
     rest of a sequence and the branches are, `StmtT`), and a run-time form
@@ -43,6 +44,7 @@ theorem StmtT.reapable {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx
     | exact Reapable.src (by simp only [Stmt.src]; assumption)
     | exact Reapable.src (by simp only [Stmt.src, Bool.and_eq_true]; exact ⟨by assumption, by assumption⟩)
     | (rename_i iha _; exact Reapable.seq iha)
+    | (rename_i ih _; exact Reapable.give ih)
     | (rename_i ih; exact Reapable.scope ih)
     | (rename_i ih; exact Reapable.rbind ih)
     | (rename_i ih; exact Reapable.frozen ih)
@@ -67,6 +69,7 @@ theorem Reapable.reap {P : Prog} {m : Mem} {s : Stmt} (hr : Reapable s) {k n f :
   | scopeD _ ih => obtain ⟨m1, s1, h, hm⟩ := ih; exact ⟨m1, _, Step.scopeDIn h, hm⟩
   | scopeL _ ih => obtain ⟨m1, s1, h, hm⟩ := ih; exact ⟨m1, _, Step.scopeLIn h, hm⟩
   | block _ ih => obtain ⟨m1, s1, h, hm⟩ := ih; exact ⟨m1, _, Step.blockIn h, hm⟩
+  | give _ ih => obtain ⟨m1, s1, h, hm⟩ := ih; exact ⟨m1, _, Step.giveIn h, hm⟩
 
 /-- **An orphan can always be reaped** (Agora #610): in a typed
     configuration, a `dead` block's payload holds no cell share (its type

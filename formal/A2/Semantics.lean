@@ -1064,6 +1064,7 @@ def Stmt.rename (ρ : Var → Var) : Stmt → Stmt
   | .exit n => .exit n
   | .loop s => .loop (s.rename ρ)
   | .takeB x i y s => .takeB (ρ x) (i.rename ρ) (ρ y) (s.rename ρ)
+  | .give v n x s => .give (ρ v) n (ρ x) (s.rename ρ)
 
 /-- The renaming of a call of a function with parameters `ps` on `args`,
     its variables placed from `base`. -/
@@ -1286,6 +1287,7 @@ def Stmt.src : Stmt → Bool
   | .exit _ => true
   | .loop s => s.src
   | .takeB _ _ _ s => s.src
+  | .give _ _ _ _ => false
 
 /-- Agora #871: `s` is about to take an exit that leaves `n` blocks besides
     the ones inside `s`: an `exit` at the head of the sequences it is in,
@@ -1301,6 +1303,11 @@ inductive ExitAt : Stmt → Nat → Stmt → Prop
   | scopeD {x : Var} {f : Nat} {s e : Stmt} {n : Nat} :
       ExitAt s n e → ExitAt (.scopeD x f s) n (.scopeD x f e)
   | block {s e : Stmt} {n : Nat} : ExitAt s (n + 1) e → ExitAt (.block s) n e
+  /-- AGORA-1058: an exit through an element's frame leaves the frame: its
+      end gives the element back (`Step.giveSkip`), as nurlc leaves a loop's
+      element in its slot on a `break`. -/
+  | give {v x : Var} {k : Nat} {s e : Stmt} {n : Nat} :
+      ExitAt s n e → ExitAt (.give v k x s) n (.give v k x e)
 
 inductive Step (P : Prog) : Mem → Stmt → Res → Prop
   | seqSkip {m : Mem} {b : Stmt} : Step P m (.seq .skip b) (.ok m b)
@@ -1402,8 +1409,9 @@ inductive Step (P : Prog) : Mem → Stmt → Res → Prop
   /-- A2-elem (Agora #391): an element handed over.  Element `n` of the `Vec`
       `v` owns moves out into `x` (an owner moves in, an integer is a plain
       integer binding, as `vec_pop` takes it), and the body runs in `x`'s
-      scope; after it, `x`'s value goes back in at index `n` (`insert`), and
-      the scope ends.  The runtime passes a pointer to the element in place;
+      scope, in the element's frame (`give`); after it, and on an exit that
+      leaves the body (AGORA-1058), `x`'s value goes back in at index `n`
+      (`insert`), and the scope ends.  The runtime passes a pointer to the element in place;
       `StmtT.withElem`'s premises make the two agree.  A panic in the body
       drops `x`'s value with the scope, as everything the unwinding leaves
       is dropped: `v`'s too, before anything reads it. -/
@@ -1414,7 +1422,19 @@ inductive Step (P : Prog) : Mem → Stmt → Res → Prop
       Step P m (.withElem v i x s)
         (.ok ((m.set v ⟨true, some (.node t c d (es.take n ++ es.drop (n + 1)))⟩).set x
             ⟨es[n].owns, some es[n]⟩)
-          (.scope x (.seq s (.insert v (.lit n) x))))
+          (.scope x (.give v n x s)))
+  /-- AGORA-1058: the frame of an element handed over.  Its body runs ... -/
+  | giveIn {m m' : Mem} {v x : Var} {n : Nat} {s s' : Stmt} :
+      Step P m s (.ok m' s') → Step P m (.give v n x s) (.ok m' (.give v n x s'))
+  /-- ... and at its end `x`'s value goes back into `v` at index `n`
+      (`insert`): at the body's own end, and after an exit through the frame
+      (`ExitAt.give`), which leaves it around the ends of the scopes inside ... -/
+  | giveSkip {m : Mem} {v x : Var} {n : Nat} :
+      Step P m (.give v n x .skip) (.ok m (.insert v (.lit n) x))
+  /-- ... and a panic in it goes on: the scope of `x` around the frame drops
+      the element, as everything the unwinding leaves is dropped. -/
+  | giveP {m m' : Mem} {v x : Var} {n : Nat} {s : Stmt} :
+      Step P m s (.panic m') → Step P m (.give v n x s) (.panic m')
   /-- ... and out of range it panics, as `vec_at` does. -/
   | withElemOOB {m : Mem} {v x : Var} {i : Expr} {s : Stmt} {t : Ty} {c d n : Nat} {es : List Val} :
       m.st v = some ⟨true, some (.node t c d es)⟩ → m.alloc c = true → Eval m i n → es.length ≤ n →
@@ -1771,6 +1791,7 @@ def Blocked (m : Mem) : Stmt → Prop
   | .scopeD _ _ s => Blocked m s
   | .scopeL _ _ _ s => Blocked m s
   | .block s => Blocked m s
+  | .give _ _ _ s => Blocked m s
   | _ => False
 
 /-- A configuration that is neither finished nor able to step, nor (A3.2)

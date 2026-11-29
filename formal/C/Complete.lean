@@ -317,6 +317,7 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case scopeL => apply StmtT.scopeL <;> transfer_premise
   case insert => apply StmtT.insert <;> transfer_premise
   case withElem => apply StmtT.withElem <;> transfer_premise
+  case give => apply StmtT.give <;> transfer_premise
   case callcE =>
     rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 _ h18 h19 hdk ih
     obtain ⟨sig', hσ', hs, -⟩ := hc.fn_at h9
