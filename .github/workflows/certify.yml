@@ -139,6 +139,83 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  certify-arm64:
+    # The object binding on a host where nurl.sh compiles with a target
+    # switch (AGORA-1017): nurl.sh passes `--target=aarch64` on to certify,
+    # which compiles with it, so the IR it binds is the build's, and
+    # verify --binary reproduces the object byte for byte from Program.ll.
+    name: certify on AArch64 (B.bind with nurlc's target switch)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps (FFI libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config zstd \
+            libcurl4-openssl-dev libssl-dev libsqlite3-dev \
+            libpq-dev zlib1g-dev libzstd-dev
+      - name: Install clang (LLVM release, pinned)
+        run: |
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+          clang --version
+      - name: Install Lean (the release formal/lean-toolchain names, linux_aarch64, pinned by content)
+        # The digest is of lean-4.35.0-linux_aarch64.tar.zst from the
+        # release; bumping lean-toolchain means bumping it with the others.
+        env:
+          LEAN_VERSION: "4.35.0"
+          LEAN_SHA256: "c8f0f8a3920e839718b1343e6781fd80a3e9b1024fbcd7078eb30f54e806b028"
+        run: |
+          want="leanprover/lean4:v${LEAN_VERSION}"
+          have="$(tr -d '[:space:]' < formal/lean-toolchain)"
+          if [ "$have" != "$want" ]; then
+            echo "formal/lean-toolchain says $have; this step pins $want: update LEAN_VERSION and LEAN_SHA256" >&2
+            exit 1
+          fi
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/lean.tar.zst \
+            "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/lean-${LEAN_VERSION}-linux_aarch64.tar.zst"
+          echo "${LEAN_SHA256}  /tmp/lean.tar.zst" | sha256sum -c -
+          mkdir -p "$HOME/lean"
+          tar --zstd -xf /tmp/lean.tar.zst -C "$HOME/lean"
+          mkdir -p "$HOME/leanbin"
+          for t in lake lean; do
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$HOME/lean/lean-${LEAN_VERSION}-linux_aarch64/bin/$t" > "$HOME/leanbin/$t"
+            chmod +x "$HOME/leanbin/$t"
+          done
+          echo "$HOME/leanbin" >> "$GITHUB_PATH"
+      - name: Build the checker's modules
+        working-directory: formal
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path
+      - name: Build the toolchain
+        run: ./build.sh --no-tests
+      - name: Build nurl-cert
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+        run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
+      - name: nurl.sh --certify binds the object; verify --binary reproduces it
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          NURL_STDLIB: ${{ github.workspace }}
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/bind"; mkdir -p "$d"
+          cp tools/ncore/certify/vec_push_len.nu "$d/vpl.nu"
+          cd "$d"
+          # the clang backend binds the object (the zig one does not)
+          NURL_ZIG=/nonexistent "$GITHUB_WORKSPACE/nurl.sh" --certify vpl.nu vpl
+          python3 - vpl.cert/manifest.json <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          assert m["program"]["verdict"] == "accepted", m["program"]["verdict"]
+          assert m["build"]["nurlc_flags"] == ["--target=aarch64"], m["build"]
+          assert len(m["hashes"]["object"]) == 64
+          assert all(f["binary"] == "proved-path-model" for f in m["coverage"]["functions"]), m["coverage"]["functions"]
+          print("bound:", m["build"], "object", m["hashes"]["object"][:16])
+          PY
+          "$NURL_CERT" verify vpl.cert --binary vpl --formal "$GITHUB_WORKSPACE/formal" | tee verify.log
+          grep -q "ok    B.bind: re-compiling Program.ll reproduces hashes.object byte for byte" verify.log
+
   certify-windows:
     # The same chain on Windows (AGORA-1031): nurlc's records and core IR
     # are byte for byte the same as on Linux, Lean runs natively, and a
