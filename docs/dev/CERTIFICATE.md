@@ -1,11 +1,12 @@
 # The certificate bundle
 
-Status: **S1, S3 and M4 of the certified-programs work** (AGORA-1019; M4,
+Status: **S1, S3, M4 and M5 of the certified-programs work** (AGORA-1019; M4,
 the translator in NURL and threaded programs, AGORA-1020; the term checked
 by the kernel for the subset of numbers, buffers of numbers, views,
 closures, options and structs, AGORA-1029 steps 3 to 7; S3, what a program
-can do outside its memory, `N.cap`, AGORA-1013; part of AGORA-1010; spec in
-the agora notes `spec.program-cert`, `.2`, `.3`).
+can do outside its memory, `N.cap`, AGORA-1013; M5, Phase D LLVM drop-path
+proofs `Drops.lean` and deterministic `B.bind` object binding, AGORA-1017;
+part of AGORA-1010; spec in the agora notes `spec.program-cert`, `.2`, `.3`).
 Schema **`nurl-cert/2`**, described here and in
 [`certificate.schema.json`](certificate.schema.json).
 
@@ -27,7 +28,7 @@ cover the program, 3 when the checker refuses it. `nurl verify` runs
 `formal/` through `$NURL_FORMAL`, then next to `nurl.sh`. They need `lean`
 on `PATH` (elan's: run inside `formal/`, it picks `formal/`'s toolchain;
 or `--lean PATH` / `$LEAN`), and `formal/` built (`lake build C.Cert
-C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3`).
+C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path`).
 
 The flag's and the subcommand's names are working names. The owner
 confirms them before 1.0.
@@ -215,18 +216,45 @@ there.
 
 ```
 prog.cert/
-  manifest.json   statuses, coverage, hashes, versions, the trust ledger
+  manifest.json   statuses, coverage, hashes, versions, optional build, the trust ledger
   Program.core    nurlc's core IR of the program (--emit-core), the translation's input
+  Program.ll      nurlc's LLVM IR of the program (when nurlc compiled it), Phase D's input
   Program.lean    the program as a term of formal/A2: fn0 … fnN, P, entry
   Claims.lean     the claims above, stated and proved; only when the checker accepts
   Elab.lean       Program.core as Lean data (C.Elab.IR) and the proof that Program.lean's
                   term is the one the kernel builds from it (Cert.elab); only for a
                   program in C.Elab's subset
+  Drops.lean      Phase D (AGORA-1017): extracted D.FnCFG drop-path CFGs from Program.ll
+                  and the Lean proof `Cert.drops_safe` via `D.checkCFGs_sound`; only when
+                  the checker accepts and at least one own function validates
   Caps.lean       N.cap: the functions a run can enter (Cert.runs), the kernel's check that
                   the list is closed, and Cert.n_cap; only when Lean proves it
   caps.tsv        the capability table the classes were read with (stdlib/caps.tsv);
                   beside Caps.lean
 ```
+
+- **Phase D (`Program.ll`, `Drops.lean`, and `B.bind`):** `nurl-cert` extracts a
+  `D.FnCFG` for each supported own function directly from `Program.ll` in pure NURL
+  (`packages/nurl-cert/src/llvm_ir.nu`, `tv_core.nu`, `tv.nu`), emits `Drops.lean`,
+  and discharges `Cert.drops_safe` in Lean (`formal/D/Path.lean`, tied to A2 by
+  `formal/D/Tie.lean`). Each entry in `coverage.functions[]` records `binary`
+  (`proved-path-model`, `validated`, or `unsupported`) and `binary_reason`, and each
+  M claim records `binary_status` (the aggregate across own functions) and
+  `effective_status` (`assumed` when model claims hold, reflecting the assumed LLVM,
+  linker, OS, and C runtime rows in the ledger). When built through `nurl --certify`,
+  `nurl.sh` compiles the single LLVM IR module deterministically via stdin (`-x ir -`)
+  to an object file and records `hashes.object` and portable `build: { cc, flags }`;
+  `nurl verify --binary` re-compiles `Program.ll` with those flags and checks that
+  the resulting object matches `hashes.object` byte for byte. The compiler and its
+  switches come from the bundle, so `verify` runs them only when they are what
+  `nurl.sh` records: a clang by its plain name (`clang`, `clang-<N>`, `cc`) and the
+  switches `-O0`…`-O3`, `-Os`, `-Oz`, `-flto`, `-flto=thin`, `-Wno-override-module`
+  and `-Xclang -opaque-pointers`; anything else fails the check without running
+  (and `certify --obj` refuses it). The object is bound only on hosts where nurlc
+  runs with no target switch (x86-64); elsewhere the bundle has no `hashes.object`.
+  `Cert.drops_safe` states both halves of D3: every path to a return is safe and
+  leak-free (`D.checkCFGs_sound`), and no finite run takes a failing step
+  (`D.checkCFGs_prefix_sound`).
 
 - **Program.lean** is made from Program.core by nurl-cert's translator
   (`packages/nurl-cert/src/tolean.nu`, on the one reader of the core IR,

@@ -1760,9 +1760,142 @@ else printf '%s\n' "$out" | grep -q "FAIL  library summaries match formal/B/Summ
     && ok "lib-summary: missing row in formal/B/Summaries.lean fails closed" \
     || { bad "lib-summary: missing row in formal/B/Summaries.lean fails closed"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
 rm -rf "$F_M3"
+
+echo "== 3h. Phase D (Drops.lean, binary status, tamper, and B.bind, AGORA-1017)"
+# (a) Every accepted certify program has Program.ll and valid Phase D statuses;
+#     every one with at least one proved-path-model own function has Drops.lean
+#     and llvm-path-extractor; total own proved-path-model >= 47, unsupported <= 12
+#     (matching Python's 46 validated + 12 unsupported + 1 timeout with 0 timeouts);
+#     joins_each_freeing_a_different_vec (2^22 paths) is proved-path-model.
+if python3 - "$TMP/progs" <<'EOF3'
+import glob, json, os, sys
+root = sys.argv[1]
+acc = 0
+with_drops = 0
+own_proved = 0
+own_unsup = 0
+for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
+    bdir = os.path.dirname(mp)
+    m = json.load(open(mp, encoding="utf-8"))
+    if m["program"]["verdict"] != "accepted":
+        continue
+    acc += 1
+    assert os.path.exists(os.path.join(bdir, "Program.ll")), f"missing Program.ll in {bdir}"
+    fns = m["coverage"]["functions"]
+    n_ok = sum(1 for f in fns if f["binary"] == "proved-path-model")
+    n_un = sum(1 for f in fns if f["binary"] == "unsupported")
+    own_proved += n_ok
+    own_unsup += n_un
+    for f in fns:
+        assert f["binary"] in ("proved-path-model", "validated", "unsupported")
+        assert isinstance(f["binary_reason"], str)
+    lids = {r["id"] for r in m["ledger"]}
+    if n_ok > 0:
+        with_drops += 1
+        assert os.path.exists(os.path.join(bdir, "Drops.lean")), f"missing Drops.lean in {bdir}"
+        assert "drops_lean" in m["hashes"], f"missing hashes.drops_lean in {bdir}"
+        assert "llvm-path-extractor" in lids, f"missing llvm-path-extractor ledger row in {bdir}"
+    else:
+        assert not os.path.exists(os.path.join(bdir, "Drops.lean")), f"unexpected Drops.lean in {bdir}"
+        assert "drops_lean" not in m["hashes"], f"unexpected hashes.drops_lean in {bdir}"
+    for c in m["claims"]:
+        if c["id"] in ("M.safe", "M.leak", "M.race"):
+            if n_ok > 0:
+                assert "llvm-path-extractor" in c["premises"], f"missing premise in {bdir}"
+            assert c["binary_status"] in ("proved-path-model", "validated", "unsupported")
+            assert c["effective_status"] == "assumed"
+j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
+assert j22["claims"][0]["binary_status"] == "proved-path-model"
+assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
+assert acc == 36, f"expected 36 accepted certify programs, got {acc}"
+assert own_proved >= 47, f"expected >= 47 proved-path-model own functions, got {own_proved}"
+assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
+EOF3
+then ok "Phase D: all 36 accepted certify programs verified (>=47 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec)"
+else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
+
+# (b) Standalone module check of Drops.lean via lake env lean
+if ( cd "$ROOT/formal" && lake env lean "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean" > "$TMP/drops_mod.log" 2>&1 ) \
+    && grep -q "'Cert.drops_safe' depends on axioms: \[propext, Classical.choice, Quot.sound\]\|'Cert.drops_safe' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_safe' does not depend on any axioms" "$TMP/drops_mod.log"; then
+    ok "Phase D: standalone Drops.lean for joins_each_freeing_a_different_vec proves Cert.drops_safe on standard axioms"
+else bad "Phase D: standalone Drops.lean check"; cat "$TMP/drops_mod.log" | head -8; fi
+
+# (c) Phase D tamper cases on vec_push_len.cert
+D_SRC="$TMP/progs/vec_push_len/vec_push_len.cert"
+dfresh() { rm -rf "$P/w"; cp -r "$D_SRC" "$P/w"; }
+dfresh; rm "$P/w/Drops.lean"
+expect_fail "Phase D tamper: Drops.lean deleted" "Drops.lean is there"
+dfresh; sed -i 's/D.checkCFGs/D.checkCFGs/' "$P/w/Drops.lean"; printf '\n-- tampered\n' >> "$P/w/Drops.lean"; rehash drops_lean "$P/w/Drops.lean"
+expect_fail "Phase D tamper: Drops.lean edited with hash updated" "Drops.lean is what the Phase D extractor makes of Program.ll"
+dfresh; rm -f "$TMP/pwned_d"; printf '\n#eval IO.FS.writeFile "%s" "ran"\n' "$TMP/pwned_d" >> "$P/w/Drops.lean"; rehash drops_lean "$P/w/Drops.lean"
+expect_fail "Phase D tamper: #eval planted in Drops.lean refused before Lean runs" "Lean proves Cert.drops_safe (Drops.lean): not run"
+if [ -e "$TMP/pwned_d" ]; then bad "Phase D tamper: #eval in Drops.lean never ran"; else ok "Phase D tamper: #eval in Drops.lean never ran"; fi
+dfresh; sed -i '0,/call void @__dropif_Vec__i64/s//; removed drop/' "$P/w/Program.ll"; rehash llvm_ir "$P/w/Program.ll"
+expect_fail "Phase D tamper: drop removed from Program.ll with hash updated" "Drops.lean is what the Phase D extractor makes of Program.ll"
+dfresh; sed -i 's/call void @__dropif_Vec__i64.*/&\n  &/' "$P/w/Program.ll"; rehash llvm_ir "$P/w/Program.ll"
+expect_fail "Phase D tamper: double drop seeded in Program.ll with hash updated" "Program.ll has no drop mismatches"
+dfresh; edit_manifest 'm["coverage"]["functions"][0]["binary"] = "validated"'
+expect_fail "Phase D tamper: coverage.functions[0].binary edited" "coverage.functions binary statuses match Phase D extraction"
+dfresh; edit_manifest 'm["claims"][0]["binary_status"] = "unsupported"'
+expect_fail "Phase D tamper: claims[0].binary_status edited" "M claims binary_status and effective_status match Phase D"
+dfresh; edit_manifest 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "llvm-path-extractor"]'
+expect_fail "Phase D tamper: llvm-path-extractor row dropped from ledger" "the trust ledger is the one certify writes"
+# a row's status is the status of the function it names: rows' names swapped
+dfresh; edit_manifest 'f = m["coverage"]["functions"]
+if len(f) > 1: f[0]["name"], f[1]["name"] = f[1]["name"], f[0]["name"]
+else: f[0]["name"] = f[0]["name"] + "_other"'
+expect_fail "Phase D tamper: coverage.functions rows' names swapped" "coverage.functions binary statuses match Phase D extraction"
+
+# (d) B.bind end-to-end via nurl.sh --certify and verify --binary (Linux/macOS)
+BB_MANIFEST=""
+if [ "$WIN" = 1 ]; then
+    echo "  SKIP  B.bind via nurl.sh --certify (Unix driver only)"
+elif case "$(uname -m)" in x86_64 | amd64) false ;; *) true ;; esac; then
+    # nurl.sh binds the object only where nurlc runs with no target switch
+    echo "  SKIP  B.bind via nurl.sh --certify (object binding is x86-64 only: nurl.sh, NURLC_CPU)"
+else
+    BB="$TMP/bbind"; mkdir -p "$BB"
+    cp tools/ncore/certify/vec_push_len.nu "$BB/vpl.nu"
+    if NURL_CERT="$C" "$ROOT/nurl.sh" --certify "$BB/vpl.nu" "$BB/vpl" > "$BB/build.log" 2>&1 \
+        && "$C" verify "$BB/vpl.cert" --binary "$BB/vpl" --formal "$ROOT/formal" > "$BB/verify.log" 2>&1 \
+        && grep -q "ok    B.bind: re-compiling Program.ll reproduces hashes.object byte for byte" "$BB/verify.log" \
+        && grep -q '"object":' "$BB/vpl.cert/manifest.json" \
+        && grep -q '"build":' "$BB/vpl.cert/manifest.json"; then
+        ok "B.bind: nurl.sh --certify + verify --binary reproduces hashes.object byte for byte"
+        BB_MANIFEST="$BB/vpl.cert/manifest.json"
+    else
+        bad "B.bind: nurl.sh --certify + verify --binary"
+        cat "$BB/build.log" "$BB/verify.log" 2>/dev/null | tail -15
+    fi
+    if [ -n "$BB_MANIFEST" ]; then
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"
+        edit_manifest 'm["hashes"]["object"] = "0" * 64'
+        expect_fail "B.bind tamper: hashes.object altered" "B.bind: re-compiling Program.ll reproduces hashes.object" --binary "$BB/vpl"
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"
+        edit_manifest 'm["build"]["cc"] = "/usr/bin/clang"'
+        expect_fail "B.bind tamper: non-portable build.cc refused" "the bundle names no machine's paths"
+        # The compiler and its switches are the bundle's: verify runs only a
+        # clang with the switches nurl.sh records, never another program.
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"; rm -f "$TMP/bind_ran"
+        edit_manifest "m['build']['cc'] = 'sh'; m['build']['flags'] = ['-c', 'touch $TMP/bind_ran']"
+        expect_fail "B.bind tamper: build.cc another program, not run" "build.cc is not a clang verify replays" --binary "$BB/vpl"
+        if [ -e "$TMP/bind_ran" ]; then bad "B.bind tamper: verify ran the bundle's build.cc"; else ok "B.bind tamper: the bundle's build.cc did not run"; fi
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"
+        edit_manifest 'm["build"]["flags"] = m["build"]["flags"] + ["-fplugin=x.so"]'
+        expect_fail "B.bind tamper: a switch verify does not replay" "build.flags has a switch verify does not replay" --binary "$BB/vpl"
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"
+        edit_manifest 'm["build"]["flags"] = m["build"]["flags"] + ["-Xclang", "-load"]'
+        expect_fail "B.bind tamper: -Xclang with another switch" "build.flags has a switch verify does not replay" --binary "$BB/vpl"
+        # a changed Program.ll is not compiled at all: the replay only runs on
+        # a bundle that passed every earlier check
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"; printf '\n; changed\n' >> "$P/w/Program.ll"
+        expect_fail "B.bind tamper: Program.ll changed, not replayed" "B.bind: re-compiling Program.ll reproduces hashes.object byte for byte: not replayed" --binary "$BB/vpl"
+    fi
+fi
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" <<'EOF2'
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0

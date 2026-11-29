@@ -277,7 +277,11 @@ $ `stdlib/std/path.nu`
 }
 
 @ nc_run s cmd ( Vec String ) args → Run {
-    ^ ?? ( process_run_strings cmd args `` ) {
+    ^ ( nc_run_stdin cmd args `` )
+}
+
+@ nc_run_stdin s cmd ( Vec String ) args s stdin_text → Run {
+    ^ ?? ( process_run_strings cmd args stdin_text ) {
         T o → {
             : String so ( string_new )
             ( string_push_str so ( output_stdout o ) )

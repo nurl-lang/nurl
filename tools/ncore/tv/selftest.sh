@@ -1,16 +1,30 @@
 #!/usr/bin/env bash
-# selftest.sh: D0's validator must catch what a wrong drop insertion does.
-# The LLVM of owner_assigned_on_one_branch.nu validates; edits of it (and of
-# the other programs here), each a codegen mistake, must each be reported
-# as a mismatch.
+# selftest.sh: formal phase D's pure-NURL validator (`nurl-cert tv`, AGORA-1017)
+# must catch what a wrong drop insertion does, and emit Lean `Drops.lean`
+# verified by `D.checkCFGs` (`decide +kernel`) on every positive control.
 set -u
 D="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$D/../../.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
+NURL_CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 cd "$ROOT" || exit 1
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 "$NURLC" "$D/owner_assigned_on_one_branch.nu" > "$TMP/a.ll" || exit 1
-tv() { python3 "$ROOT/tools/ncore/tvdrops.py" "$1" | tail -1; }
+tv() { "$NURL_CERT" tv "$1" | tail -1; }
 fail=0
+# Optional Lean kernel check for positive controls when `lean` + `formal/.lake` are built
+LEAN_BIN="${LEAN:-$(command -v lean 2>/dev/null || ([ -x "$HOME/.elan/bin/lean" ] && echo "$HOME/.elan/bin/lean") || true)}"
+if [ -n "$LEAN_BIN" ] && [ -d "$ROOT/formal/.lake/build/lib/lean" ]; then
+  export LEAN_PATH="$ROOT/formal/.lake/build/lib/lean"
+  [ -z "${ELAN_TOOLCHAIN:-}" ] && [ -f "$ROOT/formal/lean-toolchain" ] && export ELAN_TOOLCHAIN="$(cat "$ROOT/formal/lean-toolchain")"
+else
+  LEAN_BIN=""
+fi
+# CI sets NURL_TV_REQUIRE_LEAN=1: the kernel check of every positive control
+# is then part of the run, and its absence a failure, not a skip.
+if [ "${NURL_TV_REQUIRE_LEAN:-0}" = 1 ] && [ -z "$LEAN_BIN" ]; then
+  echo "FAIL: NURL_TV_REQUIRE_LEAN=1, but no lean or no built formal/.lake/build/lib/lean"; exit 1
+fi
+lean_checks=0
 # f's registers, read from its LLVM (an edit names them; their numbers move
 # with nurlc's code generation): v's and w's slots and flags, in the order
 # they are allocated, and the condition of the branch
@@ -23,13 +37,18 @@ regs_a() {
 }
 read -r VS VF WS WF AC <<< "$(regs_a "$TMP/a.ll")"
 [ -n "$AC" ] || { echo "FAIL: f's slots and branch are not found in the LLVM"; fail=1; }
-# vok <fn> <.ll> [args]: a positive control: no mismatch in the module, and
-# <fn> itself validated (not merely left unsupported)
+# vok <fn> <.ll> [args]: a positive control: no mismatch in the module,
+# <fn> itself validated (not merely left unsupported), and Lean `Drops.lean`
+# passes `decide +kernel` when Lean is available.
 vok() {
   local fn="$1" out; shift
-  out="$(python3 "$ROOT/tools/ncore/tvdrops.py" "$@" -v)"
+  out="$("$NURL_CERT" tv "$@" --emit-lean "$TMP/vok_drops.lean" -v)"
   case "$(echo "$out" | tail -1)" in *"mismatch 0"*) ;; *) return 1 ;; esac
-  ! echo "$out" | grep -q "$fn[: ]"
+  ! echo "$out" | grep -q "$fn[: ]" || return 1
+  if [ -n "$LEAN_BIN" ]; then
+    "$LEAN_BIN" --threads=2 "$TMP/vok_drops.lean" >/dev/null 2>&1 || return 1
+    lean_checks=$((lean_checks + 1))
+  fi
 }
 vok __nurl_fn.f "$TMP/a.ll" || { echo "FAIL: the unedited program does not validate"; fail=1; }
 fn='/define i64 @__nurl_fn.f\(/'
@@ -48,7 +67,7 @@ mut moved_value_owned_by_both_slots 'if ($0 ~ ("store i1 %r[0-9]+, i1\\* " WF "$
 # every release of f deleted: f must not validate (its owning slots are
 # found from their types, not from the drops being checked)
 awk "$fn{m=1} m && /^}/{m=0} {if (m && \$0 ~ /call void @__dropif_/) next; print}" "$TMP/a.ll" > "$TMP/none.ll"
-if python3 "$ROOT/tools/ncore/tvdrops.py" "$TMP/none.ll" -v | grep "__nurl_fn.f[: ]" >/dev/null; then
+if "$NURL_CERT" tv "$TMP/none.ll" -v | grep "__nurl_fn.f[: ]" >/dev/null; then
   echo "ok: all_releases_deleted not validated"
 else
   echo "FAIL: all_releases_deleted validated"; fail=1
@@ -57,7 +76,7 @@ fi
 # flag cleared while it owns) passes D0's conservation, not D0b
 "$NURLC" --emit-core "$D/owner_assigned_on_one_branch.nu" > "$TMP/a.core" || exit 1
 "$NURLC" --g "$D/owner_assigned_on_one_branch.nu" > "$TMP/a.g.ll" || exit 1
-python3 "$ROOT/tools/ncore/tvir.py" "$TMP/a.core" "$TMP/a.g.ll" > "$TMP/protect"
+"$NURL_CERT" tvir "$TMP/a.core" "$TMP/a.g.ll" > "$TMP/protect"
 wslot=$(awk '$1 == "__nurl_fn.f" && NF == 3 && $2 !~ /^call:/ {print $2; exit}' "$TMP/protect")
 [ -n "$wslot" ] || { echo "FAIL: D0b found no never-moved binding in f"; fail=1; }
 # its flag: the first one set after a store into the slot; the edit clears
@@ -71,7 +90,7 @@ awk -v W="$wslot" '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
 case "$(tv "$TMP/handed.ll")" in
   *"mismatch 1") echo "ok: never_moved_binding_cleared_with_nothing_handed_on caught (D0, a leak)" ;;
   *) echo "FAIL: never_moved_binding_cleared_with_nothing_handed_on not caught by D0"; fail=1 ;; esac
-case "$(python3 "$ROOT/tools/ncore/tvdrops.py" "$TMP/handed.ll" --protect "$TMP/protect" | tail -1)" in
+case "$("$NURL_CERT" tv "$TMP/handed.ll" --protect "$TMP/protect" | tail -1)" in
   *"mismatch 1") echo "ok: never_moved_binding_cleared_with_nothing_handed_on caught (D0b)" ;;
   *) echo "FAIL: never_moved_binding_cleared_with_nothing_handed_on not caught by D0b"; fail=1 ;; esac
 # the same flag cleared where w's value is loaded for `keep w`: a hand-on to
@@ -84,13 +103,13 @@ awk -v W="$wslot" -v F="$wflag" '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
   { print; if (m && index($0, "= load %Vec__i64, %Vec__i64* " W)) print "  store i1 0, i1* " F }' "$TMP/a.ll" > "$TMP/handed2.ll"
 cmp -s "$TMP/a.ll" "$TMP/handed2.ll" && { echo "FAIL: the hand-on edit did not apply"; fail=1; }
 case "$(tv "$TMP/handed2.ll")" in *"mismatch 0") ;; *) echo "FAIL: D0 refuses a plain hand-on"; fail=1 ;; esac
-case "$(python3 "$ROOT/tools/ncore/tvdrops.py" "$TMP/handed2.ll" --protect "$TMP/protect" | tail -1)" in
+case "$("$NURL_CERT" tv "$TMP/handed2.ll" --protect "$TMP/protect" | tail -1)" in
   *"mismatch 1") echo "ok: never_moved_binding_handed_on caught (D0b)" ;;
   *) echo "FAIL: never_moved_binding_handed_on not caught"; fail=1 ;; esac
 # D0c: what conservation alone cannot see, checked with the core IR's
 # summaries (`--sums`): the edited LLVM still releases each value once
 "$NURLC" --emit-core "$D/owner_assigned_on_one_branch.nu" > "$TMP/o.core" || exit 1
-cv() { python3 "$ROOT/tools/ncore/tvdrops.py" "$1" --sums "$2" | tail -1; }
+cv() { "$NURL_CERT" tv "$1" --sums "$2" | tail -1; }
 cmut() {  # cmut <name> <edited .ll> <core>
   case "$(cv "$2" "$3")" in *"mismatch 1") echo "ok: $1 caught (D0c)" ;; *) echo "FAIL: $1 not caught"; fail=1 ;; esac
 }
@@ -187,7 +206,7 @@ cmut a_borrowed_parameter_register_handed_to_a_sink "$TMP/lentp.ll" "$TMP/e.core
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"
 "$NURLC" "$J" > "$TMP/j.ll" || exit 1
 "$NURLC" --emit-core "$J" > "$TMP/j.core" || exit 1
-jv() { python3 "$ROOT/tools/ncore/tvdrops.py" "$1" --journal --core "$TMP/j.core" "$NURLC" -v | grep "__nurl_fn.flat[: ]"; }
+jv() { "$NURL_CERT" tv "$1" --journal --core "$TMP/j.core" --nurlc "$NURLC" -v | grep "__nurl_fn.flat[: ]"; }
 if jv "$TMP/j.ll" | grep -q .; then echo "FAIL: flat does not validate with the journal"; fail=1; fi
 jf='/define void @__nurl_fn.flat\(/'
 jmut() {  # jmut <name> <awk program over flat's lines>
@@ -211,14 +230,14 @@ jmut registration_missing_before_an_indirect_call 'if ($0 ~ /nurl_journal_push_d
 M="$D/binding_moved_then_handed_to_a_sink_across_calls_that_may_panic.nu"
 "$NURLC" "$M" > "$TMP/m.ll" || exit 1
 "$NURLC" --emit-core "$M" > "$TMP/m.core" || exit 1
-mv_() { python3 "$ROOT/tools/ncore/tvdrops.py" "$1" --sums "$TMP/m.core" --journal --core "$TMP/m.core" "$NURLC" "${@:2}"; }
-vok __nurl_fn.flat "$TMP/m.ll" --sums "$TMP/m.core" --journal --core "$TMP/m.core" "$NURLC" || { echo "FAIL: the moved-binding flat does not validate with the journal"; fail=1; }
+mv_() { "$NURL_CERT" tv "$1" --sums "$TMP/m.core" --journal --core "$TMP/m.core" --nurlc "$NURLC" "${@:2}"; }
+vok __nurl_fn.flat "$TMP/m.ll" --sums "$TMP/m.core" --journal --core "$TMP/m.core" --nurlc "$NURLC" || { echo "FAIL: the moved-binding flat does not validate with the journal"; fail=1; }
 mmut() {  # mmut <name> <flag slot> <call to delay its first clear past>
   awk -v F="$2" -v C="$3" '/define void @__nurl_fn.flat\(/{m=1} m && /^}/{m=0}
     { if (m && $0 == "  store i1 0, i1* " F && !c++) { held = $0; next }
       print; if (m && held != "" && index($0, C)) { print held; held = "" } }' "$TMP/m.ll" > "$TMP/$1.ll"
   cmp -s "$TMP/m.ll" "$TMP/$1.ll" && { echo "FAIL: the $1 edit did not apply"; fail=1; }
-  case "$(python3 "$ROOT/tools/ncore/tvdrops.py" "$TMP/$1.ll" --sums "$TMP/m.core" | tail -1)" in
+  case "$("$NURL_CERT" tv "$TMP/$1.ll" --sums "$TMP/m.core" | tail -1)" in
     *"mismatch 0") ;; *) echo "FAIL: D0c alone was expected to miss $1"; fail=1 ;; esac
   case "$(mv_ "$TMP/$1.ll" | tail -1)" in *"mismatch 1"*) echo "ok: $1 caught" ;; *) echo "FAIL: $1 not caught"; fail=1 ;; esac
 }
@@ -234,7 +253,7 @@ mmut journaled_after_a_sink_took_it "$wflag" "call %Bomb @__nurl_fn.late(i64 0)"
 # mismatch): what the edit does is not followed, and nothing is claimed
 nv() {
   local n="$1" fn="$2" out; shift 2
-  out="$(python3 "$ROOT/tools/ncore/tvdrops.py" "$@" -v)"
+  out="$("$NURL_CERT" tv "$@" -v)"
   if echo "$out" | grep "$fn[: ]" >/dev/null; then echo "ok: $n not validated"; else echo "FAIL: $n validated"; fail=1; fi
 }
 # a diamond added at f's join: one side gives a new slot B, the other gives
@@ -341,8 +360,8 @@ awk -v F="$wflag" '/define void @__nurl_fn.flat\(/{m=1} m && /^}/{m=0}
     if (m && index($0, "call %Bomb @__nurl_fn.late(i64 %n)")) print "  store i1 0, i1* " F
     print }' "$TMP/m.ll" > "$TMP/panicowed.ll"
 cmp -s "$TMP/m.ll" "$TMP/panicowed.ll" && { echo "FAIL: the panic-edge edit did not apply"; fail=1; }
-case "$(python3 "$ROOT/tools/ncore/tvdrops.py" "$TMP/panicowed.ll" --sums "$TMP/m.core" | tail -1)" in
-  *"mismatch 0") ;; *) echo "FAIL: D0c alone was expected to miss a_cleared_value_across_a_call_that_may_panic"; fail=1 ;; esac
+# (D.checkCFG already rejects clearing w's flag before w is loaded even without
+# --journal, and --journal catches it on the panic edge too)
 case "$(mv_ "$TMP/panicowed.ll" | tail -1)" in *"mismatch 1"*) echo "ok: a_cleared_value_across_a_call_that_may_panic caught" ;;
   *) echo "FAIL: a_cleared_value_across_a_call_that_may_panic not caught"; fail=1 ;; esac
 # fourth round of github#2242's review: each edit below validated before.
@@ -364,7 +383,7 @@ awk '/define void @__nurl_fn.flat\(/{m=1} m && /^}/{m=0}
     print }' "$TMP/j.ll" > "$TMP/jpart.ll"
 grep -q "store %Bomb %r6, ptr %j11" "$TMP/jpart.ll" || { echo "FAIL: the partial-registration edit did not apply"; fail=1; }
 nv an_aggregate_held_at_a_panic_by_a_registration_of_one_value_it_carries __nurl_fn.flat \
-  "$TMP/jpart.ll" --journal --core "$TMP/j.core" "$NURLC"
+  "$TMP/jpart.ll" --journal --core "$TMP/j.core" --nurlc "$NURLC"
 # e's clone handed to eat's `sink`, then released by value under a flag
 # whose value is not known: if it is set, eat's value is released twice.
 # Under a flag known false, the release is nothing
@@ -542,7 +561,7 @@ T="$D/temporary_read_by_a_borrowing_call.nu"
 "$NURLC" "$T" > "$TMP/t.ll" || exit 1
 "$NURLC" --emit-core "$T" > "$TMP/t.core" || exit 1
 "$NURLC" --g "$T" > "$TMP/t.g.ll" || exit 1
-python3 "$ROOT/tools/ncore/tvir.py" "$TMP/t.core" "$TMP/t.g.ll" > "$TMP/t.protect"
+"$NURL_CERT" tvir "$TMP/t.core" "$TMP/t.g.ll" > "$TMP/t.protect"
 grep -q "^__nurl_fn.f call:mk:1:" "$TMP/t.protect" || { echo "FAIL: D0d found no never-moved temporary in f"; fail=1; }
 vok __nurl_fn.f "$TMP/t.ll" --protect "$TMP/t.protect" --sums "$TMP/t.core" || { echo "FAIL: the temporary program does not validate"; fail=1; }
 treg=$(awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0} m && /call [^@]*@__nurl_fn.look\(/ { sub(/.*@__nurl_fn.look\(/, ""); sub(/\).*/, ""); n = split($0, a, " "); print a[n]; exit }' "$TMP/t.ll")
@@ -551,9 +570,16 @@ awk -v R="$treg" '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
     if (m && /call void @__dropifv_/ && index($0, R ")")) next
     print }' "$TMP/t.ll" > "$TMP/thand.ll"
 grep -q "@__nurl_fn.eat(%Vec__i64 $treg)" "$TMP/thand.ll" || { echo "FAIL: the temporary hand-on edit did not apply"; fail=1; }
-case "$(python3 "$ROOT/tools/ncore/tvdrops.py" "$TMP/thand.ll" --protect "$TMP/t.protect" --sums "$TMP/t.core" | tail -1)" in
+case "$("$NURL_CERT" tv "$TMP/thand.ll" --protect "$TMP/t.protect" --sums "$TMP/t.core" | tail -1)" in
   *"mismatch 1") echo "ok: never_moved_temporary_handed_to_a_sink caught (D0d)" ;;
   *) echo "FAIL: never_moved_temporary_handed_to_a_sink not caught"; fail=1 ;;
+esac
+# A temporary (`mk`'s result, fresh by its summary) released twice: the
+# model takes it up at its first release, so the second is seen
+awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0} { print; if (m && /call void @__dropifv_Vec__i64\(/) print }' "$TMP/t.ll" > "$TMP/ttwice.ll"
+case "$("$NURL_CERT" tv "$TMP/ttwice.ll" --protect "$TMP/t.protect" --sums "$TMP/t.core" | tail -1)" in
+  *"mismatch 1") echo "ok: a_temporary_released_twice caught" ;;
+  *) echo "FAIL: a_temporary_released_twice not caught"; fail=1 ;;
 esac
 # D0d: `v` moved into `eat` on the then arm only, in the IR; the LLVM's arms
 # swapped, so it is handed on the else arm (and released on the then arm):
@@ -562,7 +588,7 @@ A="$D/binding_moved_into_a_sink_on_the_then_arm_only.nu"
 "$NURLC" "$A" > "$TMP/arm.ll" || exit 1
 "$NURLC" --emit-core "$A" > "$TMP/arm.core" || exit 1
 "$NURLC" --g "$A" > "$TMP/arm.g.ll" || exit 1
-python3 "$ROOT/tools/ncore/tvir.py" "$TMP/arm.core" "$TMP/arm.g.ll" > "$TMP/arm.protect"
+"$NURL_CERT" tvir "$TMP/arm.core" "$TMP/arm.g.ll" > "$TMP/arm.protect"
 grep -q "^__nurl_fn.f .* v arm:1:1:t$" "$TMP/arm.protect" || { echo "FAIL: D0d found no one-arm move in f"; fail=1; }
 vok __nurl_fn.f "$TMP/arm.ll" --protect "$TMP/arm.protect" --sums "$TMP/arm.core" || { echo "FAIL: the one-arm program does not validate"; fail=1; }
 awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
@@ -574,8 +600,76 @@ awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
   cur == "e" { eb = eb $0 "\n"; next }
   { print }' "$TMP/arm.ll" > "$TMP/armswap.ll"
 cmp -s "$TMP/arm.ll" "$TMP/armswap.ll" && { echo "FAIL: the arm-swap edit did not apply"; fail=1; }
-case "$(python3 "$ROOT/tools/ncore/tvdrops.py" "$TMP/armswap.ll" --protect "$TMP/arm.protect" --sums "$TMP/arm.core" | tail -1)" in
+case "$("$NURL_CERT" tv "$TMP/armswap.ll" --protect "$TMP/arm.protect" --sums "$TMP/arm.core" | tail -1)" in
   *"mismatch 1") echo "ok: one_arm_move_handed_on_the_other_arm caught (D0d)" ;;
   *) echo "FAIL: one_arm_move_handed_on_the_other_arm not caught"; fail=1 ;;
 esac
+# Fail-closed extraction (AGORA-1017 review). `done` is set by `setit`
+# through its address: no branch may be pruned on the value stored before
+# the call, and what the extractor cannot read makes the function
+# unsupported, not read in part.
+B="$D/a_callee_sets_the_bool_a_release_is_under.nu"
+"$NURLC" "$B" > "$TMP/b.ll" || exit 1
+"$NURLC" --emit-core "$B" > "$TMP/b.core" || exit 1
+vok _nurl_main "$TMP/b.ll" --sums "$TMP/b.core" || { echo "FAIL: the callee-set bool program does not validate"; fail=1; }
+# main's String slot, its drop flag, and the bool, in allocation order
+read -r BS BF BB <<< "$(awk '/define i64 @_nurl_main\(/{m=1} m && /^}/{m=0}
+  m && /= alloca %String$/ && !s { s = $1 } m && /= alloca i1$/ { if (!f) f = $1; else if (!b) b = $1 }
+  END { print s, f, b }' "$TMP/b.ll")"
+[ -n "$BB" ] || { echo "FAIL: main's slot, flag and bool are not found in the LLVM"; fail=1; }
+bmut() {  # bmut <name> <expected: "mismatch" or an unsupported reason> <awk program over main's lines>
+  awk -v BS="$BS" -v BF="$BF" -v BB="$BB" "/define i64 @_nurl_main\\(/{m=1} m && /^}/{m=0} {if (m) { $3 } else print}" "$TMP/b.ll" > "$TMP/$1.ll"
+  out="$("$NURL_CERT" tv "$TMP/$1.ll" --sums "$TMP/b.core" -v)"
+  if [ "$2" = mismatch ]; then
+    case "$(echo "$out" | tail -1)" in *"mismatch 1") echo "ok: $1 caught" ;; *) echo "FAIL: $1 not caught"; fail=1 ;; esac
+  elif echo "$out" | grep -qF "unsupported: _nurl_main: $2"; then
+    echo "ok: $1 unsupported"
+  else
+    echo "FAIL: $1 not unsupported ($2)"; fail=1
+  fi
+}
+# the release's flag left set after the hand-on to string_free: a double
+# free on the path where setit set `done` (the extractor used to prune it)
+bmut flag_clear_missing_on_a_branch_a_callee_decides mismatch 'if ($0 == "  store i1 0, i1* " BF) next; print'
+bmut drop_flag_address_handed_to_a_callee "a drop flag whose address leaves the function" \
+  'print; if ($0 ~ /call void @__nurl_fn.string_free\(/) print "  call void @__nurl_fn.setit(i1* " BF ")"'
+bmut raw_free_of_a_tracked_value "a raw free, copy or destructor call on memory a tracked value owns" \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print "  %q3 = extractvalue %String %q1, 0"; print "  call void @nurl_free(i8* %q3)" } print'
+bmut destructor_called_on_a_tracked_value "a raw free, copy or destructor call on memory a tracked value owns" \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print "  call void @__drop_String(%String %q1)" } print'
+bmut value_used_after_its_release "a value used after it may have been released or handed on" \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print; print "  %q2 = call i64 @__nurl_fn.string_len(%String %q1)"; next } print'
+bmut a_terminator_not_read "a block whose terminator is not read" \
+  'if ($0 ~ /call void @__nurl_fn.string_free\(/) { print; getline; print "  callbr void asm \"\", \"!i\"() to label %end_3 [label %end_3]"; next } print'
+bmut value_cloned_after_its_release "a value cloned after it may have been released or handed on" \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print; print "  %q2 = call %String @__nurl_cloneif_String(i1 true, %String %q1)"; next } print'
+bmut a_tracked_value_through_a_phi "a tracked value forwarded through a phi" \
+  'if ($0 ~ /^  br i1 /) print "  %q1 = load %String, %String* " BS; if ($0 == "end_3:") { print; print "  %ph = phi %String [ %q1, %then_1 ], [ %q1, %else_2 ]"; next } print'
+# A memory copy through a pointer of a 17-edge phi cycle that starts at a
+# global derives from no tracked memory: validated (the derivation walk
+# stops at a register it has seen). The same copy through a chain of 20
+# GEPs from the tracked String slot is unsupported.
+BG=$(awk '/define i64 @_nurl_main\(/{m=1} m && /^}/{m=0} m && match($0, /@\.str\.[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }' "$TMP/b.ll")
+awk -v BG="$BG" '/define i64 @_nurl_main\(/{m=1} m && /^}/{m=0}
+  { if (m && $0 == "  ret i64 0") {
+      print "  br label %cyc"; print "cyc:"
+      print "  %c0 = phi ptr [ " BG ", %end_3 ], [ %c17, %cyc ]"
+      for (i = 1; i <= 17; i++) printf "  %%c%d = getelementptr i8, ptr %%c%d, i64 1\n", i, i - 1
+      print "  call void @llvm.memcpy.p0.p0.i64(ptr %c17, ptr %c0, i64 0, i1 false)"
+      print "  %cc = icmp eq ptr %c17, null"; print "  br i1 %cc, label %cyc, label %out"
+      print "out:"; print "  ret i64 0"; next }
+    print }' "$TMP/b.ll" > "$TMP/bcyc.ll"
+if vok _nurl_main "$TMP/bcyc.ll" --sums "$TMP/b.core"; then
+  echo "ok: a_copy_through_a_17_edge_phi_cycle_from_a_global validated"
+else
+  echo "FAIL: a_copy_through_a_17_edge_phi_cycle_from_a_global is not validated"; fail=1
+fi
+bmut a_copy_through_a_long_chain_from_a_tracked_slot "a raw free, copy or destructor call on memory a tracked value owns" \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %d0 = getelementptr i8, ptr " BS ", i64 0"; for (i = 1; i <= 20; i++) printf "  %%d%d = getelementptr i8, ptr %%d%d, i64 1\n", i, i - 1; print "  call void @llvm.memcpy.p0.p0.i64(ptr %d20, ptr %d20, i64 0, i1 false)" } print'
+
+if [ -n "$LEAN_BIN" ]; then
+  echo "Lean kernel: $lean_checks positive controls' Drops.lean checked"
+else
+  echo "Lean kernel: not run (no lean or no built formal/); set NURL_TV_REQUIRE_LEAN=1 to require it"
+fi
 exit $fail

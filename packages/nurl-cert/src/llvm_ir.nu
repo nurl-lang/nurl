@@ -1,0 +1,1352 @@
+// llvm_ir.nu — bracket-balancing LLVM IR text reader for formal phase D
+// (AGORA-1017). Pure NURL replacement for tools/ncore/tvdrops.py's parser
+// and tools/ncore/tvir.py's debug-slot reader.
+//
+// Types are parsed by balancing `{}`, `[]`, `<>`, `()` rather than regular
+// expressions so literal aggregate types (`{ i1, %String }`,
+// `{ void (i8*)*, i8* }`) are read faithfully. Any `alloca`, `load`,
+// `store`, release or clone whose types do not parse returns status -1
+// (fail-closed: reported unsupported, never skipped).
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
+$ `util.nu`
+
+// ── HashMap helpers for String keys ──────────────────────────────────
+
+@ ll_hstr String x → i { ^ ( hash_string ( string_data x ) ) }
+
+@ ll_estr String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) }
+
+@ ll_map_get ( HashMap String i ) m s k → i {
+    ^ ?? ( map_get_with [String i s] m k \ s x → i { ^ ( hash_string x ) } \ String p s q → b { ^ ( eq_string ( string_data p ) q ) } ) {
+        T v → v
+        F → -1
+    }
+}
+
+@ ll_map_has ( HashMap String i ) m s k → b {
+    ^ >= ( ll_map_get m k ) 0
+}
+
+@ ll_map_set ( HashMap String i ) m s k i v → v {
+    : ?i _o ( map_set [String i] m ( string_from k ) v \ String x → i { ^ ( ll_hstr x ) } \ String a String b → b { ^ ( ll_estr a b ) } )
+}
+
+@ ll_map_del ( HashMap String i ) m s k → v {
+    : ?i _o ( map_remove [String i] m ( string_from k ) \ String x → i { ^ ( ll_hstr x ) } \ String a String b → b { ^ ( ll_estr a b ) } )
+}
+
+// ── Character classification ─────────────────────────────────────────
+
+@ ll_is_ws i c → b { ^ | | == c 32 == c 9 | == c 13 == c 10 }
+
+@ ll_is_digit i c → b { ^ & >= c 48 <= c 57 }
+
+@ ll_is_alpha i c → b { ^ | & >= c 65 <= c 90 & >= c 97 <= c 122 }
+
+// `[\w.]`: letters, digits, `_`, `.`
+@ ll_is_reg_ch i c → b { ^ | | ( ll_is_alpha c ) ( ll_is_digit c ) | == c 95 == c 46 }
+
+// `[\w.$-]`: letters, digits, `_`, `.`, `$`, `-`
+@ ll_is_id_ch i c → b { ^ | ( ll_is_reg_ch c ) | == c 36 == c 45 }
+
+@ ll_is_open i c → b { ^ | | == c 123 == c 91 | == c 60 == c 40 }
+
+@ ll_is_close i c → b { ^ | | == c 125 == c 93 | == c 62 == c 41 }
+
+@ ll_is_reg s text → b {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    ? | < n 2 != ( slice_byte t 0 ) 37 { ^ F } {}
+    : ~ i k 1
+    ~ < k n {
+        ? ! ( ll_is_reg_ch ( slice_byte t k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// Matches `[%@](?:[\w.$-]+|"[^"]*")`
+@ ll_is_ptr_val s text → b {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    ? < n 2 { ^ F } {}
+    : i c0 ( slice_byte t 0 )
+    ? & != c0 37 != c0 64 { ^ F } {}
+    ? == ( slice_byte t 1 ) 34 {
+        ? | < n 3 != ( slice_byte t - n 1 ) 34 { ^ F } {}
+        : ~ i k 2
+        ~ < k - n 1 {
+            ? == ( slice_byte t k ) 34 { ^ F } {}
+            = k + k 1
+        }
+        ^ T
+    } {}
+    : ~ i k 1
+    ~ < k n {
+        ? ! ( ll_is_id_ch ( slice_byte t k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// Matches `@[\w.]+`
+@ ll_is_global_key s text → b {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    ? | < n 2 != ( slice_byte t 0 ) 64 { ^ F } {}
+    : ~ i k 1
+    ~ < k n {
+        ? ! ( ll_is_reg_ch ( slice_byte t k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+@ ll_at ( Slice u ) t i k s p → b {
+    : ( Slice u ) q ( slice_of_str p )
+    : i m ( slice_len [u] q )
+    ? > + k m ( slice_len [u] t ) { ^ F } {}
+    : ~ i j 0
+    ~ < j m {
+        ? != ( slice_byte t + k j ) ( slice_byte q j ) { ^ F } {}
+        = j + j 1
+    }
+    ^ T
+}
+
+@ ll_skip_ws ( Slice u ) t i i0 i n → i {
+    : ~ i k i0
+    ~ & < k n ( ll_is_ws ( slice_byte t k ) ) { = k + k 1 }
+    ^ k
+}
+
+@ ll_trim_window ( Slice u ) t i a i z → String {
+    : ~ i p a
+    : ~ i q z
+    ~ & < p q ( ll_is_ws ( slice_byte t p ) ) { = p + p 1 }
+    ~ & > q p ( ll_is_ws ( slice_byte t - q 1 ) ) { = q - q 1 }
+    : String o ( string_new )
+    ( string_push_window o t p - q p )
+    ^ o
+}
+
+@ ll_first_word s text → String {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    : ~ i z a
+    ~ & < z n ! ( ll_is_ws ( slice_byte t z ) ) { = z + z 1 }
+    : String o ( string_new )
+    ( string_push_window o t a - z a )
+    ^ o
+}
+
+@ ll_last_word s text → String {
+    : ( Slice u ) t ( slice_of_str text )
+    : ~ i z ( slice_len [u] t )
+    ~ & > z 0 ( ll_is_ws ( slice_byte t - z 1 ) ) { = z - z 1 }
+    : ~ i a z
+    ~ & > a 0 ! ( ll_is_ws ( slice_byte t - a 1 ) ) { = a - a 1 }
+    : String o ( string_new )
+    ( string_push_window o t a - z a )
+    ^ o
+}
+
+// ── Bracket balancing & LLVM type parser ─────────────────────────────
+
+// End index (exclusive) of the bracketed group opening at t[i], or -1.
+@ ll_balanced ( Slice u ) t i start → i {
+    : i n ( slice_len [u] t )
+    : ~ i depth 0
+    : ~ i k start
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ? ( ll_is_open c ) {
+            = depth + depth 1
+        } {
+            ? ( ll_is_close c ) {
+                = depth - depth 1
+                ? == depth 0 { ^ + k 1 } {}
+            } {}
+        }
+        = k + k 1
+    }
+    ^ -1
+}
+
+// Strip all whitespace from t[a..z) (norm_type in tvdrops.py).
+@ ll_norm_type ( Slice u ) t i a i z → String {
+    : String o ( string_with_cap - z a )
+    : ~ i k a
+    ~ < k z {
+        : i c ( slice_byte t k )
+        ? ! ( ll_is_ws c ) { ( string_push_char o c ) } {}
+        = k + k 1
+    }
+    ^ o
+}
+
+@ __ll_is_not_type s w → b {
+    ^ | | | != 0 ( nurl_str_eq w `true` ) != 0 ( nurl_str_eq w `false` )
+    | != 0 ( nurl_str_eq w `null` ) != 0 ( nurl_str_eq w `undef` )
+    | != 0 ( nurl_str_eq w `zeroinitializer` ) != 0 ( nurl_str_eq w `poison` )
+}
+
+// Read one LLVM type starting at t[i0] (spaces skipped).
+// Returns normalized type (or none) and sets `end_idx` to the index after the type.
+@ ll_take_type ( Slice u ) t i i0 inout i end_idx → ?String {
+    : i n ( slice_len [u] t )
+    : ~ i i i0
+    ~ & < i n == ( slice_byte t i ) 32 { = i + i 1 }
+    : i st i
+    ? >= i n { ^ @ ?String { F } } {}
+    : ~ i j i
+    : i c0 ( slice_byte t i )
+    ? ( ll_is_open c0 ) {
+        = j ( ll_balanced t i )
+        ? < j 0 { ^ @ ?String { F } } {}
+    } {
+        ? == c0 37 {
+            // `%"..."` or `%[\w.$-]+`
+            ? & < + i 1 n == ( slice_byte t + i 1 ) 34 {
+                = j + i 2
+                ~ & < j n != ( slice_byte t j ) 34 { = j + j 1 }
+                ? >= j n { ^ @ ?String { F } } {}
+                = j + j 1
+            } {
+                = j + i 1
+                ~ & < j n ( ll_is_id_ch ( slice_byte t j ) ) { = j + j 1 }
+                ? == j + i 1 { ^ @ ?String { F } } {}
+            }
+        } {
+            // `[a-z][\w]*`
+            ? ! & >= c0 97 <= c0 122 { ^ @ ?String { F } } {}
+            = j + i 1
+            ~ & < j n | | ( ll_is_alpha ( slice_byte t j ) ) ( ll_is_digit ( slice_byte t j ) ) == ( slice_byte t j ) 95 {
+                = j + j 1
+            }
+            : String w ( string_new )
+            ( string_push_window w t st - j st )
+            ? ( __ll_is_not_type ( string_data w ) ) { ^ @ ?String { F } } {}
+        }
+    }
+    : ~ b cont T
+    ~ cont {
+        ? & < j n == ( slice_byte t j ) 42 {
+            = j + j 1
+        } {
+            : ~ i k j
+            ~ & < k n == ( slice_byte t k ) 32 { = k + k 1 }
+            ? & & < k n == ( slice_byte t k ) 40 != ( slice_byte t st ) 40 {
+                : i e ( ll_balanced t k )
+                ? & > e 0 & < e n == ( slice_byte t e ) 42 {
+                    = j e
+                } {
+                    = cont F
+                }
+            } {
+                = cont F
+            }
+        }
+    }
+    = end_idx j
+    ^ @ ?String { T ( ll_norm_type t st j ) }
+}
+
+// Split t[a..z) at commas outside `({[<` brackets.
+@ ll_split_top ( Slice u ) t i a i z → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ~ i depth 0
+    : ~ i st a
+    : ~ i k a
+    ~ < k z {
+        : i c ( slice_byte t k )
+        ? ( ll_is_open c ) {
+            = depth + depth 1
+        } {
+            ? ( ll_is_close c ) {
+                = depth - depth 1
+            } {
+                ? & == c 44 == depth 0 {
+                    : String piece ( string_new )
+                    ( string_push_window piece t st - k st )
+                    ( vec_push [String] out piece )
+                    = st + k 1
+                } {}
+            }
+        }
+        = k + k 1
+    }
+    : String last ( string_new )
+    ( string_push_window last t st - z st )
+    ( vec_push [String] out last )
+    ^ out
+}
+
+// Last word of an argument if it is a register (`%[\w.]+`), else empty.
+@ ll_arg_value s a → String {
+    : String w ( ll_last_word a )
+    ? ( ll_is_reg ( string_data w ) ) { ^ w } {}
+    ^ ( string_new )
+}
+
+// ── Parsed instruction records ───────────────────────────────────────
+
+: LlOp {
+    b ok
+    String ty
+    String val
+}
+
+@ ll_operand s a b ptr_only → LlOp {
+    : ( Slice u ) t ( slice_of_str a )
+    : i n ( slice_len [u] t )
+    : ~ i end_i 0
+    : String ty ?? ( ll_take_type t 0 end_i ) {
+        T s0 → s0
+        F → { ^ @ LlOp { F ( string_new ) ( string_new ) } }
+    }
+    : String v ( ll_trim_window t end_i n )
+    ? == 0 ( string_len v ) { ^ @ LlOp { F ( string_new ) ( string_new ) } } {}
+    ? ptr_only {
+        : String fw ( ll_first_word ( string_data v ) )
+        ? ( ll_is_ptr_val ( string_data fw ) ) {
+            ^ @ LlOp { T ty fw }
+        } {
+            ^ @ LlOp { F ( string_new ) ( string_new ) }
+        }
+    } {}
+    ^ @ LlOp { T ty v }
+}
+
+// Check `^[ \t]*(%[\w.]+) = ` prefix, returning reg name and setting rhs_start.
+@ ll_lhs_reg ( Slice u ) t inout i rhs_start → ?String {
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ? | >= a n != ( slice_byte t a ) 37 { ^ @ ?String { F } } {}
+    : ~ i k + a 1
+    ~ & < k n ( ll_is_reg_ch ( slice_byte t k ) ) { = k + k 1 }
+    ? == k + a 1 { ^ @ ?String { F } } {}
+    ? ! ( ll_at t k ` = ` ) { ^ @ ?String { F } } {}
+    : String r ( string_new )
+    ( string_push_window r t a - k a )
+    = rhs_start + k 3
+    ^ @ ?String { T r }
+}
+
+// Check `, align \d+` at t[k..z)
+@ __ll_is_align ( Slice u ) t i k i z → b {
+    ? == k z { ^ T } {}
+    ? ! ( ll_at t k `, align ` ) { ^ F } {}
+    : ~ i p + k 8
+    ? >= p z { ^ F } {}
+    ~ < p z {
+        ? ! ( ll_is_digit ( slice_byte t p ) ) { ^ F } {}
+        = p + p 1
+    }
+    ^ T
+}
+
+: LlAlloca {
+    // 0 = not alloca, 1 = parsed, -1 = unparsed alloca (fail-closed)
+    i status
+    String reg
+    String ty
+}
+
+@ ll_parse_alloca s line → LlAlloca {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : ~ i rhs 0
+    : String reg ?? ( ll_lhs_reg t rhs ) {
+        T r → r
+        F → { ^ @ LlAlloca { 0 ( string_new ) ( string_new ) } }
+    }
+    ? ! ( ll_at t rhs `alloca ` ) { ^ @ LlAlloca { 0 ( string_new ) ( string_new ) } } {}
+    : ~ i end_i 0
+    : String ty ?? ( ll_take_type t + rhs 7 end_i ) {
+        T s0 → s0
+        F → { ^ @ LlAlloca { -1 ( string_new ) ( string_new ) } }
+    }
+    : String rest_s ( ll_trim_window t end_i n )
+    : ( Slice u ) rt ( slice_of_str ( string_data rest_s ) )
+    : i rn ( slice_len [u] rt )
+    ? == rn 0 { ^ @ LlAlloca { 1 reg ty } } {}
+    ? ( __ll_is_align rt 0 rn ) { ^ @ LlAlloca { 1 reg ty } } {}
+    // `, i(?:8|16|32|64) 1(?:, align \d+)?`
+    : ~ i after_one -1
+    ? ( ll_at rt 0 `, i8 1` ) { = after_one 6 } {}
+    ? ( ll_at rt 0 `, i16 1` ) { = after_one 7 } {}
+    ? ( ll_at rt 0 `, i32 1` ) { = after_one 7 } {}
+    ? ( ll_at rt 0 `, i64 1` ) { = after_one 7 } {}
+    ? & >= after_one 0 ( __ll_is_align rt after_one rn ) {
+        ^ @ LlAlloca { 1 reg ty }
+    } {}
+    ^ @ LlAlloca { -1 ( string_new ) ( string_new ) }
+}
+
+: LlLoad {
+    i status
+    String reg
+    String ty
+    String ptr
+}
+
+@ ll_parse_load s line → LlLoad {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : ~ i rhs 0
+    : String reg ?? ( ll_lhs_reg t rhs ) {
+        T r → r
+        F → { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } }
+    }
+    ? ! ( ll_at t rhs `load ` ) { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
+    : ~ i p + rhs 5
+    ? ( ll_at t p `volatile ` ) { = p + p 9 } {
+        ? ( ll_at t p `atomic ` ) { = p + p 7 } {}
+    }
+    : ( Vec String ) ops ( ll_split_top t p n )
+    ? < ( vec_len [String] ops ) 2 { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    : String op0 ( string_clone ( vec_at [String] ops 0 ) )
+    : String op1 ( string_trim ( vec_at [String] ops 1 ) )
+    : ( Slice u ) t0 ( slice_of_str ( string_data op0 ) )
+    : ~ i e0 0
+    : String ty ?? ( ll_take_type t0 0 e0 ) {
+        T s0 → s0
+        F → { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } }
+    }
+    : String tail0 ( ll_trim_window t0 e0 ( slice_len [u] t0 ) )
+    ? > ( string_len tail0 ) 0 { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    : LlOp po ( ll_operand ( string_data op1 ) T )
+    ? ! . po ok { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    ^ @ LlLoad { 1 reg ty . po val }
+}
+
+: LlStore {
+    i status
+    String val
+    String ptr
+    String ty
+}
+
+@ ll_parse_store s line → LlStore {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ? ! ( ll_at t a `store ` ) { ^ @ LlStore { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
+    : ~ i p + a 6
+    ? ( ll_at t p `volatile ` ) { = p + p 9 } {
+        ? ( ll_at t p `atomic ` ) { = p + p 7 } {}
+    }
+    : ( Vec String ) ops ( ll_split_top t p n )
+    ? < ( vec_len [String] ops ) 2 { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    : String op0 ( string_trim ( vec_at [String] ops 0 ) )
+    : String op1 ( string_trim ( vec_at [String] ops 1 ) )
+    : LlOp vo ( ll_operand ( string_data op0 ) F )
+    : LlOp po ( ll_operand ( string_data op1 ) T )
+    ? | ! . vo ok ! . po ok { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    ^ @ LlStore { 1 . vo val . po val . vo ty }
+}
+
+// Does `line` start with optional `%r = ` + optional `tail|musttail|notail ` + `call` word boundary?
+// Returns index right after `call`, or -1.
+@ __ll_call_kw ( Slice u ) t inout String res_reg → i {
+    : i n ( slice_len [u] t )
+    : ~ i p ( ll_skip_ws t 0 n )
+    : ~ i rhs 0
+    ?? ( ll_lhs_reg t rhs ) {
+        T r → {
+            = res_reg r
+            = p rhs
+        }
+        F → {}
+    }
+    ? ( ll_at t p `tail ` ) { = p + p 5 } {
+        ? ( ll_at t p `musttail ` ) { = p + p 9 } {
+            ? ( ll_at t p `notail ` ) { = p + p 7 } {}
+        }
+    }
+    ? ! ( ll_at t p `call` ) { ^ -1 } {}
+    : i after + p 4
+    ? & < after n | | ( ll_is_alpha ( slice_byte t after ) ) ( ll_is_digit ( slice_byte t after ) ) == ( slice_byte t after ) 95 {
+        ^ -1
+    } {}
+    ^ after
+}
+
+: LlCall {
+    b is_call
+    b has_callee
+    b has_args
+    String res
+    String callee
+    ( Vec String ) raw_args
+    ( Vec String ) arg_regs
+}
+
+@ ll_parse_call s line → LlCall {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : ~ String res ( string_new )
+    : i start ( __ll_call_kw t res )
+    ? < start 0 {
+        ^ @ LlCall { F F F res ( string_new ) ( vec_new [String] ) ( vec_new [String] ) }
+    } {}
+    : ~ i depth 0
+    : ~ i i start
+    ~ < i n {
+        : i ch ( slice_byte t i )
+        ? ( ll_is_open ch ) {
+            = depth + depth 1
+            = i + i 1
+        } {
+            ? ( ll_is_close ch ) {
+                = depth - depth 1
+                = i + i 1
+            } {
+                ? & == depth 0 | == ch 64 == ch 37 {
+                    // Match `[@%](?:[\w.$-]+|"[^"]*")`
+                    : ~ i e + i 1
+                    ? & < e n == ( slice_byte t e ) 34 {
+                        = e + e 1
+                        ~ & < e n != ( slice_byte t e ) 34 { = e + e 1 }
+                        ? < e n { = e + e 1 } {}
+                    } {
+                        ~ & < e n ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
+                    }
+                    ? & > e + i 1 & < e n == ( slice_byte t e ) 40 {
+                        : String callee ( string_new )
+                        ( string_push_window callee t i - e i )
+                        : i close ( ll_balanced t e )
+                        ? < close 0 {
+                            ^ @ LlCall { T T F res callee ( vec_new [String] ) ( vec_new [String] ) }
+                        } {}
+                        : String inner ( ll_trim_window t + e 1 - close 1 )
+                        : ( Vec String ) raw ( vec_new [String] )
+                        : ( Vec String ) regs ( vec_new [String] )
+                        ? > ( string_len inner ) 0 {
+                            : ( Vec String ) parts ( ll_split_top t + e 1 - close 1 )
+                            : i np ( vec_len [String] parts )
+                            : ~ i k 0
+                            ~ < k np {
+                                : String pt ( string_trim ( vec_at [String] parts k ) )
+                                ( vec_push [String] regs ( ll_arg_value ( string_data pt ) ) )
+                                ( vec_push [String] raw pt )
+                                = k + k 1
+                            }
+                        } {}
+                        ^ @ LlCall { T T T res callee raw regs }
+                    } {
+                        ? > e + i 1 { = i e } { = i + i 1 }
+                    }
+                } {
+                    = i + i 1
+                }
+            }
+        }
+    }
+    ^ @ LlCall { T F F res ( string_new ) ( vec_new [String] ) ( vec_new [String] ) }
+}
+
+: LlPair {
+    i status
+    String a
+    String b
+}
+
+@ ll_dropif s line → LlPair {
+    // (no `@__dropif_` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@__dropif_` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    : LlCall c ( ll_parse_call line )
+    ? | ! . c has_callee ! ( string_starts_with . c callee `@__dropif_` ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ? | ! . c has_args != ( vec_len [String] . c raw_args ) 2 {
+        ^ @ LlPair { -1 ( string_new ) ( string_new ) }
+    } {}
+    : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
+    : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
+    : String w1 ( ll_last_word ( string_data a1 ) )
+    ? | ! ( string_starts_with a0 `i1 ` ) ! ( ll_is_reg ( string_data w1 ) ) {
+        ^ @ LlPair { -1 ( string_new ) ( string_new ) }
+    } {}
+    ^ @ LlPair { 1 ( ll_last_word ( string_data a0 ) ) w1 }
+}
+
+@ ll_dropifv s line → LlPair {
+    // (no `@__dropifv_` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@__dropifv_` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    : LlCall c ( ll_parse_call line )
+    ? | ! . c has_callee ! ( string_starts_with . c callee `@__dropifv_` ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ? | ! . c has_args != ( vec_len [String] . c raw_args ) 2 {
+        ^ @ LlPair { -1 ( string_new ) ( string_new ) }
+    } {}
+    : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
+    : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
+    : LlOp op1 ( ll_operand ( string_data a1 ) F )
+    ? | ! ( string_starts_with a0 `i1 ` ) ! . op1 ok {
+        ^ @ LlPair { -1 ( string_new ) ( string_new ) }
+    } {}
+    ^ @ LlPair { 1 ( ll_last_word ( string_data a0 ) ) ( ll_last_word ( string_data a1 ) ) }
+}
+
+: LlClone {
+    i status
+    String res
+    String key
+    String cond
+    String src
+}
+
+@ ll_cloneif s line b keyed → LlClone {
+    // (no `@__nurl_cloneif` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@__nurl_cloneif` ) 0 { ^ @ LlClone { 0 ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } {}
+    : LlCall c ( ll_parse_call line )
+    : s pre ? keyed `@__nurl_cloneifk_` `@__nurl_cloneif_`
+    ? | ! . c has_callee ! ( string_starts_with . c callee pre ) {
+        ^ @ LlClone { 0 ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
+    } {}
+    ? | ! . c has_args == 0 ( string_len . c res ) {
+        ^ @ LlClone { -1 ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
+    } {}
+    ? keyed {
+        ? != ( vec_len [String] . c raw_args ) 3 {
+            ^ @ LlClone { -1 ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
+        } {}
+        : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
+        : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
+        : String a2 ( string_clone ( vec_at [String] . c raw_args 2 ) )
+        : String kw ( ll_last_word ( string_data a0 ) )
+        : LlOp op2 ( ll_operand ( string_data a2 ) F )
+        ? | | ! ( string_starts_with a0 `ptr ` ) ! ( ll_is_global_key ( string_data kw ) )
+        | ! ( string_starts_with a1 `i1 ` ) ! . op2 ok {
+            ^ @ LlClone { -1 ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
+        } {}
+        // ensure a0 is exactly `ptr @key`
+        : String check0 ( string_from `ptr ` )
+        ( string_push_str check0 ( string_data kw ) )
+        ? ! ( string_eq a0 check0 ) {
+            ^ @ LlClone { -1 ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
+        } {}
+        ^ @ LlClone { 1 . c res kw ( ll_last_word ( string_data a1 ) ) ( ll_last_word ( string_data a2 ) ) }
+    } {}
+    ? != ( vec_len [String] . c raw_args ) 2 {
+        ^ @ LlClone { -1 ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
+    } {}
+    : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
+    : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
+    : LlOp op1 ( ll_operand ( string_data a1 ) F )
+    ? | ! ( string_starts_with a0 `i1 ` ) ! . op1 ok {
+        ^ @ LlClone { -1 ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
+    } {}
+    ^ @ LlClone { 1 . c res ( string_new ) ( ll_last_word ( string_data a0 ) ) ( ll_last_word ( string_data a1 ) ) }
+}
+
+// ── Specialized matchers for flags, branches, journal, insertvalue ───
+
+: LlFlagStore {
+    // 0 = none, 1 = const bool, 2 = reg
+    i kind
+    b val_bool
+    String val_reg
+    String ptr
+}
+
+@ ll_store_flag s line → LlFlagStore {
+    : LlStore ms ( ll_parse_store line )
+    ? | != . ms status 1 ! ( nc_is . ms ty `i1` ) {
+        ^ @ LlFlagStore { 0 F ( string_new ) ( string_new ) }
+    } {}
+    ? ! ( ll_is_reg ( string_data . ms ptr ) ) {
+        ^ @ LlFlagStore { 0 F ( string_new ) ( string_new ) }
+    } {}
+    : s v ( string_data . ms val )
+    ? | != 0 ( nurl_str_eq v `true` ) != 0 ( nurl_str_eq v `1` ) {
+        ^ @ LlFlagStore { 1 T ( string_new ) . ms ptr }
+    } {}
+    ? | != 0 ( nurl_str_eq v `false` ) != 0 ( nurl_str_eq v `0` ) {
+        ^ @ LlFlagStore { 1 F ( string_new ) . ms ptr }
+    } {}
+    ? ( ll_is_reg v ) {
+        ^ @ LlFlagStore { 2 F . ms val . ms ptr }
+    } {}
+    ^ @ LlFlagStore { 0 F ( string_new ) ( string_new ) }
+}
+
+@ ll_load_flag s line → LlPair {
+    : LlLoad ml ( ll_parse_load line )
+    ? | != . ml status 1 ! ( nc_is . ml ty `i1` ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ? ! ( ll_is_reg ( string_data . ml ptr ) ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ^ @ LlPair { 1 . ml reg . ml ptr }
+}
+
+: LlBrCond {
+    b ok
+    String cond
+    String t_lab
+    String e_lab
+}
+
+@ ll_br_cond s line → LlBrCond {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ? ! ( ll_at t a `br i1 ` ) {
+        ^ @ LlBrCond { F ( string_new ) ( string_new ) ( string_new ) }
+    } {}
+    : ( Vec String ) parts ( ll_split_top t + a 6 n )
+    ? != ( vec_len [String] parts ) 3 {
+        ^ @ LlBrCond { F ( string_new ) ( string_new ) ( string_new ) }
+    } {}
+    : String p0 ( string_trim ( vec_at [String] parts 0 ) )
+    : String p1 ( string_trim ( vec_at [String] parts 1 ) )
+    : String p2 ( string_trim ( vec_at [String] parts 2 ) )
+    ? | ! ( string_starts_with p1 `label %` ) ! ( string_starts_with p2 `label %` ) {
+        ^ @ LlBrCond { F ( string_new ) ( string_new ) ( string_new ) }
+    } {}
+    : String tl ( string_substr p1 7 - ( string_len p1 ) 7 )
+    : String el ( string_substr p2 7 - ( string_len p2 ) 7 )
+    ^ @ LlBrCond { T p0 tl el }
+}
+
+@ ll_br s line → ?String {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ? ! ( ll_at t a `br label %` ) { ^ @ ?String { F } } {}
+    : String lab ( ll_trim_window t + a 10 n )
+    ? == 0 ( string_len lab ) { ^ @ ?String { F } } {}
+    ^ @ ?String { T lab }
+}
+
+: LlRet {
+    b is_ret
+    String val_reg
+}
+
+@ ll_parse_ret s line → LlRet {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ? ! ( ll_at t a `ret` ) { ^ @ LlRet { F ( string_new ) } } {}
+    : i after + a 3
+    ? & < after n | | ( ll_is_alpha ( slice_byte t after ) ) ( ll_is_digit ( slice_byte t after ) ) == ( slice_byte t after ) 95 {
+        ^ @ LlRet { F ( string_new ) }
+    } {}
+    : String rest ( ll_trim_window t after n )
+    ? | == 0 ( string_len rest ) ( nc_is rest `void` ) { ^ @ LlRet { T ( string_new ) } } {}
+    : String lw ( ll_last_word ( string_data rest ) )
+    ? ( ll_is_reg ( string_data lw ) ) { ^ @ LlRet { T lw } } {}
+    ^ @ LlRet { T ( string_new ) }
+}
+
+@ ll_jpush2 s line → LlPair {
+    // (no `@nurl_journal_push_drop2` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@nurl_journal_push_drop2` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    : LlCall c ( ll_parse_call line )
+    ? | ! . c has_callee ! ( nc_is . c callee `@nurl_journal_push_drop2` ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ? | ! . c has_args != ( vec_len [String] . c raw_args ) 3 {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
+    : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
+    : String a2 ( string_clone ( vec_at [String] . c raw_args 2 ) )
+    : String w0 ( ll_last_word ( string_data a0 ) )
+    : String w1 ( ll_last_word ( string_data a1 ) )
+    : String w2 ( ll_last_word ( string_data a2 ) )
+    ? | | ! ( string_starts_with a0 `ptr ` ) ! ( ll_is_reg ( string_data w0 ) )
+    | ! ( string_starts_with a1 `ptr ` ) ! | ( ll_is_reg ( string_data w1 ) ) ( nc_is w1 `null` ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ? | ! ( string_starts_with a2 `ptr ` ) ! ( ll_is_global_key ( string_data w2 ) ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ^ @ LlPair { 1 w0 w1 }
+}
+
+@ ll_jforget s line → ?String {
+    // (no `@nurl_journal_forget_slot` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@nurl_journal_forget_slot` ) 0 { ^ @ ?String { F } } {}
+    : LlCall c ( ll_parse_call line )
+    ? | ! . c has_callee ! ( nc_is . c callee `@nurl_journal_forget_slot` ) {
+        ^ @ ?String { F }
+    } {}
+    ? | ! . c has_args != ( vec_len [String] . c raw_args ) 1 {
+        ^ @ ?String { F }
+    } {}
+    : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
+    : String w0 ( ll_last_word ( string_data a0 ) )
+    ? | ! ( string_starts_with a0 `ptr ` ) ! ( ll_is_reg ( string_data w0 ) ) {
+        ^ @ ?String { F }
+    } {}
+    ^ @ ?String { T w0 }
+}
+
+@ ll_clearif s line → LlPair {
+    // (no `@__nurl_clear_if` in the line: not this call; skip the parse)
+    ? < ( nurl_str_find line `@__nurl_clear_if` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    : LlCall c ( ll_parse_call line )
+    ? | ! . c has_callee ! ( nc_is . c callee `@__nurl_clear_if` ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ? | ! . c has_args != ( vec_len [String] . c raw_args ) 2 {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
+    : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
+    : String w0 ( ll_last_word ( string_data a0 ) )
+    : String w1 ( ll_last_word ( string_data a1 ) )
+    ? | | ! ( string_starts_with a0 `ptr ` ) ! ( ll_is_global_key ( string_data w0 ) )
+    | ! ( string_starts_with a1 `ptr ` ) ! ( ll_is_reg ( string_data w1 ) ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ^ @ LlPair { 1 w0 w1 }
+}
+
+: LlInsert {
+    b ok
+    String res
+    String base_reg
+    String elt_reg
+    String idx_key
+}
+
+@ ll_insertvalue s line → LlInsert {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : ~ i rhs 0
+    : String res ?? ( ll_lhs_reg t rhs ) {
+        T r → r
+        F → { ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) } }
+    }
+    ? ! ( ll_at t rhs `insertvalue ` ) {
+        ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
+    } {}
+    : ( Vec String ) ops ( ll_split_top t + rhs 12 n )
+    : i no ( vec_len [String] ops )
+    ? < no 3 { ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } {}
+    : String base ( ll_arg_value ( string_data ( vec_at [String] ops 0 ) ) )
+    : String elt ( ll_arg_value ( string_data ( vec_at [String] ops 1 ) ) )
+    : String idx ( string_new )
+    : ~ i k 2
+    ~ < k no {
+        ? > k 2 { ( string_push_char idx 44 ) } {}
+        ( string_push_str idx ( string_data ( string_trim ( vec_at [String] ops k ) ) ) )
+        = k + k 1
+    }
+    ^ @ LlInsert { T res base elt idx }
+}
+
+// Find all registers `%[\w.]+` in `text`, pushing unique occurrences onto `out`.
+@ ll_find_regs s text ( Vec String ) out → v {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte t k ) 37 {
+            : ~ i e + k 1
+            ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
+            ? > e + k 1 {
+                : String r ( string_new )
+                ( string_push_window r t k - e k )
+                ( vec_push [String] out r )
+                = k e
+            } {
+                = k + k 1
+            }
+        } {
+            = k + k 1
+        }
+    }
+}
+
+// Does `text` contain register `reg` as a complete token (`reg(?![\w.])`)?
+@ ll_has_reg_tok s text s reg → b {
+    : ( Slice u ) t ( slice_of_str text )
+    : ( Slice u ) r ( slice_of_str reg )
+    : i n ( slice_len [u] t )
+    : i m ( slice_len [u] r )
+    ? == m 0 { ^ F } {}
+    : ~ i k 0
+    ~ <= + k m n {
+        ? ( ll_at t k reg ) {
+            : i after + k m
+            ? | >= after n ! ( ll_is_reg_ch ( slice_byte t after ) ) { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// ── Module parsing ───────────────────────────────────────────────────
+
+: LlBlock {
+    String label
+    ( Vec String ) lines
+}
+
+: LlFn {
+    String name
+    ( Vec String ) params
+    ( Vec String ) ptypes
+    b unread
+    ( Vec LlBlock ) blocks
+}
+
+: LlMod {
+    ( Vec LlFn ) fns
+    ( HashMap String i ) consts
+    ( HashMap String i ) owning_names
+    ( HashMap String i ) owning_types
+    b has_recover
+}
+
+// Parse `define ... @name(params)`: returns function name or empty, setting
+// `params`, `ptypes`, and `unread`.
+@ __ll_parse_define s raw ( Vec String ) params ( Vec String ) ptypes inout b unread → String {
+    : ( Slice u ) t ( slice_of_str raw )
+    : i n ( slice_len [u] t )
+    ? ! ( ll_at t 0 `define ` ) { ^ ( string_new ) } {}
+    // Find first `@` before `(`? Actually `^define [^@]*@([^\s(]+)\(`
+    : ~ i at -1
+    : ~ i k 7
+    ~ & < k n < at 0 {
+        ? == ( slice_byte t k ) 64 { = at k } {}
+        = k + k 1
+    }
+    ? < at 0 { ^ ( string_new ) } {}
+    : ~ i par + at 1
+    ~ & < par n & ! ( ll_is_ws ( slice_byte t par ) ) != ( slice_byte t par ) 40 {
+        = par + par 1
+    }
+    ? | >= par n != ( slice_byte t par ) 40 { ^ ( string_new ) } {}
+    : String fname ( string_new )
+    ( string_push_window fname t + at 1 - par + at 1 )
+    : i close ( ll_balanced t par )
+    ? < close 0 {
+        = unread T
+        ^ fname
+    } {}
+    : String inner ( ll_trim_window t + par 1 - close 1 )
+    ? > ( string_len inner ) 0 {
+        : ( Vec String ) ps ( ll_split_top t + par 1 - close 1 )
+        : i np ( vec_len [String] ps )
+        : ~ i j 0
+        ~ < j np {
+            : String pa ( string_trim ( vec_at [String] ps j ) )
+            ? ! ( nc_is pa `...` ) {
+                : ( Slice u ) pt ( slice_of_str ( string_data pa ) )
+                : ~ i e0 0
+                : String pty ?? ( ll_take_type pt 0 e0 ) {
+                    T s0 → s0
+                    F → {
+                        = unread T
+                        ( string_new )
+                    }
+                }
+                : String pn ( ll_last_word ( string_data pa ) )
+                ? ( ll_is_reg ( string_data pn ) ) {
+                    ( vec_push [String] params pn )
+                    ( vec_push [String] ptypes pty )
+                } {
+                    = unread T
+                }
+            } {}
+            = j + j 1
+        }
+    } {}
+    ^ fname
+}
+
+// Match `^([A-Za-z0-9_.$-]+):` (not indented)
+@ __ll_label s line → ?String {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    ? == n 0 { ^ @ ?String { F } } {}
+    ? == ( slice_byte t 0 ) 32 { ^ @ ?String { F } } {}
+    : ~ i k 0
+    ~ & < k n ( ll_is_id_ch ( slice_byte t k ) ) { = k + k 1 }
+    ? | == k 0 | >= k n != ( slice_byte t k ) 58 { ^ @ ?String { F } } {}
+    : String lab ( string_new )
+    ( string_push_window lab t 0 k )
+    ^ @ ?String { T lab }
+}
+
+// Strip `;` comment and trailing whitespace.
+@ __ll_strip_comment s raw → String {
+    : ( Slice u ) t ( slice_of_str raw )
+    : i n ( slice_len [u] t )
+    : ~ i z n
+    : ~ i k 0
+    ~ & < k n == z n {
+        ? == ( slice_byte t k ) 59 { = z k } {}
+        = k + k 1
+    }
+    ~ & > z 0 ( ll_is_ws ( slice_byte t - z 1 ) ) { = z - z 1 }
+    : String o ( string_new )
+    ( string_push_window o t 0 z )
+    ^ o
+}
+
+// Drop trailing metadata attachments (`, !dbg !12`, `, !llvm.loop !7`) from an
+// instruction line, so a terminator's operands are read without them. Only
+// the `, !<kind> !<N>` form is taken off; any other trailing text stays, and
+// a line the matchers then cannot read is unsupported, not skipped.
+@ __ll_strip_attach String line → String {
+    : ~ String o ( string_clone line )
+    : ~ b more T
+    ~ more {
+        = more F
+        : ( Slice u ) t ( slice_of_str ( string_data o ) )
+        : i n ( slice_len [u] t )
+        // `![0-9]+` at the end
+        : ~ i z n
+        ~ & > z 0 ( ll_is_digit ( slice_byte t - z 1 ) ) { = z - z 1 }
+        ? & & < z n > z 1 == ( slice_byte t - z 1 ) 33 {
+            // ` ` before it, then `!<kind>`
+            : i sp - z 2
+            ? & >= sp 0 == ( slice_byte t sp ) 32 {
+                : ~ i q sp
+                ~ & > q 0 ( ll_is_reg_ch ( slice_byte t - q 1 ) ) { = q - q 1 }
+                // q points at the kind's first char; `!` before it, `, ` before that
+                ? & & & < q sp >= - q 3 0 == ( slice_byte t - q 1 ) 33 & == ( slice_byte t - q 2 ) 32 == ( slice_byte t - q 3 ) 44 {
+                    : String cut ( string_new )
+                    ( string_push_window cut t 0 - q 3 )
+                    = o cut
+                    = more T
+                } {}
+            } {}
+        } {}
+    }
+    ^ o
+}
+
+// Scan `text` for `@__dropifv?_([\w.]+)\(` and record each name in `owning_names`.
+@ __ll_scan_dropif_names s line ( HashMap String i ) owning_names → v {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        ? ( ll_at t k `@__dropif_` ) {
+            : i st + k 10
+            : ~ i e st
+            ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
+            ? & > e st & < e n == ( slice_byte t e ) 40 {
+                : String nm ( string_new )
+                ( string_push_window nm t st - e st )
+                ( ll_map_set owning_names ( string_data nm ) 1 )
+            } {}
+            = k e
+        } {
+            ? ( ll_at t k `@__dropifv_` ) {
+                : i st + k 11
+                : ~ i e st
+                ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
+                ? & > e st & < e n == ( slice_byte t e ) 40 {
+                    : String nm ( string_new )
+                    ( string_push_window nm t st - e st )
+                    ( ll_map_set owning_names ( string_data nm ) 1 )
+                } {}
+                = k e
+            } {
+                = k + k 1
+            }
+        }
+    }
+}
+
+@ ll_parse_module s text → LlMod {
+    : ( Vec LlFn ) fns ( vec_new [LlFn] )
+    : ( HashMap String i ) consts ( map_new [String i] )
+    : ( HashMap String i ) owning_names ( map_new [String i] )
+    : ( HashMap String i ) owning_types ( map_new [String i] )
+    : ( Vec String ) named_keys ( vec_new [String] )
+    : ( Vec String ) named_vals ( vec_new [String] )
+    : ( HashMap String i ) named_idx ( map_new [String i] )
+    : ~ b has_recover F
+    // The lines are read one at a time, not split up front: the module's
+    // text and the functions' lines are what is held at once.
+    : ( Slice u ) tx ( slice_of_str text )
+    : i tn ( slice_len [u] tx )
+    : ~ i ta 0
+    : ~ b in_fn F
+    : ~ String cur_name ( string_new )
+    : ~ ( Vec String ) cur_params ( vec_new [String] )
+    : ~ ( Vec String ) cur_ptypes ( vec_new [String] )
+    : ~ b cur_unread F
+    : ~ ( Vec LlBlock ) cur_blocks ( vec_new [LlBlock] )
+    ~ < ta tn {
+        : ~ i tz ta
+        ~ & < tz tn != ( slice_byte tx tz ) 10 { = tz + tz 1 }
+        : String raw ( string_new )
+        ( string_push_window raw tx ta - tz ta )
+        = ta + tz 1
+        : s rs ( string_data raw )
+        ? ( string_contains raw `@__dropif` ) {
+            ( __ll_scan_dropif_names rs owning_names )
+        } {}
+        ? & ! has_recover ( string_contains raw `call i64 @nurl_recover` ) {
+            = has_recover T
+        } {}
+        // `@key = private constant i1 true|false`
+        ? & ! in_fn ( string_starts_with raw `@` ) {
+            : ( Slice u ) rt ( slice_of_str rs )
+            : i rn ( slice_len [u] rt )
+            : ~ i sp 1
+            ~ & < sp rn ( ll_is_reg_ch ( slice_byte rt sp ) ) { = sp + sp 1 }
+            ? ( ll_at rt sp ` = private constant i1 true` ) {
+                : String ck ( string_new )
+                ( string_push_window ck rt 0 sp )
+                ( ll_map_set consts ( string_data ck ) 1 )
+            } {
+                ? ( ll_at rt sp ` = private constant i1 false` ) {
+                    : String ck ( string_new )
+                    ( string_push_window ck rt 0 sp )
+                    ( ll_map_set consts ( string_data ck ) 0 )
+                } {}
+            }
+        } {}
+        // `%Name = type T`
+        ? & ! in_fn ( string_starts_with raw `%` ) {
+            : ( Slice u ) rt ( slice_of_str rs )
+            : i rn ( slice_len [u] rt )
+            : ~ i sp 1
+            ~ & < sp rn ( ll_is_id_ch ( slice_byte rt sp ) ) { = sp + sp 1 }
+            ? ( ll_at rt sp ` = type ` ) {
+                : ~ i e0 0
+                ?? ( ll_take_type rt + sp 8 e0 ) {
+                    T body_ty → {
+                        : String tn ( string_new )
+                        ( string_push_window tn rt 0 sp )
+                        ( ll_map_set named_idx ( string_data tn ) ( vec_len [String] named_keys ) )
+                        ( vec_push [String] named_keys tn )
+                        ( vec_push [String] named_vals body_ty )
+                    }
+                    F → {}
+                }
+            } {}
+        } {}
+        ? ( string_starts_with raw `define ` ) {
+            : ( Vec String ) ps ( vec_new [String] )
+            : ( Vec String ) pts ( vec_new [String] )
+            : ~ b ur F
+            : String fnm ( __ll_parse_define rs ps pts ur )
+            ? > ( string_len fnm ) 0 {
+                = in_fn T
+                = cur_name fnm
+                = cur_params ps
+                = cur_ptypes pts
+                = cur_unread ur
+                = cur_blocks ( vec_new [LlBlock] )
+                ( vec_push [LlBlock] cur_blocks @ LlBlock { ( string_from `entry` ) ( vec_new [String] ) } )
+            } {}
+        } {
+            ? in_fn {
+                ? ( string_starts_with raw `}` ) {
+                    ( vec_push [LlFn] fns @ LlFn { cur_name cur_params cur_ptypes cur_unread cur_blocks } )
+                    = in_fn F
+                    = cur_name ( string_new )
+                    = cur_params ( vec_new [String] )
+                    = cur_ptypes ( vec_new [String] )
+                    = cur_unread F
+                    = cur_blocks ( vec_new [LlBlock] )
+                } {
+                    : String line ( __ll_strip_attach ( __ll_strip_comment rs ) )
+                    ? > ( string_len ( string_trim line ) ) 0 {
+                        ?? ( __ll_label ( string_data line ) ) {
+                            T lab → {
+                                : i ncb ( vec_len [LlBlock] cur_blocks )
+                                ? & == ncb 1 == 0 ( vec_len [String] . ( vec_at [LlBlock] cur_blocks 0 ) lines ) {
+                                    ( vec_set [LlBlock] cur_blocks 0 @ LlBlock { lab ( vec_new [String] ) } )
+                                } {
+                                    ( vec_push [LlBlock] cur_blocks @ LlBlock { lab ( vec_new [String] ) } )
+                                }
+                            }
+                            F → {
+                                : i bi - ( vec_len [LlBlock] cur_blocks ) 1
+                                ? >= bi 0 {
+                                    : LlBlock blk ( vec_at [LlBlock] cur_blocks bi )
+                                    ( vec_push [String] . blk lines line )
+                                } {}
+                            }
+                        }
+                    } {}
+                }
+            } {}
+        }
+    }
+    // Resolve OWNING_T from `__dropif_` and `__dropifv_` definitions
+    : i nf ( vec_len [LlFn] fns )
+    : ~ i fi 0
+    ~ < fi nf {
+        : LlFn f ( vec_at [LlFn] fns fi )
+        : ~ String ot ( string_new )
+        ? & ( string_starts_with . f name `__dropifv_` ) == ( vec_len [String] . f ptypes ) 2 {
+            = ot ( string_clone ( vec_at [String] . f ptypes 1 ) )
+        } {
+            ? ( string_starts_with . f name `__dropif_` ) {
+                : i nb ( vec_len [LlBlock] . f blocks )
+                : ~ i bi 0
+                ~ & < bi nb == 0 ( string_len ot ) {
+                    : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+                    : i nbl ( vec_len [String] . blk lines )
+                    : ~ i li 0
+                    ~ & < li nbl == 0 ( string_len ot ) {
+                        : LlLoad ml ( ll_parse_load ( string_data ( vec_at [String] . blk lines li ) ) )
+                        ? == . ml status 1 { = ot . ml ty } {}
+                        = li + li 1
+                    }
+                    = bi + bi 1
+                }
+            } {}
+        }
+        ? > ( string_len ot ) 0 {
+            ( ll_map_set owning_types ( string_data ot ) 1 )
+            : i ni ( ll_map_get named_idx ( string_data ot ) )
+            ? >= ni 0 {
+                ( ll_map_set owning_types ( string_data ( vec_at [String] named_vals ni ) ) 1 )
+            } {}
+        } {}
+        = fi + fi 1
+    }
+    ^ @ LlMod { fns consts owning_names owning_types has_recover }
+}
+
+// Does LLVM type `ty` own (named type in owning_names, or type in owning_types)?
+@ ll_owns_type LlMod m s ty → b {
+    : i n ( nurl_str_len ty )
+    ? == n 0 { ^ F } {}
+    ? ( ll_map_has . m owning_types ty ) { ^ T } {}
+    : ( Slice u ) t ( slice_of_str ty )
+    ? == ( slice_byte t 0 ) 37 {
+        : String sub ( string_new )
+        ( string_push_window sub t 1 - n 1 )
+        ? ( ll_map_has . m owning_names ( string_data sub ) ) { ^ T } {}
+    } {}
+    ^ F
+}
+
+// ── Debug slots from `--g` LLVM IR (tvir.py's dbg_slots) ─────────────
+
+: LlDbgSlot {
+    String fn_name
+    String var_name
+    i line
+    String slot
+}
+
+@ __ll_parse_int ( Slice u ) t i a i z → i {
+    : ~ i v 0
+    : ~ i k a
+    ~ < k z {
+        : i c ( slice_byte t k )
+        ? ! ( ll_is_digit c ) { ^ -1 } {}
+        = v + * v 10 - c 48
+        = k + k 1
+    }
+    ^ v
+}
+
+@ ll_dbg_slots s g_ll → ( Vec LlDbgSlot ) {
+    : ( Vec String ) meta_names ( vec_new [String] )
+    : ( Vec i ) meta_lines ( vec_new [i] )
+    : ( HashMap String i ) meta_idx ( map_new [String i] )
+    : ( Vec String ) ls ( nc_lines g_ll )
+    : i nl ( vec_len [String] ls )
+    // Pass 1: `!N = !DILocalVariable(name: "...", ..., line: L)`
+    : ~ i k 0
+    ~ < k nl {
+        : String l ( string_clone ( vec_at [String] ls k ) )
+        ? & ( string_starts_with l `!` ) ( string_contains l ` = !DILocalVariable(name: "` ) {
+            : ( Slice u ) t ( slice_of_str ( string_data l ) )
+            : i n ( slice_len [u] t )
+            : ~ i p 1
+            ~ & < p n ( ll_is_digit ( slice_byte t p ) ) { = p + p 1 }
+            ? ( ll_at t p ` = !DILocalVariable(name: "` ) {
+                : String mid ( string_new )
+                ( string_push_window mid t 0 p )
+                : i ns + p 27
+                : ~ i ne ns
+                ~ & < ne n != ( slice_byte t ne ) 34 { = ne + ne 1 }
+                ? < ne n {
+                    : String vname ( string_new )
+                    ( string_push_window vname t ns - ne ns )
+                    // Find `line: `
+                    : ~ i lp ne
+                    : ~ i lnum -1
+                    ~ & < lp n < lnum 0 {
+                        ? ( ll_at t lp `line: ` ) {
+                            : i ds + lp 6
+                            : ~ i de ds
+                            ~ & < de n ( ll_is_digit ( slice_byte t de ) ) { = de + de 1 }
+                            ? > de ds { = lnum ( __ll_parse_int t ds de ) } {}
+                        } {}
+                        = lp + lp 1
+                    }
+                    ? >= lnum 0 {
+                        ( ll_map_set meta_idx ( string_data mid ) ( vec_len [String] meta_names ) )
+                        ( vec_push [String] meta_names vname )
+                        ( vec_push [i] meta_lines lnum )
+                    } {}
+                } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    // Pass 2: `define ... @fn(` and `llvm.dbg.declare(metadata ... %slot, metadata !N`
+    : ( Vec LlDbgSlot ) out ( vec_new [LlDbgSlot] )
+    : ~ String cur_fn ( string_new )
+    = k 0
+    ~ < k nl {
+        : String l ( string_clone ( vec_at [String] ls k ) )
+        ? ( string_starts_with l `define ` ) {
+            : ( Vec String ) _p1 ( vec_new [String] )
+            : ( Vec String ) _p2 ( vec_new [String] )
+            : ~ b _ur F
+            = cur_fn ( __ll_parse_define ( string_data l ) _p1 _p2 _ur )
+        } {
+            ? & > ( string_len cur_fn ) 0 ( string_contains l `llvm.dbg.declare(` ) {
+                : ( Slice u ) t ( slice_of_str ( string_data l ) )
+                : i n ( slice_len [u] t )
+                : ~ i p 0
+                ~ & < p n ! ( ll_at t p `llvm.dbg.declare(` ) { = p + p 1 }
+                ? < p n {
+                    : i op + p 16
+                    : i cl ( ll_balanced t op )
+                    ? > cl op {
+                        : ( Vec String ) args ( ll_split_top t + op 1 - cl 1 )
+                        ? >= ( vec_len [String] args ) 2 {
+                            : String sl ( ll_last_word ( string_data ( vec_at [String] args 0 ) ) )
+                            : String md ( ll_last_word ( string_data ( vec_at [String] args 1 ) ) )
+                            ? ( ll_is_reg ( string_data sl ) ) {
+                                : i mi ( ll_map_get meta_idx ( string_data md ) )
+                                ? >= mi 0 {
+                                    ( vec_push [LlDbgSlot] out @ LlDbgSlot {
+                                        ( string_clone cur_fn )
+                                        ( string_clone ( vec_at [String] meta_names mi ) )
+                                        ( vec_at [i] meta_lines mi )
+                                        sl
+                                    } )
+                                } {}
+                            } {}
+                        } {}
+                    } {}
+                } {}
+            } {}
+        }
+        = k + k 1
+    }
+    ^ out
+}

@@ -1,0 +1,3354 @@
+// tv.nu — pure NURL drop validator and Lean `D.FnCFG` extractor for formal
+// phase D (AGORA-1017). Replaces tools/ncore/tvdrops.py + tools/ncore/tvir.py
+// on the compilation and certification path (P12: zero Python).
+//
+// Performs full D0 / D0b / D0c / D0d / D1 validation in polynomial time via
+// abstract interpretation over formal/D/Path.lean's `D.Abs` lattice, emitting
+// a witnessed `D.FnCFG` for every validated function so Lean's kernel
+// (`D.checkCFGs`, `decide +kernel`) proves safety on every path.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
+$ `util.nu`
+$ `llvm_ir.nu`
+$ `tv_core.nu`
+
+// ── Panic & untracked predicates ─────────────────────────────────────
+
+// The same, for a callee as the call names it (`@name`), with no copy.
+@ __tv_nopanic_callee s callee → b {
+    ^ | | | != 0 ( nurl_str_starts callee `@nurl_journal_` ) != 0 ( nurl_str_starts callee `@__dropif` )
+    | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@nurl_vctl_` )
+    | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
+}
+
+@ __tv_can_panic TvCtx ctx s callee → b {
+    : i n ( nurl_str_len callee )
+    ? == n 0 { ^ T } {}
+    : ( Slice u ) t ( slice_of_str callee )
+    ? != ( slice_byte t 0 ) 64 { ^ T } {}
+    ? ( __tv_nopanic_callee callee ) { ^ F } {}
+    : String nm ( string_new )
+    ( string_push_window nm t 1 - n 1 )
+    : s ns ( string_data nm )
+    ? ! . ctx has_may_panic { ^ T } {}
+    ^ | ( ll_map_has . ctx may_panic ns ) ! ( ll_map_has . ctx known_fn ns )
+}
+
+@ __tv_has_jraw String l → b {
+    ^ | | | ( string_contains l `@nurl_journal_push(` ) ( string_contains l `@nurl_journal_push_drop(` )
+    | ( string_contains l `@nurl_journal_push_slice(` ) ( string_contains l `@nurl_journal_forget(` )
+    ( string_contains l `@nurl_journal_disown(` )
+}
+
+@ __tv_has_untracked String l → b {
+    ^ | | | ( string_contains l `__nurl_clear_if` ) ( string_contains l `__nurl_hown` )
+    | ( string_contains l `__nurl_set_if` ) ( string_contains l `invoke ` )
+    | ( string_contains l `indirectbr` ) ( string_contains l `resume ` )
+}
+
+@ __tv_is_switch s line → b {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ? ! ( ll_at t a `switch` ) { ^ F } {}
+    : i af + a 6
+    ^ | >= af n ! | | ( ll_is_alpha ( slice_byte t af ) ) ( ll_is_digit ( slice_byte t af ) ) == ( slice_byte t af ) 95
+}
+
+@ __tv_is_scalar_ty s ty → b {
+    ? | | | != 0 ( nurl_str_eq ty `half` ) != 0 ( nurl_str_eq ty `float` )
+    | != 0 ( nurl_str_eq ty `double` ) != 0 ( nurl_str_eq ty `fp128` )
+    != 0 ( nurl_str_eq ty `x86_fp80` ) { ^ T } {}
+    : ( Slice u ) t ( slice_of_str ty )
+    : i n ( slice_len [u] t )
+    ? | < n 2 != ( slice_byte t 0 ) 105 { ^ F } {}
+    : ~ i k 1
+    ~ < k n {
+        ? ! ( ll_is_digit ( slice_byte t k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// ── Pointer-root alias analysis (exact port of tvdrops.py ptr_root) ──
+
+: TvPtrInfo {
+    ( HashMap String i ) local
+    ( HashMap String i ) params
+    ( HashMap String i ) def_idx
+    ( Vec String ) def_rhs
+    ( Vec String ) all_lines
+    ( Vec String ) pti_srcs
+    b pti_has_unknown
+    // cache: 0 = uncomputed, 1 = other, 2 = local, 3 = unknown
+    ( HashMap String i ) root_cache
+    // frame_ptrtoint: 1-element handle [0 = uncomputed, 1 = computing/true, 2 = false]
+    ( Vec i ) fpti_state
+    // 1-element handle: how many times a walk met a register already on its
+    // path (a cycle); a result computed with no such meeting is exact and cached
+    ( Vec i ) cyc_hits
+}
+
+@ __tv_ptr_root TvPtrInfo pi s p ( Vec String ) seen → i {
+    : i cached ( ll_map_get . pi root_cache p )
+    ? > cached 0 { ^ cached } {}
+    : i pn ( nurl_str_len p )
+    ? == pn 0 { ^ 3 } {}
+    // cycle check
+    : i ns ( vec_len [String] seen )
+    : ~ i si 0
+    ~ < si ns {
+        ? ( nc_is ( vec_at [String] seen si ) p ) {
+            ( vec_set [i] . pi cyc_hits 0 + ( vec_at [i] . pi cyc_hits 0 ) 1 )
+            ^ 3
+        } {}
+        = si + si 1
+    }
+    : i hits0 ( vec_at [i] . pi cyc_hits 0 )
+    : ( Slice u ) pt ( slice_of_str p )
+    // Not starting with `%`: global / constant / null -> "other" (1)
+    ? != ( slice_byte pt 0 ) 37 {
+        ( ll_map_set . pi root_cache p 1 )
+        ^ 1
+    } {}
+    ( vec_push [String] seen ( string_from p ) )
+    : ~ i res 3
+    : i di ( ll_map_get . pi def_idx p )
+    : String d ? >= di 0 ( string_clone ( vec_at [String] . pi def_rhs di ) ) ( string_new )
+    ? | ( ll_map_has . pi local p ) ( string_starts_with d `alloca ` ) {
+        = res 2
+    } {
+        ? ( ll_map_has . pi params p ) {
+            = res 1
+        } {
+            ? ( string_starts_with d `getelementptr ` ) {
+                : ( Slice u ) dt ( slice_of_str ( string_data d ) )
+                : i dn ( slice_len [u] dt )
+                : ~ i off 14
+                ? ( ll_at dt off `inbounds ` ) { = off + off 9 } {}
+                : ( Vec String ) ops ( ll_split_top dt off dn )
+                ? > ( vec_len [String] ops ) 1 {
+                    : String base ( ll_arg_value ( string_data ( vec_at [String] ops 1 ) ) )
+                    = res ( __tv_ptr_root pi ( string_data base ) seen )
+                } {}
+            } {
+                ? | ( string_starts_with d `bitcast ` ) ( string_starts_with d `addrspacecast ` ) {
+                    // `... (%reg) to ...`
+                    ?? ( string_index_of d ` to ` ) {
+                        T ti → {
+                            : String pre ( string_substr d 0 ti )
+                            : String src ( ll_last_word ( string_data pre ) )
+                            ? ( ll_is_reg ( string_data src ) ) {
+                                = res ( __tv_ptr_root pi ( string_data src ) seen )
+                            } {}
+                        }
+                        F → {}
+                    }
+                } {
+                    ? ( string_starts_with d `load ` ) {
+                        : String full ( string_from p )
+                        ( string_push_str full ` = ` )
+                        ( string_push_str full ( string_data d ) )
+                        : LlLoad ml ( ll_parse_load ( string_data full ) )
+                        ? == . ml status 1 {
+                            : s addr ( string_data . ml ptr )
+                            ? ( ll_map_has . pi local addr ) {
+                                : ~ b any_st F
+                                : ~ b all_other T
+                                : i nl ( vec_len [String] . pi all_lines )
+                                : ~ i li 0
+                                ~ < li nl {
+                                    : LlStore ms ( ll_parse_store ( string_data ( vec_at [String] . pi all_lines li ) ) )
+                                    ? & == . ms status 1 ( nc_is . ms ptr addr ) {
+                                        = any_st T
+                                        ? ( ll_is_reg ( string_data . ms val ) ) {
+                                            ? != ( __tv_ptr_root pi ( string_data . ms val ) seen ) 1 { = all_other F } {}
+                                        } {}
+                                    } {}
+                                    = li + li 1
+                                }
+                                ? & any_st all_other { = res 1 } {}
+                            } {
+                                ? ( string_starts_with . ml ptr `@` ) {
+                                    : ~ b all_other T
+                                    : i nl ( vec_len [String] . pi all_lines )
+                                    : ~ i li 0
+                                    ~ < li nl {
+                                        : String ln ( string_clone ( vec_at [String] . pi all_lines li ) )
+                                        : LlStore ms ( ll_parse_store ( string_data ln ) )
+                                        ? & == . ms status -1 ( string_contains ln addr ) {
+                                            = all_other F
+                                        } {
+                                            ? & == . ms status 1 ( nc_is . ms ptr addr ) {
+                                                ? ( string_starts_with . ms val `%` ) {
+                                                    ? != ( __tv_ptr_root pi ( string_data . ms val ) seen ) 1 { = all_other F } {}
+                                                } {}
+                                            } {}
+                                        }
+                                        = li + li 1
+                                    }
+                                    ? all_other { = res 1 } {}
+                                } {
+                                    ? == ( __tv_ptr_root pi addr seen ) 1 { = res 1 } {}
+                                }
+                            }
+                        } {}
+                    } {
+                        ? ( string_starts_with d `extractvalue ` ) {
+                            : ( Slice u ) dt ( slice_of_str ( string_data d ) )
+                            : ( Vec String ) ops ( ll_split_top dt 13 ( slice_len [u] dt ) )
+                            ? > ( vec_len [String] ops ) 1 {
+                                : String base ( ll_arg_value ( string_data ( vec_at [String] ops 0 ) ) )
+                                ? & > ( string_len base ) 0 == ( __tv_ptr_root pi ( string_data base ) seen ) 1 {
+                                    = res 1
+                                } {}
+                            } {}
+                        } {
+                            // call
+                            : String cline ( string_from `  ` )
+                            ( string_push_str cline ( string_data d ) )
+                            : LlCall pc ( ll_parse_call ( string_data cline ) )
+                            ? & . pc is_call . pc has_args {
+                                : ~ b all_out T
+                                : i na ( vec_len [String] . pc raw_args )
+                                : ~ i ai 0
+                                ~ & < ai na all_out {
+                                    : String a ( string_clone ( vec_at [String] . pc raw_args ai ) )
+                                    : String ty ( ll_first_word ( string_data a ) )
+                                    : String w ( ll_last_word ( string_data a ) )
+                                    ? ( __tv_is_scalar_ty ( string_data ty ) ) {
+                                        ? ( ll_is_reg ( string_data w ) ) {
+                                            ? ( __tv_frame_ptrtoint pi ) { = all_out F } {}
+                                        } {}
+                                    } {
+                                        ? ( ll_is_reg ( string_data w ) ) {
+                                            ? != ( __tv_ptr_root pi ( string_data w ) seen ) 1 { = all_out F } {}
+                                        } {
+                                            ? ( string_contains a `%` ) { = all_out F } {}
+                                        }
+                                    }
+                                    = ai + ai 1
+                                }
+                                ? all_out { = res 1 } {}
+                            } {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    : ?String _pop ( vec_pop [String] seen )
+    // Cache every result whose walk met no cycle (an intermediate one too: a
+    // chain of definitions each naming the previous twice is then linear,
+    // not exponential); one that met a cycle stays uncached
+    ? == ( vec_at [i] . pi cyc_hits 0 ) hits0 {
+        ( ll_map_set . pi root_cache p res )
+    } {}
+    ^ res
+}
+
+@ __tv_frame_ptrtoint TvPtrInfo pi → b {
+    : i st ( vec_at [i] . pi fpti_state 0 )
+    ? == st 1 { ^ T } {}
+    ? == st 2 { ^ F } {}
+    ( vec_set [i] . pi fpti_state 0 1 )
+    ? . pi pti_has_unknown { ^ T } {}
+    : i np ( vec_len [String] . pi pti_srcs )
+    : ~ i k 0
+    ~ < k np {
+        : String psrc ( string_clone ( vec_at [String] . pi pti_srcs k ) )
+        : ( Vec String ) seen ( vec_new [String] )
+        ? != ( __tv_ptr_root pi ( string_data psrc ) seen ) 1 {
+            ^ T
+        } {}
+        = k + k 1
+    }
+    ( vec_set [i] . pi fpti_state 0 2 )
+    ^ F
+}
+
+@ tv_ptr_root TvPtrInfo pi s p → i {
+    : ( Vec String ) seen ( vec_new [String] )
+    ^ ( __tv_ptr_root pi p seen )
+}
+
+// ── D0d: arm regions and temporary protection ────────────────────────
+
+// Check whether block index `bi` is in sorted/unsorted list `v`.
+@ __tv_arm_regions LlFn f → ( Vec ( Vec i ) ) {
+    // Returns alternating [then_only_0, else_only_0, then_only_1, else_only_1, ...]
+    : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ( HashMap String i ) lab_idx ( map_new [String i] )
+    : ~ i bi 0
+    ~ < bi nb {
+        ( ll_map_set lab_idx ( string_data . ( vec_at [LlBlock] . f blocks bi ) label ) bi )
+        = bi + bi 1
+    }
+    : ( Vec ( Vec i ) ) succs ( vec_new [( Vec i )] )
+    = bi 0
+    ~ < bi nb {
+        : ( Vec i ) sc ( vec_new [i] )
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : i nl ( vec_len [String] . blk lines )
+        : ~ i li 0
+        ~ < li nl {
+            : s ln ( string_data ( vec_at [String] . blk lines li ) )
+            : LlBrCond bc ( ll_br_cond ln )
+            ? . bc ok {
+                : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
+                : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
+                ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+                ? >= ei 0 { ( vec_push [i] sc ei ) } {}
+            } {
+                ?? ( ll_br ln ) {
+                    T bl → {
+                        : i ti ( ll_map_get lab_idx ( string_data bl ) )
+                        ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+                    }
+                    F → {}
+                }
+            }
+            = li + li 1
+        }
+        ( vec_push [( Vec i )] succs sc )
+        = bi + bi 1
+    }
+    = bi 0
+    ~ < bi nb {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : i nl ( vec_len [String] . blk lines )
+        : ~ i li 0
+        ~ < li nl {
+            : LlBrCond bc ( ll_br_cond ( string_data ( vec_at [String] . blk lines li ) ) )
+            ? & & . bc ok ( string_starts_with . bc t_lab `then_` ) ( string_starts_with . bc e_lab `else_` ) {
+                : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
+                : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
+                // Forward reach from ti (index > bi) and ei (index > bi)
+                : ( Vec b ) rt ( vec_new [b] )
+                : ( Vec b ) re ( vec_new [b] )
+                : ~ i k 0
+                ~ < k nb { ( vec_push [b] rt F ) ( vec_push [b] re F ) = k + k 1 }
+                : ( Vec i ) todo ( vec_new [i] )
+                ? > ti bi { ( vec_push [i] todo ti ) } {}
+                ~ > ( vec_len [i] todo ) 0 {
+                    : i cur ?? ( vec_pop [i] todo ) { T x → x F → -1 }
+                    ? & > cur bi ! ( vec_at [b] rt cur ) {
+                        ( vec_set [b] rt cur T )
+                        : ( Vec i ) sc ( vec_at [( Vec i )] succs cur )
+                        : i ns ( vec_len [i] sc )
+                        : ~ i si 0
+                        ~ < si ns { ( vec_push [i] todo ( vec_at [i] sc si ) ) = si + si 1 }
+                    } {}
+                }
+                ? > ei bi { ( vec_push [i] todo ei ) } {}
+                ~ > ( vec_len [i] todo ) 0 {
+                    : i cur ?? ( vec_pop [i] todo ) { T x → x F → -1 }
+                    ? & > cur bi ! ( vec_at [b] re cur ) {
+                        ( vec_set [b] re cur T )
+                        : ( Vec i ) sc ( vec_at [( Vec i )] succs cur )
+                        : i ns ( vec_len [i] sc )
+                        : ~ i si 0
+                        ~ < si ns { ( vec_push [i] todo ( vec_at [i] sc si ) ) = si + si 1 }
+                    } {}
+                }
+                : ( Vec i ) t_only ( vec_new [i] )
+                : ( Vec i ) e_only ( vec_new [i] )
+                = k 0
+                ~ < k nb {
+                    ? & ( vec_at [b] rt k ) ! ( vec_at [b] re k ) { ( vec_push [i] t_only k ) } {}
+                    ? & ( vec_at [b] re k ) ! ( vec_at [b] rt k ) { ( vec_push [i] e_only k ) } {}
+                    = k + k 1
+                }
+                ( vec_push [( Vec i )] out t_only )
+                ( vec_push [( Vec i )] out e_only )
+            } {}
+            = li + li 1
+        }
+        = bi + bi 1
+    }
+    ^ out
+}
+
+@ __tv_frame_local TvPtrInfo pi s p ( Vec String ) seen → b {
+    : i pn ( nurl_str_len p )
+    ? == pn 0 { ^ F } {}
+    : ( Slice u ) pt ( slice_of_str p )
+    ? != ( slice_byte pt 0 ) 37 { ^ F } {}
+    : i ns ( vec_len [String] seen )
+    : ~ i si 0
+    ~ < si ns {
+        ? ( nc_is ( vec_at [String] seen si ) p ) { ^ F } {}
+        = si + si 1
+    }
+    : i di ( ll_map_get . pi def_idx p )
+    ? < di 0 { ^ F } {}
+    : String d ( string_clone ( vec_at [String] . pi def_rhs di ) )
+    ? ( string_starts_with d `alloca ` ) { ^ T } {}
+    ( vec_push [String] seen ( string_from p ) )
+    : ~ b res F
+    ? ( string_starts_with d `getelementptr ` ) {
+        : ( Slice u ) dt ( slice_of_str ( string_data d ) )
+        : ~ i off 14
+        ? ( ll_at dt off `inbounds ` ) { = off + off 9 } {}
+        : ( Vec String ) ops ( ll_split_top dt off ( slice_len [u] dt ) )
+        ? > ( vec_len [String] ops ) 1 {
+            : String base ( ll_arg_value ( string_data ( vec_at [String] ops 1 ) ) )
+            = res ( __tv_frame_local pi ( string_data base ) seen )
+        } {}
+    } {
+        ? | ( string_starts_with d `bitcast ` ) ( string_starts_with d `addrspacecast ` ) {
+            ?? ( string_index_of d ` to ` ) {
+                T ti → {
+                    : String pre ( string_substr d 0 ti )
+                    : String src ( ll_last_word ( string_data pre ) )
+                    ? ( ll_is_reg ( string_data src ) ) {
+                        = res ( __tv_frame_local pi ( string_data src ) seen )
+                    } {}
+                }
+                F → {}
+            }
+        } {}
+    }
+    : ?String _pop ( vec_pop [String] seen )
+    ^ res
+}
+
+// D0d: check never-moved call temporaries. Returns empty string if ok, else mismatch message.
+@ __tv_check_temps LlFn f LlMod m TvCtx ctx TvPtrInfo pi → String {
+    : i nt ( vec_len [TvProtTemp] . ctx prot_temps )
+    : ~ i ti 0
+    ~ < ti nt {
+        : TvProtTemp pt ( vec_at [TvProtTemp] . ctx prot_temps ti )
+        ? ( string_eq . pt fn_name . f name ) {
+            : String c1 ( string_from `@__nurl_fn.` )
+            ( string_push_str c1 ( string_data . pt callee ) )
+            : String c2 ( string_from `@` )
+            ( string_push_str c2 ( string_data . pt callee ) )
+            : ~ String reg ( string_new )
+            : ~ i pass 0
+            ~ & < pass 2 == 0 ( string_len reg ) {
+                : s cand ? == pass 0 ( string_data c1 ) ( string_data c2 )
+                : ( Vec String ) hits ( vec_new [String] )
+                : i nl ( vec_len [String] . pi all_lines )
+                : ~ i li 0
+                ~ < li nl {
+                    : LlCall pc ( ll_parse_call ( string_data ( vec_at [String] . pi all_lines li ) ) )
+                    ? & . pc has_callee ( nc_is . pc callee cand ) {
+                        ( vec_push [String] hits ( string_clone . pc res ) )
+                    } {}
+                    = li + li 1
+                }
+                ? > ( vec_len [String] hits ) 0 {
+                    ? & == ( vec_len [String] hits ) . pt n & >= . pt k 1 <= . pt k . pt n {
+                        = reg ( string_clone ( vec_at [String] hits - . pt k 1 ) )
+                    } {}
+                    = pass 2
+                } {
+                    = pass + pass 1
+                }
+            }
+            ? > ( string_len reg ) 0 {
+                // Propagate non-cloning cloneif/cloneifk aliases to fixpoint
+                : ( HashMap String i ) regs_map ( map_new [String i] )
+                : ( Vec String ) regs_list ( vec_new [String] )
+                ( ll_map_set regs_map ( string_data reg ) 1 )
+                ( vec_push [String] regs_list ( string_clone reg ) )
+                : ~ b grew T
+                : i nl ( vec_len [String] . pi all_lines )
+                ~ grew {
+                    = grew F
+                    : ~ i li 0
+                    ~ < li nl {
+                        : s ln ( string_data ( vec_at [String] . pi all_lines li ) )
+                        : ~ i ki 0
+                        ~ < ki 2 {
+                            : LlClone mc ( ll_cloneif ln == ki 1 )
+                            ? == . mc status 1 {
+                                : ~ b nocl F
+                                ? == ki 1 {
+                                    : i kv ( ll_map_get . m consts ( string_data . mc key ) )
+                                    ? == kv 0 { = nocl T } {}
+                                    ? | ( nc_is . mc cond `false` ) ( nc_is . mc cond `0` ) { = nocl T } {}
+                                } {
+                                    ? | ( nc_is . mc cond `false` ) ( nc_is . mc cond `0` ) { = nocl T } {}
+                                }
+                                ? & & nocl ( ll_map_has regs_map ( string_data . mc src ) ) ! ( ll_map_has regs_map ( string_data . mc res ) ) {
+                                    ( ll_map_set regs_map ( string_data . mc res ) 1 )
+                                    ( vec_push [String] regs_list ( string_clone . mc res ) )
+                                    = grew T
+                                } {}
+                            } {}
+                            = ki + ki 1
+                        }
+                        = li + li 1
+                    }
+                }
+                // Check uses of any reg in regs_list
+                : ~ i li 0
+                ~ < li nl {
+                    : String ln ( string_clone ( vec_at [String] . pi all_lines li ) )
+                    : s ls ( string_data ln )
+                    : ~ b hit F
+                    : i nr ( vec_len [String] regs_list )
+                    : ~ i ri 0
+                    ~ & < ri nr ! hit {
+                        ? ( ll_has_reg_tok ls ( string_data ( vec_at [String] regs_list ri ) ) ) { = hit T } {}
+                        = ri + ri 1
+                    }
+                    ? hit {
+                        : LlClone c0 ( ll_cloneif ls F )
+                        : LlClone c1c ( ll_cloneif ls T )
+                        ? & != . c0 status 1 != . c1c status 1 {
+                            : ~ String how ( string_new )
+                            : LlCall pc ( ll_parse_call ls )
+                            ? & & . pc has_callee . pc has_args & ! ( string_starts_with . pc callee `@__dropifv_` ) ! ( string_starts_with . pc callee `@__dropif_` ) {
+                                ? ( string_starts_with . pc callee `@` ) {
+                                    : String cn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
+                                    : i si ( ll_map_get . ctx sink_of ( string_data cn ) )
+                                    ? & >= si 0 == ( vec_at [i] . ctx sink_arity si ) ( vec_len [String] . pc arg_regs ) {
+                                        : ( Vec i ) sidxs ( vec_at [( Vec i )] . ctx sink_idxs si )
+                                        : i nsi ( vec_len [i] sidxs )
+                                        : ~ i j 0
+                                        ~ < j nsi {
+                                            : i ai ( vec_at [i] sidxs j )
+                                            ? < ai ( vec_len [String] . pc arg_regs ) {
+                                                : s ar ( string_data ( vec_at [String] . pc arg_regs ai ) )
+                                                ? & > ( nurl_str_len ar ) 0 ( ll_map_has regs_map ar ) {
+                                                    = how ( string_from `to a 'sink' / 'keeps' parameter of ` )
+                                                    ( string_push_str how ( string_data . pc callee ) )
+                                                } {}
+                                            } {}
+                                            = j + j 1
+                                        }
+                                    } {}
+                                } {}
+                            } {
+                                : LlRet mr ( ll_parse_ret ls )
+                                ? & . mr is_ret & > ( string_len . mr val_reg ) 0 ( ll_map_has regs_map ( string_data . mr val_reg ) ) {
+                                    = how ( string_from `by 'ret'` )
+                                } {
+                                    : LlInsert mi ( ll_insertvalue ls )
+                                    ? & . mi ok & > ( string_len . mi elt_reg ) 0 ( ll_map_has regs_map ( string_data . mi elt_reg ) ) {
+                                        = how ( string_from `moved into an aggregate` )
+                                    } {
+                                        : LlStore ms ( ll_parse_store ls )
+                                        ? & == . ms status 1 ( ll_map_has regs_map ( string_data . ms val ) ) {
+                                            : ( Vec String ) fl_seen ( vec_new [String] )
+                                            ? ! ( __tv_frame_local pi ( string_data . ms ptr ) fl_seen ) {
+                                                = how ( string_from `stored into memory not the frame's (` )
+                                                ( string_push_str how ( string_data . ms ptr ) )
+                                                ( string_push_char how 41 )
+                                            } {}
+                                        } {}
+                                    }
+                                }
+                            }
+                            ? > ( string_len how ) 0 {
+                                : String msg ( string_from `mismatch: ` )
+                                ( string_push_str msg ( string_data . f name ) )
+                                ( string_push_char msg 32 )
+                                ( string_push_str msg ( string_data reg ) )
+                                ( string_push_str msg ` (` )
+                                ( string_push_str msg ( string_data . pt var_name ) )
+                                ( string_push_str msg `, the result of call ` )
+                                ( string_push_int msg . pt k )
+                                ( string_push_str msg ` of ` )
+                                ( string_push_int msg . pt n )
+                                ( string_push_str msg ` to ` )
+                                ( string_push_str msg ( string_data . pt callee ) )
+                                ( string_push_str msg `) is never moved in the core IR, but the LLVM hands it on ` )
+                                ( string_push_str msg ( string_data how ) )
+                                ^ msg
+                            } {}
+                        } {}
+                    } {}
+                    = li + li 1
+                }
+            } {}
+        } {}
+        = ti + ti 1
+    }
+    ^ ( string_new )
+}
+
+// ── Insertvalue field-chain tracking ─────────────────────────────────
+
+// Does idx key `a` equal or prefix `b`, or `b` prefix `a` (comma-separated indices)?
+@ __tv_idx_overlap s a s b → b {
+    : i na ( nurl_str_len a )
+    : i nb ( nurl_str_len b )
+    ? | == na 0 == nb 0 { ^ F } {}
+    : i mn ? < na nb na nb
+    : ( Slice u ) ta ( slice_of_str a )
+    : ( Slice u ) tb ( slice_of_str b )
+    : ~ i k 0
+    ~ < k mn {
+        ? != ( slice_byte ta k ) ( slice_byte tb k ) { ^ F } {}
+        = k + k 1
+    }
+    ? == na nb { ^ T } {}
+    ? < na nb { ^ == ( slice_byte tb na ) 44 } {}
+    ^ == ( slice_byte ta nb ) 44
+}
+
+// ── Per-block metadata carried alongside `TvAbs` ─────────────────────
+
+: TvMeta {
+    // known flag value per tracked alloca slot: -1 unknown, 0 false, 1 true
+    ( Vec i ) flag_v
+    // fresh_put per tracked alloca slot (store before load/flag-set)
+    ( Vec b ) fresh_put
+    // pending store source slot per tracked alloca slot (-2 none, -1 fresh, >=0 slot)
+    ( Vec i ) pend_src
+    // whether pending store came from a call result
+    ( Vec b ) pend_call
+    // whether each tracked alloca slot has unk_src / maybe_early
+    ( Vec b ) slot_unk
+    ( Vec b ) slot_mearly
+    // journal registered flag name per tracked alloca slot (empty if not journaled)
+    ( Vec String ) jr_flag
+    // extra carried member slots for an unconditional slot holding an aggregate
+    ( Vec ( Vec i ) ) slot_members
+    // known bool for non-drop-flag i1 allocas: name -> 0/1
+    ( HashMap String i ) nflag_v
+    // known bool for i1 registers: reg -> 0/1
+    ( HashMap String i ) reg_bool
+    // tracked alloca slot index from which an i1 register was loaded: reg -> slot
+    ( HashMap String i ) reg_fsrc
+    // slot index in TvAbs holding a register's value: reg -> slot
+    ( HashMap String i ) reg_slot
+    // possible-clone registers
+    ( HashMap String i ) reg_maybe
+    // aggregate register -> index in agg_lists
+    ( HashMap String i ) agg_of
+    ( Vec ( Vec i ) ) agg_lists
+    // borrowed-only alloca slot -> param slot index
+    ( HashMap String i ) bor_val
+    // a register's virtual slot (decimal) cleared when its value moved into
+    // a slot -> that slot: a use of the register reads it there
+    ( HashMap String i ) moved_to
+    // slots (decimal) whose value a callee kept (`keeps=`, not `sink=`):
+    // read later while the keeper may still hold it
+    ( HashMap String i ) kept
+}
+
+@ __tv_clone_i_vec ( Vec i ) v → ( Vec i ) {
+    : ( Vec i ) o ( vec_new [i] )
+    : i n ( vec_len [i] v )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] o ( vec_at [i] v k ) ) = k + k 1 }
+    ^ o
+}
+
+@ __tv_clone_b_vec ( Vec b ) v → ( Vec b ) {
+    : ( Vec b ) o ( vec_new [b] )
+    : i n ( vec_len [b] v )
+    : ~ i k 0
+    ~ < k n { ( vec_push [b] o ( vec_at [b] v k ) ) = k + k 1 }
+    ^ o
+}
+
+@ __tv_clone_s_vec ( Vec String ) v → ( Vec String ) {
+    : ( Vec String ) o ( vec_new [String] )
+    : i n ( vec_len [String] v )
+    : ~ i k 0
+    ~ < k n { ( vec_push [String] o ( string_clone ( vec_at [String] v k ) ) ) = k + k 1 }
+    ^ o
+}
+
+@ __tv_clone_map ( HashMap String i ) m → ( HashMap String i ) {
+    : ( HashMap String i ) o ( map_new [String i] )
+    : ( Vec String ) ks ( map_keys [String i] m )
+    : i n ( vec_len [String] ks )
+    : ~ i k 0
+    ~ < k n {
+        : s key ( string_data ( vec_at [String] ks k ) )
+        ( ll_map_set o key ( ll_map_get m key ) )
+        = k + k 1
+    }
+    ^ o
+}
+
+@ __tv_meta_init i n_alloca → TvMeta {
+    : ( Vec i ) fv ( vec_new [i] )
+    : ( Vec b ) fp ( vec_new [b] )
+    : ( Vec i ) ps ( vec_new [i] )
+    : ( Vec b ) pc ( vec_new [b] )
+    : ( Vec b ) su ( vec_new [b] )
+    : ( Vec b ) sm ( vec_new [b] )
+    : ( Vec String ) jf ( vec_new [String] )
+    : ( Vec ( Vec i ) ) smb ( vec_new [( Vec i )] )
+    : ~ i k 0
+    ~ < k n_alloca {
+        ( vec_push [i] fv -1 )
+        ( vec_push [b] fp F )
+        ( vec_push [i] ps -2 )
+        ( vec_push [b] pc F )
+        ( vec_push [b] su F )
+        ( vec_push [b] sm F )
+        ( vec_push [String] jf ( string_new ) )
+        ( vec_push [( Vec i )] smb ( vec_new [i] ) )
+        = k + k 1
+    }
+    ^ @ TvMeta {
+        fv fp ps pc su sm jf smb
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( vec_new [( Vec i )] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+    }
+}
+
+@ __tv_meta_clone TvMeta m → TvMeta {
+    : i nmb ( vec_len [( Vec i )] . m slot_members )
+    : ( Vec ( Vec i ) ) smb ( vec_new [( Vec i )] )
+    : ~ i k 0
+    ~ < k nmb { ( vec_push [( Vec i )] smb ( __tv_clone_i_vec ( vec_at [( Vec i )] . m slot_members k ) ) ) = k + k 1 }
+    : i nag ( vec_len [( Vec i )] . m agg_lists )
+    : ( Vec ( Vec i ) ) agl ( vec_new [( Vec i )] )
+    = k 0
+    ~ < k nag { ( vec_push [( Vec i )] agl ( __tv_clone_i_vec ( vec_at [( Vec i )] . m agg_lists k ) ) ) = k + k 1 }
+    ^ @ TvMeta {
+        ( __tv_clone_i_vec . m flag_v )
+        ( __tv_clone_b_vec . m fresh_put )
+        ( __tv_clone_i_vec . m pend_src )
+        ( __tv_clone_b_vec . m pend_call )
+        ( __tv_clone_b_vec . m slot_unk )
+        ( __tv_clone_b_vec . m slot_mearly )
+        ( __tv_clone_s_vec . m jr_flag )
+        smb
+        ( __tv_clone_map . m nflag_v )
+        ( __tv_clone_map . m reg_bool )
+        ( __tv_clone_map . m reg_fsrc )
+        ( __tv_clone_map . m reg_slot )
+        ( __tv_clone_map . m reg_maybe )
+        ( __tv_clone_map . m agg_of )
+        agl
+        ( __tv_clone_map . m bor_val )
+        ( __tv_clone_map . m moved_to )
+        ( __tv_clone_map . m kept )
+    }
+}
+
+// Merge metadata `b` into `a` at a CFG join point. Returns T if `a` changed.
+@ __tv_meta_join TvMeta a TvMeta b → b {
+    : ~ b chg F
+    : i na ( vec_len [i] . a flag_v )
+    : ~ i k 0
+    ~ < k na {
+        : i fa ( vec_at [i] . a flag_v k )
+        : i fb ( vec_at [i] . b flag_v k )
+        ? & >= fa 0 != fa fb {
+            ( vec_set [i] . a flag_v k -1 )
+            = chg T
+        } {}
+        ? & ( vec_at [b] . b slot_unk k ) ! ( vec_at [b] . a slot_unk k ) {
+            ( vec_set [b] . a slot_unk k T )
+            = chg T
+        } {}
+        ? & ( vec_at [b] . b slot_mearly k ) ! ( vec_at [b] . a slot_mearly k ) {
+            ( vec_set [b] . a slot_mearly k T )
+            = chg T
+        } {}
+        ? & ( vec_at [b] . a fresh_put k ) ! ( vec_at [b] . b fresh_put k ) {
+            ( vec_set [b] . a fresh_put k F )
+            = chg T
+        } {}
+        = k + k 1
+    }
+    // Intersect known non-drop-flag bools
+    : ( Vec String ) nks ( map_keys [String i] . a nflag_v )
+    : i nn ( vec_len [String] nks )
+    = k 0
+    ~ < k nn {
+        : s ky ( string_data ( vec_at [String] nks k ) )
+        : i va ( ll_map_get . a nflag_v ky )
+        : i vb ( ll_map_get . b nflag_v ky )
+        ? != va vb {
+            ( ll_map_del . a nflag_v ky )
+            = chg T
+        } {}
+        = k + k 1
+    }
+    // Union kept
+    : ( Vec String ) kpk ( map_keys [String i] . b kept )
+    : i nkp ( vec_len [String] kpk )
+    = k 0
+    ~ < k nkp {
+        : s ky ( string_data ( vec_at [String] kpk k ) )
+        ? ! ( ll_map_has . a kept ky ) {
+            ( ll_map_set . a kept ky 1 )
+            = chg T
+        } {}
+        = k + k 1
+    }
+    // Intersect moved_to
+    : ( Vec String ) mvk ( map_keys [String i] . a moved_to )
+    : i nmv ( vec_len [String] mvk )
+    = k 0
+    ~ < k nmv {
+        : s ky ( string_data ( vec_at [String] mvk k ) )
+        ? != ( ll_map_get . a moved_to ky ) ( ll_map_get . b moved_to ky ) {
+            ( ll_map_del . a moved_to ky )
+            = chg T
+        } {}
+        = k + k 1
+    }
+    // Intersect reg_bool
+    : ( Vec String ) rks ( map_keys [String i] . a reg_bool )
+    : i nr ( vec_len [String] rks )
+    = k 0
+    ~ < k nr {
+        : s ky ( string_data ( vec_at [String] rks k ) )
+        : i va ( ll_map_get . a reg_bool ky )
+        : i vb ( ll_map_get . b reg_bool ky )
+        ? != va vb {
+            ( ll_map_del . a reg_bool ky )
+            = chg T
+        } {}
+        = k + k 1
+    }
+    // Union reg_maybe
+    : ( Vec String ) mks ( map_keys [String i] . b reg_maybe )
+    : i nm ( vec_len [String] mks )
+    = k 0
+    ~ < k nm {
+        : s ky ( string_data ( vec_at [String] mks k ) )
+        ? ! ( ll_map_has . a reg_maybe ky ) {
+            ( ll_map_set . a reg_maybe ky 1 )
+            = chg T
+        } {}
+        = k + k 1
+    }
+    // Union reg_slot for live SSA registers defined before the join
+    : ( Vec String ) sks ( map_keys [String i] . b reg_slot )
+    : i ns ( vec_len [String] sks )
+    = k 0
+    ~ < k ns {
+        : s ky ( string_data ( vec_at [String] sks k ) )
+        ? ! ( ll_map_has . a reg_slot ky ) {
+            ( ll_map_set . a reg_slot ky ( ll_map_get . b reg_slot ky ) )
+            = chg T
+        } {}
+        = k + k 1
+    }
+    // Union agg_of for live SSA aggregates
+    : ( Vec String ) aks ( map_keys [String i] . b agg_of )
+    : i nag ( vec_len [String] aks )
+    = k 0
+    ~ < k nag {
+        : s ky ( string_data ( vec_at [String] aks k ) )
+        ? ! ( ll_map_has . a agg_of ky ) {
+            : i bi_ag ( ll_map_get . b agg_of ky )
+            : i ai_ag ( vec_len [( Vec i )] . a agg_lists )
+            ( vec_push [( Vec i )] . a agg_lists ( __tv_clone_i_vec ( vec_at [( Vec i )] . b agg_lists bi_ag ) ) )
+            ( ll_map_set . a agg_of ky ai_ag )
+            = chg T
+        } {}
+        = k + k 1
+    }
+    ^ chg
+}
+
+// ── Helper to build error / unsupported / trivial results ────────────
+
+@ __tv_res_unsup s name s why → TvFnRes {
+    : String msg ( string_from name )
+    ( string_push_str msg `: ` )
+    ( string_push_str msg why )
+    ^ @ TvFnRes { ( string_from name ) 1 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) }
+}
+
+@ __tv_res_mis s name s why → TvFnRes {
+    : String msg ( string_from `mismatch: ` )
+    ( string_push_str msg name )
+    ( string_push_char msg 32 )
+    ( string_push_str msg why )
+    ^ @ TvFnRes { ( string_from name ) 2 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) }
+}
+
+@ __tv_res_trivial s name b jn → TvFnRes {
+    : ( Vec TvBlock ) cfg ( vec_new [TvBlock] )
+    ( vec_push [TvBlock] cfg @ TvBlock { ( vec_new [TvOp] ) ( vec_new [i] ) T } )
+    : ( Vec TvAbs ) invs ( vec_new [TvAbs] )
+    ( vec_push [TvAbs] invs ( tv_abs_init 0 ) )
+    ^ @ TvFnRes { ( string_from name ) 0 ( string_new ) jn 0 cfg invs }
+}
+
+// Allocate or fetch a virtual slot for an SSA register `reg`.
+@ __tv_get_vslot ( HashMap String i ) vslot_map inout i total_slots s reg TvAbs abs → i {
+    : i ex ( ll_map_get vslot_map reg )
+    ? >= ex 0 {
+        ( tv_abs_pad abs total_slots )
+        ^ ex
+    } {}
+    : i idx total_slots
+    = total_slots + total_slots 1
+    ( ll_map_set vslot_map reg idx )
+    ( tv_abs_pad abs total_slots )
+    ^ idx
+}
+
+// Check if any active aggregate in `meta` (that is still live) references slot `s`.
+@ __tv_slot_in_live_agg TvMeta meta i s ( HashMap String i ) live_out → b {
+    : ( Vec String ) aks ( map_keys [String i] . meta agg_of )
+    : i n ( vec_len [String] aks )
+    : ~ i k 0
+    ~ < k n {
+        : s rk ( string_data ( vec_at [String] aks k ) )
+        ? ( ll_map_has live_out rk ) {
+            : i ai ( ll_map_get . meta agg_of rk )
+            ? & >= ai 0 ( tv_vec_has_i ( vec_at [( Vec i )] . meta agg_lists ai ) s ) { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// A use of tracked register `reg` (AGORA-1017 review): the value it holds
+// must not have been released or handed on, so the model reads it (`read`
+// on its virtual slot, which Lean checks too). F when it may be released.
+@ __tv_use_read inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → b {
+    : i vs ( ll_map_get . meta reg_slot reg )
+    ? < vs 0 { ^ T } {}
+    : TvOp rop @ TvOp { OP_READ vs 0 }
+    ? ( tv_step_abs abs rop ) {
+        ( vec_push [TvOp] ops rop )
+        ^ T
+    } {}
+    // Cleared: the value moved into a slot, and the register is one more
+    // name of it. Its block is released when that slot's is (the domain has
+    // no alias state, so this check is the extractor's, not Lean's).
+    ? == ( vec_at [i] . abs sk vs ) SS_CLEARED {
+        : String vk ( string_new )
+        ( string_push_int vk vs )
+        : i mt ( ll_map_get . meta moved_to ( string_data vk ) )
+        // no link (the slot was written again, or two paths disagree): the
+        // model cannot tell whether the block is still there
+        ? < mt 0 { ^ F } {}
+        // the slot the value moved into must still hold it readably: moved
+        // on again (cleared) is as unknown as released
+        : TvOp mrop @ TvOp { OP_READ mt 0 }
+        ? ! ( tv_step_abs abs mrop ) { ^ F } {}
+        ( vec_push [TvOp] ops mrop )
+        ^ T
+    } {}
+    ^ F
+}
+
+// The tracked slot register `reg`'s value was loaded from, through clones
+// that may not have cloned (`__nurl_cloneif*`): -1 when none.
+@ __tv_load_slot TvPtrInfo pi ( HashMap String i ) slot_idx s reg i depth → i {
+    ? > depth 8 { ^ -1 } {}
+    : i di ( ll_map_get . pi def_idx reg )
+    ? < di 0 { ^ -1 } {}
+    : s d ( string_data ( vec_at [String] . pi def_rhs di ) )
+    : String fw ( ll_first_word d )
+    ? ( nc_is fw `load` ) {
+        : String ln ( string_from `%x = ` )
+        ( string_push_str ln d )
+        : LlLoad pl ( ll_parse_load ( string_data ln ) )
+        ? != . pl status 1 { ^ -1 } {}
+        ^ ( ll_map_get slot_idx ( string_data . pl ptr ) )
+    } {}
+    : LlCall c ( ll_parse_call d )
+    ? & & . c has_args ( string_starts_with . c callee `@__nurl_cloneif` ) > ( vec_len [String] . c arg_regs ) 0 {
+        : String src ( string_clone ( vec_at [String] . c arg_regs - ( vec_len [String] . c arg_regs ) 1 ) )
+        ^ ( __tv_load_slot pi slot_idx ( string_data src ) + depth 1 )
+    } {}
+    ^ -1
+}
+
+@ __tv_is_kept TvMeta meta i si → b {
+    : String k ( string_new )
+    ( string_push_int k si )
+    ^ ( ll_map_has . meta kept ( string_data k ) )
+}
+
+// The slot virtual slot `vs`'s value moved into (`moved_to`), or -1.
+@ __tv_moved_slot_of TvMeta meta i vs → i {
+    : String vk ( string_new )
+    ( string_push_int vk vs )
+    ^ ( ll_map_get . meta moved_to ( string_data vk ) )
+}
+
+// Forget every `moved_to` link into slot `si` (it is written again), and
+// that a callee kept its value.
+@ __tv_moved_forget TvMeta meta i si → v {
+    ? > ( map_len [String i] . meta kept ) 0 {
+        : String sk ( string_new )
+        ( string_push_int sk si )
+        ( ll_map_del . meta kept ( string_data sk ) )
+    } {}
+    ? == ( map_len [String i] . meta moved_to ) 0 { ^ } {}
+    : ( Vec String ) ks ( map_keys [String i] . meta moved_to )
+    : i n ( vec_len [String] ks )
+    : ~ i k 0
+    ~ < k n {
+        : s ky ( string_data ( vec_at [String] ks k ) )
+        ? == ( ll_map_get . meta moved_to ky ) si { ( ll_map_del . meta moved_to ky ) } {}
+        = k + k 1
+    }
+}
+
+// The slot holding the value of virtual slot `vs`: `vs` itself, or, when
+// its value moved into a slot (cleared, `moved_to`), that slot.
+@ __tv_moved_slot TvAbs abs TvMeta meta i vs → i {
+    ? < vs 0 { ^ vs } {}
+    ? != ( vec_at [i] . abs sk vs ) SS_CLEARED { ^ vs } {}
+    : String vk ( string_new )
+    ( string_push_int vk vs )
+    : i mt ( ll_map_get . meta moved_to ( string_data vk ) )
+    ? < mt 0 { ^ vs } {}
+    ^ mt
+}
+
+@ __tv_moved_to TvMeta meta i vs i si → v {
+    : String vk ( string_new )
+    ( string_push_int vk vs )
+    ( ll_map_set . meta moved_to ( string_data vk ) si )
+}
+
+// Does register `reg` point into memory a tracked value or slot owns? It is
+// followed back through `extractvalue`, `getelementptr`, casts, `load`,
+// `phi` and `select` (not through calls: a call's result is its own).
+@ __tv_derives_tracked TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx s reg ( HashMap String i ) seen i depth → b {
+    ? ! ( ll_is_reg reg ) { ^ F } {}
+    // a register already walked adds no source (a phi cycle); `seen` bounds
+    // the walk, the depth only the recursion (fail closed past it)
+    ? ( ll_map_has seen reg ) { ^ F } {}
+    ? > depth 4096 { ^ T } {}
+    ( ll_map_set seen reg 1 )
+    ? | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) ( ll_map_has slot_idx reg ) { ^ T } {}
+    : i di ( ll_map_get . pi def_idx reg )
+    ? < di 0 { ^ F } {}
+    : String d ( string_trim ( vec_at [String] . pi def_rhs di ) )
+    : String fw ( ll_first_word ( string_data d ) )
+    : b through | | | ( nc_is fw `extractvalue` ) ( nc_is fw `getelementptr` ) | ( nc_is fw `bitcast` ) ( nc_is fw `addrspacecast` )
+    | | ( nc_is fw `load` ) ( nc_is fw `phi` ) | ( nc_is fw `select` ) | ( nc_is fw `inttoptr` ) ( nc_is fw `ptrtoint` )
+    ? ! through { ^ F } {}
+    : ( Vec String ) rgs ( vec_new [String] )
+    ( ll_find_regs ( string_data d ) rgs )
+    : i nr ( vec_len [String] rgs )
+    : ~ i k 0
+    ~ < k nr {
+        ? ( __tv_derives_tracked pi meta slot_idx ( string_data ( vec_at [String] rgs k ) ) seen + depth 1 ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The register a temporary's value was first named by: `res` of a clone
+// that did not clone is its source's value (`tmp_alias`).
+@ __tv_tmp_root ( HashMap String i ) tmp_alias ( Vec String ) tmp_src s reg → String {
+    : ~ String r ( string_from reg )
+    : ~ i hops 0
+    ~ < hops 16 {
+        : i ai ( ll_map_get tmp_alias ( string_data r ) )
+        ? < ai 0 { ^ r } {}
+        = r ( string_clone ( vec_at [String] tmp_src ai ) )
+        = hops + hops 1
+    }
+    ^ r
+}
+
+// A temporary (AGORA-1017 review): the result of a call whose summary says it
+// is a fresh owned value, never stored into a slot. The model takes it up at
+// its first release or hand-on: its virtual slot gets a block (`new`) when
+// it has none yet, and the release or hand-on acts on it; a second one finds
+// it released, and a use after it reads a released value. The slot is reset
+// (`put`) where the call defines the register again (a loop). -1: `reg` is
+// not a temporary the model can track.
+@ __tv_tmp_slot TvCtx ctx TvPtrInfo pi ( HashMap String i ) vslot_map inout i total_slots ( HashMap String i ) tmp_alias ( Vec String ) tmp_src ( HashMap String i ) tmp_roots inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → i {
+    : String root ( __tv_tmp_root tmp_alias tmp_src reg )
+    : i di ( ll_map_get . pi def_idx ( string_data root ) )
+    ? < di 0 { ^ -1 } {}
+    : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
+    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ -1 } {}
+    : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
+    ? ! ( ll_map_has . ctx ret_fresh ( string_data cn ) ) { ^ -1 } {}
+    : i vs ( __tv_get_vslot vslot_map total_slots ( string_data root ) abs )
+    ( ll_map_set tmp_roots ( string_data root ) 1 )
+    ? == ( vec_at [i] . abs sk vs ) SS_EMPTY {
+        : TvOp nop @ TvOp { OP_NEW vs 0 }
+        ? ! ( tv_step_abs abs nop ) { ^ -1 } {}
+        ( vec_push [TvOp] ops nop )
+    } {}
+    ( ll_map_set . meta reg_slot ( string_data root ) vs )
+    ( ll_map_set . meta reg_slot reg vs )
+    // every other name of the value reads the same slot
+    : ( Vec String ) aks ( map_keys [String i] tmp_alias )
+    : i nak ( vec_len [String] aks )
+    : ~ i k 0
+    ~ < k nak {
+        : s ak ( string_data ( vec_at [String] aks k ) )
+        ? ( nc_is ( __tv_tmp_root tmp_alias tmp_src ak ) ( string_data root ) ) { ( ll_map_set . meta reg_slot ak vs ) } {}
+        = k + k 1
+    }
+    ^ vs
+}
+
+// A bool operand's known value: 1, 0, or -1 when not known.
+@ __tv_bool_of TvMeta meta s w → i {
+    ? | != 0 ( nurl_str_eq w `true` ) != 0 ( nurl_str_eq w `1` ) { ^ 1 } {}
+    ? | != 0 ( nurl_str_eq w `false` ) != 0 ( nurl_str_eq w `0` ) { ^ 0 } {}
+    ^ ( ll_map_get . meta reg_bool w )
+}
+
+// ── Main per-function checker & `D.FnCFG` extractor ──────────────────
+
+@ tv_check_fn LlFn f LlMod m TvCtx ctx b journal → TvFnRes {
+    : s fname ( string_data . f name )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    ? == nb 0 { ^ ( __tv_res_trivial fname journal ) } {}
+
+    // Flatten lines & build ptr info / deflines / insertvalue chains
+    : ( HashMap String i ) local ( map_new [String i] )
+    : ( HashMap String i ) own_slots ( map_new [String i] )
+    : ( Vec String ) own_slot_list ( vec_new [String] )
+    : ( HashMap String i ) params_map ( map_new [String i] )
+    : i np ( vec_len [String] . f params )
+    : ~ i pi0 0
+    ~ < pi0 np {
+        ( ll_map_set params_map ( string_data ( vec_at [String] . f params pi0 ) ) pi0 )
+        = pi0 + pi0 1
+    }
+    : ( HashMap String i ) def_idx ( map_new [String i] )
+    : ( Vec String ) def_rhs ( vec_new [String] )
+    : ( Vec String ) def_op ( vec_new [String] )
+    : ( Vec String ) all_lines ( vec_new [String] )
+    : ( Vec String ) pti_srcs ( vec_new [String] )
+    : ~ b pti_unk F
+
+    // Static pre-checks (exact parity with tvdrops.py)
+    ? . f unread {
+        ^ ( __tv_res_unsup fname `a parameter list whose types are not read` )
+    } {}
+    : ~ i bi 0
+    ~ < bi nb {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : i nl ( vec_len [String] . blk lines )
+        : ~ i li 0
+        ~ < li nl {
+            : String l ( vec_at [String] . blk lines li )
+            : s ls ( string_data l )
+            ( vec_push [String] all_lines ( string_clone l ) )
+            ? & journal ( __tv_has_jraw l ) {
+                ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
+            } {}
+            : LlPair mcif ( ll_clearif ls )
+            : b const_cif & == . mcif status 1 ( ll_map_has . m consts ( string_data . mcif a ) )
+            ? & ! const_cif ( __tv_has_untracked l ) {
+                ^ ( __tv_res_unsup fname `a drop decided at run time` )
+            } {}
+            ? ( __tv_is_switch ls ) {
+                ^ ( __tv_res_unsup fname `a switch` )
+            } {}
+            // Fail-closed parse checks
+            : LlAlloca pa ( ll_parse_alloca ls )
+            : LlLoad pl ( ll_parse_load ls )
+            : LlStore ps ( ll_parse_store ls )
+            : LlPair pd ( ll_dropif ls )
+            : LlPair pdv ( ll_dropifv ls )
+            : LlClone pc0 ( ll_cloneif ls F )
+            : LlClone pc1 ( ll_cloneif ls T )
+            ? | | | == . pa status -1 == . pl status -1 | == . ps status -1 == . pd status -1
+            | == . pdv status -1 | == . pc0 status -1 == . pc1 status -1 {
+                ^ ( __tv_res_unsup fname `a line whose types are not read` )
+            } {}
+            ? & | | ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
+            | ( string_contains l `@__nurl_cloneif_` ) ( string_contains l `@__nurl_cloneifk_` )
+            & & == . pd status 0 == . pdv status 0 & == . pc0 status 0 == . pc1 status 0 {
+                ^ ( __tv_res_unsup fname `a release or clone not read` )
+            } {}
+            ? == . pa status 1 {
+                ( ll_map_set local ( string_data . pa reg ) 1 )
+                ? ( ll_owns_type m ( string_data . pa ty ) ) {
+                    ? ! ( ll_map_has own_slots ( string_data . pa reg ) ) {
+                        ( ll_map_set own_slots ( string_data . pa reg ) 1 )
+                        ( vec_push [String] own_slot_list ( string_clone . pa reg ) )
+                    } {}
+                } {}
+            } {}
+            // def_idx / def_rhs / def_op
+            : ( Slice u ) lt ( slice_of_str ls )
+            : ~ i rhs_st 0
+            ?? ( ll_lhs_reg lt rhs_st ) {
+                T lr → {
+                    : String rhs ( string_new )
+                    ( string_push_window rhs lt rhs_st - ( slice_len [u] lt ) rhs_st )
+                    ( ll_map_set def_idx ( string_data lr ) ( vec_len [String] def_rhs ) )
+                    : ~ String fw ( ll_first_word ( string_data rhs ) )
+                    ? | | ( nc_is fw `tail` ) ( nc_is fw `musttail` ) ( nc_is fw `notail` ) {
+                        : String rest_w ( string_trim ( string_substr rhs ( string_len fw ) - ( string_len rhs ) ( string_len fw ) ) )
+                        = fw ( ll_first_word ( string_data rest_w ) )
+                    } {}
+                    ( vec_push [String] def_rhs rhs )
+                    ( vec_push [String] def_op fw )
+                }
+                F → {}
+            }
+            // ptrtoint scan
+            ? ( string_contains l `ptrtoint` ) {
+                ?? ( string_index_of l ` to ` ) {
+                    T ti → {
+                        : String pre ( string_substr l 0 ti )
+                        : String src ( ll_last_word ( string_data pre ) )
+                        ? ( ll_is_ptr_val ( string_data src ) ) {
+                            ( vec_push [String] pti_srcs src )
+                        } {
+                            = pti_unk T
+                        }
+                    }
+                    F → { = pti_unk T }
+                }
+            } {}
+            = li + li 1
+        }
+        = bi + bi 1
+    }
+
+    : ( Vec i ) fpti_v ( vec_new [i] )
+    ( vec_push [i] fpti_v 0 )
+    : ( Vec i ) cyc_v ( vec_new [i] )
+    ( vec_push [i] cyc_v 0 )
+    : TvPtrInfo pinfo @ TvPtrInfo {
+        local params_map def_idx def_rhs all_lines pti_srcs pti_unk ( map_new [String i] ) fpti_v cyc_v
+    }
+
+    // D0d: check never-moved temporaries
+    : String tmis ( __tv_check_temps f m ctx pinfo )
+    ? > ( string_len tmis ) 0 {
+        ^ @ TvFnRes { ( string_from fname ) 2 tmis F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) }
+    } {}
+
+    // Collect `loads` (%r = load i1, %f), `pairs` (flag -> slot), `stored`, `jonly`
+    : ( HashMap String i ) load_f_idx ( map_new [String i] )
+    : ( Vec String ) load_f_ptr ( vec_new [String] )
+    : ( HashMap String i ) load_src_idx ( map_new [String i] )
+    : ( Vec String ) load_src_ptr ( vec_new [String] )
+    : ( HashMap String i ) stored ( map_new [String i] )
+    : i nall ( vec_len [String] . pinfo all_lines )
+    : ~ i li 0
+    ~ < li nall {
+        : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
+        : LlPair lf ( ll_load_flag ls )
+        ? == . lf status 1 {
+            ( ll_map_set load_f_idx ( string_data . lf a ) ( vec_len [String] load_f_ptr ) )
+            ( vec_push [String] load_f_ptr . lf b )
+        } {}
+        : LlLoad pl ( ll_parse_load ls )
+        ? == . pl status 1 {
+            ( ll_map_set load_src_idx ( string_data . pl reg ) ( vec_len [String] load_src_ptr ) )
+            ( vec_push [String] load_src_ptr . pl ptr )
+        } {}
+        : LlStore ps ( ll_parse_store ls )
+        ? == . ps status 1 {
+            ( ll_map_set stored ( string_data . ps ptr ) 1 )
+        } {}
+        = li + li 1
+    }
+
+    // Addresses that leave the function (AGORA-1017 review): a register used
+    // other than as the pointer of a load or a store, the slot or flag of a
+    // journal registration or forget, or the flag of `__nurl_clear_if`. A
+    // callee can set a drop flag whose address escapes, so such a flag is
+    // `unsupported` (below); a bool whose address escapes is never taken as
+    // known, so no branch is pruned and no clone decided on it.
+    : ( HashMap String i ) esc ( map_new [String i] )
+    // only i1 allocas matter: drop flags and the bools a branch may be pruned on
+    : ( HashMap String i ) i1_alloca ( map_new [String i] )
+    = li 0
+    ~ < li nall {
+        : String al ( vec_at [String] . pinfo all_lines li )
+        ? ( string_contains al `= alloca i1` ) {
+            : LlAlloca pa1 ( ll_parse_alloca ( string_data al ) )
+            ? & == . pa1 status 1 ( nc_is . pa1 ty `i1` ) { ( ll_map_set i1_alloca ( string_data . pa1 reg ) 1 ) } {}
+        } {}
+        = li + li 1
+    }
+    = li 0
+    ~ & < li nall > ( map_len [String i] i1_alloca ) 0 {
+        : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
+        // a line naming no i1 alloca is not read further
+        : ( Vec String ) rgs_q ( vec_new [String] )
+        ( ll_find_regs ls rgs_q )
+        : ~ b names_i1 F
+        : i nq ( vec_len [String] rgs_q )
+        : ~ i qi 0
+        ~ & < qi nq ! names_i1 {
+            ? ( ll_map_has i1_alloca ( string_data ( vec_at [String] rgs_q qi ) ) ) { = names_i1 T } {}
+            = qi + qi 1
+        }
+        ? names_i1 {
+            : ( Slice u ) lt ( slice_of_str ls )
+            : ~ i rhs_st 0
+            : String lhs_e ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }
+            : String rhs_e ( string_new )
+            ( string_push_window rhs_e lt rhs_st - ( slice_len [u] lt ) rhs_st )
+            : ( Vec String ) ok_regs ( vec_new [String] )
+            : String ew ( ll_first_word ( string_data rhs_e ) )
+            ? ( nc_is ew `load` ) {
+                : LlLoad el ( ll_parse_load ls )
+                ? == . el status 1 { ( vec_push [String] ok_regs ( string_clone . el ptr ) ) } {}
+            } {}
+            ? ( nc_is ew `store` ) {
+                : LlStore es ( ll_parse_store ls )
+                ? == . es status 1 { ( vec_push [String] ok_regs ( string_clone . es ptr ) ) } {}
+            } {}
+            ? ( string_contains rhs_e `@nurl_journal_` ) {
+                : LlPair ej ( ll_jpush2 ls )
+                ? == . ej status 1 {
+                    ( vec_push [String] ok_regs ( string_clone . ej a ) )
+                    ( vec_push [String] ok_regs ( string_clone . ej b ) )
+                } {}
+                ?? ( ll_jforget ls ) { T jf → ( vec_push [String] ok_regs jf ) F → {} }
+            } {}
+            ? ( string_contains rhs_e `@__nurl_clear_if` ) {
+                : LlPair ec ( ll_clearif ls )
+                ? == . ec status 1 { ( vec_push [String] ok_regs ( string_clone . ec b ) ) } {}
+            } {}
+            : ( Vec String ) rgs_e ( vec_new [String] )
+            ( ll_find_regs ( string_data rhs_e ) rgs_e )
+            : i nre ( vec_len [String] rgs_e )
+            : ~ i rei 0
+            ~ < rei nre {
+                : s rn ( string_data ( vec_at [String] rgs_e rei ) )
+                // one occurrence per allowed position
+                : ~ i hit -1
+                : i nok ( vec_len [String] ok_regs )
+                : ~ i oki 0
+                ~ & < oki nok < hit 0 {
+                    ? ( nc_is ( vec_at [String] ok_regs oki ) rn ) { = hit oki } {}
+                    = oki + oki 1
+                }
+                ? >= hit 0 {
+                    ( vec_set [String] ok_regs hit ( string_new ) )
+                } {
+                    ( ll_map_set esc rn 1 )
+                }
+                = rei + rei 1
+            }
+        } {}
+        = li + li 1
+    }
+
+    // Build tracked alloca slots (0 .. n_alloca - 1)
+    : ( Vec String ) slot_names ( vec_new [String] )
+    : ( Vec String ) flag_names ( vec_new [String] )
+    : ( Vec b ) slot_uncond ( vec_new [b] )
+    : ( Vec b ) slot_jonly ( vec_new [b] )
+    : ( HashMap String i ) slot_idx ( map_new [String i] )
+    : ( HashMap String i ) flag_idx ( map_new [String i] )
+
+    = li 0
+    ~ < li nall {
+        : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
+        : LlPair pd ( ll_dropif ls )
+        ? == . pd status 1 {
+            : s fv ( string_data . pd a )
+            : s sl ( string_data . pd b )
+            ? | != 0 ( nurl_str_eq fv `true` ) != 0 ( nurl_str_eq fv `1` ) {
+                ? ! ( ll_map_has . pinfo local sl ) {
+                    ^ ( __tv_res_unsup fname `a release of a slot that is not one of the function's allocas` )
+                } {}
+                ? ( ll_map_has . pinfo local sl ) {
+                    : String uf ( string_from `!` )
+                    ( string_push_str uf sl )
+                    ? ! ( ll_map_has slot_idx sl ) {
+                        : i idx ( vec_len [String] slot_names )
+                        ( ll_map_set slot_idx sl idx )
+                        ( ll_map_set flag_idx ( string_data uf ) idx )
+                        ( vec_push [String] slot_names ( string_from sl ) )
+                        ( vec_push [String] flag_names uf )
+                        ( vec_push [b] slot_uncond T )
+                        ( vec_push [b] slot_jonly F )
+                    } {}
+                } {}
+            } {
+                ? & == 0 ( nurl_str_eq fv `false` ) == 0 ( nurl_str_eq fv `0` ) {
+                    : i lfi ( ll_map_get load_f_idx fv )
+                    ? < lfi 0 {
+                        ^ ( __tv_res_unsup fname `a drop flag not loaded from a flag slot` )
+                    } {}
+                    : s fptr ( string_data ( vec_at [String] load_f_ptr lfi ) )
+                    ? | ! ( ll_map_has . pinfo local sl ) ! ( ll_map_has . pinfo local fptr ) {
+                        ^ ( __tv_res_unsup fname `a release whose slot or flag is not one of the function's allocas` )
+                    } {}
+                    ? & ( ll_map_has . pinfo local sl ) ( ll_map_has . pinfo local fptr ) {
+                        : i ex_f ( ll_map_get flag_idx fptr )
+                        ? >= ex_f 0 {
+                            ? ! ( nc_is ( vec_at [String] slot_names ex_f ) sl ) {
+                                ^ ( __tv_res_unsup fname `flag guards several slots` )
+                            } {}
+                        } {
+                            // A slot released under two flags: the model has one flag per slot.
+                            : i ex_s ( ll_map_get slot_idx sl )
+                            ? & >= ex_s 0 ! ( nc_is ( vec_at [String] flag_names ex_s ) fptr ) {
+                                ^ ( __tv_res_unsup fname `a slot released under several flags` )
+                            } {}
+                            ? ! ( ll_map_has slot_idx sl ) {
+                                : i idx ( vec_len [String] slot_names )
+                                ( ll_map_set slot_idx sl idx )
+                                ( ll_map_set flag_idx fptr idx )
+                                ( vec_push [String] slot_names ( string_from sl ) )
+                                ( vec_push [String] flag_names ( string_from fptr ) )
+                                ( vec_push [b] slot_uncond F )
+                                ( vec_push [b] slot_jonly F )
+                            } {}
+                        }
+                    } {}
+                } {}
+            }
+        } {}
+        = li + li 1
+    }
+
+    // Journal-only slots (when journal is on)
+    ? journal {
+        = li 0
+        ~ < li nall {
+            : LlPair jp ( ll_jpush2 ( string_data ( vec_at [String] . pinfo all_lines li ) ) )
+            ? == . jp status 1 {
+                : s sl ( string_data . jp a )
+                : s fp ( string_data . jp b )
+                ? & & ( ll_map_has . pinfo local sl ) ( ll_map_has . pinfo local fp ) ! ( ll_map_has slot_idx sl ) {
+                    : i ex_f ( ll_map_get flag_idx fp )
+                    ? >= ex_f 0 {
+                        ? ! ( nc_is ( vec_at [String] slot_names ex_f ) sl ) {
+                            ^ ( __tv_res_unsup fname `flag guards several slots` )
+                        } {}
+                    } {
+                        : i idx ( vec_len [String] slot_names )
+                        ( ll_map_set slot_idx sl idx )
+                        ( ll_map_set flag_idx fp idx )
+                        ( vec_push [String] slot_names ( string_from sl ) )
+                        ( vec_push [String] flag_names ( string_from fp ) )
+                        ( vec_push [b] slot_uncond F )
+                        ( vec_push [b] slot_jonly T )
+                    }
+                } {}
+            } {}
+            = li + li 1
+        }
+    } {}
+
+    // A drop flag is the function's own: its address does not escape.
+    : i nfl_e ( vec_len [String] flag_names )
+    : ~ i fle 0
+    ~ < fle nfl_e {
+        : s fnm_e ( string_data ( vec_at [String] flag_names fle ) )
+        ? & ! ( vec_at [b] slot_uncond fle ) ( ll_map_has esc fnm_e ) {
+            ^ ( __tv_res_unsup fname `a drop flag whose address leaves the function` )
+        } {}
+        = fle + fle 1
+    }
+
+    // Borrowed parameters & borrowed-only slots (from D0c `--sums`)
+    : ( HashMap String i ) lent_params ( map_new [String i] )
+    : ( HashMap String i ) borrowed ( map_new [String i] )
+    : i fn_si ( ll_map_get . ctx sink_of fname )
+    ? & >= fn_si 0 == ( vec_at [i] . ctx sink_arity fn_si ) np {
+        : ( Vec i ) fn_sidxs ( vec_at [( Vec i )] . ctx sink_idxs fn_si )
+        : ~ i pi 0
+        ~ < pi np {
+            ? ! ( tv_vec_has_i fn_sidxs pi ) {
+                ( ll_map_set lent_params ( string_data ( vec_at [String] . f params pi ) ) 1 )
+            } {}
+            = pi + pi 1
+        }
+        // Fixpoint: owning slots without drop flag that only ever store lent params / loads from borrowed
+        : ~ b chg T
+        : i nos ( vec_len [String] own_slot_list )
+        ~ chg {
+            = chg F
+            : ~ i oi 0
+            ~ < oi nos {
+                : s sl ( string_data ( vec_at [String] own_slot_list oi ) )
+                ? & ! ( ll_map_has slot_idx sl ) ! ( ll_map_has borrowed sl ) {
+                    : ~ i st_cnt 0
+                    : ~ b all_bor T
+                    = li 0
+                    ~ & < li nall all_bor {
+                        : LlStore ps ( ll_parse_store ( string_data ( vec_at [String] . pinfo all_lines li ) ) )
+                        ? & == . ps status 1 ( nc_is . ps ptr sl ) {
+                            = st_cnt + st_cnt 1
+                            : s sv ( string_data . ps val )
+                            ? ! ( ll_is_reg sv ) {
+                                = all_bor F
+                            } {
+                                ? ! ( ll_map_has lent_params sv ) {
+                                    : i lsi ( ll_map_get load_src_idx sv )
+                                    ? | < lsi 0 ! ( ll_map_has borrowed ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) {
+                                        = all_bor F
+                                    } {}
+                                } {}
+                            }
+                        } {}
+                        = li + li 1
+                    }
+                    ? & > st_cnt 0 all_bor {
+                        ( ll_map_set borrowed sl 1 )
+                        = chg T
+                    } {}
+                } {}
+                = oi + oi 1
+            }
+        }
+    } {}
+
+    // Check every stored owning slot (not borrowed) has a drop flag
+    : i nos ( vec_len [String] own_slot_list )
+    : ~ i oi 0
+    ~ < oi nos {
+        : s sl ( string_data ( vec_at [String] own_slot_list oi ) )
+        ? & & ( ll_map_has stored sl ) ! ( ll_map_has borrowed sl ) ! ( ll_map_has slot_idx sl ) {
+            : String why ( string_from `an owning slot ` )
+            ( string_push_str why sl )
+            ( string_push_str why ` with no drop flag` )
+            ^ ( __tv_res_unsup fname ( string_data why ) )
+        } {}
+        = oi + oi 1
+    }
+
+    // Check if function has ANY ownership operations at all
+    : ~ b has_own > ( vec_len [String] slot_names ) 0
+    = li 0
+    ~ & < li nall ! has_own {
+        : String ln ( string_clone ( vec_at [String] . pinfo all_lines li ) )
+        ? | | ( string_contains ln `@__nurl_cloneif` ) ( string_contains ln `@__dropif` ) ( string_contains ln `@nurl_journal_` ) {
+            = has_own T
+        } {
+            : LlCall pc ( ll_parse_call ( string_data ln ) )
+            ? & . pc has_callee ( string_starts_with . pc callee `@` ) {
+                : String cn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
+                : i csi ( ll_map_get . ctx sink_of ( string_data cn ) )
+                ? & >= csi 0 > ( vec_len [i] ( vec_at [( Vec i )] . ctx sink_idxs csi ) ) 0 {
+                    = has_own T
+                } {}
+            } {}
+        }
+        = li + li 1
+    }
+    ? ! has_own { ^ ( __tv_res_trivial fname journal ) } {}
+
+    // Check no drop flag is given a computed i1 value
+    = li 0
+    ~ < li nall {
+        : LlFlagStore fs ( ll_store_flag ( string_data ( vec_at [String] . pinfo all_lines li ) ) )
+        ? & == . fs kind 2 ( ll_map_has flag_idx ( string_data . fs ptr ) ) {
+            : i lfi ( ll_map_get load_f_idx ( string_data . fs val_reg ) )
+            ? | < lfi 0 ! ( ll_map_has flag_idx ( string_data ( vec_at [String] load_f_ptr lfi ) ) ) {
+                ^ ( __tv_res_unsup fname `a drop flag given a computed value` )
+            } {}
+        } {}
+        = li + li 1
+    }
+
+    // Build insertvalue definition table (`ins_base`, `ins_idx`) for field-replacement detection
+    : ( HashMap String i ) ins_of ( map_new [String i] )
+    : ( Vec String ) ins_res ( vec_new [String] )
+    : ( Vec String ) ins_base ( vec_new [String] )
+    : ( Vec String ) ins_idx ( vec_new [String] )
+    : ( HashMap String i ) owning_ins ( map_new [String i] )
+    = li 0
+    ~ < li nall {
+        : LlInsert mi ( ll_insertvalue ( string_data ( vec_at [String] . pinfo all_lines li ) ) )
+        ? . mi ok {
+            ( ll_map_set ins_of ( string_data . mi res ) ( vec_len [String] ins_res ) )
+            ( vec_push [String] ins_res . mi res )
+            ( vec_push [String] ins_base . mi base_reg )
+            ( vec_push [String] ins_idx . mi idx_key )
+        } {}
+        = li + li 1
+    }
+
+    // D0d: arm regions for ARM_ONLY slots of this function
+    : ( Vec ( Vec i ) ) arms ( __tv_arm_regions f )
+    : i n_arms / ( vec_len [( Vec i )] arms ) 2
+
+    // Block label -> index map & register liveness (`live_out[bi]`)
+    : ( HashMap String i ) lab_idx ( map_new [String i] )
+    : ( Vec ( Vec i ) ) cfg_succs ( vec_new [( Vec i )] )
+    : ( Vec ( HashMap String i ) ) blk_use ( vec_new [( HashMap String i )] )
+    : ( Vec ( HashMap String i ) ) blk_def ( vec_new [( HashMap String i )] )
+    : ( Vec String ) phi_reg ( vec_new [String] )
+    : ( Vec i ) phi_pred ( vec_new [i] )
+    = bi 0
+    ~ < bi nb {
+        ( ll_map_set lab_idx ( string_data . ( vec_at [LlBlock] . f blocks bi ) label ) bi )
+        = bi + bi 1
+    }
+    = bi 0
+    ~ < bi nb {
+        : ( Vec i ) sc ( vec_new [i] )
+        : ( HashMap String i ) us ( map_new [String i] )
+        : ( HashMap String i ) df ( map_new [String i] )
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : i nl ( vec_len [String] . blk lines )
+        : ~ i k 0
+        ~ < k nl {
+            : s ln ( string_data ( vec_at [String] . blk lines k ) )
+            : LlBrCond bc ( ll_br_cond ln )
+            ? . bc ok {
+                : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
+                : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
+                ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+                ? >= ei 0 { ( vec_push [i] sc ei ) } {}
+            } {
+                ?? ( ll_br ln ) {
+                    T bl → {
+                        : i ti ( ll_map_get lab_idx ( string_data bl ) )
+                        ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+                    }
+                    F → {}
+                }
+            }
+            : ( Slice u ) lt ( slice_of_str ln )
+            : ~ i rhs_st 0
+            : String lhs ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }
+            : String rhs ( string_new )
+            ? > ( string_len lhs ) 0 {
+                ( string_push_window rhs lt rhs_st - ( slice_len [u] lt ) rhs_st )
+            } {
+                ( string_push_str rhs ln )
+            }
+            : String rtr ( string_trim rhs )
+            ? ( string_starts_with rtr `phi ` ) {
+                // parse `[ %v, %pred ]`
+                : ( Vec String ) rgs ( vec_new [String] )
+                ( ll_find_regs ( string_data rtr ) rgs )
+                : i nrg ( vec_len [String] rgs )
+                : ~ i ri 0
+                ~ < + ri 1 nrg {
+                    : String rv ( string_clone ( vec_at [String] rgs ri ) )
+                    : String plab ( string_clone ( vec_at [String] rgs + ri 1 ) )
+                    : String plab_name ( string_substr plab 1 - ( string_len plab ) 1 )
+                    : i pbi ( ll_map_get lab_idx ( string_data plab_name ) )
+                    ? >= pbi 0 {
+                        ( vec_push [String] phi_reg rv )
+                        ( vec_push [i] phi_pred pbi )
+                    } {}
+                    = ri + ri 2
+                }
+            } {
+                : ( Vec String ) rgs ( vec_new [String] )
+                ( ll_find_regs ( string_data rtr ) rgs )
+                : i nrg ( vec_len [String] rgs )
+                : ~ i ri 0
+                ~ < ri nrg {
+                    : s rn ( string_data ( vec_at [String] rgs ri ) )
+                    ? ! ( ll_map_has df rn ) { ( ll_map_set us rn 1 ) } {}
+                    = ri + ri 1
+                }
+            }
+            ? > ( string_len lhs ) 0 { ( ll_map_set df ( string_data lhs ) 1 ) } {}
+            = k + k 1
+        }
+        ( vec_push [( Vec i )] cfg_succs sc )
+        ( vec_push [( HashMap String i )] blk_use us )
+        ( vec_push [( HashMap String i )] blk_def df )
+        = bi + bi 1
+    }
+    // Add phi operands to pred's use
+    : i nph ( vec_len [String] phi_reg )
+    : ~ i phi 0
+    ~ < phi nph {
+        : i pbi ( vec_at [i] phi_pred phi )
+        : s rn ( string_data ( vec_at [String] phi_reg phi ) )
+        ? ! ( ll_map_has ( vec_at [( HashMap String i )] blk_def pbi ) rn ) {
+            ( ll_map_set ( vec_at [( HashMap String i )] blk_use pbi ) rn 1 )
+        } {}
+        = phi + phi 1
+    }
+    // Liveness fixpoint (`live_in[bi]`, `live_out[bi]`)
+    : ( Vec ( HashMap String i ) ) live_in ( vec_new [( HashMap String i )] )
+    : ( Vec ( HashMap String i ) ) live_out ( vec_new [( HashMap String i )] )
+    = bi 0
+    ~ < bi nb {
+        ( vec_push [( HashMap String i )] live_in ( __tv_clone_map ( vec_at [( HashMap String i )] blk_use bi ) ) )
+        ( vec_push [( HashMap String i )] live_out ( map_new [String i] ) )
+        = bi + bi 1
+    }
+    : ~ b lchg T
+    ~ lchg {
+        = lchg F
+        = bi 0
+        ~ < bi nb {
+            : ( Vec i ) sc ( vec_at [( Vec i )] cfg_succs bi )
+            : i ns ( vec_len [i] sc )
+            : ( HashMap String i ) lo ( vec_at [( HashMap String i )] live_out bi )
+            : ( HashMap String i ) li_m ( vec_at [( HashMap String i )] live_in bi )
+            : ( HashMap String i ) df_m ( vec_at [( HashMap String i )] blk_def bi )
+            : ~ i si 0
+            ~ < si ns {
+                : i sbi ( vec_at [i] sc si )
+                : ( Vec String ) sks ( map_keys [String i] ( vec_at [( HashMap String i )] live_in sbi ) )
+                : i nsk ( vec_len [String] sks )
+                : ~ i ski 0
+                ~ < ski nsk {
+                    : s rn ( string_data ( vec_at [String] sks ski ) )
+                    ? ! ( ll_map_has lo rn ) { ( ll_map_set lo rn 1 ) } {}
+                    ? & ! ( ll_map_has df_m rn ) ! ( ll_map_has li_m rn ) {
+                        ( ll_map_set li_m rn 1 )
+                        = lchg T
+                    } {}
+                    = ski + ski 1
+                }
+                = si + si 1
+            }
+            = bi + bi 1
+        }
+    }
+
+    // Fixed slots: 0 .. n_alloca - 1 are tracked allocas;
+    // n_alloca .. n_fixed - 1 are owning parameters.
+    : i n_alloca ( vec_len [String] slot_names )
+    : ( HashMap String i ) vslot_map ( map_new [String i] )
+    : ~ i total_slots n_alloca
+    : ( Vec i ) param_slots ( vec_new [i] )
+    : ( Vec b ) param_is_lent ( vec_new [b] )
+    : ~ i pi 0
+    ~ < pi np {
+        : s pn ( string_data ( vec_at [String] . f params pi ) )
+        : s pty ( string_data ( vec_at [String] . f ptypes pi ) )
+        ? ( ll_owns_type m pty ) {
+            : i ps total_slots
+            = total_slots + total_slots 1
+            ( ll_map_set vslot_map pn ps )
+            ( vec_push [i] param_slots ps )
+            ( vec_push [b] param_is_lent ( ll_map_has lent_params pn ) )
+        } {}
+        = pi + pi 1
+    }
+    : i n_fixed total_slots
+
+    // Temporaries (call results never stored into a slot): their aliases
+    // through clones that did not clone, and the roots the model tracks.
+    : ( HashMap String i ) tmp_alias ( map_new [String i] )
+    : ( Vec String ) tmp_src ( vec_new [String] )
+    : ( HashMap String i ) tmp_roots ( map_new [String i] )
+
+    // Worklist abstract interpretation
+    : ( Vec b ) visited ( vec_new [b] )
+    : ( Vec i ) visit_cnt ( vec_new [i] )
+    : ( Vec TvAbs ) invs ( vec_new [TvAbs] )
+    : ( Vec TvMeta ) metas ( vec_new [TvMeta] )
+    : ( Vec ( Vec TvOp ) ) blk_ops ( vec_new [( Vec TvOp )] )
+    : ( Vec ( Vec i ) ) blk_succs ( vec_new [( Vec i )] )
+    : ( Vec b ) blk_is_ret ( vec_new [b] )
+    = bi 0
+    ~ < bi nb {
+        ( vec_push [b] visited F )
+        ( vec_push [i] visit_cnt 0 )
+        ( vec_push [TvAbs] invs ( tv_abs_init total_slots ) )
+        ( vec_push [TvMeta] metas ( __tv_meta_init n_alloca ) )
+        ( vec_push [( Vec TvOp )] blk_ops ( vec_new [TvOp] ) )
+        ( vec_push [( Vec i )] blk_succs ( vec_new [i] ) )
+        ( vec_push [b] blk_is_ret F )
+        = bi + bi 1
+    }
+
+    // Seed entry block 0
+    ( vec_set [b] visited 0 T )
+    : TvMeta m0 ( vec_at [TvMeta] metas 0 )
+    // Seed owning parameter reg_slot mappings in meta0
+    = pi 0
+    : ~ i pki 0
+    ~ < pi np {
+        : s pn ( string_data ( vec_at [String] . f params pi ) )
+        : s pty ( string_data ( vec_at [String] . f ptypes pi ) )
+        ? ( ll_owns_type m pty ) {
+            ( ll_map_set . m0 reg_slot pn ( vec_at [i] param_slots pki ) )
+            = pki + pki 1
+        } {}
+        = pi + pi 1
+    }
+
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work 0 )
+    : b has_forget ( ll_map_has . ctx forgets fname )
+    : ( Vec i ) fail_tgt ( vec_new [i] )
+    : ( Vec TvAbs ) fail_abs ( vec_new [TvAbs] )
+
+    ~ > ( vec_len [i] work ) 0 {
+        : i cur ?? ( vec_pop [i] work ) { T x → x F → -1 }
+        : i vc + ( vec_at [i] visit_cnt cur ) 1
+        ( vec_set [i] visit_cnt cur vc )
+        ? > vc 32 {
+            ^ ( __tv_res_unsup fname `a loop whose drop state did not converge` )
+        } {}
+
+        : ~ TvAbs abs ( tv_abs_clone ( vec_at [TvAbs] invs cur ) )
+        ( tv_abs_pad abs total_slots )
+        : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas cur ) )
+        : ( Vec TvOp ) ops ( vec_new [TvOp] )
+        : ( Vec i ) out_succs ( vec_new [i] )
+        : ~ b is_ret F
+
+        // At entry block 0, initialize lent parameters in `ops` and `abs`
+        ? == cur 0 {
+            : i nps ( vec_len [i] param_slots )
+            : ~ i j 0
+            ~ < j nps {
+                ? ( vec_at [b] param_is_lent j ) {
+                    : TvOp lop @ TvOp { OP_LENT ( vec_at [i] param_slots j ) 0 }
+                    ( vec_push [TvOp] ops lop )
+                    : b _ok ( tv_step_abs abs lop )
+                } {}
+                = j + j 1
+            }
+        } {}
+
+        : LlBlock blk ( vec_at [LlBlock] . f blocks cur )
+        : i nl ( vec_len [String] . blk lines )
+        : ( Vec i ) pend_agg ( vec_new [i] )
+        : ( Vec b ) def_off ( vec_new [b] )
+        : ~ i pdi 0
+        ~ < pdi n_alloca {
+            ( vec_push [i] pend_agg -1 )
+            ( vec_push [b] def_off F )
+            = pdi + pdi 1
+        }
+        : ~ b term_hit F
+        : ~ i k 0
+        ~ & < k nl ! term_hit {
+            : String l ( vec_at [String] . blk lines k )
+            : s ls ( string_data l )
+
+            // 1. Journal push / forget / panic check (D1)
+            : ~ b handled F
+            ? journal {
+                : LlPair jp ( ll_jpush2 ls )
+                // A registration of a slot the model does not track: on a panic
+                // the runtime releases memory the model never saw.
+                ? & == . jp status 1 ! ( ll_map_has slot_idx ( string_data . jp a ) ) {
+                    ^ ( __tv_res_unsup fname `a journal registration of a slot the model does not track` )
+                } {}
+                ? & == . jp status 1 ( ll_map_has slot_idx ( string_data . jp a ) ) {
+                    : i si ( ll_map_get slot_idx ( string_data . jp a ) )
+                    : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
+                    : s got_f ( string_data . jp b )
+                    ? ( tv_vec_has_i . abs jr si ) {
+                        ^ ( __tv_res_mis fname `slot journaled twice` )
+                    } {}
+                    ( vec_set [String] . meta jr_flag si ( string_from got_f ) )
+                    // Emit jpush (with wrong flag index if got_f != exp_f so D.checkCFG also fails)
+                    : i farg ? != 0 ( nurl_str_eq got_f exp_f ) si + total_slots 1
+                    : TvOp jop @ TvOp { OP_JPUSH si farg }
+                    ( vec_push [TvOp] ops jop )
+                    ? ! ( tv_step_abs abs jop ) {
+                        ^ ( __tv_res_mis fname `slot journaled with wrong flag or twice` )
+                    } {}
+                    = handled T
+                } {}
+                ? ! handled {
+                    ?? ( ll_jforget ls ) {
+                        T jf_sl → {
+                            : i si ( ll_map_get slot_idx ( string_data jf_sl ) )
+                            ? >= si 0 {
+                                ( vec_set [String] . meta jr_flag si ( string_new ) )
+                                : TvOp fop @ TvOp { OP_JFORGET si 0 }
+                                ( vec_push [TvOp] ops fop )
+                                : b _ok ( tv_step_abs abs fop )
+                                // Journal-only temporary forgotten: if it owns a group of its own (not aliased to a real slot), clear it
+                                ? ( vec_at [b] slot_jonly si ) {
+                                    : i g ( tv_ss_grp abs si )
+                                    ? >= g 0 {
+                                        ? ( tv_has_other_grp abs si g ) {
+                                            : TvOp oop @ TvOp { OP_OFF si 0 }
+                                            ( vec_push [TvOp] ops oop )
+                                            : b _ok2 ( tv_step_abs abs oop )
+                                        } {
+                                            : TvOp cop @ TvOp { OP_CLR si 0 }
+                                            ( vec_push [TvOp] ops cop )
+                                            : b _ok2 ( tv_step_abs abs cop )
+                                        }
+                                    } {}
+                                } {}
+                            } {}
+                            = handled T
+                        }
+                        F → {}
+                    }
+                } {}
+                ? ! handled {
+                    : LlCall pc ( ll_parse_call ls )
+                    : LlPair pd_chk ( ll_dropif ls )
+                    ? & . pc is_call & ( __tv_can_panic ctx ( string_data . pc callee ) ) == . pd_chk status 0 {
+                        // Flush any deferred flag clears before a panicking call (no load arrived before panic!)
+                        : ~ i di_p 0
+                        ~ < di_p n_alloca {
+                            ? ( vec_at [b] def_off di_p ) {
+                                ( vec_set [b] def_off di_p F )
+                                : TvOp oop_p @ TvOp { OP_OFF di_p 0 }
+                                ( vec_push [TvOp] ops oop_p )
+                                ? ! ( tv_step_abs abs oop_p ) {
+                                    ? | | ( vec_at [b] . meta slot_unk di_p ) ( vec_at [b] . meta slot_mearly di_p ) has_forget {
+                                        ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere before panicking call` )
+                                    } {}
+                                    ^ ( __tv_res_mis fname `flag cleared while slot owned its value before panicking call` )
+                                } {}
+                            } {}
+                            = di_p + di_p 1
+                        }
+                        // Check registered flags match expected drop flags first
+                        : ~ i si 0
+                        ~ < si n_alloca {
+                            : String jf ( string_clone ( vec_at [String] . meta jr_flag si ) )
+                            ? > ( string_len jf ) 0 {
+                                : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
+                                ? ! ( nc_is jf exp_f ) {
+                                    ^ ( __tv_res_mis fname `slot journaled with wrong drop flag at panicking call` )
+                                } {}
+                            } {}
+                            = si + si 1
+                        }
+                        // Check partial-aggregate-held-by-one-member-registration (`jpart.ll`)
+                        : ( Vec String ) aks ( map_keys [String i] . meta agg_of )
+                        : i nak ( vec_len [String] aks )
+                        : ~ i aki 0
+                        ~ < aki nak {
+                            : i ai ( ll_map_get . meta agg_of ( string_data ( vec_at [String] aks aki ) ) )
+                            : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
+                            : i nm ( vec_len [i] mems )
+                            : ~ b any_jr F
+                            : ~ b any_not_jr F
+                            : ~ b any_jonly_only F
+                            : ~ i mi 0
+                            ~ < mi nm {
+                                : i ms ( vec_at [i] mems mi )
+                                : i mg ( tv_ss_grp abs ms )
+                                ? >= mg 0 {
+                                    // Check if mg is held by any slot in abs.jr, and whether any non-jonly alloca owns mg
+                                    : ~ b in_jr F
+                                    : ~ b has_real_owner F
+                                    : i nj ( vec_len [i] . abs jr )
+                                    : ~ i ji 0
+                                    ~ < ji nj {
+                                        : i js ( vec_at [i] . abs jr ji )
+                                        ? == ( tv_ss_grp abs js ) mg {
+                                            = in_jr T
+                                            ? & < js n_alloca ! ( vec_at [b] slot_jonly js ) { = has_real_owner T } {}
+                                        } {}
+                                        = ji + ji 1
+                                    }
+                                    ? in_jr {
+                                        = any_jr T
+                                        ? ! has_real_owner { = any_jonly_only T } {}
+                                    } {
+                                        = any_not_jr T
+                                    }
+                                } {}
+                                = mi + mi 1
+                            }
+                            ? | & any_jr any_not_jr any_jonly_only {
+                                ^ ( __tv_res_unsup fname `an aggregate owed a hand-on at a panicking call, held by a registration of one value it carries` )
+                            } {}
+                            = aki + aki 1
+                        }
+                        : TvOp pop @ TvOp { OP_PANICPT 0 0 }
+                        ( vec_push [TvOp] ops pop )
+                        ? ! ( tv_step_abs abs pop ) {
+                            ^ ( __tv_res_mis fname `panic journal invariant violated at call that may panic` )
+                        } {}
+                    } {}
+                } {}
+            } {}
+
+            // 2. Flag load (`%r = load i1, %f`)
+            ? ! handled {
+                : LlPair lf ( ll_load_flag ls )
+                ? == . lf status 1 {
+                    : s r ( string_data . lf a )
+                    : s fp ( string_data . lf b )
+                    : i fi_s ( ll_map_get flag_idx fp )
+                    ? >= fi_s 0 {
+                        ( ll_map_set . meta reg_fsrc r fi_s )
+                        : i fv ( vec_at [i] . meta flag_v fi_s )
+                        ? >= fv 0 { ( ll_map_set . meta reg_bool r fv ) } { ( ll_map_del . meta reg_bool r ) }
+                    } {
+                        : i nfv ( ll_map_get . meta nflag_v fp )
+                        ? >= nfv 0 { ( ll_map_set . meta reg_bool r nfv ) } { ( ll_map_del . meta reg_bool r ) }
+                    }
+                    = handled T
+                } {}
+            } {}
+
+            // 3. Value load from tracked or borrowed slot (`%r = load T, %s`)
+            ? ! handled {
+                : LlLoad pl ( ll_parse_load ls )
+                ? == . pl status 1 {
+                    : s r ( string_data . pl reg )
+                    : s ptr ( string_data . pl ptr )
+                    : i si ( ll_map_get slot_idx ptr )
+                    ? >= si 0 {
+                        // D0c: read-after-release check (for non-jonly, non-uncond slots)
+                        ? ! ( vec_at [b] slot_jonly si ) {
+                            : TvOp rop @ TvOp { OP_READ si 0 }
+                            ? ! ( tv_step_abs abs rop ) {
+                                // A callee kept the value (`keeps=`): it may still be
+                                // there, held by the keeper; the model cannot tell.
+                                ? ( __tv_is_kept meta si ) {
+                                    ^ ( __tv_res_unsup fname `a slot read after a callee kept its value` )
+                                } {}
+                                ? == ( vec_at [i] . abs sk si ) SS_REL {
+                                    ^ ( __tv_res_mis fname `slot read after its value was released` )
+                                } {}
+                                ^ ( __tv_res_mis fname `slot read while not readable` )
+                            } {}
+                            ( vec_push [TvOp] ops rop )
+                        } {}
+                        ( vec_set [b] . meta fresh_put si F )
+                        // Allocate virtual slot for `r` and copy `si` into `vr`
+                        : i vr ( __tv_get_vslot vslot_map total_slots r abs )
+                        : TvOp cop @ TvOp { OP_COPY vr si }
+                        ( vec_push [TvOp] ops cop )
+                        ? ! ( tv_step_abs abs cop ) {
+                            ^ ( __tv_res_unsup fname `load copy failed` )
+                        } {}
+                        ( ll_map_set . meta reg_slot r vr )
+                        // Complete deferred `store i1 0, %flag` that preceded this move-load
+                        ? ( vec_at [b] def_off si ) {
+                            ( vec_set [b] def_off si F )
+                            : TvOp doop @ TvOp { OP_OFF si 0 }
+                            ( vec_push [TvOp] ops doop )
+                            ? ! ( tv_step_abs abs doop ) {
+                                ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                            } {}
+                        } {}
+                        = handled T
+                    } {
+                        ? ( ll_map_has borrowed ptr ) {
+                            : i bv ( ll_map_get . meta bor_val ptr )
+                            ? >= bv 0 {
+                                ( ll_map_set . meta reg_slot r bv )
+                            } {}
+                            = handled T
+                        } {}
+                    }
+                } {}
+            } {}
+
+            // 4. Constant `__nurl_clear_if(@key, %flag)`
+            ? ! handled {
+                : LlPair mcif ( ll_clearif ls )
+                ? & == . mcif status 1 ( ll_map_has . m consts ( string_data . mcif a ) ) {
+                    : i kv ( ll_map_get . m consts ( string_data . mcif a ) )
+                    : i si ( ll_map_get flag_idx ( string_data . mcif b ) )
+                    ? & == kv 1 >= si 0 {
+                        // Treat identically to `store i1 0, %flag`
+                        : s sl_name ( string_data ( vec_at [String] slot_names si ) )
+                        : b is_own | == ( vec_at [i] . abs sk si ) SS_LIVE | == ( vec_at [i] . abs sk si ) SS_MAYBE_F == ( vec_at [i] . abs sk si ) SS_MAYBE_T
+                        ? & is_own ! ( vec_at [b] . meta fresh_put si ) {
+                            : String pk ( tv_pair_key fname sl_name )
+                            ? ( ll_map_has . ctx prot_of ( string_data pk ) ) {
+                                ^ ( __tv_res_mis fname `never-moved binding flag cleared while owning` )
+                            } {}
+                            : i ai ( ll_map_get . ctx arm_of ( string_data pk ) )
+                            ? >= ai 0 {
+                                : TvArmOnly ao ( vec_at [TvArmOnly] . ctx arm_list ai )
+                                ? & == n_arms . ao total_ifs & >= . ao if_idx 1 <= . ao if_idx n_arms {
+                                    : i aidx + * - . ao if_idx 1 2 ? . ao is_then 0 1
+                                    ? ! ( tv_vec_has_i ( vec_at [( Vec i )] arms aidx ) cur ) {
+                                        ^ ( __tv_res_mis fname `one-arm binding flag cleared outside its arm` )
+                                    } {}
+                                } {}
+                            } {}
+                        } {}
+                        ? ( vec_at [b] . meta fresh_put si ) {
+                            ( vec_set [b] . meta fresh_put si F )
+                            ( vec_set [i] . meta pend_src si -2 )
+                            ( vec_set [i] pend_agg si -1 )
+                            : TvOp pop @ TvOp { OP_PUT si 0 }
+                            ( vec_push [TvOp] ops pop )
+                            : b _ok ( tv_step_abs abs pop )
+                        } {
+                            : i g_cif ( tv_ss_grp abs si )
+                            ? & & >= g_cif 0 ! ( tv_has_other_grp abs si g_cif ) ! ( vec_at [b] def_off si ) {
+                                ( vec_set [b] def_off si T )
+                            } {
+                                : TvOp oop @ TvOp { OP_OFF si 0 }
+                                ( vec_push [TvOp] ops oop )
+                                ? ! ( tv_step_abs abs oop ) {
+                                    ? | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
+                                        ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere (untracked source / possible clone / mem_forget)` )
+                                    } {}
+                                    ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                                } {}
+                            }
+                        }
+                        ( vec_set [i] . meta flag_v si 0 )
+                    } {}
+                    = handled T
+                } {}
+            } {}
+
+            // 5. Keyed & unkeyed `__nurl_cloneif`
+            ? ! handled {
+                : LlClone mc1 ( ll_cloneif ls T )
+                ? == . mc1 status 1 {
+                    : s res ( string_data . mc1 res )
+                    : i kv ( ll_map_get . m consts ( string_data . mc1 key ) )
+                    : s cs ( string_data . mc1 cond )
+                    : ~ i fl -1
+                    ? | != 0 ( nurl_str_eq cs `true` ) != 0 ( nurl_str_eq cs `1` ) { = fl 1 } {
+                        ? | != 0 ( nurl_str_eq cs `false` ) != 0 ( nurl_str_eq cs `0` ) { = fl 0 } {
+                            = fl ( ll_map_get . meta reg_bool cs )
+                        }
+                    }
+                    ( ll_map_del . meta reg_slot res )
+                    ( ll_map_del . meta reg_maybe res )
+                    ? | == kv 0 == fl 0 {
+                        : i src_s ( ll_map_get . meta reg_slot ( string_data . mc1 src ) )
+                        ? >= src_s 0 { ( ll_map_set . meta reg_slot res src_s ) } {
+                            ? ( ll_is_reg ( string_data . mc1 src ) ) {
+                                ( ll_map_set tmp_alias res ( vec_len [String] tmp_src ) )
+                                ( vec_push [String] tmp_src ( string_clone . mc1 src ) )
+                            } {}
+                        }
+                        ? ( ll_map_has . meta reg_maybe ( string_data . mc1 src ) ) { ( ll_map_set . meta reg_maybe res 1 ) } {}
+                    } {
+                        // a clone that may run reads its source: it must still be there
+                        ? ! ( __tv_use_read abs ops meta ( string_data . mc1 src ) ) {
+                            ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
+                        } {}
+                        ? & == kv 1 == fl 1 {
+                            : i vr ( __tv_get_vslot vslot_map total_slots res abs )
+                            : TvOp nop @ TvOp { OP_NEW vr 0 }
+                            ( vec_push [TvOp] ops nop )
+                            ? ! ( tv_step_abs abs nop ) { ^ ( __tv_res_unsup fname `clone slot overwrite` ) } {}
+                            ( ll_map_set . meta reg_slot res vr )
+                        } {
+                            ( ll_map_set . meta reg_maybe res 1 )
+                        }
+                    }
+                    = handled T
+                } {}
+            } {}
+            ? ! handled {
+                : LlClone mc0 ( ll_cloneif ls F )
+                ? == . mc0 status 1 {
+                    : s res ( string_data . mc0 res )
+                    : s cs ( string_data . mc0 cond )
+                    : ~ i fl -1
+                    ? | != 0 ( nurl_str_eq cs `true` ) != 0 ( nurl_str_eq cs `1` ) { = fl 1 } {
+                        ? | != 0 ( nurl_str_eq cs `false` ) != 0 ( nurl_str_eq cs `0` ) { = fl 0 } {
+                            = fl ( ll_map_get . meta reg_bool cs )
+                        }
+                    }
+                    ( ll_map_del . meta reg_slot res )
+                    ( ll_map_del . meta reg_maybe res )
+                    // a clone that may run (condition true or not known) reads its source
+                    ? & != fl 0 ! ( __tv_use_read abs ops meta ( string_data . mc0 src ) ) {
+                        ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
+                    } {}
+                    ? == fl 1 {
+                        : i vr ( __tv_get_vslot vslot_map total_slots res abs )
+                        : TvOp nop @ TvOp { OP_NEW vr 0 }
+                        ( vec_push [TvOp] ops nop )
+                        ? ! ( tv_step_abs abs nop ) { ^ ( __tv_res_unsup fname `clone slot overwrite` ) } {}
+                        ( ll_map_set . meta reg_slot res vr )
+                    } {
+                        : i src_s ( ll_map_get . meta reg_slot ( string_data . mc0 src ) )
+                        ? >= src_s 0 { ( ll_map_set . meta reg_slot res src_s ) } {
+                            ? & == fl 0 ( ll_is_reg ( string_data . mc0 src ) ) {
+                                ( ll_map_set tmp_alias res ( vec_len [String] tmp_src ) )
+                                ( vec_push [String] tmp_src ( string_clone . mc0 src ) )
+                            } {}
+                        }
+                        ? | < fl 0 & == fl 0 ( ll_map_has . meta reg_maybe ( string_data . mc0 src ) ) {
+                            ( ll_map_set . meta reg_maybe res 1 )
+                        } {}
+                    }
+                    = handled T
+                } {}
+            } {}
+
+            // 6. Flag store (`store i1 true|false|%f, %flag`)
+            ? ! handled {
+                : LlFlagStore fs ( ll_store_flag ls )
+                ? > . fs kind 0 {
+                    : s fp ( string_data . fs ptr )
+                    : i si ( ll_map_get flag_idx fp )
+                    ? == . fs kind 1 {
+                        // Constant bool store
+                        ? >= si 0 {
+                            : s sl_name ( string_data ( vec_at [String] slot_names si ) )
+                            ? . fs val_bool {
+                                // `store i1 true, %flag`
+                                ? ( vec_at [b] def_off si ) {
+                                    ( vec_set [b] def_off si F )
+                                    : TvOp oop_s @ TvOp { OP_OFF si 0 }
+                                    ( vec_push [TvOp] ops oop_s )
+                                    ? ! ( tv_step_abs abs oop_s ) {
+                                        ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                                    } {}
+                                } {}
+                                ( vec_set [i] . meta flag_v si 1 )
+                                : i pag ( vec_at [i] pend_agg si )
+                                ( vec_set [i] pend_agg si -1 )
+                                ? & >= pag 0 ! ( vec_at [b] slot_jonly si ) {
+                                    // Aggregate stored into tracked owning slot `si`: sink members into `si`
+                                    : ( Vec i ) pmems ( vec_at [( Vec i )] . meta agg_lists pag )
+                                    : i npm ( vec_len [i] pmems )
+                                    : ~ i pmi 0
+                                    ~ < pmi npm {
+                                        : TvOp psop @ TvOp { OP_SINK ( vec_at [i] pmems pmi ) 0 }
+                                        ( vec_push [TvOp] ops psop )
+                                        ? ! ( tv_step_abs abs psop ) {
+                                            ^ ( __tv_res_mis fname `aggregate member stored into slot after release or twice` )
+                                        } {}
+                                        = pmi + pmi 1
+                                    }
+                                } {}
+                                : i psrc ( vec_at [i] . meta pend_src si )
+                                ? == psrc -1 {
+                                    // Fresh value stored into slot `si` now owned
+                                    : TvOp nop @ TvOp { OP_NEW si 0 }
+                                    ( vec_push [TvOp] ops nop )
+                                    ? ! ( tv_step_abs abs nop ) {
+                                        ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                    } {}
+                                    ( vec_set [b] . meta slot_unk si ! ( vec_at [b] . meta pend_call si ) )
+                                } {
+                                    ? >= psrc 0 {
+                                        // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
+                                        : i psk ( vec_at [i] . abs sk psrc )
+                                        ? & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed {
+                                            // Owning (non-lent) parameter materialized into local slot `si`
+                                            : TvOp nop @ TvOp { OP_NEW psrc 0 }
+                                            ( vec_push [TvOp] ops nop )
+                                            : b _o1 ( tv_step_abs abs nop )
+                                            : TvOp cop @ TvOp { OP_COPY si psrc }
+                                            ( vec_push [TvOp] ops cop )
+                                            ? ! ( tv_step_abs abs cop ) {
+                                                ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                            } {}
+                                            : TvOp oop @ TvOp { OP_OFF psrc 0 }
+                                            ( vec_push [TvOp] ops oop )
+                                            : b _o2 ( tv_step_abs abs oop )
+                                            ( __tv_moved_to meta psrc si )
+                                        } {
+                                            ? != psk SS_LENT {
+                                                : TvOp cop @ TvOp { OP_COPY si psrc }
+                                                ( vec_push [TvOp] ops cop )
+                                                ? ! ( tv_step_abs abs cop ) {
+                                                    ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                                } {}
+                                            } {}
+                                        }
+                                    } {
+                                        // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)
+                                        : i cur_sk ( vec_at [i] . abs sk si )
+                                        ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
+                                            : TvOp nop @ TvOp { OP_NEW si 0 }
+                                            ( vec_push [TvOp] ops nop )
+                                            : b _o1 ( tv_step_abs abs nop )
+                                        } {}
+                                    }
+                                }
+                                ( vec_set [b] . meta fresh_put si F )
+                                ( vec_set [i] . meta pend_src si -2 )
+                            } {
+                                // `store i1 false/0, %flag`
+                                : b is_own | == ( vec_at [i] . abs sk si ) SS_LIVE | == ( vec_at [i] . abs sk si ) SS_MAYBE_F == ( vec_at [i] . abs sk si ) SS_MAYBE_T
+                                ? & is_own ! ( vec_at [b] . meta fresh_put si ) {
+                                    : String pk ( tv_pair_key fname sl_name )
+                                    ? ( ll_map_has . ctx prot_of ( string_data pk ) ) {
+                                        ^ ( __tv_res_mis fname `never-moved binding flag cleared while owning` )
+                                    } {}
+                                    : i ai ( ll_map_get . ctx arm_of ( string_data pk ) )
+                                    ? >= ai 0 {
+                                        : TvArmOnly ao ( vec_at [TvArmOnly] . ctx arm_list ai )
+                                        ? & == n_arms . ao total_ifs & >= . ao if_idx 1 <= . ao if_idx n_arms {
+                                            : i aidx + * - . ao if_idx 1 2 ? . ao is_then 0 1
+                                            ? ! ( tv_vec_has_i ( vec_at [( Vec i )] arms aidx ) cur ) {
+                                                ^ ( __tv_res_mis fname `one-arm binding flag cleared outside its arm` )
+                                            } {}
+                                        } {}
+                                    } {}
+                                } {}
+                                ? ( vec_at [b] . meta fresh_put si ) {
+                                    ( vec_set [b] . meta fresh_put si F )
+                                    ( vec_set [i] . meta pend_src si -2 )
+                                    ( vec_set [i] pend_agg si -1 )
+                                    : TvOp pop @ TvOp { OP_PUT si 0 }
+                                    ( vec_push [TvOp] ops pop )
+                                    : b _ok ( tv_step_abs abs pop )
+                                } {
+                                    ? ! ( vec_at [b] slot_jonly si ) {
+                                        : i g_sf ( tv_ss_grp abs si )
+                                        ? & & >= g_sf 0 ! ( tv_has_other_grp abs si g_sf ) ! ( vec_at [b] def_off si ) {
+                                            ( vec_set [b] def_off si T )
+                                        } {
+                                            : TvOp oop @ TvOp { OP_OFF si 0 }
+                                            ( vec_push [TvOp] ops oop )
+                                            ? ! ( tv_step_abs abs oop ) {
+                                                ? | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
+                                                    ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere` )
+                                                } {}
+                                                ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                                            } {}
+                                        }
+                                    } {}
+                                }
+                                ( vec_set [i] . meta flag_v si 0 )
+                            }
+                        } {
+                            // Non-drop-flag i1: remembered only for an alloca of this
+                            // function whose address does not escape (a callee
+                            // could change it otherwise).
+                            ? & ( ll_map_has . pinfo local fp ) ! ( ll_map_has esc fp ) {
+                                ( ll_map_set . meta nflag_v fp ? . fs val_bool 1 0 )
+                            } {
+                                ( ll_map_del . meta nflag_v fp )
+                            }
+                        }
+                    } {
+                        // `store i1 %reg, %flag` (`= w v` flag copy)
+                        ? >= si 0 {
+                            : s freg ( string_data . fs val_reg )
+                            : i fsrc ( ll_map_get . meta reg_fsrc freg )
+                            : i fval ( ll_map_get . meta reg_bool freg )
+                            : i psrc ( vec_at [i] . meta pend_src si )
+                            // Must match what `si` just received (`fcopy.ll` check!)
+                            ? | < fsrc 0 < psrc 0 {
+                                ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
+                            } {}
+                            : i g_fsrc ( tv_ss_grp abs fsrc )
+                            : i g_psrc ( tv_ss_grp abs psrc )
+                            ? | & >= g_fsrc 0 != g_fsrc g_psrc & < g_fsrc 0 >= g_psrc 0 {
+                                ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
+                            } {}
+                            ? == fval 0 {
+                                : TvOp pop @ TvOp { OP_PUT si 0 }
+                                ( vec_push [TvOp] ops pop )
+                                : b _ok ( tv_step_abs abs pop )
+                                ( vec_set [i] . meta flag_v si 0 )
+                            } {
+                                : TvOp cop @ TvOp { OP_COPY si psrc }
+                                ( vec_push [TvOp] ops cop )
+                                ? ! ( tv_step_abs abs cop ) {
+                                    ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                } {}
+                                ( vec_set [i] . meta flag_v si fval )
+                            }
+                            ( vec_set [b] . meta fresh_put si F )
+                            ( vec_set [i] . meta pend_src si -2 )
+                        } {
+                            ( ll_map_del . meta nflag_v fp )
+                        }
+                    }
+                    = handled T
+                } {}
+            } {}
+
+            // 7. `insertvalue`
+            ? ! handled {
+                : LlInsert mi ( ll_insertvalue ls )
+                ? . mi ok {
+                    : s r ( string_data . mi res )
+                    : s base ( string_data . mi base_reg )
+                    : s elt ( string_data . mi elt_reg )
+                    : s ikey ( string_data . mi idx_key )
+                    // Check base is not an untraced aggregate carrying owned values
+                    ? & & > ( nurl_str_len base ) 0 ! ( ll_map_has ins_of base ) ( ll_map_has . meta agg_of base ) {
+                        ^ ( __tv_res_unsup fname `a field set on an aggregate whose fields are not followed` )
+                    } {}
+                    // Walk insertvalue chain of `base` to reject field replacement of owned fields (`lrepl.ll`, `lreord.ll`)
+                    : ~ String walk ( string_from base )
+                    : ~ i wsteps 0
+                    ~ & & > ( string_len walk ) 0 < wsteps 256 ( ll_map_has ins_of ( string_data walk ) ) {
+                        : i wi ( ll_map_get ins_of ( string_data walk ) )
+                        ? & ( ll_map_has owning_ins ( string_data walk ) ) ( __tv_idx_overlap ( string_data ( vec_at [String] ins_idx wi ) ) ikey ) {
+                            ^ ( __tv_res_unsup fname `a field of an aggregate that holds an owned value replaced` )
+                        } {}
+                        = walk ( string_clone ( vec_at [String] ins_base wi ) )
+                        = wsteps + wsteps 1
+                    }
+                    // Start new aggregate slot list from `base`'s list
+                    : ( Vec i ) nlist ( vec_new [i] )
+                    ? & > ( nurl_str_len base ) 0 ( ll_map_has . meta agg_of base ) {
+                        : i bai ( ll_map_get . meta agg_of base )
+                        : ( Vec i ) bl ( vec_at [( Vec i )] . meta agg_lists bai )
+                        : i nbl ( vec_len [i] bl )
+                        : ~ i j 0
+                        ~ < j nbl { ( vec_push [i] nlist ( vec_at [i] bl j ) ) = j + j 1 }
+                    } {}
+                    // Add `elt` if tracked
+                    ? > ( nurl_str_len elt ) 0 {
+                        : i es ( ll_map_get . meta reg_slot elt )
+                        ? >= es 0 {
+                            ? == ( vec_at [i] . abs sk es ) SS_LENT {
+                                ^ ( __tv_res_unsup fname `a borrowed parameter moved into an aggregate` )
+                            } {}
+                            ? ( ll_map_has . meta reg_maybe elt ) {
+                                ^ ( __tv_res_unsup fname `a value moved into an aggregate as a possible clone` )
+                            } {}
+                            : i eg ( tv_ss_grp abs es )
+                            ? >= eg 0 {
+                                // Check if `eg` is already in `nlist` (`ltwice.ll`: moved into an aggregate twice!)
+                                : i nnl ( vec_len [i] nlist )
+                                : ~ i j 0
+                                ~ < j nnl {
+                                    ? == ( tv_ss_grp abs ( vec_at [i] nlist j ) ) eg {
+                                        ^ ( __tv_res_mis fname `value moved into an aggregate twice` )
+                                    } {}
+                                    = j + j 1
+                                }
+                                ( ll_map_set owning_ins r 1 )
+                                ( vec_push [i] nlist es )
+                            } {
+                                ? == ( vec_at [i] . abs sk es ) SS_REL {
+                                    // Inserting an already-released/sunk value (`ljoin.ll`!)
+                                    ^ ( __tv_res_mis fname `released or already-handed value moved into an aggregate` )
+                                } {}
+                            }
+                        } {
+                            ? ( ll_map_has . meta agg_of elt ) {
+                                : i eai ( ll_map_get . meta agg_of elt )
+                                : ( Vec i ) el ( vec_at [( Vec i )] . meta agg_lists eai )
+                                : i nel ( vec_len [i] el )
+                                : ~ i j 0
+                                ~ < j nel {
+                                    : i ms ( vec_at [i] el j )
+                                    : i mg ( tv_ss_grp abs ms )
+                                    ? >= mg 0 {
+                                        ( ll_map_set owning_ins r 1 )
+                                        ( vec_push [i] nlist ms )
+                                    } {}
+                                    = j + j 1
+                                }
+                            } {}
+                        }
+                    } {}
+                    ? > ( vec_len [i] nlist ) 0 {
+                        ( ll_map_set . meta agg_of r ( vec_len [( Vec i )] . meta agg_lists ) )
+                        ( vec_push [( Vec i )] . meta agg_lists nlist )
+                    } {}
+                    = handled T
+                } {}
+            } {}
+
+            // 8. Value store (`store T %v, P %dst`)
+            ? ! handled {
+                : LlStore ms ( ll_parse_store ls )
+                ? == . ms status 1 {
+                    : s sv ( string_data . ms val )
+                    : s dst ( string_data . ms ptr )
+                    : b sv_reg ( ll_is_reg sv )
+                    ? ( ll_map_has borrowed dst ) {
+                        ? sv_reg {
+                            : i vs ( ll_map_get . meta reg_slot sv )
+                            ? >= vs 0 { ( ll_map_set . meta bor_val dst vs ) } { ( ll_map_del . meta bor_val dst ) }
+                        } {
+                            ( ll_map_del . meta bor_val dst )
+                        }
+                    } {
+                        : i si ( ll_map_get slot_idx dst )
+                        ? >= si 0 {
+                            // Store into a tracked alloca slot `si`: a register whose
+                            // value moved into `si` no longer names what `si` holds.
+                            ( __tv_moved_forget meta si )
+                            : i vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
+                            : b same_val & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
+                            ? ! same_val {
+                                // Check not overwriting an owned slot (`owns(si)`)
+                                : b owns_si & & ! ( vec_at [b] slot_jonly si ) ! ( vec_at [b] slot_uncond si ) >= ( tv_ss_grp abs si ) 0
+                                ? owns_si {
+                                    ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                } {}
+                                ? & sv_reg ( ll_map_has . meta reg_maybe sv ) {
+                                    ^ ( __tv_res_unsup fname `a slot given a value that may be a clone` )
+                                } {}
+                                ? ( vec_at [b] slot_uncond si ) {
+                                    // Unconditional `!slot`: owns immediately on store!
+                                    ? & sv_reg ( ll_map_has . meta agg_of sv ) {
+                                        // Aggregate stored into `!slot`: `!slot` takes ownership of its members
+                                        : i ai ( ll_map_get . meta agg_of sv )
+                                        : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
+                                        : i nm ( vec_len [i] mems )
+                                        ? > nm 0 {
+                                            : TvOp cop @ TvOp { OP_COPY si ( vec_at [i] mems 0 ) }
+                                            ( vec_push [TvOp] ops cop )
+                                            ? ! ( tv_step_abs abs cop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                            : ( Vec i ) extras ( vec_new [i] )
+                                            : ~ i mi 1
+                                            ~ < mi nm { ( vec_push [i] extras ( vec_at [i] mems mi ) ) = mi + mi 1 }
+                                            ( vec_set [( Vec i )] . meta slot_members si extras )
+                                        } {
+                                            : TvOp nop @ TvOp { OP_NEW si 0 }
+                                            ( vec_push [TvOp] ops nop )
+                                            ? ! ( tv_step_abs abs nop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                        }
+                                    } {
+                                        ? >= vs 0 {
+                                            : i vsk ( vec_at [i] . abs sk vs )
+                                            ? & == vsk SS_EMPTY & >= vs n_alloca < vs n_fixed {
+                                                : TvOp nop @ TvOp { OP_NEW vs 0 }
+                                                ( vec_push [TvOp] ops nop )
+                                                : b _o1 ( tv_step_abs abs nop )
+                                                : TvOp cop @ TvOp { OP_COPY si vs }
+                                                ( vec_push [TvOp] ops cop )
+                                                ? ! ( tv_step_abs abs cop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                                : TvOp oop @ TvOp { OP_OFF vs 0 }
+                                                ( vec_push [TvOp] ops oop )
+                                                : b _o2 ( tv_step_abs abs oop )
+                                                ( __tv_moved_to meta vs si )
+                                            } {
+                                                : TvOp cop @ TvOp { OP_COPY si vs }
+                                                ( vec_push [TvOp] ops cop )
+                                                ? ! ( tv_step_abs abs cop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                            }
+                                        } {
+                                            : TvOp nop @ TvOp { OP_NEW si 0 }
+                                            ( vec_push [TvOp] ops nop )
+                                            ? ! ( tv_step_abs abs nop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                        }
+                                    }
+                                    ( vec_set [i] . meta flag_v si 1 )
+                                } {
+                                    // Flagged slot (or jonly): record pending store until `store i1 ...`
+                                    ? ( vec_at [b] def_off si ) {
+                                        ( vec_set [b] def_off si F )
+                                        : TvOp oop_st @ TvOp { OP_OFF si 0 }
+                                        ( vec_push [TvOp] ops oop_st )
+                                        ? ! ( tv_step_abs abs oop_st ) {
+                                            ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                                        } {}
+                                    } {}
+                                    ? & sv_reg ( ll_map_has . meta agg_of sv ) {
+                                        ( vec_set [i] pend_agg si ( ll_map_get . meta agg_of sv ) )
+                                        ( vec_set [i] . meta pend_src si -1 )
+                                    } {
+                                        ( vec_set [i] pend_agg si -1 )
+                                        ? & >= vs 0 == ( vec_at [i] . abs sk vs ) SS_LENT {
+                                            : TvOp cop @ TvOp { OP_COPY si vs }
+                                            ( vec_push [TvOp] ops cop )
+                                            : b _ok ( tv_step_abs abs cop )
+                                            ( vec_set [i] . meta pend_src si vs )
+                                        } {
+                                            ( vec_set [i] . meta pend_src si ? >= vs 0 vs -1 )
+                                        }
+                                    }
+                                    : ~ b is_call F
+                                    ? sv_reg {
+                                        : i di ( ll_map_get . pinfo def_idx sv )
+                                        ? & >= di 0 ( nc_is ( vec_at [String] def_op di ) `call` ) { = is_call T } {}
+                                    } {}
+                                    ( vec_set [b] . meta pend_call si is_call )
+                                    ( vec_set [b] . meta fresh_put si T )
+                                }
+                            } {}
+                        } {
+                            // Store into non-tracked memory (`dst`): hand-on ONLY if `ptr_root(dst) == 1 ("other")`
+                            ? sv_reg {
+                                // a register whose value moved into a slot hands on what
+                                // that slot holds (the same block)
+                                : i vs ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot sv ) )
+                                : b has_ag ( ll_map_has . meta agg_of sv )
+                                // Only counts as an owned-value move if `sv` is an aggregate, OR its group
+                                // is owed (sole owner) or owned by a flagged non-uncond non-jonly slot (matches tvdrops.py)
+                                : ~ b owns_sv has_ag
+                                ? & ! owns_sv >= vs 0 {
+                                    : i vg ( tv_ss_grp abs vs )
+                                    ? >= vg 0 {
+                                        : ~ b owned_by_uncond F
+                                        : ~ b owned_by_flagged F
+                                        : ~ i j 0
+                                        ~ < j n_alloca {
+                                            ? == ( tv_ss_grp abs j ) vg {
+                                                ? ( vec_at [b] slot_uncond j ) { = owned_by_uncond T } {
+                                                    ? ! ( vec_at [b] slot_jonly j ) { = owned_by_flagged T } {}
+                                                }
+                                            } {}
+                                            = j + j 1
+                                        }
+                                        // Owned by a flagged slot or owed (any active group not held by an unconditional `!slot`)
+                                        ? | owned_by_flagged ! owned_by_uncond {
+                                            = owns_sv T
+                                        } {}
+                                    } {}
+                                } {}
+                                ? owns_sv {
+                                    : i pr ( tv_ptr_root pinfo dst )
+                                    ? != pr 1 {
+                                        ^ ( __tv_res_unsup fname `an owned value stored into local or untraced memory` )
+                                    } {}
+                                    ? ( ll_map_has . meta reg_maybe sv ) {
+                                        // Early hand-on of possible clone: mark slot_mearly on any slot sharing group
+                                        ? >= vs 0 {
+                                            : i g ( tv_ss_grp abs vs )
+                                            : ~ i j 0
+                                            ~ < j n_alloca {
+                                                ? == ( tv_ss_grp abs j ) g { ( vec_set [b] . meta slot_mearly j T ) } {}
+                                                = j + j 1
+                                            }
+                                        } {}
+                                    } {
+                                        ? has_ag {
+                                            : i ai ( ll_map_get . meta agg_of sv )
+                                            : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
+                                            : i nm ( vec_len [i] mems )
+                                            : ~ i mi 0
+                                            ~ < mi nm {
+                                                : TvOp sop @ TvOp { OP_SINK ( vec_at [i] mems mi ) 0 }
+                                                ( vec_push [TvOp] ops sop )
+                                                ? ! ( tv_step_abs abs sop ) {
+                                                    ^ ( __tv_res_mis fname `aggregate member handed on after release or twice` )
+                                                } {}
+                                                = mi + mi 1
+                                            }
+                                        } {
+                                            : TvOp sop @ TvOp { OP_SINK vs 0 }
+                                            ( vec_push [TvOp] ops sop )
+                                            ? ! ( tv_step_abs abs sop ) {
+                                                ^ ( __tv_res_mis fname `value stored outside after release or twice` )
+                                            } {}
+                                        }
+                                    }
+                                } {}
+                            } {}
+                        }
+                    }
+                    = handled T
+                } {}
+            } {}
+
+            // 9. `__dropifv_T(flag, %r)` (by-value release)
+            ? ! handled {
+                : LlPair pdv ( ll_dropifv ls )
+                ? == . pdv status 1 {
+                    : s fv ( string_data . pdv a )
+                    : s vr ( string_data . pdv b )
+                    : ~ i vs ( ll_map_get . meta reg_slot vr )
+                    : ~ i on -1
+                    ? | != 0 ( nurl_str_eq fv `true` ) != 0 ( nurl_str_eq fv `1` ) { = on 1 } {
+                        ? | != 0 ( nurl_str_eq fv `false` ) != 0 ( nurl_str_eq fv `0` ) { = on 0 } {
+                            = on ( ll_map_get . meta reg_bool fv )
+                        }
+                    }
+                    // A value the model does not track yet: a temporary, taken up
+                    // here; anything else released under a flag that may be set is
+                    // a release the model cannot read.
+                    ? & < vs 0 != on 0 {
+                        ? & == on 1 ! ( ll_map_has . meta reg_maybe vr ) {
+                            = vs ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta vr )
+                        } {}
+                        ? < vs 0 {
+                            ^ ( __tv_res_unsup fname `a by-value release of a value the model does not track` )
+                        } {}
+                    } {}
+                    ? >= vs 0 {
+                        ? < on 0 {
+                            ^ ( __tv_res_unsup fname `a release of a value whose flag's value is not known` )
+                        } {}
+                        ? == on 1 {
+                            ? ( ll_map_has . meta reg_maybe vr ) {
+                                ^ ( __tv_res_unsup fname `a release of a possible clone` )
+                            } {}
+                            : TvOp dop @ TvOp { OP_DROPFORCE vs 0 }
+                            ( vec_push [TvOp] ops dop )
+                            ? ! ( tv_step_abs abs dop ) {
+                                ^ ( __tv_res_mis fname `by-value release of already-released, sunk, or borrowed value` )
+                            } {}
+                        } {}
+                    } {}
+                    = handled T
+                } {}
+            } {}
+
+            // 10. `__dropif_T(flag, %slot)`
+            ? ! handled {
+                : LlPair pd ( ll_dropif ls )
+                ? == . pd status 1 {
+                    : s fv ( string_data . pd a )
+                    : s sl ( string_data . pd b )
+                    ? | != 0 ( nurl_str_eq fv `false` ) != 0 ( nurl_str_eq fv `0` ) {
+                        // no-op
+                    } {
+                        ? | != 0 ( nurl_str_eq fv `true` ) != 0 ( nurl_str_eq fv `1` ) {
+                            : i si ( ll_map_get slot_idx sl )
+                            ? < si 0 {
+                                ^ ( __tv_res_unsup fname `an unconditional release of a slot the model does not track` )
+                            } {}
+                            ? >= si 0 {
+                                : TvOp dop @ TvOp { OP_DROPFORCE si 0 }
+                                ( vec_push [TvOp] ops dop )
+                                ? ! ( tv_step_abs abs dop ) {
+                                    ^ ( __tv_res_mis fname `unconditional drop of released, sunk, or borrowed slot` )
+                                } {}
+                                // Also drop any extra aggregate members stored in this `!slot`
+                                : ( Vec i ) extras ( vec_at [( Vec i )] . meta slot_members si )
+                                : i ne ( vec_len [i] extras )
+                                : ~ i ei 0
+                                ~ < ei ne {
+                                    : TvOp eop @ TvOp { OP_DROPFORCE ( vec_at [i] extras ei ) 0 }
+                                    ( vec_push [TvOp] ops eop )
+                                    ? ! ( tv_step_abs abs eop ) {
+                                        ^ ( __tv_res_mis fname `aggregate member released twice or after sink` )
+                                    } {}
+                                    = ei + ei 1
+                                }
+                            } {}
+                        } {
+                            : i si ( ll_map_get . meta reg_fsrc fv )
+                            // The flag must be one the model tracks, and the one of
+                            // the slot released here.
+                            ? < si 0 {
+                                ^ ( __tv_res_unsup fname `a release whose flag is not one the model tracks` )
+                            } {}
+                            ? ! ( nc_is ( vec_at [String] slot_names si ) sl ) {
+                                ^ ( __tv_res_unsup fname `a release under the flag of another slot` )
+                            } {}
+                            ? >= si 0 {
+                                : i fval ( ll_map_get . meta reg_bool fv )
+                                : i sk ( vec_at [i] . abs sk si )
+                                // If flag is explicitly known true and slot is lent/rel, force mismatch (`lent.ll`, `released_twice`)
+                                ? == fval 1 {
+                                    : TvOp dop @ TvOp { OP_DROPFORCE si 0 }
+                                    ( vec_push [TvOp] ops dop )
+                                    ? ! ( tv_step_abs abs dop ) {
+                                        ^ ( __tv_res_mis fname `slot released twice, after sink, or while borrowed` )
+                                    } {}
+                                } {
+                                    ? == fval 0 {
+                                        // Known false: no-op
+                                    } {
+                                        // Unknown bool (`maybe` or `live` at join): conditional `OP_DROP`
+                                        ? == sk SS_REL {
+                                            ^ ( __tv_res_mis fname `slot released twice or after sink` )
+                                        } {}
+                                        : TvOp dop @ TvOp { OP_DROP si 0 }
+                                        ( vec_push [TvOp] ops dop )
+                                        ? ! ( tv_step_abs abs dop ) {
+                                            ^ ( __tv_res_mis fname `drop failed` )
+                                        } {}
+                                    }
+                                }
+                            } {}
+                        }
+                    }
+                    = handled T
+                } {}
+            } {}
+
+            // 11. General `call` (sink handovers)
+            ? ! handled {
+                : LlCall pc ( ll_parse_call ls )
+                ? . pc is_call {
+                    : s cal ( string_data . pc callee )
+                    : b is_nop | ( __tv_nopanic_callee ( string_data . pc callee ) ) ( nc_is . pc callee `@__nurl_clear_if` )
+                    // A raw free, or a memory copy, of memory a tracked value
+                    // owns is a release or a move the model does not read; and a
+                    // destructor called outside `__dropif` is a release.
+                    : b raw_mem | | ( string_starts_with . pc callee `@nurl_free` ) ( string_starts_with . pc callee `@llvm.memcpy` )
+                    | ( string_starts_with . pc callee `@llvm.memmove` ) ( string_starts_with . pc callee `@__drop_` )
+                    ? raw_mem {
+                        : ( Vec String ) mrg ( vec_new [String] )
+                        ( ll_find_regs ls mrg )
+                        : i nmr ( vec_len [String] mrg )
+                        : ~ i mri 0
+                        ~ < mri nmr {
+                            : ( HashMap String i ) dseen ( map_new [String i] )
+                            ? ( __tv_derives_tracked pinfo meta slot_idx ( string_data ( vec_at [String] mrg mri ) ) dseen 0 ) {
+                                ^ ( __tv_res_unsup fname `a raw free, copy or destructor call on memory a tracked value owns` )
+                            } {}
+                            = mri + mri 1
+                        }
+                    } {}
+                    ? ! is_nop {
+                        : ~ ( Vec String ) sink_regs ( vec_new [String] )
+                        : ~ ( Vec String ) kept_regs ( vec_new [String] )
+                        ? & . pc has_callee ( string_starts_with . pc callee `@` ) {
+                            : String cn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
+                            : i csi ( ll_map_get . ctx sink_of ( string_data cn ) )
+                            ? >= csi 0 {
+                                // Summarized callee (D0c): EVERY argument position must be read!
+                                : i ar ( vec_at [i] . ctx sink_arity csi )
+                                : ( Vec i ) sidxs ( vec_at [( Vec i )] . ctx sink_idxs csi )
+                                ? | ! . pc has_args != ( vec_len [String] . pc arg_regs ) ar {
+                                    ^ ( __tv_res_unsup fname `a call whose arguments are not read as its summary arity` )
+                                } {}
+                                : i nsi ( vec_len [i] sidxs )
+                                : ( Vec i ) kidxs ( vec_at [( Vec i )] . ctx keep_idxs csi )
+                                : ~ i j 0
+                                ~ < j nsi {
+                                    : i ai ( vec_at [i] sidxs j )
+                                    ? >= ai ar {
+                                        ^ ( __tv_res_unsup fname `summary sink index out of range` )
+                                    } {}
+                                    : String ar_s ( string_clone ( vec_at [String] . pc arg_regs ai ) )
+                                    ? > ( string_len ar_s ) 0 {
+                                        ? ( tv_vec_has_i kidxs ai ) { ( vec_push [String] kept_regs ( string_clone ar_s ) ) } {}
+                                        ( vec_push [String] sink_regs ar_s )
+                                    } {}
+                                    = j + j 1
+                                }
+                            } {
+                                // Unsummarized callee (D0 without --sums): any arg whose slot was cleared (owed) is handed on!
+                                : i na ( vec_len [String] . pc arg_regs )
+                                : ~ i ai 0
+                                ~ < ai na {
+                                    : String ar_s ( string_clone ( vec_at [String] . pc arg_regs ai ) )
+                                    ? > ( string_len ar_s ) 0 {
+                                        : i vs ( ll_map_get . meta reg_slot ( string_data ar_s ) )
+                                        ? & >= vs 0 & >= ( tv_ss_grp abs vs ) 0 ! ( tv_has_other_grp abs vs ( tv_ss_grp abs vs ) ) {
+                                            ( vec_push [String] sink_regs ar_s )
+                                        } {
+                                            ? ( ll_map_has . meta agg_of ( string_data ar_s ) ) {
+                                                ( vec_push [String] sink_regs ar_s )
+                                            } {}
+                                        }
+                                    } {}
+                                    = ai + ai 1
+                                }
+                            }
+                        } {
+                            // Indirect call / unread args: only hand on owed registers
+                            : ( Vec String ) rgs ( vec_new [String] )
+                            ( ll_find_regs ls rgs )
+                            : i nrg ( vec_len [String] rgs )
+                            : ~ i ri 0
+                            ~ < ri nrg {
+                                : String ar_s ( string_clone ( vec_at [String] rgs ri ) )
+                                : i vs ( ll_map_get . meta reg_slot ( string_data ar_s ) )
+                                ? & >= vs 0 & >= ( tv_ss_grp abs vs ) 0 ! ( tv_has_other_grp abs vs ( tv_ss_grp abs vs ) ) {
+                                    ( vec_push [String] sink_regs ar_s )
+                                } {}
+                                = ri + ri 1
+                            }
+                        }
+                        // Every other tracked argument is borrowed by the call: its
+                        // value must still be there (read).
+                        : ( Vec String ) use_regs ( vec_new [String] )
+                        ? . pc has_args {
+                            : i nar ( vec_len [String] . pc arg_regs )
+                            : ~ i uai 0
+                            ~ < uai nar {
+                                : String ua ( string_clone ( vec_at [String] . pc arg_regs uai ) )
+                                ? > ( string_len ua ) 0 { ( vec_push [String] use_regs ua ) } {}
+                                = uai + uai 1
+                            }
+                        } {
+                            ( ll_find_regs ls use_regs )
+                        }
+                        : i nur ( vec_len [String] use_regs )
+                        : ~ i uri 0
+                        ~ < uri nur {
+                            : s ur ( string_data ( vec_at [String] use_regs uri ) )
+                            ? ! ( tv_vec_has_s sink_regs ur ) {
+                                ? ! ( __tv_use_read abs ops meta ur ) {
+                                    ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )
+                                } {}
+                            } {}
+                            = uri + uri 1
+                        }
+                        // Perform `OP_SINK` on each sink argument (and aggregate members)
+                        : i nsr ( vec_len [String] sink_regs )
+                        : ~ i sri 0
+                        ~ < sri nsr {
+                            : s sr ( string_data ( vec_at [String] sink_regs sri ) )
+                            ? ( ll_map_has . meta reg_maybe sr ) {
+                                ^ ( __tv_res_unsup fname `a cleared value handed on as a possible clone` )
+                            } {}
+                            ? ( ll_map_has . meta agg_of sr ) {
+                                : i ai ( ll_map_get . meta agg_of sr )
+                                : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
+                                : i nm ( vec_len [i] mems )
+                                : ~ i mi 0
+                                ~ < mi nm {
+                                    : TvOp sop @ TvOp { OP_SINK ( vec_at [i] mems mi ) 0 }
+                                    ( vec_push [TvOp] ops sop )
+                                    ? ! ( tv_step_abs abs sop ) {
+                                        ^ ( __tv_res_mis fname `value inside aggregate handed to sink twice, after release, or while borrowed` )
+                                    } {}
+                                    = mi + mi 1
+                                }
+                            } {
+                                : ~ i vs ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot sr ) )
+                                // A temporary handed on: taken up here, so a release
+                                // or a second hand-on after it is seen.
+                                ? & < vs 0 ( ll_is_reg sr ) {
+                                    = vs ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta sr )
+                                } {}
+                                ? >= vs 0 {
+                                    // a kept value: every slot holding it may be read later,
+                                    // and the slot it was loaded from
+                                    ? ( tv_vec_has_s kept_regs sr ) {
+                                        : i lsl ( __tv_load_slot pinfo slot_idx sr 0 )
+                                        ? >= lsl 0 {
+                                            : String lk ( string_new )
+                                            ( string_push_int lk lsl )
+                                            ( ll_map_set . meta kept ( string_data lk ) 1 )
+                                        } {}
+                                        : i kg ( tv_ss_grp abs vs )
+                                        ? >= kg 0 {
+                                            : i nks ( vec_len [i] . abs sk )
+                                            : ~ i kj 0
+                                            ~ < kj nks {
+                                                ? == ( tv_ss_grp abs kj ) kg {
+                                                    : String kk ( string_new )
+                                                    ( string_push_int kk kj )
+                                                    ( ll_map_set . meta kept ( string_data kk ) 1 )
+                                                } {}
+                                                = kj + kj 1
+                                            }
+                                        } {}
+                                    } {}
+                                    : i sk ( vec_at [i] . abs sk vs )
+                                    // Unsummarized param (SS_EMPTY) handed to sink: allocate & sink once so a second sink fails!
+                                    ? & == sk SS_EMPTY & >= vs n_alloca < vs n_fixed {
+                                        : TvOp nop @ TvOp { OP_NEW vs 0 }
+                                        ( vec_push [TvOp] ops nop )
+                                        : b _ok ( tv_step_abs abs nop )
+                                    } {}
+                                    : TvOp sop @ TvOp { OP_SINK vs 0 }
+                                    ( vec_push [TvOp] ops sop )
+                                    ? ! ( tv_step_abs abs sop ) {
+                                        ^ ( __tv_res_mis fname `value handed to sink twice, after release, or while borrowed` )
+                                    } {}
+                                } {}
+                            }
+                            = sri + sri 1
+                        }
+                    } {}
+                    // The call defines a temporary the model tracks again (a
+                    // loop): its slot starts over, holding nothing yet.
+                    ? & > ( string_len . pc res ) 0 ( ll_map_has tmp_roots ( string_data . pc res ) ) {
+                        : i tvs ( ll_map_get vslot_map ( string_data . pc res ) )
+                        : TvOp tput @ TvOp { OP_PUT tvs 0 }
+                        ? ! ( tv_step_abs abs tput ) {
+                            ^ ( __tv_res_unsup fname `a temporary still owned where its call runs again` )
+                        } {}
+                        ( vec_push [TvOp] ops tput )
+                        ( ll_map_del . meta reg_slot ( string_data . pc res ) )
+                    } {}
+                    = handled T
+                } {}
+            } {}
+
+            // 12a. Known bools: a load of a constant key, and its negation
+            // (the release flag of a temporary).
+            ? & ! handled | ( string_contains l `= xor i1 ` ) ( string_contains l `= load i1, ` ) {
+                : ( Slice u ) bt ( slice_of_str ls )
+                : ~ i brs 0
+                ?? ( ll_lhs_reg bt brs ) {
+                    T breg → {
+                        : String brhs ( string_new )
+                        ( string_push_window brhs bt brs - ( slice_len [u] bt ) brs )
+                        : String bw ( ll_first_word ( string_data brhs ) )
+                        ? ( nc_is bw `load` ) {
+                            : LlLoad bl ( ll_parse_load ls )
+                            ? & & == . bl status 1 ( nc_is . bl ty `i1` ) ( ll_map_has . m consts ( string_data . bl ptr ) ) {
+                                ( ll_map_set . meta reg_bool ( string_data breg ) ( ll_map_get . m consts ( string_data . bl ptr ) ) )
+                                = handled T
+                            } {}
+                        } {}
+                        ? ( string_starts_with brhs `xor i1 ` ) {
+                            : ( Slice u ) xt ( slice_of_str ( string_data brhs ) )
+                            : ( Vec String ) xo ( ll_split_top xt 7 ( slice_len [u] xt ) )
+                            ? == ( vec_len [String] xo ) 2 {
+                                : String xa ( string_trim ( vec_at [String] xo 0 ) )
+                                : String xb ( string_trim ( vec_at [String] xo 1 ) )
+                                : i va ( __tv_bool_of meta ( string_data xa ) )
+                                : i vb ( __tv_bool_of meta ( string_data xb ) )
+                                ? & >= va 0 >= vb 0 {
+                                    ( ll_map_set . meta reg_bool ( string_data breg ) ? == va vb 0 1 )
+                                } {
+                                    ( ll_map_del . meta reg_bool ( string_data breg ) )
+                                }
+                                // (its operands are bools, not tracked values)
+                                = handled T
+                            } {}
+                        } {}
+                    }
+                    F → {}
+                }
+            } {}
+
+            // 12. Terminators: `ret`, `br i1`, `br`, `unreachable`
+            ? ! handled {
+                : LlRet mr ( ll_parse_ret ls )
+                ? . mr is_ret {
+                    ? > ( string_len . mr val_reg ) 0 {
+                        : s rr ( string_data . mr val_reg )
+                        ? ( ll_map_has . meta reg_maybe rr ) {
+                            // Returning a possible clone: if it carries an owed value, unsupported
+                            : i vs ( ll_map_get . meta reg_slot rr )
+                            ? & >= vs 0 >= ( tv_ss_grp abs vs ) 0 {
+                                ^ ( __tv_res_unsup fname `a cleared value returned as a possible clone` )
+                            } {}
+                        } {
+                            ? ( ll_map_has . meta agg_of rr ) {
+                                : i ai ( ll_map_get . meta agg_of rr )
+                                : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
+                                : i nm ( vec_len [i] mems )
+                                : ~ i mi 0
+                                ~ < mi nm {
+                                    : TvOp sop @ TvOp { OP_SINK ( vec_at [i] mems mi ) 0 }
+                                    ( vec_push [TvOp] ops sop )
+                                    ? ! ( tv_step_abs abs sop ) {
+                                        ^ ( __tv_res_mis fname `returns an aggregate holding a released, sunk, or borrowed value` )
+                                    } {}
+                                    = mi + mi 1
+                                }
+                            } {
+                                : i vs ( ll_map_get . meta reg_slot rr )
+                                ? >= vs 0 {
+                                    : i sk ( vec_at [i] . abs sk vs )
+                                    ? == sk SS_LENT {
+                                        ^ ( __tv_res_mis fname `returns a parameter it only borrows as its own` )
+                                    } {}
+                                    // a value that moved into a slot: returning it hands on
+                                    // what that slot holds, which the model does not follow
+                                    ? == sk SS_CLEARED {
+                                        ^ ( __tv_res_unsup fname `returns a value it moved into a slot` )
+                                    } {}
+                                    ? | == sk SS_REL >= ( tv_ss_grp abs vs ) 0 {
+                                        : TvOp sop @ TvOp { OP_SINK vs 0 }
+                                        ( vec_push [TvOp] ops sop )
+                                        ? ! ( tv_step_abs abs sop ) {
+                                            ^ ( __tv_res_mis fname `returns a value it released or handed on` )
+                                        } {}
+                                    } {}
+                                } {}
+                            }
+                        }
+                    } {}
+                    // Clean up dead virtual slots before `retOK`
+                    : ~ i vs n_fixed
+                    ~ < vs total_slots {
+                        : i sk ( vec_at [i] . abs sk vs )
+                        ? | == sk SS_REL == sk SS_LENT {
+                            : TvOp oop @ TvOp { OP_OFF vs 0 }
+                            ( vec_push [TvOp] ops oop )
+                            : b _ok ( tv_step_abs abs oop )
+                        } {
+                            ? >= ( tv_ss_grp abs vs ) 0 {
+                                ? ( tv_has_other_grp abs vs ( tv_ss_grp abs vs ) ) {
+                                    : TvOp oop @ TvOp { OP_OFF vs 0 }
+                                    ( vec_push [TvOp] ops oop )
+                                    : b _ok ( tv_step_abs abs oop )
+                                } {}
+                            } {}
+                        }
+                        = vs + vs 1
+                    }
+                    ? ! ( tv_ret_ok abs ) {
+                        // Check if any leaking alloca had unk_src / maybe_early / mem_forget
+                        : ~ i si 0
+                        ~ < si n_alloca {
+                            ? & >= ( tv_ss_grp abs si ) 0 | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
+                                ^ ( __tv_res_unsup fname `value leaks at return (untracked source / possible clone / mem_forget)` )
+                            } {}
+                            = si + si 1
+                        }
+                        ? has_forget {
+                            ^ ( __tv_res_unsup fname `value leaks at return in a function that calls mem_forget` )
+                        } {}
+                        ^ ( __tv_res_mis fname `value leaks or remains journaled at return` )
+                    } {}
+                    = is_ret T
+                    = term_hit T
+                    = handled T
+                } {}
+            } {}
+            ? ! handled {
+                : LlBrCond bc ( ll_br_cond ls )
+                ? . bc ok {
+                    : s cs ( string_data . bc cond )
+                    : ~ i cv -1
+                    ? | != 0 ( nurl_str_eq cs `true` ) != 0 ( nurl_str_eq cs `1` ) { = cv 1 } {
+                        ? | != 0 ( nurl_str_eq cs `false` ) != 0 ( nurl_str_eq cs `0` ) { = cv 0 } {
+                            = cv ( ll_map_get . meta reg_bool cs )
+                        }
+                    }
+                    : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
+                    : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
+                    ? | < ti 0 < ei 0 {
+                        ^ ( __tv_res_unsup fname `a branch to a label that is not read` )
+                    } {}
+                    ? != cv 0 { ( vec_push [i] out_succs ti ) } {}
+                    ? != cv 1 { ( vec_push [i] out_succs ei ) } {}
+                    = term_hit T
+                    = handled T
+                } {}
+            } {}
+            ? ! handled {
+                ?? ( ll_br ls ) {
+                    T bl → {
+                        : i ti ( ll_map_get lab_idx ( string_data bl ) )
+                        ? < ti 0 {
+                            ^ ( __tv_res_unsup fname `a branch to a label that is not read` )
+                        } {}
+                        ( vec_push [i] out_succs ti )
+                        = term_hit T
+                        = handled T
+                    }
+                    F → {}
+                }
+            } {}
+            ? ! handled {
+                ? ( string_starts_with ( string_trim l ) `unreachable` ) {
+                    = is_ret F
+                    = term_hit T
+                    = handled T
+                } {}
+            } {}
+
+            // 13. Catch-all: an owed value used in an unhandled instruction -> unsupported
+            ? ! handled {
+                : ( Slice u ) lt ( slice_of_str ls )
+                : ~ i rhs_st 0
+                : String _lhs ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }
+                : String rhs ( string_new )
+                ? > rhs_st 0 { ( string_push_window rhs lt rhs_st - ( slice_len [u] lt ) rhs_st ) } { ( string_push_str rhs ls ) }
+                : ( Vec String ) rgs ( vec_new [String] )
+                ( ll_find_regs ( string_data rhs ) rgs )
+                : i nrg ( vec_len [String] rgs )
+                : ~ i ri 0
+                ~ < ri nrg {
+                    : s rn ( string_data ( vec_at [String] rgs ri ) )
+                    : i vs ( ll_map_get . meta reg_slot rn )
+                    ? & >= vs 0 & >= ( tv_ss_grp abs vs ) 0 ! ( tv_has_other_grp abs vs ( tv_ss_grp abs vs ) ) {
+                        ^ ( __tv_res_unsup fname `a cleared value used where its hand-on is not read` )
+                    } {}
+                    // A phi forwarding a tracked value: its result would be one
+                    // more name of the block that the model does not follow.
+                    ? & | >= vs 0 ( ll_map_has . meta agg_of rn ) ( string_starts_with ( string_trim rhs ) `phi ` ) {
+                        ^ ( __tv_res_unsup fname `a tracked value forwarded through a phi` )
+                    } {}
+                    ? ! ( string_starts_with ( string_trim rhs ) `phi ` ) {
+                        ? ! ( __tv_use_read abs ops meta rn ) {
+                            ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )
+                        } {}
+                    } {}
+                    = ri + ri 1
+                }
+            } {}
+
+            = k + k 1
+        }
+        // Every block ends in a terminator the walk read (`ret`, `br`,
+        // `unreachable`), and nothing follows it: a block whose edges are not
+        // read would be a dead end in the model and hide its paths.
+        ? ! term_hit {
+            ^ ( __tv_res_unsup fname `a block whose terminator is not read` )
+        } {}
+        ? < k nl {
+            ^ ( __tv_res_unsup fname `an instruction after a block's terminator` )
+        } {}
+
+        // Flush any deferred flag clears still pending at block end (no move-load arrived!)
+        : ~ i di_e 0
+        ~ < di_e n_alloca {
+            ? ( vec_at [b] def_off di_e ) {
+                ( vec_set [b] def_off di_e F )
+                : TvOp oop_e @ TvOp { OP_OFF di_e 0 }
+                ( vec_push [TvOp] ops oop_e )
+                ? ! ( tv_step_abs abs oop_e ) {
+                    ? | | ( vec_at [b] . meta slot_unk di_e ) ( vec_at [b] . meta slot_mearly di_e ) has_forget {
+                        ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere` )
+                    } {}
+                    ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                } {}
+            } {}
+            = di_e + di_e 1
+        }
+
+        // Before propagating to successors, clear dead virtual slots (`>= n_fixed`) not in `live_out[cur]`
+        ? > ( vec_len [i] out_succs ) 0 {
+            : ( HashMap String i ) lo ( vec_at [( HashMap String i )] live_out cur )
+            : ( Vec String ) rks ( map_keys [String i] . meta reg_slot )
+            : i nrk ( vec_len [String] rks )
+            : ~ i ri 0
+            ~ < ri nrk {
+                : s rn ( string_data ( vec_at [String] rks ri ) )
+                : i vs ( ll_map_get . meta reg_slot rn )
+                ? & >= vs n_fixed ! ( ll_map_has lo rn ) {
+                    ? ! ( __tv_slot_in_live_agg meta vs lo ) {
+                        : i sk ( vec_at [i] . abs sk vs )
+                        ? & != sk SS_EMPTY != sk SS_CLEARED {
+                            : TvOp oop @ TvOp { OP_OFF vs 0 }
+                            ( vec_push [TvOp] ops oop )
+                            ? ! ( tv_step_abs abs oop ) {
+                                ? has_forget {
+                                    ^ ( __tv_res_unsup fname `cleared value goes dead without hand-on in mem_forget fn` )
+                                } {}
+                                ^ ( __tv_res_mis fname `value leaks when its register goes dead` )
+                            } {}
+                        } {}
+                    } {}
+                } {}
+                = ri + ri 1
+            }
+        } {}
+
+        // Save block lowering
+        ( vec_set [( Vec TvOp )] blk_ops cur ops )
+        ( vec_set [b] blk_is_ret cur is_ret )
+
+        // Propagate to successors
+        : i ns ( vec_len [i] out_succs )
+        : ~ i si 0
+        ~ < si ns {
+            : i tgt ( vec_at [i] out_succs si )
+            ? ! ( vec_at [b] visited tgt ) {
+                ( vec_set [b] visited tgt T )
+                ( vec_set [TvAbs] invs tgt ( tv_abs_clone abs ) )
+                ( vec_set [TvMeta] metas tgt ( __tv_meta_clone meta ) )
+                ( vec_push [i] work tgt )
+            } {
+                : TvAbs old_inv ( vec_at [TvAbs] invs tgt )
+                ( tv_abs_pad old_inv total_slots )
+                : TvAbs post_c ( tv_abs_clone abs )
+                ( tv_abs_pad post_c total_slots )
+                : b sub ( tv_sub_abs post_c old_inv )
+                : b mchg ( __tv_meta_join ( vec_at [TvMeta] metas tgt ) meta )
+                ? ! sub {
+                    ?? ( tv_join_abs old_inv post_c ) {
+                        T joined → {
+                            ( vec_set [TvAbs] invs tgt joined )
+                            ( vec_push [i] work tgt )
+                        }
+                        F → {
+                            // Record incompatible incoming state to probe for real mismatch once CFG ops are lowered
+                            ( vec_push [i] fail_tgt tgt )
+                            ( vec_push [TvAbs] fail_abs post_c )
+                        }
+                    }
+                } {
+                    ? mchg { ( vec_push [i] work tgt ) } {}
+                }
+            }
+            = si + si 1
+        }
+        ( vec_set [( Vec i )] blk_succs cur out_succs )
+    }
+
+    // If any join failed to merge, probe the incompatible incoming state(s) forward through the
+    // lowered CFG ops: if a real double-free/UAF/leak occurs, report mismatch; else unsupported.
+    : i nfail ( vec_len [i] fail_tgt )
+    ? > nfail 0 {
+        : ~ i fi0 0
+        ~ < fi0 nfail {
+            : ( Vec i ) pb ( vec_new [i] )
+            : ( Vec TvAbs ) pa ( vec_new [TvAbs] )
+            ( vec_push [i] pb ( vec_at [i] fail_tgt fi0 ) )
+            ( vec_push [TvAbs] pa ( tv_abs_clone ( vec_at [TvAbs] fail_abs fi0 ) ) )
+            : ~ i steps 0
+            ~ & > ( vec_len [i] pb ) 0 < steps 64 {
+                = steps + steps 1
+                : i pcur ?? ( vec_pop [i] pb ) { T x → x F → -1 }
+                : ~ TvAbs pabs ?? ( vec_pop [TvAbs] pa ) { T x → x F → ( tv_abs_init total_slots ) }
+                ( tv_abs_pad pabs total_slots )
+                : ( Vec TvOp ) pops ( vec_at [( Vec TvOp )] blk_ops pcur )
+                : i npo ( vec_len [TvOp] pops )
+                : ~ i poi 0
+                ~ < poi npo {
+                    ? ! ( tv_step_abs pabs ( vec_at [TvOp] pops poi ) ) {
+                        ^ ( __tv_res_mis fname `double-free, use-after-free, or leak along branch into join` )
+                    } {}
+                    = poi + poi 1
+                }
+                : ( Vec i ) psc ( vec_at [( Vec i )] blk_succs pcur )
+                : i nps ( vec_len [i] psc )
+                ? == nps 0 {
+                    ? & ( vec_at [b] blk_is_ret pcur ) ! ( tv_ret_ok pabs ) {
+                        ^ ( __tv_res_mis fname `value leaks or remains journaled at return along branch` )
+                    } {}
+                } {
+                    : ~ i psi 0
+                    ~ < psi nps {
+                        ( vec_push [i] pb ( vec_at [i] psc psi ) )
+                        ( vec_push [TvAbs] pa ( tv_abs_clone pabs ) )
+                        = psi + psi 1
+                    }
+                }
+            }
+            = fi0 + fi0 1
+        }
+        ^ ( __tv_res_unsup fname `incompatible drop states at control-flow join` )
+    } {}
+
+    // Compact reachable blocks into `0 .. n_reach - 1` and pad all `invs` to `total_slots`
+    : ( Vec i ) remap ( vec_new [i] )
+    : ~ i n_reach 0
+    = bi 0
+    ~ < bi nb {
+        ? ( vec_at [b] visited bi ) {
+            ( vec_push [i] remap n_reach )
+            = n_reach + n_reach 1
+        } {
+            ( vec_push [i] remap -1 )
+        }
+        = bi + bi 1
+    }
+    : ( Vec TvBlock ) final_cfg ( vec_new [TvBlock] )
+    : ( Vec TvAbs ) final_invs ( vec_new [TvAbs] )
+    = bi 0
+    ~ < bi nb {
+        ? ( vec_at [b] visited bi ) {
+            : TvAbs inv_c ( tv_abs_clone ( vec_at [TvAbs] invs bi ) )
+            ( tv_abs_pad inv_c total_slots )
+            : ( Vec i ) raw_sc ( vec_at [( Vec i )] blk_succs bi )
+            : ( Vec i ) mapped_sc ( vec_new [i] )
+            : i ns ( vec_len [i] raw_sc )
+            : ~ i si 0
+            ~ < si ns {
+                : i rj ( vec_at [i] remap ( vec_at [i] raw_sc si ) )
+                ? >= rj 0 { ( vec_push [i] mapped_sc rj ) } {}
+                = si + si 1
+            }
+            : ( Vec TvOp ) ops_c ( vec_new [TvOp] )
+            : ( Vec TvOp ) raw_ops ( vec_at [( Vec TvOp )] blk_ops bi )
+            : i no ( vec_len [TvOp] raw_ops )
+            : ~ i oi 0
+            ~ < oi no {
+                : TvOp o ( vec_at [TvOp] raw_ops oi )
+                ( vec_push [TvOp] ops_c @ TvOp { . o kind . o a . o b } )
+                = oi + oi 1
+            }
+            ( vec_push [TvBlock] final_cfg @ TvBlock { ops_c mapped_sc ( vec_at [b] blk_is_ret bi ) } )
+            ( vec_push [TvAbs] final_invs inv_c )
+        } {}
+        = bi + bi 1
+    }
+
+    // Self-check with exact Lean mirror `tv_check_cfg` (fail-closed!)
+    ? ! ( tv_check_cfg total_slots final_cfg final_invs ) {
+        ^ ( __tv_res_unsup fname `CFG invariant self-check did not close` )
+    } {}
+
+    ^ @ TvFnRes { ( string_from fname ) 0 ( string_new ) journal total_slots final_cfg final_invs }
+}
+
+// Check all functions in LLVM module `m` (or only functions in `only_fns` if non-empty).
+@ tv_check_module LlMod m TvCtx ctx b want_journal ( HashMap String i ) only_fns b filter_only → ( Vec TvFnRes ) {
+    : ( Vec TvFnRes ) out ( vec_new [TvFnRes] )
+    : b journal & want_journal . m has_recover
+    : i nf ( vec_len [LlFn] . m fns )
+    : ~ i fi 0
+    ~ < fi nf {
+        : LlFn f ( vec_at [LlFn] . m fns fi )
+        : s fnm ( string_data . f name )
+        ? | ! filter_only ( ll_map_has only_fns fnm ) {
+            : b jn & journal | ! . ctx has_may_panic ( ll_map_has . ctx under_recover fnm )
+            ( vec_push [TvFnRes] out ( tv_check_fn f m ctx jn ) )
+        } {}
+        = fi + fi 1
+    }
+    ^ out
+}

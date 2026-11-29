@@ -106,6 +106,9 @@ $ `stdlib/ext/json.nu`
     // `caps`: Caps.lean (N.cap, AGORA-1013) checked too, and its part
     b caps_ran
     String caps_log
+    // `drops`: Drops.lean (Phase D, AGORA-1017) checked too, and its part
+    b drops_ran
+    String drops_log
 }
 
 // A blank line, or a comment line (`--`).
@@ -197,7 +200,7 @@ $ `stdlib/ext/json.nu`
 // before Lean runs). Only lines checked to be exactly the expected ones are
 // left out; anything else is none (`why`). No `.olean` passes from one
 // process to the next any more.
-@ __lt_combined String prog String claims ? String elab ? String caps inout String why inout i estart inout i cstart → ?String {
+@ __lt_combined String prog String claims ? String elab ? String caps ? String drops inout String why inout i estart inout i cstart inout i dstart → ?String {
     : s head `import C.Cert\nopen A2 C\n`
     ? ! ( string_starts_with prog head ) {
         = why ( string_from `Program.lean does not start with its two lines 'import C.Cert' and 'open A2 C'` )
@@ -287,18 +290,36 @@ $ `stdlib/ext/json.nu`
         }
         F → {}
     }
-    : String o ( string_with_cap + + + + ( string_len prog ) ( string_len cbody ) ( string_len ebody ) ( string_len kbody ) 256 )
+    : ~ String dbody ( string_new )
+    : ~ b has_drops F
+    ?? drops {
+        T d → {
+            ?? ( __lt_unimport d ( __lt_v1 `import D.Path` ) ) {
+                T x → {
+                    = dbody x
+                    = has_drops T
+                }
+                F → {
+                    = why ( string_from `Drops.lean's imports are not the template's` )
+                    ^ @ ?String { F }
+                }
+            }
+        }
+        F → {}
+    }
+    : String o ( string_with_cap + + + + + ( string_len prog ) ( string_len cbody ) ( string_len ebody ) ( string_len kbody ) ( string_len dbody ) 256 )
     // (a module, AGORA-1043: it loads only what formal/'s modules make
     // public, not their proofs or Lean's own private parts; the fast
     // profile's `native_decide` runs the checker's compiled code, which a
     // module reaches by a `meta import`)
-    : b fast | ( string_contains claims `native_decide` ) ?? caps { T c → ( string_contains c `native_decide` ) F → F }
+    : b fast | | ( string_contains claims `native_decide` ) ?? caps { T c → ( string_contains c `native_decide` ) F → F } ?? drops { T d → ( string_contains d `native_decide` ) F → F }
     ( string_push_str o `module\n` )
     ( __lt_imp o `C.Cert` fast )
     ? threads { ( __lt_imp o `C.Cert3` fast ) } {}
     ? cond { ( __lt_imp o ? cond3 `C.Complete3` `C.Complete` fast ) } {}
     ? has_elab { ( __lt_imp o `C.Elab` F ) } {}
     ? has_caps { ( __lt_imp o ? caps3 `C.Caps3` `C.Caps` fast ) } {}
+    ? has_drops { ( __lt_imp o `D.Path` fast ) } {}
     ( string_push_str o `section\nopen A2 C\n` )
     ( string_push_str o ( string_data pbody ) )
     ( string_push_str o `\nend\n\n` )
@@ -324,6 +345,17 @@ $ `stdlib/ext/json.nu`
         ~ < k n { ? == ( slice_byte t k ) 10 { = nl + nl 1 } {} = k + k 1 }
         = cstart + nl 1
         ( string_push_str o ( string_data kbody ) )
+    } {}
+    ? has_drops {
+        ( string_push_str o `\n` )
+        // (the line the Drops.lean part starts at)
+        : ( Slice u ) t ( slice_of_str ( string_data o ) )
+        : i n ( slice_len [u] t )
+        : ~ i nl 0
+        : ~ i k 0
+        ~ < k n { ? == ( slice_byte t k ) 10 { = nl + nl 1 } {} = k + k 1 }
+        = dstart + nl 1
+        ( string_push_str o ( string_data dbody ) )
     } {}
     ^ @ ?String { T o }
 }
@@ -438,12 +470,17 @@ $ `stdlib/ext/json.nu`
 // alone (they only mean that Cert.elab is not proved); Elab.lean's counts
 // only on an exit 0.
 @ cert_lean_check s lean s formal s bundle s work b elab → LeanRun {
-    ^ ( cert_lean_check2 lean formal bundle work elab F )
+    ^ ( cert_lean_check3 lean formal bundle work elab F F )
 }
 
-// ... and with Caps.lean too (`caps`, N.cap): its messages, from line
-// `cstart` on, are its own part (`caps_log`), as Elab.lean's are.
+// ... and with Caps.lean too (`caps`, N.cap).
 @ cert_lean_check2 s lean s formal s bundle s work b elab b caps → LeanRun {
+    ^ ( cert_lean_check3 lean formal bundle work elab caps F )
+}
+
+// ... and with Drops.lean too (`drops`, Phase D, AGORA-1017): its messages,
+// from line `dstart` on, are its own part (`drops_log`).
+@ cert_lean_check3 s lean s formal s bundle s work b elab b caps b drops → LeanRun {
     : ~ String log ( string_new )
     : String prog ( nc_join bundle `Program.lean` )
     : String claims ( nc_join bundle `Claims.lean` )
@@ -464,27 +501,35 @@ $ `stdlib/ext/json.nu`
             F → {}
         }
     } {}
+    : ~ ? String dtext @ ?String { F }
+    ? drops {
+        ?? ( nc_read ( string_data ( nc_join bundle `Drops.lean` ) ) ) {
+            T x → { = dtext @ ?String { T x } }
+            F → {}
+        }
+    } {}
     : ~ String why ( string_new )
     : ~ String text ( string_new )
     : ~ i estart 0
     : ~ i cstart 0
-    ?? ( __lt_combined ptext ctext etext ktext why estart cstart ) {
+    : ~ i dstart 0
+    ?? ( __lt_combined ptext ctext etext ktext dtext why estart cstart dstart ) {
         T t → { = text t }
         F → {
             ( string_push_str log ( string_data why ) )
-            ^ @ LeanRun { F log F ( string_new ) F ( string_new ) }
+            ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) }
         }
     }
     ? ! ( nc_write ( string_data all ) ( string_data text ) ) {
         ( string_push_str log `cannot write the combined Lean file ` )
         ( string_push_str log ( string_data all ) )
-        ^ @ LeanRun { F log F ( string_new ) F ( string_new ) }
+        ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) }
     } {}
     : ( Vec String ) a1 ( vec_new [String] )
     // (Lean's environment: `cert_lean_env`)
     ? ! ( cert_lean_env formal ) {
         ( string_push_str log `cannot set LEAN_PATH for Lean` )
-        ^ @ LeanRun { F log F ( string_new ) F ( string_new ) }
+        ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) }
     } {}
     ( vec_push [String] a1 ( string_from LEAN_THREADS ) )
     ( vec_push [String] a1 ( string_from `--json` ) )
@@ -493,17 +538,16 @@ $ `stdlib/ext/json.nu`
     : Run r ( nc_run lean a1 )
     : b has_elab ?? etext { T _ → T F → F }
     : b has_caps ?? ktext { T _ → T F → F }
+    : b has_drops ?? dtext { T _ → T F → F }
     : ~ String elog ( string_new )
     : ~ String klog ( string_new )
+    : ~ String dlog ( string_new )
     : ( Vec String ) ls ( nc_lines ( string_data . r out ) )
     : i n ( vec_len [String] ls )
     : ~ i k 0
     // an error Lean itself placed in the claims' part
     : ~ b cerr F
-    // an error in the import header (Lean places a module it cannot load at
-    // the header, line 1): it may be an optional part's import (C.Elab,
-    // C.Caps, C.Caps3), so it does not stand against the claims until they
-    // are checked again alone
+    // an error in the import header
     : ~ b herr F
     : i hdr ( __lt_header_lines ( string_data text ) )
     ~ < k n {
@@ -521,16 +565,20 @@ $ `stdlib/ext/json.nu`
                         T ln → {
                             ? & ( string_eq file all ) | ( nc_is_s ( string_data sev ) `error` ) | ( nc_is_s ( string_data sev ) `warning` ) ( nc_is_s ( string_data sev ) `information` ) {
                                 : String mt ( __lt_msg_text ( string_data file ) ln col ( string_data sev ) ( string_data data ) )
-                                ? & has_caps >= ln cstart {
-                                    ( string_push_str klog ( string_data mt ) )
+                                ? & has_drops >= ln dstart {
+                                    ( string_push_str dlog ( string_data mt ) )
                                 } {
-                                    ? & has_elab >= ln estart {
-                                        ( string_push_str elog ( string_data mt ) )
+                                    ? & has_caps >= ln cstart {
+                                        ( string_push_str klog ( string_data mt ) )
                                     } {
-                                        ( string_push_str log ( string_data mt ) )
-                                        ? ( nc_is_s ( string_data sev ) `error` ) {
-                                            ? <= ln hdr { = herr T } { = cerr T }
-                                        } {}
+                                        ? & has_elab >= ln estart {
+                                            ( string_push_str elog ( string_data mt ) )
+                                        } {
+                                            ( string_push_str log ( string_data mt ) )
+                                            ? ( nc_is_s ( string_data sev ) `error` ) {
+                                                ? <= ln hdr { = herr T } { = cerr T }
+                                            } {}
+                                        }
                                     }
                                 }
                                 = placed T
@@ -558,18 +606,21 @@ $ `stdlib/ext/json.nu`
         ( string_push_char log 10 )
     } {}
     : b ok0 & . r started == . r code 0
-    // (an error in an optional part, Elab.lean's or Caps.lean's, and none in
-    // the claims': the claims stand, the part is not proved)
-    : b elab_failed & & & & | has_elab has_caps . r started == . r code 1 | ( cert_lean_has_error elog ) ( cert_lean_has_error klog ) ! ( cert_lean_has_error log )
-    // A run that ended otherwise (killed, out of memory, an exit Lean does
-    // not give for an error, an import it could not load) with no error of
-    // Lean's in the claims' own part may have ended in an optional part
-    // (Elab.lean's, Caps.lean's, or their imports): the claims are checked
-    // again alone, once, and the optional parts are not proved. A failure of
-    // that run is the claims' own. (Without Elab.lean, as in verify of a
-    // bundle that holds it, Cert.elab then fails; so does Cert.n_cap.)
-    ? & & | has_elab has_caps ! | ok0 elab_failed ! cerr {
-        : LeanRun again ( cert_lean_check2 lean formal bundle work F F )
+    : b any_opt | | has_elab has_caps has_drops
+    : b opt_err | | ( cert_lean_has_error elog ) ( cert_lean_has_error klog ) ( cert_lean_has_error dlog )
+    : b elab_failed & & & & any_opt . r started == . r code 1 opt_err ! ( cert_lean_has_error log )
+    // An import header Lean cannot load with Drops.lean's D.Path: check the
+    // rest again without it before giving up Elab and Caps as well (the
+    // nested run falls back to the claims alone if that fails too).
+    ? & & & herr has_drops ! cerr ! ok0 {
+        : LeanRun again ( cert_lean_check3 lean formal bundle work has_elab has_caps F )
+        : String dnote ( string_from `Lean could not load the imports with the optional parts' (` )
+        ( string_push_str dnote ( string_data ( string_trim log ) ) )
+        ( string_push_str dnote `); the rest was checked again without Drops.lean` )
+        ^ @ LeanRun { . again ran . again log . again elab_ran . again elab_log . again caps_ran . again caps_log F dnote }
+    } {}
+    ? & & any_opt ! | ok0 elab_failed ! cerr {
+        : LeanRun again ( cert_lean_check3 lean formal bundle work F F F )
         : String note ( string_new )
         ? herr {
             ( string_push_str note `Lean could not load the imports with the optional parts' (` )
@@ -581,14 +632,24 @@ $ `stdlib/ext/json.nu`
             ( string_push_str note `) before the optional parts were checked; the claims were checked again alone` )
         }
         : String knote ( string_clone note )
-        ^ @ LeanRun { . again ran . again log F note F knote }
+        : String dnote ( string_clone note )
+        ^ @ LeanRun { . again ran . again log F note F knote F dnote }
     } {}
-    // (each optional part ran when the run did and held no error of its
-    // own: a failed Caps.lean part leaves Elab.lean's proof standing)
     : b ran_ok | ok0 elab_failed
     : b eran & & ran_ok has_elab ! ( cert_lean_has_error elog )
     : b kran & & ran_ok has_caps ! ( cert_lean_has_error klog )
-    ^ @ LeanRun { ran_ok log eran elog kran klog }
+    : b dran & & ran_ok has_drops ! ( cert_lean_has_error dlog )
+    ^ @ LeanRun { ran_ok log eran elog kran klog dran dlog }
+}
+
+// Drops.lean (Phase D, AGORA-1017) proved under profile `prof`: its part
+// ran with no error, and `Cert.drops_safe` rests on the profile's axioms.
+@ cert_drops_proved LeanRun lr s prof → b {
+    ? | ! . lr drops_ran ( cert_lean_has_error . lr drops_log ) { ^ F } {}
+    ^ ?? ( cert_lean_axioms . lr drops_log `Cert.drops_safe` ) {
+        T ax → != 0 ( nurl_str_eq ( cert_status_of prof ( cert_axiom_list ax ) ) ? != 0 ( nurl_str_eq prof `kernel` ) `proved` `validated` )
+        F → F
+    }
 }
 
 // Lean proved `Cert.elab` on the standard axioms alone: the run exited 0,

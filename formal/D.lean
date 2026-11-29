@@ -1,26 +1,31 @@
 module
 
 public import D.Drops
+public import D.Path
+public import D.Tie
 
 @[expose] public section
 
-/-! Phase D: code generation preserves the semantics, by translation
-validation. D2 (`D/Drops.lean`): what a drop validator's "validated"
-means. A path the model checker `D.checkA` accepts (drop flags as
-codegen's ownership record: owned = flag set and not released) runs on a
-concrete heap with no double free, no use after free and no leak
-(`D.validated_safe`). The guarantee is for `checkA`'s verdict over the
-modeled operations. `tools/ncore/tvdrops.py` is an executable validator
-written to follow `checkA`'s rules; that it decides as `checkA` does is
-checked by its self-test and corpus, not proved, so a `validated` from it
-carries this theorem only as far as it implements `checkA` faithfully
-(github#2242's review).
+/-! Phase D: code generation preserves the semantics, by translation validation.
 
-"No use after free" is about the operations the model has: a `__dropif`
-or a handover (`clr`) of a block that is no longer live. The model has no
-operation that reads a slot's value, and a `clr` whose flag is clear is a
-no-op that leaves the slot naming whatever block it named, released or
-not. So a value used, or handed to a callee, after its block was released
-is outside what `validated_safe` says. That is D0c's slot-read check in
-`tvdrops.py`, tested, not proved. The theorem is about `checkA`'s paths,
-not about the generated code as such. -/
+- **D2 (`D/Drops.lean`)**: straight-line drop-flag path model (`D.Op`, `D.stepC`,
+  `D.checkA`, `D.validated_safe`). Every accepted straight-line path runs on a
+  concrete heap with no double free, no use after free on the modeled ops, and no leak.
+- **D3 (`D/Path.lean`)**: full CFG + panic-journal + read/sink/borrowed path model
+  (`D.JOp`, `D.stepJC`, `D.drainJ`, `D.checkCFG`, `D.checkCFGs`). `checkCFG` makes one
+  pass over the blocks and their edges against witnessed block invariants, without
+  enumerating paths, and is decidable in Lean's kernel (`decide +kernel`).
+  `D.checkCFG_sound` / `D.checkCFGs_sound`: every path from the entry to a return
+  block (`D.PathIn`) runs with no double free, no use after release on reads, sinks
+  and drops, no leak at the return, and a panic journal that at every call that may
+  panic releases every live block exactly once. `D.checkCFG_prefix_sound` /
+  `D.checkCFGs_prefix_sound`: every finite execution (`D.PathPre`), also one that
+  stops at a panicking call, ends in an `unreachable` block or never returns,
+  performs no failing step.
+- **D4 (`D/Tie.lean`)**: simulation tie between D's concrete frame `(D.Fr, live)` and
+  A2's per-frame semantics (`D.Tie.FrameRel`), covering fresh allocations (`letv .new`),
+  unowned bindings, ownership moves into a fresh slot, explicit frees, sink handovers
+  (`D.Op.clr`, and D3's `sink` followed by the `off` that clears its flag), overwrites by a fresh
+  allocation (`assign x (.new t)`), early exits (`A2.ExitAt` / `wrapScopes` / `UnwindN`), and panic unwinding
+  through the journal (`A2.Step.scopeP` / `UnwindP` ↔ `D.drainJ`: the blocks released
+  are the frame's live ones, in any order). -/

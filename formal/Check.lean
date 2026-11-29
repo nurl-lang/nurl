@@ -1200,6 +1200,35 @@ example :
 #print axioms C.caps_witness_open
 -- Phase D2: an accepted drop-validation path is safe on a concrete heap
 #print axioms D.validated_safe
+-- Phase D3: witnessed-invariant CFG + panic-journal + read/sink/borrowed checker (D/Path.lean, AGORA-1017)
+#print axioms D.runJC_map_toJOp
+#print axioms D.stepAbs_sound
+#print axioms D.subAbs_sound
+#print axioms D.panicOK_sound
+#print axioms D.retOK_sound
+#print axioms D.checkCFG_sound
+#print axioms D.checkCFGs_sound
+#print axioms D.checkCFG_prefix_sound
+#print axioms D.checkCFGs_prefix_sound
+#print axioms D.wBranch_safe
+#print axioms D.wJournal_safe
+-- Phase D4: simulation tie between D's concrete frame and A2's per-frame semantics (D/Tie.lean, AGORA-1017)
+#print axioms D.Tie.frees_eq_clearIds
+#print axioms D.Tie.frameRel_empty
+#print axioms D.Tie.tie_dropSlot
+#print axioms D.Tie.tie_letv_new
+#print axioms D.Tie.tie_letv_unowned
+#print axioms D.Tie.tie_letv_move
+#print axioms D.Tie.tie_free
+#print axioms D.Tie.tie_sink_handover
+#print axioms D.Tie.tie_sink_jop
+#print axioms D.Tie.tie_assign_new
+#print axioms D.Tie.tie_exit_scopes
+#print axioms D.Tie.tie_panic_journal
+#print axioms D.Tie.tie_panic_accepted
+#print axioms D.Tie.tie_frame_end_no_leak
+#print axioms D.Tie.tie_witness_move_and_exit
+#print axioms D.Tie.tie_witness_panic_journal
 -- a result `!T E` as `sum E T`, matched with `.getl` / `.getr` (C/ResultWitness.lean, AGORA-1044)
 #print axioms C.ResultWitness.code_typed
 #print axioms C.ResultWitness.viewThenMove_typed

@@ -210,7 +210,12 @@ $ `summaries.nu`
     // N.cap is proved in the bundle when the manifest records Caps.lean's
     // hash (AGORA-1013): Caps.lean, caps.tsv and `capabilities` are there
     : b caps ( __vf_has m `hashes.caps_lean` )
-    ( __vf_structure t m ( string_data prof ) threads cond elab enc assumed_ids assumed_rows lib_premise_ids lib_sums caps )
+    // Phase D: Drops.lean and Program.ll, plus optional B.bind build metadata (AGORA-1017)
+    : b drops ( __vf_has m `hashes.drops_lean` )
+    : b has_ll ( __vf_has m `hashes.llvm_ir` )
+    : b has_build ( __vf_has m `build` )
+    : b has_obj ( __vf_has m `hashes.object` )
+    ( __vf_structure t m ( string_data prof ) threads cond elab enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build )
 
     // The sources, by their names under the program's root (--root, else
     // the working directory; the library's from --stdlib unless the root
@@ -254,6 +259,30 @@ $ `summaries.nu`
     ( __vf_check t & srcs_ok > k 0 ( string_data srcs_what ) ( string_data src_detail ) )
 
     ( __vf_hash t m bundle `Program.core` `core_ir` )
+    : String ll_path ( nc_join bundle `Program.ll` )
+    // Program.ll is read once: the bytes hashed are the bytes the object is
+    // replayed from and the drop paths are extracted from.
+    : b ll_read ? has_ll ( file_exists ( string_data ll_path ) ) F
+    : String ll_text ? ll_read ?? ( nc_read ( string_data ll_path ) ) { T x → x F → ( string_new ) } ( string_new )
+    ? has_ll {
+        ? ll_read {
+            // every byte of the file is hashed, and the text the replay and
+            // the extraction read is all of them (no NUL ends it early)
+            ?? ( read_file_bytes ( string_data ll_path ) ) {
+                T llb → {
+                    : String llh ( bytes_to_hex ( sha256_pure llb ) )
+                    : b whole == ( vec_len [u] llb ) ( string_len ll_text )
+                    ( __vf_check t & whole ( string_eq llh ( mj_get_str m `hashes.llvm_ir` ) ) `Program.ll hashes as recorded`
+                    ? whole `the file was changed` `the file has a NUL byte` )
+                }
+                F _ → ( __vf_bad t `Program.ll hashes as recorded` `cannot read it` )
+            }
+        } {
+            ( __vf_bad t `Program.ll hashes as recorded` `missing` )
+        }
+    } {
+        ( __vf_check t ! ( file_exists ( string_data ll_path ) ) `no Program.ll, as the manifest records no LLVM IR` `` )
+    }
 
     // formal/ at the pinned tree.
     : String fwant ( mj_get_str m `versions.formal_tree` )
@@ -261,7 +290,14 @@ $ `summaries.nu`
     ( __vf_check t ( string_eq fwant fhave ) `formal/ is the tree the certificate was made against` ( string_data . o formal ) )
 
     // The binary (and, for a WebAssembly module with N.cap, a binary-level
-    // cross-check of its import section against the classes N.cap names).
+    // cross-check of its import section against the classes N.cap names;
+    // for a native build with B.bind metadata, deterministic re-compile of
+    // Program.ll -> object compared against hashes.object).
+    // An object binding is a binding of Program.ll: without the IR it binds
+    // nothing, and is refused rather than skipped.
+    ? & | has_obj has_build ! has_ll {
+        ( __vf_bad t `B.bind: the object binding names the LLVM IR it was compiled from` `the manifest binds an object but records no LLVM IR` )
+    } {}
     ? > ( string_len . o binary ) 0 {
         : String bwant ( mj_get_str m `hashes.binary.sha256` )
         ?? ( read_file_bytes ( string_data . o binary ) ) {
@@ -294,6 +330,65 @@ $ `summaries.nu`
             }
             F _ → ( __vf_bad t `the binary is the one certified` `cannot read it` )
         }
+        ? & & has_obj has_build has_ll {
+            : s bind_what `B.bind: re-compiling Program.ll reproduces hashes.object byte for byte`
+            : String bcc ( mj_get_str m `build.cc` )
+            : String owant ( mj_get_str m `hashes.object` )
+            : ( Vec String ) bflags ?? ( json_get m `build.flags` ) { T j → ( __vf_strs j ) F → ( vec_new [String] ) }
+            // The compiler and its switches come from the bundle: nothing
+            // runs unless it is a clang with the switches nurl.sh records.
+            : String rwhy ( cert_replay_build_why ( string_data bcc ) bflags )
+            ? > ( string_len rwhy ) 0 {
+                ( __vf_bad t bind_what ( string_data rwhy ) )
+            } {
+                // Nothing is compiled from a bundle that already failed a check
+                // (a changed Program.ll among them): the replay runs only on what
+                // verify has accepted so far.
+                ? > . t bad 0 {
+                    ( __vf_bad t bind_what `not replayed: an earlier check failed` )
+                } {
+                    ? & > ( string_len ll_text ) 0 > ( string_len owant ) 0 {
+                        // A directory of this run's own, so two verifies of one
+                        // bundle cannot remove each other's object.
+                        ?? ( fs_tempdir `` `nurl-cert-bind.` ) {
+                            T tdir → {
+                                : String tmp_o ( nc_join ( string_data tdir ) `bind.o` )
+                                : ( Vec String ) cargs ( vec_clone [String] bflags )
+                                ( vec_push [String] cargs ( string_from `-c` ) )
+                                ( vec_push [String] cargs ( string_from `-x` ) )
+                                ( vec_push [String] cargs ( string_from `ir` ) )
+                                ( vec_push [String] cargs ( string_from `-` ) )
+                                ( vec_push [String] cargs ( string_from `-o` ) )
+                                ( vec_push [String] cargs ( string_clone tmp_o ) )
+                                : Run br ( nc_run_stdin ( string_data bcc ) cargs ( string_data ll_text ) )
+                                : ~ b bind_ok F
+                                : ~ String bind_err ( string_new )
+                                ? & . br started == . br code 0 {
+                                    ?? ( nc_sha256_file ( string_data tmp_o ) ) {
+                                        T oh → {
+                                            ? ( string_eq oh owant ) {
+                                                = bind_ok T
+                                            } {
+                                                = bind_err ( string_from `re-compiled object sha256 differs from hashes.object` )
+                                            }
+                                        }
+                                        F → { = bind_err ( string_from `compiler produced no object file` ) }
+                                    }
+                                } {
+                                    = bind_err ( __vf_first . br err )
+                                    ? == 0 ( string_len bind_err ) { = bind_err ( string_from `compiler failed to re-compile Program.ll` ) } {}
+                                }
+                                ?? ( dir_remove_all ( string_data tdir ) ) { T _ → {} F _ → {} }
+                                ( __vf_check t bind_ok bind_what ( string_data bind_err ) )
+                            }
+                            F _ → ( __vf_bad t bind_what `cannot create a temporary directory` )
+                        }
+                    } {
+                        ( __vf_bad t bind_what `missing Program.ll or invalid build metadata` )
+                    }
+                }
+            }
+        } {}
     } {}
 
     // The claims.
@@ -301,11 +396,28 @@ $ `summaries.nu`
     : i nclaims ( cert_claim_count threads )
     : String claims_path ( nc_join bundle `Claims.lean` )
     : String elab_path ( nc_join bundle `Elab.lean` )
+    : String drops_path ( nc_join bundle `Drops.lean` )
     // The manifest's case and the files agree.
     : b has_e ( file_exists ( string_data elab_path ) )
     : b case_ok ? elab & ( nc_is verdict `accepted` ) has_e ! has_e
     ( __vf_check t case_ok ? elab `Elab.lean is there, as the manifest records (the term is the kernel's, Cert.elab)`
     `no Elab.lean, as the manifest records none (the term is the translator's)` `` )
+    : b has_d ( file_exists ( string_data drops_path ) )
+    : b dcase_ok ? drops & & ( nc_is verdict `accepted` ) has_ll has_d ! has_d
+    ( __vf_check t dcase_ok ? drops `Drops.lean is there, as the manifest records (Phase D path model)`
+    `no Drops.lean, as the manifest records none` `` )
+    // Phase D: re-run pure-NURL drop extraction on Program.ll + Program.core.
+    : String core_d ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
+    : ( Vec FnRow ) fns_d ( cert_functions ( string_data core_d ) )
+    : i nf_d ( vec_len [FnRow] fns_d )
+    : DropsExtract de_d ? & has_ll > ( string_len ll_text ) 0 ( cert_extract_drops ( string_data ll_text ) ( string_data core_d ) fns_d ( string_data prof ) )
+    @ DropsExtract { F ( string_new ) 0 nf_d ( string_new ) ( vec_new [i] ) ( vec_new [String] ) }
+    ? has_ll {
+        ? ! ( nc_is verdict `error` ) {
+            ( __vf_check t ! . de_d has_mismatch `Program.ll has no drop mismatches (Phase D)` ( string_data . de_d mismatch_reason ) )
+        } {}
+    } {}
+    : ~ b drops_proved_ok F
     ? ( nc_is verdict `accepted` ) {
         ( __vf_hash t m bundle `Program.lean` `program_lean` )
         ( __vf_hash t m bundle `Claims.lean` `claims_lean` )
@@ -324,6 +436,13 @@ $ `summaries.nu`
             : b esame ?? ( cert_elab_lean core_text threads cond ( cert_rec_depth ptext ) ) { T w → ( string_eq w ehave ) F → F }
             ( __vf_check t esame `Elab.lean is Program.core's words and the template, byte for byte`
             `its words, statement or proof are not what nurl-cert makes of Program.core` )
+        } {}
+        ? drops {
+            ( __vf_hash t m bundle `Drops.lean` `drops_lean` )
+            : String dhave ?? ( nc_read ( string_data drops_path ) ) { T x → x F → ( string_new ) }
+            ( __vf_check t & ! . de_d has_mismatch ( string_eq . de_d drops_lean dhave )
+            `Drops.lean is what the Phase D extractor makes of Program.ll, byte for byte`
+            `its CFGs, statement or proof were edited` )
         } {}
         ? caps {
             // N.cap: the list, the classes and their chains made again from
@@ -367,6 +486,7 @@ $ `summaries.nu`
             ( __vf_bad t `Lean checks Program.lean and Claims.lean` `not run: the bundle failed the checks above` )
             ? elab { ( __vf_bad t `Lean proves Cert.elab (Elab.lean) on the standard axioms` `not run` ) } {}
             ? caps { ( __vf_bad t `Lean proves Cert.n_cap (Caps.lean)` `not run` ) } {}
+            ? drops { ( __vf_bad t `Lean proves Cert.drops_safe (Drops.lean)` `not run` ) } {}
             : ~ i c 0
             ~ < c nclaims {
                 : String what ( string_from ( cert_claim_id c ) )
@@ -378,10 +498,10 @@ $ `summaries.nu`
         } {}
         : String work ( nc_join bundle `.build` )
         // A fresh directory for the one Lean file the check runs
-        // (`cert_lean_check`: the bundle's modules, combined).
+        // (`cert_lean_check3`: the bundle's modules, combined).
         ?? ( dir_remove_all ( string_data work ) ) { T _ → {} F _ → {} }
         ( nc_mkdirs ( string_data work ) )
-        : LeanRun lr ( cert_lean_check2 ( string_data . o lean ) ( string_data . o formal ) bundle ( string_data work ) elab caps )
+        : LeanRun lr ( cert_lean_check3 ( string_data . o lean ) ( string_data . o formal ) bundle ( string_data work ) elab caps drops )
         : b clean & . lr ran ! ( cert_lean_has_error . lr log )
         ( __vf_check t clean `Lean checks Program.lean and Claims.lean` ( string_data ( __vf_first . lr log ) ) )
         // The term is the kernel's: Lean proves Cert.elab again, in the same
@@ -389,6 +509,12 @@ $ `summaries.nu`
         ? elab {
             ( __vf_check t ( cert_elab_proved lr ) `Lean proves Cert.elab (Elab.lean) on the standard axioms`
             ( string_data ( __vf_first . lr elab_log ) ) )
+        } {}
+        // Phase D: Lean proves Cert.drops_safe again under the profile's axioms.
+        ? drops {
+            = drops_proved_ok ( cert_drops_proved lr ( string_data prof ) )
+            ( __vf_check t drops_proved_ok `Lean proves Cert.drops_safe (Drops.lean)`
+            ( string_data ( __vf_first . lr drops_log ) ) )
         } {}
         // N.cap: Lean proves Cert.n_cap again, and its status and axioms are
         // the manifest's
@@ -473,6 +599,89 @@ $ `summaries.nu`
             = c + c 1
         }
     }
+    // Phase D: verify every own function's `binary` / `binary_reason` and
+    // every M claim's `binary_status` / `effective_status` against the
+    // recomputed extraction and Drops.lean check.
+    : b acc_d ( nc_is verdict `accepted` )
+    : ( Vec String ) bin_st_w ( vec_new [String] )
+    : ~ b cov_bin_ok T
+    : ~ String cov_bin_err ( string_new )
+    : ~ i fj 0
+    ~ < fj nf_d {
+        : i b_fst ? & has_ll < fj ( vec_len [i] . de_d fn_status ) ( vec_at [i] . de_d fn_status fj ) 1
+        : String b_fwhy ? & has_ll < fj ( vec_len [String] . de_d fn_reason ) ( string_clone ( vec_at [String] . de_d fn_reason fj ) ) ( string_new )
+        : s bst_w ( cert_fn_bin_st has_ll b_fst acc_d drops_proved_ok ( string_data prof ) )
+        : String bwhy_w ( cert_fn_bin_why has_ll b_fst b_fwhy acc_d drops_proved_ok ( string_new ) )
+        ( vec_push [String] bin_st_w ( string_from bst_w ) )
+        : String have_bst ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fj `.binary` ) ) )
+        : String have_bwhy ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fj `.binary_reason` ) ) )
+        // The row is the function the status was computed for.
+        : String have_fn ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fj `.name` ) ) )
+        : String have_ff ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fj `.file` ) ) )
+        : String have_fl ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fj `.line` ) ) )
+        : FnRow frd ( vec_at [FnRow] fns_d fj )
+        : b same_fn & & ( string_eq have_fn . frd name ) ( string_eq have_ff . frd file ) ( string_eq have_fl . frd line )
+        ? ! same_fn {
+            ? cov_bin_ok {
+                = cov_bin_ok F
+                = cov_bin_err ( string_from `coverage.functions.` )
+                ( string_push_int cov_bin_err fj )
+                ( string_push_str cov_bin_err ` is not ` )
+                ( string_push_str cov_bin_err ( string_data . frd name ) )
+                ( string_push_str cov_bin_err ` (` )
+                ( string_push_str cov_bin_err ( string_data . frd file ) )
+                ( string_push_str cov_bin_err `:` )
+                ( string_push_str cov_bin_err ( string_data . frd line ) )
+                ( string_push_str cov_bin_err `)` )
+            } {}
+        } {}
+        ? ! ( nc_is have_bst bst_w ) {
+            ? cov_bin_ok {
+                = cov_bin_ok F
+                = cov_bin_err ( string_clone . ( vec_at [FnRow] fns_d fj ) name )
+                ( string_push_str cov_bin_err `: manifest has ` )
+                ( string_push_str cov_bin_err ( string_data have_bst ) )
+                ( string_push_str cov_bin_err `, expected ` )
+                ( string_push_str cov_bin_err bst_w )
+            } {}
+        } {
+            : b why_ok ? & & & has_ll == b_fst 0 acc_d ! drops_proved_ok
+            ( string_starts_with have_bwhy `Lean did not prove Cert.drops_safe: ` )
+            ( string_eq have_bwhy bwhy_w )
+            ? ! why_ok {
+                ? cov_bin_ok {
+                    = cov_bin_ok F
+                    = cov_bin_err ( string_clone . ( vec_at [FnRow] fns_d fj ) name )
+                    ( string_push_str cov_bin_err `: binary_reason differs` )
+                } {}
+            } {}
+        }
+        = fj + fj 1
+    }
+    ? ( __vf_has m ( string_data ( __vf_path `coverage.functions.` nf_d `` ) ) ) {
+        = cov_bin_ok F
+        = cov_bin_err ( string_from `extra entries in coverage.functions` )
+    } {}
+    ( __vf_check t cov_bin_ok `coverage.functions binary statuses match Phase D extraction` ( string_data cov_bin_err ) )
+    : s bin_agg_w ( cert_agg_binary_status bin_st_w )
+    : ~ b mbin_ok T
+    : ~ String mbin_err ( string_new )
+    : ~ i mc 0
+    ~ < mc nclaims {
+        : String have_bs ( mj_get_str m ( string_data ( __vf_path `claims.` mc `.binary_status` ) ) )
+        : String have_es ( mj_get_str m ( string_data ( __vf_path `claims.` mc `.effective_status` ) ) )
+        : String have_st ( mj_get_str m ( string_data ( __vf_path `claims.` mc `.status` ) ) )
+        : s want_es ( cert_m_effective_status ( string_data have_st ) bin_agg_w )
+        ? | ! ( nc_is have_bs bin_agg_w ) ! ( nc_is have_es want_es ) {
+            ? mbin_ok {
+                = mbin_ok F
+                = mbin_err ( string_from ( cert_claim_id mc ) )
+                ( string_push_str mbin_err `: binary_status/effective_status mismatch` )
+            } {}
+        } {}
+        = mc + mc 1
+    }
+    ( __vf_check t mbin_ok `M claims binary_status and effective_status match Phase D` ( string_data mbin_err ) )
     // --rebuild: the term is the source's. nurlc's core IR of the source
     // again, and the translation of it again, byte for byte: what a plain
     // verify takes from the translation ledger row, checked.
@@ -589,15 +798,22 @@ $ `summaries.nu`
         : b plain & ( nc_portable_name ( string_data bp ) ) ! ( string_contains bp `/` )
         ? & ! bad ! plain { = bad T = badp ( string_from `hashes.binary.path ` ) ( string_push_str badp ( string_data bp ) ) } {}
     } {}
+    ? ( __vf_has m `build` ) {
+        : String bcc ( mj_get_str m `build.cc` )
+        ? & ! bad ! ( cert_portable_cc ( string_data bcc ) ) { = bad T = badp ( string_from `build.cc ` ) ( string_push_str badp ( string_data bcc ) ) } {}
+    } {}
     ( __vf_check t ! bad `the bundle names no machine's paths: every file relative to the program's root` ( string_data badp ) )
 }
 
 @ __vf_has Json m s path → b { ^ ?? ( json_get m path ) { T _ → T F → F } }
 
-@ __vf_structure inout Tally t Json m s prof b threads b cond b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps → v {
+@ __vf_structure inout Tally t Json m s prof b threads b cond b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build → v {
     // the top-level members, exactly
     : ( Vec String ) keys ( json_obj_keys m )
-    : ( Vec String ) want ( string_split ( string_from ? caps `schema tool profile program claims coverage hashes versions ledger capabilities` `schema tool profile program claims coverage hashes versions ledger` ) ` ` )
+    : String wbase ( string_from `schema tool profile program claims coverage hashes versions ledger` )
+    ? caps { ( string_push_str wbase ` capabilities` ) } {}
+    ? has_build { ( string_push_str wbase ` build` ) } {}
+    : ( Vec String ) want ( string_split wbase ` ` )
     ( nc_sort keys )
     ( nc_sort want )
     ( __vf_check t ( cert_same keys want ) `the manifest has the schema's members and no others` ( string_data ( string_join keys ` ` ) ) )
@@ -606,7 +822,7 @@ $ `summaries.nu`
     : ~ String bad ( string_new )
     ( __vf_obj m `tool` `name version` `` bad )
     ( __vf_obj m `program` `source verdict reason slots` `` bad )
-    ( __vf_obj m `hashes` `sources core_ir` `llvm_ir program_lean claims_lean elab_lean caps_lean caps_tsv binary` bad )
+    ( __vf_obj m `hashes` `sources core_ir` `llvm_ir program_lean claims_lean elab_lean drops_lean caps_lean caps_tsv object binary` bad )
     ( __vf_obj m `versions` `nurlc formal_tree formal_commit lean_toolchain` `` bad )
     ? ! ( nc_is ( mj_get_str m `tool.name` ) `nurl-cert` ) { ( string_push_str bad `tool.name ` ) } {}
     ( __vf_strings m `tool.version program.source program.verdict program.reason hashes.core_ir versions.nurlc versions.formal_tree versions.formal_commit versions.lean_toolchain` bad )
@@ -617,8 +833,16 @@ $ `summaries.nu`
     ( __vf_sha m `hashes.program_lean` F bad )
     ( __vf_sha m `hashes.claims_lean` F bad )
     ( __vf_sha m `hashes.elab_lean` F bad )
+    ( __vf_sha m `hashes.drops_lean` drops bad )
     ( __vf_sha m `hashes.caps_lean` F bad )
     ( __vf_sha m `hashes.caps_tsv` caps bad )
+    ( __vf_sha m `hashes.object` has_build bad )
+    ? != has_build ( __vf_has m `hashes.object` ) { ( string_push_str bad `build/hashes.object ` ) } {}
+    ? has_build {
+        ( __vf_obj m `build` `cc flags` `` bad )
+        ( __vf_strings m `build.cc` bad )
+        ( __vf_str_array m `build.flags` bad )
+    } {}
     ? caps {
         ( __vf_obj m `capabilities` `runs functions classes` `` bad )
         : ( Vec String ) carr ( string_split ( string_from `capabilities.runs capabilities.functions capabilities.classes` ) ` ` )
@@ -651,11 +875,26 @@ $ `summaries.nu`
         = q + q 1
     }
     ? == q 0 { ( string_push_str bad `hashes.sources ` ) } {}
-    : i ncl + ( cert_claim_count threads ) 2
+    : i nmc ( cert_claim_count threads )
+    : i ncl + nmc 2
     : ~ i c 0
     ~ < c ncl {
         : String cp ( __vf_path `claims.` c `` )
-        ( __vf_obj m ( string_data cp ) `id lean status sentence reason axioms premises` `` bad )
+        ? < c nmc {
+            ( __vf_obj m ( string_data cp ) `id lean status binary_status effective_status sentence reason axioms premises` `` bad )
+            : String cbs ( __vf_path `claims.` c `.binary_status` )
+            ? ! ( __vf_enum ( mj_get_str m ( string_data cbs ) ) `proved-path-model validated unsupported` ) {
+                ( string_push_str bad ( string_data cbs ) )
+                ( string_push_str bad ` ` )
+            } {}
+            : String ces ( __vf_path `claims.` c `.effective_status` )
+            ? ! ( __vf_enum ( mj_get_str m ( string_data ces ) ) `proved validated assumed open refuted not-claimed` ) {
+                ( string_push_str bad ( string_data ces ) )
+                ( string_push_str bad ` ` )
+            } {}
+        } {
+            ( __vf_obj m ( string_data cp ) `id lean status sentence reason axioms premises` `` bad )
+        }
         : String csp ( __vf_path `claims.` c `.sentence` )
         ( __vf_obj m ( string_data csp ) `en fi` `` bad )
         : String cr ( __vf_path `claims.` c `.reason` )
@@ -711,18 +950,24 @@ $ `summaries.nu`
     : ~ i f 0
     ~ ( __vf_has m ( string_data ( __vf_path `coverage.functions.` f `` ) ) ) {
         : String fp ( __vf_path `coverage.functions.` f `` )
-        ( __vf_obj m ( string_data fp ) `name file line lines status reason` `` bad )
+        ( __vf_obj m ( string_data fp ) `name file line lines status reason binary binary_reason` `` bad )
         : String flp ( __vf_path `coverage.functions.` f `.lines` )
         ? ! ?? ( json_get m ( string_data flp ) ) { T j → ( __vf_count j ) F → F } { ( string_push_str bad ( string_data flp ) ) ( string_push_str bad ` ` ) } {}
         : String fps ( string_from `` )
         ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.name ` ) ) )
         ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.file ` ) ) )
         ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.line ` ) ) )
-        ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.reason` ) ) )
+        ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.reason ` ) ) )
+        ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.binary_reason` ) ) )
         ( __vf_strings m ( string_data fps ) bad )
         : String fs ( __vf_path `coverage.functions.` f `.status` )
         ? ! ( __vf_enum ( mj_get_str m ( string_data fs ) ) `proved validated open refused unsupported error` ) {
             ( string_push_str bad ( string_data fs ) )
+            ( string_push_str bad ` ` )
+        } {}
+        : String fb ( __vf_path `coverage.functions.` f `.binary` )
+        ? ! ( __vf_enum ( mj_get_str m ( string_data fb ) ) `proved-path-model validated unsupported` ) {
+            ( string_push_str bad ( string_data fb ) )
             ( string_push_str bad ` ` )
         } {}
         = f + f 1
@@ -735,7 +980,7 @@ $ `summaries.nu`
     ~ <= c nc {
         : s id ? == c nc `M.unsafe` ( cert_claim_id c )
         : s lean ? == c nc `` ( cert_claim_lean c )
-        : String prem_c ( cert_claim_premises prof c elab enc assumed_ids lib_premise_ids )
+        : String prem_c ( cert_claim_premises prof c elab enc assumed_ids lib_premise_ids drops )
         : s prem ? == c nc `unsafe-report` ( string_data prem_c )
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.id` ) ) ) id ) { = claims_ok F } {}
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.lean` ) ) ) lean ) { = claims_ok F } {}
@@ -796,7 +1041,7 @@ $ `summaries.nu`
             F → { = more F }
         }
     }
-    : Json lw ( cert_ledger prof urows threads elab enc assumed_rows lib_sums caps )
+    : Json lw ( cert_ledger prof urows threads elab enc assumed_rows lib_sums caps drops )
     : String lws ( json_stringify lw )
     : String lhs ?? ( json_get m `ledger` ) { T j → ( json_stringify j ) F → ( string_new ) }
     ( __vf_check t ( string_eq lws lhs ) `the trust ledger is the one certify writes (no row dropped or reworded)` `` )

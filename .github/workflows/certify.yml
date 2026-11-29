@@ -85,15 +85,20 @@ jobs:
             chmod +x "$HOME/leanbin/$t"
           done
           echo "$HOME/leanbin" >> "$GITHUB_PATH"
-      - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps and what they import)
+      - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path and what they import)
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path
       - name: Build the toolchain
         run: ./build.sh --no-tests
       - name: Build nurl-cert
         env:
           NURL_STDLIB: ${{ github.workspace }}
         run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
+      - name: Phase D LLVM drop validator and Lean kernel selftest (AGORA-1017)
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          NURL_TV_REQUIRE_LEAN: "1"
+        run: bash tools/ncore/tv/selftest.sh
       - name: The translator - fail closed
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
@@ -180,7 +185,7 @@ jobs:
       - name: Build the checker's modules
         working-directory: formal
         shell: bash
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path
       - name: Certify and verify one program of each kind
         shell: bash
         run: |

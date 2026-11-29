@@ -1,0 +1,2236 @@
+module
+
+public import D.Drops
+
+@[expose] public section
+
+/-!
+# D3: Extended path & CFG model with journal, slot reads, borrowed parameters, and sink handovers (AGORA-1017)
+
+Extends D2 (`formal/D/Drops.lean`) in two directions without weakening or
+modifying `D.checkA` / `D.validated_safe`:
+
+1. **Richer frame operations (`JOp`)** covering every check D0–D1 performs on
+   LLVM IR:
+   - `new s`, `put s`, `clr s`, `copy d s`, `off s`, `drop s` (D2's operations);
+   - `lent s`: a borrowed parameter (must never be dropped or handed to a `sink`);
+   - `sink s`: a value handed to a `sink` callee or returned without clearing
+     its slot's flag (so a subsequent `drop s`, `sink s`, `read s`, or enabled
+     journal drain is caught as double-free / double-handover / use-after-release);
+   - `dropForce s`: an unconditional release (`__dropif(true, s)` / `__dropifv(true, %v)`);
+   - `read s`: a slot read (D0c: fails if `s` holds a released or sunk block);
+   - `jpush s f`, `jforget s`, `panicPt`: the panic journal (D1: at every call
+     that may panic, draining the journal under each entry's registered flag
+     releases every live block of the frame exactly once, with no double free,
+     no leak, and no release of a borrowed or already-released block).
+
+2. **Inductive CFG verification (`CFG`, `checkCFG`)** with witnessed block
+   invariants (`invs : List Abs`):
+   - Instead of enumerating exponentially many paths (a function with 22
+     sequential conditionals like `joins_each_freeing_a_different_vec.nu` has
+     2^22 = 4,194,304 paths, and loops have unboundedly many), `checkCFG`
+     makes one pass over the blocks and their edges, without enumerating
+     paths, checking that every block maps its witnessed abstract state
+     (`Abs`) into each successor's and that every return block releases all
+     live blocks and leaves the journal empty. The invariants are computed
+     outside Lean (by nurl-cert's worklist); Lean only checks them.
+   - `checkCFG_sound`: if `checkCFG n cfg invs = true`, then every path of
+     any length through `cfg` from entry block `0` to a return block runs
+     safely and leak-free (`runJC ops JState.init = true`).
+   - `checkCFG_prefix_sound`: every finite execution from block `0`, also one
+     that stops at a panicking call, ends in an `unreachable` block or never
+     returns, performs no failing step (`runJCPre ops JState.init = true`).
+-/
+
+namespace D
+
+/-- Extended frame operations (D0–D1 + D2). -/
+inductive JOp where
+  | new (s : Slot)
+  | put (s : Slot)
+  | lent (s : Slot)
+  | clr (s : Slot)
+  | sink (s : Slot)
+  | copy (d s : Slot)
+  | off (s : Slot)
+  | drop (s : Slot)
+  | dropForce (s : Slot)
+  | read (s : Slot)
+  | jpush (s f : Slot)
+  | jforget (s : Slot)
+  | panicPt
+deriving DecidableEq, Repr
+
+/-- Embed D2's `Op` into `JOp`. -/
+def Op.toJOp : Op → JOp
+  | .new s => .new s
+  | .put s => .put s
+  | .clr s => .clr s
+  | .copy d s => .copy d s
+  | .off s => .off s
+  | .drop s => .drop s
+
+/-! ## Concrete semantics with borrowed blocks and panic journal -/
+
+/-- Draining the panic journal: walk registered `(slot, flagSlot)` pairs; each
+    entry whose flag is set frees `slot`'s block from `live`. Fails (`none`) on
+    double-free, freeing a borrowed/untracked block, or freeing `none`. -/
+def drainGo (fr : Fr) : List (Slot × Slot) → List Nat → Option (List Nat)
+  | [], live => some live
+  | (s, f) :: rest, live =>
+    if fr.flg f then
+      match fr.val s with
+      | some b => if b ∈ live then drainGo fr rest (live.erase b) else none
+      | none => none
+    else drainGo fr rest live
+
+/-- A journal drain is safe and leak-free iff it succeeds and frees every live
+    block of the frame. -/
+def drainJ (fr : Fr) (jr : List (Slot × Slot)) (live : List Nat) : Bool :=
+  match drainGo fr jr live with
+  | some [] => true
+  | _ => false
+
+/-- Concrete state of a frame: `Fr` (slot values, flags, fresh counter), live
+    owned blocks, borrowed parameter blocks (`lentB`, disjoint from `live`),
+    and active panic-journal registrations `(slot, flagSlot)`. -/
+structure JState where
+  fr : Fr
+  live : List Nat
+  lentB : List Nat
+  jr : List (Slot × Slot)
+
+def JState.init : JState := ⟨Fr.init, [], [], []⟩
+
+/-- One concrete step of a `JOp`; `none` is a memory-safety or journal error. -/
+def stepJC (st : JState) : JOp → Option JState
+  | .new s =>
+    some ⟨⟨upd st.fr.val s (some st.fr.next), upd st.fr.flg s true, st.fr.next + 1⟩,
+          st.fr.next :: st.live, st.lentB, st.jr⟩
+  | .put s =>
+    some ⟨⟨upd st.fr.val s none, upd st.fr.flg s false, st.fr.next⟩,
+          st.live, st.lentB, st.jr⟩
+  | .lent s =>
+    some ⟨⟨upd st.fr.val s (some st.fr.next), upd st.fr.flg s false, st.fr.next + 1⟩,
+          st.live, st.fr.next :: st.lentB, st.jr⟩
+  | .clr s =>
+    if st.fr.flg s then
+      match st.fr.val s with
+      | some b =>
+        if b ∈ st.live then
+          some ⟨⟨st.fr.val, upd st.fr.flg s false, st.fr.next⟩,
+                st.live.erase b, st.lentB, st.jr⟩
+        else none
+      | none => none
+    else some st
+  | .sink s =>
+    match st.fr.val s with
+    | some b =>
+      if b ∈ st.live then some ⟨st.fr, st.live.erase b, st.lentB, st.jr⟩ else none
+    | none => none
+  | .copy d s =>
+    some ⟨⟨upd st.fr.val d (st.fr.val s), upd st.fr.flg d (st.fr.flg s), st.fr.next⟩,
+          st.live, st.lentB, st.jr⟩
+  | .off s =>
+    some ⟨⟨st.fr.val, upd st.fr.flg s false, st.fr.next⟩, st.live, st.lentB, st.jr⟩
+  | .drop s =>
+    if st.fr.flg s then
+      match st.fr.val s with
+      | some b =>
+        if b ∈ st.live then some ⟨st.fr, st.live.erase b, st.lentB, st.jr⟩ else none
+      | none => none
+    else some st
+  | .dropForce s =>
+    match st.fr.val s with
+    | some b =>
+      if b ∈ st.live then some ⟨st.fr, st.live.erase b, st.lentB, st.jr⟩ else none
+    | none => none
+  | .read s =>
+    match st.fr.val s with
+    | some b => if b ∈ st.live || b ∈ st.lentB then some st else none
+    | none => some st
+  | .jpush s f =>
+    if st.jr.any (fun p => p.1 == s) then none
+    else some ⟨st.fr, st.live, st.lentB, (s, f) :: st.jr⟩
+  | .jforget s =>
+    some ⟨st.fr, st.live, st.lentB, st.jr.filter (fun p => p.1 != s)⟩
+  | .panicPt =>
+    if drainJ st.fr st.jr st.live then some st else none
+
+/-- Concrete run of a list of `JOp`s: no error along the way, no live blocks
+    left at the return, and no journal registrations left at the return. -/
+def runJC : List JOp → JState → Bool
+  | [], st => st.live.isEmpty && st.jr.isEmpty
+  | o :: os, st =>
+    match stepJC st o with
+    | some st' => runJC os st'
+    | none => false
+
+/-- `Op.toJOp` agrees with D2's `stepC` on a journal-free, lent-free state. -/
+theorem stepJC_toJOp (fr : Fr) (live : List Nat) (o : Op) :
+    stepJC ⟨fr, live, [], []⟩ o.toJOp =
+      (stepC fr live o).map (fun p => ⟨p.1, p.2, [], []⟩) := by
+  cases o <;> simp only [Op.toJOp, stepJC, stepC]
+  · rfl
+  · rfl
+  · cases fr.flg _ <;> cases fr.val _ <;> simp
+  · rfl
+  · rfl
+  · cases fr.flg _ <;> cases fr.val _ <;> simp
+
+theorem runJC_map_toJOp (os : List Op) (fr : Fr) (live : List Nat) :
+    runJC (os.map Op.toJOp) ⟨fr, live, [], []⟩ = runC os fr live := by
+  induction os generalizing fr live with
+  | nil => simp [runJC, runC]
+  | cons o os ih =>
+    simp only [List.map_cons, runJC, runC, stepJC_toJOp]
+    cases h : stepC fr live o with
+    | none => rfl
+    | some p => simpa using ih p.1 p.2
+
+/-! ## Abstract domain for CFG verification without path enumeration -/
+
+/-- Abstract ownership state of a single slot.
+    - `empty`: `flg = false`, `val = none` (uninitialized or `put`)
+    - `cleared`: `flg = false` (`val` arbitrary, may point to released block)
+    - `rel`: `val` does not point to any live or borrowed block (`flg` may be true!)
+    - `lent`: `flg = false`, `val = some b` with `b ∈ lentB`
+    - `live g`: `flg = true`, `val = some b_g` with `b_g ∈ live`
+    - `maybe g rd`: group `g` is either live (`flg = true`, `val = some b_g`,
+      `b_g ∈ live`) or empty (`flg = false`; if `rd = true`, readable: `val` is
+      `none` or in `lentB`). All slots in group `g` share the same state. -/
+inductive SState where
+  | empty
+  | cleared
+  | rel
+  | lent
+  | live (g : Nat)
+  | maybe (g : Nat) (rd : Bool)
+deriving DecidableEq, Repr
+
+/-- The group id of an active slot, if any. -/
+def SState.grp? : SState → Option Nat
+  | .live g => some g
+  | .maybe g _ => some g
+  | _ => none
+
+/-- Abstract frame state over `n = st.length` slots (`0 .. n - 1`). -/
+structure Abs where
+  st : List SState
+  jr : List Slot
+  nextG : Nat
+deriving DecidableEq, Repr
+
+def Abs.init (n : Nat) : Abs := ⟨List.replicate n .empty, [], 0⟩
+
+/-- Does any slot `t ≠ s` carry group `g`? -/
+def hasOtherGrp (st : List SState) (s g : Nat) : Bool :=
+  (List.range st.length).any fun t => t != s && st[t]?.bind SState.grp? == some g
+
+/-- Transition all slots carrying group `g` to `rel`. -/
+def killGrp (st : List SState) (g : Nat) : List SState :=
+  st.map fun x => if x.grp? == some g then .rel else x
+
+/-- Transition all slots OTHER than `s` carrying group `g` to `rel`, and set `s` to `ns`. -/
+def killGrpExcept (st : List SState) (s g : Nat) (ns : SState) : List SState :=
+  (List.range st.length).map fun t =>
+    if t == s then ns
+    else match st[t]? with
+      | some x => if x.grp? == some g then .rel else x
+      | none => .empty
+
+/-- Can slot `s` be overwritten without leaking? True when `s` is not an active
+    group, or another slot still carries its group. -/
+def canOverwrite (st : List SState) (s : Nat) : Bool :=
+  match st[s]? with
+  | some (.live g) => hasOtherGrp st s g
+  | some (.maybe g _) => hasOtherGrp st s g
+  | some _ => true
+  | none => false
+
+/-- Decidable no-duplicates check for `List Nat`. -/
+def noDupB : List Nat → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && noDupB xs
+
+theorem noDupB_sound : ∀ l, noDupB l = true → l.Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, h => by
+    simp only [noDupB, Bool.and_eq_true, Bool.not_eq_true'] at h
+    have hnm : x ∉ xs := fun hm => by
+      have hc := List.contains_iff_mem.mpr hm
+      rw [h.1] at hc; cases hc
+    exact List.nodup_cons.mpr ⟨hnm, noDupB_sound xs h.2⟩
+
+/-- Check journal invariant at a `panicPt`:
+    1. Every slot `s ∈ abs.jr` is in bounds and NOT `rel` (if `rel`, its flag
+       might be true pointing to a released block).
+    2. No two distinct slots in `abs.jr` carry the same active group `g` (would
+       double-free on drain).
+    3. Every active group `g` present in `abs.st` has a slot in `abs.jr`
+       carrying `g` (no leak on drain). -/
+def panicOK (abs : Abs) : Bool :=
+  let n := abs.st.length
+  let jrNoRel := abs.jr.all fun s =>
+    match abs.st[s]? with
+    | some .rel => false
+    | some _ => true
+    | none => false
+  let jrGrps := abs.jr.filterMap fun s => abs.st[s]?.bind SState.grp?
+  let noDupGrp := noDupB jrGrps
+  let allCovered := (List.range n).all fun s =>
+    match abs.st[s]?.bind SState.grp? with
+    | none => true
+    | some g => jrGrps.contains g
+  jrNoRel && noDupGrp && allCovered
+
+/-- One abstract step of a `JOp`. -/
+def stepAbs (abs : Abs) : JOp → Option Abs
+  | .new s =>
+    if s < abs.st.length && canOverwrite abs.st s then
+      some ⟨abs.st.set s (.live abs.nextG), abs.jr, abs.nextG + 1⟩
+    else none
+  | .put s =>
+    if s < abs.st.length && canOverwrite abs.st s then
+      some ⟨abs.st.set s .empty, abs.jr, abs.nextG⟩
+    else none
+  | .lent s =>
+    if s < abs.st.length && canOverwrite abs.st s then
+      some ⟨abs.st.set s .lent, abs.jr, abs.nextG⟩
+    else none
+  | .clr s =>
+    match abs.st[s]? with
+    | some .empty | some .cleared | some .lent => some abs
+    | some (.live g) | some (.maybe g _) =>
+      some ⟨killGrpExcept abs.st s g .cleared, abs.jr, abs.nextG⟩
+    | _ => none
+  | .sink s =>
+    match abs.st[s]? with
+    | some (.live g) => some ⟨killGrp abs.st g, abs.jr, abs.nextG⟩
+    | _ => none
+  | .copy d s =>
+    if d < abs.st.length && canOverwrite abs.st d then
+      match abs.st[s]? with
+      | some x => some ⟨abs.st.set d x, abs.jr, abs.nextG⟩
+      | none => none
+    else none
+  | .off s =>
+    match abs.st[s]? with
+    | some .empty => some abs
+    | some .cleared | some .rel | some .lent => some ⟨abs.st.set s .cleared, abs.jr, abs.nextG⟩
+    | some (.live g) | some (.maybe g _) =>
+      if hasOtherGrp abs.st s g then
+        some ⟨abs.st.set s .cleared, abs.jr, abs.nextG⟩
+      else none
+    | none => none
+  | .drop s =>
+    match abs.st[s]? with
+    | some .empty | some .cleared | some .lent => some abs
+    | some (.live g) | some (.maybe g _) =>
+      some ⟨killGrp abs.st g, abs.jr, abs.nextG⟩
+    | _ => none
+  | .dropForce s =>
+    match abs.st[s]? with
+    | some (.live g) => some ⟨killGrp abs.st g, abs.jr, abs.nextG⟩
+    | _ => none
+  | .read s =>
+    match abs.st[s]? with
+    | some .empty | some .lent | some (.live _) | some (.maybe _ true) => some abs
+    | _ => none
+  | .jpush s f =>
+    if s < abs.st.length && f == s && !abs.jr.contains s then
+      some ⟨abs.st, s :: abs.jr, abs.nextG⟩
+    else none
+  | .jforget s =>
+    if s < abs.st.length then
+      some ⟨abs.st, abs.jr.filter (· != s), abs.nextG⟩
+    else none
+  | .panicPt =>
+    if panicOK abs then some abs else none
+
+/-- Run abstract steps through a basic block's operations. -/
+def stepBlock : List JOp → Abs → Option Abs
+  | [], abs => some abs
+  | o :: os, abs =>
+    match stepAbs abs o with
+    | some abs' => stepBlock os abs'
+    | none => none
+
+/-- Return check: no slot holds an active group, and no journal registrations remain. -/
+def retOK (abs : Abs) : Bool :=
+  abs.jr.isEmpty && abs.st.all (fun x => x.grp?.isNone)
+
+/-! ## Subsumption `subAbs a b` between abstract states on a CFG edge -/
+
+/-- Build a group map `(g_a, g_b)` from active slots of `a` to `b`. -/
+def pairGrps : List SState → List SState → List (Nat × Nat)
+  | [], _ => []
+  | _, [] => []
+  | x :: xs, y :: ys =>
+    match x.grp?, y.grp? with
+    | some ga, some gb => (ga, gb) :: pairGrps xs ys
+    | _, _ => pairGrps xs ys
+
+/-- Is every pair in `ps` consistent with a functional, injective map `ga ↔ gb`? -/
+def mapInjective (ps : List (Nat × Nat)) : Bool :=
+  ps.all fun p => ps.all fun q => (p.1 == q.1) == (p.2 == q.2)
+
+/-- Per-slot subsumption given the active-group pairing `ps`. -/
+def subSlot (ps : List (Nat × Nat)) : SState → SState → Bool
+  | .empty, .empty => true
+  | .empty, .cleared => true
+  | .empty, .rel => true
+  | .empty, .maybe gb _ => !(ps.any (fun p => p.2 == gb))
+  | .cleared, .cleared => true
+  | .cleared, .rel => true
+  | .cleared, .maybe gb false => !(ps.any (fun p => p.2 == gb))
+  | .rel, .rel => true
+  | .lent, .lent => true
+  | .lent, .cleared => true
+  | .lent, .maybe gb _ => !(ps.any (fun p => p.2 == gb))
+  | .live ga, .live gb => ps.any (fun p => p.1 == ga && p.2 == gb)
+  | .live ga, .maybe gb _ => ps.any (fun p => p.1 == ga && p.2 == gb)
+  | .maybe ga rd1, .maybe gb rd2 => (!rd2 || rd1) && ps.any (fun p => p.1 == ga && p.2 == gb)
+  | _, _ => false
+
+/-- Subsumption `a ⊑ b`: every concrete state satisfying `a` satisfies `b`. -/
+def subAbs (a b : Abs) : Bool :=
+  let ps := pairGrps a.st b.st
+  a.st.length == b.st.length &&
+  a.jr == b.jr &&
+  mapInjective ps &&
+  (List.zipWith (subSlot ps) a.st b.st).all id &&
+  b.st.all fun y => match y.grp? with | some gb => gb < b.nextG | none => true
+
+/-! ## CFG definition and the checker -/
+
+structure Block where
+  ops : List JOp
+  succs : List Nat
+  isRet : Bool := true
+deriving DecidableEq, Repr
+
+abbrev CFG := List Block
+
+/-- Inductive paths in `cfg` from block `i` to any return block (`succs = []`, `isRet = true`). -/
+inductive PathIn (cfg : CFG) : Nat → List JOp → Prop where
+  | ret {i : Nat} {blk : Block} :
+      cfg[i]? = some blk → blk.succs = [] → blk.isRet = true → PathIn cfg i blk.ops
+  | edge {i j : Nat} {blk : Block} {rest : List JOp} :
+      cfg[i]? = some blk → j ∈ blk.succs → PathIn cfg j rest →
+      PathIn cfg i (blk.ops ++ rest)
+
+/-- One pass over the blocks and their edges, without enumerating paths,
+    against witnessed block invariants `invs`.
+    Return blocks (`succs = []`, `isRet = true`) require `retOK post`;
+    non-returning blocks (`unreachable`: `succs = []`, `isRet = false`) still
+    check every op (including `panicPt`) via `stepBlock` without requiring `retOK`. -/
+def checkCFG (n : Nat) (cfg : CFG) (invs : List Abs) : Bool :=
+  cfg.length > 0 &&
+  invs.length == cfg.length &&
+  match invs[0]? with
+  | none => false
+  | some inv0 =>
+    subAbs (Abs.init n) inv0 &&
+    (List.range cfg.length).all fun i =>
+      match cfg[i]?, invs[i]? with
+      | some blk, some inv =>
+        match stepBlock blk.ops inv with
+        | none => false
+        | some post =>
+          if blk.succs.isEmpty then
+            if blk.isRet then retOK post else true
+          else blk.succs.all fun j =>
+            match invs[j]? with
+            | some invJ => subAbs post invJ
+            | none => false
+      | _, _ => false
+
+/-! ## Soundness proof of `checkCFG` -/
+
+/-- Agreement of a single slot `s` with its abstract state under group map `gBlk`. -/
+def SlotAgrees (gBlk : Nat → Option Nat) (fr : Fr) (_live lentB : List Nat) (s : Slot) : SState → Prop
+  | .empty => fr.flg s = false ∧ fr.val s = none
+  | .cleared => fr.flg s = false
+  | .rel => True
+  | .lent => fr.flg s = false ∧ ∃ b, b ∈ lentB ∧ fr.val s = some b
+  | .live g => ∃ b, gBlk g = some b ∧ fr.val s = some b ∧ fr.flg s = true
+  | .maybe g rd =>
+    match gBlk g with
+    | some b => fr.val s = some b ∧ fr.flg s = true
+    | none => fr.flg s = false ∧ (rd = true → ∀ b, fr.val s = some b → b ∈ lentB)
+
+/-- Soundness invariant linking abstract state `abs` to concrete state `st`. -/
+structure AbsInv (abs : Abs) (st : JState) : Type where
+  gBlk : Nat → Option Nat
+  valMade : ∀ s b, st.fr.val s = some b → b < st.fr.next
+  liveMade : ∀ b, b ∈ st.live → b < st.fr.next
+  lentMade : ∀ b, b ∈ st.lentB → b < st.fr.next
+  disj : ∀ b, b ∈ st.live → b ∉ st.lentB
+  nodup : st.live.Nodup
+  gBlkLive : ∀ g b, gBlk g = some b → b ∈ st.live ∧ g < abs.nextG
+  gBlkInj : ∀ g1 g2 b, gBlk g1 = some b → gBlk g2 = some b → g1 = g2
+  held : ∀ b, b ∈ st.live → ∃ (s : Nat) (g : Nat), abs.st[s]?.bind SState.grp? = some g ∧ gBlk g = some b
+  grpBound : ∀ (s : Nat) (g : Nat), abs.st[s]?.bind SState.grp? = some g → g < abs.nextG
+  slots : ∀ (s : Nat) x, abs.st[s]? = some x → SlotAgrees gBlk st.fr st.live st.lentB s x
+  jrEq : st.jr = abs.jr.map (fun s => (s, s))
+  jrNodup : abs.jr.Nodup
+  jrBound : ∀ s, s ∈ abs.jr → s < abs.st.length
+
+def absInv_init (n : Nat) : AbsInv (Abs.init n) JState.init where
+  gBlk := fun _ => none
+  valMade := fun _ _ h => by simp [JState.init, Fr.init] at h
+  liveMade := fun _ h => by simp [JState.init] at h
+  lentMade := fun _ h => by simp [JState.init] at h
+  disj := fun _ h => by simp [JState.init] at h
+  nodup := List.nodup_nil
+  gBlkLive := fun _ _ h => by cases h
+  gBlkInj := fun _ _ _ h => by cases h
+  held := fun _ h => by simp [JState.init] at h
+  grpBound := fun s g h => by
+    simp only [Abs.init] at h
+    by_cases hs : s < n
+    · simp [hs, SState.grp?] at h
+    · simp [hs] at h
+  slots := fun s x h => by
+    simp only [Abs.init] at h
+    by_cases hs : s < n
+    · simp [hs] at h
+      subst h; exact ⟨rfl, rfl⟩
+    · simp [hs] at h
+  jrEq := rfl
+  jrNodup := List.nodup_nil
+  jrBound := fun _ h => by simp [Abs.init] at h
+
+/-- Helper: `hasOtherGrp` produces a distinct slot carrying `g`. -/
+theorem hasOtherGrp_spec {st : List SState} {s g : Nat} (h : hasOtherGrp st s g = true) :
+    ∃ t, t ≠ s ∧ st[t]?.bind SState.grp? = some g := by
+  unfold hasOtherGrp at h
+  simp only [List.any_eq_true, List.mem_range, Bool.and_eq_true, bne_iff_ne, ne_eq,
+    beq_iff_eq] at h
+  obtain ⟨t, _, hne, hg⟩ := h
+  exact ⟨t, hne, hg⟩
+
+/-- Helper: if `canOverwrite st s = true`, every live group is still held by some slot `t ≠ s`. -/
+theorem canOverwrite_other {abs : Abs} {st : JState} (hi : AbsInv abs st) {s : Nat}
+    (hc : canOverwrite abs.st s = true) {b : Nat} (hb : b ∈ st.live) :
+    ∃ t g, t ≠ s ∧ abs.st[t]?.bind SState.grp? = some g ∧ hi.gBlk g = some b := by
+  obtain ⟨t, g, htg, hgb⟩ := hi.held b hb
+  by_cases hts : t = s
+  · subst hts
+    cases hx : abs.st[t]? with
+    | none => simp [hx] at htg
+    | some x =>
+      simp only [hx, Option.bind_some] at htg
+      unfold canOverwrite at hc
+      rw [hx] at hc
+      cases x with
+      | live g' =>
+        simp [SState.grp?] at htg; subst htg
+        obtain ⟨u, hne, hu⟩ := hasOtherGrp_spec hc
+        exact ⟨u, g', hne, hu, hgb⟩
+      | maybe g' rd =>
+        simp [SState.grp?] at htg; subst htg
+        obtain ⟨u, hne, hu⟩ := hasOtherGrp_spec hc
+        exact ⟨u, g', hne, hu, hgb⟩
+      | _ => simp [SState.grp?] at htg
+  · exact ⟨t, g, hts, htg, hgb⟩
+
+/-- Updating a slot's value/flag preserves `SlotAgrees` at every other slot. -/
+theorem slotAgrees_other {gBlk : Nat → Option Nat} {fr : Fr} {live lentB : List Nat}
+    {s t : Slot} {x : SState} (hne : t ≠ s)
+    (v' : Option Nat) (f' : Bool) (n' : Nat)
+    (h : SlotAgrees gBlk fr live lentB t x) :
+    SlotAgrees gBlk ⟨upd fr.val s v', upd fr.flg s f', n'⟩ live lentB t x := by
+  cases x with
+  | empty => simpa [SlotAgrees, upd, hne] using h
+  | cleared => simpa [SlotAgrees, upd, hne] using h
+  | rel => trivial
+  | lent => simpa [SlotAgrees, upd, hne] using h
+  | live g => simpa [SlotAgrees, upd, hne] using h
+  | maybe g rd =>
+    unfold SlotAgrees at h ⊢
+    cases hg : gBlk g with
+    | none => simpa [hg, upd, hne] using h
+    | some b => simpa [hg, upd, hne] using h
+
+/-- Adding a fresh block `b0` preserves `SlotAgrees` for all existing slots under an updated `gBlk`. -/
+theorem slotAgrees_addLive {gBlk : Nat → Option Nat} {fr : Fr} {live lentB : List Nat}
+    {t : Slot} {x : SState} {b0 : Nat} {g0 : Nat}
+    (hg0 : x.grp? ≠ some g0)
+    (h : SlotAgrees gBlk fr live lentB t x) :
+    SlotAgrees (fun g => if g = g0 then some b0 else gBlk g)
+      fr (b0 :: live) lentB t x := by
+  cases x with
+  | empty => exact h
+  | cleared => exact h
+  | rel => trivial
+  | lent => exact h
+  | live g =>
+    have hne : g ≠ g0 := by simpa [SState.grp?] using hg0
+    simpa [SlotAgrees, hne] using h
+  | maybe g rd =>
+    have hne : g ≠ g0 := by simpa [SState.grp?] using hg0
+    simpa [SlotAgrees, hne] using h
+
+/-- Adding a fresh borrowed block `b0` preserves `SlotAgrees`. -/
+theorem slotAgrees_addLent {gBlk : Nat → Option Nat} {fr : Fr} {live lentB : List Nat}
+    {t : Slot} {x : SState} {b0 : Nat}
+    (h : SlotAgrees gBlk fr live lentB t x) :
+    SlotAgrees gBlk fr live (b0 :: lentB) t x := by
+  cases x with
+  | empty => exact h
+  | cleared => exact h
+  | rel => trivial
+  | lent =>
+    obtain ⟨hf, b, hb, hv⟩ := h
+    exact ⟨hf, b, List.mem_cons_of_mem _ hb, hv⟩
+  | live g => exact h
+  | maybe g rd =>
+    unfold SlotAgrees at h ⊢
+    cases hg : gBlk g with
+    | none =>
+      simp only [hg] at h ⊢
+      exact ⟨h.1, fun hrd b hv => List.mem_cons_of_mem _ (h.2 hrd b hv)⟩
+    | some b => simpa [hg] using h
+
+/-- Key lemma for `drainGo`: removing one group's block per journal entry. -/
+theorem drainGo_spec (fr : Fr) (st : List SState) (lentB : List Nat) :
+    ∀ (jr : List Slot) (gBlk : Nat → Option Nat) (live : List Nat),
+      live.Nodup →
+      (∀ s ∈ jr, ∃ x, st[s]? = some x ∧ x ≠ .rel ∧ SlotAgrees gBlk fr live lentB s x) →
+      (∀ g1 g2 b, gBlk g1 = some b → gBlk g2 = some b → g1 = g2) →
+      (∀ g b, gBlk g = some b → b ∈ live) →
+      (jr.filterMap (fun s => st[s]?.bind SState.grp?)).Nodup →
+      ∃ rem, drainGo fr (jr.map fun s => (s, s)) live = some rem ∧
+        ∀ b, b ∈ rem ↔ b ∈ live ∧ ¬ (∃ s ∈ jr, ∃ g, st[s]?.bind SState.grp? = some g ∧ gBlk g = some b) := by
+  intro jr
+  induction jr with
+  | nil =>
+    intro gBlk live _ _ _ _ _
+    exact ⟨live, rfl, fun b => by simp⟩
+  | cons s rest ih =>
+    intro gBlk live hnd hJr hInj hGL hGrps
+    obtain ⟨x, hx, hneRel, hAg⟩ := hJr s (List.mem_cons_self ..)
+    simp only [List.map_cons, drainGo]
+    cases hx' : x with
+    | empty =>
+      subst hx'; rw [hAg.1]; simp only [Bool.false_eq_true, ↓reduceIte]
+      have hGrps' : (rest.filterMap (fun t => st[t]?.bind SState.grp?)).Nodup := by
+        simpa [hx, SState.grp?] using hGrps
+      obtain ⟨rem, hD, hR⟩ := ih gBlk live hnd (fun t ht => hJr t (List.mem_cons_of_mem _ ht)) hInj hGL hGrps'
+      refine ⟨rem, hD, fun b => ?_⟩
+      rw [hR b]; constructor
+      · rintro ⟨hb, hno⟩; refine ⟨hb, ?_⟩
+        rintro ⟨t, ht, g, htg, hgb⟩
+        rcases List.mem_cons.mp ht with rfl | ht
+        · simp [hx, SState.grp?] at htg
+        · exact hno ⟨t, ht, g, htg, hgb⟩
+      · rintro ⟨hb, hno⟩; exact ⟨hb, fun ⟨t, ht, g, htg, hgb⟩ => hno ⟨t, List.mem_cons_of_mem _ ht, g, htg, hgb⟩⟩
+    | cleared =>
+      subst hx'; rw [hAg]; simp only [Bool.false_eq_true, ↓reduceIte]
+      have hGrps' : (rest.filterMap (fun t => st[t]?.bind SState.grp?)).Nodup := by
+        simpa [hx, SState.grp?] using hGrps
+      obtain ⟨rem, hD, hR⟩ := ih gBlk live hnd (fun t ht => hJr t (List.mem_cons_of_mem _ ht)) hInj hGL hGrps'
+      refine ⟨rem, hD, fun b => ?_⟩
+      rw [hR b]; constructor
+      · rintro ⟨hb, hno⟩; refine ⟨hb, ?_⟩
+        rintro ⟨t, ht, g, htg, hgb⟩
+        rcases List.mem_cons.mp ht with rfl | ht
+        · simp [hx, SState.grp?] at htg
+        · exact hno ⟨t, ht, g, htg, hgb⟩
+      · rintro ⟨hb, hno⟩; exact ⟨hb, fun ⟨t, ht, g, htg, hgb⟩ => hno ⟨t, List.mem_cons_of_mem _ ht, g, htg, hgb⟩⟩
+    | rel => exact absurd hx' hneRel
+    | lent =>
+      subst hx'; rw [hAg.1]; simp only [Bool.false_eq_true, ↓reduceIte]
+      have hGrps' : (rest.filterMap (fun t => st[t]?.bind SState.grp?)).Nodup := by
+        simpa [hx, SState.grp?] using hGrps
+      obtain ⟨rem, hD, hR⟩ := ih gBlk live hnd (fun t ht => hJr t (List.mem_cons_of_mem _ ht)) hInj hGL hGrps'
+      refine ⟨rem, hD, fun b => ?_⟩
+      rw [hR b]; constructor
+      · rintro ⟨hb, hno⟩; refine ⟨hb, ?_⟩
+        rintro ⟨t, ht, g, htg, hgb⟩
+        rcases List.mem_cons.mp ht with rfl | ht
+        · simp [hx, SState.grp?] at htg
+        · exact hno ⟨t, ht, g, htg, hgb⟩
+      · rintro ⟨hb, hno⟩; exact ⟨hb, fun ⟨t, ht, g, htg, hgb⟩ => hno ⟨t, List.mem_cons_of_mem _ ht, g, htg, hgb⟩⟩
+    | live g =>
+      subst hx'
+      obtain ⟨b0, hgb0, hv0, hf0⟩ := hAg
+      have hb0L : b0 ∈ live := hGL g b0 hgb0
+      rw [hf0, hv0]; simp only [↓reduceIte, hb0L]
+      have hGrpsC : (g :: rest.filterMap (fun t => st[t]?.bind SState.grp?)).Nodup := by
+        simpa [hx, SState.grp?] using hGrps
+      obtain ⟨hgNotIn, hGrps'⟩ := List.nodup_cons.mp hGrpsC
+      let gBlk' : Nat → Option Nat := fun g' => if g' = g then none else gBlk g'
+      have hInj' : ∀ g1 g2 b, gBlk' g1 = some b → gBlk' g2 = some b → g1 = g2 := by
+        intro g1 g2 b h1 h2
+        simp only [gBlk'] at h1 h2
+        split at h1; · cases h1
+        split at h2; · cases h2
+        exact hInj g1 g2 b h1 h2
+      have hGL' : ∀ g' b, gBlk' g' = some b → b ∈ live.erase b0 := by
+        intro g' b h1
+        simp only [gBlk'] at h1
+        split at h1
+        · cases h1
+        · rename_i hne
+          rw [hnd.mem_erase_iff]
+          exact ⟨fun heq => hne (by subst heq; exact hInj g' g b h1 hgb0), hGL g' b h1⟩
+      have hJr' : ∀ t ∈ rest, ∃ y, st[t]? = some y ∧ y ≠ .rel ∧ SlotAgrees gBlk' fr (live.erase b0) lentB t y := by
+        intro t ht
+        obtain ⟨y, hy, hny, hAy⟩ := hJr t (List.mem_cons_of_mem _ ht)
+        refine ⟨y, hy, hny, ?_⟩
+        cases y with
+        | empty => exact hAy
+        | cleared => exact hAy
+        | rel => exact absurd rfl hny
+        | lent => exact hAy
+        | live g' =>
+          have hne : g' ≠ g := fun heq => hgNotIn (by
+            subst heq; exact List.mem_filterMap.mpr ⟨t, ht, by simp [hy, SState.grp?]⟩)
+          simpa [SlotAgrees, gBlk', hne] using hAy
+        | maybe g' rd =>
+          have hne : g' ≠ g := fun heq => hgNotIn (by
+            subst heq; exact List.mem_filterMap.mpr ⟨t, ht, by simp [hy, SState.grp?]⟩)
+          simpa [SlotAgrees, gBlk', hne] using hAy
+      obtain ⟨rem, hD, hR⟩ := ih gBlk' (live.erase b0) (hnd.erase b0) hJr' hInj' hGL' hGrps'
+      refine ⟨rem, hD, fun b => ?_⟩
+      rw [hR b, hnd.mem_erase_iff]
+      constructor
+      · rintro ⟨⟨hbne, hbL⟩, hno⟩
+        refine ⟨hbL, ?_⟩
+        rintro ⟨t, ht, g', htg', hgb'⟩
+        rcases List.mem_cons.mp ht with rfl | ht
+        · simp [hx, SState.grp?] at htg'; subst htg'
+          rw [hgb0] at hgb'; cases hgb'; exact hbne rfl
+        · have hne : g' ≠ g := fun heq => hgNotIn (by
+            subst heq; exact List.mem_filterMap.mpr ⟨t, ht, htg'⟩)
+          exact hno ⟨t, ht, g', htg', by dsimp [gBlk']; rw [ite_eq_right_iff.mpr (fun heq => absurd heq hne)]; exact hgb'⟩
+      · rintro ⟨hbL, hno⟩
+        refine ⟨⟨?_, hbL⟩, ?_⟩
+        · intro heq; subst heq
+          exact hno ⟨s, List.mem_cons_self .., g, by simp [hx, SState.grp?], hgb0⟩
+        · rintro ⟨t, ht, g', htg', hgb'⟩
+          dsimp only [gBlk'] at hgb'
+          split at hgb'
+          · cases hgb'
+          · exact hno ⟨t, List.mem_cons_of_mem _ ht, g', htg', hgb'⟩
+    | maybe g rd =>
+      subst hx'
+      have hGrpsC : (g :: rest.filterMap (fun t => st[t]?.bind SState.grp?)).Nodup := by
+        simpa [hx, SState.grp?] using hGrps
+      obtain ⟨hgNotIn, hGrps'⟩ := List.nodup_cons.mp hGrpsC
+      unfold SlotAgrees at hAg
+      cases hgb : gBlk g with
+      | none =>
+        simp only [hgb] at hAg
+        rw [hAg.1]; simp only [Bool.false_eq_true, ↓reduceIte]
+        obtain ⟨rem, hD, hR⟩ := ih gBlk live hnd (fun t ht => hJr t (List.mem_cons_of_mem _ ht)) hInj hGL hGrps'
+        refine ⟨rem, hD, fun b => ?_⟩
+        rw [hR b]; constructor
+        · rintro ⟨hb, hno⟩; refine ⟨hb, ?_⟩
+          rintro ⟨t, ht, g', htg', hgb'⟩
+          rcases List.mem_cons.mp ht with rfl | ht
+          · simp [hx, SState.grp?] at htg'; subst htg'; rw [hgb] at hgb'; cases hgb'
+          · exact hno ⟨t, ht, g', htg', hgb'⟩
+        · rintro ⟨hb, hno⟩; exact ⟨hb, fun ⟨t, ht, g', htg', hgb'⟩ => hno ⟨t, List.mem_cons_of_mem _ ht, g', htg', hgb'⟩⟩
+      | some b0 =>
+        simp only [hgb] at hAg
+        obtain ⟨hv0, hf0⟩ := hAg
+        have hb0L : b0 ∈ live := hGL g b0 hgb
+        rw [hf0, hv0]; simp only [↓reduceIte, hb0L]
+        let gBlk' : Nat → Option Nat := fun g' => if g' = g then none else gBlk g'
+        have hInj' : ∀ g1 g2 b, gBlk' g1 = some b → gBlk' g2 = some b → g1 = g2 := by
+          intro g1 g2 b h1 h2
+          simp only [gBlk'] at h1 h2
+          split at h1; · cases h1
+          split at h2; · cases h2
+          exact hInj g1 g2 b h1 h2
+        have hGL' : ∀ g' b, gBlk' g' = some b → b ∈ live.erase b0 := by
+          intro g' b h1
+          simp only [gBlk'] at h1
+          split at h1
+          · cases h1
+          · rename_i hne
+            rw [hnd.mem_erase_iff]
+            exact ⟨fun heq => hne (by subst heq; exact hInj g' g b h1 hgb), hGL g' b h1⟩
+        have hJr' : ∀ t ∈ rest, ∃ y, st[t]? = some y ∧ y ≠ .rel ∧ SlotAgrees gBlk' fr (live.erase b0) lentB t y := by
+          intro t ht
+          obtain ⟨y, hy, hny, hAy⟩ := hJr t (List.mem_cons_of_mem _ ht)
+          refine ⟨y, hy, hny, ?_⟩
+          cases y with
+          | empty => exact hAy
+          | cleared => exact hAy
+          | rel => exact absurd rfl hny
+          | lent => exact hAy
+          | live g' =>
+            have hne : g' ≠ g := fun heq => hgNotIn (by
+              subst heq; exact List.mem_filterMap.mpr ⟨t, ht, by simp [hy, SState.grp?]⟩)
+            simpa [SlotAgrees, gBlk', hne] using hAy
+          | maybe g' rd' =>
+            have hne : g' ≠ g := fun heq => hgNotIn (by
+              subst heq; exact List.mem_filterMap.mpr ⟨t, ht, by simp [hy, SState.grp?]⟩)
+            simpa [SlotAgrees, gBlk', hne] using hAy
+        obtain ⟨rem, hD, hR⟩ := ih gBlk' (live.erase b0) (hnd.erase b0) hJr' hInj' hGL' hGrps'
+        refine ⟨rem, hD, fun b => ?_⟩
+        rw [hR b, hnd.mem_erase_iff]
+        constructor
+        · rintro ⟨⟨hbne, hbL⟩, hno⟩
+          refine ⟨hbL, ?_⟩
+          rintro ⟨t, ht, g', htg', hgb'⟩
+          rcases List.mem_cons.mp ht with rfl | ht
+          · simp [hx, SState.grp?] at htg'; subst htg'
+            rw [hgb] at hgb'; cases hgb'; exact hbne rfl
+          · have hne : g' ≠ g := fun heq => hgNotIn (by
+              subst heq; exact List.mem_filterMap.mpr ⟨t, ht, htg'⟩)
+            exact hno ⟨t, ht, g', htg', by dsimp [gBlk']; rw [ite_eq_right_iff.mpr (fun heq => absurd heq hne)]; exact hgb'⟩
+        · rintro ⟨hbL, hno⟩
+          refine ⟨⟨?_, hbL⟩, ?_⟩
+          · intro heq; subst heq
+            exact hno ⟨s, List.mem_cons_self .., g, by simp [hx, SState.grp?], hgb⟩
+          · rintro ⟨t, ht, g', htg', hgb'⟩
+            dsimp only [gBlk'] at hgb'
+            split at hgb'
+            · cases hgb'
+            · exact hno ⟨t, List.mem_cons_of_mem _ ht, g', htg', hgb'⟩
+
+/-- `panicOK abs = true` implies `drainJ st.fr st.jr st.live = true`. -/
+theorem panicOK_sound {abs : Abs} {st : JState} (hi : AbsInv abs st) (hp : panicOK abs = true) :
+    drainJ st.fr st.jr st.live = true := by
+  unfold panicOK at hp
+  simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at hp
+  obtain ⟨⟨hNoRel, hNoDupB⟩, hCov⟩ := hp
+  have hGrpsNodup : (abs.jr.filterMap fun s => abs.st[s]?.bind SState.grp?).Nodup :=
+    noDupB_sound _ hNoDupB
+  have hJr : ∀ s ∈ abs.jr, ∃ x, abs.st[s]? = some x ∧ x ≠ .rel ∧
+      SlotAgrees hi.gBlk st.fr st.live st.lentB s x := by
+    intro s hs
+    have hnr := hNoRel s hs
+    cases hx : abs.st[s]? with
+    | none => simp [hx] at hnr
+    | some x =>
+      refine ⟨x, rfl, ?_, hi.slots s x hx⟩
+      intro heq; subst heq; simp [hx] at hnr
+  obtain ⟨rem, hD, hR⟩ :=
+    drainGo_spec st.fr abs.st st.lentB abs.jr hi.gBlk st.live hi.nodup hJr
+      hi.gBlkInj (fun g b h => (hi.gBlkLive g b h).1) hGrpsNodup
+  have hremNil : rem = [] := by
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro b hb
+    obtain ⟨hbL, hno⟩ := (hR b).mp hb
+    obtain ⟨s, g, hsg, hgb⟩ := hi.held b hbL
+    have hsLt : s < abs.st.length := by
+      cases hx : abs.st[s]? with
+      | none => simp [hx] at hsg
+      | some _ => exact (List.getElem?_eq_some_iff.mp hx).1
+    have hc := hCov s hsLt
+    simp only [hsg] at hc
+    obtain ⟨t, ht, htg⟩ := List.mem_filterMap.mp (List.contains_iff_mem.mp hc)
+    exact hno ⟨t, ht, g, htg, hgb⟩
+  unfold drainJ
+  rw [hi.jrEq, hD, hremNil]
+
+/-- Helper: killing group `g` in `st` (whether its block was `some b0` or `none`)
+    preserves `SlotAgrees` under `gBlk'` that maps `g ↦ none`. -/
+theorem slotAgrees_killGrp {gBlk : Nat → Option Nat} {fr : Fr} {live live' lentB : List Nat}
+    {g : Nat} {t : Slot} {x : SState}
+    (h : SlotAgrees gBlk fr live lentB t x) :
+    SlotAgrees (fun g' => if g' = g then none else gBlk g')
+      fr live' lentB t (if x.grp? == some g then .rel else x) := by
+  by_cases hg : x.grp? = some g
+  · simp only [hg, beq_self_eq_true, ↓reduceIte, SlotAgrees]
+  · have hbeq : (x.grp? == some g) = false := beq_false_of_ne hg
+    simp only [hbeq, Bool.false_eq_true, ↓reduceIte]
+    cases x with
+    | empty => exact h
+    | cleared => exact h
+    | rel => trivial
+    | lent => exact h
+    | live g' =>
+      have hne : g' ≠ g := by simpa [SState.grp?] using hg
+      simpa [SlotAgrees, hne] using h
+    | maybe g' rd =>
+      have hne : g' ≠ g := by simpa [SState.grp?] using hg
+      simpa [SlotAgrees, hne] using h
+
+/-- Helper: releasing group `g` (when `gBlk g = some b0`) into `killGrp`. -/
+def absInv_killGrp_some {abs : Abs} {st : JState} (hi : AbsInv abs st)
+    {g b0 : Nat} (hgb0 : hi.gBlk g = some b0) :
+    AbsInv ⟨killGrp abs.st g, abs.jr, abs.nextG⟩
+      ⟨st.fr, st.live.erase b0, st.lentB, st.jr⟩ where
+  gBlk := fun g' => if g' = g then none else hi.gBlk g'
+  valMade := hi.valMade
+  liveMade := fun b hb => hi.liveMade b (List.mem_of_mem_erase hb)
+  lentMade := hi.lentMade
+  disj := fun b hb => hi.disj b (List.mem_of_mem_erase hb)
+  nodup := hi.nodup.erase b0
+  gBlkLive := fun g' b h => by
+    split at h; · cases h
+    rename_i hne
+    have ⟨hbL, hlt⟩ := hi.gBlkLive g' b h
+    refine ⟨?_, hlt⟩
+    rw [hi.nodup.mem_erase_iff]
+    exact ⟨fun heq => hne (by subst heq; exact hi.gBlkInj g' g b h hgb0), hbL⟩
+  gBlkInj := fun g1 g2 b h1 h2 => by
+    split at h1; · cases h1
+    split at h2; · cases h2
+    exact hi.gBlkInj g1 g2 b h1 h2
+  held := fun b hb => by
+    rw [hi.nodup.mem_erase_iff] at hb
+    obtain ⟨t, g', htg', hgb'⟩ := hi.held b hb.2
+    have hne : g' ≠ g := fun heq => hb.1 (by subst heq; rw [hgb0] at hgb'; cases hgb'; rfl)
+    cases hx : abs.st[t]? with
+    | none => simp [hx] at htg'
+    | some x =>
+      simp only [hx, Option.bind_some] at htg'
+      refine ⟨t, g', ?_, by simp [hne, hgb']⟩
+      simp [killGrp, hx, htg', hne]
+  grpBound := fun t g' h => by
+    simp only [killGrp, List.getElem?_map] at h
+    cases hx : abs.st[t]? with
+    | none => simp [hx] at h
+    | some x =>
+      simp only [hx, Option.map_some, Option.bind_some] at h
+      split at h
+      · simp [SState.grp?] at h
+      · exact hi.grpBound t g' (by simp [hx, h])
+  slots := fun t y hy => by
+    simp only [killGrp, List.getElem?_map] at hy
+    cases hx : abs.st[t]? with
+    | none => simp [hx] at hy
+    | some x =>
+      simp only [hx, Option.map_some, Option.some.injEq] at hy
+      subst hy
+      exact slotAgrees_killGrp (hi.slots t x hx)
+  jrEq := hi.jrEq
+  jrNodup := hi.jrNodup
+  jrBound := fun s hs => by simp [killGrp, hi.jrBound s hs]
+
+/-- Helper: releasing group `g` when `gBlk g = none` (inactive `maybe`) into `killGrp`. -/
+def absInv_killGrp_none {abs : Abs} {st : JState} (hi : AbsInv abs st)
+    {g : Nat} (hgb0 : hi.gBlk g = none) :
+    AbsInv ⟨killGrp abs.st g, abs.jr, abs.nextG⟩ st where
+  gBlk := fun g' => if g' = g then none else hi.gBlk g'
+  valMade := hi.valMade
+  liveMade := hi.liveMade
+  lentMade := hi.lentMade
+  disj := hi.disj
+  nodup := hi.nodup
+  gBlkLive := fun g' b h => by
+    split at h; · cases h
+    exact hi.gBlkLive g' b h
+  gBlkInj := fun g1 g2 b h1 h2 => by
+    split at h1; · cases h1
+    split at h2; · cases h2
+    exact hi.gBlkInj g1 g2 b h1 h2
+  held := fun b hb => by
+    obtain ⟨t, g', htg', hgb'⟩ := hi.held b hb
+    have hne : g' ≠ g := fun heq => by subst heq; rw [hgb0] at hgb'; cases hgb'
+    cases hx : abs.st[t]? with
+    | none => simp [hx] at htg'
+    | some x =>
+      simp only [hx, Option.bind_some] at htg'
+      refine ⟨t, g', ?_, by simp [hne, hgb']⟩
+      simp [killGrp, hx, htg', hne]
+  grpBound := fun t g' h => by
+    simp only [killGrp, List.getElem?_map] at h
+    cases hx : abs.st[t]? with
+    | none => simp [hx] at h
+    | some x =>
+      simp only [hx, Option.map_some, Option.bind_some] at h
+      split at h
+      · simp [SState.grp?] at h
+      · exact hi.grpBound t g' (by simp [hx, h])
+  slots := fun t y hy => by
+    simp only [killGrp, List.getElem?_map] at hy
+    cases hx : abs.st[t]? with
+    | none => simp [hx] at hy
+    | some x =>
+      simp only [hx, Option.map_some, Option.some.injEq] at hy
+      subst hy
+      exact slotAgrees_killGrp (hi.slots t x hx)
+  jrEq := hi.jrEq
+  jrNodup := hi.jrNodup
+  jrBound := fun s hs => by simp [killGrp, hi.jrBound s hs]
+
+/-- Indexing helper for `killGrpExcept`. -/
+theorem killGrpExcept_getElem? (st : List SState) (s g : Nat) (ns : SState) (t : Nat) :
+    (killGrpExcept st s g ns)[t]? =
+      if t < st.length then
+        if t = s then some ns
+        else (st[t]?).map (fun x => if x.grp? == some g then .rel else x)
+      else none := by
+  unfold killGrpExcept
+  rw [List.getElem?_map]
+  by_cases hlt : t < st.length
+  · rw [List.getElem?_range hlt]
+    simp only [hlt, ↓reduceIte, Option.map_some]
+    by_cases hts : t = s
+    · simp [hts]
+    · have hbeq : (t == s) = false := beq_false_of_ne hts
+      simp only [hts, hbeq, Bool.false_eq_true, ↓reduceIte]
+      cases hx : st[t]? with
+      | none => exact absurd (List.getElem?_eq_none_iff.mp hx) (Nat.not_le.mpr hlt)
+      | some x => rfl
+  · simp [hlt]
+
+theorem killGrpExcept_length (st : List SState) (s g : Nat) (ns : SState) :
+    (killGrpExcept st s g ns).length = st.length := by
+  simp [killGrpExcept]
+
+/-- Soundness of one abstract step `stepAbs`. -/
+theorem stepAbs_sound {abs abs' : Abs} {st : JState} {o : JOp}
+    (hi : AbsInv abs st) (hs : stepAbs abs o = some abs') :
+    ∃ st', stepJC st o = some st' ∧ Nonempty (AbsInv abs' st') := by
+  cases o with
+  | new s =>
+    simp only [stepAbs, Bool.and_eq_true, decide_eq_true_eq] at hs
+    split at hs
+    · rename_i hcond
+      obtain ⟨hslt, hcan⟩ := hcond
+      simp only [Option.some.injEq] at hs; subst hs
+      refine ⟨_, rfl, ⟨?_⟩⟩
+      refine
+        { gBlk := fun g => if g = abs.nextG then some st.fr.next else hi.gBlk g
+          valMade := fun t b hv => by
+            dsimp only [upd] at hv ⊢
+            split at hv
+            · cases hv; omega
+            · have := hi.valMade t b hv; omega
+          liveMade := fun b hb => by
+            dsimp only at hb ⊢
+            rcases List.mem_cons.mp hb with rfl | hb
+            · omega
+            · have := hi.liveMade b hb; omega
+          lentMade := fun b hb => by dsimp only at hb ⊢; have := hi.lentMade b hb; omega
+          disj := fun b hb hl => by
+            dsimp only at hb hl
+            rcases List.mem_cons.mp hb with rfl | hb
+            · have := hi.lentMade _ hl; omega
+            · exact hi.disj b hb hl
+          nodup := List.nodup_cons.mpr ⟨fun hm => by have := hi.liveMade _ hm; omega, hi.nodup⟩
+          gBlkLive := fun g b hg => by
+            dsimp only at hg ⊢
+            split at hg
+            · rename_i heq; subst heq; cases hg; exact ⟨List.mem_cons_self .., by omega⟩
+            · have ⟨hb, hlt⟩ := hi.gBlkLive g b hg
+              exact ⟨List.mem_cons_of_mem _ hb, by omega⟩
+          gBlkInj := fun g1 g2 b h1 h2 => by
+            split at h1 <;> split at h2
+            · omega
+            · cases h1; have := hi.liveMade _ (hi.gBlkLive g2 _ h2).1; omega
+            · cases h2; have := hi.liveMade _ (hi.gBlkLive g1 _ h1).1; omega
+            · exact hi.gBlkInj g1 g2 b h1 h2
+          held := fun b hb => by
+            dsimp only at hb ⊢
+            rcases List.mem_cons.mp hb with rfl | hb
+            · exact ⟨s, abs.nextG, by simp [List.getElem?_set_self hslt, SState.grp?], by simp⟩
+            · obtain ⟨t, g, hne, htg, hgb⟩ := canOverwrite_other hi hcan hb
+              have hglt : g < abs.nextG := (hi.gBlkLive g b hgb).2
+              exact ⟨t, g, by simp [List.getElem?_set_ne (Ne.symm hne), htg], by simp [Nat.ne_of_lt hglt, hgb]⟩
+          grpBound := fun t g h => by
+            dsimp only at h ⊢
+            by_cases hts : t = s
+            · subst hts; simp [List.getElem?_set_self hslt, SState.grp?] at h; subst h; omega
+            · rw [List.getElem?_set_ne (Ne.symm hts)] at h
+              have := hi.grpBound t g h; omega
+          slots := fun t x hx => by
+            by_cases hts : t = s
+            · subst hts; rw [List.getElem?_set_self hslt] at hx; cases hx
+              exact ⟨st.fr.next, by simp, by simp [upd], by simp [upd]⟩
+            · rw [List.getElem?_set_ne (Ne.symm hts)] at hx
+              have hg0 : x.grp? ≠ some abs.nextG := by
+                intro heq; have := hi.grpBound t abs.nextG (by simp [hx, heq]); omega
+              have h1 := slotAgrees_other hts (some st.fr.next) true (st.fr.next + 1) (hi.slots t x hx)
+              exact slotAgrees_addLive hg0 h1
+          jrEq := hi.jrEq
+          jrNodup := hi.jrNodup
+          jrBound := fun t ht => by simp [hi.jrBound t ht] }
+    · cases hs
+  | put s =>
+    simp only [stepAbs, Bool.and_eq_true, decide_eq_true_eq] at hs
+    split at hs
+    · rename_i hcond
+      obtain ⟨hslt, hcan⟩ := hcond
+      simp only [Option.some.injEq] at hs; subst hs
+      refine ⟨_, rfl, ⟨?_⟩⟩
+      refine
+        { gBlk := hi.gBlk
+          valMade := fun t b hv => by
+            simp only [upd] at hv; split at hv; · cases hv
+            exact hi.valMade t b hv
+          liveMade := hi.liveMade
+          lentMade := hi.lentMade
+          disj := hi.disj
+          nodup := hi.nodup
+          gBlkLive := hi.gBlkLive
+          gBlkInj := hi.gBlkInj
+          held := fun b hb => by
+            obtain ⟨t, g, hne, htg, hgb⟩ := canOverwrite_other hi hcan hb
+            exact ⟨t, g, by simp [List.getElem?_set_ne (Ne.symm hne), htg], hgb⟩
+          grpBound := fun t g h => by
+            by_cases hts : t = s
+            · subst hts; simp [List.getElem?_set_self hslt, SState.grp?] at h
+            · rw [List.getElem?_set_ne (Ne.symm hts)] at h; exact hi.grpBound t g h
+          slots := fun t x hx => by
+            by_cases hts : t = s
+            · subst hts; rw [List.getElem?_set_self hslt] at hx; cases hx
+              exact ⟨by simp [upd], by simp [upd]⟩
+            · rw [List.getElem?_set_ne (Ne.symm hts)] at hx
+              exact slotAgrees_other hts none false st.fr.next (hi.slots t x hx)
+          jrEq := hi.jrEq
+          jrNodup := hi.jrNodup
+          jrBound := fun t ht => by simp [hi.jrBound t ht] }
+    · cases hs
+  | lent s =>
+    simp only [stepAbs, Bool.and_eq_true, decide_eq_true_eq] at hs
+    split at hs
+    · rename_i hcond
+      obtain ⟨hslt, hcan⟩ := hcond
+      simp only [Option.some.injEq] at hs; subst hs
+      refine ⟨_, rfl, ⟨?_⟩⟩
+      refine
+        { gBlk := hi.gBlk
+          valMade := fun t b hv => by
+            dsimp only [upd] at hv ⊢; split at hv; · cases hv; omega
+            have := hi.valMade t b hv; omega
+          liveMade := fun b hb => by dsimp only at hb ⊢; have := hi.liveMade b hb; omega
+          lentMade := fun b hb => by
+            dsimp only at hb ⊢
+            rcases List.mem_cons.mp hb with rfl | hb
+            · omega
+            · have := hi.lentMade b hb; omega
+          disj := fun b hb hl => by
+            dsimp only at hb hl
+            rcases List.mem_cons.mp hl with rfl | hl
+            · have := hi.liveMade _ hb; omega
+            · exact hi.disj b hb hl
+          nodup := hi.nodup
+          gBlkLive := hi.gBlkLive
+          gBlkInj := hi.gBlkInj
+          held := fun b hb => by
+            obtain ⟨t, g, hne, htg, hgb⟩ := canOverwrite_other hi hcan hb
+            exact ⟨t, g, by simp [List.getElem?_set_ne (Ne.symm hne), htg], hgb⟩
+          grpBound := fun t g h => by
+            by_cases hts : t = s
+            · subst hts; simp [List.getElem?_set_self hslt, SState.grp?] at h
+            · rw [List.getElem?_set_ne (Ne.symm hts)] at h; exact hi.grpBound t g h
+          slots := fun t x hx => by
+            by_cases hts : t = s
+            · subst hts; rw [List.getElem?_set_self hslt] at hx; cases hx
+              exact ⟨by simp [upd], st.fr.next, List.mem_cons_self .., by simp [upd]⟩
+            · rw [List.getElem?_set_ne (Ne.symm hts)] at hx
+              exact slotAgrees_addLent (slotAgrees_other hts (some st.fr.next) false (st.fr.next + 1) (hi.slots t x hx))
+          jrEq := hi.jrEq
+          jrNodup := hi.jrNodup
+          jrBound := fun t ht => by simp [hi.jrBound t ht] }
+    · cases hs
+  | clr s =>
+    simp only [stepAbs] at hs
+    cases hx : abs.st[s]? with
+    | none => simp [hx] at hs
+    | some x =>
+      have hslt : s < abs.st.length := (List.getElem?_eq_some_iff.mp hx).1
+      have hAg := hi.slots s x hx
+      rw [hx] at hs
+      cases x with
+      | empty =>
+        simp only [Option.some.injEq] at hs; subst hs
+        exact ⟨st, by simp [stepJC, hAg.1], ⟨hi⟩⟩
+      | cleared =>
+        simp only [Option.some.injEq] at hs; subst hs
+        simp only [SlotAgrees] at hAg
+        exact ⟨st, by simp [stepJC, hAg], ⟨hi⟩⟩
+      | lent =>
+        simp only [Option.some.injEq] at hs; subst hs
+        exact ⟨st, by simp [stepJC, hAg.1], ⟨hi⟩⟩
+      | rel => simp at hs
+      | live g =>
+        simp only [Option.some.injEq] at hs; subst hs
+        obtain ⟨b0, hgb0, hv0, hf0⟩ := hAg
+        have hb0L : b0 ∈ st.live := (hi.gBlkLive g b0 hgb0).1
+        refine ⟨⟨⟨st.fr.val, upd st.fr.flg s false, st.fr.next⟩, st.live.erase b0, st.lentB, st.jr⟩,
+          by simp [stepJC, hf0, hv0, hb0L], ⟨?_⟩⟩
+        have hK := absInv_killGrp_some hi hgb0
+        refine
+          { gBlk := hK.gBlk
+            valMade := hK.valMade
+            liveMade := hK.liveMade
+            lentMade := hK.lentMade
+            disj := hK.disj
+            nodup := hK.nodup
+            gBlkLive := hK.gBlkLive
+            gBlkInj := hK.gBlkInj
+            held := fun b hb => by
+              obtain ⟨t, g', htg', hgb'⟩ := hK.held b hb
+              have hts : t ≠ s := fun heq => by
+                subst heq; simp [killGrp, hx, SState.grp?] at htg'
+              have htlt : t < abs.st.length := by
+                cases hy : (killGrp abs.st g)[t]? with
+                | none => simp [hy] at htg'
+                | some _ => have := (List.getElem?_eq_some_iff.mp hy).1; simpa [killGrp] using this
+              refine ⟨t, g', ?_, hgb'⟩
+              rw [killGrpExcept_getElem?]; simp only [htlt, ↓reduceIte, hts]
+              simpa [killGrp, List.getElem?_map] using htg'
+            grpBound := fun t g' h => by
+              rw [killGrpExcept_getElem?] at h
+              split at h
+              · split at h
+                · simp [SState.grp?] at h
+                · exact hK.grpBound t g' (by simpa [killGrp, List.getElem?_map] using h)
+              · simp at h
+            slots := fun t y hy => by
+              rw [killGrpExcept_getElem?] at hy
+              split at hy
+              · split at hy
+                · rename_i hts; subst hts; cases hy; simp [SlotAgrees, upd]
+                · rename_i hlt hts
+                  have hky : (killGrp abs.st g)[t]? = some y := by simpa [killGrp, List.getElem?_map] using hy
+                  have hAt := hK.slots t y hky
+                  have h2 := slotAgrees_other hts (st.fr.val s) false st.fr.next hAt
+                  -- `upd st.fr.val s (st.fr.val s) = st.fr.val`
+                  have hvalEq : upd st.fr.val s (st.fr.val s) = st.fr.val := by
+                    funext u; simp only [upd]; split <;> simp [*]
+                  simpa [hvalEq] using h2
+              · cases hy
+            jrEq := hi.jrEq
+            jrNodup := hi.jrNodup
+            jrBound := fun t ht => by rw [killGrpExcept_length]; exact hi.jrBound t ht }
+      | maybe g rd =>
+        simp only [Option.some.injEq] at hs; subst hs
+        unfold SlotAgrees at hAg
+        cases hgb0 : hi.gBlk g with
+        | none =>
+          simp only [hgb0] at hAg
+          refine ⟨st, by simp [stepJC, hAg.1], ⟨?_⟩⟩
+          have hK := absInv_killGrp_none hi hgb0
+          refine
+            { gBlk := hK.gBlk
+              valMade := hK.valMade
+              liveMade := hK.liveMade
+              lentMade := hK.lentMade
+              disj := hK.disj
+              nodup := hK.nodup
+              gBlkLive := hK.gBlkLive
+              gBlkInj := hK.gBlkInj
+              held := fun b hb => by
+                obtain ⟨t, g', htg', hgb'⟩ := hK.held b hb
+                have hts : t ≠ s := fun heq => by subst heq; simp [killGrp, hx, SState.grp?] at htg'
+                have htlt : t < abs.st.length := by
+                  cases hy : (killGrp abs.st g)[t]? with
+                  | none => simp [hy] at htg'
+                  | some _ => have := (List.getElem?_eq_some_iff.mp hy).1; simpa [killGrp] using this
+                refine ⟨t, g', ?_, hgb'⟩
+                rw [killGrpExcept_getElem?]; simp only [htlt, ↓reduceIte, hts]
+                simpa [killGrp, List.getElem?_map] using htg'
+              grpBound := fun t g' h => by
+                rw [killGrpExcept_getElem?] at h
+                split at h
+                · split at h
+                  · simp [SState.grp?] at h
+                  · exact hK.grpBound t g' (by simpa [killGrp, List.getElem?_map] using h)
+                · simp at h
+              slots := fun t y hy => by
+                rw [killGrpExcept_getElem?] at hy
+                split at hy
+                · split at hy
+                  · rename_i hts; subst hts; cases hy; exact hAg.1
+                  · rename_i hlt hts
+                    have hky : (killGrp abs.st g)[t]? = some y := by simpa [killGrp, List.getElem?_map] using hy
+                    exact hK.slots t y hky
+                · cases hy
+              jrEq := hi.jrEq
+              jrNodup := hi.jrNodup
+              jrBound := fun t ht => by rw [killGrpExcept_length]; exact hi.jrBound t ht }
+        | some b0 =>
+          simp only [hgb0] at hAg
+          obtain ⟨hv0, hf0⟩ := hAg
+          have hb0L : b0 ∈ st.live := (hi.gBlkLive g b0 hgb0).1
+          refine ⟨⟨⟨st.fr.val, upd st.fr.flg s false, st.fr.next⟩, st.live.erase b0, st.lentB, st.jr⟩,
+            by simp [stepJC, hf0, hv0, hb0L], ⟨?_⟩⟩
+          have hK := absInv_killGrp_some hi hgb0
+          refine
+            { gBlk := hK.gBlk
+              valMade := hK.valMade
+              liveMade := hK.liveMade
+              lentMade := hK.lentMade
+              disj := hK.disj
+              nodup := hK.nodup
+              gBlkLive := hK.gBlkLive
+              gBlkInj := hK.gBlkInj
+              held := fun b hb => by
+                obtain ⟨t, g', htg', hgb'⟩ := hK.held b hb
+                have hts : t ≠ s := fun heq => by subst heq; simp [killGrp, hx, SState.grp?] at htg'
+                have htlt : t < abs.st.length := by
+                  cases hy : (killGrp abs.st g)[t]? with
+                  | none => simp [hy] at htg'
+                  | some _ => have := (List.getElem?_eq_some_iff.mp hy).1; simpa [killGrp] using this
+                refine ⟨t, g', ?_, hgb'⟩
+                rw [killGrpExcept_getElem?]; simp only [htlt, ↓reduceIte, hts]
+                simpa [killGrp, List.getElem?_map] using htg'
+              grpBound := fun t g' h => by
+                rw [killGrpExcept_getElem?] at h
+                split at h
+                · split at h
+                  · simp [SState.grp?] at h
+                  · exact hK.grpBound t g' (by simpa [killGrp, List.getElem?_map] using h)
+                · simp at h
+              slots := fun t y hy => by
+                rw [killGrpExcept_getElem?] at hy
+                split at hy
+                · split at hy
+                  · rename_i hts; subst hts; cases hy; simp [SlotAgrees, upd]
+                  · rename_i hlt hts
+                    have hky : (killGrp abs.st g)[t]? = some y := by simpa [killGrp, List.getElem?_map] using hy
+                    have hAt := hK.slots t y hky
+                    have h2 := slotAgrees_other hts (st.fr.val s) false st.fr.next hAt
+                    have hvalEq : upd st.fr.val s (st.fr.val s) = st.fr.val := by
+                      funext u; simp only [upd]; split <;> simp [*]
+                    simpa [hvalEq] using h2
+                · cases hy
+              jrEq := hi.jrEq
+              jrNodup := hi.jrNodup
+              jrBound := fun t ht => by rw [killGrpExcept_length]; exact hi.jrBound t ht }
+  | sink s =>
+    simp only [stepAbs] at hs
+    cases hx : abs.st[s]? with
+    | none => simp [hx] at hs
+    | some x =>
+      rw [hx] at hs
+      cases x with
+      | live g =>
+        simp only [Option.some.injEq] at hs; subst hs
+        obtain ⟨b0, hgb0, hv0, _⟩ := hi.slots s (.live g) hx
+        have hb0L : b0 ∈ st.live := (hi.gBlkLive g b0 hgb0).1
+        exact ⟨_, by simp [stepJC, hv0, hb0L], ⟨absInv_killGrp_some hi hgb0⟩⟩
+      | _ => simp at hs
+  | copy d s =>
+    simp only [stepAbs, Bool.and_eq_true, decide_eq_true_eq] at hs
+    split at hs
+    · rename_i hcond
+      obtain ⟨hdlt, hcan⟩ := hcond
+      cases hx : abs.st[s]? with
+      | none => simp [hx] at hs
+      | some x =>
+        simp only [hx, Option.some.injEq] at hs; subst hs
+        refine ⟨_, rfl, ⟨?_⟩⟩
+        refine
+          { gBlk := hi.gBlk
+            valMade := fun t b hv => by
+              simp only [upd] at hv; split at hv
+              · exact hi.valMade s b hv
+              · exact hi.valMade t b hv
+            liveMade := hi.liveMade
+            lentMade := hi.lentMade
+            disj := hi.disj
+            nodup := hi.nodup
+            gBlkLive := hi.gBlkLive
+            gBlkInj := hi.gBlkInj
+            held := fun b hb => by
+              obtain ⟨t, g, hne, htg, hgb⟩ := canOverwrite_other hi hcan hb
+              exact ⟨t, g, by simp [List.getElem?_set_ne (Ne.symm hne), htg], hgb⟩
+            grpBound := fun t g h => by
+              by_cases htd : t = d
+              · subst htd; rw [List.getElem?_set_self hdlt] at h
+                exact hi.grpBound s g (by simp [hx, h])
+              · rw [List.getElem?_set_ne (Ne.symm htd)] at h
+                exact hi.grpBound t g h
+            slots := fun t y hy => by
+              by_cases htd : t = d
+              · subst htd; rw [List.getElem?_set_self hdlt] at hy; cases hy
+                have hAs := hi.slots s x hx
+                cases x with
+                | empty => simpa [SlotAgrees, upd] using hAs
+                | cleared => simpa [SlotAgrees, upd] using hAs
+                | rel => trivial
+                | lent => simpa [SlotAgrees, upd] using hAs
+                | live g => simpa [SlotAgrees, upd] using hAs
+                | maybe g rd =>
+                  unfold SlotAgrees at hAs ⊢
+                  cases hg : hi.gBlk g <;> simpa [hg, upd] using hAs
+              · rw [List.getElem?_set_ne (Ne.symm htd)] at hy
+                exact slotAgrees_other htd (st.fr.val s) (st.fr.flg s) st.fr.next (hi.slots t y hy)
+            jrEq := hi.jrEq
+            jrNodup := hi.jrNodup
+            jrBound := fun t ht => by simp [hi.jrBound t ht] }
+    · cases hs
+  | off s =>
+    simp only [stepAbs] at hs
+    cases hx : abs.st[s]? with
+    | none => simp [hx] at hs
+    | some x =>
+      have hslt : s < abs.st.length := (List.getElem?_eq_some_iff.mp hx).1
+      have hAg := hi.slots s x hx
+      rw [hx] at hs
+      cases x with
+      | empty =>
+        simp only [Option.some.injEq] at hs; subst hs
+        have hflgEq : upd st.fr.flg s false = st.fr.flg := by
+          funext u; simp only [upd]; split
+          · rename_i h; subst h; exact hAg.1.symm
+          · rfl
+        refine ⟨_, rfl, ⟨?_⟩⟩
+        simpa [hflgEq] using hi
+      | cleared | rel | lent =>
+        simp only [Option.some.injEq] at hs; subst hs
+        have hcan : canOverwrite abs.st s = true := by simp [canOverwrite, hx]
+        refine ⟨_, rfl, ⟨?_⟩⟩
+        refine
+          { gBlk := hi.gBlk
+            valMade := hi.valMade
+            liveMade := hi.liveMade
+            lentMade := hi.lentMade
+            disj := hi.disj
+            nodup := hi.nodup
+            gBlkLive := hi.gBlkLive
+            gBlkInj := hi.gBlkInj
+            held := fun b hb => by
+              obtain ⟨t, g, hne, htg, hgb⟩ := canOverwrite_other hi hcan hb
+              exact ⟨t, g, by simp [List.getElem?_set_ne (Ne.symm hne), htg], hgb⟩
+            grpBound := fun t g h => by
+              by_cases hts : t = s
+              · subst hts; simp [List.getElem?_set_self hslt, SState.grp?] at h
+              · rw [List.getElem?_set_ne (Ne.symm hts)] at h; exact hi.grpBound t g h
+            slots := fun t y hy => by
+              by_cases hts : t = s
+              · subst hts; rw [List.getElem?_set_self hslt] at hy; cases hy; simp [SlotAgrees, upd]
+              · rw [List.getElem?_set_ne (Ne.symm hts)] at hy
+                have h2 := slotAgrees_other hts (st.fr.val s) false st.fr.next (hi.slots t y hy)
+                have hvalEq : upd st.fr.val s (st.fr.val s) = st.fr.val := by
+                  funext u; simp only [upd]; split <;> simp [*]
+                simpa [hvalEq] using h2
+            jrEq := hi.jrEq
+            jrNodup := hi.jrNodup
+            jrBound := fun t ht => by simp [hi.jrBound t ht] }
+      | live g =>
+        dsimp only at hs
+        split at hs
+        · rename_i hoth
+          simp only [Option.some.injEq] at hs; subst hs
+          have hcan : canOverwrite abs.st s = true := by simp [canOverwrite, hx, hoth]
+          refine ⟨_, rfl, ⟨?_⟩⟩
+          refine
+            { gBlk := hi.gBlk
+              valMade := hi.valMade
+              liveMade := hi.liveMade
+              lentMade := hi.lentMade
+              disj := hi.disj
+              nodup := hi.nodup
+              gBlkLive := hi.gBlkLive
+              gBlkInj := hi.gBlkInj
+              held := fun b hb => by
+                obtain ⟨t, g', hne, htg, hgb⟩ := canOverwrite_other hi hcan hb
+                exact ⟨t, g', by simp [List.getElem?_set_ne (Ne.symm hne), htg], hgb⟩
+              grpBound := fun t g' h => by
+                by_cases hts : t = s
+                · subst hts; simp [List.getElem?_set_self hslt, SState.grp?] at h
+                · rw [List.getElem?_set_ne (Ne.symm hts)] at h; exact hi.grpBound t g' h
+              slots := fun t y hy => by
+                by_cases hts : t = s
+                · subst hts; rw [List.getElem?_set_self hslt] at hy; cases hy; simp [SlotAgrees, upd]
+                · rw [List.getElem?_set_ne (Ne.symm hts)] at hy
+                  have h2 := slotAgrees_other hts (st.fr.val s) false st.fr.next (hi.slots t y hy)
+                  have hvalEq : upd st.fr.val s (st.fr.val s) = st.fr.val := by
+                    funext u; simp only [upd]; split <;> simp [*]
+                  simpa [hvalEq] using h2
+              jrEq := hi.jrEq
+              jrNodup := hi.jrNodup
+              jrBound := fun t ht => by simp [hi.jrBound t ht] }
+        · cases hs
+      | maybe g rd =>
+        dsimp only at hs
+        split at hs
+        · rename_i hoth
+          simp only [Option.some.injEq] at hs; subst hs
+          have hcan : canOverwrite abs.st s = true := by simp [canOverwrite, hx, hoth]
+          refine ⟨_, rfl, ⟨?_⟩⟩
+          refine
+            { gBlk := hi.gBlk
+              valMade := hi.valMade
+              liveMade := hi.liveMade
+              lentMade := hi.lentMade
+              disj := hi.disj
+              nodup := hi.nodup
+              gBlkLive := hi.gBlkLive
+              gBlkInj := hi.gBlkInj
+              held := fun b hb => by
+                obtain ⟨t, g', hne, htg, hgb⟩ := canOverwrite_other hi hcan hb
+                exact ⟨t, g', by simp [List.getElem?_set_ne (Ne.symm hne), htg], hgb⟩
+              grpBound := fun t g' h => by
+                by_cases hts : t = s
+                · subst hts; simp [List.getElem?_set_self hslt, SState.grp?] at h
+                · rw [List.getElem?_set_ne (Ne.symm hts)] at h; exact hi.grpBound t g' h
+              slots := fun t y hy => by
+                by_cases hts : t = s
+                · subst hts; rw [List.getElem?_set_self hslt] at hy; cases hy; simp [SlotAgrees, upd]
+                · rw [List.getElem?_set_ne (Ne.symm hts)] at hy
+                  have h2 := slotAgrees_other hts (st.fr.val s) false st.fr.next (hi.slots t y hy)
+                  have hvalEq : upd st.fr.val s (st.fr.val s) = st.fr.val := by
+                    funext u; simp only [upd]; split <;> simp [*]
+                  simpa [hvalEq] using h2
+              jrEq := hi.jrEq
+              jrNodup := hi.jrNodup
+              jrBound := fun t ht => by simp [hi.jrBound t ht] }
+        · cases hs
+  | drop s =>
+    simp only [stepAbs] at hs
+    cases hx : abs.st[s]? with
+    | none => simp [hx] at hs
+    | some x =>
+      have hAg := hi.slots s x hx
+      rw [hx] at hs
+      cases x with
+      | empty =>
+        simp only [Option.some.injEq] at hs; subst hs
+        exact ⟨st, by simp [stepJC, hAg.1], ⟨hi⟩⟩
+      | cleared =>
+        simp only [Option.some.injEq] at hs; subst hs
+        simp only [SlotAgrees] at hAg
+        exact ⟨st, by simp [stepJC, hAg], ⟨hi⟩⟩
+      | lent =>
+        simp only [Option.some.injEq] at hs; subst hs
+        exact ⟨st, by simp [stepJC, hAg.1], ⟨hi⟩⟩
+      | rel => simp at hs
+      | live g =>
+        simp only [Option.some.injEq] at hs; subst hs
+        obtain ⟨b0, hgb0, hv0, hf0⟩ := hAg
+        have hb0L : b0 ∈ st.live := (hi.gBlkLive g b0 hgb0).1
+        exact ⟨_, by simp [stepJC, hf0, hv0, hb0L], ⟨absInv_killGrp_some hi hgb0⟩⟩
+      | maybe g rd =>
+        simp only [Option.some.injEq] at hs; subst hs
+        unfold SlotAgrees at hAg
+        cases hgb0 : hi.gBlk g with
+        | none =>
+          simp only [hgb0] at hAg
+          exact ⟨st, by simp [stepJC, hAg.1], ⟨absInv_killGrp_none hi hgb0⟩⟩
+        | some b0 =>
+          simp only [hgb0] at hAg
+          have hb0L : b0 ∈ st.live := (hi.gBlkLive g b0 hgb0).1
+          exact ⟨_, by simp [stepJC, hAg.2, hAg.1, hb0L], ⟨absInv_killGrp_some hi hgb0⟩⟩
+  | dropForce s =>
+    simp only [stepAbs] at hs
+    cases hx : abs.st[s]? with
+    | none => simp [hx] at hs
+    | some x =>
+      rw [hx] at hs
+      cases x with
+      | live g =>
+        simp only [Option.some.injEq] at hs; subst hs
+        obtain ⟨b0, hgb0, hv0, _⟩ := hi.slots s (.live g) hx
+        have hb0L : b0 ∈ st.live := (hi.gBlkLive g b0 hgb0).1
+        exact ⟨_, by simp [stepJC, hv0, hb0L], ⟨absInv_killGrp_some hi hgb0⟩⟩
+      | _ => simp at hs
+  | read s =>
+    simp only [stepAbs] at hs
+    cases hx : abs.st[s]? with
+    | none => simp [hx] at hs
+    | some x =>
+      have hAg := hi.slots s x hx
+      rw [hx] at hs
+      cases x with
+      | empty =>
+        simp only [Option.some.injEq] at hs; subst hs
+        exact ⟨st, by simp [stepJC, hAg.2], ⟨hi⟩⟩
+      | lent =>
+        simp only [Option.some.injEq] at hs; subst hs
+        obtain ⟨_, b, hb, hv⟩ := hAg
+        exact ⟨st, by simp [stepJC, hv, hb], ⟨hi⟩⟩
+      | live g =>
+        simp only [Option.some.injEq] at hs; subst hs
+        obtain ⟨b, hgb, hv, _⟩ := hAg
+        have hbL := (hi.gBlkLive g b hgb).1
+        exact ⟨st, by simp [stepJC, hv, hbL], ⟨hi⟩⟩
+      | maybe g rd =>
+        cases rd with
+        | false => simp at hs
+        | true =>
+          simp only [Option.some.injEq] at hs; subst hs
+          unfold SlotAgrees at hAg
+          cases hgb : hi.gBlk g with
+          | some b =>
+            simp only [hgb] at hAg
+            have hbL := (hi.gBlkLive g b hgb).1
+            exact ⟨st, by simp [stepJC, hAg.1, hbL], ⟨hi⟩⟩
+          | none =>
+            simp only [hgb] at hAg
+            cases hv : st.fr.val s with
+            | none => exact ⟨st, by simp [stepJC, hv], ⟨hi⟩⟩
+            | some b =>
+              have hbL := hAg.2 trivial b hv
+              exact ⟨st, by simp [stepJC, hv, hbL], ⟨hi⟩⟩
+      | _ => simp at hs
+  | jpush s f =>
+    simp only [stepAbs, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true'] at hs
+    split at hs
+    · rename_i hcond
+      obtain ⟨⟨hslt, hfs⟩, hnotc⟩ := hcond
+      subst f
+      simp only [Option.some.injEq] at hs; subst hs
+      have hnotmem : s ∉ abs.jr := fun hm => by
+        have hc := List.contains_iff_mem.mpr hm; rw [hnotc] at hc; cases hc
+      have hnotany : st.jr.any (fun p => p.1 == s) = false := by
+        rw [hi.jrEq]
+        simp only [List.any_eq_false, List.mem_map, beq_iff_eq]
+        rintro p ⟨t, ht, rfl⟩ heq
+        subst heq; exact hnotmem ht
+      refine ⟨⟨st.fr, st.live, st.lentB, (s, s) :: st.jr⟩, by simp [stepJC, hnotany], ⟨?_⟩⟩
+      exact
+        { gBlk := hi.gBlk
+          valMade := hi.valMade
+          liveMade := hi.liveMade
+          lentMade := hi.lentMade
+          disj := hi.disj
+          nodup := hi.nodup
+          gBlkLive := hi.gBlkLive
+          gBlkInj := hi.gBlkInj
+          held := hi.held
+          grpBound := hi.grpBound
+          slots := hi.slots
+          jrEq := by simp [hi.jrEq]
+          jrNodup := List.nodup_cons.mpr ⟨hnotmem, hi.jrNodup⟩
+          jrBound := fun t ht => by
+            rcases List.mem_cons.mp ht with rfl | ht
+            · exact hslt
+            · exact hi.jrBound t ht }
+    · cases hs
+  | jforget s =>
+    simp only [stepAbs] at hs
+    split at hs
+    · simp only [Option.some.injEq] at hs; subst hs
+      refine ⟨⟨st.fr, st.live, st.lentB, st.jr.filter (fun p => p.1 != s)⟩, rfl, ⟨?_⟩⟩
+      exact
+        { gBlk := hi.gBlk
+          valMade := hi.valMade
+          liveMade := hi.liveMade
+          lentMade := hi.lentMade
+          disj := hi.disj
+          nodup := hi.nodup
+          gBlkLive := hi.gBlkLive
+          gBlkInj := hi.gBlkInj
+          held := hi.held
+          grpBound := hi.grpBound
+          slots := hi.slots
+          jrEq := by
+            rw [hi.jrEq, List.filter_map]
+            rfl
+          jrNodup := hi.jrNodup.filter _
+          jrBound := fun t ht => hi.jrBound t (List.mem_filter.mp ht).1 }
+    · cases hs
+  | panicPt =>
+    simp only [stepAbs] at hs
+    split at hs
+    · rename_i hp
+      simp only [Option.some.injEq] at hs; subst hs
+      exact ⟨st, by simp [stepJC, panicOK_sound hi hp], ⟨hi⟩⟩
+    · cases hs
+
+/-- Soundness of `stepBlock` over a list of operations. -/
+theorem stepBlock_sound {os : List JOp} {abs abs' : Abs} {st : JState}
+    (hi : AbsInv abs st) (hs : stepBlock os abs = some abs') :
+    ∀ rest, (∀ st', AbsInv abs' st' → runJC rest st' = true) →
+      runJC (os ++ rest) st = true := by
+  induction os generalizing abs st with
+  | nil =>
+    intro rest hrest
+    simp only [stepBlock, Option.some.injEq] at hs; subst hs
+    exact hrest st hi
+  | cons o os ih =>
+    intro rest hrest
+    simp only [stepBlock] at hs
+    cases h1 : stepAbs abs o with
+    | none => simp [h1] at hs
+    | some abs1 =>
+      simp only [h1] at hs
+      obtain ⟨st1, hsc, ⟨hi1⟩⟩ := stepAbs_sound hi h1
+      simp only [List.cons_append, runJC, hsc]
+      exact ih hi1 hs rest hrest
+
+/-- Soundness of `retOK`. -/
+theorem retOK_sound {abs : Abs} {st : JState} (hi : AbsInv abs st) (hr : retOK abs = true) :
+    runJC [] st = true := by
+  simp only [retOK, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true, Option.isNone_iff_eq_none] at hr
+  obtain ⟨hjr, hno⟩ := hr
+  simp only [runJC, Bool.and_eq_true, List.isEmpty_iff]
+  refine ⟨?_, by simp [hi.jrEq, hjr]⟩
+  apply List.eq_nil_iff_forall_not_mem.mpr
+  intro b hb
+  obtain ⟨s, g, hsg, _⟩ := hi.held b hb
+  cases hx : abs.st[s]? with
+  | none => simp [hx] at hsg
+  | some x =>
+    have hmem : x ∈ abs.st := List.mem_of_getElem? hx
+    have hxn := hno x hmem
+    simp [hx, hxn] at hsg
+
+/-! ### Subsumption soundness `subAbs_sound` -/
+
+/-- Helper: every index `s` in `zipWith f a b` satisfies `f a[s] b[s]`. -/
+theorem zipWith_all_getElem? {α β : Type} (f : α → β → Bool) (a : List α) (b : List β)
+    (hlen : a.length = b.length)
+    (hall : (List.zipWith f a b).all id = true) :
+    ∀ (s : Nat) x y, a[s]? = some x → b[s]? = some y → f x y = true := by
+  induction a generalizing b with
+  | nil => intro s x y hx; simp at hx
+  | cons xa as ih =>
+    cases b with
+    | nil => simp at hlen
+    | cons xb bs =>
+      simp only [List.zipWith_cons_cons, List.all_cons, id_eq, Bool.and_eq_true] at hall
+      intro s x y hx hy
+      cases s with
+      | zero => simp at hx hy; subst hx hy; exact hall.1
+      | succ s' => exact ih bs (by simpa using hlen) hall.2 s' x y hx hy
+
+/-- Helper: `pairGrps a b` contains `(ga, gb)` whenever `a[s]?.grp? = some ga` and `b[s]?.grp? = some gb`. -/
+theorem mem_pairGrps {a b : List SState} {s ga gb : Nat}
+    (ha : a[s]?.bind SState.grp? = some ga) (hb : b[s]?.bind SState.grp? = some gb) :
+    (ga, gb) ∈ pairGrps a b := by
+  induction a generalizing b s with
+  | nil => simp at ha
+  | cons xa as ih =>
+    cases b with
+    | nil => simp at hb
+    | cons xb bs =>
+      cases s with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.bind_some] at ha hb
+        simp [pairGrps, ha, hb]
+      | succ s' =>
+        simp only [List.getElem?_cons_succ] at ha hb
+        unfold pairGrps
+        have hrec := ih ha hb
+        split
+        · exact List.mem_cons_of_mem _ hrec
+        · exact hrec
+
+/-- Helper: `mapInjective ps` means `ps` is functional and injective on pairs in `ps`. -/
+theorem mapInjective_spec {ps : List (Nat × Nat)} (h : mapInjective ps = true)
+    {p q : Nat × Nat} (hp : p ∈ ps) (hq : q ∈ ps) :
+    (p.1 = q.1 ↔ p.2 = q.2) := by
+  unfold mapInjective at h
+  simp only [List.all_eq_true, beq_iff_eq] at h
+  have hpq := h p hp q hq
+  constructor
+  · intro h1; have : (p.1 == q.1) = true := beq_iff_eq.mpr h1
+    rw [this] at hpq; exact beq_iff_eq.mp hpq.symm
+  · intro h2; have : (p.2 == q.2) = true := beq_iff_eq.mpr h2
+    rw [this] at hpq; exact beq_iff_eq.mp hpq
+
+/-- Helper: lookup inverse of `ps` for a target group `gb`. -/
+def invGrp (ps : List (Nat × Nat)) (gb : Nat) : Option Nat :=
+  (ps.find? (fun p => p.2 == gb)).map Prod.fst
+
+theorem invGrp_some {ps : List (Nat × Nat)} {ga gb : Nat}
+    (hinj : mapInjective ps = true) (hmem : (ga, gb) ∈ ps) :
+    invGrp ps gb = some ga := by
+  unfold invGrp
+  cases hf : ps.find? (fun p => p.2 == gb) with
+  | none =>
+    have := List.find?_eq_none.mp hf (ga, gb) hmem
+    simp at this
+  | some p =>
+    simp only [Option.map_some, Option.some.injEq]
+    have hpMem : p ∈ ps := List.mem_of_find?_eq_some hf
+    have hp2b : (p.2 == gb) = true := List.find?_some (p := fun (q : Nat × Nat) => q.2 == gb) hf
+    have hp2 : p.2 = gb := beq_iff_eq.mp hp2b
+    exact (mapInjective_spec hinj hpMem hmem).mpr hp2
+
+theorem invGrp_none {ps : List (Nat × Nat)} {gb : Nat}
+    (hno : ps.any (fun p => p.2 == gb) = false) :
+    invGrp ps gb = none := by
+  unfold invGrp
+  cases hf : ps.find? (fun p => p.2 == gb) with
+  | none => rfl
+  | some p =>
+    have hpMem : p ∈ ps := List.mem_of_find?_eq_some hf
+    have hp2 : (p.2 == gb) = true := List.find?_some (p := fun (q : Nat × Nat) => q.2 == gb) hf
+    have hany : ps.any (fun q => q.2 == gb) = true := List.any_eq_true.mpr ⟨p, hpMem, hp2⟩
+    rw [hno] at hany; cases hany
+
+theorem invGrp_mem {ps : List (Nat × Nat)} {ga gb : Nat} (h : invGrp ps gb = some ga) :
+    (ga, gb) ∈ ps := by
+  unfold invGrp at h
+  cases hf : ps.find? (fun p => p.2 == gb) with
+  | none => simp [hf] at h
+  | some p =>
+    simp only [hf, Option.map_some, Option.some.injEq] at h
+    have hpMem : p ∈ ps := List.mem_of_find?_eq_some hf
+    have hp2b : (p.2 == gb) = true := List.find?_some (p := fun (q : Nat × Nat) => q.2 == gb) hf
+    have hp2 : p.2 = gb := beq_iff_eq.mp hp2b
+    cases p with
+    | mk p1 p2 =>
+      simp only at h hp2; subst h hp2; exact hpMem
+
+/-- Soundness of `subAbs a b`: every concrete state satisfying `a` satisfies `b`. -/
+def subAbs_sound {a b : Abs} {st : JState}
+    (hi : AbsInv a st) (hsub : subAbs a b = true) :
+    AbsInv b st := by
+  unfold subAbs at hsub
+  simp only [Bool.and_eq_true, beq_iff_eq] at hsub
+  obtain ⟨⟨⟨⟨hlen, hjr⟩, hinj⟩, hzip⟩, hbndB⟩ := hsub
+  have hbnd := List.all_eq_true.mp hbndB
+  let ps := pairGrps a.st b.st
+  have hinjPs : mapInjective ps = true := hinj
+  let gBlkB : Nat → Option Nat := fun gb => (invGrp ps gb).bind hi.gBlk
+  have hslotPair : ∀ s x y, a.st[s]? = some x → b.st[s]? = some y → subSlot ps x y = true :=
+    zipWith_all_getElem? (subSlot ps) a.st b.st hlen hzip
+  have hmem_pairGrps_sub : ∀ s ga gb, a.st[s]?.bind SState.grp? = some ga →
+      b.st[s]?.bind SState.grp? = some gb → (ga, gb) ∈ ps :=
+    fun s ga gb ha hb => mem_pairGrps ha hb
+  refine
+    { gBlk := gBlkB
+      valMade := hi.valMade
+      liveMade := hi.liveMade
+      lentMade := hi.lentMade
+      disj := hi.disj
+      nodup := hi.nodup
+      gBlkLive := fun gb blk h => by
+        simp only [gBlkB] at h
+        cases hinv : invGrp ps gb with
+        | none => simp [hinv] at h
+        | some ga =>
+          simp only [hinv, Option.bind_some] at h
+          have hbL := (hi.gBlkLive ga blk h).1
+          -- `gb < b.nextG`: since `(ga, gb) ∈ pairGrps a.st b.st`, some `y ∈ b.st` has `y.grp? = some gb`
+          have hmem := invGrp_mem hinv
+          have hexY : ∃ y ∈ b.st, y.grp? = some gb := by
+            clear hinv h hbL hslotPair hmem_pairGrps_sub gBlkB
+            revert hmem
+            suffices ∀ (xs ys : List SState), (ga, gb) ∈ pairGrps xs ys → ∃ y ∈ ys, y.grp? = some gb from
+              this a.st b.st
+            intro xs
+            induction xs with
+            | nil => intro ys hm; simp [pairGrps] at hm
+            | cons x xs ih =>
+              intro ys hm
+              cases ys with
+              | nil => simp [pairGrps] at hm
+              | cons y ys =>
+                unfold pairGrps at hm
+                split at hm
+                · rename_i ga' gb' h1 h2
+                  rcases List.mem_cons.mp hm with heq | hm
+                  · cases heq; exact ⟨y, List.mem_cons_self .., h2⟩
+                  · obtain ⟨y', hy', hgy'⟩ := ih ys hm
+                    exact ⟨y', List.mem_cons_of_mem _ hy', hgy'⟩
+                · obtain ⟨y', hy', hgy'⟩ := ih ys hm
+                  exact ⟨y', List.mem_cons_of_mem _ hy', hgy'⟩
+          obtain ⟨y, hy, hgy⟩ := hexY
+          have hlt := hbnd y hy
+          simp only [hgy, decide_eq_true_eq] at hlt
+          exact ⟨hbL, hlt⟩
+      gBlkInj := fun gb1 gb2 blk h1 h2 => by
+        simp only [gBlkB] at h1 h2
+        cases hi1 : invGrp ps gb1 with
+        | none => simp [hi1] at h1
+        | some ga1 =>
+          cases hi2 : invGrp ps gb2 with
+          | none => simp [hi2] at h2
+          | some ga2 =>
+            simp only [hi1, hi2, Option.bind_some] at h1 h2
+            have hga : ga1 = ga2 := hi.gBlkInj ga1 ga2 blk h1 h2
+            subst hga
+            exact (mapInjective_spec hinj (invGrp_mem hi1) (invGrp_mem hi2)).mp rfl
+      held := fun blk hblk => by
+        obtain ⟨s, ga, hga, hgb⟩ := hi.held blk hblk
+        cases hx : a.st[s]? with
+        | none => simp [hx] at hga
+        | some x =>
+          have hslt : s < b.st.length := by rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hx).1
+          cases hy : b.st[s]? with
+          | none => exact absurd (List.getElem?_eq_none_iff.mp hy) (Nat.not_le.mpr hslt)
+          | some y =>
+            have hsubS := hslotPair s x y hx hy
+            simp only [hx, Option.bind_some] at hga
+            cases x with
+            | live ga' =>
+              simp [SState.grp?] at hga; subst hga
+              cases y with
+              | live gb =>
+                have hpair : (ga', gb) ∈ ps := hmem_pairGrps_sub s ga' gb (by simp [hx, SState.grp?]) (by simp [hy, SState.grp?])
+                exact ⟨s, gb, by simp [hy, SState.grp?], by simp only [gBlkB]; rw [invGrp_some hinjPs hpair]; exact hgb⟩
+              | maybe gb rd =>
+                have hpair : (ga', gb) ∈ ps := hmem_pairGrps_sub s ga' gb (by simp [hx, SState.grp?]) (by simp [hy, SState.grp?])
+                exact ⟨s, gb, by simp [hy, SState.grp?], by simp only [gBlkB]; rw [invGrp_some hinjPs hpair]; exact hgb⟩
+              | _ => simp [subSlot] at hsubS
+            | maybe ga' rd1 =>
+              simp [SState.grp?] at hga; subst hga
+              cases y with
+              | maybe gb rd2 =>
+                have hpair : (ga', gb) ∈ ps := hmem_pairGrps_sub s ga' gb (by simp [hx, SState.grp?]) (by simp [hy, SState.grp?])
+                exact ⟨s, gb, by simp [hy, SState.grp?], by simp only [gBlkB]; rw [invGrp_some hinjPs hpair]; exact hgb⟩
+              | _ => simp [subSlot] at hsubS
+            | _ => simp [SState.grp?] at hga
+      grpBound := fun s gb h => by
+        cases hy : b.st[s]? with
+        | none => simp [hy] at h
+        | some y =>
+          simp only [hy, Option.bind_some] at h
+          have hlt := hbnd y (List.mem_of_getElem? hy)
+          simpa [h] using hlt
+      slots := fun s y hy => by
+        have hslt : s < a.st.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hy).1
+        cases hx : a.st[s]? with
+        | none => exact absurd (List.getElem?_eq_none_iff.mp hx) (Nat.not_le.mpr hslt)
+        | some x =>
+          have hsubS := hslotPair s x y hx hy
+          have hAg := hi.slots s x hx
+          cases x <;> cases y <;> simp only [subSlot, Bool.not_eq_true'] at hsubS <;> try cases hsubS
+          · exact hAg
+          · exact hAg.1
+          · trivial
+          · simp only [SlotAgrees, gBlkB, invGrp_none hsubS, Option.bind_none]
+            exact ⟨hAg.1, fun _ b hv => by rw [hAg.2] at hv; cases hv⟩
+          · exact hAg
+          · trivial
+          · rename_i gb rd
+            cases rd with
+            | true => simp at hsubS
+            | false =>
+              simp only [Bool.not_eq_true'] at hsubS
+              simp only [SlotAgrees, gBlkB, invGrp_none hsubS, Option.bind_none]
+              exact ⟨hAg, fun h => by cases h⟩
+          · trivial
+          · exact hAg.1
+          · exact hAg
+          · simp only [SlotAgrees, gBlkB, invGrp_none hsubS, Option.bind_none]
+            obtain ⟨hf, b0, hb0, hv0⟩ := hAg
+            exact ⟨hf, fun _ b hv => by rw [hv0] at hv; cases hv; exact hb0⟩
+          · rename_i ga gb
+            have hpair : (ga, gb) ∈ ps := hmem_pairGrps_sub s ga gb (by simp [hx, SState.grp?]) (by simp [hy, SState.grp?])
+            obtain ⟨blk, hgb, hv, hf⟩ := hAg
+            exact ⟨blk, by simp only [gBlkB]; rw [invGrp_some hinjPs hpair]; exact hgb, hv, hf⟩
+          · rename_i ga gb rd
+            have hpair : (ga, gb) ∈ ps := hmem_pairGrps_sub s ga gb (by simp [hx, SState.grp?]) (by simp [hy, SState.grp?])
+            obtain ⟨blk, hgb, hv, hf⟩ := hAg
+            simp only [SlotAgrees, gBlkB]
+            rw [invGrp_some hinjPs hpair]; simp only [Option.bind_some, hgb]
+            exact ⟨hv, hf⟩
+          · rename_i ga rd1 gb rd2
+            simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hsubS
+            have hpair : (ga, gb) ∈ ps := hmem_pairGrps_sub s ga gb (by simp [hx, SState.grp?]) (by simp [hy, SState.grp?])
+            simp only [SlotAgrees, gBlkB]
+            rw [invGrp_some hinjPs hpair]; simp only [Option.bind_some]
+            unfold SlotAgrees at hAg
+            cases hgb : hi.gBlk ga with
+            | some blk => simpa [hgb] using hAg
+            | none =>
+              simp only [hgb] at hAg ⊢
+              refine ⟨hAg.1, fun hrd2 => ?_⟩
+              have hrd1 : rd1 = true := by
+                rcases hsubS.1 with h | h
+                · rw [hrd2] at h; cases h
+                · exact h
+              exact hAg.2 hrd1
+      jrEq := by rw [← hjr]; exact hi.jrEq
+      jrNodup := by rw [← hjr]; exact hi.jrNodup
+      jrBound := fun s hs => by rw [← hlen]; rw [← hjr] at hs; exact hi.jrBound s hs }
+
+/-- Inductive path soundness for `checkCFG`. -/
+theorem checkCFG_path_sound {cfg : CFG} {invs : List Abs}
+    (hblks : ∀ i, i < cfg.length →
+      match cfg[i]?, invs[i]? with
+      | some blk, some inv =>
+        match stepBlock blk.ops inv with
+        | none => False
+        | some post =>
+          if blk.succs.isEmpty then (blk.isRet = true → retOK post = true)
+          else ∀ j ∈ blk.succs, ∃ invJ, invs[j]? = some invJ ∧ subAbs post invJ = true
+      | _, _ => False) :
+    ∀ {i : Nat} {ops : List JOp}, PathIn cfg i ops →
+      ∀ {inv : Abs} {st : JState}, invs[i]? = some inv → AbsInv inv st →
+        runJC ops st = true := by
+  intro i ops hp
+  induction hp with
+  | @ret i blk hci hsucc hret =>
+    intro inv st hinv hi
+    have hilt : i < cfg.length := (List.getElem?_eq_some_iff.mp hci).1
+    have hb := hblks i hilt
+    rw [hci, hinv] at hb
+    cases hsb : stepBlock blk.ops inv with
+    | none => simp [hsb] at hb
+    | some post =>
+      simp only [hsb, hsucc, List.isEmpty_nil, ↓reduceIte] at hb
+      have := stepBlock_sound hi hsb [] (fun st' hi' => retOK_sound hi' (hb hret))
+      simpa using this
+  | @edge i j blk rest hci hmem hrest ih =>
+    intro inv st hinv hi
+    have hilt : i < cfg.length := (List.getElem?_eq_some_iff.mp hci).1
+    have hb := hblks i hilt
+    rw [hci, hinv] at hb
+    cases hsb : stepBlock blk.ops inv with
+    | none => simp [hsb] at hb
+    | some post =>
+      have hne : blk.succs.isEmpty = false := by
+        cases h : blk.succs with
+        | nil => rw [h] at hmem; cases hmem
+        | cons _ _ => rfl
+      simp only [hsb, hne, Bool.false_eq_true, ↓reduceIte] at hb
+      obtain ⟨invJ, hinvJ, hsub⟩ := hb j hmem
+      exact stepBlock_sound hi hsb rest (fun st' hi' => ih hinvJ (subAbs_sound hi' hsub))
+
+/-- **D3 Crown Theorem (`checkCFG_sound`)**: If `checkCFG n cfg invs = true`,
+    then every path `ops` of any length through `cfg` from entry block `0`
+    to a return block (`PathIn`) runs safely (`runJC ops JState.init = true`): no double
+    free, no use-after-free, no read-after-release, no borrowed-parameter drop
+    or sink handover, no double sink handover, no leak at return, and at every
+    panicking call the panic journal drains every live block exactly once.
+    Executions that do not reach a return are `checkCFG_prefix_sound`'s. -/
+theorem checkCFG_sound (n : Nat) (cfg : CFG) (invs : List Abs)
+    (h : checkCFG n cfg invs = true) :
+    ∀ ops, PathIn cfg 0 ops → runJC ops JState.init = true := by
+  unfold checkCFG at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  obtain ⟨⟨hpos, hlen⟩, hrest⟩ := h
+  cases h0 : invs[0]? with
+  | none => simp [h0] at hrest
+  | some inv0 =>
+    simp only [h0, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hrest
+    obtain ⟨hsub0, hblksB⟩ := hrest
+    have hblks : ∀ i, i < cfg.length →
+        match cfg[i]?, invs[i]? with
+        | some blk, some inv =>
+          match stepBlock blk.ops inv with
+          | none => False
+          | some post =>
+            if blk.succs.isEmpty then (blk.isRet = true → retOK post = true)
+            else ∀ j ∈ blk.succs, ∃ invJ, invs[j]? = some invJ ∧ subAbs post invJ = true
+        | _, _ => False := by
+      intro i hi
+      have hb := hblksB i hi
+      cases hci : cfg[i]? with
+      | none => simp [hci] at hb
+      | some blk =>
+        cases hinvi : invs[i]? with
+        | none => simp [hci, hinvi] at hb
+        | some inv =>
+          simp only [hci, hinvi] at hb ⊢
+          cases hsb : stepBlock blk.ops inv with
+          | none => simp [hsb] at hb
+          | some post =>
+            simp only [hsb] at hb ⊢
+            cases hemp : blk.succs.isEmpty
+            · simp only [hemp, Bool.false_eq_true, ↓reduceIte, List.all_eq_true] at hb ⊢
+              intro j hj
+              have hbj := hb j hj
+              cases hjinv : invs[j]? with
+              | none => simp [hjinv] at hbj
+              | some invJ => exact ⟨invJ, rfl, by simpa [hjinv] using hbj⟩
+            · simp only [hemp, ↓reduceIte] at hb ⊢
+              intro hret
+              simpa [hret] using hb
+    intro ops hp
+    exact checkCFG_path_sound hblks hp h0 (subAbs_sound (absInv_init n) hsub0)
+
+/-- Whole-program CFG entry: slot count, CFG, and witnessed block invariants for one function. -/
+structure FnCFG where
+  slots : Nat
+  cfg : CFG
+  invs : List Abs
+deriving DecidableEq, Repr
+
+/-- Check every function CFG in a program's `Drops.lean` certificate. -/
+def checkCFGs (fns : List FnCFG) : Bool :=
+  fns.all fun f => checkCFG f.slots f.cfg f.invs
+
+/-- Soundness for a whole program's checked function CFGs: every path through
+    every checked function runs safely and leak-free with a sound panic journal. -/
+theorem checkCFGs_sound (fns : List FnCFG) (h : checkCFGs fns = true) :
+    ∀ f ∈ fns, ∀ ops, PathIn f.cfg 0 ops → runJC ops JState.init = true := by
+  intro f hf ops hp
+  unfold checkCFGs at h
+  exact checkCFG_sound f.slots f.cfg f.invs (List.all_eq_true.mp h f hf) ops hp
+
+/-! ## Prefix safety: every finite execution, not only those that return
+
+`checkCFG_sound` speaks of paths that end in a return block. A run can also
+stop part way: at a panicking call (whose `panicPt` drained the journal),
+inside a block that ends in `unreachable`, or anywhere on a path that never
+returns. `checkCFG` checks the operations of every block whatever its
+terminator, so every such prefix is safe as well: no step of it is a double
+free, a use after release, a release of a borrowed block, or a journal drain
+that frees a block twice, frees a borrowed one, or leaves one live. -/
+
+/-- No step of the run fails (the run may stop anywhere; nothing is required
+    of the state it stops in). -/
+def runJCPre : List JOp → JState → Bool
+  | [], _ => true
+  | o :: os, st =>
+    match stepJC st o with
+    | some st' => runJCPre os st'
+    | none => false
+
+/-- Finite executions from block `i`: a prefix of one block's operations, or a
+    whole block followed by an execution from one of its successors. -/
+inductive PathPre (cfg : CFG) : Nat → List JOp → Prop where
+  | stop {i : Nat} {blk : Block} {pre : List JOp} :
+      cfg[i]? = some blk → pre <+: blk.ops → PathPre cfg i pre
+  | edge {i j : Nat} {blk : Block} {rest : List JOp} :
+      cfg[i]? = some blk → j ∈ blk.succs → PathPre cfg j rest →
+      PathPre cfg i (blk.ops ++ rest)
+
+/-- Every path to a return block is, in particular, a finite execution. -/
+theorem PathIn.toPathPre {cfg : CFG} {i : Nat} {ops : List JOp} (h : PathIn cfg i ops) :
+    PathPre cfg i ops := by
+  induction h with
+  | ret hci _ _ => exact .stop hci (List.prefix_refl _)
+  | edge hci hj _ ih => exact .edge hci hj ih
+
+/-- `stepBlock` soundness for runs that may stop anywhere in the block or go
+    on with `rest` from any state the post-invariant describes. -/
+theorem stepBlock_pre {os : List JOp} {abs abs' : Abs} {st : JState}
+    (hi : AbsInv abs st) (hs : stepBlock os abs = some abs') :
+    (∀ pre, pre <+: os → runJCPre pre st = true) ∧
+    (∀ rest, (∀ st', AbsInv abs' st' → runJCPre rest st' = true) →
+      runJCPre (os ++ rest) st = true) := by
+  induction os generalizing abs st with
+  | nil =>
+    simp only [stepBlock, Option.some.injEq] at hs; subst hs
+    refine ⟨fun pre hp => ?_, fun rest hrest => hrest st hi⟩
+    rw [List.prefix_nil.mp hp]; rfl
+  | cons o os ih =>
+    simp only [stepBlock] at hs
+    cases h1 : stepAbs abs o with
+    | none => simp [h1] at hs
+    | some abs1 =>
+      simp only [h1] at hs
+      obtain ⟨st1, hsc, ⟨hi1⟩⟩ := stepAbs_sound hi h1
+      obtain ⟨ihp, ihr⟩ := ih hi1 hs
+      refine ⟨fun pre hp => ?_, fun rest hrest => ?_⟩
+      · cases pre with
+        | nil => rfl
+        | cons p ps =>
+          obtain ⟨rfl, hps⟩ := List.cons_prefix_cons.mp hp
+          simp only [runJCPre, hsc]
+          exact ihp ps hps
+      · simp only [List.cons_append, runJCPre, hsc]
+        exact ihr rest hrest
+
+/-- The per-block facts `checkCFG` establishes, as a proposition. -/
+theorem checkCFG_blocks {n : Nat} {cfg : CFG} {invs : List Abs}
+    (h : checkCFG n cfg invs = true) :
+    (∃ inv0, invs[0]? = some inv0 ∧ subAbs (Abs.init n) inv0 = true) ∧
+    ∀ i, i < cfg.length →
+      ∃ blk inv post, cfg[i]? = some blk ∧ invs[i]? = some inv ∧
+        stepBlock blk.ops inv = some post ∧
+        (blk.succs = [] → blk.isRet = true → retOK post = true) ∧
+        ∀ j ∈ blk.succs, ∃ invJ, invs[j]? = some invJ ∧ subAbs post invJ = true := by
+  unfold checkCFG at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  obtain ⟨⟨_, _⟩, hrest⟩ := h
+  cases h0 : invs[0]? with
+  | none => simp [h0] at hrest
+  | some inv0 =>
+    simp only [h0, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hrest
+    obtain ⟨hsub0, hblksB⟩ := hrest
+    refine ⟨⟨inv0, rfl, hsub0⟩, fun i hi => ?_⟩
+    have hb := hblksB i hi
+    cases hci : cfg[i]? with
+    | none => simp [hci] at hb
+    | some blk =>
+      cases hinvi : invs[i]? with
+      | none => simp [hci, hinvi] at hb
+      | some inv =>
+        simp only [hci, hinvi] at hb
+        cases hsb : stepBlock blk.ops inv with
+        | none => simp [hsb] at hb
+        | some post =>
+          simp only [hsb] at hb
+          refine ⟨blk, inv, post, rfl, rfl, hsb, fun hnil hret => ?_, fun j hj => ?_⟩
+          · simpa [hnil, hret] using hb
+          · have hne : blk.succs.isEmpty = false := by
+              cases h : blk.succs with
+              | nil => rw [h] at hj; cases hj
+              | cons _ _ => rfl
+            simp only [hne, Bool.false_eq_true, ↓reduceIte, List.all_eq_true] at hb
+            have hbj := hb j hj
+            cases hjinv : invs[j]? with
+            | none => simp [hjinv] at hbj
+            | some invJ => exact ⟨invJ, rfl, by simpa [hjinv] using hbj⟩
+
+/-- **Prefix safety (`checkCFG_prefix_sound`)**: if `checkCFG n cfg invs = true`,
+    no finite execution from entry block `0` — one that returns, one that stops
+    at a panicking call, one that ends in a block terminated by `unreachable`,
+    or one cut off anywhere — performs a failing step: no double free, no use
+    after release, no release or sink handover of a borrowed block, and at every
+    `panicPt` the journal drains every live block exactly once. -/
+theorem checkCFG_prefix_sound (n : Nat) (cfg : CFG) (invs : List Abs)
+    (h : checkCFG n cfg invs = true) :
+    ∀ ops, PathPre cfg 0 ops → runJCPre ops JState.init = true := by
+  obtain ⟨⟨inv0, h0, hsub0⟩, hblks⟩ := checkCFG_blocks h
+  suffices key : ∀ {i : Nat} {ops : List JOp}, PathPre cfg i ops →
+      ∀ {inv : Abs} {st : JState}, invs[i]? = some inv → AbsInv inv st →
+        runJCPre ops st = true from
+    fun ops hp => key hp h0 (subAbs_sound (absInv_init n) hsub0)
+  intro i ops hp
+  induction hp with
+  | @stop i blk pre hci hpre =>
+    intro inv st hinv hi
+    obtain ⟨blk', inv', post, hci', hinv', hsb, _, _⟩ :=
+      hblks i (List.getElem?_eq_some_iff.mp hci).1
+    rw [hci] at hci'; cases hci'
+    rw [hinv] at hinv'; cases hinv'
+    exact (stepBlock_pre hi hsb).1 pre hpre
+  | @edge i j blk rest hci hj _ ih =>
+    intro inv st hinv hi
+    obtain ⟨blk', inv', post, hci', hinv', hsb, _, hsucc⟩ :=
+      hblks i (List.getElem?_eq_some_iff.mp hci).1
+    rw [hci] at hci'; cases hci'
+    rw [hinv] at hinv'; cases hinv'
+    obtain ⟨invJ, hinvJ, hsub⟩ := hsucc j hj
+    exact (stepBlock_pre hi hsb).2 rest (fun st' hi' => ih hinvJ (subAbs_sound hi' hsub))
+
+/-- Prefix safety for every function of a program's `Drops.lean` certificate. -/
+theorem checkCFGs_prefix_sound (fns : List FnCFG) (h : checkCFGs fns = true) :
+    ∀ f ∈ fns, ∀ ops, PathPre f.cfg 0 ops → runJCPre ops JState.init = true := by
+  intro f hf ops hp
+  unfold checkCFGs at h
+  exact checkCFG_prefix_sound f.slots f.cfg f.invs (List.all_eq_true.mp h f hf) ops hp
+
+/-! ## Witnesses -/
+
+/-- Branch-move witness (`owner_assigned_on_one_branch`): `v` and `w` allocated;
+    on branch 1 `w` is dropped, `v` moves into `w` (`copy w v; off v`); on
+    branch 2 nothing moves; at join `v` is `maybe`, `w` is `live`; both drop
+    safely at exit. -/
+def wBranchCFG : CFG :=
+  [ ⟨[.new 0, .new 1], [1, 2], false⟩,
+    ⟨[.drop 1, .copy 1 0, .off 0], [3], false⟩,
+    ⟨[], [3], false⟩,
+    ⟨[.drop 0, .drop 1], [], true⟩ ]
+
+def wBranchInvs : List Abs :=
+  [ Abs.init 2,
+    ⟨[.live 0, .live 1], [], 2⟩,
+    ⟨[.live 0, .live 1], [], 2⟩,
+    ⟨[.maybe 0 false, .live 1], [], 2⟩ ]
+
+theorem wBranch_ok : checkCFG 2 wBranchCFG wBranchInvs = true := by decide +kernel
+
+theorem wBranch_safe : ∀ ops, PathIn wBranchCFG 0 ops → runJC ops JState.init = true :=
+  checkCFG_sound 2 wBranchCFG wBranchInvs wBranch_ok
+
+/-- Journal witness: slot 0 allocated, journaled under its own flag, across a
+    panicking call, then forgotten and dropped. -/
+def wJournalCFG : CFG :=
+  [ ⟨[.new 0, .jpush 0 0, .panicPt, .jforget 0, .drop 0], [], true⟩ ]
+
+theorem wJournal_ok : checkCFG 1 wJournalCFG [Abs.init 1] = true := by decide +kernel
+
+theorem wJournal_safe : ∀ ops, PathIn wJournalCFG 0 ops → runJC ops JState.init = true :=
+  checkCFG_sound 1 wJournalCFG [Abs.init 1] wJournal_ok
+
+/-- Negative witnesses: every bug class is rejected by `checkCFG`! -/
+example : checkCFG 1 [⟨[.new 0, .drop 0, .read 0], [], true⟩] [Abs.init 1] = false := by decide
+example : checkCFG 1 [⟨[.lent 0, .sink 0], [], true⟩] [Abs.init 1] = false := by decide
+example : checkCFG 1 [⟨[.lent 0, .dropForce 0], [], true⟩] [Abs.init 1] = false := by decide
+example : checkCFG 1 [⟨[.new 0, .sink 0, .drop 0], [], true⟩] [Abs.init 1] = false := by decide
+example : checkCFG 1 [⟨[.new 0, .sink 0, .sink 0], [], true⟩] [Abs.init 1] = false := by decide
+example : checkCFG 1 [⟨[.new 0, .panicPt, .drop 0], [], true⟩] [Abs.init 1] = false := by decide
+example : checkCFG 2 [⟨[.new 0, .jpush 0 1, .panicPt, .jforget 0, .drop 0], [], true⟩] [Abs.init 2] = false := by decide
+example : checkCFG 1 [⟨[.new 0, .jpush 0 0, .sink 0, .panicPt, .jforget 0], [], true⟩] [Abs.init 1] = false := by decide
+example : checkCFG 2 [⟨[.new 0, .jpush 0 0, .copy 1 0, .jpush 1 1, .panicPt, .jforget 1, .jforget 0, .drop 0], [], true⟩] [Abs.init 2] = false := by decide
+
+end D
+
