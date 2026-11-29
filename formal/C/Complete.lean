@@ -1,6 +1,7 @@
 module
 
 public import C.Cert
+import A2.Soundness
 
 @[expose] public section
 

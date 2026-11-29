@@ -1234,9 +1234,10 @@ Inside A2 (nurlc bugs):
   scope it leaves, `Exits.under`; Agora #871), a `\` exit and the defers
   lead, `catchR`, `DtorSafe`).
 - A `break` or `continue` in a closure literal written inside a loop:
-  #871 (an exit never crosses a call frame: the frames that are not
-  scopes are typed with `Exits.none`). It failed in clang, not at run
-  time; nurlc now refuses it with a diagnostic.
+  #871 (an exit never crosses a call frame: a `recover`, a borrow's or
+  a freeze's frame and a lock's check-out are typed with `Exits.none`).
+  It failed in clang, not at run time; nurlc now refuses it with a
+  diagnostic.
 - A struct built from an owner and a view of it: #294 (`pair`: the owned
   field is no root of the other's dependencies).
 - A value that views its own storage handed to a call that moves or
@@ -1252,7 +1253,11 @@ Inside A2 (nurlc bugs):
   The call reads as handing the element over (`Stmt.withElem`: the
   element moves out into an owner the callee takes `inout`, and back at
   its index, so `vv` holds what the callee stored into it; borrows of
-  `vv` end at the hand-over; A2/EditB.lean's note).
+  `vv` end at the hand-over; A2/EditB.lean's note). A loop that changes
+  its element hands each one over so, and a `break`, a `continue` or an
+  early `^` out of the round gives the element back first, as nurlc's
+  element never leaves its slot (AGORA-1058: `Stmt.give`, `ExitAt.give`,
+  `Exits.give`; `A2.GiveWitness.exit_gives_back`).
 
 Outside A2:
 - The hand-over of an old value to its borrower (above): #366, #373, #378

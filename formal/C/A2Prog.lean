@@ -1,7 +1,7 @@
 module
 
 public import C.A2Exit
-public import A2.Soundness
+import A2.Soundness
 
 @[expose] public section
 

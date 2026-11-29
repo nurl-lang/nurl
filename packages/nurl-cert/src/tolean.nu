@@ -1923,9 +1923,10 @@ $ `coreir.nu`
 // handed over to the body and given back after it: where the body changes
 // the element (__elem_changed), `v` is an owner of this function's (a
 // local bound once from a value of its own, or an element an outer loop
-// hands over so) that the body does not name, the element is no number,
-// and nothing in the body leaves the loop (`break`, `continue`, `ret`:
-// A2's withElem body has no exits; nurlc leaves the element in place).
+// hands over so) that the body does not name, and the element is no
+// number. The body may leave the loop (`break`, `continue`, `ret`): nurlc
+// leaves the element in place, and A2's withElem gives it back on an exit
+// through its frame (AGORA-1058: `Stmt.give`, `ExitAt.give`).
 @ __we_ok TlMod m inout TlSt t ( Vec i ) ls i a i k i v i x → b {
     : i p . t p
     ? != ( __vkind m p v ) 1 { ^ F } {}
@@ -1947,8 +1948,6 @@ $ `coreir.nu`
     ~ < j k {
         : i l ( vec_at [i] ls j )
         : i ll ? < l 0 - -1 l l
-        : s w0 ( __lws m p l 0 )
-        ? | | | ( __eq w0 `break` ) ( __eq w0 `continue` ) ( __eq w0 `ret` ) ( __eq w0 `retnx` ) { ^ F } {}
         : i nw ( __nw m p ll )
         : ~ i q 0
         ~ < q nw {

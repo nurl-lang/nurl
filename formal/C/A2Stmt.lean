@@ -3,6 +3,7 @@ module
 public import C.A2Panic
 public import C.A2Weaker
 public import C.Dedup
+import A2.Ctx
 
 @[expose] public section
 

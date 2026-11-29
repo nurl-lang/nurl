@@ -1,7 +1,8 @@
 module
 
 public import C.A2Prog
-public import A3.ClaimFull
+public import A3.MakeDefs
+import A3.ClaimFull
 
 @[expose] public section
 

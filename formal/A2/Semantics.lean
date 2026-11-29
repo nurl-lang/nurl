@@ -1799,4 +1799,10 @@ def Blocked (m : Mem) : Stmt → Prop
 def Stuck (P : Prog) (m : Mem) (s : Stmt) : Prop :=
   s ≠ .skip ∧ ¬ Blocked m s ∧ ∀ r, ¬ Step P m s r
 
+/-- The empty store, with variables numbered from `nv` still fresh: where a
+    program's run starts (the safety and leak theorems' statements; here,
+    with the rest of what they say, so that a certificate's check loads the
+    semantics without the proof, AGORA-1058). -/
+def emptyMem (nv : Nat) : Mem := ⟨fun _ => false, 0, nv, fun _ => none, fun _ => none, fun _ => none, fun _ => false⟩
+
 end A2

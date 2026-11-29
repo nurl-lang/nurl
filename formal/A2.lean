@@ -48,6 +48,7 @@ public import A2.EditBVFnWitness
 public import A2.TakeBDWitness
 public import A2.HandOver
 public import A2.ExitWitness
+public import A2.GiveWitness
 public import A2.Layout
 public import A2.Dtor
 public import A2.DtorWitness
@@ -84,4 +85,5 @@ public import A2.RegionThruWitness
 public import A2.RegionResWitness
 public import A2.CapsStore
 public import A2.CapsLive
+public import A2.ReachDefs
 public import A2.Reach

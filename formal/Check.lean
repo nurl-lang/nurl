@@ -1246,3 +1246,7 @@ example :
 -- an inner loop left at once after the outer element is cleared (C/TailWitness.lean, AGORA-1055)
 #print axioms C.TailWitness.leftAtOnce_typed
 #print axioms C.TailWitness.goesOn_refused
+-- a loop left by a `break` while its element is handed over (A2/GiveWitness.lean, C/GiveWitness.lean, AGORA-1058)
+#print axioms A2.GiveWitness.exit_gives_back
+#print axioms C.GiveWitness.leftByBreak_typed
+#print axioms C.GiveWitness.freedThenLeft_refused

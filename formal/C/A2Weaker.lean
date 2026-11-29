@@ -2,7 +2,7 @@ module
 
 public import C.A2Panic
 public import C.Dedup
-public import A2.Ctx
+import A2.Ctx
 
 @[expose] public section
 

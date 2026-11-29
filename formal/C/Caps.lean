@@ -1,7 +1,8 @@
 module
 
 public import C.Cert
-public import A2.Reach
+public import A2.ReachDefs
+import A2.Reach
 
 @[expose] public section
 
