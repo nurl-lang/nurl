@@ -7,6 +7,14 @@
 //
 // Verification: count how many of the 4 conns receive any data on
 // the read. accepted_count must equal 2 (cap value).
+//
+// The client opens all four connections, then waits (up to 3 s) until
+// the server has closed the ones it turns away, and only then sends: a
+// slot is given back only when a handler returns, and a handler needs a
+// request, so every accept is decided while both slots are held. (With
+// a thread per connection that connected and sent at once, a connection
+// that a slow runner started more than the handler's 250 ms late found a
+// slot given back and was served: accepted=3 on Windows CI.)
 // requires: live fibers python3
 
 $ `stdlib/std/net.nu`
@@ -56,10 +64,32 @@ $ `stdlib/ext/http_server.nu`
             // serve; an argument vector, no shell (agora #123).
             : String out ( py_run `import socket,threading,sys
 results=[0]*4
-def go(i):
+socks=[None]*4
+for i in range(4):
     try:
         s=socket.socket(); s.settimeout(2)
         s.connect(('127.0.0.1',18793))
+        socks[i]=s
+    except Exception:
+        socks[i]=None
+# wait until the server has decided every accept: the connections it
+# turns away are closed at once (EOF), the ones it took wait for a request
+import select,time
+closed=[s is None for s in socks]
+end=time.time()+3
+while sum(closed)<2 and time.time()<end:
+    live=[s for i,s in enumerate(socks) if not closed[i]]
+    r,_,_=select.select(live,[],[],0.05)
+    for s in r:
+        i=socks.index(s)
+        try:
+            if s.recv(1,socket.MSG_PEEK)==b'': closed[i]=True
+        except Exception:
+            closed[i]=True
+def go(i):
+    s=socks[i]
+    if s is None: return
+    try:
         s.sendall(b'GET / HTTP/1.0\\r\\nHost: t\\r\\n\\r\\n')
         buf=b''
         while True:
@@ -70,9 +100,10 @@ def go(i):
             if not c: break
             buf+=c
         results[i]=len(buf)
-        s.close()
-    except Exception as e:
+    except Exception:
         results[i]=0
+    try: s.close()
+    except Exception: pass
 ts=[threading.Thread(target=go,args=(i,)) for i in range(4)]
 for t in ts: t.start()
 for t in ts: t.join()
