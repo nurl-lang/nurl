@@ -1171,6 +1171,16 @@ the LLVM / C11 memory model rather than redefining it.
   leak; memory the model does not track (raw strings, closure
   environments) is outside its claim. Values (that the LLVM computes what
   the model says) are not in D yet.
+  A refusal is the kernel's too (AGORA-1056): for a function the extractor
+  refuses, `nurl-cert tv --refute-lean` writes the graph it read and a run
+  along it, and the kernel checks the run. A failing step, or a block left
+  live at a return, gives `D.refutesPre_no_witness` /
+  `D.refutesRet_no_witness`: no invariants make `D.checkCFG` accept that
+  graph, so a faulty checker could not have certified it. A D0b/D0d refusal
+  (the LLVM hands on a value the core IR never moves, on paths that may be
+  memory-safe) gives `D.refutesKeep_sound`: a run that hands the protected
+  slot's live block on where its protection forbids it. The protections
+  themselves are read from the core IR by the extractor (trusted).
   **`M.safe`'s premise chain, the binary link.** A certificate's
   `coverage.functions[].binary` says, per own function, which link holds:
   `proved-path-model` (its `D.FnCFG` is in `Drops.lean` and Lean proved

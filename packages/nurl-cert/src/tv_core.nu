@@ -51,6 +51,8 @@ $ `llvm_ir.nu`
     // summary with no `ret_unowned=1` and no `rviews`): a call result the
     // model tracks as a temporary (AGORA-1017 review)
     ( HashMap String i ) ret_fresh
+    // keep a refused function's graph for its refutation (`--refute-lean`)
+    b want_ref
     // D0c (--sums): per summary (aligned with sink_arity), the indices that
     // are `keeps=` and not `sink=`: the callee keeps the value, which may
     // still be read through the caller's slot while the keeper lives
@@ -73,6 +75,7 @@ $ `llvm_ir.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
+        F
         ( vec_new [( Vec i )] )
     }
 }
@@ -993,6 +996,10 @@ $ `llvm_ir.nu`
     i n_slots
     ( Vec TvBlock ) cfg
     ( Vec TvAbs ) invs
+    // a refused function's protections (AGORA-1056): slots the core IR never
+    // moves (or moves on one arm), and the blocks each may be handed on in
+    ( Vec i ) prot_s
+    ( Vec ( Vec i ) ) prot_b
 }
 
 @ tv_abs_init i n → TvAbs {
@@ -1565,6 +1572,36 @@ $ `llvm_ir.nu`
 }
 
 // Render `Drops.lean` for all validated functions in `fns`.
+// The blocks of a `D.CFG`, as `⟨[ops], [succs], isRet⟩, …` (no brackets).
+@ __tv_emit_blocks String o ( Vec TvBlock ) cfg → v {
+    : i nb ( vec_len [TvBlock] cfg )
+    : ~ i bi 0
+    ~ < bi nb {
+        ? > bi 0 { ( string_push_str o `, ` ) } {}
+        : TvBlock blk ( vec_at [TvBlock] cfg bi )
+        ( string_push_str o `⟨[` )
+        : i no ( vec_len [TvOp] . blk ops )
+        : ~ i oi 0
+        ~ < oi no {
+            ? > oi 0 { ( string_push_str o `, ` ) } {}
+            ( __tv_emit_op o ( vec_at [TvOp] . blk ops oi ) )
+            = oi + oi 1
+        }
+        ( string_push_str o `], [` )
+        : i ns ( vec_len [i] . blk succs )
+        : ~ i si 0
+        ~ < si ns {
+            ? > si 0 { ( string_push_str o `, ` ) } {}
+            ( string_push_int o ( vec_at [i] . blk succs si ) )
+            = si + si 1
+        }
+        ( string_push_str o `], ` )
+        ( string_push_str o ? . blk is_ret `true` `false` )
+        ( string_push_str o `⟩` )
+        = bi + bi 1
+    }
+}
+
 @ tv_emit_drops_lean ( Vec TvFnRes ) fns b fast → String {
     : String o ( string_with_cap 4096 )
     ( string_push_str o `import D.Path\n\n` )
@@ -1584,32 +1621,7 @@ $ `llvm_ir.nu`
             ( string_push_str o `  ⟨` )
             ( string_push_int o . r n_slots )
             ( string_push_str o `, [` )
-            : i nb ( vec_len [TvBlock] . r cfg )
-            : ~ i bi 0
-            ~ < bi nb {
-                ? > bi 0 { ( string_push_str o `, ` ) } {}
-                : TvBlock blk ( vec_at [TvBlock] . r cfg bi )
-                ( string_push_str o `⟨[` )
-                : i no ( vec_len [TvOp] . blk ops )
-                : ~ i oi 0
-                ~ < oi no {
-                    ? > oi 0 { ( string_push_str o `, ` ) } {}
-                    ( __tv_emit_op o ( vec_at [TvOp] . blk ops oi ) )
-                    = oi + oi 1
-                }
-                ( string_push_str o `], [` )
-                : i ns ( vec_len [i] . blk succs )
-                : ~ i si 0
-                ~ < si ns {
-                    ? > si 0 { ( string_push_str o `, ` ) } {}
-                    ( string_push_int o ( vec_at [i] . blk succs si ) )
-                    = si + si 1
-                }
-                ( string_push_str o `], ` )
-                ( string_push_str o ? . blk is_ret `true` `false` )
-                ( string_push_str o `⟩` )
-                = bi + bi 1
-            }
+            ( __tv_emit_blocks o . r cfg )
             ( string_push_str o `], [` )
             : i ni ( vec_len [TvAbs] . r invs )
             : ~ i ii 0
@@ -1637,5 +1649,328 @@ $ `llvm_ir.nu`
     ( string_push_str o `  ⟨D.checkCFGs_sound dropCFGs drops_ok, D.checkCFGs_prefix_sound dropCFGs drops_ok⟩\n\n` )
     ( string_push_str o `#print axioms drops_safe\n\n` )
     ( string_push_str o `end Cert\n` )
+    ^ o
+}
+
+// ── Refutation: a concrete failing run, for the kernel (AGORA-1056) ──
+//
+// When the checker refuses a function, it hands Lean the graph it read and a
+// run along it that fails (`D.refutesPre` / `D.refutesRet`), so the refusal
+// is the kernel's too. The run is found by simulating `D.stepJC` exactly
+// (this is a search, not a proof: Lean re-runs the steps it names).
+
+: TvC {
+    // slot -> block (-1: none), slot -> flag
+    ( Vec i ) val
+    ( Vec b ) flg
+    i next
+    ( Vec i ) live
+    ( Vec i ) lent
+    // journal, head first: (slot, flag slot)
+    ( Vec i ) jrs
+    ( Vec i ) jrf
+}
+
+: TvRef {
+    // 0 none, 1 a failing prefix (`refutesPre bs k`), 2 a failing return
+    // (`refutesRet bs`), 3 a protected block handed on (`refutesKeep prot bs k`)
+    i kind
+    // the blocks after the entry
+    ( Vec i ) bs
+    i k
+}
+
+@ __tvc_clone TvC c → TvC {
+    ^ @ TvC { ( vec_clone [i] . c val ) ( vec_clone [b] . c flg ) . c next ( vec_clone [i] . c live ) ( vec_clone [i] . c lent ) ( vec_clone [i] . c jrs ) ( vec_clone [i] . c jrf ) }
+}
+
+@ __tvc_grow inout TvC c i s → v {
+    ~ <= ( vec_len [i] . c val ) s { ( vec_push [i] . c val -1 ) ( vec_push [b] . c flg F ) }
+}
+
+@ __tvc_val TvC c i s → i { ? >= s ( vec_len [i] . c val ) { ^ -1 } {} ^ ( vec_at [i] . c val s ) }
+
+@ __tvc_flg TvC c i s → b { ? >= s ( vec_len [b] . c flg ) { ^ F } {} ^ ( vec_at [b] . c flg s ) }
+
+// Erase the first `x` from `v`; F when it is not there.
+@ __tvc_erase ( Vec i ) v i x → b {
+    : i n ( vec_len [i] v )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( vec_at [i] v k ) x {
+            : ~ i j k
+            ~ < + j 1 n { ( vec_set [i] v j ( vec_at [i] v + j 1 ) ) = j + j 1 }
+            : ?i _p ( vec_pop [i] v )
+            ^ T
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ __tvc_prepend ( Vec i ) v i x → v {
+    ( vec_push [i] v x )
+    : ~ i j - ( vec_len [i] v ) 1
+    ~ > j 0 { ( vec_set [i] v j ( vec_at [i] v - j 1 ) ) = j - j 1 }
+    ( vec_set [i] v 0 x )
+}
+
+// Release the block slot `s` holds: F when it holds none or one not live.
+@ __tvc_release inout TvC c i s → b {
+    : i b0 ( __tvc_val c s )
+    ? < b0 0 { ^ F } {}
+    ^ ( __tvc_erase . c live b0 )
+}
+
+// One step of `D.stepJC`; F when it fails.
+@ tvc_step inout TvC c TvOp op → b {
+    : i k . op kind
+    : i s . op a
+    ( __tvc_grow c s )
+    ? == k OP_NEW {
+        ( vec_set [i] . c val s . c next ) ( vec_set [b] . c flg s T )
+        ( __tvc_prepend . c live . c next )
+        = . c next + . c next 1
+        ^ T
+    } {}
+    ? == k OP_PUT { ( vec_set [i] . c val s -1 ) ( vec_set [b] . c flg s F ) ^ T } {}
+    ? == k OP_LENT {
+        ( vec_set [i] . c val s . c next ) ( vec_set [b] . c flg s F )
+        ( __tvc_prepend . c lent . c next )
+        = . c next + . c next 1
+        ^ T
+    } {}
+    ? | == k OP_CLR == k OP_DROP {
+        ? ! ( __tvc_flg c s ) { ^ T } {}
+        ? ! ( __tvc_release c s ) { ^ F } {}
+        ? == k OP_CLR { ( vec_set [b] . c flg s F ) } {}
+        ^ T
+    } {}
+    ? | == k OP_SINK == k OP_DROPFORCE { ^ ( __tvc_release c s ) } {}
+    ? == k OP_COPY {
+        : i src . op b
+        : i v ( __tvc_val c src )
+        : b fl ( __tvc_flg c src )
+        ( vec_set [i] . c val s v ) ( vec_set [b] . c flg s fl )
+        ^ T
+    } {}
+    ? == k OP_OFF { ( vec_set [b] . c flg s F ) ^ T } {}
+    ? == k OP_READ {
+        : i b0 ( __tvc_val c s )
+        ? < b0 0 { ^ T } {}
+        ^ | ( tv_vec_has_i . c live b0 ) ( tv_vec_has_i . c lent b0 )
+    } {}
+    ? == k OP_JPUSH {
+        ? ( tv_vec_has_i . c jrs s ) { ^ F } {}
+        ( __tvc_prepend . c jrs s ) ( __tvc_prepend . c jrf . op b )
+        ^ T
+    } {}
+    ? == k OP_JFORGET {
+        : ( Vec i ) ns ( vec_new [i] )
+        : ( Vec i ) nf ( vec_new [i] )
+        : i nj ( vec_len [i] . c jrs )
+        : ~ i j 0
+        ~ < j nj {
+            ? != ( vec_at [i] . c jrs j ) s { ( vec_push [i] ns ( vec_at [i] . c jrs j ) ) ( vec_push [i] nf ( vec_at [i] . c jrf j ) ) } {}
+            = j + j 1
+        }
+        = . c jrs ns
+        = . c jrf nf
+        ^ T
+    } {}
+    // panicPt: drainJ — every entry whose flag is set releases its slot's
+    // block exactly once, and nothing stays live
+    : ( Vec i ) lv ( vec_clone [i] . c live )
+    : i nj ( vec_len [i] . c jrs )
+    : ~ i j 0
+    ~ < j nj {
+        : i js ( vec_at [i] . c jrs j )
+        : i jf ( vec_at [i] . c jrf j )
+        ? ( __tvc_flg c jf ) {
+            : i b0 ( __tvc_val c js )
+            ? < b0 0 { ^ F } {}
+            ? ! ( __tvc_erase lv b0 ) { ^ F } {}
+        } {}
+        = j + j 1
+    }
+    ^ == 0 ( vec_len [i] lv )
+}
+
+@ __tvc_init → TvC {
+    ^ @ TvC { ( vec_new [i] ) ( vec_new [b] ) 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+}
+
+// `D.handsOn`: does `op` in block `bi` hand on a protected slot's live block?
+@ __tvc_hands_on ( Vec i ) prot_s ( Vec ( Vec i ) ) prot_b i bi TvC c TvOp op → b {
+    ? ! | | == . op kind OP_OFF == . op kind OP_CLR == . op kind OP_SINK { ^ F } {}
+    : i s . op a
+    : i np ( vec_len [i] prot_s )
+    : ~ b hit F
+    : ~ i k 0
+    ~ < k np {
+        ? & == ( vec_at [i] prot_s k ) s ! ( tv_vec_has_i ( vec_at [( Vec i )] prot_b k ) bi ) { = hit T } {}
+        = k + k 1
+    }
+    ? ! hit { ^ F } {}
+    ? ! ( __tvc_flg c s ) { ^ F } {}
+    : i b0 ( __tvc_val c s )
+    ^ & >= b0 0 ( tv_vec_has_i . c live b0 )
+}
+
+// Depth-first search for a failing run from block `bi` (state `c` on entry,
+// `path` the blocks so far). Each block at most twice on a path; `budget`
+// bounds the blocks simulated in all.
+@ __tv_ref_dfs ( Vec TvBlock ) cfg ( Vec i ) prot_s ( Vec ( Vec i ) ) prot_b i bi TvC c0 ( Vec i ) path ( Vec i ) cnt inout i budget inout TvRef out → b {
+    ? | <= budget 0 | >= bi ( vec_len [TvBlock] cfg ) > ( vec_len [i] path ) 96 { ^ F } {}
+    = budget - budget 1
+    : TvBlock blk ( vec_at [TvBlock] cfg bi )
+    : ~ TvC c ( __tvc_clone c0 )
+    : i no ( vec_len [TvOp] . blk ops )
+    : ~ i oi 0
+    ~ < oi no {
+        ? ( __tvc_hands_on prot_s prot_b bi c ( vec_at [TvOp] . blk ops oi ) ) {
+            : ( Vec i ) bs ( vec_clone [i] path )
+            ( vec_push [i] bs bi )
+            = out @ TvRef { 3 bs + oi 1 }
+            ^ T
+        } {}
+        ? ! ( tvc_step c ( vec_at [TvOp] . blk ops oi ) ) {
+            : ( Vec i ) bs ( vec_clone [i] path )
+            ( vec_push [i] bs bi )
+            = out @ TvRef { 1 bs + oi 1 }
+            ^ T
+        } {}
+        = oi + oi 1
+    }
+    : i ns ( vec_len [i] . blk succs )
+    ? == ns 0 {
+        ? & . blk is_ret | > ( vec_len [i] . c live ) 0 > ( vec_len [i] . c jrs ) 0 {
+            : ( Vec i ) bs ( vec_clone [i] path )
+            ( vec_push [i] bs bi )
+            = out @ TvRef { 2 bs 0 }
+            ^ T
+        } {}
+        ^ F
+    } {}
+    ( vec_push [i] path bi )
+    ( vec_set [i] cnt bi + ( vec_at [i] cnt bi ) 1 )
+    : ~ i si 0
+    ~ < si ns {
+        : i nx ( vec_at [i] . blk succs si )
+        ? & < nx ( vec_len [i] cnt ) < ( vec_at [i] cnt nx ) 2 {
+            ? ( __tv_ref_dfs cfg prot_s prot_b nx c path cnt budget out ) { ^ T } {}
+        } {}
+        = si + si 1
+    }
+    : ?i _p ( vec_pop [i] path )
+    ( vec_set [i] cnt bi - ( vec_at [i] cnt bi ) 1 )
+    ^ F
+}
+
+// A failing run of `cfg` from its entry, or kind 0.
+@ tv_refute ( Vec TvBlock ) cfg ( Vec i ) prot_s ( Vec ( Vec i ) ) prot_b → TvRef {
+    : ~ TvRef out @ TvRef { 0 ( vec_new [i] ) 0 }
+    ? == 0 ( vec_len [TvBlock] cfg ) { ^ out } {}
+    : ( Vec i ) cnt ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ( vec_len [TvBlock] cfg ) { ( vec_push [i] cnt 0 ) = k + k 1 }
+    : ~ i budget 200000
+    : b _f ( __tv_ref_dfs cfg prot_s prot_b 0 ( __tvc_init ) ( vec_new [i] ) cnt budget out )
+    ^ out
+}
+
+// `Refute.lean`: for every refused function, its graph and the kernel's
+// check that a run of it fails, hence that no invariants make `checkCFG`
+// accept it. A refusal with no run found is a comment (`-- unrefuted:`).
+@ tv_emit_refute_lean ( Vec TvFnRes ) fns → String {
+    : String o ( string_with_cap 4096 )
+    ( string_push_str o `import D.Path\n\nnamespace Refute\n\n` )
+    : i nf ( vec_len [TvFnRes] fns )
+    : ~ i fi 0
+    : ~ i nr 0
+    ~ < fi nf {
+        : TvFnRes r ( vec_at [TvFnRes] fns fi )
+        ? & == . r status 2 > ( vec_len [TvBlock] . r cfg ) 0 {
+            : TvRef rf ( tv_refute . r cfg . r prot_s . r prot_b )
+            ? == . rf kind 0 {
+                ( string_push_str o `-- unrefuted: ` )
+                ( string_push_str o ( string_data . r reason ) )
+                ( string_push_char o 10 )
+            } {
+                : String id ( string_from `f` )
+                ( string_push_int id nr )
+                = nr + nr 1
+                ( string_push_str o `-- ` )
+                ( string_push_str o ( string_data . r reason ) )
+                ( string_push_str o `\ndef cfg_` ) ( string_push_str o ( string_data id ) )
+                ( string_push_str o ` : D.CFG := [` )
+                ( __tv_emit_blocks o . r cfg )
+                ( string_push_str o `]\n\n` )
+                ? == . rf kind 3 {
+                    ( string_push_str o `def prot_` ) ( string_push_str o ( string_data id ) )
+                    ( string_push_str o ` : D.Prot := [` )
+                    : i npr ( vec_len [i] . r prot_s )
+                    : ~ i pk 0
+                    ~ < pk npr {
+                        ? > pk 0 { ( string_push_str o `, ` ) } {}
+                        ( string_push_char o 40 )
+                        ( string_push_int o ( vec_at [i] . r prot_s pk ) )
+                        ( string_push_str o `, [` )
+                        : ( Vec i ) pbl ( vec_at [( Vec i )] . r prot_b pk )
+                        : ~ i pj 0
+                        ~ < pj ( vec_len [i] pbl ) {
+                            ? > pj 0 { ( string_push_str o `, ` ) } {}
+                            ( string_push_int o ( vec_at [i] pbl pj ) )
+                            = pj + pj 1
+                        }
+                        ( string_push_str o `])` )
+                        = pk + pk 1
+                    }
+                    ( string_push_str o `]\n\n` )
+                } {}
+                ( string_push_str o `theorem refuted_` ) ( string_push_str o ( string_data id ) )
+                ( string_push_str o ? == . rf kind 1 ` : D.refutesPre cfg_` ? == . rf kind 2 ` : D.refutesRet cfg_` ` : D.refutesKeep cfg_` )
+                ( string_push_str o ( string_data id ) )
+                ? == . rf kind 3 { ( string_push_str o ` prot_` ) ( string_push_str o ( string_data id ) ) } {}
+                ( string_push_str o ` [` )
+                : i nbs ( vec_len [i] . rf bs )
+                // the blocks after the entry (the run starts in block 0)
+                : ~ i bj 1
+                ~ < bj nbs {
+                    ? > bj 1 { ( string_push_str o `, ` ) } {}
+                    ( string_push_int o ( vec_at [i] . rf bs bj ) )
+                    = bj + bj 1
+                }
+                ( string_push_str o `]` )
+                ? | == . rf kind 1 == . rf kind 3 { ( string_push_char o 32 ) ( string_push_int o . rf k ) } {}
+                ( string_push_str o ` = true := by decide +kernel\n\n` )
+                ? == . rf kind 3 {
+                    // memory-safe, perhaps: the claim is the hand-on, not a failing step
+                    ( string_push_str o `theorem hands_on_` ) ( string_push_str o ( string_data id ) )
+                    ( string_push_str o ` : ∃ l, D.PathPre cfg_` ) ( string_push_str o ( string_data id ) )
+                    ( string_push_str o ` 0 (l.map Prod.snd) ∧ D.runHandsOn prot_` ) ( string_push_str o ( string_data id ) )
+                    ( string_push_str o ` l D.JState.init = true :=\n  D.refutesKeep_sound refuted_` ) ( string_push_str o ( string_data id ) )
+                    ( string_push_str o `\n\n#print axioms hands_on_` ) ( string_push_str o ( string_data id ) )
+                    ( string_push_str o `\n\n` )
+                } {
+                    ( string_push_str o `theorem no_witness_` ) ( string_push_str o ( string_data id ) )
+                    ( string_push_str o ` : ∀ n invs, D.checkCFG n cfg_` ) ( string_push_str o ( string_data id ) )
+                    ( string_push_str o ` invs = false :=\n  ` )
+                    ( string_push_str o ? == . rf kind 1 `D.refutesPre_no_witness refuted_` `D.refutesRet_no_witness refuted_` )
+                    ( string_push_str o ( string_data id ) )
+                    ( string_push_str o `\n\n#print axioms no_witness_` ) ( string_push_str o ( string_data id ) )
+                    ( string_push_str o `\n\n` )
+                }
+            }
+        } {
+            ? == . r status 2 {
+                ( string_push_str o `-- unrefuted: ` )
+                ( string_push_str o ( string_data . r reason ) )
+                ( string_push_str o ` (no graph read)\n` )
+            } {}
+        }
+        = fi + fi 1
+    }
+    ( string_push_str o `end Refute\n` )
     ^ o
 }

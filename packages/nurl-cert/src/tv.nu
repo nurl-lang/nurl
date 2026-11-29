@@ -418,7 +418,7 @@ $ `tv_core.nu`
 }
 
 // D0d: check never-moved call temporaries. Returns empty string if ok, else mismatch message.
-@ __tv_check_temps LlFn f LlMod m TvCtx ctx TvPtrInfo pi → String {
+@ __tv_check_temps LlFn f LlMod m TvCtx ctx TvPtrInfo pi inout String treg → String {
     : i nt ( vec_len [TvProtTemp] . ctx prot_temps )
     : ~ i ti 0
     ~ < ti nt {
@@ -548,9 +548,8 @@ $ `tv_core.nu`
                                 }
                             }
                             ? > ( string_len how ) 0 {
-                                : String msg ( string_from `mismatch: ` )
-                                ( string_push_str msg ( string_data . f name ) )
-                                ( string_push_char msg 32 )
+                                = treg ( string_clone reg )
+                                : String msg ( string_new )
                                 ( string_push_str msg ( string_data reg ) )
                                 ( string_push_str msg ` (` )
                                 ( string_push_str msg ( string_data . pt var_name ) )
@@ -866,7 +865,7 @@ $ `tv_core.nu`
     : String msg ( string_from name )
     ( string_push_str msg `: ` )
     ( string_push_str msg why )
-    ^ @ TvFnRes { ( string_from name ) 1 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) }
+    ^ @ TvFnRes { ( string_from name ) 1 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) }
 }
 
 @ __tv_res_mis s name s why → TvFnRes {
@@ -874,7 +873,27 @@ $ `tv_core.nu`
     ( string_push_str msg name )
     ( string_push_char msg 32 )
     ( string_push_str msg why )
-    ^ @ TvFnRes { ( string_from name ) 2 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) }
+    ^ @ TvFnRes { ( string_from name ) 2 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) }
+}
+
+// A mismatch, with the graph read up to it (AGORA-1056): every block as last
+// lowered, block `cur` as far as the walk got (`ops`, no successors; a
+// return when `cur_ret`), so that a failing run can be given to Lean.
+@ __tv_res_mis_at s name s why i cur ( Vec TvOp ) ops ( Vec ( Vec TvOp ) ) bops ( Vec ( Vec i ) ) bsuccs ( Vec b ) bret b cur_ret ( Vec i ) prot_s ( Vec ( Vec i ) ) prot_b b keep → TvFnRes {
+    : TvFnRes r ( __tv_res_mis name why )
+    ? ! keep { ^ r } {}
+    : ( Vec TvBlock ) cfg ( vec_new [TvBlock] )
+    : i nb ( vec_len [( Vec TvOp )] bops )
+    : ~ i bi 0
+    ~ < bi nb {
+        ? == bi cur {
+            ( vec_push [TvBlock] cfg @ TvBlock { ( vec_clone [TvOp] ops ) ( vec_new [i] ) cur_ret } )
+        } {
+            ( vec_push [TvBlock] cfg @ TvBlock { ( vec_clone [TvOp] ( vec_at [( Vec TvOp )] bops bi ) ) ( vec_clone [i] ( vec_at [( Vec i )] bsuccs bi ) ) ( vec_at [b] bret bi ) } )
+        }
+        = bi + bi 1
+    }
+    ^ @ TvFnRes { ( string_from name ) 2 ( string_clone . r reason ) F 0 cfg ( vec_new [TvAbs] ) ( vec_clone [i] prot_s ) ( vec_clone [( Vec i )] prot_b ) }
 }
 
 @ __tv_res_trivial s name b jn → TvFnRes {
@@ -882,7 +901,7 @@ $ `tv_core.nu`
     ( vec_push [TvBlock] cfg @ TvBlock { ( vec_new [TvOp] ) ( vec_new [i] ) T } )
     : ( Vec TvAbs ) invs ( vec_new [TvAbs] )
     ( vec_push [TvAbs] invs ( tv_abs_init 0 ) )
-    ^ @ TvFnRes { ( string_from name ) 0 ( string_new ) jn 0 cfg invs }
+    ^ @ TvFnRes { ( string_from name ) 0 ( string_new ) jn 0 cfg invs ( vec_new [i] ) ( vec_new [( Vec i )] ) }
 }
 
 // Allocate or fetch a virtual slot for an SSA register `reg`.
@@ -1107,7 +1126,73 @@ $ `tv_core.nu`
 
 // ── Main per-function checker & `D.FnCFG` extractor ──────────────────
 
+// A refusal that is a leak (a flag cleared with the value handed nowhere, an
+// owner overwritten, a register gone dead while it owns) fails no step of a
+// run: the block stays live to the return. So the walk records it and goes
+// on, the abstract state forced past it, until the graph is read whole; the
+// function is then a mismatch whose graph has a run that ends with the block
+// still live (AGORA-1056). A walk that then stops as unsupported stays a
+// mismatch, with no graph.
 @ tv_check_fn LlFn f LlMod m TvCtx ctx b journal → TvFnRes {
+    : ~ String lax ( string_new )
+    : TvFnRes r ( __tv_check_fn_lax f m ctx journal lax )
+    // a recorded refusal is a refusal, whatever the walk ended in
+    ? & != . r status 2 > ( string_len lax ) 0 {
+        : String w ( string_clone lax )
+        ? == . r status 1 {
+            ( string_push_str w ` (and then ` )
+            ( string_push_str w ( string_data . r reason ) )
+            ( string_push_str w `)` )
+        } {}
+        ^ ( __tv_res_mis ( string_data . f name ) ( string_data w ) )
+    } {}
+    ^ r
+}
+
+// Record the first soft refusal `why`, and force the abstract state past the
+// last op of `ops` (the one that failed): an `off` clears its slot, a `new` or
+// `copy` empties its target first, a `jpush` registers under the slot's own
+// flag. The op stays in the graph as read.
+@ __tv_soft_last inout TvAbs abs ( Vec TvOp ) ops inout String lax s why → v {
+    ? == 0 ( string_len lax ) { = lax ( string_from why ) } {}
+    : i n ( vec_len [TvOp] ops )
+    ? == n 0 { ^ } {}
+    : TvOp op ( vec_at [TvOp] ops - n 1 )
+    : i s . op a
+    ? | < s 0 >= s ( vec_len [i] . abs sk ) { ^ } {}
+    ? == . op kind OP_OFF {
+        ( vec_set [i] . abs sk s SS_CLEARED ) ( vec_set [i] . abs sg s -1 )
+        ^
+    } {}
+    ? | == . op kind OP_NEW == . op kind OP_COPY {
+        ( vec_set [i] . abs sk s SS_EMPTY ) ( vec_set [i] . abs sg s -1 )
+        : b _r ( tv_step_abs abs op )
+        ^
+    } {}
+    ? == . op kind OP_JPUSH {
+        : TvOp jo @ TvOp { OP_JPUSH s s }
+        : b _r ( tv_step_abs abs jo )
+        ^
+    } {}
+}
+
+// A protection broken (D0b/D0d): record it, and the slot with the blocks it
+// may be handed on in, so the refutation can name the run that does it.
+@ __tv_soft_prot inout String lax s why ( Vec i ) prot_s ( Vec ( Vec i ) ) prot_b i si ( Vec i ) allowed → v {
+    ? == 0 ( string_len lax ) { = lax ( string_from why ) } {}
+    ? ! ( tv_vec_has_i prot_s si ) {
+        ( vec_push [i] prot_s si )
+        ( vec_push [( Vec i )] prot_b allowed )
+    } {}
+}
+
+// The same for a slot about to be overwritten while it owns: forget its block.
+@ __tv_soft_slot inout TvAbs abs i si inout String lax s why → v {
+    ? == 0 ( string_len lax ) { = lax ( string_from why ) } {}
+    ( vec_set [i] . abs sk si SS_EMPTY ) ( vec_set [i] . abs sg si -1 )
+}
+
+@ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal inout String lax_mis → TvFnRes {
     : s fname ( string_data . f name )
     : i nb ( vec_len [LlBlock] . f blocks )
     ? == nb 0 { ^ ( __tv_res_trivial fname journal ) } {}
@@ -1227,10 +1312,11 @@ $ `tv_core.nu`
     }
 
     // D0d: check never-moved temporaries
-    : String tmis ( __tv_check_temps f m ctx pinfo )
-    ? > ( string_len tmis ) 0 {
-        ^ @ TvFnRes { ( string_from fname ) 2 tmis F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) }
-    } {}
+    // soft (AGORA-1056): the walk goes on, so the graph shows the hand-on of
+    // the temporary's block, which its protection forbids
+    : ~ String treg ( string_new )
+    : String tmis ( __tv_check_temps f m ctx pinfo treg )
+    ? > ( string_len tmis ) 0 { = lax_mis ( string_clone tmis ) } {}
 
     // Collect `loads` (%r = load i1, %f), `pairs` (flag -> slot), `stored`, `jonly`
     : ( HashMap String i ) load_f_idx ( map_new [String i] )
@@ -1540,7 +1626,8 @@ $ `tv_core.nu`
         }
         = li + li 1
     }
-    ? ! has_own { ^ ( __tv_res_trivial fname journal ) } {}
+    // (not when a refusal is recorded: the walk then reads the graph for it)
+    ? & ! has_own == 0 ( string_len lax_mis ) { ^ ( __tv_res_trivial fname journal ) } {}
 
     // Check no drop flag is given a computed i1 value
     = li 0
@@ -1735,6 +1822,9 @@ $ `tv_core.nu`
 
     // Temporaries (call results never stored into a slot): their aliases
     // through clones that did not clone, and the roots the model tracks.
+    // protections met on the walk (D0b/D0d, soft): slot, allowed blocks
+    : ( Vec i ) prot_s ( vec_new [i] )
+    : ( Vec ( Vec i ) ) prot_b ( vec_new [( Vec i )] )
     : ( HashMap String i ) tmp_alias ( map_new [String i] )
     : ( Vec String ) tmp_src ( vec_new [String] )
     : ( HashMap String i ) tmp_roots ( map_new [String i] )
@@ -1840,7 +1930,9 @@ $ `tv_core.nu`
                     : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
                     : s got_f ( string_data . jp b )
                     ? ( tv_vec_has_i . abs jr si ) {
-                        ^ ( __tv_res_mis fname `slot journaled twice` )
+                        // the second registration is in the graph; it fails as a step
+                        ( vec_push [TvOp] ops @ TvOp { OP_JPUSH si si } )
+                        ^ ( __tv_res_mis_at fname `slot journaled twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                     } {}
                     ( vec_set [String] . meta jr_flag si ( string_from got_f ) )
                     // Emit jpush (with wrong flag index if got_f != exp_f so D.checkCFG also fails)
@@ -1848,7 +1940,7 @@ $ `tv_core.nu`
                     : TvOp jop @ TvOp { OP_JPUSH si farg }
                     ( vec_push [TvOp] ops jop )
                     ? ! ( tv_step_abs abs jop ) {
-                        ^ ( __tv_res_mis fname `slot journaled with wrong flag or twice` )
+                        ( __tv_soft_last abs ops lax_mis `slot journaled with wrong flag or twice` )
                     } {}
                     = handled T
                 } {}
@@ -1897,7 +1989,7 @@ $ `tv_core.nu`
                                     ? | | ( vec_at [b] . meta slot_unk di_p ) ( vec_at [b] . meta slot_mearly di_p ) has_forget {
                                         ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere before panicking call` )
                                     } {}
-                                    ^ ( __tv_res_mis fname `flag cleared while slot owned its value before panicking call` )
+                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value before panicking call` )
                                 } {}
                             } {}
                             = di_p + di_p 1
@@ -1909,7 +2001,7 @@ $ `tv_core.nu`
                             ? > ( string_len jf ) 0 {
                                 : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
                                 ? ! ( nc_is jf exp_f ) {
-                                    ^ ( __tv_res_mis fname `slot journaled with wrong drop flag at panicking call` )
+                                    ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot journaled with wrong drop flag at panicking call` ) } {}
                                 } {}
                             } {}
                             = si + si 1
@@ -1960,7 +2052,7 @@ $ `tv_core.nu`
                         : TvOp pop @ TvOp { OP_PANICPT 0 0 }
                         ( vec_push [TvOp] ops pop )
                         ? ! ( tv_step_abs abs pop ) {
-                            ^ ( __tv_res_mis fname `panic journal invariant violated at call that may panic` )
+                            ^ ( __tv_res_mis_at fname `panic journal invariant violated at call that may panic` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                         } {}
                     } {}
                 } {}
@@ -2003,9 +2095,13 @@ $ `tv_core.nu`
                                     ^ ( __tv_res_unsup fname `a slot read after a callee kept its value` )
                                 } {}
                                 ? == ( vec_at [i] . abs sk si ) SS_REL {
-                                    ^ ( __tv_res_mis fname `slot read after its value was released` )
+                                    // the read is in the graph: the run that fails on it is the kernel's
+                                    ( vec_push [TvOp] ops rop )
+                                    ^ ( __tv_res_mis_at fname `slot read after its value was released` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                 } {}
-                                ^ ( __tv_res_mis fname `slot read while not readable` )
+                                // a slot cleared with its block still live (handed nowhere) reads
+                                // that block: the fault is the leak, seen at the return
+                                ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot read while not readable` ) } {}
                             } {}
                             ( vec_push [TvOp] ops rop )
                         } {}
@@ -2024,7 +2120,7 @@ $ `tv_core.nu`
                             : TvOp doop @ TvOp { OP_OFF si 0 }
                             ( vec_push [TvOp] ops doop )
                             ? ! ( tv_step_abs abs doop ) {
-                                ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                                ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                             } {}
                         } {}
                         = handled T
@@ -2053,7 +2149,7 @@ $ `tv_core.nu`
                         ? & is_own ! ( vec_at [b] . meta fresh_put si ) {
                             : String pk ( tv_pair_key fname sl_name )
                             ? ( ll_map_has . ctx prot_of ( string_data pk ) ) {
-                                ^ ( __tv_res_mis fname `never-moved binding flag cleared while owning` )
+                                ( __tv_soft_prot lax_mis `never-moved binding flag cleared while owning` prot_s prot_b si ( vec_new [i] ) )
                             } {}
                             : i ai ( ll_map_get . ctx arm_of ( string_data pk ) )
                             ? >= ai 0 {
@@ -2061,7 +2157,7 @@ $ `tv_core.nu`
                                 ? & == n_arms . ao total_ifs & >= . ao if_idx 1 <= . ao if_idx n_arms {
                                     : i aidx + * - . ao if_idx 1 2 ? . ao is_then 0 1
                                     ? ! ( tv_vec_has_i ( vec_at [( Vec i )] arms aidx ) cur ) {
-                                        ^ ( __tv_res_mis fname `one-arm binding flag cleared outside its arm` )
+                                        ( __tv_soft_prot lax_mis `one-arm binding flag cleared outside its arm` prot_s prot_b si ( vec_clone [i] ( vec_at [( Vec i )] arms aidx ) ) )
                                     } {}
                                 } {}
                             } {}
@@ -2084,7 +2180,7 @@ $ `tv_core.nu`
                                     ? | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
                                         ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere (untracked source / possible clone / mem_forget)` )
                                     } {}
-                                    ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                                 } {}
                             }
                         }
@@ -2120,7 +2216,7 @@ $ `tv_core.nu`
                         ? ( ll_map_has . meta reg_maybe ( string_data . mc1 src ) ) { ( ll_map_set . meta reg_maybe res 1 ) } {}
                     } {
                         // a clone that may run reads its source: it must still be there
-                        ? ! ( __tv_use_read abs ops meta ( string_data . mc1 src ) ) {
+                        ? & ! ( __tv_use_read abs ops meta ( string_data . mc1 src ) ) == 0 ( string_len lax_mis ) {
                             ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
                         } {}
                         ? & == kv 1 == fl 1 {
@@ -2150,7 +2246,7 @@ $ `tv_core.nu`
                     ( ll_map_del . meta reg_slot res )
                     ( ll_map_del . meta reg_maybe res )
                     // a clone that may run (condition true or not known) reads its source
-                    ? & != fl 0 ! ( __tv_use_read abs ops meta ( string_data . mc0 src ) ) {
+                    ? & & != fl 0 ! ( __tv_use_read abs ops meta ( string_data . mc0 src ) ) == 0 ( string_len lax_mis ) {
                         ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
                     } {}
                     ? == fl 1 {
@@ -2192,7 +2288,7 @@ $ `tv_core.nu`
                                     : TvOp oop_s @ TvOp { OP_OFF si 0 }
                                     ( vec_push [TvOp] ops oop_s )
                                     ? ! ( tv_step_abs abs oop_s ) {
-                                        ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                                        ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                                     } {}
                                 } {}
                                 ( vec_set [i] . meta flag_v si 1 )
@@ -2207,7 +2303,7 @@ $ `tv_core.nu`
                                         : TvOp psop @ TvOp { OP_SINK ( vec_at [i] pmems pmi ) 0 }
                                         ( vec_push [TvOp] ops psop )
                                         ? ! ( tv_step_abs abs psop ) {
-                                            ^ ( __tv_res_mis fname `aggregate member stored into slot after release or twice` )
+                                            ^ ( __tv_res_mis_at fname `aggregate member stored into slot after release or twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                         } {}
                                         = pmi + pmi 1
                                     }
@@ -2218,7 +2314,7 @@ $ `tv_core.nu`
                                     : TvOp nop @ TvOp { OP_NEW si 0 }
                                     ( vec_push [TvOp] ops nop )
                                     ? ! ( tv_step_abs abs nop ) {
-                                        ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                        ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                     } {}
                                     ( vec_set [b] . meta slot_unk si ! ( vec_at [b] . meta pend_call si ) )
                                 } {
@@ -2233,7 +2329,7 @@ $ `tv_core.nu`
                                             : TvOp cop @ TvOp { OP_COPY si psrc }
                                             ( vec_push [TvOp] ops cop )
                                             ? ! ( tv_step_abs abs cop ) {
-                                                ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                                ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                             } {}
                                             : TvOp oop @ TvOp { OP_OFF psrc 0 }
                                             ( vec_push [TvOp] ops oop )
@@ -2244,7 +2340,7 @@ $ `tv_core.nu`
                                                 : TvOp cop @ TvOp { OP_COPY si psrc }
                                                 ( vec_push [TvOp] ops cop )
                                                 ? ! ( tv_step_abs abs cop ) {
-                                                    ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                                    ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                                 } {}
                                             } {}
                                         }
@@ -2266,7 +2362,7 @@ $ `tv_core.nu`
                                 ? & is_own ! ( vec_at [b] . meta fresh_put si ) {
                                     : String pk ( tv_pair_key fname sl_name )
                                     ? ( ll_map_has . ctx prot_of ( string_data pk ) ) {
-                                        ^ ( __tv_res_mis fname `never-moved binding flag cleared while owning` )
+                                        ( __tv_soft_prot lax_mis `never-moved binding flag cleared while owning` prot_s prot_b si ( vec_new [i] ) )
                                     } {}
                                     : i ai ( ll_map_get . ctx arm_of ( string_data pk ) )
                                     ? >= ai 0 {
@@ -2274,7 +2370,7 @@ $ `tv_core.nu`
                                         ? & == n_arms . ao total_ifs & >= . ao if_idx 1 <= . ao if_idx n_arms {
                                             : i aidx + * - . ao if_idx 1 2 ? . ao is_then 0 1
                                             ? ! ( tv_vec_has_i ( vec_at [( Vec i )] arms aidx ) cur ) {
-                                                ^ ( __tv_res_mis fname `one-arm binding flag cleared outside its arm` )
+                                                ( __tv_soft_prot lax_mis `one-arm binding flag cleared outside its arm` prot_s prot_b si ( vec_clone [i] ( vec_at [( Vec i )] arms aidx ) ) )
                                             } {}
                                         } {}
                                     } {}
@@ -2298,7 +2394,7 @@ $ `tv_core.nu`
                                                 ? | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
                                                     ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere` )
                                                 } {}
-                                                ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                                                ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                                             } {}
                                         }
                                     } {}
@@ -2340,7 +2436,7 @@ $ `tv_core.nu`
                                 : TvOp cop @ TvOp { OP_COPY si psrc }
                                 ( vec_push [TvOp] ops cop )
                                 ? ! ( tv_step_abs abs cop ) {
-                                    ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                    ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                 } {}
                                 ( vec_set [i] . meta flag_v si fval )
                             }
@@ -2403,7 +2499,9 @@ $ `tv_core.nu`
                                 : ~ i j 0
                                 ~ < j nnl {
                                     ? == ( tv_ss_grp abs ( vec_at [i] nlist j ) ) eg {
-                                        ^ ( __tv_res_mis fname `value moved into an aggregate twice` )
+                                        // soft: the member is in the list twice, and a later hand-on of
+                                        // the aggregate hands it on twice
+                                        ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `value moved into an aggregate twice` ) } {}
                                     } {}
                                     = j + j 1
                                 }
@@ -2411,8 +2509,10 @@ $ `tv_core.nu`
                                 ( vec_push [i] nlist es )
                             } {
                                 ? == ( vec_at [i] . abs sk es ) SS_REL {
-                                    // Inserting an already-released/sunk value (`ljoin.ll`!)
-                                    ^ ( __tv_res_mis fname `released or already-handed value moved into an aggregate` )
+                                    // Inserting an already-released/sunk value (`ljoin.ll`!): soft, the
+                                    // member is kept, and a later hand-on of the aggregate fails on it
+                                    ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `released or already-handed value moved into an aggregate` ) } {}
+                                    ( vec_push [i] nlist es )
                                 } {}
                             }
                         } {
@@ -2467,7 +2567,7 @@ $ `tv_core.nu`
                                 // Check not overwriting an owned slot (`owns(si)`)
                                 : b owns_si & & ! ( vec_at [b] slot_jonly si ) ! ( vec_at [b] slot_uncond si ) >= ( tv_ss_grp abs si ) 0
                                 ? owns_si {
-                                    ^ ( __tv_res_mis fname `slot overwritten while it owns a value` )
+                                    ( __tv_soft_slot abs si lax_mis `slot overwritten while it owns a value` )
                                 } {}
                                 ? & sv_reg ( ll_map_has . meta reg_maybe sv ) {
                                     ^ ( __tv_res_unsup fname `a slot given a value that may be a clone` )
@@ -2482,7 +2582,7 @@ $ `tv_core.nu`
                                         ? > nm 0 {
                                             : TvOp cop @ TvOp { OP_COPY si ( vec_at [i] mems 0 ) }
                                             ( vec_push [TvOp] ops cop )
-                                            ? ! ( tv_step_abs abs cop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                            ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
                                             : ( Vec i ) extras ( vec_new [i] )
                                             : ~ i mi 1
                                             ~ < mi nm { ( vec_push [i] extras ( vec_at [i] mems mi ) ) = mi + mi 1 }
@@ -2490,7 +2590,7 @@ $ `tv_core.nu`
                                         } {
                                             : TvOp nop @ TvOp { OP_NEW si 0 }
                                             ( vec_push [TvOp] ops nop )
-                                            ? ! ( tv_step_abs abs nop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                            ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
                                         }
                                     } {
                                         ? >= vs 0 {
@@ -2501,7 +2601,7 @@ $ `tv_core.nu`
                                                 : b _o1 ( tv_step_abs abs nop )
                                                 : TvOp cop @ TvOp { OP_COPY si vs }
                                                 ( vec_push [TvOp] ops cop )
-                                                ? ! ( tv_step_abs abs cop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                                ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
                                                 : TvOp oop @ TvOp { OP_OFF vs 0 }
                                                 ( vec_push [TvOp] ops oop )
                                                 : b _o2 ( tv_step_abs abs oop )
@@ -2509,12 +2609,12 @@ $ `tv_core.nu`
                                             } {
                                                 : TvOp cop @ TvOp { OP_COPY si vs }
                                                 ( vec_push [TvOp] ops cop )
-                                                ? ! ( tv_step_abs abs cop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                                ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
                                             }
                                         } {
                                             : TvOp nop @ TvOp { OP_NEW si 0 }
                                             ( vec_push [TvOp] ops nop )
-                                            ? ! ( tv_step_abs abs nop ) { ^ ( __tv_res_mis fname `unconditional slot overwrite` ) } {}
+                                            ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
                                         }
                                     }
                                     ( vec_set [i] . meta flag_v si 1 )
@@ -2525,7 +2625,7 @@ $ `tv_core.nu`
                                         : TvOp oop_st @ TvOp { OP_OFF si 0 }
                                         ( vec_push [TvOp] ops oop_st )
                                         ? ! ( tv_step_abs abs oop_st ) {
-                                            ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                                            ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                                         } {}
                                     } {}
                                     ? & sv_reg ( ll_map_has . meta agg_of sv ) {
@@ -2606,7 +2706,7 @@ $ `tv_core.nu`
                                                 : TvOp sop @ TvOp { OP_SINK ( vec_at [i] mems mi ) 0 }
                                                 ( vec_push [TvOp] ops sop )
                                                 ? ! ( tv_step_abs abs sop ) {
-                                                    ^ ( __tv_res_mis fname `aggregate member handed on after release or twice` )
+                                                    ^ ( __tv_res_mis_at fname `aggregate member handed on after release or twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                                 } {}
                                                 = mi + mi 1
                                             }
@@ -2614,7 +2714,7 @@ $ `tv_core.nu`
                                             : TvOp sop @ TvOp { OP_SINK vs 0 }
                                             ( vec_push [TvOp] ops sop )
                                             ? ! ( tv_step_abs abs sop ) {
-                                                ^ ( __tv_res_mis fname `value stored outside after release or twice` )
+                                                ^ ( __tv_res_mis_at fname `value stored outside after release or twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                             } {}
                                         }
                                     }
@@ -2661,7 +2761,7 @@ $ `tv_core.nu`
                             : TvOp dop @ TvOp { OP_DROPFORCE vs 0 }
                             ( vec_push [TvOp] ops dop )
                             ? ! ( tv_step_abs abs dop ) {
-                                ^ ( __tv_res_mis fname `by-value release of already-released, sunk, or borrowed value` )
+                                ^ ( __tv_res_mis_at fname `by-value release of already-released, sunk, or borrowed value` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                             } {}
                         } {}
                     } {}
@@ -2687,7 +2787,7 @@ $ `tv_core.nu`
                                 : TvOp dop @ TvOp { OP_DROPFORCE si 0 }
                                 ( vec_push [TvOp] ops dop )
                                 ? ! ( tv_step_abs abs dop ) {
-                                    ^ ( __tv_res_mis fname `unconditional drop of released, sunk, or borrowed slot` )
+                                    ^ ( __tv_res_mis_at fname `unconditional drop of released, sunk, or borrowed slot` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                 } {}
                                 // Also drop any extra aggregate members stored in this `!slot`
                                 : ( Vec i ) extras ( vec_at [( Vec i )] . meta slot_members si )
@@ -2697,7 +2797,7 @@ $ `tv_core.nu`
                                     : TvOp eop @ TvOp { OP_DROPFORCE ( vec_at [i] extras ei ) 0 }
                                     ( vec_push [TvOp] ops eop )
                                     ? ! ( tv_step_abs abs eop ) {
-                                        ^ ( __tv_res_mis fname `aggregate member released twice or after sink` )
+                                        ^ ( __tv_res_mis_at fname `aggregate member released twice or after sink` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                     } {}
                                     = ei + ei 1
                                 }
@@ -2720,7 +2820,7 @@ $ `tv_core.nu`
                                     : TvOp dop @ TvOp { OP_DROPFORCE si 0 }
                                     ( vec_push [TvOp] ops dop )
                                     ? ! ( tv_step_abs abs dop ) {
-                                        ^ ( __tv_res_mis fname `slot released twice, after sink, or while borrowed` )
+                                        ^ ( __tv_res_mis_at fname `slot released twice, after sink, or while borrowed` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                     } {}
                                 } {
                                     ? == fval 0 {
@@ -2728,12 +2828,14 @@ $ `tv_core.nu`
                                     } {
                                         // Unknown bool (`maybe` or `live` at join): conditional `OP_DROP`
                                         ? == sk SS_REL {
-                                            ^ ( __tv_res_mis fname `slot released twice or after sink` )
+                                            // the second release is in the graph: it fails as a step
+                                            ( vec_push [TvOp] ops @ TvOp { OP_DROP si 0 } )
+                                            ^ ( __tv_res_mis_at fname `slot released twice or after sink` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                         } {}
                                         : TvOp dop @ TvOp { OP_DROP si 0 }
                                         ( vec_push [TvOp] ops dop )
                                         ? ! ( tv_step_abs abs dop ) {
-                                            ^ ( __tv_res_mis fname `drop failed` )
+                                            ^ ( __tv_res_mis_at fname `drop failed` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                         } {}
                                     }
                                 }
@@ -2849,7 +2951,7 @@ $ `tv_core.nu`
                         ~ < uri nur {
                             : s ur ( string_data ( vec_at [String] use_regs uri ) )
                             ? ! ( tv_vec_has_s sink_regs ur ) {
-                                ? ! ( __tv_use_read abs ops meta ur ) {
+                                ? & ! ( __tv_use_read abs ops meta ur ) == 0 ( string_len lax_mis ) {
                                     ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )
                                 } {}
                             } {}
@@ -2872,7 +2974,7 @@ $ `tv_core.nu`
                                     : TvOp sop @ TvOp { OP_SINK ( vec_at [i] mems mi ) 0 }
                                     ( vec_push [TvOp] ops sop )
                                     ? ! ( tv_step_abs abs sop ) {
-                                        ^ ( __tv_res_mis fname `value inside aggregate handed to sink twice, after release, or while borrowed` )
+                                        ^ ( __tv_res_mis_at fname `value inside aggregate handed to sink twice, after release, or while borrowed` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                     } {}
                                     = mi + mi 1
                                 }
@@ -2917,7 +3019,7 @@ $ `tv_core.nu`
                                     : TvOp sop @ TvOp { OP_SINK vs 0 }
                                     ( vec_push [TvOp] ops sop )
                                     ? ! ( tv_step_abs abs sop ) {
-                                        ^ ( __tv_res_mis fname `value handed to sink twice, after release, or while borrowed` )
+                                        ^ ( __tv_res_mis_at fname `value handed to sink twice, after release, or while borrowed` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                     } {}
                                 } {}
                             }
@@ -3000,7 +3102,7 @@ $ `tv_core.nu`
                                     : TvOp sop @ TvOp { OP_SINK ( vec_at [i] mems mi ) 0 }
                                     ( vec_push [TvOp] ops sop )
                                     ? ! ( tv_step_abs abs sop ) {
-                                        ^ ( __tv_res_mis fname `returns an aggregate holding a released, sunk, or borrowed value` )
+                                        ^ ( __tv_res_mis_at fname `returns an aggregate holding a released, sunk, or borrowed value` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                     } {}
                                     = mi + mi 1
                                 }
@@ -3009,7 +3111,9 @@ $ `tv_core.nu`
                                 ? >= vs 0 {
                                     : i sk ( vec_at [i] . abs sk vs )
                                     ? == sk SS_LENT {
-                                        ^ ( __tv_res_mis fname `returns a parameter it only borrows as its own` )
+                                        // the return hands the borrowed block on: in the graph, it fails as a step
+                                        ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
+                                        ^ ( __tv_res_mis_at fname `returns a parameter it only borrows as its own` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                     } {}
                                     // a value that moved into a slot: returning it hands on
                                     // what that slot holds, which the model does not follow
@@ -3020,7 +3124,7 @@ $ `tv_core.nu`
                                         : TvOp sop @ TvOp { OP_SINK vs 0 }
                                         ( vec_push [TvOp] ops sop )
                                         ? ! ( tv_step_abs abs sop ) {
-                                            ^ ( __tv_res_mis fname `returns a value it released or handed on` )
+                                            ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                         } {}
                                     } {}
                                 } {}
@@ -3058,7 +3162,7 @@ $ `tv_core.nu`
                         ? has_forget {
                             ^ ( __tv_res_unsup fname `value leaks at return in a function that calls mem_forget` )
                         } {}
-                        ^ ( __tv_res_mis fname `value leaks or remains journaled at return` )
+                        ^ ( __tv_res_mis_at fname `value leaks or remains journaled at return` cur ops blk_ops blk_succs blk_is_ret T prot_s prot_b . ctx want_ref )
                     } {}
                     = is_ret T
                     = term_hit T
@@ -3131,7 +3235,7 @@ $ `tv_core.nu`
                         ^ ( __tv_res_unsup fname `a tracked value forwarded through a phi` )
                     } {}
                     ? ! ( string_starts_with ( string_trim rhs ) `phi ` ) {
-                        ? ! ( __tv_use_read abs ops meta rn ) {
+                        ? & ! ( __tv_use_read abs ops meta rn ) == 0 ( string_len lax_mis ) {
                             ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )
                         } {}
                     } {}
@@ -3162,7 +3266,7 @@ $ `tv_core.nu`
                     ? | | ( vec_at [b] . meta slot_unk di_e ) ( vec_at [b] . meta slot_mearly di_e ) has_forget {
                         ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere` )
                     } {}
-                    ^ ( __tv_res_mis fname `flag cleared while slot owned its value, handed nowhere` )
+                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                 } {}
             } {}
             = di_e + di_e 1
@@ -3187,7 +3291,7 @@ $ `tv_core.nu`
                                 ? has_forget {
                                     ^ ( __tv_res_unsup fname `cleared value goes dead without hand-on in mem_forget fn` )
                                 } {}
-                                ^ ( __tv_res_mis fname `value leaks when its register goes dead` )
+                                ( __tv_soft_last abs ops lax_mis `value leaks when its register goes dead` )
                             } {}
                         } {}
                     } {}
@@ -3259,7 +3363,7 @@ $ `tv_core.nu`
                 : ~ i poi 0
                 ~ < poi npo {
                     ? ! ( tv_step_abs pabs ( vec_at [TvOp] pops poi ) ) {
-                        ^ ( __tv_res_mis fname `double-free, use-after-free, or leak along branch into join` )
+                        ^ ( __tv_res_mis_at fname `double-free, use-after-free, or leak along branch into join` -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                     } {}
                     = poi + poi 1
                 }
@@ -3267,7 +3371,7 @@ $ `tv_core.nu`
                 : i nps ( vec_len [i] psc )
                 ? == nps 0 {
                     ? & ( vec_at [b] blk_is_ret pcur ) ! ( tv_ret_ok pabs ) {
-                        ^ ( __tv_res_mis fname `value leaks or remains journaled at return along branch` )
+                        ^ ( __tv_res_mis_at fname `value leaks or remains journaled at return along branch` -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                     } {}
                 } {
                     : ~ i psi 0
@@ -3281,6 +3385,15 @@ $ `tv_core.nu`
             = fi0 + fi0 1
         }
         ^ ( __tv_res_unsup fname `incompatible drop states at control-flow join` )
+    } {}
+
+    // A temporary the core IR never moves: its slot is a protection.
+    ? & > ( string_len treg ) 0 ( ll_map_has vslot_map ( string_data treg ) ) {
+        ( __tv_soft_prot lax_mis `` prot_s prot_b ( ll_map_get vslot_map ( string_data treg ) ) ( vec_new [i] ) )
+    } {}
+    // A soft refusal: the graph is read whole; it is the mismatch's.
+    ? > ( string_len lax_mis ) 0 {
+        ^ ( __tv_res_mis_at fname ( string_data lax_mis ) -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
     } {}
 
     // Compact reachable blocks into `0 .. n_reach - 1` and pad all `invs` to `total_slots`
@@ -3332,7 +3445,7 @@ $ `tv_core.nu`
         ^ ( __tv_res_unsup fname `CFG invariant self-check did not close` )
     } {}
 
-    ^ @ TvFnRes { ( string_from fname ) 0 ( string_new ) journal total_slots final_cfg final_invs }
+    ^ @ TvFnRes { ( string_from fname ) 0 ( string_new ) journal total_slots final_cfg final_invs ( vec_new [i] ) ( vec_new [( Vec i )] ) }
 }
 
 // Check all functions in LLVM module `m` (or only functions in `only_fns` if non-empty).

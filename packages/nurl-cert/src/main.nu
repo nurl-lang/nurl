@@ -86,6 +86,7 @@ $ `tv.nu`
     ( args_opt p `g-ll` 0 `FILE` `tv: --g LLVM IR for core-IR binding protection (D0b/D0d)` )
     ( args_opt p `core` 0 `FILE` `tv: core IR for may-panic analysis (D1)` )
     ( args_opt p `emit-lean` 0 `FILE` `tv: write Drops.lean for validated functions` )
+    ( args_opt p `refute-lean` 0 `FILE` `tv: write, for each mismatch, its graph and a failing run the kernel checks` )
     ( args_opt p `fn` 0 `NAME` `tv: check only the named LLVM function` )
     ^ p
 }
@@ -319,6 +320,7 @@ $ `tv.nu`
             }
         }
     } {}
+    = . ctx want_ref > ( string_len ( __opt p `refute-lean` `` `` ) ) 0
     : String only_fn ( __opt p `fn` `` `` )
     : ( HashMap String i ) only_map ( map_new [String i] )
     : b filter_only > ( string_len only_fn ) 0
@@ -363,6 +365,16 @@ $ `tv.nu`
         : String dl ( tv_emit_drops_lean res ( nc_is prof `fast` ) )
         ? ! ( nc_write ( string_data lean_out ) ( string_data dl ) ) {
             ( nc_eprint2 `nurl-cert: cannot write ` ( string_data lean_out ) )
+            ^ 1
+        } {}
+    } {}
+    // AGORA-1056: each refused function's graph and a failing run of it,
+    // for the kernel to check
+    : String ref_out ( __opt p `refute-lean` `` `` )
+    ? > ( string_len ref_out ) 0 {
+        : String rl ( tv_emit_refute_lean res )
+        ? ! ( nc_write ( string_data ref_out ) ( string_data rl ) ) {
+            ( nc_eprint2 `nurl-cert: cannot write ` ( string_data ref_out ) )
             ^ 1
         } {}
     } {}

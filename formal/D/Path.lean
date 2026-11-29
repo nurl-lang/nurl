@@ -2188,6 +2188,243 @@ theorem checkCFGs_prefix_sound (fns : List FnCFG) (h : checkCFGs fns = true) :
   unfold checkCFGs at h
   exact checkCFG_prefix_sound f.slots f.cfg f.invs (List.all_eq_true.mp h f hf) ops hp
 
+/-! ## Refutations: a concrete failing run, checked by the kernel (AGORA-1056)
+
+When nurl-cert's checker refuses a function (a *mismatch*), the refusal is
+not left to it: it writes the graph it read and a run along it that fails,
+and the kernel checks that run. A refuted graph has no invariants at all
+under which `checkCFG` accepts it (`refutesPre_no_witness`,
+`refutesRet_no_witness`): whatever witness a faulty checker produced, Lean
+would refuse it. -/
+
+/-- The operations of the run that starts in block `i`, follows the edges to
+    the blocks `bs` in turn, and stops after the first `k` operations of the
+    last block. `none` when a step is not an edge of `cfg`. -/
+def walkOps (cfg : CFG) : Nat → List Nat → Nat → Option (List JOp)
+  | i, [], k => (cfg[i]?).map fun b => b.ops.take k
+  | i, j :: bs, k =>
+    match cfg[i]? with
+    | some b => if j ∈ b.succs then (walkOps cfg j bs k).map (b.ops ++ ·) else none
+    | none => none
+
+theorem walkOps_pathPre {cfg : CFG} :
+    ∀ {i : Nat} {bs : List Nat} {k : Nat} {ops : List JOp},
+      walkOps cfg i bs k = some ops → PathPre cfg i ops
+  | i, [], k, ops, h => by
+    unfold walkOps at h
+    cases hb : cfg[i]? with
+    | none => simp [hb] at h
+    | some b =>
+      simp only [hb, Option.map_some, Option.some.injEq] at h
+      subst h
+      exact .stop hb (List.take_prefix k b.ops)
+  | i, j :: bs, k, ops, h => by
+    unfold walkOps at h
+    cases hb : cfg[i]? with
+    | none => simp [hb] at h
+    | some b =>
+      simp only [hb] at h
+      by_cases hj : j ∈ b.succs
+      · simp only [hj, ↓reduceIte] at h
+        cases hw : walkOps cfg j bs k with
+        | none => simp [hw] at h
+        | some rest =>
+          simp only [hw, Option.map_some, Option.some.injEq] at h
+          subst h
+          exact .edge hb hj (walkOps_pathPre hw)
+      · simp [hj] at h
+
+/-- The operations of the run from block `i` along the blocks `bs`, whole,
+    ending in a return block. -/
+def walkRet (cfg : CFG) : Nat → List Nat → Option (List JOp)
+  | i, [] =>
+    match cfg[i]? with
+    | some b => if b.succs = [] ∧ b.isRet = true then some b.ops else none
+    | none => none
+  | i, j :: bs =>
+    match cfg[i]? with
+    | some b => if j ∈ b.succs then (walkRet cfg j bs).map (b.ops ++ ·) else none
+    | none => none
+
+theorem walkRet_pathIn {cfg : CFG} :
+    ∀ {i : Nat} {bs : List Nat} {ops : List JOp},
+      walkRet cfg i bs = some ops → PathIn cfg i ops
+  | i, [], ops, h => by
+    unfold walkRet at h
+    cases hb : cfg[i]? with
+    | none => simp [hb] at h
+    | some b =>
+      simp only [hb] at h
+      by_cases hr : b.succs = [] ∧ b.isRet = true
+      · simp only [hr, and_self, ↓reduceIte, Option.some.injEq] at h
+        subst h
+        exact .ret hb hr.1 hr.2
+      · simp [hr] at h
+  | i, j :: bs, ops, h => by
+    unfold walkRet at h
+    cases hb : cfg[i]? with
+    | none => simp [hb] at h
+    | some b =>
+      simp only [hb] at h
+      by_cases hj : j ∈ b.succs
+      · simp only [hj, ↓reduceIte] at h
+        cases hw : walkRet cfg j bs with
+        | none => simp [hw] at h
+        | some rest =>
+          simp only [hw, Option.map_some, Option.some.injEq] at h
+          subst h
+          exact .edge hb hj (walkRet_pathIn hw)
+      · simp [hj] at h
+
+/-- A finite run from the entry along `bs`, stopped after `k` operations of
+    its last block, takes a failing step: a double free, a use after release,
+    a release or hand-on of a borrowed block, or a journal drain that is not
+    exact. -/
+def refutesPre (cfg : CFG) (bs : List Nat) (k : Nat) : Bool :=
+  match walkOps cfg 0 bs k with
+  | some ops => !runJCPre ops JState.init
+  | none => false
+
+/-- A run from the entry along `bs` to a return fails: a step fails, or a
+    block is left live or registered at the return. -/
+def refutesRet (cfg : CFG) (bs : List Nat) : Bool :=
+  match walkRet cfg 0 bs with
+  | some ops => !runJC ops JState.init
+  | none => false
+
+theorem refutesPre_sound {cfg : CFG} {bs : List Nat} {k : Nat}
+    (h : refutesPre cfg bs k = true) :
+    ∃ ops, PathPre cfg 0 ops ∧ runJCPre ops JState.init = false := by
+  unfold refutesPre at h
+  cases hw : walkOps cfg 0 bs k with
+  | none => simp [hw] at h
+  | some ops =>
+    simp only [hw, Bool.not_eq_true'] at h
+    exact ⟨ops, walkOps_pathPre hw, h⟩
+
+theorem refutesRet_sound {cfg : CFG} {bs : List Nat}
+    (h : refutesRet cfg bs = true) :
+    ∃ ops, PathIn cfg 0 ops ∧ runJC ops JState.init = false := by
+  unfold refutesRet at h
+  cases hw : walkRet cfg 0 bs with
+  | none => simp [hw] at h
+  | some ops =>
+    simp only [hw, Bool.not_eq_true'] at h
+    exact ⟨ops, walkRet_pathIn hw, h⟩
+
+/-- **A refuted graph has no witness**: no invariants make `checkCFG` accept
+    a graph with a failing finite run. -/
+theorem refutesPre_no_witness {cfg : CFG} {bs : List Nat} {k : Nat}
+    (h : refutesPre cfg bs k = true) : ∀ n invs, checkCFG n cfg invs = false := by
+  intro n invs
+  obtain ⟨ops, hp, hf⟩ := refutesPre_sound h
+  cases hc : checkCFG n cfg invs with
+  | false => rfl
+  | true =>
+    have := checkCFG_prefix_sound n cfg invs hc ops hp
+    rw [hf] at this; cases this
+
+theorem refutesRet_no_witness {cfg : CFG} {bs : List Nat}
+    (h : refutesRet cfg bs = true) : ∀ n invs, checkCFG n cfg invs = false := by
+  intro n invs
+  obtain ⟨ops, hp, hf⟩ := refutesRet_sound h
+  cases hc : checkCFG n cfg invs with
+  | false => rfl
+  | true =>
+    have := checkCFG_sound n cfg invs hc ops hp
+    rw [hf] at this; cases this
+
+/-! ### Protections: a value moved that the source never moves
+
+D0b and D0d compare the LLVM with the core IR: a binding the program never
+moves (D0b), or moves on one arm only (D0d), or a temporary it never moves
+(D0d), must not be handed on by the LLVM elsewhere. Such a graph can be
+memory-safe, so `checkCFG` may accept it; what it breaks is the source's
+moves. Its refutation is a run along it that hands such a slot's live block
+on (`off`, `clr` or `sink` while its flag is set and its block live) in a
+block the protection does not allow. -/
+
+/-- A protection: a slot, and the blocks it may be handed on in (none for a
+    binding or temporary never moved, the arm's blocks for a one-arm move). -/
+abbrev Prot := List (Slot × List Nat)
+
+/-- Does `op`, run in block `blk` from `st`, hand on a protected slot's live block? -/
+def handsOn (prot : Prot) (blk : Nat) (st : JState) : JOp → Bool
+  | .off s | .clr s | .sink s =>
+    prot.any (fun p => p.1 == s && !(p.2.contains blk)) && st.fr.flg s &&
+      (match st.fr.val s with | some b => st.live.contains b | none => false)
+  | _ => false
+
+/-- Some step of the run (each op with its block) hands a protected block on,
+    every step before it running without failure. -/
+def runHandsOn (prot : Prot) : List (Nat × JOp) → JState → Bool
+  | [], _ => false
+  | (blk, o) :: os, st =>
+    handsOn prot blk st o ||
+      match stepJC st o with
+      | some st' => runHandsOn prot os st'
+      | none => false
+
+/-- `walkOps`, each op tagged with its block. -/
+def walkOpsB (cfg : CFG) : Nat → List Nat → Nat → Option (List (Nat × JOp))
+  | i, [], k => (cfg[i]?).map fun b => (b.ops.take k).map (i, ·)
+  | i, j :: bs, k =>
+    match cfg[i]? with
+    | some b => if j ∈ b.succs then (walkOpsB cfg j bs k).map (b.ops.map (i, ·) ++ ·) else none
+    | none => none
+
+theorem walkOpsB_walkOps {cfg : CFG} :
+    ∀ {i : Nat} {bs : List Nat} {k : Nat} {l : List (Nat × JOp)},
+      walkOpsB cfg i bs k = some l → walkOps cfg i bs k = some (l.map Prod.snd)
+  | i, [], k, l, h => by
+    unfold walkOpsB at h; unfold walkOps
+    cases hb : cfg[i]? with
+    | none => simp [hb] at h
+    | some b =>
+      simp only [hb, Option.map_some, Option.some.injEq] at h ⊢
+      subst h; simp [List.map_map, Function.comp_def]
+  | i, j :: bs, k, l, h => by
+    unfold walkOpsB at h; unfold walkOps
+    cases hb : cfg[i]? with
+    | none => simp [hb] at h
+    | some b =>
+      simp only [hb] at h ⊢
+      by_cases hj : j ∈ b.succs
+      · simp only [hj, ↓reduceIte] at h ⊢
+        cases hw : walkOpsB cfg j bs k with
+        | none => simp [hw] at h
+        | some rest =>
+          simp only [hw, Option.map_some, Option.some.injEq] at h
+          subst h
+          rw [walkOpsB_walkOps hw]
+          simp [List.map_map, Function.comp_def]
+      · simp [hj] at h
+
+/-- A run from the entry along `bs`, stopped after `k` operations of its last
+    block, hands a protected slot's live block on where `prot` forbids it. -/
+def refutesKeep (cfg : CFG) (prot : Prot) (bs : List Nat) (k : Nat) : Bool :=
+  match walkOpsB cfg 0 bs k with
+  | some l => runHandsOn prot l JState.init
+  | none => false
+
+theorem refutesKeep_sound {cfg : CFG} {prot : Prot} {bs : List Nat} {k : Nat}
+    (h : refutesKeep cfg prot bs k = true) :
+    ∃ l : List (Nat × JOp), PathPre cfg 0 (l.map Prod.snd) ∧ runHandsOn prot l JState.init = true := by
+  unfold refutesKeep at h
+  cases hw : walkOpsB cfg 0 bs k with
+  | none => simp [hw] at h
+  | some l =>
+    simp only [hw] at h
+    exact ⟨l, walkOps_pathPre (walkOpsB_walkOps hw), h⟩
+
+example : refutesKeep [⟨[.new 0, .copy 1 0, .off 0, .sink 1], [], true⟩] [(0, [])] [] 4 = true := by
+  decide +kernel
+
+/-- A refutation witness: a double release, and a value left live at a return. -/
+example : refutesPre [⟨[.new 0, .drop 0, .dropForce 0], [], true⟩] [] 3 = true := by decide +kernel
+example : refutesRet [⟨[.new 0, .new 1], [1, 2], false⟩, ⟨[.drop 0, .drop 1], [], true⟩,
+    ⟨[.drop 0], [], true⟩] [2] = true := by decide +kernel
+
 /-! ## Witnesses -/
 
 /-- Branch-move witness (`owner_assigned_on_one_branch`): `v` and `w` allocated;
