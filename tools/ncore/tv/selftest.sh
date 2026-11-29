@@ -252,6 +252,28 @@ jmut registered_with_another_flag 'if ($0 ~ /nurl_journal_push_drop2\(ptr %r2, p
 jmut registration_missing_before_an_indirect_call 'if ($0 ~ /nurl_journal_push_drop2\(ptr %r2,/) next
   if ($0 ~ /call %Bomb @__nurl_fn\.(bomb|late)\(i64 1\)/) { n++; print "  %fp" n " = select i1 true, ptr @__nurl_fn.late, ptr @__nurl_fn.bomb"; sub(/@__nurl_fn\.(bomb|late)\(/, "%fp" n "(") }
   print'
+# AGORA-1057, which functions a panic's journal is read in: the closure
+# recover runs is bound to a name first (main, which is outside the extent,
+# was taken as inside it), outside is reached from the extent only through
+# run's indirect call, indrop only through Holder's destructor, which the
+# helper __dropif_Holder runs (no call of the core IR shows it), and handed
+# gives w to eat, a sink that may panic (eat's panic comes after it took w,
+# and eat journals what it took). The previous extractor refused handed and
+# main, and passed indrop with its registration deleted. A registration
+# deleted in any function the extent reaches is caught.
+X="$D/functions_a_recover_extent_runs.nu"
+"$NURLC" "$X" > "$TMP/x.ll" || exit 1
+"$NURLC" --emit-core "$X" > "$TMP/x.core" || exit 1
+vok '\(__nurl_fn\.handed\|__nurl_fn\.outside\|__nurl_fn\.indrop\|_nurl_main\)' "$TMP/x.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" \
+  && echo "ok: the journal's reach validates" || { echo "FAIL: handed, outside, indrop or main does not validate with the journal"; fail=1; }
+for xf in handed outside indrop; do
+  awk "/define .*@__nurl_fn\\.$xf\\(/{m=1} m && /^}/{m=0} {if (m && /nurl_journal_push_drop2/) next; print}" "$TMP/x.ll" > "$TMP/x_$xf.ll"
+  grep -q "nurl_journal_push_drop2" "$TMP/x.ll" && ! cmp -s "$TMP/x.ll" "$TMP/x_$xf.ll" || { echo "FAIL: the $xf edit did not apply"; fail=1; }
+  case "$("$NURL_CERT" tv "$TMP/x_$xf.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" -v)" in
+    *"mismatch: __nurl_fn.$xf "*) echo "ok: registration_missing_in_$xf caught" ;;
+    *) echo "FAIL: registration_missing_in_$xf not caught"; fail=1 ;;
+  esac
+done
 # flat moves b into w (`: Bomb w b`), then hands w to eat's `sink`, with
 # calls that may panic between: each edit delays a flag's clear past such a
 # call, which plain conservation accepts (each value is released once)
