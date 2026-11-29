@@ -1960,7 +1960,7 @@ def firstLetW (iw : W) : List (List W) → Option (List W)
 /-- The local binding a `: ~` cursor `y` is over, through cursors of
     cursors (`__mv_root`): bound once and given no other value, an owner of
     its own (bound from a temporary, a call, a literal or a match's
-    payload). -/
+    payload). (Its callers ask first that `y` is of a `Vec` or a `String`.) -/
 def mvRoot (c : Ctx) : Nat → Nat → Option Nat
   | 0, _ => none
   | f + 1, y =>
@@ -2375,6 +2375,25 @@ def retRhs (c : Ctx) (ws : List W) (k : Nat) : M (List (Nat × Rhs) × Rhs) := d
   let (pre, rv, _) ← rhsC c ws (some k) false
   pure (pre, rv)
 
+/-- (AGORA-1009) Variable `k` handed to parameter `j` of `callee`: a `: ~`
+    cursor over a local owner shares the owner's handle, so handed to a
+    parameter the callee does not declare `inout` (which could put another
+    value in the cursor's own slot) it is the owner handed on (`mvRoot`). -/
+def argVar (c : Ctx) (callee : CoreFn) (j k : Nat) : Nat :=
+  -- (the facts on its own `v` line first, a mutable binding of a `Vec` or a
+  -- `String`, as the translator asks them)
+  match lastVar c.rvars k with
+  | some (_, 1, fl, irty) =>
+    if !bitB fl 0 || !(startsW irty vecTyB || irty == kString) then c.var k
+    else match mvRoot c 64 k with
+      | some root =>
+        if bitB (match lastVar callee.rvars j with
+            | some (_, _, fl, _) => fl
+            | none => 0) 1 then c.var k
+        else c.var root
+      | none => c.var k
+  | _ => c.var k
+
 /-- A call's arguments (`__call`): an untracked number is a temporary of
     its own, bound around the call; one handed to a raw-string parameter
     is text, a buffer of the call's own (AGORA-994: `true`). -/
@@ -2388,7 +2407,7 @@ def argsS (c : Ctx) (callee : CoreFn) : Nat → List W → M (List (Nat × Bool)
                 else do
                   let x ← M.litTemp
                   pure (x, false))
-             else M.lift ((vref op).map fun k => (c.var k, false)))
+             else M.lift ((vref op).map fun k => (argVar c callee j k, false)))
     let as ← argsS c callee (j + 1) ops
     pure (a :: as)
 
