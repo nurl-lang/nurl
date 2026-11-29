@@ -164,6 +164,13 @@ theorem RhsT.ctxRelS {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : Entry}
       (HeldSpared.of_none (hnh _ _ (by simp [Rhs.vars]) hy hnr hyF) _ _)).trans
       (CtxRel.setE (Ex := killE .replace false y Ey) (by simp [A2.kill, hy]) (by simp [killE_mode])
         (by simp [killE_ty]) (by simp [killE_mode, hrb]) (fun h => by cases h))
+  | @takeS y Ey _ hy _ _ _ hcan _ hyF hpin =>
+    have hrb : Ey.mode ≠ .rootb := fun e => by have := hcan.ownSlot; rw [e] at this; cases this
+    have hnr : Ey.mode ≠ .region := fun h => by have := hcan.ownSlot; rw [h] at this; cases this
+    exact (CtxRel.killH hrh hyF .replace false (hpin.kills .replace false) (RegionSpared.of_ne hy hnr _ _)
+      (HeldSpared.of_none (hnh _ _ (by simp [Rhs.vars]) hy hnr hyF) _ _)).trans
+      (CtxRel.setE (Ex := killE .replace false y Ey) (by simp [A2.kill, hy]) (by simp [killE_mode])
+        (by simp [killE_ty]) (by simp [killE_mode, hrb]) (fun h => by cases h))
   | lockTake _ _ _ => exact CtxRel.refl _
   | arcClone _ _ _ => exact CtxRel.refl _
   | lockClone _ _ _ => exact CtxRel.refl _

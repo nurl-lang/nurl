@@ -99,3 +99,47 @@ is the two in one step, on one slot, which the replace bound allows.
 That nurlc's lowering of the hand-over is this step: the callee's taker
 gets the parameter's value, and the caller's slot holds the type's empty
 value after the call, on exactly the runs the callee took it.
+
+## AGORA-1054: a take out of an option's place (a run-once closure)
+
+nurlc's run-once closure: a closure whose body gives a capture away (to a
+`sink`) owns it in its environment from the closure's making, and marks it
+taken there where it gives it away (one `i1` per capture). The
+environment's drop skips a taken capture, and a later run that uses it
+stops with a clean panic where it uses it (`__clo_taken_check`, agora
+#463; RULES.md §7.5).
+
+A2 says this with an option: the environment is `.sum .int t`, `inr` of
+the capture at the literal and `inl 0` once it is taken, and the take is
+`take` on an option's place (`RhsT.takeS`, `EvalR.takeS`): out of a place
+that may be replaced (an owner, or an `inout .replace` parameter), of an
+option whose payload holds no view,
+
+- the payload moves out, as `taker`'s does (`compE`), to an owned binding;
+- the place is killed as a replace kills it and keeps `none` (`inl 0`),
+  live and holding nothing;
+- on `none` the take panics (`EvalR.takeSP`), as the mark's check does.
+
+The closure's code takes its environment `inout .replace` (an interface of
+its own, `Fn.recvMode`), so a call through it hands the environment over
+(`StmtT.callcE`, A2-envhand) and back into the package after: the package
+keeps `none`, and its drop releases nothing more. A closure never run
+keeps `inr` of its capture, which its drop releases.
+
+The proof is `take`'s with `taker`'s payload: `rhs_takeS` (A2/Steps.lean)
+is the whole value moved out (`rhs_move`), `none` assigned to the place
+(`assign_post`, `out_ownNoView`), and the payload's out made from the
+moved value's (`out_part`); every exhaustive match on `EvalR` / `RhsT`
+has the case (preservation, progress, no-leak, renaming, A3's lifts). The
+C checker decides it (`inferRhs2d`'s `.take`, `takeTyS`;
+`C.inferRhs2d_ok`), and `C/TakeSWitness.lean` checks the translated hole
+probe `closure_sinks_its_capture_called_once_runs_clean` (`once_typed`,
+`once_entry_ok`) and refuses the same code on a lent environment
+(`lent_refused`).
+
+The translation (`packages/nurl-cert/src/tolean.nu`, `__take_scan`; and
+`C.Elab.elabIR`, `takeCodeB` / `takeValsOf`) covers the first cut: one
+capture, marked taken (`CORE_VF_TAKEN`), read once, in the body's first
+statement, so taking it at the top of the body is taking it where nurlc
+gives it away. Any other run-once closure is not given this form; the
+checker refuses what the translation then writes.

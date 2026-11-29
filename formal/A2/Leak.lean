@@ -244,7 +244,7 @@ theorem covers_evalR {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (hc : Covers m)
     · refine Or.inl (Or.inr ?_)
       unfold PayAddr; rw [h1.blk]; exact hp
   | getl _ | getr _ => exact Or.inl (hc i hi)
-  | @takel y v hy | @taker y v hy =>
+  | @takel y v hy | @taker y v hy | @takeS y v hy =>
     rcases hc i hi with ⟨o', U, hU, hiU⟩ | hp
     · by_cases hoy : o' = y
       · subst hoy; unfold OwnedAt at hU; rw [hy] at hU; cases hU

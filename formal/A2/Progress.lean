@@ -154,6 +154,13 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
     obtain ⟨T, hT, hw, _⟩ := hi.own_val hy hl hcan.ownSlot
     rw [ht] at hw; cases hw
     exact ⟨_, EvalR.take hT⟩
+  | takeS hy hl ht _ hcan =>
+    -- AGORA-1054: `y` owns its option: `some` takes, `none` panics
+    obtain ⟨T, hT, hw, _⟩ := hi.own_val hy hl hcan.ownSlot
+    rw [ht] at hw
+    cases hw with
+    | inl _ => exact ⟨_, EvalR.takeSP hT⟩
+    | inr _ => exact ⟨_, EvalR.takeS hT⟩
   | moveOwn hy hl hm _ _ =>
     obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
     exact ⟨_, EvalR.moveOwn hT⟩

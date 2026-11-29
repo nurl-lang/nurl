@@ -46,6 +46,17 @@ def takeTyR : Ty → Option (Ty × Ty)
   | .dtor _ (.sum a b) => if b.holdsDtor then some (a, b) else none
   | _ => none
 
+/-- AGORA-1054: `take`'s on an option's place: the payload type `b` of an
+    option `.sum .int b` (`RhsT.takeS`). -/
+def takeTyS : Ty → Option Ty
+  | .sum .int b => some b
+  | _ => none
+
+theorem takeTyS_some {t b : Ty} (h : takeTyS t = some b) : t = .sum .int b := by
+  unfold takeTyS at h; split at h
+  · cases h; rfl
+  · cases h
+
 theorem takeTyL_some {t a b : Ty} (h : takeTyL t = some (a, b)) :
     t = .sum a b ∨ ∃ f, t = .dtor f (.sum a b) ∧ a.holdsDtor = true := by
   cases t with
@@ -129,6 +140,15 @@ def inferRhs2d (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry 
       | some (_, b) =>
         if decide (E.mode = .own) && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y then
           some (compE E b, setE (kill .replace false y Γ) y { E with live := false, dtor := false })
+        else none
+      | none => none
+    | none => none
+  | .take y => match liveE2 Γ y with
+    | some E => match takeTyS E.ty with
+      | some b =>
+        if !b.holdsView && canDoB2 E.mode .replace && !E.dbind && decide (y ∉ F) && noPinB D Γ y &&
+            dtorSafeB D Γ .replace false y then
+          some (compE E b, setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
         else none
       | none => none
     | none => none
@@ -272,6 +292,24 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
           simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
           have hty := takeTyR_some ht
           exact ⟨.taker hy hl hm hty hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd),
+            supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
+        · cases h
+      · cases h
+    · cases h
+  | take y =>
+    simp only [inferRhs2d] at h
+    split at h
+    · rename_i E0 hE0
+      obtain ⟨hy, hl⟩ := liveE2_some hE0
+      split at h
+      · rename_i b ht
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hc
+          obtain ⟨⟨⟨⟨⟨hv, hcan⟩, hdb⟩, hF⟩, hp⟩, hd⟩ := hc
+          simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+          exact ⟨.takeS hy hl (takeTyS_some ht) hv (canDoB2_sound hcan) hdb hF (noPinB_sound hs hp)
+              (dtorSafeB_sound hs hd),
             supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
         · cases h
       · cases h
