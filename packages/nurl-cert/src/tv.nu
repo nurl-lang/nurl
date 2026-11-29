@@ -924,14 +924,15 @@ $ `tv_core.nu`
         : String vk ( string_new )
         ( string_push_int vk vs )
         : i mt ( ll_map_get . meta moved_to ( string_data vk ) )
-        ? >= mt 0 {
-            : TvOp mrop @ TvOp { OP_READ mt 0 }
-            ? ! ( tv_step_abs abs mrop ) {
-                // released, or moved on: readable only if it moved on
-                ^ != ( vec_at [i] . abs sk mt ) SS_REL
-            } {}
-            ( vec_push [TvOp] ops mrop )
+        // no link (the slot was written again, or two paths disagree): the
+        // model cannot tell whether the block is still there
+        ? < mt 0 { ^ F } {}
+        : TvOp mrop @ TvOp { OP_READ mt 0 }
+        ? ! ( tv_step_abs abs mrop ) {
+            // released, or moved on: readable only if it moved on
+            ^ != ( vec_at [i] . abs sk mt ) SS_REL
         } {}
+        ( vec_push [TvOp] ops mrop )
         ^ T
     } {}
     ^ F
@@ -1006,9 +1007,12 @@ $ `tv_core.nu`
 // Does register `reg` point into memory a tracked value or slot owns? It is
 // followed back through `extractvalue`, `getelementptr`, casts, `load`,
 // `phi` and `select` (not through calls: a call's result is its own).
-@ __tv_derives_tracked TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx s reg i depth → b {
+@ __tv_derives_tracked TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx s reg ( HashMap String i ) seen i depth → b {
     ? > depth 16 { ^ T } {}
     ? ! ( ll_is_reg reg ) { ^ F } {}
+    // a register already walked adds no source (a phi cycle)
+    ? ( ll_map_has seen reg ) { ^ F } {}
+    ( ll_map_set seen reg 1 )
     ? | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) ( ll_map_has slot_idx reg ) { ^ T } {}
     : i di ( ll_map_get . pi def_idx reg )
     ? < di 0 { ^ F } {}
@@ -1022,7 +1026,7 @@ $ `tv_core.nu`
     : i nr ( vec_len [String] rgs )
     : ~ i k 0
     ~ < k nr {
-        ? ( __tv_derives_tracked pi meta slot_idx ( string_data ( vec_at [String] rgs k ) ) + depth 1 ) { ^ T } {}
+        ? ( __tv_derives_tracked pi meta slot_idx ( string_data ( vec_at [String] rgs k ) ) seen + depth 1 ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -2731,7 +2735,8 @@ $ `tv_core.nu`
                         : i nmr ( vec_len [String] mrg )
                         : ~ i mri 0
                         ~ < mri nmr {
-                            ? ( __tv_derives_tracked pinfo meta slot_idx ( string_data ( vec_at [String] mrg mri ) ) 0 ) {
+                            : ( HashMap String i ) dseen ( map_new [String i] )
+                            ? ( __tv_derives_tracked pinfo meta slot_idx ( string_data ( vec_at [String] mrg mri ) ) dseen 0 ) {
                                 ^ ( __tv_res_unsup fname `a raw free, copy or destructor call on memory a tracked value owns` )
                             } {}
                             = mri + mri 1

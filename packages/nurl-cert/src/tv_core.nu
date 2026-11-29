@@ -427,20 +427,23 @@ $ `llvm_ir.nu`
                 ~ < mi nlm {
                     : s mv ( string_data ( vec_at [String] lm mi ) )
                     ( ll_map_set moved mv 1 )
+                    // where_top: absent (-1, ll_map_get's answer) = not moved yet;
+                    // -2 = moved outside every `if`, or in two arms (no arm
+                    // protection, kept by every later move); >= 1 = the one arm.
                     : i prev_w ( ll_map_get where_top mv )
-                    ? < top_code 0 {
-                        ( ll_map_set where_top mv -1 )
-                    } {
-                        ? < prev_w 0 {
-                            ? ! ( ll_map_has where_top mv ) {
-                                ( ll_map_set where_top mv + top_code 1 )
-                            } {}
+                    ? != prev_w -2 {
+                        ? < top_code 0 {
+                            ( ll_map_set where_top mv -2 )
                         } {
-                            ? != prev_w + top_code 1 {
-                                ( ll_map_set where_top mv -1 )
-                            } {}
+                            ? == prev_w -1 {
+                                ( ll_map_set where_top mv + top_code 1 )
+                            } {
+                                ? != prev_w + top_code 1 {
+                                    ( ll_map_set where_top mv -2 )
+                                } {}
+                            }
                         }
-                    }
+                    } {}
                     = mi + mi 1
                 }
             } {}

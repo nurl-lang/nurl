@@ -266,8 +266,17 @@ $ `summaries.nu`
     : String ll_text ? ll_read ?? ( nc_read ( string_data ll_path ) ) { T x → x F → ( string_new ) } ( string_new )
     ? has_ll {
         ? ll_read {
-            : String llh ( nc_sha256_text ( string_data ll_text ) )
-            ( __vf_check t ( string_eq llh ( mj_get_str m `hashes.llvm_ir` ) ) `Program.ll hashes as recorded` `the file was changed` )
+            // every byte of the file is hashed, and the text the replay and
+            // the extraction read is all of them (no NUL ends it early)
+            ?? ( read_file_bytes ( string_data ll_path ) ) {
+                T llb → {
+                    : String llh ( bytes_to_hex ( sha256_pure llb ) )
+                    : b whole == ( vec_len [u] llb ) ( string_len ll_text )
+                    ( __vf_check t & whole ( string_eq llh ( mj_get_str m `hashes.llvm_ir` ) ) `Program.ll hashes as recorded`
+                    ? whole `the file was changed` `the file has a NUL byte` )
+                }
+                F _ → ( __vf_bad t `Program.ll hashes as recorded` `cannot read it` )
+            }
         } {
             ( __vf_bad t `Program.ll hashes as recorded` `missing` )
         }
@@ -284,6 +293,11 @@ $ `summaries.nu`
     // cross-check of its import section against the classes N.cap names;
     // for a native build with B.bind metadata, deterministic re-compile of
     // Program.ll -> object compared against hashes.object).
+    // An object binding is a binding of Program.ll: without the IR it binds
+    // nothing, and is refused rather than skipped.
+    ? & | has_obj has_build ! has_ll {
+        ( __vf_bad t `B.bind: the object binding names the LLVM IR it was compiled from` `the manifest binds an object but records no LLVM IR` )
+    } {}
     ? > ( string_len . o binary ) 0 {
         : String bwant ( mj_get_str m `hashes.binary.sha256` )
         ?? ( read_file_bytes ( string_data . o binary ) ) {
@@ -327,44 +341,51 @@ $ `summaries.nu`
             ? > ( string_len rwhy ) 0 {
                 ( __vf_bad t bind_what ( string_data rwhy ) )
             } {
-                ? & > ( string_len ll_text ) 0 > ( string_len owant ) 0 {
-                    // A directory of this run's own, so two verifies of one
-                    // bundle cannot remove each other's object.
-                    ?? ( fs_tempdir `` `nurl-cert-bind.` ) {
-                        T tdir → {
-                            : String tmp_o ( nc_join ( string_data tdir ) `bind.o` )
-                            : ( Vec String ) cargs ( vec_clone [String] bflags )
-                            ( vec_push [String] cargs ( string_from `-c` ) )
-                            ( vec_push [String] cargs ( string_from `-x` ) )
-                            ( vec_push [String] cargs ( string_from `ir` ) )
-                            ( vec_push [String] cargs ( string_from `-` ) )
-                            ( vec_push [String] cargs ( string_from `-o` ) )
-                            ( vec_push [String] cargs ( string_clone tmp_o ) )
-                            : Run br ( nc_run_stdin ( string_data bcc ) cargs ( string_data ll_text ) )
-                            : ~ b bind_ok F
-                            : ~ String bind_err ( string_new )
-                            ? & . br started == . br code 0 {
-                                ?? ( nc_sha256_file ( string_data tmp_o ) ) {
-                                    T oh → {
-                                        ? ( string_eq oh owant ) {
-                                            = bind_ok T
-                                        } {
-                                            = bind_err ( string_from `re-compiled object sha256 differs from hashes.object` )
-                                        }
-                                    }
-                                    F → { = bind_err ( string_from `compiler produced no object file` ) }
-                                }
-                            } {
-                                = bind_err ( __vf_first . br err )
-                                ? == 0 ( string_len bind_err ) { = bind_err ( string_from `compiler failed to re-compile Program.ll` ) } {}
-                            }
-                            ?? ( dir_remove_all ( string_data tdir ) ) { T _ → {} F _ → {} }
-                            ( __vf_check t bind_ok bind_what ( string_data bind_err ) )
-                        }
-                        F _ → ( __vf_bad t bind_what `cannot create a temporary directory` )
-                    }
+                // Nothing is compiled from a bundle that already failed a check
+                // (a changed Program.ll among them): the replay runs only on what
+                // verify has accepted so far.
+                ? > . t bad 0 {
+                    ( __vf_bad t bind_what `not replayed: an earlier check failed` )
                 } {
-                    ( __vf_bad t bind_what `missing Program.ll or invalid build metadata` )
+                    ? & > ( string_len ll_text ) 0 > ( string_len owant ) 0 {
+                        // A directory of this run's own, so two verifies of one
+                        // bundle cannot remove each other's object.
+                        ?? ( fs_tempdir `` `nurl-cert-bind.` ) {
+                            T tdir → {
+                                : String tmp_o ( nc_join ( string_data tdir ) `bind.o` )
+                                : ( Vec String ) cargs ( vec_clone [String] bflags )
+                                ( vec_push [String] cargs ( string_from `-c` ) )
+                                ( vec_push [String] cargs ( string_from `-x` ) )
+                                ( vec_push [String] cargs ( string_from `ir` ) )
+                                ( vec_push [String] cargs ( string_from `-` ) )
+                                ( vec_push [String] cargs ( string_from `-o` ) )
+                                ( vec_push [String] cargs ( string_clone tmp_o ) )
+                                : Run br ( nc_run_stdin ( string_data bcc ) cargs ( string_data ll_text ) )
+                                : ~ b bind_ok F
+                                : ~ String bind_err ( string_new )
+                                ? & . br started == . br code 0 {
+                                    ?? ( nc_sha256_file ( string_data tmp_o ) ) {
+                                        T oh → {
+                                            ? ( string_eq oh owant ) {
+                                                = bind_ok T
+                                            } {
+                                                = bind_err ( string_from `re-compiled object sha256 differs from hashes.object` )
+                                            }
+                                        }
+                                        F → { = bind_err ( string_from `compiler produced no object file` ) }
+                                    }
+                                } {
+                                    = bind_err ( __vf_first . br err )
+                                    ? == 0 ( string_len bind_err ) { = bind_err ( string_from `compiler failed to re-compile Program.ll` ) } {}
+                                }
+                                ?? ( dir_remove_all ( string_data tdir ) ) { T _ → {} F _ → {} }
+                                ( __vf_check t bind_ok bind_what ( string_data bind_err ) )
+                            }
+                            F _ → ( __vf_bad t bind_what `cannot create a temporary directory` )
+                        }
+                    } {
+                        ( __vf_bad t bind_what `missing Program.ll or invalid build metadata` )
+                    }
                 }
             }
         } {}

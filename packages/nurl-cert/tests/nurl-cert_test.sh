@@ -1850,6 +1850,9 @@ expect_fail "Phase D tamper: coverage.functions rows' names swapped" "coverage.f
 BB_MANIFEST=""
 if [ "$WIN" = 1 ]; then
     echo "  SKIP  B.bind via nurl.sh --certify (Unix driver only)"
+elif case "$(uname -m)" in x86_64 | amd64) false ;; *) true ;; esac; then
+    # nurl.sh binds the object only where nurlc runs with no target switch
+    echo "  SKIP  B.bind via nurl.sh --certify (object binding is x86-64 only: nurl.sh, NURLC_CPU)"
 else
     BB="$TMP/bbind"; mkdir -p "$BB"
     cp tools/ncore/certify/vec_push_len.nu "$BB/vpl.nu"
@@ -1883,6 +1886,10 @@ else
         rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"
         edit_manifest 'm["build"]["flags"] = m["build"]["flags"] + ["-Xclang", "-load"]'
         expect_fail "B.bind tamper: -Xclang with another switch" "build.flags has a switch verify does not replay" --binary "$BB/vpl"
+        # a changed Program.ll is not compiled at all: the replay only runs on
+        # a bundle that passed every earlier check
+        rm -rf "$P/w"; cp -r "$BB/vpl.cert" "$P/w"; printf '\n; changed\n' >> "$P/w/Program.ll"
+        expect_fail "B.bind tamper: Program.ll changed, not replayed" "B.bind: re-compiling Program.ll reproduces hashes.object byte for byte: not replayed" --binary "$BB/vpl"
     fi
 fi
 
