@@ -87,6 +87,9 @@ $ `tv_core.nu`
     ( HashMap String i ) root_cache
     // frame_ptrtoint: 1-element handle [0 = uncomputed, 1 = computing/true, 2 = false]
     ( Vec i ) fpti_state
+    // 1-element handle: how many times a walk met a register already on its
+    // path (a cycle); a result computed with no such meeting is exact and cached
+    ( Vec i ) cyc_hits
 }
 
 @ __tv_ptr_root TvPtrInfo pi s p ( Vec String ) seen → i {
@@ -98,9 +101,13 @@ $ `tv_core.nu`
     : i ns ( vec_len [String] seen )
     : ~ i si 0
     ~ < si ns {
-        ? ( nc_is ( vec_at [String] seen si ) p ) { ^ 3 } {}
+        ? ( nc_is ( vec_at [String] seen si ) p ) {
+            ( vec_set [i] . pi cyc_hits 0 + ( vec_at [i] . pi cyc_hits 0 ) 1 )
+            ^ 3
+        } {}
         = si + si 1
     }
+    : i hits0 ( vec_at [i] . pi cyc_hits 0 )
     : ( Slice u ) pt ( slice_of_str p )
     // Not starting with `%`: global / constant / null -> "other" (1)
     ? != ( slice_byte pt 0 ) 37 {
@@ -234,8 +241,10 @@ $ `tv_core.nu`
         }
     }
     : ?String _pop ( vec_pop [String] seen )
-    // Only cache when we didn't hit a cycle
-    ? == ( vec_len [String] seen ) 0 {
+    // Cache every result whose walk met no cycle (an intermediate one too: a
+    // chain of definitions each naming the previous twice is then linear,
+    // not exponential); one that met a cycle stays uncached
+    ? == ( vec_at [i] . pi cyc_hits 0 ) hits0 {
         ( ll_map_set . pi root_cache p res )
     } {}
     ^ res
@@ -966,6 +975,13 @@ $ `tv_core.nu`
     ^ ( ll_map_has . meta kept ( string_data k ) )
 }
 
+// The slot virtual slot `vs`'s value moved into (`moved_to`), or -1.
+@ __tv_moved_slot_of TvMeta meta i vs → i {
+    : String vk ( string_new )
+    ( string_push_int vk vs )
+    ^ ( ll_map_get . meta moved_to ( string_data vk ) )
+}
+
 // Forget every `moved_to` link into slot `si` (it is written again), and
 // that a callee kept its value.
 @ __tv_moved_forget TvMeta meta i si → v {
@@ -1204,8 +1220,10 @@ $ `tv_core.nu`
 
     : ( Vec i ) fpti_v ( vec_new [i] )
     ( vec_push [i] fpti_v 0 )
+    : ( Vec i ) cyc_v ( vec_new [i] )
+    ( vec_push [i] cyc_v 0 )
     : TvPtrInfo pinfo @ TvPtrInfo {
-        local params_map def_idx def_rhs all_lines pti_srcs pti_unk ( map_new [String i] ) fpti_v
+        local params_map def_idx def_rhs all_lines pti_srcs pti_unk ( map_new [String i] ) fpti_v cyc_v
     }
 
     // D0d: check never-moved temporaries
@@ -2102,6 +2120,10 @@ $ `tv_core.nu`
                         ? ( ll_map_has . meta reg_maybe ( string_data . mc1 src ) ) { ( ll_map_set . meta reg_maybe res 1 ) } {}
                     } {
                         ? & == kv 1 == fl 1 {
+                            // the clone reads its source: it must still be there
+                            ? ! ( __tv_use_read abs ops meta ( string_data . mc1 src ) ) {
+                                ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
+                            } {}
                             : i vr ( __tv_get_vslot vslot_map total_slots res abs )
                             : TvOp nop @ TvOp { OP_NEW vr 0 }
                             ( vec_push [TvOp] ops nop )
@@ -2128,6 +2150,9 @@ $ `tv_core.nu`
                     ( ll_map_del . meta reg_slot res )
                     ( ll_map_del . meta reg_maybe res )
                     ? == fl 1 {
+                        ? ! ( __tv_use_read abs ops meta ( string_data . mc0 src ) ) {
+                            ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
+                        } {}
                         : i vr ( __tv_get_vslot vslot_map total_slots res abs )
                         : TvOp nop @ TvOp { OP_NEW vr 0 }
                         ( vec_push [TvOp] ops nop )
@@ -2985,6 +3010,11 @@ $ `tv_core.nu`
                                     ? == sk SS_LENT {
                                         ^ ( __tv_res_mis fname `returns a parameter it only borrows as its own` )
                                     } {}
+                                    // a value that moved into a slot: returning it hands on
+                                    // what that slot holds, which the model does not follow
+                                    ? & == sk SS_CLEARED >= ( __tv_moved_slot_of meta vs ) 0 {
+                                        ^ ( __tv_res_unsup fname `returns a value it moved into a slot` )
+                                    } {}
                                     ? | == sk SS_REL >= ( tv_ss_grp abs vs ) 0 {
                                         : TvOp sop @ TvOp { OP_SINK vs 0 }
                                         ( vec_push [TvOp] ops sop )
@@ -3094,7 +3124,11 @@ $ `tv_core.nu`
                     ? & >= vs 0 & >= ( tv_ss_grp abs vs ) 0 ! ( tv_has_other_grp abs vs ( tv_ss_grp abs vs ) ) {
                         ^ ( __tv_res_unsup fname `a cleared value used where its hand-on is not read` )
                     } {}
-                    // A phi only forwards; any other use reads the value.
+                    // A phi forwarding a tracked value: its result would be one
+                    // more name of the block that the model does not follow.
+                    ? & >= vs 0 ( string_starts_with ( string_trim rhs ) `phi ` ) {
+                        ^ ( __tv_res_unsup fname `a tracked value forwarded through a phi` )
+                    } {}
                     ? ! ( string_starts_with ( string_trim rhs ) `phi ` ) {
                         ? ! ( __tv_use_read abs ops meta rn ) {
                             ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )
