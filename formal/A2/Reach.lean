@@ -425,6 +425,11 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
   | getr hv => exact ⟨pkgFns_lend ((h.slot hv).child Child.inr), h⟩
   | takel hv => exact ⟨(h.slot hv).child Child.inl, h.set (fun _ e => by cases e)⟩
   | taker hv => exact ⟨(h.slot hv).child Child.inr, h.set (fun _ e => by cases e)⟩
+  | takeS hv =>
+    -- AGORA-1054: the payload is the option's; the place keeps `inl 0`
+    refine ⟨(h.slot hv).child Child.inr, h.set (fun V e => ?_)⟩
+    cases e
+    exact pkgFns_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc with | inl => exact pkgFns_int A 0)
   | pack h1 =>
     obtain ⟨hv, hm1⟩ := h1.fns h
     refine ⟨pkgFns_of_children (fun fs te ms e cs he => ?_) (fun e hc => ?_), hm1⟩

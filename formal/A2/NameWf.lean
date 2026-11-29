@@ -274,6 +274,23 @@ theorem RhsT.names {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
       (fun _ _ d hd => by simp [Entry.vdeps, hos] at hd)
       (fun _ _ d hd => by simp [Entry.vdeps, hos] at hd),
       fun _ _ => own_named (hN.keeps' hk), ⟨[], hk⟩⟩
+  | @takeS y Ey b hy hl hty hhv hcan _ _ _ _ =>
+    -- AGORA-1054: `y` keeps `none`, which holds nothing (`take`'s); the
+    -- payload holds what `y` held (`taker`'s)
+    have hos := hcan.ownSlot
+    have hk : Keeps Γ (A2.setE (A2.kill .replace false y Γ) y ⟨Ey.ty, Ey.mode, true, [], [], false, false, false, false⟩) [] :=
+      ((Keeps.refl Γ []).kill _ _ _).setE fun E0 h0 => by
+        rw [hy] at h0; cases h0
+        exact ⟨rfl, rfl, fun _ _ => ⟨rfl, rfl, hos, by rw [hty]; simpa [Ty.holdsView] using hhv⟩⟩
+    have hH := (hn y Ey hy hl (Or.inl (by rw [hty]; simp))).held.keeps' hk
+    refine ⟨hn.replaced (fun Ex h => by rw [hy] at h; cases h; exact ⟨rfl, rfl⟩)
+      (fun _ _ d hd => by simp [Entry.vdeps, hos] at hd)
+      (fun _ _ d hd => by simp [Entry.vdeps, hos] at hd), fun _ _ => ?_, ⟨[], hk⟩⟩
+    cases b <;> first
+      | exact fun _ h => by cases h
+      | exact own_named hH
+      | exact own_named (hH.sub (ownHeld_sub _ _ _))
+      | (show DepsNamed _ (Ey.held ++ Ey.held); exact hH.append hH)
   | copyRoot hy hl hm =>
     have hN := hn _ _ hy hl (Or.inr hm)
     exact ⟨hn, fun _ _ => by

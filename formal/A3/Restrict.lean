@@ -203,6 +203,8 @@ theorem EvalR.restrict {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {a2 
   | takelP hy => exact ⟨_, .takelP hy, trivial⟩
   | taker hy => exact ⟨_, .taker hy, rfl, rfl, rfl⟩
   | takerP hy => exact ⟨_, .takerP hy, trivial⟩
+  | takeS hy => exact ⟨_, .takeS hy, rfl, rfl, rfl⟩
+  | takeSP hy => exact ⟨_, .takeSP hy, trivial⟩
   | pack h1 => exact ⟨_, .pack (TakeVal.restrict h1 a2), rfl, rfl, rfl⟩
   | arcNew h1 hfr => exact ⟨_, .arcNew (TakeVal.restrict h1 a2) hfr, rfl, rfl, rfl⟩
   | lockNew h1 hfr hck => exact ⟨_, .lockNew (TakeVal.restrict h1 a2) hfr hck, rfl, rfl, rfl⟩

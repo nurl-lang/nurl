@@ -39,6 +39,31 @@ theorem MInv.own_val {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry}
   rw [hm] at hso; subst hso
   exact ⟨T, hsl, hwf T rfl, hv⟩
 
+/-- AGORA-1054: a place a `take` may empty (`canDo .replace`) is an owner
+    at run time, so it holds what its type says: a `Vec`'s holds no option
+    payload (`RhsT.take` meets no `EvalR.takeS`), an option's no `Vec` node
+    (`RhsT.takeS` meets no `EvalR.take`). -/
+theorem MInv.take_vec_inr {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {t : Ty}
+    (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t) (hcan : canDo E.mode .replace)
+    {o : Bool} {v : Val} (hT : m.st y = some ⟨o, some (.inr v)⟩) : False := by
+  have hm : E.mode = .own := by
+    rcases hcan with h | ⟨b', h, _⟩
+    · exact h
+    · exact absurd h (hi.noInout y E b' hy)
+  obtain ⟨T, hT', hw, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
+  rw [hT] at hT'; cases hT'; rw [hty] at hw; cases hw
+
+theorem MInv.takeS_node {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {b : Ty}
+    (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .sum .int b) (hcan : canDo E.mode .replace)
+    {o : Bool} {u : Ty} {c d : Nat} {es : List Val} (hT : m.st y = some ⟨o, some (.node u c d es)⟩) :
+    False := by
+  have hm : E.mode = .own := by
+    rcases hcan with h | ⟨b', h, _⟩
+    · exact h
+    · exact absurd h (hi.noInout y E b' hy)
+  obtain ⟨T, hT', hw, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
+  rw [hT] at hT'; cases hT'; rw [hty] at hw; cases hw
+
 theorem MInv.bor_val {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) (hm : E.mode.ownSlot = false) :
     ∃ v, m.st y = some ⟨false, some v⟩ ∧ ValOK m E.ty v E.path E.held := by
