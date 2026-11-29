@@ -1292,10 +1292,11 @@ def Stmt.src : Stmt → Bool
 /-- Agora #871: `s` is about to take an exit that leaves `n` blocks besides
     the ones inside `s`: an `exit` at the head of the sequences it is in,
     inside the run-time scopes and blocks it leaves on its way.  `e` is what
-    the exit leaves behind: the scopes' frames, each around the next one's,
-    the innermost around `skip` — their ends, to run innermost first.  The
-    rest of each sequence is dropped (it does not run), and so are the
-    blocks inside (they are left). -/
+    the exit leaves behind: the scopes' frames (and an element's, `give`:
+    AGORA-1058), each around the next one's, the innermost around `skip` —
+    their ends, to run innermost first.  The rest of each sequence is
+    dropped (it does not run), and so are the blocks inside (they are
+    left). -/
 inductive ExitAt : Stmt → Nat → Stmt → Prop
   | exit {n : Nat} : ExitAt (.exit n) n .skip
   | seq {a b e : Stmt} {n : Nat} : ExitAt a n e → ExitAt (.seq a b) n e
@@ -1411,8 +1412,8 @@ inductive Step (P : Prog) : Mem → Stmt → Res → Prop
       integer binding, as `vec_pop` takes it), and the body runs in `x`'s
       scope, in the element's frame (`give`); after it, and on an exit that
       leaves the body (AGORA-1058), `x`'s value goes back in at index `n`
-      (`insert`), and the scope ends.  The runtime passes a pointer to the element in place;
-      `StmtT.withElem`'s premises make the two agree.  A panic in the body
+      (`insert`), and the scope ends.  The runtime passes a pointer to the
+      element in place; `StmtT.withElem`'s premises make the two agree.  A panic in the body
       drops `x`'s value with the scope, as everything the unwinding leaves
       is dropped: `v`'s too, before anything reads it. -/
   | withElem {m : Mem} {v x : Var} {i : Expr} {s : Stmt} {t : Ty} {c d n : Nat} {es : List Val}
