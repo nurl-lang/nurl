@@ -252,6 +252,64 @@ jmut registered_with_another_flag 'if ($0 ~ /nurl_journal_push_drop2\(ptr %r2, p
 jmut registration_missing_before_an_indirect_call 'if ($0 ~ /nurl_journal_push_drop2\(ptr %r2,/) next
   if ($0 ~ /call %Bomb @__nurl_fn\.(bomb|late)\(i64 1\)/) { n++; print "  %fp" n " = select i1 true, ptr @__nurl_fn.late, ptr @__nurl_fn.bomb"; sub(/@__nurl_fn\.(bomb|late)\(/, "%fp" n "(") }
   print'
+# AGORA-1057, which functions a panic's journal is read in: the closure
+# recover runs is bound to a name first (main, which is outside the extent,
+# was taken as inside it), outside is reached from the extent only through
+# run's indirect call, indrop only through Holder's destructor, which the
+# helper __dropif_Holder runs (no call of the core IR shows it), and handed
+# gives w to eat, a sink that may panic (eat's panic comes after it took w,
+# and eat journals what it took). The previous extractor refused handed and
+# main, and passed indrop with its registration deleted. A registration
+# deleted in any function the extent reaches is caught.
+X="$D/functions_a_recover_extent_runs.nu"
+"$NURLC" "$X" > "$TMP/x.ll" || exit 1
+"$NURLC" --emit-core "$X" > "$TMP/x.core" || exit 1
+vok '\(__nurl_fn\.handed\|__nurl_fn\.outside\|__nurl_fn\.indrop\|_nurl_main\)' "$TMP/x.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" \
+  && echo "ok: the journal's reach validates" || { echo "FAIL: handed, outside, indrop or main does not validate with the journal"; fail=1; }
+# (AGORA-1057 review) run's indirect call made `call fastcc`, and outside's
+# registration deleted: the call's type is read past its calling convention
+awk '/define .*@__nurl_fn\.run\(/{r=1} r && /^}/{r=0} /define .*@__nurl_fn\.outside\(/{m=1} m && /^}/{m=0}
+  { if (r && /call void %r0\(/) sub(/call void %r0\(/, "call fastcc void %r0("); if (m && /nurl_journal_push_drop2/) next; print }' "$TMP/x.ll" > "$TMP/x_fastcc.ll"
+grep -q "call fastcc void %r0(" "$TMP/x_fastcc.ll" || { echo "FAIL: the fastcc edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/x_fastcc.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" -v)" in
+  *"mismatch: __nurl_fn.outside "*) echo "ok: registration_missing_behind_a_fastcc_indirect_call caught" ;;
+  *) echo "FAIL: registration_missing_behind_a_fastcc_indirect_call not caught"; fail=1 ;;
+esac
+# (AGORA-1057 review) a dispatch clone of outside (`outside.x86v3`, nurlc's
+# CPU dispatch) with its registration deleted: a clone runs where its
+# function does, so its body is checked under the journal too
+awk '/define .*@__nurl_fn\.outside\(/{m=1; buf=""} m { buf = buf $0 "\n" } { print }
+  m && /^}/ { m=0; c=buf; sub(/@__nurl_fn\.outside\(/, "@__nurl_fn.outside.x86v3(", c); n=split(c, L, "\n"); print ""
+    for (i=1;i<n;i++) if (L[i] !~ /nurl_journal_push_drop2/) print L[i] }' "$TMP/x.ll" > "$TMP/x_clone.ll"
+grep -q "define .*@__nurl_fn.outside.x86v3(" "$TMP/x_clone.ll" || { echo "FAIL: the clone edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/x_clone.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" -v)" in
+  *"mismatch: __nurl_fn.outside.x86v3 "*) echo "ok: registration_missing_in_a_dispatch_clone caught" ;;
+  *) echo "FAIL: registration_missing_in_a_dispatch_clone not caught"; fail=1 ;;
+esac
+# (AGORA-1057 review) indrop reached only through a call spelled with a
+# tab after `call`, its registration deleted: the scans read `call` as the
+# call parser does. (a) hold hands __dropif_Holder to the runtime, which
+# runs it; (b) __dropif_Holder calls the destructor through a pointer.
+xjm() {  # xjm <name> <awk program over x.ll>: indrop's registration must be caught
+  awk "/define .*@__nurl_fn\\.indrop\\(/{m=1} m && /^}/{m=0} { if (m && /nurl_journal_push_drop2/) next; $2 }" "$TMP/x.ll" > "$TMP/x_$1.ll"
+  grep -qP "call\tvoid" "$TMP/x_$1.ll" || { echo "FAIL: the $1 edit did not apply"; fail=1; }
+  case "$("$NURL_CERT" tv "$TMP/x_$1.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" -v)" in
+    *"mismatch: __nurl_fn.indrop "*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1 not caught"; fail=1 ;;
+  esac
+}
+xjm registration_missing_behind_a_tab_spelled_runtime_callback \
+  'if ($0 ~ /define .*@__nurl_fn\.hold\(/) h=1; if (h && $0 ~ /^}/) h=0; if (h && $0 ~ /call void @__dropif_Holder\(/) { print "  call\tvoid @nurl_vec_drop(i8* null, ptr @__dropif_Holder, i64 0)"; next } print'
+xjm registration_missing_behind_a_tab_spelled_indirect_call_in_a_helper \
+  'if ($0 ~ /define .*@__dropif_Holder\(/) h=1; if (h && $0 ~ /^}/) h=0; if (h && $0 ~ /call void @__nurl_fn.drop__Holder\(/) { print "  %fp = select i1 true, ptr @__nurl_fn.drop__Holder, ptr null"; print "  call\tvoid %fp(%Holder %v)"; next } print'
+for xf in handed outside indrop; do
+  awk "/define .*@__nurl_fn\\.$xf\\(/{m=1} m && /^}/{m=0} {if (m && /nurl_journal_push_drop2/) next; print}" "$TMP/x.ll" > "$TMP/x_$xf.ll"
+  grep -q "nurl_journal_push_drop2" "$TMP/x.ll" && ! cmp -s "$TMP/x.ll" "$TMP/x_$xf.ll" || { echo "FAIL: the $xf edit did not apply"; fail=1; }
+  case "$("$NURL_CERT" tv "$TMP/x_$xf.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" -v)" in
+    *"mismatch: __nurl_fn.$xf "*) echo "ok: registration_missing_in_$xf caught" ;;
+    *) echo "FAIL: registration_missing_in_$xf not caught"; fail=1 ;;
+  esac
+done
 # flat moves b into w (`: Bomb w b`), then hands w to eat's `sink`, with
 # calls that may panic between: each edit delays a flag's clear past such a
 # call, which plain conservation accepts (each value is released once)
@@ -673,6 +731,23 @@ bmut value_cloned_after_its_release "a value cloned after it may have been relea
   'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print; print "  %q2 = call %String @__nurl_cloneif_String(i1 true, %String %q1)"; next } print'
 bmut a_tracked_value_through_a_phi "a tracked value forwarded through a phi" \
   'if ($0 ~ /^  br i1 /) print "  %q1 = load %String, %String* " BS; if ($0 == "end_3:") { print; print "  %ph = phi %String [ %q1, %then_1 ], [ %q1, %else_2 ]"; next } print'
+# (AGORA-1057 review) a bool read back from an aggregate whose field a
+# newer insertvalue replaced: the element at 0,0 is false, though the older
+# insertion at 0,0 put true. Read as true, the branch pruned the arm that
+# releases s a second time.
+bmut a_bool_read_through_an_insertion_a_newer_one_replaced mismatch \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %xi = insertvalue { i1 } poison, i1 false, 0"; print "  %xa = insertvalue { { i1 } } poison, i1 true, 0, 0"
+     print "  %xb = insertvalue { { i1 } } %xa, { i1 } %xi, 0"; print "  %xt = extractvalue { { i1 } } %xb, 0, 0"; print "  br i1 %xt, label %xok, label %xbad"
+     print "xbad:"; print; print "  br label %xok"; print "xok:" } print'
+# (AGORA-1057 review) a raw free of the buffer of a call's result that was
+# stored into s, in a later block: the guard's walk does not go through the
+# call, and the result's register names s's memory (s is released again)
+bmut raw_free_of_a_stored_call_result_in_a_later_block "a raw free, copy or destructor call on memory a tracked value owns" \
+  'if ($0 ~ /^  br i1 /) print "  %q3 = extractvalue %String %r2, 0"; print; if ($0 == "then_1:") print "  call void @nurl_free(i8* %q3)"'
+# (AGORA-1057 review) s released a second time by a call spelled with a
+# tab after `call`: the call parser reads it, so the line's kind must too
+bmut released_again_by_a_tab_spelled_call mismatch \
+  'if ($0 ~ /call void @__dropif_String\(/) { l = $0; sub(/call void/, "call\tvoid", l); print l } print'
 # A memory copy through a pointer of a 17-edge phi cycle that starts at a
 # global derives from no tracked memory: validated (the derivation walk
 # stops at a register it has seen). The same copy through a chain of 20

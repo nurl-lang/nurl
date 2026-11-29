@@ -228,6 +228,452 @@ $ `llvm_ir.nu`
     ^ o
 }
 
+// A function's key in the reach: its core IR name for a core function
+// (`__nurl_fn.f` → `f`, `_nurl_main` → `main`, and a clone of nurlc's CPU
+// dispatch, `f.base` / `f.x86v3` / `f.tier`, is `f`), else its LLVM name.
+@ __tv_fn_key String nm ( HashMap String i ) fn_idx → String {
+    : ~ String core ( string_clone nm )
+    ? ( string_starts_with nm `__nurl_fn.` ) { = core ( string_substr nm 10 - ( string_len nm ) 10 ) } {}
+    ? ( nc_is nm `_nurl_main` ) { = core ( string_from `main` ) } {}
+    ? ( ll_map_has fn_idx ( string_data core ) ) { ^ core } {}
+    : i dot ( __tv_last_dot core )
+    ? > dot 0 {
+        : String pre ( string_substr core 0 dot )
+        ? ( ll_map_has fn_idx ( string_data pre ) ) { ^ pre } {}
+    } {}
+    ^ ( string_clone nm )
+}
+
+// The module's functions whose address is taken (by key, core or not):
+// named in the LLVM text other than as the callee of a call or in a
+// `define` / `declare` (in a global, a vtable, an `insertvalue`, a
+// `store`, a call's argument). Only such a function can be run through a
+// pointer: a closure, a dyn method, a function handed to the runtime.
+//
+// The LLVM call graph goes into `g`, by key, for every function the
+// module defines: its direct calls, and each function whose address a
+// call hands to a callee that is not a core function (the runtime's
+// `nurl_vec_drop` runs the `drop_ptr__T` it is given) or that has no
+// direct callee. A helper nurlc emits (`__dropif_T` runs `drop__T`) is
+// in it, so the reach of a recover extent follows the code it runs that
+// the core IR does not show (AGORA-1057).
+: TvLg {
+    ( HashMap String i ) id
+    ( Vec String ) name
+    ( Vec b ) defined
+    ( Vec ( Vec i ) ) out
+    // (the function that last added an edge to each key: one edge each)
+    ( Vec i ) mark
+    // the LLVM names of the dispatch clones (`f.x86v3`) and their keys' ids
+    ( Vec String ) clone_raw
+    ( Vec i ) clone_id
+}
+
+@ __tv_lg_new → TvLg {
+    ^ @ TvLg { ( map_new [String i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) }
+}
+
+@ __tv_lg_id inout TvLg g String key → i {
+    : i e ( ll_map_get . g id ( string_data key ) )
+    ? >= e 0 { ^ e } {}
+    : i k ( vec_len [String] . g name )
+    ( ll_map_set . g id ( string_data key ) k )
+    ( vec_push [String] . g name ( string_clone key ) )
+    ( vec_push [b] . g defined F )
+    ( vec_push [( Vec i )] . g out ( vec_new [i] ) )
+    ( vec_push [i] . g mark -1 )
+    ^ k
+}
+
+@ __tv_lg_edge inout TvLg g i from i to → v {
+    ? != ( vec_at [i] . g mark to ) from {
+        ( vec_set [i] . g mark to from )
+        ( vec_push [i] ( vec_at [( Vec i )] . g out from ) to )
+    } {}
+}
+
+@ __tv_addr_taken s ll_text ( HashMap String i ) fn_idx inout TvLg g → ( Vec String ) {
+    : ( Slice u ) t ( slice_of_str ll_text )
+    : i n ( slice_len [u] t )
+    // the functions the module defines first, by their LLVM names (a name
+    // that is none of them, a global's or a declaration's, gets no key)
+    : ( HashMap String i ) raw ( map_new [String i] )
+    : ~ i a 0
+    ~ < a n {
+        : ~ i z a
+        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
+        ? ( ll_at t a `define ` ) {
+            : ~ i k a
+            ~ & < k z != ( slice_byte t k ) 64 { = k + k 1 }
+            : ~ i e + k 1
+            ~ & < e z ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
+            ? > e + k 1 {
+                : String nm ( string_new )
+                ( string_push_window nm t + k 1 - e + k 1 )
+                : String fk ( __tv_fn_key nm fn_idx )
+                : i kid ( __tv_lg_id g fk )
+                ( vec_set [b] . g defined kid T )
+                ( ll_map_set raw ( string_data nm ) kid )
+                // a core function's body under another LLVM name: a clone
+                ? & ( ll_map_has fn_idx ( string_data fk ) ) == 0 ( nurl_str_eq ( string_data ( tv_ll_name ( string_data fk ) ) ) ( string_data nm ) ) {
+                    ( vec_push [String] . g clone_raw ( string_clone nm ) )
+                    ( vec_push [i] . g clone_id kid )
+                } {}
+            } {}
+        } {}
+        = a + z 1
+    }
+    : ( Vec i ) refs ( vec_new [i] )
+    : ( Vec b ) in_refs ( vec_new [b] )
+    : ~ i ii 0
+    ~ < ii ( vec_len [String] . g name ) { ( vec_push [b] in_refs F ) = ii + ii 1 }
+    : ( Vec i ) line_refs ( vec_new [i] )
+    : ~ i cur_i -1
+    = a 0
+    ~ < a n {
+        : ~ i z a
+        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
+        : b is_def ( ll_at t a `define ` )
+        : b is_decl ( ll_at t a `declare ` )
+        : ~ b first T
+        : ~ b have_callee F
+        : ~ b callee_core F
+        ( vec_clear [i] line_refs )
+        : ~ i k a
+        ~ & < k z ! is_decl {
+            ? != ( slice_byte t k ) 64 { = k + k 1 } {
+                : ~ i e + k 1
+                ~ & < e z ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
+                // `@name(`: a call's callee, or a definition
+                : b called & < e z == ( slice_byte t e ) 40
+                ? > e + k 1 {
+                    : String nm ( string_new )
+                    ( string_push_window nm t + k 1 - e + k 1 )
+                    : i kid ( ll_map_get raw ( string_data nm ) )
+                    ? & is_def first {
+                        = cur_i kid
+                    } {
+                        ? called {
+                            ? & ! have_callee >= cur_i 0 {
+                                = have_callee T
+                                // (a core function is one the module defines)
+                                = callee_core & >= kid 0 ( ll_map_has fn_idx ( string_data ( vec_at [String] . g name ? >= kid 0 kid 0 ) ) )
+                            } {}
+                            ? & >= cur_i 0 >= kid 0 { ( __tv_lg_edge g cur_i kid ) } {}
+                        } {
+                            ? >= kid 0 {
+                                ? ! ( vec_at [b] in_refs kid ) {
+                                    ( vec_set [b] in_refs kid T )
+                                    ( vec_push [i] refs kid )
+                                } {}
+                                ( vec_push [i] line_refs kid )
+                            } {}
+                        }
+                    }
+                    = first F
+                } {}
+                = k e
+            }
+        }
+        // an address a call hands to a callee outside the core IR (or to
+        // no direct callee): that code may run it
+        ? & & >= cur_i 0 > ( vec_len [i] line_refs ) 0 ! is_def {
+            ? | ! have_callee ! callee_core {
+                ? ( __tv_win_call t a z ) {
+                    : i nlr ( vec_len [i] line_refs )
+                    : ~ i lr 0
+                    ~ < lr nlr { ( __tv_lg_edge g cur_i ( vec_at [i] line_refs lr ) ) = lr + lr 1 }
+                } {}
+            } {}
+        } {}
+        ? ( ll_at t a `}` ) { = cur_i -1 } {}
+        = a + z 1
+    }
+    : ( Vec String ) out ( vec_new [String] )
+    : i nrf ( vec_len [i] refs )
+    : ~ i ri 0
+    ~ < ri nrf { ( vec_push [String] out ( string_clone ( vec_at [String] . g name ( vec_at [i] refs ri ) ) ) ) = ri + ri 1 }
+    ^ out
+}
+
+// The index of the last `.` in `x`, or -1.
+@ __tv_last_dot String x → i {
+    : ( Slice u ) t ( slice_of_str ( string_data x ) )
+    : ~ i k - ( slice_len [u] t ) 1
+    ~ >= k 0 { ? == ( slice_byte t k ) 46 { ^ k } {} = k - k 1 }
+    ^ -1
+}
+
+// A coarse function-type key (AGORA-1057): the arity, and each parameter
+// and the result as its kind, read the same however attributes, linkage or
+// a calling convention are spelled around it (`fastcc void`, `noundef i64`,
+// `i64 noundef`, `ptr nocapture`): `p` a pointer, `a` an aggregate (`%T`,
+// `{ … }`, `[ … ]`, `< … >`), else its scalar word (`void`, `i64`, `double`).
+// Equal LLVM types give equal keys, so an indirect call reaches every
+// function whose key is its own: a superset of the functions it can reach.
+// A part that is none of these is `?`, and then the key is `?`: any.
+@ __tv_ty_part s ty → String {
+    : String t ( string_trim ( string_from ty ) )
+    ? == 0 ( string_len t ) { ^ ( string_from `?` ) } {}
+    // the type's outer level: what stands outside every `{ }`, `[ ]`, `< >`
+    // and `( )` (an attribute's argument), one word per space or comma
+    : ( Slice u ) tt ( slice_of_str ( string_data t ) )
+    : i n ( slice_len [u] tt )
+    : String top ( string_new )
+    : ~ b nested F
+    : ~ i depth 0
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte tt k )
+        ? | | == c 123 == c 91 | == c 60 == c 40 {
+            ? & == depth 0 != c 40 { = nested T } {}
+            = depth + depth 1
+        } {
+            ? | | == c 125 == c 93 | == c 62 == c 41 {
+                = depth - depth 1
+                ? == depth 0 { ( string_push_char top 32 ) } {}
+            } {
+                ? == depth 0 {
+                    ( string_push_char top ? | == c 44 | == c 9 == c 10 32 c )
+                } {}
+            }
+        }
+        = k + k 1
+    }
+    // a pointer: a `*` outside the brackets (`%T*`, `{ … }*`, `[4 x i8]*`)
+    // or the word `ptr`
+    ? ( string_contains top `*` ) { ^ ( string_from `p` ) } {}
+    : ( Vec String ) ws ( string_split top ` ` )
+    : i nw ( vec_len [String] ws )
+    = k 0
+    ~ < k nw {
+        : s w ( string_data ( vec_at [String] ws k ) )
+        ? != 0 ( nurl_str_eq w `ptr` ) { ^ ( string_from `p` ) } {}
+        = k + k 1
+    }
+    // an aggregate: a bracketed type, or a named `%T`
+    ? | nested ( string_contains top `%` ) { ^ ( string_from `a` ) } {}
+    = k 0
+    ~ < k nw {
+        : s w ( string_data ( vec_at [String] ws k ) )
+        : ( Slice u ) wt ( slice_of_str w )
+        : i wn ( slice_len [u] wt )
+        // `iN`
+        ? & & > wn 1 == ( slice_byte wt 0 ) 105 ( ll_is_digit ( slice_byte wt 1 ) ) {
+            : ~ i j 1
+            ~ & < j wn ( ll_is_digit ( slice_byte wt j ) ) { = j + j 1 }
+            ? == j wn { ^ ( string_from w ) } {}
+        } {}
+        ? | | | != 0 ( nurl_str_eq w `void` ) != 0 ( nurl_str_eq w `float` ) != 0 ( nurl_str_eq w `double` ) | | != 0 ( nurl_str_eq w `half` ) != 0 ( nurl_str_eq w `bfloat` ) | != 0 ( nurl_str_eq w `fp128` ) != 0 ( nurl_str_eq w `x86_fp80` ) {
+            ^ ( string_from w )
+        } {}
+        = k + k 1
+    }
+    ^ ( string_from `?` )
+}
+
+@ __tv_sig_key s ret ( Vec String ) tys → String {
+    : String o ( string_new )
+    ( string_push_int o ( vec_len [String] tys ) )
+    ( string_push_char o 124 )
+    : String rp ( __tv_ty_part ret )
+    ? != 0 ( nurl_str_eq ( string_data rp ) `?` ) { ^ ( string_from `?` ) } {}
+    ( string_push_str o ( string_data rp ) )
+    : i n ( vec_len [String] tys )
+    : ~ i k 0
+    ~ < k n {
+        : String tp ( __tv_ty_part ( string_data ( vec_at [String] tys k ) ) )
+        ? != 0 ( nurl_str_eq ( string_data tp ) `?` ) { ^ ( string_from `?` ) } {}
+        ( string_push_char o 124 )
+        ( string_push_str o ( string_data tp ) )
+        = k + k 1
+    }
+    ^ o
+}
+
+// Is there a register followed at once by `(` in bytes [a, z) of `t`?
+@ __tv_win_reg_call ( Slice u ) t i a i z → b {
+    : ~ i k a
+    ~ < k z {
+        ? == ( slice_byte t k ) 40 {
+            : ~ i j - k 1
+            ~ & >= j a ( ll_is_id_ch ( slice_byte t j ) ) { = j - j 1 }
+            ? & & >= j a < j - k 1 == ( slice_byte t j ) 37 { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Is there a call in bytes [a, z) of `t`: the word `call` or `invoke`, as
+// the call parser reads it (no identifier character on either side, so a
+// tab after it counts, and `recall` does not)?
+@ __tv_win_call ( Slice u ) t i a i z → b {
+    : ~ i k a
+    ~ < k z {
+        : i c ( slice_byte t k )
+        ? | == c 99 == c 105 {
+            : i m ? == c 99 4 6
+            ? & <= + k m z ( ll_at t k ? == c 99 `call` `invoke` ) {
+                : b pre_ok | == k a ! ( ll_is_id_ch ( slice_byte t - k 1 ) )
+                : b post_ok | == + k m z ! ( ll_is_id_ch ( slice_byte t + k m ) )
+                ? & pre_ok post_ok { ^ T } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Does `pat` occur in bytes [a, z) of `t`?
+@ __tv_win_has ( Slice u ) t i a i z s pat → b {
+    : ( Slice u ) p ( slice_of_str pat )
+    : i m ( slice_len [u] p )
+    : i c0 ( slice_byte p 0 )
+    : ~ i k a
+    ~ <= + k m z {
+        ? & == ( slice_byte t k ) c0 ( ll_at t k pat ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The result type of a `define` line: what stands between `define` and `@`,
+// past the linkage and attribute words.
+@ __tv_define_ret s line → String {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : ~ i at 7
+    ~ & < at n != ( slice_byte t at ) 64 { = at + at 1 }
+    : String mid ( ll_trim_window t 7 at )
+    ^ ( __tv_ret_words ( string_data mid ) )
+}
+
+// A result type's text with the linkage, visibility, calling-convention
+// and attribute words that may stand before it dropped: a call's and a
+// definition's read the same (AGORA-1057 review: `call fastcc void %fp()`).
+@ __tv_ret_words s mid → String {
+    : ( Vec String ) ws ( string_split ( string_from mid ) ` ` )
+    : String o ( string_new )
+    : i nw ( vec_len [String] ws )
+    : ~ b lead T
+    : ~ i k 0
+    ~ < k nw {
+        : s w ( string_data ( vec_at [String] ws k ) )
+        : b attr | | | != 0 ( nurl_str_eq w `linkonce_odr` ) != 0 ( nurl_str_eq w `internal` ) | != 0 ( nurl_str_eq w `private` ) != 0 ( nurl_str_eq w `weak` )
+        | | != 0 ( nurl_str_eq w `weak_odr` ) != 0 ( nurl_str_eq w `dso_local` ) | != 0 ( nurl_str_eq w `hidden` ) | != 0 ( nurl_str_eq w `fastcc` ) | != 0 ( nurl_str_eq w `noundef` ) == 0 ( nurl_str_len w )
+        ? ! & lead attr {
+            = lead F
+            ? > ( string_len o ) 0 { ( string_push_char o 32 ) } {}
+            ( string_push_str o w )
+        } {}
+        = k + k 1
+    }
+    ^ o
+}
+
+// For each core function, by LLVM text: the type keys of its indirect calls
+// (`ind_keys`, joined with `;`, and `?` for a call whose type is not read)
+// and of its own type (`own_key`).
+@ __tv_fn_keys s ll_text ( HashMap String i ) fn_idx ( HashMap String i ) gid ( Vec String ) own_keys ( Vec String ) ind_keys ( HashMap String i ) nocall → v {
+    : ( Slice u ) t ( slice_of_str ll_text )
+    : i n ( slice_len [u] t )
+    : ~ i a 0
+    : ~ String cur ( string_new )
+    : ~ String acc ( string_new )
+    // a module function the core IR does not have (a helper nurlc emits):
+    // with no call in its body it cannot start a panic
+    : ~ String helper ( string_new )
+    : ~ b helper_calls F
+    ~ < a n {
+        : ~ i z a
+        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
+        // only a `define`, a `}`, or a line with a call is read
+        : b is_def ( ll_at t a `define ` )
+        : b is_end & < a n == ( slice_byte t a ) 125
+        : b has_call & ! is_def ( __tv_win_call t a z )
+        // an indirect call names a register as its callee: `%x(` (a type
+        // is never followed by `(` with no space); only such a line is parsed
+        : b ind_call & has_call ( __tv_win_reg_call t a z )
+        : String l ( string_new )
+        ? | | is_def is_end ind_call { ( string_push_window l t a - z a ) } {}
+        = a + z 1
+        ? is_def {
+            : ( Vec String ) ps ( vec_new [String] )
+            : ( Vec String ) pts ( vec_new [String] )
+            : ~ b ur F
+            : String nm ( ll_parse_define ( string_data l ) ps pts ur )
+            : String core ( __tv_fn_key nm fn_idx )
+            = acc ( string_new )
+            = helper ( string_new )
+            = helper_calls F
+            ? & ! ( ll_map_has fn_idx ( string_data core ) ) ! ( string_starts_with nm `__nurl_fn.` ) { = helper ( string_clone nm ) } {}
+            // every function the module defines, a helper too (its address
+            // may be taken, and it may call through a pointer)
+            = cur ( string_clone core )
+            // (by the function's id in the call graph; a clone's is its function's)
+            : i oid ( ll_map_get gid ( string_data core ) )
+            ? >= oid 0 {
+                ? == 0 ( string_len ( vec_at [String] own_keys oid ) ) {
+                    // (a variadic one takes any number of arguments: any key)
+                    ( vec_set [String] own_keys oid ? | ur ( string_contains l `...` ) ( string_from `?` ) ( __tv_sig_key ( string_data ( __tv_define_ret ( string_data l ) ) ) pts ) )
+                } {}
+            } {}
+        } {
+            ? & > ( string_len helper ) 0 ( string_starts_with l `}` ) {
+                ? ! helper_calls { ( ll_map_set nocall ( string_data helper ) 1 ) } {}
+                = helper ( string_new )
+            } {}
+            ? & > ( string_len helper ) 0 has_call { = helper_calls T } {}
+            ? & > ( string_len cur ) 0 is_end {
+                // (a dispatch clone's calls join its function's)
+                : i pi ( ll_map_get gid ( string_data cur ) )
+                ? & >= pi 0 > ( string_len acc ) 0 {
+                    : ~ String joined ( string_clone ( vec_at [String] ind_keys pi ) )
+                    ? > ( string_len joined ) 0 { ( string_push_char joined 59 ) } {}
+                    ( string_push_str joined ( string_data acc ) )
+                    ( vec_set [String] ind_keys pi joined )
+                } {}
+                = cur ( string_new )
+                = acc ( string_new )
+            } {
+                ? & > ( string_len cur ) 0 ind_call {
+                    : LlCall c ( ll_parse_call ( string_data l ) )
+                    // a line ll_parse_call does not read (an indirect `invoke`):
+                    // its type is not read, so any address-taken function
+                    ? ! . c is_call {
+                        ? > ( string_len acc ) 0 { ( string_push_char acc 59 ) } {}
+                        ( string_push_char acc 63 )
+                    } {}
+                    ? & . c is_call ! & . c has_callee ( string_starts_with . c callee `@` ) {
+                        // an indirect call: its type, read off the call
+                        : ~ String key ( string_from `?` )
+                        ? & . c has_callee . c has_args {
+                            : i ci ( nurl_str_find ( string_data l ) `call ` )
+                            : i fi ( nurl_str_find ( string_data l ) ( string_data . c callee ) )
+                            ? & >= ci 0 > fi + ci 5 {
+                                : String ret ( string_substr l + ci 5 - fi + ci 5 )
+                                : ( Vec String ) tys ( vec_new [String] )
+                                : i na ( vec_len [String] . c raw_args )
+                                : ~ i ai 0
+                                ~ < ai na {
+                                    : String ra ( string_trim ( vec_at [String] . c raw_args ai ) )
+                                    : String lw ( ll_last_word ( string_data ra ) )
+                                    ( vec_push [String] tys ( string_substr ra 0 - ( string_len ra ) ( string_len lw ) ) )
+                                    = ai + ai 1
+                                }
+                                = key ( __tv_sig_key ( string_data ( string_trim ret ) ) tys )
+                            } {}
+                        } {}
+                        ? > ( string_len acc ) 0 { ( string_push_char acc 59 ) } {}
+                        ( string_push_str acc ( string_data key ) )
+                    } {}
+                } {}
+            }
+        }
+    }
+}
+
 // D0b/D0d: pure NURL port of tools/ncore/tvir.py — computes never-moved
 // bindings, one-arm moves, and never-moved call temporaries from `core_text`
 // and `--g` LLVM IR `g_ll_text`, populating `ctx` (and optionally returning
@@ -695,16 +1141,33 @@ $ `llvm_ir.nu`
         : ( Vec String ) clo_names ( vec_new [String] )
         : ( Vec String ) calls ( vec_at [( Vec String )] fn_calls fi )
         : i nl - ( vec_len [i] . fn wstart ) 1
+        // a variable assigned anywhere in the body names no one closure
+        : ( HashMap String i ) assigned ( map_new [String i] )
         : ~ i li 0
+        ~ < li nl {
+            : i wa ( vec_at [i] . fn wstart li )
+            ? & > - ( vec_at [i] . fn wstart + li 1 ) wa 1 ( nc_is ( vec_at [String] . fn words wa ) `assign` ) {
+                : String av ( string_from `v` )
+                ( string_push_str av ( string_data ( vec_at [String] . fn words + wa 1 ) ) )
+                ( ll_map_set assigned ( string_data av ) 1 )
+            } {}
+            = li + li 1
+        }
+        = li 0
         ~ < li nl {
             : i wa ( vec_at [i] . fn wstart li )
             : i wz ( vec_at [i] . fn wstart + li 1 )
             : i nw - wz wa
-            ? & >= nw 4 & ( nc_is ( vec_at [String] . fn words wa ) `let` ) ( nc_is ( vec_at [String] . fn words + wa 2 ) `closure` ) {
-                : String vk ( string_from `v` )
-                ( string_push_str vk ( string_data ( vec_at [String] . fn words + wa 1 ) ) )
-                ( ll_map_set clo_of ( string_data vk ) ( vec_len [String] clo_names ) )
+            : String lv ( string_from `v` )
+            ? >= nw 2 { ( string_push_str lv ( string_data ( vec_at [String] . fn words + wa 1 ) ) ) } {}
+            ? & & >= nw 4 & ( nc_is ( vec_at [String] . fn words wa ) `let` ) ( nc_is ( vec_at [String] . fn words + wa 2 ) `closure` ) ! ( ll_map_has assigned ( string_data lv ) ) {
+                ( ll_map_set clo_of ( string_data lv ) ( vec_len [String] clo_names ) )
                 ( vec_push [String] clo_names ( string_clone ( vec_at [String] . fn words + wa 3 ) ) )
+            } {}
+            // `let N use vM`: one more name of vM's closure (AGORA-1057)
+            ? & & == nw 4 & ( nc_is ( vec_at [String] . fn words wa ) `let` ) ( nc_is ( vec_at [String] . fn words + wa 2 ) `use` ) ! ( ll_map_has assigned ( string_data lv ) ) {
+                : i uc ( ll_map_get clo_of ( string_data ( vec_at [String] . fn words + wa 3 ) ) )
+                ? >= uc 0 { ( ll_map_set clo_of ( string_data lv ) uc ) } {}
             } {}
             : ~ i wi 0
             ~ < wi nw {
@@ -890,56 +1353,137 @@ $ `llvm_ir.nu`
         } {}
         = ei + ei 1
     }
-    // Compute under_recover
+    // Compute under_recover: the functions a recover extent may run (the
+    // only ones whose journal a panic reads). The roots are the closures
+    // handed to recover; when one cannot be traced to its literal, the
+    // closure run is still a function whose address is taken, so every
+    // such function is a root (AGORA-1057: the run of every function was
+    // taken before, and the journal elision nurlc rightly does outside an
+    // extent read as a mismatch). From a function reached: the core IR's
+    // calls, its LLVM body's calls (helpers nurlc emits among them) and
+    // the addresses it hands to code outside the core IR, and for an
+    // indirect call the address-taken functions of the call's type.
+    : ~ TvLg lg ( __tv_lg_new )
+    : ( Vec String ) taken ( __tv_addr_taken ll_text fn_idx lg )
+    // each defined function's own type key and its indirect calls' keys,
+    // by its id in the call graph
+    : ( Vec String ) own_keys ( vec_new [String] )
+    : ( Vec String ) ind_keys ( vec_new [String] )
+    : ~ i gki 0
+    ~ < gki ( vec_len [String] . lg name ) {
+        ( vec_push [String] own_keys ( string_new ) )
+        ( vec_push [String] ind_keys ( string_new ) )
+        = gki + gki 1
+    }
+    : ( HashMap String i ) nocall ( map_new [String i] )
+    ( __tv_fn_keys ll_text fn_idx . lg id own_keys ind_keys nocall )
+    // (a helper with no call: known, and not one that may panic)
+    : ( Vec String ) ncks ( map_keys [String i] nocall )
+    : ~ i nci 0
+    ~ < nci ( vec_len [String] ncks ) { ( ll_map_set . ctx known_fn ( string_data ( vec_at [String] ncks nci ) ) 1 ) = nci + nci 1 }
+    : ( Vec String ) work ( vec_new [String] )
     ? all_under {
-        = fi 0
-        ~ < fi nf {
-            : s fnm ( string_data . ( vec_at [CoreFn] . ir fns fi ) name )
-            ( ll_map_set . ctx under_recover fnm 1 )
-            : String lln ( tv_ll_name fnm )
-            ( ll_map_set . ctx under_recover ( string_data lln ) 1 )
-            = fi + fi 1
-        }
-    } {
-        : ( Vec String ) work ( vec_new [String] )
-        : i nr ( vec_len [String] roots )
-        : ~ i ri 0
-        ~ < ri nr {
-            ( vec_push [String] work ( string_clone ( vec_at [String] roots ri ) ) )
-            = ri + ri 1
-        }
-        ~ > ( vec_len [String] work ) 0 {
-            : String cur_w ?? ( vec_pop [String] work ) { T x → x F → ( string_new ) }
-            : s cw ( string_data cur_w )
+        : i nt ( vec_len [String] taken )
+        : ~ i ti 0
+        ~ < ti nt { ( vec_push [String] work ( string_clone ( vec_at [String] taken ti ) ) ) = ti + ti 1 }
+    } {}
+    : i nr ( vec_len [String] roots )
+    : ~ i ri 0
+    ~ < ri nr {
+        ( vec_push [String] work ( string_clone ( vec_at [String] roots ri ) ) )
+        = ri + ri 1
+    }
+    // the helpers reached (they are walked for their calls; their own
+    // journal is not the core IR's)
+    : ( HashMap String i ) helper_seen ( map_new [String i] )
+    ~ > ( vec_len [String] work ) 0 {
+        : String cur_w ?? ( vec_pop [String] work ) { T x → x F → ( string_new ) }
+        : s cw ( string_data cur_w )
+        : i idx ( ll_map_get fn_idx cw )
+        : ~ b fresh F
+        ? >= idx 0 {
             ? ! ( ll_map_has . ctx under_recover cw ) {
                 ( ll_map_set . ctx under_recover cw 1 )
                 : String lln ( tv_ll_name cw )
                 ( ll_map_set . ctx under_recover ( string_data lln ) 1 )
-                : i idx ( ll_map_get fn_idx cw )
-                ? >= idx 0 {
-                    : ( Vec String ) calls ( vec_at [( Vec String )] fn_calls idx )
-                    : i nc ( vec_len [String] calls )
-                    : ~ i ci 0
-                    ~ < ci nc {
-                        : s cal ( string_data ( vec_at [String] calls ci ) )
-                        ? ( ll_map_has fn_idx cal ) {
-                            ( vec_push [String] work ( string_from cal ) )
-                        } {}
-                        = ci + ci 1
-                    }
-                    ? ( vec_at [b] fn_ind idx ) {
-                        : ~ i j 0
-                        ~ < j nf {
-                            : String jn ( string_clone . ( vec_at [CoreFn] . ir fns j ) name )
-                            ? ( string_starts_with jn `__closure` ) {
-                                ( vec_push [String] work jn )
-                            } {}
-                            = j + j 1
-                        }
-                    } {}
-                } {}
+                = fresh T
+            } {}
+        } {
+            : i hid ( ll_map_get . lg id cw )
+            : ~ b hdef F
+            ? >= hid 0 { = hdef ( vec_at [b] . lg defined hid ) } {}
+            ? & hdef ! ( ll_map_has helper_seen cw ) {
+                ( ll_map_set helper_seen cw 1 )
+                = fresh T
             } {}
         }
+        ? fresh {
+            ? >= idx 0 {
+                : ( Vec String ) calls ( vec_at [( Vec String )] fn_calls idx )
+                : i nc ( vec_len [String] calls )
+                : ~ i ci 0
+                ~ < ci nc {
+                    : s cal ( string_data ( vec_at [String] calls ci ) )
+                    ? ( ll_map_has fn_idx cal ) {
+                        ( vec_push [String] work ( string_from cal ) )
+                    } {}
+                    = ci + ci 1
+                }
+            } {}
+            // what its LLVM body calls, and hands to code outside the core IR
+            : i li ( ll_map_get . lg id cw )
+            ? >= li 0 {
+                : ( Vec i ) lcs ( vec_at [( Vec i )] . lg out li )
+                : i nlc ( vec_len [i] lcs )
+                : ~ i lci 0
+                ~ < lci nlc {
+                    : i lc ( vec_at [i] lcs lci )
+                    ? ( vec_at [b] . lg defined lc ) { ( vec_push [String] work ( string_clone ( vec_at [String] . lg name lc ) ) ) } {}
+                    = lci + lci 1
+                }
+            } {}
+            // an indirect call (the core IR's, or one its LLVM body makes):
+            // the address-taken functions of the call's type (all of them
+            // when a call's type is not read)
+            : i ii ( ll_map_get . lg id cw )
+            : String ik ? >= ii 0 ( string_clone ( vec_at [String] ind_keys ii ) ) ( string_new )
+            : ~ b core_ind F
+            ? >= idx 0 { = core_ind ( vec_at [b] fn_ind idx ) } {}
+            ? | core_ind > ( string_len ik ) 0 {
+                : b any_ty | | == 0 ( string_len ik ) ( string_contains ik `?` ) < ii 0
+                : ( Vec String ) iks ( string_split ik `;` )
+                : i nt ( vec_len [String] taken )
+                : ~ i j 0
+                ~ < j nt {
+                    : s tn ( string_data ( vec_at [String] taken j ) )
+                    : i oi ( ll_map_get . lg id tn )
+                    : ~ b hit any_ty
+                    // (a function whose type was not read: any call may reach it)
+                    ? >= oi 0 { ? == 0 ( string_len ( vec_at [String] own_keys oi ) ) { = hit T } {} } {}
+                    ? & ! hit >= oi 0 {
+                        : s ok ( string_data ( vec_at [String] own_keys oi ) )
+                        ? != 0 ( nurl_str_eq ok `?` ) { = hit T } {}
+                        : i nk ( vec_len [String] iks )
+                        : ~ i kk 0
+                        ~ & < kk nk ! hit { ? != 0 ( nurl_str_eq ok ( string_data ( vec_at [String] iks kk ) ) ) { = hit T } {} = kk + kk 1 }
+                    } {}
+                    ? < oi 0 { = hit T } {}
+                    ? hit { ( vec_push [String] work ( string_from tn ) ) } {}
+                    = j + j 1
+                }
+            } {}
+        } {}
+    }
+    // a dispatch clone's body runs where its function does: it is checked
+    // under the journal by its own LLVM name too
+    : i ncl ( vec_len [String] . lg clone_raw )
+    : ~ i cli 0
+    ~ < cli ncl {
+        : s ck ( string_data ( vec_at [String] . lg name ( vec_at [i] . lg clone_id cli ) ) )
+        ? ( ll_map_has . ctx under_recover ck ) {
+            ( ll_map_set . ctx under_recover ( string_data ( vec_at [String] . lg clone_raw cli ) ) 1 )
+        } {}
+        = cli + cli 1
     }
     = . ctx has_may_panic T
 }

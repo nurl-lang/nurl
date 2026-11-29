@@ -324,6 +324,19 @@ $ `util.nu`
 }
 
 // Check `^[ \t]*(%[\w.]+) = ` prefix, returning reg name and setting rhs_start.
+// Where the right-hand side of `%r = …` starts, or -1: ll_lhs_reg's test,
+// with no copy of the name (a matcher asks it before it reads anything).
+@ ll_rhs_pos ( Slice u ) t → i {
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ? | >= a n != ( slice_byte t a ) 37 { ^ -1 } {}
+    : ~ i k + a 1
+    ~ & < k n ( ll_is_reg_ch ( slice_byte t k ) ) { = k + k 1 }
+    ? == k + a 1 { ^ -1 } {}
+    ? ! ( ll_at t k ` = ` ) { ^ -1 } {}
+    ^ ( ll_skip_ws t + k 3 n )
+}
+
 @ ll_lhs_reg ( Slice u ) t inout i rhs_start → ?String {
     : i n ( slice_len [u] t )
     : i a ( ll_skip_ws t 0 n )
@@ -359,6 +372,9 @@ $ `util.nu`
 }
 
 @ ll_parse_alloca s line → LlAlloca {
+    // (the opcode first: a line that is not one is answered with no copy)
+    : i rp0 ( ll_rhs_pos ( slice_of_str line ) )
+    ? | < rp0 0 ! ( ll_at ( slice_of_str line ) rp0 `alloca ` ) { ^ @ LlAlloca { 0 ( string_new ) ( string_new ) } } {}
     : ( Slice u ) t ( slice_of_str line )
     : i n ( slice_len [u] t )
     : ~ i rhs 0
@@ -397,6 +413,9 @@ $ `util.nu`
 }
 
 @ ll_parse_load s line → LlLoad {
+    // (the opcode first: a line that is not one is answered with no copy)
+    : i rp0 ( ll_rhs_pos ( slice_of_str line ) )
+    ? | < rp0 0 ! ( ll_at ( slice_of_str line ) rp0 `load ` ) { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
     : ( Slice u ) t ( slice_of_str line )
     : i n ( slice_len [u] t )
     : ~ i rhs 0
@@ -458,6 +477,10 @@ $ `util.nu`
     : i n ( slice_len [u] t )
     : ~ i p ( ll_skip_ws t 0 n )
     : ~ i rhs 0
+    // (the keyword first: no copy of the result's name for a line with no call)
+    : i rp0 ( ll_rhs_pos t )
+    : i q0 ? >= rp0 0 rp0 p
+    ? ! | | | ( ll_at t q0 `call` ) ( ll_at t q0 `tail ` ) ( ll_at t q0 `musttail ` ) ( ll_at t q0 `notail ` ) { ^ -1 } {}
     ?? ( ll_lhs_reg t rhs ) {
         T r → {
             = res_reg r
@@ -821,22 +844,27 @@ $ `util.nu`
     String base_reg
     String elt_reg
     String idx_key
+    // the element as written (a register, or a constant such as `1`)
+    String elt_word
 }
 
 @ ll_insertvalue s line → LlInsert {
+    // (the opcode first: a line that is not one is answered with no copy)
+    : i rp0 ( ll_rhs_pos ( slice_of_str line ) )
+    ? | < rp0 0 ! ( ll_at ( slice_of_str line ) rp0 `insertvalue ` ) { ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } {}
     : ( Slice u ) t ( slice_of_str line )
     : i n ( slice_len [u] t )
     : ~ i rhs 0
     : String res ?? ( ll_lhs_reg t rhs ) {
         T r → r
-        F → { ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) } }
+        F → { ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) } }
     }
     ? ! ( ll_at t rhs `insertvalue ` ) {
-        ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
+        ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
     } {}
     : ( Vec String ) ops ( ll_split_top t + rhs 12 n )
     : i no ( vec_len [String] ops )
-    ? < no 3 { ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } {}
+    ? < no 3 { ^ @ LlInsert { F ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } {}
     : String base ( ll_arg_value ( string_data ( vec_at [String] ops 0 ) ) )
     : String elt ( ll_arg_value ( string_data ( vec_at [String] ops 1 ) ) )
     : String idx ( string_new )
@@ -846,7 +874,7 @@ $ `util.nu`
         ( string_push_str idx ( string_data ( string_trim ( vec_at [String] ops k ) ) ) )
         = k + k 1
     }
-    ^ @ LlInsert { T res base elt idx }
+    ^ @ LlInsert { T res base elt idx ( ll_last_word ( string_data ( string_trim ( vec_at [String] ops 1 ) ) ) ) }
 }
 
 // Find all registers `%[\w.]+` in `text`, pushing unique occurrences onto `out`.
@@ -915,6 +943,11 @@ $ `util.nu`
 
 // Parse `define ... @name(params)`: returns function name or empty, setting
 // `params`, `ptypes`, and `unread`.
+// A `define` line: the function's name, its parameters and their types.
+@ ll_parse_define s raw ( Vec String ) params ( Vec String ) ptypes inout b unread → String {
+    ^ ( __ll_parse_define raw params ptypes unread )
+}
+
 @ __ll_parse_define s raw ( Vec String ) params ( Vec String ) ptypes inout b unread → String {
     : ( Slice u ) t ( slice_of_str raw )
     : i n ( slice_len [u] t )
