@@ -5,3 +5,7 @@
 ### Added
 
 - **formal C: the verified checker takes a `withElem` body that holds exits of its own** (AGORA-1009). `C.checkXTc` checked an element handed over (`withElem`) only with the exit-free checker, `checkStmt2Tc`, so a body holding a loop was refused although A2 types it: the loop's exits stay in the body. The new case tries `checkStmt2Tc` first, so every verdict it gave before stands. Then it checks the body with `checkXTc` itself and accepts where no exit obligation leaves the body. Its soundness case in `checkXTc_sound` takes the body's typing at the empty exit context, which is what `StmtT.withElem` asks for. No axiom is added and no statement changes.
+
+### Performance
+
+- Against main f1f2d0b49, this step costs +0.053 % instructions over the 62 certify programs (`perf stat -e instructions:u`). The verified checker's new `withElem` case is part of what the kernel instantiates at every statement; an inline version cost +0.08 %, so the case calls two helpers. Certifying nurlc itself is unchanged (79.62 G), and the summed peak memory is 0.02 % lower. AGORA-1009 as a whole stays faster than the main it started from: about −0.05 % over the certify programs and −0.5 % for nurlc.
