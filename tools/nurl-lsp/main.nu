@@ -952,8 +952,9 @@ unsafe @ __path_to_uri s path → String {
         // indexer skips it and never reads a same-named workspace file.
         ^ exact
     } {}
-    // A path that climbed out of stdlib/ is the path it leads to.
-    : s look ? ( __is_library_path rel ) ( string_data norm ) rel
+    // Any other import is searched under its normalized spelling too: a
+    // path that climbed out of stdlib/ is the path it leads to.
+    : s look ( string_data norm )
     : ~ i pass 0
     ~ < pass 2 {
         : s name ? == pass 0 ( nurl_str_cat look `` ) ( nurl_str_cat look `.nu` )
@@ -979,7 +980,7 @@ unsafe @ __path_to_uri s path → String {
         }
         ? != 0 ( nurl_str_ends rel `.nu` ) { = pass 2 } { = pass + pass 1 }
     }
-    ^ ( string_from rel )
+    ^ ( string_from look )
 }
 
 // `stdlib/…`, or `stdlib\…` as a Windows author may write it.

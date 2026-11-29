@@ -58045,6 +58045,17 @@ unsafe @ __fwd_slashes s p → s {
     ^ r
 }
 
+// `p` read as text, `\` as `/` and `.` and `..` resolved, as a string the
+// caller owns like any other. __lex_normalize's buffer is raw memory the
+// caller must free, so it is copied and freed here, as
+// __canon_import_key does with realpath's.
+unsafe @ __text_norm s p → s {
+    : s raw ( __lex_normalize ( __fwd_slashes p ) )
+    : s out ( nurl_str_cat raw `` )
+    ( nurl_free # s raw )
+    ^ out
+}
+
 // The file a library path names: the path under the selected root.
 @ __lib_join s p → s {
     : s r ( __lib_root )
@@ -117318,25 +117329,26 @@ unsafe @ __dirname s p → s {
     // library's path, so the error names where the file was looked for
     // and no other file is read in its place.
     //
-    // The path is read as text first: `\` as `/`, then `.` and `..`
-    // resolved (__lex_normalize). Only what still names `stdlib/` after
-    // that resolves in the library, so `stdlib/../x.nu` cannot reach a
-    // file beside the library's tree. Such a path is no library import:
-    // it is the path it leads to, `x.nu`, read as any other.
-    ? ( __names_lib cur ) {
-        : s nc ( __lex_normalize ( __fwd_slashes cur ) )
-        ? ( __names_lib nc ) {
-            : s lp ( __lib_join nc )
-            ? == ( nurl_file_exists lp ) 1 { ^ lp } {}
-            : i ln ( nurl_str_len nc )
-            ? & >= ln 3 & == ( nurl_str_get nc - ln 3 ) 46
-            & == ( nurl_str_get nc - ln 2 ) 110 == ( nurl_str_get nc - ln 1 ) 117
-            { ^ lp } {}
-            : s lpn ( nurl_str_cat lp `.nu` )
-            ? == ( nurl_file_exists lpn ) 1 { ^ lpn } {}
-            ^ lp
-        } { = cur nc }
-    } {}
+    // The path is classified as text: `\` read as `/`, then `.` and `..`
+    // resolved (__lex_normalize). Whatever names `stdlib/` after that is
+    // a library import, however it is spelled: `.\stdlib\x.nu` and
+    // `pkg/../stdlib/x.nu` as much as `stdlib/x.nu`. It resolves in the
+    // library, joined without any `..`. A path that names the library
+    // only before that (`stdlib/../x.nu`) cannot reach a file beside the
+    // library's tree: it is the path it leads to, `x.nu`, read as any
+    // other. Every other path keeps its spelling.
+    : s nc ( __text_norm cur )
+    ? ( __names_lib nc ) {
+        : s lp ( __lib_join nc )
+        ? == ( nurl_file_exists lp ) 1 { ^ lp } {}
+        : i ln ( nurl_str_len nc )
+        ? & >= ln 3 & == ( nurl_str_get nc - ln 3 ) 46
+        & == ( nurl_str_get nc - ln 2 ) 110 == ( nurl_str_get nc - ln 1 ) 117
+        { ^ lp } {}
+        : s lpn ( nurl_str_cat lp `.nu` )
+        ? == ( nurl_file_exists lpn ) 1 { ^ lpn } {}
+        ^ lp
+    } { ? ( __names_lib cur ) { = cur nc } {} }
     // Importer-relative first: a path that exists next to the importing
     // file resolves to THAT file, regardless of cwd. This lets a multi-
     // file package reference its own modules (`$ `verify.nu``) and have

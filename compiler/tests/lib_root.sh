@@ -100,7 +100,7 @@ fi
 
 # 5. The package's stdlib/ is not trusted: with core/vec.nu there, its
 #    raw memory used to compile as the library's.
-printf '$ `src/../stdlib/raw.nu`\n@ main → i { ^ ( peek ) }\n' > "$P/src/raw.nu"
+printf '$ `../stdlib/raw.nu`\n@ main → i { ^ ( peek ) }\n' > "$P/src/raw.nu"
 if nc raw src/raw.nu; then
     bad "the package's stdlib/ is not trusted: raw memory refused" "compiled"
 elif grep -qi 'unsafe' "$WORK/raw.err"; then
@@ -112,7 +112,7 @@ fi
 # 6. Nor named as the library where a compile names its files: such a
 #    file would read as library code to the core IR's readers.
 for flag in --emit-core --list-sources=t1050 --unsafe-report; do
-    printf '$ `src/../stdlib/safe.nu`\n@ main → i { ^ ( seven ) }\n' > "$P/src/safe.nu"
+    printf '$ `../stdlib/safe.nu`\n@ main → i { ^ ( seven ) }\n' > "$P/src/safe.nu"
     nc named "$flag" src/safe.nu
     rc=$?
     if [ $rc -eq 2 ] && grep -q 'is not a file of the selected library' "$WORK/named.err"; then
@@ -164,6 +164,19 @@ grep -q 'no such file in the library' "$WORK/nolib.err" && ! poisoned nolib \
 printf '$ `stdlib/std/../core/string.nu`\n@ main → i { ^ 0 }\n' > "$P/src/dd.nu"
 nc dd src/dd.nu && ! poisoned dd && ok "stdlib/std/../core/string.nu: the library's" \
     || bad "stdlib/std/../core/string.nu: the library's" "$(head -2 "$WORK/dd.err")"
+# What names stdlib/ once read as text is the library's, however spelled:
+# from the package's root both would reach its poisoned stdlib/ otherwise.
+printf '$ `src/../stdlib/core/string.nu`\n@ main → i { ^ 0 }\n' > "$P/src/up.nu"
+nc up src/up.nu && ! poisoned up && ok "src/../stdlib/core/string.nu: the library's" \
+    || bad "src/../stdlib/core/string.nu: the library's" "$(head -2 "$WORK/up.err")"
+# …and beside the importer: src/foo/ exists and so does src/stdlib/.
+mkdir -p "$P/src/foo"
+printf '$ `foo/../stdlib/core/string.nu`\n@ main → i { ^ 0 }\n' > "$P/src/side.nu"
+nc side src/side.nu && ! poisoned side && ok "foo/../stdlib/core/string.nu beside the importer: the library's" \
+    || bad "foo/../stdlib/core/string.nu beside the importer: the library's" "$(head -2 "$WORK/side.err")"
+printf '$ `.\\stdlib\\core\\string.nu`\n@ main → i { ^ 0 }\n' > "$P/src/dbs.nu"
+nc dbs src/dbs.nu && ! poisoned dbs && ok ".\\stdlib\\core\\string.nu: the library's" \
+    || bad ".\\stdlib\\core\\string.nu: the library's" "$(head -2 "$WORK/dbs.err")"
 printf '$ `stdlib/../lib_root_nowhere.nu`\n@ main → i { ^ 0 }\n' > "$P/src/out.nu"
 if nc out src/out.nu; then
     bad "stdlib/../x.nu climbs out of the library: not a library import" "compiled"
