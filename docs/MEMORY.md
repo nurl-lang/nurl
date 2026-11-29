@@ -466,6 +466,13 @@ errors:
   end, a `=` over the old value). That includes a closure whose
   environment holds such a value, taken over by the call that made it.
 
+A store gives the field its value after the calls on its right-hand side
+have run. So one statement may hand the field to a `sink` and store what
+comes back, `= . h buf ( rebuild . h buf )` (for an `inout` `h`, where
+`rebuild` cannot panic: the field is gone while it runs). And a call there
+that reads a field taken earlier reads it empty, and is an error like any
+other read: `( take . h buf )` then `= . h buf ( grow . h buf )`.
+
 The struct's other fields stay usable, and its own drop at the end of its
 scope releases what is left. A field taken on only some paths is
 maybe-moved, as a binding is, and so is one a loop's body took, at the
