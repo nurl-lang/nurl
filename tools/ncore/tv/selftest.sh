@@ -275,6 +275,17 @@ case "$("$NURL_CERT" tv "$TMP/x_fastcc.ll" --sums "$TMP/x.core" --journal --core
   *"mismatch: __nurl_fn.outside "*) echo "ok: registration_missing_behind_a_fastcc_indirect_call caught" ;;
   *) echo "FAIL: registration_missing_behind_a_fastcc_indirect_call not caught"; fail=1 ;;
 esac
+# (AGORA-1057 review) a dispatch clone of outside (`outside.x86v3`, nurlc's
+# CPU dispatch) with its registration deleted: a clone runs where its
+# function does, so its body is checked under the journal too
+awk '/define .*@__nurl_fn\.outside\(/{m=1; buf=""} m { buf = buf $0 "\n" } { print }
+  m && /^}/ { m=0; c=buf; sub(/@__nurl_fn\.outside\(/, "@__nurl_fn.outside.x86v3(", c); n=split(c, L, "\n"); print ""
+    for (i=1;i<n;i++) if (L[i] !~ /nurl_journal_push_drop2/) print L[i] }' "$TMP/x.ll" > "$TMP/x_clone.ll"
+grep -q "define .*@__nurl_fn.outside.x86v3(" "$TMP/x_clone.ll" || { echo "FAIL: the clone edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/x_clone.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" -v)" in
+  *"mismatch: __nurl_fn.outside.x86v3 "*) echo "ok: registration_missing_in_a_dispatch_clone caught" ;;
+  *) echo "FAIL: registration_missing_in_a_dispatch_clone not caught"; fail=1 ;;
+esac
 for xf in handed outside indrop; do
   awk "/define .*@__nurl_fn\\.$xf\\(/{m=1} m && /^}/{m=0} {if (m && /nurl_journal_push_drop2/) next; print}" "$TMP/x.ll" > "$TMP/x_$xf.ll"
   grep -q "nurl_journal_push_drop2" "$TMP/x.ll" && ! cmp -s "$TMP/x.ll" "$TMP/x_$xf.ll" || { echo "FAIL: the $xf edit did not apply"; fail=1; }
@@ -717,6 +728,10 @@ bmut a_bool_read_through_an_insertion_a_newer_one_replaced mismatch \
 # call, and the result's register names s's memory (s is released again)
 bmut raw_free_of_a_stored_call_result_in_a_later_block "a raw free, copy or destructor call on memory a tracked value owns" \
   'if ($0 ~ /^  br i1 /) print "  %q3 = extractvalue %String %r2, 0"; print; if ($0 == "then_1:") print "  call void @nurl_free(i8* %q3)"'
+# (AGORA-1057 review) s released a second time by a call spelled with a
+# tab after `call`: the call parser reads it, so the line's kind must too
+bmut released_again_by_a_tab_spelled_call mismatch \
+  'if ($0 ~ /call void @__dropif_String\(/) { l = $0; sub(/call void/, "call\tvoid", l); print l } print'
 # A memory copy through a pointer of a 17-edge phi cycle that starts at a
 # global derives from no tracked memory: validated (the derivation walk
 # stops at a register it has seen). The same copy through a chain of 20

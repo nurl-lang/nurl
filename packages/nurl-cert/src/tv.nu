@@ -1133,7 +1133,17 @@ $ `tv_core.nu`
     : i rp ( ll_rhs_pos t )
     : i p ? >= rp 0 rp ( ll_skip_ws t 0 n )
     ? ( ll_at t p `load ` ) { ^ 1 } {}
-    ? | | | ( ll_at t p `call ` ) ( ll_at t p `tail call` ) ( ll_at t p `musttail call` ) ( ll_at t p `notail call` ) { ^ 3 } {}
+    // (`call` as __ll_call_kw reads it: the word, then no letter, digit or `_`)
+    : ~ i cp p
+    ? ( ll_at t p `tail ` ) { = cp + p 5 } {
+        ? ( ll_at t p `musttail ` ) { = cp + p 9 } {
+            ? ( ll_at t p `notail ` ) { = cp + p 7 } {}
+        }
+    }
+    ? ( ll_at t cp `call` ) {
+        : i ca + cp 4
+        ? | >= ca n ! | | ( ll_is_alpha ( slice_byte t ca ) ) ( ll_is_digit ( slice_byte t ca ) ) == ( slice_byte t ca ) 95 { ^ 3 } {}
+    } {}
     ? ( ll_at t p `insertvalue ` ) { ^ 4 } {}
     ? ( ll_at t p `extractvalue ` ) { ^ 5 } {}
     ? | | ( ll_at t p `xor i1 ` ) ( ll_at t p `icmp eq i1 ` ) ( ll_at t p `icmp ne i1 ` ) { ^ 7 } {}
@@ -3390,7 +3400,10 @@ $ `tv_core.nu`
                                 : String vsk ( string_new )
                                 ( string_push_int vsk vsi )
                                 : i vfrom ( ll_map_get vload_src ( string_data vsk ) )
-                                ? & & >= vfrom 0 < vfrom n_alloca | ( vec_at [b] . meta slot_unk vfrom ) ( vec_at [b] . meta slot_mearly vfrom ) {
+                                // (recorded when the load read an untracked source or a
+                                // possible clone: what the register holds, whatever
+                                // its source slot was given since)
+                                ? >= vfrom 0 {
                                     ^ ( __tv_res_unsup fname `value leaks at return (untracked source / possible clone, held by a register)` )
                                 } {}
                             } {}

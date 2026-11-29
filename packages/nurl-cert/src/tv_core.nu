@@ -264,10 +264,13 @@ $ `llvm_ir.nu`
     ( Vec ( Vec i ) ) out
     // (the function that last added an edge to each key: one edge each)
     ( Vec i ) mark
+    // the LLVM names of the dispatch clones (`f.x86v3`) and their keys' ids
+    ( Vec String ) clone_raw
+    ( Vec i ) clone_id
 }
 
 @ __tv_lg_new → TvLg {
-    ^ @ TvLg { ( map_new [String i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) }
+    ^ @ TvLg { ( map_new [String i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) }
 }
 
 @ __tv_lg_id inout TvLg g String key → i {
@@ -307,9 +310,15 @@ $ `llvm_ir.nu`
             ? > e + k 1 {
                 : String nm ( string_new )
                 ( string_push_window nm t + k 1 - e + k 1 )
-                : i kid ( __tv_lg_id g ( __tv_fn_key nm fn_idx ) )
+                : String fk ( __tv_fn_key nm fn_idx )
+                : i kid ( __tv_lg_id g fk )
                 ( vec_set [b] . g defined kid T )
                 ( ll_map_set raw ( string_data nm ) kid )
+                // a core function's body under another LLVM name: a clone
+                ? & ( ll_map_has fn_idx ( string_data fk ) ) == 0 ( nurl_str_eq ( string_data ( tv_ll_name ( string_data fk ) ) ) ( string_data nm ) ) {
+                    ( vec_push [String] . g clone_raw ( string_clone nm ) )
+                    ( vec_push [i] . g clone_id kid )
+                } {}
             } {}
         } {}
         = a + z 1
@@ -406,16 +415,44 @@ $ `llvm_ir.nu`
 @ __tv_ty_part s ty → String {
     : String t ( string_trim ( string_from ty ) )
     ? == 0 ( string_len t ) { ^ ( string_from `?` ) } {}
-    ? ( string_contains t `*` ) { ^ ( string_from `p` ) } {}
-    : ( Vec String ) ws ( string_split t ` ` )
-    : i nw ( vec_len [String] ws )
+    // the type's outer level: what stands outside every `{ }`, `[ ]`, `< >`
+    // and `( )` (an attribute's argument), one word per space or comma
+    : ( Slice u ) tt ( slice_of_str ( string_data t ) )
+    : i n ( slice_len [u] tt )
+    : String top ( string_new )
+    : ~ b nested F
+    : ~ i depth 0
     : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte tt k )
+        ? | | == c 123 == c 91 | == c 60 == c 40 {
+            ? & == depth 0 != c 40 { = nested T } {}
+            = depth + depth 1
+        } {
+            ? | | == c 125 == c 93 | == c 62 == c 41 {
+                = depth - depth 1
+                ? == depth 0 { ( string_push_char top 32 ) } {}
+            } {
+                ? == depth 0 {
+                    ( string_push_char top ? | == c 44 | == c 9 == c 10 32 c )
+                } {}
+            }
+        }
+        = k + k 1
+    }
+    // a pointer: a `*` outside the brackets (`%T*`, `{ … }*`, `[4 x i8]*`)
+    // or the word `ptr`
+    ? ( string_contains top `*` ) { ^ ( string_from `p` ) } {}
+    : ( Vec String ) ws ( string_split top ` ` )
+    : i nw ( vec_len [String] ws )
+    = k 0
     ~ < k nw {
         : s w ( string_data ( vec_at [String] ws k ) )
         ? != 0 ( nurl_str_eq w `ptr` ) { ^ ( string_from `p` ) } {}
         = k + k 1
     }
-    ? | | ( string_contains t `{` ) ( string_contains t `[` ) | ( string_contains t `<` ) ( string_contains t `%` ) { ^ ( string_from `a` ) } {}
+    // an aggregate: a bracketed type, or a named `%T`
+    ? | nested ( string_contains top `%` ) { ^ ( string_from `a` ) } {}
     = k 0
     ~ < k nw {
         : s w ( string_data ( vec_at [String] ws k ) )
@@ -1416,6 +1453,17 @@ $ `llvm_ir.nu`
                 }
             } {}
         } {}
+    }
+    // a dispatch clone's body runs where its function does: it is checked
+    // under the journal by its own LLVM name too
+    : i ncl ( vec_len [String] . lg clone_raw )
+    : ~ i cli 0
+    ~ < cli ncl {
+        : s ck ( string_data ( vec_at [String] . lg name ( vec_at [i] . lg clone_id cli ) ) )
+        ? ( ll_map_has . ctx under_recover ck ) {
+            ( ll_map_set . ctx under_recover ( string_data ( vec_at [String] . lg clone_raw cli ) ) 1 )
+        } {}
+        = cli + cli 1
     }
     = . ctx has_may_panic T
 }
