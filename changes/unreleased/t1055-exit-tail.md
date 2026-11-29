@@ -5,4 +5,6 @@
 
 ### Performance
 
-- The kernel's verdict over the 36 accepted certify programs (`decide +kernel` on `certOK2B` / `certOK3B`, `lean --threads=1`, 3 rounds, Windows) costs 84.75 s of CPU, against 84.94 s on main. Their summed peak memory is 35.36 GB, against 35.42 GB. The new tail costs one scope exit per scope it passes, on a walk that skips the subtrees that do not name the scope's binding.
+- A tail's context is always the end context of its statement, so a scope reuses the end it computes and the tail costs no scope exit of its own. Its one extra check skips the subtrees that do not name the scope's binding. Measured on Windows against main 11a97ba75, as CPU time and peak memory of `lean --threads=1` on the kernel's verdict (`decide +kernel` on `certOK2B` / `certOK3B`), with no instruction counter on this host:
+  - The 36 accepted certify programs, 3 rounds: 82.42 s against 82.17 s (+0.3 %), and 35.27 GB of summed peak memory against 35.17 GB. Two earlier builds of the change measured −0.2 % and +0.6 % on the same set, so this is within the run-to-run noise.
+  - The shapes the tail reaches, 5 rounds: a function of 300 nested `let`s ending in `^` costs 4.76 s against 4.77 s. The early-return generator (300 statements, an early return every 10) costs 5.30 s against 5.41 s. 20 loops whose bodies end in `break` cost 7.24 s against 7.19 s. In total that is 86.47 s against 86.84 s (−0.4 %), with peak memory within 0.05 %.
