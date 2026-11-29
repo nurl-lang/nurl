@@ -4,4 +4,4 @@
 
 ### Performance
 
-- With AGORA-1009 parts 2 to 4, certifying the 62 certify programs takes 0.100 % fewer instructions than main 4e96adcf0 (45 programs fewer, 17 more). Certifying nurlc itself takes 0.54 % fewer (79.65 G against 80.09 G), and the summed peak memory is 0.05 % lower.
+- This step's checks look at the argument's own `v` line first, a mutable binding of a `Vec` or a `String`, before any table of the function is built. Against main 3e9ddf384 it costs +0.040 % instructions over the 62 certify programs and +0.035 % certifying nurlc itself (79.62 G against 79.59 G), with the same peak memory. AGORA-1009 as a whole, against the main it started from (60fef6f3d / 4e96adcf0), stays faster: −0.10 % over the certify programs and −0.5 % for nurlc.

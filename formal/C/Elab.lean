@@ -1960,7 +1960,7 @@ def firstLetW (iw : W) : List (List W) → Option (List W)
 /-- The local binding a `: ~` cursor `y` is over, through cursors of
     cursors (`__mv_root`): bound once and given no other value, an owner of
     its own (bound from a temporary, a call, a literal or a match's
-    payload). -/
+    payload). (Its callers ask first that `y` is of a `Vec` or a `String`.) -/
 def mvRoot (c : Ctx) : Nat → Nat → Option Nat
   | 0, _ => none
   | f + 1, y =>
@@ -2380,14 +2380,19 @@ def retRhs (c : Ctx) (ws : List W) (k : Nat) : M (List (Nat × Rhs) × Rhs) := d
     parameter the callee does not declare `inout` (which could put another
     value in the cursor's own slot) it is the owner handed on (`mvRoot`). -/
 def argVar (c : Ctx) (callee : CoreFn) (j k : Nat) : Nat :=
-  -- (the cursor first: an argument that is none costs one lookup)
-  match mvRoot c 64 k with
-  | some root =>
-    if bitB (match lastVar callee.rvars j with
-        | some (_, _, fl, _) => fl
-        | none => 0) 1 then c.var k
-    else c.var root
-  | none => c.var k
+  -- (the facts on its own `v` line first, a mutable binding of a `Vec` or a
+  -- `String`, as the translator asks them)
+  match lastVar c.rvars k with
+  | some (_, 1, fl, irty) =>
+    if !bitB fl 0 || !(startsW irty vecTyB || irty == kString) then c.var k
+    else match mvRoot c 64 k with
+      | some root =>
+        if bitB (match lastVar callee.rvars j with
+            | some (_, _, fl, _) => fl
+            | none => 0) 1 then c.var k
+        else c.var root
+      | none => c.var k
+  | _ => c.var k
 
 /-- A call's arguments (`__call`): an untracked number is a temporary of
     its own, bound around the call; one handed to a raw-string parameter

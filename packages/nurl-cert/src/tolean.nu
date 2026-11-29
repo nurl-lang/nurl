@@ -1883,6 +1883,9 @@ $ `coreir.nu`
 // else (a cursor over a parameter is __cur_param's). (C.Elab's mvRoot.)
 @ __mv_root TlMod m inout TlSt t i y0 → i {
     : i p . t p
+    // (a cursor of a `Vec` or a `String`: every caller asks that)
+    : s yty0 ( __vtyd m p y0 `` )
+    ? ! | ( __sw yty0 `%Vec__` ) ( __eq yty0 `%String` ) { ^ -1 } {}
     : ~ i y y0
     : ~ i fuel 64
     ~ > fuel 0 {
@@ -2494,8 +2497,12 @@ $ `coreir.nu`
                 // owner's handle: handed to a parameter the callee does not
                 // declare `inout` (which could put another value in the
                 // cursor's own slot), it is the owner handed on (__mv_root)
-                ? == 0 & ( __vflags m fi j ) 2 {
-                    : i root ( __mv_root m t ( __pint_from op 1 ) )
+                // (the facts on its own `v` line first: a mutable binding
+                // of a `Vec` or a `String`; only then the function's tables)
+                : i ya ( __pint_from op 1 )
+                : s yty ( __vtyd m p ya `` )
+                ? & & & == 0 & ( __vflags m fi j ) 2 == ( __vkind m p ya ) 1 != 0 & ( __vflags m p ya ) 1 | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
+                    : i root ( __mv_root m t ya )
                     ? >= root 0 { = a ( __var t root ) } {}
                 } {}
             }
