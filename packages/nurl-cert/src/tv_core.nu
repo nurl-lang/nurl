@@ -550,6 +550,12 @@ $ `llvm_ir.nu`
             } {
                 ? & > ( string_len cur ) 0 ind_call {
                     : LlCall c ( ll_parse_call ( string_data l ) )
+                    // a line ll_parse_call does not read (an indirect `invoke`):
+                    // its type is not read, so any address-taken function
+                    ? ! . c is_call {
+                        ? > ( string_len acc ) 0 { ( string_push_char acc 59 ) } {}
+                        ( string_push_char acc 63 )
+                    } {}
                     ? & . c is_call ! & . c has_callee ( string_starts_with . c callee `@` ) {
                         // an indirect call: its type, read off the call
                         : ~ String key ( string_from `?` )

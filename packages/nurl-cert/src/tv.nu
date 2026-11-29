@@ -2587,16 +2587,26 @@ $ `tv_core.nu`
                                     ( string_push_str xkey ( string_data ( string_trim ( vec_at [String] xops xk ) ) ) )
                                     = xk + xk 1
                                 }
-                                // walk the chain back to the insertvalue of this index
+                                // walk the chain back to the insertvalue of this index:
+                                // past an insertion at a disjoint index only; one that
+                                // overlaps it (an enclosing or a nested index) ends the
+                                // walk with the element unknown, as a newer insertion
+                                // replaces what an older one put there
                                 : ~ String walk ( string_clone xagg )
                                 : ~ i steps 0
                                 : ~ String elt ( string_new )
-                                ~ & & == 0 ( string_len elt ) < steps 256 ( ll_map_has ins_of ( string_data walk ) ) {
+                                : ~ b xstop F
+                                ~ & & ! xstop < steps 256 ( ll_map_has ins_of ( string_data walk ) ) {
                                     : i wi ( ll_map_get ins_of ( string_data walk ) )
+                                    : s wik ( string_data ( vec_at [String] ins_idx wi ) )
                                     ? ( nc_is ( vec_at [String] ins_idx wi ) ( string_data xkey ) ) {
                                         = elt ( string_clone ( vec_at [String] ins_elt wi ) )
+                                        = xstop T
                                     } {
-                                        = walk ( string_clone ( vec_at [String] ins_base wi ) )
+                                        // (an index not read may be any: it ends the walk too)
+                                        ? | == 0 ( nurl_str_len wik ) ( __tv_idx_overlap wik ( string_data xkey ) ) { = xstop T } {
+                                            = walk ( string_clone ( vec_at [String] ins_base wi ) )
+                                        }
                                     }
                                     = steps + steps 1
                                 }
@@ -3483,12 +3493,21 @@ $ `tv_core.nu`
             : ( HashMap String i ) lo ( vec_at [( HashMap String i )] live_out cur )
             : ( Vec String ) rks ( map_keys [String i] . meta reg_slot )
             : i nrk ( vec_len [String] rks )
+            // the slots a register live out still holds (an alias of a dead
+            // one: an element `extractvalue` named) are not cleared
+            : ( Vec i ) live_vs ( vec_new [i] )
             : ~ i ri 0
+            ~ < ri nrk {
+                : s rn ( string_data ( vec_at [String] rks ri ) )
+                ? ( ll_map_has lo rn ) { ( vec_push [i] live_vs ( ll_map_get . meta reg_slot rn ) ) } {}
+                = ri + ri 1
+            }
+            = ri 0
             ~ < ri nrk {
                 : s rn ( string_data ( vec_at [String] rks ri ) )
                 : i vs ( ll_map_get . meta reg_slot rn )
                 ? & >= vs n_fixed ! ( ll_map_has lo rn ) {
-                    ? ! ( __tv_slot_in_live_agg meta vs lo ) {
+                    ? & ! ( __tv_slot_in_live_agg meta vs lo ) ! ( tv_vec_has_i live_vs vs ) {
                         : i sk ( vec_at [i] . abs sk vs )
                         ? & != sk SS_EMPTY != sk SS_CLEARED {
                             : TvOp oop @ TvOp { OP_OFF vs 0 }

@@ -695,6 +695,14 @@ bmut value_cloned_after_its_release "a value cloned after it may have been relea
   'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print; print "  %q2 = call %String @__nurl_cloneif_String(i1 true, %String %q1)"; next } print'
 bmut a_tracked_value_through_a_phi "a tracked value forwarded through a phi" \
   'if ($0 ~ /^  br i1 /) print "  %q1 = load %String, %String* " BS; if ($0 == "end_3:") { print; print "  %ph = phi %String [ %q1, %then_1 ], [ %q1, %else_2 ]"; next } print'
+# (AGORA-1057 review) a bool read back from an aggregate whose field a
+# newer insertvalue replaced: the element at 0,0 is false, though the older
+# insertion at 0,0 put true. Read as true, the branch pruned the arm that
+# releases s a second time.
+bmut a_bool_read_through_an_insertion_a_newer_one_replaced mismatch \
+  'if ($0 ~ /call void @__dropif_String\(/) { print "  %xi = insertvalue { i1 } poison, i1 false, 0"; print "  %xa = insertvalue { { i1 } } poison, i1 true, 0, 0"
+     print "  %xb = insertvalue { { i1 } } %xa, { i1 } %xi, 0"; print "  %xt = extractvalue { { i1 } } %xb, 0, 0"; print "  br i1 %xt, label %xok, label %xbad"
+     print "xbad:"; print; print "  br label %xok"; print "xok:" } print'
 # A memory copy through a pointer of a 17-edge phi cycle that starts at a
 # global derives from no tracked memory: validated (the derivation walk
 # stops at a register it has seen). The same copy through a chain of 20
