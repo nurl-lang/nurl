@@ -25,7 +25,7 @@ public import D.Tie
 - **D4 (`D/Tie.lean`)**: simulation tie between D's concrete frame `(D.Fr, live)` and
   A2's per-frame semantics (`D.Tie.FrameRel`), covering fresh allocations (`letv .new`),
   unowned bindings, ownership moves into a fresh slot, explicit frees, sink handovers
-  (`D.Op.clr`, and D3's `sink` followed by the flag's clear), overwrites by a fresh
+  (`D.Op.clr`, and D3's `sink` followed by the `off` that clears its flag), overwrites by a fresh
   allocation (`assign x (.new t)`), early exits (`A2.ExitAt` / `wrapScopes` / `UnwindN`), and panic unwinding
   through the journal (`A2.Step.scopeP` / `UnwindP` ↔ `D.drainJ`: the blocks released
   are the frame's live ones, in any order). -/

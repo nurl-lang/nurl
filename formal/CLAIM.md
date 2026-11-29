@@ -1153,7 +1153,7 @@ the LLVM / C11 memory model rather than redefining it.
   exit, a panic's unwinding, a `free`, a fresh overwrite and a move into a
   fresh slot or out to a `sink` is what the path's operations release
   (`D.Tie.FrameRel`, `tie_dropSlot`, `tie_exit_scopes`,
-  `tie_panic_accepted`, `tie_sink_jop`, `tie_frame_end_no_leak`).
+  `tie_panic_accepted`, `tie_sink_jop` for a hand-on whose flag is then cleared, `tie_frame_end_no_leak`).
   What is not proven: that `D.FnCFG` is the LLVM's. nurl-cert's extractor
   (`packages/nurl-cert/src/llvm_ir.nu`, `tv.nu`) builds it and is trusted
   (`llvm-path-extractor`); it fails closed, so a function it cannot read

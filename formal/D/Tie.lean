@@ -41,9 +41,9 @@ Within a single function frame whose local slots are `S : List A2.Var`:
   of the claim (the blocks are distinct, so it cannot cause a double free);
 - `sink` handover to a callee or caller (`TakeVal.own` / `BindParams.sink` →
   `D.Op.clr x`, `tie_sink_handover`; and D3's `JOp.sink x`, which leaves the
-  flag set, `tie_sink_jop`: the frame after it is A2's but for `x`'s stale
-  flag, D3 refuses every later use of that flag, and the `off x` that clears
-  it gives A2's frame exactly).
+  flag set, `tie_sink_jop`, for `sink x; off x`: the frame after the `off` is
+  A2's exactly. A continuation that keeps the stale flag is D3's own, not
+  related to A2 here).
 
 ## Constructs left out (today's `unsupported` in phase D)
 
@@ -727,12 +727,15 @@ theorem tie_sink_handover {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
         exact hr.uniqOwner y z c hyS hzS hcL hvy hfy hvz hfz }
 
 /-- **Tie 6b (`D.JOp.sink`, the handover the extractor emits)**: D3's `sink x`
-    releases the same block as `clr x` but leaves `x`'s flag set. The frame it
-    leaves differs from A2's (`FrameRel` after the move) only in that flag; an
-    accepted path never reads it while it is stale (`stepAbs` puts `x` in
-    `SState.rel`, on which `drop`, `clr`, `dropForce`, `sink`, `read` and a
-    `panicPt` with `x` journaled all fail), and the `off x` that clears it
-    yields A2's frame exactly. -/
+    releases the same block as `clr x` but leaves `x`'s flag set. This lemma
+    states the `sink x; off x` case: the frame after `sink` differs from A2's
+    (`FrameRel` after the move) only in `x`'s flag, and the `off x` that clears
+    it yields A2's frame exactly. A path on which the stale flag stays (no
+    `off`, or a `copy d x` that carries it to `d`) is not related to A2 by
+    `FrameRel` here; its safety is D3's own (`checkCFG_sound`, where a stale
+    flag is the abstract `SState.rel`, on which `drop`, `clr`, `dropForce`,
+    `sink`, `read` and a journaled `panicPt` fail, and which `copy` carries
+    to its target). -/
 theorem tie_sink_jop {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
     {x : Var} (hxS : x ∈ S) {v : Val} (hst : m.st x = some ⟨true, some v⟩)
