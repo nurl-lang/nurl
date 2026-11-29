@@ -286,6 +286,22 @@ case "$("$NURL_CERT" tv "$TMP/x_clone.ll" --sums "$TMP/x.core" --journal --core 
   *"mismatch: __nurl_fn.outside.x86v3 "*) echo "ok: registration_missing_in_a_dispatch_clone caught" ;;
   *) echo "FAIL: registration_missing_in_a_dispatch_clone not caught"; fail=1 ;;
 esac
+# (AGORA-1057 review) indrop reached only through a call spelled with a
+# tab after `call`, its registration deleted: the scans read `call` as the
+# call parser does. (a) hold hands __dropif_Holder to the runtime, which
+# runs it; (b) __dropif_Holder calls the destructor through a pointer.
+xjm() {  # xjm <name> <awk program over x.ll>: indrop's registration must be caught
+  awk "/define .*@__nurl_fn\\.indrop\\(/{m=1} m && /^}/{m=0} { if (m && /nurl_journal_push_drop2/) next; $2 }" "$TMP/x.ll" > "$TMP/x_$1.ll"
+  grep -qP "call\tvoid" "$TMP/x_$1.ll" || { echo "FAIL: the $1 edit did not apply"; fail=1; }
+  case "$("$NURL_CERT" tv "$TMP/x_$1.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" -v)" in
+    *"mismatch: __nurl_fn.indrop "*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1 not caught"; fail=1 ;;
+  esac
+}
+xjm registration_missing_behind_a_tab_spelled_runtime_callback \
+  'if ($0 ~ /define .*@__nurl_fn\.hold\(/) h=1; if (h && $0 ~ /^}/) h=0; if (h && $0 ~ /call void @__dropif_Holder\(/) { print "  call\tvoid @nurl_vec_drop(i8* null, ptr @__dropif_Holder, i64 0)"; next } print'
+xjm registration_missing_behind_a_tab_spelled_indirect_call_in_a_helper \
+  'if ($0 ~ /define .*@__dropif_Holder\(/) h=1; if (h && $0 ~ /^}/) h=0; if (h && $0 ~ /call void @__nurl_fn.drop__Holder\(/) { print "  %fp = select i1 true, ptr @__nurl_fn.drop__Holder, ptr null"; print "  call\tvoid %fp(%Holder %v)"; next } print'
 for xf in handed outside indrop; do
   awk "/define .*@__nurl_fn\\.$xf\\(/{m=1} m && /^}/{m=0} {if (m && /nurl_journal_push_drop2/) next; print}" "$TMP/x.ll" > "$TMP/x_$xf.ll"
   grep -q "nurl_journal_push_drop2" "$TMP/x.ll" && ! cmp -s "$TMP/x.ll" "$TMP/x_$xf.ll" || { echo "FAIL: the $xf edit did not apply"; fail=1; }

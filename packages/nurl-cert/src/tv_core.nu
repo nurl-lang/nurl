@@ -379,7 +379,7 @@ $ `llvm_ir.nu`
         // no direct callee): that code may run it
         ? & & >= cur_i 0 > ( vec_len [i] line_refs ) 0 ! is_def {
             ? | ! have_callee ! callee_core {
-                ? | ( __tv_win_has t a z `call ` ) ( __tv_win_has t a z `invoke ` ) {
+                ? ( __tv_win_call t a z ) {
                     : i nlr ( vec_len [i] line_refs )
                     : ~ i lr 0
                     ~ < lr nlr { ( __tv_lg_edge g cur_i ( vec_at [i] line_refs lr ) ) = lr + lr 1 }
@@ -505,6 +505,26 @@ $ `llvm_ir.nu`
     ^ F
 }
 
+// Is there a call in bytes [a, z) of `t`: the word `call` or `invoke`, as
+// the call parser reads it (no identifier character on either side, so a
+// tab after it counts, and `recall` does not)?
+@ __tv_win_call ( Slice u ) t i a i z → b {
+    : ~ i k a
+    ~ < k z {
+        : i c ( slice_byte t k )
+        ? | == c 99 == c 105 {
+            : i m ? == c 99 4 6
+            ? & <= + k m z ( ll_at t k ? == c 99 `call` `invoke` ) {
+                : b pre_ok | == k a ! ( ll_is_id_ch ( slice_byte t - k 1 ) )
+                : b post_ok | == + k m z ! ( ll_is_id_ch ( slice_byte t + k m ) )
+                ? & pre_ok post_ok { ^ T } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // Does `pat` occur in bytes [a, z) of `t`?
 @ __tv_win_has ( Slice u ) t i a i z s pat → b {
     : ( Slice u ) p ( slice_of_str pat )
@@ -571,7 +591,7 @@ $ `llvm_ir.nu`
         // only a `define`, a `}`, or a line with a call is read
         : b is_def ( ll_at t a `define ` )
         : b is_end & < a n == ( slice_byte t a ) 125
-        : b has_call & ! is_def | ( __tv_win_has t a z `call ` ) ( __tv_win_has t a z `invoke ` )
+        : b has_call & ! is_def ( __tv_win_call t a z )
         // an indirect call names a register as its callee: `%x(` (a type
         // is never followed by `(` with no space); only such a line is parsed
         : b ind_call & has_call ( __tv_win_reg_call t a z )
