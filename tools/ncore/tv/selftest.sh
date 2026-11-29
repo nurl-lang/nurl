@@ -266,6 +266,15 @@ X="$D/functions_a_recover_extent_runs.nu"
 "$NURLC" --emit-core "$X" > "$TMP/x.core" || exit 1
 vok '\(__nurl_fn\.handed\|__nurl_fn\.outside\|__nurl_fn\.indrop\|_nurl_main\)' "$TMP/x.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" \
   && echo "ok: the journal's reach validates" || { echo "FAIL: handed, outside, indrop or main does not validate with the journal"; fail=1; }
+# (AGORA-1057 review) run's indirect call made `call fastcc`, and outside's
+# registration deleted: the call's type is read past its calling convention
+awk '/define .*@__nurl_fn\.run\(/{r=1} r && /^}/{r=0} /define .*@__nurl_fn\.outside\(/{m=1} m && /^}/{m=0}
+  { if (r && /call void %r0\(/) sub(/call void %r0\(/, "call fastcc void %r0("); if (m && /nurl_journal_push_drop2/) next; print }' "$TMP/x.ll" > "$TMP/x_fastcc.ll"
+grep -q "call fastcc void %r0(" "$TMP/x_fastcc.ll" || { echo "FAIL: the fastcc edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/x_fastcc.ll" --sums "$TMP/x.core" --journal --core "$TMP/x.core" --nurlc "$NURLC" -v)" in
+  *"mismatch: __nurl_fn.outside "*) echo "ok: registration_missing_behind_a_fastcc_indirect_call caught" ;;
+  *) echo "FAIL: registration_missing_behind_a_fastcc_indirect_call not caught"; fail=1 ;;
+esac
 for xf in handed outside indrop; do
   awk "/define .*@__nurl_fn\\.$xf\\(/{m=1} m && /^}/{m=0} {if (m && /nurl_journal_push_drop2/) next; print}" "$TMP/x.ll" > "$TMP/x_$xf.ll"
   grep -q "nurl_journal_push_drop2" "$TMP/x.ll" && ! cmp -s "$TMP/x.ll" "$TMP/x_$xf.ll" || { echo "FAIL: the $xf edit did not apply"; fail=1; }
@@ -703,6 +712,11 @@ bmut a_bool_read_through_an_insertion_a_newer_one_replaced mismatch \
   'if ($0 ~ /call void @__dropif_String\(/) { print "  %xi = insertvalue { i1 } poison, i1 false, 0"; print "  %xa = insertvalue { { i1 } } poison, i1 true, 0, 0"
      print "  %xb = insertvalue { { i1 } } %xa, { i1 } %xi, 0"; print "  %xt = extractvalue { { i1 } } %xb, 0, 0"; print "  br i1 %xt, label %xok, label %xbad"
      print "xbad:"; print; print "  br label %xok"; print "xok:" } print'
+# (AGORA-1057 review) a raw free of the buffer of a call's result that was
+# stored into s, in a later block: the guard's walk does not go through the
+# call, and the result's register names s's memory (s is released again)
+bmut raw_free_of_a_stored_call_result_in_a_later_block "a raw free, copy or destructor call on memory a tracked value owns" \
+  'if ($0 ~ /^  br i1 /) print "  %q3 = extractvalue %String %r2, 0"; print; if ($0 == "then_1:") print "  call void @nurl_free(i8* %q3)"'
 # A memory copy through a pointer of a 17-edge phi cycle that starts at a
 # global derives from no tracked memory: validated (the derivation walk
 # stops at a register it has seen). The same copy through a chain of 20

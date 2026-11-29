@@ -395,36 +395,60 @@ $ `llvm_ir.nu`
     ^ -1
 }
 
-// A coarse function-type key: the arity, and each parameter and the result
-// as its text, or `p` when it holds a pointer (`*`, `ptr`). Equal LLVM
-// types give equal keys, so an indirect call reaches only functions whose
-// key is its own: a superset of the functions it can reach (AGORA-1057).
+// A coarse function-type key (AGORA-1057): the arity, and each parameter
+// and the result as its kind, read the same however attributes, linkage or
+// a calling convention are spelled around it (`fastcc void`, `noundef i64`,
+// `i64 noundef`, `ptr nocapture`): `p` a pointer, `a` an aggregate (`%T`,
+// `{ … }`, `[ … ]`, `< … >`), else its scalar word (`void`, `i64`, `double`).
+// Equal LLVM types give equal keys, so an indirect call reaches every
+// function whose key is its own: a superset of the functions it can reach.
+// A part that is none of these is `?`, and then the key is `?`: any.
 @ __tv_ty_part s ty → String {
     : String t ( string_trim ( string_from ty ) )
-    ? | ( string_contains t `*` ) ( string_contains t `ptr` ) { ^ ( string_from `p` ) } {}
-    // an aggregate, whatever its spelling (`%T` or `{ … }` of the same
-    // layout name one type): `a`
-    : ( Slice u ) t0 ( slice_of_str ( string_data t ) )
-    : i c0 ? > ( slice_len [u] t0 ) 0 ( slice_byte t0 0 ) 0
-    ? | | == c0 37 == c0 123 | == c0 91 == c0 60 { ^ ( string_from `a` ) } {}
-    : String o ( string_new )
-    : ( Slice u ) tt ( slice_of_str ( string_data t ) )
-    : i n ( slice_len [u] tt )
+    ? == 0 ( string_len t ) { ^ ( string_from `?` ) } {}
+    ? ( string_contains t `*` ) { ^ ( string_from `p` ) } {}
+    : ( Vec String ) ws ( string_split t ` ` )
+    : i nw ( vec_len [String] ws )
     : ~ i k 0
-    ~ < k n { ? ! ( ll_is_ws ( slice_byte tt k ) ) { ( string_push_char o ( slice_byte tt k ) ) } {} = k + k 1 }
-    ^ o
+    ~ < k nw {
+        : s w ( string_data ( vec_at [String] ws k ) )
+        ? != 0 ( nurl_str_eq w `ptr` ) { ^ ( string_from `p` ) } {}
+        = k + k 1
+    }
+    ? | | ( string_contains t `{` ) ( string_contains t `[` ) | ( string_contains t `<` ) ( string_contains t `%` ) { ^ ( string_from `a` ) } {}
+    = k 0
+    ~ < k nw {
+        : s w ( string_data ( vec_at [String] ws k ) )
+        : ( Slice u ) wt ( slice_of_str w )
+        : i wn ( slice_len [u] wt )
+        // `iN`
+        ? & & > wn 1 == ( slice_byte wt 0 ) 105 ( ll_is_digit ( slice_byte wt 1 ) ) {
+            : ~ i j 1
+            ~ & < j wn ( ll_is_digit ( slice_byte wt j ) ) { = j + j 1 }
+            ? == j wn { ^ ( string_from w ) } {}
+        } {}
+        ? | | | != 0 ( nurl_str_eq w `void` ) != 0 ( nurl_str_eq w `float` ) != 0 ( nurl_str_eq w `double` ) | | != 0 ( nurl_str_eq w `half` ) != 0 ( nurl_str_eq w `bfloat` ) | != 0 ( nurl_str_eq w `fp128` ) != 0 ( nurl_str_eq w `x86_fp80` ) {
+            ^ ( string_from w )
+        } {}
+        = k + k 1
+    }
+    ^ ( string_from `?` )
 }
 
 @ __tv_sig_key s ret ( Vec String ) tys → String {
     : String o ( string_new )
     ( string_push_int o ( vec_len [String] tys ) )
     ( string_push_char o 124 )
-    ( string_push_str o ( string_data ( __tv_ty_part ret ) ) )
+    : String rp ( __tv_ty_part ret )
+    ? != 0 ( nurl_str_eq ( string_data rp ) `?` ) { ^ ( string_from `?` ) } {}
+    ( string_push_str o ( string_data rp ) )
     : i n ( vec_len [String] tys )
     : ~ i k 0
     ~ < k n {
+        : String tp ( __tv_ty_part ( string_data ( vec_at [String] tys k ) ) )
+        ? != 0 ( nurl_str_eq ( string_data tp ) `?` ) { ^ ( string_from `?` ) } {}
         ( string_push_char o 124 )
-        ( string_push_str o ( string_data ( __tv_ty_part ( string_data ( vec_at [String] tys k ) ) ) ) )
+        ( string_push_str o ( string_data tp ) )
         = k + k 1
     }
     ^ o
@@ -465,7 +489,14 @@ $ `llvm_ir.nu`
     : ~ i at 7
     ~ & < at n != ( slice_byte t at ) 64 { = at + at 1 }
     : String mid ( ll_trim_window t 7 at )
-    : ( Vec String ) ws ( string_split mid ` ` )
+    ^ ( __tv_ret_words ( string_data mid ) )
+}
+
+// A result type's text with the linkage, visibility, calling-convention
+// and attribute words that may stand before it dropped: a call's and a
+// definition's read the same (AGORA-1057 review: `call fastcc void %fp()`).
+@ __tv_ret_words s mid → String {
+    : ( Vec String ) ws ( string_split ( string_from mid ) ` ` )
     : String o ( string_new )
     : i nw ( vec_len [String] ws )
     : ~ b lead T
@@ -527,7 +558,8 @@ $ `llvm_ir.nu`
             : i oid ( ll_map_get gid ( string_data core ) )
             ? >= oid 0 {
                 ? == 0 ( string_len ( vec_at [String] own_keys oid ) ) {
-                    ( vec_set [String] own_keys oid ? ur ( string_from `?` ) ( __tv_sig_key ( string_data ( __tv_define_ret ( string_data l ) ) ) pts ) )
+                    // (a variadic one takes any number of arguments: any key)
+                    ( vec_set [String] own_keys oid ? | ur ( string_contains l `...` ) ( string_from `?` ) ( __tv_sig_key ( string_data ( __tv_define_ret ( string_data l ) ) ) pts ) )
                 } {}
             } {}
         } {

@@ -1041,14 +1041,15 @@ $ `tv_core.nu`
 // Does register `reg` point into memory a tracked value or slot owns? It is
 // followed back through `extractvalue`, `getelementptr`, casts, `load`,
 // `phi` and `select` (not through calls: a call's result is its own).
-@ __tv_derives_tracked TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx s reg ( HashMap String i ) seen i depth → b {
+@ __tv_derives_tracked TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx ( HashMap String i ) dead_slot s reg ( HashMap String i ) seen i depth → b {
     ? ! ( ll_is_reg reg ) { ^ F } {}
     // a register already walked adds no source (a phi cycle); `seen` bounds
     // the walk, the depth only the recursion (fail closed past it)
     ? ( ll_map_has seen reg ) { ^ F } {}
     ? > depth 4096 { ^ T } {}
     ( ll_map_set seen reg 1 )
-    ? | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) ( ll_map_has slot_idx reg ) { ^ T } {}
+    // (a register gone dead, or stored into a tracked slot: `dead_slot`)
+    ? | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) | ( ll_map_has slot_idx reg ) ( ll_map_has dead_slot reg ) { ^ T } {}
     : i di ( ll_map_get . pi def_idx reg )
     ? < di 0 { ^ F } {}
     : String d ( string_trim ( vec_at [String] . pi def_rhs di ) )
@@ -1061,7 +1062,7 @@ $ `tv_core.nu`
     : i nr ( vec_len [String] rgs )
     : ~ i k 0
     ~ < k nr {
-        ? ( __tv_derives_tracked pi meta slot_idx ( string_data ( vec_at [String] rgs k ) ) seen + depth 1 ) { ^ T } {}
+        ? ( __tv_derives_tracked pi meta slot_idx dead_slot ( string_data ( vec_at [String] rgs k ) ) seen + depth 1 ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -1141,6 +1142,12 @@ $ `tv_core.nu`
         ? | | ( ll_at t p `ret` ) ( ll_at t p `br ` ) ( ll_at t p `unreachable` ) { ^ 6 } {}
     } {}
     ^ 0
+}
+
+// Is the line a `store` (no copy)?
+@ __tv_is_store s ls → b {
+    : ( Slice u ) t ( slice_of_str ls )
+    ^ ( ll_at t ( ll_skip_ws t 0 ( slice_len [u] t ) ) `store ` )
 }
 
 // ── Main per-function checker & `D.FnCFG` extractor ──────────────────
@@ -1867,17 +1874,31 @@ $ `tv_core.nu`
     }
     : i n_fixed total_slots
 
+    // registers whose value tracked memory owns that the walk state no
+    // longer names: one whose `reg_slot` entry went when it died, one stored
+    // into a tracked slot (the raw-memory guard's walk reads it; a register
+    // names one value on every path, so this holds for the function)
+    : ( HashMap String i ) dead_slot ( map_new [String i] )
     // the last line of each block that loads each slot (`<block>\t<ptr>`):
     // a flag clear with a load of its slot still to come in the block is
     // deferred to that load (the move)
     : ( HashMap String i ) last_load ( map_new [String i] )
-    = bi 0
+    // (both are of tracked slots: a function with none reads nothing here)
+    = bi ? > ( map_len [String i] slot_idx ) 0 0 nb
     ~ < bi nb {
         : LlBlock lb ( vec_at [LlBlock] . f blocks bi )
         : i lbn ( vec_len [String] . lb lines )
         : ~ i lj 0
         ~ < lj lbn {
             : s lls ( string_data ( vec_at [String] . lb lines lj ) )
+            // a register stored into a tracked slot (anywhere: before the
+            // walk, so its order of visits does not matter)
+            ? ( __tv_is_store lls ) {
+                : LlStore lst ( ll_parse_store lls )
+                ? & & == . lst status 1 ( ll_is_reg ( string_data . lst val ) ) ( ll_map_has slot_idx ( string_data . lst ptr ) ) {
+                    ( ll_map_set dead_slot ( string_data . lst val ) ( ll_map_get slot_idx ( string_data . lst ptr ) ) )
+                } {}
+            } {}
             ? >= ( nurl_str_find lls ` = load ` ) 0 {
                 : LlLoad lpl ( ll_parse_load lls )
                 ? == . lpl status 1 {
@@ -3042,7 +3063,7 @@ $ `tv_core.nu`
                         : ~ i mri 0
                         ~ < mri nmr {
                             : ( HashMap String i ) dseen ( map_new [String i] )
-                            ? ( __tv_derives_tracked pinfo meta slot_idx ( string_data ( vec_at [String] mrg mri ) ) dseen 0 ) {
+                            ? ( __tv_derives_tracked pinfo meta slot_idx dead_slot ( string_data ( vec_at [String] mrg mri ) ) dseen 0 ) {
                                 ^ ( __tv_res_unsup fname `a raw free, copy or destructor call on memory a tracked value owns` )
                             } {}
                             = mri + mri 1
@@ -3521,7 +3542,11 @@ $ `tv_core.nu`
                         } {}
                         // dead from here on (SSA: not live out, so never read
                         // again): the entry goes, and the maps every later visit
-                        // copies stay small
+                        // copies stay small. Where it pointed stays known, once
+                        // for the function (a register names one slot on every
+                        // path): a pointer derived from it still derives from
+                        // tracked memory (the raw-memory guard's walk)
+                        ( ll_map_set dead_slot rn vs )
                         ( ll_map_del . meta reg_slot rn )
                     } {}
                 } {}
