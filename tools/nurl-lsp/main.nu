@@ -952,9 +952,11 @@ unsafe @ __path_to_uri s path → String {
         // indexer skips it and never reads a same-named workspace file.
         ^ exact
     } {}
-    // Any other import is searched under its normalized spelling too: a
-    // path that climbed out of stdlib/ is the path it leads to.
-    : s look ( string_data norm )
+    // Any other relative import is searched under its normalized spelling
+    // too: a path that climbed out of stdlib/ is the path it leads to. An
+    // absolute one keeps its own, so a UNC root (`\\server\share\…`) is
+    // not collapsed into a path on the current drive.
+    : s look ? ( path_is_absolute rel ) rel ( string_data norm )
     : ~ i pass 0
     ~ < pass 2 {
         : s name ? == pass 0 ( nurl_str_cat look `` ) ( nurl_str_cat look `.nu` )
