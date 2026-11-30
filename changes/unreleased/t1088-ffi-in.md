@@ -23,3 +23,6 @@
   may point into (`memchr`, `strstr`, `sqlite3_prepare_v2`'s SQL and its
   `tail`): `in` also says the result holds nothing of the parameter, so
   that parameter stays unmarked.
+  `stdlib/std/bufio.nu`'s `memchr` loses the `in` it had on `hay` for that
+  reason. Its one caller turns the result into an offset at once, so
+  nothing changes for it.

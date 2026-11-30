@@ -82,7 +82,7 @@ $ `stdlib/core/rcbox.nu`
 // globally declared as (i8*, i64, i64, i8*) → i64; the per-file
 // declaration with *u clashes with that. Drop the local one and
 // adjust the call site to use the global shape.
-& `c` @ memchr in *u hay i needle i n → s
+& `c` @ memchr *u hay i needle i n → s
 
 & `c` @ memmove *u dst in *u src i n → *u
 
