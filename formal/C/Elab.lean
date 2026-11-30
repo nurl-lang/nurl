@@ -2418,6 +2418,20 @@ def envOwnSink (c : Ctx) (callee : CoreFn) (j k : Nat) : Bool :=
     bitB ((lastVar c.rvars k).map (·.2.2.1) |>.getD 0) 11 &&
     bitB ((lastVar callee.rvars j).map (·.2.2.1) |>.getD 0) 2
 
+/-- (AGORA-1054) An owned capture `k` a returned closure's code hands to
+    a declared `sink` (`envOwnSink`'s capture test; the caller asks the
+    sink): its copy, a fresh `Vec` a loop fills (`__envown_copy`), and the
+    copy's binding; `k` itself, with none, where the rule does not apply. -/
+def envOwnCopy (c : Ctx) (k : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :=
+  if c.vmap.isSome && c.kind k == some 3 && bitB ((lastVar c.rvars k).map (·.2.2.1) |>.getD 0) 11 then
+    match c.ty k with
+    | some (.vec el) => do
+      let cc ← M.fresh
+      let lp ← copyLoop cc (c.var k) el
+      pure (cc, [(cc, .new el, lp)])
+    | _ => M.fail
+  else pure (c.var k, [])
+
 /-- A call's arguments (`__call`): an untracked number is a temporary of
     its own, bound around the call; one handed to a raw-string parameter
     is text, a buffer of the call's own (AGORA-994: `true`); (AGORA-1054)
@@ -2435,13 +2449,9 @@ def argsS (c : Ctx) (callee : CoreFn) : Nat → List W → M (List (Nat × Bool)
                   pure ((x, false), []))
              else do
                let k ← M.lift (vref op)
-               if envOwnSink c callee j k then
-                 match c.ty k with
-                 | some (.vec el) => do
-                   let cc ← M.fresh
-                   let lp ← copyLoop cc (c.var k) el
-                   pure ((cc, false), [(cc, .new el, lp)])
-                 | _ => M.fail
+               if envOwnSink c callee j k then do
+                 let (cc, cp) ← envOwnCopy c k
+                 pure ((cc, false), cp)
                else pure ((argVar c callee j k, false), []))
     let (as, cps) ← argsS c callee (j + 1) ops
     pure (a :: as, cp ++ cps)
@@ -2597,8 +2607,11 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   else if prefixN vecFreeB fb || fb == stringFreeB then
     match ops, x0 with
     | [o0], none => if o0 == kC then M.fail else do
-        let y ← rdS c o0
-        pure ([], seqS (.free y) rest)
+        -- (AGORA-1054: in a returned closure's code, of a copy of an owned
+        -- capture, bound around the statement: `envOwnCopy`)
+        let k ← M.lift (vref o0)
+        let (y, cps) ← envOwnCopy c k
+        pure ([], wrapCopies cps (seqS (.free y) rest))
     | _, _ => M.fail
   else if fb == strCatB then
     match ops with
