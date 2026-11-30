@@ -775,6 +775,30 @@ $ `summaries.nu`
 // root (or `stdlib/…`), and the binary by its file name only. A bundle made
 // on one machine is read on others; a path of the one it was made on means
 // nothing there and tells what it should not.
+// Does `text` (a reason: the words of an error) name a path of the
+// machine — a word that starts `/`, `\` or a drive (`C:\`, `C:/`), after
+// any opening quote or bracket? (AGORA-1069: Lean's messages named the
+// bundle's `.build/All.lean` by the machine's path.)
+@ __vf_names_machine_path s text → b {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte t k )
+        : b start | == k 0 | | == ( slice_byte t - k 1 ) 32 == ( slice_byte t - k 1 ) 10 == ( slice_byte t - k 1 ) 9
+        ? start {
+            : ~ i q k
+            ~ & < q n | | | == ( slice_byte t q ) 40 == ( slice_byte t q ) 96 == ( slice_byte t q ) 39 | == ( slice_byte t q ) 34 == ( slice_byte t q ) 91 { = q + q 1 }
+            : i d ( slice_byte t q )
+            ? | == d 47 == d 92 { ^ T } {}
+            : b letter | & >= d 65 <= d 90 & >= d 97 <= d 122
+            ? & & letter == ( slice_byte t + q 1 ) 58 | == ( slice_byte t + q 2 ) 47 == ( slice_byte t + q 2 ) 92 { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 @ __vf_portable inout Tally t Json m → v {
     // (a flag, not the name's text: an empty name is rejected too)
     : ~ b bad F
@@ -802,6 +826,30 @@ $ `summaries.nu`
         : String bcc ( mj_get_str m `build.cc` )
         ? & ! bad ! ( cert_portable_cc ( string_data bcc ) ) { = bad T = badp ( string_from `build.cc ` ) ( string_push_str badp ( string_data bcc ) ) } {}
     } {}
+    // ... and no error's words do either: program.reason, every claim's
+    // and every function's reason (AGORA-1069).
+    : ( Vec String ) rs ( vec_new [String] )
+    ( vec_push [String] rs ( string_from `program.reason` ) )
+    = q 0
+    ~ ( __vf_has m ( string_data ( __vf_path `claims.` q `` ) ) ) {
+        ( vec_push [String] rs ( __vf_path `claims.` q `.reason` ) )
+        = q + q 1
+    }
+    = q 0
+    ~ ( __vf_has m ( string_data ( __vf_path `coverage.functions.` q `` ) ) ) {
+        ( vec_push [String] rs ( __vf_path `coverage.functions.` q `.reason` ) )
+        = q + q 1
+    }
+    : i rn ( vec_len [String] rs )
+    = q 0
+    ~ & < q rn ! bad {
+        : String key ( string_clone ( vec_at [String] rs q ) )
+        ? ( __vf_has m ( string_data key ) ) {
+            : String rt ( mj_get_str m ( string_data key ) )
+            ? ( __vf_names_machine_path ( string_data rt ) ) { = bad T = badp ( string_clone key ) ( string_push_str badp ` ` ) ( string_push_str badp ( string_data rt ) ) } {}
+        } {}
+        = q + q 1
+    }
     ( __vf_check t ! bad `the bundle names no machine's paths: every file relative to the program's root` ( string_data badp ) )
 }
 

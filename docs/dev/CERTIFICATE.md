@@ -27,8 +27,14 @@ cover the program, 3 when the checker refuses it. `nurl verify` runs
 `nurl-cert verify`. Both find
 `formal/` through `$NURL_FORMAL`, then next to `nurl.sh`. They need `lean`
 on `PATH` (elan's: run inside `formal/`, it picks `formal/`'s toolchain;
-or `--lean PATH` / `$LEAN`), and `formal/` built (`lake build C.Cert
-C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path`).
+or `--lean PATH` / `$LEAN`), and `lake` (`$LAKE`, else the one beside
+`lean`, else `lake` on `PATH`). Before each Lean run they run `lake build`
+of exactly the modules that run imports, in `formal/`. That is a no-op
+(≈ 0.2 s) when `formal/`'s build is its sources', and builds the modules
+again when a source changed since. A build lake cannot make fails closed:
+Lean does not run, and nothing is proved (AGORA-1069). Building `formal/`
+first (`lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps
+C.Caps3 D.Drops D.Path`) only saves that time.
 
 The flag's and the subcommand's names are working names. The owner
 confirms them before 1.0.
@@ -610,6 +616,10 @@ ledger      [ { id, what, why, where, vouches, claims [..] } ]
   `<sha256>  <path>` per file of `formal/`, in byte order of the paths:
   every `.lean` file, plus `lakefile.toml`, `lean-toolchain` and
   `lake-manifest.json`, and not `.lake/`. `verify` refuses another tree.
+  `.lake/` is not hashed, but it is bound to the tree: Lean reads the
+  modules only after `lake build` has made them from the sources hashed
+  (see above). So neither certify nor verify checks claims against a build
+  older than the tree the bundle names.
   `formal_commit` is informational.
 - `coverage.functions`: the program's own functions in the core IR (not
   the standard library's), each with its own status (AGORA-1015):
@@ -675,6 +685,10 @@ the library. Each claim's premises name the same rows.
 - that the bundle has Elab.lean when the manifest records
   `hashes.elab_lean` (and the program is accepted), and none otherwise;
 - that the `formal/` tree is the pinned one;
+- that the bundle names no machine's paths: every file relative to the
+  program's root, and no `reason` (the program's, a claim's, a function's)
+  with a word that starts `/`, `\` or a drive. Lean's messages name the
+  combined file `.build/All.lean`, relative to the bundle;
 - the binary, when given; and when that binary is a WebAssembly module
   (`\0asm`) and the bundle has N.cap, its import section (section id 2) is
   parsed and every function import is checked against the classes N.cap
@@ -691,7 +705,8 @@ the library. Each claim's premises name the same rows.
   the template over that list, byte for byte; N.cap's sentences against
   the classes made again. Without it: no Caps.lean and no `capabilities`,
   and N.cap open;
-- that Lean checks Program.lean and Claims.lean again, and, with
+- that Lean, on `formal/`'s build of the tree's sources (`lake build`
+  first), checks Program.lean and Claims.lean again, and, with
   Elab.lean, that it proves `Cert.elab` again with the standard axioms
   only, and, with Caps.lean, that it proves `Cert.n_cap` again. Lean is run only when every check above passed: it runs code
   while it elaborates a file, so a file the grammar, the template or a
@@ -723,7 +738,15 @@ fails, naming the check, on each of these edits:
   dropped from `capabilities`; the sentence edited; Caps.lean removed
   with N.cap still proved; Caps.lean's check weakened. And, outside verify,
   the kernel itself refuses a list that leaves out a function the program
-  calls (`Cert.runs_closed`).
+  calls (`Cert.runs_closed`);
+- a claim's reason naming the machine's path of the bundle's Lean file,
+  or a drive.
+
+And with a source of `formal/` changed after its build (a theorem that
+does not hold appended to `C/Cert.lean`, no rebuild), certify proves
+nothing and says why (`formal/'s build of … is not its sources' and lake
+could not make it`), where it used to check the claims against the old
+build. Its reasons name no machine's path.
 
 Seeded programs get exactly the classes their reachable calls have: a
 print in `main`, behind a closure, in a destructor and in a spawned

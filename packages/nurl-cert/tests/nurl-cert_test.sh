@@ -60,8 +60,14 @@
 #     certify nothing, nor does a --binary whose file name is not plain;
 #     two files under one name (through a symlink) stop nurlc; `--root .`
 #     and `./src/main.nu` give the same bundle; a manifest naming a
-#     machine's path, or an empty one, does not verify; and the core IR of a program is the
+#     machine's path, or an empty one, does not verify, nor does a claim's
+#     reason that names one (AGORA-1069); and the core IR of a program is the
 #     same bytes from two working directories.
+#  3j. formal/'s build is its sources' (AGORA-1069): with a source changed
+#     after the build and no rebuild, certify builds it again before Lean
+#     reads it, and proves nothing on a build lake cannot make; that
+#     bundle's reasons name no machine's path; the source put back, a fresh
+#     bundle verifies.
 # ============================================================
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -1759,6 +1765,22 @@ EOF3
 if out=$("$C" verify "$TMP/abs.cert" --root "$PK" --formal "$ROOT/formal" 2>&1); then bad "a manifest naming a machine's path: refused"
 else printf '%s\n' "$out" | grep -q "FAIL  the bundle names no machine's paths" && ok "a manifest naming a machine's path: refused" \
     || { bad "a manifest naming a machine's path: refused"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+# ... nor in an error's words: a claim's reason that names the bundle's
+# Lean file by the machine's path (as Lean's messages did, AGORA-1069), and
+# one naming a drive.
+for rp in "$PK/main.cert/.build/All.lean:1:0: error: unknown constant" "Lean did not check the claims: C:\\build\\All.lean:3:0: error: x"; do
+    cp -r "$PK/main.cert" "$TMP/rsn.cert"
+    python3 - "$TMP/rsn.cert/manifest.json" "$rp" <<'EOF3'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p, encoding="utf-8"))
+m["claims"][0]["reason"] = sys.argv[2]
+open(p, "w", encoding="utf-8", newline="").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF3
+    if out=$("$C" verify "$TMP/rsn.cert" --root "$PK" --formal "$ROOT/formal" 2>&1); then bad "a reason naming a machine's path: refused ($rp)"
+    else printf '%s\n' "$out" | grep -q "FAIL  the bundle names no machine's paths" && ok "a reason naming a machine's path: refused (${rp:0:24}…)" \
+        || { bad "a reason naming a machine's path: refused ($rp)"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+    rm -rf "$TMP/rsn.cert"
+done
 # The core IR of one program is the same bytes from the stdlib's root and
 # from a directory with no stdlib/ (the library then found by $NURL_STDLIB).
 CP="$ROOT/tools/ncore/certify/cursor_over_a_vec.nu"
@@ -2064,6 +2086,35 @@ else
         expect_fail "B.bind tamper: Program.ll changed, not replayed" "B.bind: re-compiling Program.ll reproduces hashes.object byte for byte: not replayed" --binary "$BB/vpl"
     fi
 fi
+
+echo "== 3j. formal/'s build is its sources' (AGORA-1069)"
+# A source of formal/ changed after its build is built again before Lean
+# reads it: certify against a C/Cert.lean with a theorem that does not hold
+# appended, and no rebuild, proves nothing and says why. It used to check
+# the claims against the old build and stamp the changed tree's hash. Its
+# reasons name no machine's path, and it verifies as the bundle it is. With
+# the file put back, the build is the tree's again: a fresh bundle verifies.
+CF="$ROOT/formal/C/Cert.lean"; cp "$CF" "$TMP/Cert.lean.orig"
+trap 'cp "$TMP/Cert.lean.orig" "$CF"; rm -rf "$TMP"' EXIT
+printf '\ntheorem nurlCertStaleProbe : (1 : Nat) = 2 := by decide\n' >> "$CF"
+ST="$TMP/stale"; mkdir -p "$ST"; cp tools/ncore/certify/vec_push_len.nu "$ST/p.nu"
+"$C" certify "$ST/p.nu" "${CA[@]}" > "$ST/out" 2>&1; src=$?
+"$C" verify "$ST/p.cert" --formal "$ROOT/formal" > "$ST/vout" 2>&1; svrc=$?
+cp "$TMP/Cert.lean.orig" "$CF"; trap 'rm -rf "$TMP"' EXIT
+if [ "$src" != 0 ] && grep -q "formal/'s build of .*C.Cert.* is not its sources' and lake could not make it" "$ST/out" \
+    && python3 - "$ST/p.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(0 if all(c["status"] not in ("proved", "validated") for c in m["claims"]) else 1)
+EOF3
+then ok "a formal/ source changed after its build: certify builds it again, and proves nothing on a build lake cannot make"
+else bad "a formal/ source changed after its build: certify builds it again (rc $src)"; grep -iE "error|proved|formal/'s" "$ST/out" | head -5; fi
+if grep -q "ok    the bundle names no machine's paths" "$ST/vout" && ! grep -rqF "$ROOT" "$ST/p.cert/manifest.json"; then
+    ok "that bundle's reasons name no machine's path"
+else bad "that bundle's reasons name no machine's path (verify rc $svrc)"; grep -F "$ROOT" "$ST/p.cert/manifest.json" | head -3; grep FAIL "$ST/vout" | head -3; fi
+if "$C" verify "$TMP/progs/vec_push_len/vec_push_len.cert" --formal "$ROOT/formal" > "$ST/v2" 2>&1; then
+    ok "C/Cert.lean put back: the build is the tree's again, and a fresh bundle verifies"
+else bad "C/Cert.lean put back: a fresh bundle verifies"; grep FAIL "$ST/v2" | head -3; fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
