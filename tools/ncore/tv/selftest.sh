@@ -234,7 +234,9 @@ cmut a_borrowed_parameter_register_handed_to_a_sink "$TMP/lentp.ll" "$TMP/e.core
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"
 "$NURLC" "$J" > "$TMP/j.ll" || exit 1
 "$NURLC" --emit-core "$J" > "$TMP/j.core" || exit 1
-jv() { "$NURL_CERT" tv "$1" --journal --core "$TMP/j.core" --nurlc "$NURLC" -v | grep "__nurl_fn.flat[: ]"; }
+# (with the summaries, as certify runs it: a fresh call result put into a
+# literal is a temporary the walk tracks, AGORA-1067)
+jv() { "$NURL_CERT" tv "$1" --sums "$TMP/j.core" --journal --core "$TMP/j.core" --nurlc "$NURLC" -v | grep "__nurl_fn.flat[: ]"; }
 if jv "$TMP/j.ll" | grep -q .; then echo "FAIL: flat does not validate with the journal"; fail=1; fi
 jf='/define void @__nurl_fn.flat\(/'
 jmut() {  # jmut <name> <awk program over flat's lines>
@@ -769,6 +771,121 @@ else
 fi
 bmut a_copy_through_a_long_chain_from_a_tracked_slot "a raw free, copy or destructor call on memory a tracked value owns" \
   'if ($0 ~ /call void @__dropif_String\(/) { print "  %d0 = getelementptr i8, ptr " BS ", i64 0"; for (i = 1; i <= 20; i++) printf "  %%d%d = getelementptr i8, ptr %%d%d, i64 1\n", i, i - 1; print "  call void @llvm.memcpy.p0.p0.i64(ptr %d20, ptr %d20, i64 0, i1 false)" } print'
+
+# AGORA-1067: the extractor fails closed where it learned what to check from
+# the LLVM it checks. Each edit below was accepted before (`validated`); each
+# must now be refused (unsupported) or caught (a mismatch), on certify's own
+# path: `--sums` the program's core IR, `--fn` one own function and its simd
+# tiers, as certify asks for them.
+FO="$D/fail_open_shapes.nu"
+"$NURLC" "$FO" > "$TMP/fo.ll" || exit 1
+"$NURLC" --emit-core "$FO" > "$TMP/fo.core" || exit 1
+for g in cp d3 d4 d5 d6 d8 d9; do
+  vok "__nurl_fn.$g" "$TMP/fo.ll" --sums "$TMP/fo.core" || { echo "FAIL: fail_open_shapes' $g does not validate unedited"; fail=1; }
+done
+# fo <name> <function> <awk program over that function's lines>: the edit
+# must apply, and the function must not validate
+fo() {
+  awk -v F="@__nurl_fn.$2(" 'index($0, "define") && index($0, F) { m = 1 } { if (m) { '"$3"' } else print } m && /^}/ { m = 0 }' "$TMP/fo.ll" > "$TMP/fo_$1.ll"
+  cmp -s "$TMP/fo.ll" "$TMP/fo_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  foc "$1" "$TMP/fo_$1.ll" "${2%%.*}"
+}
+foc() {  # foc <name> <.ll> <function>: refused or caught on certify's path
+  local out; out="$("$NURL_CERT" tv "$2" --sums "$TMP/fo.core" --fn "__nurl_fn.$3" -v)"
+  case "$(echo "$out" | tail -1)" in
+    *"mismatch 0") if echo "$out" | grep -q "^unsupported: __nurl_fn.$3[.:]"; then echo "ok: $1 refused (unsupported)"; else echo "FAIL: $1 validated"; fail=1; fi ;;
+    *"mismatch "[1-9]*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1: no summary from tv"; fail=1 ;;
+  esac
+}
+# 1. a field moved out through `extractvalue` into a sink, the field not
+# zeroed: the frame's release of the Pair frees it again. The register is
+# no slot, aggregate or temporary the walk tracks: refused at the hand-on
+fo a_field_handed_to_a_sink_and_released_with_its_struct d1 'if ($0 ~ /store %String zeroinitializer/) next; print'
+# 2. the clone left out: cp returns the parameter it borrows as its own.
+# The function shows no ownership operation then, and was certified as a
+# placeholder graph; every function is walked now
+fo a_borrowed_parameter_returned_with_its_clone_left_out cp 'if ($0 ~ /string_clone/) next; sub(/ret %String %r[0-9]+$/, "ret %String " prev); if ($0 ~ /= load %String, %String\* %r/) { prev = $1 } print'
+fo a_borrowed_parameter_returned_with_no_slot cp 'if ($0 ~ /alloca|store %String %s|load %String|string_clone/) next; sub(/ret %String %r[0-9]+$/, "ret %String %s"); print'
+# 3. a flag cleared before a closure call that only borrows s: the callee's
+# modes are not known, so the clear is no hand-on (it was its own
+# justification): refused. The flag: the one cleared before `pass`
+D3F=$(awk 'index($0, "define") && index($0, "@__nurl_fn.d3(") { m = 1 } m && /store i1 0, i1\* %r/ { print $NF; exit }' "$TMP/fo.ll")
+[ -n "$D3F" ] || { echo "FAIL: d3's flag is not found in the LLVM"; fail=1; }
+awk -v F="@__nurl_fn.d3(" -v FL="$D3F" 'index($0, "define") && index($0, F) { m = 1 } { if (m && $0 ~ /= call i64 %r[0-9]+\(i8\* %r[0-9]+, %String %r/) print "  store i1 0, i1* " FL; print } m && /^}/ { m = 0 }' "$TMP/fo.ll" > "$TMP/fo_d3.ll"
+cmp -s "$TMP/fo.ll" "$TMP/fo_d3.ll" && { echo "FAIL: d3's edit did not apply"; fail=1; }
+foc a_flag_cleared_before_a_closure_that_borrows_the_value "$TMP/fo_d3.ll" d3
+# 4. every release of Box1 and its helper deleted: Box1 is still owning by
+# the core IR's `ty` line, so d4's slot has no drop flag: refused
+awk '/^define .*@__dropif_Box1\(/ { skip = 1 } skip { if (/^}/) skip = 0; next } /call void @__dropif_Box1\(/ { next } { print }' "$TMP/fo.ll" > "$TMP/fo_d4.ll"
+cmp -s "$TMP/fo.ll" "$TMP/fo_d4.ll" && { echo "FAIL: d4's edit did not apply"; fail=1; }
+foc a_struct_type_with_every_drop_deleted "$TMP/fo_d4.ll" d4
+# 5. a simd function's `.x86v3` tier releases its Vec twice: certify asked
+# for the dispatcher alone, which shows nothing; every tier is checked now
+fo a_simd_tier_that_releases_twice d5.x86v3 'print; if ($0 ~ /call void @__dropif_Vec__i64\(i1 true, ptr %r[0-9]+\)/ && !c++) print'
+
+# (the review of AGORA-1067's first part) 6. an aggregate one member of
+# which the walk tracks (a clone) and one it does not (the Pair's own field,
+# read out by `extractvalue`): a hand-on of the literal handed on the clone
+# only, and the Pair's release freed its field again. An owning element that
+# is no slot, aggregate or fresh call result is refused where it is put in
+fo a_struct_field_put_in_a_literal_beside_a_tracked_clone d8 'if ($0 ~ /= call %String @__nurl_fn.string_from\(i8\* %r[0-9]+\)/ && seen) { fresh = $1; next } if ($0 ~ /string_clone/) seen = 1; if ($0 ~ /^  %r[0-9]+ = getelementptr \[/ && seen) next; if (fresh != "" && index($0, "%String " fresh ", 1")) sub("%String " fresh ", 1", "%String " fld ", 1"); if ($0 ~ /= extractvalue %Pair %r[0-9]+, 0$/) fld = $1; print'
+# 7. the clone a literal carries released again after the literal was handed
+# on: a fresh call result put into an aggregate is a member now, so the
+# second release is seen
+fo a_clone_released_after_the_literal_carrying_it_was_handed_on d8 'print; if ($0 ~ /call i64 @__nurl_fn.take2\(/) { print "  call void @__dropifv_String(i1 true, %String " cl ")" } if ($0 ~ /= call %String @__nurl_fn.string_clone\(/) cl = $1'
+# 7b. a literal of fresh values handed to two sinks: it is a temporary the
+# walk tracks, so the second hand-on finds it handed on
+fo a_literal_of_fresh_values_handed_on_twice d8 'print; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) { l = $0; sub(/= call/, "x = call", l); sub(/^  %/, "  %t", l); print l }'
+# 7c. the clone a literal carries, stored into a flagged local of the frame
+# after the literal was handed on and released from there: the literal's
+# value owned twice. A value a literal carries is refused where a slot of
+# the frame is given it (a journal-only slot, which owns nothing, may be)
+fo a_value_a_literal_carries_stored_into_a_local d8 'if ($0 ~ /^  %r[0-9]+ = alloca %Pair$/) { print; print "  %cs = alloca %String"; print "  %cf = alloca i1"; next } if ($0 ~ /= call %String @__nurl_fn.string_clone\(/) cl = $1; if ($0 ~ /^  ret i64/) { print "  store %String " cl ", %String* %cs"; print "  store i1 true, i1* %cf"; print "  %cl = load i1, i1* %cf"; print "  call void @__dropif_String(i1 %cl, ptr %cs)" } print'
+# 7d. a literal extended, and its base handed on beside the extension: the
+# extension carries the base's fresh value, so the base is no temporary of
+# its own any more
+fo a_literal_handed_on_beside_its_extension d8 'print; if ($0 ~ /= insertvalue %Box2 zeroinitializer, %String %r[0-9]+, 0$/) b = $1; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) print "  %tb = call i64 @__nurl_fn.take2(%Box2 " b ")"'
+# 7e. one fresh value put into both fields of a literal: the literal is one
+# temporary, and its release would free that value twice
+fo a_fresh_value_put_into_a_literal_twice d8 'if ($0 ~ /= call %String @__nurl_fn.string_clone\(/) cl = $1; if (cl != "" && $0 ~ /= call %String @__nurl_fn.string_from\(i8\* %r[0-9]+\)/) { fr = $1; next } if (cl != "" && $0 ~ /^  %r[0-9]+ = getelementptr \[/) next; if (fr != "" && index($0, "%String " fr ", 1")) sub("%String " fr ", 1", "%String " cl ", 1"); print'
+# 7f. a literal extended twice: the second extension, of a base another
+# aggregate carries already, would carry its values again
+fo a_literal_extended_twice d8 'print; if ($0 ~ /= insertvalue %Box2 zeroinitializer, %String %r[0-9]+, 0$/) b = $1; if ($0 ~ /^  %r[0-9]+ = getelementptr \[/) g = $1; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) { print "  %nf = call %String @__nurl_fn.string_from(i8* " g ")"; print "  %nx = insertvalue %Box2 " b ", %String %nf, 1"; print "  %tn = call i64 @__nurl_fn.take2(%Box2 %nx)" }'
+# 7g. a fresh value's field of a literal overwritten by another fresh value:
+# the first is lost (a leak the walk would not see)
+fo a_fresh_field_replaced_in_a_literal d8 'if ($0 ~ /^  %r[0-9]+ = getelementptr \[/) g = $1; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) { a = $0; sub(/.*take2\(%Box2 /, "", a); sub(/\).*/, "", a); print "  %nf = call %String @__nurl_fn.string_from(i8* " g ")"; print "  %ny = insertvalue %Box2 " a ", %String %nf, 0"; sub("%Box2 " a "\\)", "%Box2 %ny)") } print'
+# 7h. a literal handed on, then extended at its other field and handed on
+# again: its String is handed on twice. A literal released or handed on is
+# no base to extend
+fo a_literal_extended_after_it_was_handed_on d6 'print; if ($0 ~ /= call i64 @__nurl_fn.take\(%Pair %r[0-9]+\)/) { a = $0; sub(/.*take\(%Pair /, "", a); sub(/\).*/, "", a); print "  %ne = insertvalue %Pair " a ", i64 5, 1"; print "  %te = call i64 @__nurl_fn.take(%Pair %ne)" }'
+# 7i. a sink parameter moved into a flagged local, and the parameter's own
+# register put into a literal handed on while the local releases it too:
+# the element is what the local holds (moved_to), so the release after the
+# hand-on is seen
+fo a_moved_parameter_put_in_a_literal_and_released pass 'if ($0 ~ /= alloca %String$/) { print; print "  %pf = alloca i1"; next } if ($0 ~ /^  store %String %s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %pf"; slot = $NF; next } if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/) { print "  %lit = insertvalue %Pair zeroinitializer, %String %s, 0"; print "  %tk = call i64 @__nurl_fn.take(%Pair %lit)"; print "  %pl = load i1, i1* %pf"; print "  call void @__dropif_String(i1 %pl, ptr " slot ")"; next } print'
+# 7j. a literal one member of which the walk tracks (d9's moved String),
+# handed on, then put into a Nest that is handed on too: its released
+# member is kept, so the second hand-on fails on it
+fo a_handed_on_literal_nested_and_handed_on_again d9 'print; if ($0 ~ /= call i64 @__nurl_fn.take\(%Pair %r[0-9]+\)/ && !c++) { a = $0; sub(/.*take\(%Pair /, "", a); sub(/\).*/, "", a); print "  %nn = insertvalue %Nest zeroinitializer, %Pair " a ", 0"; print "  %tn = call i64 @__nurl_fn.takenest(%Nest %nn)" }'
+# 8. a value stored into an `inout` parameter's field twice: put given a drop
+# flag (its first store hands the value on; the field's old value is not
+# released, which the model does not follow), validated; the second store
+# hands on what the frame no longer holds
+awk 'index($0, "define") && index($0, "@__nurl_fn.put(") { m = 1 }
+  { if (m && $0 ~ /= alloca %String$/) { print; print "  %rf = alloca i1"; next }
+    if (m && $0 ~ /^  store %String %s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %rf"; slot = $NF; next }
+    if (m && $0 ~ /call void @__dropifv_String\(i1 true, %String %r[0-9]+\)/) next
+    if (m && $0 ~ /^  store %String %r[0-9]+, %String\* %r[0-9]+$/) { print "  store i1 0, i1* %rf"; print; next }
+    if (m && $0 ~ /^  ret void/) { print "  %rl = load i1, i1* %rf"; print "  call void @__dropif_String(i1 %rl, ptr " slot ")" }
+    print }
+  m && /^}/ { m = 0 }' "$TMP/fo.ll" > "$TMP/fo_put.ll"
+vok __nurl_fn.put "$TMP/fo_put.ll" --sums "$TMP/fo.core" --fn __nurl_fn.put || { echo "FAIL: put given a drop flag does not validate"; fail=1; }
+awk 'index($0, "define") && index($0, "@__nurl_fn.put(") { m = 1 }
+  { print; if (m && $0 ~ /^  store %String %r[0-9]+, %String\* %r[0-9]+$/ && !c++) { v = $3; sub(/,$/, "", v); print "  %r7u = getelementptr %Box2, %Box2* %b, i32 0, i32 1"; print "  store %String " v ", %String* %r7u" } }
+  m && /^}/ { m = 0 }' "$TMP/fo_put.ll" > "$TMP/fo_put2.ll"
+cmp -s "$TMP/fo_put.ll" "$TMP/fo_put2.ll" && { echo "FAIL: put's second store was not added"; fail=1; }
+foc a_value_stored_into_a_parameters_fields_twice "$TMP/fo_put2.ll" put
 
 # The Lean route of every refusal (AGORA-1056)
 for br in "$REF_DIR"/*.broken; do
