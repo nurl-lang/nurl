@@ -42,7 +42,7 @@ theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} 
   | skip  => intro ξ' hξ; exact StmtT.skip
   | seq a0 a1 a2 ih0 ih1 => intro ξ' hξ; exact StmtT.seq a0 (ih0 hξ) (ih1 hξ)
   | letv a0 a1 a2 a3 a4 a5 a6 ih0 => intro ξ' hξ; exact StmtT.letv a0 a1 a2 a3 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a5 a6
-  | letcall a0 a1 a2 a3 a4 a5 a6 ih0 => intro ξ' hξ; exact StmtT.letcall a0 a1 a2 a3 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a5 a6
+  | letcall a0 a1 a2 a3 a4 a5 a6 a7 ih0 => intro ξ' hξ; exact StmtT.letcall a0 a1 a2 a3 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a5 a6 a7
   | scope a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.scope a0 a1 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a3
   | rbind a0 a1 a2 a3 a4 a5 a6 ih0 => intro ξ' hξ; exact StmtT.rbind a0 a1 a2 a3 a4 a5 a6
   | frozen a0 a1 ih0 => intro ξ' hξ; exact StmtT.frozen a0 a1
@@ -914,7 +914,7 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | @scopeL _ Γ Δ F k t x s0 _ _ _ _ _ _ _ _ ih =>
     intro ho hp
     exact ((ih (DtorOut.inner ho hp.1) hp.2).mono fun v hv h => hv (List.mem_cons_of_mem _ h)).exitScope x
-  | letcall hs _ _ hc _ _ _ ih => exact fun _ _ => DKeep.bind hc.dkeep (DKeep.of_src hs ih)
+  | letcall hs _ _ hc _ _ _ _ ih => exact fun _ _ => DKeep.bind hc.dkeep (DKeep.of_src hs ih)
   | @scope _ Γ Δ F x k _ _ _ _ ih =>
     intro ho hp
     exact ((ih (DtorOut.inner ho hp.1) hp.2).mono fun v hv h => hv (List.mem_cons_of_mem _ h)).exitScope x
@@ -1126,7 +1126,7 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | letv hs hx _ hr _ _ _ ih => exact DStay.bind hx hr.dstay (src0 hs ih)
   | withLock hs hx _ _ _ _ _ _ _ _ _ _ ih => exact DStay.bind hx (DStay.refl _ _) (src0 hs ih)
   | scopeL _ _ _ _ _ _ _ _ ih => exact ih.exitScope
-  | letcall hs hx _ hc _ _ _ ih => exact DStay.bind hx hc.dstay (src0 hs ih)
+  | letcall hs hx _ hc _ _ _ _ ih => exact DStay.bind hx hc.dstay (src0 hs ih)
   | scope _ _ _ _ ih => exact ih.exitScope
   | rbind _ _ _ _ _ _ _ ih => exact ih.exitRoot _
   | frozen _ _ ih => exact ih

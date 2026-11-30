@@ -712,7 +712,7 @@ theorem Mode.isRoot_of_ownSlot {m : Mode} (h : m.ownSlot = true) : m.isRoot = tr
 def DepsNamed (Γ : Ctx) (D : List Dep) : Prop :=
   ∀ d ∈ D, ∀ b t, d.kind = .name b t →
     ∃ Er, Γ d.root = some Er ∧ Er.live = true ∧ Er.held = [] ∧ Er.ty = t ∧ Er.mode.ownSlot = true ∧
-      (b = .none ∨ b ≠ .replace ∧ canDo Er.mode b) ∧ t.holdsView = false
+      (b = .none ∨ canDo Er.mode b) ∧ t.holdsView = false
 
 def NameOK (Γ : Ctx) (E : Entry) : Prop := DepsNamed Γ E.vdeps
 
@@ -974,7 +974,7 @@ def CapsOK (Γ : Ctx) (F : List Var) (D : List Dep) (cs : List (Var × PMode × 
   ∀ c ∈ cs, ∃ Ev, Γ c.1 = some Ev ∧ Ev.live = true ∧ Ev.held = [] ∧ Ev.ty = c.2.2 ∧ Ev.mode.ownSlot = true ∧
     c.2.2.holdsView = false ∧
     (c.2.1 = .inp ∧ (∀ d ∈ D, d.root = c.1 → d.kind.isName = true → d.kind.bound = .none) ∨
-      ∃ b s, c.2.1 = .inout b ∧ b ≠ .none ∧ b ≠ .replace ∧ canDo Ev.mode b ∧ c.1 ∉ F ∧
+      ∃ b s, c.2.1 = .inout b ∧ b ≠ .none ∧ canDo Ev.mode b ∧ c.1 ∉ F ∧
        c.2.2 = .vec s ∧ s.holdsView = false ∧ (∀ d ∈ D, d.root ≠ c.1) ∧
        ∀ c' ∈ cs, ∀ d ∈ (argE Γ c'.1).held, d.root ≠ c.1)
 
@@ -1418,6 +1418,15 @@ def argNames (Γ : Ctx) (args : List Var) : List Dep :=
 def mutNames (Γ : Ctx) (args : List Var) : List Dep :=
   (argNames Γ args).filter (fun d => d.kind.bound != .none)
 
+/-- AGORA-1095: no argument holds a name that may replace its binding. A
+    closure that replaces a binding it captures by name is called only where
+    it is (`callc`): it is not handed to a call, so a callee never sees such
+    a name (its symbolic names, `paramE`, are of bindings that are not
+    replaced). -/
+def NoRepl (Γ : Ctx) (args : List Var) : Prop := ∀ d ∈ mutNames Γ args, d.kind.bound ≠ .replace
+
+theorem NoRepl.nil (Γ : Ctx) : NoRepl Γ [] := fun d hd => by simp [mutNames, argNames] at hd
+
 /-- What a list of dependencies holds but by a name that may change its
     binding: views, and names that only read. -/
 def readers (H : List Dep) : List Dep := H.filter (fun d => d.kind.bound == .none)
@@ -1692,8 +1701,12 @@ def NamesFree (Γ : Ctx) (F : List Var) (ps : List (PMode × Ty)) (args : List V
     -- every anchor is in `F` this follows from `d.root ∉ F`; a held anchor
     -- outside `F` (route U) is the case it is asked for, as `CallThruOK`'s
     -- `w ∉ roots (mutNames Γ args)`.
-    ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → ∀ d' ∈ Ep.vdeps, d'.root = d.root → HeldAnch Ep d' →
-      d.kind.bound.kills false d'.kind = false
+    (∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → ∀ d' ∈ Ep.vdeps, d'.root = d.root → HeldAnch Ep d' →
+      d.kind.bound.kills false d'.kind = false) ∧
+    -- AGORA-1095: a name that may replace its binding (a closure that
+    -- replaces a capture, called where it is) asks what a replace asks: no
+    -- borrowed parameter changes the binding by name
+    (d.kind.bound = .replace → NoPin Γ d.root)
 
 def PMode.moves : PMode → Bool
   | .inp => false

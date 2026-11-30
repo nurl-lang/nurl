@@ -852,7 +852,7 @@ def CallCase (P : Prog) : Prop :=
   ∀ {ξ : Exits} {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {k : Stmt} {E : Entry}
     {Γ1 Δ : Ctx} {m m' : Mem} {s' : Stmt},
     k.src = true → Γ x = none → x ∉ F → CallT P Γ F f args E Γ1 → StmtT P (ξ.under x) (setE Γ1 x E) F k Δ →
-    EndOK Δ x → Inv m Γ F (.letcall x f args k) → Step P m (.letcall x f args k) (.ok m' s') →
+    EndOK Δ x → NoRepl Γ args → Inv m Γ F (.letcall x f args k) → Step P m (.letcall x f args k) (.ok m' s') →
     ¬ IsReap m (.letcall x f args k) m' s' →
     ∀ (Z : Var → List Var), HeldZ m Γ Z (.letcall x f args k) →
     ∃ Γ', StmtT P ξ Γ' F s' (exitScope x Δ) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
@@ -2468,6 +2468,7 @@ theorem dtorCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
   have hlc := StmtT.letcall (P := P) (ξ := ξ.under x) (F := F) (x := m.nv) (f := f) (args := [x]) (s := .skip)
     rfl hrΓ hnF hcall StmtT.skip hEndR
     (fun fn' hf' ho _ => by rw [hfn] at hf'; cases hf'; rw [hro] at ho; cases ho)
+    (fun d hd => by rw [hnm] at hd; cases hd)
   rw [exitScope_setE_fresh hm.wf hrΓ] at hlc
   exact StmtT.scope ⟨E, hx, by simp [hmo]⟩ hxF hlc hpin
 
@@ -2594,6 +2595,7 @@ theorem glueCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
   have hlc := StmtT.letcall (P := P) (ξ := ξ.under x) (F := F) (x := m.nv) (f := f) (args := [x]) (s := .skip)
     rfl hrΓ hnF hcall StmtT.skip hEndR
     (fun fn' hf' ho _ => by rw [hfn] at hf'; cases hf'; rw [hro] at ho; cases ho)
+    (fun d hd => by rw [hnm] at hd; cases hd)
   rw [exitScope_setE_fresh' hwp hrp] at hlc
   have hsc := StmtT.scope ⟨E, hx, by simp [hmo]⟩ hxF hlc (endOK_of_same hsame hpin)
   have hex : exitScope x Γp = exitScope x Γ0 := by
@@ -3421,11 +3423,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           exact ⟨by simp [Stmt.spine], E0, h0⟩
       · have hvx : v ≠ x := fun e => hxF (e ▸ hv)
         simp only [Mem.set_st, upd_ne _ _ hvx]; exact post.frz v hv
-  | letcall hsrc hx hxF hc hs hpx _ _ =>
+  | letcall hsrc hx hxF hc hs hpx _ hnrp _ =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
     · exact pres_reap ht0 hrs hcd hi hrk Z hz
-    exact hcall hsrc hx hxF hc hs hpx hi hst hnr Z hz
+    exact hcall hsrc hx hxF hc hs hpx hnrp hi hst hnr Z hz
   | assign hx hxF hmodes hr hty hxd _ hpin hds =>
     intro m m' s' hcd hi hst Z hz
     cases hst with

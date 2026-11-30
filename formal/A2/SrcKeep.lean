@@ -377,7 +377,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     exact CtxRel.bindS (E := Entry.arm { E with ty := τ, held := H }) hanch (by simp [Stmt.killVars]) hx hxF
       (hr.ctxRelS hanch (fun v hv => by simp [Stmt.killVars, hv])) (show E.mode ≠ .rootb by rw [hmo]; simp) (show E.mode ≠ .region by rw [hmo]; simp)
       (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
-  | @letcall _ Γ Γ1 Δ F x f args k E hks hx hxF hc _ hpin _ ih =>
+  | @letcall _ Γ Γ1 Δ F x f args k E hks hx hxF hc _ hpin _ _ ih =>
     intro _ hanch hn
     obtain ⟨hn1, hE, _⟩ := hc.names hP hn
     have hx1 : Γ1 x = none := by

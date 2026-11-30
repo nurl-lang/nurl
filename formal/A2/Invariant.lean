@@ -2335,6 +2335,15 @@ macro_rules
       | (intro _ _ _ h; simp_all [Ty.hasDtor, Ty.holdsDtor])
       | (intro fn hf ho; simp_all [Ty.hasDtor, Ty.holdsDtor]))
 
+/-- AGORA-1095: `NoRepl` where the arguments hold no name that may change
+    its binding (every program but one whose closure replaces a capture). -/
+syntax "no_repl" : tactic
+macro_rules
+  | `(tactic| no_repl) => `(tactic| first
+      | exact NoRepl.nil _
+      | (intro d hd; exfalso; simp_all [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot]; done)
+      | (intro d hd; simp_all [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot]; done))
+
 /-! ### Agora #871: early exits
 
 A `block` is left by an `exit 0` of it, and an `exit (n + 1)` leaves it
@@ -2419,7 +2428,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- first thing, whose scope runs the destructor where `x`'s ends
       -- (and is given no other value in it: its drop would run none, `Stmt.assigns`)
       (hdk : ∀ fn, P[f]? = some fn → fn.resOwn = true → fn.resTy.holdsDtor = true →
-        x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head) :
+        x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head)
+      -- AGORA-1095: no argument holds a name that may replace its binding
+      (hnr : NoRepl Γ args := by no_repl) :
       StmtT P ξ Γ F (.letcall x f args s) (exitScope x Δ)
   | scope {Γ Δ : Ctx} {F : List Var} {x : Var} {s : Stmt} :
       (∃ E, Γ x = some E ∧ E.mode ≠ .rootb) → x ∉ F → StmtT P (ξ.under x) Γ F s Δ → EndOK Δ x →

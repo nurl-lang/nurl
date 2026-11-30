@@ -924,7 +924,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     exact (ih hks (NameWF.setE hn1 (E := Entry.arm { E with ty := τ, held := H })
       (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h)
       (fun hl _ => (hE hl (Or.inl hne)).widen hmo hH))).exitScope x
-  | @letcall _ Γ Γ1 Δ F x f args k E hks hx _ hc _ _ _ ih =>
+  | @letcall _ Γ Γ1 Δ F x f args k E hks hx _ hc _ _ _ _ ih =>
     intro _ hn
     obtain ⟨hn1, hE, _⟩ := hc.names hP hn
     have hx1 : Γ1 x = none := by
