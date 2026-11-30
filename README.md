@@ -6,6 +6,16 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/gist/Hindurable/b2b5641328d23097048eef22bcac4a2d/nurl.ipynb)
 
+<p>
+  Sponsored by&nbsp;
+  <a href="https://www.coderabbit.ai" title="CodeRabbit">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="webdocs/public/graphics/sponsors/coderabbit-white.svg">
+      <img src="webdocs/public/graphics/sponsors/coderabbit.svg" alt="CodeRabbit" height="20" align="absmiddle">
+    </picture>
+  </a>
+</p>
+
 ---
 
 ## Why NURL?
@@ -287,6 +297,24 @@ nurl/
 
 **NURL** = **N**eural **U**nified **R**epresentation **L**anguage. File
 extension: `.nu`.
+
+---
+
+## Sponsors
+
+NURL development is sponsored by [CodeRabbit](https://www.coderabbit.ai). Thank you!
+
+<a href="https://www.coderabbit.ai" title="CodeRabbit">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="webdocs/public/graphics/sponsors/coderabbit-white.svg">
+    <img src="webdocs/public/graphics/sponsors/coderabbit.svg" alt="CodeRabbit" height="48">
+  </picture>
+</a>
+
+If NURL is useful to you, you can support its maintainer,
+[Hindurable](https://github.com/Hindurable), on
+[Ko-fi](https://ko-fi.com/hindurable). That support goes to the maintainer
+personally, not to the NURL project.
 
 ---
 
