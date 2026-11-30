@@ -807,7 +807,10 @@ the Program.core the bundle carries. Its records are words of Elab.lean,
 so one that lost a record, with its hash updated, is refused (the
 selftest drops a `% Send` record); one with Elab.lean made again from it
 too, and every hash updated, is refused by `--rebuild`, which makes
-Program.core again from the sources.
+Program.core again from the sources (the selftest certifies the program
+without its `% Send` assertion, puts it back in the source and the
+source's hash in the manifest: plain `verify` passes that bundle,
+`--rebuild` refuses it).
 Signing a bundle (an in-toto statement) is out of scope.
 
 ## 6. Cost

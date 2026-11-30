@@ -2236,6 +2236,33 @@ if [ "$rbrc" != 0 ] && printf '%s\n' "$rbout" | grep -q "FAIL  Elab.lean is Prog
     ok "a Program.core that lost an unsafe record, its hash updated, is not Elab.lean's words: refused"
 else bad "a Program.core without its unsafe record is refused (rc=$rbrc)"; printf '%s\n' "$rbout" | grep FAIL | head -5; fi
 
+# ... and the case a plain verify cannot see, with every file of the bundle
+# made again: a bundle certified from the program without its `% Send`
+# assertion (a comment on that line, so every other line keeps its number),
+# then the assertion put back in the source and its hash in the manifest.
+# Program.core, Elab.lean, the rows and the sentence all agree with each
+# other, so plain verify passes it; `--rebuild` runs nurlc on the source and
+# refuses it. That is what binds Program.core to the sources
+# (docs/dev/CERTIFICATE.md §5).
+CB="$RB/combo"; mkdir -p "$CB"
+printf ': P { i x }\n\n// (no assertion)\n\n& `c` @ strlen in s p → i\n\n@ main → i {\n    ^ 0\n}\n' > "$CB/sendff.nu"
+(cd "$CB" && "$C" certify sendff.nu "${CA[@]}" --out b.cert > c.out 2>&1); cbrc=$?
+printf ': P { i x }\n\nunsafe %% Send P { }\n\n& `c` @ strlen in s p → i\n\n@ main → i {\n    ^ 0\n}\n' > "$CB/sendff.nu"
+python3 - "$CB/b.cert/manifest.json" "$CB/sendff.nu" <<'EOF3'
+import hashlib, json, sys
+m = json.load(open(sys.argv[1]))
+for s in m["hashes"]["sources"]:
+    if s["path"] == "sendff.nu":
+        s["sha256"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+(cd "$CB" && "$C" verify b.cert --formal "$ROOT/formal" > p.ver 2>&1); cbp=$?
+(cd "$CB" && "$C" verify b.cert --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > r.ver 2>&1); cbr=$?
+if [ "$cbrc" = 0 ] && [ "$cbp" = 0 ] && [ "$cbr" != 0 ] \
+    && grep -q "FAIL  --rebuild: nurlc makes Program.core from the sources again" "$CB/r.ver"; then
+    ok "every file made again without the % Send record: plain verify passes it, --rebuild refuses it (the documented boundary)"
+else bad "--rebuild refuses a bundle remade without its unsafe record (certify=$cbrc plain=$cbp rebuild=$cbr)"; grep FAIL "$CB/r.ver" | head -3; fi
+
 # A nurlc that writes no `unsafe` records (one from before them) would make
 # that program read as having no hand-vouched code: certify compares the
 # records with the second compile's --unsafe-report and refuses.
@@ -2279,7 +2306,9 @@ else bad "a nurlc of an older core IR format is refused (rc=$v1rc)"; printf '%s\
 SLV="$RB/slv"; mkdir -p "$SLV/stdlib"
 for e in "$ROOT"/stdlib/*; do [ "$(basename "$e")" = caps.tsv ] || ln -s "$e" "$SLV/stdlib/"; done
 grep -v '^# table-version 2$' "$ROOT/stdlib/caps.tsv" > "$SLV/stdlib/caps.tsv"
-"$C" certify "$RB/sendff.nu" "${CA[@]}" --stdlib "$SLV" --out "$RB/sendff_tv.cert" > "$RB/sendff_tv.out" 2>&1; tvrc=$?
+# (from a root with no stdlib/ of its own: the checkout's is not this library)
+mkdir -p "$RB/tvroot"; cp "$RB/sendff.nu" "$RB/tvroot/"
+( cd "$RB/tvroot" && "$C" certify sendff.nu "${CA[@]}" --stdlib "$SLV" --out "$RB/sendff_tv.cert" ) > "$RB/sendff_tv.out" 2>&1; tvrc=$?
 if [ "$tvrc" = 0 ] && grep -q "N.cap not proved: caps.tsv: no \"# table-version 2\" line" "$RB/sendff_tv.out" \
     && grep -q "N.cap proved" "$RB/sendff.out"; then
     ok "a capability table without its version line leaves N.cap open; the current one proves it"
