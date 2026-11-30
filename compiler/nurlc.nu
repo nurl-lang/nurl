@@ -564,6 +564,7 @@ $ `stdlib/core/vec.nu`
 : i FX_CALL_LENT_ONLY 8388608  // a call's temporary whose callee lends one argument, whole, and nothing else (check.py's call_lent_only, AGORA-995)
 : i FX_LIT_TWICE 16777216  // a literal temporary naming one of its whole parameters more than once (check.py's lit_twice, AGORA-995)
 : i FX_CALL_TWICE 33554432  // a call's result whose callee names a parameter twice in a returned literal (check.py's call_twice, AGORA-995)
+: i FX_TEMP_CALL 67108864  // a temporary a call's result was bound to (check.py's temp_calls, AGORA-850)
 : ~ i g_fc_cap_loans 0  // the loans closures captured (a set)
 : ~ i g_fc_wb_pairs 0  // (the loan a place holds of a reader's value, the struct cursor whose field store handed it over: eng_cursor_handover), a set
 : ~ i g_fc_wbs 0  // while a call's effects are applied: the cursors it writes back into the slots they were read from (a set)
@@ -22529,6 +22530,14 @@ unsafe @ eng_byte s w i k → i {
         ? ( op_is_place pop ) {
             : i pty ( eng_ty_of pop )
             ? & & != pty ET_NONE == ( et_kind pty ) EK_NAMED ( et_flag pty ETF_ENUM ) { ( fx_set vid FX_ENUM_LENT ) } {}
+            // (…and an option's, the option kept by a binding, a parameter
+            // or a field, or a call's that lends it - `vec_get`'s: the arm
+            // works on a copy too. A call's own result, or a literal, hands
+            // the payload over. AGORA-850.)
+            ? & != pty ET_NONE == ( et_kind pty ) EK_OPT {
+                : i sv ( pl_var pop )
+                ? | != ( fv_kind sv ) VK_TEMP & ( fx_has sv FX_TEMP_CALL ) ! ( fx_has sv FX_TEMP_FRESH ) { ( fx_set vid FX_ENUM_LENT ) } {}
+            } {}
         } {}
     } {}
     ( carry_call_lent vid rv )
@@ -22541,6 +22550,7 @@ unsafe @ eng_byte s w i k → i {
         // (a call whose summary says its result is its own)
         ( fx_clear vid FX_TEMP_FRESH )
         ? == rk RV_CALL {
+            ( fx_set vid FX_TEMP_CALL )
             : i sm ( eng_summary_of ( ec + rv 1 ) )
             ? >= sm 0 {
                 ? & == ( sm_word sm SM_RES ) RES_OWN == 0 ( sm_n sm SM_RHOLDS ) { ( fx_set vid FX_TEMP_FRESH ) } {}
@@ -45815,6 +45825,18 @@ unsafe @ gen_match i lex i syms i cg → s {
                     } {}
                 }
                 {}
+                // (An option's payload lent to the arm - a call's that lends
+                // it, `vec_get`'s element, or an option someone else owns:
+                // the arm works on a copy of it, as on an enum's (`__enum_pl`
+                // above), so a field store into it is lost and an owning
+                // value stored there is released by no one. AGORA-850.)
+                ? & pt0_is_opt_bool == 0 ( nurl_str_len scrut_own ) {
+                    ( nurl_sym_def syms ( nurl_str_cat pv0 `__opt_pl` ) `1` )
+                    // (Where the arm starts, for __lendcopy_read_ahead: a
+                    // copy read again after the store - put back, pushed -
+                    // is no lost write.)
+                    ( nurl_sym_def syms ( nurl_str_cat pv0 `__lcpos` ) ( nurl_str_int ( nurl_lex_cur_start lex ) ) )
+                } {}
                 // Borrow provenance: a match-arm payload of an auto-Drop
                 // enum is a VIEW into the matched value (a borrow) — mark it
                 // so a `^ payload` return propagates ret_borrow.
@@ -84612,13 +84634,13 @@ inline @ gen_field_store i lex i syms i cg → s {
                             // agora #851.)
                             ? & != 0 ( nurl_str_len __nl_root ) | ( __type_needs_drop ftype syms ) ( __fs_clo_owns ftype __fs_tt __fs_cenv ) {
                                 : i __nl_k ( __fs_borrowed_copy_kind syms __nl_root )
-                                ? & != __nl_k 0 != __nl_k 4 { ( own_die_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_msg __nl_k __nl_root ( nurl_str_cat3 ( nurl_sym_get syms `__last_nested_names__` ) `.` fname ) ( llvm_to_nurl ( nurl_sym_get syms __nl_root ) ) ) ) } {}
+                                ? & & & != __nl_k 0 != __nl_k 4 != __nl_k 7 != __nl_k 8 { ( own_die_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_msg __nl_k __nl_root ( nurl_str_cat3 ( nurl_sym_get syms `__last_nested_names__` ) `.` fname ) ( llvm_to_nurl ( nurl_sym_get syms __nl_root ) ) ) ) } {}
                             } {
                                 // (…and a value owning nothing is lost there,
                                 // said as for `= . p f v`.)
                                 ? != 0 ( nurl_str_len __nl_root ) {
                                     : i __nl_k ( __fs_borrowed_copy_kind syms __nl_root )
-                                    ? & & & != __nl_k 0 != __nl_k 1 != __nl_k 4 != __nl_k 5 { ( warn_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_lost __nl_k __nl_root ( nurl_str_cat3 ( nurl_sym_get syms `__last_nested_names__` ) `.` fname ) ( llvm_to_nurl ( nurl_sym_get syms __nl_root ) ) ) ) } {}
+                                    ? & & & & & != __nl_k 0 != __nl_k 1 != __nl_k 4 != __nl_k 5 != __nl_k 7 != __nl_k 8 { ( warn_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_lost __nl_k __nl_root ( nurl_str_cat3 ( nurl_sym_get syms `__last_nested_names__` ) `.` fname ) ( llvm_to_nurl ( nurl_sym_get syms __nl_root ) ) ) ) } {}
                                 } {}
                             }
                             ? & != 0 ( nurl_str_len __nl_root ) ( __type_needs_drop ftype syms ) {
@@ -84832,8 +84854,10 @@ inline @ gen_field_store i lex i syms i cg → s {
                 // (A struct binding of a lend: the value stored is the
                 // binding's by its flag, so only the write is lost — and
                 // only where nothing reads the binding again; agora #798.)
-                ? == __bck_k 4 {
-                    ? ! ( __lendcopy_read_ahead lex syms obj_name ) { ( warn_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_lost 4 obj_name fname ( nurl_sym_get2 syms obj_name `__lendcopy` ) ) ) } {}
+                // (…and a struct binding that borrows its value otherwise,
+                // on every run or on some: AGORA-850.)
+                ? | | == __bck_k 4 == __bck_k 7 == __bck_k 8 {
+                    ? ! ( __lendcopy_read_ahead lex syms obj_name ) { ( warn_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_lost __bck_k obj_name fname ? == __bck_k 4 ( nurl_sym_get2 syms obj_name `__lendcopy` ) ( llvm_to_nurl pt ) ) ) } {}
                     = __bck_k 0
                 } {}
                 ? != __bck_k 0 {
@@ -84841,7 +84865,10 @@ inline @ gen_field_store i lex i syms i cg → s {
                     // mem_clo_into_store: one with an environment stored into
                     // the copy leaks it - __fs_clo_owns; agora #851.)
                     ? | ( __type_needs_drop ftype syms ) ( __fs_clo_owns ftype __fs_tt __fs_cenv ) { ( own_die_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_msg __bck_k obj_name fname ( llvm_to_nurl pt ) ) ) } {
-                        ? & != __bck_k 1 != __bck_k 5 { ( warn_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_lost __bck_k obj_name fname ( llvm_to_nurl pt ) ) ) } {}
+                        // (An option's payload is no lost write where the arm
+                        // reads the copy again - puts it back, pushes it:
+                        // its `__lcpos` is the arm's start. AGORA-850.)
+                        ? & & != __bck_k 1 != __bck_k 5 ! & == __bck_k 6 & != 0 ( nurl_sym_len2 syms obj_name `__lcpos` ) ( __lendcopy_read_ahead lex syms obj_name ) { ( warn_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_lost __bck_k obj_name fname ( llvm_to_nurl pt ) ) ) } {}
                     }
                 } {}
                 ( __clo_note_fassigned syms obj_name ftype )
@@ -111396,7 +111423,10 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // body's by-value capture — the body's copy, made at each call; 4: a
 // struct binding of a value a call lent (`: App e ( vec_at [App] ps 0 )`)
 // — a copy of the lent value, made by the `:` (agora #798); 5: a closure
-// literal's by-value parameter — the body's copy, as a function's is (1).
+// literal's by-value parameter — the body's copy, as a function's is (1);
+// 6: a `??` arm's payload an enum or an option lends it; 7: a struct
+// binding of a value it borrows otherwise — a field of a struct, an element
+// read through a pointer, a value block or a join of lends (AGORA-850).
 // 0: none of
 // those (an owned local, an `inout` or `sink` parameter, a by-pointer
 // capture, a destructor's receiver).
@@ -111426,6 +111456,19 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     // it; a matched temporary's too, which drops the old value and leaves
     // the new one to no one. Agora #883.)
     ? & != 0 g_epl_n != 0 ( nurl_sym_len2 syms obj `__enum_pl` ) { ^ 6 } {}
+    // (…and an option's payload lent to the arm the same: AGORA-850.)
+    ? ( seq ( nurl_sym_get2 syms obj `__opt_pl` ) `1` ) { ^ 6 } {}
+    // A struct binding of a value it borrows - a field of a struct this
+    // function owns (`: App e . w app`, `local`), one read through a
+    // pointer (`elem`), a value block or a join that lends it (`1`): a copy
+    // of the value where it lives, made by the `:`, as kind 4's (AGORA-850).
+    // (…8: one it borrows on some runs only — a join with a fresh arm
+    // (`dyn`), a value block whose tail answers per call (`@slot`).)
+    ? & != 0 ( nurl_str_len op ) != 0 ( nurl_sym_len2 syms obj `__lcpos` ) {
+        : s sb ( nurl_sym_get2 syms op `__sborrow` )
+        ? ( str_contains_word `1 local elem` sb ) { ^ 7 } {}
+        ? | ( seq sb `dyn` ) != 0 ( nurl_str_starts sb `@` ) { ^ 8 } {}
+    } {}
     ^ 0
 }
 
@@ -111546,6 +111589,13 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         } {}
     } {}
     ? != 0 g_lendcopy_any { ? != 0 ( nurl_sym_len2 syms name `__lendcopy` ) { ( nurl_sym_def syms ( nurl_str_cat name `__lendcopy` ) `` ) } {} } {}
+    // A struct binding of a field read, a value block or a join may borrow
+    // its value too (`__sborrow`, kind 7 of __fs_borrowed_copy_kind): where
+    // its scope starts, for __lendcopy_read_ahead. Any other `:` clears it
+    // (AGORA-850).
+    ? & | | == rhs_tt TT_DOT == rhs_tt TT_LBRACE == rhs_tt TT_QUEST ( __lc_struct_ty ty ) {
+        ( nurl_sym_def syms ( nurl_str_cat name `__lcpos` ) ( nurl_str_int ( nurl_lex_cur_start lex ) ) )
+    } { ? != 0 ( nurl_sym_len2 syms name `__lcpos` ) { ( nurl_sym_def syms ( nurl_str_cat name `__lcpos` ) `` ) } {} }
 }
 
 // Does field `fname` of struct type `oty` (`%T`) own memory?
@@ -111565,8 +111615,16 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         ^ ( nurl_str_cat4 head obj ( nurl_str_cat3 `' is a copy of the value a call lent it out of '` ty `' — binding a lent struct copies it, so the store lands in that copy and '` )
         ( nurl_str_cat3 ty `' keeps its old value. Replace the value where it lives (vec_put / vec_set for a Vec element, a field store through its owner), or bind an owned copy with ( mem_dup … ) if '` ( nurl_str_cat obj `' is meant to be a value of its own.` ) ) )
     } {}
+    : s fix ( nurl_str_cat3 `Store into the value where it lives (a field store through its owner, vec_put / vec_set for a Vec element), or bind an owned copy with ( mem_dup … ) if '` obj `' is meant to be a value of its own.` )
+    ? == kind 7 {
+        ^ ( nurl_str_cat4 head obj ( nurl_str_cat3 `' is a copy of the ` ty ` it was bound to, which lives elsewhere — a field of a struct, an element, a join or a value block of those: binding a borrowed struct copies it, so the store lands in that copy and the value where it lives keeps its old value. ` ) fix )
+    } {}
+    ? == kind 8 {
+        : s mhead ( nurl_str_cat4 `assignment to field '` fname `' of '` ( nurl_str_cat obj `' may be lost: '` ) )
+        ^ ( nurl_str_cat4 mhead obj ( nurl_str_cat3 `' may be a copy of the ` ty ` it was bound to — a join or a value block that lends it on some runs: there the store lands in that copy and the value where it lives keeps its old value. ` ) fix )
+    } {}
     ? == kind 6 {
-        ^ ( nurl_str_cat4 head obj `' is a payload an enum lends this '??' arm — the arm binds a copy of it, so the store lands in that copy and the enum keeps its old value. ` `Give the enum a new value with the field changed instead (= e @ … { … }), or bind an owned copy with ( mem_dup … ) if it is meant to be a value of its own.` )
+        ^ ( nurl_str_cat4 head obj `' is a payload the matched enum or option lends this '??' arm — the arm binds a copy of it, so the store lands in that copy and the enum or option keeps its old value. ` `Change the value where it lives instead (give the enum or option a new value with the field changed, vec_put / vec_set for a Vec element's), or bind an owned copy with ( mem_dup … ) if it is meant to be a value of its own.` )
     } {}
     ? == kind 2 {
         ^ ( nurl_str_cat4 head obj `' is a loop element — a '~' loop binds a copy of each element, so the store lands in that copy and the container keeps its old value. `
@@ -111589,8 +111647,8 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         ^ ( nurl_str_cat3 head why fix )
     } {}
     ? == kind 6 {
-        : s why `' is a payload an enum lends this '??' arm: the arm binds a copy of it, so the store lands in that copy — the enum keeps its old value — and nothing would release the new one. `
-        : s fix `Give the enum a new value with the field changed instead (= e @ … { … }), or bind an owned copy with ( mem_dup … ) and change that.`
+        : s why `' is a payload the matched enum or option lends this '??' arm: the arm binds a copy of it, so the store lands in that copy — the enum or option keeps its old value — and nothing would release the new one. `
+        : s fix `Change the value where it lives instead (give the enum or option a new value with the field changed, vec_put / vec_set for a Vec element's), or bind an owned copy with ( mem_dup … ) and change that.`
         ^ ( nurl_str_cat3 head why fix )
     } {}
     ? == kind 2 {
