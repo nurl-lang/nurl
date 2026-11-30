@@ -5,7 +5,7 @@ icon: Library
 ---
 
 The standard library is plain `.nu` source. You pull it in with `$`-imports.
-No separate package step is necessary. It spans six layers (239 modules total):
+No separate package step is necessary. It spans seven layers (243 modules total):
 
 | Layer | Path | Contents |
 |---|---|---|
@@ -15,6 +15,7 @@ No separate package step is necessary. It spans six layers (239 modules total):
 | `net` | `stdlib/net/` | Sans-I/O protocol engines (TCP, UDP, DNS, DHCP, ARP, IPv4, Ethernet) and encrypted peer-to-peer transport |
 | `dist` | `stdlib/dist/` | Distributed systems primitives: gossip, SWIM membership, Raft, CRDTs |
 | `hal` | `stdlib/hal/` | Hardware abstraction layer: volatile MMIO and bare-metal microcontroller drivers |
+| `fs` | `stdlib/fs/` | FAT12/16/32 filesystem (format, `mkfs`, POSIX-shaped file API) over a block device |
 
 Every module is plain-text and readable. The fastest way to see a module's
 exact function signatures: use `nurl_read_stdlib` (via the
@@ -67,8 +68,8 @@ by threads), `mmap.nu` (`file_map` read-only memory-mapped file views),
 ## Networking
 
 `net.nu`, `dns.nu`, `udp.nu`, `unixsock.nu`, `url.nu`, `tls.nu`,
-`tls_server.nu`, `tls_verify.nu`, and the pure-NURL QUIC stack (`quic.nu`,
-`quic_pkt.nu`, `quic_crypto.nu`, `quic_conn.nu`, `quic_loss.nu`, `quic_tls.nu`)
+`tls_server.nu`, `tls_verify.nu`, and the pure-NURL QUIC stack (`quic_conn.nu`,
+`quic_packet.nu`, `quic_frame.nu`, `quic_tls.nu`, `quic_recovery.nu`, `quic_client.nu`, `quic_server.nu`, and helpers)
 in `std/`; the HTTP/1.1, HTTP/2, and HTTP/3 stack (`http.nu`, `http_server.nu`,
 `http_router.nu`, `http_middleware.nu`, `http2_*.nu`, `http3_client.nu`,
 `http3_server.nu`, `http3_frame.nu`, `http3_qpack.nu`, and more),
@@ -84,8 +85,8 @@ classical primitives `aes_gcm.nu`, `chacha20poly1305.nu`, `ecdsa_p256.nu`,
 `hash_sha512.nu`, `hash_sha3.nu` for FIPS 202 SHA3/SHAKE, `hash_blake2b.nu`,
 `hash_blake3.nu`, `hash_sha1.nu`, `hash_md5.nu`); `hkdf.nu`, `pbkdf2.nu`,
 `scrypt.nu`, `minisign.nu`, `subtle.nu` (constant-time comparisons),
-`x509.nu` / `x509_gen.nu`, `csr.nu` (PKCS#10), `pkey.nu` (encrypted PKCS#8 v2),
-and `ssh.nu` / `ssh_ed25519.nu` in `std/`; `crypto.nu`, `jwt.nu`, `http_jwt.nu`
+`x509.nu` / `x509_gen.nu`, `csr.nu` (PKCS#10), and `pkey.nu` (encrypted PKCS#8 v2)
+in `std/`; `crypto.nu`, `jwt.nu`, `http_jwt.nu`
 in `ext/`. See [Cryptography](./cryptography).
 
 `aes_gcm.nu` runs on the language's hardware crypto tier where the CPU has

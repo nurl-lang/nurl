@@ -4,6 +4,7 @@
 
 html {
   scrollbar-gutter: stable;
+  scroll-behavior: smooth;
 }
 
 html > body[data-scroll-locked] {
@@ -11,20 +12,195 @@ html > body[data-scroll-locked] {
   --removed-body-scroll-bar-size: 0px !important;
 }
 
-.nurl-home :is(article, pre) {
+/* ── Homepage ──────────────────────────────────────────────────────────── */
+
+.nurl-home :is(article, pre, a),
+.nurl-home .grid > * {
   min-width: 0;
 }
 
-.nurl-home article {
-  transition: background-color 300ms ease;
-}
-
-.nurl-home article:hover {
-  background-color: color-mix(in srgb, var(--color-fd-card) 94%, var(--color-fd-accent));
+.nurl-home section[id] {
+  scroll-margin-top: 4rem;
 }
 
 .nurl-home pre {
   overflow-x: visible;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  font-family: var(--font-mono, ui-monospace), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Hero: a soft brand glow over a faint grid that fades out at the edges. */
+.nurl-hero {
+  background:
+    radial-gradient(60% 50% at 50% 0%, color-mix(in srgb, var(--color-fd-primary) 16%, transparent), transparent 70%),
+    linear-gradient(to bottom, var(--color-fd-muted), var(--color-fd-background));
+}
+
+.nurl-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--color-fd-foreground) 6%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-fd-foreground) 6%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 30%, transparent 75%);
+  pointer-events: none;
+}
+
+/* Alternate fact cells get dividers that also work in the 2-column mobile grid. */
+.nurl-fact + .nurl-fact {
+  border-left: 1px solid var(--color-fd-border);
+}
+@media (max-width: 639px) {
+  .nurl-fact:nth-child(odd) {
+    border-left: 0;
+  }
+  .nurl-fact:nth-child(n + 3) {
+    border-top: 1px solid var(--color-fd-border);
+  }
+}
+
+.nurl-section {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 72rem;
+  padding: 5rem 1.5rem;
+}
+
+.nurl-band {
+  border-block: 1px solid var(--color-fd-border);
+  background: color-mix(in srgb, var(--color-fd-muted) 55%, var(--color-fd-background));
+  padding: 5rem 1.5rem;
+}
+
+.nurl-band + .nurl-band,
+.nurl-band + footer {
+  border-top: 0;
+}
+
+.nurl-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-fd-primary);
+}
+
+.nurl-eyebrow::before {
+  content: '';
+  width: 1.5rem;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.nurl-link {
+  font-weight: 500;
+  color: var(--color-fd-primary);
+  text-underline-offset: 3px;
+}
+.nurl-link:hover {
+  text-decoration: underline;
+}
+
+.nurl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 9999px;
+  padding: 0.7rem 1.5rem;
+  font-weight: 500;
+  transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease, opacity 150ms ease;
+}
+@media (max-width: 639px) {
+  .nurl-btn {
+    width: 100%;
+  }
+}
+.nurl-btn-primary {
+  background: var(--color-fd-primary);
+  color: var(--color-fd-primary-foreground);
+  box-shadow: 0 6px 24px -8px color-mix(in srgb, var(--color-fd-primary) 70%, transparent);
+}
+.nurl-btn-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 30px -8px color-mix(in srgb, var(--color-fd-primary) 80%, transparent);
+}
+.nurl-btn-secondary {
+  border: 1px solid var(--color-fd-border);
+  background: color-mix(in srgb, var(--color-fd-card) 80%, transparent);
+}
+.nurl-btn-secondary:hover {
+  background: var(--color-fd-accent);
+}
+
+.nurl-card {
+  display: block;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 1rem;
+  background: var(--color-fd-card);
+  padding: 1.5rem;
+  transition: border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
+}
+.nurl-card:hover {
+  border-color: color-mix(in srgb, var(--color-fd-primary) 45%, var(--color-fd-border));
+  box-shadow: 0 12px 32px -18px color-mix(in srgb, var(--color-fd-primary) 55%, transparent);
+}
+.nurl-card-link:hover {
+  transform: translateY(-2px);
+}
+
+.nurl-icon {
+  display: inline-flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  color: var(--color-fd-primary);
+  background: color-mix(in srgb, var(--color-fd-primary) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-fd-primary) 22%, transparent);
+}
+
+.nurl-claim-id {
+  display: inline-block;
+  border-radius: 0.4rem;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-fd-primary);
+  background: color-mix(in srgb, var(--color-fd-primary) 12%, transparent);
+}
+
+.nurl-terminal,
+.nurl-code-card {
+  overflow: hidden;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 1rem;
+  background: var(--color-fd-card);
+  box-shadow: 0 10px 30px -20px rgb(0 0 0 / 0.35);
+}
+
+.nurl-terminal pre {
+  background: color-mix(in srgb, var(--color-fd-muted) 45%, var(--color-fd-card));
+  /* A command is copied, not read across lines: scroll it instead of wrapping. */
+  overflow-x: auto;
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .nurl-home * {
+    transition: none !important;
+  }
 }

@@ -2,7 +2,7 @@
 // its Markdown twin (lib/agents.ts → /index.md), so the lists and examples
 // an agent reads are the ones a visitor sees.
 import { Bot, Code2, Cpu, GitBranch, Rocket, ShieldCheck } from 'lucide-react';
-import { repoUrl } from './shared';
+import { registryUrl, repoUrl, siteUrl } from './shared';
 
 export const tagline =
   'A compiled language without a virtual machine, garbage collector, or interpreter — designed as a target for LLM code generation, with deterministic builds and native LLVM performance.';
@@ -76,7 +76,77 @@ export const projects = [
   },
 ];
 
-export const packages = ['nurllama', 'whisper', 'onnx', 'tensor', 'grad', 'yoloe', 'nwasm', 'image', 'nq'];
+// Spotlight packages on the homepage; each links to its registry page
+// (`${registryUrl}/packages/<name>`).
+export const packages = [
+  { name: 'nurllama', blurb: 'Run language models locally from GGUF files' },
+  { name: 'whisper', blurb: 'Speech recognition on the GPU or the CPU' },
+  { name: 'onnx', blurb: 'Run ONNX models, GPU-accelerated' },
+  { name: 'tensor', blurb: 'The n-dimensional array under the ML stack' },
+  { name: 'grad', blurb: 'Reverse-mode automatic differentiation' },
+  { name: 'yoloe', blurb: 'Open-vocabulary detection and segmentation' },
+  { name: 'nwasm', blurb: 'A WebAssembly runtime in pure NURL' },
+  { name: 'image', blurb: 'Image codecs and raster ops, no native libraries' },
+  { name: 'nq', blurb: 'A tiny jq-like JSON query tool' },
+];
+
+export const packageUrl = (name: string) => `${registryUrl}/packages/${name}`;
+
+// One-line installers, per OS (tools/get-nurl.sh, tools/get-nurl.ps1).
+// install.sh covers Linux (x86_64, arm64) and FreeBSD (x86_64); there is no
+// macOS archive yet, so macOS builds from source.
+export const installCommands = [
+  {
+    os: 'Linux',
+    note: 'x86_64 and arm64 · FreeBSD x86_64 too',
+    shell: 'sh',
+    command: `curl -fsSL ${siteUrl}/install.sh | sh`,
+  },
+  {
+    os: 'Windows',
+    note: 'x86_64 · PowerShell',
+    shell: 'PowerShell',
+    command: `irm ${siteUrl}/install.ps1 | iex`,
+  },
+];
+
+export const buildFromSource = {
+  linux: `git clone ${repoUrl}\ncd nurl && ./build.sh`,
+  windows: `git clone ${repoUrl}\ncd nurl; .\\build.bat`,
+};
+
+// Program certificates: `nurl --certify` (docs/dev/CERTIFICATE.md,
+// formal/CLAIM.md). Keep the wording to what a certificate states.
+export const certifyCommands = `# build prog, then write its certificate to prog.cert/
+nurl --certify prog.nu prog
+# check the certificate again, no compiler needed
+nurl verify prog.cert --binary prog`;
+
+export const certifyLead =
+  'NURL’s compiler can hand you a proof along with the binary. `nurl --certify` builds the program as usual, then writes a certificate: Lean 4 theorems about this one program, checked by the Lean kernel against the mechanized memory model in formal/. It does not ask to be trusted — `nurl verify` checks it again, and every assumption it rests on is a row of its trust ledger.';
+
+export const certifyClaims = [
+  {
+    id: 'M.safe',
+    title: 'Memory safety',
+    description: 'No run of the program reads or writes memory it does not own: no use after free, no double free, no dangling view, no out-of-bounds access.',
+  },
+  {
+    id: 'M.leak',
+    title: 'No leaks',
+    description: 'A run that finishes has released every allocation, and every counted block: Arcs, locks, atomics, channels.',
+  },
+  {
+    id: 'M.race',
+    title: 'No data races',
+    description: 'For a threaded program, over every interleaving of its threads on any run in which every thread it spawns starts: no data race. Its memory-safety and leak claims cover the same runs.',
+  },
+  {
+    id: 'N.cap',
+    title: 'What it does — and never does',
+    description: 'The functions any run can enter, and what they may do outside memory: files, network, processes, environment, clock, randomness. Whatever is not listed, the program does not do.',
+  },
+];
 
 
 // Project sponsors, shown on the homepage (hero + sponsor section) and in its

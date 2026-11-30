@@ -6,7 +6,21 @@ import type { Node } from 'fumadocs-core/page-tree';
 import { source } from './source';
 import { benchmarkStats } from './benchmark-stats.generated';
 import { nurlVersion, releaseFacts } from './release-facts.generated';
-import { addExample, features, fizzBuzzExample, packages, projects, sponsors, tagline } from './home-content';
+import {
+  addExample,
+  buildFromSource,
+  certifyClaims,
+  certifyCommands,
+  certifyLead,
+  features,
+  fizzBuzzExample,
+  installCommands,
+  packageUrl,
+  packages,
+  projects,
+  sponsors,
+  tagline,
+} from './home-content';
 import { mcpUrl, playgroundUrl, registryUrl, repoUrl, siteUrl } from './shared';
 import targetFacts from '@/site-facts.json';
 
@@ -105,6 +119,18 @@ NURL keeps generated code easy to parse. Fixed arity removes precedence ambiguit
 
 ${why}
 
+## Proof-carrying programs
+
+${certifyLead}
+
+\`\`\`sh
+${certifyCommands}
+\`\`\`
+
+${certifyClaims.map(({ id, title, description }) => `- **${title}** (\`${id}\`): ${description}`).join('\n')}
+
+A program the translation does not cover yet is reported as unsupported, never as proved. Format: ${repoUrl}/blob/main/docs/dev/CERTIFICATE.md · The claim: ${repoUrl}/blob/main/formal/CLAIM.md · [Formal verification](${siteUrl}/docs/formal-verification.md)
+
 ## Prefix notation, end to end
 
 NURL uses \`OP ARG1 ARG2 …\`. There is no operator precedence or infix syntax.
@@ -133,8 +159,9 @@ ${benchRows}
 ## Start with NURL
 
 - **Try it in the browser:** ${playgroundUrl}
-- **Install a release:** \`curl -fsSL ${siteUrl}/install.sh | sh\` (Linux, macOS) or \`irm ${siteUrl}/install.ps1 | iex\` (Windows). [Install guide](${siteUrl}/docs/install.md)
-- **Build from source:** \`git clone ${repoUrl} && cd nurl && ./build.sh\`
+- **Install a release** ([install guide](${siteUrl}/docs/install.md)); macOS has no prebuilt archive yet, build from source:
+${installCommands.map(({ os, note, command }) => `  - ${os} (${note}): \`${command}\``).join('\n')}
+- **Build from source:** Linux, macOS, FreeBSD: \`${buildFromSource.linux.replace('\n', ' && ')}\`; Windows (PowerShell): \`${buildFromSource.windows.replace('\n', '; ')}\`
 - **Editor support:** the VS Code extension also works in Cursor and Windsurf, with diagnostics, completion, and formatting. [Editor guide](${siteUrl}/docs/editor-and-tooling.md)
 
 ## Targets
@@ -151,7 +178,9 @@ ${projects.map(({ title, description, href }) => `- [${title}](${href}): ${descr
 
 ## Packages
 
-The registry supports semver ranges, reproducible lockfiles, and signed tarballs verified by \`nurlpkg\` before unpacking: \`nurlpkg search whisper\`, \`nurlpkg install nq\`, \`nurlpkg add tensor\`, \`nurlpkg publish\`. Popular packages: ${packages.map((name) => `\`${name}\``).join(', ')}. ${registryUrl}
+The registry supports semver ranges, reproducible lockfiles, and signed tarballs verified by \`nurlpkg\` before unpacking: \`nurlpkg search whisper\`, \`nurlpkg install nq\`, \`nurlpkg add tensor\`, \`nurlpkg publish\`. Registry: ${registryUrl}. Popular packages:
+
+${packages.map(({ name, blurb }) => `- [${name}](${packageUrl(name)}): ${blurb}`).join('\n')}
 
 ## For agents
 
