@@ -32262,15 +32262,6 @@ unsafe @ nurl_memmem_range s hay i hlen s needle i nlen → i {
     ? | < hlen 0 < nlen 0 { ^ -1 } {}
     ? == nlen 0 { ^ 0 } {}
     ? > nlen hlen { ^ -1 } {}
-    // A one-byte needle (a line's `\n`, an `@`, a `(`) is memchr's: memmem
-    // took it through its general search, about four times the
-    // instructions a call (every line of a function the hoisting pass
-    // walks line by line ends at one).
-    ? == nlen 1 {
-        : i hit # i ( memchr # *u hay # i . # *u needle 0 hlen )
-        ? == hit 0 { ^ -1 } {}
-        ^ - hit # i hay
-    } {}
     : s p # s ( memmem hay hlen needle nlen )
     ? == # i p 0 { ^ -1 } {}
     ^ - # i p # i hay
