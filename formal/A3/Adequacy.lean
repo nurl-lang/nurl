@@ -726,6 +726,30 @@ theorem Step.adequate {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     (fun k bl hk hl i hi => hoff (hpay k bl hk hl i hi))
   rwa [hpatch] at this
 
+theorem ResMix.mem {D b : Nat → Bool} {r r1 : Res} (h : ResMix D b r r1) :
+    r1.mem = { r.mem with alloc := patch D b r.mem.alloc } := by
+  cases r <;> cases r1
+  · exact h.1
+  · exact (h : False).elim
+  · exact (h : False).elim
+  · exact h
+
+/-- `Step.adequate`, said of the stores alone: the step from `a'` leaves the
+    same bindings and blocks, and an address map that is the step's own
+    where `a'` agreed with the store's and `a'` where it did not. -/
+theorem Step.adequate_mem {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) (hb : BorFree m)
+    {a' : Nat → Bool} (hfoot : ∀ i w, Touch P m s i w → a' i = m.alloc i)
+    (hfresh : ∀ i, m.nid ≤ i → a' i = m.alloc i)
+    (hpay : ∀ k bl, m.blk k = some bl → bl.kind = .lock → ∀ i ∈ bl.tree.ids, a' i = m.alloc i) :
+    ∃ r1, Step P { m with alloc := a' } s r1 ∧ r1.mem.st = r.mem.st ∧ r1.mem.blk = r.mem.blk ∧
+      (∀ i, a' i = m.alloc i → r1.mem.alloc i = r.mem.alloc i) ∧
+      (∀ i, a' i ≠ m.alloc i → r1.mem.alloc i = a' i) := by
+  obtain ⟨r1, h1, hm⟩ := Step.adequate h hb hfoot hfresh hpay
+  have he := ResMix.mem hm
+  refine ⟨r1, h1, by rw [he], by rw [he], fun i hi => ?_, fun i hi => ?_⟩
+  · rw [he]; exact patch_off (D := fun i => a' i != m.alloc i) (by simp [hi])
+  · rw [he]; exact patch_on (D := fun i => a' i != m.alloc i) (by simp [hi])
+
 /-- ... and **what a step changes of the address map is in its write
     footprint, or fresh.** -/
 theorem Step.writes {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) (hb : BorFree m) :

@@ -594,9 +594,10 @@ the LLVM / C11 memory model rather than redefining it.
   cell's block is a step on the cell, so every cell race is a `Race`), on the
   same premises. The addresses a step touches are `A3.Touch`, written
   beside A2's rules, and tied to them (AGORA-1071, `A3/Adequacy.lean`):
-  `A3.Step.adequate` says a step reads the address map only at its
-  footprint, at fresh addresses and in the lock blocks' payloads (change it
-  anywhere else and the step is still a step, to the same result), and
+  `A3.Step.adequate` (in plain terms `A3.Step.adequate_mem`) says a step
+  reads the address map only at its footprint, at fresh addresses and in
+  the lock blocks' payloads (change it anywhere else and the step is still
+  a step, to the same result), and
   `A3.Step.writes` that it changes it only in its write footprint or at
   fresh addresses. The theorem found five kinds of access the footprint lacked (an
   element taken through a borrow, `Stmt.takeB`; a decrement; a `Vec`'s
