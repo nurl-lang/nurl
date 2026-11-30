@@ -58801,6 +58801,8 @@ unsafe @ __rp_apply i syms s cal i line → v {
 // parameter (`( mem_dup p )`, record `11`) holds what p's contents point
 // to, never p's own storage. Everything but the pointer result reads it
 // with g_rpg_u (row 16 keeps the result's apart: retptre##, AGORA-940).
+// Made at the first `11` record (__rpg_push_fn): 0 — no slot reaches
+// anything that way — in a program with none, which pays nothing for it.
 : ~ i g_rpg_e 0
 : ~ i g_rpg_sname 0  // i64[g_rpg_nslot]: the slot's name (a copy), for NURL_RPG_TRACE
 : ~ i g_rpg_nslot 0
@@ -58909,14 +58911,14 @@ unsafe @ __rpg_slot i syms s w → i {
         = g_rpg_scap ? == g_rpg_scap 0 1024 * g_rpg_scap 2
         = g_rpg_v # i ( nurl_realloc # s g_rpg_v * g_rpg_scap 8 )
         = g_rpg_u # i ( nurl_realloc # s g_rpg_u * g_rpg_scap 8 )
-        = g_rpg_e # i ( nurl_realloc # s g_rpg_e * g_rpg_scap 8 )
+        ? != 0 g_rpg_e { = g_rpg_e # i ( nurl_realloc # s g_rpg_e * g_rpg_scap 8 ) } {}
         = g_rpg_sname # i ( nurl_realloc # s g_rpg_sname * g_rpg_scap 8 )
     } {}
     : ~ i bit 0
     ? ( __rprov_param syms w ) { = bit ( __rpg_bit g_rpg_cur_id ( nurl_sym_word_index syms `__fn_param_names__` w ) ) } {}
     ( nurl_poke # s g_rpg_v sl bit )
     ( nurl_poke # s g_rpg_u sl bit )
-    ( nurl_poke # s g_rpg_e sl 0 )
+    ? != 0 g_rpg_e { ( nurl_poke # s g_rpg_e sl 0 ) } {}
     ( nurl_poke # s g_rpg_sname sl # i ( nurl_strdup w ) )
     ( nurl_sym_def g_rpg_names ( nurl_str_cat g_rpg_cur_pfx w ) ( nurl_str_int sl ) )
     = g_rpg_nslot + sl 1
@@ -58925,6 +58927,7 @@ unsafe @ __rpg_slot i syms s w → i {
 
 // One record of function `f`.
 unsafe @ __rpg_push_fn i f i kind i x i a i c i j → v {
+    ? & == kind 11 == 0 g_rpg_e { = g_rpg_e # i ( nurl_zalloc * g_rpg_scap 8 ) } {}
     ? >= g_rpg_nrec g_rpg_rcap {
         = g_rpg_rcap ? == g_rpg_rcap 0 1024 * g_rpg_rcap 2
         = g_rpg_rec # i ( nurl_realloc # s g_rpg_rec * g_rpg_rcap 48 )
@@ -96790,8 +96793,10 @@ unsafe @ __rpg_solve_fn i f i rlo i rhi → v {
                     } {}
                     : i nu | ( nurl_peek uu x ) ( nurl_peek uu a )
                     ? != nu ( nurl_peek uu x ) { ( nurl_poke uu x nu ) = again T } {}
-                    : i ne | ( nurl_peek ee x ) ( nurl_peek ee a )
-                    ? != ne ( nurl_peek ee x ) { ( nurl_poke ee x ne ) = again T } {}
+                    ? != 0 g_rpg_e {
+                        : i ne | ( nurl_peek ee x ) ( nurl_peek ee a )
+                        ? != ne ( nurl_peek ee x ) { ( nurl_poke ee x ne ) = again T } {}
+                    } {}
                 } {}
             } {}
             // `11`: x is a copy of what a holds — a's reach is x's, but only
@@ -96844,7 +96849,7 @@ unsafe @ __rpg_summarise i f i rlo i rhi b trace → b {
                 ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ? == kind 7 ` lends parameters ` ` points into parameters ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ nw cur ) ` (through ` ( nurl_str_cat # s ( nurl_peek # s g_rpg_sname x ) `` ) `)` ) ) ) } {}
             } {}
             // (…and where it points only through what a copy holds: row 16.)
-            ? == kind 8 {
+            ? & == kind 8 != 0 g_rpg_e {
                 : i ec ( __rpg_fget f 16 )
                 : i en | ec ( nurl_peek # s g_rpg_e x )
                 ? != en ec {
@@ -97084,7 +97089,7 @@ unsafe @ resolve_raw_provenance → v {
         : i kind ( __rpg_rget r 0 )
         ? & >= kind 4 <= kind 6 {
             : i rf3 ( __rpg_rget r 1 )
-            : i reach | ( nurl_peek # s g_rpg_u ( __rpg_rget r 2 ) ) ( nurl_peek # s g_rpg_e ( __rpg_rget r 2 ) )
+            : i reach | ( nurl_peek # s g_rpg_u ( __rpg_rget r 2 ) ) ? != 0 g_rpg_e ( nurl_peek # s g_rpg_e ( __rpg_rget r 2 ) ) 0
             ? != 0 reach {
                 ? <= kind 5 {
                     : i m7 ( __rpg_fget rf3 7 )
