@@ -64102,21 +64102,28 @@ unsafe @ bck_emit_error s file i line s msg → v {
 // and every row of another statement end it.
 @ __bck_unw_store_at i q i line → i {
     : ~ i uq q
-    ~ & ( __bck_unw_call_row uq ) == ( bck_field_int ( bck_row uq ) 3 ) line { = uq + uq 1 }
+    ~ ( __bck_unw_call_row uq line ) { = uq + uq 1 }
     ^ uq
 }
 
 // …is row `q` one of those? (By its kind's number, bck_kind_code; 0 past the
-// last row.)
-@ __bck_unw_call_row i q → b {
+// last row.) A `unw` row is written where its call is compiled, so one on
+// another line may be a later statement's: only one on `line` is passed
+// over. Every other kind is written when a statement's rows are flushed,
+// behind that statement's own row if it has one - and a store into a field
+// has none - so one met here is this statement's whatever line it names: a
+// call whose arguments run over several lines has pending rows on the later
+// ones (`= . h buf ( make k` / `x )`, CodeRabbit on github#2439).
+@ __bck_unw_call_row i q i line → b {
     : i k ( bck_kc q )
+    ? == k 45 { ^ == ( bck_field_int ( bck_row q ) 3 ) line } {}
     // (An element dropper's `fieldset`.)
     ? == k 8 { ^ ( bck_field_is ( bck_row q ) 6 `e` ) } {}
     // (`move`, `maybemove`, `maybealias`; `pendcall` … `pendfield`.)
     ? | & >= k 4 <= k 6 & >= k 9 <= k 13 { ^ T } {}
     // (`xfer`, `vpass`, `callx`; `pendeff`, `pendlend`, `pendjoin`, `pendlit`; `pendfx`, `pendfc`.)
     ? | | | | == k 16 == k 19 == k 31 == k 32 == k 38 { ^ T } {}
-    // (`pendread` … `pendho`, the later calls' `unw` among them.)
+    // (`pendread` … `pendho`.)
     ^ & >= k 40 <= k 50
 }
 
