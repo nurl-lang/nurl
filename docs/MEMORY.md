@@ -465,6 +465,18 @@ errors:
   the release of a value whose `% Drop` may panic (a temporary, a scope's
   end, a `=` over the old value). That includes a closure whose
   environment holds such a value, taken over by the call that made it.
+  Whether a call may panic is answered over the whole module: by what the
+  function called does, and everything it calls in turn. A call of one that
+  cannot panic may stand between the take and the refill, in the same
+  statement as the take too (`( add ( take . h buf ) ( next k ) )`). A call
+  through a closure value or a trait object counts as one that may.
+
+A store gives the field its value after the calls on its right-hand side
+have run. So one statement may hand the field to a `sink` and store what
+comes back, `= . h buf ( rebuild . h buf )` (for an `inout` `h`, where
+`rebuild` cannot panic: the field is gone while it runs). And a call there
+that reads a field taken earlier reads it empty, and is an error like any
+other read: `( take . h buf )` then `= . h buf ( grow . h buf )`.
 
 The struct's other fields stay usable, and its own drop at the end of its
 scope releases what is left. A field taken on only some paths is

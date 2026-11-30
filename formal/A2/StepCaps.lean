@@ -228,6 +228,13 @@ theorem Step.slotsCaps {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s
   | blockP _ ih =>
     intro Γ hM w hw hc
     exact res_panic ((ih hM (fun h => hw (by simp [Stmt.killVars, h])) hc).2 _ rfl)
+  | giveIn _ ih =>
+    intro Γ hM w hw hc
+    exact res_ok ((ih hM (fun h => hw (by simp [Stmt.killVars, h])) hc).1 _ _ rfl)
+  | giveSkip => intro _ _ _ _ hc; exact res_ok hc
+  | giveP _ ih =>
+    intro Γ hM w hw hc
+    exact res_panic ((ih hM (fun h => hw (by simp [Stmt.killVars, h])) hc).2 _ rfl)
   | loop => intro _ _ _ _ hc; exact res_ok hc
 
 end A2

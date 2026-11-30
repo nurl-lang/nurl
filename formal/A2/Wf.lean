@@ -1167,6 +1167,11 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E1, h1, hm1⟩ := iha r hr E h
     obtain ⟨E2, h2, hm2⟩ := ihb r hr E1 h1
     exact ⟨E2, h2, hm2.trans hm1⟩
+  | give _ _ _ _ iha ihb =>
+    intro r hr E h
+    obtain ⟨E1, h1, hm1⟩ := iha r hr E h
+    obtain ⟨E2, h2, hm2⟩ := ihb r hr E1 h1
+    exact ⟨E2, h2, hm2.trans hm1⟩
   | @letv _ Γ Γ1 Δ F x r0 k E0 _ hx hxF hrh _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
@@ -1346,6 +1351,13 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     intro r hr E h
     obtain ⟨E1, h1, hm1⟩ := iha r (fun h' => hr (by simp [Stmt.killVars, h'])) E h
     obtain ⟨E2, h2, hm2⟩ := ihb r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
+    exact ⟨E2, h2, hm2.trans hm1⟩
+  | give _ _ _ _ iha ihb =>
+    intro r hr E h
+    obtain ⟨E1, h1, hm1⟩ := iha r (fun h' => hr (by simp [Stmt.killVars, h'])) E h
+    obtain ⟨E2, h2, hm2⟩ := ihb r (fun h' => hr (by
+      simp only [Stmt.killVars, List.mem_cons, List.not_mem_nil, or_false] at h'
+      rcases h' with rfl | rfl <;> simp [Stmt.killVars])) E1 h1
     exact ⟨E2, h2, hm2.trans hm1⟩
   | @letv _ Γ Γ1 Δ F x r0 k E0 _ hx hxF hrh _ _ _ ih =>
     intro r hr E h
@@ -1613,6 +1625,7 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
   induction ht with
   | skip => exact id
   | seq _ _ _ iha ihb => exact fun h => ihb (iha h)
+  | give _ _ _ _ iha ihb => exact fun h => ihb (iha h)
   | @letv _ Γ Γ1 Δ F x r k E _ hx _ hr _ hpx _ ih =>
     intro h
     obtain ⟨hw1, hdom, _, hE⟩ := hr.wf h

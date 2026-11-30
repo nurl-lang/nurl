@@ -35,14 +35,14 @@ theorem preservation {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : S
 theorem progress' {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P .none Γ F s Δ) {m : Mem} (hcd : MemCodes P m) (hi : Inv m Γ F s) :
     s = .skip ∨ Blocked m s ∨ ∃ r, Step P m s r := by
-  rcases progress (fun hx hc hi => callProgress hx hc hi)
+  rcases progress (srcCase hP) (fun hx hc hi => callProgress hx hc hi)
     (fun hx _ hc htc hj hσ hhd hcT hnz hcd hi => cloProgress hP hx hc htc hj hσ hhd hcT hnz hcd hi)
     (fun hx hc htc hcan hj hσ hsp hcT hcd hi => handProgress hx hc htc hcan hj hσ hsp hcT hcd hi) ht hcd hi
     with h | h | ⟨_, _, he⟩ | h
   · exact Or.inl h
   · exact Or.inr (Or.inl h)
   -- Agora #871: no exit leaves a program's top level
-  · exact (exitAt_none ht he hi).elim
+  · exact (exitAt_none (srcCase hP) ht he hi).elim
   · exact Or.inr (Or.inr h)
 
 /-- Every binding is bound by a run-time scope the statement is inside of:
@@ -174,9 +174,6 @@ theorem soundness {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F :
   · exact hne h
   · exact hnb h
   · exact hno r hr'
-
-/-- The empty store, with variables numbered from `nv` still fresh. -/
-def emptyMem (nv : Nat) : Mem := ⟨fun _ => false, 0, nv, fun _ => none, fun _ => none, fun _ => none, fun _ => false⟩
 
 theorem inv_empty {s : Stmt} {nv : Nat} (hs : s.src = true) (hv : ∀ v ∈ s.vars, v < nv) :
     Inv (emptyMem nv) (fun _ => none) [] s where

@@ -23,6 +23,12 @@ theorem ExitAt.killVars_sub {s e : Stmt} {n : Nat} (h : ExitAt s n e) :
   | scope _ ih => intro v hv; simp only [Stmt.killVars, List.mem_cons] at hv ⊢; rcases hv with h | h; exact Or.inl h; exact Or.inr (ih v h)
   | scopeD _ ih => intro v hv; simp only [Stmt.killVars, List.mem_cons] at hv ⊢; rcases hv with h | h; exact Or.inl h; exact Or.inr (ih v h)
   | block _ ih => intro v hv; simp only [Stmt.killVars]; exact ih v hv
+  | give _ ih =>
+    intro v hv; simp only [Stmt.killVars, List.mem_cons] at hv ⊢
+    rcases hv with h | h | h
+    · exact Or.inl h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr (ih v h))
 
 theorem killVars_wrap (ps : List (PMode × Ty)) (base i : Nat) (s : Stmt) :
     ∀ v ∈ (wrapParams ps base i s).killVars, base ≤ v ∨ v ∈ s.killVars := by
@@ -118,6 +124,7 @@ def Stmt.headCallc : Stmt → List Var
   | .catchR _ _ s => s.headCallc
   | .frozen _ s => s.headCallc
   | .block s => s.headCallc
+  | .give _ _ _ s => s.headCallc
   | .callc _ c _ _ _ _ => [c]
   | .callcE _ c _ _ _ => [c]
   | _ => []
@@ -233,6 +240,20 @@ theorem Step.killVars_subH {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P
   | blockExit he =>
     intro m' s' hr v hv; cases hr
     exact Or.inl (he.killVars_sub v hv)
+  | giveIn _ ih =>
+    intro m' s' hr v hv; cases hr
+    simp only [Stmt.killVars, List.mem_cons] at hv ⊢
+    rcases hv with hv | hv | hv
+    · exact Or.inl (Or.inl hv)
+    · exact Or.inl (Or.inr (Or.inl hv))
+    · rcases ih _ _ rfl v hv with h | h | h
+      · exact Or.inl (Or.inr (Or.inr h))
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr h)
+  | giveSkip =>
+    intro m' s' hr v hv; cases hr
+    simp only [Stmt.killVars, Expr.vars, List.mem_cons, List.not_mem_nil, or_false] at hv ⊢
+    exact Or.inl hv
   | @letrec x f k fn hf hp hx =>
     intro m' s' hr v hv; cases hr
     simp only [recStmt, Stmt.killVars, List.mem_cons, List.mem_append] at hv

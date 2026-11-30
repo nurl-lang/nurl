@@ -1,0 +1,9 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_moved_field_inout_call_may_panic.nu:27:5: error: use of partly moved value 'h' — its field '. h buf' was taken at line 26 by take, and 'h' is an inout parameter: if this call panics, a 'recover'ing caller gets it back with that field empty, and its next use of the field reads a null handle. Give the field a value before this call (= . h buf …), or hand the callee a copy, ( mem_dup . h buf ), and keep the field.
+    : i n ( mayp k )
+    ^
+compiler/tests/diag_moved_field_inout_call_may_panic.nu:32:5: error: use of partly moved value 'h' — its field '. h buf' was taken at line 32 by take, and 'h' is an inout parameter: the field is gone from the moment that call starts, so if this call panics, a 'recover'ing caller gets it back with that field empty, and its next use of the field reads a null handle. Hand the taking call a copy, ( mem_dup . h buf ), and keep the field, or make sure this call cannot panic.
+    : i s ( add ( take . h buf ) ( mayp k ) )
+    ^
+error: compilation aborted — 2 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

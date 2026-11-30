@@ -359,6 +359,15 @@ theorem Step.restrict {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     obtain ⟨r1, h1, hd⟩ := ih
     obtain rfl := ResDown.panic_inv hd
     exact ⟨_, .blockP h1, rfl⟩
+  | giveIn _ ih =>
+    obtain ⟨r1, h1, hd⟩ := ih
+    obtain ⟨s1, rfl, hg⟩ := ResDown.ok_inv hd
+    exact ⟨_, .giveIn h1, rfl, .give hg⟩
+  | giveSkip => exact ⟨_, .giveSkip, rfl, .refl _⟩
+  | giveP _ ih =>
+    obtain ⟨r1, h1, hd⟩ := ih
+    obtain rfl := ResDown.panic_inv hd
+    exact ⟨_, .giveP h1, rfl⟩
   | assign hx he hx1 hd =>
     exact ⟨_, .assign hx (EvalR.restrict_ok he hav hb hp hf) hx1
       (DropSlot.restrict hx1 hd (EvalR.avoids he hb hav hf).1), rfl, .refl _⟩

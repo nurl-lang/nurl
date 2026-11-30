@@ -2,6 +2,7 @@ module
 
 public import C.Complete
 public import C.Cert3
+import A3.ClaimFull
 
 @[expose] public section
 

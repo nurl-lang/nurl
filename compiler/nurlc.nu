@@ -2598,6 +2598,10 @@ unsafe @ agg_field_count i syms s ot → i {
 //  is > 0 once parsing finishes. --no-borrowck and
 //  borrow-clean programs both leave this at 0 so
 //  the bootstrap fixed point is unaffected.
+// T once the compile's last line about them (own_abort_line) is held back
+// for the reports that wait for the module's answer (resolve_unw_refills):
+// main writes it when they are in (AGORA-948).
+: ~ b g_bck_abort_wait F
 
 // Per-function inout-parameter map.
 // `g_fn_inout[fname]` is the space-separated list of 0-based indices
@@ -4789,6 +4793,10 @@ unsafe @ note_unsafe_item s pos s what → v {
 // module's answer to whether the call may panic at all (g_bck `unwpark`,
 // its callee; resolve_unw_refills, agora #939).
 : ~ b g_bck_unw_only F
+// …and T while it asks of every other path at a call whose callee is named:
+// a field an earlier statement took is gone while that call runs, and its
+// report waits for the same answer (AGORA-948).
+: ~ b g_bck_unw_park F
 // The callee gen_call_body resolved (`` for a closure value), and which
 // call it was: the lexer and where the call starts (gen_call asks).
 : ~ s g_unw_cn ``
@@ -62120,23 +62128,60 @@ unsafe @ bck_stash_rc_value i line s callee i argidx s at → v {
     ( bck_record `endblock` `` ln )
 }
 
+// The statement's `fieldset` rows (`fsets`: name, line, callee - `-` for a
+// store), written by bck_flush_moves. An element dropper's is written where
+// the walk is. A store's own, `= . h buf …`, is written behind the rows of
+// the calls that made its value: they ran first. A sink among them that
+// took the field itself, `= . h buf ( inner . h buf )`, takes it before the
+// store gives it a value again, and one that reads a field an earlier
+// statement emptied reads it empty - the store revives it only afterwards
+// (AGORA-947). The stores into an owner stay in the list, behind the store's
+// row as before: the value it drops is the old one, not the one this
+// statement stores.
+@ __bck_flush_fsets s fsets → v {
+    : ~ s frest ( nurl_str_cat fsets `` )
+    : ~ s fstore ``
+    ~ != 0 ( nurl_str_len frest ) {
+        : s fnm ( str_first_word frest )
+        = frest ( str_skip_word frest )
+        : s fln ( str_first_word frest )
+        = frest ( str_skip_word frest )
+        : s fcal ( str_first_word frest )
+        = frest ( str_skip_word frest )
+        ? ( seq fcal `-` ) { = fstore ( nurl_str_cat4 fstore ? == 0 ( nurl_str_len fstore ) `` ` ` fnm ( nurl_str_cat ` ` fln ) ) }
+        { ( bck_record2 `fieldset` fnm ( nurl_str_to_int fln ) fcal `e` ) }
+    }
+    ? == 0 ( nurl_str_len fstore ) { ^ v } {}
+    ( __bck_flush_ppends T )
+    ~ != 0 ( nurl_str_len fstore ) {
+        : s fnm ( str_first_word fstore )
+        = fstore ( str_skip_word fstore )
+        : s fln ( str_first_word fstore )
+        = fstore ( str_skip_word fstore )
+        ( bck_record `fieldset` fnm ( nurl_str_to_int fln ) )
+    }
+}
+
 // Drain the per-statement move stash into `move` rows. Called by
 // gen_stmt once the enclosing statement's own record is in place.
 @ bck_flush_moves → v {
     = g_win_done 0
     ? & != g_borrowck 0 == g_bck_rec_off 0 {
+        // (Most statements stash none of these: a list that is empty is
+        // not written empty again - a write is a hash, a probe and a store
+        // the walk never sees. AGORA-947)
         : ~ s qrest ( nurl_sym_get g_bck `pmaybes` )
-        ( bck_put `pmaybes` `` )
+        ? != 0 ( nurl_str_len qrest ) { ( bck_put `pmaybes` `` ) } {}
         : ~ s arest ( nurl_sym_get g_bck `paliases` )
-        ( bck_put `paliases` `` )
+        ? != 0 ( nurl_str_len arest ) { ( bck_put `paliases` `` ) } {}
         : ~ s frest ( nurl_sym_get g_bck `pfsets` )
-        ( bck_put `pfsets` `` )
+        ? != 0 ( nurl_str_len frest ) { ( bck_put `pfsets` `` ) } {}
         : ~ s rest ( nurl_sym_get g_bck `pmoves` )
-        ( bck_put `pmoves` `` )
+        ? != 0 ( nurl_str_len rest ) { ( bck_put `pmoves` `` ) } {}
         // A statement that recorded no row of its own leaves stray
         // reads in the accumulator — clear them so `move` rows, which
         // carry no reads, are not mislabelled.
-        ( bck_put `reads` `` )
+        ? != 0 ( nurl_sym_len g_bck `reads` ) { ( bck_put `reads` `` ) } {}
         // The calls' checks against the state before any of the statement's
         // effects: values that may hold views handed to calls that may keep
         // or send them (`vpass`), arguments that may share storage
@@ -62192,16 +62237,9 @@ unsafe @ bck_stash_rc_value i line s callee i argidx s at → v {
             : s apf ? ( seq apn `-` ) `-` ( nurl_str_cat `=` apn )
             ( bck_record2 `maybealias` anm ( nurl_str_to_int aln ) apf ? acall `c` ? aasg `a` ? amov `am` ? akop `ak` ? agiv `g` `0` )
         }
-        ~ != 0 ( nurl_str_len frest ) {
-            : s fnm ( str_first_word frest )
-            = frest ( str_skip_word frest )
-            : s fln ( str_first_word frest )
-            = frest ( str_skip_word frest )
-            : s fcal ( str_first_word frest )
-            = frest ( str_skip_word frest )
-            ? ( seq fcal `-` ) { ( bck_record `fieldset` fnm ( nurl_str_to_int fln ) ) }
-            { ( bck_record2 `fieldset` fnm ( nurl_str_to_int fln ) fcal `e` ) }
-        }
+        // (A store's own row goes behind the rows of the calls that made its
+        // value, __bck_flush_fsets; AGORA-947.)
+        ? != 0 ( nurl_str_len frest ) { ( __bck_flush_fsets frest ) } {}
         // …the owners a kept closure's captures may now live in…
         : ~ s crest ( nurl_sym_get g_bck `pcdeps` )
         ( bck_put `pcdeps` `` )
@@ -63811,7 +63849,7 @@ unsafe @ bck_emit_error s file i line s msg → v {
     // (…and nothing where the core IR's reader decides ownership: own_die.)
     ? == 0 g_walk_owns { ^ v } {}
     // (A report that waits for the module's answer: resolve_unw_refills.)
-    : s __upk ? & g_bck_unw_only != 0 g_bck ( nurl_sym_get g_bck `unwpark` ) ``
+    : s __upk ? & | g_bck_unw_only g_bck_unw_park != 0 g_bck ( nurl_sym_get g_bck `unwpark` ) ``
     ? != 0 ( nurl_str_len __upk ) {
         : s rec ( nurl_str_cat4 ( nurl_str_cat3 __upk `\t` file ) ( nurl_str_cat3 `\t` ( nurl_str_int line ) `\t` ) msg g_bck_err_note )
         = g_bck_err_note ``
@@ -64062,6 +64100,41 @@ unsafe @ bck_emit_error s file i line s msg → v {
     ^ F
 }
 
+// The first row at or behind `q` that is no row of a call of the statement
+// on `line`: where its store's `fieldset` rows stand, if it stores into a
+// field (bck_flush_moves writes them behind the calls' rows, AGORA-947).
+// Passed over: the later calls' `unw` rows, the calls' checks (`callx`,
+// `vpass`), the handovers and moves they made, their pending rows, and an
+// element dropper's `fieldset` (field 6 `e`), which gives no field a value.
+// The stores into an owner (`store`, `pendstore`), a closure's dependencies
+// and every row of another statement end it.
+@ __bck_unw_store_at i q i line → i {
+    : ~ i uq q
+    ~ ( __bck_unw_call_row uq line ) { = uq + uq 1 }
+    ^ uq
+}
+
+// …is row `q` one of those? (By its kind's number, bck_kind_code; 0 past the
+// last row.) A `unw` row is written where its call is compiled, so one on
+// another line may be a later statement's: only one on `line` is passed
+// over. Every other kind is written when a statement's rows are flushed,
+// behind that statement's own row if it has one - and a store into a field
+// has none - so one met here is this statement's whatever line it names: a
+// call whose arguments run over several lines has pending rows on the later
+// ones (`= . h buf ( make k` / `x )`, CodeRabbit on github#2439).
+@ __bck_unw_call_row i q i line → b {
+    : i k ( bck_kc q )
+    ? == k 45 { ^ == ( bck_field_int ( bck_row q ) 3 ) line } {}
+    // (An element dropper's `fieldset`.)
+    ? == k 8 { ^ ( bck_field_is ( bck_row q ) 6 `e` ) } {}
+    // (`move`, `maybemove`, `maybealias`; `pendcall` … `pendfield`.)
+    ? | & >= k 4 <= k 6 & >= k 9 <= k 13 { ^ T } {}
+    // (`xfer`, `vpass`, `callx`; `pendeff`, `pendlend`, `pendjoin`, `pendlit`; `pendfx`, `pendfc`.)
+    ? | | | | == k 16 == k 19 == k 31 == k 32 == k 38 { ^ T } {}
+    // (`pendread` … `pendho`.)
+    ^ & >= k 40 <= k 50
+}
+
 // A `unw` row (agora #382, #929, #939, #942): a call that may panic, or the
 // release of a value whose destructor of the program may.
 @ __bck_unw_row s st s rec i p → v {
@@ -64083,13 +64156,28 @@ unsafe @ bck_emit_error s file i line s msg → v {
         // #939.)
         ? != 0 g_bck_fmv_any {
             : ~ s ufs ``
-            : ~ i uq + p 1
-            ~ & ( seq ( bck_field ( bck_row uq ) 0 ) `fieldset` ) == ( bck_field_int ( bck_row uq ) 3 ) ( bck_field_int rec 3 ) {
+            // (The store's rows stand behind the rows of the statement's
+            // calls, bck_flush_moves: past those, and past an element
+            // dropper's own `fieldset`, which stores nothing. AGORA-947.)
+            : ~ i uq ( __bck_unw_store_at + p 1 ( bck_field_int rec 3 ) )
+            ~ & == ( bck_kc uq ) 8 == ( bck_field_int ( bck_row uq ) 3 ) ( bck_field_int rec 3 ) {
                 = ufs ( nurl_str_cat3 ufs ` ` ( bck_field ( bck_row uq ) 1 ) )
                 = uq + uq 1 }
             ( bck_put `unwskip` ufs )
             = g_bck_unw_exit T
-            ( __bck_inout_exit_check st ( bck_field_int rec 3 ) F )
+            // (A field an earlier statement took is gone while this call
+            // runs. Whether the call may panic is the module's answer, as
+            // for the refill: the report waits behind its callee, where it
+            // is named. A closure value's is answered here: it may.
+            // AGORA-948.)
+            : s ucn ( bck_field rec 5 )
+            ? != 0 ( nurl_str_len ucn ) {
+                ( bck_put `unwpark` ucn )
+                = g_bck_unw_park T
+                ( __bck_inout_exit_check st ( bck_field_int rec 3 ) F )
+                = g_bck_unw_park F
+                ( bck_put `unwpark` `` )
+            } { ( __bck_inout_exit_check st ( bck_field_int rec 3 ) F ) }
             ? != 0 ( nurl_str_len ufs ) {
                 ( bck_put `unwpark` ( bck_field rec 5 ) )
                 = g_bck_unw_only T
@@ -64186,18 +64274,12 @@ unsafe @ bck_emit_error s file i line s msg → v {
 // At a `unw` row: the fields of `inout` parameters the statement's calls
 // have taken so far (its x6, `callee|id|k …`, each a `sink` argument by
 // that callee's summary) are gone while this call runs. Asked of the exit
-// check on their own, as gone. The call's own take waits for the module's
-// answer to whether the call may panic (parked behind its callee,
-// resolve_unw_refills); one an earlier call of the statement made is
-// reported as a field taken before any call that may unwind is, agora #939.
+// check on their own, as gone. Their report waits for the module's answer
+// to whether this call may panic (parked behind its callee,
+// resolve_unw_refills): the call's own take (agora #939), and one an
+// earlier call of the statement made (AGORA-948).
 @ __bck_unw_takes s st s rec s u6 → v {
     : s cn ( bck_field rec 5 )
-    ( __bck_unw_takes_by st rec u6 cn T )
-    ( __bck_unw_takes_by st rec u6 cn F )
-}
-
-// …the ones `own` (taken by callee `cn`) or the others.
-@ __bck_unw_takes_by s st s rec s u6 s cn b own → v {
     : ~ s rest ( nurl_str_cat u6 `` )
     : i line ( bck_field_int rec 3 )
     : ~ s st2 ( nurl_str_cat st `` )
@@ -64210,8 +64292,7 @@ unsafe @ bck_emit_error s file i line s msg → v {
         : i b2 ( nurl_str_find r1 `|` )
         : s ids ( nurl_str_slice r1 0 b2 )
         : i id ( nurl_str_to_int ids )
-        : b mine & != 0 ( nurl_str_len cn ) ( seq cal cn )
-        ? & & & == mine own >= id 0 != id ( bck_path_root id ) ( nurl_sym_has_word g_fn_sink cal ( nurl_str_slice r1 + b2 1 - - ( nurl_str_len r1 ) b2 1 ) ) {
+        ? & & >= id 0 != id ( bck_path_root id ) ( nurl_sym_has_word g_fn_sink cal ( nurl_str_slice r1 + b2 1 - - ( nurl_str_len r1 ) b2 1 ) ) {
             = st2 ( bck_st_set st2 id BCK_MOVED )
             ( bck_add_word_once `fmv` ids )
             = g_bck_fmv_any 1
@@ -64222,12 +64303,12 @@ unsafe @ bck_emit_error s file i line s msg → v {
     }
     ? == 0 ( nurl_str_len took ) { ^ v } {}
     ( bck_put `unwskip` took )
-    // (A take by this row's own callee waits for the module's answer on
-    // it. One by an earlier call of the statement that has finished is
-    // reported at once, as a field taken by an earlier statement is at any
-    // call that may unwind (agora #929): both ask the panic graph only once
-    // AGORA-948 makes that rule precise for every taken field.)
-    ( bck_put `unwpark` ? | own g_bck_unw_dtor cn `` )
+    // (Each waits for the module's answer on this row's callee, where it is
+    // named: a take by that callee itself (agora #939), and one by an
+    // earlier call of the statement that has finished, `( add ( take . h buf
+    // ) ( next k ) )` at `next` (AGORA-948). A closure value's, `` here, is
+    // answered at once: it may panic.)
+    ( bck_put `unwpark` cn )
     = g_bck_unw_exit T
     = g_bck_unw_only T
     = g_bck_unw_take T
@@ -64282,7 +64363,7 @@ unsafe @ bck_emit_error s file i line s msg → v {
     // callee it waits on: it may not stand, and neither the report at the
     // function's end nor one parked behind another call on the line must be
     // taken for it, agora #939.)
-    : s tag ( nurl_str_cat4 ? g_bck_unw_only ( nurl_str_cat3 `iu:` ( nurl_sym_get g_bck `unwpark` ) `:` ) `ix:` ( nurl_str_int at ) `:` ( nurl_str_int pid ) )
+    : s tag ( nurl_str_cat4 ? | g_bck_unw_only g_bck_unw_park ( nurl_str_cat3 `iu:` ( nurl_sym_get g_bck `unwpark` ) `:` ) `ix:` ( nurl_str_int at ) `:` ( nurl_str_int pid ) )
     : s ws ( nurl_sym_get g_bck `warnset` )
     ? ( str_contains_word ws tag ) { ^ v } {}
     ( bck_put `warnset` ? == 0 ( nurl_str_len ws ) ( nurl_str_cat tag `` ) ( nurl_str_cat3 ws ` ` tag ) )
@@ -125446,8 +125527,12 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
                 ( nurl_eprintln g_unsafe_list )
             }
         } {}
+        // (While reports wait for the module's answer, resolve_unw_refills,
+        // the last line waits with them: main writes it once they are in,
+        // with every violation counted. AGORA-948.)
+        ? != 0 ( nurl_sym_len g_pending_impl `unwrefill` ) { = g_bck_abort_wait T } {}
         ? > g_bck_errors 0
-        { ( nurl_eprintln ( own_abort_line g_bck_errors ` borrow-checker violation` ) )
+        { ? ! g_bck_abort_wait { ( nurl_eprintln ( own_abort_line g_bck_errors ` borrow-checker violation` ) ) } {}
             = compile_error 1 }
         {}
     } {}
@@ -125841,6 +125926,9 @@ unsafe @ main → i {
         ( dce_unw_resolve __mod )
         ? > g_bck_errors 0 { = compile_error 1 } {}
     } {}
+    // (The walk's last line, held back for those reports: a compile they
+    // refuse ends with it as any other refused compile does.)
+    ? & g_bck_abort_wait > g_bck_errors 0 { ( nurl_eprintln ( own_abort_line g_bck_errors ` borrow-checker violation` ) ) } {}
     // Every function this compile will ever emit is now in the buffer:
     // close it and write out the part `main` can reach.
     ? | check_only != compile_error 0 {

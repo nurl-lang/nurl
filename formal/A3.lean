@@ -23,6 +23,7 @@ public import A3.Lift
 public import A3.SpawnNew
 public import A3.Claim
 public import A3.ClaimWitness
+public import A3.MakeDefs
 public import A3.Make
 public import A3.LockGive
 public import A3.LockDtorWitness

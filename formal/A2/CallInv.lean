@@ -93,6 +93,7 @@ theorem DtorPinOK.of_spine_dbind {Γ : Ctx} {s : Stmt}
   | seq a _ iha _ => exact iha h
   | frozen _ k ih => exact ih h
   | block k ih => exact ih h
+  | give _ _ _ k ih => exact ih h
   | catchR _ _ k ih => exact ih h
   | scope x k ih =>
     exact ⟨hin x k (h x (by simp [Stmt.spine])), ih fun v hv => h v (by simp [Stmt.spine, hv])⟩

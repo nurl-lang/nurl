@@ -525,6 +525,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
   | scopeD => intro hs; simp [Stmt.src] at hs
   | scopeL => intro hs; simp [Stmt.src] at hs
   | scope => intro hs; simp [Stmt.src] at hs
+  | give => intro hs; simp [Stmt.src] at hs
   | rbind => intro hs; simp [Stmt.src] at hs
   | frozen => intro hs; simp [Stmt.src] at hs
 

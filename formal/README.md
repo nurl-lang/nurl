@@ -157,6 +157,7 @@ The same modules under `A2/`, extended, and:
 | `TAKE_DESIGN.md` | the take's step and typing, why its `Vec`'s elements hold no view, and how each part of the proof covers it |
 | `THRU_LIFT_DESIGN.md` | why a through-changing callee called with an argument holding views was not typed (AGORA-932): the coarse lift, the kinds that do not compose, the provenance a move erases, and what typing it would take. Route U types such a call where the argument views memory the callee changes only inside its elements (`CallThruOK`, AGORA-937 B4; `THRU_STAGE3_DESIGN.md`) |
 | `ExitWitness` | Agora #871, the early exits: a `break` out of a `while T` from inside a scope whose owned `Vec` the exit drops (`mainB_typed`, `breakB_steps`, `mainB_safe`, `mainB_no_leak`); a `continue`-shaped exit of a loop body's block, the loop left from its head (`mainC_safe`, `mainC_no_leak`); and a `^` from inside a scope of a callee, checked against its summary (`gR_ok`, `returnR_steps`), with its caller run safe and leak-free (`mainR_safe`, `mainR_no_leak`) |
+| `GiveWitness` | AGORA-1058, an exit through an element's frame: for any store, a block left by an `exit` taken while element `n` of `v` is handed over to `x` ends with the element back in `v` at index `n`, `x` unbound and nothing freed (`exit_gives_back`: `Step.blockExit` leaves the frame, `Step.giveSkip` runs the give-back, the scope's end drops nothing) |
 | `Layout` | Agora #879: a tree's addresses are its nodes' control blocks and buffers (`ctls_datas_perm`), and the control block of a node of any tree the store owns, a slot's or a block's payload, is not the buffer of a node of any tree it owns (`ctl_ne_data`, from `HeapOK` and `BlkOwn`): the fact nurlc's `nurl vec ctl` / `nurl vec elem` TBAA tags assert |
 
 The theorems, `A2.memory_safe`, `A2.soundness`, `A2.no_leak_end` and
@@ -224,13 +225,25 @@ says no more than the context each exit leaves from (`Exits.blk`,
 and its body's, and a `while T`'s of its exits' only, as nurlc's
 `bck_loop` has it (Agora #413, #453).
 
-The frames that are not scopes take no exits: a `recover` (`catchR`), a
-borrow's or a freeze's frame (`rbind`, `frozen`), a lock's check-out
-(`withLock`, `scopeL`) and an element's hand-over (`withElem`, `insert`)
-are typed with `Exits.none`. In NURL source there is no exit that could
-cross one: each holds a call (`recover f`, `locked_update a f`,
-`( f ( vec_at v i ) )`), or, at run time, a callee's body, whose own
-exits are its body block's. The one way source put a jump across a call
+An element's hand-over takes exits too (AGORA-1058). A loop that changes
+its element hands each one over (`withElem`): the element moves out to the
+round's binding and back at its index after it. nurlc's element never
+leaves its slot, so a `break`, a `continue` or an early `^` out of the
+round leaves it in the container. The calculus gives it back on the way
+out: the round runs in the element's frame (`Stmt.give`, inside the
+binding's scope), an exit through the frame leaves it (`ExitAt.give`), and
+its end puts the element back (`Step.giveSkip`, an `insert`) before the
+scope ends. The body is typed at exits that give the element back first
+(`Exits.give`: the push's premises where the exit is taken, as at the
+body's end), so an exit taken after the element was moved away is refused
+(`A2/GiveWitness.lean`: `exit_gives_back`; `C/GiveWitness.lean`).
+
+The other frames that are not scopes take no exits: a `recover`
+(`catchR`), a borrow's or a freeze's frame (`rbind`, `frozen`) and a
+lock's check-out (`withLock`, `scopeL`) are typed with `Exits.none`. In
+NURL source there is no exit that could cross one: each holds a call
+(`recover f`, `locked_update a f`), or, at run time, a callee's body,
+whose own exits are its body block's. The one way source put a jump across a call
 frame was a `break` or `continue` in a closure literal written inside a
 loop; nurlc emitted a branch to the enclosing function's loop label and
 clang refused the module. nurlc now refuses it with a diagnostic, so its

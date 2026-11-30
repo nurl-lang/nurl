@@ -1,9 +1,9 @@
 module
 
 public import C.A2Call
-public import A2.Call
-public import A2.Frame
-public import A2.Wf
+import A2.Call
+import A2.Frame
+import A2.Wf
 
 @[expose] public section
 

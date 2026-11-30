@@ -69,7 +69,7 @@ theorem Redex.fns {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) (hs : s.fns
   | here => exact ⟨hs, fun y hy => hy⟩
   | seq _ ih =>
     obtain ⟨h1, h2⟩ := ih hs.1; exact ⟨h1, fun y hy => ⟨h2 y hy, hs.2⟩⟩
-  | scope _ ih | rbind _ ih | frozen _ ih | catchR _ ih | block _ ih =>
+  | scope _ ih | rbind _ ih | frozen _ ih | catchR _ ih | block _ ih | give _ ih =>
     obtain ⟨h1, h2⟩ := ih hs; exact ⟨h1, fun y hy => h2 y hy⟩
   | scopeD _ ih =>
     obtain ⟨h1, h2⟩ := ih hs.2; exact ⟨h1, fun y hy => ⟨hs.1, h2 y hy⟩⟩

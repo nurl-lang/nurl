@@ -186,6 +186,7 @@ theorem Blocked.of_eq {m m' : Mem} (hst : m'.st = m.st) (hb : m'.blk = m.blk) {s
   | scopeD _ _ _ ih => exact ih h
   | scopeL _ _ _ _ ih => exact ih h
   | block _ ih => exact ih h
+  | give _ _ _ _ ih => exact ih h
   | _ => exact h
 
 /-- A finished thread has no bindings. -/

@@ -22,6 +22,7 @@ theorem Stmt.headCallc_killVars : ∀ (s : Stmt), ∀ c ∈ s.headCallc, c ∈ s
   | .catchR _ _ s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
   | .frozen _ s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
   | .block s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
+  | .give _ _ _ s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
   | .callc _ c' _ _ _ _, c, h => by simp [Stmt.headCallc] at h; simp [Stmt.killVars, h]
   | .callcE _ c' _ _ _, c, h => by simp [Stmt.headCallc] at h; simp [Stmt.killVars, h]
   | .skip, c, h | .letv .., c, h | .letcall .., c, h | .assign .., c, h | .ite .., c, h | .while .., c, h
@@ -41,6 +42,7 @@ def Stmt.catchFrames : Stmt → List (Var × Mem × Stmt)
   | .catchR x m0 s => (x, m0, s) :: s.catchFrames
   | .frozen _ s => s.catchFrames
   | .block s => s.catchFrames
+  | .give _ _ _ s => s.catchFrames
   | _ => []
 
 /-- AGORA-937 B4: the roots a borrowed parameter's frame clause watches: its
@@ -65,6 +67,7 @@ def Stmt.under (p : Var) : Stmt → Stmt
   | .catchR x m0 k => if p ∈ k.spine then k.under p else .catchR x m0 k
   | .scopeL kk t x k => if p ∈ k.spine then k.under p else .scopeL kk t x k
   | .block k => if p ∈ k.spine then k.under p else .block k
+  | .give v n x k => if p ∈ k.spine then k.under p else .give v n x k
   | s => s
 
 theorem Stmt.under_off {p : Var} : ∀ {s : Stmt}, p ∉ s.spine → s.under p = s := by
@@ -454,6 +457,18 @@ theorem HeldZ.blockIn {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt}
   bound := hz.bound
   frames x m0 b hx := hz.frames x m0 b (by simp [Stmt.catchFrames, hx])
 
+/-- AGORA-1058: `HeldZ` inside an element's frame. -/
+theorem HeldZ.giveIn {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt} {w x : Var} {n : Nat}
+    (hz : HeldZ m Γ Z (.give w n x k)) : HeldZ m Γ Z k where
+  caps := hz.caps
+  reach p E hp hm v hv := by
+    by_cases hpk : p ∈ k.spine
+    · exact hz.reach p E hp hm v (by simp only [Stmt.under, hpk, ↓reduceIte]; exact hv)
+    · rw [Stmt.under_off hpk] at hv
+      exact hz.reach p E hp hm v (by simp [Stmt.under, hpk, Stmt.killVars, hv])
+  bound := hz.bound
+  frames x m0 b hx := hz.frames x m0 b (by simp [Stmt.catchFrames, hx])
+
 theorem HeldZ.catchRIn {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt} {x : Var} {m0 : Mem}
     (hz : HeldZ m Γ Z (.catchR x m0 k)) : HeldZ m Γ Z k where
   caps := hz.caps
@@ -532,6 +547,26 @@ theorem HeldZ.blockOut {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt}
       exact hz.reach p E hp hm v hv
     · simp only [Stmt.under, hpk, ↓reduceIte, Stmt.killVars] at hv
       exact hz.reach p E hp hm v (by rw [Stmt.under_off hpk]; exact hv)
+  bound := hz.bound
+  frames x0 m1 b0 hx0 := hz.frames x0 m1 b0 (by simpa [Stmt.catchFrames] using hx0)
+
+/-- AGORA-1058: `HeldZ` at an element's frame from its body's, where the
+    frame's two names avoid the frame lists of the parameters off the
+    body's spine (as `seqOut` asks of what follows). -/
+theorem HeldZ.giveOut {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt} {w x : Var} {n : Nat}
+    (hz : HeldZ m Γ Z k)
+    (hx : ∀ p E, Γ p = some E → E.mode = .rootb → p ∉ k.spine → w ∉ Z p ∧ x ∉ Z p) :
+    HeldZ m Γ Z (.give w n x k) where
+  caps := hz.caps
+  reach p E hp hm v hv := by
+    by_cases hpk : p ∈ k.spine
+    · simp only [Stmt.under, hpk, ↓reduceIte] at hv
+      exact hz.reach p E hp hm v hv
+    · simp only [Stmt.under, hpk, ↓reduceIte, Stmt.killVars, List.mem_cons] at hv
+      rcases hv with rfl | rfl | hv
+      · exact (hx p E hp hm hpk).1
+      · exact (hx p E hp hm hpk).2
+      · exact hz.reach p E hp hm v (by rw [Stmt.under_off hpk]; exact hv)
   bound := hz.bound
   frames x0 m1 b0 hx0 := hz.frames x0 m1 b0 (by simpa [Stmt.catchFrames] using hx0)
 
@@ -653,6 +688,18 @@ theorem ExitAt.under_kv {s e : Stmt} {n : Nat} (he : ExitAt s n e) :
     · have := ih p v hv
       rw [Stmt.under_off hps] at this
       simp [Stmt.under, hps, Stmt.killVars, this]
+  | @give w x k s e n h ih =>
+    intro p v hv
+    have hsp := h.spine
+    by_cases hps : p ∈ s.spine
+    · have hpe : p ∈ e.spine := hsp ▸ hps
+      simp only [Stmt.under, hpe, hps, ↓reduceIte] at hv ⊢; exact ih p v hv
+    · have hpe : p ∉ e.spine := hsp ▸ hps
+      simp only [Stmt.under, hpe, hps, ↓reduceIte, Stmt.killVars, List.mem_cons] at hv ⊢
+      rcases hv with h1 | h1 | h1
+      · exact Or.inl h1
+      · exact Or.inr (Or.inl h1)
+      · exact Or.inr (Or.inr (h.killVars v h1))
 
 theorem ExitAt.catchFrames_sub {s e : Stmt} {n : Nat} (he : ExitAt s n e) :
     ∀ c ∈ e.catchFrames, c ∈ s.catchFrames := by
@@ -662,6 +709,7 @@ theorem ExitAt.catchFrames_sub {s e : Stmt} {n : Nat} (he : ExitAt s n e) :
   | scope _ ih => intro c hc; simpa [Stmt.catchFrames] using ih c (by simpa [Stmt.catchFrames] using hc)
   | scopeD _ ih => intro c hc; simpa [Stmt.catchFrames] using ih c (by simpa [Stmt.catchFrames] using hc)
   | block _ ih => intro c hc; simpa [Stmt.catchFrames] using ih c hc
+  | give _ ih => intro c hc; simpa [Stmt.catchFrames] using ih c (by simpa [Stmt.catchFrames] using hc)
 
 theorem HeldZ.exitAt {m : Mem} {Γ : Ctx} {Z : Var → List Var} {s e : Stmt} {n : Nat} (hz : HeldZ m Γ Z s)
     (he : ExitAt s n e) : HeldZ m Γ Z e where
@@ -707,6 +755,10 @@ theorem Stmt.under_kv_sub (p : Var) : ∀ (s : Stmt), ∀ v ∈ (s.under p).kill
     · simp [Stmt.killVars, ih v hv]
     · exact hv
   | block k ih =>
+    intro v hv; simp only [Stmt.under] at hv; split at hv
+    · simp [Stmt.killVars, ih v hv]
+    · exact hv
+  | give _ _ _ k ih =>
     intro v hv; simp only [Stmt.under] at hv; split at hv
     · simp [Stmt.killVars, ih v hv]
     · exact hv

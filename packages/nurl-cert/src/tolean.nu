@@ -452,6 +452,14 @@ $ `coreir.nu`
     ^ . ( vec_at [CoreVar] . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) vars k ) kind
 }
 
+// The flags of variable `id`'s own `v` line (a parameter's declared
+// `sink` is 4 there), without what the walk's summary adds (__vflags).
+@ __vflags_raw TlMod m i p i id → i {
+    : i k ( __vix m p id )
+    ? < k 0 { ^ 0 } {}
+    ^ . ( vec_at [CoreVar] . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) vars k ) flags
+}
+
 // fn["flags"].get(id, 0)
 @ __vflags TlMod m i p i id → i {
     : i k ( core_var_pos ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) id )
@@ -1950,9 +1958,10 @@ $ `coreir.nu`
 // handed over to the body and given back after it: where the body changes
 // the element (__elem_changed), `v` is an owner of this function's (a
 // local bound once from a value of its own, or an element an outer loop
-// hands over so) that the body does not name, the element is no number,
-// and nothing in the body leaves the loop (`break`, `continue`, `ret`:
-// A2's withElem body has no exits; nurlc leaves the element in place).
+// hands over so) that the body does not name, and the element is no
+// number. The body may leave the loop (`break`, `continue`, `ret`): nurlc
+// leaves the element in place, and A2's withElem gives it back on an exit
+// through its frame (AGORA-1058: `Stmt.give`, `ExitAt.give`).
 @ __we_ok TlMod m inout TlSt t ( Vec i ) ls i a i k i v i x → b {
     : i p . t p
     ? != ( __vkind m p v ) 1 { ^ F } {}
@@ -1974,8 +1983,6 @@ $ `coreir.nu`
     ~ < j k {
         : i l ( vec_at [i] ls j )
         : i ll ? < l 0 - -1 l l
-        : s w0 ( __lws m p l 0 )
-        ? | | | ( __eq w0 `break` ) ( __eq w0 `continue` ) ( __eq w0 `ret` ) ( __eq w0 `retnx` ) { ^ F } {}
         : i nw ( __nw m p ll )
         : ~ i q 0
         ~ < q nw {
@@ -2626,8 +2633,12 @@ $ `coreir.nu`
         ^ ( __ok ( __seq ( string_data st ) rest ) )
     } {}
     ? & & & | ( __sw f `vec_free__` ) ( __eq f `string_free` ) == n 1 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {
-        // a sink that releases what it is handed (A2's `free`)
-        : i y \ ( __pvar m t ( __opw m t r off 3 n 0 ) )
+        // a sink that releases what it is handed (A2's `free`); in a
+        // returned closure's code, of a copy of an owned capture
+        // (AGORA-1054, __envown_copy)
+        : s fop ( __opw m t r off 3 n 0 )
+        : ~ i y \ ( __pvar m t fop )
+        ? ( __vref fop ) { = y \ ( __envown_copy m t y ( __pint_from fop 1 ) ) } {}
         ^ ( __ok ( __seq ( string_data ( __f1 `(.free %)` ( string_data ( __ns y ) ) ) ) rest ) )
     } {}
     ? & & ( __sw f `vec_at__` ) == n 2 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
@@ -2656,6 +2667,26 @@ $ `coreir.nu`
 }
 
 // call: `call f n op…` into `x` (a fresh temporary if `__nil`), then `rest`.
+// AGORA-1054: in the code of a closure returned where it is made, a
+// capture its environment owns (CORE_VF_ENVOWN, 2048) handed to a declared
+// `sink` is handed a copy: the environment keeps it for the closure's next
+// call (RULES.md §7.5's returned-closure row). `a` is the capture's A2
+// variable, `ya` its core id: the copy's variable (bound around the
+// statement, t.cpv), or `a` where the rule does not apply.
+@ __envown_copy TlMod m inout TlSt t i a i ya → !i String {
+    : i p . t p
+    ? ! & & . t closure == ( __vkind m p ya ) 3 != 0 & ( __vflags m p ya ) 2048 { ^ @ !i String { T a } } {}
+    : s yty ( __vtyd m p ya `` )
+    ? ! | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) { ^ @ !i String { F ( __u m p ( string_data ( __f1 `a capture of type % handed to a sink, copied` yty ) ) ) } } {}
+    : String cty \ ( __lean_ty m t yty )
+    ? ! ( __sw ( string_data cty ) `(.vec ` ) { ^ @ !i String { F ( __u m p ( string_data ( __f1 `a capture of type % handed to a sink, copied` yty ) ) ) } } {}
+    : String cel ( __sl ( string_data cty ) 6 -1 )
+    : i cc ( __fresh t )
+    : String clp \ ( __copy_loop m t cc a ( string_data cel ) )
+    ( __cp_add t cc ( __f1 `.new %` ( string_data cel ) ) clp )
+    ^ @ !i String { T cc }
+}
+
 @ __call TlMod m inout TlSt t i r i off s rest i x0 → !String String {
     : i p . t p
     : s f ( __rw m t r off 1 )
@@ -2696,6 +2727,12 @@ $ `coreir.nu`
                 // of a `Vec` or a `String`; only then the function's tables)
                 : i ya ( __pint_from op 1 )
                 : s yty ( __vtyd m p ya `` )
+                // AGORA-1054: in the code of a closure returned where it is
+                // made, a capture its environment owns (CORE_VF_ENVOWN, 2048)
+                // handed to a declared `sink` is handed a copy: the
+                // environment keeps it for the closure's next call (RULES.md
+                // §7.5's returned-closure row)
+                ? != 0 & ( __vflags_raw m fi j ) 4 { = a \ ( __envown_copy m t a ya ) } {}
                 ? & & & == 0 & ( __vflags m fi j ) 2 == ( __vkind m p ya ) 1 != 0 & ( __vflags m p ya ) 1 | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
                     : i root ( __mv_root m t ya )
                     ? >= root 0 { = a ( __var t root ) } {}

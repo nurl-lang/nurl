@@ -153,6 +153,9 @@ inductive Redex : Stmt → (Stmt → Stmt) → Stmt → Prop
       Redex s K r → Redex (.scopeL k t x s) (fun y => .scopeL k t x (K y)) r
   /-- Agora #871: a block's body. -/
   | block {s r : Stmt} {K : Stmt → Stmt} : Redex s K r → Redex (.block s) (fun y => .block (K y)) r
+  /-- AGORA-1058: an element frame's body. -/
+  | give {v x : Var} {n : Nat} {s r : Stmt} {K : Stmt → Stmt} :
+      Redex s K r → Redex (.give v n x s) (fun y => .give v n x (K y)) r
 
 /-- A spawned function: every parameter is a `sink` of a type that holds no
     views, and it returns an integer. -/
@@ -3160,6 +3163,12 @@ inductive Touch (P : Prog) (m : Mem) : Stmt → Nat → Bool → Prop
       body's step touches; the block's own steps (its end, an exit, a panic
       passing through) touch nothing. -/
   | block {s : Stmt} {i : Nat} {w : Bool} : Touch P m s i w → Touch P m (.block s) i w
+  /-- AGORA-1058: a step inside an element's frame (`Step.giveIn`) touches
+      what the body's step touches; the frame's own steps (its end, a panic
+      passing through) touch nothing: the give-back is the `insert` its end
+      leaves. -/
+  | give {v x : Var} {n : Nat} {s : Stmt} {i : Nat} {w : Bool} :
+      Touch P m s i w → Touch P m (.give v n x s) i w
   /-- A scope's end releases what its binding owns ... -/
   | scopeEnd {x : Var} {t : Val} {i : Nat} :
       m.st x = some ⟨true, some t⟩ → i ∈ t.ids → Touch P m (.scope x .skip) i true
@@ -3223,6 +3232,7 @@ def _root_.A2.Stmt.lkeys : Stmt → List Nat
   | .catchR _ _ s => s.lkeys
   | .scopeL k _ _ s => k :: s.lkeys
   | .block s => s.lkeys
+  | .give _ _ _ s => s.lkeys
   | _ => []
 
 /-- A3.5: thread `t`'s next step changes the state of cell `k` (a library

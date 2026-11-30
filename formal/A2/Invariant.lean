@@ -842,6 +842,7 @@ def Stmt.spine : Stmt → List Var
   | .catchR _ _ s => s.spine
   | .scopeL _ _ x s => x :: s.spine
   | .block s => s.spine
+  | .give _ _ _ s => s.spine
   | _ => []
 
 /-- AGORA-937 (3d, route U, PR B2): the names a statement may kill. A
@@ -874,6 +875,7 @@ def Stmt.killVars : Stmt → List Var
   | .withElem v i x s => x :: v :: i.vars ++ s.killVars
   | .callcE x c _ zs s => x :: c :: zs ++ s.killVars
   | .block s => s.killVars
+  | .give v _ x s => v :: x :: s.killVars
   | .exit _ => []
   | .loop s => s.killVars
   | .takeB x i y s => y :: x :: i.vars ++ s.killVars
@@ -923,6 +925,7 @@ def CatchOK (m : Mem) : Stmt → Prop
       CatchOK m s
   | .scopeL _ _ _ s => CatchOK m s
   | .block s => CatchOK m s
+  | .give _ _ _ s => CatchOK m s
   | _ => True
 
 /-- A borrowed parameter depends only on what was bound before its call: on
@@ -937,6 +940,7 @@ def PinOK (Γ : Ctx) : Stmt → Prop
   | .catchR _ _ s => PinOK Γ s
   | .scopeL _ _ _ s => PinOK Γ s
   | .block s => PinOK Γ s
+  | .give _ _ _ s => PinOK Γ s
   | _ => True
 
 /-- A2-drop.2: a binding `letd` made depends, in memory, on no binding of
@@ -955,6 +959,7 @@ def DtorPinOK (Γ : Ctx) : Stmt → Prop
   | .catchR _ _ s => DtorPinOK Γ s
   | .scopeL _ _ x s => DtorIn Γ x s ∧ DtorPinOK Γ s
   | .block s => DtorPinOK Γ s
+  | .give _ _ _ s => DtorPinOK Γ s
   | _ => True
 
 /-- A statement inside no run-time scope pins nothing. -/
@@ -963,6 +968,7 @@ theorem DtorPinOK.of_spine_nil {Γ : Ctx} {s : Stmt} (h : s.spine = []) : DtorPi
   | seq a _ iha _ => exact iha h
   | frozen _ k ih => exact ih h
   | block k ih => exact ih h
+  | give _ _ _ k ih => exact ih h
   | catchR _ _ k ih => exact ih h
   | scope _ _ _ => simp [Stmt.spine] at h
   | scopeD _ _ _ _ => simp [Stmt.spine] at h
@@ -988,6 +994,7 @@ theorem DtorPinOK.of_dbind {Γ Γ' : Ctx}
   | rbind p k ih => exact ⟨hin p k hp.1, ih hp.2⟩
   | frozen _ k ih => exact ih hp
   | block k ih => exact ih hp
+  | give _ _ _ k ih => exact ih hp
   | catchR _ _ k ih => exact ih hp
   | scopeL _ _ x k ih => exact ⟨hin x k hp.1, ih hp.2⟩
   | _ => trivial
@@ -1007,6 +1014,7 @@ theorem PinOK.of_rootb {Γ Γ' : Ctx} (h : ∀ p E, Γ' p = some E → E.mode = 
   | rbind p k ih => exact ⟨fun E hE hm => hp.1 E (h p E hE hm) hm, ih hp.2⟩
   | frozen _ k ih => exact ih hp
   | block k ih => exact ih hp
+  | give _ _ _ k ih => exact ih hp
   | catchR _ _ k ih => exact ih hp
   | scopeL _ _ _ k ih => exact ih hp
   | _ => trivial
@@ -1017,6 +1025,7 @@ theorem PinOK.of_spine_nil {Γ : Ctx} {s : Stmt} (h : s.spine = []) : PinOK Γ s
   | seq a _ iha _ => exact iha h
   | frozen _ k ih => exact ih h
   | block k ih => exact ih h
+  | give _ _ _ k ih => exact ih h
   | catchR _ _ k ih => exact ih h
   | scope _ _ _ => simp [Stmt.spine] at h
   | scopeD _ _ _ _ => simp [Stmt.spine] at h
@@ -1041,6 +1050,7 @@ theorem ExitAt.spine {s e : Stmt} {n : Nat} (h : ExitAt s n e) : e.spine = s.spi
   | scope _ ih => simp [Stmt.spine, ih]
   | scopeD _ ih => simp [Stmt.spine, ih]
   | block _ ih => exact ih
+  | give _ ih => exact ih
 
 theorem ExitAt.vars {s e : Stmt} {n : Nat} (h : ExitAt s n e) : ∀ v ∈ e.vars, v ∈ s.vars := by
   induction h with
@@ -1059,6 +1069,13 @@ theorem ExitAt.vars {s e : Stmt} {n : Nat} (h : ExitAt s n e) : ∀ v ∈ e.vars
     · exact Or.inl h
     · exact Or.inr (ih v h)
   | block _ ih => exact ih
+  | give _ ih =>
+    intro v hv
+    simp only [Stmt.vars, List.mem_cons] at hv ⊢
+    rcases hv with h | h | h
+    · exact Or.inl h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr (ih v h))
 
 theorem ExitAt.killVars {s e : Stmt} {n : Nat} (h : ExitAt s n e) : ∀ v ∈ e.killVars, v ∈ s.killVars := by
   induction h with
@@ -1077,6 +1094,13 @@ theorem ExitAt.killVars {s e : Stmt} {n : Nat} (h : ExitAt s n e) : ∀ v ∈ e.
     · exact Or.inl h
     · exact Or.inr (ih v h)
   | block _ ih => exact ih
+  | give _ ih =>
+    intro v hv
+    simp only [Stmt.killVars, List.mem_cons] at hv ⊢
+    rcases hv with h | h | h
+    · exact Or.inl h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr (ih v h))
 
 theorem ExitAt.catchOK {m : Mem} {s e : Stmt} {n : Nat} (h : ExitAt s n e) (hc : CatchOK m s) :
     CatchOK m e := by
@@ -1086,6 +1110,7 @@ theorem ExitAt.catchOK {m : Mem} {s e : Stmt} {n : Nat} (h : ExitAt s n e) (hc :
   | scope _ ih => exact ih hc
   | scopeD _ ih => exact ih hc
   | block _ ih => exact ih hc
+  | give _ ih => exact ih hc
 
 theorem ExitAt.pinOK {Γ : Ctx} {s e : Stmt} {n : Nat} (h : ExitAt s n e) (hc : PinOK Γ s) :
     PinOK Γ e := by
@@ -1095,6 +1120,7 @@ theorem ExitAt.pinOK {Γ : Ctx} {s e : Stmt} {n : Nat} (h : ExitAt s n e) (hc : 
   | scope _ ih => exact ih hc
   | scopeD _ ih => exact ih hc
   | block _ ih => exact ih hc
+  | give _ ih => exact ih hc
 
 theorem ExitAt.dtorPinOK {Γ : Ctx} {s e : Stmt} {n : Nat} (h : ExitAt s n e) (hc : DtorPinOK Γ s) :
     DtorPinOK Γ e := by
@@ -1106,6 +1132,7 @@ theorem ExitAt.dtorPinOK {Γ : Ctx} {s e : Stmt} {n : Nat} (h : ExitAt s n e) (h
   | scopeD he ih =>
     exact ⟨fun E hE hd hos hn d hdd hnm => by rw [he.spine]; exact hc.1 E hE hd hos hn d hdd hnm, ih hc.2⟩
   | block _ ih => exact ih hc
+  | give _ ih => exact ih hc
 
 /-- A borrowed parameter is anchored: what it borrows from, and what the
     closures it holds only read, are lent out (`F`) for as long as it is
@@ -2352,6 +2379,26 @@ def Exits.blk (ξ : Exits) (Δ : Ctx) : Exits
   | 0, Γ => Γ = Δ ∨ Weaker Γ Δ
   | n + 1, Γ => ξ n Γ
 
+/-- AGORA-1058: `vec_push x y` is typed from `Γ` to `Δ`: `StmtT.push`'s
+    premises, as a proposition of their own, so that an exits context can
+    say that an element goes back (`Exits.give`; `PushT.stmt`). -/
+def PushT (Γ : Ctx) (F : List Var) (x y : Var) (Δ : Ctx) : Prop :=
+  ∃ (Γ1 : Ctx) (Ex Ey Ex1 : Entry) (t : Ty) (D : List Dep),
+    Γ x = some Ex ∧ Ex.live = true ∧ Ex.ty = .vec t ∧ canDo Ex.mode .realloc ∧ x ∉ F ∧
+    Γ y = some Ey ∧ Ey.live = true ∧ Ey.ty = t ∧ y ≠ x ∧
+    PushArg Γ F y Ey t D Γ1 ∧ x ∉ roots D ∧
+    Γ1 x = some Ex1 ∧ Ex1.live = true ∧ DtorSafe Γ1 .realloc t.holdsView x ∧
+    (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) ∧
+    Δ = setE (kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D }
+
+/-- AGORA-1058: the exits of an element frame's body (`give`, `withElem`):
+    the element `x` goes back into `v` first, typed as the give-back at the
+    body's end is (the push `vec_push v x`, weakened as a typing may be,
+    `StmtT.sub`, after which nothing depends on `v` inside an element by
+    index, `NoIdx`), and the exit goes on from the context that leaves. -/
+def Exits.give (ξ : Exits) (F : List Var) (v x : Var) : Exits := fun n Γ =>
+  ∃ Δ0 Δ, PushT Γ F v x Δ0 ∧ (Δ0 = Δ ∨ Weaker Δ0 Δ) ∧ NoIdx Δ v ∧ ξ.up n Δ
+
 inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Prop
   | skip {Γ : Ctx} {F : List Var} : StmtT P ξ Γ F .skip Γ
   | seq {Γ Γ1 Δ : Ctx} {F : List Var} {a b : Stmt} :
@@ -2594,11 +2641,16 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
         hold its argument by name, which `kill .replace` would end too.);
       * the body does not name `v` (`v ∉ s.vars`), so nothing in it reaches
         `v`, and the element goes back where it was;
-      * `x` holds a `t` at the body's end (the push's premises). -/
+      * `x` holds a `t` at the body's end (the push's premises), and
+        wherever an exit leaves the body (AGORA-1058: nurlc's `break` out of
+        a loop over `v` leaves the element in its slot; `Exits.give`). -/
   | withElem {Γ Γ1 Δ1 Δ : Ctx} {F : List Var} {v x : Var} {i : Expr} {s : Stmt} {Ev E : Entry} :
       s.src = true → Γ x = none → x ∉ F → Γ v = some Ev → Ev.mode = .own → ExprT Γ i →
       NoPin Γ v → DtorSafe Γ .replace false v →
-      RhsT (kill .replace false v Γ) F (.pop v) E Γ1 → StmtT P .none (setE Γ1 x E) F s Δ1 →
+      RhsT (kill .replace false v Γ) F (.pop v) E Γ1 →
+      -- (AGORA-1058: an exit that leaves the body gives the element back
+      -- first, then ends `x`'s scope: `Exits.give`, `Exits.under`)
+      StmtT P ((ξ.under x).give F v x) (setE Γ1 x E) F s Δ1 →
       StmtT P .none Δ1 F (.push v x) Δ →
       -- (AGORA-374: the give-back is an `insert`, which asks it, `NoIdx`)
       NoIdx Δ v → EndOK Δ x → v ∉ s.vars →
@@ -2785,6 +2837,13 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       StmtT P (ξ.under y) (setE (setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) F s Δ →
       EndOK Δ y →
       StmtT P ξ Γ F (.takeB x i y s) (exitScope y Δ)
+  /-- AGORA-1058: run time: the frame of an element handed over (`withElem`,
+      inside `x`'s scope).  Its end gives `x`'s value back into `v`, typed
+      as the push `vec_push v x` (`insert`), and so does every exit that
+      leaves its body (`Exits.give`; `ExitAt.give` leaves the frame). -/
+  | give {Γ Δ1 Δ : Ctx} {F : List Var} {v x : Var} {n : Nat} {s : Stmt} :
+      v ∉ F → StmtT P (ξ.give F v x) Γ F s Δ1 → StmtT P .none Δ1 F (.push v x) Δ → NoIdx Δ v →
+      StmtT P ξ Γ F (.give v n x s) Δ
   /-- Agora #871: an exit (`break`, `continue`, an early `^`) ends its path
       as a panic does — what follows it may assume any context with the
       same bindings, modes and types (the panic rule's premises) — and it
@@ -3140,6 +3199,7 @@ def Stmt.codesOK (P : Prog) : Stmt → Prop
   | .withElem _ _ _ s => s.codesOK P
   | .callcE _ _ _ _ s => s.codesOK P
   | .block s => s.codesOK P
+  | .give _ _ _ s => s.codesOK P
   | .loop s => s.codesOK P
   | .takeB _ _ _ s => s.codesOK P
   | .skip | .push _ _ | .free _ | .panic | .edit _ _ _ | .insert _ _ _ | .exit _ => True
