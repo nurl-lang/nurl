@@ -38,11 +38,11 @@ $ `stdlib/std/net.nu`
 
 // ── Runtime FFI bridge (§18c) ──────────────────────────────────────
 
-& `c` @ nurl_dns_resolve s host → sink s
+& `c` @ nurl_dns_resolve in s host → sink s
 
-& `c` @ nurl_dns_resolve_port s host i port → sink s
+& `c` @ nurl_dns_resolve_port in s host i port → sink s
 
-& `c` @ nurl_dns_reverse s ip → sink s
+& `c` @ nurl_dns_reverse in s ip → sink s
 
 // ── Helpers ────────────────────────────────────────────────────────
 

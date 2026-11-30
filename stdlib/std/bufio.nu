@@ -86,7 +86,7 @@ $ `stdlib/core/rcbox.nu`
 
 & `c` @ memmove *u dst in *u src i n → *u
 
-& `c` @ fdopen i fd s mode → *v
+& `c` @ fdopen i fd in s mode → *v
 
 // Default read buffer: 64 KiB. Grows (×2) only for a line longer than
 // the current buffer; never shrinks.

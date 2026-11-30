@@ -853,7 +853,7 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
     ^ ( tls_cv_scheme # TlsConn tp )
 }
 
-& `c` @ nurl_tcp_connect_ms s host i port i ms → i
+& `c` @ nurl_tcp_connect_ms in s host i port i ms → i
 
 & `c` @ nurl_monotonic_ns → i
 

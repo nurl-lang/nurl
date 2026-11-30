@@ -41,13 +41,13 @@ $ `stdlib/core/posix.nu`  // posix_const + nurl_errno_get
 // import-path resolution), so — like fopen/access — it must NOT be
 // re-declared here, or the program would emit two `declare @getenv` lines.
 
-& `c` @ setenv s name s value i32 overwrite → i32
+& `c` @ setenv in s name in s value i32 overwrite → i32
 
-& `c` @ unsetenv s name → i32
+& `c` @ unsetenv in s name → i32
 
 & `c` @ getcwd *u buf i size → s
 
-& `c` @ chdir s path → i32
+& `c` @ chdir in s path → i32
 
 @ env_args_count → i {
     ^ ( nurl_argv_count )

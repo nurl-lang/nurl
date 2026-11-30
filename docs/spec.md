@@ -2617,7 +2617,9 @@ nothing: a temporary handed there is released after the call, and a frozen
 view may be passed); `sync` — it changes what is there only atomically or
 under a lock of its own; `nocapture` — its result holds nothing of it.
 Unmarked, a `*T` is taken to be written through, and either kind may be
-kept or freed.
+kept or freed. So a string that may reach an unmarked parameter is never
+released by its caller, since C may still hold it. Mark `in` every
+parameter the C function only reads.
 
 <!-- doctest-prelude
 $ `stdlib/core/string.nu`

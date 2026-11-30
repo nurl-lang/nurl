@@ -327,16 +327,16 @@
 
 // One full request: returns a response handle (0 on failure). The _to
 // variant takes connect/total timeouts (ms).
-& `c` @ nurl_http_perform_full s method s url s headers s body → i
+& `c` @ nurl_http_perform_full in s method in s url in s headers in s body → i
 
-& `c` @ nurl_http_perform_full_to s method s url s headers s body i connect_ms i total_ms → i
+& `c` @ nurl_http_perform_full_to in s method in s url in s headers in s body i connect_ms i total_ms → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
 & `c` @ nurl_http_response_free i handle → v
 
 // Streaming body: open a handle, pump headers, then read chunks until
 // "" (check EOF via the stream API in ext/http.nu).
-& `c` @ nurl_http_stream_open_to s method s url s headers s body i connect_ms i total_ms → i
+& `c` @ nurl_http_stream_open_to in s method in s url in s headers in s body i connect_ms i total_ms → i
 
 & `c` @ nurl_http_stream_next i handle → s
 
@@ -351,7 +351,7 @@
 // Run to completion: argv is NUL-joined, returns a handle; exit code,
 // captured stdout/stderr (+ byte lengths) via accessors; free releases.
 // (Raw memory: only an `unsafe` function may call it.)
-& `c` @ nurl_proc_run s argv s stdin_data i stdin_len s cwd → i
+& `c` @ nurl_proc_run in s argv in s stdin_data i stdin_len in s cwd → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
 & `c` @ nurl_proc_exit_code i handle → i
@@ -377,7 +377,7 @@
 // Long-lived child with piped stdin/stdout: spawn, write, read lines,
 // wait/kill, free. err_kind/last_io_err report failures; eof is 1 when
 // the child's stdout closed.
-& `c` @ nurl_proc_spawn s argv s cwd i merge_stderr → i
+& `c` @ nurl_proc_spawn in s argv in s cwd i merge_stderr → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
 & `c` @ nurl_proc_spawn_err_kind i handle → i
@@ -386,7 +386,7 @@
 & `c` @ nurl_proc_spawn_pid i handle → i
 
 // (Raw memory: only an `unsafe` function may call it.)
-& `c` @ nurl_proc_spawn_write i handle s data i len → i
+& `c` @ nurl_proc_spawn_write i handle in s data i len → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
 & `c` @ nurl_proc_spawn_close_stdin i handle → v
@@ -419,23 +419,23 @@
 
 // Listen on host:port (backlog third); returns a socket handle or <0.
 // The _tls variants add PEM cert/key (and an ALPN protocol list).
-& `c` @ nurl_tcp_listen s host i port i backlog → i
+& `c` @ nurl_tcp_listen in s host i port i backlog → i
 
-& `c` @ nurl_tcp_listen_tls s host i port i backlog s cert_pem s key_pem → i
+& `c` @ nurl_tcp_listen_tls in s host i port i backlog in s cert_pem in s key_pem → i
 
-& `c` @ nurl_tcp_listen_tls_alpn s host i port i backlog s cert_pem s key_pem s alpn → i
+& `c` @ nurl_tcp_listen_tls_alpn in s host i port i backlog in s cert_pem in s key_pem in s alpn → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
 & `c` @ nurl_tcp_alpn_selected i conn → s
 
 // (A runtime handle: only an `unsafe` function may call it.)
-& `c` @ nurl_tcp_tls_add_sni i listener s host s cert_pem s key_pem → i
+& `c` @ nurl_tcp_tls_add_sni i listener in s host in s cert_pem in s key_pem → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
-& `c` @ nurl_tcp_tls_reload i listener s host s cert_pem s key_pem → i
+& `c` @ nurl_tcp_tls_reload i listener in s host in s cert_pem in s key_pem → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
-& `c` @ nurl_tcp_tls_require_client_cert i listener s ca_pem i require → i
+& `c` @ nurl_tcp_tls_require_client_cert i listener in s ca_pem i require → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
 & `c` @ nurl_tcp_peer_cert_subject i conn → s
@@ -449,7 +449,7 @@
 & `c` @ nurl_tcp_read i conn s buf i cap → i
 
 // (Raw memory: only an `unsafe` function may call it.)
-& `c` @ nurl_tcp_write i conn s buf i len → i
+& `c` @ nurl_tcp_write i conn in s buf i len → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
 & `c` @ nurl_tcp_close i conn → v

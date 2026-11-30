@@ -80,7 +80,7 @@
 //   "sigset_t"         "struct stat"      "struct timespec"
 //   "struct sockaddr_in" "struct sockaddr_in6" "struct sockaddr_storage"
 //   "int" "long" "size_t" "off_t" "time_t"
-& `c` @ nurl_native_sizeof s name → i
+& `c` @ nurl_native_sizeof in s name → i
 
 $ `stdlib/core/mem.nu`
 $ `stdlib/core/rcbox.nu`

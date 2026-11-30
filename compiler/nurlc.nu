@@ -121886,7 +121886,7 @@ unsafe @ __fold_at i p s lit i n → b {
 
 // The writer's one-byte searches (a line's end, the next `%`) run a few
 // million times a module: memchr directly, not memmem's way to it.
-& `c` @ memchr *u hay i c i n → s
+& `c` @ memchr in *u hay i c i n → s
 
 // Where byte `c` next occurs in the module text's [from, to), or `to`.
 unsafe @ __fold_next i from i to i c → i {

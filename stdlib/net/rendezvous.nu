@@ -42,7 +42,7 @@ $ `stdlib/std/async.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/core/rcbox.nu`
 
-& `libc` @ nurl_tcp_connect s host i port → i
+& `libc` @ nurl_tcp_connect in s host i port → i
 
 @ rz_register → i { ^ 1 }
 

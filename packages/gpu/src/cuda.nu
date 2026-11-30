@@ -52,7 +52,7 @@ $ `stdlib/std/floatbits.nu`
 
 & `cuda` @ cuModuleUnload i module → i32
 
-& `cuda` @ cuModuleGetFunction inout i hfunc i hmod s name → i32
+& `cuda` @ cuModuleGetFunction inout i hfunc i hmod in s name → i32
 
 & `cuda` @ cuMemAlloc_v2 inout i dptr i bytesize → i32
 
@@ -115,7 +115,7 @@ $ `stdlib/std/floatbits.nu`
 // the handle slot) → *u out-slot offset. The rest take the nvrtcProgram
 // handle BY VALUE → i (i64), portable across native/wasm (see the driver
 // handles above); their remaining *u are genuine out/data offsets.
-& `nvrtc` @ nvrtcCreateProgram inout i prog s src s name i32 nh *u headers *u incs → i32
+& `nvrtc` @ nvrtcCreateProgram inout i prog in s src in s name i32 nh *u headers *u incs → i32
 
 & `nvrtc` @ nvrtcCompileProgram i prog i32 nopt inout i opts → i32
 
