@@ -896,14 +896,6 @@ $ `tv_core.nu`
     ^ @ TvFnRes { ( string_from name ) 2 ( string_clone . r reason ) F 0 cfg ( vec_new [TvAbs] ) ( vec_clone [i] prot_s ) ( vec_clone [( Vec i )] prot_b ) }
 }
 
-@ __tv_res_trivial s name b jn → TvFnRes {
-    : ( Vec TvBlock ) cfg ( vec_new [TvBlock] )
-    ( vec_push [TvBlock] cfg @ TvBlock { ( vec_new [TvOp] ) ( vec_new [i] ) T } )
-    : ( Vec TvAbs ) invs ( vec_new [TvAbs] )
-    ( vec_push [TvAbs] invs ( tv_abs_init 0 ) )
-    ^ @ TvFnRes { ( string_from name ) 0 ( string_new ) jn 0 cfg invs ( vec_new [i] ) ( vec_new [( Vec i )] ) }
-}
-
 // Allocate or fetch a virtual slot for an SSA register `reg`.
 @ __tv_get_vslot ( HashMap String i ) vslot_map inout i total_slots s reg TvAbs abs → i {
     : i ex ( ll_map_get vslot_map reg )
@@ -1082,6 +1074,50 @@ $ `tv_core.nu`
     ^ r
 }
 
+// The type of a typed value written `<type> <value>` (a call's argument, a
+// `ret`'s operand): the words before the last, the first of them when it
+// names a type (`%T`), so that an attribute after it is not read as part of it.
+@ __tv_typed_ty s typed → String {
+    : String t ( string_trim ( string_from typed ) )
+    : ( Slice u ) w ( slice_of_str ( string_data t ) )
+    : i n ( slice_len [u] w )
+    : ~ i e n
+    ~ & > e 0 != ( slice_byte w - e 1 ) 32 { = e - e 1 }
+    : String ty ( ll_trim_window w 0 e )
+    ? & > ( string_len ty ) 0 ( string_starts_with ty `%` ) {
+        : ( Slice u ) y ( slice_of_str ( string_data ty ) )
+        : i yn ( slice_len [u] y )
+        : ~ i k 0
+        ~ & < k yn != ( slice_byte y k ) 32 { = k + k 1 }
+        ^ ( ll_trim_window y 0 k )
+    } {}
+    ^ ty
+}
+
+// The type of the element an `insertvalue` line puts in: its second
+// operand, `<type> <value>` (`` when the line is not read).
+@ __tv_ins_elt_ty s ls → String {
+    : ( Slice u ) t ( slice_of_str ls )
+    : i n ( slice_len [u] t )
+    : i p ( nurl_str_find ls `insertvalue ` )
+    ? < p 0 { ^ ( string_new ) } {}
+    : ( Vec String ) parts ( ll_split_top t + p 12 n )
+    ? < ( vec_len [String] parts ) 2 { ^ ( string_new ) } {}
+    ^ ( __tv_typed_ty ( string_data ( vec_at [String] parts 1 ) ) )
+}
+
+// The type the call `pc` passes the register `reg` as (`` when it passes it
+// nowhere).
+@ __tv_arg_ty LlCall pc s reg → String {
+    : i na ( vec_len [String] . pc raw_args )
+    : ~ i k 0
+    ~ < k na {
+        ? ( nc_is ( vec_at [String] . pc arg_regs k ) reg ) { ^ ( __tv_typed_ty ( string_data ( vec_at [String] . pc raw_args k ) ) ) } {}
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
 // A temporary (AGORA-1017 review): the result of a call whose summary says it
 // is a fresh owned value, never stored into a slot. The model takes it up at
 // its first release or hand-on: its virtual slot gets a block (`new`) when
@@ -1089,14 +1125,25 @@ $ `tv_core.nu`
 // it released, and a use after it reads a released value. The slot is reset
 // (`put`) where the call defines the register again (a loop). -1: `reg` is
 // not a temporary the model can track.
-@ __tv_tmp_slot TvCtx ctx TvPtrInfo pi ( HashMap String i ) vslot_map inout i total_slots ( HashMap String i ) tmp_alias ( Vec String ) tmp_src ( HashMap String i ) tmp_roots inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → i {
+// Is `reg` (through its copies) the result of a call whose summary says it
+// is a fresh owned value?
+@ __tv_is_fresh TvCtx ctx TvPtrInfo pi ( HashMap String i ) tmp_alias ( Vec String ) tmp_src s reg → b {
     : String root ( __tv_tmp_root tmp_alias tmp_src reg )
     : i di ( ll_map_get . pi def_idx ( string_data root ) )
-    ? < di 0 { ^ -1 } {}
+    ? < di 0 { ^ F } {}
     : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
-    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ -1 } {}
+    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
     : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
-    ? ! ( ll_map_has . ctx ret_fresh ( string_data cn ) ) { ^ -1 } {}
+    ^ ( ll_map_has . ctx ret_fresh ( string_data cn ) )
+}
+
+@ __tv_tmp_slot TvCtx ctx TvPtrInfo pi ( HashMap String i ) vslot_map inout i total_slots ( HashMap String i ) tmp_alias ( Vec String ) tmp_src ( HashMap String i ) tmp_roots inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → i {
+    : String root ( __tv_tmp_root tmp_alias tmp_src reg )
+    : i mark ( ll_map_get tmp_roots ( string_data root ) )
+    // (moved into an aggregate, which carries it: no temporary of its own)
+    ? == mark 2 { ^ -1 } {}
+    // (a call's fresh result, or a literal of them: mark 3, or 1 once taken up)
+    ? & ! ( __tv_is_fresh ctx pi tmp_alias tmp_src reg ) & != mark 3 != mark 1 { ^ -1 } {}
     : i vs ( __tv_get_vslot vslot_map total_slots ( string_data root ) abs )
     ( ll_map_set tmp_roots ( string_data root ) 1 )
     ? == ( vec_at [i] . abs sk vs ) SS_EMPTY {
@@ -1231,7 +1278,8 @@ $ `tv_core.nu`
 @ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal inout String lax_mis → TvFnRes {
     : s fname ( string_data . f name )
     : i nb ( vec_len [LlBlock] . f blocks )
-    ? == nb 0 { ^ ( __tv_res_trivial fname journal ) } {}
+    // (a definition has a block at least: none read is no graph to certify)
+    ? == nb 0 { ^ ( __tv_res_unsup fname `a definition with no block read` ) } {}
 
     // Flatten lines & build ptr info / deflines / insertvalue chains
     : ( HashMap String i ) local ( map_new [String i] )
@@ -1294,7 +1342,7 @@ $ `tv_core.nu`
             } {}
             ? == . pa status 1 {
                 ( ll_map_set local ( string_data . pa reg ) 1 )
-                ? ( ll_owns_type m ( string_data . pa ty ) ) {
+                ? ( tv_owns ctx m ( string_data . pa ty ) ) {
                     ? ! ( ll_map_has own_slots ( string_data . pa reg ) ) {
                         ( ll_map_set own_slots ( string_data . pa reg ) 1 )
                         ( vec_push [String] own_slot_list ( string_clone . pa reg ) )
@@ -1643,27 +1691,13 @@ $ `tv_core.nu`
         = oi + oi 1
     }
 
-    // Check if function has ANY ownership operations at all
-    : ~ b has_own > ( vec_len [String] slot_names ) 0
-    = li 0
-    ~ & < li nall ! has_own {
-        : String ln ( string_clone ( vec_at [String] . pinfo all_lines li ) )
-        ? | | ( string_contains ln `@__nurl_cloneif` ) ( string_contains ln `@__dropif` ) ( string_contains ln `@nurl_journal_` ) {
-            = has_own T
-        } {
-            : LlCall pc ( ll_parse_call ( string_data ln ) )
-            ? & . pc has_callee ( string_starts_with . pc callee `@` ) {
-                : String cn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
-                : i csi ( ll_map_get . ctx sink_of ( string_data cn ) )
-                ? & >= csi 0 > ( vec_len [i] ( vec_at [( Vec i )] . ctx sink_idxs csi ) ) 0 {
-                    = has_own T
-                } {}
-            } {}
-        }
-        = li + li 1
-    }
-    // (not when a refusal is recorded: the walk then reads the graph for it)
-    ? & ! has_own == 0 ( string_len lax_mis ) { ^ ( __tv_res_trivial fname journal ) } {}
+    // (AGORA-1067) every function is walked: no shortcut answers for one
+    // that shows no ownership operation. That answer was read off the LLVM
+    // being checked (no tracked slot, no clone, drop or journal call, no call
+    // with a sink): a codegen bug that left out a clone made a function
+    // "trivial", and its placeholder graph was certified instead of the walk
+    // that refuses it (a borrowed parameter returned as its own). The
+    // graph certified is always the one the walk read.
 
     // Check no drop flag is given a computed i1 value
     = li 0
@@ -1873,7 +1907,7 @@ $ `tv_core.nu`
     ~ < pi np {
         : s pn ( string_data ( vec_at [String] . f params pi ) )
         : s pty ( string_data ( vec_at [String] . f ptypes pi ) )
-        ? ( ll_owns_type m pty ) {
+        ? ( tv_owns ctx m pty ) {
             : i ps total_slots
             = total_slots + total_slots 1
             ( ll_map_set vslot_map pn ps )
@@ -1966,7 +2000,7 @@ $ `tv_core.nu`
     ~ < pi np {
         : s pn ( string_data ( vec_at [String] . f params pi ) )
         : s pty ( string_data ( vec_at [String] . f ptypes pi ) )
-        ? ( ll_owns_type m pty ) {
+        ? ( tv_owns ctx m pty ) {
             ( ll_map_set . m0 reg_slot pn ( vec_at [i] param_slots pki ) )
             = pki + pki 1
         } {}
@@ -2671,6 +2705,18 @@ $ `tv_core.nu`
                     ? & & > ( nurl_str_len base ) 0 ! ( ll_map_has ins_of base ) ( ll_map_has . meta agg_of base ) {
                         ^ ( __tv_res_unsup fname `a field set on an aggregate whose fields are not followed` )
                     } {}
+                    // (AGORA-1067 review) a literal of fresh values extended:
+                    // the new aggregate carries what it holds, so the base is no
+                    // temporary to take up any more (`tmp_roots` 2)
+                    // (review) a base another aggregate carries already: a second
+                    // extension of it would carry its values twice
+                    // (a literal released or handed on already, taken up as a
+                    // temporary: 1, the same)
+                    ? & & ( ll_is_reg base ) == 0 ( string_len lax_mis ) | == ( ll_map_get tmp_roots base ) 2 == ( ll_map_get tmp_roots base ) 1 {
+                        ^ ( __tv_res_unsup fname `a literal extended after another aggregate carries it or it was handed on` )
+                    } {}
+                    : b base_lit & ( ll_is_reg base ) == ( ll_map_get tmp_roots base ) 3
+                    ? base_lit { ( ll_map_set tmp_roots base 2 ) } {}
                     // Walk insertvalue chain of `base` to reject field replacement of owned fields (`lrepl.ll`, `lreord.ll`)
                     : ~ String walk ( string_from base )
                     : ~ i wsteps 0
@@ -2693,7 +2739,39 @@ $ `tv_core.nu`
                     } {}
                     // Add `elt` if tracked
                     ? > ( nurl_str_len elt ) 0 {
-                        : i es ( ll_map_get . meta reg_slot elt )
+                        // (a register whose value moved into a slot puts in what
+                        // that slot holds, as a store does: review)
+                        : ~ i es ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot elt ) )
+                        // (AGORA-1067) an owning element no slot or aggregate of the
+                        // walk holds. A fresh call result (a temporary not taken up
+                        // yet) moves into the aggregate, which carries it from here:
+                        // it is marked so (`tmp_roots` 2), and a later release or
+                        // hand-on of the register itself finds no temporary to take
+                        // up (`__tv_tmp_slot`) and is refused. Anything else (a part
+                        // of a tracked value, a value of untraced memory) is not
+                        // followed, and a hand-on of the aggregate would hand on its
+                        // tracked members only: refused here.
+                        ? & & & < es 0 ! ( ll_map_has . meta agg_of elt ) ( ll_is_reg elt ) == 0 ( string_len lax_mis ) {
+                            ? ( tv_owns ctx m ( string_data ( __tv_ins_elt_ty ls ) ) ) {
+                                : String eroot ( __tv_tmp_root tmp_alias tmp_src elt )
+                                : i emark ( ll_map_get tmp_roots ( string_data eroot ) )
+                                // (a call's fresh result, or a literal of them: 3)
+                                ? | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src elt ) == emark 3 {
+                                    // (put in once: a second time, into this aggregate
+                                    // or another, it would be carried twice, review; a
+                                    // literal handed on already, 1, the same)
+                                    ? | == emark 2 == emark 1 {
+                                        ^ ( __tv_res_unsup fname `a fresh value put into an aggregate twice` )
+                                    } {}
+                                    ( ll_map_set tmp_roots ( string_data eroot ) 2 )
+                                    // (an owned field: replacing it is refused, as for a
+                                    // tracked member, review)
+                                    ( ll_map_set owning_ins r 1 )
+                                } {
+                                    ^ ( __tv_res_unsup fname `an owned value moved into an aggregate that the walk does not track` )
+                                }
+                            } {}
+                        } {}
                         ? >= es 0 {
                             ? == ( vec_at [i] . abs sk es ) SS_LENT {
                                 ^ ( __tv_res_unsup fname `a borrowed parameter moved into an aggregate` )
@@ -2722,7 +2800,15 @@ $ `tv_core.nu`
                                     // member is kept, and a later hand-on of the aggregate fails on it
                                     ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `released or already-handed value moved into an aggregate` ) } {}
                                     ( vec_push [i] nlist es )
-                                } {}
+                                } {
+                                    // (AGORA-1067 review) an owning value no live group
+                                    // holds (its slot cleared with nothing it moved to,
+                                    // empty): the aggregate would carry what nothing
+                                    // accounts for, and pass for a fresh temporary
+                                    ? & == 0 ( string_len lax_mis ) ( tv_owns ctx m ( string_data ( __tv_ins_elt_ty ls ) ) ) {
+                                        ^ ( __tv_res_unsup fname `an owned value no live slot holds moved into an aggregate` )
+                                    } {}
+                                }
                             }
                         } {
                             ? ( ll_map_has . meta agg_of elt ) {
@@ -2736,7 +2822,21 @@ $ `tv_core.nu`
                                     ? >= mg 0 {
                                         ( ll_map_set owning_ins r 1 )
                                         ( vec_push [i] nlist ms )
-                                    } {}
+                                    } {
+                                        // (AGORA-1067 review) a member the nested
+                                        // aggregate's hand-on released: kept, as for an
+                                        // element (soft: a later hand-on fails on it);
+                                        // one no live group holds otherwise is refused
+                                        ? == ( vec_at [i] . abs sk ms ) SS_REL {
+                                            ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `released or already-handed value moved into an aggregate` ) } {}
+                                            ( ll_map_set owning_ins r 1 )
+                                            ( vec_push [i] nlist ms )
+                                        } {
+                                            ? == 0 ( string_len lax_mis ) {
+                                                ^ ( __tv_res_unsup fname `an owned value no live slot holds moved into an aggregate` )
+                                            } {}
+                                        }
+                                    }
                                     = j + j 1
                                 }
                             } {}
@@ -2745,7 +2845,27 @@ $ `tv_core.nu`
                     ? > ( vec_len [i] nlist ) 0 {
                         ( ll_map_set . meta agg_of r ( vec_len [( Vec i )] . meta agg_lists ) )
                         ( vec_push [( Vec i )] . meta agg_lists nlist )
-                    } {}
+                    } {
+                        // (AGORA-1067) a literal no member of which the walk
+                        // tracks, every owning element a fresh call result it
+                        // carries (refused above otherwise), on a constant or on
+                        // such a literal: a fresh value itself, a temporary the
+                        // walk takes up at its first release or hand-on
+                        // (`tmp_roots` 3, __tv_tmp_slot). Where the chain runs
+                        // again (a loop), the temporary starts over.
+                        ? & == 0 ( string_len lax_mis ) | ! ( ll_is_reg base ) base_lit {
+                            ? == ( ll_map_get tmp_roots r ) 1 {
+                                : i tvs ( ll_map_get vslot_map r )
+                                : TvOp tput @ TvOp { OP_PUT tvs 0 }
+                                ? ! ( tv_step_abs abs tput ) {
+                                    ^ ( __tv_res_unsup fname `a temporary still owned where its literal is made again` )
+                                } {}
+                                ( vec_push [TvOp] ops tput )
+                                ( ll_map_del . meta reg_slot r )
+                            } {}
+                            ( ll_map_set tmp_roots r 3 )
+                        } {}
+                    }
                     = handled T
                 } {}
             } {}
@@ -2770,6 +2890,20 @@ $ `tv_core.nu`
                             // Store into a tracked alloca slot `si`: a register whose
                             // value moved into `si` no longer names what `si` holds.
                             ( __tv_moved_forget meta si )
+                            // (AGORA-1067 review) a fresh value a literal carries
+                            // (`tmp_roots` 2) is the literal's: stored into a slot
+                            // of its own it would be owned twice. A literal of fresh
+                            // values (3) stored here is the slot's from now on, no
+                            // temporary to take up. A journal-only slot registers
+                            // the value for a panic and owns nothing: not these.
+                            ? & & sv_reg == 0 ( string_len lax_mis ) ! ( vec_at [b] slot_jonly si ) {
+                                : String sroot ( __tv_tmp_root tmp_alias tmp_src sv )
+                                : i cm ( ll_map_get tmp_roots ( string_data sroot ) )
+                                ? == cm 2 {
+                                    ^ ( __tv_res_unsup fname `a value a literal carries stored into a slot` )
+                                } {}
+                                ? == cm 3 { ( ll_map_set tmp_roots ( string_data sroot ) 2 ) } {}
+                            } {}
                             : i vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
                             : b same_val & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
                             ? ! same_val {
@@ -2865,7 +2999,7 @@ $ `tv_core.nu`
                             ? sv_reg {
                                 // a register whose value moved into a slot hands on what
                                 // that slot holds (the same block)
-                                : i vs ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot sv ) )
+                                : ~ i vs ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot sv ) )
                                 : b has_ag ( ll_map_has . meta agg_of sv )
                                 // Only counts as an owned-value move if `sv` is an aggregate, OR its group
                                 // is owed (sole owner) or owned by a flagged non-uncond non-jonly slot (matches tvdrops.py)
@@ -2889,6 +3023,26 @@ $ `tv_core.nu`
                                             = owns_sv T
                                         } {}
                                     } {}
+                                } {}
+                                // (AGORA-1067) an owning value whose slot released it or
+                                // handed it on already, stored here: a second hand-on (a
+                                // failing step, a mismatch). A value a slot still holds
+                                // (one the walk releases unconditionally, a closure's
+                                // by-name capture copied into its environment) is a copy
+                                // of the handle, not a hand-on: the frame releases it.
+                                ? & & & & == 0 ( string_len lax_mis ) ! owns_sv >= vs 0 == ( vec_at [i] . abs sk vs ) SS_REL ( tv_owns ctx m ( string_data . ms ty ) ) {
+                                    ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
+                                    ^ ( __tv_res_mis_at fname `an owned value stored into memory after it was released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                } {}
+                                // (AGORA-1067) an owning value of no slot, aggregate or
+                                // temporary of the walk stored here: its hand-on is not
+                                // followed
+                                ? & & & == 0 ( string_len lax_mis ) ! owns_sv < vs 0 ( tv_owns ctx m ( string_data . ms ty ) ) {
+                                    ? < ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta sv ) 0 {
+                                        ^ ( __tv_res_unsup fname `an owned value stored into memory that the walk does not track` )
+                                    } {}
+                                    = vs ( ll_map_get . meta reg_slot sv )
+                                    = owns_sv T
                                 } {}
                                 ? owns_sv {
                                     : i pr ( tv_ptr_root pinfo dst )
@@ -3108,26 +3262,33 @@ $ `tv_core.nu`
                                     = j + j 1
                                 }
                             } {
-                                // Unsummarized callee (D0 without --sums): any arg whose slot was cleared (owed) is handed on!
+                                // Unsummarized callee: a callee with no summary borrows
+                                // what it is passed (CLAIM.md, Phase D). An owed value
+                                // (its slot's flag cleared) passed to one is not taken as
+                                // handed on: the flag clear would be its own
+                                // justification (AGORA-1067). The function is unsupported.
                                 : i na ( vec_len [String] . pc arg_regs )
                                 : ~ i ai 0
                                 ~ < ai na {
                                     : String ar_s ( string_clone ( vec_at [String] . pc arg_regs ai ) )
                                     ? > ( string_len ar_s ) 0 {
                                         : i vs ( ll_map_get . meta reg_slot ( string_data ar_s ) )
-                                        ? & >= vs 0 & >= ( tv_ss_grp abs vs ) 0 ! ( tv_has_other_grp abs vs ( tv_ss_grp abs vs ) ) {
-                                            ( vec_push [String] sink_regs ar_s )
-                                        } {
-                                            ? ( ll_map_has . meta agg_of ( string_data ar_s ) ) {
-                                                ( vec_push [String] sink_regs ar_s )
-                                            } {}
-                                        }
+                                        ? | & >= vs 0 & >= ( tv_ss_grp abs vs ) 0 ! ( tv_has_other_grp abs vs ( tv_ss_grp abs vs ) ) ( ll_map_has . meta agg_of ( string_data ar_s ) ) {
+                                            // (while a refusal is recorded the walk reads on for
+                                            // its graph, with the value taken as handed on)
+                                            ? > ( string_len lax_mis ) 0 { ( vec_push [String] sink_regs ar_s ) } {
+                                                ^ ( __tv_res_unsup fname `an owed value passed to a callee with no summary, which borrows it` )
+                                            }
+                                        } {}
                                     } {}
                                     = ai + ai 1
                                 }
                             }
                         } {
-                            // Indirect call / unread args: only hand on owed registers
+                            // An indirect call (a closure's, a `dyn` method's) or one
+                            // whose arguments were not read: what its callee takes is
+                            // not known here, so an owed value passed to it is not
+                            // taken as handed on (AGORA-1067): unsupported
                             : ( Vec String ) rgs ( vec_new [String] )
                             ( ll_find_regs ls rgs )
                             : i nrg ( vec_len [String] rgs )
@@ -3136,7 +3297,9 @@ $ `tv_core.nu`
                                 : String ar_s ( string_clone ( vec_at [String] rgs ri ) )
                                 : i vs ( ll_map_get . meta reg_slot ( string_data ar_s ) )
                                 ? & >= vs 0 & >= ( tv_ss_grp abs vs ) 0 ! ( tv_has_other_grp abs vs ( tv_ss_grp abs vs ) ) {
-                                    ( vec_push [String] sink_regs ar_s )
+                                    ? > ( string_len lax_mis ) 0 { ( vec_push [String] sink_regs ar_s ) } {
+                                        ^ ( __tv_res_unsup fname `an owed value passed to a call whose callee's argument modes are not known` )
+                                    }
                                 } {}
                                 = ri + ri 1
                             }
@@ -3230,7 +3393,17 @@ $ `tv_core.nu`
                                     ? ! ( tv_step_abs abs sop ) {
                                         ^ ( __tv_res_mis_at fname `value handed to sink twice, after release, or while borrowed` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                     } {}
-                                } {}
+                                } {
+                                    // (AGORA-1067) an owning value handed on that no slot,
+                                    // aggregate or temporary of the walk holds: a part of a
+                                    // tracked value (`extractvalue`, a field load) or a
+                                    // value of untraced memory. Its hand-on is not in the
+                                    // graph, so what the frame releases after it is not
+                                    // checked against it.
+                                    ? & & == 0 ( string_len lax_mis ) ( ll_is_reg sr ) ( tv_owns ctx m ( string_data ( __tv_arg_ty pc sr ) ) ) {
+                                        ^ ( __tv_res_unsup fname `an owned value handed to a sink that the walk does not track` )
+                                    } {}
+                                }
                             }
                             = sri + sri 1
                         }
@@ -3247,7 +3420,11 @@ $ `tv_core.nu`
                     } {}
                     // The call defines a temporary the model tracks again (a
                     // loop): its slot starts over, holding nothing yet.
-                    ? & > ( string_len . pc res ) 0 ( ll_map_has tmp_roots ( string_data . pc res ) ) {
+                    // (one an aggregate carried: the new result is no part of it)
+                    ? & > ( string_len . pc res ) 0 == ( ll_map_get tmp_roots ( string_data . pc res ) ) 2 {
+                        ( ll_map_del tmp_roots ( string_data . pc res ) )
+                    } {}
+                    ? & > ( string_len . pc res ) 0 == ( ll_map_get tmp_roots ( string_data . pc res ) ) 1 {
                         : i tvs ( ll_map_get vslot_map ( string_data . pc res ) )
                         : TvOp tput @ TvOp { OP_PUT tvs 0 }
                         ? ! ( tv_step_abs abs tput ) {
@@ -3361,7 +3538,25 @@ $ `tv_core.nu`
                                             ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                         } {}
                                     } {}
-                                } {}
+                                } {
+                                    // (AGORA-1067) an owning value returned that no slot
+                                    // holds: a fresh call result is a temporary the return
+                                    // hands on (`new`, then `sink`, so a release of it
+                                    // before is seen); anything else (a part of a tracked
+                                    // value, a value of untraced memory) is not followed
+                                    : String rty ( __tv_typed_ty ( string_data ( string_substr ( string_trim ( string_from ls ) ) 4 - ( string_len ( string_trim ( string_from ls ) ) ) 4 ) ) )
+                                    ? & == 0 ( string_len lax_mis ) ( tv_owns ctx m ( string_data rty ) ) {
+                                        : i ts ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta rr )
+                                        ? < ts 0 {
+                                            ^ ( __tv_res_unsup fname `returns an owned value that the walk does not track` )
+                                        } {}
+                                        : TvOp tsop @ TvOp { OP_SINK ts 0 }
+                                        ( vec_push [TvOp] ops tsop )
+                                        ? ! ( tv_step_abs abs tsop ) {
+                                            ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                        } {}
+                                    } {}
+                                }
                             }
                         }
                     } {}
