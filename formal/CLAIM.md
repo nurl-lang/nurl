@@ -5,7 +5,7 @@
 > [`README.md`](README.md)). Each phase's section below names what its
 > calculus leaves out. Phases B–D are the statement the proof is working
 > towards, not one it has reached for every program nurlc accepts. B's
-> models of the library pieces it names are proven (B1–B9), C's verified
+> models of the library pieces it names are proven (B1–B9, B11), C's verified
 > checker decides A1–A3 and certifies one program at a time (C13, C14:
 > `nurl --certify`, `docs/dev/CERTIFICATE.md`, with the translation from
 > nurlc's core IR a trusted step), and D is proven for the drop paths of the
