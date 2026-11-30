@@ -55,6 +55,7 @@ theorem eReads_seen {m : Mem} {e : Expr} {i : Nat} (h : EReads m e i) : Seen m i
   | addR _ ih => exact ih
   | ltL _ ih => exact ih
   | ltR _ ih => exact ih
+  | dec _ ih => exact ih
 
 /-- A panicking step only unbinds: every slot it leaves was there before. -/
 theorem Step.panic_st {P : Prog} {m m1 : Mem} {s : Stmt} (h : Step P m s (.panic m1)) :
@@ -301,6 +302,9 @@ theorem touch_seen {P : Prog} {m m1 : Mem} {s : Stmt} {i : Nat} {w : Bool}
   | withElemC hv => exact .inl ⟨_, _, hv, by simp [Val.ids]⟩
   | withElemD hv => exact .inl ⟨_, _, hv, by simp [Val.ids]⟩
   | withElemI he => exact .inr ⟨rfl, eReads_seen he⟩
+  | takeBC hn => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (by simp [Val.ids])⟩
+  | takeBD hn => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (by simp [Val.ids])⟩
+  | takeBI he => exact .inr ⟨rfl, eReads_seen he⟩
   | free hx hi => exact .inl ⟨_, _, hx, hi⟩
   | editC hn => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (by simp [Val.ids])⟩
   | editD hn => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (by simp [Val.ids])⟩

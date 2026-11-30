@@ -3060,6 +3060,10 @@ inductive EReads (m : Mem) : Expr → Nat → Prop
   | addR {a b : Expr} {i : Nat} : EReads m b i → EReads m (.add a b) i
   | ltL {a b : Expr} {i : Nat} : EReads m a i → EReads m (.lt a b) i
   | ltR {a b : Expr} {i : Nat} : EReads m b i → EReads m (.lt a b) i
+  /-- AGORA-1071: a decrement reads what its operand reads (`Eval.dec`,
+      AGORA-888): `.dec (.len v)`, a `vec_pop` through a borrow, reads `v`'s
+      control cell. -/
+  | dec {a : Expr} {i : Nat} : EReads m a i → EReads m (.dec a) i
 
 /-- What a right-hand side touches. -/
 inductive RTouch (m : Mem) : Rhs → Nat → Bool → Prop
@@ -3131,6 +3135,19 @@ inductive Touch (P : Prog) (m : Mem) : Stmt → Nat → Bool → Prop
       m.st v = some ⟨true, some (.node t c d es)⟩ → Touch P m (.withElem v i x s) d true
   | withElemI {v x : Var} {i : Expr} {s : Stmt} {a : Nat} :
       EReads m i a → Touch P m (.withElem v i x s) a false
+  /-- AGORA-1071: an element taken out through a borrow (`Step.takeB`,
+      AGORA-889/897) rewrites its node in place, wherever the node lies in
+      its owner's tree: it writes the node's cell and buffer, as an `edit`
+      does (`Step.takeBOOB` only reads the length: counted as a write, an
+      over-approximation) ... -/
+  | takeBC {x y o : Var} {i : Expr} {s : Stmt} {T : Val} {t : Ty} {c d : Nat} {es : List Val} :
+      NodeOf m x o T t c d es → Touch P m (.takeB x i y s) c true
+  | takeBD {x y o : Var} {i : Expr} {s : Stmt} {T : Val} {t : Ty} {c d : Nat} {es : List Val} :
+      NodeOf m x o T t c d es → Touch P m (.takeB x i y s) d true
+  /-- ... and reads what its index reads.  (The element's own tree moves to
+      the new binding's slot: no address of it is touched.) -/
+  | takeBI {x y : Var} {i : Expr} {s : Stmt} {a : Nat} :
+      EReads m i a → Touch P m (.takeB x i y s) a false
   | free {x : Var} {t : Val} {i : Nat} :
       m.st x = some ⟨true, some t⟩ → i ∈ t.ids → Touch P m (.free x) i true
   /-- A change of a `Vec`'s elements (#295) writes its node's cell and
