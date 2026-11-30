@@ -200,6 +200,14 @@ theorem vec_new_refines : Refines vecNewForm vecNewPre vecNewOp vecNewPost := by
   · exact ⟨⟨rfl, Nat.le_refl 0, by simp [vecNew]⟩, (hs.fresh (by omega)).symm, hs.fresh (Nat.le_refl _),
       by omega⟩
 
+/-- The model moved the buffer: it had a block and has a fresh one in its
+    place (the next block of the heap it began with).  Where an operation
+    may reallocate, its post-condition says A2's buffer address moves
+    exactly when this holds: the address stays where the model keeps the
+    block, makes the first one or frees it. -/
+def bufMoved {α : Type} (h : Heap α) (v v' : RVec) : Prop :=
+  ∃ b, v.data = some b ∧ v'.data = some h.nid
+
 def vecPushForm (a : Operands) : A2.Stmt := seqS (.push a.v a.e) a.rest
 
 def vecPushPre (a : Operands) (m : A2.Mem) (s : VecSt × A2.Val) : Prop :=
@@ -215,11 +223,13 @@ def vecPushPost (a : Operands) (m : A2.Mem) (s : VecSt × A2.Val) (r : Heap A2.V
     (res : A2.Res) : Prop :=
   (∃ m1, A2.TakeVal m a.e s.2 m1 ∧
     ((res = .ok (m1.set a.v ⟨true, some (.node s.1.t s.1.c s.1.d (s.1.es ++ [s.2]))⟩) a.rest ∧
+      ¬ bufMoved s.1.h s.1.rv r.2 ∧
       ∃ ψ', Sim ψ' m.alloc m.nid r.1 ∧ VRel ψ' r.1 r.2 s.1.c s.1.d (s.1.es ++ [s.2]) ∧
         ∀ i, i ≠ s.1.d → ψ' i = s.1.ψ i) ∨
      (res = .ok (({ m1 with alloc := A2.upd (A2.upd m1.alloc s.1.d false) m1.nid true,
                             nid := m1.nid + 1 } : A2.Mem).set a.v
                   ⟨true, some (.node s.1.t s.1.c m1.nid (s.1.es ++ [s.2]))⟩) a.rest ∧
+      bufMoved s.1.h s.1.rv r.2 ∧
       ∃ ψ', Sim ψ' (A2.upd (A2.upd m.alloc s.1.d false) m.nid true) (m.nid + 1) r.1 ∧
         VRel ψ' r.1 r.2 s.1.c m.nid (s.1.es ++ [s.2]) ∧ ∀ i, i ≠ m.nid → ψ' i = s.1.ψ i))) ∧
   ∀ b, b < s.1.h.nid → s.1.rv.data ≠ some b → r.1.cell b = s.1.h.cell b ∧ r.1.size b = s.1.h.size b
@@ -234,7 +244,9 @@ def vecPushPost (a : Operands) (m : A2.Mem) (s : VecSt × A2.Val) (r : Heap A2.V
       fresh address and a fresh block begin (`A2.Step.pushRealloc`).
     In each the heap and the allocation map stay related, the control block
     stands for the node with the value appended, and no other block's cells
-    change. -/
+    change.  The post-condition says which: A2's buffer address moves
+    exactly when the model had a block and has a fresh one in its place
+    (`bufMoved`). -/
 theorem vec_push_refines : Refines vecPushForm vecPushPre vecPushOp vecPushPost := by
   refine ⟨fun P a m s ⟨m1, ht, hv, hc, hd, hs, hr, hdat, hpc, hcd⟩ => ?_⟩
   obtain ⟨hal, hnid⟩ := takeVal_alloc ht
@@ -243,7 +255,13 @@ theorem vec_push_refines : Refines vecPushForm vecPushPre vecPushOp vecPushPost 
   have hcm : m.alloc s.1.c = true := hal ▸ hc
   rcases hbuf with ⟨hd', hl, hn', _⟩ | ⟨hd', hn', hl⟩
   · -- in place
-    refine ⟨(h', v'), _, he, Run.withRest (.one (.push ht hv hc hd)), ⟨m1, ht, Or.inl ⟨rfl, s.1.ψ, ?_, ?_, fun _ _ => rfl⟩⟩, hfr⟩
+    have hkeep : ¬ bufMoved s.1.h s.1.rv v' := fun ⟨b, hb, hf⟩ => by
+      have h1 : s.1.ψ s.1.d = some b := hdat.symm.trans hb
+      have h2 := (hs.low s.1.d b h1).2
+      have h3 : b = s.1.h.nid := Option.some.inj ((hb.symm.trans hd'.symm).trans hf)
+      omega
+    refine ⟨(h', v'), _, he, Run.withRest (.one (.push ht hv hc hd)),
+      ⟨m1, ht, Or.inl ⟨rfl, hkeep, s.1.ψ, ?_, ?_, fun _ _ => rfl⟩⟩, hfr⟩
     · exact hs.congr hl hn'
     · exact ⟨hr', hd'.trans hdat, hpc, hcd⟩
   · cases hpsi : s.1.ψ s.1.d with
@@ -252,7 +270,8 @@ theorem vec_push_refines : Refines vecPushForm vecPushPre vecPushOp vecPushPost 
       have hnone : s.1.rv.data = none := hdat.trans hpsi
       rw [hnone] at hl
       refine ⟨(h', v'), _, he, Run.withRest (.one (.push ht hv hc hd)),
-        ⟨m1, ht, Or.inl ⟨rfl, upd s.1.ψ s.1.d (some s.1.h.nid), hs.allocB hdm hpsi hl hn', ?_, ?_⟩⟩, hfr⟩
+        ⟨m1, ht, Or.inl ⟨rfl, (fun ⟨b, hb, _⟩ => by rw [hnone] at hb; cases hb),
+          upd s.1.ψ s.1.d (some s.1.h.nid), hs.allocB hdm hpsi hl hn', ?_, ?_⟩⟩, hfr⟩
       · refine ⟨hr', by simp [upd, hd'], ?_, hcd⟩
         simp only [upd]; rw [ite_eq_right hcd]; exact hpc
       · intro i hi; simp only [upd]; rw [ite_eq_right hi]
@@ -263,7 +282,8 @@ theorem vec_push_refines : Refines vecPushForm vecPushPre vecPushOp vecPushPost 
       have hstep : A2.Step P m (.push a.v a.e) _ := .pushRealloc ht hv hc hd
       rw [hal, hnid] at hstep
       refine ⟨(h', v'), _, he, Run.withRest (.one hstep),
-        ⟨m1, ht, Or.inr ⟨by rw [hal, hnid], upd s.1.ψ m.nid (some s.1.h.nid), hs.realloc hpsi hl hn', ?_, ?_⟩⟩, hfr⟩
+        ⟨m1, ht, Or.inr ⟨by rw [hal, hnid], ⟨b, hsome, hd'⟩, upd s.1.ψ m.nid (some s.1.h.nid),
+          hs.realloc hpsi hl hn', ?_, ?_⟩⟩, hfr⟩
       · have hcn : s.1.c ≠ m.nid := by have := hs.below _ hcm; omega
         refine ⟨hr', by simp [upd, hd'], ?_, hcn⟩
         simp only [upd]; rw [ite_eq_right hcn]; exact hpc
@@ -531,10 +551,14 @@ private theorem vec_trunc_run {P : A2.Prog} {i : A2.Expr} {a : Operands} {m : A2
     rw [htk]
     exact vrel_keep hr hs' hc' hz' hd
 
+/-- `vec_clear`: the model's truncation to 0. -/
+def vecClearOp (a : Operands) (s : VecSt) :
+    Option ((Bool × List A2.Val × RVec) × Heap A2.Val) := vecTruncOp a (s, 0)
+
 /-- `vec_clear__`, against A2's step (AGORA-1072): `vec_truncate__` to 0. -/
 theorem vec_clear_refines :
     Refines vecClearForm (fun a m (s : VecSt) => vecTruncPre (.lit 0) a m (s, 0))
-      (fun a (s : VecSt) => vecTruncOp a (s, 0)) (fun a m (s : VecSt) => vecTruncPost a m (s, 0)) :=
+      vecClearOp (fun a m (s : VecSt) => vecTruncPost a m (s, 0)) :=
   ⟨fun _ _ _ _ hp => vec_trunc_run hp⟩
 
 /-- `vec_truncate__`, against A2's step (AGORA-1072).  The model's truncate
@@ -731,11 +755,6 @@ private theorem regrow_run {P : A2.Prog} {a : Operands} {m : A2.Mem} {t : A2.Ty}
     exact ⟨T2, m.nid, { m with alloc := A2.upd (A2.upd m.alloc d false) m.nid true, nid := m.nid + 1 },
       hr02, hrun, Or.inr ⟨rfl, rfl, rfl⟩⟩
 
-/-- The model moved the buffer: it had a block and has a fresh one in its
-    place (the next block of the heap it began with). -/
-def regrowMoved (s : VecSt) (v' : RVec) : Prop :=
-  ∃ b, s.rv.data = some b ∧ v'.data = some s.h.nid
-
 /-- What both rows give of the A2 side and of the relation: the slot that
     owned the node's tree owns it with the node at the buffer address `d'`,
     the old one or a fresh one, and the heap stands for the allocation map
@@ -744,7 +763,7 @@ def regrowMoved (s : VecSt) (v' : RVec) : Prop :=
     buffer address and the new one: no other block changes what stands for
     it, so what another `Vec` was related by still relates it.  And A2's
     buffer address moves exactly when the model moves the buffer
-    (`regrowMoved`): the node keeps its address where the model keeps the
+    (`bufMoved`): the node keeps its address where the model keeps the
     block, makes the first one or frees it, and takes the fresh address,
     the old one retired, only where the model reallocated. -/
 def vecRegrowPost (a : Operands) (m : A2.Mem) (s : VecSt) (r : Heap A2.Val × RVec)
@@ -752,10 +771,10 @@ def vecRegrowPost (a : Operands) (m : A2.Mem) (s : VecSt) (r : Heap A2.Val × RV
   ∃ o T T' d' M, m.st o = some ⟨true, some T⟩ ∧
     A2.Repl (.node s.t s.c s.d s.es) (.node s.t s.c d' s.es) T T' ∧
     res = .ok (M.set o ⟨true, some T'⟩) a.rest ∧
-    ((d' = s.d ∧ M = m ∧ ¬ regrowMoved s r.2) ∨
+    ((d' = s.d ∧ M = m ∧ ¬ bufMoved s.h s.rv r.2) ∨
      (d' = m.nid ∧
       M = { m with alloc := A2.upd (A2.upd m.alloc s.d false) m.nid true, nid := m.nid + 1 } ∧
-      regrowMoved s r.2)) ∧
+      bufMoved s.h s.rv r.2)) ∧
     ∃ ψ', Sim ψ' M.alloc M.nid r.1 ∧ (∀ i, i ≠ s.d → i ≠ d' → ψ' i = s.ψ i) ∧
       VRel ψ' r.1 r.2 s.c d' s.es
 
@@ -782,7 +801,7 @@ private theorem regrow_cases {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecS
       ⟨b, hsome, hd', hl, hn⟩
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre false
     rcases hM with ⟨_, rfl, rfl⟩ | ⟨hf, _, _⟩
-    · have hkeep : ¬ regrowMoved s v' := fun ⟨b, hb, hf⟩ => by
+    · have hkeep : ¬ bufMoved s.h s.rv v' := fun ⟨b, hb, hf⟩ => by
         -- the block the model keeps is one of the heap's, below the fresh one
         have h1 : s.ψ s.d = some b := hdat.symm.trans hb
         have h2 := (hs.low s.d b h1).2
@@ -794,7 +813,7 @@ private theorem regrow_cases {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecS
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre false
     rcases hM with ⟨_, rfl, rfl⟩ | ⟨hf, _, _⟩
     · have hpsi : s.ψ s.d = none := hdat.symm.trans hnone
-      have hkeep : ¬ regrowMoved s v' := fun ⟨b, hb, _⟩ => by rw [hnone] at hb; cases hb
+      have hkeep : ¬ bufMoved s.h s.rv v' := fun ⟨b, hb, _⟩ => by rw [hnone] at hb; cases hb
       refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl, hkeep⟩,
         upd s.ψ s.d (some s.h.nid), hs.allocB hpre.had hpsi hl hn,
         fun i hi _ => by simp [upd, hi], hr', by simp [upd, hd'], ?_, hcd⟩
@@ -803,7 +822,7 @@ private theorem regrow_cases {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecS
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre false
     rcases hM with ⟨_, rfl, rfl⟩ | ⟨hf, _, _⟩
     · have hpsi : s.ψ s.d = some b := hdat.symm.trans hsome
-      have hkeep : ¬ regrowMoved s v' := fun ⟨_, _, hf⟩ => by rw [hd'] at hf; cases hf
+      have hkeep : ¬ bufMoved s.h s.rv v' := fun ⟨_, _, hf⟩ => by rw [hd'] at hf; cases hf
       refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl, hkeep⟩,
         upd s.ψ s.d none, hs.unmap hpsi hl hn, fun i hi _ => by simp [upd, hi], hr',
         by simp [upd, hd'], ?_, hcd⟩
@@ -1101,7 +1120,7 @@ theorem string_from_agree {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so : 
     ∃ h' v', stringFrom h sb so src.length = some (h', v') ∧ SRep h' v' src ∧ h'.WF ∧
       v'.data = some m.nid ∧
       Agree2 { m with alloc := A2.upd m.alloc m.nid true, nid := m.nid + 1 } h' ∧
-      h'.live sb = true ∧ ∀ i (hi : i < src.length), h'.cell sb (so + i) = some src[i] := by
+      h'.live sb = true ∧ h'.cell sb = h.cell sb ∧ h'.size sb = h.size sb := by
   have hsbn : sb ≠ h.nid := fun e => by
     subst e; rw [hw h.nid (Nat.le_refl _)] at hsb; exact absurd hsb (by simp)
   have hC : src.length + 1 ≤ growCap 0 (src.length + 1) := growCap_ge 0 (src.length + 1)
@@ -1121,7 +1140,7 @@ theorem string_from_agree {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so : 
   have hin : h2.live h.nid = true ∧ src.length < h2.size h.nid :=
     ⟨by rw [hlv2]; exact h1_live_d, by rw [hsz2, h1_size_d]; omega⟩
   let h3 : Heap Nat := { h2 with cell := upd h2.cell h.nid (upd (h2.cell h.nid) src.length (some 0)) }
-  refine ⟨h3, ⟨some h.nid, src.length, growCap 0 (src.length + 1)⟩, ?_, ?_, ?_, by rw [ha.2], ?_, ?_, ?_⟩
+  refine ⟨h3, ⟨some h.nid, src.length, growCap 0 (src.length + 1)⟩, ?_, ?_, ?_, by rw [ha.2], ?_, ?_, ?_, ?_⟩
   · unfold stringFrom
     show (match copyAt h1 sb so h.nid 0 src.length with
           | none => none
@@ -1149,10 +1168,11 @@ theorem string_from_agree {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so : 
     · show m.nid + 1 = h2.nid
       rw [hn2]; show m.nid + 1 = h.nid + 1; rw [ha.2]
   · show h2.live sb = true; rw [hlv2]; exact h1_live_sb
-  · intro i hi
-    show (upd h2.cell h.nid _) sb (so + i) = some src[i]
+  · show (upd h2.cell h.nid _) sb = h.cell sb
     simp only [upd, ite_eq_right hsbn]
-    rw [hoth2 sb hsbn, h1_cell_sb, hsc i hi]
+    rw [hoth2 sb hsbn, h1_cell_sb]
+  · show h2.size sb = h.size sb
+    rw [hsz2, h1_size_sb]
 
 /-- `string_data`, against A2's step, **for a node that holds the bytes**
     (`es = bs.map .int`): the A2 form `letv x (.view s) rest` binds a view of
@@ -1198,7 +1218,7 @@ theorem string_push_str_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : L
     (hsz : so + src.length ≤ h.size sb)
     (hsc : ∀ i (hi : i < src.length), h.cell sb (so + i) = some src[i]) :
     ∃ h' v', pushBytes h v sb so src.length = some (h', v') ∧ SRep h' v' (bs ++ src) ∧ h'.WF ∧
-      h'.live sb = true ∧ (∀ i (hi : i < src.length), h'.cell sb (so + i) = some src[i]) ∧
+      h'.live sb = true ∧ h'.cell sb = h.cell sb ∧ h'.size sb = h.size sb ∧
       ((v'.data = some d0 ∧ Agree2 m h') ∨
        (v'.data = some m.nid ∧
         Agree2 { m with alloc := A2.upd (A2.upd m.alloc d0 false) m.nid true, nid := m.nid + 1 } h')) := by
@@ -1218,7 +1238,7 @@ theorem string_push_str_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : L
       ⟨by rw [hlv1]; exact hld0, by rw [hsz1, hsz0]; omega⟩
     refine ⟨{ h1 with cell := upd h1.cell d0 (upd (h1.cell d0) (v.len + src.length) (some 0)) },
       { v with len := v.len + src.length }, ?_, ⟨⟨by simp; omega, by show v.len + src.length ≤ v.cap; omega, ?_⟩,
-      by show v.len + src.length < v.cap; omega, d0, hd0, ?_⟩, ?_, ?_, ?_, Or.inl ⟨hd0, ?_, ?_⟩⟩
+      by show v.len + src.length < v.cap; omega, d0, hd0, ?_⟩, ?_, ?_, ?_, ?_, Or.inl ⟨hd0, ?_, ?_⟩⟩
     · unfold pushBytes; rw [ite_eq_left hfast]
       simp only [hd0, hc1, Heap.store, hin, and_self, ↓reduceIte, Option.map_some]
     · simp only [hd0]
@@ -1233,8 +1253,9 @@ theorem string_push_str_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : L
     · show (upd h1.cell d0 _) d0 (v.len + src.length) = some 0; simp [upd]
     · intro b hb; show h1.live b = false; rw [hlv1]; exact hw b (by rw [← hn1]; exact hb)
     · show h1.live sb = true; rw [hlv1]; exact hsb
-    · intro i hi; show (upd h1.cell d0 _) sb (so + i) = _; simp only [upd, ite_eq_right hsbd0]
-      rw [hoth1 sb hsbd0, hsc i hi]
+    · show (upd h1.cell d0 _) sb = h.cell sb; simp only [upd, ite_eq_right hsbd0]
+      exact hoth1 sb hsbd0
+    · show h1.size sb = h.size sb; rw [hsz1]
     · show m.alloc = h1.live; rw [hlv1, ha.1]
     · show m.nid = h1.nid; rw [hn1, ha.2]
   · have hn0 : src.length = 0 ∨ src.length > 0 := by omega
@@ -1243,7 +1264,9 @@ theorem string_push_str_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : L
       subst this
       have hin : h.live d0 = true ∧ v.len < h.size d0 := ⟨hld0, by omega⟩
       let h2 : Heap Nat := { h with cell := upd h.cell d0 (upd (h.cell d0) v.len (some 0)) }
-      refine ⟨h2, v, ?_, ?_, hw, hsb, fun i hi => by simp at hi, Or.inl ⟨hd0, ha⟩⟩
+      refine ⟨h2, v, ?_, ?_, hw, hsb,
+        (by show (upd h.cell d0 _) sb = h.cell sb; simp only [upd, ite_eq_right hsbd0]), rfl,
+        Or.inl ⟨hd0, ha⟩⟩
       · unfold pushBytes; rw [ite_eq_right hfast]
         simp only [List.length_nil, Nat.lt_irrefl, ↓reduceIte, gt_iff_lt, strSeal, hroom0, hd0,
           Heap.store, hin, and_self, Option.map_some, h2]
@@ -1276,7 +1299,7 @@ theorem string_push_str_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : L
           ⟨by rw [hlv2]; exact hld1, by rw [hsz2, hsz1]; omega⟩
         let h3 : Heap Nat := { h2 with cell := upd h2.cell h.nid (upd (h2.cell h.nid) (v1.len + src.length) (some 0)) }
         let v3 : RVec := { v1 with len := v1.len + src.length }
-        refine ⟨h3, v3, ?_, ?_, ?_, ?_, ?_, Or.inr ⟨by show v1.data = some m.nid; rw [hd1, ha.2], ?_, ?_⟩⟩
+        refine ⟨h3, v3, ?_, ?_, ?_, ?_, ?_, ?_, Or.inr ⟨by show v1.data = some m.nid; rw [hd1, ha.2], ?_, ?_⟩⟩
         · unfold pushBytes; rw [ite_eq_right hfast]
           simp only [hpos, ↓reduceIte, ite_eq_right hneed, he1, hd1, hc2, Option.map_some]
           unfold strSeal
@@ -1296,8 +1319,9 @@ theorem string_push_str_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : L
             simp only [hl1]
         · intro b hb; show h2.live b = false; rw [hlv2]; exact hw1 b (by rw [← hn2]; exact hb)
         · show h2.live sb = true; rw [hlv2]; exact hl1sb
-        · intro i hi; show (upd h2.cell h.nid _) sb (so + i) = _; simp only [upd, ite_eq_right hsbd]
-          rw [hoth2 sb hsbd, hc1sb, hsc i hi]
+        · show (upd h2.cell h.nid _) sb = h.cell sb; simp only [upd, ite_eq_right hsbd]
+          rw [hoth2 sb hsbd, hc1sb]
+        · show h2.size sb = h.size sb; rw [hsz2, hs1sb]
         · show A2.upd (A2.upd m.alloc d0 false) m.nid true = h2.live
           rw [hlv2, hlv1, hd0, ha.1, ha.2]; rfl
         · show m.nid + 1 = h2.nid
@@ -1461,18 +1485,19 @@ def stringFromPost (a : Operands) (m : A2.Mem)
   SimS (upd s.1 (m.nid + 1) (some s.2.1.nid))
     (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2) r.1 s.2.2.1 ∧
   SRel (upd s.1 (m.nid + 1) (some s.2.1.nid)) r.1 r.2 m.nid (m.nid + 1) s.2.2.2.src ∧
-  r.1.live s.2.2.2.sb = true ∧
-  ∀ i (hi : i < s.2.2.2.src.length), r.1.cell s.2.2.2.sb (s.2.2.2.so + i) = some s.2.2.2.src[i]
+  s.2.2.2.On r.1
 
 /-- `string_from`, against A2's step (AGORA-1072).  A2 makes an empty node
     of numbers with two fresh addresses; the model allocates the buffer,
     copies the source's bytes and seals them with a NUL.  The new block is
     the node's buffer address's, the control address has none, and the
-    source is as it was. -/
+    source is as it was: the whole of what was asked of it (`StrSrc.On`:
+    live, in bounds, its bytes and the NUL after them) holds of the heap
+    the call leaves, so it can be a source again. -/
 theorem string_from_refines :
     Refines stringFromForm stringFromPre stringFromOp stringFromPost := by
-  refine ⟨fun P a m s ⟨hx, hs, hsb, hsz, hsc, _, _⟩ => ?_⟩
-  obtain ⟨h', v', he, hr', _, hd0, ⟨hl0, hn0⟩, hlsb, hcsb⟩ :=
+  refine ⟨fun P a m s ⟨hx, hs, hsb, hsz, hsc, hnz, hnul⟩ => ?_⟩
+  obtain ⟨h', v', he, hr', _, hd0, ⟨hl0, hn0⟩, hlsb, hcsb, hssb⟩ :=
     string_from_agree (m := { m with alloc := s.2.1.live, nid := s.2.1.nid }) ⟨rfl, rfl⟩
       (simS_wf hs) hsb (Nat.le_of_lt hsz) hsc
   have hd : v'.data = some s.2.1.nid := hd0
@@ -1496,7 +1521,8 @@ theorem string_from_refines :
   have h2 := h1.allocB (d := m.nid + 1) (h' := h'.mask s.2.2.1) (by simp [A2.upd])
     (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
   refine ⟨(h', v'), _, he, .one (.letv hx .new), rfl, ⟨h2, fun b hb => ?_⟩, ⟨hr', ?_, ?_, by omega⟩,
-    hlsb, hcsb⟩
+    hlsb, (by rw [hssb]; exact hsz), (fun i hi => by rw [hcsb]; exact hsc i hi), hnz,
+    (by rw [hcsb]; exact hnul)⟩
   · show b < h'.nid
     have := hs.2 b hb; omega
   · rw [hd]; simp [upd]
@@ -1578,32 +1604,36 @@ def stringPushStrPost (a : Operands) (m : A2.Mem) (s : StrSt × StrSrc × Nat)
   ∃ o T T' d' M ψ', m.st o = some ⟨true, some T⟩ ∧
     A2.Repl (.node s.1.t s.1.c s.1.d s.1.es) (.node s.1.t s.1.c d' (s.1.es ++ [.int s.2.2])) T T' ∧
     res = .ok (M.set o ⟨true, some T'⟩) a.rest ∧
-    ((d' = s.1.d ∧ M = m) ∨
+    ((d' = s.1.d ∧ M = m ∧ ¬ bufMoved s.1.h s.1.rv r.2) ∨
      (d' = m.nid ∧
-      M = { m with alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true, nid := m.nid + 1 })) ∧
+      M = { m with alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true, nid := m.nid + 1 } ∧
+      bufMoved s.1.h s.1.rv r.2)) ∧
     SimS ψ' M.alloc M.nid r.1 s.1.st ∧ SRel ψ' r.1 r.2 s.1.c d' (s.1.bs ++ s.2.1.src) ∧
-    r.1.live s.2.1.sb = true ∧
-    ∀ i (hi : i < s.2.1.src.length), r.1.cell s.2.1.sb (s.2.1.so + i) = some s.2.1.src[i]
+    s.2.1.On r.1
 
 /-- `string_push_str`, against A2's steps (AGORA-1072).  The model appends
     the source's bytes and keeps the NUL, in place or with one
     reallocation; the A2 form, through a borrow of the string, appends a
     number to the node where it lies in its owner's tree, reallocating
-    exactly when the model does (`editPush`, `editPushRealloc`), and the
-    borrow's scope ends.  The source is as it was.  (For a source that is
+    exactly when the model does (`editPush`, `editPushRealloc`; the
+    post-condition says so, `bufMoved`), and the borrow's scope ends.  The
+    source is as it was, the whole of what was asked of it (`StrSrc.On`).  (For a source that is
     no literal the translation reads the text after this statement, a
     statement of its own.) -/
 theorem string_push_str_refines :
     Refines stringPushStrForm stringPushStrPre stringPushStrOp stringPushStrPost := by
   refine ⟨fun P a m s ⟨hb, hbor, hc, hac, had, ⟨o, T, ho, hsub⟩, hs, ⟨hr, hdat, hpc, hcd⟩,
-    ⟨hsb, hsz, hsc, _, _⟩, hne⟩ => ?_⟩
+    ⟨hsb, hsz, hsc, hnz, hnul⟩, hne⟩ => ?_⟩
   have hob : o ≠ a.b := fun e => by rw [e, hb] at ho; cases ho
   have hcb : a.c ≠ a.b := fun e => by rw [e, hb] at hc; cases hc
   obtain ⟨d0, hd0, _⟩ := hr.2.2
-  obtain ⟨h', v', he, hr', _, hlsb, hcsb, hcase⟩ :=
+  obtain ⟨h', v', he, hr', _, hlsb, hcsb, hssb, hcase⟩ :=
     string_push_str_agree (m := { m with alloc := s.1.h.live, nid := s.1.h.nid }) ⟨rfl, rfl⟩
       (simS_wf hs) hr hd0 hsb hne (Nat.le_of_lt hsz) hsc
   have hpsi : s.1.ψ s.1.d = some d0 := hdat.symm.trans hd0
+  have hsrc : s.2.1.On h' :=
+    ⟨hlsb, (by rw [hssb]; exact hsz), (fun i hi => by rw [hcsb]; exact hsc i hi), hnz,
+     (by rw [hcsb]; exact hnul)⟩
   -- the store with `b` bound, and what the push reads of it
   have hc1 : (m.set a.b ⟨false, some (.href s.1.c)⟩).st a.c = some ⟨false, some (.int s.2.2)⟩ := by
     simp [A2.Mem.set, A2.upd, hcb, hc]
@@ -1618,9 +1648,14 @@ theorem string_push_str_refines :
     have hrun : Run P m (stringPushStrForm a) (.ok (m.set o ⟨true, some T'⟩) a.rest) :=
       edit_borrow_run (Ma := m.set a.b ⟨false, some (.href s.1.c)⟩) hb hob hbor rfl
         (.editPush htake hno hrepl)
-    refine ⟨(h', v'), _, he, hrun, o, T, T', s.1.d, m, s.1.ψ, ho, hrepl, rfl, Or.inl ⟨rfl, rfl⟩,
+    have hkeep : ¬ bufMoved s.1.h s.1.rv v' := fun ⟨_, _, hf⟩ => by
+      -- the block the model keeps is one of the heap's, below the fresh one
+      have h2 : d0 < s.1.h.nid := (hs.1.low s.1.d d0 hpsi).2
+      have h3 : d0 = s.1.h.nid := Option.some.inj (hd'.symm.trans hf)
+      omega
+    refine ⟨(h', v'), _, he, hrun, o, T, T', s.1.d, m, s.1.ψ, ho, hrepl, rfl, Or.inl ⟨rfl, rfl, hkeep⟩,
       ⟨hs.1.congr (mask_same hl) hn, fun b hb => ?_⟩, ⟨hr', hd'.trans hpsi.symm, hpc, hcd⟩,
-      hlsb, hcsb⟩
+      hsrc⟩
     show b < h'.nid
     rw [hn]; exact hs.2 b hb
   · -- both reallocate
@@ -1638,7 +1673,7 @@ theorem string_push_str_refines :
                   alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true, nid := m.nid + 1 })
         hb hob hbor rfl (.editPushRealloc htake hno hrepl)
     refine ⟨(h', v'), _, he, hrun, o, T, T', m.nid, _, upd s.1.ψ m.nid (some s.1.h.nid), ho, hrepl,
-      rfl, Or.inr ⟨rfl, rfl⟩, ⟨hsim, fun b hb => ?_⟩, ⟨hr', ?_, ?_, hcn⟩, hlsb, hcsb⟩
+      rfl, Or.inr ⟨rfl, rfl, d0, hd0, hd''⟩, ⟨hsim, fun b hb => ?_⟩, ⟨hr', ?_, ?_, hcn⟩, hsrc⟩
     · show b < h'.nid
       have := hs.2 b hb; omega
     · rw [hd'']; simp [upd]

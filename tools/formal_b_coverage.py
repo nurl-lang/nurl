@@ -16,14 +16,18 @@ model in formal/B/*.lean names.
     behind its modifiers if it has any (`unsafe @ name`, `inline @ name`,
     `raw`, `pub`, `simd`). A method inside a trait implementation's braces
     is not listed by itself.
-  * A function is *named* when its name occurs as a whole word in a
-    formal/B/*.lean file (or as the prefix of a generic's instances,
-    `vec_push__`). That is a model mentioning the function: its
-    definition modelled, or a comment saying a theorem covers it. It is not
-    a claim that every path of the function is proven; and a function not
-    named may still be built only of named ones. What the list does say for
-    certain is the other half: a function that is not named has no model
-    that speaks of it.
+  * A function is *named* when its name occurs as a whole word in the
+    prose of a formal/B/*.lean file: a comment, a docstring or a string
+    literal (or as the prefix of a generic's instances, `vec_push__`).
+    That is where a model cites the library function it is of; an
+    identifier of the Lean code does not count. It is a match of words,
+    and says no more than that the word is there: a common word matches
+    by chance (`alloc`, which the models' comments use for A2's allocation
+    map, is listed as named for `stdlib/core/mem.nu`), it is not a claim
+    that every path of the function is proven, and a function not named
+    may still be built only of named ones. What the list does say for
+    certain is the other half: a function that is not named is cited by
+    no model.
 
   formal_b_coverage.py           write formal/B/COVERAGE.md
   formal_b_coverage.py --check   fail when the file is not what the sources say
@@ -79,10 +83,53 @@ def listed_files() -> list[tuple[Path, bool]]:
     return files
 
 
+def lean_prose(src: str) -> str:
+    """The text of a Lean file that is not code: its comments (`--` to the
+    end of the line, `/- … -/` with its nesting, docstrings among them) and
+    its string literals. A library function is cited there; an identifier
+    of the code is the model's own name (`alloc`, a field of the heap, is
+    not `stdlib/core/mem.nu`'s `alloc`)."""
+    out: list[str] = []
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if src.startswith("--", i):
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            out.append(src[i:j])
+            i = j
+        elif src.startswith("/-", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if src.startswith("/-", j):
+                    depth += 1
+                    j += 2
+                elif src.startswith("-/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            out.append(src[i:j])
+            i = j
+        elif c == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            out.append(src[i:j + 1])
+            i = j + 1
+        else:
+            i += 1
+    return "\n".join(out)
+
+
 def model_words() -> set[str]:
+    """The words of the models' prose. (Asked of every model, not only of
+    the ones that cite the function's file by path: a model cites
+    `mem_replace` without naming `stdlib/core/mem.nu`, and the list's
+    certain half, "not named: no model cites it", must not lose it.)"""
     words: set[str] = set()
     for p in sorted((ROOT / "formal" / "B").glob("*.lean")):
-        for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", p.read_text(encoding="utf-8")):
+        for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", lean_prose(p.read_text(encoding="utf-8"))):
             words.add(w)
             # (`vec_push__`, the prefix of a generic function's instances, names `vec_push`)
             words.add(w.rstrip("_"))
@@ -113,11 +160,15 @@ def render() -> str:
         "",
         "A file is listed when its source has an `unsafe` block or calls the allocator (`nurl_alloc`,",
         "`nurl_realloc`, `nurl_free`), or when a `formal/B/*.lean` file cites it by path (a model of code",
-        "built on raw code elsewhere). A function is *named* when its name occurs as a word in a",
-        "`formal/B/*.lean` file: a model mentions it. That is not a claim that every path of the",
-        "function is proven, and a function not named may be built only of named ones. What the list",
-        "says for certain is the other half: **a function that is not named has no model that speaks",
-        "of it**, and a file with no named function has no model at all.",
+        "built on raw code elsewhere). A function is *named* when its name occurs as a word in the",
+        "prose of a `formal/B/*.lean` file: a comment, a docstring or a string literal, where a model",
+        "cites the library function it is of (an identifier of the Lean code does not count). That is",
+        "a match of words and says no more than that the word is there: a common word matches by",
+        "chance (`alloc`, the models' word for A2's allocation map, is listed as named for",
+        "`stdlib/core/mem.nu`), it is no claim that every path of the function is proven, and a",
+        "function not named may be built only of named ones. What the list says for certain is the",
+        "other half: **a function that is not named is cited by no model**, and a file with no named",
+        "function has no model at all.",
         "",
         f"- **Files listed**: {len(rows)}, of which {sum(1 for r in rows if r[4])} hold raw code; with at least one named function: {len(with_model)}; with none: {len(without)}.",
         f"- **Functions in those files**: {total}; named in `formal/B/`: {named_total}.",
