@@ -119949,6 +119949,15 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
     // had read last — an instance above both and one between them had
     // different layouts.)
     ? prescan {
+        // An instance is spelled `Name__arg__arg`, and its readers take the
+        // name up to the first `__` (past an import alias's `geo__`): a name
+        // that starts with `__` is never its own instances' — its
+        // `Name_drop` / `Name_clone` hooks were never run and the program
+        // was not told (AGORA-1084). (A trailing `_` has its own refusal.)
+        ? != 0 ( nurl_str_starts sname `__` ) {
+            : s eg ( nurl_str_cat4 `the generic struct '` sname `' starts with '__': an instance is spelled with '__' before each type argument — '( ` sname )
+            ( die_pos lex sline scol ( nurl_str_cat4 eg ` i )' is '` sname `__i' — and the spelling is read up to the first '__', so the instances would not be the struct's own: its drop and copy hooks would never run. Start the name with a letter.` ) )
+        } {}
         : s tpos ( nurl_str_cat3 ( nurl_lex_filename lex ) `:` ( nurl_str_int sline ) )
         : s tprev ( nurl_sym_get2 g_generic_struct_syms sname `__sdecl` )
         ? & != 0 ( nurl_str_len tprev ) ! ( seq tprev tpos ) {
