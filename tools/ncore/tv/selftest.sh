@@ -837,6 +837,15 @@ fo a_clone_released_after_the_literal_carrying_it_was_handed_on d8 'print; if ($
 # 7b. a literal of fresh values handed to two sinks: it is a temporary the
 # walk tracks, so the second hand-on finds it handed on
 fo a_literal_of_fresh_values_handed_on_twice d8 'print; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) { l = $0; sub(/= call/, "x = call", l); sub(/^  %/, "  %t", l); print l }'
+# 7c. the clone a literal carries, stored into a flagged local of the frame
+# after the literal was handed on and released from there: the literal's
+# value owned twice. A value a literal carries is refused where a slot of
+# the frame is given it (a journal-only slot, which owns nothing, may be)
+fo a_value_a_literal_carries_stored_into_a_local d8 'if ($0 ~ /^  %r[0-9]+ = alloca %Pair$/) { print; print "  %cs = alloca %String"; print "  %cf = alloca i1"; next } if ($0 ~ /= call %String @__nurl_fn.string_clone\(/) cl = $1; if ($0 ~ /^  ret i64/) { print "  store %String " cl ", %String* %cs"; print "  store i1 true, i1* %cf"; print "  %cl = load i1, i1* %cf"; print "  call void @__dropif_String(i1 %cl, ptr %cs)" } print'
+# 7d. a literal extended, and its base handed on beside the extension: the
+# extension carries the base's fresh value, so the base is no temporary of
+# its own any more
+fo a_literal_handed_on_beside_its_extension d8 'print; if ($0 ~ /= insertvalue %Box2 zeroinitializer, %String %r[0-9]+, 0$/) b = $1; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) print "  %tb = call i64 @__nurl_fn.take2(%Box2 " b ")"'
 # 8. a value stored into an `inout` parameter's field twice: put given a drop
 # flag (its first store hands the value on; the field's old value is not
 # released, which the model does not follow), validated; the second store

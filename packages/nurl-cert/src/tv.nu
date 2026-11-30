@@ -2705,6 +2705,11 @@ $ `tv_core.nu`
                     ? & & > ( nurl_str_len base ) 0 ! ( ll_map_has ins_of base ) ( ll_map_has . meta agg_of base ) {
                         ^ ( __tv_res_unsup fname `a field set on an aggregate whose fields are not followed` )
                     } {}
+                    // (AGORA-1067 review) a literal of fresh values extended:
+                    // the new aggregate carries what it holds, so the base is no
+                    // temporary to take up any more (`tmp_roots` 2)
+                    : b base_lit & ( ll_is_reg base ) == ( ll_map_get tmp_roots base ) 3
+                    ? base_lit { ( ll_map_set tmp_roots base 2 ) } {}
                     // Walk insertvalue chain of `base` to reject field replacement of owned fields (`lrepl.ll`, `lreord.ll`)
                     : ~ String walk ( string_from base )
                     : ~ i wsteps 0
@@ -2805,7 +2810,7 @@ $ `tv_core.nu`
                         // walk takes up at its first release or hand-on
                         // (`tmp_roots` 3, __tv_tmp_slot). Where the chain runs
                         // again (a loop), the temporary starts over.
-                        ? & == 0 ( string_len lax_mis ) | ! ( ll_is_reg base ) == ( ll_map_get tmp_roots base ) 3 {
+                        ? & == 0 ( string_len lax_mis ) | ! ( ll_is_reg base ) base_lit {
                             ? == ( ll_map_get tmp_roots r ) 1 {
                                 : i tvs ( ll_map_get vslot_map r )
                                 : TvOp tput @ TvOp { OP_PUT tvs 0 }
@@ -2842,6 +2847,20 @@ $ `tv_core.nu`
                             // Store into a tracked alloca slot `si`: a register whose
                             // value moved into `si` no longer names what `si` holds.
                             ( __tv_moved_forget meta si )
+                            // (AGORA-1067 review) a fresh value a literal carries
+                            // (`tmp_roots` 2) is the literal's: stored into a slot
+                            // of its own it would be owned twice. A literal of fresh
+                            // values (3) stored here is the slot's from now on, no
+                            // temporary to take up. A journal-only slot registers
+                            // the value for a panic and owns nothing: not these.
+                            ? & & sv_reg == 0 ( string_len lax_mis ) ! ( vec_at [b] slot_jonly si ) {
+                                : String sroot ( __tv_tmp_root tmp_alias tmp_src sv )
+                                : i cm ( ll_map_get tmp_roots ( string_data sroot ) )
+                                ? == cm 2 {
+                                    ^ ( __tv_res_unsup fname `a value a literal carries stored into a slot` )
+                                } {}
+                                ? == cm 3 { ( ll_map_set tmp_roots ( string_data sroot ) 2 ) } {}
+                            } {}
                             : i vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
                             : b same_val & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
                             ? ! same_val {
