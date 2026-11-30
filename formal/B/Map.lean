@@ -39,7 +39,8 @@ This file models the table as its `cap` slots and the code of
 The state byte's `frag` (seven bits of the hash) only spares a key
 comparison. A slot holding the key always has the key's frag, so the model
 compares keys directly. `__map_grow`'s rehash is covered too (`grow_ok`):
-the new table holds exactly the old entries, each once. `HashMap_drop`'s release loop
+the new table holds exactly the old entries, each once; with a `hash_fn`
+that panics part-way the map keeps its old table (`B/Unwind.lean`). `HashMap_drop`'s release loop
 is covered too (`release_ok`).
 -/
 
@@ -503,9 +504,10 @@ theorem fresh_entries (n : Nat) : (Tab.fresh n : Tab K V).entries = [] := by
 omit [DecidableEq K] in
 /-- `__map_grow` into `new_cap` slots, more than the old table has
     entries: when every `hash_fn` call returns, the new table holds exactly
-    the old entries, each once, with no tombstones. A `hash_fn` panic that a
-    `recover` frame catches leaves the runtime's rehash incomplete, which
-    this theorem does not describe. -/
+    the old entries, each once, with no tombstones. The table is built aside
+    and installed last, so a `hash_fn` that panics at any call (and a
+    `recover` frame that catches it) leaves the map its old table, every
+    entry once: `B.grow_commit_ok` (B11, `B/Unwind.lean`). -/
 theorem grow_ok (hash : K → Nat) (t : Tab K V) {n : Nat} (hroom : t.entries.length < n) :
     ∃ t', moveAll hash (Tab.fresh n) t.entries = some t' ∧ t'.cap = n ∧ t'.entries.Perm t.entries ∧
       ∀ i, i < t'.cap → t'.s i ≠ .tomb := by

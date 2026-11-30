@@ -538,16 +538,67 @@ $ `stdlib/core/box.nu`
     ? ( mem_drop_runs_code [K] ) { = . kout 0 gone } {}
 }
 
+// The largest entry of the subtree at `n` (a node with at least t keys)
+// leaves it: its key and value move, bit for bit, to `. kd 0` and `. vd 0`
+// — the inner slot the entry being removed vacated. No comparison is made:
+// the largest entry is the last one of the rightmost leaf, and the fixups
+// on the way down (borrowing from, or merging with, the left sibling) keep
+// it on the rightmost path. So no closure of the caller's runs while that
+// slot is vacated, and `cmp` — which may panic under a `recover` — never
+// runs while a key is in two nodes (AGORA-1063). The sizes on the path
+// count one entry less.
+@ __bt_pop_max [K V] s n * K kd * V vd → v {
+    : i nk ( __bt_nkeys n )
+    ? ( __bt_leaf n ) {
+        : *K kp # *K ( nurl_peek n 0 )
+        : *V vp # *V ( nurl_peek n 2 )
+        = . kd 0 . kp - nk 1
+        = . vd 0 . vp - nk 1
+        ( nurl_poke n 6 - nk 1 )
+    } {
+        : i ci ( __bt_fixup [K V] n nk )
+        ( __bt_pop_max [K V] ( __bt_kid n ci ) kd vd )
+    }
+    ( nurl_poke n 8 - ( __bt_size n ) 1 )
+}
+
+// The smallest entry of the subtree at `n` leaves it into `. kd 0` and
+// `. vd 0`: __bt_pop_max's mirror (the first entry of the leftmost leaf; a
+// fixup of kid 0 borrows from, or merges with, its right sibling and
+// leaves it kid 0).
+@ __bt_pop_min [K V] s n * K kd * V vd → v {
+    : i nk ( __bt_nkeys n )
+    ? ( __bt_leaf n ) {
+        : *K kp # *K ( nurl_peek n 0 )
+        : *V vp # *V ( nurl_peek n 2 )
+        = . kd 0 . kp 0
+        = . vd 0 . vp 0
+        : ~ i j 0
+        ~ < j - nk 1 {
+            = . kp j . kp + j 1
+            = . vp j . vp + j 1
+            = j + j 1
+        }
+        ( nurl_poke n 6 - nk 1 )
+    } {
+        : i ci ( __bt_fixup [K V] n 0 )
+        ( __bt_pop_min [K V] ( __bt_kid n ci ) kd vd )
+    }
+    ( nurl_poke n 8 - ( __bt_size n ) 1 )
+}
+
 // Remove k from the subtree at `n` (which has ≥ t keys unless root).
 // Returns Some(removed value).
-// `kout` — non-null: the entry being removed is the caller's key's. Its
-// value is handed back owned and its stored key leaves the tree: moved to
-// `. kout 0` where dropping a K may run code of the program's own — a
-// destructor that may panic, so btree_remove runs it once every node and
-// count is final (agora #658) — and dropped on the spot otherwise (`kout`
-// is then only asked whether it is null). Null — a predecessor / successor
-// already copied up into an inner node, whose slot is only vacated:
-// nothing is dropped, and the caller forgets the value.
+// The entry's value is handed back owned and its stored key leaves the
+// tree: moved to `. kout 0` where dropping a K may run code of the
+// program's own — a destructor that may panic, so btree_remove runs it
+// once every node and count is final (agora #658) — and dropped on the
+// spot otherwise (`kout` is then not written).
+//
+// `cmp` runs only while the tree holds each entry once in one node, with
+// its counts right: at each level, before anything of that level moves.
+// A panic out of it leaves the tree as it was, and the tree's drop takes
+// it (AGORA-1063).
 @ __bt_remove_rec [K V] s n K k ( @ i K K ) cmp * K kout → ?V {
     : i pos ( __bt_lower [K V] n k cmp )
     : *K kp # *K ( nurl_peek n 0 )
@@ -558,7 +609,7 @@ $ `stdlib/core/box.nu`
         ? here {} { ^ @ ?V { F } }
         : V out . vp pos
         ( mem_take out )
-        ? != 0 # i kout { ( __bt_key_out [K] kp pos kout ) } {}
+        ( __bt_key_out [K] kp pos kout )
         : ~ i j pos
         ~ < j - nk 1 {
             = . kp j . kp + j 1
@@ -579,21 +630,10 @@ $ `stdlib/core/box.nu`
         ? >= ( __bt_nkeys lc ) BT_DEG {
             : V out . vp pos
             ( mem_take out )
-            // replace with predecessor (max of left subtree), recurse
-            : ~ s pn lc
-            ~ ! ( __bt_leaf pn ) { = pn ( __bt_kid pn ( __bt_nkeys pn ) ) }
-            : *K pk # *K ( nurl_peek pn 0 )
-            : *V pv # *V ( nurl_peek pn 2 )
-            : K predk . pk - ( __bt_nkeys pn ) 1
-            ( mem_put_back predk )
-            : V predv . pv - ( __bt_nkeys pn ) 1
-            ( mem_take predv )
-            ? != 0 # i kout { ( __bt_key_out [K] kp pos kout ) } {}
-            = . kp pos predk
-            = . vp pos predv
-            // Its value now lives in this node; the removal below returns
-            // the emptied slot, which drops as nothing.
-            : ?V sub ( __bt_remove_rec [K V] lc predk cmp # *K 0 )
+            ( __bt_key_out [K] kp pos kout )
+            // The predecessor (the left subtree's largest entry) leaves it
+            // straight into the vacated slot, with no comparison.
+            ( __bt_pop_max [K V] lc # *K + # i kp * pos Z K # *V + # i vp * pos Z V )
             ( nurl_poke n 8 - ( __bt_size n ) 1 )
             ^ @ ?V { T out }
         } {}
@@ -601,19 +641,9 @@ $ `stdlib/core/box.nu`
         ? >= ( __bt_nkeys rc ) BT_DEG {
             : V out . vp pos
             ( mem_take out )
-            // replace with successor (min of right subtree)
-            : ~ s sn rc
-            ~ ! ( __bt_leaf sn ) { = sn ( __bt_kid sn 0 ) }
-            : *K sk # *K ( nurl_peek sn 0 )
-            : *V sv # *V ( nurl_peek sn 2 )
-            : K succk . sk 0
-            ( mem_put_back succk )
-            : V succv . sv 0
-            ( mem_take succv )
-            ? != 0 # i kout { ( __bt_key_out [K] kp pos kout ) } {}
-            = . kp pos succk
-            = . vp pos succv
-            : ?V sub ( __bt_remove_rec [K V] rc succk cmp # *K 0 )
+            ( __bt_key_out [K] kp pos kout )
+            // …or the successor (the right subtree's smallest).
+            ( __bt_pop_min [K V] rc # *K + # i kp * pos Z K # *V + # i vp * pos Z V )
             ( nurl_poke n 8 - ( __bt_size n ) 1 )
             ^ @ ?V { T out }
         } {}
@@ -686,7 +716,7 @@ $ `stdlib/core/box.nu`
         }
     } {}
     // (A key whose drop runs no code of the program's own is dropped where
-    // it is found: any non-null `kout` says so, and none is written.)
+    // it is found: `kout` is not written, and any pointer will do.)
     : ?V r ( __bt_remove_rec [K V] root k cmp # *K root )
     ?? r {
         T got → {

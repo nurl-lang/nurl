@@ -114,6 +114,14 @@ $ `stdlib/core/mem.nu`
 // on real data. Same comparator convention as the rest of the file: cmp a b
 // > 0 ⇔ a > b, so this produces the identical ascending order as the
 // quicksort path.
+//
+// `x` sinks by swaps with its neighbour: so whenever `cmp` — the caller's
+// closure, which may panic under a `recover` — runs, the range holds each
+// of its elements exactly once, and the Vec it belongs to is one its drop
+// can take (AGORA-1063). (Shifting the others up over `x`'s slot left a
+// copy of one element in two slots and `x` in none at every comparison
+// after the first.) `x` stays in a register: each step stores the
+// neighbour up and `x` down, one store more than a shift.
 @ __sort_insertion [A] * A data i lo i hi ( @ i A A ) cmp → v {
     : ~ i i + lo 1
     ~ <= i hi {
@@ -122,9 +130,9 @@ $ `stdlib/core/mem.nu`
         : ~ i j i
         ~ & > j lo > ( cmp . data - j 1 x ) 0 {
             = . data j . data - j 1
+            = . data - j 1 x
             = j - j 1
         }
-        = . data j x
         = i + i 1
     }
 }
@@ -267,9 +275,31 @@ $ `stdlib/core/mem.nu`
     ^ k
 }
 
+// The hole a tail merge leaves while it runs: the right-part elements not
+// yet placed are `bp[0 ..= j]`, and the `j + 1` slots `data[i+1 ..= i+j+1]`
+// hold nothing of their own (each element of the merge is in exactly one
+// place: data[0 ..= i], bp[0 ..= j] or data[i+j+2 ..)). The merging frame
+// holds this record as a binding, so the journal does: a panic out of
+// `cmp` drops it, and its drop moves bp[0 ..= j] into the hole — the Vec
+// holds every element once again, and the block behind `bp` (declared
+// before the record, so dropped after it) releases only its memory. A
+// merge that finishes leaves `j` at -1: nothing to move.
+: SortMergeHole [A] { * A data * A bp i i i j }
+
+@ SortMergeHole_drop [A] sink ( SortMergeHole A ) h → v {
+    : i n + . h j 1
+    ? > n 0 {
+        ( nurl_memcpy # s + # i . h data * + . h i 1 Z A # s . h bp * n Z A )
+    } {}
+}
+
 // data[0..run) and data[run..n) are each sorted: merge them, from the back,
 // through a copy of the shorter right part — O(n), and the right part is
 // the one appended to a sorted Vec before it is sorted again.
+//
+// Whenever `cmp` runs, the hole record says where every element is
+// (SortMergeHole): a panic there leaves the Vec a permutation of what it was
+// (AGORA-1063).
 @ __sort_merge_tail [A] * A data i run i n ( @ i A A ) cmp → v {
     : i t - n run
     // The right part moves through this block bit for bit (each element
@@ -278,10 +308,15 @@ $ `stdlib/core/mem.nu`
     : RawBlock blk ( raw_block ( alloc_size Z A t ) )
     : *A bp # *A ( raw_block_ptr blk )
     ( nurl_memcpy # s bp # s + # i data * run Z A * t Z A )
+    : ~ ( SortMergeHole A ) h @ ( SortMergeHole A ) { data bp - run 1 - t 1 }
+    // (The indices live in registers; the record is told them before each
+    // comparison, the one place a panic can come from.)
     : ~ i i - run 1
     : ~ i j - t 1
     : ~ i k - n 1
     ~ >= j 0 {
+        = . h i i
+        = . h j j
         ? & >= i 0 > ( cmp . data i . bp j ) 0 {
             = . data k . data i
             = i - i 1
@@ -291,6 +326,7 @@ $ `stdlib/core/mem.nu`
         }
         = k - k 1
     }
+    = . h j -1
 }
 
 @ sort_by [A] ( Vec A ) v ( @ i A A ) cmp → v {
