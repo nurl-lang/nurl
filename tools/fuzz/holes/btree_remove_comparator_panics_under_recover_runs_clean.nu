@@ -18,7 +18,8 @@ $ `stdlib/std/cmp.nu`
     : ( BTree String String ) m ( btree_new [String String] )
     : ~ i k 0
     ~ < k n {
-        : ?String _p ( btree_set [String String] m ( key % * k 37 n ) ( key + k 5000 ) \ String a String b → i { ^ ( cmp_string a b ) } )
+        : i j % * k 37 n
+        : ?String _p ( btree_set [String String] m ( key j ) ( key + j 5000 ) \ String a String b → i { ^ ( cmp_string a b ) } )
         = k + k 1
     }
     ^ m
@@ -45,8 +46,16 @@ $ `stdlib/std/cmp.nu`
     ? != ( btree_len [String String] m ) want { ^ 0 } {}
     : ~ i k 0
     ~ < k n {
-        : b has ( btree_contains [String String] m ( key k ) \ String a String b → i { ^ ( cmp_string a b ) } )
-        ? != has != k gone { ^ 0 } {}
+        // (each key still found holds the value build gave it: a removal
+        // that swapped two entries' values would keep keys and order)
+        : ?String got ( btree_get [String String] m ( key k ) \ String a String b → i { ^ ( cmp_string a b ) } )
+        ?? got {
+            T v → {
+                ? == k gone { ^ 0 } {}
+                ? ! ( string_eq v ( key + k 5000 ) ) { ^ 0 } {}
+            }
+            F _ → { ? != k gone { ^ 0 } {} }
+        }
         = k + k 1
     }
     : ~ i j 0
