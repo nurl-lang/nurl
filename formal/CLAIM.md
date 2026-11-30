@@ -610,6 +610,24 @@ the LLVM / C11 memory model rather than redefining it.
     ∀ C, Reach P spawn C0 C → ∀ (i : Nat) (t : Thread) (K : Stmt → Stmt) (k : Nat) (u : Ty) (x : Var) (b : Stmt),
       C.ths[i]? = some t → Redex t.s K (.scopeL k u x b) → C.Holds (.cell k) → CellOp t k
   ```
+  - **Progress over the configuration's own steps** *(proven, AGORA-1071)*.
+    `A3.MemorySafe` says no thread is stuck in A2's sense: it is finished,
+    it waits, or A2 has a step for it. At a spawn A2's step is the ordinary
+    call, which a configuration never takes (it takes `A3.TStep.spawn`, or
+    `spawnFail` when the crossing check refuses the arguments), so "not
+    stuck" alone said nothing of the step a configuration has there.
+    `A3.CInv.spawn_progress` says a spawn redex always has its move of the
+    arguments, and `A3.reach_progress` that every thread of a reachable
+    configuration is finished, or waits, or its next step is a panic no
+    frame of its own catches (the runtime ends the process there), or it
+    takes a step of the configuration (`A3.ThreadSteps`).
+  - **Outside A3** (no rule in the calculus; `nurl --certify` answers
+    `unsupported` for a program that uses one, checked on a program of
+    each): `Cond` and `Semaphore` (only their module globals are in A3.6),
+    `ArcWeak` with `arc_downgrade` / `arc_weak_upgrade`, `PFile`, and
+    fibers' `yield` / `fiber_join` (a fiber is a thread in the model;
+    scheduling is not in it). nurlc's own rules for them are in
+    `docs/MEMORY.md` §6.5 and are tested by the hole probes, not proven.
   - **A3.0** *(proven)* — threads that only move. A function the program
     marks is called on a new thread; its parameters are `sink` and of
     types that hold no views and no destructor value (`SpawnOK`), so what crosses is trees the
