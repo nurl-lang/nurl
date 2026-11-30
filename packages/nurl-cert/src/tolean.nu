@@ -1126,12 +1126,28 @@ $ `coreir.nu`
     ^ F
 }
 
+// replaces: does closure code `q` give its capture `k` a new value (a line
+// `assign v<k> …`: `= p …` of a binding it captured by pointer)? AGORA-1095.
+@ __replaces TlMod m i q i k → b {
+    : i nl ( __nl m q )
+    : ~ i l 0
+    ~ < l nl {
+        ? & > ( __nw m q l ) 1 ( __eq ( __wd m q l 0 ) `assign` ) {
+            ? ( __is_v ( __wd m q l 1 ) k ) { ^ T } {}
+        } {}
+        = l + l 1
+    }
+    ^ F
+}
+
 // cap_mode: a capture by name's A2 mode in closure code `q`: read only
-// (`inp`), or, taken by pointer or changed in place, `inout` at `drop`.
+// (`inp`), or, taken by pointer or changed in place, `inout` at `drop`;
+// one the code gives a new value, `inout` at `replace` (AGORA-1095).
 @ __cap_mode TlMod m inout TlSt t i q i k → !String String {
     ? & == 0 & ( __vflags m q k ) 8 ! ( __changes m q k ) { ^ @ !String String { T ( string_from `.inp` ) } } {}
     : String c \ ( __cap_ty m t q ( __vty m q k ) )
     ? ! ( __eq ( string_data c ) `(.vec .int)` ) { ^ @ !String String { F ( __u m q `a number capture taken by pointer` ) } } {}
+    ? ( __replaces m q k ) { ^ @ !String String { T ( string_from `(.inout .replace)` ) } } {}
     ^ @ !String String { T ( string_from `(.inout .drop)` ) }
 }
 
@@ -2007,10 +2023,23 @@ $ `coreir.nu`
     ^ > ( string_len ( __summary_change m f j ) ) 0
 }
 
+// Does a call of `f` (program function `fi`, -1 for none) release what
+// its argument `j` is handed, or take it over as a declared `sink`? A `~`
+// loop's element handed so leaves its container: nurlc empties its slot
+// (__fe_slot_now; the zero handle reads as an empty buffer) every time.
+// Not a `sink` only the walk infers, nor a library push's value: there
+// nurlc may hand the callee a copy and leave the element in its slot.
+// (AGORA-1060)
+@ __elem_sunk TlMod m i fi s f i j → b {
+    ? & == j 0 | ( __eq f `string_free` ) ( __sw f `vec_free__` ) { ^ T } {}
+    ? < fi 0 { ^ F } {}
+    ^ != 0 & ( __vflags_raw m fi j ) 4
+}
+
 // Does the body ls[a+1 .. k-1] change the element `x` (or a `: ~` cursor
 // bound over it in the body): its buffer changed by a library call, `x`
-// handed to a program function, or a loop over it whose body changes its
-// own element?
+// handed to a program function, `x` released or taken over by a `sink`
+// (__elem_sunk), or a loop over it whose body changes its own element?
 @ __elem_changed TlMod m inout TlSt t ( Vec i ) ls i a i k i x i fuel → b {
     ? == fuel 0 { ^ F } {}
     : i p . t p
@@ -2038,6 +2067,7 @@ $ `coreir.nu`
             ~ < q nw {
                 : i v ( __var_id ( __wd m p ll q ) )
                 ? & >= v 0 ( __in names v ) {
+                    ? & == v x ( __elem_sunk m fi f - q + k0 2 ) { ^ T } {}
                     // (a program function changes what it is handed only
                     // where its parameter is `sink` or `inout`, declared or
                     // its summary's: one it only reads changes nothing)
@@ -2059,6 +2089,125 @@ $ `coreir.nu`
     ^ F
 }
 
+// Is variable `v` given no value in function p's body: no `assign` into
+// it, whole or a place under it? (AGORA-1060)
+@ __never_assigned TlMod m i p i v → b {
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & > ( __nw m p l ) 1 ( __eq ( __wd m p l 0 ) `assign` ) {
+            ? == ( __place_id ( __wd m p l 1 ) ) v { ^ F } {}
+        } {}
+        = l + l 1
+    }
+    ^ T
+}
+
+// AGORA-1060: does the statement ls[j] consume the element `x`: release
+// it or hand it to a declared `sink` (__elem_sunk), or run a loop over it
+// that consumes its own element (ls[k]: the end of the enclosing body)?
+// A scan that runs out of fuel (loops nested past it) answers yes: then
+// the path check holds the element to what a release asks, and the loop
+// ends its container, never the other way round.
+@ __consumes_at TlMod m inout TlSt t ( Vec i ) ls i j i k i x i fuel → b {
+    ? == fuel 0 { ^ T } {}
+    : i p . t p
+    : i l ( vec_at [i] ls j )
+    : i nw ( __lnw m p l )
+    : s w0 ( __lw m p l 0 )
+    : ~ i k0 -1
+    ? & > nw 3 & ( __eq w0 `eval` ) ( __eq ( __lw m p l 1 ) `call` ) { = k0 2 } {}
+    ? & > nw 4 & ( __eq w0 `let` ) ( __eq ( __lw m p l 2 ) `call` ) { = k0 3 } {}
+    ? >= k0 0 {
+        : s f ( __lw m p l k0 )
+        : i fi ( __mget . m names f )
+        : ~ i q + k0 2
+        ~ < q nw {
+            ? & ( __is_var ( __lw m p l q ) x ) ( __elem_sunk m fi f - q + k0 2 ) { ^ T } {}
+            = q + q 1
+        }
+    } {}
+    ? & == nw 3 ( __eq w0 `foreach` ) {
+        ? ( __is_var ( __lw m p l 2 ) x ) {
+            : i k2 ( __block_of m p ls + j 1 k )
+            ^ ( __elem_consumed m t ls j k2 ( __pint ( __lw m p l 1 ) ) - fuel 1 )
+        } {}
+    } {}
+    ^ F
+}
+
+// AGORA-1060: does the body ls[a+1 .. k-1] consume its element `x`?
+@ __elem_consumed TlMod m inout TlSt t ( Vec i ) ls i a i k i x i fuel → b {
+    : ~ i j + a 1
+    ~ < j k {
+        ? ( __consumes_at m t ls j k x fuel ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// AGORA-1060: is `x` named on a path that runs after ls[s], to the end of
+// the round (ls[k])? A branch beside the one that holds ls[s] (an `else`,
+// or another `arm`, at the lowest depth the walk has reached) runs instead
+// of it, and is skipped.
+@ __named_after TlMod m i p ( Vec i ) ls i s i k i x → b {
+    : ~ i d 0
+    : ~ i mn 0
+    : ~ i q + s 1
+    ~ < q k {
+        : i l ( vec_at [i] ls q )
+        : s w0 ( __lw m p l 0 )
+        ? & & < mn 0 == d mn | ( __eq w0 `else` ) ( __eq w0 `arm` ) {
+            = q ( __block_of m p ls + q 1 k )
+        } {
+            : i nw ( __lnw m p l )
+            : ~ i z 0
+            ~ < z nw {
+                : s w ( __lw m p l z )
+                ? | ( __is_var w x ) ( __is_place_under w x ) { ^ T } {}
+                = z + z 1
+            }
+            ? ( __opener w0 ) { = d + d 1 } {
+                ? ( __eq w0 `end` ) {
+                    = d - d 1
+                    ? < d mn { = mn d } {}
+                } {}
+            }
+            = q + q 1
+        }
+    }
+    ^ F
+}
+
+// AGORA-1060: where the body ls[a+1 .. k-1] consumes its element `x`,
+// nothing on a path after it names `x`, and it is no statement of a loop
+// inside the body (whose next round would). The element A2 is then given
+// in its place (__we_refill) is seen by nothing but its container, which
+// the loop takes over (FEW).
+@ __consume_path_ok TlMod m inout TlSt t ( Vec i ) ls i a i k i x → b {
+    : i p . t p
+    : ( Vec b ) st ( vec_new [b] )
+    : ~ i j + a 1
+    ~ < j k {
+        : s w0 ( __lw m p ( vec_at [i] ls j ) 0 )
+        ? ( __consumes_at m t ls j k x 16 ) {
+            : ~ i z 0
+            ~ < z ( vec_len [b] st ) {
+                ? ( vec_at [b] st z ) { ^ F } {}
+                = z + z 1
+            }
+            : ~ i s j
+            ? ( __eq w0 `foreach` ) { = s ( __block_of m p ls + j 1 k ) } {}
+            ? ( __named_after m p ls s k x ) { ^ F } {}
+        } {}
+        ? ( __opener w0 ) { ( vec_push [b] st | ( __eq w0 `loop` ) ( __eq w0 `foreach` ) ) } {
+            ? ( __eq w0 `end` ) { : ?b _p ( vec_pop [b] st ) } {}
+        }
+        = j + j 1
+    }
+    ^ T
+}
+
 // `foreach x v` (ls[a], its `end` ls[k]) as A2's withElem, each element
 // handed over to the body and given back after it: where the body changes
 // the element (__elem_changed), `v` is an owner of this function's (a
@@ -2069,19 +2218,29 @@ $ `coreir.nu`
 // through its frame (AGORA-1058: `Stmt.give`, `ExitAt.give`).
 @ __we_ok TlMod m inout TlSt t ( Vec i ) ls i a i k i v i x → b {
     : i p . t p
-    ? != ( __vkind m p v ) 1 { ^ F } {}
-    ? ! ( __in . t we v ) {
-        ? ! ( __fonce m t v ) { ^ F } {}
-        : i lv ( __flline m t v )
-        ? < lv 0 { ^ F } {}
-        : s w2 ( __wd m p lv 2 )
-        ? ( __eq w2 `use` ) {
-            : i z ( __fsrc m t v )
-            ? | < z 0 != ( __vkind m p z ) 2 { ^ F } {}
-        } {
-            ? ! | ( __eq w2 `call` ) ( __eq w2 `agg` ) { ^ F } {}
-        }
-    } {}
+    : i vk ( __vkind m p v )
+    ? == vk 0 {
+        // (AGORA-1060) a parameter the function takes over (`sink`,
+        // declared or the walk's, not `inout`: A2's `.own`), given no
+        // other value in the body
+        : i vf ( __vflags m p v )
+        ? | == 0 & vf 4 != 0 & vf 2 { ^ F } {}
+        ? ! ( __never_assigned m p v ) { ^ F } {}
+    } {
+        ? != vk 1 { ^ F } {}
+        ? ! ( __in . t we v ) {
+            ? ! ( __fonce m t v ) { ^ F } {}
+            : i lv ( __flline m t v )
+            ? < lv 0 { ^ F } {}
+            : s w2 ( __wd m p lv 2 )
+            ? ( __eq w2 `use` ) {
+                : i z ( __fsrc m t v )
+                ? | < z 0 != ( __vkind m p z ) 2 { ^ F } {}
+            } {
+                ? ! | ( __eq w2 `call` ) ( __eq w2 `agg` ) { ^ F } {}
+            }
+        } {}
+    }
     : s xty ( __vtyd m p x `` )
     ? ! | ( __sw xty `%Vec__` ) ( __eq xty `%String` ) { ^ F } {}
     : ~ i j + a 1
@@ -2097,7 +2256,11 @@ $ `coreir.nu`
         }
         = j + j 1
     }
-    ^ ( __elem_changed m t ls a k x 16 )
+    ? ! ( __elem_changed m t ls a k x 16 ) { ^ F } {}
+    // (AGORA-1060: a body that consumes its element names it on no path
+    // after that, __consume_path_ok)
+    ? ( __elem_consumed m t ls a k x 16 ) { ^ ( __consume_path_ok m t ls a k x ) } {}
+    ^ T
 }
 
 // ── A cursor over a local owner, stored by value (AGORA-1009) ─────────
@@ -2851,6 +3014,38 @@ $ `coreir.nu`
     ^ T
 }
 
+// AGORA-1060: the call at line r hands an element `withElem` holds
+// (t.we) to what releases it or takes it over (__elem_sunk). nurlc
+// empties the element's slot, and the container holds a zero handle there:
+// an empty buffer to every read, and to the container's drop nothing to
+// release. A2's element must be live where it is given back, so `rest`
+// gives it a fresh empty buffer first. Only the container's drop can meet
+// it: a loop that moves its element out takes its container over, and
+// nothing reads or changes the container after (AGORA-1073).
+@ __we_refill TlMod m inout TlSt t i r i off s rest → !String String {
+    : i p . t p
+    : s f ( __rw m t r off 1 )
+    : i n ( __pcount ( __rw m t r off 2 ) )
+    : i fi ( __mget . m names f )
+    : ~ String out ( string_from rest )
+    : i nw ( __lnw m p r )
+    : ~ i j 0
+    ~ & < j n < + + off 3 j nw {
+        : s op ( __rw m t r off + 3 j )
+        ? ( __vref op ) {
+            : i id ( __pint_from op 1 )
+            ? & ( __in . t we id ) ( __elem_sunk m fi f j ) {
+                : String lt \ ( __lean_ty m t ( __vty m p id ) )
+                ? ! ( __sw ( string_data lt ) `(.vec ` ) { ^ @ !String String { F ( __u m p `a loop element released, of no buffer type` ) } } {}
+                : String el ( __sl ( string_data lt ) 6 -1 )
+                = out ( __f3 `(.seq (.assign % (.new %)) %)` ( string_data ( __ns ( __var t id ) ) ) ( string_data el ) ( string_data out ) )
+            } {}
+        } {}
+        = j + j 1
+    }
+    ^ @ !String String { T out }
+}
+
 @ __call TlMod m inout TlSt t i r i off s rest i x0 → !String String {
     : i p . t p
     : s f ( __rw m t r off 1 )
@@ -3411,7 +3606,11 @@ $ `coreir.nu`
         // element read through the loop's view (t.elems)
         : b we ( __we_ok m t ls a k xid ( __pint h1 ) )
         ? we { ( vec_push [i] . t we ( __pint h1 ) ) } { ( vec_push [i] . t elems x ) }
-        ( vec_push [i] . r fr li ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr x ) ( vec_push [i] . r fr ix ) ( vec_push [i] . r fr wv ) ( vec_push [i] . r fr v ) ( vec_push [i] . r fr ? we 17 7 )
+        // (AGORA-1060: FEW's `wv` is the container's id where the body
+        // consumes its element, -1 else: the loop takes the container over)
+        : ~ i cw wv
+        ? we { ? ( __elem_consumed m t ls a k ( __pint h1 ) 16 ) { = cw xid } { = cw -1 } } {}
+        ( vec_push [i] . r fr li ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr x ) ( vec_push [i] . r fr ix ) ( vec_push [i] . r fr cw ) ( vec_push [i] . r fr v ) ( vec_push [i] . r fr ? we 17 7 )
         ( __rcall r li + a 1 k 1 )
         ^ @ !b String { T T }
     } {}
@@ -3760,10 +3959,12 @@ $ `coreir.nu`
     ? == kind 17 {
         // FEW li k b ti x ix wv v: the element handed over by `withElem`
         // for the body (stepping the index first), given back after it
+        // (wv: the container's id where the body consumes its element)
         : i f2 ( __frf r base 2 )
         : i f3 ( __frf r base 3 )
         : i f4 ( __frf r base 4 )
         : i f5 ( __frf r base 5 )
+        : i f6 ( __frf r base 6 )
         : i f7 ( __frf r base 7 )
         : b _t ( vec_truncate [i] . r fr base )
         : String inner ( __rpop r )
@@ -3774,7 +3975,23 @@ $ `coreir.nu`
         : String step ( __f2 `(.assign % (.expr (.add (.var %) (.lit 1))))` ( string_data is ) ( string_data is ) )
         : String each ( __f5 `(.withElem % (.var %) % (.seq % %))` ( string_data vs ) ( string_data is ) ( string_data ( __ns f4 ) ) ( string_data step ) ( string_data inner ) )
         : String lp ( __f4 `(.loop (.ite (.lt (.var %) (.len %)) (.block %) (.exit 0)))` ( string_data is ) ( string_data vs ) ( string_data each ) `` )
-        : String blk ( __f3 `(.block (.letv % (.expr (.lit 0)) %))` ( string_data is ) ( string_data lp ) `` )
+        : ~ String blk ( __f3 `(.block (.letv % (.expr (.lit 0)) %))` ( string_data is ) ( string_data lp ) `` )
+        ? >= f6 0 {
+            // (AGORA-1060) a loop that consumes its element takes its
+            // container over (AGORA-1073): the container's slots hold zero
+            // handles there, so A2 ends it after the loop, and nothing may
+            // use it again. Where it is itself an element handed over by an
+            // outer loop, that element is consumed in its turn (released,
+            // given an empty buffer, __we_refill's rule).
+            ? ( __in . t we f6 ) {
+                : String clt \ ( __lean_ty m t ( __vty m p f6 ) )
+                ? ! ( __sw ( string_data clt ) `(.vec ` ) { ^ @ !b String { F ( __u m p `a loop element released, of no buffer type` ) } } {}
+                : String cel ( __sl ( string_data clt ) 6 -1 )
+                = blk ( __f4 `(.seq % (.seq (.free %) (.assign % (.new %))))` ( string_data blk ) ( string_data vs ) ( string_data vs ) ( string_data cel ) )
+            } {
+                = blk ( __f2 `(.seq % (.free %))` ( string_data blk ) ( string_data vs ) )
+            }
+        } {}
         ( vec_push [String] . r sv blk )
         ( vec_push [i] . r fr 2 )
         ( __rcall r f0 + f1 1 f2 f3 )
@@ -3861,12 +4078,13 @@ $ `coreir.nu`
                 // thing in A2 (A2-drop.3a), not translated yet
                 ^ @ !b String { F ( __u m p `a destructor value a call hands back` ) }
             } {}
-            : String got \ ( __intrinsic m t r0 2 ( string_data rest ) x )
+            : String rest2 \ ( __we_refill m t r0 2 ( string_data rest ) )
+            : String got \ ( __intrinsic m t r0 2 ( string_data rest2 ) x )
             ? > ( string_len got ) 0 {
                 ( __rval r got )
                 ^ @ !b String { T T }
             } {}
-            : String cl \ ( __call m t r0 2 ( string_data rest ) x )
+            : String cl \ ( __call m t r0 2 ( string_data rest2 ) x )
             ( __rval r cl )
             ^ @ !b String { T T }
         } {}
@@ -3886,7 +4104,8 @@ $ `coreir.nu`
     // EVAL r0 h
     ( __need m p r0 2 )
     ? == f1 0 {
-        : String cl \ ( __call m t r0 1 ( string_data rest ) ( __nil ) )
+        : String rest2 \ ( __we_refill m t r0 1 ( string_data rest ) )
+        : String cl \ ( __call m t r0 1 ( string_data rest2 ) ( __nil ) )
         ( __rval r cl )
         ^ @ !b String { T T }
     } {}

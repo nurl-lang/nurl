@@ -835,7 +835,7 @@ def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List V
       | none => none
     else none
   | T, F, .letcall x f args s =>
-    if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s then
+    if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s ∧ noReplB T.get args then
       match C T F f args with
       | some (E, T1) =>
         match checkXTc chk P RT C D (settleT (x :: args) (T1.set x (some E))) F s with
@@ -1221,7 +1221,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
     simp only [checkXTc] at h
     split at h
     · rename_i hc
-      obtain ⟨hsrc0, hx, hF, hdk⟩ := hc
+      obtain ⟨hsrc0, hx, hF, hdk, hnrB⟩ := hc
       have hsrc := chkSrc hsrc0 (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
       split at h
       · rename_i E T1 hcall
@@ -1250,7 +1250,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
               unfold XSoundT; simp only [hΔ]
               refine ⟨supported2_exitScope s0 x, heE',
                 fun ξ hξ => .letcall hsrc hx hF hct (settle (t0 _ (hokE' ξ hξ))) hend
-                  (dtorHeadB_sound hdk), fun n Te' ht => ?_⟩
+                  (dtorHeadB_sound hdk) (noReplB_sound hnrB), fun n Te' ht => ?_⟩
               obtain ⟨⟨Te, hrt0⟩, hfx, rfl⟩ := tailUnderT_some ht
               obtain ⟨_, wT, eT, mT, hre⟩ := tl0 n Te hrt0
               rw [eT] at wT mT
@@ -1259,7 +1259,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
               obtain ⟨hp', hend', hex⟩ := hk Δ' hp
               replace hp' : PanicPrem Te.get (tailCtx rs.Δ.get Δ' x) := by rw [eT]; exact hp'
               have t2 := StmtT.letcall (ξ := ξ) hsrc hx hF hct
-                (settle (hre _ hp' _ (hokE' ξ hξ))) hend' (dtorHeadB_sound hdk)
+                (settle (hre _ hp' _ (hokE' ξ hξ))) hend' (dtorHeadB_sound hdk) (noReplB_sound hnrB)
               rwa [hex] at t2
             · cases h
           · cases h

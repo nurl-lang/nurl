@@ -83,6 +83,9 @@ theorem inferRhs2_supported {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {
         · cases h
       · cases h; exact hs
       · cases h; exact hs
+      · split at h
+        · cases h; exact supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _
+        · cases h
       · cases h
     · cases h
   | pop y =>
@@ -896,6 +899,18 @@ theorem _root_.A2.RhsT.keeps_ctx {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry}
     (h : RhsT Γ F r E Γ1) (hk : r.keeps = true) : Γ1 = Γ := by
   cases h <;> first | rfl | (simp [Rhs.keeps] at hk)
 
+/-- A move out of `y` (entry `E`, an owner or an `inout .replace`
+    parameter), on the tree: `RhsT.moveOwn`, computed. -/
+def moveTree (y : Var) (E : Entry) (T : CtxT Entry) (F : List Var) : Option (Entry × CtxT Entry) :=
+  if decide (y ∉ F) then
+    match moveOKTreeGo y T true with
+    | some true => some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
+        T.set y (some { E with live := false, dtor := false }))
+    | some false => some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
+        (T.map (killE .replace false y)).set y (some { E with live := false, dtor := false }))
+    | none => none
+  else none
+
 /-- Opt-in tree-preserving RHS decider for deciders extending `inferRhs2` on
     core forms (`expr`, `new`, `slit`, `var`); a form that keeps the context
     (`Rhs.keeps`: `borrow`, `at`, `view`, `sat`, `fst`, `snd`, `getl`,
@@ -912,15 +927,9 @@ def rhsTreeFast (D : List Var) (R : RhsDec) : RhsTreeDec := fun T F r =>
     match liveE2 T.get y with
     | some E =>
       match E.mode with
-      | .own =>
-        if decide (y ∉ F) then
-          match moveOKTreeGo y T true with
-          | some true => some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
-              T.set y (some { E with live := false, dtor := false }))
-          | some false => some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
-              (T.map (killE .replace false y)).set y (some { E with live := false, dtor := false }))
-          | none => none
-        else none
+      | .own => moveTree y E T F
+      -- AGORA-1095: a move out of an `inout .replace` parameter, the caller's own binding
+      | .inout .replace => moveTree y E T F
       | .rootb => some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩, T)
       | .bor => some ({ E with dtor := false, dbind := false }, T)
       | _ => none
@@ -931,6 +940,38 @@ def rhsTreeFast (D : List Var) (R : RhsDec) : RhsTreeDec := fun T F r =>
       | some (E, _) => some (E, T)
       | none => none
     else rhsTreeOf D R T F r
+
+theorem moveTree_OK {D : List Var} {T : CtxT Entry} {F : List Var} {y : Var} {E0 E : Entry} {T1 : CtxT Entry}
+    (hs : Supported2 T.get D) (hD : ∀ v ∈ (Rhs.var y).vars, v ∈ D) (hy : T.get y = some E0) (hl : E0.live = true)
+    (hcan : canDo E0.mode .replace) (h : moveTree y E0 T F = some (E, T1)) :
+    RhsT T.get F (.var y) E T1.get ∧ Supported2 T1.get D := by
+  unfold moveTree at h
+  split at h
+  · rename_i hF
+    split at h
+    · rename_i hg
+      simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hok, hnh⟩ := moveOKTreeGo_sound hg
+      obtain ⟨hnp, hdt⟩ := moveOK_of_all_entry hok
+      have hk : kill .replace false y T.get = T.get := kill_eq_self_of_noHits (hnh rfl).2
+      have heq : (T.set y (some { E0 with live := false, dtor := false })).get =
+          setE (kill .replace false y T.get) y { E0 with live := false, dtor := false } := by
+        rw [set_get_eq_upd, hk]; rfl
+      rw [heq]
+      exact ⟨.moveOwn hy hl hcan (of_decide_eq_true hF) hnp hdt,
+        supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
+    · rename_i hg
+      simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hok, _⟩ := moveOKTreeGo_sound hg
+      obtain ⟨hnp, hdt⟩ := moveOK_of_all_entry hok
+      have heq : ((T.map (killE .replace false y)).set y (some { E0 with live := false, dtor := false })).get =
+          setE (kill .replace false y T.get) y { E0 with live := false, dtor := false } := by
+        rw [set_get_eq_upd, map_killE_get]; rfl
+      rw [heq]
+      exact ⟨.moveOwn hy hl hcan (of_decide_eq_true hF) hnp hdt,
+        supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
+    · cases h
+  · cases h
 
 theorem rhsTreeFast_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK D (rhsTreeFast D R) := by
   intro T F r E T1 hs hD h
@@ -954,33 +995,8 @@ theorem rhsTreeFast_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK
     · rename_i E0 hE0
       obtain ⟨hy, hl⟩ := liveE2_some hE0
       split at h
-      · rename_i hm
-        split at h
-        · rename_i hF
-          split at h
-          · rename_i hg
-            simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-            obtain ⟨hok, hnh⟩ := moveOKTreeGo_sound hg
-            obtain ⟨hnp, hdt⟩ := moveOK_of_all_entry hok
-            have hk : kill .replace false y T.get = T.get := kill_eq_self_of_noHits (hnh rfl).2
-            have heq : (T.set y (some { E0 with live := false, dtor := false })).get =
-                setE (kill .replace false y T.get) y { E0 with live := false, dtor := false } := by
-              rw [set_get_eq_upd, hk]; rfl
-            rw [heq]
-            exact ⟨.moveOwn hy hl hm (of_decide_eq_true hF) hnp hdt,
-              supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
-          · rename_i hg
-            simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-            obtain ⟨hok, _⟩ := moveOKTreeGo_sound hg
-            obtain ⟨hnp, hdt⟩ := moveOK_of_all_entry hok
-            have heq : ((T.map (killE .replace false y)).set y (some { E0 with live := false, dtor := false })).get =
-                setE (kill .replace false y T.get) y { E0 with live := false, dtor := false } := by
-              rw [set_get_eq_upd, map_killE_get]; rfl
-            rw [heq]
-            exact ⟨.moveOwn hy hl hm (of_decide_eq_true hF) hnp hdt,
-              supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
-          · cases h
-        · cases h
+      · rename_i hm; exact moveTree_OK hs hD hy hl (Or.inl hm) h
+      · rename_i hm; exact moveTree_OK hs hD hy hl (Or.inr ⟨_, hm, Eff.le_refl _⟩) h
       · rename_i hm; simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
         exact ⟨.copyRoot hy hl hm, hs⟩
       · rename_i hm; simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
@@ -2382,7 +2398,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       | none => none
     else none
   | T, F, .letcall x f args s =>
-    if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s then
+    if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s ∧ noReplB T.get args then
       match C T F f args with
       | some (E, T1) =>
         match checkStmt2Tc chk P RT C D (settleT (x :: args) (T1.set x (some E))) F s with
@@ -2570,7 +2586,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
           if (!chk || k.src) ∧ T.get x = none ∧ x ∉ F ∧ ms[j]? = some σ ∧ sig.params.head? = some (.inp, Ec.ty) ∧
               (∀ o ∈ sig.outHolds, o.2.1 ≠ 0) ∧
               (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
-            if recvApartB zs Ec then
+            if recvApartB zs Ec && noReplB T.get zs then
               match C T F σ (c :: zs) with
               | some (E, T1) =>
                 match checkStmt2Tc chk P RT C D (settleT (x :: c :: zs) (T1.set x (some (recvRes c Ec E)))) F k with
@@ -2594,7 +2610,8 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
             if (!chk || k.src) ∧ T.get x = none ∧ x ∉ F ∧ sig.lends = [] ∧ sig.rholds = [] ∧ sig.outHolds = [] ∧
                 (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
               if (sendLeB q || q.drops) && canDoB2 Ec.mode .replace && noPinT c T &&
-                  dtorSafeT T .replace false c && noThruB P σ then
+                  dtorSafeT T .replace false c && noThruB P σ &&
+                  noReplB (killT .replace false c T).get (c :: zs) then
                 match callcEArgB T.get Ec ms q sig zs with
                 | some _ =>
                   match C (killT .replace false c T) F σ (c :: zs) with
@@ -2715,7 +2732,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
     simp only [checkStmt2Tc] at h
     split at h
     · rename_i hc
-      obtain ⟨hsrc, hx, hF, hdk⟩ := hc
+      obtain ⟨hsrc, hx, hF, hdk, hnrB⟩ := hc
       have hsrc := chkSrc hsrc (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
       split at h
       · rename_i E T1 hcall
@@ -2731,7 +2748,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
           rw [hself] at t1
           obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
           rw [hΔ]
-          exact ⟨.letcall hsrc hx hF hct t1 he (dtorHeadB_sound hdk),
+          exact ⟨.letcall hsrc hx hF hct t1 he (dtorHeadB_sound hdk) (noReplB_sound hnrB),
             supported2_exitScope s0 x⟩
         · cases h
       · cases h
@@ -3191,7 +3208,9 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
             obtain ⟨hsrc, hx, hF, hj, hhd, hout, hdk⟩ := hc
             have hsrc := chkSrc hsrc (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
             split at h
-            · rename_i hap
+            · rename_i hap0
+              simp only [Bool.and_eq_true] at hap0
+              obtain ⟨hap, hnrB⟩ := hap0
               split at h
               · rename_i E T1 hcall
                 split at h
@@ -3209,7 +3228,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                   obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
                   rw [hΔ]
                   exact ⟨.callc hsrc hx hF hEc (fnTysOf_some hms) hj hsig hhd hout hct (recvApartB_sound hap)
-                    t1 he hdk, supported2_exitScope s0 x⟩
+                    t1 he hdk (noReplB_sound hnrB), supported2_exitScope s0 x⟩
                 · cases h
               · cases h
             · cases h
@@ -3235,7 +3254,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               split at h
               · rename_i hc2
                 simp only [Bool.and_eq_true, Bool.or_eq_true] at hc2
-                obtain ⟨⟨⟨⟨hq, hcd⟩, hnp⟩, hds⟩, hnt⟩ := hc2
+                obtain ⟨⟨⟨⟨⟨hq, hcd⟩, hnp⟩, hds⟩, hnt⟩, hnrB⟩ := hc2
                 split at h
                 · rename_i b0 harg
                   split at h
@@ -3265,7 +3284,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                       rw [hΔ]
                       exact ⟨.callcE (b := b0) hsrc hx hF hEc (fnTysOf_some hms) (canDoB2_sound hcd) hq' hj hsig
                         (callcEArgB_sound harg) hle hrh hoh (noPinT_sound hnp) (dtorSafeT_sound hds) hct t0
-                        he (noThruB_sound hnt) hdk, supported2_exitScope s0 x⟩
+                        he (noThruB_sound hnt) hdk (by have := noReplB_sound hnrB; rwa [hk] at this),
+                        supported2_exitScope s0 x⟩
                     · cases h
                   · cases h
                 · cases h

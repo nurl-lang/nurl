@@ -85,12 +85,12 @@ theorem pkg_caps {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {c : Var} {Ec : Entry} (h
     (∀ ci ∈ cs, ∀ ci' ∈ env.names, ci.1 = ci'.1 → ci.2.1 = .inp ∧ ci'.2.1 = .inp) ∧
     ∀ ci ∈ cs, ∃ Ev, Γ ci.1 = some Ev ∧ Ev.live = true ∧ Ev.held = [] ∧ Ev.ty = ci.2.2 ∧
       Ev.mode.ownSlot = true ∧ ci.2.2.holdsView = false ∧
-      (ci.2.1.bound = .none ∨ ci.2.1.bound ≠ .replace ∧ canDo Ev.mode ci.2.1.bound) := by
+      (ci.2.1.bound = .none ∨ canDo Ev.mode ci.2.1.bound) := by
   have hpk := hi.pkgs c _ _ hslot rfl
-  obtain ⟨hnd, _, hcap⟩ := hpk fs te ms env cs (Sub.refl _)
+  obtain ⟨hnd, _, hcap, _⟩ := hpk fs te ms env cs (Sub.refl _)
   have hnames := hi.held c Ec _ _ hc hl hslot rfl
   have hN := (hi.names c Ec hc hl (Or.inl (fun h => by rw [h] at ht; cases ht))).held
-  refine ⟨hnd, fun ci hci ci' hci' hcc => (hpk fs te ms env cs (Sub.refl _)).2.2 ci hci ci' hci' hcc,
+  refine ⟨hnd, fun ci hci ci' hci' hcc => (hpk fs te ms env cs (Sub.refl _)).2.2.1 ci hci ci' hci' hcc,
     fun ci hci => ?_⟩
   have hin : (⟨ci.1, .name ci.2.1.bound ci.2.2⟩ : Dep) ∈ Ec.held :=
     hnames ci (by simp only [Val.names, List.mem_append]; exact Or.inl hci)
@@ -525,6 +525,13 @@ theorem cleanC_some {Γ : Ctx} {v : Var} {E : Entry} (h : cleanC Γ v = some E) 
 theorem cleanC_of {Γ : Ctx} {v : Var} {E : Entry} (h : Γ v = some E) : cleanC Γ v = some E.clean := by
   simp [cleanC, h]
 
+/-- AGORA-1095: cleaning pins nothing new. -/
+theorem NoPin.clean {Γ : Ctx} {x : Var} (h : NoPin Γ x) : NoPin (cleanC Γ) x := by
+  intro p E hp hm d hd hb
+  obtain ⟨E0, h0, rfl⟩ := cleanC_some hp
+  rw [clean_mode] at hm
+  exact h p E0 h0 hm d (clean_vdeps_sub _ hd) hb
+
 theorem cleanC_none {Γ : Ctx} {v : Var} : cleanC Γ v = none ↔ Γ v = none := by
   simp [cleanC]
 
@@ -764,6 +771,46 @@ theorem mutNames_clean (Γ : Ctx) (args : List Var) : mutNames (cleanC Γ) args 
   simp only [mutNames, List.mem_filter] at hd ⊢
   exact ⟨argNames_clean Γ args hd.1, hd.2⟩
 
+/-- AGORA-1095: the opened call hands its code no name that may replace a
+    binding: the environment holds none (`ownWriter`), the other arguments
+    none (`callc`'s `NoRepl`), and a capture depends on nothing. -/
+theorem open_noRepl {Γ : Ctx} {e c : Var} {Ec : Entry} {te : Ty} {zs : List Var}
+    {cs : List (Var × PMode × Ty)} (hnr : NoRepl Γ zs) (hze : ∀ z ∈ zs, z ≠ e)
+    (hcv : ∀ ci ∈ cs, (argE Γ ci.1).vdeps = []) (hce : ∀ ci ∈ cs, ci.1 ≠ e) :
+    NoRepl (setE (cleanC Γ) e (envE c Ec te cs)) (e :: zs ++ cs.map (·.1)) := by
+  intro d hd
+  obtain ⟨hdn, hb⟩ := List.mem_filter.mp hd
+  simp only [argNames, List.mem_flatMap] at hdn
+  obtain ⟨a, ha, hda⟩ := hdn
+  split at hda
+  · simp at hda
+  · rename_i hnt
+    rcases List.mem_cons.mp ha with rfl | ha
+    · have hae : argE (setE (cleanC Γ) a (envE c Ec te cs)) a = envE c Ec te cs := by
+        simp [argE, setE]
+      rw [hae] at hda
+      obtain ⟨hdv, _⟩ := List.mem_filter.mp hda
+      rw [envE_vdeps] at hdv
+      have how := (mem_envE_deps hdv).2
+      intro hr
+      have hbn : d.kind.bound ≠ .none := by simpa using hb
+      simp [ownWriter, hr] at how
+    · rcases List.mem_append.mp ha with hz | hcp
+      · have hae : argE (setE (cleanC Γ) e (envE c Ec te cs)) a = argE (cleanC Γ) a := by
+          unfold argE; simp only [setE, upd_ne _ _ (hze a hz)]
+        rw [hae] at hda hnt
+        have hd' : d ∈ argNames (cleanC Γ) zs := by
+          simp only [argNames, List.mem_flatMap]
+          exact ⟨a, hz, by rw [if_neg hnt]; exact hda⟩
+        exact hnr d (List.mem_filter.mpr ⟨argNames_clean Γ zs hd', hb⟩)
+      · obtain ⟨ci, hci, rfl⟩ := List.mem_map.mp hcp
+        have hae : argE (setE (cleanC Γ) e (envE c Ec te cs)) ci.1 = (argE Γ ci.1).clean := by
+          unfold argE; simp only [setE, upd_ne _ _ (hce ci hci)]; exact argE_clean Γ ci.1
+        rw [hae] at hda
+        obtain ⟨hdv, _⟩ := List.mem_filter.mp hda
+        have := clean_vdeps_sub _ hdv
+        rw [hcv ci hci] at this; cases this
+
 /-- Cleaning keeps whether a binding runs a destructor, and forgets
     dependencies only. -/
 theorem DtorSafe.clean {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSafe Γ e hv x) :
@@ -802,8 +849,9 @@ theorem CallT.clean {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
         exact hc.2.1 a ha ms q h)⟩
   rotate_left
   · simp only [argE_clean, clean_mode, clean_ty]
-    obtain ⟨hcan, hvec, hnF, hnA, huniq, hnh⟩ := hnf d (mutNames_clean Γ args hd)
-    refine ⟨hcan, hvec, hnF, hnA, fun a ha hc' d' hd' hdr => ?_, fun p Ep hp hm d' hd' hdr => ?_⟩
+    obtain ⟨hcan, hvec, hnF, hnA, huniq, hnh, hpinR⟩ := hnf d (mutNames_clean Γ args hd)
+    refine ⟨hcan, hvec, hnF, hnA, fun a ha hc' d' hd' hdr => ?_, fun p Ep hp hm d' hd' hdr => ?_,
+      fun hbr => (hpinR hbr).clean⟩
     · exact huniq a ha hc' d' (clean_vdeps_sub _ hd') hdr
     · obtain ⟨E0, h0, rfl⟩ := cleanC_some hp
       rw [clean_mode] at hm
@@ -1855,7 +1903,7 @@ theorem pkg_cap {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {c : Var} {Ec : Entry} (hc
     {ci : Var × PMode × Ty} (hci : ci ∈ cs) :
     ∃ Ev, Γ ci.1 = some Ev ∧ Ev.live = true ∧ Ev.held = [] ∧ Ev.ty = ci.2.2 ∧ Ev.mode = .own ∧
       Ev.vdeps = [] ∧ ci.2.2.holdsView = false ∧
-      (ci.2.1 = .inp ∨ ∃ b, ci.2.1 = .inout b ∧ b ≠ .none ∧ b ≠ .replace ∧ canDo Ev.mode b) := by
+      (ci.2.1 = .inp ∨ ∃ b, ci.2.1 = .inout b ∧ b ≠ .none ∧ canDo Ev.mode b) := by
   obtain ⟨_, _, hcaps⟩ := pkg_caps hi hc hl ht hslot
   obtain ⟨Ev, hEv, hlv, hhv, htv, hov, hvv, hbd⟩ := hcaps ci hci
   have hmo : Ev.mode = .own := by
@@ -2039,7 +2087,8 @@ theorem mem_heldN {Γe : Ctx} {ps : List (PMode × Ty)} {args : List Var} {base 
     change of a capture is no part of it (one captured again inside is
     only read). -/
 theorem envNames_own {env : Val} {cs : List (Var × PMode × Ty)}
-    (hdis : ∀ ci ∈ cs, ∀ ci' ∈ env.names, ci.1 = ci'.1 → ci.2.1 = .inp ∧ ci'.2.1 = .inp) :
+    (hdis : ∀ ci ∈ cs, ∀ ci' ∈ env.names, ci.1 = ci'.1 → ci.2.1 = .inp ∧ ci'.2.1 = .inp)
+    (hrep : ∀ c' ∈ env.names, c'.2.1.bound ≠ .replace) :
     ∀ c' ∈ env.names, ownWriter cs (⟨c'.1, .name c'.2.1.bound c'.2.2⟩ : Dep) = false := by
   intro c' hc'
   simp only [ownWriter, Bool.and_eq_false_iff, bne_eq_false_iff_eq, Kind.bound]
@@ -2048,7 +2097,7 @@ theorem envNames_own {env : Val} {cs : List (Var × PMode × Ty)}
     simp only [capRootsW, List.mem_map, List.mem_filter, bne_iff_ne, ne_eq] at hin
     obtain ⟨ci, ⟨hci, _⟩, hcc⟩ := hin
     rw [(hdis ci hci c' hc' hcc).2]; rfl
-  · right; simpa [List.contains_iff_mem] using hin
+  · right; simpa [List.contains_iff_mem] using ⟨hin, hrep c' hc'⟩
 
 /-- A dependency of the opened environment: the package's own handle, or one
     of the package's. -/
@@ -2312,7 +2361,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
   have hdis := (hi.pkgs c _ _ hslot rfl fs te ms env cs (Sub.refl _)).2.2
   have hnmE : NamesIn env (envDeps cs Ec.held) := fun c' hc' =>
     mem_envDeps.mpr ⟨hi.held c Ec _ _ hc hlc hslot rfl c'
-      (by simp only [Val.names, List.mem_append]; exact Or.inr hc'), envNames_own hdis c' hc'⟩
+      (by simp only [Val.names, List.mem_append]; exact Or.inr hc'), envNames_own hdis.1 hdis.2 c' hc'⟩
   have hval00 : ValOK m te (lendOf env) (envE0 c Ec te cs).path (envE0 c Ec te cs).held := by
     rcases hi.mode_cases hc with hm | hm | hm
     · obtain ⟨T, hT, hw, hvs⟩ := hi.own_val hc hlc (by rw [hm]; rfl)
@@ -2503,7 +2552,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
   · -- what the opened call's closures may change is changed by it
     intro d hd
     have hd' := hmo d hd
-    obtain ⟨hcan, hvec, hF, hna, hoth, hnh⟩ := hnf d hd'
+    obtain ⟨hcan, hvec, hF, hna, hoth, hnh, hpinR⟩ := hnf d hd'
     have hbd : d.kind.bound ≠ .none := by simpa using (List.mem_filter.mp hd').2
     have hdlt : d.root < m.nv := by
       cases hE : Γ d.root with
@@ -2516,7 +2565,26 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
     refine ⟨hcan, hvec, fun hm => ?_, ?_, fun a ha hty d' hd'' hdr => ?_,
       -- (AGORA-937 B3: the opened call's borrowed parameters are the outer
       -- ones and the environment, which holds no held anchor)
-      fun p Ep hp hm d' hd' hdr hha => ?_⟩
+      fun p Ep hp hm d' hd' hdr hha => ?_,
+      -- (AGORA-1095: ... and the environment holds no name that may replace
+      -- a binding, while every name on the binding a replace name is on
+      -- carries its bound)
+      fun hbr p Ep hp hm d' hd' hb' hdr => ?_⟩
+    rotate_right
+    · by_cases hpn : p = m.nv
+      · subst hpn; simp only [setE, upd_same, Option.some.injEq] at hp; subst hp
+        rw [envE_vdeps] at hd'
+        obtain ⟨hsrc, how⟩ := mem_envE_deps hd'
+        have hn' : d'.kind.isName = true := RSetup.isName_of_bound hb'
+        have hdv : d' ∈ Ec.vdeps := by
+          rcases hsrc with hdd | hh | ⟨hk, _⟩
+          · exact derive_name_vdeps hdd hn'
+          · unfold Entry.vdeps; exact List.mem_append_right _ hh
+          · rw [hk] at hn'; cases hn'
+        have hbeq := hoth c List.mem_cons_self (by rw [hae]; exact Or.inl hnint) d' (by rw [hae]; exact hdv) hdr
+        simp [ownWriter, hbeq, hbr] at how
+      · simp only [setE, upd_ne _ _ hpn] at hp
+        exact hpinR hbr p Ep hp hm d' hd' hb' hdr
     rotate_right
     · by_cases hpn : p = m.nv
       · subst hpn; simp only [setE, upd_same, Option.some.injEq] at hp; subst hp
@@ -2763,11 +2831,11 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
             obtain ⟨r, kk⟩ := d
             cases kk with
             | name b' t' =>
-              obtain ⟨_, _, _, _, _, _, hcb, _⟩ := hi.names c Ec hc hlc (Or.inl hnint) _ hdv b' t' rfl
+              -- (AGORA-1095: the environment holds no name that replaces)
               simp only [Kind.bound] at this hb
-              rcases hcb with h' | ⟨h', _⟩
-              · exact hb h'
-              · exact h' this.1
+              rw [envE_vdeps] at hd
+              have how := (mem_envE_deps hd).2
+              simp [ownWriter, Kind.bound, this.1] at how
             | _ => exact hb rfl
         · exact hne0 (hr0.trans hdr)
         · -- AGORA-901: a share on a root the package reads in memory
@@ -2786,13 +2854,13 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
     rw [openArgs_c _ _ hk, hpk']
     refine ⟨Ev, by rw [hΓe _ (hkne _ hci)]; exact hEv, hlv, ?_, fun hmv => ?_, fun hs => ?_⟩
     · -- of the recorded type; one it may change is a `Vec` it may change within its bound
-      rcases hmd with h | ⟨b, hb, _, _, hcan⟩
+      rcases hmd with h | ⟨b, hb, _, hcan⟩
       · rw [h]; exact htv
       · rw [hb]
         obtain ⟨_, _, _, _, _, hpar, _⟩ := hfn
         obtain ⟨_, _, hvec⟩ := hpar ((cs[k]'hk).2) (List.mem_of_getElem? hpk)
         exact ⟨htv, hcan, hvec b hb⟩
-    · rcases hmd with h | ⟨b, hb, hbn, _, _⟩
+    · rcases hmd with h | ⟨b, hb, hbn, _⟩
       · rw [h] at hmv; cases hmv
       obtain ⟨hF, hA, hx⟩ := pkg_cap_mut hi.toMInv hcT0 hnz hc hlc htc hslot hci hb hbn
       have hmoved : (cs[k]'hk).1 ∈ movedArgs fn.params (m.nv :: zs ++ cs.map (·.1)) := by
@@ -2847,11 +2915,29 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
           rw [hargE _ (hkne _ (hck k' hk')), hcapv _ (hck k' hk')]
           refine ⟨fun e => hkk ?_, by simp [roots, memDeps], fun _ => by simp [roots], fun _ _ d hd => by cases hd⟩
           exact (hnd.getElem_inj (hi := by simpa using hk') (hj := by simpa using hk)).mp (by simpa using e)
-    · rcases hmd with h | ⟨b, hb, _, hbr, _⟩
+    · rcases hmd with h | ⟨b, hb, hbn, _⟩
       · rw [h] at hs; rcases hs with h | h <;> cases h
       · rw [hb] at hs; rcases hs with h | h
         · cases h
-        · exact absurd (PMode.inout.inj h) hbr
+        · -- AGORA-1095: a capture the package replaces: the call through the
+          -- package says no borrowed parameter pins it (`NamesFree`), and the
+          -- environment holds no change of its own captures
+          have hbr : b = .replace := PMode.inout.inj h
+          subst hbr
+          have hdm := pkg_cap_mutName hi.toMInv hc hlc htc hslot hci hb hbn zs
+          obtain ⟨_, _, _, _, hnf0, _, _⟩ := hcT0
+          have hpin0 : NoPin Γ (cs[k]'hk).1 := (hnf0 _ hdm).2.2.2.2.2.2 rfl
+          have hcw : (capRootsW cs).contains (cs[k]'hk).1 = true := by
+            simp only [capRootsW, List.contains_iff_mem, List.mem_map, List.mem_filter]
+            exact ⟨cs[k]'hk, ⟨hci, by rw [hb]; rfl⟩, rfl⟩
+          intro p Ep hp hm d hd hbd hdr
+          by_cases hpe' : p = m.nv
+          · subst hpe'; simp only [setE, upd_same, Option.some.injEq] at hp; subst hp
+            rw [envE_vdeps] at hd
+            have how := (mem_envE_deps hd).2
+            simp only [ownWriter, hdr, hcw, Bool.true_or, Bool.and_true, bne_eq_false_iff_eq] at how
+            exact hbd how
+          · rw [hΓe _ hpe'] at hp; exact hpin0 p Ep hp hm d hd hbd hdr
 
 theorem cloProgress {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c : Var} {j : Nat}
     {zs : List Var} {k : Stmt} {Ec E : Entry} {ms : List Nat} {q : Cross} {σ : Nat} {sig : Fn} {m : Mem}
@@ -2882,7 +2968,7 @@ theorem cloProgress {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x 
 
 set_option maxHeartbeats 400000 in
 theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
-  intro ξ Γ Γ1 F x c j zs k Ec E ms q σ sig Δ m m' s' hk hx hxF hc htc hj hσ hhd hnz hcT hnzs hkT hpx hcd hi hst hnr Z hz
+  intro ξ Γ Γ1 F x c j zs k Ec E ms q σ sig Δ m m' s' hk hx hxF hc htc hj hσ hhd hnz hcT hnzs hkT hpx hnrz hcd hi hst hnr Z hz
   cases hst with
   | reap hrs hrk _ => exact absurd ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ hnr
   | callc hslot hfs hf hmx hb =>
@@ -3067,7 +3153,14 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
         pinIn := trivial
         dtorOut := dtorOut_nil rfl
         dtorIn := trivial }
-    have h := callH_of hP hf hxe' hxF' hcT' hIe
+    have hnrE : NoRepl Γe (m.nv :: zs ++ cs.map (·.1)) := by
+      refine open_noRepl hnrz (fun z hz e => Nat.lt_irrefl _ (e ▸ hzlt z hz)) (fun ci hci => ?_)
+        (fun ci hci e => ?_)
+      · obtain ⟨Ev, hEv, _, _, _, _, hvd, _⟩ := hcap ci hci
+        unfold argE; rw [hEv]; exact hvd
+      · obtain ⟨Ev, hEv, _⟩ := hcap ci hci
+        exact Nat.lt_irrefl _ (e ▸ hlt _ _ hEv)
+    have h := callH_of hP hf hxe' hxF' hcT' hnrE hIe
     have hI := h.inv hIe hb
     -- the environment's binding, where the call leaves it
     have hρ : ∀ v, callRen fn.params (m.nv :: zs ++ cs.map (·.1)) (envMem m env).nv v ≠ m.nv := by
@@ -3127,55 +3220,26 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     have hMr : ∀ v E0, Γ v = some E0 → E0.mode = .rootb →
         ∀ d ∈ mutNames Γ (c :: zs), hits d.kind.bound false d.root E0 = false := by
       intro v E0 hv hrbv d hd
-      obtain ⟨_, _, hF, _, _, hnh⟩ := hnf d hd
+      obtain ⟨_, _, hF, _, _, hnh, hpinR⟩ := hnf d hd
       have hanch := hi.anch v E0 hv hrbv (by simp [Stmt.spine])
-      obtain ⟨hdn, hbd⟩ := List.mem_filter.mp hd
-      have hb' : d.kind.bound ≠ .none := by simpa using hbd
-      have hbr : d.kind.bound ≠ .replace := by
-        simp only [argNames, List.mem_flatMap] at hdn
-        obtain ⟨a, ha, hda⟩ := hdn
-        split at hda
-        · simp at hda
-        · rename_i hnt
-          have hdv := (List.mem_filter.mp hda).1
-          rcases List.mem_cons.mp ha with rfl | ha
-          · rw [hae] at hdv
-            obtain ⟨r, kk⟩ := d
-            cases kk with
-            | name b t =>
-              obtain ⟨_, _, _, _, _, _, hcb, _⟩ := hi.names _ Ec hc hlc (Or.inl hnint) _ hdv b t rfl
-              rcases hcb with h' | ⟨h', _⟩
-              · exact absurd h' hb'
-              · exact h'
-            | _ => exact absurd rfl hb'
-          · obtain ⟨i, hiz, rfl⟩ := mem_args ha
-            have hil : i + 1 < sig.params.length := by rw [hsl]; omega
-            obtain ⟨Ea, hEa, hla, _⟩ := hargs (i + 1) hil
-            simp only [List.getD_cons_succ] at hEa
-            have hae' : argE Γ (zs.getD i 0) = Ea := by unfold argE; rw [hEa]; rfl
-            rw [hae'] at hdv hnt
-            obtain ⟨r, kk⟩ := d
-            cases kk with
-            | name b t =>
-              obtain ⟨_, _, _, _, _, _, hcb, _⟩ := hi.names _ Ea hEa hla (Or.inl hnt) _ hdv b t rfl
-              rcases hcb with h' | ⟨h', _⟩
-              · exact absurd h' hb'
-              · exact h'
-            | _ => exact absurd rfl hb'
       exact RSetup.hits_false_of (fun d' hd' hr' => by
         by_cases hb0 : d'.kind.bound = .none
         · rcases hanch d' hd' hb0 with h' | ⟨hha, _⟩
           · exact absurd (hr' ▸ h') hF
           · -- AGORA-937 (B3): the call's by-name change spares a held view (`NamesFree`)
             exact hnh v E0 hv hrbv d' hd' hr' hha
-        · exact RSetup.kills_isName hbr _ (RSetup.isName_of_bound hb0))
+        · -- AGORA-1095: a name that may replace its binding pins no borrowed
+          -- parameter (`NamesFree`); any other spares every name
+          by_cases hbr : d.kind.bound = .replace
+          · exact absurd hr' (hpinR hbr v E0 hv hrbv d' hd' hb0)
+          · exact RSetup.kills_isName hbr _ (RSetup.isName_of_bound hb0))
     have hcapW : ∀ ci ∈ cs, ∃ Ev, Γ ci.1 = some Ev ∧ Ev.vdeps = [] ∧ Ev.mode = .own ∧
         ci.2.2.holdsView = false ∧ (ci.2.1 = .inp ∨ ∃ b, ci.2.1 = .inout b ∧ ci.1 ∉ zs ∧
           (⟨ci.1, .name b ci.2.2⟩ : Dep) ∈ mutNames Γ (c :: zs)) := by
       intro ci hci
       obtain ⟨Ev, hEv, _, _, _, hmo, hvd, hvf, hmd⟩ := hcap ci hci
       refine ⟨Ev, hEv, hvd, hmo, hvf, ?_⟩
-      rcases hmd with h' | ⟨b, hb', hbn, _, _⟩
+      rcases hmd with h' | ⟨b, hb', hbn, _⟩
       · exact Or.inl h'
       · obtain ⟨_, hA, _⟩ := pkg_cap_mut hi.toMInv hcT0 hnzs hc hlc htc hslot hci hb' hbn
         exact Or.inr ⟨b, hb', fun h' => hA (List.mem_cons_of_mem _ h'),
