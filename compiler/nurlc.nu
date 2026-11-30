@@ -107407,7 +107407,20 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
     : s op ( nurl_lex_val lex )
     ( nurl_lex_advance lex )
     ( expect lex TT_RPAREN )
+    // The answer must be the type's final layout. A name with no body here
+    // yet reads as 8, a guess, and sets g_tyalign_unknown: refused, not
+    // accepted on the guess. (Struct bodies, a generic instance's included,
+    // are registered before a body that names them is generated, so this
+    // has no known program; it keeps the check from passing on a guess.)
+    : i unk_outer g_tyalign_unknown
+    = g_tyalign_unknown 0
     : i al ( __ty_align ( nurl_llty ty ) )
+    : b unk != 0 g_tyalign_unknown
+    = g_tyalign_unknown | unk_outer g_tyalign_unknown
+    ? unk {
+        ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat ( nurl_str_cat3 ( nurl_str_cat3 `'` op `' keeps its elements where only an alignment of ` ) ( nurl_str_int n ) ( nurl_str_cat3 ` is guaranteed, and the layout of '` ( llvm_to_nurl ty ) `' is not known where it is instantiated` ) )
+        `, so its alignment cannot be checked. Keep such elements in a Vec of the ordinary layout (vec_new, vec_with_cap), whose buffer has the alignment every heap block has.` ) ) }
+    {}
     ? > al n {
         ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat ( nurl_str_cat4 ( nurl_str_cat3 `'` op `' keeps its elements where only an alignment of ` ) ( nurl_str_int n ) ( nurl_str_cat3 ` is guaranteed, and '` ( llvm_to_nurl ty ) `' is aligned to ` ) ( nurl_str_int al ) )
         ` (it holds a SIMD vector): an access there could fault. Keep such elements in a Vec of the ordinary layout (vec_new, vec_with_cap), whose buffer has the alignment every heap block has.` ) ) }
