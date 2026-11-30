@@ -2598,6 +2598,10 @@ unsafe @ agg_field_count i syms s ot → i {
 //  is > 0 once parsing finishes. --no-borrowck and
 //  borrow-clean programs both leave this at 0 so
 //  the bootstrap fixed point is unaffected.
+// T once the compile's last line about them (own_abort_line) is held back
+// for the reports that wait for the module's answer (resolve_unw_refills):
+// main writes it when they are in (AGORA-948).
+: ~ b g_bck_abort_wait F
 
 // Per-function inout-parameter map.
 // `g_fn_inout[fname]` is the space-separated list of 0-based indices
@@ -4789,6 +4793,10 @@ unsafe @ note_unsafe_item s pos s what → v {
 // module's answer to whether the call may panic at all (g_bck `unwpark`,
 // its callee; resolve_unw_refills, agora #939).
 : ~ b g_bck_unw_only F
+// …and T while it asks of every other path at a call whose callee is named:
+// a field an earlier statement took is gone while that call runs, and its
+// report waits for the same answer (AGORA-948).
+: ~ b g_bck_unw_park F
 // The callee gen_call_body resolved (`` for a closure value), and which
 // call it was: the lexer and where the call starts (gen_call asks).
 : ~ s g_unw_cn ``
@@ -63841,7 +63849,7 @@ unsafe @ bck_emit_error s file i line s msg → v {
     // (…and nothing where the core IR's reader decides ownership: own_die.)
     ? == 0 g_walk_owns { ^ v } {}
     // (A report that waits for the module's answer: resolve_unw_refills.)
-    : s __upk ? & g_bck_unw_only != 0 g_bck ( nurl_sym_get g_bck `unwpark` ) ``
+    : s __upk ? & | g_bck_unw_only g_bck_unw_park != 0 g_bck ( nurl_sym_get g_bck `unwpark` ) ``
     ? != 0 ( nurl_str_len __upk ) {
         : s rec ( nurl_str_cat4 ( nurl_str_cat3 __upk `\t` file ) ( nurl_str_cat3 `\t` ( nurl_str_int line ) `\t` ) msg g_bck_err_note )
         = g_bck_err_note ``
@@ -64157,7 +64165,19 @@ unsafe @ bck_emit_error s file i line s msg → v {
                 = uq + uq 1 }
             ( bck_put `unwskip` ufs )
             = g_bck_unw_exit T
-            ( __bck_inout_exit_check st ( bck_field_int rec 3 ) F )
+            // (A field an earlier statement took is gone while this call
+            // runs. Whether the call may panic is the module's answer, as
+            // for the refill: the report waits behind its callee, where it
+            // is named. A closure value's is answered here: it may.
+            // AGORA-948.)
+            : s ucn ( bck_field rec 5 )
+            ? != 0 ( nurl_str_len ucn ) {
+                ( bck_put `unwpark` ucn )
+                = g_bck_unw_park T
+                ( __bck_inout_exit_check st ( bck_field_int rec 3 ) F )
+                = g_bck_unw_park F
+                ( bck_put `unwpark` `` )
+            } { ( __bck_inout_exit_check st ( bck_field_int rec 3 ) F ) }
             ? != 0 ( nurl_str_len ufs ) {
                 ( bck_put `unwpark` ( bck_field rec 5 ) )
                 = g_bck_unw_only T
@@ -64254,18 +64274,12 @@ unsafe @ bck_emit_error s file i line s msg → v {
 // At a `unw` row: the fields of `inout` parameters the statement's calls
 // have taken so far (its x6, `callee|id|k …`, each a `sink` argument by
 // that callee's summary) are gone while this call runs. Asked of the exit
-// check on their own, as gone. The call's own take waits for the module's
-// answer to whether the call may panic (parked behind its callee,
-// resolve_unw_refills); one an earlier call of the statement made is
-// reported as a field taken before any call that may unwind is, agora #939.
+// check on their own, as gone. Their report waits for the module's answer
+// to whether this call may panic (parked behind its callee,
+// resolve_unw_refills): the call's own take (agora #939), and one an
+// earlier call of the statement made (AGORA-948).
 @ __bck_unw_takes s st s rec s u6 → v {
     : s cn ( bck_field rec 5 )
-    ( __bck_unw_takes_by st rec u6 cn T )
-    ( __bck_unw_takes_by st rec u6 cn F )
-}
-
-// …the ones `own` (taken by callee `cn`) or the others.
-@ __bck_unw_takes_by s st s rec s u6 s cn b own → v {
     : ~ s rest ( nurl_str_cat u6 `` )
     : i line ( bck_field_int rec 3 )
     : ~ s st2 ( nurl_str_cat st `` )
@@ -64278,8 +64292,7 @@ unsafe @ bck_emit_error s file i line s msg → v {
         : i b2 ( nurl_str_find r1 `|` )
         : s ids ( nurl_str_slice r1 0 b2 )
         : i id ( nurl_str_to_int ids )
-        : b mine & != 0 ( nurl_str_len cn ) ( seq cal cn )
-        ? & & & == mine own >= id 0 != id ( bck_path_root id ) ( nurl_sym_has_word g_fn_sink cal ( nurl_str_slice r1 + b2 1 - - ( nurl_str_len r1 ) b2 1 ) ) {
+        ? & & >= id 0 != id ( bck_path_root id ) ( nurl_sym_has_word g_fn_sink cal ( nurl_str_slice r1 + b2 1 - - ( nurl_str_len r1 ) b2 1 ) ) {
             = st2 ( bck_st_set st2 id BCK_MOVED )
             ( bck_add_word_once `fmv` ids )
             = g_bck_fmv_any 1
@@ -64290,12 +64303,12 @@ unsafe @ bck_emit_error s file i line s msg → v {
     }
     ? == 0 ( nurl_str_len took ) { ^ v } {}
     ( bck_put `unwskip` took )
-    // (A take by this row's own callee waits for the module's answer on
-    // it. One by an earlier call of the statement that has finished is
-    // reported at once, as a field taken by an earlier statement is at any
-    // call that may unwind (agora #929): both ask the panic graph only once
-    // AGORA-948 makes that rule precise for every taken field.)
-    ( bck_put `unwpark` ? | own g_bck_unw_dtor cn `` )
+    // (Each waits for the module's answer on this row's callee, where it is
+    // named: a take by that callee itself (agora #939), and one by an
+    // earlier call of the statement that has finished, `( add ( take . h buf
+    // ) ( next k ) )` at `next` (AGORA-948). A closure value's, `` here, is
+    // answered at once: it may panic.)
+    ( bck_put `unwpark` cn )
     = g_bck_unw_exit T
     = g_bck_unw_only T
     = g_bck_unw_take T
@@ -64350,7 +64363,7 @@ unsafe @ bck_emit_error s file i line s msg → v {
     // callee it waits on: it may not stand, and neither the report at the
     // function's end nor one parked behind another call on the line must be
     // taken for it, agora #939.)
-    : s tag ( nurl_str_cat4 ? g_bck_unw_only ( nurl_str_cat3 `iu:` ( nurl_sym_get g_bck `unwpark` ) `:` ) `ix:` ( nurl_str_int at ) `:` ( nurl_str_int pid ) )
+    : s tag ( nurl_str_cat4 ? | g_bck_unw_only g_bck_unw_park ( nurl_str_cat3 `iu:` ( nurl_sym_get g_bck `unwpark` ) `:` ) `ix:` ( nurl_str_int at ) `:` ( nurl_str_int pid ) )
     : s ws ( nurl_sym_get g_bck `warnset` )
     ? ( str_contains_word ws tag ) { ^ v } {}
     ( bck_put `warnset` ? == 0 ( nurl_str_len ws ) ( nurl_str_cat tag `` ) ( nurl_str_cat3 ws ` ` tag ) )
@@ -125514,8 +125527,12 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
                 ( nurl_eprintln g_unsafe_list )
             }
         } {}
+        // (While reports wait for the module's answer, resolve_unw_refills,
+        // the last line waits with them: main writes it once they are in,
+        // with every violation counted. AGORA-948.)
+        ? != 0 ( nurl_sym_len g_pending_impl `unwrefill` ) { = g_bck_abort_wait T } {}
         ? > g_bck_errors 0
-        { ( nurl_eprintln ( own_abort_line g_bck_errors ` borrow-checker violation` ) )
+        { ? ! g_bck_abort_wait { ( nurl_eprintln ( own_abort_line g_bck_errors ` borrow-checker violation` ) ) } {}
             = compile_error 1 }
         {}
     } {}
@@ -125909,6 +125926,9 @@ unsafe @ main → i {
         ( dce_unw_resolve __mod )
         ? > g_bck_errors 0 { = compile_error 1 } {}
     } {}
+    // (The walk's last line, held back for those reports: a compile they
+    // refuse ends with it as any other refused compile does.)
+    ? & g_bck_abort_wait > g_bck_errors 0 { ( nurl_eprintln ( own_abort_line g_bck_errors ` borrow-checker violation` ) ) } {}
     // Every function this compile will ever emit is now in the buffer:
     // close it and write out the part `main` can reach.
     ? | check_only != compile_error 0 {
