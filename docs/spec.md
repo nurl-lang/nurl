@@ -2962,6 +2962,12 @@ shapes stay legal because each is freshly owned every iteration: freeing
 the loop element, freeing a binding declared inside the body, and freeing
 an outer binding the body re-binds before the next read.
 
+A loop that frees its element, or hands it or a part of it to a call that
+takes it, takes over the container it iterates: the container must be one
+the function owns outright, nothing reads it inside the loop, and it is
+moved when the loop ends ([`docs/MEMORY.md` §2.5](MEMORY.md), *A loop that
+moves its elements out*).
+
 ### 9.7 Interprocedural escape
 
 A stack reference can escape not only directly (§9.3) but through a
