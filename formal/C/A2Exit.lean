@@ -656,8 +656,8 @@ def withElemPreXT (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : L
     match T.get v with
     | some Ev =>
       if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ Ev.mode = .own ∧ v ∉ s.vars then
-        if checkExpr2 T.get i && noPinT v T && dtorSafeB D T.get .replace false v then
-          match RT (T.map (killE .replace false v)) F (.pop v) with
+        if checkExpr2 T.get i && noPinT v T && dtorSafeT T .replace false v then
+          match RT (killT .replace false v T) F (.pop v) with
           | some (E, T1) => if E.ty.dtorFree then some (.inr (T1.set x (some E))) else none
           | none => none
         else none
@@ -671,7 +671,7 @@ def withElemPreXT (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : L
 def oblGiveT (D : List Var) (F : List Var) (v x : Var) : OblT → Option OblT
   | [] => some []
   | (n, T) :: rest =>
-    match pushBT D T.get F v x with
+    match pushBT T F v x with
     | some TΔ =>
       if noIdxB D TΔ.get v then
         match exitScopeTree TΔ x with
@@ -719,7 +719,7 @@ theorem oblGiveT_sound {D F : List Var} {v x : Var} (hv : v ∈ D) (hx : x ∈ D
     (AGORA-1058) at every exit that leaves the body (`oblGiveT`). -/
 def withElemPostXT (D : List Var) (F : List Var) (v x : Var) : Option XRT → Option XRT
   | some rs =>
-    match pushBT D rs.Δ.get F v x with
+    match pushBT rs.Δ F v x with
     | some TΔ =>
       if noIdxB D TΔ.get v then
         match exitScopeTree TΔ x with
@@ -1358,8 +1358,8 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
                             simp only [Option.some.injEq] at h; subst h
                             have hvD : v ∈ D := hD v (by simp [Stmt.vars])
                             have hxD : x ∈ D := hD x (by simp [Stmt.vars])
-                            have hkm : (T.map (killE .replace false v)).get = kill .replace false v T.get := map_killE_get
-                            obtain ⟨hrt, hs1⟩ := hRT (T.map (killE .replace false v)) F (.pop v) E T1'
+                            have hkm : (killT .replace false v T).get = kill .replace false v T.get := killT_get
+                            obtain ⟨hrt, hs1⟩ := hRT (killT .replace false v T) F (.pop v) E T1'
                               (by rw [hkm]; exact supported2_kill hs .replace false v)
                               (fun w hw => by simp [Rhs.vars] at hw; subst hw; exact hvD) hpop
                             rw [hkm] at hrt
@@ -1376,7 +1376,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
                             rw [hset] at t1
                             rw [hΔ]
                             exact .withElem hsrc hx hF hEv hm (checkExpr2_sound hi) (noPinT_sound hnp)
-                              (dtorSafeB_sound hs hds) hrt t1 t2 (noIdxB_sound s2 hnx) he hvs hdf
+                              (dtorSafeT_sound hds) hrt t1 t2 (noIdxB_sound s2 hnx) he hvs hdf
                           · cases h
                         · cases h
                       · cases h

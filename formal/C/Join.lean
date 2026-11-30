@@ -218,9 +218,9 @@ theorem weaker_self1 {D : List Var} {Γ : Ctx} (hs : Supported Γ D) (h : ctxWFB
     ctxWFB_sound hs h⟩
 
 /-- The context a statement starts from, read into a table over `D`, its
-    duplicates dropped if that changes it and keeps it well formed. As A2's
-    `settleL2`, it is a `List` the checker reads through `ctxOfTbl`, so it
-    is built once. -/
+    duplicates dropped if that changes it and keeps it well formed. The
+    checker reads it through `ctxOfTbl`, so it is built once. (A2's checker
+    settles on the context's tree itself: `settleT`.) -/
 def settleL1 (D vs : List Var) (Γ : Ctx) : CtxT Entry :=
   if dupsAt1 vs Γ then
     let L := dedupTbl1 D vs Γ

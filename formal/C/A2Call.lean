@@ -311,10 +311,10 @@ def callPostAuxT (Γ0 : Ctx) (fn : Fn) (args : List Var) :
     List (PMode × Ty) → List Var → Nat → CtxT Entry → CtxT Entry
   | (.sink, _) :: ps, a :: as, i, T =>
       callPostAuxT Γ0 fn args ps as (i + 1)
-        ((T.map (killE .replace false a)).set a (some { argE Γ0 a with live := false, dtor := false }))
+        ((killT .replace false a T).set a (some { argE Γ0 a with live := false, dtor := false }))
   | (.inout b, t) :: ps, a :: as, i, T =>
       callPostAuxT Γ0 fn args ps as (i + 1)
-        ((T.map (killE b t.elem.holdsView a)).set a
+        ((killT b t.elem.holdsView a T).set a
           (some { argE Γ0 a with heldFresh := (if t.holdsView then false else (argE Γ0 a).heldFresh), held := if t.holdsView then
               (argE Γ0 a).held ++ outHeld Γ0 fn args i ++ heldOfArgs Γ0 args else (argE Γ0 a).held }))
   | (.inp, _) :: ps, _ :: as, i, T => callPostAuxT Γ0 fn args ps as (i + 1) T
@@ -336,23 +336,10 @@ theorem callPostAuxT_get (Γ0 : Ctx) (fn : Fn) (args : List Var) :
       | inp => exact ih as (i + 1) T
       | sink =>
         simp only [callPostAuxT, callPostAux]
-        rw [ih, set_get_eq_upd, map_killE_get]; rfl
+        rw [ih, set_get_eq_upd, killT_get]; rfl
       | inout b =>
         simp only [callPostAuxT, callPostAux]
-        rw [ih, set_get_eq_upd, map_killE_get]; rfl
-
-/-- `killNames` on the tree: one map of it for each name a closure may change. -/
-def killNamesT (ds : List Dep) (T : CtxT Entry) : CtxT Entry :=
-  ds.foldr (fun d T => T.map (killE d.kind.bound false d.root)) T
-
-theorem killNamesT_get (ds : List Dep) (T : CtxT Entry) :
-    (killNamesT ds T).get = killNames ds T.get := by
-  induction ds with
-  | nil => rfl
-  | cons d ds ih =>
-    simp only [killNamesT, killNames, List.foldr_cons]
-    rw [map_killE_get]
-    exact congrArg _ ih
+        rw [ih, set_get_eq_upd, killT_get]; rfl
 
 /-- The context after the call, on the tree. -/
 def callPostT (T : CtxT Entry) (fn : Fn) (args : List Var) : CtxT Entry :=
