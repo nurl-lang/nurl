@@ -59,6 +59,8 @@ $ `stdlib/std/path.nu`
 $ `stdlib/ext/sqlite.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/time.nu`
 
 : AgStore {
     String path
@@ -590,6 +592,308 @@ $ `stdlib/ext/json.nu`
 
 @ _ag_rollback Database db → v {
     ?? ( sqlite_exec db `ROLLBACK` ) { T _ → {} F _ → {} }
+}
+
+// ── Counts gathered in memory (AGORA-920) ─────────────────────────────
+//
+// Every MCP call adds to `usage`. That was a write transaction of its own,
+// so even a read-only call (whoami, an empty brief, each `wait`) took the
+// file's one writer. Signed in, that writer is shared by every repository
+// of an organisation, and a busy timeout dropped the count. The counts are
+// gathered here instead, one row per (file, day, repo, agent, op), and
+// ag_pending_flush writes them in one transaction per file: every
+// AG_PENDING_FLUSH_S seconds from the server's flusher, at exit, and before
+// the usage rows are read, so what is read is exact. Every flush passes
+// one gate (g_ag_flush_gate), so a flush that returns has seen every
+// earlier batch committed or put back: none is still in flight on another
+// thread. A failed write puts the rows back; a crash loses at most the
+// last few seconds of counts. (A note's `touched` is not gathered: the
+// expiry sweep of another process sharing the file must see a read at
+// once. ag_note_touch throttles it instead, as `seen` is.)
+
+: i AG_PENDING_FLUSH_S 5
+
+// A row's key is its fields joined by newlines (none of them holds one):
+// file, day, repo, agent, op.
+: AgPending {
+    ( Vec String ) ukey
+    ( Vec i ) ucalls
+    ( Vec i ) uin
+    ( Vec i ) uout
+}
+
+@ __ag_pending_new → AgPending {
+    ^ @ AgPending { ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+}
+
+// Held for the whole of a flush (its value counts them).
+@ __ag_flush_gate_blank → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+: ( Locked i ) g_ag_flush_gate ( __ag_flush_gate_blank )
+
+@ __ag_pending_blank → ( Locked AgPending ) { ^ ( locked_new [AgPending] ( __ag_pending_new ) ) }
+
+: ( Locked AgPending ) g_ag_pending ( __ag_pending_blank )
+
+// The newline-joined key of `fields`.
+@ __ag_pend_key ( Vec String ) fields → String {
+    : String k ( string_new )
+    : i n ( vec_len [String] fields )
+    : ~ i j 0
+    ~ < j n {
+        ? > j 0 { ( string_push_str k `\n` ) } {}
+        ?? ( vec_get [String] fields j ) { T f → { ( string_push_str k ( string_data f ) ) } F _ → {} }
+        = j + j 1
+    }
+    ^ k
+}
+
+// Does `v` hold a newline?
+@ __ag_has_nl s v → b { ^ >= ( nurl_str_find v `\n` ) 0 }
+
+// Where `key` is in `keys`, or -1.
+@ __ag_pend_find ( Vec String ) keys String key → i {
+    : i n ( vec_len [String] keys )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] keys k ) {
+            T x → { ? ( string_eq x key ) { ^ k } {} }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ -1
+}
+
+// `calls` calls with their bytes, added to the row of `key`.
+@ __ag_pend_usage AgPending p String key i calls i bytes_in i bytes_out → v {
+    : i at ( __ag_pend_find . p ukey key )
+    ? < at 0 {
+        ( vec_push [String] . p ukey key )
+        ( vec_push [i] . p ucalls calls )
+        ( vec_push [i] . p uin bytes_in )
+        ( vec_push [i] . p uout bytes_out )
+    } {
+        : i c ?? ( vec_get [i] . p ucalls at ) { T x → x F _ → 0 }
+        : i bi ?? ( vec_get [i] . p uin at ) { T x → x F _ → 0 }
+        : i bo ?? ( vec_get [i] . p uout at ) { T x → x F _ → 0 }
+        : b _c ( vec_set [i] . p ucalls at + c calls )
+        : b _i ( vec_set [i] . p uin at + bi bytes_in )
+        : b _o ( vec_set [i] . p uout at + bo bytes_out )
+    }
+}
+
+// Add one call's bytes to its row (written at the next flush). A row's
+// key joins its fields with newlines, so a field that holds one (a file
+// path or a repository key from outside) is written at once instead: it
+// never enters the buffer to shift the fields after it.
+@ ag_usage_add AgStore st s repo s agent s op i day i bytes_in i bytes_out → b {
+    ? | | ( __ag_has_nl ( string_data . st path ) ) ( __ag_has_nl repo ) | ( __ag_has_nl agent ) ( __ag_has_nl op ) {
+        ?? ( _ag_conn st ) {
+            F _ → { ^ F }
+            T db → { ^ ( __ag_usage_write db repo agent op day 1 bytes_in bytes_out ) }
+        }
+    } {}
+    : ( Vec String ) f ( vec_new [String] )
+    ( vec_push [String] f ( string_from ( string_data . st path ) ) )
+    : String d ( string_new )
+    ( string_push_int d day )
+    ( vec_push [String] f d )
+    ( vec_push [String] f ( string_from repo ) )
+    ( vec_push [String] f ( string_from agent ) )
+    ( vec_push [String] f ( string_from op ) )
+    : String key ( __ag_pend_key f )
+    : AgPending p ( locked_take [AgPending] g_ag_pending )
+    ( __ag_pend_usage p key 1 bytes_in bytes_out )
+    ( locked_restore [AgPending] g_ag_pending p )
+    ^ T
+}
+
+// The rows of the file at `path` ('' = every file) taken out of the
+// buffer, the rest left in it.
+@ __ag_pending_take s path → AgPending {
+    : AgPending p ( locked_take [AgPending] g_ag_pending )
+    : AgPending out ( __ag_pending_new )
+    : AgPending keep ( __ag_pending_new )
+    : String prefix ( string_from path )
+    ( string_push_str prefix `\n` )
+    : b all == 0 ( nurl_str_len path )
+    : i nu ( vec_len [String] . p ukey )
+    : ~ i k 0
+    ~ < k nu {
+        ?? ( vec_get [String] . p ukey k ) {
+            T key → {
+                : i c ?? ( vec_get [i] . p ucalls k ) { T x → x F _ → 0 }
+                : i bi ?? ( vec_get [i] . p uin k ) { T x → x F _ → 0 }
+                : i bo ?? ( vec_get [i] . p uout k ) { T x → x F _ → 0 }
+                ? | all ( string_starts_with key ( string_data prefix ) ) {
+                    ( __ag_pend_usage out ( string_clone key ) c bi bo )
+                } { ( __ag_pend_usage keep ( string_clone key ) c bi bo ) }
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ( locked_restore [AgPending] g_ag_pending keep )
+    ^ out
+}
+
+// The rows of `q` whose key starts with `prefix` ('' = all), added to `p`.
+@ __ag_pending_add AgPending p AgPending q s prefix → v {
+    : i nu ( vec_len [String] . q ukey )
+    : ~ i k 0
+    ~ < k nu {
+        ?? ( vec_get [String] . q ukey k ) {
+            T key → {
+                ? | == 0 ( nurl_str_len prefix ) ( string_starts_with key prefix ) {
+                    : i c ?? ( vec_get [i] . q ucalls k ) { T x → x F _ → 0 }
+                    : i bi ?? ( vec_get [i] . q uin k ) { T x → x F _ → 0 }
+                    : i bo ?? ( vec_get [i] . q uout k ) { T x → x F _ → 0 }
+                    ( __ag_pend_usage p ( string_clone key ) c bi bo )
+                } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+}
+
+// The rows of `q` belonging to the file at `path` ('' = all), back into
+// the buffer: a flush could not write them.
+@ __ag_pending_put_back AgPending q s path → v {
+    : String prefix ( string_from path )
+    ? > ( nurl_str_len path ) 0 { ( string_push_str prefix `\n` ) } {}
+    : AgPending p ( locked_take [AgPending] g_ag_pending )
+    ( __ag_pending_add p q ( string_data prefix ) )
+    ( locked_restore [AgPending] g_ag_pending p )
+}
+
+// One usage row's deltas, upserted.
+@ __ag_usage_write Database db s repo s agent s op i day i calls i bytes_in i bytes_out → b {
+    ?? ( sqlite_prepare db `INSERT INTO usage (day, repo, agent, op, calls, bytes_in, bytes_out) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (day, repo, agent, op) DO UPDATE SET calls = calls + excluded.calls, bytes_in = bytes_in + excluded.bytes_in, bytes_out = bytes_out + excluded.bytes_out` ) {
+        F _ → { ^ F }
+        T q → {
+            ( _ag_bind_i q 1 day )
+            ( _ag_bind_s q 2 repo )
+            ( _ag_bind_s q 3 agent )
+            ( _ag_bind_s q 4 op )
+            ( _ag_bind_i q 5 calls )
+            ( _ag_bind_i q 6 bytes_in )
+            ( _ag_bind_i q 7 bytes_out )
+            ^ ( _ag_run q )
+        }
+    }
+}
+
+// Write the rows of `q` that belong to the file of `st` (through its
+// connection when it holds one), in one transaction. F: nothing was
+// written.
+@ __ag_pending_write_file AgStore st AgPending q → b {
+    : String prefix ( string_from ( string_data . st path ) )
+    ( string_push_str prefix `\n` )
+    ?? ( _ag_conn st ) {
+        F _ → { ^ F }
+        T db → {
+            ? ( _ag_begin db ) {} { ^ F }
+            : ~ b ok T
+            : i nu ( vec_len [String] . q ukey )
+            : ~ i k 0
+            ~ & ok < k nu {
+                ?? ( vec_get [String] . q ukey k ) {
+                    T key → {
+                        ? ( string_starts_with key ( string_data prefix ) ) {
+                            : ( Vec String ) f ( string_split key `\n` )
+                            : i day ?? ( vec_get [String] f 1 ) { T d → ?? ( string_to_int d ) { T x → x F _ → 0 } F _ → 0 }
+                            : String repo ?? ( vec_get [String] f 2 ) { T x → ( string_clone x ) F _ → ( string_new ) }
+                            : String agent ?? ( vec_get [String] f 3 ) { T x → ( string_clone x ) F _ → ( string_new ) }
+                            : String op ?? ( vec_get [String] f 4 ) { T x → ( string_clone x ) F _ → ( string_new ) }
+                            : i c ?? ( vec_get [i] . q ucalls k ) { T x → x F _ → 0 }
+                            : i bi ?? ( vec_get [i] . q uin k ) { T x → x F _ → 0 }
+                            : i bo ?? ( vec_get [i] . q uout k ) { T x → x F _ → 0 }
+                            = ok ( __ag_usage_write db ( string_data repo ) ( string_data agent ) ( string_data op ) day c bi bo )
+                        } {}
+                    }
+                    F _ → {}
+                }
+                = k + k 1
+            }
+            ? ok { = ok ( _ag_commit db ) } {}
+            ? ok {} { ( _ag_rollback db ) }
+            ^ ok
+        }
+    }
+}
+
+// The file a key names: the part before its first newline.
+@ __ag_pend_path String key → String {
+    ?? ( string_index_of key `\n` ) {
+        T at → { ^ ( string_substr key 0 at ) }
+        F _ → { ^ ( string_clone key ) }
+    }
+}
+
+// Write what is gathered for the file of `st` (ag_pending_flush) or for
+// every file (ag_pending_flush_all), one transaction per file. What a file
+// could not take goes back into the buffer for the next flush. Both hold
+// the flush gate throughout, so a flush that returns leaves no batch in
+// flight on another thread: an empty buffer then means every earlier
+// count is in the file or back in the buffer.
+@ ag_pending_flush AgStore st → v {
+    : i g ( locked_take [i] g_ag_flush_gate )
+    : AgPending q ( __ag_pending_take ( string_data . st path ) )
+    ? > ( vec_len [String] . q ukey ) 0 {
+        ? ( __ag_pending_write_file st q ) {} { ( __ag_pending_put_back q `` ) }
+    } {}
+    ( locked_restore [i] g_ag_flush_gate + g 1 )
+}
+
+@ ag_pending_flush_all → v {
+    : i g ( locked_take [i] g_ag_flush_gate )
+    : AgPending q ( __ag_pending_take `` )
+    // The files named, each once.
+    : ( Vec String ) files ( vec_new [String] )
+    : i nu ( vec_len [String] . q ukey )
+    : ~ i k 0
+    ~ < k nu {
+        ?? ( vec_get [String] . q ukey k ) {
+            T key → {
+                : String fp ( __ag_pend_path key )
+                ? < ( __ag_pend_find files fp ) 0 { ( vec_push [String] files fp ) } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    : i nf ( vec_len [String] files )
+    = k 0
+    ~ < k nf {
+        ?? ( vec_get [String] files k ) {
+            T fp → {
+                : AgStore fst @ AgStore { ( string_clone fp ) T @ ?Database { F } }
+                ? ( __ag_pending_write_file fst q ) {} { ( __ag_pending_put_back q ( string_data fp ) ) }
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ( locked_restore [i] g_ag_flush_gate + g 1 )
+}
+
+// The server's flusher: the gathered counts written every
+// AG_PENDING_FLUSH_S seconds, for as long as the process runs.
+@ __ag_pending_flusher → v {
+    ~ T {
+        ( sleep_ms * AG_PENDING_FLUSH_S 1000 )
+        ( ag_pending_flush_all )
+    }
+}
+
+// Start the flusher (a server or a stdio process; once).
+@ ag_pending_start → b {
+    ?? ( thread_spawn \ → v { ( __ag_pending_flusher ) } ) {
+        T t → { ( thread_detach t ) ^ T }
+        F _ → { ^ F }
+    }
 }
 
 // `'@' || agent` — the agent's mailbox channel.
@@ -1842,16 +2146,28 @@ $ `stdlib/ext/json.nu`
 }
 
 // A note was read: its expiry clock starts again (its rev does not move).
-@ ag_note_touch AgStore st s project s key i now → v {
+// `touched` is what the read found (AgNote's). The write is made only when
+// that is AG_TOUCH_GRANULE or more old, as `seen` is (AG_SEEN_GRANULE): a
+// note read again and again writes once an hour, not on every read. It is
+// made at once, not gathered with the usage counts, because the expiry
+// sweep of any process sharing the file must see it. A note's expiry is
+// whole days, so `touched` an hour behind expires nothing a read kept.
+: i AG_TOUCH_GRANULE 3600
+
+@ ag_note_touch AgStore st s project s key i touched i now → v {
+    ? < - now touched AG_TOUCH_GRANULE { ^ v } {}
     ?? ( _ag_conn st ) {
         F _ → {}
         T db → {
-            ?? ( sqlite_prepare db `UPDATE notes SET touched = ?3 WHERE project = ?1 AND key = ?2` ) {
+            // (The hour is asked of the stored value too: two reads that
+            // found the same old `touched` write it once.)
+            ?? ( sqlite_prepare db `UPDATE notes SET touched = ?3 WHERE project = ?1 AND key = ?2 AND touched <= ?4` ) {
                 F _ → {}
                 T q → {
                     ( _ag_bind_s q 1 project )
                     ( _ag_bind_s q 2 key )
                     ( _ag_bind_i q 3 now )
+                    ( _ag_bind_i q 4 - now AG_TOUCH_GRANULE )
                     ( _ag_run q )
                 }
             }
@@ -2243,29 +2559,6 @@ $ `stdlib/ext/json.nu`
     i bytes_out
 }
 
-// Add one call's bytes to its row (made on first use).
-@ ag_usage_add AgStore st s repo s agent s op i day i bytes_in i bytes_out → b {
-    : ~ b ok F
-    ?? ( _ag_conn st ) {
-        F _ → {}
-        T db → {
-            ?? ( sqlite_prepare db `INSERT INTO usage (day, repo, agent, op, calls, bytes_in, bytes_out) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6) ON CONFLICT (day, repo, agent, op) DO UPDATE SET calls = calls + 1, bytes_in = bytes_in + excluded.bytes_in, bytes_out = bytes_out + excluded.bytes_out` ) {
-                F _ → {}
-                T q → {
-                    ( _ag_bind_i q 1 day )
-                    ( _ag_bind_s q 2 repo )
-                    ( _ag_bind_s q 3 agent )
-                    ( _ag_bind_s q 4 op )
-                    ( _ag_bind_i q 5 bytes_in )
-                    ( _ag_bind_i q 6 bytes_out )
-                    = ok ( _ag_run q )
-                }
-            }
-        }
-    }
-    ^ ok
-}
-
 // The columns a grouping keeps; the others read '' / 0.
 @ __ag_usage_cols s by → s {
     ? != 0 ( nurl_str_eq by `repo` ) { ^ `repo, '', '', 0` } {}
@@ -2287,6 +2580,8 @@ $ `stdlib/ext/json.nu`
 // agent `agent` ('' = any), summed `by` repo | agent | op | day | total —
 // largest first (by day: oldest first). At most 500 rows.
 @ ag_usage_rows AgStore st s by i since s repo s agent → ( Vec AgUsage ) {
+    // (What is gathered is written first: the rows read are exact.)
+    ( ag_pending_flush st )
     : ( Vec AgUsage ) out ( vec_new [AgUsage] )
     : String sql ( string_from `SELECT ` )
     ( string_push_str sql ( __ag_usage_cols by ) )
