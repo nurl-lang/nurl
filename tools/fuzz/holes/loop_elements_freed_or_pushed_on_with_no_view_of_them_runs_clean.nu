@@ -1,6 +1,6 @@
-// loop_elements_freed_or_pushed_on_with_no_view_of_them_runs_clean: agora #490 — a loop that frees one element and pushes the others into another Vec, no view of them live; both Vecs read after
-// Control for agora #490: moving a loop's element out is refused nowhere; only a borrow of the container's elements read after it is.
-// map: §2.5 | A2 | runs-clean | - | agora #490: a loop that frees one element and pushes the others into another Vec, no view of them live; both Vecs read after
+// loop_elements_freed_or_pushed_on_with_no_view_of_them_runs_clean: agora #490 — a loop that frees one element and pushes the others into another Vec, no view of them live; the other Vec read after
+// Control for agora #490: a loop over a Vec this function owns may move its elements out. (AGORA-1073: the loop takes that Vec over, so it is not read again; the read of `t` this guard ended with is refused: the probe rc_loop_element_handed_to_a_sink_then_read.)
+// map: §2.5 | A2 | runs-clean | - | agora #490: a loop that frees one element and pushes the others into another Vec, no view of them live; the other Vec read after
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
@@ -12,6 +12,5 @@ $ `stdlib/core/vec.nu`
     : ~ i n 0
     ~ x t { ? == n 0 { ( string_free x ) } { ( vec_push [String] u x ) } = n + n 1 }
     ~ y u { ( nurl_println ( string_data y ) ) }
-    ( nurl_println ( string_data ( vec_at [String] t 0 ) ) )
     ^ 0
 }

@@ -1,0 +1,15 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_loop_moves_elements_out.nu:24:5: error: 'x' is the element a '~' loop is at, and here it, or a part of it, is handed to a call that takes it: that moves it out of 'q', which keeps an emptied element. A loop may move its elements out only of a value this function owns - a local it bound or a 'sink' parameter, whole or a field of it - and then takes that value over: nothing reads it again before it is given a new value. 'q' is not such a value (a borrowed or 'inout' parameter, a capture, a global, another binding's borrow, an enclosing loop's element, or what a call lent), so its holder would read or write that element through a null handle. Hand the call a copy, ( mem_dup x ), and keep the element; or make the container this function's own first - take it as a 'sink' parameter, or take a field with a sink and give the field a new value - and loop over that.
+    ~ x q { ( eat x ) }
+    ^
+compiler/tests/diag_loop_moves_elements_out.nu:28:5: error: 'x' is the element a '~' loop is at, and here it, or a part of it, is handed to a call that takes it: that moves it out of '. b items', which keeps an emptied element. A loop may move its elements out only of a value this function owns - a local it bound or a 'sink' parameter, whole or a field of it - and then takes that value over: nothing reads it again before it is given a new value. '. b items' is not such a value (a borrowed or 'inout' parameter, a capture, a global, another binding's borrow, an enclosing loop's element, or what a call lent), so its holder would read or write that element through a null handle. Hand the call a copy, ( mem_dup x ), and keep the element; or make the container this function's own first - take it as a 'sink' parameter, or take a field with a sink and give the field a new value - and loop over that.
+    ~ x . b items { ( string_free x ) }
+    ^
+compiler/tests/diag_loop_moves_elements_out.nu:36:9: error: 't' is read here, inside the '~' loop over it that moves its elements out (the element is handed to a call that takes it at line 35). That loop has taken 't' over: the elements it has passed are emptied slots, which read as no value, so only the loop itself may look at it until it is done. Read what you need before the loop, or hand the call a copy of the element, ( mem_dup … ), and keep the container whole.
+        = n + n ( total t )
+        ^
+compiler/tests/diag_loop_moves_elements_out.nu:44:5: error: use of moved value 't' — a heap handle has exactly one owner, and this one was consumed at line 43, when its elements were moved out by the '~' loop over it, which took it over (what is left of it is released where its scope ends; only a new value makes it usable again). After that the binding is dead: free or read the value through whatever owns it now, or rebind this name to a fresh value.
+    ^ ( vec_len [String] t )
+    ^
+error: compilation aborted — 4 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
