@@ -60,7 +60,7 @@ $ `stdlib/core/box.nu`
 
 // runtime client dial (the listen/accept/read/write/close ops are nurlc
 // builtins reached via std/net.nu; only the dial needs an extern decl).
-& `libc` @ nurl_tcp_connect s host i port → i
+& `libc` @ nurl_tcp_connect in s host i port → i
 
 // ── frame types ──────────────────────────────────────────────────
 @ relay_reg → i { ^ 1 }

@@ -42,7 +42,7 @@ $ `stdlib/std/time.nu`  // smtp_date_now
 // runtime.c §18 exports the client-connect primitives. nurl_tcp_close /
 // nurl_tcp_err_kind are nurlc builtins; the two connect calls and the
 // STARTTLS upgrade need `& `libc`` extern declarations.
-& `libc` @ nurl_tcp_connect s host i port → i
+& `libc` @ nurl_tcp_connect in s host i port → i
 
 : | SmtpErr {
     SmtpConnect  // TCP connect failed

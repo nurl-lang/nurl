@@ -51,7 +51,7 @@ $ `stdlib/core/cell.nu`
 
 @ posix_have_dirent → b { ^ != 0 ( nurl_have_posix_dirent ) }
 
-& `c` @ nurl_native_constant s name → i
+& `c` @ nurl_native_constant in s name → i
 
 @ posix_const s name → i { ^ ( nurl_native_constant name ) }
 
@@ -117,7 +117,7 @@ $ `stdlib/core/cell.nu`
 
 // execvp(3): replace the process image. Returns -1 (and sets errno)
 // only on failure — on success it does not return.
-& `c` @ execvp s file in *u argv → i32
+& `c` @ execvp in s file in *u argv → i32
 
 // _exit(2): immediate process termination, no atexit handlers.
 & `c` @ _exit i32 status → v

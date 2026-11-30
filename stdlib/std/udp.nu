@@ -94,7 +94,7 @@ $ `stdlib/std/async_ffi.nu`
 
 // ── Runtime FFI bridge (§18b) ──────────────────────────────────────
 
-& `c` @ nurl_udp_bind s host i port → i
+& `c` @ nurl_udp_bind in s host i port → i
 
 unsafe & `c` @ nurl_udp_connect i handle s host i port → i
 
@@ -138,7 +138,7 @@ unsafe & `c` @ nurl_udp_recv_into i handle *u buf i cap *u addr_out → i
 
 unsafe & `c` @ nurl_udp_send_addr i handle *u buf i n *u addr → i
 
-& `c` @ nurl_udp_addr_resolve s host i port *u addr_out → i
+& `c` @ nurl_udp_addr_resolve in s host i port *u addr_out → i
 
 & `c` @ nurl_udp_addr_format in *u addr → sink s
 

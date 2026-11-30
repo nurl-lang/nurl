@@ -132,6 +132,11 @@ jobs:
       - name: Build and check
         working-directory: formal
         run: ./check.sh
+      # formal/B/COVERAGE.md (AGORA-1072): which functions of the library's
+      # raw code a model in formal/B names. Generated; stale when a model or
+      # the library changed and the list was not written again.
+      - name: The list of what phase B names of the library is current
+        run: python3 tools/formal_b_coverage.py --check
 
   # The one check of this workflow that main can require (AGORA-1070). It
   # runs whatever became of the jobs above and passes only when the proof

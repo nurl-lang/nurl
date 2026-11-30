@@ -1768,21 +1768,105 @@ if [ -s "$PK/a.core" ] && cmp -s "$PK/a.core" "$PK/b.core" && grep -q $'^fn\t.*\
     ok "the core IR names the library's files stdlib/… from any working directory"
 else bad "the core IR names the library's files stdlib/… from any working directory"; diff "$PK/a.core" "$PK/b.core" | head -4; fi
 echo "== 3g. library-boundary summaries (AGORA-1014)"
-# (a) proved-only summaries (vec_push_len): ledger has lib-summary:vec_new__/vec_push__/vec_len__
-#     with [proved] and their B.*_refines theorems; M.safe premises has no lib-summary:* row.
+# (a) proved summaries (vec_push_len): the ledger has lib-summary:vec_new__, vec_push__ and
+#     vec_len__ with [proved], each with the theorem that holds its refinement (a B.Refines
+#     over A2's step, AGORA-1072), and none is a premise of M.safe.
 if python3 - "$TMP/progs/vec_push_len/vec_push_len.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
-want = {"lib-summary:vec_new__", "lib-summary:vec_push__", "lib-summary:vec_len__"}
+proved = {"lib-summary:vec_new__": "B.vec_new_refines", "lib-summary:vec_push__": "B.vec_push_refines",
+          "lib-summary:vec_len__": "B.vec_len_refines"}
 msafe = [c for c in m["claims"] if c["id"] == "M.safe"][0]
-ok = (set(lrows.keys()) == want
-      and all("[proved]" in r["what"] and "B.vec_" in r["vouches"] for r in lrows.values())
-      and not any(p.startswith("lib-summary:") for p in msafe["premises"]))
+ok = (set(lrows.keys()) == set(proved)
+      and all("[proved]" in lrows[k]["what"] and t in lrows[k]["vouches"] and t in lrows[k]["why"]
+              for k, t in proved.items())
+      and not (set(proved) & set(msafe["premises"])))
 sys.exit(0 if ok else 1)
 EOF3
-then ok "lib-summary: proved Vec summaries in ledger, not in M.safe premises"
-else bad "lib-summary: proved Vec summaries in ledger, not in M.safe premises"; fi
+then ok "lib-summary: the proved Vec summaries in the ledger with their theorems, none in M.safe's premises"
+else bad "lib-summary: the proved Vec summaries in the ledger with their theorems, none in M.safe's premises"; fi
+# (a1) proved summaries of three kinds (chan_string_sent_and_received): string_from and the
+#     channel operations hold their refinements against A2's steps, so each is [proved]
+#     with its theorem and no premise of M.safe or M.leak.
+if python3 - "$TMP/progs/chan_string_sent_and_received/chan_string_sent_and_received.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+proved = {"lib-summary:string_from": "B.string_from_refines", "lib-summary:chan_new__": "B.chan_new_refines",
+          "lib-summary:chan_send__": "B.chan_send_refines", "lib-summary:chan_recv__": "B.chan_recv_refines"}
+ok = (set(proved) <= set(lrows)
+      and all("[proved]" in lrows[k]["what"] and t in lrows[k]["vouches"] for k, t in proved.items()))
+for cid in ("M.safe", "M.leak"):
+    cl = [c for c in m["claims"] if c["id"] == cid]
+    ok = ok and len(cl) == 1 and not (set(proved) & set(cl[0]["premises"]))
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: the proved String and channel summaries in the ledger with their theorems, no premise"
+else bad "lib-summary: the proved String and channel summaries in the ledger with their theorems, no premise"; fi
+# (a1m) a `model` row (none is in the table today, so against a tree whose table marks
+#     string_from `model`): certify writes it [model] and names it in the premises of M.safe
+#     and M.leak; and the bundle made against the real tree, where the row is proved and no
+#     premise, does not verify against that tree (a certificate cannot leave out a premise
+#     the tree asks for).
+F_MD="$TMP/formal_model"; cp -rs "$ROOT/formal" "$F_MD"; rm -f "$F_MD/B/Summaries.lean"
+sed -e 's|"B.string_from_refines", .proved,|"B.string_from_refines", .model,|' \
+    -e 's|, .proved (.of string_from_refines)⟩|, .model⟩|' "$ROOT/formal/B/Summaries.lean" > "$F_MD/B/Summaries.lean"
+MD="$TMP/model_row"; rm -rf "$MD"; mkdir -p "$MD"; cp "$ROOT/tools/ncore/certify/chan_string_sent_and_received.nu" "$MD/p.nu"
+"$C" certify "$MD/p.nu" --nurlc "$NURLC" --formal "$F_MD" --out "$MD/p.cert" > "$MD/out" 2>&1
+if grep -q '"B.string_from_refines", .model,' "$F_MD/B/Summaries.lean" && python3 - "$MD/p.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+k = "lib-summary:string_from"
+ok = k in lrows and "[model]" in lrows[k]["what"] and "not yet stated" in lrows[k]["why"]
+for cid in ("M.safe", "M.leak"):
+    cl = [c for c in m["claims"] if c["id"] == cid]
+    ok = ok and len(cl) == 1 and k in cl[0]["premises"]
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: a model row is [model] in the ledger and a premise of M.safe and M.leak"
+else bad "lib-summary: a model row is [model] in the ledger and a premise of M.safe and M.leak"; tail -3 "$MD/out"; fi
+if out=$("$C" verify "$TMP/progs/chan_string_sent_and_received/chan_string_sent_and_received.cert" --formal "$F_MD" 2>&1); then
+    bad "lib-summary: a bundle without the premise a model row asks for is refused"
+else printf '%s\n' "$out" | grep -q "FAIL  the claims are the template's: ids, theorems, sentences, premises" \
+    && ok "lib-summary: a bundle without the premise a model row asks for is refused" \
+    || { bad "lib-summary: a bundle without the premise a model row asks for is refused"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+rm -rf "$F_MD"
+# (a1b) a threaded program (thread_sends_on_a_channel_main_receives): its channel summaries
+#     are [proved] and no premise of M.race; what it assumes of the runtime (thread_spawn_owned,
+#     thread_join) is a premise of M.safe, M.leak and M.race alike.
+if python3 - "$TMP/progs/thread_sends_on_a_channel_main_receives/thread_sends_on_a_channel_main_receives.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+chan = {k for k in lrows if k.startswith(("lib-summary:chan_", "lib-summary:Channel_"))}
+assumed = {"lib-summary:thread_spawn_owned", "lib-summary:thread_join"}
+ok = ({"lib-summary:chan_send__", "lib-summary:chan_new__", "lib-summary:Channel_share__"} <= chan
+      and all("[proved]" in lrows[k]["what"] for k in chan)
+      and assumed <= set(lrows) and all("[assumed]" in lrows[k]["what"] for k in assumed))
+for cid in ("M.safe", "M.leak", "M.race"):
+    cl = [c for c in m["claims"] if c["id"] == cid]
+    ok = (ok and len(cl) == 1 and assumed <= set(cl[0]["premises"])
+          and not (chan & set(cl[0]["premises"])))
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: a threaded program's proved channel summaries are no premise; its assumed runtime calls are, of M.race too"
+else bad "lib-summary: a threaded program's proved channel summaries are no premise; its assumed runtime calls are, of M.race too"; fi
+# (a2) a proved summary (vec_cleared_then_pushed calls vec_clear, whose theorem is a
+#     refinement over A2's step): [proved] in the ledger with its theorem, and not in M.safe's premises.
+if python3 - "$TMP/progs/vec_cleared_then_pushed/vec_cleared_then_pushed.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+msafe = [c for c in m["claims"] if c["id"] == "M.safe"][0]
+r = lrows.get("lib-summary:vec_clear__")
+ok = (r is not None and "[proved]" in r["what"] and "B.vec_clear_refines" in r["vouches"]
+      and "lib-summary:vec_clear__" not in msafe["premises"])
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: the proved vec_clear summary in the ledger with its theorem, not in M.safe's premises"
+else bad "lib-summary: the proved vec_clear summary in the ledger with its theorem, not in M.safe's premises"; fi
 # (b) assumed summary (pkg/main.cert calls nurl_str_len): ledger has lib-summary:nurl_str_len
 #     with [assumed], and M.safe premises names lib-summary:nurl_str_len.
 if python3 - "$PK/main.cert/manifest.json" <<'EOF3'
