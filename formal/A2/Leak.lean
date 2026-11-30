@@ -324,7 +324,7 @@ theorem covers_evalR {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (hc : Covers m)
       · exact Or.inl (Or.inl h)
       · have hne : k' ≠ m.nid + 2 := fun e => by rw [e, hfr] at hk'; cases hk'
         exact Or.inl (Or.inr ⟨k', bl, by simp [upd, hne, hk'], hik⟩)
-  | @atomic _ _ _ _ _ k n _ _ _ hk _ _ =>
+  | @atomic _ _ _ _ _ k n _ _ _ _ hk _ _ =>
     rcases hc i hi with h | ⟨k', bl, hk', hik⟩
     · exact Or.inl (Or.inl h)
     · by_cases he : k' = k

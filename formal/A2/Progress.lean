@@ -365,7 +365,7 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
       | int =>
         obtain ⟨n1, h1⟩ := eval_exists hi he1
         obtain ⟨n2, h2⟩ := eval_exists hi he2
-        exact ⟨_, EvalR.atomic hv hk h1 h2 hnv⟩
+        exact ⟨_, EvalR.atomic (w := 0) hv hk h1 h2 hnv⟩
   | chanSend ha hl hty0 hy hly htyy hpa =>
     -- A3.4: into the queue, or (closed) dropped, unless the channel's payload
     -- is checked out

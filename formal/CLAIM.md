@@ -1173,11 +1173,24 @@ the LLVM / C11 memory model rather than redefining it.
       the runtime keeps globals until the process exits.
     - **In Lean.** `A2.memory_safe`, `A2.no_leak_end`, `A2.no_leak_panic`
       and `A3.claim` hold with all of this, on the standard axioms only.
-    - **Assumed, not proven:** the runtime reads and writes a scalar
-      global with relaxed atomics, where DRF-SC is cited for `seq_cst`.
-      Every access is atomic, so there is no data race either way; the
-      interleaving model is exact up to the integers a load returns, and
-      no ownership fact reads them.
+    - **Scalar globals and relaxed atomics** *(proven, AGORA-1071)*. The
+      runtime reads and writes a scalar global with relaxed atomics
+      (`docs/MEMORY.md`, module globals), where DRF-SC is cited for
+      `seq_cst`. On a weakly ordered machine such a load may return a value
+      no interleaving of the threads' steps would (two threads each storing
+      to one global and loading the other can both see the old value). The
+      model does not need those accesses ordered: an atomic operation
+      answers **any** number (`A2.EvalR.atomic`, `A3.EvalR.atomic_any`),
+      so its runs include every value a load can return, and the claim
+      (memory safety, race freedom, leak freedom: no rule of the calculus
+      reads the number) is proved for all of them. The word itself is no
+      address: an atomic operation touches only what its operands read
+      (`A3.RTouch.atomic_inv`), and each access is one atomic instruction of
+      the runtime's (trusted base), so it is no data race in C11's sense
+      either. A source `Atomic` is the same rule, with a `seq_cst`
+      instruction: the model's any answer over-approximates it. What the
+      model does not give is the *value* a program computes from such
+      words, which no claim here is about.
     - **Second cut: the make phase.** `A3.claim_made` states the claim
       from the program's global declarations (`Decl`: a `make` of no
       parameters returning an owned value of a `Ty.sync` type, `DeclsOK`).
@@ -2481,8 +2494,12 @@ Even when every phase is done, these remain trusted rather than proven
   whose sequentially consistent runs has a data race behaves as under
   sequential consistency (Boehm & Adve, PLDI 2008; Batty et al., POPL
   2011). It is cited, not mechanized. It applies because safe NURL's
-  atomics are all `seq_cst` (`nurl_atomic_i64_*`) and its locks are the
-  runtime's;
+  `Atomic` operations are all `seq_cst` (`nurl_atomic_i64_*`) and its
+  locks are the runtime's. A scalar module global is read and written with
+  relaxed atomics, which DRF-SC as cited does not cover: for those words
+  the claim does not appeal to it (A3.6, *Scalar globals and relaxed
+  atomics*: the model's atomic operations answer any number, so the proof
+  holds for every value such a load returns, and each access is atomic);
 - the standard library's summary boundary is tracked in [`B/SUMMARIES.md`](B/SUMMARIES.md)
   (generated from `B/Summaries.lean`, AGORA-1014): 22 modeled operations have Phase B → A2/A3
   refinement theorems (`proved`), and 18 C-runtime / OS primitives are explicitly listed as

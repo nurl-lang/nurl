@@ -502,7 +502,7 @@ theorem EvalR.payAt0 {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
     · have hk' : upd m1.blk m1.nid _ k = some bl := hk
       rw [upd_ne _ _ he, TakeVal.blk h1] at hk'
       exact .inl ⟨bl, hk', hi⟩
-  | @atomic _ _ _ _ _ k0 _ _ _ _ hk0 _ _ =>
+  | @atomic _ _ _ _ _ k0 _ _ _ _ _ hk0 _ _ =>
     have hk' : upd _ k0 _ k = some bl := hk
     by_cases he : k = k0
     · subst he

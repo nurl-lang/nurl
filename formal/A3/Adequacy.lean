@@ -735,4 +735,30 @@ theorem Step.writes {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r)
   · exact .inl (Classical.byContradiction fun hnt => hne (Step.unwritten h hb i hlt hnt))
   · exact .inr (by omega)
 
+/-! ### Atomic words (AGORA-1071)
+
+A scalar module global is an `Atomic` word (`StmtT.loadGlobal`,
+`storeGlobal`), which the runtime reads and writes with relaxed atomics.
+The model does not ask those accesses to be sequentially consistent: an
+operation's answer is any number, and its word is no address. -/
+
+/-- **An atomic operation answers any number**: if it has an answer, it has
+    every other, to the same store.  So what is proved of the model's runs
+    is proved for every value a load can return, an out-of-order one on a
+    weakly ordered machine included. -/
+theorem EvalR.atomic_any {m m' : Mem} {op : AOp} {a : Var} {e1 e2 : Expr} {v : Val} {o : Bool}
+    (h : EvalR m (.atomic op a e1 e2) (.ok v o m')) (w : Nat) :
+    EvalR m (.atomic op a e1 e2) (.ok (.int w) false m') := by
+  cases h with
+  | atomic hy hk h1 h2 hnv => exact .atomic hy hk h1 h2 hnv
+
+/-- **An atomic operation touches no address but what its operands read**:
+    the word it reads and writes is its block's, one atomic instruction of
+    the runtime's (the trusted base), so it is in no `Race`. -/
+theorem RTouch.atomic_inv {m : Mem} {op : AOp} {a : Var} {e1 e2 : Expr} {i : Nat} {w : Bool}
+    (h : RTouch m (.atomic op a e1 e2) i w) : w = false ∧ (EReads m e1 i ∨ EReads m e2 i) := by
+  cases h with
+  | atomicL he => exact ⟨rfl, .inl he⟩
+  | atomicR he => exact ⟨rfl, .inr he⟩
+
 end A3
