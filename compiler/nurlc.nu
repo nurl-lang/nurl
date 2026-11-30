@@ -31542,7 +31542,7 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
             : s midx ( __span_dup ml + m2 1 m3 )
             = mp + m3 1
             : s vkey ( nurl_str_cat4 `amv##` mfn `##` midx )
-            ? & & == 0 ( nurl_sym_len g_pending_impl vkey ) != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amn##` mfn `##` midx ) ) ( nurl_sym_has_word g_fn_sink mfn midx ) {
+            ? & & == 0 ( nurl_sym_len g_pending_impl vkey ) ( __am_marked mfn midx ) ( nurl_sym_has_word g_fn_sink mfn midx ) {
                 : ~ b must F
                 : ~ s sites ( nurl_sym_get g_pending_impl ( nurl_str_cat4 `amsite##` mfn `##` midx ) )
                 ~ & ! must != 0 ( nurl_str_len sites ) {
@@ -31551,7 +31551,7 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
                     ? >= c 0 {
                         : s cal ( nurl_str_slice st 0 c )
                         : s ci ( nurl_str_slice st + c 1 - - ( nurl_str_len st ) c 1 )
-                        ? != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amn##` cal `##` ci ) ) {
+                        ? ( __am_marked cal ci ) {
                             = must != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amv##` cal `##` ci ) )
                         } { = must ( nurl_sym_has_word g_fn_sink cal ci ) }
                     } {}
@@ -31569,10 +31569,19 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         : i q3 ( __word_end ml mn + q2 1 )
         : s qidx ( __span_dup ml + q2 1 q3 )
         = mq + q3 1
-        ? != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amn##` qfn `##` qidx ) ) {
+        ? ( __am_marked qfn qidx ) {
             : b must != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amv##` qfn `##` qidx ) )
-            ( nurl_print `@.__nurl_argmust.` ) ( nurl_print mnum )
-            ( nurl_print ` = private constant i1 ` ) ( nurl_print ? must `true` `false` ) ( nurl_print `\n` )
+            // (A `false` one is not written where the module's writer folds
+            // the flags (__fold_flag reads an absent argmust as false): nearly
+            // every one is false, and their lines were the module's text for
+            // nothing — 680 of them, 33 KB, in nurlc's own. With nothing
+            // folding — --no-dce alone, the module printed as it stands — every
+            // one is written.)
+            : b folds ( __dce_folds_flags )
+            ? | must ! folds {
+                ( nurl_print `@.__nurl_argmust.` ) ( nurl_print mnum )
+                ( nurl_print ` = private constant i1 ` ) ( nurl_print ? must `true` `false` ) ( nurl_print `\n` )
+            } {}
         } {}
     }
 }
@@ -31606,6 +31615,14 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
 // The module-end constant `@.__nurl_argtransfer.<n>` that says whether
 // `callee` takes over its raw string parameter `index` (index ∈ its sinks):
 // the caller's hand-off and the callee's own registration read the same one.
+// Is `fname`'s parameter `idx` registered at entry by its argmust flag
+// (__argmust_number marks its argtransfer entry `<n>m`)?
+@ __am_marked s fname s idx → b {
+    : s v ( nurl_sym_get g_pending_impl ( nurl_str_cat4 `argtransfer##` fname `##` idx ) )
+    : i n ( nurl_str_len v )
+    ^ & > n 0 == ( nurl_str_get v - n 1 ) 109
+}
+
 @ mem_argtransfer_number s callee i index → i {
     : s key ( nurl_str_cat4 `argtransfer##` callee `##` ( nurl_str_int index ) )
     : s known ( nurl_sym_get g_pending_impl key )
@@ -58878,6 +58895,10 @@ unsafe @ __rp_apply i syms s cal i line → v {
 // anything that way — in a program with none, which pays nothing for it.
 : ~ i g_rpg_e 0
 : ~ i g_rpg_sname 0  // i64[g_rpg_nslot]: the slot's name (a copy), for NURL_RPG_TRACE
+// …kept only when NURL_RPG_TRACE is set (1; 0 not, -1 not asked yet): the
+// trace is all that reads them, and every slot of a compile had its name
+// copied and kept to the end for it.
+: ~ i g_rpg_tracing -1
 : ~ i g_rpg_nslot 0
 : ~ i g_rpg_scap 0
 : ~ i g_rpg_names 0  // `<function>|<name>` → slot
@@ -58998,19 +59019,20 @@ unsafe @ __rpg_slot i syms s w → i {
     : i v ( nurl_sym_int2 g_rpg_names g_rpg_cur_pfx w )
     ? >= v 0 { ^ v } {}
     : i sl g_rpg_nslot
+    ? < g_rpg_tracing 0 { = g_rpg_tracing ? != 0 # i ( getenv `NURL_RPG_TRACE` ) 1 0 } {}
     ? >= sl g_rpg_scap {
         = g_rpg_scap ? == g_rpg_scap 0 1024 * g_rpg_scap 2
         = g_rpg_v # i ( nurl_realloc # s g_rpg_v * g_rpg_scap 8 )
         = g_rpg_u # i ( nurl_realloc # s g_rpg_u * g_rpg_scap 8 )
         ? != 0 g_rpg_e { = g_rpg_e # i ( nurl_realloc # s g_rpg_e * g_rpg_scap 8 ) } {}
-        = g_rpg_sname # i ( nurl_realloc # s g_rpg_sname * g_rpg_scap 8 )
+        ? == 1 g_rpg_tracing { = g_rpg_sname # i ( nurl_realloc # s g_rpg_sname * g_rpg_scap 8 ) } {}
     } {}
     : ~ i bit 0
     ? ( __rprov_param syms w ) { = bit ( __rpg_bit g_rpg_cur_id ( nurl_sym_word_index syms `__fn_param_names__` w ) ) } {}
     ( nurl_poke # s g_rpg_v sl bit )
     ( nurl_poke # s g_rpg_u sl bit )
     ? != 0 g_rpg_e { ( nurl_poke # s g_rpg_e sl 0 ) } {}
-    ( nurl_poke # s g_rpg_sname sl # i ( nurl_strdup w ) )
+    ? == 1 g_rpg_tracing { ( nurl_poke # s g_rpg_sname sl # i ( nurl_strdup w ) ) } {}
     ( nurl_sym_def g_rpg_names ( nurl_str_cat g_rpg_cur_pfx w ) ( nurl_str_int sl ) )
     = g_rpg_nslot + sl 1
     ^ sl
@@ -102892,11 +102914,14 @@ unsafe @ __alloca_struct_params i syms i cg → v {
 // parameter `index` of `fname` (__journal_sink_str_params): taken over
 // (the argtransfer summary) and taken over on every path (__am_note_site).
 // (Its number is the argtransfer constant's: the module-end walk of the
-// argtransfer entries emits it for those marked `amn##`.)
+// argtransfer entries emits it for those marked `<n>m`, __am_marked.)
 @ __argmust_number s fname i index → i {
     : i n ( mem_argtransfer_number fname index )
-    : s key ( nurl_str_cat4 `amn##` fname `##` ( nurl_str_int index ) )
-    ? == 0 ( nurl_sym_len g_pending_impl key ) { ( nurl_sym_def g_pending_impl key `1` ) } {}
+    // (Marked on its argtransfer entry, `<n>m`, which mem_argtransfer_number
+    // still reads as n: a key of its own per raw-string parameter was a
+    // table entry for each of them, kept to the compile's end.)
+    : s key ( nurl_str_cat4 `argtransfer##` fname `##` ( nurl_str_int index ) )
+    ? ! ( __am_marked fname ( nurl_str_int index ) ) { ( nurl_sym_def g_pending_impl key ( nurl_str_cat ( nurl_str_int n ) `m` ) ) } {}
     ^ n
 }
 
@@ -122656,6 +122681,11 @@ unsafe @ __dce_index i mlen → i {
 // Emission policy, set by main's --sanitize-address flag.
 : ~ i g_sanitize_address 0
 
+// Does the module's writer fold the flag constants (__ir_fold_range)? It
+// does on every path but the one that prints the module as it stands:
+// no dead-code pass, no split, no sanitizer (__dce_emit_module).
+@ __dce_folds_flags → b { ^ | | != 0 g_dce != 0 g_split_max != 0 g_sanitize_address }
+
 // Every source read (including deferred diagnostic excerpts and import
 // replay) sees one snapshot of each file per invocation: an editor save
 // between scan and emission must not combine two versions into spurious
@@ -124128,6 +124158,9 @@ unsafe @ __fold_flag i p i le → i {
     = . mp q # u 0
     : s v ( nurl_sym_get g_fold_flags # s + g_dce_mod p )
     = . mp q sv
+    // (An argmust flag the module does not define is a false one, left
+    // unwritten: mem_emit_arg_flags.)
+    ? & == 0 ( nurl_str_len v ) ( __fold_at p `@.__nurl_argmust.` 17 ) { ^ 0 } {}
     ? == 0 ( nurl_str_len v ) { ^ -1 } {}
     ^ ? == 49 ( nurl_str_get v 0 ) 1 0
 }
