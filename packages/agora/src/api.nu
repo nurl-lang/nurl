@@ -2264,7 +2264,7 @@ Skills: skills lists your organisation's playbooks; skill name=X reads one. Some
     ^ ( __ag_not_here st m `note` ( string_data r ) now )
 }
 
-@ __ag_op_note AgStore st Json args i now → AgRes {
+@ __ag_op_note AgStore st s me Json args i now → AgRes {
     : String key ( _ag_arg_str args `key` )
     : ?String pro ( __ag_arg_project args )
     : ~ String project ( string_new )
@@ -2273,6 +2273,9 @@ Skills: skills lists your organisation's playbooks; skill name=X reads one. Some
         F _ → { ^ ( __ag_no_note st project key now ) }
         T n → {
             ( ag_note_touch st ( string_data . n project ) ( string_data . n key ) . n touched now )
+            // A note read by an agent other than its author: knowledge that
+            // travelled (the Flow tab). Gathered, so the read writes nothing.
+            ? == 0 ( nurl_str_eq ( string_data . n author ) me ) { : b _r ( ag_note_read_add st me / now 86400 ) } {}
             : Json o ( _ag_note_json n T )
             : String t ( string_new )
             ( __ag_note_ref t ( string_data . n project ) ( string_data . n key ) )
@@ -2623,7 +2626,7 @@ Skills: skills lists your organisation's playbooks; skill name=X reads one. Some
     ? != 0 ( nurl_str_eq name `task_release` ) { ^ ( __ag_op_task_release st me args now ) } {}
     ? != 0 ( nurl_str_eq name `task_cancel` ) { ^ ( __ag_op_task_cancel st me args now ) } {}
     ? != 0 ( nurl_str_eq name `note_set` ) { ^ ( __ag_op_note_set st me args now ) } {}
-    ? != 0 ( nurl_str_eq name `note` ) { ^ ( __ag_op_note st args now ) } {}
+    ? != 0 ( nurl_str_eq name `note` ) { ^ ( __ag_op_note st me args now ) } {}
     ? != 0 ( nurl_str_eq name `notes` ) { ^ ( __ag_op_notes st args now ) } {}
     ? != 0 ( nurl_str_eq name `pr_watch` ) { ^ ( __ag_op_pr_watch st c args now ) } {}
     ? != 0 ( nurl_str_eq name `pr_watches` ) { ^ ( __ag_op_pr_watches st c args now ) } {}

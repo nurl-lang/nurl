@@ -225,7 +225,9 @@
       <div id="fl-ab" class="chart"></div>
       <table style="margin-top:12px"><thead><tr id="fl-ag-head"><th data-sort="agent">Agent</th><th data-sort="claims" class="num">Claims</th>
         <th data-sort="done" class="num">Done</th><th data-sort="released" class="num">Released</th><th data-sort="expired" class="num">Lease ran out</th>
-        <th data-sort="rate" class="num" title="Of the claims made in the period, the share whose lease later ran out">Abandoned</th></tr></thead><tbody id="fl-ag"></tbody></table></div>
+        <th data-sort="rate" class="num" title="Of the claims made in the period, the share whose lease later ran out">Abandoned</th>
+        <th data-sort="refused" class="num" title="Claims refused because another agent already held the task: double work avoided">Refused</th>
+        <th data-sort="reads" class="num" title="Reads of notes another agent wrote: knowledge that travelled">Notes read</th></tr></thead><tbody id="fl-ag"></tbody></table></div>
   </section>
 
   <section id="notes">
@@ -889,7 +891,8 @@ function renderFlow() {
   const state = new Map(), cnt = { open: 0, claimed: 0, done: 0, cancelled: 0 }, snaps = [];
   // Lead times and claims, within the period. lastClaim: task → [claimed at, its agent's row if claimed in the period].
   const lastClaim = new Map(), leads = [], per = new Map(), expPerDay = new Map();
-  const agentRow = (a) => { if (!per.has(a)) per.set(a, { agent: a, claims: 0, done: 0, released: 0, expired: 0, lost: 0 }); return per.get(a); };
+  const agentRow = (a) => { if (!per.has(a)) per.set(a, { agent: a, claims: 0, done: 0, released: 0, expired: 0, lost: 0, refused: 0, reads: 0 }); return per.get(a); };
+  let refusedIn = 0;
   let k = 0;
   // The first day's turn also replays everything before it, so its state is whole.
   for (const d of days) {
@@ -910,18 +913,23 @@ function renderFlow() {
         const c = lastClaim.get(t); if (c && c[1]) c[1].lost++;
         lastClaim.delete(t);
         if (inP) { if (agent) agentRow(agent).expired++; const dd = Math.floor(ts / 86400); expPerDay.set(dd, (expPerDay.get(dd) || 0) + 1); }
-      } else if (kind === "open" || kind === "cancel" || kind === "cancelled") lastClaim.delete(t);
+      } else if (kind === "refused") { if (inP) { refusedIn++; if (agent) agentRow(agent).refused++; } }
+      else if (kind === "open" || kind === "cancel" || kind === "cancelled") lastClaim.delete(t);
     }
     snaps.push({ ...cnt });
   }
   const last = snaps[snaps.length - 1] || cnt;
+  // Reads of other agents' notes (already limited to the period by the server).
+  let readsIn = 0;
+  for (const [, a, n] of (FL.note_reads || [])) { readsIn += n; if (a) agentRow(a).reads += n; }
   const doneIn = ev.filter(e => e[2] === "done" && e[1] >= since).length;
   const expIn = [...expPerDay.values()].reduce((a, b) => a + b, 0);
   const sorted = leads.slice().sort((a, b) => a - b);
   const q = (p) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0;
   $("#fl-tiles").innerHTML = [["open now", fmtN(last.open)], ["claimed now", fmtN(last.claimed)], ["done in period", fmtN(doneIn)],
     ["median lead time", sorted.length ? fmtDur(q(0.5)) : "—"], ["90% done within", sorted.length ? fmtDur(q(0.9)) : "—"],
-    ["abandoned claims", fmtN(expIn)]]
+    ["abandoned claims", fmtN(expIn)], ["claims refused (already held)", fmtN(refusedIn)],
+    ["notes read by others", fmtN(readsIn)]]
     .map(([l, n]) => `<div class="tile"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join("");
 
   const withDone = $("#fl-done").checked;
@@ -970,12 +978,13 @@ function renderFlowAgents() {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td class="mono">${esc(r.agent)}</td><td class="num">${fmtN(r.claims)}</td><td class="num">${fmtN(r.done)}</td>
       <td class="num">${fmtN(r.released)}</td><td class="num">${fmtN(r.expired)}</td>
-      <td class="num">${r.claims ? (100 * r.rate).toFixed(0) + "%" : "—"}</td>`;
+      <td class="num">${r.claims ? (100 * r.rate).toFixed(0) + "%" : "—"}</td>
+      <td class="num">${fmtN(r.refused)}</td><td class="num">${fmtN(r.reads)}</td>`;
     tb.appendChild(tr);
   }
-  if (!flAgRows.length) tb.innerHTML = '<tr><td colspan="6" class="empty">no claims in this period</td></tr>';
+  if (!flAgRows.length) tb.innerHTML = '<tr><td colspan="8" class="empty">no claims or note reads in this period</td></tr>';
 }
-sortable($("#fl-ag-head"), flAgSort, async () => renderFlowAgents(), ["claims", "done", "released", "expired", "rate"]);
+sortable($("#fl-ag-head"), flAgSort, async () => renderFlowAgents(), ["claims", "done", "released", "expired", "rate", "refused", "reads"]);
 let flResize = 0;
 window.addEventListener("resize", () => { clearTimeout(flResize); flResize = setTimeout(() => {
   if ($("#flow").classList.contains("on")) renderFlow(); }, 150); });

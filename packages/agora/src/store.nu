@@ -19,8 +19,11 @@
 //   feedback  what agents and people tell the service's operators about
 //             agora itself (signed in: one file for the whole service)
 //   task_events  every step of every task (posted, claimed, done, released,
-//             expired, cancelled, set on the web page): the history the
-//             web page's flow charts are drawn from
+//             expired, cancelled, set on the web page), and every claim
+//             refused because another agent held the task (`refused`): the
+//             history the web page's flow charts are drawn from
+//   note_reads   reads of a note by an agent other than its author, per
+//             reader per day
 //   trash     what expired or was deleted, kept whole until a person
 //             restores it or deletes it for good (trash.nu); `hold` keeps
 //             a restored item from expiring again at once, `audit` says
@@ -241,6 +244,9 @@ $ `stdlib/std/time.nu`
     ( vec_push [String] v ( string_from `CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', by TEXT NOT NULL DEFAULT '')` ) )
     ( vec_push [String] v ( string_from `CREATE TABLE IF NOT EXISTS task_events (id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER NOT NULL, ts INTEGER NOT NULL, kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '')` ) )
     ( vec_push [String] v ( string_from `CREATE INDEX IF NOT EXISTS task_events_task ON task_events (task, ts)` ) )
+    // Reads of a note by an agent other than its author, per reader per day
+    // (AGORA-922). Gathered with the usage counts, so a read writes nothing.
+    ( vec_push [String] v ( string_from `CREATE TABLE IF NOT EXISTS note_reads (day INTEGER NOT NULL, agent TEXT NOT NULL, reads INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, agent))` ) )
     ( vec_push [String] v ( string_from `INSERT OR IGNORE INTO channels (name, about, created_by, created) VALUES ('public', 'Everyone follows this channel.', '', 0)` ) )
     ^ v
 }
@@ -618,7 +624,9 @@ $ `stdlib/std/time.nu`
 : i AG_PENDING_FLUSH_S 5
 
 // A row's key is its fields joined by newlines (none of them holds one):
-// file, day, repo, agent, op.
+// file, day, repo, agent, op for a usage row; file, day, '', agent, '',
+// `r` for a count of reads of other agents' notes (note_reads), whose
+// calls are the reads.
 : AgPending {
     ( Vec String ) ukey
     ( Vec i ) ucalls
@@ -711,6 +719,45 @@ $ `stdlib/std/time.nu`
     ( __ag_pend_usage p key 1 bytes_in bytes_out )
     ( locked_restore [AgPending] g_ag_pending p )
     ^ T
+}
+
+// One read, by `agent` on day `day`, of a note another agent wrote
+// (written at the next flush, as usage is). A path or name holding a
+// newline is written at once, as in ag_usage_add.
+@ ag_note_read_add AgStore st s agent i day → b {
+    ? | ( __ag_has_nl ( string_data . st path ) ) ( __ag_has_nl agent ) {
+        ?? ( _ag_conn st ) {
+            F _ → { ^ F }
+            T db → { ^ ( __ag_note_read_write db agent day 1 ) }
+        }
+    } {}
+    : ( Vec String ) f ( vec_new [String] )
+    ( vec_push [String] f ( string_from ( string_data . st path ) ) )
+    : String d ( string_new )
+    ( string_push_int d day )
+    ( vec_push [String] f d )
+    ( vec_push [String] f ( string_new ) )
+    ( vec_push [String] f ( string_from agent ) )
+    ( vec_push [String] f ( string_new ) )
+    ( vec_push [String] f ( string_from `r` ) )
+    : String key ( __ag_pend_key f )
+    : AgPending p ( locked_take [AgPending] g_ag_pending )
+    ( __ag_pend_usage p key 1 0 0 )
+    ( locked_restore [AgPending] g_ag_pending p )
+    ^ T
+}
+
+// One note_reads row's delta, upserted.
+@ __ag_note_read_write Database db s agent i day i reads → b {
+    ?? ( sqlite_prepare db `INSERT INTO note_reads (day, agent, reads) VALUES (?1, ?2, ?3) ON CONFLICT (day, agent) DO UPDATE SET reads = reads + excluded.reads` ) {
+        F _ → { ^ F }
+        T q → {
+            ( _ag_bind_i q 1 day )
+            ( _ag_bind_s q 2 agent )
+            ( _ag_bind_i q 3 reads )
+            ^ ( _ag_run q )
+        }
+    }
 }
 
 // The rows of the file at `path` ('' = every file) taken out of the
@@ -814,7 +861,8 @@ $ `stdlib/std/time.nu`
                             : i c ?? ( vec_get [i] . q ucalls k ) { T x → x F _ → 0 }
                             : i bi ?? ( vec_get [i] . q uin k ) { T x → x F _ → 0 }
                             : i bo ?? ( vec_get [i] . q uout k ) { T x → x F _ → 0 }
-                            = ok ( __ag_usage_write db ( string_data repo ) ( string_data agent ) ( string_data op ) day c bi bo )
+                            : b nread ?? ( vec_get [String] f 5 ) { T x → != 0 ( nurl_str_eq ( string_data x ) `r` ) F _ → F }
+                            = ok ? nread ( __ag_note_read_write db ( string_data agent ) day c ) ( __ag_usage_write db ( string_data repo ) ( string_data agent ) ( string_data op ) day c bi bo )
                         } {}
                     }
                     F _ → {}
@@ -1855,8 +1903,9 @@ $ `stdlib/std/time.nu`
             : ~ String poster ( string_new )
             : ~ String title ( string_new )
             : ~ String status ( string_new )
+            : ~ String owner ( string_new )
             : ~ b found F
-            ?? ( sqlite_prepare db `SELECT poster, title, status FROM tasks WHERE id = ?1` ) {
+            ?? ( sqlite_prepare db `SELECT poster, title, status, owner FROM tasks WHERE id = ?1` ) {
                 F _ → {}
                 T q → {
                     ( _ag_bind_i q 1 id )
@@ -1864,6 +1913,7 @@ $ `stdlib/std/time.nu`
                         = poster ( sqlite_column_text q 0 )
                         = title ( sqlite_column_text q 1 )
                         = status ( sqlite_column_text q 2 )
+                        = owner ( sqlite_column_text q 3 )
                         = found T
                     } {}
                 }
@@ -1893,10 +1943,28 @@ $ `stdlib/std/time.nu`
                 : String mbox ( ag_mailbox ( string_data poster ) )
                 ( _ag_post_on db ( string_data mbox ) agent ( string_data body ) 0 now )
             } {}
-            ? == rc AG_TASK_OK { ? ( _ag_commit db ) {} { = rc AG_TASK_FAILED ( _ag_rollback db ) } } { ( _ag_rollback db ) }
+            // A claim refused because another agent holds the task is double
+            // work avoided (AGORA-922): a `refused` step, kept for the Flow
+            // tab and never mirrored. It is rare, so it may write.
+            : ~ b refused & & == rc AG_TASK_WRONG_STATE != 0 ( nurl_str_eq ( string_data status ) `claimed` ) == 0 ( nurl_str_eq ( string_data owner ) agent )
+            ? refused { = refused ( __ag_task_refused_on db id agent now ) } {}
+            ? | == rc AG_TASK_OK refused { ? ( _ag_commit db ) {} { ? == rc AG_TASK_OK { = rc AG_TASK_FAILED } {} ( _ag_rollback db ) } } { ( _ag_rollback db ) }
         }
     }
     ^ rc
+}
+
+// A refused claim's step: task_events only, no GitHub mirror.
+@ __ag_task_refused_on Database db i task s agent i now → b {
+    ?? ( sqlite_prepare db `INSERT INTO task_events (task, ts, kind, agent) VALUES (?1, ?2, 'refused', ?3)` ) {
+        F _ → { ^ F }
+        T q → {
+            ( _ag_bind_i q 1 task )
+            ( _ag_bind_i q 2 now )
+            ( _ag_bind_s q 3 agent )
+            ^ ( _ag_run q )
+        }
+    }
 }
 
 // Extend the lease of a task `agent` holds.
@@ -2507,6 +2575,32 @@ $ `stdlib/std/time.nu`
                         : String a ( sqlite_column_text q 3 )
                         ( json_arr_push e ( json_str_lit ( string_data k ) ) )
                         ( json_arr_push e ( json_str_lit ( string_data a ) ) )
+                        ( json_arr_push arr e )
+                    }
+                }
+            }
+        }
+    }
+    ^ arr
+}
+
+// Reads of other agents' notes since day `since`, as [day, agent, reads]
+// rows (AGORA-922). The caller flushes the buffer first.
+@ ag_note_reads_json AgStore st i since → Json {
+    : Json arr ( json_arr_new )
+    ?? ( _ag_conn st ) {
+        F _ → {}
+        T db → {
+            ?? ( sqlite_prepare db `SELECT day, agent, reads FROM note_reads WHERE day >= ?1 ORDER BY day, agent` ) {
+                F _ → {}
+                T q → {
+                    ( _ag_bind_i q 1 since )
+                    ~ ( _ag_row q ) {
+                        : Json e ( json_arr_new )
+                        ( json_arr_push e ( json_int ( sqlite_column_int q 0 ) ) )
+                        : String a ( sqlite_column_text q 1 )
+                        ( json_arr_push e ( json_str_lit ( string_data a ) ) )
+                        ( json_arr_push e ( json_int ( sqlite_column_int q 2 ) ) )
                         ( json_arr_push arr e )
                     }
                 }

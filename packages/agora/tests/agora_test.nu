@@ -80,6 +80,9 @@ $ `src/service.nu`
     ( check > t1 0 `store: task posted` )
     ( check == ( ag_task_claim st t1 `bob` 60 121 ) AG_TASK_OK `store: bob claims` )
     ( check == ( ag_task_claim st t1 `alice` 60 122 ) AG_TASK_WRONG_STATE `store: a claimed task cannot be claimed` )
+    ( check == ( task_events_raw st t1 `refused` `alice` ) 1 `store: a claim refused because bob holds it is a refused step (AGORA-922)` )
+    ( check == ( ag_task_claim st t1 `bob` 60 122 ) AG_TASK_WRONG_STATE `store: the holder claiming again is refused too` )
+    ( check == ( task_events_raw st t1 `refused` `bob` ) 0 `store: but is no double work avoided: no refused step` )
     ( check == ( ag_task_claim st 999 `alice` 60 122 ) AG_TASK_NOT_FOUND `store: no such task` )
     ( check == ( ag_unread st `alice` ) 1 `store: the poster hears of the claim` )
     : ( Vec AgTask ) mine ( ag_tasks st `mine` `bob` `` 10 123 )
@@ -320,6 +323,15 @@ $ `src/service.nu`
     ( check ( has . pr text `nurl/build (dan 1m):\n./build.sh` ) `ops: note reads the project's` )
     : AgRes gr ( call `carol` `note` `{"key":"build"}` 1331 )
     ( check ( has . gr text `build (dan 1m):\nglobal build` ) `ops: note without project reads the global one` )
+    : AgRes own ( call `dan` `note` `{"key":"build"}` 1331 )
+    ( check == . own status 200 `ops: the author reads his note` )
+    // Reads of another agent's note are gathered (AGORA-922): carol read
+    // dan's notes three times; dan's own read does not count. None is in
+    // the file until a flush writes them.
+    ( check == ( note_reads_raw ( ag_store ) `carol` ) 0 `ops: a note read writes no count of its own` )
+    ( ag_pending_flush ( ag_store ) )
+    ( check == ( note_reads_raw ( ag_store ) `carol` ) 3 `ops: reads of other agents' notes are counted per reader` )
+    ( check == ( note_reads_raw ( ag_store ) `dan` ) 0 `ops: an author reading his own note is not` )
     : AgRes pl ( call `carol` `notes` `{"project":"nurl"}` 1332 )
     ( check ( seq ( string_data . pl text ) `build (dan 1m)\n` ) `ops: notes of a project` )
     : AgRes al ( call `carol` `notes` `{}` 1332 )
@@ -1447,6 +1459,39 @@ $ `src/service.nu`
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT COUNT(*) FROM usage WHERE agent = ?1` ) {
+                F _ → {}
+                T q → { ( _ag_bind_s q 1 agent ) ? ( _ag_row q ) { = n ( sqlite_column_int q 0 ) } {} }
+            }
+        }
+    }
+    ^ n
+}
+
+// The task_events rows of `task` of `kind` by `agent`.
+@ task_events_raw AgStore st i task s kind s agent → i {
+    : ~ i n -1
+    ?? ( _ag_conn st ) {
+        F _ → {}
+        T db → {
+            ?? ( sqlite_prepare db `SELECT COUNT(*) FROM task_events WHERE task = ?1 AND kind = ?2 AND agent = ?3` ) {
+                F _ → {}
+                T q → {
+                    ( _ag_bind_i q 1 task ) ( _ag_bind_s q 2 kind ) ( _ag_bind_s q 3 agent )
+                    ? ( _ag_row q ) { = n ( sqlite_column_int q 0 ) } {}
+                }
+            }
+        }
+    }
+    ^ n
+}
+
+// The note reads of `agent` as the file holds them (no flush first).
+@ note_reads_raw AgStore st s agent → i {
+    : ~ i n -1
+    ?? ( _ag_conn st ) {
+        F _ → {}
+        T db → {
+            ?? ( sqlite_prepare db `SELECT COALESCE(SUM(reads), 0) FROM note_reads WHERE agent = ?1` ) {
                 F _ → {}
                 T q → { ( _ag_bind_s q 1 agent ) ? ( _ag_row q ) { = n ( sqlite_column_int q 0 ) } {} }
             }
