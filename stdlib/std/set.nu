@@ -111,12 +111,11 @@ $ `stdlib/core/box.nu`
 }
 
 // __set_grow: rehash into a buffer with `target_cap` (rounded up to a
-// power of two ≥ 8 ≥ target). Tombstones drop during rehash. As
-// __map_grow (stdlib/std/hashmap.nu): the new table is built in blocks of
-// this frame's own and installed last, so whenever `hash_fn` — the
-// caller's closure, which may panic under a `recover` — runs, the set
-// holds each key once in its old table and its counts are right
-// (AGORA-1063). The keys move bitwise; the old blocks are released after.
+// power of two ≥ 8 ≥ target). Tombstones drop during rehash. The keys are
+// copied bitwise into new buffers held by this frame, and the set takes
+// them only once every key is in, as __map_grow does: whenever `hash_fn`
+// runs (and may panic under a `recover`) the set is the set it was
+// (AGORA-1063). The old buffers are released last.
 @ __set_grow [E] * SetCtl c i target_cap ( @ i E ) hash_fn → v {
     : i old_cap . c cap
     : i new_cap ( alloc_grow_pow2 old_cap target_cap 8 )
@@ -143,7 +142,7 @@ $ `stdlib/core/box.nu`
         } {}
         = i + i 1
     }
-    // Commit: no closure runs from here on.
+    // Commit: no call from here on.
     : RawBlock okb ( mem_replace [RawBlock] . c keys nkb )
     : RawBlock osb ( mem_replace [RawBlock] . c states nsb )
     = . c cap new_cap
@@ -361,21 +360,26 @@ $ `stdlib/core/box.nu`
         : *i sstates # *i ( raw_block_ptr . sc states )
         : *E dkeys # *E ( raw_block_ptr . dc keys )
         : *i dstates # *i ( raw_block_ptr . dc states )
-        : ~ i i 0
         // A copy may run a library handle's own `_clone`, which may panic
-        // under a `recover`: a slot's state — what the clone's drop reads —
-        // is written, and counted, only once its copy is stored, so a panic
-        // drops a clone holding exactly the elements it counts (AGORA-1063,
-        // as HashMap_clone).
+        // under a `recover`: a slot's state — what the copy's drop reads —
+        // is written, and counted, only once its element is stored, so a
+        // panic leaves a copy holding exactly the elements it counts
+        // (AGORA-1063, as HashMap_clone).
+        : ~ i i 0
         ~ < i cap {
-            : i state . sstates i
-            ? == state 1 {
+            : i sv . sstates i
+            ? == sv 1 {
                 : E e . skeys i
                 : E ce ( mem_dup e )
                 = . dkeys i ce
+                = . dstates i sv
                 = . dc len + . dc len 1
-            } { ? == state 2 { = . dc tomb + . dc tomb 1 } {} }
-            = . dstates i state
+            } {
+                ? == sv 2 {
+                    = . dstates i sv
+                    = . dc tomb + . dc tomb 1
+                } {}
+            }
             = i + i 1
         }
     } {}

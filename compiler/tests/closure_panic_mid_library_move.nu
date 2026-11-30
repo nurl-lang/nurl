@@ -181,7 +181,13 @@ $ `stdlib/std/set.nu`
     : ~ i x 1
     ~ <= x 40 {
         : String q ( key x )
-        ? != ( map_contains [String Res] m q h e ) <= x g_done { = ok F } {}
+        // (each key holds its own value: a rehash that swapped two would
+        // keep the keys, the count and the destructor totals)
+        : ?Res got ( map_get [String Res] m q h e )
+        ?? got {
+            T rv → { ? | > x g_done != . rv id x { = ok F } {} }
+            F _ → { ? <= x g_done { = ok F } {} }
+        }
         = x + x 1
     }
     : ?Res _p ( map_set [String Res] m ( key 1000 ) ( res 1000 ) h e )

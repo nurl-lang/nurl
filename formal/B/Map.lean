@@ -39,8 +39,8 @@ This file models the table as its `cap` slots and the code of
 The state byte's `frag` (seven bits of the hash) only spares a key
 comparison. A slot holding the key always has the key's frag, so the model
 compares keys directly. `__map_grow`'s rehash is covered too (`grow_ok`):
-the new table holds exactly the old entries, each once; with a `hash_fn`
-that panics part-way the map keeps its old table (`B/Unwind.lean`). `HashMap_drop`'s release loop
+the new table holds exactly the old entries, each once; and a `hash_fn`
+that panics part-way leaves the map as it was (`B/Callback.lean`). `HashMap_drop`'s release loop
 is covered too (`release_ok`).
 -/
 
@@ -315,12 +315,10 @@ theorem mapRemove_ok {t : Tab K V} {key : K} {v : V} {i : Nat} (hi : i < t.cap)
 
 /-! ### `__map_grow`: the rehash moves every entry once
 
-`__map_grow` builds fresh zeroed buffers aside (every slot empty), walks
-the old slots in order, and moves each entry into the first empty slot from
-its hash in the new table (`~ != state 0 { idx + 1 & mask }`); it installs
-the new buffers last (`mem_replace`), so a `hash_fn` that panics part-way
-leaves the map its old table (`B.grow_commit_ok`, `B/Unwind.lean`). The
-entries of the new table are then
+`__map_grow` takes the old buffers out (`mem_replace`) and installs fresh
+zeroed ones (every slot empty). It then walks the old slots in order, and
+moves each entry into the first empty slot from its hash in the new table
+(`~ != state 0 { idx + 1 & mask }`). The entries of the new table are then
 exactly the old ones, each once. None is lost (a leak), none is kept twice
 (a double drop), and tombstones are gone. The search for an empty slot
 always finds one, because fewer entries than slots have gone in. -/
@@ -506,10 +504,9 @@ theorem fresh_entries (n : Nat) : (Tab.fresh n : Tab K V).entries = [] := by
 omit [DecidableEq K] in
 /-- `__map_grow` into `new_cap` slots, more than the old table has
     entries: when every `hash_fn` call returns, the new table holds exactly
-    the old entries, each once, with no tombstones. The table is built aside
-    and installed last, so a `hash_fn` that panics at any call (and a
-    `recover` frame that catches it) leaves the map its old table, every
-    entry once: `B.grow_commit_ok` (B11, `B/Unwind.lean`). -/
+    the old entries, each once, with no tombstones. A `hash_fn` that panics
+    at any call leaves the map as it was: the new buffers are installed
+    only once every entry is in (B11, `B.CB.grow_safe`, AGORA-1063). -/
 theorem grow_ok (hash : K → Nat) (t : Tab K V) {n : Nat} (hroom : t.entries.length < n) :
     ∃ t', moveAll hash (Tab.fresh n) t.entries = some t' ∧ t'.cap = n ∧ t'.entries.Perm t.entries ∧
       ∀ i, i < t'.cap → t'.s i ≠ .tomb := by

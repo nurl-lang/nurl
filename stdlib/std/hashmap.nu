@@ -219,18 +219,16 @@ $ `stdlib/core/box.nu`
 }
 
 // __map_grow: rehash into a buffer with `target_cap` (rounded up to a
-// power of two ≥ 8 ≥ target). Tombstones are dropped during rehash.
-//
-// The new table is built in blocks of this frame's own while the map keeps
-// its old one, and installing it is the last step. `hash_fn` is the
-// caller's closure and may panic under a `recover`: whenever it runs the
-// map is what it was — each entry once, in the old table, the counts
-// right — and a panic leaves it so; the new blocks hold only bit copies of
-// entries the map still owns and release only their memory (AGORA-1063).
-// (Installing the new blocks first left every entry not yet moved in
-// blocks nothing owned, the count at 0.) The entries move bitwise; the old
-// blocks come back as this frame's and go at its end, holding nothing
-// they own any more. No pass and no allocation more than before.
+// power of two ≥ 8 ≥ target). Tombstones are dropped during rehash. The
+// entries are copied bitwise into new buffers held by this frame, and the
+// map takes them only once every entry is in: `hash_fn` is the caller's and
+// may panic under a `recover`, and whenever it runs the map is the map it
+// was — its buffers, its count, every entry in it once — while the new
+// buffers own nothing (their copies are the old slots' own entries) and an
+// unwind releases them as memory (AGORA-1063: the new buffers went in
+// first, with the count 0, and a panic left the entries not yet moved
+// nobody's). The old buffers are released last, holding nothing they own
+// any more.
 @ __map_grow [K V] * MapCtl c i target_cap ( @ i K ) hash_fn → v {
     : i old_cap . c cap
     : i new_cap ( alloc_grow_pow2 old_cap target_cap 8 )
@@ -248,7 +246,7 @@ $ `stdlib/core/box.nu`
     : ~ i i 0
     ~ < i old_cap {
         ? ( __map_occupied # i . old_states i ) {
-            // The entry MOVES: its key and value go back into storage as
+            // The entry MOVES: its key and value go into the new storage as
             // they are (write-backs). Stored as plain bindings, a closure
             // was copied — the new slot got a clone of its environment and
             // the one in the old buffer was nobody's (agora #706).
@@ -266,7 +264,8 @@ $ `stdlib/core/box.nu`
         } {}
         = i + i 1
     }
-    // Commit: no closure runs from here on.
+    // Commit: no call from here on. The old blocks come back out and are
+    // released at the frame's end as memory only.
     : RawBlock okb ( mem_replace [RawBlock] . c keys nkb )
     : RawBlock ovb ( mem_replace [RawBlock] . c vals nvb )
     : RawBlock osb ( mem_replace [RawBlock] . c states nsb )
@@ -537,21 +536,28 @@ $ `stdlib/core/box.nu`
         : *K dkeys # *K ( raw_block_ptr . dc keys )
         : *V dvals # *V ( raw_block_ptr . dc vals )
         : *u dstates # *u ( raw_block_ptr . dc states )
+        // A copy may run a library handle's own `_clone`, which may panic
+        // under a `recover`: stored as map_clone_with stores — both copies
+        // into this frame's bindings, then the slot, its state byte and the
+        // count — so the copy is whole at every point (AGORA-1063).
         : ~ i i 0
-        // (Each slot's state, and the count, as in map_clone_with: a copy
-        // of a key or a value may run a library handle's own `_clone`.)
         ~ < i cap {
-            : i st # i . sstates i
-            ? ( __map_occupied st ) {
+            : u st . sstates i
+            ? ( __map_occupied # i st ) {
                 : K k . skeys i
-                : K ck ( mem_dup k )
                 : V v . svals i
+                : K ck ( mem_dup k )
                 : V cv ( mem_dup v )
                 = . dkeys i ck
                 = . dvals i cv
+                = . dstates i st
                 = . dc len + . dc len 1
-            } { ? == st 1 { = . dc tomb + . dc tomb 1 } {} }
-            = . dstates i # u st
+            } {
+                ? == # i st 1 {
+                    = . dstates i st
+                    = . dc tomb + . dc tomb 1
+                } {}
+            }
             = i + i 1
         }
     } {}
@@ -710,26 +716,32 @@ $ `stdlib/core/box.nu`
         : *K dkeys # *K ( raw_block_ptr . dc keys )
         : *V dvals # *V ( raw_block_ptr . dc vals )
         : *u dstates # *u ( raw_block_ptr . dc states )
+        // `clone_k` and `clone_v` are the caller's and may panic under a
+        // `recover`. Whenever one runs, the copy holds exactly the entries
+        // stored so far, each with its state, its count and both its
+        // halves: the two clones are this frame's own until they go in
+        // together, the state last (AGORA-1063: the state went in first, and
+        // a panic left a slot marked occupied over bytes never written — the
+        // copy's drop ran a destructor on them — and a key clone stored
+        // under a slot nothing counted).
         : ~ i i 0
-        // `clone_k` and `clone_v` are the caller's closures and may panic
-        // under a `recover`: so a slot's copies are this frame's own until
-        // both exist, and its state — what the clone's drop reads — is
-        // written, and counted, only once they are stored. Whenever a
-        // closure runs, the clone holds exactly the entries it counts, each
-        // whole, and a panic drops it so (AGORA-1063: marking the slot first
-        // ran a destructor on the zero bytes of a value never made).
         ~ < i cap {
-            : i st # i . sstates i
-            ? ( __map_occupied st ) {
+            : u st . sstates i
+            ? ( __map_occupied # i st ) {
                 : K k . skeys i
                 : V v . svals i
                 : K ck ( clone_k k )
                 : V cv ( clone_v v )
                 = . dkeys i ck
                 = . dvals i cv
+                = . dstates i st
                 = . dc len + . dc len 1
-            } { ? == st 1 { = . dc tomb + . dc tomb 1 } {} }
-            = . dstates i # u st
+            } {
+                ? == # i st 1 {
+                    = . dstates i st
+                    = . dc tomb + . dc tomb 1
+                } {}
+            }
             = i + i 1
         }
     } {}

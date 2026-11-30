@@ -2,8 +2,8 @@ COMPILE OK
 LINK OK
 EXIT 0
 OUTPUT
-sort_by, 18 shuffled (insertion): swept 93 calls, every state whole, made - dropped = 0, destructors on zeros = 0
-sort_by, 60 shuffled (partition): swept 447 calls, every state whole, made - dropped = 0, destructors on zeros = 0
+sort_by, 18 shuffled (insertion): swept 99 calls, every state whole, made - dropped = 0, destructors on zeros = 0
+sort_by, 60 shuffled (partition): swept 404 calls, every state whole, made - dropped = 0, destructors on zeros = 0
 sort_by, 60 sorted + 20 appended (tail merge): swept 144 calls, every state whole, made - dropped = 0, destructors on zeros = 0
 btree_remove, 40 keys, each removed: swept 318 calls, every state whole, made - dropped = 0, destructors on zeros = 0
 map_set, 40 inserts (8 -> 64 slots): swept 80 calls, every state whole, made - dropped = 0, destructors on zeros = 0

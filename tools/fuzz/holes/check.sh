@@ -5,7 +5,9 @@
 # `*T`, no `nurl_alloc`, no FFI of its own). The goal is that the compiler
 # rejects every one of them. For each file:
 #   REJECTED  — the checker caught it (the goal);
-#   HOLE      — it compiled, and ASan/LSan faulted at run time (a proven hole);
+#   HOLE      — it compiled, and ASan/LSan faulted at run time (a proven hole),
+#               or the probe's own check failed (`probe check failed:` on
+#               stderr: elements lost or held twice, a count wrong);
 #   ACCEPTED  — it compiled and ran clean (the probe no longer reaches the
 #               fault, or the fault is timing-dependent; inspect).
 #   UNCHECKED — no verdict: the build failed without a compile error (a
@@ -83,7 +85,10 @@ check_one() {
     local lsan="use_stacks=0:use_registers=0"
     awk -v p="$(basename "$src")" '!/^#/ && $1 == p { f = 1 } END { exit !f }' "$DIR/open/lsan_strict.txt" 2>/dev/null && lsan=""
     r=$(LSAN_OPTIONS="${LSAN_OPTIONS:+$LSAN_OPTIONS${lsan:+:}}$lsan" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_stack_use_after_return=1" timeout "$limit" "${b}_san" 2>&1 >/dev/null); rr=$?
-    k=$(grep -m1 -oE "heap-use-after-free|double-free|attempting free|heap-buffer-overflow|stack-use-after-return|stack-use-after-scope|stack-overflow|detected memory leaks|SEGV|runtime error" <<<"$r")
+    # (A probe whose own check of what it holds failed — elements lost or
+    # held twice, a count wrong, which no sanitizer sees — says so on stderr
+    # with `probe check failed:`, and that is a hole like a fault.)
+    k=$(grep -m1 -oE "heap-use-after-free|double-free|attempting free|heap-buffer-overflow|stack-use-after-return|stack-use-after-scope|stack-overflow|detected memory leaks|SEGV|runtime error|probe check failed" <<<"$r")
     # (Any other report a sanitizer stops the run with is a fault too: the
     # list above names the common ones for the verdict line, and a kind it
     # missed — an ASan stack-overflow on a write through a null handle —

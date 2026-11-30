@@ -91745,7 +91745,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
 
     // syms is the OUTER scope; param_names is a space-separated list of closure params.
     // Only outer locals (those with __ptr in syms) are captured, not globals/functions.
-    : s captured_vars ( simple_capture_analysis lex syms param_names )
+    : s captured_vars ( simple_capture_analysis lex syms param_names param_types )
     // (A capture named after the value block that bound it: agora #575.)
     ? != 0 g_vb_marks {
         : ~ s __vbc ( nurl_str_cat captured_vars `` )
@@ -93694,7 +93694,7 @@ unsafe @ __clo_scan_skip_type i lex i outer_syms i tt i prev1 i prev2 s ctx → 
     ^ != 0 ( nurl_sym_len2 outer_syms name `__param` )
 }
 
-unsafe @ simple_capture_analysis i lex i outer_syms s closure_params → s {
+unsafe @ simple_capture_analysis i lex i outer_syms s closure_params s closure_ptypes → s {
     : ~ s captured_vars ( nurl_str_cat `` `` )
     // (The outer locals the body assigns: g_clo_scan_assigned.)
     : ~ s assigned ( nurl_str_cat `` `` )
@@ -93735,6 +93735,18 @@ unsafe @ simple_capture_analysis i lex i outer_syms s closure_params → s {
     : ~ b rp_fld F
     : ~ b rp_fld_next F
     = g_clo_scan_structs ( nurl_str_cat `` `` )
+    // (A parameter of the closure whose type is a struct by value is one
+    // too: in `\ Big s → i { … . s a … }` the `a` is s's field, not the
+    // outer binding `a` — taken for a capture, a call that moved `a` and
+    // was handed the closure refused the program, AGORA-1086. A pointer
+    // parameter stays out: `. p j` indexes p by the value `j`.)
+    : ~ s __cpn ( nurl_str_cat closure_params `` )
+    : ~ s __cpt ( nurl_str_cat closure_ptypes `` )
+    ~ != 0 ( nurl_str_len __cpn ) {
+        : s __pn ( str_first_word __cpn ) = __cpn ( str_skip_word __cpn )
+        : s __pt ( seplist_first __cpt ) = __cpt ( seplist_rest __cpt )
+        ? ( __clo_scan_struct_ty outer_syms ( nurl_llty __pt ) ) { = g_clo_scan_structs ( nurl_str_cat3 g_clo_scan_structs ` ` __pn ) } {}
+    }
     : ~ b held F
     // The names the body binds itself (the capture scan's scopes, above):
     // its frames (the innermost one's level, need and meaning held apart,
@@ -93761,7 +93773,9 @@ unsafe @ simple_capture_analysis i lex i outer_syms s closure_params → s {
     : ~ s fe_name ``
     ~ > brace_depth 0 {
         : i tt ( nurl_lex_type lex )
-        ? & == tt TT_IDENT == prev1 TT_DOT { = dot_obj ( nurl_lex_val lex ) } {}
+        // (A name spelled like a type keyword — `s`, `i`, `v` — is a name
+        // here as much as any other: AGORA-1086.)
+        ? & ( is_ident_tok tt ) == prev1 TT_DOT { = dot_obj ( nurl_lex_val lex ) } {}
         = held F
         = rp_fld rp_fld_next
         = rp_fld_next F
@@ -94036,7 +94050,7 @@ unsafe @ simple_capture_analysis i lex i outer_syms s closure_params → s {
                         // fo — and a name the body bound itself (agora #125).
                         : ~ b is_clo_param ( str_contains_word closure_params var_name )
                         ? & ! is_clo_param != 0 ( nurl_str_len bl ) { = is_clo_param ( __cs_bound bl var_name ) } {}
-                        ? & & ! is_clo_param == prev2 TT_DOT == prev1 TT_IDENT { = is_clo_param ( __clo_scan_struct_obj outer_syms dot_obj ) } {}
+                        ? & & ! is_clo_param == prev2 TT_DOT ( is_ident_tok prev1 ) { = is_clo_param ( __clo_scan_struct_obj outer_syms dot_obj ) } {}
                         // (…or `. ( f … ) fo` over a call handing back a
                         // struct by value: agora #710.)
                         ? & & ! is_clo_param == prev1 TT_RPAREN rp_fld { = is_clo_param T } {}
@@ -109766,6 +109780,12 @@ unsafe @ __sk_walk_calc s ty i syms → b {
     } {}
     : i n ( nurl_str_len ty )
     ? | < n 2 != ( nurl_str_get ty 0 ) 37 { ^ F } {}
+    // A pointer copies as itself, owning nothing it points at: the clone
+    // graph has nothing to copy (`__type_needs_drop`'s rule, agora #355).
+    // Asked by its prefix below, `%Vec__i64*` — a `* A` field of a generic
+    // struct with A a Vec — was a Vec, and a literal of the struct copied
+    // the pointer through `__nurl_clone_Vec__i64*`, no LLVM name (AGORA-1063).
+    ? == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
     ? != 0 ( nurl_sym_len2 g_impl_name_syms `clsup##` ty )
     { ^ ( seq ( nurl_sym_get2 g_impl_name_syms `clsup##` ty ) `1` ) } {}
     : s ck ( nurl_str_cat `clsup##` ty )
@@ -113161,8 +113181,6 @@ unsafe @ __jpb_note i cg s up → v {
 // `val` copied when the module-end constant `kflag` AND `lent` (`1` or an
 // i1) hold: `__nurl_cloneifk_<m>`, one call.
 @ mem_emit_cloneif_k i cg s ty s val s kflag s lent → s {
-    // (A pointer copies as itself: mem_emit_clone_on.)
-    ? & != 0 ( nurl_str_len ty ) == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ ( nurl_str_cat val `` ) } {}
     // A value that cannot be copied: whether the callee keeps it is a
     // module-end fact (its store flag). Passed as is; if the callee keeps
     // it, that is a borrow its owner would have to part with — refused
@@ -113211,12 +113229,6 @@ unsafe @ __jpb_note i cg s up → v {
 // …with `cond0` given (an i1, or `1` for always): the copy's register,
 // never `val` itself — what `( mem_dup x )` hands back.
 @ mem_emit_clone_on i cg s ty s val s cond0 → s {
-    // A pointer owns nothing it points at (__type_needs_drop), so it copies
-    // as itself: no glue, as __clone_request asks for none (a raw-pointer
-    // field of a struct literal built from a lent `*( Vec T )` called
-    // `__nurl_clone_Vec__T*`, no LLVM name, and clang rejected the module;
-    // AGORA-1063, as agora #355 for drops).
-    ? & != 0 ( nurl_str_len ty ) == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ ( nurl_str_cat val `` ) } {}
     // Lent where it has to be owned, and it cannot be copied: there is no
     // second value to hand over — the owner must give it up instead.
     ? ( seq cond0 `0` ) {} { ? == 0 ( nurl_str_starts ty `{ i1, ` ) { ? ( __nc_drop_ty ty ) {
