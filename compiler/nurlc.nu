@@ -4744,6 +4744,13 @@ unsafe @ note_unsafe_item s pos s what → v {
 // ids, one a word, are g_bck's `fmv`, asked when their binding is handed on
 // whole (agora #280).
 : ~ i g_bck_fmv_any 0
+// Whether a `~` loop of that function moves its element out: the elements
+// of those loops being walked are g_bck's `fdr`, each loop answered where
+// it starts, __bck_fe_take_begin (AGORA-1073).
+: ~ i g_bck_fdr_any 0
+// …and how many of those loops hold what they iterate now: g_bck's `fdo`,
+// which no row of their bodies may read (__bck_fdo_read).
+: ~ i g_bck_fdo_any 0
 // 1 while a copy of an owner's own handle grown ends the views through its
 // elements: a `~` loop's cursor over an element's buffer stays (agora #580).
 : ~ i g_bck_end_hc 0
@@ -60553,6 +60560,20 @@ unsafe @ amv_open i syms s src s vt → s {
         // a borrow's is copied (the destination borrows from its sources).
         ( bck_stash_maybe_alias rhs_val line why ? ( bck_sound ) ( nurl_str_cat3 dest `:` ( amv_open syms rhs_val vt ) ) dest ) }
     {}
+    // (`= r p`, p a parameter the caller keeps: `r` holds a copy of p's
+    // handle from here and owns none of it, as `: ~ T r p` does
+    // (bck_let_alias) - a `cborrow` of p. Unrecorded, `r` read as a value
+    // of this function's own, and a `~` loop over it could move its
+    // elements out: the caller's; AGORA-1073.)
+    ? & & & & ( bck_sound ) ( is_ident_tok rhs_tt ) ( bck_is_heap_lty vt ) ! ( seq rhs_val dest )
+    && && ( nurl_sym_has_word syms `__fn_param_names__` rhs_val ) == 0 ( nurl_sym_len2 syms rhs_val `__sinkp` ) ! ( __param_flag_moves syms rhs_val vt ) {
+        ? & != g_borrowck 0 == g_bck_rec_off 0 {
+            : s saved ( nurl_sym_get g_bck `reads` )
+            ( bck_put `reads` rhs_val )
+            ( bck_record `cborrow` dest line )
+            ( bck_put `reads` saved )
+        } {}
+    } {}
 }
 
 // Stash `name` (consumed at `line`) for the current statement.
@@ -64569,6 +64590,9 @@ unsafe @ bck_check_moved_reads s reads i line s state → v {
             ? & ( bck_sound ) == BCK_STORED rst { ( bck_diag_stored_read idv line ) } {}
             ? & & ( bck_sound ) == BCK_INVALID rst ! ( __bck_inv_src_read idv reads state ) { ( bck_diag_invalid idv line ) } {}
             ? & & != 0 g_maybe_moved == BCK_MAYBE_MOVED rst ! ( bck_id_is_global idv ) { ( bck_diag_maybe_read idv line ) } {}
+            // (…or what a `~` loop that moves its elements out has taken
+            // over, read inside that loop. AGORA-1073.)
+            ? != 0 g_bck_fdo_any { ( __bck_fdo_read idv line ) } {}
             = g_bck_err_note ``
         }
     }
@@ -67562,16 +67586,23 @@ unsafe @ __bck_try_exit_check s st i p i line → v {
                         // Taken off again after the loop, through the digest's
                         // wrappers: the facts digest comes back as it was;
                         // agora #482.)
+                        // (A `~` loop whose body moves its element out, or a
+                        // part of it, takes what it iterates over where it
+                        // starts: __bck_fe_take_begin. Its header reads that
+                        // value no more: the loop holds it. AGORA-1073.)
+                        : i fdl ? fel ( __bck_fe_drain_line + p 2 eb ( bck_field_int frec 1 ) ) -1
+                        ? >= fdl 0 { = st ( __bck_fe_take_begin st frec fdl ) } {}
                         ? fel {
                             = g_bck_fe_live + g_bck_fe_live 1
                             ( bck_add_word `felv` ( bck_field frec 1 ) )
                         } {}
-                        : s lpost ( bck_loop + p 1 eb st ( bck_field rec 2 )
+                        : s lpost ( bck_loop + p 1 eb st ? >= fdl 0 `` ( bck_field rec 2 )
                         ( bck_field_int rec 3 ) ( seq bk `loopt` ) )
                         ? fel {
                             = g_bck_fe_live - g_bck_fe_live 1
                             ( __bck_felv_pop )
                         } {}
+                        ? >= fdl 0 { ( bck_put `fdr` ( __word_drop ( nurl_sym_get g_bck `fdr` ) ( bck_field frec 1 ) ) ) } {}
                         // (A `~` loop's element is gone with its loop: what
                         // views or borrows it lets go of its name for the
                         // container's element, __bck_fe_retire — and what it is
@@ -67588,6 +67619,7 @@ unsafe @ __bck_try_exit_check s st i p i line → v {
                         // (…but for what a defer of the body keeps: it reads
                         // that at the function's exit, agora #670.)
                         = st ( __bck_loop_restore + p 1 eb blk_pre lpost ( __bck_loop_kept + p 1 eb blk_pre ) )
+                        ? >= fdl 0 { = st ( __bck_fe_take_end st frec ) } {}
                         ? != 0 ( nurl_str_len fe_dk ) { = st ( __bck_fe_defer_keep st ( bck_field_int frec 1 ) fe_dk ) } {}
                         // (…and its cursor with it: a view of nothing, agora
                         // #493.)
@@ -67757,6 +67789,12 @@ unsafe @ __bck_try_exit_check s st i p i line → v {
         // storage it is, bck_sx_row_sweep — agora #349. Inside a `~` loop's
         // walk, a row handing a call a value lent out of what a loop element
         // is a part of runs it too, felr — agora #482.)
+        // (A `~` loop's element this row moved out, in a loop that did not
+        // take over what it iterates: refused. AGORA-1073.)
+        // (Asked of the rows that can move a binding: not of a statement's
+        // own row, a borrow's, a `fieldset`, a check, a `ret`, or one that
+        // only shapes the walk - most rows of a loop's body.)
+        ? & & != 0 g_bck_fe_live ( __bck_kc_may_move kc ) ! ( seq st `!` ) { ( __bck_fe_emptied_scan ist st rec kc ) } {}
         ? & | != 0 g_bck_has_borrow felr ! ( seq st `!` ) {
             = st ? & == kc 32 ( __bck_row_sx rec ) ( bck_sx_row_sweep ist st rec kc ) ( bck_borrow_sweep ist st rec kc )
             // (What a call's row ended, filed under that call: a later call
@@ -74637,6 +74675,220 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
     ^ out
 }
 
+// ── A `~` loop that moves its element out (AGORA-1073) ──────────────
+// A sink handed a `~` loop's element takes it out of its slot in what the
+// loop iterates, and codegen leaves the slot's bytes zero (__fe_slot_now,
+// agora #587). Zero bytes are no value of a handle type (__zero_invalid): a
+// later read of that element goes through a null block - an Rc's, a
+// HashMap's, a Deque's - and a later write through a null Vec or String
+// stores at data pointer 0. So nothing may look at the container again.
+// The loop therefore TAKES OVER what it iterates, where it starts: that
+// value is moved into the loop, every borrow of it ends there, and it is
+// dead until it is given a new value - what dropping it releases is what
+// the loop left. That needs a value the function owns: a local it bound or
+// a `sink` parameter, whole or a field of it. Anything else - a borrowed or
+// `inout` parameter, a capture, a global, a borrow, what a call lent - is
+// its holder's to read again, and the loop is refused.
+
+// The line of the first row in [lo, hi) that moves `~` loop element `x`,
+// or a part of it, out: the element or a path of it released or handed to
+// a parameter that takes it (`move`, `maybemove`; a `pendcall` or a
+// `pendfield` whose callee takes that argument, by its final summary), or
+// a loop over it or a part of it that moves ITS element out. -1: none.
+@ __bck_fe_drain_line i lo i hi i x → i {
+    : ~ i q lo
+    ~ < q hi {
+        : i k ( bck_kc q )
+        ? == k 35 {
+            : s r ( bck_row q )
+            : s sx ( bck_field r 6 )
+            ? & != 0 ( nurl_str_len sx ) ! ( __fe_cont_expr sx ) {
+                ? == x ( bck_path_root ( nurl_str_to_int sx ) ) {
+                    : i e ( bck_match_close - q 1 `block` `endblock` )
+                    : i ln ( __bck_fe_drain_line + q 1 e ( bck_field_int r 1 ) )
+                    ? >= ln 0 { ^ ln } {}
+                } {}
+            } {}
+        } {}
+        ? | | | == k 4 == k 5 == k 9 == k 13 {
+            : s r ( bck_row q )
+            : i id ( bck_field_int r 1 )
+            ? & >= id 0 == x ( bck_path_root id ) {
+                ? | | == k 4 == k 5 ( nurl_sym_has_word g_fn_sink ( bck_field r 5 ) ( bck_field r 6 ) ) { ^ ( bck_field_int r 3 ) } {}
+            } {}
+        } {}
+        = q + q 1
+    }
+    ^ -1
+}
+
+// Loop element `xs`'s loop is answered: its container taken over, or the
+// loop refused (the rows of its body are then not asked again).
+@ __bck_fdr_add s xs → v {
+    ( bck_add_word_once `fdr` xs )
+    = g_bck_fdr_any 1
+}
+
+// Is binding `r` a value this function owns outright: one it releases (a
+// local it bound, a `sink` parameter), owned now, and the only holder of
+// its storage - no `??` arm's payload read in place out of the option or
+// enum it matched (`cul`, `hr_`), no copy of another owner's handle
+// (`hc_`), no reader of a field (`fb_`)? Those look at storage another
+// binding still holds and reads again.
+@ __bck_fe_own_outright s st i r → b {
+    ? | != ( bck_local_source st r ) r != BCK_OWNED ( bck_st_get st r ) { ^ F } {}
+    : s rs ( nurl_str_int r )
+    ? != 0 ( nurl_sym_len g_bck ( bck_bkey `fb_` rs ) ) { ^ F } {}
+    ? & != 0 g_bck_hr_any != 0 ( nurl_sym_len g_bck ( bck_bkey `hr_` rs ) ) { ^ F } {}
+    ? & != 0 g_bck_hc_any != 0 ( nurl_sym_len g_bck ( bck_bkey `hc_` rs ) ) { ^ F } {}
+    ? != 0 g_bck_has_cursor {
+        : s pre ( nurl_str_cat rs `:` )
+        : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck ( bck_bkey `cul` `` ) ) `` )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+            ? != 0 ( nurl_str_starts w pre ) { ^ F } {}
+        }
+    } {}
+    ^ T
+}
+
+// Where such a loop starts (`frec`, its `fevar` row; `line`, the first
+// row that moves the element out): what it iterates is taken over, or the
+// loop is refused. Taken over: every borrow of it ends here - a second
+// name, a view of an element, a closure that captured it - and while the
+// loop runs no row of its body may read it (`fdo`, bck_check_moved_reads):
+// the loop's own cursor is the one reader left. The state with those
+// borrows ended.
+@ __bck_fe_take_begin s st s frec i line → s {
+    : s xs ( bck_field frec 1 )
+    : s sx ( bck_field frec 6 )
+    ( __bck_fdr_add xs )
+    ( bck_put ( bck_bkey `fdc_` xs ) `` )
+    // (What a call lent, a literal: no binding of this function owns it.)
+    ? | == 0 ( nurl_str_len sx ) ( __fe_cont_expr sx ) { ( bck_diag_fe_emptied xs `` line ) ^ st } {}
+    : i cid ( nurl_str_to_int sx )
+    : i cr ( bck_path_root cid )
+    : s crs ( nurl_str_int cr )
+    // (An enclosing loop's element, or a part of it - `felv`, the elements
+    // of the loops being walked, this loop's own not among them yet: moved
+    // out with it where that loop took its own container over, which found
+    // this loop in its body, __bck_fe_drain_line. Else this function's own
+    // value: a local it bound or a `sink` parameter, whole or a field.)
+    : b inner ( str_contains_word ( nurl_sym_get g_bck `felv` ) crs )
+    : b ok ? inner ( str_contains_word ( nurl_sym_get g_bck `fdr` ) crs ) ( __bck_fe_own_outright st cr )
+    ? ! ok { ( bck_diag_fe_emptied xs sx line ) ^ st } {}
+    ( bck_put ( bck_bkey `fdc_` xs ) sx )
+    ( bck_add_word `fdo` sx )
+    = g_bck_fdo_any + g_bck_fdo_any 1
+    ( bck_put ( bck_bkey `fdl_` sx ) ( nurl_str_int line ) )
+    ^ ( bck_borrow_end st cid line `its elements are moved out by the '~' loop over it, which takes it over where it starts` 0 )
+}
+
+// …and where it ends: the value it took over is moved - into the loop,
+// which is gone. Dead until it is given a new value; a field of a struct
+// is taken, as by a sink (MEMORY.md §2.1). `st` is the state after the
+// loop.
+@ __bck_fe_take_end s st s frec → s {
+    : s xs ( bck_field frec 1 )
+    : s sx ( nurl_sym_get g_bck ( bck_bkey `fdc_` xs ) )
+    ? == 0 ( nurl_str_len sx ) { ^ st } {}
+    ( bck_put ( bck_bkey `fdc_` xs ) `` )
+    ( bck_put `fdo` ( __word_drop ( nurl_sym_get g_bck `fdo` ) sx ) )
+    = g_bck_fdo_any - g_bck_fdo_any 1
+    ? ( seq st `!` ) { ^ st } {}
+    : i cid ( nurl_str_to_int sx )
+    : i cr ( bck_path_root cid )
+    : s lns ( nurl_sym_get g_bck ( bck_bkey `fdl_` sx ) )
+    : i line ( nurl_str_to_int lns )
+    : s ist ( nurl_str_cat st `` )
+    : ~ s out ( nurl_str_cat st `` )
+    ? == cid cr {
+        ? ( bck_has_stored_in cr ) { = out ( bck_kill_stored_in out cr line F ) } {}
+        : i was ( bck_st_get out cr )
+        = out ( bck_st_set out cr BCK_MOVED )
+        = out ( bck_partners_freed out cr was line )
+    } {
+        = out ( bck_st_set out cid BCK_MOVED )
+        ( bck_add_word_once `fmv` sx )
+        = g_bck_fmv_any 1
+    }
+    ( bck_put ( nurl_str_cat `ml_` sx ) lns )
+    ( bck_put ( nurl_str_cat3 `mc_` ( nurl_sym_get2 g_bck `rv_` sx ) lns ) `its elements were moved out by the '~' loop over it, which took it over (what is left of it is released where its scope ends; only a new value makes it usable again)` )
+    ? != 0 g_bck_has_borrow { = out ( bck_borrow_sweep ist out ( nurl_str_cat4 `move\t` sx `\t\t` ( nurl_str_cat lns `\t0` ) ) 4 ) } {}
+    ^ out
+}
+
+// A row inside such a loop reads `id`, at `line`: refused where it is, or
+// overlaps, what a loop being walked took over (`fdo`). Its elements are
+// being moved out, and only the loop's own cursor may look at it.
+@ __bck_fdo_read i id i line → v {
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck `fdo` ) `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s cs ( str_first_word rest ) = rest ( str_skip_word rest )
+        : i c ( nurl_str_to_int cs )
+        ? | == c id ( bck_paths_overlap c id ) { ( bck_diag_fdo_read c line ) ^ v } {}
+    }
+}
+
+@ bck_diag_fdo_read i c i line → v {
+    : s cs ( nurl_str_int c )
+    : s tag ( nurl_str_cat4 `fr:` ( nurl_str_int line ) `:` cs )
+    : s ws ( nurl_sym_get g_bck `warnset` )
+    ? ( str_contains_word ws tag ) { ^ v } {}
+    ( bck_put `warnset` ? == 0 ( nurl_str_len ws ) ( nurl_str_cat tag `` ) ( nurl_str_cat3 ws ` ` tag ) )
+    : s cn0 ( nurl_sym_get2 g_bck `rv_` cs )
+    : s cn ? >= ( nurl_str_find cn0 `.` ) 0 ( __bck_path_src cn0 ) ( bck_name_show cn0 )
+    : s m1 ( nurl_str_cat4 `'` cn `' is read here, inside the '~' loop over it that moves its elements out (the element is handed to a call that takes it at line ` ( nurl_sym_get g_bck ( bck_bkey `fdl_` cs ) ) )
+    ( bck_emit_error ( nurl_sym_get g_bck `file` ) line ( nurl_str_cat4 m1 `). That loop has taken '` cn `' over: the elements it has passed are emptied slots, which read as no value, so only the loop itself may look at it until it is done. Read what you need before the loop, or hand the call a copy of the element, ( mem_dup … ), and keep the container whole.` ) )
+}
+
+// May a row of kind `k` (bck_kind_code) move a binding? Not a statement's
+// own row (`expr`, `let`, `assign`), a borrow's, a `fieldset`, a `vpass` or
+// `callx` check, a `ret`, a `unw`, the element's own `fevar`, or a row that
+// shapes the walk (`brk` … `endmatch-arm-edge`). Every other kind may, one
+// this list does not know among them.
+@ __bck_kc_may_move i k → b {
+    ? <= k 3 { ^ F } {}
+    ? | | == k 7 == k 8 == k 19 { ^ F } {}
+    ? & >= k 20 <= k 31 { ^ F } {}
+    ^ & != k 35 != k 45
+}
+
+// The `~` loop elements being walked (`felv`) that this row moved out -
+// whole (from bound, `ist`, to MOVED in `st`, or so on some path), or a
+// field of one handed to a parameter that takes it - in a loop that did not
+// take over what it iterates (`fdr`): a move no row of the loop announced
+// where it started. Refused, so the rule holds whatever kind of row moves.
+@ __bck_fe_emptied_scan s ist s st s rec i kc → v {
+    : s fdr ? != 0 g_bck_fdr_any ( nurl_sym_get g_bck `fdr` ) ``
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck `felv` ) `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s xs ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ! ( str_contains_word fdr xs ) {
+            : i x ( nurl_str_to_int xs )
+            : i now ( bck_st_raw st x )
+            : b whole & != now ( bck_st_raw ist x ) | == now BCK_MOVED == now BCK_MAYBE_MOVED
+            : b part ? == kc 13 & == x ( bck_path_root ( bck_field_int rec 1 ) ) ( nurl_sym_has_word g_fn_sink ( bck_field rec 5 ) ( bck_field rec 6 ) ) F
+            ? | whole part { ( bck_diag_fe_emptied xs `` ( bck_field_int rec 3 ) ) } {}
+        } {}
+    }
+}
+
+// …the report: element `xs` moved out at `line` of a container, `sx` (its
+// id; `` for what a call lent), this function does not own.
+@ bck_diag_fe_emptied s xs s sx i line → v {
+    : s tag ( nurl_str_cat4 `fz:` ( nurl_str_int line ) `:` xs )
+    : s ws ( nurl_sym_get g_bck `warnset` )
+    ? ( str_contains_word ws tag ) { ^ v } {}
+    ( bck_put `warnset` ? == 0 ( nurl_str_len ws ) ( nurl_str_cat tag `` ) ( nurl_str_cat3 ws ` ` tag ) )
+    : s xn ( bck_name_show ( nurl_sym_get2 g_bck `rv_` xs ) )
+    : s cn0 ? == 0 ( nurl_str_len sx ) `` ( nurl_sym_get2 g_bck `rv_` sx )
+    : s cn ? == 0 ( nurl_str_len cn0 ) `what the loop iterates` ( nurl_str_cat3 `'` ? >= ( nurl_str_find cn0 `.` ) 0 ( __bck_path_src cn0 ) cn0 `'` )
+    : s m1 ( nurl_str_cat4 `'` xn `' is the element a '~' loop is at, and here it, or a part of it, is handed to a call that takes it: that moves it out of ` cn )
+    : s m2 ( nurl_str_cat3 `, which keeps an emptied element. A loop may move its elements out only of a value this function owns - a local it bound or a 'sink' parameter, whole or a field of it - and then takes that value over: nothing reads it again before it is given a new value. ` cn ` is not such a value (a borrowed or 'inout' parameter, a capture, a global, another binding's borrow, an enclosing loop's element, or what a call lent), so its holder would read or write that element through a null handle. ` )
+    ( bck_emit_error ( nurl_sym_get g_bck `file` ) line ( nurl_str_cat4 m1 m2 ( nurl_str_cat3 `Hand the call a copy, ( mem_dup ` xn ` ), and keep the element; ` ) `or make the container this function's own first - take it as a 'sink' parameter, or take a field with a sink and give the field a new value - and loop over that.` ) )
+}
+
 // The `~` loop elements being walked (`felv`) that a row took from bound,
 // `ist`, to moved out, `st` — MOVED, or so on some path; one stored into
 // another owner is copied there, its slot as it was: for each,
@@ -78853,6 +79105,7 @@ unsafe @ __cj_state_at i a → s { ^ ? == a 0 `` # s a }
     ? != 0 g_bck_vs_any { ( bck_put `vscand` `` ) ( bck_put `vsperm` `` ) ( bck_put `vspanic` `` ) = g_bck_vs_any 0 } {}
     = g_bck_row_at -1
     ? != 0 g_bck_fmv_any { ( bck_put `fmv` `` ) = g_bck_fmv_any 0 } {}
+    ? != 0 g_bck_fdr_any { ( bck_put `fdr` `` ) ( bck_put `fdo` `` ) = g_bck_fdr_any 0 = g_bck_fdo_any 0 } {}
     = g_bck_cuo_any 0
     = g_bck_lpa_any 0
     ? != 0 g_bck_pbo_any { ( bck_put `pbol` `` ) = g_bck_pbo_any 0 } {}
@@ -119598,7 +119851,13 @@ unsafe @ dyn_method_decltrait s tname s m → s {
             ? ! vident { = vlent ( mem_lent_cond syms cg ct vtt val ) } {}
             ? vident {
                 ( mem_note_kept syms cg vname T vlent )
-                ? ( bck_is_heap_lty vlty ) { ( bck_stash_move vname vline ( nurl_str_cat3 `( dyn ` tname ` … )` ) ) } {}
+                // (A binding that is a borrow for certain - a `~` loop's
+                // element, a binding of what a call lent - is copied into
+                // the box below, on every run: nothing moves, the binding
+                // keeps its value and a loop's element stays in its slot.
+                // Recorded as a move, a loop that only boxes its elements
+                // read as one that moves them out; AGORA-1073.)
+                ? & ( bck_is_heap_lty vlty ) ! ( seq vlent `1` ) { ( bck_stash_move vname vline ( nurl_str_cat3 `( dyn ` tname ` … )` ) ) } {}
             } {}
         }
         ? != 0 ( nurl_str_len vlent ) {
