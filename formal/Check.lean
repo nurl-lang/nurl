@@ -42,16 +42,18 @@ example :
 -- ... and every `proved` row of `B.summaryTable` names a theorem of
 -- `B/Summaries.lean` (which the gate above has checked, as it has every
 -- other one): a theorem of Lean's library, or of another module, is no
--- refinement theorem of the row's.
+-- refinement theorem of the row's.  A `model` row names the theorem about
+-- its model the same way (AGORA-1072: what that theorem says is less than
+-- a refinement, which is why the row is `model`).
 open Lean Elab Command in
 run_cmd do
   let env ← getEnv
   for r in B.summaryTable do
-    if r.status == .proved then
+    if r.status == .proved || r.status == .model then
       let n := r.theoremName.toName
       let inSummaries := (env.getModuleIdxFor? n).any fun i => env.header.moduleNames[i.toNat]! == `B.Summaries
       match env.find? n with
       | some (.thmInfo _) =>
         unless inSummaries do
-          throwError "B.summaryTable: the proved row `{r.name}` names `{r.theoremName}`, which is no theorem of B/Summaries.lean"
-      | _ => throwError "B.summaryTable: the proved row `{r.name}` names `{r.theoremName}`, which is no theorem"
+          throwError "B.summaryTable: the row `{r.name}` names `{r.theoremName}`, which is no theorem of B/Summaries.lean"
+      | _ => throwError "B.summaryTable: the row `{r.name}` names `{r.theoremName}`, which is no theorem"

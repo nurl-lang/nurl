@@ -6,46 +6,47 @@ Do not edit by hand; CI checks this file with `python3 tools/cert_summaries.py -
 and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic
 and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.
 
-- **Rows**: 40 total — **22 `proved`**, **0 `model`**, **18 `assumed`**.
-- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) proves the Phase B operational model refines the A2/A3 summary.
-- **`assumed`**: C runtime / OS primitive without a Phase B model; every certificate that uses it records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.
+- **Rows**: 40 total — **2 `proved`**, **20 `model`**, **18 `assumed`**.
+- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) relates the Phase B operation to the A2 step of the row's form (`A2.Step`): the operation succeeds from related states and the results are related.
+- **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store, `Agree2`; or, for four channel operations, a fact of B's own step function), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.
+- **`assumed`**: C runtime / OS primitive without a Phase B model; recorded in the ledger and the premises the same way.
 
 | function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |
 |---|---|---|---|---:|---:|
-| `vec_new__*` | `(.letv x (.new T) rest)` | `B.vec_new_refines` | `proved` | 35 | 26 |
+| `vec_new__*` | `(.letv x (.new T) rest)` | `B.vec_new_refines` | `model` | 35 | 26 |
 | `nurl_print` | `stub read-only (non-thru)` | — | `assumed` | 0 | 60 |
-| `vec_push__*` | `(.seq (.push v e) rest)` | `B.vec_push_refines` | `proved` | 33 | 24 |
-| `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `proved` | 22 | 23 |
-| `string_data` | `(.letv x (.view s) rest)` | `B.string_data_refines` | `proved` | 6 | 37 |
-| `string_from` | `(.letv x (.new .int) rest)` | `B.string_from_refines` | `proved` | 11 | 18 |
+| `vec_push__*` | `(.seq (.push v e) rest)` | `B.vec_push_refines` | `model` | 33 | 24 |
+| `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `model` | 22 | 23 |
+| `string_data` | `(.letv x (.view s) rest)` | `B.string_data_refines` | `model` | 6 | 37 |
+| `string_from` | `(.letv x (.new .int) rest)` | `B.string_from_refines` | `model` | 11 | 18 |
 | `nurl_str_to_int` | `stub read-only (non-thru)` | — | `assumed` | 0 | 17 |
-| `string_len` | `(.letv x (.expr (.len s)) rest)` | `B.string_len_refines` | `proved` | 8 | 7 |
+| `string_len` | `(.letv x (.expr (.len s)) rest)` | `B.string_len_refines` | `model` | 8 | 7 |
 | `nurl_str_len` | `(.letv x (.expr (.slen/.len a)) rest)` | — | `assumed` | 3 | 12 |
-| `string_push_str` | `(.seq (.edit true b (.push c)) rest)` | `B.string_push_str_refines` | `proved` | 2 | 13 |
+| `string_push_str` | `(.seq (.edit true b (.push c)) rest)` | `B.string_push_str_refines` | `model` | 2 | 13 |
 | `nurl_str_eq` | `stub read-only (non-thru)` | — | `assumed` | 0 | 14 |
 | `nurl_println_int` | `(.letv _ (.expr a) rest)` | — | `assumed` | 7 | 6 |
 | `nurl_println` | `(.letv _ (.expr (.var/.len/.slen a)) rest)` | — | `assumed` | 6 | 1 |
-| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 5 | 2 |
+| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `model` | 5 | 2 |
 | `nurl_print_int` | `stub read-only (non-thru)` | — | `assumed` | 0 | 7 |
-| `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 6 | 0 |
-| `slice_len__*` | `(.letv x (.expr (.slen w)) rest)` | `B.slice_len_refines` | `proved` | 6 | 0 |
+| `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `model` | 6 | 0 |
+| `slice_len__*` | `(.letv x (.expr (.slen w)) rest)` | `B.slice_len_refines` | `model` | 6 | 0 |
 | `nurl_str_cat` | `(.letv x (.new .int) rest) [reads both args]` | — | `assumed` | 5 | 1 |
-| `chan_new__*` | `(.letv x (.lockNew (.prod (.vec T) .int) p) rest)` | `B.chan_new_refines` | `proved` | 5 | 0 |
-| `chan_send__*` | `(.letv x (.chanSend c v) rest)` | `B.chan_send_refines` | `proved` | 5 | 0 |
+| `chan_new__*` | `(.letv x (.lockNew (.prod (.vec T) .int) p) rest)` | `B.chan_new_refines` | `model` | 5 | 0 |
+| `chan_send__*` | `(.letv x (.chanSend c v) rest)` | `B.chan_send_refines` | `model` | 5 | 0 |
 | `thread_join` | `(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))` | — | `assumed` | 4 | 1 |
 | `nurl_eprint` | `stub read-only (non-thru)` | — | `assumed` | 0 | 5 |
-| `chan_recv__*` | `(.letv x (.chanRecv true c) rest)` | `B.chan_recv_refines` | `proved` | 4 | 0 |
+| `chan_recv__*` | `(.letv x (.chanRecv true c) rest)` | `B.chan_recv_refines` | `model` | 4 | 0 |
 | `thread_spawn_owned` | `(.letcall _ @W@ [c] rest)` | — | `assumed` | 4 | 0 |
-| `chan_close__*` | `(.letv x (.chanClose c) rest)` | `B.chan_close_refines` | `proved` | 3 | 0 |
-| `vec_free__*` | `(.seq (.free v) rest)` | `B.vec_free_refines` | `proved` | 3 | 0 |
+| `chan_close__*` | `(.letv x (.chanClose c) rest)` | `B.chan_close_refines` | `model` | 3 | 0 |
+| `vec_free__*` | `(.seq (.free v) rest)` | `B.vec_free_refines` | `model` | 3 | 0 |
 | `vec_clear__*` | `(.seq (.edit true b (.trunc (.lit 0))) rest)` | `B.vec_clear_refines` | `proved` | 2 | 1 |
-| `vec_reserve__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 0 |
+| `vec_reserve__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_reserve_refines` | `model` | 2 | 0 |
 | `nurl_str_find` | `stub read-only (non-thru)` | — | `assumed` | 0 | 2 |
-| `Channel_share__*` | `(.letv x (.lockClone c) rest)` | `B.chan_share_refines` | `proved` | 1 | 0 |
-| `string_free` | `(.seq (.free s) rest)` | `B.string_free_refines` | `proved` | 1 | 0 |
-| `vec_shrink_to_fit__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_shrink_to_fit_refines` | `proved` | 1 | 0 |
+| `Channel_share__*` | `(.letv x (.lockClone c) rest)` | `B.chan_share_refines` | `model` | 1 | 0 |
+| `string_free` | `(.seq (.free s) rest)` | `B.string_free_refines` | `model` | 1 | 0 |
+| `vec_shrink_to_fit__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_shrink_to_fit_refines` | `model` | 1 | 0 |
 | `nurl_eprintln` | `stub read-only (non-thru)` | — | `assumed` | 0 | 1 |
-| `chan_try_recv__*` | `(.letv x (.chanRecv false c) rest)` | `B.chan_try_recv_refines` | `proved` | 0 | 0 |
+| `chan_try_recv__*` | `(.letv x (.chanRecv false c) rest)` | `B.chan_try_recv_refines` | `model` | 0 | 0 |
 | `nurl_alloc_count` | `stub read-only (non-thru)` | — | `assumed` | 0 | 0 |
 | `nurl_free_count` | `stub read-only (non-thru)` | — | `assumed` | 0 | 0 |
 | `nurl_str_cmp` | `stub read-only (non-thru)` | — | `assumed` | 0 | 0 |

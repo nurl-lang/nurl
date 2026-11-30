@@ -750,7 +750,7 @@ open A2 C
         `compiler/nurlc.nu (--emit-core), packages/nurl-cert/src/tolean.nu` `nurl-cert's translator (untrusted; tested by tests/translate_test.sh, and over the certify corpus compared with formal/C's elabIR, tools/ncore/elab_parity.sh)` mc ) )
     }
     ( json_arr_push L ( mj_row `library-summaries` `the standard library as the term has it: its calls are A2 primitives and declared summaries`
-    `each library summary used by the program is tied to its formal/B/Summaries.lean theorem or listed as assumed below (AGORA-1014)`
+    `each library summary used by the program has a refinement theorem in formal/B/Summaries.lean, or is listed below as modelled without one, or as assumed (AGORA-1014, AGORA-1072)`
     `packages/nurl-cert/src/tolean.nu, formal/B/Summaries.lean, formal/B/SUMMARIES.md` `the NURL formal model (claude-formal)` mc ) )
     : i nls ( vec_len [LibSumRow] lib_sums )
     : ~ i lsi 0

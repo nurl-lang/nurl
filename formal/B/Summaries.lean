@@ -21,9 +21,22 @@ This file:
 1. Lifts Phase B's heap-agreement predicate (`B.Agree` for `A1.Mem`) to
    `A2.Mem` (`B.Agree2`), since `A2.Mem` tracks the same allocation liveness
    map (`alloc : Nat → Bool`) and fresh-id counter (`nid : Nat`).
-2. States and proves refinement theorems connecting the Phase B operational
-   models (`B.Vec`, `B.String`, `B.Rc`, `B.Channel`) to the exact A2/A3
-   summaries emitted for all 22 modeled standard-library operations:
+2. States and proves a theorem about the Phase B operational model
+   (`B.Vec`, `B.String`, `B.Rc`, `B.Channel`) of each of the 22 modeled
+   standard-library operations.  What the theorems say differs, and a row's
+   status says which (AGORA-1072):
+   * two relate the B operation to the A2 step of the row's form
+     (`vec_clear_refines`, `vec_truncate_refines`, over `A2.Step`): these
+     rows are `proved`;
+   * sixteen say the B operation keeps the allocation map and the next id in
+     step with an A2 store someone supplies (`Agree2`), with no A2 step in
+     the statement; and the four channel theorems after `chan_new__` and
+     `Channel_share__` are facts about B's own step function.  Nothing in
+     them says the A2 form of the row steps to that store.  These twenty
+     rows are `model`: a model of the code is there, its refinement to the
+     row's A2/A3 form is not stated yet, and a certificate that uses one
+     lists it in its claims' premises.
+   The operations:
    * Vec (9): `vec_new__`, `vec_push__`, `vec_len__`, `vec_at__`,
      `vec_free__`, `vec_clear__`, `vec_truncate__`, `vec_reserve__`,
      `vec_shrink_to_fit__`;
@@ -33,7 +46,8 @@ This file:
    * Channel (6): `chan_new__`, `Channel_share__`, `chan_send__`,
      `chan_recv__`, `chan_try_recv__`, `chan_close__`.
 3. Publishes the machine-readable `B.summaryTable` covering every intrinsic
-   and read-only runtime summary in `C.Elab` (22 `proved`, 18 `assumed`).
+   and read-only runtime summary in `C.Elab` (2 `proved`, 20 `model`,
+   18 `assumed`).
    `formal/Check.lean` proves by kernel reduction that every entry in
    `C.Elab.intrinsicExact`, `C.Elab.intrinsicPrefix`, and
    `C.Elab.stubExtraNonThru` has a row in `B.summaryTable`, so adding a new
@@ -675,53 +689,53 @@ structure SummaryRow where
 /-- Every standard-library function that `tolean.nu` / `C.Elab` translates as
     an A2/A3 construct or classifies as a read-only runtime call in stubs. -/
 def summaryTable : List SummaryRow := [
-  -- Vec (9 proved)
-  ⟨"vec_new__", true, "(.letv x (.new T) rest)", "B.vec_new_refines", .proved,
+  -- Vec (2 proved: `vec_clear__`, `vec_truncate__`; 7 model)
+  ⟨"vec_new__", true, "(.letv x (.new T) rest)", "B.vec_new_refines", .model,
     "stdlib/core/vec.nu: empty RVec (data=none, len=0, cap=0)"⟩,
-  ⟨"vec_push__", true, "(.seq (.push v e) rest)", "B.vec_push_refines", .proved,
+  ⟨"vec_push__", true, "(.seq (.push v e) rest)", "B.vec_push_refines", .model,
     "stdlib/core/vec.nu: push or realloc; B.vec_push_empty_refines for initial alloc"⟩,
-  ⟨"vec_len__", true, "(.letv x (.expr (.len v)) rest)", "B.vec_len_refines", .proved,
+  ⟨"vec_len__", true, "(.letv x (.expr (.len v)) rest)", "B.vec_len_refines", .model,
     "stdlib/core/vec.nu: reads live length, heap unchanged"⟩,
-  ⟨"vec_at__", true, "(.letv x (.at v i) rest)", "B.vec_at_refines", .proved,
+  ⟨"vec_at__", true, "(.letv x (.at v i) rest)", "B.vec_at_refines", .model,
     "stdlib/core/vec.nu: live in-bounds element read, heap unchanged"⟩,
-  ⟨"vec_free__", true, "(.seq (.free v) rest)", "B.vec_free_refines", .proved,
+  ⟨"vec_free__", true, "(.seq (.free v) rest)", "B.vec_free_refines", .model,
     "stdlib/core/vec.nu: frees buffer once; double free refused"⟩,
   ⟨"vec_clear__", true, "(.seq (.edit true b (.trunc (.lit 0))) rest)", "B.vec_clear_refines", .proved,
     "stdlib/core/vec.nu: truncate to 0, drops elements once"⟩,
   ⟨"vec_truncate__", true, "(.seq (.edit true b (.trunc i)) rest)", "B.vec_truncate_refines", .proved,
     "stdlib/core/vec.nu: truncate to n, drops tail once"⟩,
-  ⟨"vec_reserve__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_reserve_refines", .proved,
+  ⟨"vec_reserve__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_reserve_refines", .model,
     "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates to len+n"⟩,
-  ⟨"vec_shrink_to_fit__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
+  ⟨"vec_shrink_to_fit__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .model,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len"⟩,
-  -- Slice (2 proved)
-  ⟨"slice_from_vec__", true, "(.letv x (.view v) rest)", "B.slice_from_vec_refines", .proved,
+  -- Slice (2 model)
+  ⟨"slice_from_vec__", true, "(.letv x (.view v) rest)", "B.slice_from_vec_refines", .model,
     "stdlib/core/slice.nu: borrowed VView over live Vec buffer"⟩,
-  ⟨"slice_len__", true, "(.letv x (.expr (.slen w)) rest)", "B.slice_len_refines", .proved,
+  ⟨"slice_len__", true, "(.letv x (.expr (.slen w)) rest)", "B.slice_len_refines", .model,
     "stdlib/core/slice.nu: reads live view length, heap unchanged"⟩,
-  -- String (5 proved)
-  ⟨"string_from", false, "(.letv x (.new .int) rest)", "B.string_from_refines", .proved,
+  -- String (5 model)
+  ⟨"string_from", false, "(.letv x (.new .int) rest)", "B.string_from_refines", .model,
     "stdlib/core/string.nu: allocates fresh NUL-terminated copy; source intact"⟩,
-  ⟨"string_data", false, "(.letv x (.view s) rest)", "B.string_data_refines", .proved,
+  ⟨"string_data", false, "(.letv x (.view s) rest)", "B.string_data_refines", .model,
     "stdlib/core/string.nu: live NUL-terminated byte view, heap unchanged"⟩,
-  ⟨"string_len", false, "(.letv x (.expr (.len s)) rest)", "B.string_len_refines", .proved,
+  ⟨"string_len", false, "(.letv x (.expr (.len s)) rest)", "B.string_len_refines", .model,
     "stdlib/core/string.nu: reads live length, heap unchanged"⟩,
-  ⟨"string_push_str", false, "(.seq (.edit true b (.push c)) rest)", "B.string_push_str_refines", .proved,
+  ⟨"string_push_str", false, "(.seq (.edit true b (.push c)) rest)", "B.string_push_str_refines", .model,
     "stdlib/core/string.nu: appends distinct source bytes, preserves NUL, at most one realloc"⟩,
-  ⟨"string_free", false, "(.seq (.free s) rest)", "B.string_free_refines", .proved,
+  ⟨"string_free", false, "(.seq (.free s) rest)", "B.string_free_refines", .model,
     "stdlib/core/string.nu: frees buffer once; double free refused"⟩,
-  -- Channel (6 proved)
-  ⟨"chan_new__", true, "(.letv x (.lockNew (.prod (.vec T) .int) p) rest)", "B.chan_new_refines", .proved,
+  -- Channel (6 model)
+  ⟨"chan_new__", true, "(.letv x (.lockNew (.prod (.vec T) .int) p) rest)", "B.chan_new_refines", .model,
     "stdlib/std/channel.nu + rcbox: fresh empty open channel, refcount=1"⟩,
-  ⟨"Channel_share__", true, "(.letv x (.lockClone c) rest)", "B.chan_share_refines", .proved,
+  ⟨"Channel_share__", true, "(.letv x (.lockClone c) rest)", "B.chan_share_refines", .model,
     "stdlib/std/channel.nu + rcbox: increments refcount on live handle"⟩,
-  ⟨"chan_send__", true, "(.letv x (.chanSend c v) rest)", "B.chan_send_refines", .proved,
+  ⟨"chan_send__", true, "(.letv x (.chanSend c v) rest)", "B.chan_send_refines", .model,
     "stdlib/std/channel.nu: moves value in if open, returns if closed (B.conservation)"⟩,
-  ⟨"chan_recv__", true, "(.letv x (.chanRecv true c) rest)", "B.chan_recv_refines", .proved,
+  ⟨"chan_recv__", true, "(.letv x (.chanRecv true c) rest)", "B.chan_recv_refines", .model,
     "stdlib/std/channel.nu: pops front or .nothing when closed+empty (B.recv_steps)"⟩,
-  ⟨"chan_try_recv__", true, "(.letv x (.chanRecv false c) rest)", "B.chan_try_recv_refines", .proved,
+  ⟨"chan_try_recv__", true, "(.letv x (.chanRecv false c) rest)", "B.chan_try_recv_refines", .model,
     "stdlib/std/channel.nu: non-blocking receive, pops front or .nothing"⟩,
-  ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .proved,
+  ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .model,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values"⟩,
   -- Runtime & OS primitives (18 assumed)
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,

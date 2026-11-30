@@ -2505,9 +2505,13 @@ Even when every phase is done, these remain trusted rather than proven
   atomics*: the model's atomic operations answer any number, so the proof
   holds for every value such a load returns, and each access is atomic);
 - the standard library's summary boundary is tracked in [`B/SUMMARIES.md`](B/SUMMARIES.md)
-  (generated from `B/Summaries.lean`, AGORA-1014): 22 modeled operations have Phase B → A2/A3
-  refinement theorems (`proved`), and 18 C-runtime / OS primitives are explicitly listed as
-  `assumed` (and appear in each certificate's ledger and claim premises when used).
+  (generated from `B/Summaries.lean`, AGORA-1014): 22 operations have a Phase B model. For two of
+  them (`vec_clear__`, `vec_truncate__`) a theorem relates the model to the A2 step of the form the
+  translation writes (`proved`). For the other twenty the theorem named says the model keeps the
+  allocation map in step with an A2 store, or states a fact of B's own step function, and not that
+  the A2 form steps there: they are `model` (AGORA-1072; the refinements are to be proved, not left
+  so). 18 C-runtime / OS primitives are `assumed`. A `model` or `assumed` row appears in the ledger
+  and the claims' premises of every certificate that uses it.
   `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic and
   read-only stub runtime function in `C.Elab` has a row;
 - **Phase D (LLVM drop paths, AGORA-1017):** `D/Path.lean` proves that any CFG accepted by

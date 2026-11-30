@@ -143,12 +143,13 @@ def verify_lean_backing(rows: list[Row], summaries_text: str) -> None:
         if r.name in seen:
             raise SystemExit(f"error: duplicate row `{r.name}` in B.summaryTable")
         seen.add(r.name)
-        if r.status == "proved":
+        if r.status in ("proved", "model"):
+            # (a `model` row names the theorem about its model too: it is what the row has)
             if not r.theorem.startswith("B."):
-                raise SystemExit(f"error: proved row `{r.name}` theorem `{r.theorem}` must start with `B.`")
+                raise SystemExit(f"error: {r.status} row `{r.name}` theorem `{r.theorem}` must start with `B.`")
             short = r.theorem[2:]
             if short not in defined_theorems:
-                raise SystemExit(f"error: proved row `{r.name}` names `{r.theorem}`, not defined in B/Summaries.lean")
+                raise SystemExit(f"error: {r.status} row `{r.name}` names `{r.theorem}`, not defined in B/Summaries.lean")
 
 
 def match_row(callee: str, rows: list[Row]) -> str | None:
@@ -232,8 +233,9 @@ def render_md(
         "and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.",
         "",
         f"- **Rows**: {len(rows)} total — **{proved_n} `proved`**, **{model_n} `model`**, **{assumed_n} `assumed`**.",
-        "- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) proves the Phase B operational model refines the A2/A3 summary.",
-        "- **`assumed`**: C runtime / OS primitive without a Phase B model; every certificate that uses it records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.",
+        "- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) relates the Phase B operation to the A2 step of the row's form (`A2.Step`): the operation succeeds from related states and the results are related.",
+        "- **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store, `Agree2`; or, for four channel operations, a fact of B's own step function), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.",
+        "- **`assumed`**: C runtime / OS primitive without a Phase B model; recorded in the ledger and the premises the same way.",
         "",
         "| function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |",
         "|---|---|---|---|---:|---:|",
@@ -280,7 +282,8 @@ def main() -> int:
                 f"error: {OUT_MD} is out of date; regenerate with `python3 tools/cert_summaries.py`"
             )
         print(f"ok: {OUT_MD.relative_to(ROOT)} matches formal/B/Summaries.lean ({len(rows)} rows: "
-              f"{sum(r.status == 'proved' for r in rows)} proved, {sum(r.status == 'assumed' for r in rows)} assumed)")
+              f"{sum(r.status == 'proved' for r in rows)} proved, {sum(r.status == 'model' for r in rows)} model, "
+              f"{sum(r.status == 'assumed' for r in rows)} assumed)")
         return 0
 
     OUT_MD.write_text(rendered, encoding="utf-8")
