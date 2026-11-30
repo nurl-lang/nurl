@@ -800,8 +800,15 @@ the whole step where nurlc and the translator are at hand: it runs
 `nurlc --emit-core` on the recorded sources, from the program's root, and the translator on
 Program.core again, and compares both byte for byte. The selftest swaps
 another program's term into a bundle without Elab.lean: plain verify
-passes it, and `--rebuild` refuses it. Signing a bundle (an in-toto statement) is out of
-scope.
+passes it, and `--rebuild` refuses it. The same holds of Program.core's own
+records: what a plain `verify` checks against them (the `unsafe-<n>` rows,
+M.unsafe's sentence, the refusal of an `init` record) is checked against
+the Program.core the bundle carries. Its records are words of Elab.lean,
+so one that lost a record, with its hash updated, is refused (the
+selftest drops a `% Send` record); one with Elab.lean made again from it
+too, and every hash updated, is refused by `--rebuild`, which makes
+Program.core again from the sources.
+Signing a bundle (an in-toto statement) is out of scope.
 
 ## 6. Cost
 

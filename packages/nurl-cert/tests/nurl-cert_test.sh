@@ -2219,6 +2219,23 @@ if [ "$sfrc" = 0 ] && [ "$sfvrc" = 0 ] && [ "$sftrc" != 0 ] \
     ok "an unsafe % Send assertion and a foreign in claim are Program.core records: their rows cannot be dropped"
 else bad "a dropped % Send row is caught (rc=$sfrc vrc=$sfvrc trc=$sftrc)"; head -5 "$RB/sendff.out"; grep FAIL "$RB/sendff.ver" | head -3; printf '%s\n' "$sfout" | grep FAIL | head -5; fi
 
+# Program.core's records are words of Elab.lean too: one that lost its
+# `% Send` record, with the core IR's hash updated, is no longer the
+# words Elab.lean holds, and verify refuses it (with Elab.lean made again
+# as well, `--rebuild` is what makes Program.core again from the sources).
+cp -r "$RB/sendff.cert" "$RB/sendff_c.cert"
+grep -v '% Send P$' "$RB/sendff.cert/Program.core" > "$RB/sendff_c.cert/Program.core"
+python3 - "$RB/sendff_c.cert/manifest.json" "$RB/sendff_c.cert/Program.core" <<'EOF3'
+import hashlib, json, sys
+m = json.load(open(sys.argv[1]))
+m["hashes"]["core_ir"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+rbout="$("$C" verify "$RB/sendff_c.cert" --formal "$ROOT/formal" 2>&1)"; rbrc=$?
+if [ "$rbrc" != 0 ] && printf '%s\n' "$rbout" | grep -q "FAIL  Elab.lean is Program.core's words"; then
+    ok "a Program.core that lost an unsafe record, its hash updated, is not Elab.lean's words: refused"
+else bad "a Program.core without its unsafe record is refused (rc=$rbrc)"; printf '%s\n' "$rbout" | grep FAIL | head -5; fi
+
 # A nurlc that writes no `unsafe` records (one from before them) would make
 # that program read as having no hand-vouched code: certify compares the
 # records with the second compile's --unsafe-report and refuses.
