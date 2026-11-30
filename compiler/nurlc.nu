@@ -564,7 +564,6 @@ $ `stdlib/core/vec.nu`
 : i FX_CALL_LENT_ONLY 8388608  // a call's temporary whose callee lends one argument, whole, and nothing else (check.py's call_lent_only, AGORA-995)
 : i FX_LIT_TWICE 16777216  // a literal temporary naming one of its whole parameters more than once (check.py's lit_twice, AGORA-995)
 : i FX_CALL_TWICE 33554432  // a call's result whose callee names a parameter twice in a returned literal (check.py's call_twice, AGORA-995)
-: i FX_TEMP_CALL 67108864  // a temporary a call's result was bound to that the call does not hand over: its summary's result is no RES_OWN (check.py's temp_calls, AGORA-850)
 : ~ i g_fc_cap_loans 0  // the loans closures captured (a set)
 : ~ i g_fc_wb_pairs 0  // (the loan a place holds of a reader's value, the struct cursor whose field store handed it over: eng_cursor_handover), a set
 : ~ i g_fc_wbs 0  // while a call's effects are applied: the cursors it writes back into the slots they were read from (a set)
@@ -22531,13 +22530,15 @@ unsafe @ eng_byte s w i k → i {
             : i pty ( eng_ty_of pop )
             ? & & != pty ET_NONE == ( et_kind pty ) EK_NAMED ( et_flag pty ETF_ENUM ) { ( fx_set vid FX_ENUM_LENT ) } {}
             // (…and an option's, the option kept by a binding, a parameter
-            // or a field, or a call's that lends it - `vec_get`'s: the arm
-            // works on a copy too. A call's own result, or a literal, hands
-            // the payload over - also one whose payload views an argument:
-            // nurlc's `scrut_own` is the call's own-result answer. AGORA-850.)
+            // or a field, or a temporary that holds a lend - `vec_get`'s
+            // result: the arm works on a copy too. A temporary that owns its
+            // value - a literal, a call's own result, one whose payload views
+            // an argument, one a forwarder hands back whole - hands the
+            // payload over: nurlc's `scrut_own`. check.py's the same.
+            // AGORA-850.)
             ? & != pty ET_NONE == ( et_kind pty ) EK_OPT {
                 : i sv ( pl_var pop )
-                ? | != ( fv_kind sv ) VK_TEMP ( fx_has sv FX_TEMP_CALL ) { ( fx_set vid FX_ENUM_LENT ) } {}
+                ? | != ( fv_kind sv ) VK_TEMP == ( st_own st sv ) OW_L { ( fx_set vid FX_ENUM_LENT ) } {}
             } {}
         } {}
     } {}
@@ -22552,7 +22553,6 @@ unsafe @ eng_byte s w i k → i {
         ( fx_clear vid FX_TEMP_FRESH )
         ? == rk RV_CALL {
             : i sm ( eng_summary_of ( ec + rv 1 ) )
-            ? | < sm 0 != ( sm_word sm SM_RES ) RES_OWN { ( fx_set vid FX_TEMP_CALL ) } {}
             ? >= sm 0 {
                 ? & == ( sm_word sm SM_RES ) RES_OWN == 0 ( sm_n sm SM_RHOLDS ) { ( fx_set vid FX_TEMP_FRESH ) } {}
             } {}
