@@ -205,11 +205,30 @@ $ `coreir.nu`
     String cls
 }
 
-// stdlib/caps.tsv: `symbol<TAB>class<TAB>note` lines, `#` comments. A
+// Is `line` one of the lines of `text`?
+@ nc_contains_line s text s line → b {
+    : ( Vec String ) ls ( nc_lines text )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ? ( nc_is ( string_trim ( vec_at [String] ls k ) ) line ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// stdlib/caps.tsv: `symbol<TAB>class<TAB>note` lines, `#` comments, one of
+// them `# table-version 2`. A
 // symbol ending in `*` is a prefix (a family of the compiler's own
 // built-ins). A row whose class is not one of CAPS_CLASSES is an error.
 @ cert_caps_table String text → !( Vec CapRow ) String {
     : ( Vec CapRow ) out ( vec_new [CapRow] )
+    // (its version: 2 has `fd.std`; a table from before classed a
+    // descriptor taken by its number `fd`, and a claim made with it said
+    // "never" of the standard streams, AGORA-1068)
+    ? ! ( nc_contains_line ( string_data text ) `# table-version 2` ) {
+        ^ @ !( Vec CapRow ) String { F ( string_from `caps.tsv: no "# table-version 2" line: a table from before fd.std (AGORA-1068); use the standard library this nurl-cert is built with` ) }
+    } {}
     : ( Vec String ) cs ( string_split ( string_from CAPS_CLASSES ) ` ` )
     : ( Vec String ) ls ( nc_lines ( string_data text ) )
     : i n ( vec_len [String] ls )

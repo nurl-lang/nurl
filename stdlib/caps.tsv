@@ -10,6 +10,13 @@
 # something the program can do. So a row errs wide: a function that may
 # create a file is fs.write even when most calls only read.
 #
+# The table's version (a reader refuses a table without it): 2 has `fd.std`,
+# the class of a function that takes a descriptor by its number, standard
+# input, output and error among them (AGORA-1068). A table from before
+# classed those `fd`, and a certificate made with it said "never" of the
+# standard streams.
+# table-version 2
+#
 # Format: symbol<TAB>class<TAB>what it does. A symbol ending in `*` covers
 # every name it is a prefix of (the compiler's own built-ins, which no
 # foreign declaration names); the longest prefix wins. A symbol with no

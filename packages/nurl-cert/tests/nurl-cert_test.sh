@@ -2256,6 +2256,18 @@ if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format 
     ok "a nurlc whose core IR has no format version (no init records) is refused, not read as no initialiser"
 else bad "a nurlc of an older core IR format is refused (rc=$v1rc)"; printf '%s\n' "$v1out" | tail -3; fi
 
+# A capability table from before `fd.std` (no `# table-version 2` line)
+# would class a descriptor taken by its number `fd` and let N.cap say
+# "never" of the standard streams: N.cap stays open with it.
+SLV="$RB/slv"; mkdir -p "$SLV/stdlib"
+for e in "$ROOT"/stdlib/*; do [ "$(basename "$e")" = caps.tsv ] || ln -s "$e" "$SLV/stdlib/"; done
+grep -v '^# table-version 2$' "$ROOT/stdlib/caps.tsv" > "$SLV/stdlib/caps.tsv"
+"$C" certify "$RB/sendff.nu" "${CA[@]}" --stdlib "$SLV" --out "$RB/sendff_tv.cert" > "$RB/sendff_tv.out" 2>&1; tvrc=$?
+if [ "$tvrc" = 0 ] && grep -q "N.cap not proved: caps.tsv: no \"# table-version 2\" line" "$RB/sendff_tv.out" \
+    && grep -q "N.cap proved" "$RB/sendff.out"; then
+    ok "a capability table without its version line leaves N.cap open; the current one proves it"
+else bad "a stale capability table leaves N.cap open (rc=$tvrc)"; tail -3 "$RB/sendff_tv.out"; fi
+
 cat > "$RB/hook.nu" <<'EOF3'
 $ `stdlib/core/vec.nu`
 

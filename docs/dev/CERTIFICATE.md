@@ -217,7 +217,9 @@ function of class `fd.std` takes a descriptor by its number (`read`,
 be 0, 1 or 2, which the process was started with. A program that reaches
 one gets no "never" of standard input, output or error, whatever its other
 classes: the sentence says it can "read or write a descriptor by its
-number, standard input, output and error among them".
+number, standard input, output and error among them". The table says
+`# table-version 2`; one without that line, from before `fd.std`, is
+refused, and N.cap stays open.
 
 Two halves mean two kinds of trust, and the premises name both. The list
 is a theorem. The classes rest on the table (`caps-table`: the C runtime
