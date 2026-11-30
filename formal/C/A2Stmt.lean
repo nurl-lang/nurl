@@ -782,8 +782,26 @@ theorem rhsTreeOf_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK D
     exact ⟨hrt, hs1⟩
   · cases h
 
+/-- The right-hand sides whose typing leaves the context as it is: a
+    borrow, an element or a part lent, a view (`RhsT.keeps_ctx`). -/
+def _root_.A2.Rhs.keeps : Rhs → Bool
+  | .borrow _ | .at _ _ | .view _ | .sat _ _ | .fst _ | .snd _ | .getl _ | .getr _ => true
+  | _ => false
+
+/-- AGORA-1075: such a right-hand side's context after is the context
+    before, whatever decides it: every rule of `RhsT` for these forms ends
+    in the context it began in. -/
+theorem _root_.A2.RhsT.keeps_ctx {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry} {Γ1 : Ctx}
+    (h : RhsT Γ F r E Γ1) (hk : r.keeps = true) : Γ1 = Γ := by
+  cases h <;> first | rfl | (simp [Rhs.keeps] at hk)
+
 /-- Opt-in tree-preserving RHS decider for deciders extending `inferRhs2` on
-    core forms (`expr`, `new`, `slit`, `var`); other forms delegate to `R`. -/
+    core forms (`expr`, `new`, `slit`, `var`); a form that keeps the context
+    (`Rhs.keeps`: `borrow`, `at`, `view`, `sat`, `fst`, `snd`, `getl`,
+    `getr`) is decided by `R` on the tree's reads and keeps the tree, where
+    it was read back into a table over the whole domain (AGORA-1075: 80
+    `vec_at`s in one function cost the kernel 33 s and 2.7 GB); other forms
+    delegate to `R`. -/
 def rhsTreeFast (D : List Var) (R : RhsDec) : RhsTreeDec := fun T F r =>
   match r with
   | .expr e => if checkExpr2 T.get e then some (intE, T) else none
@@ -806,7 +824,12 @@ def rhsTreeFast (D : List Var) (R : RhsDec) : RhsTreeDec := fun T F r =>
       | .bor => some ({ E with dtor := false, dbind := false }, T)
       | _ => none
     | none => none
-  | _ => rhsTreeOf D R T F r
+  | _ =>
+    if r.keeps then
+      match R T.get F r with
+      | some (E, _) => some (E, T)
+      | none => none
+    else rhsTreeOf D R T F r
 
 theorem rhsTreeFast_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK D (rhsTreeFast D R) := by
   intro T F r E T1 hs hD h
@@ -863,7 +886,19 @@ theorem rhsTreeFast_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK
         exact ⟨.copyBor hy hl hm, hs⟩
       · cases h
     · cases h
-  | _ => exact rhsTreeOf_OK hR T F _ E T1 hs hD h
+  | _ =>
+    simp only [rhsTreeFast] at h
+    split at h
+    · rename_i hk
+      split at h
+      · rename_i E0 Γ1 hr
+        simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨hrt, _⟩ := hR T.get F _ E0 Γ1 hs hD hr
+        have hΓ := hrt.keeps_ctx hk
+        subst hΓ
+        exact ⟨hrt, hs⟩
+      · cases h
+    · exact rhsTreeOf_OK hR T F _ E T1 hs hD h
 
 /-- `letcall`'s destructor premise: a call handing back an owned value of a
     destructor type binds it to a `letd` first thing, and assigns it nothing. -/
