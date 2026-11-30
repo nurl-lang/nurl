@@ -4,17 +4,17 @@ description: Freestanding Unikernels (x86_64, AArch64, RISC-V64) and bare-metal 
 icon: Microchip
 ---
 
-NURL compiles to target-agnostic LLVM IR or C, making it straightforward to run without a host operating system — either as a bootable **Unikernel** appliance or directly on bare-metal microcontrollers.
+NURL compiles to target-agnostic LLVM IR, making it straightforward to run without a host operating system — either as a bootable **Unikernel** appliance or directly on bare-metal microcontrollers.
 
 ## Unikernels (`x86_64`, `AArch64`, `RISC-V64`)
 
 [`unikernel/`](https://github.com/nurl-lang/nurl/tree/main/unikernel) turns an ordinary `.nu` program into a self-contained, bootable kernel image with no Linux kernel or host userland underneath:
 
 ```bash
-./unikernel/build.sh app.nu                        # x86_64 PVH ELF (QEMU / KVM / Firecracker)
-./unikernel/build.sh --arch aarch64 app.nu         # ARM64 QEMU virt image
-./unikernel/build.sh --arch riscv64 app.nu         # RISC-V64 QEMU virt image
-./unikernel/build.sh --iso app.nu                  # bootable BIOS + UEFI hybrid .iso
+./unikernel/build_unikernel.sh app.nu -o app.elf    # x86_64 PVH ELF (QEMU / KVM / Firecracker)
+./unikernel/build_unikernel_arm64.sh app.nu          # ARM64 QEMU virt image
+./unikernel/build_unikernel_riscv64.sh app.nu        # RISC-V64 QEMU virt image
+./unikernel/build_bootable_image.sh app.elf -o app.img  # bootable BIOS + UEFI hybrid image (USB stick)
 ```
 
 What is inside the unikernel target:
@@ -22,7 +22,7 @@ What is inside the unikernel target:
 - **`nolibc` + `runtime_bare.c`** — a freestanding C library (including a from-scratch `libm` and `malloc`), cooperative fiber scheduler, and hardware entropy driver (`RDRAND` / `RNDR` / VirtIO-RNG).
 - **Sub-5 ms boot** — enters directly via the PVH ELF note (`x86_64`) or `virt` boot stub (`AArch64` / `RISC-V64`), with optional SMP multi-vCPU wake (`APIC` / `PSCI` / `SBI HSM`).
 - **VirtIO-Net + sans-IO network stack** — `unikernel/net/sockets.nu` implements the standard NURL socket ABI (`tcp_*`, `udp_*`, `dns_*`, TLS 1.3, HTTP/1.1, HTTP/2, MCP) in pure NURL over `stdlib/net/` and `unikernel/drivers/virtionet.nu`.
-- **VirtIO-Blk + FAT12/16/32 & initfs** — read/write persistent block storage (`unikernel/drivers/virtioblk.nu`, `stdlib/fs/fat32.nu`) plus baked-in read-only filesystems.
+- **VirtIO-Blk + FAT12/16/32 & initfs** — read/write persistent block storage (`unikernel/drivers/virtioblk.nu`, `stdlib/fs/fat.nu`, `stdlib/fs/fatfs.nu`) plus baked-in read-only filesystems.
 
 See [`unikernel/README.md`](https://github.com/nurl-lang/nurl/blob/main/unikernel/README.md) for QEMU, Firecracker, and Kubernetes (`unikernel/k8s/`) deployment guides.
 

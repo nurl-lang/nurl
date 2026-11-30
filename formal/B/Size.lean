@@ -153,6 +153,42 @@ theorem growCap_le (cap need : Nat) (hn : need ≤ 4611686018427387904) :
   rw [ite_eq_right (by omega)]
   exact doubleTo_le _ (by split <;> omega)
 
+/-- The growth of a push, an append, `string_from` and `string_push_str`
+    (`__vec_grow_to`) multiplies the capacity `alloc_grow_cap` picks by the
+    element size with no check, and so has no panic. This is why the
+    product cannot wrap: the count it grows to is of elements that exist
+    (the length, plus elements already in memory), and so is the old
+    capacity, so each is the size of memory that exists. Below `2^58` bytes
+    each (`vec.nu`: below `2^57` on every target, an append's sum below
+    `2^58`), the byte size of the new capacity is below `2^60`, an `i64`.
+    (`vec_reserve` and `vec_with_cap` take a count from the caller and
+    check it: `reserveZ`.) -/
+theorem growTo_bytes_fit (z cap need : Nat) (hn : 0 < need) (hneed : z * need ≤ 2 ^ 58)
+    (hcap : z * cap ≤ 2 ^ 58) : (z : Int) * (growCap cap need : Nat) ≤ iMax := by
+  rcases Nat.eq_zero_or_pos z with hz | hz
+  · subst hz; simp [iMax]
+  have hz1 : need ≤ z * need := Nat.le_mul_of_pos_left need hz
+  have hle := growCap_le cap need (by omega)
+  have hz4 : z * 4 ≤ 2 ^ 60 := by
+    have : z ≤ z * need := Nat.le_mul_of_pos_right z hn
+    omega
+  have key : z * growCap cap need ≤ 2 ^ 60 := by
+    calc z * growCap cap need
+        ≤ z * max (if 0 < cap then cap else 4) (2 * need - 1) := Nat.mul_le_mul_left z hle
+      _ = max (z * (if 0 < cap then cap else 4)) (z * (2 * need - 1)) := (Nat.mul_max_mul_left _ _ _).symm
+      _ ≤ 2 ^ 60 := by
+        apply Nat.max_le.mpr
+        constructor
+        · split
+          · omega
+          · exact hz4
+        · have : z * (2 * need - 1) ≤ z * (2 * need) := Nat.mul_le_mul_left z (by omega)
+          have : z * (2 * need) = 2 * (z * need) := by rw [Nat.mul_left_comm]
+          omega
+  have : ((z * growCap cap need : Nat) : Int) ≤ 2 ^ 60 := by exact_mod_cast key
+  push_cast at this
+  unfold iMax; omega
+
 /-- `__vec_grow_to`'s capacity: a growth sets it to `alloc_grow_cap`'s. -/
 theorem growTo_cap {α : Type} {h h1 : Heap α} {v v1 : RVec} {need : Nat} (hc : v.cap < need)
     (he : growTo h v need = some (h1, v1)) : v1.cap = growCap v.cap need := by

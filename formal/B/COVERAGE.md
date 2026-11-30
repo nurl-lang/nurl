@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 12; with none: 19.
-- **Functions in those files**: 1361; named in `formal/B/`: 108.
+- **Functions in those files**: 1361; named in `formal/B/`: 109.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -28,7 +28,7 @@ function has no model at all.
 | `stdlib/core/slice.nu` | no | 32 | 2 | 30 |
 | `stdlib/core/string.nu` | yes | 76 | 18 | 58 |
 | `stdlib/core/symtab.nu` | yes | 11 | 0 | 11 |
-| `stdlib/core/vec.nu` | yes | 81 | 33 | 48 |
+| `stdlib/core/vec.nu` | yes | 81 | 34 | 47 |
 | `stdlib/std/aes_gcm.nu` | yes | 96 | 0 | 96 |
 | `stdlib/std/arc.nu` | yes | 19 | 9 | 10 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
@@ -102,9 +102,9 @@ Not named: `__sym_hash_n`, `nurl_sym_new`, `nurl_sym_free`, `__sym_grow`, `__sym
 
 ## `stdlib/core/vec.nu`
 
-Named: `alloc_size`, `alloc_count_add`, `alloc_grow_cap`, `alloc_grow_pow2`, `__vec_grow_cap`, `__vec_place`, `__vec_grow`, `__vec_grow_to`, `vec_new`, `_vec_with_room`, `vec_borrow_raw`, `vec_len`, `vec_get`, `vec_at`, `vec_set`, `vec_push`, `vec_insert`, `vec_remove`, `vec_pop`, `vec_clear`, `__vec_release_from`, `vec_truncate`, `vec_set_len`, `vec_swap`, `vec_reserve`, `_vec_reserve_more`, `vec_shrink_to_fit`, `__vec_extend_move`, `vec_append`, `vec_split_off_packed`, `vec_with_cap_packed`, `__vec_pack_new`, `vec_free`.
+Named: `alloc_size`, `alloc_count_add`, `alloc_grow_cap`, `alloc_grow_pow2`, `__vec_grow_cap`, `__vec_place`, `__vec_grow`, `__vec_grow_to`, `vec_new`, `vec_with_cap`, `_vec_with_room`, `vec_borrow_raw`, `vec_len`, `vec_get`, `vec_at`, `vec_set`, `vec_push`, `vec_insert`, `vec_remove`, `vec_pop`, `vec_clear`, `__vec_release_from`, `vec_truncate`, `vec_set_len`, `vec_swap`, `vec_reserve`, `_vec_reserve_more`, `vec_shrink_to_fit`, `__vec_extend_move`, `vec_append`, `vec_split_off_packed`, `vec_with_cap_packed`, `__vec_pack_new`, `vec_free`.
 
-Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_with_cap`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_zeroed`, `vec_cap`, `vec_is_empty`, `vec_data`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `vec_publish_once`.
+Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_zeroed`, `vec_cap`, `vec_is_empty`, `vec_data`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `vec_publish_once`.
 
 ## `stdlib/std/aes_gcm.nu`
 

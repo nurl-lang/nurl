@@ -45,8 +45,8 @@ public and unauthenticated: never send secrets in source code.
 1. Find the closest example or stdlib module (`nurl_grep`, `nurl_list_examples`)
    and read it before writing.
 2. Write the smallest program that compiles, then grow it.
-3. Compile after every change. Locally: `nurl --check file.nu` for a fast
-   parse, type and borrow check; `nurl --run file.nu` to build and run.
+3. Compile after every change. Locally: `nurlc --check file.nu` for a fast
+   parse, type and borrow check; `nurl file.nu && ./file` to build and run.
    Remotely: `nurl_build_native` or `nurl_build_wasm`.
 4. Fix the first diagnostic, not all of them; later ones are often fallout.
 5. Before you finish, run the program and compare its output with what the

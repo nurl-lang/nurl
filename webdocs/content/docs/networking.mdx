@@ -62,7 +62,7 @@ Either way, a program that uses TLS links `libc` only.
 
 ## QUIC and HTTP/3
 
-`stdlib/std/quic*.nu` (`quic.nu`, `quic_pkt.nu`, `quic_crypto.nu`, `quic_conn.nu`, `quic_loss.nu`, `quic_tls.nu`) implements a pure-NURL **QUIC v1** transport (RFC 9000, RFC 9001 TLS 1.3 key schedule and header protection, RFC 9002 loss detection and congestion control) over UDP sockets.
+`stdlib/std/quic*.nu` (`quic_conn.nu`, `quic_packet.nu`, `quic_frame.nu`, `quic_tls.nu`, `quic_recovery.nu`, `quic_client.nu`, `quic_server.nu`, and helpers) implements a pure-NURL **QUIC v1** transport (RFC 9000, RFC 9001 TLS 1.3 key schedule and header protection, RFC 9002 loss detection and congestion control) over UDP sockets.
 
 On top of QUIC, `stdlib/ext/http3_client.nu`, `http3_server.nu`, `http3_frame.nu`, and `http3_qpack.nu` provide **HTTP/3** (RFC 9114) and **QPACK** header compression (RFC 9204), passing 49/49 `h3spec` conformance checks.
 
