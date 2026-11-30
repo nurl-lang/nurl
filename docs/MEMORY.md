@@ -1140,7 +1140,7 @@ argument over when its type owns what it holds: `rc_new`, `rc_set`,
 `rc_replace`, `arc_new`, `shared_new` keep the value in the counted block,
 which releases it when the block goes. The name it was handed under is
 moved there, as by a `sink` (a read after it, or of a view taken from it
-before, is refused; a binding that only lends its value hands over a
+before, is refused; a binding that is, or may be, a lend hands over a
 copy), and the function owns it from the call on, so a panic before the
 store releases it (AGORA-1096, AGORA-1094). A parameter of a concrete
 type that a library function keeps by hand (a relay client, a connection
