@@ -145,20 +145,21 @@ def pushBytes (h : Heap Nat) (v : RVec) (sb so n : Nat) : Option (Heap Nat × RV
       | none => none
       | some (h2, v2) => strSeal h2 v2
 
-/-- `string_push_char str c` (AGORA-1015): the fast path when the buffer
-    holds the byte and the NUL (`cap ≥ len + 2`): the byte, the NUL, the
-    length. Otherwise `vec_push` of the byte through `__sbuf`, then
+/-- `string_push_char str c` (AGORA-1015): the byte is `c` cast to `u8`
+    (`# u c`, both paths), `c % 256`. The fast path when the buffer holds
+    the byte and the NUL (`cap ≥ len + 2`): the byte, the NUL, the length.
+    Otherwise `vec_push` of the byte through `__sbuf`, then
     `_string_seal`. -/
 def pushChar (h : Heap Nat) (v : RVec) (c : Nat) : Option (Heap Nat × RVec) :=
   if v.cap ≥ v.len + 2 then
     match v.data with
     | none => none
     | some d =>
-      match h.store d v.len c with
+      match h.store d v.len (c % 256) with
       | none => none
       | some h1 => (h1.store d (v.len + 1) 0).map fun h2 => (h2, { v with len := v.len + 1 })
   else
-    match push h v c with
+    match push h v (c % 256) with
     | none => none
     | some (h1, v1) => strSeal h1 v1
 

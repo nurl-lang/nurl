@@ -3188,13 +3188,15 @@ def intrStringP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest
     | _, _ => M.fail
   else if fb == stringPushCharB then
     -- (AGORA-1015) the String grows by one byte through a borrow; the byte
-    -- is a number the model does not track
+    -- is a number the model does not track, its operand read first (a
+    -- field's projection, checked live: `operandP`)
     match ops, x0 with
-    | [o0, _], none => if o0 == kC then M.fail else do
+    | [o0, o1], none => if o0 == kC then M.fail else do
+        let (pre, _) ← operandP c o1
         let cc ← M.litTemp
         let (fp0, y0) ← rdF c o0
         let st ← editS c o0 y0 (.push cc)
-        pure (fp0, seqS st rest)
+        pure (fp0, wrapPre pre (seqS st rest))
     | _, _ => M.fail
   else M.fail
 
@@ -3205,9 +3207,13 @@ def intrSliceP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest 
   else if fb == sliceByteB then
     -- (AGORA-1015) the byte at an index of the view, or 0 past its end (no
     -- panic): the view's read, checked live, then a number the model does
-    -- not track; the index is a number
+    -- not track; the index is a number, its operand read first (a field's
+    -- projection, checked live: `operandP`)
     match ops with
-    | [o0, _] => readsWrap c [o0] (anyS x0 rest)
+    | [o0, o1] => do
+        let (pre, _) ← operandP c o1
+        let (p0, st) ← readsWrap c [o0] (anyS x0 rest)
+        pure (p0, wrapPre pre st)
     | _ => M.fail
   else if prefixN sliceLenB fb then
     match ops with

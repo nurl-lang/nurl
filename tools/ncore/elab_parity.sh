@@ -59,6 +59,9 @@ command -v lake > /dev/null || export PATH="$HOME/.elan/bin:$PATH"
 # subset. (A regression that makes elabIR answer `none` for one, or
 # nurlc fail on one, is a failure, not one more program outside the subset.)
 EXPECT_CERTIFY="cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec
+    string_grown_by_chars view_kept_across_a_char_push_refused
+    slice_bytes_read_past_its_end slice_byte_read_after_its_vec_grew_refused
+    string_grown_by_a_field_byte
     loop_with_continue_and_break moved_on_one_branch_only moved_on_one_branch_then_read_refused
     owner_moved_in_a_loop_without_returning_refused owner_moved_only_on_an_early_return_from_a_loop
     owner_read_after_its_move_in_the_round_before_refused owners_rotated_in_a_loop

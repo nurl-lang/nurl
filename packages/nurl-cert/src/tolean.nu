@@ -2724,15 +2724,18 @@ $ `coreir.nu`
     ? & ( __eq f `slice_byte` ) == n 2 {
         // (AGORA-1015) the byte at an index of the view, or 0 past its end
         // (no panic): the view's read, checked live, then a number the
-        // model does not track (B.slice_byte_refines); the index is a number
+        // model does not track (B.slice_byte_refines); the index is a number,
+        // its operand read first (a field's projection, checked live)
+        : Pre pre ( __pre_new )
+        : String _o \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
-        : s op ( __rw m t r off 3 )
+        : s op ( __opw m t r off 3 n 0 )
         ? ! ( __eq op `c` ) {
             : i tt ( __fresh t )
             : String e \ ( __read m t f op fpre )
             = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
         } {}
-        ^ ( __ok st )
+        ^ ( __ok ( __wrap pre ( string_data st ) ) )
     } {}
     ? & | ( __eq f `nurl_free_count` ) ( __eq f `nurl_alloc_count` ) == n 0 {
         // the runtime's counters: a number the model does not track
@@ -2922,11 +2925,14 @@ $ `coreir.nu`
     } {}
     ? & & & ( __eq f `string_push_char` ) == n 2 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         // (AGORA-1015) the String grows by one byte through the borrow; the
-        // byte is a number the model does not track (B.string_push_char_refines)
+        // byte is a number the model does not track (B.string_push_char_refines),
+        // its operand read first (a field's projection, checked live)
+        : Pre pre ( __pre_new )
+        : String _o \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : i c ( __lit_temp t )
         : i y0 \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         : String st ( __edit_through t y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) )
-        ^ ( __ok ( __seq ( string_data st ) rest ) )
+        ^ ( __ok ( __wrap pre ( string_data ( __seq ( string_data st ) rest ) ) ) )
     } {}
     ? & & & | ( __sw f `vec_free__` ) ( __eq f `string_free` ) == n 1 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         // a sink that releases what it is handed (A2's `free`); in a

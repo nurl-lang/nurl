@@ -1459,7 +1459,7 @@ theorem string_push_str_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : L
     NUL, so the push writes in place and `_string_seal` grows). -/
 theorem string_push_char_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat} {d0 : Nat}
     (c : Nat) (ha : Agree2 m h) (hw : h.WF) (hr : SRep h v bs) (hd0 : v.data = some d0) :
-    ∃ h' v', pushChar h v c = some (h', v') ∧ SRep h' v' (bs ++ [c]) ∧ h'.WF ∧
+    ∃ h' v', pushChar h v c = some (h', v') ∧ SRep h' v' (bs ++ [c % 256]) ∧ h'.WF ∧
       ((v'.data = some d0 ∧ Agree2 m h') ∨
        (v'.data = some m.nid ∧
         Agree2 { m with alloc := A2.upd (A2.upd m.alloc d0 false) m.nid true, nid := m.nid + 1 } h')) := by
@@ -1469,9 +1469,9 @@ theorem string_push_char_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List
   obtain ⟨hld0, hsz0, hcell0⟩ := rep_some hr0 hd0
   -- the byte at `len`, in place
   have hin0 : h.live d0 = true ∧ v.len < h.size d0 := ⟨hld0, by omega⟩
-  let h1 : Heap Nat := { h with cell := upd h.cell d0 (upd (h.cell d0) v.len (some c)) }
-  have hs1 : h.store d0 v.len c = some h1 := by simp only [Heap.store, hin0, and_self, ↓reduceIte]; rfl
-  have hc1 : ∀ i, i < bs.length + 1 → h1.cell d0 i = some (bs ++ [c])[i]! := by
+  let h1 : Heap Nat := { h with cell := upd h.cell d0 (upd (h.cell d0) v.len (some (c % 256))) }
+  have hs1 : h.store d0 v.len (c % 256) = some h1 := by simp only [Heap.store, hin0, and_self, ↓reduceIte]; rfl
+  have hc1 : ∀ i, i < bs.length + 1 → h1.cell d0 i = some (bs ++ [c % 256])[i]! := by
     intro i hi
     show (upd h.cell d0 _) d0 i = _
     simp only [upd, ↓reduceIte]
@@ -1494,22 +1494,22 @@ theorem string_push_char_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List
       show (upd h1.cell d0 _) d0 i = _
       simp only [upd, ↓reduceIte]; simp at hi
       rw [ite_eq_right (by omega), hc1 i (by omega)]
-      simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (by simp; omega : i < (bs ++ [c]).length)]
+      simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (by simp; omega : i < (bs ++ [c % 256]).length)]
     · show (upd h1.cell d0 _) d0 (v.len + 1) = some 0; simp [upd]
     · exact hw
   · -- the buffer is full but for the NUL: the push writes in place, the seal grows
     have hcap : v.cap = v.len + 1 := by omega
-    have hpush : push h v c = some (h1, { v with len := v.len + 1 }) := by
+    have hpush : push h v (c % 256) = some (h1, { v with len := v.len + 1 }) := by
       unfold push
       rw [ite_eq_right (by omega)]
       simp only [hd0, hs1, Option.map_some]
-    have hrep1 : Rep h1 { v with len := v.len + 1 } (bs ++ [c]) := by
+    have hrep1 : Rep h1 { v with len := v.len + 1 } (bs ++ [c % 256]) := by
       refine ⟨by simp; omega, by show v.len + 1 ≤ v.cap; omega, ?_⟩
       simp only [hd0]
       refine ⟨hld0, hsz0, fun i hi => ?_⟩
       simp at hi
       rw [hc1 i (by omega)]
-      simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (by simp; omega : i < (bs ++ [c]).length)]
+      simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (by simp; omega : i < (bs ++ [c % 256]).length)]
     obtain ⟨h2, v2, he2, hr2, hw2, hroom2, hlen2, hbuf2⟩ :=
       growTo_ok (h := h1) (need := v.len + 1 + 1) (v := { v with len := v.len + 1 }) (fun b hb => hw b hb) hrep1
     rcases hbuf2 with ⟨hv2, _⟩ | ⟨hd2, hn2, hlv2, hfr2⟩
@@ -1915,7 +1915,7 @@ def stringPushCharPost (a : Operands) (m : A2.Mem) (s : StrSt × Nat)
      (d' = m.nid ∧
       M = { m with alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true, nid := m.nid + 1 } ∧
       bufMoved s.1.h s.1.rv r.2)) ∧
-    SimS ψ' M.alloc M.nid r.1 s.1.st ∧ SRel ψ' r.1 r.2 s.1.c d' (s.1.bs ++ [s.2])
+    SimS ψ' M.alloc M.nid r.1 s.1.st ∧ SRel ψ' r.1 r.2 s.1.c d' (s.1.bs ++ [s.2 % 256])
 
 /-- `string_push_char`, against A2's steps (AGORA-1015).  The model appends
     the byte and keeps the NUL, in place or with one reallocation (the
@@ -2477,7 +2477,7 @@ def summaryTable : List SummaryRow := [
   ⟨"slice_byte", false, "(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))", "B.slice_byte_refines", .proved,
     "stdlib/core/slice.nu: the byte at idx inside the view, 0 outside [0, len); no panic", .proved (.of slice_byte_refines)⟩,
   ⟨"string_push_char", false, "(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)", "B.string_push_char_refines", .proved,
-    "stdlib/core/string.nu: appends one byte, preserves NUL, in place or with one realloc", .proved (.of string_push_char_refines)⟩,
+    "stdlib/core/string.nu: appends one byte (c % 256), preserves NUL, in place or with one realloc", .proved (.of string_push_char_refines)⟩,
   ⟨"string_free", false, "(seqS (.free s) rest)", "B.string_free_refines", .proved,
     "stdlib/core/string.nu: frees buffer once; double free refused", .proved (.of string_free_refines)⟩,
   -- Channel (6 proved)
