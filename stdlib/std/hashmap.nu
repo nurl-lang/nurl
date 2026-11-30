@@ -220,29 +220,33 @@ $ `stdlib/core/box.nu`
 
 // __map_grow: rehash into a buffer with `target_cap` (rounded up to a
 // power of two ≥ 8 ≥ target). Tombstones are dropped during rehash. The
-// entries move bitwise into the new buffers; the old ones are released
-// after, holding nothing they own any more.
+// entries are copied bitwise into new buffers held by this frame, and the
+// map takes them only once every entry is in: `hash_fn` is the caller's and
+// may panic under a `recover`, and whenever it runs the map is the map it
+// was — its buffers, its count, every entry in it once — while the new
+// buffers own nothing (their copies are the old slots' own entries) and an
+// unwind releases them as memory (AGORA-1063: the new buffers went in
+// first, with the count 0, and a panic left the entries not yet moved
+// nobody's). The old buffers are released last, holding nothing they own
+// any more.
 @ __map_grow [K V] * MapCtl c i target_cap ( @ i K ) hash_fn → v {
     : i old_cap . c cap
     : i new_cap ( alloc_grow_pow2 old_cap target_cap 8 )
-    : RawBlock okb ( mem_replace [RawBlock] . c keys ( raw_block_zero ( alloc_size Z K new_cap ) ) )
-    : RawBlock ovb ( mem_replace [RawBlock] . c vals ( raw_block_zero ( alloc_size Z V new_cap ) ) )
-    : RawBlock osb ( mem_replace [RawBlock] . c states ( raw_block_zero new_cap ) )
-    = . c cap new_cap
-    = . c len 0
-    = . c tomb 0
-    : *K old_keys # *K ( raw_block_ptr okb )
-    : *V old_vals # *V ( raw_block_ptr ovb )
-    : *u old_states # *u ( raw_block_ptr osb )
+    : RawBlock nkb ( raw_block_zero ( alloc_size Z K new_cap ) )
+    : RawBlock nvb ( raw_block_zero ( alloc_size Z V new_cap ) )
+    : RawBlock nsb ( raw_block_zero new_cap )
+    : *K old_keys # *K ( raw_block_ptr . c keys )
+    : *V old_vals # *V ( raw_block_ptr . c vals )
+    : *u old_states # *u ( raw_block_ptr . c states )
     : i mask - new_cap 1
-    : *K new_keys # *K ( raw_block_ptr . c keys )
-    : *V new_vals # *V ( raw_block_ptr . c vals )
-    : *u new_states # *u ( raw_block_ptr . c states )
+    : *K new_keys # *K ( raw_block_ptr nkb )
+    : *V new_vals # *V ( raw_block_ptr nvb )
+    : *u new_states # *u ( raw_block_ptr nsb )
     : ~ i new_len 0
     : ~ i i 0
     ~ < i old_cap {
         ? ( __map_occupied # i . old_states i ) {
-            // The entry MOVES: its key and value go back into storage as
+            // The entry MOVES: its key and value go into the new storage as
             // they are (write-backs). Stored as plain bindings, a closure
             // was copied — the new slot got a clone of its environment and
             // the one in the old buffer was nobody's (agora #706).
@@ -260,7 +264,14 @@ $ `stdlib/core/box.nu`
         } {}
         = i + i 1
     }
+    // Commit: no call from here on. The old blocks come back out and are
+    // released at the frame's end as memory only.
+    : RawBlock okb ( mem_replace [RawBlock] . c keys nkb )
+    : RawBlock ovb ( mem_replace [RawBlock] . c vals nvb )
+    : RawBlock osb ( mem_replace [RawBlock] . c states nsb )
+    = . c cap new_cap
     = . c len new_len
+    = . c tomb 0
 }
 
 @ __map_ctl_new → ( Box MapCtl ) {
@@ -694,19 +705,34 @@ $ `stdlib/core/box.nu`
         : *K dkeys # *K ( raw_block_ptr . dc keys )
         : *V dvals # *V ( raw_block_ptr . dc vals )
         : *u dstates # *u ( raw_block_ptr . dc states )
+        // `clone_k` and `clone_v` are the caller's and may panic under a
+        // `recover`. Whenever one runs, the copy holds exactly the entries
+        // stored so far, each with its state, its count and both its
+        // halves: the two clones are this frame's own until they go in
+        // together, the state last (AGORA-1063: the state went in first, and
+        // a panic left a slot marked occupied over bytes never written — the
+        // copy's drop ran a destructor on them — and a key clone stored
+        // under a slot nothing counted).
         : ~ i i 0
         ~ < i cap {
-            = . dstates i . sstates i
-            ? ( __map_occupied # i . sstates i ) {
+            : u st . sstates i
+            ? ( __map_occupied # i st ) {
                 : K k . skeys i
                 : V v . svals i
-                = . dkeys i ( clone_k k )
-                = . dvals i ( clone_v v )
-            } {}
+                : K ck ( clone_k k )
+                : V cv ( clone_v v )
+                = . dkeys i ck
+                = . dvals i cv
+                = . dstates i st
+                = . dc len + . dc len 1
+            } {
+                ? == # i st 1 {
+                    = . dstates i st
+                    = . dc tomb + . dc tomb 1
+                } {}
+            }
             = i + i 1
         }
-        = . dc len . sc len
-        = . dc tomb . sc tomb
     } {}
     ^ out
 }

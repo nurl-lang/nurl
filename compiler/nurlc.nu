@@ -109389,6 +109389,12 @@ unsafe @ __sk_walk_calc s ty i syms → b {
     } {}
     : i n ( nurl_str_len ty )
     ? | < n 2 != ( nurl_str_get ty 0 ) 37 { ^ F } {}
+    // A pointer copies as itself, owning nothing it points at: the clone
+    // graph has nothing to copy (`__type_needs_drop`'s rule, agora #355).
+    // Asked by its prefix below, `%Vec__i64*` — a `* A` field of a generic
+    // struct with A a Vec — was a Vec, and a literal of the struct copied
+    // the pointer through `__nurl_clone_Vec__i64*`, no LLVM name (AGORA-1063).
+    ? == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
     ? != 0 ( nurl_sym_len2 g_impl_name_syms `clsup##` ty )
     { ^ ( seq ( nurl_sym_get2 g_impl_name_syms `clsup##` ty ) `1` ) } {}
     : s ck ( nurl_str_cat `clsup##` ty )
