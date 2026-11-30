@@ -304,6 +304,50 @@ theorem unmap (hs : Sim ψ alloc nid h) {d b : Nat} (hpsi : ψ d = some b)
       have := hs.low a b0 e
       exact ⟨this.1, by rw [hn]; exact this.2⟩
 
+/-- The relation reads a heap's liveness and next id only. -/
+theorem congr {β : Type} (hs : Sim ψ alloc nid h) {h' : Heap β} (hl : h'.live = h.live)
+    (hn : h'.nid = h.nid) : Sim ψ alloc nid h' :=
+  ⟨hs.inj, fun a b e => by rw [hl]; exact hs.live a b e, fun b hb => hs.onto b (hl ▸ hb),
+   fun a b e => ⟨(hs.low a b e).1, by rw [hn]; exact (hs.low a b e).2⟩, hs.below⟩
+
+/-- A2 frees an address that has no block. -/
+theorem freeA (hs : Sim ψ alloc nid h) {a : Nat} (hpsi : ψ a = none) :
+    Sim ψ (upd alloc a false) nid h := by
+  refine ⟨hs.inj, ?_, hs.onto, hs.low, ?_⟩
+  · intro a0 b e0
+    have : a0 ≠ a := fun ea => by rw [ea, hpsi] at e0; cases e0
+    simp only [upd]; rw [ite_eq_right this]; exact hs.live a0 b e0
+  · intro a0 h0
+    simp only [upd] at h0
+    by_cases ea : a0 = a
+    · rw [ite_eq_left ea] at h0; cases h0
+    · rw [ite_eq_right ea] at h0; exact hs.below a0 h0
+
+/-- Both sides free: the address and its block end. -/
+theorem freeB {β : Type} (hs : Sim ψ alloc nid h) {a b : Nat} (hpsi : ψ a = some b)
+    {h' : Heap β} (hl : h'.live = upd h.live b false) (hn : h'.nid = h.nid) :
+    Sim ψ (upd alloc a false) nid h' := by
+  refine ⟨hs.inj, ?_, ?_, fun a0 b0 e => ⟨(hs.low a0 b0 e).1, by rw [hn]; exact (hs.low a0 b0 e).2⟩, ?_⟩
+  · intro a0 b0 e0
+    rw [hl]
+    simp only [upd]
+    by_cases ea : a0 = a
+    · have : b0 = b := by rw [ea, hpsi] at e0; injection e0 with e0; exact e0.symm
+      rw [ite_eq_left ea, ite_eq_left this]
+    · have : b0 ≠ b := fun eb => ea (hs.inj a0 a b0 e0 (eb ▸ hpsi))
+      rw [ite_eq_right ea, ite_eq_right this]; exact hs.live a0 b0 e0
+  · intro b0 hb0
+    rw [hl] at hb0
+    simp only [upd] at hb0
+    by_cases eb : b0 = b
+    · rw [ite_eq_left eb] at hb0; cases hb0
+    · rw [ite_eq_right eb] at hb0; exact hs.onto b0 hb0
+  · intro a0 h0
+    simp only [upd] at h0
+    by_cases ea : a0 = a
+    · rw [ite_eq_left ea] at h0; cases h0
+    · rw [ite_eq_right ea] at h0; exact hs.below a0 h0
+
 end Sim
 
 /-- The block that stands for an address is freed with it, when it has one
@@ -368,5 +412,12 @@ theorem Sim.freeAt {α : Type} {ψ : Nat → Option Nat} {alloc : Nat → Bool} 
     control block is a value). -/
 def VRel {α : Type} (ψ : Nat → Option Nat) (h : Heap α) (rv : RVec) (c d : Nat) (es : List α) : Prop :=
   Rep h rv es ∧ rv.data = ψ d ∧ ψ c = none ∧ c ≠ d
+
+/-- A heap without the blocks in `st`: the model's static storage (a
+    literal's bytes), which the code reads and never frees and which stands
+    for no A2 address.  The relation `Sim` is stated of the heap without
+    them. -/
+def Heap.mask {α : Type} (st : Nat → Bool) (h : Heap α) : Heap α :=
+  { h with live := fun b => h.live b && !st b }
 
 end B

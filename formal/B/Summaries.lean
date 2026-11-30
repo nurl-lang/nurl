@@ -18,50 +18,46 @@ and kernel elaborator (`C.Elab`) turn into an A2/A3 construct is a trust
 boundary of a certificate.
 
 This file:
-1. States, for each of the 22 modeled standard-library operations, a
-   theorem about its Phase B operational model (`B.Vec`, `B.String`,
-   `B.Rc`, `B.Channel`).  What the theorems say differs, and a row's status
-   says which (AGORA-1072):
-   * seventeen are refinements (`B.Refines`, `B/Sim.lean`): from related
-     states the model's run of the code does not go wrong, the A2 form of
-     the row runs (`A2.Step`), and the results are related.  These rows are
+1. States and proves, for each of the 22 modeled standard-library
+   operations, that its Phase B operational model (`B.Vec`, `B.String`,
+   `B.Rc`, `B.Channel`) refines the A2 form of a call (AGORA-1072):
+   * a refinement is a `B.Refines` (`B/Sim.lean`): from related states the
+     model's run of the code does not go wrong, the A2 form of the row
+     runs (`A2.Step`), and the results are related.  All 22 rows are
      `proved`: the nine `Vec` operations (`vec_reserve__` and
      `vec_shrink_to_fit__` over the eight steps their form runs), the two
-     on a view (`slice_from_vec__`, `slice_len__`), and the six channel
-     operations (`chan_new__` and `Channel_share__`, the counted block and
-     a share of it; `chan_send__`, `chan_recv__`, `chan_try_recv__`,
-     `chan_close__` under the lock).  A `proved` row holds its refinement
-     (`Backing`): the table does not typecheck without one.
-     The model's heap and A2's allocation map do not have the same
+     on a view (`slice_from_vec__`, `slice_len__`), the five `String`
+     operations, and the six channel operations (`chan_new__` and
+     `Channel_share__`, the counted block and a share of it; `chan_send__`,
+     `chan_recv__`, `chan_try_recv__`, `chan_close__` under the lock).  A
+     `proved` row holds its refinement (`Backing`): the table does not
+     typecheck without one.
+   * The model's heap and A2's allocation map do not have the same
      addresses (A2 gives a `Vec` its control and buffer addresses when it
      is made; the runtime's control block is a value, and the buffer is
      allocated at the first push), so they are related by a map from A2's
      addresses to the model's blocks, `B.Sim`, under which A2's leak
-     freedom is the model's (`B.Sim.no_leak`).  The drop of elements a row
-     hands back or releases is modelled by imitation of A2's `Frees`
-     (`dropVals`): the drop glue's own correctness is Phase D's.
-   * `string_data_refines` and `string_len_refines` are over `A2.Step`,
-     for a node that holds the string's bytes.  A2 does not track a
-     `String`'s bytes (`string_from`'s form is an empty node), so that
-     premise is not met by what the translation makes, and the rows stay
-     `model`;
-   * three say the B operation keeps the allocation map and the next id in
-     step with an A2 store of the same addresses that someone supplies
-     (`Agree2`, which lifts `B.Agree` to `A2.Mem`), with no A2 step in the
-     statement: `string_from`, `string_push_str`, `string_free`.  Nothing
-     in them says the A2 form of the row steps to that store.
-     These, with the two string reads, are the five `model` rows: a model
-     of the code is there, its refinement to the row's A2/A3 form is not
-     stated yet, and a certificate that uses one lists it in its claims'
-     premises.  (What a `String`'s refinement needs that a `Vec`'s does
-     not.  A2 does not hold a string's bytes: the number its `.len` reads
-     of a string's node is the count of appends, which the translation
-     binds to a variable nothing reads, giving the program's own variable
-     any number, so the refinement to state relates the model's length to
-     that second binding; `string_data`'s view has that count for its
-     length; and the model copies from a source block that is no A2
-     address when the source is a literal, which `B.Sim` has no place
-     for yet.)
+     freedom is the model's (`B.Sim.no_leak`).  A string's source may be
+     static storage (a literal's bytes), which stands for no address: the
+     relation is stated of the heap without it (`Heap.mask`).
+   * What a refinement does not say.  It is of one call: nothing composes
+     it with the program's own steps, and the drop of elements a row hands
+     back or releases is modelled by imitation of A2's `Frees`
+     (`dropVals`; the drop glue's own correctness is Phase D's).  That the
+     row's form is the one the translation writes is the translator's.
+     And A2 does not hold a `String`'s bytes: its node is a list of
+     numbers that stands for no content, so `string_len`'s refinement does
+     not relate the number A2 binds to the model's length, nor
+     `string_data`'s the length of A2's view to the bytes' (a number of
+     A2's is not the program's: `enc-numbers`).
+   * A row that is not proved is `model`: a model of the code is there,
+     its refinement is not, and a certificate that uses it lists it in its
+     claims' premises.  No row is today.  The statements the rows had
+     before, which keep the allocation map in step with an A2 store of the
+     same addresses (`Agree2`), stay where a refinement's proof uses them
+     (`vec_reserve_agree`, `string_from_agree`, …), and so do the two
+     string reads for a node that holds the bytes (`string_data_bytes`,
+     `string_len_bytes`).
    The operations:
    * Vec (9): `vec_new__`, `vec_push__`, `vec_len__`, `vec_at__`,
      `vec_free__`, `vec_clear__`, `vec_truncate__`, `vec_reserve__`,
@@ -73,7 +69,7 @@ This file:
      `chan_recv__`, `chan_try_recv__`, `chan_close__`.
 2. Publishes the machine-readable `B.summaryTable` covering every library
    call of `C.Elab`'s subset, the runtime's read-only calls among them
-   (17 `proved`, 5 `model`, 24 `assumed`).
+   (22 `proved`, 24 `assumed`).
    `formal/Check.lean` proves by kernel reduction that every entry in
    `C.Elab.intrinsicExact` and `C.Elab.intrinsicPrefix` has a row in
    `B.summaryTable` and every row is one of them, so adding a new trusted
@@ -111,6 +107,7 @@ structure Operands where
   c : A2.Var
   k : A2.Var
   p : A2.Var
+  s : A2.Var
   i : A2.Expr
   T : A2.Ty
   rest : A2.Stmt
@@ -982,7 +979,7 @@ def stringFrom (h : Heap Nat) (sb so n : Nat) : Option (Heap Nat × RVec) :=
   | none => none
   | some h2 => (h2.store d n 0).map fun h3 => (h3, ⟨some d, n, n + 1⟩)
 
-theorem string_from_refines {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so : Nat}
+theorem string_from_agree {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so : Nat}
     (ha : Agree2 m h) (hw : h.WF) (hsb : h.live sb = true)
     (hsz : so + src.length ≤ h.size sb)
     (hsc : ∀ i (hi : i < src.length), h.cell sb (so + i) = some src[i]) :
@@ -1051,7 +1048,7 @@ theorem string_from_refines {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so 
     made does not hold its bytes and this premise is not met there.  The
     refinement a `String` needs relates the two sides' buffers and no
     lengths; it is not stated yet. -/
-theorem string_data_refines {P : A2.Prog} {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
+theorem string_data_bytes {P : A2.Prog} {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
     {x s : A2.Var} {rest : A2.Stmt} {t : A2.Ty} {c d : Nat} {es : List A2.Val}
     (hr : SRep h v bs) (hes : es = bs.map A2.Val.int) (hd : v.data = some d) (hx : m.st x = none)
     (hv : A2.VecOf m s t c d es) :
@@ -1066,10 +1063,10 @@ theorem string_data_refines {P : A2.Prog} {m : A2.Mem} {h : Heap Nat} {v : RVec}
   exact .letv hx (.view hv)
 
 /-- `string_len`, against A2's step, for a node that holds the bytes (as
-    `string_data_refines`; the row stays `model` for the same reason): the
+    `string_data_bytes`; no node the translation makes does): the
     A2 form `letv x (.expr (.len s)) rest` binds the length the model's
     control block holds. -/
-theorem string_len_refines {P : A2.Prog} {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
+theorem string_len_bytes {P : A2.Prog} {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
     {x s : A2.Var} {rest : A2.Stmt} {t : A2.Ty} {c d : Nat} {es : List A2.Val}
     (hr : SRep h v bs) (hes : es = bs.map A2.Val.int) (hx : m.st x = none)
     (hv : A2.VecOf m s t c d es) :
@@ -1079,7 +1076,7 @@ theorem string_len_refines {P : A2.Prog} {m : A2.Mem} {h : Heap Nat} {v : RVec} 
   rw [hl]
   exact .letv hx (.expr (.len hv))
 
-theorem string_push_str_refines {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : List Nat}
+theorem string_push_str_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : List Nat}
     {sb so d0 : Nat} (ha : Agree2 m h) (hw : h.WF) (hr : SRep h v bs) (hd0 : v.data = some d0)
     (hsb : h.live sb = true) (hne : v.data ≠ some sb)
     (hsz : so + src.length ≤ h.size sb)
@@ -1217,7 +1214,7 @@ theorem vec_free_agree {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
       show A2.upd m.alloc d false = upd h.live d false
       rw [ha.1]; rfl
 
-theorem string_free_refines {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
+theorem string_free_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
     (ha : Agree2 m h) (hw : h.WF) (hr : SRep h v bs) :
     ∃ d h', v.data = some d ∧ free h v = some h' ∧ h'.WF ∧ free h' v = none ∧
       Agree2 { m with alloc := A2.upd m.alloc d false } h' := by
@@ -1225,6 +1222,334 @@ theorem string_free_refines {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Na
   obtain ⟨h', hf, hw', hsome, _⟩ := vec_free_agree ha hw hr0
   obtain ⟨hnone, ha'⟩ := hsome d hd
   exact ⟨d, h', hd, hf, hw', hnone, ha'⟩
+
+/-! ### String refinements against A2's steps (AGORA-1072)
+
+A2 has a `String` as a node of numbers and does not hold its bytes: the
+model's bytes and the node's elements are not related.  What is related is
+what a `Vec`'s refinement relates but the elements: the control block's data
+pointer is the block of the node's buffer address, and the heap stands for
+the allocation map (`B.Sim`).  A string's buffer is there from the start
+(`string_from` allocates it), so the data pointer is never null.
+
+The code copies from a source (`sb`, `so`): another string's bytes, or a
+literal's, which is static storage and stands for no A2 address.  The
+relation is stated of the heap without the static blocks (`Heap.mask`). -/
+
+/-- The model's side of a call on a `String`: the heap, its static blocks,
+    the block map, the control block, the A2 node it stands for, and the
+    bytes it holds. -/
+structure StrSt where
+  ψ : Nat → Option Nat
+  h : Heap Nat
+  st : Nat → Bool
+  rv : RVec
+  t : A2.Ty
+  c : Nat
+  d : Nat
+  es : List A2.Val
+  bs : List Nat
+
+/-- A source of bytes on the model's heap: `src` at cell `so` of block `sb`. -/
+structure StrSrc where
+  sb : Nat
+  so : Nat
+  src : List Nat
+
+/-- The source's block is live and holds the bytes. -/
+def StrSrc.On (q : StrSrc) (h : Heap Nat) : Prop :=
+  h.live q.sb = true ∧ q.so + q.src.length ≤ h.size q.sb ∧
+  ∀ i (hi : i < q.src.length), h.cell q.sb (q.so + i) = some q.src[i]
+
+/-- The heap stands for the allocation map, its static blocks aside, and
+    every static block is below the next fresh id. -/
+def SimS (ψ : Nat → Option Nat) (alloc : Nat → Bool) (nid : Nat) (h : Heap Nat) (st : Nat → Bool) :
+    Prop :=
+  Sim ψ alloc nid (h.mask st) ∧ ∀ b, st b = true → b < h.nid
+
+/-- The string's control block stands for the node at `c`, `d`. -/
+def SRel (ψ : Nat → Option Nat) (h : Heap Nat) (rv : RVec) (c d : Nat) (bs : List Nat) : Prop :=
+  SRep h rv bs ∧ rv.data = ψ d ∧ ψ c = none ∧ c ≠ d
+
+private theorem simS_wf {ψ : Nat → Option Nat} {alloc : Nat → Bool} {nid : Nat} {h : Heap Nat}
+    {st : Nat → Bool} (hs : SimS ψ alloc nid h st) : h.WF := by
+  intro b hb
+  have hm := hs.1.wf b hb
+  have hst : st b = false := by
+    cases e : st b with
+    | false => rfl
+    | true => have := hs.2 b e; omega
+  have : (h.live b && !st b) = false := hm
+  rw [hst] at this
+  simpa using this
+
+private theorem mask_alloc {h h' : Heap Nat} {st : Nat → Bool}
+    (hst : st h.nid = false) (hl : h'.live = upd h.live h.nid true) :
+    (h'.mask st).live = upd (h.mask st).live (h.mask st).nid true := by
+  funext b
+  show (h'.live b && !st b) = upd (fun b => h.live b && !st b) h.nid true b
+  rw [hl]; simp only [upd]
+  by_cases e : b = h.nid
+  · rw [ite_eq_left e, ite_eq_left e, e, hst]; rfl
+  · rw [ite_eq_right e, ite_eq_right e]
+
+private theorem mask_free {h h' : Heap Nat} {st : Nat → Bool} {b0 : Nat}
+    (hl : h'.live = upd h.live b0 false) :
+    (h'.mask st).live = upd (h.mask st).live b0 false := by
+  funext b
+  show (h'.live b && !st b) = upd (fun b => h.live b && !st b) b0 false b
+  rw [hl]; simp only [upd]
+  by_cases e : b = b0
+  · rw [ite_eq_left e, ite_eq_left e]; rfl
+  · rw [ite_eq_right e, ite_eq_right e]
+
+private theorem mask_realloc {h h' : Heap Nat} {st : Nat → Bool} {b0 : Nat}
+    (hst : st h.nid = false) (hl : h'.live = upd (upd h.live b0 false) h.nid true) :
+    (h'.mask st).live = upd (upd (h.mask st).live b0 false) (h.mask st).nid true := by
+  funext b
+  show (h'.live b && !st b) = upd (upd (fun b => h.live b && !st b) b0 false) h.nid true b
+  rw [hl]; simp only [upd]
+  by_cases e : b = h.nid
+  · rw [ite_eq_left e, ite_eq_left e, e, hst]; rfl
+  · rw [ite_eq_right e, ite_eq_right e]
+    by_cases e0 : b = b0
+    · rw [ite_eq_left e0, ite_eq_left e0]; rfl
+    · rw [ite_eq_right e0, ite_eq_right e0]
+
+private theorem st_fresh {h : Heap Nat} {st : Nat → Bool} (hst : ∀ b, st b = true → b < h.nid) :
+    st h.nid = false := by
+  cases e : st h.nid with
+  | false => rfl
+  | true => have := hst _ e; omega
+
+def stringFromForm (a : Operands) : A2.Stmt := .letv a.x (.new .int) a.rest
+
+def stringFromPre (a : Operands) (m : A2.Mem)
+    (s : (Nat → Option Nat) × Heap Nat × (Nat → Bool) × StrSrc) : Prop :=
+  m.st a.x = none ∧ SimS s.1 m.alloc m.nid s.2.1 s.2.2.1 ∧ s.2.2.2.On s.2.1
+
+def stringFromOp (_ : Operands) (s : (Nat → Option Nat) × Heap Nat × (Nat → Bool) × StrSrc) :
+    Option (Heap Nat × RVec) :=
+  stringFrom s.2.1 s.2.2.2.sb s.2.2.2.so s.2.2.2.src.length
+
+def stringFromPost (a : Operands) (m : A2.Mem)
+    (s : (Nat → Option Nat) × Heap Nat × (Nat → Bool) × StrSrc) (r : Heap Nat × RVec)
+    (res : A2.Res) : Prop :=
+  res = .ok (({ m with alloc := A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true,
+                       nid := m.nid + 2 } : A2.Mem).set a.x
+              ⟨true, some (.node .int m.nid (m.nid + 1) [])⟩) (.scope a.x a.rest) ∧
+  SimS (upd s.1 (m.nid + 1) (some s.2.1.nid))
+    (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2) r.1 s.2.2.1 ∧
+  SRel (upd s.1 (m.nid + 1) (some s.2.1.nid)) r.1 r.2 m.nid (m.nid + 1) s.2.2.2.src ∧
+  r.1.live s.2.2.2.sb = true ∧
+  ∀ i (hi : i < s.2.2.2.src.length), r.1.cell s.2.2.2.sb (s.2.2.2.so + i) = some s.2.2.2.src[i]
+
+/-- `string_from`, against A2's step (AGORA-1072).  A2 makes an empty node
+    of numbers with two fresh addresses; the model allocates the buffer,
+    copies the source's bytes and seals them with a NUL.  The new block is
+    the node's buffer address's, the control address has none, and the
+    source is as it was. -/
+theorem string_from_refines :
+    Refines stringFromForm stringFromPre stringFromOp stringFromPost := by
+  refine ⟨fun P a m s ⟨hx, hs, hsb, hsz, hsc⟩ => ?_⟩
+  obtain ⟨h', v', he, hr', _, hd0, ⟨hl0, hn0⟩, hlsb, hcsb⟩ :=
+    string_from_agree (m := { m with alloc := s.2.1.live, nid := s.2.1.nid }) ⟨rfl, rfl⟩
+      (simS_wf hs) hsb hsz hsc
+  have hd : v'.data = some s.2.1.nid := hd0
+  have hl : h'.live = upd s.2.1.live s.2.1.nid true := hl0.symm
+  have hn : h'.nid = s.2.1.nid + 1 := hn0.symm
+  have hfresh := st_fresh hs.2
+  -- A2's two addresses, then the model's block for the second
+  have h1 : Sim s.1 (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2)
+      (s.2.1.mask s.2.2.1) := by
+    refine hs.1.allocA (by omega) (fun i hi => ?_) (fun i hi => ?_)
+    · simp only [A2.upd]
+      rw [ite_eq_right (show ¬ i = m.nid + 1 by omega), ite_eq_right (show ¬ i = m.nid by omega)]
+    · simp only [A2.upd] at hi
+      by_cases e1 : i = m.nid + 1
+      · omega
+      · rw [ite_eq_right e1] at hi
+        by_cases e0 : i = m.nid
+        · omega
+        · rw [ite_eq_right e0] at hi
+          have := hs.1.below i hi; omega
+  have h2 := h1.allocB (d := m.nid + 1) (h' := h'.mask s.2.2.1) (by simp [A2.upd])
+    (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
+  refine ⟨(h', v'), _, he, .one (.letv hx .new), rfl, ⟨h2, fun b hb => ?_⟩, ⟨hr', ?_, ?_, by omega⟩,
+    hlsb, hcsb⟩
+  · show b < h'.nid
+    have := hs.2 b hb; omega
+  · rw [hd]; simp [upd]
+  · simp only [upd]; rw [ite_eq_right (by omega)]; exact hs.1.fresh (Nat.le_refl _)
+
+def stringDataForm (a : Operands) : A2.Stmt := .letv a.x (.view a.s) a.rest
+
+def stringDataPre (a : Operands) (m : A2.Mem) (s : StrSt) : Prop :=
+  SRel s.ψ s.h s.rv s.c s.d s.bs ∧ m.st a.x = none ∧ A2.VecOf m a.s s.t s.c s.d s.es
+
+/-- `string_data`: the data pointer, for C to read from cell 0 to the NUL. -/
+def stringDataOp (_ : Operands) (s : StrSt) : Option Nat := s.rv.data
+
+def stringDataPost (a : Operands) (m : A2.Mem) (s : StrSt) (b : Nat) (res : A2.Res) : Prop :=
+  res = .ok (m.set a.x ⟨false, some (.view s.d 0 s.es.length)⟩) (.scope a.x a.rest) ∧
+  s.ψ s.d = some b ∧
+  ∀ i (hi : i < (s.bs ++ [0]).length), s.h.load b i = some (s.bs ++ [0])[i]
+
+/-- `string_data`, against A2's step (AGORA-1072).  The model hands out the
+    data pointer, and reading it by index gives every byte and then the
+    NUL, all inside the live block.  The A2 form binds a view of the node's
+    buffer address, which is that block's (`ψ`): while A2 has the view
+    alive the block is the string's buffer.  Neither side changes memory.
+    The view's length in A2 is the node's count of numbers, not the bytes':
+    A2 does not hold a string's bytes, and a number of A2's is not the
+    program's (`enc-numbers`: the translation gives a number the program
+    reads any value). -/
+theorem string_data_refines : Refines stringDataForm stringDataPre stringDataOp stringDataPost := by
+  refine ⟨fun P a m s ⟨⟨hr, hdat, _, _⟩, hx, hv⟩ => ?_⟩
+  obtain ⟨d', hd', hld⟩ := data_ok hr
+  exact ⟨d', _, hd', .one (.letv hx (.view hv)), rfl, hdat.symm.trans hd', hld⟩
+
+def stringLenForm (a : Operands) : A2.Stmt := .letv a.x (.expr (.len a.s)) a.rest
+
+def stringLenPre (a : Operands) (m : A2.Mem) (s : StrSt) : Prop :=
+  SRep s.h s.rv s.bs ∧ m.st a.x = none ∧ A2.VecOf m a.s s.t s.c s.d s.es
+
+def stringLenOp (_ : Operands) (s : StrSt) : Option Nat := some s.rv.len
+
+def stringLenPost (a : Operands) (m : A2.Mem) (s : StrSt) (n : Nat) (res : A2.Res) : Prop :=
+  n = s.bs.length ∧
+  res = .ok (m.set a.x ⟨false, some (.int s.es.length)⟩) (.scope a.x a.rest)
+
+/-- `string_len`, against A2's step (AGORA-1072).  The model reads the
+    length field, the number of bytes, and touches no heap cell; the A2
+    form reads the node, which must be live, and binds a number.  Neither
+    side changes memory.  The number A2 binds is the node's count of
+    numbers, not the model's answer: A2 does not hold a string's bytes, and
+    a number of A2's is not the program's (`enc-numbers`: the translation
+    binds this read to a variable nothing reads and gives the program's own
+    variable any value). -/
+theorem string_len_refines : Refines stringLenForm stringLenPre stringLenOp stringLenPost := by
+  refine ⟨fun P a m s ⟨hr, hx, hv⟩ => ⟨s.rv.len, _, rfl, .one (.letv hx (.expr (.len hv))), hr.1.1, rfl⟩⟩
+
+private theorem mask_same {h h' : Heap Nat} {st : Nat → Bool} (hl : h'.live = h.live) :
+    (h'.mask st).live = (h.mask st).live := by
+  show (fun b => h'.live b && !st b) = fun b => h.live b && !st b
+  rw [hl]
+
+private theorem nodeOf_sub {m : A2.Mem} {x o : A2.Var} {T : A2.Val} {t : A2.Ty} {c d : Nat}
+    {es : List A2.Val} (h : A2.NodeOf m x o T t c d es) : A2.Sub (.node t c d es) T := by
+  obtain ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, hsub⟩⟩ := h
+  · exact .refl _
+  · exact hsub
+
+def stringPushStrForm (a : Operands) : A2.Stmt := .seq (.edit true a.b (.push a.c)) a.rest
+
+/-- The node lies in a tree a slot owns, reached through `b`; the operand
+    `c` gives the value the A2 node gains (a number: A2 does not hold the
+    bytes); the source is not the string's own buffer. -/
+def stringPushStrPre (a : Operands) (m : A2.Mem) (s : StrSt × StrSrc × A2.Val) : Prop :=
+  (∃ m1 o T, A2.TakeVal m a.c s.2.2 m1 ∧ A2.NodeOf m1 a.b o T s.1.t s.1.c s.1.d s.1.es) ∧
+  SimS s.1.ψ m.alloc m.nid s.1.h s.1.st ∧ SRel s.1.ψ s.1.h s.1.rv s.1.c s.1.d s.1.bs ∧
+  s.2.1.On s.1.h ∧ s.1.rv.data ≠ some s.2.1.sb
+
+def stringPushStrOp (_ : Operands) (s : StrSt × StrSrc × A2.Val) : Option (Heap Nat × RVec) :=
+  pushBytes s.1.h s.1.rv s.2.1.sb s.2.1.so s.2.1.src.length
+
+def stringPushStrPost (a : Operands) (m : A2.Mem) (s : StrSt × StrSrc × A2.Val)
+    (r : Heap Nat × RVec) (res : A2.Res) : Prop :=
+  ∃ m1 o T T' d' M ψ', A2.TakeVal m a.c s.2.2 m1 ∧
+    A2.NodeOf m1 a.b o T s.1.t s.1.c s.1.d s.1.es ∧
+    A2.Repl (.node s.1.t s.1.c s.1.d s.1.es) (.node s.1.t s.1.c d' (s.1.es ++ [s.2.2])) T T' ∧
+    res = .ok (M.set o ⟨true, some T'⟩) a.rest ∧
+    ((d' = s.1.d ∧ M = m1) ∨
+     (d' = m.nid ∧
+      M = { m1 with alloc := A2.upd (A2.upd m1.alloc s.1.d false) m1.nid true, nid := m1.nid + 1 })) ∧
+    SimS ψ' M.alloc M.nid r.1 s.1.st ∧ SRel ψ' r.1 r.2 s.1.c d' (s.1.bs ++ s.2.1.src) ∧
+    r.1.live s.2.1.sb = true ∧
+    ∀ i (hi : i < s.2.1.src.length), r.1.cell s.2.1.sb (s.2.1.so + i) = some s.2.1.src[i]
+
+/-- `string_push_str`, against A2's step (AGORA-1072).  The model appends
+    the source's bytes and keeps the NUL, in place or with one
+    reallocation; the A2 form appends a number to the node where it lies in
+    its owner's tree, reallocating exactly when the model does
+    (`editPush`, `editPushRealloc`).  The source is as it was. -/
+theorem string_push_str_refines :
+    Refines stringPushStrForm stringPushStrPre stringPushStrOp stringPushStrPost := by
+  refine ⟨fun P a m s ⟨⟨m1, o, T, ht, hno⟩, hs, ⟨hr, hdat, hpc, hcd⟩, ⟨hsb, hsz, hsc⟩, hne⟩ => ?_⟩
+  obtain ⟨hal, hnid⟩ := takeVal_alloc ht
+  obtain ⟨d0, hd0, _⟩ := hr.2.2
+  obtain ⟨h', v', he, hr', _, hlsb, hcsb, hcase⟩ :=
+    string_push_str_agree (m := { m with alloc := s.1.h.live, nid := s.1.h.nid }) ⟨rfl, rfl⟩
+      (simS_wf hs) hr hd0 hsb hne hsz hsc
+  have hsubT := nodeOf_sub hno
+  have hpsi : s.1.ψ s.1.d = some d0 := hdat.symm.trans hd0
+  rcases hcase with ⟨hd', hl0, hn0⟩ | ⟨hd', hl0, hn0⟩
+  · -- in place
+    have hl : h'.live = s.1.h.live := hl0.symm
+    have hn : h'.nid = s.1.h.nid := hn0.symm
+    obtain ⟨T', hrepl⟩ := repl_exists hsubT (.node s.1.t s.1.c s.1.d (s.1.es ++ [s.2.2]))
+    refine ⟨(h', v'), _, he, .more (.seqL (.editPush ht hno hrepl)) (.one .seqSkip),
+      m1, o, T, T', s.1.d, m1, s.1.ψ, ht, hno, hrepl, rfl, Or.inl ⟨rfl, rfl⟩, ⟨?_, fun b hb => ?_⟩,
+      ⟨hr', hd'.trans hpsi.symm, hpc, hcd⟩, hlsb, hcsb⟩
+    · rw [hal, hnid]; exact hs.1.congr (mask_same hl) hn
+    · show b < h'.nid
+      rw [hn]; exact hs.2 b hb
+  · -- both reallocate
+    have hd'' : v'.data = some s.1.h.nid := hd'
+    have hl : h'.live = upd (upd s.1.h.live d0 false) s.1.h.nid true := hl0.symm
+    have hn : h'.nid = s.1.h.nid + 1 := hn0.symm
+    obtain ⟨T', hrepl⟩ := repl_exists hsubT (.node s.1.t s.1.c m1.nid (s.1.es ++ [s.2.2]))
+    have hcm : m.alloc s.1.c = true := hal ▸ hno.1
+    have hcn : s.1.c ≠ m.nid := by have := hs.1.below _ hcm; omega
+    have hsim := hs.1.realloc (h' := h'.mask s.1.st) hpsi (mask_realloc (st_fresh hs.2) hl) hn
+    refine ⟨(h', v'), _, he, .more (.seqL (.editPushRealloc ht hno hrepl)) (.one .seqSkip),
+      m1, o, T, T', m.nid, _, upd s.1.ψ m.nid (some s.1.h.nid), ht, hno, hnid ▸ hrepl, rfl,
+      Or.inr ⟨rfl, rfl⟩, ⟨?_, fun b hb => ?_⟩, ⟨hr', ?_, ?_, hcn⟩, hlsb, hcsb⟩
+    · show Sim _ (A2.upd (A2.upd m1.alloc s.1.d false) m1.nid true) (m1.nid + 1) _
+      rw [hal, hnid]; exact hsim
+    · show b < h'.nid
+      have := hs.2 b hb; omega
+    · rw [hd'']; simp [upd]
+    · simp only [upd]; rw [ite_eq_right hcn]; exact hpc
+
+def stringFreeForm (a : Operands) : A2.Stmt := .seq (.free a.s) a.rest
+
+def stringFreePre (a : Operands) (m : A2.Mem) (s : StrSt) : Prop :=
+  m.st a.s = some ⟨true, some (.node s.t s.c s.d s.es)⟩ ∧ (∀ e ∈ s.es, ∃ n, e = A2.Val.int n) ∧
+  m.alloc s.c = true ∧ m.alloc s.d = true ∧
+  SimS s.ψ m.alloc m.nid s.h s.st ∧ SRel s.ψ s.h s.rv s.c s.d s.bs
+
+def stringFreeOp (_ : Operands) (s : StrSt) : Option (Heap Nat) := free s.h s.rv
+
+def stringFreePost (a : Operands) (m : A2.Mem) (s : StrSt) (h' : Heap Nat) (res : A2.Res) : Prop :=
+  res = .ok (({ m with alloc := A2.upd (A2.upd m.alloc s.c false) s.d false } : A2.Mem).set a.s
+              ⟨true, none⟩) a.rest ∧
+  SimS s.ψ (A2.upd (A2.upd m.alloc s.c false) s.d false) m.nid h' s.st ∧ free h' s.rv = none
+
+private theorem freesL_ints {al : Nat → Bool} :
+    ∀ {es : List A2.Val}, (∀ e ∈ es, ∃ n, e = A2.Val.int n) → A2.FreesL al es al
+  | [], _ => .nil
+  | e :: es, h => by
+    obtain ⟨n, rfl⟩ := h e (by simp)
+    exact .cons .int (freesL_ints fun e he => h e (by simp [he]))
+
+/-- `string_free`, against A2's step (AGORA-1072).  A2's `free` releases
+    the node's two addresses (its elements are numbers and own nothing);
+    the model frees the buffer's block.  The heap stands for the allocation
+    map the step leaves, and a second free of the buffer is refused. -/
+theorem string_free_refines : Refines stringFreeForm stringFreePre stringFreeOp stringFreePost := by
+  refine ⟨fun P a m s ⟨hv, hints, hac, had, hs, hr, hdat, hpc, hcd⟩ => ?_⟩
+  obtain ⟨d0, h', hd0, he, _, hnone, hl0, hn0⟩ :=
+    string_free_agree (m := { m with alloc := s.h.live, nid := s.h.nid }) ⟨rfl, rfl⟩ (simS_wf hs) hr
+  have hl : h'.live = upd s.h.live d0 false := hl0.symm
+  have hn : h'.nid = s.h.nid := hn0.symm
+  have hpsi : s.ψ s.d = some d0 := hdat.symm.trans hd0
+  have hfrees : A2.Frees m.alloc (.node s.t s.c s.d s.es) (A2.upd (A2.upd m.alloc s.c false) s.d false) :=
+    .node hac (by simp only [A2.upd]; rw [ite_eq_right (Ne.symm hcd)]; exact had) (freesL_ints hints)
+  refine ⟨h', _, he, .more (.seqL (.free hv hfrees)) (.one .seqSkip), rfl, ⟨?_, fun b hb => ?_⟩, hnone⟩
+  · exact (hs.1.freeA hpc).freeB hpsi (mask_free hl) hn
+  · show b < h'.nid
+    rw [hn]; exact hs.2 b hb
 
 /-! ### Channel refinements (6) -/
 
@@ -1674,17 +1999,17 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/slice.nu: borrowed VView over live Vec buffer", .proved (.of slice_from_vec_refines)⟩,
   ⟨"slice_len__", true, "(.letv x (.expr (.slen w)) rest)", "B.slice_len_refines", .proved,
     "stdlib/core/slice.nu: reads live view length, heap unchanged", .proved (.of slice_len_refines)⟩,
-  -- String (5 model)
-  ⟨"string_from", false, "(.letv x (.new .int) rest)", "B.string_from_refines", .model,
-    "stdlib/core/string.nu: allocates fresh NUL-terminated copy; source intact", .model⟩,
-  ⟨"string_data", false, "(.letv x (.view s) rest)", "B.string_data_refines", .model,
-    "stdlib/core/string.nu: live NUL-terminated byte view, heap unchanged", .model⟩,
-  ⟨"string_len", false, "(.letv x (.expr (.len s)) rest)", "B.string_len_refines", .model,
-    "stdlib/core/string.nu: reads live length, heap unchanged", .model⟩,
-  ⟨"string_push_str", false, "(.seq (.edit true b (.push c)) rest)", "B.string_push_str_refines", .model,
-    "stdlib/core/string.nu: appends distinct source bytes, preserves NUL, at most one realloc", .model⟩,
-  ⟨"string_free", false, "(.seq (.free s) rest)", "B.string_free_refines", .model,
-    "stdlib/core/string.nu: frees buffer once; double free refused", .model⟩,
+  -- String (5 proved)
+  ⟨"string_from", false, "(.letv x (.new .int) rest)", "B.string_from_refines", .proved,
+    "stdlib/core/string.nu: allocates fresh NUL-terminated copy; source intact", .proved (.of string_from_refines)⟩,
+  ⟨"string_data", false, "(.letv x (.view s) rest)", "B.string_data_refines", .proved,
+    "stdlib/core/string.nu: live NUL-terminated byte view, heap unchanged", .proved (.of string_data_refines)⟩,
+  ⟨"string_len", false, "(.letv x (.expr (.len s)) rest)", "B.string_len_refines", .proved,
+    "stdlib/core/string.nu: reads the length field, heap unchanged (the number A2 binds is its own)", .proved (.of string_len_refines)⟩,
+  ⟨"string_push_str", false, "(.seq (.edit true b (.push c)) rest)", "B.string_push_str_refines", .proved,
+    "stdlib/core/string.nu: appends distinct source bytes, preserves NUL, at most one realloc", .proved (.of string_push_str_refines)⟩,
+  ⟨"string_free", false, "(.seq (.free s) rest)", "B.string_free_refines", .proved,
+    "stdlib/core/string.nu: frees buffer once; double free refused", .proved (.of string_free_refines)⟩,
   -- Channel (6 proved)
   ⟨"chan_new__", true, "(.letv x (.lockNew (.prod (.vec T) .int) p) rest)", "B.chan_new_refines", .proved,
     "stdlib/std/channel.nu + rcbox: fresh empty open channel, refcount=1", .proved (.of chan_new_refines)⟩,

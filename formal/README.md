@@ -92,7 +92,7 @@ formal/
                    C14: a threaded program's, C/Cert3.lean;
                    C16: which functions a program's runs can enter, N.cap, C/Caps.lean,
                    C/Caps3.lean, on A2/Reach.lean and A3/Reach.lean)
-  B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`, B10: the library-boundary summary table `B/Summaries.lean` + generated `B/SUMMARIES.md`: 17 rows that hold a refinement to the A2 step (`B.Refines`, `B/Sim.lean`), 5 with a model whose refinement is not stated yet, 24 assumed; AGORA-1072)
+  B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`, B10: the library-boundary summary table `B/Summaries.lean` + generated `B/SUMMARIES.md`: 22 rows that hold a refinement to the A2 step (`B.Refines`, `B/Sim.lean`), 24 assumed; AGORA-1072)
   D.lean, D/       phase D: LLVM drop-path validation (D2: `D/Drops.lean` single-path model; D3: `D/Path.lean` CFG + panic-journal + read/sink/borrow checker `D.checkCFGs_sound`; D4: `D/Tie.lean` per-operation lemmas relating the path model to A2's frame/scope-end/panic semantics)
   check.sh         builds the proof and checks it is complete: the kernel replays every
                    declaration, and the gate asks Lean which axioms the proof rests on

@@ -1786,29 +1786,53 @@ sys.exit(0 if ok else 1)
 EOF3
 then ok "lib-summary: the proved Vec summaries in the ledger with their theorems, none in M.safe's premises"
 else bad "lib-summary: the proved Vec summaries in the ledger with their theorems, none in M.safe's premises"; fi
-# (a1) a modelled summary beside proved ones (chan_string_sent_and_received): string_from has
-#     a Phase B model whose refinement to the A2 form is not stated yet (A2 does not hold a
-#     String's bytes), so it is [model] in the ledger and a premise of M.safe and M.leak;
-#     chan_new, chan_send and chan_recv hold their refinements against A2's steps, so each
-#     is [proved] with its theorem and no premise.
+# (a1) proved summaries of three kinds (chan_string_sent_and_received): string_from and the
+#     channel operations hold their refinements against A2's steps, so each is [proved]
+#     with its theorem and no premise of M.safe or M.leak.
 if python3 - "$TMP/progs/chan_string_sent_and_received/chan_string_sent_and_received.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
-model = {"lib-summary:string_from"}
-proved = {"lib-summary:chan_new__": "B.chan_new_refines", "lib-summary:chan_send__": "B.chan_send_refines",
-          "lib-summary:chan_recv__": "B.chan_recv_refines"}
-ok = (model <= set(lrows) and set(proved) <= set(lrows)
-      and all("[model]" in lrows[k]["what"] and "not yet stated" in lrows[k]["why"] for k in model)
+proved = {"lib-summary:string_from": "B.string_from_refines", "lib-summary:chan_new__": "B.chan_new_refines",
+          "lib-summary:chan_send__": "B.chan_send_refines", "lib-summary:chan_recv__": "B.chan_recv_refines"}
+ok = (set(proved) <= set(lrows)
       and all("[proved]" in lrows[k]["what"] and t in lrows[k]["vouches"] for k, t in proved.items()))
 for cid in ("M.safe", "M.leak"):
     cl = [c for c in m["claims"] if c["id"] == cid]
-    ok = (ok and len(cl) == 1 and model <= set(cl[0]["premises"])
-          and not (set(proved) & set(cl[0]["premises"])))
+    ok = ok and len(cl) == 1 and not (set(proved) & set(cl[0]["premises"]))
 sys.exit(0 if ok else 1)
 EOF3
-then ok "lib-summary: string_from as [model] and in M.safe's and M.leak's premises; the proved channel summaries are not"
-else bad "lib-summary: string_from as [model] and in M.safe's and M.leak's premises; the proved channel summaries are not"; fi
+then ok "lib-summary: the proved String and channel summaries in the ledger with their theorems, no premise"
+else bad "lib-summary: the proved String and channel summaries in the ledger with their theorems, no premise"; fi
+# (a1m) a `model` row (none is in the table today, so against a tree whose table marks
+#     string_from `model`): certify writes it [model] and names it in the premises of M.safe
+#     and M.leak; and the bundle made against the real tree, where the row is proved and no
+#     premise, does not verify against that tree (a certificate cannot leave out a premise
+#     the tree asks for).
+F_MD="$TMP/formal_model"; cp -rs "$ROOT/formal" "$F_MD"; rm -f "$F_MD/B/Summaries.lean"
+sed -e 's|"B.string_from_refines", .proved,|"B.string_from_refines", .model,|' \
+    -e 's|, .proved (.of string_from_refines)⟩|, .model⟩|' "$ROOT/formal/B/Summaries.lean" > "$F_MD/B/Summaries.lean"
+MD="$TMP/model_row"; rm -rf "$MD"; mkdir -p "$MD"; cp "$ROOT/tools/ncore/certify/chan_string_sent_and_received.nu" "$MD/p.nu"
+"$C" certify "$MD/p.nu" --nurlc "$NURLC" --formal "$F_MD" --out "$MD/p.cert" > "$MD/out" 2>&1
+if grep -q '"B.string_from_refines", .model,' "$F_MD/B/Summaries.lean" && python3 - "$MD/p.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+k = "lib-summary:string_from"
+ok = k in lrows and "[model]" in lrows[k]["what"] and "not yet stated" in lrows[k]["why"]
+for cid in ("M.safe", "M.leak"):
+    cl = [c for c in m["claims"] if c["id"] == cid]
+    ok = ok and len(cl) == 1 and k in cl[0]["premises"]
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: a model row is [model] in the ledger and a premise of M.safe and M.leak"
+else bad "lib-summary: a model row is [model] in the ledger and a premise of M.safe and M.leak"; tail -3 "$MD/out"; fi
+if out=$("$C" verify "$TMP/progs/chan_string_sent_and_received/chan_string_sent_and_received.cert" --formal "$F_MD" 2>&1); then
+    bad "lib-summary: a bundle without the premise a model row asks for is refused"
+else printf '%s\n' "$out" | grep -q "FAIL  the claims are the template's: ids, theorems, sentences, premises" \
+    && ok "lib-summary: a bundle without the premise a model row asks for is refused" \
+    || { bad "lib-summary: a bundle without the premise a model row asks for is refused"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+rm -rf "$F_MD"
 # (a1b) a threaded program (thread_sends_on_a_channel_main_receives): its channel summaries
 #     are [proved] and no premise of M.race; what it assumes of the runtime (thread_spawn_owned,
 #     thread_join) is a premise of M.safe, M.leak and M.race alike.

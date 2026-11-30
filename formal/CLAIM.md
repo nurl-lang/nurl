@@ -2517,25 +2517,25 @@ Even when every phase is done, these remain trusted rather than proven
   atomics*: the model's atomic operations answer any number, so the proof
   holds for every value such a load returns, and each access is atomic);
 - the standard library's summary boundary is tracked in [`B/SUMMARIES.md`](B/SUMMARIES.md)
-  (generated from `B/Summaries.lean`, AGORA-1014): 22 operations have a Phase B model. For seventeen
-  of them (the nine `Vec` operations, `vec_new__` to `vec_shrink_to_fit__`; the two on a view,
-  `slice_from_vec__` and `slice_len__`; and the six channel operations, `chan_new__` to
-  `chan_close__`) the row holds a refinement (`B.Refines`): from related states the model's run of
-  the library code does not go wrong, the A2 form the translation writes runs, and the results are
-  related (`proved`; the table does not typecheck with a `proved` row that holds none). The heap of
+  (generated from `B/Summaries.lean`, AGORA-1014): 22 operations have a Phase B model (the nine
+  `Vec` operations, two on a view, the five `String` operations, the six channel operations), and
+  each row holds a refinement (`B.Refines`): from related states the model's run of the library
+  code does not go wrong, the A2 form the row shows runs, and the results are related (`proved`;
+  the table does not typecheck with a `proved` row that holds none, and a row with a model and no
+  refinement is `model`, a premise of every certificate that uses it: no row is today). The heap of
   the model and A2's allocation map are related by a map from A2's addresses to the model's blocks
   (`B.Sim`): the two do not have the same addresses, as A2 gives a `Vec` its control and buffer
   addresses when it is made and the runtime allocates the buffer at the first push. Under it A2's
   leak freedom is the model's (`B.Sim.no_leak`). What a refinement does not say: that the relation
   holds along a whole run (the theorems are one call each: nothing composes them with the steps of
-  the program's own code, and the drop of elements is modelled by imitation of A2's `Frees`), and
-  that the form in the row is the one the translation writes (the translator's, trusted).
-  For the other five (the `String` operations) the theorem named says the model keeps the allocation map in step with an
-  A2 store of the same addresses, or (the two string reads) holds for a node that tracks the string's bytes, which A2's nodes do not: they are `model`
-  (AGORA-1072; the refinements are to be proved, not left so). 24 C-runtime, libc and OS
-  primitives (the library's thin wrappers over them included: `nurl_str_eq` over `strcmp`) are
-  `assumed`. A `model` or `assumed` row appears in the ledger and the claims' premises of every
-  certificate that uses it.
+  the program's own code, and the drop of elements is modelled by imitation of A2's `Frees`);
+  that the form in the row is the one the translation writes (the translator's, trusted); and,
+  for a `String`, anything of its bytes (A2's node for a string is a list of numbers that stands
+  for no content, so the number `string_len` binds in A2 and the length of `string_data`'s view
+  there are A2's own, not the model's: `enc-numbers`).
+  24 C-runtime, libc and OS primitives (the library's thin wrappers over them included:
+  `nurl_str_eq` over `strcmp`) are `assumed`. A `model` or `assumed` row appears in the ledger and
+  the claims' premises of every certificate that uses it.
   `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic of
   `C.Elab` has a row, and that every row names one;
 - **Phase D (LLVM drop paths, AGORA-1017):** `D/Path.lean` proves that any CFG accepted by
