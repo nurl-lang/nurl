@@ -6,7 +6,7 @@ Do not edit by hand; CI checks this file with `python3 tools/cert_summaries.py -
 and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic
 and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.
 
-- **Rows**: 40 total — **2 `proved`**, **20 `model`**, **18 `assumed`**.
+- **Rows**: 40 total — **6 `proved`**, **16 `model`**, **18 `assumed`**.
 - **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) relates the Phase B operation to the A2 step of the row's form (`A2.Step`): the operation succeeds from related states and the results are related.
 - **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store, `Agree2`; or, for four channel operations, a fact of B's own step function), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.
 - **`assumed`**: C runtime / OS primitive without a Phase B model; recorded in the ledger and the premises the same way.
@@ -16,7 +16,7 @@ and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.
 | `vec_new__*` | `(.letv x (.new T) rest)` | `B.vec_new_refines` | `model` | 35 | 26 |
 | `nurl_print` | `stub read-only (non-thru)` | — | `assumed` | 0 | 60 |
 | `vec_push__*` | `(.seq (.push v e) rest)` | `B.vec_push_refines` | `model` | 33 | 24 |
-| `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `model` | 22 | 23 |
+| `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `proved` | 22 | 23 |
 | `string_data` | `(.letv x (.view s) rest)` | `B.string_data_refines` | `model` | 6 | 37 |
 | `string_from` | `(.letv x (.new .int) rest)` | `B.string_from_refines` | `model` | 11 | 18 |
 | `nurl_str_to_int` | `stub read-only (non-thru)` | — | `assumed` | 0 | 17 |
@@ -26,10 +26,10 @@ and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.
 | `nurl_str_eq` | `stub read-only (non-thru)` | — | `assumed` | 0 | 14 |
 | `nurl_println_int` | `(.letv _ (.expr a) rest)` | — | `assumed` | 7 | 6 |
 | `nurl_println` | `(.letv _ (.expr (.var/.len/.slen a)) rest)` | — | `assumed` | 6 | 1 |
-| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `model` | 5 | 2 |
+| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 5 | 2 |
 | `nurl_print_int` | `stub read-only (non-thru)` | — | `assumed` | 0 | 7 |
-| `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `model` | 6 | 0 |
-| `slice_len__*` | `(.letv x (.expr (.slen w)) rest)` | `B.slice_len_refines` | `model` | 6 | 0 |
+| `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 6 | 0 |
+| `slice_len__*` | `(.letv x (.expr (.slen w)) rest)` | `B.slice_len_refines` | `proved` | 6 | 0 |
 | `nurl_str_cat` | `(.letv x (.new .int) rest) [reads both args]` | — | `assumed` | 5 | 1 |
 | `chan_new__*` | `(.letv x (.lockNew (.prod (.vec T) .int) p) rest)` | `B.chan_new_refines` | `model` | 5 | 0 |
 | `chan_send__*` | `(.letv x (.chanSend c v) rest)` | `B.chan_send_refines` | `model` | 5 | 0 |

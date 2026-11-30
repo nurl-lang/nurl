@@ -25,15 +25,26 @@ This file:
    (`B.Vec`, `B.String`, `B.Rc`, `B.Channel`) of each of the 22 modeled
    standard-library operations.  What the theorems say differs, and a row's
    status says which (AGORA-1072):
-   * two relate the B operation to the A2 step of the row's form
-     (`vec_clear_refines`, `vec_truncate_refines`, over `A2.Step`): these
-     rows are `proved`;
-   * sixteen say the B operation keeps the allocation map and the next id in
+   * six relate the B operation to the A2 step of the row's form, over
+     `A2.Step`: `vec_clear_refines`, `vec_truncate_refines`, and four
+     operations on a `Vec` or a view of one that read and change no memory
+     (`vec_len_refines`, `vec_at_refines`, `slice_from_vec_refines`,
+     `slice_len_refines`).  These rows are `proved`, and `formal/Check.lean`
+     checks that a `proved` row's theorem names `A2.Step`;
+   * `string_data_refines` and `string_len_refines` are over `A2.Step` too,
+     for a node that holds the string's bytes.  A2 does not track a
+     `String`'s bytes (`string_from`'s form is an empty node), so that
+     premise is not met by what the translation makes, and the rows stay
+     `model`;
+   * eight say the B operation keeps the allocation map and the next id in
      step with an A2 store someone supplies (`Agree2`), with no A2 step in
      the statement; and the four channel theorems after `chan_new__` and
      `Channel_share__` are facts about B's own step function.  Nothing in
-     them says the A2 form of the row steps to that store.  These twenty
-     rows are `model`: a model of the code is there, its refinement to the
+     them says the A2 form of the row steps to that store.  (The operations
+     that allocate need more than `Agree2`: A2 gives a `Vec` its buffer
+     address at `new`, the runtime allocates the buffer at the first push,
+     so the two sides' addresses are related by a renaming, not equal.)
+     These, with the two string rows, are the sixteen `model` rows: a model of the code is there, its refinement to the
      row's A2/A3 form is not stated yet, and a certificate that uses one
      lists it in its claims' premises.
    The operations:
@@ -46,7 +57,7 @@ This file:
    * Channel (6): `chan_new__`, `Channel_share__`, `chan_send__`,
      `chan_recv__`, `chan_try_recv__`, `chan_close__`.
 3. Publishes the machine-readable `B.summaryTable` covering every intrinsic
-   and read-only runtime summary in `C.Elab` (2 `proved`, 20 `model`,
+   and read-only runtime summary in `C.Elab` (6 `proved`, 16 `model`,
    18 `assumed`).
    `formal/Check.lean` proves by kernel reduction that every entry in
    `C.Elab.intrinsicExact`, `C.Elab.intrinsicPrefix`, and
@@ -116,27 +127,32 @@ theorem vec_push_empty_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List 
     · show m.nid + 1 = h'.nid
       rw [hn', hn]
 
-theorem vec_len_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
-    (ha : Agree2 m h) (hr : Rep h v es) :
-    v.len = es.length ∧ (∀ d, v.data = some d → m.alloc d = true) ∧ Agree2 m h := by
-  refine ⟨hr.1, fun d hd => ?_, ha⟩
-  rw [ha.1]
-  exact (rep_some hr hd).1
+/-- `vec_len__`, against A2's step (AGORA-1072): the A2 form of the row,
+    `letv x (.expr (.len v)) rest`, steps to the binding of the length the
+    model's control block holds, and neither side changes memory. -/
+theorem vec_len_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {rv : RVec} {x v : A2.Var}
+    {rest : A2.Stmt} {t : A2.Ty} {c d : Nat} {es : List A2.Val}
+    (hr : Rep h rv es) (hx : m.st x = none) (hv : A2.VecOf m v t c d es) :
+    A2.Step P m (.letv x (.expr (.len v)) rest)
+      (.ok (m.set x ⟨false, some (.int rv.len)⟩) (.scope x rest)) := by
+  rw [hr.1]
+  exact .letv hx (.expr (.len hv))
 
-theorem vec_at_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} {i : Nat}
-    (ha : Agree2 m h) (hr : Rep h v es) (hi : i < es.length) :
-    get h v i = some (some es[i]) ∧ (∃ d, v.data = some d ∧ m.alloc d = true) ∧ Agree2 m h := by
-  have hg := get_ok hr i
-  rw [List.getElem?_eq_getElem hi] at hg
-  refine ⟨hg, ?_, ha⟩
-  cases hd : v.data with
-  | none =>
-    have h0 := rep_none hr hd
-    have hle := hr.2.1
-    have hlen := hr.1
-    omega
-  | some d =>
-    exact ⟨d, rfl, ha.1 ▸ (rep_some hr hd).1⟩
+/-- `vec_at__`, against A2's step (AGORA-1072): in bounds, the model's `get`
+    loads the element the A2 form `letv x (.at v i) rest` binds (lent, as
+    A2 lends an element); out of bounds the model answers none and the A2
+    form panics.  Neither side changes memory. -/
+theorem vec_at_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {rv : RVec} {x v : A2.Var}
+    {i : A2.Expr} {rest : A2.Stmt} {t : A2.Ty} {c d n : Nat} {es : List A2.Val}
+    (hr : Rep h rv es) (hx : m.st x = none) (hv : A2.VecOf m v t c d es) (he : A2.Eval m i n) :
+    (∀ hn : n < es.length, get h rv n = some (some es[n]) ∧
+      A2.Step P m (.letv x (.at v i) rest)
+        (.ok (m.set x ⟨false, some (A2.lendOf es[n])⟩) (.scope x rest))) ∧
+    (es.length ≤ n → get h rv n = some none ∧ A2.Step P m (.letv x (.at v i) rest) (.panic m)) := by
+  have hg := get_ok hr n
+  refine ⟨fun hn => ⟨?_, .letv hx (.at hn hv he)⟩, fun hn => ⟨?_, .letvP (.atOOB hv he hn)⟩⟩
+  · rw [hg, List.getElem?_eq_getElem hn]
+  · rw [hg, List.getElem?_eq_none hn]
 
 theorem vec_free_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
     (ha : Agree2 m h) (hw : h.WF) (hr : Rep h v es) :
@@ -380,33 +396,45 @@ theorem vec_shrink_to_fit_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : Li
 def sliceFromVec (v : RVec) : Option VView :=
   v.data.map fun d => ⟨d, 0, v.len⟩
 
-theorem slice_from_vec_refines {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α}
-    (ha : Agree2 m h) (hr : Rep h v es) :
-    ((v.data = none ∧ sliceFromVec v = none ∧ v.len = 0 ∧ es = []) ∨
-     (∃ d, v.data = some d ∧ sliceFromVec v = some ⟨d, 0, v.len⟩ ∧
-       VRep h ⟨d, 0, v.len⟩ es ∧ m.alloc d = true)) ∧
-    Agree2 m h := by
-  refine ⟨?_, ha⟩
-  cases hd : v.data with
+/-- `slice_from_vec__`, against A2's step (AGORA-1072): the A2 form
+    `letv x (.view v) rest` binds a view of the node's buffer over all its
+    elements; the model's view is that buffer's when the `Vec` has one (its
+    block is the node's buffer address `d`), and none for an empty `Vec`
+    with no buffer, where the A2 view has length 0. -/
+theorem slice_from_vec_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {rv : RVec} {x v : A2.Var}
+    {rest : A2.Stmt} {t : A2.Ty} {c d : Nat} {es : List A2.Val}
+    (hr : Rep h rv es) (hb : ∀ b, rv.data = some b → b = d) (hx : m.st x = none)
+    (hv : A2.VecOf m v t c d es) :
+    ((rv.data = none ∧ sliceFromVec rv = none ∧ es = []) ∨
+     (sliceFromVec rv = some ⟨d, 0, rv.len⟩ ∧ VRep h ⟨d, 0, rv.len⟩ es)) ∧
+    A2.Step P m (.letv x (.view v) rest)
+      (.ok (m.set x ⟨false, some (.view d 0 rv.len)⟩) (.scope x rest)) := by
+  refine ⟨?_, by rw [hr.1]; exact .letv hx (.view hv)⟩
+  cases hd : rv.data with
   | none =>
     have h0 := rep_none hr hd
     have hlc := hr.2.1
     have hl := hr.1
-    have hlen0 : v.len = 0 := by omega
-    have hes : es = [] := List.eq_nil_of_length_eq_zero (by omega)
-    exact Or.inl ⟨rfl, by simp [sliceFromVec, hd], hlen0, hes⟩
-  | some d =>
+    exact Or.inl ⟨rfl, by simp [sliceFromVec, hd], List.eq_nil_of_length_eq_zero (by omega)⟩
+  | some b =>
+    obtain rfl := hb b hd
     obtain ⟨hld, hsz, hcell⟩ := rep_some hr hd
     have hlc := hr.2.1
-    exact Or.inr ⟨d, rfl, by simp [sliceFromVec, hd],
-      ⟨hr.1, hld, by show 0 + v.len ≤ h.size d; omega, fun i hi => by
-        show h.cell d (0 + i) = some es[i]; rw [Nat.zero_add]; exact hcell i hi⟩,
-      ha.1 ▸ hld⟩
+    exact Or.inr ⟨by simp [sliceFromVec, hd],
+      ⟨hr.1, hld, by show 0 + rv.len ≤ h.size b; omega, fun i hi => by
+        show h.cell b (0 + i) = some es[i]; rw [Nat.zero_add]; exact hcell i hi⟩⟩
 
-theorem slice_len_refines {m : A2.Mem} {h : Heap α} {w : VView} {es : List α}
-    (ha : Agree2 m h) (hr : VRep h w es) :
-    w.len = es.length ∧ m.alloc w.blk = true ∧ Agree2 m h :=
-  ⟨hr.1, ha.1 ▸ hr.2.1, ha⟩
+/-- `slice_len__`, against A2's step (AGORA-1072): the A2 form
+    `letv x (.expr (.slen s)) rest` binds the length the model's view holds,
+    for a view that sees as many elements as the A2 view is long. -/
+theorem slice_len_refines {P : A2.Prog} {m : A2.Mem} {h : Heap A2.Val} {w : VView} {x s : A2.Var}
+    {rest : A2.Stmt} {d o : Nat} {es : List A2.Val}
+    (hr : VRep h w es) (hx : m.st x = none)
+    (hs : m.st s = some ⟨false, some (.view d o es.length)⟩) :
+    A2.Step P m (.letv x (.expr (.slen s)) rest)
+      (.ok (m.set x ⟨false, some (.int w.len)⟩) (.scope x rest)) := by
+  rw [hr.1]
+  exact .letv hx (.expr (.slen hs))
 
 /-! ### String refinements (5) -/
 
@@ -476,18 +504,44 @@ theorem string_from_refines {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so 
     simp only [upd, ite_eq_right hsbn]
     rw [hoth2 sb hsbn, h1_cell_sb, hsc i hi]
 
-theorem string_data_refines {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
-    (ha : Agree2 m h) (hr : SRep h v bs) :
-    ∃ d, v.data = some d ∧ m.alloc d = true ∧
-      (∀ i (hi : i < (bs ++ [0]).length), h.load d i = some (bs ++ [0])[i]) ∧ Agree2 m h := by
-  obtain ⟨d, hd, hld⟩ := data_ok hr
-  exact ⟨d, hd, ha.1 ▸ (rep_some hr.1 hd).1, hld, ha⟩
+/-- `string_data`, against A2's step, **for a node that holds the bytes**
+    (`es = bs.map .int`): the A2 form `letv x (.view s) rest` binds a view of
+    the buffer over the bytes, and the model's buffer holds them,
+    NUL-terminated.
 
-theorem string_len_refines {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
-    (ha : Agree2 m h) (hr : SRep h v bs) :
-    v.len = bs.length ∧ (∃ d, v.data = some d ∧ m.alloc d = true) ∧ Agree2 m h := by
-  obtain ⟨hr0, _, d, hd, _⟩ := hr
-  exact ⟨hr0.1, ⟨d, hd, ha.1 ▸ (rep_some hr0 hd).1⟩, ha⟩
+    The row stays `model` (AGORA-1072): A2 does not track a `String`'s bytes.
+    The form of `string_from` is `.new .int`, an empty node, and of
+    `string_push_str` one push, so the node of a `String` the translation
+    made does not hold its bytes and this premise is not met there.  The
+    refinement a `String` needs relates the two sides' buffers and no
+    lengths; it is not stated yet. -/
+theorem string_data_refines {P : A2.Prog} {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
+    {x s : A2.Var} {rest : A2.Stmt} {t : A2.Ty} {c d : Nat} {es : List A2.Val}
+    (hr : SRep h v bs) (hes : es = bs.map A2.Val.int) (hd : v.data = some d) (hx : m.st x = none)
+    (hv : A2.VecOf m s t c d es) :
+    (∀ i (hi : i < (bs ++ [0]).length), h.load d i = some (bs ++ [0])[i]) ∧
+    A2.Step P m (.letv x (.view s) rest)
+      (.ok (m.set x ⟨false, some (.view d 0 v.len)⟩) (.scope x rest)) := by
+  obtain ⟨d', hd', hld⟩ := data_ok hr
+  rw [hd] at hd'; injection hd' with hdd; subst hdd
+  refine ⟨hld, ?_⟩
+  have hl : v.len = es.length := by rw [hes, List.length_map]; exact hr.1.1
+  rw [hl]
+  exact .letv hx (.view hv)
+
+/-- `string_len`, against A2's step, for a node that holds the bytes (as
+    `string_data_refines`; the row stays `model` for the same reason): the
+    A2 form `letv x (.expr (.len s)) rest` binds the length the model's
+    control block holds. -/
+theorem string_len_refines {P : A2.Prog} {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat}
+    {x s : A2.Var} {rest : A2.Stmt} {t : A2.Ty} {c d : Nat} {es : List A2.Val}
+    (hr : SRep h v bs) (hes : es = bs.map A2.Val.int) (hx : m.st x = none)
+    (hv : A2.VecOf m s t c d es) :
+    A2.Step P m (.letv x (.expr (.len s)) rest)
+      (.ok (m.set x ⟨false, some (.int v.len)⟩) (.scope x rest)) := by
+  have hl : v.len = es.length := by rw [hes, List.length_map]; exact hr.1.1
+  rw [hl]
+  exact .letv hx (.expr (.len hv))
 
 theorem string_push_str_refines {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : List Nat}
     {sb so d0 : Nat} (ha : Agree2 m h) (hw : h.WF) (hr : SRep h v bs) (hd0 : v.data = some d0)
@@ -689,14 +743,14 @@ structure SummaryRow where
 /-- Every standard-library function that `tolean.nu` / `C.Elab` translates as
     an A2/A3 construct or classifies as a read-only runtime call in stubs. -/
 def summaryTable : List SummaryRow := [
-  -- Vec (2 proved: `vec_clear__`, `vec_truncate__`; 7 model)
+  -- Vec (4 proved: `vec_len__`, `vec_at__`, `vec_clear__`, `vec_truncate__`; 5 model)
   ⟨"vec_new__", true, "(.letv x (.new T) rest)", "B.vec_new_refines", .model,
     "stdlib/core/vec.nu: empty RVec (data=none, len=0, cap=0)"⟩,
   ⟨"vec_push__", true, "(.seq (.push v e) rest)", "B.vec_push_refines", .model,
     "stdlib/core/vec.nu: push or realloc; B.vec_push_empty_refines for initial alloc"⟩,
-  ⟨"vec_len__", true, "(.letv x (.expr (.len v)) rest)", "B.vec_len_refines", .model,
+  ⟨"vec_len__", true, "(.letv x (.expr (.len v)) rest)", "B.vec_len_refines", .proved,
     "stdlib/core/vec.nu: reads live length, heap unchanged"⟩,
-  ⟨"vec_at__", true, "(.letv x (.at v i) rest)", "B.vec_at_refines", .model,
+  ⟨"vec_at__", true, "(.letv x (.at v i) rest)", "B.vec_at_refines", .proved,
     "stdlib/core/vec.nu: live in-bounds element read, heap unchanged"⟩,
   ⟨"vec_free__", true, "(.seq (.free v) rest)", "B.vec_free_refines", .model,
     "stdlib/core/vec.nu: frees buffer once; double free refused"⟩,
@@ -708,10 +762,10 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates to len+n"⟩,
   ⟨"vec_shrink_to_fit__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .model,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len"⟩,
-  -- Slice (2 model)
-  ⟨"slice_from_vec__", true, "(.letv x (.view v) rest)", "B.slice_from_vec_refines", .model,
+  -- Slice (2 proved)
+  ⟨"slice_from_vec__", true, "(.letv x (.view v) rest)", "B.slice_from_vec_refines", .proved,
     "stdlib/core/slice.nu: borrowed VView over live Vec buffer"⟩,
-  ⟨"slice_len__", true, "(.letv x (.expr (.slen w)) rest)", "B.slice_len_refines", .model,
+  ⟨"slice_len__", true, "(.letv x (.expr (.slen w)) rest)", "B.slice_len_refines", .proved,
     "stdlib/core/slice.nu: reads live view length, heap unchanged"⟩,
   -- String (5 model)
   ⟨"string_from", false, "(.letv x (.new .int) rest)", "B.string_from_refines", .model,

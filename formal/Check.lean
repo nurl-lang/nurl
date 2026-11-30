@@ -53,7 +53,11 @@ run_cmd do
       let n := r.theoremName.toName
       let inSummaries := (env.getModuleIdxFor? n).any fun i => env.header.moduleNames[i.toNat]! == `B.Summaries
       match env.find? n with
-      | some (.thmInfo _) =>
+      | some (.thmInfo ti) =>
         unless inSummaries do
           throwError "B.summaryTable: the row `{r.name}` names `{r.theoremName}`, which is no theorem of B/Summaries.lean"
+        -- a `proved` row's theorem is about A2's step: its statement names `A2.Step`
+        -- (a theorem about the model alone is a `model` row's, AGORA-1072)
+        if r.status == .proved && !(ti.type.getUsedConstants.contains ``A2.Step) then
+          throwError "B.summaryTable: the row `{r.name}` is `proved`, but `{r.theoremName}` does not state an A2 step (its statement does not name `A2.Step`): it is a `model` row"
       | _ => throwError "B.summaryTable: the row `{r.name}` names `{r.theoremName}`, which is no theorem"
