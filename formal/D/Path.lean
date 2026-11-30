@@ -1002,14 +1002,24 @@ theorem stepBlockF_eq (ops : List JOp) (a : Abs) : stepBlockF ops a = stepBlock 
     | some a' => rw [ht, ha] at h; simp [AbsT.toAbs_of_rel h]
 
 
+/-- The largest group number a block stepped from `a` can meet: one its
+    slots carry, or one of the `ops.length` groups `.new` may number from
+    `a.nextG` on. -/
+def grpBound (ops : List JOp) (a : Abs) : Nat :=
+  max (a.nextG + ops.length) (a.st.foldl (fun m x => match x.grp? with | some g => max m g | none => m) 0)
+
 /-- The block step `checkCFGF` takes: the tree's for a block of 8
     operations or more, the list's for a shorter one. Building the tree and
     reading it back costs about the number of slots times its bit length,
     and a list step about the number of slots, so the tree pays from about
     that many operations on (a function of many blocks of one operation each
-    would pay it at every block). Both are `stepBlock` (`stepBlockF_eq`). -/
+    would pay it at every block). The tree's group sets are numbers with one
+    bit for each group number, so a block whose groups may number past
+    2^16 (`grpBound`: a witness may count its groups from anywhere) keeps the
+    list too, whose cost does not grow with the numbers. Both are
+    `stepBlock` (`stepBlockF_eq`). -/
 def stepBlockH (ops : List JOp) (a : Abs) : Option Abs :=
-  if ops.length < 8 then stepBlock ops a else stepBlockF ops a
+  if ops.length < 8 || 65536 < grpBound ops a then stepBlock ops a else stepBlockF ops a
 
 theorem stepBlockH_eq (ops : List JOp) (a : Abs) : stepBlockH ops a = stepBlock ops a := by
   unfold stepBlockH
@@ -3066,6 +3076,13 @@ example : checkCFG 1 [⟨[.new 0, .panicPt, .drop 0], [], true⟩] [Abs.init 1] 
 example : checkCFG 2 [⟨[.new 0, .jpush 0 1, .panicPt, .jforget 0, .drop 0], [], true⟩] [Abs.init 2] = false := by decide
 example : checkCFG 1 [⟨[.new 0, .jpush 0 0, .sink 0, .panicPt, .jforget 0], [], true⟩] [Abs.init 1] = false := by decide
 example : checkCFG 2 [⟨[.new 0, .jpush 0 0, .copy 1 0, .jpush 1 1, .panicPt, .jforget 1, .jforget 0, .drop 0], [], true⟩] [Abs.init 2] = false := by decide
+
+/-- (AGORA-1082) A witness may count its groups from anywhere: a block of 8
+    operations from a state whose next group is 2^31 is stepped on the list
+    (`stepBlockH`), where the tree's group sets would be numbers of 2^31
+    bits, and `checkCFGs` accepts it, as `checkCFG` does. -/
+example : checkCFGs [⟨1, [⟨[.read 0, .read 0, .read 0, .read 0, .read 0, .read 0, .new 0, .drop 0], [], true⟩],
+    [⟨[.empty], [], 2147483648⟩]⟩] = true := by decide +kernel
 
 end D
 
