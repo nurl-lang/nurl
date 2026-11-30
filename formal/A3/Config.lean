@@ -133,6 +133,38 @@ theorem CInv.noLeak {P : Prog} {C : Cfg} (h : CInv P C) (hend : ∀ t ∈ C.ths,
     exact absurd (hto.no_leak i (ownView_alloc.mpr (.inl hai'))) (hc.pay j a hj i hai')
   · exact ⟨k, bl, hk, hik, hglob k bl hk⟩
 
+/-- **Nothing leaks at any point** (AGORA-1071): in a configuration that
+    holds the invariant, every live address is owned by a binding of some
+    thread whose scope that thread is still inside, or by a live block's
+    payload; and every block is reached from a thread's slot or a module
+    global.  `NoLeak` is this once every thread has finished.  It also
+    covers what `NoLeak` is silent about: a configuration in which a thread
+    has ended in a panic nothing catches (it takes no further step; the
+    runtime ends the process there), and every point after a `recover`
+    frame has caught one, where the thread runs on with the frame's scopes
+    gone from its statement. -/
+theorem CInv.owned {P : Prog} {C : Cfg} (h : CInv P C) :
+    (∀ i, C.alloc i = true →
+      (∃ (j : Nat) (t : Thread) (x : Var) (T : Val),
+          C.ths[j]? = some t ∧ t.st x = some ⟨true, some T⟩ ∧ i ∈ T.ids ∧ x ∈ t.s.spine) ∨
+      ∃ k bl, C.blk k = some bl ∧ i ∈ bl.tree.ids) ∧
+    ∀ k bl, C.blk k = some bl → Reached C.roots C.blk k := by
+  obtain ⟨ps, hc, hreach⟩ := h
+  refine ⟨fun i hai => ?_, hreach⟩
+  rcases (hc.all i).mp hai with ⟨a, ha, hai'⟩ | ⟨k, bl, hk, hik⟩
+  · obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp ha
+    obtain ⟨t, ht⟩ := thread_of hc.len hj
+    obtain ⟨hto, _⟩ := hc.ok j t a ht hj
+    obtain ⟨Γ, F, Δ, _, hinv, _, _, hcl, _⟩ := hto
+    rcases hinv.cover i (ownView_alloc.mpr (.inl hai')) with ⟨x, T, hT, hiT⟩ | hp
+    · refine .inl ⟨j, t, x, T, ht, hT, hiT, hcl x ?_⟩
+      have hd := hinv.dom x
+      unfold OwnedAt at hT
+      rw [hT] at hd
+      exact hd
+    · exact absurd hp (hc.pay j a hj i hai')
+  · exact .inr ⟨k, bl, hk, hik⟩
+
 /-- Agora #755 item 1: the reaps that end a thread's step write no module
     global (`Step.gl`), and the marking sweep leaves them. -/
 theorem CSettle.gl {P : Prog} {i : Nat} {C C' : Cfg} (h : CSettle P i C C') : C'.gl = C.gl := by

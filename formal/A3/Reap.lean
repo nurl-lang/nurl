@@ -186,4 +186,22 @@ theorem reach_progress {P : Prog} {spawn : Nat → Bool} {G : Globs} {s : Stmt} 
       ThreadSteps P spawn C i t :=
   CInv.progress hP hPc hSp (reach_inv hP hPc hSp hG ht hs hsc hv hr).1 (Reach.noOrphan hr hG.noOrphan) hi
 
+/-- **Nothing leaks at any point of a threaded run** (AGORA-1071): in every
+    configuration a typed start reaches, every live address is owned by a
+    binding of some thread whose scope that thread is still inside, or by a
+    live block's payload, and every block is reached from a thread's slot or
+    a module global (`CInv.owned`).  `NoLeak` says what is left once every
+    thread has finished; this holds at every point, a thread that ended in
+    an uncaught panic and the time after a recovered one included. -/
+theorem reach_owned {P : Prog} {spawn : Nat → Bool} {G : Globs} {s : Stmt} {Δ : Ctx} {nv : Nat}
+    (hP : ProgOK P) (hPc : ProgCodes P) (hSp : SpawnOK P spawn) (hG : GlobsOK P G)
+    (ht : StmtT P .none (fun _ => none) [] s Δ) (hs : s.src = true) (hsc : s.codesOK P)
+    (hv : ∀ v ∈ s.vars, v < nv) {C : Cfg} (hr : Reach P spawn (Cfg.start G s nv) C) :
+    (∀ i, C.alloc i = true →
+      (∃ (j : Nat) (t : Thread) (x : Var) (T : Val),
+          C.ths[j]? = some t ∧ t.st x = some ⟨true, some T⟩ ∧ i ∈ T.ids ∧ x ∈ t.s.spine) ∨
+      ∃ k bl, C.blk k = some bl ∧ i ∈ bl.tree.ids) ∧
+    ∀ k bl, C.blk k = some bl → Reached C.roots C.blk k :=
+  CInv.owned (reach_inv hP hPc hSp hG ht hs hsc hv hr).1
+
 end A3

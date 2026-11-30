@@ -287,4 +287,32 @@ theorem no_leak_panic {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {s : Stmt} 
       rw [hnone o] at hT; cases hT
     · rw [hblk k] at hk; cases hk
 
+/-- **Nothing leaks at any point of a run** (AGORA-1071): in every store a
+    run from the empty store reaches, every live address is owned by a
+    binding whose scope the program is still inside, or by a live block's
+    payload.
+
+    This is the leak theorem a *recovered* panic needs.  When a `recover`
+    frame catches a panic (`Step.catchP`), the unwinding has ended the
+    scopes the extent had opened, and the program runs on with them gone
+    from its statement: so of what the extent allocated nothing is live but
+    what it handed to a binding outside it, or to a block.  (`no_leak_end`
+    is this at the end of a run, where no scope is left.  `no_leak_panic`
+    is about a panic nothing catches, where the model unwinds to the top;
+    the runtime ends the process there instead, `docs/MEMORY.md` §7.2.) -/
+theorem no_leak_at {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {s : Stmt} {Δ : Ctx}
+    (ht : StmtT P .none (fun _ => none) [] s Δ) (hs : s.src = true) (hsc : s.codesOK P) {nv : Nat}
+    (hv : ∀ v ∈ s.vars, v < nv) {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem nv) s (.ok m' s')) :
+    ∀ i, m'.alloc i = true → (∃ x t, OwnedAt m' x t ∧ i ∈ t.ids ∧ x ∈ s'.spine) ∨ PayAddr m' i := by
+  obtain ⟨Γ', _, hi', hc', _, _, _⟩ :=
+    reach_ok hP hPc ht (codes_empty P nv) hsc (inv_empty hs hv) (closed_empty s) (HZ.empty hs) hr
+  intro i ha
+  rcases hi'.cover i ha with ⟨x, t, hT, hit⟩ | hp
+  · refine .inl ⟨x, t, hT, hit, hc' x ?_⟩
+    have hd := hi'.dom x
+    unfold OwnedAt at hT
+    rw [hT] at hd
+    exact hd
+  · exact .inr hp
+
 end A2

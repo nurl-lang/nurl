@@ -3,8 +3,8 @@
 > **Interactive Explorer:** You can also explore this proof interactively (with a step-by-step memory & borrow-checker simulator, clickable theorem dependency graph, and searchable soundness-hole corpus) on **[nurl-lang.org/docs/formal-verification](https://nurl-lang.org/docs/formal-verification)**.
 
 * **Toolchain:** `leanprover/lean4:v4.35.0` (zero external dependencies; standard axioms `propext`, `Classical.choice`, `Quot.sound` only; `0` `sorry`s)
-* **Phase A3 (Threads & Data-Race Freedom):** **39 modules**, **20,972 lines of Lean 4**, **986 theorems**, **1170 total declarations**
-* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **97 modules**, **90,625 lines of Lean 4**, **4005 theorems**, **5087 total declarations**
+* **Phase A3 (Threads & Data-Race Freedom):** **39 modules**, **21,022 lines of Lean 4**, **988 theorems**, **1172 total declarations**
+* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **97 modules**, **90,653 lines of Lean 4**, **4006 theorems**, **5088 total declarations**
 * **Phase A1 (Core Calculus):** **22 modules**, **9,659 lines of Lean 4**, **449 theorems**, **613 total declarations**
 * **Soundness Corpus (`corpus/map.tsv`):** every hole probe in [`tools/fuzz/holes/`](../tools/fuzz/holes/), with the rule and the proof phase (A1, A2, A3, B) that covers it. The table is generated from the probes' `// map:` lines by `tools/fuzz/holes/map.sh` (build.sh writes it; it is not committed); `tools/fuzz/holes/map.py --counts` gives the totals
 
@@ -217,7 +217,7 @@ flowchart BT
   Semantics["Semantics<br/>(1820L, 13 thms)"]
   Settle["Settle<br/>(220L, 12 thms)"]
   SliceCopyViewWitness["SliceCopyViewWitness<br/>(196L, 11 thms)"]
-  Soundness["Soundness<br/>(291L, 17 thms)"]
+  Soundness["Soundness<br/>(319L, 18 thms)"]
   SrcKeep["SrcKeep<br/>(576L, 25 thms)"]
   Stability["Stability<br/>(1475L, 99 thms)"]
   StepCaps["StepCaps<br/>(241L, 4 thms)"]
@@ -477,7 +477,7 @@ flowchart BT
 | 4. Memory Invariant | [`A2/Layout.lean`](A2/Layout.lean) | 186 | 12 | 5 | Agora #879: a tree's addresses split into its nodes' control blocks and buffers (ctls_datas_perm); no control block of any owned tree, a slot's or a block payload, is a buffer of any owned tree (ctl_ne_data, from HeapOK and BlkOwn), the fact the lowering's Vec TBAA tags assert. |
 | 5. Soundness Theorems | [`A2/Preservation.lean`](A2/Preservation.lean) | 5545 | 126 | 15 | Preservation theorem (preserve): every execution step preserves typing StmtT and memory invariant Inv. |
 | 5. Soundness Theorems | [`A2/Progress.lean`](A2/Progress.lean) | 976 | 14 | 0 | Progress theorem (progress): a well-typed statement is either .skip or can step (never Stuck). |
-| 5. Soundness Theorems | [`A2/Soundness.lean`](A2/Soundness.lean) | 291 | 17 | 1 | Main theorems: soundness, memory_safe, no_leak_end, and no_leak_panic. |
+| 5. Soundness Theorems | [`A2/Soundness.lean`](A2/Soundness.lean) | 319 | 18 | 1 | Main theorems: soundness, memory_safe, no_leak_end, and no_leak_panic. |
 | 5. Worked Examples | [`A2/DynCell.lean`](A2/DynCell.lean) | 448 | 27 | 20 | Per-call ownership through an owner cell: the pick example typed with A2's rules, and memory_safe and no_leak_end applied to it (pick_ok, main_safe, main_no_leak). |
 | 5. Worked Examples | [`A2/ExitWitness.lean`](A2/ExitWitness.lean) | 384 | 47 | 18 | Agora #871: early exits. A break out of while T that drops a live owned Vec on the way (mainB_typed, breakB_steps), a continue-shaped exit of a loop body, and an early ^ across a scope in a callee checked against its summary (gR_ok) with its caller, each run safe and leak-free (mainB_safe, mainC_no_leak, mainR_safe, mainR_no_leak). |
 | 5. Worked Examples | [`A2/HandOver.lean`](A2/HandOver.lean) | 501 | 30 | 12 | AGORA-885: the by-name owner hand-over as an encoding: the owner is a cell and a borrow, the hand-over a take into the cell. Straight-line and decided at run time (an ite on the flag nurlc reads off the buffer), each run safe and leak-free (main_safe, main_no_leak, mainJ_safe, mainJ_no_leak). |

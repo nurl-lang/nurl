@@ -30,7 +30,13 @@ each milestone's calculus leaves out is listed in its section below
 claimed). The link from the rules to nurlc and its code is B–D*
 (below): no use after free, no double free, no read through a dangling
 view, no out-of-bounds access, no data race, and everything it allocated
-is released — on the panic path as much as the normal one.
+is released — on the panic path as much as the normal one. (The panic
+path is a panic a `recover` frame catches: its unwinding releases what the
+extent allocated and did not hand out, and the program runs on,
+`A2.no_leak_at`. A panic nothing catches ends the process before anything
+is released, `docs/MEMORY.md` §7.2, and the operating system reclaims its
+memory; the model unwinds to the top there, which `A2.no_leak_panic` is
+about. AGORA-1071.)
 
 This is the guarantee of [`docs/MEMORY.md` §6.2](../docs/MEMORY.md),
 stated as a theorem. "Memory model" here means NURL's ownership model:
@@ -58,7 +64,13 @@ the LLVM / C11 memory model rather than redefining it.
   "no address is allocated" alone says nothing of an atomic, an `Arc` of a
   number or an empty channel; `A2.no_leak_end` and `A2.no_leak_panic` state
   both, `(∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none`, and `A3.NoLeak`
-  that every block left is one a module global reaches). In Lean:
+  that every block left is one a module global reaches). Leak freedom
+  also holds at every point of a run, not only at its end
+  (`A2.no_leak_at`, and for threads `A3.reach_owned`): every live address
+  is owned by a binding whose scope the program is still inside, or by a
+  live block's payload. That is the statement for a recovered panic, after
+  which the program runs on, and for a threaded run in which some thread
+  ended in a panic, of which `A3.NoLeak` says nothing. In Lean:
   `A2.soundness`, `A2.memory_safe` and `A2.no_leak_end`, on the standard
   axioms only. The calculus adds to A1 structs and enums with field-precise
   paths, closures and trait objects as packages with captures by handle

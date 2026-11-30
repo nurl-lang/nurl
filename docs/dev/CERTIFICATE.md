@@ -55,8 +55,16 @@ theorem Cert.m_leak :        -- M.leak
   a read or write of memory the program does not own: a use after free, a
   double free, a dangling view, an access out of bounds (`A2.Stuck`,
   `formal/CLAIM.md`).
-- `M.leak`: a run that finishes has freed every allocation, and so has a
-  run that ends in a panic nothing recovers; and no counted block is left
+- `M.leak`: a run that finishes has freed every allocation, and so has, in
+  the model, a run that ends in a panic nothing recovers: the model
+  unwinds to the top and frees what the scopes own. The binary does not:
+  with no `recover` frame a panic ends the process before anything is
+  released (`docs/MEMORY.md` §7.2), and the operating system reclaims its
+  memory. So the claim's sentence says "has released when it ends", and of
+  an error that the process ends there; the theorem's second half is the
+  model's fact, kept because the unwinding it proves is what a `recover`
+  frame runs (`A2.no_leak_at`: nothing leaks at any point of a run, the
+  time after a recovered panic included; AGORA-1071). No counted block is left
   (`Mem.blk`: an `Arc`, a lock, an atomic, a channel or a library handle's
   block takes a key in the model, not an address, so "nothing allocated"
   alone would say nothing of an atomic, an `Arc` of a number or an empty
