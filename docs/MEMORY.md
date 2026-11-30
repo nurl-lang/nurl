@@ -3235,7 +3235,45 @@ finds the blocks held only by each other, drops their values and frees
 them. The compiler generates a trace function for each cyclic type, and a
 closure environment's descriptor traces the handles the environment owns.
 `Rc` is not `Send`, so every block belongs to one thread or fiber, and
-collection takes no lock.
+collection takes no lock. A collection does not start inside a release (a
+value being dropped by the runtime, a container's elements): it runs
+where that release ends.
+
+**Destructors of collected garbage.** The collector releases garbage the
+way reference counting would have, had the cycles not been there. Before
+it drops anything, the counts are the handles again and the collector
+holds every garbage block itself until the last value is dropped: nothing
+is freed under a destructor, whatever it releases, clones or stores. Then
+each value is dropped, once:
+
+- **A value that is in no cycle is dropped after every value that holds a
+  handle on it.** Its destructor finds what its value holds still whole,
+  as it does in an ordinary drop: a list hanging off a cycle goes head
+  first.
+- **A cycle has no such order.** The collector takes its members' values
+  one after the other, as a program breaking the cycle by hand would with
+  `rc_take`, and a block whose value it took is empty for good. A
+  destructor that reads a member of its own cycle that was taken before
+  it (`rc_get`, `rc_set`, `rc_replace`, `rc_take`) panics with `rc: the
+  value was released by the cycle collector`. It never reads a dropped
+  value. Which member goes first is not specified, so a destructor of a
+  type that can sit in a cycle should work on what its own value owns, and
+  reach another member only through a `Weak`: `weak_upgrade` answers `F`
+  for a member already dropped.
+- **A handle a destructor keeps** (stored in a registry that outlives the
+  collection) keeps the block, not the value. The block is empty, every
+  access through the handle panics as above, and it is freed when the
+  handle goes. `rc_restore` is refused on a block of collected garbage.
+- **A destructor that panics** is a panic in a drop like any other
+  (§7.6). Inside a `recover` extent the rest of the garbage is still
+  released, each remaining destructor run once, the first panic is the
+  one `recover` reports, and the collector works afterwards. Outside one
+  the panic ends the process, at the end of a thread, a fiber or the
+  program too.
+
+A cycle of types whose drop runs no code of the program's (no `% Drop`,
+no closure) is released in the order it was found. Nobody can tell, and
+it pays nothing for the ordering.
 
 **Memory waits, resources do not.** A value whose last handle goes is
 dropped immediately, cyclic type or not. Only a value already caught in
@@ -3271,7 +3309,12 @@ does not overflow the stack.
 
 **Weak handles.** `rc_downgrade` / `weak_upgrade` give a non-owning
 handle for a back-edge. The value is dropped when the strong count reaches
-zero, and the block is freed when the weak count is zero too.
+zero, and the block is freed when no `Weak` is left either. The strong
+handles hold one unit of the weak count together and give it up after the
+value is dropped, so a `Weak` the value itself holds on its own block (a
+child's pointer to its parent, kept in the parent's subtree) is released
+with the block still allocated. Inside that drop, and once the collector
+has dropped a value, `weak_upgrade` answers `F`.
 
 **Thread-shared handles cannot form cycles.** `Arc`, `Channel`,
 `DChannel` and the library handles over a counted block cross threads,

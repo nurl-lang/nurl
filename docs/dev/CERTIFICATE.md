@@ -260,7 +260,11 @@ prog.cert/
   and discharges `Cert.drops_safe` in Lean (`formal/D/Path.lean`; `formal/D/Tie.lean`
   has per-operation lemmas relating the path model to A2's frame semantics, not yet
   composed with a function's graph, so that a function's graph is its A2 body's is the
-  extractor's, trusted: AGORA-1072). What it decides with, which types own
+  extractor's, trusted: AGORA-1072). A `dropCFGs` literal of more than 2000 commas has
+  `set_option maxRecDepth <n> in` before it, n = 4 × its commas + 512: past about 2400
+  elements that differ Lean's elaborator recurses about three deep an element and stops
+  at its default bound; the line is the extractor's, so verify makes it again from
+  `Program.ll` (AGORA-1082). What it decides with, which types own
   memory, each callee's summary and which definitions an own function has (its
   `simd` tiers, every one checked), it reads from `Program.core`, never from the LLVM
   it checks (AGORA-1067); every function is walked, and an owned value it does not

@@ -81,7 +81,9 @@ the LLVM / C11 memory model rather than redefining it.
   by two routes: the view bound to a local of the closure's body first, and
   a push into a plain Vec parameter of the closure. Programs that take one
   are outside the claim until Agora #332 lands.
-  `Rc` cycles are the standard library's (B); see `README.md` for the
+  `Rc` cycles are the standard library's (B: the collector's criterion
+  `B/Cycle.lean`, and its release with the garbage's destructors running
+  `B/CycleRelease.lean`, AGORA-1064); see `README.md` for the
   refinements of the calculus still planned.
   Elements change through their owner, an `inout` binding, or any borrow
   of them (Agora #295). A push, a truncation or an element set through a

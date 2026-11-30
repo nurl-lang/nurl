@@ -107082,6 +107082,49 @@ unsafe @ __cc_walk_r s ty i syms → s {
     ^ res
 }
 
+// Does dropping a value of type `t` in place run code of the program's own
+// before it reaches another counted block: a `% Drop`, the `S_drop` of a
+// handle type the program declares, a closure or a trait object (what
+// those hold is not in the type)? Such code can look at the other values
+// of a cycle the collector is releasing, so the collector drops them in
+// the order reference counting would have (the third word of the table,
+// stdlib/runtime_core.c: nurl__cc_order). A cycle of types that run none
+// is released in whatever order it was found: nobody can tell.
+// (Behind an `Rc` is another block, with a table of its own; a `Weak`
+// owns nothing; an `Arc` or a `Channel` holds no `Rc`.)
+@ __cc_dc_stop s u → b {
+    ? ! ( __is_libh u ) { ^ F } {}
+    : s b ( __libh_base u )
+    ^ | | | ( seq b `Rc` ) ( seq b `Weak` ) ( seq b `Arc` ) ( seq b `Channel` )
+}
+
+@ __cc_dc_own s u i syms → b {
+    ? < ( nurl_str_len u ) 2 { ^ F } {}
+    ? | ( __is_closure_ty u ) != 0 ( nurl_str_starts u `%dyn.` ) { ^ T } {}
+    ? ( __has_user_drop u ) { ^ T } {}
+    ? | ! ( __is_libh u ) ( __cc_dc_stop u ) { ^ F } {}
+    ^ ( __ty_user_decl syms ( __libh_base u ) )
+}
+
+@ __cc_drop_code s t i syms → b {
+    : s key ( nurl_str_cat `ccdc##` t )
+    ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ ( seq ( nurl_sym_get g_impl_name_syms key ) `1` ) } {}
+    : ~ s todo ( nurl_str_cat t `` )
+    : ~ s seen ``
+    : ~ b code F
+    ~ & ! code != 0 ( nurl_str_len todo ) {
+        : s u ( __bar_first todo ) = todo ( __bar_rest todo )
+        ? ! ( __bar_has seen u ) {
+            = seen ( __bar_add seen u )
+            ? ( __cc_dc_own u syms ) { = code T } {
+                ? ! ( __cc_dc_stop u ) { = todo ( __bar_union todo ( __res_children u syms ) ) } {}
+            }
+        } {}
+    }
+    ( nurl_sym_def g_impl_name_syms key ? code `1` `0` )
+    ^ code
+}
+
 // The types a value of type `ty` owns one level down.
 @ __res_children s ty i syms → s {
     : i n ( nurl_str_len ty )
@@ -109554,8 +109597,10 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
         ( gen_drop_for_type t syms )
         // RcImpl's layout, [ i64 strong ][ i64 weak ][ i64 cc ][ t ].
         : s impl ( nurl_str_cat3 `{ i64, i64, i64, ` ( nurl_llty t ) ` }` )
-        ( nurl_print `@__nurl_ccops_` ) ( nurl_print m ) ( nurl_print ` = linkonce_odr constant { ptr, ptr } { ptr @__nurl_cctrace_` )
-        ( nurl_print m ) ( nurl_print `, ptr @__nurl_ccdrop_` ) ( nurl_print m ) ( nurl_print ` }\n` )
+        // (…and whether that drop runs code of the program's own.)
+        ( nurl_print `@__nurl_ccops_` ) ( nurl_print m ) ( nurl_print ` = linkonce_odr constant { ptr, ptr, i64 } { ptr @__nurl_cctrace_` )
+        ( nurl_print m ) ( nurl_print `, ptr @__nurl_ccdrop_` ) ( nurl_print m )
+        ( nurl_print ? ( __cc_drop_code t syms ) `, i64 1 }\n` `, i64 0 }\n` )
         ( nurl_print `define linkonce_odr void @__nurl_cctrace_` ) ( nurl_print m ) ( nurl_print `(ptr %impl, ptr %vis) {\nentry:\n` )
         ? ( __cc_traces t syms ) {
             ( nurl_print `  %p = getelementptr ` ) ( nurl_print impl ) ( nurl_print `, ptr %impl, i32 0, i32 3\n  call void @__nurl_trace_` )
@@ -123306,6 +123351,29 @@ unsafe @ __ext_by_sig i n s sig → s {
     >= ( nurl_str_find nm `sched` ) 0 >= ( nurl_str_find nm `async` ) 0
 }
 
+// A runtime function that may start a cycle collection (docs/MEMORY.md
+// §7.7): the collector drops the values of whatever garbage it finds, of
+// any collectable type, not only of the type the call names. So a
+// destructor of any of them may run inside the caller's recover extent
+// (AGORA-1064: `( recover \ → v { ( rc_collect ) } )` ran a `% Drop` whose
+// journal calls had been blanked as never inside an extent, and its panic
+// leaked the value's fields).
+// (Asked of every call of a function the module does not define: the
+// bytes `nurl_cc_` / `nurl_rc_d` first, and a name compare only then.)
+@ __ext_collects s nm → b {
+    ? < ( nurl_str_len nm ) 10 { ^ F } {}
+    ? | != ( nurl_str_get nm 7 ) 95 != ( nurl_str_get nm 4 ) 95 { ^ F } {}
+    : i c5 ( nurl_str_get nm 5 )
+    ? & == c5 99 == ( nurl_str_get nm 6 ) 99 {
+        ^ | | | ( seq nm `nurl_cc_collect` ) ( seq nm `nurl_cc_possible_root` ) ( seq nm `nurl_cc_collect_now` ) ( seq nm `nurl_cc_reclaim_fds` )
+    } {}
+    ^ & & == c5 114 == ( nurl_str_get nm 8 ) 100 ( seq nm `nurl_rc_drop_value` )
+}
+
+// Every collector table's functions (`@__nurl_ccops_<m> = … { trace, drop }`)
+// are extent roots then: marked once (__ext_scan_fn).
+: ~ b g_ext_cc F
+
 // Walk one extent function's body: its direct callees, the targets of its
 // indirect calls (address-taken functions of the called signature), and
 // the functions and thunks whose addresses it hands on.
@@ -123342,6 +123410,21 @@ unsafe @ __ext_scan_fn i n i cf → v {
                     } {
                         : s nm ( __span_dup # s g_dce_mod ts op )
                         ? ( __ext_calls_back nm ) { ( __ext_mark_all n ) } {}
+                        : b __collects ? g_ext_cc F ( __ext_collects nm )
+                        ? __collects {
+                            = g_ext_cc T
+                            : i mlen g_ext_mlen
+                            : ~ i tp 0
+                            ~ < tp mlen {
+                                : i trel ( nurl_memmem_range # s + g_dce_mod tp - mlen tp `\n@__nurl_ccops_` 15 )
+                                ? < trel 0 { = tp mlen } {
+                                    : i tls + + tp trel 1
+                                    : i tle ( __mp_eol tls mlen )
+                                    ( __ext_refs tls tle F )
+                                    = tp tle
+                                }
+                            }
+                        } {}
                     }
                 } { ( __ext_mark_all n ) }
             }
@@ -123503,6 +123586,7 @@ unsafe @ __ext_compute i n b lib → v {
     = g_at ? scanned g_dce_at # i # s ( nurl_zalloc * + n 1 8 )
     = g_ext_q # i # s ( nurl_zalloc * + n 1 8 )
     = g_ext_qn 0
+    = g_ext_cc F
     = g_ext_all F
     = g_ext_sig 0
     = g_ext_glob ( nurl_sym_new )
