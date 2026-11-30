@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 12; with none: 19.
-- **Functions in those files**: 1358; named in `formal/B/`: 108.
+- **Functions in those files**: 1360; named in `formal/B/`: 111.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -43,7 +43,7 @@ function has no model at all.
 | `stdlib/std/mmap.nu` | yes | 10 | 0 | 10 |
 | `stdlib/std/net.nu` | yes | 136 | 0 | 136 |
 | `stdlib/std/pfile.nu` | yes | 16 | 0 | 16 |
-| `stdlib/std/rc.nu` | yes | 23 | 10 | 13 |
+| `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
 | `stdlib/std/rsa_mont.nu` | yes | 56 | 0 | 56 |
 | `stdlib/std/rwlock.nu` | yes | 18 | 0 | 18 |
 | `stdlib/std/sort.nu` | no | 15 | 4 | 11 |
@@ -192,9 +192,9 @@ Not named: `PFile_share`, `PFile_drop`, `__pfile_fd`, `_pfile_fd`, `__pfile_err`
 
 ## `stdlib/std/rc.nu`
 
-Named: `rc_new`, `rc_get`, `rc_set`, `rc_replace`, `rc_take`, `rc_restore`, `rc_ptr`, `Rc_drop`, `weak_upgrade`, `Weak_drop`.
+Named: `rc_new`, `rc_get`, `rc_set`, `rc_replace`, `rc_take`, `rc_restore`, `rc_ptr`, `rc_clone`, `Rc_drop`, `rc_downgrade`, `weak_upgrade`, `Weak_drop`, `Weak_share`.
 
-Not named: `__rc_taken_panic`, `__rc_not_taken_panic`, `rc_zero`, `rc_strong`, `rc_weak`, `rc_is_unique`, `rc_clone`, `Rc_share`, `rc_free`, `rc_free_with`, `rc_downgrade`, `Weak_share`, `rc_collect`.
+Not named: `__rc_collected_panic`, `__rc_taken_panic`, `__rc_not_taken_panic`, `__rc_restore_dead_panic`, `rc_zero`, `rc_strong`, `rc_weak`, `rc_is_unique`, `Rc_share`, `rc_free`, `rc_free_with`, `rc_collect`.
 
 ## `stdlib/std/rsa_mont.nu`
 

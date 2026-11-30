@@ -1,0 +1,28 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+quiet: no panic
+quiet: dropped 3 1 2
+chain 2, with a name long enough for the heap
+chain 3, with a name long enough for the heap
+chain: no panic
+chain: dropped 102 101 103 104 105
+node a, with a name long enough for the heap
+node b, with a name long enough for the heap
+read: recovered: rc: the value was released by the cycle collector — a destructor read a member of its own cycle that was dropped before it, or kept a handle on one (docs/MEMORY.md 7.7)
+read: dropped 13 11 12
+after read: no panic
+after read: dropped 23 21 22
+keep: no panic
+keep: dropped 33 31 32
+kept handles: 3
+kept handle: rc: the value was released by the cycle collector — a destructor read a member of its own cycle that was dropped before it, or kept a handle on one (docs/MEMORY.md 7.7)
+kept handles dropped: dropped
+panic: recovered: panic in the destructor of node c, with a name long enough for the heap
+panic: dropped 43 41 42
+after panic: no panic
+after panic: dropped 53 51 52
+upgrade: a handle
+weak: no panic
+weak: dropped 61 62

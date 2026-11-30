@@ -158,9 +158,10 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     chan_int_sent_and_received chan_string_sent_and_received \
     thread_sends_on_a_channel_main_receives thread_spawned_with_a_number_capture \
     runtime_text_written_out runtime_texts_compared runtime_fresh_text_from_a_number \
+    view_handed_to_a_raw_text_parameter \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 39 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 39 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 40 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 40 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -752,7 +753,7 @@ expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's
 # of its own; the checker's context walks skip subtrees that do not name the
 # variable and ask a source statement's `src` once, so the kernel's verdict
 # grows with the body, not with its square; the term's bound is the one its
-# depth asks for (4d + 128). About 2 minutes and 7 GB of Lean, one run.
+# depth asks for (8d + 128). About 2 minutes and 7 GB of Lean, one run.
 L="$P/long"; rm -rf "$L"; mkdir -p "$L"
 awk -v n=3000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) print "    = x + x 1"; print "    ^ x"; print "}" }' > "$L/main.nu"
 ( cd "$L" && "$C" certify main.nu "${CA[@]}" --out "$L/long.cert" > "$L/out" 2>&1 ); lrc=$?
@@ -1951,11 +1952,11 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 39, f"expected 39 accepted certify programs, got {acc}"
+assert acc == 40, f"expected 40 accepted certify programs, got {acc}"
 assert own_proved >= 52, f"expected >= 52 proved-path-model own functions, got {own_proved}"
 assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
 EOF3
-then ok "Phase D: all 39 accepted certify programs verified (>=52 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec)"
+then ok "Phase D: all 40 accepted certify programs verified (>=52 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -1982,6 +1983,24 @@ dfresh; edit_manifest 'm["coverage"]["functions"][0]["binary"] = "validated"'
 expect_fail "Phase D tamper: coverage.functions[0].binary edited" "coverage.functions binary statuses match Phase D extraction"
 dfresh; edit_manifest 'm["claims"][0]["binary_status"] = "unsupported"'
 expect_fail "Phase D tamper: claims[0].binary_status edited" "M claims binary_status and effective_status match Phase D"
+# (c2) AGORA-1082: a long `dropCFGs` literal carries the bound Lean's
+# elaborator needs for it, on the definition alone (`set_option … in`:
+# 4 × the literal's commas + 512, past 2000 commas); a short one carries
+# none. The extractor writes the line, so verify makes it again from
+# Program.ll and a bundle with another bound, or without it, is refused
+# before Lean runs.
+J_SRC="$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert"
+jline="$(sed -n 5p "$J_SRC/Drops.lean")"
+jcommas="$(sed -n '/^private def dropCFGs/,/^]$/p' "$J_SRC/Drops.lean" | sed '1d;$d' | tr -cd ',' | wc -c)"
+if [ "$jcommas" -gt 2000 ] && [ "$jline" = "set_option maxRecDepth $((4 * jcommas + 512)) in" ] \
+    && ! grep -q 'maxRecDepth' "$D_SRC/Drops.lean"; then
+    ok "Phase D: a long dropCFGs literal has its bound on the definition, a short one none"
+else bad "Phase D: a long dropCFGs literal's bound (line 5: $jline; commas: $jcommas)"; fi
+jfresh() { rm -rf "$P/w"; cp -r "$J_SRC" "$P/w"; }
+jfresh; sed -i "5s/.*/set_option maxRecDepth $((4 * jcommas + 513)) in/" "$P/w/Drops.lean"; rehash drops_lean "$P/w/Drops.lean"
+expect_fail "Phase D tamper: a long literal's bound changed" "Drops.lean is what the Phase D extractor makes of Program.ll"
+jfresh; sed -i "5d" "$P/w/Drops.lean"; rehash drops_lean "$P/w/Drops.lean"
+expect_fail "Phase D tamper: a long literal's bound dropped" "Drops.lean is what the Phase D extractor makes of Program.ll"
 dfresh; edit_manifest 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "llvm-path-extractor"]'
 expect_fail "Phase D tamper: llvm-path-extractor row dropped from ledger" "the trust ledger is the one certify writes"
 # a row's status is the status of the function it names: rows' names swapped
