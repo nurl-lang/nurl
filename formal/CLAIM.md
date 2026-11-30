@@ -1227,13 +1227,25 @@ the LLVM / C11 memory model rather than redefining it.
   journal that at every call that may panic releases every live block
   exactly once (`D.checkCFG_sound`); and no finite run, also one that
   stops at a panic, in an `unreachable` block or never returns, takes a
-  failing step (`D.checkCFG_prefix_sound`). `D/Tie.lean` ties those
-  operations to A2's frame: what A2 releases at a scope's end, an early
-  exit, a panic's unwinding, a `free`, a fresh overwrite and a move into a
-  fresh slot or out to a `sink` is what the path's operations release
-  (`D.Tie.FrameRel`, `tie_dropSlot`, `tie_exit_scopes`,
-  `tie_panic_accepted`, `tie_sink_jop` for a hand-on whose flag is then cleared, `tie_frame_end_no_leak`).
-  What is not proven: that `D.FnCFG` is the LLVM's. nurl-cert's extractor
+  failing step (`D.checkCFG_prefix_sound`). `D/Tie.lean` has
+  correspondence lemmas, one operation at a time: from a frame related to
+  an A2 store (`D.Tie.FrameRel`), what A2 releases at a scope's end, an
+  early exit, a panic's unwinding, a `free`, a fresh overwrite and a move
+  into a fresh slot or out to a `sink` is what one fixed sequence of the
+  path's operations releases (`tie_dropSlot`, `tie_exit_scopes`,
+  `tie_panic_accepted`, `tie_sink_jop` for a hand-on whose flag is then
+  cleared, `tie_frame_end_no_leak`). They are **not composed** with an
+  accepted graph (AGORA-1072): no theorem has both `FrameRel` and
+  `D.checkCFG` in its statement, `FrameRel` is established for the empty
+  frame and two hand-built witnesses only, it does not hold after the
+  extractor's register copies (which copy a slot's value and flag), and
+  `lent`, `read`, `dropForce`, `jpush` and `jforget` have no lemma. So what
+  is proven is, separately: an accepted graph has no failing run in D's own
+  event model; and canonical A2 steps correspond to canonical operation
+  lists from a related state. That an accepted graph's runs are A2's frame
+  semantics for that function's body is the extractor's to get right, and
+  trusted; the simulation that would prove it is to be done, not left so.
+  What is also not proven: that `D.FnCFG` is the LLVM's. nurl-cert's extractor
   (`packages/nurl-cert/src/llvm_ir.nu`, `tv.nu`) builds it and is trusted
   (`llvm-path-extractor`); it fails closed, so a function it cannot read
   whole is `unsupported` with its reason rather than read in part: a
@@ -2518,8 +2530,11 @@ Even when every phase is done, these remain trusted rather than proven
   `D.checkCFGs` never double-frees, never uses a released block, never frees or hands on a borrowed
   parameter, never leaks at return, and drains every live owned block once on panic
   (`D.checkCFGs_sound`), and that no finite run of it takes a failing step (`D.checkCFGs_prefix_sound`);
-  `D/Tie.lean` ties those frame operations to A2's `DropSlot`, `exitScopes`, and panic unwinding
-  (`FrameRel`, `tie_dropSlot`, `tie_exit_scopes`, `tie_panic_accepted`, `tie_frame_end_no_leak`).
+  `D/Tie.lean` relates single frame operations to A2's `DropSlot`, `exitScopes`, and panic unwinding
+  (`FrameRel`, `tie_dropSlot`, `tie_exit_scopes`, `tie_panic_accepted`, `tie_frame_end_no_leak`):
+  per-operation lemmas for canonical operation sequences, not yet composed with a function's graph,
+  so the correspondence between a function's graph and its A2 body is the extractor's, and trusted
+  (AGORA-1072; the D section above says what is and is not stated).
   Every bundle nurlc compiled saves `Program.ll`. `Drops.lean` is in the bundle only when at least one
   own function's drop paths were extracted and Lean proved `Cert.drops_safe` for them; otherwise the
   bundle has none, and those functions' `binary` says why.

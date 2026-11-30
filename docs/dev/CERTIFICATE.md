@@ -251,8 +251,10 @@ prog.cert/
 - **Phase D (`Program.ll`, `Drops.lean`, and `B.bind`):** `nurl-cert` extracts a
   `D.FnCFG` for each supported own function directly from `Program.ll` in pure NURL
   (`packages/nurl-cert/src/llvm_ir.nu`, `tv_core.nu`, `tv.nu`), emits `Drops.lean`,
-  and discharges `Cert.drops_safe` in Lean (`formal/D/Path.lean`, tied to A2 by
-  `formal/D/Tie.lean`). Each entry in `coverage.functions[]` records `binary`
+  and discharges `Cert.drops_safe` in Lean (`formal/D/Path.lean`; `formal/D/Tie.lean`
+  has per-operation lemmas relating the path model to A2's frame semantics, not yet
+  composed with a function's graph, so that a function's graph is its A2 body's is the
+  extractor's, trusted: AGORA-1072). Each entry in `coverage.functions[]` records `binary`
   (`proved-path-model`, `validated`, or `unsupported`) and `binary_reason`, and each
   M claim records `binary_status` (the aggregate across own functions) and
   `effective_status` (`assumed` when model claims hold, reflecting the assumed LLVM,
