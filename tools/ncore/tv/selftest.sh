@@ -780,7 +780,7 @@ bmut a_copy_through_a_long_chain_from_a_tracked_slot "a raw free, copy or destru
 FO="$D/fail_open_shapes.nu"
 "$NURLC" "$FO" > "$TMP/fo.ll" || exit 1
 "$NURLC" --emit-core "$FO" > "$TMP/fo.core" || exit 1
-for g in cp d3 d4 d5 d6 d8; do
+for g in cp d3 d4 d5 d6 d8 d9; do
   vok "__nurl_fn.$g" "$TMP/fo.ll" --sums "$TMP/fo.core" || { echo "FAIL: fail_open_shapes' $g does not validate unedited"; fail=1; }
 done
 # fo <name> <function> <awk program over that function's lines>: the edit
@@ -864,6 +864,10 @@ fo a_literal_extended_after_it_was_handed_on d6 'print; if ($0 ~ /= call i64 @__
 # the element is what the local holds (moved_to), so the release after the
 # hand-on is seen
 fo a_moved_parameter_put_in_a_literal_and_released pass 'if ($0 ~ /= alloca %String$/) { print; print "  %pf = alloca i1"; next } if ($0 ~ /^  store %String %s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %pf"; slot = $NF; next } if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/) { print "  %lit = insertvalue %Pair zeroinitializer, %String %s, 0"; print "  %tk = call i64 @__nurl_fn.take(%Pair %lit)"; print "  %pl = load i1, i1* %pf"; print "  call void @__dropif_String(i1 %pl, ptr " slot ")"; next } print'
+# 7j. a literal one member of which the walk tracks (d9's moved String),
+# handed on, then put into a Nest that is handed on too: its released
+# member is kept, so the second hand-on fails on it
+fo a_handed_on_literal_nested_and_handed_on_again d9 'print; if ($0 ~ /= call i64 @__nurl_fn.take\(%Pair %r[0-9]+\)/ && !c++) { a = $0; sub(/.*take\(%Pair /, "", a); sub(/\).*/, "", a); print "  %nn = insertvalue %Nest zeroinitializer, %Pair " a ", 0"; print "  %tn = call i64 @__nurl_fn.takenest(%Nest %nn)" }'
 # 8. a value stored into an `inout` parameter's field twice: put given a drop
 # flag (its first store hands the value on; the field's old value is not
 # released, which the model does not follow), validated; the second store

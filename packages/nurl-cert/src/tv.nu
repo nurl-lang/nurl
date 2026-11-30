@@ -2753,11 +2753,14 @@ $ `tv_core.nu`
                         // tracked members only: refused here.
                         ? & & & < es 0 ! ( ll_map_has . meta agg_of elt ) ( ll_is_reg elt ) == 0 ( string_len lax_mis ) {
                             ? ( tv_owns ctx m ( string_data ( __tv_ins_elt_ty ls ) ) ) {
-                                ? ( __tv_is_fresh ctx pinfo tmp_alias tmp_src elt ) {
-                                    : String eroot ( __tv_tmp_root tmp_alias tmp_src elt )
+                                : String eroot ( __tv_tmp_root tmp_alias tmp_src elt )
+                                : i emark ( ll_map_get tmp_roots ( string_data eroot ) )
+                                // (a call's fresh result, or a literal of them: 3)
+                                ? | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src elt ) == emark 3 {
                                     // (put in once: a second time, into this aggregate
-                                    // or another, it would be carried twice, review)
-                                    ? == ( ll_map_get tmp_roots ( string_data eroot ) ) 2 {
+                                    // or another, it would be carried twice, review; a
+                                    // literal handed on already, 1, the same)
+                                    ? | == emark 2 == emark 1 {
                                         ^ ( __tv_res_unsup fname `a fresh value put into an aggregate twice` )
                                     } {}
                                     ( ll_map_set tmp_roots ( string_data eroot ) 2 )
@@ -2819,7 +2822,21 @@ $ `tv_core.nu`
                                     ? >= mg 0 {
                                         ( ll_map_set owning_ins r 1 )
                                         ( vec_push [i] nlist ms )
-                                    } {}
+                                    } {
+                                        // (AGORA-1067 review) a member the nested
+                                        // aggregate's hand-on released: kept, as for an
+                                        // element (soft: a later hand-on fails on it);
+                                        // one no live group holds otherwise is refused
+                                        ? == ( vec_at [i] . abs sk ms ) SS_REL {
+                                            ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `released or already-handed value moved into an aggregate` ) } {}
+                                            ( ll_map_set owning_ins r 1 )
+                                            ( vec_push [i] nlist ms )
+                                        } {
+                                            ? == 0 ( string_len lax_mis ) {
+                                                ^ ( __tv_res_unsup fname `an owned value no live slot holds moved into an aggregate` )
+                                            } {}
+                                        }
+                                    }
                                     = j + j 1
                                 }
                             } {}

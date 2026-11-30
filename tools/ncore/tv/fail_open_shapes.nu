@@ -9,6 +9,7 @@ $ `stdlib/core/vec.nu`
 : Pair { String a i n }
 : Box1 { String t }
 : Box2 { String t String u }
+: Nest { Pair p i k }
 
 @ pass sink String s → i { ^ ( string_len s ) }
 
@@ -31,6 +32,14 @@ $ `stdlib/core/vec.nu`
 @ d8 → i {
     : Pair p @ Pair { ( string_from `a heap string the pair owns, long enough` ) 1 }
     ^ ( take2 @ Box2 { ( string_clone . p a ) ( string_from `a fresh string for the second field, long enough` ) } )
+}
+
+@ takenest sink Nest x → i { ^ . x k }
+
+@ d9 i n → i {
+    : String s ( string_from `a heap string moved on one branch, long enough` )
+    ? > n 2 { ^ ( take @ Pair { s 1 } ) } {}
+    ^ + ( string_len s ) ( takenest @ Nest { @ Pair { ( string_from `inner, long enough for the heap` ) 1 } 2 } )
 }
 
 @ d7 → i {
@@ -62,5 +71,5 @@ simd @ d5 i n → i {
 @ main → i {
     : String s ( string_from `the caller's heap string, long enough for sure` )
     : String t ( cp s )
-    ^ + + + + + + + ( d1 ) ( d6 ) ( d7 ) ( d8 ) ( d3 1 ) ( d4 ) ( d5 3 ) ( string_len t )
+    ^ + + + + + + + + ( d1 ) ( d6 ) ( d7 ) ( d8 ) ( d9 1 ) ( d3 1 ) ( d4 ) ( d5 3 ) ( string_len t )
 }
