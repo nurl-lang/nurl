@@ -7,6 +7,7 @@ public import B.Sim
 public import B.String
 public import B.Rc
 public import B.Channel
+public import B.Size
 
 @[expose] public section
 
@@ -949,43 +950,109 @@ theorem vec_shrink_to_fit_agree {m : A2.Mem} {h : Heap α} {v : RVec} {es : List
         · show m.nid + 1 = h.nid + 1
           rw [ha.2]
 
-def vecReserveOp (_ : Operands) (s : VecSt × Nat) : Option (Heap A2.Val × RVec) :=
-  reserve s.1.h s.1.rv s.2
+/-- `vec_reserve__`'s form: the regrow, or the panic of the runtime's size
+    checks. Which one runs is a number the model does not track (`.any`):
+    the checks are on `i64` counts and byte sizes, which A2 does not have. -/
+def vecReserveForm (a : Operands) : A2.Stmt :=
+  seqS (.ite .any (.letv a.b (.borrow a.v) (.letv a.k (.expr (.len a.b))
+    (.seq (.edit true a.b (.push a.c)) (.edit true a.b (.trunc (.var a.k)))))) .panic) a.rest
 
-/-- `vec_reserve__`, against A2's steps (AGORA-1072).  The model's reserve
-    does not go wrong and leaves room for `n` more with the same elements;
-    the A2 form runs, its push reallocating exactly when the model does.
+/-- A run of a call's statement is a run of it under `.ite .any … .panic`,
+    one step on. -/
+theorem Run.iteAny {P : A2.Prog} {m : A2.Mem} {X rest : A2.Stmt} {r : A2.Res}
+    (h : Run P m (seqS X rest) r) : Run P m (seqS (.ite .any X .panic) rest) r := by
+  cases rest <;> first
+    | exact .more (.iteT (n := 1) .any Nat.one_ne_zero) h
+    | exact .more (.seqL (.iteT (n := 1) .any Nat.one_ne_zero)) h
+
+/-- …and its other arm panics with the store as it is. -/
+theorem Run.itePanic {P : A2.Prog} {m : A2.Mem} {X rest : A2.Stmt} :
+    Run P m (seqS (.ite .any X .panic) rest) (.panic m) := by
+  cases rest <;> first
+    | exact .more (.iteF .any) (.one .panic)
+    | exact .more (.seqL (.iteF .any)) (.one (.seqP .panic))
+
+/-- Off the growth path, or with both checks passed, `reserveZ` is
+    `reserve`. -/
+theorem reserveZ_eq {α : Type} {h : Heap α} {v : RVec} {n z : Nat}
+    (hc : ¬ (n > 0 ∧ v.cap - v.len < n) ∨
+      ((countAdd v.len n).isSome ∧ (allocSize z (growCap v.cap (v.len + n))).isSome)) :
+    reserveZ z h v n = reserve h v n := by
+  unfold reserveZ
+  by_cases hg : n > 0 ∧ v.cap - v.len < n
+  · rw [ite_eq_left hg]
+    rcases hc with hc | ⟨h1, h2⟩
+    · exact absurd hg hc
+    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp h1
+    obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp h2
+    rw [ha]
+    generalize allocSize z (growCap v.cap (v.len + n)) = A at hb
+    subst hb; rfl
+  · rw [ite_eq_right hg]
+
+/-- `vec_reserve` for elements of `z` bytes, as the runtime runs it
+    (B8's `reserveZ`): `none` inside is the panic of a size check. -/
+def vecReserveOp (_ : Operands) (s : VecSt × Nat × Nat) : Option (Option (Heap A2.Val × RVec)) :=
+  some (reserveZ s.2.2 s.1.h s.1.rv s.2.1)
+
+/-- `vec_reserve__`, against A2's steps (AGORA-1072, AGORA-1081).  The
+    model is the runtime's, size checks included (`reserveZ`, for elements
+    of `z` bytes).  When a check refuses (the count `len + n` past `i64`,
+    or the byte size of the capacity the growth rounds it to), the runtime
+    panics before it changes anything, and so does the A2 form: its panic
+    arm, from the same store.  Otherwise the model's reserve does not go
+    wrong and leaves room for `n` more with the same elements; the A2 form
+    runs its regrow, its push reallocating exactly when the model does.
     The buffer is kept, or is the first one (for the address the node
-    has), or both sides reallocate.
-    The model counts in natural numbers.  The runtime's `vec_reserve`
-    panics when the count does not fit (`alloc_count_add`, `alloc_size`:
-    B8's `reserveZ` has those checks), and that run is in neither the model
-    nor the A2 form: the refinement is of the model's run, a call that
-    returns.  (Of the growths here only this one checks a size: a push's
-    and an append's, `vec_push__`, `string_from`, `string_push_str`, go
-    through `__vec_grow_to`, whose count is of elements that exist, with
-    no check and no panic.) -/
+    has), or both sides reallocate.  (Of the growths here only this one
+    checks a size: a push's and an append's, `vec_push__`, `string_from`,
+    `string_push_str`, go through `__vec_grow_to`, whose count is of
+    elements that exist, with no check and no panic: `growTo_bytes_fit`.) -/
 theorem vec_reserve_refines :
-    Refines vecRegrowForm (fun a m (s : VecSt × Nat) => vecRegrowPre a m s.1) vecReserveOp
-      (fun a m s r res => vecRegrowPost a m s.1 r res ∧ s.1.rv.len + s.2 ≤ r.2.cap ∧
-        r.2.len = s.1.rv.len) := by
+    Refines vecReserveForm (fun a m (s : VecSt × Nat × Nat) => vecRegrowPre a m s.1) vecReserveOp
+      (fun a m s r res => match r with
+        | none => res = .panic m ∧ s.2.1 > 0 ∧ s.1.rv.cap - s.1.rv.len < s.2.1 ∧
+            (countAdd s.1.rv.len s.2.1 = none ∨
+              allocSize s.2.2 (growCap s.1.rv.cap (s.1.rv.len + s.2.1)) = none)
+        | some r => vecRegrowPost a m s.1 r res ∧ s.1.rv.len + s.2.1 ≤ r.2.cap ∧
+            r.2.len = s.1.rv.len) := by
   refine ⟨fun P a m s hp => ?_⟩
-  obtain ⟨h', v', he, hr', _, hroom, hlen, hcase⟩ :=
-    vec_reserve_agree (m := { m with alloc := s.1.h.live, nid := s.1.h.nid }) s.2 ⟨rfl, rfl⟩
-      hp.2.1.wf hp.2.2.1
-  have hc : (v'.data = s.1.rv.data ∧ h'.live = s.1.h.live ∧ h'.nid = s.1.h.nid) ∨
-      (s.1.rv.data = none ∧ v'.data = some s.1.h.nid ∧
-        h'.live = upd s.1.h.live s.1.h.nid true ∧ h'.nid = s.1.h.nid + 1) ∨
-      (∃ b, s.1.rv.data = some b ∧ v'.data = none ∧
-        h'.live = upd s.1.h.live b false ∧ h'.nid = s.1.h.nid) ∨
-      (∃ b, s.1.rv.data = some b ∧ v'.data = some s.1.h.nid ∧
-        h'.live = upd (upd s.1.h.live b false) s.1.h.nid true ∧ h'.nid = s.1.h.nid + 1) := by
-    rcases hcase with ⟨hd, hl, hn⟩ | ⟨hnone, hd, hl, hn⟩ | ⟨d, hsome, hd, hl, hn⟩
-    · exact Or.inl ⟨hd, hl.symm, hn.symm⟩
-    · exact Or.inr (Or.inl ⟨hnone, hd, hl.symm, hn.symm⟩)
-    · exact Or.inr (Or.inr (Or.inr ⟨d, hsome, hd, hl.symm, hn.symm⟩))
-  obtain ⟨res, hrun, hpost⟩ := regrow_cases (P := P) hp hr' hc
-  exact ⟨(h', v'), res, he, hrun, hpost, hroom, hlen⟩
+  obtain ⟨vs, n, z⟩ := s
+  by_cases hpan : n > 0 ∧ vs.rv.cap - vs.rv.len < n ∧
+      (countAdd vs.rv.len n = none ∨ allocSize z (growCap vs.rv.cap (vs.rv.len + n)) = none)
+  · obtain ⟨hn, hroom, hck⟩ := hpan
+    have hz : reserveZ z vs.h vs.rv n = none := by
+      rcases hck with hc | hc
+      · unfold reserveZ; rw [ite_eq_left ⟨hn, hroom⟩, hc]
+      · exact reserveZ_size_overflow z ⟨hn, hroom⟩ hc
+    exact ⟨none, .panic m, by simp [vecReserveOp, hz], Run.itePanic, rfl, hn, hroom, hck⟩
+  · have heq : reserveZ z vs.h vs.rv n = reserve vs.h vs.rv n := by
+      apply reserveZ_eq
+      by_cases hg : n > 0 ∧ vs.rv.cap - vs.rv.len < n
+      · refine .inr ⟨?_, ?_⟩
+        · cases hc : countAdd vs.rv.len n
+          · exact absurd ⟨hg.1, hg.2, .inl hc⟩ hpan
+          · rfl
+        · cases hc : allocSize z (growCap vs.rv.cap (vs.rv.len + n))
+          · exact absurd ⟨hg.1, hg.2, .inr hc⟩ hpan
+          · rfl
+      · exact .inl hg
+    obtain ⟨h', v', he, hr', _, hroom, hlen, hcase⟩ :=
+      vec_reserve_agree (m := { m with alloc := vs.h.live, nid := vs.h.nid }) n ⟨rfl, rfl⟩
+        hp.2.1.wf hp.2.2.1
+    have hc : (v'.data = vs.rv.data ∧ h'.live = vs.h.live ∧ h'.nid = vs.h.nid) ∨
+        (vs.rv.data = none ∧ v'.data = some vs.h.nid ∧
+          h'.live = upd vs.h.live vs.h.nid true ∧ h'.nid = vs.h.nid + 1) ∨
+        (∃ b, vs.rv.data = some b ∧ v'.data = none ∧
+          h'.live = upd vs.h.live b false ∧ h'.nid = vs.h.nid) ∨
+        (∃ b, vs.rv.data = some b ∧ v'.data = some vs.h.nid ∧
+          h'.live = upd (upd vs.h.live b false) vs.h.nid true ∧ h'.nid = vs.h.nid + 1) := by
+      rcases hcase with ⟨hd, hl, hn⟩ | ⟨hnone, hd, hl, hn⟩ | ⟨d, hsome, hd, hl, hn⟩
+      · exact Or.inl ⟨hd, hl.symm, hn.symm⟩
+      · exact Or.inr (Or.inl ⟨hnone, hd, hl.symm, hn.symm⟩)
+      · exact Or.inr (Or.inr (Or.inr ⟨d, hsome, hd, hl.symm, hn.symm⟩))
+    obtain ⟨res, hrun, hpost⟩ := regrow_cases (P := P) hp hr' hc
+    exact ⟨some (h', v'), res, by simp [vecReserveOp, heq, he], Run.iteAny hrun, hpost, hroom, hlen⟩
 
 def vecShrinkOp (_ : Operands) (s : VecSt) : Option (Heap A2.Val × RVec) := shrinkToFit s.h s.rv
 
@@ -2160,8 +2227,8 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/vec.nu: truncate to 0, drops elements once", .proved (.of vec_clear_refines)⟩,
   ⟨"vec_truncate__", true, "(seqS (.letv b (.borrow v) (.edit true b (.trunc i))) rest)", "B.vec_truncate_refines", .proved,
     "stdlib/core/vec.nu: truncate to n, drops tail once", .proved (.of vec_truncate_refines)⟩,
-  ⟨"vec_reserve__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_reserve_refines", .proved,
-    "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates, to hold at least len+n (the size checks' panic is not in the model)", .proved (.of vec_reserve_refines)⟩,
+  ⟨"vec_reserve__", true, "(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) .panic) rest)", "B.vec_reserve_refines", .proved,
+    "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates, to hold at least len+n; or the size checks' panic, before anything changes", .proved (.of vec_reserve_refines)⟩,
   ⟨"vec_shrink_to_fit__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len", .proved (.of vec_shrink_to_fit_refines)⟩,
   -- Slice (2 proved)

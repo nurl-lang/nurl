@@ -3102,8 +3102,12 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
         let cc ← M.litTemp
         let k ← M.fresh
         let (fp, y) ← rdF c o0
-        pure (fp, wrapPre pre (seqS (.letv b (.borrow y) (.letv k (.expr (.len b))
-          (.seq (.edit true b (.push cc)) (.edit true b (.trunc (.var k)))))) rest))
+        let body : Stmt := .letv b (.borrow y) (.letv k (.expr (.len b))
+          (.seq (.edit true b (.push cc)) (.edit true b (.trunc (.var k)))))
+        -- a reserve's size checks may panic, before anything changes
+        -- (`B.vec_reserve_refines`): which one runs is a number A2 does
+        -- not track
+        pure (fp, wrapPre pre (seqS (if res then .ite .any body .panic else body) rest))
     | _, _ => M.fail
   else M.fail
 

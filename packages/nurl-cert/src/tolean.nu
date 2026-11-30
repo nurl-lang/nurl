@@ -2881,7 +2881,10 @@ $ `coreir.nu`
         : String bs ( __ns b )
         : String ks ( __ns k )
         : String a ( __f5 `(.letv % (.borrow %) (.letv % (.expr (.len %)) (.seq (.edit true % ` ( string_data bs ) ( string_data ( __ns y ) ) ( string_data ks ) ( string_data bs ) ( string_data bs ) )
-        : String st ( __f4 `%(.push %)) (.edit true % (.trunc (.var %))))))` ( string_data a ) ( string_data ( __ns c ) ) ( string_data bs ) ( string_data ks ) )
+        : ~ String st ( __f4 `%(.push %)) (.edit true % (.trunc (.var %))))))` ( string_data a ) ( string_data ( __ns c ) ) ( string_data bs ) ( string_data ks ) )
+        // a reserve's size checks may panic, before anything changes
+        // (B.vec_reserve_refines): which one runs is a number A2 does not track
+        ? ( __sw f `vec_reserve__` ) { = st ( __f1 `(.ite .any % .panic)` ( string_data st ) ) } {}
         ^ ( __ok ( __wrap pre ( string_data ( __seq ( string_data st ) rest ) ) ) )
     } {}
     ? & & & ( __eq f `string_push_str` ) == n 2 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {

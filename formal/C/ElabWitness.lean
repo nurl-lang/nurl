@@ -338,12 +338,13 @@ example : (elabS (irM vsEach (bodyEach "v1" [["eval", "call", "vec_clear__i64", 
   decide +kernel
 
 /-- `vec_reserve`: a push through a borrow (its untracked number a temporary
-    of its own) and a cut back to the length read before it. -/
+    of its own) and a cut back to the length read before it, or the panic of
+    its size checks. -/
 def pReserve : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
     body := .block (.seq (.letv 1 (.new .int) (.letv 2 (.var 1) (.letv 4 (.expr .any)
-      (.seq (.letv 3 (.borrow 2) (.letv 5 (.expr (.len 3))
-        (.seq (.edit true 3 (.push 4)) (.edit true 3 (.trunc (.var 5))))))
+      (.seq (.ite .any (.letv 3 (.borrow 2) (.letv 5 (.expr (.len 3))
+        (.seq (.edit true 3 (.push 4)) (.edit true 3 (.trunc (.var 5)))))) .panic)
         (.assign 0 (.expr .any)))))) (.exit 0)),
     nvars := 7 }]
 example : elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_reserve__i64", "2", "v1", "c"], ["ret", "c"]])
