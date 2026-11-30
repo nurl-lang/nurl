@@ -112784,6 +112784,8 @@ unsafe @ __jpb_note i cg s up → v {
 // `val` copied when the module-end constant `kflag` AND `lent` (`1` or an
 // i1) hold: `__nurl_cloneifk_<m>`, one call.
 @ mem_emit_cloneif_k i cg s ty s val s kflag s lent → s {
+    // (A pointer copies as itself: mem_emit_clone_on.)
+    ? & != 0 ( nurl_str_len ty ) == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ ( nurl_str_cat val `` ) } {}
     // A value that cannot be copied: whether the callee keeps it is a
     // module-end fact (its store flag). Passed as is; if the callee keeps
     // it, that is a borrow its owner would have to part with — refused
@@ -112832,6 +112834,12 @@ unsafe @ __jpb_note i cg s up → v {
 // …with `cond0` given (an i1, or `1` for always): the copy's register,
 // never `val` itself — what `( mem_dup x )` hands back.
 @ mem_emit_clone_on i cg s ty s val s cond0 → s {
+    // A pointer owns nothing it points at (__type_needs_drop), so it copies
+    // as itself: no glue, as __clone_request asks for none (a raw-pointer
+    // field of a struct literal built from a lent `*( Vec T )` called
+    // `__nurl_clone_Vec__T*`, no LLVM name, and clang rejected the module;
+    // AGORA-1063, as agora #355 for drops).
+    ? & != 0 ( nurl_str_len ty ) == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ ( nurl_str_cat val `` ) } {}
     // Lent where it has to be owned, and it cannot be copied: there is no
     // second value to hand over — the owner must give it up instead.
     ? ( seq cond0 `0` ) {} { ? == 0 ( nurl_str_starts ty `{ i1, ` ) { ? ( __nc_drop_ty ty ) {

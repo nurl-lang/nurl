@@ -41,3 +41,13 @@
   routines over raw storage found deep copies that leak what they copied
   when a copy hook panics (AGORA-1083), and a generic struct named with a
   leading `__` whose `_drop` hook is silently never run (AGORA-1084).
+
+### Fixed
+
+- **A struct literal with a raw-pointer field built from a lent `*( Vec T )`
+  links** (AGORA-1063). The copy of the field asked for clone glue
+  `__nurl_clone_Vec__T*` — no LLVM name — and clang rejected the module; a
+  pointer owns nothing it points at, so it now copies as itself, as
+  `__clone_request` and `__type_needs_drop` already said (agora #355).
+  `sort_by` over a `Vec` of `Vec`s on its tail-merge path is the program
+  that met it. Compiler test `sort_by_tail_merge_of_vecs`.
