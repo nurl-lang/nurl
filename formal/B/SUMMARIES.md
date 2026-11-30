@@ -7,7 +7,7 @@ and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every 
 and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.
 
 - **Rows**: 40 total — **22 `proved`**, **0 `model`**, **18 `assumed`**.
-- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (checked with `#print axioms` in `formal/Check.lean`) proves the Phase B operational model refines the A2/A3 summary.
+- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) proves the Phase B operational model refines the A2/A3 summary.
 - **`assumed`**: C runtime / OS primitive without a Phase B model; every certificate that uses it records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.
 
 | function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |

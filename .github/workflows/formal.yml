@@ -1,26 +1,107 @@
 name: formal
 
 # The mechanized proof of the memory model (formal/). Builds every Lean
-# module and checks the proof is complete: no `sorry`, no new axioms.
-# Nothing in nurlc is compiled from formal/, so this runs only when it
-# changes.
+# module and checks the proof is complete (formal/check.sh): every
+# declaration replayed through the kernel, and every constant of the six
+# libraries resting on Lean's three standard axioms only. Nothing in nurlc
+# is compiled from formal/, so the proof runs only for a change that
+# touches it; the gate job reports for every change.
 
 on:
-  # main only: a push to a PR branch is already covered by its pull_request
-  # run, and the merge queue's temporary gh-readonly-queue/* branches are
-  # tested by ci.yml. Without the filter every such push ran the proof a
-  # second time. formal/rules/ holds RULES.md's change rows, one file per
-  # change (Agora #299): text, no Lean, so a row alone builds nothing.
+  # A push to main, filtered by path: a commit the merge queue already
+  # proved is not proved again (`changes`). formal/rules/ holds RULES.md's
+  # change rows, one file per change (Agora #299): text, no Lean, so a row
+  # alone builds nothing.
   push:
     branches: [main]
     paths: ['formal/**', '!formal/rules/**', '.github/workflows/formal.yml']
+  # No `paths:` on a pull request or a queue group (AGORA-1070). The workflow
+  # starts for every one, `changes` decides whether the proof runs, and
+  # `formal gate` reports either way, so it can be a required check of main.
+  # A workflow filtered by path never starts for a change outside it, and a
+  # required check that never reports holds the pull request forever, which
+  # is why the proof was no required check: a change to formal/ alone
+  # skipped ci.yml's three required jobs, a skipped check counts as passed,
+  # and auto-merge landed it with the proof still running, or red. The
+  # queue did not run the proof at all, so two pull requests each green
+  # could combine into a broken proof.
   pull_request:
-    paths: ['formal/**', '!formal/rules/**', '.github/workflows/formal.yml']
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
+# A pull request's older run is cancelled by its next push; a run on main
+# or in the queue finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 jobs:
+  changes:
+    name: does the change touch the proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proof: ${{ steps.touches.outputs.proof }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: controls (inside the paths, outside them, an unreadable diff answers true)
+        run: python3 tools/tests/test_ci_touches.py
+      - name: Does the proof run?
+        id: touches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          # The main a pull request or a queue group builds on. HEAD is the
+          # pull request merged into it, or the group's commit.
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          case "$EVENT" in
+            pull_request|merge_group)
+              git fetch --no-tags --depth=1 origin "$BASE" || true
+              # The classifier, its controls and this workflow are read from
+              # the checkout they judge. A change to one of them is never
+              # "does not touch the proof", whatever the classifier then
+              # says (git's own answer; an error counts as a change).
+              if ! git diff --quiet "$BASE" HEAD -- tools/ci_touches.py tools/tests/test_ci_touches.py \
+                  .github/workflows/formal.yml; then
+                proof=true
+              else
+                proof="$(python3 tools/ci_touches.py --base "$BASE" \
+                  'formal/**' '!formal/rules/**' '.github/workflows/formal.yml')"
+              fi ;;
+            push)
+              # The queue lands exactly the commit its group's run proved
+              # (same sha). Only a run that passed counts (until the gate is
+              # required, a group can land with its proof red or running),
+              # and only one whose proof job itself passed: a run that
+              # skipped the proof passes too, and proved nothing.
+              run="$(gh api "repos/${{ github.repository }}/actions/workflows/formal.yml/runs?event=merge_group&head_sha=${{ github.sha }}&status=success" --jq '.workflow_runs[0].id // empty' 2>/dev/null || true)"
+              n=0
+              if [ -n "$run" ]; then
+                n="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select(.name == "the proofs of A1, A2, A3, B, C and D build and are complete" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
+              fi
+              if [ "${n:-0}" -gt 0 ]; then
+                echo "::notice::the merge queue proved ${{ github.sha }} (formal.yml merge_group run); this push proves nothing again"
+                proof=false
+              else proof=true; fi ;;
+            *) proof=true ;;
+          esac
+          case "$proof" in true|false) ;; *) proof=true ;; esac
+          echo "proof=$proof" >> "$GITHUB_OUTPUT"
+          echo "the proof runs: $proof"
+
   proof:
-    name: A1, A2 and A3 proofs build, sorry-free
+    name: the proofs of A1, A2, A3, B, C and D build and are complete
+    needs: changes
+    if: needs.changes.outputs.proof == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -51,3 +132,31 @@ jobs:
       - name: Build and check
         working-directory: formal
         run: ./check.sh
+
+  # The one check of this workflow that main can require (AGORA-1070). It
+  # runs whatever became of the jobs above and passes only when the proof
+  # passed, or when `changes` said the change does not touch it. A proof
+  # that failed, was cancelled, or was skipped for any other reason fails
+  # it, and so does a `changes` that did not finish.
+  gate:
+    name: formal gate
+    needs: [changes, proof]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The proof passed, or the change does not touch it
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          APPLIES: ${{ needs.changes.outputs.proof }}
+          PROOF: ${{ needs.proof.result }}
+        run: |
+          echo "changes: $CHANGES, the proof applies: $APPLIES, proof: $PROOF"
+          if [ "$CHANGES" != success ]; then
+            echo "::error::the job that decides whether the proof runs did not succeed ($CHANGES)"; exit 1
+          fi
+          case "$APPLIES/$PROOF" in
+            true/success) echo "the proof passed" ;;
+            false/skipped) echo "the change does not touch the proof" ;;
+            *) echo "::error::the proof did not pass (applies: $APPLIES, result: $PROOF)"; exit 1 ;;
+          esac

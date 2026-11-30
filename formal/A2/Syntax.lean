@@ -1164,7 +1164,7 @@ inductive Val where
                                                -- library handle's state); lent, it is itself
                                                -- (`lendOf`), a borrow the library changes the
                                                -- state through (A3.5's third cut)
-deriving Repr, Inhabited
+deriving Inhabited
 
 /-- Is the value a `Vec`'s node?  (A2-drop.3b: a destructor frame's end
     drains a node element by element; any other value runs the frame's

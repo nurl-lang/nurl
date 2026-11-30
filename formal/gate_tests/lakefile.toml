@@ -1,0 +1,41 @@
+name = "GateTests"
+defaultTargets = ["GPos", "GNative", "GLong", "GSorry", "GLoose", "GForeign", "GBogus", "GUnsafe", "GDup", "GDeep"]
+
+# The gate's own tests (AGORA-1070; run.sh): scratch libraries the gate must
+# pass (GPos) or refuse (every other one). Not part of the proof: nothing
+# under formal/A1 … formal/D imports them, and formal/check.sh's word list
+# does not read this directory.
+
+[[require]]
+name = "NurlFormal"
+path = ".."
+
+[[lean_lib]]
+name = "GPos"
+
+[[lean_lib]]
+name = "GNative"
+
+[[lean_lib]]
+name = "GLong"
+
+[[lean_lib]]
+name = "GSorry"
+
+[[lean_lib]]
+name = "GLoose"
+
+[[lean_lib]]
+name = "GForeign"
+
+[[lean_lib]]
+name = "GBogus"
+
+[[lean_lib]]
+name = "GUnsafe"
+
+[[lean_lib]]
+name = "GDup"
+
+[[lean_lib]]
+name = "GDeep"
