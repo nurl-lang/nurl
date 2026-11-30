@@ -32,7 +32,7 @@ specification. In the runtime a share is one atomic `fetch_add`; a release
 is a `seq_cst` load on every target (it was `acquire`, and a volatile read
 on Windows), 1 answering "last owner", else a `sub_fetch`, with
 other threads running between the instructions. `B/ArcSteps.lean` runs
-them one instruction at a time under any interleaving (`RcSt`, `RcStep`):
+them one instruction at a time under any interleaving (`RcBoxSt`, `RcBoxStep`):
 an owner whose load finds 1 is the only holder (`B.rc_sole`), no
 instruction touches a freed block (`B.rc_step_live`), and the block is
 freed exactly when the last holder goes (`B.rc_freed_iff`, AGORA-1065).

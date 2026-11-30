@@ -88,7 +88,7 @@ models on those facts at quiescent states, not a step-by-step refinement:
 no theorem relates a run of this machine to `B/Arc.lean`'s operations and
 what they return.
 
-`RcSt` is the same for `rcbox` (`nurl_rc_share`, `nurl_rc_release`: a count
+`RcBoxSt` is the same for `rcbox` (`nurl_rc_share`, `nurl_rc_release`: a count
 and no `Weak`), whose release decides on one load as well.
 -/
 
@@ -489,7 +489,7 @@ frees the block. One load decides, and the same argument holds: an owner
 that reads 1 is the only one, and only an owner makes another. -/
 
 /-- One `rcbox` block, its handles and the releases in flight. -/
-structure RcSt where
+structure RcBoxSt where
   cnt : Nat
   drops : Nat
   frees : Nat
@@ -509,43 +509,43 @@ structure RcSt where
   rFreeD : Nat
 
 /-- `rc_new`: count 1, the value, one handle. -/
-def RcSt.init : RcSt :=
+def RcBoxSt.init : RcBoxSt :=
   { cnt := 1, drops := 0, frees := 0, hs := 1, rLoad := 0, rDec := 0, rDropL := 0, rDropD := 0,
     rFreeL := 0, rFreeD := 0 }
 
 /-- Every holder of the block. -/
-def RcSt.holders (s : RcSt) : Nat :=
+def RcBoxSt.holders (s : RcBoxSt) : Nat :=
   s.hs + s.rLoad + s.rDec + s.rDropL + s.rDropD + s.rFreeL + s.rFreeD
 
-inductive RcStep : RcSt → RcSt → Prop
+inductive RcBoxStep : RcBoxSt → RcBoxSt → Prop
   /-- `nurl_rc_share` through a handle (its owner's, or one lent): `fetch_add` -/
-  | share (s : RcSt) : 0 < s.hs → RcStep s { s with cnt := s.cnt + 1, hs := s.hs + 1 }
+  | share (s : RcBoxSt) : 0 < s.hs → RcBoxStep s { s with cnt := s.cnt + 1, hs := s.hs + 1 }
   /-- a release begins: the owner gives the handle up -/
-  | rStart (s : RcSt) : 0 < s.hs → RcStep s { s with hs := s.hs - 1, rLoad := s.rLoad + 1 }
+  | rStart (s : RcBoxSt) : 0 < s.hs → RcBoxStep s { s with hs := s.hs - 1, rLoad := s.rLoad + 1 }
   /-- the load finds 1 -/
-  | rLoadOne (s : RcSt) : 0 < s.rLoad → s.cnt = 1 →
-      RcStep s { s with rLoad := s.rLoad - 1, rDropL := s.rDropL + 1 }
+  | rLoadOne (s : RcBoxSt) : 0 < s.rLoad → s.cnt = 1 →
+      RcBoxStep s { s with rLoad := s.rLoad - 1, rDropL := s.rDropL + 1 }
   /-- the load finds another number -/
-  | rLoadMore (s : RcSt) : 0 < s.rLoad → s.cnt ≠ 1 →
-      RcStep s { s with rLoad := s.rLoad - 1, rDec := s.rDec + 1 }
+  | rLoadMore (s : RcBoxSt) : 0 < s.rLoad → s.cnt ≠ 1 →
+      RcBoxStep s { s with rLoad := s.rLoad - 1, rDec := s.rDec + 1 }
   /-- the `sub_fetch` takes the count to zero -/
-  | rDecLast (s : RcSt) : 0 < s.rDec → s.cnt - 1 = 0 →
-      RcStep s { s with rDec := s.rDec - 1, cnt := s.cnt - 1, rDropD := s.rDropD + 1 }
+  | rDecLast (s : RcBoxSt) : 0 < s.rDec → s.cnt - 1 = 0 →
+      RcBoxStep s { s with rDec := s.rDec - 1, cnt := s.cnt - 1, rDropD := s.rDropD + 1 }
   /-- the `sub_fetch` leaves other owners -/
-  | rDecMore (s : RcSt) : 0 < s.rDec → s.cnt - 1 ≠ 0 →
-      RcStep s { s with rDec := s.rDec - 1, cnt := s.cnt - 1 }
+  | rDecMore (s : RcBoxSt) : 0 < s.rDec → s.cnt - 1 ≠ 0 →
+      RcBoxStep s { s with rDec := s.rDec - 1, cnt := s.cnt - 1 }
   /-- the last owner drops the value -/
-  | rDropL (s : RcSt) : 0 < s.rDropL →
-      RcStep s { s with rDropL := s.rDropL - 1, rFreeL := s.rFreeL + 1, drops := s.drops + 1 }
-  | rDropD (s : RcSt) : 0 < s.rDropD →
-      RcStep s { s with rDropD := s.rDropD - 1, rFreeD := s.rFreeD + 1, drops := s.drops + 1 }
+  | rDropL (s : RcBoxSt) : 0 < s.rDropL →
+      RcBoxStep s { s with rDropL := s.rDropL - 1, rFreeL := s.rFreeL + 1, drops := s.drops + 1 }
+  | rDropD (s : RcBoxSt) : 0 < s.rDropD →
+      RcBoxStep s { s with rDropD := s.rDropD - 1, rFreeD := s.rFreeD + 1, drops := s.drops + 1 }
   /-- …and frees the block -/
-  | rFreeL (s : RcSt) : 0 < s.rFreeL → RcStep s { s with rFreeL := s.rFreeL - 1, frees := s.frees + 1 }
-  | rFreeD (s : RcSt) : 0 < s.rFreeD → RcStep s { s with rFreeD := s.rFreeD - 1, frees := s.frees + 1 }
+  | rFreeL (s : RcBoxSt) : 0 < s.rFreeL → RcBoxStep s { s with rFreeL := s.rFreeL - 1, frees := s.frees + 1 }
+  | rFreeD (s : RcBoxSt) : 0 < s.rFreeD → RcBoxStep s { s with rFreeD := s.rFreeD - 1, frees := s.frees + 1 }
 
-inductive RcRun : RcSt → RcSt → Prop
-  | refl (s : RcSt) : RcRun s s
-  | step {s t u : RcSt} : RcRun s t → RcStep t u → RcRun s u
+inductive RcBoxRun : RcBoxSt → RcBoxSt → Prop
+  | refl (s : RcBoxSt) : RcBoxRun s s
+  | step {s t u : RcBoxSt} : RcBoxRun s t → RcBoxStep t u → RcBoxRun s u
 
 /-- While the block is not freed the count is the handles at rest and the
     releases that have not taken theirs off (`cnt`). A release answered
@@ -553,7 +553,7 @@ inductive RcRun : RcSt → RcSt → Prop
     a block not freed has one (`gone`, `kept`); the value is there exactly
     while a handle, or a release that has not dropped it, is (`valOf`,
     `ofVal`); one free and one drop at most. -/
-structure RcSt.Inv (s : RcSt) : Prop where
+structure RcBoxSt.Inv (s : RcBoxSt) : Prop where
   cnt : s.frees = 0 → s.cnt = s.hs + s.rLoad + s.rDec + s.rDropL + s.rFreeL
   one : s.rDropL + s.rDropD + s.rFreeL + s.rFreeD ≤ 1
   alone : 0 < s.rDropL + s.rDropD + s.rFreeL + s.rFreeD → s.holders = 1
@@ -564,47 +564,47 @@ structure RcSt.Inv (s : RcSt) : Prop where
   freeOnce : s.frees ≤ 1
   dropOnce : s.drops ≤ 1
 
-theorem RcSt.init_inv : RcSt.init.Inv := by
-  constructor <;> simp [RcSt.init, RcSt.holders]
+theorem RcBoxSt.init_inv : RcBoxSt.init.Inv := by
+  constructor <;> simp [RcBoxSt.init, RcBoxSt.holders]
 
-theorem RcStep.inv {s t : RcSt} (hi : s.Inv) (st : RcStep s t) : t.Inv := by
+theorem RcBoxStep.inv {s t : RcBoxSt} (hi : s.Inv) (st : RcBoxStep s t) : t.Inv := by
   obtain ⟨c, one, alone, gone, kept, valOf, ofVal, freeOnce, dropOnce⟩ := hi
-  simp only [RcSt.holders] at *
-  cases st <;> (constructor <;> (try dsimp only [RcSt.holders]) <;> grind)
+  simp only [RcBoxSt.holders] at *
+  cases st <;> (constructor <;> (try dsimp only [RcBoxSt.holders]) <;> grind)
 
-theorem RcRun.inv {s t : RcSt} (hi : s.Inv) (r : RcRun s t) : t.Inv := by
+theorem RcBoxRun.inv {s t : RcBoxSt} (hi : s.Inv) (r : RcBoxRun s t) : t.Inv := by
   induction r with
   | refl => exact hi
   | step _ st ih => exact st.inv ih
 
 /-- Every state a run from a new block reaches satisfies the invariant. -/
-theorem RcRun.init_inv {t : RcSt} (r : RcRun RcSt.init t) : t.Inv :=
-  r.inv RcSt.init_inv
+theorem RcBoxRun.init_inv {t : RcBoxSt} (r : RcBoxRun RcBoxSt.init t) : t.Inv :=
+  r.inv RcBoxSt.init_inv
 
 /-- While the count is 1 the block has one holder: a release whose load
     finds 1 is the only one, and its answer "last owner" is right. -/
-theorem rc_sole {s : RcSt} (hi : s.Inv) (hf : s.frees = 0) (hc : s.cnt = 1) :
+theorem rc_sole {s : RcBoxSt} (hi : s.Inv) (hf : s.frees = 0) (hc : s.cnt = 1) :
     s.holders = 1 := by
   obtain ⟨c, one, alone, gone, kept, valOf, ofVal, freeOnce, dropOnce⟩ := hi
-  simp only [RcSt.holders] at *
+  simp only [RcBoxSt.holders] at *
   grind
 
 /-- No step is taken on a freed block. -/
-theorem rc_step_live {s t : RcSt} (hi : s.Inv) (st : RcStep s t) : s.frees = 0 := by
+theorem rc_step_live {s t : RcBoxSt} (hi : s.Inv) (st : RcBoxStep s t) : s.frees = 0 := by
   obtain ⟨c, one, alone, gone, kept, valOf, ofVal, freeOnce, dropOnce⟩ := hi
-  simp only [RcSt.holders] at *
+  simp only [RcBoxSt.holders] at *
   cases st <;> grind
 
 /-- While a handle is at rest the block is allocated and holds its value. -/
-theorem rc_get_live {s : RcSt} (hi : s.Inv) (hh : 0 < s.hs) : s.frees = 0 ∧ s.drops = 0 := by
+theorem rc_get_live {s : RcBoxSt} (hi : s.Inv) (hh : 0 < s.hs) : s.frees = 0 ∧ s.drops = 0 := by
   obtain ⟨c, one, alone, gone, kept, valOf, ofVal, freeOnce, dropOnce⟩ := hi
-  simp only [RcSt.holders] at *
+  simp only [RcBoxSt.holders] at *
   grind
 
 /-- The block is freed exactly when no handle and no release is left. -/
-theorem rc_freed_iff {s : RcSt} (hi : s.Inv) : s.frees = 1 ↔ s.holders = 0 := by
+theorem rc_freed_iff {s : RcBoxSt} (hi : s.Inv) : s.frees = 1 ↔ s.holders = 0 := by
   obtain ⟨c, one, alone, gone, kept, valOf, ofVal, freeOnce, dropOnce⟩ := hi
-  simp only [RcSt.holders] at *
+  simp only [RcBoxSt.holders] at *
   grind
 
 end B
