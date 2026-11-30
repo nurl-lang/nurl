@@ -236,6 +236,41 @@ if [ "$rc" = 0 ] && [ -n "$q" ] && case "$inloop" in *"(.letv $q (.expr .any) (.
     ok "a call's untracked argument in a loop is bound in the loop's body (fresh each round)"
 else bad "a call's untracked argument in a loop is bound in the loop's body (exit $rc, temporary ${q:-none})"; fi
 
+echo "== 1a. the runtime's read-only calls (AGORA-1059)"
+# `nurl_print`, `nurl_eprint`, `nurl_str_eq`, … are the reads they make: a
+# text argument's read is checked live (`.slen` of a view, `.len` of an
+# owner), a scalar answer is a number the model does not track.
+"$NURLC" --emit-core tools/ncore/certify/runtime_text_written_out.nu > "$TMP/rt.core" 2> /dev/null || bad "rt: nurlc --emit-core"
+rc=$(tl "$TMP/rt.core")
+if [ "$rc" = 0 ] && grep -q '(\.expr (\.slen ' "$TMP/out" && ! grep -q 'nurl_print' "$TMP/err"; then
+    ok "a program that writes text out translates, its views' reads in the term"
+else bad "a program that writes text out translates (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+"$NURLC" --emit-core tools/ncore/certify/runtime_texts_compared.nu > "$TMP/rc.core" 2> /dev/null || bad "rc: nurlc --emit-core"
+rc=$(tl "$TMP/rc.core")
+if [ "$rc" = 0 ] && grep -q '(\.expr \.any)' "$TMP/out"; then ok "a program that compares texts translates, each answer an untracked number"
+else bad "a program that compares texts translates (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+# A call of one with another operand count is no construct: refused.
+awk '/^fn\tmain\t/{m=1} m && /^eval call nurl_print 1 / && !d {print "eval call nurl_print 2 " $5 " " $5; d=1; next} {print}' \
+    "$TMP/rt.core" > "$TMP/rt2.core"
+expect_unsupported "nurl_print of two operands" "$TMP/rt2.core" "call of nurl_print, not in the program"
+# A comparison handed a number where it reads text: refused, not read as a number.
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nscope\nlet 0 use c\neval call nurl_str_eq 2 v0 c\nret c\nend\nendfn\n' > "$TMP/rt3.core"
+expect_unsupported "nurl_str_eq of a number" "$TMP/rt3.core" "nurl_str_eq of a .int"
+# A function of the program's own named like a library call (a program that
+# does not import the library's module may define one): the translation
+# tells a library call by its callee's name, so the program is refused
+# whole, as C.Elab refuses it; never is such a call read as the library's.
+printf '@ nurl_str_to_int s x → i { ^ 7 }\n\n@ main → i {\n    ^ ( nurl_str_to_int `12` )\n}\n' > "$TMP/own.nu"
+"$NURLC" --emit-core "$TMP/own.nu" > "$TMP/own.core" 2> /dev/null || bad "own: nurlc --emit-core"
+expect_unsupported "a program's own nurl_str_to_int" "$TMP/own.core" "a function of the program named like the library call nurl_str_to_int"
+printf '@ string_len i q → i { ^ + q 1 }\n\n@ main → i {\n    : i k 3\n    ^ ( string_len k )\n}\n' > "$TMP/own2.nu"
+"$NURLC" --emit-core "$TMP/own2.nu" > "$TMP/own2.core" 2> /dev/null || bad "own2: nurlc --emit-core"
+expect_unsupported "a program's own string_len" "$TMP/own2.core" "a function of the program named like the library call string_len"
+# (defined and never called: refused too, as C.Elab's `names.any intrinsicName`)
+printf '@ vec_push__mine i q → i { ^ + q 1 }\n\n@ main → i {\n    ^ 0\n}\n' > "$TMP/own3.nu"
+"$NURLC" --emit-core "$TMP/own3.nu" > "$TMP/own3.core" 2> /dev/null || bad "own3: nurlc --emit-core"
+expect_unsupported "a program's own vec_push__mine, never called" "$TMP/own3.core" "a function of the program named like the library call vec_push__mine"
+
 echo "== 1b. threads (A3)"
 # A program that spawns (`thread_spawn_owned`) is translated for A3: the
 # closure of class `send`, a spawn wrapper, `def spawns`, the claim

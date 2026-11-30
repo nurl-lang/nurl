@@ -157,9 +157,10 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     destructor_frame_left_by_an_early_return destructor_reads_a_view_of_a_live_source \
     chan_int_sent_and_received chan_string_sent_and_received \
     thread_sends_on_a_channel_main_receives thread_spawned_with_a_number_capture \
+    runtime_text_written_out runtime_texts_compared runtime_fresh_text_from_a_number \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 36 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 36 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 39 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 39 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -879,6 +880,9 @@ then ok "a program refused before its functions are translated: each unsupported
 else bad "a program refused before its functions are translated"; head -c 1500 "$TMP/nomain/lib.cert/manifest.json"; fi
 
 echo "== 3c. conditional certificates (AGORA-1033)"
+# (The unsupported construct here is raw text assigned from another binding,
+# `= x a`: `nurl_print`, which these programs used before AGORA-1059, is in
+# the subset now.)
 # A program with an unsupported function whose signature, callees and hasThru
 # can be classified from the core IR gets an accepted conditional bundle with
 # stubs, `def assumed`, C.Complete claims, `assumed-fn:*` ledger rows and
@@ -891,8 +895,10 @@ $ `stdlib/core/vec.nu`
 
 @ helper i x → i { ^ + x 1 }
 
-@ log_and_grow ( Vec i ) v → i {
-    ( nurl_print `hi\n` )
+@ relabel_and_grow ( Vec i ) v → i {
+    : s a `hi`
+    : ~ s x `yo`
+    = x a
     ( vec_clear [i] v )
     ^ ( helper 1 )
 }
@@ -900,7 +906,7 @@ $ `stdlib/core/vec.nu`
 @ main → i {
     : ~ ( Vec i ) v ( vec_new [i] )
     ( vec_push [i] v 7 )
-    ^ ( log_and_grow v )
+    ^ ( relabel_and_grow v )
 }
 EOF3
 "$C" certify "$CC/cond.nu" "${CA[@]}" --out "$CC/cond.cert" > "$CC/cert.out" 2>&1; crc=$?
@@ -919,16 +925,16 @@ m = json.load(open(sys.argv[1]))
 st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
 cl = {c["id"]: c for c in m["claims"]}
 lr = {r["id"]: r for r in m["ledger"]}
-row = lr.get("assumed-fn:log_and_grow")
+row = lr.get("assumed-fn:relabel_and_grow")
 ok = (m["program"]["verdict"] == "accepted"
       and "elab_lean" in m["hashes"]
       and "core-ir-words" in lr and "translation" not in lr
       and cl["M.safe"]["status"] == "assumed" and cl["M.leak"]["status"] == "assumed"
-      and "assumed-fn:log_and_grow" in cl["M.safe"]["premises"]
-      and "assumed-fn:log_and_grow" in cl["M.leak"]["premises"]
+      and "assumed-fn:relabel_and_grow" in cl["M.safe"]["premises"]
+      and "assumed-fn:relabel_and_grow" in cl["M.leak"]["premises"]
       and "core-ir-words" in cl["M.safe"]["premises"]
       and row is not None and "callees [helper]" in row["what"] and "hasThru true" in row["what"]
-      and st.get("log_and_grow") == "unsupported"
+      and st.get("relabel_and_grow") == "unsupported"
       and st.get("helper") == "proved" and st.get("main") == "proved")
 sys.exit(0 if ok else 1)
 EOF3
@@ -941,10 +947,14 @@ cat > "$CC/cond_refused.nu" <<'EOF3'
 $ `stdlib/core/io.nu`
 $ `stdlib/core/vec.nu`
 
-@ log_msg → v { ( nurl_print `hi\n` ) }
+@ relabel → v {
+    : s a `hi`
+    : ~ s x `yo`
+    = x a
+}
 
 @ main → i {
-    ( log_msg )
+    ( relabel )
     : ~ ( Vec i ) v ( vec_new [i] )
     ( vec_push [i] v 1 )
     ( vec_free [i] v )
@@ -1049,10 +1059,14 @@ cat > "$CC/tcond.nu" <<'EOF3'
 $ `stdlib/core/io.nu`
 $ `stdlib/std/thread.nu`
 
-@ log_msg → v { ( nurl_print `hi\n` ) }
+@ relabel → v {
+    : s a `hi`
+    : ~ s x `yo`
+    = x a
+}
 
 @ main → i {
-    ( log_msg )
+    ( relabel )
     : i n 41
     : ( @ v ) body \ → v { : i m + n 1 }
     : !Thread ThreadErr r ( thread_spawn_owned body )
@@ -1075,14 +1089,14 @@ import json, sys
 m = json.load(open(sys.argv[1]))
 cl = {c["id"]: c for c in m["claims"]}
 lr = {r["id"]: r for r in m["ledger"]}
-row = lr.get("assumed-fn:log_msg")
+row = lr.get("assumed-fn:relabel")
 ok = (m["program"]["verdict"] == "accepted"
       and "elab_lean" in m["hashes"]
       and "core-ir-words" in lr and "translation" not in lr
       and cl["M.safe"]["status"] == "assumed" and cl["M.leak"]["status"] == "assumed" and cl["M.race"]["status"] == "assumed"
-      and all("assumed-fn:log_msg" in cl[k]["premises"] for k in ("M.safe", "M.leak", "M.race"))
+      and all("assumed-fn:relabel" in cl[k]["premises"] for k in ("M.safe", "M.leak", "M.race"))
       and row is not None and "globsAt" in row["what"] and set(row["claims"]) == {"M.safe", "M.leak", "M.race", "N.cap"}
-      and cl["N.cap"]["status"] == "assumed" and "assumed-fn:log_msg" in cl["N.cap"]["premises"])
+      and cl["N.cap"]["status"] == "assumed" and "assumed-fn:relabel" in cl["N.cap"]["premises"])
 sys.exit(0 if ok else 1)
 EOF3
 then ok "A3 conditional certificate: M.safe/M.leak/M.race assumed, Cert.elab, verifies (+ --rebuild)"
@@ -1093,10 +1107,14 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/thread.nu`
 
-@ log_msg → v { ( nurl_print `hi\n` ) }
+@ relabel → v {
+    : s a `hi`
+    : ~ s x `yo`
+    = x a
+}
 
 @ main → i {
-    ( log_msg )
+    ( relabel )
     : ~ ( Vec i ) v ( vec_new [i] )
     ( vec_push [i] v 1 )
     ( vec_free [i] v )
@@ -1849,11 +1867,11 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 36, f"expected 36 accepted certify programs, got {acc}"
-assert own_proved >= 47, f"expected >= 47 proved-path-model own functions, got {own_proved}"
+assert acc == 39, f"expected 39 accepted certify programs, got {acc}"
+assert own_proved >= 52, f"expected >= 52 proved-path-model own functions, got {own_proved}"
 assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
 EOF3
-then ok "Phase D: all 36 accepted certify programs verified (>=47 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec)"
+then ok "Phase D: all 39 accepted certify programs verified (>=52 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean

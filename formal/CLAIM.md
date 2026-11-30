@@ -2506,10 +2506,11 @@ Even when every phase is done, these remain trusted rather than proven
   holds for every value such a load returns, and each access is atomic);
 - the standard library's summary boundary is tracked in [`B/SUMMARIES.md`](B/SUMMARIES.md)
   (generated from `B/Summaries.lean`, AGORA-1014): 22 modeled operations have Phase B → A2/A3
-  refinement theorems (`proved`), and 18 C-runtime / OS primitives are explicitly listed as
+  refinement theorems (`proved`), and 24 C-runtime, libc and OS primitives (the library's thin
+  wrappers over them included: `nurl_str_eq` over `strcmp`) are explicitly listed as
   `assumed` (and appear in each certificate's ledger and claim premises when used).
-  `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic and
-  read-only stub runtime function in `C.Elab` has a row;
+  `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic of
+  `C.Elab` has a row, and that every row names one;
 - **Phase D (LLVM drop paths, AGORA-1017):** `D/Path.lean` proves that any CFG accepted by
   `D.checkCFGs` never double-frees, never uses a released block, never frees or hands on a borrowed
   parameter, never leaks at return, and drains every live owned block once on panic

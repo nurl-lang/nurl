@@ -7,8 +7,7 @@ Development tooling (not on any end-user path):
     gate, formal/Check.lean's `#formal_gate`, checks the axioms of every constant of the
     proof, and that each such name is a theorem);
   * scans tools/ncore/certify/*.nu and examples/**/*.nu with `nurlc --emit-core` to count
-    how many programs use each library summary row, and fails if any intrinsic/stub-read-only
-    library call used in a corpus program has no row in B.summaryTable;
+    how many programs use each library summary row;
   * writes formal/B/SUMMARIES.md (or with --check verifies it is up to date).
 """
 from __future__ import annotations
@@ -168,7 +167,6 @@ def scan_corpus(paths: list[str], nurlc: str, rows: list[Row]) -> tuple[int, int
     ok = 0
     total = 0
     unmatched_intrinsics: list[tuple[str, str]] = []
-    # Known intrinsic/stub-read-only prefixes/names from C.Elab (sanity check against corpus)
     for p in sorted(paths):
         total += 1
         res = subprocess.run([nurlc, "--emit-core", p], env=env, capture_output=True, text=True)
@@ -229,11 +227,12 @@ def render_md(
         f"certify corpus ({cert_ok}/{cert_total} programs) + `examples/` ({ex_ok}/{ex_total} programs).",
         "Do not edit by hand; CI checks this file with `python3 tools/cert_summaries.py --check`,",
         "and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic",
-        "and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.",
+        "of `C.Elab` (the runtime's read-only calls among them) has a row in `B.summaryTable`, and",
+        "that every row names one.",
         "",
         f"- **Rows**: {len(rows)} total — **{proved_n} `proved`**, **{model_n} `model`**, **{assumed_n} `assumed`**.",
         "- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) proves the Phase B operational model refines the A2/A3 summary.",
-        "- **`assumed`**: C runtime / OS primitive without a Phase B model; every certificate that uses it records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.",
+        "- **`assumed`**: a C runtime, libc or OS primitive (or the library's thin wrapper over one) without a Phase B model; every certificate that uses it records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.",
         "",
         "| function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |",
         "|---|---|---|---|---:|---:|",
