@@ -36,7 +36,7 @@
 //
 // Layout (SAME as Rc but the count is touched only via atomics):
 //
-//   ArcImpl[T] = { i count, T value }
+//   ArcImpl[T] = { i count, i weak, T value }
 //
 // An Arc's payload is frozen once made (docs/MEMORY.md §6.5):
 //
@@ -78,7 +78,7 @@
 // FFI: atomic refcount primitives (stdlib/runtime.c).
 //   nurl_atomic_i64_inc(p)       → old value (fetch-add 1)
 //   nurl_atomic_i64_dec_fetch(p) → NEW value (sub-fetch 1)
-//   nurl_atomic_i64_load(p)      → current value (acquire-load)
+//   nurl_atomic_i64_load(p)      → current value (seq_cst load)
 & `c` @ nurl_atomic_i64_inc sync *u p → i
 
 & `c` @ nurl_atomic_i64_dec_fetch sync *u p → i
@@ -87,22 +87,29 @@
 
 & `c` @ nurl_atomic_i64_inc_if_live sync *u p → i
 
-// The counts as the rcbox handles keep theirs (runtime_core.c): an owner
-// that finds itself the only one — strong count 1 and no Weak — skips the
-// locked read-modify-write. _share hands back the count before; _release
-// is 1 for the last strong owner and 2 for the only owner of a block no
-// Weak names (the block is then its to free). nurl_rc_release on the weak
-// count: 1 for the last holder of the block.
+// The two words (runtime_core.c), each access one seq_cst operation. The
+// weak word is a number and one bit, "a Weak was made of this block, ever"
+// (set by nurl_arc_downgrade, never cleared). An owner whose release reads
+// the count as 1 and then the weak word as exactly 1 is the only handle of
+// either kind there is or can come to be, and skips the locked
+// read-modify-write (formal/B/ArcSteps.lean, AGORA-1065). _share hands back
+// the count before; _release is 1 for the last strong owner and 2 for the
+// only owner of a block no Weak was ever made of (the block is then its to
+// free); _downgrade counts a Weak and sets the bit; _weak_release is 1 for
+// the last holder of the block. All three take the block's address.
 & `c` @ nurl_arc_share sync *u p → i
 
 & `c` @ nurl_arc_release sync *u p → i
 
-& `c` @ nurl_rc_release sync *u p → i
+& `c` @ nurl_arc_downgrade sync *u p → v
+
+& `c` @ nurl_arc_weak_release sync *u p → i
 
 // [ count ][ weak ][ value ]. `weak` counts the Weak handles plus one held
-// by the strong handles together: the last strong handle drops the value
-// and gives that one up, and whoever takes `weak` to zero frees the block
-// (Rust's scheme — no strong and weak race over the free).
+// by the strong handles together (and carries the bit above): the last
+// strong handle drops the value and gives that one up, and whoever takes
+// `weak` to zero frees the block (Rust's scheme — no strong and weak race
+// over the free).
 : ArcImpl [A] {
     i count
     i weak
@@ -200,8 +207,7 @@ unsafe @ arc_set [A] ( Arc A ) r A x → v {
 // The strong handles' shared Weak, or a Weak handle, goes: the last frees
 // the block.
 @ __arc_weak_release s ctl → v {
-    : *u wp # *u + # i ctl 8
-    ? != 0 ( nurl_rc_release wp ) { ( nurl_free ctl ) } {}
+    ? != 0 ( nurl_arc_weak_release # *u ctl ) { ( nurl_free ctl ) } {}
 }
 
 // Another owner of the same value: the count goes up, nothing is copied.
@@ -262,8 +268,7 @@ unsafe @ arc_set [A] ( Arc A ) r A x → v {
 // stored in) that would otherwise close a cycle of strong handles, which
 // counting never frees (docs/MEMORY.md §7.7).
 @ arc_downgrade [A] ( Arc A ) r → ( ArcWeak A ) {
-    : *u wp # *u + # i . r ctl 8
-    ( nurl_atomic_i64_inc wp )
+    ( nurl_arc_downgrade # *u . r ctl )
     : s c . r ctl
     ^ @ ( ArcWeak A ) { c }
 }

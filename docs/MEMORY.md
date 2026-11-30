@@ -2227,6 +2227,17 @@ it), and an `RwLocked`'s must be Send and Sync, wherever it crosses, since
 several readers reach it at once (h357, h358; Rust's `Mutex<T>: Sync where
 T: Send`).
 
+An `Arc`'s two counts are changed and read with `seq_cst` atomics only, so
+handles on any number of threads may be cloned, downgraded, upgraded and
+dropped at once. The last drop of an `Arc` no `ArcWeak` was ever made of
+takes no locked instruction: the weak word carries one bit, "a Weak was
+made of this block", and an owner that reads the count as 1 and then the
+weak word as exactly 1 is the only handle there is or can come to be, so
+it drops the value and frees the block. That decision, and every other
+instruction of the operations in any interleaving, is proven: no handle
+of either kind ever names a freed block, the value is dropped once and
+the block freed once (`formal/B/ArcSteps.lean`).
+
 A closure's captures are not part of its type, so for closures the
 question is asked of the **value**, followed from where the closure is
 built to where it crosses: through bindings, struct fields, calls that
