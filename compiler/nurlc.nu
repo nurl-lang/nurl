@@ -107468,10 +107468,11 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
     : i al ( __ty_align ( nurl_llty ty ) )
     : b unk != 0 g_tyalign_unknown
     = g_tyalign_unknown | unk_outer g_tyalign_unknown
-    ? unk {
-        ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat ( nurl_str_cat3 ( nurl_str_cat3 `'` op `' keeps its elements where only an alignment of ` ) ( nurl_str_int n ) ( nurl_str_cat3 ` is guaranteed, and the layout of '` ( llvm_to_nurl ty ) `' is not known where it is instantiated` ) )
-        `, so its alignment cannot be checked. Keep such elements in a Vec of the ordinary layout (vec_new, vec_with_cap), whose buffer has the alignment every heap block has.` ) ) }
-    {}
+    // (__ty_align knows every name a program can give here: a struct, a
+    // generic instance, an enum, an option's layout, a trait object. One it
+    // does not is the compiler's own fault, and the check stops rather than
+    // pass on the guess.)
+    ? unk { ( nurl_panic ( nurl_str_cat3 `nurlc: mem_align_at_most asked the alignment of '` ( llvm_to_nurl ty ) `', whose layout the compiler does not know here` ) ) } {}
     ? > al n {
         ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat ( nurl_str_cat4 ( nurl_str_cat3 `'` op `' keeps its elements where only an alignment of ` ) ( nurl_str_int n ) ( nurl_str_cat3 ` is guaranteed, and '` ( llvm_to_nurl ty ) `' is aligned to ` ) ( nurl_str_int al ) )
         ` (it holds a SIMD vector): an access there could fault. Keep such elements in a Vec of the ordinary layout (vec_new, vec_with_cap), whose buffer has the alignment every heap block has.` ) ) }
