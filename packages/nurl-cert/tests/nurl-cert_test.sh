@@ -1484,10 +1484,15 @@ then ok "a runtime function the table does not class: no \"never\", its effects 
 else bad "a runtime function the table does not class: no \"never\", its effects are not bounded"; grep -i "n.cap\|error" "$NC/unk.out" | head -5; fi
 "$C" verify "$NC/unk.cert" --root "$NC" --stdlib "$SL" --formal "$ROOT/formal" > "$NC/unk.vout" 2>&1 \
     && ok "the ffi.unknown bundle verifies" || { bad "the ffi.unknown bundle verifies"; grep -v '^  ok' "$NC/unk.vout" | head -5; }
-# (k) an optional part's import Lean cannot load (a formal tree with no
-# built C.Caps): the claims are checked again alone and stand; N.cap is open
-# and says why.
-F2="$NC/f2"; cp -rs "$ROOT/formal" "$F2"; rm -f "$F2"/.lake/build/lib/lean/C/Caps.olean
+# (k) an optional part's import that cannot be loaded (a formal tree whose
+# C.Caps lake cannot build: its source does not compile — a missing .olean
+# alone is built again, AGORA-1069): the claims are checked again alone and
+# stand; N.cap is open and says why. (The copy's files are links to the
+# real tree's: every file of C.Caps's build is removed from it, and its
+# source replaced, so lake writes only files of the copy's own.)
+F2="$NC/f2"; cp -rs "$ROOT/formal" "$F2"
+find "$F2/.lake/build" -path "*/C/Caps.*" -exec rm -f {} +
+rm -f "$F2/C/Caps.lean"; printf 'module\ntheorem capsDoesNotBuild : (1 : Nat) = 2 := by decide\n' > "$F2/C/Caps.lean"
 "$C" certify "$NC/prints.nu" --nurlc "$NURLC" --formal "$F2" --out "$NC/noimp.cert" > "$NC/noimp.out" 2>&1 || true
 if python3 - "$NC/noimp.cert/manifest.json" <<'EOF3'
 import json, sys
