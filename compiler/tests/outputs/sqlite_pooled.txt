@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+made, on a file the open made: yes
+that connection was not pooled (0): 0
+made: yes
+the next open gets the same connection (1): 1
+after close_all a new one (0): 0
+made, a transaction left open: yes
+that connection was closed, not pooled (0): 0
+made on the first file: yes
+a file renamed over the path: a new connection (0): 0
+:memory: made: yes
+:memory: is never pooled (0): 0
+relative made: yes
+the same name, the same directory: reused (1): 1
+the same name after a chdir: another file (0): 0

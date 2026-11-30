@@ -132,6 +132,11 @@ nurl_count_byte	compute	computes on its arguments and memory the program owns; n
 nurl_cpu_count	sys.info	reads facts about the host, the user or other processes
 nurl_cpu_x86_v3	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_cpu_x86_v4	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_dbpool_abs	fs.meta	reads names and metadata of files and directories, or watches them
+nurl_dbpool_key	fs.meta	reads names and metadata of files and directories, or watches them
+nurl_dbpool_pop	mem	allocates, shares or releases memory of the process
+nurl_dbpool_put	mem	allocates, shares or releases memory of the process
+nurl_dbpool_take	mem	allocates, shares or releases memory of the process
 nurl_det_exp	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_det_log	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_dir_list_close	fs.meta	reads names and metadata of files and directories, or watches them
@@ -453,8 +458,10 @@ sqlite3_extended_errcode	compute	reads a value sqlite already holds for the prog
 sqlite3_extended_result_codes	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 sqlite3_finalize	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 sqlite3_free	compute	reads a value sqlite already holds for the program (a statement's column, a count, a message); no file access of its own
+sqlite3_get_autocommit	compute	reads a value sqlite already holds for the program (a statement's column, a count, a message); no file access of its own
 sqlite3_last_insert_rowid	compute	reads a value sqlite already holds for the program (a statement's column, a count, a message); no file access of its own
 sqlite3_limit	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
+sqlite3_next_stmt	compute	reads a value sqlite already holds for the program (a statement's column, a count, a message); no file access of its own
 sqlite3_open	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 sqlite3_open_v2	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 sqlite3_prepare_v2	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)

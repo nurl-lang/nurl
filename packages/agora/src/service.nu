@@ -488,6 +488,7 @@ $ `ghmirror.nu`
     : b _flusher ( ag_pending_start )
     : i rc ( http_app_listen a host port )
     ( ag_pending_flush_all )
+    ( sqlite_pool_close_all )
     ^ rc
 }
 
@@ -504,5 +505,6 @@ $ `ghmirror.nu`
         }
     }
     ( ag_pending_flush_all )
+    ( sqlite_pool_close_all )
     ^ rc
 }
