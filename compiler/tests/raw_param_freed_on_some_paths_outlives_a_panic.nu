@@ -12,7 +12,7 @@ unsafe @ release_if s p i last → v {
     ? > last 0 { ( nurl_free p ) } {}
 }
 
-unsafe @ step s p → v {
+@ step s p → v {
     ( release_if p 0 )
     ( panic `after a release that kept the string` )
 }

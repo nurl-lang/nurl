@@ -4,7 +4,7 @@
 // cannot remove: called from a `simd` body's AVX2 clone, it passed the
 // v256 in a ymm register to a baseline body that read two xmm ones, and
 // every argument after it was wrong (AGORA-1092: btree_set of such a
-// struct faulted). The recursion now crosses by pointer. Here: a generic
+// struct faulted). A call on such a cycle now crosses by pointer. Here: a generic
 // of the program's own that recurses, and two functions that recurse
 // through each other — each from a `simd` body, each value checked. (The
 // BTree case is the hole probe
