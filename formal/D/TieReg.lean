@@ -272,14 +272,16 @@ theorem runJOps_toJOp (os : List D.Op) (fr : D.Fr) (live : List Nat) :
 /-- **The `tie_*` lemmas over `D.Op` runs lift to `FrameRelR`**: where a run of D ops that
     names no register takes the wiped frame to a frame related to `m'`, the
     same run, as `JOp`s on the frame itself, ends in a state related to `m'`
-    by `FrameRelR`. -/
-theorem tie_lift {S R : List Var} {m m' : Mem} {st : D.JState} {ownMap : Nat → List Nat}
+    by `FrameRelR`.  The run's own ownership map stands at its end
+    (`ownMap'`: an allocation, `tie_letv_new` / `tie_assign_new`, gives the
+    fresh block its addresses); no other part of `FrameRelR` names one. -/
+theorem tie_lift {S R : List Var} {m m' : Mem} {st : D.JState} {ownMap ownMap' : Nat → List Nat}
     (hr : FrameRelR S R m st ownMap) {os : List D.Op} (ho : ∀ o ∈ os, ∀ s ∈ o.slots, s ∉ R)
     {fr' : D.Fr} {live' : List Nat}
     (hrun : runOpsC os (scrub R st.fr) st.live = some (fr', live'))
-    (hrel : FrameRel S m' fr' live' ownMap) :
+    (hrel : FrameRel S m' fr' live' ownMap') :
     ∃ st', runJOps (os.map D.Op.toJOp) st = some st' ∧ st'.live = live' ∧
-      FrameRelR S R m' st' ownMap := by
+      FrameRelR S R m' st' ownMap' := by
   rw [runOpsC_scrub os st.fr st.live ho] at hrun
   cases hp : runOpsC os st.fr st.live with
   | none => rw [hp] at hrun; cases hrun
