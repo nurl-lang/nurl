@@ -9,14 +9,38 @@ public import D.Path
 /-!
 # D4: Tying D2/D3's path model to A2's semantics (AGORA-1017)
 
-This module proves the simulation between A2's operational semantics
-(`formal/A2/Semantics.lean`) for the local frame of one function and D2/D3's
-path model (`D.Drops`, `D.Path`): the values A2 releases at each scope end,
-each early exit (`exit n`, early `^`), each panic unwinding through active
-scopes, each overwrite by a fresh allocation (`assign x (.new t)`), each
-explicit `free`, and each move (`letv` of `.var` into a fresh slot, `sink`
-handover) are **exact** matches for the stores, flag updates, `__dropif`
-calls, and panic-journal registrations/drains of an accepted D path.
+This module relates A2's operational semantics (`formal/A2/Semantics.lean`)
+for the local frame of one function to D2/D3's path model (`D.Drops`,
+`D.Path`), one operation at a time: from a frame related to an A2 store
+(`FrameRel`), an A2 step that releases values at a scope end, at an early
+exit (`exit n`, early `^`), at an overwrite by a fresh allocation
+(`assign x (.new t)`), at an explicit `free`, or that moves (`letv` of
+`.var` into a fresh slot, `sink` handover) is matched by one fixed sequence
+of path operations (its stores, flag updates and `__dropif` calls), after
+which the two are related again: `FrameRel` of the A2 store the step
+leaves and the frame the sequence leaves.  That is a relation, not an
+equality of stores: it says which slots own which live blocks and which
+are not owners (after `free x` A2's slot is `⟨true, none⟩`, which the
+frame sees as "not an owner", as it would a removed slot).
+
+A panic is stated apart, and of less.  For a panic unwinding through
+active scopes, from a related frame whose journal is assumed accepted
+(`tie_panic_accepted`: the journal's registrations, `jpush`, have no lemma
+here) and whose unwound scopes are assumed to hold every slot of the frame
+that is flagged as an owner (its premise `hxsCov`: an owning slot outside
+the scopes A2 unwinds is not dropped by the unwinding, and neither the
+relation nor the journal's acceptance says there is none), the drain of
+the journal succeeds and A2's unwinding frees every address the frame's
+live blocks own.  No frame after the drain is given
+and no `FrameRel` of one is concluded: the two release the same blocks,
+and their order is not compared.
+
+What it does not prove (AGORA-1072): a simulation of a function.  The
+lemmas are not composed with a function's graph: no theorem here has both
+`FrameRel` and `D.checkCFG` in its statement, `FrameRel` is established for
+the empty frame and two hand-built witnesses, and it does not hold after
+the register copies the extractor emits.  That an accepted graph's runs are
+its A2 body's frame semantics is the extractor's, trusted.
 
 ## Covered A2 constructs
 
