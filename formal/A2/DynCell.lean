@@ -408,6 +408,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     (s := .letv 5 (.expr (.len 4)) .skip) (E := Ex) (Γ1 := K4) rfl (by simp [K4, A2.setE, upd])
     (by simp) call_ok hn.ofNone ((hK6.exitScope 5).endOK _)
     (fun fn hf ho _ => by simp [P] at hf; subst hf; simp [pick] at ho)
+    (fun d hd => by simp [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot, K4, Ecl, Enew, intE, A2.setE, upd] at hd)
   have h3 := StmtT.letv (ξ := .none) (P := P) (x := 3) (r := .expr (.lit 1)) (E := intE) (F := [])
     (Γ := A2.setE (A2.setE (A2.setE (fun _ => none) 0 intE) 1 Ecl) 2 Enew)
     (Γ1 := A2.setE (A2.setE (A2.setE (fun _ => none) 0 intE) 1 Ecl) 2 Enew)

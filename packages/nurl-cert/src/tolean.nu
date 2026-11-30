@@ -1126,12 +1126,28 @@ $ `coreir.nu`
     ^ F
 }
 
+// replaces: does closure code `q` give its capture `k` a new value (a line
+// `assign v<k> …`: `= p …` of a binding it captured by pointer)? AGORA-1095.
+@ __replaces TlMod m i q i k → b {
+    : i nl ( __nl m q )
+    : ~ i l 0
+    ~ < l nl {
+        ? & > ( __nw m q l ) 1 ( __eq ( __wd m q l 0 ) `assign` ) {
+            ? ( __is_v ( __wd m q l 1 ) k ) { ^ T } {}
+        } {}
+        = l + l 1
+    }
+    ^ F
+}
+
 // cap_mode: a capture by name's A2 mode in closure code `q`: read only
-// (`inp`), or, taken by pointer or changed in place, `inout` at `drop`.
+// (`inp`), or, taken by pointer or changed in place, `inout` at `drop`;
+// one the code gives a new value, `inout` at `replace` (AGORA-1095).
 @ __cap_mode TlMod m inout TlSt t i q i k → !String String {
     ? & == 0 & ( __vflags m q k ) 8 ! ( __changes m q k ) { ^ @ !String String { T ( string_from `.inp` ) } } {}
     : String c \ ( __cap_ty m t q ( __vty m q k ) )
     ? ! ( __eq ( string_data c ) `(.vec .int)` ) { ^ @ !String String { F ( __u m q `a number capture taken by pointer` ) } } {}
+    ? ( __replaces m q k ) { ^ @ !String String { T ( string_from `(.inout .replace)` ) } } {}
     ^ @ !String String { T ( string_from `(.inout .drop)` ) }
 }
 

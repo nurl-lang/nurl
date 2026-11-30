@@ -565,7 +565,7 @@ theorem callProgress {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {a
 /-- What a well-typed call in a configuration satisfying the invariant gives. -/
 theorem callH_of {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var}
     {k : Stmt} {m : Mem} {fn : Fn} (hf : P[f]? = some fn) (hx : Γ x = none) (hxF : x ∉ F)
-    (hc : CallT P Γ F f args (callRes Γ fn args) (callPost Γ fn args))
+    (hc : CallT P Γ F f args (callRes Γ fn args) (callPost Γ fn args)) (hnr : NoRepl Γ args)
     (hi : Inv m Γ F (.letcall x f args k)) :
     CallH P Γ F x fn args m.nv := by
   obtain ⟨hw1, hdm, hE⟩ := CallT.wf hP hc hi.wf
@@ -598,6 +598,7 @@ theorem callH_of {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {x : Var} 
     postdm := hdm
     reswf := hE
     nfree := hnf
+    norepl := hnr
     names := hi.names
     freshOK := hi.fresh
     postdt := hdt
@@ -787,7 +788,7 @@ theorem CallH.heldZ (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hk :
 
 /-- The call case of preservation. -/
 theorem callCase {P : Prog} (hP : ProgOK P) : CallCase P := by
-  intro ξ Γ F x f args k E Γ1 Δ m m' s' hk hx hxF hc hkT hpx hi hst hnr Z hz
+  intro ξ Γ F x f args k E Γ1 Δ m m' s' hk hx hxF hc hkT hpx hnrp hi hst hnr Z hz
   cases hst with
   | reap hrs hrk _ => exact absurd ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ hnr
   | letcall hf hmx hb =>
@@ -796,7 +797,7 @@ theorem callCase {P : Prog} (hP : ProgOK P) : CallCase P := by
     rw [hf] at hf'; cases hf'
     have hc' : CallT P Γ F f args (callRes Γ fn args) (callPost Γ fn args) :=
       ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg⟩
-    have h := callH_of hP hf hx hxF hc' hi
+    have h := callH_of hP hf hx hxF hc' hnrp hi
     exact ⟨_, h.typed (StmtT.ctxRel hP) hk hkT hpx, h.inv hi hb, Nat.le_add_right _ _, h.keep, h.frz hi.toMInv hb,
       _, h.heldZ hk hi hb hz, fun p E hp _ => by simp [Nat.not_le.mpr (h.domlt p E hp)]⟩
 
@@ -834,7 +835,7 @@ theorem recCase {P : Prog} (hP : ProgOK P) : RecCase P := by
       ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg⟩
     have hi' : Inv m Γ F (.letcall x f [] k) :=
       hi.respine rfl (fun v hv => by simpa [Stmt.vars] using hv) trivial trivial trivial
-    have h := callH_of hP hf hx hxF hc' hi'
+    have h := callH_of hP hf hx hxF hc' (NoRepl.nil _) hi'
     have hb : BindParams m fn.params [] m.nv 0 m := by rw [hp]; exact BindParams.nil
     have hI := h.inv hi' hb
     have hkeep := h.keep (f := f) (k := k)

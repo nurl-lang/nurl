@@ -690,6 +690,10 @@ def canDo (m : Mode) (e : Eff) : Prop :=
 theorem canDo.ownSlot {m : Mode} {e : Eff} (h : canDo m e) : m.ownSlot = true := by
   rcases h with h | ⟨b, h, _⟩ <;> rw [h] <;> rfl
 
+/-- ... so it is no borrowed parameter. -/
+theorem canDo.not_rootb {m : Mode} {e : Eff} (h : canDo m e) : m ≠ .rootb := fun h' => by
+  have := h.ownSlot; rw [h'] at this; cases this
+
 theorem canDo_replace_cases {m : Mode} (h : canDo m .replace) : m = .own ∨ m = .inout .replace := by
   rcases h with h | ⟨b, h, hle⟩
   · exact Or.inl h
@@ -708,7 +712,7 @@ theorem Mode.isRoot_of_ownSlot {m : Mode} (h : m.ownSlot = true) : m.isRoot = tr
 def DepsNamed (Γ : Ctx) (D : List Dep) : Prop :=
   ∀ d ∈ D, ∀ b t, d.kind = .name b t →
     ∃ Er, Γ d.root = some Er ∧ Er.live = true ∧ Er.held = [] ∧ Er.ty = t ∧ Er.mode.ownSlot = true ∧
-      (b = .none ∨ b ≠ .replace ∧ canDo Er.mode b) ∧ t.holdsView = false
+      (b = .none ∨ canDo Er.mode b) ∧ t.holdsView = false
 
 def NameOK (Γ : Ctx) (E : Entry) : Prop := DepsNamed Γ E.vdeps
 
@@ -966,11 +970,13 @@ def capDeps (cs : List (Var × PMode × Ty)) : List Dep :=
     dropping elements, and reached from nothing else the closure holds
     (§2.11). -/
 def CapsOK (Γ : Ctx) (F : List Var) (D : List Dep) (cs : List (Var × PMode × Ty)) : Prop :=
-  (cs.map (·.1)).Nodup ∧
+  -- (AGORA-1095: the environment holds no closure that may replace a binding:
+  -- only a package's own capture is replaced by name, `ownWriter`)
+  ((cs.map (·.1)).Nodup ∧ ∀ d ∈ D, d.kind.bound ≠ .replace) ∧
   ∀ c ∈ cs, ∃ Ev, Γ c.1 = some Ev ∧ Ev.live = true ∧ Ev.held = [] ∧ Ev.ty = c.2.2 ∧ Ev.mode.ownSlot = true ∧
     c.2.2.holdsView = false ∧
     (c.2.1 = .inp ∧ (∀ d ∈ D, d.root = c.1 → d.kind.isName = true → d.kind.bound = .none) ∨
-      ∃ b s, c.2.1 = .inout b ∧ b ≠ .none ∧ b ≠ .replace ∧ canDo Ev.mode b ∧ c.1 ∉ F ∧
+      ∃ b s, c.2.1 = .inout b ∧ b ≠ .none ∧ canDo Ev.mode b ∧ c.1 ∉ F ∧
        c.2.2 = .vec s ∧ s.holdsView = false ∧ (∀ d ∈ D, d.root ≠ c.1) ∧
        ∀ c' ∈ cs, ∀ d ∈ (argE Γ c'.1).held, d.root ≠ c.1)
 
@@ -978,8 +984,12 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   | expr {e : Expr} : ExprT Γ e → RhsT Γ F (.expr e) intE Γ
   | new {t : Ty} : (Ty.vec t).ok = true →  -- (A2-drop.3b: its elements hold no destructor value)
       RhsT Γ F (.new t) ⟨.vec t, .own, true, [], [], false, false, false, false⟩ Γ
+  /-- An owner moves out (AGORA-1095: or an `inout .replace` parameter, the
+      caller's own binding: `= o p` in a callee, or in a closure's code of a
+      binding it captures by name; its slot is dead until it is given a value
+      again, which `FnOK` asks of every `inout` parameter at the end). -/
   | moveOwn {y : Var} {E : Entry} :
-      Γ y = some E → E.live = true → E.mode = .own → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      Γ y = some E → E.live = true → canDo E.mode .replace → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
       RhsT Γ F (.var y) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | copyRoot {y : Var} {E : Entry} :
@@ -1410,6 +1420,27 @@ def argNames (Γ : Ctx) (args : List Var) : List Dep :=
 def mutNames (Γ : Ctx) (args : List Var) : List Dep :=
   (argNames Γ args).filter (fun d => d.kind.bound != .none)
 
+/-- AGORA-1095: no argument holds a name that may replace its binding. A
+    closure that replaces a binding it captures by name is called only where
+    it is (`callc`): it is not handed to a call, so a callee never sees such
+    a name (its symbolic names, `paramE`, are of bindings that are not
+    replaced). -/
+def NoRepl (Γ : Ctx) (args : List Var) : Prop := ∀ d ∈ mutNames Γ args, d.kind.bound ≠ .replace
+
+theorem NoRepl.nil (Γ : Ctx) : NoRepl Γ [] := fun d hd => by simp [mutNames, argNames] at hd
+
+/-- ... where no argument holds a name at all. -/
+theorem NoRepl.of_noNames {Γ : Ctx} {args : List Var}
+    (h : ∀ a ∈ args, ∀ d ∈ (argE Γ a).vdeps, d.kind.isName = false) : NoRepl Γ args := by
+  intro d hd
+  obtain ⟨hdn, _⟩ := List.mem_filter.mp hd
+  simp only [argNames, List.mem_flatMap] at hdn
+  obtain ⟨a, ha, hda⟩ := hdn
+  split at hda
+  · simp at hda
+  · obtain ⟨hdv, hnm⟩ := List.mem_filter.mp hda
+    rw [h a ha d hdv] at hnm; cases hnm
+
 /-- What a list of dependencies holds but by a name that may change its
     binding: views, and names that only read. -/
 def readers (H : List Dep) : List Dep := H.filter (fun d => d.kind.bound == .none)
@@ -1421,6 +1452,10 @@ theorem readers_sub (H : List Dep) : readers H ⊆ H := fun _ hd => (mem_readers
 
 theorem readers_mono {H H' : List Dep} (h : H ⊆ H') : readers H ⊆ readers H' := fun _ hd =>
   mem_readers.mpr ⟨h (mem_readers.mp hd).1, (mem_readers.mp hd).2⟩
+
+/-- AGORA-1095: a composed kind's bound is one of its parts'. -/
+theorem comp_bound_cases (k k' : Kind) : (comp k k').bound = k.bound ∨ (comp k k').bound = k'.bound := by
+  cases k <;> cases k' <;> simp [comp, Kind.bound]
 
 theorem comp_bound_none {k k' : Kind} (h1 : k.bound = .none) (h2 : k'.bound = .none) :
     (comp k k').bound = .none := by
@@ -1445,9 +1480,14 @@ theorem reroot_readers {p : Var} {D H : List Dep} (hD : ∀ d ∈ D, d.kind.boun
 def capRootsW (cs : List (Var × PMode × Ty)) : List Var :=
   (cs.filter (fun c => c.2.1 != .inp)).map (·.1)
 
-/-- The package's own change of a capture, by name. -/
+/-- The package's own change of a capture, by name. AGORA-1095: or any
+    name that may replace its binding. Only a package's own capture is
+    replaced by name (`CapsOK`: its environment holds no closure that
+    replaces a binding), so the environment holds none of them; one its
+    entry holds beside its own is of another closure the entry may stand
+    for, which this package is not. -/
 def ownWriter (cs : List (Var × PMode × Ty)) (d : Dep) : Bool :=
-  d.kind.bound != .none && (capRootsW cs).contains d.root
+  d.kind.bound != .none && ((capRootsW cs).contains d.root || d.kind.bound == .replace)
 
 /-- What a package's environment is valid through: everything the package
     holds but its own writer captures' names (those are its arguments of
@@ -1499,7 +1539,10 @@ theorem reroot_envDeps {p : Var} {D H : List Dep} {cs : List (Var × PMode × Ty
     simp only [ownWriter, Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hb' ⊢
     rcases hb' with hb' | hb'
     · left; exact comp_bound_none hb' h0
-    · right; exact hb'
+    · -- (a composed kind's bound is the name's, or none)
+      rcases comp_bound_cases d'.kind d0.kind with hc | hc
+      · right; rw [hc]; exact hb'
+      · left; rw [hc]; exact h0
   · simp only [List.mem_singleton] at hdd; rw [hdd]; exact hb0
 
 /-- The arguments hold no closure that may change a binding by name.  (Kept
@@ -1684,8 +1727,12 @@ def NamesFree (Γ : Ctx) (F : List Var) (ps : List (PMode × Ty)) (args : List V
     -- every anchor is in `F` this follows from `d.root ∉ F`; a held anchor
     -- outside `F` (route U) is the case it is asked for, as `CallThruOK`'s
     -- `w ∉ roots (mutNames Γ args)`.
-    ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → ∀ d' ∈ Ep.vdeps, d'.root = d.root → HeldAnch Ep d' →
-      d.kind.bound.kills false d'.kind = false
+    (∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → ∀ d' ∈ Ep.vdeps, d'.root = d.root → HeldAnch Ep d' →
+      d.kind.bound.kills false d'.kind = false) ∧
+    -- AGORA-1095: a name that may replace its binding (a closure that
+    -- replaces a capture, called where it is) asks what a replace asks: no
+    -- borrowed parameter changes the binding by name
+    (d.kind.bound = .replace → NoPin Γ d.root)
 
 def PMode.moves : PMode → Bool
   | .inp => false
@@ -2579,10 +2626,22 @@ theorem Cross.Fits.holdsView {q : Cross} {te : Ty} {cs : List (Var × PMode × T
   | any => rfl
   | _ => rw [(h.1 rfl).1] at hv; cases hv
 
-/-- A package that captures nothing by name: what its environment is valid
-    through is everything it holds. -/
-@[simp] theorem envDeps_nil (H : List Dep) : envDeps [] H = H := by
-  simp [envDeps, ownWriter, capRootsW]
+/-- What the environment is valid through keeps every memory dependency:
+    it leaves out names only (AGORA-1095: a package that captures nothing by
+    name may still leave out a name that replaces its binding). -/
+@[simp] theorem envDeps_memDeps (cs : List (Var × PMode × Ty)) (H : List Dep) :
+    envDeps cs (memDeps H) = memDeps H := by
+  unfold envDeps memDeps
+  rw [List.filter_filter]
+  congr 1; funext d
+  cases hk : d.kind <;> simp [ownWriter, Kind.bound, Kind.isName, hk]
+
+@[simp] theorem memDeps_envDeps (cs : List (Var × PMode × Ty)) (H : List Dep) :
+    memDeps (envDeps cs H) = memDeps H := by
+  unfold envDeps memDeps
+  rw [List.filter_filter]
+  congr 1; funext d
+  cases hk : d.kind <;> simp [ownWriter, Kind.bound, Kind.isName, hk]
 
 /-- A parameter's entry: a borrowed one depends on nothing the callee can
     see; every parameter whose type may hold a closure holds the symbolic

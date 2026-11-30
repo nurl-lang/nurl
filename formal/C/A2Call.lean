@@ -90,18 +90,25 @@ def namesFreeB (D : List Var) (Γ : Ctx) (F : List Var) (ps : List (PMode × Ty)
         (match ps[i]? with | some (m, _) => decide (m = .inout d.kind.bound) | none => false)) &&
     (args.all fun a => !(decide ((argE Γ a).ty ≠ .int ∨ (argE Γ a).mode = .rootb)) ||
       (argE Γ a).vdeps.all fun d' => d'.root != d.root || decide (d'.kind.bound = d.kind.bound)) &&
-    D.all fun p => match Γ p with
+    (D.all fun p => match Γ p with
       | some Ep => !(decide (Ep.mode = .rootb)) || Ep.vdeps.all fun d' =>
           d'.root != d.root || !heldAnchB Ep d' || !(d.kind.bound.kills false d'.kind)
-      | none => true
+      | none => true) &&
+    -- (AGORA-1095: a name that may replace its binding pins no borrowed parameter)
+    (!(decide (d.kind.bound = .replace)) || noPinB D Γ d.root)
 
 theorem namesFreeB_sound {D : List Var} {Γ : Ctx} {F : List Var} {ps : List (PMode × Ty)} {args : List Var}
     (hs : Supported2 Γ D) (h : namesFreeB D Γ F ps args = true) : NamesFree Γ F ps args := by
   intro d hd
   have := List.all_eq_true.mp h d hd
   simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, List.any_eq_true] at this
-  obtain ⟨⟨⟨⟨⟨hc, hv⟩, hF⟩, hin⟩, hall⟩, hanch⟩ := this
-  refine ⟨canDoB2_sound hc, ?_, hF, ?_, fun a ha hk d' hd' hr => ?_, fun p Ep hEp hm d' hd' hr hh => ?_⟩
+  obtain ⟨⟨⟨⟨⟨⟨hc, hv⟩, hF⟩, hin⟩, hall⟩, hanch⟩, hpinB⟩ := this
+  refine ⟨canDoB2_sound hc, ?_, hF, ?_, fun a ha hk d' hd' hr => ?_, fun p Ep hEp hm d' hd' hr hh => ?_,
+    fun hbr => ?_⟩
+  rotate_right
+  · rcases hpinB with h0 | h0
+    · exact absurd hbr (by simpa using h0)
+    · exact noPinB_sound hs h0
   · revert hv
     cases hty : (argE Γ d.root).ty with
     | vec s => intro hv; exact ⟨s, rfl, by simpa using hv⟩
