@@ -942,6 +942,58 @@ EOF3
 then ok "conditional certificate: accepted with assumed claims, Cert.elab, stub callees/hasThru, verifies (+ --rebuild)"
 else bad "conditional certificate: accepted and verifies (crc=$crc vrc=$vrc rrc=$rrc)"; cat "$CC/cert.out" "$CC/ver.out" "$CC/reb.out" | head -40; fi
 
+# AGORA-1091: a function that keeps a raw-text parameter (its summary's
+# `keeps`, not a `sink`) gets no stub: the translation reads `keeps` as a
+# `sink`, where nurlc's code keeps a view the caller's binding releases, and a
+# stub's signature cannot say what it keeps. nurlc's walk says `keeps` of a raw
+# string only where the function's types do not translate (a raw string in a
+# struct field), so the walk's word is set here in the core IR, by a nurlc that
+# edits `keep`'s `sum` line: three programs that differ in that word alone.
+#   escapes=1 (as nurlc says): a stub, accepted with `assumed` claims;
+#   keeps=1 (the raw text):    no stub, `unsupported`; and C.Elab.elabIRCond,
+#                              asked for the same program with `keep` assumed,
+#                              builds no term either (the kernel's mirror);
+#   keeps=0 (the Vec):         a stub (only raw text is withheld one).
+KP="$TMP/keeper"; mkdir -p "$KP"
+cat > "$KP/keeper.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: ~ i g_n 0
+
+@ keep ( Vec s ) h s x → v {
+    = g_n + g_n 1
+    ( vec_push [s] h x )
+}
+
+@ main → i {
+    : ( Vec s ) h ( vec_new [s] )
+    : s x ( nurl_str_cat `a heap string` ` long enough to be on the heap` )
+    ( keep h x )
+    ^ ( vec_len [s] h )
+}
+EOF3
+for kv in keeps=1 keeps=0; do
+    printf '#!/bin/sh\nif [ "$1" = --emit-core ]; then "%s" "$@" | sed "/^sum\tkeep\t/ s/escapes=1/%s/"; else exec "%s" "$@"; fi\n' \
+        "$NURLC" "$kv" "$NURLC" > "$KP/nurlc-${kv%=*}${kv#*=}"
+    chmod +x "$KP/nurlc-${kv%=*}${kv#*=}"
+done
+"$C" certify "$KP/keeper.nu" "${CA[@]}" --out "$KP/esc.cert" > "$KP/esc.out" 2>&1
+"$C" certify "$KP/keeper.nu" --nurlc "$KP/nurlc-keeps1" --formal "$ROOT/formal" --out "$KP/k1.cert" > "$KP/k1.out" 2>&1
+"$C" certify "$KP/keeper.nu" --nurlc "$KP/nurlc-keeps0" --formal "$ROOT/formal" --out "$KP/k0.cert" > "$KP/k0.out" 2>&1
+{ echo 'import C.Elab'; "$C" words "$KP/k1.cert/Program.core"; echo; echo '#eval IO.println s!"elabIRCond {(C.Elab.elabIRCond ir [0]).isSome}"'; } > "$KP/k1elab.lean"
+k1elab=$(cd "$ROOT/formal" && lake env lean "$KP/k1elab.lean" 2>&1 | tail -1)
+if grep -q "^sum	keep	.*	escapes=1	" "$KP/esc.cert/Program.core" \
+    && grep -q "^accepted" "$KP/esc.out" && grep -q "M.safe assumed" "$KP/esc.out" \
+    && grep -q '^def assumed : List Nat := \[0\]' "$KP/esc.cert/Program.lean" \
+    && grep -q "^sum	keep	.*	keeps=1	" "$KP/k1.cert/Program.core" \
+    && grep -q "^unsupported" "$KP/k1.out" && ! grep -q "assumed" "$KP/k1.out" \
+    && [ "$k1elab" = "elabIRCond false" ] \
+    && grep -q "^sum	keep	.*	keeps=0	" "$KP/k0.cert/Program.core" \
+    && grep -q '^def assumed : List Nat := \[0\]' "$KP/k0.cert/Program.lean"
+then ok "a raw-text parameter the function keeps gets it no stub, in the translator and in C.Elab (escapes / keeps of a Vec: a stub)"
+else bad "a raw-text parameter the function keeps gets it no stub (elab: $k1elab)"; head -3 "$KP/esc.out" "$KP/k1.out" "$KP/k0.out"; fi
+
 # Conditional refusal: an assumed function beside a buggy non-assumed function
 # is still refused by C.certOK2BA (exit 3, no Claims.lean, verifies as refused).
 cat > "$CC/cond_refused.nu" <<'EOF3'
