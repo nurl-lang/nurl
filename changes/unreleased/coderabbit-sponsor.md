@@ -8,5 +8,6 @@
   toolbar. Registry pages show it in the header (hidden on narrow screens)
   and in the footer. The worker serves the logos itself from
   `/sponsors/*.svg`. All three use CodeRabbit's official logo files,
-  unmodified: the light-background version and the dark-background version
-  switch with the colour scheme.
+  unmodified. The homepage and the registry switch between the
+  light-background and dark-background logo with the colour scheme; the
+  playground has only a dark theme and always shows the white logo.
