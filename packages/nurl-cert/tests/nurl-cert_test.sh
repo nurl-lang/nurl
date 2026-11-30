@@ -1750,28 +1750,44 @@ if [ -s "$PK/a.core" ] && cmp -s "$PK/a.core" "$PK/b.core" && grep -q $'^fn\t.*\
     ok "the core IR names the library's files stdlib/… from any working directory"
 else bad "the core IR names the library's files stdlib/… from any working directory"; diff "$PK/a.core" "$PK/b.core" | head -4; fi
 echo "== 3g. library-boundary summaries (AGORA-1014)"
-# (a) modelled and proved summaries (vec_push_len): the ledger has lib-summary:vec_new__ and
-#     vec_push__ with [model] (a Phase B model whose refinement to the A2 form is not stated
-#     yet, AGORA-1072), each named in M.safe's premises; and vec_len__ with [proved] and its
-#     theorem, which is over A2's step and so is no premise.
+# (a) proved summaries (vec_push_len): the ledger has lib-summary:vec_new__, vec_push__ and
+#     vec_len__ with [proved], each with the theorem that holds its refinement (a B.Refines
+#     over A2's step, AGORA-1072), and none is a premise of M.safe.
 if python3 - "$TMP/progs/vec_push_len/vec_push_len.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
-model = {"lib-summary:vec_new__", "lib-summary:vec_push__"}
+proved = {"lib-summary:vec_new__": "B.vec_new_refines", "lib-summary:vec_push__": "B.vec_push_refines",
+          "lib-summary:vec_len__": "B.vec_len_refines"}
 msafe = [c for c in m["claims"] if c["id"] == "M.safe"][0]
-ln = lrows.get("lib-summary:vec_len__")
-ok = (set(lrows.keys()) == model | {"lib-summary:vec_len__"}
-      and all("[model]" in lrows[k]["what"] and "not yet stated" in lrows[k]["why"] for k in model)
-      and model <= set(msafe["premises"])
-      and ln is not None and "[proved]" in ln["what"] and "B.vec_len_refines" in ln["vouches"]
-      and "lib-summary:vec_len__" not in msafe["premises"])
+ok = (set(lrows.keys()) == set(proved)
+      and all("[proved]" in lrows[k]["what"] and t in lrows[k]["vouches"] and t in lrows[k]["why"]
+              for k, t in proved.items())
+      and not (set(proved) & set(msafe["premises"])))
 sys.exit(0 if ok else 1)
 EOF3
-then ok "lib-summary: modelled Vec summaries as [model] and in M.safe's premises; the proved vec_len is not"
-else bad "lib-summary: modelled Vec summaries as [model] and in M.safe's premises; the proved vec_len is not"; fi
-# (a2) a proved summary (vec_cleared_then_pushed calls vec_clear, whose theorem is over
-#     A2.Step): [proved] in the ledger with its theorem, and not in M.safe's premises.
+then ok "lib-summary: the proved Vec summaries in the ledger with their theorems, none in M.safe's premises"
+else bad "lib-summary: the proved Vec summaries in the ledger with their theorems, none in M.safe's premises"; fi
+# (a1) modelled summaries (thread_sends_on_a_channel_main_receives, a threaded program):
+#     a channel operation has a Phase B model whose refinement to the A2 form is not stated
+#     yet, so each is [model] in the ledger and a premise of M.safe, M.leak and M.race,
+#     chan_send among them.
+if python3 - "$TMP/progs/thread_sends_on_a_channel_main_receives/thread_sends_on_a_channel_main_receives.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+model = {k for k in lrows if k.startswith(("lib-summary:chan_", "lib-summary:Channel_"))}
+ok = ({"lib-summary:chan_send__", "lib-summary:chan_new__", "lib-summary:Channel_share__"} <= model
+      and all("[model]" in lrows[k]["what"] and "not yet stated" in lrows[k]["why"] for k in model))
+for cid in ("M.safe", "M.leak", "M.race"):
+    cl = [c for c in m["claims"] if c["id"] == cid]
+    ok = ok and len(cl) == 1 and model <= set(cl[0]["premises"])
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: the modelled channel summaries as [model] and in M.safe's, M.leak's and M.race's premises"
+else bad "lib-summary: the modelled channel summaries as [model] and in M.safe's, M.leak's and M.race's premises"; fi
+# (a2) a proved summary (vec_cleared_then_pushed calls vec_clear, whose theorem is a
+#     refinement over A2's step): [proved] in the ledger with its theorem, and not in M.safe's premises.
 if python3 - "$TMP/progs/vec_cleared_then_pushed/vec_cleared_then_pushed.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))

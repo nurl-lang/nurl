@@ -39,25 +39,86 @@ example :
       B.summaryTable.any fun r => !r.isPrefix && C.Elab.bytesOf r.name == w) &&
     ((B.summaryTable.map (·.name)).eraseDups.length == B.summaryTable.length) = true := by decide +kernel
 
--- ... and every `proved` row of `B.summaryTable` names a theorem of
--- `B/Summaries.lean` (which the gate above has checked, as it has every
--- other one): a theorem of Lean's library, or of another module, is no
--- refinement theorem of the row's.  A `model` row names the theorem about
--- its model the same way (AGORA-1072: what that theorem says is less than
--- a refinement, which is why the row is `model`).
-open Lean Elab Command in
-run_cmd do
+-- ... and what a row of `B.summaryTable` names is what it holds (AGORA-1072).
+-- A `proved` row holds a refinement (`B.Backing.proved`: the table does not
+-- typecheck otherwise), a `B.Refines` over the row's own form.  Two things
+-- its type does not say are checked here, on the table's own term:
+--   * the theorem the row names (the string a certificate's ledger prints)
+--     is the proof the row holds, and is a theorem of `B/Summaries.lean`;
+--   * the A2 form the row shows (the string) is the form the refinement is
+--     about: read as a term over the operands' names (`B.Operands`'s
+--     fields), it is that term.
+-- A `model` row names a theorem of `B/Summaries.lean` about its model; what
+-- that theorem says is less than a refinement, which is why the row is
+-- `model`.
+open Lean Elab Command Term Meta in
+run_cmd liftTermElabM do
   let env ← getEnv
-  for r in B.summaryTable do
-    if r.status == .proved || r.status == .model then
-      let n := r.theoremName.toName
-      let inSummaries := (env.getModuleIdxFor? n).any fun i => env.header.moduleNames[i.toNat]! == `B.Summaries
-      match env.find? n with
+  let strOf (e : Expr) : MetaM String := do
+    match (← whnf e) with
+    | .lit (.strVal s) => pure s
+    | e => throwError "B.summaryTable: not a string literal: {e}"
+  let inSummaries (n : Name) : Bool :=
+    (env.getModuleIdxFor? n).any fun i => env.header.moduleNames[i.toNat]! == `B.Summaries
+  let fields := getStructureFields env ``B.Operands
+  let mut l ← whnf (mkConst ``B.summaryTable)
+  let mut proved : Nat := 0
+  let mut model : Nat := 0
+  let mut assumed : Nat := 0
+  while l.isAppOfArity ``List.cons 3 do
+    let row ← whnf (l.getArg! 1)
+    l ← whnf (l.getArg! 2)
+    unless row.isAppOfArity ``B.SummaryRow.mk 7 do
+      throwError "B.summaryTable: not a row: {row}"
+    let name ← strOf (row.getArg! 0)
+    let formText ← strOf (row.getArg! 2)
+    let thm ← strOf (row.getArg! 3)
+    let backing ← whnf (row.getArg! 6)
+    if backing.isAppOfArity ``B.Backing.proved 1 then
+      proved := proved + 1
+      let rf ← whnf (backing.getArg! 0)
+      unless rf.isAppOfArity ``B.Refinement.mk 8 do
+        throwError "B.summaryTable: the row `{name}` holds no refinement: {rf}"
+      -- the proof the row holds is the theorem it names
+      let prf := rf.getArg! 7
+      unless prf.getAppFn.constName? == some thm.toName do
+        throwError "B.summaryTable: the row `{name}` names `{thm}`, and the proof it holds is `{prf}`"
+      match env.find? thm.toName with
       | some (.thmInfo ti) =>
-        unless inSummaries do
-          throwError "B.summaryTable: the row `{r.name}` names `{r.theoremName}`, which is no theorem of B/Summaries.lean"
-        -- a `proved` row's theorem is about A2's step: its statement names `A2.Step`
-        -- (a theorem about the model alone is a `model` row's, AGORA-1072)
-        if r.status == .proved && !(ti.type.getUsedConstants.contains ``A2.Step) then
-          throwError "B.summaryTable: the row `{r.name}` is `proved`, but `{r.theoremName}` does not state an A2 step (its statement does not name `A2.Step`): it is a `model` row"
-      | _ => throwError "B.summaryTable: the row `{r.name}` names `{r.theoremName}`, which is no theorem"
+        unless inSummaries thm.toName do
+          throwError "B.summaryTable: the row `{name}` names `{thm}`, which is no theorem of B/Summaries.lean"
+        unless ti.type.isAppOf ``B.Refines do
+          throwError "B.summaryTable: the row `{name}` is `proved`, but `{thm}` is no `B.Refines`"
+      | _ => throwError "B.summaryTable: the row `{name}` names `{thm}`, which is no theorem"
+      -- the form the row shows is the form the refinement is about
+      let A := rf.getArg! 0
+      unless A.isConstOf ``B.Operands do
+        throwError "B.summaryTable: the row `{name}`'s form is not over `B.Operands`: {A}"
+      let stx ← match Parser.runParserCategory env `term formText with
+        | .ok stx => pure stx
+        | .error err => throwError "B.summaryTable: the row `{name}`'s form `{formText}` is no term: {err}"
+      withLocalDeclD `a A fun a => do
+        let projs ← fields.mapM fun f => mkProjection a f
+        let tys ← projs.mapM fun p => inferType p
+        let decls := (fields.zip tys).map fun (f, t) => (f, fun (_ : Array Expr) => (pure t : TermElabM Expr))
+        withLocalDeclsD decls fun xs => do
+          let e ← elabTermEnsuringType stx (mkConst ``A2.Stmt)
+          synthesizeSyntheticMVarsNoPostponing
+          let e := (← instantiateMVars e).replaceFVars xs projs
+          let want := (rf.getArg! 3).beta #[a]
+          unless ← isDefEq e want do
+            throwError "B.summaryTable: the row `{name}` shows the form `{formText}`, and its refinement is about{indentExpr want}"
+    else if backing.isAppOfArity ``B.Backing.model 0 then
+      model := model + 1
+      match env.find? thm.toName with
+      | some (.thmInfo _) =>
+        unless inSummaries thm.toName do
+          throwError "B.summaryTable: the row `{name}` names `{thm}`, which is no theorem of B/Summaries.lean"
+      | _ => throwError "B.summaryTable: the row `{name}` names `{thm}`, which is no theorem"
+    else if backing.isAppOfArity ``B.Backing.assumed 0 then
+      assumed := assumed + 1
+    else
+      throwError "B.summaryTable: the row `{name}` has no status: {backing}"
+  unless l.isAppOfArity ``List.nil 1 do
+    throwError "B.summaryTable: not a list of rows: {l}"
+  logInfo m!"formal summaries: {proved} proved rows hold a refinement of the form they show, by the theorem they name; {model} model, {assumed} assumed"

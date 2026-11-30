@@ -6,16 +6,16 @@ Do not edit by hand; CI checks this file with `python3 tools/cert_summaries.py -
 and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic
 and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.
 
-- **Rows**: 40 total — **6 `proved`**, **16 `model`**, **18 `assumed`**.
-- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) relates the Phase B operation to the A2 step of the row's form (`A2.Step`): the operation succeeds from related states and the results are related.
-- **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store, `Agree2`; or, for four channel operations, a fact of B's own step function), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.
+- **Rows**: 40 total — **9 `proved`**, **13 `model`**, **18 `assumed`**.
+- **`proved`**: the row holds a refinement (`B.Refines`; the table does not typecheck without one): from related states, the Phase B model's run of the library code does not go wrong, the A2 form the row shows runs (`A2.Step`), and the two results are related. What is related, before and after, is each theorem's own to say (its `Pre` and `Post`); the heap of the model and A2's allocation map are related by a map from A2's addresses to the model's blocks (`B.Sim`), under which A2's leak freedom is the model's (`B.Sim.no_leak`). `formal/Check.lean` checks that the theorem named is the proof the row holds and that the form shown is the form refined.
+- **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store of the same addresses, `Agree2`; or, for four channel operations, a fact of B's own step function), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.
 - **`assumed`**: C runtime / OS primitive without a Phase B model; recorded in the ledger and the premises the same way.
 
 | function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |
 |---|---|---|---|---:|---:|
-| `vec_new__*` | `(.letv x (.new T) rest)` | `B.vec_new_refines` | `model` | 35 | 26 |
+| `vec_new__*` | `(.letv x (.new T) rest)` | `B.vec_new_refines` | `proved` | 35 | 26 |
 | `nurl_print` | `stub read-only (non-thru)` | — | `assumed` | 0 | 60 |
-| `vec_push__*` | `(.seq (.push v e) rest)` | `B.vec_push_refines` | `model` | 33 | 24 |
+| `vec_push__*` | `(.seq (.push v e) rest)` | `B.vec_push_refines` | `proved` | 33 | 24 |
 | `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `proved` | 22 | 23 |
 | `string_data` | `(.letv x (.view s) rest)` | `B.string_data_refines` | `model` | 6 | 37 |
 | `string_from` | `(.letv x (.new .int) rest)` | `B.string_from_refines` | `model` | 11 | 18 |
@@ -38,7 +38,7 @@ and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.
 | `chan_recv__*` | `(.letv x (.chanRecv true c) rest)` | `B.chan_recv_refines` | `model` | 4 | 0 |
 | `thread_spawn_owned` | `(.letcall _ @W@ [c] rest)` | — | `assumed` | 4 | 0 |
 | `chan_close__*` | `(.letv x (.chanClose c) rest)` | `B.chan_close_refines` | `model` | 3 | 0 |
-| `vec_free__*` | `(.seq (.free v) rest)` | `B.vec_free_refines` | `model` | 3 | 0 |
+| `vec_free__*` | `(.seq (.free v) rest)` | `B.vec_free_refines` | `proved` | 3 | 0 |
 | `vec_clear__*` | `(.seq (.edit true b (.trunc (.lit 0))) rest)` | `B.vec_clear_refines` | `proved` | 2 | 1 |
 | `vec_reserve__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_reserve_refines` | `model` | 2 | 0 |
 | `nurl_str_find` | `stub read-only (non-thru)` | — | `assumed` | 0 | 2 |

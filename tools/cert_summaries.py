@@ -95,8 +95,11 @@ def parse_summary_table(text: str) -> list[Row]:
     if not m:
         raise SystemExit("error: could not locate `def summaryTable` in formal/B/Summaries.lean")
     body = m.group(1)
+    # a row: six fields as text, then what stands behind the status
+    # (`.proved (.of <theorem>)`, `.model`, `.assumed`; AGORA-1072)
     entry_pat = re.compile(
-        r'\s*⟨\s*"([^"]+)"\s*,\s*(true|false)\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*\.(proved|model|assumed)\s*,\s*"([^"]*)"\s*⟩\s*(,?)'
+        r'\s*⟨\s*"([^"]+)"\s*,\s*(true|false)\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*\.(proved|model|assumed)\s*,\s*"([^"]*)"\s*,'
+        r'\s*\.(proved\s*\(\s*\.of\s+([A-Za-z0-9_]+)\s*\)|model|assumed)\s*⟩\s*(,?)'
     )
     rows: list[Row] = []
     pos = 0
@@ -111,6 +114,13 @@ def parse_summary_table(text: str) -> list[Row]:
         if not em:
             snippet = body[pos : pos + 80].replace("\n", "\\n")
             raise SystemExit(f"error: unrecognized entry in B.summaryTable at offset {pos}: {snippet!r}")
+        backing = em.group(7).split("(")[0].strip()
+        if backing != em.group(5):
+            raise SystemExit(f"error: B.summaryTable row `{em.group(1)}` is `{em.group(5)}` and holds `.{backing}`")
+        if backing == "proved" and "B." + em.group(8) != em.group(4):
+            raise SystemExit(
+                f"error: B.summaryTable row `{em.group(1)}` names `{em.group(4)}` and holds the proof `B.{em.group(8)}`"
+            )
         rows.append(
             Row(
                 name=em.group(1),
@@ -121,7 +131,7 @@ def parse_summary_table(text: str) -> list[Row]:
                 note=em.group(6),
             )
         )
-        comma = em.group(7)
+        comma = em.group(9)
         pos = em.end()
         rem = body[pos:].strip()
         if rem and not comma:
@@ -134,8 +144,11 @@ def parse_summary_table(text: str) -> list[Row]:
 def verify_lean_backing(rows: list[Row], summaries_text: str) -> None:
     """A `proved` row names a theorem of B/Summaries.lean. That the theorem
     rests on the standard axioms only is the gate's to say, for every
-    constant of the proof (formal/Check.lean's `#formal_gate`, AGORA-1070),
-    and formal/Check.lean checks in Lean that each such name is a theorem."""
+    constant of the proof (formal/Check.lean's `#formal_gate`, AGORA-1070).
+    That a `proved` row holds a refinement is the table's type's to say
+    (`B.Backing`), and formal/Check.lean checks on the table's term that the
+    theorem named is the proof held and the form shown is the form refined
+    (AGORA-1072); the parse above is a second look at the first of those."""
     clean_summaries = strip_lean_comments(summaries_text)
     defined_theorems = set(re.findall(r"^theorem\s+([A-Za-z0-9_]+)\b", clean_summaries, re.M))
     seen: set[str] = set()
@@ -233,8 +246,8 @@ def render_md(
         "and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.",
         "",
         f"- **Rows**: {len(rows)} total — **{proved_n} `proved`**, **{model_n} `model`**, **{assumed_n} `assumed`**.",
-        "- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) relates the Phase B operation to the A2 step of the row's form (`A2.Step`): the operation succeeds from related states and the results are related.",
-        "- **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store, `Agree2`; or, for four channel operations, a fact of B's own step function), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.",
+        "- **`proved`**: the row holds a refinement (`B.Refines`; the table does not typecheck without one): from related states, the Phase B model's run of the library code does not go wrong, the A2 form the row shows runs (`A2.Step`), and the two results are related. What is related, before and after, is each theorem's own to say (its `Pre` and `Post`); the heap of the model and A2's allocation map are related by a map from A2's addresses to the model's blocks (`B.Sim`), under which A2's leak freedom is the model's (`B.Sim.no_leak`). `formal/Check.lean` checks that the theorem named is the proof the row holds and that the form shown is the form refined.",
+        "- **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store of the same addresses, `Agree2`; or, for four channel operations, a fact of B's own step function), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.",
         "- **`assumed`**: C runtime / OS primitive without a Phase B model; recorded in the ledger and the premises the same way.",
         "",
         "| function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |",
