@@ -23,12 +23,28 @@ $ `stdlib/std/fs.nu`
     ( nurl_print label ) ( nurl_print `: ` ) ( nurl_print ? v `yes` `no` ) ( nurl_print `\n` )
 }
 
-// Does the connection an open of `path` gets hold the TEMP table `x`?
-@ sees_temp s path → b {
+// How many TEMP tables `x` the connection an open of `path` gets holds:
+// 1 the one a last handle made (that connection again), 0 none (another
+// connection); -1 the open failed, -2 the query did.
+@ temp_x s path → i {
     ?? ( sqlite_open_pooled path ) {
-        T db → { ?? ( sqlite_exec db `SELECT 1 FROM temp.x` ) { T _ → { ^ T } F _ → { ^ F } } }
-        F _ → { ^ F }
+        F _ → { ^ -1 }
+        T db → {
+            ?? ( sqlite_prepare db `SELECT count(*) FROM sqlite_temp_master WHERE name = 'x'` ) {
+                F _ → { ^ -2 }
+                T q → {
+                    ?? ( sqlite_step q ) {
+                        T has → { ? has { ^ ( sqlite_column_int q 0 ) } { ^ -2 } }
+                        F _ → { ^ -2 }
+                    }
+                }
+            }
+        }
     }
+}
+
+@ show_i s label i v → v {
+    ( nurl_print label ) ( nurl_print `: ` ) ( nurl_print ( nurl_str_int v ) ) ( nurl_print `\n` )
 }
 
 // A TEMP table `x` on a pooled connection to `path`; then `tail` (e.g. a
@@ -53,17 +69,27 @@ $ `stdlib/std/fs.nu`
     ( sqlite_pool_close_all )
 
     ( show `made` ( make_temp ( string_data p ) `` ) )
-    ( show `the next open gets the same connection` ( sees_temp ( string_data p ) ) )
+    ( show_i `the next open gets the same connection (1)` ( temp_x ( string_data p ) ) )
 
     ( sqlite_pool_close_all )
-    ( show `after close_all a new one` ! ( sees_temp ( string_data p ) ) )
+    ( show_i `after close_all a new one (0)` ( temp_x ( string_data p ) ) )
 
     ( sqlite_pool_close_all )
     ( show `made, a transaction left open` ( make_temp ( string_data p ) `BEGIN` ) )
-    ( show `that connection was closed, not pooled` ! ( sees_temp ( string_data p ) ) )
+    ( show_i `that connection was closed, not pooled (0)` ( temp_x ( string_data p ) ) )
+
+    // A file renamed over the path is another file under the same name: an
+    // open gets a connection to it, not the pooled one to the old file.
+    ( sqlite_pool_close_all )
+    ( show `made on the first file` ( make_temp ( string_data p ) `` ) )
+    : String q ( tmp_path `nurl_sqlite_pooled_other.db` )
+    : !v IoErr _dq ( file_delete ( string_data q ) )
+    ?? ( sqlite_open ( string_data q ) ) { T dbq → { : !i SqliteErr _cq ( sqlite_exec dbq `CREATE TABLE y (b)` ) } F _ → {} }
+    : !v IoErr _rn ( fs_rename ( string_data q ) ( string_data p ) )
+    ( show_i `a file renamed over the path: a new connection (0)` ( temp_x ( string_data p ) ) )
 
     ( show `:memory: made` ( make_temp `:memory:` `` ) )
-    ( show `:memory: is never pooled` ! ( sees_temp `:memory:` ) )
+    ( show_i `:memory: is never pooled (0)` ( temp_x `:memory:` ) )
 
     // A relative name is kept under the file it means when opened: after a
     // chdir, the same name is another file and gets another connection.
@@ -72,11 +98,11 @@ $ `stdlib/std/fs.nu`
         T home → {
             : !v IoErr _c1 ( env_chdir ( string_data ( env_temp_dir ) ) )
             ( show `relative made` ( make_temp `nurl_sqlite_pooled_rel.db` `` ) )
-            ( show `the same name, the same directory: reused` ( sees_temp `nurl_sqlite_pooled_rel.db` ) )
+            ( show_i `the same name, the same directory: reused (1)` ( temp_x `nurl_sqlite_pooled_rel.db` ) )
             : String sub ( tmp_path `nurl_sqlite_pooled_dir` )
             : !v IoErr _m ( dir_create ( string_data sub ) )
             : !v IoErr _c2 ( env_chdir ( string_data sub ) )
-            ( show `the same name after a chdir: another file` ! ( sees_temp `nurl_sqlite_pooled_rel.db` ) )
+            ( show_i `the same name after a chdir: another file (0)` ( temp_x `nurl_sqlite_pooled_rel.db` ) )
             ( sqlite_pool_close_all )
             : !v IoErr _d1 ( file_delete `nurl_sqlite_pooled_rel.db` )
             : !v IoErr _c3 ( env_chdir ( string_data home ) )
