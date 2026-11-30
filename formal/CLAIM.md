@@ -608,8 +608,16 @@ the LLVM / C11 memory model rather than redefining it.
   control block in its write footprint and its buffer too, or allocated
   it, or the control block is fresh. So the write flag of an entry where no
   bit of the map changes (a node rewritten in its owner's tree, `takeB`) is
-  checked: marked a read, the proof fails. A read of other shared state (a
-  block's payload lent by `arc_get`) is still read off the rule by hand. The theorem found five kinds of access the footprint lacked (an
+  checked: marked a read, the proof fails. And what a step reads of a
+  frozen payload (an `arc` block's or a string literal's) is tied to the
+  step too (`A3/PayRead.lean`): `A3.Step.rep` says that if the step's
+  block footprint `A3.BTouch` does not hold a block, changing that block's
+  payload (and every share's copy of it) leaves the step a step, to the
+  same outcome. `BTouch` holds `arc_get`'s block, a `Vec` or a view's
+  element read through a borrow into a payload, a global's read, the
+  crossing checks' reach and a lock scope's give-back. No step writes a
+  frozen payload while its block lives (`A2.Step.blk`), so those reads race
+  with nothing. The theorem found five kinds of access the footprint lacked (an
   element taken through a borrow, `Stmt.takeB`; a decrement; a `Vec`'s
   buffer where a rule asks that it be live; an `Atomic` operation's
   operands; what an assignment drops, read after its right-hand side), each
