@@ -115,6 +115,28 @@ tys=$(grep -cE '^ty	' "$WORK/a.core")
 if [ "$tys" -gt 5 ]; then note "the types are listed" "ok ($tys)"; else bad "the types are listed" "found $tys"; fi
 if grep -qE '^ty	%Shape	.*	V	3	Circle	1	double	Rect	2	double	double	Named	1	%String$' "$WORK/a.core"; then note "an enum's variants and payloads" "ok"; else bad "an enum's variants and payloads" "no such ty line"; fi
 
+# A module global set at start by a function: the binary calls the function
+# before `main`, where no statement of the IR shows a call. The IR says so
+# in an `init` record each, in the order they run (AGORA-1068); a global
+# with no initialiser function has none.
+cat > "$WORK/g.nu" <<'EOF'
+$ `stdlib/std/channel.nu`
+
+@ first → ( Channel i ) { ^ ( chan_new [i] ) }
+@ second → ( Channel i ) { ^ ( chan_new [i] ) }
+
+: i plain 0
+: ( Channel i ) g_a ( first )
+: ( Channel i ) g_b ( second )
+
+@ main → i { ^ plain }
+EOF
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --emit-core "$WORK/g.nu") > "$WORK/g.core" 2> "$WORK/g.err"
+inits=$(grep -E '^init	' "$WORK/g.core" | cut -f2,3,4 | tr '\t\n' ' ;')
+if [ "$inits" = "g_a first %Channel__i64;g_b second %Channel__i64;" ]; then note "a global set at start: its init record, in order" "ok"
+else bad "a global set at start: its init record, in order" "got '$inits' $(head -3 "$WORK/g.err")"; fi
+if ! grep -qE '^init	' "$WORK/a.core"; then note "no init record without such a global" "ok"; else bad "no init record without such a global" "found one"; fi
+
 # Nothing is left opaque.
 fns=$(grep -cE '^fn	' "$WORK/a.core")
 if [ "$fns" -gt 10 ] && ! grep -qE '(^| )opaque ' "$WORK/a.core" && ! grep -q '^core' "$WORK/a.err"; then

@@ -10,6 +10,7 @@
 //   ty    <type> <class> <drops> <base> A <n> <type>… F <n> (<field> <type>)… V <n> (<variant> <n> <type>…)…
 //   virt  <virtual callee> <impl function>…
 //   sum   <function> <parameters> (<key>=<words>)…
+//   init  <global> <function> <type>
 //
 // One reader for every tool that reads the IR (the certificate's
 // translator, tolean.nu, first). It keeps what the text says and decides
@@ -108,6 +109,16 @@ $ `stdlib/std/hashmap.nu`
     ( Vec String ) impls
 }
 
+// A global set at start (`init`): the function of no arguments the entry
+// point calls before `main` to make its value. Code the binary runs that no
+// statement shows (AGORA-1068): a reader that takes the program to be what
+// `main` reaches must ask this list first.
+: CoreInit {
+    String global
+    String func
+    String ty
+}
+
 : CoreIR {
     ( Vec CoreFn ) fns
     ( Vec CoreTy ) tys
@@ -115,6 +126,8 @@ $ `stdlib/std/hashmap.nu`
     ( Vec CoreVirt ) virts
     ( HashMap String i ) ty_of
     ( HashMap String i ) sum_of
+    // the globals set at start, in the order their functions run
+    ( Vec CoreInit ) inits
     // the informative columns that were not integers (each read as 0, a
     // value block as -1): a reader that relies on them refuses the IR
     // when this is not empty (`core_read_strict`)
@@ -495,8 +508,8 @@ $ `stdlib/std/hashmap.nu`
 }
 
 // The kind of line t[a, z) by its first tab-separated column, read in
-// place: 1 `endfn`, 2 `fn`, 3 `v`, 4 `sum`, 5 `ty`, 6 `virt`, 0 any other
-// (a statement).
+// place: 1 `endfn`, 2 `fn`, 3 `v`, 4 `sum`, 5 `ty`, 6 `virt`, 7 `init`, 0 any
+// other (a statement).
 @ __cr_head ( Slice u ) t i a i z → i {
     : ~ i e a
     ~ & < e z != ( slice_byte t e ) 9 { = e + e 1 }
@@ -510,7 +523,10 @@ $ `stdlib/std/hashmap.nu`
         ^ 0
     } {}
     ? == n 3 { ^ ? & & == c0 115 == c1 117 == ( slice_byte t + a 2 ) 109 4 0 } {}
-    ? == n 4 { ^ ? & & & == c0 118 == c1 105 == ( slice_byte t + a 2 ) 114 == ( slice_byte t + a 3 ) 116 6 0 } {}
+    ? == n 4 {
+        ? & & & == c0 118 == c1 105 == ( slice_byte t + a 2 ) 114 == ( slice_byte t + a 3 ) 116 { ^ 6 } {}
+        ^ ? & & & == c0 105 == c1 110 == ( slice_byte t + a 2 ) 105 == ( slice_byte t + a 3 ) 116 7 0
+    } {}
     ? == n 5 {
         ^ ? & & & & == c0 101 == c1 110 == ( slice_byte t + a 2 ) 100 == ( slice_byte t + a 3 ) 102 == ( slice_byte t + a 4 ) 110 1 0
     } {}
@@ -523,6 +539,7 @@ $ `stdlib/std/hashmap.nu`
     : ( Vec CoreTy ) tys ( vec_new [CoreTy] )
     : ( Vec CoreSum ) sums ( vec_new [CoreSum] )
     : ( Vec CoreVirt ) virts ( vec_new [CoreVirt] )
+    : ( Vec CoreInit ) inits ( vec_new [CoreInit] )
     : ( HashMap String i ) ty_of ( map_new [String i] )
     : ( HashMap String i ) sum_of ( map_new [String i] )
     : ( Vec String ) bad ( vec_new [String] )
@@ -586,7 +603,13 @@ $ `stdlib/std/hashmap.nu`
                                     ~ < k ( vec_len [String] f ) { ( vec_push [String] impls ( string_from ( __cr_col f k ) ) ) = k + k 1 }
                                     ( vec_push [CoreVirt] virts @ CoreVirt { ( string_from ( __cr_col f 1 ) ) impls } )
                                 } {
-                                    ? in_fn { ( __cr_stmt cur t sa sz ) } {}
+                                    ? & ! in_fn != 0 ( nurl_str_eq f0 `init` ) {
+                                        // (a line cut short names no function: refused, never read as no initialiser)
+                                        ? < ( vec_len [String] f ) 3 { ^ @ !CoreIR String { F ( __cr_bad lno `an init line without its columns` ) } } {}
+                                        ( vec_push [CoreInit] inits @ CoreInit { ( string_from ( __cr_col f 1 ) ) ( string_from ( __cr_col f 2 ) ) ( string_from ( __cr_col f 3 ) ) } )
+                                    } {
+                                        ? in_fn { ( __cr_stmt cur t sa sz ) } {}
+                                    }
                                 }
                             }
                         }
@@ -604,7 +627,7 @@ $ `stdlib/std/hashmap.nu`
         ( string_push_str w ` (no endfn)` )
         ^ @ !CoreIR String { F ( __cr_mal lno ( string_data w ) ) }
     } {}
-    ^ @ !CoreIR String { T @ CoreIR { fns tys sums virts ty_of sum_of bad } }
+    ^ @ !CoreIR String { T @ CoreIR { fns tys sums virts ty_of sum_of inits bad } }
 }
 
 // core_read, refusing as well an IR with an informative column that is

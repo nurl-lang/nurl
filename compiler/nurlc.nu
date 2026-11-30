@@ -26575,11 +26575,38 @@ unsafe @ eng_print_types → v {
     = g_core_ty_n + g_core_ty_n 1
 }
 
+// Is `sn_<op>` a hook of handle `sn`, and the program's own (not the
+// standard library's)? A generic template's hook is recorded with no file:
+// its type's is asked then, as for the drop hook (__libh_hook_own0). A hook
+// with no file at all is taken for the program's own: the answer is what a
+// certificate may not pass over, so it fails closed.
+@ __core_own_op s sn s op → b {
+    ? ! ( __libh_has_op sn op ) { ^ F } {}
+    : s f0 ( nurl_sym_get2 g_vis_syms ( nurl_str_cat3 sn `_` op ) `__src_file` )
+    : s f ? != 0 ( nurl_str_len f0 ) f0 ( nurl_sym_get2 g_vis_syms sn `__src_file` )
+    ? == 0 ( nurl_str_len f ) { ^ T } {}
+    ^ ! ( bck_trusted_file f )
+}
+
+// Is `ty` a handle with a hook of the program's own that the compiler
+// calls where no statement of the IR shows a call: `S_clone` / `S_share`
+// where a value is copied, `S_trace` where the collector walks one,
+// `S_sendck` where one crosses to a thread (the `k` of its `ty` line)? The
+// drop hook is the `d`.
+@ __core_own_hooked s ty → b {
+    ? ! ( __is_libh ty ) { ^ F } {}
+    : s sn ( __libh_base ty )
+    ? == 0 ( nurl_str_len sn ) { ^ F } {}
+    ^ | | | ( __core_own_op sn `clone` ) ( __core_own_op sn `share` ) ( __core_own_op sn `trace` ) ( __core_own_op sn `sendck` )
+}
+
 // Every type the module's IR mentioned, and the types those hold, one a
 // line: `ty`, the type, its binding class (bck_bind_class), whether it has
 // something to release (`1`), whether a copy of it can be made (`c`) and
 // whether dropping it runs code of the program's own that may read the
 // views it holds (`d`),
+// (then `h`, `t`, `z`, and `k`: a handle of the program's own with a copy,
+// share, trace or crossing hook, __core_own_hooked),
 // its base name, then `A` and its type arguments,
 // `F` and its fields (name, type), `V` and its variants (name, payload
 // types). The lists a type has none of are empty.
@@ -26601,6 +26628,10 @@ unsafe @ eng_print_types → v {
         // (a field of it moves whole out of a local struct into a returned
         // literal, zeroed at the source: h264, __lit_moves_whole)
         ( __core_o ? ( __lit_moves_whole ty ) `z` `-` )
+        // (a handle of the program's own with a copy, share, trace or
+        // crossing hook: code the binary runs where a value of the type is
+        // copied, traced or sent, at no call the IR shows, AGORA-1068)
+        ( __core_o ? ( __core_own_hooked ty ) `k` `-` )
         : i c0 ( nurl_str_get ty 0 )
         : b ptr == ( nurl_str_get ty - n 1 ) 42
         ( __core_o `\t` )
@@ -27127,6 +27158,24 @@ unsafe @ __ws_syncd s f i np → s {
     ( nurl_sym_free seen )
 }
 
+// `init`, one line for each global set at start: the global, the function of
+// no arguments that makes its value, and its type, in the order the entry
+// point calls them before `main` (emit_global_inits). The call is code the
+// binary runs that no statement of the IR shows: a reader that follows the
+// program from `main` alone has not seen it (AGORA-1068).
+@ core_print_inits → v {
+    : ~ s rest ( nurl_str_cat g_init_globals `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i semi ( nurl_str_find rest `;` )
+        : s ent ( nurl_str_slice rest 0 semi )
+        = rest ( nurl_str_slice rest + semi 1 - - ( nurl_str_len rest ) semi 1 )
+        ( __core_o `init\t` ) ( __core_o ( str_first_word ent ) )
+        ( __core_o `\t` ) ( __core_o ( str_first_word ( str_skip_word ent ) ) )
+        ( __core_o `\t` ) ( __core_o ( str_skip_word ( str_skip_word ent ) ) )
+        ( __core_o `\n` )
+    }
+}
+
 // The module's IR to stdout, and what was not lowered to stderr.
 unsafe @ core_flush i syms → v {
     ? != 0 g_core_flushed { ^ } {}
@@ -27136,6 +27185,7 @@ unsafe @ core_flush i syms → v {
         ( core_print_virts )
         ( core_print_prims )
         ( core_print_sums syms )
+        ( core_print_inits )
     } {}
     ? != 0 g_eng_on {
         ( eng_main syms )

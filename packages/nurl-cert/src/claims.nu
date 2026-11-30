@@ -106,7 +106,7 @@ $ `words.nu`
 // encodings the term uses (`enc`, cert_enc_ids), AGORA-1029; without it,
 // the translator. Conditional certificates also rest on each `assumed-fn:*`
 // ledger row (`assumed_ids`, AGORA-1033).
-@ cert_claim_premises s prof i k b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec String ) lib_premise_ids b drops → String {
+@ cert_claim_premises s prof i k b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec String ) lib_premise_ids b drops i nunsafe → String {
     : String p ( string_from `lean-kernel claim-definitions` )
     ? elab {
         ( string_push_str p ` core-ir-words` )
@@ -129,6 +129,16 @@ $ `words.nu`
     ? drops { ( string_push_str p ` llvm-path-extractor` ) } {}
     ? != 0 ( nurl_str_eq prof `fast` ) { ( string_push_str p ` lean-compiler` ) } {}
     ? == k 2 { ( string_push_str p ` drf-sc` ) } {}
+    // (the program's own hand-vouched code, one row each: an `unsafe`
+    // function, an `unsafe % Send` / `% Sync`, a claim about a foreign
+    // function. Each row says it backs these claims, AGORA-1068: a claim
+    // about memory holds only if what the program vouches for holds)
+    : ~ i uk 0
+    ~ < uk nunsafe {
+        ( string_push_str p ` unsafe-` )
+        ( string_push_int p + uk 1 )
+        = uk + uk 1
+    }
     : i na ( vec_len [String] assumed_ids )
     : ~ i aj 0
     ~ < aj na {

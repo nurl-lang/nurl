@@ -88,6 +88,35 @@ example : (elabS (irRet [] [] ++
     [["ty", "%X", "1", "0-----", "", "A", "0", "F", "2", "a", "i64", "b", "i64", "V", "0"]])).isSome := by
   decide +kernel
 
+/-! ### Code the binary runs that the term's entry does not (AGORA-1068)
+
+Refused, each beside the neighbour that is in the subset:
+* an `init` line, a global set at start: its initialiser runs before
+  `main`, and the term's entry is `main` alone;
+* an `unsafe` function of the program's own (bit 0 of its header's flags):
+  never translated; with it assumed, the program is elaborated around its
+  stub (`elabIRCond`);
+* a value of a handle type of the program's own with a copy, share, trace
+  or crossing hook, which the compiler calls where the IR shows no call
+  (the `k` of its `ty` line). -/
+example : (elabS (irRet [] [] ++ [["init", "g", "boot", "%Channel__i64"]])).isNone := by decide +kernel
+example : (elabS (irRet [] [])).isSome := by decide +kernel
+
+/-- `main` and a function `peek` whose header has the flags `fl`. -/
+def irPeek (fl : String) : SIR :=
+  [["fn", "peek", "i64", "0", "1", "a.nu", fl, ""],
+   ["scope"], ["ret", "c"], ["end"], ["endfn"]] ++ irRet [] []
+example : (elabS (irPeek "0")).isSome := by decide +kernel
+example : (elabS (irPeek "1")).isNone := by decide +kernel
+/-- (flags that are no number are refused, not read as 0) -/
+example : (elabS (irPeek "x")).isNone := by decide +kernel
+example : (elabLCond (strs (irPeek "1")) [0]).isSome := by decide +kernel
+/-- (a library function's flags say nothing of the program: bit 0 is set
+    for every file of the standard library) -/
+example : (elabS ([["fn", "lib", "i64", "0", "1", "stdlib/core/x.nu", "3", ""],
+    ["scope"], ["ret", "c"], ["end"], ["endfn"]] ++ irRet [] [])).isSome := by decide +kernel
+
+
 /-! ### Witnesses (step 4: buffers) -/
 
 /-- A `main` of variables `vs` and statements `body`, then the lines
@@ -740,6 +769,20 @@ example : (elabS (irDW "drop__" "1-----" "i64" [] [] [])).isNone := by decide +k
 example : (elabS (irDW "drop__%W" "1-----" "i64" [] [] [])).isNone := by decide +kernel
 example : (elabS (irDW "drop__V" dW "i64" [] [] [])).isNone := by decide +kernel
 example : (elabS (irDW "drop__V" "1-----" "i64" [] [] [])).isSome := by decide +kernel
+
+/-- A type whose `ty` line's drops say `k` (a handle of the program's own
+    with a copy, share, trace or crossing hook): a function with a value
+    of it is refused, as one of a type with a destructor the translation
+    does not see is; without the `k` the same program is in the subset.
+    And a `k` type with a `drop__` of the program's, which nurlc never
+    prints, is refused whole, not read as the destructor type. -/
+example : (elabS (irDW "other" "1c----k" "i64" [] [] [])).isNone := by decide +kernel
+example : (elabS (irDW "other" "1c-----" "i64" [] [] [])).isSome := by decide +kernel
+example : (elabS (irDW "drop__W" "1-d---k" "i64" [] [] [])).isNone := by decide +kernel
+example : (elabS (irDW "drop__W" "1-d----" "i64" [] [] [])).isSome := by decide +kernel
+/-- (the type on a line nothing uses refuses nothing) -/
+example : (elabS (irRet [] [] ++ [["ty", "%X", "0", "1c----k", "X", "A", "0", "F", "1", "a", "i64", "V", "0"]])).isSome := by
+  decide +kernel
 
 /-- (step 9) A `ty` line whose drops say `d` for a type no value of the
     program has (a library's, as `stdlib/std/channel.nu` brings) leaves the

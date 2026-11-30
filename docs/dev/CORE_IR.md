@@ -54,6 +54,7 @@ endfn
 ty    <type> <class> <drops> <base> A <n> <type arguments> F <n> (<field> <type>)… V <n> (<variant> <payloads> <type>…)…
 virt  <virtual callee> <impl function>…
 sum   <function> <parameters> (<key>=<words>)…
+init  <global> <function> <type>
 ```
 
 - `v` flags: 1 mutable, 2 `inout`, 4 `sink`, 8 a capture taken by pointer,
@@ -90,9 +91,23 @@ sum   <function> <parameters> (<key>=<words>)…
   whether a copy of it can be made (`c` after it, `-` if not), whether
   its drop may read the views it holds (`d`: a `% Drop` of the program's
   own, MEMORY.md §2.14), whether its copy is a share of one object (`h`)
-  that two threads may use at once (`t`, MEMORY.md §6.5), and its layout.
+  that two threads may use at once (`t`, MEMORY.md §6.5), whether a field
+  of it moves whole into a returned literal (`z`), whether it is a handle
+  of the program's own with a copy, share, trace or crossing hook (`k`:
+  `S_clone`, `S_share`, `S_trace` or `S_sendck` beside its `S_drop`, in a
+  file that is not the standard library's; the compiler calls the hook
+  where a value is copied, traced or sent, at no call the IR shows, so a
+  reader that follows the program by its calls must know the type,
+  AGORA-1068), and its layout. The flags are seven letters, each its own
+  or `-`.
 - `virt` lists, for each `dyn` method the IR calls (`m__dyn__Trait`), the
   impl functions the call may run.
+- `init` lists, in the order they run, the module globals set at start by
+  a function (`: ( Channel i ) g ( make )`): the binary's `main` calls
+  `<function>` and stores its result in `<global>` before the program's
+  `main` runs (`emit_global_inits`). No statement of the IR shows that
+  call, so a reader that takes `main` as the entry must read these lines
+  too: nurl-cert refuses a program with one (AGORA-1068).
 - `sum` lists what the fused walk's own summaries hold for a function once
   every one is final: the tables of
   [COMPILER_INTERNALS.md](COMPILER_INTERNALS.md) ("escape analysis") by

@@ -1526,7 +1526,7 @@ open A2 C
         : String st ?? ( vec_get [String] statuses k ) { T x → ( string_clone x ) F → ( string_from `open` ) }
         : ( Vec String ) ax ?? ( vec_get [( Vec String )] axioms k ) { T x → ( vec_clone [String] x ) F → ( vec_new [String] ) }
         : String why ? ( nc_is st `open` ) ( string_clone reason ) ( string_new )
-        : String prem ( cert_claim_premises prof k elab enc assumed_ids lib_premise_ids drops )
+        : String prem ( cert_claim_premises prof k elab enc assumed_ids lib_premise_ids drops ( vec_len [String] unsafe_rows ) )
         : s eff ( cert_m_effective_status ( string_data st ) bin_agg )
         ( json_arr_push cl ( __ct_claim_m ( cert_claim_id k ) ( cert_claim_lean k ) ( string_data st ) bin_agg eff
         ( cert_claim_sentence threads cond k ) ( cert_claim_sentence_fi threads cond k ) ( string_data why ) ax ( string_data prem ) ) )

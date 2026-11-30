@@ -983,6 +983,22 @@ $ `summaries.nu`
         = f + f 1
     }
     ( __vf_check t == 0 ( string_len bad ) `every member is the schema's, with its required fields and value types` ( string_data bad ) )
+    // (the ledger's `unsafe-<n>` rows, counted: the M claims and N.cap name
+    // each in their premises)
+    : ~ i nus 0
+    : ~ i qu 0
+    : ~ b moreu T
+    ~ moreu {
+        : String lik ( __vf_path `ledger.` qu `.id` )
+        ?? ( json_get m ( string_data lik ) ) {
+            T ij → {
+                : String id ( string_from ( json_as_str ij ) )
+                ? & ( string_starts_with id `unsafe-` ) ! ( nc_is id `unsafe-report` ) { = nus + nus 1 } {}
+                = qu + qu 1
+            }
+            F → { = moreu F }
+        }
+    }
     // the claims: the template's, in its order
     : i nc ( cert_claim_count threads )
     : ~ b claims_ok T
@@ -990,7 +1006,7 @@ $ `summaries.nu`
     ~ <= c nc {
         : s id ? == c nc `M.unsafe` ( cert_claim_id c )
         : s lean ? == c nc `` ( cert_claim_lean c )
-        : String prem_c ( cert_claim_premises prof c elab enc assumed_ids lib_premise_ids drops )
+        : String prem_c ( cert_claim_premises prof c elab enc assumed_ids lib_premise_ids drops nus )
         : s prem ? == c nc `unsafe-report` ( string_data prem_c )
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.id` ) ) ) id ) { = claims_ok F } {}
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.lean` ) ) ) lean ) { = claims_ok F } {}
@@ -1011,20 +1027,6 @@ $ `summaries.nu`
     : i nk + nc 1
     ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nk `.id` ) ) ) `N.cap` ) { = claims_ok F } {}
     ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nk `.lean` ) ) ) `Cert.n_cap` ) { = claims_ok F } {}
-    : ~ i nus 0
-    : ~ i qu 0
-    : ~ b moreu T
-    ~ moreu {
-        : String lik ( __vf_path `ledger.` qu `.id` )
-        ?? ( json_get m ( string_data lik ) ) {
-            T ij → {
-                : String id ( string_from ( json_as_str ij ) )
-                ? & ( string_starts_with id `unsafe-` ) ! ( nc_is id `unsafe-report` ) { = nus + nus 1 } {}
-                = qu + qu 1
-            }
-            F → { = moreu F }
-        }
-    }
     : String kprem ( cert_caps_premises prof caps elab enc nus assumed_ids )
     : String kpk ( __vf_path `claims.` nk `.premises` )
     : ( Vec String ) khave ?? ( json_get m ( string_data kpk ) ) { T j → ( __vf_strs j ) F → ( vec_new [String] ) }

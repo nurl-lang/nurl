@@ -671,6 +671,8 @@ lib_case stmt_v_kind_9 false "$LF" "$LV" "v 0 9 0 0 1" "endfn" "${MAIN[@]}"
 lib_case flags_x false "$LF" "v${T}0${T}0${T}0${T}x${T}1${T}-1${T}x${T}i64" "endfn" "${MAIN[@]}"
 lib_case v_short false "$LF" "v${T}0${T}0${T}0${T}0" "endfn" "${MAIN[@]}"
 lib_case np_empty false "fn${T}libf${T}i64${T}${T}1${T}stdlib/core/x.nu${T}0${T}" "$LV" "endfn" "${MAIN[@]}"
+lib_case fn_flags_x true "fn${T}libf${T}i64${T}1${T}1${T}stdlib/core/x.nu${T}x${T}" "$LV" "ret v0" "endfn" "${MAIN[@]}"
+lib_case fn_flags_none true "fn${T}libf${T}i64${T}1${T}1${T}stdlib/core/x.nu" "$LV" "ret v0" "endfn" "${MAIN[@]}"
 lib_case nested false "$LF" "$LV" "fn${T}q${T}i64${T}0${T}1${T}q.nu${T}0${T}" "endfn" "${MAIN[@]}"
 lib_case in_main false "${MAIN[0]}" "$LF" "$LV" "endfn" "ret c" "endfn"
 lib_case unclosed false "${MAIN[@]}" "$LF" "$LV" "ret v0"
@@ -678,8 +680,8 @@ if grep -q "$(python3 -c 'print("0x1" + b"libf"[::-1].hex())')" "$TMP/l_clean.wo
 else ok "a library function the reader reads is left out of the words"; fi
 have=$(cd "$ROOT/formal" && lake env lean "$TMP/l.lean" 2>&1); lrc=$?
 nl=$(printf '%s\n' "$have" | awk 'NF == 4 && $2 == $3 && $3 == $4' | wc -l)
-if [ "$lrc" = 0 ] && [ "$nl" = 11 ] && [ "$(printf '%s\n' "$have" | wc -l)" = 11 ]; then
-    ok "the reader accepts the words of each library case as it accepts its every line (11 cases)"
+if [ "$lrc" = 0 ] && [ "$nl" = 13 ] && [ "$(printf '%s\n' "$have" | wc -l)" = 13 ]; then
+    ok "the reader accepts the words of each library case as it accepts its every line (13 cases)"
 else bad "the reader accepts the words of each library case as it accepts its every line (lean rc $lrc)"; printf '%s\n' "$have" | head -20 | sed 's/^/        /'; fi
 
 echo "== 2e. a sum line is left out of the words only outside every function"
@@ -2064,6 +2066,148 @@ else
         expect_fail "B.bind tamper: Program.ll changed, not replayed" "B.bind: re-compiling Program.ll reproduces hashes.object byte for byte: not replayed" --binary "$BB/vpl"
     fi
 fi
+
+echo "== 3i. code the binary runs that the term's entry does not (AGORA-1068)"
+# The term's entry is `main`.  A global's initialiser runs before it, a
+# type's own hook runs where codegen copies or shares a value, and an
+# `unsafe` function is raw memory the model does not describe: none of them
+# may end as `proved` in a certificate that says nothing of them.
+RB="$TMP/runs_before"; mkdir -p "$RB"
+cat > "$RB/init.nu" <<'EOF3'
+$ `stdlib/std/channel.nu`
+
+@ boot → ( Channel i ) {
+    ( nurl_println `runs before main` )
+    ^ ( chan_new [i] )
+}
+
+: ( Channel i ) g_ch ( boot )
+
+@ main → i { ^ 0 }
+EOF3
+"$C" certify "$RB/init.nu" "${CA[@]}" --out "$RB/init.cert" > "$RB/init.out" 2>&1; irc=$?
+"$NURLC" --emit-core "$RB/init.nu" > "$RB/init.core" 2>/dev/null
+if [ "$irc" = 2 ] && grep -q "the global g_ch is set at start by boot, which runs before main" "$RB/init.out" \
+    && grep -q "^init${T}g_ch${T}boot${T}" "$RB/init.core"; then
+    ok "a global set at start by a function: the core IR says so (init), and the program is unsupported, not accepted"
+else bad "a global's start-up initialiser is refused (rc=$irc)"; head -5 "$RB/init.out"; fi
+
+cat > "$RB/peek.nu" <<'EOF3'
+unsafe @ peek i a → i { ^ a }
+
+@ main → i { ^ ( peek 0 ) }
+EOF3
+"$C" certify "$RB/peek.nu" "${CA[@]}" --out "$RB/peek.cert" > "$RB/peek.out" 2>&1; prc=$?
+"$C" verify "$RB/peek.cert" --formal "$ROOT/formal" > "$RB/peek.ver" 2>&1; pvrc=$?
+if [ "$prc" = 0 ] && [ "$pvrc" = 0 ] && grep -q "M.safe assumed" "$RB/peek.out" \
+    && grep -q "term: Cert.elab" "$RB/peek.out" \
+    && python3 - "$RB/peek.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f for f in m["coverage"]["functions"]}
+cl = {c["id"]: c for c in m["claims"]}
+ok = (st["peek"]["status"] == "unsupported" and "an unsafe function" in st["peek"]["reason"]
+      and st["main"]["status"] == "proved"
+      and all(cl[k]["status"] == "assumed" and "unsafe-1" in cl[k]["premises"]
+              and "assumed-fn:peek" in cl[k]["premises"] for k in ("M.safe", "M.leak", "N.cap")))
+sys.exit(0 if ok else 1)
+EOF3
+then ok "an unsafe function is assumed, never proved: M.safe, M.leak and N.cap rest on its unsafe row and its stub; verifies"
+else bad "an unsafe function is assumed, not proved (prc=$prc pvrc=$pvrc)"; head -20 "$RB/peek.out"; grep FAIL "$RB/peek.ver" | head; fi
+
+# ... and the premise cannot be taken off the claim
+cp -r "$RB/peek.cert" "$RB/peek_t.cert"
+python3 - "$RB/peek_t.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+for c in m["claims"]:
+    if c["id"] == "M.safe": c["premises"].remove("unsafe-1")
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+"$C" verify "$RB/peek_t.cert" --formal "$ROOT/formal" > "$RB/peek_t.ver" 2>&1; ptrc=$?
+if [ "$ptrc" != 0 ] && grep -q "FAIL  the claims are the template's" "$RB/peek_t.ver"; then
+    ok "M.safe without its unsafe row among the premises does not verify"
+else bad "a dropped unsafe premise is caught (rc=$ptrc)"; fi
+
+cat > "$RB/hook.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+
+: X { ( Vec i ) v }
+
+@ X_drop sink X x → v {}
+
+@ X_clone X x → X {
+    ( nurl_println `clone hook ran` )
+    : ( Vec i ) w ( vec_new [i] )
+    ^ @ X { w }
+}
+
+@ main → i {
+    : ( Vec i ) b ( vec_new [i] )
+    : X a @ X { b }
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/hook.nu" "${CA[@]}" --out "$RB/hook.cert" > "$RB/hook.out" 2>&1; hrc=$?
+"$NURLC" --emit-core "$RB/hook.nu" > "$RB/hook.core" 2>/dev/null
+if [ "$hrc" = 2 ] && grep -q "type %X, a handle of the program's own: a hook of it (copy, share, trace or crossing) runs where the core IR shows no call" "$RB/hook.out" \
+    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
+    ok "a program's own handle with a copy hook: its ty line says so (k), the library's does not, and a function with a value of it is unsupported"
+else bad "an own handle's hook is refused (rc=$hrc)"; head -5 "$RB/hook.out"; fi
+
+# A handle's drop hook that does something runs at every release of a value
+# of the type: the type's `ty` line says `d`, and with no destructor of the
+# term's (`drop__X`) a function with a value of it is not translated.
+cat > "$RB/drophook.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+
+: X { ( Vec i ) v }
+
+@ X_drop sink X x → v {
+    ( nurl_println `drop hook ran` )
+}
+
+@ main → i {
+    : ( Vec i ) b ( vec_new [i] )
+    : X a @ X { b }
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/drophook.nu" "${CA[@]}" --out "$RB/drophook.cert" > "$RB/drophook.out" 2>&1; drc=$?
+if [ "$drc" = 2 ] && grep -q "type %X, with a destructor A2's translation does not see" "$RB/drophook.out"; then
+    ok "a program's own handle whose drop hook does something is unsupported: the hook runs at each release"
+else bad "an own handle's drop hook is refused (rc=$drc)"; head -5 "$RB/drophook.out"; fi
+
+# Standard input is a descriptor too: a program that reads it through
+# `fdopen ( 0 )` reaches the class `fd.std`, and N.cap does not say it never
+# reads standard input.
+cat > "$RB/stdin.nu" <<'EOF3'
+$ `stdlib/std/bufio.nu`
+
+@ first_len → i {
+    : BufReader r ( bufreader_stdin )
+    : ?String l ( bufreader_read_line r )
+    : i n ?? l { T s → ( string_len s ) F → 0 }
+    ( bufreader_close r )
+    ^ n
+}
+
+@ main → i { ^ ( first_len ) }
+EOF3
+"$C" certify "$RB/stdin.nu" "${CA[@]}" --out "$RB/stdin.cert" > "$RB/stdin.out" 2>&1; src=$?
+if [ "$src" = 0 ] && python3 - "$RB/stdin.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+cl = {c["id"]: c for c in m["claims"]}
+en = cl["N.cap"]["sentence"]["en"]
+can, never = en.split(" It never: ") if " It never: " in en else (en, "")
+classes = [c["class"] for c in m["capabilities"]["classes"]]
+ok = ("fd.std" in classes and "a descriptor by its number" in can
+      and "standard input" not in never and "standard output" not in never)
+sys.exit(0 if ok else 1)
+EOF3
+then ok "reading standard input by its descriptor is the class fd.std: N.cap does not say the program never reads it"
+else bad "N.cap with fd.std (rc=$src)"; head -10 "$RB/stdin.out"; fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
