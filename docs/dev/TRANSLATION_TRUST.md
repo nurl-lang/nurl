@@ -109,10 +109,10 @@ encoding is a ledger row with a design note. The decisions:
 | options → `sum int t` (not an option of raw text, `{ i1, i8* }`: a raw string held in a value is a view, AGORA-1045); structs → nested `prod`, one field = the field | layout-free shapes | design note (shapes only, no ownership choice) |
 | results `!T E` (`{ i1, T, E }`) → `sum E T`, the error (`F`) the first variant; a match's payloads `.getr` / `.getl`; an enum whose variants carry only numbers and that has no destructor (`IoErr`, `NetErr`, `ThreadErr`) → `.int`, its tag; a result's literal is not translated (its type with an integer `E` reads like an option's), nor a result holding raw text (`i8*`, a view, as in a struct field) | layout-free shapes; an enum of numbers holds no memory | design note (shapes only, no ownership choice; AGORA-1044) + kernel witnesses, `formal/C/ResultWitness.lean`: the match typed, a payload's view read after the result moved refused |
 | destructor types → `.dtor f u`, a one-field struct padded with an int | `% Drop` runs `f` at the end of every value | design note + A2-drop's theorems |
-| closures → `.fn [σ] .any`; captures by name vs in the environment (`CORE_VF_ENVOWN`), mode `inp` / `(.inout .drop)` | a capture by name is a dependency on the binding (MEMORY.md §2.11) | ledger row (the mode choice is precision, the code is checked against it, but by-name vs by-value is meaning) |
+| closures → `.fn [σ] .any`; captures by name vs in the environment (`CORE_VF_ENVOWN`, or a binding of the function's own that every literal moves in, AGORA-994: never raw text, whose pointer codegen copies, AGORA-1076), mode `inp` / `(.inout .drop)` | a capture by name is a dependency on the binding (MEMORY.md §2.11) | ledger row (the mode choice is precision, the code is checked against it, but by-name vs by-value is meaning) |
 | a spawned closure → an interface of class `.send`; the spawn → A3's spawn-only `letcall` of a wrapper `[(.sink, .fn [m] .send)] → .int` that calls it; the join → a read; `Thread` / `ThreadErr` → `.int`; `!T E` → `sum E T` | a spawn moves the closure to a new thread; its captures are held by value (no view, no name, no destructor value); `thread_spawn_owned` always succeeds | ledger row: the spawn's failure path is outside the model; the closure is moved, where nurlc copies its environment (a reuse after the spawn is unsupported, not refused) |
 | channels → `lk (prod (vec A) int)`; `Channel_share` → `lockClone`; a channel bound from another binding → a move | A3.4's channel; one owner per handle (nurlc) | design note, `Ty.ChanOf` |
-| `sink=` / `keeps=` summaries → `sink` | the callee owns what nurlc's caller does not drop (AGORA-994) | ledger row: it reads the walk's summary, which is nurlc's |
+| `sink=` / `keeps=` summaries → `sink`; a fresh raw string (a temporary an owning call made) handed to a parameter the callee keeps or lets escape and does not take as a `sink` → `unsupported` | the callee owns what nurlc's caller does not drop (AGORA-994); a kept fresh raw string is owned by nothing and released by nothing (nurlc's `resolve_owned_strings_kept` refuses it), which A2 cannot say (AGORA-1076) | ledger row: it reads the walk's summary, which is nurlc's |
 | a borrowed result (`rviews`) → `(.slice .int)` + `lends` | the result views its parameters | ledger row: it reads the walk's summary |
 | a mutable cursor → a borrow; a loop element → `.view` / `.sat` | AGORA-994's families | ledger row; AGORA-1009 changes these |
 | a `Vec` or `String` parameter the function does not take, or a `: ~` cursor over one (bound once, never given another value), named in a literal the function does not hand back as it is → a fresh `Vec` that a loop gives a copy of its elements (`.new`, then `.at` and `.push` per element; a `Vec` element copied in its turn), bound around the statement inside its temporaries (`t.cpv`, `C.Elab.fieldVarS`) | nurlc copies it there (`fld_param_copy`, `__cursor_lent_local`, agora #824): the literal owns its copy and the caller keeps its value. A literal marked `CORE_VF_AGGLEND` is read as copied only where a call takes it in the same statement (check.py's `lit_lendcopy`). The copy's contents are the source's, so the model's runs include the program's | ledger row: which literal nurlc copies is read from the IR's shape (the literal's temporary handed back or not, the cursor's one binding), not from a flag codegen sets; the kernel builds the same term (`elabIR`, AGORA-1009) |
@@ -705,6 +705,16 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
     those modes, as A2's `Implements` asks; the outHolds are the pairs
     whose holder is `inout` and whose source is read only or `inout`, past
     the receiver (`__holds_of`, `holdsOf`);
+  - (AGORA-1054) a closure's lending captures (`__lend_caps`, `lendCaps`):
+    a capture flagged `CORE_VF_ENVOWN`, a String or a `Vec` of numbers,
+    that every literal of the code takes from a parameter of its function
+    the function does not take as `sink`. nurlc's environment holds the
+    parameter's handle and never copies or releases it
+    (`__capture_lends`), so the code reads the capture as a `.slice`, the
+    literal packs `.view` of the parameter, and a function that returns
+    the closure holds that view (`rholds`: each parameter its summary's
+    `retclo` names, `__rholds`, `retHolds`). The flag alone does not mean
+    the environment owns a copy;
   - (AGORA-1054) any function's `outHolds`: its summary's `vholds` pairs
     `h>k` (parameter `h` may be left holding a view in what `k` is), each
     as `(h, k, .view)` where `h` is `inout` and `k` read only or `inout`,

@@ -2272,7 +2272,7 @@ Skills: skills lists your organisation's playbooks; skill name=X reads one. Some
     ?? ( ag_note_get st ( string_data project ) ( string_data key ) ) {
         F _ → { ^ ( __ag_no_note st project key now ) }
         T n → {
-            ( ag_note_touch st ( string_data . n project ) ( string_data . n key ) now )
+            ( ag_note_touch st ( string_data . n project ) ( string_data . n key ) . n touched now )
             : Json o ( _ag_note_json n T )
             : String t ( string_new )
             ( __ag_note_ref t ( string_data . n project ) ( string_data . n key ) )

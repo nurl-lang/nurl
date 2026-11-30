@@ -85,9 +85,9 @@ $ `stdlib/core/box.nu`
 // `sqlite3 *` and `sqlite3_stmt *` travel as `*u`. The out-pointers
 // sqlite3_open* / sqlite3_prepare_v2 write are `inout` locals.
 
-& `sqlite3` @ sqlite3_open s filename inout *u out_db → i
+& `sqlite3` @ sqlite3_open in s filename inout *u out_db → i
 
-& `sqlite3` @ sqlite3_open_v2 s filename inout *u out_db i flags s vfs → i
+& `sqlite3` @ sqlite3_open_v2 in s filename inout *u out_db i flags in s vfs → i
 
 & `sqlite3` @ sqlite3_close *u db → i
 
@@ -95,7 +95,7 @@ $ `stdlib/core/box.nu`
 
 & `sqlite3` @ sqlite3_busy_timeout *u db i ms → i
 
-& `sqlite3` @ sqlite3_exec *u db s sql *u cb *u data *u out_err → i
+& `sqlite3` @ sqlite3_exec *u db in s sql *u cb *u data *u out_err → i
 
 & `sqlite3` @ sqlite3_prepare_v2 *u db s sql i n inout *u out_stmt *u tail → i
 

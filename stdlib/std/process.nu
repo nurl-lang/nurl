@@ -563,7 +563,7 @@ raw : __CProcResult { i res }
 // Run a shell pipeline via /bin/sh -c (or cmd.exe /c on Windows).
 // Convenient for one-liners with quoting / redirection / pipes that
 // would otherwise need awkward argv handling.
-& `c` @ nurl_proc_run_shell s command → i
+& `c` @ nurl_proc_run_shell in s command → i
 
 @ process_run_shell s sh_cmd → !Output ProcessErr {
     ? == ( posix_const `O_NONBLOCK` ) -1 {

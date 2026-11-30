@@ -44,7 +44,7 @@ $ `stdlib/std/mlkem.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/tls_verify.nu`
 
-& `libc` @ nurl_tcp_connect s host i port → i
+& `libc` @ nurl_tcp_connect in s host i port → i
 
 & `c` @ nurl_monotonic_ns → i
 

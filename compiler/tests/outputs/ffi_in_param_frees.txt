@@ -1,0 +1,7 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+found=1000
+kept through memchr=0
+kept through a stdlib wrapper=0

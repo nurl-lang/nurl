@@ -452,7 +452,7 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 // of nurlpkg should fall back to copying.
 & `c` @ symlink in s target in s linkpath → i32
 
-& `c` @ nurl_hard_link s target s linkpath → i32
+& `c` @ nurl_hard_link in s target in s linkpath → i32
 
 // A hard link: `linkpath` names the same file `target` does (link(2);
 // CreateHardLinkA on Windows).
@@ -1079,9 +1079,9 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
 // and _commit on Windows). Both return 0 on success, -1 on failure.
 & `c` @ nurl_file_sync *v h → i
 
-& `c` @ nurl_dir_sync s path → i
+& `c` @ nurl_dir_sync in s path → i
 
-& `c` @ nurl_file_truncate s path i len → i
+& `c` @ nurl_file_truncate in s path i len → i
 
 // Flush AND fsync: return only once the bytes are on the storage device.
 //
@@ -1153,7 +1153,7 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
 
 // The runtime maps POSIX rename and Windows replace-in-place to one atomic
 // publication boundary. It never unlinks the old destination before success.
-& `c` @ nurl_fs_rename s oldp s newp → i32
+& `c` @ nurl_fs_rename in s oldp in s newp → i32
 
 & `c` @ nurl_fs_tempdir *u template → i32
 

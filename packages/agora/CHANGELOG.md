@@ -1,5 +1,28 @@
 # Changelog
 
+## [Unreleased]
+
+### Performance
+
+- **A read-only call writes nothing** (AGORA-920). Every MCP call used to
+  add its usage row, and every `note` read its `touched`, in a write
+  transaction of their own. Signed in, those transactions queued on the
+  organisation file's single writer, and a busy timeout dropped the
+  count.
+  - Usage counts are gathered in memory per file and written in one
+    transaction every 5 seconds, when the server or a stdio process stops,
+    and before the Usage tab reads them, so what is read is exact. Every
+    flush passes one gate, so none returns while another thread's batch is
+    still in flight. A write that fails goes back for the next flush, and a
+    crash loses at most the last few seconds of counts.
+  - A note read writes `touched` only when the stored value is an hour old
+    or more, as `seen` is throttled, and then at once, so the expiry sweep
+    of any process sharing the file sees it. Expiry is in whole days.
+  - Measured on a local server (4 workers, 8 clients, read-only MCP
+    calls): 300 `whoami` calls no longer change the file (`PRAGMA
+    data_version`), throughput is up 10–20 %, and the usage totals match
+    the calls exactly.
+
 ## [0.9.0] — 2026-11-19
 
 ### Added
