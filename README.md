@@ -6,6 +6,8 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/gist/Hindurable/b2b5641328d23097048eef22bcac4a2d/nurl.ipynb)
 
+[![Sponsored by CodeRabbit](webdocs/public/graphics/sponsors/coderabbit-badge.svg)](https://www.coderabbit.ai)
+
 ---
 
 ## Why NURL?
@@ -287,6 +289,14 @@ nurl/
 
 **NURL** = **N**eural **U**nified **R**epresentation **L**anguage. File
 extension: `.nu`.
+
+---
+
+## Sponsors
+
+NURL development is sponsored by [CodeRabbit](https://www.coderabbit.ai). Thank you!
+
+[![Sponsored by CodeRabbit](webdocs/public/graphics/sponsors/coderabbit-badge.svg)](https://www.coderabbit.ai)
 
 ---
 
