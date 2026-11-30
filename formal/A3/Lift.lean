@@ -161,6 +161,7 @@ theorem EvalR.lift {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
   | getr hy => exact EvalR.getr hy
   | takel hy => exact EvalR.takel hy
   | taker hy => exact EvalR.taker hy
+  | takeS hy => exact EvalR.takeS hy
   | pack h1 => exact EvalR.pack (TakeVal.lift h1 a2)
   | arcNew h1 hfr => exact EvalR.arcNew (TakeVal.lift h1 a2) hfr
   | lockNew h1 hfr hck => exact EvalR.lockNew (TakeVal.lift h1 a2) hfr hck
@@ -201,6 +202,7 @@ theorem EvalR.liftP {m : Mem} {r : Rhs} (h : EvalR m r .panic) (a2 : Nat → Boo
   | getrP hy => exact EvalR.getrP hy
   | takelP hy => exact EvalR.takelP hy
   | takerP hy => exact EvalR.takerP hy
+  | takeSP hy => exact EvalR.takeSP hy
   | globP hg => exact EvalR.globP hg
   | lockRestoreP hy hk => exact EvalR.lockRestoreP hy hk
   | lockRestoreHeld hy hk htk => exact EvalR.lockRestoreHeld hy hk htk

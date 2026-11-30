@@ -338,6 +338,10 @@ $ `coreir.nu`
     ( Vec i ) spawned
     // per program function: why its spawns are not translated ("" none)
     ( Vec String ) serr
+    // AGORA-1054: per program function, whether it is a run-once closure's
+    // code (`__take_scan`), and the closure values (core ids) that hold one
+    ( Vec b ) takec
+    ( Vec ( Vec i ) ) takev
 }
 
 // What the translation changes as it goes: the closure interfaces and the
@@ -659,6 +663,14 @@ $ `coreir.nu`
 // one (clo_list holds it as `send:` + ty).
 @ __clo_index_send inout TlSt t s ty → i {
     : String k ( __f1 `send:%` ty )
+    ^ ( __clo_index t ( string_data k ) )
+}
+
+// The interface index of closure type `ty` of a run-once closure
+// (AGORA-1054): an interface of its own, whose receiver is `inout
+// .replace` (clo_list holds it as `take:` + ty).
+@ __clo_index_take inout TlSt t s ty → i {
+    : String k ( __f1 `take:%` ty )
     ^ ( __clo_index t ( string_data k ) )
 }
 
@@ -1204,6 +1216,21 @@ $ `coreir.nu`
 // vlean: variable `k`'s A2 type: a raw string that holds a view is a slice.
 @ __vlean TlMod m inout TlSt t i k → !String String {
     : s ty ( __vty m . t p k )
+    // AGORA-1054: a run-once closure's value is of its interface's type
+    ? ( __in ( vec_at [( Vec i )] . m takev . t p ) k ) {
+        : ( Vec String ) tsig ( vec_new [String] )
+        : b tclo \ ( __clo_sig ty tsig )
+        ? tclo {
+            : i tns ( vec_len [String] tsig )
+            : ~ i tj 0
+            ~ < tj tns {
+                : String _x \ ( __lean_ty m t ( string_data ( vec_at [String] tsig tj ) ) )
+                = tj + tj 1
+            }
+            : i tci ( __clo_index_take t ty )
+            ^ @ !String String { T ( __f1 `(.fn [%] .any)` ( string_data ( __ns tci ) ) ) }
+        } {}
+    } {}
     ? & ( __eq ty `i8*` ) ( __in . t views k ) { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
     ? & . m threaded ( __in ( vec_at [( Vec i )] . m sendv . t p ) k ) {
         // A3: a closure value a spawn takes is of class `send` (its
@@ -2714,6 +2741,11 @@ $ `coreir.nu`
         = j + j 1
     }
     : i x ( __xf t x0 )
+    // AGORA-1054: a run-once closure's environment is handed over to its
+    // code (`callcE`), which takes the capture out of it
+    ? ( __in ( vec_at [( Vec i )] . m takev p ) ( __pint_from c0 1 ) ) {
+        ^ @ !String String { T ( __f4 `(.callcE % % 0 [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns c ) ) ( string_data zs ) rest ) }
+    } {}
     ^ @ !String String { T ( __f5 `(.callc % % 0 % [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns c ) ) ( string_data ( __ns sigma ) ) ( string_data zs ) rest ) }
 }
 
@@ -2819,7 +2851,15 @@ $ `coreir.nu`
             = y acc
         }
     }
-    : String env ( __env_ty tys )
+    : ~ String env ( __env_ty tys )
+    // AGORA-1054: a run-once closure's environment is `some` of its capture
+    ? ( vec_at [b] . m takec q ) {
+        ? | != nc 1 > nn 0 { ^ @ !String String { F ( __u m p `a run-once closure whose capture is not its environment` ) } } {}
+        : i yo ( __fresh t )
+        ( __pre_add pre yo ( string_data ( __f1 `.inr .int %` ( string_data ( __ns y ) ) ) ) )
+        = y yo
+        = env ( __f1 `(.sum .int %)` ( string_data env ) )
+    } {}
     ^ @ !String String { T ( __f5 `.pack [%] % [%] % [%]` ( string_data ( __ns q ) ) ( string_data env ) ( string_data ( __ns sigma ) )
         ( string_data ( __ns y ) ) ( string_data cs ) ) }
 }
@@ -3635,6 +3675,11 @@ $ `coreir.nu`
     : ( Vec i ) caps ( vec_clone [i] . t caps )
     : i n ( vec_len [i] caps )
     ? == n 0 { ^ @ !String String { T ( string_from inner ) } } {}
+    // AGORA-1054: a run-once closure's capture is taken out of its
+    // environment (`take`, which panics where it was taken already)
+    ? & == n 1 ( vec_at [b] . m takec . t p ) {
+        ^ ( __ok ( __f2 `(.letv % (.take 0) %)` ( string_data ( __ns ( __var t ( vec_at [i] caps 0 ) ) ) ) inner ) )
+    } {}
     ? == n 1 {
         : String tk \ ( __take m t ( vec_at [i] caps 0 ) 0 )
         ^ ( __ok ( __f3 `(.letv % (%) %)` ( string_data ( __ns ( __var t ( vec_at [i] caps 0 ) ) ) ) ( string_data tk ) inner ) )
@@ -3983,7 +4028,14 @@ $ `coreir.nu`
             ( vec_push [String] ets ct )
             = j + j 1
         }
-        ( string_push_str params ( string_data ( __f1 `(.inp, %)` ( string_data ( __env_ty ets ) ) ) ) )
+        // (AGORA-1054: a run-once closure's environment is an option of its
+        // capture, handed over `inout .replace`)
+        ? ( vec_at [b] . m takec p ) {
+            ? != ( vec_len [String] ets ) 1 { ^ @ !String String { F ( __u m p `a run-once closure whose capture is not its environment` ) } } {}
+            ( string_push_str params ( string_data ( __f1 `((.inout .replace), (.sum .int %))` ( string_data ( vec_at [String] ets 0 ) ) ) ) )
+        } {
+            ( string_push_str params ( string_data ( __f1 `(.inp, %)` ( string_data ( __env_ty ets ) ) ) ) )
+        }
         : ( Vec i ) prms ( vec_clone [i] . t prms )
         : i npr ( vec_len [i] prms )
         = j 0
@@ -4377,6 +4429,112 @@ $ `coreir.nu`
     ^ threaded
 }
 
+// AGORA-1054: run-once closures. A closure whose code takes its one
+// capture over (CORE_VF_TAKEN, 64: the body gives it away and marks it
+// taken in its environment, and a later use panics, `__clo_taken_check`)
+// is A2's package of an option, `inr` of the capture: its code takes the
+// environment `inout .replace` and the capture out of it (`take`, which
+// panics on `none`, as the mark's check does) where nurlc gives it away.
+// The first cut: that one capture, read once, in the body's first
+// statement, so taking it at the top of the body is taking it there.
+@ __take_codes TlMod m → ( Vec b ) {
+    : ( Vec b ) out ( vec_new [b] )
+    : i nf ( vec_len [i] . m prog )
+    : ~ i p 0
+    ~ < p nf {
+        ( vec_push [b] out ( __take_code m p ) )
+        = p + p 1
+    }
+    ^ out
+}
+
+@ __take_code TlMod m i p → b {
+    ? ! ( __sw ( __name m p ) `__closure_` ) { ^ F } {}
+    : ( Vec i ) ids ( __ids_sorted m p )
+    : ~ i cap -1
+    : ~ i ncap 0
+    : ~ i j 0
+    ~ < j ( vec_len [i] ids ) {
+        ? == ( __vkind m p ( vec_at [i] ids j ) ) 3 { = cap ( vec_at [i] ids j ) = ncap + ncap 1 } {}
+        = j + j 1
+    }
+    ? | != ncap 1 == 0 & ( __vflags m p cap ) 64 { ^ F } {}
+    // (read once, in the first statement past the scopes and line marks)
+    : i nl ( __nl m p )
+    : ~ i uses 0
+    : ~ i first -1
+    : ~ i l 0
+    ~ < l nl {
+        : s w0 ( __wd m p l 0 )
+        ? & < first 0 ! | | ( __eq w0 `scope` ) ( __eq w0 `line` ) ( __eq w0 `end` ) { = first l } {}
+        : i nw ( __nw m p l )
+        : ~ i k 1
+        ~ < k nw {
+            ? ( __is_v ( __wd m p l k ) cap ) {
+                = uses + uses 1
+                ? != l first { ^ F } {}
+            } {}
+            = k + k 1
+        }
+        = l + l 1
+    }
+    ^ == uses 1
+}
+
+// The closure values of each function that hold a run-once closure: the
+// literal's binding, and the `use` copies that move it on (none given
+// another value: such a chain is not marked, and its literal not typed).
+@ __take_vals TlMod m → ( Vec ( Vec i ) ) {
+    : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
+    : i nf ( vec_len [i] . m prog )
+    : ~ i p 0
+    ~ < p nf {
+        : ( Vec i ) tv ( vec_new [i] )
+        : i nl ( __nl m p )
+        : ~ i l 0
+        ~ < l nl {
+            ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
+                : i q ( __mget . m names ( __wd m p l 3 ) )
+                ? & >= q 0 ( vec_at [b] . m takec q ) {
+                    : i v0 ( __pidx ( __wd m p l 1 ) )
+                    ? >= v0 0 { ( vec_push [i] tv v0 ) } {}
+                } {}
+            } {}
+            = l + l 1
+        }
+        // (its `use` copies, to a fixed point)
+        : ~ b more T
+        ~ more {
+            = more F
+            = l 0
+            ~ < l nl {
+                ? & & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) {
+                    : i src ( __pidx ( string_data ( __from ( __wd m p l 3 ) 1 ) ) )
+                    : i dst ( __pidx ( __wd m p l 1 ) )
+                    ? & & ( __in tv src ) >= dst 0 ! ( __in tv dst ) { ( vec_push [i] tv dst ) = more T } {}
+                } {}
+                = l + l 1
+            }
+        }
+        // (none given another value)
+        : ~ b assigned F
+        = l 0
+        ~ < l nl {
+            ? & >= ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `assign` ) {
+                : ~ i q 0
+                ~ < q ( vec_len [i] tv ) {
+                    ? ( __is_v ( __wd m p l 1 ) ( vec_at [i] tv q ) ) { = assigned T } {}
+                    = q + q 1
+                }
+            } {}
+            = l + l 1
+        }
+        ? assigned { ( vec_push [( Vec i )] out ( vec_new [i] ) ) } { ( vec_push [( Vec i )] out tv ) }
+        = p + p 1
+    }
+    ^ out
+}
+
 // `@W<j>@` → wrapper j's index, base + j.
 @ __subst_wrappers s text i base → String {
     : ( Slice u ) t ( slice_of_str text )
@@ -4645,7 +4803,7 @@ $ `coreir.nu`
     // are known: a module made again from another's fields copies the whole
     // core IR, which took a quarter of a large program's translation and two
     // more copies of the IR in memory (AGORA-1049)
-    : ~ TlMod mm @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) }
+    : ~ TlMod mm @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) }
     : ( Vec ( Vec i ) ) moved ( __moved_caps mm )
     = . mm moved moved
     : ( Vec ( Vec i ) ) sendv ( vec_new [( Vec i )] )
@@ -4658,6 +4816,10 @@ $ `coreir.nu`
     = . mm sendc sendc
     = . mm spawned spawned
     = . mm serr serr
+    : ( Vec b ) takec ( __take_codes mm )
+    = . mm takec takec
+    : ( Vec ( Vec i ) ) takev ( __take_vals mm )
+    = . mm takev takev
     : ( Vec i ) wsig ( vec_new [i] )
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
@@ -4738,11 +4900,14 @@ $ `coreir.nu`
         : String key ( string_clone ( vec_at [String] . t clo_list kc ) )
         // (`send:` + a type: its interface at class `send`, A3)
         : b send ( __sw ( string_data key ) `send:` )
-        : String ty ? send ( __from ( string_data key ) 5 ) ( string_clone key )
+        // (`take:` + a type: a run-once closure's, which takes the
+        // receiver `inout .replace`, AGORA-1054)
+        : b takes ( __sw ( string_data key ) `take:` )
+        : String ty ? | send takes ( __from ( string_data key ) 5 ) ( string_clone key )
         : ( Vec String ) sig ( vec_new [String] )
         : b _c \ ( __clo_sig ( string_data ty ) sig )
         : i sigma + nfn kc
-        : String ps ( __f2 `(.inp, (.fn [%] %))` ( string_data ( __ns sigma ) ) ? send `.send` `.any` )
+        : String ps ( __f3 `(%, (.fn [%] %))` ? takes `(.inout .replace)` `.inp` ( string_data ( __ns sigma ) ) ? send `.send` `.any` )
         : i ns ( vec_len [String] sig )
         : ~ i j 1
         ~ < j ns {

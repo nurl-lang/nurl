@@ -273,6 +273,10 @@ theorem EvalR.keys {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
   | taker hy =>
     have hT := hk.st _ _ _ hy
     cases hT with | inr h1 => exact ⟨hk.set _ (fun _ h => by cases h), h1⟩
+  | takeS hy =>
+    -- AGORA-1054: the payload is the option's; `y` keeps `inl 0`
+    have hT := hk.st _ _ _ hy
+    cases hT with | inr h1 => exact ⟨hk.set _ (fun _ h => by cases h; exact .inl .int), h1⟩
   | pack h1 => obtain ⟨hk1, hv1, hn1, _⟩ := hk.takeVal h1; exact ⟨hk1, .pkg (by rw [hn1]; exact hv1)⟩
   | arcNew h1 _ =>
     obtain ⟨hk1, hv1, hn1, _⟩ := hk.takeVal h1

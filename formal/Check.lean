@@ -1251,3 +1251,7 @@ example :
 -- an inner loop left at once after the outer element is cleared (C/TailWitness.lean, AGORA-1055)
 #print axioms C.TailWitness.leftAtOnce_typed
 #print axioms C.TailWitness.goesOn_refused
+-- a run-once closure: its code takes the capture out of its environment, an option (C/TakeSWitness.lean, AGORA-1054)
+#print axioms C.TakeSWitness.once_typed
+#print axioms C.TakeSWitness.once_entry_ok
+#print axioms C.TakeSWitness.lent_refused

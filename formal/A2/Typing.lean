@@ -1290,6 +1290,18 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
       RhsT Γ F (.take y) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
+  /-- AGORA-1054: a take out of `y`'s place, an option (`.sum .int b`) that
+      may be replaced (an owner, or an `inout .replace` parameter: a run-once
+      closure's environment, handed to its code): the payload moves out, as
+      `taker`'s does, to what `compE` makes of it; `y` is killed as a replace
+      kills it, with `take`'s `NoPin` and `DtorSafe`, and keeps `none`: its
+      entry stays live and holds nothing.  The payload holds no view, so
+      what `y` held is empty wherever a call places it. -/
+  | takeS {y : Var} {E : Entry} {b : Ty} :
+      Γ y = some E → E.live = true → E.ty = .sum .int b → b.holdsView = false → canDo E.mode .replace →
+      E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      RhsT Γ F (.take y) (compE E b)
+        (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
 
 /-! ### Calls -/
 
@@ -1373,6 +1385,7 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | @lockTake _ _ t => unfold lockE; split <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
   | lockRestore => exact ⟨Or.inr rfl, rfl⟩
   | take => exact ⟨Or.inl rfl, rfl⟩
+  | @takeS _ _ b => cases b <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
 
 /-- What the summary pair `(j, k)` means at this call.  An integer argument
     lends nothing.  (AGORA-374: a call speaks of what it lends in the four

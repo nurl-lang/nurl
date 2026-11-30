@@ -154,6 +154,10 @@ theorem _root_.A2.EvalR.cellSt {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : 
     · exact CellAt.of_st rfl hc
   | takel _ => exact CellAt.set_none hc
   | taker _ => exact CellAt.set_none hc
+  | takeS _ =>
+    rcases CellAt.set hc with ⟨w, hw, hs⟩ | hc
+    · cases hw; cases hs with | inl h => cases h
+    · exact hc
   | pop hy _ _ =>
     rcases CellAt.set hc with ⟨w, hw, hs⟩ | hc
     · cases hw
@@ -430,6 +434,7 @@ theorem _root_.A2.EvalR.cellKeep {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h 
   | getr _ => exact CellKeep.setVal x _ hn hst (fun h => nomatch h) (fun _ _ h => h)
   | takel hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy (Sub.inl hs)) (fun _ _ h => h)
   | taker hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy (Sub.inr hs)) (fun _ _ h => h)
+  | takeS hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy (Sub.inr hs)) (fun _ _ h => h)
   | pack h1 =>
     exact CellKeep.setVal x _ hn hst (fun _ _ hs => by cases hs with | pkg hs => exact h1.cell.1 hs)
       (fun _ _ h => LockHolds.of_blk (TakeVal.blk h1) h)
