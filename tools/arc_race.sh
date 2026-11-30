@@ -20,7 +20,8 @@
 #  Usage:  tools/arc_race.sh
 #  Env:    CLANG            the C compiler (default: clang)
 #          ARC_RACE_ROUNDS  rounds of the optimised run (default 1000000)
-#          ARC_RACE_TSAN    rounds under TSan (default 100000; 0 skips it)
+#          ARC_RACE_TSAN    rounds under TSan (default 100000; 0 skips it,
+#                           for a machine with no ThreadSanitizer runtime)
 # ============================================================
 set -u
 cd "$(dirname "$0")/.."
@@ -48,6 +49,6 @@ if [ "$TSAN_ROUNDS" != 0 ]; then
         fi
         echo "arc_race (ThreadSanitizer): $(tail -1 "$WORK/tsan.out" | sed 's/^arc_race: //')"
     else
-        echo "arc_race: ThreadSanitizer build not available here, skipped"
+        echo "FAIL: could not build the ThreadSanitizer harness (ARC_RACE_TSAN=0 runs without it):"; tail -20 "$WORK/tsan.err"; exit 1
     fi
 fi

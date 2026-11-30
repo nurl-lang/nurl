@@ -10490,11 +10490,12 @@ long long nurl_rc_share(void *p) {
 long long nurl_rc_release(void *p) {
     if (!p) return 0;
     long long *c = (long long *)p;
+    /* (the builtin on every target, Windows too: a seq_cst load is a plain
+     * load instruction, where a volatile read is ordered by nothing) */
+    if (__atomic_load_n(c, __ATOMIC_SEQ_CST) == 1) return 1;
 #ifdef _WIN32
-    if (*(volatile long long *)c == 1) { MemoryBarrier(); return 1; }
     return (long long)InterlockedExchangeAdd64((volatile LONG64*)c, -1) == 1;
 #else
-    if (__atomic_load_n(c, __ATOMIC_SEQ_CST) == 1) return 1;
     return __atomic_sub_fetch(c, 1, __ATOMIC_SEQ_CST) <= 0;
 #endif
 }
@@ -10531,7 +10532,7 @@ long long nurl_rc_release(void *p) {
 
 /* (the builtin on every target, Windows too: a seq_cst load is a plain
  * load instruction there, where the Interlocked spelling of one is a
- * locked compare-and-swap) */
+ * locked compare-and-swap and a volatile read is ordered by nothing) */
 static inline long long nurl__arc_load(long long *c) {
     return __atomic_load_n(c, __ATOMIC_SEQ_CST);
 }

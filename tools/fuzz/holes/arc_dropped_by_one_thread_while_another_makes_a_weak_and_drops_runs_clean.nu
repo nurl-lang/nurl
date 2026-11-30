@@ -60,7 +60,8 @@ $ `stdlib/std/atomic.nu`
             ( chan_close [( Arc Pay )] ch )
             ( thread_join t )
         }
-        F _ → {}
+        // (no worker, no race run: not a clean result)
+        F _ → { ( atomic_store bad 1 ) }
     }
     ^ ( atomic_load bad )
 }

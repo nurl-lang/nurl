@@ -11,22 +11,30 @@ public import B.Rc
 `count` is the number of strong handles. `weak` is the number of `ArcWeak`
 handles, plus one held by the strong handles together. The last strong
 handle drops the value and gives up that one, and whoever takes `weak` to
-zero frees the block. `nurl_arc_release` answers 0 when other strong
-handles remain, 1 for the last strong handle of a block a `Weak` was made
-of (it then releases the strong handles' share of `weak`, which frees the
-block when no `Weak` is left), and 2 for the only owner of a block no
-`Weak` was ever made of, which frees it at once. `arc_weak_upgrade` takes
+zero frees the block. `nurl_arc_release` answers 2 where its loads find
+the caller the only owner of a block no `Weak` was ever made of: it frees
+the block at once. Otherwise it decrements, and answers 0 when other
+strong handles remain and 1 when that decrement was the last, whatever
+the block's history (a `Weak` was made of it, or other handles were
+being released beside this one): the caller then releases the strong
+handles' share of `weak`, which frees the block when no `Weak` is left. `arc_weak_upgrade` takes
 a strong handle only while `count > 0` (`nurl_atomic_i64_inc_if_live`).
 
 The model runs that code on the provenance heap, one operation at a time:
 it is the specification, what each operation does as a whole. The runtime
 does a release in several atomic instructions with a decision between
 them, and other threads run between any two. `B/ArcSteps.lean` is the
-machine with every instruction a step and the operations interleaved
-freely: it proves the decision (`B.arc_sole`), that no instruction touches
-a freed block, one drop and one free, for every interleaving, and that
-between operations the two words are what `ArcInv` says here
-(`B.arc_quiescent`, AGORA-1065). The handles held are
+machine with those instructions as steps and the operations interleaved
+freely (a compare-and-swap loop is its round that succeeds: the rounds
+that fail, and the load before them, change nothing and decide nothing).
+It proves the decision (`B.arc_sole`), that no instruction touches a freed
+block, and at most one drop and one free, for every interleaving. These
+are safety statements: a run may stop anywhere. Where no operation is in
+flight, the two words, the value's presence and the block's allocation
+are what `ArcInv` says here (`B.arc_quiescent`, AGORA-1065): the two
+models agree on those facts at quiescent states. No theorem relates a run
+of that machine to an operation of this one step by step (which value an
+`arcDrop` hands out is this file's alone). The handles held are
 two lists of block ids, strong and weak. The invariant `ArcInv` says a
 block a handle names is live, its counts are the handles (plus the one
 shared weak), and it holds its value exactly while a strong handle names

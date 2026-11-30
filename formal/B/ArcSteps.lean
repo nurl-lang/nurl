@@ -10,8 +10,12 @@ public import B.Arc
 `B/Arc.lean` and `B/Rc.lean` run each library operation as one step. In the
 runtime a release is several instructions with a decision between them, and
 other threads run between any two of them. This file is the machine of one
-block with every atomic instruction a step of its own, any number of
-threads, and the operations of `stdlib/std/arc.nu` interleaved freely:
+block with those instructions as steps, any number of threads, and the
+operations of `stdlib/std/arc.nu` interleaved freely. A step is an
+instruction that changes a word or decides what its operation does next.
+A compare-and-swap loop (`nurl_arc_downgrade`, the upgrade) is one step,
+its round that succeeds: the rounds that fail and the load before them
+change nothing and decide nothing, so they are not steps here.
 
 * `nurl_arc_share` (`arc_clone`): one `fetch_add` on the count;
 * `nurl_arc_downgrade` (`arc_downgrade`): one compare-and-swap on the weak
@@ -56,15 +60,23 @@ block (`ArcSt.init_inv`) and so of every state a run reaches
 * `arc_step_live`: no step is taken on a freed block, so no instruction of
   any operation reads or writes freed memory, and the block is freed once;
 * `arc_get_live`: while a strong handle is at rest the value is there;
-* `arc_drop_once`: the value is dropped once, and by the holder that took
-  the last strong handle away;
+* `arc_drop_once`: the value is dropped at most once, and a step that
+  drops it is the holder's that took the last strong handle away;
 * `arc_freed_iff`: the block is freed exactly when no handle and no
-  operation is left, so it does not leak either;
+  operation is left: never under a holder, and no state has it allocated
+  with nobody holding it;
 * `arc_quiescent`: with no operation in flight the two words are what
   `ArcInv` says of them (`count` the strong handles, `weak` the `Weak`s plus
-  one while a strong handle is left), and the value is there exactly while
-  a strong handle is. `B/Arc.lean`'s one-step operations are the
-  specification; this machine refines it at every quiescent state.
+  one while a strong handle is left), the value is there exactly while a
+  strong handle is, and the block is allocated exactly while a handle is.
+
+These are safety statements about every state a run reaches. A run may
+stop anywhere: nothing here says an operation in flight finishes (a
+release that was answered is still a holder, and the block stays
+allocated under it). And `arc_quiescent` is agreement between the two
+models on those facts at quiescent states, not a step-by-step refinement:
+no theorem relates a run of this machine to `B/Arc.lean`'s operations and
+what they return.
 
 `RcSt` is the same for `rcbox` (`nurl_rc_share`, `nurl_rc_release`: a count
 and no `Weak`), whose release decides on one load as well.
@@ -330,8 +342,9 @@ theorem arc_freed_iff {s : ArcSt} (hi : s.Inv) : s.frees = 1 ↔ s.holders = 0 :
     `count` is the strong handles, `weak` the `Weak`s plus one while a
     strong handle is left, the value is there exactly while a strong handle
     is, and the block is allocated exactly while a handle of either kind
-    is. The one-step operations of `B/Arc.lean` are what the runs of this
-    machine come to between operations. -/
+    is. On these facts this machine and the one-step model of `B/Arc.lean`
+    agree at every quiescent state (no step-by-step refinement of that
+    model's operations is claimed). -/
 theorem arc_quiescent {s : ArcSt} (hi : s.Inv) (hq : s.flying = 0) :
     (s.frees = 0 ↔ 0 < s.hs + s.ws) ∧
     (s.frees = 0 → s.cnt = s.hs ∧ s.weak = s.ws + (if 0 < s.hs then 1 else 0) ∧

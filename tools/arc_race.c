@@ -11,6 +11,8 @@
  * arc_weak_upgrade, arc_clone), in an order the round number picks, with a
  * delay the round number picks, so the instructions of the releases fall
  * between each other's in every way the scheduler can be made to give.
+ * One block of rounds in four makes no Weak, so the release that answers 2
+ * (the only owner of a block no Weak was made of) runs as well.
  * Nothing is freed: a free is counted. What must hold:
  *   - a holder of a Weak never sees the block freed;
  *   - an upgrade that succeeds finds the value not dropped;
@@ -49,6 +51,8 @@ static struct { long long count, weak; } blk;
 static atomic_llong frees, drops;
 static atomic_llong go, done1, done2;
 static atomic_llong bad_weak, bad_value;
+/* releases answered 2 (the only owner of a block no Weak was made of) */
+static atomic_llong twos;
 static long long rounds = 2000000;
 
 /* __arc_weak_release */
@@ -61,7 +65,7 @@ static void strong_drop(void) {
     long long last = nurl_arc_release(&blk.count);
     if (last != 0) {
         atomic_fetch_add(&drops, 1);
-        if (last == 2) atomic_fetch_add(&frees, 1); else weak_release();
+        if (last == 2) { atomic_fetch_add(&twos, 1); atomic_fetch_add(&frees, 1); } else weak_release();
     }
 }
 
@@ -72,6 +76,10 @@ static void delay(long long n) { for (volatile long long i = 0; i < n; i = i + 1
 /* One owner's round: its strong handle goes, by one of these routes. */
 static void owner(long long k, long long salt) {
     long long how = (k / 64 + salt) % 6;
+    /* One block of rounds in four makes no Weak at all (the drop alone, or
+     * a clone and two drops): only there can a release find the weak word
+     * exactly 1 and answer 2. */
+    if ((k / 64) % 4 == 3) how = ((k + salt) % 2 == 0) ? 0 : 3;
     delay((k + salt * 17) % 48);
     switch (how) {
     case 0:                       /* just the drop */
@@ -155,7 +163,14 @@ int main(int argc, char **argv) {
     }
     pthread_join(t1, 0);
     pthread_join(t2, 0);
-    long long bw = atomic_load(&bad_weak), bv = atomic_load(&bad_value);
+    long long bw = atomic_load(&bad_weak), bv = atomic_load(&bad_value), tw = atomic_load(&twos);
+    /* (a release answers 2 only when it runs alone on its block, which in
+     * a round with no Weak it does unless the three drops fall on each
+     * other: over thousands of such rounds, never is a broken shortcut) */
+    if (rounds >= 4096 && tw == 0) {
+        printf("arc_race: FAIL — %lld rounds and no release answered 2: the shortcut for a block no Weak was made of never ran\n", rounds);
+        return 1;
+    }
     if (bw != 0 || bv != 0 || bad_end != 0) {
         printf("arc_race: FAIL — %lld rounds: freed under a held Weak %lld times, "
                "an upgrade to a dropped value %lld times, "
@@ -163,6 +178,6 @@ int main(int argc, char **argv) {
         return 1;
     }
     printf("arc_race: OK — %lld rounds of three owners, every block freed once and its value dropped once, "
-           "none under a held Weak\n", rounds);
+           "none under a held Weak (%lld releases answered 2)\n", rounds, tw);
     return 0;
 }
