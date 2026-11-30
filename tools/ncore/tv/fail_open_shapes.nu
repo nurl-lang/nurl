@@ -8,12 +8,35 @@ $ `stdlib/core/vec.nu`
 
 : Pair { String a i n }
 : Box1 { String t }
+: Box2 { String t String u }
 
 @ pass sink String s → i { ^ ( string_len s ) }
 
 @ d1 → i {
     : Pair p @ Pair { ( string_from `a heap string the pair owns, long enough` ) 1 }
     ^ ( pass . p a )
+}
+
+@ take sink Pair p → i { ^ . p n }
+
+@ put inout Box2 b sink String s → v { = . b t s }
+
+@ d6 → i {
+    : Pair p @ Pair { ( string_from `a heap string the pair owns, long enough` ) 1 }
+    ^ ( take @ Pair { ( string_clone . p a ) 2 } )
+}
+
+@ take2 sink Box2 b → i { ^ ( string_len . b u ) }
+
+@ d8 → i {
+    : Pair p @ Pair { ( string_from `a heap string the pair owns, long enough` ) 1 }
+    ^ ( take2 @ Box2 { ( string_clone . p a ) ( string_from `a fresh string for the second field, long enough` ) } )
+}
+
+@ d7 → i {
+    : ~ Box2 b @ Box2 { ( string_from `the first field, long enough for the heap` ) ( string_from `the second field, long enough for the heap` ) }
+    ( put b ( string_from `a third string the call stores, long enough` ) )
+    ^ ( string_len . b t )
 }
 
 @ cp String s → String { ^ ( string_clone s ) }
@@ -39,5 +62,5 @@ simd @ d5 i n → i {
 @ main → i {
     : String s ( string_from `the caller's heap string, long enough for sure` )
     : String t ( cp s )
-    ^ + + + + ( d1 ) ( d3 1 ) ( d4 ) ( d5 3 ) ( string_len t )
+    ^ + + + + + + + ( d1 ) ( d6 ) ( d7 ) ( d8 ) ( d3 1 ) ( d4 ) ( d5 3 ) ( string_len t )
 }

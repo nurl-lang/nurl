@@ -1094,6 +1094,18 @@ $ `tv_core.nu`
     ^ ty
 }
 
+// The type of the element an `insertvalue` line puts in: its second
+// operand, `<type> <value>` (`` when the line is not read).
+@ __tv_ins_elt_ty s ls → String {
+    : ( Slice u ) t ( slice_of_str ls )
+    : i n ( slice_len [u] t )
+    : i p ( nurl_str_find ls `insertvalue ` )
+    ? < p 0 { ^ ( string_new ) } {}
+    : ( Vec String ) parts ( ll_split_top t + p 12 n )
+    ? < ( vec_len [String] parts ) 2 { ^ ( string_new ) } {}
+    ^ ( __tv_typed_ty ( string_data ( vec_at [String] parts 1 ) ) )
+}
+
 // The type the call `pc` passes the register `reg` as (`` when it passes it
 // nowhere).
 @ __tv_arg_ty LlCall pc s reg → String {
@@ -1113,14 +1125,25 @@ $ `tv_core.nu`
 // it released, and a use after it reads a released value. The slot is reset
 // (`put`) where the call defines the register again (a loop). -1: `reg` is
 // not a temporary the model can track.
-@ __tv_tmp_slot TvCtx ctx TvPtrInfo pi ( HashMap String i ) vslot_map inout i total_slots ( HashMap String i ) tmp_alias ( Vec String ) tmp_src ( HashMap String i ) tmp_roots inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → i {
+// Is `reg` (through its copies) the result of a call whose summary says it
+// is a fresh owned value?
+@ __tv_is_fresh TvCtx ctx TvPtrInfo pi ( HashMap String i ) tmp_alias ( Vec String ) tmp_src s reg → b {
     : String root ( __tv_tmp_root tmp_alias tmp_src reg )
     : i di ( ll_map_get . pi def_idx ( string_data root ) )
-    ? < di 0 { ^ -1 } {}
+    ? < di 0 { ^ F } {}
     : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
-    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ -1 } {}
+    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
     : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
-    ? ! ( ll_map_has . ctx ret_fresh ( string_data cn ) ) { ^ -1 } {}
+    ^ ( ll_map_has . ctx ret_fresh ( string_data cn ) )
+}
+
+@ __tv_tmp_slot TvCtx ctx TvPtrInfo pi ( HashMap String i ) vslot_map inout i total_slots ( HashMap String i ) tmp_alias ( Vec String ) tmp_src ( HashMap String i ) tmp_roots inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → i {
+    : String root ( __tv_tmp_root tmp_alias tmp_src reg )
+    : i mark ( ll_map_get tmp_roots ( string_data root ) )
+    // (moved into an aggregate, which carries it: no temporary of its own)
+    ? == mark 2 { ^ -1 } {}
+    // (a call's fresh result, or a literal of them: mark 3, or 1 once taken up)
+    ? & ! ( __tv_is_fresh ctx pi tmp_alias tmp_src reg ) & != mark 3 != mark 1 { ^ -1 } {}
     : i vs ( __tv_get_vslot vslot_map total_slots ( string_data root ) abs )
     ( ll_map_set tmp_roots ( string_data root ) 1 )
     ? == ( vec_at [i] . abs sk vs ) SS_EMPTY {
@@ -2704,7 +2727,25 @@ $ `tv_core.nu`
                     } {}
                     // Add `elt` if tracked
                     ? > ( nurl_str_len elt ) 0 {
-                        : i es ( ll_map_get . meta reg_slot elt )
+                        : ~ i es ( ll_map_get . meta reg_slot elt )
+                        // (AGORA-1067) an owning element no slot or aggregate of the
+                        // walk holds. A fresh call result (a temporary not taken up
+                        // yet) moves into the aggregate, which carries it from here:
+                        // it is marked so (`tmp_roots` 2), and a later release or
+                        // hand-on of the register itself finds no temporary to take
+                        // up (`__tv_tmp_slot`) and is refused. Anything else (a part
+                        // of a tracked value, a value of untraced memory) is not
+                        // followed, and a hand-on of the aggregate would hand on its
+                        // tracked members only: refused here.
+                        ? & & & < es 0 ! ( ll_map_has . meta agg_of elt ) ( ll_is_reg elt ) == 0 ( string_len lax_mis ) {
+                            ? ( tv_owns ctx m ( string_data ( __tv_ins_elt_ty ls ) ) ) {
+                                ? ( __tv_is_fresh ctx pinfo tmp_alias tmp_src elt ) {
+                                    ( ll_map_set tmp_roots ( string_data ( __tv_tmp_root tmp_alias tmp_src elt ) ) 2 )
+                                } {
+                                    ^ ( __tv_res_unsup fname `an owned value moved into an aggregate that the walk does not track` )
+                                }
+                            } {}
+                        } {}
                         ? >= es 0 {
                             ? == ( vec_at [i] . abs sk es ) SS_LENT {
                                 ^ ( __tv_res_unsup fname `a borrowed parameter moved into an aggregate` )
@@ -2756,7 +2797,27 @@ $ `tv_core.nu`
                     ? > ( vec_len [i] nlist ) 0 {
                         ( ll_map_set . meta agg_of r ( vec_len [( Vec i )] . meta agg_lists ) )
                         ( vec_push [( Vec i )] . meta agg_lists nlist )
-                    } {}
+                    } {
+                        // (AGORA-1067) a literal no member of which the walk
+                        // tracks, every owning element a fresh call result it
+                        // carries (refused above otherwise), on a constant or on
+                        // such a literal: a fresh value itself, a temporary the
+                        // walk takes up at its first release or hand-on
+                        // (`tmp_roots` 3, __tv_tmp_slot). Where the chain runs
+                        // again (a loop), the temporary starts over.
+                        ? & == 0 ( string_len lax_mis ) | ! ( ll_is_reg base ) == ( ll_map_get tmp_roots base ) 3 {
+                            ? == ( ll_map_get tmp_roots r ) 1 {
+                                : i tvs ( ll_map_get vslot_map r )
+                                : TvOp tput @ TvOp { OP_PUT tvs 0 }
+                                ? ! ( tv_step_abs abs tput ) {
+                                    ^ ( __tv_res_unsup fname `a temporary still owned where its literal is made again` )
+                                } {}
+                                ( vec_push [TvOp] ops tput )
+                                ( ll_map_del . meta reg_slot r )
+                            } {}
+                            ( ll_map_set tmp_roots r 3 )
+                        } {}
+                    }
                     = handled T
                 } {}
             } {}
@@ -2900,6 +2961,16 @@ $ `tv_core.nu`
                                             = owns_sv T
                                         } {}
                                     } {}
+                                } {}
+                                // (AGORA-1067) an owning value whose slot released it or
+                                // handed it on already, stored here: a second hand-on (a
+                                // failing step, a mismatch). A value a slot still holds
+                                // (one the walk releases unconditionally, a closure's
+                                // by-name capture copied into its environment) is a copy
+                                // of the handle, not a hand-on: the frame releases it.
+                                ? & & & & == 0 ( string_len lax_mis ) ! owns_sv >= vs 0 == ( vec_at [i] . abs sk vs ) SS_REL ( tv_owns ctx m ( string_data . ms ty ) ) {
+                                    ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
+                                    ^ ( __tv_res_mis_at fname `an owned value stored into memory after it was released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                 } {}
                                 // (AGORA-1067) an owning value of no slot, aggregate or
                                 // temporary of the walk stored here: its hand-on is not
@@ -3287,7 +3358,11 @@ $ `tv_core.nu`
                     } {}
                     // The call defines a temporary the model tracks again (a
                     // loop): its slot starts over, holding nothing yet.
-                    ? & > ( string_len . pc res ) 0 ( ll_map_has tmp_roots ( string_data . pc res ) ) {
+                    // (one an aggregate carried: the new result is no part of it)
+                    ? & > ( string_len . pc res ) 0 == ( ll_map_get tmp_roots ( string_data . pc res ) ) 2 {
+                        ( ll_map_del tmp_roots ( string_data . pc res ) )
+                    } {}
+                    ? & > ( string_len . pc res ) 0 == ( ll_map_get tmp_roots ( string_data . pc res ) ) 1 {
                         : i tvs ( ll_map_get vslot_map ( string_data . pc res ) )
                         : TvOp tput @ TvOp { OP_PUT tvs 0 }
                         ? ! ( tv_step_abs abs tput ) {
