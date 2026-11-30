@@ -752,7 +752,7 @@ expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's
 # of its own; the checker's context walks skip subtrees that do not name the
 # variable and ask a source statement's `src` once, so the kernel's verdict
 # grows with the body, not with its square; the term's bound is the one its
-# depth asks for (4d + 128). About 2 minutes and 7 GB of Lean, one run.
+# depth asks for (8d + 128). About 2 minutes and 7 GB of Lean, one run.
 L="$P/long"; rm -rf "$L"; mkdir -p "$L"
 awk -v n=3000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) print "    = x + x 1"; print "    ^ x"; print "}" }' > "$L/main.nu"
 ( cd "$L" && "$C" certify main.nu "${CA[@]}" --out "$L/long.cert" > "$L/out" 2>&1 ); lrc=$?
@@ -1982,6 +1982,24 @@ dfresh; edit_manifest 'm["coverage"]["functions"][0]["binary"] = "validated"'
 expect_fail "Phase D tamper: coverage.functions[0].binary edited" "coverage.functions binary statuses match Phase D extraction"
 dfresh; edit_manifest 'm["claims"][0]["binary_status"] = "unsupported"'
 expect_fail "Phase D tamper: claims[0].binary_status edited" "M claims binary_status and effective_status match Phase D"
+# (c2) AGORA-1082: a long `dropCFGs` literal carries the bound Lean's
+# elaborator needs for it, on the definition alone (`set_option … in`:
+# 4 × the literal's commas + 512, past 2000 commas); a short one carries
+# none. The extractor writes the line, so verify makes it again from
+# Program.ll and a bundle with another bound, or without it, is refused
+# before Lean runs.
+J_SRC="$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert"
+jline="$(sed -n 5p "$J_SRC/Drops.lean")"
+jcommas="$(sed -n '/^private def dropCFGs/,/^]$/p' "$J_SRC/Drops.lean" | sed '1d;$d' | tr -cd ',' | wc -c)"
+if [ "$jcommas" -gt 2000 ] && [ "$jline" = "set_option maxRecDepth $((4 * jcommas + 512)) in" ] \
+    && ! grep -q 'maxRecDepth' "$D_SRC/Drops.lean"; then
+    ok "Phase D: a long dropCFGs literal has its bound on the definition, a short one none"
+else bad "Phase D: a long dropCFGs literal's bound (line 5: $jline; commas: $jcommas)"; fi
+jfresh() { rm -rf "$P/w"; cp -r "$J_SRC" "$P/w"; }
+jfresh; sed -i "5s/.*/set_option maxRecDepth $((4 * jcommas + 513)) in/" "$P/w/Drops.lean"; rehash drops_lean "$P/w/Drops.lean"
+expect_fail "Phase D tamper: a long literal's bound changed" "Drops.lean is what the Phase D extractor makes of Program.ll"
+jfresh; sed -i "5d" "$P/w/Drops.lean"; rehash drops_lean "$P/w/Drops.lean"
+expect_fail "Phase D tamper: a long literal's bound dropped" "Drops.lean is what the Phase D extractor makes of Program.ll"
 dfresh; edit_manifest 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "llvm-path-extractor"]'
 expect_fail "Phase D tamper: llvm-path-extractor row dropped from ledger" "the trust ledger is the one certify writes"
 # a row's status is the status of the function it names: rows' names swapped

@@ -1,6 +1,7 @@
 module
 
 public import D.Drops
+public import C.Dedup
 
 @[expose] public section
 
@@ -445,6 +446,603 @@ def checkCFG (n : Nat) (cfg : CFG) (invs : List Abs) : Bool :=
             | some invJ => subAbs post invJ
             | none => false
       | _, _ => false
+
+/-! ## The block step on a tree of slots (AGORA-1082)
+
+`stepAbs` keeps the slots in a list: a read walks to its slot, a write
+rebuilds the list up to it, and `hasOtherGrp` scans every slot with a walk
+for each, so one operation costs the kernel the number of slots (its
+square, for an `off` of the last holder of a group) and a block the number
+of slots times its operations. `stepAbsT` is the same step with the slots
+in a radix tree (`C.CtxT`): a read or a write is the slot number's bit
+length, and the groups the slots carry are a bit set of each subtree
+(`grpsT`), so "does another slot carry `g`" is one bit and a `killGrp`
+passes over the subtrees that do not carry `g`. `stepBlockF_eq` says the
+block step through the tree is `stepBlock`; `checkCFGF` is `checkCFG` with
+it (`checkCFGF_eq`). The model, its invariants and its soundness proof stay
+on the list. -/
+
+open C (CtxT)
+
+/-- The bit of the group a slot state carries. -/
+def grpBit (x : SState) : Nat :=
+  match x.grp? with
+  | some g => 1 <<< g
+  | none => 0
+
+/-- The groups the slots of a tree carry, as a bit set. It is a function of
+    the subtree alone, so the kernel computes it once for each subtree and
+    reuses it while that subtree is part of the state. -/
+def grpsT : CtxT SState → Nat
+  | .empty => 0
+  | .node val l r => (match val with | some x => grpBit x | none => 0) ||| grpsT l ||| grpsT r
+
+theorem grpBit_testBit (x : SState) (g : Nat) : (grpBit x).testBit g = decide (x.grp? = some g) := by
+  unfold grpBit
+  cases hx : x.grp? with
+  | none => simp
+  | some g' => simp [Nat.one_shiftLeft, Nat.testBit_two_pow]
+
+theorem CtxT_get_zero {β : Type} (val : Option β) (l r : CtxT β) : (CtxT.node val l r).get 0 = val := by
+  simp [CtxT.get]
+
+theorem CtxT_get_left {β : Type} (val : Option β) (l r : CtxT β) (k : Nat) :
+    (CtxT.node val l r).get (2 * k + 1) = l.get k := by
+  have h2 : (2 * k + 1) % 2 = 1 := by omega
+  simp [CtxT.get, h2]
+
+theorem CtxT_get_right {β : Type} (val : Option β) (l r : CtxT β) (k : Nat) :
+    (CtxT.node val l r).get (2 * k + 2) = r.get k := by
+  have h2 : (2 * k + 2) % 2 = 0 := by omega
+  have h3 : (2 * k + 1) / 2 = k := by omega
+  simp [CtxT.get, h2, h3]
+
+/-- A group's bit is set exactly when a slot of the tree carries it. -/
+theorem grpsT_testBit (g : Nat) : ∀ T : CtxT SState,
+    (grpsT T).testBit g = true ↔ ∃ k x, T.get k = some x ∧ x.grp? = some g
+  | .empty => by simp [grpsT, CtxT.get]
+  | .node val l r => by
+    simp only [grpsT, Nat.testBit_or, Bool.or_eq_true]
+    rw [grpsT_testBit g l, grpsT_testBit g r]
+    constructor
+    · rintro ((h | ⟨k, x, hk, hx⟩) | ⟨k, x, hk, hx⟩)
+      · cases val with
+        | none => simp at h
+        | some x =>
+          rw [grpBit_testBit] at h
+          exact ⟨0, x, CtxT_get_zero _ _ _, of_decide_eq_true h⟩
+      · exact ⟨2 * k + 1, x, by rw [CtxT_get_left]; exact hk, hx⟩
+      · exact ⟨2 * k + 2, x, by rw [CtxT_get_right]; exact hk, hx⟩
+    · rintro ⟨k, x, hk, hx⟩
+      unfold CtxT.get at hk
+      split at hk
+      · subst hk
+        exact Or.inl (Or.inl (by rw [grpBit_testBit]; exact decide_eq_true hx))
+      · split at hk
+        · exact Or.inl (Or.inr ⟨_, x, hk, hx⟩)
+        · exact Or.inr ⟨_, x, hk, hx⟩
+
+/-- `hasOtherGrp` on the tree: with `s` taken out, is `g`'s bit set? -/
+def hasOtherGrpT (st : CtxT SState) (s g : Nat) : Bool :=
+  (grpsT (st.set s none)).testBit g
+
+/-- `killGrp` on the tree: a subtree that does not carry `g` stays the term
+    it is. -/
+def killGrpT (g : Nat) : CtxT SState → CtxT SState
+  | .empty => .empty
+  | .node val l r =>
+    if (grpsT (.node val l r)).testBit g then
+      .node (val.map fun x => if x.grp? == some g then .rel else x) (killGrpT g l) (killGrpT g r)
+    else .node val l r
+
+theorem killGrpT_get (g : Nat) : ∀ (T : CtxT SState) (k : Nat),
+    (killGrpT g T).get k = (T.get k).map fun x => if x.grp? == some g then .rel else x
+  | .empty, k => by simp [killGrpT, CtxT.get]
+  | .node val l r, k => by
+    unfold killGrpT
+    split
+    · unfold CtxT.get
+      split
+      · rfl
+      · split
+        · exact killGrpT_get g l _
+        · exact killGrpT_get g r _
+    · rename_i hb
+      cases hk : (CtxT.node val l r).get k with
+      | none => rfl
+      | some x =>
+        have hx : x.grp? ≠ some g := fun hx => hb ((grpsT_testBit g _).mpr ⟨k, x, hk, hx⟩)
+        simp [hx]
+
+/-- `killGrpExcept` on the tree. -/
+def killGrpExceptT (st : CtxT SState) (s g : Nat) (ns : SState) : CtxT SState :=
+  (killGrpT g st).set s (some ns)
+
+/-- `canOverwrite` on the tree. -/
+def canOverwriteT (st : CtxT SState) (s : Nat) : Bool :=
+  match st.get s with
+  | some (.live g) => hasOtherGrpT st s g
+  | some (.maybe g _) => hasOtherGrpT st s g
+  | some _ => true
+  | none => false
+
+/-- The abstract state with its slots in a tree. -/
+structure AbsT where
+  n : Nat
+  st : CtxT SState
+  jr : List Slot
+  nextG : Nat
+
+/-- The groups of a list, as a bit set. -/
+def grpMask : List Nat → Nat
+  | [] => 0
+  | g :: gs => (1 <<< g) ||| grpMask gs
+
+theorem grpMask_testBit (g : Nat) : ∀ gs : List Nat, (grpMask gs).testBit g = true ↔ g ∈ gs
+  | [] => by simp [grpMask]
+  | g' :: gs => by
+    simp only [grpMask, Nat.testBit_or, Bool.or_eq_true, List.mem_cons]
+    rw [grpMask_testBit g gs]
+    simp [Nat.one_shiftLeft, Nat.testBit_two_pow, eq_comm]
+
+/-- `panicOK` on the tree: every group a slot carries is one the journal
+    covers, as an inclusion of bit sets. -/
+def panicOKT (t : AbsT) : Bool :=
+  let jrNoRel := t.jr.all fun s =>
+    match t.st.get s with
+    | some .rel => false
+    | some _ => true
+    | none => false
+  let jrGrps := t.jr.filterMap fun s => (t.st.get s).bind SState.grp?
+  let noDupGrp := noDupB jrGrps
+  let allCovered := (grpsT t.st &&& grpMask jrGrps) == grpsT t.st
+  jrNoRel && noDupGrp && allCovered
+
+/-- One abstract step, on the tree: `stepAbs`, case for case. -/
+def stepAbsT (t : AbsT) : JOp → Option AbsT
+  | .new s =>
+    if s < t.n && canOverwriteT t.st s then
+      some ⟨t.n, t.st.set s (some (.live t.nextG)), t.jr, t.nextG + 1⟩
+    else none
+  | .put s =>
+    if s < t.n && canOverwriteT t.st s then
+      some ⟨t.n, t.st.set s (some .empty), t.jr, t.nextG⟩
+    else none
+  | .lent s =>
+    if s < t.n && canOverwriteT t.st s then
+      some ⟨t.n, t.st.set s (some .lent), t.jr, t.nextG⟩
+    else none
+  | .clr s =>
+    match t.st.get s with
+    | some .empty | some .cleared | some .lent => some t
+    | some (.live g) | some (.maybe g _) =>
+      some ⟨t.n, killGrpExceptT t.st s g .cleared, t.jr, t.nextG⟩
+    | _ => none
+  | .sink s =>
+    match t.st.get s with
+    | some (.live g) => some ⟨t.n, killGrpT g t.st, t.jr, t.nextG⟩
+    | _ => none
+  | .copy d s =>
+    if d < t.n && canOverwriteT t.st d then
+      match t.st.get s with
+      | some x => some ⟨t.n, t.st.set d (some x), t.jr, t.nextG⟩
+      | none => none
+    else none
+  | .off s =>
+    match t.st.get s with
+    | some .empty => some t
+    | some .cleared | some .rel | some .lent => some ⟨t.n, t.st.set s (some .cleared), t.jr, t.nextG⟩
+    | some (.live g) | some (.maybe g _) =>
+      if hasOtherGrpT t.st s g then
+        some ⟨t.n, t.st.set s (some .cleared), t.jr, t.nextG⟩
+      else none
+    | none => none
+  | .drop s =>
+    match t.st.get s with
+    | some .empty | some .cleared | some .lent => some t
+    | some (.live g) | some (.maybe g _) =>
+      some ⟨t.n, killGrpT g t.st, t.jr, t.nextG⟩
+    | _ => none
+  | .dropForce s =>
+    match t.st.get s with
+    | some (.live g) => some ⟨t.n, killGrpT g t.st, t.jr, t.nextG⟩
+    | _ => none
+  | .read s =>
+    match t.st.get s with
+    | some .empty | some .lent | some (.live _) | some (.maybe _ true) => some t
+    | _ => none
+  | .jpush s f =>
+    if s < t.n && f == s && !t.jr.contains s then
+      some ⟨t.n, t.st, s :: t.jr, t.nextG⟩
+    else none
+  | .jforget s =>
+    if s < t.n then
+      some ⟨t.n, t.st, t.jr.filter (· != s), t.nextG⟩
+    else none
+  | .panicPt =>
+    if panicOKT t then some t else none
+
+/-- A block's operations, on the tree. -/
+def stepBlockT : List JOp → AbsT → Option AbsT
+  | [], t => some t
+  | o :: os, t =>
+    match stepAbsT t o with
+    | some t' => stepBlockT os t'
+    | none => none
+
+/-- The slots of a list as a tree, from slot `i` on. -/
+def stOfList : List SState → Nat → CtxT SState
+  | [], _ => .empty
+  | x :: xs, i => (stOfList xs (i + 1)).set i (some x)
+
+theorem stOfList_get : ∀ (xs : List SState) (i k : Nat),
+    (stOfList xs i).get k = if k < i then none else xs[k - i]?
+  | [], i, k => by simp [stOfList, CtxT.get]
+  | x :: xs, i, k => by
+    simp only [stOfList, CtxT.get_set, stOfList_get xs (i + 1) k]
+    by_cases h1 : k = i
+    · subst h1; simp
+    · by_cases h2 : k < i
+      · have h3 : k < i + 1 := by omega
+        simp [h1, h2, h3]
+      · have h3 : ¬ k < i + 1 := by omega
+        have h4 : k - i = (k - (i + 1)) + 1 := by omega
+        simp [h1, h2, h3, h4]
+
+def AbsT.ofAbs (a : Abs) : AbsT := ⟨a.st.length, stOfList a.st 0, a.jr, a.nextG⟩
+
+def AbsT.toAbs (t : AbsT) : Abs :=
+  ⟨(List.range t.n).map fun s => (t.st.get s).getD .empty, t.jr, t.nextG⟩
+
+/-- The tree state is the list state: the same slots, journal and next group. -/
+structure AbsT.Rel (t : AbsT) (a : Abs) : Prop where
+  n : t.n = a.st.length
+  get : ∀ s, t.st.get s = a.st[s]?
+  jr : t.jr = a.jr
+  nextG : t.nextG = a.nextG
+
+theorem AbsT.rel_ofAbs (a : Abs) : (AbsT.ofAbs a).Rel a :=
+  ⟨rfl, fun s => by simp [AbsT.ofAbs, stOfList_get], rfl, rfl⟩
+
+theorem AbsT.toAbs_of_rel {t : AbsT} {a : Abs} (h : t.Rel a) : t.toAbs = a := by
+  obtain ⟨st, jr, ng⟩ := a
+  unfold AbsT.toAbs
+  have hst : ((List.range t.n).map fun s => (t.st.get s).getD .empty) = st := by
+    apply List.ext_getElem?
+    intro k
+    simp only [List.getElem?_map, h.get]
+    have hn : t.n = st.length := h.n
+    by_cases hk : k < st.length
+    · have hk' : k < t.n := by omega
+      simp [List.getElem?_range hk', List.getElem?_eq_getElem hk]
+    · have hk' : ¬ k < t.n := by omega
+      have h1 : (List.range t.n)[k]? = none := by simp; omega
+      have h2 : st[k]? = none := by simp; omega
+      simp [h1, h2]
+  have hj : t.jr = jr := h.jr
+  have hg : t.nextG = ng := h.nextG
+  rw [hst, hj, hg]
+
+theorem hasOtherGrpT_eq {T : CtxT SState} {l : List SState} (h : ∀ k, T.get k = l[k]?) (s g : Nat) :
+    hasOtherGrpT T s g = hasOtherGrp l s g := by
+  rw [Bool.eq_iff_iff]
+  unfold hasOtherGrpT hasOtherGrp
+  rw [grpsT_testBit]
+  simp only [CtxT.get_set, List.any_eq_true, List.mem_range, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq]
+  constructor
+  · rintro ⟨k, x, hk, hx⟩
+    by_cases hks : k = s
+    · simp [hks] at hk
+    · simp only [hks, ↓reduceIte] at hk
+      rw [h k] at hk
+      have hlt : k < l.length := (List.getElem?_eq_some_iff.mp hk).1
+      exact ⟨k, hlt, hks, by rw [hk]; exact hx⟩
+  · rintro ⟨k, hlt, hks, hb⟩
+    cases hk : l[k]? with
+    | none => rw [hk] at hb; cases hb
+    | some x => rw [hk] at hb; exact ⟨k, x, by simp [hks, h k, hk], hb⟩
+
+theorem canOverwriteT_eq {T : CtxT SState} {l : List SState} (h : ∀ k, T.get k = l[k]?) (s : Nat) :
+    canOverwriteT T s = canOverwrite l s := by
+  unfold canOverwriteT canOverwrite
+  rw [h s]
+  cases l[s]? with
+  | none => rfl
+  | some x => cases x <;> simp [hasOtherGrpT_eq h]
+
+theorem rel_get_set {T : CtxT SState} {l : List SState} (h : ∀ k, T.get k = l[k]?) {s : Nat}
+    (hs : s < l.length) (x : SState) : ∀ k, (T.set s (some x)).get k = (l.set s x)[k]? := by
+  intro k
+  rw [CtxT.get_set, List.getElem?_set]
+  by_cases hk : k = s
+  · subst hk; simp [hs]
+  · have hk' : ¬ s = k := fun e => hk e.symm
+    simp [hk, hk', h k]
+
+theorem rel_get_killGrp {T : CtxT SState} {l : List SState} (h : ∀ k, T.get k = l[k]?) (g : Nat) :
+    ∀ k, (killGrpT g T).get k = (killGrp l g)[k]? := by
+  intro k
+  rw [killGrpT_get, h k]
+  unfold killGrp
+  rw [List.getElem?_map]
+
+theorem rel_get_killGrpExcept {T : CtxT SState} {l : List SState} (h : ∀ k, T.get k = l[k]?) {s : Nat}
+    (hs : s < l.length) (g : Nat) (ns : SState) :
+    ∀ k, (killGrpExceptT T s g ns).get k = (killGrpExcept l s g ns)[k]? := by
+  intro k
+  unfold killGrpExceptT killGrpExcept
+  rw [CtxT.get_set, killGrpT_get, h k, List.getElem?_map]
+  by_cases hk : k < l.length
+  · rw [List.getElem?_range hk]
+    by_cases hks : k = s
+    · subst hks; simp
+    · have hx := List.getElem?_eq_getElem hk
+      simp [hks, hx]
+  · have h1 : (List.range l.length)[k]? = none := by simp; omega
+    have h2 : l[k]? = none := by simp; omega
+    have hks : k ≠ s := by omega
+    simp [h1, h2, hks]
+
+theorem covered_eq {T : CtxT SState} {l : List SState} (h : ∀ k, T.get k = l[k]?) (gs : List Nat) :
+    ((grpsT T &&& grpMask gs) == grpsT T) =
+      (List.range l.length).all fun s =>
+        match l[s]?.bind SState.grp? with
+        | none => true
+        | some g => gs.contains g := by
+  rw [Bool.eq_iff_iff]
+  simp only [beq_iff_eq, List.all_eq_true, List.mem_range]
+  constructor
+  · intro he s hs
+    cases hg : l[s]?.bind SState.grp? with
+    | none => rfl
+    | some g =>
+      have hx : ∃ x, l[s]? = some x ∧ x.grp? = some g := by
+        cases hl : l[s]? with
+        | none => rw [hl] at hg; cases hg
+        | some x => rw [hl] at hg; exact ⟨x, rfl, hg⟩
+      obtain ⟨x, hl, hxg⟩ := hx
+      have hb : (grpsT T).testBit g = true := (grpsT_testBit g T).mpr ⟨s, x, by rw [h s]; exact hl, hxg⟩
+      rw [← he, Nat.testBit_and, Bool.and_eq_true] at hb
+      exact List.contains_iff_mem.mpr ((grpMask_testBit g gs).mp hb.2)
+  · intro hall
+    apply Nat.eq_of_testBit_eq
+    intro g
+    rw [Nat.testBit_and]
+    cases hb : (grpsT T).testBit g with
+    | false => simp
+    | true =>
+      obtain ⟨k, x, hk, hx⟩ := (grpsT_testBit g T).mp hb
+      rw [h k] at hk
+      have hlt := (List.getElem?_eq_some_iff.mp hk).1
+      have hc := hall k hlt
+      rw [hk] at hc
+      have hc' : gs.contains g = true := by
+        have : (some x).bind SState.grp? = some g := hx
+        rw [this] at hc; exact hc
+      simp [(grpMask_testBit g gs).mpr (List.contains_iff_mem.mp hc')]
+
+theorem panicOKT_eq {t : AbsT} {a : Abs} (h : t.Rel a) : panicOKT t = panicOK a := by
+  unfold panicOKT panicOK
+  simp only [h.get, h.jr, covered_eq h.get] <;> rfl
+
+theorem rel_killGrp {t : AbsT} {a : Abs} (h : t.Rel a) (g : Nat) :
+    (AbsT.mk t.n (killGrpT g t.st) t.jr t.nextG).Rel ⟨killGrp a.st g, a.jr, a.nextG⟩ :=
+  ⟨by simp [h.n, killGrp], rel_get_killGrp h.get g, h.jr, h.nextG⟩
+
+theorem rel_set {t : AbsT} {a : Abs} (h : t.Rel a) {s : Nat} (hs : s < a.st.length) (x : SState) :
+    (AbsT.mk t.n (t.st.set s (some x)) t.jr t.nextG).Rel ⟨a.st.set s x, a.jr, a.nextG⟩ :=
+  ⟨by simp [h.n], rel_get_set h.get hs x, h.jr, h.nextG⟩
+
+theorem rel_killGrpExcept {t : AbsT} {a : Abs} (h : t.Rel a) {s : Nat} (hs : s < a.st.length) (g : Nat)
+    (ns : SState) :
+    (AbsT.mk t.n (killGrpExceptT t.st s g ns) t.jr t.nextG).Rel ⟨killGrpExcept a.st s g ns, a.jr, a.nextG⟩ :=
+  ⟨by simp [h.n, killGrpExcept], rel_get_killGrpExcept h.get hs g ns, h.jr, h.nextG⟩
+
+theorem stepAbsT_rel {t : AbsT} {a : Abs} (h : t.Rel a) (o : JOp) :
+    match stepAbsT t o, stepAbs a o with
+    | some t', some a' => t'.Rel a'
+    | none, none => True
+    | _, _ => False := by
+  have hco := canOverwriteT_eq h.get
+  have hho := hasOtherGrpT_eq h.get
+  have hn := h.n
+  have hlt : ∀ {s : Nat} {x : SState}, a.st[s]? = some x → s < a.st.length :=
+    fun hs => (List.getElem?_eq_some_iff.mp hs).1
+  cases o with
+  | new s =>
+    simp only [stepAbsT, stepAbs, hn, hco]
+    by_cases hc : (decide (s < a.st.length) && canOverwrite a.st s) = true
+    · simp only [hc, ↓reduceIte]
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      exact ⟨by simp, by rw [h.nextG]; exact rel_get_set h.get hc.1 _, h.jr, by simp [h.nextG]⟩
+    · simp only [hc] <;> trivial
+  | put s =>
+    simp only [stepAbsT, stepAbs, hn, hco]
+    by_cases hc : (decide (s < a.st.length) && canOverwrite a.st s) = true
+    · simp only [hc, ↓reduceIte]
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      exact hn ▸ rel_set h hc.1 _
+    · simp only [hc] <;> trivial
+  | lent s =>
+    simp only [stepAbsT, stepAbs, hn, hco]
+    by_cases hc : (decide (s < a.st.length) && canOverwrite a.st s) = true
+    · simp only [hc, ↓reduceIte]
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      exact hn ▸ rel_set h hc.1 _
+    · simp only [hc] <;> trivial
+  | clr s =>
+    simp only [stepAbsT, stepAbs, h.get]
+    cases hs : a.st[s]? with
+    | none => trivial
+    | some x =>
+      cases x with
+      | empty => exact h
+      | cleared => exact h
+      | lent => exact h
+      | rel => trivial
+      | live g => exact rel_killGrpExcept h (hlt hs) g _
+      | maybe g rd => exact rel_killGrpExcept h (hlt hs) g _
+  | sink s =>
+    simp only [stepAbsT, stepAbs, h.get]
+    cases hs : a.st[s]? with
+    | none => trivial
+    | some x =>
+      cases x with
+      | live g => exact rel_killGrp h g
+      | _ => trivial
+  | copy d s =>
+    simp only [stepAbsT, stepAbs, hn, hco, h.get]
+    by_cases hc : (decide (d < a.st.length) && canOverwrite a.st d) = true
+    · simp only [hc, ↓reduceIte]
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      cases hs : a.st[s]? with
+      | none => trivial
+      | some x => exact hn ▸ rel_set h hc.1 x
+    · simp only [hc] <;> trivial
+  | off s =>
+    simp only [stepAbsT, stepAbs, h.get, hho]
+    cases hs : a.st[s]? with
+    | none => trivial
+    | some x =>
+      cases x with
+      | empty => exact h
+      | cleared => exact rel_set h (hlt hs) _
+      | rel => exact rel_set h (hlt hs) _
+      | lent => exact rel_set h (hlt hs) _
+      | live g =>
+        by_cases hc : hasOtherGrp a.st s g = true
+        · simp only [hc, ↓reduceIte]; exact rel_set h (hlt hs) _
+        · simp only [hc, Bool.false_eq_true, ↓reduceIte] <;> trivial
+      | maybe g rd =>
+        by_cases hc : hasOtherGrp a.st s g = true
+        · simp only [hc, ↓reduceIte]; exact rel_set h (hlt hs) _
+        · simp only [hc, Bool.false_eq_true, ↓reduceIte] <;> trivial
+  | drop s =>
+    simp only [stepAbsT, stepAbs, h.get]
+    cases hs : a.st[s]? with
+    | none => trivial
+    | some x =>
+      cases x with
+      | empty => exact h
+      | cleared => exact h
+      | lent => exact h
+      | rel => trivial
+      | live g => exact rel_killGrp h g
+      | maybe g rd => exact rel_killGrp h g
+  | dropForce s =>
+    simp only [stepAbsT, stepAbs, h.get]
+    cases hs : a.st[s]? with
+    | none => trivial
+    | some x =>
+      cases x with
+      | live g => exact rel_killGrp h g
+      | _ => trivial
+  | read s =>
+    simp only [stepAbsT, stepAbs, h.get]
+    cases hs : a.st[s]? with
+    | none => trivial
+    | some x =>
+      cases x with
+      | empty => exact h
+      | lent => exact h
+      | live g => exact h
+      | maybe g rd => cases rd <;> first | exact h | trivial
+      | _ => trivial
+  | jpush s f =>
+    simp only [stepAbsT, stepAbs, hn, h.jr]
+    by_cases hc : (decide (s < a.st.length) && f == s && !a.jr.contains s) = true
+    · simp only [hc, ↓reduceIte]; exact ⟨rfl, h.get, rfl, h.nextG⟩
+    · simp only [hc] <;> trivial
+  | jforget s =>
+    simp only [stepAbsT, stepAbs, hn, h.jr]
+    by_cases hc : s < a.st.length
+    · simp only [hc, ↓reduceIte]; exact ⟨rfl, h.get, rfl, h.nextG⟩
+    · simp only [hc] <;> trivial
+  | panicPt =>
+    simp only [stepAbsT, stepAbs, panicOKT_eq h]
+    by_cases hc : panicOK a = true
+    · simp only [hc, ↓reduceIte]; exact h
+    · simp only [hc] <;> trivial
+
+theorem stepBlockT_rel : ∀ (ops : List JOp) {t : AbsT} {a : Abs}, t.Rel a →
+    match stepBlockT ops t, stepBlock ops a with
+    | some t', some a' => t'.Rel a'
+    | none, none => True
+    | _, _ => False
+  | [], t, a, h => h
+  | o :: os, t, a, h => by
+    have h1 := stepAbsT_rel h o
+    simp only [stepBlockT, stepBlock]
+    cases ht : stepAbsT t o with
+    | none =>
+      cases ha : stepAbs a o with
+      | none => trivial
+      | some a' => rw [ht, ha] at h1; exact h1.elim
+    | some t' =>
+      cases ha : stepAbs a o with
+      | none => rw [ht, ha] at h1; exact h1.elim
+      | some a' => rw [ht, ha] at h1; exact stepBlockT_rel os h1
+
+/-- A block's operations, stepped on the tree and read back. -/
+def stepBlockF (ops : List JOp) (a : Abs) : Option Abs :=
+  (stepBlockT ops (AbsT.ofAbs a)).map AbsT.toAbs
+
+/-- ... which is `stepBlock`. -/
+theorem stepBlockF_eq (ops : List JOp) (a : Abs) : stepBlockF ops a = stepBlock ops a := by
+  have h := stepBlockT_rel ops (AbsT.rel_ofAbs a)
+  unfold stepBlockF
+  cases ht : stepBlockT ops (AbsT.ofAbs a) with
+  | none =>
+    cases ha : stepBlock ops a with
+    | none => rfl
+    | some a' => rw [ht, ha] at h; exact h.elim
+  | some t' =>
+    cases ha : stepBlock ops a with
+    | none => rw [ht, ha] at h; exact h.elim
+    | some a' => rw [ht, ha] at h; simp [AbsT.toAbs_of_rel h]
+
+
+/-- The block step `checkCFGF` takes: the tree's for a block of 8
+    operations or more, the list's for a shorter one. Building the tree and
+    reading it back costs about the number of slots times its bit length,
+    and a list step about the number of slots, so the tree pays from about
+    that many operations on (a function of many blocks of one operation each
+    would pay it at every block). Both are `stepBlock` (`stepBlockF_eq`). -/
+def stepBlockH (ops : List JOp) (a : Abs) : Option Abs :=
+  if ops.length < 8 then stepBlock ops a else stepBlockF ops a
+
+theorem stepBlockH_eq (ops : List JOp) (a : Abs) : stepBlockH ops a = stepBlock ops a := by
+  unfold stepBlockH
+  split
+  · rfl
+  · exact stepBlockF_eq ops a
+
+/-- `checkCFG` with each block stepped by `stepBlockH`. -/
+def checkCFGF (n : Nat) (cfg : CFG) (invs : List Abs) : Bool :=
+  cfg.length > 0 &&
+  invs.length == cfg.length &&
+  match invs[0]? with
+  | none => false
+  | some inv0 =>
+    subAbs (Abs.init n) inv0 &&
+    (List.range cfg.length).all fun i =>
+      match cfg[i]?, invs[i]? with
+      | some blk, some inv =>
+        match stepBlockH blk.ops inv with
+        | none => false
+        | some post =>
+          if blk.succs.isEmpty then
+            if blk.isRet then retOK post else true
+          else blk.succs.all fun j =>
+            match invs[j]? with
+            | some invJ => subAbs post invJ
+            | none => false
+      | _, _ => false
+
+/-- ... which is `checkCFG`: the same graphs accepted, the same refused. -/
+theorem checkCFGF_eq (n : Nat) (cfg : CFG) (invs : List Abs) : checkCFGF n cfg invs = checkCFG n cfg invs := by
+  unfold checkCFGF checkCFG
+  simp only [stepBlockH_eq]
 
 /-! ## Soundness proof of `checkCFG` -/
 
@@ -2032,7 +2630,7 @@ deriving DecidableEq, Repr
 
 /-- Check every function CFG in a program's `Drops.lean` certificate. -/
 def checkCFGs (fns : List FnCFG) : Bool :=
-  fns.all fun f => checkCFG f.slots f.cfg f.invs
+  fns.all fun f => checkCFGF f.slots f.cfg f.invs
 
 /-- Soundness for a whole program's checked function CFGs: every path through
     every checked function runs safely and leak-free with a sound panic journal. -/
@@ -2040,7 +2638,7 @@ theorem checkCFGs_sound (fns : List FnCFG) (h : checkCFGs fns = true) :
     ∀ f ∈ fns, ∀ ops, PathIn f.cfg 0 ops → runJC ops JState.init = true := by
   intro f hf ops hp
   unfold checkCFGs at h
-  exact checkCFG_sound f.slots f.cfg f.invs (List.all_eq_true.mp h f hf) ops hp
+  exact checkCFG_sound f.slots f.cfg f.invs (checkCFGF_eq _ _ _ ▸ List.all_eq_true.mp h f hf) ops hp
 
 /-! ## Prefix safety: every finite execution, not only those that return
 
@@ -2186,7 +2784,7 @@ theorem checkCFGs_prefix_sound (fns : List FnCFG) (h : checkCFGs fns = true) :
     ∀ f ∈ fns, ∀ ops, PathPre f.cfg 0 ops → runJCPre ops JState.init = true := by
   intro f hf ops hp
   unfold checkCFGs at h
-  exact checkCFG_prefix_sound f.slots f.cfg f.invs (List.all_eq_true.mp h f hf) ops hp
+  exact checkCFG_prefix_sound f.slots f.cfg f.invs (checkCFGF_eq _ _ _ ▸ List.all_eq_true.mp h f hf) ops hp
 
 /-! ## Refutations: a concrete failing run, checked by the kernel (AGORA-1056)
 
