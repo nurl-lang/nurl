@@ -1,5 +1,5 @@
 // p256_comb_agree.nu — the fixed-base comb (p256ct_scalarmult_base: Booth
-// digits, 52 per-window tables, no doublings) against the variable-base
+// digits, 37 per-window tables, no doublings) against the variable-base
 // ladder (p256ct_scalarmult over G: signed 5-bit windows, doublings, a
 // table built per call). Two independent code paths over the same field; 500
 // pseudorandom scalars of 1 to 40 bytes, so the reduction mod n before

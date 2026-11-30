@@ -27,7 +27,7 @@
 //
 // API:
 //   ( vec_new [A] )                → ( Vec A )   empty, no alloc
-//   ( vec_with_cap [A] n )         → ( Vec A )   preallocated
+//   ( vec_with_cap [A] n )         → ( Vec A )   room for exactly n (≥ 4)
 //   ( vec_borrow_raw [A] p n )     → ( Vec A )   BORROWED view of p[0..n):
 //                                                reads see the caller's
 //                                                buffer, the first growth
@@ -219,14 +219,21 @@ inline @ alloc_grow_pow2 i cap i need i first → i {
 
 // The capacity a growth to `need` elements moves the buffer to: doubled
 // from cap (from 4 for a view's detach, to at least its length), or 0
-// when the buffer already holds them.
-inline @ __vec_grow_cap s ctl i need → i {
+// when the buffer already holds them. With `exact`, a FIRST buffer is
+// `need` itself (at least 4): a count the caller chose — `vec_with_cap
+// n`, a first `vec_reserve` — names the size it wants, where a copy or an
+// append is likely to be appended to again and keeps the doubling's room.
+// Rounded up to a power of two, a table of 18 944 limbs took 32 768.
+inline @ __vec_grow_cap s ctl i need i exact → i {
     : i cap ( __vec_cap_raw ctl )
     ? < cap 0 {
         : i len ( __vec_len_raw ctl )
         ^ ( alloc_grow_cap 4 ? > len need len need )
     } {}
-    ? < cap need { ^ ( alloc_grow_cap cap need ) } {}
+    ? < cap need {
+        ? & != exact 0 == cap 0 { ^ ? > need 4 need 4 } {}
+        ^ ( alloc_grow_cap cap need )
+    } {}
     ^ 0
 }
 
@@ -273,7 +280,7 @@ inline @ __vec_place s ctl i z i new_cap i bytes → v {
 // push / reserve / string seal that only found room cost 8 % of an HTTP
 // server's user time.)
 @ __vec_grow [A] s ctl i need → v {
-    : i new_cap ( __vec_grow_cap ctl need )
+    : i new_cap ( __vec_grow_cap ctl need 1 )
     ? > new_cap 0 { ( __vec_place ctl Z A new_cap ( alloc_size Z A new_cap ) ) } {}
 }
 
@@ -288,7 +295,7 @@ inline @ __vec_place s ctl i z i new_cap i bytes → v {
 // leave journals none of its bindings: a growth that could panic made all
 // of them register (agora #283).
 @ __vec_grow_to [A] s ctl i need → v {
-    : i new_cap ( __vec_grow_cap ctl need )
+    : i new_cap ( __vec_grow_cap ctl need 0 )
     ? > new_cap 0 { ( __vec_place ctl Z A new_cap * Z A new_cap ) } {}
 }
 
