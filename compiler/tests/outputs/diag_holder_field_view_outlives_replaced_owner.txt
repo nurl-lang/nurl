@@ -1,0 +1,15 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:27:5: error: 'y' holds a view of '. y a' (one stored into it, or captured by it), and '. y a' ended at line 26 — it was replaced. Using 'y' now would read freed memory. End '. y a' only after 'y' is done, or have 'y' hold a copy that owns its data (string_from, slice_to_vec).
+    ^ ( slice_at [i] . y s 0 )
+    ^
+compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:37:5: error: 'y' holds a view of '. y a' (one stored into it, or captured by it), and '. y a' ended at line 36 — it was replaced. Using 'y' now would read freed memory. End '. y a' only after 'y' is done, or have 'y' hold a copy that owns its data (string_from, slice_to_vec).
+    ^ ( slice_at [i] . y s 0 )
+    ^
+compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:46:5: error: 'y' holds a view of '. y a' (one stored into it, or captured by it), and '. y a' ended at line 45 — it was replaced. Using 'y' now would read freed memory. End '. y a' only after 'y' is done, or have 'y' hold a copy that owns its data (string_from, slice_to_vec).
+    ^ ( slice_at [i] . y s 0 )
+    ^
+compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:57:5: error: 'y' holds a view of '. y a' (one stored into it, or captured by it), and '. y a' ended at line 56 — it was replaced. Using 'y' now would read freed memory. End '. y a' only after 'y' is done, or have 'y' hold a copy that owns its data (string_from, slice_to_vec).
+    ^ ( slice_at [i] . y s 0 )
+    ^
+error: compilation aborted — 4 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
