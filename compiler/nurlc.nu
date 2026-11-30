@@ -70900,8 +70900,12 @@ unsafe @ __bck_rv_self_tie i wid s cals → v {
     } {}
     ? | == mk 100 == mk 99 {
         // (An owner that may hold views, of a struct type: its type, for
-        // what its fields own — __bck_field_owns.)
-        ? == mk 100 {
+        // what its fields own — __bck_field_owns. Only one whose value is
+        // a struct literal it built (the row's source starts with `{`): a
+        // value lent whole by a call, `: GgufImpl g ( arc_get … )`, owns
+        // none of its fields, which are the lender's, and a view of one
+        // lives as long as the lender does.)
+        ? & == mk 100 == 123 ( nurl_str_get ( bck_field rec 8 ) 0 ) {
             : s bty ( nurl_sym_get g_bck ( nurl_str_cat4 `blt_` ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int wid ) ) `@` ( bck_field rec 3 ) ) )
             ? != 0 ( nurl_str_len bty ) {
                 ( bck_put ( bck_bkey `bty_` ( nurl_str_int wid ) ) bty )
