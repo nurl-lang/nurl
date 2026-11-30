@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 12; with none: 19.
-- **Functions in those files**: 1356; named in `formal/B/`: 103.
+- **Functions in those files**: 1356; named in `formal/B/`: 105.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -30,7 +30,7 @@ function has no model at all.
 | `stdlib/core/symtab.nu` | yes | 11 | 0 | 11 |
 | `stdlib/core/vec.nu` | yes | 81 | 33 | 48 |
 | `stdlib/std/aes_gcm.nu` | yes | 96 | 0 | 96 |
-| `stdlib/std/arc.nu` | yes | 19 | 8 | 11 |
+| `stdlib/std/arc.nu` | yes | 19 | 9 | 10 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
 | `stdlib/std/btree.nu` | no | 46 | 8 | 38 |
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 0 | 67 |
@@ -43,7 +43,7 @@ function has no model at all.
 | `stdlib/std/mmap.nu` | yes | 10 | 0 | 10 |
 | `stdlib/std/net.nu` | yes | 136 | 0 | 136 |
 | `stdlib/std/pfile.nu` | yes | 16 | 0 | 16 |
-| `stdlib/std/rc.nu` | yes | 23 | 8 | 15 |
+| `stdlib/std/rc.nu` | yes | 23 | 9 | 14 |
 | `stdlib/std/rsa_mont.nu` | yes | 56 | 0 | 56 |
 | `stdlib/std/rwlock.nu` | yes | 18 | 0 | 18 |
 | `stdlib/std/sort.nu` | no | 15 | 4 | 11 |
@@ -114,9 +114,9 @@ Not named: `__aes_bget`, `__gf_mul`, `__gf_inv`, `__rotl8`, `__aes_sbox_ct`, `__
 
 ## `stdlib/std/arc.nu`
 
-Named: `arc_new`, `arc_clone`, `Arc_drop`, `__arc_weak_release`, `arc_downgrade`, `arc_weak_upgrade`, `ArcWeak_drop`, `ArcWeak_share`.
+Named: `arc_new`, `arc_get`, `arc_clone`, `Arc_drop`, `__arc_weak_release`, `arc_downgrade`, `arc_weak_upgrade`, `ArcWeak_drop`, `ArcWeak_share`.
 
-Not named: `arc_zero`, `arc_strong`, `arc_get`, `arc_set`, `arc_ptr`, `Arc_share`, `arc_free`, `arc_free_with`, `arc_into_word`, `arc_from_word`, `arc_word_share`.
+Not named: `arc_zero`, `arc_strong`, `arc_set`, `arc_ptr`, `Arc_share`, `arc_free`, `arc_free_with`, `arc_into_word`, `arc_from_word`, `arc_word_share`.
 
 ## `stdlib/std/async_ffi.nu`
 
@@ -192,9 +192,9 @@ Not named: `PFile_share`, `PFile_drop`, `__pfile_fd`, `_pfile_fd`, `__pfile_err`
 
 ## `stdlib/std/rc.nu`
 
-Named: `rc_get`, `rc_set`, `rc_replace`, `rc_take`, `rc_restore`, `Rc_drop`, `weak_upgrade`, `Weak_drop`.
+Named: `rc_new`, `rc_get`, `rc_set`, `rc_replace`, `rc_take`, `rc_restore`, `Rc_drop`, `weak_upgrade`, `Weak_drop`.
 
-Not named: `__rc_taken_panic`, `__rc_not_taken_panic`, `rc_new`, `rc_zero`, `rc_strong`, `rc_weak`, `rc_is_unique`, `rc_ptr`, `rc_clone`, `Rc_share`, `rc_free`, `rc_free_with`, `rc_downgrade`, `Weak_share`, `rc_collect`.
+Not named: `__rc_taken_panic`, `__rc_not_taken_panic`, `rc_zero`, `rc_strong`, `rc_weak`, `rc_is_unique`, `rc_ptr`, `rc_clone`, `Rc_share`, `rc_free`, `rc_free_with`, `rc_downgrade`, `Weak_share`, `rc_collect`.
 
 ## `stdlib/std/rsa_mont.nu`
 
