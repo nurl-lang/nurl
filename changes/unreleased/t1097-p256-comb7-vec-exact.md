@@ -38,8 +38,12 @@
     best, on a noisy VM.
   - The table holds 148 KB, built once per process from G. It is built
     one window at a time, with 6 KB of scratch, where the whole-table
-    build needed 80 KB. A process that makes one key peaks at 162 KB of
-    heap (232 KB before) and keeps 154 KB (68 KB before).
+    build needed 80 KB. A process that only makes one key has 92 KB
+    more RSS than before.
+  - A TLS server comes out smaller once its first buffers are exact
+    (below). Bench `http_torture`'s server with an ECDSA certificate
+    held 11.84–11.94 MB of RSS with 200 open TLS connections; it now
+    holds 11.10–11.21 MB.
   - Test `p256_scalarmult_base_kat` has four new vectors at the 7-bit
     recode's extremes.
 - **Less heap where a size is known up front** (AGORA-1097): exact
