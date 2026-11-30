@@ -695,6 +695,23 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
     over every function of the program); and a capture by name's mode
     (`__cap_mode`): read only, or `inout` at `drop` when the code takes it
     by pointer or changes it in place (`__changes`);
+  - (AGORA-1054) a closure code's parameters' modes and what they are left
+    holding: per closure type (a code's type is its first literal's
+    binding's), the union over the type's codes of what each one's summary
+    says it does to parameter `j` (drops, reallocs, ireallocs, mutates:
+    `__summary_change`'s rule on the union, for a buffer) and of their
+    `vholds` pairs (`__clo_unions`, `cloUnions`: `litTys`, `cuTab`). Every
+    code of a type and every interface of it (`ty`, `send:`, `take:`) take
+    those modes, as A2's `Implements` asks; the outHolds are the pairs
+    whose holder is `inout` and whose source is read only or `inout`, past
+    the receiver (`__holds_of`, `holdsOf`);
+  - (AGORA-1054) any function's `outHolds`: its summary's `vholds` pairs
+    `h>k` (parameter `h` may be left holding a view in what `k` is), each
+    as `(h, k, .view)` where `h` is `inout` and `k` read only or `inout`,
+    ascending (`__out_holds`, `outHoldsOf`); a stub for a function the
+    translation does not cover carries the same (`SameSig`). The checker
+    verifies a body against them (`FnOK`), and a caller takes a call's
+    views from them;
   - a literal (`let k closure f n caps…`): its captures by value copied into
     one value (none: a number; more: pairs nested to the right) and packed
     with the code and the interface of its variable's type (`.pack`), the
