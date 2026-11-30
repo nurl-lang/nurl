@@ -26,8 +26,10 @@ discipline over it (`B/String.lean`). B3: `rcbox`, the counted block behind
 library handles and `Shared` (`B/Rc.lean`). B4: `HashMap`'s slot code
 (`B/Map.lean`). B5: `Arc` and `ArcWeak` (`B/Arc.lean`), and the counts of `Arc` and `rcbox` one
 atomic instruction at a time under any interleaving (`B/ArcSteps.lean`). B6: `Channel`'s queue
-(`B/Channel.lean`). B7: the `Rc` cycle collector's criterion (`B/Cycle.lean`), and that its
-root buffer holds all garbage, so a collection of the whole buffer leaves none (`B/CycleRoots.lean`). B8: allocation sizes never wrap
+(`B/Channel.lean`). B7: the `Rc` cycle collector's criterion (`B/Cycle.lean`), and, on an
+abstract machine of the mutator and the root buffer, that with no release in progress every
+garbage block is reached from a filed root, so a collection of the whole buffer leaves none
+(`B/CycleRoots.lean`; that the runtime's C is that machine is phase D's). B8: allocation sizes never wrap
 (`B/Size.lean`). B9: `std/rc.nu`'s `Rc`, `Weak` and the check-out (`B/StdRc.lean`), and its last
 drop step by step, the value's drop in the middle (`B/StdRcSteps.lean`), and with the
 collector's buffer beside it (`B/StdRcBuf.lean`). B11: a

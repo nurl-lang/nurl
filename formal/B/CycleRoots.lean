@@ -10,9 +10,13 @@ public import B.Cycle
 `B/Cycle.lean` proves the criterion: a collection over candidates `S`
 frees only what is safe (`B.collect_safe`), and it frees a garbage block
 when the candidates hold that block and every block a chain of handles
-leads to it from (`B.garbage_white`). This file proves that the runtime
-gives the second premise. The candidates are the buffered possible roots
-and what they reach, and every block that became garbage is among them.
+leads to it from (`B.garbage_white`). This file proves the second premise
+for an abstract machine of the mutator and the runtime's buffer: with no
+release in progress, every garbage block is reached from a filed root
+(not that it is itself buffered), so the candidates, the buffered roots
+and what they reach, hold it. That the runtime's C files the roots this
+machine files and computes the candidates and colours it is given is
+phase D's.
 
 The runtime (`stdlib/std/rc.nu`'s `Rc_drop`, `stdlib/runtime_core.c`'s
 `nurl_cc_possible_root`, `nurl__cc_run`, `nurl_cc_collect_now` and
@@ -38,8 +42,11 @@ outside handle), plus each block's payload type, the collector's `DEAD`
 mark and the buffer. The mutator's steps are `CcStep`: a new handle
 (clone, a `Weak`'s upgrade, an allocation), a handle cloned into a value,
 a handle moved into or out of a value, the two drops, and a collection.
-The mutator only writes into a block it reaches from its outside handles
-(`link`, `moveIn`). A collection is one step: the white blocks' values
+A handle is cloned into a value only where the mutator reaches the value
+or the handle (`link`: `Live a ∨ Live n`; a destination no outside handle
+reaches is allowed when the cloned handle is live, which makes no
+garbage). A handle is moved into a value the mutator still reaches
+without the moved handle (`moveIn`). A collection is one step: the white blocks' values
 are dropped and the blocks marked `DEAD`. The release while destructors
 run is `B/CycleRelease.lean`'s.
 
@@ -169,12 +176,15 @@ def bumpExt (g : RcGraph) (n : Nat) : RcGraph :=
   { edges := g.edges, ext := fun m => if m = n then g.ext n + 1 else g.ext m }
 
 /-- What a drop on `n` that leaves `g'` does to the buffer. It keeps what
-    the buffer held, and it files `n` when the count stays above zero, the
-    type can form a cycle, and the block is not `DEAD` (`Rc_drop`'s
-    `mem_cyclic` test, `nurl_cc_possible_root`'s `DEAD` test). A block
-    already filed (purple) is in the buffer already. -/
+    the buffer held, but `n`'s own entry when the drop took its count to
+    zero (`nurl__rc_finish` takes a released block off the buffer; during
+    a collection it keeps it, which this allows too), and it files `n` when
+    the count stays above zero, the type can form a cycle, and the block is
+    not `DEAD` (`Rc_drop`'s `mem_cyclic` test, `nurl_cc_possible_root`'s
+    `DEAD` test). A block already filed (purple) is in the buffer already. -/
 def Files (TE : T → T → Prop) (s : CcSt T) (g' : RcGraph) (n : Nat) (buf' : List Nat) : Prop :=
-  (∀ r, r ∈ s.buf → r ∈ buf') ∧ (Cyclic TE (s.ty n) → ¬ s.dead n → 0 < g'.count n → n ∈ buf')
+  (∀ r, r ∈ s.buf → (r ≠ n ∨ 0 < g'.count n) → r ∈ buf') ∧
+    (Cyclic TE (s.ty n) → ¬ s.dead n → 0 < g'.count n → n ∈ buf')
 
 /-- No release in progress: every block that holds a handle has a strong
     count above zero. -/
@@ -197,8 +207,8 @@ inductive CcStep (TE : T → T → Prop) : CcSt T → CcSt T → Prop
       CcStep TE s { g := bumpExt s.g n,
                     ty := fun m => if m = n then t else s.ty m,
                     dead := fun m => m ≠ n ∧ s.dead m, buf := s.buf }
-  /-- A handle on `n` cloned into the value of `a`, which the mutator
-      reaches (or a handle it reaches cloned). -/
+  /-- A handle on `n` cloned into the value of `a`: the mutator reaches
+      `a`, or holds the handle it clones (`Live a ∨ Live n`). -/
   | link (s : CcSt T) (a n : Nat) (ht : TE (s.ty a) (s.ty n)) (hd : ¬ s.dead a)
       (hl : Live s.g a ∨ Live s.g n) :
       CcStep TE s { s with g := { s.g with edges := (a, n) :: s.g.edges } }
@@ -294,7 +304,11 @@ theorem drop_filed {s : CcSt T} {g' : RcGraph} {n : Nat} {buf' : List Nat}
   have old : ∀ r, (r ∈ s.buf ∨ s.g.count r = 0) → (r ∈ buf' ∨ g'.count r = 0) := by
     intro r h
     rcases h with h | h
-    · exact .inl (hf.1 r h)
+    · by_cases hk : r ≠ n ∨ 0 < g'.count n
+      · exact .inl (hf.1 r h hk)
+      · -- `n`'s own entry, gone with its count
+        have hrn : r = n := Classical.byContradiction fun e => hk (.inl e)
+        exact .inr (by subst hrn; omega)
     · exact .inr (by have := hle r; omega)
   -- `n`, if no outside handle reaches it now, has a root
   have hn : ¬ Live g' n → ∃ r, (r ∈ buf' ∨ g'.count r = 0) ∧ Reach g' r n := by

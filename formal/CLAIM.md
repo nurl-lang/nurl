@@ -83,9 +83,10 @@ the LLVM / C11 memory model rather than redefining it.
   are outside the claim until Agora #332 lands.
   `Rc` cycles are the standard library's (B: the collector's criterion
   `B/Cycle.lean`, its release with the garbage's destructors running
-  `B/CycleRelease.lean`, AGORA-1064, and that its root buffer holds all
-  garbage, so a collection of the whole buffer, as at context end, leaves
-  none, `B/CycleRoots.lean`, with `Rc` and `Weak` over buffered blocks
+  `B/CycleRelease.lean`, AGORA-1064, and, on an abstract machine of the
+  mutator and the root buffer, that with no release in progress every
+  garbage block is reached from a filed root, so a collection of the whole
+  buffer, as at context end, leaves none, `B/CycleRoots.lean`, with `Rc` and `Weak` over buffered blocks
   `B/StdRcBuf.lean`, AGORA-1080; that the runtime's C takes the model's
   steps is phase D's); see `README.md` for the
   refinements of the calculus still planned.
