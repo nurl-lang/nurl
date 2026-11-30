@@ -8,6 +8,8 @@
 #   HOLE      — it compiled, and ASan/LSan faulted at run time (a proven hole),
 #               or the probe's own check failed (`probe check failed:` on
 #               stderr: elements lost or held twice, a count wrong);
+#               A probe with a `// check: default-build` line also runs
+#               its default build, and a signal there is a HOLE too;
 #   ACCEPTED  — it compiled and ran clean (the probe no longer reaches the
 #               fault, or the fault is timing-dependent; inspect).
 #   UNCHECKED — no verdict: the build failed without a compile error (a
@@ -64,6 +66,16 @@ check_one() {
             echo "UNCHECKED $f: the build failed without a compile error: $(grep -m1 -v '^\s*$' <<<"$out" | cut -c1-110)"
         fi
         return
+    fi
+    # A probe marked `// check: default-build` runs its default build first:
+    # a fault the sanitizer's allocator hides (it aligns blocks differently
+    # from malloc, so a wide vector store that faults on a block ≡ 16 mod 32
+    # runs clean under it, AGORA-1066) shows only there.
+    if grep -q '^// check: default-build' "$src"; then
+        r=$(timeout "$limit" "$b" 2>&1 >/dev/null); rr=$?
+        if grep -q "probe check failed" <<<"$r"; then echo "HOLE      $f: probe check failed (default build)"; return
+        elif [ $rr -eq 124 ]; then echo "UNCHECKED $f: still running in the default build after ${limit} s"; return
+        elif [ $rr -gt 128 ]; then echo "HOLE      $f: signal $((rr-128)) in the default build"; return; fi
     fi
     sout=$(cd "$ROOT" && NURL_SAN=1 ./nurl.sh "$src" "${b}_san" 2>&1)
     # A sanitizer build that produced no binary is no verdict either. Without

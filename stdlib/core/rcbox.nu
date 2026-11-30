@@ -53,8 +53,14 @@
     ^ # i b
 }
 
+// The value's address is its field's, from the type's layout: `value`
+// sits at 8 only while T's alignment is at most 8 — a T aligned to 16 or
+// more (a struct holding a v128, v256 or v512) starts at its alignment
+// (AGORA-1066). `mem_addr` of the field is the GEP the struct's own field
+// access emits.
 @ rcbox_ptr [T] i p → *T {
-    ^ # *T + p 8
+    : *( RcBox T ) b # *( RcBox T ) p
+    ^ ( mem_addr . b value )
 }
 
 @ rcbox_share i p → i {
