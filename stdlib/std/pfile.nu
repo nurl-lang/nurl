@@ -113,6 +113,10 @@ $ `stdlib/std/fs.nu`
     // (No text mode: a byte read is the byte on the disk, on Windows too.)
     : i bin ( posix_const `O_BINARY` )
     ? > bin 0 { = flags | flags bin } {}
+    // Closed on exec: a child process never holds the file, nor a lock
+    // taken on it (pfile_try_lock), past the handle's owner.
+    : i cx ( posix_const `O_CLOEXEC` )
+    ? > cx 0 { = flags | flags cx } {}
     : i32 fd ( open path # i32 flags # i32 420 )
     ? < # i fd 0 { ^ @ !PFile IoErr { F ( __pfile_err ) } } {}
     ^ @ !PFile IoErr { T @ PFile { ( shared_new [PFileImpl] @ PFileImpl { # i fd } ) } }

@@ -39,7 +39,10 @@ What it does not prove (AGORA-1072): a simulation of a function.  The
 lemmas are not composed with a function's graph: no theorem here has both
 `FrameRel` and `D.checkCFG` in its statement, `FrameRel` is established for
 the empty frame and two hand-built witnesses, and it does not hold after
-the register copies the extractor emits.  That an accepted graph's runs are
+the register copies the extractor emits (`D/TieReg.lean` relates the frame
+with its registers wiped, `FrameRelR`, and keeps it through each op shape
+the extractor emits: loads, `sink` handovers and releases through a register,
+lent parameter blocks, and the panic journal; AGORA-1079, step 1).  That an accepted graph's runs are
 its A2 body's frame semantics is the extractor's, trusted.
 
 ## Covered A2 constructs
