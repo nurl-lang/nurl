@@ -33,7 +33,8 @@ decides nothing).
 It proves the decision (`B.arc_sole`), that no instruction touches a freed
 block, and at most one drop and one free, for every interleaving. These
 are safety statements: a run may stop anywhere. Where no operation is in
-flight, the two words, the value's presence and the block's allocation
+flight, the strong count, the number in the weak word (the bit beside it
+is that machine's alone), the value's presence and the block's allocation
 are what `ArcInv` says here (`B.arc_quiescent`, AGORA-1065): the two
 models agree on those facts at quiescent states. No theorem relates a run
 of that machine to an operation of this one step by step (which value an

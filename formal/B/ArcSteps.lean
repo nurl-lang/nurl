@@ -64,17 +64,21 @@ block (`ArcSt.init_inv`) and so of every state a run reaches
   (`old_two_loads_free_under_a_weak`,
   `no_bit_two_loads_free_under_a_strong`);
 * `arc_step_live`: no step is taken on a freed block, so no instruction of
-  any operation reads or writes freed memory, and the block is freed once;
+  any operation reads or writes freed memory, and the block is freed at
+  most once (`arc_free_once` bounds the frees; it does not say one happens);
 * `arc_get_live`: while a strong handle is at rest the value is there;
 * `arc_drop_once`: the value is dropped at most once, and a step that
   drops it is the holder's that took the last strong handle away;
 * `arc_freed_iff`: the block is freed exactly when no handle and no
   operation is left: never under a holder, and no state has it allocated
   with nobody holding it;
-* `arc_quiescent`: with no operation in flight the two words are what
-  `ArcInv` says of them (`count` the strong handles, `weak` the `Weak`s plus
-  one while a strong handle is left), the value is there exactly while a
-  strong handle is, and the block is allocated exactly while a handle is.
+* `arc_quiescent`: with no operation in flight the strong count and the
+  number in the weak word are what `ArcInv` says of them (`count` the
+  strong handles, `weak` the `Weak`s plus one while a strong handle is
+  left), the value is there exactly while a strong handle is, and the
+  block is allocated exactly while a handle is. The bit beside the number
+  is this machine's alone (`made`): once set it stays, also after the last
+  `Weak` goes, where `ArcInv`'s word is the number alone.
 
 These are safety statements about every state a run reaches. A run may
 stop anywhere: nothing here says an operation in flight finishes (a
@@ -345,8 +349,9 @@ theorem arc_freed_iff {s : ArcSt} (hi : s.Inv) : s.frees = 1 ↔ s.holders = 0 :
   grind
 
 /-- With no operation in flight the block is as `ArcInv` describes it:
-    `count` is the strong handles, `weak` the `Weak`s plus one while a
-    strong handle is left, the value is there exactly while a strong handle
+    `count` is the strong handles, the number in the weak word (`weak`,
+    the `made` bit aside) the `Weak`s plus one while a strong handle is
+    left, the value is there exactly while a strong handle
     is, and the block is allocated exactly while a handle of either kind
     is. On these facts this machine and the one-step model of `B/Arc.lean`
     agree at every quiescent state (no step-by-step refinement of that
