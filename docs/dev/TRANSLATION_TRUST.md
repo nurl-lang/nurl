@@ -109,7 +109,7 @@ encoding is a ledger row with a design note. The decisions:
 | options → `sum int t` (not an option of raw text, `{ i1, i8* }`: a raw string held in a value is a view, AGORA-1045); structs → nested `prod`, one field = the field | layout-free shapes | design note (shapes only, no ownership choice) |
 | results `!T E` (`{ i1, T, E }`) → `sum E T`, the error (`F`) the first variant; a match's payloads `.getr` / `.getl`; an enum whose variants carry only numbers and that has no destructor (`IoErr`, `NetErr`, `ThreadErr`) → `.int`, its tag; a result's literal is not translated (its type with an integer `E` reads like an option's), nor a result holding raw text (`i8*`, a view, as in a struct field) | layout-free shapes; an enum of numbers holds no memory | design note (shapes only, no ownership choice; AGORA-1044) + kernel witnesses, `formal/C/ResultWitness.lean`: the match typed, a payload's view read after the result moved refused |
 | destructor types → `.dtor f u`, a one-field struct padded with an int | `% Drop` runs `f` at the end of every value | design note + A2-drop's theorems |
-| closures → `.fn [σ] .any`; captures by name vs in the environment (`CORE_VF_ENVOWN`, or a binding of the function's own that every literal moves in, AGORA-994: never raw text, whose pointer codegen copies, AGORA-1076), mode `inp` / `(.inout .drop)` | a capture by name is a dependency on the binding (MEMORY.md §2.11) | ledger row (the mode choice is precision, the code is checked against it, but by-name vs by-value is meaning) |
+| closures → `.fn [σ] .any`; captures by name vs in the environment (`CORE_VF_ENVOWN`, or a binding of the function's own that every literal moves in, AGORA-994: never raw text, whose pointer codegen copies, AGORA-1076), mode `inp` / `(.inout .drop)` / `(.inout .replace)` (AGORA-1095: the code gives the capture a new value) | a capture by name is a dependency on the binding (MEMORY.md §2.11) | ledger row (the mode choice is precision, the code is checked against it, but by-name vs by-value is meaning) |
 | a spawned closure → an interface of class `.send`; the spawn → A3's spawn-only `letcall` of a wrapper `[(.sink, .fn [m] .send)] → .int` that calls it; the join → a read; `Thread` / `ThreadErr` → `.int`; `!T E` → `sum E T` | a spawn moves the closure to a new thread; its captures are held by value (no view, no name, no destructor value); `thread_spawn_owned` always succeeds | ledger row: the spawn's failure path is outside the model; the closure is moved, where nurlc copies its environment (a reuse after the spawn is unsupported, not refused) |
 | channels → `lk (prod (vec A) int)`; `Channel_share` → `lockClone`; a channel bound from another binding → a move | A3.4's channel; one owner per handle (nurlc) | design note, `Ty.ChanOf` |
 | `sink=` / `keeps=` summaries → `sink`; a fresh raw string (a temporary an owning call made) handed to a parameter the callee keeps or lets escape and does not take as a `sink` → `unsupported` | the callee owns what nurlc's caller does not drop (AGORA-994); a kept fresh raw string is owned by nothing and released by nothing (nurlc's `resolve_owned_strings_kept` refuses it), which A2 cannot say (AGORA-1076) | ledger row: it reads the walk's summary, which is nurlc's |
@@ -694,7 +694,13 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
     and names no more after the literal (`__moved_caps`, `isMovedQ`, read
     over every function of the program); and a capture by name's mode
     (`__cap_mode`): read only, or `inout` at `drop` when the code takes it
-    by pointer or changes it in place (`__changes`);
+    by pointer or changes it in place (`__changes`), or `inout` at `replace`
+    when the code gives it a new value, a line `assign v<k> …`
+    (`__replaces`, `C.Elab.replacesB`; AGORA-1095). Such code may move the
+    capture's value out first (`= o p`): codegen hands `p`'s drop flag to
+    `o` and sets `p`'s down, and the translation is a move out of an
+    `inout .replace` parameter (`RhsT.moveOwn`), whose slot is dead until
+    the code gives it a value again, as `FnOK` asks at the code's end;
   - (AGORA-1054) a closure code's parameters' modes and what they are left
     holding: per closure type (a code's type is its first literal's
     binding's), the union over the type's codes of what each one's summary
