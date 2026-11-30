@@ -45,7 +45,7 @@ that every row names one.
 | `nurl_str_find` | `(.letv x (.expr .any) rest) [reads both args]` | — | `assumed` | 1 | 2 |
 | `nurl_str_cat3` | `(.letv x (.new .int) rest) [reads its three args]` | — | `assumed` | 2 | 0 |
 | `string_free` | `(seqS (.free s) rest)` | `B.string_free_refines` | `proved` | 2 | 0 |
-| `vec_reserve__*` | `(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 0 |
+| `vec_reserve__*` | `(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) .panic) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 0 |
 | `nurl_eprintln` | `(.letv _ (.expr (.var/.len/.slen a)) rest)` | — | `assumed` | 1 | 1 |
 | `Channel_share__*` | `(.letv x (.lockClone c) rest)` | `B.chan_share_refines` | `proved` | 1 | 0 |
 | `nurl_eprint_int` | `(.letv _ (.expr a) rest)` | — | `assumed` | 1 | 0 |

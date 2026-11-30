@@ -2595,14 +2595,28 @@ Even when every phase is done, these remain trusted rather than proven
   addresses when it is made, the runtime allocates the buffer at the first push, and Phase B's
   model has the control block as a value, so its heap holds the buffers only. Under it A2's
   leak freedom is the model's (`B.Sim.no_leak`): of the buffers and a channel's block; the
-  control block's own allocation (`vec_new`: 24 bytes) and release are not in the model. What a refinement does not say: that the relation
-  holds along a whole run (the theorems are one call each: nothing composes them with the steps of
-  the program's own code, and the drop of elements is modelled by imitation of A2's `Frees`);
-  that the form in the row is the one the translation writes (the translator's, trusted; a form
+  control block's own allocation (`vec_new`: 24 bytes) and release are not in the model. A call
+  that does not return is in both (AGORA-1081): `vec_reserve`'s size checks, the count `len + n`
+  and the byte size of the capacity the growth rounds it to, are the model's (B8's `reserveZ`),
+  and the form the translation writes for it has their panic as its other arm (`.ite .any … .panic`,
+  from the store as it was: the checks run before anything changes), so a `recover` around a
+  reserve is checked on the panic's path too (`B.vec_reserve_refines`). A push's or an append's
+  growth (`vec_push__`, `string_from`, `string_push_str`) has no check and no panic: its count is
+  of elements that exist, and so its byte size is below `2^60` (`B.growTo_bytes_fit`, for counts
+  of memory below `2^58` bytes). No row's operation runs a caller's closure; one that did would
+  state its refinement with a closure that may panic at each call, as B11 does.
+  What a refinement does not say: that the relation holds along a whole run. The theorems are one
+  call each, and composing them is phase D's: between two calls the program's own code runs, and
+  what it does to the same blocks is code nurlc writes, not the library's. A binding's scope end
+  frees a node in A2 (`Frees`, whose drop of the elements `B.dropVals` imitates) where the binary
+  runs the drop glue nurlc emits and `nurl_vec_drop`; a move, a `sink` handover or a field store
+  of a handle is a store of the binary's that A2 reads as a change of slots. The handles B9's
+  model counts (`B.RcInv`) are the store's shares only through that code. So the relation at the
+  next call, from the one at the last, is a statement about the compiled program between them:
+  D4 (`D/Tie.lean`) relates such steps of one frame to the binary's path model one operation at a
+  time, and does not yet compose them into a run; a whole run's `B.Sim` waits for that; that the form in the row is the one the translation writes (the translator's, trusted; a form
   is the call's own statement, not the reads and operand statements the translation writes around
-  it); a call that does not return (`vec_reserve`'s panic when the count it is asked for does not
-  fit is in neither the model nor the A2 form; a push's or an append's growth has no such check);
-  and,
+  it); and,
   for a `String`, anything of its bytes (A2's node for a string is a list of numbers that stands
   for no content, so the number `string_len` binds in A2 and the length of `string_data`'s view
   there are A2's own, not the model's: `enc-numbers`).
