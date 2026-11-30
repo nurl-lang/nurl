@@ -329,9 +329,18 @@ $ `src/service.nu`
     // dan's notes three times; dan's own read does not count. None is in
     // the file until a flush writes them.
     ( check == ( note_reads_raw ( ag_store ) `carol` ) 0 `ops: a note read writes no count of its own` )
-    ( ag_pending_flush ( ag_store ) )
+    ( check ( ag_pending_flush ( ag_store ) ) `ops: the gathered note reads are written` )
     ( check == ( note_reads_raw ( ag_store ) `carol` ) 3 `ops: reads of other agents' notes are counted per reader` )
-    ( check == ( note_reads_raw ( ag_store ) `dan` ) 0 `ops: an author reading his own note is not` )
+    // A flush the file cannot take answers F and keeps the reads: a second
+    // flush has them to write again, and answers F again (an empty buffer
+    // would answer T).
+    {
+        : AgStore bad @ AgStore { ( string_from `/dev/null/agora.db` ) T @ ?Database { F } }
+        : b _q ( ag_note_read_add bad `carol` 1 )
+        ( check ! ( ag_pending_flush bad ) `ops: a flush the file refuses answers F` )
+        ( check ! ( ag_pending_flush bad ) `ops: ...and keeps the reads for the next flush` )
+    }
+    ( check == ( note_reads_raw ( ag_store ) `dan` ) 0 `ops: an author reading their own note is not` )
     : AgRes pl ( call `carol` `notes` `{"project":"nurl"}` 1332 )
     ( check ( seq ( string_data . pl text ) `build (dan 1m)\n` ) `ops: notes of a project` )
     : AgRes al ( call `carol` `notes` `{}` 1332 )

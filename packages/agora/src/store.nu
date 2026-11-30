@@ -889,14 +889,19 @@ $ `stdlib/std/time.nu`
 // could not take goes back into the buffer for the next flush. Both hold
 // the flush gate throughout, so a flush that returns leaves no batch in
 // flight on another thread: an empty buffer then means every earlier
-// count is in the file or back in the buffer.
-@ ag_pending_flush AgStore st → v {
+// count is in the file or back in the buffer. ag_pending_flush answers F
+// when the file could not take them (they are back in the buffer, for the
+// next flush): a reader that needs exact counts reports that rather than
+// read short ones.
+@ ag_pending_flush AgStore st → b {
     : i g ( locked_take [i] g_ag_flush_gate )
     : AgPending q ( __ag_pending_take ( string_data . st path ) )
+    : ~ b ok T
     ? > ( vec_len [String] . q ukey ) 0 {
-        ? ( __ag_pending_write_file st q ) {} { ( __ag_pending_put_back q `` ) }
+        ? ( __ag_pending_write_file st q ) {} { ( __ag_pending_put_back q `` ) = ok F }
     } {}
     ( locked_restore [i] g_ag_flush_gate + g 1 )
+    ^ ok
 }
 
 @ ag_pending_flush_all → v {
@@ -2678,8 +2683,10 @@ $ `stdlib/std/time.nu`
 // agent `agent` ('' = any), summed `by` repo | agent | op | day | total —
 // largest first (by day: oldest first). At most 500 rows.
 @ ag_usage_rows AgStore st s by i since s repo s agent → ( Vec AgUsage ) {
-    // (What is gathered is written first: the rows read are exact.)
-    ( ag_pending_flush st )
+    // (What is gathered is written first: the rows read are exact. If it
+    // cannot be, the rows are what the file holds; the rest waits in the
+    // buffer for the next flush.)
+    : b _flushed ( ag_pending_flush st )
     : ( Vec AgUsage ) out ( vec_new [AgUsage] )
     : String sql ( string_from `SELECT ` )
     ( string_push_str sql ( __ag_usage_cols by ) )

@@ -1219,7 +1219,9 @@ $ `auth.nu`
     ( json_obj_set out `events` ( ag_task_events_json . w rs ) )
     ( json_obj_set out `messages` ( ag_msg_daily_json . w rs since ) )
     // Reads of other agents' notes, exact: the gathered ones written first.
-    ( ag_pending_flush . w rs )
+    // A flush the file refused leaves them buffered (the next flush
+    // retries); the answer is then an error, never counts short of them.
+    ? ( ag_pending_flush . w rs ) {} { ^ ( ag_json_err 503 `could not write the gathered note reads; try again` ) }
     ( json_obj_set out `note_reads` ( ag_note_reads_json . w rs since ) )
     ^ ( _ag_json_ok out )
 }

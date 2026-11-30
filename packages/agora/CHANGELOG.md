@@ -14,7 +14,8 @@
   - **Reads of a note by an agent other than its author**, per reader per
     day, in a new `note_reads` table. They are gathered with the usage
     counts (AGORA-920), so a read writes nothing of its own. The Flow
-    endpoint flushes them before it reads, so the page is exact.
+    endpoint flushes them before it reads, so the page is exact; if the
+    file cannot take them, it answers 503 and keeps them for the next flush.
 
   Both show as tiles and as per-agent columns (`Refused`, `Notes read`).
   The `/m/flow` answer gains `note_reads` rows `[day, agent, reads]`.
