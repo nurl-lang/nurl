@@ -2558,15 +2558,43 @@ if [ "$rc" != 0 ] && [ "$(sha256sum "$WB/manifest.json" | cut -c1-64)" = "$sha_l
    && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v10.out" 2>&1; then
     ok "a certify whose Lean cannot start keeps the previous bundle"
 else bad "a certify whose Lean cannot start keeps the previous bundle (rc $rc)"; sed 's/^/        /' "$WR/c10.out" | head -5; fi
-# two certify runs on one bundle at once: <out>.lock lets one write, the
-# other stops; the bundle that results is whole and verifies
-for w in a b; do ( "$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/par_$w.out" 2>&1; echo "rc=$?" >> "$WR/par_$w.out" ) & done; wait
-won=$(grep -l '^rc=0$' "$WR"/par_a.out "$WR"/par_b.out | wc -l)
-locked=$(grep -l 'another certify is writing this bundle' "$WR"/par_a.out "$WR"/par_b.out | wc -l)
-if [ "$won" -ge 1 ] && [ $((won + locked)) = 2 ] && [ ! -e "$WB.new" ] && [ ! -e "$WB.old" ] \
+# two certify runs on one bundle: while one holds <out>.lock (its nurlc
+# blocked until released), a second stops at once and the bundle is
+# unchanged; the first then finishes, and the bundle verifies. Waits are
+# bounded, and the stand-in nurlc is killed on any way out.
+NB="$WR/nurlc_block"
+printf '#!/usr/bin/env bash\n: > "%s/lk.started"\nfor i in $(seq 1 600); do [ -e "%s/lk.release" ] && break; sleep 0.1; done\nexec "%s" "$@"\n' "$WR" "$WR" "$NURLC" > "$NB"; chmod +x "$NB"
+lk_wait() { for i in $(seq 1 600); do [ -e "$WR/lk.started" ] && return 0; sleep 0.1; done; return 1; }
+rm -f "$WR/lk.started" "$WR/lk.release"
+sha_lk="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+"$C" certify "$WR/prog.nu" --nurlc "$NB" --formal "$ROOT/formal" > "$WR/par_a.out" 2>&1 & pa=$!
+if lk_wait; then
+    "$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/par_b.out" 2>&1; rb=$?
+    sha_b="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+else rb=none; sha_b=; fi
+touch "$WR/lk.release"; wait "$pa"; ra=$?
+if [ "$rb" != none ] && [ "$rb" != 0 ] && grep -q 'another certify is writing this bundle' "$WR/par_b.out" \
+   && [ "$sha_b" = "$sha_lk" ] && [ "$ra" = 0 ] && [ ! -e "$WB.new" ] && [ ! -e "$WB.old" ] \
    && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/vpar.out" 2>&1; then
-    ok "two certify runs on one bundle: each one either writes it or is refused by its lock, and the bundle verifies"
-else bad "two certify runs on one bundle (won $won, locked $locked)"; cat "$WR"/par_a.out "$WR"/par_b.out | sed 's/^/        /' | head -10; fi
+    ok "a second certify on a bundle another holds stops at once; the first finishes and the bundle verifies"
+else bad "a second certify on a bundle another holds (first rc $ra, second rc $rb)"; cat "$WR"/par_a.out "$WR"/par_b.out | sed 's/^/        /' | head -10; fi
+# the lock dies with its certify, not with the children it started: kill a
+# certify while its nurlc still runs, and the next certify is not refused
+rm -f "$WR/lk.started" "$WR/lk.release"
+"$C" certify "$WR/prog.nu" --nurlc "$NB" --formal "$ROOT/formal" > "$WR/kill_a.out" 2>&1 & pk=$!
+if lk_wait; then
+    kill -9 "$pk"; wait "$pk" 2> /dev/null
+    "$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/kill_b.out" 2>&1; rk=$?
+else rk=none; fi
+pkill -9 -f "$NB" 2> /dev/null; touch "$WR/lk.release"
+if [ "$rk" = 0 ] && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/vkill.out" 2>&1; then
+    ok "a killed certify's lock is not held by the nurlc it started: the next certify runs"
+else bad "a killed certify's lock is not held by the nurlc it started (rc $rk)"; sed 's/^/        /' "$WR/kill_b.out" | head -5; fi
+# --out's parent directories are made, as before the lock
+"$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/new/parent/p.cert" > "$WR/c11.out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && [ -e "$WR/new/parent/p.cert/manifest.json" ] && [ -e "$WR/new/parent/p.cert.lock" ]; then
+    ok "an --out whose parent directories are missing is certified"
+else bad "an --out whose parent directories are missing is certified (rc $rc)"; sed 's/^/        /' "$WR/c11.out" | head -5; fi
 # a directory named like a bundle file is no bundle file: what it holds stays
 mkdir -p "$WR/dir.cert/Claims.lean"; printf 'mine\n' > "$WR/dir.cert/Claims.lean/notes.txt"
 "$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/dir.cert" > "$WR/c9.out" 2>&1; rc=$?

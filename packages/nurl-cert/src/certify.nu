@@ -1226,6 +1226,10 @@ open A2 C
     : String fin ( __ct_strip_slash ( string_data ( nc_drop_dots ( string_data . o out ) ) ) )
     : String lp ( string_clone fin )
     ( string_push_str lp `.lock` )
+    // --out's parent directories are made first, as certify always has:
+    // the lock lives beside the bundle. Not --out itself, which only the
+    // swap under the lock creates.
+    : b _made ( nc_mkdirs ( string_data ( path_dirname ( string_data fin ) ) ) )
     ?? ( pfile_open ( string_data lp ) PFILE_CREATE ) {
         F _ → { ^ ( __ct_fail `cannot open <out>.lock, the lock that keeps two certify runs off one bundle` ) }
         T lk → {
