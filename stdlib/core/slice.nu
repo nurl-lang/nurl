@@ -229,11 +229,22 @@ inline @ slice_byte ( Slice u ) s i idx → i {
         : *A dst ( vec_data [A] out )
         : *A src . s data
         : ~ i k 0
-        ~ < k n {
-            = . dst k ( mem_dup . src k )
-            = k + k 1
+        // (Each copy counted as it is stored where a copy may run code: as
+        // in vec_clone, AGORA-1083.)
+        ? ( mem_drop_runs_code [A] ) {
+            ~ < k n {
+                : A c ( mem_dup . src k )
+                = . dst k c
+                : b _c ( vec_set_len [A] out + k 1 )
+                = k + k 1
+            }
+        } {
+            ~ < k n {
+                = . dst k ( mem_dup . src k )
+                = k + k 1
+            }
+            : b _l ( vec_set_len [A] out n )
         }
-        : b _l ( vec_set_len [A] out n )
     } {}
     ^ out
 }

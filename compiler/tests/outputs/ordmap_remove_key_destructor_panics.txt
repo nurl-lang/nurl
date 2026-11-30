@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+key destructor panics
+len 5
+key 0 -> 0
+key 1 -> 10
+key 2 absent
+key 3 -> 30
+key 4 -> 40
+key 5 -> 50

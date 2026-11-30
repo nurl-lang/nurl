@@ -857,31 +857,58 @@ $ `stdlib/core/box.nu`
     ? ( __bt_leaf n ) {} { ( __bt_sendck_node [K V] ( __bt_kid n nk ) what ) }
 }
 
-// A node-for-node copy of the subtree owning copies of its entries.
-@ __bt_clone_rec [K V] s n → ( Box BtNode ) {
-    : b leaf ( __bt_leaf n )
-    : ( Box BtNode ) db ( __bt_node_new [K V] ? leaf 1 0 )
-    : s d # s ( box_ptr [BtNode] db )
+// A node-for-node copy of the subtree owning copies of its entries, built
+// in place. A copy of a key or a value may run a library handle's own
+// `_clone`, which may panic under a `recover`, and then the copy is a tree
+// the unwind drops: so every node is in its slot (the tree's root, or its
+// parent's kid slot) before it is filled, an entry is counted (`nkeys`)
+// once both its copies are stored, and an inner node is a leaf by its flag
+// until its kid 0 is in place (a node with no kid is an empty leaf, as
+// __bt_release leaves one). Whenever a copy runs, the copy's drop takes
+// exactly the entries copied, each once (AGORA-1083; built whole and
+// installed after, a panic left every entry and node copied so far in
+// blocks nothing dropped). The sizes are written once a node is full:
+// nothing reads them before the copy is handed out.
+
+// An empty node for a copy of `src`, put into kid slot `c` of `d`: a leaf
+// by its flag until it is filled.
+@ __bt_clone_slot [K V] s d i c s src → s {
+    : ( Box BtNode ) b ( __bt_node_new [K V] ? ( __bt_leaf src ) 1 0 )
+    : s p # s ( box_ptr [BtNode] b )
+    ( nurl_poke p 7 1 )
+    ( __bt_put_kid d c b )
+    ^ p
+}
+
+// Fill `d` (empty, in its slot) with a copy of the subtree at `n`.
+@ __bt_clone_into [K V] s n s d → v {
     : *K skp # *K ( nurl_peek n 0 )
     : *V svp # *V ( nurl_peek n 2 )
     : *K dkp # *K ( nurl_peek d 0 )
     : *V dvp # *V ( nurl_peek d 2 )
     : i nk ( __bt_nkeys n )
+    : b leaf ( __bt_leaf n )
+    ? leaf {} {
+        : s k0 ( __bt_clone_slot [K V] d 0 ( __bt_kid n 0 ) )
+        ( nurl_poke d 7 0 )
+        ( __bt_clone_into [K V] ( __bt_kid n 0 ) k0 )
+    }
     : ~ i j 0
     ~ < j nk {
         : K k . skp j
-        = . dkp j ( mem_dup k )
+        : K ck ( mem_dup k )
         : V v . svp j
-        = . dvp j ( mem_dup v )
+        : V cv ( mem_dup v )
+        = . dkp j ck
+        = . dvp j cv
+        ? leaf { ( nurl_poke d 6 + j 1 ) } {
+            : s kj ( __bt_clone_slot [K V] d + j 1 ( __bt_kid n + j 1 ) )
+            ( nurl_poke d 6 + j 1 )
+            ( __bt_clone_into [K V] ( __bt_kid n + j 1 ) kj )
+        }
         = j + j 1
     }
-    ? leaf {} {
-        : ~ i c 0
-        ~ <= c nk { ( __bt_put_kid d c ( __bt_clone_rec [K V] ( __bt_kid n c ) ) ) = c + c 1 }
-    }
-    ( nurl_poke d 6 nk )
     ( nurl_poke d 8 ( __bt_size n ) )
-    ^ db
 }
 
 @ BTree_clone [K V] ( BTree K V ) m → ( BTree K V ) {
@@ -889,7 +916,13 @@ $ `stdlib/core/box.nu`
     : ( BTree K V ) out ( btree_new [K V] )
     : *BtCtl dc ( box_ptr [BtCtl] . out ctl )
     : s root # s ( box_ptr [BtNode] . sc root )
-    ? != 0 # i root { = . dc root ( __bt_clone_rec [K V] root ) } {}
+    ? != 0 # i root {
+        : ( Box BtNode ) rb ( __bt_node_new [K V] ? ( __bt_leaf root ) 1 0 )
+        : s rp # s ( box_ptr [BtNode] rb )
+        ( nurl_poke rp 7 1 )
+        = . dc root rb
+        ( __bt_clone_into [K V] root rp )
+    } {}
     = . dc len . sc len
     ^ out
 }
