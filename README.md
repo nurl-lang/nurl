@@ -6,15 +6,7 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/gist/Hindurable/b2b5641328d23097048eef22bcac4a2d/nurl.ipynb)
 
-<p>
-  Sponsored by&nbsp;
-  <a href="https://www.coderabbit.ai" title="CodeRabbit">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="webdocs/public/graphics/sponsors/coderabbit-white.svg">
-      <img src="webdocs/public/graphics/sponsors/coderabbit.svg" alt="CodeRabbit" height="20" align="absmiddle">
-    </picture>
-  </a>
-</p>
+[![Sponsored by CodeRabbit](webdocs/public/graphics/sponsors/coderabbit-badge.svg)](https://www.coderabbit.ai)
 
 ---
 
@@ -304,12 +296,7 @@ extension: `.nu`.
 
 NURL development is sponsored by [CodeRabbit](https://www.coderabbit.ai). Thank you!
 
-<a href="https://www.coderabbit.ai" title="CodeRabbit">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="webdocs/public/graphics/sponsors/coderabbit-white.svg">
-    <img src="webdocs/public/graphics/sponsors/coderabbit.svg" alt="CodeRabbit" height="48">
-  </picture>
-</a>
+[![Sponsored by CodeRabbit](webdocs/public/graphics/sponsors/coderabbit-badge.svg)](https://www.coderabbit.ai)
 
 ---
 
