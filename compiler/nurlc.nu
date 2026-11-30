@@ -58921,21 +58921,25 @@ unsafe @ __rp_apply i syms s cal i line → v {
 : ~ s g_rpg_me_self ``  // the function compiling now and its number (-1: not asked yet)
 : ~ i g_rpg_me_id -1
 
-unsafe @ __rpg_fget i f i k → i { ^ ( nurl_peek # s g_rpg_f + * f 16 k ) }
-
 // Row 16 — the pointer result's reach held only through what a copy holds
-// (AGORA-940) — kept apart, made with g_rpg_e at the first `11` record: a
-// program with none pays nothing for it (0: every function's is 0).
+// (AGORA-940) — is kept apart from the 16-word rows, made at its first
+// write (only a `11` record's return writes it): a program with none pays
+// nothing for it (0: every function's is 0).
 : ~ i g_rpg_r16 0
 
-unsafe @ __rpg_r16 i f → i { ^ ? == 0 g_rpg_r16 0 ( nurl_peek # s g_rpg_r16 f ) }
-
-unsafe @ __rpg_r16_set i f i v → v {
-    ? == 0 g_rpg_r16 { = g_rpg_r16 # i ( nurl_zalloc * g_rpg_fcap 8 ) } {}
-    ( nurl_poke # s g_rpg_r16 f v )
+unsafe @ __rpg_fget i f i k → i {
+    ? == k 16 { ^ ? == 0 g_rpg_r16 0 ( nurl_peek # s g_rpg_r16 f ) } {}
+    ^ ( nurl_peek # s g_rpg_f + * f 16 k )
 }
 
-unsafe @ __rpg_fset i f i k i v → v { ( nurl_poke # s g_rpg_f + * f 16 k v ) }
+unsafe @ __rpg_fset i f i k i v → v {
+    ? == k 16 {
+        ? == 0 g_rpg_r16 { = g_rpg_r16 # i ( nurl_zalloc * g_rpg_fcap 8 ) } {}
+        ( nurl_poke # s g_rpg_r16 f v )
+        ^
+    } {}
+    ( nurl_poke # s g_rpg_f + * f 16 k v )
+}
 
 // Does `cn`'s lend summary still wait on a module-end note: a lend it
 // forwards from a callee compiled after it (`retfwd`, resolve_retfwd_lends),
@@ -96827,7 +96831,7 @@ unsafe @ __rpg_mask_add i f s words i m → s {
 
 // What a call of `c` hands back part of: its lends and where its pointer
 // result may point.
-@ __rpg_flows i c → i { ^ | | | ( __rpg_lends c ) ( __rpg_fget c 4 ) ( __rpg_fget c 6 ) ( __rpg_r16 c ) }
+@ __rpg_flows i c → i { ^ | | | ( __rpg_lends c ) ( __rpg_fget c 4 ) ( __rpg_fget c 6 ) ( __rpg_fget c 16 ) }
 
 // A record that asks a callee's summary: the callee is its fifth word.
 @ __rpg_asks i kind → b { ^ | | == kind 3 == kind 9 == kind 10 }
@@ -96943,10 +96947,10 @@ unsafe @ __rpg_summarise i f i rlo i rhi b trace → b {
             } {}
             // (…and where it points only through what a copy holds: row 16.)
             ? & == kind 8 != 0 g_rpg_e {
-                : i ec ( __rpg_r16 f )
+                : i ec ( __rpg_fget f 16 )
                 : i en | ec ( nurl_peek # s g_rpg_e x )
                 ? != en ec {
-                    ( __rpg_r16_set f en )
+                    ( __rpg_fset f 16 en )
                     = grew T
                     ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ` points into what parameters hold ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ en ec ) ` (through ` ( nurl_str_cat # s ( nurl_peek # s g_rpg_sname x ) `` ) `)` ) ) ) } {}
                 } {}
@@ -96996,17 +97000,13 @@ unsafe @ __rpg_dyn_refresh i v → b {
         : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
         : i c ( nurl_sym_int g_rpg_fid fn )
         ? >= c 0 {
-            : ~ s rows `2 4 5 6 12 14`
+            : ~ s rows `2 4 5 6 12 14 16`
             ~ != 0 ( nurl_str_len rows ) {
                 : i k ( nurl_str_to_int ( str_first_word rows ) ) = rows ( str_skip_word rows )
                 : i was ( __rpg_fget v k )
                 : i now | was ( __rpg_fget c k )
                 ? != now was { ( __rpg_fset v k now ) = grew T } {}
             }
-            // (…and row 16, kept apart: __rpg_r16.)
-            : i w16 ( __rpg_r16 v )
-            : i n16 | w16 ( __rpg_r16 c )
-            ? != n16 w16 { ( __rpg_r16_set v n16 ) = grew T } {}
         } {}
     }
     ^ grew
@@ -97237,12 +97237,12 @@ unsafe @ resolve_raw_provenance → v {
             // copy holds or not — every reader's answer as before;
             // retptre##: the parameters it reaches only through what a copy
             // of them holds, never their own storage: __result_may_view.)
-            : i p6 | ( __rpg_fget f 6 ) ( __rpg_r16 f )
+            : i p6 | ( __rpg_fget f 6 ) ( __rpg_fget f 16 )
             ? != 0 p6 {
                 : s pk ( nurl_str_cat `retptr##` nm2 )
                 ( nurl_sym_set g_pending_impl pk ( __rpg_mask_add f ( nurl_sym_get g_pending_impl pk ) p6 ) )
             } {}
-            : i pe & ( __rpg_r16 f ) ^^ ( __rpg_fget f 6 ) -1
+            : i pe & ( __rpg_fget f 16 ) ^^ ( __rpg_fget f 6 ) -1
             ? != 0 pe {
                 : s ek ( nurl_str_cat `retptre##` nm2 )
                 ( nurl_sym_set g_pending_impl ek ( __rpg_mask_add f ( nurl_sym_get g_pending_impl ek ) pe ) )
