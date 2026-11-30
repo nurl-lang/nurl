@@ -45,7 +45,7 @@ $ `stdlib/std/set.nu`
         ?? got { T v → { ? ! ( string_eq v ( key + k 7000 ) ) { = bad 1 } {} } F _ → { = bad 1 } }
         = k + k 1
     }
-    ? bad { ( nurl_print `map n=` ) ( nurl_print_int n ) ( nurl_print ` at=` ) ( nurl_print_int at ) ( nurl_println ` BAD` ) } {}
+    ? bad { ( nurl_eprintln `probe check failed: map entries or count wrong after the panic` ) } {}
     ^ ? bad -1 ( box_get [i] calls )
 }
 
@@ -72,7 +72,7 @@ $ `stdlib/std/set.nu`
         ? ! ( set_contains [String] st ( key k ) \ String s → i { ^ ( h s ) } \ String a String b → b { ^ ( e a b ) } ) { = bad 1 } {}
         = k + k 1
     }
-    ? bad { ( nurl_print `set n=` ) ( nurl_print_int n ) ( nurl_print ` at=` ) ( nurl_print_int at ) ( nurl_println ` BAD` ) } {}
+    ? bad { ( nurl_eprintln `probe check failed: set entries or count wrong after the panic` ) } {}
     ^ ? bad -1 ( box_get [i] calls )
 }
 
@@ -85,14 +85,18 @@ $ `stdlib/std/set.nu`
     : ~ i s 0
     ~ < s ( vec_len [i] sizes ) {
         : i n ( vec_at [i] sizes s )
+        // (a baseline run that fails is a failure too, not a sweep skipped)
         : i total ( map_run n 0 )
+        ? < total 0 { = bad + bad 1 } {}
         : ~ i at 1
         ~ <= at total { ? < ( map_run n at ) 0 { = bad + bad 1 } {} = runs + runs 1 = at + at 1 }
         : i total2 ( set_run n 0 )
+        ? < total2 0 { = bad + bad 1 } {}
         = at 1
         ~ <= at total2 { ? < ( set_run n at ) 0 { = bad + bad 1 } {} = runs + runs 1 = at + at 1 }
         = s + s 1
     }
     ( nurl_print `runs=` ) ( nurl_print_int runs ) ( nurl_print ` bad=` ) ( nurl_println_int bad )
+    ? > bad 0 { ( nurl_eprintln `probe check failed: a rehash left entries or a count wrong` ) } {}
     ^ 0
 }

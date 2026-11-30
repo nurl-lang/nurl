@@ -86,6 +86,6 @@ $ `stdlib/std/cmp.nu`
 
 @ main → i {
     : i bad + ( sweep 64 1 ) ( sweep 600 23 )
-    ? == bad 0 { ( nurl_println `every panic left the tree whole` ) } { ( nurl_println `ENTRIES LOST OR DUPLICATED` ) }
+    ? == bad 0 { ( nurl_println `every panic left the tree whole` ) } { ( nurl_eprintln `probe check failed: entries lost or duplicated` ) }
     ^ 0
 }

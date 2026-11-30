@@ -46,7 +46,7 @@ $ `stdlib/std/hashmap.nu`
             ? & == which 1 == ( box_get [i] vc ) at { ( panic `clone_v panics` ) } {}
             ^ ( res ( box_get [i] . x fd ) )
         } )
-        ? != ( map_len [String Res] c ) - n 1 { ( nurl_println `CLONE COUNT WRONG` ) } {}
+        ? != ( map_len [String Res] c ) - n 1 { ( nurl_eprintln `probe check failed: the clone's count is wrong` ) } {}
     } )
     ^ ( box_get [i] kc )
 }

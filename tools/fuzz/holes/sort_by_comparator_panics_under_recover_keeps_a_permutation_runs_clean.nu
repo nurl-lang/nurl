@@ -79,6 +79,6 @@ $ `stdlib/std/cmp.nu`
     = bad + bad ( sweep 200 0 )
     = bad + bad ( sweep 200 150 )
     = bad + bad ( sweep 120 100 )
-    ? == bad 0 { ( nurl_println `every panic left a permutation` ) } { ( nurl_println `LOST OR DUPLICATED ELEMENTS` ) }
+    ? == bad 0 { ( nurl_println `every panic left a permutation` ) } { ( nurl_eprintln `probe check failed: elements lost or duplicated` ) }
     ^ 0
 }
