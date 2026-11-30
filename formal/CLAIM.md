@@ -2551,8 +2551,9 @@ Even when every phase is done, these remain trusted rather than proven
   the program's own code, and the drop of elements is modelled by imitation of A2's `Frees`);
   that the form in the row is the one the translation writes (the translator's, trusted; a form
   is the call's own statement, not the reads and operand statements the translation writes around
-  it); a call that does not return (the runtime's panic when a size does not fit is in neither the
-  model nor the A2 form); and,
+  it); a call that does not return (`vec_reserve`'s panic when the count it is asked for does not
+  fit is in neither the model nor the A2 form; a push's or an append's growth has no such check);
+  and,
   for a `String`, anything of its bytes (A2's node for a string is a list of numbers that stands
   for no content, so the number `string_len` binds in A2 and the length of `string_data`'s view
   there are A2's own, not the model's: `enc-numbers`).

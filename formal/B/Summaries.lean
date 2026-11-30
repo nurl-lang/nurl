@@ -25,7 +25,7 @@ This file:
      model's run of the code does not go wrong, the A2 form of the row
      runs (`A2.Step`), and the results are related.  All 22 rows are
      `proved`: the nine `Vec` operations (`vec_reserve__` and
-     `vec_shrink_to_fit__` over the eight steps their form runs), the two
+     `vec_shrink_to_fit__` over the several steps their form runs), the two
      on a view (`slice_from_vec__`, `slice_len__`), the five `String`
      operations, and the six channel operations (`chan_new__` and
      `Channel_share__`, the counted block and a share of it; `chan_send__`,
@@ -58,8 +58,11 @@ This file:
      (`C.Elab.seqS`): the statement `a` alone when nothing follows, the
      sequence otherwise, and a refinement covers both.
      A refinement is of a call that returns: the models count in natural
-     numbers, and the runtime's panic when a size does not fit is in
-     neither the model nor the A2 form.
+     numbers, and `vec_reserve`'s panic when the count it is asked for
+     does not fit (`alloc_count_add`, `alloc_size`) is in neither the
+     model nor the A2 form.  The growth of a push or an append has no such
+     check and no panic (`__vec_grow_to`: its count is of elements that
+     exist).
      And A2 does not hold a `String`'s bytes: its node is a list of
      numbers that stands for no content, so `string_len`'s refinement does
      not relate the number A2 binds to the model's length, nor
@@ -241,8 +244,7 @@ theorem vec_push_refines : Refines vecPushForm vecPushPre vecPushOp vecPushPost 
   rcases hbuf with ⟨hd', hl, hn', _⟩ | ⟨hd', hn', hl⟩
   · -- in place
     refine ⟨(h', v'), _, he, Run.withRest (.one (.push ht hv hc hd)), ⟨m1, ht, Or.inl ⟨rfl, s.1.ψ, ?_, ?_, fun _ _ => rfl⟩⟩, hfr⟩
-    · exact ⟨hs.inj, fun i b e => by rw [hl]; exact hs.live i b e, fun b hb => hs.onto b (hl ▸ hb),
-        fun i b e => ⟨(hs.low i b e).1, by rw [hn']; exact (hs.low i b e).2⟩, hs.below⟩
+    · exact hs.congr hl hn'
     · exact ⟨hr', hd'.trans hdat, hpc, hcd⟩
   · cases hpsi : s.1.ψ s.1.d with
     | none =>
@@ -554,7 +556,10 @@ Both may move the `Vec`'s buffer and change no element.  The translation
 writes them as one form: through a borrow `b` of the `Vec`, read the length
 into `k`, push a number, truncate back to `k`.  The push is where A2's
 buffer address may change (`editPushRealloc`); the truncation drops the
-number again.  The form runs eight steps of its own. -/
+number again.  The form runs seven steps of its own where nothing follows
+the call (the two bindings, the push, the sequence's advance, the
+truncation, and the two scopes' ends), and one more to reach a statement
+that follows (`Run.withRest`). -/
 
 def vecRegrowForm (a : Operands) : A2.Stmt :=
   seqS (.letv a.b (.borrow a.v) (.letv a.k (.expr (.len a.b))
@@ -729,7 +734,10 @@ private theorem regrow_run {P : A2.Prog} {a : Operands} {m : A2.Mem} {t : A2.Ty}
 /-- What both rows give of the A2 side and of the relation: the slot that
     owned the node's tree owns it with the node at the buffer address `d'`,
     the old one or a fresh one, and the heap stands for the allocation map
-    the run leaves, the control block for that node. -/
+    the run leaves, the control block for that node.  The map of that
+    relation is the one the call began with at every address but the old
+    buffer address and the new one: no other block changes what stands for
+    it, so what another `Vec` was related by still relates it. -/
 def vecRegrowPost (a : Operands) (m : A2.Mem) (s : VecSt) (r : Heap A2.Val × RVec)
     (res : A2.Res) : Prop :=
   ∃ o T T' d' M, m.st o = some ⟨true, some T⟩ ∧
@@ -738,19 +746,12 @@ def vecRegrowPost (a : Operands) (m : A2.Mem) (s : VecSt) (r : Heap A2.Val × RV
     ((d' = s.d ∧ M = m) ∨
      (d' = m.nid ∧
       M = { m with alloc := A2.upd (A2.upd m.alloc s.d false) m.nid true, nid := m.nid + 1 })) ∧
-    ∃ ψ', Sim ψ' M.alloc M.nid r.1 ∧ VRel ψ' r.1 r.2 s.c d' s.es
+    ∃ ψ', Sim ψ' M.alloc M.nid r.1 ∧ (∀ i, i ≠ s.d → i ≠ d' → ψ' i = s.ψ i) ∧
+      VRel ψ' r.1 r.2 s.c d' s.es
 
 def vecRegrowPre (a : Operands) (m : A2.Mem) (s : VecSt) : Prop :=
   (∃ o T z, RegrowPre a m s.t s.c s.d s.es o T z) ∧
   Sim s.ψ m.alloc m.nid s.h ∧ VRel s.ψ s.h s.rv s.c s.d s.es
-
-/-- The heap stands for the same map when its liveness and next id are the
-    same. -/
-private theorem sim_congr {ψ : Nat → Option Nat} {alloc : Nat → Bool} {nid : Nat}
-    {h h' : Heap A2.Val} (hs : Sim ψ alloc nid h) (hl : h'.live = h.live) (hn : h'.nid = h.nid) :
-    Sim ψ alloc nid h' :=
-  ⟨hs.inj, fun i b e => by rw [hl]; exact hs.live i b e, fun b hb => hs.onto b (hl ▸ hb),
-   fun i b e => ⟨(hs.low i b e).1, by rw [hn]; exact (hs.low i b e).2⟩, hs.below⟩
 
 /-- The three ways a model operation leaves the buffer, each with the A2
     run that goes with it: kept (or none before and after); the first
@@ -772,20 +773,22 @@ private theorem regrow_cases {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecS
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre false
     rcases hM with ⟨_, rfl, rfl⟩ | ⟨hf, _, _⟩
     · exact ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl⟩, s.ψ,
-        sim_congr hs hl hn, hr', hd'.trans hdat, hpc, hcd⟩
+        hs.congr hl hn, fun _ _ _ => rfl, hr', hd'.trans hdat, hpc, hcd⟩
     · cases hf
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre false
     rcases hM with ⟨_, rfl, rfl⟩ | ⟨hf, _, _⟩
     · have hpsi : s.ψ s.d = none := hdat.symm.trans hnone
       refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl⟩,
-        upd s.ψ s.d (some s.h.nid), hs.allocB hpre.had hpsi hl hn, hr', by simp [upd, hd'], ?_, hcd⟩
+        upd s.ψ s.d (some s.h.nid), hs.allocB hpre.had hpsi hl hn,
+        fun i hi _ => by simp [upd, hi], hr', by simp [upd, hd'], ?_, hcd⟩
       simp only [upd]; rw [ite_eq_right hcd]; exact hpc
     · cases hf
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre false
     rcases hM with ⟨_, rfl, rfl⟩ | ⟨hf, _, _⟩
     · have hpsi : s.ψ s.d = some b := hdat.symm.trans hsome
       refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl⟩,
-        upd s.ψ s.d none, hs.unmap hpsi hl hn, hr', by simp [upd, hd'], ?_, hcd⟩
+        upd s.ψ s.d none, hs.unmap hpsi hl hn, fun i hi _ => by simp [upd, hi], hr',
+        by simp [upd, hd'], ?_, hcd⟩
       simp only [upd]; rw [ite_eq_right hcd]; exact hpc
     · cases hf
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre true
@@ -794,7 +797,8 @@ private theorem regrow_cases {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecS
     · have hpsi : s.ψ s.d = some b := hdat.symm.trans hsome
       have hcn : s.c ≠ m.nid := by have := hs.below _ hpre.hac; omega
       refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inr ⟨rfl, rfl⟩,
-        upd s.ψ m.nid (some s.h.nid), hs.realloc hpsi hl hn, hr', by simp [upd, hd'], ?_, hcn⟩
+        upd s.ψ m.nid (some s.h.nid), hs.realloc hpsi hl hn, fun i _ hi => by simp [upd, hi], hr',
+        by simp [upd, hd'], ?_, hcn⟩
       simp only [upd]; rw [ite_eq_right hcn]; exact hpc
 
 /-- `vec_reserve` keeps the allocation map in step with an A2 store of the
@@ -920,8 +924,10 @@ def vecReserveOp (_ : Operands) (s : VecSt × Nat) : Option (Heap A2.Val × RVec
     panics when the count does not fit (`alloc_count_add`, `alloc_size`:
     B8's `reserveZ` has those checks), and that run is in neither the model
     nor the A2 form: the refinement is of the model's run, a call that
-    returns.  (The same holds of every growth here: `vec_push__`,
-    `string_from`, `string_push_str`.) -/
+    returns.  (Of the growths here only this one checks a size: a push's
+    and an append's, `vec_push__`, `string_from`, `string_push_str`, go
+    through `__vec_grow_to`, whose count is of elements that exist, with
+    no check and no panic.) -/
 theorem vec_reserve_refines :
     Refines vecRegrowForm (fun a m (s : VecSt × Nat) => vecRegrowPre a m s.1) vecReserveOp
       (fun a m s r res => vecRegrowPost a m s.1 r res ∧ s.1.rv.len + s.2 ≤ r.2.cap ∧
@@ -1926,8 +1932,7 @@ theorem chan_share_refines : Refines chanShareForm chanSharePre chanShareOp chan
   have hl : h'.live = s.1.h.live := hl0.symm
   have hn : h'.nid = s.1.h.nid := hn0.symm
   exact ⟨h', _, he, .one (.letv hx (.lockClone hc)), rfl,
-    ⟨hs.inj, fun i b e => by rw [hl]; exact hs.live i b e, fun b hb => hs.onto b (hl ▸ hb),
-     fun i b e => ⟨(hs.low i b e).1, by rw [hn]; exact (hs.low i b e).2⟩, hs.below⟩, hi'⟩
+    hs.congr hl hn, hi'⟩
 
 /-- Non-blocking receive (`chan_try_recv__`): returns the front element if
     present, otherwise `.nothing` immediately without waiting. -/

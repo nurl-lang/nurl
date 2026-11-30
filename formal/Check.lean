@@ -49,7 +49,10 @@ example :
 -- typecheck otherwise), a `B.Refines` over the row's own form.  Two things
 -- its type does not say are checked here, on the table's own term:
 --   * the theorem the row names (the string a certificate's ledger prints)
---     is the proof the row holds, and is a theorem of `B/Summaries.lean`;
+--     is the proof the row holds, is a theorem of `B/Summaries.lean`, and
+--     is the one named after the row's callee (`B.vec_reserve_refines` for
+--     `vec_reserve__`): what that theorem's model operation is, is the
+--     theorem's own statement, read there;
 --   * the A2 form the row shows (the string) is the form the refinement is
 --     about: read as a term over the operands' names (`B.Operands`'s
 --     fields), it is that term.
@@ -90,6 +93,14 @@ run_cmd liftTermElabM do
       let prf := rf.getArg! 7
       unless prf.getAppFn.constName? == some thm.toName do
         throwError "B.summaryTable: the row `{name}` names `{thm}`, and the proof it holds is `{prf}`"
+      -- ... and it is the theorem of the row's own callee, by its name:
+      -- `B.<callee>_refines`.  (Two rows may show one form, `vec_reserve__`
+      -- and `vec_shrink_to_fit__` do: the form alone would let one row hold
+      -- the other's theorem, which says nothing of its callee.)
+      let callee := if name == "Channel_share__" then "chan_share"
+        else String.ofList (name.toList.reverse.dropWhile (· == '_')).reverse
+      unless thm == s!"B.{callee}_refines" do
+        throwError "B.summaryTable: the row `{name}` names `{thm}`: a proved row's theorem is its callee's, `B.{callee}_refines`"
       match env.find? thm.toName with
       | some (.thmInfo ti) =>
         unless inSummaries thm.toName do
