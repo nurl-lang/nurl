@@ -1045,18 +1045,21 @@ import D
 #print axioms B.chan_recv_refines
 #print axioms B.chan_try_recv_refines
 #print axioms B.chan_close_refines
--- Kernel-checked completeness: every intrinsic of C.Elab (the runtime's read-only calls among
--- them, AGORA-1059) has a row in B.summaryTable, every row names one, and no row name is
--- duplicated.
+-- Kernel-checked completeness: every library call of C.Elab's subset (the runtime's read-only
+-- calls among them, AGORA-1059) has a row in B.summaryTable of its kind (exact name or prefix),
+-- and no name is listed twice, in the table or in C.Elab. The table has as many exact rows as
+-- C.Elab has exact names, and as many prefix rows as it has prefixes: so every row names a
+-- library call of the subset, and the table holds no stale row.
 example :
-    (C.Elab.intrinsicExact.all fun w =>
-      B.summaryTable.any fun r => !r.isPrefix && C.Elab.bytesOf r.name == w) &&
-    (C.Elab.intrinsicPrefix.all fun w =>
-      B.summaryTable.any fun r => r.isPrefix && C.Elab.bytesOf r.name == w) &&
-    (B.summaryTable.all fun r =>
-      (if r.isPrefix then C.Elab.intrinsicPrefix else C.Elab.intrinsicExact).any
-        (· == C.Elab.bytesOf r.name)) &&
-    ((B.summaryTable.map (·.name)).eraseDups.length == B.summaryTable.length) = true := by decide +kernel
+    (let rows := B.summaryTable.map fun r => (r.isPrefix, C.Elab.bytesOf r.name)
+     let ex := (rows.filter (!·.1)).map (·.2)
+     let pre := (rows.filter (·.1)).map (·.2)
+     C.Elab.intrinsicExact.all ex.contains && C.Elab.intrinsicPrefix.all pre.contains &&
+     ex.length == C.Elab.intrinsicExact.length && pre.length == C.Elab.intrinsicPrefix.length &&
+     C.Elab.intrinsicExact.eraseDups.length == C.Elab.intrinsicExact.length &&
+     C.Elab.intrinsicPrefix.eraseDups.length == C.Elab.intrinsicPrefix.length &&
+     (ex ++ pre).eraseDups.length == rows.length) = true := by
+  decide +kernel
 -- Phase C0: an executable checker for A1's straight-line fragment, sound against A1's typing
 #print axioms C.checkExpr_sound
 #print axioms C.inferRhs_sound

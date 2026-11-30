@@ -1467,6 +1467,24 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
 - **Fail closed.** A call of one with another operand count, or a
   comparison handed a number where it reads text, is no construct
   (`unsupported`; `elabIR`: `none`), as before for `nurl_println`.
+- **Cost: the library's names by family.** With more names in one list,
+  every call's test grew (the first version of this change measured
+  +0.8 % CPU and +1.0 % peak RSS over the 62 certify programs). The names
+  are now kept by family, the first four bytes of the name as the number
+  they are in a word (`intrinsicFam`: `vec_`, `nurl`, `stri`, `slic`,
+  `chan`, `Chan`, `thre`). `intrinsicName` asks for the family by one
+  remainder and at most seven comparisons of numbers and reads a word's
+  bytes only against that family's names; `intrP` dispatches the same way
+  to one function per family (`intrVecP`, `intrNurlP`, `intrStringP`,
+  `intrSliceP`, `intrChanP`, `intrShareP`, `intrThreadP`). A call of a
+  function of the program's own reads no byte, and a call's test no
+  longer grows with the other families' names, which is what the next
+  library calls need too. `intrinsicName_eq` proves the family test is the
+  test of the bytes against every name, for every word (`prefixN_lo4`:
+  four bytes a word starts with are its low 32 bits). Against main
+  04964dbe3, per-program alternated runs, the minimum of 5: certify takes
+  1.1 % less CPU time and 1.3 % less wall time over the 62 certify
+  programs both trees have, and the sum of the peak RSS is 0.4 % lower.
 - **Witness.** `formal/C/ElabWitness.lean`'s conditional witness named
   `nurl_print` as its construct outside the subset; it now uses raw text
   assigned from another binding (`= x a`), which is.
