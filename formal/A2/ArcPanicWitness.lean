@@ -642,13 +642,13 @@ theorem main1_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 7) main1 (.ok 
 theorem main1_no_leak_panic {m' : Mem} (hr : Steps P (emptyMem 7) main1 (.panic m')) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main1_typed
-  exact no_leak_panic prog_ok prog_codes ht rfl main1_codes (by decide) hr
+  exact (no_leak_panic prog_ok prog_codes ht rfl main1_codes (by decide) hr).1
 
 /-- **... nor does a finished run** (none finishes: it panics). -/
 theorem main1_no_leak {m' : Mem} (hr : Steps P (emptyMem 7) main1 (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main1_typed
-  exact no_leak_end prog_ok prog_codes ht rfl main1_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl main1_codes (by decide) hr).1
 
 /-- **At `main1`'s frame** (`x` is slot 2, its destructor `dfn`, 0; the
     `Arc`'s payload a `DP`, destructor `pfn`, 1): `frame_unwind` at slot 2.
@@ -699,13 +699,13 @@ theorem main2_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 1) main2 (.ok 
 theorem main2_no_leak {m' : Mem} (hr : Steps P (emptyMem 1) main2 (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main2_typed
-  exact no_leak_end prog_ok prog_codes ht rfl main2_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl main2_codes (by decide) hr).1
 
 /-- **... nor does a run that panics.** -/
 theorem main2_no_leak_panic {m' : Mem} (hr : Steps P (emptyMem 1) main2 (.panic m')) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main2_typed
-  exact no_leak_panic prog_ok prog_codes ht rfl main2_codes (by decide) hr
+  exact (no_leak_panic prog_ok prog_codes ht rfl main2_codes (by decide) hr).1
 
 /-- **At `main2`'s `recover`** (its flag `e` is slot 0): `recover_unwind`
     at slot 0.  Of stores and statements of the shape, not a trace of the
@@ -769,13 +769,13 @@ theorem main3_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 1) main3 (.ok 
 theorem main3_no_leak {m' : Mem} (hr : Steps P (emptyMem 1) main3 (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main3_typed
-  exact no_leak_end prog_ok prog_codes ht rfl main3_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl main3_codes (by decide) hr).1
 
 /-- **... nor does a run that panics.** -/
 theorem main3_no_leak_panic {m' : Mem} (hr : Steps P (emptyMem 1) main3 (.panic m')) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main3_typed
-  exact no_leak_panic prog_ok prog_codes ht rfl main3_codes (by decide) hr
+  exact (no_leak_panic prog_ok prog_codes ht rfl main3_codes (by decide) hr).1
 
 /-- **Agora #790, at `main3`'s frames**: `x`'s destructor frame (slot 4,
     `dfn`) and the `recover` around it (flag slot 0).  At `x`'s frame, once

@@ -51,8 +51,8 @@ flowchart LR
   Init --> StepOk["Normal Steps<br/>Preservation + Progress"]
   Init --> StepPanic["Panic Unwinding<br/>panic_unwind + Covers"]
   StepOk --> Safe["A2.memory_safe<br/>¬ Stuck P m' s'"]
-  StepOk --> LeakOk["A2.no_leak_end<br/>∀ i, m'.alloc i = false"]
-  StepPanic --> LeakPanic["A2.no_leak_panic<br/>∀ i, m'.alloc i = false"]
+  StepOk --> LeakOk["A2.no_leak_end<br/>∀ i, m'.alloc i = false<br/>∀ k, m'.blk k = none"]
+  StepPanic --> LeakPanic["A2.no_leak_panic<br/>∀ i, m'.alloc i = false<br/>∀ k, m'.blk k = none"]
 ```
 
 ## Phases
@@ -306,6 +306,7 @@ thread's bindings. No A2 rule is copied.
 | `Restrict`, `Lift` | the frame lemmas: a step on the shared address space is a step on the thread's own part (`Step.restrict`), and back (`Step.lift`) |
 | `Nid`, `Ghost`, `Thread` | A2's per-thread facts (`ThreadOK`) survive a later `nid` and a remembered store with more addresses live; A2's preservation, progress and no-leak as facts of one thread on its part |
 | `Touch` | every address a thread's next step touches is in one of its own trees, or is a payload address its values reach, which it only reads (`A3.touch_seen`; a `sat` through a live view by its typing) |
+| `Adequacy` | the footprint is the step's, for the address map (AGORA-1071): a step reads `alloc` only where `Touch` says, at fresh addresses and in the lock blocks' payloads (`A3.Step.adequate`: change it anywhere else and the step is still a step, to the same outcome), and changes it only in its write footprint or at fresh addresses (`A3.Step.writes`). Reads of other shared state and the write flag where no bit changes are not checked there |
 | `Config`, `Pres`, `SpawnPres`, `Assemble` | the configuration invariant (`CInv`: disjoint parts, A2's facts on each), its start, and that every step keeps it; `RaceFree` and `NoLeak` from it |
 | `SpawnOld`, `SpawnNew` | a spawn: the spawner's side is the A2 run of `letv x (.var a) .skip; …; letv x 0 k` (the moved trees leave its part), and the new thread runs the body with its parameters' trees as its part |
 | `Cell` | A3.5: confinement of library handles (`CellInv`: no two threads hold a share of one cell), kept by every step and by a spawn through `SendCheck`; no `CellRace` |

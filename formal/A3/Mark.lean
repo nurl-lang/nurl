@@ -439,7 +439,7 @@ theorem CParts.ctouch {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) (hR : Restr
   obtain ⟨hto, hbo⟩ := hc.ok q tq aq hq haq
   cases h with
   | step ht =>
-    rcases touch_seen ht (m1 := ownView C tq aq) rfl rfl (TypedAt.of_threadOK hto) with
+    rcases touch_seen ht (m1 := ownView C tq aq) rfl rfl (TypedAt.of_threadOK hto) hbo with
       h1 | ⟨hb, h1 | ⟨k, bl, hk, hak, hr⟩⟩
     · exact .inl (owned_part hto h1)
     · exact .inl (owned_part hto h1)

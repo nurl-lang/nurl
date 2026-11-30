@@ -168,7 +168,7 @@ theorem mainB_safe {m' : Mem} {s' : Stmt} (hr : Steps P0 (emptyMem 3) mainB (.ok
 theorem mainB_no_leak {m' : Mem} (hr : Steps P0 (emptyMem 3) mainB (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainB_typed
-  exact no_leak_end p0_ok p0_codes ht rfl (by simp [mainB, Stmt.codesOK, Rhs.codeOK]) (by decide) hr
+  exact (no_leak_end p0_ok p0_codes ht rfl (by simp [mainB, Stmt.codesOK, Rhs.codeOK]) (by decide) hr).1
 
 /-! ### `continue`
 
@@ -234,7 +234,7 @@ theorem mainC_safe {m' : Mem} {s' : Stmt} (hr : Steps P0 (emptyMem 2) mainC (.ok
 theorem mainC_no_leak {m' : Mem} (hr : Steps P0 (emptyMem 2) mainC (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainC_typed
-  exact no_leak_end p0_ok p0_codes ht rfl (by simp [mainC, Stmt.codesOK, Rhs.codeOK]) (by decide) hr
+  exact (no_leak_end p0_ok p0_codes ht rfl (by simp [mainC, Stmt.codesOK, Rhs.codeOK]) (by decide) hr).1
 
 /-! ### An early `^` from inside a scope
 
@@ -378,6 +378,6 @@ theorem mainR_safe {m' : Mem} {s' : Stmt} (hr : Steps PR (emptyMem 1) mainR (.ok
 theorem mainR_no_leak {m' : Mem} (hr : Steps PR (emptyMem 1) mainR (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainR_typed
-  exact no_leak_end pR_ok pR_codes ht rfl (by simp [mainR, Stmt.codesOK]) (by decide) hr
+  exact (no_leak_end pR_ok pR_codes ht rfl (by simp [mainR, Stmt.codesOK]) (by decide) hr).1
 
 end A2.ExitWitness

@@ -252,7 +252,11 @@ safe code it holds literals.
 A global of plain scalars needs no `unsafe`: an integer, bool, float or
 `s` global is read and written with relaxed atomics, so threads racing on
 it see whole values (a race on a plain load and store is undefined
-behaviour). A struct or option global of plain values is more than one
+behaviour). Relaxed means a load may return a value that no order of the
+threads' steps explains; memory safety does not depend on which, and the
+proof takes every value (`formal/CLAIM.md`, A3.6, *Scalar globals and
+relaxed atomics*). A program that needs an order between such accesses
+uses an `Atomic` or a lock. A struct or option global of plain values is more than one
 word, which no atomic access covers, so it is `unsafe`-only like an
 owning one (h272).
 

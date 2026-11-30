@@ -3980,7 +3980,7 @@ theorem EvalR.leafKeep {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m 
   | slit hfr =>
     have hne : k ≠ m.nid + 2 := fun e => by rw [e, hfr] at hk; cases hk
     exact .inl ⟨bl, by show upd m.blk (m.nid + 2) _ k = some bl; rw [upd_ne _ _ hne]; exact hk, hs⟩
-  | @atomic op a e1 e2 o k0 n n1 n2 _ hk0 _ _ _ =>
+  | @atomic op a e1 e2 o k0 n n1 n2 _ _ hk0 _ _ _ =>
     by_cases he : k = k0
     · subst he; rw [hk0] at hk; cases hk; exact absurd hs (Sub.leaf_int hw)
     · exact .inl (other _ he)

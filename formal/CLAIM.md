@@ -30,7 +30,13 @@ each milestone's calculus leaves out is listed in its section below
 claimed). The link from the rules to nurlc and its code is B–D*
 (below): no use after free, no double free, no read through a dangling
 view, no out-of-bounds access, no data race, and everything it allocated
-is released — on the panic path as much as the normal one.
+is released — on the panic path as much as the normal one. (The panic
+path is a panic a `recover` frame catches: its unwinding releases what the
+extent allocated and did not hand out, and the program runs on,
+`A2.no_leak_at`. A panic nothing catches ends the process before anything
+is released, `docs/MEMORY.md` §7.2, and the operating system reclaims its
+memory; the model unwinds to the top there, which `A2.no_leak_panic` is
+about. AGORA-1071.)
 
 This is the guarantee of [`docs/MEMORY.md` §6.2](../docs/MEMORY.md),
 stated as a theorem. "Memory model" here means NURL's ownership model:
@@ -52,7 +58,19 @@ the LLVM / C11 memory model rather than redefining it.
   closures, enums and the rest of the language are A2.
 - **A2** *(proven)* — the theorem for the single-threaded language as the
   calculus models it, including panics, and leak freedom: when a program
-  ends, normally or by panic, nothing it allocated is still live. In Lean:
+  ends, normally or by panic, nothing it allocated is still live, and no
+  counted block is left (AGORA-1071: an `Arc`, a lock, an atomic, a channel
+  or a library handle's block takes a key in the model, not an address, so
+  "no address is allocated" alone says nothing of an atomic, an `Arc` of a
+  number or an empty channel; `A2.no_leak_end` and `A2.no_leak_panic` state
+  both, `(∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none`, and `A3.NoLeak`
+  that every block left is one a module global reaches). Leak freedom
+  also holds at every point of a run, not only at its end
+  (`A2.no_leak_at`, and for threads `A3.reach_owned`): every live address
+  is owned by a binding whose scope the program is still inside, or by a
+  live block's payload. That is the statement for a recovered panic, after
+  which the program runs on, and for a threaded run in which some thread
+  ended in a panic, of which `A3.NoLeak` says nothing. In Lean:
   `A2.soundness`, `A2.memory_safe` and `A2.no_leak_end`, on the standard
   axioms only. The calculus adds to A1 structs and enums with field-precise
   paths, closures and trait objects as packages with captures by handle
@@ -574,7 +592,26 @@ the LLVM / C11 memory model rather than redefining it.
   safety, race freedom and no leak — together with the adequacy of that race
   freedom for cells (`A3.CellAdequate`, A3.5 below: every check-out of a
   cell's block is a step on the cell, so every cell race is a `Race`), on the
-  same premises. `A3/DESIGN.md` gives the semantics and the milestones.
+  same premises. The addresses a step touches are `A3.Touch`, written
+  beside A2's rules, and tied to them (AGORA-1071, `A3/Adequacy.lean`):
+  `A3.Step.adequate` (in plain terms `A3.Step.adequate_mem`) says a step
+  reads the address map only at its footprint, at fresh addresses and in
+  the lock blocks' payloads (change it anywhere else and the step is still
+  a step, to the same outcome and the store with the same change), and
+  `A3.Step.writes` that it changes it only in its write footprint or at
+  fresh addresses. The tie is for the address map: a read of other shared
+  state (a block's payload lent by `arc_get`) and the write flag of an
+  entry where no bit of the map changes are still read off the rule by
+  hand. The theorem found five kinds of access the footprint lacked (an
+  element taken through a borrow, `Stmt.takeB`; a decrement; a `Vec`'s
+  buffer where a rule asks that it be live; an `Atomic` operation's
+  operands; what an assignment drops, read after its right-hand side), each
+  now a constructor: `Race` covers strictly more steps than before, and
+  race freedom is proved for all of them. A lock block's payload (a
+  channel's queue, a lock's or a cell's state) is not in a footprint: it is
+  read and changed under the runtime's mutex, and its addresses are freed
+  only by the sweep, which is a write of the thread whose step it ends
+  (`A3.CTouch.sweep`). `A3/DESIGN.md` gives the semantics and the milestones.
   In Lean:
 
   ```lean
@@ -589,6 +626,24 @@ the LLVM / C11 memory model rather than redefining it.
     ∀ C, Reach P spawn C0 C → ∀ (i : Nat) (t : Thread) (K : Stmt → Stmt) (k : Nat) (u : Ty) (x : Var) (b : Stmt),
       C.ths[i]? = some t → Redex t.s K (.scopeL k u x b) → C.Holds (.cell k) → CellOp t k
   ```
+  - **Progress over the configuration's own steps** *(proven, AGORA-1071)*.
+    `A3.MemorySafe` says no thread is stuck in A2's sense: it is finished,
+    it waits, or A2 has a step for it. At a spawn A2's step is the ordinary
+    call, which a configuration never takes (it takes `A3.TStep.spawn`, or
+    `spawnFail` when the crossing check refuses the arguments), so "not
+    stuck" alone said nothing of the step a configuration has there.
+    `A3.CInv.spawn_progress` says a spawn redex always has its move of the
+    arguments, and `A3.reach_progress` that every thread of a reachable
+    configuration is finished, or waits, or its next step is a panic no
+    frame of its own catches (the runtime ends the process there), or it
+    takes a step of the configuration (`A3.ThreadSteps`).
+  - **Outside A3** (no rule in the calculus; `nurl --certify` answers
+    `unsupported` for a program that uses one, checked on a program of
+    each): `Cond` and `Semaphore` (only their module globals are in A3.6),
+    `ArcWeak` with `arc_downgrade` / `arc_weak_upgrade`, `PFile`, and
+    fibers' `yield` / `fiber_join` (a fiber is a thread in the model;
+    scheduling is not in it). nurlc's own rules for them are in
+    `docs/MEMORY.md` §6.5 and are tested by the hole probes, not proven.
   - **A3.0** *(proven)* — threads that only move. A function the program
     marks is called on a new thread; its parameters are `sink` and of
     types that hold no views and no destructor value (`SpawnOK`), so what crosses is trees the
@@ -1122,11 +1177,24 @@ the LLVM / C11 memory model rather than redefining it.
       the runtime keeps globals until the process exits.
     - **In Lean.** `A2.memory_safe`, `A2.no_leak_end`, `A2.no_leak_panic`
       and `A3.claim` hold with all of this, on the standard axioms only.
-    - **Assumed, not proven:** the runtime reads and writes a scalar
-      global with relaxed atomics, where DRF-SC is cited for `seq_cst`.
-      Every access is atomic, so there is no data race either way; the
-      interleaving model is exact up to the integers a load returns, and
-      no ownership fact reads them.
+    - **Scalar globals and relaxed atomics** *(proven, AGORA-1071)*. The
+      runtime reads and writes a scalar global with relaxed atomics
+      (`docs/MEMORY.md`, module globals), where DRF-SC is cited for
+      `seq_cst`. On a weakly ordered machine such a load may return a value
+      no interleaving of the threads' steps would (two threads each storing
+      to one global and loading the other can both see the old value). The
+      model does not need those accesses ordered: an atomic operation
+      answers **any** number (`A2.EvalR.atomic`, `A3.EvalR.atomic_any`),
+      so its runs include every value a load can return, and the claim
+      (memory safety, race freedom, leak freedom: no rule of the calculus
+      reads the number) is proved for all of them. The word itself is no
+      address: an atomic operation touches only what its operands read
+      (`A3.RTouch.atomic_inv`), and each access is one atomic instruction of
+      the runtime's (trusted base), so it is no data race in C11's sense
+      either. A source `Atomic` is the same rule, with a `seq_cst`
+      instruction: the model's any answer over-approximates it. What the
+      model does not give is the *value* a program computes from such
+      words, which no claim here is about.
     - **Second cut: the make phase.** `A3.claim_made` states the claim
       from the program's global declarations (`Decl`: a `make` of no
       parameters returning an owned value of a `Ty.sync` type, `DeclsOK`).
@@ -2430,8 +2498,12 @@ Even when every phase is done, these remain trusted rather than proven
   whose sequentially consistent runs has a data race behaves as under
   sequential consistency (Boehm & Adve, PLDI 2008; Batty et al., POPL
   2011). It is cited, not mechanized. It applies because safe NURL's
-  atomics are all `seq_cst` (`nurl_atomic_i64_*`) and its locks are the
-  runtime's;
+  `Atomic` operations are all `seq_cst` (`nurl_atomic_i64_*`) and its
+  locks are the runtime's. A scalar module global is read and written with
+  relaxed atomics, which DRF-SC as cited does not cover: for those words
+  the claim does not appeal to it (A3.6, *Scalar globals and relaxed
+  atomics*: the model's atomic operations answer any number, so the proof
+  holds for every value such a load returns, and each access is atomic);
 - the standard library's summary boundary is tracked in [`B/SUMMARIES.md`](B/SUMMARIES.md)
   (generated from `B/Summaries.lean`, AGORA-1014): 22 modeled operations have Phase B → A2/A3
   refinement theorems (`proved`), and 18 C-runtime / OS primitives are explicitly listed as

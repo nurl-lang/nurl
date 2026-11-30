@@ -56,16 +56,19 @@ theorem cert_safe {P : Prog} {s : Stmt} {nv : Nat} (h : certOK2B P s nv = true) 
   obtain ⟨hok, hcodes, ⟨_, ht⟩, hs, hsc, hv⟩ := certOK2B_typed h
   exact fun _ _ hr => memory_safe hok hcodes ht hs hsc hv hr
 
-/-- `M.leak`, a finished run: every allocation has been freed. -/
+/-- `M.leak`, a finished run: every allocation has been freed, and no
+    counted block is left (AGORA-1071). -/
 theorem cert_leak_end {P : Prog} {s : Stmt} {nv : Nat} (h : certOK2B P s nv = true) :
-    ∀ m', Steps P (emptyMem nv) s (.ok m' .skip) → ∀ i, m'.alloc i = false := by
+    ∀ m', Steps P (emptyMem nv) s (.ok m' .skip) →
+      (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none := by
   obtain ⟨hok, hcodes, ⟨_, ht⟩, hs, hsc, hv⟩ := certOK2B_typed h
   exact fun _ hr => no_leak_end hok hcodes ht hs hsc hv hr
 
 /-- `M.leak`, a run ended by an uncaught panic: every allocation has been
-    freed by the unwinding. -/
+    freed by the unwinding, and no counted block is left. -/
 theorem cert_leak_panic {P : Prog} {s : Stmt} {nv : Nat} (h : certOK2B P s nv = true) :
-    ∀ m', Steps P (emptyMem nv) s (.panic m') → ∀ i, m'.alloc i = false := by
+    ∀ m', Steps P (emptyMem nv) s (.panic m') →
+      (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none := by
   obtain ⟨hok, hcodes, ⟨_, ht⟩, hs, hsc, hv⟩ := certOK2B_typed h
   exact fun _ hr => no_leak_panic hok hcodes ht hs hsc hv hr
 
@@ -92,8 +95,10 @@ theorem cert_witness_safe :
   cert_safe cert_witness_ok
 
 theorem cert_witness_leak :
-    (∀ m', Steps certWitness (emptyMem 1) (.letcall 0 0 [] .skip) (.ok m' .skip) → ∀ i, m'.alloc i = false) ∧
-    (∀ m', Steps certWitness (emptyMem 1) (.letcall 0 0 [] .skip) (.panic m') → ∀ i, m'.alloc i = false) :=
+    (∀ m', Steps certWitness (emptyMem 1) (.letcall 0 0 [] .skip) (.ok m' .skip) →
+      (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none) ∧
+    (∀ m', Steps certWitness (emptyMem 1) (.letcall 0 0 [] .skip) (.panic m') →
+      (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none) :=
   ⟨cert_leak_end cert_witness_ok, cert_leak_panic cert_witness_ok⟩
 
 /-! ### What the claims cover (AGORA-1030)

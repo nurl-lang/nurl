@@ -58,10 +58,10 @@ theorem cert3_race {P : Prog} {sp : List Nat} {s : Stmt} {nv : Nat} (h : certOK3
   (certOK3B_claim h).2.1
 
 /-- `M.leak` for a threaded program: once every thread has finished,
-    nothing is allocated. -/
+    nothing is allocated and no counted block is left (AGORA-1071). -/
 theorem cert3_leak {P : Prog} {sp : List Nat} {s : Stmt} {nv : Nat} (h : certOK3B P sp s nv = true) :
     ∀ C, Reach P (fun f => decide (f ∈ sp)) (Cfg.init s nv) C → (∀ t ∈ C.ths, t.s = .skip) →
-      ∀ i, C.alloc i = false :=
+      (∀ i, C.alloc i = false) ∧ ∀ k, C.blk k = none :=
   NoLeak.empty (Cfg.init_start s nv ▸ (certOK3B_claim h).2.2)
 
 end C

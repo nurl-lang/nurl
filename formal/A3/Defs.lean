@@ -2805,13 +2805,13 @@ theorem accMain_safe {m' : Mem} {s' : Stmt} (hr : Steps accP (emptyMem 5) accMai
 theorem accMain_no_leak {m' : Mem} (hr : Steps accP (emptyMem 5) accMain (.ok m' .skip)) :
     ∀ i, m'.alloc i = false :=
   have ⟨_, ht⟩ := accMain_typed
-  no_leak_end accP_ok accP_codes ht rfl accMain_codes accMain_vars hr
+  (no_leak_end accP_ok accP_codes ht rfl accMain_codes accMain_vars hr).1
 
 /-- ... and when it panics. -/
 theorem accMain_no_leak_panic {m' : Mem} (hr : Steps accP (emptyMem 5) accMain (.panic m')) :
     ∀ i, m'.alloc i = false :=
   have ⟨_, ht⟩ := accMain_typed
-  no_leak_panic accP_ok accP_codes ht rfl accMain_codes accMain_vars hr
+  (no_leak_panic accP_ok accP_codes ht rfl accMain_codes accMain_vars hr).1
 
 /-! ### A3.5's second cut: library handles in locks and channels
 
@@ -3056,10 +3056,18 @@ block's payload, which a node `NodeAt` / `DataAt` finds, a view or an
     block. -/
 inductive EReads (m : Mem) : Expr → Nat → Prop
   | len {x : Var} {t : Ty} {c d : Nat} {es : List Val} : VecOf m x t c d es → EReads m (.len x) c
+  /-- AGORA-1071: the rule also asks that the buffer is live (`VecOf`), so
+      the buffer's address is read too: what `Step.adequate` needs, and an
+      over-approximation of the runtime's read of the control block. -/
+  | lenD {x : Var} {t : Ty} {c d : Nat} {es : List Val} : VecOf m x t c d es → EReads m (.len x) d
   | addL {a b : Expr} {i : Nat} : EReads m a i → EReads m (.add a b) i
   | addR {a b : Expr} {i : Nat} : EReads m b i → EReads m (.add a b) i
   | ltL {a b : Expr} {i : Nat} : EReads m a i → EReads m (.lt a b) i
   | ltR {a b : Expr} {i : Nat} : EReads m b i → EReads m (.lt a b) i
+  /-- AGORA-1071: a decrement reads what its operand reads (`Eval.dec`,
+      AGORA-888): `.dec (.len v)`, a `vec_pop` through a borrow, reads `v`'s
+      control cell. -/
+  | dec {a : Expr} {i : Nat} : EReads m a i → EReads m (.dec a) i
 
 /-- What a right-hand side touches. -/
 inductive RTouch (m : Mem) : Rhs → Nat → Bool → Prop
@@ -3070,6 +3078,8 @@ inductive RTouch (m : Mem) : Rhs → Nat → Bool → Prop
       VecOf m y t c d es → RTouch m (.at y i) d false
   | atI {y : Var} {i : Expr} {a : Nat} : EReads m i a → RTouch m (.at y i) a false
   | view {y : Var} {t : Ty} {c d : Nat} {es : List Val} : VecOf m y t c d es → RTouch m (.view y) c false
+  /-- AGORA-1071: ... and its buffer, which `VecOf` asks to be live. -/
+  | viewD {y : Var} {t : Ty} {c d : Nat} {es : List Val} : VecOf m y t c d es → RTouch m (.view y) d false
   | sat {y : Var} {i : Expr} {d o l : Nat} :
       m.st y = some ⟨false, some (.view d o l)⟩ → RTouch m (.sat y i) d false
   | satI {y : Var} {i : Expr} {a : Nat} : EReads m i a → RTouch m (.sat y i) a false
@@ -3082,6 +3092,12 @@ inductive RTouch (m : Mem) : Rhs → Nat → Bool → Prop
   | removeD {y : Var} {i : Expr} {t : Ty} {c d : Nat} {es : List Val} :
       m.st y = some ⟨true, some (.node t c d es)⟩ → RTouch m (.remove y i) d true
   | removeI {y : Var} {i : Expr} {a : Nat} : EReads m i a → RTouch m (.remove y i) a false
+  /-- AGORA-1071: an `Atomic`'s operation reads what its operands read (the
+      word itself is the block's, changed atomically: no address). -/
+  | atomicL {op : AOp} {a : Var} {e1 e2 : Expr} {i : Nat} :
+      EReads m e1 i → RTouch m (.atomic op a e1 e2) i false
+  | atomicR {op : AOp} {a : Var} {e1 e2 : Expr} {i : Nat} :
+      EReads m e2 i → RTouch m (.atomic op a e1 e2) i false
   /-- A3.1: `arc_get` reads the payload of the block its share names (every
       address of it: an over-approximation). -/
   | arcGet {a : Var} {o : Bool} {k : Nat} {p : Val} {bl : Blk} {i : Nat} :
@@ -3110,6 +3126,13 @@ inductive Touch (P : Prog) (m : Mem) : Stmt → Nat → Bool → Prop
   /-- An assignment releases the binding's old value. -/
   | assignDrop {x : Var} {r : Rhs} {t : Val} {i : Nat} :
       m.st x = some ⟨true, some t⟩ → i ∈ t.ids → Touch P m (.assign x r) i true
+  /-- AGORA-1071: ... read off the rule (`Step.assign`): what the binding
+      owns once the right-hand side is evaluated, which may have taken part
+      of it (`assignDrop` over-approximates that) or left it a fresh tree
+      (`Rhs.take`; a fresh address is no touch). -/
+  | assignDropped {x : Var} {r : Rhs} {v : Val} {o : Bool} {m1 : Mem} {t : Val} {i : Nat} :
+      EvalR m r (.ok v o m1) → m1.st x = some ⟨true, some t⟩ → i ∈ t.ids → i < m.nid →
+      Touch P m (.assign x r) i true
   | ite {c : Expr} {a b : Stmt} {i : Nat} : EReads m c i → Touch P m (.ite c a b) i false
   | pushC {x y : Var} {t : Ty} {c d : Nat} {es : List Val} :
       m.st x = some ⟨true, some (.node t c d es)⟩ → Touch P m (.push x y) c true
@@ -3131,6 +3154,19 @@ inductive Touch (P : Prog) (m : Mem) : Stmt → Nat → Bool → Prop
       m.st v = some ⟨true, some (.node t c d es)⟩ → Touch P m (.withElem v i x s) d true
   | withElemI {v x : Var} {i : Expr} {s : Stmt} {a : Nat} :
       EReads m i a → Touch P m (.withElem v i x s) a false
+  /-- AGORA-1071: an element taken out through a borrow (`Step.takeB`,
+      AGORA-889/897) rewrites its node in place, wherever the node lies in
+      its owner's tree: it writes the node's cell and buffer, as an `edit`
+      does (`Step.takeBOOB` only reads the length: counted as a write, an
+      over-approximation) ... -/
+  | takeBC {x y o : Var} {i : Expr} {s : Stmt} {T : Val} {t : Ty} {c d : Nat} {es : List Val} :
+      NodeOf m x o T t c d es → Touch P m (.takeB x i y s) c true
+  | takeBD {x y o : Var} {i : Expr} {s : Stmt} {T : Val} {t : Ty} {c d : Nat} {es : List Val} :
+      NodeOf m x o T t c d es → Touch P m (.takeB x i y s) d true
+  /-- ... and reads what its index reads.  (The element's own tree moves to
+      the new binding's slot: no address of it is touched.) -/
+  | takeBI {x y : Var} {i : Expr} {s : Stmt} {a : Nat} :
+      EReads m i a → Touch P m (.takeB x i y s) a false
   | free {x : Var} {t : Val} {i : Nat} :
       m.st x = some ⟨true, some t⟩ → i ∈ t.ids → Touch P m (.free x) i true
   /-- A change of a `Vec`'s elements (#295) writes its node's cell and
@@ -3275,26 +3311,39 @@ def RaceFree (P : Prog) (spawn : Nat → Bool) (C0 : Cfg) : Prop :=
 /-- When every thread has finished, nothing is allocated but (A3.6) what the
     module globals reach: A2's `no_leak_end`, over the threads.  Every live
     address is owned by the payload of a block a global reaches, which lives
-    until the process exits, as the runtime's globals do.  With no global,
-    nothing is allocated (`NoLeak.empty`). -/
+    until the process exits, as the runtime's globals do; and (AGORA-1071)
+    every counted block left is one a global reaches: a block takes a key,
+    not an address, so the first half alone says nothing of a block whose
+    payload owns no address (an atomic, an `Arc` of a number, an empty
+    channel).  With no global, nothing is allocated and no block is left
+    (`NoLeak.empty`). -/
 def NoLeak (P : Prog) (spawn : Nat → Bool) (C0 : Cfg) : Prop :=
-  ∀ C, Reach P spawn C0 C → (∀ t ∈ C.ths, t.s = .skip) → ∀ i, C.alloc i = true →
-    ∃ k bl, C.blk k = some bl ∧ i ∈ bl.tree.ids ∧ Reached C0.globVals C.blk k
+  ∀ C, Reach P spawn C0 C → (∀ t ∈ C.ths, t.s = .skip) →
+    (∀ i, C.alloc i = true →
+      ∃ k bl, C.blk k = some bl ∧ i ∈ bl.tree.ids ∧ Reached C0.globVals C.blk k) ∧
+    ∀ k bl, C.blk k = some bl → Reached C0.globVals C.blk k
 
 /-- With no global (A3.0–A3.5's start), nothing is allocated once every
-    thread has finished: no block is reached from no root. -/
+    thread has finished, and no counted block is left: no block is reached
+    from no root. -/
 theorem NoLeak.empty {P : Prog} {spawn : Nat → Bool} {s : Stmt} {nv : Nat}
     (h : NoLeak P spawn (Cfg.start Globs.empty s nv)) :
-    ∀ C, Reach P spawn (Cfg.init s nv) C → (∀ t ∈ C.ths, t.s = .skip) → ∀ i, C.alloc i = false := by
-  intro C hr hend i
-  cases hi : C.alloc i with
-  | false => rfl
-  | true =>
-    obtain ⟨k, -, -, -, hk⟩ := h C hr hend i hi
-    exfalso
+    ∀ C, Reach P spawn (Cfg.init s nv) C → (∀ t ∈ C.ths, t.s = .skip) →
+      (∀ i, C.alloc i = false) ∧ ∀ k, C.blk k = none := by
+  intro C hr hend
+  have hno : ∀ k, ¬ Reached (Cfg.start Globs.empty s nv).globVals C.blk k := by
+    intro k hk
     induction hk with
     | root hv _ => obtain ⟨g, hg⟩ := hv; cases hg
     | pay _ _ _ ih => exact ih
+  obtain ⟨ha, hb⟩ := h C hr hend
+  refine ⟨fun i => ?_, fun k => ?_⟩
+  · cases hi : C.alloc i with
+    | false => rfl
+    | true => obtain ⟨k, -, -, -, hk⟩ := ha i hi; exact absurd hk (hno k)
+  · cases hk : C.blk k with
+    | none => rfl
+    | some bl => exact absurd (hb k bl hk) (hno k)
 
 /-- Some value of the configuration holds `w`: a thread's slot (a live
     binding or a dead one), a block's payload or a module global.  A block

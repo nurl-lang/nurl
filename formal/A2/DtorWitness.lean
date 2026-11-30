@@ -2006,7 +2006,7 @@ theorem main11_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 5) main11 (.o
 theorem main11_no_leak {m' : Mem} (hr : Steps P (emptyMem 5) main11 (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main11_typed
-  exact no_leak_end prog_ok prog_codes ht rfl (by simp [main11, Stmt.codesOK, Rhs.codeOK]) (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl (by simp [main11, Stmt.codesOK, Rhs.codeOK]) (by decide) hr).1
 
 /-! ### A struct with a destructor field, dropped by its glue (Agora #616)
 
@@ -2672,6 +2672,6 @@ theorem main14_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 7) main14 (.o
 theorem main14_no_leak {m' : Mem} (hr : Steps P (emptyMem 7) main14 (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main14_typed
-  exact no_leak_end prog_ok prog_codes ht rfl (by simp [main14, Stmt.codesOK, Rhs.codeOK]) (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl (by simp [main14, Stmt.codesOK, Rhs.codeOK]) (by decide) hr).1
 
 end A2.DtorWitness

@@ -366,7 +366,7 @@ theorem main_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 8) main (.ok m'
 theorem main_no_leak {m' : Mem} (hr : Steps P (emptyMem 8) main (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main_typed (ξ := .none)
-  exact no_leak_end prog_ok prog_codes ht rfl main_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl main_codes (by decide) hr).1
 
 /-! ### What stays refused, and how the bit composes -/
 

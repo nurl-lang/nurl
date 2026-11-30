@@ -356,13 +356,13 @@ theorem main_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 9) main (.ok m'
     (`guard_drop_reaps_settle`, `A3.LockDtorWitness.reapV_drains`). -/
 theorem main_no_leak {m' : Mem} (hr : Steps P (emptyMem 9) main (.ok m' .skip)) : ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main_typed
-  exact no_leak_end prog_ok prog_codes ht rfl main_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl main_codes (by decide) hr).1
 
 /-- **... and leaks nothing on a panic either** (`no_leak_panic`). -/
 theorem main_no_leak_panic {m' : Mem} (hr : Steps P (emptyMem 9) main (.panic m')) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main_typed
-  exact no_leak_panic prog_ok prog_codes ht rfl main_codes (by decide) hr
+  exact (no_leak_panic prog_ok prog_codes ht rfl main_codes (by decide) hr).1
 
 /-! ### Agora #831: the guard dropped after the lock's last share
 

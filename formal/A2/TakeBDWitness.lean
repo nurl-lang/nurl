@@ -198,8 +198,8 @@ theorem main12_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 8) main12 (.o
 theorem main12_no_leak {m' : Mem} (hr : Steps P (emptyMem 8) main12 (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main12_typed
-  exact no_leak_end prog_ok prog_codes ht rfl (by simp [main12, body12, Stmt.codesOK, Rhs.codeOK])
-    (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl (by simp [main12, body12, Stmt.codesOK, Rhs.codeOK])
+    (by decide) hr).1
 
 /-- The typing's guarantee, read off the program: `y` (6) is handed to its
     `letd` first thing. -/

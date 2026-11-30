@@ -273,13 +273,13 @@ theorem main_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 7) main (.ok m'
     steps, `last_drop_reaps`, not stated here). -/
 theorem main_no_leak {m' : Mem} (hr : Steps P (emptyMem 7) main (.ok m' .skip)) : ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main_typed
-  exact no_leak_end prog_ok prog_codes ht rfl main_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl main_codes (by decide) hr).1
 
 /-- **... and leaks nothing on a panic either** (`no_leak_panic`). -/
 theorem main_no_leak_panic {m' : Mem} (hr : Steps P (emptyMem 7) main (.panic m')) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main_typed
-  exact no_leak_panic prog_ok prog_codes ht rfl main_codes (by decide) hr
+  exact (no_leak_panic prog_ok prog_codes ht rfl main_codes (by decide) hr).1
 
 /-- **The lock's last share's drop hands the payload to a destructor frame of
     the same thread**: when no slot's value refers to the lock block, its
@@ -457,13 +457,13 @@ theorem mainV_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 6) mainV (.ok 
 theorem mainV_no_leak {m' : Mem} (hr : Steps P (emptyMem 6) mainV (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainV_typed
-  exact no_leak_end prog_ok prog_codes ht rfl mainV_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl mainV_codes (by decide) hr).1
 
 /-- **... and on a panic either** (`no_leak_panic`). -/
 theorem mainV_no_leak_panic {m' : Mem} (hr : Steps P (emptyMem 6) mainV (.panic m')) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainV_typed
-  exact no_leak_panic prog_ok prog_codes ht rfl mainV_codes (by decide) hr
+  exact (no_leak_panic prog_ok prog_codes ht rfl mainV_codes (by decide) hr).1
 
 /-- **The lock's last share's drop hands the `Vec` to a destructor frame of
     the same thread**: when no slot's value and no block's payload refers to

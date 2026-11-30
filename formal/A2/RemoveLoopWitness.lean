@@ -249,7 +249,7 @@ theorem main_safe (i : Nat) {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 6) (m
 theorem main_no_leak (i : Nat) {m' : Mem} (hr : Steps P (emptyMem 6) (main i) (.ok m' .skip)) :
     ∀ k, m'.alloc k = false := by
   obtain ⟨Δ, ht⟩ := main_typed i
-  exact no_leak_end prog_ok prog_codes ht rfl
-    (by simp [main, removeAt, step, popB, Stmt.codesOK, Rhs.codeOK]) (main_vars_lt i) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl
+    (by simp [main, removeAt, step, popB, Stmt.codesOK, Rhs.codeOK]) (main_vars_lt i) hr).1
 
 end A2.RemoveLoop

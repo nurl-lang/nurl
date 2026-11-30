@@ -799,12 +799,24 @@ inductive EvalR (m : Mem) : Rhs → RRes → Prop
       payload of the lock block `a` shares; the answer is an integer.  (A
       lock block of an integer whose payload a `withLock` has checked out
       has no step: the thread waits, `RBlocked`.  A source `Atomic` is never
-      checked out.) -/
-  | atomic {op : AOp} {a : Var} {e1 e2 : Expr} {o : Bool} {k n n1 n2 : Nat} :
+      checked out.)
+
+      AGORA-1071: the answer is **any** number `w`, not the one the word
+      holds (`(op.run n n1 n2).1`, which is one of them).  A scalar module
+      global is such a word (`StmtT.loadGlobal`), and the runtime reads and
+      writes it with relaxed atomics: on a weakly ordered machine a load may
+      return a value no interleaving of the threads' steps would, so a
+      model whose load returned the stored word would have fewer runs than
+      the binary.  With every answer allowed, the model's runs include every
+      value such a load can return, and what is proved of them (memory
+      safety, race freedom, leak freedom: none reads the number) needs no
+      sequentially consistent order of these accesses.  The word the
+      operation leaves is still `op.run`'s: no rule reads it but this one. -/
+  | atomic {op : AOp} {a : Var} {e1 e2 : Expr} {o : Bool} {k n n1 n2 w : Nat} :
       m.st a = some ⟨o, some (.lk k)⟩ → m.blk k = some ⟨.int, .lock, some (.int n)⟩ →
       Eval m e1 n1 → Eval m e2 n2 → ¬ HasView m.blk k →
       EvalR m (.atomic op a e1 e2)
-        (.ok (.int (op.run n n1 n2).1) false
+        (.ok (.int w) false
           { m with blk := upd m.blk k (some ⟨.int, .lock, some (.int (op.run n n1 n2).2)⟩) })
   /-- A3.4: `chan_send a y` on the channel `a` shares, a lock block whose
       payload is its queue (a `Vec`) and its closed flag: the value taken

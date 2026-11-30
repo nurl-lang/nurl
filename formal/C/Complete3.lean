@@ -86,7 +86,7 @@ theorem cert3_leak_cond {P : Prog} {sp A : List Nat} {s : Stmt} {nv : Nat}
     (h : certOK3BA P sp A s nv = true) :
     ∀ P', Completes A P P' → AssumedOK3 A P' →
       ∀ C, A3.Reach P' (fun f => decide (f ∈ sp)) (A3.Cfg.init s nv) C →
-        (∀ t ∈ C.ths, t.s = .skip) → ∀ i, C.alloc i = false :=
+        (∀ t ∈ C.ths, t.s = .skip) → (∀ i, C.alloc i = false) ∧ ∀ k, C.blk k = none :=
   fun _ hc ha => A3.NoLeak.empty (A3.Cfg.init_start s nv ▸ (certOK3BA_claim h hc ha).2.2)
 
 end C

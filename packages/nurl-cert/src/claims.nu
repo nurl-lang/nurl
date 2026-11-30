@@ -55,6 +55,12 @@ $ `words.nu`
 // the code that handles that, is outside the claim), and its M.leak is
 // over runs in which every thread has finished (`cert3_leak`: A3's leak
 // clause asks that of a run, and says nothing of one a panic ends).
+// M.leak's sentence for a program without threads says what the binary
+// does at an error nothing catches: the process ends there, with nothing
+// released by the program (docs/MEMORY.md §7.2). The theorem's second half
+// (`cert_leak_panic`) is about the model, which unwinds to the top and
+// frees everything; it stays, as the model's fact, and the sentence does
+// not read it as the binary's (AGORA-1071).
 @ cert_claim_sentence b threads b cond i k → s {
     ? & threads cond {
         ? == k 0 { ^ `Assuming the listed functions follow their summaries, it never reads or writes memory it does not own, on any run in which every thread it spawns starts.` } {}
@@ -68,10 +74,10 @@ $ `words.nu`
     } {}
     ? cond {
         ? == k 0 { ^ `Assuming the listed functions follow their summaries, it never reads or writes memory it does not own, on any run.` } {}
-        ^ `Assuming the listed functions follow their summaries, everything it allocates it releases, also when it stops with an error.`
+        ^ `Assuming the listed functions follow their summaries, everything it allocates it has released when it ends. If it stops with an error instead, the process ends there and the operating system reclaims its memory.`
     } {}
     ? == k 0 { ^ `It never reads or writes memory it does not own, on any run.` } {}
-    ^ `Everything it allocates it releases, also when it stops with an error.`
+    ^ `Everything it allocates it has released when it ends. If it stops with an error instead, the process ends there and the operating system reclaims its memory.`
 }
 
 @ cert_claim_sentence_fi b threads b cond i k → s {
@@ -87,10 +93,10 @@ $ `words.nu`
     } {}
     ? cond {
         ? == k 0 { ^ `Olettaen että luetellut funktiot noudattavat yhteenvetojaan, se ei koskaan lue eikä kirjoita muistia, jota se ei omista, millään ajolla.` } {}
-        ^ `Olettaen että luetellut funktiot noudattavat yhteenvetojaan, kaiken minkä se varaa, se vapauttaa, myös kun se pysähtyy virheeseen.`
+        ^ `Olettaen että luetellut funktiot noudattavat yhteenvetojaan, kaiken minkä se varaa, se on vapauttanut päättyessään. Jos se sen sijaan pysähtyy virheeseen, prosessi päättyy siihen ja käyttöjärjestelmä ottaa sen muistin takaisin.`
     } {}
     ? == k 0 { ^ `Se ei koskaan lue eikä kirjoita muistia, jota se ei omista, millään ajolla.` } {}
-    ^ `Kaiken minkä se varaa, se vapauttaa, myös kun se pysähtyy virheeseen.`
+    ^ `Kaiken minkä se varaa, se on vapauttanut päättyessään. Jos se sen sijaan pysähtyy virheeseen, prosessi päättyy siihen ja käyttöjärjestelmä ottaa sen muistin takaisin.`
 }
 
 // A claim's premises, the ledger rows it rests on: M.race also on the C11 /
@@ -191,10 +197,10 @@ $ `words.nu`
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_leak :\n    (∀ m', A2.Steps P (A2.emptyMem ` )
     ( string_push_str o ns )
-    ( string_push_str o `) entry (.ok m' .skip) → ∀ i, m'.alloc i = false) ∧\n` )
+    ( string_push_str o `) entry (.ok m' .skip) →\n      (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none) ∧\n` )
     ( string_push_str o `    (∀ m', A2.Steps P (A2.emptyMem ` )
     ( string_push_str o ns )
-    ( string_push_str o `) entry (.panic m') → ∀ i, m'.alloc i = false) :=\n` )
+    ( string_push_str o `) entry (.panic m') →\n      (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none) :=\n` )
     ( string_push_str o `  ⟨C.cert_leak_end verdict, C.cert_leak_panic verdict⟩\n\n` )
     ( string_push_str o `end Cert\n\n` )
     : i k0 0
@@ -241,11 +247,11 @@ $ `words.nu`
     ( string_push_str o `theorem m_leak :\n    (∀ P', C.Completes assumed P P' → C.AssumedOK assumed P' →\n` )
     ( string_push_str o `      ∀ m', A2.Steps P' (A2.emptyMem ` )
     ( string_push_str o ns )
-    ( string_push_str o `) entry (.ok m' .skip) → ∀ i, m'.alloc i = false) ∧\n` )
+    ( string_push_str o `) entry (.ok m' .skip) →\n        (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none) ∧\n` )
     ( string_push_str o `    (∀ P', C.Completes assumed P P' → C.AssumedOK assumed P' →\n` )
     ( string_push_str o `      ∀ m', A2.Steps P' (A2.emptyMem ` )
     ( string_push_str o ns )
-    ( string_push_str o `) entry (.panic m') → ∀ i, m'.alloc i = false) :=\n` )
+    ( string_push_str o `) entry (.panic m') →\n        (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none) :=\n` )
     ( string_push_str o `  ⟨C.cert_leak_end_cond verdict, C.cert_leak_panic_cond verdict⟩\n\n` )
     ( string_push_str o `end Cert\n\n` )
     : ~ i k 0
@@ -291,7 +297,7 @@ $ `words.nu`
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_leak :\n    ` )
     ( string_push_str o rs )
-    ( string_push_str o ` (∀ t ∈ C.ths, t.s = .skip) → ∀ i, C.alloc i = false :=\n  C.cert3_leak verdict\n\n` )
+    ( string_push_str o ` (∀ t ∈ C.ths, t.s = .skip) →\n      (∀ i, C.alloc i = false) ∧ ∀ k, C.blk k = none :=\n  C.cert3_leak verdict\n\n` )
     ( string_push_str o `/-- M.race: ` )
     ( string_push_str o ( cert_claim_sentence T F 2 ) )
     ( string_push_str o ` -/\n` )
@@ -344,7 +350,7 @@ $ `words.nu`
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_leak :\n    ` )
     ( string_push_str o rs )
-    ( string_push_str o `\n        (∀ t ∈ C.ths, t.s = .skip) → ∀ i, C.alloc i = false :=\n  C.cert3_leak_cond verdict\n\n` )
+    ( string_push_str o `\n        (∀ t ∈ C.ths, t.s = .skip) →\n          (∀ i, C.alloc i = false) ∧ ∀ k, C.blk k = none :=\n  C.cert3_leak_cond verdict\n\n` )
     ( string_push_str o `/-- M.race: ` )
     ( string_push_str o ( cert_claim_sentence T T 2 ) )
     ( string_push_str o ` -/\n` )

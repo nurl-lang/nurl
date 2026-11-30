@@ -45,19 +45,33 @@ theorem Cert.m_safe :        -- M.safe
     ∀ m' s', A2.Steps P (A2.emptyMem 1) entry (.ok m' s') → ¬ A2.Stuck P m' s'
 
 theorem Cert.m_leak :        -- M.leak
-    (∀ m', A2.Steps P (A2.emptyMem 1) entry (.ok m' .skip) → ∀ i, m'.alloc i = false) ∧
-    (∀ m', A2.Steps P (A2.emptyMem 1) entry (.panic m') → ∀ i, m'.alloc i = false)
+    (∀ m', A2.Steps P (A2.emptyMem 1) entry (.ok m' .skip) →
+      (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none) ∧
+    (∀ m', A2.Steps P (A2.emptyMem 1) entry (.panic m') →
+      (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none)
 ```
 
 - `M.safe`: no run from the empty store ever gets stuck. A stuck state is
   a read or write of memory the program does not own: a use after free, a
   double free, a dangling view, an access out of bounds (`A2.Stuck`,
   `formal/CLAIM.md`).
-- `M.leak`: a run that finishes has freed every allocation, and so has a
-  run that ends in a panic nothing recovers.
+- `M.leak`: a run that finishes has freed every allocation, and so has, in
+  the model, a run that ends in a panic nothing recovers: the model
+  unwinds to the top and frees what the scopes own. The binary does not:
+  with no `recover` frame a panic ends the process before anything is
+  released (`docs/MEMORY.md` §7.2), and the operating system reclaims its
+  memory. So the claim's sentence says "has released when it ends", and of
+  an error that the process ends there; the theorem's second half is the
+  model's fact, kept because the unwinding it proves is what a `recover`
+  frame runs (`A2.no_leak_at`: nothing leaks at any point of a run, the
+  time after a recovered panic included; AGORA-1071). No counted block is left
+  (`Mem.blk`: an `Arc`, a lock, an atomic, a channel or a library handle's
+  block takes a key in the model, not an address, so "nothing allocated"
+  alone would say nothing of an atomic, an `Arc` of a number or an empty
+  channel; AGORA-1071).
 
 The statements use A2's semantics only (`Steps`, `Stuck`, `emptyMem`,
-`Mem.alloc`). `formal/CLAIM.md` is their review document.
+`Mem.alloc`, `Mem.blk`). `formal/CLAIM.md` is their review document.
 
 **What "any run" means.** The core IR records what a program does with
 memory, not the numbers it computes. The translation writes every number
@@ -96,7 +110,8 @@ interleaving of its threads, from `C.certOK3B P spawns entry 1`
 ```lean
 theorem Cert.m_safe : ∀ C, A3.Reach P (fun f => decide (f ∈ spawns)) (A3.Cfg.init entry 1) C →
     ∀ (i : Nat) (t : A3.Thread), C.ths[i]? = some t → ¬ A2.Stuck P (C.view t) t.s
-theorem Cert.m_leak : ∀ C, A3.Reach … C → (∀ t ∈ C.ths, t.s = .skip) → ∀ i, C.alloc i = false
+theorem Cert.m_leak : ∀ C, A3.Reach … C → (∀ t ∈ C.ths, t.s = .skip) →
+    (∀ i, C.alloc i = false) ∧ ∀ k, C.blk k = none
 theorem Cert.m_race : ∀ C, A3.Reach … C → ¬ A3.Race P C
 ```
 
