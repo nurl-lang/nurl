@@ -483,9 +483,22 @@ $ `stdlib/core/rcbox.nu`
 // keeps across several stores is the program's (no poisoning: every later
 // operation would have to answer for it; AGORA-1085). `changed` wakes the
 // threads waiting in locked_await, as nurl_lk_exit's argument does.
-: LkHold { * u l i changed }
+//
+// `sticky`: the lock stays held. The code under it may have left an owner
+// of the value's state outside — a share of a handle whose copies are one
+// state, stored where the code could reach — which the operation's crossing
+// check (mem_send_check) refuses before it lets the lock go. A panic before
+// that check, or the check's own, would otherwise hand the state to the
+// next thread that takes the lock while that owner still changes it with
+// none: so for a T that can hold such a handle (mem_send_checks) the lock
+// is held until the check has passed, and a panic before then keeps it, as
+// every panic under a lock did before. A T that cannot hold one has no
+// owner to leave outside, and its lock always goes.
+: LkHold { * u l i changed b sticky }
 
-@ LkHold_drop sink LkHold h → v { ( nurl_lk_exit . h l . h changed ) }
+@ LkHold_drop sink LkHold h → v {
+    ? ! . h sticky { ( nurl_lk_exit . h l . h changed ) } {}
+}
 
 @ locked_new [T] sink T x → ( Locked T ) {
     // The value goes where every thread holding the Locked reaches it: a
@@ -546,9 +559,10 @@ $ `stdlib/core/rcbox.nu`
     ( nurl_lk_enter lk `locked_with` )
     // (What f did to a container changed the value: awaiters look again.
     // The lock is let go by h's drop, at the end or on a panic.)
-    : LkHold h @ LkHold { lk 1 }
+    : ~ LkHold h @ LkHold { lk 1 ( mem_send_checks [T] ) }
     ( f . p val )
     ( mem_send_check [T] . p val `locked_with` )
+    = . h sticky F
 }
 
 // Run `f` on the value IN PLACE while holding the lock: `f` takes it
@@ -559,9 +573,10 @@ $ `stdlib/core/rcbox.nu`
     : ~ * ( LockedImpl T ) p ( shared_ptr [( LockedImpl T )] . l ctl )
     : *u lk ( __lk [T] p )
     ( nurl_lk_enter lk `locked_update` )
-    : LkHold h @ LkHold { lk 1 }
+    : ~ LkHold h @ LkHold { lk 1 ( mem_send_checks [T] ) }
     ( f . p val )
     ( mem_send_check [T] . p val `locked_update` )
+    = . h sticky F
 }
 
 // locked_update with a result: `f`'s, returned once the lock is let go.
@@ -569,9 +584,10 @@ $ `stdlib/core/rcbox.nu`
     : ~ * ( LockedImpl T ) p ( shared_ptr [( LockedImpl T )] . l ctl )
     : *u lk ( __lk [T] p )
     ( nurl_lk_enter lk `locked_apply` )
-    : LkHold h @ LkHold { lk 1 }
+    : ~ LkHold h @ LkHold { lk 1 ( mem_send_checks [T] ) }
     : R r ( f . p val )
     ( mem_send_check [T] . p val `locked_apply` )
+    = . h sticky F
     ^ r
 }
 
@@ -591,10 +607,12 @@ $ `stdlib/core/rcbox.nu`
     ( nurl_lk_enter lk `locked_await` )
     // (Held across the waits too: nurl_lk_await gives the lock up while it
     // sleeps and takes it again before it returns.)
-    : LkHold h @ LkHold { lk 1 }
+    : ~ LkHold h @ LkHold { lk 1 F }
     ~ T {
+        = . h sticky ( mem_send_checks [A] )
         : ?R r ( f . p val )
         ( mem_send_check [A] . p val `locked_await` )
+        = . h sticky F
         ? . r 0 { ^ . r 1 } {}
         ( nurl_lk_await ( __lk [A] p ) 1 `locked_await` )
     }
@@ -606,13 +624,15 @@ $ `stdlib/core/rcbox.nu`
     : *u lk ( __lk [T] p )
     ( nurl_lk_enter lk `locked_get` )
     // (The copy may run a handle's own `_clone`: LkHold lets the lock go on
-    // that unwind, and at the return. `c` stays a direct copy out of the
-    // Locked, which is what the send check below reads.)
-    : LkHold h @ LkHold { lk 0 }
+    // that unwind — unless the copy's check is still to come, `sticky` —
+    // and at the return. `c` stays a direct copy out of the Locked, which
+    // is what the send check below reads.)
+    : ~ LkHold h @ LkHold { lk 0 ( mem_send_checks [T] ) }
     : T c ( mem_dup . p val )
     // A copy of a handle whose copies are one state is that state, which
     // the threads holding the Locked change: none is handed out.
     ( mem_send_check [T] c `locked_get` )
+    = . h sticky F
     ^ c
 }
 
@@ -622,8 +642,10 @@ $ `stdlib/core/rcbox.nu`
     : *( LockedImpl T ) p ( shared_ptr [( LockedImpl T )] . l ctl )
     : *u lk ( __lk [T] p )
     ( nurl_lk_enter lk `locked_set` )
-    // (The old value's destructor runs under the lock: LkHold.)
-    : LkHold h @ LkHold { lk 1 }
+    // (The old value's destructor runs under the lock: LkHold. What it may
+    // leave outside is the old value's, which the Locked no longer holds,
+    // and `x` was checked before the lock was taken: never sticky.)
+    : LkHold h @ LkHold { lk 1 F }
     = . p val x
 }
 
