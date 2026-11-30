@@ -44,10 +44,10 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     exact fun _ => DomTy.exitScope_fresh hx (((DomTy.refl _).kill _ _ _).trans hr.domTy)
       ((ihs hks).trans (ihp rfl))
   | letd hks hx _ hr _ _ _ _ _ _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hr.domTy (ih hks)
-  | letcall hks hx _ hc _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hc.domTy (ih hks)
+  | letcall hks hx _ hc _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hc.domTy (ih hks)
   | letrec hks hx _ _ _ _ _ hc _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hc.domTy (ih hks)
-  | callc hks hx _ _ _ _ _ _ _ hcT _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hcT.domTy (ih hks)
-  | callcE hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ ih =>
+  | callc hks hx _ _ _ _ _ _ _ hcT _ _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hcT.domTy (ih hks)
+  | callcE hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ ih =>
     exact fun _ => DomTy.exitScope_fresh hx (((DomTy.refl _).kill _ _ _).trans hcT.domTy)
       (((DomTy.refl _).kill _ _ _).trans (ih hks))
   | @unpair _ Γ Δ F y x z k E a b hks hy _ _ _ _ hx hz hxz _ _ _ _ _ _ _ _ _ ih =>
@@ -363,6 +363,9 @@ structure CallH (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args :
   wf      : CtxWF Γ
   /-- Agora #909: the caller's fresh borrows reach only its frame's own blocks. -/
   freshOK : FreshOK Γ
+  /-- AGORA-1095: no argument holds a name that may replace its binding: the
+      callee, renamed, meets only the names `RSetup.N` may hold. -/
+  norepl  : NoRepl Γ args
   noInout : ∀ v E b, Γ v = some E → E.mode ≠ .inout b
   rbLive  : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true
   postwf  : CtxWF (callPost Γ fn args)
@@ -1094,16 +1097,9 @@ theorem _root_.A2.CallA.argNames_named (h : CallA Γ F fn args) {d : Dep} (hd : 
   exact DepsNamed.sub (h.names _ Ea hEa hl (Or.inl hn)) (fun d' hd' => by
     simp only [List.mem_singleton] at hd'; subst hd'; exact hdv)
 
-theorem _root_.A2.CallA.argNames_bound (h : CallA Γ F fn args) {d : Dep} (hd : d ∈ argNames Γ args)
-    (hb : d.kind.bound ≠ .none) : d.kind.bound ≠ .replace := by
-  obtain ⟨r, k⟩ := d
-  cases k with
-  | name b t =>
-    obtain ⟨_, _, _, _, _, _, hc, _⟩ := h.argNames_named hd _ (List.mem_singleton_self _) b t rfl
-    rcases hc with hc | ⟨hc, _⟩
-    · exact absurd hc hb
-    · exact hc
-  | _ => exact absurd rfl hb
+theorem argNames_bound (h : CallH P Γ F x fn args base) {d : Dep} (hd : d ∈ argNames Γ args)
+    (hb : d.kind.bound ≠ .none) : d.kind.bound ≠ .replace :=
+  h.norepl d (List.mem_filter.mpr ⟨hd, by simpa using hb⟩)
 
 /-- ... at roots of the caller's. -/
 theorem argNames_rootE (h : CallH P Γ F x fn args base) {d : Dep} (hd : d ∈ argNames Γ args) :
@@ -1167,10 +1163,7 @@ theorem argName_cases (h : CallH P Γ F x fn args base) {j : Nat} (hj : j < fn.p
     | name b0 t0 =>
       simp only [Kind.bound] at hb; subst hb
       obtain ⟨Er, hEr, _, _, ht, _, hc', hhv⟩ := h.argNames_named hdn _ (List.mem_singleton_self _) b0 t0 rfl
-      have hbr : b0 ≠ .replace := by
-        rcases hc' with hc' | ⟨hc', _⟩
-        · exact absurd hc' hbn
-        · exact hc'
+      have hbr : b0 ≠ .replace := h.argNames_bound hdn hbn
       obtain ⟨Ew, hEw, _, hokw, _⟩ := h.arg w hwl
       simp only at hwe; rw [hwe] at hEw
       rw [hEr] at hEw; cases hEw
@@ -1362,9 +1355,8 @@ theorem _root_.A2.CallA.post_rootb (h : CallA Γ F fn args) {p : Var} {Ep : Entr
   intro hany
   obtain ⟨d, hdm, hh⟩ := List.any_eq_true.mp hany
   obtain ⟨hdn, hb⟩ := List.mem_filter.mp hdm
-  obtain ⟨hcanN, _, hF, _, _, hnh⟩ := h.nfree d hdm
+  obtain ⟨hcanN, _, hF, _, _, hnh, hpinR⟩ := h.nfree d hdm
   have hb' : d.kind.bound ≠ .none := by simpa using hb
-  have hbr := h.argNames_bound hdn hb'
   have hno : hits d.kind.bound false d.root Ep = false := RSetup.hits_false_of (fun d' hd' hr => by
     by_cases hb0 : d'.kind.bound = .none
     · rcases hanch d' hd' hb0 with h' | ⟨_, Er, hEr, hreg⟩ | ⟨hha, _⟩
@@ -1377,7 +1369,10 @@ theorem _root_.A2.CallA.post_rootb (h : CallA Γ F fn args) {p : Var} {Ep : Entr
         rw [hr] at hEr
         have hae : argE Γ d.root = Er := by unfold argE; rw [hEr]; rfl
         have := hcanN.ownSlot; rw [hae, hreg] at this; cases this
-    · exact RSetup.kills_isName hbr _ (bound_isName hb0))
+    · -- AGORA-1095: a name that replaces its binding pins no borrowed parameter
+      by_cases hbr : d.kind.bound = .replace
+      · exact absurd hr (hpinR hbr p Ep hp hrb d' hd' hb0)
+      · exact RSetup.kills_isName hbr _ (bound_isName hb0))
   rw [hno] at hh; cases hh
 
 theorem killNames_nil {Γ : Ctx} {p : Var} {E : Entry} (hp : Γ p = some E) (hv : E.vdeps = []) :
@@ -1789,6 +1784,7 @@ theorem sOK (h : CallH P Γ F x fn args base) : (callS Γ F fn args base x).OK w
     obtain ⟨hout, Er, hEr, hro⟩ := h.N_root hd
     exact ⟨hout, h.frame_root hEr hro hout⟩
   N_named := h.N_named
+  N_repl d hdN hb := h.argNames_bound ((h.mem_N).mp hdN).1 hb
   N_mut d hdN hb := by
     obtain ⟨hout, Er, hEr, _⟩ := h.N_root hdN
     obtain ⟨hd, _⟩ := (h.mem_N).mp hdN
@@ -1873,18 +1869,15 @@ theorem sOK (h : CallH P Γ F x fn args base) : (callS Γ F fn args base x).OK w
       simp only [Option.some.injEq, Prod.mk.injEq] at hbnd
       obtain ⟨rfl, rfl⟩ := hbnd
       have hbr : b' ≠ .replace := fun e => by rw [e, hk] at hkill; simp [Eff.kills] at hkill
-      refine Or.inl ⟨v, (b', t'.elem.holdsView), hv, hbe, ?_, ?_, hbr, hhv⟩
-      · show ((fn.params[v]?).map (·.2)).getD .int = t
-        rw [hvp]; simp only [Option.map_some, Option.getD_some]
-        obtain ⟨Ea, hEa, _, hok, _⟩ := h.arg v (lt_of_get hvp)
-        rw [get_of hvp] at hok
-        obtain ⟨hty, _⟩ := hok
-        obtain ⟨E0, h0, _, ht0⟩ := h.postdt.2 _ Er hEr
-        rw [hav, h0] at hEa; cases hEa
-        exact hty.symm.trans (ht0.symm.trans htr)
-      · rcases hcr with hcr | ⟨hcr, _⟩
-        · rw [hcr]; exact fun e => by cases e
-        · exact hcr
+      refine Or.inl ⟨v, (b', t'.elem.holdsView), hv, hbe, ?_, hbr, hhv⟩
+      show ((fn.params[v]?).map (·.2)).getD .int = t
+      rw [hvp]; simp only [Option.map_some, Option.getD_some]
+      obtain ⟨Ea, hEa, _, hok, _⟩ := h.arg v (lt_of_get hvp)
+      rw [get_of hvp] at hok
+      obtain ⟨hty, _⟩ := hok
+      obtain ⟨E0, h0, _, ht0⟩ := h.postdt.2 _ Er hEr
+      rw [hav, h0] at hEa; cases hEa
+      exact hty.symm.trans (ht0.symm.trans htr)
     · have hout' : ∀ v, callRen fn.params args base v ≠ d.root := fun v hv => hρ ⟨v, hv⟩
       exact Or.inr ⟨hout', Er.clean, by rw [h.frame_of hout' hrx, hEr]; rfl,
         by rw [clean_live]; exact hlr, by unfold Entry.clean; split <;> simp [hhr, memDeps],
@@ -2638,7 +2631,7 @@ theorem sigCtx_names (fn : Fn) : NameWF (sigCtx fn) := by
         obtain ⟨hb1, ht1⟩ := hk
         subst hb1 ht1
         exact ⟨⟨t'', .inout b', true, [], [], false, false, false, false⟩, sigCtx_sym hp hhv, rfl, rfl, rfl, rfl,
-          Or.inr ⟨hbr, Or.inr ⟨b', rfl, Eff.le_refl _⟩⟩, hhv⟩
+          Or.inr (Or.inr ⟨b', rfl, Eff.le_refl _⟩), hhv⟩
       · cases hd
     · cases hk
   · simp [Entry.vdeps] at hd
@@ -3516,7 +3509,7 @@ theorem typedIn_of (h : CallH P Γ F x fn args base)
     cases ho : fn.resOwn with
     | true =>
       have hm : Er'.mode = .own := by rw [hrm]; simp [resMode, ho]
-      have hrhs := RhsT.moveOwn (F := F) hr hrl hm hrF
+      have hrhs := RhsT.moveOwn (F := F) hr hrl (Or.inl hm) hrF
         (hQb.noPin fun hq => absurd hq.1 (Nat.not_lt.mpr (Nat.le_add_right _ _)))
         (hDb.dtorSafe hge _ _)
       have hX : (callX fn).mode = .own := by simp [callX, resMode, ho]

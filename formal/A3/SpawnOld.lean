@@ -637,7 +637,7 @@ theorem drops_typed {P : Prog} {Γ0 : Ctx} {F : List Var} {fn : Fn} {args : List
       have hlet : StmtT P ξ Γc F (.letv x (.var a) .skip)
           (A2.setE (A2.kill .replace false a Γc) a { argE Γ0 a with live := false, dtor := false }) := by
         have h := StmtT.letv (ξ := ξ) (P := P) (s := .skip) rfl hx hxF
-          (RhsT.moveOwn hca hl hmo haF hpa (hds0 a List.mem_cons_self))
+          (RhsT.moveOwn hca hl (Or.inl hmo) haF hpa (hds0 a List.mem_cons_self))
           StmtT.skip ⟨noPin_of_rbFrom (hrb.trans (rbFrom_setE _ (by simp))) hnx,
             (DtorSafe.of_fresh hwf1 hx1 _ _).setE_off rfl, (DbindSafe.of_fresh hwf1 hx1).setE_off rfl⟩
           (fun _ => hnda)
@@ -672,13 +672,13 @@ theorem spawn_hole {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
   intro ξt Γt Ft Δt ht hi
   generalize hS' : Stmt.letcall x f args k = S at ht hi
   induction ht with
-  | @letcall ξ Γ Γ1 Δ F x0 f0 args0 k0 E hsrc hx hxF hc hk hpin _ _ =>
+  | @letcall ξ Γ Γ1 Δ F x0 f0 args0 k0 E hsrc hx hxF hc hk hpin _ hnr0 _ =>
     cases hS'
     obtain ⟨fn', hf', hlen, hargs, hnf, hds, rfl, rfl, hg⟩ := hc
     rw [hf] at hf'; cases hf'
     have hc' : CallT P Γ F f args (callRes Γ fn args) (callPost Γ fn args) :=
       ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg⟩
-    have h := callH_of hP hf hx hxF hc' hi
+    have h := callH_of hP hf hx hxF hc' hnr0 hi
     have hsk : ∀ i (hi : i < fn.params.length), fn.params[i].1 = .sink :=
       fun i hi => (hall _ (List.getElem_mem hi)).1
     -- the arguments, as the moves need them
@@ -917,7 +917,7 @@ theorem letcall_call {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} {x f : Nat} 
     (hi : Inv m Γ F (.letcall x f args k)) : ∃ Γ0 E Γ1, CallT P Γ0 F f args E Γ1 ∧ MInv m Γ0 := by
   generalize hS : Stmt.letcall x f args k = S at ht hi
   induction ht with
-  | letcall _ _ _ hc _ _ _ _ => cases hS; exact ⟨_, _, _, hc, hi.toMInv⟩
+  | letcall _ _ _ hc _ _ _ _ _ => cases hS; exact ⟨_, _, _, hc, hi.toMInv⟩
   | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw)
   | _ => cases hS
 

@@ -92,7 +92,7 @@ theorem vecFreeD_typed {P : Prog} {Γ : Ctx} {F : List Var} {x y : Var} {f : Nat
         rw [h0] at hv1; simp only [Option.map_some, Option.some.injEq] at hv1; subst hv1
         refine ⟨E0, rfl, ?_, ?_, ?_, ?_, ?_⟩ <;> (unfold killE; split <;> first | rfl | exact id | simp [Entry.vdeps])
   have hr : RhsT Γ F (.var x) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩ Γ1 :=
-    RhsT.moveOwn hx hl hm hxF hnp hds
+    RhsT.moveOwn hx hl (Or.inl hm) hxF hnp hds
   have hτ : LetdTy f t E.ty (.vec (.dtor f t)) := Or.inr ⟨0, rfl, hty⟩
   have hdv : (Ty.vec (.dtor f t)).dtorViews = false := by rw [hτ.scopeD.dtorViews, hτ.scopeD.holdsView, hv]
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := Γ) (Γ1 := Γ1) (F := F) (x := y) (f := f) (r := .var x)

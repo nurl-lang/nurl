@@ -196,7 +196,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     · -- the closure, its environment the view `sl`, capturing nothing by name
       refine' StmtT.letv (x := 2) (E := Ef) rfl (by lookE) (by simp)
         (RhsT.pack (q := .any) (Ey := Ev) (by lookE) rfl rfl (PushArg.slice (Or.inl rfl))
-          ⟨List.nodup_nil, fun c h => by cases h⟩ (by simp [Cross.Fits, Ev, sl, Ty.holdsDtor])) ?_ ?_
+          ⟨⟨List.nodup_nil, by decide⟩, fun c h => by cases h⟩ (by simp [Cross.Fits, Ev, sl, Ty.holdsDtor])) ?_ ?_
       rotate_left
       · -- `: S e { sl f }`: the view copied, the closure moved in
         refine' StmtT.letv (x := 3) (E := Ee) rfl (by lookE) (by simp)

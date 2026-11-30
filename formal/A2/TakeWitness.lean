@@ -243,6 +243,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     (s := .letv 2 (.expr (.len 0)) .skip) (E := intE) (Γ1 := K1) rfl (by simp [K1, A2.setE, upd])
     (by simp) call_ok hn.ofNone ((hK3.exitScope 2).endOK _)
     (fun fn hf ho _ => by simp [P] at hf; subst hf; simp [g] at ho)
+    (fun d hd => by simp [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot, K1, Ew, setE, upd] at hd)
   exact ⟨_, StmtT.letv (P := P) (x := 0) (r := .new .int) (E := Ew) (F := []) (Γ := fun _ => none)
     (Γ1 := fun _ => none) rfl rfl (by simp) (RhsT.new rfl) hc.ofNone
     (((hK3.exitScope 2).exitScope 1).endOK _)⟩

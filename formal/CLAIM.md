@@ -82,8 +82,13 @@ the LLVM / C11 memory model rather than redefining it.
   a push into a plain Vec parameter of the closure. Programs that take one
   are outside the claim until Agora #332 lands.
   `Rc` cycles are the standard library's (B: the collector's criterion
-  `B/Cycle.lean`, and its release with the garbage's destructors running
-  `B/CycleRelease.lean`, AGORA-1064); see `README.md` for the
+  `B/Cycle.lean`, its release with the garbage's destructors running
+  `B/CycleRelease.lean`, AGORA-1064, and, on an abstract machine of the
+  mutator and the root buffer, that with no release in progress every
+  garbage block is reached from a filed root, so a collection of the whole
+  buffer, as at context end, leaves none, `B/CycleRoots.lean`, with `Rc` and `Weak` over buffered blocks
+  `B/StdRcBuf.lean`, AGORA-1080; that the runtime's C takes the model's
+  steps is phase D's); see `README.md` for the
   refinements of the calculus still planned.
   Elements change through their owner, an `inout` binding, or any borrow
   of them (Agora #295). A push, a truncation or an element set through a
@@ -601,10 +606,23 @@ the LLVM / C11 memory model rather than redefining it.
   the lock blocks' payloads (change it anywhere else and the step is still
   a step, to the same outcome and the store with the same change), and
   `A3.Step.writes` that it changes it only in its write footprint or at
-  fresh addresses. The tie is for the address map: a read of other shared
-  state (a block's payload lent by `arc_get`) and the write flag of an
-  entry where no bit of the map changes are still read off the rule by
-  hand. The theorem found five kinds of access the footprint lacked (an
+  fresh addresses. The tie is for the address map, and for what a node
+  holds (AGORA-1077, `A3/NodeWrite.lean`): `A3.Step.node_writes` says a
+  step that leaves a node whose cells (its length, its buffer's address,
+  what the buffer holds) no node at its control block had before has that
+  control block in its write footprint and its buffer too, or allocated
+  it, or the control block is fresh. So the write flag of an entry where no
+  bit of the map changes (a node rewritten in its owner's tree, `takeB`) is
+  checked: marked a read, the proof fails. And what a step reads of a
+  frozen payload (an `arc` block's or a string literal's) is tied to the
+  step too (`A3/PayRead.lean`): `A3.Step.rep` says that if the step's
+  block footprint `A3.BTouch` does not hold a block, changing that block's
+  payload to one that owns the same addresses (`KeepsIds`), and every
+  share's copy of it, leaves the step a step, to the same outcome. `BTouch` holds `arc_get`'s block, a `Vec` or a view's
+  element read through a borrow into a payload, a global's read, the
+  crossing checks' reach and a lock scope's give-back. No step writes a
+  frozen payload while its block lives (`A2.Step.blk`), so those reads race
+  with nothing. The theorem found five kinds of access the footprint lacked (an
   element taken through a borrow, `Stmt.takeB`; a decrement; a `Vec`'s
   buffer where a rule asks that it be live; an `Atomic` operation's
   operands; what an assignment drops, read after its right-hand side), each
@@ -1239,9 +1257,23 @@ the LLVM / C11 memory model rather than redefining it.
   cleared, `tie_frame_end_no_leak`). They are **not composed** with an
   accepted graph (AGORA-1072): no theorem has both `FrameRel` and
   `D.checkCFG` in its statement, `FrameRel` is established for the empty
-  frame and two hand-built witnesses only, it does not hold after the
-  extractor's register copies (which copy a slot's value and flag), and
-  `lent`, `read`, `dropForce`, `jpush` and `jforget` have no lemma. So what
+  frame and two hand-built witnesses only, and it does not hold after the
+  extractor's register copies (which copy a slot's value and flag).
+  `D/TieReg.lean` (AGORA-1079, step 1) relates the frame with its
+  registers wiped (`D.Tie.FrameRelR`) instead: the lemmas above that are
+  stated over a run of `D.Op`s lift to it (`tie_lift`; not `tie_sink_jop`,
+  whose `sink` is a `D.JOp`, nor the journal's drain), and the shapes
+  the extractor emits keep it, a load, a `sink` hand-on and a release
+  through a register (`tie_reg_read`,
+  `tie_reg_read_lent`, `tie_reg_sink`, `tie_reg_drop`; the last for the
+  state with the dropped slot's flag cleared, which the sequence leaves
+  set, so its own end state is not chained on until the dead slot leaves
+  the relation), a borrowed
+  parameter's lent block (`tie_lent`) and the panic journal (`tie_jpush`,
+  `tie_jforget`, `tie_panicPt`); one hand-built witness chains three
+  steps only, a `new`, a read through a register and a `sink` handover
+  through one, along a path an extracted graph has
+  (`tie_witness_registers`). These too are per step and not composed with `D.checkCFG`. So what
   is proven is, separately: an accepted graph has no failing run in D's own
   event model; and canonical A2 steps correspond to canonical operation
   lists from a related state. That an accepted graph's runs are A2's frame

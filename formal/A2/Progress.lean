@@ -162,7 +162,7 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
     | inl _ => exact ⟨_, EvalR.takeSP hT⟩
     | inr _ => exact ⟨_, EvalR.takeS hT⟩
   | moveOwn hy hl hm _ _ =>
-    obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
+    obtain ⟨T, hT, _⟩ := hi.own_val hy hl hm.ownSlot
     exact ⟨_, EvalR.moveOwn hT⟩
   | copyRoot hy hl hm =>
     obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl)
@@ -654,7 +654,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     cases res with
     | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
     | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
-  | @letcall _ Γ Γ1 Δ F x f args k E _ hx _ hc _ _ _ _ =>
+  | @letcall _ Γ Γ1 Δ F x f args k E _ hx _ hc _ _ _ _ _ =>
     intro m hcd hi
     exact Or.inr <| Or.inr <| Or.inr (hcall (k := k) hx hc hi.toMInv)
   | @scope _ Γ Δ1 F x k hxE _ _ _ ih =>

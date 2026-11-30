@@ -189,3 +189,60 @@ None of it changes generated code: nurlc already compiled (I), and is
 stricter than the calculus at every point above (it forbids any other
 argument reaching a binding beside the closure that changes it; the
 calculus admits one that changes it the same way).
+
+## AGORA-1095: a closure that replaces a binding it captures by name
+
+nurlc accepts this program (the hole probe
+`owner_given_a_capture_by_name_takes_its_old_value_when_the_closure_replaces_it_runs_clean`):
+
+```
+: ~ String p ( string_from … )
+: ( @ v ) f \ → v { : ~ String o ( string_from … ) = o p = p ( string_from … ) … }
+( f ) ( nurl_println ( string_data p ) )
+```
+
+The closure takes `p` by pointer, moves its value out to `o` (codegen hands
+`p`'s drop flag to `o` and sets `p`'s down), and gives `p` a new value. The
+translation says so: the capture is `inout .replace` (`__replaces`), the
+move is `RhsT.moveOwn` out of an `inout .replace` parameter, and the refill
+is `assign`'s `inout .replace` case.
+
+### What changed in the calculus
+
+- **A move out of an `inout .replace` place** (`RhsT.moveOwn`'s premise is
+  `canDo E.mode .replace`, an owner or such a parameter). The parameter is
+  the caller's own binding (`callRen`), so the step is the owner's
+  (`rhs_move'`, on `ownSlot`). Its slot is dead until it is given a value
+  again: `FnOK` asks every `inout` parameter to be live at the code's end,
+  and a dead slot is not released on a panic (`DropSlot.moved`).
+- **A writer capture may be `.replace`** (`CapsOK`, `DepsNamed`: `canDo`
+  alone). A name of that bound kills everything that depends on the
+  binding, names included (`Eff.kills .replace`).
+- **Such a closure is called only where it is.** No call hands a callee a
+  name that replaces its binding (`NoRepl Γ args`: `letcall`'s arguments,
+  `callc`'s beside the receiver, `callcE`'s receiver and arguments). So
+  the callee's own view of its parameters (`sigCtx`, whose symbolic names
+  are of bindings not replaced) is all a renamed body meets
+  (`RSetup.OK.N_repl`, `NoRepl.canon`), and nothing else in `Rename.lean`
+  changes. A closure's environment holds no such closure either
+  (`CapsOK`'s first conjunct; `PkgsOK`'s fourth clause at run time).
+- **What the environment is valid through leaves out every replacing name**
+  (`ownWriter`). Only a package's own capture is replaced by name; one its
+  entry holds beside its own is of another closure the entry stands for
+  (a join), which this package is not. So the opened environment `envE`, a
+  borrowed parameter of the opened call, holds no name the call ends.
+- **The call through the package asks what a replace asks**: `NamesFree`'s
+  last clause, `d.kind.bound = .replace → NoPin Γ d.root`. No borrowed
+  parameter changes the binding by name, so the package call's kills reach
+  no borrowed parameter (`CallA.post_rootb`, `weaker_open`'s `hMr`), as
+  `weaker_killAll_more` needs; the opened call's own argument for the
+  capture is `inout .replace`, whose `NoPin` the same clause gives
+  (`open_pkg`).
+
+### What stays refused (precision, recorded)
+
+A closure that replaces a capture handed to a call, captured by another
+closure, or run once through its environment (`callcE`) is refused
+(`NoRepl`). nurlc accepts some of these; certifying them needs symbolic
+`.replace` names in `paramE`, which the renaming lemma would carry through
+`Allowed` and the broadcast `N`.

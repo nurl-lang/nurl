@@ -329,6 +329,106 @@ theorem SharesIn.sub {B : Nat → Option Blk} {n T : Val} (hs : Sub n T) :
       · exact ih hwe (fun u k p h => hsh u k p (.pkg h hqs))
     | dtor => exact absurd rfl (hnd _ _)
 
+/-- AGORA-1077: a share inside a well-formed tree sits at a typed position
+    of it (`ArcIn`), and the tree's type may hold shares (`Ty.hasArc`).
+    (A share is a leaf: `Sub` does not enter an `arc` share's payload.) -/
+theorem WFv.arcIn {τ : Ty} {v : Val} (hw : WFv τ v) {k : Nat} :
+    ∀ {n : Val}, ((∃ q, n = Val.share k q) ∨ n = .cell k) → Sub n v →
+      τ.hasArc = true ∧ ∃ u p, ArcIn τ v u k p := by
+  induction hw with
+  | int => intro n hn h; cases h; rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+  | view => intro n hn h; cases h; rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+  | @arc t k' p' _ _ =>
+    intro n hn h; cases h
+    rcases hn with ⟨q, hq⟩ | hq
+    · cases q with
+      | none => cases hq
+      | some p => cases hq; exact ⟨rfl, _, _, .here⟩
+    · cases hq
+  | @lk t k' =>
+    intro n hn h; cases h
+    rcases hn with ⟨q, hq⟩ | hq
+    · cases q with
+      | none => cases hq; exact ⟨rfl, _, _, .lk⟩
+      | some p => cases hq
+    · cases hq
+  | @cell t k' =>
+    intro n hn h; cases h
+    rcases hn with ⟨q, hq⟩ | hq
+    · cases q <;> cases hq
+    · cases hq; exact ⟨rfl, _, _, .cell⟩
+  | @rguard u k' p' _ _ =>
+    intro n hn h; cases h
+    rcases hn with ⟨q, hq⟩ | hq
+    · cases q with
+      | none => cases hq
+      | some p => cases hq; exact ⟨rfl, _, _, .rguard⟩
+    · cases hq
+  | node _ ih =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+    | child he hs =>
+      obtain ⟨ha, u, p, hin⟩ := ih _ he hn hs
+      exact ⟨by simpa [Ty.hasArc] using ha, u, p, .child he hin⟩
+  | pair _ _ iha ihb =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+    | fst h =>
+      obtain ⟨ha, u, p, hin⟩ := iha hn h
+      exact ⟨by simp [Ty.hasArc, ha], u, p, .fst hin⟩
+    | snd h =>
+      obtain ⟨ha, u, p, hin⟩ := ihb hn h
+      exact ⟨by simp [Ty.hasArc, ha], u, p, .snd hin⟩
+  | inl _ ih =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+    | inl h =>
+      obtain ⟨ha, u, p, hin⟩ := ih hn h
+      exact ⟨by simp [Ty.hasArc, ha], u, p, .inl hin⟩
+  | inr _ ih =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+    | inr h =>
+      obtain ⟨ha, u, p, hin⟩ := ih hn h
+      exact ⟨by simp [Ty.hasArc, ha], u, p, .inr hin⟩
+  | @pkg fs te ms q0 x cs _ hq ih =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq'⟩ | hq' <;> (try cases q) <;> cases hq'
+    | pkg h =>
+      obtain ⟨ha, u, p, hin⟩ := ih hn h
+      cases hqs : q0.shares with
+      | false => rw [hq.2.2.1 hqs] at ha; cases ha
+      | true => exact ⟨by simpa [Ty.hasArc] using hqs, u, p, .pkg hin hqs⟩
+  | dtor _ _ ih =>
+    intro n hn h
+    obtain ⟨ha, u, p, hin⟩ := ih hn h
+    exact ⟨by simpa [Ty.hasArc] using ha, u, p, .dtor hin⟩
+
+/-- AGORA-1077: a share a well-formed tree holds names a block of the store
+    whose shares the tree's are (`SharesOK`): an owned share's block is
+    there.  The easy half of "a block is in the store exactly when its count
+    is above zero". -/
+theorem SharesOK.blk_of_shareIn {m : Mem} {τ : Ty} {T : Val} (hsh : SharesOK m τ T) (hw : WFv τ T)
+    {k : Nat} (hs : ShareIn k T) : ∃ bl, m.blk k = some bl := by
+  have hn : ∃ n, ((∃ q, n = Val.share k q) ∨ n = .cell k) ∧ Sub n T := by
+    rcases hs with ⟨q, hq⟩ | hc
+    · exact ⟨_, Or.inl ⟨q, rfl⟩, hq⟩
+    · exact ⟨_, Or.inr rfl, hc⟩
+  obtain ⟨n, hn, hsub⟩ := hn
+  obtain ⟨_, u, p, hin⟩ := hw.arcIn hn hsub
+  have hf := hsh u k p hin
+  cases p with
+  | none => obtain ⟨o, ho⟩ := hf; exact ⟨_, ho⟩
+  | some p =>
+    rcases hf with ⟨_, hb⟩ | ⟨_, _, _, _, _, hb⟩
+    · exact ⟨_, hb⟩
+    · exact ⟨_, hb⟩
+
 /-- A tree of a type that holds no cell share holds none. -/
 theorem WFv.noCell_hasCell {τ : Ty} {v : Val} (hw : WFv τ v) (hnc : τ.hasCell = false) {k : Nat} :
     ¬ Sub (.cell k) v := by
@@ -431,7 +531,8 @@ theorem DataAtM.dataAt {m : Mem} {d : Nat} {n : Val} (h : DataAtM m d n) : DataA
 /-- A node a root's slot reaches directly: one at the top of its own tree, or
     one a handle it holds names (a borrowed struct is a bundle of handles),
     or (A3.1) a share at the top of a borrowed slot's value: through it the
-    slot reaches its block's payload.  A3.5's third cut: or a cell share at
+    slot reaches its block's payload (AGORA-1077: a lock share too, which a
+    lent lock share lands on).  A3.5's third cut: or a cell share at
     the top of a borrowed slot's value (a library's `in` handle), which a
     copy of the slot, or a field read out of it, lands on.  (AGORA-980: a
     view's node is one of memory, `DataAtM`: not a static literal's text.) -/
@@ -439,7 +540,7 @@ def RootNode (m : Mem) (r : Var) (n : Val) : Prop :=
   (∃ T, m.st r = some ⟨true, some T⟩ ∧ Top n T) ∨
   (∃ v c, m.st r = some ⟨false, some v⟩ ∧ Top (.href c) v ∧ NodeAt m c n) ∨
   (∃ v d o l, m.st r = some ⟨false, some v⟩ ∧ Top (.view d o l) v ∧ DataAtM m d n) ∨
-  (∃ v k q, m.st r = some ⟨false, some v⟩ ∧ Top (.arc k q) v ∧ n = .arc k q) ∨
+  (∃ v k q, m.st r = some ⟨false, some v⟩ ∧ Top (Val.share k q) v ∧ n = Val.share k q) ∨
   (∃ v k, m.st r = some ⟨false, some v⟩ ∧ Top (.cell k) v ∧ n = .cell k)
 
 /-- A3.1: a root that reaches memory: an owned slot (its tree, if it still
@@ -571,7 +672,9 @@ def PkgsOK (T : Val) : Prop :=
   ∀ fs te ms e cs, Sub (.pkg fs te ms e cs) T →
     (cs.map (·.1)).Nodup ∧
     (∀ c ∈ cs, c.2.1 = .inp ∨ ∃ b, c.2.1 = .inout b ∧ b ≠ .none ∧ ∃ s, c.2.2 = .vec s) ∧
-    (∀ c ∈ cs, ∀ c' ∈ e.names, c.1 = c'.1 → c.2.1 = .inp ∧ c'.2.1 = .inp)
+    (∀ c ∈ cs, ∀ c' ∈ e.names, c.1 = c'.1 → c.2.1 = .inp ∧ c'.2.1 = .inp) ∧
+    -- AGORA-1095: no closure inside the environment replaces a binding
+    (∀ c' ∈ e.names, c'.2.1.bound ≠ .replace)
 
 /-- The borrowed `Vec` `c` of element type `t` is valid through `dep`. -/
 def HrefAt (m : Mem) (dep : Dep) (c : Nat) (t : Ty) (H : List Dep) : Prop :=
@@ -617,11 +720,15 @@ inductive ValOK (m : Mem) : Ty → Val → List Dep → List Dep → Prop
       ArcBlk (m.blk k) (.rguard u) p → WFv (.prod (.lk u) u) p → (Ty.prod (.lk u) u).holdsView = false →
       (∃ dep ∈ P, ArcLanded m dep (.arc k p)) →
       ValOK m (.rguard u) (.arc k p) P H
-  /-- A3.2: a lock share lent: its block is a lock block of its type.  No
-      one borrows into a lock's payload, so it lands through nothing; the
-      sweep keeps the block while a slot holds the share. -/
+  /-- A3.2: a lock share lent: its block is a lock block of its type, and
+      (AGORA-1077) the share lands through a dependency, as an `arc` share
+      does: in a tree its root reaches, or in a payload through a share.  No
+      one borrows into a lock's payload, but the share itself is lent out of
+      an owner, which the landing names: a live borrow of a lock has an owned
+      share behind it, so the runtime's count of the block is above zero. -/
   | lk {t : Ty} {k : Nat} {P H : List Dep} :
-      (∃ o, m.blk k = some ⟨t, .lock, o⟩) → ValOK m (.lk t) (.lk k) P H
+      (∃ o, m.blk k = some ⟨t, .lock, o⟩) → (∃ dep ∈ P, ArcLanded m dep (.lk k)) →
+      ValOK m (.lk t) (.lk k) P H
   /-- A3.5: a cell share lent: as a lock share, its block is a lock block of
       its type (A3.5's third cut: a lent cell share is the share, `lendOf`;
       the sweep keeps the block while a slot holds it), and it lands through
@@ -2335,6 +2442,16 @@ macro_rules
       | (intro _ _ _ h; simp_all [Ty.hasDtor, Ty.holdsDtor])
       | (intro fn hf ho; simp_all [Ty.hasDtor, Ty.holdsDtor]))
 
+/-- AGORA-1095: `NoRepl` where the arguments hold no name that may change
+    its binding (every program but one whose closure replaces a capture). -/
+syntax "no_repl" : tactic
+macro_rules
+  | `(tactic| no_repl) => `(tactic| first
+      | exact NoRepl.nil _
+      | (unfold NoRepl; decide)
+      | (intro d hd; exfalso; simp_all [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot]; done)
+      | (intro d hd; simp_all [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot]; done))
+
 /-! ### Agora #871: early exits
 
 A `block` is left by an `exit 0` of it, and an `exit (n + 1)` leaves it
@@ -2419,7 +2536,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- first thing, whose scope runs the destructor where `x`'s ends
       -- (and is given no other value in it: its drop would run none, `Stmt.assigns`)
       (hdk : ∀ fn, P[f]? = some fn → fn.resOwn = true → fn.resTy.holdsDtor = true →
-        x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head) :
+        x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head)
+      -- AGORA-1095: no argument holds a name that may replace its binding
+      (hnr : NoRepl Γ args := by no_repl) :
       StmtT P ξ Γ F (.letcall x f args s) (exitScope x Δ)
   | scope {Γ Δ : Ctx} {F : List Var} {x : Var} {s : Stmt} :
       (∃ E, Γ x = some E ∧ E.mode ≠ .rootb) → x ∉ F → StmtT P (ξ.under x) Γ F s Δ → EndOK Δ x →
@@ -2531,7 +2650,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- false`, `Implements`; AGORA-395)
       -- (A2-drop.3a: as `letcall`'s)
       (hdk : sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns :=
-        by dtor_head) :
+        by dtor_head)
+      -- AGORA-1095: no argument beside the receiver holds a name that may
+      -- replace its binding (the code is called with them, `letcall`'s rule)
+      (hnr : NoRepl Γ zs := by no_repl) :
       StmtT P ξ Γ F (.callc x c j σ zs k) (exitScope x Δ)
   | catchR {Γ Δ : Ctx} {F : List Var} {x : Var} {m0 : Mem} {s : Stmt} :
       x ∉ F → StmtT P .none Γ (F ++ (List.range m0.nv).filter (· ≠ x)) s Δ →
@@ -2712,7 +2834,11 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (h18 : EndOK Δ x) (h19 : ¬ ThruFn P σ)
       -- (A2-drop.3a: as `letcall`'s)
       (hdk : sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns :=
-        by dtor_head) :
+        by dtor_head)
+      -- AGORA-1095: a closure handed its own environment replaces no binding
+      -- by name, nor do the arguments beside it (a cut: `callc`'s proof covers
+      -- the receiver's own replaced captures)
+      (hnr : NoRepl (kill .replace false c Γ) (c :: zs) := by no_repl) :
       StmtT P ξ Γ F (.callcE x c j zs k) (exitScope x Δ)
   | scopeD {Γ Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {s : Stmt} :
       -- (A2-drop.3a: of the destructor type `Ty.dtor f t`, whose destructor `f` is)

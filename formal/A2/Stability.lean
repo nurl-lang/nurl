@@ -36,7 +36,7 @@ def VKeep (m m' : Mem) (dep : Dep) : Prop :=
     the shares it lands, and (A3.5's third cut) the cell shares. -/
 def HKeep (m m' : Mem) (dep : Dep) : Prop :=
   (∀ c t H, (∀ h ∈ H, VKeep m m' h) → m'.blk = m.blk → HrefAt m dep c t H → HrefAt m' dep c t H) ∧
-  (∀ k p, m'.blk = m.blk → ArcLanded m dep (.arc k p) → ArcLanded m' dep (.arc k p)) ∧
+  (∀ k q, m'.blk = m.blk → ArcLanded m dep (Val.share k q) → ArcLanded m' dep (Val.share k q)) ∧
   ∀ k, CellLanded m dep k → CellLanded m' dep k
 
 /-- A dependency by name reaches no memory: nothing changes what it keeps. -/
@@ -117,11 +117,13 @@ theorem ValOK.keep {m m' : Mem} {τ : Ty} {v : Val} {P H : List Dep}
   | int => exact .int
   | arc h hw hv hl =>
     obtain ⟨dep, hd, hla⟩ := hl
-    exact .arc (by rw [hb]; exact h) hw hv ⟨dep, hd, (hp dep hd).2.2.1 _ _ hb hla⟩
+    exact .arc (by rw [hb]; exact h) hw hv ⟨dep, hd, (hp dep hd).2.2.1 _ (some _) hb hla⟩
   | rguard h hw hv hl =>
     obtain ⟨dep, hd, hla⟩ := hl
-    exact .rguard (by rw [hb]; exact h) hw hv ⟨dep, hd, (hp dep hd).2.2.1 _ _ hb hla⟩
-  | lk h => exact .lk (by rw [hb]; exact h)
+    exact .rguard (by rw [hb]; exact h) hw hv ⟨dep, hd, (hp dep hd).2.2.1 _ (some _) hb hla⟩
+  | lk h hl =>
+    obtain ⟨dep, hd, hla⟩ := hl
+    exact .lk (by rw [hb]; exact h) ⟨dep, hd, (hp dep hd).2.2.1 _ none hb hla⟩
   | cell h hl =>
     obtain ⟨dep, hd, hla⟩ := hl
     exact .cell (by rw [hb]; exact h) ⟨dep, hd, (hp dep hd).2.2.2 _ hla⟩
@@ -375,7 +377,7 @@ theorem Top.node {n : Val} {t : Ty} {c d : Nat} {es : List Val} (h : Top n (.nod
     block's payload; what else it reaches is a share at the top of a
     borrowed slot. -/
 theorem RootNode.owned {m : Mem} {r : Var} {n : Val} (h : RootNode m r n) :
-    InMem m n ∨ (∃ k q, n = .arc k q) ∨ ∃ k, n = .cell k := by
+    InMem m n ∨ (∃ k q, n = Val.share k q) ∨ ∃ k, n = .cell k := by
   rcases h with ⟨T, h, ht⟩ | ⟨_, c, _, _, hn⟩ | ⟨_, d, _, _, _, _, hn⟩ | ⟨_, k, q, _, _, rfl⟩ |
     ⟨_, k, _, _, rfl⟩
   · exact Or.inl (Or.inl ⟨r, T, h, ht.sub⟩)
@@ -392,6 +394,25 @@ theorem lands_arc {kd : Kind} {n : Val} {k : Nat} {q : Val} (h : Lands kd n (.ar
   · cases hc
   · cases hn
 
+/-- AGORA-1077: a share names its block and payload. -/
+theorem Val.share_inj {k k' : Nat} {q q' : Option Val} (h : Val.share k q = Val.share k' q') :
+    k = k' ∧ q = q' := by
+  cases q <;> cases q' <;> simp only [Val.share, Val.arc.injEq, Val.lk.injEq, reduceCtorEq] at h ⊢
+  · exact ⟨h, trivial⟩
+  · exact ⟨h.1, by rw [h.2]⟩
+
+/-- AGORA-1077: nor below any share. -/
+theorem lands_share {kd : Kind} {n : Val} {k : Nat} {q : Option Val} (h : Lands kd n (Val.share k q)) :
+    n = Val.share k q := by
+  cases q with
+  | some p => exact lands_arc h
+  | none =>
+    rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, e, hc, _⟩ | ⟨_, _, _, _, _, _, _, hn, _⟩
+    · rfl
+    · rfl
+    · cases hc
+    · cases hn
+
 /-- A3.5's third cut: nothing lies below a cell share either. -/
 theorem lands_cell {kd : Kind} {n : Val} {k : Nat} (h : Lands kd n (.cell k)) : n = .cell k := by
   rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, e, hc, _⟩ | ⟨_, _, _, _, _, _, _, hn, _⟩
@@ -403,11 +424,11 @@ theorem lands_cell {kd : Kind} {n : Val} {k : Nat} (h : Lands kd n (.cell k)) : 
 /-- What lands through a dependency is in an owned tree or a live payload,
     or is a share (A3.5's third cut: or a cell share) a borrowed root holds. -/
 theorem Landed.inMem' {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) :
-    InMem m n ∨ (∃ k q, n = .arc k q) ∨ ∃ k, n = .cell k := by
+    InMem m n ∨ (∃ k q, n = Val.share k q) ∨ ∃ k, n = .cell k := by
   rcases h with ⟨n0, hr, hl⟩ | ⟨_, _, k, bl, hk, hs⟩
   · rcases hr.owned with h | ⟨k, q, rfl⟩ | ⟨k, rfl⟩
     · exact Or.inl (h.sub hl.sub)
-    · exact Or.inr (Or.inl ⟨k, q, lands_arc hl⟩)
+    · exact Or.inr (Or.inl ⟨k, q, lands_share hl⟩)
     · exact Or.inr (Or.inr ⟨k, lands_cell hl⟩)
   · exact Or.inl (Or.inr ⟨k, bl, hk, hs⟩)
 
@@ -415,9 +436,9 @@ theorem Landed.inMem' {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) :
     payload. -/
 theorem Landed.inMem {m : Mem} {dep : Dep} {t : Ty} {c d : Nat} {es : List Val}
     (h : Landed m dep (.node t c d es)) : InMem m (.node t c d es) := by
-  rcases h.inMem' with h | ⟨_, _, h⟩ | ⟨_, h⟩
+  rcases h.inMem' with h | ⟨_, q, h⟩ | ⟨_, h⟩
   · exact h
-  · cases h
+  · cases q <;> cases h
   · cases h
 
 /-- What lands through a dependency, its root reaches memory. -/
@@ -555,7 +576,9 @@ theorem valOK_via {m : Mem} {y : Var} {T : Val} (hy : m.st y = some ⟨false, so
   | @rguard t k p P H h hw hv _ =>
     intro Q ht hq
     exact .rguard h hw hv ⟨_, hq, Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨T, k, p, hy, ht, rfl⟩))), Or.inr (Or.inl ⟨rfl, rfl⟩)⟩⟩
-  | lk h => intro _ _ _; exact .lk h
+  | @lk t k P H h _ =>
+    intro Q ht hq
+    exact .lk h ⟨_, hq, Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨T, k, none, hy, ht, rfl⟩))), Or.inr (Or.inl ⟨rfl, rfl⟩)⟩⟩
   | @cell t k P H h _ =>
     intro Q ht hq
     exact .cell h ⟨_, hq, _, Or.inr (Or.inr (Or.inr (Or.inr ⟨T, k, hy, ht, rfl⟩))), Or.inr (Or.inl ⟨rfl, rfl⟩)⟩
@@ -606,7 +629,7 @@ theorem valOK_arc {m : Mem} {k : Nat} {q : Val} {τ : Ty} {w : Val} {P H : List 
     cases ht
     obtain ⟨dep, hd, hla⟩ := hl
     exact ⟨dep, List.mem_append_left _ hd, hla⟩
-  | lk _ => cases ht
+  | lk _ _ => cases ht
   | cell _ _ => cases ht
   | pair _ _ ihx ihy =>
     cases ht with
@@ -623,6 +646,43 @@ theorem valOK_arc {m : Mem} {k : Nat} {q : Val} {τ : Ty} {w : Val} {P H : List 
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
   | dtor _ ih => exact ih ht
 
+/-- AGORA-1077: so does a lock share. -/
+theorem valOK_lk {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
+    (hok : ValOK m τ w P H) (ht : Top (.lk k) w) : ∃ dep ∈ P ++ H, ArcLanded m dep (.lk k) := by
+  induction hok with
+  | int => cases ht
+  | href _ => cases ht
+  | view _ => cases ht
+  | sview _ => cases ht
+  | arc _ _ _ _ => cases ht
+  | rguard _ _ _ _ => cases ht
+  | lk _ hl =>
+    cases ht
+    obtain ⟨dep, hd, hla⟩ := hl
+    exact ⟨dep, List.mem_append_left _ hd, hla⟩
+  | cell _ _ => cases ht
+  | pair _ _ ihx ihy =>
+    cases ht with
+    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+  | inl _ ih =>
+    cases ht with
+    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+  | inr _ ih =>
+    cases ht with
+    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+  | pkg _ _ ih =>
+    cases ht with
+    | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
+  | dtor _ ih => exact ih ht
+
+/-- ... so does any share (`Val.share`). -/
+theorem valOK_share {m : Mem} {k : Nat} {q : Option Val} {τ : Ty} {w : Val} {P H : List Dep}
+    (hok : ValOK m τ w P H) (ht : Top (Val.share k q) w) : ∃ dep ∈ P ++ H, ArcLanded m dep (Val.share k q) := by
+  cases q with
+  | some p => exact valOK_arc hok ht
+  | none => exact valOK_lk hok ht
+
 /-- A3.5's third cut: a cell share at the top of a borrowed value lands
     through one of the value's dependencies. -/
 theorem valOK_cell {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
@@ -634,7 +694,7 @@ theorem valOK_cell {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
   | sview _ => cases ht
   | arc _ _ _ _ => cases ht
   | rguard _ _ _ _ => cases ht
-  | lk _ => cases ht
+  | lk _ _ => cases ht
   | cell _ hl =>
     cases ht
     obtain ⟨dep, hd, hla⟩ := hl
@@ -659,7 +719,7 @@ theorem valOK_cell {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
     `bor_arcLanded`; A3.5's third cut: a cell share, `valOK_cell`). -/
 theorem bor_lands {m : Mem} (hh : HeapOK m) {p : Var} {τ : Ty} {w : Val} {P H : List Dep}
     (hp : m.st p = some ⟨false, some w⟩) (hok : ValOK m τ w P H) {n0 : Val}
-    (hr : RootNode m p n0) (hn0 : ∀ k q, n0 ≠ .arc k q) : ∃ d' ∈ P ++ H, Landed m d' n0 := by
+    (hr : RootNode m p n0) (hn0 : ∀ k q, n0 ≠ Val.share k q) : ∃ d' ∈ P ++ H, Landed m d' n0 := by
   rcases hr with ⟨T, h, _⟩ | ⟨v, c, hc, ht, hn⟩ | ⟨v, d, o, l, hc, ht, hn⟩ | ⟨v, k, q, hc, ht, rfl⟩ |
     ⟨v, k, hc, ht, rfl⟩
   · rw [hp] at h; cases h
@@ -689,7 +749,9 @@ theorem bor_lands_vec {m : Mem} (hh : HeapOK m) {p : Var} {t : Ty} {w : Val} {P 
       have := nodeAt_unique hh hn (hla.inMem.nodeAt rfl)
       subst this
       exact ⟨dep, hd, hla⟩
-    all_goals (rw [hp] at hc; cases hc; cases ht)
+    · rw [hp] at hc; cases hc; cases ht
+    · rw [hp] at hc; cases hc; cases q <;> cases ht
+    · rw [hp] at hc; cases hc; cases ht
 
 /-- A3.1: whatever a borrowed slot reaches, a node or a share at its top, it
     reaches through a dependency of the value it holds, whose root reaches
@@ -697,16 +759,16 @@ theorem bor_lands_vec {m : Mem} (hh : HeapOK m) {p : Var} {t : Ty} {w : Val} {P 
 theorem bor_arcLanded {m : Mem} (hh : HeapOK m) {p : Var} {τ : Ty} {w : Val} {P H : List Dep}
     (hp : m.st p = some ⟨false, some w⟩) (hok : ValOK m τ w P H) {n0 : Val}
     (hr : RootNode m p n0) : ∃ d' ∈ P ++ H, ArcLanded m d' n0 := by
-  by_cases hn0 : ∃ k q, n0 = .arc k q
+  by_cases hn0 : ∃ k q, n0 = Val.share k q
   · obtain ⟨k, q, rfl⟩ := hn0
     rcases hr with ⟨T, h, _⟩ | ⟨v, c, hc, ht, hn⟩ | ⟨v, d, o, l, hc, ht, hn⟩ | ⟨v, k', q', hc, ht, he⟩ |
       ⟨v, k', hc, ht, he⟩
     · rw [hp] at h; cases h
-    · obtain ⟨_, _, _, h⟩ := hn.eq; cases h
-    · obtain ⟨_, _, _, h⟩ := hn.eq; cases h
-    · rw [hp] at hc; cases hc; cases he
-      exact valOK_arc hok ht
-    · cases he
+    · obtain ⟨_, _, _, h⟩ := hn.eq; cases q <;> cases h
+    · obtain ⟨_, _, _, h⟩ := hn.eq; cases q <;> cases h
+    · rw [hp] at hc; cases hc; obtain ⟨rfl, rfl⟩ := Val.share_inj he
+      exact valOK_share hok ht
+    · cases q <;> cases he
   · obtain ⟨d', hd', hla⟩ := bor_lands hh hp hok hr (fun k q h => hn0 ⟨k, q, h⟩)
     exact ⟨d', hd', hla.arc⟩
 
@@ -726,7 +788,7 @@ theorem lands_bound' {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : dep.
     (`bor_lands_vec`), and only a `Vec` has held anchors. -/
 theorem bor_lands_anch {m : Mem} (hh : HeapOK m) {p : Var} {E : Entry} {w : Val}
     (hp : m.st p = some ⟨false, some w⟩) (hok : ValOK m E.ty w E.path E.held) {n0 : Val}
-    (hr : RootNode m p n0) (hn0 : ∀ k q, n0 ≠ .arc k q) :
+    (hr : RootNode m p n0) (hn0 : ∀ k q, n0 ≠ Val.share k q) :
     ∃ d' ∈ E.path ++ E.held, Landed m d' n0 ∧ ¬ HeldAnch E d' := by
   by_cases hvt : ∃ t, E.ty = .vec t
   · obtain ⟨t, ht⟩ := hvt
@@ -740,7 +802,7 @@ theorem bor_lands_anch {m : Mem} (hh : HeapOK m) {p : Var} {E : Entry} {w : Val}
 
 theorem rootb_anchor {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hanch : RootbAnch Γ F) :
-    ∀ p E n, Γ p = some E → E.mode = .rootb → RootNode m p n → (∀ k q, n ≠ .arc k q) →
+    ∀ p E n, Γ p = some E → E.mode = .rootb → RootNode m p n → (∀ k q, n ≠ Val.share k q) →
       (∃ o T, o ∈ F ∧ OwnedAt m o T ∧ Sub n T) ∨ ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd := by
   intro p
   induction p using Nat.strongRecOn with
@@ -767,8 +829,8 @@ theorem rootb_anchor {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   have hnint : E.ty ≠ .int := by
     intro h; rw [h] at hok; obtain ⟨k, rfl⟩ := hok
     rcases hrn with ⟨_, h1, _⟩ | ⟨_, c, h1, ht, _⟩ | ⟨_, d, o, l, h1, ht, _⟩ | ⟨_, k, q, h1, ht, _⟩ |
-      ⟨_, k, h1, ht, _⟩ <;> rw [hsl] at h1 <;> cases h1 <;> cases ht
-  have hnn0 : ∀ k q, n0 ≠ .arc k q := fun k q h => hnn k q (lands_arc (h ▸ hl))
+      ⟨_, k, h1, ht, _⟩ <;> rw [hsl] at h1 <;> cases h1 <;> (try cases q) <;> cases ht
+  have hnn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => hnn k q (lands_share (h ▸ hl))
   obtain ⟨Er, hEr, hroot⟩ := hi.wf p E hp hlive (Or.inl hnint) dep.root hdv
   rcases hr with ⟨T, hown, ht⟩ | ⟨w, c, hc, ht, hn⟩ | ⟨w, d, o, l, hc, ht, hn⟩ | ⟨w, k, q, hc, ht, hn⟩ |
     ⟨w, k, hc, ht, hn⟩
@@ -826,14 +888,14 @@ theorem rootKeep_frame {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   · obtain ⟨ty, d, es, hneq⟩ := hnode.eq
     refine Or.inr (Or.inl ⟨w, c, by rw [hsame]; exact hc, ht, ?_⟩)
     rcases rootb_anchor hi hanch r Er n hr hrb (Or.inr (Or.inl ⟨w, c, hc, ht, hnode⟩))
-        (by rw [hneq]; intro _ _ h; cases h) with
+        (by rw [hneq]; intro _ q h; cases q <;> cases h) with
       ⟨o', T, hoF, hoT, hsT⟩ | ⟨k, bl, hk, hs⟩
     · exact nodeAt_of_owned (by unfold OwnedAt; rw [hF o' hoF]; exact hoT) hsT hneq
     · exact (InMem.grow_pay hb hk hs).nodeAt hneq
   · obtain ⟨ty, c, es, hneq⟩ := hdata.eq
     refine Or.inr (Or.inr (Or.inl ⟨w, d, o, l, by rw [hsame]; exact hc, ht, ?_⟩))
     rcases rootb_anchor hi hanch r Er n hr hrb (Or.inr (Or.inr (Or.inl ⟨w, d, o, l, hc, ht, hdata⟩)))
-        (by rw [hneq]; intro _ _ h; cases h) with
+        (by rw [hneq]; intro _ q h; cases q <;> cases h) with
       ⟨o', T, hoF, hoT, hsT⟩ | ⟨k, bl, hk, hs⟩
     · exact .inl ⟨o', T, by rw [hF o' hoF]; exact hoT, hsT, _, _, _, hneq⟩
     · -- AGORA-980: not a static literal's block, which holds no node of memory
@@ -851,7 +913,7 @@ theorem rootb_anchor_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hxr : ∀ p E, Γ p = some E → E.mode = .rootb →
       (∀ d ∈ E.path, d.root = x → d.kind.bound ≠ .none) ∧
       ((∀ t, E.ty ≠ .vec t) → ∀ d ∈ E.held, d.root = x → d.kind.bound ≠ .none)) :
-    ∀ p E n, Γ p = some E → E.mode = .rootb → RootNode m p n → (∀ k q, n ≠ .arc k q) →
+    ∀ p E n, Γ p = some E → E.mode = .rootb → RootNode m p n → (∀ k q, n ≠ Val.share k q) →
       (∃ o T, o ∈ F ∧ o ≠ x ∧ OwnedAt m o T ∧ Sub n T) ∨ ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd := by
   intro p
   induction p using Nat.strongRecOn with
@@ -890,8 +952,8 @@ theorem rootb_anchor_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   have hnint : E.ty ≠ .int := by
     intro h; rw [h] at hok; obtain ⟨k, rfl⟩ := hok
     rcases hrn with ⟨_, h1, _⟩ | ⟨_, c, h1, ht, _⟩ | ⟨_, d, o, l, h1, ht, _⟩ | ⟨_, k, q, h1, ht, _⟩ |
-      ⟨_, k, h1, ht, _⟩ <;> rw [hsl] at h1 <;> cases h1 <;> cases ht
-  have hnn0 : ∀ k q, n0 ≠ .arc k q := fun k q h => hnn k q (lands_arc (h ▸ hl))
+      ⟨_, k, h1, ht, _⟩ <;> rw [hsl] at h1 <;> cases h1 <;> (try cases q) <;> cases ht
+  have hnn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => hnn k q (lands_share (h ▸ hl))
   obtain ⟨Er, hEr, hroot⟩ := hi.wf p E hp hlive (Or.inl hnint) dep.root hdv
   rcases hr with ⟨T, hown, ht⟩ | ⟨w, c, hc, ht, hn⟩ | ⟨w, d, o, l, hc, ht, hn⟩ | ⟨w, k, q, hc, ht, hn⟩ |
     ⟨w, k, hc, ht, hn⟩
@@ -952,14 +1014,14 @@ theorem rootKeep_frame_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ
   · obtain ⟨ty, d, es, hneq⟩ := hnode.eq
     refine Or.inr (Or.inl ⟨w, c, by rw [hsame]; exact hc, ht, ?_⟩)
     rcases rootb_anchor_ne hi hanch hxr r Er n hr hrb (Or.inr (Or.inl ⟨w, c, hc, ht, hnode⟩))
-        (by rw [hneq]; intro _ _ h; cases h) with
+        (by rw [hneq]; intro _ q h; cases q <;> cases h) with
       ⟨o', T, hoF, hox, hoT, hsT⟩ | ⟨k, bl, hk, hs⟩
     · exact nodeAt_of_owned (by unfold OwnedAt; rw [hF o' hoF hox]; exact hoT) hsT hneq
     · exact (InMem.grow_pay hb hk hs).nodeAt hneq
   · obtain ⟨ty, c, es, hneq⟩ := hdata.eq
     refine Or.inr (Or.inr (Or.inl ⟨w, d, o, l, by rw [hsame]; exact hc, ht, ?_⟩))
     rcases rootb_anchor_ne hi hanch hxr r Er n hr hrb (Or.inr (Or.inr (Or.inl ⟨w, d, o, l, hc, ht, hdata⟩)))
-        (by rw [hneq]; intro _ _ h; cases h) with
+        (by rw [hneq]; intro _ q h; cases q <;> cases h) with
       ⟨o', T, hoF, hox, hoT, hsT⟩ | ⟨k, bl, hk, hs⟩
     · exact .inl ⟨o', T, by rw [hF o' hoF hox]; exact hoT, hsT, _, _, _, hneq⟩
     · -- AGORA-980: not a static literal's block, which holds no node of memory
@@ -972,7 +1034,7 @@ theorem rootKeep_frame_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ
 theorem rootb_anchor_sp {m : Mem} {Γ : Ctx} {F sp : List Var} (hi : MInv m Γ)
     (hanch : ∀ p E, Γ p = some E → E.mode = .rootb → p ∉ sp → AnchoredH E F)
     (hpin : ∀ p E, Γ p = some E → E.mode = .rootb → p ∉ sp → ∀ r ∈ roots E.vdeps, r ∉ sp) :
-    ∀ p E n, Γ p = some E → E.mode = .rootb → p ∉ sp → RootNode m p n → (∀ k q, n ≠ .arc k q) →
+    ∀ p E n, Γ p = some E → E.mode = .rootb → p ∉ sp → RootNode m p n → (∀ k q, n ≠ Val.share k q) →
       (∃ o T, o ∈ F ∧ OwnedAt m o T ∧ Sub n T) ∨ ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd := by
   intro p
   induction p using Nat.strongRecOn with
@@ -999,8 +1061,8 @@ theorem rootb_anchor_sp {m : Mem} {Γ : Ctx} {F sp : List Var} (hi : MInv m Γ)
   have hnint : E.ty ≠ .int := by
     intro h; rw [h] at hok; obtain ⟨k, rfl⟩ := hok
     rcases hrn with ⟨_, h1, _⟩ | ⟨_, c, h1, ht, _⟩ | ⟨_, d, o, l, h1, ht, _⟩ | ⟨_, k, q, h1, ht, _⟩ |
-      ⟨_, k, h1, ht, _⟩ <;> rw [hsl] at h1 <;> cases h1 <;> cases ht
-  have hnn0 : ∀ k q, n0 ≠ .arc k q := fun k q h => hnn k q (lands_arc (h ▸ hl))
+      ⟨_, k, h1, ht, _⟩ <;> rw [hsl] at h1 <;> cases h1 <;> (try cases q) <;> cases ht
+  have hnn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => hnn k q (lands_share (h ▸ hl))
   obtain ⟨Er, hEr, hroot⟩ := hi.wf p E hp hlive (Or.inl hnint) dep.root hdv
   rcases hr with ⟨T, hown, ht⟩ | ⟨w, c, hc, ht, hn⟩ | ⟨w, d, o, l, hc, ht, hn⟩ | ⟨w, k, q, hc, ht, hn⟩ |
     ⟨w, k, hc, ht, hn⟩
@@ -1062,14 +1124,14 @@ theorem rootKeep_frame_sp {m m' : Mem} {Γ : Ctx} {F sp : List Var} (hi : MInv m
   · obtain ⟨ty, d, es, hneq⟩ := hnode.eq
     refine Or.inr (Or.inl ⟨w, c, by rw [hsame]; exact hc, ht, ?_⟩)
     rcases rootb_anchor_sp hi hanch hpin r Er n hr hrb hrs (Or.inr (Or.inl ⟨w, c, hc, ht, hnode⟩))
-        (by rw [hneq]; intro _ _ h; cases h) with
+        (by rw [hneq]; intro _ q h; cases q <;> cases h) with
       ⟨o', T, hoF, hoT, hsT⟩ | ⟨k, bl, hk, hs⟩
     · exact nodeAt_of_owned (by unfold OwnedAt; rw [hF o' hoF]; exact hoT) hsT hneq
     · exact (InMem.grow_pay hb hk hs).nodeAt hneq
   · obtain ⟨ty, c, es, hneq⟩ := hdata.eq
     refine Or.inr (Or.inr (Or.inl ⟨w, d, o, l, by rw [hsame]; exact hc, ht, ?_⟩))
     rcases rootb_anchor_sp hi hanch hpin r Er n hr hrb hrs (Or.inr (Or.inr (Or.inl ⟨w, d, o, l, hc, ht, hdata⟩)))
-        (by rw [hneq]; intro _ _ h; cases h) with
+        (by rw [hneq]; intro _ q h; cases q <;> cases h) with
       ⟨o', T, hoF, hoT, hsT⟩ | ⟨k, bl, hk, hs⟩
     · exact .inl ⟨o', T, by rw [hF o' hoF]; exact hoT, hsT, _, _, _, hneq⟩
     · -- AGORA-980: not a static literal's block, which holds no node of memory
@@ -1142,7 +1204,9 @@ theorem ValOK.memDeps {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK 
     obtain ⟨dep, hd, hla⟩ := hl
     exact .rguard h hw hv ⟨dep, List.mem_filter.mpr ⟨hd, by simp [hla.notName]⟩, hla⟩
   | sview h => exact .sview h
-  | lk h => exact .lk h
+  | lk h hl =>
+    obtain ⟨dep, hd, hla⟩ := hl
+    exact .lk h ⟨dep, List.mem_filter.mpr ⟨hd, by simp [hla.notName]⟩, hla⟩
   | cell h hl =>
     obtain ⟨dep, hd, hla⟩ := hl
     exact .cell h ⟨dep, List.mem_filter.mpr ⟨hd, by simp [hla.notName]⟩, hla⟩
@@ -1170,9 +1234,8 @@ theorem ValOK.memDeps {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK 
     obtain ⟨_, hf', hcs⟩ := hq.send hf
     subst hcs
     have hx := ih hf'
-    simp only [envDeps_nil] at hx ⊢
-    rw [app] at hx
-    exact .pkg (by simpa using hx) hq
+    rw [app, memDeps_envDeps] at hx
+    exact .pkg (by rw [envDeps_memDeps]; exact hx) hq
   | dtor _ ih => exact .dtor (ih hf)
 
 /-- A borrowed value of a type that holds no closure holds nothing by name. -/
@@ -1306,8 +1369,8 @@ theorem Evolve.grow_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
     · have := rootNode_node hev.before hr
       subst this
       rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hin, hbl⟩
-      · cases heq
-      · cases heq
+      · cases p2 <;> cases heq
+      · cases p2 <;> cases heq
       · obtain ⟨e, hc, hs⟩ := hbl
         cases hc with
         | elem he =>
@@ -1418,7 +1481,7 @@ theorem Evolve.self_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
     · have := rootNode_node hev.before hr
       subst this
       rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩
-      · cases heq
+      · cases p2 <;> cases heq
       · cases hin
       · cases hin
       · cases hin

@@ -1,5 +1,5 @@
 // p256_scalarmult_base_kat.nu — fixed-base comb KATs (std/p256_field
-// p256ct_scalarmult_base). Thirty scalars, each expected X||Y verified
+// p256ct_scalarmult_base). Thirty-four scalars, each expected X||Y verified
 // against an independent Python implementation:
 //
 //   * eight pseudorandom;
@@ -8,12 +8,16 @@
 //     single-bit and limb-aligned patterns, n − 2 and n − 1;
 //   * scalars the comb must reduce mod n first: n (the identity, all
 //     zero), n + 1, 2^256 − 1 and a 33-byte 2^256;
-//   * the two scalars the completeness argument names, 2^256 − n and
-//     2^257 − 2n, where a top Booth digit of 1 or 2 would meet the
-//     doubling case if the digit were not derived from the reduced k;
+//   * 2^256 − n and 2^257 − 2n, where the 5-bit comb's top Booth digit
+//     of 1 or 2 would have met the doubling case had the digit not been
+//     derived from the reduced k;
 //   * Booth extremes: every window's top bit set (all digits negative),
+//     for the 5-bit windows the comb once had and the 7-bit ones it has,
 //     2^255 − 1 (all middle digits zero), a top digit of 2, and the
-//     alternating patterns 0x55… and 0xaa….
+//     alternating patterns 0x55… and 0xaa…;
+//   * the top 7-bit window at its ends: a digit of 16 over the most
+//     negative rest (2^256 − 2^251) and one past it, a digit of 15 over
+//     the largest rest.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/bytes.nu`
@@ -75,8 +79,17 @@ $ `stdlib/std/ecdsa_p256.nu`
     = pass + pass ( kat_one `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` `38014c603c89da9712426320ee53a94c795dda3b90bb5b0791ae8f5db486b7db25e3aa368ede37b96566f66590f89ea2ac834bcd61541b90738cbc8294706c96` )
     // n − 2
     = pass + pass ( kat_one `ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254f` `7cf27b188d034f7e8a52380304b51ac3c08969e277f21b35a60b48fc47669978f888aaee24712fc0d6c26539608bcf244582521ac3167dd661fb4862dd878c2e` )
+    // every 7-bit window's top bit (bits 7w + 6): all 36 digits negative
+    = pass + pass ( kat_one `0810204081020408102040810204081020408102040810204081020408102040` `99c0ef032bfb77478bc05bf5509a450d4d8d8e006eb9009eb17b7c70fd04819abb716d5c859d9ba030a123f289430ed5de77d575484932d89c9a58ab6c879d13` )
+    // 2^256 − 2^251: top digit 16, the rest −2^251 (the bound the
+    // completeness argument's last case meets)
+    = pass + pass ( kat_one `f800000000000000000000000000000000000000000000000000000000000000` `396476e85a9a22c62026271d18ee3ac1bfd18003c2967c8eea7c207c6e7e221cd0e7d754cf5a86a677ba9d9a15a5ff278774199c2b1fba1843362987b26a70bd` )
+    // 2^256 − 2^251 + 1: top digit 16, the rest 1 − 2^251
+    = pass + pass ( kat_one `f800000000000000000000000000000000000000000000000000000000000001` `c75f4ecf90f258e9116913266e8f4bd2714dbf9e93ce2d72a8cae21d1013c32067b4af357f9958f4aed77ff870238ba991664fa95198aecbdd608f77aa3a6a3d` )
+    // 15·2^252 + 2^251 − 1: top digit 15, the rest 2^251 − 1
+    = pass + pass ( kat_one `f7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff` `0c0fc27119ea88062aad57e3838ccbd9f9625ada62a05630216d35681cd7310d818fc9145fe46ef39d2cac60a30a8794327b2337559e29bcb93efbe34510e135` )
     ( nurl_print `scalarmult_base KAT ` )
     ( nurl_print ( nurl_str_int pass ) )
-    ( nurl_print `/30\n` )
-    ^ ? == pass 30 0 1
+    ( nurl_print `/34\n` )
+    ^ ? == pass 34 0 1
 }

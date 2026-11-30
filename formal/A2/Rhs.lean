@@ -174,7 +174,10 @@ theorem ValOK.grow {m m' : Mem} (hst : m'.st = m.st) (hb : BlkLe m.blk m'.blk) {
   | rguard h hw hv hl =>
     obtain ⟨dep, hd, hla⟩ := hl
     exact .rguard (ArcBlk.grow hb h) hw hv ⟨dep, hd, hla.keep (RootKeep.of_st hst hb)⟩
-  | lk h => obtain ⟨o, ho⟩ := h; exact .lk (hb.lock ho)
+  | lk h hl =>
+    obtain ⟨o, ho⟩ := h
+    obtain ⟨dep, hd, hla⟩ := hl
+    exact .lk (hb.lock ho) ⟨dep, hd, hla.keep (RootKeep.of_st hst hb)⟩
   | cell h hl =>
     obtain ⟨o, ho⟩ := h
     obtain ⟨dep, hd, hla⟩ := hl
@@ -755,8 +758,9 @@ theorem PkgsOK.lendOf {T : Val} (h : PkgsOK T) : PkgsOK (lendOf T) := by
   | pkg fs0 te0 ms0 e0 cs0 =>
     simp only [A2.lendOf, Val.pkg.injEq] at hw
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hw
-    obtain ⟨hnd, hmd, hdis⟩ := h _ _ _ _ _ h0
-    exact ⟨hnd, hmd, fun c hc c' hc' => hdis c hc c' (names_lendOf e0 c' hc')⟩
+    obtain ⟨hnd, hmd, hdis, hrep⟩ := h _ _ _ _ _ h0
+    exact ⟨hnd, hmd, fun c hc c' hc' => hdis c hc c' (names_lendOf e0 c' hc'),
+      fun c' hc' => hrep c' (names_lendOf e0 c' hc')⟩
   | _ => simp [A2.lendOf] at hw
 
 /-- A value with no closure inside. -/
@@ -945,7 +949,9 @@ theorem WFv.noView_pkg {τ : Ty} {v : Val} (hw : WFv τ v) (hhv : τ.holdsView =
 theorem WFv.pkgsOK_noView {τ : Ty} {v : Val} (hw : WFv τ v) (hhv : τ.holdsView = false) : PkgsOK v := by
   intro fs te ms e cs hs
   rw [hw.noView_pkg hhv hs]
-  simp
+  refine ⟨by simp, by simp, by simp, fun c' hc' => ?_⟩
+  obtain ⟨fs', te', ms', e', cs', hs', hc⟩ := names_pkg e c' hc'
+  rw [hw.noView_pkg hhv ((Sub.pkg hs').trans hs)] at hc; cases hc
 
 /-- A3.1: a payload's packages are well formed (A3.5b: it holds Sync ones). -/
 theorem MInv.pay_pkgs {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} {bl : Blk} (hk : m.blk k = some bl)
@@ -972,6 +978,26 @@ theorem MInv.noCellPay {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (k : Nat) : ¬ InPa
     rcases hkind with hl | hnc
     · exact hnl hl
     · exact (hpay p hp).1.noCell_hasCell hnc hs
+
+/-- AGORA-1077: every share the store counts names a block of the store: one
+    in an owned slot's tree (live or not: a slot that owns holds a
+    well-formed tree, `SlotOK`), and one in a block's payload (`blocks`).
+    The easy half of "a block is in the store exactly when its count is above
+    zero". -/
+theorem MInv.counted_blk {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} :
+    ((∃ x T, m.st x = some ⟨true, some T⟩ ∧ ShareIn k T) ∨
+      (∃ k' bl p, m.blk k' = some bl ∧ bl.pay = some p ∧ ShareIn k p)) →
+    ∃ bl, m.blk k = some bl := by
+  rintro (⟨x, T, hT, hs⟩ | ⟨k', bl, p, hk', hp, hs⟩)
+  · have hx : (Γ x).isSome = true := by rw [hi.dom x, hT]; rfl
+    obtain ⟨E, hE⟩ := Option.isSome_iff_exists.mp hx
+    obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slot x E hE
+    rw [hT] at hsl; cases hsl
+    have hos : E.mode.ownSlot = true := by simpa using hso.symm
+    have hw : WFv E.ty T := (hown hos).2.1 T rfl
+    exact (hi.shares x E _ T hE hT rfl rfl).blk_of_shareIn hw hs
+  · obtain ⟨hw, hsh⟩ := (hi.blocks k' bl hk').2.2.1 p hp
+    exact hsh.blk_of_shareIn hw hs
 
 /-- A3.5's third cut: a cell share a borrowed value holds lands through one of
     the value's dependencies (a borrowed value holds no node: its cell shares
@@ -1033,7 +1059,7 @@ theorem MInv.cell_step {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {v : Var} {E : Entr
   · rcases hn with ⟨x, T, hx, hsx, _⟩ | ⟨kb, bl, hkb, hsb, _⟩
     · exact .inl ⟨x, T, hx, hlk.sub.trans hsx⟩
     · exact absurd ⟨kb, bl, hkb, hlk.sub.trans hsb⟩ (hi.noCellPay k)
-  · have := lands_arc hlk; cases this
+  · have := lands_share hlk; scases this
   · have he := lands_cell hlk
     cases he
     obtain ⟨slr, hslr, _, hsor, _, _⟩ := hi.slot dep.root Er hEr
@@ -1284,7 +1310,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
             have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
             rw [hd]
             exact .arc h1 h2 h3 ⟨_, List.mem_singleton_self _,
-              Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
+              Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, some _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
     | rguard a =>
@@ -1298,7 +1324,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
             have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
             rw [hd]
             exact .rguard h1 h2 h3 ⟨_, List.mem_singleton_self _,
-              Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
+              Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, some _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
     | lk a =>
@@ -1307,7 +1333,11 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
         rcases hv with hv | ⟨_, _, _, _, hv, _⟩
         · rw [slot_val_eq hv hw]; rw [hty] at hok
           cases hok with
-          | lk h1 => exact .lk h1
+          | lk h1 _ =>
+            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
+            rw [hd]
+            exact .lk h1 ⟨_, List.mem_singleton_self _,
+              Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, none, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
     | cell a =>
@@ -1382,7 +1412,7 @@ theorem lend_valOK' {m : Mem} {H : List Dep} {τ : Ty} {e : Val} (hw : WFv τ e)
     ∀ {P : List Dep},
     (∀ t c d es, Top (.node t c d es) e →
       ∃ dep ∈ P, Landed m dep (.node t c d es)) →
-    (∀ k q, Top (.arc k q) e → ∃ dep ∈ P, ArcLanded m dep (.arc k q)) →
+    (∀ k q, Top (Val.share k q) e → ∃ dep ∈ P, ArcLanded m dep (Val.share k q)) →
     (∀ k, Top (.cell k) e → ∃ dep ∈ P, CellLanded m dep k) →
     ViewsOK m τ e H → NamesIn e H → SharesOK m τ e → (∀ s, τ = .slice s → ViewsOK m τ e P) →
     ValOK m τ (lendOf e) P H := by
@@ -1398,9 +1428,9 @@ theorem lend_valOK' {m : Mem} {H : List Dep} {τ : Ty} {e : Val} (hw : WFv τ e)
     fun ⟨dep, hd, rest⟩ => ⟨dep, List.mem_append_left _ hd, rest⟩
   induction hw generalizing H with
   | int => intro _ P _ _ _ _ _ _ _; exact .int
-  | arc hwp hvf _ => intro _ P _ ha _ _ _ hsh _; exact .arc hsh.here hwp hvf (ha _ _ (Top.refl _))
-  | rguard hwp hvf _ => intro _ P _ ha _ _ _ hsh _; exact .rguard hsh.guard hwp hvf (ha _ _ (Top.refl _))
-  | lk => intro _ P _ ha _ _ _ hsh _; exact .lk hsh.lk
+  | arc hwp hvf _ => intro _ P _ ha _ _ _ hsh _; exact .arc hsh.here hwp hvf (ha _ (some _) (Top.refl _))
+  | rguard hwp hvf _ => intro _ P _ ha _ _ _ hsh _; exact .rguard hsh.guard hwp hvf (ha _ (some _) (Top.refl _))
+  | lk => intro _ P _ ha _ _ _ hsh _; exact .lk hsh.lk (ha _ none (Top.refl _))
   | cell => intro _ P _ _ hc _ _ hsh _; exact .cell hsh.cell (hc _ (Top.refl _))
   | @view t d o l =>
     intro _ P _ _ _ _ _ _ hs
@@ -1438,7 +1468,8 @@ theorem lend_valOK' {m : Mem} {H : List Dep} {τ : Ty} {e : Val} (hw : WFv τ e)
     intro hpk P hn ha hc hvs hnm hsh _
     -- what the environment holds by name is no change of one of this
     -- package's own captures (one captured again inside is only read)
-    have hdis := (hpk fs te ms v cs (Sub.refl _)).2.2
+    have hdis := (hpk fs te ms v cs (Sub.refl _)).2.2.1
+    have hrep := (hpk fs te ms v cs (Sub.refl _)).2.2.2
     have hvr : ViewsOK m te v (envDeps cs H) :=
       ViewsOK.mono (readers_sub_envDeps cs H) (ViewsOK.readers (hvs.pkg hq))
     have hown : ∀ c' ∈ v.names, ownWriter cs (⟨c'.1, .name c'.2.1.bound c'.2.2⟩ : Dep) = false := by
@@ -1449,7 +1480,7 @@ theorem lend_valOK' {m : Mem} {H : List Dep} {τ : Ty} {e : Val} (hw : WFv τ e)
         simp only [capRootsW, List.mem_map, List.mem_filter, bne_iff_ne, ne_eq] at hin
         obtain ⟨c, ⟨hc, hcn⟩, hcc⟩ := hin
         rw [(hdis c hc c' hc' hcc).2]; rfl
-      · right; simpa [List.contains_iff_mem] using hin
+      · right; simpa [List.contains_iff_mem] using ⟨hin, hrep c' hc'⟩
     exact .pkg (ihv (hpk.sub (Sub.pkg (Sub.refl _))) (fun t c d es hs => up (hn t c d es (Top.pkg hs)))
       (fun k q hs => upa (ha k q (Top.pkg hs))) (fun k hs => upc (hc k (Top.pkg hs))) hvr
       (fun c' hc' => mem_envDeps.mpr ⟨hnm c' (by simp only [Val.names]; exact List.mem_append_right _ hc'), hown c' hc'⟩)
@@ -1637,7 +1668,11 @@ theorem out_at {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {t : 
         exact .rguard (hshv.elem hmem).guard hwp hvf ⟨d', hd', hla'.arc⟩
     | lk a =>
       cases hwe with
-      | lk => exact .lk (hshv.elem hmem).lk
+      | lk =>
+        have hbor' : E.mode.isRoot = false → ∃ dep ∈ E.path, Landed m dep (.node (.lk a) c d es) := fun h => hbor (by
+          cases hm : E.mode <;> simp_all [Mode.isRoot])
+        obtain ⟨d', hd', hla'⟩ := derive_lands (hroot ·) hbor' (Lands.elem hmem) (by rw [hty]; rfl)
+        exact .lk (hshv.elem hmem).lk ⟨d', hd', hla'.arc⟩
     | cell a =>
       cases hwe with
       | cell =>
@@ -1888,7 +1923,9 @@ theorem out_sat {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {t :
         exact .rguard (hshv.elem hmem).guard hwp hvf ⟨d', hd', hla'.arc⟩
     | lk a =>
       cases hwe with
-      | lk => exact .lk (hshv.elem hmem).lk
+      | lk =>
+        obtain ⟨d', hd', hla'⟩ := derive_lands (hroot ·) hbor'' (Lands.elem hmem) (by rw [hty]; rfl)
+        exact .lk (hshv.elem hmem).lk ⟨d', hd', hla'.arc⟩
     | cell a =>
       cases hwe with
       | cell =>
@@ -2917,8 +2954,8 @@ theorem Evolve.perm_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d : Nat} {es es' : 
     · have := rootNode_node hev.before hr
       subst this
       rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩
-      · cases heq
-      · cases heq
+      · scases heq
+      · scases heq
       · obtain ⟨e, hc, hs⟩ := hbl
         cases hc with
         | elem he =>
