@@ -1206,8 +1206,8 @@ open A2 C
 // bundle is renamed to `<out>.old`, the new one to `<out>`, and the old
 // one is removed. A certify that stops before its manifest (nurlc
 // refuses, Lean is missing, the disk fills, the run is killed) leaves
-// the previous bundle as it was, and a failed manifest write deletes what
-// it wrote. A refused program still gets a whole bundle, whose manifest
+// the previous bundle as it was, and so does one whose manifest write
+// failed or whose Lean could not run (its `error` is the environment's). A refused program still gets a whole bundle, whose manifest
 // says refused. Certify replaces or removes only directories that hold
 // nothing but bundle files: --out, <out>.new, <out>.old. The one moment with no `<out>`
 // is between the two renames; a certify that finds `<out>.old` and no
@@ -1238,14 +1238,33 @@ open A2 C
     ? ! ( __ct_clear_dir ( string_data stage ) ) { ^ ( __ct_fail `cannot remove <out>.new, left by an earlier certify; the bundle is unchanged` ) } {}
     ? ! ( __ct_clear_dir ( string_data old ) ) { ^ ( __ct_fail `cannot remove <out>.old, left by an earlier certify; the bundle is unchanged` ) } {}
     ? ! ( nc_mkdirs ( string_data stage ) ) { ^ ( __ct_fail `cannot create the bundle directory` ) } {}
-    : i rc ( __ct_certify_into o ( string_data stage ) )
-    ? ! ( file_exists ( string_data ( nc_join ( string_data stage ) `manifest.json` ) ) ) {
+    : ~ b written F
+    : ~ b env_failed F
+    : i rc ( __ct_certify_into o ( string_data stage ) written env_failed )
+    // The new bundle takes --out's place only when its manifest was written
+    // whole (not merely when a file of that name is there), and not when
+    // Lean could not run, while there is a bundle to keep: its `error`
+    // says nothing about the program.
+    : b had == 2 ( nurl_path_type ( string_data fin ) )
+    ? | ! written & env_failed had {
         ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
         ^ rc
     } {}
-    ? == 2 ( nurl_path_type ( string_data fin ) ) {
+    ? had {
         ?? ( fs_rename ( string_data fin ) ( string_data old ) ) {
-            T _ → {}
+            T _ → {
+                // (a file another process put into --out since it was checked:
+                // the old bundle goes back, with it, and nothing is removed)
+                : String late ( __ct_foreign ( string_data old ) )
+                ? > ( string_len late ) 0 {
+                    ?? ( fs_rename ( string_data old ) ( string_data fin ) ) { T _ → {} F _ → {} }
+                    ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
+                    : String m ( string_from `the bundle directory (--out) came to hold ` )
+                    ( string_push_str m ( string_data late ) )
+                    ( string_push_str m ` while certify ran; it is unchanged` )
+                    ^ ( __ct_fail ( string_data m ) )
+                } {}
+            }
             F _ → {
                 ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
                 ^ ( __ct_fail `cannot move the previous bundle aside; it is unchanged` )
@@ -1265,7 +1284,7 @@ open A2 C
 }
 
 // certify itself, into the directory `out` (cert_certify's `<out>.new`).
-@ __ct_certify_into CertOpts o s out → i {
+@ __ct_certify_into CertOpts o s out inout b written inout b env_failed → i {
     : s prof ( string_data . o prof )
     ? ! ( nc_mkdirs out ) { ^ ( __ct_fail `cannot create the bundle directory` ) } {}
 
@@ -1594,6 +1613,9 @@ open A2 C
                 `the verified checker refuses the program (C.certOK2B is false, proved by the kernel)` )
             } {
                 ? failed {
+                    // (Lean could not decide: the environment failed, not the
+                    // program; cert_certify keeps the bundle there was)
+                    = env_failed T
                     = verdict ( string_from `error` )
                     = reason ( string_from `Lean did not check the claims: ` )
                     ( string_push_str reason ( string_data ( __ct_first_line . lr log ) ) )
@@ -1967,6 +1989,7 @@ open A2 C
         ?? ( file_delete ( string_data mpath ) ) { T _ → {} F _ → {} }
         ^ ( __ct_fail `cannot write manifest.json` )
     } {}
+    = written T
 
     ( nurl_print ( string_data verdict ) )
     ? > ( string_len reason ) 0 { ( nurl_print `: ` ) ( nurl_print ( string_data reason ) ) } {}

@@ -2550,6 +2550,14 @@ if [ "$rc" != 0 ] && [ "$(cat "$WB/notes.txt")" = mine ] && [ "$(sha256sum "$WB/
     ok "a bundle with a file beside it is not replaced: the file and the bundle stay"
 else bad "a bundle with a file beside it is not replaced: the file and the bundle stay (rc $rc)"; sed 's/^/        /' "$WR/c7.out"; fi
 rm -f "$WB/notes.txt"
+# Lean that cannot start is the environment's failure, not the program's:
+# the previous bundle stays
+sha_lean="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+"$C" certify "$WR/prog.nu" --nurlc "$NURLC" --formal "$ROOT/formal" --lean "$WR/no-such-lean" > "$WR/c10.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(sha256sum "$WB/manifest.json" | cut -c1-64)" = "$sha_lean" ] && [ ! -e "$WB.new" ] \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v10.out" 2>&1; then
+    ok "a certify whose Lean cannot start keeps the previous bundle"
+else bad "a certify whose Lean cannot start keeps the previous bundle (rc $rc)"; sed 's/^/        /' "$WR/c10.out" | head -5; fi
 # a directory named like a bundle file is no bundle file: what it holds stays
 mkdir -p "$WR/dir.cert/Claims.lean"; printf 'mine\n' > "$WR/dir.cert/Claims.lean/notes.txt"
 "$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/dir.cert" > "$WR/c9.out" 2>&1; rc=$?
