@@ -83,6 +83,9 @@ theorem inferRhs2_supported {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {
         · cases h
       · cases h; exact hs
       · cases h; exact hs
+      · split at h
+        · cases h; exact supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _
+        · cases h
       · cases h
     · cases h
   | pop y =>
@@ -896,6 +899,18 @@ theorem _root_.A2.RhsT.keeps_ctx {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry}
     (h : RhsT Γ F r E Γ1) (hk : r.keeps = true) : Γ1 = Γ := by
   cases h <;> first | rfl | (simp [Rhs.keeps] at hk)
 
+/-- A move out of `y` (entry `E`, an owner or an `inout .replace`
+    parameter), on the tree: `RhsT.moveOwn`, computed. -/
+def moveTree (y : Var) (E : Entry) (T : CtxT Entry) (F : List Var) : Option (Entry × CtxT Entry) :=
+  if decide (y ∉ F) then
+    match moveOKTreeGo y T true with
+    | some true => some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
+        T.set y (some { E with live := false, dtor := false }))
+    | some false => some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
+        (T.map (killE .replace false y)).set y (some { E with live := false, dtor := false }))
+    | none => none
+  else none
+
 /-- Opt-in tree-preserving RHS decider for deciders extending `inferRhs2` on
     core forms (`expr`, `new`, `slit`, `var`); a form that keeps the context
     (`Rhs.keeps`: `borrow`, `at`, `view`, `sat`, `fst`, `snd`, `getl`,
@@ -912,15 +927,9 @@ def rhsTreeFast (D : List Var) (R : RhsDec) : RhsTreeDec := fun T F r =>
     match liveE2 T.get y with
     | some E =>
       match E.mode with
-      | .own =>
-        if decide (y ∉ F) then
-          match moveOKTreeGo y T true with
-          | some true => some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
-              T.set y (some { E with live := false, dtor := false }))
-          | some false => some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
-              (T.map (killE .replace false y)).set y (some { E with live := false, dtor := false }))
-          | none => none
-        else none
+      | .own => moveTree y E T F
+      -- AGORA-1095: a move out of an `inout .replace` parameter, the caller's own binding
+      | .inout .replace => moveTree y E T F
       | .rootb => some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩, T)
       | .bor => some ({ E with dtor := false, dbind := false }, T)
       | _ => none
@@ -931,6 +940,38 @@ def rhsTreeFast (D : List Var) (R : RhsDec) : RhsTreeDec := fun T F r =>
       | some (E, _) => some (E, T)
       | none => none
     else rhsTreeOf D R T F r
+
+theorem moveTree_OK {D : List Var} {T : CtxT Entry} {F : List Var} {y : Var} {E0 E : Entry} {T1 : CtxT Entry}
+    (hs : Supported2 T.get D) (hD : ∀ v ∈ (Rhs.var y).vars, v ∈ D) (hy : T.get y = some E0) (hl : E0.live = true)
+    (hcan : canDo E0.mode .replace) (h : moveTree y E0 T F = some (E, T1)) :
+    RhsT T.get F (.var y) E T1.get ∧ Supported2 T1.get D := by
+  unfold moveTree at h
+  split at h
+  · rename_i hF
+    split at h
+    · rename_i hg
+      simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hok, hnh⟩ := moveOKTreeGo_sound hg
+      obtain ⟨hnp, hdt⟩ := moveOK_of_all_entry hok
+      have hk : kill .replace false y T.get = T.get := kill_eq_self_of_noHits (hnh rfl).2
+      have heq : (T.set y (some { E0 with live := false, dtor := false })).get =
+          setE (kill .replace false y T.get) y { E0 with live := false, dtor := false } := by
+        rw [set_get_eq_upd, hk]; rfl
+      rw [heq]
+      exact ⟨.moveOwn hy hl hcan (of_decide_eq_true hF) hnp hdt,
+        supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
+    · rename_i hg
+      simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hok, _⟩ := moveOKTreeGo_sound hg
+      obtain ⟨hnp, hdt⟩ := moveOK_of_all_entry hok
+      have heq : ((T.map (killE .replace false y)).set y (some { E0 with live := false, dtor := false })).get =
+          setE (kill .replace false y T.get) y { E0 with live := false, dtor := false } := by
+        rw [set_get_eq_upd, map_killE_get]; rfl
+      rw [heq]
+      exact ⟨.moveOwn hy hl hcan (of_decide_eq_true hF) hnp hdt,
+        supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
+    · cases h
+  · cases h
 
 theorem rhsTreeFast_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK D (rhsTreeFast D R) := by
   intro T F r E T1 hs hD h
@@ -954,33 +995,8 @@ theorem rhsTreeFast_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK
     · rename_i E0 hE0
       obtain ⟨hy, hl⟩ := liveE2_some hE0
       split at h
-      · rename_i hm
-        split at h
-        · rename_i hF
-          split at h
-          · rename_i hg
-            simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-            obtain ⟨hok, hnh⟩ := moveOKTreeGo_sound hg
-            obtain ⟨hnp, hdt⟩ := moveOK_of_all_entry hok
-            have hk : kill .replace false y T.get = T.get := kill_eq_self_of_noHits (hnh rfl).2
-            have heq : (T.set y (some { E0 with live := false, dtor := false })).get =
-                setE (kill .replace false y T.get) y { E0 with live := false, dtor := false } := by
-              rw [set_get_eq_upd, hk]; rfl
-            rw [heq]
-            exact ⟨.moveOwn hy hl hm (of_decide_eq_true hF) hnp hdt,
-              supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
-          · rename_i hg
-            simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-            obtain ⟨hok, _⟩ := moveOKTreeGo_sound hg
-            obtain ⟨hnp, hdt⟩ := moveOK_of_all_entry hok
-            have heq : ((T.map (killE .replace false y)).set y (some { E0 with live := false, dtor := false })).get =
-                setE (kill .replace false y T.get) y { E0 with live := false, dtor := false } := by
-              rw [set_get_eq_upd, map_killE_get]; rfl
-            rw [heq]
-            exact ⟨.moveOwn hy hl hm (of_decide_eq_true hF) hnp hdt,
-              supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
-          · cases h
-        · cases h
+      · rename_i hm; exact moveTree_OK hs hD hy hl (Or.inl hm) h
+      · rename_i hm; exact moveTree_OK hs hD hy hl (Or.inr ⟨_, hm, Eff.le_refl _⟩) h
       · rename_i hm; simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
         exact ⟨.copyRoot hy hl hm, hs⟩
       · rename_i hm; simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h

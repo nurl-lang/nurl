@@ -133,7 +133,7 @@ theorem RhsT.ctxRelS {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : Entry}
     fun y Ey hy hEy hr' hyF => hanch.noHeld (hV y hy) hyF (fun Ex h => by rw [hEy] at h; cases h; exact hr')
   have hrh := hanch.toRH
   cases hr with
-  | moveOwn hy _ hm hyF hpin => exact CtxRel.movedH hrh hy (by rw [hm]; simp) hyF hpin (by rw [hm]; simp) (hnh _ _ (by simp [Rhs.vars]) hy (by rw [hm]; simp) hyF)
+  | moveOwn hy _ hm hyF hpin => exact CtxRel.movedH hrh hy hm.not_rootb hyF hpin hm.not_region (hnh _ _ (by simp [Rhs.vars]) hy hm.not_region hyF)
   | moveUp hy _ hm hyF hpin => exact CtxRel.movedH hrh hy (by rw [hm]; simp) hyF hpin (by rw [hm]; simp) (hnh _ _ (by simp [Rhs.vars]) hy (by rw [hm]; simp) hyF)
   | pop hy _ _ hcan hyF =>
     have hnr := hcan.not_region

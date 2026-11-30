@@ -138,6 +138,11 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
         else none
       | .rootb => some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩, Γ)
       | .bor => some ({ E with dtor := false, dbind := false }, Γ)
+      -- AGORA-1095: a move out of an `inout .replace` parameter, the caller's own binding
+      | .inout b => if decide (b = .replace) && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y then
+          some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
+            setE (kill .replace false y Γ) y { E with live := false, dtor := false })
+        else none
       | _ => none
     | none => none
   | .borrow y => match liveE2 Γ y with
@@ -201,10 +206,18 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
           obtain ⟨⟨hF, hp⟩, hd⟩ := hc
-          cases h; exact .moveOwn hy hl hm hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd)
+          cases h; exact .moveOwn hy hl (Or.inl hm) hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd)
         · cases h
       · rename_i hm; cases h; exact .copyRoot hy hl hm
       · rename_i hm; cases h; exact .copyBor hy hl hm
+      · rename_i b hm
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+          obtain ⟨⟨⟨hb, hF⟩, hp⟩, hd⟩ := hc
+          subst hb
+          cases h; exact .moveOwn hy hl (Or.inr ⟨_, hm, Eff.le_refl _⟩) hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd)
+        · cases h
       · cases h
     · cases h
   | borrow y =>

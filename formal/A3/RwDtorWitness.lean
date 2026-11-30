@@ -300,7 +300,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
   let K12 : Ctx := A2.setE (kill .replace false 4 K11) 4 { ELV with live := false, dtor := false }
   have hK12 : NoRootb K12 := (hK11.kill _ _ _).setE (by simp [ELV])
   have hmv : RhsT K11 [] (.var 4) EL2 K12 :=
-    RhsT.moveOwn hK114 rfl rfl (by simp) (hK11.noPin _)
+    RhsT.moveOwn hK114 rfl (Or.inl rfl) (by simp) (hK11.noPin _)
       (DtorSafe.of_none (fun v E h => (hK11 v E h).2.1) _ _ _)
   let K13 : Ctx := A2.setE K12 8 EL2
   have hK13 : NoRootb K13 := hK12.setE (by simp [EL2])

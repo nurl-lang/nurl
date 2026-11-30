@@ -637,7 +637,7 @@ theorem drops_typed {P : Prog} {Γ0 : Ctx} {F : List Var} {fn : Fn} {args : List
       have hlet : StmtT P ξ Γc F (.letv x (.var a) .skip)
           (A2.setE (A2.kill .replace false a Γc) a { argE Γ0 a with live := false, dtor := false }) := by
         have h := StmtT.letv (ξ := ξ) (P := P) (s := .skip) rfl hx hxF
-          (RhsT.moveOwn hca hl hmo haF hpa (hds0 a List.mem_cons_self))
+          (RhsT.moveOwn hca hl (Or.inl hmo) haF hpa (hds0 a List.mem_cons_self))
           StmtT.skip ⟨noPin_of_rbFrom (hrb.trans (rbFrom_setE _ (by simp))) hnx,
             (DtorSafe.of_fresh hwf1 hx1 _ _).setE_off rfl, (DbindSafe.of_fresh hwf1 hx1).setE_off rfl⟩
           (fun _ => hnda)

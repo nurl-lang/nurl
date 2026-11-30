@@ -162,7 +162,7 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
     | inl _ => exact ⟨_, EvalR.takeSP hT⟩
     | inr _ => exact ⟨_, EvalR.takeS hT⟩
   | moveOwn hy hl hm _ _ =>
-    obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
+    obtain ⟨T, hT, _⟩ := hi.own_val hy hl hm.ownSlot
     exact ⟨_, EvalR.moveOwn hT⟩
   | copyRoot hy hl hm =>
     obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl)

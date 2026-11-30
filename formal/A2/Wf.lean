@@ -318,7 +318,7 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
       have hn' : Ey.ty ≠ .int ∨ Ey.mode = .rootb := by rcases hn with h' | h' <;> simp_all
       obtain ⟨Er, hEr, hro⟩ := hheld y Ey hy hl hn' r hr'
       by_cases hry : r = y
-      · subst hry; exact ⟨{ Ey with live := false, dtor := false }, by simp [A2.setE], by rw [hm]; rfl⟩
+      · subst hry; exact ⟨{ Ey with live := false, dtor := false }, by simp [A2.setE], Mode.isRoot_of_ownSlot hm.ownSlot⟩
       · obtain ⟨E', h', hro'⟩ := kill_root (e := .replace) (hv := false) (y := y) hEr hro
         exact ⟨E', by simp only [A2.setE, upd_ne _ _ hry]; exact h', hro'⟩
   | @take y Ey t hy hl hty _ hcan _ _ _ _ =>

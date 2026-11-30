@@ -194,7 +194,7 @@ theorem code_body : ∃ Δ, StmtT Pc ξ (sigCtx code) [] code.body Δ ∧
   let Kb : Ctx := A2.setE (kill .replace false 0 (sigCtx code)) 0 { EDT with live := false, dtor := false }
   have hKb : NoRootb Kb := (hS.kill _ _ _).setE (by simp [EDT])
   have hmv : RhsT (sigCtx code) [] (.var 0) ⟨EDT.ty, .own, true, [], EDT.held, false, false, false, false⟩ Kb :=
-    RhsT.moveOwn h0 rfl rfl (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
+    RhsT.moveOwn h0 rfl (Or.inl rfl) (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
   let ED : Entry := Entry.arm { (⟨EDT.ty, .own, true, [], EDT.held, false, false, false, false⟩ : Entry)
     with ty := DT, held := EDT.held }
   have hED : ED = ⟨DT, .own, true, [], [], false, false, false, false⟩ := by
@@ -573,7 +573,7 @@ theorem code_body2 : ∃ Δ, StmtT Pd ξ (sigCtx code) [] code.body Δ ∧
   let Kb : Ctx := A2.setE (kill .replace false 0 (sigCtx code)) 0 { EDT with live := false, dtor := false }
   have hKb : NoRootb Kb := (hS.kill _ _ _).setE (by simp [EDT])
   have hmv : RhsT (sigCtx code) [] (.var 0) ⟨EDT.ty, .own, true, [], EDT.held, false, false, false, false⟩ Kb :=
-    RhsT.moveOwn h0 rfl rfl (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
+    RhsT.moveOwn h0 rfl (Or.inl rfl) (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
   let ED : Entry := Entry.arm { (⟨EDT.ty, .own, true, [], EDT.held, false, false, false, false⟩ : Entry)
     with ty := DT, held := EDT.held }
   have hED : ED = ⟨DT, .own, true, [], [], false, false, false, false⟩ := by

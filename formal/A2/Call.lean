@@ -3516,7 +3516,7 @@ theorem typedIn_of (h : CallH P Γ F x fn args base)
     cases ho : fn.resOwn with
     | true =>
       have hm : Er'.mode = .own := by rw [hrm]; simp [resMode, ho]
-      have hrhs := RhsT.moveOwn (F := F) hr hrl hm hrF
+      have hrhs := RhsT.moveOwn (F := F) hr hrl (Or.inl hm) hrF
         (hQb.noPin fun hq => absurd hq.1 (Nat.not_lt.mpr (Nat.le_add_right _ _)))
         (hDb.dtorSafe hge _ _)
       have hX : (callX fn).mode = .own := by simp [callX, resMode, ho]

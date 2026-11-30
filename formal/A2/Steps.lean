@@ -2440,9 +2440,9 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
     | new => exact rhs_new hi ht
   | moveOwn hy hl hm hyF hpin hds =>
     cases he with
-    | moveOwn hv => exact rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds
+    | moveOwn hv => exact rhs_move' hi hanch hy hl hm.ownSlot hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds
     | copy hv =>
-      obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
+      obtain ⟨T, hT, _⟩ := hi.own_val hy hl hm.ownSlot
       rw [hT] at hv; cases hv
   | copyRoot hy hl hm =>
     cases he with

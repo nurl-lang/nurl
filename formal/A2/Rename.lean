@@ -3169,22 +3169,33 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     exact EntryWeaker.mk' rfl rfl (by simp [Entry.fixed]) rfl (fun _ => List.nil_subset _) (List.nil_subset _)
       (fun h => by cases h) rfl (fun h => by cases h) (fun h => by cases h) (fun _ _ _ h => by cases h)
       (fun _ _ h => by cases h)
-  | @moveOwn y Ey hy hl hm hyF _ hds =>
+  | @moveOwn y Ey hy hl hcan hyF _ hds =>
+    -- AGORA-1095: an `inout .replace` parameter's move is its caller's owner's
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
-    have hrb : Ey.mode ≠ .rootb := by rw [hm]; simp
+    have hos := hcan.ownSlot
+    have hrb : Ey.mode ≠ .rootb := fun e => by rw [e] at hos; cases hos
+    have hm3' : Ey.mode = .own ∨ Ey.mode = .inout .replace ∨ Ey.mode = .bor := by
+      rcases canDo_replace_cases hcan with e | e
+      · exact Or.inl e
+      · exact Or.inr (Or.inl e)
+    have hal : Allowed S .replace false y := by
+      rcases allowed_canDo' hab hy hcan with h0 | ⟨b, hb, hbd, hk⟩
+      · exact Or.inl h0
+      · exact Or.inr ⟨b, hb, hbd, fun k _ => hk k (by simp [Eff.kills])⟩
     have hctx : S.canon (setE (kill .replace false y Γa) y { Ey with live := false, dtor := false }) =
         setE (kill .replace false (S.ρ y) (S.canon Γa)) (S.ρ y)
           { S.subE (S.liftE y Ey) with live := false, dtor := false } := by
-      rw [canon_setEs h _ hpy, canon_kill h hab (allowed_own hab hy hm _ _) hpy (hab.notReg hy (by rw [hm]; simp)), liftE_moved _ hrb]; rfl
+      rw [canon_setEs h _ hpy, canon_kill h hab hal hpy (hab.notReg hy (fun h' => by rw [h'] at hos; cases hos)),
+        liftE_moved _ hrb]; rfl
     rw [hctx]
     refine ⟨_, RhsT.moveOwn hc (by rw [subE_live, liftE_live]; exact hl)
-      (by rw [subE_mode, liftE_mode y hrb, hm]; rfl)
-      (h.Fcout y) (NoPin.lift h hab (bnd_own hab hy hm))
-      (DtorSafe.canon h (allowed_own hab hy hm _ _) hds), fun x => ?_⟩
+      (by rw [subE_mode, liftE_mode y hrb]; exact canDo_lift hcan)
+      (h.Fcout y) (NoPin.lift h hab (bnd_replace hab hy hm3'))
+      (DtorSafe.canon h hal hds), fun x => ?_⟩
     have he : S.liftE x ⟨Ey.ty, .own, true, [], Ey.held, false, false, false, false⟩ =
         ⟨(S.liftE y Ey).ty, .own, true, [], (S.liftE y Ey).held, false, false, false, false⟩ := by
-      simp [liftE, heldA, hm, liftMode, rds, Mode.ownSlot]
+      simp [liftE, hrb, liftMode, rds, hos, S.heldA_own hos, show Mode.ownSlot .own = true from rfl]
     rw [he]; exact EntryWeaker.refl _
   | @take y Ey t hy hl hty hhv hcan hdb hyF _ hds =>
     -- Agora #826: an `inout .replace` parameter's take is its caller's owner's
@@ -6148,8 +6159,10 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
 theorem RhsT.absOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT Γ F r E Γ1)
     (hab : S.AbsOK Γ) : S.AbsOK Γ1 := by
   cases hr with
-  | @moveOwn y Ey hy _ hm _ _ =>
-    exact (hab.kill _ _ _).setE' hab hy rfl rfl (by rw [hm]; simp) (fun hf => absurd hf (by simp [hm]))
+  | @moveOwn y Ey hy _ hcan _ _ =>
+    exact (hab.kill _ _ _).setE' hab hy rfl rfl
+      (fun e => by have := hcan.ownSlot; rw [e] at this; cases this)
+      (fun hf => by rcases canDo_replace_cases hcan with e | e <;> simp [Entry.fixed, e] at hf)
   | @moveUp y Ey _ _ _ hy _ hm =>
     exact (hab.kill _ _ _).setE' hab hy rfl rfl (by rw [hm]; simp) (fun hf => absurd hf (by simp [hm]))
   | pop => exact hab.kill _ _ _

@@ -413,7 +413,7 @@ theorem mk_typed : ∃ Δ, StmtT P ξ (sigCtx mk) [] mk.body Δ ∧ NoRootb Δ �
   have hmv : RhsT C3 [] (.var 3) ⟨DT, .own, true, [], [], false, false, false, false⟩
       (A2.setE (kill .replace false 3 C3) 3 { EDd with live := false, dtor := false }) := by
     have := RhsT.moveOwn (Γ := C3) (F := []) (y := 3) (E := EDd) (by simp [C3, A2.setE]) (by rw [EDd_eq])
-      (by rw [EDd_eq]) (by simp) (hC3.noPin _) (DtorSafe.of_none (fun v E h => (hC3 v E h).2.1) _ _ _)
+      (Or.inl (by rw [EDd_eq])) (by simp) (hC3.noPin _) (DtorSafe.of_none (fun v E h => (hC3 v E h).2.1) _ _ _)
     rw [EDd_eq] at this ⊢; exact this
   let G1 : Ctx := A2.setE (kill .replace false 3 C3) 3 { EDd with live := false, dtor := false }
   have hG1 : NoRootb G1 := (hC3.kill _ _ _).setE (by rw [EDd_eq]; simp)
@@ -481,7 +481,7 @@ theorem glue_body : ∃ Δ, StmtT P ξ (sigCtx glue) [] glue.body Δ ∧
   let Kb : Ctx := A2.setE (kill .replace false 2 Ka) 2 { compE EG DT with live := false, dtor := false }
   have hKb : NoRootb Kb := (hKa.kill _ _ _).setE (by rw [hEx]; simp)
   have hmv : RhsT Ka [] (.var 2) ⟨(compE EG DT).ty, .own, true, [], (compE EG DT).held, false, false, false, false⟩ Kb :=
-    RhsT.moveOwn (by simp [Ka, A2.setE, upd]) (by rw [hEx]) (by rw [hEx]) (by simp) (hKa.noPin _)
+    RhsT.moveOwn (by simp [Ka, A2.setE, upd]) (by rw [hEx]) (Or.inl (by rw [hEx])) (by simp) (hKa.noPin _)
       (DtorSafe.of_none (fun v E h => (hKa v E h).2.1) _ _ _)
   let ED : Entry := Entry.arm { (⟨(compE EG DT).ty, .own, true, [], (compE EG DT).held, false, false, false, false⟩ : Entry)
     with ty := DT, held := (compE EG DT).held }
@@ -563,7 +563,7 @@ theorem glueV_body : ∃ Δ, StmtT P ξ (sigCtx glueV) [] glueV.body Δ ∧
   let Kb : Ctx := A2.setE (kill .replace false 2 Ka) 2 { compE EGV (.vec DT) with live := false, dtor := false }
   have hKb : NoRootb Kb := (hKa.kill _ _ _).setE (by rw [hEx]; simp)
   have hmv : RhsT Ka [] (.var 2) ⟨(compE EGV (.vec DT)).ty, .own, true, [], (compE EGV (.vec DT)).held, false, false, false, false⟩ Kb :=
-    RhsT.moveOwn (by simp [Ka, A2.setE, upd]) (by rw [hEx]) (by rw [hEx]) (by simp) (hKa.noPin _)
+    RhsT.moveOwn (by simp [Ka, A2.setE, upd]) (by rw [hEx]) (Or.inl (by rw [hEx])) (by simp) (hKa.noPin _)
       (DtorSafe.of_none (fun v E h => (hKa v E h).2.1) _ _ _)
   let ED : Entry := Entry.arm { (⟨(compE EGV (.vec DT)).ty, .own, true, [], (compE EGV (.vec DT)).held, false, false, false, false⟩ : Entry)
     with ty := .vec DT, held := (compE EGV (.vec DT)).held }
@@ -652,7 +652,7 @@ theorem glueS_body : ∃ Δ, StmtT P ξ (sigCtx glueS) [] glueS.body Δ ∧
   let Kb : Ctx := A2.setE (kill .replace false 2 Ka) 2 { compE EGS DT with live := false, dtor := false }
   have hKb : NoRootb Kb := (hKa.kill _ _ _).setE (by rw [hEx]; simp)
   have hmv : RhsT Ka [] (.var 2) ⟨(compE EGS DT).ty, .own, true, [], (compE EGS DT).held, false, false, false, false⟩ Kb :=
-    RhsT.moveOwn (by simp [Ka, A2.setE, upd]) (by rw [hEx]) (by rw [hEx]) (by simp) (hKa.noPin _)
+    RhsT.moveOwn (by simp [Ka, A2.setE, upd]) (by rw [hEx]) (Or.inl (by rw [hEx])) (by simp) (hKa.noPin _)
       (DtorSafe.of_none (fun v E h => (hKa v E h).2.1) _ _ _)
   let ED : Entry := Entry.arm { (⟨(compE EGS DT).ty, .own, true, [], (compE EGS DT).held, false, false, false, false⟩ : Entry)
     with ty := DT, held := (compE EGS DT).held }
@@ -767,7 +767,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
   let Ka : Ctx := A2.setE (kill .replace false 0 (sigCtx glue2)) 0 { ES2 with live := false, dtor := false }
   have hKa : NoRootb Ka := (hS.kill _ _ _).setE (by simp [ES2])
   have hmv : RhsT (sigCtx glue2) [] (.var 0) ⟨ES2.ty, .own, true, [], ES2.held, false, false, false, false⟩ Ka :=
-    RhsT.moveOwn h0 rfl rfl (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
+    RhsT.moveOwn h0 rfl (Or.inl rfl) (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
   let EW : Entry := Entry.arm { (⟨ES2.ty, .own, true, [], ES2.held, false, false, false, false⟩ : Entry) with ty := GDT, held := ES2.held }
   have hEW : EW = ⟨GDT, .own, true, [], [], false, false, false, false⟩ := by
     simp [EW, ES2, Entry.arm, GDT, GT, DT, T, Ty.dtorViews, Ty.holdsView]
@@ -1453,7 +1453,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
   have hKa : NoRootb Ka := (hS.kill _ _ _).setE (by simp [ES3])
   have hKaD : NoRootbD 4 Ka := (hSD.kill _ _ _).setE (by simp [ES3]) (by simp [ES3, Entry.vdeps, Mode.ownSlot, Kind.isName])
   have hmv : RhsT (sigCtx glueS2) [] (.var 0) ⟨ES3.ty, .own, true, [], ES3.held, false, false, false, false⟩ Ka :=
-    RhsT.moveOwn h0 rfl rfl (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
+    RhsT.moveOwn h0 rfl (Or.inl rfl) (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
   let EW : Entry := Entry.arm { (⟨ES3.ty, .own, true, [], ES3.held, false, false, false, false⟩ : Entry) with ty := GSD, held := ES3.held }
   -- armed: its type holds a view; but it views nothing the glue can end:
   -- only its parameter's region
@@ -1722,7 +1722,7 @@ theorem main2_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main2 Δ := by
     intro d hd; simp [mutNames, argNames] at hd
   let K : Ctx := A2.setE (fun _ => none) 0 Ecr
   have hK : NoRootb K := noRootb_empty.setE (by simp [Ecr])
-  have hmv := RhsT.moveOwn (Γ := K) (F := []) (y := 0) (E := Ecr) (by simp [K, A2.setE]) rfl rfl (by simp)
+  have hmv := RhsT.moveOwn (Γ := K) (F := []) (y := 0) (E := Ecr) (by simp [K, A2.setE]) rfl (Or.inl rfl) (by simp)
     (hK.noPin _) (DtorSafe.of_none (fun v E h => (hK v E h).2.1) _ _ _)
   let K1 : Ctx := A2.setE (kill .replace false 0 K) 0 { Ecr with live := false, dtor := false }
   have hK1 : NoRootb K1 := (hK.kill _ _ _).setE (by simp [Ecr])

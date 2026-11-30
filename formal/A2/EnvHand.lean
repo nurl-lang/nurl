@@ -700,7 +700,7 @@ theorem hand_res {Γr : Ctx} {F : List Var} {r : Var} {E' : Entry} (hr : Γr r =
       Er.path ⊆ E'.path ∧ Er.held ⊆ E'.held ∧ Er.dtor = false ∧ Er.dbind = false ∧
       (Γ2 = setE (kill .replace false r Γr) r { E' with live := false, dtor := false } ∨ Γ2 = Γr) := by
   rcases hm with hm | hm
-  · exact ⟨_, _, RhsT.moveOwn hr hl hm hrF hpin hds, hm.symm, rfl, rfl, List.nil_subset _,
+  · exact ⟨_, _, RhsT.moveOwn hr hl (Or.inl hm) hrF hpin hds, hm.symm, rfl, rfl, List.nil_subset _,
       List.Subset.refl _, rfl, rfl, Or.inl rfl⟩
   · refine ⟨_, _, RhsT.copyBor hr hl hm, rfl, rfl, hl, List.Subset.refl _, List.Subset.refl _, rfl, rfl, Or.inr rfl⟩
 

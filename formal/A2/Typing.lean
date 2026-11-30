@@ -690,6 +690,10 @@ def canDo (m : Mode) (e : Eff) : Prop :=
 theorem canDo.ownSlot {m : Mode} {e : Eff} (h : canDo m e) : m.ownSlot = true := by
   rcases h with h | ⟨b, h, _⟩ <;> rw [h] <;> rfl
 
+/-- ... so it is no borrowed parameter. -/
+theorem canDo.not_rootb {m : Mode} {e : Eff} (h : canDo m e) : m ≠ .rootb := fun h' => by
+  have := h.ownSlot; rw [h'] at this; cases this
+
 theorem canDo_replace_cases {m : Mode} (h : canDo m .replace) : m = .own ∨ m = .inout .replace := by
   rcases h with h | ⟨b, h, hle⟩
   · exact Or.inl h
@@ -978,8 +982,12 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   | expr {e : Expr} : ExprT Γ e → RhsT Γ F (.expr e) intE Γ
   | new {t : Ty} : (Ty.vec t).ok = true →  -- (A2-drop.3b: its elements hold no destructor value)
       RhsT Γ F (.new t) ⟨.vec t, .own, true, [], [], false, false, false, false⟩ Γ
+  /-- An owner moves out (AGORA-1095: or an `inout .replace` parameter, the
+      caller's own binding: `= o p` in a callee, or in a closure's code of a
+      binding it captures by name; its slot is dead until it is given a value
+      again, which `FnOK` asks of every `inout` parameter at the end). -/
   | moveOwn {y : Var} {E : Entry} :
-      Γ y = some E → E.live = true → E.mode = .own → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      Γ y = some E → E.live = true → canDo E.mode .replace → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
       RhsT Γ F (.var y) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | copyRoot {y : Var} {E : Entry} :

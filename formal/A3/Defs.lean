@@ -553,7 +553,7 @@ theorem _root_.A2.StmtT.callOut {P : Prog} {Γ : Ctx} {F : List Var} {x c z : Va
       -- an owned result moves, its binding dead
       have hmo : resMode fn = .own := by simp [resMode, hro]
       rw [hmo] at h4c h4z hu4 hpin4 hzm ⊢
-      have hr := RhsT.moveOwn (F := F) h4c rfl rfl hcF hu4.endOK.1 hu4.endOK.2.1
+      have hr := RhsT.moveOwn (F := F) h4c rfl (Or.inl rfl) hcF hu4.endOK.1 hu4.endOK.2.1
       rw [hu4.kill] at hr
       refine ⟨_, StmtT.assign h4z hzF (Or.inl ⟨hzm, rfl⟩) hr (by simp [outE, hzt])
         (by simp [roots, Entry.vdeps, Mode.ownSlot, outE]) (by simp [A2.setE, upd_ne _ _ hzc, hz]) hpin4
