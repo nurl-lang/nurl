@@ -689,6 +689,97 @@ $ `summaries.nu`
         = cov_bin_err ( string_from `extra entries in coverage.functions` )
     } {}
     ( __vf_check t cov_bin_ok `coverage.functions binary statuses match Phase D extraction` ( string_data cov_bin_err ) )
+    // Each own function's status and reason, and the counts beside them,
+    // made again (AGORA-1069): from the verdict and the M claims' statuses
+    // this verify checked against Lean, and Program.lean's assumed
+    // functions, as certify writes them — they were checked against an
+    // enum and counted as numbers only, so a function's status raised or a
+    // count inflated verified, and `nurl-cert coverage` summed it. An
+    // accepted program's functions have the program's status
+    // (cert_cov_status) and reason; a conditional one's assumed functions
+    // are `unsupported`. A program not accepted has none above `open` (a
+    // refused one's are `refused`): which of its functions the translation
+    // covered is the translator's to say, which --rebuild runs again.
+    : ( Vec String ) mst_c ( vec_new [String] )
+    : ~ i mi 0
+    ~ < mi nclaims {
+        ( vec_push [String] mst_c ( mj_get_str m ( string_data ( __vf_path `claims.` mi `.status` ) ) ) )
+        = mi + mi 1
+    }
+    : String fst_c ( cert_cov_status verdict mst_c cond ( string_data prof ) )
+    : String preason ( mj_get_str m `program.reason` )
+    : b refused_v ( nc_is verdict `refused` )
+    : ( Vec String ) ckeys ( vec_new [String] )
+    : ( Vec i ) ccounts ( vec_new [i] )
+    : ~ b cst_ok T
+    : ~ String cst_err ( string_new )
+    : i na_c ( vec_len [i] . sh0 assumed )
+    : ~ i fk 0
+    ~ < fk nf_d {
+        : String hst ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fk `.status` ) ) )
+        : String hwhy ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fk `.reason` ) ) )
+        ( cert_cov_count ckeys ccounts ( string_data hst ) )
+        : ~ b assumed_f F
+        ? cond {
+            : ~ i ak 0
+            ~ < ak na_c { ? == ( vec_at [i] . sh0 assumed ak ) fk { = assumed_f T } {} = ak + ak 1 }
+        } {}
+        : ~ b good T
+        ? acc_d {
+            ? assumed_f { = good ( nc_is hst `unsupported` ) } {
+                = good & ( string_eq hst fst_c ) ( string_eq hwhy preason )
+            }
+        } {
+            : b low | | ( nc_is hst `open` ) ( nc_is hst `unsupported` ) ( nc_is hst `error` )
+            = good ? refused_v | low ( nc_is hst `refused` ) low
+        }
+        ? & ! good cst_ok {
+            = cst_ok F
+            = cst_err ( string_clone . ( vec_at [FnRow] fns_d fk ) name )
+            ( string_push_str cst_err `: manifest has ` )
+            ( string_push_str cst_err ( string_data hst ) )
+            ? & acc_d ! assumed_f {
+                ( string_push_str cst_err `, expected ` )
+                ( string_push_str cst_err ( string_data fst_c ) )
+                ? ! ( string_eq hwhy preason ) { ( string_push_str cst_err ` (its reason is not the program's)` ) } {}
+            } {}
+        } {}
+        = fk + fk 1
+    }
+    // The counts: exactly the statuses of coverage.functions, each its number.
+    : ( Vec String ) ckm ?? ( json_get m `coverage` ) { T j → ( json_obj_keys j ) F → ( vec_new [String] ) }
+    : ~ i nck 0
+    : ~ i ci 0
+    ~ < ci ( vec_len [String] ckm ) {
+        : String key ( string_clone ( vec_at [String] ckm ci ) )
+        ? ! ( nc_is key `functions` ) {
+            = nck + nck 1
+            : ~ i want -1
+            : ~ i kk 0
+            ~ < kk ( vec_len [String] ckeys ) {
+                ? ( string_eq ( vec_at [String] ckeys kk ) key ) { = want ( vec_at [i] ccounts kk ) } {}
+                = kk + kk 1
+            }
+            : String kpath ( string_from `coverage.` )
+            ( string_push_str kpath ( string_data key ) )
+            : i have ?? ( json_get m ( string_data kpath ) ) { T v → ( json_as_int v ) F → -2 }
+            ? & cst_ok | < want 0 != have want {
+                = cst_ok F
+                = cst_err ( string_from `coverage.` )
+                ( string_push_str cst_err ( string_data key ) )
+                ( string_push_str cst_err ` is ` )
+                ( string_push_int cst_err have )
+                ( string_push_str cst_err `, coverage.functions has ` )
+                ( string_push_int cst_err ? < want 0 0 want )
+            } {}
+        } {}
+        = ci + ci 1
+    }
+    ? & cst_ok != nck ( vec_len [String] ckeys ) {
+        = cst_ok F
+        = cst_err ( string_from `a status of coverage.functions has no count beside them` )
+    } {}
+    ( __vf_check t cst_ok `coverage.functions statuses, reasons and counts are the claims' and the verdict's` ( string_data cst_err ) )
     : s bin_agg_w ( cert_agg_binary_status bin_st_w )
     : ~ b mbin_ok T
     : ~ String mbin_err ( string_new )
@@ -1045,7 +1136,7 @@ $ `summaries.nu`
         ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.binary_reason` ) ) )
         ( __vf_strings m ( string_data fps ) bad )
         : String fs ( __vf_path `coverage.functions.` f `.status` )
-        ? ! ( __vf_enum ( mj_get_str m ( string_data fs ) ) `proved validated open refused unsupported error` ) {
+        ? ! ( __vf_enum ( mj_get_str m ( string_data fs ) ) `proved validated conditional open refused unsupported error` ) {
             ( string_push_str bad ( string_data fs ) )
             ( string_push_str bad ` ` )
         } {}

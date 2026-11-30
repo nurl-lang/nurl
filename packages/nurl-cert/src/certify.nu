@@ -431,13 +431,19 @@ open A2 C
     ^ ( __ct_first_line s )
 }
 
-@ __ct_cov_status String verdict ( Vec String ) statuses b cond s prof → String {
+// The status of a program's own functions that the translation covered:
+// what certify writes in coverage.functions and verify makes again from
+// the claims it checked (AGORA-1069).
+@ cert_cov_status String verdict ( Vec String ) statuses b cond s prof → String {
     ? ! ( nc_is verdict `accepted` ) { ^ ( string_clone verdict ) } {}
     ? cond {
         // In a conditional certificate, every M claim is `assumed` when Lean
-        // proved the conditional theorem; each non-assumed function was
-        // checked by fnOK2B/stmtCodesB itself, so it is `proved` (under
-        // kernel) or `validated` (under fast).
+        // proved the conditional theorem: each non-assumed function was
+        // checked by fnOK2B/stmtCodesB itself, but what is proved of it
+        // holds only if the assumed functions follow their summaries. It is
+        // `conditional`, a status of its own: it was `proved` (under kernel)
+        // or `validated` (under fast), which the coverage table summed with
+        // the unconditional ones (AGORA-1069).
         : i n ( vec_len [String] statuses )
         : ~ b all_ok > n 0
         : ~ i k 0
@@ -448,7 +454,7 @@ open A2 C
             }
             = k + k 1
         }
-        ? all_ok { ^ ( string_from ? != 0 ( nurl_str_eq prof `kernel` ) `proved` `validated` ) } {}
+        ? all_ok { ^ ( string_from `conditional` ) } {}
         ^ ( string_from `open` )
     } {}
     : ~ i rank 2
@@ -495,7 +501,7 @@ open A2 C
 
 // One more of status `st`: its count in `counts`, beside `keys` in order of
 // first use.
-@ __ct_count ( Vec String ) keys ( Vec i ) counts s st → v {
+@ cert_cov_count ( Vec String ) keys ( Vec i ) counts s st → v {
     : i n ( vec_len [String] keys )
     : ~ i at -1
     : ~ i k 0
@@ -1671,10 +1677,10 @@ open A2 C
     : Json cov ( json_obj_new )
     : Json fa ( json_arr_new )
     // A function's status is the program's: its claims' weakest status
-    // when accepted (`proved` only when every M claim is kernel-proved, or
-    // in a conditional certificate when every M claim is `assumed` under
-    // kernel), else the verdict.
-    : String fst ( __ct_cov_status verdict statuses cond prof )
+    // when accepted (`proved` only when every M claim is kernel-proved;
+    // `conditional` in a conditional certificate when every M claim is
+    // `assumed`), else the verdict.
+    : String fst ( cert_cov_status verdict statuses cond prof )
     // A function the translation does not cover is `unsupported` with its
     // own reason (`error` where the translation stopped on it), whatever the
     // others are (AGORA-1015). One it covers in a program that is not
@@ -1721,7 +1727,7 @@ open A2 C
                         }
                     }
                 }
-                ( __ct_count cst ccount ( string_data st ) )
+                ( cert_cov_count cst ccount ( string_data st ) )
                 : Json fo ( json_obj_new )
                 ( mj_str fo `name` ( string_data . f name ) )
                 ( mj_str fo `file` ( string_data . f file ) )

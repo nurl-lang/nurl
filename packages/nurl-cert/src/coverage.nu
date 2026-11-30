@@ -20,7 +20,7 @@ $ `stdlib/ext/json.nu`
 $ `util.nu`
 $ `manifest.nu`
 
-: s COV_STATUSES `proved validated refused open unsupported error`
+: s COV_STATUSES `proved validated conditional refused open unsupported error`
 
 // The reasons table's rows: the most frequent families, then the rest in one.
 : i COV_ROWS 25

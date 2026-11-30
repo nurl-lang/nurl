@@ -895,8 +895,10 @@ echo "== 3c. conditional certificates (AGORA-1033)"
 # A program with an unsupported function whose signature, callees and hasThru
 # can be classified from the core IR gets an accepted conditional bundle with
 # stubs, `def assumed`, C.Complete claims, `assumed-fn:*` ledger rows and
-# `assumed` claim status; its non-assumed functions are `proved` and its
-# assumed ones stay `unsupported`.
+# `assumed` claim status; its non-assumed functions are `conditional` (a
+# status of their own, AGORA-1069: what is proved of them holds if the
+# assumed ones follow their summaries) and its assumed ones stay
+# `unsupported`.
 CC="$TMP/cond"; mkdir -p "$CC"
 cat > "$CC/cond.nu" <<'EOF3'
 $ `stdlib/core/io.nu`
@@ -944,11 +946,34 @@ ok = (m["program"]["verdict"] == "accepted"
       and "core-ir-words" in cl["M.safe"]["premises"]
       and row is not None and "callees [helper]" in row["what"] and "hasThru true" in row["what"]
       and st.get("relabel_and_grow") == "unsupported"
-      and st.get("helper") == "proved" and st.get("main") == "proved")
+      and st.get("helper") == "conditional" and st.get("main") == "conditional")
 sys.exit(0 if ok else 1)
 EOF3
 then ok "conditional certificate: accepted with assumed claims, Cert.elab, stub callees/hasThru, verifies (+ --rebuild)"
 else bad "conditional certificate: accepted and verifies (crc=$crc vrc=$vrc rrc=$rrc)"; cat "$CC/cert.out" "$CC/ver.out" "$CC/reb.out" | head -40; fi
+# verify makes coverage.functions again (AGORA-1069): a function's status
+# raised (conditional → proved), a count inflated, and a count of a status
+# no function has, each does not verify.
+for ct in raise inflate extra; do
+    rm -rf "$CC/cov_$ct.cert"; cp -r "$CC/cond.cert" "$CC/cov_$ct.cert"
+    python3 - "$CC/cov_$ct.cert/manifest.json" "$ct" <<'EOF3'
+import json, sys
+p, t = sys.argv[1], sys.argv[2]
+m = json.load(open(p, encoding="utf-8"))
+if t == "raise":
+    for f in m["coverage"]["functions"]:
+        if f["name"] == "helper": f["status"] = "proved"
+elif t == "inflate":
+    m["coverage"]["conditional"] += 5
+else:
+    m["coverage"]["proved"] = 1
+open(p, "w", encoding="utf-8", newline="").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF3
+    if out="$("$C" verify "$CC/cov_$ct.cert" --formal "$ROOT/formal" 2>&1)"; then bad "coverage tamper ($ct): verifies"
+    else printf '%s\n' "$out" | grep -q "FAIL  coverage.functions statuses, reasons and counts are the claims' and the verdict's" \
+        && ok "coverage tamper ($ct): refused, coverage.functions made again" \
+        || { bad "coverage tamper ($ct): refused on another check"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+done
 
 # AGORA-1091: a function that keeps a raw-text parameter (its summary's
 # `keeps`, not a `sink`) gets no stub: the translation reads `keeps` as a
@@ -1402,7 +1427,7 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/rmatch.out"
 import json, sys
 m = json.load(open(sys.argv[1]))
 st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
-sys.exit(0 if st.get("code") == "proved" and st.get("main") == "unsupported" else 1)
+sys.exit(0 if st.get("code") == "conditional" and st.get("main") == "unsupported" else 1)
 EOF3
 then ok "a function matching a result is translated and checked; only its caller is assumed"
 else bad "a function matching a result is translated and checked (certify rc $crc, verify rc $vrc)"; tail -3 "$NC/rmatch.out"; fi
@@ -2214,7 +2239,7 @@ m = json.load(open(sys.argv[1]))
 st = {f["name"]: f for f in m["coverage"]["functions"]}
 cl = {c["id"]: c for c in m["claims"]}
 ok = (st["peek"]["status"] == "unsupported" and "an unsafe function" in st["peek"]["reason"]
-      and st["main"]["status"] == "proved"
+      and st["main"]["status"] == "conditional"
       and all(cl[k]["status"] == "assumed" and "unsafe-1" in cl[k]["premises"]
               and "assumed-fn:peek" in cl[k]["premises"] for k in ("M.safe", "M.leak", "N.cap")))
 sys.exit(0 if ok else 1)

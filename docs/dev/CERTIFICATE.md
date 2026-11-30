@@ -679,12 +679,17 @@ ledger      [ { id, what, why, where, vouches, claims [..] } ]
   - `open`: the translation covers it, but not the whole program, so no
     claim is proved for it (`reason`: `translated; the program is not: …`).
   - otherwise the program's: `proved` or `validated` when it is accepted,
-    `refused` when the checker refuses it.
+    `conditional` when it is accepted conditionally (every M claim
+    `assumed`: what is proved of the function holds only if the assumed
+    functions follow their summaries; AGORA-1069), `refused` when the
+    checker refuses it.
 
-  The counts beside `functions` are per status. `nurl-cert coverage DIR`
-  sums the bundles `DIR/*.cert` into one Markdown table: the programs by
-  verdict, the functions by status by count and by the source lines they
-  span, and the reasons of the unsupported ones, most frequent first.
+  The counts beside `functions` are per status. `verify` makes the
+  statuses, the reasons and the counts again (see §5). `nurl-cert coverage
+  DIR` sums the bundles `DIR/*.cert` into one Markdown table: the programs
+  by verdict, the functions by status (`conditional` in a column of its
+  own) by count and by the source lines they span, and the reasons of the
+  unsupported ones, most frequent first.
 
 ### The trust ledger
 
@@ -774,6 +779,12 @@ the library. Each claim's premises name the same rows.
 - for each claim, that the manifest's status and axioms are what Lean
   reports now;
 - that `M.unsafe` is `assumed` (or `open` with no LLVM IR);
+- `coverage.functions`, made again from the verdict, the M claims'
+  statuses Lean has just reported and Program.lean's assumed functions:
+  in an accepted program every function has the program's status and
+  reason (a conditional program's assumed ones `unsupported`); in one not
+  accepted none is above `open` (a refused one's are `refused`). The
+  counts beside them are exactly what the functions add up to;
 - that N.cap follows M.unsafe, and that nothing is claimed beyond it.
 
 For a refused or unsupported program it checks instead that there is no

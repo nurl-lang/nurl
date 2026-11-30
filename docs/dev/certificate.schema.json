@@ -474,6 +474,7 @@
                 "enum": [
                   "proved",
                   "validated",
+                  "conditional",
                   "open",
                   "refused",
                   "unsupported",
