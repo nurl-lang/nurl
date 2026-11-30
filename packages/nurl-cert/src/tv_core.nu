@@ -2239,38 +2239,66 @@ $ `llvm_ir.nu`
     }
 }
 
+// The bound Lean's elaborator needs for a long `dropCFGs` literal
+// (AGORA-1082), 0 for none. Past about 2400 elements that differ, Lean
+// recurses about three deep an element of the literal, whatever lists they
+// are in (one block of 3000 operations, or 40 blocks of 100), and stops at
+// its default bound (`maxRecDepth` 512) with "maximum recursion depth has
+// been reached" before any check. The elements are counted by their commas
+// (a struct's fields count too: more than needed, which costs nothing), and
+// the bound is 4 × the count + 512, on the definition alone
+// (`set_option … in`). It limits the elaborator's recursion only; a literal
+// of at most 2000 commas keeps the file it had.
+@ __tv_drops_depth String body → i {
+    : ( Slice u ) t ( slice_of_str ( string_data body ) )
+    : i n ( slice_len [u] t )
+    : ~ i c 0
+    : ~ i k 0
+    ~ < k n { ? == ( slice_byte t k ) 44 { = c + c 1 } {} = k + k 1 }
+    ? <= c 2000 { ^ 0 } {}
+    ^ + * 4 c 512
+}
+
 @ tv_emit_drops_lean ( Vec TvFnRes ) fns b fast → String {
     : String o ( string_with_cap 4096 )
     ( string_push_str o `import D.Path\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
-    ( string_push_str o `private def dropCFGs : List D.FnCFG := [\n` )
+    : String body ( string_with_cap 4096 )
     : i nf ( vec_len [TvFnRes] fns )
     : ~ b first_fn T
     : ~ i fi 0
     ~ < fi nf {
         : TvFnRes r ( vec_at [TvFnRes] fns fi )
         ? == . r status 0 {
-            ? ! first_fn { ( string_push_str o `,\n` ) } {}
+            ? ! first_fn { ( string_push_str body `,\n` ) } {}
             = first_fn F
-            ( string_push_str o `  -- ` )
-            ( string_push_str o ( string_data . r name ) )
-            ( string_push_char o 10 )
-            ( string_push_str o `  ⟨` )
-            ( string_push_int o . r n_slots )
-            ( string_push_str o `, [` )
-            ( __tv_emit_blocks o . r cfg )
-            ( string_push_str o `], [` )
+            ( string_push_str body `  -- ` )
+            ( string_push_str body ( string_data . r name ) )
+            ( string_push_char body 10 )
+            ( string_push_str body `  ⟨` )
+            ( string_push_int body . r n_slots )
+            ( string_push_str body `, [` )
+            ( __tv_emit_blocks body . r cfg )
+            ( string_push_str body `], [` )
             : i ni ( vec_len [TvAbs] . r invs )
             : ~ i ii 0
             ~ < ii ni {
-                ? > ii 0 { ( string_push_str o `, ` ) } {}
-                ( __tv_emit_abs o ( vec_at [TvAbs] . r invs ii ) )
+                ? > ii 0 { ( string_push_str body `, ` ) } {}
+                ( __tv_emit_abs body ( vec_at [TvAbs] . r invs ii ) )
                 = ii + ii 1
             }
-            ( string_push_str o `]⟩` )
+            ( string_push_str body `]⟩` )
         } {}
         = fi + fi 1
     }
+    : i depth ( __tv_drops_depth body )
+    ? > depth 0 {
+        ( string_push_str o `set_option maxRecDepth ` )
+        ( string_push_int o depth )
+        ( string_push_str o ` in\n` )
+    } {}
+    ( string_push_str o `private def dropCFGs : List D.FnCFG := [\n` )
+    ( string_push_str o ( string_data body ) )
     ( string_push_str o `\n]\n\n` )
     ? fast {
         ( string_push_str o `private theorem drops_ok : D.checkCFGs dropCFGs = true := by native_decide\n\n` )
