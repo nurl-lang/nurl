@@ -1,18 +1,64 @@
 #!/bin/bash
-# formal/check.sh — build the proof and check it is complete:
-#   * every module builds;
-#   * no `sorry`, `admit` or new `axiom` in the sources;
-#   * the main theorems rest only on Lean's standard axioms.
+# formal/check.sh — build the proof and check it is complete (AGORA-1070):
+#   1. every module builds;
+#   2. the sources hold none of the words a proof must not need (a second
+#      opinion: the gate below does not read text);
+#   3. the kernel replays every declaration of every module (`leanchecker`):
+#      nothing is in the environment that the kernel did not check;
+#   4. the gate (`Check.lean`, `Gate.lean`): every constant of the six
+#      libraries, and everything it reaches, rests on Lean's three standard
+#      axioms only; every source file is imported; the proof imports only
+#      itself;
+#   5. the gate's own tests (`gate_tests/run.sh`): it refuses what it must.
+# FORMAL_REPLAY=0 skips 3 and FORMAL_GATE_TESTS=0 skips 5, for a quick local
+# run; CI runs all five.
 set -euo pipefail
 cd "$(dirname "$0")"
+LIBS="A1 A2 A3 B C D"
+SRC=""
+for l in $LIBS; do SRC="$SRC $l $l.lean"; done
+
 lake build
-if grep -rnwE --include='*.lean' 'sorry|admit|axiom' A1 A1.lean A2 A2.lean A3 A3.lean B B.lean C C.lean D D.lean; then
-  echo "error: the proof is incomplete or adds an axiom" >&2; exit 1
+
+# 2. The word list. `sorry`, `admit` and `axiom` as before; what proves by
+#    compiled code (`native_decide`, `decide +native`, and what feeds it:
+#    `implemented_by`, `extern`); the kernel's check switched off; code the
+#    kernel does not see (`unsafe`, `partial`, `opaque` declarations); and
+#    any option but the few the proof sets. A build option could switch the
+#    kernel's check off for every file, so the package sets none.
+if grep -rnwE --include='*.lean' 'sorry|admit|axiom|native_decide|sorryAx|implemented_by|skipKernelTC' $SRC Check.lean; then
+  echo "error: the proof is incomplete, adds an axiom, or trusts compiled code" >&2; exit 1
 fi
+if grep -rnE --include='*.lean' 'decide[[:space:]]*\+native|@\[[^]]*extern' $SRC Check.lean; then
+  echo "error: the proof trusts compiled code" >&2; exit 1
+fi
+if grep -rnE --include='*.lean' '^[[:space:]]*((private|protected|public|noncomputable|meta)[[:space:]]+|@\[[^]]*\][[:space:]]*)*(unsafe|partial|opaque)[[:space:]]' $SRC; then
+  echo "error: the proof declares code the kernel does not check (unsafe, partial or opaque)" >&2; exit 1
+fi
+if grep -rnE --include='*.lean' 'set_option[[:space:]]' $SRC Check.lean | grep -vE 'set_option[[:space:]]+(hygiene|maxHeartbeats|maxRecDepth|linter\.[A-Za-z.]+)[[:space:]]'; then
+  echo "error: the proof sets an option outside the allowed few (hygiene, maxHeartbeats, maxRecDepth, linter.*)" >&2; exit 1
+fi
+if grep -nE 'Options|Args|skipKernelTC' lakefile.toml; then
+  echo "error: formal/lakefile.toml passes options to Lean; the proof is built with none" >&2; exit 1
+fi
+
+# 3. The kernel replay.
+if [ "${FORMAL_REPLAY:-1}" != 0 ]; then
+  lake env sh -c 'command -v leanchecker' > /dev/null || {
+    echo "error: leanchecker (the kernel replay that ships with Lean) is not on PATH beside lean" >&2; exit 1; }
+  lake env leanchecker $LIBS
+  echo "formal: the kernel replayed every declaration of $LIBS"
+fi
+
+# 4. The gate. Its one line names the libraries it walked: all six, or fail.
 out=$(lake env lean Check.lean)
 echo "$out"
-bad=$(grep -oE "depends on axioms: \[[^]]*\]" <<<"$out" | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$" || true)
-if [ -n "$bad" ] || ! grep -q "depends on axioms" <<<"$out"; then
-  echo "error: unexpected axioms: $bad" >&2; exit 1
+if ! grep -qE '^formal gate: [0-9]+ constants of [0-9]+ modules of \[A1 A2 A3 B C D\], and the [0-9]+ they reach, rest on \[[A-Za-z. ]+\] only$' <<<"$out"; then
+  echo "error: the gate did not report on the six libraries" >&2; exit 1
 fi
-echo "formal: A1, A2, A3, B1–B9, C0–C16 and D2–D4 proofs complete"
+
+# 5. The gate's own tests.
+if [ "${FORMAL_GATE_TESTS:-1}" != 0 ]; then
+  gate_tests/run.sh
+fi
+echo "formal: the proofs of A1, A2, A3, B, C and D are complete"
