@@ -939,100 +939,177 @@ example : cloTysB [] [] (bytesOf "{ i64 (i8*, i8*)*, i8* }") = none ∧
     cloSigB (bytesOf "{ i64 (i8*, , i64)*, i8* }") = none ∧
     cloSigB (bytesOf "{ (i8*)*, i8* }") = none := by decide +kernel
 
-/-- Standard-library calls the translator makes A2 constructs of
-    (`__intrinsic_`): a function of the program of such a name, or with
-    such a prefix, is refused. -/
-def intrinsicExact : List (List Nat) := [
-  [110, 117, 114, 108, 95, 97, 108, 108, 111, 99, 95, 99, 111, 117, 110, 116],
-  [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116],
-  [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 95, 105, 110, 116],
-  [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110],
-  [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116],
-  [110, 117, 114, 108, 95, 102, 114, 101, 101, 95, 99, 111, 117, 110, 116],
-  [110, 117, 114, 108, 95, 112, 114, 105, 110, 116],
-  [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 95, 105, 110, 116],
-  [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110],
-  [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 109, 112],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 110, 100, 115],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 113],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 102, 105, 110, 100],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 105, 110, 116],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 108, 101, 110],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 115, 116, 97, 114, 116, 115],
-  [110, 117, 114, 108, 95, 115, 116, 114, 95, 116, 111, 95, 105, 110, 116],
-  [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112],
-  [115, 116, 114, 105, 110, 103, 95, 100, 97, 116, 97],
-  [115, 116, 114, 105, 110, 103, 95, 102, 114, 101, 101],
-  [115, 116, 114, 105, 110, 103, 95, 102, 114, 111, 109],
-  [115, 116, 114, 105, 110, 103, 95, 108, 101, 110],
-  [115, 116, 114, 105, 110, 103, 95, 112, 117, 115, 104, 95, 115, 116, 114],
-  [116, 104, 114, 101, 97, 100, 95, 106, 111, 105, 110],
-  [116, 104, 114, 101, 97, 100, 95, 115, 112, 97, 119, 110, 95, 111, 119, 110, 101, 100]]
+/-- The library calls of the subset (`__intrinsic_`), by name or prefix. -/
+def strCatB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116]
+def strLenB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 108, 101, 110]
+def stringFromB : List Nat := [115, 116, 114, 105, 110, 103, 95, 102, 114, 111, 109]
+def stringLenB : List Nat := [115, 116, 114, 105, 110, 103, 95, 108, 101, 110]
+def stringFreeB : List Nat := [115, 116, 114, 105, 110, 103, 95, 102, 114, 101, 101]
+def vecNewB : List Nat := [118, 101, 99, 95, 110, 101, 119, 95, 95]
+def vecPushB : List Nat := [118, 101, 99, 95, 112, 117, 115, 104, 95, 95]
+def vecLenB : List Nat := [118, 101, 99, 95, 108, 101, 110, 95, 95]
+def vecFreeB : List Nat := [118, 101, 99, 95, 102, 114, 101, 101, 95, 95]
+def vecAtB : List Nat := [118, 101, 99, 95, 97, 116, 95, 95]
+example : [strCatB, strLenB, stringFromB, stringLenB, stringFreeB, vecNewB, vecPushB, vecLenB,
+    vecFreeB, vecAtB] = ["nurl_str_cat", "nurl_str_len", "string_from", "string_len", "string_free",
+    "vec_new__", "vec_push__", "vec_len__", "vec_free__", "vec_at__"].map bytesOf := by decide +kernel
 
-def intrinsicPrefix : List (List Nat) := [
-  [99, 104, 97, 110, 95, 99, 108, 111, 115, 101, 95, 95],
-  [67, 104, 97, 110, 110, 101, 108, 95, 115, 104, 97, 114, 101, 95, 95],
-  [99, 104, 97, 110, 95, 110, 101, 119, 95, 95],
-  [99, 104, 97, 110, 95, 114, 101, 99, 118, 95, 95],
-  [99, 104, 97, 110, 95, 115, 101, 110, 100, 95, 95],
-  [99, 104, 97, 110, 95, 116, 114, 121, 95, 114, 101, 99, 118, 95, 95],
-  [115, 108, 105, 99, 101, 95, 102, 114, 111, 109, 95, 118, 101, 99, 95, 95],
-  [115, 108, 105, 99, 101, 95, 108, 101, 110, 95, 95],
-  [118, 101, 99, 95, 97, 116, 95, 95],
-  [118, 101, 99, 95, 99, 108, 101, 97, 114, 95, 95],
-  [118, 101, 99, 95, 102, 114, 101, 101, 95, 95],
-  [118, 101, 99, 95, 108, 101, 110, 95, 95],
-  [118, 101, 99, 95, 110, 101, 119, 95, 95],
-  [118, 101, 99, 95, 112, 117, 115, 104, 95, 95],
-  [118, 101, 99, 95, 114, 101, 115, 101, 114, 118, 101, 95, 95],
-  [118, 101, 99, 95, 115, 104, 114, 105, 110, 107, 95, 116, 111, 95, 102, 105, 116, 95, 95],
-  [118, 101, 99, 95, 116, 114, 117, 110, 99, 97, 116, 101, 95, 95]]
+/-- The library calls of views and of changes through a borrow (step 5). -/
+def stringDataB : List Nat := [115, 116, 114, 105, 110, 103, 95, 100, 97, 116, 97]
+def stringPushStrB : List Nat := [115, 116, 114, 105, 110, 103, 95, 112, 117, 115, 104, 95, 115, 116, 114]
+def printlnB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110]
+def sliceFromVecB : List Nat := [115, 108, 105, 99, 101, 95, 102, 114, 111, 109, 95, 118, 101, 99, 95, 95]
+def sliceLenB : List Nat := [115, 108, 105, 99, 101, 95, 108, 101, 110, 95, 95]
+def vecClearB : List Nat := [118, 101, 99, 95, 99, 108, 101, 97, 114, 95, 95]
+def vecTruncB : List Nat := [118, 101, 99, 95, 116, 114, 117, 110, 99, 97, 116, 101, 95, 95]
+def vecReserveB : List Nat := [118, 101, 99, 95, 114, 101, 115, 101, 114, 118, 101, 95, 95]
+def vecShrinkB : List Nat :=
+  [118, 101, 99, 95, 115, 104, 114, 105, 110, 107, 95, 116, 111, 95, 102, 105, 116, 95, 95]
+/-- `vec_at__str` (exact): its result is raw text held in the Vec, a view
+    (`__view_vars`). -/
+def vecAtStrB : List Nat := vecAtB ++ strB
+example : [stringDataB, stringPushStrB, printlnB, sliceFromVecB, sliceLenB, vecClearB, vecTruncB,
+    vecReserveB, vecShrinkB, vecAtStrB] = ["string_data", "string_push_str", "nurl_println",
+    "slice_from_vec__", "slice_len__", "vec_clear__", "vec_truncate__", "vec_reserve__",
+    "vec_shrink_to_fit__", "vec_at__str"].map bytesOf := by decide +kernel
 
-/-- The two lists are the names `__intrinsic_` tests. -/
-example : intrinsicExact = [
-    "nurl_alloc_count", "nurl_eprint", "nurl_eprint_int", "nurl_eprintln", "nurl_eprintln_int",
-    "nurl_free_count", "nurl_print", "nurl_print_int", "nurl_println", "nurl_println_int",
-    "nurl_str_cat", "nurl_str_cat3", "nurl_str_cat4", "nurl_str_cmp", "nurl_str_ends",
-    "nurl_str_eq", "nurl_str_find", "nurl_str_int", "nurl_str_len", "nurl_str_starts",
-    "nurl_str_to_int", "nurl_strdup", "string_data", "string_free", "string_from", "string_len",
-    "string_push_str", "thread_join", "thread_spawn_owned"].map bytesOf := by decide +kernel
-example : intrinsicPrefix = [
-    "chan_close__", "Channel_share__", "chan_new__", "chan_recv__", "chan_send__",
-    "chan_try_recv__", "slice_from_vec__", "slice_len__", "vec_at__", "vec_clear__",
-    "vec_free__", "vec_len__", "vec_new__", "vec_push__", "vec_reserve__",
-    "vec_shrink_to_fit__", "vec_truncate__"].map bytesOf := by decide +kernel
+/-- `nurl_println_int` (step 6). -/
+def printlnIntB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116]
+example : printlnIntB = bytesOf "nurl_println_int" := by decide +kernel
 
-/-- The first four bytes of a library call's name, as the number they are
-    in a word (its low 32 bits): `nurl`, `stri`, `slic`, `thre`, `vec_`,
-    `chan`, `Chan`. Every name of the two lists starts with one
-    (`intrinsicKeys_all`). -/
-def intrinsicKeys : List Nat := [0x6c72756e, 0x69727473, 0x63696c73, 0x65726874, 0x5f636576, 0x6e616863, 0x6e616843]
+/-- The runtime's calls that only read (AGORA-1059; `__rt_text_out`,
+    `__rt_num_out`, `__rt_text_cmp`): a text or a number written out, two
+    texts compared or searched, a text parsed, the allocation counters;
+    and the ones that answer fresh text (`nurl_str_int`, `nurl_str_cat3`,
+    `nurl_str_cat4`, `nurl_strdup`). -/
+def printB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116]
+def eprintB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116]
+def eprintlnB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110]
+def printIntB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 95, 105, 110, 116]
+def eprintIntB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 95, 105, 110, 116]
+def eprintlnIntB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116]
+def strEqB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 113]
+def strCmpB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 109, 112]
+def strStartsB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 115, 116, 97, 114, 116, 115]
+def strEndsB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 110, 100, 115]
+def strFindB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 102, 105, 110, 100]
+def strToIntB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 116, 111, 95, 105, 110, 116]
+def freeCountB : List Nat := [110, 117, 114, 108, 95, 102, 114, 101, 101, 95, 99, 111, 117, 110, 116]
+def allocCountB : List Nat := [110, 117, 114, 108, 95, 97, 108, 108, 111, 99, 95, 99, 111, 117, 110, 116]
+def strIntB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 105, 110, 116]
+def strCat3B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51]
+def strCat4B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52]
+def strdupB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112]
+def textCmpB : List (List Nat) := [strEqB, strCmpB, strStartsB, strEndsB, strFindB]
+example : [printB, eprintB, eprintlnB, printIntB, eprintIntB, eprintlnIntB, strEqB, strCmpB,
+    strStartsB, strEndsB, strFindB, strToIntB, freeCountB, allocCountB, strIntB, strCat3B,
+    strCat4B, strdupB] = ["nurl_print", "nurl_eprint", "nurl_eprintln", "nurl_print_int",
+    "nurl_eprint_int", "nurl_eprintln_int", "nurl_str_eq", "nurl_str_cmp", "nurl_str_starts",
+    "nurl_str_ends", "nurl_str_find", "nurl_str_to_int", "nurl_free_count", "nurl_alloc_count",
+    "nurl_str_int", "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup"].map bytesOf := by decide +kernel
+
+/-! #### Channels (step 9)
+
+A `Channel T` (`%Channel__T`) is A2's lock share whose payload is its queue
+and its closed flag, `.lk (.prod (.vec T) .int)` (`__lean_ty`, A3.4); its
+calls are A2's constructs (`__intrinsic_`): `chan_new` a `lockNew` of a
+fresh queue and a 0 flag, `Channel_share` a `lockClone`, `chan_send` a
+`chanSend` (the value moves to the back of the queue), `chan_recv` and
+`chan_try_recv` a `chanRecv` (the head moves out, an owned option),
+`chan_close` a `chanClose`. -/
+
+def chanNewB : List Nat := [99, 104, 97, 110, 95, 110, 101, 119, 95, 95]
+def chanShareB : List Nat := [67, 104, 97, 110, 110, 101, 108, 95, 115, 104, 97, 114, 101, 95, 95]
+def chanSendB : List Nat := [99, 104, 97, 110, 95, 115, 101, 110, 100, 95, 95]
+def chanRecvB : List Nat := [99, 104, 97, 110, 95, 114, 101, 99, 118, 95, 95]
+def chanTryRecvB : List Nat := [99, 104, 97, 110, 95, 116, 114, 121, 95, 114, 101, 99, 118, 95, 95]
+def chanCloseB : List Nat := [99, 104, 97, 110, 95, 99, 108, 111, 115, 101, 95, 95]
+example : chanNewB = bytesOf "chan_new__" ∧ chanShareB = bytesOf "Channel_share__" ∧
+    chanSendB = bytesOf "chan_send__" ∧ chanRecvB = bytesOf "chan_recv__" ∧
+    chanTryRecvB = bytesOf "chan_try_recv__" ∧ chanCloseB = bytesOf "chan_close__" := by
+  decide +kernel
+
+/-- `thread_join`, `thread_spawn_owned` (step 10; `kJoinW`, `kSpawnW` as words). -/
+def threadJoinB : List Nat := [116, 104, 114, 101, 97, 100, 95, 106, 111, 105, 110]
+def threadSpawnB : List Nat :=
+  [116, 104, 114, 101, 97, 100, 95, 115, 112, 97, 119, 110, 95, 111, 119, 110, 101, 100]
+example : threadJoinB = bytesOf "thread_join" ∧ threadSpawnB = bytesOf "thread_spawn_owned" := by
+  decide +kernel
+
+/-! #### The library calls, by family
+
+Standard-library calls the translator makes A2 constructs of
+(`__intrinsic_`): a function of the program of such a name, or with such a
+prefix, is refused. The names are kept by family: the first four bytes of
+a family's names, as the number they are in a word (its low 32 bits;
+`vec_`, `nurl`, `stri`, `slic`, `chan`, `Chan`, `thre`), then the family's
+exact names and its prefixes. A call's name is asked for its family first,
+by one remainder and at most seven comparisons of numbers, and its bytes
+are read only against that family's names: a call of a function of the
+program's own, which most calls are, reads no byte, and a `vec_…` call
+none of the `nurl_…` names. Inside a family the names the list had before
+AGORA-1059 come first, in the order a program calls them most, so the
+runtime's read-only calls that task added cost those nothing
+(`intrinsicName_eq`: the family test is the test of the bytes against
+every name). -/
+
+def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
+  (0x5f636576, [], [vecPushB, vecLenB, vecAtB, vecNewB, vecFreeB, vecClearB, vecTruncB,
+    vecReserveB, vecShrinkB]),
+  (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
+    eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
+    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB], []),
+  (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringFreeB], []),
+  (0x63696c73, [], [sliceFromVecB, sliceLenB]),
+  (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
+  (0x6e616843, [], [chanShareB]),
+  (0x65726874, [threadJoinB, threadSpawnB], [])]
+
+/-- The exact names, and the prefixes, of every family. -/
+def intrinsicExact : List (List Nat) := intrinsicFam.flatMap (·.2.1)
+def intrinsicPrefix : List (List Nat) := intrinsicFam.flatMap (·.2.2)
 
 /-- The low 32 bits four bytes are in a word. -/
 def lo4 : List Nat → Nat
   | [a, b, c, d] => a + 256 * b + 65536 * c + 16777216 * d
   | _ => 0
 
-example : intrinsicKeys = ["nurl", "stri", "slic", "thre", "vec_", "chan", "Chan"].map
+/-- The families' keys are their names' first four bytes, and the two
+    lists are the names `__intrinsic_` tests. -/
+example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre"].map
     (fun w => lo4 (bytesOf w)) := by decide +kernel
+example : intrinsicExact = [
+    "nurl_println", "nurl_println_int", "nurl_str_cat", "nurl_str_len", "nurl_print",
+    "nurl_str_eq", "nurl_str_int", "nurl_eprintln", "nurl_eprint", "nurl_print_int",
+    "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
+    "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
+    "nurl_free_count", "nurl_alloc_count", "string_data", "string_from", "string_len",
+    "string_push_str", "string_free", "thread_join", "thread_spawn_owned"].map bytesOf := by
+  decide +kernel
+example : intrinsicPrefix = [
+    "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
+    "vec_truncate__", "vec_reserve__", "vec_shrink_to_fit__", "slice_from_vec__", "slice_len__",
+    "chan_send__", "chan_recv__", "chan_new__", "chan_try_recv__", "chan_close__",
+    "Channel_share__"].map bytesOf := by decide +kernel
 
 /-- Is `f` a library call the translator makes a construct of, by its
-    name's bytes (`intrinsicName_eq`: this is the test)? -/
+    name's bytes against every name (`intrinsicName_eq`: this is the test
+    `intrinsicName` makes)? -/
 def intrinsicNameL (f : W) : Bool :=
-  let cs := wordOf f
-  intrinsicExact.any (· == cs) || intrinsicPrefix.any (prefixN · cs)
+  intrinsicExact.any (· == wordOf f) || intrinsicPrefix.any (prefixN · (wordOf f))
 
-/-- The same answer, asked the cheap way first: a word whose first four
-    bytes start no library call's name (one remainder and seven
-    comparisons of numbers in the kernel) is none, with no byte of it read.
-    A call of a function of the program's own, which most calls are, costs
-    that and no more (AGORA-1059: the lists grew, a call's test did not). -/
+/-- The family of key `k`: its exact names and its prefixes. -/
+def famOf (k : Nat) : List (Nat × List (List Nat) × List (List Nat)) →
+    Option (List (List Nat) × List (List Nat))
+  | [] => none
+  | e :: es => if e.1 == k then some e.2 else famOf k es
+
+/-- Is `f` a library call the translator makes a construct of? Its family
+    first, by number; then its bytes against that family's names. -/
 def intrinsicName (f : W) : Bool :=
-  intrinsicKeys.contains (f % 4294967296) && intrinsicNameL f
+  match famOf (f % 4294967296) intrinsicFam with
+  | none => false
+  | some x => x.1.any (· == wordOf f) || x.2.any (prefixN · (wordOf f))
 
 /-- A word whose bytes start `p :: ps`, read with fuel `f`: its last byte
     is `p`, and the rest start `ps`. -/
@@ -1100,126 +1177,72 @@ theorem prefixN_of_beq (p cs : List Nat) (h : (p == cs) = true) : prefixN p cs =
   | nil => simp [prefixN]
   | cons a as ih => simp [prefixN, ih]
 
-/-- Every library call's name is at least four bytes, the first four one
-    of `intrinsicKeys`. -/
-theorem intrinsicKeys_all : (intrinsicExact ++ intrinsicPrefix).all
-    (fun p => (p.take 4).length == 4 && intrinsicKeys.contains (lo4 (p.take 4))) = true := by
+/-- A family found is one of the table's. -/
+theorem famOf_mem (k : Nat) : ∀ (l : List (Nat × List (List Nat) × List (List Nat))) x,
+    famOf k l = some x → ∃ e ∈ l, e.2 = x := by
+  intro l
+  induction l with
+  | nil => intro x h; simp [famOf] at h
+  | cons e es ih =>
+    intro x h
+    simp only [famOf] at h
+    split at h
+    · exact ⟨e, by simp, by simpa using h⟩
+    · obtain ⟨e', he', hx⟩ := ih x h
+      exact ⟨e', by simp [he'], hx⟩
+
+/-- Each family is the one its key finds, and every name of it is at least
+    four bytes, the first four the family's key. -/
+theorem intrinsicFam_keys : intrinsicFam.all (fun e =>
+    decide (famOf e.1 intrinsicFam = some e.2) &&
+    (e.2.1 ++ e.2.2).all (fun p => (p.take 4).length == 4 && lo4 (p.take 4) == e.1)) = true := by
   decide +kernel
 
-/-- The cheap test first changes no answer: `intrinsicName` is the test of
-    the name's bytes against the two lists, for every word. -/
+/-- The family test changes no answer: `intrinsicName` is the test of the
+    name's bytes against every name of the two lists, for every word. -/
 theorem intrinsicName_eq (f : W) : intrinsicName f = intrinsicNameL f := by
-  unfold intrinsicName
+  have hall := intrinsicFam_keys
+  rw [List.all_eq_true] at hall
+  have key : ∀ e ∈ intrinsicFam, ∀ p ∈ e.2.1 ++ e.2.2, prefixN p (wordOf f) = true →
+      famOf (f % 4294967296) intrinsicFam = some e.2 := by
+    intro e he p hp hpre
+    have h := hall e he
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq] at h
+    have hp' := h.2 p hp
+    rw [prefixN_lo4 (p.take 4) hp'.1 f (prefixN_take 4 p _ hpre), hp'.2]
+    exact h.1
   cases hL : intrinsicNameL f with
-  | false => simp
   | true =>
-    have hall := intrinsicKeys_all
-    rw [List.all_eq_true] at hall
-    have key : ∀ p, p ∈ intrinsicExact ++ intrinsicPrefix → prefixN p (wordOf f) = true →
-        intrinsicKeys.contains (f % 4294967296) = true := by
-      intro p hp hpre
-      have hp' := hall p hp
-      simp only [Bool.and_eq_true, beq_iff_eq] at hp'
-      rw [prefixN_lo4 (p.take 4) hp'.1 f (prefixN_take 4 p _ hpre)]
-      exact hp'.2
-    simp only [intrinsicNameL, Bool.or_eq_true, List.any_eq_true] at hL
-    rcases hL with ⟨p, hp, hb⟩ | ⟨p, hp, hb⟩
-    · rw [key p (List.mem_append_left _ hp) (prefixN_of_beq p _ hb)]; rfl
-    · rw [key p (List.mem_append_right _ hp) hb]; rfl
-
-/-- The library calls of the subset (`__intrinsic_`), by name or prefix. -/
-def strCatB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116]
-def strLenB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 108, 101, 110]
-def stringFromB : List Nat := [115, 116, 114, 105, 110, 103, 95, 102, 114, 111, 109]
-def stringLenB : List Nat := [115, 116, 114, 105, 110, 103, 95, 108, 101, 110]
-def stringFreeB : List Nat := [115, 116, 114, 105, 110, 103, 95, 102, 114, 101, 101]
-def vecNewB : List Nat := [118, 101, 99, 95, 110, 101, 119, 95, 95]
-def vecPushB : List Nat := [118, 101, 99, 95, 112, 117, 115, 104, 95, 95]
-def vecLenB : List Nat := [118, 101, 99, 95, 108, 101, 110, 95, 95]
-def vecFreeB : List Nat := [118, 101, 99, 95, 102, 114, 101, 101, 95, 95]
-def vecAtB : List Nat := [118, 101, 99, 95, 97, 116, 95, 95]
-example : [strCatB, strLenB, stringFromB, stringLenB, stringFreeB, vecNewB, vecPushB, vecLenB,
-    vecFreeB, vecAtB] = ["nurl_str_cat", "nurl_str_len", "string_from", "string_len", "string_free",
-    "vec_new__", "vec_push__", "vec_len__", "vec_free__", "vec_at__"].map bytesOf := by decide +kernel
-
-/-- The library calls of views and of changes through a borrow (step 5). -/
-def stringDataB : List Nat := [115, 116, 114, 105, 110, 103, 95, 100, 97, 116, 97]
-def stringPushStrB : List Nat := [115, 116, 114, 105, 110, 103, 95, 112, 117, 115, 104, 95, 115, 116, 114]
-def printlnB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110]
-def sliceFromVecB : List Nat := [115, 108, 105, 99, 101, 95, 102, 114, 111, 109, 95, 118, 101, 99, 95, 95]
-def sliceLenB : List Nat := [115, 108, 105, 99, 101, 95, 108, 101, 110, 95, 95]
-def vecClearB : List Nat := [118, 101, 99, 95, 99, 108, 101, 97, 114, 95, 95]
-def vecTruncB : List Nat := [118, 101, 99, 95, 116, 114, 117, 110, 99, 97, 116, 101, 95, 95]
-def vecReserveB : List Nat := [118, 101, 99, 95, 114, 101, 115, 101, 114, 118, 101, 95, 95]
-def vecShrinkB : List Nat :=
-  [118, 101, 99, 95, 115, 104, 114, 105, 110, 107, 95, 116, 111, 95, 102, 105, 116, 95, 95]
-/-- `vec_at__str` (exact): its result is raw text held in the Vec, a view
-    (`__view_vars`). -/
-def vecAtStrB : List Nat := vecAtB ++ strB
-example : [stringDataB, stringPushStrB, printlnB, sliceFromVecB, sliceLenB, vecClearB, vecTruncB,
-    vecReserveB, vecShrinkB, vecAtStrB] = ["string_data", "string_push_str", "nurl_println",
-    "slice_from_vec__", "slice_len__", "vec_clear__", "vec_truncate__", "vec_reserve__",
-    "vec_shrink_to_fit__", "vec_at__str"].map bytesOf := by decide +kernel
-
-/-- `nurl_println_int` (step 6). -/
-def printlnIntB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116]
-example : printlnIntB = bytesOf "nurl_println_int" ∧ intrinsicExact.contains printlnIntB := by decide +kernel
-
-/-- The runtime's calls that only read (AGORA-1059; `__rt_text_out`,
-    `__rt_num_out`, `__rt_text_cmp`): a text or a number written out, two
-    texts compared or searched, a text parsed, the allocation counters;
-    and the ones that answer fresh text (`nurl_str_int`, `nurl_str_cat3`,
-    `nurl_str_cat4`, `nurl_strdup`). -/
-def printB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116]
-def eprintB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116]
-def eprintlnB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110]
-def printIntB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 95, 105, 110, 116]
-def eprintIntB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 95, 105, 110, 116]
-def eprintlnIntB : List Nat := [110, 117, 114, 108, 95, 101, 112, 114, 105, 110, 116, 108, 110, 95, 105, 110, 116]
-def strEqB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 113]
-def strCmpB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 109, 112]
-def strStartsB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 115, 116, 97, 114, 116, 115]
-def strEndsB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 101, 110, 100, 115]
-def strFindB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 102, 105, 110, 100]
-def strToIntB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 116, 111, 95, 105, 110, 116]
-def freeCountB : List Nat := [110, 117, 114, 108, 95, 102, 114, 101, 101, 95, 99, 111, 117, 110, 116]
-def allocCountB : List Nat := [110, 117, 114, 108, 95, 97, 108, 108, 111, 99, 95, 99, 111, 117, 110, 116]
-def strIntB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 105, 110, 116]
-def strCat3B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51]
-def strCat4B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52]
-def strdupB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112]
-def textCmpB : List (List Nat) := [strEqB, strCmpB, strStartsB, strEndsB, strFindB]
-example : [printB, eprintB, eprintlnB, printIntB, eprintIntB, eprintlnIntB, strEqB, strCmpB,
-    strStartsB, strEndsB, strFindB, strToIntB, freeCountB, allocCountB, strIntB, strCat3B,
-    strCat4B, strdupB] = ["nurl_print", "nurl_eprint", "nurl_eprintln", "nurl_print_int",
-    "nurl_eprint_int", "nurl_eprintln_int", "nurl_str_eq", "nurl_str_cmp", "nurl_str_starts",
-    "nurl_str_ends", "nurl_str_find", "nurl_str_to_int", "nurl_free_count", "nurl_alloc_count",
-    "nurl_str_int", "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup"].map bytesOf ∧
-    [printB, eprintB, eprintlnB, printIntB, eprintIntB, eprintlnIntB, strEqB, strCmpB,
-      strStartsB, strEndsB, strFindB, strToIntB, freeCountB, allocCountB, strIntB, strCat3B,
-      strCat4B, strdupB].all (intrinsicExact.contains ·) := by decide +kernel
-
-/-! #### Channels (step 9)
-
-A `Channel T` (`%Channel__T`) is A2's lock share whose payload is its queue
-and its closed flag, `.lk (.prod (.vec T) .int)` (`__lean_ty`, A3.4); its
-calls are A2's constructs (`__intrinsic_`): `chan_new` a `lockNew` of a
-fresh queue and a 0 flag, `Channel_share` a `lockClone`, `chan_send` a
-`chanSend` (the value moves to the back of the queue), `chan_recv` and
-`chan_try_recv` a `chanRecv` (the head moves out, an owned option),
-`chan_close` a `chanClose`. -/
-
-def chanNewB : List Nat := [99, 104, 97, 110, 95, 110, 101, 119, 95, 95]
-def chanShareB : List Nat := [67, 104, 97, 110, 110, 101, 108, 95, 115, 104, 97, 114, 101, 95, 95]
-def chanSendB : List Nat := [99, 104, 97, 110, 95, 115, 101, 110, 100, 95, 95]
-def chanRecvB : List Nat := [99, 104, 97, 110, 95, 114, 101, 99, 118, 95, 95]
-def chanTryRecvB : List Nat := [99, 104, 97, 110, 95, 116, 114, 121, 95, 114, 101, 99, 118, 95, 95]
-def chanCloseB : List Nat := [99, 104, 97, 110, 95, 99, 108, 111, 115, 101, 95, 95]
-example : chanNewB = bytesOf "chan_new__" ∧ chanShareB = bytesOf "Channel_share__" ∧
-    chanSendB = bytesOf "chan_send__" ∧ chanRecvB = bytesOf "chan_recv__" ∧
-    chanTryRecvB = bytesOf "chan_try_recv__" ∧ chanCloseB = bytesOf "chan_close__" ∧
-    [chanNewB, chanShareB, chanSendB, chanRecvB, chanTryRecvB, chanCloseB].all intrinsicPrefix.contains := by
-  decide +kernel
+    simp only [intrinsicNameL, intrinsicExact, intrinsicPrefix, Bool.or_eq_true, List.any_eq_true,
+      List.mem_flatMap] at hL
+    unfold intrinsicName
+    rcases hL with ⟨p, ⟨e, he, hp⟩, hb⟩ | ⟨p, ⟨e, he, hp⟩, hb⟩
+    · rw [key e he p (List.mem_append_left _ hp) (prefixN_of_beq p _ hb)]
+      simp only [Bool.or_eq_true, List.any_eq_true]
+      exact Or.inl ⟨p, hp, hb⟩
+    · rw [key e he p (List.mem_append_right _ hp) hb]
+      simp only [Bool.or_eq_true, List.any_eq_true]
+      exact Or.inr ⟨p, hp, hb⟩
+  | false =>
+    unfold intrinsicName
+    cases hf : famOf (f % 4294967296) intrinsicFam with
+    | none => rfl
+    | some x =>
+      obtain ⟨e, he, hx⟩ := famOf_mem _ _ _ hf
+      subst hx
+      cases hc : (e.2.1.any (· == wordOf f) || e.2.2.any (prefixN · (wordOf f))) with
+      | false => simpa using hc
+      | true =>
+        exfalso
+        have : intrinsicNameL f = true := by
+          simp only [Bool.or_eq_true, List.any_eq_true] at hc
+          simp only [intrinsicNameL, intrinsicExact, intrinsicPrefix, Bool.or_eq_true,
+            List.any_eq_true, List.mem_flatMap]
+          rcases hc with ⟨p, hp, hb⟩ | ⟨p, hp, hb⟩
+          · exact Or.inl ⟨p, ⟨e, he, hp⟩, hb⟩
+          · exact Or.inr ⟨p, ⟨e, he, hp⟩, hb⟩
+        rw [hL] at this
+        cases this
 
 
 /-- Each is a name `intrinsicName` takes, so no function of the program is
@@ -2744,33 +2767,41 @@ def anyS (x0 : Option Nat) (rest : Stmt) : Stmt :=
   | none => rest
   | some x => .letv x (.expr .any) rest
 
-/-- A library call of the subset as A2's construct (`__intrinsic_`), into
-    `x0` (`none`: no variable), then `rest`: `vec_new` (`.new`), `vec_push`
-    (`.push`), `vec_len` and `string_len` (`.len`), `vec_free` and
-    `string_free` (`.free`), and of raw text `nurl_str_cat` and
-    `string_from` (a fresh buffer, each argument's read first),
-    `nurl_str_len` (its read), `vec_at` (`.at`). Step 5: `string_data` and
-    `slice_from_vec` (a view, `.view`), `slice_len` (`.slen`),
-    `nurl_println` (its read), and the changes through a borrow:
-    `vec_clear` and `vec_truncate` (`.edit … (.trunc i)`), `vec_reserve` and
-    `vec_shrink_to_fit` (a push that may move the buffer and a cut back to
-    its length), `string_push_str` (a push, then the read of the text).
-    AGORA-1059: the runtime's calls that only read are the reads they make
-    (`textOutP`, `numOutP`: a text's or a number's read; `textCmpB` and
-    `nurl_str_to_int`: each text's read, then any number; the counters: any
-    number), and `nurl_str_int`, `nurl_str_cat3`, `nurl_str_cat4` and
-    `nurl_strdup` a fresh buffer after their reads; their names are tested
-    after every other one's, so they cost the older calls nothing. The
-    element of a `Vec` is a number, or raw text held in it (`str`, a view:
-    a raw string pushed into it is viewed, `.view`). Any other library call
-    is outside the subset; so are the forms the translator lowers by
-    falling through to a call (`let x` of a `vec_push`). An argument it
-    reads may be a field (step 7, `rdF`): the field's bindings (`fpre`) are
-    bound around the whole construct (`__intrinsic`), outside the ones of an
-    index or a length operand (`pre`, `operandP`). -/
-def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+/-- A length read (`vec_len`, `string_len`: `.len`). -/
+def lenP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
-  let fb := wordOf f
+  match ops with
+  | [o0] => if o0 == kC then M.fail else do
+      let x ← xfS x0
+      let (fp, y) ← rdF c o0
+      pure (fp, .letv x (.expr (.len y)) rest)
+  | _ => M.fail
+
+/-- A buffer freed by hand (`vec_free`, `string_free`: `.free`). -/
+def freeP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  match ops, x0 with
+  | [o0], none => if o0 == kC then M.fail else do
+      let y ← rdS c o0
+      pure ([], seqS (.free y) rest)
+  | _, _ => M.fail
+
+/-- A view of the text or of the Vec's elements (`string_data`,
+    `slice_from_vec`: `.view`); `ok`: a slice of a Vec of numbers only (the
+    translator also slices a Vec of buffers), `string_data` always. -/
+def viewP (ok : Bool) (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  match ops with
+  | [o0] =>
+    if o0 == kC || !ok then M.fail else do
+      let x ← xfS x0
+      let (fp, y) ← rdF c o0
+      pure (fp, .letv x (.view y) rest)
+  | _ => M.fail
+
+/-- The `vec_…` calls (`intrP`). -/
+def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
   if prefixN vecNewB fb then
     match ops, elemTy (fb.drop 9) with
     | [], some el => do
@@ -2796,35 +2827,8 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
           | none => M.fail
       | none => M.fail
     | _, _ => M.fail
-  else if prefixN vecLenB fb || fb == stringLenB then
-    match ops with
-    | [o0] => if o0 == kC then M.fail else do
-        let x ← xfS x0
-        let (fp, y) ← rdF c o0
-        pure (fp, .letv x (.expr (.len y)) rest)
-    | _ => M.fail
-  else if prefixN vecFreeB fb || fb == stringFreeB then
-    match ops, x0 with
-    | [o0], none => if o0 == kC then M.fail else do
-        let y ← rdS c o0
-        pure ([], seqS (.free y) rest)
-    | _, _ => M.fail
-  else if fb == strCatB then
-    match ops with
-    | [o0, o1] => do
-      let x ← xfS x0
-      let (p0, st) ← readWrap c o0 (.letv x (.new .int) rest)
-      let (p1, st') ← readWrap c o1 st
-      pure (p0 ++ p1, st')
-    | _ => M.fail
-  else if fb == stringFromB then freshCopyP c ops x0 rest
-  else if fb == strLenB then
-    match ops with
-    | [o0] => if o0 == kC then M.fail else do
-        let x ← xfS x0
-        let (fp, e) ← readP c o0
-        pure (fp, .letv x (.expr e) rest)
-    | _ => M.fail
+  else if prefixN vecLenB fb then lenP c ops x0 rest
+  else if prefixN vecFreeB fb then freeP c ops x0 rest
   else if prefixN vecAtB fb then
     -- a bounds-checked read of an element, lent (`.at`)
     match ops with
@@ -2839,24 +2843,6 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
           let (fp, y) ← rdF c o0
           pure (fp, wrapPre pre (.letv x (.at y i) rest))
     | _ => M.fail
-  else if fb == stringDataB || prefixN sliceFromVecB fb then
-    -- a view of the text or of the Vec's elements (`.view`); a slice of a
-    -- Vec of numbers only (the translator also slices a Vec of buffers)
-    match ops with
-    | [o0] =>
-      if o0 == kC || (fb != stringDataB && !intTyB (fb.drop 16)) then M.fail else do
-        let x ← xfS x0
-        let (fp, y) ← rdF c o0
-        pure (fp, .letv x (.view y) rest)
-    | _ => M.fail
-  else if prefixN sliceLenB fb then
-    match ops with
-    | [o0] => if o0 == kC then M.fail else do
-        let x ← xfS x0
-        let (fp, y) ← rdF c o0
-        pure (fp, .letv x (.expr (.slen y)) rest)
-    | _ => M.fail
-  else if fb == printlnB then textOutP c ops x0 rest
   else if prefixN vecClearB fb || prefixN vecTruncB fb then
     -- the Vec changed through a borrow: its elements past the new length
     -- dropped; a `let x` of it is any number
@@ -2894,6 +2880,68 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
         pure (fp, wrapPre pre (seqS (.letv b (.borrow y) (.letv k (.expr (.len b))
           (.seq (.edit true b (.push cc)) (.edit true b (.trunc (.var k)))))) rest))
     | _, _ => M.fail
+  else M.fail
+
+/-- The `nurl_…` calls (`intrP`): the names the subset had first, then the
+    runtime's calls that only read (AGORA-1059), whose tests cost the older
+    names nothing. -/
+def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  if fb == strCatB then
+    match ops with
+    | [o0, o1] => do
+      let x ← xfS x0
+      let (p0, st) ← readWrap c o0 (.letv x (.new .int) rest)
+      let (p1, st') ← readWrap c o1 st
+      pure (p0 ++ p1, st')
+    | _ => M.fail
+  else if fb == strLenB then
+    match ops with
+    | [o0] => if o0 == kC then M.fail else do
+        let x ← xfS x0
+        let (fp, e) ← readP c o0
+        pure (fp, .letv x (.expr e) rest)
+    | _ => M.fail
+  else if fb == printlnB then textOutP c ops x0 rest
+  else if fb == printlnIntB then numOutP c ops x0 rest
+  else if fb == printB || fb == eprintB || fb == eprintlnB then textOutP c ops x0 rest
+  else if textCmpB.contains fb || fb == strToIntB then
+    -- it reads its text arguments, each read checked live, and answers a
+    -- number the model does not track
+    if ops.length != (if fb == strToIntB then 1 else 2) then M.fail
+    else readsWrap c ops (anyS x0 rest)
+  else if fb == strIntB then
+    -- a number's digits: a fresh string, the number read first
+    match ops with
+    | [o0] => do
+      let x ← xfS x0
+      if o0 == kC then pure ([], .letv x (.new .int) rest) else do
+        let y ← M.fresh
+        let e ← M.lift (operandE c o0)
+        pure ([], .letv y (.expr e) (.letv x (.new .int) rest))
+    | _ => M.fail
+  else if fb == printIntB || fb == eprintIntB || fb == eprintlnIntB then numOutP c ops x0 rest
+  else if fb == strCat3B || fb == strCat4B then
+    -- a fresh string from the ones it reads, each read checked live
+    if ops.length != (if fb == strCat3B then 3 else 4) then M.fail
+    else do
+      let x ← xfS x0
+      readsWrap c ops (.letv x (.new .int) rest)
+  else if fb == strdupB then freshCopyP c ops x0 rest
+  else if fb == freeCountB || fb == allocCountB then
+    -- the runtime's counters: a number the model does not track
+    match ops with
+    | [] => pure ([], anyS x0 rest)
+    | _ => M.fail
+  else M.fail
+
+/-- The `string_…` calls (`intrP`). -/
+def intrStringP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  if fb == stringLenB then lenP c ops x0 rest
+  else if fb == stringFreeB then freeP c ops x0 rest
+  else if fb == stringFromB then freshCopyP c ops x0 rest
+  else if fb == stringDataB then viewP true c ops x0 rest
   else if fb == stringPushStrB then
     -- the String grows through a borrow, then the text's bytes are read
     match ops, x0 with
@@ -2907,8 +2955,25 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
           let tt ← M.fresh
           pure (fp0 ++ fp1, seqS (.seq st (.letv tt (.expr e) .skip)) rest)
     | _, _ => M.fail
-  else if fb == printlnIntB then numOutP c ops x0 rest
-  else if prefixN chanNewB fb then
+  else M.fail
+
+/-- The `slice_…` calls (`intrP`). -/
+def intrSliceP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  if prefixN sliceFromVecB fb then viewP (intTyB (fb.drop 16)) c ops x0 rest
+  else if prefixN sliceLenB fb then
+    match ops with
+    | [o0] => if o0 == kC then M.fail else do
+        let x ← xfS x0
+        let (fp, y) ← rdF c o0
+        pure (fp, .letv x (.expr (.slen y)) rest)
+    | _ => M.fail
+  else M.fail
+
+/-- The `chan_…` calls (`intrP`, step 9). -/
+def intrChanP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  if prefixN chanNewB fb then
     -- (step 9) a lock block of a fresh queue and a 0 flag (A3.4)
     match ops with
     | [] => do
@@ -2919,14 +2984,6 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
       let el ← M.lift (chanElemB (fb.drop 10))
       pure ([], .letv q (.new el) (.letv k (.expr (.lit 0)) (.letv pp (.pair q k)
         (.letv x (.lockNew (.prod (.vec el) .int) pp) rest))))
-    | _ => M.fail
-  else if prefixN chanShareB fb then
-    -- a new share of the channel's lock block
-    match ops with
-    | [o0] => if o0 == kC then M.fail else do
-        let x ← xfS x0
-        let (fp, y) ← rdF c o0
-        pure (fp, .letv x (.lockClone y) rest)
     | _ => M.fail
   else if prefixN chanSendB fb then
     -- the value moves to the back of the queue (an untracked number a
@@ -2955,7 +3012,25 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
         let (fp, y) ← rdF c o0
         pure (fp, .letv x (.chanClose y) rest)
     | _ => M.fail
-  else if c.cl.thr && f == kSpawnW then
+  else M.fail
+
+/-- `Channel_share` (`intrP`, step 9). -/
+def intrShareP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  if prefixN chanShareB fb then
+    -- a new share of the channel's lock block
+    match ops with
+    | [o0] => if o0 == kC then M.fail else do
+        let x ← xfS x0
+        let (fp, y) ← rdF c o0
+        pure (fp, .letv x (.lockClone y) rest)
+    | _ => M.fail
+  else M.fail
+
+/-- `thread_spawn_owned` and `thread_join` (`intrP`, step 10). -/
+def intrThreadP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  if c.cl.thr && f == kSpawnW then
     -- (step 10) a spawn is a call of the closure code's spawn wrapper (A3
     -- runs a call of a spawned function as a new thread, the call's
     -- temporary set to 0); the closure moves to it (its `sink` parameter),
@@ -2986,37 +3061,44 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
       | none => pure ([], .letv u (.expr (.var y)) rest)
       | some x => pure ([], .letv u (.expr (.var y)) (.letv x (.expr .any) rest))
     | _ => M.fail
-  -- (AGORA-1059) the runtime's calls that only read, tested after every
-  -- name above, whose tests they add nothing to
-  else if fb == printB || fb == eprintB || fb == eprintlnB then textOutP c ops x0 rest
-  else if textCmpB.contains fb || fb == strToIntB then
-    -- it reads its text arguments, each read checked live, and answers a
-    -- number the model does not track
-    if ops.length != (if fb == strToIntB then 1 else 2) then M.fail
-    else readsWrap c ops (anyS x0 rest)
-  else if fb == strIntB then
-    -- a number's digits: a fresh string, the number read first
-    match ops with
-    | [o0] => do
-      let x ← xfS x0
-      if o0 == kC then pure ([], .letv x (.new .int) rest) else do
-        let y ← M.fresh
-        let e ← M.lift (operandE c o0)
-        pure ([], .letv y (.expr e) (.letv x (.new .int) rest))
-    | _ => M.fail
-  else if fb == printIntB || fb == eprintIntB || fb == eprintlnIntB then numOutP c ops x0 rest
-  else if fb == strCat3B || fb == strCat4B then
-    -- a fresh string from the ones it reads, each read checked live
-    if ops.length != (if fb == strCat3B then 3 else 4) then M.fail
-    else do
-      let x ← xfS x0
-      readsWrap c ops (.letv x (.new .int) rest)
-  else if fb == strdupB then freshCopyP c ops x0 rest
-  else if fb == freeCountB || fb == allocCountB then
-    -- the runtime's counters: a number the model does not track
-    match ops with
-    | [] => pure ([], anyS x0 rest)
-    | _ => M.fail
+  else M.fail
+
+/-- A library call of the subset as A2's construct (`__intrinsic_`), into
+    `x0` (`none`: no variable), then `rest`: `vec_new` (`.new`), `vec_push`
+    (`.push`), `vec_len` and `string_len` (`.len`), `vec_free` and
+    `string_free` (`.free`), and of raw text `nurl_str_cat` and
+    `string_from` (a fresh buffer, each argument's read first),
+    `nurl_str_len` (its read), `vec_at` (`.at`). Step 5: `string_data` and
+    `slice_from_vec` (a view, `.view`), `slice_len` (`.slen`),
+    `nurl_println` (its read), and the changes through a borrow:
+    `vec_clear` and `vec_truncate` (`.edit … (.trunc i)`), `vec_reserve` and
+    `vec_shrink_to_fit` (a push that may move the buffer and a cut back to
+    its length), `string_push_str` (a push, then the read of the text).
+    AGORA-1059: the runtime's calls that only read are the reads they make
+    (`textOutP`, `numOutP`: a text's or a number's read; `textCmpB` and
+    `nurl_str_to_int`: each text's read, then any number; the counters: any
+    number), and `nurl_str_int`, `nurl_str_cat3`, `nurl_str_cat4` and
+    `nurl_strdup` a fresh buffer after their reads; their names are tested
+    after every other one's, so they cost the older calls nothing. The
+    element of a `Vec` is a number, or raw text held in it (`str`, a view:
+    a raw string pushed into it is viewed, `.view`). Any other library call
+    is outside the subset; so are the forms the translator lowers by
+    falling through to a call (`let x` of a `vec_push`). An argument it
+    reads may be a field (step 7, `rdF`): the field's bindings (`fpre`) are
+    bound around the whole construct (`__intrinsic`), outside the ones of an
+    index or a length operand (`pre`, `operandP`). -/
+def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  -- the name's family first, by number (`intrinsicFam`'s keys, in its
+  -- order); its bytes are read against that family's names only
+  let k := f % 4294967296
+  if k == 0x5f636576 then intrVecP c (wordOf f) ops x0 rest
+  else if k == 0x6c72756e then intrNurlP c (wordOf f) ops x0 rest
+  else if k == 0x69727473 then intrStringP c (wordOf f) ops x0 rest
+  else if k == 0x63696c73 then intrSliceP c (wordOf f) ops x0 rest
+  else if k == 0x6e616863 then intrChanP c (wordOf f) ops x0 rest
+  else if k == 0x6e616843 then intrShareP c (wordOf f) ops x0 rest
+  else if k == 0x65726874 then intrThreadP c f ops x0 rest
   else M.fail
 
 def intrS (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt := do
