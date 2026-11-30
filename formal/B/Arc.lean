@@ -25,8 +25,11 @@ it is the specification, what each operation does as a whole. The runtime
 does a release in several atomic instructions with a decision between
 them, and other threads run between any two. `B/ArcSteps.lean` is the
 machine with those instructions as steps and the operations interleaved
-freely (a compare-and-swap loop is its round that succeeds: the rounds
-that fail, and the load before them, change nothing and decide nothing).
+freely (a compare-and-swap loop is the rounds that decide: a downgrade's
+round that succeeds; an upgrade's round that succeeds, `ArcStep.upYes`,
+or the load or failed round that finds the count zero and ends it with
+no handle, `ArcStep.upNo`. A round that only retries changes nothing and
+decides nothing).
 It proves the decision (`B.arc_sole`), that no instruction touches a freed
 block, and at most one drop and one free, for every interleaving. These
 are safety statements: a run may stop anywhere. Where no operation is in

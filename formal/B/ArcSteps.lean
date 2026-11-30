@@ -13,9 +13,15 @@ other threads run between any two of them. This file is the machine of one
 block with those instructions as steps, any number of threads, and the
 operations of `stdlib/std/arc.nu` interleaved freely. A step is an
 instruction that changes a word or decides what its operation does next.
-A compare-and-swap loop (`nurl_arc_downgrade`, the upgrade) is one step,
-its round that succeeds: the rounds that fail and the load before them
-change nothing and decide nothing, so they are not steps here.
+A compare-and-swap loop is modelled by the rounds that decide. In
+`nurl_arc_downgrade` that is the round that succeeds (`ArcStep.downgrade`):
+a round that fails, and the load before it, change nothing and decide
+nothing. The upgrade (`nurl_atomic_i64_inc_if_live`) decides twice over:
+its round that succeeds is `ArcStep.upYes`; a load, or a failed round,
+that finds the count zero ends the upgrade with no handle, and that
+decision is `ArcStep.upNo`, a step that changes nothing. Its other failed
+rounds, and the loads that find the count above zero, retry: they change
+nothing and decide nothing, so they are not steps here.
 
 * `nurl_arc_share` (`arc_clone`): one `fetch_add` on the count;
 * `nurl_arc_downgrade` (`arc_downgrade`): one compare-and-swap on the weak
