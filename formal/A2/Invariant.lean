@@ -431,7 +431,8 @@ theorem DataAtM.dataAt {m : Mem} {d : Nat} {n : Val} (h : DataAtM m d n) : DataA
 /-- A node a root's slot reaches directly: one at the top of its own tree, or
     one a handle it holds names (a borrowed struct is a bundle of handles),
     or (A3.1) a share at the top of a borrowed slot's value: through it the
-    slot reaches its block's payload.  A3.5's third cut: or a cell share at
+    slot reaches its block's payload (AGORA-1077: a lock share too, which a
+    lent lock share lands on).  A3.5's third cut: or a cell share at
     the top of a borrowed slot's value (a library's `in` handle), which a
     copy of the slot, or a field read out of it, lands on.  (AGORA-980: a
     view's node is one of memory, `DataAtM`: not a static literal's text.) -/
@@ -439,7 +440,7 @@ def RootNode (m : Mem) (r : Var) (n : Val) : Prop :=
   (∃ T, m.st r = some ⟨true, some T⟩ ∧ Top n T) ∨
   (∃ v c, m.st r = some ⟨false, some v⟩ ∧ Top (.href c) v ∧ NodeAt m c n) ∨
   (∃ v d o l, m.st r = some ⟨false, some v⟩ ∧ Top (.view d o l) v ∧ DataAtM m d n) ∨
-  (∃ v k q, m.st r = some ⟨false, some v⟩ ∧ Top (.arc k q) v ∧ n = .arc k q) ∨
+  (∃ v k q, m.st r = some ⟨false, some v⟩ ∧ Top (Val.share k q) v ∧ n = Val.share k q) ∨
   (∃ v k, m.st r = some ⟨false, some v⟩ ∧ Top (.cell k) v ∧ n = .cell k)
 
 /-- A3.1: a root that reaches memory: an owned slot (its tree, if it still
@@ -617,11 +618,15 @@ inductive ValOK (m : Mem) : Ty → Val → List Dep → List Dep → Prop
       ArcBlk (m.blk k) (.rguard u) p → WFv (.prod (.lk u) u) p → (Ty.prod (.lk u) u).holdsView = false →
       (∃ dep ∈ P, ArcLanded m dep (.arc k p)) →
       ValOK m (.rguard u) (.arc k p) P H
-  /-- A3.2: a lock share lent: its block is a lock block of its type.  No
-      one borrows into a lock's payload, so it lands through nothing; the
-      sweep keeps the block while a slot holds the share. -/
+  /-- A3.2: a lock share lent: its block is a lock block of its type, and
+      (AGORA-1077) the share lands through a dependency, as an `arc` share
+      does: in a tree its root reaches, or in a payload through a share.  No
+      one borrows into a lock's payload, but the share itself is lent out of
+      an owner, which the landing names: a live borrow of a lock has an owned
+      share behind it, so the runtime's count of the block is above zero. -/
   | lk {t : Ty} {k : Nat} {P H : List Dep} :
-      (∃ o, m.blk k = some ⟨t, .lock, o⟩) → ValOK m (.lk t) (.lk k) P H
+      (∃ o, m.blk k = some ⟨t, .lock, o⟩) → (∃ dep ∈ P, ArcLanded m dep (.lk k)) →
+      ValOK m (.lk t) (.lk k) P H
   /-- A3.5: a cell share lent: as a lock share, its block is a lock block of
       its type (A3.5's third cut: a lent cell share is the share, `lendOf`;
       the sweep keeps the block while a slot holds it), and it lands through

@@ -302,8 +302,8 @@ theorem Landed.home {m : Mem} {dep : Dep} {t : Ty} {c d : Nat} {es : List Val}
       · exact Or.inl ⟨x, T, hT, hs.trans hsT⟩
       · exact Or.inr ⟨k, bl, hk, hs.trans hsb⟩
     · rcases hs.cases' with h | ⟨e, hc, _⟩
-      · cases h
-      · cases hc
+      · scases h
+      · scases hc
     · rcases hs.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
@@ -1066,7 +1066,7 @@ theorem Hollow.noMem {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {r : Var} (h : Hollow
         obtain ⟨dep, hd, _, hla⟩ := valOK_view hi.heap hn hok ht
         exact key dep hd hla.notName hla.rootMem
       · rw [hw] at hv; cases hv
-        obtain ⟨dep, hd, hla⟩ := valOK_arc hok ht
+        obtain ⟨dep, hd, hla⟩ := valOK_share hok ht
         exact key dep hd hla.notName hla.rootMem
       · rw [hw] at hv; cases hv
         obtain ⟨dep, hd, hla⟩ := valOK_cell hok ht
@@ -1218,14 +1218,14 @@ theorem MInv.root_namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (ha
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
-          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; cases h))).elim
+          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; scases h))).elim
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
         (Or.inr (Or.inr (Or.inl ⟨w', d', o', l', hc', ht', hda⟩))) (by
-          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; cases h))).elim
+          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; scases h))).elim
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
-      · cases h
-      · cases hc
+      · scases h
+      · scases hc
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
@@ -1298,14 +1298,14 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
-          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; cases h))).elim
+          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; scases h))).elim
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
         (Or.inr (Or.inr (Or.inl ⟨w', d', o', l', hc', ht', hda⟩))) (by
-          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; cases h))).elim
+          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; scases h))).elim
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
-      · cases h
-      · cases hc
+      · scases h
+      · scases hc
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
@@ -1366,14 +1366,14 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
-          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; cases h))).elim
+          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; scases h))).elim
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
         (Or.inr (Or.inr (Or.inl ⟨w', d', o', l', hc', ht', hda⟩))) (by
-          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; cases h))).elim
+          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; scases h))).elim
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
-      · cases h
-      · cases hc
+      · scases h
+      · scases hc
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
@@ -1436,14 +1436,14 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
-          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; cases h))).elim
+          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; scases h))).elim
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
         (Or.inr (Or.inr (Or.inl ⟨w', d', o', l', hc', ht', hda⟩))) (by
-          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; cases h))).elim
+          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; scases h))).elim
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
-      · cases h
-      · cases hc
+      · scases h
+      · scases hc
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc

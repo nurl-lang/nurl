@@ -2956,7 +2956,7 @@ theorem viewAt_not_in {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   · exact hne (owned_unique hi.heap hown hT (hN.trans htop.sub) hsub (i := d) (by simp [Val.head])
       (by simp [Val.head])).1
   rotate_left 2
-  · cases hN
+  · scases hN
   · cases hN
   all_goals
     obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slot dep.root Er hEr
@@ -2970,7 +2970,7 @@ theorem viewAt_not_in {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       | bor => rw [hme] at hroot; simp [Mode.isRoot] at hroot
   · rcases rootb_anchor hi hanch dep.root Er n0 hEr hrb
       (Or.inr (Or.inl ⟨w1, c1, hc, ht1, hnode⟩))
-      (by obtain ⟨_, _, _, h⟩ := hnode.eq; rw [h]; intro _ _ h'; cases h') with
+      (by obtain ⟨_, _, _, h⟩ := hnode.eq; rw [h]; intro _ _ h'; scases h') with
       ⟨o', T', hoF, hoT, hsT⟩ | ⟨k, bl, hk, hsP⟩
     · have := (owned_unique hi.heap hoT hT (hN.trans hsT) hsub (i := d) (by simp [Val.head])
         (by simp [Val.head])).1
@@ -2979,7 +2979,7 @@ theorem viewAt_not_in {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
         (by simp [Val.head])
   · rcases rootb_anchor hi hanch dep.root Er n0 hEr hrb
       (Or.inr (Or.inr (Or.inl ⟨w1, d1, o1, l1, hc, ht1, hdata⟩)))
-      (by obtain ⟨_, _, _, h⟩ := hdata.eq; rw [h]; intro _ _ h'; cases h') with
+      (by obtain ⟨_, _, _, h⟩ := hdata.eq; rw [h]; intro _ _ h'; scases h') with
       ⟨o', T', hoF, hoT, hsT⟩ | ⟨k, bl, hk, hsP⟩
     · have := (owned_unique hi.heap hoT hT (hN.trans hsT) hsub (i := d) (by simp [Val.head])
         (by simp [Val.head])).1
@@ -3298,7 +3298,7 @@ theorem mem_reroot {p : Var} {D ds : List Dep} {dep : Dep} (h : dep ∈ reroot p
 /-- What `p`'s slot reaches is reached through `p`'s own dependencies. -/
 theorem rootb_lands {m : Mem} (hh : HeapOK m) {p : Var} {E : Entry} {w : Val}
     (hp : m.st p = some ⟨false, some w⟩) (hok : ValOK m E.ty w E.path E.held) {n0 : Val}
-    (hr : RootNode m p n0) (hn0 : ∀ k q, n0 ≠ .arc k q) : ∃ d' ∈ E.path ++ E.held, Landed m d' n0 :=
+    (hr : RootNode m p n0) (hn0 : ∀ k q, n0 ≠ Val.share k q) : ∃ d' ∈ E.path ++ E.held, Landed m d' n0 :=
   bor_lands hh hp hok hr hn0
 
 theorem NamesIn.reroot {T : Val} {H : List Dep} (h : NamesIn T H) {p : Var} (D : List Dep)
@@ -3333,11 +3333,11 @@ theorem lands_notName {k : Kind} {n n0 : Val} (h : Lands k n n0) : k.isName = fa
     reaches memory (`RootMem`: a handle or a share at the top of its value),
     and a share composed with anything is a share. -/
 theorem reroot_landed (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩)
-    (hok : ValOK m Ep.ty w Ep.path Ep.held) {k : Kind} {n : Val} (hn : ∀ k q, n ≠ .arc k q)
+    (hok : ValOK m Ep.ty w Ep.path Ep.held) {k : Kind} {n : Val} (hn : ∀ k q, n ≠ Val.share k q)
     (hla : Landed m ⟨p, k⟩ n) :
     ∃ d' ∈ Ep.path ++ Ep.held, d'.kind.isName = false ∧ Landed m ⟨d'.root, comp d'.kind k⟩ n := by
   rcases hla with ⟨n0, hr, hl⟩ | ⟨hk, hro, hin⟩
-  · have hn0 : ∀ k q, n0 ≠ .arc k q := fun k q h => hn k q (lands_arc (h ▸ hl))
+  · have hn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => hn k q (lands_share (h ▸ hl))
     obtain ⟨d', hd', hla1⟩ := rootb_lands hh hp hok hr hn0
     exact ⟨d', hd', hla1.notName, hla1.comp hl⟩
   · simp only at hk; subst hk
@@ -3383,13 +3383,13 @@ theorem reroot_cellLanded (hh : HeapOK m) (hp : m.st p = some ⟨false, some w�
     · rw [hp] at h; cases h
     · obtain ⟨_, _, _, h⟩ := hn.eq; cases h
     · obtain ⟨_, _, _, h⟩ := hn.eq; cases h
-    · cases he
+    · scases he
     · rw [hp] at hc; cases hc; cases he
       obtain ⟨d', hd', hla1⟩ := valOK_cell hok ht
       obtain ⟨n1, hr1, hl1⟩ := hla1
       exact ⟨d', hd', CellLanded.notName ⟨n1, hr1, hl1⟩, n1, hr1, lands_comp' hl1 hl⟩
-  · have hn0 : ∀ k q, n0 ≠ .arc k q := fun k q h => by
-      subst h; have := lands_arc hl; cases this
+  · have hn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => by
+      subst h; have := lands_share hl; scases this
     obtain ⟨d', hd', hla1⟩ := rootb_lands hh hp hok hr hn0
     exact ⟨d', hd', hla1.notName, CellLanded.of_landed (hla1.comp hl) (hpc c)⟩
 
@@ -3404,7 +3404,7 @@ theorem reroot_vkeep (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩)
   by_cases hrp : dep.root = p
   · obtain ⟨r, k⟩ := dep
     simp only at hrp hk; subst hrp
-    obtain ⟨d', hd', hnm, hla1⟩ := reroot_landed hh hp hok (by intro _ _ h; cases h) hla
+    obtain ⟨d', hd', hnm, hla1⟩ := reroot_landed hh hp hok (by intro _ _ h; scases h) hla
     have hdD := hDm d' hd' hnm
     exact ⟨⟨d'.root, comp d'.kind k⟩, mem_reroot_of_eq hd hdD, c, es, comp_ne_self hk,
       hla1.keep (rootKeep_rmbor hp (hlt d' hdD)) (BlkLe.refl _), hlen, hw⟩
@@ -3456,7 +3456,16 @@ theorem reroot_valOK_gen (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩
       have hdD := hDm d' hd' hnm
       exact .rguard h hw hv ⟨_, mem_reroot_of_eq hd hdD, hla1.keep (rootKeep_rmbor hp (hlt d' hdD))⟩
     · exact .rguard h hw hv ⟨dep, mem_reroot_of_ne hd hrp, hla.keep (rootKeep_rmbor hp hrp)⟩
-  | lk h => intro _ _ _ _ _; exact .lk h
+  | lk h hl =>
+    intro D hDs hDm hlt _
+    obtain ⟨dep, hd, hla⟩ := hl
+    by_cases hrp : dep.root = p
+    · obtain ⟨r, k⟩ := dep
+      simp only at hrp; subst hrp
+      obtain ⟨d', hd', hnm, hla1⟩ := reroot_arcLanded hh hp hok hla
+      have hdD := hDm d' hd' hnm
+      exact .lk h ⟨_, mem_reroot_of_eq hd hdD, hla1.keep (rootKeep_rmbor hp (hlt d' hdD))⟩
+    · exact .lk h ⟨dep, mem_reroot_of_ne hd hrp, hla.keep (rootKeep_rmbor hp hrp)⟩
   | sview h => intro _ _ _ _ _; exact .sview (h.of_blk rfl)
   | cell h hl =>
     intro D hDs hDm hlt _
@@ -3509,7 +3518,7 @@ theorem reroot_valOK_gen (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩
     by_cases hrp : dep.root = p
     · obtain ⟨r, k⟩ := dep
       simp only at hrp; subst hrp
-      obtain ⟨d', hd', hnm, hla1⟩ := reroot_landed hh hp hok (by intro _ _ h; cases h) hla
+      obtain ⟨d', hd', hnm, hla1⟩ := reroot_landed hh hp hok (by intro _ _ h; scases h) hla
       have hdD := hDm d' hd' hnm
       exact .href ⟨⟨d'.root, comp d'.kind k⟩, mem_reroot_of_eq hd hdD, d, es,
         hla1.keep (rootKeep_rmbor hp (hlt d' hdD)) (BlkLe.refl _), hw, hvs', hns',
