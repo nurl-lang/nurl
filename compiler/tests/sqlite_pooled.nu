@@ -63,9 +63,20 @@ $ `stdlib/std/fs.nu`
     }
 }
 
+// The database file at `path`, made with an ordinary connection.
+@ make_file s path → v {
+    ?? ( sqlite_open path ) { T db → { : !i SqliteErr _c ( sqlite_exec db `CREATE TABLE IF NOT EXISTS f (a)` ) } F _ → {} }
+}
+
 @ main → i {
     : String p ( tmp_path `nurl_sqlite_pooled_test.db` )
     : !v IoErr _r0 ( file_delete ( string_data p ) )
+    ( sqlite_pool_close_all )
+
+    // A file the open itself makes is not pooled: its identity before the
+    // open cannot be checked.
+    ( show `made, on a file the open made` ( make_temp ( string_data p ) `` ) )
+    ( show_i `that connection was not pooled (0)` ( temp_x ( string_data p ) ) )
     ( sqlite_pool_close_all )
 
     ( show `made` ( make_temp ( string_data p ) `` ) )
@@ -85,8 +96,12 @@ $ `stdlib/std/fs.nu`
     : String q ( tmp_path `nurl_sqlite_pooled_other.db` )
     : !v IoErr _dq ( file_delete ( string_data q ) )
     ?? ( sqlite_open ( string_data q ) ) { T dbq → { : !i SqliteErr _cq ( sqlite_exec dbq `CREATE TABLE y (b)` ) } F _ → {} }
-    : !v IoErr _rn ( fs_rename ( string_data q ) ( string_data p ) )
-    ( show_i `a file renamed over the path: a new connection (0)` ( temp_x ( string_data p ) ) )
+    // (Windows refuses to rename over a file a connection holds open: that
+    // is said as such, never read as a connection's answer.)
+    ?? ( fs_rename ( string_data q ) ( string_data p ) ) {
+        T _ → { ( show_i `a file renamed over the path: a new connection (0)` ( temp_x ( string_data p ) ) ) }
+        F _ → { ( nurl_print `a file renamed over the path: the rename was refused\n` ) }
+    }
 
     ( show `:memory: made` ( make_temp `:memory:` `` ) )
     ( show_i `:memory: is never pooled (0)` ( temp_x `:memory:` ) )
@@ -97,11 +112,13 @@ $ `stdlib/std/fs.nu`
     ?? ( env_cwd ) {
         T home → {
             : !v IoErr _c1 ( env_chdir ( string_data ( env_temp_dir ) ) )
+            ( make_file `nurl_sqlite_pooled_rel.db` )
             ( show `relative made` ( make_temp `nurl_sqlite_pooled_rel.db` `` ) )
             ( show_i `the same name, the same directory: reused (1)` ( temp_x `nurl_sqlite_pooled_rel.db` ) )
             : String sub ( tmp_path `nurl_sqlite_pooled_dir` )
             : !v IoErr _m ( dir_create ( string_data sub ) )
             : !v IoErr _c2 ( env_chdir ( string_data sub ) )
+            ( make_file `nurl_sqlite_pooled_rel.db` )
             ( show_i `the same name after a chdir: another file (0)` ( temp_x `nurl_sqlite_pooled_rel.db` ) )
             ( sqlite_pool_close_all )
             : !v IoErr _d1 ( file_delete `nurl_sqlite_pooled_rel.db` )

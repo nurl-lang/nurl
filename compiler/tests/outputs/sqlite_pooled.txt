@@ -2,6 +2,8 @@ COMPILE OK
 LINK OK
 EXIT 0
 OUTPUT
+made, on a file the open made: yes
+that connection was not pooled (0): 0
 made: yes
 the next open gets the same connection (1): 1
 after close_all a new one (0): 0

@@ -898,12 +898,13 @@ $ `stdlib/core/box.nu`
     ?? ( sqlite_open_v2 abs | | SQLITE_OPEN_READWRITE SQLITE_OPEN_CREATE SQLITE_OPEN_FULLMUTEX ) {
         F e → { ^ @ !Database SqliteErr { F e } }
         T d → {
-            // Kept under the file it opened: the one stat'ed after the open,
-            // when the name meant it before the open too (or nothing, a file
-            // this open made). A file replaced in between: not pooled.
+            // Kept under the file it opened only when that is verified: the
+            // name meant the same file before the open and after it. A file
+            // this open made, or one replaced in between, is not pooled (an
+            // open after this one finds it there and is).
             : s after ( nurl_dbpool_key abs )
             : *DbState h ( __db_state d )
-            ? | == 0 ( nurl_str_len before ) != 0 ( nurl_str_eq before after ) { = . h pool ( string_from after ) } {}
+            ? & > ( nurl_str_len before ) 0 != 0 ( nurl_str_eq before after ) { = . h pool ( string_from after ) } {}
             ^ @ !Database SqliteErr { T d }
         }
     }
