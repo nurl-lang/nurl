@@ -6,7 +6,7 @@ import type { Node } from 'fumadocs-core/page-tree';
 import { source } from './source';
 import { benchmarkStats } from './benchmark-stats.generated';
 import { nurlVersion, releaseFacts } from './release-facts.generated';
-import { addExample, features, fizzBuzzExample, packages, projects, tagline } from './home-content';
+import { addExample, features, fizzBuzzExample, packages, projects, sponsors, tagline } from './home-content';
 import { mcpUrl, playgroundUrl, registryUrl, repoUrl, siteUrl } from './shared';
 import targetFacts from '@/site-facts.json';
 
@@ -94,6 +94,8 @@ export function homeMarkdown(): string {
 ${tagline}
 
 Version ${nurlVersion} · [Docs](${siteUrl}/docs.md) · [Playground](${playgroundUrl}) · [GitHub](${repoUrl}) · [Package registry](${registryUrl})
+
+Sponsored by ${sponsors.map(({ name, href }) => `[${name}](${href})`).join(', ')}.
 
 ${facts}
 
