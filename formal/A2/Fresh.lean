@@ -64,7 +64,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     have hx1 : Γ1 x = none := by
       have := (hr.domMode).1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
     exact FreshOK.exitScope (ih hks (h1.bind hx1 (fun _ _ hb _ => by simp [Entry.arm, hmo] at hb))) x
-  | @letcall _ Γ Γ1 Δ F x f args k E hks hx _ hc _ _ _ ih =>
+  | @letcall _ Γ Γ1 Δ F x f args k E hks hx _ hc _ _ _ _ ih =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hc.freshOK h
     have hx1 : Γ1 x = none := by
@@ -76,7 +76,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     have hx1 : Γ1 x = none := by
       have := (hc.domMode).1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
     exact FreshOK.exitScope (ih hks (h1.bind hx1 hE)) x
-  | @callc _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig hks hx _ hc htc _ _ _ _ hcT _ _ _ _ ih =>
+  | @callc _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig hks hx _ hc htc _ _ _ _ hcT _ _ _ _ _ ih =>
     intro _ h
     obtain ⟨h1, _, _⟩ := hcT.freshOK h
     have hx1 : Γ1 x = none := by
@@ -84,7 +84,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     have hEf : E.fresh = false := by
       obtain ⟨_, _, _, _, _, _, hE, _, _⟩ := hcT; rw [hE]; rfl
     exact FreshOK.exitScope (ih hks (h1.bind hx1 (FreshE.of_fresh (by rw [recvRes_fresh]; exact hEf)))) x
-  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ ih =>
+  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ ih =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hcT.freshOK (h.kill _ _ _)
     have hx1 : Γ1 x = none := by

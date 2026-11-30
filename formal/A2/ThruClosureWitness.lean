@@ -401,7 +401,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
   let EC : Entry := ⟨CT, .own, true, [], [] ++ capDeps [], false, false, false, false⟩
   have hpack : RhsT K1 [] (.pack [1] .int [0] 0 []) EC K1 :=
     RhsT.pack (q := .any) (Ey := intE) (by simp [K1, A2.setE]) rfl rfl PushArg.int
-      ⟨List.nodup_nil, fun _ h => by cases h⟩ (Cross.fits_any _ _ rfl)
+      ⟨⟨List.nodup_nil, fun _ h => by cases h⟩, fun _ h => by cases h⟩ (Cross.fits_any _ _ rfl)
   let K2 : Ctx := A2.setE K1 1 EC
   have hK2 : NoRootb K2 := hK1.setE (by simp [EC])
   have h21 : K2 1 = some EC := by simp [K2, A2.setE]

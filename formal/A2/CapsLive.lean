@@ -295,7 +295,7 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
         · exact absurd (by simp only [Rhs.vars, List.mem_cons, List.mem_map]; exact Or.inr ⟨q, hq, hqw⟩) hw
         -- (a frame variable is captured `inout` by no package: `CapsOK`)
         · obtain ⟨_, _, _, _, _, _, _, hmode⟩ := hcs.2 q hq
-          rcases hmode with ⟨h, _⟩ | ⟨_, _, _, _, _, _, hnF, _⟩
+          rcases hmode with ⟨h, _⟩ | ⟨_, _, _, _, _, hnF, _⟩
           · exact h
           · exact absurd (hqw ▸ hwF) hnF
       · cases hc with | pkg => exact h.val hy hl hs1
@@ -1582,7 +1582,7 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         · exact absurd (by simp only [Rhs.vars, List.mem_cons, List.mem_map]; exact Or.inr ⟨q, hq, hqw⟩) hw
         -- (a frame variable is captured `inout` by no package: `CapsOK`)
         · obtain ⟨_, _, _, _, _, _, _, hmode⟩ := hcs.2 q hq
-          rcases hmode with ⟨h, _⟩ | ⟨_, _, _, _, _, _, hnF, _⟩
+          rcases hmode with ⟨h, _⟩ | ⟨_, _, _, _, _, hnF, _⟩
           · exact h
           · exact absurd (hqw ▸ hwF) hnF
       · cases hc with | pkg => exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) hs1).1

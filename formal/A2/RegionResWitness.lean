@@ -88,7 +88,7 @@ theorem noPin_sig (y : Var) : NoPin (sigCtx idv) y := fun p E hp hm =>
 
 theorem body_typed : StmtT P .none (sigCtx idv) [] idv.body D1 :=
   StmtT.assign (Ex := R1) (E := Er) (by rw [sig_eq]; rfl) (by simp) (Or.inl ⟨rfl, rfl⟩)
-    (RhsT.moveOwn (by rw [sig_eq]; rfl) rfl rfl List.not_mem_nil (noPin_sig 0)
+    (RhsT.moveOwn (by rw [sig_eq]; rfl) rfl (Or.inl rfl) List.not_mem_nil (noPin_sig 0)
       (DtorSafe.of_none (fun v E h => (sig_flags v E h).1) _ _ _))
     rfl (by simp [Er, E0, roots, Entry.vdeps, Mode.ownSlot]) rfl
     (noPin_sig 1) (DtorSafe.of_none G1_dtor _ _ _) rfl

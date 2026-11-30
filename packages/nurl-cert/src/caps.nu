@@ -36,10 +36,10 @@ $ `coreir.nu`
 
 // The classes a claim names, in the order a sentence lists them. `compute`
 // and `mem` are not among them: they stay inside the process.
-: s CAPS_DOORS `stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd proc.exec proc.signal sys.info env args clock random thread device exit panic ffi.unknown`
+: s CAPS_DOORS `stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd fd.std proc.exec proc.signal sys.info env args clock random thread device exit panic ffi.unknown`
 
 // The classes a row of the table may name.
-: s CAPS_CLASSES `compute mem stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd proc.exec proc.signal sys.info env args clock random thread device exit panic`
+: s CAPS_CLASSES `compute mem stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd fd.std proc.exec proc.signal sys.info env args clock random thread device exit panic`
 
 @ cert_caps_door s c → b {
     : ( Vec String ) ds ( string_split ( string_from CAPS_DOORS ) ` ` )
@@ -64,6 +64,7 @@ $ `coreir.nu`
     ? ( nc_is ( string_from c ) `net.dns` ) { ^ `resolve host names` } {}
     ? ( nc_is ( string_from c ) `net.io` ) { ^ `use network connections it holds` } {}
     ? ( nc_is ( string_from c ) `fd` ) { ^ `read or write descriptors it holds` } {}
+    ? ( nc_is ( string_from c ) `fd.std` ) { ^ `read or write a descriptor by its number, standard input, output and error among them` } {}
     ? ( nc_is ( string_from c ) `proc.exec` ) { ^ `start other programs` } {}
     ? ( nc_is ( string_from c ) `proc.signal` ) { ^ `send or handle signals` } {}
     ? ( nc_is ( string_from c ) `sys.info` ) { ^ `read facts about the host, its users or other processes` } {}
@@ -90,6 +91,7 @@ $ `coreir.nu`
     ? ( nc_is ( string_from c ) `net.dns` ) { ^ `selvittää nimiä` } {}
     ? ( nc_is ( string_from c ) `net.io` ) { ^ `käyttää hallussaan olevia verkkoyhteyksiä` } {}
     ? ( nc_is ( string_from c ) `fd` ) { ^ `lukea tai kirjoittaa hallussaan olevia kuvaajia` } {}
+    ? ( nc_is ( string_from c ) `fd.std` ) { ^ `lukea tai kirjoittaa kuvaajaa sen numerolla, myös vakiosyötettä, -tulostetta ja -virhettä` } {}
     ? ( nc_is ( string_from c ) `proc.exec` ) { ^ `käynnistää muita ohjelmia` } {}
     ? ( nc_is ( string_from c ) `proc.signal` ) { ^ `lähettää tai käsitellä signaaleja` } {}
     ? ( nc_is ( string_from c ) `sys.info` ) { ^ `lukea tietoja koneesta, sen käyttäjistä tai muista prosesseista` } {}
@@ -105,13 +107,20 @@ $ `coreir.nu`
 }
 
 // The claim's sentence: what it can do, then what it never does, every
-// class of CAPS_DOORS in one of the two (ffi.unknown, fd and net.io only in
-// the first: their absence says nothing a reader needs).  A program that
-// reaches an unclassed runtime function (ffi.unknown) gets no "never": that
-// function could do anything, so the sentence says its effects outside its
-// memory are not bounded.
+// class of CAPS_DOORS in one of the two (ffi.unknown, fd, fd.std and net.io
+// only in the first: their absence says nothing a reader needs).  A program
+// that reaches an unclassed runtime function (ffi.unknown) gets no "never":
+// that function could do anything, so the sentence says its effects outside
+// its memory are not bounded.  A program that reaches a function taking a
+// descriptor by its number (fd.std) gets no "never" of standard input,
+// output or error: the number may be 0, 1 or 2 (AGORA-1068).
 @ __cp_never_listed s c → b {
-    ^ ! | | ( nc_is ( string_from c ) `ffi.unknown` ) ( nc_is ( string_from c ) `fd` ) ( nc_is ( string_from c ) `net.io` )
+    ^ ! | | | ( nc_is ( string_from c ) `ffi.unknown` ) ( nc_is ( string_from c ) `fd` ) ( nc_is ( string_from c ) `fd.std` ) ( nc_is ( string_from c ) `net.io` )
+}
+
+// A class a descriptor the process was started with reaches.
+@ __cp_std_door s c → b {
+    ^ | | ( nc_is ( string_from c ) `stdio.in` ) ( nc_is ( string_from c ) `stdio.out` ) ( nc_is ( string_from c ) `stdio.err` )
 }
 
 @ __cp_in String x ( Vec String ) v → b {
@@ -129,6 +138,7 @@ $ `coreir.nu`
     : i n ( vec_len [String] ds )
     : String can ( string_new )
     : String never ( string_new )
+    : b by_number ( __cp_in ( string_from `fd.std` ) cls )
     : ~ i k 0
     ~ < k n {
         : String d ( string_clone ( vec_at [String] ds k ) )
@@ -137,7 +147,7 @@ $ `coreir.nu`
             ? > ( string_len can ) 0 { ( string_push_str can `; ` ) } {}
             ( string_push_str can ph )
         } {
-            ? ( __cp_never_listed ( string_data d ) ) {
+            ? & ( __cp_never_listed ( string_data d ) ) ! & by_number ( __cp_std_door ( string_data d ) ) {
                 ? > ( string_len never ) 0 { ( string_push_str never `; ` ) } {}
                 ( string_push_str never ph )
             } {}
@@ -195,11 +205,30 @@ $ `coreir.nu`
     String cls
 }
 
-// stdlib/caps.tsv: `symbol<TAB>class<TAB>note` lines, `#` comments. A
+// Is `line` one of the lines of `text`?
+@ nc_contains_line s text s line → b {
+    : ( Vec String ) ls ( nc_lines text )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ? ( nc_is ( string_trim ( vec_at [String] ls k ) ) line ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// stdlib/caps.tsv: `symbol<TAB>class<TAB>note` lines, `#` comments, one of
+// them `# table-version 2`. A
 // symbol ending in `*` is a prefix (a family of the compiler's own
 // built-ins). A row whose class is not one of CAPS_CLASSES is an error.
 @ cert_caps_table String text → !( Vec CapRow ) String {
     : ( Vec CapRow ) out ( vec_new [CapRow] )
+    // (its version: 2 has `fd.std`; a table from before classed a
+    // descriptor taken by its number `fd`, and a claim made with it said
+    // "never" of the standard streams, AGORA-1068)
+    ? ! ( nc_contains_line ( string_data text ) `# table-version 2` ) {
+        ^ @ !( Vec CapRow ) String { F ( string_from `caps.tsv: no "# table-version 2" line: a table from before fd.std (AGORA-1068); use the standard library this nurl-cert is built with` ) }
+    } {}
     : ( Vec String ) cs ( string_split ( string_from CAPS_CLASSES ) ` ` )
     : ( Vec String ) ls ( nc_lines ( string_data text ) )
     : i n ( vec_len [String] ls )

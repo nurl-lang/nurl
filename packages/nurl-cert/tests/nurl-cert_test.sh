@@ -672,6 +672,8 @@ lib_case stmt_v_kind_9 false "$LF" "$LV" "v 0 9 0 0 1" "endfn" "${MAIN[@]}"
 lib_case flags_x false "$LF" "v${T}0${T}0${T}0${T}x${T}1${T}-1${T}x${T}i64" "endfn" "${MAIN[@]}"
 lib_case v_short false "$LF" "v${T}0${T}0${T}0${T}0" "endfn" "${MAIN[@]}"
 lib_case np_empty false "fn${T}libf${T}i64${T}${T}1${T}stdlib/core/x.nu${T}0${T}" "$LV" "endfn" "${MAIN[@]}"
+lib_case fn_flags_x true "fn${T}libf${T}i64${T}1${T}1${T}stdlib/core/x.nu${T}x${T}" "$LV" "ret v0" "endfn" "${MAIN[@]}"
+lib_case fn_flags_none true "fn${T}libf${T}i64${T}1${T}1${T}stdlib/core/x.nu" "$LV" "ret v0" "endfn" "${MAIN[@]}"
 lib_case nested false "$LF" "$LV" "fn${T}q${T}i64${T}0${T}1${T}q.nu${T}0${T}" "endfn" "${MAIN[@]}"
 lib_case in_main false "${MAIN[0]}" "$LF" "$LV" "endfn" "ret c" "endfn"
 lib_case unclosed false "${MAIN[@]}" "$LF" "$LV" "ret v0"
@@ -679,8 +681,8 @@ if grep -q "$(python3 -c 'print("0x1" + b"libf"[::-1].hex())')" "$TMP/l_clean.wo
 else ok "a library function the reader reads is left out of the words"; fi
 have=$(cd "$ROOT/formal" && lake env lean "$TMP/l.lean" 2>&1); lrc=$?
 nl=$(printf '%s\n' "$have" | awk 'NF == 4 && $2 == $3 && $3 == $4' | wc -l)
-if [ "$lrc" = 0 ] && [ "$nl" = 11 ] && [ "$(printf '%s\n' "$have" | wc -l)" = 11 ]; then
-    ok "the reader accepts the words of each library case as it accepts its every line (11 cases)"
+if [ "$lrc" = 0 ] && [ "$nl" = 13 ] && [ "$(printf '%s\n' "$have" | wc -l)" = 13 ]; then
+    ok "the reader accepts the words of each library case as it accepts its every line (13 cases)"
 else bad "the reader accepts the words of each library case as it accepts its every line (lean rc $lrc)"; printf '%s\n' "$have" | head -20 | sed 's/^/        /'; fi
 
 echo "== 2e. a sum line is left out of the words only outside every function"
@@ -941,6 +943,67 @@ sys.exit(0 if ok else 1)
 EOF3
 then ok "conditional certificate: accepted with assumed claims, Cert.elab, stub callees/hasThru, verifies (+ --rebuild)"
 else bad "conditional certificate: accepted and verifies (crc=$crc vrc=$vrc rrc=$rrc)"; cat "$CC/cert.out" "$CC/ver.out" "$CC/reb.out" | head -40; fi
+
+# AGORA-1091: a function that keeps a raw-text parameter (its summary's
+# `keeps`, not a `sink`) gets no stub: the translation reads `keeps` as a
+# `sink`, where nurlc's code keeps a view the caller's binding releases, and a
+# stub's signature cannot say what it keeps. nurlc's walk says `keeps` of a raw
+# string only where the function's types do not translate (a raw string in a
+# struct field), so the walk's word is set here in the core IR, by a nurlc that
+# edits `keep`'s `sum` line: three programs that differ in that word alone.
+#   escapes=1 (as nurlc says): a stub, accepted with `assumed` claims;
+#   keeps=1 (the raw text):    no stub, `unsupported`; and C.Elab.elabIRCond,
+#                              asked for the same program with `keep` assumed,
+#                              builds no term either (the kernel's mirror);
+#   keeps=0 (the Vec):         a stub (only raw text is withheld one);
+#   keeps=1 sink=1:            a stub, in both (a raw string the function
+#                              takes over is a `sink`, not kept).
+KP="$TMP/keeper"; mkdir -p "$KP"
+cat > "$KP/keeper.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: ~ i g_n 0
+
+@ keep ( Vec s ) h s x → v {
+    = g_n + g_n 1
+    ( vec_push [s] h x )
+}
+
+@ main → i {
+    : ( Vec s ) h ( vec_new [s] )
+    : s x ( nurl_str_cat `a heap string` ` long enough to be on the heap` )
+    ( keep h x )
+    ^ ( vec_len [s] h )
+}
+EOF3
+for kv in k1:keeps=1 k0:keeps=0 ks:keeps=1\\tsink=1; do
+    printf '#!/bin/sh\nif [ "$1" = --emit-core ]; then "%s" "$@" | sed "/^sum\tkeep\t/ s/escapes=1/%s/"; else exec "%s" "$@"; fi\n' \
+        "$NURLC" "${kv#*:}" "$NURLC" > "$KP/nurlc-${kv%%:*}"
+    chmod +x "$KP/nurlc-${kv%%:*}"
+done
+"$C" certify "$KP/keeper.nu" "${CA[@]}" --out "$KP/esc.cert" > "$KP/esc.out" 2>&1
+for v in k1 k0 ks; do
+    "$C" certify "$KP/keeper.nu" --nurlc "$KP/nurlc-$v" --formal "$ROOT/formal" --out "$KP/$v.cert" > "$KP/$v.out" 2>&1
+done
+for v in k1 ks; do
+    { echo 'import C.Elab'; "$C" words "$KP/$v.cert/Program.core"; echo; echo '#eval IO.println s!"elabIRCond {(C.Elab.elabIRCond ir [0]).isSome}"'; } > "$KP/${v}elab.lean"
+done
+k1elab=$(cd "$ROOT/formal" && lake env lean "$KP/k1elab.lean" 2>&1 | tail -1)
+kselab=$(cd "$ROOT/formal" && lake env lean "$KP/kselab.lean" 2>&1 | tail -1)
+if grep -q "^sum	keep	.*	escapes=1	" "$KP/esc.cert/Program.core" \
+    && grep -q "^accepted" "$KP/esc.out" && grep -q "M.safe assumed" "$KP/esc.out" \
+    && grep -q '^def assumed : List Nat := \[0\]' "$KP/esc.cert/Program.lean" \
+    && grep -q "^sum	keep	.*	keeps=1	" "$KP/k1.cert/Program.core" \
+    && grep -q "^unsupported" "$KP/k1.out" && ! grep -q "assumed" "$KP/k1.out" \
+    && [ "$k1elab" = "elabIRCond false" ] \
+    && grep -q "^sum	keep	.*	keeps=0	" "$KP/k0.cert/Program.core" \
+    && grep -q '^def assumed : List Nat := \[0\]' "$KP/k0.cert/Program.lean" \
+    && grep -q "^sum	keep	.*	keeps=1	sink=1	" "$KP/ks.cert/Program.core" \
+    && grep -q '^def assumed : List Nat := \[0\]' "$KP/ks.cert/Program.lean" \
+    && [ "$kselab" = "elabIRCond true" ]
+then ok "a raw-text parameter the function keeps gets it no stub, in the translator and in C.Elab (escapes, keeps of a Vec, keeps and sink: a stub)"
+else bad "a raw-text parameter the function keeps gets it no stub (elab: $k1elab / $kselab)"; head -3 "$KP/esc.out" "$KP/k1.out" "$KP/k0.out" "$KP/ks.out"; fi
 
 # Conditional refusal: an assumed function beside a buggy non-assumed function
 # is still refused by C.certOK2BA (exit 3, no Claims.lean, verifies as refused).
@@ -2083,6 +2146,353 @@ else
         expect_fail "B.bind tamper: Program.ll changed, not replayed" "B.bind: re-compiling Program.ll reproduces hashes.object byte for byte: not replayed" --binary "$BB/vpl"
     fi
 fi
+
+echo "== 3i. code the binary runs that the term's entry does not (AGORA-1068)"
+# The term's entry is `main`.  A global's initialiser runs before it, a
+# type's own hook runs where codegen copies or shares a value, and an
+# `unsafe` function is raw memory the model does not describe: none of them
+# may end as `proved` in a certificate that says nothing of them.
+RB="$TMP/runs_before"; mkdir -p "$RB"
+cat > "$RB/init.nu" <<'EOF3'
+$ `stdlib/std/channel.nu`
+
+@ boot → ( Channel i ) {
+    ( nurl_println `runs before main` )
+    ^ ( chan_new [i] )
+}
+
+: ( Channel i ) g_ch ( boot )
+
+@ main → i { ^ 0 }
+EOF3
+"$C" certify "$RB/init.nu" "${CA[@]}" --out "$RB/init.cert" > "$RB/init.out" 2>&1; irc=$?
+"$NURLC" --emit-core "$RB/init.nu" > "$RB/init.core" 2>/dev/null
+if [ "$irc" = 2 ] && grep -q "the global g_ch is set at start by boot, which runs before main" "$RB/init.out" \
+    && grep -q "^init${T}g_ch${T}boot${T}" "$RB/init.core"; then
+    ok "a global set at start by a function: the core IR says so (init), and the program is unsupported, not accepted"
+else bad "a global's start-up initialiser is refused (rc=$irc)"; head -5 "$RB/init.out"; fi
+
+cat > "$RB/peek.nu" <<'EOF3'
+unsafe @ peek i a → i { ^ a }
+
+@ main → i { ^ ( peek 0 ) }
+EOF3
+"$C" certify "$RB/peek.nu" "${CA[@]}" --out "$RB/peek.cert" > "$RB/peek.out" 2>&1; prc=$?
+"$C" verify "$RB/peek.cert" --formal "$ROOT/formal" > "$RB/peek.ver" 2>&1; pvrc=$?
+if [ "$prc" = 0 ] && [ "$pvrc" = 0 ] && grep -q "M.safe assumed" "$RB/peek.out" \
+    && grep -q "term: Cert.elab" "$RB/peek.out" \
+    && python3 - "$RB/peek.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f for f in m["coverage"]["functions"]}
+cl = {c["id"]: c for c in m["claims"]}
+ok = (st["peek"]["status"] == "unsupported" and "an unsafe function" in st["peek"]["reason"]
+      and st["main"]["status"] == "proved"
+      and all(cl[k]["status"] == "assumed" and "unsafe-1" in cl[k]["premises"]
+              and "assumed-fn:peek" in cl[k]["premises"] for k in ("M.safe", "M.leak", "N.cap")))
+sys.exit(0 if ok else 1)
+EOF3
+then ok "an unsafe function is assumed, never proved: M.safe, M.leak and N.cap rest on its unsafe row and its stub; verifies"
+else bad "an unsafe function is assumed, not proved (prc=$prc pvrc=$pvrc)"; head -20 "$RB/peek.out"; grep FAIL "$RB/peek.ver" | head; fi
+
+# ... and an fn line's flags that are not an integer refuse the core IR:
+# read as 0, they would clear peek's unsafe bit and translate its body as
+# proved (the translation reads strictly)
+awk -F'\t' -v OFS='\t' '$1 == "fn" && $2 == "peek" { $7 = "x" } { print }' \
+    "$RB/peek.cert/Program.core" > "$RB/peek_flags.core"
+"$C" translate "$RB/peek_flags.core" > "$RB/peek_flags.out" 2>&1; pfrc=$?
+if grep -q "^fn${T}peek${T}" "$RB/peek_flags.core" && [ "$pfrc" = 1 ] \
+    && grep -q "an fn line's flags" "$RB/peek_flags.out"; then
+    ok "an fn line whose flags are not an integer: the core IR is refused, not read as a safe function"
+else bad "a non-integer fn flags column is refused (rc=$pfrc)"; head -3 "$RB/peek_flags.out"; fi
+
+# ... and translate, as certify and verify, refuses a core IR of a format
+# older than 2: without its init records a start-up initialiser would be
+# left out of the term unsaid
+grep -v "^version${T}" "$RB/peek.cert/Program.core" > "$RB/peek_v1.core"
+"$C" translate "$RB/peek_v1.core" > "$RB/peek_v1.out" 2>&1; pvrc1=$?
+if [ "$pvrc1" = 1 ] && grep -q "format older than 2" "$RB/peek_v1.out"; then
+    ok "translate refuses a core IR of a format older than 2"
+else bad "translate refuses a pre-format-2 core IR (rc=$pvrc1)"; head -3 "$RB/peek_v1.out"; fi
+
+# ... and the premise cannot be taken off the claim
+cp -r "$RB/peek.cert" "$RB/peek_t.cert"
+python3 - "$RB/peek_t.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+for c in m["claims"]:
+    if c["id"] == "M.safe": c["premises"].remove("unsafe-1")
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+"$C" verify "$RB/peek_t.cert" --formal "$ROOT/formal" > "$RB/peek_t.ver" 2>&1; ptrc=$?
+if [ "$ptrc" != 0 ] && grep -q "FAIL  the claims are the template's" "$RB/peek_t.ver"; then
+    ok "M.safe without its unsafe row among the premises does not verify"
+else bad "a dropped unsafe premise is caught (rc=$ptrc)"; fi
+
+# ... and neither can the row and its premises be taken off together: the
+# ledger and the claims then agree with each other, but the rows and the
+# premises are made again from Program.core's `unsafe` records (AGORA-1069
+# item 1), not from the ledger.
+cp -r "$RB/peek.cert" "$RB/peek_c.cert"
+python3 - "$RB/peek_c.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+own = lambda i: i.startswith("unsafe-") and i != "unsafe-report"
+m["ledger"] = [r for r in m["ledger"] if not own(r["id"])]
+for c in m["claims"]:
+    c["premises"] = [x for x in c["premises"] if not own(x)]
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+pcout="$("$C" verify "$RB/peek_c.cert" --formal "$ROOT/formal" 2>&1)"; pcrc=$?
+if [ "$pcrc" != 0 ] && printf '%s\n' "$pcout" | grep -q "FAIL  the claims are the template's" \
+    && printf '%s\n' "$pcout" | grep -q "FAIL  the trust ledger is the one certify writes" \
+    && ! printf '%s\n' "$pcout" | grep -q "FAIL  every unsafe function of Program.core has its unsafe record there"; then
+    ok "an unsafe row taken off the ledger and every claim together does not verify: Program.core's unsafe record still names it"
+else bad "a consistently dropped unsafe row is caught by Program.core (rc=$pcrc)"; printf '%s\n' "$pcout" | grep FAIL | head -5; fi
+
+# AGORA-1069's case: two unsafe functions, their rows and premises taken
+# off and M.unsafe reworded to "no hand-vouched code": its sentence is
+# made again from Program.core's records too.
+cat > "$RB/pp.nu" <<'EOF3'
+unsafe @ peek i a → i { ^ a }
+
+unsafe @ poke i a → i { ^ + a 1 }
+
+@ main → i {
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/pp.nu" "${CA[@]}" --out "$RB/pp.cert" > "$RB/pp.out" 2>&1; pprc=$?
+cp -r "$RB/pp.cert" "$RB/pp_t.cert"
+python3 - "$RB/pp_t.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+own = lambda i: i.startswith("unsafe-") and i != "unsafe-report"
+m["ledger"] = [r for r in m["ledger"] if not own(r["id"])]
+for c in m["claims"]:
+    c["premises"] = [x for x in c["premises"] if not own(x)]
+    if c["id"] == "M.unsafe":
+        c["sentence"]["en"] = "It contains no hand-vouched (unsafe) code outside the standard library."
+        c["sentence"]["fi"] = "Siinä ei ole käsin taattua (unsafe) koodia vakiokirjaston ulkopuolella."
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+ppout="$("$C" verify "$RB/pp_t.cert" --formal "$ROOT/formal" 2>&1)"; pptrc=$?
+"$C" verify "$RB/pp.cert" --formal "$ROOT/formal" > "$RB/pp.ver" 2>&1; ppvrc=$?
+if [ "$pprc" = 0 ] && [ "$ppvrc" = 0 ] && [ "$pptrc" != 0 ] \
+    && printf '%s\n' "$ppout" | grep -q "FAIL  the claims are the template's" \
+    && printf '%s\n' "$ppout" | grep -q "FAIL  the trust ledger is the one certify writes" \
+    && [ "$(grep -c '^unsafe	' "$RB/pp.cert/Program.core")" = 2 ]; then
+    ok "unsafe rows dropped and M.unsafe reworded to 'no hand-vouched code' does not verify (AGORA-1069); the bundle as made does"
+else bad "AGORA-1069's tampered bundle is refused (prc=$pprc vrc=$ppvrc trc=$pptrc)"; printf '%s\n' "$ppout" | grep FAIL | head -5; fi
+
+# An `unsafe % Send` assertion and a foreign function's `in` claim are
+# `unsafe` records of the core IR too, so their rows cannot be dropped.
+cat > "$RB/sendff.nu" <<'EOF3'
+: P { i x }
+
+unsafe % Send P { }
+
+& `c` @ strlen in s p → i
+
+@ main → i {
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/sendff.nu" "${CA[@]}" --out "$RB/sendff.cert" > "$RB/sendff.out" 2>&1; sfrc=$?
+"$C" verify "$RB/sendff.cert" --formal "$ROOT/formal" > "$RB/sendff.ver" 2>&1; sfvrc=$?
+cp -r "$RB/sendff.cert" "$RB/sendff_t.cert"
+python3 - "$RB/sendff_t.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+drop = {r["id"] for r in m["ledger"] if r["id"].startswith("unsafe-") and r["id"] != "unsafe-report"
+        and "% Send" in r["what"]}
+m["ledger"] = [r for r in m["ledger"] if r["id"] not in drop]
+for c in m["claims"]:
+    c["premises"] = [x for x in c["premises"] if x not in drop]
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+sfout="$("$C" verify "$RB/sendff_t.cert" --formal "$ROOT/formal" 2>&1)"; sftrc=$?
+if [ "$sfrc" = 0 ] && [ "$sfvrc" = 0 ] && [ "$sftrc" != 0 ] \
+    && grep -qE '^unsafe	([^ ]*/)?sendff\.nu:3 % Send P$' "$RB/sendff.cert/Program.core" \
+    && grep -qE '^unsafe	([^ ]*/)?sendff\.nu:5 & strlen: in p$' "$RB/sendff.cert/Program.core" \
+    && printf '%s\n' "$sfout" | grep -q "FAIL  the trust ledger is the one certify writes"; then
+    ok "an unsafe % Send assertion and a foreign in claim are Program.core records: their rows cannot be dropped"
+else bad "a dropped % Send row is caught (rc=$sfrc vrc=$sfvrc trc=$sftrc)"; head -5 "$RB/sendff.out"; grep FAIL "$RB/sendff.ver" | head -3; printf '%s\n' "$sfout" | grep FAIL | head -5; fi
+
+# Program.core's records are words of Elab.lean too: one that lost its
+# `% Send` record, with the core IR's hash updated, is no longer the
+# words Elab.lean holds, and verify refuses it (with Elab.lean made again
+# as well, `--rebuild` is what makes Program.core again from the sources).
+cp -r "$RB/sendff.cert" "$RB/sendff_c.cert"
+grep -v '% Send P$' "$RB/sendff.cert/Program.core" > "$RB/sendff_c.cert/Program.core"
+python3 - "$RB/sendff_c.cert/manifest.json" "$RB/sendff_c.cert/Program.core" <<'EOF3'
+import hashlib, json, sys
+m = json.load(open(sys.argv[1]))
+m["hashes"]["core_ir"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+rbout="$("$C" verify "$RB/sendff_c.cert" --formal "$ROOT/formal" 2>&1)"; rbrc=$?
+if [ "$rbrc" != 0 ] && printf '%s\n' "$rbout" | grep -q "FAIL  Elab.lean is Program.core's words"; then
+    ok "a Program.core that lost an unsafe record, its hash updated, is not Elab.lean's words: refused"
+else bad "a Program.core without its unsafe record is refused (rc=$rbrc)"; printf '%s\n' "$rbout" | grep FAIL | head -5; fi
+
+# ... and the case a plain verify cannot see, with every file of the bundle
+# made again: a bundle certified from the program without its `% Send`
+# assertion (a comment on that line, so every other line keeps its number),
+# then the assertion put back in the source and its hash in the manifest.
+# Program.core, Elab.lean, the rows and the sentence all agree with each
+# other, so plain verify passes it; `--rebuild` runs nurlc on the source and
+# refuses it. That is what binds Program.core to the sources
+# (docs/dev/CERTIFICATE.md §5).
+CB="$RB/combo"; mkdir -p "$CB"
+printf ': P { i x }\n\n// (no assertion)\n\n& `c` @ strlen in s p → i\n\n@ main → i {\n    ^ 0\n}\n' > "$CB/sendff.nu"
+(cd "$CB" && "$C" certify sendff.nu "${CA[@]}" --out b.cert > c.out 2>&1); cbrc=$?
+printf ': P { i x }\n\nunsafe %% Send P { }\n\n& `c` @ strlen in s p → i\n\n@ main → i {\n    ^ 0\n}\n' > "$CB/sendff.nu"
+python3 - "$CB/b.cert/manifest.json" "$CB/sendff.nu" <<'EOF3'
+import hashlib, json, sys
+m = json.load(open(sys.argv[1]))
+for s in m["hashes"]["sources"]:
+    if s["path"] == "sendff.nu":
+        s["sha256"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+(cd "$CB" && "$C" verify b.cert --formal "$ROOT/formal" > p.ver 2>&1); cbp=$?
+(cd "$CB" && "$C" verify b.cert --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > r.ver 2>&1); cbr=$?
+if [ "$cbrc" = 0 ] && [ "$cbp" = 0 ] && [ "$cbr" != 0 ] \
+    && grep -q "FAIL  --rebuild: nurlc makes Program.core from the sources again" "$CB/r.ver"; then
+    ok "every file made again without the % Send record: plain verify passes it, --rebuild refuses it (the documented boundary)"
+else bad "--rebuild refuses a bundle remade without its unsafe record (certify=$cbrc plain=$cbp rebuild=$cbr)"; grep FAIL "$CB/r.ver" | head -3; fi
+
+# A nurlc that writes no `unsafe` records (one from before them) would make
+# that program read as having no hand-vouched code: certify compares the
+# records with the second compile's --unsafe-report and refuses.
+cat > "$RB/oldnurlc.sh" <<'EOF3'
+#!/bin/bash
+for a in "$@"; do
+    if [ "$a" = "--emit-core" ]; then
+        "$REAL_NURLC" "$@" | grep -v '^unsafe	'; exit "${PIPESTATUS[0]}"
+    fi
+done
+exec "$REAL_NURLC" "$@"
+EOF3
+chmod +x "$RB/oldnurlc.sh"
+oldout="$(REAL_NURLC="$NURLC" "$C" certify "$RB/sendff.nu" --nurlc "$RB/oldnurlc.sh" --formal "$ROOT/formal" --out "$RB/sendff_old.cert" 2>&1)"; oldrc=$?
+if [ "$oldrc" != 0 ] && printf '%s\n' "$oldout" | grep -q "list different unsafe places"; then
+    ok "a nurlc whose core IR has no unsafe records is refused, not read as no hand-vouched code"
+else bad "a nurlc without unsafe records is refused (rc=$oldrc)"; printf '%s\n' "$oldout" | tail -3; fi
+
+# ... and a nurlc from before the format's version 2 (no `init`, `unsafe`
+# or `version` line) is refused by its format, before anything is read of
+# it: a start-up initialiser it does not report would otherwise run outside
+# the certified term.
+cat > "$RB/oldernurlc.sh" <<'EOF3'
+#!/bin/bash
+for a in "$@"; do
+    if [ "$a" = "--emit-core" ]; then
+        "$REAL_NURLC" "$@" | grep -Ev '^(init|unsafe|version)	'; exit "${PIPESTATUS[0]}"
+    fi
+done
+exec "$REAL_NURLC" "$@"
+EOF3
+chmod +x "$RB/oldernurlc.sh"
+v1out="$(REAL_NURLC="$NURLC" "$C" certify "$RB/init.nu" --nurlc "$RB/oldernurlc.sh" --formal "$ROOT/formal" --out "$RB/init_old.cert" 2>&1)"; v1rc=$?
+if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format older than 2"; then
+    ok "a nurlc whose core IR has no format version (no init records) is refused, not read as no initialiser"
+else bad "a nurlc of an older core IR format is refused (rc=$v1rc)"; printf '%s\n' "$v1out" | tail -3; fi
+
+# A capability table from before `fd.std` (no `# table-version 2` line)
+# would class a descriptor taken by its number `fd` and let N.cap say
+# "never" of the standard streams: N.cap stays open with it.
+SLV="$RB/slv"; mkdir -p "$SLV/stdlib"
+for e in "$ROOT"/stdlib/*; do [ "$(basename "$e")" = caps.tsv ] || ln -s "$e" "$SLV/stdlib/"; done
+grep -v '^# table-version 2$' "$ROOT/stdlib/caps.tsv" > "$SLV/stdlib/caps.tsv"
+# (from a root with no stdlib/ of its own: the checkout's is not this library)
+mkdir -p "$RB/tvroot"; cp "$RB/sendff.nu" "$RB/tvroot/"
+( cd "$RB/tvroot" && "$C" certify sendff.nu "${CA[@]}" --stdlib "$SLV" --out "$RB/sendff_tv.cert" ) > "$RB/sendff_tv.out" 2>&1; tvrc=$?
+if [ "$tvrc" = 0 ] && grep -q "N.cap not proved: caps.tsv: no \"# table-version 2\" line" "$RB/sendff_tv.out" \
+    && grep -q "N.cap proved" "$RB/sendff.out"; then
+    ok "a capability table without its version line leaves N.cap open; the current one proves it"
+else bad "a stale capability table leaves N.cap open (rc=$tvrc)"; tail -3 "$RB/sendff_tv.out"; fi
+
+cat > "$RB/hook.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+
+: X { ( Vec i ) v }
+
+@ X_drop sink X x → v {}
+
+@ X_clone X x → X {
+    ( nurl_println `clone hook ran` )
+    : ( Vec i ) w ( vec_new [i] )
+    ^ @ X { w }
+}
+
+@ main → i {
+    : ( Vec i ) b ( vec_new [i] )
+    : X a @ X { b }
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/hook.nu" "${CA[@]}" --out "$RB/hook.cert" > "$RB/hook.out" 2>&1; hrc=$?
+"$NURLC" --emit-core "$RB/hook.nu" > "$RB/hook.core" 2>/dev/null
+if [ "$hrc" = 2 ] && grep -q "type %X, a handle of the program's own: a hook of it (copy, share, trace or crossing) runs where the core IR shows no call" "$RB/hook.out" \
+    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
+    ok "a program's own handle with a copy hook: its ty line says so (k), the library's does not, and a function with a value of it is unsupported"
+else bad "an own handle's hook is refused (rc=$hrc)"; head -5 "$RB/hook.out"; fi
+
+# A handle's drop hook that does something runs at every release of a value
+# of the type: the type's `ty` line says `d`, and with no destructor of the
+# term's (`drop__X`) a function with a value of it is not translated.
+cat > "$RB/drophook.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+
+: X { ( Vec i ) v }
+
+@ X_drop sink X x → v {
+    ( nurl_println `drop hook ran` )
+}
+
+@ main → i {
+    : ( Vec i ) b ( vec_new [i] )
+    : X a @ X { b }
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/drophook.nu" "${CA[@]}" --out "$RB/drophook.cert" > "$RB/drophook.out" 2>&1; drc=$?
+if [ "$drc" = 2 ] && grep -q "type %X, with a destructor A2's translation does not see" "$RB/drophook.out"; then
+    ok "a program's own handle whose drop hook does something is unsupported: the hook runs at each release"
+else bad "an own handle's drop hook is refused (rc=$drc)"; head -5 "$RB/drophook.out"; fi
+
+# Standard input is a descriptor too: a program that reads it through
+# `fdopen ( 0 )` reaches the class `fd.std`, and N.cap does not say it never
+# reads standard input.
+cat > "$RB/stdin.nu" <<'EOF3'
+$ `stdlib/std/bufio.nu`
+
+@ first_len → i {
+    : BufReader r ( bufreader_stdin )
+    : ?String l ( bufreader_read_line r )
+    : i n ?? l { T s → ( string_len s ) F → 0 }
+    ( bufreader_close r )
+    ^ n
+}
+
+@ main → i { ^ ( first_len ) }
+EOF3
+"$C" certify "$RB/stdin.nu" "${CA[@]}" --out "$RB/stdin.cert" > "$RB/stdin.out" 2>&1; src=$?
+if [ "$src" = 0 ] && python3 - "$RB/stdin.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+cl = {c["id"]: c for c in m["claims"]}
+en = cl["N.cap"]["sentence"]["en"]
+can, never = en.split(" It never: ") if " It never: " in en else (en, "")
+classes = [c["class"] for c in m["capabilities"]["classes"]]
+ok = ("fd.std" in classes and "a descriptor by its number" in can
+      and "standard input" not in never and "standard output" not in never)
+sys.exit(0 if ok else 1)
+EOF3
+then ok "reading standard input by its descriptor is the class fd.std: N.cap does not say the program never reads it"
+else bad "N.cap with fd.std (rc=$src)"; head -10 "$RB/stdin.out"; fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then

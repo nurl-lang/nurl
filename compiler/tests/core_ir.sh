@@ -115,6 +115,50 @@ tys=$(grep -cE '^ty	' "$WORK/a.core")
 if [ "$tys" -gt 5 ]; then note "the types are listed" "ok ($tys)"; else bad "the types are listed" "found $tys"; fi
 if grep -qE '^ty	%Shape	.*	V	3	Circle	1	double	Rect	2	double	double	Named	1	%String$' "$WORK/a.core"; then note "an enum's variants and payloads" "ok"; else bad "an enum's variants and payloads" "no such ty line"; fi
 
+# A module global set at start by a function: the binary calls the function
+# before `main`, where no statement of the IR shows a call. The IR says so
+# in an `init` record each, in the order they run (AGORA-1068); a global
+# with no initialiser function has none.
+cat > "$WORK/g.nu" <<'EOF'
+$ `stdlib/std/channel.nu`
+
+@ first → ( Channel i ) { ^ ( chan_new [i] ) }
+@ second → ( Channel i ) { ^ ( chan_new [i] ) }
+
+: i plain 0
+: ( Channel i ) g_a ( first )
+: ( Channel i ) g_b ( second )
+
+@ main → i { ^ plain }
+EOF
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --emit-core "$WORK/g.nu") > "$WORK/g.core" 2> "$WORK/g.err"
+inits=$(grep -E '^init	' "$WORK/g.core" | cut -f2,3,4 | tr '\t\n' ' ;')
+if [ "$inits" = "g_a first %Channel__i64;g_b second %Channel__i64;" ]; then note "a global set at start: its init record, in order" "ok"
+else bad "a global set at start: its init record, in order" "got '$inits' $(head -3 "$WORK/g.err")"; fi
+if ! grep -qE '^init	' "$WORK/a.core"; then note "no init record without such a global" "ok"; else bad "no init record without such a global" "found one"; fi
+
+# What the program asks to be trusted: an `unsafe` record for each line of
+# `--unsafe-report`, the line as it prints it (AGORA-1068, AGORA-1069): an
+# unsafe function, an `unsafe % Send` assertion, a foreign `in` claim.
+cat > "$WORK/u.nu" <<'EOF'
+: P { i x }
+
+unsafe % Send P { }
+
+& `c` @ strlen in s p → i
+
+unsafe @ peek i a → i { ^ a }
+
+@ main → i { ^ ( peek 0 ) }
+EOF
+(cd "$WORK" && NURL_STDLIB="$ROOT" "$NURLC" --emit-core u.nu) > "$WORK/u.core" 2> "$WORK/u.err"
+(cd "$WORK" && NURL_STDLIB="$ROOT" "$NURLC" --unsafe-report u.nu) > /dev/null 2> "$WORK/u.rep"
+urec=$(grep -E '^unsafe	' "$WORK/u.core" | cut -f2-)
+if [ -n "$urec" ] && [ "$urec" = "$(cat "$WORK/u.rep")" ] && [ "$(printf '%s\n' "$urec" | wc -l | tr -d ' ')" = 3 ]; then
+    note "the unsafe records are --unsafe-report's lines" "ok"
+else bad "the unsafe records are --unsafe-report's lines" "got '$urec' vs '$(cat "$WORK/u.rep")'"; fi
+if ! grep -qE '^unsafe	' "$WORK/a.core"; then note "no unsafe record for a program with none" "ok"; else bad "no unsafe record for a program with none" "found one"; fi
+
 # Nothing is left opaque.
 fns=$(grep -cE '^fn	' "$WORK/a.core")
 if [ "$fns" -gt 10 ] && ! grep -qE '(^| )opaque ' "$WORK/a.core" && ! grep -q '^core' "$WORK/a.err"; then

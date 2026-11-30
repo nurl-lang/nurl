@@ -54,6 +54,9 @@ endfn
 ty    <type> <class> <drops> <base> A <n> <type arguments> F <n> (<field> <type>)… V <n> (<variant> <payloads> <type>…)…
 virt  <virtual callee> <impl function>…
 sum   <function> <parameters> (<key>=<words>)…
+init  <global> <function> <type>
+unsafe  <file:line what>
+version 2
 ```
 
 - `v` flags: 1 mutable, 2 `inout`, 4 `sink`, 8 a capture taken by pointer,
@@ -90,9 +93,37 @@ sum   <function> <parameters> (<key>=<words>)…
   whether a copy of it can be made (`c` after it, `-` if not), whether
   its drop may read the views it holds (`d`: a `% Drop` of the program's
   own, MEMORY.md §2.14), whether its copy is a share of one object (`h`)
-  that two threads may use at once (`t`, MEMORY.md §6.5), and its layout.
+  that two threads may use at once (`t`, MEMORY.md §6.5), whether a field
+  of it moves whole into a returned literal (`z`), whether it is a handle
+  of the program's own with a copy, share, trace or crossing hook (`k`:
+  `S_clone`, `S_share`, `S_trace` or `S_sendck` beside its `S_drop`, in a
+  file that is not the standard library's; the compiler calls the hook
+  where a value is copied, traced or sent, at no call the IR shows, so a
+  reader that follows the program by its calls must know the type,
+  AGORA-1068), and its layout. The flags are seven letters, each its own
+  or `-`.
 - `virt` lists, for each `dyn` method the IR calls (`m__dyn__Trait`), the
   impl functions the call may run.
+- `init` lists, in the order they run, the module globals set at start by
+  a function (`: ( Channel i ) g ( make )`): the binary's `main` calls
+  `<function>` and stores its result in `<global>` before the program's
+  `main` runs (`emit_global_inits`). No statement of the IR shows that
+  call, so a reader that takes `main` as the entry must read these lines
+  too: nurl-cert refuses a program with one (AGORA-1068).
+- `version` is the format's version: 2 has the `init` and `unsafe` records
+  and seven flags on a `ty` line (AGORA-1068). Without it an IR that has no
+  such records cannot be told from one of a program that needs none, so a
+  reader that relies on them refuses an IR of an older version, as
+  nurl-cert's certify and verify do.
+- `unsafe` lists what the program asks to be trusted, one line for each
+  line `--unsafe-report` prints and in its order, the line as it prints
+  it: an `unsafe` function, an `unsafe % Send` / `% Sync` assertion, a
+  foreign function's `in` / `sync` / `nocapture` claim, each at its file
+  and line (`core_print_unsafe`). The standard library's are not listed.
+  nurl-cert's `unsafe-<n>` ledger rows are these lines, and `verify` makes
+  them again from Program.core (AGORA-1068, AGORA-1069 item 1). The
+  elaboration reads nothing of them (`C.Elab.readFns` passes over a line
+  outside every function that it does not know).
 - `sum` lists what the fused walk's own summaries hold for a function once
   every one is final: the tables of
   [COMPILER_INTERNALS.md](COMPILER_INTERNALS.md) ("escape analysis") by

@@ -722,6 +722,16 @@ $ `stdlib/std/hash_xxh64.nu`
     ^ + at 8
 }
 
+// The last four of a table whose length is 4 past a multiple of 8: the
+// eight-wide form would write past its end.
+@ __zs_pl4 * i p i at i a i b i c i d → i {
+    = . p at a
+    = . p + at 1 b
+    = . p + at 2 c
+    = . p + at 3 d
+    ^ + at 4
+}
+
 // Literals-length codes 0..35: 16 direct values, then widening fields.
 @ __zs_ll_extra → ( Vec i ) {
     : ( Vec i ) v ( __zs_zeros 36 )
@@ -729,7 +739,7 @@ $ `stdlib/std/hash_xxh64.nu`
     : ~ i at 16
     = at ( __zs_pl p at 1 1 1 1 2 2 3 3 )
     = at ( __zs_pl p at 4 6 7 8 9 10 11 12 )
-    = at ( __zs_pl p at 13 14 15 16 0 0 0 0 )
+    = at ( __zs_pl4 p at 13 14 15 16 )
     ^ v
 }
 
@@ -741,7 +751,8 @@ $ `stdlib/std/hash_xxh64.nu`
     : ~ i at 32
     = at ( __zs_pl p at 1 1 1 1 2 2 3 3 )
     = at ( __zs_pl p at 4 4 5 7 8 9 10 11 )
-    = at ( __zs_pl p at 12 13 14 15 16 0 0 0 )
+    = at ( __zs_pl4 p at 12 13 14 15 )
+    = . p at 16
     ^ v
 }
 
