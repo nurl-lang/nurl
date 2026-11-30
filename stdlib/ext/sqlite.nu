@@ -80,6 +80,8 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/marker.nu`
 $ `stdlib/core/box.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/path.nu`
+$ `stdlib/ext/env.nu`
 
 // ── libsqlite3 FFI ────────────────────────────────────────────────
 //
@@ -826,9 +828,19 @@ $ `stdlib/std/thread.nu`
 // back only when nothing of the last user is left on it: no transaction
 // open (autocommit), no statement alive, no authorizer (its closure was the
 // caller's). Anything else is closed as before. At most
-// SQLITE_POOL_PER_FILE idle connections are kept per file.
+// SQLITE_POOL_PER_FILE idle connections are kept per file and
+// SQLITE_POOL_TOTAL in all: a server with a file per tenant would
+// otherwise keep one more for every file it ever opened. Past the total,
+// the oldest idle connection is closed.
+//
+// A file is kept under its absolute path (__sqlite_pool_key): SQLite
+// resolves a relative name against the current directory, so the same
+// name after a chdir is another file and must not get this one's
+// connection.
 
 : i SQLITE_POOL_PER_FILE 16
+
+: i SQLITE_POOL_TOTAL 64
 
 : SqlitePool {
     ( Vec String ) paths
@@ -865,6 +877,8 @@ $ `stdlib/std/thread.nu`
 }
 
 // Keep `db` as an idle connection of `path`. F: the file has its share.
+// When the pool holds SQLITE_POOL_TOTAL, the oldest idle connection makes
+// room: it is closed once the pool is let go (a close may checkpoint).
 @ __sqlite_pool_put s path i db → b {
     : SqlitePool p ( locked_take [SqlitePool] g_sqlite_pool )
     : i n ( vec_len [String] . p paths )
@@ -875,12 +889,30 @@ $ `stdlib/std/thread.nu`
         = k + k 1
     }
     : b room < have SQLITE_POOL_PER_FILE
+    : ~ i evicted 0
     ? room {
+        ? >= n SQLITE_POOL_TOTAL {
+            = evicted ?? ( vec_get [i] . p dbs 0 ) { T d → d F _ → 0 }
+            : ?String _ep ( vec_remove [String] . p paths 0 )
+            : ?i _ed ( vec_remove [i] . p dbs 0 )
+        } {}
         ( vec_push [String] . p paths ( string_from path ) )
         ( vec_push [i] . p dbs db )
     } {}
     ( locked_restore [SqlitePool] g_sqlite_pool p )
+    ? != evicted 0 { : i _rc ( sqlite3_close_v2 # *u evicted ) } {}
     ^ room
+}
+
+// The key a file's connections are kept under: `path` made absolute
+// against the current directory now, as SQLite resolves it. '' when the
+// directory cannot be read: such an open is not pooled.
+@ __sqlite_pool_key s path → String {
+    ? ( path_is_absolute path ) { ^ ( string_from path ) } {}
+    ?? ( env_cwd ) {
+        T d → { ^ ( path_join ( string_data d ) path ) }
+        F _ → { ^ ( string_new ) }
+    }
 }
 
 // A pooled handle's drop: its connection back into the pool when nothing
@@ -905,15 +937,19 @@ $ `stdlib/std/thread.nu`
 // hand one caller's data to the next.
 @ sqlite_open_pooled s path → !Database SqliteErr {
     ? | == 0 ( nurl_str_len path ) != 0 ( nurl_str_eq path `:memory:` ) { ^ ( sqlite_open path ) } {}
-    : i got ( __sqlite_pool_take path )
+    // (Opened and kept under the same absolute path: what is reused is the
+    // file this name means now.)
+    : String key ( __sqlite_pool_key path )
+    ? == 0 ( string_len key ) { ^ ( sqlite_open path ) } {}
+    : i got ( __sqlite_pool_take ( string_data key ) )
     ? != got 0 {
-        ^ @ !Database SqliteErr { T @ Database { ( box_new [DbState] @ DbState { # *u got SQLITE_OK ( string_new ) @ ?( @ i i s s s s ) { F } ( string_from path ) } ) } }
+        ^ @ !Database SqliteErr { T @ Database { ( box_new [DbState] @ DbState { # *u got SQLITE_OK ( string_new ) @ ?( @ i i s s s s ) { F } key } ) } }
     } {}
-    ?? ( sqlite_open_v2 path | | SQLITE_OPEN_READWRITE SQLITE_OPEN_CREATE SQLITE_OPEN_FULLMUTEX ) {
+    ?? ( sqlite_open_v2 ( string_data key ) | | SQLITE_OPEN_READWRITE SQLITE_OPEN_CREATE SQLITE_OPEN_FULLMUTEX ) {
         F e → { ^ @ !Database SqliteErr { F e } }
         T d → {
             : *DbState h ( __db_state d )
-            = . h pool ( string_from path )
+            = . h pool key
             ^ @ !Database SqliteErr { T d }
         }
     }

@@ -9,3 +9,6 @@ made, a transaction left open: yes
 that connection was closed, not pooled: yes
 :memory: made: yes
 :memory: is never pooled: yes
+relative made: yes
+the same name, the same directory: reused: yes
+the same name after a chdir: another file: yes

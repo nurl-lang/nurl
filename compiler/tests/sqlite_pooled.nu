@@ -65,6 +65,27 @@ $ `stdlib/std/fs.nu`
     ( show `:memory: made` ( make_temp `:memory:` `` ) )
     ( show `:memory: is never pooled` ! ( sees_temp `:memory:` ) )
 
+    // A relative name is kept under the file it means when opened: after a
+    // chdir, the same name is another file and gets another connection.
+    ( sqlite_pool_close_all )
+    ?? ( env_cwd ) {
+        T home → {
+            : !v IoErr _c1 ( env_chdir ( string_data ( env_temp_dir ) ) )
+            ( show `relative made` ( make_temp `nurl_sqlite_pooled_rel.db` `` ) )
+            ( show `the same name, the same directory: reused` ( sees_temp `nurl_sqlite_pooled_rel.db` ) )
+            : String sub ( tmp_path `nurl_sqlite_pooled_dir` )
+            : !v IoErr _m ( dir_create ( string_data sub ) )
+            : !v IoErr _c2 ( env_chdir ( string_data sub ) )
+            ( show `the same name after a chdir: another file` ! ( sees_temp `nurl_sqlite_pooled_rel.db` ) )
+            ( sqlite_pool_close_all )
+            : !v IoErr _d1 ( file_delete `nurl_sqlite_pooled_rel.db` )
+            : !v IoErr _c3 ( env_chdir ( string_data home ) )
+            : !v IoErr _d2 ( file_delete ( string_data ( tmp_path `nurl_sqlite_pooled_rel.db` ) ) )
+            : !v IoErr _d3 ( dir_remove ( string_data sub ) )
+        }
+        F _ → {}
+    }
+
     ( sqlite_pool_close_all )
     : !v IoErr _r1 ( file_delete ( string_data p ) )
     ^ 0
