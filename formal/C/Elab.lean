@@ -3348,13 +3348,21 @@ def changesB (body : List (List W)) (k : Nat) : Bool :=
     | kCall :: f :: _ :: a0 :: _ => changerB.any (prefixN · (wordOf f)) && vIdOf (wordOf a0) == some k
     | _ => false
 
+/-- Does closure code `q`'s body give its capture `k` a new value
+    (`__replaces`): a line `assign v<k> …`? AGORA-1095. -/
+def replacesB (body : List (List W)) (k : Nat) : Bool :=
+  body.any fun l => match l with
+    | w0 :: a0 :: _ => w0 == kAssign && vIdOf (wordOf a0) == some k
+    | _ => false
+
 /-- A capture by name's A2 mode in closure code `q` (`__cap_mode`): read
     only, or, taken by pointer (flag 8) or changed in place, `inout` at
-    `drop`, of a buffer only. -/
+    `drop`, of a buffer only; one the code gives a new value, `inout` at
+    `replace` (AGORA-1095). -/
 def capModeOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option PMode :=
   if !bitB (baseFlags q.rvars k) 3 && !changesB q.body k then some .inp
   else match capTyS (cl.sp q) (varTy cl q.rvars k) with
-    | some (.vec _) => some (.inout .drop)
+    | some (.vec _) => some (.inout (if replacesB q.body k then .replace else .drop))
     | _ => none
 
 /-- Is capture `k` of closure code `q` one by name, unless every literal
