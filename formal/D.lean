@@ -37,7 +37,7 @@ public import D.TieReg
   emits keep it: a load through a register (`D.Tie.tie_reg_read`, of a lent block
   `D.Tie.tie_reg_read_lent`), a `sink` handover through one (`D.Tie.tie_reg_sink`), a
   borrowed parameter's block (`D.Tie.tie_lent`), the release at a scope's end through
-  one (`D.Tie.tie_reg_drop`), and the panic journal (`D.Tie.tie_jpush`,
+  one (`D.Tie.tie_reg_drop`, with the dead slot's flag cleared: the sequence leaves it set), and the panic journal (`D.Tie.tie_jpush`,
   `D.Tie.tie_jforget`, `D.Tie.tie_panicPt`: where every variable that owns a block is
   registered, the drain releases each live block once). The composition with
   `D.checkCFG` is the task's next step. -/

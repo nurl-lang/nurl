@@ -1247,7 +1247,10 @@ the LLVM / C11 memory model rather than redefining it.
   whose `sink` is a `D.JOp`, nor the journal's drain), and the shapes
   the extractor emits keep it, a load, a `sink` hand-on and a release
   through a register (`tie_reg_read`,
-  `tie_reg_read_lent`, `tie_reg_sink`, `tie_reg_drop`), a borrowed
+  `tie_reg_read_lent`, `tie_reg_sink`, `tie_reg_drop`; the last for the
+  state with the dropped slot's flag cleared, which the sequence leaves
+  set, so its own end state is not chained on until the dead slot leaves
+  the relation), a borrowed
   parameter's lent block (`tie_lent`) and the panic journal (`tie_jpush`,
   `tie_jforget`, `tie_panicPt`); one hand-built witness chains three
   steps only, a `new`, a read through a register and a `sink` handover

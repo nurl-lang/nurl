@@ -597,7 +597,10 @@ theorem tie_reg_read_lent {S R : List Var} {m : Mem} {st : D.JState} {ownMap : N
     on an owned slot): it fails nowhere, it releases from the frame exactly
     the block `s` holds, whose addresses are the ones A2's `DropSlot` frees,
     and with `s`'s flag cleared (the `off` the return makes moot) the state
-    is related to A2's store with `s` dropped (`Step.scopeSkip`). -/
+    is related to A2's store with `s` dropped (`Step.scopeSkip`).  The
+    sequence itself leaves the flag set, so the state it returns is not
+    chained into a next tie as it is: past a scope's end, `s` is a dead
+    slot, which the relation has yet to drop from `S` (AGORA-1079, step 2). -/
 theorem tie_reg_drop {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
     (hr : FrameRelR S R m st ownMap) {s r : Var} (hsS : s ∈ S) (hrR : r ∈ R) {v : Val}
     {a' : Nat → Bool} (hst : m.st s = some ⟨true, some v⟩) (hf : A2.Frees m.alloc v a') :
