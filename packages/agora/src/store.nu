@@ -596,35 +596,40 @@ $ `stdlib/std/time.nu`
 
 // ── Counts gathered in memory (AGORA-920) ─────────────────────────────
 //
-// Every MCP call adds to `usage`, and every `note` read moves the note's
-// `touched`. Each of those was a write transaction of its own, so even a
-// read-only call (whoami, an empty brief, each `wait`) took the file's one
-// writer. Signed in, that writer is shared by every repository of an
-// organisation, and a busy timeout dropped the count. They are gathered
-// here instead: one row per (file, day, repo, agent, op) and one per
-// (file, note) holding the newest read. ag_pending_flush writes them in
-// one transaction per file: every AG_PENDING_FLUSH_S seconds from the
-// server's flusher, at exit, and before anything reads them (the usage
-// rows, the notes, a sweep, a note's trashing), so what is read is exact.
-// A failed write puts the rows back; a crash loses at most the last few
-// seconds of counts.
+// Every MCP call adds to `usage`. That was a write transaction of its own,
+// so even a read-only call (whoami, an empty brief, each `wait`) took the
+// file's one writer. Signed in, that writer is shared by every repository
+// of an organisation, and a busy timeout dropped the count. The counts are
+// gathered here instead, one row per (file, day, repo, agent, op), and
+// ag_pending_flush writes them in one transaction per file: every
+// AG_PENDING_FLUSH_S seconds from the server's flusher, at exit, and before
+// the usage rows are read, so what is read is exact. Every flush passes
+// one gate (g_ag_flush_gate), so a flush that returns has seen every
+// earlier batch committed or put back: none is still in flight on another
+// thread. A failed write puts the rows back; a crash loses at most the
+// last few seconds of counts. (A note's `touched` is not gathered: the
+// expiry sweep of another process sharing the file must see a read at
+// once. ag_note_touch throttles it instead, as `seen` is.)
 
 : i AG_PENDING_FLUSH_S 5
 
 // A row's key is its fields joined by newlines (none of them holds one):
-// file, day, repo, agent, op for usage; file, project, key for a read.
+// file, day, repo, agent, op.
 : AgPending {
     ( Vec String ) ukey
     ( Vec i ) ucalls
     ( Vec i ) uin
     ( Vec i ) uout
-    ( Vec String ) tkey
-    ( Vec i ) tts
 }
 
 @ __ag_pending_new → AgPending {
-    ^ @ AgPending { ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) }
+    ^ @ AgPending { ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
 }
+
+// Held for the whole of a flush (its value counts them).
+@ __ag_flush_gate_blank → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+: ( Locked i ) g_ag_flush_gate ( __ag_flush_gate_blank )
 
 @ __ag_pending_blank → ( Locked AgPending ) { ^ ( locked_new [AgPending] ( __ag_pending_new ) ) }
 
@@ -675,18 +680,6 @@ $ `stdlib/std/time.nu`
     }
 }
 
-// A read of the note of `key` at `ts`: the row keeps the newest.
-@ __ag_pend_touch AgPending p String key i ts → v {
-    : i at ( __ag_pend_find . p tkey key )
-    ? < at 0 {
-        ( vec_push [String] . p tkey key )
-        ( vec_push [i] . p tts ts )
-    } {
-        : i old ?? ( vec_get [i] . p tts at ) { T x → x F _ → 0 }
-        ? > ts old { : b _s ( vec_set [i] . p tts at ts ) } {}
-    }
-}
-
 // Add one call's bytes to its row (written at the next flush).
 @ ag_usage_add AgStore st s repo s agent s op i day i bytes_in i bytes_out → b {
     : ( Vec String ) f ( vec_new [String] )
@@ -729,50 +722,37 @@ $ `stdlib/std/time.nu`
         }
         = k + k 1
     }
-    : i nt ( vec_len [String] . p tkey )
-    = k 0
-    ~ < k nt {
-        ?? ( vec_get [String] . p tkey k ) {
-            T key → {
-                : i ts ?? ( vec_get [i] . p tts k ) { T x → x F _ → 0 }
-                ? | all ( string_starts_with key ( string_data prefix ) ) {
-                    ( __ag_pend_touch out ( string_clone key ) ts )
-                } { ( __ag_pend_touch keep ( string_clone key ) ts ) }
-            }
-            F _ → {}
-        }
-        = k + k 1
-    }
     ( locked_restore [AgPending] g_ag_pending keep )
     ^ out
 }
 
-// Rows a flush could not write, back into the buffer.
-@ __ag_pending_put_back AgPending q → v {
-    : AgPending p ( locked_take [AgPending] g_ag_pending )
+// The rows of `q` whose key starts with `prefix` ('' = all), added to `p`.
+@ __ag_pending_add AgPending p AgPending q s prefix → v {
     : i nu ( vec_len [String] . q ukey )
     : ~ i k 0
     ~ < k nu {
         ?? ( vec_get [String] . q ukey k ) {
             T key → {
-                : i c ?? ( vec_get [i] . q ucalls k ) { T x → x F _ → 0 }
-                : i bi ?? ( vec_get [i] . q uin k ) { T x → x F _ → 0 }
-                : i bo ?? ( vec_get [i] . q uout k ) { T x → x F _ → 0 }
-                ( __ag_pend_usage p ( string_clone key ) c bi bo )
+                ? | == 0 ( nurl_str_len prefix ) ( string_starts_with key prefix ) {
+                    : i c ?? ( vec_get [i] . q ucalls k ) { T x → x F _ → 0 }
+                    : i bi ?? ( vec_get [i] . q uin k ) { T x → x F _ → 0 }
+                    : i bo ?? ( vec_get [i] . q uout k ) { T x → x F _ → 0 }
+                    ( __ag_pend_usage p ( string_clone key ) c bi bo )
+                } {}
             }
             F _ → {}
         }
         = k + k 1
     }
-    : i nt ( vec_len [String] . q tkey )
-    = k 0
-    ~ < k nt {
-        ?? ( vec_get [String] . q tkey k ) {
-            T key → { ( __ag_pend_touch p ( string_clone key ) ?? ( vec_get [i] . q tts k ) { T x → x F _ → 0 } ) }
-            F _ → {}
-        }
-        = k + k 1
-    }
+}
+
+// The rows of `q` belonging to the file at `path` ('' = all), back into
+// the buffer: a flush could not write them.
+@ __ag_pending_put_back AgPending q s path → v {
+    : String prefix ( string_from path )
+    ? > ( nurl_str_len path ) 0 { ( string_push_str prefix `\n` ) } {}
+    : AgPending p ( locked_take [AgPending] g_ag_pending )
+    ( __ag_pending_add p q ( string_data prefix ) )
     ( locked_restore [AgPending] g_ag_pending p )
 }
 
@@ -788,19 +768,6 @@ $ `stdlib/std/time.nu`
             ( _ag_bind_i q 5 calls )
             ( _ag_bind_i q 6 bytes_in )
             ( _ag_bind_i q 7 bytes_out )
-            ^ ( _ag_run q )
-        }
-    }
-}
-
-// A note's newest read, written unless the note was read later already.
-@ __ag_touch_write Database db s project s key i ts → b {
-    ?? ( sqlite_prepare db `UPDATE notes SET touched = ?3 WHERE project = ?1 AND key = ?2 AND touched < ?3` ) {
-        F _ → { ^ F }
-        T q → {
-            ( _ag_bind_s q 1 project )
-            ( _ag_bind_s q 2 key )
-            ( _ag_bind_i q 3 ts )
             ^ ( _ag_run q )
         }
     }
@@ -838,23 +805,6 @@ $ `stdlib/std/time.nu`
                 }
                 = k + k 1
             }
-            : i nt ( vec_len [String] . q tkey )
-            = k 0
-            ~ & ok < k nt {
-                ?? ( vec_get [String] . q tkey k ) {
-                    T key → {
-                        ? ( string_starts_with key ( string_data prefix ) ) {
-                            : ( Vec String ) f ( string_split key `\n` )
-                            : String project ?? ( vec_get [String] f 1 ) { T x → ( string_clone x ) F _ → ( string_new ) }
-                            : String nkey ?? ( vec_get [String] f 2 ) { T x → ( string_clone x ) F _ → ( string_new ) }
-                            : i ts ?? ( vec_get [i] . q tts k ) { T x → x F _ → 0 }
-                            = ok ( __ag_touch_write db ( string_data project ) ( string_data nkey ) ts )
-                        } {}
-                    }
-                    F _ → {}
-                }
-                = k + k 1
-            }
             ? ok { = ok ( _ag_commit db ) } {}
             ? ok {} { ( _ag_rollback db ) }
             ^ ok
@@ -871,17 +821,23 @@ $ `stdlib/std/time.nu`
 }
 
 // Write what is gathered for the file of `st` (ag_pending_flush) or for
-// every file (ag_pending_flush_all), one transaction per file. What a
-// file could not take goes back into the buffer for the next flush.
+// every file (ag_pending_flush_all), one transaction per file. What a file
+// could not take goes back into the buffer for the next flush. Both hold
+// the flush gate throughout, so a flush that returns leaves no batch in
+// flight on another thread: an empty buffer then means every earlier
+// count is in the file or back in the buffer.
 @ ag_pending_flush AgStore st → v {
+    : i g ( locked_take [i] g_ag_flush_gate )
     : AgPending q ( __ag_pending_take ( string_data . st path ) )
-    ? & == 0 ( vec_len [String] . q ukey ) == 0 ( vec_len [String] . q tkey ) { ^ v } {}
-    ? ( __ag_pending_write_file st q ) {} { ( __ag_pending_put_back q ) }
+    ? > ( vec_len [String] . q ukey ) 0 {
+        ? ( __ag_pending_write_file st q ) {} { ( __ag_pending_put_back q `` ) }
+    } {}
+    ( locked_restore [i] g_ag_flush_gate + g 1 )
 }
 
 @ ag_pending_flush_all → v {
+    : i g ( locked_take [i] g_ag_flush_gate )
     : AgPending q ( __ag_pending_take `` )
-    ? & == 0 ( vec_len [String] . q ukey ) == 0 ( vec_len [String] . q tkey ) { ^ v } {}
     // The files named, each once.
     : ( Vec String ) files ( vec_new [String] )
     : i nu ( vec_len [String] . q ukey )
@@ -896,69 +852,19 @@ $ `stdlib/std/time.nu`
         }
         = k + k 1
     }
-    : i nt ( vec_len [String] . q tkey )
-    = k 0
-    ~ < k nt {
-        ?? ( vec_get [String] . q tkey k ) {
-            T key → {
-                : String fp ( __ag_pend_path key )
-                ? < ( __ag_pend_find files fp ) 0 { ( vec_push [String] files fp ) } {}
-            }
-            F _ → {}
-        }
-        = k + k 1
-    }
     : i nf ( vec_len [String] files )
     = k 0
     ~ < k nf {
         ?? ( vec_get [String] files k ) {
             T fp → {
                 : AgStore fst @ AgStore { ( string_clone fp ) T @ ?Database { F } }
-                ? ( __ag_pending_write_file fst q ) {} {
-                    ( __ag_pending_put_back ( __ag_pending_only q ( string_data fp ) ) )
-                }
+                ? ( __ag_pending_write_file fst q ) {} { ( __ag_pending_put_back q ( string_data fp ) ) }
             }
             F _ → {}
         }
         = k + k 1
     }
-}
-
-// The rows of `q` that belong to the file at `path`.
-@ __ag_pending_only AgPending q s path → AgPending {
-    : AgPending out ( __ag_pending_new )
-    : String prefix ( string_from path )
-    ( string_push_str prefix `\n` )
-    : i nu ( vec_len [String] . q ukey )
-    : ~ i k 0
-    ~ < k nu {
-        ?? ( vec_get [String] . q ukey k ) {
-            T key → {
-                ? ( string_starts_with key ( string_data prefix ) ) {
-                    : i c ?? ( vec_get [i] . q ucalls k ) { T x → x F _ → 0 }
-                    : i bi ?? ( vec_get [i] . q uin k ) { T x → x F _ → 0 }
-                    : i bo ?? ( vec_get [i] . q uout k ) { T x → x F _ → 0 }
-                    ( __ag_pend_usage out ( string_clone key ) c bi bo )
-                } {}
-            }
-            F _ → {}
-        }
-        = k + k 1
-    }
-    : i nt ( vec_len [String] . q tkey )
-    = k 0
-    ~ < k nt {
-        ?? ( vec_get [String] . q tkey k ) {
-            T key → {
-                ? ( string_starts_with key ( string_data prefix ) ) {
-                    ( __ag_pend_touch out ( string_clone key ) ?? ( vec_get [i] . q tts k ) { T x → x F _ → 0 } )
-                } {}
-            }
-            F _ → {}
-        }
-        = k + k 1
-    }
-    ^ out
+    ( locked_restore [i] g_ag_flush_gate + g 1 )
 }
 
 // The server's flusher: the gathered counts written every
@@ -2228,16 +2134,30 @@ $ `stdlib/std/time.nu`
 }
 
 // A note was read: its expiry clock starts again (its rev does not move).
-// Gathered with the usage counts and written at the next flush.
-@ ag_note_touch AgStore st s project s key i now → v {
-    : ( Vec String ) f ( vec_new [String] )
-    ( vec_push [String] f ( string_from ( string_data . st path ) ) )
-    ( vec_push [String] f ( string_from project ) )
-    ( vec_push [String] f ( string_from key ) )
-    : String k ( __ag_pend_key f )
-    : AgPending p ( locked_take [AgPending] g_ag_pending )
-    ( __ag_pend_touch p k now )
-    ( locked_restore [AgPending] g_ag_pending p )
+// `touched` is what the read found (AgNote's). The write is made only when
+// that is AG_TOUCH_GRANULE or more old, as `seen` is (AG_SEEN_GRANULE): a
+// note read again and again writes once an hour, not on every read. It is
+// made at once, not gathered with the usage counts, because the expiry
+// sweep of any process sharing the file must see it. A note's expiry is
+// whole days, so `touched` an hour behind expires nothing a read kept.
+: i AG_TOUCH_GRANULE 3600
+
+@ ag_note_touch AgStore st s project s key i touched i now → v {
+    ? < - now touched AG_TOUCH_GRANULE { ^ v } {}
+    ?? ( _ag_conn st ) {
+        F _ → {}
+        T db → {
+            ?? ( sqlite_prepare db `UPDATE notes SET touched = ?3 WHERE project = ?1 AND key = ?2 AND touched < ?3` ) {
+                F _ → {}
+                T q → {
+                    ( _ag_bind_s q 1 project )
+                    ( _ag_bind_s q 2 key )
+                    ( _ag_bind_i q 3 now )
+                    ( _ag_run q )
+                }
+            }
+        }
+    }
 }
 
 // A person marks a note to be kept (never expires) or not. F: no such note.

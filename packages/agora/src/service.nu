@@ -483,8 +483,8 @@ $ `ghmirror.nu`
     ( ag_wait_cap_set w )
     : HttpApp a ( ag_build_app_web w quiet webroot )
     ? ( ag_gh_start ) { ? quiet {} { ( nurl_eprintln `  GitHub: connected (webhook at /github/webhook)` ) } } {}
-    // Usage counts and note reads are gathered in memory and written every
-    // few seconds (ag_pending_flush), and once more when the server stops.
+    // Usage counts are gathered in memory and written every few seconds
+    // (ag_pending_flush), and once more when the server stops.
     : b _flusher ( ag_pending_start )
     : i rc ( http_app_listen a host port )
     ( ag_pending_flush_all )

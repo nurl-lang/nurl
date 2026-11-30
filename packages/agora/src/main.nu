@@ -305,9 +305,6 @@ $ `service.nu`
         = i + i 1
     }
     : AgRes res ( ag_op_call ( ag_store ) caller ( string_data op ) args now )
-    // (A note read is gathered in memory, ag_note_touch: written before
-    // the one-off process ends.)
-    ( ag_pending_flush_all )
     ? ( ctx_bool x `json` ) {
         : String js ( json_stringify . res body )
         ( nurl_println ( string_data js ) )
