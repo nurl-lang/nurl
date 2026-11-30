@@ -32,8 +32,9 @@
 > path to a return (`D.checkCFGs_sound`) and every finite run
 > (`D.checkCFGs_prefix_sound`), `D/Tie.lean` relates the path model's operations to
 > A2's frame and scope-end semantics one operation at a time (`tie_dropSlot`,
-> `tie_exit_scopes`, `tie_panic_journal`, `tie_frame_end_no_leak`; not yet composed
-> with a function's graph, AGORA-1072), and `nurl-cert` extracts
+> `tie_exit_scopes`, `tie_panic_journal`, `tie_frame_end_no_leak`; `D/TieReg.lean` the
+> same through the extractor's register slots, lent blocks and journal; not yet composed
+> with a function's graph, AGORA-1072 / AGORA-1079), and `nurl-cert` extracts
 > `Drops.lean` from LLVM IR in pure NURL and checks `Cert.drops_safe` in
 > the Lean kernel (`decide +kernel`). Until a phase
 > below is marked done, the part of the guarantee in
