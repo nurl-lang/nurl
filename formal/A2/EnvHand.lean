@@ -1032,7 +1032,8 @@ theorem callT_hand {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
     (hsp : sig.params = (.inout b, .fn ms q) :: ps)
     (hf : P[f]? = some fn) (hps : fn.params = (.inout b, te) :: ps) (hto : te.owning = true) (hnt : ¬ ThruFn P f)
     (hzb : ∀ z ∈ zs, ∀ d ∈ (argE Γ z).vdeps, (Γ d.root).isSome)
-    {E0 : Entry} (hE0d : E0.dtor = false) (hE0m : E0.mode ≠ .rootb) (hE0b : E0.dbind = false) :
+    {E0 : Entry} (hE0d : E0.dtor = false) (hE0m : E0.mode ≠ .rootb) (hE0b : E0.dbind = false)
+    (hnr : NoRepl (kill .replace false c Γ) (c :: zs)) :
     CallT P (handCtx Γ c x Ec te m.nv E0) F f (m.nv :: zs)
       (callRes (handCtx Γ c x Ec te m.nv E0) fn (m.nv :: zs))
       (callPost (handCtx Γ c x Ec te m.nv E0) fn (m.nv :: zs)) := by
@@ -1192,7 +1193,7 @@ theorem callT_hand {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
         rw [hzE j' hj'z, hpar]
         exact ⟨hne, hr, hs, hb⟩
   · -- what the code's closures may change, the interface's may
-    obtain ⟨hcan', hvec, hnF, hin, huniq, hnh⟩ := hnf d (hmutZ d hd)
+    obtain ⟨hcan', hvec, hnF, hin, huniq, hnh, _⟩ := hnf d (hmutZ d hd)
     have hbd : (Γ d.root).isSome := by
       cases h : Γ d.root with
       | some _ => rfl
@@ -1207,7 +1208,7 @@ theorem callT_hand {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
     rw [harg]
     refine ⟨hcan', hvec, hnF, ?_, fun a ha hcond d' hd' hdr => ?_,
       -- (AGORA-937 B3: the hand-over's new bindings are no borrowed parameters)
-      fun p Ep hp hm d' hd' hdr hha => ?_⟩
+      fun p Ep hp hm d' hd' hdr hha => ?_, fun hbr => absurd hbr (hnr d (hmutZ d hd))⟩
     rotate_right
     · by_cases hpx : p = x
       · rw [hpx, handCtx_x] at hp; cases hp; exact absurd hm hE0m
@@ -1282,7 +1283,8 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     (hf : P[f]? = some fn) (hps : fn.params = (.inout b, te) :: ps) (hto : te.owning = true) (hnt : ¬ ThruFn P f)
     (hrt : fn.resTy = sig.resTy) (hro : fn.resOwn = sig.resOwn) (hfl : fn.lends ⊆ sig.lends)
     (hfr : fn.rholds ⊆ sig.rholds) (hfo : fn.outHolds ⊆ sig.outHolds) (hq : q.Fits te [])
-    (hzb : ∀ z ∈ zs, ∀ d ∈ (argE Γ z).vdeps, (Γ d.root).isSome) :
+    (hzb : ∀ z ∈ zs, ∀ d ∈ (argE Γ z).vdeps, (Γ d.root).isSome)
+    (hnr : NoRepl (kill .replace false c Γ) (c :: zs)) :
     ∃ Γe, StmtT P ξ (handCtx Γ c x Ec te m.nv (callX fn)) F
       (.scope m.nv (.seq (.letcall (m.nv + 1) f (m.nv :: zs) (.assign x (.var (m.nv + 1))))
         (.assign c (.pack fs te ms m.nv [])))) Γe ∧
@@ -1455,17 +1457,10 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
   have hbrA : ∀ a ∈ c :: zs, (argE (kill .replace false c Γ) a).ty ≠ .int →
       ∀ d ∈ (argE (kill .replace false c Γ) a).vdeps, d.kind.bound ≠ .none → d.kind.bound ≠ .replace := by
     intro a ha hty d hd hb
-    obtain ⟨Ea0, h0, hl, he⟩ := haE a ha
-    rw [he, killE_ty] at hty; rw [he, killE_vdeps] at hd
-    have hnm := RSetup.isName_of_bound hb
-    obtain ⟨rd, kd⟩ := d
-    cases kd with
-    | name b' t' =>
-      obtain ⟨_, _, _, _, _, _, hcb, _⟩ := hi.names a Ea0 h0 hl (Or.inl hty) _ hd b' t' rfl
-      rcases hcb with h | ⟨h, _⟩
-      · exact absurd h hb
-      · exact h
-    | _ => simp [Kind.isName] at hnm
+    -- (AGORA-1095: `callcE`'s `NoRepl`)
+    refine hnr d (List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨a, ha, ?_⟩, by simpa using hb⟩)
+    rw [if_neg hty]
+    exact List.mem_filter.mpr ⟨hd, RSetup.isName_of_bound hb⟩
   have hmutD : ∀ d ∈ mutNames (kill .replace false c Γ) (c :: zs), d.kind.bound ≠ .none ∧
       ∃ a ∈ c :: zs, (argE (kill .replace false c Γ) a).ty ≠ .int ∧ d ∈ (argE (kill .replace false c Γ) a).vdeps := by
     intro d hd
@@ -1489,7 +1484,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     have hk : kill .replace false c Γ p = some E := by
       simp only [A2.kill, hp, Option.map_some]
       rw [killE_rootb hanch hcF .replace false (hny.kills .replace false) (HeldSpared.of_none hcnh _ _) hp hm]
-    exact (hnf d hd).2.2.2.2.2 p E hk hm
+    exact (hnf d hd).2.2.2.2.2.1 p E hk hm
   have hspA : ∀ d ∈ mutNames Γh (m.nv :: zs), ∀ p E, Γ p = some E → E.mode = .rootb →
       ∀ d' ∈ E.vdeps, d'.root = d.root → HeldAnch E d' → d.kind.bound.kills false d'.kind = false :=
     fun d hd => hspB d (hmutA d hd)
@@ -1590,6 +1585,26 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
       (compE Ec te).held ++ outHeld Γh fn (m.nv :: zs) 0 ++ heldOfArgs Γh (m.nv :: zs)
     else (compE Ec te).held
   let Ey1 : Entry := { compE Ec te with held := HyR }
+  -- (AGORA-1095: what it holds replaces no binding: `callcE`'s `NoRepl`)
+  have hHyRr : ∀ d ∈ HyR, d.kind.bound ≠ .replace := by
+    have hnoRep : ∀ a ∈ c :: zs, (argE (kill .replace false c Γ) a).ty ≠ .int →
+        ∀ d ∈ (argE (kill .replace false c Γ) a).vdeps, d.kind.bound ≠ .replace := by
+      intro a ha hty d hd
+      by_cases hb : d.kind.bound = .none
+      · rw [hb]; exact fun h => by cases h
+      · exact hbrA a ha hty d hd hb
+    have hcty : (argE (kill .replace false c Γ) c).ty ≠ .int := by rw [hck]; exact hτ
+    intro d hd
+    simp only [HyR] at hd
+    split at hd
+    · rw [outHeld_nil hfo0, List.append_nil] at hd
+      rcases List.mem_append.mp hd with h | h
+      · exact hnoRep c List.mem_cons_self hcty d (by rw [hck]; exact hyh h)
+      · obtain ⟨a, ha, hty, h'⟩ := hHk d h
+        rcases h' with ⟨hn, _⟩ | ⟨_, hdv⟩
+        · exact RSetup.bound_ne_replace_of_notName hn
+        · exact hnoRep a ha hty d hdv
+    · exact hnoRep c List.mem_cons_self hcty d (by rw [hck]; exact hyh hd)
   have hHyR : ∀ d' ∈ HyR, (Γ d'.root).isSome ∧ d'.root ≠ c ∧
       (∀ dm ∈ mutNames (kill .replace false c Γ) (c :: zs), d'.root = dm.root → d'.kind.isName = true) ∧
       (∀ k (hk : k < ps.length), ps[k].1.moves = true → d'.root = zs.getD k 0 → ∀ b',
@@ -1702,7 +1717,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
       exact ⟨Ez0, h0, hd, by rw [killE_ty], by rw [killE_mode], by rw [killE_vdeps]⟩
   -- the code's call, and what it leaves
   have hcT' := callT_hand hi hFlt hc htc hx hxn hcT0 hσ hsp hf hps hto hnt hzb (E0 := callX fn) rfl
-    (resMode_ne' fn) rfl
+    (resMode_ne' fn) rfl hnr
   have hΓ1' : callPost Γh fn (m.nv :: zs) = A2.killNames (mutNames Γh (m.nv :: zs))
       (callPostAux Γh fn (m.nv :: zs) ps zs 1 (setE Γh m.nv Ey1)) := by
     rw [callPost_cons hps, hrooth.kill_fresh hΓy, hyE]; simp only [Ey1, compE_heldFresh, ite_self]; rfl
@@ -1882,6 +1897,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
       -- (A2-drop.3a: the code's result moves into `x` at once, whose
       -- binder, the call through the package, answers for it)
       (fun _ _ _ _ => by simp [Stmt.movedFirst, Stmt.assigns]; exact hrx)
+      (fun d hd => hnr d (hmutA d hd))
   -- the environment goes back into the package
   have hrootΔ : AllRooted Γ (setE Γ2 x Ex1) := hroot2.setE hEx1R
   have hΓ3 : exitScope (m.nv + 1) (setE (kill .replace false x Γ2) x Ex1) = upd (setE Γ2 x Ex1) (m.nv + 1) none := by
@@ -1906,7 +1922,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
   have hpk : RhsT Γ3 F (.pack fs te ms m.nv [])
       ⟨.fn ms q, .own, true, [], Ey1.held ++ capDeps [], false, false, false, false⟩
       (setE (kill .replace false m.nv Γ3) m.nv { Ey1 with live := false, dtor := false }) :=
-    RhsT.pack h3y (by simp [Ey1, hEy]) (by simp [Ey1, hEy]) hpush ⟨List.nodup_nil, fun _ h => by cases h⟩ hq
+    RhsT.pack h3y (by simp [Ey1, hEy]) (by simp [Ey1, hEy]) hpush ⟨⟨List.nodup_nil, hHyRr⟩, fun _ h => by cases h⟩ hq
   let Γ4 := setE (kill .replace false m.nv Γ3) m.nv { Ey1 with live := false, dtor := false }
   have hroot4 : AllRooted Γ Γ4 := (hroot3.kill _ _ _).setE (Rooted.of_dead rfl)
   have hfr4 : FrameOK Γ Γ4 :=
@@ -2740,7 +2756,7 @@ theorem handProgress {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {x c : Var} {j : N
     outside its new scopes kept. -/
 theorem handCase {P : Prog} (hP : ProgOK P) : HandCase P := by
   intro ξ Γ Γ1 F x c j zs k Ec E ms q σ sig b Δ m m' s' hk hx hxF hc htu hcan hj hσ hsp0 hsl hsr hso hny hdc hcT
-    hkT hpx hcd hi hst hnr Z hzz
+    hkT hpx hnrE hcd hi hst hnr Z hzz
   rcases hsp0 with ⟨ps, hsp, htc, _, hzb⟩ | ⟨hD1, hz, hD⟩
   rotate_left
   · subst hz
@@ -2800,7 +2816,7 @@ theorem handCase {P : Prog} (hP : ProgOK P) : HandCase P := by
     rw [hmo'] at hm1
     -- the run-time form, typed
     obtain ⟨Γe, hTh, hW⟩ := hand_typed hP hi.toMInv (hi.leafAnch rfl) hi.nvF hc htc hmo hx hxn hxF hcF hcnh hzn hny hdc hcT hσ hsp
-      hsl hsr hso hf0 hps hto hnt hrt hro hl hr ho hq hzb (fs := fs0)
+      hsl hsr hso hf0 hps hto hnt hrt hro hl hr ho hq hzb hnrE (fs := fs0)
     have hT : StmtT P ξ (handCtx Γ c x Ec te0 m.nv (callX fn0)) F (handStmt x c f0 zs fs0 te0 ms m.nv k)
         (exitScope x Δ) :=
       StmtT.scope ⟨callX fn0, handCtx_x, resMode_ne' fn0⟩ hxF (StmtT.seq hk hTh (hkT.weakenIn hW)) hpx

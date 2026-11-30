@@ -970,7 +970,9 @@ def capDeps (cs : List (Var × PMode × Ty)) : List Dep :=
     dropping elements, and reached from nothing else the closure holds
     (§2.11). -/
 def CapsOK (Γ : Ctx) (F : List Var) (D : List Dep) (cs : List (Var × PMode × Ty)) : Prop :=
-  (cs.map (·.1)).Nodup ∧
+  -- (AGORA-1095: the environment holds no closure that may replace a binding:
+  -- only a package's own capture is replaced by name, `ownWriter`)
+  ((cs.map (·.1)).Nodup ∧ ∀ d ∈ D, d.kind.bound ≠ .replace) ∧
   ∀ c ∈ cs, ∃ Ev, Γ c.1 = some Ev ∧ Ev.live = true ∧ Ev.held = [] ∧ Ev.ty = c.2.2 ∧ Ev.mode.ownSlot = true ∧
     c.2.2.holdsView = false ∧
     (c.2.1 = .inp ∧ (∀ d ∈ D, d.root = c.1 → d.kind.isName = true → d.kind.bound = .none) ∨
@@ -1439,6 +1441,10 @@ theorem readers_sub (H : List Dep) : readers H ⊆ H := fun _ hd => (mem_readers
 theorem readers_mono {H H' : List Dep} (h : H ⊆ H') : readers H ⊆ readers H' := fun _ hd =>
   mem_readers.mpr ⟨h (mem_readers.mp hd).1, (mem_readers.mp hd).2⟩
 
+/-- AGORA-1095: a composed kind's bound is one of its parts'. -/
+theorem comp_bound_cases (k k' : Kind) : (comp k k').bound = k.bound ∨ (comp k k').bound = k'.bound := by
+  cases k <;> cases k' <;> simp [comp, Kind.bound]
+
 theorem comp_bound_none {k k' : Kind} (h1 : k.bound = .none) (h2 : k'.bound = .none) :
     (comp k k').bound = .none := by
   cases k <;> cases k' <;> simp_all [comp, Kind.bound]
@@ -1462,9 +1468,14 @@ theorem reroot_readers {p : Var} {D H : List Dep} (hD : ∀ d ∈ D, d.kind.boun
 def capRootsW (cs : List (Var × PMode × Ty)) : List Var :=
   (cs.filter (fun c => c.2.1 != .inp)).map (·.1)
 
-/-- The package's own change of a capture, by name. -/
+/-- The package's own change of a capture, by name. AGORA-1095: or any
+    name that may replace its binding. Only a package's own capture is
+    replaced by name (`CapsOK`: its environment holds no closure that
+    replaces a binding), so the environment holds none of them; one its
+    entry holds beside its own is of another closure the entry may stand
+    for, which this package is not. -/
 def ownWriter (cs : List (Var × PMode × Ty)) (d : Dep) : Bool :=
-  d.kind.bound != .none && (capRootsW cs).contains d.root
+  d.kind.bound != .none && ((capRootsW cs).contains d.root || d.kind.bound == .replace)
 
 /-- What a package's environment is valid through: everything the package
     holds but its own writer captures' names (those are its arguments of
@@ -1516,7 +1527,10 @@ theorem reroot_envDeps {p : Var} {D H : List Dep} {cs : List (Var × PMode × Ty
     simp only [ownWriter, Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hb' ⊢
     rcases hb' with hb' | hb'
     · left; exact comp_bound_none hb' h0
-    · right; exact hb'
+    · -- (a composed kind's bound is the name's, or none)
+      rcases comp_bound_cases d'.kind d0.kind with hc | hc
+      · right; rw [hc]; exact hb'
+      · left; rw [hc]; exact h0
   · simp only [List.mem_singleton] at hdd; rw [hdd]; exact hb0
 
 /-- The arguments hold no closure that may change a binding by name.  (Kept
@@ -2600,10 +2614,22 @@ theorem Cross.Fits.holdsView {q : Cross} {te : Ty} {cs : List (Var × PMode × T
   | any => rfl
   | _ => rw [(h.1 rfl).1] at hv; cases hv
 
-/-- A package that captures nothing by name: what its environment is valid
-    through is everything it holds. -/
-@[simp] theorem envDeps_nil (H : List Dep) : envDeps [] H = H := by
-  simp [envDeps, ownWriter, capRootsW]
+/-- What the environment is valid through keeps every memory dependency:
+    it leaves out names only (AGORA-1095: a package that captures nothing by
+    name may still leave out a name that replaces its binding). -/
+@[simp] theorem envDeps_memDeps (cs : List (Var × PMode × Ty)) (H : List Dep) :
+    envDeps cs (memDeps H) = memDeps H := by
+  unfold envDeps memDeps
+  rw [List.filter_filter]
+  congr 1; funext d
+  cases hk : d.kind <;> simp [ownWriter, Kind.bound, Kind.isName, hk]
+
+@[simp] theorem memDeps_envDeps (cs : List (Var × PMode × Ty)) (H : List Dep) :
+    memDeps (envDeps cs H) = memDeps H := by
+  unfold envDeps memDeps
+  rw [List.filter_filter]
+  congr 1; funext d
+  cases hk : d.kind <;> simp [ownWriter, Kind.bound, Kind.isName, hk]
 
 /-- A parameter's entry: a borrowed one depends on nothing the callee can
     see; every parameter whose type may hold a closure holds the symbolic

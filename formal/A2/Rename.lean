@@ -2650,6 +2650,9 @@ theorem EditArg.absOK {Γ Γ1 : Ctx} {F : List Var} {op : Edit} {t : Ty} {D : Li
   | trunc _ => exact hab
   | set _ hy _ _ hpa => exact PushArg.absOK hy hpa hab
 
+theorem bound_ne_replace_of_notName {k : Kind} (h : k.isName = false) : k.bound ≠ .replace := by
+  cases k <;> simp_all [Kind.isName, Kind.bound]
+
 /-- A closure literal's captures, checked in the callee, hold where the
     call places it. -/
 theorem CapsOK.lift (h : S.OK) (hab : S.AbsOK Γa) {Fa : List Var} {D D1 : List Dep}
@@ -2671,10 +2674,23 @@ theorem CapsOK.lift (h : S.OK) (hab : S.AbsOK Γa) {Fa : List Var} {D D1 : List 
       argE (S.canon Γa) (S.ρ c.1) = S.subE (S.liftE c.1 Ev) := by
     intro c hc' Ev hEv ho
     unfold argE; rw [canon_some h hEv (hcnp c hc' Ev hEv ho)]; rfl
-  refine ⟨?_, fun c' hc' => ?_⟩
+  refine ⟨⟨?_, fun d hd => ?_⟩, fun c' hc' => ?_⟩
   · have he : ((cs.map fun c => (S.ρ c.1, c.2)).map (·.1)) = (cs.map (·.1)).map S.ρ := by
       simp [List.map_map, Function.comp_def]
-    rw [he]; exact List.Pairwise.map S.ρ (fun a b hne e => hne (h.inj a b e)) hc.1
+    rw [he]; exact List.Pairwise.map S.ρ (fun a b hne e => hne (h.inj a b e)) hc.1.1
+  · -- AGORA-1095: what the lifted environment holds replaces no binding: the
+    -- callee's names, renamed, what the arguments hold (`N_repl`), or memory
+    obtain ⟨e, he, hde⟩ := List.mem_flatMap.mp (hD hd)
+    rcases S.mem_subD hde with rfl | ⟨_, _, _, hv⟩
+    · rcases List.mem_append.mp he with hd' | hd'
+      · obtain ⟨d0, hd0, rfl⟩ := mem_rds.mp hd'
+        exact hc.1.2 d0 hd0
+      · rcases S.mem_A_ak h hd' with ha | ha
+        · exact bound_ne_replace_of_notName (allKinds_notName ha)
+        · by_cases hb : d.kind.bound = Eff.none
+          · rw [hb]; exact fun h' => by cases h'
+          · exact h.N_repl d ha hb
+    · exact bound_ne_replace_of_notName (allKinds_notName (hv.sub h))
   · obtain ⟨c, hc1, rfl⟩ := List.mem_map.mp hc'
     obtain ⟨Ev, hEv, hl, hh, ht, ho, hhv, hmode⟩ := hc.2 c hc1
     have hrb : Ev.mode ≠ .rootb := fun e => by rw [e] at ho; cases ho
@@ -8642,8 +8658,11 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
           · exact key _ hry (Or.inr rfl)) hH'
       (StmtT.weakenIn ⟨PW.setE (PW.refl _) hEW, hwc, hnc⟩ tk)
       (EndOK.lift h abk hbx hpe) (not_mem_assigns_rename h.inj hna)
-  | @callc _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig hks hx hxF hc htc hj hσ hhd hout hcT hnz hk hpe hdk ih =>
+  | @callc _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig hks hx hxF hc htc hj hσ hhd hout hcT hnz hk hpe hdk hnr ih =>
     intro _ hab hw hn hfo hT hvs
+    have hnr' : NoRepl (S.canon Γ) (zs.map S.ρ) :=
+      NoRepl.canon h hab (fun a ha => CallT.args_some hcT a (List.mem_cons_of_mem _ ha))
+        (fun v hv => hab.notPi_of_notReg (hvs v (by simp [Stmt.vars, hv]))) hnr
     -- (the interface is a function the statement calls: a call through one
     -- that changes elements through a borrow is a call of such a function,
     -- AGORA-395)
@@ -8686,7 +8705,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       (fun z hz d hd hb hdr => ?_)
       (StmtT.weakenIn ⟨PW.setE hpw (recvRes_lifts h hab hc hnpc hmo hdb0 x (by
         obtain ⟨_, _, _, _, _, _, hEeq, _, _⟩ := hcT; rw [hEeq]; rfl) (hE' x)), hwc, hnc⟩ tk)
-      (EndOK.lift h abk hbx hpe) (fun ho hd => dtorHead_rename h.inj (hdk ho hd))
+      (EndOK.lift h abk hbx hpe) (fun ho hd => dtorHead_rename h.inj (hdk ho hd)) hnr'
     -- no argument is a binding the receiver may change: in the callee, nor
     -- where the call places it (what the arguments held names the frame; a
     -- symbolic name's image names an `inout` argument the receiver names)
@@ -8701,7 +8720,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       · exact hnz z0 hz0 d0 hd0 hb (h.inj _ _ hdr)
       · exact A_out h ha z0 hdr.symm
   | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx hxF hc htc hcan hq hj hσ hsp hsl hsr hso hny hdc hcT hk
-      hpe hnσ hdk ih =>
+      hpe hnσ hdk hnr ih =>
     intro _ hab hw hn hfo hT hvs
     -- the package may be replaced: what depends on it ends where it is placed
     have hal : Allowed S .replace false c := by
@@ -8737,6 +8756,10 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     have hnrc : S.isReg c = false := hvs c (by simp [Stmt.vars])
     have hnpc : S.isPi c = false := hab.notPi_of_notReg hnrc
     rw [canon_kill h (habk.add hab1 hxk hmo) hal hnpc hnrc, canon_setEs h _ hnpx] at hwc hnc tk
+    have hnr' : NoRepl (A2.kill .replace false (S.ρ c) (S.canon Γ)) ((c :: zs).map S.ρ) := by
+      have := NoRepl.canon h habk (CallT.args_some hcT)
+        (fun v hv => hab.notPi_of_notReg (hvs v (by rcases List.mem_cons.mp hv with rfl | hv <;> simp [Stmt.vars, hv]))) hnr
+      rwa [canon_kill h hab hal hnpc hnrc] at this
     rw [canon_kill h hab hal hnpc hnrc] at hc'
     have hrb : Ec.mode ≠ .rootb := by rcases hcan with h0 | ⟨b', h0, _⟩ <;> rw [h0] <;> simp
     have hbr : ∀ bh, S.bnd c = some bh → bh.1 = .replace := by
@@ -8765,7 +8788,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       (by rw [subE_mode, liftE_mode c hrb]; exact canDo_lift hcan) hq hj hσ hsp' hsl hsr hso
       (NoPin.lift h hab hbr) (DtorSafe.canon h hal hdc) (by simpa using hc')
       (StmtT.weakenIn ⟨(hpw.setE (hE' x)).kill _ _ _, hwc, hnc⟩ tk) (EndOK.lift h abk hbx hpe) hnσ
-      (fun ho hd => dtorHead_rename h.inj (hdk ho hd))
+      (fun ho hd => dtorHead_rename h.inj (hdk ho hd)) (by simpa using hnr')
   | @letcall _ Γ Γ1 Δ F x f args k E hks hx hxF hc hk hpe hdk hnr ih =>
     intro _ hab hw hn hfo hT hvs
     have hnr' : NoRepl (S.canon Γ) (args.map S.ρ) := by

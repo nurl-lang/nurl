@@ -293,7 +293,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     have hnrb : E.mode ≠ .rootb := by rcases (RhsT.out hr).1 with h | h <;> rw [h] <;> simp
     exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (hr.ctxRelS hanch (fun v hv => by simp [Stmt.killVars, hv])) hnrb
       (by rcases (RhsT.out hr).1 with h | h <;> rw [h] <;> simp) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
-  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx hxF hc4 _ hc6 _ _ hσ hsp _ _ _ hny _ hcT _ hpin _ _ ih =>
+  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx hxF hc4 _ hc6 _ _ hσ hsp _ _ _ hny _ hcT _ hpin _ _ _ ih =>
     intro _ hanch hn
     have hcF : c ∉ F := hsp.elim (fun ⟨_, h, _⟩ => hcT.inout0_notF hσ h) (fun h => hcT.sink0_notF' hσ h.1)
     -- AGORA-937: the receiver may be replaced, so owns its slot: no region
@@ -399,7 +399,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
       obtain ⟨fn', _, hE', _⟩ := hc.toRes; rw [hE']; exact resMode_ne' fn'
     exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (hc.ctxRelS hn (hanch.anti fun v hv => by cases hv)) hnrb (by
       obtain ⟨fn', _, hE', _⟩ := hc.toRes; rw [hE']; exact resMode_region fn') (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
-  | @callc _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig hks hx hxF _ _ _ _ _ _ hcT _ _ hpin _ ih =>
+  | @callc _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig hks hx hxF _ _ _ _ _ _ hcT _ _ hpin _ _ ih =>
     intro _ hanch hn
     obtain ⟨hn1, hE, _⟩ := hcT.names hP hn
     have hx1 : Γ1 x = none := by

@@ -2573,7 +2573,8 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       · intro fs' te' ms' e' cs' hs
         rcases hs.cases' with h | ⟨e0, hc, hs'⟩
         · cases h
-          refine ⟨hcaps.1, fun c hc => ?_, fun c hc c' hc' hcc => ?_⟩
+          refine ⟨hcaps.1.1, fun c hc => ?_, fun c hc c' hc' hcc => ?_,
+            fun c' hc' => hcaps.1.2 _ (pu.nin c' hc')⟩
           · obtain ⟨_, _, _, _, _, _, _, hmode⟩ := hcaps.2 c hc
             rcases hmode with ⟨hinp, _⟩ | ⟨b, s, hb, hbn, _, _, hvec, _⟩
             · exact Or.inl hinp
