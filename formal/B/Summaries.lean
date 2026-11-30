@@ -763,7 +763,7 @@ def summaryTable : List SummaryRow := [
   ⟨"nurl_str_find", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
     "stdlib/core/string.nu over libc strstr: read-only substring search"⟩,
   ⟨"nurl_str_to_int", false, "(.letv x (.expr .any) rest) [reads its arg]", "—", .assumed,
-    "stdlib/core/string.nu over libc atoll: read-only integer parse"⟩,
+    "stdlib/core/string.nu over libc atoll: read-only integer parse; premise: the target's atoll returns for every NUL-terminated text (ISO C leaves a value out of range undefined; glibc, musl and the Windows CRT saturate, the unikernel's nolibc wraps)"⟩,
   ⟨"nurl_str_int", false, "(.letv x (.new .int) rest) [reads its number]", "—", .assumed,
     "C runtime fresh decimal text of a number (stdlib/runtime.c)"⟩,
   ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest) [reads its three args]", "—", .assumed,

@@ -2345,12 +2345,6 @@ $ `coreir.nu`
 // words: statement `r` from `off`), into `x` (`__nil`: none), then `rest`; ""
 // when it is none.
 @ __intrinsic TlMod m inout TlSt t i r i off s rest i x → !String String {
-    // A function of the program's own named like a library call (a program
-    // that does not import the library's module may define its own
-    // `string_len` or `nurl_str_eq`) is the program's: its call is a call of
-    // that function, checked against its body, never the library's
-    // construct (AGORA-1059). (C.Elab refuses such a program whole.)
-    ? >= ( __mget . m names ( __rw m t r off 1 ) ) 0 { ^ @ !String String { T ( string_new ) } } {}
     : Pre fpre ( __pre_new )
     : String got \ ( __intrinsic_ m t r off rest x fpre )
     ? == 0 ( string_len got ) { ^ @ !String String { T got } } {}
@@ -4648,6 +4642,15 @@ $ `coreir.nu`
     ^ ( __eq f `thread_join` )
 }
 
+// Is `f` the name of a library call the translation makes a construct of
+// (`__intrinsic_`; C.Elab's `intrinsicName`: the same names, exact and by
+// prefix)? A library call's result, its views and a spawn are told by the
+// callee's name, here and in C.Elab, so no function of the program may bear
+// one (`__emit`).
+@ __lib_call_name s f → b {
+    ^ | | ( __stub_is_thru_intr f ) ( __stub_is_nonthru_intr f ) ( __eq f `thread_spawn_owned` )
+}
+
 // Classify rvalue at word offset `off` of line `l` in function `p` for a stub:
 // records own callees / closure interfaces in `callees` and sets `has_thru`
 // when an intrinsic changes elements through a borrow. Refuses (F) any
@@ -4834,6 +4837,21 @@ $ `coreir.nu`
     : ( Vec ( Vec i ) ) sinkp ( vec_new [( Vec i )] )
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
     : i nfn ( vec_len [i] prog )
+    // A function of the program's own named like a library call (a program
+    // that does not import the library's module may define its own
+    // `string_len` or `nurl_str_eq`): the translation tells a library call,
+    // the view its result is and a spawn by the callee's name, so a call of
+    // that function would be read as the library's. The program is refused
+    // whole, as C.Elab refuses it (`names.any intrinsicName`), before any
+    // function of it is translated (AGORA-1059).
+    : ~ i kn 0
+    ~ < kn nfn {
+        : s pn ( string_data . ( vec_at [CoreFn] . ir fns ( vec_at [i] prog kn ) ) name )
+        ? ( __lib_call_name pn ) {
+            ^ @ !String String { F ( __f1 `a function of the program named like the library call %` pn ) }
+        } {}
+        = kn + kn 1
+    }
     : i main_ix ( __mget names `main` )
     ? < main_ix 0 { ^ @ !String String { F ( string_from `no main` ) } } {}
     // One module, its later fields filled in place once the earlier ones

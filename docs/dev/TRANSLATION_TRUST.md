@@ -1462,8 +1462,13 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
   or `nurl_str_eq`. The translator made the library's construct of a call
   by its name alone, so such a call was read as the library's (fail open,
   on the translator's path only: `elabIR` refuses such a program whole).
-  A call of a name the program defines is now a call of that function
-  (`__intrinsic`), checked against its body. `elabIR` stays stricter.
+  The translator now refuses such a program whole too (`__emit`,
+  `__lib_call_name`: `a function of the program named like the library
+  call …`), called or not. The view a library call's result is and a
+  spawn are told by the callee's name as well (`__view_vars`,
+  `__spawn_scan`), so no function of the program may bear one; calling
+  the program's function at the call alone would have left those two
+  reading it as the library's.
 - **Fail closed.** A call of one with another operand count, or a
   comparison handed a number where it reads text, is no construct
   (`unsupported`; `elabIR`: `none`), as before for `nurl_println`.

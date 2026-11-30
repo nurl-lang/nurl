@@ -12,7 +12,8 @@
 
 ### Fixed
 
-- **A program's own function named like a library call is that function to the certificate, never the library's** (AGORA-1059). The translator made the library's construct of a call by the callee's name alone. A program that does not import the library's module may define its own `string_len` or `nurl_str_to_int`, and a call of it was read as the library's: fail open, on the translator's path only (`elabIR` refuses such a program whole, so no such bundle had `Cert.elab`). A call of a name the program defines is now a call of that function, checked against its body (`packages/nurl-cert/tests/translate_test.sh`).
+- **A program that defines a function named like a library call gets no certificate, where its calls were read as the library's** (AGORA-1059). The translator made the library's construct of a call by the callee's name alone. A program that does not import the library's module may define its own `string_len` or `nurl_str_to_int`, and a call of it was read as the library's: fail open, on the translator's path only (`C.Elab.elabIR` refuses such a program whole, so no such bundle had `Cert.elab`). The translator now refuses such a program whole too, called or not (`unsupported: a function of the program named like the library call string_len`): the view a library call's result is, and a spawn, are told by the callee's name as well, so no function of the program may bear one. Rename the function to certify the program (`packages/nurl-cert/tests/translate_test.sh`).
+- `formal/B/Summaries.lean`'s row for `nurl_str_to_int` states its premise: the target's `atoll` returns for every NUL-terminated text (ISO C leaves a value out of range undefined; glibc, musl and the Windows CRT saturate, the unikernel's nolibc wraps).
 
 ### Performance
 

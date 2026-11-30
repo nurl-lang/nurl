@@ -257,21 +257,19 @@ expect_unsupported "nurl_print of two operands" "$TMP/rt2.core" "call of nurl_pr
 printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nscope\nlet 0 use c\neval call nurl_str_eq 2 v0 c\nret c\nend\nendfn\n' > "$TMP/rt3.core"
 expect_unsupported "nurl_str_eq of a number" "$TMP/rt3.core" "nurl_str_eq of a .int"
 # A function of the program's own named like a library call (a program that
-# does not import the library's module may define one) is the program's:
-# its call is a call of that function, never the library's construct.
+# does not import the library's module may define one): the translation
+# tells a library call by its callee's name, so the program is refused
+# whole, as C.Elab refuses it; never is such a call read as the library's.
 printf '@ nurl_str_to_int s x → i { ^ 7 }\n\n@ main → i {\n    ^ ( nurl_str_to_int `12` )\n}\n' > "$TMP/own.nu"
 "$NURLC" --emit-core "$TMP/own.nu" > "$TMP/own.core" 2> /dev/null || bad "own: nurlc --emit-core"
-rc=$(tl "$TMP/own.core")
-if [ "$rc" = 0 ] && grep -A2 '^def fn1 : Fn' "$TMP/out" | grep -q '(\.letcall [0-9]* 0 \['; then
-    ok "a program's own nurl_str_to_int is called, not read as the library's"
-else bad "a program's own nurl_str_to_int is called, not read as the library's (exit $rc)"; grep -A2 '^def fn1 : Fn' "$TMP/out" | head -3; fi
+expect_unsupported "a program's own nurl_str_to_int" "$TMP/own.core" "a function of the program named like the library call nurl_str_to_int"
 printf '@ string_len i q → i { ^ + q 1 }\n\n@ main → i {\n    : i k 3\n    ^ ( string_len k )\n}\n' > "$TMP/own2.nu"
 "$NURLC" --emit-core "$TMP/own2.nu" > "$TMP/own2.core" 2> /dev/null || bad "own2: nurlc --emit-core"
-rc=$(tl "$TMP/own2.core")
-if [ "$rc" = 0 ] && grep -A2 '^def fn1 : Fn' "$TMP/out" | grep -q '(\.letcall [0-9]* 0 \[' \
-    && ! grep -A2 '^def fn1 : Fn' "$TMP/out" | grep -q '(\.len '; then
-    ok "a program's own string_len is called, not read as the library's"
-else bad "a program's own string_len is called, not read as the library's (exit $rc)"; grep -A2 '^def fn1 : Fn' "$TMP/out" | head -3; fi
+expect_unsupported "a program's own string_len" "$TMP/own2.core" "a function of the program named like the library call string_len"
+# (defined and never called: refused too, as C.Elab's `names.any intrinsicName`)
+printf '@ vec_push__mine i q → i { ^ + q 1 }\n\n@ main → i {\n    ^ 0\n}\n' > "$TMP/own3.nu"
+"$NURLC" --emit-core "$TMP/own3.nu" > "$TMP/own3.core" 2> /dev/null || bad "own3: nurlc --emit-core"
+expect_unsupported "a program's own vec_push__mine, never called" "$TMP/own3.core" "a function of the program named like the library call vec_push__mine"
 
 echo "== 1b. threads (A3)"
 # A program that spawns (`thread_spawn_owned`) is translated for A3: the
