@@ -2126,6 +2126,15 @@ if grep -q "^fn${T}peek${T}" "$RB/peek_flags.core" && [ "$pfrc" = 1 ] \
     ok "an fn line whose flags are not an integer: the core IR is refused, not read as a safe function"
 else bad "a non-integer fn flags column is refused (rc=$pfrc)"; head -3 "$RB/peek_flags.out"; fi
 
+# ... and translate, as certify and verify, refuses a core IR of a format
+# older than 2: without its init records a start-up initialiser would be
+# left out of the term unsaid
+grep -v "^version${T}" "$RB/peek.cert/Program.core" > "$RB/peek_v1.core"
+"$C" translate "$RB/peek_v1.core" > "$RB/peek_v1.out" 2>&1; pvrc1=$?
+if [ "$pvrc1" = 1 ] && grep -q "format older than 2" "$RB/peek_v1.out"; then
+    ok "translate refuses a core IR of a format older than 2"
+else bad "translate refuses a pre-format-2 core IR (rc=$pvrc1)"; head -3 "$RB/peek_v1.out"; fi
+
 # ... and the premise cannot be taken off the claim
 cp -r "$RB/peek.cert" "$RB/peek_t.cert"
 python3 - "$RB/peek_t.cert/manifest.json" <<'EOF3'
