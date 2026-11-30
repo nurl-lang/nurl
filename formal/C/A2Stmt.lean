@@ -1330,7 +1330,7 @@ def pushBT (T : CtxT Entry) (F : List Var) (x y : Var) : Option (CtxT Entry) :=
             if dtorSafeT T1 .realloc t.holdsView x && (!Ex1.dbind || subB2 (ownHeld true t Ds) Ex1.held) then
               some (settleOutT [x] T
                 ((killT .realloc t.holdsView x T1).set x
-                  (some { Ex1 with held := Ex1.held ++ ownHeld true t Ds })))
+                  (some (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t Ds }))))
             else none
           | none => none
         | none => none
@@ -1371,11 +1371,11 @@ theorem pushBT_soundP {D : List Var} {T : CtxT Entry} {F : List Var} {x y : Var}
                 obtain ⟨hds, hdb⟩ := hc2
                 simp only [Option.some.injEq] at h; subst h
                 have hsΔ := supported2_setE (supported2_kill hs1' .realloc t.holdsView x) (hD x (by simp [Stmt.vars]))
-                  { Ex1 with held := Ex1.held ++ ownHeld true t Ds }
+                  (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t Ds })
                 have hget : ((killT .realloc t.holdsView x T1).set x
-                      (some { Ex1 with held := Ex1.held ++ ownHeld true t Ds })).get =
+                      (some (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t Ds }))).get =
                     setE (kill .realloc t.holdsView x T1.get) x
-                      { Ex1 with held := Ex1.held ++ ownHeld true t Ds } := by
+                      (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t Ds }) := by
                   rw [set_get_eq_upd, killT_get]; rfl
                 rw [← hget] at hsΔ
                 refine ⟨_, ⟨T1.get, Ex, Ey, Ex1, t, Ds, hx, hxl, vecElem2_some ht, canDoB2_sound hcd, hF, hy, hyl,

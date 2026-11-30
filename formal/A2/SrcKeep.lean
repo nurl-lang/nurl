@@ -473,12 +473,16 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
         (fun Ex' h => by rw [hx1] at h; cases h; exact hxn)) _ _)).trans
       (CtxRel.setE (Ex := killE .realloc t.holdsView x Ex1) (by simp [A2.kill, hx1]) (by simp [killE_mode]) (by simp [killE_ty])
         (by simp [killE_mode, hnrb])
-        fun hd => ⟨by rw [killE_dbind]; exact hd, fun d hdd _ => by
-          rw [killE_vdeps]
-          simp only [Entry.vdeps, hos1, ↓reduceIte, List.nil_append, List.mem_append] at hdd ⊢
-          rcases hdd with hdd | hdd
-          · exact hdd
-          · exact hdb hd hdd⟩))
+        fun hd => by
+          -- (S2b: a container `letd` made takes nothing re-rooted, `pushE`)
+          have hd : Ex1.dbind = true := by simpa using hd
+          rw [pushE_of_dbind (by exact hd)]
+          exact ⟨by rw [killE_dbind]; exact hd, fun d hdd _ => by
+            rw [killE_vdeps]
+            simp only [Entry.vdeps, hos1, ↓reduceIte, List.nil_append, List.mem_append] at hdd ⊢
+            rcases hdd with hdd | hdd
+            · exact hdd
+            · exact hdb hd hdd⟩))
   | editB hx hmx _ _ _ _ harg hyx hx1 hl1 hthru =>
     exact fun _ hanch _ => CtxRel.editBH hanch.toRH hx hmx harg hyx hx1 hl1 hthru
       (fun y hy hyF hr => hanch.noHeld (Edit.stored_vars hy) hyF hr)

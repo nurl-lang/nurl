@@ -121,8 +121,9 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx hlx htx _ _ hy hly htyy _ hpa _ hx1 hl1 =>
     intro _ h
     obtain ⟨h1, _⟩ := hpa.freshOK hy h
-    exact h1.reset ((FreshLe.refl Γ1).trans (FreshLe.kill _ _ _ _)) (KeepsFrame.kill _ _ _ _)
-      hx1 rfl rfl rfl rfl rfl
+    have h2 : FreshOK (A2.setE (A2.kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D }) :=
+      h1.reset ((FreshLe.refl Γ1).trans (FreshLe.kill _ _ _ _)) (KeepsFrame.kill _ _ _ _) hx1 rfl rfl rfl rfl rfl
+    exact h2.pushE y Ey
   | @free _ Γ F x E t hx _ _ _ _ _ =>
     intro _ h
     exact (h.moved hx).1

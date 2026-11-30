@@ -1821,6 +1821,75 @@ theorem FreshOK.bindE2 {Γ : Ctx} {x z : Var} {A B : Entry} (h : FreshOK (A2.set
   rw [setE_comm hxz] at h1 ⊢
   exact h1.bindE (Rhs.var y)
 
+/-! S2b (AGORA-1077): a push moves an element out of `y` into the
+container `x` when the element's type owns memory (`PushArg.move`: an
+integer or a slice is copied).  The container then holds what was rooted at
+`y` as rooted at `x` (`pushE`): `x` owns the element's tree now.  A
+container `letd` made (`dbind`) is left as it is: it gains no view
+(`DKeep`), and a view of itself it may not have (`DSelf`, its glue's
+`sink` argument). -/
+
+/-- The container's entry after a push of `y`'s value (typed `Ey`). -/
+def pushE (y x : Var) (Ey E : Entry) : Entry :=
+  if Ey.ty.owning = true ∧ E.dbind = false then E.rootTo y x else E
+
+theorem pushE_cases (y x : Var) (Ey E : Entry) :
+    pushE y x Ey E = E ∨ (Ey.ty.owning = true ∧ E.dbind = false ∧ pushE y x Ey E = E.rootTo y x) := by
+  unfold pushE; split
+  · rename_i h; exact Or.inr ⟨h.1, h.2, rfl⟩
+  · exact Or.inl rfl
+
+@[simp] theorem pushE_of_not {y x : Var} {Ey E : Entry} (h : Ey.ty.owning = false) : pushE y x Ey E = E := by
+  unfold pushE; rw [if_neg (by rw [h]; simp)]
+
+@[simp] theorem pushE_of_dbind {y x : Var} {Ey E : Entry} (h : E.dbind = true) : pushE y x Ey E = E := by
+  unfold pushE; rw [if_neg (by rw [h]; simp)]
+
+/-- Where `y` roots nothing the entry holds, a push moves nothing. -/
+@[simp] theorem pushE_of_noRoot {y x : Var} {Ey E : Entry} (h : ∀ d ∈ E.held, d.root ≠ y) : pushE y x Ey E = E := by
+  rcases pushE_cases y x Ey E with he | ⟨_, _, he⟩
+  · exact he
+  · rw [he]; show { E with held := A2.rootTo y x E.held } = E; rw [rootTo_of_not h]
+
+/-- ... nor where the entry holds nothing. -/
+@[simp] theorem pushE_of_nil {y x : Var} {Ey E : Entry} (h : E.held = []) : pushE y x Ey E = E :=
+  pushE_of_noRoot (by rw [h]; simp)
+
+@[simp] theorem pushE_ty (y x : Var) (Ey E : Entry) : (pushE y x Ey E).ty = E.ty := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_mode (y x : Var) (Ey E : Entry) : (pushE y x Ey E).mode = E.mode := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_live (y x : Var) (Ey E : Entry) : (pushE y x Ey E).live = E.live := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_path (y x : Var) (Ey E : Entry) : (pushE y x Ey E).path = E.path := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_dtor (y x : Var) (Ey E : Entry) : (pushE y x Ey E).dtor = E.dtor := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_dbind (y x : Var) (Ey E : Entry) : (pushE y x Ey E).dbind = E.dbind := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_fresh (y x : Var) (Ey E : Entry) : (pushE y x Ey E).fresh = E.fresh := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_heldFresh (y x : Var) (Ey E : Entry) : (pushE y x Ey E).heldFresh = E.heldFresh := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+
+theorem CtxWF.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : CtxWF (A2.setE Γ x E)) (hos : E.mode.ownSlot = true)
+    (y : Var) (Ey : Entry) : CtxWF (A2.setE Γ x (A2.pushE y x Ey E)) := by
+  rcases pushE_cases y x Ey E with he | ⟨_, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo hos y
+
+theorem NameWF.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : NameWF (A2.setE Γ x E)) (y : Var) (Ey : Entry) :
+    NameWF (A2.setE Γ x (A2.pushE y x Ey E)) := by
+  rcases pushE_cases y x Ey E with he | ⟨_, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo y
+
+theorem FreshOK.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : FreshOK (A2.setE Γ x E)) (y : Var) (Ey : Entry) :
+    FreshOK (A2.setE Γ x (A2.pushE y x Ey E)) := by
+  rcases pushE_cases y x Ey E with he | ⟨_, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo y
+
 /-- What an entry holds that is not rooted at the moved owner's old binding,
     it holds after the move. -/
 theorem Rhs.bindE_held_of {r : Rhs} {x : Var} {E : Entry} {d : Dep} (h : d ∈ E.held)

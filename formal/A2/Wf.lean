@@ -1785,6 +1785,8 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       rw [hx] at h0; cases h0
       rw [hm0]; rcases hcan with h' | ⟨b, h', _⟩ <;> rw [h'] <;> rfl
     have hnint : Ex1.ty ≠ .int := by rw [hty1, hty]; simp
+    -- S2b: a moved element's dependencies on `y` re-rooted at the container
+    refine CtxWF.pushE (E := { Ex1 with held := Ex1.held ++ ownHeld true t D }) ?_ hos y Ey
     refine (hw1.kill .realloc t.holdsView x).setE ⟨killE .realloc t.holdsView x Ex1,
       by simp [A2.kill, hx1], fun _ => hroot⟩ (fun hl' hn r hr => ?_) (fun hd _ _ d hdd hnm => ?_)
       (fun ha => hw1.arm x Ex1 hx1 ha) (fun hd => hw1.view x Ex1 hx1 hd)

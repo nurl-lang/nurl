@@ -983,6 +983,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     obtain ⟨hn1, hD, hky⟩ := hpa.names hy hly htyy hn
     obtain ⟨Ex2, hx2, ht2, _⟩ := hky x Ex hx
     rw [hx1] at hx2; cases hx2
+    refine NameWF.pushE ?_ y Ey
     refine NameWF.setE (hn1.kill _ _ _) (fun Ex' h => ?_) (fun Ex' h hnm => Or.inl ?_) (fun hl hni => ?_)
     · simp only [A2.kill, hx1, Option.map_some, Option.some.injEq] at h; subst h
       exact ⟨by rw [killE_ty], by rw [killE_mode]⟩

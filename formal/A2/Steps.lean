@@ -534,6 +534,39 @@ theorem MInv.bindEvar {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {E : Ent
       · simp [setE, upd_ne _ _ hvx]
     rw [hΓ]; exact hi
 
+/-- S2b (AGORA-1077): **a container that took an element moved out of `y`,
+    whose owned slot the move emptied, may hold what it held rooted at `y`
+    as rooted at itself** (`pushE`). -/
+theorem MInv.pushE {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {Ey E : Entry} (hx : Γ x = some E)
+    (hos : E.mode.ownSlot = true)
+    (hy : Ey.ty.owning = true → m.st y = some ⟨true, Option.none⟩ ∧ ∃ Ey', Γ y = some Ey' ∧ Ey'.mode.ownSlot = true) :
+    MInv m (setE Γ x (pushE y x Ey E)) := by
+  rcases pushE_cases y x Ey E with he | ⟨ho, _, he⟩ <;> rw [he]
+  · have hΓ : setE Γ x E = Γ := funext fun v => by
+      by_cases hvx : v = x
+      · subst hvx; simp [setE, hx]
+      · simp [setE, upd_ne _ _ hvx]
+    rw [hΓ]; exact hi
+  · obtain ⟨h1, h2⟩ := hy ho
+    exact hi.rootTo hx hos h1 h2
+
+/-- S2b: an element of a type that owns memory is pushed by a move: the
+    take empties `y`'s owned slot, `y` stays bound in an owned slot. -/
+theorem PushArg.moveSlot {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {y : Var} {Ey : Entry} {t : Ty}
+    {D : List Dep} {v : Val} (hi : MInv m Γ) (hy : Γ y = some Ey) (hl : Ey.live = true)
+    (hpa : PushArg Γ F y Ey t D Γ1) (htk : TakeVal m y v m1) (ho : t.owning = true) :
+    m1.st y = some ⟨true, Option.none⟩ ∧ ∃ Ey', Γ1 y = some Ey' ∧ Ey'.mode.ownSlot = true := by
+  cases hpa with
+  | move _ hm _ _ _ =>
+    cases htk with
+    | own _ => exact ⟨by simp, { Ey with live := false, dtor := false }, by simp [setE], by
+        show Ey.mode.ownSlot = true; rw [hm]; rfl⟩
+    | bor hv _ =>
+      obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
+      rw [hT] at hv; cases hv
+  | int => cases ho
+  | slice => cases ho
+
 /-- S2a: **binding a right-hand side's value as `letv` binds it**
     (`Rhs.bindE`): an owner moved out of `y`, whose slot the move emptied,
     holds what was rooted at `y` as rooted at `x`. -/

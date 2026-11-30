@@ -342,6 +342,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
       (by simp) (by simp [K6p, A2.setE]) rfl rfl (by decide) PushArg.int (by simp [roots])
       (by simp [K6p, K6, A2.setE, upd]) rfl (DtorSafe.of_none (fun v E h => (hK6p v E h).2.1) _ _ _)
       (fun h => by simp [Ev] at h)
+    first | rw [pushE_of_not rfl] at this | rw [pushE_of_noRoot (by decide)] at this | rw [pushE_of_dbind rfl] at this
     rwa [hpk] at this
   have hseq := StmtT.seq (ξ := .none) rfl hpush h6.ofNone
   have h9 := StmtT.letv (ξ := .none) (P := P) (x := 9) (r := .expr (.lit 5)) (E := intE) (F := []) (Γ := K6)

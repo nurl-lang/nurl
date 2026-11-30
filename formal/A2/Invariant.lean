@@ -2506,7 +2506,7 @@ def PushT (Γ : Ctx) (F : List Var) (x y : Var) (Δ : Ctx) : Prop :=
     PushArg Γ F y Ey t D Γ1 ∧ x ∉ roots D ∧
     Γ1 x = some Ex1 ∧ Ex1.live = true ∧ DtorSafe Γ1 .realloc t.holdsView x ∧
     (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) ∧
-    Δ = setE (kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D }
+    Δ = setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D })
 
 /-- AGORA-1058: the exits of an element frame's body (`give`, `withElem`):
     the element `x` goes back into `v` first, typed as the give-back at the
@@ -2587,8 +2587,11 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- value pushed into one holds, it records as viewing already (`letd`
       -- may record views of older bindings up front, `HeldUp`)
       (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) →
+      -- S2b (AGORA-1077): an element moved out of `y` (of a type that owns
+      -- memory) leaves the container holding what was rooted at `y` as
+      -- rooted at `x` (`pushE`; a container `letd` made, as it was)
       StmtT P ξ Γ F (.push x y)
-        (setE (kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D })
+        (setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D }))
   | free {Γ : Ctx} {F : List Var} {x : Var} {E : Entry} {t : Ty} :
       Γ x = some E → E.live = true → E.mode = .own → E.ty = .vec t → x ∉ F → EndOK Γ x →
       -- (A2-drop.3b: the elements it releases own no destructor value: a `Vec`
