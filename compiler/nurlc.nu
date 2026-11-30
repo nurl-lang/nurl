@@ -99892,6 +99892,98 @@ unsafe @ __vabi_rets s body s rv → s {
 // body as `@NAME.vabi`, keeping the attributes and any `!dbg`, and under
 // `@NAME` the featureless `alwaysinline` wrapper (no `!dbg`: a
 // subprogram belongs to one function). As it is otherwise.
+// One IR line of a pointer body (emit_vabi): when it is a direct call of
+// a function of the program whose signature carries a wide vector — so it
+// is itself a wrapper with a pointer body `<name>.vabi` (every such
+// function but a `simd` one, whose dispatcher keeps its name) — the call
+// of that body by pointer, as its wrapper would make it: the spills before
+// it and a wide result loaded after it (as __vcall_line builds them). Else
+// ``. The wrappers are `alwaysinline`, but an inliner that meets a cycle
+// leaves a call in it, and a call of a wrapper passes the wide values by
+// value — across feature sets once the caller was inlined into a `simd`
+// clone (AGORA-1092: btree's recursive insert, or two functions that call
+// each other). With every pointer body calling the others' pointer bodies,
+// a cycle runs through those alone and any call left in it is by pointer.
+unsafe @ __vabi_wcall_line s line → s {
+    : i at ( nurl_str_find line ` @__nurl_fn.` )
+    ? < at 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : i ci ( nurl_str_find line `call ` )
+    ? | < ci 0 > ci at { ^ ( nurl_str_cat `` `` ) } {}
+    : i n ( strlen line )
+    : *u p # *u line
+    // the name: `__nurl_fn.` and the identifier after it, up to `(`
+    : i ns + at 2
+    : ~ i e + at 12
+    ~ & < e n ( __dce_ident_byte # i . p e ) { = e + e 1 }
+    ? | >= e n != # i . p e 40 { ^ ( nurl_str_cat `` `` ) } {}
+    : s cname ( nurl_str_slice line ns - e ns )
+    : s base ( nurl_str_slice cname 10 - ( strlen cname ) 10 )
+    ? | != 0 ( nurl_sym_len g_impl_name_syms ( nurl_str_cat `simdfn##` base ) ) != 0 ( nurl_sym_len g_impl_name_syms ( nurl_str_cat `simdfn##` ( bck_generic_base base ) ) ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s ret ( nurl_str_slice line + ci 5 - - at ci 5 )
+    : i lp e
+    : ~ i q lp
+    : ~ i dd 0
+    : ~ b fin F
+    ~ & < q n ! fin {
+        : i ch # i . p q
+        ? | | | == ch 123 == ch 60 == ch 91 == ch 40 { = dd + dd 1 } {}
+        ? | | | == ch 125 == ch 62 == ch 93 == ch 41 { = dd - dd 1 } {}
+        ? == dd 0 { = fin T } { = q + q 1 }
+    }
+    ? ! fin { ^ ( nurl_str_cat `` `` ) } {}
+    : s args ( nurl_str_slice line + lp 1 - - q lp 1 )
+    : s rv ( __vabi_vty ret F )
+    ? & == 0 ( nurl_str_len rv ) == 0 ( nurl_str_len ( __vcall_args args 6 `` ) ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s bname ( nurl_str_cat cname `.vabi` )
+    : s suffix ( nurl_str_slice line + q 1 - - n q 1 )
+    : s head ( nurl_str_slice line 0 ci )
+    : i eq ( nurl_str_find head ` = ` )
+    : s res ? >= eq 0 ( nurl_str_slice head 0 eq ) ``
+    : s tag ( nurl_str_cat `%vs` ( nurl_str_int g_vcall_site ) )
+    = g_vcall_site + g_vcall_site 1
+    : s spills ( __vcall_args args 4 tag )
+    : s targs ( __vcall_args args 5 tag )
+    ? > ( nurl_str_len rv ) 0 {
+        : s slot ( nurl_str_cat tag `.r` )
+        : s sep ? == 0 ( nurl_str_len targs ) `` `, `
+        : s al ( nurl_str_cat4 `  ` slot ` = alloca ` ( nurl_str_cat rv `, align 64\n` ) )
+        : s cl ( nurl_str_cat4 ( nurl_str_cat3 `  call void @` bname `(i8* ` ) slot ( nurl_str_cat sep targs ) ( nurl_str_cat `)` suffix ) )
+        : s ld ? >= eq 0 ( nurl_str_cat4 ( nurl_str_cat res ` = load ` ) rv ( nurl_str_cat `, i8* ` slot ) `, align 64` ) ``
+        ^ ( nurl_str_cat4 spills al ( nurl_str_cat cl `\n` ) ld )
+    } {}
+    : s call0 ? >= eq 0 ( nurl_str_cat res ` = call ` ) ( nurl_str_cat `  call ` `` )
+    ^ ( nurl_str_cat3 spills ( nurl_str_cat4 call0 ret ` @` bname ) ( nurl_str_cat4 `(` targs `)` suffix ) )
+}
+
+// `body` (a pointer body, emit_vabi) with each such call rebuilt by
+// __vabi_wcall_line; only those lines change.
+unsafe @ __vabi_wcalls s body → s {
+    : s pat ` @__nurl_fn.`
+    ? < ( nurl_str_find body pat ) 0 { ^ ( nurl_str_cat body `` ) } {}
+    : i n ( strlen body )
+    : *u p # *u body
+    : ~ s out ``
+    : ~ i done 0
+    : ~ i k 0
+    ~ < k n {
+        : i rel ( nurl_memmem_range # s + # i p k - n k pat 12 )
+        ? < rel 0 { = k n continue } {}
+        : i cs + k rel
+        : ~ i ls cs
+        ~ & > ls 0 != # i . p - ls 1 10 { = ls - ls 1 }
+        : ~ i le cs
+        ~ & < le n != # i . p le 10 { = le + le 1 }
+        : s line ( nurl_str_slice body ls - le ls )
+        : s nl ( __vabi_wcall_line line )
+        ? > ( nurl_str_len nl ) 0 {
+            = out ( nurl_str_cat3 out ( nurl_str_slice body done - ls done ) nl )
+            = done le
+        } {}
+        = k le
+    }
+    ^ ( nurl_str_cat out ( nurl_str_slice body done - n done ) )
+}
+
 unsafe @ emit_vabi s ir → v {
     : i ei ( nurl_str_find ir `\nentry:\n` )
     ? < ei 0 { ( emit_hoisted ir ) ^ v } {}
@@ -99920,8 +100012,8 @@ unsafe @ emit_vabi s ir → v {
     : b vret > ( nurl_str_len rv ) 0
     : s bpre ? vret ( nurl_str_cat ( nurl_str_slice pre 0 - ( strlen pre ) + ( strlen rv ) 1 ) `void ` ) ( nurl_str_cat pre `` )
     : s vparams ( __vabi_params params rv )
-    : s body ( __vabi_body ( nurl_str_slice ir ei - ( strlen ir ) ei ) params rv )
     : s bname ( nurl_str_cat nm `.vabi` )
+    : s body ( __vabi_wcalls ( __vabi_body ( nurl_str_slice ir ei - ( strlen ir ) ei ) params rv ) )
     ( emit_hoisted ( nurl_str_cat4 ( nurl_str_cat3 bpre `@` bname ) ( nurl_str_cat3 `(` vparams `)` ) post body ) )
     : s whdr ( nurl_str_cat4 pre `@` nm ( nurl_str_cat3 `(` params `) alwaysinline {\nentry:\n` ) )
     ( emit_hoisted ( nurl_str_cat4 whdr ( __vabi_spills params rv ) ( __vabi_tail ret_ll bname vparams rv ) `}\n\n` ) )
@@ -116407,7 +116499,23 @@ unsafe @ __rt_decl_ptypes s region → s {
         {}
         ( nurl_sym_def g_crypto_defer ( nurl_str_int g_crypto_defer_n ) ir )
         = g_crypto_defer_n + g_crypto_defer_n 1 }
-    { ( emit_hoisted ir )
+    {  // A function whose signature carries a wide vector is `alwaysinline`
+        // so that no call is left between a caller and a callee compiled
+        // for different feature sets (__fn_vecsig). Inlining is not a
+        // guarantee for one that recurses, directly or through others: the
+        // call LLVM leaves in place then passed a v256 in a ymm register
+        // to a baseline body that read it from two xmm ones, and every
+        // argument after it wrong (AGORA-1092, btree_set of a struct
+        // holding a v256, from a `simd` body). So it crosses as a `simd`
+        // clone's body does (emit_vabi): the body, still `alwaysinline`,
+        // takes its wide values by pointer and has no features of its own;
+        // the function under the real name spills them and calls it. Where
+        // everything inlines, as it does without recursion, the spill and
+        // the load meet in one frame and are gone; a call that stays is by
+        // pointer, which has one layout under every feature set. (emit_vabi
+        // emits a function with no wide value as it stands.)
+        : i __vh ( nurl_str_find ir `\nentry:\n` )
+        ? & > __vh 0 >= ( nurl_memmem_range ir __vh `) alwaysinline` 14 ) 0 { ( emit_vabi ir ) } { ( emit_hoisted ir ) }
         // An inline-wanting function may still wrap tier functions: kept
         // so flush_simd_deferred can give it a `.tier` copy if it does.
         ? & != g_crypto_target 0 == g_dbg_enabled 0 {
@@ -120705,6 +120813,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                     // (A `simd` / `inline` function compiles eagerly: a root of
                     // the lazy-compilation reach, lazy_reach.)
                     : b decl_eager | != 0 g_pending_simd != 0 g_pending_inline
+                    : b decl_simd != 0 g_pending_simd
                     // Same read-and-clear discipline for `simd`. This pass
                     // only collects signatures — codegen re-lexes and sets
                     // the flag again — but a prefix left pending here would
@@ -120743,6 +120852,10 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             // seen, which gen_call later consults to enforce visibility.
                             ( vis_record_fn fname decl_pub )
                             ( nurl_sym_def g_fn_link_sources fname `1` )
+                            // (A `simd` function keeps its own name for its
+                            // dispatcher, and has no `.vabi` body under it:
+                            // __vabi_wcall_line asks.)
+                            ? decl_simd { ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `simdfn##` fname ) `1` ) } {}
                             ? decl_unsafe {
                                 ? == g_unsafe_fns 0 { = g_unsafe_fns ( nurl_sym_new ) } {}
                                 ( nurl_sym_def g_unsafe_fns fname `1` )
