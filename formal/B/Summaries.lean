@@ -1168,6 +1168,64 @@ theorem slice_len_refines : Refines sliceLenForm sliceLenPre sliceLenOp sliceLen
     show _ = A2.Res.ok (m.set a.x ⟨false, some (.int w.len)⟩) (.scope a.x a.rest)
     rw [hr'.1]
 
+/-- `slice_byte` (AGORA-1015): the byte at `i` of the view (`& … 255`),
+    `0` at or past its end and for the view of a `Vec` with no buffer. It
+    never panics. -/
+def sliceByte (h : Heap A2.Val) (vw : Option VView) (i : Nat) : Option Nat :=
+  match vw with
+  | none => some 0
+  | some w =>
+    if i < w.len then
+      match h.load w.blk (w.off + i) with
+      | some (.int n) => some (n % 256)
+      | _ => none
+    else some 0
+
+/-- The view's read (checked live where it is typed), then a number A2
+    does not track. -/
+def sliceByteForm (a : Operands) : A2.Stmt :=
+  .letv a.k (.expr (.slen a.w)) (.letv a.x (.expr .any) a.rest)
+
+/-- `slice_len`'s, for a view of bytes, with `k` fresh beside `x`. -/
+def sliceBytePre (a : Operands) (m : A2.Mem) (s : ViewSt × Nat) : Prop :=
+  sliceLenPre a m s.1 ∧ m.st a.k = none ∧ a.k ≠ a.x ∧ (∀ e ∈ s.1.es, ∃ n, e = A2.Val.int n)
+
+def sliceByteOp (_ : Operands) (s : ViewSt × Nat) : Option Nat := sliceByte s.1.h s.1.vw s.2
+
+def sliceBytePost (a : Operands) (m : A2.Mem) (s : ViewSt × Nat) (n : Nat) (res : A2.Res) : Prop :=
+  n < 256 ∧
+  res = .ok ((m.set a.k ⟨false, some (.int s.1.es.length)⟩).set a.x ⟨false, some (.int n)⟩)
+    (.scope a.k (.scope a.x a.rest))
+
+/-- `slice_byte`, against A2's steps (AGORA-1015).  The model reads one
+    cell inside the view's live block, or none, and does not go wrong; the
+    A2 form reads the view and binds the byte the model answers. -/
+theorem slice_byte_refines : Refines sliceByteForm sliceBytePre sliceByteOp sliceBytePost := by
+  refine ⟨fun P a m s ⟨⟨hr, hx, hs⟩, hk, hkx, hint⟩ => ?_⟩
+  have hkw : a.k ≠ a.w := fun e => by rw [e, hs] at hk; cases hk
+  have hx' : (m.set a.k ⟨false, some (.int s.1.es.length)⟩).st a.x = none := by
+    simp [A2.Mem.set, A2.upd, Ne.symm hkx, hx]
+  -- what the model answers: a number below 256
+  obtain ⟨n, hop, hn⟩ : ∃ n, sliceByteOp a s = some n ∧ n < 256 := by
+    unfold sliceByteOp sliceByte
+    cases hvw : s.1.vw with
+    | none => exact ⟨0, rfl, by omega⟩
+    | some w =>
+      rw [hvw] at hr
+      obtain ⟨hlen, hlive, hsz, hcell⟩ := (hr : VRep s.1.h w s.1.es)
+      simp only
+      by_cases hi : s.2 < w.len
+      · rw [ite_eq_left hi]
+        have hi' : s.2 < s.1.es.length := by omega
+        obtain ⟨k, hk⟩ := hint _ (List.getElem_mem hi')
+        have hld : s.1.h.load w.blk (w.off + s.2) = some (.int k) := by
+          simp only [Heap.load, hlive, true_and]
+          rw [ite_eq_left (by omega), hcell s.2 hi', hk]
+        rw [hld]
+        exact ⟨k % 256, rfl, Nat.mod_lt _ (by omega)⟩
+      · rw [ite_eq_right hi]; exact ⟨0, rfl, by omega⟩
+  refine ⟨n, _, hop, .more (.letv hk (.expr (.slen hs))) (.one (.scopeIn (.letv hx' (.expr .any)))), hn, rfl⟩
+
 /-! ### String refinements (5) -/
 
 /-- `string_from`: a fresh buffer with room for `n + 1` bytes by the growth
@@ -1393,6 +1451,93 @@ theorem string_push_str_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs src : L
           rw [hlv2, hlv1, hd0, ha.1, ha.2]; rfl
         · show m.nid + 1 = h2.nid
           rw [hn2, hn1, ha.2]
+
+/-- `string_push_char` keeps the allocation map in step with an A2 store of
+    the same addresses (AGORA-1015): the byte is appended and the string
+    stays terminated, the buffer kept (the fast path) or moved once, to the
+    heap's next fresh id (the slow path: the buffer is full but for the
+    NUL, so the push writes in place and `_string_seal` grows). -/
+theorem string_push_char_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs : List Nat} {d0 : Nat}
+    (c : Nat) (ha : Agree2 m h) (hw : h.WF) (hr : SRep h v bs) (hd0 : v.data = some d0) :
+    ∃ h' v', pushChar h v c = some (h', v') ∧ SRep h' v' (bs ++ [c]) ∧ h'.WF ∧
+      ((v'.data = some d0 ∧ Agree2 m h') ∨
+       (v'.data = some m.nid ∧
+        Agree2 { m with alloc := A2.upd (A2.upd m.alloc d0 false) m.nid true, nid := m.nid + 1 } h')) := by
+  obtain ⟨hr0, hroom0, d, hd, hnul0⟩ := hr
+  rw [hd0] at hd; injection hd with hdd; subst hdd
+  have hl : v.len = bs.length := hr0.1
+  obtain ⟨hld0, hsz0, hcell0⟩ := rep_some hr0 hd0
+  -- the byte at `len`, in place
+  have hin0 : h.live d0 = true ∧ v.len < h.size d0 := ⟨hld0, by omega⟩
+  let h1 : Heap Nat := { h with cell := upd h.cell d0 (upd (h.cell d0) v.len (some c)) }
+  have hs1 : h.store d0 v.len c = some h1 := by simp only [Heap.store, hin0, and_self, ↓reduceIte]; rfl
+  have hc1 : ∀ i, i < bs.length + 1 → h1.cell d0 i = some (bs ++ [c])[i]! := by
+    intro i hi
+    show (upd h.cell d0 _) d0 i = _
+    simp only [upd, ↓reduceIte]
+    by_cases hi1 : i < bs.length
+    · rw [ite_eq_right (by omega), hcell0 i hi1]
+      simp [List.getElem!_eq_getElem?_getD, List.getElem?_append_left hi1, List.getElem?_eq_getElem hi1]
+    · have : i = bs.length := by omega
+      subst this
+      rw [ite_eq_left hl.symm]; simp
+  by_cases hfast : v.cap ≥ v.len + 2
+  · have hin1 : h1.live d0 = true ∧ v.len + 1 < h1.size d0 := ⟨hld0, by show v.len + 1 < h.size d0; omega⟩
+    refine ⟨{ h1 with cell := upd h1.cell d0 (upd (h1.cell d0) (v.len + 1) (some 0)) },
+      { v with len := v.len + 1 }, ?_, ⟨⟨by simp; omega, by show v.len + 1 ≤ v.cap; omega, ?_⟩,
+      by show v.len + 1 < v.cap; omega, d0, hd0, ?_⟩, ?_, Or.inl ⟨hd0, ha⟩⟩
+    · unfold pushChar; rw [ite_eq_left hfast]
+      simp only [hd0]; rw [hs1]
+      simp only [Heap.store, hin1, and_self, ↓reduceIte, Option.map_some]
+    · simp only [hd0]
+      refine ⟨hld0, hsz0, fun i hi => ?_⟩
+      show (upd h1.cell d0 _) d0 i = _
+      simp only [upd, ↓reduceIte]; simp at hi
+      rw [ite_eq_right (by omega), hc1 i (by omega)]
+      simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (by simp; omega : i < (bs ++ [c]).length)]
+    · show (upd h1.cell d0 _) d0 (v.len + 1) = some 0; simp [upd]
+    · exact hw
+  · -- the buffer is full but for the NUL: the push writes in place, the seal grows
+    have hcap : v.cap = v.len + 1 := by omega
+    have hpush : push h v c = some (h1, { v with len := v.len + 1 }) := by
+      unfold push
+      rw [ite_eq_right (by omega)]
+      simp only [hd0, hs1, Option.map_some]
+    have hrep1 : Rep h1 { v with len := v.len + 1 } (bs ++ [c]) := by
+      refine ⟨by simp; omega, by show v.len + 1 ≤ v.cap; omega, ?_⟩
+      simp only [hd0]
+      refine ⟨hld0, hsz0, fun i hi => ?_⟩
+      simp at hi
+      rw [hc1 i (by omega)]
+      simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (by simp; omega : i < (bs ++ [c]).length)]
+    obtain ⟨h2, v2, he2, hr2, hw2, hroom2, hlen2, hbuf2⟩ :=
+      growTo_ok (h := h1) (need := v.len + 1 + 1) (v := { v with len := v.len + 1 }) (fun b hb => hw b hb) hrep1
+    rcases hbuf2 with ⟨hv2, _⟩ | ⟨hd2, hn2, hlv2, hfr2⟩
+    · rw [hv2] at hroom2; exact absurd hroom2 (by simp; omega)
+    · simp only [hd0] at hlv2
+      obtain ⟨hld2, hsz2, hcell2⟩ := rep_some hr2 hd2
+      have hl2 : v2.len = v.len + 1 := by rw [hlen2]
+      have hin2 : h2.live h1.nid = true ∧ v2.len < h2.size h1.nid :=
+        ⟨hld2, by rw [hsz2]; omega⟩
+      refine ⟨{ h2 with cell := upd h2.cell h1.nid (upd (h2.cell h1.nid) v2.len (some 0)) }, v2, ?_,
+        ⟨⟨hr2.1, hr2.2.1, ?_⟩, by omega, h1.nid, hd2, by simp [upd]⟩, ?_,
+        Or.inr ⟨by rw [hd2, ha.2], ?_, ?_⟩⟩
+      · unfold pushChar; rw [ite_eq_right hfast, hpush]
+        unfold strSeal
+        simp only [show ¬ (v.len + 1 < v.cap) by omega, ↓reduceIte, he2, hd2, Heap.store, hin2, and_self,
+          Option.map_some]
+      · simp only [hd2]
+        refine ⟨hld2, hsz2, fun i hi => ?_⟩
+        show (upd h2.cell h1.nid _) h1.nid i = _
+        simp only [upd, ↓reduceIte]
+        have : i < v2.len := by rw [hr2.1]; exact hi
+        rw [ite_eq_right (by omega)]
+        exact hcell2 i hi
+      · intro b hb; show h2.live b = false; exact hw2 b hb
+      · show A2.upd (A2.upd m.alloc d0 false) m.nid true = h2.live
+        rw [hlv2, ha.1, ha.2]; rfl
+      · show m.nid + 1 = h2.nid
+        rw [hn2, ha.2]
 
 /-- `vec_free` keeps the allocation map in step with an A2 store that has
     the same addresses (the statement `string_free`'s model theorem uses;
@@ -1741,6 +1886,90 @@ theorem string_push_str_refines :
         hb hob hbor rfl (.editPushRealloc htake hno hrepl)
     refine ⟨(h', v'), _, he, hrun, o, T, T', m.nid, _, upd s.1.ψ m.nid (some s.1.h.nid), ho, hrepl,
       rfl, Or.inr ⟨rfl, rfl, d0, hd0, hd''⟩, ⟨hsim, fun b hb => ?_⟩, ⟨hr', ?_, ?_, hcn⟩, hsrc⟩
+    · show b < h'.nid
+      have := hs.2 b hb; omega
+    · rw [hd'']; simp [upd]
+    · simp only [upd]; rw [ite_eq_right hcn]; exact hpc
+
+def stringPushCharForm (a : Operands) : A2.Stmt := editForm (.push a.c) a
+
+/-- `b` is fresh and the borrow of `v` is a handle to the string's node,
+    which lies in a tree a slot owns; the operand `c` holds the byte's
+    number (the A2 node gains it: A2 does not hold the bytes). -/
+def stringPushCharPre (a : Operands) (m : A2.Mem) (s : StrSt × Nat) : Prop :=
+  m.st a.b = none ∧ A2.EvalR m (.borrow a.v) (.ok (.href s.1.c) false m) ∧
+  m.st a.c = some ⟨false, some (.int s.2)⟩ ∧
+  m.alloc s.1.c = true ∧ m.alloc s.1.d = true ∧
+  (∃ o T, m.st o = some ⟨true, some T⟩ ∧ A2.Sub (.node s.1.t s.1.c s.1.d s.1.es) T) ∧
+  SimS s.1.ψ m.alloc m.nid s.1.h s.1.st ∧ SRel s.1.ψ s.1.h s.1.rv s.1.c s.1.d s.1.bs
+
+def stringPushCharOp (_ : Operands) (s : StrSt × Nat) : Option (Heap Nat × RVec) :=
+  pushChar s.1.h s.1.rv s.2
+
+def stringPushCharPost (a : Operands) (m : A2.Mem) (s : StrSt × Nat)
+    (r : Heap Nat × RVec) (res : A2.Res) : Prop :=
+  ∃ o T T' d' M ψ', m.st o = some ⟨true, some T⟩ ∧
+    A2.Repl (.node s.1.t s.1.c s.1.d s.1.es) (.node s.1.t s.1.c d' (s.1.es ++ [.int s.2])) T T' ∧
+    res = .ok (M.set o ⟨true, some T'⟩) a.rest ∧
+    ((d' = s.1.d ∧ M = m ∧ ¬ bufMoved s.1.h s.1.rv r.2) ∨
+     (d' = m.nid ∧
+      M = { m with alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true, nid := m.nid + 1 } ∧
+      bufMoved s.1.h s.1.rv r.2)) ∧
+    SimS ψ' M.alloc M.nid r.1 s.1.st ∧ SRel ψ' r.1 r.2 s.1.c d' (s.1.bs ++ [s.2])
+
+/-- `string_push_char`, against A2's steps (AGORA-1015).  The model appends
+    the byte and keeps the NUL, in place or with one reallocation (the
+    slow path's push writes in place, and `_string_seal` grows); the A2
+    form, through a borrow of the string, appends a number to the node
+    where it lies in its owner's tree, reallocating exactly when the model
+    does, and the borrow's scope ends. -/
+theorem string_push_char_refines :
+    Refines stringPushCharForm stringPushCharPre stringPushCharOp stringPushCharPost := by
+  refine ⟨fun P a m s ⟨hb, hbor, hc, hac, had, ⟨o, T, ho, hsub⟩, hs, ⟨hr, hdat, hpc, hcd⟩⟩ => ?_⟩
+  have hob : o ≠ a.b := fun e => by rw [e, hb] at ho; cases ho
+  have hcb : a.c ≠ a.b := fun e => by rw [e, hb] at hc; cases hc
+  obtain ⟨d0, hd0, _⟩ := hr.2.2
+  obtain ⟨h', v', he, hr', _, hcase⟩ :=
+    string_push_char_agree (m := { m with alloc := s.1.h.live, nid := s.1.h.nid }) s.2 ⟨rfl, rfl⟩
+      (simS_wf hs) hr hd0
+  have hpsi : s.1.ψ s.1.d = some d0 := hdat.symm.trans hd0
+  have hc1 : (m.set a.b ⟨false, some (.href s.1.c)⟩).st a.c = some ⟨false, some (.int s.2)⟩ := by
+    simp [A2.Mem.set, A2.upd, hcb, hc]
+  have htake := A2.TakeVal.bor hc1 (fun k hk => by cases hk)
+  have hno : A2.NodeOf (m.set a.b ⟨false, some (.href s.1.c)⟩) a.b o T s.1.t s.1.c s.1.d s.1.es :=
+    ⟨hac, had, by simp [A2.Mem.set, A2.upd, hob, ho], Or.inr ⟨by simp [A2.Mem.set, A2.upd], hsub⟩⟩
+  rcases hcase with ⟨hd', hl0, hn0⟩ | ⟨hd', hl0, hn0⟩
+  · -- in place
+    have hl : h'.live = s.1.h.live := hl0.symm
+    have hn : h'.nid = s.1.h.nid := hn0.symm
+    obtain ⟨T', hrepl⟩ := repl_exists hsub (.node s.1.t s.1.c s.1.d (s.1.es ++ [.int s.2]))
+    have hrun : Run P m (stringPushCharForm a) (.ok (m.set o ⟨true, some T'⟩) a.rest) :=
+      edit_borrow_run (Ma := m.set a.b ⟨false, some (.href s.1.c)⟩) hb hob hbor rfl
+        (.editPush htake hno hrepl)
+    have hkeep : ¬ bufMoved s.1.h s.1.rv v' := fun ⟨_, _, hf⟩ => by
+      have h2 : d0 < s.1.h.nid := (hs.1.low s.1.d d0 hpsi).2
+      have h3 : d0 = s.1.h.nid := Option.some.inj (hd'.symm.trans hf)
+      omega
+    refine ⟨(h', v'), _, he, hrun, o, T, T', s.1.d, m, s.1.ψ, ho, hrepl, rfl, Or.inl ⟨rfl, rfl, hkeep⟩,
+      ⟨hs.1.congr (mask_same hl) hn, fun b hb => ?_⟩, ⟨hr', hd'.trans hpsi.symm, hpc, hcd⟩⟩
+    show b < h'.nid
+    rw [hn]; exact hs.2 b hb
+  · -- both reallocate
+    have hd'' : v'.data = some s.1.h.nid := hd'
+    have hl : h'.live = upd (upd s.1.h.live d0 false) s.1.h.nid true := hl0.symm
+    have hn : h'.nid = s.1.h.nid + 1 := hn0.symm
+    obtain ⟨T', hrepl⟩ := repl_exists hsub (.node s.1.t s.1.c m.nid (s.1.es ++ [.int s.2]))
+    have hcn : s.1.c ≠ m.nid := by have := hs.1.below _ hac; omega
+    have hsim := hs.1.realloc (h' := h'.mask s.1.st) hpsi (mask_realloc (st_fresh hs.2) hl) hn
+    have hrun : Run P m (stringPushCharForm a)
+        (.ok (({ m with alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true,
+                         nid := m.nid + 1 } : A2.Mem).set o ⟨true, some T'⟩) a.rest) :=
+      edit_borrow_run
+        (Ma := { m.set a.b ⟨false, some (.href s.1.c)⟩ with
+                  alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true, nid := m.nid + 1 })
+        hb hob hbor rfl (.editPushRealloc htake hno hrepl)
+    refine ⟨(h', v'), _, he, hrun, o, T, T', m.nid, _, upd s.1.ψ m.nid (some s.1.h.nid), ho, hrepl,
+      rfl, Or.inr ⟨rfl, rfl, d0, hd0, hd''⟩, ⟨hsim, fun b hb => ?_⟩, ⟨hr', ?_, ?_, hcn⟩⟩
     · show b < h'.nid
       have := hs.2 b hb; omega
     · rw [hd'']; simp [upd]
@@ -2245,6 +2474,10 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu: reads the length field, heap unchanged (the number A2 binds is its own)", .proved (.of string_len_refines)⟩,
   ⟨"string_push_str", false, "(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)", "B.string_push_str_refines", .proved,
     "stdlib/core/string.nu: appends distinct source bytes, preserves NUL, at most one realloc (a source that is no literal is read by a statement after this one)", .proved (.of string_push_str_refines)⟩,
+  ⟨"slice_byte", false, "(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))", "B.slice_byte_refines", .proved,
+    "stdlib/core/slice.nu: the byte at idx inside the view, 0 outside [0, len); no panic", .proved (.of slice_byte_refines)⟩,
+  ⟨"string_push_char", false, "(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)", "B.string_push_char_refines", .proved,
+    "stdlib/core/string.nu: appends one byte, preserves NUL, in place or with one realloc", .proved (.of string_push_char_refines)⟩,
   ⟨"string_free", false, "(seqS (.free s) rest)", "B.string_free_refines", .proved,
     "stdlib/core/string.nu: frees buffer once; double free refused", .proved (.of string_free_refines)⟩,
   -- Channel (6 proved)

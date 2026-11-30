@@ -1021,9 +1021,11 @@ def vecAtB : List Nat := [118, 101, 99, 95, 97, 116, 95, 95]
 /-- The library calls of views and of changes through a borrow (step 5). -/
 def stringDataB : List Nat := [115, 116, 114, 105, 110, 103, 95, 100, 97, 116, 97]
 def stringPushStrB : List Nat := [115, 116, 114, 105, 110, 103, 95, 112, 117, 115, 104, 95, 115, 116, 114]
+def stringPushCharB : List Nat := [115, 116, 114, 105, 110, 103, 95, 112, 117, 115, 104, 95, 99, 104, 97, 114]
 def printlnB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110]
 def sliceFromVecB : List Nat := [115, 108, 105, 99, 101, 95, 102, 114, 111, 109, 95, 118, 101, 99, 95, 95]
 def sliceLenB : List Nat := [115, 108, 105, 99, 101, 95, 108, 101, 110, 95, 95]
+def sliceByteB : List Nat := [115, 108, 105, 99, 101, 95, 98, 121, 116, 101]
 def vecClearB : List Nat := [118, 101, 99, 95, 99, 108, 101, 97, 114, 95, 95]
 def vecTruncB : List Nat := [118, 101, 99, 95, 116, 114, 117, 110, 99, 97, 116, 101, 95, 95]
 def vecReserveB : List Nat := [118, 101, 99, 95, 114, 101, 115, 101, 114, 118, 101, 95, 95]
@@ -1107,8 +1109,8 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
     strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB], []),
-  (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringFreeB], []),
-  (0x63696c73, [], [sliceFromVecB, sliceLenB]),
+  (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB], []),
+  (0x63696c73, [sliceByteB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
   (0x6e616843, [], [chanShareB]),
   (0x65726874, [threadJoinB, threadSpawnB], [])]
@@ -1132,7 +1134,7 @@ example : intrinsicExact = [
     "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
     "nurl_free_count", "nurl_alloc_count", "string_data", "string_from", "string_len",
-    "string_push_str", "string_free", "thread_join", "thread_spawn_owned"].map bytesOf := by
+    "string_push_str", "string_push_char", "string_free", "slice_byte", "thread_join", "thread_spawn_owned"].map bytesOf := by
   decide +kernel
 example : intrinsicPrefix = [
     "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
@@ -3184,12 +3186,29 @@ def intrStringP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest
           let tt ← M.fresh
           pure (fp0 ++ fp1, seqS (.seq st (.letv tt (.expr e) .skip)) rest)
     | _, _ => M.fail
+  else if fb == stringPushCharB then
+    -- (AGORA-1015) the String grows by one byte through a borrow; the byte
+    -- is a number the model does not track
+    match ops, x0 with
+    | [o0, _], none => if o0 == kC then M.fail else do
+        let cc ← M.litTemp
+        let (fp0, y0) ← rdF c o0
+        let st ← editS c o0 y0 (.push cc)
+        pure (fp0, seqS st rest)
+    | _, _ => M.fail
   else M.fail
 
 /-- The `slice_…` calls (`intrP`). -/
 def intrSliceP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
   if prefixN sliceFromVecB fb then viewP (intTyB (fb.drop 16)) c ops x0 rest
+  else if fb == sliceByteB then
+    -- (AGORA-1015) the byte at an index of the view, or 0 past its end (no
+    -- panic): the view's read, checked live, then a number the model does
+    -- not track; the index is a number
+    match ops with
+    | [o0, _] => readsWrap c [o0] (anyS x0 rest)
+    | _ => M.fail
   else if prefixN sliceLenB fb then
     match ops with
     | [o0] => if o0 == kC then M.fail else do
@@ -3387,7 +3406,8 @@ def CloTab.sp (cl : CloTab) (q : CoreFn) : Bool := cl.thr && cl.spawned.contains
 /-- The calls that change the buffer they are handed first (`__changes`):
     `vec_push__…`, `vec_clear__…`, `vec_truncate__…`, `vec_reserve__…`,
     `vec_shrink_to_fit__…`, `string_push_str…` (prefixes). -/
-def changerB : List (List Nat) := [vecPushB, vecClearB, vecTruncB, vecReserveB, vecShrinkB, stringPushStrB]
+def changerB : List (List Nat) := [vecPushB, vecClearB, vecTruncB, vecReserveB, vecShrinkB, stringPushStrB,
+  stringPushCharB]
 
 /-- Does closure code `q`'s body change its capture `k` in place
     (`__changes`): a line whose first word `call` is followed by a changer
@@ -4085,7 +4105,7 @@ def kRetnx : W := 0x1786e746572
 
 def stubThruB (f : W) : Bool :=
   let cs := wordOf f
-  cs == stringPushStrB || prefixN vecClearB cs || prefixN vecTruncB cs ||
+  cs == stringPushStrB || cs == stringPushCharB || prefixN vecClearB cs || prefixN vecTruncB cs ||
     prefixN vecReserveB cs || prefixN vecShrinkB cs
 
 /-- A global's place (`g:<name>`). -/

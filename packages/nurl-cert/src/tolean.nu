@@ -1116,7 +1116,7 @@ $ `coreir.nu`
             ? | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) {
                 ? ( __is_v ( __wd m q l + i 3 ) k ) { ^ T } {}
             } {
-                ? | ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push_str` ) {
+                ? | | ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push_str` ) ( __sw f `string_push_char` ) {
                     ? ( __is_v ( __wd m q l + i 3 ) k ) { ^ T } {}
                 } {}
             }
@@ -2721,6 +2721,19 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
+    ? & ( __eq f `slice_byte` ) == n 2 {
+        // (AGORA-1015) the byte at an index of the view, or 0 past its end
+        // (no panic): the view's read, checked live, then a number the
+        // model does not track (B.slice_byte_refines); the index is a number
+        : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        : s op ( __rw m t r off 3 )
+        ? ! ( __eq op `c` ) {
+            : i tt ( __fresh t )
+            : String e \ ( __read m t f op fpre )
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
+        } {}
+        ^ ( __ok st )
+    } {}
     ? & | ( __eq f `nurl_free_count` ) ( __eq f `nurl_alloc_count` ) == n 0 {
         // the runtime's counters: a number the model does not track
         ? == x ( __nil ) { ^ ( __ok ( string_from rest ) ) } {}
@@ -2905,6 +2918,14 @@ $ `coreir.nu`
             : i tt ( __fresh t )
             = st ( __f3 `(.seq % (.letv % (.expr %) .skip))` ( string_data st ) ( string_data ( __ns tt ) ) ( string_data e ) )
         } {}
+        ^ ( __ok ( __seq ( string_data st ) rest ) )
+    } {}
+    ? & & & ( __eq f `string_push_char` ) == n 2 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {
+        // (AGORA-1015) the String grows by one byte through the borrow; the
+        // byte is a number the model does not track (B.string_push_char_refines)
+        : i c ( __lit_temp t )
+        : i y0 \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
+        : String st ( __edit_through t y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) )
         ^ ( __ok ( __seq ( string_data st ) rest ) )
     } {}
     ? & & & | ( __sw f `vec_free__` ) ( __eq f `string_free` ) == n 1 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {
@@ -5295,8 +5316,8 @@ $ `coreir.nu`
 // Is `f` a known non-own intrinsic that changes elements through a borrow
 // (`.edit true` in `__intrinsic_`)?
 @ __stub_is_thru_intr s f → b {
-    ^ | | | | ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` )
-    ( __sw f `vec_shrink_to_fit__` ) ( __eq f `string_push_str` )
+    ^ | | | | | ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` )
+    ( __sw f `vec_shrink_to_fit__` ) ( __eq f `string_push_str` ) ( __eq f `string_push_char` )
 }
 
 // Is `f` a known non-own intrinsic or pure/IO runtime call that never
@@ -5317,7 +5338,7 @@ $ `coreir.nu`
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )
     ( __sw f `Channel_share__` ) ( __sw f `chan_send__` ) { ^ T } {}
     ? | | ( __sw f `chan_recv__` ) ( __sw f `chan_try_recv__` ) ( __sw f `chan_close__` ) { ^ T } {}
-    ^ ( __eq f `thread_join` )
+    ^ | ( __eq f `thread_join` ) ( __eq f `slice_byte` )
 }
 
 // Is `f` the name of a library call the translation makes a construct of

@@ -2605,8 +2605,9 @@ Even when every phase is done, these remain trusted rather than proven
   atomics*: the model's atomic operations answer any number, so the proof
   holds for every value such a load returns, and each access is atomic);
 - the standard library's summary boundary is tracked in [`B/SUMMARIES.md`](B/SUMMARIES.md)
-  (generated from `B/Summaries.lean`, AGORA-1014): 22 operations have a Phase B model (the nine
-  `Vec` operations, two on a view, the five `String` operations, the six channel operations), and
+  (generated from `B/Summaries.lean`, AGORA-1014): 24 operations have a Phase B model (the nine
+  `Vec` operations, three on a view, `slice_byte` among them, the six `String` operations,
+  `string_push_char` among them, the six channel operations: AGORA-1015), and
   each row holds a refinement (`B.Refines`): from related states the model's run of the library
   code does not go wrong, the A2 form the row shows runs, and the results are related (`proved`;
   the table does not typecheck with a `proved` row that holds none, and a row with a model and no
