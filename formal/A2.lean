@@ -87,3 +87,4 @@ public import A2.CapsStore
 public import A2.CapsLive
 public import A2.ReachDefs
 public import A2.Reach
+public import A2.Count

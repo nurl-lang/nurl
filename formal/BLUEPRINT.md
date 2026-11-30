@@ -4,7 +4,7 @@
 
 * **Toolchain:** `leanprover/lean4:v4.35.0` (zero external dependencies; standard axioms `propext`, `Classical.choice`, `Quot.sound` only; `0` `sorry`s)
 * **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **23,466 lines of Lean 4**, **1127 theorems**, **1332 total declarations**
-* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **97 modules**, **91,147 lines of Lean 4**, **4023 theorems**, **5106 total declarations**
+* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **98 modules**, **91,324 lines of Lean 4**, **4028 theorems**, **5116 total declarations**
 * **Phase A1 (Core Calculus):** **22 modules**, **9,659 lines of Lean 4**, **449 theorems**, **613 total declarations**
 * **Soundness Corpus (`corpus/map.tsv`):** every hole probe in [`tools/fuzz/holes/`](../tools/fuzz/holes/), with the rule and the proof phase (A1, A2, A3, B) that covers it. The table is generated from the probes' `// map:` lines by `tools/fuzz/holes/map.sh` (build.sh writes it; it is not committed); `tools/fuzz/holes/map.py --counts` gives the totals
 
@@ -143,7 +143,7 @@ flowchart BT
 ---
 
 <!-- BEGIN generated: A2 module DAG (webdocs/scripts/gen-formal-data.mjs) -->
-## 4. Phase A2 Module Dependency DAG (97 Modules)
+## 4. Phase A2 Module Dependency DAG (98 Modules)
 
 ```mermaid
 flowchart BT
@@ -162,6 +162,7 @@ flowchart BT
   ClosureDropWitness["ClosureDropWitness<br/>(879L, 51 thms)"]
   ClosureParamViewWitness["ClosureParamViewWitness<br/>(361L, 18 thms)"]
   Codes["Codes<br/>(889L, 43 thms)"]
+  Count["Count<br/>(177L, 5 thms)"]
   Ctx["Ctx<br/>(436L, 42 thms)"]
   DomTy["DomTy<br/>(157L, 14 thms)"]
   DropCode["DropCode<br/>(710L, 15 thms)"]
@@ -271,6 +272,7 @@ flowchart BT
   FreshClosureWitness --> ClosureParamViewWitness
   Closure --> Codes
   Repl --> Codes
+  Rhs --> Count
   Basic --> Ctx
   FreshBase --> Ctx
   Fresh --> DomTy
@@ -411,6 +413,7 @@ flowchart BT
 | 3. Proof Infrastructure | [`A2/CapsStore.lean`](A2/CapsStore.lean) | 191 | 18 | 1 |  |
 | 3. Proof Infrastructure | [`A2/ClosureDropWitness.lean`](A2/ClosureDropWitness.lean) | 879 | 51 | 21 |  |
 | 3. Proof Infrastructure | [`A2/ClosureParamViewWitness.lean`](A2/ClosureParamViewWitness.lean) | 361 | 18 | 6 |  |
+| 3. Proof Infrastructure | [`A2/Count.lean`](A2/Count.lean) | 177 | 5 | 5 |  |
 | 3. Proof Infrastructure | [`A2/DomTy.lean`](A2/DomTy.lean) | 157 | 14 | 1 |  |
 | 3. Proof Infrastructure | [`A2/DropCode.lean`](A2/DropCode.lean) | 710 | 15 | 9 |  |
 | 3. Proof Infrastructure | [`A2/DropInWitness.lean`](A2/DropInWitness.lean) | 73 | 5 | 3 |  |
