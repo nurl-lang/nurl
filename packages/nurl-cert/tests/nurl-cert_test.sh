@@ -2550,6 +2550,13 @@ if [ "$rc" != 0 ] && [ "$(cat "$WB/notes.txt")" = mine ] && [ "$(sha256sum "$WB/
     ok "a bundle with a file beside it is not replaced: the file and the bundle stay"
 else bad "a bundle with a file beside it is not replaced: the file and the bundle stay (rc $rc)"; sed 's/^/        /' "$WR/c7.out"; fi
 rm -f "$WB/notes.txt"
+# a directory named like a bundle file is no bundle file: what it holds stays
+mkdir -p "$WR/dir.cert/Claims.lean"; printf 'mine\n' > "$WR/dir.cert/Claims.lean/notes.txt"
+"$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/dir.cert" > "$WR/c9.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(cat "$WR/dir.cert/Claims.lean/notes.txt")" = mine ] \
+   && grep -q "holds Claims.lean (not a regular file)" "$WR/c9.out"; then
+    ok "a directory named like a bundle file is left alone"
+else bad "a directory named like a bundle file is left alone (rc $rc)"; sed 's/^/        /' "$WR/c9.out"; fi
 # <out>.new or <out>.old holding something else is never removed
 mkdir -p "$WR/other.cert.new"; printf 'keep\n' > "$WR/other.cert.new/keep.txt"
 "$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/other.cert" > "$WR/c8.out" 2>&1; rc=$?

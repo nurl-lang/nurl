@@ -1140,11 +1140,29 @@ open A2 C
             ~ < k ( vec_len [String] names ) {
                 : String n ( vec_at [String] names k )
                 ? ! ( __ct_bundle_name n ) { ^ ( string_clone n ) } {}
+                // by its kind too: `.build` is certify's work directory, every
+                // other name a regular file (lstat: a link is neither), so a
+                // directory named like a bundle file is not one
+                : i t ( nurl_path_type ( string_data ( nc_join dir ( string_data n ) ) ) )
+                : b dir_ok ( nc_is n `.build` )
+                ? != t ? dir_ok 2 1 {
+                    : String m ( string_clone n )
+                    ( string_push_str m ? dir_ok ` (not a directory)` ` (not a regular file)` )
+                    ^ m
+                } {}
                 = k + k 1
             }
             ^ ( string_new )
         }
         F _ → { ^ ( string_from `?` ) }
+    }
+}
+
+// Remove the directory at `path`; T when it is gone (or never was).
+@ __ct_clear_dir s path → b {
+    ^ ?? ( dir_remove_all path ) {
+        T _ → T
+        F e → ?? e { NotFound → T _ → F }
     }
 }
 
@@ -1167,12 +1185,17 @@ open A2 C
     ^ m
 }
 
-// `path` with a trailing `/` (or several) taken off: the bundle's siblings
-// are named after it, and `prog.cert/.new` would be inside it.
+// `path` with its trailing separators taken off (`/`, and `\` where the
+// host takes it: nc_backslash_sep): the bundle's siblings are named after
+// it, and `prog.cert/.new` would be inside it. A root stays whole: `/`,
+// and a drive's `C:\` (without its separator it is `C:`, the drive's
+// working directory).
 @ __ct_strip_slash s path → String {
     : String p ( string_from path )
     : ~ i n ( string_len p )
-    ~ & > n 1 == 47 ( string_get p - n 1 ) { = n - n 1 }
+    : b bs ( nc_backslash_sep )
+    : b drive & bs & > n 2 == 58 ( string_get p 1 )
+    ~ & & > n ? drive 3 1 | == 47 ( string_get p - n 1 ) & bs == 92 ( string_get p - n 1 ) T { = n - n 1 }
     ^ ( string_substr p 0 n )
 }
 
@@ -1209,8 +1232,11 @@ open A2 C
     } {}
     : String why_out ( __ct_owned_dir ( string_data fin ) `the bundle directory (--out)` )
     ? > ( string_len why_out ) 0 { ^ ( __ct_fail ( string_data why_out ) ) } {}
-    ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
-    ?? ( dir_remove_all ( string_data old ) ) { T _ → {} F _ → {} }
+    // Both siblings cleared before anything is written: a stage that could
+    // not be removed may still hold an older run's manifest, which would
+    // make a failed run look complete.
+    ? ! ( __ct_clear_dir ( string_data stage ) ) { ^ ( __ct_fail `cannot remove <out>.new, left by an earlier certify; the bundle is unchanged` ) } {}
+    ? ! ( __ct_clear_dir ( string_data old ) ) { ^ ( __ct_fail `cannot remove <out>.old, left by an earlier certify; the bundle is unchanged` ) } {}
     ? ! ( nc_mkdirs ( string_data stage ) ) { ^ ( __ct_fail `cannot create the bundle directory` ) } {}
     : i rc ( __ct_certify_into o ( string_data stage ) )
     ? ! ( file_exists ( string_data ( nc_join ( string_data stage ) `manifest.json` ) ) ) {
