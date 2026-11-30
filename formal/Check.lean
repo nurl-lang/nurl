@@ -39,13 +39,19 @@ example :
       B.summaryTable.any fun r => !r.isPrefix && C.Elab.bytesOf r.name == w) &&
     ((B.summaryTable.map (·.name)).eraseDups.length == B.summaryTable.length) = true := by decide +kernel
 
--- ... and every `proved` row of `B.summaryTable` names a theorem of the proof
--- (which the gate above has checked, as it has every other one).
+-- ... and every `proved` row of `B.summaryTable` names a theorem of
+-- `B/Summaries.lean` (which the gate above has checked, as it has every
+-- other one): a theorem of Lean's library, or of another module, is no
+-- refinement theorem of the row's.
 open Lean Elab Command in
 run_cmd do
   let env ← getEnv
   for r in B.summaryTable do
     if r.status == .proved then
-      match env.find? r.theoremName.toName with
-      | some (.thmInfo _) => pure ()
+      let n := r.theoremName.toName
+      let inSummaries := (env.getModuleIdxFor? n).any fun i => env.header.moduleNames[i.toNat]! == `B.Summaries
+      match env.find? n with
+      | some (.thmInfo _) =>
+        unless inSummaries do
+          throwError "B.summaryTable: the proved row `{r.name}` names `{r.theoremName}`, which is no theorem of B/Summaries.lean"
       | _ => throwError "B.summaryTable: the proved row `{r.name}` names `{r.theoremName}`, which is no theorem"

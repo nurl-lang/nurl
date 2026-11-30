@@ -11,6 +11,12 @@
 #   GSorry    a sorry                                        refused
 #   GLoose    a source file nothing imports                  refused
 #   GForeign  a module that imports Lean's elaborator        refused
+#   GUnsafe   an `unsafe` definition, the word on a line of
+#             its own (a line-by-line look misses it)        refused
+#   GDup      a theorem two modules declare, one body
+#             admitted; Lean keeps the clean one             refused
+#   GDeep     a root of two parts (`GDeep.Core`) with a
+#             source file nothing imports                    refused
 #   GBogus    a declaration added with the kernel's check
 #             switched off: no axiom to find                 refused by the replay
 # and the documents' check (`#formal_docs`), on docs/:
@@ -50,6 +56,12 @@ refuse GSorry "GSorry.wrong"
 refuse GLoose "imported by nothing"
 refuse GLoose "GLoose.Loose"
 refuse GForeign "leave the proof"
+refuse GUnsafe "\`unsafe\`, \`partial\` or \`opaque\`"
+refuse GUnsafe "GUnsafe.cast"
+refuse GDup "sorryAx"
+refuse GDup "GDup.same"
+refuse GDeep "imported by nothing"
+refuse GDeep "GDeep.Core.Loose"
 # the kernel replay: a clean library replays, and a declaration the kernel
 # never saw does not
 lake env leanchecker GPos > /dev/null 2>&1 || bad "leanchecker refuses GPos"
@@ -64,4 +76,4 @@ else grep -q "stale_name.md:3: GPos.three" <<<"$out" || bad "stale_name.md was r
 if out=$(lake env lean CheckDocsQuote.lean 2>&1); then bad "docs/stale_quote.md passed the documents' check"
 else grep -q "stale_quote.md:4: theorem two : 1 + 1 = 3" <<<"$out" || bad "stale_quote.md was refused without its quote: $(head -3 <<<"$out")"; fi
 [ $fail -eq 0 ] || exit 1
-echo "gate tests: the gate passes a clean library and refuses native_decide, a wrapped axiom list, sorry, an unimported file and a foreign import; the replay refuses an unchecked declaration; the documents' check refuses a name and a quote the proof does not hold"
+echo "gate tests: the gate passes a clean library and refuses native_decide, a wrapped axiom list, sorry, an unimported file, a foreign import, an unsafe definition and an admitted body Lean dropped; the replay refuses an unchecked declaration; the documents' check refuses a name and a quote the proof does not hold"

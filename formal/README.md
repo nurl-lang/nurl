@@ -123,9 +123,14 @@ environment: every constant of the six libraries, and everything it reaches,
 must rest on `propext`, `Classical.choice` and `Quot.sound` only, or the
 command fails and names the constants. An admitted step, a `native_decide`
 and an axiom of the proof's own are all axioms there, whatever their names
-and however Lean would print them. The gate also fails if a source file
-of the libraries is imported by nothing, or if a module of the proof
-imports anything but the proof. There is no list of theorems to keep: a
+and however Lean would print them. The walk starts from every declaration
+each module stored: Lean keeps one body of two theorems with one name and
+one statement, and the other is read too. The gate also fails if a source
+file of the libraries is imported by nothing, if a module of the proof
+imports anything but the proof, or if a declaration of the proof is
+`unsafe`, `partial` or `opaque` (the replay skips those; the compiler's own
+`_unsafe_rec` twin of a recursive definition, which no theorem can name, is
+not the proof's). There is no list of theorems to keep: a
 theorem is checked because it is in the environment. `check.sh` keeps a word
 list over the sources as a second opinion, and runs the gate's own tests
 (`gate_tests/`): scratch libraries with a `native_decide`, an axiom whose

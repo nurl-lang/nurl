@@ -3,12 +3,14 @@
 #   1. every module builds;
 #   2. the sources hold none of the words a proof must not need (a second
 #      opinion: the gate below does not read text);
-#   3. the kernel replays every declaration of every module (`leanchecker`):
-#      nothing is in the environment that the kernel did not check;
+#   3. the kernel replays every module (`leanchecker`): nothing is in the
+#      environment that the kernel did not check. It skips `unsafe` and
+#      `partial` declarations, which the gate refuses the proof to have;
 #   4. the gate (`Check.lean`, `Gate.lean`): every constant of the six
 #      libraries, and everything it reaches, rests on Lean's three standard
 #      axioms only; every source file is imported; the proof imports only
-#      itself; and what CLAIM.md, README.md, RULES.md, BLUEPRINT.md and the
+#      itself; no name is declared twice, none `unsafe`, `partial` or
+#      `opaque`; and what CLAIM.md, README.md, RULES.md, BLUEPRINT.md and the
 #      change rows cite by name is in the proof, what they quote its text;
 #   5. the gate's own tests (`gate_tests/run.sh`): it refuses what it must.
 # FORMAL_REPLAY=0 skips 3 and FORMAL_GATE_TESTS=0 skips 5, for a quick local
@@ -33,10 +35,13 @@ fi
 if grep -rnE --include='*.lean' 'decide[[:space:]]*\+native|@\[[^]]*extern' $SRC Check.lean; then
   echo "error: the proof trusts compiled code" >&2; exit 1
 fi
-if grep -rnE --include='*.lean' '^[[:space:]]*((private|protected|public|noncomputable|meta)[[:space:]]+|@\[[^]]*\][[:space:]]*)*(unsafe|partial|opaque)[[:space:]]' $SRC; then
+# (a first look, a line at a time; the gate asks the environment, which
+# holds every such declaration however its source is laid out)
+if grep -rnE --include='*.lean' '^[[:space:]]*((private|protected|public|noncomputable|meta)[[:space:]]+|@\[[^]]*\][[:space:]]*)*(unsafe|partial|opaque)([[:space:]]|$)' $SRC; then
   echo "error: the proof declares code the kernel does not check (unsafe, partial or opaque)" >&2; exit 1
 fi
-if grep -rnE --include='*.lean' 'set_option[[:space:]]' $SRC Check.lean | grep -vE 'set_option[[:space:]]+(hygiene|maxHeartbeats|maxRecDepth|linter\.[A-Za-z.]+)[[:space:]]'; then
+# (each occurrence by itself: an allowed option on a line excuses no other)
+if grep -rnoE --include='*.lean' 'set_option[[:space:]]+[^[:space:]]+' $SRC Check.lean | grep -vE 'set_option[[:space:]]+(hygiene|maxHeartbeats|maxRecDepth|linter\.[A-Za-z.]+)$'; then
   echo "error: the proof sets an option outside the allowed few (hygiene, maxHeartbeats, maxRecDepth, linter.*)" >&2; exit 1
 fi
 if grep -nE 'Options|Args|skipKernelTC' lakefile.toml; then
@@ -48,13 +53,13 @@ if [ "${FORMAL_REPLAY:-1}" != 0 ]; then
   lake env sh -c 'command -v leanchecker' > /dev/null || {
     echo "error: leanchecker (the kernel replay that ships with Lean) is not on PATH beside lean" >&2; exit 1; }
   lake env leanchecker $LIBS
-  echo "formal: the kernel replayed every declaration of $LIBS"
+  echo "formal: the kernel replayed the modules of $LIBS"
 fi
 
 # 4. The gate. Its one line names the libraries it walked: all six, or fail.
 out=$(lake env lean Check.lean)
 echo "$out"
-if ! grep -qE '^formal gate: [0-9]+ constants of [0-9]+ modules of \[A1 A2 A3 B C D\], and the [0-9]+ they reach, rest on \[[A-Za-z. ]+\] only$' <<<"$out"; then
+if ! grep -qE '^formal gate: [0-9]+ constants of [0-9]+ modules of \[A1 A2 A3 B C D\], and the [0-9]+ they reach, rest on \[[A-Za-z. ]*\] only$' <<<"$out"; then
   echo "error: the gate did not report on the six libraries" >&2; exit 1
 fi
 if ! grep -qE "^formal docs: [0-9]+ names cited in [0-9]+ documents are the proof's, and [0-9]+ quoted declarations are its sources' text$" <<<"$out"; then

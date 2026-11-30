@@ -23,6 +23,11 @@ columns, which a `native_decide` axiom's name alone exceeds) matched nowhere
 and passed. Nor is there a hand-kept list of theorems: a theorem outside the
 cone of the listed names was never looked at.
 
+The walk starts from every declaration each module of the proof stored, not
+from the environment's one constant a name: Lean keeps one body of two
+theorems with one name and one statement, and the other is read here too. No
+declaration of the proof may be `unsafe`, `partial` or `opaque`.
+
 The walk also checks that every `.lean` file under the libraries' directories
 is a module the file imports (a module nothing imports is not built into the
 proof, and what it holds is not checked), and that the proof's modules import
@@ -75,12 +80,17 @@ partial def visit (kenv : Kernel.Environment) (c : Name) : StateM Walk Unit := d
 /-- Is `m` a module of library `root` (`root` itself, or `root.…`)? -/
 def inLib (root m : Name) : Bool := root.isPrefixOf m
 
+/-- Where a library's sources lie, as Lean finds a module's file: `A2` in
+    `A2`, `Proof.Core` in `Proof/Core`. -/
+def rootPath (root : Name) : System.FilePath :=
+  System.mkFilePath (root.components.map toString)
+
 /-- The module of each `.lean` file under `dir/<root>` and `dir/<root>.lean`. -/
 partial def sourceModules (dir : System.FilePath) (root : Name) : IO (Array Name) := do
   let mut out := #[]
-  let top := dir / (root.toString ++ ".lean")
+  let top := dir / (rootPath root).addExtension "lean"
   if ← top.pathExists then out := out.push root
-  let sub := dir / root.toString
+  let sub := dir / rootPath root
   if ← sub.isDir then
     let rec go (d : System.FilePath) (pre : Name) (acc : Array Name) : IO (Array Name) := do
       let mut acc := acc
@@ -107,6 +117,14 @@ def tainted (kenv : Kernel.Environment) (seen : NameSet) (bad : NameSet) : NameS
             t := t.insert c
             changed := true
   return t
+
+/-- The compiler's twin of a recursive definition `f`: `f._unsafe_rec`, where
+    `f` itself is an ordinary definition. -/
+def isRecTwin (kenv : Kernel.Environment) (c : Name) : Bool :=
+  if let .str f s := c then
+    s == "_unsafe_rec" &&
+      ((kenv.find? f).map fun fi => !fi.isUnsafe && !fi.isPartial && fi matches .defnInfo _).getD false
+  else false
 
 syntax (name := formalGate) "#formal_gate" (" +here")? (ppSpace ident)+ : command
 
@@ -139,14 +157,38 @@ syntax (name := formalGate) "#formal_gate" (" +here")? (ppSpace ident)+ : comman
   unless foreign.isEmpty do
     throwError "formal gate: {foreign.size} import(s) of the proof's modules leave the proof:       {foreign.toList.take 20}"
   -- the proof's own constants
-  let isOwn (c : Name) : Bool :=
-    match env.getModuleIdxFor? c with
-    | some i => roots.any (inLib · mods[i.toNat]!)
-    | none => here
-  let own : Array Name := kenv.constants.fold (init := #[]) fun acc c _ => if isOwn c then acc.push c else acc
+  -- the proof's own declarations: every one each of its modules stored, body
+  -- and all. Not "the constants of the environment that come from those
+  -- modules": Lean takes two theorems of one name and one statement from two
+  -- modules and keeps one body (it makes a definition's equation lemmas where
+  -- they are first used, so the proof has such pairs), and the body it drops
+  -- would go unread.
+  let mut stored : Array ConstantInfo := #[]
+  for h : i in [0:mods.size] do
+    if roots.any (inLib · mods[i]) then
+      if let some md := env.header.moduleData[i]? then
+        stored := stored ++ md.constants
+  if here then
+    stored := kenv.constants.fold (init := stored) fun acc c ci =>
+      if (env.getModuleIdxFor? c).isNone then acc.push ci else acc
+  let own : Array Name := (stored.foldl (fun (acc : NameSet) ci => acc.insert ci.name) {}).toArray
   if own.isEmpty then throwError "formal gate: no constant found in {roots.toList}"
-  -- everything they rest on
-  let (_, w) := (own.forM (visit kenv)).run {}
+  -- nothing of the proof is `unsafe`, `partial` or `opaque`: code the kernel
+  -- does not check as a proof, or a constant it cannot see through (and the
+  -- replay skips them). The compiler's own twin of a recursive definition
+  -- (`f._unsafe_rec`, which no theorem can name) is not the proof's doing.
+  let hidden := ((stored.filter fun ci =>
+    (ci.isUnsafe || ci.isPartial || ci matches .opaqueInfo _) && !isRecTwin kenv ci.name).map (·.name)).qsort Name.lt
+  unless hidden.isEmpty do
+    throwError "formal gate: {hidden.size} declaration(s) of the proof are `unsafe`, `partial` or `opaque`, \
+      which the kernel does not check as it checks a proof: {hidden.toList.take 30}"
+  -- everything they rest on: each stored declaration's own type and body,
+  -- then what those name, through the environment
+  let walk : StateM Walk Unit := stored.forM fun ci => do
+    modify fun s => { s with seen := s.seen.insert ci.name }
+    if ci matches .axiomInfo _ then modify fun s => { s with axioms := s.axioms.insert ci.name }
+    (uses ci).forM (visit kenv)
+  let (_, w) := walk.run {}
   unless w.missing.isEmpty do
     throwError "formal gate: {w.missing.size} name(s) the proof uses are not in the environment: \
       {w.missing.toList.take 20}"
@@ -154,7 +196,10 @@ syntax (name := formalGate) "#formal_gate" (" +here")? (ppSpace ident)+ : comman
   unless bad.isEmpty do
     let badSet : NameSet := bad.foldl (·.insert ·) {}
     let t := tainted kenv w.seen badSet
-    let hit := (own.filter fun c => t.contains c && !badSet.contains c).qsort Name.lt
+    -- (a stored body the environment dropped is judged by what it names itself)
+    let hit := ((stored.filter fun ci =>
+      !badSet.contains ci.name && (t.contains ci.name || (uses ci).any t.contains)).foldl
+        (fun (acc : NameSet) ci => acc.insert ci.name) {}).toArray.qsort Name.lt
     let ownBad := (own.filter badSet.contains).qsort Name.lt
     throwError "formal gate: the proof rests on {bad.length} axiom(s) besides {standardAxioms}:\n  \
       {bad}\n\
@@ -238,9 +283,9 @@ def squeeze (s : String) : String := Id.run do
 /-- Every `.lean` file under `dir/<root>`, and `dir/<root>.lean`. -/
 partial def sourceFiles (dir : System.FilePath) (root : Name) : IO (Array System.FilePath) := do
   let mut out := #[]
-  let top := dir / (root.toString ++ ".lean")
+  let top := dir / (rootPath root).addExtension "lean"
   if ← top.pathExists then out := out.push top
-  let sub := dir / root.toString
+  let sub := dir / rootPath root
   if ← sub.isDir then
     let rec go (d : System.FilePath) (acc : Array System.FilePath) : IO (Array System.FilePath) := do
       let mut acc := acc
