@@ -2569,7 +2569,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       Ex.dbind = false →
       -- (Agora #632: a payload taken out of an enum of a destructor type, as `letd`'s)
       (htk : TakeOK P Γ r := by take_triv) →
-      StmtT P ξ Γ F (.assign x r) (setE (kill .replace false x Γ1) x { E with mode := Ex.mode })
+      -- S2b (AGORA-1077): an owner moved out of `y` into `x` holds what was
+      -- rooted at `y` in memory as rooted at `x` (`Rhs.bindE`, as `letv`'s);
+      -- `x ∉ roots E.vdeps` is asked of the value as it was
+      StmtT P ξ Γ F (.assign x r) (setE (kill .replace false x Γ1) x { r.bindE x E with mode := Ex.mode })
   | ite {Γ Δ : Ctx} {F : List Var} {c : Expr} {a b : Stmt} :
       a.src = true → b.src = true → ExprT Γ c → StmtT P ξ Γ F a Δ → StmtT P ξ Γ F b Δ →
       StmtT P ξ Γ F (.ite c a b) Δ

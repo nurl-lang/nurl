@@ -2415,11 +2415,11 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
         if assignModes2 Ex E && decide (E.ty = Ex.ty) && decide (x ∉ roots E.vdeps) && (T1.get x).isSome &&
             noPinT x T && !Ex.dbind && takeOKB P T.get r then
           match moveOKTreeGo x T1 true with
-          | some true => some (T1.set x (some { E with mode := Ex.mode }))
-          | some false => some ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode }))
+          | some true => some (T1.set x (some { r.bindE x E with mode := Ex.mode }))
+          | some false => some ((T1.map (killE .replace false x)).set x (some { r.bindE x E with mode := Ex.mode }))
           | none =>
             if dtorSafeT T1 .replace false x then
-              some ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode }))
+              some ((T1.map (killE .replace false x)).set x (some { r.bindE x E with mode := Ex.mode }))
             else none
         else none
       | none => none
@@ -2774,8 +2774,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               obtain ⟨hok, hnh⟩ := moveOKTreeGo_sound hg
               obtain ⟨_, hds⟩ := moveOK_of_all_entry hok
               have hk : kill .replace false x T1.get = T1.get := kill_eq_self_of_noHits (hnh rfl).2
-              have heq : (T1.set x (some { E with mode := Ex.mode })).get =
-                  setE (kill .replace false x T1.get) x { E with mode := Ex.mode } := by
+              have heq : (T1.set x (some { r.bindE x E with mode := Ex.mode })).get =
+                  setE (kill .replace false x T1.get) x { r.bindE x E with mode := Ex.mode } := by
                 rw [set_get_eq_upd, hk]; rfl
               rw [heq]
               exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)
@@ -2785,8 +2785,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               simp only [Option.some.injEq] at h; subst h
               obtain ⟨hok, _⟩ := moveOKTreeGo_sound hg
               obtain ⟨_, hds⟩ := moveOK_of_all_entry hok
-              have heq : ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode })).get =
-                  setE (kill .replace false x T1.get) x { E with mode := Ex.mode } := by
+              have heq : ((T1.map (killE .replace false x)).set x (some { r.bindE x E with mode := Ex.mode })).get =
+                  setE (kill .replace false x T1.get) x { r.bindE x E with mode := Ex.mode } := by
                 rw [set_get_eq_upd, map_killE_get]; rfl
               rw [heq]
               exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)
@@ -2795,8 +2795,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
             · split at h
               · rename_i hds
                 simp only [Option.some.injEq] at h; subst h
-                have heq : ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode })).get =
-                    setE (kill .replace false x T1.get) x { E with mode := Ex.mode } := by
+                have heq : ((T1.map (killE .replace false x)).set x (some { r.bindE x E with mode := Ex.mode })).get =
+                    setE (kill .replace false x T1.get) x { r.bindE x E with mode := Ex.mode } := by
                   rw [set_get_eq_upd, map_killE_get]; rfl
                 rw [heq]
                 exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)

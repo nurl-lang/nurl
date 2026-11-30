@@ -1725,6 +1725,12 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       rcases hmodes with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> rw [h1, h2] <;> rfl
     have hsome : (A2.kill .replace false x Γ1 x).isSome := by rw [kill_dom, hdom, hx]; rfl
     obtain ⟨Ex1, hEx1⟩ := Option.isSome_iff_exists.mp hsome
+    -- S2b: an owner moved in holds what was rooted at its old owner as rooted at `x`
+    refine CtxWF.bindEM ?_ (fun hmo => by
+      rcases hmodes with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, h2⟩
+      · simp [h1, Mode.ownSlot]
+      · simp [h1, Mode.ownSlot]
+      · rw [hmo] at h2; cases h2) r
     refine (hw1.kill .replace false x).setE ⟨Ex1, hEx1, fun hro => ?_⟩ (fun hl hn r hr' => Or.inr ?_)
       (fun hd => absurd hd (by simp [hr.dtor_false.2])) (fun ha => absurd ha (by simp [hr.dtor_false.1]))
       (fun hd => absurd hd (by simp [hr.dtor_false.2]))

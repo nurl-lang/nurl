@@ -8491,9 +8491,8 @@ theorem flatMap_subD_rootTo (h : S.OK) {y x : Var} (hy : S.isPi y = false) (hx :
     lift adds (what the arguments hold) is on frame roots, which are no
     callee binding's. -/
 theorem subE_liftE_rootTo (h : S.OK) {y x : Var} (hy : S.isPi y = false) (hx : S.isPi x = false)
-    {E : Entry} (hmo : E.mode = .own) :
+    {E : Entry} (hrb : E.mode ≠ .rootb) :
     S.subE (S.liftE x (E.rootTo y x)) = (S.subE (S.liftE x E)).rootTo (S.ρ y) (S.ρ x) := by
-  have hos : E.mode.ownSlot = true := by rw [hmo]; rfl
   have hA : A2.rootTo (S.ρ y) (S.ρ x) (ownHeld E.mode.ownSlot E.ty (S.heldA E)) =
       ownHeld E.mode.ownSlot E.ty (S.heldA E) :=
     rootTo_of_not fun d hd => by
@@ -8504,12 +8503,12 @@ theorem subE_liftE_rootTo (h : S.OK) {y x : Var} (hy : S.isPi y = false) (hx : S
       exact fun hc => S.A_out h hd' y hc.symm
   have hheld : (S.liftE x (E.rootTo y x)).held =
       A2.rootTo (S.ρ y) (S.ρ x) (S.liftE x E).held := by
-    simp only [liftE, Entry.rootTo_mode, hmo, reduceCtorEq, ↓reduceIte, Entry.rootTo_held]
-    rw [A2.rootTo_append, S.rds_rootTo h, ← hmo, hA]
+    simp only [liftE, Entry.rootTo_mode, hrb, ↓reduceIte, Entry.rootTo_held]
+    rw [A2.rootTo_append, S.rds_rootTo h, hA]
     rfl
   have hl : S.liftE x (E.rootTo y x) = (S.liftE x E).rootTo (S.ρ y) (S.ρ x) := by
     have h1 : S.liftE x (E.rootTo y x) = { S.liftE x E with held := (S.liftE x (E.rootTo y x)).held } := by
-      simp only [liftE, Entry.rootTo_mode, hmo, reduceCtorEq, ↓reduceIte]; rfl
+      simp only [liftE, Entry.rootTo_mode, hrb, ↓reduceIte]; rfl
     rw [h1, hheld]; rfl
   rw [hl]
   show { (S.liftE x E).rootTo (S.ρ y) (S.ρ x) with
@@ -8534,10 +8533,35 @@ theorem bindE_weaker (h : S.OK) {Γa Γa1 : Ctx} {Fa : List Var} {r : Rhs} {E E'
     by_cases hmo' : E.mode = .own
     · have hE'o : E'.mode = .own := by rw [hm', hmo']; rfl
       simp only [Rhs.rename, Rhs.bindE_var_own hE'o, Rhs.bindE_var_own hmo']
-      rw [S.subE_liftE_rootTo h hy hx hmo']
+      rw [S.subE_liftE_rootTo h hy hx (by rw [hmo']; simp)]
       exact hw.rootTo _ _
     · have hE'o : E'.mode ≠ .own := by
         rw [hm']; rcases hmo with h1 | h1
+        · exact absurd h1 hmo'
+        · rw [h1]; simp [liftMode]
+      simp only [Rhs.rename, Rhs.bindE_var_not hE'o, Rhs.bindE_var_not hmo']
+      exact hw
+  | _ => exact hw
+
+/-- S2b (AGORA-1077): the entry a callee's assignment gives its target
+    (`{ r.bindE x E with mode := M }`), where the call places it, is weaker
+    than the one the placed assignment gives. -/
+theorem bindEM_weaker (h : S.OK) {r : Rhs} {E E' : Entry} {x : Var} {M M' : Mode}
+    (hvs : ∀ v ∈ r.vars, S.isPi v = false) (hx : S.isPi x = false)
+    (hEm : E.mode = .own ∨ E.mode = .bor) (hm' : E'.mode = liftMode E.mode) (hM : M ≠ .rootb)
+    (hw : EntryWeaker { E' with mode := M' } (S.subE (S.liftE x { E with mode := M }))) :
+    EntryWeaker { (r.rename S.ρ).bindE (S.ρ x) E' with mode := M' }
+      (S.subE (S.liftE x { r.bindE x E with mode := M })) := by
+  cases r with
+  | var y =>
+    have hy : S.isPi y = false := hvs y (by simp [Rhs.vars])
+    by_cases hmo' : E.mode = .own
+    · have hE'o : E'.mode = .own := by rw [hm', hmo']; rfl
+      simp only [Rhs.rename, Rhs.bindE_var_own hE'o, Rhs.bindE_var_own hmo', Entry.rootTo_remode]
+      rw [S.subE_liftE_rootTo h hy hx hM]
+      exact hw.rootTo _ _
+    · have hE'o : E'.mode ≠ .own := by
+        rw [hm']; rcases hEm with h1 | h1
         · exact absurd h1 hmo'
         · rw [h1]; simp [liftMode]
       simp only [Rhs.rename, Rhs.bindE_var_not hE'o, Rhs.bindE_var_not hmo']
@@ -8997,8 +9021,8 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     have hT := StmtT.assign (P := P) (ξ := .none) hx hxF hmodes hr hty hxd hsome hpin hds hxdb htk
     have hwo := hT.wf hP hw
     have hno := hT.names hP rfl hn
-    have habo : S.AbsOK (setE (A2.kill .replace false x Γ1) x { E with mode := Ex.mode }) :=
-      (hab1.kill _ _ _).setE' hab hx rfl hty hrbx (fun hf => absurd hf (by
+    have habo : S.AbsOK (setE (A2.kill .replace false x Γ1) x { r.bindE x E with mode := Ex.mode }) :=
+      (hab1.kill _ _ _).setE' hab hx rfl (by simp [hty]) hrbx (fun hf => absurd hf (by
         rcases hmodes with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ <;> simp [h1]))
     refine ⟨?_, habo⟩
     have hwc := canon_wf_sub h habo hwo hno
@@ -9025,6 +9049,8 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       (TakeOK.canon h hab htk)
     refine StmtT.weakenOut (canon_wf_sub h hab hw hn) (canon_names_sub h hab hn) hT'.ofNone
       (Or.inr ⟨PW.setE (PW.refl _) ?_, hwc, hnc⟩)
+    -- S2b: an owner moved in holds what was rooted at its old owner as rooted at `x`
+    refine S.bindEM_weaker h (fun v hv => hab.notPi_of_notReg (hvs v (by simp [Stmt.vars, hv]))) hnpx hmo hm' hrbx ?_
     -- (Agora #916: the binding is read as a borrow exactly when its value is)
     have hhA : S.heldA { E with mode := Ex.mode } = S.heldA E := by
       rcases hmodes with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> simp [heldA, h1, h2]

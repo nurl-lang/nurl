@@ -967,6 +967,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
       · exact h
       · exfalso; simp only at h
         rcases hmodes with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ <;> rw [h1] at h <;> cases h
+    refine NameWF.bindEM ?_ r
     refine hn1.replaced (fun Ex' h => ?_) (fun _ _ d hd _ h => ?_) (fun hl hni => ?_)
     · rw [hx1] at h; cases h
       exact ⟨by rw [ht1, hty], by rw [hm1]⟩

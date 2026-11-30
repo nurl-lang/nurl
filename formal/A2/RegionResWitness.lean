@@ -165,7 +165,7 @@ theorem weaker_path {Γ Γ0 : Ctx} {v r : Var} (hw : Weaker Γ Γ0)
 /-- Whatever subsumptions it takes, `= r vv` leaves the result holding what
     `vv` held. -/
 theorem move_res {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {d : Dep}
-    (h : StmtT Q ξ Γ F (.assign 1 (.var 0)) Δ) :
+    (h : StmtT Q ξ Γ F (.assign 1 (.var 0)) Δ) (hd0 : d.root ≠ 0) :
     (∀ E, Γ 0 = some E → E.live = true → d ∈ E.held) →
     ∀ E, Δ 1 = some E → E.live = true → d ∈ E.held := by
   generalize hst : Stmt.assign 1 (.var 0) = st at h
@@ -175,6 +175,8 @@ theorem move_res {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {d : Dep}
     intro h0 E hE _
     simp only [setE, upd, ↓reduceIte] at hE
     cases hE
+    -- (S2b: a moved owner holds what it held, but for what was rooted at `0`)
+    refine Rhs.bindE_held_of ?_ (fun y hy => by cases hy; exact hd0)
     cases hr with
     | moveOwn hy hl => have := h0 _ hy hl; exact this
     | copyRoot hy hl => have := h0 _ hy hl; exact this
@@ -224,7 +226,7 @@ theorem idv_not_ok0 (rs : List (Nat × Kind)) : ¬ FnOK0 P { idv with rholds := 
   rintro ⟨_, _, _, _, _, _, _, hrs, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, _, hh, _⟩, _⟩
   have hsig : sigCtx { idv with rholds := rs } = sigCtx idv := rfl
   rw [hsig] at hb
-  have hd := move_res hb (d := ⟨2, .self⟩) (fun E' hE' _ => by
+  have hd := move_res hb (d := ⟨2, .self⟩) (by decide) (fun E' hE' _ => by
     rw [sig_eq] at hE'; cases hE'; simp [E0]) E hE hl
   obtain ⟨⟨hlt, _⟩, _⟩ := hrs _ (hh _ hd)
   simp [idv] at hlt

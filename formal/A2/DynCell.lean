@@ -174,6 +174,7 @@ theorem then_arm : StmtT P ξ (ctx ⟨str, .bor, false, [], [], false, false, fa
     rcases v with _ | _ | _ | _ | v <;>
       simp [ctx, setE, upd, kill, killE, hits, Ecell, Ep, Ec, ErT, derive, Mode.isRoot, rootKind, str,
         Entry.vdeps, Mode.ownSlot]
+  rw [Rhs.bindE_var_not (by simp)] at h
   rw [he] at h; exact h.ofNone
 
 /-- The fresh-value path's contexts: the callee's, with the local 4. -/
@@ -233,6 +234,7 @@ theorem else_arm : StmtT P ξ (ctx ⟨str, .bor, false, [], [], false, false, fa
     rcases v with _ | _ | _ | _ | _ | v <;>
       simp [ctxL, ctx, setE, upd, kill, killE, hits, Ecell, Ep, Ec, Enew, EnewD, R0, opt, str, Entry.vdeps,
         Mode.ownSlot]
+  rw [Rhs.bindE_of_ne (fun _ h => by cases h)] at ha
   rw [h2] at ha
   -- `= r ( payload cell )`: the result borrows what the cell holds
   have hb := StmtT.assign (ξ := .none) (P := P) (Γ := ctxL R0 EnewD) (F := []) (x := 3) (r := .getr 0)
@@ -248,6 +250,7 @@ theorem else_arm : StmtT P ξ (ctx ⟨str, .bor, false, [], [], false, false, fa
     rcases v with _ | _ | _ | _ | _ | v <;>
       simp [ctxL, ctx, setE, upd, kill, killE, hits, Ecell, Ep, Ec, EnewD, R0, ErF, projE, projDeps, str,
         Entry.vdeps, Mode.ownSlot]
+  rw [Rhs.bindE_of_ne (fun _ h => by cases h)] at hb
   rw [h3] at hb
   have hs := StmtT.seq (P := P) rfl ha hb
   have hl := StmtT.letv (ξ := .none) (P := P) (Γ := ctx R0) (F := []) (x := 4) (r := .new .int)

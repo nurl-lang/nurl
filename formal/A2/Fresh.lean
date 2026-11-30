@@ -109,6 +109,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     have hkf : KeepsFrame Γ1 (A2.setE (A2.kill .replace false x Γ1) x { E with mode := Ex.mode }) :=
       (KeepsFrame.kill Γ1 _ _ _).trans (KeepsFrame.setE (fun Ek hEk hm => by
         show Ex.mode.frame; rw [← hkx Ek hEk]; exact hm))
+    refine FreshOK.bindEM ?_ r
     refine (h1.kill _ _ _).setE (fun hl hn hb hf => ?_) (fun Ek hEk hm => by
       show Ex.mode.frame; rw [← hkx Ek hEk]; exact hm)
     have hEb : E.mode = .bor := by
