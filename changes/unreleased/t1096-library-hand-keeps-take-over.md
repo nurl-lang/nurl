@@ -9,7 +9,7 @@
   ( nurl_println ( string_data . x name ) ) // read freed memory, accepted
   ```
 
-  was a heap-use-after-free in safe code. A standard-library function that keeps a parameter of an owning type in hand-managed memory now takes it over: the name is moved, as by a `sink`.
+  was a heap-use-after-free in safe code. A standard-library generic that keeps an argument of a bare type parameter (`@ rc_new [A] A x`) of an owning type in hand-managed memory now takes it over: the name is moved, as by a `sink`. A parameter of a concrete type that a library function keeps by hand (a relay client, a connection in a server's table) stays a view the caller owns and closes.
 
 ### Fixed
 
