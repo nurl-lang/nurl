@@ -110,6 +110,9 @@ run_cmd liftTermElabM do
           let e ← elabTermEnsuringType stx (mkConst ``A2.Stmt)
           synthesizeSyntheticMVarsNoPostponing
           let e := (← instantiateMVars e).replaceFVars xs projs
+          -- (a text with a hole, `_` say, would be made equal to anything below)
+          if e.hasMVar then
+            throwError "B.summaryTable: the row `{name}` shows the form `{formText}`, which leaves a hole: it is no whole statement"
           let want := (rf.getArg! 3).beta #[a]
           unless ← isDefEq e want do
             throwError "B.summaryTable: the row `{name}` shows the form `{formText}`, and its refinement is about{indentExpr want}"

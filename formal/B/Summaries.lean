@@ -54,9 +54,14 @@ This file:
      of the code is there, its refinement to the row's A2/A3 form is not
      stated yet, and a certificate that uses one lists it in its claims'
      premises.  (What a `String`'s refinement needs that a `Vec`'s does
-     not: A2 does not hold a string's bytes, so `string_len`'s number and
-     `string_data`'s view are not the runtime's; and the model copies from
-     a source block that is no A2 address when the source is a literal.)
+     not.  A2 does not hold a string's bytes: the number its `.len` reads
+     of a string's node is the count of appends, which the translation
+     binds to a variable nothing reads, giving the program's own variable
+     any number, so the refinement to state relates the model's length to
+     that second binding; `string_data`'s view has that count for its
+     length; and the model copies from a source block that is no A2
+     address when the source is a literal, which `B.Sim` has no place
+     for yet.)
    The operations:
    * Vec (9): `vec_new__`, `vec_push__`, `vec_len__`, `vec_at__`,
      `vec_free__`, `vec_clear__`, `vec_truncate__`, `vec_reserve__`,
