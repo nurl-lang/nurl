@@ -2546,7 +2546,123 @@ EOF3
 then ok "reading standard input by its descriptor is the class fd.std: N.cap does not say the program never reads it"
 else bad "N.cap with fd.std (rc=$src)"; head -10 "$RB/stdin.out"; fi
 
-echo "== 3j. formal/'s build is its sources' (AGORA-1069)"
+echo "== 3j. a bundle is replaced whole (AGORA-1089)"
+# certify writes the new bundle into <out>.new and renames it over <out>
+# only when its manifest is there: a certify that stops early leaves the
+# previous bundle whole, and a finished one leaves no stray directory and
+# no file of the bundle before.
+WR="$TMP/whole"; mkdir -p "$WR"
+cp packages/nurl-cert/tests/outside_elab.nu "$WR/prog.nu"
+cp tools/ncore/certify/moved_on_one_branch_then_read_refused.nu "$WR/refused.nu"
+printf '#!/bin/sh\necho "nurlc: stopped" >&2\nexit 1\n' > "$WR/nurlc_fails"; chmod +x "$WR/nurlc_fails"
+WB="$WR/prog.cert"
+"$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/c1.out" 2>&1 || bad "certify the program (rc $?)"
+sha_before="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+"$C" certify "$WR/prog.nu" --nurlc "$WR/nurlc_fails" --formal "$ROOT/formal" > "$WR/c2.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(sha256sum "$WB/manifest.json" | cut -c1-64)" = "$sha_before" ] \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v2.out" 2>&1; then
+    ok "a certify whose nurlc fails leaves the previous bundle, and it verifies"
+else bad "a certify whose nurlc fails leaves the previous bundle, and it verifies (rc $rc)"; cat "$WR/c2.out" "$WR/v2.out" 2> /dev/null | sed 's/^/        /'; fi
+if [ ! -e "$WB.new" ] && [ ! -e "$WB.old" ]; then ok "the failed certify leaves no stray directory"
+else bad "the failed certify leaves no stray directory"; ls -d "$WB".* | sed 's/^/        /'; fi
+# a file certify does not write for this program (it is outside C.Elab's
+# subset: no Elab.lean) must not survive a re-certify; nor may the old
+# Claims.lean survive a refused program's bundle
+printf -- '-- stale\n' > "$WB/Elab.lean"
+"$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/c3.out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && [ ! -e "$WB.new" ] && [ ! -e "$WB.old" ] && [ ! -e "$WB/Elab.lean" ] \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v3.out" 2>&1; then
+    ok "a re-certify replaces the bundle whole, leaves no stray directory, and verifies"
+else bad "a re-certify replaces the bundle whole, leaves no stray directory, and verifies (rc $rc)"; cat "$WR/c3.out" "$WR/v3.out" 2> /dev/null | sed 's/^/        /'; fi
+"$C" certify "$WR/refused.nu" "${CA[@]}" --out "$WB" > "$WR/c4.out" 2>&1; rc=$?
+if [ "$rc" = 3 ] && [ ! -e "$WB/Claims.lean" ] && grep -q '"refused"' "$WB/manifest.json" \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v4.out" 2>&1; then
+    ok "a refused program's bundle replaces an accepted one whole: no Claims.lean beside its manifest"
+else bad "a refused program's bundle replaces an accepted one whole: no Claims.lean beside its manifest (rc $rc)"; cat "$WR/c4.out" "$WR/v4.out" 2> /dev/null | sed 's/^/        /'; fi
+# an interrupted swap: the previous bundle at <out>.old and none at <out>
+"$C" certify "$WR/prog.nu" "${CA[@]}" > /dev/null 2>&1
+mv "$WB" "$WB.old"
+"$C" certify "$WR/prog.nu" --nurlc "$WR/nurlc_fails" --formal "$ROOT/formal" > "$WR/c5.out" 2>&1
+if [ -e "$WB/manifest.json" ] && [ ! -e "$WB.old" ] && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v5.out" 2>&1; then
+    ok "a bundle an interrupted swap left at <out>.old is put back"
+else bad "a bundle an interrupted swap left at <out>.old is put back"; cat "$WR/c5.out" "$WR/v5.out" 2> /dev/null | sed 's/^/        /'; fi
+# a directory that is not a bundle is never replaced
+mkdir -p "$WR/notabundle"; printf 'keep\n' > "$WR/notabundle/notes.txt"
+"$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/notabundle" > "$WR/c6.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(cat "$WR/notabundle/notes.txt")" = keep ] && [ ! -e "$WR/notabundle/manifest.json" ] \
+   && grep -q "holds notes.txt, which a bundle does not have" "$WR/c6.out"; then
+    ok "an --out holding files a bundle does not have is left alone"
+else bad "an --out holding files a bundle does not have is left alone (rc $rc)"; sed 's/^/        /' "$WR/c6.out"; fi
+# a bundle with a manifest is scanned too: a file put beside it stays
+printf 'mine\n' > "$WB/notes.txt"
+sha_kept="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+"$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/c7.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(cat "$WB/notes.txt")" = mine ] && [ "$(sha256sum "$WB/manifest.json" | cut -c1-64)" = "$sha_kept" ] \
+   && grep -q "holds notes.txt" "$WR/c7.out"; then
+    ok "a bundle with a file beside it is not replaced: the file and the bundle stay"
+else bad "a bundle with a file beside it is not replaced: the file and the bundle stay (rc $rc)"; sed 's/^/        /' "$WR/c7.out"; fi
+rm -f "$WB/notes.txt"
+# Lean that cannot start is the environment's failure, not the program's:
+# the previous bundle stays
+sha_lean="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+"$C" certify "$WR/prog.nu" --nurlc "$NURLC" --formal "$ROOT/formal" --lean "$WR/no-such-lean" > "$WR/c10.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(sha256sum "$WB/manifest.json" | cut -c1-64)" = "$sha_lean" ] && [ ! -e "$WB.new" ] \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v10.out" 2>&1; then
+    ok "a certify whose Lean cannot start keeps the previous bundle"
+else bad "a certify whose Lean cannot start keeps the previous bundle (rc $rc)"; sed 's/^/        /' "$WR/c10.out" | head -5; fi
+# two certify runs on one bundle: while one holds <out>.lock (its nurlc
+# blocked until released), a second stops at once and the bundle is
+# unchanged; the first then finishes, and the bundle verifies. Waits are
+# bounded, and the stand-in nurlc is killed on any way out.
+NB="$WR/nurlc_block"
+printf '#!/usr/bin/env bash\n: > "%s/lk.started"\nfor i in $(seq 1 600); do [ -e "%s/lk.release" ] && break; sleep 0.1; done\nexec "%s" "$@"\n' "$WR" "$WR" "$NURLC" > "$NB"; chmod +x "$NB"
+lk_wait() { for i in $(seq 1 600); do [ -e "$WR/lk.started" ] && return 0; sleep 0.1; done; return 1; }
+rm -f "$WR/lk.started" "$WR/lk.release"
+sha_lk="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+"$C" certify "$WR/prog.nu" --nurlc "$NB" --formal "$ROOT/formal" > "$WR/par_a.out" 2>&1 & pa=$!
+if lk_wait; then
+    "$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/par_b.out" 2>&1; rb=$?
+    sha_b="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+else rb=none; sha_b=; fi
+touch "$WR/lk.release"; wait "$pa"; ra=$?
+if [ "$rb" != none ] && [ "$rb" != 0 ] && grep -q 'another certify is writing this bundle' "$WR/par_b.out" \
+   && [ "$sha_b" = "$sha_lk" ] && [ "$ra" = 0 ] && [ ! -e "$WB.new" ] && [ ! -e "$WB.old" ] \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/vpar.out" 2>&1; then
+    ok "a second certify on a bundle another holds stops at once; the first finishes and the bundle verifies"
+else bad "a second certify on a bundle another holds (first rc $ra, second rc $rb)"; cat "$WR"/par_a.out "$WR"/par_b.out | sed 's/^/        /' | head -10; fi
+# the lock dies with its certify, not with the children it started: kill a
+# certify while its nurlc still runs, and the next certify is not refused
+rm -f "$WR/lk.started" "$WR/lk.release"
+"$C" certify "$WR/prog.nu" --nurlc "$NB" --formal "$ROOT/formal" > "$WR/kill_a.out" 2>&1 & pk=$!
+if lk_wait; then
+    kill -9 "$pk"; wait "$pk" 2> /dev/null
+    "$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/kill_b.out" 2>&1; rk=$?
+else rk=none; fi
+pkill -9 -f "$NB" 2> /dev/null; touch "$WR/lk.release"
+if [ "$rk" = 0 ] && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/vkill.out" 2>&1; then
+    ok "a killed certify's lock is not held by the nurlc it started: the next certify runs"
+else bad "a killed certify's lock is not held by the nurlc it started (rc $rk)"; sed 's/^/        /' "$WR/kill_b.out" | head -5; fi
+# --out's parent directories are made, as before the lock
+"$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/new/parent/p.cert" > "$WR/c11.out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && [ -e "$WR/new/parent/p.cert/manifest.json" ] && [ -e "$WR/new/parent/p.cert.lock" ]; then
+    ok "an --out whose parent directories are missing is certified"
+else bad "an --out whose parent directories are missing is certified (rc $rc)"; sed 's/^/        /' "$WR/c11.out" | head -5; fi
+# a directory named like a bundle file is no bundle file: what it holds stays
+mkdir -p "$WR/dir.cert/Claims.lean"; printf 'mine\n' > "$WR/dir.cert/Claims.lean/notes.txt"
+"$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/dir.cert" > "$WR/c9.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(cat "$WR/dir.cert/Claims.lean/notes.txt")" = mine ] \
+   && grep -q "holds Claims.lean (not a regular file)" "$WR/c9.out"; then
+    ok "a directory named like a bundle file is left alone"
+else bad "a directory named like a bundle file is left alone (rc $rc)"; sed 's/^/        /' "$WR/c9.out"; fi
+# <out>.new or <out>.old holding something else is never removed
+mkdir -p "$WR/other.cert.new"; printf 'keep\n' > "$WR/other.cert.new/keep.txt"
+"$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/other.cert" > "$WR/c8.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(cat "$WR/other.cert.new/keep.txt")" = keep ] && [ ! -e "$WR/other.cert" ] \
+   && grep -q "<out>.new holds keep.txt" "$WR/c8.out"; then
+    ok "a <out>.new that is not certify's is left alone"
+else bad "a <out>.new that is not certify's is left alone (rc $rc)"; sed 's/^/        /' "$WR/c8.out"; fi
+
+echo "== 3k. formal/'s build is its sources' (AGORA-1069)"
 # A source of formal/ changed after its build is built again before Lean
 # reads it: certify against a C/Cert.lean with a theorem that does not hold
 # appended, and no rebuild, proves nothing and says why. It used to check
@@ -2577,7 +2693,7 @@ else bad "C/Cert.lean put back: a fresh bundle verifies"; grep FAIL "$ST/v2" | h
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0
