@@ -2136,8 +2136,10 @@ The guarantee rests on a surface that is trusted rather than checked:
   aligned to 16 and no more, and the layout the code relies on is the
   compiler's: a handle's payload is read at its field's address, never a
   fixed offset, and an access to a type aligned above 16 (one holding a
-  `v256` or a `v512` by value) claims 16, not its own 32 or 64, so no
-  aligned vector move meets a block ≡ 16 mod 32 (formal B12,
+  `v256` or a `v512` by value) claims 16, not its own 32 or 64 — an
+  aggregate of that kind is read field by field, so no later fold of the
+  read can claim its fields' own alignment again — and no aligned vector
+  move meets a block ≡ 16 mod 32 (formal B12,
   `formal/B/Layout.lean`; AGORA-1066). A raw routine whose storage is
   aligned less than that says so at compile time:
   `( mem_align_at_most [A] 8 `op` )` refuses an `A` aligned above 8

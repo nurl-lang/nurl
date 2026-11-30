@@ -16,6 +16,8 @@
 #  an alignment — in a function body or in any glue thunk — and no
 #  pointer or scalar access may claim 16 (a word's slot is 8-aligned:
 #  claiming more is what the alignment rule forbids).
+#  The IR is read by a python3 script, and the check is skipped, saying
+#  so, where there is none (as engine_end_line.sh's reference half is).
 #  Exit 0 iff every assertion holds.
 # ============================================================
 set -u
@@ -29,7 +31,13 @@ NURLC="${NURLC:-$ROOT/build/nurlc}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+if ! command -v python3 > /dev/null 2>&1; then
+    echo "  wide_align_ir: skipped (no python3) — the IR was not read"
+    exit 0
+fi
+
 srcs=("$SCRIPT_DIR/overaligned_values_through_every_glue.nu"
+      "$SCRIPT_DIR/overaligned_struct_declared_before_its_wide_field.nu"
       "$ROOT/tools/fuzz/holes/overaligned_payload_in_a_shared_handle_reads_back_runs_clean.nu"
       "$ROOT/tools/fuzz/holes/overaligned_elements_in_a_collection_read_back_runs_clean.nu")
 lls=()
@@ -102,10 +110,17 @@ for fn in sys.argv[1:]:
         ty = ty.strip()
         if over(ty):
             wide_seen += 1
-            if 'align' in line: continue
-            pm = re.search(r'(%[\w.]+)\s*(,\s*!.*)?$', line.rstrip())
+            # The pointer operand: before `, align N` or a `, !` attachment.
+            pm = re.search(r'(%[\w.]+)\s*(,\s*align\s+\d+)?\s*(,\s*!.*)?$', line.rstrip())
             if pm and pm.group(1) in allocas: continue  # a local: its alloca's own alignment
-            print(f'  FAIL — {fname}: a wide access claims its type\'s alignment: {line.strip()[:150]}')
+            am = re.search(r',\s*align\s+(\d+)', line)
+            if am and int(am.group(1)) <= 16: continue  # what NURL's storage has, or less
+            # The wide-vector ABI's own pair (__vabi_*): a value crosses a call
+            # through a copy its caller spilled to an `alloca …, align 64`, read
+            # as `%x.__vp` / `%__vret` in the callee or `%pK` in a call thunk.
+            if am and pm and (pm.group(1).endswith('.__vp') or pm.group(1) == '%__vret' or (fname.startswith('__nurl_vcall.') and re.fullmatch(r'%p\d+', pm.group(1)))): continue
+            why = f'claims {am.group(1)}' if am else "claims its type's alignment"
+            print(f'  FAIL — {fname}: a wide access {why}: {line.strip()[:150]}')
             fails += 1
         elif 'align 16' in line and (ty.endswith('*') or ty == 'ptr' or re.fullmatch(r'i(1|8|16|32|64)|double|float', ty)):
             print(f'  FAIL — {fname}: a word access claims 16: {line.strip()[:150]}')
