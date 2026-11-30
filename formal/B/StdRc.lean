@@ -43,7 +43,9 @@ The collector's hooks (`nurl_cc_possible_root`, a nested value's
 collector finds garbage by (`B/Cycle.lean`) and its release of a garbage
 block while destructors run (`B/CycleRelease.lean`). Here a block is not
 in the collector's buffer, which is the case for a payload that cannot
-form a cycle, and for a block of collected garbage.
+form a cycle, and for a block of collected garbage. `B/StdRcBuf.lean` adds
+the buffer: every operation here keeps the invariant with it, and a
+buffered block is freed only once the buffer lets it go (AGORA-1080).
 -/
 
 namespace B

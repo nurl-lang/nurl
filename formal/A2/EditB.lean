@@ -1352,7 +1352,7 @@ theorem deep_self_hkeep {m m' : Mem} {o : Var} {T T' : Val} {t : Ty} {c d d' : N
     obtain ⟨n0, hrn, hl⟩ := hla.root (by intro h; cases h)
     have htop := rootNode_own hT hrn
     rcases hl with ⟨_, rfl⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩
-    · exact Or.inl ⟨_, Or.inl ⟨T', hT', hr.top_arc htop⟩, Or.inl ⟨rfl, rfl⟩⟩
+    · exact Or.inl ⟨_, Or.inl ⟨T', hT', Repl.top_share hr htop⟩, Or.inl ⟨rfl, rfl⟩⟩
     · cases h
     · cases h
     · cases h
@@ -2309,7 +2309,7 @@ theorem HKeep.view_of_self {m m' : Mem} {r : Var} (h : HKeep m m' ⟨r, .self⟩
   refine ⟨fun c t H hH hb ⟨d, es, hl, hw, hv, hn, hs⟩ => ?_, fun k p hb hl => ?_, fun k hl => ?_⟩
   · obtain ⟨d', es', hl', hw', hv', hn', hs'⟩ := h1 c t H hH hb ⟨d, es, landed_view_iff_self.mp hl, hw, hv, hn, hs⟩
     exact ⟨d', es', landed_view_iff_self.mpr hl', hw', hv', hn', hs'⟩
-  · have hl0 : ArcLanded m ⟨r, .self⟩ (.arc k p) := by
+  · have hl0 : ArcLanded m ⟨r, .self⟩ (Val.share k p) := by
       rcases hl with ⟨n0, hr, hla⟩ | ⟨h, _⟩
       · exact Or.inl ⟨n0, hr, lands_view_iff_self.mp hla⟩
       · cases h

@@ -175,10 +175,17 @@ step is still a step, to the same outcome and the store with the same
 change; the statement it leaves may differ in the address maps its
 `recover` frames remember) and `A3.Step.writes` (an address whose bit a
 step changes is in its write footprint, or fresh). A rule added to A2
-that reads or changes `alloc` off its footprint fails there. A read of
-other shared state (a block's payload, which `arc_get` lends without
-asking `alloc`) and the write flag of an entry where no bit changes (a
-node rewritten in its owner's tree) are still read off the rule by hand.
+that reads or changes `alloc` off its footprint fails there. The write
+flag of an entry where no bit changes (a node rewritten in its owner's
+tree) is tied to the step by `A3.Step.node_writes` (`A3/NodeWrite.lean`,
+AGORA-1077): a step that leaves a node whose cells no node at its control
+block had writes that control block and its buffer, or allocates them.
+What a step reads of a frozen payload (an `arc` block's, a literal's text)
+is tied by `A3.Step.rep` (`A3/PayRead.lean`): change it, and every share's
+copy, keeping its addresses, and a step whose block footprint `A3.BTouch`
+does not hold the block is still a step to the same outcome. No step
+writes such a payload while its block lives, so its reads race with
+nothing.
 `Atomic` operations are marked atomic. **A race** is a pair `t ≠ t'` and
 an address `i` with `i ∈ writes t ∩ (reads t' ∪ writes t')`, not both
 atomic.

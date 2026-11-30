@@ -6,6 +6,8 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/gist/Hindurable/b2b5641328d23097048eef22bcac4a2d/nurl.ipynb)
 
+[![Sponsored by CodeRabbit](webdocs/public/graphics/sponsors/coderabbit-badge.svg)](https://www.coderabbit.ai)
+
 ---
 
 ## Why NURL?
@@ -88,7 +90,7 @@ Prebuilt `nurlc` / `nurlpkg` / `nurlfmt` binaries, one command — no clang, no
 build:
 
 ```bash
-# Linux / FreeBSD / macOS
+# Linux / FreeBSD (macOS: build from source, below)
 curl -fsSL https://nurl-lang.org/install.sh | sh
 ```
 
@@ -265,7 +267,7 @@ nurl/
 │   └── tests/             — .nu test programs + snapshot runner + golden baseline
 ├── stdlib/
 │   ├── runtime.c           — C runtime (I/O, string helpers, FFI surface)
-│   ├── core/ std/ ext/ net/ dist/ hal/ — the NURL standard library (243 modules)
+│   ├── core/ std/ ext/ net/ dist/ hal/ fs/ — the NURL standard library (243 modules)
 │   └── runtime.o, …      — runtime objects (build outputs of build.sh)
 ├── formal/                 — Lean 4 mechanized soundness proof (phases A1–A3 and B; C's verified checker; D under way)
 ├── packages/               — first-party packages published to reg.nurl-lang.org
@@ -287,6 +289,14 @@ nurl/
 
 **NURL** = **N**eural **U**nified **R**epresentation **L**anguage. File
 extension: `.nu`.
+
+---
+
+## Sponsors
+
+NURL development is sponsored by [CodeRabbit](https://www.coderabbit.ai). Thank you!
+
+[![Sponsored by CodeRabbit](webdocs/public/graphics/sponsors/coderabbit-badge.svg)](https://www.coderabbit.ai)
 
 ---
 

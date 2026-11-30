@@ -120,7 +120,11 @@ which became garbage is a candidate (was filed as a possible root when a
 drop left its count above zero, or is reached from one).  That is a fact of
 the runtime's drop path and its buffer, not of the criterion;
 `garbage_white` states the criterion's side of it, for candidates that hold
-every block a handle chain leads to the garbage from. -/
+every block a handle chain leads to the garbage from. `B/CycleRoots.lean`
+proves the other side on an abstract machine of the mutator and the buffer
+(AGORA-1080): with no release in progress and the buffer as the roots, the
+candidates hold all garbage. That the runtime's C is that machine is phase
+D's. -/
 
 /-- Reached along handles from a block with an outside handle, or from a
     block that is no candidate. -/

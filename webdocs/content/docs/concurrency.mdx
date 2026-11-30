@@ -105,7 +105,7 @@ $ `stdlib/std/async.nu`
 | `spawn_joinable body` | fiber whose completion can be awaited with `fiber_join`; `fiber_join` takes the handle (a `Fiber` is move-only), and a handle dropped unjoined detaches the fiber |
 | `yield` | cooperative reschedule point |
 
-`stdlib/runtime_ctx.c` implements inline-assembly fiber context switching on **`x86_64`** (Linux glibc and musl, macOS, FreeBSD), **`AArch64`** (Linux and macOS ARM64), and **`RISC-V64`** (including freestanding unikernels), falling back to POSIX `ucontext` on other Unix targets. On stubbed targets (**Windows**, **OpenBSD**, and **WASI**), fibers are not supported and `spawn` is a no-op stub — treat stubbed platforms as having no async runtime.
+`stdlib/runtime_ctx.c` implements inline-assembly fiber context switching on **`x86_64`** (Linux glibc and musl, macOS, FreeBSD, and x64 Windows), **`AArch64`** (Linux and macOS ARM64), and **`RISC-V64`** (including freestanding unikernels), falling back to POSIX `ucontext` on other Unix targets. On stubbed targets (**OpenBSD**, **Windows ARM64**, and **WASI**), fibers are not supported and `spawn` is a no-op stub — treat stubbed platforms as having no async runtime.
 
 <Callout type="warn" title="Spawn is not a new thread">
 A spawned closure runs on some worker's fiber. A CPU-bound fiber that

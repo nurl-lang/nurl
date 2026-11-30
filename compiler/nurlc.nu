@@ -2925,6 +2925,14 @@ unsafe @ __fn_io_add s name → v { = g_fn_io_names ( nurl_str_cat3 g_fn_io_name
 // kept by consuming its fields.
 : ~ i g_fn_handkeeps 0
 
+// …those of them whose type owns what it holds (it needs a drop, and is no
+// raw string): the memory managed by hand takes the value over — an Rc's
+// or an Arc's block, a server's table of connections or handlers — and the
+// call moves it, as a `sink` does (__param_consumed, the walk's pending
+// call). A raw string so kept is a pointer the caller still owns (argv for
+// execvp). AGORA-1096.
+: ~ i g_fn_ohandkeeps 0
+
 // The parameters whose elements' views a function copies into another
 // container it was handed, or into its result: an element read through a
 // pointer into one parameter's buffer and stored through another pointer
@@ -51071,12 +51079,50 @@ unsafe @ mem_path_to_indices s path → s {
     ^ ! ( __param_owned_slot syms ptr )
 }
 
+// The indices among `idxs` of this function's parameters whose type owns
+// what it holds (it needs a drop and is no raw string) and is a bare type
+// parameter of the generic it is an instance of (`@ rc_new [A] A x`):
+// g_fn_ohandkeeps. A container's value is the container's; a concrete
+// handle a function keeps (a connection in a server's table) is left as it
+// was: the caller keeps it, as a share or a view.
+// Asked of the standard library only: its memory managed by hand is an
+// owner — an Rc's, an Arc's block, a table it releases itself. A
+// program's own `unsafe` function may keep a view there (a job record
+// viewing a Vec its caller owns, compiler/tests/ownership_hand_memory),
+// and declares `sink` where it takes the value over.
+@ __owned_param_idxs i syms s idxs → s {
+    ? ! ( bck_trusted_file ( vis_current_src_file ) ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s gb ( bck_generic_base ( nurl_sym_get syms `__fn_self_name__` ) )
+    : s gsrc ( nurl_sym_get g_generic_syms ( nurl_str_cat gb `__gsrc` ) )
+    ? == 0 ( nurl_str_len gsrc ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s bare ( __generic_bare_params gb gsrc )
+    ? == 0 ( nurl_str_len bare ) { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat idxs `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ix ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s pn ( __nth_word ( nurl_sym_get syms `__fn_param_names__` ) ( nurl_str_to_int ix ) )
+        : s pt ( nurl_sym_get syms pn )
+        ? & & & != 0 ( nurl_str_len pn ) ( str_contains_word bare ix ) ! ( seq ( nurl_llty pt ) `i8*` ) ( __type_needs_drop pt syms ) {
+            = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat ix `` ) ( nurl_str_cat3 out ` ` ix )
+        } {}
+    }
+    ^ out
+}
+
 // Does `f` take over its parameter `index`, by its final summaries: the
 // answer its consume flag gets (`@.__nurl_consume.N`, emit_sink_flags).
+// One it keeps in memory managed by hand is taken over when its type owns
+// what it holds (g_fn_ohandkeeps): the caller hands it over at the call,
+// and the function owns it from entry until the store that keeps it,
+// which clears its drop flag (mem_note_kept, the scratch flag), so a panic
+// before the store drops it. Read as not taken, the walk let the caller
+// read what the keeper released (AGORA-1096), and the function let it
+// leak on that panic (AGORA-1094).
 @ __param_consumed s f s index → b {
     ? ( str_contains_word ( nurl_sym_get g_fn_sink f ) index ) { ^ T } {}
     ? ! ( str_contains_word ( nurl_sym_get g_fn_keeps f ) index ) { ^ F } {}
-    ^ | ( str_contains_word ( nurl_sym_get g_fn_stores f ) index ) ! ( str_contains_word ( nurl_sym_get g_fn_handkeeps f ) index )
+    ^ | | ( str_contains_word ( nurl_sym_get g_fn_stores f ) index ) ! ( str_contains_word ( nurl_sym_get g_fn_handkeeps f ) index ) ( str_contains_word ( nurl_sym_get g_fn_ohandkeeps f ) index )
 }
 
 // A lend a return may hand back out of `nm`, this function's parameter
@@ -67144,6 +67190,25 @@ unsafe @ __bck_try_exit_check s st i p i line → v {
                     : s pkeep ( nurl_sym_get g_fn_keeps pcal )
                     ? & & ( str_contains_word pkeep paix ) ! ( str_contains_word psink paix ) ! ( str_contains_word ( nurl_sym_get g_fn_escapes pcal ) paix ) {
                         = psink ( nurl_str_cat3 psink ` ` paix )
+                    } {}
+                } {}
+                // An argument a callee keeps in memory it manages by hand,
+                // taking it over (g_fn_ohandkeeps: an Rc's block, a server's
+                // table), moves at the call, a local as a parameter: the walk
+                // cannot follow that memory, so there is no owner to read it
+                // through and nothing tells it when the keeper lets go.
+                // `( rc_new [M] x )` then a read of `x` read what the Rc
+                // released (AGORA-1096).
+                // Only an owned binding: one that is, or may be, a lend is
+                // handed a copy of what it lends, as to any keeper, and
+                // stays the borrow it is (agora #457). Not one the callee
+                // also stores where an owner drops it: the store row makes
+                // that owner the value's (`vec_push`).
+                ? & & == kc 9 == BCK_OWNED ( bck_st_get st pvid ) ! ( str_contains_word psink paix ) {
+                    ? ( nurl_sym_has_word g_fn_ohandkeeps pcal paix ) {
+                        ? ! | ( nurl_sym_has_word g_fn_stores pcal paix ) ( nurl_sym_has_word g_fn_stores ( bck_generic_base pcal ) paix ) {
+                            = psink ( nurl_str_cat3 psink ` ` paix )
+                        } {}
                     } {}
                 } {}
                 // What the result may be or hold of its arguments: its own
@@ -96077,9 +96142,13 @@ unsafe @ bck_scalar_lty s t → b {
         ? == 0 ( nurl_str_len st ) { = st ( nurl_sym_get g_fn_stores generic ) } {}
         : ~ s hk ( nurl_sym_get g_fn_handkeeps callee )
         ? == 0 ( nurl_str_len hk ) { = hk ( nurl_sym_get g_fn_handkeeps generic ) } {}
+        : ~ s ohk ( nurl_sym_get g_fn_ohandkeeps callee )
+        ? == 0 ( nurl_str_len ohk ) { = ohk ( nurl_sym_get g_fn_ohandkeeps generic ) } {}
+        // (…and one kept in memory managed by hand that takes it over:
+        // __param_consumed.)
         ( nurl_print `@.__nurl_consume.` ) ( nurl_print number ) ( nurl_print ` = private constant i1 ` )
         ( nurl_print ? | ( str_contains_word sinks index ) & ( str_contains_word keeps index )
-        | ( str_contains_word st index ) ! ( str_contains_word hk index ) `true` `false` )
+        | | ( str_contains_word st index ) ! ( str_contains_word hk index ) ( str_contains_word ohk index ) `true` `false` )
         ( nurl_print `\n` )
     }
 }
@@ -98341,6 +98410,40 @@ unsafe @ __tb_pad i lex i nl → v {
     }
     ( nurl_lex_free lexp )
     ( nurl_sym_def g_generic_syms ( nurl_str_cat fname `__sink_tvk` ) out )
+}
+
+// The indices of the generic `fname`'s parameters whose type is a bare
+// type parameter (`@ rc_new [A] A x`), any marker, read off its template
+// `src` (the walk stops at its `→`) as __generic_bare_sinks reads the
+// signature. Asked by __owned_param_idxs, of a library instance that keeps
+// a parameter by hand: seldom, so not worked out for every generic.
+@ __generic_bare_params s fname s src → s {
+    : ~ s probe ( nurl_str_cat src `` )
+    : ~ s tpr ( nurl_sym_get2 g_generic_syms fname `__tparams` )
+    ? == 0 ( nurl_str_len tpr ) { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ i tk 0
+    ~ != 0 ( nurl_str_len tpr ) {
+        : s tp ( str_first_word tpr )
+        = tpr ( str_skip_word tpr )
+        = probe ( subst_source probe tp ( nurl_str_cat `__ntv` ( nurl_str_int tk ) ) )
+        = tk + tk 1
+    }
+    : i lexp ( nurl_lex_new probe `<gsig>` )
+    : ~ s out ``
+    : ~ i pc 0
+    ~ & & != ( nurl_lex_type lexp ) TT_ARROW != ( nurl_lex_type lexp ) TT_EOF
+    != ( nurl_lex_type lexp ) TT_LBRACE
+    { : i mk ( parse_param_marker lexp )
+        : s v0 ( nurl_str_cat ( nurl_lex_val lexp ) `` )
+        : s ty ( parse_type lexp )
+        ? & != 0 ( nurl_str_len ty ) != 0 ( nurl_str_starts v0 `__ntv` ) {
+            = out ? == 0 ( nurl_str_len out ) ( nurl_str_int pc ) ( nurl_str_cat3 out ` ` ( nurl_str_int pc ) )
+        } {}
+        ? ( is_ident_tok ( nurl_lex_type lexp ) ) { ( nurl_lex_advance lexp ) } {}
+        = pc + pc 1
+    }
+    ( nurl_lex_free lexp )
+    ^ out
 }
 
 // The parameter indices of `fname`'s bare-type-parameter sinks whose type
@@ -101564,7 +101667,8 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     {}
     : s __hk_set ( nurl_sym_get syms `__fn_inferred_handkeep__` )
     ? != 0 ( nurl_str_len __hk_set )
-    { ( nurl_sym_def g_fn_handkeeps fname __hk_set ) }
+    { ( nurl_sym_def g_fn_handkeeps fname __hk_set )
+        ( __merge_word_set g_fn_ohandkeeps fname ( __owned_param_idxs syms __hk_set ) ) }
     {}
     : s __vc_set ( nurl_sym_get syms `__fn_inferred_vcopy__` )
     ? != 0 ( nurl_str_len __vc_set )
@@ -110089,6 +110193,7 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     ( __merge_word_set g_fn_keeps fname ( nurl_sym_get syms `__fn_inferred_keep__` ) )
     ( __merge_word_set g_fn_stores fname ( nurl_sym_get syms `__fn_inferred_store__` ) )
     ( __merge_word_set g_fn_handkeeps fname ( nurl_sym_get syms `__fn_inferred_handkeep__` ) )
+    ( __merge_word_set g_fn_ohandkeeps fname ( __owned_param_idxs syms ( nurl_sym_get syms `__fn_inferred_handkeep__` ) ) )
     ( __merge_word_set g_fn_vcopies fname ( nurl_sym_get syms `__fn_inferred_vcopy__` ) )
     ( __merge_impls syms `__fn_pending_sink_impl__` fname `s` )
     ( __merge_impls syms `__fn_pending_keep_impl__` fname `k` )
@@ -126309,6 +126414,7 @@ unsafe @ main → i {
     = g_fn_vholds ( nurl_sym_new )
     = g_fn_stores ( nurl_sym_new )
     = g_fn_handkeeps ( nurl_sym_new )
+    = g_fn_ohandkeeps ( nurl_sym_new )
     = g_fn_vcopies ( nurl_sym_new )
     // (A slice parameter's copy in a literal that owns its slice field,
     // gen_agg_lit's `__nurl_slice_copy(…)`: a buffer of its own, holding
