@@ -57,6 +57,11 @@ $ `llvm_ir.nu`
     // are `keeps=` and not `sink=`: the callee keeps the value, which may
     // still be read through the caller's slot while the keeper lives
     ( Vec ( Vec i ) ) keep_idxs
+    // (--sums, AGORA-1067) the types the core IR's `ty` lines say have
+    // something to release: what is owning is read from the hash-bound core,
+    // not from the drops present in the LLVM being checked (a type whose
+    // every drop a codegen bug left out is still owning)
+    ( HashMap String i ) own_ty
 }
 
 @ tv_ctx_new → TvCtx {
@@ -77,7 +82,77 @@ $ `llvm_ir.nu`
         ( map_new [String i] )
         F
         ( vec_new [( Vec i )] )
+        ( map_new [String i] )
     }
+}
+
+// Does a value of LLVM type `ty` own something: the core IR's `ty` lines
+// say so (--sums), or the module's own drops do (`ll_owns_type`).
+@ tv_owns TvCtx ctx LlMod m s ty → b {
+    ? ( ll_map_has . ctx own_ty ty ) { ^ T } {}
+    ^ ( ll_owns_type m ty )
+}
+
+// The tiers nurlc emits for a `simd` function besides its dispatcher (the
+// function's own name): `.base`, `.x86v3`, `.x86v4`.
+@ tv_tier_suffix i k → s {
+    ? == k 0 { ^ `.base` } {}
+    ? == k 1 { ^ `.x86v3` } {}
+    ^ `.x86v4`
+}
+
+// The LLVM definitions of the own function `lln` (AGORA-1067): itself and
+// the tiers of a `simd` one. Every one is checked, and the function's
+// status is the worst of theirs. Another definition named `lln.…`, or a
+// tier whose parameter types are not the dispatcher's (the pointer form of
+// a vector signature, which would shift the summary's indices), is put in
+// `why`: the function is then unsupported.
+@ tv_own_defs LlMod m s lln inout String why → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : String pre ( string_from lln )
+    ( string_push_str pre `.` )
+    : ~ i di -1
+    : i nf ( vec_len [LlFn] . m fns )
+    : ~ i fi 0
+    ~ < fi nf {
+        ? ( nc_is . ( vec_at [LlFn] . m fns fi ) name lln ) { = di fi } {}
+        = fi + fi 1
+    }
+    ? >= di 0 { ( vec_push [String] out ( string_from lln ) ) } {}
+    = fi 0
+    ~ < fi nf {
+        : LlFn f ( vec_at [LlFn] . m fns fi )
+        ? ( string_starts_with . f name ( string_data pre ) ) {
+            : ~ b tier F
+            : ~ i ti 0
+            ~ < ti 3 {
+                : String tn ( string_from lln )
+                ( string_push_str tn ( tv_tier_suffix ti ) )
+                ? ( nc_is . f name ( string_data tn ) ) { = tier T } {}
+                = ti + ti 1
+            }
+            ? ! tier {
+                ? == 0 ( string_len why ) { = why ( string_from `a definition of it that is no simd tier: ` ) ( string_push_str why ( string_data . f name ) ) } {}
+            } {
+                : ~ b same >= di 0
+                ? same {
+                    : LlFn d ( vec_at [LlFn] . m fns di )
+                    : i np ( vec_len [String] . d ptypes )
+                    ? != np ( vec_len [String] . f ptypes ) { = same F } {
+                        : ~ i pi 0
+                        ~ < pi np {
+                            ? ! ( nc_is ( vec_at [String] . d ptypes pi ) ( string_data ( vec_at [String] . f ptypes pi ) ) ) { = same F } {}
+                            = pi + pi 1
+                        }
+                    }
+                } {}
+                ? & ! same == 0 ( string_len why ) { = why ( string_from `a simd tier whose parameters are not its dispatcher's: ` ) ( string_push_str why ( string_data . f name ) ) } {}
+                ( vec_push [String] out ( string_clone . f name ) )
+            }
+        } {}
+        = fi + fi 1
+    }
+    ^ out
 }
 
 @ tv_ll_name s core_fn → String {
@@ -158,6 +233,13 @@ $ `llvm_ir.nu`
                     } {}
                 }
             }
+            // `ty`, the type, its binding class, then its flags: `1` first
+            // when it has something to release
+            ? & != 0 ( nurl_str_eq c0 `ty` ) > nc 3 {
+                ? ( string_starts_with ( vec_at [String] cols 3 ) `1` ) {
+                    ( ll_map_set . ctx own_ty ( string_data ( vec_at [String] cols 1 ) ) 1 )
+                } {}
+            } {}
             ? & != 0 ( nurl_str_eq c0 `sum` ) > nc 2 {
                 : i ar ( __tv_parse_uint ( string_data ( vec_at [String] cols 2 ) ) )
                 ? >= ar 0 {
@@ -200,6 +282,17 @@ $ `llvm_ir.nu`
                     : i slot_i ( vec_len [i] . ctx sink_arity )
                     ( ll_map_set . ctx sink_of ( string_data lln ) slot_i )
                     ? fresh { ( ll_map_set . ctx ret_fresh ( string_data lln ) 1 ) } {}
+                    // (AGORA-1067) a `simd` function's tiers are the function: a
+                    // call of one, its dispatcher's, is read with its summary
+                    // (`tv_own_defs` refuses a tier whose parameters differ)
+                    : ~ i ti 0
+                    ~ < ti 3 {
+                        : String tn ( string_clone lln )
+                        ( string_push_str tn ( tv_tier_suffix ti ) )
+                        ( ll_map_set . ctx sink_of ( string_data tn ) slot_i )
+                        ? fresh { ( ll_map_set . ctx ret_fresh ( string_data tn ) 1 ) } {}
+                        = ti + ti 1
+                    }
                     ( vec_push [i] . ctx sink_arity ar )
                     ( vec_push [( Vec i )] . ctx sink_idxs idxs )
                     : ( Vec i ) kept ( vec_new [i] )

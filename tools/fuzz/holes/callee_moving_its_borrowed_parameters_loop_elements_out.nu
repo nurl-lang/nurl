@@ -1,6 +1,5 @@
-// callee_moving_its_parameters_loop_elements_out_with_no_caller_borrow_runs_clean: agora #588 — `( wipe t )` with no borrow of t's elements live, t used after
-// Control for agora #588: the callee is refused nowhere; only a borrow of the argument's elements read after the call is.
-// map: §2.5 | A2 | runs-clean | - | agora #588: `( wipe t )` with no borrow of t's elements live, t used after
+// callee_moving_its_borrowed_parameters_loop_elements_out: AGORA-1073 — `( wipe t )` whose loop hands the elements of its borrowed parameter to a sink: refused in `wipe`, the caller would get `t` back with emptied elements (it was a runs-clean guard of agora #588: the slots read as empty Strings, and a write through one faulted)
+// map: §2.5 | A2 | rejected | - | AGORA-1073: a callee whose loop moves the elements of its borrowed parameter out (was agora #588's runs-clean guard)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

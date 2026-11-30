@@ -326,7 +326,15 @@ $ `tv.nu`
     : String only_fn ( __opt p `fn` `` `` )
     : ( HashMap String i ) only_map ( map_new [String i] )
     : b filter_only > ( string_len only_fn ) 0
-    ? filter_only { ( ll_map_set only_map ( string_data only_fn ) 1 ) } {}
+    // (a function's simd tiers with it, as certify checks them: AGORA-1067)
+    : ~ String defs_why ( string_new )
+    ? filter_only {
+        : ( Vec String ) ds ( tv_own_defs m ( string_data only_fn ) defs_why )
+        : i nd ( vec_len [String] ds )
+        : ~ i dj 0
+        ~ < dj nd { ( ll_map_set only_map ( string_data ( vec_at [String] ds dj ) ) 1 ) = dj + dj 1 }
+        ? == nd 0 { ( ll_map_set only_map ( string_data only_fn ) 1 ) } {}
+    } {}
     : ( Vec TvFnRes ) res ( tv_check_module m ctx want_j only_map filter_only )
     : b verb | ( args_present p `verbose` ) ( args_present p `version` )
     : ~ i ok 0
@@ -350,6 +358,11 @@ $ `tv.nu`
         }
         = ri + ri 1
     }
+    // (a definition of the --fn function that is no tier it may have)
+    ? > ( string_len defs_why ) 0 {
+        = uns + uns 1
+        ? verb { ( nurl_print `unsupported: ` ) ( nurl_print ( string_data only_fn ) ) ( nurl_print `: ` ) ( nurl_println ( string_data defs_why ) ) } {}
+    } {}
     ? verb {
         = ri 0
         ~ < ri nr {
