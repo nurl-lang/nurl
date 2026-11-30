@@ -2538,9 +2538,25 @@ else bad "a bundle an interrupted swap left at <out>.old is put back"; cat "$WR/
 mkdir -p "$WR/notabundle"; printf 'keep\n' > "$WR/notabundle/notes.txt"
 "$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/notabundle" > "$WR/c6.out" 2>&1; rc=$?
 if [ "$rc" != 0 ] && [ "$(cat "$WR/notabundle/notes.txt")" = keep ] && [ ! -e "$WR/notabundle/manifest.json" ] \
-   && grep -q "holds files a bundle does not have" "$WR/c6.out"; then
+   && grep -q "holds notes.txt, which a bundle does not have" "$WR/c6.out"; then
     ok "an --out holding files a bundle does not have is left alone"
 else bad "an --out holding files a bundle does not have is left alone (rc $rc)"; sed 's/^/        /' "$WR/c6.out"; fi
+# a bundle with a manifest is scanned too: a file put beside it stays
+printf 'mine\n' > "$WB/notes.txt"
+sha_kept="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+"$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/c7.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(cat "$WB/notes.txt")" = mine ] && [ "$(sha256sum "$WB/manifest.json" | cut -c1-64)" = "$sha_kept" ] \
+   && grep -q "holds notes.txt" "$WR/c7.out"; then
+    ok "a bundle with a file beside it is not replaced: the file and the bundle stay"
+else bad "a bundle with a file beside it is not replaced: the file and the bundle stay (rc $rc)"; sed 's/^/        /' "$WR/c7.out"; fi
+rm -f "$WB/notes.txt"
+# <out>.new or <out>.old holding something else is never removed
+mkdir -p "$WR/other.cert.new"; printf 'keep\n' > "$WR/other.cert.new/keep.txt"
+"$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/other.cert" > "$WR/c8.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(cat "$WR/other.cert.new/keep.txt")" = keep ] && [ ! -e "$WR/other.cert" ] \
+   && grep -q "<out>.new holds keep.txt" "$WR/c8.out"; then
+    ok "a <out>.new that is not certify's is left alone"
+else bad "a <out>.new that is not certify's is left alone (rc $rc)"; sed 's/^/        /' "$WR/c8.out"; fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then

@@ -1129,22 +1129,42 @@ open A2 C
     ( nc_is n `caps.tsv` ) ( nc_is n `Drops.lean` ) ( nc_is n `.build` )
 }
 
-// A directory certify may replace: a bundle (it has a manifest), or one
-// that holds nothing but the files a bundle has (an older certify's,
-// stopped before its manifest).
-@ __ct_replaceable s dir → b {
-    ? ( file_exists ( string_data ( nc_join dir `manifest.json` ) ) ) { ^ T } {}
+// The first entry of `dir` that is not a file a bundle has ('' = none:
+// certify may replace or remove the directory). Every entry is looked at,
+// a manifest or not: a file a person put beside a bundle is never removed
+// with it. A directory that cannot be listed answers `?`.
+@ __ct_foreign s dir → String {
     ?? ( dir_list dir ) {
         T names → {
             : ~ i k 0
             ~ < k ( vec_len [String] names ) {
-                ? ! ( __ct_bundle_name ( vec_at [String] names k ) ) { ^ F } {}
+                : String n ( vec_at [String] names k )
+                ? ! ( __ct_bundle_name n ) { ^ ( string_clone n ) } {}
                 = k + k 1
             }
-            ^ T
+            ^ ( string_new )
         }
-        F _ → { ^ F }
+        F _ → { ^ ( string_from `?` ) }
     }
+}
+
+// Refuse a directory certify would replace or remove (`what` names it in
+// the message) unless it is missing or holds nothing but bundle files.
+// The answer: '' = go on, else the message.
+@ __ct_owned_dir s path s what → String {
+    : i t ( nurl_path_type path )
+    ? == t 0 { ^ ( string_new ) } {}
+    : String m ( string_from what )
+    ? != t 2 {
+        ( string_push_str m ` is not a directory: certify does not touch it` )
+        ^ m
+    } {}
+    : String f ( __ct_foreign path )
+    ? == 0 ( string_len f ) { ^ ( string_new ) } {}
+    ( string_push_str m ` holds ` )
+    ( string_push_str m ( string_data f ) )
+    ( string_push_str m `, which a bundle does not have: certify replaces or removes the whole directory, so it does not touch this one` )
+    ^ m
 }
 
 // `path` with a trailing `/` (or several) taken off: the bundle's siblings
@@ -1163,8 +1183,10 @@ open A2 C
 // bundle is renamed to `<out>.old`, the new one to `<out>`, and the old
 // one is removed. A certify that stops before its manifest (nurlc
 // refuses, Lean is missing, the disk fills, the run is killed) leaves
-// the previous bundle as it was. A refused program still gets a whole
-// bundle, whose manifest says refused. The one moment with no `<out>`
+// the previous bundle as it was, and a failed manifest write deletes what
+// it wrote. A refused program still gets a whole bundle, whose manifest
+// says refused. Certify replaces or removes only directories that hold
+// nothing but bundle files: --out, <out>.new, <out>.old. The one moment with no `<out>`
 // is between the two renames; a certify that finds `<out>.old` and no
 // `<out>` puts the old bundle back first.
 @ cert_certify CertOpts o → i {
@@ -1173,17 +1195,20 @@ open A2 C
     ( string_push_str stage `.new` )
     : String old ( string_clone fin )
     ( string_push_str old `.old` )
+    // The two siblings are certify's own only when they hold nothing but
+    // bundle files: anything else in them is left alone, and so is --out.
+    : String why_old ( __ct_owned_dir ( string_data old ) `<out>.old` )
+    ? > ( string_len why_old ) 0 { ^ ( __ct_fail ( string_data why_old ) ) } {}
+    : String why_new ( __ct_owned_dir ( string_data stage ) `<out>.new` )
+    ? > ( string_len why_new ) 0 { ^ ( __ct_fail ( string_data why_new ) ) } {}
     ? & == 0 ( nurl_path_type ( string_data fin ) ) == 2 ( nurl_path_type ( string_data old ) ) {
         ?? ( fs_rename ( string_data old ) ( string_data fin ) ) {
             T _ → {}
             F _ → { ^ ( __ct_fail `cannot put back the bundle an interrupted certify left at <out>.old` ) }
         }
     } {}
-    : i ft ( nurl_path_type ( string_data fin ) )
-    ? & != ft 0 != ft 2 { ^ ( __ct_fail `the bundle (--out) is not a directory` ) } {}
-    ? & == ft 2 ! ( __ct_replaceable ( string_data fin ) ) {
-        ^ ( __ct_fail `the bundle directory (--out) holds files a bundle does not have: certify replaces the whole directory, so it does not touch this one` )
-    } {}
+    : String why_out ( __ct_owned_dir ( string_data fin ) `the bundle directory (--out)` )
+    ? > ( string_len why_out ) 0 { ^ ( __ct_fail ( string_data why_out ) ) } {}
     ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
     ?? ( dir_remove_all ( string_data old ) ) { T _ → {} F _ → {} }
     ? ! ( nc_mkdirs ( string_data stage ) ) { ^ ( __ct_fail `cannot create the bundle directory` ) } {}
@@ -1909,7 +1934,13 @@ open A2 C
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )
-    ? ! ( nc_write ( string_data ( nc_join out `manifest.json` ) ) ( string_data text ) ) { ^ ( __ct_fail `cannot write manifest.json` ) } {}
+    // The manifest is what makes the bundle complete (cert_certify swaps it
+    // in when it is there), so a write that fails must not leave part of one.
+    : String mpath ( nc_join out `manifest.json` )
+    ? ! ( nc_write ( string_data mpath ) ( string_data text ) ) {
+        ?? ( file_delete ( string_data mpath ) ) { T _ → {} F _ → {} }
+        ^ ( __ct_fail `cannot write manifest.json` )
+    } {}
 
     ( nurl_print ( string_data verdict ) )
     ? > ( string_len reason ) 0 { ( nurl_print `: ` ) ( nurl_print ( string_data reason ) ) } {}
