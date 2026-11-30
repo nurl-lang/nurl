@@ -12,6 +12,8 @@
 #      itself; no name is declared twice, none `unsafe`, `partial` or
 #      `opaque`; and what CLAIM.md, README.md, RULES.md, BLUEPRINT.md and the
 #      change rows cite by name is in the proof, what they quote its text;
+#      and a library summary's `proved` row holds a refinement of the form
+#      it shows, by the theorem it names;
 #   5. the gate's own tests (`gate_tests/run.sh`): it refuses what it must.
 # FORMAL_REPLAY=0 skips 3 and FORMAL_GATE_TESTS=0 skips 5, for a quick local
 # run; CI runs all five.
@@ -66,6 +68,11 @@ if ! grep -qE '^formal gate: [0-9]+ constants of [0-9]+ modules of \[A1 A2 A3 B 
 fi
 if ! grep -qE "^formal docs: [0-9]+ names cited in [0-9]+ documents are the proof's, and [0-9]+ quoted declarations are its sources' text$" <<<"$out"; then
   echo "error: the documents' names and quotes were not checked" >&2; exit 1
+fi
+# (the library summaries' rows: a `proved` row holds a refinement of the
+# form it shows, by the theorem it names; AGORA-1072)
+if ! grep -qE '^formal summaries: [0-9]+ proved rows hold a refinement of the form they show, by the theorem they name; [0-9]+ model, [0-9]+ assumed$' <<<"$out"; then
+  echo "error: the library summaries' rows were not checked" >&2; exit 1
 fi
 
 # 5. The gate's own tests.

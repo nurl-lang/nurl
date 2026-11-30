@@ -91672,7 +91672,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
 
     // syms is the OUTER scope; param_names is a space-separated list of closure params.
     // Only outer locals (those with __ptr in syms) are captured, not globals/functions.
-    : s captured_vars ( simple_capture_analysis lex syms param_names )
+    : s captured_vars ( simple_capture_analysis lex syms param_names param_types )
     // (A capture named after the value block that bound it: agora #575.)
     ? != 0 g_vb_marks {
         : ~ s __vbc ( nurl_str_cat captured_vars `` )
@@ -93621,7 +93621,7 @@ unsafe @ __clo_scan_skip_type i lex i outer_syms i tt i prev1 i prev2 s ctx → 
     ^ != 0 ( nurl_sym_len2 outer_syms name `__param` )
 }
 
-unsafe @ simple_capture_analysis i lex i outer_syms s closure_params → s {
+unsafe @ simple_capture_analysis i lex i outer_syms s closure_params s closure_ptypes → s {
     : ~ s captured_vars ( nurl_str_cat `` `` )
     // (The outer locals the body assigns: g_clo_scan_assigned.)
     : ~ s assigned ( nurl_str_cat `` `` )
@@ -93662,6 +93662,18 @@ unsafe @ simple_capture_analysis i lex i outer_syms s closure_params → s {
     : ~ b rp_fld F
     : ~ b rp_fld_next F
     = g_clo_scan_structs ( nurl_str_cat `` `` )
+    // (A parameter of the closure whose type is a struct by value is one
+    // too: in `\ Big s → i { … . s a … }` the `a` is s's field, not the
+    // outer binding `a` — taken for a capture, a call that moved `a` and
+    // was handed the closure refused the program, AGORA-1086. A pointer
+    // parameter stays out: `. p j` indexes p by the value `j`.)
+    : ~ s __cpn ( nurl_str_cat closure_params `` )
+    : ~ s __cpt ( nurl_str_cat closure_ptypes `` )
+    ~ != 0 ( nurl_str_len __cpn ) {
+        : s __pn ( str_first_word __cpn ) = __cpn ( str_skip_word __cpn )
+        : s __pt ( seplist_first __cpt ) = __cpt ( seplist_rest __cpt )
+        ? ( __clo_scan_struct_ty outer_syms ( nurl_llty __pt ) ) { = g_clo_scan_structs ( nurl_str_cat3 g_clo_scan_structs ` ` __pn ) } {}
+    }
     : ~ b held F
     // The names the body binds itself (the capture scan's scopes, above):
     // its frames (the innermost one's level, need and meaning held apart,
@@ -93688,7 +93700,9 @@ unsafe @ simple_capture_analysis i lex i outer_syms s closure_params → s {
     : ~ s fe_name ``
     ~ > brace_depth 0 {
         : i tt ( nurl_lex_type lex )
-        ? & == tt TT_IDENT == prev1 TT_DOT { = dot_obj ( nurl_lex_val lex ) } {}
+        // (A name spelled like a type keyword — `s`, `i`, `v` — is a name
+        // here as much as any other: AGORA-1086.)
+        ? & ( is_ident_tok tt ) == prev1 TT_DOT { = dot_obj ( nurl_lex_val lex ) } {}
         = held F
         = rp_fld rp_fld_next
         = rp_fld_next F
@@ -93963,7 +93977,7 @@ unsafe @ simple_capture_analysis i lex i outer_syms s closure_params → s {
                         // fo — and a name the body bound itself (agora #125).
                         : ~ b is_clo_param ( str_contains_word closure_params var_name )
                         ? & ! is_clo_param != 0 ( nurl_str_len bl ) { = is_clo_param ( __cs_bound bl var_name ) } {}
-                        ? & & ! is_clo_param == prev2 TT_DOT == prev1 TT_IDENT { = is_clo_param ( __clo_scan_struct_obj outer_syms dot_obj ) } {}
+                        ? & & ! is_clo_param == prev2 TT_DOT ( is_ident_tok prev1 ) { = is_clo_param ( __clo_scan_struct_obj outer_syms dot_obj ) } {}
                         // (…or `. ( f … ) fo` over a call handing back a
                         // struct by value: agora #710.)
                         ? & & ! is_clo_param == prev1 TT_RPAREN rp_fld { = is_clo_param T } {}
