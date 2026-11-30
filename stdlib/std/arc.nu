@@ -212,12 +212,9 @@ unsafe @ arc_set [A] ( Arc A ) r A x → v {
 @ arc_free [A] sink ( Arc A ) r → v {}
 
 // Release this handle as `arc_free` does (an atomic decrement); the owner
-// that takes the count to zero lends `drop` the final value (then the value
-// is dropped). The hook only borrows — see vec_free_with. The value is out
-// of the storage, this frame's own, and the storage is released before the
-// hook runs: `drop` is the caller's and may panic under a `recover`, and the
-// unwind then drops the value with nothing left behind (AGORA-1063: the
-// storage was released after the hook, and a panic leaked it).
+// that takes the count to zero lends `drop` the final value first (then the
+// value is dropped and the storage released). The hook only borrows — see
+// vec_free_with.
 @ arc_free_with [A] sink ( Arc A ) r ( @ v A ) drop → v {
     ( mem_forget r )
     : *u cp # *u . r ctl
@@ -227,8 +224,8 @@ unsafe @ arc_set [A] ( Arc A ) r A x → v {
             : *( ArcImpl A ) impl # *( ArcImpl A ) . r ctl
             : A v . impl value
             ( mem_take v )
-            ? == last 2 { ( nurl_free # s impl ) } { ( __arc_weak_release # s impl ) }
             ( drop v )
+            ? == last 2 { ( nurl_free # s impl ) } { ( __arc_weak_release # s impl ) }
         } {}
     }
 }
