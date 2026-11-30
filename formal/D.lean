@@ -32,7 +32,8 @@ public import D.TieReg
   are the frame's live ones, in any order).
 - **D4b (`D/TieReg.lean`, AGORA-1079 step 1)**: the extractor's register slots in the tie.
   `D.Tie.FrameRelR` relates the frame with its registers wiped (`D.Tie.scrub`) to the A2
-  store; the `tie_*` lemmas lift to it (`D.Tie.tie_lift`), and the shapes the extractor
+  store; the `tie_*` lemmas stated over a run of `D.Op`s lift to it (`D.Tie.tie_lift`;
+  not `D.Tie.tie_sink_jop`, whose `sink` is a `D.JOp`), and the shapes the extractor
   emits keep it: a load through a register (`D.Tie.tie_reg_read`, of a lent block
   `D.Tie.tie_reg_read_lent`), a `sink` handover through one (`D.Tie.tie_reg_sink`), a
   borrowed parameter's block (`D.Tie.tie_lent`), the release at a scope's end through

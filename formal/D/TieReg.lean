@@ -23,7 +23,12 @@ given, but between two A2 steps its flag is off.  Then
 - `frameRelR_of_frameRel`: a frame related by `FrameRel` is related by
   `FrameRelR` for any set of registers disjoint from `S`;
 - `runOpsC_scrub` / `tie_lift`: D ops that name no register commute with the
-  wipe, so each `tie_*` lemma of `D.Tie` holds of `FrameRelR` as it is;
+  wipe, so each `tie_*` lemma of `D.Tie` stated over a run of `D.Op`s (the
+  `letv`, `assign`, `free`, `clr` handover, scope-end and exit ties) holds of
+  `FrameRelR` as it is.  Not `tie_sink_jop`, whose `sink` is a `D.JOp` with no
+  `D.Op` image (`tie_reg_sink` below is the extractor's form of it), nor the
+  journal's drain (`tie_panic_journal`, `tie_panic_accepted`; here
+  `tie_panicPt`);
 - `tie_reg_read`: a read through a register (`read s; copy r s; read r;
   off r`), the extractor's shape of a load of an owned slot, changes nothing
   the relation sees: A2's read of `s` leaves its store as it is;
@@ -264,7 +269,7 @@ theorem runJOps_toJOp (os : List D.Op) (fr : D.Fr) (live : List Nat) :
     | none => rfl
     | some p => exact ih p.1 p.2
 
-/-- **The `tie_*` lemmas lift to `FrameRelR`**: where a run of D ops that
+/-- **The `tie_*` lemmas over `D.Op` runs lift to `FrameRelR`**: where a run of D ops that
     names no register takes the wiped frame to a frame related to `m'`, the
     same run, as `JOp`s on the frame itself, ends in a state related to `m'`
     by `FrameRelR`. -/
