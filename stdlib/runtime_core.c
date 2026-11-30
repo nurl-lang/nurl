@@ -10467,9 +10467,10 @@ long long nurl_atomic_i64_dec_fetch(void *p) {
  * else holds a reference that could share or release concurrently — so the
  * release may skip the locked read-modify-write. _share returns p's count
  * before the share; _release returns 1 when the caller was the last owner
- * and must free. A count read as 1 was written by this thread or published
- * to it with the reference itself (acquire), so freeing then is ordered
- * after every other owner's last access, as with the atomic decrement.
+ * and must free. The load is seq_cst, as every access to a count is, so the
+ * runs of this code are the interleavings of its instructions, and for
+ * every one of them an owner that reads 1 is the only holder
+ * (formal/B/ArcSteps.lean, `rc_sole`).
  *
  * A share takes no such shortcut: it is asked of a borrow as often as of
  * an owner (a handle cloned out of a shared Arc's payload, a Mutex a struct
@@ -10493,18 +10494,48 @@ long long nurl_rc_release(void *p) {
     if (*(volatile long long *)c == 1) { MemoryBarrier(); return 1; }
     return (long long)InterlockedExchangeAdd64((volatile LONG64*)c, -1) == 1;
 #else
-    if (__atomic_load_n(c, __ATOMIC_ACQUIRE) == 1) return 1;
+    if (__atomic_load_n(c, __ATOMIC_SEQ_CST) == 1) return 1;
     return __atomic_sub_fetch(c, 1, __ATOMIC_SEQ_CST) <= 0;
 #endif
 }
 
-/* The same for Arc's strong count (stdlib/std/arc.nu: [count][weak][…]),
- * where a Weak handle can raise the count without being an owner
- * (nurl_atomic_i64_inc_if_live). A weak count of 1 is the strong handles'
- * own share: no Weak exists, and only an owner could make one. Read
- * first, with acquire, it also orders after any upgrade an earlier Weak
- * made before letting go — so a strong count of 1 read after it is the
- * only owner, as for the rcbox counts above. */
+/* Arc's two words (stdlib/std/arc.nu: [count][weak][value]).
+ *
+ * `count` is the strong handles. `weak` is the Weak handles plus one held
+ * by the strong handles together, with one bit beside the number:
+ * NURL_ARC_MADE, "a Weak was made of this block, ever". arc_downgrade sets
+ * it in the same compare-and-swap that counts its Weak, and nothing
+ * clears it.
+ *
+ * That bit is what lets the last drop of a block skip the locked
+ * read-modify-writes. A releasing owner reads the count, then the weak
+ * word. A count of 1: it is the only strong handle now. A weak word of
+ * exactly 1 after that: no Weak was ever made, so none existed at the
+ * load of the count, none could upgrade since, and only an owner makes a
+ * Weak or another owner, which the reader alone is. Nothing can appear
+ * after the load of the weak word either: the block is its to free.
+ *
+ * Without the bit the two loads cannot say that, in either order
+ * (AGORA-1065). `weak` first, then the count: another owner downgrades and
+ * drops its strong handle between them, and both read 1 under a live
+ * Weak. The count first: a Weak upgrades and is dropped between them, and
+ * both read 1 under a live strong handle. In both the block was freed
+ * under a handle.
+ *
+ * Every access to the two words is one seq_cst operation, the loads too
+ * (the same instruction as an acquire load on x86-64 and AArch64), so the
+ * runs of this code are the interleavings of these operations. That is
+ * the machine formal/B/ArcSteps.lean proves: `arc_sole` for the two loads
+ * below, no access to a freed block, one drop, one free. */
+#define NURL_ARC_MADE 0x4000000000000000LL
+
+/* (the builtin on every target, Windows too: a seq_cst load is a plain
+ * load instruction there, where the Interlocked spelling of one is a
+ * locked compare-and-swap) */
+static inline long long nurl__arc_load(long long *c) {
+    return __atomic_load_n(c, __ATOMIC_SEQ_CST);
+}
+
 long long nurl_arc_share(void *p) {
     if (!p) return 0;
     long long *c = (long long *)p;
@@ -10518,18 +10549,56 @@ long long nurl_arc_share(void *p) {
 }
 
 /* 0: other owners remain. 1: the caller was the last strong owner — the
- * value goes, and the strong handles' weak share with it (nurl_rc_release
- * on the weak count). 2: it was the only owner and no Weak exists — the
- * value goes and the block is its to free outright. */
+ * value goes, and the strong handles' weak share with it
+ * (nurl_arc_weak_release). 2: it was the only owner and no Weak was ever
+ * made — the value goes and the block is its to free outright. */
 long long nurl_arc_release(void *p) {
     if (!p) return 0;
     long long *c = (long long *)p;
+    /* (the weak word is looked at first as well: a block a Weak was made of
+     * never takes the shortcut, and is then not asked for its count — a
+     * load of the count right behind this thread's own clone or upgrade
+     * waits for that locked write. The decision is the two loads after it.) */
+    if (nurl__arc_load(c + 1) == 1 && nurl__arc_load(c) == 1 && nurl__arc_load(c + 1) == 1) return 2;
 #ifdef _WIN32
-    if (*(volatile long long *)(c + 1) == 1 && *(volatile long long *)c == 1) { MemoryBarrier(); return 2; }
     return (long long)InterlockedExchangeAdd64((volatile LONG64*)c, -1) == 1;
 #else
-    if (__atomic_load_n(c + 1, __ATOMIC_ACQUIRE) == 1 && __atomic_load_n(c, __ATOMIC_ACQUIRE) == 1) return 2;
     return __atomic_sub_fetch(c, 1, __ATOMIC_SEQ_CST) <= 0;
+#endif
+}
+
+/* arc_downgrade: one more in `weak`, and the bit, in one compare-and-swap
+ * (a round that loses to another thread's change of the word tries again
+ * on what it found). */
+void nurl_arc_downgrade(void *p) {
+    if (!p) return;
+    long long *w = (long long *)p + 1;
+#ifdef _WIN32
+    LONG64 cur = InterlockedCompareExchange64((volatile LONG64*)w, 0, 0);
+    for (;;) {
+        LONG64 seen = InterlockedCompareExchange64((volatile LONG64*)w, (cur | NURL_ARC_MADE) + 1, cur);
+        if (seen == cur) return;
+        cur = seen;
+    }
+#else
+    long long cur = __atomic_load_n(w, __ATOMIC_SEQ_CST);
+    while (!__atomic_compare_exchange_n(w, &cur, (cur | NURL_ARC_MADE) + 1, 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+#endif
+}
+
+/* The strong handles' share of `weak`, or a Weak handle, goes: 1 for the
+ * last holder of the block, which frees it. A holder that reads the
+ * number as 1 is the only one left — no strong handle is (their share is
+ * the one it holds, or is gone), so nobody can make another. */
+long long nurl_arc_weak_release(void *p) {
+    if (!p) return 0;
+    long long *w = (long long *)p + 1;
+    if ((nurl__arc_load(w) & ~NURL_ARC_MADE) == 1) return 1;
+#ifdef _WIN32
+    return ((long long)InterlockedExchangeAdd64((volatile LONG64*)w, -1) & ~NURL_ARC_MADE) == 1;
+#else
+    return (__atomic_sub_fetch(w, 1, __ATOMIC_SEQ_CST) & ~NURL_ARC_MADE) <= 0;
 #endif
 }
 

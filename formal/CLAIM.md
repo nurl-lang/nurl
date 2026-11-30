@@ -2517,7 +2517,16 @@ Even when every phase is done, these remain trusted rather than proven
   sequential consistency (Boehm & Adve, PLDI 2008; Batty et al., POPL
   2011). It is cited, not mechanized. It applies because safe NURL's
   `Atomic` operations are all `seq_cst` (`nurl_atomic_i64_*`) and its
-  locks are the runtime's. A scalar module global is read and written with
+  locks are the runtime's. The counts of the library's shared handles are
+  `seq_cst` too, each access one atomic instruction (`nurl_rc_share`,
+  `nurl_rc_release`, `nurl_arc_share`, `nurl_arc_release`,
+  `nurl_arc_downgrade`, `nurl_arc_weak_release`,
+  `nurl_atomic_i64_inc_if_live`); a release is several of them with a
+  decision between, and that decision is proven for every interleaving of
+  them (`B.arc_sole`, `B.rc_sole`, `B.arc_step_live`, in
+  `B/ArcSteps.lean`; AGORA-1065: the release used to decide on two
+  `acquire` loads of words that could not say it, and freed a block under
+  a live `Weak`, `B.old_two_loads_free_under_a_weak`). A scalar module global is read and written with
   relaxed atomics, which DRF-SC as cited does not cover: for those words
   the claim does not appeal to it (A3.6, *Scalar globals and relaxed
   atomics*: the model's atomic operations answer any number, so the proof

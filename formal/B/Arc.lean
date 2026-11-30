@@ -12,14 +12,21 @@ public import B.Rc
 handles, plus one held by the strong handles together. The last strong
 handle drops the value and gives up that one, and whoever takes `weak` to
 zero frees the block. `nurl_arc_release` answers 0 when other strong
-handles remain, 1 for the last strong handle while a `Weak` names the
-block, and 2 for the only owner of a block no `Weak` names, which then
-frees it at once. `arc_weak_upgrade` takes a strong handle only while
-`count > 0` (`nurl_atomic_i64_inc_if_live`).
+handles remain, 1 for the last strong handle of a block a `Weak` was made
+of (it then releases the strong handles' share of `weak`, which frees the
+block when no `Weak` is left), and 2 for the only owner of a block no
+`Weak` was ever made of, which frees it at once. `arc_weak_upgrade` takes
+a strong handle only while `count > 0` (`nurl_atomic_i64_inc_if_live`).
 
-The model runs that code on the provenance heap, one operation at a time.
-That is what the atomic read-modify-writes are to the thread doing them;
-their atomicity across threads is A3's and phase D's. The handles held are
+The model runs that code on the provenance heap, one operation at a time:
+it is the specification, what each operation does as a whole. The runtime
+does a release in several atomic instructions with a decision between
+them, and other threads run between any two. `B/ArcSteps.lean` is the
+machine with every instruction a step and the operations interleaved
+freely: it proves the decision (`B.arc_sole`), that no instruction touches
+a freed block, one drop and one free, for every interleaving, and that
+between operations the two words are what `ArcInv` says here
+(`B.arc_quiescent`, AGORA-1065). The handles held are
 two lists of block ids, strong and weak. The invariant `ArcInv` says a
 block a handle names is live, its counts are the handles (plus the one
 shared weak), and it holds its value exactly while a strong handle names
@@ -83,7 +90,8 @@ def weakRelease (h : Heap (RcCell V)) (p : Nat) : Option (Heap (RcCell V) × Boo
     payload with a drop the emitted code zeroes the slot, `store
     zeroinitializer` through the field's address; a trivial payload's bits
     stay, no longer a value of anyone's), then either the block freed (no
-    `Weak`, answer 2) or the strong handles' weak given up (answer 1). -/
+    `Weak` left: answer 2, or answer 1 and the strong handles' weak the last
+    one) or the strong handles' weak given up (answer 1, a `Weak` left). -/
 def arcDrop (h : Heap (RcCell V)) (p : Nat) : Option (Heap (RcCell V) × Option V) :=
   match h.load p 0 with
   | some (.cnt n) =>

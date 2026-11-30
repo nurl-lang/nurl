@@ -27,9 +27,14 @@ the number of handles naming it. Each operation keeps it. As a result:
   cannot be released or read again: no use after free, no double drop;
 * a release that is not the last leaves the value in place.
 
-`nurl_rc_share` / `nurl_rc_release` are atomic in the runtime. Here they
-are single steps, which is what they are to one thread. Their atomicity
-across threads is A3's `Arc` (and phase D's runtime obligation).
+Here `nurl_rc_share` / `nurl_rc_release` are single steps: the
+specification. In the runtime a share is one atomic `fetch_add`; a release
+is a `seq_cst` load, 1 answering "last owner", else a `sub_fetch`, with
+other threads running between the instructions. `B/ArcSteps.lean` runs
+them one instruction at a time under any interleaving (`RcSt`, `RcStep`):
+an owner whose load finds 1 is the only holder (`B.rc_sole`), no
+instruction touches a freed block (`B.rc_step_live`), and the block is
+freed exactly when the last holder goes (`B.rc_freed_iff`, AGORA-1065).
 -/
 
 namespace B

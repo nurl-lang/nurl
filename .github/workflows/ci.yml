@@ -1032,6 +1032,17 @@ jobs:
       - name: safe Vec access at raw-pointer cost
         run: ./tools/vec_parity.sh
 
+      - name: Arc's count primitives under three threads, optimised and under TSan
+        # An Arc's last drop decides "only owner, no Weak ever made" on a
+        # load of each of its two words, with no locked instruction. The
+        # decision is proven for every interleaving
+        # (formal/B/ArcSteps.lean); this runs the compiled primitives of
+        # stdlib/runtime_core.c on three threads and checks no block is
+        # freed under a held Weak, none freed or dropped twice (AGORA-1065:
+        # without the weak word's "a Weak was made" bit, the two loads let
+        # one owner free the block under another's Weak).
+        run: ./tools/arc_race.sh
+
       - name: CRC-32 gate (two code paths, one answer)
         # std/deflate computes CRC-32 bitwise below 512 bytes and with a
         # Sarwate table above it — the table costs 2048 steps to build and
