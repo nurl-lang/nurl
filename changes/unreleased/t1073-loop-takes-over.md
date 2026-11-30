@@ -14,3 +14,7 @@
 
     In this repository only tests and hole probes did any of this (a survey of every tracked source found the pattern nowhere in `stdlib/`, `packages/`, `examples/` or `tools/`). `compiler/tests/loop_elem_free` drops its `vec_free` after the loop. Five hole probes that guarded the old behaviour are now refusals and lost `_runs_clean` from their names (a helper emptying its borrowed parameter, a closure emptying its capture, the container grown through a second name inside the loop twice, the container read after a field of each element was handed over); two guards read their container before the loop takes it over instead of after.
   - The reference checker (`tools/ncore`) carries the same rule; without it it accepted all thirteen new refusals.
+
+### Changed
+
+- **Boxing a borrowed binding as a trait object is a copy, and the walk reads it as one** (AGORA-1073). `( dyn Trait x )` of a binding that is a borrow for certain (a `~` loop's element; codegen already copied it into the box on every run) was recorded as a move of `x`: the element could not be read after it in the same round (`use of moved value 'x'`), and with the rule above a loop that only boxes its elements (`~ x items { ( vec_push [%Shape] out ( dyn Shape x ) ) }`) would have read as one that moves them out. It records no move now: the element stays in its slot, can be read after the box is made, and the container is whole after the loop, over a borrowed parameter too. An owned binding still moves into its box.

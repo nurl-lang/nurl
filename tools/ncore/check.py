@@ -1704,12 +1704,20 @@ class FnCheck:
                 if k < len(ops) and ops[k][0] == "v" and ops[k][1] in self.fe_walking:
                     ty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
                     if ty is not None and self.T.owns_handle(ty):
-                        x = ops[k][1]
-                        self.fe_moved.add(x)
-                        if x not in self.fe_taken:
-                            self.err(line, f"{self.vname(x)} is a loop's element, moved out of a container "
-                                           f"the loop did not take over")
+                        if name == "dyn" and self.T.copyable(ty):
+                            # (a borrowed value boxed: the box is given a
+                            # copy, and the element stays - apply_call0)
+                            continue
+                        self.fe_note_moved(ops[k][1], line)
         return self.apply_call0(st, rv, line, dest_vid)
+
+    def fe_note_moved(self, x, line):
+        """The loop of element `x` moves it out, or a part of it: refused
+        unless the loop took its container over (AGORA-1073)."""
+        self.fe_moved.add(x)
+        if x not in self.fe_taken:
+            self.err(line, f"{self.vname(x)} is a loop's element, moved out of a container "
+                           f"the loop did not take over")
 
     def apply_call0(self, st, rv, line, dest_vid=None):
         """A call; and after it, a `: ~` copy of a local that owns a struct
@@ -2893,6 +2901,15 @@ class FnCheck:
             # field or a payload taken out leaves the rest of its value as
             # it was: only what was lent out of the part itself ends.)
             part = bool(path) and path[-1] != "*"
+            if "*" in path:
+                # an element taken out of its slot through another name of a
+                # `~` loop's element (`: T y x`, then `y` consumed): that
+                # loop moves its element out (AGORA-1073)
+                for x in self.fe_walking:
+                    xa = st.vals.get(x)
+                    if xa is not None and any(a[0] == vid and tuple(path[:len(a[1])]) == tuple(a[1])
+                                              for a in xa.alias):
+                        self.fe_note_moved(x, line)
             self.effect(st, (vid, path), "take" if part else "replace", line)
             if root.own == "P" and not (path and self.fn.modes[self.pidx[vid]] == "inout") and "*" not in path:
                 # (a part taken out of an `inout` parameter is a change to
@@ -5639,7 +5656,10 @@ class FnCheck:
                 ok = (i >= self.ncap and self.fn.modes[i] == "sink"
                       and cur is not None and cur.own in ("P", "O"))
             else:
-                ok = (self.fn.vars[cv].kind == "local" and cur is not None and cur.own == "O")
+                # (not a call's result that is the caller's own on some
+                # calls only and a borrow of an argument on the others)
+                ok = (self.fn.vars[cv].kind == "local" and cur is not None and cur.own == "O"
+                      and cv not in self.call_mixed)
         if not ok:
             self.err(ln, f"the loop moves {self.vname(vid)} out of a container this function does not own")
             return None

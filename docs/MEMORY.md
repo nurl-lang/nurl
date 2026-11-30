@@ -766,6 +766,11 @@ To keep the container, hand the call a copy of the element, `( mem_dup x
 own first: take it as a `sink` parameter, or take a field with a sink and
 give the field a new value, and loop over what was taken.
 
+A store keeps a copy of the element, and moves nothing: a struct literal's
+field, a container's `vec_push`, a `( dyn Trait x )` box. Such a loop takes
+nothing over, the element can be read after the store, and the container
+is whole after the loop — over a borrowed parameter too.
+
 ### 2.6 Loop-carried moves
 
 A loop body runs more than once. A binding that existed before the loop

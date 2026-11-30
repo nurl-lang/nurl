@@ -119837,7 +119837,13 @@ unsafe @ dyn_method_decltrait s tname s m → s {
             ? ! vident { = vlent ( mem_lent_cond syms cg ct vtt val ) } {}
             ? vident {
                 ( mem_note_kept syms cg vname T vlent )
-                ? ( bck_is_heap_lty vlty ) { ( bck_stash_move vname vline ( nurl_str_cat3 `( dyn ` tname ` … )` ) ) } {}
+                // (A binding that is a borrow for certain - a `~` loop's
+                // element, a binding of what a call lent - is copied into
+                // the box below, on every run: nothing moves, the binding
+                // keeps its value and a loop's element stays in its slot.
+                // Recorded as a move, a loop that only boxes its elements
+                // read as one that moves them out; AGORA-1073.)
+                ? & ( bck_is_heap_lty vlty ) ! ( seq vlent `1` ) { ( bck_stash_move vname vline ( nurl_str_cat3 `( dyn ` tname ` … )` ) ) } {}
             } {}
         }
         ? != 0 ( nurl_str_len vlent ) {

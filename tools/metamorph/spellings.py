@@ -1859,10 +1859,13 @@ CLASSES = [
                 "    : i c 1\n"
                 "    ? > c 0 { ( vec_free [i] a ) = a ( vec_new [i] ) } {}\n"
                 "    ( vec_free [i] a )"),
+            # A loop that frees its elements takes the Vec over (AGORA-1073):
+            # what is left of it is released where its scope ends, so no
+            # `vec_free` follows the loop.
             "loop-elem-free": prog(
                 "    : ( Vec String ) xs ( vec_new [String] )\n"
-                "    ~ y xs { ( string_free y ) }\n"
-                "    ( vec_free [String] xs )",
+                "    ( vec_push [String] xs ( string_from `a` ) )\n"
+                "    ~ y xs { ( string_free y ) }",
                 prelude="$ `stdlib/core/vec.nu`\n$ `stdlib/core/string.nu`\n"),
             "loop-inner-declared-free": prog(
                 "    : ~ i k 0\n"
