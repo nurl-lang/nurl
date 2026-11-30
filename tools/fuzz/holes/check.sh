@@ -83,7 +83,13 @@ check_one() {
     local lsan="use_stacks=0:use_registers=0"
     awk -v p="$(basename "$src")" '!/^#/ && $1 == p { f = 1 } END { exit !f }' "$DIR/open/lsan_strict.txt" 2>/dev/null && lsan=""
     r=$(LSAN_OPTIONS="${LSAN_OPTIONS:+$LSAN_OPTIONS${lsan:+:}}$lsan" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_stack_use_after_return=1" timeout "$limit" "${b}_san" 2>&1 >/dev/null); rr=$?
-    k=$(grep -m1 -oE "heap-use-after-free|double-free|attempting free|heap-buffer-overflow|stack-use-after-return|stack-use-after-scope|detected memory leaks|SEGV|runtime error" <<<"$r")
+    k=$(grep -m1 -oE "heap-use-after-free|double-free|attempting free|heap-buffer-overflow|stack-use-after-return|stack-use-after-scope|stack-overflow|detected memory leaks|SEGV|runtime error" <<<"$r")
+    # (Any other report a sanitizer stops the run with is a fault too: the
+    # list above names the common ones for the verdict line, and a kind it
+    # missed — an ASan stack-overflow on a write through a null handle —
+    # read as "ran clean", AGORA-1062. The exit status is not the test: an
+    # uncaught panic aborts, by design, and a probe may return any code.)
+    [ -n "$k" ] || k=$(grep -m1 -oE "ERROR: (Address|Leak|UndefinedBehavior|Thread)Sanitizer: [a-z-]+|(Address|Leak|UndefinedBehavior|Thread)Sanitizer:DEADLYSIGNAL" <<<"$r")
     if [ -n "$k" ]; then echo "HOLE      $f: $k"
     elif [ $rr -eq 124 ]; then echo "UNCHECKED $f: still running under ASan after ${limit} s"
     else echo "ACCEPTED  $f: ran clean"; fi
