@@ -8436,6 +8436,114 @@ theorem liftX_give (h : S.OK) {P : Prog} (hP : ProgOK P) {ξ : Exits} {F : List 
   · exact hwc
   · exact hwc.trans (canon_weaker_sub h habΔ ho)
 
+/-- S2a (AGORA-1077): renaming commutes with moving dependencies from `y`
+    to `x` (the renaming is one to one). -/
+theorem rds_rootTo (h : S.OK) (y x : Var) (H : List Dep) :
+    rds S.ρ (A2.rootTo y x H) = A2.rootTo (S.ρ y) (S.ρ x) (rds S.ρ H) := by
+  simp only [rds, A2.rootTo, List.map_map]
+  apply List.map_congr_left
+  intro d _
+  show Dep.ren S.ρ (d.moveTo y x) = (Dep.ren S.ρ d).moveTo (S.ρ y) (S.ρ x)
+  by_cases hd : d.root = y ∧ d.kind.isName = false
+  · have h2 : (Dep.ren S.ρ d).root = S.ρ y ∧ (Dep.ren S.ρ d).kind.isName = false :=
+      ⟨by simp [Dep.ren, hd.1], hd.2⟩
+    have e1 : d.moveTo y x = ⟨x, d.kind⟩ := by unfold Dep.moveTo; rw [if_pos hd]
+    have e2 : (Dep.ren S.ρ d).moveTo (S.ρ y) (S.ρ x) = ⟨S.ρ x, (Dep.ren S.ρ d).kind⟩ := by
+      unfold Dep.moveTo; rw [if_pos h2]
+    rw [e1, e2]; rfl
+  · have h2 : ¬ ((Dep.ren S.ρ d).root = S.ρ y ∧ (Dep.ren S.ρ d).kind.isName = false) :=
+      fun h' => hd ⟨h.inj _ _ h'.1, h'.2⟩
+    have e1 : d.moveTo y x = d := by unfold Dep.moveTo; rw [if_neg hd]
+    have e2 : (Dep.ren S.ρ d).moveTo (S.ρ y) (S.ρ x) = Dep.ren S.ρ d := by
+      unfold Dep.moveTo; rw [if_neg h2]
+    rw [e1, e2]
+
+/-- ... and so does the substitution of the regions, which names no callee
+    binding where it puts what a region stands for. -/
+theorem flatMap_subD_rootTo (h : S.OK) {y x : Var} (hy : S.isPi y = false) (hx : S.isPi x = false)
+    (L : List Dep) :
+    (A2.rootTo (S.ρ y) (S.ρ x) L).flatMap S.subD = A2.rootTo (S.ρ y) (S.ρ x) (L.flatMap S.subD) := by
+  have hρ : ∀ w k, S.isPi w = false → S.subD ⟨S.ρ w, k⟩ = [⟨S.ρ w, k⟩] := fun w k hw =>
+    S.subD_of_not fun v hv => by rw [S.inv_ρ h] at hv; cases hv; exact hw
+  induction L with
+  | nil => rfl
+  | cons d L ih =>
+    simp only [A2.rootTo, List.map_cons, List.flatMap_cons] at ih ⊢
+    rw [ih, List.map_append]
+    congr 1
+    rcases Dep.moveTo_cases (S.ρ y) (S.ρ x) d with ⟨he, hn⟩ | ⟨he, hr, _⟩
+    · rw [he]
+      symm
+      refine rootTo_of_not' fun e he' => ?_
+      rcases S.subD_frame h he' with rfl | ⟨hout, _⟩
+      · exact hn
+      · exact fun hc => hout y hc.1.symm
+    · rw [he]
+      obtain ⟨r, k⟩ := d
+      simp only at hr; subst hr
+      rw [hρ x k hx, hρ y k hy]
+      simp only [List.map_cons, List.map_nil]
+      rw [he]
+
+/-- S2a: **a lifted moved owner is the lift of the owner, moved**: a callee
+    binding `x` that takes an owner moved out of `y` holds, where the call
+    places it, what it holds rooted at `ρ y` as rooted at `ρ x`. What the
+    lift adds (what the arguments hold) is on frame roots, which are no
+    callee binding's. -/
+theorem subE_liftE_rootTo (h : S.OK) {y x : Var} (hy : S.isPi y = false) (hx : S.isPi x = false)
+    {E : Entry} (hmo : E.mode = .own) :
+    S.subE (S.liftE x (E.rootTo y x)) = (S.subE (S.liftE x E)).rootTo (S.ρ y) (S.ρ x) := by
+  have hos : E.mode.ownSlot = true := by rw [hmo]; rfl
+  have hA : A2.rootTo (S.ρ y) (S.ρ x) (ownHeld E.mode.ownSlot E.ty (S.heldA E)) =
+      ownHeld E.mode.ownSlot E.ty (S.heldA E) :=
+    rootTo_of_not fun d hd => by
+      have hd' : d ∈ S.A := by
+        unfold ownHeld at hd; split at hd
+        · cases hd
+        · exact S.heldA_sub E hd
+      exact fun hc => S.A_out h hd' y hc.symm
+  have hheld : (S.liftE x (E.rootTo y x)).held =
+      A2.rootTo (S.ρ y) (S.ρ x) (S.liftE x E).held := by
+    simp only [liftE, Entry.rootTo_mode, hmo, reduceCtorEq, ↓reduceIte, Entry.rootTo_held]
+    rw [A2.rootTo_append, S.rds_rootTo h, ← hmo, hA]
+    rfl
+  have hl : S.liftE x (E.rootTo y x) = (S.liftE x E).rootTo (S.ρ y) (S.ρ x) := by
+    have h1 : S.liftE x (E.rootTo y x) = { S.liftE x E with held := (S.liftE x (E.rootTo y x)).held } := by
+      simp only [liftE, Entry.rootTo_mode, hmo, reduceCtorEq, ↓reduceIte]; rfl
+    rw [h1, hheld]; rfl
+  rw [hl]
+  show { (S.liftE x E).rootTo (S.ρ y) (S.ρ x) with
+      path := ((S.liftE x E).rootTo (S.ρ y) (S.ρ x)).path.flatMap S.subD,
+      held := ((S.liftE x E).rootTo (S.ρ y) (S.ρ x)).held.flatMap S.subD } = _
+  simp only [Entry.rootTo_path, Entry.rootTo_held, S.flatMap_subD_rootTo h hy hx]
+  rfl
+
+/-- S2a: the entry a callee's `letv` binds, where the call places it, is
+    weaker than the one the placed `letv` binds. -/
+theorem bindE_weaker (h : S.OK) {Γa Γa1 : Ctx} {Fa : List Var} {r : Rhs} {E E' : Entry} {x : Var}
+    (hr : RhsT Γa Fa r E Γa1) (hvs : ∀ v ∈ r.vars, S.isPi v = false) (hx : S.isPi x = false)
+    (hw : EntryWeaker E' (S.subE (S.liftE x E))) :
+    EntryWeaker ((r.rename S.ρ).bindE (S.ρ x) E') (S.subE (S.liftE x (r.bindE x E))) := by
+  obtain ⟨hmo, _⟩ := RhsT.out hr
+  have hm' : E'.mode = liftMode E.mode := by
+    rw [← hw.mode, subE_mode]; unfold liftE
+    rw [if_neg (by rcases hmo with h1 | h1 <;> rw [h1] <;> simp)]
+  cases r with
+  | var y =>
+    have hy : S.isPi y = false := hvs y (by simp [Rhs.vars])
+    by_cases hmo' : E.mode = .own
+    · have hE'o : E'.mode = .own := by rw [hm', hmo']; rfl
+      simp only [Rhs.rename, Rhs.bindE_var_own hE'o, Rhs.bindE_var_own hmo']
+      rw [S.subE_liftE_rootTo h hy hx hmo']
+      exact hw.rootTo _ _
+    · have hE'o : E'.mode ≠ .own := by
+        rw [hm']; rcases hmo with h1 | h1
+        · exact absurd h1 hmo'
+        · rw [h1]; simp [liftMode]
+      simp only [Rhs.rename, Rhs.bindE_var_not hE'o, Rhs.bindE_var_not hmo']
+      exact hw
+  | _ => exact hw
+
 /-- The renaming lemma: a callee's source statement, typed in its own
     contexts, is typed where the call places it, in the caller's view of
     those contexts. A statement that may change elements through a borrow
@@ -8465,11 +8573,13 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     obtain ⟨hmo, _⟩ := RhsT.out hr
     obtain ⟨hw1, hdom, _, hEr⟩ := hr.wf hw
     have hx1 : Γ1 x = none := by have := hdom x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
-    have hwx := hw1.add hx1 hEr (fun hd => absurd hd (by simp [hr.dtor_false.2]))
-      (fun ha => absurd ha (by simp [hr.dtor_false.1])) (fun hd => absurd hd (by simp [hr.dtor_false.2]))
-    have hnx := NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h) hEn
-    have habx := hab.add hab1 hx hmo
-    obtain ⟨tk, abk⟩ := ih hks habx hwx hnx (by obtain ⟨h1, hE, _⟩ := hr.freshOK hfo; exact h1.bind hx1 hE)
+    have hwx := (hw1.add hx1 hEr (fun hd => absurd hd (by simp [hr.dtor_false.2]))
+      (fun ha => absurd ha (by simp [hr.dtor_false.1])) (fun hd => absurd hd (by simp [hr.dtor_false.2]))).bindE r
+    have hnx := (NameWF.setE (E := E) hn1 (fun Ex h => by rw [hx1] at h; cases h)
+      (fun Ex h => by rw [hx1] at h; cases h) hEn).bindE r
+    have habx := hab.add hab1 hx (E := r.bindE x E) (by simpa using hmo)
+    obtain ⟨tk, abk⟩ := ih hks habx hwx hnx
+      (by obtain ⟨h1, hE, _⟩ := hr.freshOK hfo; exact (h1.bind (E := E) hx1 hE).bindE r)
       (fun ht => (hT ht.letv).sub (fun g hg => by simp [Stmt.calls, hg]))
       (fun v hv => hvs v (by simp [Stmt.vars, hv]))
     have hnpx := hab.notPiFresh hx
@@ -8482,7 +8592,8 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     have hnc := canon_names_sub h habx hnx
     rw [canon_setEs h _ hnpx] at hwc hnc tk
     exact StmtT.letv (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x) hr'
-      (StmtT.weakenIn ⟨PW.setE (PW.refl _) (hE' x), hwc, hnc⟩ tk)
+      (StmtT.weakenIn ⟨PW.setE (PW.refl _) (S.bindE_weaker h hr
+        (fun v hv => hab.notPi_of_notReg (hvs v (by simp [Stmt.vars, hv]))) hnpx (hE' x)), hwc, hnc⟩ tk)
       (EndOK.lift h abk hbx hpe) (fun hmo' => by
         have hl := (hE' x).1
         have hm := (hE' x).mode

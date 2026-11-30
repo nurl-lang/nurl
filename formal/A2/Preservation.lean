@@ -3136,10 +3136,12 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hm := post.inv.add hx1 hxn out (fun h => by rw [(RhsT.dtor_false hr).1] at h; cases h)
         (fun h => by rw [(RhsT.dtor_false hr).2] at h; cases h) (fun h => by rw [(RhsT.dtor_false hr).2] at h; cases h)
         (hr.freshOK hi.toMInv.fresh).2.1
-      have hnrb : E.mode ≠ .rootb := by rcases out.mode with h | h <;> rw [h] <;> simp
+      -- S2a: the binding takes a moved owner's dependencies on its old owner
+      have hm := MInv.bindE hi.toMInv hr he hx1 hm
+      have hnrb : (r.bindE x E).mode ≠ .rootb := by rcases out.mode with h | h <;> simp [h]
       have hanch1 := post.rel.anchS hanchS
       have hsp : k.spine = [] := src_spine hsrc
-      refine ⟨setE Γ1 x E, StmtT.scope ⟨E, by simp [setE], hnrb⟩ hxF hs hpx, ?_, by simp [post.nv], ?_,
+      refine ⟨setE Γ1 x (r.bindE x E), StmtT.scope ⟨r.bindE x E, by simp [setE], hnrb⟩ hxF hs hpx, ?_, by simp [post.nv], ?_,
         fun v hv => ?_, Z, ?_, ZKeep.refl _ _⟩
       rotate_right
       · -- (AGORA-937 B4: what the right-hand side yields, read from the frame, keeps

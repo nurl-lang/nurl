@@ -47,7 +47,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     obtain ⟨h1, hE, _⟩ := hr.freshOK h
     have hx1 : Γ1 x = none := by
       have := (hr.domMode).1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
-    exact FreshOK.exitScope (ih hks (h1.bind hx1 hE)) x
+    exact FreshOK.exitScope (ih hks ((h1.bind (E := E) hx1 hE).bindE r)) x
   | @withElem _ Γ Γ1 Δ1 Δ F y x i k Ey E hks hx _ _ _ _ _ _ hr _ _ _ _ _ _ ihs ihp =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hr.freshOK (h.kill .replace false y)

@@ -324,6 +324,195 @@ theorem MInv.add {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x = no
       exact ⟨fun h1 => hfr (h1 ▸ hsT.ids c (by simp [Val.ids])), fun h2 => hfr (h2 ▸ hsT.ids d (by simp [Val.ids]))⟩
     · rw [hst r hrx] at hT; exact hf0 r T hT fs te ms ev cs hP t c d es hN
 
+/-- S2a (AGORA-1077): **a view valid through `y`, once `y`'s owned slot is
+    empty, is valid through a share, and so through the same share of `x`**,
+    a root that reaches memory: an empty owned slot reaches no node
+    (`RootNode`), so the view landed by `Landed`'s second case, which reads
+    only that the root reaches memory (`RootMem`) and that the view's node
+    lies in a block's payload (`InPay`), whoever holds the share. -/
+theorem ViewAt.moveTo {m : Mem} {y x : Var} {k : Kind} {d o l : Nat} {t : Ty}
+    (h : ViewAt m ⟨y, k⟩ d o l t) (hy : m.st y = some ⟨true, Option.none⟩) (hx : RootMem m x) :
+    k = .share ∧ ViewAt m ⟨x, .share⟩ d o l t := by
+  obtain ⟨c, es, _, hl, hlen, hw⟩ := h
+  rcases hl with ⟨n0, hn0, _⟩ | ⟨hks, _, hin⟩
+  · exfalso
+    rcases hn0 with ⟨T, hT, _⟩ | ⟨v, c', hc, _⟩ | ⟨v, d', o', l', hc, _⟩ | ⟨v, k', q, hc, _⟩ | ⟨v, k', hc, _⟩
+    · rw [hy] at hT; simp at hT
+    · rw [hy] at hc; simp at hc
+    · rw [hy] at hc; simp at hc
+    · rw [hy] at hc; simp at hc
+    · rw [hy] at hc; simp at hc
+  · exact ⟨hks, c, es, by simp, Or.inr ⟨rfl, hx, hin⟩, hlen, hw⟩
+
+/-- S2a: ... so the views a moved value stores stay valid through what it
+    holds, its dependencies on `y` rooted at `x` (`rootTo`). -/
+theorem ViewsOK.rootTo {m : Mem} {τ : Ty} {T : Val} {H : List Dep} {y x : Var} (h : ViewsOK m τ T H)
+    (hy : m.st y = some ⟨true, Option.none⟩) (hx : RootMem m x) : ViewsOK m τ T (A2.rootTo y x H) := by
+  intro s w hv
+  obtain ⟨d, o, l, rfl, hvo⟩ := h s w hv
+  refine ⟨d, o, l, rfl, ?_⟩
+  rcases hvo with ⟨dep, hdep, hva⟩ | hs
+  · left
+    rcases Dep.moveTo_cases y x dep with ⟨he, _⟩ | ⟨he, hr, _⟩
+    · exact ⟨dep, he ▸ mem_rootTo_of hdep, hva⟩
+    · obtain ⟨r, k⟩ := dep
+      simp only at hr; subst hr
+      obtain ⟨hk, hva'⟩ := hva.moveTo hy hx
+      subst hk
+      exact ⟨⟨x, .share⟩, by have := mem_rootTo_of (y := r) (x := x) hdep; rwa [he] at this, hva'⟩
+  · exact Or.inr hs
+
+/-- S2a: **the invariant holds of an owner `x` holding what it holds rooted at
+    `y` moved to `x`**, where `y`'s owned slot is empty: its views stay valid
+    (`ViewsOK.rootTo`), its names are kept, and what it names is named
+    through roots as clean as before (`x` and `y` own their slots). -/
+theorem MInv.rootTo {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {E : Entry}
+    (hx : Γ x = some E) (hmo : E.mode = .own) (hy : m.st y = some ⟨true, Option.none⟩)
+    (hyo : ∃ Ey, Γ y = some Ey ∧ Ey.mode.ownSlot = true) :
+    MInv m (setE Γ x (E.rootTo y x)) := by
+  have hos : E.mode.ownSlot = true := by rw [hmo]; rfl
+  obtain ⟨slx, hslx, hokx, hsx⟩ := hi.slot x E hx
+  have hxm : RootMem m x := by
+    refine Or.inl ⟨slx.val, ?_⟩
+    rw [hslx]; obtain ⟨so, sv⟩ := slx
+    have : so = true := hsx.1.trans hos
+    subst this; rfl
+  have hΓ : setE Γ x E = Γ := funext fun v => by
+    by_cases hvx : v = x
+    · subst hvx; simp [setE, hx]
+    · simp [setE, upd_ne _ _ hvx]
+  have hget : ∀ v Ev, setE Γ x (E.rootTo y x) v = some Ev →
+      (v = x ∧ Ev = E.rootTo y x) ∨ (v ≠ x ∧ Γ v = some Ev) := by
+    intro v Ev hv
+    by_cases hvx : v = x
+    · subst hvx; simp only [setE, upd_same, Option.some.injEq] at hv; exact Or.inl ⟨rfl, hv.symm⟩
+    · simp only [setE, upd_ne _ _ hvx] at hv; exact Or.inr ⟨hvx, hv⟩
+  have hviews : ∀ T, ViewsOK m E.ty T E.held → ViewsOK m E.ty T (E.rootTo y x).held :=
+    fun T hv => hv.rootTo hy hxm
+  -- what an entry names is named through roots as clean, in the context before
+  have hcle : CleanLe (setE Γ x (E.rootTo y x)) Γ := CleanLe.of_entries fun v Ev hv => by
+    rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · exact ⟨E, hx, rfl, fun h => by rw [hmo] at h; cases h⟩
+    · exact ⟨Ev, hv, rfl, fun _ => ⟨rfl, rfl⟩⟩
+  have hclean : CleanDeps Γ (E.rootTo y x).held → CleanDeps Γ E.held := by
+    intro hc d hd
+    obtain ⟨hd1, hd2⟩ := List.mem_filter.mp hd
+    rcases Dep.moveTo_cases y x d with ⟨he, _⟩ | ⟨he, hr, hnm⟩
+    · exact hc d (List.mem_filter.mpr ⟨he ▸ mem_rootTo_of hd1, hd2⟩)
+    · have hm' : (⟨x, d.kind⟩ : Dep) ∈ memDeps (E.rootTo y x).held :=
+        List.mem_filter.mpr ⟨he ▸ mem_rootTo_of hd1, by simpa [hnm]⟩
+      obtain ⟨hsh, _⟩ := hc _ hm'
+      refine ⟨Or.inl fun hk => ?_, ?_⟩
+      · rcases hsh with hsh | hsh
+        · exact hsh hk
+        · cases hsh with
+          | rootb hp hm _ => rw [hx] at hp; cases hp; rw [hmo] at hm; cases hm
+      · obtain ⟨Ey, hEy, hyos⟩ := hyo
+        rw [hr]; exact .own hEy hyos
+  refine
+    { dom := fun v => ?_
+      slot := fun v Ev hv => ?_
+      heap := hi.heap
+      nvSt := hi.nvSt
+      noInout := fun v Ev b hv => ?_
+      noRegion := fun v Ev hv => ?_
+      wf := (show CtxWF (setE Γ x E) by rw [hΓ]; exact hi.wf).rootTo hmo y
+      rootbLive := fun p Ep hp hm => ?_
+      rootbLt := fun p Ep hp hm => ?_
+      names := (show NameWF (setE Γ x E) by rw [hΓ]; exact hi.names).rootTo y
+      fresh := (show FreshOK (setE Γ x E) by rw [hΓ]; exact hi.fresh).rootTo y
+      held := fun v Ev sl T hv hl hsl hT => ?_
+      pkgs := hi.pkgs
+      noPkg := fun v Ev sl T hv hsl hT => ?_
+      armed := fun v Ev sl hv hsl => ?_
+      shares := fun v Ev sl T hv hsl hown hT => ?_
+      blocks := hi.blocks
+      pkgFree := fun v Ev o w hv hl hs i hn => ?_ }
+  · by_cases hvx : v = x
+    · subst hvx; rw [← hi.dom v]; simp [setE, hx]
+    · simp only [setE, upd_ne _ _ hvx]; exact hi.dom v
+  · rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · refine ⟨slx, hslx, hokx, hsx.1, fun ho => ?_, fun ho => absurd hos (by simp only [Entry.rootTo_mode] at ho; rw [ho]; simp)⟩
+      obtain ⟨h1, h2, h3⟩ := hsx.2.1 ho
+      exact ⟨h1, h2, fun hl => by obtain ⟨T, hT, hv⟩ := h3 hl; exact ⟨T, hT, hviews T hv⟩⟩
+    · exact hi.slot v Ev hv
+  · rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · exact hi.noInout v E b hx
+    · exact hi.noInout v Ev b hv
+  · rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · exact hi.noRegion v E hx
+    · exact hi.noRegion v Ev hv
+  · rcases hget p Ep hp with ⟨rfl, rfl⟩ | ⟨_, hp⟩
+    · exact hi.rootbLive p E hx hm
+    · exact hi.rootbLive p Ep hp hm
+  · rcases hget p Ep hp with ⟨rfl, rfl⟩ | ⟨_, hp⟩
+    · exact absurd hm (by rw [Entry.rootTo_mode, hmo]; simp)
+    · exact hi.rootbLt p Ep hp hm
+  · rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · intro c hc
+      exact (rootTo_name_iff rfl).mpr (hi.held v E sl T hx hl hsl hT c hc)
+    · exact hi.held v Ev sl T hv hl hsl hT
+  · rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · exact hi.noPkg v E sl T hx hsl hT
+    · exact hi.noPkg v Ev sl T hv hsl hT
+  · rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · intro hd ho T hT
+      obtain ⟨h1, h2⟩ := hi.armed v E sl hx hsl hd ho T hT
+      exact ⟨h1, hviews T h2⟩
+    · exact hi.armed v Ev sl hv hsl
+  · rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · exact hi.shares v E sl T hx hsl hown hT
+    · exact hi.shares v Ev sl T hv hsl hown hT
+  · have hn0 := hn.mono hcle
+    rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · refine hi.pkgFree v E o w hx hl hs i ?_
+      rcases hn0 with ⟨hm, _⟩ | ⟨hm, _⟩ | ⟨hm, _⟩ | ⟨hm, hc, hw⟩
+      · exfalso; rcases hm with hm | hm <;> rw [Entry.rootTo_mode, hmo] at hm <;> cases hm
+      · exfalso; rcases hm with hm | hm <;> rw [Entry.rootTo_mode, hmo] at hm <;> cases hm
+      · exfalso; rcases hm with hm | hm <;> rw [Entry.rootTo_mode, hmo] at hm <;> cases hm
+      · exact Or.inr (Or.inr (Or.inr ⟨hm, hclean hc, hw⟩))
+    · exact hi.pkgFree v Ev o w hv hl hs i hn0
+
+/-- S2a: **binding a right-hand side's value as `letv` binds it**
+    (`Rhs.bindE`): an owner moved out of `y`, whose slot the move emptied,
+    holds what was rooted at `y` as rooted at `x`. -/
+theorem MInv.bindE {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} {v : Val} {o : Bool}
+    (hi : MInv m Γ) (hr : RhsT Γ F r E Γ1) (he : EvalR m r (.ok v o m1)) {x : Var} (hx1 : Γ1 x = none)
+    (hm : MInv (m1.set x ⟨o, some v⟩) (setE Γ1 x E)) :
+    MInv (m1.set x ⟨o, some v⟩) (setE Γ1 x (r.bindE x E)) := by
+  rcases r.bindE_cases x E with hb | ⟨y, rfl, hmo, hb⟩
+  · rw [hb]; exact hm
+  rw [hb]
+  -- the value moved out of `y`, whose owned slot is now empty
+  obtain ⟨hyst, Ey, hEy, hyos⟩ : m1.st y = some ⟨true, Option.none⟩ ∧
+      ∃ Ey, Γ1 y = some Ey ∧ Ey.mode.ownSlot = true := by
+    cases hr with
+    | @moveOwn _ Ey hy hl hcan _ _ _ =>
+      cases he with
+      | moveOwn _ => exact ⟨by simp, { Ey with live := false, dtor := false }, by simp [setE], hcan.ownSlot⟩
+      | copy hv =>
+        obtain ⟨T, hT, _⟩ := hi.own_val hy hl hcan.ownSlot
+        rw [hT] at hv; cases hv
+    | @moveUp _ Ey _ _ _ hy hl hm' _ _ _ _ _ =>
+      cases he with
+      | moveOwn _ => exact ⟨by simp, { Ey with live := false, dtor := false }, by simp [setE],
+          show Ey.mode.ownSlot = true by rw [hm']; rfl⟩
+      | copy hv =>
+        obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm']; rfl)
+        rw [hT] at hv; cases hv
+    | copyRoot => cases hmo
+    | copyBor _ _ hm' => simp only at hmo; rw [hm'] at hmo; cases hmo
+    | copyUp _ _ hm' => simp only at hmo; rw [hm'] at hmo; cases hmo
+  have hyx : y ≠ x := fun h => by rw [h, hx1] at hEy; cases hEy
+  have h2 := hm.rootTo (x := x) (y := y) (E := E) (by simp [setE]) hmo
+    (by simp [Mem.set, upd_ne _ _ hyx]; exact hyst) ⟨Ey, by simp [setE, upd_ne _ _ hyx, hEy], hyos⟩
+  have hss : setE (setE Γ1 x E) x (E.rootTo y x) = setE Γ1 x (E.rootTo y x) := funext fun w => by
+    by_cases hwx : w = x
+    · subst hwx; simp [setE]
+    · simp [setE, upd_ne _ _ hwx]
+  rwa [hss] at h2
+
+
 theorem hanch_of {Γ Γ1 : Ctx} {F : List Var}
     (hanch : RootbAnch Γ F)
     (hcm : ∀ x E1, Γ1 x = some E1 → ∃ E0, Γ x = some E0 ∧ E1.mode = E0.mode ∧ E1.ty = E0.ty)

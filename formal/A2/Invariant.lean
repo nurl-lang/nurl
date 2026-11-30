@@ -2522,7 +2522,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       b.src = true → StmtT P ξ Γ F a Γ1 → StmtT P ξ Γ1 F b Δ → StmtT P ξ Γ F (.seq a b) Δ
   | letv {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {r : Rhs} {s : Stmt} {E : Entry}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F) (hr : RhsT Γ F r E Γ1)
-      (hb : StmtT P (ξ.under x) (setE Γ1 x E) F s Δ) (he : EndOK Δ x)
+      -- S2a (AGORA-1077): an owner moved out of `y` holds what was rooted
+      -- at `y` in memory as rooted at `x`, its owner now (`Rhs.bindE`)
+      (hb : StmtT P (ξ.under x) (setE Γ1 x (r.bindE x E)) F s Δ) (he : EndOK Δ x)
       -- A2-drop.3a: an owned value of a destructor type, or of a struct or
       -- an enum holding one, is bound by `letd` (its scope runs the
       -- destructor, a struct's glue), wherever it came from

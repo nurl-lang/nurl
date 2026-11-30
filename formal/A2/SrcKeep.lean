@@ -288,11 +288,11 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     obtain ⟨hn1, hE, _⟩ := hr.names hn
     have hx1 : Γ1 x = none := by
       have := (hr.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
-    have hnx := NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h)
-      (fun Ex h => by rw [hx1] at h; cases h) hE
-    have hnrb : E.mode ≠ .rootb := by rcases (RhsT.out hr).1 with h | h <;> rw [h] <;> simp
+    have hnx := (NameWF.setE (E := E) hn1 (fun Ex h => by rw [hx1] at h; cases h)
+      (fun Ex h => by rw [hx1] at h; cases h) hE).bindE r
+    have hnrb : (r.bindE x E).mode ≠ .rootb := by rcases (RhsT.out hr).1 with h | h <;> simp [h]
     exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (hr.ctxRelS hanch (fun v hv => by simp [Stmt.killVars, hv])) hnrb
-      (by rcases (RhsT.out hr).1 with h | h <;> rw [h] <;> simp) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
+      (by rcases (RhsT.out hr).1 with h | h <;> simp [h]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
   | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx hxF hc4 _ hc6 _ _ hσ hsp _ _ _ hny _ hcT _ hpin _ _ _ ih =>
     intro _ hanch hn
     have hcF : c ∉ F := hsp.elim (fun ⟨_, h, _⟩ => hcT.inout0_notF hσ h) (fun h => hcT.sink0_notF' hσ h.1)

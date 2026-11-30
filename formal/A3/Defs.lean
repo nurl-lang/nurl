@@ -1706,7 +1706,8 @@ theorem _root_.A2.StmtT.callcUp {P : Prog} {Γ Δ : Ctx} {F : List Var} {c c' x 
     (hcall : StmtT P (ξ.under c') (setE Γ c' { Ec with ty := .fn ms q', dtor := false, dbind := false }) F
       (.callc x c' j σ zs k) Δ) (hend : EndOK Δ c') :
     StmtT P ξ Γ F (.letv c' (.var c) (.callc x c' j σ zs k)) (exitScope c' Δ) :=
-  StmtT.letv hks hc' hc'F (RhsT.copyUp hc hl hm hty hle) hcall hend
+  StmtT.letv hks hc' hc'F (RhsT.copyUp hc hl hm hty hle)
+    (by rw [Rhs.bindE_var_not (by simp [hm])]; exact hcall) hend
 
 /-- **h342's fix through an interface declared at `any`**: the Sync handler an
     `Arc` keeps, lent by `arc_get` (`g`), copied as an `any` closure (`g'`) and

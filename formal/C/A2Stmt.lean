@@ -2391,7 +2391,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       match RT T F r with
       | some (E, T1) =>
         if decide (E.mode = .own → E.ty.holdsDtor = false) then
-          match checkStmt2Tc chk P RT C D (T1.set x (some E)) F s with
+          match checkStmt2Tc chk P RT C D (T1.set x (some (r.bindE x E))) F s with
           | some TΔ => exitScopeTree TΔ x
           | none => none
         else none
@@ -2714,9 +2714,9 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
           split at h
           · rename_i T0 h0
             obtain ⟨hrt, hs1⟩ := hRT T F r E T1 hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr
-            have hset : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
-            have hs2 : Supported2 (T1.set x (some E)).get D := by
-              rw [hset]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
+            have hset : (T1.set x (some (r.bindE x E))).get = setE T1.get x (r.bindE x E) := set_get_eq_upd
+            have hs2 : Supported2 (T1.set x (some (r.bindE x E))).get D := by
+              rw [hset]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) (r.bindE x E)
             obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) hs2 (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
             rw [hset] at t0
             obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
