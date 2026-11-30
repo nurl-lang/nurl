@@ -631,7 +631,10 @@ required, a pull request that changes only `formal/` can still merge
 with its proof red or running: `ci.yml`'s required jobs are skipped for
 it, and a skipped check counts as passed. A push to `main` whose commit
 the queue already proved or certified (a `merge_group` run of the same
-sha that passed) runs neither again.
+sha that passed, and whose proof or certify jobs themselves passed: a
+run that skipped them proves nothing) runs neither again. A change to
+the classifier, its controls or the workflow itself always counts as
+touching: they are read from the checkout they judge.
 
 **Squashing a branch** (Agora #652). Squash onto the branch's merge-base
 with `main`, never onto `main`'s tip:
