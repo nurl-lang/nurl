@@ -2535,7 +2535,8 @@ Even when every phase is done, these remain trusted rather than proven
   there are A2's own, not the model's: `enc-numbers`).
   24 C-runtime, libc and OS primitives (the library's thin wrappers over them included:
   `nurl_str_eq` over `strcmp`) are `assumed`. A `model` or `assumed` row appears in the ledger and
-  the claims' premises of every certificate that uses it.
+  the premises of `M.safe`, `M.leak` and (for a threaded program) `M.race` in every certificate that
+  uses it.
   `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic of
   `C.Elab` has a row, and that every row names one;
 - **Phase D (LLVM drop paths, AGORA-1017):** `D/Path.lean` proves that any CFG accepted by

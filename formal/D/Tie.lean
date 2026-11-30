@@ -9,14 +9,23 @@ public import D.Path
 /-!
 # D4: Tying D2/D3's path model to A2's semantics (AGORA-1017)
 
-This module proves the simulation between A2's operational semantics
-(`formal/A2/Semantics.lean`) for the local frame of one function and D2/D3's
-path model (`D.Drops`, `D.Path`): the values A2 releases at each scope end,
-each early exit (`exit n`, early `^`), each panic unwinding through active
-scopes, each overwrite by a fresh allocation (`assign x (.new t)`), each
-explicit `free`, and each move (`letv` of `.var` into a fresh slot, `sink`
-handover) are **exact** matches for the stores, flag updates, `__dropif`
-calls, and panic-journal registrations/drains of an accepted D path.
+This module relates A2's operational semantics (`formal/A2/Semantics.lean`)
+for the local frame of one function to D2/D3's path model (`D.Drops`,
+`D.Path`), one operation at a time: from a frame related to an A2 store
+(`FrameRel`), the values A2 releases at a scope end, an early exit
+(`exit n`, early `^`), a panic unwinding through active scopes, an
+overwrite by a fresh allocation (`assign x (.new t)`), an explicit `free`,
+or a move (`letv` of `.var` into a fresh slot, `sink` handover) are
+**exact** matches for the stores, flag updates, `__dropif` calls, and
+panic-journal registrations/drains of one fixed sequence of path
+operations.
+
+What it does not prove (AGORA-1072): a simulation of a function.  The
+lemmas are not composed with a function's graph: no theorem here has both
+`FrameRel` and `D.checkCFG` in its statement, `FrameRel` is established for
+the empty frame and two hand-built witnesses, and it does not hold after
+the register copies the extractor emits.  That an accepted graph's runs are
+its A2 body's frame semantics is the extractor's, trusted.
 
 ## Covered A2 constructs
 

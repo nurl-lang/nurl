@@ -123,11 +123,11 @@ structure VecSt where
   d : Nat
   es : List A2.Val
 
-/-- The model's side of a call on a view: the heap, the view, and the A2
-    view it stands for. -/
+/-- The model's side of a call on a view: the heap, the view (none for the
+    view of a `Vec` with no buffer), and the A2 view it stands for. -/
 structure ViewSt where
   h : Heap A2.Val
-  vw : VView
+  vw : Option VView
   d : Nat
   o : Nat
   es : List A2.Val
@@ -853,7 +853,13 @@ def vecReserveOp (_ : Operands) (s : VecSt × Nat) : Option (Heap A2.Val × RVec
     does not go wrong and leaves room for `n` more with the same elements;
     the A2 form runs, its push reallocating exactly when the model does.
     The buffer is kept, or is the first one (for the address the node
-    has), or both sides reallocate. -/
+    has), or both sides reallocate.
+    The model counts in natural numbers.  The runtime's `vec_reserve`
+    panics when the count does not fit (`alloc_count_add`, `alloc_size`:
+    B8's `reserveZ` has those checks), and that run is in neither the model
+    nor the A2 form: the refinement is of the model's run, a call that
+    returns.  (The same holds of every growth here: `vec_push__`,
+    `string_from`, `string_push_str`.) -/
 theorem vec_reserve_refines :
     Refines vecRegrowForm (fun a m (s : VecSt × Nat) => vecRegrowPre a m s.1) vecReserveOp
       (fun a m s r res => vecRegrowPost a m s.1 r res ∧ s.1.rv.len + s.2 ≤ r.2.cap ∧
@@ -952,22 +958,43 @@ theorem slice_from_vec_refines :
 
 def sliceLenForm (a : Operands) : A2.Stmt := .letv a.x (.expr (.slen a.w)) a.rest
 
+/-- The model's view sees the A2 view's elements; or there is none (the
+    view of a `Vec` with no buffer, `sliceFromVec`'s `none`), and the A2
+    view is empty. -/
 def sliceLenPre (a : Operands) (m : A2.Mem) (s : ViewSt) : Prop :=
-  VRep s.h s.vw s.es ∧ m.st a.x = none ∧
+  (match s.vw with
+   | none => s.es = []
+   | some w => VRep s.h w s.es) ∧
+  m.st a.x = none ∧
   m.st a.w = some ⟨false, some (.view s.d s.o s.es.length)⟩
 
-def sliceLenOp (_ : Operands) (s : ViewSt) : Option Nat := some s.vw.len
+def sliceLenOp (_ : Operands) (s : ViewSt) : Option Nat :=
+  some (match s.vw with
+        | none => 0
+        | some w => w.len)
 
 def sliceLenPost (a : Operands) (m : A2.Mem) (_ : ViewSt) (n : Nat) (res : A2.Res) : Prop :=
   res = .ok (m.set a.x ⟨false, some (.int n)⟩) (.scope a.x a.rest)
 
 /-- `slice_len__`, against A2's step (AGORA-1072): the A2 form binds the
     length the model's view holds, for a view that sees as many elements as
-    the A2 view is long. -/
+    the A2 view is long; and 0 for the view of a `Vec` with no buffer, as
+    `slice_from_vec__` hands it out. -/
 theorem slice_len_refines : Refines sliceLenForm sliceLenPre sliceLenOp sliceLenPost := by
-  refine ⟨fun P a m s ⟨hr, hx, hs⟩ => ⟨s.vw.len, _, rfl, .one (.letv hx (.expr (.slen hs))), ?_⟩⟩
-  show _ = A2.Res.ok (m.set a.x ⟨false, some (.int s.vw.len)⟩) (.scope a.x a.rest)
-  rw [hr.1]
+  refine ⟨fun P a m s ⟨hr, hx, hs⟩ => ⟨_, _, rfl, .one (.letv hx (.expr (.slen hs))), ?_⟩⟩
+  show _ = A2.Res.ok (m.set a.x ⟨false, some (.int (match s.vw with
+        | none => 0
+        | some w => w.len))⟩) (.scope a.x a.rest)
+  cases hvw : s.vw with
+  | none =>
+    rw [hvw] at hr
+    have hr' : s.es = [] := hr
+    rw [hr']; rfl
+  | some w =>
+    rw [hvw] at hr
+    have hr' : VRep s.h w s.es := hr
+    show _ = A2.Res.ok (m.set a.x ⟨false, some (.int w.len)⟩) (.scope a.x a.rest)
+    rw [hr'.1]
 
 /-! ### String refinements (5) -/
 
@@ -1589,7 +1616,11 @@ node) and its closed flag; the model keeps the queue's list and the flag
 (`ChState`, B6).  The two are related when the block's queue is the model's
 and the flag is set exactly when the model's is (`ChRel`).  The queue's own
 buffer is B1's `Vec`; the block and its count are `rcbox`'s (`chan_new__`
-and `Channel_share__`, which stay `model`). -/
+and `Channel_share__`, below).  A refinement here is of a call that
+returns: `A2.SendCheck`, `A2.RecvCheck` and "no view of the block" are its
+premises, not facts it proves of a store (a value that fails the crossing
+check makes A2's send panic, and A2's receive panics on a queue whose head
+shares a cell with the rest). -/
 
 /-- The model's side of a call on a channel: the model's state, the lock
     block that is the channel, and what the block holds besides the queue's
@@ -1991,7 +2022,7 @@ def summaryTable : List SummaryRow := [
   ⟨"vec_truncate__", true, "(.seq (.edit true b (.trunc i)) rest)", "B.vec_truncate_refines", .proved,
     "stdlib/core/vec.nu: truncate to n, drops tail once", .proved (.of vec_truncate_refines)⟩,
   ⟨"vec_reserve__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_reserve_refines", .proved,
-    "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates to len+n", .proved (.of vec_reserve_refines)⟩,
+    "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates to len+n (the size checks' panic is not in the model)", .proved (.of vec_reserve_refines)⟩,
   ⟨"vec_shrink_to_fit__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len", .proved (.of vec_shrink_to_fit_refines)⟩,
   -- Slice (2 proved)
