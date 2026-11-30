@@ -5162,6 +5162,20 @@ $ `coreir.nu`
 // body `(.seq s .panic)` whose `Stmt.calls` and `Stmt.hasThru` match the real
 // body's. Returns F if any part of the signature or body cannot be classified.
 @ __fn_stub TlMod m inout TlSt t i p s why ( Vec TlStub ) stubs → !String String {
+    // (AGORA-1091) a raw-text parameter the function keeps (its summary's
+    // `keeps`, not taken as a `sink`): the translation reads it as a `sink`,
+    // where nurlc's code keeps a view and the caller's binding releases the
+    // text at its scope's end. A checked body cannot keep a view of a `sink`
+    // past its end, but a stub's signature cannot say what it keeps: no stub
+    : s snm ( __name m p )
+    : i snp ( __np m p )
+    : ~ i sj 0
+    ~ < sj snp {
+        ? & & ( __eq ( __vtyd m p sj `` ) `i8*` ) ( __sum_has_word m snm `keeps` sj ) ! ( __sum_has_word m snm `sink` sj ) {
+            ^ @ !String String { F ( __u m p `stub: a raw-text parameter the function keeps` ) }
+        } {}
+        = sj + sj 1
+    }
     \ ( __fn_sig_init m t p F )
     : String params \ ( __fn_params m t )
     : String lends ( __fn_lends t )

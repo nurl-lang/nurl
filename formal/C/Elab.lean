@@ -4130,6 +4130,11 @@ def stubScan (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
 def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) (tv : List Nat := []) :
     Option (Fn × List (Nat × Nat)) := do
   if startsB fn.name closureB then none
+  -- (AGORA-1091) a raw-text parameter the function keeps (`keeps`, not a
+  -- `sink`): a stub's signature cannot say what it keeps (`__fn_stub`)
+  let sk := sumOf tops fn.name
+  if (List.range fn.np).any (fun j => tyD fn.rvars j kEmpty == kI8p && sumHasWord sk kKeeps j &&
+      !sumHasWord sk kSink j) then none
   let rt ← tyOf cl fn.ret
   let own ← match rt with
     | .int => some false
