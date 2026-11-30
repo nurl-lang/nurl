@@ -198,7 +198,7 @@ for f in sorted(os.listdir(src)):
         bad.append(f[:-3] + ' (' + ', '.join(hit) + ')')
 print('; '.join(bad))
 EOF2
-)"
+)" || { echo "coverage.sh: the scan of the rejected probes' claims did not run (python3, or a manifest it could not read)" >&2; exit 1; }
     if [ -n "$proved_rejected" ]; then
         guard=1
         printf '\nA hole probe nurlc rejects has a memory claim proved (the model says something else than the code): %s.\n' \
@@ -215,6 +215,7 @@ if [ "$readme" = 1 ]; then
         /^<!-- coverage:begin -->$/ { print; while ((getline l < t) > 0) print l; skip = 1; next }
         /^<!-- coverage:end -->$/ { skip = 0 }
         !skip { print }
-    ' "$f" > "$OUT/README.md" && cp "$OUT/README.md" "$f"
+    ' "$f" > "$OUT/README.md" && cp "$OUT/README.md" "$f" \
+        || { echo "coverage.sh: formal/README.md could not be written" >&2; exit 1; }
 fi
 exit "$guard"
