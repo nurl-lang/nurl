@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 12; with none: 19.
-- **Functions in those files**: 1356; named in `formal/B/`: 103.
+- **Functions in those files**: 1357; named in `formal/B/`: 103.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -32,7 +32,7 @@ function has no model at all.
 | `stdlib/std/aes_gcm.nu` | yes | 96 | 0 | 96 |
 | `stdlib/std/arc.nu` | yes | 19 | 8 | 11 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
-| `stdlib/std/btree.nu` | no | 46 | 8 | 38 |
+| `stdlib/std/btree.nu` | no | 47 | 8 | 39 |
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 0 | 67 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | yes | 23 | 0 | 23 |
@@ -128,7 +128,7 @@ Not named: none.
 
 Named: `__bt_lower`, `__bt_merge`, `__bt_fixup`, `__bt_pop_max`, `__bt_pop_min`, `__bt_remove_rec`, `__bt_removed`, `btree_remove`.
 
-Not named: `__bt_node_new`, `__bt_nkeys`, `__bt_leaf`, `__bt_size`, `__bt_kid`, `__bt_move_kid`, `__bt_put_kid`, `__bt_take_kid`, `__bt_recount`, `btree_new`, `btree_len`, `btree_is_empty`, `btree_get`, `btree_contains`, `__bt_split_child`, `__bt_insert_nonfull`, `btree_set`, `btree_key_at`, `btree_val_at`, `btree_min_key`, `btree_max_key`, `__bt_each_node`, `btree_each`, `__bt_key_out`, `__bt_remove_into`, `__bt_drop_rec`, `__bt_release`, `__bt_release_all`, `BtRelease_drop`, `BTree_drop`, `BTree_trace`, `BTree_sendck`, `__bt_sendck_node`, `__bt_clone_rec`, `BTree_clone`, `btree_free`, `__bt_look_rec`, `btree_free_with`.
+Not named: `__bt_node_new`, `__bt_nkeys`, `__bt_leaf`, `__bt_size`, `__bt_kid`, `__bt_move_kid`, `__bt_put_kid`, `__bt_take_kid`, `__bt_recount`, `btree_new`, `btree_len`, `btree_is_empty`, `btree_get`, `btree_contains`, `__bt_split_child`, `__bt_insert_nonfull`, `btree_set`, `btree_key_at`, `btree_val_at`, `btree_min_key`, `btree_max_key`, `__bt_each_node`, `btree_each`, `__bt_key_out`, `__bt_remove_into`, `__bt_drop_rec`, `__bt_release`, `__bt_release_all`, `BtRelease_drop`, `BTree_drop`, `BTree_trace`, `BTree_sendck`, `__bt_sendck_node`, `__bt_clone_slot`, `__bt_clone_into`, `BTree_clone`, `btree_free`, `__bt_look_rec`, `btree_free_with`.
 
 ## `stdlib/std/chacha20poly1305.nu`
 
