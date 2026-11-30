@@ -37443,6 +37443,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         ? ( seq fname `mem_send_check` )
         { ^ ( gen_mem_send_check lex syms cg ) }
         {}
+        ? ( seq fname `mem_send_checks` )
+        { ^ ( gen_mem_send_checks lex syms cg ) }
+        {}
         ? ( seq fname `mem_rc_nested` )
         { ^ ( gen_mem_rc_nested lex syms cg ) }
         {}
@@ -73235,6 +73238,13 @@ unsafe @ __sx_nroots s e b ns → s {
 // Does every `w>sx` of condition `c` (`&`-joined) hold: the sx lends out of
 // binding `w` by the final summaries (__sx_name_roots)?
 @ __cond_holds s c b ns → b {
+    // (The memo is this function's own, made where it is first read: the
+    // module-end passes that ask — resolve_rckeeps, resolve_cond_edges,
+    // __clo_cond_live — run in an order none of them should have to know,
+    // and resolve_rckeeps ran first and read through a table that was
+    // never made: nurlc died with SIGSEGV on a well-formed program,
+    // AGORA-1090.)
+    ? == 0 g_nroots_memo { = g_nroots_memo ( nurl_sym_new ) } {}
     : ~ s rest ( nurl_str_cat c `` )
     ~ != 0 ( nurl_str_len rest ) {
         : i a ( nurl_str_find rest `&` )
@@ -109834,6 +109844,20 @@ unsafe @ __sk_walk_calc s ty i syms → b {
         ( __sk_request ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) syms )
         = fi + fi 1
     }
+}
+
+// `( mem_send_checks [T] )` — has mem_send_check anything to check in a T:
+// can a T hold a handle whose copies are one state, so that an owner of it
+// may be left outside? A constant. A Locked whose operation panics before
+// its value was checked keeps its lock then (stdlib/std/thread.nu's
+// LkHold, AGORA-1085): an owner the operation's code left outside would
+// otherwise change the state alongside the next thread that takes it.
+@ gen_mem_send_checks i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    ( expect lex TT_RPAREN )
+    ( nurl_set_last_type `i1` )
+    = g_const_pred 1
+    ^ ? ( __sk_needed ty syms ) ( nurl_str_cat `true` `` ) ( nurl_str_cat `false` `` )
 }
 
 // `( mem_send_check [T] x what )` — `x` is about to reach another thread

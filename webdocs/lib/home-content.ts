@@ -78,3 +78,15 @@ export const projects = [
 
 export const packages = ['nurllama', 'whisper', 'onnx', 'tensor', 'grad', 'yoloe', 'nwasm', 'image', 'nq'];
 
+
+// Project sponsors, shown on the homepage (hero + sponsor section) and in its
+// Markdown twin. Logos are the sponsor's official brand assets, unmodified:
+// `logo` for light backgrounds, `logoDark` for dark ones.
+export const sponsors = [
+  {
+    name: 'CodeRabbit',
+    href: 'https://www.coderabbit.ai',
+    logo: '/graphics/sponsors/coderabbit.svg',
+    logoDark: '/graphics/sponsors/coderabbit-white.svg',
+  },
+];

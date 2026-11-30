@@ -178,6 +178,7 @@ def kDrops : List Nat := [100, 114, 111, 112, 115]
 def kReallocs : List Nat := [114, 101, 97, 108, 108, 111, 99, 115]
 def kIreallocs : List Nat := [105, 114, 101, 97, 108, 108, 111, 99, 115]
 def kMutates : List Nat := [109, 117, 116, 97, 116, 101, 115]
+def kEscapes : List Nat := [101, 115, 99, 97, 112, 101, 115]
 def kRetdyn : List Nat := [114, 101, 116, 100, 121, 110]
 def kRetAlias : List Nat := [114, 101, 116, 95, 97, 108, 105, 97, 115]
 def kVholds : List Nat := [118, 104, 111, 108, 100, 115]
@@ -1364,6 +1365,11 @@ def sumHasWord (sm : Summary) (key : List Nat) (j : Nat) : Bool :=
   | none => false
   | some cs => (wordsOf cs []).any (decIs · j)
 
+/-- AGORA-1076: does `f` keep its parameter `j` or let it escape, not as a
+    `sink` (`__kept`: the summary's `keeps` / `escapes` without its `sink`)? -/
+def keptB (sm : Summary) (j : Nat) : Bool :=
+  (sumHasWord sm kKeeps j || sumHasWord sm kEscapes j) && !sumHasWord sm kSink j
+
 /-- What `f` does to its parameter `j` through the handle, from the walk's
     summary (`__summary_change`): A2's bound of it, or nothing. -/
 def changeOf (sm : Summary) (j : Nat) : Option Eff :=
@@ -1848,6 +1854,21 @@ def Ctx.int (c : Ctx) (k : Nat) : Bool := intTy (tyD c.rvars k kI64)
     (`__is_int` reads the IR type: a struct of one number field, A2's
     `.int`, moves too). -/
 def Ctx.obj (c : Ctx) (k : Nat) : Bool := (c.ty k).isSome && !c.int k
+
+/-- AGORA-1076: is operand `o` a fresh raw string the function owns
+    (`__fresh_text`): a temporary (kind 2) of raw text that a call made
+    (`let <t> call …`, no `use` copy of a binding) and that the translation
+    holds as a buffer of its own, not a view? A callee that keeps it leaves it
+    released by nothing: nurlc refuses the program, and so does the
+    translation. -/
+def freshTextB (c : Ctx) (o : W) : Bool :=
+  match vref o with
+  | some id => (lastVar c.rvars id).map (·.2.1) == some 2 && tyD c.rvars id kEmpty == kI8p &&
+      c.vl id == some (.vec .int) &&
+      c.body.any fun l => match l with
+        | k0 :: x :: k2 :: _ => k0 == kLet && k2 == kCall && idOf x == some id
+        | _ => false
+  | none => false
 
 /-- An operand (`__operand`): an untracked number (`c`) is any number. -/
 def operandE (c : Ctx) (w : W) : Option Expr :=
@@ -2947,7 +2968,7 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
         -- view of it (owned text is viewed first); no literal
         if o1 == kC then M.fail
         else match (vref o1).bind c.vl with
-          | some (.vec .int) => do
+          | some (.vec .int) => if freshTextB c o1 then M.fail else do
             let tt ← M.fresh
             pure ([], .letv tt (.view y) (seqS (.push v tt) rest))
           | some _ => pure ([], seqS (.push v y) rest)
@@ -3235,6 +3256,16 @@ def intrS (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) : M S
   let (fp, st) ← intrP c f ops x0 rest
   pure (wrapPre fp st)
 
+/-- AGORA-1076: is an argument of a call of `fname` a fresh raw string
+    (`freshTextB`) that the callee keeps (`keptB`) and does not declare a
+    `sink` (its flag 4)? -/
+def keptFresh (c : Ctx) (fname : W) (args : List W) : Bool :=
+  let sm := sumOf c.tops fname
+  let dsink (j : Nat) : Bool := match c.prog.find? (·.name == fname) with
+    | some fn => bitB (baseFlags fn.rvars j) 2
+    | none => false
+  (idxFrom 0 args).any fun (j, o) => freshTextB c o && keptB sm j && !dsink j
+
 /-- A call (`__call`, `__intrinsic`): the library's, as its construct, or
     a function of the program's, into `x0` (`none`: a fresh variable). -/
 def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt :=
@@ -3242,6 +3273,7 @@ def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt :=
   | fname :: n :: args =>
     if natOf n != some args.length then M.fail
     else if intrinsicName fname then intrS c fname args x0 rest
+    else if keptFresh c fname args then M.fail
     else do
       let (fi, as, cps) ← callS c ws
       let x ← xfS x0
@@ -3310,9 +3342,10 @@ def litsOf (code : W) : List (List W) → List (List W × List (List W))
 
 /-- Does the literal `l` of function `p` (the lines after it `after`) move
     its capture `j` into the environment (`__moved_caps`)? It is a binding
-    of `p`'s own (a local or a temporary) that `p` drops nowhere and names
-    no more after the literal (a word's piece between its `/`s that is its
-    text). -/
+    of `p`'s own (a local or a temporary) that is no raw text (`i8*` is no
+    handle: codegen copies its pointer, and the binding's scope releases it,
+    AGORA-1076), that `p` drops nowhere and names no more after the literal
+    (a word's piece between its `/`s that is its text). -/
 def movedAt (p : CoreFn) (l : List W) (after : List (List W)) (j : Nat) : Bool :=
   match l with
   | _ :: _ :: _ :: _ :: n :: ops =>
@@ -3323,6 +3356,7 @@ def movedAt (p : CoreFn) (l : List W) (after : List (List W)) (j : Nat) : Bool :
       | some id =>
         let ob := wordOf op
         ((lastVar p.rvars id).map (·.2.1) == some 1 || (lastVar p.rvars id).map (·.2.1) == some 2) &&
+        (lastVar p.rvars id).map (·.2.2.2) != some kI8p &&
         !(p.body.any fun d => match d with
           | kDrop :: w :: _ => wordOf w == ob.drop 1
           | _ => false) &&

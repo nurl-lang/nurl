@@ -2216,6 +2216,17 @@ it), and an `RwLocked`'s must be Send and Sync, wherever it crosses, since
 several readers reach it at once (h357, h358; Rust's `Mutex<T>: Sync where
 T: Send`).
 
+An `Arc`'s two counts are changed and read with `seq_cst` atomics only, so
+handles on any number of threads may be cloned, downgraded, upgraded and
+dropped at once. The last drop of an `Arc` no `ArcWeak` was ever made of
+takes no locked instruction: the weak word carries one bit, "a Weak was
+made of this block", and an owner that reads the count as 1 and then the
+weak word as exactly 1 is the only handle there is or can come to be, so
+it drops the value and frees the block. That decision, and every other
+instruction of the operations in any interleaving, is proven: no handle
+of either kind ever names a freed block, the value is dropped once and
+the block freed once (`formal/B/ArcSteps.lean`).
+
 A closure's captures are not part of its type, so for closures the
 question is asked of the **value**, followed from where the closure is
 built to where it crosses: through bindings, struct fields, calls that
@@ -2341,9 +2352,24 @@ environment), `chan_send`, a pool taking a value back, and a `Locked`:
 every value going in (`locked_new`, `locked_set`, `locked_restore`), the
 value again after a closure ran on it under the lock (`locked_with`,
 `locked_update`, `locked_apply`, `locked_await`), checked before the lock
-is let go — a failure panics with it held, as a panic in the closure
+is let go — a failure panics under the lock, as a panic in the closure
 does — and `locked_get`'s copy, which for such a handle is the same state
-and is never handed out. An `RwLocked` needs no check: its value is
+and is never handed out. A panic under the lock — the closure's, a
+destructor `locked_set` runs, a handle's `_clone` in `locked_get` —
+caught by a `recover` lets the lock go on the unwind (the lock an
+operation holds is a journaled record of its frame), and so does one in
+`mutex_with`'s body; a pool's place reserved for `make` goes back the
+same way. One exception keeps the guarantee: for a T that can hold a
+handle whose copies are one state (`mem_send_checks [T]`), a panic before
+the operation's check has passed — the closure's, the `_clone`'s, the
+check's own — keeps the lock held, as every panic under a lock did
+before. The code under the lock may have left a share of the state
+outside, which only that check would have refused; letting the lock go
+would hand the state to the next thread while that share still changes
+it. The value is left as the code that panicked left it: every store
+into it is whole, so it is a value of its type, and any invariant kept
+across several stores is the program's. There is no poisoning: no later
+operation has to answer for an earlier panic (AGORA-1085). An `RwLocked` needs no check: its value is
 Sync, so it holds no such handle (above). The checker keeps its part: the
 binding a moved handle came from, a parameter of one (h337), and a
 binding read out of a field of one (h356), whose struct goes along, are

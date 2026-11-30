@@ -25,6 +25,7 @@
 import { renderMarkdown } from "./markdown.ts";
 import { extractReadme, extractFile, extractManifestRepository, extractManifestDescription, normalizeRelPath, listTarFiles, listTarSrcModules, extractPackageSymbols, descriptionInTar, symbolsInTar, gunzipBounded, countTarEntries, ArchiveTooLarge, MAX_TAR_ENTRIES } from "./readme.ts";
 import { renderNurldoc, symbolsIndex } from "./nurldoc.ts";
+import { SPONSOR_LOGOS } from "./sponsors.ts";
 
 export interface Env {
   REG_BUCKET: R2Bucket;
@@ -690,6 +691,14 @@ const PAGE_STYLE =
   `.site-head nav a{color:var(--muted);white-space:nowrap}.site-head nav a:hover{color:var(--link)}` +
   `.site-head .wm{white-space:nowrap}` +
   `@media (max-width:30rem){.site-head nav{gap:.7rem;font-size:.8rem}.site-head nav a.ext{display:none}}` +
+  `.sponsor{display:inline-flex;align-items:center;gap:.45rem;font-size:.75rem;color:var(--muted);` +
+    `white-space:nowrap;text-decoration:none}` +
+  `.sponsor:hover{color:var(--fg);text-decoration:none}` +
+  `.sponsor img{height:16px;width:auto;display:block}` +
+  `.site-head .sponsor{padding:.2rem .7rem;border:1px solid var(--line);border-radius:999px;margin-right:.6rem}` +
+  `.site-head .sponsor:hover{border-color:var(--accent)}` +
+  `@media (max-width:44rem){.site-head .sponsor{display:none}}` +
+  `footer .sponsor{margin-top:.9rem;font-size:.85rem}footer .sponsor img{height:20px}` +
   `.search{display:flex;gap:.5rem;margin:1rem 0 .6rem}` +
   `.search input{flex:1;font:inherit;padding:.6rem .85rem;border:1px solid var(--line);border-radius:8px;` +
     `background:var(--bg);color:var(--fg)}` +
@@ -740,6 +749,14 @@ const FAVICON_SVG =
   `  <path fill="#14b8a6" d="m 167.7729,75.4675 c -51.1151,0 -92.2685,41.1408 -92.2735,92.2559 l -0.012,120.9921 h 190.5137 l -80.957,-63.289 38.5371,-49.2989 126.041,98.5333 v -131.0938 h 91.7441 l 123.1563,152.4121 0.012,-128.209 c 0,-51.115 -41.1428,-92.2685 -92.2578,-92.2734 z"/>\n` +
   `</svg>\n`;
 
+// "Sponsored by CodeRabbit" — the light/dark logo follows the page's
+// prefers-color-scheme palette (see PAGE_STYLE).
+const SPONSOR_BADGE =
+  `<a class="sponsor" href="https://www.coderabbit.ai" target="_blank" rel="sponsored noopener" ` +
+    `title="NURL development is sponsored by CodeRabbit">Sponsored by ` +
+    `<picture><source srcset="/sponsors/coderabbit-white.svg" media="(prefers-color-scheme: dark)">` +
+    `<img src="/sponsors/coderabbit.svg" alt="CodeRabbit"></picture></a>`;
+
 // Branded header injected on every registry page.
 const SITE_HEAD =
   `<header class="site-head">` +
@@ -748,13 +765,15 @@ const SITE_HEAD =
       `<span class="wm">NURL <b>registry</b></span>` +
     `</a>` +
     `<span class="spacer"></span>` +
+    SPONSOR_BADGE +
     `<nav><a href="/">Packages</a><a href="/login">Publish</a>` +
       `<a class=ext href="https://nurl-lang.org/">nurl-lang.org</a></nav>` +
   `</header>`;
 
 const SITE_FOOT =
   `<footer>NURL package registry · <a href="/sitemap.xml">sitemap</a> · ` +
-    `<a href="/api/v1/catalog">catalog JSON</a> · <a href="https://nurl-lang.org/">nurl-lang.org</a></footer>`;
+    `<a href="/api/v1/catalog">catalog JSON</a> · <a href="https://nurl-lang.org/">nurl-lang.org</a>` +
+    `<div>${SPONSOR_BADGE}</div></footer>`;
 
 // The public origin every absolute URL (canonical, og:url, sitemap) is
 // built on — REGISTRY_URL without its trailing slash.
@@ -1371,6 +1390,15 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/") return handleCatalog(url, env);
     if (path === "/favicon.svg" || path === "/favicon.ico") {
       return new Response(FAVICON_SVG, {
+        headers: {
+          "content-type": "image/svg+xml; charset=utf-8",
+          "cache-control": "public, max-age=86400",
+        },
+      });
+    }
+    const sponsorLogo = SPONSOR_LOGOS[path];
+    if (sponsorLogo) {
+      return new Response(sponsorLogo, {
         headers: {
           "content-type": "image/svg+xml; charset=utf-8",
           "cache-control": "public, max-age=86400",

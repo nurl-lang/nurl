@@ -33,6 +33,13 @@
   }
   header h1 { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: .02em; }
   header .spacer { flex: 1; }
+  a.sponsor {
+    display: inline-flex; align-items: center; gap: .45rem; text-decoration: none;
+    padding: .15rem .6rem; border: 1px solid var(--border); border-radius: 999px;
+    font-size: .72rem; color: var(--fg-dim); white-space: nowrap;
+  }
+  a.sponsor img { height: 14px; width: auto; display: block; }
+  a.sponsor:hover { color: var(--fg); border-color: #3a4150; }
   header a { color: var(--fg-dim); text-decoration: none; font-size: .85rem; margin-left: .75rem; }
   header a:hover { color: var(--fg); }
   .status-pill {
@@ -180,6 +187,9 @@
     <button id="download" type="button" disabled>Download .wasm</button>
     <div class="spacer"></div>
     <span id="buildinfo" class="info"></span>
+    <a class="sponsor" href="https://www.coderabbit.ai" target="_blank" rel="sponsored noopener" title="NURL development is sponsored by CodeRabbit">
+      Sponsored by <img src="/static/coderabbit-white.svg" alt="CodeRabbit" />
+    </a>
   </div>
 
   <section class="pane">
