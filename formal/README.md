@@ -93,8 +93,12 @@ formal/
                    C/Caps3.lean, on A2/Reach.lean and A3/Reach.lean)
   B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`, B10: library-boundary summary refinements `B/Summaries.lean` + generated `B/SUMMARIES.md`)
   D.lean, D/       phase D: LLVM drop-path validation (D2: `D/Drops.lean` single-path model; D3: `D/Path.lean` CFG + panic-journal + read/sink/borrow checker `D.checkCFGs_sound`; D4: `D/Tie.lean` tie to A2's frame/scope-end/panic semantics)
-  check.sh         builds the proof and checks it has no sorry and no new axiom
-  lean-toolchain, lakefile.toml, A1.lean, A2.lean, A3.lean, Check.lean
+  check.sh         builds the proof and checks it is complete: the kernel replays every
+                   declaration, and the gate asks Lean which axioms the proof rests on
+  Check.lean, Gate.lean   the gate: every constant of the six libraries and everything it
+                   reaches rests on Lean's three standard axioms (no hand-kept list)
+  gate_tests/      scratch libraries the gate must refuse (run.sh, run by check.sh)
+  lean-toolchain, lakefile.toml, A1.lean, A2.lean, A3.lean
   A1/              the A1 proof (Lean 4, core library only)
   A2/              the A2 proof, same layout, plus the modules below
   A3/              the A3 proof (threads and data-race freedom: `A3.claim_full`, `A3.claim_made_full`; `DESIGN.md`)
@@ -108,6 +112,41 @@ way. A certificate's Lean check is a module too, and loads formal/'s
 definitions and theorem statements but not their proofs (each is checked
 when formal/ builds); a file that is not a module, such as `Check.lean`,
 loads everything.
+
+**The gate** (`check.sh`, AGORA-1070). "No `sorry`, no new axiom" is checked
+by Lean, not by reading text. After the build, `leanchecker` replays every
+declaration of every module through the kernel, so nothing is in the
+environment that the kernel did not check (a declaration added with the
+kernel's check switched off rests on no axiom, and only a replay finds it).
+Then `Check.lean`'s `#formal_gate A1 A2 A3 B C D` (`Gate.lean`) walks the
+environment: every constant of the six libraries, and everything it reaches,
+must rest on `propext`, `Classical.choice` and `Quot.sound` only, or the
+command fails and names the constants. An admitted step, a `native_decide`
+and an axiom of the proof's own are all axioms there, whatever their names
+and however Lean would print them. The walk starts from every declaration
+each module stored: Lean keeps one body of two theorems with one name and
+one statement, and the other is read too. The gate also fails if a source
+file of the libraries is imported by nothing, if a module of the proof
+imports anything but the proof, or if a declaration of the proof is
+`unsafe`, `partial` or `opaque` (the replay skips those; the compiler's own
+`_unsafe_rec` twin of a recursive definition, which no theorem can name, is
+not the proof's). There is no list of theorems to keep: a
+theorem is checked because it is in the environment. `check.sh` keeps a word
+list over the sources as a second opinion, and runs the gate's own tests
+(`gate_tests/`): scratch libraries with a `native_decide`, an axiom whose
+printed list Lean breaks over several lines, a `sorry`, an unimported file, a
+foreign import and an unchecked declaration, each of which must be refused.
+
+What these documents say of the proof is part of the gate
+(`#formal_docs`, in `Check.lean`): every name cited here, in `CLAIM.md`,
+`RULES.md`, `BLUEPRINT.md` and the change rows (`rules/`) with its library's
+prefix, such as `A2.memory_safe`, is a constant, a namespace or a module of
+the proof, and every paragraph of a `lean` code block is text of the
+sources, white space aside. A theorem renamed, or a definition that gained
+an argument, fails the gate until the documents follow. A name written
+without its library (`touch_seen`) is not checked; write the prefix where
+the citation matters. A pattern (`A2.no_leak_*`) or a path is skipped, and
+a block that is not the sources' text is not a `lean` block.
 
 ### A1 — the modules
 
@@ -161,7 +200,7 @@ The same modules under `A2/`, extended, and:
 | `Layout` | Agora #879: a tree's addresses are its nodes' control blocks and buffers (`ctls_datas_perm`), and the control block of a node of any tree the store owns, a slot's or a block's payload, is not the buffer of a node of any tree it owns (`ctl_ne_data`, from `HeapOK` and `BlkOwn`): the fact nurlc's `nurl vec ctl` / `nurl vec elem` TBAA tags assert |
 
 The theorems, `A2.memory_safe`, `A2.soundness`, `A2.no_leak_end` and
-`A2.no_leak_panic` (`check.sh` prints the axioms of each).
+`A2.no_leak_panic` (`check.sh`'s gate checks the axioms of each, as of every constant of the proof).
 
 An `inout` parameter may have any owning type — a `Vec`, a struct, an
 enum, a closure (`paramOK`, `FnOK`) — and a field of a struct is replaced
@@ -266,7 +305,7 @@ thread's bindings. No A2 rule is copied.
 | `Fresh`, `BorFree`, `Owned`, `Keep` | what one step does to the address space: it allocates only fresh addresses; borrowed slots hold no address; owned trees hold only owned or fresh addresses; another part is left as it was |
 | `Restrict`, `Lift` | the frame lemmas: a step on the shared address space is a step on the thread's own part (`Step.restrict`), and back (`Step.lift`) |
 | `Nid`, `Ghost`, `Thread` | A2's per-thread facts (`ThreadOK`) survive a later `nid` and a remembered store with more addresses live; A2's preservation, progress and no-leak as facts of one thread on its part |
-| `Touch` | every address a thread's next step touches is in one of its own trees (`touch_owned`; a `sat` through a live view by its typing) |
+| `Touch` | every address a thread's next step touches is in one of its own trees, or is a payload address its values reach, which it only reads (`A3.touch_seen`; a `sat` through a live view by its typing) |
 | `Config`, `Pres`, `SpawnPres`, `Assemble` | the configuration invariant (`CInv`: disjoint parts, A2's facts on each), its start, and that every step keeps it; `RaceFree` and `NoLeak` from it |
 | `SpawnOld`, `SpawnNew` | a spawn: the spawner's side is the A2 run of `letv x (.var a) .skip; …; letv x 0 k` (the moved trees leave its part), and the new thread runs the body with its parameters' trees as its part |
 | `Cell` | A3.5: confinement of library handles (`CellInv`: no two threads hold a share of one cell), kept by every step and by a spawn through `SendCheck`; no `CellRace` |
@@ -283,7 +322,7 @@ thread's bindings. No A2 rule is copied.
 | `ClaimFull` | Agora #818, the stated claim: `A3.claim_full : A3.ClaimFull`, `A3.claim` with race freedom adequate for cells (`CellAdequate`: every check-out of a cell's block is a `CellOp` of its thread, `reach_frame_cellOp`), and `A3.claim_made_full` (`A3.claim_made` with it, on every make's run too, `made_safe_full`). Stated beside `Claim`, not in its place, because `reach_frame_cellOp` builds on `Reap`, `Make` and the witnesses, which use `A3.claim` |
 | `Mark`, `Reap` | Agora #755 item 1: the configuration's marking sweep (`Cfg.sweepD`, from every thread's slots and the globals) and the stepping thread's reaps (`CSettle`) that end `TStep.thread`; the parts, the invariant and race freedom over them (`CInv.thread_of`, `CInv.raceFree`); the reaps can always be taken and end (`reach_thread_total`); the thread that drops the last share reaps the payload (`TStep.last_drop_reaps`, since Agora #831 of a block cut off from the roots, `Cfg.sweepD_marks_cut`, so also where an unswept view still refers to it; `arcDtor_reaps`, `arcVecDtor_reaps`, `lockDtor_reaps`, `lockVecDtor_reaps`; `chanDtor_reaps` in `ChanDtorWitness`) |
 
-The theorems, `A3.claim_full` and `A3.claim_made_full` (`check.sh` prints their axioms): a program A2
+The theorems, `A3.claim_full` and `A3.claim_made_full` (their axioms checked by `check.sh`'s gate): a program A2
 types, whose spawned functions take only `sink` parameters of view-free
 types, is memory-safe, race-free and leak-free on every interleaving, and
 its race freedom is adequate for cells: every check-out of a cell's block is
@@ -294,7 +333,7 @@ library handle's state are a race, which there is none of:
 def ClaimFull : Prop :=
   ∀ (P : Prog) (spawn : Nat → Bool) (G : Globs) (s : Stmt) (Δ : Ctx) (nv : Nat),
     ProgOK P → ProgCodes P → SpawnOK P spawn → GlobsOK P G →
-    StmtT P (fun _ => none) [] s Δ → s.src = true → s.codesOK P → (∀ v ∈ s.vars, v < nv) →
+    StmtT P .none (fun _ => none) [] s Δ → s.src = true → s.codesOK P → (∀ v ∈ s.vars, v < nv) →
     MemorySafe P spawn (Cfg.start G s nv) ∧ RaceFree P spawn (Cfg.start G s nv) ∧
       NoLeak P spawn (Cfg.start G s nv) ∧ CellAdequate P spawn (Cfg.start G s nv)
 ```

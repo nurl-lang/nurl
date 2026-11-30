@@ -1159,7 +1159,7 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
   Outside stay the channel and thread programs (A3) and nothing else. The
   selftest's tamper bundle, a program outside the subset, is a channel
   program now (`chan_int_sent_and_received`), and its outside-the-subset
-  check names that one. `elab_dtor` (formal/Check.lean) builds
+  check names that one. `elab_dtor` (formal/C/ElabWitness.lean) builds
   `destructor_frame_left_by_an_early_return`'s term in the kernel.
 - **Parity** (`tools/ncore/elab_parity.sh`, 10 new fixtures in
   `tools/ncore/elab/`, `dtor_*`: a destructor binding moved into another,
@@ -1261,7 +1261,7 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
   34). Outside stay the 4 thread programs (A3) and nothing else; the
   selftest's tamper bundle, a program outside the subset, is a thread
   program now (`thread_spawned_with_a_number_capture`). `elab_chan`
-  (formal/Check.lean) builds `chan_int_sent_and_received`'s term in the
+  (formal/C/ElabWitness.lean) builds `chan_int_sent_and_received`'s term in the
   kernel, a library type's `d` line in its IR.
 - **Parity** (`tools/ncore/elab_parity.sh`, 7 new fixtures in
   `tools/ncore/elab/`, `chan_*`: a channel of `Vec`s, a receive that does
@@ -1360,7 +1360,7 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
   subset now (58 at step 9): the 4 thread programs. The 2 the checker
   accepts get Elab.lean, 36 bundles in all (the selftest requires exactly
   these 36, and that no accepted certify program keeps the translator's
-  term). `elab_thread` (formal/Check.lean) builds
+  term). `elab_thread` (formal/C/ElabWitness.lean) builds
   `thread_spawned_with_a_number_capture`'s term in the kernel.
 - **Parity** (`tools/ncore/elab_parity.sh`, 5 new fixtures in
   `tools/ncore/elab/`, `thread_*`: two closure codes spawned and joined (two

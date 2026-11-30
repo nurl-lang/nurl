@@ -186,3 +186,8 @@ webdocs/lib/release-facts.generated.ts
 
 # compiler/tests/net_sendfile writes these to its working directory when run by hand
 nurl_net_sendfile.*
+
+# The proof gate's scratch package (formal/gate_tests/run.sh): its build and the
+# manifest lake writes for it.
+formal/gate_tests/.lake/
+formal/gate_tests/lake-manifest.json

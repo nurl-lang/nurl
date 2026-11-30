@@ -617,6 +617,25 @@ deletes the old group branches. The first job of each new group's run
 cancels the queue runs whose branch is gone, so they stop holding
 runners.
 
+**The proof and the certificates in the queue** (AGORA-1070).
+`formal.yml` and `certify.yml` start for every pull request and every
+queue group. Their first job reads the diff (`tools/ci_touches.py`) and
+the expensive jobs run only for a change that touches `formal/` or the
+certificate chain; a diff that cannot be read counts as touching it.
+Each workflow ends in a job that always reports: **`formal gate`** and
+**`certify gate`**. A gate passes when its jobs passed, or when the
+change does not touch them, and fails on anything else (a failed, a
+cancelled or a wrongly skipped job). These two are the contexts for
+`main`'s required status checks, beside `ci.yml`'s three. Until they are
+required, a pull request that changes only `formal/` can still merge
+with its proof red or running: `ci.yml`'s required jobs are skipped for
+it, and a skipped check counts as passed. A push to `main` whose commit
+the queue already proved or certified (a `merge_group` run of the same
+sha that passed, and whose proof or certify jobs themselves passed: a
+run that skipped them proves nothing) runs neither again. A change to
+the classifier, its controls or the workflow itself always counts as
+touching: they are read from the checkout they judge.
+
 **Squashing a branch** (Agora #652). Squash onto the branch's merge-base
 with `main`, never onto `main`'s tip:
 
@@ -640,7 +659,7 @@ request body, one entry per undone commit.
 | build + bootstrap fixed point + test corpus | `build.sh` on Linux x86_64 — stage1 ≡ stage2 byte-identical IR, then the snapshot test suite. Stage 2 — the compiler the tree builds compiling `compiler/nurlc.nu` — must print no warning: nurlc's own lints apply to its source, and the build fails there with the warning shown (the same compile `tools/tests/test_lsp_toolchain.py` requires to be silent) |
 | the change undoes no commit already on main | `tools/check_pr_reverts.py`, on a pull request — no commit among `main`'s last 200 is undone with nothing of it kept (a file it added gone again, a file it changed byte-identical to an older `main` version) unless the pull request body says `reverts:`; part of the required check above |
 | soundness hole probes | `tools/fuzz/holes/check.sh` — every soundness probe is rejected or run clean under sanitizers |
-| formal soundness proof (Lean 4) | [`formal.yml`](../.github/workflows/formal.yml), when `formal/` changes: `formal/check.sh` builds the A1, A2 and A3 proofs (`A1.memory_safe`, `A2.memory_safe`, `A2.no_leak_end`, `A3.claim`, `A3.claim_made`, and the claim in full, `A3.claim_full`, `A3.claim_made_full`) and fails on a `sorry` or an axiom beyond Lean's standard ones |
+| formal soundness proof (Lean 4) | [`formal.yml`](../.github/workflows/formal.yml), for a change that touches `formal/`: `formal/check.sh` builds the proofs of A1, A2, A3, B, C and D (`A1.memory_safe`, `A2.memory_safe`, `A2.no_leak_end`, `A3.claim`, `A3.claim_made`, and the claim in full, `A3.claim_full`, `A3.claim_made_full`, among them), replays every declaration through the kernel, and fails unless every constant of the six libraries rests on Lean's three standard axioms only (`#formal_gate`: a `sorry`, a `native_decide` and an axiom of the proof's own all fail it). The job `formal gate` reports for every change |
 | diagnostic coverage, anchor & type-spelling gates | `tools/check_diag_coverage.sh`, `tools/check_diag_anchor.sh` and `tools/check_diag_nurl_types.sh` — every compiler diagnostic is exercised by a test, points at the right token, and names types as NURL spells them (no lowered LLVM types in a golden) |
 | self-compile peak-RSS gate | `tools/memgate.sh` — compiling the compiler must stay under the memory budget |
 | self-compile leak gate | `tools/leakgate.sh` — `nurlc compiler/nurlc.nu` must leak nothing under LSan; runs when `compiler/nurlc.nu` changes |

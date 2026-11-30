@@ -2066,9 +2066,9 @@ def splitScan (src : Nat → Bool) (iw vw : W) (pw : List Nat) :
 
 /-- A `: ~` cursor given a value of its own, `assign vY use vT`
     (`__split_ok`): T a temporary, Y a cursor of a `Vec` or a `String`
-    bound once, `let Y use vZ` (Z a parameter or a mutable binding), in the
-    same list as this `assign` and before it, and given no other value.
-    From the `assign` on, nurlc's Y owns what it was given and lends what it
+    bound once, `let Y use vZ` (Z a parameter or a mutable binding, or, in a
+    closure's code, a capture), in the same list as this `assign` and
+    before it, and given no other value. From the `assign` on, nurlc's Y owns what it was given and lends what it
     was over no more: the rest of the list reads a fresh A2 variable bound
     to the value, where A2's `assign` of an owner to a borrow has no rule.
     `more`: the `assign`'s words after its target. T, or none. -/
@@ -2084,8 +2084,10 @@ def splitS (c : Ctx) (y : Nat) (more : List W) : Option Nat :=
           | some (_, 1, fl, irty) =>
             if !bitB fl 0 || !(startsW irty vecTyB || irty == kString) then none
             else
+              -- (AGORA-1054: or, in a closure's code, a capture, read as a
+              -- parameter it does not take)
               let src := fun z => match lastVar c.rvars z with
-                | some (_, kz, fz, _) => paramOrCursor c z kz fz
+                | some (_, kz, fz, _) => paramOrCursor c z kz fz || (c.vmap.isSome && kz == 3)
                 | none => false
               match splitScan src (idW y) (varW y) (placeW y) c.body 0 none none with
               | some (lk, la) =>

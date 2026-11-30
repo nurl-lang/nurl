@@ -18,10 +18,10 @@ on:
     branches: [main]
   # The merge queue (Agora #136): main's ruleset can require the queue,
   # which tests main + the queued PRs together and merges exactly the
-  # commit it tested. The required checks (build + corpus, FreeBSD,
-  # ASan + UBSan) all live in this workflow, so this is the only
-  # workflow that has to answer a merge_group event. A group always runs
-  # everything (see `changes`).
+  # commit it tested. This workflow's required checks are build + corpus,
+  # FreeBSD and ASan + UBSan. formal.yml and certify.yml answer the event
+  # too, each with a gate job of its own to require (AGORA-1070). A group
+  # always runs everything here (see `changes`).
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -283,7 +283,7 @@ jobs:
           diff <(python3 tools/fuzz/holes/map.py) <(sh tools/fuzz/holes/map.sh)
       - name: changelog fragments are well formed; [Unreleased] holds none
         run: python3 tools/changelog.py check
-      - name: formal/rules/ row files are well formed (the RULES.md table is written at release)
+      - name: formal/rules/ row files are well formed and cite names the proof holds (the RULES.md table is written at release)
         run: python3 tools/formal_rules.py --lint
       # release.yml runs open_list.py --check on the tag; a malformed file
       # (a rename that kept its old `**agora #N:` line) must fail the PR

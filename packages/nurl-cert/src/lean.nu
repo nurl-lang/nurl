@@ -362,10 +362,16 @@ $ `stdlib/ext/json.nu`
 
 // One of Lean's messages (`lean --json`: one object a line) as the text
 // the readers below take: an error or a warning as `<file>:<line>:<col>:
-// <severity>: <text>`, the rest (`#print axioms`) as its text.
-@ __lt_msg_text s file i line i col s sev s data → String {
+// <severity>: <text>`, the rest (`#print axioms`) as its text. A message
+// that is no error is one line of the log, whole (`__lt_one_line`): Lean
+// breaks a list of axioms too long for 120 columns after every comma, and
+// a reader that took the message by its first line read the list as its
+// first axiom (AGORA-1070). An error keeps its lines, for the person who
+// reads it; a log that holds one proves no claim.
+@ cert_lean_msg_text s file i line i col s sev s data → String {
     : String o ( string_new )
-    ? | ( nc_is_s sev `error` ) ( nc_is_s sev `warning` ) {
+    : b err ( nc_is_s sev `error` )
+    ? | err ( nc_is_s sev `warning` ) {
         ( string_push_str o file )
         ( string_push_str o `:` )
         ( string_push_int o line )
@@ -375,8 +381,33 @@ $ `stdlib/ext/json.nu`
         ( string_push_str o sev )
         ( string_push_str o `: ` )
     } {}
-    ( string_push_str o data )
+    ? err { ( string_push_str o data ) } { ( string_push_str o ( string_data ( __lt_one_line data ) ) ) }
     ( string_push_char o 10 )
+    ^ o
+}
+
+// `data` on one line: each line break, with the blanks around it, is one
+// space.
+@ __lt_one_line s data → String {
+    : String d ( string_from data )
+    : ( Slice u ) t ( slice_of_str data )
+    : i n ( slice_len [u] t )
+    : String o ( string_new )
+    : ~ i k 0
+    : ~ i from 0
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ? | == c 10 == c 13 {
+            // (the blanks before the break go too)
+            : ~ i e k
+            ~ & > e from == ( slice_byte t - e 1 ) 32 { = e - e 1 }
+            ( string_push_str o ( string_data ( string_substr d from - e from ) ) )
+            ~ & < k n | | == ( slice_byte t k ) 10 == ( slice_byte t k ) 13 == ( slice_byte t k ) 32 { = k + k 1 }
+            ? < k n { ( string_push_char o 32 ) } {}
+            = from k
+        } { = k + k 1 }
+    }
+    ( string_push_str o ( string_data ( string_substr d from - n from ) ) )
     ^ o
 }
 
@@ -564,7 +595,7 @@ $ `stdlib/ext/json.nu`
                     ?? line {
                         T ln → {
                             ? & ( string_eq file all ) | ( nc_is_s ( string_data sev ) `error` ) | ( nc_is_s ( string_data sev ) `warning` ) ( nc_is_s ( string_data sev ) `information` ) {
-                                : String mt ( __lt_msg_text ( string_data file ) ln col ( string_data sev ) ( string_data data ) )
+                                : String mt ( cert_lean_msg_text ( string_data file ) ln col ( string_data sev ) ( string_data data ) )
                                 ? & has_drops >= ln dstart {
                                     ( string_push_str dlog ( string_data mt ) )
                                 } {
@@ -734,7 +765,13 @@ theorem refuted : C.certOK2B P entry 1 = false := by decide +kernel
 }
 
 // The axioms `#print axioms` lists for `name`, comma-separated as Lean
-// prints them ("" for none), or none when the name is not reported.
+// prints them ("" for none), or none when the log does not report the
+// name in exactly one of Lean's two forms: `'<name>' does not depend on
+// any axioms`, or `'<name>' depends on axioms: [<list>]` with the list
+// closed by the line's last character. Each report is a whole message
+// (`cert_lean_msg_text`), so the list is all of it. Fail closed (AGORA-1070):
+// a report in any other form, or two reports of the name that differ, is
+// no report, and the claim stays `open`.
 @ cert_lean_axioms String log s name → ?String {
     : ( Vec String ) ls ( nc_lines ( string_data log ) )
     : String head ( string_from `'` )
@@ -747,18 +784,22 @@ theorem refuted : C.certOK2B P entry 1 = false := by decide +kernel
     ( string_push_str phead name )
     ( string_push_str phead `' ` )
     : i n ( vec_len [String] ls )
+    : ~ ? String found @ ?String { F }
+    : ~ b bad F
     : ~ i k 0
     ~ < k n {
         ?? ( vec_get [String] ls k ) {
             T l → {
-                ? | ( string_starts_with l ( string_data head ) ) ( string_starts_with l ( string_data phead ) ) {
-                    ? ( string_contains l `does not depend on any axioms` ) { ^ @ ?String { T ( string_new ) } } {}
-                    ?? ( string_index_of l `[` ) {
-                        T a → {
-                            : i z - ( string_len l ) 1
-                            ? > z a { ^ @ ?String { T ( string_substr l + a 1 - - z a 1 ) } } {}
+                : i h ? ( string_starts_with l ( string_data head ) ) ( string_len head ) ? ( string_starts_with l ( string_data phead ) ) ( string_len phead ) 0
+                ? > h 0 {
+                    ?? ( __la_report ( string_substr l h - ( string_len l ) h ) ) {
+                        T ax → {
+                            ?? found {
+                                T was → { ? ! ( string_eq was ax ) { = bad T } {} }
+                                F → { = found @ ?String { T ax } }
+                            }
                         }
-                        F → {}
+                        F → { = bad T }
                     }
                 } {}
             }
@@ -766,7 +807,23 @@ theorem refuted : C.certOK2B P entry 1 = false := by decide +kernel
         }
         = k + k 1
     }
-    ^ @ ?String { F }
+    ? bad { ^ @ ?String { F } } {}
+    ^ found
+}
+
+// What a report says after the name: the list's text ("" for no axioms),
+// or none when it is neither of Lean's two forms.
+@ __la_report String rest → ?String {
+    ? ( nc_is_s ( string_data rest ) `does not depend on any axioms` ) { ^ @ ?String { T ( string_new ) } } {}
+    : s open `depends on axioms: [`
+    : i a ( nurl_str_len open )
+    : i z ( string_len rest )
+    ? | | ! ( string_starts_with rest open ) ! ( string_ends_with rest `]` ) <= z a { ^ @ ?String { F } } {}
+    : String inner ( string_substr rest a - - z a 1 )
+    // (a name with a bracket in it, which only `«…»` can spell, is no list
+    // this reader takes apart)
+    ? | ( string_contains inner `[` ) ( string_contains inner `]` ) { ^ @ ?String { F } } {}
+    ^ @ ?String { T inner }
 }
 
 // The axioms as a list.
@@ -800,10 +857,13 @@ theorem refuted : C.certOK2B P entry 1 = false := by decide +kernel
     ^ T
 }
 
-// A claim's status from its axioms: `proved` when it rests on the three
-// standard axioms only; under `fast`, `validated` when the rest is the
-// compiled-code axioms `native_decide` makes (and nothing else); otherwise
-// `open` — never more than the axioms allow.
+// A claim's status from its axioms, never more than the axioms allow.
+// `kernel`: `proved` when it rests on the three standard axioms only.
+// `fast`: `validated` when the rest is the compiled-code axioms
+// `native_decide` makes, and at least one of them is there: the profile
+// decides by compiled code, so a list that names none is not the list of
+// that proof (AGORA-1070: a list cut at its first line read so). Otherwise
+// `open`.
 @ __la_native s a → b {
     ^ | != 0 ( nurl_str_eq a `Lean.ofReduceBool` ) ( string_contains ( string_from a ) `._native.native_decide.ax_` )
 }
@@ -812,20 +872,21 @@ theorem refuted : C.certOK2B P entry 1 = false := by decide +kernel
     : i n ( vec_len [String] axioms )
     : ~ b std T
     : ~ b nat T
+    : ~ b some_nat F
     : ~ i k 0
     ~ < k n {
         ?? ( vec_get [String] axioms k ) {
             T a → {
                 ? ! ( cert_std_axiom ( string_data a ) ) {
                     = std F
-                    ? ! ( __la_native ( string_data a ) ) { = nat F } {}
+                    ? ( __la_native ( string_data a ) ) { = some_nat T } { = nat F }
                 } {}
             }
             F _ → {}
         }
         = k + k 1
     }
-    ? std { ? != 0 ( nurl_str_eq prof `kernel` ) { ^ `proved` } { ^ `validated` } } {}
-    ? & nat != 0 ( nurl_str_eq prof `fast` ) { ^ `validated` } {}
+    ? != 0 ( nurl_str_eq prof `kernel` ) { ^ ? std `proved` `open` } {}
+    ? & & nat some_nat != 0 ( nurl_str_eq prof `fast` ) { ^ `validated` } {}
     ^ `open`
 }

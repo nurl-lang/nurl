@@ -34,7 +34,7 @@ inductive Val where
   | node (t : Ty) (c d : Nat) (es : List Val)   -- `t`: the element type (ghost)
   | href (c : Nat)
   | view (d off len : Nat)
-deriving Repr, Inhabited
+deriving Inhabited
 
 /-- A binding's storage: whether it owns its value (it is dropped at the end
     of the scope), and the value, if it holds one (the drop flag). -/

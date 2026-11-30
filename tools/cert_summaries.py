@@ -3,8 +3,9 @@
 
 Development tooling (not on any end-user path):
   * parses B.summaryTable directly from formal/B/Summaries.lean (single source of truth);
-  * verifies every `proved` row names a theorem defined in formal/B/Summaries.lean and
-    checked via `#print axioms` in formal/Check.lean;
+  * verifies every `proved` row names a theorem defined in formal/B/Summaries.lean (the
+    gate, formal/Check.lean's `#formal_gate`, checks the axioms of every constant of the
+    proof, and that each such name is a theorem);
   * scans tools/ncore/certify/*.nu and examples/**/*.nu with `nurlc --emit-core` to count
     how many programs use each library summary row;
   * writes formal/B/SUMMARIES.md (or with --check verifies it is up to date).
@@ -23,7 +24,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SUMMARIES_LEAN = ROOT / "formal" / "B" / "Summaries.lean"
-CHECK_LEAN = ROOT / "formal" / "Check.lean"
 ELAB_LEAN = ROOT / "formal" / "C" / "Elab.lean"
 OUT_MD = ROOT / "formal" / "B" / "SUMMARIES.md"
 
@@ -130,11 +130,13 @@ def parse_summary_table(text: str) -> list[Row]:
     return rows
 
 
-def verify_lean_backing(rows: list[Row], summaries_text: str, check_text: str) -> None:
+def verify_lean_backing(rows: list[Row], summaries_text: str) -> None:
+    """A `proved` row names a theorem of B/Summaries.lean. That the theorem
+    rests on the standard axioms only is the gate's to say, for every
+    constant of the proof (formal/Check.lean's `#formal_gate`, AGORA-1070),
+    and formal/Check.lean checks in Lean that each such name is a theorem."""
     clean_summaries = strip_lean_comments(summaries_text)
-    clean_check = strip_lean_comments(check_text)
     defined_theorems = set(re.findall(r"^theorem\s+([A-Za-z0-9_]+)\b", clean_summaries, re.M))
-    checked_axioms = set(re.findall(r"^#print axioms\s+([A-Za-z0-9_.]+)\b", clean_check, re.M))
     seen: set[str] = set()
     for r in rows:
         if r.name in seen:
@@ -146,8 +148,6 @@ def verify_lean_backing(rows: list[Row], summaries_text: str, check_text: str) -
             short = r.theorem[2:]
             if short not in defined_theorems:
                 raise SystemExit(f"error: proved row `{r.name}` names `{r.theorem}`, not defined in B/Summaries.lean")
-            if r.theorem not in checked_axioms:
-                raise SystemExit(f"error: proved row `{r.name}` theorem `{r.theorem}` is missing `#print axioms` in formal/Check.lean")
 
 
 def match_row(callee: str, rows: list[Row]) -> str | None:
@@ -231,7 +231,7 @@ def render_md(
         "that every row names one.",
         "",
         f"- **Rows**: {len(rows)} total — **{proved_n} `proved`**, **{model_n} `model`**, **{assumed_n} `assumed`**.",
-        "- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (checked with `#print axioms` in `formal/Check.lean`) proves the Phase B operational model refines the A2/A3 summary.",
+        "- **`proved`**: a Lean theorem in `formal/B/Summaries.lean` (its axioms checked by the gate, `formal/Check.lean`'s `#formal_gate`, as every constant of the proof's are) proves the Phase B operational model refines the A2/A3 summary.",
         "- **`assumed`**: a C runtime, libc or OS primitive (or the library's thin wrapper over one) without a Phase B model; every certificate that uses it records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.",
         "",
         "| function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |",
@@ -254,9 +254,8 @@ def main() -> int:
     args = ap.parse_args()
 
     summaries_text = SUMMARIES_LEAN.read_text(encoding="utf-8")
-    check_text = CHECK_LEAN.read_text(encoding="utf-8")
     rows = parse_summary_table(summaries_text)
-    verify_lean_backing(rows, summaries_text, check_text)
+    verify_lean_backing(rows, summaries_text)
 
     cert_paths = glob.glob(str(ROOT / "tools" / "ncore" / "certify" / "*.nu"))
     ex_paths = glob.glob(str(ROOT / "examples" / "**" / "*.nu"), recursive=True)

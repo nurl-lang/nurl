@@ -442,6 +442,14 @@ prog.cert/
   Program.lean's or Claims.lean's. Output that cannot be placed (not one
   of Lean's messages, another file's, a message with no line, anything
   on stderr) counts as an error of the claims' part, so it fails closed.
+  A message is read whole. Lean breaks a list of axioms too long for 120
+  columns after every comma (the name of a `native_decide` axiom alone
+  makes it so), and a report counts only in one of Lean's two forms:
+  `'<name>' does not depend on any axioms`, or `'<name>' depends on
+  axioms: [<list>]`, the list closed by the message's end. A report in
+  any other form, or two reports of one name that differ, is no report,
+  and the claim is `open` (AGORA-1070: read by its first line, such a
+  list was its first axiom, `propext`).
   An error of the claims' part is an error or a refusal, as with the
   modules. An error of the Elab.lean part alone means only that
   `Cert.elab` is not proved (no Elab.lean; the translation row the
@@ -478,8 +486,9 @@ A claim's status is read off what Lean reports for it: the axioms
 `#print axioms` lists. It is never written down from what was intended.
 Under `kernel`, a claim is `proved` exactly when it rests on the three
 standard axioms. Under `fast`, it is `validated` when the rest is the
-axiom `native_decide` adds (`Cert.verdict._native.native_decide.ax_…`).
-Anything else is `open`.
+axiom `native_decide` adds (`Cert.verdict._native.native_decide.ax_…`),
+and that axiom is in the list: the profile decides by compiled code, so
+a list without it is not the list of that proof. Anything else is `open`.
 
 Each claim names its premises, which are ledger rows. A claim's effective
 status is the weakest on that chain. `M.safe proved` reads: proved for the
