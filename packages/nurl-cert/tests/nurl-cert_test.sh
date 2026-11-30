@@ -33,8 +33,11 @@
 #     again, in the ledger and the premises) verifies, as the weaker bundle
 #     it is. And every word of a core IR is a string literal
 #     Lean reads back as the word.
-#  3. The fast profile: a bundle whose claims are `validated`, with the
-#     compiled-code axiom listed, verifies.
+#  3. The fast profile: a bundle whose claims are `validated`, each with
+#     its compiled-code axiom in `claims[].axioms`, verifies; the same
+#     bundle with the lists cut at their first line does not.
+#  3a. The axiom reader, case by case (AGORA-1070, tests/axioms_unit.nu): a
+#     list Lean prints over several lines is read whole.
 #  3e. N.cap (AGORA-1013): every accepted certify program proves which of
 #     its functions a run can enter (Caps.lean, Cert.n_cap), every refused
 #     one leaves it open; seeded programs get exactly the classes their
@@ -777,10 +780,49 @@ else bad "a refusal Lean cannot explain (certify rc $rrc)"; tail -5 "$D/rout"; f
 
 echo "== 3. the fast profile"
 "$C" certify "$P/prog.nu" "${CA[@]}" --profile fast --out "$P/fast.cert" > "$TMP/f.out" 2>&1
-if grep -q "M.safe validated" "$TMP/f.out" && grep -q "native_decide" "$P/fast.cert/manifest.json" \
+# (the axiom is read where the manifest lists it, `claims[].axioms`, not off
+# the ledger row's wording: Lean prints this list over several lines, and a
+# reader that took its first line listed `propext` alone, AGORA-1070)
+fast_axioms() {
+    python3 - "$1" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+for c in m["claims"]:
+    if c["status"] == "validated":
+        nat = [a for a in c["axioms"] if "._native.native_decide.ax_" in a]
+        std = [a for a in c["axioms"] if a in ("propext", "Classical.choice", "Quot.sound")]
+        if not nat or len(nat) + len(std) != len(c["axioms"]):
+            sys.exit("%s is validated on %s" % (c["id"], c["axioms"]))
+if not any(c["status"] == "validated" for c in m["claims"]):
+    sys.exit("no claim is validated")
+PY
+}
+if grep -q "M.safe validated" "$TMP/f.out" && fast_axioms "$P/fast.cert/manifest.json" \
     && grep -q '"validated": [1-9]' "$P/fast.cert/manifest.json" && ! grep -q '"status": "proved"' "$P/fast.cert/manifest.json" \
-    && "$C" verify "$P/fast.cert" --formal "$ROOT/formal" > /dev/null 2>&1; then ok "fast: validated (claims and coverage), its axiom listed, verifies"
+    && "$C" verify "$P/fast.cert" --formal "$ROOT/formal" > /dev/null 2>&1; then ok "fast: validated (claims and coverage), each validated claim lists its compiled-code axiom, verifies"
 else bad "fast: validated, its axiom listed, verifies"; cat "$TMP/f.out"; fi
+# The list cut at its first line, as the manifest once held it: verify reads
+# Lean's whole list and refuses the manifest.
+rm -rf "$P/fast_cut.cert"; cp -r "$P/fast.cert" "$P/fast_cut.cert"
+python3 - "$P/fast_cut.cert/manifest.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+for c in m["claims"]:
+    if c["status"] == "validated": c["axioms"] = c["axioms"][:1]
+json.dump(m, open(sys.argv[1], "w"), indent=2)
+PY
+"$C" verify "$P/fast_cut.cert" --formal "$ROOT/formal" > "$TMP/fc.out" 2>&1; fcrc=$?
+if [ "$fcrc" = 1 ] && grep -q "FAIL.*M.safe.*axioms" "$TMP/fc.out"; then ok "fast: a manifest that lists the first line of Lean's axiom list does not verify"
+else bad "fast: a manifest with a cut axiom list (verify rc $fcrc)"; grep -v "^  ok" "$TMP/fc.out" | head -5; fi
+
+echo "== 3a. the axiom reader, case by case (AGORA-1070)"
+# A list Lean breaks over several lines ends `open` when it holds another
+# axiom, not `proved` by its first line; a report in no form of Lean's is no
+# report (tests/axioms_unit.nu).
+if ( cd packages/nurl-cert && build_prog tests/axioms_unit.nu "$TMP/axioms_unit" -O0 ) > "$TMP/au.build" 2>&1 \
+    && "$TMP/axioms_unit$EXE" > "$TMP/au.out" 2>&1 && ! grep -q "FAIL" "$TMP/au.out" && [ "$(grep -c '^  ok' "$TMP/au.out")" = 15 ]; then
+    ok "the axiom reader: a list over several lines is read whole (open, not proved, with another axiom in it); 15 cases"
+else bad "the axiom reader's cases"; tail -3 "$TMP/au.build"; grep -v "^  ok" "$TMP/au.out" | head; fi
 
 echo "== 3b. coverage, function by function (AGORA-1015)"
 # Two functions the translation does not cover (a raw pointer parameter),
