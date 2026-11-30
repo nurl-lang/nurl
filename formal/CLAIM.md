@@ -1277,7 +1277,10 @@ the LLVM / C11 memory model rather than redefining it.
   `D.checkCFG`. `D/Sim.lean` (AGORA-1079, step 2a) adds that a relation a
   step's operations leave survives the sweep and settling that end the
   step in `A2.Steps` (on a store with `A2.HeapOK`, when the sweep leaves
-  no orphan); it composes nothing either. So what
+  no orphan), and that past a scope's end the released slot is dead
+  (`FrameRelD`): every tie chains on past it (`tie_dead_lift`) and the
+  release leaves it dead in the state it returns (`tie_dead_drop`). It
+  composes nothing either. So what
   is proven is, separately: an accepted graph has no failing run in D's own
   event model; and canonical A2 steps correspond to canonical operation
   lists from a related state. That an accepted graph's runs are A2's frame

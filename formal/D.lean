@@ -51,4 +51,7 @@ public import D.Sim
   block's payload owns, which no owned tree holds (`A2.HeapOK.notPay`). With no orphan
   settling is the identity (`D.Tie.settle_of_noOrphan`), so a relation a step's D
   operations leave holds at the step's end (`D.Tie.frameRelR_step_end`,
-  `D.Tie.frameRelR_panic_end`). -/
+  `D.Tie.frameRelR_panic_end`). A slot past its scope's end is dead: `D.Tie.FrameRelD`
+  relates the state with the dead slots wiped, every tie chains on past a scope's end
+  (`D.Tie.tie_dead_lift`), and the release at a scope's end leaves the slot dead in the
+  state it returns (`D.Tie.tie_dead_drop`). -/
