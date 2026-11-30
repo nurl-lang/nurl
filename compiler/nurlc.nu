@@ -32549,21 +32549,11 @@ unsafe inline @ __in_len i a → i {
     ^ # i . lp 0
 }
 
-// Is the stored key `key` the `n`-byte name `name`? Asked once a chain
-// entry's full hash has matched. Every stored key is interned
-// (nurl_sym_def), so its length is the four bytes before it, except the
-// empty key, which is the literal `` and has no such word. So: lengths
-// first, then exactly `n` bytes of each, which reads nothing past either
-// string. strcmp read up to the first difference, and its cost depended
-// on where the linker put a literal key: one in the last 128 bytes of a
-// page took a byte-at-a-time path, so a change that added a literal could
-// slow every lookup of an unrelated key.
-unsafe inline @ __sym_key_eq s name i n s key → b {
-    : *u kq # *u key
-    ? == n 0 { ^ == # i . kq 0 0 } {}
-    ? == # i . kq 0 0 { ^ F } {}
-    ? != ( __in_len # i key ) n { ^ F } {}
-    ^ == 0 # i ( memcmp name key n )
+// The table's hash of an interned string, from its own bytes. Only a grow
+// asks for it: a probe tells entries apart by length, then bytes, so the
+// arena keeps the length (which the compare needs) and not the hash.
+unsafe inline @ __in_hash i a → i {
+    ^ & ( __sym_hash_n # s a ( __in_len a ) ) 2147483647
 }
 
 // Twice the slots, every string re-placed (open addressing, linear probe).
@@ -32577,11 +32567,7 @@ unsafe @ __in_grow → v {
         ~ < k g_in_cap {
             : i a . ot k
             ? != a 0 {
-                // The string's hash, from its own bytes and stored length.
-                // Only a grow needs it: a probe tells entries apart by
-                // length, then bytes, so the arena keeps the length (which
-                // the compare needs) and not the hash.
-                : ~ i j & & ( __sym_hash_n # s a ( __in_len a ) ) 2147483647 - ncap 1
+                : ~ i j & ( __in_hash a ) - ncap 1
                 ~ != . nt j 0 { = j & + j 1 - ncap 1 }
                 = . nt j a
             } {}
@@ -32908,7 +32894,7 @@ unsafe @ nurl_sym_def i h s name s type → v {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes0 idx ( __sym_key_eq name nl . names idx ) {
+            ? && == # i32 hn . hashes0 idx == 0 # i ( strcmp name . names idx ) {
                 ? == # i . depths idx dnow {
                     // (Most redefinitions reset a channel that is already
                     // empty, or store what it holds: nothing to copy.)
@@ -32952,8 +32938,7 @@ unsafe @ nurl_sym_get i h s name → s {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Walk this name's bucket chain newest-first. Entries are stored as
@@ -32962,7 +32947,7 @@ unsafe @ nurl_sym_get i h s name → s {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx )
+            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx )
             { ^ ( __sym_view t idx ) }
             { = cur # i . prev idx }
         }
@@ -33053,8 +33038,7 @@ unsafe @ nurl_sym_set_deep i h s name s value → v {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Same newest-first bucket walk as nurl_sym_get — the entry it would
@@ -33063,7 +33047,7 @@ unsafe @ nurl_sym_set_deep i h s name s value → v {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx )
+            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx )
             { ( __sym_put t idx value ( nurl_str_len value ) )
                 ^ v }
             { = cur # i . prev idx }
@@ -33117,8 +33101,7 @@ unsafe @ nurl_sym_append_word i h s name s word → v {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Same newest-first bucket walk as nurl_sym_set_deep, so the entry
@@ -33127,7 +33110,7 @@ unsafe @ nurl_sym_append_word i h s name s word → v {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx )
+            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx )
             { : *i32 lens # *i32 # s ( nurl_peek t 11 )
                 // The cached length is what keeps this O(1) in the list's
                 // size. Without it the strlen alone is O(L) per append,
@@ -33157,15 +33140,14 @@ unsafe @ __sym_find_here i h s name → i {
     : *i32 depths # *i32 # s ( nurl_peek t 5 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx ) {
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) {
             ? == # i . depths idx ( nurl_peek t 1 ) { ^ idx } {}
             ^ -1
         } {}
@@ -33184,15 +33166,14 @@ unsafe @ nurl_sym_len i h s name → i {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ 0 } {}
-        ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx ) { ^ ( __sym_vlen t types idx ) } {}
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ ( __sym_vlen t types idx ) } {}
         = cur # i . prev idx
     }
     0
@@ -33206,15 +33187,14 @@ unsafe @ nurl_sym_depth_of i h s name → i {
     : *i32 depths # *i32 # s ( nurl_peek t 5 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx ) { ^ # i . depths idx } {}
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ # i . depths idx } {}
         = cur # i . prev idx
     }
     ^ -1
@@ -33228,15 +33208,14 @@ unsafe @ nurl_sym_index_of i h s name → i {
     : *s names # *s # s ( nurl_peek t 3 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx ) { ^ idx } {}
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ idx } {}
         = cur # i . prev idx
     }
     ^ -1
@@ -33287,15 +33266,14 @@ unsafe @ nurl_sym_int i h s name → i {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx ) { ^ ( __sym_vint . types idx ) } {}
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ ( __sym_vint . types idx ) } {}
         = cur # i . prev idx
     }
     -1
@@ -33353,15 +33331,14 @@ unsafe @ nurl_sym_tail i h s name i off → s {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx ) {
+            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) {
                 : i vl ( __sym_vlen t types idx )
                 : i o ? > off vl vl ? < off 0 0 off
                 ^ # s ( nurl_strdup_n # s + # i # *u . types idx o - vl o )
@@ -33381,15 +33358,14 @@ unsafe @ nurl_sym_has_word i h s name s word → b {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ F } {}
-        ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx ) { ^ >= ( __str_word_at . types idx word ) 0 } {}
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ >= ( __str_word_at . types idx word ) 0 } {}
         = cur # i . prev idx
     }
     F
@@ -33408,15 +33384,14 @@ unsafe @ __sym_peek i h s name → s {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ `` } {}
-        ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx ) { ^ . types idx } {}
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ . types idx } {}
         = cur # i . prev idx
     }
     ^ ``
@@ -33457,15 +33432,14 @@ unsafe @ nurl_sym_word_index i h s name s word → i {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i nl ( nurl_str_len name )
-    : i hn ( __sym_hash_n name nl )
+    : i hn ( __sym_hash name )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx ( __sym_key_eq name nl . names idx ) { ^ ( str_word_index . types idx word ) } {}
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ ( str_word_index . types idx word ) } {}
         = cur # i . prev idx
     }
     -1
