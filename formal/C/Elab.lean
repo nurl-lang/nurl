@@ -2888,16 +2888,16 @@ def anyS (x0 : Option Nat) (rest : Stmt) : Stmt :=
   | some x => .letv x (.expr .any) rest
 
 /-- A length read (`vec_len`, `string_len`: `.len`). -/
-def lenP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) (str : Bool := false) :
+def lenP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
   match ops with
   | [o0] => if o0 == kC then M.fail else do
       let x ← xfS x0
       let (fp, y) ← rdF c o0
-      -- (AGORA-1054) a String held as a view, a lending capture: `slen`
-      let sl := str && (match (vref o0).bind c.vl with
-        | some (.slice _) => true
-        | _ => false)
+      -- (AGORA-1054) a buffer held as a view, a lending capture: `slen`
+      let sl := match vref o0 with
+        | some k => c.lv.contains k
+        | none => false
       pure (fp, .letv x (.expr (if sl then .slen y else .len y)) rest)
   | _ => M.fail
 
@@ -3065,7 +3065,7 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
 /-- The `string_…` calls (`intrP`). -/
 def intrStringP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
-  if fb == stringLenB then lenP c ops x0 rest true
+  if fb == stringLenB then lenP c ops x0 rest
   else if fb == stringFreeB then freeP c ops x0 rest
   else if fb == stringFromB then freshCopyP c ops x0 rest
   else if fb == stringDataB then viewP true c ops x0 rest
@@ -3365,7 +3365,7 @@ def sigmaOf : Option Ty → Option Nat
     (kind 0) the function does not take as `sink` (bit 2). nurlc's
     environment holds it as the parameter's handle (`__capture_lends`): a
     view. -/
-def lendCaps (prog : List CoreFn) : List (W × List Nat) :=
+def lendCaps (tops : List (List W)) (prog : List CoreFn) : List (W × List Nat) :=
   let obs : List (W × Nat × Bool) := prog.foldl (fun acc f => f.body.foldl (fun acc l =>
     match l with
     | kLet :: _ :: kClosure :: c :: rest =>
@@ -3381,8 +3381,13 @@ def lendCaps (prog : List CoreFn) : List (W × List Nat) :=
           if own && (kty == kString || kty == enc "%Vec__i64") then
             let lend := match caps[e.1]? with
               | some w => match vref w with
-                | some sid => (lastVar f.rvars sid).map (·.2.1) == some 0 &&
-                    !bitB ((lastVar f.rvars sid).map (·.2.2.1) |>.getD 0) 2
+                | some sid =>
+                  -- (its effective flags, `Ctx.flags` / `__vflags`: a `sink`
+                  -- the summary infers counts, review)
+                  let base := (lastVar f.rvars sid).map (·.2.2.1) |>.getD 0
+                  let eff := if sid < f.np && sinkP (sumOf tops f.name) sid && !bitB base 1 && !bitB base 2
+                    then base + 4 else base
+                  (lastVar f.rvars sid).map (·.2.1) == some 0 && !bitB eff 2
                 | none => false
               | none => false
             some (c, k, lend)
@@ -4507,7 +4512,7 @@ def elabLTA (ls : Lines) (A : List Nat) : Option (Bool × Prog × List Nat × St
       | k :: r => e.2.1.isEmpty && r.all fun x => (lastVar e.1.rvars x).map (·.2.2.2) == (lastVar e.1.rvars k).map (·.2.2.2)) then none
   let cc := litTys prog
   let cl : CloTab := ⟨prog.length, cloScanT tops dts (prog.zip (svs.zip tvs)) [], tops, dts, thr, spawned, tk, cc,
-    cuTab tops prog cc, lendCaps prog⟩
+    cuTab tops prog cc, lendCaps tops prog⟩
   -- (step 6: where the program has closures, the translator reads each
   -- function's variables in id order; `elabIR` reads them in the order of
   -- their `v` lines, and requires the two the same)

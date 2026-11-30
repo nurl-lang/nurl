@@ -1065,6 +1065,10 @@ $ `coreir.nu`
     ^ out
 }
 
+// Is variable `k` of the closure code being translated one of its
+// lending captures?
+@ __lend_var TlMod m inout TlSt t i k → b { ^ & == ( __vkind m . t p k ) 3 ( __lends_cap m . t p k ) }
+
 // Is capture `k` of closure code `q` a lending one (`__lend_caps`)?
 @ __lends_cap TlMod m i q i k → b { ^ & & >= q 0 < q ( vec_len [( Vec i )] . m lendcap ) ( __in ( vec_at [( Vec i )] . m lendcap q ) k ) }
 
@@ -2587,11 +2591,7 @@ $ `coreir.nu`
         : s sop ( __opw m t r off 3 n 0 )
         : i y \ ( __rd m t sop fpre )
         // (AGORA-1054: a String held as a view, a lending capture: `slen`)
-        : ~ b sl F
-        ? ( __vref sop ) {
-            : String svl \ ( __vlean m t ( __pint_from sop 1 ) )
-            = sl ( __sw ( string_data svl ) `(.slice` )
-        } {}
+        : b sl & & . t closure ( __vref sop ) ( __lend_var m t ( __pint_from sop 1 ) )
         ^ ( __ok ( __f4 `(.letv % (.expr (% %)) %)` ( string_data ( __ns x ) ) ? sl `.slen` `.len` ( string_data ( __ns y ) ) rest ) )
     } {}
     ? & ( __sw f `vec_new__` ) == n 0 {
@@ -2663,8 +2663,11 @@ $ `coreir.nu`
     } {}
     ? & & ( __sw f `vec_len__` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         = x ( __xf t x )
-        : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        ^ ( __ok ( __f3 `(.letv % (.expr (.len %)) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
+        : s vop ( __opw m t r off 3 n 0 )
+        : i y \ ( __rd m t vop fpre )
+        // (AGORA-1054: a Vec held as a view, a lending capture: `slen`)
+        : b vsl & & . t closure ( __vref vop ) ( __lend_var m t ( __pint_from vop 1 ) )
+        ^ ( __ok ( __f4 `(.letv % (.expr (% %)) %)` ( string_data ( __ns x ) ) ? vsl `.slen` `.len` ( string_data ( __ns y ) ) rest ) )
     } {}
     ? ( __sw f `slice_from_vec__` ) {
         : String el \ ( __vec_elem m t f `slice_from_vec__` )
