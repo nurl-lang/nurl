@@ -3113,6 +3113,81 @@ theorem fnOK_mono {P : Prog} {fn : Fn} (h : FnOK0 P fn) : FnOK P fn := by
 
 def ProgOK (P : Prog) : Prop := ∀ fn ∈ P, FnOK P fn
 
+/-- S2b (AGORA-1077): **a call's result holds nothing rooted at an argument
+    the call moves**: no argument's entry reaches a `sink` argument at all
+    (`CallT`), and what the result holds views of by its summary (`rholds`)
+    is of parameters lent, not moved (`FnOK`). So a `letcall` binding that
+    re-rooted at `x` what its value held on a moved argument (as `letv`
+    does, `Rhs.bindE`) would move nothing: `letcall` binds `callRes` as it
+    is (`CallT.res_rootTo`). -/
+theorem CallT.res_sink_free {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    {Γ' : Ctx} (hc : CallT P Γ F f args E Γ') {fn : Fn} (hf : P[f]? = some fn)
+    (hrh : ∀ jk ∈ fn.rholds, lendable fn jk.1)
+    {i : Nat} (hi : i < fn.params.length) (hs : fn.params[i].1 = .sink) :
+    ∀ d ∈ E.held, d.root ≠ args.getD i 0 := by
+  obtain ⟨fn', hf', hlen, hargs, _, _, rfl, _, _⟩ := hc
+  rw [hf] at hf'; cases hf'
+  obtain ⟨Ea, hEa, _, _, hmv, _⟩ := hargs i hi
+  obtain ⟨_, _, hself, _, hj⟩ := hmv (by rw [hs]; rfl)
+  -- no argument's entry has a root at the moved one
+  have hno : ∀ j < fn.params.length, args.getD i 0 ∉ roots (argE Γ (args.getD j 0)).vdeps := by
+    intro j hj'
+    by_cases hji : j = i
+    · subst hji; simp only [argE, hEa, Option.getD_some]; exact hself hs
+    · exact (hj j hj' hji).2.2.1 hs
+  have hmemA : ∀ a ∈ args, ∃ j < fn.params.length, args.getD j 0 = a := by
+    intro a ha
+    obtain ⟨j, hjl, rfl⟩ := List.mem_iff_getElem.mp ha
+    exact ⟨j, hlen ▸ hjl, by simp [List.getD, hjl]⟩
+  intro d hd
+  have hd' : d ∈ fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args := by
+    simp only [callRes] at hd; unfold ownHeld at hd; split at hd
+    · cases hd
+    · exact hd
+  rcases List.mem_append.mp hd' with hd | hd
+  · obtain ⟨jk, hjk, hd⟩ := List.mem_flatMap.mp hd
+    obtain ⟨hlt, hmode⟩ := hrh jk hjk
+    have hne : jk.1 ≠ i := fun e => by
+      subst e; rcases hmode with h | ⟨b, h⟩ <;> rw [hs] at h <;> cases h
+    unfold argDeps at hd; split at hd
+    · cases hd
+    obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
+    rw [Dep.coarse_root]
+    unfold derive at hd0; split at hd0
+    · simp only [List.mem_singleton] at hd0; subst hd0; exact (hj jk.1 hlt hne).1
+    · rename_i hnr
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd0
+      intro hc; apply hno jk.1 hlt
+      have hos : (argE Γ (args.getD jk.1 0)).mode.ownSlot = false := by
+        revert hnr; cases (argE Γ (args.getD jk.1 0)).mode <;> simp [Mode.isRoot, Mode.ownSlot]
+      exact List.mem_map.mpr ⟨e, by
+        simp only [Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte]; exact List.mem_append_left _ he, hc⟩
+  · rcases List.mem_append.mp hd with hd | hd
+    · obtain ⟨d0, hd0, hr⟩ := compAll_root hd
+      obtain ⟨a, ha, _, hm⟩ := mem_argMem.mp hd0
+      obtain ⟨d1, hd1, hr1, _⟩ := coarseMem_root hm
+      obtain ⟨j, hjl, rfl⟩ := hmemA a ha
+      intro hc; apply hno j hjl
+      exact List.mem_map.mpr ⟨d1, by unfold Entry.vdeps; exact List.mem_append_right _ hd1, by rw [hr1, hr, hc]⟩
+    · simp only [argNames, List.mem_flatMap] at hd
+      obtain ⟨a, ha, hd⟩ := hd
+      split at hd
+      · cases hd
+      obtain ⟨j, hjl, rfl⟩ := hmemA a ha
+      intro hc; apply hno j hjl
+      exact List.mem_map.mpr ⟨d, (List.mem_filter.mp hd).1, hc⟩
+
+/-- S2b: ... so moving what the result holds on a moved argument to the
+    result's binding `x` changes nothing. -/
+theorem CallT.res_rootTo {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var}
+    {E : Entry} {Γ' : Ctx} (hc : CallT P Γ F f args E Γ') {fn : Fn} (hf : P[f]? = some fn)
+    {i : Nat} (hi : i < fn.params.length) (hs : fn.params[i].1 = .sink) (x : Var) :
+    E.rootTo (args.getD i 0) x = E := by
+  have hok := hP fn (List.mem_of_getElem? hf)
+  have h := hc.res_sink_free hf (fun jk hjk => (hok.2.2.2.2.2.2.2.1 jk hjk).1) hi hs
+  show { E with held := A2.rootTo (args.getD i 0) x E.held } = E
+  rw [rootTo_of_not h]
+
 /-- A2-drop.3a: `FnOK`'s clause for a signature none of whose `sink` or
     `inout` parameters, nor its owned result, holds a destructor value. -/
 theorem dtorParamsOK_of {P : Prog} {fn : Fn} (h : ∀ pt ∈ fn.params, pt.2.holdsDtor = false)
