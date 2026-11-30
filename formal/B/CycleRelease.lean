@@ -42,9 +42,15 @@ steps nest (a destructor runs inside the collector's take, a handle is
 released inside a value's drop); every nesting is an interleaving, so what
 holds of every run of this machine holds of the code. A panic is one more
 way for control to leave a destructor: the handles of the value it was
-dropping, the values after it and the pins are still steps of this machine
-(the runtime takes them from the panic's drain, `nurl__cc_release_resume`),
+dropping, the values after it and the pins are still steps of this machine,
 and no theorem here asks that a destructor finishes.
+
+What is proven is about this machine: every state a run of it reaches. That
+the runtime's C takes exactly these steps — among them, after a panic, the
+rest of the release from the panic's drain (`nurl__cc_release_resume`) —
+is a separate obligation, the runtime's (phase D), as is that a panicking
+destructor's own value is released by its drop glue; neither is a theorem
+here. `CRStep.take` counts the value dropped where its drop begins.
 
 The invariant `CRSt.Inv` is inductive (`CRStep.inv`) and holds where the
 release begins (`CRSt.start_inv`: every handle in a value, as

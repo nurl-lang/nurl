@@ -70,10 +70,11 @@ $ `stdlib/core/marker.nu`
     ^ n
 }
 
-// Every handle the destructors kept names an empty block: reading it
-// panics. They are dropped here.
-@ kept_are_empty ( Rc ( Vec ( Rc Node ) ) ) grave → i {
+// The destructors kept `want` handles, and each names an empty block:
+// reading it panics. They are dropped here.
+@ kept_are_empty ( Rc ( Vec ( Rc Node ) ) ) grave i want → i {
     : ( Vec ( Rc Node ) ) g ( rc_get [( Vec ( Rc Node ) )] grave )
+    ? != ( vec_len [( Rc Node )] g ) want { ^ 100 } {}
     : ~ i bad 0
     : ~ i k 0
     ~ < k ( vec_len [( Rc Node )] g ) {
@@ -98,7 +99,7 @@ $ `stdlib/core/marker.nu`
     ? != ( ran log ) 3 { ^ 2 } {}
     ( ring 10 2 log grave )
     ? != ( ran log ) 3 { ^ 3 } {}
-    ? != ( kept_are_empty grave ) 0 { ^ 4 } {}
+    ? != ( kept_are_empty grave 3 ) 0 { ^ 4 } {}
     : !v PanicInfo r3 ( recover \ → v { ( ring 20 3 log grave ) } )
     ?? r3 { T _ → { ^ 5 } F _ → {} }
     ? != ( ran log ) 3 { ^ 6 } {}

@@ -11841,6 +11841,10 @@ NURL_TLS_FN static void nurl__cc_release_end(NurlCcRelease *r) {
          * found. */
         if (r->whole) s->threshold = r->alive * 2 > NURL_CC_MIN_THRESHOLD ? r->alive * 2 : NURL_CC_MIN_THRESHOLD;
         s->collecting = 0;
+        /* Roots the destructors filed meanwhile skipped the threshold (a
+         * collection was running): one that filled the buffer is served
+         * now, not at the next root filed. */
+        if (s->len >= s->threshold) s->urgent = 1;
     }
     /* Releasing the garbage let go of a resource-holding block that may be
      * garbage now too, or filled the buffer: it is not left waiting. */
@@ -12035,6 +12039,10 @@ static void nurl__rc_finish(NurlCcState *s, NurlCcHdr *h) {
     }
     nurl__cc_release_share(h);
 }
+/* The end of an outermost release: a collection asked for while it ran. */
+static void nurl__rc_release_after(NurlCcState *s) {
+    if (s->depth == 0 && s->urgent && !s->collecting && !nurl__cc_batch) { s->urgent = 0; nurl__cc_run(s); }
+}
 #ifndef __wasi__
 /* A value's drop may panic (a `% Drop` of the program's). Outside a
  * recover extent that ends the process. Inside one the panic jumps past
@@ -12072,8 +12080,14 @@ static void nurl__rc_release_resume(void *rec) {
     nurl__recover_enter(&frame);
     while (setjmp(frame.jb) != 0) nurl__vec_drain_caught(&frame);
     nurl__rc_release_go((NurlRcRelease *)rec);
-    nurl__recover_leave(&frame);
     ((NurlRcRelease *)rec)->s->depth = ((NurlRcRelease *)rec)->depth0;
+    /* …and what the release left for its end: a collection a destructor
+     * asked for (a resource-holding cycle, a full buffer), as the release
+     * that returns runs it (nurl__rc_release_after). Inside this frame: a
+     * destructor that collection runs and that panics is caught here as
+     * well, the collection's own release finishing from its record. */
+    nurl__rc_release_after(((NurlRcRelease *)rec)->s);
+    nurl__recover_leave(&frame);
 }
 NURL_TLS_FN static void nurl__rc_drop_value_journaled(NurlCcState *s, NurlCcHdr *h, const NurlCcOps *o) {
     NurlRcRelease r = { s, h, s->depth };
@@ -12117,7 +12131,7 @@ NURL_TLS_FN void nurl_rc_drop_value(void *impl, const void *ops) {
         }
         s->depth--;
     }
-    if (s->depth == 0 && s->urgent && !s->collecting && !nurl__cc_batch) { s->urgent = 0; nurl__cc_run(s); }
+    nurl__rc_release_after(s);
 }
 
 /* Is the block still listed with the collector (which frees it then)? */

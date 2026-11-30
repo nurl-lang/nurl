@@ -64,10 +64,11 @@ $ `stdlib/std/rc.nu`
     ^ n
 }
 
-// Every handle the destructors kept names an empty block: reading it
-// panics. They are dropped here.
-@ kept_are_empty ( Rc ( Vec ( Rc Node ) ) ) grave → i {
+// The destructors kept `want` handles, and each names an empty block:
+// reading it panics. They are dropped here.
+@ kept_are_empty ( Rc ( Vec ( Rc Node ) ) ) grave i want → i {
     : ( Vec ( Rc Node ) ) g ( rc_get [( Vec ( Rc Node ) )] grave )
+    ? != ( vec_len [( Rc Node )] g ) want { ^ 100 } {}
     : ~ i bad 0
     : ~ i k 0
     ~ < k ( vec_len [( Rc Node )] g ) {
@@ -91,7 +92,7 @@ $ `stdlib/std/rc.nu`
     ? != ( ran log ) 3 { ^ 1 } {}
     : ( Vec ( Rc Node ) ) g ( rc_get [( Vec ( Rc Node ) )] grave )
     ? != ( vec_len [( Rc Node )] g ) 3 { ^ 2 } {}
-    ? != ( kept_are_empty grave ) 0 { ^ 3 } {}
+    ? != ( kept_are_empty grave 3 ) 0 { ^ 3 } {}
     // No destructor ran a second time when the kept handles went.
     ? != ( ran log ) 0 { ^ 4 } {}
     ( ring 10 0 log grave )

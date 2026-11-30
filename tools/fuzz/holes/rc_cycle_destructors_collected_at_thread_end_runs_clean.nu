@@ -66,10 +66,11 @@ $ `stdlib/std/atomic.nu`
     ^ n
 }
 
-// Every handle the destructors kept names an empty block: reading it
-// panics. They are dropped here.
-@ kept_are_empty ( Rc ( Vec ( Rc Node ) ) ) grave → i {
+// The destructors kept `want` handles, and each names an empty block:
+// reading it panics. They are dropped here.
+@ kept_are_empty ( Rc ( Vec ( Rc Node ) ) ) grave i want → i {
     : ( Vec ( Rc Node ) ) g ( rc_get [( Vec ( Rc Node ) )] grave )
+    ? != ( vec_len [( Rc Node )] g ) want { ^ 100 } {}
     : ~ i bad 0
     : ~ i k 0
     ~ < k ( vec_len [( Rc Node )] g ) {
@@ -100,7 +101,7 @@ $ `stdlib/std/atomic.nu`
     : !v PanicInfo r ( recover \ → v { ( rc_collect ) } )
     ?? r { T _ → { ^ 1 } F _ → {} }
     ? != ( ran log ) 9 { ^ 2 } {}
-    ? != ( kept_are_empty grave ) 0 { ^ 3 } {}
+    ? != ( kept_are_empty grave 3 ) 0 { ^ 3 } {}
     // Left for the end of the thread: a cycle that keeps handles (the
     // registry is garbage with it by then), and a quiet one.
     ( ring 30 2 log grave )
