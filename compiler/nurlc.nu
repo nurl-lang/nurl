@@ -2451,6 +2451,15 @@ unsafe @ agg_field_count i syms s ot → i {
 // (__rp_note_assign: the credited write must be the first, so nothing
 // before it — a `/`, a `%`, an index — may panic past it).
 : ~ i g_rp_sc 0
+// For a raw string parameter the function may take over (its entry
+// registration, __journal_sink_str_params): whether an exit (`^`, a try's
+// way out) has been generated yet in the function being compiled, and how
+// many arms of a `?` without braces enclose the code being compiled — a
+// consumption of the parameter counts as on every path only at the body's
+// top level, outside any arm, short-circuit operand, closure or defer, and
+// before any exit (__am_note_site, AGORA-1087).
+: ~ i g_am_exited 0
+: ~ i g_am_cond 0
 // …and how many reads the top-level statement being compiled has made so
 // far, nested blocks, arms and joins included (bck_note_read; reset where a
 // statement of the body's top level begins, gen_stmt): a repoint is
@@ -31411,6 +31420,60 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         ( nurl_print ? ( nurl_sym_has_word g_fn_sink callee index ) `true` `false` )
         ( nurl_print `\n` )
     }
+    // …and each registration's own (__argmust_number): taken over, and on
+    // every path — one of the sites __am_note_site saw at the body's top
+    // level hands the parameter to a callee that takes it over on every
+    // path in turn: `nurl_free`, a function whose own registration is
+    // decided here (a least fixed point: a cycle proves nothing), or one
+    // outside this table, whose summary (a declared or safe `sink`, freed at
+    // its scope's end on every path) is its answer.
+    : s ml xl
+    : i mn xn
+    : ~ b mchanged T
+    ~ mchanged {
+        = mchanged F
+        : ~ i mp 0
+        ~ < mp mn {
+            : i m1 ( __word_end ml mn mp )
+            : i m2 ( __word_end ml mn + m1 1 )
+            : s mfn ( __span_dup ml + m1 1 m2 )
+            : i m3 ( __word_end ml mn + m2 1 )
+            : s midx ( __span_dup ml + m2 1 m3 )
+            = mp + m3 1
+            : s vkey ( nurl_str_cat4 `amv##` mfn `##` midx )
+            ? & & == 0 ( nurl_sym_len g_pending_impl vkey ) != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amn##` mfn `##` midx ) ) ( nurl_sym_has_word g_fn_sink mfn midx ) {
+                : ~ b must F
+                : ~ s sites ( nurl_sym_get g_pending_impl ( nurl_str_cat4 `amsite##` mfn `##` midx ) )
+                ~ & ! must != 0 ( nurl_str_len sites ) {
+                    : s st ( str_first_word sites ) = sites ( str_skip_word sites )
+                    : i c ( nurl_str_find st `:` )
+                    ? >= c 0 {
+                        : s cal ( nurl_str_slice st 0 c )
+                        : s ci ( nurl_str_slice st + c 1 - - ( nurl_str_len st ) c 1 )
+                        ? != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amn##` cal `##` ci ) ) {
+                            = must != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amv##` cal `##` ci ) )
+                        } { = must ( nurl_sym_has_word g_fn_sink cal ci ) }
+                    } {}
+                }
+                ? must { ( nurl_sym_def g_pending_impl vkey `1` ) = mchanged T } {}
+            } {}
+        }
+    }
+    : ~ i mq 0
+    ~ < mq mn {
+        : i q1 ( __word_end ml mn mq )
+        : s mnum ( __span_dup ml mq q1 )
+        : i q2 ( __word_end ml mn + q1 1 )
+        : s qfn ( __span_dup ml + q1 1 q2 )
+        : i q3 ( __word_end ml mn + q2 1 )
+        : s qidx ( __span_dup ml + q2 1 q3 )
+        = mq + q3 1
+        ? != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amn##` qfn `##` qidx ) ) {
+            : b must != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `amv##` qfn `##` qidx ) )
+            ( nurl_print `@.__nurl_argmust.` ) ( nurl_print mnum )
+            ( nurl_print ` = private constant i1 ` ) ( nurl_print ? must `true` `false` ) ( nurl_print `\n` )
+        } {}
+    }
 }
 
 // An owned binding passed to a CONSUMING argument leaves this scope's
@@ -35286,6 +35349,7 @@ unsafe @ nurl_lex_peek4_type i h → i {
 // end): every `inout` parameter not repointed by now is not repointed on
 // every path.
 @ __rp_exit i syms → v {
+    ? == 0 g_bck_closure_depth { = g_am_exited 1 } {}
     ? | != 0 g_bck_closure_depth < g_rp_d0 0 { ^ v } {}
     : s done ( nurl_sym_get syms `__fn_rp_done__` )
     : ~ s bad ( nurl_sym_get syms `__fn_rp_bad__` )
@@ -38390,6 +38454,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             = g_member_path_on ? & == bck_arg_tt TT_DOT | != 0 g_borrowck != 0 __sx_me 1 0
             = av ( gen_operand lex syms cg )
             = g_member_path_on __mp_saved
+            // A raw string parameter handed to `call_name` as it is, where
+            // the call runs on every path (__am_note_site, AGORA-1087).
+            ? & & ( is_ident_tok bck_arg_tt ) ( bck_unsafe_ctx ) ( seq av ( nurl_str_cat `%` bck_arg_val ) ) {
+                ( __am_note_site syms call_name arg_idx bck_arg_val )
+            } {}
             ? != 0 g_rpg_on {
                 = __rva ? == 2 g_rpg_on ( __rpg_demark ( __rpg_val_from syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) ( __rpg_sub_reads __rd0 __rs0 ) `` ) ) ( __rpg_arg_extra syms bck_arg_tt )
                 = __rvo ( __rpg_demark ( __rpg_oval_from syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) ) )
@@ -43138,7 +43207,9 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s __aj0 ? __aj_t ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` ) ``
     : s __ajj0 ? __aj_t ( nurl_str_cat ( nurl_sym_get g_bck `pajoins` ) `` ) ``
     = g_vb_arm_pub ? & != 0 g_vb_on | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST 1 0
+    = g_am_cond + g_am_cond 1
     : ~ s tv ( gen_expr lex syms cg )
+    = g_am_cond - g_am_cond 1
     ? != 0 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) = __cjt g_core_tmp_n } {}
     = g_vb_arm_pub 0
     // (…what a bare `?` / `??` arm published of what its own arms lent:
@@ -43461,7 +43532,9 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s __aj1 ? __aj_e ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` ) ``
     : s __ajj1 ? __aj_e ( nurl_str_cat ( nurl_sym_get g_bck `pajoins` ) `` ) ``
     = g_vb_arm_pub ? & != 0 g_vb_on | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST 1 0
+    = g_am_cond + g_am_cond 1
     : ~ s ev ( gen_expr lex syms cg )
+    = g_am_cond - g_am_cond 1
     ? != 0 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) ( core_join_end __cj ) } {}
     = g_vb_arm_pub 0
     : s e_vbin ? & != 0 g_vb_on | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` ) ``
@@ -101199,6 +101272,10 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     : i __rp_c00 g_rp_calls
     : i __rp_n00 g_rp_nstmt
     : i __rp_r00 g_rp_rd
+    : i __am_x00 g_am_exited
+    : i __am_c00 g_am_cond
+    = g_am_exited 0
+    = g_am_cond 0
     = g_rp_d0 + g_cg_blk_depth 1
     = g_rp_calls 0
     = g_rp_nstmt 0
@@ -101376,6 +101453,8 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     ( __rp_exit syms )
     ( __rp_publish syms fname )
     = g_rp_d0 __rp_d00
+    = g_am_exited __am_x00
+    = g_am_cond __am_c00
     = g_rp_calls __rp_c00
     = g_rp_nstmt __rp_n00
     = g_rp_rd __rp_r00
@@ -102271,6 +102350,50 @@ unsafe @ __alloca_struct_params i syms i cg → v {
 // In safe code a `sink s` is more than journaled: it is this frame's own
 // string, like a local bound to a fresh one (__own_sink_str_params), and
 // the frame table registers it with the rest — so no separate push.
+// A raw string parameter `name` of the function being compiled handed to
+// parameter `index` of `callee` where the call runs on every path from the
+// body's entry to every exit: a statement of the body's top level (no arm,
+// no loop body, no short-circuit operand, no closure, no defer), with no
+// exit generated before it. Noted as `callee:index` under the parameter;
+// at module end (the walk beside the argtransfer constants) the parameter
+// is taken over on every path when one such callee takes its argument over
+// on every path in turn (`nurl_free` 0, a function decided by the same
+// walk, or one outside it whose summary says so). Only then is the
+// parameter this frame's to release from entry on: one released on some paths only (a count that
+// may not reach zero) is the frame's on none, and a registration made at
+// entry outlived the frame — a later panic's drain freed the live block
+// (AGORA-1087).
+@ __am_note_site i syms s callee i index s name → v {
+    ? | | | | | != 0 g_am_exited != 0 g_am_cond != 0 g_rp_sc != 0 g_bck_closure_depth != 0 g_defer_body_depth != g_cg_blk_depth g_rp_d0 { ^ v } {}
+    : i pidx ( nurl_sym_word_index syms `__fn_param_names__` name )
+    ? < pidx 0 { ^ v } {}
+    // (A callee with no body of the program's — a runtime or foreign
+    // function, whose summary is its declaration's — that takes nothing over
+    // here can never count: not noted, as most raw-string calls are reads,
+    // nurl_str_cat's and the like. A function of the program is noted
+    // whatever its summary says now: the module-end rounds may still add to
+    // it.)
+    : s ix ( nurl_str_int index )
+    ? & ! ( nurl_sym_has_word g_fn_sink callee ix ) == 0 ( nurl_sym_len2 g_root_syms callee `__nurlfn` ) { ^ v } {}
+    : s key ( nurl_str_cat4 `amsite##` ( nurl_sym_get syms `__fn_self_name__` ) `##` ( nurl_str_int pidx ) )
+    : s cur ( nurl_sym_get g_pending_impl key )
+    : s site ( nurl_str_cat3 callee `:` ix )
+    ? ( str_contains_word cur site ) { ^ v } {}
+    ( nurl_sym_def g_pending_impl key ? == 0 ( nurl_str_len cur ) site ( nurl_str_cat3 cur ` ` site ) )
+}
+
+// The module-end constant `@.__nurl_argmust.<n>` for the registration of
+// parameter `index` of `fname` (__journal_sink_str_params): taken over
+// (the argtransfer summary) and taken over on every path (__am_note_site).
+// (Its number is the argtransfer constant's: the module-end walk of the
+// argtransfer entries emits it for those marked `amn##`.)
+@ __argmust_number s fname i index → i {
+    : i n ( mem_argtransfer_number fname index )
+    : s key ( nurl_str_cat4 `amn##` fname `##` ( nurl_str_int index ) )
+    ? == 0 ( nurl_sym_len g_pending_impl key ) { ( nurl_sym_def g_pending_impl key `1` ) } {}
+    ^ n
+}
+
 @ __journal_sink_str_params i syms i cg s fname → v {
     ? == 0 g_auto_drop_strings { ^ v } {}
     ? ! ( bck_unsafe_ctx ) { ^ v } {}
@@ -102279,7 +102402,8 @@ unsafe @ __alloca_struct_params i syms i cg → v {
     ~ != 0 ( nurl_str_len names ) {
         : s name ( str_first_word names ) = names ( str_skip_word names )
         ? & ( seq ( nurl_llty ( nurl_sym_get syms name ) ) `i8*` ) == 0 ( nurl_sym_len2 syms name `__inout` ) {
-            : s flag ( nurl_str_cat `@.__nurl_argtransfer.` ( nurl_str_int ( mem_argtransfer_number fname index ) ) )
+            // (Taken over on every path, not on some: __am_note_site.)
+            : s flag ( nurl_str_cat `@.__nurl_argmust.` ( nurl_str_int ( __argmust_number fname index ) ) )
             : s cond ( nurl_cg_reg cg )
             ( emit_sink_flag_load flag cond )
             // A branch, not a select: the flag is a constant, so where the
