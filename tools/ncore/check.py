@@ -514,7 +514,7 @@ class FnCheck:
         self.own_slots = set()     # the `: ~ s` bindings born owning: a literal, a fresh value
         self.payload_bound = set()  # the bindings a `??` arm binds to a payload
         self.enum_lent = set()  # …those that are a program enum's payload, lent to the arm
-        self.temp_calls = set()  # temporaries a call's result was bound to
+        self.temp_calls = set()  # temporaries a call's result was bound to that the call does not hand over (its summary's res is no `own`)
         self.chain_scopes = None    # while the `;` chain runs: its blocks' scopes (their bindings outlive them)
         self.chain_kept = []
 
@@ -4898,11 +4898,12 @@ class FnCheck:
                     # (…and an option's payload, the option kept by a binding,
                     # a parameter or a field, or a call's that lends it -
                     # `vec_get`'s: the arm works on a copy too. A call's own
-                    # result, or a literal, hands the payload over. AGORA-850.)
+                    # result, or a literal, hands the payload over - also one
+                    # whose payload views an argument (`rholds`): nurlc's
+                    # `scrut_own` is the call's own-result answer. AGORA-850.)
                     elif sty is not None and sty[0] == "opt":
                         sv = self.fn.vars.get(sop[1])
-                        if sv is not None and (sv.kind != "temp"
-                                               or (sop[1] in self.temp_calls and not self.temp_fresh.get(sop[1]))):
+                        if sv is not None and (sv.kind != "temp" or sop[1] in self.temp_calls):
                             self.enum_lent.add(vid)
             self.carry_call_lent(vid, rv)
             if (rv is not None and rv[0] == "use" and rv[1][0] == "v" and rv[1][2] and v.kind == "local"
@@ -4912,7 +4913,7 @@ class FnCheck:
             if rv is not None and v.kind == "temp":
                 # (a call whose summary says its result is its own)
                 self.temp_fresh[vid] = rv[0] == "call" and self.summary(rv[1])["res"] == "own" and not self.summary(rv[1])["rholds"]
-                if rv[0] == "call":
+                if rv[0] == "call" and self.summary(rv[1])["res"] != "own":
                     self.temp_calls.add(vid)
             if rv is None:
                 st.vals[vid] = AV("U")
