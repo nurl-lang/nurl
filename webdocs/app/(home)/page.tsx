@@ -8,7 +8,7 @@ import { contributors } from '@/lib/contributors.generated';
 import targetFacts from '@/site-facts.json';
 import { docsCommit, nurlVersion, releaseFacts } from '@/lib/release-facts.generated';
 import { gitConfig, repoUrl } from '@/lib/shared';
-import { addExample, features, fizzBuzzExample, packages, projects, tagline } from '@/lib/home-content';
+import { addExample, features, fizzBuzzExample, packages, projects, sponsors, tagline } from '@/lib/home-content';
 
 export const metadata: Metadata = {
   description: tagline,
@@ -17,6 +17,15 @@ export const metadata: Metadata = {
     types: { 'text/markdown': '/index.md', 'text/plain': '/llms.txt' },
   },
 };
+
+function SponsorLogo({ sponsor, className }: { sponsor: (typeof sponsors)[number]; className: string }) {
+  return (
+    <a href={sponsor.href} target="_blank" rel="sponsored noreferrer" aria-label={sponsor.name} className="inline-flex transition-opacity hover:opacity-80">
+      <img src={sponsor.logo} alt={sponsor.name} className={`${className} w-auto dark:hidden`} />
+      <img src={sponsor.logoDark} alt={sponsor.name} className={`${className} hidden w-auto dark:block`} />
+    </a>
+  );
+}
 
 function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -73,6 +82,10 @@ export default function HomePage() {
                 {name}
               </a>
             ))}
+          </div>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-sm text-fd-muted-foreground">
+            <span>Sponsored by</span>
+            {sponsors.map((sponsor) => <SponsorLogo key={sponsor.name} sponsor={sponsor} className="h-6" />)}
           </div>
         </div>
       </section>
@@ -245,6 +258,17 @@ nurlpkg publish`}</code></pre><ExternalLink href="https://reg.nurl-lang.org">Bro
             <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">Changelog</h3><p className="mt-2 text-sm text-fd-muted-foreground">A release-by-release record of changes.</p><ExternalLink href={`${repoUrl}/blob/main/CHANGELOG.md`}>Read changelog →</ExternalLink></article>
             <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">Roadmap</h3><p className="mt-2 text-sm text-fd-muted-foreground">Current work and plans toward 1.0.</p><ExternalLink href={`${repoUrl}/blob/main/ROADMAP.md`}>Read roadmap →</ExternalLink></article>
             <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">Package registry</h3><p className="mt-2 text-sm text-fd-muted-foreground">Browse packages, source, and generated API documentation.</p><ExternalLink href="https://reg.nurl-lang.org">Open registry →</ExternalLink></article>
+          </div>
+        </div>
+      </section>
+
+      <section id="sponsors" className="border-t px-6 py-16 text-center">
+        <div className="mx-auto max-w-6xl">
+          <p className="text-sm font-medium text-fd-primary">SPONSORS</p>
+          <h2 className="mt-2 text-3xl font-bold tracking-tight">Supported by</h2>
+          <p className="mx-auto mt-4 max-w-2xl text-fd-muted-foreground">NURL is open source. Thank you to the sponsors who support its development.</p>
+          <div className="mt-10 flex flex-wrap items-center justify-center gap-10">
+            {sponsors.map((sponsor) => <SponsorLogo key={sponsor.name} sponsor={sponsor} className="h-12 sm:h-14" />)}
           </div>
         </div>
       </section>
