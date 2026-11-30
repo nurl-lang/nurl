@@ -11,15 +11,34 @@ public import B.Rc
 `count` is the number of strong handles. `weak` is the number of `ArcWeak`
 handles, plus one held by the strong handles together. The last strong
 handle drops the value and gives up that one, and whoever takes `weak` to
-zero frees the block. `nurl_arc_release` answers 0 when other strong
-handles remain, 1 for the last strong handle while a `Weak` names the
-block, and 2 for the only owner of a block no `Weak` names, which then
-frees it at once. `arc_weak_upgrade` takes a strong handle only while
-`count > 0` (`nurl_atomic_i64_inc_if_live`).
+zero frees the block. `nurl_arc_release` answers 2 where its loads find
+the caller the only owner of a block no `Weak` was ever made of: it frees
+the block at once. Otherwise it decrements, and answers 0 when other
+strong handles remain and 1 when that decrement was the last, whatever
+the block's history (a `Weak` was made of it, or other handles were
+being released beside this one): the caller then releases the strong
+handles' share of `weak`, which frees the block when no `Weak` is left. `arc_weak_upgrade` takes
+a strong handle only while `count > 0` (`nurl_atomic_i64_inc_if_live`).
 
-The model runs that code on the provenance heap, one operation at a time.
-That is what the atomic read-modify-writes are to the thread doing them;
-their atomicity across threads is A3's and phase D's. The handles held are
+The model runs that code on the provenance heap, one operation at a time:
+it is the specification, what each operation does as a whole. The runtime
+does a release in several atomic instructions with a decision between
+them, and other threads run between any two. `B/ArcSteps.lean` is the
+machine with those instructions as steps and the operations interleaved
+freely (a compare-and-swap loop is the rounds that decide: a downgrade's
+round that succeeds; an upgrade's round that succeeds, `ArcStep.upYes`,
+or the load or failed round that finds the count zero and ends it with
+no handle, `ArcStep.upNo`. A round that only retries changes nothing and
+decides nothing).
+It proves the decision (`B.arc_sole`), that no instruction touches a freed
+block, and at most one drop and one free, for every interleaving. These
+are safety statements: a run may stop anywhere. Where no operation is in
+flight, the strong count, the number in the weak word (the bit beside it
+is that machine's alone), the value's presence and the block's allocation
+are what `ArcInv` says here (`B.arc_quiescent`, AGORA-1065): the two
+models agree on those facts at quiescent states. No theorem relates a run
+of that machine to an operation of this one step by step (which value an
+`arcDrop` hands out is this file's alone). The handles held are
 two lists of block ids, strong and weak. The invariant `ArcInv` says a
 block a handle names is live, its counts are the handles (plus the one
 shared weak), and it holds its value exactly while a strong handle names
@@ -83,7 +102,8 @@ def weakRelease (h : Heap (RcCell V)) (p : Nat) : Option (Heap (RcCell V) × Boo
     payload with a drop the emitted code zeroes the slot, `store
     zeroinitializer` through the field's address; a trivial payload's bits
     stay, no longer a value of anyone's), then either the block freed (no
-    `Weak`, answer 2) or the strong handles' weak given up (answer 1). -/
+    `Weak` left: answer 2, or answer 1 and the strong handles' weak the last
+    one) or the strong handles' weak given up (answer 1, a `Weak` left). -/
 def arcDrop (h : Heap (RcCell V)) (p : Nat) : Option (Heap (RcCell V) × Option V) :=
   match h.load p 0 with
   | some (.cnt n) =>
