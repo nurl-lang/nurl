@@ -17,7 +17,7 @@
     | `( string_push_str t `x` )` | 320 | not run | 43.1 s, 3.7 GB |
 
     The statement checker alone (`checkXT` on the same bodies, Lean's start taken off): 160 pushes took it 82 s and 9.8 GB and take 2.3 s and 0.83 GB; 160 edits passed 12 GB after 118 s and take 5.0 s and 1.0 GB. The verdict (`C.certOK2B`) of 1000 pushes or of 1000 edits is decided in under 32 s / 2.9 GB and 45 s / 4.5 GB. At N = 320 the bundle's time and its peak are the drop-path check's (below).
-  - @@GATE@@
+  - The certify programs (68, one at a time, the two trees alternated per program, the minimum of 5 runs, against main with AGORA-1075): CPU time 94.11 s → 93.34 s (−0.8 %), wall 87.42 s → 87.07 s (−0.4 %), the sum of the peak RSS 27517 MB → 27506 MB (−0.04 %). Verdicts, base against branch, one bundle a program: the same verdict and the same status of every claim on all 5742 programs of the certify programs (68), the hole sweep (4468), `examples/` (65) and `compiler/tests` (1141).
 
 ### Known issues
 
