@@ -13,7 +13,7 @@
 #  faults on a block ≡ 16 mod 32. overaligned_values_through_every_glue.nu
 #  runs the values through every kind of glue (its golden); this reads
 #  its IR, and the two hole probes': no such access may be left without
-#  an alignment — in a function body or in any glue thunk — and no
+#  an alignment, no such aggregate may be loaded whole from storage — in a function body or in any glue thunk — and no
 #  pointer or scalar access may claim 16 (a word's slot is 8-aligned:
 #  claiming more is what the alignment rule forbids).
 #  The IR is read by a python3 script, and the check is skipped, saying
@@ -114,11 +114,20 @@ for fn in sys.argv[1:]:
             pm = re.search(r'(%[\w.]+)\s*(,\s*align\s+\d+)?\s*(,\s*!.*)?$', line.rstrip())
             if pm and pm.group(1) in allocas: continue  # a local: its alloca's own alignment
             am = re.search(r',\s*align\s+(\d+)', line)
+            vabi = bool(am and pm and (pm.group(1).endswith('.__vp') or pm.group(1) == '%__vret' or (fname.startswith('__nurl_vcall.') and re.fullmatch(r'%p\d+', pm.group(1)))))
+            # A whole over-aligned aggregate is never read from storage, at
+            # any alignment: LLVM folds an extractvalue of it into a field
+            # load that claims the field's own alignment. It is read field by
+            # field (__wide_load_ir), each leaf a vector or a narrower type.
+            if not vabi and ' = load ' in line and ty[:1] in '%{[':
+                print(f'  FAIL — {fname}: a whole aggregate aligned above 16 is loaded from storage: {line.strip()[:150]}')
+                fails += 1
+                continue
             if am and int(am.group(1)) <= 16: continue  # what NURL's storage has, or less
             # The wide-vector ABI's own pair (__vabi_*): a value crosses a call
             # through a copy its caller spilled to an `alloca …, align 64`, read
             # as `%x.__vp` / `%__vret` in the callee or `%pK` in a call thunk.
-            if am and pm and (pm.group(1).endswith('.__vp') or pm.group(1) == '%__vret' or (fname.startswith('__nurl_vcall.') and re.fullmatch(r'%p\d+', pm.group(1)))): continue
+            if vabi: continue
             why = f'claims {am.group(1)}' if am else "claims its type's alignment"
             print(f'  FAIL — {fname}: a wide access {why}: {line.strip()[:150]}')
             fails += 1
