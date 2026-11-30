@@ -855,6 +855,15 @@ fo a_literal_extended_twice d8 'print; if ($0 ~ /= insertvalue %Box2 zeroinitial
 # 7g. a fresh value's field of a literal overwritten by another fresh value:
 # the first is lost (a leak the walk would not see)
 fo a_fresh_field_replaced_in_a_literal d8 'if ($0 ~ /^  %r[0-9]+ = getelementptr \[/) g = $1; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) { a = $0; sub(/.*take2\(%Box2 /, "", a); sub(/\).*/, "", a); print "  %nf = call %String @__nurl_fn.string_from(i8* " g ")"; print "  %ny = insertvalue %Box2 " a ", %String %nf, 0"; sub("%Box2 " a "\\)", "%Box2 %ny)") } print'
+# 7h. a literal handed on, then extended at its other field and handed on
+# again: its String is handed on twice. A literal released or handed on is
+# no base to extend
+fo a_literal_extended_after_it_was_handed_on d6 'print; if ($0 ~ /= call i64 @__nurl_fn.take\(%Pair %r[0-9]+\)/) { a = $0; sub(/.*take\(%Pair /, "", a); sub(/\).*/, "", a); print "  %ne = insertvalue %Pair " a ", i64 5, 1"; print "  %te = call i64 @__nurl_fn.take(%Pair %ne)" }'
+# 7i. a sink parameter moved into a flagged local, and the parameter's own
+# register put into a literal handed on while the local releases it too:
+# the element is what the local holds (moved_to), so the release after the
+# hand-on is seen
+fo a_moved_parameter_put_in_a_literal_and_released pass 'if ($0 ~ /= alloca %String$/) { print; print "  %pf = alloca i1"; next } if ($0 ~ /^  store %String %s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %pf"; slot = $NF; next } if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/) { print "  %lit = insertvalue %Pair zeroinitializer, %String %s, 0"; print "  %tk = call i64 @__nurl_fn.take(%Pair %lit)"; print "  %pl = load i1, i1* %pf"; print "  call void @__dropif_String(i1 %pl, ptr " slot ")"; next } print'
 # 8. a value stored into an `inout` parameter's field twice: put given a drop
 # flag (its first store hands the value on; the field's old value is not
 # released, which the model does not follow), validated; the second store

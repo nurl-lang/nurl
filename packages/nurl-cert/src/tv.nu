@@ -2710,8 +2710,10 @@ $ `tv_core.nu`
                     // temporary to take up any more (`tmp_roots` 2)
                     // (review) a base another aggregate carries already: a second
                     // extension of it would carry its values twice
-                    ? & & ( ll_is_reg base ) == 0 ( string_len lax_mis ) == ( ll_map_get tmp_roots base ) 2 {
-                        ^ ( __tv_res_unsup fname `a literal extended again after another aggregate carries it` )
+                    // (a literal released or handed on already, taken up as a
+                    // temporary: 1, the same)
+                    ? & & ( ll_is_reg base ) == 0 ( string_len lax_mis ) | == ( ll_map_get tmp_roots base ) 2 == ( ll_map_get tmp_roots base ) 1 {
+                        ^ ( __tv_res_unsup fname `a literal extended after another aggregate carries it or it was handed on` )
                     } {}
                     : b base_lit & ( ll_is_reg base ) == ( ll_map_get tmp_roots base ) 3
                     ? base_lit { ( ll_map_set tmp_roots base 2 ) } {}
@@ -2737,7 +2739,9 @@ $ `tv_core.nu`
                     } {}
                     // Add `elt` if tracked
                     ? > ( nurl_str_len elt ) 0 {
-                        : ~ i es ( ll_map_get . meta reg_slot elt )
+                        // (a register whose value moved into a slot puts in what
+                        // that slot holds, as a store does: review)
+                        : ~ i es ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot elt ) )
                         // (AGORA-1067) an owning element no slot or aggregate of the
                         // walk holds. A fresh call result (a temporary not taken up
                         // yet) moves into the aggregate, which carries it from here:
@@ -2793,7 +2797,15 @@ $ `tv_core.nu`
                                     // member is kept, and a later hand-on of the aggregate fails on it
                                     ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `released or already-handed value moved into an aggregate` ) } {}
                                     ( vec_push [i] nlist es )
-                                } {}
+                                } {
+                                    // (AGORA-1067 review) an owning value no live group
+                                    // holds (its slot cleared with nothing it moved to,
+                                    // empty): the aggregate would carry what nothing
+                                    // accounts for, and pass for a fresh temporary
+                                    ? & == 0 ( string_len lax_mis ) ( tv_owns ctx m ( string_data ( __tv_ins_elt_ty ls ) ) ) {
+                                        ^ ( __tv_res_unsup fname `an owned value no live slot holds moved into an aggregate` )
+                                    } {}
+                                }
                             }
                         } {
                             ? ( ll_map_has . meta agg_of elt ) {
