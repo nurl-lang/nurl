@@ -2398,7 +2398,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       | none => none
     else none
   | T, F, .letcall x f args s =>
-    if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s then
+    if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s ∧ noReplB T.get args then
       match C T F f args with
       | some (E, T1) =>
         match checkStmt2Tc chk P RT C D (settleT (x :: args) (T1.set x (some E))) F s with
@@ -2586,7 +2586,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
           if (!chk || k.src) ∧ T.get x = none ∧ x ∉ F ∧ ms[j]? = some σ ∧ sig.params.head? = some (.inp, Ec.ty) ∧
               (∀ o ∈ sig.outHolds, o.2.1 ≠ 0) ∧
               (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
-            if recvApartB zs Ec then
+            if recvApartB zs Ec && noReplB T.get zs then
               match C T F σ (c :: zs) with
               | some (E, T1) =>
                 match checkStmt2Tc chk P RT C D (settleT (x :: c :: zs) (T1.set x (some (recvRes c Ec E)))) F k with
@@ -2610,7 +2610,8 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
             if (!chk || k.src) ∧ T.get x = none ∧ x ∉ F ∧ sig.lends = [] ∧ sig.rholds = [] ∧ sig.outHolds = [] ∧
                 (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
               if (sendLeB q || q.drops) && canDoB2 Ec.mode .replace && noPinT c T &&
-                  dtorSafeT T .replace false c && noThruB P σ then
+                  dtorSafeT T .replace false c && noThruB P σ &&
+                  noReplB (killT .replace false c T).get (c :: zs) then
                 match callcEArgB T.get Ec ms q sig zs with
                 | some _ =>
                   match C (killT .replace false c T) F σ (c :: zs) with
@@ -2731,7 +2732,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
     simp only [checkStmt2Tc] at h
     split at h
     · rename_i hc
-      obtain ⟨hsrc, hx, hF, hdk⟩ := hc
+      obtain ⟨hsrc, hx, hF, hdk, hnrB⟩ := hc
       have hsrc := chkSrc hsrc (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
       split at h
       · rename_i E T1 hcall
@@ -2747,7 +2748,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
           rw [hself] at t1
           obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
           rw [hΔ]
-          exact ⟨.letcall hsrc hx hF hct t1 he (dtorHeadB_sound hdk),
+          exact ⟨.letcall hsrc hx hF hct t1 he (dtorHeadB_sound hdk) (noReplB_sound hnrB),
             supported2_exitScope s0 x⟩
         · cases h
       · cases h
@@ -3207,7 +3208,9 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
             obtain ⟨hsrc, hx, hF, hj, hhd, hout, hdk⟩ := hc
             have hsrc := chkSrc hsrc (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
             split at h
-            · rename_i hap
+            · rename_i hap0
+              simp only [Bool.and_eq_true] at hap0
+              obtain ⟨hap, hnrB⟩ := hap0
               split at h
               · rename_i E T1 hcall
                 split at h
@@ -3225,7 +3228,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                   obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
                   rw [hΔ]
                   exact ⟨.callc hsrc hx hF hEc (fnTysOf_some hms) hj hsig hhd hout hct (recvApartB_sound hap)
-                    t1 he hdk, supported2_exitScope s0 x⟩
+                    t1 he hdk (noReplB_sound hnrB), supported2_exitScope s0 x⟩
                 · cases h
               · cases h
             · cases h
@@ -3251,7 +3254,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               split at h
               · rename_i hc2
                 simp only [Bool.and_eq_true, Bool.or_eq_true] at hc2
-                obtain ⟨⟨⟨⟨hq, hcd⟩, hnp⟩, hds⟩, hnt⟩ := hc2
+                obtain ⟨⟨⟨⟨⟨hq, hcd⟩, hnp⟩, hds⟩, hnt⟩, hnrB⟩ := hc2
                 split at h
                 · rename_i b0 harg
                   split at h
@@ -3281,7 +3284,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                       rw [hΔ]
                       exact ⟨.callcE (b := b0) hsrc hx hF hEc (fnTysOf_some hms) (canDoB2_sound hcd) hq' hj hsig
                         (callcEArgB_sound harg) hle hrh hoh (noPinT_sound hnp) (dtorSafeT_sound hds) hct t0
-                        he (noThruB_sound hnt) hdk, supported2_exitScope s0 x⟩
+                        he (noThruB_sound hnt) hdk (by have := noReplB_sound hnrB; rwa [hk] at this),
+                        supported2_exitScope s0 x⟩
                     · cases h
                   · cases h
                 · cases h

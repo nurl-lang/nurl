@@ -314,6 +314,11 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     (s := .letv 4 (.sat 2 (.lit 0)) .skip) (E := ER) (Γ1 := K3) rfl
     (by simp [K3, K2a, K2, K1c, K1, A2.setE, upd]) (by simp) call_ok h4.ofNone ((hL4.exitScope 4).endOK _)
     (fun fn hf ho _ => by simp [P] at hf; subst hf; simp [g] at ho)
+    (NoRepl.of_noNames fun a ha d hd => by
+      simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl <;>
+        simp [argE, K3, K2a, K2, K1c, K1, A2.setE, upd, Evv, Esv, Entry.vdeps, Mode.ownSlot] at hd <;>
+        (subst hd; rfl))
   have hK2a : NoRootb K2a := (K1c_noRootb.setE (by simp [Esrc])).setE (by simp [intE])
   have hK2 : NoRootb K2 := K1c_noRootb.setE (by simp [Esrc])
   have hview : RhsT K2a [] (.view 1) Esv K2a := by

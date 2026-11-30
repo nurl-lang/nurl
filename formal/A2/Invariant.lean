@@ -2343,6 +2343,7 @@ syntax "no_repl" : tactic
 macro_rules
   | `(tactic| no_repl) => `(tactic| first
       | exact NoRepl.nil _
+      | (unfold NoRepl; decide)
       | (intro d hd; exfalso; simp_all [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot]; done)
       | (intro d hd; simp_all [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot]; done))
 

@@ -40,7 +40,7 @@ def capOKB (Γ : Ctx) (F : List Var) (D : List Dep) (c : Var × PMode × Ty) : B
       !c.2.2.holdsView &&
       match c.2.1 with
       | .inp => D.all (fun d => !(decide (d.root = c.1)) || !d.kind.isName || decide (d.kind.bound = .none))
-      | .inout b => decide (b ≠ .none) && decide (b ≠ .replace) && canDoB2 Ev.mode b &&
+      | .inout b => decide (b ≠ .none) && canDoB2 Ev.mode b &&
           decide (c.1 ∉ F) &&
           (match c.2.2 with | .vec s => !s.holdsView | _ => false) &&
           D.all (fun d => decide (d.root ≠ c.1))
@@ -52,7 +52,7 @@ def capOKB (Γ : Ctx) (F : List Var) (D : List Dep) (c : Var × PMode × Ty) : B
 
 /-- `CapsOK`, decided: the names apart, and each capture `capOKB`. -/
 def capsB (Γ : Ctx) (F : List Var) (D : List Dep) (cs : List (Var × PMode × Ty)) : Bool :=
-  decide (cs.map (·.1)).Nodup && cs.all (capOKB Γ F D)
+  decide (cs.map (·.1)).Nodup && D.all (fun d => d.kind.bound != .replace) && cs.all (capOKB Γ F D)
 
 /-- A capture `capOKB` accepts holds nothing. -/
 theorem capOKB_held {Γ : Ctx} {F : List Var} {D : List Dep} {c : Var × PMode × Ty}
@@ -68,7 +68,7 @@ theorem capOKB_held {Γ : Ctx} {F : List Var} {D : List Dep} {c : Var × PMode �
 theorem capsB_sound {Γ : Ctx} {F : List Var} {D : List Dep} {cs : List (Var × PMode × Ty)}
     (h : capsB Γ F D cs = true) : CapsOK Γ F D cs := by
   simp only [capsB, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-  refine ⟨h.1, fun c hc => ?_⟩
+  refine ⟨⟨h.1.1, fun d hd => by simpa using h.1.2 d hd⟩, fun c hc => ?_⟩
   have h2 := h.2 c hc
   unfold capOKB at h2
   split at h2
@@ -88,11 +88,11 @@ theorem capsB_sound {Γ : Ctx} {F : List Var} {D : List Dep} {cs : List (Var × 
       · exact h0
     | inout b =>
       simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hm
-      obtain ⟨⟨⟨⟨⟨hb0, hbr⟩, hcd⟩, hF⟩, hvec⟩, hD⟩ := hm
+      obtain ⟨⟨⟨⟨hb0, hcd⟩, hF⟩, hvec⟩, hD⟩ := hm
       cases t with
       | vec s =>
         simp only [Bool.not_eq_true'] at hvec
-        exact Or.inr ⟨b, s, rfl, hb0, hbr, canDoB2_sound hcd, hF, rfl, hvec, hD,
+        exact Or.inr ⟨b, s, rfl, hb0, canDoB2_sound hcd, hF, rfl, hvec, hD,
           fun c' hc' d hd => by rw [capOKB_held (h.2 c' hc')] at hd; cases hd⟩
       | _ => simp at hvec
     | sink => cases hm

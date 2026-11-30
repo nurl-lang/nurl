@@ -539,7 +539,8 @@ theorem _root_.A2.StmtT.callOut {P : Prog} {Γ : Ctx} {F : List Var} {x c z : Va
     (hcall : CallT P Γ F f [x] (outE R (resMode fn)) Γ)
     (hc : Γ c = none) (hcF : c ∉ F) (huc : Unnamed Γ c)
     (hz : Γ z = some Ez) (hzF : z ∉ F) (hzt : Ez.ty = R) (hzm : Ez.mode = resMode fn)
-    (hzd : Ez.dbind = false) (hpin : NoPin Γ z) (hds : DtorSafe Γ .replace false z) :
+    (hzd : Ez.dbind = false) (hpin : NoPin Γ z) (hds : DtorSafe Γ .replace false z)
+    (hnr : NoRepl Γ [x]) :
     StmtT P ξ Γ F (Stmt.callOut x c z f) (A2.setE (A2.kill .replace false z Γ) z (outE R Ez.mode)) := by
   have hzc : z ≠ c := fun h => by rw [h, hc] at hz; cases hz
   have h4c : A2.setE Γ c (outE R (resMode fn)) c = some (outE R (resMode fn)) := upd_same _ _ _
@@ -584,7 +585,7 @@ theorem _root_.A2.StmtT.callOut {P : Prog} {Γ : Ctx} {F : List Var} {x c z : Va
   obtain ⟨Δ4, h4, hu, heq⟩ := key
   rw [← heq]
   exact StmtT.letcall rfl hc hcF hcall h4 hu.endOK
-    (fun _ _ _ _ => ⟨by simp [Stmt.movedFirst], by simp [Stmt.assigns]; exact fun h => hzc h.symm⟩)
+    (fun _ _ _ _ => ⟨by simp [Stmt.movedFirst], by simp [Stmt.assigns]; exact fun h => hzc h.symm⟩) hnr
 
 /-- A3.3: what `arcGet` lends through a read guard: the pair of the lock's
     share and the payload, depending on the guard through a share. -/
@@ -669,6 +670,10 @@ theorem _root_.A2.StmtT.rwGet {P : Prog} {Γ : Ctx} {F : List Var} {a g y x c z 
   have h4 := StmtT.callOut (ξ := .none) (z := z) hcall (show Γ3 c = none by
       simp [Γ3, Γ2, Γ1, A2.setE, upd_ne _ _ (Ne.symm hxc), upd_ne _ _ (Ne.symm hyc), upd_ne _ _ (Ne.symm hgc), hc])
     hcF hu3c h3z hzF hzt hzm hzd hpin3 hds3
+    (NoRepl.of_noNames fun a ha d hd' => by
+      simp only [List.mem_singleton] at ha; subst ha
+      have hx3 : argE Γ3 a = projE y (guardGetE g t) t := by unfold argE; rw [show Γ3 a = _ from upd_same _ _ _]; rfl
+      rw [hx3] at hd'; rw [(guardSnd_deps g y t d hd').2]; rfl)
   -- the payload's scope
   have h2x : Γ2 x = none := by simp [Γ2, Γ1, A2.setE, upd_ne _ _ (Ne.symm hyx), upd_ne _ _ (Ne.symm hgx), hx]
   have hu2x : Unnamed Γ2 x := (hux.setE_nil hgE).setE (fun d hd' => by rw [hgv d hd']; exact hgx)
@@ -729,6 +734,9 @@ theorem _root_.A2.StmtT.lockedGet {P : Prog} {Γ : Ctx} {F : List Var} {a x c z 
   have h4 := StmtT.callOut (ξ := .none) (z := z) hcall (by simp [A2.setE, upd_ne _ _ (Ne.symm hxc), hc]) hcF
     (huc.setE_nil (lockE_vdeps t)) (by simp [A2.setE, upd_ne _ _ hzx, hz]) hzF hzt hzm hzd
     (NoPin.setE_nil hpin (lockE_vdeps t)) (hds.setE_off (lockE_dtor t))
+    (NoRepl.of_noNames fun a ha d hd' => by
+      simp only [List.mem_singleton] at ha; subst ha
+      simp [argE, A2.setE, lockE_vdeps] at hd')
   rw [← exitScope_out hx hux hzx.symm (by simp) .replace false]
   refine StmtT.withLock rfl hx hxF ha hla (Or.inl hta) h4 ?_ hroot ?_ ?_
     (fun _ => by simp [Stmt.callOut, Stmt.assigns, Ne.symm hzx])
@@ -829,6 +837,9 @@ theorem _root_.A2.StmtT.lockedApply {P : Prog} {Γ : Ctx} {F : List Var} {a x c 
   have h4 := StmtT.callOut (ξ := .none) (z := z) hcall (by simp [A2.setE, upd_ne _ _ (Ne.symm hxc), hc]) hcF
     (huc.setE_nil (lockE_vdeps t)) (by simp [A2.setE, upd_ne _ _ hzx, hz]) hzF hzt hzm hzd
     (NoPin.setE_nil hpin (lockE_vdeps t)) (hds.setE_off (lockE_dtor t))
+    (NoRepl.of_noNames fun a ha d hd' => by
+      simp only [List.mem_singleton] at ha; subst ha
+      simp [argE, A2.setE, lockE_vdeps] at hd')
   rw [← exitScope_out hx hux hzx.symm (by simp) .replace false]
   refine StmtT.withLock rfl hx hxF ha hla hta h4 ?_ hroot ?_ ?_
     (fun _ => by simp [Stmt.callOut, Stmt.assigns, Ne.symm hzx])
@@ -852,6 +863,9 @@ theorem _root_.A2.StmtT.wguardApply {P : Prog} {Γ : Ctx} {F : List Var} {x c z 
   obtain ⟨fn', hf', hcall⟩ := apply_call (F := F) hd hxE htv hto hxF hux
   rw [hf] at hf'; cases hf'
   exact StmtT.callOut hcall hc hcF huc hz hzF hzt hzm hzd hpin hds
+    (NoRepl.of_noNames fun a ha d hd' => by
+      simp only [List.mem_singleton] at ha; subst ha
+      unfold argE at hd'; rw [hxE] at hd'; simp [lockE_vdeps] at hd')
 
 /-- A binding made and then ended, which no other binding names, leaves the
     context as it was. -/
@@ -2417,6 +2431,10 @@ theorem _root_.A2.StmtT.callcE_recv {P : Prog} {Γ Δ : Ctx} {F : List Var} {x c
   StmtT.callcE hks hx hxF hc (by rw [hty]; rfl) (Or.inl hm) (Or.inl hq) hj hσ (Or.inl ⟨[], hps, hty, hq, fun _ hz => by cases hz⟩) hsl hsr hso hny hdc
     (callT_recv_inout hσ (by rw [hty]; exact hps) hc hl hm (by rw [hty]; rfl) hcF hself hn hdb hny hdc hnt)
     hk hend hnt hdk
+    (NoRepl.of_noNames fun a ha d hd' => by
+      simp only [List.mem_singleton] at ha; subst ha
+      simp only [argE, A2.kill, hc, Option.map_some, Option.getD_some, killE_vdeps] at hd'
+      exact hn d hd')
 
 /-! A3.5b: the accumulator `\ → i { = n + n 1 ^ n }`, with `n` moved in, as a
 `send` closure whose one method changes its environment. -/
@@ -2765,7 +2783,7 @@ theorem accMain_typed : ∃ Δ, StmtT accP ξ (fun _ => none) [] accMain Δ := b
       (fs := [1]) (te := accEnv) (ms := [0]) (q := .send) (y := 2) (cs := []) (Ey := accPairE)
       (by simp [setE]) rfl rfl
       (PushArg.move (by simp [accEnv, Ty.owning]) rfl (by simp) (hp3.endOK 2).1 (hp3.endOK 2).2.1)
-      ⟨List.nodup_nil, fun _ h => by cases h⟩ (accum_fits .send)
+      ⟨⟨List.nodup_nil, fun _ h => by simp [accPairE] at h⟩, fun _ h => by cases h⟩ (accum_fits .send)
     rw [hp3.kill] at h; exact h
   have h3 : StmtT accP .none (setE (setE (setE (fun _ => none) 0 intE) 1 intE) 2 accPairE) []
       (.letv 3 (.pack [1] accEnv [0] 2 []) (.callcE 4 3 0 [] .skip))

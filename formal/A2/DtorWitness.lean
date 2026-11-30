@@ -1495,6 +1495,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
     (s := .assign 1 (.expr (.lit 0))) rfl (by simp [Kb, Ka, A2.setE, upd, A2.kill, sigCtx, isRegionIdx, glueS2]) (by simp)
     hcall hasg.ofNone (hKdD.endOK (by decide))
     (fun fn' hf' ho _ => by simp [P] at hf'; subst hf'; simp [implS] at ho)
+    (fun d hd => by rw [hnm] at hd; cases hd)
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := sigCtx glueS2) (Γ1 := Ka) (F := []) (x := 2) (f := 8) (r := .var 0)
     (s := .letcall 3 10 [2] (.assign 1 (.expr (.lit 0)))) (t := GS) (H := ES3.held) (τ := GSD) rfl
     (by simp [sigCtx, isRegionIdx, glueS2]) (by simp) hmv rfl

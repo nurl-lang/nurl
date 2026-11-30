@@ -1429,6 +1429,18 @@ def NoRepl (Γ : Ctx) (args : List Var) : Prop := ∀ d ∈ mutNames Γ args, d.
 
 theorem NoRepl.nil (Γ : Ctx) : NoRepl Γ [] := fun d hd => by simp [mutNames, argNames] at hd
 
+/-- ... where no argument holds a name at all. -/
+theorem NoRepl.of_noNames {Γ : Ctx} {args : List Var}
+    (h : ∀ a ∈ args, ∀ d ∈ (argE Γ a).vdeps, d.kind.isName = false) : NoRepl Γ args := by
+  intro d hd
+  obtain ⟨hdn, _⟩ := List.mem_filter.mp hd
+  simp only [argNames, List.mem_flatMap] at hdn
+  obtain ⟨a, ha, hda⟩ := hdn
+  split at hda
+  · simp at hda
+  · obtain ⟨hdv, hnm⟩ := List.mem_filter.mp hda
+    rw [h a ha d hdv] at hnm; cases hnm
+
 /-- What a list of dependencies holds but by a name that may change its
     binding: views, and names that only read. -/
 def readers (H : List Dep) : List Dep := H.filter (fun d => d.kind.bound == .none)

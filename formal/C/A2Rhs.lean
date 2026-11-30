@@ -126,6 +126,13 @@ theorem vecElem2_some {ty t : Ty} (h : vecElem2 ty = some t) : ty = .vec t := by
 theorem sliceElem2_some {ty t : Ty} (h : sliceElem2 ty = some t) : ty = .slice t := by
   cases ty <;> simp [sliceElem2] at h; subst h; rfl
 
+/-- AGORA-1095: `NoRepl`, decided. -/
+def noReplB (Γ : Ctx) (args : List Var) : Bool :=
+  (mutNames Γ args).all fun d => d.kind.bound != .replace
+
+theorem noReplB_sound {Γ : Ctx} {args : List Var} (h : noReplB Γ args = true) : NoRepl Γ args :=
+  fun d hd => by have := List.all_eq_true.mp h d hd; simpa using this
+
 /-- A2's `RhsT` for the core forms, computed. -/
 def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry × Ctx)
   | .expr e => if checkExpr2 Γ e then some (intE, Γ) else none
