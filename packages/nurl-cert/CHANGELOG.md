@@ -50,6 +50,7 @@
 ### Performance
 
 - **A function of many calls certifies** (AGORA-1075). formal C's checker decides a call on the context's tree (`callB2T`), where it read the answer back into a table over every variable of the function at every call: 80 calls in one function take 4.0 s and 0.65 GB of Lean against 95 s and 6.6 GB, 1000 calls 58 s and 5.4 GB. `compiler/tests/ecdsa_p256_wycheproof`, `ecdsa_p256_wycheproof_der` and `ecdsa_p384_wycheproof_der`, whose check passed 13 GB and did not finish, get a bundle. The numbers are in the release notes' entry for AGORA-1075.
+- **A function of many pushes certifies** (AGORA-1078). formal C's checker decides a push and a change through a borrow on the context's tree, walks the tree for its checks, and leaves the tree as it stands where a kill ends nothing: 80 `vec_push`es in one function take 5.0 s and 0.56 GB of Lean against 17.9 s and 1.83 GB, 80 `string_push_str`s 5.6 s and 0.57 GB against 34.4 s and 3.26 GB. The numbers are in the release notes' entry for AGORA-1078.
 - The core IR reader splits a statement line only into its words, and keeps no second copy of the line: nurlc's core IR translates in 0.63 s against 0.94 s (peak 446 MB against 569 MB), and certifying nurlc, now through all its functions, takes as long as before with a peak of 512 MB against 629 MB.
 
 ### Fixed
