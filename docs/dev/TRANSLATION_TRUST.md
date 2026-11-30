@@ -705,6 +705,16 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
     those modes, as A2's `Implements` asks; the outHolds are the pairs
     whose holder is `inout` and whose source is read only or `inout`, past
     the receiver (`__holds_of`, `holdsOf`);
+  - (AGORA-1054) a closure's lending captures (`__lend_caps`, `lendCaps`):
+    a capture flagged `CORE_VF_ENVOWN`, a String or a `Vec` of numbers,
+    that every literal of the code takes from a parameter of its function
+    the function does not take as `sink`. nurlc's environment holds the
+    parameter's handle and never copies or releases it
+    (`__capture_lends`), so the code reads the capture as a `.slice`, the
+    literal packs `.view` of the parameter, and a function that returns
+    the closure holds that view (`rholds`: each parameter its summary's
+    `retclo` names, `__rholds`, `retHolds`). The flag alone does not mean
+    the environment owns a copy;
   - (AGORA-1054) any function's `outHolds`: its summary's `vholds` pairs
     `h>k` (parameter `h` may be left holding a view in what `k` is), each
     as `(h, k, .view)` where `h` is `inout` and `k` read only or `inout`,

@@ -181,9 +181,10 @@ def kMutates : List Nat := [109, 117, 116, 97, 116, 101, 115]
 def kRetdyn : List Nat := [114, 101, 116, 100, 121, 110]
 def kRetAlias : List Nat := [114, 101, 116, 95, 97, 108, 105, 97, 115]
 def kVholds : List Nat := [118, 104, 111, 108, 100, 115]
+def kRetclo : List Nat := [114, 101, 116, 99, 108, 111]
 example : [kI64, kMain, kEmpty, kI8p, kString] = ["i64", "main", "", "i8*", "%String"].map enc ∧ [kSink, kKeeps, kRetOwned, kRetUnowned, kRviews, kDrops,
-    kReallocs, kIreallocs, kMutates, kRetdyn, kRetAlias, kVholds] = ["sink", "keeps", "ret_owned", "ret_unowned", "rviews",
-    "drops", "reallocs", "ireallocs", "mutates", "retdyn", "ret_alias", "vholds"].map bytesOf := by decide +kernel
+    kReallocs, kIreallocs, kMutates, kRetdyn, kRetAlias, kVholds, kRetclo] = ["sink", "keeps", "ret_owned", "ret_unowned", "rviews",
+    "drops", "reallocs", "ireallocs", "mutates", "retdyn", "ret_alias", "vholds", "retclo"].map bytesOf := by decide +kernel
 
 /-- A decimal number's digits (ASCII bytes), most significant first. -/
 def digitsN : List Nat → Nat → Option Nat
@@ -551,6 +552,9 @@ structure CloTab where
       do to each parameter and of their `vholds` pairs (`cuTab`). -/
   cc : List (W × W) := []
   cu : List (W × List Nat × List Nat) := []
+  /-- (AGORA-1054) Each closure code's lending captures (`lendCaps`):
+      held by its environment as a view of the literal's parameter. -/
+  lc : List (W × List Nat) := []
 
 def indexOfB (xs : List (List Nat)) (x : List Nat) : Option Nat :=
   match xs with
@@ -845,18 +849,18 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
       | some f => (dtorU cl.tyls cl.dts t).map (.dtor f)
       | none => tyR cl.tyls cl.dts tyFuel [] t
 
-example : tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Vec__String") = none := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Vec__String") = none := by decide +kernel
 
 /-- (step 9) A channel of numbers, of `String`s, of `Vec`s of numbers; none
     of raw text, of a struct, of a channel; none inside an option. -/
-example : tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Channel__W") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__W") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
 
 /-- `i64` inside `n` options, as its bytes (`{ i1, ` … ` }` `n` times; built
     from the bytes, no string literal for the kernel to build). -/
@@ -866,14 +870,14 @@ def nestOpt : Nat → List Nat
 
 /-- `tyFuel`'s bound: a number inside 31 options is read, inside 32 it is
     refused (fail closed; the translator follows any depth). -/
-example : (tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (encB (nestOpt 32)) = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
+example : (tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (encB (nestOpt 32)) = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
 
 /-- `%String` is no struct (a place `v/ctl` of a String is refused), though
     a struct may hold one. -/
 example : structNameB stringTyB = false ∧ structNameB (bytesOf "%P") = true ∧
-    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], []⟩
+    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], []⟩
       (enc "%P") = some (.prod .int (.vec .int)) := by decide +kernel
 
 /-- A closure type's result or argument as A2's type: `tyOfB`'s, or a
@@ -1767,6 +1771,9 @@ structure Ctx where
   /-- (AGORA-1054) The closure values that hold a run-once closure
       (`takev`, `takeValsOf`). -/
   tv : List Nat := []
+  /-- (AGORA-1054) A closure code's lending captures (`CloTab.lc`): each a
+      view of its literal's parameter, a `.slice`. -/
+  lv : List Nat := []
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
@@ -1828,7 +1835,8 @@ def vlOf (cl : CloTab) (vs : List (Nat × Nat × Nat × W)) (views : List Nat) (
     else tyOf cl t
   | none => none
 
-def Ctx.vl (c : Ctx) (k : Nat) : Option Ty := vlOf c.cl c.rvars c.views (c.sv.map (·.1)) k c.tv
+def Ctx.vl (c : Ctx) (k : Nat) : Option Ty :=
+  if c.lv.contains k then some (.slice .int) else vlOf c.cl c.rvars c.views (c.sv.map (·.1)) k c.tv
 
 /-- Is variable `k` a number (`__int_ty` of its type, `i64` without a `v`
     line)? -/
@@ -1890,9 +1898,9 @@ def fieldAt (c : CloTab) (vs : List (Nat × Nat × Nat × W)) (w : W) :
 /-- A place of a String (`v0/ctl`, its handle: the IR's `ty %String` line
     has one field) is refused; the same place of a struct of one number
     field is read. -/
-example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], []⟩
+example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], []⟩
       [(0, 0, 0, enc "%String")] (enc "v0/ctl") = none ∧
-    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], []⟩
+    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], []⟩
       [(0, 0, 0, enc "%S")] (enc "v0/ctl")).isSome = true := by decide +kernel
 
 /-- Field `i` of a struct of `n` fields, of A2 type `t` (its fields nested
@@ -2886,7 +2894,11 @@ def lenP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   | [o0] => if o0 == kC then M.fail else do
       let x ← xfS x0
       let (fp, y) ← rdF c o0
-      pure (fp, .letv x (.expr (.len y)) rest)
+      -- (AGORA-1054) a buffer held as a view, a lending capture: `slen`
+      let sl := match vref o0 with
+        | some k => c.lv.contains k
+        | none => false
+      pure (fp, .letv x (.expr (if sl then .slen y else .len y)) rest)
   | _ => M.fail
 
 /-- A buffer freed by hand (`vec_free`, `string_free`: `.free`). -/
@@ -3347,6 +3359,77 @@ def sigmaOf : Option Ty → Option Nat
   | some (.fn [σ] .send) => some σ
   | _ => none
 
+/-- (AGORA-1054) Each closure code's lending captures (`__lend_caps`): a
+    capture `CORE_VF_ENVOWN` (bit 11) of type `%String` or `%Vec__i64`
+    that every literal of the code takes from a parameter of its function
+    (kind 0) the function does not take as `sink` (bit 2). nurlc's
+    environment holds it as the parameter's handle (`__capture_lends`): a
+    view. -/
+def lendCaps (tops : List (List W)) (prog : List CoreFn) : List (W × List Nat) :=
+  let obs : List (W × Nat × Bool) := prog.foldl (fun acc f => f.body.foldl (fun acc l =>
+    match l with
+    | kLet :: _ :: kClosure :: c :: rest =>
+      match prog.find? (·.name == c) with
+      | none => acc
+      | some q =>
+        let ck := (q.vars.filter (·.2.1 == 3)).map (·.1)
+        let caps := rest.drop 1
+        acc ++ ((idxFrom 0 ck).filterMap fun e =>
+          let k := e.2
+          let kty := tyD q.rvars k kEmpty
+          let own := bitB ((lastVar q.rvars k).map (·.2.2.1) |>.getD 0) 11
+          if own && (kty == kString || kty == enc "%Vec__i64") then
+            let lend := match caps[e.1]? with
+              | some w => match vref w with
+                | some sid =>
+                  -- (its effective flags, `Ctx.flags` / `__vflags`: a `sink`
+                  -- the summary infers counts, review)
+                  let base := (lastVar f.rvars sid).map (·.2.2.1) |>.getD 0
+                  let eff := if sid < f.np && sinkP (sumOf tops f.name) sid && !bitB base 1 && !bitB base 2
+                    then base + 4 else base
+                  (lastVar f.rvars sid).map (·.2.1) == some 0 && !bitB eff 2
+                | none => false
+              | none => false
+            some (c, k, lend)
+          else none)
+    | _ => acc) acc) []
+  let codes := obs.foldl (fun a o => if a.contains o.1 then a else a ++ [o.1]) []
+  codes.map fun c =>
+    let yes := (obs.filter fun o => o.1 == c && o.2.2).map (·.2.1)
+    let no := (obs.filter fun o => o.1 == c && !o.2.2).map (·.2.1)
+    (c, yes.filter (!no.contains ·))
+
+/-- Code `name`'s lending captures (`__lends_cap`). -/
+def lendCapsOf (lc : List (W × List Nat)) (name : W) : List Nat :=
+  match lc.find? (·.1 == name) with
+  | some e => e.2
+  | none => []
+
+/-- (AGORA-1054) What a function's result holds besides what it lends
+    (`__rholds`): for a closure it returns, a view of each parameter its
+    summary's `retclo` names, read only or `inout`. -/
+def retHolds (sm : Summary) (ps : List (PMode × Ty)) (rt : Ty) : List (Nat × Kind) :=
+  match rt with
+  | .fn _ _ => (idxFrom 0 ps).filterMap fun e =>
+      if sumHasWord sm kRetclo e.1 && (match e.2.1 with
+        | .inp => true
+        | .inout _ => true
+        | _ => false) then some (e.1, .view) else none
+  | _ => []
+
+/-- (AGORA-1054) A literal's captures by value, each lending one (`lq`,
+    the code's capture ids) replaced by a fresh view of it (`.view`, a
+    `.slice .int`); the views' bindings, in order. -/
+def litViews (lq : List Nat) : List ((Nat × Ty) × Nat) → M (List (Nat × Ty) × List (Nat × Rhs))
+  | [] => pure ([], [])
+  | ((v, ct), k) :: r => do
+    let (v', b) ← (if lq.contains k then do
+        let x ← M.fresh
+        pure ((x, Ty.slice .int), [(x, Rhs.view v)])
+      else pure ((v, ct), []))
+    let (vs, bs) ← litViews lq r
+    pure (v' :: vs, b ++ bs)
+
 /-- `closure f n caps…` bound to `dest` (`__closure_lit`): the captures by
     value copied into the environment (none: a number; more: pairs), packed
     with the code `f` and the interface of `dest`'s type, the others by
@@ -3364,7 +3447,13 @@ def cloLitS (c : Ctx) (ws : List W) (dest : Nat) : M (List (Nat × Rhs) × Rhs) 
       let ys ← M.lift (caps0.mapM vref)
       let ck := (q.vars.filter (·.2.1 == 3)).map (·.1)
       if ck.length != ys.length then M.fail
-      let (vals, cs) ← M.lift (capSplit c q 0 (ys.zip ck))
+      let (vals0, cs) ← M.lift (capSplit c q 0 (ys.zip ck))
+      -- (AGORA-1054) a lending capture: a view of the parameter is packed
+      let byv := ((idxFrom 0 (ys.zip ck)).filter fun e =>
+        !((namedCapOf c.cl q e.2.2).getD false && !isMovedQ c.prog q.name e.1)).map (·.2.2)
+      if byv.length != vals0.length then M.fail
+      let lq := lendCapsOf c.cl.lc q.name
+      let (vals, vpre) ← litViews lq (vals0.zip byv)
       -- (step 10) a spawned closure (class `send`) holds nothing by name
       if c.cl.sp q && !cs.isEmpty then M.fail
       let σ ← M.lift (sigmaOf (c.vl dest))
@@ -3377,9 +3466,9 @@ def cloLitS (c : Ctx) (ws : List W) (dest : Nat) : M (List (Nat × Rhs) × Rhs) 
       if c.cl.tk.contains fname then
         if vals.length != 1 || !cs.isEmpty then M.fail
         let yo ← M.fresh
-        pure (pre ++ [(yo, .inr .int y)], .pack [qi] (.sum .int (envTy (vals.map (·.2)))) [σ] yo cs)
+        pure (vpre ++ pre ++ [(yo, .inr .int y)], .pack [qi] (.sum .int (envTy (vals.map (·.2)))) [σ] yo cs)
       else
-        pure (pre, .pack [qi] (envTy (vals.map (·.2))) [σ] y cs)
+        pure (vpre ++ pre, .pack [qi] (envTy (vals.map (·.2))) [σ] y cs)
   | _ => M.fail
 
 /-- `callind n c args…` (`__callind`): method 0 of the closure value `c`,
@@ -3791,10 +3880,11 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   let vm := (idxFrom 1 prms).map (fun e => (e.2, e.1)) ++
     (idxFrom (fn.np + 1) named).map (fun e => (e.2, e.1)) ++
     (idxFrom (rslot + 1) others).map (fun e => (e.2, e.1))
-  let c : Ctx := { c0 with rslot := rslot, vmap := some vm }
+  let c : Ctx := { c0 with rslot := rslot, vmap := some vm, lv := lendCapsOf c0.cl.lc fn.name }
   -- (step 10) a spawned closure code holds nothing by name
   if c.cl.sp fn && !named.isEmpty then none
-  let envT := envTy (← caps2.mapM fun k => capTyS (c.cl.sp fn) (c.ty k))
+  let envT := envTy (← caps2.mapM fun k =>
+    if c.lv.contains k then some (.slice .int) else capTyS (c.cl.sp fn) (c.ty k))
   -- (AGORA-1054) each parameter's mode as its type's codes' union says
   let (mk, prs) := match c.cl.cc.find? (·.1 == fn.name) with
     | some e => cuOfB c.cl.cu (wordOf e.2)
@@ -3843,7 +3933,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | some (its, .eof, _) => some its
     | _ => none
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
-    fn.np, none, tops, sv, tv⟩
+    fn.np, none, tops, sv, tv, []⟩
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
@@ -3860,7 +3950,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     let s0 : St := ⟨max (fn.np + 1) (topNext fn.vars), [], 0, []⟩
     let (inner, s) ← go c (4 * fn.body.length + 4) true items tail s0
     if !s.lits.isEmpty then none
-    pure ({ params := params, resTy := rt, resOwn := own, lends := [], rholds := [],
+    pure ({ params := params, resTy := rt, resOwn := own, lends := [], rholds := retHolds sm params rt,
             outHolds := outHoldsOf sm params 0, body := .block inner, nvars := s.next + 1 }, s.wsig)
 
 /-! ### Conditional stubs (AGORA-1036, step 3 of CONDITIONAL_CERTIFICATES.md) -/
@@ -3966,7 +4056,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if own && (sm.val kRetAlias).isSome then none
   let views := viewVars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
-    fn.np, none, tops, [], []⟩
+    fn.np, none, tops, [], [], []⟩
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   let params ← (List.range fn.np).mapM fun j =>
@@ -3978,7 +4068,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     match acc with
     | .skip => .letcall 0 g [] .skip
     | _ => .seq (.letcall 0 g [] .skip) acc) s0
-  pure ({ params := params, resTy := rt, resOwn := own, lends := [], rholds := [],
+  pure ({ params := params, resTy := rt, resOwn := own, lends := [], rholds := retHolds sm params rt,
           outHolds := outHoldsOf sm params 0, body := .seq s .panic, nvars := 0 }, [])
 
 /-- Drop exactly `n` elements, or fail if there are fewer. -/
@@ -4422,7 +4512,7 @@ def elabLTA (ls : Lines) (A : List Nat) : Option (Bool × Prog × List Nat × St
       | k :: r => e.2.1.isEmpty && r.all fun x => (lastVar e.1.rvars x).map (·.2.2.2) == (lastVar e.1.rvars k).map (·.2.2.2)) then none
   let cc := litTys prog
   let cl : CloTab := ⟨prog.length, cloScanT tops dts (prog.zip (svs.zip tvs)) [], tops, dts, thr, spawned, tk, cc,
-    cuTab tops prog cc⟩
+    cuTab tops prog cc, lendCaps tops prog⟩
   -- (step 6: where the program has closures, the translator reads each
   -- function's variables in id order; `elabIR` reads them in the order of
   -- their `v` lines, and requires the two the same)

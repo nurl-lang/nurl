@@ -158,17 +158,17 @@ $ `stdlib/core/rcbox.nu`
 
 & `c` @ nurl_lk_destroy *u l → v
 
-& `c` @ nurl_lk_enter sync *u l s op → v
+& `c` @ nurl_lk_enter sync *u l in s op → v
 
 & `c` @ nurl_lk_exit sync *u l i changed → v
 
-& `c` @ nurl_lk_take sync *u l s op → v
+& `c` @ nurl_lk_take sync *u l in s op → v
 
 & `c` @ nurl_lk_restore_begin sync *u l → i
 
 & `c` @ nurl_lk_taken *u l → i
 
-& `c` @ nurl_lk_await sync *u l i changed s op → v
+& `c` @ nurl_lk_await sync *u l i changed in s op → v
 
 // pthread_create's start_routine signature is `void *(*)(void *)`.
 // NURL closures compile to `void(*)(void *env)` — same arg shape; the
