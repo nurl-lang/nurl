@@ -11,7 +11,7 @@
   - a pair is then one `testBit`, and "some pair ends in `gb`" is a non-empty row (`D.rowOf`);
   - the pairing is one-to-one when every pair's row, and its transpose's, is its own bit (`D.injB`), which is linear in the pairs.
 
-  The row width `W` is the larger of the two states' next group numbers, so no pass over the slots is needed for it. `b`'s groups are below it wherever the check can hold, because its last part asks so. A pass over the pairs alone asks `a`'s groups below it. Past that, or when `W` passes 256, `D.subAbs` itself is taken.
+  The row width `W` is the larger of the two states' next group numbers, so no pass over the slots is needed for it. A pass over the pairs alone asks both groups of every pair below it before any set is built, so a set never passes `W²` bits, whatever a witness holds. When a pair's group is not, or when `W` passes 256, `D.subAbs` itself is taken, which answers without a set.
 
   Proof: `D.subAbsF_eq : subAbsF a b = subAbs a b`, so `D.checkCFGF_eq` and the soundness theorems are as they were, and the same graphs are accepted and the same refused. No axiom; `formal/check.sh` is complete. The model (`subAbs`, `AbsInv`) and its soundness proof stay on the list.
 

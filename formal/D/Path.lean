@@ -1040,7 +1040,7 @@ numbers, the pair `(a, b)` as bit `a * W + b` and its transpose
 map is one-to-one when every pair's row, and its transpose's, is its own
 bit (`injB`). `W` is the larger next group number of the two states; past
 256 a set would pass 256² bits, and `subAbs` itself is taken, as it is
-when a pair's first group is not below `W`. `subAbsF_eq` says
+when a pair's group is not below `W`. `subAbsF_eq` says
 it is `subAbs`, so `checkCFGF` stays `checkCFG` (`checkCFGF_eq`). -/
 
 /-- A pair of `pairGrps` pairs a group of the one list with a group of the other. -/
@@ -1256,15 +1256,15 @@ theorem zipWith_congr_mem {α β γ : Type} {f g : α → β → γ} : ∀ (xs :
       zipWith_congr_mem xs ys (fun x' hx y' hy => h x' (by simp [hx]) y' (by simp [hy]))]
 
 /-- `subAbs` with the group pairing as bit sets (`pairBits`) of row width
-    `W`, the larger next group number of the two states. A pair's second
-    group is one of `b`'s, which the check's last part asks below `b.nextG`;
-    its first is asked below `W` here, in a pass over the pairs alone. When
-    a pair's first group is not, or `W` passes 256 (a set would pass 256²
-    bits), `subAbs` itself. -/
+    `W`, the larger next group number of the two states. Both groups of
+    every pair are asked below `W` here, in a pass over the pairs alone,
+    before a set is built, so a set never passes `W²` bits. When a pair's
+    group is not, or `W` passes 256 (a set would pass 256² bits), `subAbs`
+    itself, which answers without a set. -/
 def subAbsF (a b : Abs) : Bool :=
   let W := max a.nextG b.nextG
   let ps := pairGrps a.st b.st
-  if W ≤ 256 && ps.all (fun p => p.1 < W) then
+  if W ≤ 256 && ps.all (fun p => p.1 < W && p.2 < W) then
     let F := pairBits W ps
     let B := pairBits W (ps.map Prod.swap)
     a.st.length == b.st.length &&
@@ -1283,7 +1283,7 @@ theorem subAbsF_eq (a b : Abs) : subAbsF a b = subAbs a b := by
   split
   · rename_i hg
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hg
-    obtain ⟨-, hp1⟩ := hg
+    obtain ⟨-, hpw⟩ := hg
     cases hlast : (b.st.all fun y => match y.grp? with | some gb => gb < b.nextG | none => true) with
     | false => simp only [Bool.and_false]
     | true =>
@@ -1293,11 +1293,7 @@ theorem subAbsF_eq (a b : Abs) : subAbsF a b = subAbs a b := by
         rw [hg] at this
         simpa using this
       have hps : ∀ p ∈ pairGrps a.st b.st,
-          p.1 < max a.nextG b.nextG ∧ p.2 < max a.nextG b.nextG := by
-        intro p hp
-        obtain ⟨-, ⟨y, hy, h2⟩⟩ := pairGrps_mem hp
-        have := hyb y hy p.2 h2
-        exact ⟨hp1 p hp, by omega⟩
+          p.1 < max a.nextG b.nextG ∧ p.2 < max a.nextG b.nextG := hpw
       rw [injB_eq hps, zipWith_congr_mem a.st b.st (fun x _ y hy =>
         subSlotB_eq hps (fun g hg => by have := hyb y hy g hg; omega))]
   · rfl
