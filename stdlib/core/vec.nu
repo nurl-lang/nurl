@@ -909,11 +909,22 @@ raw @ vec_stash [A] i kind sink ( Vec A ) v i max → v {
     : *A ddata # *A ( nurl_vctl_data dctl )
     : *A sdata # *A ( nurl_vctl_data sctl )
     : ~ i i 0
-    ~ < i cnt {
-        = . ddata + dlen i ( mem_dup . sdata + start i )
-        = i + i 1
+    // (Each copy counted as it is stored where a copy may run code: as in
+    // vec_extend, AGORA-1083.)
+    ? ( mem_drop_runs_code [A] ) {
+        ~ < i cnt {
+            : A c ( mem_dup . sdata + start i )
+            = . ddata + dlen i c
+            ( nurl_vctl_set dctl 1 + + dlen i 1 )
+            = i + i 1
+        }
+    } {
+        ~ < i cnt {
+            = . ddata + dlen i ( mem_dup . sdata + start i )
+            = i + i 1
+        }
+        ( nurl_vctl_set dctl 1 + dlen cnt )
     }
-    ( nurl_vctl_set dctl 1 + dlen cnt )
 }
 
 // Append a copy of every element of `src` to `dst`: an element that owns
@@ -930,11 +941,26 @@ raw @ vec_stash [A] i kind sink ( Vec A ) v i max → v {
         : *A ddata # *A ( nurl_vctl_data dctl )
         : *A sdata # *A ( nurl_vctl_data sctl )
         : ~ i i 0
-        ~ < i n {
-            = . ddata + dlen i ( mem_dup . sdata i )
-            = i + i 1
+        // A copy may run a library handle's own `_clone`, which may panic
+        // under a `recover`: then each copy is counted as it is stored, and
+        // `dst` holds exactly what it counts (AGORA-1083). A copy runs code
+        // of the program's own only through such a handle or a closure, and
+        // either makes the drop run code too, so `mem_drop_runs_code` is a
+        // sound test for it: every other element type keeps the plain loop.
+        ? ( mem_drop_runs_code [A] ) {
+            ~ < i n {
+                : A c ( mem_dup . sdata i )
+                = . ddata + dlen i c
+                ( nurl_vctl_set dctl 1 + + dlen i 1 )
+                = i + i 1
+            }
+        } {
+            ~ < i n {
+                = . ddata + dlen i ( mem_dup . sdata i )
+                = i + i 1
+            }
+            ( nurl_vctl_set dctl 1 + dlen n )
         }
-        ( nurl_vctl_set dctl 1 + dlen n )
     } {}
 }
 
@@ -1058,11 +1084,26 @@ raw @ vec_with_cap_packed [A] i n → ( Vec A ) {
         : *A src # *A ( nurl_vctl_data ctl )
         : *A dst ( vec_data [A] out )
         : ~ i i 0
-        ~ < i len {
-            = . dst i ( mem_dup . src i )
-            = i + i 1
+        // A copy may run a library handle's own `_clone`, which may panic
+        // under a `recover`: then each copy is counted as it is stored, and
+        // the Vec holds exactly what it counts (AGORA-1083). A copy runs code
+        // of the program's own only through such a handle or a closure, and
+        // either makes the drop run code too, so `mem_drop_runs_code` is a
+        // sound test for it: every other element type keeps the plain loop.
+        ? ( mem_drop_runs_code [A] ) {
+            ~ < i len {
+                : A c ( mem_dup . src i )
+                = . dst i c
+                ( nurl_vctl_set . out ctl 1 + i 1 )
+                = i + i 1
+            }
+        } {
+            ~ < i len {
+                = . dst i ( mem_dup . src i )
+                = i + i 1
+            }
+            : b _ok ( vec_set_len [A] out len )
         }
-        : b _ok ( vec_set_len [A] out len )
     } {}
     ^ out
 }

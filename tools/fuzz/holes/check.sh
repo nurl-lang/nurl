@@ -88,7 +88,13 @@ check_one() {
     # (A probe whose own check of what it holds failed — elements lost or
     # held twice, a count wrong, which no sanitizer sees — says so on stderr
     # with `probe check failed:`, and that is a hole like a fault.)
-    k=$(grep -m1 -oE "heap-use-after-free|double-free|attempting free|heap-buffer-overflow|stack-use-after-return|stack-use-after-scope|detected memory leaks|SEGV|runtime error|probe check failed" <<<"$r")
+    k=$(grep -m1 -oE "heap-use-after-free|double-free|attempting free|heap-buffer-overflow|stack-use-after-return|stack-use-after-scope|stack-overflow|detected memory leaks|SEGV|runtime error|probe check failed" <<<"$r")
+    # (Any other report a sanitizer stops the run with is a fault too: the
+    # list above names the common ones for the verdict line, and a kind it
+    # missed — an ASan stack-overflow on a write through a null handle —
+    # read as "ran clean", AGORA-1062. The exit status is not the test: an
+    # uncaught panic aborts, by design, and a probe may return any code.)
+    [ -n "$k" ] || k=$(grep -m1 -oE "ERROR: (Address|Leak|UndefinedBehavior|Thread)Sanitizer: [a-z-]+|(Address|Leak|UndefinedBehavior|Thread)Sanitizer:DEADLYSIGNAL" <<<"$r")
     if [ -n "$k" ]; then echo "HOLE      $f: $k"
     elif [ $rr -eq 124 ]; then echo "UNCHECKED $f: still running under ASan after ${limit} s"
     else echo "ACCEPTED  $f: ran clean"; fi

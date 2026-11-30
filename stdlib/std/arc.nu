@@ -230,8 +230,14 @@ unsafe @ arc_set [A] ( Arc A ) r A x → v {
             : *( ArcImpl A ) impl # *( ArcImpl A ) . r ctl
             : A v . impl value
             ( mem_take v )
-            ( drop v )
+            // The value is this frame's own now, out of the block: the block
+            // is released before `drop` — the caller's closure, which may
+            // panic under a `recover` — sees the value, so a panic leaves the
+            // value to the unwind and nothing else (AGORA-1087; released
+            // after the hook, the block leaked). No Weak reaches the value
+            // meanwhile: the strong count is already 0.
             ? == last 2 { ( nurl_free # s impl ) } { ( __arc_weak_release # s impl ) }
+            ( drop v )
         } {}
     }
 }

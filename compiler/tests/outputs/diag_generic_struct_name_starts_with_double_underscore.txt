@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_generic_struct_name_starts_with_double_underscore.nu:5:3: error: the generic struct '__Guard' starts with '__': an instance is spelled with '__' before each type argument — '( __Guard i )' is '__Guard__i' — and the spelling is read up to the first '__', so the instances would not be the struct's own: its drop and copy hooks would never run. Start the name with a letter.
+: __Guard [A] { A val i id }
+  ^

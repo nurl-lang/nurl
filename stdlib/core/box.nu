@@ -190,11 +190,14 @@ $ `stdlib/core/mem.nu`
 @ Box_clone [T] ( Box T ) b → ( Box T ) {
     : *T src # *T . b ptr
     ? == 0 # i src { ^ @ ( Box T ) { # s 0 } } {}
+    // The copy first, an owned binding: a copy may run a library handle's
+    // own `_clone`, which may panic under a `recover`, and then nothing has
+    // been allocated for it yet (AGORA-1083; the block was allocated first,
+    // and a panic left it to nobody).
+    : T v . src 0
+    : T c ( mem_dup v )
     : *T p ( alloc [T] 1 )
-    ? != 0 # i p {
-        : T v . src 0
-        = . p 0 ( mem_dup v )
-    } {}
+    ? != 0 # i p { = . p 0 c } {}
     ^ @ ( Box T ) { # s p }
 }
 

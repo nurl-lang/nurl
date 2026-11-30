@@ -60,8 +60,14 @@
 #     certify nothing, nor does a --binary whose file name is not plain;
 #     two files under one name (through a symlink) stop nurlc; `--root .`
 #     and `./src/main.nu` give the same bundle; a manifest naming a
-#     machine's path, or an empty one, does not verify; and the core IR of a program is the
+#     machine's path, or an empty one, does not verify, nor does a claim's
+#     reason that names one (AGORA-1069); and the core IR of a program is the
 #     same bytes from two working directories.
+#  3j. formal/'s build is its sources' (AGORA-1069): with a source changed
+#     after the build and no rebuild, certify builds it again before Lean
+#     reads it, and proves nothing on a build lake cannot make; that
+#     bundle's reasons name no machine's path; the source put back, a fresh
+#     bundle verifies.
 # ============================================================
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -859,7 +865,7 @@ EOF3
 then ok "each function its own status; the program refused with the first one's reason, as translate says"
 else bad "each function its own status"; cat "$TMP/cov.out"; cat "$TMP/cov/two_gaps.cert/manifest.json" | head -80; fi
 "$C" coverage "$TMP/cov" > "$TMP/cov.md" 2>&1
-if grep -q '^| 1 | 0 | 0 | 1 | 0 |$' "$TMP/cov.md" && grep -q '^| by count (4) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 2 (50.0 %) | 2 (50.0 %) | 0 (0.0 %) |$' "$TMP/cov.md" \
+if grep -q '^| 1 | 0 | 0 | 1 | 0 |$' "$TMP/cov.md" && grep -q '^| by count (4) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 2 (50.0 %) | 2 (50.0 %) | 0 (0.0 %) |$' "$TMP/cov.md" \
     && grep -q '^| 2 | [0-9]* | `type %u8\*` | `two_gaps.cert peek_a` |$' "$TMP/cov.md"; then
     ok "coverage: programs by verdict, functions by status, one row per reason family"
 else bad "coverage: the table"; cat "$TMP/cov.md"; fi
@@ -889,8 +895,10 @@ echo "== 3c. conditional certificates (AGORA-1033)"
 # A program with an unsupported function whose signature, callees and hasThru
 # can be classified from the core IR gets an accepted conditional bundle with
 # stubs, `def assumed`, C.Complete claims, `assumed-fn:*` ledger rows and
-# `assumed` claim status; its non-assumed functions are `proved` and its
-# assumed ones stay `unsupported`.
+# `assumed` claim status; its non-assumed functions are `conditional` (a
+# status of their own, AGORA-1069: what is proved of them holds if the
+# assumed ones follow their summaries) and its assumed ones stay
+# `unsupported`.
 CC="$TMP/cond"; mkdir -p "$CC"
 cat > "$CC/cond.nu" <<'EOF3'
 $ `stdlib/core/io.nu`
@@ -938,11 +946,34 @@ ok = (m["program"]["verdict"] == "accepted"
       and "core-ir-words" in cl["M.safe"]["premises"]
       and row is not None and "callees [helper]" in row["what"] and "hasThru true" in row["what"]
       and st.get("relabel_and_grow") == "unsupported"
-      and st.get("helper") == "proved" and st.get("main") == "proved")
+      and st.get("helper") == "conditional" and st.get("main") == "conditional")
 sys.exit(0 if ok else 1)
 EOF3
 then ok "conditional certificate: accepted with assumed claims, Cert.elab, stub callees/hasThru, verifies (+ --rebuild)"
 else bad "conditional certificate: accepted and verifies (crc=$crc vrc=$vrc rrc=$rrc)"; cat "$CC/cert.out" "$CC/ver.out" "$CC/reb.out" | head -40; fi
+# verify makes coverage.functions again (AGORA-1069): a function's status
+# raised (conditional → proved), a count inflated, and a count of a status
+# no function has, each does not verify.
+for ct in raise inflate extra; do
+    rm -rf "$CC/cov_$ct.cert"; cp -r "$CC/cond.cert" "$CC/cov_$ct.cert"
+    python3 - "$CC/cov_$ct.cert/manifest.json" "$ct" <<'EOF3'
+import json, sys
+p, t = sys.argv[1], sys.argv[2]
+m = json.load(open(p, encoding="utf-8"))
+if t == "raise":
+    for f in m["coverage"]["functions"]:
+        if f["name"] == "helper": f["status"] = "proved"
+elif t == "inflate":
+    m["coverage"]["conditional"] += 5
+else:
+    m["coverage"]["proved"] = 1
+open(p, "w", encoding="utf-8", newline="").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF3
+    if out="$("$C" verify "$CC/cov_$ct.cert" --formal "$ROOT/formal" 2>&1)"; then bad "coverage tamper ($ct): verifies"
+    else printf '%s\n' "$out" | grep -q "FAIL  coverage.functions statuses, reasons and counts are the claims' and the verdict's" \
+        && ok "coverage tamper ($ct): refused, coverage.functions made again" \
+        || { bad "coverage tamper ($ct): refused on another check"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+done
 
 # AGORA-1091: a function that keeps a raw-text parameter (its summary's
 # `keeps`, not a `sink`) gets no stub: the translation reads `keeps` as a
@@ -1396,7 +1427,7 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/rmatch.out"
 import json, sys
 m = json.load(open(sys.argv[1]))
 st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
-sys.exit(0 if st.get("code") == "proved" and st.get("main") == "unsupported" else 1)
+sys.exit(0 if st.get("code") == "conditional" and st.get("main") == "unsupported" else 1)
 EOF3
 then ok "a function matching a result is translated and checked; only its caller is assumed"
 else bad "a function matching a result is translated and checked (certify rc $crc, verify rc $vrc)"; tail -3 "$NC/rmatch.out"; fi
@@ -1542,10 +1573,15 @@ then ok "a runtime function the table does not class: no \"never\", its effects 
 else bad "a runtime function the table does not class: no \"never\", its effects are not bounded"; grep -i "n.cap\|error" "$NC/unk.out" | head -5; fi
 "$C" verify "$NC/unk.cert" --root "$NC" --stdlib "$SL" --formal "$ROOT/formal" > "$NC/unk.vout" 2>&1 \
     && ok "the ffi.unknown bundle verifies" || { bad "the ffi.unknown bundle verifies"; grep -v '^  ok' "$NC/unk.vout" | head -5; }
-# (k) an optional part's import Lean cannot load (a formal tree with no
-# built C.Caps): the claims are checked again alone and stand; N.cap is open
-# and says why.
-F2="$NC/f2"; cp -rs "$ROOT/formal" "$F2"; rm -f "$F2"/.lake/build/lib/lean/C/Caps.olean
+# (k) an optional part's import that cannot be loaded (a formal tree whose
+# C.Caps lake cannot build: its source does not compile — a missing .olean
+# alone is built again, AGORA-1069): the claims are checked again alone and
+# stand; N.cap is open and says why. (The copy's files are links to the
+# real tree's: every file of C.Caps's build is removed from it, and its
+# source replaced, so lake writes only files of the copy's own.)
+F2="$NC/f2"; cp -rs "$ROOT/formal" "$F2"
+find "$F2/.lake/build" -path "*/C/Caps.*" -exec rm -f {} +
+rm -f "$F2/C/Caps.lean"; printf 'module\ntheorem capsDoesNotBuild : (1 : Nat) = 2 := by decide\n' > "$F2/C/Caps.lean"
 "$C" certify "$NC/prints.nu" --nurlc "$NURLC" --formal "$F2" --out "$NC/noimp.cert" > "$NC/noimp.out" 2>&1 || true
 if python3 - "$NC/noimp.cert/manifest.json" <<'EOF3'
 import json, sys
@@ -1823,6 +1859,22 @@ EOF3
 if out=$("$C" verify "$TMP/abs.cert" --root "$PK" --formal "$ROOT/formal" 2>&1); then bad "a manifest naming a machine's path: refused"
 else printf '%s\n' "$out" | grep -q "FAIL  the bundle names no machine's paths" && ok "a manifest naming a machine's path: refused" \
     || { bad "a manifest naming a machine's path: refused"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+# ... nor in an error's words: a claim's reason that names the bundle's
+# Lean file by the machine's path (as Lean's messages did, AGORA-1069), and
+# one naming a drive.
+for rp in "$PK/main.cert/.build/All.lean:1:0: error: unknown constant" "Lean did not check the claims: C:\\build\\All.lean:3:0: error: x"; do
+    cp -r "$PK/main.cert" "$TMP/rsn.cert"
+    python3 - "$TMP/rsn.cert/manifest.json" "$rp" <<'EOF3'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p, encoding="utf-8"))
+m["claims"][0]["reason"] = sys.argv[2]
+open(p, "w", encoding="utf-8", newline="").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF3
+    if out=$("$C" verify "$TMP/rsn.cert" --root "$PK" --formal "$ROOT/formal" 2>&1); then bad "a reason naming a machine's path: refused ($rp)"
+    else printf '%s\n' "$out" | grep -q "FAIL  the bundle names no machine's paths" && ok "a reason naming a machine's path: refused (${rp:0:24}…)" \
+        || { bad "a reason naming a machine's path: refused ($rp)"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
+    rm -rf "$TMP/rsn.cert"
+done
 # The core IR of one program is the same bytes from the stdlib's root and
 # from a directory with no stdlib/ (the library then found by $NURL_STDLIB).
 CP="$ROOT/tools/ncore/certify/cursor_over_a_vec.nu"
@@ -2187,7 +2239,7 @@ m = json.load(open(sys.argv[1]))
 st = {f["name"]: f for f in m["coverage"]["functions"]}
 cl = {c["id"]: c for c in m["claims"]}
 ok = (st["peek"]["status"] == "unsupported" and "an unsafe function" in st["peek"]["reason"]
-      and st["main"]["status"] == "proved"
+      and st["main"]["status"] == "conditional"
       and all(cl[k]["status"] == "assumed" and "unsafe-1" in cl[k]["premises"]
               and "assumed-fn:peek" in cl[k]["premises"] for k in ("M.safe", "M.leak", "N.cap")))
 sys.exit(0 if ok else 1)
@@ -2609,6 +2661,35 @@ if [ "$rc" != 0 ] && [ "$(cat "$WR/other.cert.new/keep.txt")" = keep ] && [ ! -e
    && grep -q "<out>.new holds keep.txt" "$WR/c8.out"; then
     ok "a <out>.new that is not certify's is left alone"
 else bad "a <out>.new that is not certify's is left alone (rc $rc)"; sed 's/^/        /' "$WR/c8.out"; fi
+
+echo "== 3k. formal/'s build is its sources' (AGORA-1069)"
+# A source of formal/ changed after its build is built again before Lean
+# reads it: certify against a C/Cert.lean with a theorem that does not hold
+# appended, and no rebuild, proves nothing and says why. It used to check
+# the claims against the old build and stamp the changed tree's hash. Its
+# reasons name no machine's path, and it verifies as the bundle it is. With
+# the file put back, the build is the tree's again: a fresh bundle verifies.
+CF="$ROOT/formal/C/Cert.lean"; cp "$CF" "$TMP/Cert.lean.orig"
+trap 'cp "$TMP/Cert.lean.orig" "$CF"; rm -rf "$TMP"' EXIT
+printf '\ntheorem nurlCertStaleProbe : (1 : Nat) = 2 := by decide\n' >> "$CF"
+ST="$TMP/stale"; mkdir -p "$ST"; cp tools/ncore/certify/vec_push_len.nu "$ST/p.nu"
+"$C" certify "$ST/p.nu" "${CA[@]}" > "$ST/out" 2>&1; src=$?
+"$C" verify "$ST/p.cert" --formal "$ROOT/formal" > "$ST/vout" 2>&1; svrc=$?
+cp "$TMP/Cert.lean.orig" "$CF"; trap 'rm -rf "$TMP"' EXIT
+if [ "$src" != 0 ] && grep -q "formal/'s build of .*C.Cert.* is not its sources' and lake could not make it" "$ST/out" \
+    && python3 - "$ST/p.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(0 if all(c["status"] not in ("proved", "validated") for c in m["claims"]) else 1)
+EOF3
+then ok "a formal/ source changed after its build: certify builds it again, and proves nothing on a build lake cannot make"
+else bad "a formal/ source changed after its build: certify builds it again (rc $src)"; grep -iE "error|proved|formal/'s" "$ST/out" | head -5; fi
+if grep -q "ok    the bundle names no machine's paths" "$ST/vout" && ! grep -rqF "$ROOT" "$ST/p.cert/manifest.json"; then
+    ok "that bundle's reasons name no machine's path"
+else bad "that bundle's reasons name no machine's path (verify rc $svrc)"; grep -F "$ROOT" "$ST/p.cert/manifest.json" | head -3; grep FAIL "$ST/vout" | head -3; fi
+if "$C" verify "$TMP/progs/vec_push_len/vec_push_len.cert" --formal "$ROOT/formal" > "$ST/v2" 2>&1; then
+    ok "C/Cert.lean put back: the build is the tree's again, and a fresh bundle verifies"
+else bad "C/Cert.lean put back: a fresh bundle verifies"; grep FAIL "$ST/v2" | head -3; fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
