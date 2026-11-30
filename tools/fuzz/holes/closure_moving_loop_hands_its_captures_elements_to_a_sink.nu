@@ -1,5 +1,5 @@
-// closure_moving_loop_hands_its_captures_elements_to_a_sink_runs_clean: AGORA-479 guard — a closure's `~ x t { ( eat x ) }` over its captured Vec, run twice: the loop moves each element out of the Vec, accepted
-// map: §2.5 | A2 | runs-clean | - | AGORA-479 guard: a closure's moving `~` loop hands its captured Vec's elements to a sink, run twice
+// closure_moving_loop_hands_its_captures_elements_to_a_sink: AGORA-1073 — a closure's `~ x t { ( eat x ) }` over its captured Vec: refused, the capture is the maker's and would be left with emptied elements (it was a runs-clean guard of AGORA-479, run twice over the emptied slots)
+// map: §2.5 | A2 | rejected | - | AGORA-1073: a closure whose loop moves its captured Vec's elements out (was AGORA-479's runs-clean guard)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

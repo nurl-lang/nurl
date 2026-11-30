@@ -23,7 +23,8 @@ $ `stdlib/core/string.nu`
         ( string_free x )
         = n + n 1
     }
-    ( vec_free [String] ss )
+    // (The loop took `ss` over where it started: it is moved, and what is
+    // left of it is released where its scope ends. AGORA-1073.)
     ^ n
 }
 
