@@ -2409,22 +2409,42 @@ def argVar (c : Ctx) (callee : CoreFn) (j k : Nat) : Nat :=
       | none => c.var k
   | _ => c.var k
 
+/-- (AGORA-1054) Does variable `k`, an argument of a closure's code, go to
+    a declared `sink` parameter `j` of `callee` as a capture its environment
+    owns (`CORE_VF_ENVOWN`, 2048: a closure returned where it is made)?
+    nurlc hands it a copy, and the environment keeps it (`__call`). -/
+def envOwnSink (c : Ctx) (callee : CoreFn) (j k : Nat) : Bool :=
+  c.vmap.isSome && c.kind k == some 3 &&
+    bitB ((lastVar c.rvars k).map (·.2.2.1) |>.getD 0) 11 &&
+    bitB ((lastVar callee.rvars j).map (·.2.2.1) |>.getD 0) 2
+
 /-- A call's arguments (`__call`): an untracked number is a temporary of
     its own, bound around the call; one handed to a raw-string parameter
-    is text, a buffer of the call's own (AGORA-994: `true`). -/
-def argsS (c : Ctx) (callee : CoreFn) : Nat → List W → M (List (Nat × Bool))
-  | _, [] => pure []
+    is text, a buffer of the call's own (AGORA-994: `true`); (AGORA-1054)
+    an owned capture handed to a declared `sink` is a copy made first (its
+    binding and loop, bound around the statement: `wrapCopies`). -/
+def argsS (c : Ctx) (callee : CoreFn) : Nat → List W → M (List (Nat × Bool) × List (Nat × Rhs × Stmt))
+  | _, [] => pure ([], [])
   | j, op :: ops => do
-    let a ← (if op == kC then
+    let (a, cp) ← (if op == kC then
                (if tyD callee.rvars j kEmpty == kI8p then do
                   let x ← M.fresh
-                  pure (x, true)
+                  pure ((x, true), [])
                 else do
                   let x ← M.litTemp
-                  pure (x, false))
-             else M.lift ((vref op).map fun k => (argVar c callee j k, false)))
-    let as ← argsS c callee (j + 1) ops
-    pure (a :: as)
+                  pure ((x, false), []))
+             else do
+               let k ← M.lift (vref op)
+               if envOwnSink c callee j k then
+                 match c.ty k with
+                 | some (.vec el) => do
+                   let cc ← M.fresh
+                   let lp ← copyLoop cc (c.var k) el
+                   pure ((cc, false), [(cc, .new el, lp)])
+                 | _ => M.fail
+               else pure ((argVar c callee j k, false), []))
+    let (as, cps) ← argsS c callee (j + 1) ops
+    pure (a :: as, cp ++ cps)
 
 /-- Each element with its index, from `n`. -/
 def idxFrom {α : Type} : Nat → List α → List (Nat × α)
@@ -2451,15 +2471,15 @@ def cloToSink (c : Ctx) (callee : CoreFn) (j : Nat) (op : W) : Bool :=
 
 /-- `call f n args…` of a function of the program: its index, and the
     arguments. -/
-def callS (c : Ctx) : List W → M (Nat × List (Nat × Bool))
+def callS (c : Ctx) : List W → M (Nat × List (Nat × Bool) × List (Nat × Rhs × Stmt))
   | fname :: n :: args => do
     if natOf n != some args.length then M.fail
     if intrinsicName fname then M.fail
     let fi ← M.lift (indexOf (c.prog.map (·.name)) fname)
     let callee ← M.lift (nth? c.prog fi)
     if (idxFrom 0 args).any fun e => cloToSink c callee e.1 e.2 then M.fail
-    let as ← argsS c callee 0 args
-    pure (fi, as)
+    let (as, cps) ← argsS c callee 0 args
+    pure (fi, as, cps)
   | _ => M.fail
 
 /-- The call `x := f(args)` then `body`, the text arguments' buffers bound
@@ -2798,9 +2818,9 @@ def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt :=
     if natOf n != some args.length then M.fail
     else if intrinsicName fname then intrS c fname args x0 rest
     else do
-      let (fi, as) ← callS c ws
+      let (fi, as, cps) ← callS c ws
       let x ← xfS x0
-      pure (letcallS x fi as rest)
+      pure (wrapCopies cps (letcallS x fi as rest))
   | _ => M.fail
 
 /-! ### Closures (step 6) -/

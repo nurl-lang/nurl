@@ -452,6 +452,14 @@ $ `coreir.nu`
     ^ . ( vec_at [CoreVar] . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) vars k ) kind
 }
 
+// The flags of variable `id`'s own `v` line (a parameter's declared
+// `sink` is 4 there), without what the walk's summary adds (__vflags).
+@ __vflags_raw TlMod m i p i id → i {
+    : i k ( __vix m p id )
+    ? < k 0 { ^ 0 } {}
+    ^ . ( vec_at [CoreVar] . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) vars k ) flags
+}
+
 // fn["flags"].get(id, 0)
 @ __vflags TlMod m i p i id → i {
     : i k ( core_var_pos ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) id )
@@ -2643,6 +2651,21 @@ $ `coreir.nu`
                 // of a `Vec` or a `String`; only then the function's tables)
                 : i ya ( __pint_from op 1 )
                 : s yty ( __vtyd m p ya `` )
+                // AGORA-1054: in the code of a closure returned where it is
+                // made, a capture its environment owns (CORE_VF_ENVOWN, 2048)
+                // handed to a declared `sink` is handed a copy: the
+                // environment keeps it for the closure's next call (RULES.md
+                // §7.5's returned-closure row)
+                ? & & & . t closure == ( __vkind m p ya ) 3 != 0 & ( __vflags m p ya ) 2048 != 0 & ( __vflags_raw m fi j ) 4 {
+                    ? ! | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a capture of type % handed to a sink, copied` yty ) ) ) } } {}
+                    : String cty \ ( __lean_ty m t yty )
+                    ? ! ( __sw ( string_data cty ) `(.vec ` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a capture of type % handed to a sink, copied` yty ) ) ) } } {}
+                    : String cel ( __sl ( string_data cty ) 6 -1 )
+                    : i cc ( __fresh t )
+                    : String clp \ ( __copy_loop m t cc a ( string_data cel ) )
+                    ( __cp_add t cc ( __f1 `.new %` ( string_data cel ) ) clp )
+                    = a cc
+                } {}
                 ? & & & == 0 & ( __vflags m fi j ) 2 == ( __vkind m p ya ) 1 != 0 & ( __vflags m p ya ) 1 | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
                     : i root ( __mv_root m t ya )
                     ? >= root 0 { = a ( __var t root ) } {}
