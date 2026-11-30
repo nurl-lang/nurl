@@ -274,6 +274,50 @@ theorem noPinT_get {x : Var} : ∀ {T : CtxT Entry}, noPinT x T = true →
 theorem noPinT_sound {x : Var} {T : CtxT Entry} (h : noPinT x T = true) : NoPin T.get x :=
   fun p E hE hm d hd hb => noPinT_get h p E hE hm d hd hb
 
+/-- AGORA-1078: a walk for `x` of a test that every entry which does not
+    name `x` passes: a subtree whose root set lacks `x` is passed over, as
+    `noPinT` passes it, so the walk costs the part of the context that names
+    `x`. -/
+def allNaming (x : Var) (p : Entry → Bool) : CtxT Entry → Bool
+  | .empty => true
+  | .node val l r =>
+    !(rootsT (.node val l r)).testBit x ||
+    ((match val with
+     | some E => !rootIn x E || p E
+     | none => true) && allNaming x p l && allNaming x p r)
+
+theorem allNaming_sound {x : Var} {p : Entry → Bool} (hp : ∀ E, rootIn x E = false → p E = true) :
+    ∀ {T : CtxT Entry}, allNaming x p T = true → ∀ v E, T.get v = some E → p E = true
+  | .empty, _, v, E, hE => by simp [CtxT.get] at hE
+  | .node val l r, h, v, E, hE => by
+    simp only [allNaming, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at h
+    rcases h with hsk | ⟨⟨hv, hl⟩, hr⟩
+    · exact hp E (rootsT_rootIn hsk v E hE)
+    unfold CtxT.get at hE
+    split at hE
+    · subst hE
+      simp only [Bool.or_eq_true, Bool.not_eq_true'] at hv
+      rcases hv with h0 | h0
+      · exact hp E h0
+      · exact h0
+    · split at hE
+      · exact allNaming_sound hp hl _ _ hE
+      · exact allNaming_sound hp hr _ _ hE
+
+/-- `dtorSafeB`, walked over the context's tree (AGORA-1078), as `noPinT`
+    walks it: a scan of the domain reads each variable from the root, which
+    through a tree a kill has just mapped costs the kernel several times a
+    walk. No domain is needed: the walk meets every entry the tree has. -/
+def dtorSafeT (T : CtxT Entry) (e : Eff) (hv : Bool) (x : Var) : Bool :=
+  allNaming x (fun E => !E.dtor || !E.mode.ownSlot || !hitsMem e hv x E) T
+
+theorem dtorSafeT_sound {T : CtxT Entry} {e : Eff} {hv : Bool} {x : Var} (h : dtorSafeT T e hv x = true) :
+    DtorSafe T.get e hv x := by
+  intro v E hE hd ho
+  have := allNaming_sound (fun E hr => by simp [hitsMem_of_rootIn hr]) h v E hE
+  simp only [hd, ho, Bool.not_true, Bool.false_or, Bool.not_eq_true'] at this
+  exact this
+
 /-- Single-entry `EndOK` check for variable `x`. -/
 def endOKEntry (x : Var) (E : Entry) : Bool :=
   (!(decide (E.mode = .rootb)) || E.vdeps.all (fun d => decide (d.kind.bound = .none) || decide (d.root ≠ x))) &&
@@ -533,6 +577,25 @@ theorem map_killE_get {T : CtxT Entry} {e : Eff} {hv : Bool} {x : Var} :
     (T.map (killE e hv x)).get = kill e hv x T.get := by
   funext y; simp [CtxT.get_map, kill]
 
+/-- AGORA-1078: `kill` on the tree. A walk for `x` first asks whether any
+    entry is hit; if none is, the tree is the answer as it stands: its
+    subtrees stay the terms they were, so what the kernel knows of them (their
+    root sets, their earlier walks) still holds. Only a kill that ends
+    something maps the tree. -/
+def killT (e : Eff) (hv : Bool) (x : Var) (T : CtxT Entry) : CtxT Entry :=
+  if allNaming x (fun E => !hits e hv x E) T then T else T.map (killE e hv x)
+
+theorem killT_get {e : Eff} {hv : Bool} {x : Var} {T : CtxT Entry} :
+    (killT e hv x T).get = kill e hv x T.get := by
+  unfold killT
+  split
+  · rename_i h
+    have hn : ∀ v E, T.get v = some E → hits e hv x E = false := fun v E hE => by
+      have := allNaming_sound (fun E hr => by simp [hits_of_rootIn hr]) h v E hE
+      simpa using this
+    exact (kill_eq_self_of_noHits hn).symm
+  · exact map_killE_get
+
 /-- Check `EndOK` and leave `x`'s scope directly on a `CtxT`, shrinking empty
     branches and omitting `kill` when no entry is hit. -/
 def exitScopeTree (T : CtxT Entry) (x : Var) : Option (CtxT Entry) :=
@@ -721,6 +784,44 @@ theorem pushArg2_sound {D : List Var} {Γ : Ctx} {F : List Var} {y : Var} {E : E
       obtain ⟨⟨⟨hm, hF⟩, hp⟩, hd⟩ := hc
       cases h
       exact ⟨.move ho hm hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd),
+        fun hy => supported2_setE (supported2_kill hs _ _ _) hy _⟩
+    · cases h
+  · split at h
+    · cases h; exact ⟨.int, fun _ => hs⟩
+    · split at h
+      · rename_i hc; cases h; exact ⟨.slice (of_decide_eq_true hc), fun _ => hs⟩
+      · cases h
+    · cases h
+
+/-- `pushArg2` on the context's tree (AGORA-1078): the checks walk the tree,
+    and the context after is built on it: the element moved out is a map
+    (its kill) and a set; a number or a view leaves the tree as it is. -/
+def pushArgT (T : CtxT Entry) (F : List Var) (y : Var) (E : Entry) (t : Ty) : Option (List Dep × CtxT Entry) :=
+  if t.owning then
+    if decide (E.mode = .own) && decide (y ∉ F) && noPinT y T && dtorSafeT T .replace false y then
+      some (E.held, (killT .replace false y T).set y (some { E with live := false, dtor := false }))
+    else none
+  else match t with
+    | .int => some ([], T)
+    | .slice _ => if decide (E.mode = .bor ∨ E.mode = .rootb) then some (derive y E .self ++ E.held, T) else none
+    | _ => none
+
+theorem pushArgT_sound {D : List Var} {T : CtxT Entry} {F : List Var} {y : Var} {E : Entry} {t : Ty}
+    {Ds : List Dep} {T1 : CtxT Entry} (hs : Supported2 T.get D) (h : pushArgT T F y E t = some (Ds, T1)) :
+    PushArg T.get F y E t Ds T1.get ∧ (y ∈ D → Supported2 T1.get D) := by
+  unfold pushArgT at h
+  split at h
+  · rename_i ho
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨⟨⟨hm, hF⟩, hp⟩, hd⟩ := hc
+      cases h
+      have hget : ((killT .replace false y T).set y (some { E with live := false, dtor := false })).get =
+          setE (kill .replace false y T.get) y { E with live := false, dtor := false } := by
+        rw [set_get_eq_upd, killT_get]; rfl
+      rw [hget]
+      exact ⟨.move ho hm hF (noPinT_sound hp) (dtorSafeT_sound hd),
         fun hy => supported2_setE (supported2_kill hs _ _ _) hy _⟩
     · cases h
   · split at h
@@ -1025,11 +1126,12 @@ duplicates. The entry says what it said (`EntryWeaker.dedup2`: every
 clause of `EntryWeaker` is stated by membership), so a context with some
 entries deduplicated is `Weaker` than the one it came from once it is well
 formed, which the checker decides. The drop is then one `sub` step: on the
-context a call's continuation starts from (`settleL2`), or on the context
-a push ends in (`settleOutL2`, which also needs the start well formed).
-Either way the context is read once into a table over `D`, so a later read
-no longer replays the calls and kills it was built by. Where a check fails,
-the table holds the exact context, so no program is refused for it. -/
+context a call's continuation starts from (`settleT`), or on the context
+a push ends in (`settleOutT`, which also needs the start well formed).
+Either way only the entries the statement built are touched: the context
+stays the tree it was (AGORA-1075, AGORA-1078; before, it was read into a
+table over the whole domain). Where a check fails, the tree is the exact
+context, so no program is refused for it. -/
 
 /-- An entry with duplicates dropped from both lists. A fixed entry stays
     as it is: `EntryWeaker` keeps one exactly. -/
@@ -1094,48 +1196,6 @@ theorem weaker_of_dedup2 {Γ : Ctx} {D : List Var} (hs : Supported2 Γ D) (vs : 
     | none => rw [hv] at h1; cases h1
     | some E0 => rw [hv] at h1 h2; cases h1; cases h2; exact EntryWeaker.of_dedup2 _
 
-/-- The context a statement starts from, read into a table over `D`, with
-    its duplicates dropped if that changes it and keeps it well formed. The
-    checker passes on `ctxOfTbl` of it, written where it is used, so the
-    table is built once there and every later read is one scan of `D` (and
-    no longer replays the calls and kills the context was built by). It is
-    a `List`: a definition whose result is a `Ctx` is compiled with the
-    slot added as an argument, and would rebuild the table on every read. -/
-def settleL2 (D vs : List Var) (Γ : Ctx) : CtxT Entry :=
-  if dupsAt2 vs Γ then
-    let L := dedupTbl2 D vs Γ
-    if ctxWF2BTree L && nameWFBTree L then L else tblOf D Γ
-  else tblOf D Γ
-
-theorem settleL2_supported {Γ : Ctx} {D : List Var} (vs : List Var) :
-    Supported2 (ctxOfTbl (settleL2 D vs Γ)) D := by
-  unfold settleL2
-  split
-  · simp only; split
-    · exact supported2_tbl _
-    · exact supported2_tbl _
-  · exact supported2_tbl _
-
-theorem settleL2_weaker {Γ : Ctx} {D : List Var} (hs : Supported2 Γ D) (vs : List Var) :
-    ctxOfTbl (settleL2 D vs Γ) = Γ ∨ Weaker Γ (ctxOfTbl (settleL2 D vs Γ)) := by
-  unfold settleL2
-  split
-  · simp only; split
-    · rename_i hc
-      simp only [Bool.and_eq_true] at hc
-      exact Or.inr (weaker_dedup2 hs vs (ctxWF2BTree_sound hc.1) (nameWFBTree_sound hc.2))
-    · exact Or.inl (ctxOfTbl_self hs)
-  · exact Or.inl (ctxOfTbl_self hs)
-
-/-- A statement typed from the settled context is typed from the context
-    itself: one `sub` step. -/
-theorem stmtT_settleIn2 {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} {D : List Var}
-    (hs : Supported2 Γ D) (vs : List Var) (ht : StmtT P ξ (ctxOfTbl (settleL2 D vs Γ)) F s Δ) :
-    StmtT P ξ Γ F s Δ := by
-  rcases settleL2_weaker hs vs with e | w
-  · rw [e] at ht; exact ht
-  · exact .sub w ht (Or.inl rfl)
-
 /-- The tree with the entries of `vs` deduplicated, each set in place: the
     rest of the tree is shared, not rebuilt. -/
 def dedupAtT (vs : List Var) (T : CtxT Entry) : CtxT Entry :=
@@ -1172,7 +1232,7 @@ theorem dedupAtT_rel (vs : List Var) (T : CtxT Entry) (v : Var) :
           exact (ih.2 E Ea h1 ha).trans (EntryWeaker.dedup2 Ea)
       · simp only [hv, ↓reduceIte]; exact ih
 
-/-- `settleL2` on the tree a call answers (AGORA-1075): its duplicates dropped
+/-- The tree a call answers, settled (AGORA-1075): its duplicates dropped
     at the entries of `vs`, the call's result and its arguments, if that
     changes them and keeps the context well formed; else the tree itself. No
     slot outside `vs` is read: the tree is not rebuilt over the domain. -/
@@ -1210,76 +1270,51 @@ theorem stmtT_settleT {P : Prog} {ξ : Exits} {T : CtxT Entry} {F : List Var} {s
   rcases settleT_weaker T vs with e | w
   · rw [e] at ht; exact ht
   · exact .sub w ht (Or.inl rfl)
-/-- The context a statement ends in, as a table over `D`, its duplicates
-    dropped where that and the context it started from are well formed
-    (the start read into a table over `D` for its check). -/
-def settleOutL2 (D vs : List Var) (Γ Δ : Ctx) : CtxT Entry :=
-  if dupsAt2 vs Δ && (let L := tblOf D Γ; ctxWF2BTree L && nameWFBTree L) then
-    settleL2 D vs Δ
-  else tblOf D Δ
+/-- The tree a push ends in, settled (AGORA-1078): its duplicates dropped
+    at the entries of `vs` (`settleT`), where the tree the push started from
+    is well formed (the `sub` step needs both ends weaker than themselves).
+    Neither tree is read into a table over the domain. -/
+def settleOutT (vs : List Var) (T TΔ : CtxT Entry) : CtxT Entry :=
+  if dupsAt2 vs TΔ.get && (ctxWF2BTree T && nameWFBTree T) then settleT vs TΔ else TΔ
 
-theorem settleOutL2_supported {Γ Δ : Ctx} {D : List Var} (vs : List Var) :
-    Supported2 (ctxOfTbl (settleOutL2 D vs Γ Δ)) D := by
-  unfold settleOutL2
+theorem settleOutT_supported {T TΔ : CtxT Entry} {D : List Var} (hs : Supported2 TΔ.get D) (vs : List Var) :
+    Supported2 (settleOutT vs T TΔ).get D := by
+  unfold settleOutT
   split
-  · exact settleL2_supported vs
-  · exact supported2_tbl _
+  · exact settleT_supported hs vs
+  · exact hs
 
-theorem stmtT_settleOut2 {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} {D : List Var}
-    (hs : Supported2 Γ D) (hsΔ : Supported2 Δ D) (vs : List Var) (ht : StmtT P ξ Γ F s Δ) :
-    StmtT P ξ Γ F s (ctxOfTbl (settleOutL2 D vs Γ Δ)) := by
-  unfold settleOutL2
+theorem settleOutT_out (T TΔ : CtxT Entry) (vs : List Var) :
+    TΔ.get = (settleOutT vs T TΔ).get ∨ (Weaker T.get T.get ∧ Weaker TΔ.get (settleOutT vs T TΔ).get) := by
+  unfold settleOutT
   split
   · rename_i hc
     simp only [Bool.and_eq_true] at hc
-    have hc2 := hc.2
-    have hwf : CtxWF Γ := by
-      have := ctxWF2BTree_sound hc2.1
-      rwa [show (tblOf D Γ).get = Γ from ctxOfTbl_self hs] at this
-    have hnw : NameWF Γ := by
-      have := nameWFBTree_sound hc2.2
-      rwa [show (tblOf D Γ).get = Γ from ctxOfTbl_self hs] at this
-    have wΓ : Weaker Γ Γ := Weaker.refl hwf hnw
-    rcases settleL2_weaker hsΔ vs with e | w
-    · rw [e]; exact ht
-    · exact .sub wΓ ht (Or.inr w)
-  · rw [ctxOfTbl_self hsΔ]; exact ht
-
-/-- AGORA-1058: what settling leaves is the context, or one it weakens to
-    (`stmtT_settleOut2`, as a fact about the contexts). -/
-theorem settleOutL2_out {Γ Δ : Ctx} {D : List Var} (hs : Supported2 Γ D) (hsΔ : Supported2 Δ D)
-    (vs : List Var) :
-    Δ = ctxOfTbl (settleOutL2 D vs Γ Δ) ∨ (Weaker Γ Γ ∧ Weaker Δ (ctxOfTbl (settleOutL2 D vs Γ Δ))) := by
-  unfold settleOutL2
-  split
-  · rename_i hc
-    simp only [Bool.and_eq_true] at hc
-    have hc2 := hc.2
-    have hwf : CtxWF Γ := by
-      have := ctxWF2BTree_sound hc2.1
-      rwa [show (tblOf D Γ).get = Γ from ctxOfTbl_self hs] at this
-    have hnw : NameWF Γ := by
-      have := nameWFBTree_sound hc2.2
-      rwa [show (tblOf D Γ).get = Γ from ctxOfTbl_self hs] at this
-    rcases settleL2_weaker hsΔ vs with e | w
+    rcases settleT_weaker TΔ vs with e | w
     · exact Or.inl e.symm
-    · exact Or.inr ⟨Weaker.refl hwf hnw, w⟩
-  · exact Or.inl (ctxOfTbl_self hsΔ).symm
+    · exact Or.inr ⟨Weaker.refl (ctxWF2BTree_sound hc.2.1) (nameWFBTree_sound hc.2.2), w⟩
+  · exact Or.inl rfl
 
-def pushBT (D : List Var) (Γ : Ctx) (F : List Var) (x y : Var) : Option (CtxT Entry) :=
-  match liveE2 Γ x, liveE2 Γ y with
+/-- The push, decided on the context's tree (AGORA-1078): the verdict is read
+    off the tree's entries, and the context after is built on the tree: the
+    element's hand-over (`pushArg2T`), the reallocation's kill as a map, the
+    vector's entry as a set, its duplicates dropped at that entry
+    (`settleOutT`). -/
+def pushBT (T : CtxT Entry) (F : List Var) (x y : Var) : Option (CtxT Entry) :=
+  match liveE2 T.get x, liveE2 T.get y with
   | some Ex, some Ey =>
     match vecElem2 Ex.ty with
     | some t =>
       if canDoB2 Ex.mode .realloc ∧ x ∉ F ∧ Ey.ty = t ∧ y ≠ x then
-        match pushArg2 D Γ F y Ey t with
-        | some (Ds, Γ1) =>
+        match pushArgT T F y Ey t with
+        | some (Ds, T1) =>
           if x ∈ roots Ds then none else
-          match liveE2 Γ1 x with
+          match liveE2 T1.get x with
           | some Ex1 =>
-            if dtorSafeB D Γ1 .realloc t.holdsView x && (!Ex1.dbind || subB2 (ownHeld true t Ds) Ex1.held) then
-              some (settleOutL2 D [x] Γ
-                (setE (kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t Ds }))
+            if dtorSafeT T1 .realloc t.holdsView x && (!Ex1.dbind || subB2 (ownHeld true t Ds) Ex1.held) then
+              some (settleOutT [x] T
+                ((killT .realloc t.holdsView x T1).set x
+                  (some { Ex1 with held := Ex1.held ++ ownHeld true t Ds })))
             else none
           | none => none
         | none => none
@@ -1287,15 +1322,13 @@ def pushBT (D : List Var) (Γ : Ctx) (F : List Var) (x y : Var) : Option (CtxT E
     | none => none
   | _, _ => none
 
-def pushB (D : List Var) (Γ : Ctx) (F : List Var) (x y : Var) : Option Ctx :=
-  (pushBT D Γ F x y).map ctxOfTbl
-
 /-- AGORA-1058: `pushBT`'s answer, as the push rule's premises (`PushT`)
     and the weakening its settling makes: what an exits context asks of an
     element's give-back (`Exits.give`). -/
-theorem pushBT_soundP {D : List Var} {Γ : Ctx} {F : List Var} {x y : Var} {TΔ : CtxT Entry}
-    (hs : Supported2 Γ D) (hD : ∀ v ∈ (Stmt.push x y).vars, v ∈ D) (h : pushBT D Γ F x y = some TΔ) :
-    ∃ Δ0, PushT Γ F x y Δ0 ∧ (Δ0 = TΔ.get ∨ (Weaker Γ Γ ∧ Weaker Δ0 TΔ.get)) ∧ Supported2 TΔ.get D := by
+theorem pushBT_soundP {D : List Var} {T : CtxT Entry} {F : List Var} {x y : Var} {TΔ : CtxT Entry}
+    (hs : Supported2 T.get D) (hD : ∀ v ∈ (Stmt.push x y).vars, v ∈ D) (h : pushBT T F x y = some TΔ) :
+    ∃ Δ0, PushT T.get F x y Δ0 ∧ (Δ0 = TΔ.get ∨ (Weaker T.get T.get ∧ Weaker Δ0 TΔ.get)) ∧
+      Supported2 TΔ.get D := by
   simp only [pushBT] at h
   split at h
   · rename_i Ex Ey hEx hEy
@@ -1307,8 +1340,8 @@ theorem pushBT_soundP {D : List Var} {Γ : Ctx} {F : List Var} {x y : Var} {TΔ 
       · rename_i hc
         obtain ⟨hcd, hF, hty, hne⟩ := hc
         split at h
-        · rename_i Ds Γ1 hpa
-          obtain ⟨hpa', hs1⟩ := pushArg2_sound hs hpa
+        · rename_i Ds T1 hpa
+          obtain ⟨hpa', hs1⟩ := pushArgT_sound hs hpa
           have hs1' := hs1 (hD y (by simp [Stmt.vars]))
           split at h
           · cases h
@@ -1323,9 +1356,15 @@ theorem pushBT_soundP {D : List Var} {Γ : Ctx} {F : List Var} {x y : Var} {TΔ 
                 simp only [Option.some.injEq] at h; subst h
                 have hsΔ := supported2_setE (supported2_kill hs1' .realloc t.holdsView x) (hD x (by simp [Stmt.vars]))
                   { Ex1 with held := Ex1.held ++ ownHeld true t Ds }
-                refine ⟨_, ⟨Γ1, Ex, Ey, Ex1, t, Ds, hx, hxl, vecElem2_some ht, canDoB2_sound hcd, hF, hy, hyl,
-                  hty, hne, hpa', hroot, hx1, hx1l, dtorSafeB_sound hs1' hds, fun hdb' => ?_, rfl⟩,
-                  settleOutL2_out hs hsΔ [x], settleOutL2_supported [x]⟩
+                have hget : ((killT .realloc t.holdsView x T1).set x
+                      (some { Ex1 with held := Ex1.held ++ ownHeld true t Ds })).get =
+                    setE (kill .realloc t.holdsView x T1.get) x
+                      { Ex1 with held := Ex1.held ++ ownHeld true t Ds } := by
+                  rw [set_get_eq_upd, killT_get]; rfl
+                rw [← hget] at hsΔ
+                refine ⟨_, ⟨T1.get, Ex, Ey, Ex1, t, Ds, hx, hxl, vecElem2_some ht, canDoB2_sound hcd, hF, hy, hyl,
+                  hty, hne, hpa', hroot, hx1, hx1l, dtorSafeT_sound hds, fun hdb' => ?_, rfl⟩,
+                  hget ▸ settleOutT_out T _ [x], settleOutT_supported hsΔ [x]⟩
                 rcases hdb with h0 | h0
                 · rw [hdb'] at h0; cases h0
                 · exact subB2_sound h0
@@ -1336,25 +1375,16 @@ theorem pushBT_soundP {D : List Var} {Γ : Ctx} {F : List Var} {x y : Var} {TΔ 
     · cases h
   · cases h
 
-theorem pushBT_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List Var} {x y : Var} {TΔ : CtxT Entry}
-    (hs : Supported2 Γ D) (hD : ∀ v ∈ (Stmt.push x y).vars, v ∈ D) (h : pushBT D Γ F x y = some TΔ) :
-    StmtT P ξ Γ F (.push x y) TΔ.get ∧ Supported2 TΔ.get D := by
+theorem pushBT_sound {P : Prog} {D : List Var} {ξ : Exits} {T : CtxT Entry} {F : List Var} {x y : Var}
+    {TΔ : CtxT Entry}
+    (hs : Supported2 T.get D) (hD : ∀ v ∈ (Stmt.push x y).vars, v ∈ D) (h : pushBT T F x y = some TΔ) :
+    StmtT P ξ T.get F (.push x y) TΔ.get ∧ Supported2 TΔ.get D := by
   obtain ⟨Δ0, hp, ho, hsup⟩ := pushBT_soundP hs hD h
   obtain ⟨Γ1, Ex, Ey, Ex1, t, Ds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, rfl⟩ := hp
   have ht := StmtT.push (P := P) (ξ := ξ) h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15
   rcases ho with e | ⟨wΓ, w⟩
   · rw [← e]; exact ⟨ht, e ▸ hsup⟩
   · exact ⟨.sub wΓ ht (Or.inr w), hsup⟩
-
-theorem pushB_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List Var} {x y : Var} {Δ : Ctx}
-    (hs : Supported2 Γ D) (hD : ∀ v ∈ (Stmt.push x y).vars, v ∈ D) (h : pushB D Γ F x y = some Δ) :
-    StmtT P ξ Γ F (.push x y) Δ ∧ Supported2 Δ D := by
-  unfold pushB at h
-  cases hp : pushBT D Γ F x y with
-  | none => rw [hp] at h; cases h
-  | some TΔ =>
-    rw [hp] at h; simp only [Option.map_some, Option.some.injEq] at h; subst h
-    exact pushBT_sound hs hD hp
 
 /-- The payload type of a lock or cell type. -/
 def lockPay : Ty → Option Ty
@@ -1558,20 +1588,20 @@ theorem supported2_killThru {Γ : Ctx} {D : List Var} (h : Supported2 Γ D) (op 
     (P : List Dep) : Supported2 (killThru op tx P Γ) D :=
   supported2_killNames h _
 
-/-- `HeldOK`, decided over the domain: no borrowed root holds a view or a
-    handle of `r` that the effect `e` ends. -/
-def heldOKB (D : List Var) (Γ : Ctx) (e : Eff) (r : Var) : Bool :=
-  D.all fun p => match Γ p with
-    | some E => !(decide (E.mode = .rootb)) || E.held.all fun d =>
-        !(decide (d.root = r) && (decide (d.kind = .view) || decide (d.kind = .self))) || !(e.kills false d.kind)
-    | none => true
+/-- `HeldOK`, decided by a walk of the context's tree: no borrowed root
+    holds a view or a handle of `r` that the effect `e` ends. -/
+def heldOKB (T : CtxT Entry) (e : Eff) (r : Var) : Bool :=
+  allNaming r (fun E => !(decide (E.mode = .rootb)) || E.held.all fun d =>
+    !(decide (d.root = r) && (decide (d.kind = .view) || decide (d.kind = .self))) || !(e.kills false d.kind)) T
 
-theorem heldOKB_sound {D : List Var} {Γ : Ctx} {e : Eff} {r : Var} (hs : Supported2 Γ D)
-    (h : heldOKB D Γ e r = true) : HeldOK Γ e r := by
+theorem heldOKB_sound {T : CtxT Entry} {e : Eff} {r : Var}
+    (h : heldOKB T e r = true) : HeldOK T.get e r := by
   intro p E hE hm d hd hr hk
-  simp only [heldOKB, List.all_eq_true] at h
-  have := h p (mem_of_some2 hs hE)
-  rw [hE] at this
+  have := allNaming_sound (fun E hri => by
+    simp only [Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true, Bool.and_eq_false_iff]
+    exact Or.inr fun d hd => Or.inl (Or.inl (by
+      have := rootIn_false hri d (by simp [Entry.vdeps, hd])
+      simpa using this))) h p E hE
   simp only [hm, decide_true, Bool.not_true, Bool.false_or, List.all_eq_true] at this
   have := this d hd
   simp only [hr, decide_true, Bool.true_and, Bool.or_eq_true, Bool.not_eq_true'] at this
@@ -1581,21 +1611,21 @@ theorem heldOKB_sound {D : List Var} {Γ : Ctx} {e : Eff} {r : Var} (hs : Suppor
     frozen, not what is stored, bound, live or a region, allows the change's
     effect there, is viewed by no destructor it ends, is no share, and is
     held by no borrowed root it ends. -/
-def thruOKRB (D : List Var) (Γ1 : Ctx) (F : List Var) (op : Edit) (tx : Ty) (Ps : List Dep) : Bool :=
+def thruOKRB (T1 : CtxT Entry) (F : List Var) (op : Edit) (tx : Ty) (Ps : List Dep) : Bool :=
   (memDeps Ps).all fun d => decide (d.root ∉ F) &&
     (match op.stored with | some y => decide (d.root ≠ y) | none => true) &&
-    match Γ1 d.root with
+    match T1.get d.root with
     | some Er =>
       (Er.live || decide (Er.mode = .region)) &&
       (canDoB2 Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ||
         (decide (Er.mode = .region) && decide (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec = .dropIn))) &&
-      dtorSafeB D Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
+      dtorSafeT T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
       decide (d.kind ≠ .share) &&
-      heldOKB D Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
+      heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
     | none => false
 
-theorem thruOKRB_sound {D : List Var} {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {Ps : List Dep}
-    (hs : Supported2 Γ1 D) (h : thruOKRB D Γ1 F op tx Ps = true) : ThruOKR Γ1 F op tx Ps := by
+theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {Ps : List Dep}
+    (h : thruOKRB T1 F op tx Ps = true) : ThruOKR T1.get F op tx Ps := by
   intro d hd
   simp only [thruOKRB, List.all_eq_true] at h
   have h := h d hd
@@ -1603,13 +1633,13 @@ theorem thruOKRB_sound {D : List Var} {Γ1 : Ctx} {F : List Var} {op : Edit} {tx
   obtain ⟨⟨hF, hst⟩, hr⟩ := h
   refine ⟨hF, fun y hy => by rw [hy] at hst; simpa using hst, ?_⟩
   revert hr
-  cases hE : Γ1 d.root with
+  cases hE : T1.get d.root with
   | none => intro hr; cases hr
   | some Er =>
     intro hr
     simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hr
     obtain ⟨⟨⟨⟨hl, hc⟩, hds⟩, hsh⟩, hho⟩ := hr
-    refine ⟨Er, rfl, hl, ?_, dtorSafeB_sound hs hds, hsh, heldOKB_sound hs hho⟩
+    refine ⟨Er, rfl, hl, ?_, dtorSafeT_sound hds, hsh, heldOKB_sound hho⟩
     rcases hc with hc | hc
     · exact Or.inl (canDoB2_sound hc)
     · exact Or.inr hc
@@ -1617,22 +1647,23 @@ theorem thruOKRB_sound {D : List Var} {Γ1 : Ctx} {F : List Var} {op : Edit} {tx
 /-- `EditArg`, decided: a push or an element set stores a live `y` of the
     element type, taken as `PushArg` takes it; a truncation takes an
     expression. -/
-def editArgB (D : List Var) (Γ : Ctx) (F : List Var) (t : Ty) : Edit → Option (List Dep × Ctx)
+def editArgB (T : CtxT Entry) (F : List Var) (t : Ty) : Edit → Option (List Dep × CtxT Entry)
   | .push y =>
-    match liveE2 Γ y with
-    | some Ey => if Ey.ty = t then pushArg2 D Γ F y Ey t else none
+    match liveE2 T.get y with
+    | some Ey => if Ey.ty = t then pushArgT T F y Ey t else none
     | none => none
-  | .trunc i => if checkExpr2 Γ i then some ([], Γ) else none
+  | .trunc i => if checkExpr2 T.get i then some ([], T) else none
   | .set i y =>
-    if checkExpr2 Γ i then
-      match liveE2 Γ y with
-      | some Ey => if Ey.ty = t then pushArg2 D Γ F y Ey t else none
+    if checkExpr2 T.get i then
+      match liveE2 T.get y with
+      | some Ey => if Ey.ty = t then pushArgT T F y Ey t else none
       | none => none
     else none
 
-theorem editArgB_sound {D : List Var} {Γ : Ctx} {F : List Var} {t : Ty} {op : Edit} {Ds : List Dep}
-    {Γ1 : Ctx} (hs : Supported2 Γ D) (hD : ∀ v ∈ op.vars, v ∈ D) (h : editArgB D Γ F t op = some (Ds, Γ1)) :
-    EditArg Γ F op t Ds Γ1 ∧ Supported2 Γ1 D := by
+theorem editArgB_sound {D : List Var} {T : CtxT Entry} {F : List Var} {t : Ty} {op : Edit} {Ds : List Dep}
+    {T1 : CtxT Entry} (hs : Supported2 T.get D) (hD : ∀ v ∈ op.vars, v ∈ D)
+    (h : editArgB T F t op = some (Ds, T1)) :
+    EditArg T.get F op t Ds T1.get ∧ Supported2 T1.get D := by
   cases op with
   | push y =>
     simp only [editArgB] at h
@@ -1641,7 +1672,7 @@ theorem editArgB_sound {D : List Var} {Γ : Ctx} {F : List Var} {t : Ty} {op : E
       split at h
       · rename_i hty
         obtain ⟨hy, hyl⟩ := liveE2_some hEy
-        obtain ⟨hpa, hsp⟩ := pushArg2_sound hs h
+        obtain ⟨hpa, hsp⟩ := pushArgT_sound hs h
         exact ⟨.push hy hyl hty hpa, hsp (hD y (by simp [Edit.vars]))⟩
       · cases h
     · cases h
@@ -1661,7 +1692,7 @@ theorem editArgB_sound {D : List Var} {Γ : Ctx} {F : List Var} {t : Ty} {op : E
         split at h
         · rename_i hty
           obtain ⟨hy, hyl⟩ := liveE2_some hEy
-          obtain ⟨hpa, hsp⟩ := pushArg2_sound hs h
+          obtain ⟨hpa, hsp⟩ := pushArgT_sound hs h
           exact ⟨.set (checkExpr2_sound hi) hy hyl hty hpa, hsp (hD y (by simp [Edit.vars]))⟩
         · cases h
       · cases h
@@ -1675,18 +1706,88 @@ theorem storedNeB_sound {op : Edit} {x : Var} (h : storedNeB op x = true) :
     ∀ y, op.stored = some y → y ≠ x := by
   intro y hy; simp only [storedNeB, hy, decide_eq_true_eq] at h; exact h
 
-def editBB (D : List Var) (Γ : Ctx) (F : List Var) (b : Bool) (x : Var) (op : Edit) : Option Ctx :=
-  match Γ x with
+/-- `killNames` on the tree: one kill of it (`killT`) for each name. -/
+def killNamesT (ds : List Dep) (T : CtxT Entry) : CtxT Entry :=
+  ds.foldr (fun d T => killT d.kind.bound false d.root T) T
+
+theorem killNamesT_get (ds : List Dep) (T : CtxT Entry) :
+    (killNamesT ds T).get = killNames ds T.get := by
+  induction ds with
+  | nil => rfl
+  | cons d ds ih =>
+    simp only [killNamesT, killNames, List.foldr_cons]
+    rw [killT_get]
+    exact congrArg _ ih
+
+/-- `killHv` on the tree: one kill of it (`killT`) for each root's effect. -/
+def killHvT : List (Eff × Bool × Var) → CtxT Entry → CtxT Entry
+  | [], T => T
+  | (e, hv, r) :: ks, T => killT e hv r (killHvT ks T)
+
+theorem killHvT_get : ∀ (ks : List (Eff × Bool × Var)) (T : CtxT Entry),
+    (killHvT ks T).get = killHv ks T.get
+  | [], _ => rfl
+  | (e, hv, r) :: ks, T => by
+    simp only [killHvT, killHv]
+    rw [killT_get, killHvT_get ks T]
+
+/-- `holdOn` on the tree: each root's entry, read off the tree it began
+    with, set once (a root named twice holds `D` once, as `holdOn`'s does). -/
+def holdOnT (rs : List Var) (D : List Dep) (T : CtxT Entry) : CtxT Entry :=
+  rs.foldr (fun r A => match T.get r with
+    | some E => A.set r (some (E.hold D))
+    | none => A) T
+
+theorem holdOnT_get (rs : List Var) (D : List Dep) (T : CtxT Entry) :
+    (holdOnT rs D T).get = holdOn rs D T.get := by
+  funext v
+  have key : ∀ rs : List Var, (holdOnT rs D T).get v =
+      if v ∈ rs then (T.get v).map (fun E => E.hold D) else T.get v := by
+    intro rs
+    induction rs with
+    | nil => simp [holdOnT]
+    | cons r rs ih =>
+      have hstep : holdOnT (r :: rs) D T = (match T.get r with
+          | some E => (holdOnT rs D T).set r (some (E.hold D))
+          | none => holdOnT rs D T) := rfl
+      rw [hstep]
+      cases hr : T.get r with
+      | none =>
+        show (holdOnT rs D T).get v = _
+        rw [ih]
+        by_cases hv : v = r
+        · subst hv; simp [hr]
+        · simp [hv]
+      | some E =>
+        show ((holdOnT rs D T).set r (some (E.hold D))).get v = _
+        rw [CtxT.get_set]
+        by_cases hv : v = r
+        · subst hv; simp [hr]
+        · simp only [hv, ↓reduceIte, List.mem_cons, false_or]; exact ih
+  rw [key rs]
+  unfold holdOn
+  cases T.get v with
+  | none => simp
+  | some E => by_cases hv : v ∈ rs <;> simp [hv]
+
+/-- A change through a borrow, decided on the context's tree (AGORA-1078):
+    the verdict is read off the tree's entries, and the context after is
+    built on the tree (`editArgB`, the kills as maps, the borrow's entry a
+    set). -/
+def editBB (T : CtxT Entry) (F : List Var) (b : Bool) (x : Var) (op : Edit) :
+    Option (CtxT Entry) :=
+  match T.get x with
   | some Ex =>
     match vecElem2 Ex.ty with
     | some t =>
       if decide (Ex.mode = .bor) && Ex.live && !t.holdsView && decide (x ∉ F) && storedNeB op x &&
           (!op.drops || t.dtorFree) && (b || Ex.fresh) then
-        match editArgB D Γ F t op with
-        | some (_, Γ1) =>
-          match liveE2 Γ1 x with
+        match editArgB T F t op with
+        | some (_, T1) =>
+          match liveE2 T1.get x with
           | some Ex1 =>
-            if thruOKRB D Γ1 F op Ex.ty Ex1.path then some (setE (killThru op Ex.ty Ex1.path Γ1) x Ex1)
+            if thruOKRB T1 F op Ex.ty Ex1.path then
+              some ((killNamesT (thruDeps op T1.get Ex.ty Ex1.path) T1).set x (some Ex1))
             else none
           | none => none
         | none => none
@@ -1694,9 +1795,10 @@ def editBB (D : List Var) (Γ : Ctx) (F : List Var) (b : Bool) (x : Var) (op : E
     | none => none
   | none => none
 
-theorem editBB_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List Var} {b : Bool} {x : Var}
-    {op : Edit} {Δ : Ctx} (hs : Supported2 Γ D) (hD : ∀ v ∈ (Stmt.edit b x op).vars, v ∈ D)
-    (h : editBB D Γ F b x op = some Δ) : StmtT P ξ Γ F (.edit b x op) Δ ∧ Supported2 Δ D := by
+theorem editBB_sound {P : Prog} {D : List Var} {ξ : Exits} {T : CtxT Entry} {F : List Var} {b : Bool}
+    {x : Var} {op : Edit} {TΔ : CtxT Entry} (hs : Supported2 T.get D)
+    (hD : ∀ v ∈ (Stmt.edit b x op).vars, v ∈ D)
+    (h : editBB T F b x op = some TΔ) : StmtT P ξ T.get F (.edit b x op) TΔ.get ∧ Supported2 TΔ.get D := by
   simp only [editBB] at h
   split at h
   · rename_i Ex hEx
@@ -1707,16 +1809,20 @@ theorem editBB_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List
         simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_true] at hc
         obtain ⟨⟨⟨⟨⟨⟨hm, hl⟩, hv⟩, hxF⟩, hst⟩, hdr⟩, hbf⟩ := hc
         split at h
-        · rename_i Ds Γ1 hea
+        · rename_i Ds T1 hea
           split at h
           · rename_i Ex1 hEx1
             split at h
             · rename_i hto
               simp only [Option.some.injEq] at h; subst h
+              have hget : ((killNamesT (thruDeps op T1.get Ex.ty Ex1.path) T1).set x (some Ex1)).get =
+                  setE (killThru op Ex.ty Ex1.path T1.get) x Ex1 := by
+                rw [set_get_eq_upd, killNamesT_get]; rfl
+              rw [hget]
               obtain ⟨hargs, hs1⟩ := editArgB_sound hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hea
               obtain ⟨hx1, hx1l⟩ := liveE2_some hEx1
               refine ⟨.editB hEx hm hl (vecElem2_some ht) hv hxF hargs (storedNeB_sound hst) hx1 hx1l
-                (thruOKRB_sound hs1 hto) (fun hd => ?_) (fun hb => ?_),
+                (thruOKRB_sound hto) (fun hd => ?_) (fun hb => ?_),
                 supported2_setE (supported2_killThru hs1 _ _ _) (hD x (by simp [Stmt.vars])) _⟩
               · rcases hdr with h0 | h0
                 · rw [hd] at h0; cases h0
@@ -1741,19 +1847,19 @@ theorem supported2_holdOn {Γ : Ctx} {D : List Var} (h : Supported2 Γ D) (rs : 
 
 /-- `ThruOK`, decided: `ThruOKR` with every root live and an owner that
     allows the effect. -/
-def thruOKB (D : List Var) (Γ1 : Ctx) (F : List Var) (op : Edit) (tx : Ty) (Ps : List Dep) : Bool :=
+def thruOKB (T1 : CtxT Entry) (F : List Var) (op : Edit) (tx : Ty) (Ps : List Dep) : Bool :=
   (memDeps Ps).all fun d => decide (d.root ∉ F) &&
     (match op.stored with | some y => decide (d.root ≠ y) | none => true) &&
-    match Γ1 d.root with
+    match T1.get d.root with
     | some Er =>
       Er.live && canDoB2 Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) &&
-      dtorSafeB D Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
+      dtorSafeT T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
       decide (d.kind ≠ .share) &&
-      heldOKB D Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
+      heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
     | none => false
 
-theorem thruOKB_sound {D : List Var} {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {Ps : List Dep}
-    (hs : Supported2 Γ1 D) (h : thruOKB D Γ1 F op tx Ps = true) : ThruOK Γ1 F op tx Ps := by
+theorem thruOKB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {Ps : List Dep}
+    (h : thruOKB T1 F op tx Ps = true) : ThruOK T1.get F op tx Ps := by
   intro d hd
   simp only [thruOKB, List.all_eq_true] at h
   have h := h d hd
@@ -1761,30 +1867,30 @@ theorem thruOKB_sound {D : List Var} {Γ1 : Ctx} {F : List Var} {op : Edit} {tx 
   obtain ⟨⟨hF, hst⟩, hr⟩ := h
   refine ⟨hF, fun y hy => by rw [hy] at hst; simpa using hst, ?_⟩
   revert hr
-  cases hE : Γ1 d.root with
+  cases hE : T1.get d.root with
   | none => intro hr; cases hr
   | some Er =>
     intro hr
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hr
     obtain ⟨⟨⟨⟨hl, hc⟩, hds⟩, hsh⟩, hho⟩ := hr
-    exact ⟨Er, rfl, hl, canDoB2_sound hc, dtorSafeB_sound hs hds, hsh, heldOKB_sound hs hho⟩
+    exact ⟨Er, rfl, hl, canDoB2_sound hc, dtorSafeT_sound hds, hsh, heldOKB_sound hho⟩
 
 /-- `ThruV`, decided: each memory root of the path is viewed by no
     destructor its effect ends, is no destructor binding, and is not a root
     of what is stored. -/
-def thruVB (D : List Var) (Γ1 : Ctx) (op : Edit) (tx : Ty) (Ps Ds : List Dep) : Bool :=
+def thruVB (T1 : CtxT Entry) (op : Edit) (tx : Ty) (Ps Ds : List Dep) : Bool :=
   (memDeps Ps).all fun d =>
-    dtorSafeB D Γ1 (op.effAt d.kind (decide ((argE Γ1 d.root).ty = tx)) (argE Γ1 d.root).rvec)
-      (argE Γ1 d.root).ty.holdsView d.root &&
-    !(argE Γ1 d.root).dbind && decide (d.root ∉ roots Ds)
+    dtorSafeT T1 (op.effAt d.kind (decide ((argE T1.get d.root).ty = tx)) (argE T1.get d.root).rvec)
+      (argE T1.get d.root).ty.holdsView d.root &&
+    !(argE T1.get d.root).dbind && decide (d.root ∉ roots Ds)
 
-theorem thruVB_sound {D : List Var} {Γ1 : Ctx} {op : Edit} {tx : Ty} {Ps Ds : List Dep}
-    (hs : Supported2 Γ1 D) (h : thruVB D Γ1 op tx Ps Ds = true) : ThruV Γ1 op tx Ps Ds := by
+theorem thruVB_sound {T1 : CtxT Entry} {op : Edit} {tx : Ty} {Ps Ds : List Dep}
+    (h : thruVB T1 op tx Ps Ds = true) : ThruV T1.get op tx Ps Ds := by
   intro d hd
   simp only [thruVB, List.all_eq_true] at h
   have h := h d hd
   simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
-  exact ⟨dtorSafeB_sound hs h.1.1, h.1.2, h.2⟩
+  exact ⟨dtorSafeT_sound h.1.1, h.1.2, h.2⟩
 
 /-- What a closure element stores by name is held by `x` and by every
     memory root of its path whose type holds views. -/
@@ -1807,21 +1913,23 @@ theorem closureHeldB_sound {Γ1 : Ctx} {Ex1 : Entry} {Ds : List Dep} (h : closur
     with a closure stores only what `x` and its memory roots hold already
     (`closureHeldB`); an `edit false` goes through a fresh borrow that is
     not held-fresh. -/
-def editBVB (D : List Var) (Γ : Ctx) (F : List Var) (b : Bool) (x : Var) (op : Edit) : Option Ctx :=
-  match Γ x with
+def editBVB (T : CtxT Entry) (F : List Var) (b : Bool) (x : Var) (op : Edit) :
+    Option (CtxT Entry) :=
+  match T.get x with
   | some Ex =>
     match vecElem2 Ex.ty with
     | some t =>
       if decide (Ex.mode = .bor) && Ex.live && t.holdsView && decide (x ∉ F) && storedNeB op x &&
           (!op.drops || t.dtorFree) && (b || (Ex.fresh && !Ex.heldFresh)) then
-        match editArgB D Γ F t op with
-        | some (Ds, Γ1) =>
-          match liveE2 Γ1 x with
+        match editArgB T F t op with
+        | some (Ds, T1) =>
+          match liveE2 T1.get x with
           | some Ex1 =>
-            if !(memDeps Ex1.path).isEmpty && thruOKB D Γ1 F op Ex.ty Ex1.path &&
-                thruVB D Γ1 op Ex.ty Ex1.path (memDeps Ds) && (!t.hasFn || closureHeldB Γ1 Ex1 Ds) then
-              some (setE (holdThru (memDeps Ds) Ex1.path (killThruV op Ex.ty Ex1.path Γ1)) x
-                { Ex1 with held := Ex1.held ++ memDeps Ds })
+            if !(memDeps Ex1.path).isEmpty && thruOKB T1 F op Ex.ty Ex1.path &&
+                thruVB T1 op Ex.ty Ex1.path (memDeps Ds) && (!t.hasFn || closureHeldB T1.get Ex1 Ds) then
+              some ((holdOnT (roots (memDeps Ex1.path)) (memDeps Ds)
+                  (killHvT (thruKills op T1.get Ex.ty Ex1.path) T1)).set x
+                (some { Ex1 with held := Ex1.held ++ memDeps Ds }))
             else none
           | none => none
         | none => none
@@ -1829,9 +1937,10 @@ def editBVB (D : List Var) (Γ : Ctx) (F : List Var) (b : Bool) (x : Var) (op : 
     | none => none
   | none => none
 
-theorem editBVB_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List Var} {b : Bool} {x : Var}
-    {op : Edit} {Δ : Ctx} (hs : Supported2 Γ D) (hD : ∀ v ∈ (Stmt.edit b x op).vars, v ∈ D)
-    (h : editBVB D Γ F b x op = some Δ) : StmtT P ξ Γ F (.edit b x op) Δ ∧ Supported2 Δ D := by
+theorem editBVB_sound {P : Prog} {D : List Var} {ξ : Exits} {T : CtxT Entry} {F : List Var} {b : Bool}
+    {x : Var} {op : Edit} {TΔ : CtxT Entry} (hs : Supported2 T.get D)
+    (hD : ∀ v ∈ (Stmt.edit b x op).vars, v ∈ D)
+    (h : editBVB T F b x op = some TΔ) : StmtT P ξ T.get F (.edit b x op) TΔ.get ∧ Supported2 TΔ.get D := by
   simp only [editBVB] at h
   split at h
   · rename_i Ex hEx
@@ -1842,7 +1951,7 @@ theorem editBVB_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : Lis
         simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_true] at hc
         obtain ⟨⟨⟨⟨⟨⟨hm, hl⟩, hv⟩, hxF⟩, hst⟩, hdr⟩, hb⟩ := hc
         split at h
-        · rename_i Ds Γ1 hea
+        · rename_i Ds T1 hea
           split at h
           · rename_i Ex1 hEx1
             split at h
@@ -1850,16 +1959,23 @@ theorem editBVB_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : Lis
               simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, Bool.or_eq_true] at hto
               obtain ⟨⟨⟨hne, hok⟩, hvv⟩, hcl⟩ := hto
               simp only [Option.some.injEq] at h; subst h
+              have hget : ((holdOnT (roots (memDeps Ex1.path)) (memDeps Ds)
+                    (killHvT (thruKills op T1.get Ex.ty Ex1.path) T1)).set x
+                    (some { Ex1 with held := Ex1.held ++ memDeps Ds })).get =
+                  setE (holdThru (memDeps Ds) Ex1.path (killThruV op Ex.ty Ex1.path T1.get)) x
+                    { Ex1 with held := Ex1.held ++ memDeps Ds } := by
+                rw [set_get_eq_upd, holdOnT_get, killHvT_get]; rfl
+              rw [hget]
               obtain ⟨hargs, hs1⟩ := editArgB_sound hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hea
               obtain ⟨hx1, hx1l⟩ := liveE2_some hEx1
               have hfnc : t.hasFn = false ∨ ∀ d ∈ Ds, d.kind.isName = true →
-                  d ∈ Ex1.held ∧ ∀ r ∈ roots (memDeps Ex1.path), (argE Γ1 r).ty.holdsView = true →
-                    d ∈ (argE Γ1 r).held := by
+                  d ∈ Ex1.held ∧ ∀ r ∈ roots (memDeps Ex1.path), (argE T1.get r).ty.holdsView = true →
+                    d ∈ (argE T1.get r).held := by
                 rcases hcl with h0 | h0
                 · exact Or.inl h0
                 · exact Or.inr (closureHeldB_sound h0)
               refine ⟨.editBV hEx hm hl (vecElem2_some ht) hv hfnc hxF hargs (storedNeB_sound hst) hx1 hx1l
-                hne (thruOKB_sound hs1 hok) (thruVB_sound hs1 hvv) (fun hd => ?_) (fun hb' => ?_)
+                hne (thruOKB_sound hok) (thruVB_sound hvv) (fun hd => ?_) (fun hb' => ?_)
                 (fun hb' => ?_),
                 supported2_setE (supported2_holdOn (supported2_killHv hs1 _) _ _) (hD x (by simp [Stmt.vars])) _⟩
               · rcases hdr with h0 | h0
@@ -2286,7 +2402,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
           | some true => some (T1.set x (some { E with mode := Ex.mode }))
           | some false => some ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode }))
           | none =>
-            if dtorSafeB D T1.get .replace false x then
+            if dtorSafeT T1 .replace false x then
               some ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode }))
             else none
         else none
@@ -2308,10 +2424,10 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       | some TΔ => if TΔ.eq T then some T else none
       | none => none
     else none
-  | T, F, .push x y => pushBT D T.get F x y
+  | T, F, .push x y => pushBT T F x y
   | T, F, .insert x i y =>
     if checkExpr2 T.get i && decide (x ∉ F) then
-      match pushBT D T.get F x y with
+      match pushBT T F x y with
       | some TΔ => if noIdxB D TΔ.get x then some TΔ else none
       | none => none
     else none
@@ -2380,13 +2496,13 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
     match T.get v with
     | some Ev =>
       if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ Ev.mode = .own ∧ v ∉ s.vars then
-        if checkExpr2 T.get i && noPinT v T && dtorSafeB D T.get .replace false v then
-          match RT (T.map (killE .replace false v)) F (.pop v) with
+        if checkExpr2 T.get i && noPinT v T && dtorSafeT T .replace false v then
+          match RT (killT .replace false v T) F (.pop v) with
           | some (E, T1) =>
             if E.ty.dtorFree then
               match checkStmt2Tc chk P RT C D (T1.set x (some E)) F s with
               | some TΔ1 =>
-                match pushBT D TΔ1.get F v x with
+                match pushBT TΔ1 F v x with
                 | some TΔ => if noIdxB D TΔ.get v then exitScopeTree TΔ x else none
                 | none => none
               | none => none
@@ -2432,7 +2548,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       | some t =>
         if (!chk || s.src) ∧ T.get y = none ∧ y ∉ F ∧ Ex.mode = .bor ∧ Ex.live = true ∧ t.holdsView = false ∧ x ∉ F ∧
             (t.holdsDtor = true → y ∈ s.movedFirst ∧ y ∉ s.assigns) then
-          if checkExpr2 T.get i && thruOKRB D T.get F (.trunc i) Ex.ty Ex.path then
+          if checkExpr2 T.get i && thruOKRB T F (.trunc i) Ex.ty Ex.path then
             match checkStmt2Tc chk P RT C D (tblOf D (setE (setE (killThru (.trunc i) Ex.ty Ex.path T.get) x Ex) y (compE Ex t))) F s with
             | some TΔ => exitScopeTree TΔ y
             | none => none
@@ -2441,9 +2557,9 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       | none => none
     | none => none
   | T, F, .edit b x op =>
-    match editBB D T.get F b x op with
-    | some Δ => some (tblOf D Δ)
-    | none => (editBVB D T.get F b x op).map (tblOf D)
+    match editBB T F b x op with
+    | some TΔ => some TΔ
+    | none => editBVB T F b x op
   | T, F, .callc x c j σ zs k =>
     match T.get c with
     | some Ec =>
@@ -2478,12 +2594,12 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
             if (!chk || k.src) ∧ T.get x = none ∧ x ∉ F ∧ sig.lends = [] ∧ sig.rholds = [] ∧ sig.outHolds = [] ∧
                 (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
               if (sendLeB q || q.drops) && canDoB2 Ec.mode .replace && noPinT c T &&
-                  dtorSafeB D T.get .replace false c && noThruB P σ then
+                  dtorSafeT T .replace false c && noThruB P σ then
                 match callcEArgB T.get Ec ms q sig zs with
                 | some _ =>
-                  match C (T.map (killE .replace false c)) F σ (c :: zs) with
+                  match C (killT .replace false c T) F σ (c :: zs) with
                   | some (E, T1) =>
-                    match checkStmt2Tc chk P RT C D (settleT (x :: zs) ((T1.set x (some E)).map (killE .replace false c))) F k with
+                    match checkStmt2Tc chk P RT C D (settleT (x :: zs) (killT .replace false c (T1.set x (some E)))) F k with
                     | some TΔ => exitScopeTree TΔ x
                     | none => none
                   | none => none
@@ -2518,7 +2634,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       | some (a, b) =>
         if (!chk || s.src) && E.live && canDoB2 E.mode .replace && decide (y ∉ F) && decide (T.get x = none) &&
             decide (T.get z = none) && decide (x ≠ z) && decide (x ∉ F) && decide (z ∉ F) &&
-            noPinT y T && dtorSafeB D T.get .replace false y &&
+            noPinT y T && dtorSafeT T .replace false y &&
             (!a.holdsDtor || (decide (x ∈ s.movedFirst) && decide (x ∉ s.assigns))) &&
             (!b.holdsDtor || (decide (z ∈ s.movedFirst) && decide (z ∉ s.assigns))) then
           match checkStmt2Tc chk P RT C D (tblOf D (setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
@@ -2667,7 +2783,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                   rw [set_get_eq_upd, map_killE_get]; rfl
                 rw [heq]
                 exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)
-                  (dtorSafeB_sound hs1 hds) hdb (takeOKB_sound htk),
+                  (dtorSafeT_sound hds) hdb (takeOKB_sound htk),
                   supported2_setE (supported2_kill hs1 _ _ _) (hD x (by simp [Stmt.vars])) _⟩
               · cases h
           · cases h
@@ -2931,8 +3047,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                   · rename_i hnx
                     have hvD : v ∈ D := hD v (by simp [Stmt.vars])
                     have hxD : x ∈ D := hD x (by simp [Stmt.vars])
-                    have hkm : (T.map (killE .replace false v)).get = kill .replace false v T.get := map_killE_get
-                    obtain ⟨hrt, hs1⟩ := hRT (T.map (killE .replace false v)) F (.pop v) E T1
+                    have hkm : (killT .replace false v T).get = kill .replace false v T.get := killT_get
+                    obtain ⟨hrt, hs1⟩ := hRT (killT .replace false v T) F (.pop v) E T1
                       (by rw [hkm]; exact supported2_kill hs .replace false v)
                       (fun w hw => by simp [Rhs.vars] at hw; subst hw; exact hvD) hpop
                     rw [hkm] at hrt
@@ -2945,7 +3061,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                     obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
                     rw [hΔ]
                     exact ⟨.withElem hsrc hx hF hEv hm (checkExpr2_sound hi) (noPinT_sound hnp)
-                      (dtorSafeB_sound hs hds) hrt t1 t2 (noIdxB_sound s2 hnx) he hvs hdf,
+                      (dtorSafeT_sound hds) hrt t1 t2 (noIdxB_sound s2 hnx) he hvs hdf,
                       supported2_exitScope s2 x⟩
                   · cases h
                 · cases h
@@ -3047,7 +3163,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
               rw [hΔ]
               exact ⟨.takeB hsrc hy hyF hEx hm hl (vecElem2_some ht) hv hxF (checkExpr2_sound hc2.1)
-                (thruOKRB_sound hs hc2.2) hdt t0 he, supported2_exitScope s0 y⟩
+                (thruOKRB_sound hc2.2) hdt t0 he, supported2_exitScope s0 y⟩
             · cases h
           · cases h
         · cases h
@@ -3057,18 +3173,10 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
     intro ξ T F TΔ hck hs hD h
     simp only [checkStmt2Tc] at h
     split at h
-    · rename_i Δ0 h0
+    · rename_i TΔ0 h0
       simp only [Option.some.injEq] at h; subst h
-      obtain ⟨te, se⟩ := editBB_sound hs hD h0
-      have hself : (tblOf D Δ0).get = Δ0 := ctxOfTbl_self se
-      rw [hself]; exact ⟨te, se⟩
-    · cases hev : editBVB D T.get F b x op with
-      | none => rw [hev] at h; cases h
-      | some Δ0 =>
-        rw [hev] at h; simp only [Option.map_some, Option.some.injEq] at h; subst h
-        obtain ⟨te, se⟩ := editBVB_sound hs hD hev
-        have hself : (tblOf D Δ0).get = Δ0 := ctxOfTbl_self se
-        rw [hself]; exact ⟨te, se⟩
+      exact editBB_sound hs hD h0
+    · exact editBVB_sound hs hD h
   | callc x c j σ zs k ih =>
     intro ξ T F TΔ hck hs hD h
     simp only [checkStmt2Tc] at h
@@ -3136,14 +3244,14 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                     · rename_i T0 h0
                       have hcD : c ∈ D := hD c (by simp [Stmt.vars])
                       have hxD : x ∈ D := hD x (by simp [Stmt.vars])
-                      have hk : (T.map (killE .replace false c)).get = kill .replace false c T.get := map_killE_get
+                      have hk : (killT .replace false c T).get = kill .replace false c T.get := killT_get
                       obtain ⟨hct, hs1⟩ := hC _ F σ (c :: zs) E T1 (by rw [hk]; exact supported2_kill hs .replace false c)
                         (fun a ha => hD a (by simp [Stmt.vars] at ha ⊢; rcases ha with ha | ha <;> simp [ha])) hcall
                       rw [hk] at hct
-                      have hself : ((T1.set x (some E)).map (killE .replace false c)).get =
+                      have hself : (killT .replace false c (T1.set x (some E))).get =
                           kill .replace false c (setE T1.get x E) := by
-                        rw [map_killE_get, set_get_eq_upd]; rfl
-                      have hs2 : Supported2 ((T1.set x (some E)).map (killE .replace false c)).get D := by
+                        rw [killT_get, set_get_eq_upd]; rfl
+                      have hs2 : Supported2 (killT .replace false c (T1.set x (some E))).get D := by
                         rw [hself]; exact supported2_kill (supported2_setE hs1 hxD E) .replace false c
                       obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (settleT_supported hs2 _)
                         (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
@@ -3156,7 +3264,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                         · exact Or.inr hq
                       rw [hΔ]
                       exact ⟨.callcE (b := b0) hsrc hx hF hEc (fnTysOf_some hms) (canDoB2_sound hcd) hq' hj hsig
-                        (callcEArgB_sound harg) hle hrh hoh (noPinT_sound hnp) (dtorSafeB_sound hs hds) hct t0
+                        (callcEArgB_sound harg) hle hrh hoh (noPinT_sound hnp) (dtorSafeT_sound hds) hct t0
                         he (noThruB_sound hnt) hdk, supported2_exitScope s0 x⟩
                     · cases h
                   · cases h
@@ -3242,7 +3350,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               rw [hT1] at hex hΔ
               rw [hΔ]
               refine ⟨.unpair hsrc hE hl (canDoB2_sound hcd) (unpairTyB_some hp) hyF hx hz hxz hxF hzF t0
-                (noPinT_sound hp1) (dtorSafeB_sound hs hd1) hez hex (fun hh => ?_) (fun hh => ?_),
+                (noPinT_sound hp1) (dtorSafeT_sound hd1) hez hex (fun hh => ?_) (fun hh => ?_),
                 supported2_exitScope (supported2_exitScope s0 z) x⟩
               · rcases hdx with h0 | h0
                 · rw [hh] at h0; cases h0

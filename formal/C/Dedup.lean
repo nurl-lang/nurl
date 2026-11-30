@@ -16,8 +16,8 @@ Every clause of `Weaker` is stated by membership, so an entry with the
 duplicates dropped from its lists is weaker than the entry it came from
 (`EntryWeaker.dedup2` for A2, `EntryWeaker.dedup1` for A1). The checkers
 drop them where a push or a call makes them, and justify it with one `sub`
-step: on the context the call's continuation starts from (`C.settleL2`,
-`C.settleL1`), or on the context a push ends in (`C.settleOutL2`,
+step: on the context the call's continuation starts from (`C.settleT`,
+`C.settleL1`), or on the context a push ends in (`C.settleOutT`,
 `C.settleOutL1`), once the checker has decided that the result is well
 formed. No typing rule changes.
 
