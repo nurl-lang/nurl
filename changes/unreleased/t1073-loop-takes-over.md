@@ -14,6 +14,7 @@
 
     In this repository only tests and hole probes did any of this (a survey of every tracked source found the pattern nowhere in `stdlib/`, `packages/`, `examples/` or `tools/`). `compiler/tests/loop_elem_free` drops its `vec_free` after the loop. Five hole probes that guarded the old behaviour are now refusals and lost `_runs_clean` from their names (a helper emptying its borrowed parameter, a closure emptying its capture, the container grown through a second name inside the loop twice, the container read after a field of each element was handed over); two guards read their container before the loop takes it over instead of after.
   - The reference checker (`tools/ncore`) carries the same rule; without it it accepted all thirteen new refusals.
+  - **`= r p`, `p` a parameter the caller keeps, makes `r` a borrow of `p`**, as `: ~ T r p` always did. The assignment recorded nothing for the walk, so `r` read as the function's own value, and a loop over it could move the caller's elements out (`: ~ ( Vec String ) r ( vec_new [String] )  ? c {} { = r t }  ~ x r { ( string_free x ) }`, a hole on main under ASan). Nothing else about such a binding changes: handed to a `sink` it was copied and still is.
 
 ### Changed
 

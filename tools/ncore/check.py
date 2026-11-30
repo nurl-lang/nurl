@@ -5656,12 +5656,15 @@ class FnCheck:
                 ok = (i >= self.ncap and self.fn.modes[i] == "sink"
                       and cur is not None and cur.own in ("P", "O"))
             else:
-                # (not a call's result that is the caller's own on some
-                # calls only and a borrow of an argument on the others: the
-                # value it holds now still carries that borrow. One given a
-                # fresh value since holds none.)
+                # (not a value that is this function's own on some paths
+                # or calls only and a borrow on the others - a call's
+                # result that may be its argument, a `?` or `??` that
+                # selects a fresh value or a parameter, a binding given a
+                # parameter's handle on one path: what it holds now still
+                # carries that borrow. One given a fresh value since holds
+                # none.)
                 ok = (self.fn.vars[cv].kind == "local" and cur is not None and cur.own == "O"
-                      and not (cv in self.call_mixed and (cur.loans or cur.alias)))
+                      and not cur.loans and not cur.alias)
         if not ok:
             self.err(ln, f"the loop moves {self.vname(vid)} out of a container this function does not own")
             return None

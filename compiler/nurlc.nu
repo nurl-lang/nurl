@@ -60560,6 +60560,20 @@ unsafe @ amv_open i syms s src s vt → s {
         // a borrow's is copied (the destination borrows from its sources).
         ( bck_stash_maybe_alias rhs_val line why ? ( bck_sound ) ( nurl_str_cat3 dest `:` ( amv_open syms rhs_val vt ) ) dest ) }
     {}
+    // (`= r p`, p a parameter the caller keeps: `r` holds a copy of p's
+    // handle from here and owns none of it, as `: ~ T r p` does
+    // (bck_let_alias) - a `cborrow` of p. Unrecorded, `r` read as a value
+    // of this function's own, and a `~` loop over it could move its
+    // elements out: the caller's; AGORA-1073.)
+    ? & & & & ( bck_sound ) ( is_ident_tok rhs_tt ) ( bck_is_heap_lty vt ) ! ( seq rhs_val dest )
+    && && ( nurl_sym_has_word syms `__fn_param_names__` rhs_val ) == 0 ( nurl_sym_len2 syms rhs_val `__sinkp` ) ! ( __param_flag_moves syms rhs_val vt ) {
+        ? & != g_borrowck 0 == g_bck_rec_off 0 {
+            : s saved ( nurl_sym_get g_bck `reads` )
+            ( bck_put `reads` rhs_val )
+            ( bck_record `cborrow` dest line )
+            ( bck_put `reads` saved )
+        } {}
+    } {}
 }
 
 // Stash `name` (consumed at `line`) for the current statement.

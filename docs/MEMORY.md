@@ -532,7 +532,10 @@ the same way: an owner moves, a borrow is copied.
   runs. An owned slice moves the same way (`= ys zs` leaves `zs` empty).
   A binding that owns its value on some paths only (a fresh value on
   one, a borrow on another) cannot be handed over by name: give it a
-  value of its own on every path, or hand over a copy.
+  value of its own on every path, or hand over a copy. Given a parameter
+  the caller keeps (`= r p`), `r` is a borrow of `p` from there on, as
+  `: ~ ( Vec i ) r p` is: it owns none of the value, so a loop over it
+  cannot move its elements out (§2.5).
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
   paths that select it. The other paths keep their own owners.
