@@ -2115,6 +2115,17 @@ EOF3
 then ok "an unsafe function is assumed, never proved: M.safe, M.leak and N.cap rest on its unsafe row and its stub; verifies"
 else bad "an unsafe function is assumed, not proved (prc=$prc pvrc=$pvrc)"; head -20 "$RB/peek.out"; grep FAIL "$RB/peek.ver" | head; fi
 
+# ... and an fn line's flags that are not an integer refuse the core IR:
+# read as 0, they would clear peek's unsafe bit and translate its body as
+# proved (the translation reads strictly)
+awk -F'\t' -v OFS='\t' '$1 == "fn" && $2 == "peek" { $7 = "x" } { print }' \
+    "$RB/peek.cert/Program.core" > "$RB/peek_flags.core"
+"$C" translate "$RB/peek_flags.core" > "$RB/peek_flags.out" 2>&1; pfrc=$?
+if grep -q "^fn${T}peek${T}" "$RB/peek_flags.core" && [ "$pfrc" = 1 ] \
+    && grep -q "an fn line's flags" "$RB/peek_flags.out"; then
+    ok "an fn line whose flags are not an integer: the core IR is refused, not read as a safe function"
+else bad "a non-integer fn flags column is refused (rc=$pfrc)"; head -3 "$RB/peek_flags.out"; fi
+
 # ... and the premise cannot be taken off the claim
 cp -r "$RB/peek.cert" "$RB/peek_t.cert"
 python3 - "$RB/peek_t.cert/manifest.json" <<'EOF3'

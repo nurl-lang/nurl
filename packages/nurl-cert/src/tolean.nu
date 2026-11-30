@@ -5236,7 +5236,10 @@ $ `coreir.nu`
 // program can be certified conditionally (AGORA-1033). `reached` gets an
 // entry once the functions are translated at all.
 @ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached → !String String {
-    : CoreIR ir \ ( core_read text )
+    // Strictly: an `fn` line's flags are relied on (bit 0 marks an `unsafe`
+    // function, which is never translated as a proved body), so one that is
+    // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
+    : CoreIR ir \ ( core_read_strict text )
     // Code the binary runs that no statement of the IR shows (AGORA-1068).
     // The term's entry is `main` alone, so a program with such code is
     // refused whole, as C.Elab refuses it (`topLineOk`), until the term's

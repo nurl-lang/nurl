@@ -40,7 +40,8 @@
 // open, and the input ending inside a function. An informative column that
 // is not an integer (a source line, a depth, a value block, a function's
 // flags, a sum's parameter count) is noted in `CoreIR.bad`, which
-// core_read_strict refuses. Variable ids are indexed sparsely: an id costs what its record
+// core_read_strict refuses: the translation reads with it, since an `fn`
+// line's flags mark an `unsafe` function (AGORA-1068). Variable ids are indexed sparsely: an id costs what its record
 // costs, whatever its size.
 
 $ `stdlib/core/string.nu`
