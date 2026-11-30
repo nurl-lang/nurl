@@ -4313,6 +4313,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 // Some store has put an owner into a field path whose id it knows (`sfo_`,
 // bck_sx_name; agora #563).
 : ~ i g_bck_sfo_any 0
+// …and some owner that may hold views was bound with its struct type known
+// (`bty_`, __bck_field_owns).
+: ~ i g_bck_bty_any 0
 // …and one put a value that views its own fields into a container's
 // element (`svr_`, __bck_sv_carry / __bck_sv_inherit; agora #563).
 : ~ i g_bck_svr_any 0
@@ -65250,6 +65253,11 @@ unsafe @ __sx_view_at s st s e → b {
         // (A guarded `s` lent this time may own what it holds next; one
         // that may own what it holds now, BCK_MAYBE_OWNED, points into its
         // own buffer on that path: a copy of it borrows it too.)
+        // (…and a field of it that owns storage of its own — a Vec, an Arc
+        // of a struct literal that also holds a view — is that storage, which
+        // the field given a new value releases, whatever the binding borrows:
+        // __bck_field_owns.)
+        ? & != id r ( __bck_field_owns id r ) { ^ ( __word_union ids bv ) } {}
         ^ ? | own & == vr BCK_MAYBE_OWNED | arg ! g_sxe_handover ( __word_union bv ids ) bv
     } {}
     ? own { ^ ( __word_union ids deps ) } {}
@@ -70891,6 +70899,15 @@ unsafe @ __bck_rv_self_tie i wid s cals → v {
         }
     } {}
     ? | == mk 100 == mk 99 {
+        // (An owner that may hold views, of a struct type: its type, for
+        // what its fields own — __bck_field_owns.)
+        ? == mk 100 {
+            : s bty ( nurl_sym_get g_bck ( nurl_str_cat4 `blt_` ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int wid ) ) `@` ( bck_field rec 3 ) ) )
+            ? != 0 ( nurl_str_len bty ) {
+                ( bck_put ( bck_bkey `bty_` ( nurl_str_int wid ) ) bty )
+                = g_bck_bty_any 1
+            } {}
+        } {}
         : s out ( bck_view_bind st wid rec `*` mk )
         : ~ s dsrcs ? ( seq srcs `*` ) ( bck_dep_reads st ( bck_field rec 2 ) wid ) srcs
         // (One its value's call lent it — an element or a field handle,
@@ -71342,6 +71359,53 @@ unsafe @ __bck_row_sl s rec → s {
     }
 }
 
+// Does field path `id` of binding `r` (not `r` itself) hold storage of its
+// own, not a part of what `r` borrows? An owner stored into it (`sfo_`,
+// agora #563), or a field whose declared type owns a heap value — a Vec, a
+// String, an Arc, a struct that drops — of an owner that may hold views
+// whose struct type the walk knows (`bty_`): a struct literal holding a view
+// borrows what that view does, but a value it was given whole — a call's
+// result, `@ W { ( arc_new v ) ( slice_from_vec e ) }` — is its own, and a
+// view of it ends where the field is given a new value, as one of a field
+// an owner was stored into does. Read as a part of what the binding
+// borrows, a view of `. y a` outlived `= . y a …`, which released it.
+@ __bck_field_owns i id i r → b {
+    : s ids ( nurl_str_int id )
+    ? & != 0 g_bck_sfo_any != 0 ( nurl_sym_len g_bck ( bck_bkey `sfo_` ids ) ) { ^ T } {}
+    ? | == 0 g_bck_bty_any == 0 g_bck_has_paths { ^ F } {}
+    : s lty0 ( nurl_sym_get g_bck ( bck_bkey `bty_` ( nurl_str_int r ) ) )
+    ? == 0 ( nurl_str_len lty0 ) { ^ F } {}
+    // (Once per path: the answer is its type's.)
+    : s mkey ( bck_bkey `bfo_` ids )
+    : s memo ( nurl_sym_get g_bck mkey )
+    ? != 0 ( nurl_str_len memo ) { ^ ( seq memo `1` ) } {}
+    : ~ s rest ( __bck_rel_path id )
+    : ~ s lty ? == 0 ( nurl_str_len rest ) `` ( nurl_str_cat lty0 `` )
+    ~ & != 0 ( nurl_str_len rest ) != 0 ( nurl_str_len lty ) {
+        : i d ( nurl_str_find rest `.` )
+        : s seg ? < d 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 d )
+        = rest ? < d 0 `` ( nurl_str_slice rest + d 1 - - ( nurl_str_len rest ) d 1 )
+        = lty ( __ty_field_lty lty seg )
+    }
+    : b own & != 0 ( nurl_str_len lty ) ( bck_is_heap_lty lty )
+    ( bck_put mkey ? own `1` `0` )
+    ^ own
+}
+
+// The LLVM type of field `f` of struct type `lty` (`%Name`); `` for none.
+@ __ty_field_lty s lty s f → s {
+    ? | == 0 ( nurl_str_len lty ) != 37 ( nurl_str_get lty 0 ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s sname ( nurl_str_slice lty 1 - ( nurl_str_len lty ) 1 )
+    : i fc ( nurl_str_to_int ( nurl_sym_get2 g_root_syms sname `__field_count` ) )
+    : ~ i i 0
+    ~ < i fc {
+        : s pre ( nurl_str_cat3 sname `__idx_` ( nurl_str_int i ) )
+        ? ( seq ( nurl_sym_get g_root_syms ( nurl_str_cat pre `__name` ) ) f ) { ^ ( nurl_llty ( nurl_sym_get g_root_syms ( nurl_str_cat pre `__type` ) ) ) } {}
+        = i + i 1
+    }
+    ^ ( nurl_str_cat `` `` )
+}
+
 // `srcs` with every borrow binding replaced by its own sources (in state
 // `st`).
 @ bck_borrow_owners s st s srcs → s {
@@ -71354,7 +71418,10 @@ unsafe @ __bck_row_sl s rec → s {
         : s ws ( nurl_sym_get g_bck ( bck_bkey `bs_` ( nurl_str_int wr ) ) )
         // (…and of it, where it may own its value — BCK_MAYBE_OWNED: given
         // a new value, it releases that one there.)
-        : s add0 ? == 0 ( nurl_str_len ws ) ( nurl_str_cat w `` ) ? ( bck_st_may_own st wr ) ( nurl_str_cat3 ws ` ` w ) ws
+        // (…and of a field of it that owns storage of its own, that
+        // storage too: given a new value, the field releases it —
+        // __bck_field_owns.)
+        : s add0 ? == 0 ( nurl_str_len ws ) ( nurl_str_cat w `` ) ? | ( bck_st_may_own st wr ) & != wr ( nurl_str_to_int w ) ( __bck_field_owns ( nurl_str_to_int w ) wr ) ( nurl_str_cat3 ws ` ` w ) ws
         // (…and of a `~` loop's element, what the loop iterates: the
         // element is a part of it, `fe_` — agora #471.)
         : s fe ? == BCK_UNINIT ( bck_st_raw st wr ) ( nurl_sym_get g_bck ( bck_bkey `fe_` ( nurl_str_int wr ) ) ) ``
@@ -79234,6 +79301,7 @@ unsafe @ __cj_state_at i a → s { ^ ? == a 0 `` # s a }
     = g_bck_hc_any 0
     = g_bck_ho_any 0
     = g_bck_sfo_any 0
+    = g_bck_bty_any 0
     = g_bck_svr_any 0
     = g_bck_bxf_any 0
     = g_bck_fv_any 0
