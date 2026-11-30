@@ -1,0 +1,24 @@
+COMPILE OK
+WARNINGS
+compiler/tests/should_warn_field_store_into_a_borrowed_struct_copy.nu:33:9: warning: assignment to field 'n' of 'a' is lost: 'a' is a copy of the App it was bound to, which lives elsewhere — a field of a struct, an element, a join or a value block of those: binding a borrowed struct copies it, so the store lands in that copy and the value where it lives keeps its old value. Store into the value where it lives (a field store through its owner, vec_put / vec_set for a Vec element), or bind an owned copy with ( mem_dup … ) if 'a' is meant to be a value of its own.
+    = . a n 7
+        ^
+compiler/tests/should_warn_field_store_into_a_borrowed_struct_copy.nu:37:9: warning: assignment to field 'n' of 'b' may be lost: 'b' may be a copy of the App it was bound to — a join or a value block that lends it on some runs: there the store lands in that copy and the value where it lives keeps its old value. Store into the value where it lives (a field store through its owner, vec_put / vec_set for a Vec element), or bind an owned copy with ( mem_dup … ) if 'b' is meant to be a value of its own.
+    = . b n 7
+        ^
+compiler/tests/should_warn_field_store_into_a_borrowed_struct_copy.nu:40:9: warning: assignment to field 'n' of 'j' may be lost: 'j' may be a copy of the App it was bound to — a join or a value block that lends it on some runs: there the store lands in that copy and the value where it lives keeps its old value. Store into the value where it lives (a field store through its owner, vec_put / vec_set for a Vec element), or bind an owned copy with ( mem_dup … ) if 'j' is meant to be a value of its own.
+    = . j n 7
+        ^
+compiler/tests/should_warn_field_store_into_a_borrowed_struct_copy.nu:43:47: warning: assignment to field 'n' of 'e' is lost: 'e' is a payload the matched enum or option lends this '??' arm — the arm binds a copy of it, so the store lands in that copy and the enum or option keeps its old value. Change the value where it lives instead (give the enum or option a new value with the field changed, vec_put / vec_set for a Vec element's), or bind an owned copy with ( mem_dup … ) if it is meant to be a value of its own.
+    ?? ( vec_get [App] ps 0 ) { T e → { = . e n 7 } F _ → {} }
+                                              ^
+LINK OK
+EXIT 0
+OUTPUT
+1
+1
+1
+8
+9
+10
+1
