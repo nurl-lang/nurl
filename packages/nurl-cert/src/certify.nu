@@ -30,6 +30,7 @@ $ `tv.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/channel.nu`
+$ `stdlib/std/pfile.nu`
 
 : s NURLCERT_VERSION ( pkg_version )
 
@@ -1212,10 +1213,35 @@ open A2 C
 // nothing but bundle files: --out, <out>.new, <out>.old. The one moment with no `<out>`
 // is between the two renames; a certify that finds `<out>.old` and no
 // `<out>` puts the old bundle back first.
+// One certify per bundle at a time: two runs naming the same --out would
+// share <out>.new and <out>.old, each clearing or promoting the other's
+// stage. A run holds an exclusive lock on `<out>.lock` throughout
+// (pfile_try_lock: flock, LockFileEx on Windows, taken without waiting).
+// The kernel lets go of it when the process ends, killed or not, so there
+// is no stale lock to judge; the file itself stays, never deleted (a
+// delete would race the next run's open).
 @ cert_certify CertOpts o → i {
     // (`.` parts dropped too: `prog.cert/.` is prog.cert, and its siblings
     // must not be `prog.cert/..new`)
     : String fin ( __ct_strip_slash ( string_data ( nc_drop_dots ( string_data . o out ) ) ) )
+    : String lp ( string_clone fin )
+    ( string_push_str lp `.lock` )
+    ?? ( pfile_open ( string_data lp ) PFILE_CREATE ) {
+        F _ → { ^ ( __ct_fail `cannot open <out>.lock, the lock that keeps two certify runs off one bundle` ) }
+        T lk → {
+            ?? ( pfile_try_lock lk ) {
+                T held → {
+                    ? ! held { ^ ( __ct_fail `another certify is writing this bundle (it holds <out>.lock); the bundle is unchanged` ) } {}
+                }
+                F _ → { ^ ( __ct_fail `cannot lock <out>.lock` ) }
+            }
+            // (lk, and with it the lock, lives to the end of this arm)
+            ^ ( __ct_certify_whole o fin )
+        }
+    }
+}
+
+@ __ct_certify_whole CertOpts o String fin → i {
     : String stage ( string_clone fin )
     ( string_push_str stage `.new` )
     : String old ( string_clone fin )

@@ -11,8 +11,10 @@
     does one whose manifest write failed or whose Lean could not start.
     A `<out>.old` left with no `<out>` beside it is put back by the next
     certify. Between the two renames `--out` is briefly absent.
-  - Two certify runs naming the same `--out` at once are not supported:
-    they share `<out>.new` and `<out>.old`.
+  - One certify per bundle at a time: a run holds an exclusive lock on
+    `<out>.lock` (released by the kernel when the process ends, killed
+    or not), and a second run on the same `--out` stops at once. The
+    `<out>.lock` file stays beside the bundle.
   - Certify replaces or removes `--out`, `<out>.new` and `<out>.old`
     only when they hold nothing but bundle files; otherwise it stops
     with an error naming the first other file. Move such a file out, or

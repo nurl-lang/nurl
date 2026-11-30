@@ -2558,6 +2558,15 @@ if [ "$rc" != 0 ] && [ "$(sha256sum "$WB/manifest.json" | cut -c1-64)" = "$sha_l
    && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v10.out" 2>&1; then
     ok "a certify whose Lean cannot start keeps the previous bundle"
 else bad "a certify whose Lean cannot start keeps the previous bundle (rc $rc)"; sed 's/^/        /' "$WR/c10.out" | head -5; fi
+# two certify runs on one bundle at once: <out>.lock lets one write, the
+# other stops; the bundle that results is whole and verifies
+for w in a b; do ( "$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/par_$w.out" 2>&1; echo "rc=$?" >> "$WR/par_$w.out" ) & done; wait
+won=$(grep -l '^rc=0$' "$WR"/par_a.out "$WR"/par_b.out | wc -l)
+locked=$(grep -l 'another certify is writing this bundle' "$WR"/par_a.out "$WR"/par_b.out | wc -l)
+if [ "$won" -ge 1 ] && [ $((won + locked)) = 2 ] && [ ! -e "$WB.new" ] && [ ! -e "$WB.old" ] \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/vpar.out" 2>&1; then
+    ok "two certify runs on one bundle: each one either writes it or is refused by its lock, and the bundle verifies"
+else bad "two certify runs on one bundle (won $won, locked $locked)"; cat "$WR"/par_a.out "$WR"/par_b.out | sed 's/^/        /' | head -10; fi
 # a directory named like a bundle file is no bundle file: what it holds stays
 mkdir -p "$WR/dir.cert/Claims.lean"; printf 'mine\n' > "$WR/dir.cert/Claims.lean/notes.txt"
 "$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/dir.cert" > "$WR/c9.out" 2>&1; rc=$?
