@@ -738,7 +738,12 @@ theorem subB2_sound {a b : List Dep} (h : subB2 a b = true) : a ⊆ b := fun d h
 /-- A decider for right-hand sides, and one for calls: the statement
     checker takes them as parameters, so C6's, C8's and C9's plug in. -/
 abbrev RhsDec := Ctx → List Var → Rhs → Option (Entry × Ctx)
-abbrev CallDec := Ctx → List Var → Nat → List Var → Option (Entry × Ctx)
+/-- A call's decider reads the context as a tree and answers the context
+    after the call as a tree (AGORA-1075): a call that changes no binding
+    hands the tree back as it is, where a decider over function contexts
+    made the statement checker read the answer back into a tree over the
+    whole domain, every variable of the function, at every call. -/
+abbrev CallDec := CtxT Entry → List Var → Nat → List Var → Option (Entry × CtxT Entry)
 
 /-- The decider's contract: sound and keeping the domain. -/
 def RhsDec.OK (D : List Var) (R : RhsDec) : Prop :=
@@ -746,8 +751,8 @@ def RhsDec.OK (D : List Var) (R : RhsDec) : Prop :=
     RhsT Γ F r E Γ1 ∧ Supported2 Γ1 D
 
 def CallDec.OK (P : Prog) (D : List Var) (C : CallDec) : Prop :=
-  ∀ Γ F f args E Γ1, Supported2 Γ D → (∀ a ∈ args, a ∈ D) → C Γ F f args = some (E, Γ1) →
-    CallT P Γ F f args E Γ1 ∧ Supported2 Γ1 D
+  ∀ T F f args E T1, Supported2 T.get D → (∀ a ∈ args, a ∈ D) → C T F f args = some (E, T1) →
+    CallT P T.get F f args E T1.get ∧ Supported2 T1.get D
 
 theorem inferRhs2_OK (D : List Var) : RhsDec.OK D (inferRhs2 D) :=
   fun _ _ _ _ _ hs hD h => ⟨inferRhs2_sound hs h, inferRhs2_supported hs hD h⟩
@@ -1096,6 +1101,80 @@ theorem stmtT_settleIn2 {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : S
   · rw [e] at ht; exact ht
   · exact .sub w ht (Or.inl rfl)
 
+/-- The tree with the entries of `vs` deduplicated, each set in place: the
+    rest of the tree is shared, not rebuilt. -/
+def dedupAtT (vs : List Var) (T : CtxT Entry) : CtxT Entry :=
+  vs.foldr (fun v T => match T.get v with
+    | some E => T.set v (some E.dedup2)
+    | none => T) T
+
+/-- Each entry of the deduplicated tree is weaker than the tree's own, and
+    an absent slot stays absent. -/
+theorem dedupAtT_rel (vs : List Var) (T : CtxT Entry) (v : Var) :
+    ((dedupAtT vs T).get v = none ↔ T.get v = none) ∧
+    ∀ E E', T.get v = some E → (dedupAtT vs T).get v = some E' → EntryWeaker E E' := by
+  induction vs with
+  | nil => exact ⟨Iff.rfl, fun E E' h1 h2 => by simp only [dedupAtT, List.foldr_nil] at h2; rw [h1] at h2; cases h2; exact EntryWeaker.refl E⟩
+  | cons a vs ih =>
+    have hstep : dedupAtT (a :: vs) T = (match (dedupAtT vs T).get a with
+        | some E => (dedupAtT vs T).set a (some E.dedup2)
+        | none => dedupAtT vs T) := rfl
+    rw [hstep]
+    cases ha : (dedupAtT vs T).get a with
+    | none => exact ih
+    | some Ea =>
+      show (((dedupAtT vs T).set a (some Ea.dedup2)).get v = none ↔ T.get v = none) ∧
+        ∀ E E', T.get v = some E → ((dedupAtT vs T).set a (some Ea.dedup2)).get v = some E' → EntryWeaker E E'
+      rw [CtxT.get_set]
+      by_cases hv : v = a
+      · subst hv
+        simp only [↓reduceIte]
+        have hne : T.get v ≠ none := fun hn => by rw [ih.1.mpr hn] at ha; cases ha
+        constructor
+        · exact ⟨fun h => (by cases h), fun h => absurd h hne⟩
+        · intro E E' h1 h2
+          cases h2
+          exact (ih.2 E Ea h1 ha).trans (EntryWeaker.dedup2 Ea)
+      · simp only [hv, ↓reduceIte]; exact ih
+
+/-- `settleL2` on the tree a call answers (AGORA-1075): its duplicates dropped
+    at the entries of `vs`, the call's result and its arguments, if that
+    changes them and keeps the context well formed; else the tree itself. No
+    slot outside `vs` is read: the tree is not rebuilt over the domain. -/
+def settleT (vs : List Var) (T : CtxT Entry) : CtxT Entry :=
+  if dupsAt2 vs T.get then
+    let L := dedupAtT vs T
+    if ctxWF2BTree L && nameWFBTree L then L else T
+  else T
+
+theorem settleT_supported {T : CtxT Entry} {D : List Var} (hs : Supported2 T.get D) (vs : List Var) :
+    Supported2 (settleT vs T).get D := by
+  unfold settleT
+  split
+  · simp only; split
+    · exact fun v hv => (dedupAtT_rel vs T v).1.mpr (hs v hv)
+    · exact hs
+  · exact hs
+
+theorem settleT_weaker (T : CtxT Entry) (vs : List Var) :
+    (settleT vs T).get = T.get ∨ Weaker T.get (settleT vs T).get := by
+  unfold settleT
+  split
+  · simp only; split
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      exact Or.inr ⟨fun v => ⟨(dedupAtT_rel vs T v).1.symm, (dedupAtT_rel vs T v).2⟩,
+        ctxWF2BTree_sound hc.1, nameWFBTree_sound hc.2⟩
+    · exact Or.inl rfl
+  · exact Or.inl rfl
+
+/-- A statement typed from the settled tree is typed from the tree itself:
+    one `sub` step. -/
+theorem stmtT_settleT {P : Prog} {ξ : Exits} {T : CtxT Entry} {F : List Var} {s : Stmt} {Δ : Ctx}
+    (vs : List Var) (ht : StmtT P ξ (settleT vs T).get F s Δ) : StmtT P ξ T.get F s Δ := by
+  rcases settleT_weaker T vs with e | w
+  · rw [e] at ht; exact ht
+  · exact .sub w ht (Or.inl rfl)
 /-- The context a statement ends in, as a table over `D`, its duplicates
     dropped where that and the context it started from are well formed
     (the start read into a table over `D` for its check). -/
@@ -2153,9 +2232,9 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
     else none
   | T, F, .letcall x f args s =>
     if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s then
-      match C T.get F f args with
-      | some (E, Γ1) =>
-        match checkStmt2Tc chk P RT C D (settleL2 D (x :: args) (setE Γ1 x E)) F s with
+      match C T F f args with
+      | some (E, T1) =>
+        match checkStmt2Tc chk P RT C D (settleT (x :: args) (T1.set x (some E))) F s with
         | some TΔ => exitScopeTree TΔ x
         | none => none
       | none => none
@@ -2241,9 +2320,9 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
     match P[f]? with
     | some fn =>
       if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ fn.params = [] ∧ fn.resTy = .int ∧ fn.resOwn = false then
-        match C T.get F f [] with
-        | some (E, Γ1) =>
-          match checkStmt2Tc chk P RT C D (tblOf D (setE Γ1 x E)) F s with
+        match C T F f [] with
+        | some (E, T1) =>
+          match checkStmt2Tc chk P RT C D (T1.set x (some E)) F s with
           | some TΔ => exitScopeTree TΔ x
           | none => none
         | none => none
@@ -2341,9 +2420,9 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
               (∀ o ∈ sig.outHolds, o.2.1 ≠ 0) ∧
               (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
             if recvApartB zs Ec then
-              match C T.get F σ (c :: zs) with
-              | some (E, Γ1) =>
-                match checkStmt2Tc chk P RT C D (settleL2 D (x :: c :: zs) (setE Γ1 x (recvRes c Ec E))) F k with
+              match C T F σ (c :: zs) with
+              | some (E, T1) =>
+                match checkStmt2Tc chk P RT C D (settleT (x :: c :: zs) (T1.set x (some (recvRes c Ec E)))) F k with
                 | some TΔ => exitScopeTree TΔ x
                 | none => none
               | none => none
@@ -2367,9 +2446,9 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
                   dtorSafeB D T.get .replace false c && noThruB P σ then
                 match callcEArgB T.get Ec ms q sig zs with
                 | some _ =>
-                  match C (kill .replace false c T.get) F σ (c :: zs) with
-                  | some (E, Γ1) =>
-                    match checkStmt2Tc chk P RT C D (settleL2 D (x :: zs) (kill .replace false c (setE Γ1 x E))) F k with
+                  match C (T.map (killE .replace false c)) F σ (c :: zs) with
+                  | some (E, T1) =>
+                    match checkStmt2Tc chk P RT C D (settleT (x :: zs) ((T1.set x (some E)).map (killE .replace false c))) F k with
                     | some TΔ => exitScopeTree TΔ x
                     | none => none
                   | none => none
@@ -2488,16 +2567,20 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
       obtain ⟨hsrc, hx, hF, hdk⟩ := hc
       have hsrc := chkSrc hsrc (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
       split at h
-      · rename_i E Γ1 hcall
+      · rename_i E T1 hcall
         split at h
         · rename_i T0 h0
-          obtain ⟨hct, hs1⟩ := hC T.get F f args E Γ1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
-          have hs2 := supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
-          obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (settleL2_supported _)
+          obtain ⟨hct, hs1⟩ := hC T F f args E T1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
+          have hself : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
+          have hs2 : Supported2 (T1.set x (some E)).get D := by
+            rw [hself]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
+          obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (settleT_supported hs2 _)
             (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
+          have t1 := stmtT_settleT _ t0
+          rw [hself] at t1
           obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
           rw [hΔ]
-          exact ⟨.letcall hsrc hx hF hct (stmtT_settleIn2 hs2 _ t0) he (dtorHeadB_sound hdk),
+          exact ⟨.letcall hsrc hx hF hct t1 he (dtorHeadB_sound hdk),
             supported2_exitScope s0 x⟩
         · cases h
       · cases h
@@ -2743,12 +2826,12 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
         obtain ⟨hsrc, hx, hF, hp, hr, ho⟩ := hc
         have hsrc := chkSrc hsrc (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
         split at h
-        · rename_i E Γ1 hcall
+        · rename_i E T1 hcall
           split at h
           · rename_i T0 h0
-            obtain ⟨hct, hs1⟩ := hC T.get F f [] E Γ1 hs (fun a ha => by simp at ha) hcall
+            obtain ⟨hct, hs1⟩ := hC T F f [] E T1 hs (fun a ha => by simp at ha) hcall
             have hs2 := supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
-            have hself : (tblOf D (setE Γ1 x E)).get = setE Γ1 x E := ctxOfTbl_self hs2
+            have hself : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
             obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (by rwa [hself])
               (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
             rw [hself] at t0
@@ -2967,18 +3050,23 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
             split at h
             · rename_i hap
               split at h
-              · rename_i E Γ1 hcall
+              · rename_i E T1 hcall
                 split at h
                 · rename_i T0 h0
-                  obtain ⟨hct, hs1⟩ := hC T.get F σ (c :: zs) E Γ1 hs
+                  obtain ⟨hct, hs1⟩ := hC T F σ (c :: zs) E T1 hs
                     (fun a ha => hD a (by simp [Stmt.vars] at ha ⊢; rcases ha with ha | ha <;> simp [ha])) hcall
-                  have hs2 := supported2_setE hs1 (hD x (by simp [Stmt.vars])) (recvRes c Ec E)
-                  obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (settleL2_supported _)
+                  have hself : (T1.set x (some (recvRes c Ec E))).get = setE T1.get x (recvRes c Ec E) :=
+                    set_get_eq_upd
+                  have hs2 : Supported2 (T1.set x (some (recvRes c Ec E))).get D := by
+                    rw [hself]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) (recvRes c Ec E)
+                  obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (settleT_supported hs2 _)
                     (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
+                  have t1 := stmtT_settleT _ t0
+                  rw [hself] at t1
                   obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
                   rw [hΔ]
                   exact ⟨.callc hsrc hx hF hEc (fnTysOf_some hms) hj hsig hhd hout hct (recvApartB_sound hap)
-                    (stmtT_settleIn2 hs2 _ t0) he hdk, supported2_exitScope s0 x⟩
+                    t1 he hdk, supported2_exitScope s0 x⟩
                 · cases h
               · cases h
             · cases h
@@ -3008,17 +3096,24 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                 split at h
                 · rename_i b0 harg
                   split at h
-                  · rename_i E Γ1 hcall
+                  · rename_i E T1 hcall
                     split at h
                     · rename_i T0 h0
                       have hcD : c ∈ D := hD c (by simp [Stmt.vars])
                       have hxD : x ∈ D := hD x (by simp [Stmt.vars])
-                      obtain ⟨hct, hs1⟩ := hC _ F σ (c :: zs) E Γ1 (supported2_kill hs .replace false c)
+                      have hk : (T.map (killE .replace false c)).get = kill .replace false c T.get := map_killE_get
+                      obtain ⟨hct, hs1⟩ := hC _ F σ (c :: zs) E T1 (by rw [hk]; exact supported2_kill hs .replace false c)
                         (fun a ha => hD a (by simp [Stmt.vars] at ha ⊢; rcases ha with ha | ha <;> simp [ha])) hcall
-                      have hs2 := supported2_kill (supported2_setE hs1 hxD E) .replace false c
-                      obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (settleL2_supported _)
+                      rw [hk] at hct
+                      have hself : ((T1.set x (some E)).map (killE .replace false c)).get =
+                          kill .replace false c (setE T1.get x E) := by
+                        rw [map_killE_get, set_get_eq_upd]; rfl
+                      have hs2 : Supported2 ((T1.set x (some E)).map (killE .replace false c)).get D := by
+                        rw [hself]; exact supported2_kill (supported2_setE hs1 hxD E) .replace false c
+                      obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (settleT_supported hs2 _)
                         (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
-                      have t0 := stmtT_settleIn2 hs2 _ t0
+                      have t0 := stmtT_settleT _ t0
+                      rw [hself] at t0
                       obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
                       have hq' : Cross.send.Le q ∨ q.drops = true := by
                         rcases hq with hq | hq
