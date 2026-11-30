@@ -1,0 +1,43 @@
+// fail_open_shapes: AGORA-1067. One function per shape that phase D's
+// extractor must not certify once its LLVM is edited: selftest.sh makes the
+// edits (a field handed on untracked, a clone removed under the trivial
+// shortcut, a flag cleared before a closure call, a type's drops all
+// deleted, a simd tier's release doubled). Unedited, the program certifies.
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Pair { String a i n }
+: Box1 { String t }
+
+@ pass sink String s → i { ^ ( string_len s ) }
+
+@ d1 → i {
+    : Pair p @ Pair { ( string_from `a heap string the pair owns, long enough` ) 1 }
+    ^ ( pass . p a )
+}
+
+@ cp String s → String { ^ ( string_clone s ) }
+
+@ d3 i n → i {
+    : String s ( string_from `a heap string the frame releases, long enough` )
+    : ( @ i String ) c \ String x → i { ^ ( string_len x ) }
+    ? > n 2 { ^ ( pass s ) } {}
+    ^ ( c s )
+}
+
+@ d4 → i {
+    : Box1 b @ Box1 { ( string_from `a heap string in a struct, long enough` ) }
+    ^ ( string_len . b t )
+}
+
+simd @ d5 i n → i {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v n )
+    ^ ( vec_len [i] v )
+}
+
+@ main → i {
+    : String s ( string_from `the caller's heap string, long enough for sure` )
+    : String t ( cp s )
+    ^ + + + + ( d1 ) ( d3 1 ) ( d4 ) ( d5 3 ) ( string_len t )
+}

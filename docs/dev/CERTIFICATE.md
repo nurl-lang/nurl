@@ -236,7 +236,12 @@ prog.cert/
 - **Phase D (`Program.ll`, `Drops.lean`, and `B.bind`):** `nurl-cert` extracts a
   `D.FnCFG` for each supported own function directly from `Program.ll` in pure NURL
   (`packages/nurl-cert/src/llvm_ir.nu`, `tv_core.nu`, `tv.nu`), emits `Drops.lean`,
-  and discharges `Cert.drops_safe` in Lean (`formal/D/Path.lean`, tied to A2 by
+  and discharges `Cert.drops_safe` in Lean. What it decides with, which types own
+  memory, each callee's summary and which definitions an own function has (its
+  `simd` tiers, every one checked), it reads from `Program.core`, never from the LLVM
+  it checks (AGORA-1067); every function is walked, and an owned value it does not
+  track at a hand-on, or one passed to a callee whose modes it does not know, makes
+  the function `unsupported` (`formal/CLAIM.md`, Phase D) (`formal/D/Path.lean`, tied to A2 by
   `formal/D/Tie.lean`). Each entry in `coverage.functions[]` records `binary`
   (`proved-path-model`, `validated`, or `unsupported`) and `binary_reason`, and each
   M claim records `binary_status` (the aggregate across own functions) and

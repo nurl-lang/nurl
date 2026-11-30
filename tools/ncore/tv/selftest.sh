@@ -770,6 +770,58 @@ fi
 bmut a_copy_through_a_long_chain_from_a_tracked_slot "a raw free, copy or destructor call on memory a tracked value owns" \
   'if ($0 ~ /call void @__dropif_String\(/) { print "  %d0 = getelementptr i8, ptr " BS ", i64 0"; for (i = 1; i <= 20; i++) printf "  %%d%d = getelementptr i8, ptr %%d%d, i64 1\n", i, i - 1; print "  call void @llvm.memcpy.p0.p0.i64(ptr %d20, ptr %d20, i64 0, i1 false)" } print'
 
+# AGORA-1067: the extractor fails closed where it learned what to check from
+# the LLVM it checks. Each edit below was accepted before (`validated`); each
+# must now be refused (unsupported) or caught (a mismatch), on certify's own
+# path: `--sums` the program's core IR, `--fn` one own function and its simd
+# tiers, as certify asks for them.
+FO="$D/fail_open_shapes.nu"
+"$NURLC" "$FO" > "$TMP/fo.ll" || exit 1
+"$NURLC" --emit-core "$FO" > "$TMP/fo.core" || exit 1
+for g in cp d3 d4 d5; do
+  vok "__nurl_fn.$g" "$TMP/fo.ll" --sums "$TMP/fo.core" || { echo "FAIL: fail_open_shapes' $g does not validate unedited"; fail=1; }
+done
+# fo <name> <function> <awk program over that function's lines>: the edit
+# must apply, and the function must not validate
+fo() {
+  awk -v F="@__nurl_fn.$2(" 'index($0, "define") && index($0, F) { m = 1 } { if (m) { '"$3"' } else print } m && /^}/ { m = 0 }' "$TMP/fo.ll" > "$TMP/fo_$1.ll"
+  cmp -s "$TMP/fo.ll" "$TMP/fo_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  foc "$1" "$TMP/fo_$1.ll" "${2%%.*}"
+}
+foc() {  # foc <name> <.ll> <function>: refused or caught on certify's path
+  local out; out="$("$NURL_CERT" tv "$2" --sums "$TMP/fo.core" --fn "__nurl_fn.$3" -v)"
+  case "$(echo "$out" | tail -1)" in
+    *"mismatch 0") if echo "$out" | grep -q "^unsupported: __nurl_fn.$3[.:]"; then echo "ok: $1 refused (unsupported)"; else echo "FAIL: $1 validated"; fail=1; fi ;;
+    *"mismatch "[1-9]*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1: no summary from tv"; fail=1 ;;
+  esac
+}
+# 1. a field moved out through `extractvalue` into a sink, the field not
+# zeroed: the frame's release of the Pair frees it again. The register is
+# no slot, aggregate or temporary the walk tracks: refused at the hand-on
+fo a_field_handed_to_a_sink_and_released_with_its_struct d1 'if ($0 ~ /store %String zeroinitializer/) next; print'
+# 2. the clone left out: cp returns the parameter it borrows as its own.
+# The function shows no ownership operation then, and was certified as a
+# placeholder graph; every function is walked now
+fo a_borrowed_parameter_returned_with_its_clone_left_out cp 'if ($0 ~ /string_clone/) next; sub(/ret %String %r[0-9]+$/, "ret %String " prev); if ($0 ~ /= load %String, %String\* %r/) { prev = $1 } print'
+fo a_borrowed_parameter_returned_with_no_slot cp 'if ($0 ~ /alloca|store %String %s|load %String|string_clone/) next; sub(/ret %String %r[0-9]+$/, "ret %String %s"); print'
+# 3. a flag cleared before a closure call that only borrows s: the callee's
+# modes are not known, so the clear is no hand-on (it was its own
+# justification): refused. The flag: the one cleared before `pass`
+D3F=$(awk 'index($0, "define") && index($0, "@__nurl_fn.d3(") { m = 1 } m && /store i1 0, i1\* %r/ { print $NF; exit }' "$TMP/fo.ll")
+[ -n "$D3F" ] || { echo "FAIL: d3's flag is not found in the LLVM"; fail=1; }
+awk -v F="@__nurl_fn.d3(" -v FL="$D3F" 'index($0, "define") && index($0, F) { m = 1 } { if (m && $0 ~ /= call i64 %r[0-9]+\(i8\* %r[0-9]+, %String %r/) print "  store i1 0, i1* " FL; print } m && /^}/ { m = 0 }' "$TMP/fo.ll" > "$TMP/fo_d3.ll"
+cmp -s "$TMP/fo.ll" "$TMP/fo_d3.ll" && { echo "FAIL: d3's edit did not apply"; fail=1; }
+foc a_flag_cleared_before_a_closure_that_borrows_the_value "$TMP/fo_d3.ll" d3
+# 4. every release of Box1 and its helper deleted: Box1 is still owning by
+# the core IR's `ty` line, so d4's slot has no drop flag: refused
+awk '/^define .*@__dropif_Box1\(/ { skip = 1 } skip { if (/^}/) skip = 0; next } /call void @__dropif_Box1\(/ { next } { print }' "$TMP/fo.ll" > "$TMP/fo_d4.ll"
+cmp -s "$TMP/fo.ll" "$TMP/fo_d4.ll" && { echo "FAIL: d4's edit did not apply"; fail=1; }
+foc a_struct_type_with_every_drop_deleted "$TMP/fo_d4.ll" d4
+# 5. a simd function's `.x86v3` tier releases its Vec twice: certify asked
+# for the dispatcher alone, which shows nothing; every tier is checked now
+fo a_simd_tier_that_releases_twice d5.x86v3 'print; if ($0 ~ /call void @__dropif_Vec__i64\(i1 true, ptr %r[0-9]+\)/ && !c++) print'
+
 # The Lean route of every refusal (AGORA-1056)
 for br in "$REF_DIR"/*.broken; do
   [ -e "$br" ] || continue

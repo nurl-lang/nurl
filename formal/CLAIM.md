@@ -1174,9 +1174,27 @@ the LLVM / C11 memory model rather than redefining it.
   destructor helper), a raw free or copy of memory a tracked value owns,
   a journal registration of a slot it does not track (a closure frame, a
   raw string), a block whose terminator it does not read, a release under
-  a flag whose value it does not know. What it assumes, and so what the
-  `llvm-path-extractor` row covers: a callee with no summary (a runtime
-  function of the C runtime) borrows the values passed to it; a release
+  a flag whose value it does not know. What it decides with is read from
+  `Program.core`, which the certificate binds by hash, not from the LLVM it
+  checks (AGORA-1067): which types own memory (the core IR's `ty` lines,
+  so a type whose every release a codegen bug left out is still owning
+  and its slot needs a drop flag), each callee's summary, and which
+  definitions an own function has (itself and the `.base`, `.x86v3`,
+  `.x86v4` tiers of a `simd` one, every one checked and the worst result
+  the function's; another definition named after it, or a tier whose
+  parameters are not its dispatcher's, makes it `unsupported`). Every
+  function is walked: none is certified as an empty graph because its LLVM
+  shows no ownership operation. An owning value at a hand-on (a `sink`
+  argument, the return of an owned result, a store into memory the frame
+  does not own) that is no slot, aggregate or fresh call result the walk
+  tracks (a part of a tracked value read out by `extractvalue` or a field
+  load, a value of untraced memory) makes the function `unsupported`, and
+  so does an owed value (its drop flag cleared) passed to a callee whose
+  argument modes are not known (an indirect call, a callee with no
+  summary): such a clear was its own justification. What it assumes, and
+  so what the `llvm-path-extractor` row covers: a callee with no summary
+  (a runtime function of the C runtime) borrows the values passed to it,
+  so a value it is passed stays the frame's to release; a release
   (`__dropif`) or a clone does not itself panic; an owning parameter the
   function neither stores, hands on nor releases is not checked for a
   leak; memory the model does not track (raw strings, closure
@@ -2450,5 +2468,6 @@ Even when every phase is done, these remain trusted rather than proven
   What remains trusted on the Phase D path: the pure-NURL LLVM-to-`D.FnCFG` extractor
   (`llvm-path-extractor` in the trust ledger, re-run by `verify` and tested by `tools/ncore/tv/selftest.sh`
   and the certify corpus), which fails closed (`binary: unsupported` with `binary_reason` for a function
-  outside the fragment it reads), and LLVM's lowering from IR to machine code, the linker, the C runtime,
+  outside the fragment it reads; what it decides with, owning types, summaries and an own function's
+  definitions, it reads from `Program.core`, AGORA-1067), and LLVM's lowering from IR to machine code, the linker, the C runtime,
   and the operating system.
