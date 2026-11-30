@@ -648,6 +648,9 @@ $ `stdlib/std/time.nu`
     ^ k
 }
 
+// Does `v` hold a newline?
+@ __ag_has_nl s v → b { ^ >= ( nurl_str_find v `\n` ) 0 }
+
 // Where `key` is in `keys`, or -1.
 @ __ag_pend_find ( Vec String ) keys String key → i {
     : i n ( vec_len [String] keys )
@@ -680,8 +683,17 @@ $ `stdlib/std/time.nu`
     }
 }
 
-// Add one call's bytes to its row (written at the next flush).
+// Add one call's bytes to its row (written at the next flush). A row's
+// key joins its fields with newlines, so a field that holds one (a file
+// path or a repository key from outside) is written at once instead: it
+// never enters the buffer to shift the fields after it.
 @ ag_usage_add AgStore st s repo s agent s op i day i bytes_in i bytes_out → b {
+    ? | | ( __ag_has_nl ( string_data . st path ) ) ( __ag_has_nl repo ) | ( __ag_has_nl agent ) ( __ag_has_nl op ) {
+        ?? ( _ag_conn st ) {
+            F _ → { ^ F }
+            T db → { ^ ( __ag_usage_write db repo agent op day 1 bytes_in bytes_out ) }
+        }
+    } {}
     : ( Vec String ) f ( vec_new [String] )
     ( vec_push [String] f ( string_from ( string_data . st path ) ) )
     : String d ( string_new )
@@ -2147,12 +2159,15 @@ $ `stdlib/std/time.nu`
     ?? ( _ag_conn st ) {
         F _ → {}
         T db → {
-            ?? ( sqlite_prepare db `UPDATE notes SET touched = ?3 WHERE project = ?1 AND key = ?2 AND touched < ?3` ) {
+            // (The hour is asked of the stored value too: two reads that
+            // found the same old `touched` write it once.)
+            ?? ( sqlite_prepare db `UPDATE notes SET touched = ?3 WHERE project = ?1 AND key = ?2 AND touched <= ?4` ) {
                 F _ → {}
                 T q → {
                     ( _ag_bind_s q 1 project )
                     ( _ag_bind_s q 2 key )
                     ( _ag_bind_i q 3 now )
+                    ( _ag_bind_i q 4 - now AG_TOUCH_GRANULE )
                     ( _ag_run q )
                 }
             }

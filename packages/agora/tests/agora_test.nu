@@ -1272,6 +1272,10 @@ $ `src/service.nu`
     ( check == ( note_touched_raw st `n-read` ) late `notes: a read is written at once` )
     ( ag_note_touch st `` `n-read` late + late 60 )
     ( check == ( note_touched_raw st `n-read` ) late `notes: a read within the hour writes nothing` )
+    // (A read that found an older value writes nothing within the hour
+    // either: the stored one is asked.)
+    ( ag_note_touch st `` `n-read` 0 + late 60 )
+    ( check == ( note_touched_raw st `n-read` ) late `notes: two reads of one old value write once` )
     : i t_done ( ag_task_post st `finished` `` `` `ann` 0 t0 )
     ( ag_task_claim st t_done `bob` 600 t0 )
     ( ag_task_done st t_done `bob` `ok` + t0 10 )
