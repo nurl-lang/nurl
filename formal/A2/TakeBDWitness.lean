@@ -132,7 +132,7 @@ theorem main12_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main12 Δ := by
   let Ku : Ctx := A2.setE (kill .replace false 6 Kt) 6 { compE Eb DT with live := false, dtor := false }
   have hKu : NoRootb Ku := (hKt.kill _ _ _).setE (by rw [hcE]; simp)
   have hmv : RhsT Kt [] (.var 6) ⟨(compE Eb DT).ty, .own, true, [], (compE Eb DT).held, false, false, false, false⟩ Ku :=
-    RhsT.moveOwn (by simp [Kt, A2.setE]) (by rw [hcE]) (by rw [hcE]) (by simp) (hKt.noPin _)
+    RhsT.moveOwn (by simp [Kt, A2.setE]) (by rw [hcE]) (Or.inl (by rw [hcE])) (by simp) (hKt.noPin _)
       (DtorSafe.of_none (fun v E h => (hKt v E h).2.1) _ _ _)
   let EZ : Entry := Entry.arm { (⟨(compE Eb DT).ty, .own, true, [], (compE Eb DT).held, false, false, false, false⟩ : Entry)
     with ty := DT, held := (compE Eb DT).held }

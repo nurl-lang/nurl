@@ -211,7 +211,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
   let EC : Entry := ⟨CT, .own, true, [], (derive 1 EVw .self ++ EVw.held) ++ capDeps [], false, false, false, false⟩
   have hpack : RhsT K2 [] (.pack [1] sl [0] 1 []) EC K2 :=
     RhsT.pack (q := .any) (Ey := EVw) h21 rfl rfl (PushArg.slice (s := .int) (Or.inl rfl))
-      ⟨List.nodup_nil, fun _ h => by cases h⟩ (Cross.fits_any _ _ rfl)
+      ⟨⟨List.nodup_nil, by decide⟩, fun _ h => by cases h⟩ (Cross.fits_any _ _ rfl)
   let K3 : Ctx := A2.setE K2 2 EC
   have hK3 : NoRootb K3 := hK2.setE (by simp [EC])
   have h32 : K3 2 = some EC := by simp [K3, A2.setE]

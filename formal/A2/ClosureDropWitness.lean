@@ -194,7 +194,7 @@ theorem code_body : ∃ Δ, StmtT Pc ξ (sigCtx code) [] code.body Δ ∧
   let Kb : Ctx := A2.setE (kill .replace false 0 (sigCtx code)) 0 { EDT with live := false, dtor := false }
   have hKb : NoRootb Kb := (hS.kill _ _ _).setE (by simp [EDT])
   have hmv : RhsT (sigCtx code) [] (.var 0) ⟨EDT.ty, .own, true, [], EDT.held, false, false, false, false⟩ Kb :=
-    RhsT.moveOwn h0 rfl rfl (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
+    RhsT.moveOwn h0 rfl (Or.inl rfl) (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
   let ED : Entry := Entry.arm { (⟨EDT.ty, .own, true, [], EDT.held, false, false, false, false⟩ : Entry)
     with ty := DT, held := EDT.held }
   have hED : ED = ⟨DT, .own, true, [], [], false, false, false, false⟩ := by
@@ -293,6 +293,9 @@ theorem glue_body : ∃ Δ, StmtT Pc ξ (sigCtx glue) [] glue.body Δ ∧
     (Or.inr ⟨rfl, rfl, by simp [ECD, Entry.vdeps, Mode.ownSlot], rfl, rfl, rfl, rfl⟩)
     rfl rfl rfl (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _) hcall hasg.ofNone
     (hKd.endOK _) glue_not_thru (fun ho => by simp [glue] at ho)
+    (NoRepl.of_noNames fun a ha d hd => by
+      simp only [List.mem_singleton] at ha; subst ha
+      simp [argE, A2.kill, h0, killE, hits, ECD, Entry.vdeps, Mode.ownSlot] at hd)
   refine ⟨_, hce.ofNone, hKd.exitScope 2, ?_⟩
   simp [exitScope, upd, A2.kill, Kd, A2.setE, killE, hits, intE, Entry.vdeps, R0]
 
@@ -358,7 +361,7 @@ theorem main_typed : ∃ Δ, StmtT Pc ξ (fun _ => none) [] main Δ := by
   have hpack : RhsT K3 [] (.pack [1] DT [2] 2 []) EC0 K5 :=
     RhsT.pack (Γ := K3) (F := []) (fs := [1]) (te := DT) (ms := [2]) (q := .dropd) (y := 2) (cs := [])
       (Ey := ED) (by simp [K3, A2.setE]) (by rw [hEDe]) (by rw [hEDe]) hmove
-      ⟨List.nodup_nil, fun _ h => by cases h⟩ env_fits
+      ⟨⟨List.nodup_nil, fun _ h => by rw [hEDe] at h; cases h⟩, fun _ h => by cases h⟩ env_fits
   let ECa : Entry := Entry.arm { EC0 with ty := CDT, held := EC0.held }
   have hECa : ECa.mode ≠ .rootb ∧ ECa.dtor = false ∧ ECa.dbind = false := by
     simp [ECa, EC0, Entry.arm, CDT, CT, Ty.dtorViews, Ty.holdsView]
@@ -573,7 +576,7 @@ theorem code_body2 : ∃ Δ, StmtT Pd ξ (sigCtx code) [] code.body Δ ∧
   let Kb : Ctx := A2.setE (kill .replace false 0 (sigCtx code)) 0 { EDT with live := false, dtor := false }
   have hKb : NoRootb Kb := (hS.kill _ _ _).setE (by simp [EDT])
   have hmv : RhsT (sigCtx code) [] (.var 0) ⟨EDT.ty, .own, true, [], EDT.held, false, false, false, false⟩ Kb :=
-    RhsT.moveOwn h0 rfl rfl (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
+    RhsT.moveOwn h0 rfl (Or.inl rfl) (by simp) (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
   let ED : Entry := Entry.arm { (⟨EDT.ty, .own, true, [], EDT.held, false, false, false, false⟩ : Entry)
     with ty := DT, held := EDT.held }
   have hED : ED = ⟨DT, .own, true, [], [], false, false, false, false⟩ := by
@@ -672,6 +675,9 @@ theorem glue_body2 : ∃ Δ, StmtT Pd ξ (sigCtx glueD) [] glueD.body Δ ∧
     (Or.inr ⟨rfl, rfl, by simp [ECD2, Entry.vdeps, Mode.ownSlot], rfl, rfl, rfl, rfl⟩)
     rfl rfl rfl (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _) hcall hasg.ofNone
     (hKd.endOK _) glue_not_thru2 (fun ho => by simp [glueD] at ho)
+    (NoRepl.of_noNames fun a ha d hd => by
+      simp only [List.mem_singleton] at ha; subst ha
+      simp [argE, A2.kill, h0, killE, hits, ECD2, Entry.vdeps, Mode.ownSlot] at hd)
   refine ⟨_, hce.ofNone, hKd.exitScope 2, ?_⟩
   simp [exitScope, upd, A2.kill, Kd, A2.setE, killE, hits, intE, Entry.vdeps, R0]
 
@@ -816,7 +822,7 @@ theorem main2_typed : ∃ Δ, StmtT Pd ξ (fun _ => none) [] main2 Δ := by
   have hpack : RhsT K3 [] (.pack [1, 3] DT [2, 4] 2 []) EC0 K5 :=
     RhsT.pack (Γ := K3) (F := []) (fs := [1, 3]) (te := DT) (ms := [2, 4]) (q := .dropd) (y := 2) (cs := [])
       (Ey := ED) (by simp [K3, A2.setE]) (by rw [hEDe]) (by rw [hEDe]) hmove
-      ⟨List.nodup_nil, fun _ h => by cases h⟩ env_fits
+      ⟨⟨List.nodup_nil, fun _ h => by rw [hEDe] at h; cases h⟩, fun _ h => by cases h⟩ env_fits
   let ECa : Entry := Entry.arm { EC0 with ty := CDT2, held := EC0.held }
   -- the closure's binding: of the destructor type, owned, holding nothing
   have hECe : ECa = ⟨CDT2, .own, true, [], [], false, false, false, false⟩ := by

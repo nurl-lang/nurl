@@ -672,7 +672,9 @@ def PkgsOK (T : Val) : Prop :=
   ∀ fs te ms e cs, Sub (.pkg fs te ms e cs) T →
     (cs.map (·.1)).Nodup ∧
     (∀ c ∈ cs, c.2.1 = .inp ∨ ∃ b, c.2.1 = .inout b ∧ b ≠ .none ∧ ∃ s, c.2.2 = .vec s) ∧
-    (∀ c ∈ cs, ∀ c' ∈ e.names, c.1 = c'.1 → c.2.1 = .inp ∧ c'.2.1 = .inp)
+    (∀ c ∈ cs, ∀ c' ∈ e.names, c.1 = c'.1 → c.2.1 = .inp ∧ c'.2.1 = .inp) ∧
+    -- AGORA-1095: no closure inside the environment replaces a binding
+    (∀ c' ∈ e.names, c'.2.1.bound ≠ .replace)
 
 /-- The borrowed `Vec` `c` of element type `t` is valid through `dep`. -/
 def HrefAt (m : Mem) (dep : Dep) (c : Nat) (t : Ty) (H : List Dep) : Prop :=
@@ -2440,6 +2442,16 @@ macro_rules
       | (intro _ _ _ h; simp_all [Ty.hasDtor, Ty.holdsDtor])
       | (intro fn hf ho; simp_all [Ty.hasDtor, Ty.holdsDtor]))
 
+/-- AGORA-1095: `NoRepl` where the arguments hold no name that may change
+    its binding (every program but one whose closure replaces a capture). -/
+syntax "no_repl" : tactic
+macro_rules
+  | `(tactic| no_repl) => `(tactic| first
+      | exact NoRepl.nil _
+      | (unfold NoRepl; decide)
+      | (intro d hd; exfalso; simp_all [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot]; done)
+      | (intro d hd; simp_all [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot]; done))
+
 /-! ### Agora #871: early exits
 
 A `block` is left by an `exit 0` of it, and an `exit (n + 1)` leaves it
@@ -2524,7 +2536,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- first thing, whose scope runs the destructor where `x`'s ends
       -- (and is given no other value in it: its drop would run none, `Stmt.assigns`)
       (hdk : ∀ fn, P[f]? = some fn → fn.resOwn = true → fn.resTy.holdsDtor = true →
-        x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head) :
+        x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head)
+      -- AGORA-1095: no argument holds a name that may replace its binding
+      (hnr : NoRepl Γ args := by no_repl) :
       StmtT P ξ Γ F (.letcall x f args s) (exitScope x Δ)
   | scope {Γ Δ : Ctx} {F : List Var} {x : Var} {s : Stmt} :
       (∃ E, Γ x = some E ∧ E.mode ≠ .rootb) → x ∉ F → StmtT P (ξ.under x) Γ F s Δ → EndOK Δ x →
@@ -2636,7 +2650,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- false`, `Implements`; AGORA-395)
       -- (A2-drop.3a: as `letcall`'s)
       (hdk : sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns :=
-        by dtor_head) :
+        by dtor_head)
+      -- AGORA-1095: no argument beside the receiver holds a name that may
+      -- replace its binding (the code is called with them, `letcall`'s rule)
+      (hnr : NoRepl Γ zs := by no_repl) :
       StmtT P ξ Γ F (.callc x c j σ zs k) (exitScope x Δ)
   | catchR {Γ Δ : Ctx} {F : List Var} {x : Var} {m0 : Mem} {s : Stmt} :
       x ∉ F → StmtT P .none Γ (F ++ (List.range m0.nv).filter (· ≠ x)) s Δ →
@@ -2817,7 +2834,11 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (h18 : EndOK Δ x) (h19 : ¬ ThruFn P σ)
       -- (A2-drop.3a: as `letcall`'s)
       (hdk : sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns :=
-        by dtor_head) :
+        by dtor_head)
+      -- AGORA-1095: a closure handed its own environment replaces no binding
+      -- by name, nor do the arguments beside it (a cut: `callc`'s proof covers
+      -- the receiver's own replaced captures)
+      (hnr : NoRepl (kill .replace false c Γ) (c :: zs) := by no_repl) :
       StmtT P ξ Γ F (.callcE x c j zs k) (exitScope x Δ)
   | scopeD {Γ Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {s : Stmt} :
       -- (A2-drop.3a: of the destructor type `Ty.dtor f t`, whose destructor `f` is)

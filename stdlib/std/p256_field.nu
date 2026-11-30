@@ -1569,42 +1569,56 @@ raw @ _p256_affine_multiples P256Scratch scr ( Vec i ) qx ( Vec i ) qy ( Vec i )
 // ── fixed-base comb for the generator G (ECDSA k·G, ECDH keygen) ──────
 // k·G with a SECRET k (an RFC 6979 nonce, an ephemeral ECDH key) and a
 // FIXED base: everything that depends on G alone is computed once per
-// process. The scalar, reduced mod n, is Booth-recoded into 52 signed
-// 5-bit digits d_w ∈ [−16, 16] with k = Σ d_w·32^w, and window w has an
-// affine table of its own, 1·32^w·G … 16·32^w·G. Then
+// process. The scalar, reduced mod n, is Booth-recoded into 37 signed
+// 7-bit digits d_w ∈ [−64, 64] with k = Σ d_w·128^w, and window w has an
+// affine table of its own, 1·128^w·G … 64·128^w·G. Then
 //
-//     k·G = Σ_w d_w·(32^w·G)
+//     k·G = Σ_w d_w·(128^w·G)
 //
-// is 52 mixed additions of a table entry, negated in constant time for a
-// negative digit, and NO doublings: 52 × (8M+3S) against the 32 × (3M+5S)
-// + 64 × (8M+3S) of the eight-tooth comb this replaces — 40 % fewer field
-// operations. Each window is one constant-time scan of 16 entries, as
-// before, and there are 52 scans instead of 64.
+// is 37 mixed additions of a table entry, negated in constant time for a
+// negative digit, and NO doublings. The additions are most of the time:
+// 5-bit windows took 52 of them, 15 more, for a table of 16 entries a
+// window instead of 64. Each window is one constant-time scan of its 64
+// entries — independent loads, where the additions are a chain of
+// multiplies, so a scan four times as long costs far less than the
+// addition it saves.
 //
 // Complete for every scalar, by construction. The mixed addition cannot
 // add a point to itself; it handles acc = ∞ (the inf mask), digit 0 (the
 // keep mask) and acc = −entry (it yields Z = 0, the right answer) — see
-// the Jacobian-layer header above. Before window w the
-// accumulator is L·G with L = Σ_{v<w} d_v·32^v, so acc = entry needs
-// L ≡ d_w·32^w (mod n) with d_w ≠ 0:
+// the Jacobian-layer header above. Before window w the accumulator is
+// L·G with L = Σ_{v<w} d_v·128^v, so acc = entry needs
+// L ≡ d_w·128^w (mod n) with d_w ≠ 0:
 //
-//   * As integers L ≠ d_w·32^w: their difference is a signed-digit
-//     expansion whose lowest non-zero digit has magnitude at most 16, so
-//     it is not 0 mod 32 and the difference is not 0.
-//   * For w ≤ 50, |L − d_w·32^w| < 17·32^w ≤ 17·2^250 < n, so it is not a
-//     non-zero multiple of n either.
-//   * The top window holds bits 254‥259 of k < n < 2^256, so d_51 ∈ {0, 1,
-//     2} and L = k − d_51·2^255. L − d_51·2^255 = k − d_51·2^256 would have
-//     to be −n (d_51 = 1: k = 2^256 − n) or −2n (d_51 = 2: k = 2^257 − 2n).
-//     Both are below 2^226, where d_51 = 0. Contradiction.
+//   * As integers L ≠ d_w·128^w: their difference is a signed-digit
+//     expansion whose lowest non-zero digit has magnitude at most 64, so
+//     it is not 0 mod 128 and the difference is not 0.
+//   * For w ≤ 35, |L| < 128^w (each |d_v| ≤ 64), so
+//     |L − d_w·128^w| < 65·128^w ≤ 65·2^245 < 2^252 < n: not a non-zero
+//     multiple of n either.
+//   * The top window holds bits 251‥258 of k < n < 2^256, so
+//     d_36 ∈ [0, 16] and k = d_36·2^252 + L with L ∈ [−2^251, 2^251).
+//     The case needs d_36·2^252 − L ≡ 0 (mod n). For 1 ≤ d_36 ≤ 15 that
+//     difference lies in (0, 15·2^252 + 2^251] ⊂ (0, n). For d_36 = 16,
+//     k < 2^256 makes L < 0, so it lies in (2^256, 2^256 + 2^251] ⊂
+//     (n, 2n). Neither interval holds a multiple of n.
 //
-// The reduction mod n is what keeps the top digit that small; the comb
-// before this one skipped it and accepted a ~2⁻²²⁴ chance of the doubling
-// case per addition.
+// The last case rests on k < n, which the reduction mod n before the
+// recode provides.
 //
-// The 832 affine entries (53 KB) are built on first use from G alone —
-// no constant blob to audit — with public-point arithmetic and one batch
-// inversion, and shared through publish-once slot 5.
+// The 2 368 affine entries (148 KB) are built on first use from G alone —
+// no constant blob to audit — one window at a time: its 64 Jacobian
+// points, then one batch inversion into the table. They are shared
+// through publish-once slot 5.
+
+// The comb's shape: W-bit windows (W = 7), 2^(W−1) = 64 entries a
+// window, and 37 windows — 37·7 = 259 bits cover a scalar below n < 2^256
+// with its Booth carry.
+inline @ __p256_comb_w → i { ^ 7 }
+
+inline @ __p256_comb_ne → i { ^ 64 }
+
+inline @ __p256_comb_nw → i { ^ 37 }
 
 // G's affine coordinates, plain little-endian limbs.
 @ _p256_gx_plain → ( Vec i ) {
@@ -1660,44 +1674,46 @@ raw @ _p256_affine_multiples P256Scratch scr ( Vec i ) qx ( Vec i ) qy ( Vec i )
     ^ out
 }
 
-// The comb table: window w's entries j·32^w·G (j = 1‥16) at slots
-// 16·w + j − 1, x‖y Montgomery affine. Every point is public. Within a
+// The comb table: window w's entries j·128^w·G (j = 1‥64) at slots
+// 64·w + j − 1, x‖y Montgomery affine. Every point is public. Within a
 // window the even multiples are doublings of the half (2B, 4B = 2·2B, …,
-// 16B = 2·8B) and the odd ones (j−1)·B + B with 3 ≤ j ≤ 15 — never ±B, so
-// the plain Jacobian addition is exact — and the next window's base is
-// 32·B = 2·(16·B).
+// 64B = 2·32B) and the odd ones (j−1)·B + B with 3 ≤ j ≤ 63 — never ±B,
+// so the plain Jacobian addition is exact — and the next window's base
+// is 128·B = 2·(64·B).
 @ __p256_comb_build → ( Vec i ) {
+    : i ne ( __p256_comb_ne )
+    : i tot * ( __p256_comb_nw ) ne
     : P256Scratch scr ( _p256_scr_new )
     : ( Vec i ) onem ( _p256_one_mont_s scr )
     : ( Vec i ) gx ( _p256_to_mont_s scr ( _p256_gx_plain ) )
     : ( Vec i ) gy ( _p256_to_mont_s scr ( _p256_gy_plain ) )
-    : ( Vec i ) jac ( _magn * 832 12 )
+    : ( Vec i ) tbl ( _magn * tot 8 )
+    // One window's Jacobian points at a time: 6 KB, not the whole table's.
+    : ( Vec i ) jac ( _magn * ne 12 )
     : P256Pt b ( _p256_pt_mag )
     : P256Pt p ( _p256_pt_mag )
     ( __p256_copy_d . b x gx ) ( __p256_copy_d . b y gy ) ( __p256_copy_d . b z onem )
-    : ~ i w 0
-    ~ < w 52 {
-        : i base * w 16
-        ( _p256_tbl_put jac base b )
+    : ~ i base 0
+    ~ < base tot {
+        ( _p256_tbl_put jac 0 b )
         : ~ i j 2
-        ~ <= j 16 {
+        ~ <= j ne {
             ? == % j 2 0 {
-                ( _p256_tbl_get p jac - + base / j 2 1 )
+                ( _p256_tbl_get p jac - / j 2 1 )
                 ( _p256_jdbl_d scr p )
             } {
-                ( _p256_tbl_get p jac - + base j 2 )
+                ( _p256_tbl_get p jac - j 2 )
                 ( _p256_jadd_d scr p b )
             }
-            ( _p256_tbl_put jac - + base j 1 p )
+            ( _p256_tbl_put jac - j 1 p )
             = j + j 1
         }
-        // p holds 16·B
+        ( _p256_batch_affine scr jac ne tbl base onem )
+        // p holds ne·B; the next window's base is 2·(ne·B)
         ( _p256_jdbl_d scr p )
         ( __p256_pt_copy_d b p )
-        = w + w 1
+        = base + base ne
     }
-    : ( Vec i ) tbl ( _magn * 832 8 )
-    ( _p256_batch_affine scr jac 832 tbl 0 onem )
     ^ tbl
 }
 
@@ -1728,20 +1744,36 @@ raw @ _p256_affine_multiples P256Scratch scr ( Vec i ) qx ( Vec i ) qy ( Vec i )
     ^ # i & | v hi 63
 }
 
-// Constant-time read of window w's entry `digit` (1‥16; 0 reads all
+// The comb's Booth window w: bits W·w−1 … W·w+W−1 of the scalar (W + 1
+// bits, bit −1 being 0), W = __p256_comb_w. `w` is public, so choosing
+// limbs and shifts by it leaks nothing.
+@ __p256_comb_bits * i kl i w → i {
+    : i cw ( __p256_comb_w )
+    : i mask - << 1 + cw 1 1
+    ? == w 0 { ^ & << . kl 0 1 mask } {}
+    : i lo - * cw w 1
+    : i q / lo 64
+    : i r % lo 64
+    : u64 v >> # u64 . kl q r
+    : u64 hi ? > r - 63 cw << # u64 . kl + q 1 - 64 r 0
+    ^ # i & | v hi mask
+}
+
+// Constant-time read of window w's entry `digit` (1‥64; 0 reads all
 // zero) into (ex, ey). `digit` comes from the secret scalar: every one of
-// the sixteen entries is read, every time, and merged under a mask that
+// the window's 64 entries is read, every time, and merged under a mask that
 // is all-ones exactly on the match — arithmetic, not a comparison (see
 // _p256_atbl_get_d). The address stream depends on w alone. An entry is
 // 64 bytes, x then y: two 32-byte loads in the x86-64-v3 clone, against
 // eight word loads — the scan is a sixth of keygen's time otherwise, and
 // the window's mixed addition waits on it.
 simd @ __p256_comb_get_d ( Vec i ) ex ( Vec i ) ey ( Vec i ) tbl i w i digit → v {
-    : i tb + # i ( vec_data [i] tbl ) * * w 128 8
+    : i ne ( __p256_comb_ne )
+    : i tb + # i ( vec_data [i] tbl ) * * w ne 64
     : ~ v256 xa ( nurl_v256_zero )
     : ~ v256 ya ( nurl_v256_zero )
     : ~ i s 0
-    ~ < s 16 {
+    ~ < s ne {
         : u64 z ^^ # u64 + s 1 # u64 digit
         : v256 mv ( nurl_v256_bcast64 - 0 # i >> - z 1 63 )
         : i at + tb * s 64
@@ -1754,7 +1786,7 @@ simd @ __p256_comb_get_d ( Vec i ) ex ( Vec i ) ey ( Vec i ) tbl i w i digit →
 }
 
 // scalar · G → 64 bytes X‖Y (all zero for a scalar ≡ 0 mod n), constant
-// time in the scalar: 52 windows, each one Booth recode, one masked
+// time in the scalar: 37 windows, each one Booth recode, one masked
 // table scan, one masked negation and one masked mixed addition.
 @ p256ct_scalarmult_base ( Vec u ) kbytes → ( Vec u ) {
     : ( Vec i ) kl ( __p256_scalar_limbs5 kbytes )
@@ -1772,15 +1804,18 @@ simd @ __p256_comb_get_d ( Vec i ) ex ( Vec i ) ey ( Vec i ) tbl i w i digit →
     // addition replaces all three coordinates through the ∞ mask).
     : P256Pt acc ( _p256_pt_mag )
     ( _p256_set_identity_d scr acc )
+    : i cw ( __p256_comb_w )
+    : i nw ( __p256_comb_nw )
+    : i full - << 1 + cw 1 1
     : ~ i w 0
-    ~ < w 52 {
-        // Booth recode (constant time): the six-bit window b5‥b0 is the
-        // digit b0 + b1 + 2b2 + 4b3 + 8b4 − 16b5. neg is all-ones when b5
-        // is set, and the magnitude is then that of the complement,
-        // 63 − in, halved and rounded up.
-        : i inb ( __p256_booth_bits kp w )
-        : i neg - 0 >> inb 5
-        : i dd | & - 63 inb neg & inb ^^ neg - 0 1
+    ~ < w nw {
+        // Booth recode (constant time): the (W+1)-bit window b_W‥b_0 is
+        // the digit b0 + b1 + 2b2 + … + 2^(W−2)·b_(W−1) − 2^(W−1)·b_W.
+        // neg is all-ones when b_W is set, and the magnitude is then that
+        // of the complement, 2^(W+1) − 1 − in, halved and rounded up.
+        : i inb ( __p256_comb_bits kp w )
+        : i neg - 0 >> inb cw
+        : i dd | & - full inb neg & inb ^^ neg - 0 1
         : i digit + >> dd 1 & dd 1
         // keep-mask: −1 exactly when the digit is 0 (branch-free).
         : i keep - # i >> # u64 | digit - 0 digit 63 1

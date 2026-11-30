@@ -80,7 +80,7 @@ def depsNamedB (Γ : Ctx) (ds : List Dep) : Bool :=
   ds.all fun d => match d.kind with
     | .name b t => match Γ d.root with
       | some Er => Er.live && Er.held.isEmpty && decide (Er.ty = t) && Er.mode.ownSlot &&
-          (decide (b = .none) || (decide (b ≠ .replace) && canDoB2 Er.mode b)) && !t.holdsView
+          (decide (b = .none) || canDoB2 Er.mode b) && !t.holdsView
       | none => false
     | _ => true
 
@@ -97,9 +97,9 @@ theorem depsNamedB_sound {Γ : Ctx} {ds : List Dep} (h : depsNamedB Γ ds = true
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
     obtain ⟨⟨⟨⟨⟨hl, hh⟩, ht⟩, ho⟩, hb⟩, hv⟩ := h
     refine ⟨Er, rfl, hl, hh, ht, ho, ?_, hv⟩
-    rcases hb with h0 | ⟨h0, h1⟩
+    rcases hb with h0 | h1
     · exact Or.inl h0
-    · exact Or.inr ⟨h0, canDoB2_sound h1⟩
+    · exact Or.inr (canDoB2_sound h1)
 
 def nameWFB (D : List Var) (Γ : Ctx) : Bool :=
   D.all fun v => match Γ v with

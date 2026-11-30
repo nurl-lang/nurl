@@ -280,7 +280,7 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case seq => apply StmtT.seq <;> transfer_premise
   case letv => apply StmtT.letv <;> transfer_premise
   case letcall =>
-    rename_i hdk _
+    rename_i hdk _ _
     apply StmtT.letcall <;> transfer_premise
     exact fun fn' hf' hro hd => by
       obtain ⟨fn, hf, hs⟩ := hc.fn_back hf'
@@ -305,10 +305,10 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
     · exact Or.inl h
     · exact Or.inr ⟨f, h1, GlueOK.complete hc h2⟩
   case callc =>
-    rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 _ h13 hdk ih
+    rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 _ h13 hdk hnr ih
     obtain ⟨sig', hσ', hs, -⟩ := hc.fn_at h7
     exact StmtT.callc h1 h2 h3 h4 h5 h6 hσ' (hs.params ▸ h8) (hs.outHolds ▸ h9) (CallT.complete hc h10) h11 ih h13
-      (fun hro hd => hdk (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd))
+      (fun hro hd => hdk (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)) hnr
   case catchR => apply StmtT.catchR <;> transfer_premise
   case letd =>
     apply StmtT.letd <;> transfer_premise
@@ -320,12 +320,12 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case withElem => apply StmtT.withElem <;> transfer_premise
   case give => apply StmtT.give <;> transfer_premise
   case callcE =>
-    rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 _ h18 h19 hdk ih
+    rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 _ h18 h19 hdk hnr ih
     obtain ⟨sig', hσ', hs, -⟩ := hc.fn_at h9
     exact StmtT.callcE h1 h2 h3 h4 h5 h6 h7 h8 hσ' (by rw [← hs.params, ← hs.resOwn]; exact h10)
       (hs.lends ▸ h11) (hs.rholds ▸ h12) (hs.outHolds ▸ h13) h14 h15 (CallT.complete hc h16) ih h18
       (fun h => h19 (ThruFn.uncomplete hc h))
-      (fun hro hd => hdk (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd))
+      (fun hro hd => hdk (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)) hnr
   case scopeD =>
     apply StmtT.scopeD <;> transfer_premise
     obtain ⟨E, t, h1, h2, h3, h4, h5, h6⟩ := (‹∃ E t, _ ∧ _ ∧ _ ∧ _ ∧ DropFnOK P _ t ∧ _›)

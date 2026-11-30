@@ -1306,9 +1306,9 @@ theorem CapsOK.named {Γ : Ctx} {F : List Var} {D : List Dep} {cs : List (Var ×
   obtain ⟨rfl, rfl⟩ := hk
   obtain ⟨Ev, hEv, hl, hh, ht, ho, hhv, hmode⟩ := h.2 c hc
   refine ⟨Ev, hEv, hl, hh, ht, ho, ?_, hhv⟩
-  rcases hmode with ⟨hinp, _⟩ | ⟨b, s, hb, _, hbr, hcan, _⟩
+  rcases hmode with ⟨hinp, _⟩ | ⟨b, s, hb, _, hcan, _⟩
   · exact Or.inl (by rw [hinp]; rfl)
-  · exact Or.inr (by rw [hb]; exact ⟨hbr, hcan⟩)
+  · exact Or.inr (by rw [hb]; exact hcan)
 
 /-- A3.2: a lock block's payload checked out or back in: the block is kept
     as a lock block of its type. -/
@@ -2440,9 +2440,9 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
     | new => exact rhs_new hi ht
   | moveOwn hy hl hm hyF hpin hds =>
     cases he with
-    | moveOwn hv => exact rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds
+    | moveOwn hv => exact rhs_move' hi hanch hy hl hm.ownSlot hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds
     | copy hv =>
-      obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
+      obtain ⟨T, hT, _⟩ := hi.own_val hy hl hm.ownSlot
       rw [hT] at hv; cases hv
   | copyRoot hy hl hm =>
     cases he with
@@ -2573,14 +2573,15 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       · intro fs' te' ms' e' cs' hs
         rcases hs.cases' with h | ⟨e0, hc, hs'⟩
         · cases h
-          refine ⟨hcaps.1, fun c hc => ?_, fun c hc c' hc' hcc => ?_⟩
+          refine ⟨hcaps.1.1, fun c hc => ?_, fun c hc c' hc' hcc => ?_,
+            fun c' hc' => hcaps.1.2 _ (pu.nin c' hc')⟩
           · obtain ⟨_, _, _, _, _, _, _, hmode⟩ := hcaps.2 c hc
-            rcases hmode with ⟨hinp, _⟩ | ⟨b, s, hb, hbn, _, _, _, hvec, _⟩
+            rcases hmode with ⟨hinp, _⟩ | ⟨b, s, hb, hbn, _, _, hvec, _⟩
             · exact Or.inl hinp
             · exact Or.inr ⟨b, hb, hbn, s, hvec⟩
           · obtain ⟨_, _, _, _, _, _, _, hmode⟩ := hcaps.2 c hc
             have hd : (⟨c'.1, .name c'.2.1.bound c'.2.2⟩ : Dep) ∈ D := pu.nin c' hc'
-            rcases hmode with ⟨hinp, hrd⟩ | ⟨b, s, _, _, _, _, _, _, _, hnD, _⟩
+            rcases hmode with ⟨hinp, hrd⟩ | ⟨b, s, _, _, _, _, _, _, hnD, _⟩
             · have hb := hrd _ hd hcc.symm rfl
               refine ⟨hinp, ?_⟩
               rcases pu.pk.mode hc' with h | ⟨b', hb', hbn'⟩

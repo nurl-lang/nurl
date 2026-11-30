@@ -1234,9 +1234,8 @@ theorem ValOK.memDeps {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK 
     obtain ⟨_, hf', hcs⟩ := hq.send hf
     subst hcs
     have hx := ih hf'
-    simp only [envDeps_nil] at hx ⊢
-    rw [app] at hx
-    exact .pkg (by simpa using hx) hq
+    rw [app, memDeps_envDeps] at hx
+    exact .pkg (by rw [envDeps_memDeps]; exact hx) hq
   | dtor _ ih => exact .dtor (ih hf)
 
 /-- A borrowed value of a type that holds no closure holds nothing by name. -/

@@ -758,8 +758,9 @@ theorem PkgsOK.lendOf {T : Val} (h : PkgsOK T) : PkgsOK (lendOf T) := by
   | pkg fs0 te0 ms0 e0 cs0 =>
     simp only [A2.lendOf, Val.pkg.injEq] at hw
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hw
-    obtain ⟨hnd, hmd, hdis⟩ := h _ _ _ _ _ h0
-    exact ⟨hnd, hmd, fun c hc c' hc' => hdis c hc c' (names_lendOf e0 c' hc')⟩
+    obtain ⟨hnd, hmd, hdis, hrep⟩ := h _ _ _ _ _ h0
+    exact ⟨hnd, hmd, fun c hc c' hc' => hdis c hc c' (names_lendOf e0 c' hc'),
+      fun c' hc' => hrep c' (names_lendOf e0 c' hc')⟩
   | _ => simp [A2.lendOf] at hw
 
 /-- A value with no closure inside. -/
@@ -948,7 +949,9 @@ theorem WFv.noView_pkg {τ : Ty} {v : Val} (hw : WFv τ v) (hhv : τ.holdsView =
 theorem WFv.pkgsOK_noView {τ : Ty} {v : Val} (hw : WFv τ v) (hhv : τ.holdsView = false) : PkgsOK v := by
   intro fs te ms e cs hs
   rw [hw.noView_pkg hhv hs]
-  simp
+  refine ⟨by simp, by simp, by simp, fun c' hc' => ?_⟩
+  obtain ⟨fs', te', ms', e', cs', hs', hc⟩ := names_pkg e c' hc'
+  rw [hw.noView_pkg hhv ((Sub.pkg hs').trans hs)] at hc; cases hc
 
 /-- A3.1: a payload's packages are well formed (A3.5b: it holds Sync ones). -/
 theorem MInv.pay_pkgs {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} {bl : Blk} (hk : m.blk k = some bl)
@@ -1465,7 +1468,8 @@ theorem lend_valOK' {m : Mem} {H : List Dep} {τ : Ty} {e : Val} (hw : WFv τ e)
     intro hpk P hn ha hc hvs hnm hsh _
     -- what the environment holds by name is no change of one of this
     -- package's own captures (one captured again inside is only read)
-    have hdis := (hpk fs te ms v cs (Sub.refl _)).2.2
+    have hdis := (hpk fs te ms v cs (Sub.refl _)).2.2.1
+    have hrep := (hpk fs te ms v cs (Sub.refl _)).2.2.2
     have hvr : ViewsOK m te v (envDeps cs H) :=
       ViewsOK.mono (readers_sub_envDeps cs H) (ViewsOK.readers (hvs.pkg hq))
     have hown : ∀ c' ∈ v.names, ownWriter cs (⟨c'.1, .name c'.2.1.bound c'.2.2⟩ : Dep) = false := by
@@ -1476,7 +1480,7 @@ theorem lend_valOK' {m : Mem} {H : List Dep} {τ : Ty} {e : Val} (hw : WFv τ e)
         simp only [capRootsW, List.mem_map, List.mem_filter, bne_iff_ne, ne_eq] at hin
         obtain ⟨c, ⟨hc, hcn⟩, hcc⟩ := hin
         rw [(hdis c hc c' hc' hcc).2]; rfl
-      · right; simpa [List.contains_iff_mem] using hin
+      · right; simpa [List.contains_iff_mem] using ⟨hin, hrep c' hc'⟩
     exact .pkg (ihv (hpk.sub (Sub.pkg (Sub.refl _))) (fun t c d es hs => up (hn t c d es (Top.pkg hs)))
       (fun k q hs => upa (ha k q (Top.pkg hs))) (fun k hs => upc (hc k (Top.pkg hs))) hvr
       (fun c' hc' => mem_envDeps.mpr ⟨hnm c' (by simp only [Val.names]; exact List.mem_append_right _ hc'), hown c' hc'⟩)

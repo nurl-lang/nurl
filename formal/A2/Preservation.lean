@@ -852,7 +852,7 @@ def CallCase (P : Prog) : Prop :=
   ∀ {ξ : Exits} {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {k : Stmt} {E : Entry}
     {Γ1 Δ : Ctx} {m m' : Mem} {s' : Stmt},
     k.src = true → Γ x = none → x ∉ F → CallT P Γ F f args E Γ1 → StmtT P (ξ.under x) (setE Γ1 x E) F k Δ →
-    EndOK Δ x → Inv m Γ F (.letcall x f args k) → Step P m (.letcall x f args k) (.ok m' s') →
+    EndOK Δ x → NoRepl Γ args → Inv m Γ F (.letcall x f args k) → Step P m (.letcall x f args k) (.ok m' s') →
     ¬ IsReap m (.letcall x f args k) m' s' →
     ∀ (Z : Var → List Var), HeldZ m Γ Z (.letcall x f args k) →
     ∃ Γ', StmtT P ξ Γ' F s' (exitScope x Δ) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
@@ -879,7 +879,7 @@ def CloCase (P : Prog) : Prop :=
     P[σ]? = some sig → sig.params.head? = some (.inp, Ec.ty) → (∀ o ∈ sig.outHolds, o.2.1 ≠ 0) →
     CallT P Γ F σ (c :: zs) E Γ1 → (∀ z ∈ zs, ∀ d ∈ Ec.vdeps, d.kind.bound ≠ .none → d.root ≠ z) →
     StmtT P (ξ.under x) (setE Γ1 x (recvRes c Ec E)) F k Δ →
-    EndOK Δ x → MemCodes P m → Inv m Γ F (.callc x c j σ zs k) →
+    EndOK Δ x → NoRepl Γ zs → MemCodes P m → Inv m Γ F (.callc x c j σ zs k) →
     Step P m (.callc x c j σ zs k) (.ok m' s') → ¬ IsReap m (.callc x c j σ zs k) m' s' →
     ∀ (Z : Var → List Var), HeldZ m Γ Z (.callc x c j σ zs k) →
     ∃ Γ', StmtT P ξ Γ' F s' (exitScope x Δ) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
@@ -900,7 +900,7 @@ def HandCase (P : Prog) : Prop :=
     NoPin Γ c → DtorSafe Γ .replace false c →
     CallT P (kill .replace false c Γ) F σ (c :: zs) E Γ1 →
     StmtT P (ξ.under x) (kill .replace false c (setE Γ1 x E)) F k Δ →
-    EndOK Δ x → MemCodes P m → Inv m Γ F (.callcE x c j zs k) →
+    EndOK Δ x → NoRepl (kill .replace false c Γ) (c :: zs) → MemCodes P m → Inv m Γ F (.callcE x c j zs k) →
     Step P m (.callcE x c j zs k) (.ok m' s') → ¬ IsReap m (.callcE x c j zs k) m' s' →
     ∀ (Z : Var → List Var), HeldZ m Γ Z (.callcE x c j zs k) →
     ∃ Γ', StmtT P ξ Γ' F s' (exitScope x Δ) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
@@ -2468,6 +2468,7 @@ theorem dtorCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
   have hlc := StmtT.letcall (P := P) (ξ := ξ.under x) (F := F) (x := m.nv) (f := f) (args := [x]) (s := .skip)
     rfl hrΓ hnF hcall StmtT.skip hEndR
     (fun fn' hf' ho _ => by rw [hfn] at hf'; cases hf'; rw [hro] at ho; cases ho)
+    (fun d hd => by rw [hnm] at hd; cases hd)
   rw [exitScope_setE_fresh hm.wf hrΓ] at hlc
   exact StmtT.scope ⟨E, hx, by simp [hmo]⟩ hxF hlc hpin
 
@@ -2594,6 +2595,7 @@ theorem glueCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
   have hlc := StmtT.letcall (P := P) (ξ := ξ.under x) (F := F) (x := m.nv) (f := f) (args := [x]) (s := .skip)
     rfl hrΓ hnF hcall StmtT.skip hEndR
     (fun fn' hf' ho _ => by rw [hfn] at hf'; cases hf'; rw [hro] at ho; cases ho)
+    (fun d hd => by rw [hnm] at hd; cases hd)
   rw [exitScope_setE_fresh' hwp hrp] at hlc
   have hsc := StmtT.scope ⟨E, hx, by simp [hmo]⟩ hxF hlc (endOK_of_same hsame hpin)
   have hex : exitScope x Γp = exitScope x Γ0 := by
@@ -3421,11 +3423,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           exact ⟨by simp [Stmt.spine], E0, h0⟩
       · have hvx : v ≠ x := fun e => hxF (e ▸ hv)
         simp only [Mem.set_st, upd_ne _ _ hvx]; exact post.frz v hv
-  | letcall hsrc hx hxF hc hs hpx _ _ =>
+  | letcall hsrc hx hxF hc hs hpx _ hnrp _ =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
     · exact pres_reap ht0 hrs hcd hi hrk Z hz
-    exact hcall hsrc hx hxF hc hs hpx hi hst hnr Z hz
+    exact hcall hsrc hx hxF hc hs hpx hnrp hi hst hnr Z hz
   | assign hx hxF hmodes hr hty hxd _ hpin hds =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
@@ -5314,16 +5316,16 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
     · exact pres_reap ht0 hrs hcd hi hrk Z hz
     exact hrec hsrc hx hxF hf hp hty ho hc hs hpx hi hst hnr Z hz
-  | callc hk hx hxF hc htc hj hσ hhd hout hcT hnz hkT hpx _ =>
+  | callc hk hx hxF hc htc hj hσ hhd hout hcT hnz hkT hpx _ hnrz =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
     · exact pres_reap ht0 hrs hcd hi hrk Z hz
-    exact hclo hk hx hxF hc htc hj hσ hhd hout hcT hnz hkT hpx hcd hi hst hnr Z hz
-  | callcE hk hx hxF hc htc hcan _ hj hσ hsp hsl hsr hso hny hdc hcT hkT hpx _ =>
+    exact hclo hk hx hxF hc htc hj hσ hhd hout hcT hnz hkT hpx hnrz hcd hi hst hnr Z hz
+  | callcE hk hx hxF hc htc hcan _ hj hσ hsp hsl hsr hso hny hdc hcT hkT hpx _ _ hnrE =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
     · exact pres_reap ht0 hrs hcd hi hrk Z hz
-    exact hhand hk hx hxF hc htc hcan hj hσ hsp hsl hsr hso hny hdc hcT hkT hpx hcd hi hst hnr Z hz
+    exact hhand hk hx hxF hc htc hcan hj hσ hsp hsl hsr hso hny hdc hcT hkT hpx hnrE hcd hi hst hnr Z hz
   | @catchR ξ Γ Δ F x m0 s hxF hs hM hanchΔ hKO hds ih =>
     intro m m' s' hcd hi hst Z hz
     obtain ⟨hfr, hxs, hnv0, hb0, hck⟩ := hi.catchOK
