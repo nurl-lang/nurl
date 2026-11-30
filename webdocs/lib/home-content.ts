@@ -139,7 +139,7 @@ export const certifyClaims = [
   {
     id: 'M.race',
     title: 'No data races',
-    description: 'For a threaded program, over every interleaving of its threads: no data race, and memory safety in each thread.',
+    description: 'For a threaded program, over every interleaving of its threads on any run in which every thread it spawns starts: no data race. Its memory-safety and leak claims cover the same runs.',
   },
   {
     id: 'N.cap',
