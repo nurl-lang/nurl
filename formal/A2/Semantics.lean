@@ -150,6 +150,12 @@ def Val.share (k : Nat) : Option Val → Val
   | some p => .arc k p
   | none => .lk k
 
+/-- AGORA-1077: `cases` on an equation or a relation one side of which is a
+    `Val.share` whose payload option is a variable: split the option first
+    (a `match` on a variable is no constructor `cases` can unify with). -/
+macro "scases " h:term : tactic =>
+  `(tactic| first | cases $h:term | (cases ‹Option Val› <;> cases $h:term))
+
 /-- `v` holds a share of block `k`: an `arc` or a lock share (`Val.share`), or
     (A3.5) a cell share. -/
 def ShareIn (k : Nat) (v : Val) : Prop := (∃ p, Sub (Val.share k p) v) ∨ Sub (.cell k) v
