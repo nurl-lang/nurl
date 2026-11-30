@@ -16,10 +16,10 @@
   - In a program that was not accepted, no function is above `open`.
   - The counts must be exactly what the functions add up to.
 
-### Breaking
+### Changed
 
-- **A function of a conditional certificate is `conditional`, not
-  `proved`** (AGORA-1069, item 2). In a bundle whose M claims are
+- **Breaking (nurl-cert): a function of a conditional certificate is
+  `conditional`, not `proved`** (AGORA-1069, item 2). In a bundle whose M claims are
   `assumed` (AGORA-1033), what is proved of a non-assumed function holds
   only if the assumed functions follow their summaries. `coverage`
   marked such a function `proved`, or `validated` under `fast`, and the
