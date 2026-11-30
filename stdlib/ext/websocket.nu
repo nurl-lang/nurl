@@ -1245,7 +1245,7 @@ $ `stdlib/ext/compress.nu`
 // libc is always linked). Both return a CONN-kind handle (i64); a 0 or
 // non-zero err_kind means the dial / TLS handshake failed.
 
-& `libc` @ nurl_tcp_connect s host i port → i
+& `libc` @ nurl_tcp_connect in s host i port → i
 
 // A connected, handshaken client. Wraps the underlying TcpConn so the
 // frame API can be reached via `( ws_client_conn c )` and the link torn

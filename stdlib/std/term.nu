@@ -52,7 +52,7 @@ raw : TermState { i fd ( Vec u ) saved }
 
 // The runtime's echo-off line read (stdlib/runtime_core.c): the prompt goes
 // to stderr, and the line comes back without its newline, the caller's.
-& `c` @ nurl_read_password s prompt → sink s
+& `c` @ nurl_read_password in s prompt → sink s
 
 // A line read from stdin with the terminal's echo off — a password prompt.
 // Where echo cannot be turned off (stdin is not a terminal, WASI) the line

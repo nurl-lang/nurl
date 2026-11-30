@@ -37,7 +37,7 @@ $ `stdlib/core/mem.nu`
 // Plaintext connect primitive (nurl_tcp_connect is not in the compiler's
 // runtime symbol table, so declare it here). TLS-with-ALPN now goes
 // through net.nu's pure tcp_connect_tls_alpn — no runtime SSL.
-& `libc` @ nurl_tcp_connect s host i port → i
+& `libc` @ nurl_tcp_connect in s host i port → i
 
 // ── Errors ────────────────────────────────────────────────────────────
 
