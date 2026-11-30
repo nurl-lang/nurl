@@ -16,12 +16,18 @@ checked here is that the reads are the ones listed.
 
 **`Step.rep`**: change block `k`'s payload to any `q` that owns the same
 addresses (`KeepsIds`; the addresses are the address map's, which
-`Step.adequate` covers), and every share of `k`, anywhere, to carry `q` as
-its ghost payload (`mrep`).  If the step's block footprint (`BTouch`) does
+`Step.adequate` covers), and every share of `k` already in the store,
+anywhere, to carry `q` as its ghost payload (`mrep`).  `q` is installed
+unchanged, so a share of `k` inside `q` keeps the ghost payload it has.  If
+the step's block footprint (`BTouch`) does
 not hold `k`, the step is still a step on the changed store, to the same
 outcome, and leaves the store changed the same way (`RepRes`).  So a rule
 that reads a frozen payload where `BTouch` does not say fails a proof
-here.  `BTouch` holds:
+here.  The guarantee is one way: `BTouch` is a conservative footprint,
+agreement on the blocks it marks is enough to replay the step, and a block
+it marks need not be read by every derivation (a `sat` out of a view's
+bounds panics on the index and the length alone, `EvalR.satOOB`).
+`BTouch` holds:
 
   * `arc_get`'s block (`RBTouch.arcGet`).  Without it the theorem is false:
     an `Arc` of `5` changed to `6` answers `6`.
@@ -795,6 +801,41 @@ theorem DataAt.rep {m : Mem} {k : Nat} {q : Val} {d : Nat} {t : Ty} {c : Nat} {e
     have := sub_rep (k := k) (q := q) hs
     rwa [rep_node] at this
 
+/-- A share's block other than `k`, read in the changed store: as before. -/
+theorem arcBlk_rep {k : Nat} {q : Val} {B : Nat → Option Blk} {j : Nat} (hj : j ≠ k) {u : Ty} {p : Val}
+    (hp : ¬ GhostIn k p) : ArcBlk (blkMap k q B j) u p ↔ ArcBlk (B j) u p := by
+  have hp' : rep k q p = p := rep_of_not_ghost p hp
+  unfold ArcBlk
+  constructor
+  · rintro (⟨hu, hb⟩ | ⟨w, k0, p0, rfl, hpe, hb⟩)
+    · obtain ⟨bl, hb0, he⟩ := blkMap_inv hb
+      rw [blkRep_ne hj] at he
+      obtain ⟨ty, kind, pay⟩ := bl
+      simp only [Blk.mk.injEq] at he
+      obtain ⟨rfl, rfl, hpay⟩ := he
+      cases pay with
+      | none => cases hpay
+      | some p1 =>
+        simp only [Option.map_some, Option.some.injEq] at hpay
+        rw [eq_of_rep_eq hpay.symm hp] at hb0
+        exact .inl ⟨hu, hb0⟩
+    · obtain ⟨bl, hb0, he⟩ := blkMap_inv hb
+      rw [blkRep_ne hj] at he
+      obtain ⟨ty, kind, pay⟩ := bl
+      simp only [Blk.mk.injEq] at he
+      obtain ⟨rfl, rfl, hpay⟩ := he
+      cases pay with
+      | none => cases hpay
+      | some p1 =>
+        simp only [Option.map_some, Option.some.injEq] at hpay
+        rw [eq_of_rep_eq hpay.symm hp] at hb0
+        exact .inr ⟨w, k0, p0, rfl, hpe, hb0⟩
+  · rintro (⟨hu, hb⟩ | ⟨w, k0, p0, rfl, hpe, hb⟩)
+    · refine .inl ⟨hu, ?_⟩
+      rw [blkMap_some hb, blkRep_ne hj]; simp [hp']
+    · refine .inr ⟨w, k0, p0, rfl, hpe, ?_⟩
+      rw [blkMap_some hb, blkRep_ne hj]; simp only [Option.map_some, hp']
+
 /-- A global's share, read in the changed store. -/
 theorem globFits_rep {k : Nat} {q : Val} {B : Nat → Option Blk} (hf : Frozen k B) {t : Ty} {v : Val}
     (h : GlobFits B t v) (hg : ¬ GhostIn k v) : GlobFits (blkMap k q B) t (rep k q v) := by
@@ -802,13 +843,7 @@ theorem globFits_rep {k : Nat} {q : Val} {B : Nat → Option Blk} (hf : Frozen k
   rcases h with ⟨u, j, o, rfl, rfl, hj⟩ | ⟨u, j, p, rfl, rfl, hj⟩
   · exact .inl ⟨u, j, _, rfl, rfl, blkMap_lock hf hj⟩
   · have hjk : j ≠ k := by rintro rfl; exact hg .here
-    have hp : rep k q p = p := rep_of_not_ghost p fun h => hg (.inArc h)
-    refine .inr ⟨u, j, p, rfl, rfl, ?_⟩
-    rcases hj with ⟨hu, hb⟩ | ⟨w, k0, p0, rfl, rfl, hb⟩
-    · refine .inl ⟨hu, ?_⟩
-      rw [blkMap_some hb, blkRep_ne hjk]; simp [hp]
-    · refine .inr ⟨w, k0, p0, rfl, rfl, ?_⟩
-      rw [blkMap_some hb, blkRep_ne hjk]; simp only [Option.map_some, hp]
+    exact .inr ⟨u, j, p, rfl, rfl, (arcBlk_rep hjk fun h => hg (.inArc h)).mpr hj⟩
 
 theorem globFits_rep_inv {k : Nat} {q : Val} {B : Nat → Option Blk} {t : Ty} {v : Val}
     (h : GlobFits (blkMap k q B) t v) (hg : ¬ GhostIn k v) : GlobFits B t v := by
@@ -822,31 +857,7 @@ theorem globFits_rep_inv {k : Nat} {q : Val} {B : Nat → Option Blk} {t : Ty} {
     subst hk ht
     exact .inl ⟨_, j, pay, rfl, rfl, hb⟩
   · have hjk : j ≠ k := by rintro rfl; exact hg .here
-    have hpg : ¬ GhostIn k p := fun h => hg (.inArc h)
-    refine .inr ⟨u, j, p, rfl, rfl, ?_⟩
-    rcases hj with ⟨hu, hb⟩ | ⟨w, k0, p0, rfl, hp0, hb⟩
-    · obtain ⟨bl, hb0, he⟩ := blkMap_inv hb
-      rw [blkRep_ne hjk] at he
-      obtain ⟨ty, kind, pay⟩ := bl
-      simp only [Blk.mk.injEq] at he
-      obtain ⟨rfl, rfl, hp⟩ := he
-      cases pay with
-      | none => cases hp
-      | some p1 =>
-        simp only [Option.map_some, Option.some.injEq] at hp
-        rw [eq_of_rep_eq hp.symm hpg] at hb0
-        exact .inl ⟨hu, hb0⟩
-    · obtain ⟨bl, hb0, he⟩ := blkMap_inv hb
-      rw [blkRep_ne hjk] at he
-      obtain ⟨ty, kind, pay⟩ := bl
-      simp only [Blk.mk.injEq] at he
-      obtain ⟨rfl, rfl, hp⟩ := he
-      cases pay with
-      | none => cases hp
-      | some p1 =>
-        simp only [Option.map_some, Option.some.injEq] at hp
-        rw [eq_of_rep_eq hp.symm hpg] at hb0
-        exact .inr ⟨w, k0, p0, rfl, hp0, hb0⟩
+    exact .inr ⟨u, j, p, rfl, rfl, (arcBlk_rep hjk fun h => hg (.inArc h)).mp hj⟩
 
 /-! ### A right-hand side on the changed store -/
 
@@ -1262,40 +1273,6 @@ theorem ArcIn.ghost {τ : Ty} {T : Val} {u : Ty} {j : Nat} {p : Option Val} (h :
     intro p0 he; cases he
     exact ⟨by rintro rfl; exact hg .here, fun h => hg (.inArc h)⟩
 
-theorem arcBlk_rep {k : Nat} {q : Val} {B : Nat → Option Blk} {j : Nat} (hj : j ≠ k) {u : Ty} {p : Val}
-    (hp : ¬ GhostIn k p) : ArcBlk (blkMap k q B j) u p ↔ ArcBlk (B j) u p := by
-  have hp' : rep k q p = p := rep_of_not_ghost p hp
-  unfold ArcBlk
-  constructor
-  · rintro (⟨hu, hb⟩ | ⟨w, k0, p0, rfl, hpe, hb⟩)
-    · obtain ⟨bl, hb0, he⟩ := blkMap_inv hb
-      rw [blkRep_ne hj] at he
-      obtain ⟨ty, kind, pay⟩ := bl
-      simp only [Blk.mk.injEq] at he
-      obtain ⟨rfl, rfl, hpay⟩ := he
-      cases pay with
-      | none => cases hpay
-      | some p1 =>
-        simp only [Option.map_some, Option.some.injEq] at hpay
-        rw [eq_of_rep_eq hpay.symm hp] at hb0
-        exact .inl ⟨hu, hb0⟩
-    · obtain ⟨bl, hb0, he⟩ := blkMap_inv hb
-      rw [blkRep_ne hj] at he
-      obtain ⟨ty, kind, pay⟩ := bl
-      simp only [Blk.mk.injEq] at he
-      obtain ⟨rfl, rfl, hpay⟩ := he
-      cases pay with
-      | none => cases hpay
-      | some p1 =>
-        simp only [Option.map_some, Option.some.injEq] at hpay
-        rw [eq_of_rep_eq hpay.symm hp] at hb0
-        exact .inr ⟨w, k0, p0, rfl, hpe, hb0⟩
-  · rintro (⟨hu, hb⟩ | ⟨w, k0, p0, rfl, hpe, hb⟩)
-    · refine .inl ⟨hu, ?_⟩
-      rw [blkMap_some hb, blkRep_ne hj]; simp [hp']
-    · refine .inr ⟨w, k0, p0, rfl, hpe, ?_⟩
-      rw [blkMap_some hb, blkRep_ne hj]; simp only [Option.map_some, hp']
-
 theorem shareFits_rep {k : Nat} {q : Val} {B : Nat → Option Blk} (hf : Frozen k B) {j : Nat} {u : Ty}
     {p : Option Val} (hp : ∀ p0, p = some p0 → j ≠ k ∧ ¬ GhostIn k p0) :
     ShareFits (blkMap k q B j) u p ↔ ShareFits (B j) u p := by
@@ -1370,7 +1347,9 @@ theorem KeepsIds.le {k : Nat} {q : Val} {B B' : Nat → Option Blk} (hq : KeepsI
 
 /-! ### What a step reads of the frozen payloads -/
 
-/-- The blocks whose frozen payload the next step of `s` reads. -/
+/-- The blocks whose frozen payload the next step of `s` may read: a
+    conservative footprint (`Step.rep`: a block outside it may change, the
+    step is still one; a block in it need not be read on every path). -/
 inductive BTouch (P : Prog) (m : Mem) : Stmt → Nat → Prop
   | seq {a b : Stmt} {k : Nat} : BTouch P m a k → BTouch P m (.seq a b) k
   | letv {x : Var} {r : Rhs} {s : Stmt} {k : Nat} : RBTouch m r k → BTouch P m (.letv x r s) k

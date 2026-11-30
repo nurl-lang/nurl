@@ -612,8 +612,8 @@ the LLVM / C11 memory model rather than redefining it.
   frozen payload (an `arc` block's or a string literal's) is tied to the
   step too (`A3/PayRead.lean`): `A3.Step.rep` says that if the step's
   block footprint `A3.BTouch` does not hold a block, changing that block's
-  payload (and every share's copy of it) leaves the step a step, to the
-  same outcome. `BTouch` holds `arc_get`'s block, a `Vec` or a view's
+  payload to one that owns the same addresses (`KeepsIds`), and every
+  share's copy of it, leaves the step a step, to the same outcome. `BTouch` holds `arc_get`'s block, a `Vec` or a view's
   element read through a borrow into a payload, a global's read, the
   crossing checks' reach and a lock scope's give-back. No step writes a
   frozen payload while its block lives (`A2.Step.blk`), so those reads race

@@ -20,7 +20,8 @@ changes (a step that rewrites a node in its owner's tree, such as `takeB`,
 changes bindings and no address bit: marked a read, it would pass here).
 The write flag is tied to the step in `A3/NodeWrite.lean` (AGORA-1077):
 a step that changes what a node's cells hold has them in its write
-footprint (`Step.node_writes`).  A read of a frozen payload, `arc_get`'s
+footprint (the control block, unless it is fresh; and the buffer, unless
+that is fresh: `Step.node_writes`).  A read of a frozen payload, `arc_get`'s
 among them, is tied to the step in `A3/PayRead.lean` (`Step.rep`).
 
 A2's store keeps a thread's trees in its own slots; what threads share is
