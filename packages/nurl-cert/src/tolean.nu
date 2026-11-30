@@ -2083,8 +2083,11 @@ $ `coreir.nu`
 // AGORA-1060: does the statement ls[j] consume the element `x`: release
 // it or hand it to a declared `sink` (__elem_sunk), or run a loop over it
 // that consumes its own element (ls[k]: the end of the enclosing body)?
+// A scan that runs out of fuel (loops nested past it) answers yes: then
+// the path check holds the element to what a release asks, and the loop
+// ends its container, never the other way round.
 @ __consumes_at TlMod m inout TlSt t ( Vec i ) ls i j i k i x i fuel → b {
-    ? == fuel 0 { ^ F } {}
+    ? == fuel 0 { ^ T } {}
     : i p . t p
     : i l ( vec_at [i] ls j )
     : i nw ( __lnw m p l )
