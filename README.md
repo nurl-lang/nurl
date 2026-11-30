@@ -311,11 +311,6 @@ NURL development is sponsored by [CodeRabbit](https://www.coderabbit.ai). Thank 
   </picture>
 </a>
 
-If NURL is useful to you, you can support its maintainer,
-[Hindurable](https://github.com/Hindurable), on
-[Ko-fi](https://ko-fi.com/hindurable). That support goes to the maintainer
-personally, not to the NURL project.
-
 ---
 
 ## License
