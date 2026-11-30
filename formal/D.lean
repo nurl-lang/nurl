@@ -3,6 +3,7 @@ module
 public import D.Drops
 public import D.Path
 public import D.Tie
+public import D.TieReg
 
 @[expose] public section
 
@@ -28,4 +29,14 @@ public import D.Tie
   (`D.Op.clr`, and D3's `sink` followed by the `off` that clears its flag), overwrites by a fresh
   allocation (`assign x (.new t)`), early exits (`A2.ExitAt` / `wrapScopes` / `UnwindN`), and panic unwinding
   through the journal (`A2.Step.scopeP` / `UnwindP` ↔ `D.drainJ`: the blocks released
-  are the frame's live ones, in any order). -/
+  are the frame's live ones, in any order).
+- **D4b (`D/TieReg.lean`, AGORA-1079 step 1)**: the extractor's register slots in the tie.
+  `D.Tie.FrameRelR` relates the frame with its registers wiped (`D.Tie.scrub`) to the A2
+  store; the `tie_*` lemmas lift to it (`D.Tie.tie_lift`), and the shapes the extractor
+  emits keep it: a load through a register (`D.Tie.tie_reg_read`, of a lent block
+  `D.Tie.tie_reg_read_lent`), a `sink` handover through one (`D.Tie.tie_reg_sink`), a
+  borrowed parameter's block (`D.Tie.tie_lent`), the release at a scope's end through
+  one (`D.Tie.tie_reg_drop`), and the panic journal (`D.Tie.tie_jpush`,
+  `D.Tie.tie_jforget`, `D.Tie.tie_panicPt`: where every variable that owns a block is
+  registered, the drain releases each live block once). The composition with
+  `D.checkCFG` is the task's next step. -/

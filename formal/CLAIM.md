@@ -1239,9 +1239,17 @@ the LLVM / C11 memory model rather than redefining it.
   cleared, `tie_frame_end_no_leak`). They are **not composed** with an
   accepted graph (AGORA-1072): no theorem has both `FrameRel` and
   `D.checkCFG` in its statement, `FrameRel` is established for the empty
-  frame and two hand-built witnesses only, it does not hold after the
-  extractor's register copies (which copy a slot's value and flag), and
-  `lent`, `read`, `dropForce`, `jpush` and `jforget` have no lemma. So what
+  frame and two hand-built witnesses only, and it does not hold after the
+  extractor's register copies (which copy a slot's value and flag).
+  `D/TieReg.lean` (AGORA-1079, step 1) relates the frame with its
+  registers wiped (`D.Tie.FrameRelR`) instead: the lemmas above lift to it
+  (`tie_lift`), and the shapes the extractor emits keep it, a load, a
+  `sink` hand-on and a release through a register (`tie_reg_read`,
+  `tie_reg_read_lent`, `tie_reg_sink`, `tie_reg_drop`), a borrowed
+  parameter's lent block (`tie_lent`) and the panic journal (`tie_jpush`,
+  `tie_jforget`, `tie_panicPt`); one hand-built witness chains them along
+  a path an extracted graph has (`tie_witness_registers`). These too are
+  per step and not composed with `D.checkCFG`. So what
   is proven is, separately: an accepted graph has no failing run in D's own
   event model; and canonical A2 steps correspond to canonical operation
   lists from a related state. That an accepted graph's runs are A2's frame
