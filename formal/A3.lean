@@ -39,3 +39,5 @@ public import A3.Kinds
 public import A3.ClaimFull
 public import A3.Reach
 public import A3.Adequacy
+public import A3.NodeWrite
+public import A3.PayRead

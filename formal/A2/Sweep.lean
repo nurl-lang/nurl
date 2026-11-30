@@ -430,9 +430,10 @@ theorem ValOK.sweep {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H) 
   | rguard hk hw hvf hl =>
     obtain ⟨dep, hd, hla⟩ := hl
     exact .rguard (ArcBlk.sweepR hk (hv.arc (Sub.refl _))) hw hvf ⟨dep, hd, hla.sweep hR⟩
-  | lk h =>
+  | lk h hl =>
     obtain ⟨o, ho⟩ := h
-    exact .lk ⟨o, Mem.sweepR_blk.mpr ⟨ho, hv.lk (Sub.refl _)⟩⟩
+    obtain ⟨dep, hd, hla⟩ := hl
+    exact .lk ⟨o, Mem.sweepR_blk.mpr ⟨ho, hv.lk (Sub.refl _)⟩⟩ ⟨dep, hd, hla.sweep hR⟩
   | cell h hl =>
     obtain ⟨o, ho⟩ := h
     obtain ⟨dep, hd, n0, hr, hlk⟩ := hl

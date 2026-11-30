@@ -257,6 +257,31 @@ theorem top_cell {t : Ty} {c d : Nat} {es : List Val} {n' : Val} {k : Nat} {T T'
   | inr h ih => cases hr with | inr hr' => exact Top.inr (ih hr')
   | pkg h ih => cases hr with | pkg hr' => exact Top.pkg (ih hr')
 
+/-- AGORA-1077: so does a lock share. -/
+theorem top_lk {t : Ty} {c d : Nat} {es : List Val} {n' : Val} {k : Nat} {T T' : Val}
+    (hr : Repl (.node t c d es) n' T T') (ht : Top (.lk k) T) : Top (.lk k) T' := by
+  generalize ha : Val.lk k = a at ht
+  induction ht generalizing T' with
+  | refl => subst ha; cases hr
+  | fst h ih =>
+    cases hr with
+    | fst hr' => exact Top.fst (ih hr')
+    | snd _ => subst ha; exact Top.fst h
+  | snd h ih =>
+    cases hr with
+    | fst _ => subst ha; exact Top.snd h
+    | snd hr' => exact Top.snd (ih hr')
+  | inl h ih => cases hr with | inl hr' => exact Top.inl (ih hr')
+  | inr h ih => cases hr with | inr hr' => exact Top.inr (ih hr')
+  | pkg h ih => cases hr with | pkg hr' => exact Top.pkg (ih hr')
+
+/-- ... so any share (`Val.share`). -/
+theorem top_share {t : Ty} {c d : Nat} {es : List Val} {n' : Val} {k : Nat} {q : Option Val} {T T' : Val}
+    (hr : Repl (.node t c d es) n' T T') (ht : Top (Val.share k q) T) : Top (Val.share k q) T' := by
+  cases q with
+  | some p => exact top_arc hr ht
+  | none => exact top_lk hr ht
+
 /-- A node of a tree replaced by itself: the tree is unchanged (an element
     set out of range, Agora #295). -/
 theorem self {T : Val} (h : Sub n T) : Repl n n T T := by
