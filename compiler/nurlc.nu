@@ -32470,10 +32470,21 @@ unsafe @ __sym_w8 s p i off i cnt → i {
     ^ w
 }
 
-// The same window over the concatenation of base[0, bl) and suffix.
-unsafe @ __sym_cw8 s base i bl s suffix i off i cnt → i {
+// The same window over the concatenation of base[0, bl) and suffix (sl bytes).
+unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
     ? <= + off cnt bl { ^ ( __sym_w8 base off cnt ) } {}
     ? >= off bl { ^ ( __sym_w8 suffix - off bl cnt ) } {}
+    // A word across the join, of a base and a suffix of 8 bytes or more:
+    // the base's last word shifted down to its last k bytes, and the
+    // suffix's first 8 - k bytes above them. Two loads, each inside its own
+    // string, where the loop below picks a side for every byte (a key's
+    // middle window crosses the join more often than not).
+    ? & & == cnt 8 >= bl 8 >= sl 8 {
+        : i k - bl off
+        : i lo & >> ( __sym_w8 base - bl 8 8 ) * 8 - 8 k - << 1 * 8 k 1
+        : i hi & ( __sym_w8 suffix 0 8 ) - << 1 * 8 - 8 k 1
+        ^ | lo << hi * 8 k
+    } {}
     : *u bq # *u base
     : *u sq # *u suffix
     : ~ i w 0
@@ -32491,9 +32502,9 @@ unsafe @ __sym_cw8 s base i bl s suffix i off i cnt → i {
     : i n + bl sl
     // (A window of a constant 8 is one load once inlined; a counted one
     // is a byte loop — the first window takes the count only when short.)
-    : i a ? >= n 8 ( __sym_cw8 base bl suffix 0 8 ) ( __sym_cw8 base bl suffix 0 n )
-    : i c ? > n 8 ( __sym_cw8 base bl suffix - n 8 8 ) 0
-    : i b ? > n 16 ( __sym_cw8 base bl suffix - / n 2 4 8 ) 0
+    : i a ? >= n 8 ( __sym_cw8 base bl suffix sl 0 8 ) ( __sym_cw8 base bl suffix sl 0 n )
+    : i c ? > n 8 ( __sym_cw8 base bl suffix sl - n 8 8 ) 0
+    : i b ? > n 16 ( __sym_cw8 base bl suffix sl - / n 2 4 8 ) 0
     ^ ( __sym_mix n a b c )
 }
 
