@@ -99399,6 +99399,7 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
     : ~ s jc_pairs ``
     : ~ i jc_n 0
     : ~ b by_line F
+    : ~ b jcs_seen F
     : ~ i sq ( nurl_str_find funcdef `;` )
     ~ >= sq 0 {
         : b mark & & >= sq 3 == # i . fp - sq 3 10 & == # i . fp - sq 2 32 == # i . fp - sq 1 32
@@ -99416,6 +99417,7 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
         } {}
         ? != 0 ( nurl_str_starts tail `jcs` ) {
             = by_line T
+            = jcs_seen T
             ? & mark != 0 ( nurl_str_starts tail `jcs ` ) {
                 : i cs + sq 5
                 : i ce ( __ha_line_end funcdef cs flen )
@@ -99507,57 +99509,88 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
     } {}
     // Pass 2: everything else, in original order.
     ? by_line {
+        // A line that prints as it stands joins a run of such lines, written
+        // at once where the run ends: before a line that prints otherwise or
+        // not at all, and after the last. (A write per line was most of this
+        // pass's cost on a function it walks line by line.)
+        : ~ i rs -1
         = p hdr_end
         ~ < p bend {
             : i le ( __ha_line_end funcdef p bend )
             : u sv2 . fp le
             = . fp le # u 0
             : s line # s + # i fp p
-            ? & ! ( __ha_is_alloca line ) ! ( __ha_is_jcs line ) {
-                ? & > jf_n 0 ( __ha_is_jfs line ) {
-                    // A binding's slot now holds an owned value: its table
-                    // entry points at it (idempotent on a loop's next pass).
-                    : s jw ( nurl_str_slice line 7 - ( strlen line ) 7 )
-                    ( nurl_print `  store ptr ` ) ( nurl_print jw ) ( nurl_print `, ptr %__jf` )
-                    ( nurl_print ( nurl_str_int + ( str_word_index jf_slots jw ) 1 ) ) ( nurl_print `\n` )
-                } {
-                    // Every return leaves the frame: its table is unregistered
-                    // first.
-                    ? & > jf_n 0 ( __ha_is_ret line ) {
-                        ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jf)\n` )
-                    } {}
-                    ? & > jc_n 0 ( __ha_is_ret line ) {
-                        ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jc)\n` )
-                    } {}
-                    ? & != 0 g_dkr_any ( __ha_is_dkr line ) { ( __dkr_expand line ) } {
-                        ? & != 0 g_ff_any ( __ha_is_ffx line ) { ( __ffx_expand line ) } {
-                            : i wat ? wide ( __wide_align_at line ) -1
-                            // (an aggregate aligned above 16 is read field by field: __wide_load_ir)
-                            : s wl ? >= wat 0 ( __wide_load_line line ) ``
-                            ? > ( nurl_str_len wl ) 0 { ( nurl_print wl ) } {
-                                ? >= wat 0 {
-                                    ( nurl_print ( nurl_str_slice line 0 wat ) ) ( nurl_print `, align 16` )
-                                    ( nurl_print # s + # i fp + p wat ) ( nurl_print `\n` )
-                                } {
-                                    ? == sv2 10 {
-                                        // The line and its newline as they
-                                        // stand, in one write.
-                                        : u sv3 . fp + le 1
-                                        = . fp le sv2
-                                        = . fp + le 1 # u 0
-                                        ( nurl_print line )
-                                        = . fp + le 1 sv3
-                                        = . fp le # u 0
-                                    } { ( nurl_print line ) ( nurl_print `\n` ) }
+            // As it stands: its newline there, not hoisted, no marker, no
+            // return a frame table forgets at, no access to rewrite.
+            : ~ b plain == sv2 10
+            ? plain { ? ( __ha_is_alloca line ) { = plain F } {} } {}
+            ? & plain jcs_seen { ? ( __ha_is_jcs line ) { = plain F } {} } {}
+            ? & plain > jf_n 0 { ? | ( __ha_is_jfs line ) ( __ha_is_ret line ) { = plain F } {} } {}
+            ? & plain > jc_n 0 { ? ( __ha_is_ret line ) { = plain F } {} } {}
+            ? & plain != 0 g_dkr_any { ? ( __ha_is_dkr line ) { = plain F } {} } {}
+            ? & plain != 0 g_ff_any { ? ( __ha_is_ffx line ) { = plain F } {} } {}
+            ? & plain wide { ? >= ( __wide_align_at line ) 0 { = plain F } {} } {}
+            ? plain { ? < rs 0 { = rs p } {} } {
+                // The run so far, [rs, p), then this line as before.
+                ? >= rs 0 {
+                    : u rsc . fp p
+                    = . fp p # u 0
+                    ( nurl_print # s + # i fp rs )
+                    = . fp p rsc
+                    = rs -1
+                } {}
+                ? & ! ( __ha_is_alloca line ) ! ( __ha_is_jcs line ) {
+                    ? & > jf_n 0 ( __ha_is_jfs line ) {
+                        // A binding's slot now holds an owned value: its table
+                        // entry points at it (idempotent on a loop's next pass).
+                        : s jw ( nurl_str_slice line 7 - ( strlen line ) 7 )
+                        ( nurl_print `  store ptr ` ) ( nurl_print jw ) ( nurl_print `, ptr %__jf` )
+                        ( nurl_print ( nurl_str_int + ( str_word_index jf_slots jw ) 1 ) ) ( nurl_print `\n` )
+                    } {
+                        // Every return leaves the frame: its table is unregistered
+                        // first.
+                        ? & > jf_n 0 ( __ha_is_ret line ) {
+                            ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jf)\n` )
+                        } {}
+                        ? & > jc_n 0 ( __ha_is_ret line ) {
+                            ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jc)\n` )
+                        } {}
+                        ? & != 0 g_dkr_any ( __ha_is_dkr line ) { ( __dkr_expand line ) } {
+                            ? & != 0 g_ff_any ( __ha_is_ffx line ) { ( __ffx_expand line ) } {
+                                : i wat ? wide ( __wide_align_at line ) -1
+                                // (an aggregate aligned above 16 is read field by field: __wide_load_ir)
+                                : s wl ? >= wat 0 ( __wide_load_line line ) ``
+                                ? > ( nurl_str_len wl ) 0 { ( nurl_print wl ) } {
+                                    ? >= wat 0 {
+                                        ( nurl_print ( nurl_str_slice line 0 wat ) ) ( nurl_print `, align 16` )
+                                        ( nurl_print # s + # i fp + p wat ) ( nurl_print `\n` )
+                                    } {
+                                        ? == sv2 10 {
+                                            // The line and its newline as they
+                                            // stand, in one write.
+                                            : u sv3 . fp + le 1
+                                            = . fp le sv2
+                                            = . fp + le 1 # u 0
+                                            ( nurl_print line )
+                                            = . fp + le 1 sv3
+                                            = . fp le # u 0
+                                        } { ( nurl_print line ) ( nurl_print `\n` ) }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            } {}
+                } {}
+            }
             = . fp le sv2
             = p + le 1
         }
+        ? >= rs 0 {
+            : u rsb . fp bend
+            = . fp bend # u 0
+            ( nurl_print # s + # i fp rs )
+            = . fp bend rsb
+        } {}
     } {
         // Only the allocas want a look, and pass 1 left a NUL on each: the
         // lines up to the next one print as they stand, a run at a time,
