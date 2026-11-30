@@ -1,0 +1,11 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+made: yes
+the next open gets the same connection: yes
+after close_all a new one: yes
+made, a transaction left open: yes
+that connection was closed, not pooled: yes
+:memory: made: yes
+:memory: is never pooled: yes

@@ -174,8 +174,12 @@ $ `stdlib/std/time.nu`
     ^ @ AgStore { ( string_from ( string_data . st path ) ) . st ok @ ?Database { F } }
 }
 
+// From the file's pool of idle connections (sqlite_open_pooled): a
+// connection is opened once and serves operation after operation, where
+// each open re-read the whole schema — most of a read-only call
+// (AGORA-1093). The settings below stay with it.
 @ __ag_conn_open AgStore st → !Database SqliteErr {
-    ?? ( sqlite_open ( string_data . st path ) ) {
+    ?? ( sqlite_open_pooled ( string_data . st path ) ) {
         F e → { ^ @ !Database SqliteErr { F e } }
         T db → {
             ?? ( sqlite_busy_timeout db 5000 ) { T _ → {} F _ → {} }

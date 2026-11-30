@@ -79,6 +79,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/marker.nu`
 $ `stdlib/core/box.nu`
+$ `stdlib/std/thread.nu`
 
 // ── libsqlite3 FFI ────────────────────────────────────────────────
 //
@@ -92,6 +93,10 @@ $ `stdlib/core/box.nu`
 & `sqlite3` @ sqlite3_close *u db → i
 
 & `sqlite3` @ sqlite3_close_v2 *u db → i
+
+& `sqlite3` @ sqlite3_get_autocommit *u db → i32
+
+& `sqlite3` @ sqlite3_next_stmt *u db *u stmt → *u
 
 & `sqlite3` @ sqlite3_busy_timeout *u db i ms → i
 
@@ -245,7 +250,9 @@ $ `stdlib/core/box.nu`
 // A connection's state: the sqlite3*, the last result code, a copy of the
 // last error message, and the authorizer libsqlite calls (the handle's own
 // copy, so its env outlives every call).
-: DbState { * u db i rc String errmsg ? ( @ i i s s s s ) auth }
+// `pool`: the file a pooled connection goes back to (sqlite_open_pooled);
+// '' for every other connection.
+: DbState { * u db i rc String errmsg ? ( @ i i s s s s ) auth String pool }
 
 : StmtState { * u stmt i rc }
 
@@ -327,7 +334,7 @@ $ `stdlib/core/box.nu`
     : i rc ( sqlite3_open_v2 path out flags # s 0 )
     // A failed open may still hand back a connection: the handle closes
     // it when it goes, on the error path too.
-    : Database d @ Database { ( box_new [DbState] @ DbState { out rc ( string_new ) @ ?( @ i i s s s s ) { F } } ) }
+    : Database d @ Database { ( box_new [DbState] @ DbState { out rc ( string_new ) @ ?( @ i i s s s s ) { F } ( string_new ) } ) }
     ? != rc SQLITE_OK { ^ @ !Database SqliteErr { F ( __sqlite_err_of rc ) } } {}
     // Surface extended result codes (e.g. CONSTRAINT_UNIQUE vs
     // CONSTRAINT_FOREIGNKEY) on every error from this connection.
@@ -796,8 +803,133 @@ $ `stdlib/core/box.nu`
 
 % Drop Database {
     @ drop Database db → v {
-        ( sqlite_close db )
+        ? ( __sqlite_pool_return db ) {} { ( sqlite_close db ) }
     }
+}
+
+// ── Pooled connections (sqlite_open_pooled) ─────────────────────────────
+//
+// Opening a connection is not cheap: SQLite maps the WAL index and, at the
+// first statement, reads and parses the whole schema again. A server that
+// opens one per request spends most of a read-only request there (agora:
+// 78 % of a `whoami`, AGORA-1093). `sqlite_open_pooled` keeps them: the
+// handle it gives is an ordinary Database, but its drop hands the
+// connection back to a pool of the file's idle connections instead of
+// closing it, and the next open of the file takes one from there.
+//
+// Why a pooled connection may serve another thread later, though Database
+// is NotSend: it is opened with SQLITE_OPEN_FULLMUTEX (SQLite's serialized
+// mode, every call under the connection's own mutex), and it is in exactly
+// one place at a time — the pool, or one Database a caller holds — so no
+// two threads ever use it at once. The type system never sees it cross:
+// each take builds a new Database on the taking thread. A connection goes
+// back only when nothing of the last user is left on it: no transaction
+// open (autocommit), no statement alive, no authorizer (its closure was the
+// caller's). Anything else is closed as before. At most
+// SQLITE_POOL_PER_FILE idle connections are kept per file.
+
+: i SQLITE_POOL_PER_FILE 16
+
+: SqlitePool {
+    ( Vec String ) paths
+    ( Vec i ) dbs
+}
+
+@ __sqlite_pool_blank → ( Locked SqlitePool ) {
+    ^ ( locked_new [SqlitePool] @ SqlitePool { ( vec_new [String] ) ( vec_new [i] ) } )
+}
+
+: ( Locked SqlitePool ) g_sqlite_pool ( __sqlite_pool_blank )
+
+// An idle connection of `path` out of the pool, or 0.
+@ __sqlite_pool_take s path → i {
+    : ~ i got 0
+    : SqlitePool p ( locked_take [SqlitePool] g_sqlite_pool )
+    : i n ( vec_len [String] . p paths )
+    : ~ i k - n 1
+    ~ & == got 0 >= k 0 {
+        ?? ( vec_get [String] . p paths k ) {
+            T x → {
+                ? != 0 ( nurl_str_eq ( string_data x ) path ) {
+                    = got ?? ( vec_get [i] . p dbs k ) { T d → d F _ → 0 }
+                    : ?String _rp ( vec_remove [String] . p paths k )
+                    : ?i _rd ( vec_remove [i] . p dbs k )
+                } {}
+            }
+            F _ → {}
+        }
+        = k - k 1
+    }
+    ( locked_restore [SqlitePool] g_sqlite_pool p )
+    ^ got
+}
+
+// Keep `db` as an idle connection of `path`. F: the file has its share.
+@ __sqlite_pool_put s path i db → b {
+    : SqlitePool p ( locked_take [SqlitePool] g_sqlite_pool )
+    : i n ( vec_len [String] . p paths )
+    : ~ i have 0
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] . p paths k ) { T x → { ? != 0 ( nurl_str_eq ( string_data x ) path ) { = have + have 1 } {} } F _ → {} }
+        = k + k 1
+    }
+    : b room < have SQLITE_POOL_PER_FILE
+    ? room {
+        ( vec_push [String] . p paths ( string_from path ) )
+        ( vec_push [i] . p dbs db )
+    } {}
+    ( locked_restore [SqlitePool] g_sqlite_pool p )
+    ^ room
+}
+
+// A pooled handle's drop: its connection back into the pool when nothing
+// of this user is left on it (see above). F: close it instead.
+@ __sqlite_pool_return Database db → b {
+    : *DbState h ( __db_state db )
+    ? == # i h 0 { ^ F } {}
+    ? | == 0 ( string_len . h pool ) == # i . h db 0 { ^ F } {}
+    ?? . h auth { T _a → { ^ F } F → {} }
+    ? == # i ( sqlite3_get_autocommit . h db ) 0 { ^ F } {}
+    ? != # i ( sqlite3_next_stmt . h db # *u 0 ) 0 { ^ F } {}
+    ? ( __sqlite_pool_put ( string_data . h pool ) # i . h db ) {} { ^ F }
+    = . h db # *u 0
+    ^ T
+}
+
+// A connection to `path` (read/write, created if missing): an idle pooled
+// one when there is one, else a new one in serialized mode. It goes back
+// to the pool when the handle goes (see above). Settings made on it
+// (busy_timeout, PRAGMAs) stay with it. `:memory:` (and '') is a new,
+// private database at every open, so it is never pooled: pooling would
+// hand one caller's data to the next.
+@ sqlite_open_pooled s path → !Database SqliteErr {
+    ? | == 0 ( nurl_str_len path ) != 0 ( nurl_str_eq path `:memory:` ) { ^ ( sqlite_open path ) } {}
+    : i got ( __sqlite_pool_take path )
+    ? != got 0 {
+        ^ @ !Database SqliteErr { T @ Database { ( box_new [DbState] @ DbState { # *u got SQLITE_OK ( string_new ) @ ?( @ i i s s s s ) { F } ( string_from path ) } ) } }
+    } {}
+    ?? ( sqlite_open_v2 path | | SQLITE_OPEN_READWRITE SQLITE_OPEN_CREATE SQLITE_OPEN_FULLMUTEX ) {
+        F e → { ^ @ !Database SqliteErr { F e } }
+        T d → {
+            : *DbState h ( __db_state d )
+            = . h pool ( string_from path )
+            ^ @ !Database SqliteErr { T d }
+        }
+    }
+}
+
+// Close every idle pooled connection (a server that stops: each closes
+// cleanly, its WAL checkpointed). Connections in use go back as usual.
+@ sqlite_pool_close_all → v {
+    : SqlitePool p ( locked_take [SqlitePool] g_sqlite_pool )
+    : i n ( vec_len [i] . p dbs )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [i] . p dbs k ) { T d → { : i _rc ( sqlite3_close_v2 # *u d ) } F _ → {} }
+        = k + k 1
+    }
+    ( locked_restore [SqlitePool] g_sqlite_pool @ SqlitePool { ( vec_new [String] ) ( vec_new [i] ) } )
 }
 
 % Drop Statement {

@@ -4,6 +4,17 @@
 
 ### Performance
 
+- **A connection serves operation after operation** (AGORA-1093). Every
+  operation opened its own SQLite connection, and its first statement
+  re-parsed the whole schema: 78 % of a read-only call's server time.
+  Connections now come from the file's pool (`sqlite_open_pooled`) and go
+  back after the operation, unless a transaction or a statement is still
+  open on them. Idle ones are closed when the server or a stdio process
+  stops. Local server, 4 workers, 8 clients: read-only MCP calls go from
+  about 700 to about 3 500–4 300 per second, and server CPU per call from
+  2.3–4.1 ms to 0.18–0.37 ms. Heap allocations per call fall from about
+  2 030 to 320.
+
 - **A read-only call writes nothing** (AGORA-920). Every MCP call used to
   add its usage row, and every `note` read its `touched`, in a write
   transaction of their own. Signed in, those transactions queued on the
