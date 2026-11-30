@@ -7,9 +7,9 @@ and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every 
 of `C.Elab` (the runtime's read-only calls among them) has a row in `B.summaryTable`, and
 that every row names one.
 
-- **Rows**: 46 total — **9 `proved`**, **13 `model`**, **24 `assumed`**.
+- **Rows**: 46 total — **17 `proved`**, **5 `model`**, **24 `assumed`**.
 - **`proved`**: the row holds a refinement (`B.Refines`; the table does not typecheck without one): from related states, the Phase B model's run of the library code does not go wrong, the A2 form the row shows runs (`A2.Step`), and the two results are related. What is related, before and after, is each theorem's own to say (its `Pre` and `Post`); the heap of the model and A2's allocation map are related by a map from A2's addresses to the model's blocks (`B.Sim`), under which A2's leak freedom is the model's (`B.Sim.no_leak`). `formal/Check.lean` checks that the theorem named is the proof the row holds and that the form shown is the form refined.
-- **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store of the same addresses, `Agree2`; or, for four channel operations, a fact of B's own step function), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.
+- **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store of the same addresses, `Agree2`; or, for the two string reads, holds for a node that tracks the string's bytes, which A2's do not), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.
 - **`assumed`**: a C runtime, libc or OS primitive (or the library's thin wrapper over one) without a Phase B model; recorded in the ledger and the premises the same way.
 
 | function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |
@@ -34,20 +34,20 @@ that every row names one.
 | `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 6 | 0 |
 | `slice_len__*` | `(.letv x (.expr (.slen w)) rest)` | `B.slice_len_refines` | `proved` | 6 | 0 |
 | `nurl_eprint` | `(.letv _ (.expr (.var/.len/.slen a)) rest)` | — | `assumed` | 1 | 5 |
-| `chan_new__*` | `(.letv x (.lockNew (.prod (.vec T) .int) p) rest)` | `B.chan_new_refines` | `model` | 5 | 0 |
-| `chan_send__*` | `(.letv x (.chanSend c v) rest)` | `B.chan_send_refines` | `model` | 5 | 0 |
+| `chan_new__*` | `(.letv x (.lockNew (.prod (.vec T) .int) p) rest)` | `B.chan_new_refines` | `proved` | 5 | 0 |
+| `chan_send__*` | `(.letv x (.chanSend c v) rest)` | `B.chan_send_refines` | `proved` | 5 | 0 |
 | `thread_join` | `(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))` | — | `assumed` | 4 | 1 |
-| `chan_recv__*` | `(.letv x (.chanRecv true c) rest)` | `B.chan_recv_refines` | `model` | 4 | 0 |
+| `chan_recv__*` | `(.letv x (.chanRecv true c) rest)` | `B.chan_recv_refines` | `proved` | 4 | 0 |
 | `thread_spawn_owned` | `(.letcall _ @W@ [c] rest)` | — | `assumed` | 4 | 0 |
-| `chan_close__*` | `(.letv x (.chanClose c) rest)` | `B.chan_close_refines` | `model` | 3 | 0 |
+| `chan_close__*` | `(.letv x (.chanClose c) rest)` | `B.chan_close_refines` | `proved` | 3 | 0 |
 | `vec_free__*` | `(.seq (.free v) rest)` | `B.vec_free_refines` | `proved` | 3 | 0 |
 | `vec_clear__*` | `(.seq (.edit true b (.trunc (.lit 0))) rest)` | `B.vec_clear_refines` | `proved` | 2 | 1 |
 | `nurl_str_find` | `(.letv x (.expr .any) rest) [reads both args]` | — | `assumed` | 1 | 2 |
 | `nurl_str_cat3` | `(.letv x (.new .int) rest) [reads its three args]` | — | `assumed` | 2 | 0 |
 | `string_free` | `(.seq (.free s) rest)` | `B.string_free_refines` | `model` | 2 | 0 |
-| `vec_reserve__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_reserve_refines` | `model` | 2 | 0 |
+| `vec_reserve__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 0 |
 | `nurl_eprintln` | `(.letv _ (.expr (.var/.len/.slen a)) rest)` | — | `assumed` | 1 | 1 |
-| `Channel_share__*` | `(.letv x (.lockClone c) rest)` | `B.chan_share_refines` | `model` | 1 | 0 |
+| `Channel_share__*` | `(.letv x (.lockClone c) rest)` | `B.chan_share_refines` | `proved` | 1 | 0 |
 | `nurl_eprint_int` | `(.letv _ (.expr a) rest)` | — | `assumed` | 1 | 0 |
 | `nurl_eprintln_int` | `(.letv _ (.expr a) rest)` | — | `assumed` | 1 | 0 |
 | `nurl_str_cat4` | `(.letv x (.new .int) rest) [reads its four args]` | — | `assumed` | 1 | 0 |
@@ -55,8 +55,8 @@ that every row names one.
 | `nurl_str_ends` | `(.letv x (.expr .any) rest) [reads both args]` | — | `assumed` | 1 | 0 |
 | `nurl_str_starts` | `(.letv x (.expr .any) rest) [reads both args]` | — | `assumed` | 1 | 0 |
 | `nurl_strdup` | `(.letv x (.new .int) rest) [reads its arg]` | — | `assumed` | 1 | 0 |
-| `vec_shrink_to_fit__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_shrink_to_fit_refines` | `model` | 1 | 0 |
-| `chan_try_recv__*` | `(.letv x (.chanRecv false c) rest)` | `B.chan_try_recv_refines` | `model` | 0 | 0 |
+| `vec_shrink_to_fit__*` | `(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_shrink_to_fit_refines` | `proved` | 1 | 0 |
+| `chan_try_recv__*` | `(.letv x (.chanRecv false c) rest)` | `B.chan_try_recv_refines` | `proved` | 0 | 0 |
 | `nurl_alloc_count` | `(.letv x (.expr .any) rest)` | — | `assumed` | 0 | 0 |
 | `nurl_free_count` | `(.letv x (.expr .any) rest)` | — | `assumed` | 0 | 0 |
 | `vec_truncate__*` | `(.seq (.edit true b (.trunc i)) rest)` | `B.vec_truncate_refines` | `proved` | 0 | 0 |

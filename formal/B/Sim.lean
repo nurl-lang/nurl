@@ -41,6 +41,36 @@ inductive Run (P : A2.Prog) : A2.Mem → A2.Stmt → A2.Res → Prop
   | more {m m' : A2.Mem} {s s' : A2.Stmt} {r : A2.Res} :
       A2.Step P m s (.ok m' s') → Run P m' s' r → Run P m s r
 
+namespace Run
+
+variable {P : A2.Prog}
+
+/-- A run that ends at a statement, then a run from there. -/
+theorem trans {m m' : A2.Mem} {s s' : A2.Stmt} {r : A2.Res}
+    (h1 : Run P m s (.ok m' s')) (h2 : Run P m' s' r) : Run P m s r := by
+  generalize hr : A2.Res.ok m' s' = r1 at h1
+  induction h1 with
+  | one hs => subst hr; exact .more hs h2
+  | more hs _ ih => exact .more hs (ih hr)
+
+/-- A run of a sequence's first statement is the sequence's. -/
+theorem seqL {m m' : A2.Mem} {s s' b : A2.Stmt}
+    (h : Run P m s (.ok m' s')) : Run P m (.seq s b) (.ok m' (.seq s' b)) := by
+  generalize hr : A2.Res.ok m' s' = r1 at h
+  induction h with
+  | one hs => subst hr; exact .one (.seqL hs)
+  | more hs _ ih => exact .more (.seqL hs) (ih hr)
+
+/-- A run of a scope's body is the scope's. -/
+theorem scopeIn {m m' : A2.Mem} {x : A2.Var} {s s' : A2.Stmt}
+    (h : Run P m s (.ok m' s')) : Run P m (.scope x s) (.ok m' (.scope x s')) := by
+  generalize hr : A2.Res.ok m' s' = r1 at h
+  induction h with
+  | one hs => subst hr; exact .one (.scopeIn hs)
+  | more hs _ ih => exact .more (.scopeIn hs) (ih hr)
+
+end Run
+
 /-- The model of a library operation refines the A2 form of a call to it.
 
     `form a` is the A2 statement the translation writes for a call with the
@@ -233,6 +263,46 @@ theorem realloc (hs : Sim ψ alloc nid h) {d b : Nat} (hpsi : ψ d = some b)
       · rw [ite_eq_left had] at ha; cases ha
       · rw [ite_eq_right had] at ha
         have := hs.below a ha; omega
+
+/-- The model frees a block whose address stays live in A2 (a `Vec` shrunk
+    to no buffer keeps its buffer address): the address has no block
+    afterwards. -/
+theorem unmap (hs : Sim ψ alloc nid h) {d b : Nat} (hpsi : ψ d = some b)
+    {h' : Heap α} (hl : h'.live = upd h.live b false) (hn : h'.nid = h.nid) :
+    Sim (upd ψ d none) alloc nid h' := by
+  refine ⟨?_, ?_, ?_, ?_, hs.below⟩
+  · intro a a' b0 e e'
+    simp only [upd] at e e'
+    by_cases ha : a = d
+    · rw [ite_eq_left ha] at e; cases e
+    · by_cases ha' : a' = d
+      · rw [ite_eq_left ha'] at e'; cases e'
+      · rw [ite_eq_right ha] at e; rw [ite_eq_right ha'] at e'
+        exact hs.inj a a' b0 e e'
+  · intro a b0 e
+    simp only [upd] at e
+    by_cases ha : a = d
+    · rw [ite_eq_left ha] at e; cases e
+    · rw [ite_eq_right ha] at e
+      have hb : b0 ≠ b := fun eb => ha (hs.inj a d b0 e (eb ▸ hpsi))
+      rw [hl]; simp only [upd]; rw [ite_eq_right hb]
+      exact hs.live a b0 e
+  · intro b0 hb0
+    rw [hl] at hb0
+    simp only [upd] at hb0
+    by_cases hb : b0 = b
+    · rw [ite_eq_left hb] at hb0; cases hb0
+    · rw [ite_eq_right hb] at hb0
+      obtain ⟨a, ha⟩ := hs.onto b0 hb0
+      have had : a ≠ d := fun e => hb (by rw [e, hpsi] at ha; injection ha with ha; exact ha.symm)
+      exact ⟨a, by simp only [upd]; rw [ite_eq_right had]; exact ha⟩
+  · intro a b0 e
+    simp only [upd] at e
+    by_cases ha : a = d
+    · rw [ite_eq_left ha] at e; cases e
+    · rw [ite_eq_right ha] at e
+      have := hs.low a b0 e
+      exact ⟨this.1, by rw [hn]; exact this.2⟩
 
 end Sim
 

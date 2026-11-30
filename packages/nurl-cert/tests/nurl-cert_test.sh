@@ -1786,24 +1786,49 @@ sys.exit(0 if ok else 1)
 EOF3
 then ok "lib-summary: the proved Vec summaries in the ledger with their theorems, none in M.safe's premises"
 else bad "lib-summary: the proved Vec summaries in the ledger with their theorems, none in M.safe's premises"; fi
-# (a1) modelled summaries (thread_sends_on_a_channel_main_receives, a threaded program):
-#     a channel operation has a Phase B model whose refinement to the A2 form is not stated
-#     yet, so each is [model] in the ledger and a premise of M.safe, M.leak and M.race,
-#     chan_send among them.
+# (a1) a modelled summary beside proved ones (chan_string_sent_and_received): string_from has
+#     a Phase B model whose refinement to the A2 form is not stated yet (A2 does not hold a
+#     String's bytes), so it is [model] in the ledger and a premise of M.safe and M.leak;
+#     chan_new, chan_send and chan_recv hold their refinements against A2's steps, so each
+#     is [proved] with its theorem and no premise.
+if python3 - "$TMP/progs/chan_string_sent_and_received/chan_string_sent_and_received.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+model = {"lib-summary:string_from"}
+proved = {"lib-summary:chan_new__": "B.chan_new_refines", "lib-summary:chan_send__": "B.chan_send_refines",
+          "lib-summary:chan_recv__": "B.chan_recv_refines"}
+ok = (model <= set(lrows) and set(proved) <= set(lrows)
+      and all("[model]" in lrows[k]["what"] and "not yet stated" in lrows[k]["why"] for k in model)
+      and all("[proved]" in lrows[k]["what"] and t in lrows[k]["vouches"] for k, t in proved.items()))
+for cid in ("M.safe", "M.leak"):
+    cl = [c for c in m["claims"] if c["id"] == cid]
+    ok = (ok and len(cl) == 1 and model <= set(cl[0]["premises"])
+          and not (set(proved) & set(cl[0]["premises"])))
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: string_from as [model] and in M.safe's and M.leak's premises; the proved channel summaries are not"
+else bad "lib-summary: string_from as [model] and in M.safe's and M.leak's premises; the proved channel summaries are not"; fi
+# (a1b) a threaded program (thread_sends_on_a_channel_main_receives): its channel summaries
+#     are [proved] and no premise of M.race; what it assumes of the runtime (thread_spawn_owned,
+#     thread_join) is a premise of M.safe, M.leak and M.race alike.
 if python3 - "$TMP/progs/thread_sends_on_a_channel_main_receives/thread_sends_on_a_channel_main_receives.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
-model = {k for k in lrows if k.startswith(("lib-summary:chan_", "lib-summary:Channel_"))}
-ok = ({"lib-summary:chan_send__", "lib-summary:chan_new__", "lib-summary:Channel_share__"} <= model
-      and all("[model]" in lrows[k]["what"] and "not yet stated" in lrows[k]["why"] for k in model))
+chan = {k for k in lrows if k.startswith(("lib-summary:chan_", "lib-summary:Channel_"))}
+assumed = {"lib-summary:thread_spawn_owned", "lib-summary:thread_join"}
+ok = ({"lib-summary:chan_send__", "lib-summary:chan_new__", "lib-summary:Channel_share__"} <= chan
+      and all("[proved]" in lrows[k]["what"] for k in chan)
+      and assumed <= set(lrows) and all("[assumed]" in lrows[k]["what"] for k in assumed))
 for cid in ("M.safe", "M.leak", "M.race"):
     cl = [c for c in m["claims"] if c["id"] == cid]
-    ok = ok and len(cl) == 1 and model <= set(cl[0]["premises"])
+    ok = (ok and len(cl) == 1 and assumed <= set(cl[0]["premises"])
+          and not (chan & set(cl[0]["premises"])))
 sys.exit(0 if ok else 1)
 EOF3
-then ok "lib-summary: the modelled channel summaries as [model] and in M.safe's, M.leak's and M.race's premises"
-else bad "lib-summary: the modelled channel summaries as [model] and in M.safe's, M.leak's and M.race's premises"; fi
+then ok "lib-summary: a threaded program's proved channel summaries are no premise; its assumed runtime calls are, of M.race too"
+else bad "lib-summary: a threaded program's proved channel summaries are no premise; its assumed runtime calls are, of M.race too"; fi
 # (a2) a proved summary (vec_cleared_then_pushed calls vec_clear, whose theorem is a
 #     refinement over A2's step): [proved] in the ledger with its theorem, and not in M.safe's premises.
 if python3 - "$TMP/progs/vec_cleared_then_pushed/vec_cleared_then_pushed.cert/manifest.json" <<'EOF3'

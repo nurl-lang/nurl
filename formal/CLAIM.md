@@ -2517,10 +2517,10 @@ Even when every phase is done, these remain trusted rather than proven
   atomics*: the model's atomic operations answer any number, so the proof
   holds for every value such a load returns, and each access is atomic);
 - the standard library's summary boundary is tracked in [`B/SUMMARIES.md`](B/SUMMARIES.md)
-  (generated from `B/Summaries.lean`, AGORA-1014): 22 operations have a Phase B model. For nine of
-  them (`vec_new__`, `vec_push__`, `vec_free__`, `vec_clear__`, `vec_truncate__`, and four that
-  read a `Vec` or a view of one and change no memory: `vec_len__`, `vec_at__`, `slice_from_vec__`,
-  `slice_len__`) the row holds a refinement (`B.Refines`): from related states the model's run of
+  (generated from `B/Summaries.lean`, AGORA-1014): 22 operations have a Phase B model. For seventeen
+  of them (the nine `Vec` operations, `vec_new__` to `vec_shrink_to_fit__`; the two on a view,
+  `slice_from_vec__` and `slice_len__`; and the six channel operations, `chan_new__` to
+  `chan_close__`) the row holds a refinement (`B.Refines`): from related states the model's run of
   the library code does not go wrong, the A2 form the translation writes runs, and the results are
   related (`proved`; the table does not typecheck with a `proved` row that holds none). The heap of
   the model and A2's allocation map are related by a map from A2's addresses to the model's blocks
@@ -2530,9 +2530,8 @@ Even when every phase is done, these remain trusted rather than proven
   holds along a whole run (the theorems are one call each: nothing composes them with the steps of
   the program's own code, and the drop of elements is modelled by imitation of A2's `Frees`), and
   that the form in the row is the one the translation writes (the translator's, trusted).
-  For the other thirteen the theorem named says the model keeps the allocation map in step with an
-  A2 store of the same addresses, or states a fact of B's own step function, or (the two string
-  reads) holds for a node that tracks the string's bytes, which A2's nodes do not: they are `model`
+  For the other five (the `String` operations) the theorem named says the model keeps the allocation map in step with an
+  A2 store of the same addresses, or (the two string reads) holds for a node that tracks the string's bytes, which A2's nodes do not: they are `model`
   (AGORA-1072; the refinements are to be proved, not left so). 24 C-runtime, libc and OS
   primitives (the library's thin wrappers over them included: `nurl_str_eq` over `strcmp`) are
   `assumed`. A `model` or `assumed` row appears in the ledger and the claims' premises of every
