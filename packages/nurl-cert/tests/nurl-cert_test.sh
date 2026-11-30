@@ -2494,9 +2494,57 @@ EOF3
 then ok "reading standard input by its descriptor is the class fd.std: N.cap does not say the program never reads it"
 else bad "N.cap with fd.std (rc=$src)"; head -10 "$RB/stdin.out"; fi
 
+echo "== 3j. a bundle is replaced whole (AGORA-1089)"
+# certify writes the new bundle into <out>.new and renames it over <out>
+# only when its manifest is there: a certify that stops early leaves the
+# previous bundle whole, and a finished one leaves no stray directory and
+# no file of the bundle before.
+WR="$TMP/whole"; mkdir -p "$WR"
+cp packages/nurl-cert/tests/outside_elab.nu "$WR/prog.nu"
+cp tools/ncore/certify/moved_on_one_branch_then_read_refused.nu "$WR/refused.nu"
+printf '#!/bin/sh\necho "nurlc: stopped" >&2\nexit 1\n' > "$WR/nurlc_fails"; chmod +x "$WR/nurlc_fails"
+WB="$WR/prog.cert"
+"$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/c1.out" 2>&1 || bad "certify the program (rc $?)"
+sha_before="$(sha256sum "$WB/manifest.json" | cut -c1-64)"
+"$C" certify "$WR/prog.nu" --nurlc "$WR/nurlc_fails" --formal "$ROOT/formal" > "$WR/c2.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(sha256sum "$WB/manifest.json" | cut -c1-64)" = "$sha_before" ] \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v2.out" 2>&1; then
+    ok "a certify whose nurlc fails leaves the previous bundle, and it verifies"
+else bad "a certify whose nurlc fails leaves the previous bundle, and it verifies (rc $rc)"; cat "$WR/c2.out" "$WR/v2.out" 2> /dev/null | sed 's/^/        /'; fi
+if [ ! -e "$WB.new" ] && [ ! -e "$WB.old" ]; then ok "the failed certify leaves no stray directory"
+else bad "the failed certify leaves no stray directory"; ls -d "$WB".* | sed 's/^/        /'; fi
+# a file certify does not write for this program (it is outside C.Elab's
+# subset: no Elab.lean) must not survive a re-certify; nor may the old
+# Claims.lean survive a refused program's bundle
+printf -- '-- stale\n' > "$WB/Elab.lean"
+"$C" certify "$WR/prog.nu" "${CA[@]}" > "$WR/c3.out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && [ ! -e "$WB.new" ] && [ ! -e "$WB.old" ] && [ ! -e "$WB/Elab.lean" ] \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v3.out" 2>&1; then
+    ok "a re-certify replaces the bundle whole, leaves no stray directory, and verifies"
+else bad "a re-certify replaces the bundle whole, leaves no stray directory, and verifies (rc $rc)"; cat "$WR/c3.out" "$WR/v3.out" 2> /dev/null | sed 's/^/        /'; fi
+"$C" certify "$WR/refused.nu" "${CA[@]}" --out "$WB" > "$WR/c4.out" 2>&1; rc=$?
+if [ "$rc" = 3 ] && [ ! -e "$WB/Claims.lean" ] && grep -q '"refused"' "$WB/manifest.json" \
+   && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v4.out" 2>&1; then
+    ok "a refused program's bundle replaces an accepted one whole: no Claims.lean beside its manifest"
+else bad "a refused program's bundle replaces an accepted one whole: no Claims.lean beside its manifest (rc $rc)"; cat "$WR/c4.out" "$WR/v4.out" 2> /dev/null | sed 's/^/        /'; fi
+# an interrupted swap: the previous bundle at <out>.old and none at <out>
+"$C" certify "$WR/prog.nu" "${CA[@]}" > /dev/null 2>&1
+mv "$WB" "$WB.old"
+"$C" certify "$WR/prog.nu" --nurlc "$WR/nurlc_fails" --formal "$ROOT/formal" > "$WR/c5.out" 2>&1
+if [ -e "$WB/manifest.json" ] && [ ! -e "$WB.old" ] && "$C" verify "$WB" --formal "$ROOT/formal" > "$WR/v5.out" 2>&1; then
+    ok "a bundle an interrupted swap left at <out>.old is put back"
+else bad "a bundle an interrupted swap left at <out>.old is put back"; cat "$WR/c5.out" "$WR/v5.out" 2> /dev/null | sed 's/^/        /'; fi
+# a directory that is not a bundle is never replaced
+mkdir -p "$WR/notabundle"; printf 'keep\n' > "$WR/notabundle/notes.txt"
+"$C" certify "$WR/prog.nu" "${CA[@]}" --out "$WR/notabundle" > "$WR/c6.out" 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ "$(cat "$WR/notabundle/notes.txt")" = keep ] && [ ! -e "$WR/notabundle/manifest.json" ] \
+   && grep -q "holds files a bundle does not have" "$WR/c6.out"; then
+    ok "an --out holding files a bundle does not have is left alone"
+else bad "an --out holding files a bundle does not have is left alone (rc $rc)"; sed 's/^/        /' "$WR/c6.out"; fi
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0

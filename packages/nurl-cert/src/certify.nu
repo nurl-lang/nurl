@@ -1121,19 +1121,102 @@ open A2 C
     ^ 1
 }
 
+// The names certify writes into a bundle's directory (`.build` is its Lean
+// work directory, removed when the check is done).
+@ __ct_bundle_name String n → b {
+    ^ | | | | | | | | | ( nc_is n `manifest.json` ) ( nc_is n `Claims.lean` ) ( nc_is n `Program.lean` )
+    ( nc_is n `Program.core` ) ( nc_is n `Program.ll` ) ( nc_is n `Elab.lean` ) ( nc_is n `Caps.lean` )
+    ( nc_is n `caps.tsv` ) ( nc_is n `Drops.lean` ) ( nc_is n `.build` )
+}
+
+// A directory certify may replace: a bundle (it has a manifest), or one
+// that holds nothing but the files a bundle has (an older certify's,
+// stopped before its manifest).
+@ __ct_replaceable s dir → b {
+    ? ( file_exists ( string_data ( nc_join dir `manifest.json` ) ) ) { ^ T } {}
+    ?? ( dir_list dir ) {
+        T names → {
+            : ~ i k 0
+            ~ < k ( vec_len [String] names ) {
+                ? ! ( __ct_bundle_name ( vec_at [String] names k ) ) { ^ F } {}
+                = k + k 1
+            }
+            ^ T
+        }
+        F _ → { ^ F }
+    }
+}
+
+// `path` with a trailing `/` (or several) taken off: the bundle's siblings
+// are named after it, and `prog.cert/.new` would be inside it.
+@ __ct_strip_slash s path → String {
+    : String p ( string_from path )
+    : ~ i n ( string_len p )
+    ~ & > n 1 == 47 ( string_get p - n 1 ) { = n - n 1 }
+    ^ ( string_substr p 0 n )
+}
+
+// A bundle is replaced whole, never file by file: --out always holds one
+// complete bundle, the previous one or the new one. The new bundle is
+// written into `<out>.new` beside it. Only when its manifest is there,
+// the last file certify writes, does it take `<out>`'s place: the old
+// bundle is renamed to `<out>.old`, the new one to `<out>`, and the old
+// one is removed. A certify that stops before its manifest (nurlc
+// refuses, Lean is missing, the disk fills, the run is killed) leaves
+// the previous bundle as it was. A refused program still gets a whole
+// bundle, whose manifest says refused. The one moment with no `<out>`
+// is between the two renames; a certify that finds `<out>.old` and no
+// `<out>` puts the old bundle back first.
 @ cert_certify CertOpts o → i {
-    : s out ( string_data . o out )
+    : String fin ( __ct_strip_slash ( string_data . o out ) )
+    : String stage ( string_clone fin )
+    ( string_push_str stage `.new` )
+    : String old ( string_clone fin )
+    ( string_push_str old `.old` )
+    ? & == 0 ( nurl_path_type ( string_data fin ) ) == 2 ( nurl_path_type ( string_data old ) ) {
+        ?? ( fs_rename ( string_data old ) ( string_data fin ) ) {
+            T _ → {}
+            F _ → { ^ ( __ct_fail `cannot put back the bundle an interrupted certify left at <out>.old` ) }
+        }
+    } {}
+    : i ft ( nurl_path_type ( string_data fin ) )
+    ? & != ft 0 != ft 2 { ^ ( __ct_fail `the bundle (--out) is not a directory` ) } {}
+    ? & == ft 2 ! ( __ct_replaceable ( string_data fin ) ) {
+        ^ ( __ct_fail `the bundle directory (--out) holds files a bundle does not have: certify replaces the whole directory, so it does not touch this one` )
+    } {}
+    ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
+    ?? ( dir_remove_all ( string_data old ) ) { T _ → {} F _ → {} }
+    ? ! ( nc_mkdirs ( string_data stage ) ) { ^ ( __ct_fail `cannot create the bundle directory` ) } {}
+    : i rc ( __ct_certify_into o ( string_data stage ) )
+    ? ! ( file_exists ( string_data ( nc_join ( string_data stage ) `manifest.json` ) ) ) {
+        ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
+        ^ rc
+    } {}
+    ? == 2 ( nurl_path_type ( string_data fin ) ) {
+        ?? ( fs_rename ( string_data fin ) ( string_data old ) ) {
+            T _ → {}
+            F _ → {
+                ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
+                ^ ( __ct_fail `cannot move the previous bundle aside; it is unchanged` )
+            }
+        }
+    } {}
+    ?? ( fs_rename ( string_data stage ) ( string_data fin ) ) {
+        T _ → {}
+        F _ → {
+            ?? ( fs_rename ( string_data old ) ( string_data fin ) ) { T _ → {} F _ → {} }
+            ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
+            ^ ( __ct_fail `cannot move the new bundle into place; the previous one is unchanged` )
+        }
+    }
+    ?? ( dir_remove_all ( string_data old ) ) { T _ → {} F _ → {} }
+    ^ rc
+}
+
+// certify itself, into the directory `out` (cert_certify's `<out>.new`).
+@ __ct_certify_into CertOpts o s out → i {
     : s prof ( string_data . o prof )
     ? ! ( nc_mkdirs out ) { ^ ( __ct_fail `cannot create the bundle directory` ) } {}
-    // A bundle is written whole or not at all: an old Claims.lean must not
-    // survive next to a manifest that says the program is now refused.
-    ?? ( file_delete ( string_data ( nc_join out `Claims.lean` ) ) ) { T _ → {} F _ → {} }
-    ?? ( file_delete ( string_data ( nc_join out `manifest.json` ) ) ) { T _ → {} F _ → {} }
-    ?? ( file_delete ( string_data ( nc_join out `Elab.lean` ) ) ) { T _ → {} F _ → {} }
-    ?? ( file_delete ( string_data ( nc_join out `Caps.lean` ) ) ) { T _ → {} F _ → {} }
-    ?? ( file_delete ( string_data ( nc_join out `caps.tsv` ) ) ) { T _ → {} F _ → {} }
-    ?? ( file_delete ( string_data ( nc_join out `Program.ll` ) ) ) { T _ → {} F _ → {} }
-    ?? ( file_delete ( string_data ( nc_join out `Drops.lean` ) ) ) { T _ → {} F _ → {} }
 
     // nurlc runs where the build runs it, from the program's root (--root,
     // else the working directory), so it resolves every import as the build
