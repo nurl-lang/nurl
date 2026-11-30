@@ -19,4 +19,7 @@
   `tail` result points into. Test `ffi_in_param_frees`.
 - **Migration:** none for callers. A foreign declaration in your own code
   that only reads a string or pointer parameter should say `in` too
-  (spec §7.2).
+  (spec §7.2). The exception is a parameter that what the function returns
+  may point into (`memchr`, `strstr`, `sqlite3_prepare_v2`'s SQL and its
+  `tail`): `in` also says the result holds nothing of the parameter, so
+  that parameter stays unmarked.
