@@ -122,7 +122,6 @@ nurl_byte_substr	compute	computes on its arguments and memory the program owns; 
 nurl_cc_buffered	mem	allocates, shares or releases memory of the process
 nurl_cc_collect	mem	allocates, shares or releases memory of the process
 nurl_cc_collect_now	mem	allocates, shares or releases memory of the process
-nurl_cc_dead	mem	allocates, shares or releases memory of the process
 nurl_cc_possible_root	mem	allocates, shares or releases memory of the process
 nurl_cc_reclaim_fds	fd	reads, writes, waits on or closes a descriptor or stream the program already holds (what it may reach is the class of the call that opened it)
 nurl_closure_clone	mem	allocates, shares or releases memory of the process
