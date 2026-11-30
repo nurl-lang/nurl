@@ -12,13 +12,18 @@ public import D.Path
 This module relates A2's operational semantics (`formal/A2/Semantics.lean`)
 for the local frame of one function to D2/D3's path model (`D.Drops`,
 `D.Path`), one operation at a time: from a frame related to an A2 store
-(`FrameRel`), the values A2 releases at a scope end, an early exit
-(`exit n`, early `^`), a panic unwinding through active scopes, an
-overwrite by a fresh allocation (`assign x (.new t)`), an explicit `free`,
-or a move (`letv` of `.var` into a fresh slot, `sink` handover) are
-**exact** matches for the stores, flag updates and `__dropif` calls of one
-fixed sequence of path operations, and a panic's unwinding for the drain of
-a journal that is assumed accepted (`tie_panic_accepted`: the journal's
+(`FrameRel`), an A2 step that releases values at a scope end, at an early
+exit (`exit n`, early `^`), on a panic unwinding through active scopes, at
+an overwrite by a fresh allocation (`assign x (.new t)`), at an explicit
+`free`, or that moves (`letv` of `.var` into a fresh slot, `sink`
+handover) is matched by one fixed sequence of path operations (its stores,
+flag updates and `__dropif` calls), after which the two are related again:
+`FrameRel` of the A2 store the step leaves and the frame the sequence
+leaves.  That is a relation, not an equality of stores: it says which
+slots own which live blocks and which are not owners (after `free x` A2's
+slot is `⟨true, none⟩`, which the frame sees as "not an owner", as it
+would a removed slot).  For a panic, the unwinding is matched by the drain
+of a journal that is assumed accepted (`tie_panic_accepted`: the journal's
 registrations, `jpush`, have no lemma here).
 
 What it does not prove (AGORA-1072): a simulation of a function.  The

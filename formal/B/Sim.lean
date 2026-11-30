@@ -77,6 +77,20 @@ theorem scopeIn {m m' : A2.Mem} {x : A2.Var} {s s' : A2.Stmt}
 
 end Run
 
+/-- A call's statement and what follows it, as the translation writes them
+    (`C.Elab.seqS`): the statement alone when nothing follows, a sequence
+    otherwise. -/
+def seqS (a b : A2.Stmt) : A2.Stmt :=
+  match b with
+  | .skip => a
+  | _ => .seq a b
+
+/-- A run of a call's statement to its end is a run of it with what
+    follows, up to what follows. -/
+theorem Run.withRest {P : A2.Prog} {m m' : A2.Mem} {a b : A2.Stmt}
+    (h : Run P m a (.ok m' .skip)) : Run P m (seqS a b) (.ok m' b) := by
+  cases b <;> first | exact h | exact (h.seqL.trans (.one .seqSkip))
+
 /-- The model of a library operation refines the A2 form of a call to it.
 
     `form a` is the A2 statement the translation writes for a call with the

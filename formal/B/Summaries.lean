@@ -54,8 +54,9 @@ This file:
      call's own statement: what the translation writes around it is not in
      it (the read of a text operand that is no literal, before
      `string_from` and after `string_push_str`; the statements that build
-     `chan_new__`'s operand), and when nothing follows the call the
-     translation writes the statement without the sequence.
+     `chan_new__`'s operand).  `seqS a rest` is the translation's own
+     (`C.Elab.seqS`): the statement `a` alone when nothing follows, the
+     sequence otherwise, and a refinement covers both.
      A refinement is of a call that returns: the models count in natural
      numbers, and the runtime's panic when a size does not fit is in
      neither the model nor the A2 form.
@@ -196,7 +197,7 @@ theorem vec_new_refines : Refines vecNewForm vecNewPre vecNewOp vecNewPost := by
   · exact ⟨⟨rfl, Nat.le_refl 0, by simp [vecNew]⟩, (hs.fresh (by omega)).symm, hs.fresh (Nat.le_refl _),
       by omega⟩
 
-def vecPushForm (a : Operands) : A2.Stmt := .seq (.push a.v a.e) a.rest
+def vecPushForm (a : Operands) : A2.Stmt := seqS (.push a.v a.e) a.rest
 
 def vecPushPre (a : Operands) (m : A2.Mem) (s : VecSt × A2.Val) : Prop :=
   ∃ m1, A2.TakeVal m a.e s.2 m1 ∧
@@ -239,7 +240,7 @@ theorem vec_push_refines : Refines vecPushForm vecPushPre vecPushOp vecPushPost 
   have hcm : m.alloc s.1.c = true := hal ▸ hc
   rcases hbuf with ⟨hd', hl, hn', _⟩ | ⟨hd', hn', hl⟩
   · -- in place
-    refine ⟨(h', v'), _, he, .more (.seqL (.push ht hv hc hd)) (.one .seqSkip), ⟨m1, ht, Or.inl ⟨rfl, s.1.ψ, ?_, ?_, fun _ _ => rfl⟩⟩, hfr⟩
+    refine ⟨(h', v'), _, he, Run.withRest (.one (.push ht hv hc hd)), ⟨m1, ht, Or.inl ⟨rfl, s.1.ψ, ?_, ?_, fun _ _ => rfl⟩⟩, hfr⟩
     · exact ⟨hs.inj, fun i b e => by rw [hl]; exact hs.live i b e, fun b hb => hs.onto b (hl ▸ hb),
         fun i b e => ⟨(hs.low i b e).1, by rw [hn']; exact (hs.low i b e).2⟩, hs.below⟩
     · exact ⟨hr', hd'.trans hdat, hpc, hcd⟩
@@ -248,7 +249,7 @@ theorem vec_push_refines : Refines vecPushForm vecPushPre vecPushOp vecPushPost 
       -- the first buffer
       have hnone : s.1.rv.data = none := hdat.trans hpsi
       rw [hnone] at hl
-      refine ⟨(h', v'), _, he, .more (.seqL (.push ht hv hc hd)) (.one .seqSkip),
+      refine ⟨(h', v'), _, he, Run.withRest (.one (.push ht hv hc hd)),
         ⟨m1, ht, Or.inl ⟨rfl, upd s.1.ψ s.1.d (some s.1.h.nid), hs.allocB hdm hpsi hl hn', ?_, ?_⟩⟩, hfr⟩
       · refine ⟨hr', by simp [upd, hd'], ?_, hcd⟩
         simp only [upd]; rw [ite_eq_right hcd]; exact hpc
@@ -259,7 +260,7 @@ theorem vec_push_refines : Refines vecPushForm vecPushPre vecPushOp vecPushPost 
       rw [hsome] at hl
       have hstep : A2.Step P m (.push a.v a.e) _ := .pushRealloc ht hv hc hd
       rw [hal, hnid] at hstep
-      refine ⟨(h', v'), _, he, .more (.seqL hstep) (.one .seqSkip),
+      refine ⟨(h', v'), _, he, Run.withRest (.one hstep),
         ⟨m1, ht, Or.inr ⟨by rw [hal, hnid], upd s.1.ψ m.nid (some s.1.h.nid), hs.realloc hpsi hl hn', ?_, ?_⟩⟩, hfr⟩
       · have hcn : s.1.c ≠ m.nid := by have := hs.below _ hcm; omega
         refine ⟨hr', by simp [upd, hd'], ?_, hcn⟩
@@ -391,7 +392,7 @@ private theorem vrel_keep {ψ : Nat → Option Nat} {alloc : Nat → Bool} {nid 
     have hlb : h'.live b = true := by rw [← hs'.live d b (hdat ▸ e)]; exact hd
     exact ⟨hlb, by rw [hz]; exact hrep.2.1, fun i hi => by rw [hc]; exact hrep.2.2 i hi⟩
 
-def vecFreeForm (a : Operands) : A2.Stmt := .seq (.free a.v) a.rest
+def vecFreeForm (a : Operands) : A2.Stmt := seqS (.free a.v) a.rest
 
 def vecFreePre (a : Operands) (m : A2.Mem) (s : VecSt) : Prop :=
   m.st a.v = some ⟨true, some (.node s.t s.c s.d s.es)⟩ ∧
@@ -427,13 +428,13 @@ theorem vec_free_refines : Refines vecFreeForm vecFreePre vecFreeOp vecFreePost 
       cases s.ψ s.d <;> rfl
     obtain ⟨h', hdv, hs', _, _⟩ := dropVals_freesL hs1 hrest
     exact ⟨h', _, by simp [vecFreeOp, hfree, hdv],
-      .more (.seqL (.free hv (.node hc hd hrest))) (.one .seqSkip), a', .node hc hd hrest, rfl, hs'⟩
+      Run.withRest (.one (.free hv (.node hc hd hrest))), a', .node hc hd hrest, rfl, hs'⟩
 
 /-- A change of a `Vec` through a borrow, as the translation writes it
     (`C.Elab.editS`): `b` is bound to a handle to the node, the edit runs
     through it, and `b`'s scope ends. -/
 def editForm (e : A2.Edit) (a : Operands) : A2.Stmt :=
-  .seq (.letv a.b (.borrow a.v) (.edit true a.b e)) a.rest
+  seqS (.letv a.b (.borrow a.v) (.edit true a.b e)) a.rest
 
 /-- The run of `editForm`: the binding, the edit's step (given, from the
     store with `b` bound, to `Ma` with the slot `o` owning `T'`), the
@@ -449,8 +450,8 @@ private theorem edit_borrow_run {P : A2.Prog} {a : Operands} {m Ma : A2.Mem} {e 
       (.ok { Ma with st := A2.upd m.st o (some ⟨true, some T'⟩) } a.rest) := by
   have hend := A2.Step.scopeSkip (P := P) (m := Ma.set o ⟨true, some T'⟩) (x := a.b)
     (sl := ⟨false, some (.href c)⟩) (by simp [A2.Mem.set, A2.upd, hst, Ne.symm hob]) .borrowed
-  have hall := (Run.more (.letv hb hbor) (Run.trans (Run.scopeIn (.one hstep)) (.one hend))).seqL
-    (b := a.rest) |>.trans (.one .seqSkip)
+  have hall := (Run.more (.letv hb hbor) (Run.trans (Run.scopeIn (.one hstep)) (.one hend))).withRest
+    (b := a.rest)
   refine cast ?_ hall
   congr 2
   obtain ⟨al, ni, nv, st, bl, gl, tk⟩ := Ma
@@ -556,7 +557,7 @@ buffer address may change (`editPushRealloc`); the truncation drops the
 number again.  The form runs eight steps of its own. -/
 
 def vecRegrowForm (a : Operands) : A2.Stmt :=
-  .seq (.letv a.b (.borrow a.v) (.letv a.k (.expr (.len a.b))
+  seqS (.letv a.b (.borrow a.v) (.letv a.k (.expr (.len a.b))
     (.seq (.edit true a.b (.push a.c)) (.edit true a.b (.trunc (.var a.k)))))) a.rest
 
 /-- What the form asks of the store: `b` and `k` are fresh, the borrow of
@@ -659,7 +660,7 @@ private theorem regrow_tail {P : A2.Prog} {a : Operands} {m Ma : A2.Mem} {t : A2
   have hbend := hlet.scopeIn (x := a.b) |>.trans (.one (.scopeSkip
     (sl := ⟨false, some (.href c)⟩)
     (by simp [A2.Mem.set, A2.Mem.remove, A2.upd, hst, Ne.symm hob, hbk]) .borrowed))
-  have hall := (Run.more (.letv hb hbor) hbend).seqL (b := a.rest) |>.trans (.one .seqSkip)
+  have hall := (Run.more (.letv hb hbor) hbend).withRest (b := a.rest)
   -- the store it ends in
   refine cast ?_ hall
   congr 2
@@ -1619,7 +1620,7 @@ theorem string_push_str_refines :
     · rw [hd'']; simp [upd]
     · simp only [upd]; rw [ite_eq_right hcn]; exact hpc
 
-def stringFreeForm (a : Operands) : A2.Stmt := .seq (.free a.s) a.rest
+def stringFreeForm (a : Operands) : A2.Stmt := seqS (.free a.s) a.rest
 
 def stringFreePre (a : Operands) (m : A2.Mem) (s : StrSt) : Prop :=
   m.st a.s = some ⟨true, some (.node s.t s.c s.d s.es)⟩ ∧ (∀ e ∈ s.es, ∃ n, e = A2.Val.int n) ∧
@@ -1653,7 +1654,7 @@ theorem string_free_refines : Refines stringFreeForm stringFreePre stringFreeOp 
   have hpsi : s.ψ s.d = some d0 := hdat.symm.trans hd0
   have hfrees : A2.Frees m.alloc (.node s.t s.c s.d s.es) (A2.upd (A2.upd m.alloc s.c false) s.d false) :=
     .node hac (by simp only [A2.upd]; rw [ite_eq_right (Ne.symm hcd)]; exact had) (freesL_ints hints)
-  refine ⟨h', _, he, .more (.seqL (.free hv hfrees)) (.one .seqSkip), rfl, ⟨?_, fun b hb => ?_⟩, hnone⟩
+  refine ⟨h', _, he, Run.withRest (.one (.free hv hfrees)), rfl, ⟨?_, fun b hb => ?_⟩, hnone⟩
   · exact (hs.1.freeA hpc).freeB hpsi (mask_free hl) hn
   · show b < h'.nid
     rw [hn]; exact hs.2 b hb
@@ -2089,21 +2090,21 @@ def summaryTable : List SummaryRow := [
   -- Vec (9 proved)
   ⟨"vec_new__", true, "(.letv x (.new T) rest)", "B.vec_new_refines", .proved,
     "stdlib/core/vec.nu: empty RVec (data=none, len=0, cap=0)", .proved (.of vec_new_refines)⟩,
-  ⟨"vec_push__", true, "(.seq (.push v e) rest)", "B.vec_push_refines", .proved,
+  ⟨"vec_push__", true, "(seqS (.push v e) rest)", "B.vec_push_refines", .proved,
     "stdlib/core/vec.nu: push in place, first buffer, or realloc", .proved (.of vec_push_refines)⟩,
   ⟨"vec_len__", true, "(.letv x (.expr (.len v)) rest)", "B.vec_len_refines", .proved,
     "stdlib/core/vec.nu: reads live length, heap unchanged", .proved (.of vec_len_refines)⟩,
   ⟨"vec_at__", true, "(.letv x (.at v i) rest)", "B.vec_at_refines", .proved,
     "stdlib/core/vec.nu: live in-bounds element read, heap unchanged", .proved (.of vec_at_refines)⟩,
-  ⟨"vec_free__", true, "(.seq (.free v) rest)", "B.vec_free_refines", .proved,
+  ⟨"vec_free__", true, "(seqS (.free v) rest)", "B.vec_free_refines", .proved,
     "stdlib/core/vec.nu: frees buffer once; double free refused", .proved (.of vec_free_refines)⟩,
-  ⟨"vec_clear__", true, "(.seq (.letv b (.borrow v) (.edit true b (.trunc (.lit 0)))) rest)", "B.vec_clear_refines", .proved,
+  ⟨"vec_clear__", true, "(seqS (.letv b (.borrow v) (.edit true b (.trunc (.lit 0)))) rest)", "B.vec_clear_refines", .proved,
     "stdlib/core/vec.nu: truncate to 0, drops elements once", .proved (.of vec_clear_refines)⟩,
-  ⟨"vec_truncate__", true, "(.seq (.letv b (.borrow v) (.edit true b (.trunc i))) rest)", "B.vec_truncate_refines", .proved,
+  ⟨"vec_truncate__", true, "(seqS (.letv b (.borrow v) (.edit true b (.trunc i))) rest)", "B.vec_truncate_refines", .proved,
     "stdlib/core/vec.nu: truncate to n, drops tail once", .proved (.of vec_truncate_refines)⟩,
-  ⟨"vec_reserve__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_reserve_refines", .proved,
+  ⟨"vec_reserve__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_reserve_refines", .proved,
     "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates to len+n (the size checks' panic is not in the model)", .proved (.of vec_reserve_refines)⟩,
-  ⟨"vec_shrink_to_fit__", true, "(.seq (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
+  ⟨"vec_shrink_to_fit__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len", .proved (.of vec_shrink_to_fit_refines)⟩,
   -- Slice (2 proved)
   ⟨"slice_from_vec__", true, "(.letv x (.view v) rest)", "B.slice_from_vec_refines", .proved,
@@ -2117,9 +2118,9 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu: live NUL-terminated byte view, heap unchanged", .proved (.of string_data_refines)⟩,
   ⟨"string_len", false, "(.letv x (.expr (.len s)) rest)", "B.string_len_refines", .proved,
     "stdlib/core/string.nu: reads the length field, heap unchanged (the number A2 binds is its own)", .proved (.of string_len_refines)⟩,
-  ⟨"string_push_str", false, "(.seq (.letv b (.borrow v) (.edit true b (.push c))) rest)", "B.string_push_str_refines", .proved,
+  ⟨"string_push_str", false, "(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)", "B.string_push_str_refines", .proved,
     "stdlib/core/string.nu: appends distinct source bytes, preserves NUL, at most one realloc (a source that is no literal is read by a statement after this one)", .proved (.of string_push_str_refines)⟩,
-  ⟨"string_free", false, "(.seq (.free s) rest)", "B.string_free_refines", .proved,
+  ⟨"string_free", false, "(seqS (.free s) rest)", "B.string_free_refines", .proved,
     "stdlib/core/string.nu: frees buffer once; double free refused", .proved (.of string_free_refines)⟩,
   -- Channel (6 proved)
   ⟨"chan_new__", true, "(.letv x (.lockNew (.prod (.vec T) .int) p) rest)", "B.chan_new_refines", .proved,

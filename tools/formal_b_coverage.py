@@ -12,7 +12,10 @@ model in formal/B/*.lean names.
     and stdlib/std; or when a formal/B/*.lean file cites it by its path
     (`stdlib/std/channel.nu`: a model of code that is built on raw code
     elsewhere).
-  * A function is one `@ name ...` definition at the start of a line.
+  * A function is one `@ name ...` definition at the start of a line,
+    behind its modifiers if it has any (`unsafe @ name`, `inline @ name`,
+    `raw`, `pub`, `simd`). A method inside a trait implementation's braces
+    is not listed by itself.
   * A function is *named* when its name occurs as a whole word in a
     formal/B/*.lean file (or as the prefix of a generic's instances,
     `vec_push__`). That is a model mentioning the function: its
@@ -39,7 +42,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "formal" / "B" / "COVERAGE.md"
 RAW = re.compile(r"\bunsafe\b|\bnurl_alloc\b|\bnurl_realloc\b|\bnurl_free\b")
-FN = re.compile(r"^@ ([A-Za-z_][A-Za-z0-9_]*)", re.M)
+# a definition at the start of a line, behind any of the declaration's
+# modifiers (`unsafe @ mem_replace`, `unsafe inline @ raw_block`, `pub @ f`)
+FN = re.compile(r"^(?:(?:inline|raw|unsafe|pub|simd)[ \t]+)*@ ([A-Za-z_][A-Za-z0-9_]*)", re.M)
 
 
 def strip_comments(src: str) -> str:

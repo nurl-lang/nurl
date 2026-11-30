@@ -56,7 +56,9 @@ example :
 -- A `model` row names a theorem of `B/Summaries.lean` about its model; what
 -- that theorem says is less than a refinement, which is why the row is
 -- `model`.
-open Lean Elab Command Term Meta in
+-- (`B` is open for the forms' `seqS`, the translation's sequence: `B.seqS`,
+-- which is `C.Elab.seqS`, below)
+open Lean Elab Command Term Meta B in
 run_cmd liftTermElabM do
   let env ← getEnv
   let strOf (e : Expr) : MetaM String := do
@@ -130,3 +132,7 @@ run_cmd liftTermElabM do
   unless l.isAppOfArity ``List.nil 1 do
     throwError "B.summaryTable: not a list of rows: {l}"
   logInfo m!"formal summaries: {proved} proved rows hold a refinement of the form they show, by the theorem they name; {model} model, {assumed} assumed"
+
+-- The forms' `seqS` is the translation's: a call's statement alone when
+-- nothing follows it, the sequence otherwise.
+example : ∀ a b : A2.Stmt, B.seqS a b = C.Elab.seqS a b := fun a b => by cases b <;> rfl
