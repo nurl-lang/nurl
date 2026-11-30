@@ -111,21 +111,21 @@ $ `stdlib/core/box.nu`
 }
 
 // __set_grow: rehash into a buffer with `target_cap` (rounded up to a
-// power of two ≥ 8 ≥ target). Tombstones drop during rehash. The keys
-// move bitwise into the new buffer; the old ones are released after.
+// power of two ≥ 8 ≥ target). Tombstones drop during rehash. The keys are
+// copied bitwise into new buffers held by this frame, and the set takes
+// them only once every key is in, as __map_grow does: whenever `hash_fn`
+// runs (and may panic under a `recover`) the set is the set it was
+// (AGORA-1063). The old buffers are released last.
 @ __set_grow [E] * SetCtl c i target_cap ( @ i E ) hash_fn → v {
     : i old_cap . c cap
     : i new_cap ( alloc_grow_pow2 old_cap target_cap 8 )
-    : RawBlock okb ( mem_replace [RawBlock] . c keys ( raw_block_zero ( alloc_size Z E new_cap ) ) )
-    : RawBlock osb ( mem_replace [RawBlock] . c states ( raw_block_zero ( alloc_size 8 new_cap ) ) )
-    = . c cap new_cap
-    = . c len 0
-    = . c tomb 0
-    : *E old_keys # *E ( raw_block_ptr okb )
-    : *i old_states # *i ( raw_block_ptr osb )
+    : RawBlock nkb ( raw_block_zero ( alloc_size Z E new_cap ) )
+    : RawBlock nsb ( raw_block_zero ( alloc_size 8 new_cap ) )
+    : *E old_keys # *E ( raw_block_ptr . c keys )
+    : *i old_states # *i ( raw_block_ptr . c states )
     : i mask - new_cap 1
-    : *E new_keys # *E ( raw_block_ptr . c keys )
-    : *i new_states # *i ( raw_block_ptr . c states )
+    : *E new_keys # *E ( raw_block_ptr nkb )
+    : *i new_states # *i ( raw_block_ptr nsb )
     : ~ i new_len 0
     : ~ i i 0
     ~ < i old_cap {
@@ -142,7 +142,12 @@ $ `stdlib/core/box.nu`
         } {}
         = i + i 1
     }
+    // Commit: no call from here on.
+    : RawBlock okb ( mem_replace [RawBlock] . c keys nkb )
+    : RawBlock osb ( mem_replace [RawBlock] . c states nsb )
+    = . c cap new_cap
     = . c len new_len
+    = . c tomb 0
 }
 
 @ __set_ctl_new → ( Box SetCtl ) {
@@ -355,17 +360,28 @@ $ `stdlib/core/box.nu`
         : *i sstates # *i ( raw_block_ptr . sc states )
         : *E dkeys # *E ( raw_block_ptr . dc keys )
         : *i dstates # *i ( raw_block_ptr . dc states )
+        // A copy may run a library handle's own `_clone`, which may panic
+        // under a `recover`: a slot's state — what the copy's drop reads —
+        // is written, and counted, only once its element is stored, so a
+        // panic leaves a copy holding exactly the elements it counts
+        // (AGORA-1063, as HashMap_clone).
         : ~ i i 0
         ~ < i cap {
-            = . dstates i . sstates i
-            ? == . sstates i 1 {
+            : i sv . sstates i
+            ? == sv 1 {
                 : E e . skeys i
-                = . dkeys i ( mem_dup e )
-            } {}
+                : E ce ( mem_dup e )
+                = . dkeys i ce
+                = . dstates i sv
+                = . dc len + . dc len 1
+            } {
+                ? == sv 2 {
+                    = . dstates i sv
+                    = . dc tomb + . dc tomb 1
+                } {}
+            }
             = i + i 1
         }
-        = . dc len . sc len
-        = . dc tomb . sc tomb
     } {}
     ^ out
 }
