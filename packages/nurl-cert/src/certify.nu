@@ -1213,7 +1213,9 @@ open A2 C
 // is between the two renames; a certify that finds `<out>.old` and no
 // `<out>` puts the old bundle back first.
 @ cert_certify CertOpts o → i {
-    : String fin ( __ct_strip_slash ( string_data . o out ) )
+    // (`.` parts dropped too: `prog.cert/.` is prog.cert, and its siblings
+    // must not be `prog.cert/..new`)
+    : String fin ( __ct_strip_slash ( string_data ( nc_drop_dots ( string_data . o out ) ) ) )
     : String stage ( string_clone fin )
     ( string_push_str stage `.new` )
     : String old ( string_clone fin )
@@ -1246,7 +1248,9 @@ open A2 C
     // Lean could not run, while there is a bundle to keep: its `error`
     // says nothing about the program.
     : b had == 2 ( nurl_path_type ( string_data fin ) )
-    ? | ! written & env_failed had {
+    // (a bundle to keep: one with a manifest, not an empty directory)
+    : b had_bundle & had ( file_exists ( string_data ( nc_join ( string_data fin ) `manifest.json` ) ) )
+    ? | ! written & env_failed had_bundle {
         ?? ( dir_remove_all ( string_data stage ) ) { T _ → {} F _ → {} }
         ^ rc
     } {}
