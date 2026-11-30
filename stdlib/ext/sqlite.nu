@@ -93,6 +93,10 @@ $ `stdlib/core/box.nu`
 
 & `sqlite3` @ sqlite3_close_v2 *u db → i
 
+& `sqlite3` @ sqlite3_get_autocommit *u db → i32
+
+& `sqlite3` @ sqlite3_next_stmt *u db *u stmt → *u
+
 & `sqlite3` @ sqlite3_busy_timeout *u db i ms → i
 
 & `sqlite3` @ sqlite3_exec *u db in s sql *u cb *u data *u out_err → i
@@ -245,7 +249,9 @@ $ `stdlib/core/box.nu`
 // A connection's state: the sqlite3*, the last result code, a copy of the
 // last error message, and the authorizer libsqlite calls (the handle's own
 // copy, so its env outlives every call).
-: DbState { * u db i rc String errmsg ? ( @ i i s s s s ) auth }
+// `pool`: the file a pooled connection goes back to (sqlite_open_pooled);
+// '' for every other connection.
+: DbState { * u db i rc String errmsg ? ( @ i i s s s s ) auth String pool }
 
 : StmtState { * u stmt i rc }
 
@@ -327,7 +333,7 @@ $ `stdlib/core/box.nu`
     : i rc ( sqlite3_open_v2 path out flags # s 0 )
     // A failed open may still hand back a connection: the handle closes
     // it when it goes, on the error path too.
-    : Database d @ Database { ( box_new [DbState] @ DbState { out rc ( string_new ) @ ?( @ i i s s s s ) { F } } ) }
+    : Database d @ Database { ( box_new [DbState] @ DbState { out rc ( string_new ) @ ?( @ i i s s s s ) { F } ( string_new ) } ) }
     ? != rc SQLITE_OK { ^ @ !Database SqliteErr { F ( __sqlite_err_of rc ) } } {}
     // Surface extended result codes (e.g. CONSTRAINT_UNIQUE vs
     // CONSTRAINT_FOREIGNKEY) on every error from this connection.
@@ -796,7 +802,121 @@ $ `stdlib/core/box.nu`
 
 % Drop Database {
     @ drop Database db → v {
-        ( sqlite_close db )
+        ? ( __sqlite_pool_return db ) {} { ( sqlite_close db ) }
+    }
+}
+
+// ── Pooled connections (sqlite_open_pooled) ─────────────────────────────
+//
+// Opening a connection is not cheap: SQLite maps the WAL index and, at the
+// first statement, reads and parses the whole schema again. A server that
+// opens one per request spends most of a read-only request there (agora:
+// 78 % of a `whoami`, AGORA-1093). `sqlite_open_pooled` keeps them: the
+// handle it gives is an ordinary Database, but its drop hands the
+// connection back to a pool of the file's idle connections instead of
+// closing it, and the next open of the file takes one from there.
+//
+// Why a pooled connection may serve another thread later, though Database
+// is NotSend: it is opened with SQLITE_OPEN_FULLMUTEX (SQLite's serialized
+// mode, every call under the connection's own mutex), and it is in exactly
+// one place at a time — the pool, or one Database a caller holds — so no
+// two threads ever use it at once. The type system never sees it cross:
+// each take builds a new Database on the taking thread. A connection goes
+// back only when nothing of the last user is left on it: no transaction
+// open (autocommit), no statement alive, no authorizer (its closure was the
+// caller's). Anything else is closed as before. At most
+// SQLITE_POOL_PER_FILE idle connections are kept per file and
+// SQLITE_POOL_TOTAL in all: a server with a file per tenant would
+// otherwise keep one more for every file it ever opened. Past the total,
+// the oldest idle connection is closed.
+//
+// A connection is kept under the file it has open, not under a name:
+// the absolute path (SQLite resolves a relative name against the current
+// directory, so the same name after a chdir is another file) and the
+// file's device and inode (a file renamed over the path, or a symlink
+// retargeted, is another file under the same name). An open takes only a
+// connection to the file its name means at that moment. (Windows has no
+// inode in stat, 0; a file a connection holds open cannot be replaced
+// there.)
+
+: i SQLITE_POOL_PER_FILE 16
+
+: i SQLITE_POOL_TOTAL 64
+
+// The pool itself is the runtime's (runtime_core.c, "Idle SQLite
+// connections"): a table of opaque pointers under its own guard, and the
+// key of a file (its absolute path, device and inode). Kept there so that
+// a program using sqlite imports no thread, file or environment module
+// for it.
+& `c` @ nurl_dbpool_abs in s path → sink s
+
+& `c` @ nurl_dbpool_key in s abs → sink s
+
+& `c` @ nurl_dbpool_take in s key → *u
+
+& `c` @ nurl_dbpool_put in s key *u db i per_file i total inout *u evicted → i
+
+& `c` @ nurl_dbpool_pop → *u
+
+// A pooled handle's drop: its connection back into the pool when nothing
+// of this user is left on it (see above). F: close it instead.
+@ __sqlite_pool_return Database db → b {
+    : *DbState h ( __db_state db )
+    ? == # i h 0 { ^ F } {}
+    ? | == 0 ( string_len . h pool ) == # i . h db 0 { ^ F } {}
+    ?? . h auth { T _a → { ^ F } F → {} }
+    ? == # i ( sqlite3_get_autocommit . h db ) 0 { ^ F } {}
+    ? != # i ( sqlite3_next_stmt . h db # *u 0 ) 0 { ^ F } {}
+    : ~ * u evicted # *u 0
+    : i kept ( nurl_dbpool_put ( string_data . h pool ) . h db SQLITE_POOL_PER_FILE SQLITE_POOL_TOTAL evicted )
+    // (The oldest idle connection, when it made room: closed here, out of
+    // the pool's guard.)
+    ? != # i evicted 0 { : i _rc ( sqlite3_close_v2 evicted ) } {}
+    ? == kept 0 { ^ F } {}
+    = . h db # *u 0
+    ^ T
+}
+
+// A connection to `path` (read/write, created if missing): an idle pooled
+// one when there is one, else a new one in serialized mode. It goes back
+// to the pool when the handle goes (see above). Settings made on it
+// (busy_timeout, PRAGMAs) stay with it. `:memory:` (and '') is a new,
+// private database at every open, so it is never pooled: pooling would
+// hand one caller's data to the next.
+@ sqlite_open_pooled s path → !Database SqliteErr {
+    ? | == 0 ( nurl_str_len path ) != 0 ( nurl_str_eq path `:memory:` ) { ^ ( sqlite_open path ) } {}
+    : s abs ( nurl_dbpool_abs path )
+    ? == 0 ( nurl_str_len abs ) { ^ ( sqlite_open path ) } {}
+    // (An idle connection only to the file the name means now.)
+    : s before ( nurl_dbpool_key abs )
+    ? > ( nurl_str_len before ) 0 {
+        : *u got ( nurl_dbpool_take before )
+        ? != # i got 0 {
+            ^ @ !Database SqliteErr { T @ Database { ( box_new [DbState] @ DbState { got SQLITE_OK ( string_new ) @ ?( @ i i s s s s ) { F } ( string_from before ) } ) } }
+        } {}
+    } {}
+    ?? ( sqlite_open_v2 abs | | SQLITE_OPEN_READWRITE SQLITE_OPEN_CREATE SQLITE_OPEN_FULLMUTEX ) {
+        F e → { ^ @ !Database SqliteErr { F e } }
+        T d → {
+            // Kept under the file it opened only when that is verified: the
+            // name meant the same file before the open and after it. A file
+            // this open made, or one replaced in between, is not pooled (an
+            // open after this one finds it there and is).
+            : s after ( nurl_dbpool_key abs )
+            : *DbState h ( __db_state d )
+            ? & > ( nurl_str_len before ) 0 != 0 ( nurl_str_eq before after ) { = . h pool ( string_from after ) } {}
+            ^ @ !Database SqliteErr { T d }
+        }
+    }
+}
+
+// Close every idle pooled connection (a server that stops: each closes
+// cleanly, its WAL checkpointed). Connections in use go back as usual.
+@ sqlite_pool_close_all → v {
+    : ~ * u db ( nurl_dbpool_pop )
+    ~ != # i db 0 {
+        : i _rc ( sqlite3_close_v2 db )
+        = db ( nurl_dbpool_pop )
     }
 }
 

@@ -10467,9 +10467,10 @@ long long nurl_atomic_i64_dec_fetch(void *p) {
  * else holds a reference that could share or release concurrently — so the
  * release may skip the locked read-modify-write. _share returns p's count
  * before the share; _release returns 1 when the caller was the last owner
- * and must free. A count read as 1 was written by this thread or published
- * to it with the reference itself (acquire), so freeing then is ordered
- * after every other owner's last access, as with the atomic decrement.
+ * and must free. The load is seq_cst, as every access to a count is, so the
+ * runs of this code are the interleavings of its instructions, and for
+ * every one of them an owner that reads 1 is the only holder
+ * (formal/B/ArcSteps.lean, `rc_sole`).
  *
  * A share takes no such shortcut: it is asked of a borrow as often as of
  * an owner (a handle cloned out of a shared Arc's payload, a Mutex a struct
@@ -10489,22 +10490,53 @@ long long nurl_rc_share(void *p) {
 long long nurl_rc_release(void *p) {
     if (!p) return 0;
     long long *c = (long long *)p;
+    /* (the builtin on every target, Windows too: a seq_cst load is a plain
+     * load instruction, where a volatile read is ordered by nothing) */
+    if (__atomic_load_n(c, __ATOMIC_SEQ_CST) == 1) return 1;
 #ifdef _WIN32
-    if (*(volatile long long *)c == 1) { MemoryBarrier(); return 1; }
     return (long long)InterlockedExchangeAdd64((volatile LONG64*)c, -1) == 1;
 #else
-    if (__atomic_load_n(c, __ATOMIC_ACQUIRE) == 1) return 1;
     return __atomic_sub_fetch(c, 1, __ATOMIC_SEQ_CST) <= 0;
 #endif
 }
 
-/* The same for Arc's strong count (stdlib/std/arc.nu: [count][weak][…]),
- * where a Weak handle can raise the count without being an owner
- * (nurl_atomic_i64_inc_if_live). A weak count of 1 is the strong handles'
- * own share: no Weak exists, and only an owner could make one. Read
- * first, with acquire, it also orders after any upgrade an earlier Weak
- * made before letting go — so a strong count of 1 read after it is the
- * only owner, as for the rcbox counts above. */
+/* Arc's two words (stdlib/std/arc.nu: [count][weak][value]).
+ *
+ * `count` is the strong handles. `weak` is the Weak handles plus one held
+ * by the strong handles together, with one bit beside the number:
+ * NURL_ARC_MADE, "a Weak was made of this block, ever". arc_downgrade sets
+ * it in the same compare-and-swap that counts its Weak, and nothing
+ * clears it.
+ *
+ * That bit is what lets the last drop of a block skip the locked
+ * read-modify-writes. A releasing owner reads the count, then the weak
+ * word. A count of 1: it is the only strong handle now. A weak word of
+ * exactly 1 after that: no Weak was ever made, so none existed at the
+ * load of the count, none could upgrade since, and only an owner makes a
+ * Weak or another owner, which the reader alone is. Nothing can appear
+ * after the load of the weak word either: the block is its to free.
+ *
+ * Without the bit the two loads cannot say that, in either order
+ * (AGORA-1065). `weak` first, then the count: another owner downgrades and
+ * drops its strong handle between them, and both read 1 under a live
+ * Weak. The count first: a Weak upgrades and is dropped between them, and
+ * both read 1 under a live strong handle. In both the block was freed
+ * under a handle.
+ *
+ * Every access to the two words is one seq_cst operation, the loads too
+ * (the same instruction as an acquire load on x86-64 and AArch64), so the
+ * runs of this code are the interleavings of these operations. That is
+ * the machine formal/B/ArcSteps.lean proves: `arc_sole` for the two loads
+ * below, no access to a freed block, one drop, one free. */
+#define NURL_ARC_MADE 0x4000000000000000LL
+
+/* (the builtin on every target, Windows too: a seq_cst load is a plain
+ * load instruction there, where the Interlocked spelling of one is a
+ * locked compare-and-swap and a volatile read is ordered by nothing) */
+static inline long long nurl__arc_load(long long *c) {
+    return __atomic_load_n(c, __ATOMIC_SEQ_CST);
+}
+
 long long nurl_arc_share(void *p) {
     if (!p) return 0;
     long long *c = (long long *)p;
@@ -10518,18 +10550,56 @@ long long nurl_arc_share(void *p) {
 }
 
 /* 0: other owners remain. 1: the caller was the last strong owner — the
- * value goes, and the strong handles' weak share with it (nurl_rc_release
- * on the weak count). 2: it was the only owner and no Weak exists — the
- * value goes and the block is its to free outright. */
+ * value goes, and the strong handles' weak share with it
+ * (nurl_arc_weak_release). 2: it was the only owner and no Weak was ever
+ * made — the value goes and the block is its to free outright. */
 long long nurl_arc_release(void *p) {
     if (!p) return 0;
     long long *c = (long long *)p;
+    /* (the weak word is looked at first as well: a block a Weak was made of
+     * never takes the shortcut, and is then not asked for its count — a
+     * load of the count right behind this thread's own clone or upgrade
+     * waits for that locked write. The decision is the two loads after it.) */
+    if (nurl__arc_load(c + 1) == 1 && nurl__arc_load(c) == 1 && nurl__arc_load(c + 1) == 1) return 2;
 #ifdef _WIN32
-    if (*(volatile long long *)(c + 1) == 1 && *(volatile long long *)c == 1) { MemoryBarrier(); return 2; }
     return (long long)InterlockedExchangeAdd64((volatile LONG64*)c, -1) == 1;
 #else
-    if (__atomic_load_n(c + 1, __ATOMIC_ACQUIRE) == 1 && __atomic_load_n(c, __ATOMIC_ACQUIRE) == 1) return 2;
     return __atomic_sub_fetch(c, 1, __ATOMIC_SEQ_CST) <= 0;
+#endif
+}
+
+/* arc_downgrade: one more in `weak`, and the bit, in one compare-and-swap
+ * (a round that loses to another thread's change of the word tries again
+ * on what it found). */
+void nurl_arc_downgrade(void *p) {
+    if (!p) return;
+    long long *w = (long long *)p + 1;
+#ifdef _WIN32
+    LONG64 cur = InterlockedCompareExchange64((volatile LONG64*)w, 0, 0);
+    for (;;) {
+        LONG64 seen = InterlockedCompareExchange64((volatile LONG64*)w, (cur | NURL_ARC_MADE) + 1, cur);
+        if (seen == cur) return;
+        cur = seen;
+    }
+#else
+    long long cur = __atomic_load_n(w, __ATOMIC_SEQ_CST);
+    while (!__atomic_compare_exchange_n(w, &cur, (cur | NURL_ARC_MADE) + 1, 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+#endif
+}
+
+/* The strong handles' share of `weak`, or a Weak handle, goes: 1 for the
+ * last holder of the block, which frees it. A holder that reads the
+ * number as 1 is the only one left — no strong handle is (their share is
+ * the one it holds, or is gone), so nobody can make another. */
+long long nurl_arc_weak_release(void *p) {
+    if (!p) return 0;
+    long long *w = (long long *)p + 1;
+    if ((nurl__arc_load(w) & ~NURL_ARC_MADE) == 1) return 1;
+#ifdef _WIN32
+    return ((long long)InterlockedExchangeAdd64((volatile LONG64*)w, -1) & ~NURL_ARC_MADE) == 1;
+#else
+    return (__atomic_sub_fetch(w, 1, __ATOMIC_SEQ_CST) & ~NURL_ARC_MADE) <= 0;
 #endif
 }
 
@@ -10692,6 +10762,162 @@ long long nurl_is_inf(double x) { return isinf(x) ? 1 : 0; }
 #  include <unistd.h>      /* getcwd, chdir, setenv, unsetenv */
 #  include <dirent.h>      /* opendir, readdir, closedir */
 #endif
+
+/* ── Idle SQLite connections (stdlib/ext/sqlite.nu, sqlite_open_pooled) ──
+ *
+ * The pool of a process's idle connections, as opaque pointers: the
+ * runtime does not link sqlite and never calls it, so a connection
+ * evicted to make room is handed back for the library to close. Here
+ * rather than in NURL because the library would otherwise import the
+ * thread, file and environment modules into every program that uses
+ * sqlite (+77 % front-end instructions on a small one).
+ *
+ * A connection is kept under the file it has open: "<absolute path>\n
+ * <dev>:<ino>" (nurl_dbpool_key). An absolute path, because SQLite
+ * resolves a relative name against the current directory; the device and
+ * inode, because a file renamed over the path (or a symlink retargeted)
+ * is another file under the same name. Windows' stat has no inode (0):
+ * there a file a connection holds open cannot be replaced.
+ *
+ * One spin guard over the table: every operation is a scan of at most
+ * NURL_DBPOOL_MAX entries, with no call made while it is held. */
+#define NURL_DBPOOL_MAX 256
+static struct { char *key; void *db; } nurl__dbpool[NURL_DBPOOL_MAX];
+static int nurl__dbpool_n;
+static volatile int nurl__dbpool_spin;
+static void nurl__dbpool_lock(void) {
+    while (__sync_lock_test_and_set(&nurl__dbpool_spin, 1)) { /* spin */ }
+}
+static void nurl__dbpool_unlock(void) { __sync_lock_release(&nurl__dbpool_spin); }
+
+static int nurl__dbpool_abs_path(const char *p) {
+    if (!p || !*p) return 0;
+    if (p[0] == '/') return 1;
+#ifdef _WIN32
+    if (p[0] == '\\') return 1;
+    if (((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':') return 1;
+#endif
+    return 0;
+}
+
+/* `path` made absolute against the current directory now: the
+ * directory's bytes as they are, a '/' unless it ends in one, the name.
+ * "" when the directory cannot be read. Owned. */
+char *nurl_dbpool_abs(const char *path) {
+    if (!path) return nurl_strdup("");
+    if (nurl__dbpool_abs_path(path)) return nurl_strdup(path);
+    char cwd[4096];
+#ifdef _WIN32
+    if (!_getcwd(cwd, (int)sizeof cwd)) return nurl_strdup("");
+#else
+    if (!getcwd(cwd, sizeof cwd)) return nurl_strdup("");
+#endif
+    size_t a = strlen(cwd), b = strlen(path);
+    int sep = (a == 0 || cwd[a - 1] != '/');
+    char *out = (char *)malloc(a + (size_t)sep + b + 1);
+    memcpy(out, cwd, a);
+    if (sep) out[a] = '/';
+    memcpy(out + a + (size_t)sep, path, b + 1);
+    char *r = nurl_strdup(out);
+    free(out);
+    return r;
+}
+
+/* `v` in decimal at `out` (room for 21 bytes); its length. (No
+ * snprintf: the unikernel's libc has none.) */
+static int nurl__dbpool_dec(char *out, long long v) {
+    char t[24];
+    int n = 0, k = 0;
+    unsigned long long u = v < 0 ? 0ULL - (unsigned long long)v : (unsigned long long)v;
+    do { t[n++] = (char)('0' + (int)(u % 10)); u /= 10; } while (u);
+    if (v < 0) out[k++] = '-';
+    while (n) out[k++] = t[--n];
+    return k;
+}
+
+/* The key of the file at absolute path `abs` now: the path, a newline,
+ * its device and inode. "" when it cannot be stat'ed. Owned. */
+char *nurl_dbpool_key(const char *abs) {
+    struct stat st;
+    if (!abs || !*abs || stat(abs, &st) != 0) return nurl_strdup("");
+    char id[64];
+    int n = 0;
+    id[n++] = '\n';
+    n += nurl__dbpool_dec(id + n, (long long)st.st_dev);
+    id[n++] = ':';
+    n += nurl__dbpool_dec(id + n, (long long)st.st_ino);
+    id[n] = 0;
+    size_t a = strlen(abs);
+    char *out = (char *)malloc(a + (size_t)n + 1);
+    memcpy(out, abs, a);
+    memcpy(out + a, id, (size_t)n + 1);
+    char *r = nurl_strdup(out);
+    free(out);
+    return r;
+}
+
+/* An idle connection kept under `key`, taken out; NULL when none. */
+void *nurl_dbpool_take(const char *key) {
+    void *db = NULL;
+    if (!key || !*key) return NULL;
+    nurl__dbpool_lock();
+    for (int i = nurl__dbpool_n - 1; i >= 0; i--) {
+        if (strcmp(nurl__dbpool[i].key, key) == 0) {
+            db = nurl__dbpool[i].db;
+            free(nurl__dbpool[i].key);
+            for (int j = i; j + 1 < nurl__dbpool_n; j++) nurl__dbpool[j] = nurl__dbpool[j + 1];
+            nurl__dbpool_n--;
+            break;
+        }
+    }
+    nurl__dbpool_unlock();
+    return db;
+}
+
+/* Keep `db` under `key`: 1 kept, 0 not (the file has `per_file` idle
+ * already, or the key is ''). When the pool holds `total`, its oldest
+ * connection makes room and comes back in `*evicted` for the caller to
+ * close (NULL otherwise). */
+long long nurl_dbpool_put(const char *key, void *db, long long per_file, long long total, void **evicted) {
+    if (evicted) *evicted = NULL;
+    if (!key || !*key || !db) return 0;
+    if (total > NURL_DBPOOL_MAX) total = NURL_DBPOOL_MAX;
+    size_t kl = strlen(key);
+    char *k = (char *)malloc(kl + 1);
+    if (!k) return 0;
+    memcpy(k, key, kl + 1);
+    nurl__dbpool_lock();
+    long long have = 0;
+    for (int i = 0; i < nurl__dbpool_n; i++) if (strcmp(nurl__dbpool[i].key, key) == 0) have++;
+    if (have >= per_file || total <= 0) { nurl__dbpool_unlock(); free(k); return 0; }
+    char *old_key = NULL;
+    if (nurl__dbpool_n >= total) {
+        old_key = nurl__dbpool[0].key;
+        if (evicted) *evicted = nurl__dbpool[0].db;
+        for (int j = 0; j + 1 < nurl__dbpool_n; j++) nurl__dbpool[j] = nurl__dbpool[j + 1];
+        nurl__dbpool_n--;
+    }
+    nurl__dbpool[nurl__dbpool_n].key = k;
+    nurl__dbpool[nurl__dbpool_n].db = db;
+    nurl__dbpool_n++;
+    nurl__dbpool_unlock();
+    free(old_key);
+    return 1;
+}
+
+/* One idle connection out of the pool, whatever its file (the library
+ * closes them all with it); NULL when none is left. */
+void *nurl_dbpool_pop(void) {
+    void *db = NULL;
+    nurl__dbpool_lock();
+    if (nurl__dbpool_n > 0) {
+        nurl__dbpool_n--;
+        db = nurl__dbpool[nurl__dbpool_n].db;
+        free(nurl__dbpool[nurl__dbpool_n].key);
+    }
+    nurl__dbpool_unlock();
+    return db;
+}
 
 /* Is `opendir`/`readdir`/`closedir` REAL on this build?
  *
