@@ -14,7 +14,7 @@ into `w`, round after round. `elemE` puts what `w` holds into both the
 element's path and its held, the push appends both to what `w` holds, so
 the exact context triples the list every round: 3¹⁵ = 14,348,907 entries
 after 15 rounds, all `⟨0, .view⟩`. The checker drops the duplicates where a
-push makes them (`C.settleOutL2`, one `sub` step), so `w` holds that one
+push makes them (`C.settleOutT`, one `sub` step), so `w` holds that one
 dependency once after every round. A1's checker with joins (`checkS`,
 `C.settleOutL1`) does the same.
 -/
