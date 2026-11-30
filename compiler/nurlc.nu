@@ -99043,6 +99043,7 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
                 ( nurl_sym_def_module syms mangled ( nurl_str_cat `%` mangled ) )
                 ( nurl_sym_def_module syms ( nurl_str_cat mangled `__is_type` ) `1` )
                 ( nurl_sym_def_module syms ( nurl_str_cat mangled `__field_count` ) ( nurl_str_int fidx ) )
+                ? == fidx 0 { ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `tyal##%` mangled ) `1` ) } {}
                 // (An instance that holds itself by value: noted, and
                 // refused where a type names it — __byval_inst_die.)
                 ( nurl_sym_set g_fn_pos_syms `__bv_seen__` `` )
@@ -100257,8 +100258,10 @@ unsafe @ __ha_has_wide s t → b {
 // its own size, a pointer — `T*`, `ptr`, a function type — a word, a
 // vector its whole width (a v128 16, a v256 32, a v512 64), an array its
 // element's, a literal or a named struct (g_struct_ll; an option's
-// `optlay##` layout) its strictest field's. An enum is words. 8 for a
-// name nothing here lists.
+// `optlay##` layout) its strictest field's. An enum is words (its
+// declaration records 8), a struct with no fields 1 (recorded the same
+// way), a trait object two words. A name nothing here lists answers 8 and
+// sets g_tyalign_unknown: a guess, which mem_align_at_most refuses.
 @ __ty_align_walk s t → i {
     : ( Slice u ) tv ( slice_of_str t )
     : ~ i lo 0
@@ -100316,7 +100319,9 @@ unsafe @ __ha_has_wide s t → b {
         : ~ s rest ( nurl_sym_get g_struct_ll nm )
         ? == 0 ( nurl_str_len rest ) {
             : s lay ( nurl_sym_get2 g_impl_name_syms `optlay##` x )
-            ? == 0 ( nurl_str_len lay ) { = g_tyalign_unknown 1 ^ 8 } {}
+            // (a trait object's fat pointer, `%dyn.T`, is two words: its
+            // type is emitted at the module's end, after any body asks)
+            ? == 0 ( nurl_str_len lay ) { ? != 0 ( nurl_str_starts x `%dyn.` ) { ^ 8 } {} = g_tyalign_unknown 1 ^ 8 } {}
             ^ ( __ty_align ( nurl_llty lay ) )
         } {}
         : ~ i al 1
@@ -103708,6 +103713,8 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
     ( nurl_sym_def syms sname ( nurl_str_cat `%` sname ) )
     ( nurl_sym_def syms ( nurl_str_cat sname `__is_type` ) `1` )
     ( nurl_sym_def syms ( nurl_str_cat sname `__field_count` ) ( nurl_str_int fidx ) )
+    // (a struct with no fields has no g_struct_ll entry; its alignment is 1)
+    ? == fidx 0 { ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `tyal##%` sname ) `1` ) } {}
     ? __bv_ask { ( __byval_cycle_check lex syms sname fidx __bv_pos ) } {}
     // The stdlib String — one `ctl` handle — is compiler-dropped (docs/
     // MEMORY.md §7.6); a program's own type that happens to be called
@@ -114366,6 +114373,9 @@ unsafe @ __jpb_note i cg s up → v {
 
     // Register the enum type in symbol table
     ( nurl_sym_def syms ename ( nurl_str_cat `%` ename ) )
+    // Its layout is i64 words: aligned to 8, which __ty_align reads here
+    // (no g_struct_ll entry lists an enum's slots).
+    ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `tyal##%` ename ) `8` )
     ( nurl_sym_def syms ( nurl_str_cat ename `__is_type` ) `1` )
 
     // Auto-generate a recursive Drop that reclaims heap-boxed struct
