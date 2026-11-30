@@ -726,6 +726,46 @@ elements taken before, as `vec_remove` does (agora #490); the loop goes
 on. Storing `x` into another owner (`( vec_push [T] ys x )`, a struct
 literal) copies it and ends nothing.
 
+#### A loop that moves its elements out
+
+Handing the element to a call that takes it (a `sink`, `string_free`,
+`vec_free`), or a field of it, moves it out of the container: its slot is
+left empty, and an empty slot is no value. A later read of an `Rc`, a
+`Deque` or a `HashMap` element would go through a null block, and a push
+into an emptied `String` or `Vec` would store through a null pointer. So
+nothing may look at the container again, and the loop **takes over** what
+it iterates:
+
+- The container must be the function's own: a local it bound or a `sink`
+  parameter, whole or a field of it — or an enclosing loop's element, when
+  that loop took its own container over. For a borrowed or `inout`
+  parameter, a capture, a global, another binding's borrow or what a call
+  lent, the loop is refused where the element is moved out: the holder
+  would get it back with emptied elements.
+- Where the loop starts, every borrow of the container ends: a second
+  name, a view of an element, a closure that captured it.
+- Inside the loop only the loop itself looks at the container; a read of
+  it in the body is an error.
+- After the loop the container is moved. What is left of it is released
+  where its scope ends; giving it a new value (`= xs …`) makes it usable
+  again. A field of a struct is taken, as by a `sink` (§2.1): the struct
+  cannot be handed on whole until the field has a value again.
+
+```nurl expect-error="use of moved value 'xs'"
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: ( Vec String ) xs ( vec_new [String] )
+( vec_push [String] xs ( string_from `a heap string` ) )
+~ x xs { ( string_free x ) }            // the loop takes xs over
+~ y xs { ( string_push_str y `more` ) }  // error: use of moved value 'xs'
+```
+
+To keep the container, hand the call a copy of the element, `( mem_dup x
+)`. To empty a container the function does not own, make it the function's
+own first: take it as a `sink` parameter, or take a field with a sink and
+give the field a new value, and loop over what was taken.
+
 ### 2.6 Loop-carried moves
 
 A loop body runs more than once. A binding that existed before the loop
@@ -2876,7 +2916,9 @@ are dropped, moved and copied by the same rules:
   element that cannot be copied must be a fresh value.
 - **A loop element kept by a callee is copied.** `~ x t { ( vec_push
   keep x ) }` hands `keep` a copy and the element stays `t`'s; only a
-  callee that takes the element itself (a `sink`) empties its slot.
+  callee that takes the element itself (a `sink`) empties its slot, and
+  the loop then takes `t` over: nothing reads `t` again before it is
+  given a new value (§2.5).
 - **A handle's copy hook makes a value of its own.** A library handle's
   `S_clone` or `S_share` makes every copy of an `S`, so it may not hand
   back its argument or a part of it (`^ x`, `^ @ S { . x v }`): it

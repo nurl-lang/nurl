@@ -502,6 +502,14 @@ class FnCheck:
         # inside the arms)
         self.block_temps = set()
         self.fe_vars = set()     # the element bindings of `~ x xs` loops
+        # a `~` loop that moves its element out takes over what it iterates
+        # (MEMORY.md §7.6, AGORA-1073): the elements a consuming callee took,
+        # whole or a part; the container place each such loop took over; and
+        # the places of the loops whose last round is being walked, which no
+        # statement of the body may read
+        self.fe_moved = set()
+        self.fe_taken = {}
+        self.fe_reading = []
         self.cursor_slots = set()  # the `: ~ s` bindings born from a view
         self.own_slots = set()     # the `: ~ s` bindings born owning: a literal, a fresh value
         self.payload_bound = set()  # the bindings a `??` arm binds to a payload
@@ -1188,6 +1196,12 @@ class FnCheck:
         if av.own == "D":
             self.err(line, f"{name} is used after it was released")
             return NONE
+        for cv, cp in self.fe_reading:
+            # (what a loop that moves its elements out took over: only the
+            # loop looks at it while it runs, AGORA-1073)
+            if cv == vid and (prefix(cp, path) or prefix(path, cp)):
+                self.err(line, f"{self.pname((cv, cp))} is read inside the loop that moves its elements out")
+                return NONE
         if av.own == "U":
             return NONE
         if vid in self.stale_caps and av.held:
@@ -1678,6 +1692,26 @@ class FnCheck:
         return False
 
     def apply_call(self, st, rv, line, dest_vid=None):
+        """A call - and whether it moved a `~` loop's element out: one whose
+        binding is moved by it, or a part of which it took (AGORA-1073)."""
+        if self.fe_walking:
+            # (the element, or a part of it, handed to a parameter that takes
+            # it: taken out of its slot where its type owns a handle - any
+            # other value is handed over as a copy, MEMORY.md §7.6)
+            _, name, ops, _site = rv
+            sm = self.summary(name)
+            for k in sm["consumes"]:
+                if k < len(ops) and ops[k][0] == "v" and ops[k][1] in self.fe_walking:
+                    ty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
+                    if ty is not None and self.T.owns_handle(ty):
+                        x = ops[k][1]
+                        self.fe_moved.add(x)
+                        if x not in self.fe_taken:
+                            self.err(line, f"{self.vname(x)} is a loop's element, moved out of a container "
+                                           f"the loop did not take over")
+        return self.apply_call0(st, rv, line, dest_vid)
+
+    def apply_call0(self, st, rv, line, dest_vid=None):
         """A call; and after it, a `: ~` copy of a local that owns a struct
         or an enum outright, handed `inout` to a callee that gives it or a
         part of it a new value, is that value's owner: the local it copied
@@ -5558,12 +5592,63 @@ class FnCheck:
                 break
             head = nxt
         self.final = final
+        took = self._fe_take(head, vid, sop, walk, ln) if vid in self.fe_moved else None
+        if took is not None:
+            self.fe_reading.append(took)
         _, out = self._fe_round(head, s, vid, walk, elem_alias, src, body, ln, carry)
+        if took is not None:
+            self.fe_reading.pop()
         _, eb, ec = self.end_loops.pop()
         self.end_apply(ec)
         self.end_apply(eb)
         self.walking = outer
+        if took is not None and not out.bottom:
+            # the value the loop took over is moved - into the loop, which is
+            # gone: dead until it is given a new value; a part of a struct is
+            # taken, as by a consuming callee
+            cv, cp = took
+            if cp:
+                out.gone = out.gone | {(cv, tuple(cp))}
+            elif out.vals.get(cv) is not None and out.vals[cv].own not in ("M", "X", "D", "U"):
+                if cv in self.fe_walking:
+                    # (an enclosing loop's element: that loop moved it out)
+                    self.fe_moved.add(cv)
+                self.move_out(out, cv, ln)
+                out.vals[cv] = AV("M")
         return out
+
+    def _fe_take(self, head, vid, sop, walk, ln):
+        """The loop of element `vid` moves it out, or a part of it: it takes
+        over what it iterates, `sop`, which must be this function's own - a
+        local it bound or a `sink` parameter, whole or a field of it - or an
+        enclosing loop's element where that loop took its own container over.
+        Every borrow of it but the loop's own walk ends in `head`. The place
+        taken over, or None with the loop refused (AGORA-1073)."""
+        ok = False
+        if sop[0] == "v":
+            cv, cp = sop[1], tuple(sop[2])
+            cur = head.vals.get(cv)
+            if cv in self.fe_walking:
+                ok = cv in self.fe_taken
+                if not ok:
+                    # (it will be asked again once that loop is known to
+                    # move its element out: this loop moves a part of it)
+                    self.fe_moved.add(cv)
+            elif cv in self.pidx:
+                i = self.pidx[cv]
+                ok = (i >= self.ncap and self.fn.modes[i] == "sink"
+                      and cur is not None and cur.own in ("P", "O"))
+            else:
+                ok = (self.fn.vars[cv].kind == "local" and cur is not None and cur.own == "O")
+        if not ok:
+            self.err(ln, f"the loop moves {self.vname(vid)} out of a container this function does not own")
+            return None
+        self.fe_taken[vid] = (cv, cp)
+        dead = {l for l, (place, _) in self.loans.items()
+                if place[0] == cv and (prefix(cp, tuple(place[1])) or prefix(tuple(place[1]), cp))
+                and l not in walk and l not in self.walking}
+        head.dead = head.dead | dead
+        return (cv, cp)
 
     def _fe_round(self, head, s, vid, walk, elem_alias, src, body, ln, carry):
         self.loop_stack.append(([], []))
