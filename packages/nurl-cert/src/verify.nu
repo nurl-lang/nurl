@@ -408,6 +408,29 @@ $ `summaries.nu`
     `no Drops.lean, as the manifest records none` `` )
     // Phase D: re-run pure-NURL drop extraction on Program.ll + Program.core.
     : String core_d ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
+    // The unsafe rows a bundle must have, from Program.core and not from
+    // the ledger (AGORA-1068): the ledger's rows and the claims' premises
+    // are made again from the ledger's own count, so a bundle that lost an
+    // `unsafe-<n>` row and its premises together agreed with itself. Each
+    // `unsafe` function of the program's own in Program.core has its row.
+    // (An `unsafe % Send` and a foreign claim are no record of the core IR:
+    // those rows are still the report's alone, AGORA-1069.)
+    : ( Vec String ) ufns ( cert_unsafe_fns ( string_data core_d ) )
+    : ( Vec String ) uwhats ( __vf_unsafe_whats m )
+    : ~ String umiss ( string_new )
+    : ~ i ui 0
+    ~ < ui ( vec_len [String] ufns ) {
+        : String pre ( string_clone ( vec_at [String] ufns ui ) )
+        : ~ b found F
+        : ~ i uj 0
+        ~ < uj ( vec_len [String] uwhats ) {
+            ? ( string_starts_with ( vec_at [String] uwhats uj ) ( string_data pre ) ) { = found T } {}
+            = uj + uj 1
+        }
+        ? & ! found == 0 ( string_len umiss ) { = umiss ( string_clone pre ) } {}
+        = ui + ui 1
+    }
+    ( __vf_check t == 0 ( string_len umiss ) `every unsafe function of Program.core has its unsafe-<n> row in the ledger` ( string_data umiss ) )
     : ( Vec FnRow ) fns_d ( cert_functions ( string_data core_d ) )
     : i nf_d ( vec_len [FnRow] fns_d )
     : DropsExtract de_d ? & has_ll > ( string_len ll_text ) 0 ( cert_extract_drops ( string_data ll_text ) ( string_data core_d ) fns_d ( string_data prof ) )
@@ -1057,6 +1080,27 @@ $ `summaries.nu`
     : String lws ( json_stringify lw )
     : String lhs ?? ( json_get m `ledger` ) { T j → ( json_stringify j ) F → ( string_new ) }
     ( __vf_check t ( string_eq lws lhs ) `the trust ledger is the one certify writes (no row dropped or reworded)` `` )
+}
+
+// The text of each `unsafe-<n>` row of the manifest's ledger.
+@ __vf_unsafe_whats Json m → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ~ i q 0
+    : ~ b more T
+    ~ more {
+        : String ik ( __vf_path `ledger.` q `.id` )
+        ?? ( json_get m ( string_data ik ) ) {
+            T ij → {
+                : String id ( string_from ( json_as_str ij ) )
+                ? & ( string_starts_with id `unsafe-` ) ! ( nc_is id `unsafe-report` ) {
+                    ( vec_push [String] out ( mj_get_str m ( string_data ( __vf_path `ledger.` q `.what` ) ) ) )
+                } {}
+                = q + q 1
+            }
+            F → { = more F }
+        }
+    }
+    ^ out
 }
 
 // A JSON array's elements, each as a String (`` for a non-string).

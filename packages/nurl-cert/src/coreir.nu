@@ -605,7 +605,7 @@ $ `stdlib/std/hashmap.nu`
                                 } {
                                     ? & ! in_fn != 0 ( nurl_str_eq f0 `init` ) {
                                         // (a line cut short names no function: refused, never read as no initialiser)
-                                        ? < ( vec_len [String] f ) 3 { ^ @ !CoreIR String { F ( __cr_bad lno `an init line without its columns` ) } } {}
+                                        ? < ( vec_len [String] f ) 4 { ^ @ !CoreIR String { F ( __cr_bad lno `an init line without its columns` ) } } {}
                                         ( vec_push [CoreInit] inits @ CoreInit { ( string_from ( __cr_col f 1 ) ) ( string_from ( __cr_col f 2 ) ) ( string_from ( __cr_col f 3 ) ) } )
                                     } {
                                         ? in_fn { ( __cr_stmt cur t sa sz ) } {}

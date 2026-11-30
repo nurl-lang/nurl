@@ -310,6 +310,48 @@ open A2 C
     ^ out
 }
 
+// The program's own `unsafe` functions, read off the core IR and not off
+// the unsafe report: each as `<file>:<line> `, the start of the report's
+// line for it (bit 0 of the `fn` line's flags; a file of the standard
+// library has it for every function and is not the program's; a closure
+// of an unsafe function has it too and no line of its own in the report,
+// its enclosing function has). Flags that are no number count as unsafe:
+// the readers refuse such a program. `verify` asks the ledger for a row
+// of each (AGORA-1068): the ledger's own rows are text a bundle can lose,
+// and Program.core is what the term is made of.
+@ cert_unsafe_fns s core → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Vec String ) ls ( nc_lines core )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] ls k ) {
+            T l → {
+                ? ( string_starts_with l `fn	` ) {
+                    : ( Vec String ) c ( string_split l `	` )
+                    ? >= ( vec_len [String] c ) 7 {
+                        : String name ?? ( vec_get [String] c 1 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String line ?? ( vec_get [String] c 4 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String file ?? ( vec_get [String] c 5 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String fl ?? ( vec_get [String] c 6 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : i flags ?? ( string_to_int fl ) { T x → x F _ → 1 }
+                        ? & & ! ( __ct_is_lib file ) != 0 & flags 1 ! ( string_starts_with name `__closure` ) {
+                            : String pre ( string_clone file )
+                            ( string_push_str pre `:` )
+                            ( string_push_str pre ( string_data line ) )
+                            ( string_push_str pre ` ` )
+                            ( vec_push [String] out pre )
+                        } {}
+                    } {}
+                } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
 @ __ct_first_line String s → String {
     : ( Vec String ) ls ( nc_lines ( string_data s ) )
     ^ ?? ( vec_get [String] ls 0 ) { T l → ( string_trim l ) F → ( string_new ) }

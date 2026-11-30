@@ -2129,6 +2129,26 @@ if [ "$ptrc" != 0 ] && grep -q "FAIL  the claims are the template's" "$RB/peek_t
     ok "M.safe without its unsafe row among the premises does not verify"
 else bad "a dropped unsafe premise is caught (rc=$ptrc)"; fi
 
+# ... and neither can the row and its premises be taken off together: the
+# ledger and the claims then agree with each other, and Program.core, which
+# the term is made of, still says the function is unsafe.
+cp -r "$RB/peek.cert" "$RB/peek_c.cert"
+python3 - "$RB/peek_c.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+own = lambda i: i.startswith("unsafe-") and i != "unsafe-report"
+m["ledger"] = [r for r in m["ledger"] if not own(r["id"])]
+for c in m["claims"]:
+    c["premises"] = [x for x in c["premises"] if not own(x)]
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+pcout="$("$C" verify "$RB/peek_c.cert" --formal "$ROOT/formal" 2>&1)"; pcrc=$?
+if [ "$pcrc" != 0 ] && printf '%s\n' "$pcout" | grep -q "FAIL  every unsafe function of Program.core has its unsafe-<n> row in the ledger" \
+    && ! printf '%s\n' "$pcout" | grep -q "FAIL  the claims are the template's" \
+    && ! printf '%s\n' "$pcout" | grep -q "FAIL  the trust ledger is the one certify writes"; then
+    ok "an unsafe row taken off the ledger and every claim together does not verify: Program.core still names the function"
+else bad "a consistently dropped unsafe row is caught by Program.core (rc=$pcrc)"; printf '%s\n' "$pcout" | grep FAIL | head -5; fi
+
 cat > "$RB/hook.nu" <<'EOF3'
 $ `stdlib/core/vec.nu`
 

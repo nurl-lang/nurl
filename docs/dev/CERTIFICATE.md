@@ -710,6 +710,14 @@ the library. Each claim's premises name the same rows.
     and premises;
   - the trust ledger exactly as certify writes it for this profile and
     these unsafe rows. A dropped or reworded row does not verify;
+  - an `unsafe-<n>` row for every `unsafe` function of the program's own
+    that Program.core holds (the `fn` line's flags; AGORA-1068). The ledger
+    and the claims' premises are made again from the ledger's own rows, so
+    a bundle that lost a row and its premises together agrees with itself:
+    Program.core, which the term is made of, is what says the function is
+    there. (An `unsafe % Send` / `% Sync` assertion and a foreign claim
+    are no record of the core IR: their rows rest on the report alone,
+    AGORA-1069.)
 - the hash of every source file, of Program.core, Program.lean and
   Claims.lean, and of Elab.lean when the manifest records it;
 - that the bundle has Elab.lean when the manifest records
