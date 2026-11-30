@@ -329,6 +329,106 @@ theorem SharesIn.sub {B : Nat → Option Blk} {n T : Val} (hs : Sub n T) :
       · exact ih hwe (fun u k p h => hsh u k p (.pkg h hqs))
     | dtor => exact absurd rfl (hnd _ _)
 
+/-- AGORA-1077: a share inside a well-formed tree sits at a typed position
+    of it (`ArcIn`), and the tree's type may hold shares (`Ty.hasArc`).
+    (A share is a leaf: `Sub` does not enter an `arc` share's payload.) -/
+theorem WFv.arcIn {τ : Ty} {v : Val} (hw : WFv τ v) {k : Nat} :
+    ∀ {n : Val}, ((∃ q, n = Val.share k q) ∨ n = .cell k) → Sub n v →
+      τ.hasArc = true ∧ ∃ u p, ArcIn τ v u k p := by
+  induction hw with
+  | int => intro n hn h; cases h; rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+  | view => intro n hn h; cases h; rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+  | @arc t k' p' _ _ =>
+    intro n hn h; cases h
+    rcases hn with ⟨q, hq⟩ | hq
+    · cases q with
+      | none => cases hq
+      | some p => cases hq; exact ⟨rfl, _, _, .here⟩
+    · cases hq
+  | @lk t k' =>
+    intro n hn h; cases h
+    rcases hn with ⟨q, hq⟩ | hq
+    · cases q with
+      | none => cases hq; exact ⟨rfl, _, _, .lk⟩
+      | some p => cases hq
+    · cases hq
+  | @cell t k' =>
+    intro n hn h; cases h
+    rcases hn with ⟨q, hq⟩ | hq
+    · cases q <;> cases hq
+    · cases hq; exact ⟨rfl, _, _, .cell⟩
+  | @rguard u k' p' _ _ =>
+    intro n hn h; cases h
+    rcases hn with ⟨q, hq⟩ | hq
+    · cases q with
+      | none => cases hq
+      | some p => cases hq; exact ⟨rfl, _, _, .rguard⟩
+    · cases hq
+  | node _ ih =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+    | child he hs =>
+      obtain ⟨ha, u, p, hin⟩ := ih _ he hn hs
+      exact ⟨by simpa [Ty.hasArc] using ha, u, p, .child he hin⟩
+  | pair _ _ iha ihb =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+    | fst h =>
+      obtain ⟨ha, u, p, hin⟩ := iha hn h
+      exact ⟨by simp [Ty.hasArc, ha], u, p, .fst hin⟩
+    | snd h =>
+      obtain ⟨ha, u, p, hin⟩ := ihb hn h
+      exact ⟨by simp [Ty.hasArc, ha], u, p, .snd hin⟩
+  | inl _ ih =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+    | inl h =>
+      obtain ⟨ha, u, p, hin⟩ := ih hn h
+      exact ⟨by simp [Ty.hasArc, ha], u, p, .inl hin⟩
+  | inr _ ih =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq⟩ | hq <;> (try cases q) <;> cases hq
+    | inr h =>
+      obtain ⟨ha, u, p, hin⟩ := ih hn h
+      exact ⟨by simp [Ty.hasArc, ha], u, p, .inr hin⟩
+  | @pkg fs te ms q0 x cs _ hq ih =>
+    intro n hn h
+    cases h with
+    | refl => rcases hn with ⟨q, hq'⟩ | hq' <;> (try cases q) <;> cases hq'
+    | pkg h =>
+      obtain ⟨ha, u, p, hin⟩ := ih hn h
+      cases hqs : q0.shares with
+      | false => rw [hq.2.2.1 hqs] at ha; cases ha
+      | true => exact ⟨by simpa [Ty.hasArc] using hqs, u, p, .pkg hin hqs⟩
+  | dtor _ _ ih =>
+    intro n hn h
+    obtain ⟨ha, u, p, hin⟩ := ih hn h
+    exact ⟨by simpa [Ty.hasArc] using ha, u, p, .dtor hin⟩
+
+/-- AGORA-1077: a share a well-formed tree holds names a block of the store
+    whose shares the tree's are (`SharesOK`): an owned share's block is
+    there.  The easy half of "a block is in the store exactly when its count
+    is above zero". -/
+theorem SharesOK.blk_of_shareIn {m : Mem} {τ : Ty} {T : Val} (hsh : SharesOK m τ T) (hw : WFv τ T)
+    {k : Nat} (hs : ShareIn k T) : ∃ bl, m.blk k = some bl := by
+  have hn : ∃ n, ((∃ q, n = Val.share k q) ∨ n = .cell k) ∧ Sub n T := by
+    rcases hs with ⟨q, hq⟩ | hc
+    · exact ⟨_, Or.inl ⟨q, rfl⟩, hq⟩
+    · exact ⟨_, Or.inr rfl, hc⟩
+  obtain ⟨n, hn, hsub⟩ := hn
+  obtain ⟨_, u, p, hin⟩ := hw.arcIn hn hsub
+  have hf := hsh u k p hin
+  cases p with
+  | none => obtain ⟨o, ho⟩ := hf; exact ⟨_, ho⟩
+  | some p =>
+    rcases hf with ⟨_, hb⟩ | ⟨_, _, _, _, _, hb⟩
+    · exact ⟨_, hb⟩
+    · exact ⟨_, hb⟩
+
 /-- A tree of a type that holds no cell share holds none. -/
 theorem WFv.noCell_hasCell {τ : Ty} {v : Val} (hw : WFv τ v) (hnc : τ.hasCell = false) {k : Nat} :
     ¬ Sub (.cell k) v := by

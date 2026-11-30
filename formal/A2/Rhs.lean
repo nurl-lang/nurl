@@ -976,6 +976,26 @@ theorem MInv.noCellPay {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (k : Nat) : ¬ InPa
     · exact hnl hl
     · exact (hpay p hp).1.noCell_hasCell hnc hs
 
+/-- AGORA-1077: every share the store counts names a block of the store: one
+    in an owned slot's tree (live or not: a slot that owns holds a
+    well-formed tree, `SlotOK`), and one in a block's payload (`blocks`).
+    The easy half of "a block is in the store exactly when its count is above
+    zero". -/
+theorem MInv.counted_blk {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} :
+    ((∃ x T, m.st x = some ⟨true, some T⟩ ∧ ShareIn k T) ∨
+      (∃ k' bl p, m.blk k' = some bl ∧ bl.pay = some p ∧ ShareIn k p)) →
+    ∃ bl, m.blk k = some bl := by
+  rintro (⟨x, T, hT, hs⟩ | ⟨k', bl, p, hk', hp, hs⟩)
+  · have hx : (Γ x).isSome = true := by rw [hi.dom x, hT]; rfl
+    obtain ⟨E, hE⟩ := Option.isSome_iff_exists.mp hx
+    obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slot x E hE
+    rw [hT] at hsl; cases hsl
+    have hos : E.mode.ownSlot = true := by simpa using hso.symm
+    have hw : WFv E.ty T := (hown hos).2.1 T rfl
+    exact (hi.shares x E _ T hE hT rfl rfl).blk_of_shareIn hw hs
+  · obtain ⟨hw, hsh⟩ := (hi.blocks k' bl hk').2.2.1 p hp
+    exact hsh.blk_of_shareIn hw hs
+
 /-- A3.5's third cut: a cell share a borrowed value holds lands through one of
     the value's dependencies (a borrowed value holds no node: its cell shares
     are at its top). -/
