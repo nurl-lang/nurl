@@ -687,7 +687,7 @@ One row per thing the claims rest on and do not prove:
 | `llvm`, `linker`, `os`, `c-runtime` | the path from the IR to a running binary |
 | `drf-sc` | (a threaded program) the C11 / LLVM memory model's DRF-SC guarantee, for `M.race` |
 | `unsafe-report` | `M.unsafe` is what nurlc's `--unsafe-report` says (Program.core's `unsafe` records are its lines) |
-| `unsafe-<n>` | one row per line of that report, as Program.core's `unsafe` records hold it: each `unsafe` function, `unsafe % Send` / `% Sync` assertion and foreign-declaration claim of the program. Each is a premise of `M.safe`, `M.leak` and (a threaded program) `M.race`, and of N.cap where it is claimed (AGORA-1068); an `unsafe` function is an assumed function too, with its `assumed-fn:<name>` row |
+| `unsafe-<n>` | one row per line of that report, as Program.core's `unsafe` records hold it (certify refuses a nurlc whose records and report differ, one from before the records): each `unsafe` function, `unsafe % Send` / `% Sync` assertion and foreign-declaration claim of the program. Each is a premise of `M.safe`, `M.leak` and (a threaded program) `M.race`, and of N.cap where it is claimed (AGORA-1068); an `unsafe` function is an assumed function too, with its `assumed-fn:<name>` row |
 | `caps-table` | (N.cap proved) the capability table, `stdlib/caps.tsv`: what each runtime function does |
 | `caps-attribution` | (N.cap proved) the core IR's calls as what a function does, through the library's bodies |
 | `caps-binary` | (N.cap proved) the binary does only what its model does, which rests on `M.safe` and the code generator |

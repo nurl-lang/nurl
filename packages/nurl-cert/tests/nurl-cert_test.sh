@@ -2219,6 +2219,24 @@ if [ "$sfrc" = 0 ] && [ "$sfvrc" = 0 ] && [ "$sftrc" != 0 ] \
     ok "an unsafe % Send assertion and a foreign in claim are Program.core records: their rows cannot be dropped"
 else bad "a dropped % Send row is caught (rc=$sfrc vrc=$sfvrc trc=$sftrc)"; head -5 "$RB/sendff.out"; grep FAIL "$RB/sendff.ver" | head -3; printf '%s\n' "$sfout" | grep FAIL | head -5; fi
 
+# A nurlc that writes no `unsafe` records (one from before them) would make
+# that program read as having no hand-vouched code: certify compares the
+# records with the second compile's --unsafe-report and refuses.
+cat > "$RB/oldnurlc.sh" <<'EOF3'
+#!/bin/bash
+for a in "$@"; do
+    if [ "$a" = "--emit-core" ]; then
+        "$REAL_NURLC" "$@" | grep -v '^unsafe	'; exit "${PIPESTATUS[0]}"
+    fi
+done
+exec "$REAL_NURLC" "$@"
+EOF3
+chmod +x "$RB/oldnurlc.sh"
+oldout="$(REAL_NURLC="$NURLC" "$C" certify "$RB/sendff.nu" --nurlc "$RB/oldnurlc.sh" --formal "$ROOT/formal" --out "$RB/sendff_old.cert" 2>&1)"; oldrc=$?
+if [ "$oldrc" != 0 ] && printf '%s\n' "$oldout" | grep -q "list different unsafe places"; then
+    ok "a nurlc whose core IR has no unsafe records is refused, not read as no hand-vouched code"
+else bad "a nurlc without unsafe records is refused (rc=$oldrc)"; printf '%s\n' "$oldout" | tail -3; fi
+
 cat > "$RB/hook.nu" <<'EOF3'
 $ `stdlib/core/vec.nu`
 

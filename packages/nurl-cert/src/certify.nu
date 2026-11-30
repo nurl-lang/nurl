@@ -194,6 +194,37 @@ open A2 C
     ^ T
 }
 
+// `--unsafe-report` lines: `file:line what`, a colon and digits and then a
+// space (a diagnostic has `file:line:col:`), or `unsafe: none …`.
+@ __ct_is_report_line String l → b {
+    : ( Slice u ) t ( slice_of_str ( string_data l ) )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte t k ) 58 {
+            : ~ i e + k 1
+            ~ & < e n & >= ( slice_byte t e ) 48 <= ( slice_byte t e ) 57 { = e + e 1 }
+            ? & > e + k 1 & < e n == ( slice_byte t e ) 32 { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ __ct_unsafe_rows ( Vec String ) ls → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] ls k ) {
+            T l → { ? ( __ct_is_report_line l ) { ( vec_push [String] out ( string_clone l ) ) } {} }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
 // The program's `unsafe` records of the core IR (`unsafe <file:line what>`,
 // one for each line nurlc's `--unsafe-report` prints: an `unsafe`
 // function, an `unsafe % Send` / `% Sync` assertion, a foreign function's
@@ -1024,7 +1055,7 @@ open A2 C
     ^ c
 }
 
-// The second compile (the LLVM IR) and nurlc's
+// The second compile (the LLVM IR and the unsafe report) and nurlc's
 // version, on a thread: a channel the two runs come back on, in that
 // order. Where no thread starts, both run here first.
 : Compile2 {
@@ -1171,13 +1202,14 @@ open A2 C
         ^ ( __ct_fail `a source file on disk is not the bytes nurlc compiled (changed during the run?); nothing is certified` )
     } {}
 
-    // 2. nurlc: the LLVM IR and nurlc's version. They
+    // 2. nurlc: the LLVM IR and the unsafe report, and nurlc's version. They
     // go only into the manifest, so they run on a thread while the
     // translation and Lean run (`__ct_compile2`), and are read after Lean.
     // The thread starts them here, with the root the working directory,
     // which no step changes until they are read
     // (Lean's run sets its toolchain in the environment, `cert_lean_env`).
     : ( Vec String ) a2 ( vec_new [String] )
+    ( vec_push [String] a2 ( string_from `--unsafe-report` ) )
     ? > ( string_len tsw ) 0 { ( vec_push [String] a2 ( string_clone tsw ) ) } {}
     : String tag2 ( rand_hex_str 16 )
     : String tag2_arg ( string_from `--list-sources=` )
@@ -1219,7 +1251,7 @@ open A2 C
         ? ! ( nc_write ( string_data prog_path ) ( string_data . tr lean ) ) { ^ ( __ct_fail `cannot write Program.lean` ) } {}
     } {}
 
-    // 3b. Receive the second compile (the LLVM IR) before Lean
+    // 3b. Receive the second compile (LLVM IR + unsafe report) before Lean
     // runs, so Phase D drop extraction can produce Drops.lean for the same
     // Lean process (AGORA-1017). nurlc --version still runs on the thread.
     : Run r2 ( __ct_compile2_next c2 )
@@ -1230,7 +1262,7 @@ open A2 C
     : ( Vec i ) nls2 ( vec_new [i] )
     : b rec2 ( cert_records . r2 err ( string_data tag2 ) sources2 shas2 nls2 rest2 )
     ? | | ! rec2 ! ( cert_same sources sources2 ) ! ( cert_same shas shas2 ) {
-        ^ ( __ct_fail `the compile for the LLVM IR read other source bytes than the first; nothing is certified` )
+        ^ ( __ct_fail `the compile for the LLVM IR and the unsafe report read other source bytes than the first; nothing is certified` )
     } {}
     // nurlc's own borrow walk may refuse a program the core IR still
     // describes: it has no LLVM IR then, and its unsafe records are cut short.
@@ -1239,6 +1271,12 @@ open A2 C
     // (the unsafe rows: Program.core's `unsafe` records, which verify reads
     // again; nurlc's borrow walk refusing the program cuts them short too)
     : ( Vec String ) unsafe_rows ( cert_core_unsafe_rows ( string_data . r1 out ) )
+    // ... and they are the report's lines: a nurlc that writes no `unsafe`
+    // records (one from before them, given by --nurlc) would otherwise make
+    // a program with hand-vouched code read as having none
+    ? & compiled ! ( cert_same unsafe_rows ( __ct_unsafe_rows rest2 ) ) {
+        ^ ( __ct_fail `nurlc's core IR and its --unsafe-report list different unsafe places (a nurlc older than its unsafe records?); nothing is certified` )
+    } {}
 
     // B.bind: when --llvm-ir is supplied (e.g. from `nurl.sh --certify`),
     // it must match the exact LLVM IR bytes nurlc produced here.
