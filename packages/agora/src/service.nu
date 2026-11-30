@@ -483,12 +483,18 @@ $ `ghmirror.nu`
     ( ag_wait_cap_set w )
     : HttpApp a ( ag_build_app_web w quiet webroot )
     ? ( ag_gh_start ) { ? quiet {} { ( nurl_eprintln `  GitHub: connected (webhook at /github/webhook)` ) } } {}
-    ^ ( http_app_listen a host port )
+    // Usage counts and note reads are gathered in memory and written every
+    // few seconds (ag_pending_flush), and once more when the server stops.
+    : b _flusher ( ag_pending_start )
+    : i rc ( http_app_listen a host port )
+    ( ag_pending_flush_all )
+    ^ rc
 }
 
 // MCP over stdio as the local identity set with `ag_state_set_local`.
 @ ag_serve_stdio → i {
     : McpServer srv ( ag_mcp_server )
+    : b _flusher ( ag_pending_start )
     : ~ i rc 0
     ?? ( mcp_server_serve_stdio srv ) {
         T _ → {}
@@ -497,5 +503,6 @@ $ `ghmirror.nu`
             = rc 1
         }
     }
+    ( ag_pending_flush_all )
     ^ rc
 }

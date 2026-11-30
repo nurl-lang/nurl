@@ -512,6 +512,8 @@ $ `store.nu`
 // Expire what `e` says has had its time in the file `st`, now; `force`
 // sweeps even when another process just did. Returns what moved.
 @ ag_sweep AgStore st AgExpiry e b force i now → AgSwept {
+    // (A note read lately is read lately: its gathered `touched` first.)
+    ( ag_pending_flush st )
     : ~ AgSwept r @ AgSwept { 0 0 0 0 0 0 0 }
     : AgSwept failed @ AgSwept { -1 0 0 0 0 0 0 }
     ?? ( _ag_conn st ) {

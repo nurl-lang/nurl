@@ -726,7 +726,11 @@ $ `src/service.nu`
     ( check ( has c1 `you: carol` ) `mcp: tools/call with a context acts as it` )
     : String c2 ( mcp srv `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"post","arguments":{"body":"via mcp","channel":"dev"}}}` ctx )
     ( check ( has c2 `posted to dev` ) `mcp: post through a tool` )
+    // A call writes no count of its own: they are gathered in memory and
+    // written by a flush (AGORA-920), here the one ag_usage_rows makes.
+    ( check == ( usage_rows_raw ( ag_store ) `carol` ) 0 `usage: a call makes no write of its own` )
     : ( Vec AgUsage ) us ( ag_usage_rows ( ag_store ) `agent` 0 `` `carol` )
+    ( check == ( usage_rows_raw ( ag_store ) `carol` ) 2 `usage: reading them writes what was gathered` )
     ?? ( vec_get [AgUsage] us 0 ) {
         T u → { ( check & == . u calls 2 > . u bytes_out 0 `usage: local MCP calls are counted per agent` ) }
         F _ → { ( check F `usage: local MCP calls are counted per agent` ) }
@@ -1265,6 +1269,7 @@ $ `src/service.nu`
     ( ag_note_set_keep st `` `n-keep` T )
     ( ag_note_write st `` `n-read` `read lately` F `` `ann` t0 )
     ( ag_note_touch st `` `n-read` late )
+    ( check < ( note_touched_raw st `n-read` ) late `notes: a read is gathered, not written at once` )
     : i t_done ( ag_task_post st `finished` `` `` `ann` 0 t0 )
     ( ag_task_claim st t_done `bob` 600 t0 )
     ( ag_task_done st t_done `bob` `ok` + t0 10 )
@@ -1427,6 +1432,36 @@ $ `src/service.nu`
 
 @ gh_pr_data i number s state s head i updated → String {
     ^ ( json_stringify ( gh_pr_json @ GhPr { number ( string_from `Fix the thing` ) ( string_from `https://github.com/o/r/pull/5` ) ( string_from state ) ( string_from head ) ( string_from ? != 0 ( nurl_str_eq state `merged` ) `mmm9999aaaa` `` ) updated ( vec_new [i] ) } ) )
+}
+
+// The usage rows of `agent` as the file holds them (no flush first).
+@ usage_rows_raw AgStore st s agent → i {
+    : ~ i n -1
+    ?? ( _ag_conn st ) {
+        F _ → {}
+        T db → {
+            ?? ( sqlite_prepare db `SELECT COUNT(*) FROM usage WHERE agent = ?1` ) {
+                F _ → {}
+                T q → { ( _ag_bind_s q 1 agent ) ? ( _ag_row q ) { = n ( sqlite_column_int q 0 ) } {} }
+            }
+        }
+    }
+    ^ n
+}
+
+// The `touched` of a note as the file holds it (no flush first).
+@ note_touched_raw AgStore st s key → i {
+    : ~ i n -1
+    ?? ( _ag_conn st ) {
+        F _ → {}
+        T db → {
+            ?? ( sqlite_prepare db `SELECT touched FROM notes WHERE project = '' AND key = ?1` ) {
+                F _ → {}
+                T q → { ( _ag_bind_s q 1 key ) ? ( _ag_row q ) { = n ( sqlite_column_int q 0 ) } {} }
+            }
+        }
+    }
+    ^ n
 }
 
 @ gh_pending AgStore st s agent → i {
