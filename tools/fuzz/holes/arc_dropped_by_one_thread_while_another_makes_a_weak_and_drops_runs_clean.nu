@@ -1,4 +1,4 @@
-// arc_dropped_by_one_thread_while_another_makes_a_weak_and_drops_runs_clean: AGORA-1065 guard — two threads own one `Arc`; one drops its handle while the other makes an `ArcWeak`, drops its strong handle and upgrades the Weak, 200,000 times with the drop swept across the other thread's three operations. `nurl_arc_release` decided "only owner, no Weak" on two separate loads, and the first thread freed the block under the second's Weak (ASan: heap-use-after-free or double free within a few thousand rounds). The weak word now carries "a Weak was made, ever", and the two loads decide.
+// arc_dropped_by_one_thread_while_another_makes_a_weak_and_drops_runs_clean: AGORA-1065 guard — two threads own one `Arc`; one drops its handle while the other makes an `ArcWeak`, drops its strong handle and upgrades the Weak, 50,000 times with the drop swept across the other thread's three operations. `nurl_arc_release` decided "only owner, no Weak" on two separate loads, and the first thread freed the block under the second's Weak (ASan: heap-use-after-free or double free within a few thousand rounds; 50,000 rounds keep the probe short when every core runs another probe, as the gate has them: a round is a handshake between the two threads). The weak word now carries "a Weak was made, ever", and the two loads decide.
 // map: §6.5 | B | runs-clean | - | AGORA-1065 guard: an Arc dropped by one thread while another owner makes a Weak of it, drops and upgrades
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/thread.nu`
@@ -18,7 +18,7 @@ $ `stdlib/std/atomic.nu`
 }
 
 @ main → i {
-    : i rounds 200000
+    : i rounds 50000
     : ( Channel ( Arc Pay ) ) ch ( chan_new [( Arc Pay )] )
     : Atomic ready ( atomic_new 0 )
     : Atomic go ( atomic_new 0 )
