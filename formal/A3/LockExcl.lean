@@ -51,6 +51,7 @@ def _root_.A2.Stmt.lfr : Stmt → List (Nat × Ty)
   | .catchR _ _ s => s.lfr
   | .scopeL k t _ s => (k, t) :: s.lfr
   | .block s => s.lfr
+  | .give _ _ _ s => s.lfr
   | _ => []
 
 theorem lfr_fst (s : Stmt) : s.lfr.map Prod.fst = s.lkeys := by
@@ -97,6 +98,7 @@ theorem Redex.lfr_mem {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {k : Na
   | scopeD _ ih => exact ih hr
   | scopeL _ ih => exact List.mem_cons_of_mem _ (ih hr)
   | block _ ih => exact ih hr
+  | give _ ih => exact ih hr
 
 /-- The frames read a statement's frames only through the hole's. -/
 theorem Redex.lfr_eq {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {y y' : Stmt}
@@ -111,6 +113,7 @@ theorem Redex.lfr_eq {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {y y' : 
   | scopeD _ ih => exact ih
   | scopeL _ ih => simp only [Stmt.lfr, ih]
   | block _ ih => exact ih
+  | give _ ih => exact ih
 
 /-! ### What the typing says of the code a step brings in -/
 
@@ -193,6 +196,7 @@ theorem _root_.A2.ExitAt.lfr {s e : Stmt} {n : Nat} (h : ExitAt s n e) : e.lfr =
   | scope _ ih => exact ih
   | scopeD _ ih => exact ih
   | block _ ih => exact ih
+  | give _ ih => exact ih
 
 end inv
 
@@ -258,6 +262,14 @@ theorem Typed.block {s : Stmt} (h : Typed P (.block s)) : Typed P s := by
   | sub _ _ _ ih => exact ih hs
   | _ => cases hs
 
+theorem Typed.give {v x : Var} {n : Nat} {s : Stmt} (h : Typed P (.give v n x s)) : Typed P s := by
+  obtain ⟨_, Γ, F, Δ, ht⟩ := h
+  generalize hs : Stmt.give v n x s = s0 at ht
+  induction ht with
+  | give _ hb _ _ _ _ => cases hs; exact ⟨_, _, _, _, hb⟩
+  | sub _ _ _ ih => exact ih hs
+  | _ => cases hs
+
 theorem Typed.scopeL {k : Nat} {t : Ty} {x : Var} {s : Stmt} (h : Typed P (.scopeL k t x s)) :
     Typed P s := by
   obtain ⟨_, Γ, F, Δ, ht⟩ := h
@@ -305,6 +317,7 @@ theorem Step.lfr {P : Prog} (hP : ProgOK P) {m m' : Mem} {s s' : Stmt} (h : Step
   | scopeDIn _ ih => cases hr; intro ht; have h1 := ih rfl ht.scopeD; exact h1
   | scopeLIn _ ih => cases hr; intro ht; have h1 := ih rfl ht.scopeL; exact h1.cons _
   | blockIn _ ih => cases hr; intro ht; have h1 := ih rfl ht.block; exact h1
+  | giveIn _ ih => cases hr; intro ht; have h1 := ih rfl ht.give; exact h1
   | seqSkip =>
     cases hr; rintro ⟨_, _, _, _, ht⟩; exact FrStep.nil (lfr_src ht.seq_src)
   | letv _ _ =>
@@ -461,12 +474,12 @@ theorem Step.stay {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) {
         ∀ m' s', r = .ok m' s' → s.lkeys.count k ≤ 1 → k ∉ s'.lkeys) := by
   revert hk
   induction h with
-  | seqL _ ih | scopeIn _ ih | rbindIn _ ih | frozenIn _ ih | blockIn _ ih | catchIn _ ih | scopeDIn _ ih =>
+  | seqL _ ih | scopeIn _ ih | rbindIn _ ih | frozenIn _ ih | blockIn _ ih | giveIn _ ih | catchIn _ ih | scopeDIn _ ih =>
     intro hk
     rcases ih hk with h1 | ⟨h1, hs, h2⟩
     · exact .inl h1
     · exact .inr ⟨h1, hs, fun m' s' he hc => by cases he; have h3 := h2 _ _ rfl hc; exact h3⟩
-  | seqP _ ih | frozenP _ ih | blockP _ ih =>
+  | seqP _ ih | frozenP _ ih | blockP _ ih | giveP _ ih =>
     intro hk
     rcases ih hk with h1 | ⟨h1, hs, _⟩
     · exact .inl h1
@@ -541,7 +554,7 @@ theorem Step.taken_stay {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m 
     (hk : Out m k) : r.mem.taken k = m.taken k := by
   revert hk
   induction h with
-  | seqL _ ih | seqP _ ih | scopeIn _ ih | rbindIn _ ih | frozenIn _ ih | blockIn _ ih | frozenP _ ih | blockP _ ih | catchIn _ ih
+  | seqL _ ih | seqP _ ih | scopeIn _ ih | rbindIn _ ih | frozenIn _ ih | blockIn _ ih | giveIn _ ih | frozenP _ ih | blockP _ ih | giveP _ ih | catchIn _ ih
     | scopeDIn _ ih | scopeLIn _ ih | scopeP _ _ _ ih | rbindP _ _ ih | scopeDPMoved _ _ ih | catchP _ _ ih
     | scopeDP _ _ _ ih | scopeDPDrain _ _ ih | scopeLPD _ _ _ _ _ ih => exact fun hk => ih hk
   | scopeLP _ hrl ih => exact fun hk => (congrFun (Release.taken_eq hrl) k).trans (ih hk)
@@ -869,6 +882,7 @@ theorem Redex.count_two {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {k : 
   | catchR _ ih => exact ih hr
   | scopeD _ ih => exact ih hr
   | block _ ih => exact ih hr
+  | give _ ih => exact ih hr
   | scopeL _ ih =>
     have := ih hr
     simp only [Stmt.lfr, List.map_cons, List.count_cons]
@@ -909,6 +923,9 @@ theorem Redex.frame_unique {s : Stmt} {K1 K2 : Stmt → Stmt} {k : Nat} {u1 u2 :
   | block _ ih =>
     cases h2 with
     | block h2' => obtain ⟨e, rest⟩ := ih h2' hc hr; subst e; exact ⟨rfl, rest⟩
+  | give _ ih =>
+    cases h2 with
+    | give h2' => obtain ⟨e, rest⟩ := ih h2' hc hr; subst e; exact ⟨rfl, rest⟩
   | @scopeL k0 t0 x0 b0 r0 K0 h1' ih =>
     cases h2 with
     | here =>

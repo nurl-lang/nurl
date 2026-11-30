@@ -1,7 +1,8 @@
 module
 
 public import C.Cert
-public import A2.Reach
+public import A2.ReachDefs
+import A2.Reach
 
 @[expose] public section
 
@@ -105,6 +106,7 @@ def stmtNames : Stmt → List Nat
   | .withElem _ _ _ s => stmtNames s
   | .callcE _ _ _ _ s => stmtNames s
   | .block s => stmtNames s
+  | .give _ _ _ s => stmtNames s
   | .loop s => stmtNames s
   | .takeB _ _ _ s => stmtNames s
   -- (each constructor written out, as `A2.Stmt.fnsIn`: no wildcard's
@@ -153,7 +155,7 @@ theorem stmt_fnsIn_of {A : Nat → Prop} {s : Stmt} (h : ∀ f ∈ stmtNames s, 
     exact ⟨fun f u hr => h f (.inl (reaps_mem_dtors hr)), ih fun g hg => h g (.inr hg)⟩
   | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ ih | catchR _ _ _ ih | unpair _ _ _ _ ih
   | callc _ _ _ _ _ _ ih | withLock _ _ _ ih | withElem _ _ _ _ ih | callcE _ _ _ _ _ ih | block _ ih
-  | loop _ ih | takeB _ _ _ _ ih =>
+  | give _ _ _ _ ih | loop _ ih | takeB _ _ _ _ ih =>
     exact ih h
   | _ => trivial
 

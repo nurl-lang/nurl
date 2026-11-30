@@ -9,6 +9,31 @@ public import A2.StepFrame
 namespace A2
 
 
+theorem Exits.up_mono {ξ ξ' : Exits} (h : ∀ n Γ, ξ n Γ → ξ' n Γ) {n : Nat} {Γ : Ctx} (hu : ξ.up n Γ) :
+    ξ'.up n Γ :=
+  hu.elim (fun h0 => Or.inl (h _ _ h0)) (fun ⟨Γ0, hw, h0⟩ => Or.inr ⟨Γ0, hw, h _ _ h0⟩)
+
+/-- AGORA-1058: an element frame's exits allow at least as much as the
+    frame's own do. -/
+theorem Exits.give_mono {ξ ξ' : Exits} (h : ∀ n Γ, ξ n Γ → ξ' n Γ) {F : List Var} {v x : Var} :
+    ∀ n Γ, ξ.give F v x n Γ → ξ'.give F v x n Γ :=
+  fun _ _ ⟨Δ0, Δ, hp, hw, hn, hu⟩ => ⟨Δ0, Δ, hp, hw, hn, Exits.up_mono h hu⟩
+
+/-- AGORA-1058: `PushT` from the push rule's premises ... -/
+theorem PushT.mk' {Γ Γ1 : Ctx} {F : List Var} {x y : Var} {Ex Ey Ex1 : Entry} {t : Ty} {D : List Dep}
+    (h1 : Γ x = some Ex) (h2 : Ex.live = true) (h3 : Ex.ty = .vec t) (h4 : canDo Ex.mode .realloc)
+    (h5 : x ∉ F) (h6 : Γ y = some Ey) (h7 : Ey.live = true) (h8 : Ey.ty = t) (h9 : y ≠ x)
+    (h10 : PushArg Γ F y Ey t D Γ1) (h11 : x ∉ roots D) (h12 : Γ1 x = some Ex1) (h13 : Ex1.live = true)
+    (h14 : DtorSafe Γ1 .realloc t.holdsView x) (h15 : Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) :
+    PushT Γ F x y (setE (kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D }) :=
+  ⟨Γ1, Ex, Ey, Ex1, t, D, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, rfl⟩
+
+/-- ... and it is the push's typing. -/
+theorem PushT.stmt {P : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {x y : Var} (h : PushT Γ F x y Δ) :
+    StmtT P ξ Γ F (.push x y) Δ := by
+  obtain ⟨Γ1, Ex, Ey, Ex1, t, D, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, rfl⟩ := h
+  exact StmtT.push h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15
+
 /-- Agora #871: a typing holds under any exit targets that allow at least as
     much (`StmtT.mono`): the targets are read only by `exit`. -/
 theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
@@ -36,7 +61,8 @@ theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} 
   | withLock a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 ih0 => intro ξ' hξ; exact StmtT.withLock a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11
   | scopeL a0 a1 a2 a3 a4 a5 a6 a7 ih0 => intro ξ' hξ; exact StmtT.scopeL a0 a1 a2 a3 a4 a5 a6 a7
   | insert a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.insert a0 a1 a2 a3
-  | withElem a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 ih0 ih1 => intro ξ' hξ; exact StmtT.withElem a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14
+  | withElem a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 ih0 ih1 => intro ξ' hξ; exact StmtT.withElem a0 a1 a2 a3 a4 a5 a6 a7 a8 (ih0 (Exits.give_mono (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩))) a10 a11 a12 a13 a14
+  | give a0 a1 a2 a3 ih0 ih1 => intro ξ' hξ; exact StmtT.give a0 (ih0 (Exits.give_mono hξ)) a2 a3
   | callcE a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 ih0 => intro ξ' hξ; exact StmtT.callcE a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a17 a18 a19
   | scopeD a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 ih0 => intro ξ' hξ; exact StmtT.scopeD a0 a1 (ih0 (fun _ _ h => ⟨h.1, h.2.1, hξ _ _ h.2.2⟩)) a3 a4 a5 a6 a7 a8 a9
   | editB a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a11 a12 a13 => intro ξ' hξ; exact StmtT.editB a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a11 a12 a13
@@ -587,6 +613,7 @@ theorem StmtT.spine_F {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     · exact hxF
     · exact ih v hv
   | block _ ih => exact ih
+  | give _ _ _ _ ih _ => exact ih
   | _ => intro v hv; simp [Stmt.spine] at hv
 
 
@@ -930,6 +957,9 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | panic _ _ _ _ hdk => exact fun _ _ => hdk
   | exit _ _ _ _ _ hdk => exact fun _ _ => hdk
   | block _ ih => exact ih
+  | give _ _ _ _ ihs ihp =>
+    intro ho hp
+    exact (ihs ho hp).trans ((DKeep.of_src rfl ihp).mono fun _ _ h => by cases h) fun _ h => h
   | loop _ _ _ _ _ _ hdk _ _ => exact fun _ _ => hdk
   | letrec hs _ _ _ _ _ _ hc _ _ ih => exact fun _ _ => DKeep.bind hc.dkeep (DKeep.of_src hs ih)
   | unpair hs hy _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
@@ -1121,6 +1151,7 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | panic _ _ _ _ _ hst => exact hst
   | exit _ _ _ _ _ _ hst => exact hst
   | block _ ih => exact ih
+  | give _ _ _ _ ihs ihp => exact ihs.trans (src0 rfl ihp) fun _ _ h => by cases h
   | loop _ _ _ _ _ _ _ hst _ => exact hst
   | letrec hs hx _ _ _ _ _ hc _ _ ih => exact DStay.bind hx hc.dstay (src0 hs ih)
   | @unpair _ Γ Δ F y x z k E a b hks hy _ _ _ _ hx hz hxz _ _ _ _ _ _ _ _ _ ih =>

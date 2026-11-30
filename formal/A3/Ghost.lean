@@ -25,6 +25,7 @@ theorem GhostRel.spine {s s' : Stmt} (h : GhostRel s s') : s'.spine = s.spine :=
   | rbind _ _ ih => simp only [Stmt.spine, ih]
   | frozen _ _ ih => simpa only [Stmt.spine] using ih
   | block _ ih => simpa only [Stmt.spine] using ih
+  | give _ ih => simpa only [Stmt.spine] using ih
   | catchR _ _ _ _ _ _ _ ih => simpa only [Stmt.spine] using ih
   | scopeL _ _ _ _ ih => simp only [Stmt.spine, ih]
 
@@ -37,6 +38,7 @@ theorem GhostRel.vars {s s' : Stmt} (h : GhostRel s s') : s'.vars = s.vars := by
   | rbind _ _ ih => simp only [Stmt.vars, ih]
   | frozen _ _ ih => simp only [Stmt.vars, ih]
   | block _ ih => simp only [Stmt.vars, ih]
+  | give _ ih => simp only [Stmt.vars, ih]
   | catchR _ _ _ _ _ _ _ ih => simp only [Stmt.vars, ih]
   | scopeL _ _ _ _ ih => simp only [Stmt.vars, ih]
 
@@ -49,6 +51,7 @@ theorem GhostRel.killVars {s s' : Stmt} (h : GhostRel s s') : s'.killVars = s.ki
   | rbind _ _ ih => simp only [Stmt.killVars, ih]
   | frozen _ _ ih => simp only [Stmt.killVars, ih]
   | block _ ih => simp only [Stmt.killVars, ih]
+  | give _ ih => simp only [Stmt.killVars, ih]
   | catchR _ _ _ _ _ _ _ ih => simp only [Stmt.killVars, ih]
   | scopeL _ _ _ _ ih => simp only [Stmt.killVars, ih]
 
@@ -62,6 +65,7 @@ theorem GhostRel.codesOK {P : Prog} {s s' : Stmt} (h : GhostRel s s') (hc : s.co
   | rbind _ _ ih => exact ih hc
   | frozen _ _ ih => exact ih hc
   | block _ ih => exact ih hc
+  | give _ ih => exact ih hc
   | catchR _ _ _ _ _ _ _ ih => exact ih hc
   | scopeL _ _ _ _ ih => exact ih hc
 
@@ -75,6 +79,7 @@ theorem GhostRel.catchOK {m : Mem} {s s' : Stmt} (h : GhostRel s s') (hc : Catch
   | rbind _ _ ih => exact ih hc
   | frozen _ _ ih => exact ih hc
   | block _ ih => exact ih hc
+  | give _ ih => exact ih hc
   | scopeL _ _ _ _ ih => exact ih hc
   | @catchR x m0 m0' s s' hst hnv _ hblk _ hg ih =>
     obtain ⟨h1, h2, h3, h4, h5⟩ := hc
@@ -94,6 +99,7 @@ theorem GhostRel.pinOK {Γ : Ctx} {s s' : Stmt} (h : GhostRel s s') (hp : PinOK 
   | rbind _ hg ih => exact ⟨fun E hE hm r hr => by rw [hg.spine]; exact hp.1 E hE hm r hr, ih hp.2⟩
   | frozen _ _ ih => exact ih hp
   | block _ ih => exact ih hp
+  | give _ ih => exact ih hp
   | catchR _ _ _ _ _ _ _ ih => exact ih hp
   | scopeL _ _ _ _ ih => exact ih hp
 
@@ -109,6 +115,7 @@ theorem GhostRel.dtorPinOK {Γ : Ctx} {s s' : Stmt} (h : GhostRel s s') (hp : Dt
   | rbind _ hg ih => exact ⟨hin hg hp.1, ih hp.2⟩
   | frozen _ _ ih => exact ih hp
   | block _ ih => exact ih hp
+  | give _ ih => exact ih hp
   | catchR _ _ _ _ _ _ _ ih => exact ih hp
   | scopeL _ _ _ hg ih => exact ⟨hin hg hp.1, ih hp.2⟩
 
@@ -191,6 +198,17 @@ theorem StmtT.block_repl {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : C
   | sub hw _ hd ih => exact .sub hw (ih hs) hd
   | _ => cases hs
 
+/-- AGORA-1058: an element's frame whose body is retyped. -/
+theorem StmtT.give_repl {P : Prog} {Γ : Ctx} {F : List Var} {v x : Var} {n : Nat} {s : Stmt} {Δ : Ctx}
+    (ht : StmtT P ξ Γ F (.give v n x s) Δ) {s' : Stmt}
+    (hrep : ∀ {ξ' Γ' F' Δ'}, StmtT P ξ' Γ' F' s Δ' → StmtT P ξ' Γ' F' s' Δ') :
+    StmtT P ξ Γ F (.give v n x s') Δ := by
+  generalize hs : Stmt.give v n x s = s0 at ht
+  induction ht with
+  | give hv hb hp hn _ _ => cases hs; exact .give hv (hrep hb) hp hn
+  | sub hw _ hd ih => exact .sub hw (ih hs) hd
+  | _ => cases hs
+
 /-- A `recover` frame whose body is retyped and whose remembered store has
     more addresses live, with the same bindings, `nv` and `nid`. -/
 theorem StmtT.catchR_repl {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {m0 : Mem} {s : Stmt}
@@ -227,6 +245,7 @@ theorem StmtT.ghost {P : Prog} {s s' : Stmt} (hg : GhostRel s s') :
   | catchR _ hst hnv hnid hblk hal hg ih =>
     exact fun ht => StmtT.catchR_repl ht hst hnv hnid hblk hal hg.spine ih
   | block _ ih => exact fun ht => StmtT.block_repl ht ih
+  | give _ ih => exact fun ht => StmtT.give_repl ht ih
 
 theorem GhostRel.under_kv {s s' : Stmt} (h : GhostRel s s') (p : Var) :
     (s'.under p).killVars = (s.under p).killVars := by
@@ -264,6 +283,11 @@ theorem GhostRel.under_kv {s s' : Stmt} (h : GhostRel s s') (p : Var) :
     split
     · exact ih
     · simp only [Stmt.killVars, hg.killVars]
+  | give hg ih =>
+    simp only [Stmt.under, hg.spine]
+    split
+    · exact ih
+    · simp only [Stmt.killVars, hg.killVars]
   | catchR _ _ _ _ _ _ hg ih =>
     simp only [Stmt.under, hg.spine]
     split
@@ -288,6 +312,7 @@ theorem GhostRel.catchFrames_back {s s' : Stmt} (h : GhostRel s s') :
   | rbind _ _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
   | frozen _ _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
   | block _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
+  | give _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
   | scopeL _ _ _ _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
   | @catchR x0 m0 m0' s s' hst hnv _ _ _ hg ih =>
     intro x m1 b1 h

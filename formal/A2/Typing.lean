@@ -2176,6 +2176,7 @@ def Stmt.hasThru : Stmt → Bool
   | .withElem _ _ _ s => s.hasThru
   | .callcE _ _ _ _ s => s.hasThru
   | .block s => s.hasThru
+  | .give _ _ _ s => s.hasThru
   | .loop s => s.hasThru
   -- (AGORA-889: a move-out through a borrow is a change through it)
   | .takeB _ _ _ _ => true
@@ -2207,6 +2208,7 @@ def Stmt.calls : Stmt → List Nat
   | .withElem _ _ _ s => s.calls
   | .callcE _ _ _ _ s => s.calls
   | .block s => s.calls
+  | .give _ _ _ s => s.calls
   | .loop s => s.calls
   | .takeB _ _ _ s => s.calls
   | .skip | .assign _ _ | .push _ _ | .free _ | .panic | .edit _ _ _ | .insert _ _ _ | .exit _ => []
@@ -2451,6 +2453,7 @@ def Stmt.assigns : Stmt → List Var
   | .takeB _ _ _ s => s.assigns
   | .callcE _ _ _ _ s => s.assigns
   | .block s => s.assigns
+  | .give _ _ _ s => s.assigns
   | .loop s => s.assigns
   | .skip | .push _ _ | .free _ | .panic | .edit _ _ _ | .insert _ _ _ | .exit _ => []
 
@@ -2480,6 +2483,7 @@ def Stmt.asgMax (x : Var) : Stmt → Nat
   | .takeB _ _ _ s => s.asgMax x
   | .callcE _ _ _ _ s => s.asgMax x
   | .block s => s.asgMax x
+  | .give _ _ _ s => s.asgMax x
   | .loop s => 2 * s.asgMax x
   | .skip | .push _ _ | .free _ | .panic | .edit _ _ _ | .insert _ _ _ | .exit _ => 0
 
@@ -2804,6 +2808,7 @@ def Stmt.vars : Stmt → List Var
   | .withElem v i x s => x :: v :: i.vars ++ s.vars
   | .callcE x c _ zs s => x :: c :: zs ++ s.vars
   | .block s => s.vars
+  | .give v _ x s => x :: v :: s.vars
   | .exit _ => []
   | .loop s => s.vars
   | .takeB x i y s => y :: x :: i.vars ++ s.vars

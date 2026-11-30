@@ -286,6 +286,11 @@ theorem Step.lifts {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) 
     exact ⟨_, GhostRel.block hg, Step.blockIn hs⟩
   | frozenP _ ih => exact Step.frozenP ih
   | blockP _ ih => exact Step.blockP ih
+  | giveIn _ ih =>
+    obtain ⟨s'', hg, hs⟩ := ih
+    exact ⟨_, GhostRel.give hg, Step.giveIn hs⟩
+  | giveSkip => exact ⟨_, GhostRel.refl _, Step.giveSkip⟩
+  | giveP _ ih => exact Step.giveP ih
   | @assign m1 _ _ _ _ _ _ hx he hx1 hdr =>
     exact ⟨_, GhostRel.refl _, Step.assign (m := liftMem a2 m) (m1 := liftMem a2 m1) hx
       (EvalR.lift he a2 hd) hx1 (DropSlot.lift hdr ((EvalR.grows he).disj hd hf))⟩

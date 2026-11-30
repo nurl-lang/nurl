@@ -1331,6 +1331,7 @@ theorem StmtT.headCallc_live {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {
   | scopeD _ _ _ _ _ _ _ _ _ _ ih => exact ih
   | scopeL _ _ _ _ _ _ _ _ ih => exact ih
   | block _ ih => exact ih
+  | give _ _ _ _ ih _ => exact ih
   | callc _ _ _ h4 _ _ _ _ _ h10 =>
     intro c' hc
     simp [Stmt.headCallc] at hc; subst hc

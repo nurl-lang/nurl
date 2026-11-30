@@ -2865,6 +2865,25 @@ theorem Exits.underD_up {ξ : Exits} {x : Var} {n : Nat} {Γ : Ctx} (h : (ξ.und
     obtain ⟨E0, h0, hwe⟩ := hw.get hE
     rw [← hwe.dbind]; exact (hd E0 h0).2 (by rw [hwe.ty]; exact hv)
 
+/-- AGORA-1058: an exit of an element frame's body is taken where the
+    element may go back, and goes on from where that leaves. -/
+theorem Exits.give_up {P : Prog} {ξ : Exits} {F : List Var} {v x : Var} {n : Nat} {Γ : Ctx}
+    (hwf : CtxWF Γ) (hnm : NameWF Γ) (h : (ξ.give F v x).up n Γ) :
+    ∃ Δ, StmtT P .none Γ F (.push v x) Δ ∧ NoIdx Δ v ∧ ξ.up n Δ := by
+  rcases h with ⟨Δ0, Δ, hp, ho, hn, hu⟩ | ⟨Γ0, hw, Δ0, Δ, hp, ho, hn, hu⟩
+  · exact ⟨Δ, hp.stmt.weakenOut hwf hnm ho, hn, hu⟩
+  · exact ⟨Δ, StmtT.sub hw hp.stmt ho, hn, hu⟩
+
+theorem KeepOut.trans0 {Γ Γ1 Δ : Ctx} {sp : List Var} (h1 : KeepOut Γ Γ1 sp) (h2 : KeepOut Γ1 Δ []) :
+    KeepOut Γ Δ sp := by
+  refine ⟨fun v E hv hvs => ?_, fun v E' hv => ?_⟩
+  · obtain ⟨E1, he1, hm1, ht1, hr1⟩ := h1.1 v E hv hvs
+    obtain ⟨E', he', hm', ht', hr'⟩ := h2.1 v E1 he1 (by simp)
+    exact ⟨E', he', hm'.trans hm1, ht'.trans ht1, fun hr => by
+      have := hr1 hr; subst this; exact hr' hr⟩
+  · obtain ⟨_, E1, he1⟩ := h2.2 v E' hv
+    exact h1.2 v E1 he1
+
 /-- A block's `exit (n + 1)` is the block's own `exit n`. -/
 theorem Exits.blk_up {ξ : Exits} {Δ : Ctx} {n : Nat} {Γ : Ctx} (h : (ξ.blk Δ).up (n + 1) Γ) :
     ξ.up n Γ := h
@@ -2932,38 +2951,45 @@ theorem exit_post {k e0 : Stmt} {n : Nat} (hs : ExitAt k n e0) {Γ Γp : Ctx} {F
 /-- **The frames an exit leaves are typed**: from the context of the
     statement it is taken in, to one its target takes it from, keeping the
     bindings outside them. -/
-theorem ExitAt.typed {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
+theorem ExitAt.typed {P : Prog} (hsk : SrcCase P) {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P ξ Γ F s Δ) :
     ∀ {n : Nat} {e : Stmt} {Γ0 : Ctx} {V : List Var}, ExitAt s n e → CtxWF Γ → NameWF Γ → FreshOK Γ →
       (∀ p E, Γ p = some E → E.mode = .rootb → p ∉ s.spine → AnchoredS Γ0 E F V) →
+      -- (AGORA-1058: the anchors' context has the bindings of the statement's,
+      -- with their types: an element's give-back is typed where the exit leaves)
+      (∀ v E0, Γ0 v = some E0 → ∃ E, Γ v = some E ∧ E.ty = E0.ty) →
       (∀ v ∈ s.killVars, v ∈ V) → ∀ ξ0 : Exits,
       ∃ Γp, StmtT P ξ0 Γ F e Γp ∧ ξ.up n Γp ∧ CtxWF Γp ∧ NameWF Γp ∧ KeepOut Γ Γp e.spine ∧ FreshOK Γp := by
   induction ht with
   | sub hw0 _ _ ih =>
-    intro n e Γ0 V he _ _ hf hanch hV ξ0
+    intro n e Γ0 V he _ _ hf hanch hty0 hV ξ0
     have hanch0 : ∀ p E, _ = some E → E.mode = .rootb → p ∉ _ → AnchoredS Γ0 E _ V := fun p E0 hp hm hps => by
       obtain ⟨E, hE, hwe⟩ := hw0.get' hp
       have hm' : E.mode = .rootb := by rw [← hwe.mode]; exact hm
       have he0 : E0 = E := hwe.fixed (Or.inl hm')
       subst he0; exact hanch p E0 hE hm' hps
-    obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih he hw0.wf hw0.names (hf.weaker hw0) hanch0 hV ξ0
+    have hty1 : ∀ v E0, Γ0 v = some E0 → ∃ E : Entry, _ = some E ∧ E.ty = E0.ty := fun v E0 h0 => by
+      obtain ⟨E, hE, hty⟩ := hty0 v E0 h0
+      obtain ⟨E', hE', hwe⟩ := hw0.get hE
+      exact ⟨E', hE', hwe.ty.trans hty⟩
+    obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih he hw0.wf hw0.names (hf.weaker hw0) hanch0 hty1 hV ξ0
     exact ⟨Γp, h1.weakenIn hw0, Exits.up_weaker (Weaker.refl h3 h4) h2, h3, h4, h5.weaker_left hw0, h6⟩
   | exit hup _ _ _ _ _ _ =>
-    intro n e Γ0 V he hw hn hf _ _ ξ0
+    intro n e Γ0 V he hw hn hf _ _ _ ξ0
     cases he
     exact ⟨_, StmtT.skip, hup, hw, hn, KeepOut.refl0 _, hf⟩
   | seq _ _ _ iha _ =>
-    intro n e Γ0 V he hw hn hf hanch hV ξ0
+    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
     cases he with
-    | seq ha => exact iha ha hw hn hf hanch (fun v h => hV v (by simp [Stmt.killVars, h])) ξ0
+    | seq ha => exact iha ha hw hn hf hanch hty0 (fun v h => hV v (by simp [Stmt.killVars, h])) ξ0
   | block _ ih =>
-    intro n e Γ0 V he hw hn hf hanch hV ξ0
+    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
     cases he with
     | block hs =>
-      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanch hV ξ0
+      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanch hty0 hV ξ0
       exact ⟨Γp, h1, Exits.blk_up h2, h3, h4, h5, h6⟩
   | @scope ξ Γ Δ1 F x k hxE hxF _ _ ih =>
-    intro n e Γ0 V he hw hn hf hanch hV ξ0
+    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
     cases he with
     | @scope _ _ e0 _ hs =>
       obtain ⟨Ex, hx, hnrb⟩ := hxE
@@ -2972,12 +2998,12 @@ theorem ExitAt.typed {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt
           simp only [Stmt.spine, List.mem_cons, not_or]
           refine ⟨fun h => ?_, hps⟩
           subst h; rw [hx] at hp; cases hp; exact hnrb hm)
-      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanchk (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.under x)
+      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanchk hty0 (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.under x)
       obtain ⟨hend, hup⟩ := Exits.under_up h2
       obtain ⟨q1, q2, q3⟩ := exit_post hs hx hxF h3 h4 h5 hend hanchk (hV x (by simp [Stmt.killVars]))
       exact ⟨_, StmtT.scope ⟨Ex, hx, hnrb⟩ hxF h1 hend, hup, q1, q2, q3, FreshOK.exitScope h6 x⟩
   | @scopeD ξ Γ Δ1 F x f k hxE hxF _ _ _ _ _ _ hself hfd ih =>
-    intro n e Γ0 V he hw hn hf hanch hV ξ0
+    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
     cases he with
     | @scopeD _ _ _ e0 _ hs =>
       obtain ⟨Ex, tx, hx, hmo, hrest⟩ := hxE
@@ -2987,11 +3013,42 @@ theorem ExitAt.typed {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt
           simp only [Stmt.spine, List.mem_cons, not_or]
           refine ⟨fun h => ?_, hps⟩
           subst h; rw [hx] at hp; cases hp; exact hnrb hm)
-      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanchk (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.underD x)
+      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanchk hty0 (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.underD x)
       obtain ⟨hend, hdb, hup⟩ := Exits.underD_up h2
       obtain ⟨q1, q2, q3⟩ := exit_post hs hx hxF h3 h4 h5 hend hanchk (hV x (by simp [Stmt.killVars]))
       exact ⟨_, StmtT.scopeD ⟨Ex, tx, hx, hmo, hrest⟩ hxF h1 hend h5 h3 h4 hdb hself h6, hup,
         q1, q2, q3, FreshOK.exitScope h6 x⟩
+  | @give ξ Γ Δ1 Δ F w x k0 k hwF _ _ _ ih _ =>
+    -- AGORA-1058: the frame is left around the frames inside; where they end,
+    -- the element goes back (`Exits.give`), typed as a source push
+    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
+    cases he with
+    | @give _ _ _ _ e0 _ hs =>
+      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanch hty0
+        (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.give F w x)
+      obtain ⟨Δe, hpu, hnix, hup⟩ := Exits.give_up (P := P) h3 h4 h2
+      have hanchP : RootbAnchRS Γp F (Stmt.push w x).killVars := by
+        refine RootbAnchS.toRS fun p E hp hm d hd hb => ?_
+        obtain ⟨hps, E0, h0⟩ := h5.2 p E hp
+        obtain ⟨E', h', hm', _, hrb⟩ := h5.1 p E0 h0 hps
+        rw [hp] at h'; cases h'
+        have hm0 : E0.mode = .rootb := by rw [← hm']; exact hm
+        have hEE : E = E0 := hrb hm0
+        subst hEE
+        rcases hanch p E h0 hm (by show p ∉ k.spine; rw [← hs.spine]; exact hps) d hd hb with hF | ⟨ha, hnV, Er, hEr, hhv⟩
+        · exact Or.inl hF
+        · obtain ⟨E1, hE1, hty1⟩ := hty0 _ _ hEr
+          have hrs : d.root ∉ e0.spine := fun hin => hnV (hV _ (by
+            rw [hs.spine] at hin
+            simp [Stmt.killVars, Stmt.spine_sub_killVars _ _ hin]))
+          obtain ⟨E2, hE2, _, hty2, _⟩ := h5.1 _ E1 hE1 hrs
+          refine Or.inr ⟨ha, fun hin => hnV (hV _ ?_), E2, hE2, by rw [hty2, hty1]; exact hhv⟩
+          simp only [Stmt.killVars, List.mem_cons, List.not_mem_nil, or_false] at hin ⊢
+          rcases hin with h | h
+          · exact Or.inl h
+          · exact Or.inr (Or.inl h)
+      obtain ⟨hKO, hWd, hNd, hFd⟩ := hsk hpu rfl hanchP h3 h4 h6
+      exact ⟨Δe, StmtT.give hwF h1 hpu hnix, hup, hWd, hNd, h5.trans0 hKO, hFd⟩
   | _ => intro n e Γ0 V he; cases he
 
 /-- A weaker context's borrowed parameters are the context's, with the same
@@ -3793,7 +3850,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hanch1 := post.rel.anchS hanchS
       have hsp : k.spine = [] := src_spine hsrc
       refine ⟨setE Γ1 x E, StmtT.scope ⟨E, by simp [setE], hnrb⟩ hxF
-        (StmtT.seq rfl hs.ofNone (StmtT.insert ExprT.lit hyF hpush hnix)) hpx, ?_, by simp, ?_, fun v hv => ?_,
+        (StmtT.give hyF hs hpush hnix) hpx, ?_, by simp, ?_, fun v hv => ?_,
         Z, ?_, ZKeep.refl _ _⟩
       rotate_right
       · -- (AGORA-937 B4: the element and the rest of the frame's `Vec` were the `Vec`'s)
@@ -3848,13 +3905,12 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           ⟨fun _ _ _ _ _ _ _ _ hdk => (by simp [Stmt.spine, hsp] at hdk),
             show DtorPinOK _ k from DtorPinOK.of_spine_nil hsp⟩
         · simp only [Mem.set_nv]
-          simp only [Stmt.vars, List.mem_cons, List.mem_append, Expr.vars, List.not_mem_nil,
-            or_false] at hv
-          rcases hv with rfl | hv | rfl | rfl
+          simp only [Stmt.vars, List.mem_cons] at hv
+          rcases hv with rfl | rfl | rfl | hv
           · exact hxn
+          · exact hxn
+          · exact hi.nvS _ (by simp [Stmt.vars])
           · exact hi.nvS v (by simp [Stmt.vars, hv])
-          · exact hi.nvS v (by simp [Stmt.vars])
-          · exact hxn
         · simp only [Mem.set_nv]; exact hi.nvF v hv
         · intro p Ep hp hmp _
           by_cases hpx : p = x
@@ -3863,7 +3919,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           · simp only [setE, upd_ne _ _ hpx] at hp
             refine ((hanch1 p Ep hp hmp).setE_none hx1 _).anti fun v hv => ?_
             simp only [Stmt.killVars, List.mem_cons, List.mem_append] at hv ⊢
-            first | (rcases hv with h | h <;> simp [h] <;> done) | (simp_all; done) | (rcases hv with h | h | h | h | h <;> simp_all [Expr.vars] <;> done)
+            rcases hv with h | h | h | h
+            · exact Or.inl (Or.inl h)
+            · exact Or.inl (Or.inr (Or.inl h))
+            · exact Or.inl (Or.inl h)
+            · exact Or.inr h
       · refine ⟨fun v Ev hv _ => ?_, fun v Ev hv hvs => ?_,
           (post.rel.dkeep.mono (fun _ _ h => by cases h)).setE
             (fun _ _ _ hxs => absurd (by simp [Stmt.spine]) hxs)⟩
@@ -5187,12 +5247,54 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       · exact StmtT.skip.weakenOut hi.wf hi.names (Or.inr hw)
     | blockExit he =>
       -- Agora #871: the exit is taken; the frames it leaves run their ends
-      obtain ⟨Γp, h1, h2, -, -, -, -⟩ := ExitAt.typed hk he hi.wf hi.names hi.toMInv.fresh hi.anch (fun v hv => hv) ξ
+      obtain ⟨Γp, h1, h2, -, -, -, -⟩ := ExitAt.typed hsk hk he hi.wf hi.names hi.toMInv.fresh hi.anch (fun _ E h => ⟨E, h, rfl⟩) (fun v hv => hv) ξ
       refine ⟨Γ, h1.weakenOut hi.wf hi.names (Exits.blk_up0 h2),
         hik.respine he.spine he.vars (he.catchOK hik.catchOK) (he.pinOK hik.pinIn) (he.dtorPinOK hik.dtorIn) he.killVars,
         Nat.le_refl _, ⟨fun v E hv hvs => ⟨by rw [he.spine]; exact hvs, E, hv, rfl, rfl, fun _ => rfl⟩,
         fun v E' hv hvs => ⟨by show v ∉ k.spine; rw [← he.spine]; exact hvs, E', hv⟩, DKeep.refl _ _⟩,
         fun _ _ => rfl, Z, hz.blockIn.exitAt he, ZKeep.refl _ _⟩
+  | @give ξ Γ Δ1 Δ F w x n k hwF hk hpush hnix ihk _ =>
+    -- AGORA-1058: an element's frame: its body steps inside it, and at the
+    -- body's end the give-back runs
+    intro m m' s' hcd hi hst Z hz
+    have hik : Inv m Γ F k := hi.respine rfl (fun v hv => by simp [Stmt.vars, hv]) hi.catchOK hi.pinIn hi.dtorIn
+    cases hst with
+    | reap hrs hrk _ => exact Bool.noConfusion hrs
+    | giveIn hst' =>
+      obtain ⟨Γ', ht', hi', hnv, hkp, hfz, Z', hz', hzk⟩ := ihk hk hcd hik hst' Z hz.giveIn
+      refine ⟨Γ', StmtT.give hwF ht' hpush hnix,
+        { hi' with
+          nvS := fun v hv => ?_
+          anch := fun p E hp hm hps => by
+            obtain ⟨h0, hps0⟩ := hkp.rootb_back hp hm hps
+            have h2 := (hi.anch p _ h0 hm hps0).anti (V' := [w, x]) fun v hv => by
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+              rcases hv with rfl | rfl <;> simp [Stmt.killVars]
+            exact ((hi'.anch p _ hp hm hps).union h2).anti fun v hv => by
+              simp only [Stmt.killVars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hv ⊢
+              rcases hv with h | h | h
+              · exact Or.inr (Or.inl h)
+              · exact Or.inr (Or.inr h)
+              · exact Or.inl h }, hnv, hkp, hfz, Z', hz'.giveOut fun p E hp hm hps => by
+          obtain ⟨h0, hps0⟩ := hkp.rootb_back hp hm hps
+          rw [hzk p E h0 hm]
+          exact ⟨hz.reach p E h0 hm w (by rw [Stmt.under_off (s := Stmt.give _ _ _ _) hps0]; simp [Stmt.killVars]),
+            hz.reach p E h0 hm x (by rw [Stmt.under_off (s := Stmt.give _ _ _ _) hps0]; simp [Stmt.killVars])⟩, hzk⟩
+      simp only [Stmt.vars, List.mem_cons] at hv
+      rcases hv with rfl | rfl | hv
+      · exact Nat.lt_of_lt_of_le (hi.nvS _ (by simp [Stmt.vars])) hnv
+      · exact Nat.lt_of_lt_of_le (hi.nvS _ (by simp [Stmt.vars])) hnv
+      · exact hi'.nvS v hv
+    | giveSkip =>
+      have hins : StmtT P ξ Γ F (.insert w (.lit n) x) Δ := by
+        rcases skip_inv hk with rfl | hw
+        · exact StmtT.insert ExprT.lit hwF hpush hnix
+        · exact StmtT.insert ExprT.lit hwF (hpush.weakenIn hw) hnix
+      refine ⟨Γ, hins,
+        hi.respine rfl (fun v hv => by simpa [Stmt.vars, Expr.vars, or_comm] using hv) trivial trivial trivial,
+        Nat.le_refl _, (CtxRel.refl _).keep rfl rfl, fun _ _ => rfl,
+        Z, hz.restmt rfl rfl (fun v hv => by simpa [Stmt.killVars, Expr.vars] using hv)
+          (fun c hc => by simp [Stmt.catchFrames] at hc), ZKeep.refl _ _⟩
   | @loop ξ Γ Δ F k hsrc hb hwf hnw hdom hmode hdk hds hfΔ _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with

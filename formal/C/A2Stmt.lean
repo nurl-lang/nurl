@@ -3,6 +3,7 @@ module
 public import C.A2Panic
 public import C.A2Weaker
 public import C.Dedup
+import A2.Ctx
 
 @[expose] public section
 
@@ -1130,6 +1131,27 @@ theorem stmtT_settleOut2 {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : 
     · exact .sub wΓ ht (Or.inr w)
   · rw [ctxOfTbl_self hsΔ]; exact ht
 
+/-- AGORA-1058: what settling leaves is the context, or one it weakens to
+    (`stmtT_settleOut2`, as a fact about the contexts). -/
+theorem settleOutL2_out {Γ Δ : Ctx} {D : List Var} (hs : Supported2 Γ D) (hsΔ : Supported2 Δ D)
+    (vs : List Var) :
+    Δ = ctxOfTbl (settleOutL2 D vs Γ Δ) ∨ (Weaker Γ Γ ∧ Weaker Δ (ctxOfTbl (settleOutL2 D vs Γ Δ))) := by
+  unfold settleOutL2
+  split
+  · rename_i hc
+    simp only [Bool.and_eq_true] at hc
+    have hc2 := hc.2
+    have hwf : CtxWF Γ := by
+      have := ctxWF2BTree_sound hc2.1
+      rwa [show (tblOf D Γ).get = Γ from ctxOfTbl_self hs] at this
+    have hnw : NameWF Γ := by
+      have := nameWFBTree_sound hc2.2
+      rwa [show (tblOf D Γ).get = Γ from ctxOfTbl_self hs] at this
+    rcases settleL2_weaker hsΔ vs with e | w
+    · exact Or.inl e.symm
+    · exact Or.inr ⟨Weaker.refl hwf hnw, w⟩
+  · exact Or.inl (ctxOfTbl_self hsΔ).symm
+
 def pushBT (D : List Var) (Γ : Ctx) (F : List Var) (x y : Var) : Option (CtxT Entry) :=
   match liveE2 Γ x, liveE2 Γ y with
   | some Ex, some Ey =>
@@ -1154,9 +1176,12 @@ def pushBT (D : List Var) (Γ : Ctx) (F : List Var) (x y : Var) : Option (CtxT E
 def pushB (D : List Var) (Γ : Ctx) (F : List Var) (x y : Var) : Option Ctx :=
   (pushBT D Γ F x y).map ctxOfTbl
 
-theorem pushBT_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List Var} {x y : Var} {TΔ : CtxT Entry}
+/-- AGORA-1058: `pushBT`'s answer, as the push rule's premises (`PushT`)
+    and the weakening its settling makes: what an exits context asks of an
+    element's give-back (`Exits.give`). -/
+theorem pushBT_soundP {D : List Var} {Γ : Ctx} {F : List Var} {x y : Var} {TΔ : CtxT Entry}
     (hs : Supported2 Γ D) (hD : ∀ v ∈ (Stmt.push x y).vars, v ∈ D) (h : pushBT D Γ F x y = some TΔ) :
-    StmtT P ξ Γ F (.push x y) TΔ.get ∧ Supported2 TΔ.get D := by
+    ∃ Δ0, PushT Γ F x y Δ0 ∧ (Δ0 = TΔ.get ∨ (Weaker Γ Γ ∧ Weaker Δ0 TΔ.get)) ∧ Supported2 TΔ.get D := by
   simp only [pushBT] at h
   split at h
   · rename_i Ex Ey hEx hEy
@@ -1184,9 +1209,9 @@ theorem pushBT_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List
                 simp only [Option.some.injEq] at h; subst h
                 have hsΔ := supported2_setE (supported2_kill hs1' .realloc t.holdsView x) (hD x (by simp [Stmt.vars]))
                   { Ex1 with held := Ex1.held ++ ownHeld true t Ds }
-                refine ⟨stmtT_settleOut2 hs hsΔ [x] (.push hx hxl (vecElem2_some ht) (canDoB2_sound hcd) hF hy hyl
-                  hty hne hpa' hroot hx1 hx1l (dtorSafeB_sound hs1' hds) (fun hdb' => ?_)),
-                  settleOutL2_supported [x]⟩
+                refine ⟨_, ⟨Γ1, Ex, Ey, Ex1, t, Ds, hx, hxl, vecElem2_some ht, canDoB2_sound hcd, hF, hy, hyl,
+                  hty, hne, hpa', hroot, hx1, hx1l, dtorSafeB_sound hs1' hds, fun hdb' => ?_, rfl⟩,
+                  settleOutL2_out hs hsΔ [x], settleOutL2_supported [x]⟩
                 rcases hdb with h0 | h0
                 · rw [hdb'] at h0; cases h0
                 · exact subB2_sound h0
@@ -1196,6 +1221,16 @@ theorem pushBT_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List
       · cases h
     · cases h
   · cases h
+
+theorem pushBT_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List Var} {x y : Var} {TΔ : CtxT Entry}
+    (hs : Supported2 Γ D) (hD : ∀ v ∈ (Stmt.push x y).vars, v ∈ D) (h : pushBT D Γ F x y = some TΔ) :
+    StmtT P ξ Γ F (.push x y) TΔ.get ∧ Supported2 TΔ.get D := by
+  obtain ⟨Δ0, hp, ho, hsup⟩ := pushBT_soundP hs hD h
+  obtain ⟨Γ1, Ex, Ey, Ex1, t, Ds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, rfl⟩ := hp
+  have ht := StmtT.push (P := P) (ξ := ξ) h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15
+  rcases ho with e | ⟨wΓ, w⟩
+  · rw [← e]; exact ⟨ht, e ▸ hsup⟩
+  · exact ⟨.sub wΓ ht (Or.inr w), hsup⟩
 
 theorem pushB_sound {P : Prog} {D : List Var} {ξ : Exits} {Γ : Ctx} {F : List Var} {x y : Var} {Δ : Ctx}
     (hs : Supported2 Γ D) (hD : ∀ v ∈ (Stmt.push x y).vars, v ∈ D) (h : pushB D Γ F x y = some Δ) :
@@ -2784,7 +2819,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                       (fun w hw => by simp [Rhs.vars] at hw; subst hw; exact hvD) hpop
                     rw [hkm] at hrt
                     have hset : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
-                    obtain ⟨t1, s1⟩ := ih (ξ := .none) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (by rw [hset]; exact supported2_setE hs1 hxD E)
+                    obtain ⟨t1, s1⟩ := ih (ξ := (ξ.under x).give F v x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (by rw [hset]; exact supported2_setE hs1 hxD E)
                       (fun w hw => hD w (by simp [Stmt.vars, hw])) h1
                     rw [hset] at t1
                     obtain ⟨t2, s2⟩ := pushBT_sound (P := P) (ξ := .none) s1

@@ -58,6 +58,8 @@ inductive GhostRel : Stmt → Stmt → Prop
       GhostRel s s' → GhostRel (.catchR x m0 s) (.catchR x m0' s')
   /-- Agora #871: a block's body. -/
   | block {s s' : Stmt} : GhostRel s s' → GhostRel (.block s) (.block s')
+  /-- AGORA-1058: an element frame's body. -/
+  | give {v x : Var} {n : Nat} {s s' : Stmt} : GhostRel s s' → GhostRel (.give v n x s) (.give v n x s')
 
 /-- `r1` is the step `r` on the thread's own part: the same outcome, the
     address space without `a2`, and the same statement but for the stores

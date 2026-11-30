@@ -53,6 +53,7 @@ theorem CatchOK.of_st {m m' : Mem} (hst : m'.st = m.st) (hnv : m.nv ≤ m'.nv) (
   | .withElem .., _ => trivial
   | .callcE .., _ => trivial
   | .block k, h => CatchOK.of_st hst hnv hb (s := k) h
+  | .give _ _ _ k, h => CatchOK.of_st hst hnv hb (s := k) h
   | .exit .., _ => trivial
   | .loop .., _ => trivial
   | .takeB .., _ => trivial
