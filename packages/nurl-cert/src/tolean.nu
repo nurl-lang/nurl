@@ -1761,8 +1761,11 @@ $ `coreir.nu`
                 : i z ( __pint_from ( __wd m p l 3 ) 1 )
                 : i kz ( __vkind m p z )
                 // (a parameter the function does not take, or a mutable
-                // binding: C.Elab's paramOrCursor)
-                ? ! | & == kz 0 == 0 & ( __vflags m p z ) 4 & == kz 1 != 0 & ( __vflags m p z ) 1 { ^ -1 } {}
+                // binding: C.Elab's paramOrCursor; AGORA-1054: or, in a
+                // closure's code, a capture, which it reads as it reads a
+                // parameter it does not take: given a value of its own, the
+                // cursor leaves the capture as it was)
+                ? ! | | & == kz 0 == 0 & ( __vflags m p z ) 4 & == kz 1 != 0 & ( __vflags m p z ) 1 & . t closure == kz 3 { ^ -1 } {}
                 = lk l
             } {}
             ? & ( __eq w0 `foreach` ) ( __is_id w1 y ) { ^ -1 } {}
