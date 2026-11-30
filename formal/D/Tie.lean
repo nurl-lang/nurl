@@ -26,8 +26,12 @@ frame sees as "not an owner", as it would a removed slot).
 A panic is stated apart, and of less.  For a panic unwinding through
 active scopes, from a related frame whose journal is assumed accepted
 (`tie_panic_accepted`: the journal's registrations, `jpush`, have no lemma
-here), the drain of the journal succeeds and A2's unwinding frees every
-address the frame's live blocks own.  No frame after the drain is given
+here) and whose unwound scopes are assumed to hold every slot of the frame
+that is flagged as an owner (its premise `hxsCov`: an owning slot outside
+the scopes A2 unwinds is not dropped by the unwinding, and neither the
+relation nor the journal's acceptance says there is none), the drain of
+the journal succeeds and A2's unwinding frees every address the frame's
+live blocks own.  No frame after the drain is given
 and no `FrameRel` of one is concluded: the two release the same blocks,
 and their order is not compared.
 

@@ -731,21 +731,31 @@ private theorem regrow_run {P : A2.Prog} {a : Operands} {m : A2.Mem} {t : A2.Ty}
     exact ⟨T2, m.nid, { m with alloc := A2.upd (A2.upd m.alloc d false) m.nid true, nid := m.nid + 1 },
       hr02, hrun, Or.inr ⟨rfl, rfl, rfl⟩⟩
 
+/-- The model moved the buffer: it had a block and has a fresh one in its
+    place (the next block of the heap it began with). -/
+def regrowMoved (s : VecSt) (v' : RVec) : Prop :=
+  ∃ b, s.rv.data = some b ∧ v'.data = some s.h.nid
+
 /-- What both rows give of the A2 side and of the relation: the slot that
     owned the node's tree owns it with the node at the buffer address `d'`,
     the old one or a fresh one, and the heap stands for the allocation map
     the run leaves, the control block for that node.  The map of that
     relation is the one the call began with at every address but the old
     buffer address and the new one: no other block changes what stands for
-    it, so what another `Vec` was related by still relates it. -/
+    it, so what another `Vec` was related by still relates it.  And A2's
+    buffer address moves exactly when the model moves the buffer
+    (`regrowMoved`): the node keeps its address where the model keeps the
+    block, makes the first one or frees it, and takes the fresh address,
+    the old one retired, only where the model reallocated. -/
 def vecRegrowPost (a : Operands) (m : A2.Mem) (s : VecSt) (r : Heap A2.Val × RVec)
     (res : A2.Res) : Prop :=
   ∃ o T T' d' M, m.st o = some ⟨true, some T⟩ ∧
     A2.Repl (.node s.t s.c s.d s.es) (.node s.t s.c d' s.es) T T' ∧
     res = .ok (M.set o ⟨true, some T'⟩) a.rest ∧
-    ((d' = s.d ∧ M = m) ∨
+    ((d' = s.d ∧ M = m ∧ ¬ regrowMoved s r.2) ∨
      (d' = m.nid ∧
-      M = { m with alloc := A2.upd (A2.upd m.alloc s.d false) m.nid true, nid := m.nid + 1 })) ∧
+      M = { m with alloc := A2.upd (A2.upd m.alloc s.d false) m.nid true, nid := m.nid + 1 } ∧
+      regrowMoved s r.2)) ∧
     ∃ ψ', Sim ψ' M.alloc M.nid r.1 ∧ (∀ i, i ≠ s.d → i ≠ d' → ψ' i = s.ψ i) ∧
       VRel ψ' r.1 r.2 s.c d' s.es
 
@@ -772,13 +782,20 @@ private theorem regrow_cases {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecS
       ⟨b, hsome, hd', hl, hn⟩
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre false
     rcases hM with ⟨_, rfl, rfl⟩ | ⟨hf, _, _⟩
-    · exact ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl⟩, s.ψ,
+    · have hkeep : ¬ regrowMoved s v' := fun ⟨b, hb, hf⟩ => by
+        -- the block the model keeps is one of the heap's, below the fresh one
+        have h1 : s.ψ s.d = some b := hdat.symm.trans hb
+        have h2 := (hs.low s.d b h1).2
+        have h3 : b = s.h.nid := Option.some.inj ((hb.symm.trans hd'.symm).trans hf)
+        omega
+      exact ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl, hkeep⟩, s.ψ,
         hs.congr hl hn, fun _ _ _ => rfl, hr', hd'.trans hdat, hpc, hcd⟩
     · cases hf
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre false
     rcases hM with ⟨_, rfl, rfl⟩ | ⟨hf, _, _⟩
     · have hpsi : s.ψ s.d = none := hdat.symm.trans hnone
-      refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl⟩,
+      have hkeep : ¬ regrowMoved s v' := fun ⟨b, hb, _⟩ => by rw [hnone] at hb; cases hb
+      refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl, hkeep⟩,
         upd s.ψ s.d (some s.h.nid), hs.allocB hpre.had hpsi hl hn,
         fun i hi _ => by simp [upd, hi], hr', by simp [upd, hd'], ?_, hcd⟩
       simp only [upd]; rw [ite_eq_right hcd]; exact hpc
@@ -786,7 +803,8 @@ private theorem regrow_cases {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecS
   · obtain ⟨T', d', M, hrepl, hrun, hM⟩ := regrow_run (P := P) hpre false
     rcases hM with ⟨_, rfl, rfl⟩ | ⟨hf, _, _⟩
     · have hpsi : s.ψ s.d = some b := hdat.symm.trans hsome
-      refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl⟩,
+      have hkeep : ¬ regrowMoved s v' := fun ⟨_, _, hf⟩ => by rw [hd'] at hf; cases hf
+      refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inl ⟨rfl, rfl, hkeep⟩,
         upd s.ψ s.d none, hs.unmap hpsi hl hn, fun i hi _ => by simp [upd, hi], hr',
         by simp [upd, hd'], ?_, hcd⟩
       simp only [upd]; rw [ite_eq_right hcd]; exact hpc
@@ -796,7 +814,7 @@ private theorem regrow_cases {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecS
     · cases hf
     · have hpsi : s.ψ s.d = some b := hdat.symm.trans hsome
       have hcn : s.c ≠ m.nid := by have := hs.below _ hpre.hac; omega
-      refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inr ⟨rfl, rfl⟩,
+      refine ⟨_, hrun, o, T, T', _, _, hpre.ho, hrepl, rfl, Or.inr ⟨rfl, rfl, b, hsome, hd'⟩,
         upd s.ψ m.nid (some s.h.nid), hs.realloc hpsi hl hn, fun i _ hi => by simp [upd, hi], hr',
         by simp [upd, hd'], ?_, hcn⟩
       simp only [upd]; rw [ite_eq_right hcn]; exact hpc
@@ -2108,7 +2126,7 @@ def summaryTable : List SummaryRow := [
   ⟨"vec_truncate__", true, "(seqS (.letv b (.borrow v) (.edit true b (.trunc i))) rest)", "B.vec_truncate_refines", .proved,
     "stdlib/core/vec.nu: truncate to n, drops tail once", .proved (.of vec_truncate_refines)⟩,
   ⟨"vec_reserve__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_reserve_refines", .proved,
-    "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates to len+n (the size checks' panic is not in the model)", .proved (.of vec_reserve_refines)⟩,
+    "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates, to hold at least len+n (the size checks' panic is not in the model)", .proved (.of vec_reserve_refines)⟩,
   ⟨"vec_shrink_to_fit__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len", .proved (.of vec_shrink_to_fit_refines)⟩,
   -- Slice (2 proved)
