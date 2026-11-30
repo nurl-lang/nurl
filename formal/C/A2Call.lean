@@ -292,26 +292,112 @@ theorem inferRhs2c_OK (D : List Var) : RhsDec.OK D (inferRhs2c D) :=
 theorem inferRhs2p_OK (P : Prog) (D : List Var) : RhsDec.OK D (inferRhs2p P D) :=
   fun _ _ _ _ _ hs hD h => inferRhs2p_ok hs hD h
 
-theorem callB2_OK (P : Prog) (D : List Var) : CallDec.OK P D (callB2 P D) := by
-  intro Γ F f args E Γ1 hs hD h
-  obtain ⟨hct, fn, _, hpost⟩ := callB2_sound hs h
-  exact ⟨hct, by rw [hpost]; exact callPost2_supported hs hD⟩
+/-! ### The call on the context's tree (AGORA-1075)
+
+`callB2` decides a call on a function context and answers one, `callPost`:
+the statement checker then read that answer back into a tree over the whole
+domain, every variable of the function, at every call, each read through
+`callPost`'s closures. A function of N calls cost the kernel about N^2.4 (80
+plain calls of a function of two numbers: 95 s and 6.6 GB). `callB2T` asks
+`callB2` its verdict on the tree's own reads and builds the context after
+the call on the tree: an `inp` argument leaves it as it is, a `sink` or
+`inout` one is a map and a set (`callPostT`, which is `callPost`:
+`callPostT_get`). -/
+
+/-- `callPostAux` on the tree: a `sink` or `inout` argument's kill is one map
+    of the tree and its entry one set; an `inp` argument leaves the tree as
+    it is, shared. -/
+def callPostAuxT (Γ0 : Ctx) (fn : Fn) (args : List Var) :
+    List (PMode × Ty) → List Var → Nat → CtxT Entry → CtxT Entry
+  | (.sink, _) :: ps, a :: as, i, T =>
+      callPostAuxT Γ0 fn args ps as (i + 1)
+        ((T.map (killE .replace false a)).set a (some { argE Γ0 a with live := false, dtor := false }))
+  | (.inout b, t) :: ps, a :: as, i, T =>
+      callPostAuxT Γ0 fn args ps as (i + 1)
+        ((T.map (killE b t.elem.holdsView a)).set a
+          (some { argE Γ0 a with heldFresh := (if t.holdsView then false else (argE Γ0 a).heldFresh), held := if t.holdsView then
+              (argE Γ0 a).held ++ outHeld Γ0 fn args i ++ heldOfArgs Γ0 args else (argE Γ0 a).held }))
+  | (.inp, _) :: ps, _ :: as, i, T => callPostAuxT Γ0 fn args ps as (i + 1) T
+  | _, _, _, T => T
+
+theorem callPostAuxT_get (Γ0 : Ctx) (fn : Fn) (args : List Var) :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (T : CtxT Entry),
+      (callPostAuxT Γ0 fn args ps as i T).get = callPostAux Γ0 fn args ps as i T.get := by
+  intro ps
+  induction ps with
+  | nil => intro as i T; cases as <;> rfl
+  | cons p ps ih =>
+    intro as i T
+    cases as with
+    | nil => obtain ⟨m, t⟩ := p; cases m <;> rfl
+    | cons a as =>
+      obtain ⟨m, t⟩ := p
+      cases m with
+      | inp => exact ih as (i + 1) T
+      | sink =>
+        simp only [callPostAuxT, callPostAux]
+        rw [ih, set_get_eq_upd, map_killE_get]; rfl
+      | inout b =>
+        simp only [callPostAuxT, callPostAux]
+        rw [ih, set_get_eq_upd, map_killE_get]; rfl
+
+/-- `killNames` on the tree: one map of it for each name a closure may change. -/
+def killNamesT (ds : List Dep) (T : CtxT Entry) : CtxT Entry :=
+  ds.foldr (fun d T => T.map (killE d.kind.bound false d.root)) T
+
+theorem killNamesT_get (ds : List Dep) (T : CtxT Entry) :
+    (killNamesT ds T).get = killNames ds T.get := by
+  induction ds with
+  | nil => rfl
+  | cons d ds ih =>
+    simp only [killNamesT, killNames, List.foldr_cons]
+    rw [map_killE_get]
+    exact congrArg _ ih
+
+/-- The context after the call, on the tree. -/
+def callPostT (T : CtxT Entry) (fn : Fn) (args : List Var) : CtxT Entry :=
+  killNamesT (mutNames T.get args) (callPostAuxT T.get fn args fn.params args 0 T)
+
+theorem callPostT_get (T : CtxT Entry) (fn : Fn) (args : List Var) :
+    (callPostT T fn args).get = callPost T.get fn args := by
+  unfold callPostT callPost
+  rw [killNamesT_get, callPostAuxT_get]
+/-- A2's `CallT` decided on the tree: `callB2`'s verdict and result, the
+    context after the call as a tree. -/
+def callB2T (P : Prog) (D : List Var) : CallDec := fun T F f args =>
+  match callB2 P D T.get F f args, P[f]? with
+  | some (E, _), some fn => some (E, callPostT T fn args)
+  | _, _ => none
+
+theorem callB2T_OK (P : Prog) (D : List Var) : CallDec.OK P D (callB2T P D) := by
+  intro T F f args E T1 hs hD h
+  unfold callB2T at h
+  split at h
+  · rename_i E0 Γ1 fn hcall hfn
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨hct, fn', hfn', hpost⟩ := callB2_sound hs hcall
+    rw [hfn] at hfn'
+    cases hfn'
+    rw [callPostT_get, ← hpost]
+    exact ⟨hct, by rw [hpost]; exact callPost2_supported hs hD⟩
+  · cases h
 
 /-- A2's checker so far: core, data, lock, channel and closure right-hand sides,
     calls, and the core statements, sound for any exits. -/
 def checkA2 (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (s : Stmt) : Option Ctx :=
-  (checkStmt2T P (rhsTreeFast D (inferRhs2p P D)) (callB2 P D) D (tblOf D Γ) F s).map CtxT.get
+  (checkStmt2T P (rhsTreeFast D (inferRhs2p P D)) (callB2T P D) D (tblOf D Γ) F s).map CtxT.get
 
 theorem checkA2_sound {P : Prog} {D : List Var} {s : Stmt} {ξ : Exits} {Γ : Ctx} {F : List Var} {Δ : Ctx}
     (hs : Supported2 Γ D) (hD : ∀ v ∈ s.vars, v ∈ D) (h : checkA2 P D Γ F s = some Δ) :
     StmtT P ξ Γ F s Δ ∧ Supported2 Δ D := by
   unfold checkA2 at h
-  cases ht : checkStmt2T P (rhsTreeFast D (inferRhs2p P D)) (callB2 P D) D (tblOf D Γ) F s with
+  cases ht : checkStmt2T P (rhsTreeFast D (inferRhs2p P D)) (callB2T P D) D (tblOf D Γ) F s with
   | none => rw [ht] at h; cases h
   | some TΔ =>
     rw [ht] at h; simp only [Option.map_some, Option.some.injEq] at h; subst h
     have hself : (tblOf D Γ).get = Γ := ctxOfTbl_self hs
-    obtain ⟨h1, h2⟩ := checkStmt2T_sound (rhsTreeFast_OK (inferRhs2p_OK P D)) (callB2_OK P D)
+    obtain ⟨h1, h2⟩ := checkStmt2T_sound (rhsTreeFast_OK (inferRhs2p_OK P D)) (callB2T_OK P D)
       (by rwa [hself]) hD ht
     rw [hself] at h1
     exact ⟨h1, h2⟩

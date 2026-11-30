@@ -512,10 +512,21 @@ open A2 C
     } {}
     : ( HashMap String i ) only ( map_new [String i] )
     : i nf ( vec_len [FnRow] fns )
+    // (AGORA-1067) each own function's definitions: itself and its simd
+    // tiers, every one checked; a definition tv_own_defs does not know
+    // makes the function unsupported
+    : ( Vec ( Vec String ) ) defs ( vec_new [( Vec String )] )
+    : ( Vec String ) defs_why ( vec_new [String] )
     : ~ i k 0
     ~ < k nf {
         : String lln ( tv_ll_name ( string_data . ( vec_at [FnRow] fns k ) name ) )
-        ( ll_map_set only ( string_data lln ) 1 )
+        : ~ String dw ( string_new )
+        : ( Vec String ) ds ( tv_own_defs lm ( string_data lln ) dw )
+        : i nd ( vec_len [String] ds )
+        : ~ i dj 0
+        ~ < dj nd { ( ll_map_set only ( string_data ( vec_at [String] ds dj ) ) 1 ) = dj + dj 1 }
+        ( vec_push [( Vec String )] defs ds )
+        ( vec_push [String] defs_why dw )
         = k + k 1
     }
     : ( Vec TvFnRes ) res ( tv_check_module lm ctx want_j only T )
@@ -534,28 +545,46 @@ open A2 C
     : ~ i n_un 0
     = k 0
     ~ < k nf {
-        : String lln ( tv_ll_name ( string_data . ( vec_at [FnRow] fns k ) name ) )
-        : i ri ( ll_map_get res_idx ( string_data lln ) )
-        ? >= ri 0 {
-            : TvFnRes r ( vec_at [TvFnRes] res ri )
-            ( vec_push [i] fn_st . r status )
-            ( vec_push [String] fn_why ( string_clone . r reason ) )
-            ? == . r status 0 {
-                = n_ok + n_ok 1
-            } {
-                ? == . r status 2 {
-                    ? ! has_mis {
-                        = has_mis T
-                        = mis_why ( string_clone . r reason )
-                    } {}
-                } {
-                    = n_un + n_un 1
-                }
+        // the worst of its definitions' results (a mismatch, then an
+        // unsupported one); none read is unsupported
+        : ( Vec String ) ds ( vec_at [( Vec String )] defs k )
+        : i nd ( vec_len [String] ds )
+        : ~ i ri -1
+        : ~ i dj 0
+        ~ < dj nd {
+            : i rj ( ll_map_get res_idx ( string_data ( vec_at [String] ds dj ) ) )
+            ? < rj 0 { = ri -1 = dj nd } {
+                ? | < ri 0 > . ( vec_at [TvFnRes] res rj ) status . ( vec_at [TvFnRes] res ri ) status { = ri rj } {}
+                = dj + dj 1
             }
-        } {
+        }
+        : s dw ( string_data ( vec_at [String] defs_why k ) )
+        ? & >= ri 0 & > ( nurl_str_len dw ) 0 != . ( vec_at [TvFnRes] res ri ) status 2 {
             ( vec_push [i] fn_st 1 )
-            ( vec_push [String] fn_why ( string_from `function not present in LLVM IR` ) )
+            ( vec_push [String] fn_why ( string_from dw ) )
             = n_un + n_un 1
+        } {
+            ? >= ri 0 {
+                : TvFnRes r ( vec_at [TvFnRes] res ri )
+                ( vec_push [i] fn_st . r status )
+                ( vec_push [String] fn_why ( string_clone . r reason ) )
+                ? == . r status 0 {
+                    = n_ok + n_ok 1
+                } {
+                    ? == . r status 2 {
+                        ? ! has_mis {
+                            = has_mis T
+                            = mis_why ( string_clone . r reason )
+                        } {}
+                    } {
+                        = n_un + n_un 1
+                    }
+                }
+            } {
+                ( vec_push [i] fn_st 1 )
+                ( vec_push [String] fn_why ( string_from `function not present in LLVM IR` ) )
+                = n_un + n_un 1
+            }
         }
         = k + k 1
     }
@@ -760,7 +789,7 @@ open A2 C
     }
     ? drops {
         ( json_arr_push L ( mj_row `llvm-path-extractor` `the LLVM CFG/path extractor (packages/nurl-cert/src/llvm_ir.nu, tv.nu) that lowers Program.ll into Drops.lean for D.checkCFGs`
-        `D.checkCFGs_sound proves the path model; D.Tie has per-operation lemmas relating it to A2's frame semantics, not composed with a function's graph; the extractor from LLVM text to D.FnCFG, and that a function's graph is its A2 body's, are tested by selftest.sh and the certify corpus, not mechanized`
+        `D.checkCFGs_sound proves the path model; D.Tie has per-operation lemmas relating it to A2's frame semantics, not composed with a function's graph; the extractor from LLVM text to D.FnCFG, and that a function's graph is its A2 body's, are tested by selftest.sh and the certify corpus, not mechanized. It reads owning types, summaries and each own function's definitions (its simd tiers) from Program.core, walks every function, and refuses an owned value at a hand-on it does not track or passed to a callee whose modes it does not know; it assumes a callee with no summary borrows what it is passed`
         `packages/nurl-cert/src/llvm_ir.nu, packages/nurl-cert/src/tv.nu, formal/D/Path.lean, formal/D/Tie.lean` `nurl-cert (pure NURL, re-run by verify)` mc ) )
     } {}
     // What the row says is proved is what Drops.lean holds: the functions

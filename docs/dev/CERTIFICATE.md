@@ -254,7 +254,12 @@ prog.cert/
   and discharges `Cert.drops_safe` in Lean (`formal/D/Path.lean`; `formal/D/Tie.lean`
   has per-operation lemmas relating the path model to A2's frame semantics, not yet
   composed with a function's graph, so that a function's graph is its A2 body's is the
-  extractor's, trusted: AGORA-1072). Each entry in `coverage.functions[]` records `binary`
+  extractor's, trusted: AGORA-1072). What it decides with, which types own
+  memory, each callee's summary and which definitions an own function has (its
+  `simd` tiers, every one checked), it reads from `Program.core`, never from the LLVM
+  it checks (AGORA-1067); every function is walked, and an owned value it does not
+  track at a hand-on, or one passed to a callee whose modes it does not know, makes
+  the function `unsupported` (`formal/CLAIM.md`, Phase D). Each entry in `coverage.functions[]` records `binary`
   (`proved-path-model`, `validated`, or `unsupported`) and `binary_reason`, and each
   M claim records `binary_status` (the aggregate across own functions) and
   `effective_status` (`assumed` when model claims hold, reflecting the assumed LLVM,
@@ -293,9 +298,10 @@ prog.cert/
   - the lines `import C.Cert` and `open A2 C`;
   - for a deep term only, a third line `set_option maxRecDepth <n>`, with
     `n` exactly the bound the term's own nesting depth asks for
-    (`cert_rec_depth`: 4 × the deepest nesting of parentheses + 128, where
+    (`cert_rec_depth`: 8 × the deepest nesting of parentheses + 128, where
     that is above Lean's default of 512; a long body needs about 2.7 × its
-    depth, AGORA-1052). A2 nests each statement over the
+    depth, AGORA-1052, and a chain of calls with literal arguments about
+    5 ×, AGORA-1075). A2 nests each statement over the
     rest of its list, so a long body is a deep term, and Lean's elaborator
     stops at its default bound (AGORA-1034). The line bounds only the
     elaborator's recursion. It is a function of the term, and any other
