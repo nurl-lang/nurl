@@ -2612,12 +2612,16 @@ The parameter may be a struct too (`inout Timespec ts`): the C function
 fills the caller's local in place.
 
 A pointer or string parameter may say what the C function does with it
-(grammar v2.10): `in` — it only reads, during the call (it keeps and frees
-nothing: a temporary handed there is released after the call, and a frozen
-view may be passed); `sync` — it changes what is there only atomically or
-under a lock of its own; `nocapture` — its result holds nothing of it.
-Unmarked, a `*T` is taken to be written through, and either kind may be
-kept or freed.
+(grammar v2.10): `in` — it only reads, during the call, and its result
+holds nothing of it (it keeps and frees nothing: a temporary handed there
+is released after the call, and a frozen view may be passed); `sync` — it
+changes what is there only atomically or under a lock of its own;
+`nocapture` — its result holds nothing of it. Unmarked, a `*T` is taken to
+be written through, and either kind may be kept or freed. So a string that
+may reach an unmarked parameter is never released by its caller, since C
+may still hold it. Mark `in` every parameter the C function only reads,
+unless what it returns may point into that parameter (`memchr`, `strstr`,
+`sqlite3_prepare_v2`'s `tail`): that one stays unmarked.
 
 <!-- doctest-prelude
 $ `stdlib/core/string.nu`

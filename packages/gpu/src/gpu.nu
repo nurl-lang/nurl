@@ -89,7 +89,7 @@ $ `stdlib/core/slice.nu`
 // code with ( gpu_force_static ) before gpu_open — the latter is what a
 // wasm entry point uses (calling into libcuda probes from a browser
 // module is not an option).
-& `c` @ nurl_static_kernel s name → *u
+& `c` @ nurl_static_kernel in s name → *u
 
 : ~ i __gpu_force 0
 
@@ -111,7 +111,7 @@ $ `stdlib/core/slice.nu`
 // asynchronous (mapAsync) — the wasm module must be built with asyncify
 // covering the wgpu_download import. Select from a wasm entry with
 // ( gpu_force_webgpu ) before gpu_open.
-& `c` @ wgpu_pipeline s name → i
+& `c` @ wgpu_pipeline in s name → i
 
 & `c` @ wgpu_alloc i bytes → i
 

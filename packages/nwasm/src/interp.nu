@@ -58,7 +58,7 @@ $ `stdlib/core/slice.nu`
 // name" per line), which `perf report` reads to name generated code
 & `c` @ getpid → i32
 
-& `c` @ creat s path i32 mode → i32
+& `c` @ creat in s path i32 mode → i32
 
 // Guard-page linear memory: an 8 GiB PROT_NONE reservation swallows every
 // address a 32-bit index + 32-bit offset can form, so JIT code needs no
@@ -98,14 +98,14 @@ $ `stdlib/core/slice.nu`
 & `c` @ pthread_cond_broadcast *u c → i32
 
 // unlink(2): path_unlink_file must NOT remove directories (remove(3) would).
-& `c` @ unlink s path → i32
+& `c` @ unlink in s path → i32
 
 // ── raw sockets, for the "nurl_net" host-import bridge ────────────
 // The listen/accept/read/write/close/err_kind/peer_addr/set_timeout half
 // of this ABI is preamble-declared by the compiler; the rest lives in
 // stdlib FFI declares, so name it here the same way std/dns.nu and
 // ext/http_pure.nu do.
-& `c` @ nurl_tcp_connect s host i port → i
+& `c` @ nurl_tcp_connect in s host i port → i
 
 & `c` @ nurl_tcp_timeout_ms i handle → i
 
@@ -117,7 +117,7 @@ $ `stdlib/core/slice.nu`
 
 & `c` @ nurl_tcp_write_wait_ms i handle → i
 
-& `c` @ nurl_tcp_write_nowait i handle s bytes i length → i
+& `c` @ nurl_tcp_write_nowait i handle in s bytes i length → i
 
 & `c` @ nurl_tcp_read_nowait i handle s bytes i length → i
 
@@ -133,15 +133,15 @@ $ `stdlib/core/slice.nu`
 
 & `c` @ nurl_tcp_local_addr i handle → sink s
 
-& `c` @ nurl_udp_bind s host i port → i
+& `c` @ nurl_udp_bind in s host i port → i
 
-& `c` @ nurl_udp_connect i handle s host i port → i
+& `c` @ nurl_udp_connect i handle in s host i port → i
 
-& `c` @ nurl_udp_send i handle s buf i n → i
+& `c` @ nurl_udp_send i handle in s buf i n → i
 
 & `c` @ nurl_udp_recv i handle s buf i n → i
 
-& `c` @ nurl_udp_send_to i handle s buf i n s host i port → i
+& `c` @ nurl_udp_send_to i handle in s buf i n in s host i port → i
 
 & `c` @ nurl_udp_recv_from i handle s buf i n → i
 
@@ -163,19 +163,19 @@ $ `stdlib/core/slice.nu`
 
 & `c` @ nurl_udp_set_broadcast i handle i on → i
 
-& `c` @ nurl_udp_join_group i handle s group s iface → i
+& `c` @ nurl_udp_join_group i handle in s group in s iface → i
 
-& `c` @ nurl_udp_leave_group i handle s group s iface → i
+& `c` @ nurl_udp_leave_group i handle in s group in s iface → i
 
 & `c` @ nurl_udp_set_multicast_ttl i handle i ttl → i
 
 & `c` @ nurl_udp_set_multicast_loop i handle i on → i
 
-& `c` @ nurl_dns_resolve s host → sink s
+& `c` @ nurl_dns_resolve in s host → sink s
 
-& `c` @ nurl_dns_resolve_port s host i port → sink s
+& `c` @ nurl_dns_resolve_port in s host i port → sink s
 
-& `c` @ nurl_dns_reverse s ip → sink s
+& `c` @ nurl_dns_reverse in s ip → sink s
 
 // ── CUDA driver + NVRTC (the GPU host-import bridge) ──────────────
 // A wasm module built from a GPU-using NURL package (packages/gpu →
@@ -203,7 +203,7 @@ $ `stdlib/core/slice.nu`
 
 & `cuda` @ cuModuleUnload i module → i32
 
-& `cuda` @ cuModuleGetFunction *u hfunc i hmod s name → i32
+& `cuda` @ cuModuleGetFunction *u hfunc i hmod in s name → i32
 
 & `cuda` @ cuMemAlloc *u dptr i bytesize → i32
 
@@ -215,7 +215,7 @@ $ `stdlib/core/slice.nu`
 
 & `cuda` @ cuLaunchKernel i f i32 gx i32 gy i32 gz i32 bx i32 by i32 bz i32 sh i stream *u params i extra → i32
 
-& `nvrtc` @ nvrtcCreateProgram *u prog s src s name i32 nh *u headers *u incs → i32
+& `nvrtc` @ nvrtcCreateProgram *u prog in s src in s name i32 nh *u headers *u incs → i32
 
 & `nvrtc` @ nvrtcCompileProgram i prog i32 nopt *u opts → i32
 

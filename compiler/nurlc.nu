@@ -37446,6 +37446,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         ? ( seq fname `mem_send_check` )
         { ^ ( gen_mem_send_check lex syms cg ) }
         {}
+        ? ( seq fname `mem_send_checks` )
+        { ^ ( gen_mem_send_checks lex syms cg ) }
+        {}
         ? ( seq fname `mem_rc_nested` )
         { ^ ( gen_mem_rc_nested lex syms cg ) }
         {}
@@ -109474,6 +109477,20 @@ unsafe @ __sk_walk_calc s ty i syms → b {
         ( __sk_request ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) syms )
         = fi + fi 1
     }
+}
+
+// `( mem_send_checks [T] )` — has mem_send_check anything to check in a T:
+// can a T hold a handle whose copies are one state, so that an owner of it
+// may be left outside? A constant. A Locked whose operation panics before
+// its value was checked keeps its lock then (stdlib/std/thread.nu's
+// LkHold, AGORA-1085): an owner the operation's code left outside would
+// otherwise change the state alongside the next thread that takes it.
+@ gen_mem_send_checks i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    ( expect lex TT_RPAREN )
+    ( nurl_set_last_type `i1` )
+    = g_const_pred 1
+    ^ ? ( __sk_needed ty syms ) ( nurl_str_cat `true` `` ) ( nurl_str_cat `false` `` )
 }
 
 // `( mem_send_check [T] x what )` — `x` is about to reach another thread

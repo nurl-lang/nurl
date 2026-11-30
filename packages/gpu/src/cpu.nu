@@ -30,13 +30,13 @@ $ `stdlib/std/sysinfo.nu`
 // work, but a wasm32 module that declares dlopen(…, i64) is INVALID — the
 // call's operand type must match wasi-libc's signature, so every wasm
 // build that linked this file failed to compile in the browser.
-& `c` @ dlopen s path i32 flags → *u
+& `c` @ dlopen in s path i32 flags → *u
 
-& `c` @ dlsym *u handle s name → *u
+& `c` @ dlsym *u handle in s name → *u
 
 & `c` @ dlclose *u handle → i32
 
-& `c` @ system s cmd → i32
+& `c` @ system in s cmd → i32
 
 & `c` @ nurl_peek_i32 in *u base i idx → i32
 
