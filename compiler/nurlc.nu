@@ -100522,8 +100522,13 @@ unsafe @ __ha_has_wide s t → b {
         ? < ai 0 { ^ 8 } {}
         ^ ( __ty_align ( nurl_str_slice x + ai 3 - - ( nurl_str_len x ) 1 + ai 3 ) )
     } {}
-    // `%Name`: its fields, as the struct's body lists them (a struct
-    // holds no copy of itself, so the walk ends).
+    // `%Name`: its fields, as the struct's body lists them. A struct that
+    // holds itself by value (directly or through another struct's field)
+    // has no finite size and __byval_cycle_check refuses it; asked again
+    // while its own fields are asked, it answers a guess (g_tyalign_unknown)
+    // instead of walking round the cycle until the stack runs out, as
+    // __type_needs_drop's `tndwip##` does. (Through a pointer, a Vec or an
+    // option it is a word, answered above without recursing.)
     ? == c0 37 {
         : s nm ( nurl_str_slice x 1 - ( nurl_str_len x ) 1 )
         : ~ s rest ( nurl_sym_get g_struct_ll nm )
@@ -100534,6 +100539,9 @@ unsafe @ __ha_has_wide s t → b {
             ? == 0 ( nurl_str_len lay ) { ? != 0 ( nurl_str_starts x `%dyn.` ) { ^ 8 } {} = g_tyalign_unknown 1 ^ 8 } {}
             ^ ( __ty_align ( nurl_llty lay ) )
         } {}
+        : s wip ( nurl_str_cat `tyalwip##` nm )
+        ? != 0 ( nurl_sym_len g_impl_name_syms wip ) { = g_tyalign_unknown 1 ^ 8 } {}
+        ( nurl_sym_def g_impl_name_syms wip `1` )
         : ~ i al 1
         ~ != 0 ( nurl_str_len rest ) {
             : i sc ( nurl_str_find rest ` ; ` )
@@ -100542,12 +100550,19 @@ unsafe @ __ha_has_wide s t → b {
             ? > fa al { = al fa } {}
             = rest ? < sc 0 `` ( nurl_str_slice rest + sc 3 - - ( nurl_str_len rest ) sc 3 )
         }
+        ( nurl_sym_def g_impl_name_syms wip `` )
         ^ al
     } {}
     ^ 8
 }
 
 @ __ty_align s t → i {
+    // (A field of a literal struct or an option's layout comes with the
+    // spaces around it: asked as the trimmed type, so ` %Small ` finds the
+    // `%Small` an enum's declaration records. Most types have none, and
+    // pay a length and two byte reads.)
+    : i tn ( nurl_str_len t )
+    ? & > tn 0 | == ( nurl_str_get t 0 ) 32 == ( nurl_str_get t - tn 1 ) 32 { ^ ( __ty_align ( __wtrim t ) ) } {}
     : s key ( nurl_str_cat `tyal##` t )
     : s hit ( nurl_sym_get g_impl_name_syms key )
     ? != 0 ( nurl_str_len hit ) { ^ ( nurl_str_to_int hit ) } {}
