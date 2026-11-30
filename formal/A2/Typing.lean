@@ -1417,13 +1417,24 @@ def rootTo (y x : Var) (ds : List Dep) : List Dep := ds.map (Dep.moveTo y x)
 /-- ... in what an entry holds. -/
 def Entry.rootTo (y x : Var) (E : Entry) : Entry := { E with held := A2.rootTo y x E.held }
 
+/-- S2b (AGORA-1077): the binding a right-hand side moves an owned value out
+    of, emptying its owned slot: `y` itself (`RhsT.moveOwn`, `RhsT.moveUp`),
+    or an enum's payload out of `y` (`RhsT.takel`, `RhsT.taker`). -/
+@[simp] def Rhs.movesFrom : Rhs → Option Var
+  | .var y => some y
+  | .takel y => some y
+  | .taker y => some y
+  | _ => none
+
 /-- S2a: the entry the binding `x` takes from the right-hand side `r`, typed
-    `E`: an owner moved out of `y` (`RhsT.moveOwn`, `RhsT.moveUp`) holds what
-    was rooted at `y` as rooted at `x`; anything else as it is. -/
+    `E`: an owner moved out of `y` (`RhsT.moveOwn`, `RhsT.moveUp`; S2b: or a
+    payload taken out of `y`, `RhsT.takel`, `RhsT.taker`) holds what was
+    rooted at `y` as rooted at `x`; anything else as it is. -/
 def Rhs.bindE (r : Rhs) (x : Var) (E : Entry) : Entry :=
-  match r with
-  | .var y => if E.mode = .own then E.rootTo y x else E
-  | _ => E
+  match r.movesFrom with
+  | some y => if E.mode = .own then E.rootTo y x else E
+  | none => E
+
 
 theorem Dep.moveTo_kind (y x : Var) (d : Dep) : (d.moveTo y x).kind = d.kind := by
   unfold Dep.moveTo; split <;> rfl
@@ -1512,28 +1523,42 @@ theorem Entry.rootTo_vdeps {y x : Var} {E : Entry} (h : E.mode.ownSlot = true) :
     (E.rootTo y x).vdeps = A2.rootTo y x E.vdeps := by
   simp [Entry.vdeps, h]
 
+/-- Anything that moves nothing out is bound as it is. -/
+@[simp] theorem Rhs.bindE_of_ne {r : Rhs} (h : r.movesFrom = none) (x : Var) (E : Entry) : r.bindE x E = E := by
+  unfold Rhs.bindE; rw [h]
+
+/-- ... as `simp` finds it, from the right-hand side's form. -/
+@[simp] theorem Rhs.bindE_of_noMove {r : Rhs} (h : ∀ y, r ≠ .var y ∧ r ≠ .takel y ∧ r ≠ .taker y) (x : Var)
+    (E : Entry) : r.bindE x E = E :=
+  Rhs.bindE_of_ne (by cases r <;> simp_all) x E
+
+/-- An owner moved out of `y` holds what it held rooted at `y` as rooted at `x`. -/
+theorem Rhs.bindE_some_own {r : Rhs} {y x : Var} {E : Entry} (hr : r.movesFrom = some y) (h : E.mode = .own) :
+    r.bindE x E = E.rootTo y x := by
+  unfold Rhs.bindE; rw [hr]; simp [h]
+
+/-- Anything not an owner is bound as it is. -/
+theorem Rhs.bindE_not_own {r : Rhs} {x : Var} {E : Entry} (h : E.mode ≠ .own) : r.bindE x E = E := by
+  unfold Rhs.bindE; split
+  · simp [h]
+  · rfl
+
 /-- `bindE` is the entry itself, or (an owner moved out of some `y`) it with
     what it holds moved. -/
 theorem Rhs.bindE_cases (r : Rhs) (x : Var) (E : Entry) :
-    r.bindE x E = E ∨ ∃ y, r = .var y ∧ E.mode = .own ∧ r.bindE x E = E.rootTo y x := by
-  cases r with
-  | var y =>
+    r.bindE x E = E ∨ ∃ y, r.movesFrom = some y ∧ E.mode = .own ∧ r.bindE x E = E.rootTo y x := by
+  cases hr : r.movesFrom with
+  | none => exact Or.inl (Rhs.bindE_of_ne hr x E)
+  | some y =>
     by_cases h : E.mode = .own
-    · exact Or.inr ⟨y, rfl, h, by simp [Rhs.bindE, h]⟩
-    · exact Or.inl (by simp [Rhs.bindE, h])
-  | _ => exact Or.inl rfl
-
-/-- Anything but a variable is bound as it is. -/
-@[simp] theorem Rhs.bindE_of_ne {r : Rhs} (h : ∀ y, r ≠ .var y) (x : Var) (E : Entry) : r.bindE x E = E := by
-  cases r with
-  | var y => exact absurd rfl (h y)
-  | _ => rfl
+    · exact Or.inr ⟨y, rfl, h, Rhs.bindE_some_own hr h⟩
+    · exact Or.inl (Rhs.bindE_not_own h)
 
 @[simp] theorem Rhs.bindE_var_own {y x : Var} {E : Entry} (h : E.mode = .own) :
-    (Rhs.var y).bindE x E = E.rootTo y x := by simp [Rhs.bindE, h]
+    (Rhs.var y).bindE x E = E.rootTo y x := Rhs.bindE_some_own rfl h
 
 theorem Rhs.bindE_var_not {y x : Var} {E : Entry} (h : E.mode ≠ .own) :
-    (Rhs.var y).bindE x E = E := by simp [Rhs.bindE, h]
+    (Rhs.var y).bindE x E = E := Rhs.bindE_not_own h
 
 @[simp] theorem Rhs.bindE_ty (r : Rhs) (x : Var) (E : Entry) : (r.bindE x E).ty = E.ty := by
   rcases r.bindE_cases x E with h | ⟨_, _, _, h⟩ <;> rw [h]; rfl
@@ -1556,11 +1581,11 @@ theorem Rhs.bindE_var_not {y x : Var} {E : Entry} (h : E.mode ≠ .own) :
 /-- A right-hand side with no root at `y` in what it holds is bound as it is. -/
 theorem Rhs.bindE_of_not {y x : Var} {E : Entry} (h : ∀ d ∈ E.held, d.root ≠ y) :
     (Rhs.var y).bindE x E = E := by
-  show (if E.mode = .own then E.rootTo y x else E) = E
-  split
-  · show { E with held := A2.rootTo y x E.held } = E
+  by_cases hmo : E.mode = .own
+  · rw [Rhs.bindE_var_own hmo]
+    show { E with held := A2.rootTo y x E.held } = E
     rw [rootTo_of_not h]
-  · rfl
+  · exact Rhs.bindE_var_not hmo
 
 /-- The held list of a bound entry: what it held, or a memory dependency on
     `x` (the binding itself). -/
@@ -1756,7 +1781,7 @@ theorem Entry.rootTo_remode (y x : Var) (E : Entry) (M : Mode) :
     `y`) it, moved. -/
 theorem Rhs.bindE_casesM (r : Rhs) (x : Var) (E : Entry) (M : Mode) :
     ({ r.bindE x E with mode := M } : Entry) = { E with mode := M } ∨
-      ∃ y, r = .var y ∧ E.mode = .own ∧
+      ∃ y, r.movesFrom = some y ∧ E.mode = .own ∧
         ({ r.bindE x E with mode := M } : Entry) = ({ E with mode := M } : Entry).rootTo y x := by
   rcases r.bindE_cases x E with he | ⟨y, hy, hmo, he⟩
   · exact Or.inl (by rw [he])
@@ -1799,7 +1824,7 @@ theorem FreshOK.bindE2 {Γ : Ctx} {x z : Var} {A B : Entry} (h : FreshOK (A2.set
 /-- What an entry holds that is not rooted at the moved owner's old binding,
     it holds after the move. -/
 theorem Rhs.bindE_held_of {r : Rhs} {x : Var} {E : Entry} {d : Dep} (h : d ∈ E.held)
-    (hd : ∀ y, r = .var y → d.root ≠ y) : d ∈ (r.bindE x E).held := by
+    (hd : ∀ y, r.movesFrom = some y → d.root ≠ y) : d ∈ (r.bindE x E).held := by
   rcases r.bindE_cases x E with he | ⟨y, hy, _, he⟩ <;> rw [he]
   · exact h
   · have := mem_rootTo_of (y := y) (x := x) h
@@ -3261,6 +3286,9 @@ def Rhs.vars : Rhs → List Var
   | .lockTake a => [a]
   | .lockRestore a y => [a, y]
   | .take y => [y]
+
+theorem Rhs.movesFrom_vars {r : Rhs} {y : Var} (h : r.movesFrom = some y) : y ∈ r.vars := by
+  cases r <;> simp [Rhs.movesFrom] at h <;> subst h <;> simp [Rhs.vars]
 
 def Edit.vars : Edit → List Var
   | .push y => [y]

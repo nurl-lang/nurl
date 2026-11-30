@@ -119,7 +119,7 @@ theorem body_typed : StmtT P ξ (sigCtx g) [] g.body (ctx intE) := by
   have he : setE (kill .replace false 1 (ctx R0)) 1 { intE with mode := R0.mode } = ctx intE := by
     funext v
     rcases v with _ | _ | v <;> simp [ctx, setE, upd, kill, killE, hits, Ep, R0, intE, Entry.vdeps, Mode.ownSlot]
-  rw [Rhs.bindE_of_ne (fun _ h => by cases h)] at ha
+  rw [Rhs.bindE_of_ne rfl] at ha
   rw [he] at ha
   exact StmtT.seq rfl letq_typed ha
 

@@ -951,7 +951,7 @@ theorem _root_.A2.StmtT.lockedSet {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {a b 
   have hset : A2.setE (A2.kill .replace false x Γbx) x { lockE t with mode := (lockE t).mode } = Γbx := by
     rw [huxx.kill]
     exact setE_self (upd_same _ _ _)
-  rw [Rhs.bindE_of_ne (fun _ h => by cases h)] at hasg
+  rw [Rhs.bindE_of_ne rfl] at hasg
   rw [hset] at hasg
   -- the lock's scope, then the box's
   have hwl := StmtT.withLock (ξ := ξ.under b) (P := P) (a := a) rfl hbx' hxF (show Γb a = some Ea by

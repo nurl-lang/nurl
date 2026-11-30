@@ -474,10 +474,27 @@ theorem MInv.rootTo {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {E : Entry
     · exact hi.pkgFree v Ev o w hv hl hs i hn0
 
 /-- S2a: an owner moved out of `y` (a right-hand side `.var y` typed as an
-    owner) leaves `y`'s owned slot empty, `y` bound in an owned slot. -/
-theorem RhsT.moveSlot {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {y : Var} {E : Entry} {v : Val} {o : Bool}
-    (hi : MInv m Γ) (hr : RhsT Γ F (.var y) E Γ1) (he : EvalR m (.var y) (.ok v o m1)) (hmo : E.mode = .own) :
+    owner; S2b: or a payload taken out of `y`, `.takel y`, `.taker y`) leaves
+    `y`'s owned slot empty, `y` bound in an owned slot. -/
+theorem RhsT.moveSlot {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {y : Var} {E : Entry} {v : Val}
+    {o : Bool} (hi : MInv m Γ) (hr : RhsT Γ F r E Γ1) (he : EvalR m r (.ok v o m1)) (hry : r.movesFrom = some y)
+    (hmo : E.mode = .own) :
     m1.st y = some ⟨true, Option.none⟩ ∧ ∃ Ey, Γ1 y = some Ey ∧ Ey.mode.ownSlot = true := by
+  cases r <;> simp only [Rhs.movesFrom, Option.some.injEq, reduceCtorEq] at hry
+  rotate_left
+  · subst hry
+    cases hr with
+    | @takel _ Ey _ _ _ hl hmo' =>
+      cases he with
+      | takel _ => exact ⟨by simp, { Ey with live := false, dtor := false }, by simp [setE],
+          show Ey.mode.ownSlot = true by rw [hmo']; rfl⟩
+  · subst hry
+    cases hr with
+    | @taker _ Ey _ _ _ hl hmo' =>
+      cases he with
+      | taker _ => exact ⟨by simp, { Ey with live := false, dtor := false }, by simp [setE],
+          show Ey.mode.ownSlot = true by rw [hmo']; rfl⟩
+  subst hry
   cases hr with
   | @moveOwn _ Ey hy hl hcan _ _ _ =>
     cases he with
@@ -524,11 +541,11 @@ theorem MInv.bindE {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Ent
     (hi : MInv m Γ) (hr : RhsT Γ F r E Γ1) (he : EvalR m r (.ok v o m1)) {x : Var} (hx1 : Γ1 x = none)
     (hm : MInv (m1.set x ⟨o, some v⟩) (setE Γ1 x E)) :
     MInv (m1.set x ⟨o, some v⟩) (setE Γ1 x (r.bindE x E)) := by
-  rcases r.bindE_cases x E with hb | ⟨y, rfl, hmo, hb⟩
+  rcases r.bindE_cases x E with hb | ⟨y, hry, hmo, hb⟩
   · rw [hb]; exact hm
   rw [hb]
   -- the value moved out of `y`, whose owned slot is now empty
-  obtain ⟨hyst, Ey, hEy, hyos⟩ := hr.moveSlot hi he hmo
+  obtain ⟨hyst, Ey, hEy, hyos⟩ := hr.moveSlot hi he hry hmo
   have hyx : y ≠ x := fun h => by rw [h, hx1] at hEy; cases hEy
   have h2 := hm.rootTo (x := x) (y := y) (E := E) (by simp [setE]) (by rw [hmo]; rfl)
     (by simp [Mem.set, upd_ne _ _ hyx]; exact hyst) ⟨Ey, by simp [setE, upd_ne _ _ hyx, hEy], hyos⟩
@@ -3000,12 +3017,12 @@ theorem step_assign {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : MInv m Γ)
       (rhs_pres hi hanch hr he hnoR).1.rootb) hmodes (rhs_pres hi hanch hr he hnoR).1 (rhs_pres hi hanch hr he hnoR).2
     (RhsT.dtor_false hr) hty hxd hsl hd hpin hds1 (hr.freshOK hi.fresh).2.1
   -- S2b: an owner moved out of `y` holds what was rooted at `y` as rooted at `x`
-  rcases r.bindE_casesM x E Ex.mode with hb | ⟨y, rfl, hmo, hb⟩
+  rcases r.bindE_casesM x E Ex.mode with hb | ⟨y, hry, hmo, hb⟩
   · rw [hb]; exact post
   rw [hb]
   by_cases hyx : y = x
   · subst hyx; rw [Entry.rootTo_self]; exact post
-  obtain ⟨hyst, Ey, hEy, hyos⟩ := hr.moveSlot hi he hmo
+  obtain ⟨hyst, Ey, hEy, hyos⟩ := hr.moveSlot hi he hry hmo
   have h2 := post.rootTo (x := x) (y := y) (E := { E with mode := Ex.mode }) (by simp [setE])
     (by rcases hmodes with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, h2⟩
         · simp [h1, Mode.ownSlot]

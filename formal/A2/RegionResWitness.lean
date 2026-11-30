@@ -176,7 +176,7 @@ theorem move_res {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {d : Dep}
     simp only [setE, upd, ↓reduceIte] at hE
     cases hE
     -- (S2b: a moved owner holds what it held, but for what was rooted at `0`)
-    refine Rhs.bindE_held_of ?_ (fun y hy => by cases hy; exact hd0)
+    refine Rhs.bindE_held_of ?_ (fun y hy => by simp only [Rhs.movesFrom, Option.some.injEq] at hy; subst hy; exact hd0)
     cases hr with
     | moveOwn hy hl => have := h0 _ hy hl; exact this
     | copyRoot hy hl => have := h0 _ hy hl; exact this

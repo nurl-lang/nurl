@@ -8436,6 +8436,10 @@ theorem liftX_give (h : S.OK) {P : Prog} (hP : ProgOK P) {ξ : Exits} {F : List 
   · exact hwc
   · exact hwc.trans (canon_weaker_sub h habΔ ho)
 
+theorem _root_.A2.Rhs.movesFrom_rename (ρ : Var → Var) (r : Rhs) :
+    (r.rename ρ).movesFrom = r.movesFrom.map ρ := by
+  cases r <;> rfl
+
 /-- S2a (AGORA-1077): renaming commutes with moving dependencies from `y`
     to `x` (the renaming is one to one). -/
 theorem rds_rootTo (h : S.OK) (y x : Var) (H : List Dep) :
@@ -8527,21 +8531,23 @@ theorem bindE_weaker (h : S.OK) {Γa Γa1 : Ctx} {Fa : List Var} {r : Rhs} {E E'
   have hm' : E'.mode = liftMode E.mode := by
     rw [← hw.mode, subE_mode]; unfold liftE
     rw [if_neg (by rcases hmo with h1 | h1 <;> rw [h1] <;> simp)]
-  cases r with
-  | var y =>
-    have hy : S.isPi y = false := hvs y (by simp [Rhs.vars])
+  cases hmf : r.movesFrom with
+  | none =>
+    rw [Rhs.bindE_of_ne (by rw [Rhs.movesFrom_rename, hmf]; rfl), Rhs.bindE_of_ne hmf]; exact hw
+  | some y =>
+    have hy : S.isPi y = false := hvs y (Rhs.movesFrom_vars hmf)
+    have hmf' : (r.rename S.ρ).movesFrom = some (S.ρ y) := by rw [Rhs.movesFrom_rename, hmf]; rfl
     by_cases hmo' : E.mode = .own
     · have hE'o : E'.mode = .own := by rw [hm', hmo']; rfl
-      simp only [Rhs.rename, Rhs.bindE_var_own hE'o, Rhs.bindE_var_own hmo']
+      rw [Rhs.bindE_some_own hmf' hE'o, Rhs.bindE_some_own hmf hmo']
       rw [S.subE_liftE_rootTo h hy hx (by rw [hmo']; simp)]
       exact hw.rootTo _ _
     · have hE'o : E'.mode ≠ .own := by
         rw [hm']; rcases hmo with h1 | h1
         · exact absurd h1 hmo'
         · rw [h1]; simp [liftMode]
-      simp only [Rhs.rename, Rhs.bindE_var_not hE'o, Rhs.bindE_var_not hmo']
+      rw [Rhs.bindE_not_own hE'o, Rhs.bindE_not_own hmo']
       exact hw
-  | _ => exact hw
 
 /-- S2b (AGORA-1077): the entry a callee's assignment gives its target
     (`{ r.bindE x E with mode := M }`), where the call places it, is weaker
@@ -8552,21 +8558,23 @@ theorem bindEM_weaker (h : S.OK) {r : Rhs} {E E' : Entry} {x : Var} {M M' : Mode
     (hw : EntryWeaker { E' with mode := M' } (S.subE (S.liftE x { E with mode := M }))) :
     EntryWeaker { (r.rename S.ρ).bindE (S.ρ x) E' with mode := M' }
       (S.subE (S.liftE x { r.bindE x E with mode := M })) := by
-  cases r with
-  | var y =>
-    have hy : S.isPi y = false := hvs y (by simp [Rhs.vars])
+  cases hmf : r.movesFrom with
+  | none =>
+    rw [Rhs.bindE_of_ne (by rw [Rhs.movesFrom_rename, hmf]; rfl), Rhs.bindE_of_ne hmf]; exact hw
+  | some y =>
+    have hy : S.isPi y = false := hvs y (Rhs.movesFrom_vars hmf)
+    have hmf' : (r.rename S.ρ).movesFrom = some (S.ρ y) := by rw [Rhs.movesFrom_rename, hmf]; rfl
     by_cases hmo' : E.mode = .own
     · have hE'o : E'.mode = .own := by rw [hm', hmo']; rfl
-      simp only [Rhs.rename, Rhs.bindE_var_own hE'o, Rhs.bindE_var_own hmo', Entry.rootTo_remode]
+      rw [Rhs.bindE_some_own hmf' hE'o, Rhs.bindE_some_own hmf hmo', Entry.rootTo_remode, Entry.rootTo_remode]
       rw [S.subE_liftE_rootTo h hy hx hM]
       exact hw.rootTo _ _
     · have hE'o : E'.mode ≠ .own := by
         rw [hm']; rcases hEm with h1 | h1
         · exact absurd h1 hmo'
         · rw [h1]; simp [liftMode]
-      simp only [Rhs.rename, Rhs.bindE_var_not hE'o, Rhs.bindE_var_not hmo']
+      rw [Rhs.bindE_not_own hE'o, Rhs.bindE_not_own hmo']
       exact hw
-  | _ => exact hw
 
 /-- S2b (AGORA-1077): an owner moved out of `y` into `x`, where the call
     places it, is weaker than the one the placed binding takes. -/
