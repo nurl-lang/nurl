@@ -296,9 +296,10 @@ prog.cert/
   - the lines `import C.Cert` and `open A2 C`;
   - for a deep term only, a third line `set_option maxRecDepth <n>`, with
     `n` exactly the bound the term's own nesting depth asks for
-    (`cert_rec_depth`: 4 × the deepest nesting of parentheses + 128, where
+    (`cert_rec_depth`: 8 × the deepest nesting of parentheses + 128, where
     that is above Lean's default of 512; a long body needs about 2.7 × its
-    depth, AGORA-1052). A2 nests each statement over the
+    depth, AGORA-1052, and a chain of calls with literal arguments about
+    5 ×, AGORA-1075). A2 nests each statement over the
     rest of its list, so a long body is a deep term, and Lean's elaborator
     stops at its default bound (AGORA-1034). The line bounds only the
     elaborator's recursion. It is a function of the term, and any other

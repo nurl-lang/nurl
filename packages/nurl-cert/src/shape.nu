@@ -216,7 +216,13 @@ $ `stdlib/core/slice.nu`
 // d: about 2 per level on short A2 statement chains (depth 202, 402 and 802
 // needed 422, 824 and 1611), but more on long ones (AGORA-1052: depth 6008
 // needed 15180, a 3000-statement body; depth 6998 needed 18757, the same with
-// an `if … else` chain 330 deep), so 4d + 128, which leaves room above both.
+// an `if … else` chain 330 deep), and more again on a chain of calls with
+// literal arguments, each a `letcall` under the bindings of its untracked
+// numbers (AGORA-1075: depth 3006, a body of 1000 calls, needed between
+// 14000 and 15200, 5 a level; a chain of `letcall`s alone, depth 1007, was
+// within 4 a level), so 8d + 128, which leaves room above all of them. It
+// bounds the elaborator's recursion, not the kernel's work: a bound above
+// what a term needs costs nothing.
 // 0 when Lean's default, 512, covers it, and the file has no `set_option`
 // line.
 @ cert_rec_depth String text → i {
@@ -235,7 +241,7 @@ $ `stdlib/core/slice.nu`
         }
         = k + k 1
     }
-    : i need + * 4 m 128
+    : i need + * 8 m 128
     ? <= need 512 { ^ 0 } {}
     ^ need
 }
