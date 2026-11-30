@@ -5657,9 +5657,11 @@ class FnCheck:
                       and cur is not None and cur.own in ("P", "O"))
             else:
                 # (not a call's result that is the caller's own on some
-                # calls only and a borrow of an argument on the others)
+                # calls only and a borrow of an argument on the others: the
+                # value it holds now still carries that borrow. One given a
+                # fresh value since holds none.)
                 ok = (self.fn.vars[cv].kind == "local" and cur is not None and cur.own == "O"
-                      and cv not in self.call_mixed)
+                      and not (cv in self.call_mixed and (cur.loans or cur.alias)))
         if not ok:
             self.err(ln, f"the loop moves {self.vname(vid)} out of a container this function does not own")
             return None
