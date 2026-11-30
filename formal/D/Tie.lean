@@ -16,9 +16,10 @@ for the local frame of one function to D2/D3's path model (`D.Drops`,
 (`exit n`, early `^`), a panic unwinding through active scopes, an
 overwrite by a fresh allocation (`assign x (.new t)`), an explicit `free`,
 or a move (`letv` of `.var` into a fresh slot, `sink` handover) are
-**exact** matches for the stores, flag updates, `__dropif` calls, and
-panic-journal registrations/drains of one fixed sequence of path
-operations.
+**exact** matches for the stores, flag updates and `__dropif` calls of one
+fixed sequence of path operations, and a panic's unwinding for the drain of
+a journal that is assumed accepted (`tie_panic_accepted`: the journal's
+registrations, `jpush`, have no lemma here).
 
 What it does not prove (AGORA-1072): a simulation of a function.  The
 lemmas are not composed with a function's graph: no theorem here has both

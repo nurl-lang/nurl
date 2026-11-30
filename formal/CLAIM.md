@@ -2525,11 +2525,16 @@ Even when every phase is done, these remain trusted rather than proven
   refinement is `model`, a premise of every certificate that uses it: no row is today). The heap of
   the model and A2's allocation map are related by a map from A2's addresses to the model's blocks
   (`B.Sim`): the two do not have the same addresses, as A2 gives a `Vec` its control and buffer
-  addresses when it is made and the runtime allocates the buffer at the first push. Under it A2's
-  leak freedom is the model's (`B.Sim.no_leak`). What a refinement does not say: that the relation
+  addresses when it is made, the runtime allocates the buffer at the first push, and Phase B's
+  model has the control block as a value, so its heap holds the buffers only. Under it A2's
+  leak freedom is the model's (`B.Sim.no_leak`): of the buffers and a channel's block; the
+  control block's own allocation (`vec_new`: 24 bytes) and release are not in the model. What a refinement does not say: that the relation
   holds along a whole run (the theorems are one call each: nothing composes them with the steps of
   the program's own code, and the drop of elements is modelled by imitation of A2's `Frees`);
-  that the form in the row is the one the translation writes (the translator's, trusted); and,
+  that the form in the row is the one the translation writes (the translator's, trusted; a form
+  is the call's own statement, not the reads and operand statements the translation writes around
+  it); a call that does not return (the runtime's panic when a size does not fit is in neither the
+  model nor the A2 form); and,
   for a `String`, anything of its bytes (A2's node for a string is a list of numbers that stands
   for no content, so the number `string_len` binds in A2 and the length of `string_data`'s view
   there are A2's own, not the model's: `enc-numbers`).

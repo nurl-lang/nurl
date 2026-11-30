@@ -18,13 +18,19 @@ file has the pieces every such statement uses.
 * `B.Refines`: the statement's shape.
 * `B.Sim`: how a heap of the model and an A2 store are related.  The two do
   not have the same addresses.  A2 gives a `Vec` two addresses when it is
-  made (its control block and its buffer); the runtime's control block is a
-  value, not a heap block, and it allocates the buffer at the first push.
+  made, its control block's and its buffer's.  The runtime does allocate
+  both, the control block at once (`vec_new`: 24 bytes) and the buffer at
+  the first push; but Phase B's model of a `Vec` (`B.RVec`, B1) has the
+  control block as a value, not a block of its heap, so the model's heap
+  holds the buffers only.
   So the relation is a partial map `ψ` from A2's addresses to the model's
   blocks: where it is defined the two are live together, no two addresses
   share a block, and every live block of the model stands for an address.
   The last is what carries A2's leak freedom over (`Sim.no_leak`): when
-  every A2 address is freed, no block of the model is live.
+  every A2 address is freed, no block of the model is live.  That is the
+  model's heap: the buffers (and a channel's counted block).  The control
+  block's own allocation and release are not in the model, and so not in
+  `Sim.no_leak`.
 * `B.VRel`: a `Vec`'s control block in the model stands for an A2 node.  Its
   data pointer is `ψ` of the node's buffer address: null exactly while the
   buffer address has no block yet.
@@ -365,51 +371,22 @@ theorem Sim.freeAt {α : Type} {ψ : Nat → Option Nat} {alloc : Nat → Bool} 
       h'.cell = h.cell ∧ h'.size = h.size ∧ h'.nid = h.nid ∧
       ∀ b, ψ a ≠ some b → h'.live b = h.live b := by
   cases e : ψ a with
-  | none =>
-    refine ⟨h, by simp [Heap.freeAt, e], ?_, rfl, rfl, rfl, fun _ _ => rfl⟩
-    refine ⟨hs.inj, ?_, hs.onto, hs.low, ?_⟩
-    · intro a0 b e0
-      have : a0 ≠ a := fun ea => by rw [ea, e] at e0; cases e0
-      simp only [upd]; rw [ite_eq_right this]; exact hs.live a0 b e0
-    · intro a0 h0
-      simp only [upd] at h0
-      by_cases ea : a0 = a
-      · rw [ite_eq_left ea] at h0; cases h0
-      · rw [ite_eq_right ea] at h0; exact hs.below a0 h0
+  | none => exact ⟨h, by simp [Heap.freeAt, e], hs.freeA e, rfl, rfl, rfl, fun _ _ => rfl⟩
   | some b =>
     have hlb : h.live b = true := by rw [← hs.live a b e]; exact ha
-    refine ⟨{ h with live := upd h.live b false }, by simp [Heap.freeAt, e, Heap.free, hlb], ?_,
-      rfl, rfl, rfl, ?_⟩
-    · refine ⟨hs.inj, ?_, ?_, hs.low, ?_⟩
-      · intro a0 b0 e0
-        show upd alloc a false a0 = upd h.live b false b0
-        simp only [upd]
-        by_cases ea : a0 = a
-        · have : b0 = b := by rw [ea, e] at e0; injection e0 with e0; exact e0.symm
-          rw [ite_eq_left ea, ite_eq_left this]
-        · have : b0 ≠ b := fun eb => ea (hs.inj a0 a b0 e0 (eb ▸ e))
-          rw [ite_eq_right ea, ite_eq_right this]; exact hs.live a0 b0 e0
-      · intro b0 hb0
-        have hb0' : upd h.live b false b0 = true := hb0
-        simp only [upd] at hb0'
-        by_cases eb : b0 = b
-        · rw [ite_eq_left eb] at hb0'; cases hb0'
-        · rw [ite_eq_right eb] at hb0'; exact hs.onto b0 hb0'
-      · intro a0 h0
-        simp only [upd] at h0
-        by_cases ea : a0 = a
-        · rw [ite_eq_left ea] at h0; cases h0
-        · rw [ite_eq_right ea] at h0; exact hs.below a0 h0
-    · intro b0 hb0
-      have : b0 ≠ b := fun eb => hb0 (by rw [eb])
-      show upd h.live b false b0 = h.live b0
-      simp only [upd]; rw [ite_eq_right this]
+    refine ⟨{ h with live := upd h.live b false }, by simp [Heap.freeAt, e, Heap.free, hlb],
+      hs.freeB e rfl rfl, rfl, rfl, rfl, ?_⟩
+    intro b0 hb0
+    have : b0 ≠ b := fun eb => hb0 (by rw [eb])
+    show upd h.live b false b0 = h.live b0
+    simp only [upd]; rw [ite_eq_right this]
 
 /-- A `Vec`'s control block `rv` on the model's heap stands for the A2 node
     with control address `c`, buffer address `d` and elements `es`: it
     represents the list, its data pointer is the block of `d` (null while
-    `d` has none), and the control address has no block (the runtime's
-    control block is a value). -/
+    `d` has none), and the control address has no block (the model's
+    control block is a value; the runtime's allocation of it is not
+    modelled). -/
 def VRel {α : Type} (ψ : Nat → Option Nat) (h : Heap α) (rv : RVec) (c d : Nat) (es : List α) : Prop :=
   Rep h rv es ∧ rv.data = ψ d ∧ ψ c = none ∧ c ≠ d
 

@@ -111,7 +111,9 @@ when a chain of handles leads to it from a block with an outside handle or
 from a block that is no candidate (which the collector does not look into,
 and so must take to be alive).  The white blocks are exactly the candidates
 that are not anchored.  So a cycle of candidates with no handle from
-outside, and no handle from a block outside the candidates, is freed whole.
+outside, and no handle from a block outside the candidates, is white whole:
+what the criterion says to free.  (That the runtime's walks free exactly
+the white blocks is the runtime's C, not checked here.)
 
 What this does not say is that the candidates are enough: that every block
 which became garbage is a candidate (was filed as a possible root when a
@@ -178,10 +180,10 @@ theorem live_anchored {g : RcGraph} {S : List Nat} {a n : Nat} (hext : 0 < g.ext
 theorem white_not_live {g : RcGraph} {S : List Nat} {n : Nat} (hw : White g S n) : ¬ Live g n :=
   fun ⟨_, hext, hr⟩ => anchored_not_white (live_anchored hext hr) hw
 
-/-- Garbage is freed, when the candidates hold it and every block a chain
+/-- Garbage is white, when the candidates hold it and every block a chain
     of handles leads to it from: a candidate that no outside handle
-    reaches, all of whose ancestors are candidates, is white.  (A cycle
-    with no handle from outside, filed whole, is collected.) -/
+    reaches, all of whose ancestors are candidates, is white.  (So is a
+    cycle with no handle from outside, filed whole.) -/
 theorem garbage_white {g : RcGraph} {S : List Nat} {n : Nat} (hn : n ∈ S)
     (hanc : ∀ a, Reach g a n → a ∈ S) (hg : ¬ Live g n) : White g S n := by
   refine (white_iff hn).mpr fun ha => ?_
