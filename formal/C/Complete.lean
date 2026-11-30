@@ -502,7 +502,8 @@ theorem cert_safe_cond {P : Prog} {A : List Nat} {s : Stmt} {nv : Nat} (h : cert
 /-- `M.leak`, conditional, a finished run. -/
 theorem cert_leak_end_cond {P : Prog} {A : List Nat} {s : Stmt} {nv : Nat} (h : certOK2BA P A s nv = true) :
     ∀ P', Completes A P P' → AssumedOK A P' →
-      ∀ m', Steps P' (emptyMem nv) s (.ok m' .skip) → ∀ i, m'.alloc i = false := by
+      ∀ m', Steps P' (emptyMem nv) s (.ok m' .skip) →
+        (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none := by
   intro P' hc ha
   obtain ⟨hok, hcodes, ⟨_, ht⟩, hs, hsc, hv⟩ := certOK2BA_typed h hc ha
   exact fun _ hr => no_leak_end hok hcodes ht hs hsc hv hr
@@ -510,7 +511,8 @@ theorem cert_leak_end_cond {P : Prog} {A : List Nat} {s : Stmt} {nv : Nat} (h : 
 /-- `M.leak`, conditional, a run ended by an uncaught panic. -/
 theorem cert_leak_panic_cond {P : Prog} {A : List Nat} {s : Stmt} {nv : Nat} (h : certOK2BA P A s nv = true) :
     ∀ P', Completes A P P' → AssumedOK A P' →
-      ∀ m', Steps P' (emptyMem nv) s (.panic m') → ∀ i, m'.alloc i = false := by
+      ∀ m', Steps P' (emptyMem nv) s (.panic m') →
+        (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none := by
   intro P' hc ha
   obtain ⟨hok, hcodes, ⟨_, ht⟩, hs, hsc, hv⟩ := certOK2BA_typed h hc ha
   exact fun _ hr => no_leak_panic hok hcodes ht hs hsc hv hr

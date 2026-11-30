@@ -2805,13 +2805,13 @@ theorem accMain_safe {m' : Mem} {s' : Stmt} (hr : Steps accP (emptyMem 5) accMai
 theorem accMain_no_leak {m' : Mem} (hr : Steps accP (emptyMem 5) accMain (.ok m' .skip)) :
     ∀ i, m'.alloc i = false :=
   have ⟨_, ht⟩ := accMain_typed
-  no_leak_end accP_ok accP_codes ht rfl accMain_codes accMain_vars hr
+  (no_leak_end accP_ok accP_codes ht rfl accMain_codes accMain_vars hr).1
 
 /-- ... and when it panics. -/
 theorem accMain_no_leak_panic {m' : Mem} (hr : Steps accP (emptyMem 5) accMain (.panic m')) :
     ∀ i, m'.alloc i = false :=
   have ⟨_, ht⟩ := accMain_typed
-  no_leak_panic accP_ok accP_codes ht rfl accMain_codes accMain_vars hr
+  (no_leak_panic accP_ok accP_codes ht rfl accMain_codes accMain_vars hr).1
 
 /-! ### A3.5's second cut: library handles in locks and channels
 
@@ -3275,26 +3275,39 @@ def RaceFree (P : Prog) (spawn : Nat → Bool) (C0 : Cfg) : Prop :=
 /-- When every thread has finished, nothing is allocated but (A3.6) what the
     module globals reach: A2's `no_leak_end`, over the threads.  Every live
     address is owned by the payload of a block a global reaches, which lives
-    until the process exits, as the runtime's globals do.  With no global,
-    nothing is allocated (`NoLeak.empty`). -/
+    until the process exits, as the runtime's globals do; and (AGORA-1071)
+    every counted block left is one a global reaches: a block takes a key,
+    not an address, so the first half alone says nothing of a block whose
+    payload owns no address (an atomic, an `Arc` of a number, an empty
+    channel).  With no global, nothing is allocated and no block is left
+    (`NoLeak.empty`). -/
 def NoLeak (P : Prog) (spawn : Nat → Bool) (C0 : Cfg) : Prop :=
-  ∀ C, Reach P spawn C0 C → (∀ t ∈ C.ths, t.s = .skip) → ∀ i, C.alloc i = true →
-    ∃ k bl, C.blk k = some bl ∧ i ∈ bl.tree.ids ∧ Reached C0.globVals C.blk k
+  ∀ C, Reach P spawn C0 C → (∀ t ∈ C.ths, t.s = .skip) →
+    (∀ i, C.alloc i = true →
+      ∃ k bl, C.blk k = some bl ∧ i ∈ bl.tree.ids ∧ Reached C0.globVals C.blk k) ∧
+    ∀ k bl, C.blk k = some bl → Reached C0.globVals C.blk k
 
 /-- With no global (A3.0–A3.5's start), nothing is allocated once every
-    thread has finished: no block is reached from no root. -/
+    thread has finished, and no counted block is left: no block is reached
+    from no root. -/
 theorem NoLeak.empty {P : Prog} {spawn : Nat → Bool} {s : Stmt} {nv : Nat}
     (h : NoLeak P spawn (Cfg.start Globs.empty s nv)) :
-    ∀ C, Reach P spawn (Cfg.init s nv) C → (∀ t ∈ C.ths, t.s = .skip) → ∀ i, C.alloc i = false := by
-  intro C hr hend i
-  cases hi : C.alloc i with
-  | false => rfl
-  | true =>
-    obtain ⟨k, -, -, -, hk⟩ := h C hr hend i hi
-    exfalso
+    ∀ C, Reach P spawn (Cfg.init s nv) C → (∀ t ∈ C.ths, t.s = .skip) →
+      (∀ i, C.alloc i = false) ∧ ∀ k, C.blk k = none := by
+  intro C hr hend
+  have hno : ∀ k, ¬ Reached (Cfg.start Globs.empty s nv).globVals C.blk k := by
+    intro k hk
     induction hk with
     | root hv _ => obtain ⟨g, hg⟩ := hv; cases hg
     | pay _ _ _ ih => exact ih
+  obtain ⟨ha, hb⟩ := h C hr hend
+  refine ⟨fun i => ?_, fun k => ?_⟩
+  · cases hi : C.alloc i with
+    | false => rfl
+    | true => obtain ⟨k, -, -, -, hk⟩ := ha i hi; exact absurd hk (hno k)
+  · cases hk : C.blk k with
+    | none => rfl
+    | some bl => exact absurd (hb k bl hk) (hno k)
 
 /-- Some value of the configuration holds `w`: a thread's slot (a live
     binding or a dead one), a block's payload or a module global.  A block

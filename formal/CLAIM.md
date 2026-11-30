@@ -52,7 +52,13 @@ the LLVM / C11 memory model rather than redefining it.
   closures, enums and the rest of the language are A2.
 - **A2** *(proven)* — the theorem for the single-threaded language as the
   calculus models it, including panics, and leak freedom: when a program
-  ends, normally or by panic, nothing it allocated is still live. In Lean:
+  ends, normally or by panic, nothing it allocated is still live, and no
+  counted block is left (AGORA-1071: an `Arc`, a lock, an atomic, a channel
+  or a library handle's block takes a key in the model, not an address, so
+  "no address is allocated" alone says nothing of an atomic, an `Arc` of a
+  number or an empty channel; `A2.no_leak_end` and `A2.no_leak_panic` state
+  both, `(∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none`, and `A3.NoLeak`
+  that every block left is one a module global reaches). In Lean:
   `A2.soundness`, `A2.memory_safe` and `A2.no_leak_end`, on the standard
   axioms only. The calculus adds to A1 structs and enums with field-precise
   paths, closures and trait objects as packages with captures by handle

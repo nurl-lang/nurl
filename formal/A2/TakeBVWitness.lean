@@ -418,8 +418,8 @@ theorem main_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 9) main (.ok m'
 theorem main_no_leak {m' : Mem} (hr : Steps P (emptyMem 9) main (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main_typed
-  exact no_leak_end prog_ok prog_codes ht rfl
-    (by simp [main, body, Stmt.codesOK, Rhs.codeOK]) (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl
+    (by simp [main, body, Stmt.codesOK, Rhs.codeOK]) (by decide) hr).1
 
 /-- A run of the second program never touches memory it may not: the
     closure moved out keeps its view of `s` valid ... -/
@@ -434,7 +434,7 @@ theorem main2_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 8) main2 (.ok 
 theorem main2_no_leak {m' : Mem} (hr : Steps P (emptyMem 8) main2 (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main2_typed
-  exact no_leak_end prog_ok prog_codes ht rfl
-    (by simp [main2, body2, Stmt.codesOK, Rhs.codeOK, CodeOK]) (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl
+    (by simp [main2, body2, Stmt.codesOK, Rhs.codeOK, CodeOK]) (by decide) hr).1
 
 end A2.TakeBVWitness

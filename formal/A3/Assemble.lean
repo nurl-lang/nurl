@@ -94,9 +94,13 @@ theorem claim_of
     fun C hr hrace => hrace.elim
       (CInv.raceFree hP hPc (hR P) (hreach C hr).1 (Reach.noOrphan hr hG.noOrphan))
       (CellInv.cellRaceFree (hreach C hr).1 (hreach C hr).2),
-    fun C hr hend i hi => ?_⟩
+    fun C hr hend => ?_⟩
   -- A3.6: what is left is what the start's globals reach: no step wrote them
-  obtain ⟨k, bl, hk, hik, hgr⟩ := CInv.noLeak (hreach C hr).1 hend i hi
-  exact ⟨k, bl, hk, hik, hgr.roots (fun v ⟨g, hg⟩ => ⟨g, by rw [← Reach.gl hr]; exact hg⟩)⟩
+  obtain ⟨hal, hbl⟩ := CInv.noLeak (hreach C hr).1 hend
+  have hroots : ∀ {k}, Reached C.globVals C.blk k → Reached (Cfg.start G s nv).globVals C.blk k :=
+    fun hgr => hgr.roots (fun v ⟨g, hg⟩ => ⟨g, by rw [← Reach.gl hr]; exact hg⟩)
+  refine ⟨fun i hi => ?_, fun k bl hk => hroots (hbl k bl hk)⟩
+  obtain ⟨k, bl, hk, hik, hgr⟩ := hal i hi
+  exact ⟨k, bl, hk, hik, hroots hgr⟩
 
 end A3

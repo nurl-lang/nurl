@@ -206,13 +206,13 @@ theorem main_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 8) main (.ok m'
 theorem main_no_leak {m' : Mem} (hr : Steps P (emptyMem 8) main (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main_typed
-  exact no_leak_end prog_ok prog_codes ht rfl main_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl main_codes (by decide) hr).1
 
 /-- **... and on a panic either** (`no_leak_panic`). -/
 theorem main_no_leak_panic {m' : Mem} (hr : Steps P (emptyMem 8) main (.panic m')) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main_typed
-  exact no_leak_panic prog_ok prog_codes ht rfl main_codes (by decide) hr
+  exact (no_leak_panic prog_ok prog_codes ht rfl main_codes (by decide) hr).1
 
 /-- **The channel's last share's drop hands its state to a destructor frame
     of the same thread**: when no slot's value and no block's payload refers
@@ -451,13 +451,13 @@ theorem mainC_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 9) mainC (.ok 
 theorem mainC_no_leak {m' : Mem} (hr : Steps P (emptyMem 9) mainC (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainC_typed
-  exact no_leak_end prog_ok prog_codes ht rfl mainC_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl mainC_codes (by decide) hr).1
 
 /-- **... and on a panic either.** -/
 theorem mainC_no_leak_panic {m' : Mem} (hr : Steps P (emptyMem 9) mainC (.panic m')) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainC_typed
-  exact no_leak_panic prog_ok prog_codes ht rfl mainC_codes (by decide) hr
+  exact (no_leak_panic prog_ok prog_codes ht rfl mainC_codes (by decide) hr).1
 
 end A3.ChanDtorWitness
 
@@ -919,12 +919,12 @@ theorem mainR_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 9) mainR (.ok 
 theorem mainR_no_leak {m' : Mem} (hr : Steps P (emptyMem 9) mainR (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainR_typed
-  exact no_leak_end prog_ok prog_codes ht rfl mainR_codes (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl mainR_codes (by decide) hr).1
 
 theorem mainR_no_leak_panic {m' : Mem} (hr : Steps P (emptyMem 9) mainR (.panic m')) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainR_typed
-  exact no_leak_panic prog_ok prog_codes ht rfl mainR_codes (by decide) hr
+  exact (no_leak_panic prog_ok prog_codes ht rfl mainR_codes (by decide) hr).1
 
 /-- **The receive hands the head out, owned, to a frame of the option's
     glue**: `chan_recv` on a channel `a` shares whose queue's head is `v`

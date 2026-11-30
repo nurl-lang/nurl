@@ -1,0 +1,6 @@
+### Changed
+
+- **formal, nurl-cert: "nothing leaks" now also says no counted block is left** (AGORA-1071, item 4). In the model an `Arc`, a lock, an atomic, a channel or a library handle's block takes a key, not an address, so the leak theorems' `∀ i, m'.alloc i = false` said nothing of a block whose payload owns no address: an `Atomic`, a `Mutex`, an `Arc` of a number, an empty `Channel`. The fact was proved inside the proofs and stated nowhere.
+  - `A2.no_leak_end` and `A2.no_leak_panic` conclude `(∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none`. `A3.NoLeak` adds that every block left once all threads have finished is one a module global reaches, and `A3.NoLeak.empty` (no global) that none is left. `C.cert_leak_end`, `C.cert_leak_panic`, `C.cert3_leak` and their conditional forms follow.
+  - A certificate's `M.leak` states the same. **Break:** `Claims.lean`'s `m_leak` has a new statement, so a bundle made before this change does not verify against the new template; certify it again. A Lean file that used `A2.no_leak_end … : ∀ i, m'.alloc i = false` takes `.1` of it.
+  - No statement is weaker than before, and no axiom is added. Not yet stated: that a block leaves because its count reaches zero. The model frees it by a reachability sweep; the count is phase B's.

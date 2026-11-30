@@ -898,7 +898,7 @@ const BLUEPRINT_NODES = [
     tier: 5,
     titleEn: 'Zero Leaks on Normal Exit (A2.no_leak_end)',
     explainEn:
-      'MAIN THEOREM 2: When a well-typed program finishes (.ok m\' .skip), every heap allocation it ever made has been freed: ∀ i, m\'.alloc i = false.',
+      'MAIN THEOREM 2: When a well-typed program finishes (.ok m\' .skip), every heap allocation it ever made has been freed, and no counted block (an Arc, a lock, an atomic, a channel) is left: (∀ i, m\'.alloc i = false) ∧ ∀ k, m\'.blk k = none.',
     deps: ['reach_ok', 'Covers'],
   },
   {
@@ -909,7 +909,7 @@ const BLUEPRINT_NODES = [
     tier: 5,
     titleEn: 'Zero Leaks on Uncaught Panic (A2.no_leak_panic)',
     explainEn:
-      'MAIN THEOREM 3: When a well-typed program terminates via an uncaught panic (.panic m\'), unwinding has freed every heap allocation: ∀ i, m\'.alloc i = false.',
+      'MAIN THEOREM 3: When a well-typed program terminates via an uncaught panic (.panic m\'), unwinding has freed every heap allocation, and no counted block is left: (∀ i, m\'.alloc i = false) ∧ ∀ k, m\'.blk k = none.',
     deps: ['reach_ok', 'panic_unwind', 'Covers'],
   },
 ];

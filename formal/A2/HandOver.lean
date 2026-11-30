@@ -472,8 +472,8 @@ theorem main_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 7) main (.ok m'
 theorem main_no_leak {m' : Mem} (hr : Steps P (emptyMem 7) main (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := main_typed
-  exact no_leak_end prog_ok prog_codes ht rfl
-    (by simp [main, handOver, Stmt.codesOK, Rhs.codeOK]) (by decide) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl
+    (by simp [main, handOver, Stmt.codesOK, Rhs.codeOK]) (by decide) hr).1
 
 
 /-- The variables do not depend on the condition's value. -/
@@ -494,7 +494,7 @@ theorem mainJ_safe (c : Nat) {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 9) (
 theorem mainJ_no_leak (c : Nat) {m' : Mem} (hr : Steps P (emptyMem 9) (mainJ c) (.ok m' .skip)) :
     ∀ i, m'.alloc i = false := by
   obtain ⟨Δ, ht⟩ := mainJ_typed c
-  exact no_leak_end prog_ok prog_codes ht rfl
-    (by simp [mainJ, decide1, decide2, byName, handOver, Stmt.codesOK, Rhs.codeOK]) (mainJ_vars_lt c) hr
+  exact (no_leak_end prog_ok prog_codes ht rfl
+    (by simp [mainJ, decide1, decide2, byName, handOver, Stmt.codesOK, Rhs.codeOK]) (mainJ_vars_lt c) hr).1
 
 end A2.HandOver

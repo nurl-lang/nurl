@@ -114,19 +114,24 @@ theorem CParts.vals_end {P : Prog} {C : Cfg} {ps : List (Nat → Bool)} (hc : CP
     is left to reach a block, so the last sweep left only (A3.6) the blocks a
     global reaches, which own every live address. -/
 theorem CInv.noLeak {P : Prog} {C : Cfg} (h : CInv P C) (hend : ∀ t ∈ C.ths, t.s = .skip) :
-    ∀ i, C.alloc i = true → ∃ k bl, C.blk k = some bl ∧ i ∈ bl.tree.ids ∧ Reached C.globVals C.blk k := by
+    (∀ i, C.alloc i = true →
+      ∃ k bl, C.blk k = some bl ∧ i ∈ bl.tree.ids ∧ Reached C.globVals C.blk k) ∧
+    ∀ k bl, C.blk k = some bl → Reached C.globVals C.blk k := by
   obtain ⟨ps, hc, hreach⟩ := h
-  intro i hai
+  -- (AGORA-1071) every block left is one a global reaches: no slot is left
+  have hglob : ∀ k bl, C.blk k = some bl → Reached C.globVals C.blk k := fun k bl hk =>
+    (hreach k bl hk).of_roots fun v hv _ _ => by
+      rcases hv with hv | hv
+      · exact absurd hv (hc.vals_end hend v)
+      · exact hv
+  refine ⟨fun i hai => ?_, hglob⟩
   rcases (hc.all i).mp hai with ⟨a, ha, hai'⟩ | ⟨k, bl, hk, hik⟩
   · obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp ha
     obtain ⟨t, ht⟩ := thread_of hc.len hj
     obtain ⟨hto, _⟩ := hc.ok j t a ht hj
     rw [hend t (List.mem_of_getElem? ht)] at hto
     exact absurd (hto.no_leak i (ownView_alloc.mpr (.inl hai'))) (hc.pay j a hj i hai')
-  · refine ⟨k, bl, hk, hik, (hreach k bl hk).of_roots fun v hv _ _ => ?_⟩
-    rcases hv with hv | hv
-    · exact absurd hv (hc.vals_end hend v)
-    · exact hv
+  · exact ⟨k, bl, hk, hik, hglob k bl hk⟩
 
 /-- Agora #755 item 1: the reaps that end a thread's step write no module
     global (`Step.gl`), and the marking sweep leaves them. -/

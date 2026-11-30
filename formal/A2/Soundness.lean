@@ -234,43 +234,51 @@ theorem no_orphan {P : Prog} {s : Stmt} {nv : Nat} {r : Res} (hr : Steps P (empt
   hr.noOrphan fun ⟨_, _, _, _, _, h⟩ => by cases h
 
 /-- Nothing leaks: when a well-typed program finishes, every allocation it
-    made has been freed. -/
+    made has been freed, and (AGORA-1071) no counted block is left: an `Arc`,
+    a lock, an atomic, a channel or a library handle's block takes a key, not
+    an address (`EvalR.arcNew`, `lockNew`), so "nothing allocated" alone says
+    nothing of a block whose payload owns no address (an `Atomic`, an `Arc`
+    of a number, an empty channel). -/
 theorem no_leak_end {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {s : Stmt} {Δ : Ctx}
     (ht : StmtT P .none (fun _ => none) [] s Δ) (hs : s.src = true) (hsc : s.codesOK P) {nv : Nat}
     (hv : ∀ v ∈ s.vars, v < nv)
-    {m' : Mem} (hr : Steps P (emptyMem nv) s (.ok m' .skip)) : ∀ i, m'.alloc i = false := by
+    {m' : Mem} (hr : Steps P (emptyMem nv) s (.ok m' .skip)) :
+    (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none := by
   obtain ⟨Γ', _, hi', hc', _, _, _⟩ :=
     reach_ok hP hPc ht (codes_empty P nv) hsc (inv_empty hs hv) (closed_empty s) (HZ.empty hs) hr
-  intro i
+  -- no binding is left, so no slot: the last sweep left no block
+  have hnone : ∀ v, m'.st v = none := by
+    intro v
+    cases h : m'.st v with
+    | none => rfl
+    | some _ =>
+      have hd := hi'.dom v; rw [h] at hd
+      exact absurd (hc' v hd) (by simp [Stmt.spine])
+  -- Agora #610: the last marking sweep left no `dead` block, so no block
+  have hblk : ∀ k, m'.blk k = none := by
+    intro k
+    rcases Steps.ok_swept hr with rfl | ⟨⟨m1, rfl⟩, hnd⟩
+    · rfl
+    · exact Mem.sweepD_empty (fun x o v h => by
+        rw [show m1.st x = m1.sweepD.st x from rfl, hnone x] at h; cases h) hnd k
+  refine ⟨fun i => ?_, hblk⟩
   cases ha : m'.alloc i with
   | false => rfl
   | true =>
-    -- no binding is left, so no slot: the last sweep left no block
-    have hnone : ∀ v, m'.st v = none := by
-      intro v
-      cases h : m'.st v with
-      | none => rfl
-      | some _ =>
-        have hd := hi'.dom v; rw [h] at hd
-        exact absurd (hc' v hd) (by simp [Stmt.spine])
     rcases hi'.cover i ha with ⟨o, T, hT, _⟩ | ⟨k, bl, hk, hik⟩
     · unfold OwnedAt at hT; rw [hnone o] at hT; cases hT
-    · -- Agora #610: the last marking sweep left no `dead` block, so no block
-      rcases Steps.ok_swept hr with rfl | ⟨⟨m1, rfl⟩, hnd⟩
-      · cases hk
-      · rw [Mem.sweepD_empty (fun x o v h => by
-          rw [show m1.st x = m1.sweepD.st x from rfl, hnone x] at h; cases h) hnd k] at hk
-        cases hk
+    · rw [hblk k] at hk; cases hk
 
 /-- ... and when a panic no `recover` frame catches ends it, the unwinding
-    has freed every allocation too. -/
+    has freed every allocation too, and no counted block is left. -/
 theorem no_leak_panic {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {s : Stmt} {Δ : Ctx}
     (ht : StmtT P .none (fun _ => none) [] s Δ) (hs : s.src = true) (hsc : s.codesOK P) {nv : Nat}
     (hv : ∀ v ∈ s.vars, v < nv)
-    {m' : Mem} (hr : Steps P (emptyMem nv) s (.panic m')) : ∀ i, m'.alloc i = false := by
+    {m' : Mem} (hr : Steps P (emptyMem nv) s (.panic m')) :
+    (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none := by
   obtain ⟨hnone, hcov, hblk⟩ :=
     reach_panic hP hPc ht (codes_empty P nv) hsc (inv_empty hs hv) (closed_empty s) (HZ.empty hs) hr
-  intro i
+  refine ⟨fun i => ?_, hblk⟩
   cases ha : m'.alloc i with
   | false => rfl
   | true =>

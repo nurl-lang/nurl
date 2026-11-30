@@ -51,8 +51,8 @@ flowchart LR
   Init --> StepOk["Normal Steps<br/>Preservation + Progress"]
   Init --> StepPanic["Panic Unwinding<br/>panic_unwind + Covers"]
   StepOk --> Safe["A2.memory_safe<br/>¬ Stuck P m' s'"]
-  StepOk --> LeakOk["A2.no_leak_end<br/>∀ i, m'.alloc i = false"]
-  StepPanic --> LeakPanic["A2.no_leak_panic<br/>∀ i, m'.alloc i = false"]
+  StepOk --> LeakOk["A2.no_leak_end<br/>∀ i, m'.alloc i = false<br/>∀ k, m'.blk k = none"]
+  StepPanic --> LeakPanic["A2.no_leak_panic<br/>∀ i, m'.alloc i = false<br/>∀ k, m'.blk k = none"]
 ```
 
 ## Phases
