@@ -953,7 +953,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
       (fun Ex h => by rw [hx1] at h; cases h) hE).kill _ _ _)).exitScope x
   | @unpair _ Γ Δ F y x z k E a b hks hy hl _ hty _ hx hz hxz _ _ _ _ _ _ _ _ _ ih =>
     intro _ hn
-    exact ((ih hks (hn.unpair hy hl (unpair_ne_int hty) hx hz hxz)).exitScope z).exitScope x
+    exact ((ih hks ((hn.unpair hy hl (unpair_ne_int hty) hx hz hxz).bindE2 hxz y)).exitScope z).exitScope x
   | @assign _ Γ Γ1 F x r Ex E hx _ hmodes hr hty hxd _ _ =>
     intro _ hn
     obtain ⟨hn1, hE, X, hk⟩ := hr.names hn

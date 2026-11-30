@@ -2622,8 +2622,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- struct's glue: taking it apart is what its drop does)
       (h5 : E.ty = .prod a b ∨ ∃ f, E.ty = .dtor f (.prod a b) ∧ GlueOK P f (.prod a b)) (h6 : y ∉ F)
       (h7 : Γ x = none) (h8 : Γ z = none) (h9 : x ≠ z) (h10 : x ∉ F) (h11 : z ∉ F)
-      (h12 : StmtT P ((ξ.under x).under z) (setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x (compE E a)) z
-        (compE E b)) F s Δ)
+      -- S2b (AGORA-1077): each field, an owner moved out of `y`, holds what
+      -- was rooted at `y` in memory as rooted at itself (`Rhs.bindE`)
+      (h12 : StmtT P ((ξ.under x).under z) (setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x
+        ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b))) F s Δ)
       -- `y` is replaced, not ended: what borrows it by name, and a destructor
       -- that views it, are what replacing it ends
       (h13 : NoPin Γ y) (h14 : DtorSafe Γ .replace false y) (h15 : EndOK Δ z) (h16 : EndOK (exitScope z Δ) x)

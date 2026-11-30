@@ -502,6 +502,21 @@ theorem setE_setE_same (Γ : Ctx) (x : Var) (A B : Entry) : setE (setE Γ x A) x
     · subst hwx; simp [setE]
     · simp [setE, upd_ne _ _ hwx]
 
+/-- S2b (AGORA-1077): **an owner `x` holding a value moved out of `y`, whose
+    owned slot is empty, may hold what it held rooted at `y` as rooted at
+    itself** (`(Rhs.var y).bindE`; anything not an owner as it is). -/
+theorem MInv.bindEvar {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {E : Entry} (hx : Γ x = some E)
+    (hy : m.st y = some ⟨true, Option.none⟩) (hyo : ∃ Ey, Γ y = some Ey ∧ Ey.mode.ownSlot = true) :
+    MInv m (setE Γ x ((Rhs.var y).bindE x E)) := by
+  by_cases hmo : E.mode = .own
+  · rw [Rhs.bindE_var_own hmo]; exact hi.rootTo hx (by rw [hmo]; rfl) hy hyo
+  · rw [Rhs.bindE_var_not hmo]
+    have hΓ : setE Γ x E = Γ := funext fun v => by
+      by_cases hvx : v = x
+      · subst hvx; simp [setE, hx]
+      · simp [setE, upd_ne _ _ hvx]
+    rw [hΓ]; exact hi
+
 /-- S2a: **binding a right-hand side's value as `letv` binds it**
     (`Rhs.bindE`): an owner moved out of `y`, whose slot the move emptied,
     holds what was rooted at `y` as rooted at `x`. -/

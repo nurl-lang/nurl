@@ -99,7 +99,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     have h2 := h1.bind (setE_none (kill_at_none hx _ _ _) hxy) (FreshE.of_fresh (compE_fresh E a))
     have h3 := h2.bind (setE_none (setE_none (kill_at_none hz _ _ _) hzy) (fun e => hxz e.symm))
       (FreshE.of_fresh (compE_fresh E b))
-    exact FreshOK.exitScope (FreshOK.exitScope (ih hks h3) z) x
+    exact FreshOK.exitScope (FreshOK.exitScope (ih hks (h3.bindE2 hxz y)) z) x
   | @assign _ Γ Γ1 F x r Ex E hx _ hmodes hr hty hxd _ _ =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hr.freshOK h

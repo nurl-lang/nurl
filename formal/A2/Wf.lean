@@ -1827,7 +1827,7 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       x hpx.2.2
   | catchR _ _ hM _ _ _ => exact fun _ => hM.wf
   | @unpair _ Γ Δ F y x z k E a b _ hy hl hm hty _ hx hz hxz _ _ _ _ _ hpz hpx _ _ ih =>
-    exact fun h => ((ih (h.unpair hy hl hm.ownSlot (unpair_ne_int hty) hx hz hxz)).exitScope z hpz.2.2).exitScope x hpx.2.2
+    exact fun h => ((ih ((h.unpair hy hl hm.ownSlot (unpair_ne_int hty) hx hz hxz).bindE2 hxz y)).exitScope z hpz.2.2).exitScope x hpx.2.2
   | sub hw _ ho _ =>
     intro _
     rcases ho with rfl | ho

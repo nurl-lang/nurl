@@ -425,10 +425,15 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
       simp [A2.setE, upd_ne _ _ hxy, A2.kill, hx]
     have hz1 : (A2.setE (A2.setE (A2.kill .replace false y Γ) y { E with live := false, dtor := false }) x (compE E a)) z = none := by
       simp [A2.setE, upd_ne _ _ (Ne.symm hxz), upd_ne _ _ hzy, A2.kill, hz]
-    have hn2 := hn.unpair (a := a) (b := b) hy hl (unpair_ne_int hty) hx hz hxz
-    exact h0.trans (CtxRel.bindS (h0.anchRS hanch) (by simp [Stmt.killVars]) hx0 hxF (CtxRel.refl _) (compE_mode_ne E a)
-      (compE_mode_ne_region E a) (fun ha1 => CtxRel.bindS ha1 (by simp [Stmt.killVars]) hz1 hzF (CtxRel.refl _) (compE_mode_ne E b)
-        (compE_mode_ne_region E b) (fun ha2 => ih hks (ha2.anti (fun v hv => by simp [Stmt.killVars, hv])) hn2) hpz.1) hpx.1)
+    have hn2 := (hn.unpair (a := a) (b := b) hy hl (unpair_ne_int hty) hx hz hxz).bindE2 hxz y
+    have hz1' : (A2.setE (A2.setE (A2.kill .replace false y Γ) y { E with live := false, dtor := false }) x
+        ((Rhs.var y).bindE x (compE E a))) z = none := by
+      simp [A2.setE, upd_ne _ _ (Ne.symm hxz), upd_ne _ _ hzy, A2.kill, hz]
+    exact h0.trans (CtxRel.bindS (h0.anchRS hanch) (by simp [Stmt.killVars]) hx0 hxF (CtxRel.refl _)
+      (by simpa using compE_mode_ne E a)
+      (by simpa using compE_mode_ne_region E a) (fun ha1 => CtxRel.bindS ha1 (by simp [Stmt.killVars]) hz1' hzF (CtxRel.refl _)
+        (by simpa using compE_mode_ne E b)
+        (by simpa using compE_mode_ne_region E b) (fun ha2 => ih hks (ha2.anti (fun v hv => by simp [Stmt.killVars, hv])) hn2) hpz.1) hpx.1)
   | @assign _ Γ Γ1 F x r Ex E hx hxF hmodes hr hty _ hx1s hpin _ =>
     intro _ hanch _
     have h1 := hr.ctxRelS hanch (fun v hv => by simp [Stmt.killVars, hv])

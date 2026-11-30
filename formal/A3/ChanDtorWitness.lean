@@ -615,7 +615,8 @@ theorem unpair_body {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
   induction h with
   | unpair _ hy _ _ hty _ _ _ h9 _ _ hb =>
     cases hst
-    exact ⟨_, _, _, hy, unpair_undtor hty, h9, _, _, _, _, _, hb, by simp [setE, upd, h9]; rfl, compE_ty _ _⟩
+    exact ⟨_, _, _, hy, unpair_undtor hty, h9, _, _, _, _, _, hb, by simp [setE, upd, h9]; rfl,
+      by rw [Rhs.bindE_ty]; exact compE_ty _ _⟩
   | @sub _ Γa Γ0 _ _ _ _ hw _ _ ih =>
     obtain ⟨E', a, b, hy', hty, hxz, rest⟩ := ih hst
     obtain ⟨hn, hE⟩ := hw.1 y

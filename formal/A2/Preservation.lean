@@ -1276,8 +1276,8 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
     (hsrc : s.src = true) (hy : Γ y = some E) (hl : E.live = true) (hm : canDo E.mode .replace)
     (hty : E.ty = .prod a b ∨ ∃ f, E.ty = .dtor f (.prod a b)) (hyF : y ∉ F) (hx : Γ x = none) (hz : Γ z = none) (hxz : x ≠ z)
     (hxF : x ∉ F) (hzF : z ∉ F)
-    (hs : StmtT P ((ξ.under x).under z) (setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x (compE E a)) z
-      (compE E b)) F s Δ) (hny : NoPin Γ y) (hdy : DtorSafe Γ .replace false y) (hpz : EndOK Δ z)
+    (hs : StmtT P ((ξ.under x).under z) (setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x
+      ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b))) F s Δ) (hny : NoPin Γ y) (hdy : DtorSafe Γ .replace false y) (hpz : EndOK Δ z)
     (hpx : EndOK (exitScope z Δ) x)
     {m m' : Mem} {s' : Stmt} (hi : Inv m Γ F (.unpair y x z s)) (hst : Step P m (.unpair y x z s) (.ok m' s'))
     (hnr : ¬ IsReap m (.unpair y x z s) m' s') (Z : Var → List Var) (hzz : HeldZ m Γ Z (.unpair y x z s)) :
@@ -1335,11 +1335,24 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
     have outz' := outz.add (E1 := compE E a) (o1 := v.owns) post.inv hx1 hmx1 hdisj outx.fresh
     have hz2 : setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x (compE E a) z = none := by
       simp [setE, upd_ne _ _ (Ne.symm hxz), upd_ne _ _ hzy, kill, hz]
-    have hi3 := hi2.add hz2 hzn outz'
+    have hi3' := hi2.add hz2 hzn outz'
+    -- S2b: each field holds what was rooted at `y` as rooted at itself
+    have hy3 : (((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).set z ⟨w.owns, some w⟩).st y =
+        some ⟨true, Option.none⟩ := by
+      simp [Mem.set, upd_ne _ _ (Ne.symm hxy), upd_ne _ _ (Ne.symm hzy)]
+    have hyo : ∀ Ax Bz, ∃ Ey, setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x Ax)
+        z Bz y = some Ey ∧ Ey.mode.ownSlot = true := fun _ _ =>
+      ⟨{ E with live := false, dtor := false }, by simp [setE, upd_ne _ _ (Ne.symm hxy), upd_ne _ _ (Ne.symm hzy)], hos⟩
+    have hi4 := hi3'.bindEvar (x := z) (y := y) (E := compE E b) (by simp [setE]) hy3 (hyo _ _)
+    rw [setE_setE_same, setE_comm hxz] at hi4
+    have hi3 := hi4.bindEvar (x := x) (y := y) (E := compE E a) (by simp [setE]) hy3
+      ⟨{ E with live := false, dtor := false }, by simp [setE, upd_ne _ _ (Ne.symm hxy), upd_ne _ _ (Ne.symm hzy)], hos⟩
+    rw [setE_setE_same, ← setE_comm hxz] at hi3
     have hrel := post.rel
     have hanch1 := hrel.anchS hanchS
-    refine ⟨_, StmtT.scope ⟨compE E a, by simp [setE, upd_ne _ _ hxz], compE_mode_ne E a⟩ hxF
-      (StmtT.scope ⟨compE E b, by simp [setE], compE_mode_ne E b⟩ hzF hs hpz) hpx, ?_, by simp, ?_, ?_,
+    refine ⟨_, StmtT.scope ⟨(Rhs.var y).bindE x (compE E a), by simp [setE, upd_ne _ _ hxz],
+        by simpa using compE_mode_ne E a⟩ hxF
+      (StmtT.scope ⟨(Rhs.var y).bindE z (compE E b), by simp [setE], by simpa using compE_mode_ne E b⟩ hzF hs hpz) hpx, ?_, by simp, ?_, ?_,
       Z, ?_, ZKeep.refl _ _⟩
     rotate_right
     · -- (AGORA-937 B4: the pair's halves were the pair's, a binding of the frame)
@@ -1347,9 +1360,9 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
       refine hzz.leaf rfl (by simp [Stmt.catchFrames, Stmt.catchFrames_src hsrc]) (by simp)
         (fun p Ep hp hmp => ?_) (fun v hv => ?_) (fun v hv => ?_) (fun _ _ _ _ _ _ hD hcw => ?_)
       · have hpz : p ≠ z := fun h => by
-          rw [h] at hp; simp [setE] at hp; rw [← hp] at hmp; exact compE_mode_ne E b hmp
+          rw [h] at hp; simp [setE] at hp; rw [← hp] at hmp; exact compE_mode_ne E b (by simpa using hmp)
         have hpx : p ≠ x := fun h => by
-          rw [h] at hp; simp [setE, upd_ne _ _ hxz] at hp; rw [← hp] at hmp; exact compE_mode_ne E a hmp
+          rw [h] at hp; simp [setE, upd_ne _ _ hxz] at hp; rw [← hp] at hmp; exact compE_mode_ne E a (by simpa using hmp)
         simp only [setE, upd_ne _ _ hpz, upd_ne _ _ hpx] at hp
         exact hrel.rootb_back hp hmp
       · simp [Stmt.spine, hsp] at hv; rcases hv with rfl | rfl
@@ -1365,9 +1378,9 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
         (show CatchOK _ s from catchOK_src hsrc) ?_
         (pinOut_fresh hi.toMInv (fun p Ep hp hmp => by
           have hpz : p ≠ z := fun h => by
-            rw [h] at hp; simp [setE] at hp; rw [← hp] at hmp; exact compE_mode_ne E b hmp
+            rw [h] at hp; simp [setE] at hp; rw [← hp] at hmp; exact compE_mode_ne E b (by simpa using hmp)
           have hpx : p ≠ x := fun h => by
-            rw [h] at hp; simp [setE, upd_ne _ _ hxz] at hp; rw [← hp] at hmp; exact compE_mode_ne E a hmp
+            rw [h] at hp; simp [setE, upd_ne _ _ hxz] at hp; rw [← hp] at hmp; exact compE_mode_ne E a (by simpa using hmp)
           have hpy : p ≠ y := fun h => by
             rw [h] at hp; simp [setE, upd_ne _ _ hyx, upd_ne _ _ hyz] at hp; rw [← hp] at hmp
             rcases canDo_replace_cases hm with h' | h' <;> rw [h'] at hmp <;> cases hmp
@@ -1408,18 +1421,19 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
         · exact hvars u (by simp [Stmt.vars, hu])
       · simp only [Mem.set_nv]; exact hi.nvF u hu
       · by_cases hpz : p = z
-        · subst hpz; simp [setE] at hp; subst hp; exact absurd hmp (compE_mode_ne E b)
+        · subst hpz; simp [setE] at hp; subst hp; exact absurd (by simpa using hmp) (compE_mode_ne E b)
         by_cases hpx : p = x
-        · subst hpx; simp [setE, upd_ne _ _ hxz] at hp; subst hp; exact absurd hmp (compE_mode_ne E a)
+        · subst hpx; simp [setE, upd_ne _ _ hxz] at hp; subst hp; exact absurd (by simpa using hmp) (compE_mode_ne E a)
         simp only [setE, upd_ne _ _ hpz, upd_ne _ _ hpx] at hp
         exact ((((hanch1 p Ep hp hmp).anti fun v hv => by
-          simp only [Stmt.killVars, List.mem_cons] at hv ⊢; rcases hv with h | h | h <;> simp [h]).setE_none hx1 _).setE_none hz2 _)
+          simp only [Stmt.killVars, List.mem_cons] at hv ⊢; rcases hv with h | h | h <;> simp [h]).setE_none hx1 _).setE_none
+          (by simp [setE, upd_ne _ _ (Ne.symm hxz), upd_ne _ _ hzy, kill, hz]) _)
       · simp [Stmt.spine, src_spine hsrc, hxz]
       · intro u hu
         simp only [Stmt.spine, src_spine hsrc, List.mem_cons, List.not_mem_nil, or_false] at hu
-        rcases hu with rfl | rfl
-        · exact ⟨compE E a, by simp [setE, upd_ne _ _ hxz]⟩
-        · exact ⟨compE E b, by simp [setE]⟩
+        rcases hu with hu | hu <;> rw [hu]
+        · exact ⟨(Rhs.var y).bindE x (compE E a), by simp [setE, upd_ne _ _ hxz]⟩
+        · exact ⟨(Rhs.var y).bindE z (compE E b), by simp [setE]⟩
       · intro i hia
         simp only [Mem.set_alloc] at hia
         rcases hi.cover i hia with ⟨o, U, hU, hiU⟩ | hp

@@ -1762,6 +1762,40 @@ theorem Rhs.bindE_casesM (r : Rhs) (x : Var) (E : Entry) (M : Mode) :
   · exact Or.inl (by rw [he])
   · exact Or.inr ⟨y, hy, hmo, by rw [he]; rfl⟩
 
+/-! S2b (AGORA-1077): `unpair y x z` moves a struct out of `y` into its
+fields `x` and `z`: each field, an owner, holds what was rooted at `y` as
+rooted at itself (`(Rhs.var y).bindE`, as `letv` binds a value moved out of
+`y`). -/
+
+theorem setE_comm {Γ : Ctx} {x z : Var} (hxz : x ≠ z) (A B : Entry) :
+    A2.setE (A2.setE Γ x A) z B = A2.setE (A2.setE Γ z B) x A := funext fun v => by
+  by_cases hvx : v = x
+  · subst hvx; simp [A2.setE, upd, hxz]
+  · by_cases hvz : v = z
+    · subst hvz; simp [A2.setE, upd, hvx]
+    · simp [A2.setE, upd, hvx, hvz]
+
+theorem CtxWF.bindE2 {Γ : Ctx} {x z : Var} {A B : Entry} (h : CtxWF (A2.setE (A2.setE Γ x A) z B))
+    (hxz : x ≠ z) (y : Var) :
+    CtxWF (A2.setE (A2.setE Γ x ((Rhs.var y).bindE x A)) z ((Rhs.var y).bindE z B)) := by
+  have h1 := h.bindE (Rhs.var y)
+  rw [setE_comm hxz] at h1 ⊢
+  exact h1.bindE (Rhs.var y)
+
+theorem NameWF.bindE2 {Γ : Ctx} {x z : Var} {A B : Entry} (h : NameWF (A2.setE (A2.setE Γ x A) z B))
+    (hxz : x ≠ z) (y : Var) :
+    NameWF (A2.setE (A2.setE Γ x ((Rhs.var y).bindE x A)) z ((Rhs.var y).bindE z B)) := by
+  have h1 := h.bindE (Rhs.var y)
+  rw [setE_comm hxz] at h1 ⊢
+  exact h1.bindE (Rhs.var y)
+
+theorem FreshOK.bindE2 {Γ : Ctx} {x z : Var} {A B : Entry} (h : FreshOK (A2.setE (A2.setE Γ x A) z B))
+    (hxz : x ≠ z) (y : Var) :
+    FreshOK (A2.setE (A2.setE Γ x ((Rhs.var y).bindE x A)) z ((Rhs.var y).bindE z B)) := by
+  have h1 := h.bindE (Rhs.var y)
+  rw [setE_comm hxz] at h1 ⊢
+  exact h1.bindE (Rhs.var y)
+
 /-- What an entry holds that is not rooted at the moved owner's old binding,
     it holds after the move. -/
 theorem Rhs.bindE_held_of {r : Rhs} {x : Var} {E : Entry} {d : Dep} (h : d ∈ E.held)

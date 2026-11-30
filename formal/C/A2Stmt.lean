@@ -2655,7 +2655,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
             (!a.holdsDtor || (decide (x ∈ s.movedFirst) && decide (x ∉ s.assigns))) &&
             (!b.holdsDtor || (decide (z ∈ s.movedFirst) && decide (z ∉ s.assigns))) then
           match checkStmt2Tc chk P RT C D (tblOf D (setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
-              x (compE E a)) z (compE E b))) F s with
+              x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)))) F s with
           | some TΔ =>
             match exitScopeTree TΔ z with
             | some T1 => exitScopeTree T1 x
@@ -3357,11 +3357,11 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               have hxD : x ∈ D := hD x (by simp [Stmt.vars])
               have hzD : z ∈ D := hD z (by simp [Stmt.vars])
               have hs1 := supported2_setE (supported2_setE (supported2_setE (supported2_kill hs .replace false y) hyD
-                { E with live := false, dtor := false }) hxD (compE E a)) hzD (compE E b)
+                { E with live := false, dtor := false }) hxD ((Rhs.var y).bindE x (compE E a))) hzD ((Rhs.var y).bindE z (compE E b))
               have hself : (tblOf D (setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
-                  x (compE E a)) z (compE E b))).get =
+                  x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)))).get =
                   setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
-                    x (compE E a)) z (compE E b) := ctxOfTbl_self hs1
+                    x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)) := ctxOfTbl_self hs1
               obtain ⟨t0, s0⟩ := ih (ξ := (ξ.under x).under z) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (by rwa [hself])
                 (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
               rw [hself] at t0
