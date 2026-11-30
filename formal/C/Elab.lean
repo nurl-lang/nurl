@@ -181,6 +181,7 @@ def kReallocs : List Nat := [114, 101, 97, 108, 108, 111, 99, 115]
 def kIreallocs : List Nat := [105, 114, 101, 97, 108, 108, 111, 99, 115]
 def kMutates : List Nat := [109, 117, 116, 97, 116, 101, 115]
 def kEscapes : List Nat := [101, 115, 99, 97, 112, 101, 115]
+def kStores : List Nat := [115, 116, 111, 114, 101, 115]
 def kRetdyn : List Nat := [114, 101, 116, 100, 121, 110]
 def kRetAlias : List Nat := [114, 101, 116, 95, 97, 108, 105, 97, 115]
 def kVholds : List Nat := [118, 104, 111, 108, 100, 115]
@@ -2776,27 +2777,56 @@ def envOwnCopy (c : Ctx) (k : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :=
     | _ => M.fail
   else pure (c.var k, [])
 
-/-- A call's arguments (`__call`): an untracked number is a temporary of
-    its own, bound around the call; one handed to a raw-string parameter
-    is text, a buffer of the call's own (AGORA-994: `true`); (AGORA-1054)
-    an owned capture handed to a declared `sink` is a copy made first (its
-    binding and loop, bound around the statement: `wrapCopies`). -/
-def argsS (c : Ctx) (callee : CoreFn) : Nat → List W → M (List (Nat × Bool) × List (Nat × Rhs × Stmt))
+/-- AGORA-1074: is parameter `j` of `fn` raw text the function borrows
+    (`__view_param`): `i8*`, neither `sink` nor `inout` (its flags, or the
+    walk's `sink` / `keeps`), not changed through its handle (`changeOf`),
+    not kept, stored or let escape (`keeps` / `stores` / `escapes`: what
+    holds it outlives the call), in no closure's code? Raw text held without ownership is a view of a
+    buffer someone else owns (MEMORY.md §2.13): the parameter is a view. -/
+def viewParamB (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
+  let fl := match lastVar fn.rvars j with
+    | some (_, _, f, _) => f
+    | none => 0
+  decide (j < fn.np) && tyD fn.rvars j kEmpty == kI8p && !bitB fl 1 && !bitB fl 2 && !sinkP sm j &&
+    (changeOf sm j).isNone &&
+    !(sumHasWord sm kKeeps j || sumHasWord sm kStores j || sumHasWord sm kEscapes j) &&
+    !startsB fn.name closureB
+
+/-- A call's arguments (`__call`), each as the variable the call is handed,
+    the text buffer bound for it (if any) and the variable it views (if
+    any): an untracked number is a temporary of its own, bound around the
+    call; one handed to a raw-string parameter is text, a buffer of the
+    call's own (AGORA-994); (AGORA-1074) handed to a view parameter
+    (`viewParamB`), that buffer, or an owner's text, is viewed and the view
+    handed on; (AGORA-1054) an owned capture handed to a declared `sink` is
+    a copy made first (its binding and loop, bound around the statement:
+    `wrapCopies`). -/
+def argsS (c : Ctx) (callee : CoreFn) :
+    Nat → List W → M (List (Nat × Option Nat × Option Nat) × List (Nat × Rhs × Stmt))
   | _, [] => pure ([], [])
   | j, op :: ops => do
+    let vp := viewParamB (sumOf c.tops callee.name) callee j
     let (a, cp) ← (if op == kC then
                (if tyD callee.rvars j kEmpty == kI8p then do
                   let x ← M.fresh
-                  pure ((x, true), [])
+                  if vp then do
+                    let tv ← M.fresh
+                    pure ((tv, some x, some x), [])
+                  else pure ((x, some x, none), [])
                 else do
                   let x ← M.litTemp
-                  pure ((x, false), []))
+                  pure ((x, none, none), []))
              else do
                let k ← M.lift (vref op)
                if envOwnSink c callee j k then do
                  let (cc, cp) ← envOwnCopy c k
-                 pure ((cc, false), cp)
-               else pure ((argVar c callee j k, false), []))
+                 pure ((cc, none, none), cp)
+               else
+                 let a := argVar c callee j k
+                 if vp && c.vl k == some (.vec .int) then do
+                   let tv ← M.fresh
+                   pure ((tv, none, some a), [])
+                 else pure ((a, none, none), []))
     let (as, cps) ← argsS c callee (j + 1) ops
     pure (a :: as, cp ++ cps)
 
@@ -2825,7 +2855,7 @@ def cloToSink (c : Ctx) (callee : CoreFn) (j : Nat) (op : W) : Bool :=
 
 /-- `call f n args…` of a function of the program: its index, and the
     arguments. -/
-def callS (c : Ctx) : List W → M (Nat × List (Nat × Bool) × List (Nat × Rhs × Stmt))
+def callS (c : Ctx) : List W → M (Nat × List (Nat × Option Nat × Option Nat) × List (Nat × Rhs × Stmt))
   | fname :: n :: args => do
     if natOf n != some args.length then M.fail
     if intrinsicName fname then M.fail
@@ -2837,10 +2867,12 @@ def callS (c : Ctx) : List W → M (Nat × List (Nat × Bool) × List (Nat × Rh
   | _ => M.fail
 
 /-- The call `x := f(args)` then `body`, the text arguments' buffers bound
-    around it, the first outermost. -/
-def letcallS (x fi : Nat) (as : List (Nat × Bool)) (body : Stmt) : Stmt :=
-  as.foldr (fun a acc => if a.2 then .letv a.1 (.new .int) acc else acc)
-    (.letcall x fi (as.map (·.1)) body)
+    around it, the first outermost, and inside them the views handed to
+    view parameters (AGORA-1074), the first outermost. -/
+def letcallS (x fi : Nat) (as : List (Nat × Option Nat × Option Nat)) (body : Stmt) : Stmt :=
+  as.foldr (fun a acc => match a.2.1 with | some b => .letv b (.new .int) acc | none => acc)
+    (as.foldr (fun a acc => match a.2.2 with | some y => .letv a.1 (.view y) acc | none => acc)
+      (.letcall x fi (as.map (·.1)) body))
 
 /-- The call's own variable (`__xf`): `x`, or a fresh one. -/
 def xfS : Option Nat → M Nat
@@ -4007,7 +4039,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   if own && (sm.val kRetAlias).isSome then none
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
-  let views := viewVars fn.body (fn.body.length + 1) []
+  let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
@@ -4043,6 +4075,22 @@ def stubThruB (f : W) : Bool :=
   let cs := wordOf f
   cs == stringPushStrB || prefixN vecClearB cs || prefixN vecTruncB cs ||
     prefixN vecReserveB cs || prefixN vecShrinkB cs
+
+/-- A global's place (`g:<name>`). -/
+def globalB : List Nat := [103, 58]
+
+/-- (AGORA-1074) Is the value an `assign` gives a global a number or a
+    constant (`scalar`, `use c`, `use` of a number variable)? -/
+def globalNumB (fn : CoreFn) (rv : List W) : Bool :=
+  match rv with
+  | k :: rest =>
+    if k == kScalar then true
+    else if k == kUse then
+      match rest with
+      | op :: _ => op == kC || (match vref op with | some id => intTy (tyD fn.rvars id kEmpty) | none => false)
+      | [] => false
+    else false
+  | [] => false
 
 /-- A library call of a stub that changes no element through a borrow
     (`__stub_is_nonthru_intr`): every name `intrinsicName` takes but a
@@ -4107,7 +4155,11 @@ def stubScan (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
         | _ => none
       else if w0 == kAssign then
         match rest with
-        | _ :: rv => do
+        | tgt :: rv => do
+          -- (AGORA-1074) a global given anything but a number or a constant:
+          -- a stub's signature cannot say what the global keeps, so the
+          -- function gets none (`__fn_stub`)
+          if startsB tgt globalB && !globalNumB fn rv then none
           let (c2, t2) ← stubRv tops names cl fn views tv rv callees thru
           stubScan tops names cl fn views tv ls c2 t2
         | _ => none
@@ -4133,7 +4185,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if sm.val kRetdyn == some [49] then none
   if borrowedB sm then none
   if own && (sm.val kRetAlias).isSome then none
-  let views := viewVars fn.body (fn.body.length + 1) []
+  let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
     fn.np, none, tops, [], [], []⟩
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&

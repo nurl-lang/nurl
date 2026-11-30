@@ -2796,6 +2796,27 @@ $ `coreir.nu`
     ^ @ !i String { T cc }
 }
 
+// view_param: is parameter `j` of program function `q` raw text the function
+// borrows: `i8*`, neither `sink` nor `inout` (flags 4, 2), not changed
+// through its handle (its summary's drops / reallocs / mutates), not kept,
+// stored or let escape (its summary's keeps / stores / escapes), in no
+// closure's code? MEMORY.md §2.13: raw text held without ownership is a
+// view of a buffer someone else owns, so the parameter is a view
+// (`(.slice .int)`), and a caller hands it a view: its own, or one of the
+// owned text or the literal it passes (AGORA-1074).
+@ __view_param TlMod m i q i j → b {
+    ? >= j ( __np m q ) { ^ F } {}
+    ? ! ( __eq ( __vtyd m q j `` ) `i8*` ) { ^ F } {}
+    ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
+    ? > ( string_len ( __summary_change m ( __name m q ) j ) ) 0 { ^ F } {}
+    // (one the callee keeps, stores or lets escape is no borrow: what holds
+    // it outlives the call)
+    : s nm ( __name m q )
+    ? | | ( __sum_has_word m nm `keeps` j ) ( __sum_has_word m nm `stores` j ) ( __sum_has_word m nm `escapes` j ) { ^ F } {}
+    ? ( __sw nm `__closure_` ) { ^ F } {}
+    ^ T
+}
+
 // fresh_text: is operand `op` of function `p` a fresh raw string the
 // function owns: a temporary (kind 2) of raw text that a call made
 // (`let <t> call …`, not a `use` copy of a binding) and that the translation
@@ -2840,6 +2861,8 @@ $ `coreir.nu`
     ? < fi 0 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `call of %, not in the program` f ) ) ) } } {}
     : String args ( string_new )
     : ( Vec i ) texts ( vec_new [i] )
+    : ( Vec i ) vsrc ( vec_new [i] )
+    : ( Vec i ) vdst ( vec_new [i] )
     : i nw ( __lnw m p r )
     : ~ i j 0
     ~ & < j n < + + off 3 j nw {
@@ -2857,11 +2880,19 @@ $ `coreir.nu`
             } {}
         } {}
         : ~ i a -1
+        : b vp ( __view_param m fi j )
         ? & ( __eq op `c` ) ( __eq ( __vtyd m fi j `` ) `i8*` ) {
             // AGORA-994: a literal handed to a raw-string parameter is text,
-            // a buffer of its own, here the call's
+            // a buffer of its own, here the call's (AGORA-1074: and a view of
+            // it where the parameter is one)
             = a ( __fresh t )
             ( vec_push [i] texts a )
+            ? vp {
+                : i tv ( __fresh t )
+                ( vec_push [i] vsrc a )
+                ( vec_push [i] vdst tv )
+                = a tv
+            } {}
         } {
             ? ( __eq op `c` ) { = a ( __lit_temp t ) } {
                 ? ( __has op `/` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
@@ -2884,6 +2915,16 @@ $ `coreir.nu`
                     : i root ( __mv_root m t ya )
                     ? >= root 0 { = a ( __var t root ) } {}
                 } {}
+                // (AGORA-1074) owned text handed to a view parameter: a view of it
+                ? vp {
+                    : String avl \ ( __vlean m t ya )
+                    ? ( __eq ( string_data avl ) `(.vec .int)` ) {
+                        : i tv ( __fresh t )
+                        ( vec_push [i] vsrc a )
+                        ( vec_push [i] vdst tv )
+                        = a tv
+                    } {}
+                } {}
             }
         }
         ? > j 0 { ( string_push_str args `, ` ) } {}
@@ -2892,6 +2933,11 @@ $ `coreir.nu`
     }
     : i x ( __xf t x0 )
     : ~ String st ( __f4 `(.letcall % % [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns fi ) ) ( string_data args ) rest )
+    : ~ i qv - ( vec_len [i] vdst ) 1
+    ~ >= qv 0 {
+        = st ( __f3 `(.letv % (.view %) %)` ( string_data ( __ns ( vec_at [i] vdst qv ) ) ) ( string_data ( __ns ( vec_at [i] vsrc qv ) ) ) ( string_data st ) )
+        = qv - qv 1
+    }
     : ~ i q - ( vec_len [i] texts ) 1
     ~ >= q 0 {
         = st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns ( vec_at [i] texts q ) ) ) ( string_data st ) )
@@ -4134,6 +4180,12 @@ $ `coreir.nu`
     : String rt \ ( __lean_ty m t ( __ret m p ) )
     = . t res_own ! ( __eq ( string_data rt ) `.int` )
     = . t res_ty rt
+    // (AGORA-1074: a borrowed raw-text parameter is a view)
+    = j 0
+    ~ < j np {
+        ? & ( __view_param m p j ) ! ( __in . t views j ) { ( vec_push [i] . t views j ) } {}
+        = j + j 1
+    }
     ( __view_vars m t )
     ? ( __eq ( __sval m name `retdyn` `` ) `1` ) {
         // owned on some paths and lent on others, answered per call: A2's
@@ -5150,6 +5202,21 @@ $ `coreir.nu`
                             \ ( __stub_rv m t p l 2 callees callee_names has_thru )
                         } {
                             ? ( __eq w0 `assign` ) {
+                                // (AGORA-1074) a global given anything but a number
+                                // or a constant: a stub's signature cannot say what
+                                // the global keeps (a view of a parameter, say), so
+                                // the function gets none and its program is refused
+                                ? & >= nw 3 ( __sw ( __wd m p l 1 ) `g:` ) {
+                                    : s gv ( __wd m p l 2 )
+                                    : ~ b num ( __eq gv `scalar` )
+                                    ? & ( __eq gv `use` ) >= nw 4 {
+                                        : s gop ( __wd m p l 3 )
+                                        ? ( __eq gop `c` ) { = num T } {
+                                            ? ( __vref gop ) { = num ( __int_ty ( __vtyd m p ( __pint_from gop 1 ) `` ) ) } {}
+                                        }
+                                    } {}
+                                    ? ! num { ^ @ !String String { F ( __u m p `stub: a global given a value that is no number` ) } } {}
+                                } {}
                                 \ ( __stub_rv m t p l 2 callees callee_names has_thru )
                             } {
                                 ? ( __eq w0 `eval` ) {

@@ -8,8 +8,13 @@ public import B.Vec
 # B9: `std/rc.nu`'s `Rc`, `Weak` and the check-out (AGORA-970)
 
 `stdlib/std/rc.nu` keeps an `Rc` in one block,
-`[ count ][ weak ][ cc ][ value ]`. Here `weak` counts the `Weak` handles
-alone. The `RC_TAKEN` bit of `cc` says the value is checked out: `rc_take`
+`[ count ][ weak ][ cc ][ value ]`. `weak` counts the `Weak` handles plus
+one held by the strong handles together, as `Arc`'s does (`B/Arc.lean`):
+the last strong handle drops the value and then gives that one up, and
+whoever takes `weak` to zero frees the block. So a `Weak` the value itself
+holds on its own block is released, by the value's drop, with the block
+still allocated (`B/StdRcSteps.lean` runs that drop step by step;
+AGORA-1064). The `RC_TAKEN` bit of `cc` says the value is checked out: `rc_take`
 moved it to its taker, and `rc_restore` puts one back. While it is out,
 `rc_get`, `rc_set`, `rc_replace` and `rc_take` through any handle panic
 instead of reading a slot with no value in it. The last strong handle
@@ -33,10 +38,12 @@ holds a value exactly when it is not checked out. Proven:
   left;
 * an upgrade succeeds exactly while a strong handle is left.
 
-The collector's hooks (`nurl_cc_dead`, `nurl_cc_possible_root`, a nested
-value's `nurl_rc_drop_value`) are the runtime's (B7 proves the criterion
-it frees by). Here a block is not in the collector's buffer, which is the
-case for a payload that cannot form a cycle.
+The collector's hooks (`nurl_cc_possible_root`, a nested value's
+`nurl_rc_drop_value`) are the runtime's. B7 proves the criterion the
+collector finds garbage by (`B/Cycle.lean`) and its release of a garbage
+block while destructors run (`B/CycleRelease.lean`). Here a block is not
+in the collector's buffer, which is the case for a payload that cannot
+form a cycle, and for a block of collected garbage.
 -/
 
 namespace B
@@ -58,12 +65,14 @@ inductive Res (α : Type) where
   | panic
 
 /-- The invariant. Each block a handle names is live, has its four cells,
-    and counts its handles; while a strong handle names it, it holds a value
+    and counts its handles (`weak` the `Weak`s plus one while a strong
+    handle is left); while a strong handle names it, it holds a value
     exactly when not checked out (the flag and the slot say nothing of a
     block only `Weak`s name, which the last strong release left a hole). -/
 def SRcInv (h : Heap (SCell V)) (hs ws : List Nat) : Prop :=
   ∀ b, (b ∈ hs ∨ b ∈ ws) → h.live b = true ∧ h.size b = 4 ∧
-    h.cell b 0 = some (.n (hs.count b)) ∧ h.cell b 1 = some (.n (ws.count b)) ∧
+    h.cell b 0 = some (.n (hs.count b)) ∧
+    h.cell b 1 = some (.n (ws.count b + (if b ∈ hs then 1 else 0))) ∧
     (b ∈ hs → (h.cell b 2 = some (.n 0) ∧ ∃ v, h.cell b 3 = some (.val v)) ∨
               (h.cell b 2 = some (.n 1) ∧ h.cell b 3 = some .hole))
 
@@ -112,8 +121,11 @@ def rcRestore (h : Heap (SCell V)) (p : Nat) (x : V) : Option (Res (Heap (SCell 
   | _ => none
 
 /-- `Rc_drop` (a block not in the collector's buffer): the count down; the
-    last drops the value when it is there, and frees the block when no
-    `Weak` is left. The answer is the value dropped, if any. -/
+    last drops the value when it is there, then gives up the strong
+    handles' share of `weak`, which frees the block when no `Weak` is left.
+    The answer is the value dropped, if any. This is the drop as a whole:
+    what happens between the value's drop and the share's release is
+    `B/StdRcSteps.lean`'s. -/
 def rcDrop (h : Heap (SCell V)) (p : Nat) : Option (Heap (SCell V) × Option V) :=
   match h.load p 0, h.load p 1, h.load p 2, h.load p 3 with
   | some (.n c), some (.n w), some (.n t), some x =>
@@ -123,7 +135,8 @@ def rcDrop (h : Heap (SCell V)) (p : Nat) : Option (Heap (SCell V) × Option V) 
       if c - 1 = 0 then
         let dv : Option V := if t = 0 then (match x with | .val v => some v | _ => none) else none
         let h2 : Heap (SCell V) := if t = 0 then { h1 with cell := upd h1.cell p (upd (h1.cell p) 3 (some .hole)) } else h1
-        if w = 0 then (h2.free p).map fun h3 => (h3, dv) else some (h2, dv)
+        if w - 1 = 0 then (h2.free p).map fun h3 => (h3, dv)
+        else (h2.store p 1 (.n (w - 1))).map fun h3 => (h3, dv)
       else some (h1, none)
   | _, _, _, _ => none
 
@@ -222,7 +235,8 @@ theorem srcInv_other {h h' : Heap (SCell V)} {hs ws hs' ws' : List Nat} {p : Nat
     (hc : ∀ b, b ≠ p → h'.cell b = h.cell b)
     (hhs : ∀ b, b ≠ p → hs'.count b = hs.count b) (hws : ∀ b, b ≠ p → ws'.count b = ws.count b) :
     ∀ b, b ≠ p → (b ∈ hs' ∨ b ∈ ws') → h'.live b = true ∧ h'.size b = 4 ∧
-      h'.cell b 0 = some (.n (hs'.count b)) ∧ h'.cell b 1 = some (.n (ws'.count b)) ∧
+      h'.cell b 0 = some (.n (hs'.count b)) ∧
+      h'.cell b 1 = some (.n (ws'.count b + (if b ∈ hs' then 1 else 0))) ∧
       (b ∈ hs' → (h'.cell b 2 = some (.n 0) ∧ ∃ v, h'.cell b 3 = some (.val v)) ∨
                  (h'.cell b 2 = some (.n 1) ∧ h'.cell b 3 = some .hole)) := by
   intro b hbp hb
@@ -232,7 +246,7 @@ theorem srcInv_other {h h' : Heap (SCell V)} {hs ws hs' ws' : List Nat} {p : Nat
   have e2 := hmem ws ws' (hws b hbp)
   obtain ⟨g1, g2, g3, g4, g5⟩ := hi b (by rcases hb with hb | hb; exact Or.inl (e1.mp hb); exact Or.inr (e2.mp hb))
   refine ⟨by rw [hlv b hbp]; exact g1, by rw [hsz b hbp]; exact g2, by rw [hc b hbp, g3, hhs b hbp],
-    by rw [hc b hbp, g4, hws b hbp], fun hm => ?_⟩
+    by rw [hc b hbp, g4, hws b hbp]; simp only [e1], fun hm => ?_⟩
   rw [hc b hbp]; exact g5 (e1.mp hm)
 
 /-- `Rc_drop` through a held strong handle succeeds. The value is dropped
@@ -253,7 +267,7 @@ theorem rcDrop_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.WF) 
   have hoth : ∀ (g : Heap (SCell V)), (∀ b, b ≠ p → g.live b = h.live b) → g.size = h.size →
       (∀ b, b ≠ p → g.cell b = h.cell b) → ∀ b, b ≠ p → (b ∈ hs.erase p ∨ b ∈ ws) →
       g.live b = true ∧ g.size b = 4 ∧ g.cell b 0 = some (.n ((hs.erase p).count b)) ∧
-      g.cell b 1 = some (.n (ws.count b)) ∧
+      g.cell b 1 = some (.n (ws.count b + (if b ∈ hs.erase p then 1 else 0))) ∧
       (b ∈ hs.erase p → (g.cell b 2 = some (.n 0) ∧ ∃ v, g.cell b 3 = some (.val v)) ∨
         (g.cell b 2 = some (.n 1) ∧ g.cell b 3 = some .hole)) :=
     fun g gl gs gc => srcInv_other hi gl (fun b _ => by rw [gs]) gc herase (fun _ _ => rfl)
@@ -270,28 +284,33 @@ theorem rcDrop_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.WF) 
   · have hpe : p ∉ hs.erase p := by intro hm; have := List.count_pos_iff.mpr hm; omega
     have hz : hs.count p - 1 = 0 := by omega
     -- the slot after the drop: empty either way
+    have hc1' : h.cell p 1 = some (.n (ws.count p + 1)) := by rw [hc1]; simp [hp]
     obtain ⟨g2, dv, g2l, g2s, g2n, g2c, g2p0, g2p1, hdv1, hdv2, hdrop⟩ : ∃ (g2 : Heap (SCell V)) (dv : Option V),
         g2.live = h.live ∧ g2.size = h.size ∧ g2.nid = h.nid ∧ (∀ b, b ≠ p → g2.cell b = h.cell b) ∧
-        g2.cell p 0 = some (.n 0) ∧ g2.cell p 1 = some (.n (ws.count p)) ∧
+        g2.cell p 0 = some (.n 0) ∧ g2.cell p 1 = some (.n (ws.count p + 1)) ∧
         (dv.isSome ↔ hs.count p = 1 ∧ ¬ taken h p) ∧ (∀ v, dv = some v → h.cell p 3 = some (.val v)) ∧
-        rcDrop h p = (if ws.count p = 0 then (g2.free p).map (fun g3 => (g3, dv)) else some (g2, dv)) := by
+        rcDrop h p = (if ws.count p = 0 then (g2.free p).map (fun g3 => (g3, dv))
+          else (g2.store p 1 (.n (ws.count p))).map (fun g3 => (g3, dv))) := by
       rcases hv hp with ⟨h2, v, h3⟩ | ⟨h2, h3⟩
       · refine ⟨{ h1 with cell := upd h1.cell p (upd (h1.cell p) 3 (some .hole)) }, some v, rfl, rfl, rfl,
           fun b hb => ?_, ?_, ?_, ?_, fun w e => by injection e with e; subst e; exact h3, ?_⟩
         · show (upd h1.cell p _) b = _; simp only [upd, ite_eq_right hb]; exact h1c b hb
         · show (upd h1.cell p _) p 0 = _; simp [h1, upd, hz]
-        · show (upd h1.cell p _) p 1 = _; simp [h1, upd, hc1]
+        · show (upd h1.cell p _) p 1 = _; simp [h1, upd, hc1']
         · unfold taken; rw [h2]; simp [hlast]
-        · simp only [rcDrop, sload hl hsz (by omega) hc0, sload hl hsz (by omega) hc1, sload hl hsz (by omega) h2,
+        · simp only [rcDrop, sload hl hsz (by omega) hc0, sload hl hsz (by omega) hc1', sload hl hsz (by omega) h2,
             sload hl hsz (by omega) h3, hs0, ↓reduceIte]
           rw [ite_eq_left hz]
+          simp only [Nat.add_sub_cancel]
+          rfl
       · refine ⟨h1, none, rfl, rfl, rfl, h1c, ?_, ?_, ?_, fun w e => (by cases e), ?_⟩
         · show (upd h.cell p _) p 0 = _; simp [upd, hz]
-        · show (upd h.cell p _) p 1 = _; simp [upd, hc1]
+        · show (upd h.cell p _) p 1 = _; simp [upd, hc1']
         · unfold taken; rw [h2]; simp
-        · simp only [rcDrop, sload hl hsz (by omega) hc0, sload hl hsz (by omega) hc1, sload hl hsz (by omega) h2,
+        · simp only [rcDrop, sload hl hsz (by omega) hc0, sload hl hsz (by omega) hc1', sload hl hsz (by omega) h2,
             sload hl hsz (by omega) h3, hs0]
           rw [ite_eq_left hz]
+          simp only [Nat.add_sub_cancel]
           rfl
     have hlv2 : g2.live p = true := by rw [g2l]; exact hl
     by_cases hw0 : ws.count p = 0
@@ -310,13 +329,19 @@ theorem rcDrop_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.WF) 
         · rw [g2l]; exact hw b (by omega)
       · show (upd g2.live p false) p = false ↔ _; simp [upd, hlast, hw0]
     · rw [ite_eq_right hw0] at hdrop
-      refine ⟨g2, dv, hdrop, ?_, ?_, hdv1, hdv2, by rw [hlv2]; simp [hw0]⟩
+      have hs1 := sstore (h := g2) (c := SCell.n (ws.count p)) hlv2 (by rw [g2s]; exact hsz) (by omega : 1 < 4)
+      let g3 : Heap (SCell V) := { g2 with cell := upd g2.cell p (upd (g2.cell p) 1 (some (.n (ws.count p)))) }
+      refine ⟨g3, dv, by rw [hdrop, hs1]; rfl, ?_, ?_, hdv1, hdv2, ?_⟩
       · intro b hb
         by_cases hbp : b = p
         · subst hbp
-          exact ⟨hlv2, by rw [g2s]; exact hsz, by rw [g2p0, hce, hlast], g2p1, fun hm => absurd hm hpe⟩
-        · exact hoth g2 (fun b _ => by rw [g2l]) g2s g2c b hbp hb
-      · exact hwf g2 g2n (fun b _ => Or.inl (by rw [g2l]))
+          refine ⟨hlv2, by show g2.size b = 4; rw [g2s]; exact hsz, ?_, ?_, fun hm => absurd hm hpe⟩
+          · show (upd g2.cell b _) b 0 = _; simp [upd, g2p0, hce, hlast]
+          · show (upd g2.cell b _) b 1 = _; simp [upd, hpe]
+        · exact hoth g3 (fun b _ => by show g2.live b = _; rw [g2l]) g2s
+            (fun b hb => by show (upd g2.cell p _) b = _; simp only [upd, ite_eq_right hb]; exact g2c b hb) b hbp hb
+      · exact hwf g3 g2n (fun b _ => Or.inl (by show g2.live b = _; rw [g2l]))
+      · show g2.live p = false ↔ _; rw [hlv2]; simp [hw0]
   · -- not the last: the count down, nothing else
     have hpe : p ∈ hs.erase p := by apply List.count_pos_iff.mp; rw [hce]; omega
     have hnz : hs.count p - 1 ≠ 0 := by omega
@@ -334,8 +359,8 @@ theorem rcDrop_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.WF) 
     · subst hbp
       have e : ∀ i, i ≠ 0 → h1.cell b i = h.cell b i := fun i hi => by
         show (upd h.cell b _) b i = _; simp [upd, hi]
-      refine ⟨hl, hsz, by show (upd h.cell b _) b 0 = _; simp [upd, hce], by rw [e 1 (by omega)]; exact hc1,
-        fun _ => ?_⟩
+      refine ⟨hl, hsz, by show (upd h.cell b _) b 0 = _; simp [upd, hce],
+        by rw [e 1 (by omega), hc1]; simp [hp, hpe], fun _ => ?_⟩
       rw [e 2 (by omega), e 3 (by omega)]; exact hv hp
     · exact hoth h1 (fun _ _ => rfl) rfl h1c b hbp hb
 
@@ -364,7 +389,7 @@ theorem rcUpgrade_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.W
         have e : ∀ i, i ≠ 0 → (upd h.cell b (upd (h.cell b) 0 (some (SCell.n (hs.count b + 1))))) b i = h.cell b i :=
           fun i hi => by simp [upd, hi]
         refine ⟨hl, hsz, by show (upd h.cell b _) b 0 = _; simp [upd], ?_, fun _ => ?_⟩
-        · show (upd h.cell b _) b 1 = _; rw [e 1 (by omega)]; exact hc1
+        · show (upd h.cell b _) b 1 = _; rw [e 1 (by omega), hc1]; simp [hph]
         · show _ ∨ _
           show ((upd h.cell b _) b 2 = _ ∧ _) ∨ ((upd h.cell b _) b 2 = _ ∧ (upd h.cell b _) b 3 = _)
           rw [e 2 (by omega)]
@@ -378,15 +403,16 @@ theorem rcUpgrade_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.W
     refine ⟨h, false, by simp [rcUpgrade, sload hl hsz (by omega) hc0, hz], by simp [hph], by simpa using hi, hw⟩
 
 /-- `Weak_drop` (a block not in the collector's buffer): weak down by one;
-    the block freed when it was the last `Weak` and no strong handle is
-    left. -/
+    the block freed when that takes it to zero, which is when it was the
+    last `Weak` and no strong handle is left (the strong handles hold one
+    of `weak` themselves). -/
 def rcWeakDrop (h : Heap (SCell V)) (p : Nat) : Option (Heap (SCell V) × Bool) :=
-  match h.load p 0, h.load p 1 with
-  | some (.n c), some (.n w) =>
+  match h.load p 1 with
+  | some (.n w) =>
     match h.store p 1 (.n (w - 1)) with
     | none => none
-    | some h1 => if w - 1 = 0 ∧ c = 0 then (h1.free p).map fun h2 => (h2, true) else some (h1, false)
-  | _, _ => none
+    | some h1 => if w - 1 = 0 then (h1.free p).map fun h2 => (h2, true) else some (h1, false)
+  | _ => none
 
 theorem rcWeakDrop_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.WF) (hi : SRcInv h hs ws)
     (hp : p ∈ ws) :
@@ -396,18 +422,29 @@ theorem rcWeakDrop_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.
   have hpos : 0 < ws.count p := List.count_pos_iff.mpr hp
   have herase : ∀ b, b ≠ p → (ws.erase p).count b = ws.count b := fun b hb => List.count_erase_of_ne hb
   have hce : (ws.erase p).count p = ws.count p - 1 := List.count_erase_self
-  let h1 : Heap (SCell V) := { h with cell := upd h.cell p (upd (h.cell p) 1 (some (.n (ws.count p - 1)))) }
+  obtain ⟨w, hwd⟩ : ∃ w, w = ws.count p + (if p ∈ hs then 1 else 0) := ⟨_, rfl⟩
+  have hc1w : h.cell p 1 = some (.n w) := by rw [hc1, hwd]
+  let h1 : Heap (SCell V) := { h with cell := upd h.cell p (upd (h.cell p) 1 (some (.n (w - 1)))) }
   have h1c : ∀ b, b ≠ p → h1.cell b = h.cell b := fun b hb => by show (upd h.cell p _) b = _; simp [upd, hb]
-  have hs1 := sstore (c := SCell.n (ws.count p - 1)) hl hsz (by omega : 1 < 4)
+  have hs1 := sstore (c := SCell.n (w - 1)) hl hsz (by omega : 1 < 4)
   have hmem : ∀ l : List Nat, p ∉ l ↔ l.count p = 0 := fun l => by
     constructor
     · exact List.count_eq_zero_of_not_mem
     · intro e hm; have := List.count_pos_iff.mpr hm; omega
-  by_cases hf : ws.count p - 1 = 0 ∧ hs.count p = 0
-  · have hph : p ∉ hs := (hmem hs).mpr hf.2
-    have hpe : p ∉ ws.erase p := (hmem _).mpr (by rw [hce]; exact hf.1)
+  -- the weak cell after the drop is the invariant's for `ws.erase p`
+  have hw1 : w - 1 = (ws.erase p).count p + (if p ∈ hs then 1 else 0) := by
+    rw [hwd, hce]; split <;> omega
+  by_cases hf : w - 1 = 0
+  · have hph : p ∉ hs := by
+      intro hm
+      have : w = ws.count p + 1 := by rw [hwd]; simp [hm]
+      omega
+    have hpe : p ∉ ws.erase p := by
+      apply (hmem _).mpr
+      have : w = ws.count p := by rw [hwd]; simp [hph]
+      rw [hce]; omega
     refine ⟨{ h1 with live := upd h1.live p false }, true, ?_, ?_, ?_, by simp [hph, hpe]⟩
-    · simp only [rcWeakDrop, sload hl hsz (by omega) hc0, sload hl hsz (by omega) hc1, hs1]
+    · simp only [rcWeakDrop, sload hl hsz (by omega) hc1w, hs1]
       rw [ite_eq_left hf]
       simp [Heap.free, h1, hl]
     · intro b hb
@@ -420,14 +457,14 @@ theorem rcWeakDrop_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.
       · rfl
       · exact hw b hb
   · refine ⟨h1, false, ?_, ?_, fun b hb => hw b hb, ?_⟩
-    · simp only [rcWeakDrop, sload hl hsz (by omega) hc0, sload hl hsz (by omega) hc1, hs1]
+    · simp only [rcWeakDrop, sload hl hsz (by omega) hc1w, hs1]
       rw [ite_eq_right hf]
     · intro b hb
       by_cases hbp : b = p
       · subst hbp
         have e : ∀ i, i ≠ 1 → h1.cell b i = h.cell b i := fun i hi => by
           show (upd h.cell b _) b i = _; simp [upd, hi]
-        refine ⟨hl, hsz, by rw [e 0 (by omega)]; exact hc0, by show (upd h.cell b _) b 1 = _; simp [upd, hce],
+        refine ⟨hl, hsz, by rw [e 0 (by omega)]; exact hc0, by show (upd h.cell b _) b 1 = _; simp [upd, hw1],
           fun hm => ?_⟩
         rw [e 2 (by omega), e 3 (by omega)]; exact hv hm
       · exact srcInv_other (h' := h1) hi (fun _ _ => rfl) (fun _ _ => rfl) h1c (fun _ _ => rfl) herase b hbp hb
@@ -435,6 +472,8 @@ theorem rcWeakDrop_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.
       intro hph
       apply Classical.byContradiction
       intro hpe
-      exact hf ⟨by rw [← hce]; exact (hmem _).mp hpe, (hmem hs).mp hph⟩
+      have h0 : (ws.erase p).count p = 0 := (hmem _).mp hpe
+      have : w = ws.count p := by rw [hwd]; simp [hph]
+      exact hf (by rw [hce] at h0; omega)
 
 end B
