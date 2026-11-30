@@ -9,16 +9,27 @@ public import A3.Keep
 
 `Race` says two threads' next steps touch one address, one of them writing,
 and the addresses a step touches are `Touch`, an inductive written beside
-A2's rules.  This file ties the two, so that a rule added to A2 without its
-footprint is a failed proof here and not a step `Race` is silent about.
+A2's rules.  This file ties the two for the address map: a rule added to A2
+that reads or changes `alloc` at an address its footprint does not hold
+fails a proof here, where before `Race` was silent about that access.
+
+What it does not check, and so what stays read off the rules by hand: a
+read of other shared state (`arc_get` lends a block's payload without
+asking `alloc`), and the write flag of an entry where no bit of the map
+changes (a step that rewrites a node in its owner's tree, such as `takeB`,
+changes bindings and no address bit: marked a read, it would pass here).
 
 A2's store keeps a thread's trees in its own slots; what threads share is
 the address map (`alloc`: which addresses are live), the blocks and the
 module globals.  A step's rule checks `alloc` at some addresses and changes
 it at some.  **`Step.adequate`**: change `alloc` anywhere off the step's
-footprint and the step is still a step, to the same result with the same
-change.  **`Step.writes`**: an address whose bit the step changes is in its
-write footprint, or fresh.
+footprint and the step is still a step, to the same outcome and the store
+with the same change; the statement it leaves is the same but for the
+address maps its `recover` frames remember (`AllocRel`: a frame entered by
+the step keeps the changed map).  **`Step.writes`**: an address whose bit
+the step changes is in its write footprint, or fresh.  Both ask that the
+store's borrows hold no address (`BorFree`, which every thread of a typed
+configuration meets).
 
 Off the footprint means off `Touch`, off the fresh addresses (at or past
 `nid`: allocation is the allocator's), and off the payload of every lock

@@ -597,9 +597,12 @@ the LLVM / C11 memory model rather than redefining it.
   `A3.Step.adequate` (in plain terms `A3.Step.adequate_mem`) says a step
   reads the address map only at its footprint, at fresh addresses and in
   the lock blocks' payloads (change it anywhere else and the step is still
-  a step, to the same result), and
+  a step, to the same outcome and the store with the same change), and
   `A3.Step.writes` that it changes it only in its write footprint or at
-  fresh addresses. The theorem found five kinds of access the footprint lacked (an
+  fresh addresses. The tie is for the address map: a read of other shared
+  state (a block's payload lent by `arc_get`) and the write flag of an
+  entry where no bit of the map changes are still read off the rule by
+  hand. The theorem found five kinds of access the footprint lacked (an
   element taken through a borrow, `Stmt.takeB`; a decrement; a `Vec`'s
   buffer where a rule asks that it be live; an `Atomic` operation's
   operands; what an assignment drops, read after its right-hand side), each
