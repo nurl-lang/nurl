@@ -269,9 +269,9 @@ $ `coreir.nu`
     : ~ String wh ( string_new )
     : ~ String who ( string_new )
     ? ( __sm_eq ( string_data . r status ) `proved` ) {
-        = why ( string_from `Phase B refinement theorem ` )
+        = why ( string_from `Phase B refinement ` )
         ( string_push_str why ( string_data . r theorem ) )
-        ( string_push_str why ` proves the model meets this A2/A3 summary` )
+        ( string_push_str why ` (a B.Refines): from related states the model of the code does not go wrong, this A2/A3 form steps, and the results are related` )
         = wh ( string_from `formal/B/Summaries.lean, formal/B/SUMMARIES.md` )
         = who ( string_from `formal/B (` )
         ( string_push_str who ( string_data . r theorem ) )

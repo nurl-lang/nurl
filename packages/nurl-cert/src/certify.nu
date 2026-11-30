@@ -779,7 +779,7 @@ open A2 C
         `compiler/nurlc.nu (--emit-core), packages/nurl-cert/src/tolean.nu` `nurl-cert's translator (untrusted; tested by tests/translate_test.sh, and over the certify corpus compared with formal/C's elabIR, tools/ncore/elab_parity.sh)` mc ) )
     }
     ( json_arr_push L ( mj_row `library-summaries` `the standard library as the term has it: its calls are A2 primitives and declared summaries`
-    `each library summary used by the program is tied to its formal/B/Summaries.lean theorem or listed as assumed below (AGORA-1014)`
+    `each library summary used by the program has a refinement theorem in formal/B/Summaries.lean, or is listed below as modelled without one, or as assumed (AGORA-1014, AGORA-1072)`
     `packages/nurl-cert/src/tolean.nu, formal/B/Summaries.lean, formal/B/SUMMARIES.md` `the NURL formal model (claude-formal)` mc ) )
     : i nls ( vec_len [LibSumRow] lib_sums )
     : ~ i lsi 0
@@ -789,12 +789,12 @@ open A2 C
     }
     ? drops {
         ( json_arr_push L ( mj_row `llvm-path-extractor` `the LLVM CFG/path extractor (packages/nurl-cert/src/llvm_ir.nu, tv.nu) that lowers Program.ll into Drops.lean for D.checkCFGs`
-        `D.checkCFGs_sound proves the path model and D.Tie ties it to A2's frame semantics; the extractor from LLVM text to D.FnCFG is tested by selftest.sh and the certify corpus, not mechanized. It reads owning types, summaries and each own function's definitions (its simd tiers) from Program.core, walks every function, and refuses an owned value at a hand-on it does not track or passed to a callee whose modes it does not know; it assumes a callee with no summary borrows what it is passed`
+        `D.checkCFGs_sound proves the path model; D.Tie has per-operation lemmas relating it to A2's frame semantics, not composed with a function's graph; the extractor from LLVM text to D.FnCFG, and that a function's graph is its A2 body's, are tested by selftest.sh and the certify corpus, not mechanized. It reads owning types, summaries and each own function's definitions (its simd tiers) from Program.core, walks every function, and refuses an owned value at a hand-on it does not track or passed to a callee whose modes it does not know; it assumes a callee with no summary borrows what it is passed`
         `packages/nurl-cert/src/llvm_ir.nu, packages/nurl-cert/src/tv.nu, formal/D/Path.lean, formal/D/Tie.lean` `nurl-cert (pure NURL, re-run by verify)` mc ) )
     } {}
     // What the row says is proved is what Drops.lean holds: the functions
     // whose `binary` is proved-path-model, or none when there is no Drops.lean.
-    : s llvm_why ? drops `Drops.lean proves the drop paths of the own functions coverage.functions marks binary proved-path-model, in Lean (D.checkCFGs_sound, D.checkCFGs_prefix_sound, tied to A2 by D.Tie); the others' are not proved; LLVM's lowering from IR to machine code is assumed`
+    : s llvm_why ? drops `Drops.lean proves the drop paths of the own functions coverage.functions marks binary proved-path-model, in Lean (D.checkCFGs_sound, D.checkCFGs_prefix_sound: the path model's own safety; D.Tie's lemmas relate single operations to A2 and are not composed with the graphs); the others' are not proved; LLVM's lowering from IR to machine code is assumed`
     `no Drops.lean: the LLVM IR's drop paths are not proved; LLVM's lowering from IR to machine code is assumed`
     ( json_arr_push L ( mj_row `llvm` `LLVM: the IR to machine code` llvm_why
     `the LLVM IR hash in this manifest` `the LLVM project` mc ) )
