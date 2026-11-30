@@ -865,7 +865,7 @@ EOF3
 then ok "each function its own status; the program refused with the first one's reason, as translate says"
 else bad "each function its own status"; cat "$TMP/cov.out"; cat "$TMP/cov/two_gaps.cert/manifest.json" | head -80; fi
 "$C" coverage "$TMP/cov" > "$TMP/cov.md" 2>&1
-if grep -q '^| 1 | 0 | 0 | 1 | 0 |$' "$TMP/cov.md" && grep -q '^| by count (4) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 2 (50.0 %) | 2 (50.0 %) | 0 (0.0 %) |$' "$TMP/cov.md" \
+if grep -q '^| 1 | 0 | 0 | 1 | 0 |$' "$TMP/cov.md" && grep -q '^| by count (4) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 2 (50.0 %) | 2 (50.0 %) | 0 (0.0 %) |$' "$TMP/cov.md" \
     && grep -q '^| 2 | [0-9]* | `type %u8\*` | `two_gaps.cert peek_a` |$' "$TMP/cov.md"; then
     ok "coverage: programs by verdict, functions by status, one row per reason family"
 else bad "coverage: the table"; cat "$TMP/cov.md"; fi
