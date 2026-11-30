@@ -2708,6 +2708,11 @@ $ `tv_core.nu`
                     // (AGORA-1067 review) a literal of fresh values extended:
                     // the new aggregate carries what it holds, so the base is no
                     // temporary to take up any more (`tmp_roots` 2)
+                    // (review) a base another aggregate carries already: a second
+                    // extension of it would carry its values twice
+                    ? & & ( ll_is_reg base ) == 0 ( string_len lax_mis ) == ( ll_map_get tmp_roots base ) 2 {
+                        ^ ( __tv_res_unsup fname `a literal extended again after another aggregate carries it` )
+                    } {}
                     : b base_lit & ( ll_is_reg base ) == ( ll_map_get tmp_roots base ) 3
                     ? base_lit { ( ll_map_set tmp_roots base 2 ) } {}
                     // Walk insertvalue chain of `base` to reject field replacement of owned fields (`lrepl.ll`, `lreord.ll`)
@@ -2745,7 +2750,16 @@ $ `tv_core.nu`
                         ? & & & < es 0 ! ( ll_map_has . meta agg_of elt ) ( ll_is_reg elt ) == 0 ( string_len lax_mis ) {
                             ? ( tv_owns ctx m ( string_data ( __tv_ins_elt_ty ls ) ) ) {
                                 ? ( __tv_is_fresh ctx pinfo tmp_alias tmp_src elt ) {
-                                    ( ll_map_set tmp_roots ( string_data ( __tv_tmp_root tmp_alias tmp_src elt ) ) 2 )
+                                    : String eroot ( __tv_tmp_root tmp_alias tmp_src elt )
+                                    // (put in once: a second time, into this aggregate
+                                    // or another, it would be carried twice, review)
+                                    ? == ( ll_map_get tmp_roots ( string_data eroot ) ) 2 {
+                                        ^ ( __tv_res_unsup fname `a fresh value put into an aggregate twice` )
+                                    } {}
+                                    ( ll_map_set tmp_roots ( string_data eroot ) 2 )
+                                    // (an owned field: replacing it is refused, as for a
+                                    // tracked member, review)
+                                    ( ll_map_set owning_ins r 1 )
                                 } {
                                     ^ ( __tv_res_unsup fname `an owned value moved into an aggregate that the walk does not track` )
                                 }

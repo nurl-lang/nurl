@@ -846,6 +846,15 @@ fo a_value_a_literal_carries_stored_into_a_local d8 'if ($0 ~ /^  %r[0-9]+ = all
 # extension carries the base's fresh value, so the base is no temporary of
 # its own any more
 fo a_literal_handed_on_beside_its_extension d8 'print; if ($0 ~ /= insertvalue %Box2 zeroinitializer, %String %r[0-9]+, 0$/) b = $1; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) print "  %tb = call i64 @__nurl_fn.take2(%Box2 " b ")"'
+# 7e. one fresh value put into both fields of a literal: the literal is one
+# temporary, and its release would free that value twice
+fo a_fresh_value_put_into_a_literal_twice d8 'if ($0 ~ /= call %String @__nurl_fn.string_clone\(/) cl = $1; if (cl != "" && $0 ~ /= call %String @__nurl_fn.string_from\(i8\* %r[0-9]+\)/) { fr = $1; next } if (cl != "" && $0 ~ /^  %r[0-9]+ = getelementptr \[/) next; if (fr != "" && index($0, "%String " fr ", 1")) sub("%String " fr ", 1", "%String " cl ", 1"); print'
+# 7f. a literal extended twice: the second extension, of a base another
+# aggregate carries already, would carry its values again
+fo a_literal_extended_twice d8 'print; if ($0 ~ /= insertvalue %Box2 zeroinitializer, %String %r[0-9]+, 0$/) b = $1; if ($0 ~ /^  %r[0-9]+ = getelementptr \[/) g = $1; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) { print "  %nf = call %String @__nurl_fn.string_from(i8* " g ")"; print "  %nx = insertvalue %Box2 " b ", %String %nf, 1"; print "  %tn = call i64 @__nurl_fn.take2(%Box2 %nx)" }'
+# 7g. a fresh value's field of a literal overwritten by another fresh value:
+# the first is lost (a leak the walk would not see)
+fo a_fresh_field_replaced_in_a_literal d8 'if ($0 ~ /^  %r[0-9]+ = getelementptr \[/) g = $1; if ($0 ~ /= call i64 @__nurl_fn.take2\(%Box2 %r[0-9]+\)/) { a = $0; sub(/.*take2\(%Box2 /, "", a); sub(/\).*/, "", a); print "  %nf = call %String @__nurl_fn.string_from(i8* " g ")"; print "  %ny = insertvalue %Box2 " a ", %String %nf, 0"; sub("%Box2 " a "\\)", "%Box2 %ny)") } print'
 # 8. a value stored into an `inout` parameter's field twice: put given a drop
 # flag (its first store hands the value on; the field's old value is not
 # released, which the model does not follow), validated; the second store
