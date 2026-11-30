@@ -82,8 +82,12 @@ the LLVM / C11 memory model rather than redefining it.
   a push into a plain Vec parameter of the closure. Programs that take one
   are outside the claim until Agora #332 lands.
   `Rc` cycles are the standard library's (B: the collector's criterion
-  `B/Cycle.lean`, and its release with the garbage's destructors running
-  `B/CycleRelease.lean`, AGORA-1064); see `README.md` for the
+  `B/Cycle.lean`, its release with the garbage's destructors running
+  `B/CycleRelease.lean`, AGORA-1064, and that its root buffer holds all
+  garbage, so a collection of the whole buffer, as at context end, leaves
+  none, `B/CycleRoots.lean`, with `Rc` and `Weak` over buffered blocks
+  `B/StdRcBuf.lean`, AGORA-1080; that the runtime's C takes the model's
+  steps is phase D's); see `README.md` for the
   refinements of the calculus still planned.
   Elements change through their owner, an `inout` binding, or any borrow
   of them (Agora #295). A push, a truncation or an element set through a
