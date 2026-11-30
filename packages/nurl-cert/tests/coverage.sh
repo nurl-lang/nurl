@@ -16,7 +16,9 @@
 #
 # Prints the Markdown tables. --readme also writes them into
 # formal/README.md between its `coverage:begin` and `coverage:end` marks:
-# the table there is generated, not edited by hand.
+# the table there is generated, not edited by hand. With the hole sweep, it
+# exits 1 when a probe nurlc rejects has M.safe or M.leak proved, and names
+# it (AGORA-1076).
 #
 #  Needs: build/nurlc, Lean, formal/ built (as nurl-cert_test.sh).
 #  Env:   NURL_CERT  a built nurl-cert (default: build/nurl-cert)
@@ -159,6 +161,50 @@ case "$(uname -s)" in
     *) host="$(uname -s)" ;;
 esac
 printf 'Certified on %s.\n' "$host" >> "$table"
+
+# AGORA-1076: a hole probe nurlc rejects (its `// map:` line's third field
+# is `rejected`) must have no memory claim proved. One would mean the model
+# says something else than the code nurlc generates (a closure handed back
+# over a local raw string, a fresh one kept by `vec_push [s]`): the
+# certificate would not catch nurlc getting that shape wrong. The run fails
+# and names them.
+guard=0
+for c in "${corpora[@]}"; do
+    [ "$c" = holes ] || continue
+    proved_rejected="$(python3 - "$OUT/holes" tools/fuzz/holes <<'EOF2'
+import json, os, re, sys
+out, src = sys.argv[1], sys.argv[2]
+bad = []
+for f in sorted(os.listdir(src)):
+    if not f.endswith('.nu'):
+        continue
+    tag = None
+    with open(os.path.join(src, f), encoding='utf-8') as fh:
+        for line in fh:
+            m = re.match(r'//\s*map:(.*)', line)
+            if m:
+                parts = [x.strip() for x in m.group(1).split('|')]
+                tag = parts[2] if len(parts) > 2 else None
+                break
+    if tag != 'rejected':
+        continue
+    mp = os.path.join(out, f[:-3] + '.cert', 'manifest.json')
+    if not os.path.exists(mp):
+        continue
+    with open(mp, encoding='utf-8') as fh:
+        claims = {c['id']: c['status'] for c in json.load(fh).get('claims', [])}
+    hit = [k for k in ('M.safe', 'M.leak') if claims.get(k) == 'proved']
+    if hit:
+        bad.append(f[:-3] + ' (' + ', '.join(hit) + ')')
+print('; '.join(bad))
+EOF2
+)"
+    if [ -n "$proved_rejected" ]; then
+        guard=1
+        printf '\nA hole probe nurlc rejects has a memory claim proved (the model says something else than the code): %s.\n' \
+            "$proved_rejected" >> "$table"
+    fi
+done
 cat "$table"
 
 if [ "$readme" = 1 ]; then
@@ -171,3 +217,4 @@ if [ "$readme" = 1 ]; then
         !skip { print }
     ' "$f" > "$OUT/README.md" && cp "$OUT/README.md" "$f"
 fi
+exit "$guard"

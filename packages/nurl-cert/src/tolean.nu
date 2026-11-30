@@ -2526,6 +2526,10 @@ $ `coreir.nu`
             ? ( __eq ( __opw m t r off 3 n 1 ) `c` ) { ^ @ !String String { F ( __u m p `a literal string held in a Vec (no static strings in A2)` ) } } {}
             : String vl \ ( __vlean m t ( __pint_from ( __opw m t r off 3 n 1 ) 1 ) )
             ? ( __eq ( string_data vl ) `(.vec .int)` ) {
+                // (AGORA-1076: a fresh one, which the Vec keeps and nothing
+                // releases, is no view of anything: nurlc refuses it)
+                : b fresh \ ( __fresh_text m t yop )
+                ? fresh { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a fresh raw string kept by %: nothing releases it` f ) ) ) } } {}
                 : i tt ( __fresh t )
                 : String ts ( __ns tt )
                 : String inner ( __seq ( string_data ( __f2 `(.push % %)` ( string_data vs ) ( string_data ts ) ) ) rest )
@@ -2693,6 +2697,40 @@ $ `coreir.nu`
     ^ @ !i String { T cc }
 }
 
+// fresh_text: is operand `op` of function `p` a fresh raw string the
+// function owns: a temporary (kind 2) of raw text that a call made
+// (`let <t> call …`, not a `use` copy of a binding) and that the translation
+// holds as a buffer of its own (the call hands it over), not a view? Handed to a
+// callee that keeps it, nothing ever releases it: nurlc refuses the program
+// (resolve_owned_strings_kept: "bind it first"), and the translation, which
+// would release it with the function's temporaries (or have the callee take
+// it over), says something else than the code would do (AGORA-1076).
+@ __fresh_text TlMod m inout TlSt t s op → !b String {
+    ? ! ( __vref op ) { ^ @ !b String { T F } } {}
+    : i p . t p
+    : i id ( __pint_from op 1 )
+    ? | != ( __vkind m p id ) 2 ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ @ !b String { T F } } {}
+    : String vl \ ( __vlean m t id )
+    ? ! ( __eq ( string_data vl ) `(.vec .int)` ) { ^ @ !b String { T F } } {}
+    : String w ( __ns id )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & >= ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 1 ) ( string_data w ) ) ( __eq ( __wd m p l 2 ) `call` ) { ^ @ !b String { T T } } {}
+        = l + l 1
+    }
+    ^ @ !b String { T F }
+}
+
+// kept: does `f` keep its parameter `j` or let it escape, not taking it over
+// as a `sink` (inferred, or declared: flag 4 of the program's function)?
+@ __kept TlMod m s f i fi i j → b {
+    ? ! | ( __sum_has_word m f `keeps` j ) ( __sum_has_word m f `escapes` j ) { ^ F } {}
+    ? ( __sum_has_word m f `sink` j ) { ^ F } {}
+    ? & >= fi 0 != 0 & ( __vflags_raw m fi j ) 4 { ^ F } {}
+    ^ T
+}
+
 @ __call TlMod m inout TlSt t i r i off s rest i x0 → !String String {
     : i p . t p
     : s f ( __rw m t r off 1 )
@@ -2708,6 +2746,10 @@ $ `coreir.nu`
     ~ & < j n < + + off 3 j nw {
         : s op ( __rw m t r off + 3 j )
         ? ( __vref op ) {
+            : b fresh \ ( __fresh_text m t op )
+            ? & fresh ( __kept m f fi j ) {
+                ^ @ !String String { F ( __u m p ( string_data ( __f2 `a fresh raw string handed to % (argument %), which keeps it: nothing releases it` f ( string_data ( __ns + j 1 ) ) ) ) ) }
+            } {}
             : b clo \ ( __is_clo ( __vtyd m p ( __pint_from op 1 ) `` ) )
             ? & clo != 0 & ( __vflags m fi j ) 6 {
                 // nurlc copies a closure it hands to a `sink` / `inout`
@@ -4362,7 +4404,11 @@ $ `coreir.nu`
 // moved_caps: per closure code, the captures (its kind-3 variables) that
 // every literal of it moves into the environment: the creating function
 // releases the binding nowhere and reads it no more after the literal
-// (AGORA-994).
+// (AGORA-994). Raw text (`i8*`) is never one: it is no handle, so codegen
+// copies its pointer into the environment and the binding's scope releases
+// it (`__is_handle_ty`); the capture is a view of the binding (AGORA-1076:
+// a closure handed back over a local raw string reads freed memory, as
+// nurlc says).
 @ __moved_caps TlMod m → ( Vec ( Vec i ) ) {
     : i nf ( vec_len [i] . m prog )
     : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
@@ -4385,7 +4431,7 @@ $ `coreir.nu`
                         // (only a binding of the function's own, a local or a
                         // temporary, is moved)
                         : i kd ( __vkind m p ( __pint_from op 1 ) )
-                        ? | == kd 1 == kd 2 {
+                        ? & | == kd 1 == kd 2 ! ( __eq ( __vtyd m p ( __pint_from op 1 ) `` ) `i8*` ) {
                             : String num ( __from op 1 )
                             : ~ b dropped F
                             : ~ i l 0
