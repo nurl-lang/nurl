@@ -792,10 +792,14 @@ $ `stdlib/std/thread.nu`
 `( mem_addr g )` (`unsafe`) is a `*T` to the mutable global `g` of type
 `T` — a struct global's fields reached through a pointer, or an address a
 foreign function or an atomic operation writes through. Given an `inout`
-parameter it is the caller's place, valid for the call. Given a field —
-`( mem_addr . b f )`, `b` a mutable struct binding or a typed pointer to a
-struct — it is that field's address by the struct's layout (where LLVM
-places it, its alignment included), as an `inout` field argument passes it.
+parameter it is the caller's place, valid for the call.
+
+`( mem_offset_of [S] f )` is the byte offset of field `f` in the struct
+`S`, an `i64`, by `S`'s layout: where LLVM places the field, its alignment
+included, as `Z` gives `S`'s size. A raw routine that reaches a field
+through an address adds it rather than a number written by hand: the
+standard library's handles find their payload this way, after a header
+of 8, 16 or 24 bytes rounded up to the payload's alignment.
 
 ## 4. Types
 

@@ -235,9 +235,10 @@ $ `stdlib/core/mem.nu`
 // slot's previous value is not dropped (docs/MEMORY.md §7.4).
 @ rc_ptr [A] ( Rc A ) r → *A {
     : *( RcImpl A ) impl # *( RcImpl A ) . r ctl
-    // The payload's own field, from the layout: 24 only while A is aligned
-    // to at most 8 (AGORA-1066).
-    ^ ( mem_addr . impl value )
+    : i base # i impl
+    // The payload's offset, from the layout: 24 while A is aligned to at
+    // most 8, rounded up to A's alignment above that (AGORA-1066).
+    ^ # *A + base ( mem_offset_of [( RcImpl A )] value )
 }
 
 // ── Handles ─────────────────────────────────────────────────────────

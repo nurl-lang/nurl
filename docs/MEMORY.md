@@ -2144,7 +2144,10 @@ The guarantee rests on a surface that is trusted rather than checked:
   aligned less than that says so at compile time:
   `( mem_align_at_most [A] 8 `op` )` refuses an `A` aligned above 8
   where `op` is instantiated (the packed `Vec` layout,
-  `vec_with_cap_packed` / `vec_split_off_packed`).
+  `vec_with_cap_packed` / `vec_split_off_packed`). A handle reaches its
+  payload at `( mem_offset_of [( RcBox T )] value )` (and `ArcImpl`,
+  `RcImpl`): the header rounded up to the payload's alignment, from the
+  layout, never a fixed 8, 16 or 24.
 - **The standard library's marker assertions and foreign claims**, in
   both directions: a `% Send` / `% Sync` it writes (`Mutex`, `Locked`,
   `RwLocked`, `Channel`) is trusted as the program's is, and so is each

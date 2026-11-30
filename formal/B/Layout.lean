@@ -15,8 +15,9 @@ on, and the library got both wrong for a value aligned above 8:
   `{ i64 × h ; T }` at the header's size rounded up to `T`'s alignment.
   That is the fixed offset only while the alignment is at most 8, 16 or 8
   respectively (`payloadOff_small`), and something else above that
-  (`payloadOff_fixed_wrong`). The library now takes the field's own
-  address (`( mem_addr . b value )`), which is `payloadOff` by definition.
+  (`payloadOff_fixed_wrong`). The library now adds the field's own
+  offset (`( mem_offset_of [( RcBox T )] value )`, LLVM's layout of the
+  block), which is `payloadOff` by definition.
 * **what an access may assume.** Every NURL storage place is aligned to
   16: an allocator block, a `Vec`'s buffer, the runtime's scratch. An
   access to a type aligned to 32 or 64 (one holding a v256 or a v512) that

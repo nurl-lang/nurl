@@ -35576,18 +35576,8 @@ unsafe @ nurl_lex_peek4_type i h → i {
 // arc_ptr (a field written through it is replaced, docs/MEMORY.md §7.6), or
 // a counter the atomics work on. Of an `inout` parameter, it is the
 // caller's place the parameter stands for — valid for the call (how
-// stdlib's mem_replace swaps a value in and out of it). Of a field —
-// `( mem_addr . b value )`, `b` a struct binding or a typed pointer — it
-// is that field's address by the struct's layout, the getelementptr an
-// `inout` field argument passes: how a handle reaches its payload where
-// LLVM put it, never at a fixed offset (rcbox_ptr, AGORA-1066). `unsafe`
-// only.
+// stdlib's mem_replace swaps a value in and out of it). `unsafe` only.
 @ gen_mem_addr i lex i syms i cg → s {
-    ? == ( nurl_lex_type lex ) TT_DOT {
-        : s fa ( gen_inout_field_addr lex syms cg `mem_addr` )
-        ( expect lex TT_RPAREN )
-        ^ fa
-    } {}
     : s name ( nurl_lex_val lex )
     : b inout & ( is_ident_tok ( nurl_lex_type lex ) ) ( seq ( nurl_sym_get2 syms name `__inout` ) `1` )
     ? & ! inout | ! ( is_ident_tok ( nurl_lex_type lex ) ) | == 0 ( nurl_sym_len2 syms name `__global` ) == 0 ( nurl_sym_len2 syms name `__mutable` )
@@ -37499,6 +37489,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         {}
         ? ( seq fname `mem_align_at_most` )
         { ^ ( gen_mem_align_at_most lex syms cg ) }
+        {}
+        ? ( seq fname `mem_offset_of` )
+        { ^ ( gen_mem_offset_of lex syms cg ) }
         {}
     } {}
     // Dynamic trait object construction `( dyn Trait v )` (docs/spec.md §4.9).
@@ -107549,6 +107542,36 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
     {}
     ( nurl_set_last_type `void` )
     ^ ( nurl_str_cat `undef` `` )
+}
+
+// `( mem_offset_of [S] f )` — the byte offset of field `f` in the struct
+// `S`, by S's own layout: where LLVM puts the field, its alignment
+// included (a getelementptr from null, as `Z` measures a size), an i64
+// constant once folded. A handle reaches its payload by it (rcbox_ptr,
+// arc_ptr, rc_ptr, AGORA-1066): the header's size rounded up to the
+// payload's alignment, never a fixed 8, 16 or 24 — and for every payload
+// aligned to 8 or less, the very `add` those were.
+@ gen_mem_offset_of i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    : s st ( nurl_llty ty )
+    : s field ( nurl_lex_val lex )
+    : b fid ( is_ident_tok ( nurl_lex_type lex ) )
+    : s name ? & > ( nurl_str_len st ) 1 == ( nurl_str_get st 0 ) 37 ( nurl_str_slice st 1 - ( nurl_str_len st ) 1 ) ``
+    : s idx ? & fid > ( nurl_str_len name ) 0 ( nurl_sym_get2 syms name ( nurl_str_cat3 `__` field `__idx` ) ) ``
+    ? == 0 ( nurl_str_len idx ) {
+        ( die lex ( nurl_str_cat4 `mem_offset_of takes a struct type and one of its fields, '( mem_offset_of [S] f )': '` ( llvm_to_nurl ty ) ( nurl_str_cat3 `' has no field '` field `'. Name a field its declaration lists.` ) `` ) )
+    } {}
+    : s ft ( nurl_llty ( nurl_sym_get2 syms name ( nurl_str_cat3 `__` field `__type` ) ) )
+    ( nurl_lex_advance lex )
+    ( expect lex TT_RPAREN )
+    : s r0 ( nurl_cg_reg cg )
+    : s r1 ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print r0 ) ( nurl_print ` = getelementptr ` ) ( nurl_print st )
+    ( nurl_print `, ` ) ( nurl_print st ) ( nurl_print `* null, i32 0, i32 ` ) ( nurl_print idx ) ( nurl_print `\n` )
+    ( nurl_print `  ` ) ( nurl_print r1 ) ( nurl_print ` = ptrtoint ` ) ( nurl_print ft )
+    ( nurl_print `* ` ) ( nurl_print r0 ) ( nurl_print ` to i64\n` )
+    ( nurl_set_last_type `i64` )
+    ^ r1
 }
 
 // `( mem_ts_frozen_only [( Arc T )] `op` )` — a compile error when this
