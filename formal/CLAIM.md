@@ -2506,6 +2506,25 @@ and every `unsafe` place of the program is one more. The claim's sentence
 says what the program can do and what it never does; the theorem says
 that nothing outside `L` runs.
 
+**The entry is `main`.** A certificate's claims are about the runs of a
+call of `main` from the empty store (`A2.emptyMem`). Code the binary runs
+outside that call is in none of them, so a program that has any is not
+certified (AGORA-1068):
+
+- a module global set at start by a function: the start-up code calls the
+  function before `main`. The core IR says so (an `init` record), and the
+  reader refuses it (`C.Elab.topLineOk`) until the start sequence is the
+  term's (A3.6 has the rules);
+- a handle type of the program's own with a copy, share, trace or
+  thread-crossing hook: the compiler calls the hook where a value is
+  copied, traced or sent, and the core IR has no statement for that call.
+  nurlc marks the type (`k` on its `ty` line), and no function with a
+  value of it is read (`C.Elab.dName`);
+- an `unsafe` function of the program's own: its body is vouched for, not
+  proved, so the term holds a stub in its place (`C.Elab.unsafeOk`, a
+  conditional certificate) and every claim is `assumed` on that function's
+  rows.
+
 ## Trusted base
 
 Even when every phase is done, these remain trusted rather than proven

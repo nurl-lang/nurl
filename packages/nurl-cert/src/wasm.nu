@@ -342,12 +342,12 @@ $ `caps.nu`
             ? ( __wm_has doors `thread` ) { ^ ( string_new ) } { ^ ( string_from `thread` ) }
         } {}
         ? ( __wm_eq name `fd_write` ) {
-            ? | | | ( __wm_has doors `stdio.out` ) ( __wm_has doors `stdio.err` ) ( __wm_has doors `fd` ) ( __wm_has doors `fs.write` ) {
+            ? | | | | ( __wm_has doors `stdio.out` ) ( __wm_has doors `stdio.err` ) ( __wm_has doors `fd` ) ( __wm_has doors `fd.std` ) ( __wm_has doors `fs.write` ) {
                 ^ ( string_new )
             } { ^ ( string_from `stdio.out/fd/fs.write` ) }
         } {}
         ? ( __wm_eq name `fd_read` ) {
-            ? | | | ( __wm_has doors `stdio.in` ) ( __wm_has doors `fd` ) ( __wm_has doors `fs.read` ) ( __wm_has doors `fs.write` ) {
+            ? | | | | ( __wm_has doors `stdio.in` ) ( __wm_has doors `fd` ) ( __wm_has doors `fd.std` ) ( __wm_has doors `fs.read` ) ( __wm_has doors `fs.write` ) {
                 ^ ( string_new )
             } { ^ ( string_from `stdio.in/fd/fs.read` ) }
         } {}
@@ -358,7 +358,7 @@ $ `caps.nu`
         ( __wm_eq name `fd_fdstat_get` ) ( __wm_eq name `fd_fdstat_set_flags` ) ( __wm_eq name `fd_fdstat_set_rights` )
         ( __wm_eq name `fd_filestat_get` ) ( __wm_eq name `fd_pread` ) ( __wm_eq name `fd_advise` )
         ( __wm_eq name `fd_renumber` ) ( __wm_eq name `poll_oneoff` ) {
-            ? | | ( __wm_has doors `fd` ) ( __wm_has doors `fs.write` ) ( __wm_has doors `fs.read` ) {
+            ? | | | ( __wm_has doors `fd` ) ( __wm_has doors `fd.std` ) ( __wm_has doors `fs.write` ) ( __wm_has doors `fs.read` ) {
                 ^ ( string_new )
             } { ^ ( string_from `fd` ) }
         } {}
