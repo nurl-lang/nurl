@@ -315,10 +315,12 @@ theorem mapRemove_ok {t : Tab K V} {key : K} {v : V} {i : Nat} (hi : i < t.cap)
 
 /-! ### `__map_grow`: the rehash moves every entry once
 
-`__map_grow` takes the old buffers out (`mem_replace`) and installs fresh
-zeroed ones (every slot empty). It then walks the old slots in order, and
-moves each entry into the first empty slot from its hash in the new table
-(`~ != state 0 { idx + 1 & mask }`). The entries of the new table are then
+`__map_grow` builds fresh zeroed buffers aside (every slot empty), walks
+the old slots in order, and moves each entry into the first empty slot from
+its hash in the new table (`~ != state 0 { idx + 1 & mask }`); it installs
+the new buffers last (`mem_replace`), so a `hash_fn` that panics part-way
+leaves the map its old table (`B.grow_commit_ok`, `B/Unwind.lean`). The
+entries of the new table are then
 exactly the old ones, each once. None is lost (a leak), none is kept twice
 (a double drop), and tombstones are gone. The search for an empty slot
 always finds one, because fewer entries than slots have gone in. -/
