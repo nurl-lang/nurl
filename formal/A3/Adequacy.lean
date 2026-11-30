@@ -18,6 +18,9 @@ read of other shared state (`arc_get` lends a block's payload without
 asking `alloc`), and the write flag of an entry where no bit of the map
 changes (a step that rewrites a node in its owner's tree, such as `takeB`,
 changes bindings and no address bit: marked a read, it would pass here).
+The write flag is tied to the step in `A3/NodeWrite.lean` (AGORA-1077):
+a step that changes what a node's cells hold has them in its write
+footprint (`Step.node_writes`).
 
 A2's store keeps a thread's trees in its own slots; what threads share is
 the address map (`alloc`: which addresses are live), the blocks and the
