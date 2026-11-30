@@ -27205,6 +27205,10 @@ unsafe @ core_flush i syms → v {
         ( core_print_sums syms )
         ( core_print_inits )
         ( core_print_unsafe )
+        // the format's version (docs/dev/CORE_IR.md): 2 has the `init` and
+        // `unsafe` records and seven flags on a `ty` line, which a reader
+        // that relies on them cannot tell missing from absent without it
+        ( __core_o `version\t2\n` )
     } {}
     ? != 0 g_eng_on {
         ( eng_main syms )

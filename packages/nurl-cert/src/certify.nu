@@ -250,6 +250,31 @@ open A2 C
     ^ out
 }
 
+// Does the core IR say it is of format 2 or later (`version <n>`)? Format
+// 2 has the `init` and `unsafe` records and seven flags on a `ty` line
+// (AGORA-1068): without the version line, an IR without them cannot be
+// told from one whose program has none.
+@ cert_core_version_ok s core → b {
+    : ( Vec String ) ls ( nc_lines core )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] ls k ) {
+            T l → {
+                ? ( string_starts_with l `version	` ) {
+                    ?? ( string_to_int ( string_substr l 8 - ( string_len l ) 8 ) ) {
+                        T v → { ^ >= v 2 }
+                        F _ → { ^ F }
+                    }
+                } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
 // M.unsafe's sentences, by how many `unsafe-<n>` rows there are.
 @ cert_unsafe_en i nu → String {
     ^ ? == nu 0 ( string_from `It contains no hand-vouched (unsafe) code outside the standard library.` )
@@ -1171,6 +1196,12 @@ open A2 C
     } {}
     : String core_path ( nc_join out `Program.core` )
     ? ! ( nc_write ( string_data core_path ) ( string_data . r1 out ) ) { ^ ( __ct_fail `cannot write Program.core` ) } {}
+    // (the core IR's format: 2 says it has every `init` and `unsafe` record
+    // and seven flags on a `ty` line; a nurlc from before, given by --nurlc,
+    // prints none of them, and a program would read as having none)
+    ? ! ( cert_core_version_ok ( string_data . r1 out ) ) {
+        ^ ( __ct_fail `nurlc's core IR is of a format older than 2 (no init or unsafe records, AGORA-1068): use the nurlc this nurl-cert is built with; nothing is certified` )
+    } {}
     // The hashes are of the bytes the core IR was made from: nurlc prints
     // each snapshot it compiled, and certify hashes those bytes. Each file
     // on disk must hold those bytes when certify checks it, so that

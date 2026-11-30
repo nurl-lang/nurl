@@ -12,6 +12,7 @@
 //   sum   <function> <parameters> (<key>=<words>)…
 //   init  <global> <function> <type>
 //   unsafe <file:line what>   (read by certify.nu's cert_core_unsafe_rows; passed over here)
+//   version <n>               (2: these records and seven ty flags; cert_core_version_ok)
 //
 // One reader for every tool that reads the IR (the certificate's
 // translator, tolean.nu, first). It keeps what the text says and decides

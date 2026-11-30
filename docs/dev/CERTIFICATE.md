@@ -710,6 +710,9 @@ the library. Each claim's premises name the same rows.
     and premises;
   - the trust ledger exactly as certify writes it for this profile and
     these unsafe rows. A dropped or reworded row does not verify;
+  - that Program.core is of the core IR's format 2 (`version 2`: its
+    `init` and `unsafe` records are there; certify refuses a nurlc that
+    prints an older format);
   - the `unsafe-<n>` rows, the claims' premises that name them and
     M.unsafe's sentence made again from Program.core's `unsafe` records,
     not from the ledger (AGORA-1068, AGORA-1069 item 1): a bundle that

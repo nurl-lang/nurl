@@ -220,6 +220,7 @@ $ `summaries.nu`
     // their premises and agree with itself (AGORA-1068, AGORA-1069 item 1).
     : String core_u ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
     : ( Vec String ) core_urows ( cert_core_unsafe_rows ( string_data core_u ) )
+    ( __vf_check t ( cert_core_version_ok ( string_data core_u ) ) `Program.core is of the core IR's format 2 (its init and unsafe records are there)` `` )
     ( __vf_structure t m ( string_data prof ) threads cond elab enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows )
 
     // The sources, by their names under the program's root (--root, else

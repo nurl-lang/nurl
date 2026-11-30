@@ -56,6 +56,7 @@ virt  <virtual callee> <impl function>…
 sum   <function> <parameters> (<key>=<words>)…
 init  <global> <function> <type>
 unsafe  <file:line what>
+version 2
 ```
 
 - `v` flags: 1 mutable, 2 `inout`, 4 `sink`, 8 a capture taken by pointer,
@@ -109,6 +110,11 @@ unsafe  <file:line what>
   `main` runs (`emit_global_inits`). No statement of the IR shows that
   call, so a reader that takes `main` as the entry must read these lines
   too: nurl-cert refuses a program with one (AGORA-1068).
+- `version` is the format's version: 2 has the `init` and `unsafe` records
+  and seven flags on a `ty` line (AGORA-1068). Without it an IR that has no
+  such records cannot be told from one of a program that needs none, so a
+  reader that relies on them refuses an IR of an older version, as
+  nurl-cert's certify and verify do.
 - `unsafe` lists what the program asks to be trusted, one line for each
   line `--unsafe-report` prints and in its order, the line as it prints
   it: an `unsafe` function, an `unsafe % Send` / `% Sync` assertion, a

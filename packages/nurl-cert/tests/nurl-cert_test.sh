@@ -2237,6 +2237,25 @@ if [ "$oldrc" != 0 ] && printf '%s\n' "$oldout" | grep -q "list different unsafe
     ok "a nurlc whose core IR has no unsafe records is refused, not read as no hand-vouched code"
 else bad "a nurlc without unsafe records is refused (rc=$oldrc)"; printf '%s\n' "$oldout" | tail -3; fi
 
+# ... and a nurlc from before the format's version 2 (no `init`, `unsafe`
+# or `version` line) is refused by its format, before anything is read of
+# it: a start-up initialiser it does not report would otherwise run outside
+# the certified term.
+cat > "$RB/oldernurlc.sh" <<'EOF3'
+#!/bin/bash
+for a in "$@"; do
+    if [ "$a" = "--emit-core" ]; then
+        "$REAL_NURLC" "$@" | grep -Ev '^(init|unsafe|version)	'; exit "${PIPESTATUS[0]}"
+    fi
+done
+exec "$REAL_NURLC" "$@"
+EOF3
+chmod +x "$RB/oldernurlc.sh"
+v1out="$(REAL_NURLC="$NURLC" "$C" certify "$RB/init.nu" --nurlc "$RB/oldernurlc.sh" --formal "$ROOT/formal" --out "$RB/init_old.cert" 2>&1)"; v1rc=$?
+if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format older than 2"; then
+    ok "a nurlc whose core IR has no format version (no init records) is refused, not read as no initialiser"
+else bad "a nurlc of an older core IR format is refused (rc=$v1rc)"; printf '%s\n' "$v1out" | tail -3; fi
+
 cat > "$RB/hook.nu" <<'EOF3'
 $ `stdlib/core/vec.nu`
 
