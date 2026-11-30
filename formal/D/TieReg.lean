@@ -272,9 +272,10 @@ theorem runJOps_toJOp (os : List D.Op) (fr : D.Fr) (live : List Nat) :
 /-- **The `tie_*` lemmas over `D.Op` runs lift to `FrameRelR`**: where a run of D ops that
     names no register takes the wiped frame to a frame related to `m'`, the
     same run, as `JOp`s on the frame itself, ends in a state related to `m'`
-    by `FrameRelR`.  The run's own ownership map stands at its end
-    (`ownMap'`: an allocation, `tie_letv_new` / `tie_assign_new`, gives the
-    fresh block its addresses); no other part of `FrameRelR` names one. -/
+    by `FrameRelR`.  The ownership map at the end is the caller's, the one
+    `hrel` relates the run's end with (`ownMap'`); it may differ from the
+    start's, as after an allocation (`tie_letv_new` / `tie_assign_new` give
+    the fresh block its addresses).  No other part of `FrameRelR` names one. -/
 theorem tie_lift {S R : List Var} {m m' : Mem} {st : D.JState} {ownMap ownMap' : Nat → List Nat}
     (hr : FrameRelR S R m st ownMap) {os : List D.Op} (ho : ∀ o ∈ os, ∀ s ∈ o.slots, s ∉ R)
     {fr' : D.Fr} {live' : List Nat}
