@@ -580,7 +580,22 @@ the LLVM / C11 memory model rather than redefining it.
   safety, race freedom and no leak — together with the adequacy of that race
   freedom for cells (`A3.CellAdequate`, A3.5 below: every check-out of a
   cell's block is a step on the cell, so every cell race is a `Race`), on the
-  same premises. `A3/DESIGN.md` gives the semantics and the milestones.
+  same premises. The addresses a step touches are `A3.Touch`, written
+  beside A2's rules, and tied to them (AGORA-1071, `A3/Adequacy.lean`):
+  `A3.Step.adequate` says a step reads the address map only at its
+  footprint, at fresh addresses and in the lock blocks' payloads (change it
+  anywhere else and the step is still a step, to the same result), and
+  `A3.Step.writes` that it changes it only in its write footprint or at
+  fresh addresses. The theorem found five kinds of access the footprint lacked (an
+  element taken through a borrow, `Stmt.takeB`; a decrement; a `Vec`'s
+  buffer where a rule asks that it be live; an `Atomic` operation's
+  operands; what an assignment drops, read after its right-hand side), each
+  now a constructor: `Race` covers strictly more steps than before, and
+  race freedom is proved for all of them. A lock block's payload (a
+  channel's queue, a lock's or a cell's state) is not in a footprint: it is
+  read and changed under the runtime's mutex, and its addresses are freed
+  only by the sweep, which is a write of the thread whose step it ends
+  (`A3.CTouch.sweep`). `A3/DESIGN.md` gives the semantics and the milestones.
   In Lean:
 
   ```lean

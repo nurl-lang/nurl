@@ -166,6 +166,13 @@ what a step does.
 `Step.reads` and `Step.writes` are the addresses a thread's next step
 touches. They are read off the step's rule, which already names every
 address it checks `alloc` for (`VecOf`, `NodeAt`, `DataAt`, `Frees`).
+In Lean the footprint is `A3.Touch`, an inductive beside the rules, and
+the reading-off is a theorem (`A3/Adequacy.lean`, AGORA-1071):
+`A3.Step.adequate` (change the address map anywhere off a step's
+footprint, the fresh addresses and the lock blocks' payloads, and the
+step is still a step, to the same result) and `A3.Step.writes` (an
+address whose bit a step changes is in its write footprint, or fresh). A
+rule added to A2 without its footprint fails there.
 `Atomic` operations are marked atomic. **A race** is a pair `t ≠ t'` and
 an address `i` with `i ∈ writes t ∩ (reads t' ∪ writes t')`, not both
 atomic.

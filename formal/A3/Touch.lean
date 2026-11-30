@@ -1,6 +1,7 @@
 module
 
 public import A3.Thread
+public import A3.Owned
 
 @[expose] public section
 
@@ -51,6 +52,7 @@ theorem vecOf_seen {m : Mem} {x : Var} {t : Ty} {c d : Nat} {es : List Val}
 theorem eReads_seen {m : Mem} {e : Expr} {i : Nat} (h : EReads m e i) : Seen m i := by
   induction h with
   | len hv => exact (vecOf_seen hv).1
+  | lenD hv => exact (vecOf_seen hv).2
   | addL _ ih => exact ih
   | addR _ ih => exact ih
   | ltL _ ih => exact ih
@@ -266,6 +268,9 @@ theorem rTouch_seen {m m1 : Mem} {r : Rhs} {i : Nat} {w : Bool} (h : RTouch m r 
   | atD hv => exact .inr ⟨rfl, (vecOf_seen hv).2⟩
   | atI he => exact .inr ⟨rfl, eReads_seen he⟩
   | view hv => exact .inr ⟨rfl, (vecOf_seen hv).1⟩
+  | viewD hv => exact .inr ⟨rfl, (vecOf_seen hv).2⟩
+  | atomicL he => exact .inr ⟨rfl, eReads_seen he⟩
+  | atomicR he => exact .inr ⟨rfl, eReads_seen he⟩
   | sat hv =>
     obtain ⟨Γ, E, t, hi, hy, hl, ht⟩ := hsat _ _ rfl
     exact .inr ⟨rfl, (sat_seen hi hy hl ht (by rw [hst]; exact hv)).of_st hst hb⟩
@@ -284,8 +289,8 @@ theorem rTouch_seen {m m1 : Mem} {r : Rhs} {i : Nat} {w : Bool} (h : RTouch m r 
     and blocks and is where the thread's typing holds (its own part of the
     address space). -/
 theorem touch_seen {P : Prog} {m m1 : Mem} {s : Stmt} {i : Nat} {w : Bool}
-    (h : Touch P m s i w) (hst : m1.st = m.st) (hb : m1.blk = m.blk) (hty : TypedAt P m1 s) :
-    OwnedId m i ∨ (w = false ∧ Seen m i) := by
+    (h : Touch P m s i w) (hst : m1.st = m.st) (hb : m1.blk = m.blk) (hty : TypedAt P m1 s)
+    (hbf : BorFree m) : OwnedId m i ∨ (w = false ∧ Seen m i) := by
   induction h with
   | seq _ ih => exact ih hty.seq
   | letv hr => exact rTouch_seen hr hst hb hty.letv_sat
@@ -293,6 +298,11 @@ theorem touch_seen {P : Prog} {m m1 : Mem} {s : Stmt} {i : Nat} {w : Bool}
   | scopeD _ ih => exact ih hty.scopeD
   | assign hr => exact rTouch_seen hr hst hb hty.assign_sat
   | assignDrop hx hi => exact .inl ⟨_, _, hx, hi⟩
+  | assignDropped he hx hi hlt =>
+    -- what the evaluated right-hand side left the binding was owned before, or is fresh
+    rcases (EvalR.ownedId he hbf).2 _ (OwnedId.of_slot hx hi) with h | h
+    · exact .inl h
+    · omega
   | ite he => exact .inr ⟨rfl, eReads_seen he⟩
   | pushC hx => exact .inl ⟨_, _, hx, by simp [Val.ids]⟩
   | pushD hx => exact .inl ⟨_, _, hx, by simp [Val.ids]⟩

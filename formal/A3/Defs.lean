@@ -3056,6 +3056,10 @@ block's payload, which a node `NodeAt` / `DataAt` finds, a view or an
     block. -/
 inductive EReads (m : Mem) : Expr → Nat → Prop
   | len {x : Var} {t : Ty} {c d : Nat} {es : List Val} : VecOf m x t c d es → EReads m (.len x) c
+  /-- AGORA-1071: the rule also asks that the buffer is live (`VecOf`), so
+      the buffer's address is read too: what `Step.adequate` needs, and an
+      over-approximation of the runtime's read of the control block. -/
+  | lenD {x : Var} {t : Ty} {c d : Nat} {es : List Val} : VecOf m x t c d es → EReads m (.len x) d
   | addL {a b : Expr} {i : Nat} : EReads m a i → EReads m (.add a b) i
   | addR {a b : Expr} {i : Nat} : EReads m b i → EReads m (.add a b) i
   | ltL {a b : Expr} {i : Nat} : EReads m a i → EReads m (.lt a b) i
@@ -3074,6 +3078,8 @@ inductive RTouch (m : Mem) : Rhs → Nat → Bool → Prop
       VecOf m y t c d es → RTouch m (.at y i) d false
   | atI {y : Var} {i : Expr} {a : Nat} : EReads m i a → RTouch m (.at y i) a false
   | view {y : Var} {t : Ty} {c d : Nat} {es : List Val} : VecOf m y t c d es → RTouch m (.view y) c false
+  /-- AGORA-1071: ... and its buffer, which `VecOf` asks to be live. -/
+  | viewD {y : Var} {t : Ty} {c d : Nat} {es : List Val} : VecOf m y t c d es → RTouch m (.view y) d false
   | sat {y : Var} {i : Expr} {d o l : Nat} :
       m.st y = some ⟨false, some (.view d o l)⟩ → RTouch m (.sat y i) d false
   | satI {y : Var} {i : Expr} {a : Nat} : EReads m i a → RTouch m (.sat y i) a false
@@ -3086,6 +3092,12 @@ inductive RTouch (m : Mem) : Rhs → Nat → Bool → Prop
   | removeD {y : Var} {i : Expr} {t : Ty} {c d : Nat} {es : List Val} :
       m.st y = some ⟨true, some (.node t c d es)⟩ → RTouch m (.remove y i) d true
   | removeI {y : Var} {i : Expr} {a : Nat} : EReads m i a → RTouch m (.remove y i) a false
+  /-- AGORA-1071: an `Atomic`'s operation reads what its operands read (the
+      word itself is the block's, changed atomically: no address). -/
+  | atomicL {op : AOp} {a : Var} {e1 e2 : Expr} {i : Nat} :
+      EReads m e1 i → RTouch m (.atomic op a e1 e2) i false
+  | atomicR {op : AOp} {a : Var} {e1 e2 : Expr} {i : Nat} :
+      EReads m e2 i → RTouch m (.atomic op a e1 e2) i false
   /-- A3.1: `arc_get` reads the payload of the block its share names (every
       address of it: an over-approximation). -/
   | arcGet {a : Var} {o : Bool} {k : Nat} {p : Val} {bl : Blk} {i : Nat} :
@@ -3114,6 +3126,13 @@ inductive Touch (P : Prog) (m : Mem) : Stmt → Nat → Bool → Prop
   /-- An assignment releases the binding's old value. -/
   | assignDrop {x : Var} {r : Rhs} {t : Val} {i : Nat} :
       m.st x = some ⟨true, some t⟩ → i ∈ t.ids → Touch P m (.assign x r) i true
+  /-- AGORA-1071: ... read off the rule (`Step.assign`): what the binding
+      owns once the right-hand side is evaluated, which may have taken part
+      of it (`assignDrop` over-approximates that) or left it a fresh tree
+      (`Rhs.take`; a fresh address is no touch). -/
+  | assignDropped {x : Var} {r : Rhs} {v : Val} {o : Bool} {m1 : Mem} {t : Val} {i : Nat} :
+      EvalR m r (.ok v o m1) → m1.st x = some ⟨true, some t⟩ → i ∈ t.ids → i < m.nid →
+      Touch P m (.assign x r) i true
   | ite {c : Expr} {a b : Stmt} {i : Nat} : EReads m c i → Touch P m (.ite c a b) i false
   | pushC {x y : Var} {t : Ty} {c d : Nat} {es : List Val} :
       m.st x = some ⟨true, some (.node t c d es)⟩ → Touch P m (.push x y) c true
