@@ -99146,10 +99146,14 @@ unsafe @ __ha_line_end s text i p i flen → i {
 // Guards on the `  %` register-define prefix so a stray ` = alloca ` in
 // some other context cannot match; the type is always static (no count
 // operand, no SSA reference), which is what makes hoisting sound.
+// The line-shape tests below read a line's first bytes in order under `&`,
+// which stops at the first that fails: the line's NUL fails the first test
+// past its end, so none reads past it, and none measures the line (strlen
+// or strnlen, a call per line of every function emitted).
 unsafe @ __ha_is_ffx s line → b {
-    ? < ( strnlen line 7 ) 7 { ^ F } {}
+    // `  ;ffx` and at least 7 bytes
     : *u p # *u line
-    ^ & & == & # i . p 2 255 59 == & # i . p 3 255 102 == & # i . p 4 255 102
+    ^ & & & & & & != # i . p 0 0 != # i . p 1 0 == # i . p 2 59 == # i . p 3 102 == # i . p 4 102 != # i . p 5 0 != # i . p 6 0
 }
 
 // `  ;ffx <ptr> <cond>`: the field-owner drops of `ptr` at a drop point
@@ -99191,9 +99195,9 @@ unsafe @ __ha_is_ffx s line → b {
 }
 
 unsafe @ __ha_is_dkr s line → b {
-    ? < ( strnlen line 7 ) 7 { ^ F } {}
+    // `  ;dk` and at least 7 bytes (the shape tests above __ha_is_ffx)
     : *u p # *u line
-    ^ & & == & # i . p 2 255 59 == & # i . p 3 255 100 == & # i . p 4 255 107
+    ^ & & & & & & != # i . p 0 0 != # i . p 1 0 == # i . p 2 59 == # i . p 3 100 == # i . p 4 107 != # i . p 5 0 != # i . p 6 0
 }
 
 // …a closure binding whose value slot is `ptr`: its env, where its owner
@@ -99288,17 +99292,21 @@ unsafe @ __ha_is_dkr s line → b {
 }
 
 unsafe @ __ha_is_alloca s line → b {
-    // (strnlen: the line's first bytes decide; its length is no question)
-    ? < ( strnlen line 3 ) 3 { ^ F } {}
+    // (the shape tests above __ha_is_ffx: each byte read only once the
+    // one before it matched)
     : *u p # *u line
-    ? != & # i . p 0 255 32 { ^ F } {}
-    ? != & # i . p 1 255 32 { ^ F } {}
-    ? != & # i . p 2 255 37 { ^ F } {}
+    ? != # i . p 0 32 { ^ F } {}
+    ? != # i . p 1 32 { ^ F } {}
+    ? != # i . p 2 37 { ^ F } {}
     // ` = alloca ` right after the name, which runs to its first space —
-    // not a search of the whole line, which nearly every line opens like.
+    // not a search of the whole line, which nearly every line opens like:
+    // byte by byte, so a ` = load` stops at its `l`.
     : ~ i e 3
     ~ & != # i . p e 0 != # i . p e 32 { = e + e 1 }
-    ^ == 0 # i ( strncmp # s + # i p e ` = alloca ` 10 )
+    : *u kw # *u ` = alloca `
+    : ~ i j 0
+    ~ & < j 10 == # i . p + e j # i . kw j { = j + j 1 }
+    ^ == j 10
 }
 
 // The start of the first line at or after `p` (a line start) that
@@ -99556,21 +99564,21 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
 
 // `  ;jfs %slot` — an owned string binding's slot joins the frame table.
 unsafe @ __ha_is_jfs s line → b {
-    ? < ( strnlen line 8 ) 8 { ^ F } {}
+    // `  ;jfs` and at least 8 bytes (the shape tests above __ha_is_ffx)
     : *u p # *u line
-    ^ & & & == # i . p 2 59 == # i . p 3 106 == # i . p 4 102 == # i . p 5 115
+    ^ & & & & & & & != # i . p 0 0 != # i . p 1 0 == # i . p 2 59 == # i . p 3 106 == # i . p 4 102 == # i . p 5 115 != # i . p 6 0 != # i . p 7 0
 }
 
 // `  ;jcs %value %slot` — a closure binding joins the closure frame table.
 unsafe @ __ha_is_jcs s line → b {
-    ? < ( strnlen line 8 ) 8 { ^ F } {}
+    // `  ;jcs` and at least 8 bytes (the shape tests above __ha_is_ffx)
     : *u p # *u line
-    ^ & & & == # i . p 2 59 == # i . p 3 106 == # i . p 4 99 == # i . p 5 115
+    ^ & & & & & & & != # i . p 0 0 != # i . p 1 0 == # i . p 2 59 == # i . p 3 106 == # i . p 4 99 == # i . p 5 115 != # i . p 6 0 != # i . p 7 0
 }
 
 // `  ret …` — a return instruction.
 unsafe @ __ha_is_ret s line → b {
-    ? < ( strnlen line 5 ) 5 { ^ F } {}
+    // (the shape tests above __ha_is_ffx)
     : *u p # *u line
     ^ & & & & == # i . p 0 32 == # i . p 1 32 == # i . p 2 114 == # i . p 3 101 == # i . p 4 116
 }
