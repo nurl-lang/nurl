@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 
 type CopyState = 'idle' | 'copied' | 'failed';
@@ -11,18 +11,25 @@ type CopyState = 'idle' | 'copied' | 'failed';
 // and the reader selects the text instead.
 export function CopyButton({ text, label = 'Copy command' }: { text: string; label?: string }) {
   const [state, setState] = useState<CopyState>('idle');
-  const reset = () => setTimeout(() => setState('idle'), 2000);
+  // One pending reset at a time: a new result restarts the two seconds,
+  // and an unmounted button leaves no timer behind.
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const show = (next: CopyState) => {
+    clearTimeout(timer.current);
+    setState(next);
+    timer.current = setTimeout(() => setState('idle'), 2000);
+  };
   const title = state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed: select the text to copy it' : label;
 
   async function copy() {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
       await navigator.clipboard.writeText(text);
-      setState('copied');
+      show('copied');
     } catch {
-      setState('failed');
+      show('failed');
     }
-    reset();
   }
 
   return (
