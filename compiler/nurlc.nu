@@ -191,6 +191,9 @@ $ `stdlib/core/vec.nu`
 : ~ i g_drop_glue_on 0
 : ~ i g_call_nest 0  // how many calls deep the expression being compiled is (__gen_call_nested)
 : ~ i g_dup_nest -1  // the call depth of the last `( mem_dup x )` copy made in this expression, -1: none (agora #688)
+// The parameter a returned value is a `( mem_dup … )` copy of (gen_ret →
+// __rprov_bind_x), `` otherwise (AGORA-940).
+: ~ s g_rpg_dup_param ``
 : ~ i g_use_sinkstr 0  // a call went through __nurl_sinkstr (mem_sink_str_arg)
 : ~ i g_fn_strp 0  // fn → its raw string params no summary may make a `sink` (__own_sink_str_params)
 : ~ b g_origin_arg_str F  // the argument origin_call_arg records is one whose slot is emptied where it is handed over: a raw string the compiler manages, an `inout` handle parameter (agora #776)
@@ -9179,6 +9182,15 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // the return's reaches, g_rpg_vreads.)
     ? & != 0 g_rpg_on == ret_first_tt TT_LBRACE { = g_rpg_want 1 } {}
     : ~ s val ( gen_operand lex syms cg )
+    // A `( mem_dup p )` copy of a parameter `p`, in safe code: what it holds
+    // is what p's contents point to, never p's own storage (a parameter's
+    // contents cannot point into it), so its raw provenance reaches p only
+    // through them — record `11`, __rprov_bind_x; the copy of anything else
+    // (a local, which may hold views into another parameter's storage, a
+    // call's result) is read as before. (The test is __arm_is_mem_dup's:
+    // the depth the copy was made at, reset at every expression.)
+    : s __ret_dupop ( nurl_str_cat ( nurl_sym_get syms `__last_dup_operand__` ) `` )
+    : s __ret_dupp ? & & & & == ret_first_tt TT_LPAREN == g_dup_nest + g_call_nest 1 ! ( bck_unsafe_ctx ) != 0 ( nurl_str_len __ret_dupop ) >= ( nurl_sym_word_index syms `__fn_param_names__` __ret_dupop ) 0 __ret_dupop ``
     // (A call handed back as it is hands on what it hands back: a literal
     // around a lend out of a parameter too - retaggl, agora #907.)
     ? == ret_first_tt TT_LPAREN { ( __rec_retaggl_fwd syms ) } {}
@@ -10654,7 +10666,11 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // A pointer handed back in raw code points where what it was made from
     // points (`^ # s ( nurl_vctl_data ctl )`): this function lends whatever
     // those reach — unless it is a fresh allocation it hands over.
-    ? & == 1 g_rpg_on == ( bck_bind_class lt ) 2 { ( __rprov_lend_expr syms __ret_reads ret_first_tt lt F ) } {}
+    ? & == 1 g_rpg_on == ( bck_bind_class lt ) 2 {
+        = g_rpg_dup_param __ret_dupp
+        ( __rprov_lend_expr syms __ret_reads ret_first_tt lt F )
+        = g_rpg_dup_param ``
+    } {}
     // A value handed back in safe code that this function may not own (a
     // String, a struct, an option of one): what it is reaches what a
     // caller borrows when the return below decides it is a lend.
@@ -29406,7 +29422,13 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     ? ( __rv_views_arg who arg ) { ^ T } {}
     ? | ( str_contains_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `retclo##` who ) ) arg )
     ( str_contains_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `retcap##` who ) ) arg ) { ^ T } {}
-    ^ ( str_contains_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `retptr##` who ) ) arg )
+    // (A pointer result that reaches the argument only through what a copy
+    // of it holds — retptre##, `( mem_dup t )` — views what its elements
+    // view, not the argument: when they own nothing (a `[s`, a slice of
+    // numbers), releasing the temporary ends nothing the result holds, as
+    // the walk's `^k` says (__rv_views_arg). AGORA-940.)
+    ? ! ( str_contains_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `retptr##` who ) ) arg ) { ^ F } {}
+    ^ ! & ( str_contains_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `retptre##` who ) ) arg ) ( __rv_elem_owns_nothing who arg )
 }
 
 // `@.__nurl_view.N` for argument `index` of `callee` (__view_flag_value,
@@ -35413,6 +35435,9 @@ unsafe @ nurl_lex_peek4_type i h → i {
     : s ty ( nurl_get_last_type )
     : s __osx ? != 0 __me ( __sx_operand syms __dtt __dval ty ( __sx_froot syms __dtt ty ) __dsxn0 ) ``
     ( expect lex TT_RPAREN )
+    // (The name it copies, when it is one: a returned copy of a parameter
+    // holds what the parameter's contents point to, gen_ret, AGORA-940.)
+    ( nurl_sym_def syms `__last_dup_operand__` ? ( is_ident_tok __dtt ) __dval `` )
     // A closure: a copy of its env, which the copy owns (published as an
     // owned closure temporary, mem_retclo_take) — what the diagnostics
     // offer a closure borrowed out of a field, an option or a container.
@@ -58772,6 +58797,11 @@ unsafe @ __rp_apply i syms s cal i line → v {
 : ~ i g_rpg_rcap 0
 : ~ i g_rpg_v 0  // i64[g_rpg_nslot]: what a slot reaches strictly (a lend may name it)
 : ~ i g_rpg_u 0  // …loosely, also through foreign calls (a write or a free counts)
+// …and what a slot reaches only through what it holds: a copy of a
+// parameter (`( mem_dup p )`, record `11`) holds what p's contents point
+// to, never p's own storage. Everything but the pointer result reads it
+// with g_rpg_u (row 16 keeps the result's apart: retptre##, AGORA-940).
+: ~ i g_rpg_e 0
 : ~ i g_rpg_sname 0  // i64[g_rpg_nslot]: the slot's name (a copy), for NURL_RPG_TRACE
 : ~ i g_rpg_nslot 0
 : ~ i g_rpg_scap 0
@@ -58816,9 +58846,9 @@ unsafe @ __rp_apply i syms s cal i line → v {
 : ~ s g_rpg_me_self ``  // the function compiling now and its number (-1: not asked yet)
 : ~ i g_rpg_me_id -1
 
-unsafe @ __rpg_fget i f i k → i { ^ ( nurl_peek # s g_rpg_f + * f 16 k ) }
+unsafe @ __rpg_fget i f i k → i { ^ ( nurl_peek # s g_rpg_f + * f 17 k ) }
 
-unsafe @ __rpg_fset i f i k i v → v { ( nurl_poke # s g_rpg_f + * f 16 k v ) }
+unsafe @ __rpg_fset i f i k i v → v { ( nurl_poke # s g_rpg_f + * f 17 k v ) }
 
 // Does `cn`'s lend summary still wait on a module-end note: a lend it
 // forwards from a callee compiled after it (`retfwd`, resolve_retfwd_lends),
@@ -58840,10 +58870,10 @@ unsafe @ __rpg_fn_id s name → i {
     : i id g_rpg_nfn
     ? >= id g_rpg_fcap {
         = g_rpg_fcap ? == g_rpg_fcap 0 256 * g_rpg_fcap 2
-        = g_rpg_f # i ( nurl_realloc # s g_rpg_f * g_rpg_fcap 128 )
+        = g_rpg_f # i ( nurl_realloc # s g_rpg_f * g_rpg_fcap 136 )
     } {}
     : ~ i k 1
-    ~ < k 16 { ( __rpg_fset id k 0 ) = k + k 1 }
+    ~ < k 17 { ( __rpg_fset id k 0 ) = k + k 1 }
     ( __rpg_fset id 0 # i ( nurl_strdup name ) )
     ( nurl_sym_def g_rpg_fid name ( nurl_str_int id ) )
     = g_rpg_nfn + id 1
@@ -58879,12 +58909,14 @@ unsafe @ __rpg_slot i syms s w → i {
         = g_rpg_scap ? == g_rpg_scap 0 1024 * g_rpg_scap 2
         = g_rpg_v # i ( nurl_realloc # s g_rpg_v * g_rpg_scap 8 )
         = g_rpg_u # i ( nurl_realloc # s g_rpg_u * g_rpg_scap 8 )
+        = g_rpg_e # i ( nurl_realloc # s g_rpg_e * g_rpg_scap 8 )
         = g_rpg_sname # i ( nurl_realloc # s g_rpg_sname * g_rpg_scap 8 )
     } {}
     : ~ i bit 0
     ? ( __rprov_param syms w ) { = bit ( __rpg_bit g_rpg_cur_id ( nurl_sym_word_index syms `__fn_param_names__` w ) ) } {}
     ( nurl_poke # s g_rpg_v sl bit )
     ( nurl_poke # s g_rpg_u sl bit )
+    ( nurl_poke # s g_rpg_e sl 0 )
     ( nurl_poke # s g_rpg_sname sl # i ( nurl_strdup w ) )
     ( nurl_sym_def g_rpg_names ( nurl_str_cat g_rpg_cur_pfx w ) ( nurl_str_int sl ) )
     = g_rpg_nslot + sl 1
@@ -59002,6 +59034,12 @@ unsafe @ __rpg_rget i r i k → i { ^ ( nurl_peek # s g_rpg_rec + * r 6 k ) }
 // frame owns, when the return it is copies what the call lent out of them
 // (gen_ret's __ret_l0): record `10`.
 @ __rprov_bind_x i syms s name s vt s reads i rhs_tt b deep s skip → v {
+    // (A returned `( mem_dup p )` of a parameter, gen_ret: it holds what p's
+    // contents point to — `11`, kept apart from p's own storage.)
+    ? & & ( __rpg_live ) != 0 ( nurl_str_len g_rpg_dup_param ) == rhs_tt TT_LPAREN {
+        ( __rpg_push 11 ( __rpg_slot syms name ) ( __rpg_slot syms g_rpg_dup_param ) 0 0 )
+        ^ v
+    } {}
     // (Safe code that may hand back a lend records what each value is,
     // g_rpg_on 2: one with no address in it is nothing a lend is of.)
     : b __rb_val == 2 g_rpg_on
@@ -96693,7 +96731,7 @@ unsafe @ __rpg_mask_add i f s words i m → s {
 
 // What a call of `c` hands back part of: its lends and where its pointer
 // result may point.
-@ __rpg_flows i c → i { ^ | | ( __rpg_lends c ) ( __rpg_fget c 4 ) ( __rpg_fget c 6 ) }
+@ __rpg_flows i c → i { ^ | | | ( __rpg_lends c ) ( __rpg_fget c 4 ) ( __rpg_fget c 6 ) ( __rpg_fget c 16 ) }
 
 // A record that asks a callee's summary: the callee is its fifth word.
 @ __rpg_asks i kind → b { ^ | | == kind 3 == kind 9 == kind 10 }
@@ -96731,6 +96769,7 @@ unsafe @ __rpg_retfwd_records → v {
 unsafe @ __rpg_solve_fn i f i rlo i rhi → v {
     : s vv # s g_rpg_v
     : s uu # s g_rpg_u
+    : s ee # s g_rpg_e
     : s ls # s g_rpg_list
     : ~ b again T
     ~ again {
@@ -96751,7 +96790,19 @@ unsafe @ __rpg_solve_fn i f i rlo i rhi → v {
                     } {}
                     : i nu | ( nurl_peek uu x ) ( nurl_peek uu a )
                     ? != nu ( nurl_peek uu x ) { ( nurl_poke uu x nu ) = again T } {}
+                    : i ne | ( nurl_peek ee x ) ( nurl_peek ee a )
+                    ? != ne ( nurl_peek ee x ) { ( nurl_poke ee x ne ) = again T } {}
                 } {}
+            } {}
+            // `11`: x is a copy of what a holds — a's reach is x's, but only
+            // through its contents (g_rpg_e); strictly as a `1` (a lend).
+            ? == kind 11 {
+                : i x ( __rpg_rget r 2 )
+                : i a ( __rpg_rget r 3 )
+                : i nv | ( nurl_peek vv x ) ( nurl_peek vv a )
+                ? != nv ( nurl_peek vv x ) { ( nurl_poke vv x nv ) = again T } {}
+                : i ne | | ( nurl_peek ee x ) ( nurl_peek uu a ) ( nurl_peek ee a )
+                ? != ne ( nurl_peek ee x ) { ( nurl_poke ee x ne ) = again T } {}
             } {}
             = q + q 1
         }
@@ -96791,6 +96842,16 @@ unsafe @ __rpg_summarise i f i rlo i rhi b trace → b {
                 ( __rpg_fset f slot nw )
                 = grew T
                 ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ? == kind 7 ` lends parameters ` ` points into parameters ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ nw cur ) ` (through ` ( nurl_str_cat # s ( nurl_peek # s g_rpg_sname x ) `` ) `)` ) ) ) } {}
+            } {}
+            // (…and where it points only through what a copy holds: row 16.)
+            ? == kind 8 {
+                : i ec ( __rpg_fget f 16 )
+                : i en | ec ( nurl_peek # s g_rpg_e x )
+                ? != en ec {
+                    ( __rpg_fset f 16 en )
+                    = grew T
+                    ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ` points into what parameters hold ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ en ec ) ` (through ` ( nurl_str_cat # s ( nurl_peek # s g_rpg_sname x ) `` ) `)` ) ) ) } {}
+                } {}
             } {}
         } {}
         // (A forwarder: lent by its parameter once the callee lends the
@@ -96837,7 +96898,7 @@ unsafe @ __rpg_dyn_refresh i v → b {
         : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
         : i c ( nurl_sym_int g_rpg_fid fn )
         ? >= c 0 {
-            : ~ s rows `2 4 5 6 12 14`
+            : ~ s rows `2 4 5 6 12 14 16`
             ~ != 0 ( nurl_str_len rows ) {
                 : i k ( nurl_str_to_int ( str_first_word rows ) ) = rows ( str_skip_word rows )
                 : i was ( __rpg_fget v k )
@@ -97023,7 +97084,7 @@ unsafe @ resolve_raw_provenance → v {
         : i kind ( __rpg_rget r 0 )
         ? & >= kind 4 <= kind 6 {
             : i rf3 ( __rpg_rget r 1 )
-            : i reach ( nurl_peek # s g_rpg_u ( __rpg_rget r 2 ) )
+            : i reach | ( nurl_peek # s g_rpg_u ( __rpg_rget r 2 ) ) ( nurl_peek # s g_rpg_e ( __rpg_rget r 2 ) )
             ? != 0 reach {
                 ? <= kind 5 {
                     : i m7 ( __rpg_fget rf3 7 )
@@ -97070,9 +97131,19 @@ unsafe @ resolve_raw_provenance → v {
                 : s qk ( nurl_str_cat `retpart##` nm2 )
                 ( nurl_sym_set g_pending_impl qk ( __rpg_mask_add f ( nurl_sym_get g_pending_impl qk ) ( __rpg_fget f 12 ) ) )
             } {}
-            ? != 0 ( __rpg_fget f 6 ) {
+            // (retptr##: where the pointer result may point, through what a
+            // copy holds or not — every reader's answer as before;
+            // retptre##: the parameters it reaches only through what a copy
+            // of them holds, never their own storage: __result_may_view.)
+            : i p6 | ( __rpg_fget f 6 ) ( __rpg_fget f 16 )
+            ? != 0 p6 {
                 : s pk ( nurl_str_cat `retptr##` nm2 )
-                ( nurl_sym_set g_pending_impl pk ( __rpg_mask_add f ( nurl_sym_get g_pending_impl pk ) ( __rpg_fget f 6 ) ) )
+                ( nurl_sym_set g_pending_impl pk ( __rpg_mask_add f ( nurl_sym_get g_pending_impl pk ) p6 ) )
+            } {}
+            : i pe & ( __rpg_fget f 16 ) ^^ ( __rpg_fget f 6 ) -1
+            ? != 0 pe {
+                : s ek ( nurl_str_cat `retptre##` nm2 )
+                ( nurl_sym_set g_pending_impl ek ( __rpg_mask_add f ( nurl_sym_get g_pending_impl ek ) pe ) )
             } {}
         } {}
         = f + f 1
