@@ -62120,23 +62120,60 @@ unsafe @ bck_stash_rc_value i line s callee i argidx s at → v {
     ( bck_record `endblock` `` ln )
 }
 
+// The statement's `fieldset` rows (`fsets`: name, line, callee - `-` for a
+// store), written by bck_flush_moves. An element dropper's is written where
+// the walk is. A store's own, `= . h buf …`, is written behind the rows of
+// the calls that made its value: they ran first. A sink among them that
+// took the field itself, `= . h buf ( inner . h buf )`, takes it before the
+// store gives it a value again, and one that reads a field an earlier
+// statement emptied reads it empty - the store revives it only afterwards
+// (AGORA-947). The stores into an owner stay in the list, behind the store's
+// row as before: the value it drops is the old one, not the one this
+// statement stores.
+@ __bck_flush_fsets s fsets → v {
+    : ~ s frest ( nurl_str_cat fsets `` )
+    : ~ s fstore ``
+    ~ != 0 ( nurl_str_len frest ) {
+        : s fnm ( str_first_word frest )
+        = frest ( str_skip_word frest )
+        : s fln ( str_first_word frest )
+        = frest ( str_skip_word frest )
+        : s fcal ( str_first_word frest )
+        = frest ( str_skip_word frest )
+        ? ( seq fcal `-` ) { = fstore ( nurl_str_cat4 fstore ? == 0 ( nurl_str_len fstore ) `` ` ` fnm ( nurl_str_cat ` ` fln ) ) }
+        { ( bck_record2 `fieldset` fnm ( nurl_str_to_int fln ) fcal `e` ) }
+    }
+    ? == 0 ( nurl_str_len fstore ) { ^ v } {}
+    ( __bck_flush_ppends T )
+    ~ != 0 ( nurl_str_len fstore ) {
+        : s fnm ( str_first_word fstore )
+        = fstore ( str_skip_word fstore )
+        : s fln ( str_first_word fstore )
+        = fstore ( str_skip_word fstore )
+        ( bck_record `fieldset` fnm ( nurl_str_to_int fln ) )
+    }
+}
+
 // Drain the per-statement move stash into `move` rows. Called by
 // gen_stmt once the enclosing statement's own record is in place.
 @ bck_flush_moves → v {
     = g_win_done 0
     ? & != g_borrowck 0 == g_bck_rec_off 0 {
+        // (Most statements stash none of these: a list that is empty is
+        // not written empty again - a write is a hash, a probe and a store
+        // the walk never sees. AGORA-947)
         : ~ s qrest ( nurl_sym_get g_bck `pmaybes` )
-        ( bck_put `pmaybes` `` )
+        ? != 0 ( nurl_str_len qrest ) { ( bck_put `pmaybes` `` ) } {}
         : ~ s arest ( nurl_sym_get g_bck `paliases` )
-        ( bck_put `paliases` `` )
+        ? != 0 ( nurl_str_len arest ) { ( bck_put `paliases` `` ) } {}
         : ~ s frest ( nurl_sym_get g_bck `pfsets` )
-        ( bck_put `pfsets` `` )
+        ? != 0 ( nurl_str_len frest ) { ( bck_put `pfsets` `` ) } {}
         : ~ s rest ( nurl_sym_get g_bck `pmoves` )
-        ( bck_put `pmoves` `` )
+        ? != 0 ( nurl_str_len rest ) { ( bck_put `pmoves` `` ) } {}
         // A statement that recorded no row of its own leaves stray
         // reads in the accumulator — clear them so `move` rows, which
         // carry no reads, are not mislabelled.
-        ( bck_put `reads` `` )
+        ? != 0 ( nurl_sym_len g_bck `reads` ) { ( bck_put `reads` `` ) } {}
         // The calls' checks against the state before any of the statement's
         // effects: values that may hold views handed to calls that may keep
         // or send them (`vpass`), arguments that may share storage
@@ -62192,16 +62229,9 @@ unsafe @ bck_stash_rc_value i line s callee i argidx s at → v {
             : s apf ? ( seq apn `-` ) `-` ( nurl_str_cat `=` apn )
             ( bck_record2 `maybealias` anm ( nurl_str_to_int aln ) apf ? acall `c` ? aasg `a` ? amov `am` ? akop `ak` ? agiv `g` `0` )
         }
-        ~ != 0 ( nurl_str_len frest ) {
-            : s fnm ( str_first_word frest )
-            = frest ( str_skip_word frest )
-            : s fln ( str_first_word frest )
-            = frest ( str_skip_word frest )
-            : s fcal ( str_first_word frest )
-            = frest ( str_skip_word frest )
-            ? ( seq fcal `-` ) { ( bck_record `fieldset` fnm ( nurl_str_to_int fln ) ) }
-            { ( bck_record2 `fieldset` fnm ( nurl_str_to_int fln ) fcal `e` ) }
-        }
+        // (A store's own row goes behind the rows of the calls that made its
+        // value, __bck_flush_fsets; AGORA-947.)
+        ? != 0 ( nurl_str_len frest ) { ( __bck_flush_fsets frest ) } {}
         // …the owners a kept closure's captures may now live in…
         : ~ s crest ( nurl_sym_get g_bck `pcdeps` )
         ( bck_put `pcdeps` `` )
@@ -64062,6 +64092,41 @@ unsafe @ bck_emit_error s file i line s msg → v {
     ^ F
 }
 
+// The first row at or behind `q` that is no row of a call of the statement
+// on `line`: where its store's `fieldset` rows stand, if it stores into a
+// field (bck_flush_moves writes them behind the calls' rows, AGORA-947).
+// Passed over: the later calls' `unw` rows, the calls' checks (`callx`,
+// `vpass`), the handovers and moves they made, their pending rows, and an
+// element dropper's `fieldset` (field 6 `e`), which gives no field a value.
+// The stores into an owner (`store`, `pendstore`), a closure's dependencies
+// and every row of another statement end it.
+@ __bck_unw_store_at i q i line → i {
+    : ~ i uq q
+    ~ ( __bck_unw_call_row uq line ) { = uq + uq 1 }
+    ^ uq
+}
+
+// …is row `q` one of those? (By its kind's number, bck_kind_code; 0 past the
+// last row.) A `unw` row is written where its call is compiled, so one on
+// another line may be a later statement's: only one on `line` is passed
+// over. Every other kind is written when a statement's rows are flushed,
+// behind that statement's own row if it has one - and a store into a field
+// has none - so one met here is this statement's whatever line it names: a
+// call whose arguments run over several lines has pending rows on the later
+// ones (`= . h buf ( make k` / `x )`, CodeRabbit on github#2439).
+@ __bck_unw_call_row i q i line → b {
+    : i k ( bck_kc q )
+    ? == k 45 { ^ == ( bck_field_int ( bck_row q ) 3 ) line } {}
+    // (An element dropper's `fieldset`.)
+    ? == k 8 { ^ ( bck_field_is ( bck_row q ) 6 `e` ) } {}
+    // (`move`, `maybemove`, `maybealias`; `pendcall` … `pendfield`.)
+    ? | & >= k 4 <= k 6 & >= k 9 <= k 13 { ^ T } {}
+    // (`xfer`, `vpass`, `callx`; `pendeff`, `pendlend`, `pendjoin`, `pendlit`; `pendfx`, `pendfc`.)
+    ? | | | | == k 16 == k 19 == k 31 == k 32 == k 38 { ^ T } {}
+    // (`pendread` … `pendho`.)
+    ^ & >= k 40 <= k 50
+}
+
 // A `unw` row (agora #382, #929, #939, #942): a call that may panic, or the
 // release of a value whose destructor of the program may.
 @ __bck_unw_row s st s rec i p → v {
@@ -64083,8 +64148,11 @@ unsafe @ bck_emit_error s file i line s msg → v {
         // #939.)
         ? != 0 g_bck_fmv_any {
             : ~ s ufs ``
-            : ~ i uq + p 1
-            ~ & ( seq ( bck_field ( bck_row uq ) 0 ) `fieldset` ) == ( bck_field_int ( bck_row uq ) 3 ) ( bck_field_int rec 3 ) {
+            // (The store's rows stand behind the rows of the statement's
+            // calls, bck_flush_moves: past those, and past an element
+            // dropper's own `fieldset`, which stores nothing. AGORA-947.)
+            : ~ i uq ( __bck_unw_store_at + p 1 ( bck_field_int rec 3 ) )
+            ~ & == ( bck_kc uq ) 8 == ( bck_field_int ( bck_row uq ) 3 ) ( bck_field_int rec 3 ) {
                 = ufs ( nurl_str_cat3 ufs ` ` ( bck_field ( bck_row uq ) 1 ) )
                 = uq + uq 1 }
             ( bck_put `unwskip` ufs )

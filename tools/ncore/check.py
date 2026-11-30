@@ -3443,15 +3443,14 @@ class FnCheck:
             for k in sm.get("consumes", ()):
                 if k < len(ops) and ops[k][0] == "v" and ops[k][2]:
                     fty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
-                    # (…nor one a callee that keeps it is handed a copy of:
-                    # a part of an `inout` parameter given to a keeper, in
-                    # its result or another argument, is copied, as the
-                    # consumed-argument rule below copies it - the caller's
-                    # field stays; CodeRabbit on github#2129)
-                    kept = fty is not None and self.T.copyable(fty) and (
-                        any(r[1] == k for r in sm.get("rholds", ()))
-                        or any(x[2] == k for x in sm.get("stores", ())))
-                    if not (fty is not None and self.T.is_scalar(fty)) and not kept:
+                    # (A part named by its path, `( keep . h buf k )`, is
+                    # taken where it lives - codegen empties the field before
+                    # the call - whether or not the callee keeps it, in its
+                    # result or another argument: `= . h buf ( keep . h buf k
+                    # )` with `keep` panicking hands `h` back without it. Only
+                    # a binding that reads the part is handed over as a copy
+                    # where the callee keeps it, _alias_takes. AGORA-947)
+                    if not (fty is not None and self.T.is_scalar(fty)):
                         own_takes.add(ops[k][1])
                     # (…and a part of a binding that is a whole `inout`
                     # parameter's alias, `b.buf`: the parameter's own part;
