@@ -2341,9 +2341,17 @@ environment), `chan_send`, a pool taking a value back, and a `Locked`:
 every value going in (`locked_new`, `locked_set`, `locked_restore`), the
 value again after a closure ran on it under the lock (`locked_with`,
 `locked_update`, `locked_apply`, `locked_await`), checked before the lock
-is let go — a failure panics with it held, as a panic in the closure
+is let go — a failure panics under the lock, as a panic in the closure
 does — and `locked_get`'s copy, which for such a handle is the same state
-and is never handed out. An `RwLocked` needs no check: its value is
+and is never handed out. A panic under the lock — the closure's, a
+destructor `locked_set` runs, a handle's `_clone` in `locked_get`, the
+check's — caught by a `recover` lets the lock go on the unwind (the lock
+an operation holds is a journaled record of its frame), and so does one
+in `mutex_with`'s body; a pool's place reserved for `make` goes back the
+same way. The value is left as the code that panicked left it: every store
+into it is whole, so it is a value of its type, and any invariant kept
+across several stores is the program's. There is no poisoning: no later
+operation has to answer for an earlier panic (AGORA-1085). An `RwLocked` needs no check: its value is
 Sync, so it holds no such handle (above). The checker keeps its part: the
 binding a moved handle came from, a parameter of one (h337), and a
 binding read out of a field of one (h356), whose struct goes along, are

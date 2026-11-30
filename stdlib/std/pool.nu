@@ -137,6 +137,23 @@ $ `stdlib/std/time.nu`
 
 @ __pool_now → i { ^ / ( monotonic_ns ) 1000000 }
 
+// A place reserved in `live` while the caller's `make` runs, unlocked: the
+// record is a binding of the reserving frame, so a `make` that panics under
+// a `recover` finds it in the journal, and its drop gives the place back
+// and wakes a waiter — as a `make` that answers with an error does. Once the
+// resource is made, the place is the resource's and the record is
+// forgotten (AGORA-1085: the place was kept for good, and the pool's
+// capacity shrank by one at every such panic).
+: PoolSlot [A E] { * ( PoolImpl A E ) p }
+
+@ PoolSlot_drop [A E] sink ( PoolSlot A E ) s → v {
+    : *( PoolImpl A E ) p . s p
+    ( mutex_lock . p m )
+    = . p live - . p live 1
+    ( __pool_wake_one [A E] p )
+    ( mutex_unlock . p m )
+}
+
 // A resource comes to rest on top of the idle stack. Lock held.
 @ __pool_push_idle [A E] * ( PoolImpl A E ) p sink A x → v {
     ( vec_push [A] . p idle x )
@@ -230,16 +247,15 @@ $ `stdlib/std/time.nu`
             // Reserve the place, then make the resource unlocked.
             = . p live + . p live 1
             ( mutex_unlock . p m )
+            : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p }
             : ( @ !A E ) mk . p make
             ?? ( mk ) {
-                T x → { ^ @ !( Pooled A E ) E { T @ ( Pooled A E ) { ( shared_clone [( PoolImpl A E )] . pool ctl ) x } } }
-                F e → {
-                    ( mutex_lock . p m )
-                    = . p live - . p live 1
-                    ( __pool_wake_one [A E] p )
-                    ( mutex_unlock . p m )
-                    ^ @ !( Pooled A E ) E { F e }
+                T x → {
+                    ( mem_forget slot )
+                    ^ @ !( Pooled A E ) E { T @ ( Pooled A E ) { ( shared_clone [( PoolImpl A E )] . pool ctl ) x } }
                 }
+                // (the place goes back with slot's drop)
+                F e → { ^ @ !( Pooled A E ) E { F e } }
             }
         } {}
         // All `max` are lent: wait for one to come back.
@@ -342,6 +358,7 @@ $ `stdlib/std/time.nu`
         } {}
         = . p live + . p live 1
         ( mutex_unlock . p m )
+        : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p }
         : ( @ !A E ) mk . p make
         ?? ( mk ) {
             T x → {
@@ -350,13 +367,10 @@ $ `stdlib/std/time.nu`
                 ( __pool_push_idle [A E] p x )
                 ( __pool_wake_one [A E] p )
                 ( mutex_unlock . p m )
+                ( mem_forget slot )
             }
-            F e → {
-                ( mutex_lock . p m )
-                = . p live - . p live 1
-                ( mutex_unlock . p m )
-                ^ @ !v E { F e }
-            }
+            // (the place goes back with slot's drop)
+            F e → { ^ @ !v E { F e } }
         }
     }
     ^ @ !v E { T 0 }
