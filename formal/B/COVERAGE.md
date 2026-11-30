@@ -11,8 +11,8 @@ function is proven, and a function not named may be built only of named ones. Wh
 says for certain is the other half: **a function that is not named has no model that speaks
 of it**, and a file with no named function has no model at all.
 
-- **Files listed**: 29, of which 26 hold raw code; with at least one named function: 10; with none: 19.
-- **Functions in those files**: 1295; named in `formal/B/`: 90.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 12; with none: 19.
+- **Functions in those files**: 1356; named in `formal/B/`: 103.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -28,12 +28,13 @@ of it**, and a file with no named function has no model at all.
 | `stdlib/std/aes_gcm.nu` | yes | 96 | 0 | 96 |
 | `stdlib/std/arc.nu` | yes | 19 | 8 | 11 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
+| `stdlib/std/btree.nu` | no | 46 | 8 | 38 |
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 0 | 67 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | yes | 23 | 0 | 23 |
 | `stdlib/std/fs.nu` | yes | 93 | 0 | 93 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 0 | 40 |
-| `stdlib/std/hashmap.nu` | no | 35 | 7 | 28 |
+| `stdlib/std/hashmap.nu` | no | 35 | 8 | 27 |
 | `stdlib/std/mlkem.nu` | yes | 61 | 0 | 61 |
 | `stdlib/std/mmap.nu` | yes | 10 | 0 | 10 |
 | `stdlib/std/net.nu` | yes | 136 | 0 | 136 |
@@ -41,6 +42,7 @@ of it**, and a file with no named function has no model at all.
 | `stdlib/std/rc.nu` | yes | 23 | 8 | 15 |
 | `stdlib/std/rsa_mont.nu` | yes | 56 | 0 | 56 |
 | `stdlib/std/rwlock.nu` | yes | 18 | 0 | 18 |
+| `stdlib/std/sort.nu` | no | 15 | 4 | 11 |
 | `stdlib/std/term.nu` | yes | 41 | 0 | 41 |
 | `stdlib/std/thread.nu` | yes | 53 | 2 | 51 |
 | `stdlib/std/tls.nu` | yes | 189 | 0 | 189 |
@@ -118,6 +120,12 @@ Named: none.
 
 Not named: none.
 
+## `stdlib/std/btree.nu`
+
+Named: `__bt_lower`, `__bt_merge`, `__bt_fixup`, `__bt_pop_max`, `__bt_pop_min`, `__bt_remove_rec`, `__bt_removed`, `btree_remove`.
+
+Not named: `__bt_node_new`, `__bt_nkeys`, `__bt_leaf`, `__bt_size`, `__bt_kid`, `__bt_move_kid`, `__bt_put_kid`, `__bt_take_kid`, `__bt_recount`, `btree_new`, `btree_len`, `btree_is_empty`, `btree_get`, `btree_contains`, `__bt_split_child`, `__bt_insert_nonfull`, `btree_set`, `btree_key_at`, `btree_val_at`, `btree_min_key`, `btree_max_key`, `__bt_each_node`, `btree_each`, `__bt_key_out`, `__bt_remove_into`, `__bt_drop_rec`, `__bt_release`, `__bt_release_all`, `BtRelease_drop`, `BTree_drop`, `BTree_trace`, `BTree_sendck`, `__bt_sendck_node`, `__bt_clone_rec`, `BTree_clone`, `btree_free`, `__bt_look_rec`, `btree_free_with`.
+
 ## `stdlib/std/chacha20poly1305.nu`
 
 Named: none.
@@ -150,9 +158,9 @@ Not named: `__sha256_rotr`, `__sha256_k_shared`, `__sha256_K`, `__sha256_rnd`, `
 
 ## `stdlib/std/hashmap.nu`
 
-Named: `__map_probe_for`, `__map_grow`, `map_set`, `map_remove`, `__map_release`, `MapRelease_drop`, `HashMap_drop`.
+Named: `__map_probe_for`, `__map_grow`, `map_set`, `map_remove`, `__map_release`, `MapRelease_drop`, `HashMap_drop`, `map_clone_with`.
 
-Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_frag`, `__map_occupied`, `__map_alloc_buffers`, `__map_probe_with`, `__map_ctl_new`, `map_new`, `map_with_cap`, `map_len`, `map_cap`, `map_is_empty`, `map_get`, `map_get_with`, `map_contains`, `HashMap_trace`, `HashMap_sendck`, `HashMap_clone`, `map_free`, `map_each`, `map_fold`, `map_keys`, `map_iter`, `map_values`, `map_clone`, `map_clone_with`.
+Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_frag`, `__map_occupied`, `__map_alloc_buffers`, `__map_probe_with`, `__map_ctl_new`, `map_new`, `map_with_cap`, `map_len`, `map_cap`, `map_is_empty`, `map_get`, `map_get_with`, `map_contains`, `HashMap_trace`, `HashMap_sendck`, `HashMap_clone`, `map_free`, `map_each`, `map_fold`, `map_keys`, `map_iter`, `map_values`, `map_clone`.
 
 ## `stdlib/std/mlkem.nu`
 
@@ -195,6 +203,12 @@ Not named: `_rm_tmp`, `__rm_get`, `__rm_zeros`, `__rm_copy_d`, `__rm_from_be`, `
 Named: none.
 
 Not named: `RwLocked_share`, `RwLocked_drop`, `__rw_lock`, `RGuard_drop`, `WGuard_drop`, `rw_new`, `rw_read`, `rw_write`, `rw_try_read`, `rw_try_write`, `rguard_get`, `wguard_get`, `wguard_update`, `wguard_apply`, `rw_update`, `rw_apply`, `rw_get`, `rw_set`.
+
+## `stdlib/std/sort.nu`
+
+Named: `__sort_insertion`, `SortMergeHole_drop`, `__sort_merge_tail`, `sort_by`.
+
+Not named: `__sort_swap`, `__sort_median3`, `__sort_partition`, `__sort_hoare`, `__sort_le`, `__SORT_INSERTION_CUTOFF`, `__sort_sift`, `__sort_heap`, `__sort_qs`, `__sort_run`, `binary_search`.
 
 ## `stdlib/std/term.nu`
 

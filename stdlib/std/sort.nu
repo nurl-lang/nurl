@@ -14,7 +14,7 @@
 // pivot equals the pivot that bounds it from below (its "ancestor" — every
 // element of the range is at least that one) is all-equal on the left of
 // the pivot, so it is partitioned with the equal run on the left and that
-// run is never looked at again. Ranges of up to 20 elements are
+// run is never looked at again. Ranges of up to 17 elements are
 // insertion-sorted, and a recursion that runs out of its 2·log2(n) budget
 // finishes with heapsort, so the worst case stays O(n log n). We recurse on
 // the smaller side and loop on the larger, for O(log n) stack depth.
@@ -114,6 +114,16 @@ $ `stdlib/core/mem.nu`
 // on real data. Same comparator convention as the rest of the file: cmp a b
 // > 0 ⇔ a > b, so this produces the identical ascending order as the
 // quicksort path.
+//
+// x steps down one slot per comparison it loses: the element above takes
+// its slot and x goes straight into the one below, so whenever `cmp` runs —
+// the caller's, and it may panic under a `recover` — x is in data[j] and
+// every element is in the Vec exactly once (AGORA-1063; holding x in this
+// frame alone while shifting left data[j-1] in two slots, and the unwind
+// lost one element and released another twice). One store more per step
+// than a shift, into a line the step has just read; no call in the loop
+// changes shape (a slot found first and shifted after costs a memmove
+// call per insertion, which short runs pay for).
 @ __sort_insertion [A] * A data i lo i hi ( @ i A A ) cmp → v {
     : ~ i i + lo 1
     ~ <= i hi {
@@ -123,14 +133,17 @@ $ `stdlib/core/mem.nu`
         ~ & > j lo > ( cmp . data - j 1 x ) 0 {
             = . data j . data - j 1
             = j - j 1
+            = . data j x
         }
-        = . data j x
         = i + i 1
     }
 }
 
-// Cutoff below which insertion sort beats partitioning.
-@ __SORT_INSERTION_CUTOFF → i { ^ 20 }
+// Cutoff below which insertion sort beats partitioning (h - lo at most
+// this). 16, not 20, since an insertion step also puts x back (AGORA-1063):
+// measured on 1M random ints and on 18-element sorts, it executes fewer
+// instructions than 12, 20 or 24.
+@ __SORT_INSERTION_CUTOFF → i { ^ 16 }
 
 // Restore the max-heap property below `root` in the heap of `n` elements
 // starting at data[base].
@@ -267,6 +280,24 @@ $ `stdlib/core/mem.nu`
     ^ k
 }
 
+// A merge of __sort_merge_tail under way: data[0..=i] is the left part
+// still to merge, bp[0..=j] the right part's elements still to merge, and
+// the j+1 slots data[i+1 ..= i+j+1] between them hold stale copies — every
+// element is in exactly one place only once those slots are given the
+// right part back. The record is a binding of the merging frame, so a
+// panic out of `cmp` (the caller's, under a `recover`) finds it in the
+// journal, and its drop puts bp[0..=j] back there: the Vec the unwind goes
+// on to see holds each of its elements once (AGORA-1063). A finished merge
+// has j = -1, and the drop copies nothing.
+: SortMergeHole [A] { * A data * A bp i i i j }
+
+@ SortMergeHole_drop [A] sink ( SortMergeHole A ) h → v {
+    : i j . h j
+    ? >= j 0 {
+        ( nurl_memcpy # s + # i . h data * + . h i 1 Z A # s . h bp * + j 1 Z A )
+    } {}
+}
+
 // data[0..run) and data[run..n) are each sorted: merge them, from the back,
 // through a copy of the shorter right part — O(n), and the right part is
 // the one appended to a sorted Vec before it is sorted again.
@@ -278,16 +309,19 @@ $ `stdlib/core/mem.nu`
     : RawBlock blk ( raw_block ( alloc_size Z A t ) )
     : *A bp # *A ( raw_block_ptr blk )
     ( nurl_memcpy # s bp # s + # i data * run Z A * t Z A )
-    : ~ i i - run 1
-    : ~ i j - t 1
+    // (Declared after the block, so an unwind drops it first: the right
+    // part goes back before its block is released.)
+    : ~ ( SortMergeHole A ) hole @ ( SortMergeHole A ) { data bp - run 1 - t 1 }
     : ~ i k - n 1
-    ~ >= j 0 {
+    ~ >= . hole j 0 {
+        : i i . hole i
+        : i j . hole j
         ? & >= i 0 > ( cmp . data i . bp j ) 0 {
             = . data k . data i
-            = i - i 1
+            = . hole i - i 1
         } {
             = . data k . bp j
-            = j - j 1
+            = . hole j - j 1
         }
         = k - k 1
     }

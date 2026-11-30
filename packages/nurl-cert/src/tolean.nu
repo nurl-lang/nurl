@@ -342,6 +342,15 @@ $ `coreir.nu`
     // code (`__take_scan`), and the closure values (core ids) that hold one
     ( Vec b ) takec
     ( Vec ( Vec i ) ) takev
+    // AGORA-1054: per closure type (its LLVM type, as a literal's binding
+    // has it), what its codes do to their parameters (`__clo_unions`):
+    // per parameter, the union of their summaries' changes (1 drops, 2
+    // reallocs, 4 ireallocs, 8 mutates), and the union of their `vholds`
+    // pairs (h * 65536 + k); and each function's entry (-1: no closure code)
+    ( Vec String ) cu_ty
+    ( Vec ( Vec i ) ) cu_mask
+    ( Vec ( Vec i ) ) cu_pair
+    ( Vec i ) code_cu
 }
 
 // What the translation changes as it goes: the closure interfaces and the
@@ -4072,10 +4081,12 @@ $ `coreir.nu`
         }
         : ( Vec i ) prms ( vec_clone [i] . t prms )
         : i npr ( vec_len [i] prms )
+        // (AGORA-1054: each parameter's mode its type's codes' union says)
+        : ( Vec String ) cms \ ( __code_modes m t )
         = j 0
         ~ < j npr {
             : String vl \ ( __vlean m t ( vec_at [i] prms j ) )
-            ( string_push_str params ( string_data ( __f1 `, (.inp, %)` ( string_data vl ) ) ) )
+            ( string_push_str params ( string_data ( __f2 `, (%, %)` ( string_data ( vec_at [String] cms j ) ) ( string_data vl ) ) ) )
             = j + j 1
         }
         : ( Vec i ) named ( vec_clone [i] . t named )
@@ -4099,6 +4110,205 @@ $ `coreir.nu`
         }
     }
     ^ ( __ok params )
+}
+
+// A space between words, as C.Elab's isWs reads one (a space, a tab or
+// another control byte of that range).
+@ __ws_byte i c → b { ^ | | == c 32 & >= c 9 <= c 13 & >= c 28 <= c 31 }
+
+// AGORA-1054: what each `inout` parameter is left holding views of, as
+// A2's `Fn.outHolds`: nurlc's `vholds` (`:` then `h>k` words, parameter `h`
+// may be left holding a view in what parameter `k` is; `?` for a value it
+// keeps that is no parameter). Each pair `h>k`, `h` not `k`, `h` `inout`
+// and `k` lendable (read only or `inout`), as `(h + shift, k + shift,
+// .view)`, in ascending order, each once; a word of another form names no
+// pair. The checker verifies the body against it (`FnOK`: an `inout`
+// parameter holds at every exit only what these say), and a caller takes
+// a call's views from it. (C.Elab's outHoldsOf.)
+@ __hold_pairs TlMod m s f i np → ( Vec i ) {
+    : String v ( string_from ( __sval m f `vholds` `` ) )
+    : ( Vec i ) prs ( vec_new [i] )
+    : ( Slice u ) t ( slice_of_str ( string_data v ) )
+    : i n ( slice_len [u] t )
+    ? & > n 0 == ( slice_byte t 0 ) 58 {
+        : ~ i k 1
+        ~ < k n {
+            ~ & < k n ( __ws_byte ( slice_byte t k ) ) { = k + k 1 }
+            : ~ i h 0
+            : ~ i hd 0
+            ~ & < k n & >= ( slice_byte t k ) 48 <= ( slice_byte t k ) 57 { = h + * h 10 - ( slice_byte t k ) 48 = hd + hd 1 = k + k 1 }
+            : ~ i q 0
+            : ~ i qd 0
+            : ~ b ok & > hd 0 & < k n == ( slice_byte t k ) 62
+            ? ok {
+                = k + k 1
+                ~ & < k n & >= ( slice_byte t k ) 48 <= ( slice_byte t k ) 57 { = q + * q 10 - ( slice_byte t k ) 48 = qd + qd 1 = k + k 1 }
+            } {}
+            = ok & & ok > qd 0 | >= k n ( __ws_byte ( slice_byte t k ) )
+            ~ & < k n ! ( __ws_byte ( slice_byte t k ) ) { = k + k 1 = ok F }
+            ? & & & ok != h q < h np < q np {
+                : i key + * h 65536 q
+                ? ! ( __in prs key ) { ( vec_push [i] prs key ) } {}
+            } {}
+        }
+    } {}
+    ^ prs
+}
+
+// `Fn.outHolds` from pairs `ps` (h * 65536 + k) and the parameters' modes:
+// each pair whose `h` is `inout` and `k` read only or `inout`, ascending,
+// shifted.
+@ __holds_of ( Vec i ) ps ( Vec String ) modes i shift → String {
+    : ( Vec i ) prs ( vec_new [i] )
+    : i nps ( vec_len [i] ps )
+    : ~ i z 0
+    ~ < z nps {
+        : i key ( vec_at [i] ps z )
+        : s mh ( string_data ( vec_at [String] modes / key 65536 ) )
+        : s mq ( string_data ( vec_at [String] modes % key 65536 ) )
+        ? & ( __sw mh `(.inout` ) | ( __eq mq `.inp` ) ( __sw mq `(.inout` ) {
+            ? ! ( __in prs key ) { ( vec_push [i] prs key ) } {}
+        } {}
+        = z + z 1
+    }
+    // ascending (a pair list a few long: an insertion)
+    : i npr ( vec_len [i] prs )
+    : ~ i a 1
+    ~ < a npr {
+        : ~ i b a
+        ~ & > b 0 > ( vec_at [i] prs - b 1 ) ( vec_at [i] prs b ) {
+            : i x ( vec_at [i] prs b )
+            ( vec_set [i] prs b ( vec_at [i] prs - b 1 ) )
+            ( vec_set [i] prs - b 1 x )
+            = b - b 1
+        }
+        = a + a 1
+    }
+    : String out ( string_new )
+    = a 0
+    ~ < a npr {
+        : i key ( vec_at [i] prs a )
+        ? > a 0 { ( string_push_str out `, ` ) } {}
+        ( string_push_str out ( string_data ( __f2 `(%, %, .view)` ( string_data ( __ns + / key 65536 shift ) ) ( string_data ( __ns + % key 65536 shift ) ) ) ) )
+        = a + a 1
+    }
+    ^ out
+}
+
+// A function's own `outHolds` (its summary's `vholds`, its modes).
+@ __out_holds TlMod m s f ( Vec String ) modes i shift → String {
+    ^ ( __holds_of ( __hold_pairs m f ( vec_len [String] modes ) ) modes shift )
+}
+
+// The modes of a function's parameters (`__mode`), in order.
+@ __param_modes TlMod m inout TlSt t → !( Vec String ) String {
+    : ( Vec String ) ms ( vec_new [String] )
+    : i np . t np
+    : ~ i j 0
+    ~ < j np {
+        : String md \ ( __mode m t j )
+        ( vec_push [String] ms md )
+        = j + j 1
+    }
+    ^ @ !( Vec String ) String { T ms }
+}
+
+// A closure code's parameters' modes (`__cu_mode` of its type's union),
+// in order.
+@ __code_modes TlMod m inout TlSt t → !( Vec String ) String {
+    : ( Vec String ) ms ( vec_new [String] )
+    : i ci ( vec_at [i] . m code_cu . t p )
+    : ( Vec i ) mk ? >= ci 0 ( vec_clone [i] ( vec_at [( Vec i )] . m cu_mask ci ) ) ( vec_new [i] )
+    : ( Vec i ) prms ( vec_clone [i] . t prms )
+    : i npr ( vec_len [i] prms )
+    : ~ i j 0
+    ~ < j npr {
+        : String vl \ ( __vlean m t ( vec_at [i] prms j ) )
+        ( vec_push [String] ms ( __cu_mode mk j ( string_data vl ) ) )
+        = j + j 1
+    }
+    ^ @ !( Vec String ) String { T ms }
+}
+
+// The closure type `ty`'s entry in TlMod.cu_* (`send:` / `take:` taken
+// off: every interface of a type takes its codes' modes), or -1.
+@ __cu_of_ty TlMod m s ty → i {
+    : String base ? | ( __sw ty `send:` ) ( __sw ty `take:` ) ( __from ty 5 ) ( string_from ty )
+    : i nt ( vec_len [String] . m cu_ty )
+    : ~ i k 0
+    ~ < k nt { ? ( __eq ( string_data ( vec_at [String] . m cu_ty k ) ) ( string_data base ) ) { ^ k } {} = k + k 1 }
+    ^ -1
+}
+
+// AGORA-1054: the closure types' tables (TlMod.cu_*): each closure
+// code's type is its literal's binding's (`let X closure CODE`, the first
+// one met); per type, over its codes, the union of what each code's
+// summary says it does to parameter `j` and of its `vholds` pairs. Every
+// code of a type and every interface of it (`ty`, `send:`, `take:`) then
+// take the same modes (A2's `Implements`: a code's parameters are its
+// interface's). (C.Elab's cloUnions.)
+@ __clo_unions inout TlMod m → v {
+    : i nf ( vec_len [i] . m prog )
+    : ~ i p 0
+    ~ < p nf { ( vec_push [i] . m code_cu -1 ) = p + p 1 }
+    = p 0
+    ~ < p nf {
+        : i nl ( __nl m p )
+        : ~ i l 0
+        ~ < l nl {
+            ? & & > ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
+                : i q ( __mget . m names ( __wd m p l 3 ) )
+                ? & >= q 0 < ( vec_at [i] . m code_cu q ) 0 {
+                    : s ty ( __vtyd m p ( __pint ( __wd m p l 1 ) ) `` )
+                    : ~ i ci -1
+                    : i nt ( vec_len [String] . m cu_ty )
+                    : ~ i k 0
+                    ~ < k nt { ? ( __eq ( string_data ( vec_at [String] . m cu_ty k ) ) ty ) { = ci k } {} = k + k 1 }
+                    ? < ci 0 {
+                        = ci nt
+                        ( vec_push [String] . m cu_ty ( string_from ty ) )
+                        ( vec_push [( Vec i )] . m cu_mask ( vec_new [i] ) )
+                        ( vec_push [( Vec i )] . m cu_pair ( vec_new [i] ) )
+                    } {}
+                    ( vec_set [i] . m code_cu q ci )
+                    : String qn ( string_from ( __name m q ) )
+                    : i nq ( __np m q )
+                    : ~ ( Vec i ) mk ( vec_clone [i] ( vec_at [( Vec i )] . m cu_mask ci ) )
+                    ~ < ( vec_len [i] mk ) nq { ( vec_push [i] mk 0 ) }
+                    : ~ i j 0
+                    ~ < j nq {
+                        : ~ i b 0
+                        ? ( __sum_has_word m ( string_data qn ) `drops` j ) { = b | b 1 } {}
+                        ? ( __sum_has_word m ( string_data qn ) `reallocs` j ) { = b | b 2 } {}
+                        ? ( __sum_has_word m ( string_data qn ) `ireallocs` j ) { = b | b 4 } {}
+                        ? ( __sum_has_word m ( string_data qn ) `mutates` j ) { = b | b 8 } {}
+                        ( vec_set [i] mk j | ( vec_at [i] mk j ) b )
+                        = j + j 1
+                    }
+                    ( vec_set [( Vec i )] . m cu_mask ci mk )
+                    : ~ ( Vec i ) pr ( vec_clone [i] ( vec_at [( Vec i )] . m cu_pair ci ) )
+                    : ( Vec i ) qp ( __hold_pairs m ( string_data qn ) nq )
+                    : i nqp ( vec_len [i] qp )
+                    = j 0
+                    ~ < j nqp { ? ! ( __in pr ( vec_at [i] qp j ) ) { ( vec_push [i] pr ( vec_at [i] qp j ) ) } {} = j + j 1 }
+                    ( vec_set [( Vec i )] . m cu_pair ci pr )
+                } {}
+            } {}
+            = l + l 1
+        }
+        = p + p 1
+    }
+}
+
+// The mode a closure code's parameter `j` takes, of A2 type `vl`, from
+// its type's union of changes `mk` (`__summary_change`'s rule on it).
+@ __cu_mode ( Vec i ) mk i j s vl → String {
+    ? ! ( __sw vl `(.vec` ) { ^ ( string_from `.inp` ) } {}
+    : i b ? < j ( vec_len [i] mk ) ( vec_at [i] mk j ) 0
+    ? | | != 0 & b 1 != 0 & b 8 == 6 & b 6 { ^ ( string_from `(.inout .drop)` ) } {}
+    ? != 0 & b 2 { ^ ( string_from `(.inout .realloc)` ) } {}
+    ? != 0 & b 4 { ^ ( string_from `(.inout .dropIn)` ) } {}
+    ^ ( string_from `.inp` )
 }
 
 @ __fn_lends TlSt t → String {
@@ -4132,7 +4342,19 @@ $ `coreir.nu`
     : String lends ( __fn_lends t )
     : s own ? . t res_own `true` `false`
     : String a ( __f5 `{ params := [%], resTy := %, resOwn := %, lends := [%], rholds := [%],\n` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) ( string_data lends ) )
-    ^ ( __ok ( __f3 `%    outHolds := [], body := %, nvars := % }` ( string_data a ) ( string_data body ) ( string_data ( __ns + . t next 1 ) ) ) )
+    : ~ String oh ( string_new )
+    ? ! . t closure {
+        : ( Vec String ) modes \ ( __param_modes m t )
+        = oh ( __out_holds m ( __name m p ) modes 0 )
+    } {
+        // (a closure's code: its type's union, past the environment)
+        : i ci ( vec_at [i] . m code_cu p )
+        ? >= ci 0 {
+            : ( Vec String ) cms \ ( __code_modes m t )
+            = oh ( __holds_of ( vec_at [( Vec i )] . m cu_pair ci ) cms 1 )
+        } {}
+    }
+    ^ ( __ok ( __f4 `%    outHolds := [%], body := %, nvars := % }` ( string_data a ) ( string_data oh ) ( string_data body ) ( string_data ( __ns + . t next 1 ) ) ) )
 }
 
 // ── The program ──────────────────────────────────────────────────────
@@ -4777,7 +4999,22 @@ $ `coreir.nu`
     }
     : String body ( __f1 `(.seq % .panic)` ( string_data s ) )
     : String a ( __f5 `{ params := [%], resTy := %, resOwn := %, lends := [%], rholds := [%],\n` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) ( string_data lends ) )
-    : String sig ( __f4 `params := [%], resTy := %, resOwn := %, lends := [%]` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) )
+    // (what its `inout` parameters are left holding: the real function's,
+    // which the stub's signature is, `SameSig`; a closure code's, its
+    // type's union past the environment, as __lean has it)
+    : ~ String oh ( string_new )
+    ? ! . t closure {
+        : ( Vec String ) modes \ ( __param_modes m t )
+        = oh ( __out_holds m ( __name m p ) modes 0 )
+    } {
+        : i ci ( vec_at [i] . m code_cu p )
+        ? >= ci 0 {
+            : ( Vec String ) cms \ ( __code_modes m t )
+            = oh ( __holds_of ( vec_at [( Vec i )] . m cu_pair ci ) cms 1 )
+        } {}
+    }
+    : ~ String sig ( __f4 `params := [%], resTy := %, resOwn := %, lends := [%]` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) )
+    ? > ( string_len oh ) 0 { ( string_push_str sig ( string_data ( __f1 `, outHolds := [%]` ( string_data oh ) ) ) ) } {}
     : String cstr ( string_new )
     : i nc ( vec_len [String] callee_names )
     : ~ i ci 0
@@ -4787,7 +5024,7 @@ $ `coreir.nu`
         = ci + ci 1
     }
     ( vec_push [TlStub] stubs @ TlStub { p ( string_from ( __name m p ) ) sig cstr has_thru ( string_from why ) } )
-    ^ ( __ok ( __f2 `%    outHolds := [], body := %, nvars := 0 }` ( string_data a ) ( string_data body ) ) )
+    ^ ( __ok ( __f3 `%    outHolds := [%], body := %, nvars := 0 }` ( string_data a ) ( string_data oh ) ( string_data body ) ) )
 }
 
 // One function's term (`__fn_init`, then `__lean`), or why not.
@@ -4861,7 +5098,7 @@ $ `coreir.nu`
     // are known: a module made again from another's fields copies the whole
     // core IR, which took a quarter of a large program's translation and two
     // more copies of the IR in memory (AGORA-1049)
-    : ~ TlMod mm @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) }
+    : ~ TlMod mm @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) }
     : ( Vec ( Vec i ) ) moved ( __moved_caps mm )
     = . mm moved moved
     : ( Vec ( Vec i ) ) sendv ( vec_new [( Vec i )] )
@@ -4878,6 +5115,7 @@ $ `coreir.nu`
     = . mm takec takec
     : ( Vec ( Vec i ) ) takev ( __take_vals mm )
     = . mm takev takev
+    ( __clo_unions mm )
     : ( Vec i ) wsig ( vec_new [i] )
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
@@ -4967,14 +5205,20 @@ $ `coreir.nu`
         : i sigma + nfn kc
         : String ps ( __f3 `(%, (.fn [%] %))` ? takes `(.inout .replace)` `.inp` ( string_data ( __ns sigma ) ) ? send `.send` `.any` )
         : i ns ( vec_len [String] sig )
+        // (AGORA-1054: its parameters' modes and what they are left holding,
+        // as its codes', the type's union)
+        : i cui ( __cu_of_ty mm ( string_data key ) )
+        : ( Vec i ) cmk ? >= cui 0 ( vec_clone [i] ( vec_at [( Vec i )] . mm cu_mask cui ) ) ( vec_new [i] )
+        : ( Vec String ) ims ( vec_new [String] )
         : ~ i j 1
         ~ < j ns {
             : String lt \ ( __lean_ty mm t ( string_data ( vec_at [String] sig j ) ) )
-            ( string_push_str ps `, (.inp, ` )
-            ( string_push_str ps ( string_data lt ) )
-            ( string_push_str ps `)` )
+            : String md ( __cu_mode cmk - j 1 ( string_data lt ) )
+            ( string_push_str ps ( string_data ( __f2 `, (%, %)` ( string_data md ) ( string_data lt ) ) ) )
+            ( vec_push [String] ims md )
             = j + j 1
         }
+        : String ioh ? >= cui 0 ( __holds_of ( vec_at [( Vec i )] . mm cu_pair cui ) ims 1 ) ( string_new )
         : String rty \ ( __lean_ty mm t ( string_data ( vec_at [String] sig 0 ) ) )
         : s rt ( string_data rty )
         : s own ? ( __eq rt `.int` ) `false` `true`
@@ -4992,7 +5236,7 @@ $ `coreir.nu`
         }
         : String sg ( __ns sigma )
         : String a ( __f5 `def fn% : Fn :=\n  { params := [%], resTy := %, resOwn := %, lends := [], rholds := [],\n` ( string_data sg ) ( string_data ps ) rt own `` )
-        ( string_push_str out ( string_data ( __f4 `%    outHolds := [], body := (.block (.seq (.assign % %) (.exit 0))), nvars := % }\n` ( string_data a ) ( string_data ( __ns rs ) ) ( string_data made ) ( string_data ( __ns + rs 1 ) ) ) ) )
+        ( string_push_str out ( string_data ( __f5 `%    outHolds := [%], body := (.block (.seq (.assign % %) (.exit 0))), nvars := % }\n` ( string_data a ) ( string_data ioh ) ( string_data ( __ns rs ) ) ( string_data made ) ( string_data ( __ns + rs 1 ) ) ) ) )
         = kc + kc 1
     }
     // A3: one spawn wrapper per closure code spawned: it takes the closure
