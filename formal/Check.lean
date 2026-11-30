@@ -19,6 +19,15 @@ There is no list of theorems to keep here: a new theorem is checked because
 it is in the environment, not because a line was added for it. -/
 #formal_gate A1 A2 A3 B C D
 
+/-! What the documents say of the proof is checked too. Every name they cite
+with a library's prefix (`A2.memory_safe`) is a constant, a namespace or a
+module of the proof, and every paragraph of a `lean` code block is text of
+its sources: a theorem renamed, or a definition that gained an argument,
+fails here until the document says so too. `rules` is the change rows
+(`RULES.md`'s, one file a change). `B.bind` is a certificate's claim
+(docs/dev/CERTIFICATE.md), not a name of the proof. -/
+#formal_docs A1 A2 A3 B C D in "CLAIM.md" "README.md" "RULES.md" "BLUEPRINT.md" "rules" except B.bind
+
 -- Kernel-checked completeness: every intrinsic and read-only stub runtime function in C.Elab
 -- has a row in B.summaryTable, and no row name is duplicated.
 example :

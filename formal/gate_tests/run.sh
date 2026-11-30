@@ -13,6 +13,10 @@
 #   GForeign  a module that imports Lean's elaborator        refused
 #   GBogus    a declaration added with the kernel's check
 #             switched off: no axiom to find                 refused by the replay
+# and the documents' check (`#formal_docs`), on docs/:
+#   good.md         cites GPos's theorems, quotes two        passes
+#   stale_name.md   cites a theorem GPos does not hold       refused
+#   stale_quote.md  quotes a statement the source has not    refused
 # Run by check.sh after the proof itself is checked; needs formal/ built.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -51,5 +55,13 @@ refuse GForeign "leave the proof"
 lake env leanchecker GPos > /dev/null 2>&1 || bad "leanchecker refuses GPos"
 if out=$(lake env leanchecker GBogus 2>&1); then bad "leanchecker accepts GBogus (a declaration added with the kernel's check off)"
 else grep -q "GBogus.bad" <<<"$out" || bad "leanchecker refused GBogus without naming GBogus.bad: $(head -3 <<<"$out")"; fi
+# the documents: what they cite is there, what they quote is the source's
+out=$(lake env lean CheckDocsGood.lean 2>&1) && grep -q "^formal docs: 2 names cited in 1 documents are the proof's, and 2 quoted declarations are its sources' text$" <<<"$out" \
+    || bad "docs/good.md should pass the documents' check: $(head -3 <<<"$out")"
+out=$(lake env lean CheckDocsExcept.lean 2>&1) || bad "a name listed after 'except' was refused: $(head -3 <<<"$out")"
+if out=$(lake env lean CheckDocsName.lean 2>&1); then bad "docs/stale_name.md passed the documents' check"
+else grep -q "stale_name.md:3: GPos.three" <<<"$out" || bad "stale_name.md was refused without naming GPos.three: $(head -3 <<<"$out")"; fi
+if out=$(lake env lean CheckDocsQuote.lean 2>&1); then bad "docs/stale_quote.md passed the documents' check"
+else grep -q "stale_quote.md:4: theorem two : 1 + 1 = 3" <<<"$out" || bad "stale_quote.md was refused without its quote: $(head -3 <<<"$out")"; fi
 [ $fail -eq 0 ] || exit 1
-echo "gate tests: the gate passes a clean library and refuses native_decide, a wrapped axiom list, sorry, an unimported file and a foreign import; the replay refuses an unchecked declaration"
+echo "gate tests: the gate passes a clean library and refuses native_decide, a wrapped axiom list, sorry, an unimported file and a foreign import; the replay refuses an unchecked declaration; the documents' check refuses a name and a quote the proof does not hold"

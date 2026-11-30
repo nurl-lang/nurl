@@ -8,7 +8,8 @@
 #   4. the gate (`Check.lean`, `Gate.lean`): every constant of the six
 #      libraries, and everything it reaches, rests on Lean's three standard
 #      axioms only; every source file is imported; the proof imports only
-#      itself;
+#      itself; and what CLAIM.md, README.md, RULES.md, BLUEPRINT.md and the
+#      change rows cite by name is in the proof, what they quote its text;
 #   5. the gate's own tests (`gate_tests/run.sh`): it refuses what it must.
 # FORMAL_REPLAY=0 skips 3 and FORMAL_GATE_TESTS=0 skips 5, for a quick local
 # run; CI runs all five.
@@ -55,6 +56,9 @@ out=$(lake env lean Check.lean)
 echo "$out"
 if ! grep -qE '^formal gate: [0-9]+ constants of [0-9]+ modules of \[A1 A2 A3 B C D\], and the [0-9]+ they reach, rest on \[[A-Za-z. ]+\] only$' <<<"$out"; then
   echo "error: the gate did not report on the six libraries" >&2; exit 1
+fi
+if ! grep -qE "^formal docs: [0-9]+ names cited in [0-9]+ documents are the proof's, and [0-9]+ quoted declarations are its sources' text$" <<<"$out"; then
+  echo "error: the documents' names and quotes were not checked" >&2; exit 1
 fi
 
 # 5. The gate's own tests.

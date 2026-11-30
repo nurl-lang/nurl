@@ -132,6 +132,17 @@ list over the sources as a second opinion, and runs the gate's own tests
 printed list Lean breaks over several lines, a `sorry`, an unimported file, a
 foreign import and an unchecked declaration, each of which must be refused.
 
+What these documents say of the proof is part of the gate
+(`#formal_docs`, in `Check.lean`): every name cited here, in `CLAIM.md`,
+`RULES.md`, `BLUEPRINT.md` and the change rows (`rules/`) with its library's
+prefix, such as `A2.memory_safe`, is a constant, a namespace or a module of
+the proof, and every paragraph of a `lean` code block is text of the
+sources, white space aside. A theorem renamed, or a definition that gained
+an argument, fails the gate until the documents follow. A name written
+without its library (`touch_seen`) is not checked; write the prefix where
+the citation matters. A pattern (`A2.no_leak_*`) or a path is skipped, and
+a block that is not the sources' text is not a `lean` block.
+
 ### A1 — the modules
 
 | Module | Contents |
@@ -289,7 +300,7 @@ thread's bindings. No A2 rule is copied.
 | `Fresh`, `BorFree`, `Owned`, `Keep` | what one step does to the address space: it allocates only fresh addresses; borrowed slots hold no address; owned trees hold only owned or fresh addresses; another part is left as it was |
 | `Restrict`, `Lift` | the frame lemmas: a step on the shared address space is a step on the thread's own part (`Step.restrict`), and back (`Step.lift`) |
 | `Nid`, `Ghost`, `Thread` | A2's per-thread facts (`ThreadOK`) survive a later `nid` and a remembered store with more addresses live; A2's preservation, progress and no-leak as facts of one thread on its part |
-| `Touch` | every address a thread's next step touches is in one of its own trees (`touch_owned`; a `sat` through a live view by its typing) |
+| `Touch` | every address a thread's next step touches is in one of its own trees, or is a payload address its values reach, which it only reads (`A3.touch_seen`; a `sat` through a live view by its typing) |
 | `Config`, `Pres`, `SpawnPres`, `Assemble` | the configuration invariant (`CInv`: disjoint parts, A2's facts on each), its start, and that every step keeps it; `RaceFree` and `NoLeak` from it |
 | `SpawnOld`, `SpawnNew` | a spawn: the spawner's side is the A2 run of `letv x (.var a) .skip; …; letv x 0 k` (the moved trees leave its part), and the new thread runs the body with its parameters' trees as its part |
 | `Cell` | A3.5: confinement of library handles (`CellInv`: no two threads hold a share of one cell), kept by every step and by a spawn through `SendCheck`; no `CellRace` |
@@ -317,7 +328,7 @@ library handle's state are a race, which there is none of:
 def ClaimFull : Prop :=
   ∀ (P : Prog) (spawn : Nat → Bool) (G : Globs) (s : Stmt) (Δ : Ctx) (nv : Nat),
     ProgOK P → ProgCodes P → SpawnOK P spawn → GlobsOK P G →
-    StmtT P (fun _ => none) [] s Δ → s.src = true → s.codesOK P → (∀ v ∈ s.vars, v < nv) →
+    StmtT P .none (fun _ => none) [] s Δ → s.src = true → s.codesOK P → (∀ v ∈ s.vars, v < nv) →
     MemorySafe P spawn (Cfg.start G s nv) ∧ RaceFree P spawn (Cfg.start G s nv) ∧
       NoLeak P spawn (Cfg.start G s nv) ∧ CellAdequate P spawn (Cfg.start G s nv)
 ```

@@ -23,6 +23,13 @@ every PR; the table itself lags main until the release regenerates it.
   formal_rules.py --write   regenerate the table in formal/RULES.md
   formal_rules.py --check   fail when the table is not what the files say
   formal_rules.py --lint    fail when a row file is malformed (every PR)
+
+A row cites the proof by name (`A2.StmtT.editBV`). formal/check.sh checks
+every such name against the proof itself (`#formal_docs`, AGORA-1070), but
+the proof does not run for a change that only adds a row. So --lint takes a
+first look that needs no Lean: each part of a cited name must be a word of
+the proof's sources. A misspelt name fails here, on the PR that wrote it,
+and not later on the next PR that runs the proof.
 """
 import pathlib
 import re
@@ -37,6 +44,56 @@ HEADER = "| Change | MEMORY.md | Touches a proven rule? | Effect |\n|---|---|---
 NAME = re.compile(r"t(\d+)(-[a-z0-9][a-z0-9-]*)?\.md")
 # A cell may hold an escaped pipe (`\|`); only the others separate cells.
 PIPE = re.compile(r"(?<!\\)\|")
+
+
+# A name of the proof between backticks: a library's name, a dot, the rest.
+# What `#formal_docs` (formal/Gate.lean) reads, and the same exceptions: a
+# name followed by `*`, `…` or `/`, or ending in `_` or `.lean`, is a pattern
+# or a path.
+LIBS = ("A1", "A2", "A3", "B", "C", "D")
+CITE = re.compile(r"(?<![A-Za-z0-9_'.!?/])(A1|A2|A3|B|C|D)\.[A-Za-z_][A-Za-z0-9_'.!?]*")
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_'!?]*")
+# Names Lean makes for a type; no source spells them.
+AUTO = {"rec", "recOn", "casesOn", "brecOn", "below", "mk", "noConfusion", "inj", "injEq", "induct"}
+# A certificate's claim (docs/dev/CERTIFICATE.md), not a name of the proof.
+NOT_LEAN = {"B.bind"}
+
+
+def cited(line):
+    segs = line.split("`")
+    for i in range(1, len(segs) - 1, 2):
+        for m in CITE.finditer(segs[i]):
+            name = m.group(0).rstrip(".")
+            nxt = segs[i][m.end():m.end() + 1]
+            if nxt in ("*", "…", "/") or name.endswith("_") or name.endswith(".lean"):
+                continue
+            if name not in NOT_LEAN:
+                yield name
+
+
+def source_words():
+    """The words of each library's sources."""
+    words = {}
+    for lib in LIBS:
+        ws = set()
+        for f in [ROOT / "formal" / f"{lib}.lean", *sorted((ROOT / "formal" / lib).rglob("*.lean"))]:
+            if f.is_file():
+                ws.update(WORD.findall(f.read_text()))
+        words[lib] = ws
+    return words
+
+
+def lint_names():
+    words = source_words()
+    for f in row_files():
+        for i, line in enumerate(f.read_text().split("\n"), 1):
+            for name in cited(line):
+                lib, *parts = name.split(".")
+                for part in parts:
+                    if part and part not in words[lib] and part not in AUTO:
+                        die(f"{rel(f)}:{i}: `{name}` is no name of the proof: formal/{lib} has no `{part}` "
+                            "(a misspelling, or a theorem renamed since; formal/check.sh checks every "
+                            "cited name against the proof)")
 
 
 def die(msg):
@@ -121,6 +178,7 @@ def main():
             die("formal/RULES.md's change table is not what formal/rules/ says; "
                 "run tools/formal_rules.py --write")
     else:
+        lint_names()
         print(f"formal_rules.py: {len(row_files())} row file(s), {len(rows)} row(s) OK")
 
 

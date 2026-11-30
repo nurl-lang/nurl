@@ -167,4 +167,165 @@ syntax (name := formalGate) "#formal_gate" (" +here")? (ppSpace ident)+ : comman
   logInfo (s!"formal gate: {own.size} constants of {nmods} modules of [{rootsS}], and the " ++
     s!"{w.seen.size - own.size} they reach, rest on [{axiomsS}] only")
 
+/-! ## The documents (`#formal_docs`)
+
+`CLAIM.md`, `README.md`, `RULES.md` and the change rows cite the proof by
+name and quote two of its definitions. A citation is checked like the rest:
+
+* every name between backticks that starts with a library's name and a dot
+  (`A2.memory_safe`, `C.Elab`) is a constant of the proof, a namespace one of
+  its constants lies in, or a module. A name followed by `*`, `…` or `/`, or
+  ending in `_`, is a pattern or a path and is skipped;
+* every paragraph of a `lean` code block is, white space aside, text of the
+  proof's sources. A quoted definition that the source has since changed (an
+  argument added) fails here, where a reader would have been told the old one.
+
+Names without a library's prefix are not checked: `touch_seen` in running text
+is not told apart from a word. -/
+
+/-- May `c` be part of a name as the documents write one? -/
+def nameChar (c : Char) : Bool :=
+  c.isAlphanum || c == '_' || c == '\'' || c == '.' || c == '!' || c == '?'
+
+/-- The parts of a line between a pair of backticks. -/
+def codeSpans (line : String) : Array String := Id.run do
+  let segs := (line.splitOn "`").toArray
+  let mut out := #[]
+  for h : i in [0:segs.size] do
+    if i % 2 == 1 && i + 1 < segs.size then out := out.push segs[i]
+  return out
+
+/-- The names in `span` that start with one of `roots` and a dot. -/
+def namesIn (roots : Array Name) (span : String) : Array String := Id.run do
+  let cs := span.toList.toArray
+  let lean := ".lean".toList.toArray
+  let mut out := #[]
+  let mut i := 0
+  while i < cs.size do
+    let startOK := i == 0 || !(nameChar cs[i - 1]! || cs[i - 1]! == '/')
+    if startOK && cs[i]!.isAlpha then
+      let mut j := i
+      while j < cs.size && nameChar cs[j]! do j := j + 1
+      let next := cs[j]?
+      -- (a sentence's full stop is none of the name's)
+      let mut e := j
+      while e > i && cs[e - 1]! == '.' do e := e - 1
+      let tok := cs.extract i e
+      let rooted := roots.any fun r =>
+        let pre := (r.toString ++ ".").toList.toArray
+        pre.size < tok.size && tok.extract 0 pre.size == pre &&
+          (tok[pre.size]!.isAlpha || tok[pre.size]! == '_')
+      let pattern := next == some '*' || next == some '…' || next == some '/' || tok.back? == some '_' ||
+        (tok.size ≥ lean.size && tok.extract (tok.size - lean.size) tok.size == lean)
+      if rooted && !pattern then out := out.push (String.ofList tok.toList)
+      i := j
+    else
+      i := i + 1
+  return out
+
+/-- White space runs as one space, none at either end. -/
+def squeeze (s : String) : String := Id.run do
+  let mut acc := ""
+  let mut gap := false
+  for c in s.toList do
+    if c.isWhitespace then gap := true
+    else
+      if gap && !acc.isEmpty then acc := acc.push ' '
+      gap := false
+      acc := acc.push c
+  return acc
+
+/-- Every `.lean` file under `dir/<root>`, and `dir/<root>.lean`. -/
+partial def sourceFiles (dir : System.FilePath) (root : Name) : IO (Array System.FilePath) := do
+  let mut out := #[]
+  let top := dir / (root.toString ++ ".lean")
+  if ← top.pathExists then out := out.push top
+  let sub := dir / root.toString
+  if ← sub.isDir then
+    let rec go (d : System.FilePath) (acc : Array System.FilePath) : IO (Array System.FilePath) := do
+      let mut acc := acc
+      for e in ← d.readDir do
+        if ← e.path.isDir then acc ← go e.path acc
+        else if e.fileName.endsWith ".lean" then acc := acc.push e.path
+      return acc
+    out ← go sub out
+  return out
+
+syntax (name := formalDocs) "#formal_docs" (ppSpace ident)+ " in" (ppSpace str)+
+  (" except" (ppSpace ident)+)? : command
+
+@[command_elab formalDocs] def elabFormalDocs : CommandElab := fun stx => do
+  let roots := stx[1].getArgs.map (·.getId)
+  let paths := stx[3].getArgs.filterMap (·.isStrLit?)
+  let allowed : Array Name := if stx[4].isNone then #[] else stx[4][1].getArgs.map (·.getId)
+  let env ← getEnv
+  let mods := env.header.moduleNames
+  let dir : System.FilePath := (System.FilePath.mk (← getFileName)).parent.getD "."
+  -- the documents: a file, or every `.md` file of a directory
+  let mut docs : Array System.FilePath := #[]
+  for p in paths do
+    let f := dir / p
+    if ← f.isDir then
+      let es ← (f.readDir : IO _)
+      docs := docs ++ ((es.filter (·.fileName.endsWith ".md")).map (·.path)).qsort (·.toString < ·.toString)
+    else if ← f.pathExists then docs := docs.push f
+    else throwError "formal docs: there is no {f}"
+  -- the namespaces of the proof: every prefix of a constant under a library's name
+  let spaces : NameSet := env.constants.fold (init := {}) fun acc c _ =>
+    if roots.contains c.getRoot then Id.run do
+      let mut acc := acc
+      let mut p := c.getPrefix
+      while !p.isAnonymous && !acc.contains p do
+        acc := acc.insert p
+        p := p.getPrefix
+      return acc
+    else acc
+  -- the sources, white space squeezed
+  let mut src := ""
+  for r in roots do
+    for f in ← (sourceFiles dir r : IO _) do
+      src := src ++ squeeze (← IO.FS.readFile f) ++ " "
+  let mut nNames : Nat := 0
+  let mut nQuotes : Nat := 0
+  let mut badNames : Array String := #[]
+  let mut badQuotes : Array String := #[]
+  for d in docs do
+    let name := d.fileName.getD d.toString
+    let lines := ((← IO.FS.readFile d).splitOn "\n").toArray
+    let mut inLean := false
+    let mut para := ""
+    let mut paraLine := 0
+    for h : k in [0:lines.size] do
+      let line := lines[k]
+      let flat := squeeze line
+      let fence := flat.startsWith "```"
+      -- a `lean` block's paragraphs end at a blank line and at the block's end
+      if inLean && (fence || flat.isEmpty) then
+        let q := squeeze para
+        unless q.isEmpty do
+          nQuotes := nQuotes + 1
+          unless (src.splitOn q).length > 1 do
+            badQuotes := badQuotes.push s!"{name}:{paraLine}: {q.take 100}"
+        para := ""
+      if fence then
+        inLean := !inLean && flat.startsWith "```lean"
+      else if inLean then
+        if para.isEmpty then paraLine := k + 1
+        para := para ++ line ++ "\n"
+      else
+        for span in codeSpans line do
+          for tok in namesIn roots span do
+            nNames := nNames + 1
+            let n := tok.toName
+            unless env.contains n || spaces.contains n || mods.contains n || allowed.contains n do
+              badNames := badNames.push s!"{name}:{k + 1}: {tok}"
+  let nl := "\n  "
+  unless badNames.isEmpty do
+    let listed := nl.intercalate badNames.toList
+    throwError "formal docs: {badNames.size} name(s) the documents cite are no constant, namespace or module of the proof (a theorem renamed since, or a misspelling):{nl}{listed}"
+  unless badQuotes.isEmpty do
+    let listed := nl.intercalate badQuotes.toList
+    throwError "formal docs: {badQuotes.size} paragraph(s) of `lean` code blocks are not text of the proof's sources, white space aside (a definition changed since it was quoted):{nl}{listed}"
+  logInfo s!"formal docs: {nNames} names cited in {docs.size} documents are the proof's, and {nQuotes} quoted declarations are its sources' text"
+
 end Gate
