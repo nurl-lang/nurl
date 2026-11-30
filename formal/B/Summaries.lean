@@ -14,9 +14,8 @@ public import B.Channel
 # B10: Library-boundary summary refinements (AGORA-1014 / certify M3)
 
 Every standard-library function that `nurl-cert`'s translator (`tolean.nu`)
-and kernel elaborator (`C.Elab`) turn into an A2/A3 construct — or classify
-as a read-only runtime call in conditional stubs — is a trust boundary of a
-certificate.
+and kernel elaborator (`C.Elab`) turn into an A2/A3 construct is a trust
+boundary of a certificate.
 
 This file:
 1. States, for each of the 22 modeled standard-library operations, a
@@ -63,16 +62,16 @@ This file:
      `string_push_str`, `string_free`;
    * Channel (6): `chan_new__`, `Channel_share__`, `chan_send__`,
      `chan_recv__`, `chan_try_recv__`, `chan_close__`.
-2. Publishes the machine-readable `B.summaryTable` covering every intrinsic
-   and read-only runtime summary in `C.Elab` (9 `proved`, 13 `model`,
-   18 `assumed`).
+2. Publishes the machine-readable `B.summaryTable` covering every library
+   call of `C.Elab`'s subset, the runtime's read-only calls among them
+   (9 `proved`, 13 `model`, 24 `assumed`).
    `formal/Check.lean` proves by kernel reduction that every entry in
-   `C.Elab.intrinsicExact`, `C.Elab.intrinsicPrefix`, and
-   `C.Elab.stubExtraNonThru` has a row in `B.summaryTable`, so adding a new
-   trusted library summary without a row fails `formal/check.sh`; and it
-   checks, on the table's own term, that a `proved` row's theorem is the
-   proof the row holds and that the form the row shows is the form the
-   refinement is about.
+   `C.Elab.intrinsicExact` and `C.Elab.intrinsicPrefix` has a row in
+   `B.summaryTable` and every row is one of them, so adding a new trusted
+   library summary without a row fails `formal/check.sh`; and it checks, on
+   the table's own term, that a `proved` row's theorem is the proof the row
+   holds and that the form the row shows is the form the refinement is
+   about.
 -/
 
 namespace B
@@ -1015,7 +1014,7 @@ structure SummaryRow where
   backing : Backing status
 
 /-- Every standard-library function that `tolean.nu` / `C.Elab` translates as
-    an A2/A3 construct or classifies as a read-only runtime call in stubs. -/
+    an A2/A3 construct (the runtime's read-only calls among them, AGORA-1059). -/
 def summaryTable : List SummaryRow := [
   -- Vec (7 proved; `vec_reserve__` and `vec_shrink_to_fit__` are model)
   ⟨"vec_new__", true, "(.letv x (.new T) rest)", "B.vec_new_refines", .proved,
@@ -1065,7 +1064,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/std/channel.nu: non-blocking receive, pops front or .nothing", .model⟩,
   ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .model,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values", .model⟩,
-  -- Runtime & OS primitives (18 assumed)
+  -- Runtime & OS primitives (24 assumed)
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,
     "C runtime / OS thread spawn (stdlib/runtime.c)", .assumed⟩,
   ⟨"thread_join", false, "(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))", "—", .assumed,
@@ -1078,30 +1077,42 @@ def summaryTable : List SummaryRow := [
     "C runtime fresh string concatenation (stdlib/runtime.c)", .assumed⟩,
   ⟨"nurl_str_len", false, "(.letv x (.expr (.slen/.len a)) rest)", "—", .assumed,
     "C runtime read-only strlen (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_print", false, "stub read-only (non-thru)", "—", .assumed,
+  ⟨"nurl_print", false, "(.letv _ (.expr (.var/.len/.slen a)) rest)", "—", .assumed,
     "C runtime read-only stdout write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_print_int", false, "stub read-only (non-thru)", "—", .assumed,
+  ⟨"nurl_print_int", false, "(.letv _ (.expr a) rest)", "—", .assumed,
     "C runtime scalar stdout write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_eprint", false, "stub read-only (non-thru)", "—", .assumed,
+  ⟨"nurl_eprint", false, "(.letv _ (.expr (.var/.len/.slen a)) rest)", "—", .assumed,
     "C runtime read-only stderr write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_eprintln", false, "stub read-only (non-thru)", "—", .assumed,
+  ⟨"nurl_eprintln", false, "(.letv _ (.expr (.var/.len/.slen a)) rest)", "—", .assumed,
     "C runtime read-only stderr write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_free_count", false, "stub read-only (non-thru)", "—", .assumed,
+  ⟨"nurl_eprint_int", false, "(.letv _ (.expr a) rest)", "—", .assumed,
+    "C runtime scalar stderr write (stdlib/runtime.c)", .assumed⟩,
+  ⟨"nurl_eprintln_int", false, "(.letv _ (.expr a) rest)", "—", .assumed,
+    "C runtime scalar stderr write (stdlib/runtime.c)", .assumed⟩,
+  ⟨"nurl_free_count", false, "(.letv x (.expr .any) rest)", "—", .assumed,
     "C runtime counter read (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_alloc_count", false, "stub read-only (non-thru)", "—", .assumed,
+  ⟨"nurl_alloc_count", false, "(.letv x (.expr .any) rest)", "—", .assumed,
     "C runtime counter read (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_eq", false, "stub read-only (non-thru)", "—", .assumed,
-    "C runtime read-only string compare (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_cmp", false, "stub read-only (non-thru)", "—", .assumed,
-    "C runtime read-only string compare (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_starts", false, "stub read-only (non-thru)", "—", .assumed,
-    "C runtime read-only prefix check (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_ends", false, "stub read-only (non-thru)", "—", .assumed,
-    "C runtime read-only suffix check (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_find", false, "stub read-only (non-thru)", "—", .assumed,
-    "C runtime read-only substring search (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_to_int", false, "stub read-only (non-thru)", "—", .assumed,
-    "C runtime read-only integer parse (stdlib/runtime.c)", .assumed⟩
+  ⟨"nurl_str_eq", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
+    "stdlib/core/string.nu over libc strcmp: read-only string compare", .assumed⟩,
+  ⟨"nurl_str_cmp", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
+    "stdlib/core/string.nu over libc strcmp: read-only string compare", .assumed⟩,
+  ⟨"nurl_str_starts", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
+    "stdlib/core/string.nu over libc strncmp: read-only prefix check", .assumed⟩,
+  ⟨"nurl_str_ends", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
+    "stdlib/core/string.nu over libc strlen/strcmp: read-only suffix check", .assumed⟩,
+  ⟨"nurl_str_find", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
+    "stdlib/core/string.nu over libc strstr: read-only substring search", .assumed⟩,
+  ⟨"nurl_str_to_int", false, "(.letv x (.expr .any) rest) [reads its arg]", "—", .assumed,
+    "stdlib/core/string.nu over libc atoll: read-only integer parse; premise: the target's atoll returns for every NUL-terminated text (ISO C leaves a value out of range undefined; glibc, musl and the Windows CRT saturate, the unikernel's nolibc wraps)", .assumed⟩,
+  ⟨"nurl_str_int", false, "(.letv x (.new .int) rest) [reads its number]", "—", .assumed,
+    "C runtime fresh decimal text of a number (stdlib/runtime.c)", .assumed⟩,
+  ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest) [reads its three args]", "—", .assumed,
+    "stdlib/core/string.nu over the C runtime: fresh string concatenation", .assumed⟩,
+  ⟨"nurl_str_cat4", false, "(.letv x (.new .int) rest) [reads its four args]", "—", .assumed,
+    "stdlib/core/string.nu over the C runtime: fresh string concatenation", .assumed⟩,
+  ⟨"nurl_strdup", false, "(.letv x (.new .int) rest) [reads its arg]", "—", .assumed,
+    "C runtime fresh copy of a NUL-terminated text (stdlib/runtime.c)", .assumed⟩
 ]
 
 end B

@@ -92,7 +92,7 @@ formal/
                    C14: a threaded program's, C/Cert3.lean;
                    C16: which functions a program's runs can enter, N.cap, C/Caps.lean,
                    C/Caps3.lean, on A2/Reach.lean and A3/Reach.lean)
-  B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`, B10: the library-boundary summary table `B/Summaries.lean` + generated `B/SUMMARIES.md`: 9 rows that hold a refinement to the A2 step (`B.Refines`, `B/Sim.lean`), 13 with a model whose refinement is not stated yet, 18 assumed; AGORA-1072)
+  B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`, B10: the library-boundary summary table `B/Summaries.lean` + generated `B/SUMMARIES.md`: 9 rows that hold a refinement to the A2 step (`B.Refines`, `B/Sim.lean`), 13 with a model whose refinement is not stated yet, 24 assumed; AGORA-1072)
   D.lean, D/       phase D: LLVM drop-path validation (D2: `D/Drops.lean` single-path model; D3: `D/Path.lean` CFG + panic-journal + read/sink/borrow checker `D.checkCFGs_sound`; D4: `D/Tie.lean` per-operation lemmas relating the path model to A2's frame/scope-end/panic semantics)
   check.sh         builds the proof and checks it is complete: the kernel replays every
                    declaration, and the gate asks Lean which axioms the proof rests on
@@ -363,178 +363,176 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 62 | 36 | 26 | 0 | 0 |
+| 68 | 39 | 29 | 0 | 0 |
 
 | own functions | proved | validated | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|
-| by count (105) | 59 (56.2 %) | 0 (0.0 %) | 46 (43.8 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) |
-| by lines (564) | 332 (58.9 %) | 0 (0.0 %) | 232 (41.1 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) |
+| by count (115) | 64 (55.7 %) | 0 (0.0 %) | 51 (44.3 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) |
+| by lines (628) | 374 (59.6 %) | 0 (0.0 %) | 254 (40.4 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) |
 
 ### holes
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 4245 | 301 | 274 | 3670 | 0 |
+| 4252 | 722 | 359 | 3156 | 15 |
 
 | own functions | proved | validated | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|
-| by count (13517) | 508 (3.8 %) | 0 (0.0 %) | 599 (4.4 %) | 3501 (25.9 %) | 8909 (65.9 %) | 0 (0.0 %) |
-| by lines (64227) | 2069 (3.2 %) | 0 (0.0 %) | 2534 (3.9 %) | 13298 (20.7 %) | 46326 (72.1 %) | 0 (0.0 %) |
+| by count (13529) | 1173 (8.7 %) | 0 (0.0 %) | 781 (5.8 %) | 2815 (20.8 %) | 8736 (64.6 %) | 24 (0.2 %) |
+| by lines (64318) | 4752 (7.4 %) | 0 (0.0 %) | 3140 (4.9 %) | 10879 (16.9 %) | 45425 (70.6 %) | 122 (0.2 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
 | 612 | 3322 | `type %Rc__Vec__u8: a raw string held in a struct field` | `box_of_a_drop_value_released_after_the_last_read_of_a_view_runs_clean.cert drop__H` |
-| 476 | 2587 | `type %W: a raw string held in a struct field` | `adv_index_panic_in_library.cert fill` |
-| 454 | 989 | `a result aliasing parameter 0` | `arc_payload_clone_then_repointed_at_an_accessor_lend_below.cert vof` |
-| 442 | 1499 | `a result owned or lent per call` | `arm_block_call_lend_returned.cert pick` |
-| 416 | 3252 | `vec_at of a non-scalar element` | `alias_of_a_struct_field_handed_to_an_element_grower_view_through_the_path.cert top` |
+| 491 | 1672 | `a result owned or lent per call` | `arm_block_call_lend_returned.cert pick` |
+| 480 | 2636 | `type %W: a raw string held in a struct field` | `adv_index_panic_in_library.cert fill` |
+| 462 | 1010 | `a result aliasing parameter 0` | `arc_payload_clone_then_repointed_at_an_accessor_lend_below.cert vof` |
+| 422 | 3300 | `vec_at of a non-scalar element` | `alias_of_a_struct_field_handed_to_an_element_grower_view_through_the_path.cert top` |
 | 340 | 892 | `type %{ i64*, i64 }` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert slice_arm` |
 | 309 | 1058 | `a destructor value handed back` | `arc_temporary_handed_back_or_replaced_runs_clean.cert mk` |
-| 198 | 1639 | `an owner bound before its value` | `arm_assign_block_call_lend.cert main` |
+| 201 | 1660 | `an owner bound before its value` | `arm_assign_block_call_lend.cert main` |
 | 194 | 1522 | `type %Arc__App: a raw string held in a struct field` | `arc_payload_changed_by_a_closure_parameter_called_on_it_is_refused.cert apply` |
-| 180 | 1034 | `type %E` | `arm_ending_in_a_lend_of_an_outer_binding_releases_its_locals.cert match` |
-| 166 | 512 | `a closure inside a value (…)` | `arc_payload_handed_to_a_function_value_read_out_of_a_struct_that_grows_it.cert with` |
-| 142 | 735 | `a destructor value a call hands back` | `binding_moved_into_a_literal_whose_later_field_panics_is_dropped_runs_clean.cert flat` |
+| 175 | 1002 | `type %E` | `binding_payload_enum_literal_to_a_borrower.cert show` |
+| 169 | 517 | `a closure inside a value (…)` | `arc_payload_handed_to_a_function_value_read_out_of_a_struct_that_grows_it.cert with` |
+| 144 | 746 | `a destructor value a call hands back` | `binding_moved_into_a_literal_whose_later_field_panics_is_dropped_runs_clean.cert flat` |
 | 140 | 1328 | `call of slice_at__u8, not in the program` | `adv_double_forwarder.cert main` |
-| 129 | 284 | `a result aliasing parameter 0 1` | `borrowing_option_bound_by_colon_grown_through_its_payload_while_its_source_is_viewed.cert pick` |
+| 130 | 286 | `a result aliasing parameter 0 1` | `borrowing_option_bound_by_colon_grown_through_its_payload_while_its_source_is_viewed.cert pick` |
 | 127 | 654 | `type %Tok` | `callee_handing_back_a_dup_of_a_bound_element_runs_clean.cert show` |
 | 125 | 521 | `a capture of type { i1, %String }` | `borrowing_slot_capture_lent_a_closure_local_runs_clean.cert __closure_1` |
 | 124 | 775 | `a raw string held in a struct field` | `bare_view_of_a_loop_elements_storage_or_held_view_kept_while_the_container_grows_runs_clean.cert pick` |
-| 119 | 691 | `a field as an argument (…)` | `another_value_of_the_receivers_type_taken_apart_in_its_destructor.cert drop__Holder` |
+| 120 | 698 | `a field as an argument (…)` | `another_value_of_the_receivers_type_taken_apart_in_its_destructor.cert drop__Holder` |
+| 117 | 579 | `type %` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert block_arg` |
+| 110 | 415 | `the place vN/buf where a variable is needed` | `bound_closure_handed_back_reached_its_frame.cert drop__Res` |
 | 106 | 409 | `a closure bound from another binding` | `block_ending_in_a_call_bound_run_by_the_caller.cert mk2` |
 | 104 | 247 | `a destructor value as a sink or inout parameter` | `bound_closure_handed_back_reached_its_frame.cert eat` |
-| 93 | 334 | `type %String, %E` | `block_join_tail_try_arm.cert getr` |
-| 88 | 407 | `type %` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert block_arg` |
-| 82 | 340 | `the place vN/buf where a variable is needed` | `bound_closure_handed_back_reached_its_frame.cert drop__Res` |
-| 75 | 205 | `type %i1, %PanicInfo` | `argument_temporary_leaked_by_a_panic.cert main` |
+| 95 | 362 | `a result literal` | `block_join_tail_try_arm.cert getr` |
 | 68 | 382 | `type %V: a raw string held in a struct field` | `arc_of_views_field_returned_in_an_option.cert answer` |
-| 3600 | 20708 | 550 other reasons | |
+| 63 | 309 | `a borrowed result of type %Vec__str` | `clone_of_a_vec_of_views_lent_by_a_call.cert mkv` |
+| 3308 | 19123 | 533 other reasons | |
 
-204 of the 4449 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): aliased_and_underscore_named_structs_as_type_arguments_holding_an_rc_captured_by_a_thread, arc_of_a_library_handle_on_two_threads, arc_of_an_optional_rc_dropped_by_the_receiving_thread, arc_payload_bufreader_read_through_a_by_value_helper, arcweak_of_an_arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, bare_variant_with_payload, borrowed_response_body_read_after_its_vec, box_ptr_field_copied, buffered_reader_state_built_by_hand, bytes_range_cc_past_its_vector, cast_int_to_string, chacha20_scalar_kernel_given_a_range_past_its_data, closure_handed_on_to_par_map_index_changing_its_capture_is_refused, closure_in_an_arc_captures_a_library_handle, closure_in_an_enum_payload_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_nested_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_an_option_field_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_literal_kept_in_an_arc_grows_its_env and 184 more.
+204 of the 4456 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): aliased_and_underscore_named_structs_as_type_arguments_holding_an_rc_captured_by_a_thread, arc_of_a_library_handle_on_two_threads, arc_of_an_optional_rc_dropped_by_the_receiving_thread, arc_payload_bufreader_read_through_a_by_value_helper, arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, arcweak_of_an_arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, bare_variant_with_payload, borrowed_response_body_read_after_its_vec, box_ptr_field_copied, buffered_reader_state_built_by_hand, bytes_range_cc_past_its_vector, cast_int_to_string, chacha20_scalar_kernel_given_a_range_past_its_data, closure_handed_on_to_par_map_index_changing_its_capture_is_refused, closure_in_a_nested_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_literal_kept_in_an_arc_grows_its_env, closure_in_an_arc_captures_a_library_handle, closure_in_an_enum_payload_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_an_option_field_in_a_vec_in_an_arc_run_by_threads_is_refused and 184 more.
 
 ### examples
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 65 | 0 | 0 | 65 | 0 |
+| 65 | 7 | 0 | 58 | 0 |
 
 | own functions | proved | validated | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|
-| by count (430) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 77 (17.9 %) | 353 (82.1 %) | 0 (0.0 %) |
-| by lines (7721) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 526 (6.8 %) | 7195 (93.2 %) | 0 (0.0 %) |
+| by count (430) | 12 (2.8 %) | 0 (0.0 %) | 0 (0.0 %) | 85 (19.8 %) | 333 (77.4 %) | 0 (0.0 %) |
+| by lines (7721) | 80 (1.0 %) | 0 (0.0 %) | 0 (0.0 %) | 650 (8.4 %) | 6991 (90.5 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
-| 41 | 986 | `type %Json` | `claude_agent.cert one_string_schema` |
+| 58 | 1579 | `type %Json` | `claude_agent.cert one_string_schema` |
 | 32 | 348 | `type %Rc__HttpAppImpl: a raw string held in a struct field` | `h3_server.cert HttpApp_share` |
-| 29 | 399 | `call of nurl_print, not in the program` | `calculator.cert print_result` |
+| 15 | 399 | `type %Shared__TcpConnImpl: a raw string held in a struct field` | `distributed_map.cert run_worker` |
 | 14 | 132 | `type %Expr` | `calculator.cert eval` |
-| 14 | 215 | `type %Json, %JiraErr` | `jira_manager.cert jira_get_issue` |
 | 13 | 425 | `type %i64*` | `audio_sparcles2.cert fade_frame` |
 | 12 | 91 | `a raw string held in a struct field` | `chaotic-showcase.cert ps_new` |
 | 9 | 170 | `closure type { i1 (…)*, i8* }: a raw string argument or result` | `dict_coder.cert make_eq` |
 | 9 | 781 | `type %RawBlock, with a destructor A2's translation does not see` | `audio_sparcles2.cert main` |
-| 8 | 133 | `type %Shared__TcpConnImpl: a raw string held in a struct field` | `h2c_server.cert serve_one` |
+| 8 | 183 | `type %Shared__TcpListenerImpl: a raw string held in a struct field` | `async_http_server.cert main` |
+| 6 | 110 | `call of env_arg, not in the program` | `cluster_rpc.cert main` |
+| 6 | 79 | `call of string_push_char, not in the program` | `dchannel.cert print_kv` |
+| 6 | 167 | `type %Shared__RegexImpl: a raw string held in a struct field` | `find.cert __closure_5` |
 | 5 | 129 | `closure type { i64 (…)*, i8* }: a raw string argument or result` | `dict_coder.cert make_hash` |
-| 5 | 193 | `type %RelayClient, %NetErr` | `distributed_map.cert run_worker` |
-| 5 | 135 | `type %Shared__RegexImpl: a raw string held in a struct field` | `find.cert __closure_5` |
-| 5 | 113 | `type %TcpListener, %NetErr` | `async_http_server.cert main` |
+| 4 | 41 | `a result copying a view an argument holds` | `jira_manager.cert jira_err_name` |
 | 4 | 30 | `call of response_text, not in the program` | `async_http_server.cert health_handler` |
+| 4 | 73 | `type %Shared__SwimNodeImpl, with a destructor A2's translation does not see` | `swim.cert print_view` |
 | 4 | 56 | `type %Stack__f64, with a destructor A2's translation does not see` | `chaotic-aggressor.cert vm_run` |
 | 4 | 74 | `type %{ i64*, i64 }` | `enigma.cert x__P` |
-| 3 | 21 | `a result copying a view an argument holds` | `nat.cert kind_name` |
 | 3 | 26 | `a result owned or lent per call` | `claude_agent.cert truncate_for_model` |
-| 3 | 23 | `call of nurl_str_eq, not in the program` | `claude_agent.cert is_known_tool` |
-| 3 | 72 | `call of nurl_str_to_int, not in the program` | `cluster_rpc.cert main` |
+| 3 | 28 | `an owner bound before its value` | `math_basic.cert pb` |
+| 3 | 93 | `call of parse_err_msg, not in the program` | `json_basic.cert show_err` |
 | 3 | 27 | `closure type { { %HttpResponse (…)*, i8* } (…)*, i8* }: a nested or pointer type` | `h3_server.cert __httpapp_banner__fp81` |
 | 3 | 13 | `store to c` | `primordial.cert rand_next` |
-| 3 | 31 | `type %JiraErr` | `jira_manager.cert jira_err_name` |
-| 3 | 138 | `type %Response, %HttpErr` | `http_basic.cert main` |
-| 116 | 2434 | 81 other reasons | |
+| 3 | 138 | `type %Shared__HpResult: a raw string held in a struct field` | `http_basic.cert main` |
+| 3 | 91 | `type %Shared__RouteImpl: a raw string held in a struct field` | `async_http_server.cert __closure_23` |
+| 99 | 1708 | 71 other reasons | |
 
 ### tests
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 1137 | 45 | 9 | 1083 | 0 |
+| 1138 | 202 | 24 | 896 | 16 |
 
 | own functions | proved | validated | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|
-| by count (8590) | 95 (1.1 %) | 0 (0.0 %) | 21 (0.2 %) | 1905 (22.2 %) | 6568 (76.5 %) | 1 (0.0 %) |
-| by lines (102325) | 584 (0.6 %) | 0 (0.0 %) | 160 (0.2 %) | 11882 (11.6 %) | 89687 (87.6 %) | 12 (0.0 %) |
+| by count (8597) | 455 (5.3 %) | 0 (0.0 %) | 74 (0.9 %) | 1590 (18.5 %) | 6092 (70.9 %) | 386 (4.5 %) |
+| by lines (102409) | 3248 (3.2 %) | 0 (0.0 %) | 557 (0.5 %) | 9372 (9.2 %) | 85398 (83.4 %) | 3834 (3.7 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
-| 593 | 7874 | `call of nurl_print, not in the program` | `aes_gcm_vectors.cert check` |
-| 222 | 2768 | `type %Value` | `dst_flagship.cert val_is_null` |
+| 228 | 2986 | `type %Value` | `dst_flagship.cert val_is_null` |
 | 191 | 2089 | `type %Rc__HttpAppImpl: a raw string held in a struct field` | `dst_flagship.cert HttpApp_share` |
-| 153 | 4001 | `type %Json` | `anthropic_tools.cert pr_json` |
+| 185 | 1731 | `an owner bound before its value` | `agg_join_return_slots.cert pick_o` |
+| 175 | 4866 | `type %Json` | `anthropic_basic.cert main` |
+| 136 | 1068 | `a result owned or lent per call` | `agg_join_return_slots.cert pick_s` |
 | 112 | 1780 | `type %Arc__WalImpl: a raw string held in a struct field` | `dst_flagship.cert Wal_share` |
-| 106 | 990 | `a closure inside a value (…)` | `closure_beside_view_stored_through_borrow.cert main` |
-| 102 | 1044 | `type %Arc__DbImpl: a raw string held in a struct field` | `dst_flagship.cert Db_share` |
+| 111 | 2870 | `type %Shared__TcpListenerImpl: a raw string held in a struct field` | `async_http_server.cert run_async_http_test` |
+| 107 | 992 | `a closure inside a value (…)` | `closure_beside_view_stored_through_borrow.cert main` |
+| 104 | 1110 | `type %Arc__DbImpl: a raw string held in a struct field` | `dst_flagship.cert Db_share` |
 | 93 | 1105 | `type %Shared__AtomicCell: a raw string held in a struct field` | `atomic_basic.cert cas_inc` |
-| 90 | 432 | `a result owned or lent per call` | `agg_join_return_slots.cert pick_s` |
-| 73 | 911 | `a raw string held in a struct field` | `alias_field_names.cert fl__name` |
-| 73 | 1518 | `type %Shared__TcpConnImpl: a raw string held in a struct field` | `dst_flagship.cert line_reader` |
-| 73 | 1344 | `type %u8*` | `big_string_literal.cert main` |
-| 71 | 1284 | `rvalue payload` | `anthropic_stream.cert main` |
-| 67 | 808 | `store to c` | `arm_join_verdict_drop.cert drop__DH` |
-| 66 | 271 | `a destructor value handed back` | `arm_local_call_lend_ok.cert mkw` |
+| 91 | 1912 | `rvalue payload` | `aes_gcm_vectors.cert main` |
+| 87 | 1701 | `type %Shared__TcpConnImpl: a raw string held in a struct field` | `dst_flagship.cert line_reader` |
+| 83 | 2328 | `type %u8*` | `arm_join_verdict_drop.cert consumed` |
+| 74 | 918 | `a raw string held in a struct field` | `alias_field_names.cert fl__name` |
+| 72 | 848 | `store to c` | `arm_join_verdict_drop.cert drop__DH` |
+| 67 | 276 | `a destructor value handed back` | `arm_join_verdict_drop.cert open` |
 | 63 | 371 | `a closure parameter taken sink or inout` | `block_after_cond.cert __closure_1` |
-| 60 | 552 | `an owner bound before its value` | `agg_join_return_slots.cert pick_o` |
-| 59 | 452 | `a destructor value a call hands back` | `arm_local_call_lend_ok.cert main` |
-| 59 | 222 | `call of nurl_free_count, not in the program` | `arc_weak_frozen.cert live` |
-| 58 | 530 | `type %E` | `call_answers_per_call_ok.cert pick_enum` |
+| 62 | 466 | `a destructor value a call hands back` | `arm_local_call_lend_ok.cert main` |
+| 60 | 934 | `type %Shared__ProcChildImpl: a raw string held in a struct field` | `async_http_server_tls.cert py_client_spawn` |
+| 57 | 776 | `raw text assigned from another binding` | `alias_join_nested.cert pick` |
 | 56 | 141 | `a result aliasing parameter 0` | `arm_local_call_lend_ok.cert gets` |
-| 56 | 489 | `type %i1, %PanicInfo` | `bigint_div.cert run` |
-| 56 | 1173 | `type %u8, %ParseErr` | `aes_gcm_vectors.cert hx` |
-| 54 | 643 | `raw text assigned from another binding` | `alias_join_nested.cert pick` |
+| 56 | 482 | `type %E` | `call_answers_per_call_ok.cert pick_enum` |
 | 54 | 518 | `type %Locked__HttpClientImpl, with a destructor A2's translation does not see` | `dst_flagship.cert HttpClient_share` |
-| 3908 | 56377 | 839 other reasons | |
+| 53 | 393 | `a result copying a view an argument holds` | `assign_owned_rhs_shapes.cert pick` |
+| 52 | 739 | `type %{ i64*, i64 }` | `alias_field_names.cert fl__len` |
+| 3663 | 51998 | 847 other reasons | |
 
-3 of the 1140 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
+3 of the 1141 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
 
 ### packages
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 28 | 0 | 0 | 28 | 0 |
+| 49 | 1 | 0 | 45 | 3 |
 
 | own functions | proved | validated | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|
-| by count (3970) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 875 (22.0 %) | 3095 (78.0 %) | 0 (0.0 %) |
-| by lines (75153) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 9336 (12.4 %) | 65817 (87.6 %) | 0 (0.0 %) |
+| by count (17490) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 2710 (15.5 %) | 13665 (78.1 %) | 1114 (6.4 %) |
+| by lines (446553) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 103332 (23.1 %) | 327714 (73.4 %) | 15503 (3.5 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
-| 137 | 4045 | `type %InterpImpl, holding a value of a destructor type (…)` | `nwasm.cert __ctx_take__fp15` |
-| 111 | 3092 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
-| 111 | 1384 | `type %Value` | `nurldb.cert val_is_null` |
-| 97 | 2702 | `call of slice_byte, not in the program` | `audio.cert __wpush_tag__fp11` |
-| 96 | 1718 | `rvalue payload` | `arima.cert _ar_at` |
-| 95 | 4465 | `a raw string held in a struct field` | `gpu.cert gpu_host_ptr` |
-| 92 | 1939 | `call of string_push_char, not in the program` | `benchmark.cert __pad_right__fp7` |
-| 76 | 1970 | `type %Json` | `arima.cert _ar_jarr` |
-| 70 | 1125 | `a field as an argument (…)` | `arima.cert __ar_loglik_ml__fp15` |
-| 57 | 1079 | `store to c` | `gpu.cert cuda_init` |
-| 56 | 890 | `type %Arc__WalImpl: a raw string held in a struct field` | `nurldb.cert Wal_share` |
-| 53 | 553 | `type %Arc__DbImpl: a raw string held in a struct field` | `nurldb.cert Db_share` |
-| 46 | 776 | `type %Shared__FileImpl, with a destructor A2's translation does not see` | `gguf.cert __gws_kv_u32_in__fp17` |
-| 44 | 588 | `type %Arc__GcovObjImpl: a raw string held in a struct field` | `nurl-cov.cert GcovObj_share` |
-| 43 | 419 | `type %Shared__LockedImpl__ArimaModelImpl, with a destructor A2's translation does not see` | `arima.cert ArimaModel_share` |
-| 42 | 324 | `a closure parameter taken sink or inout` | `nurl-cert.cert __closure_lit__fp23` |
-| 38 | 2437 | `type %String, %IoErr` | `arima.cert read_series` |
-| 37 | 519 | `call of nurl_print, not in the program` | `audio.cert __say__fp19` |
-| 37 | 557 | `call of nurl_str_eq, not in the program` | `benchmark.cert __bench_selected__fp21` |
-| 35 | 1155 | `type %Box__NameBuf: a raw string held in a struct field` | `nwasm.cert __mod_err__fp10` |
-| 29 | 976 | `call of slice_put__f64, not in the program` | `arima.cert __ar_vec_copy__fp15` |
-| 29 | 193 | `type %Arc__SstFilter: a raw string held in a struct field` | `lsmdb.cert SstReader_share` |
-| 29 | 232 | `type %Rc__SstCursorImpl: a raw string held in a struct field` | `lsmdb.cert SstCursor_share` |
-| 29 | 513 | `type %u8*` | `gpu.cert cuda_device_name` |
-| 27 | 822 | `call of vec_set__i64, not in the program` | `benchmark.cert __closure_5` |
-| 1579 | 31344 | 419 other reasons | |
-
-21 of the 49 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): agora, anomaly, embed, f5tts, lingbot-map, map-anything, mermaid-server, nurllama, nurl-mcp, objdet, onnx, pctiles, pki-server, ply, psql, redis, registry, swarm-mcp, whisper, yoloe-demo and 1 more.
+| 946 | 27864 | `type %Json` | `agora.cert _gh_s` |
+| 907 | 18730 | `type %Arc__GkMemImpl, with a destructor A2's translation does not see` | `anomaly.cert GkMem_share` |
+| 670 | 20200 | `type %Arc__GkInfo: a raw string held in a struct field` | `anomaly.cert GpuKit_share` |
+| 432 | 11184 | `call of slice_byte, not in the program` | `agora.cert _ag_tags_norm` |
+| 357 | 7329 | `rvalue payload` | `agora.cert __cli_detect_color__fp17` |
+| 342 | 8845 | `call of string_push_char, not in the program` | `agora.cert __cli_flag_names__fp17` |
+| 294 | 11945 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `anomaly.cert __gkc_lookup__fp36` |
+| 283 | 9045 | `type %Arc__GpuResImpl, with a destructor A2's translation does not see` | `anomaly.cert GpuRes_share` |
+| 270 | 8095 | `type %InterpImpl, holding a value of a destructor type (…)` | `nwasm.cert __ctx_take__fp15` |
+| 267 | 7375 | `type %u8*` | `anomaly.cert cuda_device_name` |
+| 244 | 7588 | `a result owned or lent per call` | `agora.cert ag_project_norm` |
+| 238 | 4370 | `type %Arc__GpuCtxImpl: a raw string held in a struct field` | `anomaly.cert GpuCtx_share` |
+| 226 | 2991 | `type %Value` | `nurldb.cert val_is_null` |
+| 207 | 4353 | `a field as an argument (…)` | `agora.cert http_client_header` |
+| 206 | 5596 | `type %AgStore, with a destructor A2's translation does not see` | `agora.cert _ag_conn` |
+| 199 | 5739 | `type %Shared__LockedImpl__ArimaModelImpl, with a destructor A2's translation does not see` | `anomaly.cert ArimaModel_share` |
+| 180 | 4757 | `type %Database, with a destructor A2's translation does not see` | `agora.cert ag_store_open` |
+| 154 | 6543 | `a raw string held in a struct field` | `anomaly.cert gpu_host_ptr` |
+| 148 | 3674 | `call of string_new, not in the program` | `agora.cert ag_caller_anon` |
+| 144 | 3761 | `type %Rc__HttpAppImpl: a raw string held in a struct field` | `agora.cert HttpApp_share` |
+| 133 | 2510 | `type %Rc__CliImpl: a raw string held in a struct field` | `agora.cert Cli_share` |
+| 120 | 5256 | `call of string_push_int, not in the program` | `agora.cert __ag_age__fp97` |
+| 116 | 1535 | `type %Arc__DbImpl: a raw string held in a struct field` | `nurldb.cert Db_share` |
+| 114 | 1733 | `store to c` | `agora.cert ag_wait_cap_set` |
+| 112 | 59 | `call of eq_string, not in the program` | `anomaly.cert __closure_19` |
+| 6356 | 136637 | 705 other reasons | |
 
 Certified on Linux.
 <!-- coverage:end -->

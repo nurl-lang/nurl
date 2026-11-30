@@ -7,8 +7,7 @@ Development tooling (not on any end-user path):
     gate, formal/Check.lean's `#formal_gate`, checks the axioms of every constant of the
     proof, and that each such name is a theorem);
   * scans tools/ncore/certify/*.nu and examples/**/*.nu with `nurlc --emit-core` to count
-    how many programs use each library summary row, and fails if any intrinsic/stub-read-only
-    library call used in a corpus program has no row in B.summaryTable;
+    how many programs use each library summary row;
   * writes formal/B/SUMMARIES.md (or with --check verifies it is up to date).
 """
 from __future__ import annotations
@@ -182,7 +181,6 @@ def scan_corpus(paths: list[str], nurlc: str, rows: list[Row]) -> tuple[int, int
     ok = 0
     total = 0
     unmatched_intrinsics: list[tuple[str, str]] = []
-    # Known intrinsic/stub-read-only prefixes/names from C.Elab (sanity check against corpus)
     for p in sorted(paths):
         total += 1
         res = subprocess.run([nurlc, "--emit-core", p], env=env, capture_output=True, text=True)
@@ -243,12 +241,13 @@ def render_md(
         f"certify corpus ({cert_ok}/{cert_total} programs) + `examples/` ({ex_ok}/{ex_total} programs).",
         "Do not edit by hand; CI checks this file with `python3 tools/cert_summaries.py --check`,",
         "and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic",
-        "and read-only stub runtime function in `C.Elab` has a row in `B.summaryTable`.",
+        "of `C.Elab` (the runtime's read-only calls among them) has a row in `B.summaryTable`, and",
+        "that every row names one.",
         "",
         f"- **Rows**: {len(rows)} total — **{proved_n} `proved`**, **{model_n} `model`**, **{assumed_n} `assumed`**.",
         "- **`proved`**: the row holds a refinement (`B.Refines`; the table does not typecheck without one): from related states, the Phase B model's run of the library code does not go wrong, the A2 form the row shows runs (`A2.Step`), and the two results are related. What is related, before and after, is each theorem's own to say (its `Pre` and `Post`); the heap of the model and A2's allocation map are related by a map from A2's addresses to the model's blocks (`B.Sim`), under which A2's leak freedom is the model's (`B.Sim.no_leak`). `formal/Check.lean` checks that the theorem named is the proof the row holds and that the form shown is the form refined.",
         "- **`model`**: a Phase B model of the function's code exists, and the theorem named says something of it (it keeps the allocation map and the next id in step with an A2 store of the same addresses, `Agree2`; or, for four channel operations, a fact of B's own step function), but not that the row's A2/A3 form steps to that store: the refinement is not stated yet (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `M.*` claims' `premises` chain.",
-        "- **`assumed`**: C runtime / OS primitive without a Phase B model; recorded in the ledger and the premises the same way.",
+        "- **`assumed`**: a C runtime, libc or OS primitive (or the library's thin wrapper over one) without a Phase B model; recorded in the ledger and the premises the same way.",
         "",
         "| function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |",
         "|---|---|---|---|---:|---:|",

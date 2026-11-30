@@ -2533,11 +2533,12 @@ Even when every phase is done, these remain trusted rather than proven
   For the other thirteen the theorem named says the model keeps the allocation map in step with an
   A2 store of the same addresses, or states a fact of B's own step function, or (the two string
   reads) holds for a node that tracks the string's bytes, which A2's nodes do not: they are `model`
-  (AGORA-1072; the refinements are to be proved, not left so). 18 C-runtime / OS primitives are
+  (AGORA-1072; the refinements are to be proved, not left so). 24 C-runtime, libc and OS
+  primitives (the library's thin wrappers over them included: `nurl_str_eq` over `strcmp`) are
   `assumed`. A `model` or `assumed` row appears in the ledger and the claims' premises of every
   certificate that uses it.
-  `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic and
-  read-only stub runtime function in `C.Elab` has a row;
+  `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic of
+  `C.Elab` has a row, and that every row names one;
 - **Phase D (LLVM drop paths, AGORA-1017):** `D/Path.lean` proves that any CFG accepted by
   `D.checkCFGs` never double-frees, never uses a released block, never frees or hands on a borrowed
   parameter, never leaks at return, and drains every live owned block once on panic

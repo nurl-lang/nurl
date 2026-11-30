@@ -976,7 +976,11 @@ example : (elabL (strs (irM [["v", "0", "1", "1", "0", "1", "-1", "r", "{ i1, i6
 
 def irCondW : SIR := [
   ["fn", "log_msg", "void", "0", "1", "a.nu", "0", ""],
-  ["eval", "call", "nurl_print", "1", "c"],
+  ["v", "0", "1", "1", "0", "1", "-1", "a", "i8*"],
+  ["v", "1", "1", "1", "1", "1", "-1", "x", "i8*"],
+  ["let", "0", "use", "c"],
+  ["let", "1", "use", "c"],
+  ["assign", "v1", "use", "v0"],
   ["endfn"],
   ["fn", "main", "i64", "0", "2", "a.nu", "0", ""],
   ["eval", "call", "log_msg", "0"],
@@ -994,7 +998,9 @@ def pCondW : Prog := [
 theorem elab_cond : elabIRCond (encIR irCondW) [0] = some (pCondW, .letcall 0 1 [] .skip) :=
   elabIsCond_sound _ _ _ _ (by decide +kernel)
 
-/-- Without `0` assumed, `nurl_print` is outside the subset and `elabIR` answers none. -/
+/-- Without `0` assumed, raw text assigned from another binding (`= x a`) is
+    outside the subset and `elabIR` answers none. (`nurl_print`, which this
+    witness named before AGORA-1059, is in the subset now.) -/
 example : elabIR (encIR irCondW) = none := by decide +kernel
 
 /-- An out-of-range assumed index is refused. -/

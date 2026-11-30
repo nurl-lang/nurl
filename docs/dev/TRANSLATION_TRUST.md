@@ -1429,6 +1429,71 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
   premises) verifies as the weaker bundle; with the kernel's rows kept,
   its ledger and its premises fail.
 
+## The runtime's read-only calls (AGORA-1059)
+
+- The subset's library calls gain the runtime's calls that only read.
+  Before, `nurl_print` and its neighbours were known to the stub
+  classifier alone (`stubExtraNonThru`), so a function that printed
+  without a newline was outside the subset. Each is now the reads it
+  makes, in the translator (`__intrinsic_`: `__rt_text_out`,
+  `__rt_num_out`, `__rt_text_cmp`) and in `C.Elab.intrP` (`textOutP`,
+  `numOutP`, `textCmpB`), rule for rule:
+  - `nurl_print`, `nurl_eprint`, `nurl_eprintln`: as `nurl_println`, the
+    read of the text (a view's length, an owner's);
+  - `nurl_print_int`, `nurl_eprint_int`, `nurl_eprintln_int`: as
+    `nurl_println_int`, the read of a number;
+  - `nurl_str_eq`, `nurl_str_cmp`, `nurl_str_starts`, `nurl_str_ends`,
+    `nurl_str_find` (two texts) and `nurl_str_to_int` (one): each text
+    argument's read, the first innermost (`readsWrap`), and the answer a
+    number the model does not track (`.expr .any`, AGORA-1030), so both
+    arms of a test on it are checked;
+  - `nurl_free_count`, `nurl_alloc_count`: such a number;
+  - `nurl_str_int`: the number's read, then a fresh buffer (`.new .int`);
+    `nurl_str_cat3` and `nurl_str_cat4` as `nurl_str_cat`; `nurl_strdup`
+    as `string_from`.
+- **The library boundary.** Each has a row in `B.summaryTable`, `assumed`
+  (the C runtime, or the library's wrapper over libc's `strcmp`,
+  `strncmp`, `strstr`, `atoll`), with its A2 form. `stubExtraNonThru` is
+  gone: every name the stub classifier takes is an intrinsic
+  (`stubNonThruB`), and `formal/Check.lean` now also proves that every
+  row of the table names an intrinsic, so the table holds no stale row.
+- **A program's own function named like a library call.** A program that
+  does not import the library's module may define its own `string_len`
+  or `nurl_str_eq`. The translator made the library's construct of a call
+  by its name alone, so such a call was read as the library's (fail open,
+  on the translator's path only: `elabIR` refuses such a program whole).
+  The translator now refuses such a program whole too (`__emit`,
+  `__lib_call_name`: `a function of the program named like the library
+  call …`), called or not. The view a library call's result is and a
+  spawn are told by the callee's name as well (`__view_vars`,
+  `__spawn_scan`), so no function of the program may bear one; calling
+  the program's function at the call alone would have left those two
+  reading it as the library's.
+- **Fail closed.** A call of one with another operand count, or a
+  comparison handed a number where it reads text, is no construct
+  (`unsupported`; `elabIR`: `none`), as before for `nurl_println`.
+- **Cost: the library's names by family.** With more names in one list,
+  every call's test grew (the first version of this change measured
+  +0.8 % CPU and +1.0 % peak RSS over the 62 certify programs). The names
+  are now kept by family, the first four bytes of the name as the number
+  they are in a word (`intrinsicFam`: `vec_`, `nurl`, `stri`, `slic`,
+  `chan`, `Chan`, `thre`). `intrinsicName` asks for the family by one
+  remainder and at most seven comparisons of numbers and reads a word's
+  bytes only against that family's names; `intrP` dispatches the same way
+  to one function per family (`intrVecP`, `intrNurlP`, `intrStringP`,
+  `intrSliceP`, `intrChanP`, `intrShareP`, `intrThreadP`). A call of a
+  function of the program's own reads no byte, and a call's test no
+  longer grows with the other families' names, which is what the next
+  library calls need too. `intrinsicName_eq` proves the family test is the
+  test of the bytes against every name, for every word (`prefixN_lo4`:
+  four bytes a word starts with are its low 32 bits). Against main
+  04964dbe3, per-program alternated runs, the minimum of 5: certify takes
+  1.1 % less CPU time and 1.3 % less wall time over the 62 certify
+  programs both trees have, and the sum of the peak RSS is 0.4 % lower.
+- **Witness.** `formal/C/ElabWitness.lean`'s conditional witness named
+  `nurl_print` as its construct outside the subset; it now uses raw text
+  assigned from another binding (`= x a`), which is.
+
 ## Next
 
 **`elab` in Lean (route b)**, in formal/C/Elab.lean: the translator's

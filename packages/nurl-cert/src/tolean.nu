@@ -2319,6 +2319,23 @@ $ `coreir.nu`
     ^ @ !String String { F ( __u m . t p ( string_data ( __f2 `% of a %` f ( string_data ty ) ) ) ) }
 }
 
+// The runtime's calls that only read (AGORA-1059): each is the reads it
+// makes, as `nurl_println` and `nurl_println_int` are.
+// A text written out: stdout or stderr, with or without the newline.
+@ __rt_text_out s f → b {
+    ^ | | | ( __eq f `nurl_println` ) ( __eq f `nurl_print` ) ( __eq f `nurl_eprint` ) ( __eq f `nurl_eprintln` )
+}
+
+// A number written out.
+@ __rt_num_out s f → b {
+    ^ | | | ( __eq f `nurl_println_int` ) ( __eq f `nurl_print_int` ) ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` )
+}
+
+// Two texts compared or searched: a number answered.
+@ __rt_text_cmp s f → b {
+    ^ | | | | ( __eq f `nurl_str_eq` ) ( __eq f `nurl_str_cmp` ) ( __eq f `nurl_str_starts` ) ( __eq f `nurl_str_ends` ) ( __eq f `nurl_str_find` )
+}
+
 // (no variable: `x`, `dest` given none; no id can be it, the reader
 // bounds them)
 @ __nil → i { ^ - -9223372036854775807 1 }
@@ -2387,14 +2404,14 @@ $ `coreir.nu`
         } {}
         ^ ( __ok ( __f4 `(.letv % (.expr (.var %)) (.letv % (.expr .any) %))` ( string_data ( __ns u ) ) ( string_data ( __ns y ) ) ( string_data ( __ns x ) ) rest ) )
     } {}
-    ? & & ( __eq f `nurl_println_int` ) == n 1 == x ( __nil ) {
+    ? & & ( __rt_num_out f ) == n 1 == x ( __nil ) {
         // it reads a scalar: nothing of memory to check past the read
         ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T ( string_from rest ) } } {}
         : i y ( __fresh t )
         : String o \ ( __operand0 m t ( __opw m t r off 3 n 0 ) )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) rest ) )
     } {}
-    ? & & ( __eq f `nurl_println` ) == n 1 == x ( __nil ) {
+    ? & & ( __rt_text_out f ) == n 1 == x ( __nil ) {
         // it reads its argument: the read checked live
         ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T ( string_from rest ) } } {}
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
@@ -2407,12 +2424,12 @@ $ `coreir.nu`
         : i tt ( __fresh t )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) rest ) )
     } {}
-    ? & ( __eq f `nurl_str_cat` ) == n 2 {
-        // a fresh string from two it reads: each read checked live
+    ? | | & ( __eq f `nurl_str_cat` ) == n 2 & ( __eq f `nurl_str_cat3` ) == n 3 & ( __eq f `nurl_str_cat4` ) == n 4 {
+        // a fresh string from the ones it reads: each read checked live
         = x ( __xf t x )
         : ~ String st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest )
         : ~ i j 0
-        ~ < j 2 {
+        ~ < j n {
             : s op ( __rw m t r off + 3 j )
             ? ! ( __eq op `c` ) {
                 : i tt ( __fresh t )
@@ -2423,13 +2440,43 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
+    ? | & ( __rt_text_cmp f ) == n 2 & ( __eq f `nurl_str_to_int` ) == n 1 {
+        // it reads its text arguments, each read checked live, and answers
+        // a number the model does not track (AGORA-1030's `.any`)
+        : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        : ~ i j 0
+        ~ < j n {
+            : s op ( __rw m t r off + 3 j )
+            ? ! ( __eq op `c` ) {
+                : i tt ( __fresh t )
+                : String e \ ( __read m t f op fpre )
+                = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
+            } {}
+            = j + j 1
+        }
+        ^ ( __ok st )
+    } {}
+    ? & | ( __eq f `nurl_free_count` ) ( __eq f `nurl_alloc_count` ) == n 0 {
+        // the runtime's counters: a number the model does not track
+        ? == x ( __nil ) { ^ ( __ok ( string_from rest ) ) } {}
+        ^ ( __ok ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) )
+    } {}
+    ? & ( __eq f `nurl_str_int` ) == n 1 {
+        // a number's digits: a fresh string, the number read first
+        = x ( __xf t x )
+        : String st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest )
+        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ ( __ok st ) } {}
+        : i y ( __fresh t )
+        : String o \ ( __operand0 m t ( __opw m t r off 3 n 0 ) )
+        ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) ( string_data st ) ) )
+    } {}
     ? & & ( __eq f `nurl_str_len` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         = x ( __xf t x )
         : String e \ ( __read m t f ( __opw m t r off 3 n 0 ) fpre )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns x ) ) ( string_data e ) rest ) )
     } {}
-    ? & ( __eq f `string_from` ) == n 1 {
-        // a fresh owned String copied from the text it reads
+    ? & | ( __eq f `string_from` ) ( __eq f `nurl_strdup` ) == n 1 {
+        // a fresh owned String (or raw text) copied from the text it reads
         = x ( __xf t x )
         : ~ String st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest )
         ? ! ( __isc ( __opw m t r off 3 n 0 ) ) {
@@ -4588,12 +4635,23 @@ $ `coreir.nu`
     ( __eq f `nurl_str_ends` ) ( __eq f `nurl_str_find` ) { ^ T } {}
     ? | | | | ( __eq f `nurl_str_to_int` ) ( __eq f `string_from` ) ( __eq f `string_data` )
     ( __eq f `string_len` ) ( __eq f `string_free` ) { ^ T } {}
+    ? | | | | | ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` ) ( __eq f `nurl_str_int` )
+    ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
     ? | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )
     ( __sw f `Channel_share__` ) ( __sw f `chan_send__` ) { ^ T } {}
     ? | | ( __sw f `chan_recv__` ) ( __sw f `chan_try_recv__` ) ( __sw f `chan_close__` ) { ^ T } {}
     ^ ( __eq f `thread_join` )
+}
+
+// Is `f` the name of a library call the translation makes a construct of
+// (`__intrinsic_`; C.Elab's `intrinsicName`: the same names, exact and by
+// prefix)? A library call's result, its views and a spawn are told by the
+// callee's name, here and in C.Elab, so no function of the program may bear
+// one (`__emit`).
+@ __lib_call_name s f → b {
+    ^ | | ( __stub_is_thru_intr f ) ( __stub_is_nonthru_intr f ) ( __eq f `thread_spawn_owned` )
 }
 
 // Classify rvalue at word offset `off` of line `l` in function `p` for a stub:
@@ -4782,6 +4840,21 @@ $ `coreir.nu`
     : ( Vec ( Vec i ) ) sinkp ( vec_new [( Vec i )] )
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
     : i nfn ( vec_len [i] prog )
+    // A function of the program's own named like a library call (a program
+    // that does not import the library's module may define its own
+    // `string_len` or `nurl_str_eq`): the translation tells a library call,
+    // the view its result is and a spawn by the callee's name, so a call of
+    // that function would be read as the library's. The program is refused
+    // whole, as C.Elab refuses it (`names.any intrinsicName`), before any
+    // function of it is translated (AGORA-1059).
+    : ~ i kn 0
+    ~ < kn nfn {
+        : s pn ( string_data . ( vec_at [CoreFn] . ir fns ( vec_at [i] prog kn ) ) name )
+        ? ( __lib_call_name pn ) {
+            ^ @ !String String { F ( __f1 `a function of the program named like the library call %` pn ) }
+        } {}
+        = kn + kn 1
+    }
     : i main_ix ( __mget names `main` )
     ? < main_ix 0 { ^ @ !String String { F ( string_from `no main` ) } } {}
     // One module, its later fields filled in place once the earlier ones

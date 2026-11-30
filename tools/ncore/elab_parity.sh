@@ -84,7 +84,10 @@ EXPECT_CERTIFY="cursor_over_a_vec int_recursion_early_return joins_each_freeing_
     destructor_reads_a_view_of_a_live_source destructor_reads_a_view_of_a_moved_source_refused
     chan_int_sent_and_received chan_string_sent_and_received chan_string_read_after_its_send_refused
     thread_body_reads_a_vec_after_its_move_refused thread_channel_read_after_an_alias_took_it_refused
-    thread_sends_on_a_channel_main_receives thread_spawned_with_a_number_capture"
+    thread_sends_on_a_channel_main_receives thread_spawned_with_a_number_capture
+    runtime_text_written_out runtime_texts_compared runtime_fresh_text_from_a_number
+    runtime_text_written_out_after_its_string_is_freed_refused
+    runtime_text_compared_after_its_sink_refused runtime_fresh_text_joined_after_its_sink_refused"
 
 # (the list is copied aside first: it may be the work directory's own
 # progs.txt from an earlier run)
