@@ -51,8 +51,11 @@ example :
 --   * the theorem the row names (the string a certificate's ledger prints)
 --     is the proof the row holds, is a theorem of `B/Summaries.lean`, and
 --     is the one named after the row's callee (`B.vec_reserve_refines` for
---     `vec_reserve__`): what that theorem's model operation is, is the
---     theorem's own statement, read there;
+--     `vec_reserve__`);
+--   * the refinement is of the callee's operation of the Phase B model, by
+--     a list kept here (`opOf`: `B.vecReserveOp` for `vec_reserve__`), not
+--     by what the row or the theorem says of itself.  That the operation
+--     is the library function's code is phase B's reading of the source;
 --   * the A2 form the row shows (the string) is the form the refinement is
 --     about: read as a term over the operands' names (`B.Operands`'s
 --     fields), it is that term.
@@ -71,6 +74,19 @@ run_cmd liftTermElabM do
   let inSummaries (n : Name) : Bool :=
     (env.getModuleIdxFor? n).any fun i => env.header.moduleNames[i.toNat]! == `B.Summaries
   let fields := getStructureFields env ``B.Operands
+  -- each modelled callee's operation of the Phase B model, listed here and
+  -- not read off the row: the refinement a row holds must be of this one
+  let opOf : List (String × Name) := [
+    ("vec_new__", ``B.vecNewOp), ("vec_push__", ``B.vecPushOp), ("vec_len__", ``B.vecLenOp),
+    ("vec_at__", ``B.vecAtOp), ("vec_free__", ``B.vecFreeOp), ("vec_clear__", ``B.vecTruncOp),
+    ("vec_truncate__", ``B.vecTruncOp), ("vec_reserve__", ``B.vecReserveOp),
+    ("vec_shrink_to_fit__", ``B.vecShrinkOp), ("slice_from_vec__", ``B.sliceFromVecOp),
+    ("slice_len__", ``B.sliceLenOp), ("string_from", ``B.stringFromOp),
+    ("string_data", ``B.stringDataOp), ("string_len", ``B.stringLenOp),
+    ("string_push_str", ``B.stringPushStrOp), ("string_free", ``B.stringFreeOp),
+    ("chan_new__", ``B.chanNewOp), ("Channel_share__", ``B.chanShareOp),
+    ("chan_send__", ``B.chanSendOp), ("chan_recv__", ``B.chanRecvOp),
+    ("chan_try_recv__", ``B.chanTryRecvOp), ("chan_close__", ``B.chanCloseOp)]
   let mut l ← whnf (mkConst ``B.summaryTable)
   let mut proved : Nat := 0
   let mut model : Nat := 0
@@ -101,6 +117,14 @@ run_cmd liftTermElabM do
         else String.ofList (name.toList.reverse.dropWhile (· == '_')).reverse
       unless thm == s!"B.{callee}_refines" do
         throwError "B.summaryTable: the row `{name}` names `{thm}`: a proved row's theorem is its callee's, `B.{callee}_refines`"
+      -- ... and the refinement is of the callee's own operation of the
+      -- model (`opOf`): a theorem with the right name that was stated of
+      -- another operation is refused too
+      match opOf.lookup name with
+      | some opn =>
+        unless ((rf.getArg! 5).find? (·.isConstOf opn)).isSome do
+          throwError "B.summaryTable: the row `{name}`'s refinement is not of its operation `{opn}`:{indentExpr (rf.getArg! 5)}"
+      | none => throwError "B.summaryTable: the row `{name}` is `proved`, and formal/Check.lean lists no operation of the model for it"
       match env.find? thm.toName with
       | some (.thmInfo ti) =>
         unless inSummaries thm.toName do
