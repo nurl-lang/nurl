@@ -5,6 +5,9 @@
 > names has a model of its raw code with the memory-safety theorems proven
 > (B1–B9 in `B/`: `Vec`, `String`, `rcbox`, `HashMap`, `Arc`, channels,
 > the cycle collector's criterion, allocation sizes, `std/rc.nu`'s `Rc`).
+> That is those pieces, not the library: [`B/COVERAGE.md`](B/COVERAGE.md)
+> (generated) lists, for every library file with raw code, the functions a
+> model names and the ones none does, and the files with no model at all.
 > The models follow the library code by inspection, and the runtime's C is
 > phase D's. Phase C: an executable checker is proven sound end to end
 > for A1 programs (C0–C4, `C.checked_program_safe`) and for A2 programs
