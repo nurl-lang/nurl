@@ -16,7 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 TABLE=stdlib/caps.tsv
-CLASSES=" compute mem stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd proc.exec proc.signal sys.info env args clock random thread device exit panic "
+CLASSES=" compute mem stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd fd.std proc.exec proc.signal sys.info env args clock random thread device exit panic "
 fail=0
 # the rows: symbol, class
 rows="$(grep -v '^#' "$TABLE" | grep -v '^[[:space:]]*$' || true)"

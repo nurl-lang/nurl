@@ -785,6 +785,13 @@ $ `coreir.nu`
 // as A2's `Ty.dtor f u`; a struct of one field padded with an integer
 // (`prod u int`): A2's destructor types are of a struct.
 @ __dtor_of TlMod m inout TlSt t s ty → !String String {
+    // A handle of the program's own whose `ty` line says `k` (AGORA-1068):
+    // its copy, share, trace or crossing hook is code the binary runs where
+    // the core IR shows no call, so no function with a value of it is
+    // translated, whatever destructor it has.
+    ? == ( __mget . m dtor ty ) 2 {
+        ^ @ !String String { F ( __f1 `type %, a handle of the program's own: a hook of it (copy, share, trace or crossing) runs where the core IR shows no call` ty ) }
+    } {}
     : i f ( __dtor_f m ty )
     : i fs ( __sfields m ty )
     ? | | < f 0 < fs 0 == 0 ( __nf m fs ) {
@@ -5162,6 +5169,20 @@ $ `coreir.nu`
 // body `(.seq s .panic)` whose `Stmt.calls` and `Stmt.hasThru` match the real
 // body's. Returns F if any part of the signature or body cannot be classified.
 @ __fn_stub TlMod m inout TlSt t i p s why ( Vec TlStub ) stubs → !String String {
+    // (AGORA-1091) a raw-text parameter the function keeps (its summary's
+    // `keeps`, not taken as a `sink`): the translation reads it as a `sink`,
+    // where nurlc's code keeps a view and the caller's binding releases the
+    // text at its scope's end. A checked body cannot keep a view of a `sink`
+    // past its end, but a stub's signature cannot say what it keeps: no stub
+    : s snm ( __name m p )
+    : i snp ( __np m p )
+    : ~ i sj 0
+    ~ < sj snp {
+        ? & & ( __eq ( __vtyd m p sj `` ) `i8*` ) ( __sum_has_word m snm `keeps` sj ) ! ( __sum_has_word m snm `sink` sj ) {
+            ^ @ !String String { F ( __u m p `stub: a raw-text parameter the function keeps` ) }
+        } {}
+        = sj + sj 1
+    }
     \ ( __fn_sig_init m t p F )
     : String params \ ( __fn_params m t )
     : String lends ( __fn_lends t )
@@ -5273,6 +5294,19 @@ $ `coreir.nu`
     ^ ( __lean m t )
 }
 
+// __fn_lean of a function the rules hold; an `unsafe` function of the
+// program's own (bit 0 of its `fn` line's flags: the body may use raw
+// memory, and the program vouches for it, CLAIM.md's trusted base) is not
+// translated, whatever its body: a body the rules were not asked of is not
+// one the certificate may call proved (AGORA-1068). It is refused with
+// this reason, and a conditional certificate assumes it by a stub.
+@ __fn_lean_safe TlMod m inout TlSt t i p → !String String {
+    ? != 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) flags 1 {
+        ^ @ !String String { F ( __f1 `%: an unsafe function, vouched for by the program and not proved` ( __name m p ) ) }
+    } {}
+    ^ ( __fn_lean m t p )
+}
+
 // The Lean file of the program in core IR `text` (the prototype's `emit`), or
 // why it is not translated; each of its own functions not translated goes
 // into `miss`, and `cur` holds the name of the function being translated.
@@ -5283,7 +5317,26 @@ $ `coreir.nu`
 // program can be certified conditionally (AGORA-1033). `reached` gets an
 // entry once the functions are translated at all.
 @ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached → !String String {
-    : CoreIR ir \ ( core_read text )
+    // Strictly: an `fn` line's flags are relied on (bit 0 marks an `unsafe`
+    // function, which is never translated as a proved body), so one that is
+    // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
+    : CoreIR ir \ ( core_read_strict text )
+    // Code the binary runs that no statement of the IR shows (AGORA-1068).
+    // The term's entry is `main` alone, so a program with such code is
+    // refused whole, as C.Elab refuses it (`topLineOk`), until the term's
+    // entry is the binary's:
+    // - a global set at start: the entry point calls its initialiser
+    //   before `main` (an `init` line);
+    ? > ( vec_len [CoreInit] . ir inits ) 0 {
+        : CoreInit gi ( vec_at [CoreInit] . ir inits 0 )
+        ^ @ !String String { F ( __f2 `the global % is set at start by %, which runs before main: not translated yet` ( string_data . gi global ) ( string_data . gi func ) ) }
+    } {}
+    // - a handle type of the program's own with a copy, share, trace or
+    //   crossing hook: the compiler calls it wherever a value of the type
+    //   is copied, traced or sent, and the IR shows no call there. nurlc
+    //   says so on the type's `ty` line (`k`), and a value of the type is
+    //   refused where it is met (`__dtor_of`), as one whose drop runs a
+    //   destructor the translation does not see (`d`).
     // The standard library's functions are A2's constructs (`intrinsic`),
     // not bodies to check: their code is phase B's.
     : ( Vec i ) prog ( vec_new [i] )
@@ -5312,6 +5365,8 @@ $ `coreir.nu`
     ~ < k nty {
         : CoreTy ct ( vec_at [CoreTy] . ir tys k )
         ? ( __has ( string_data . ct drops ) `d` ) { ( __mset dtor ( string_data . ct name ) 1 ) } {}
+        // (a hooked handle, `k`: marked 2, and refused first by __dtor_of)
+        ? ( __has ( string_data . ct drops ) `k` ) { ( __mset dtor ( string_data . ct name ) 2 ) } {}
         = k + k 1
     }
     : ( Vec ( Vec i ) ) sinkp ( vec_new [( Vec i )] )
@@ -5381,7 +5436,7 @@ $ `coreir.nu`
         : i nexp0 ( vec_len [String] . t expanding )
         ( vec_clear [String] cur )
         ( vec_push [String] cur ( string_from ( __name mm p ) ) )
-        ?? ( __fn_lean mm t p ) {
+        ?? ( __fn_lean_safe mm t p ) {
             T l → {
                 ( string_push_str out `def fn` )
                 ( string_push_int out p )

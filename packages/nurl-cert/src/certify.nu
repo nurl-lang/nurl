@@ -225,6 +225,67 @@ open A2 C
     ^ out
 }
 
+// The program's `unsafe` records of the core IR (`unsafe <file:line what>`,
+// one for each line nurlc's `--unsafe-report` prints: an `unsafe`
+// function, an `unsafe % Send` / `% Sync` assertion, a foreign function's
+// `in` / `sync` / `nocapture` claim), in order. The ledger's `unsafe-<n>`
+// rows are these, and `verify` makes them again from Program.core, not
+// from the ledger (AGORA-1068, AGORA-1069 item 1).
+@ cert_core_unsafe_rows s core → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Vec String ) ls ( nc_lines core )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] ls k ) {
+            T l → {
+                ? ( string_starts_with l `unsafe	` ) {
+                    ( vec_push [String] out ( string_substr l 7 - ( string_len l ) 7 ) )
+                } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+// Does the core IR say it is of format 2 or later (`version <n>`)? Format
+// 2 has the `init` and `unsafe` records and seven flags on a `ty` line
+// (AGORA-1068): without the version line, an IR without them cannot be
+// told from one whose program has none.
+@ cert_core_version_ok s core → b {
+    : ( Vec String ) ls ( nc_lines core )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] ls k ) {
+            T l → {
+                ? ( string_starts_with l `version	` ) {
+                    ?? ( string_to_int ( string_substr l 8 - ( string_len l ) 8 ) ) {
+                        T v → { ^ >= v 2 }
+                        F _ → { ^ F }
+                    }
+                } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
+// M.unsafe's sentences, by how many `unsafe-<n>` rows there are.
+@ cert_unsafe_en i nu → String {
+    ^ ? == nu 0 ( string_from `It contains no hand-vouched (unsafe) code outside the standard library.` )
+    ( string_from `It contains hand-vouched (unsafe) code outside the standard library: see the ledger rows unsafe-*.` )
+}
+
+@ cert_unsafe_fi i nu → String {
+    ^ ? == nu 0 ( string_from `Siinä ei ole käsin taattua (unsafe) koodia vakiokirjaston ulkopuolella.` )
+    ( string_from `Siinä on käsin taattua (unsafe) koodia vakiokirjaston ulkopuolella: katso rivit unsafe-*.` )
+}
+
 // The file each source name is read from (nc_src_path).
 @ __ct_src_paths s stdlib ( Vec String ) names → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
@@ -300,6 +361,48 @@ open A2 C
                         : String line ?? ( vec_get [String] c 4 ) { T x → ( string_clone x ) F → ( string_new ) }
                         : String file ?? ( vec_get [String] c 5 ) { T x → ( string_clone x ) F → ( string_new ) }
                         ? ! ( __ct_is_lib file ) { ( vec_push [FnRow] out @ FnRow { name file line } ) } {}
+                    } {}
+                } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+// The program's own `unsafe` functions, read off the core IR and not off
+// the unsafe report: each as `<file>:<line> `, the start of the report's
+// line for it (bit 0 of the `fn` line's flags; a file of the standard
+// library has it for every function and is not the program's; a closure
+// of an unsafe function has it too and no line of its own in the report,
+// its enclosing function has). Flags that are no number count as unsafe:
+// the readers refuse such a program. `verify` asks the ledger for a row
+// of each (AGORA-1068): the ledger's own rows are text a bundle can lose,
+// and Program.core is what the term is made of.
+@ cert_unsafe_fns s core → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Vec String ) ls ( nc_lines core )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] ls k ) {
+            T l → {
+                ? ( string_starts_with l `fn	` ) {
+                    : ( Vec String ) c ( string_split l `	` )
+                    ? >= ( vec_len [String] c ) 7 {
+                        : String name ?? ( vec_get [String] c 1 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String line ?? ( vec_get [String] c 4 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String file ?? ( vec_get [String] c 5 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String fl ?? ( vec_get [String] c 6 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : i flags ?? ( string_to_int fl ) { T x → x F _ → 1 }
+                        ? & & ! ( __ct_is_lib file ) != 0 & flags 1 ! ( string_starts_with name `__closure` ) {
+                            : String pre ( string_clone file )
+                            ( string_push_str pre `:` )
+                            ( string_push_str pre ( string_data line ) )
+                            ( string_push_str pre ` ` )
+                            ( vec_push [String] out pre )
+                        } {}
                     } {}
                 } {}
             }
@@ -1093,6 +1196,12 @@ open A2 C
     } {}
     : String core_path ( nc_join out `Program.core` )
     ? ! ( nc_write ( string_data core_path ) ( string_data . r1 out ) ) { ^ ( __ct_fail `cannot write Program.core` ) } {}
+    // (the core IR's format: 2 says it has every `init` and `unsafe` record
+    // and seven flags on a `ty` line; a nurlc from before, given by --nurlc,
+    // prints none of them, and a program would read as having none)
+    ? ! ( cert_core_version_ok ( string_data . r1 out ) ) {
+        ^ ( __ct_fail `nurlc's core IR is of a format older than 2 (no init or unsafe records, AGORA-1068): use the nurlc this nurl-cert is built with; nothing is certified` )
+    } {}
     // The hashes are of the bytes the core IR was made from: nurlc prints
     // each snapshot it compiled, and certify hashes those bytes. Each file
     // on disk must hold those bytes when certify checks it, so that
@@ -1187,10 +1296,18 @@ open A2 C
         ^ ( __ct_fail `the compile for the LLVM IR and the unsafe report read other source bytes than the first; nothing is certified` )
     } {}
     // nurlc's own borrow walk may refuse a program the core IR still
-    // describes: it has no LLVM IR then, and its unsafe report is cut short.
+    // describes: it has no LLVM IR then, and its unsafe records are cut short.
     : b compiled == . r2 code 0
     : String llvm_sha ? compiled ( nc_sha256_text ( string_data . r2 out ) ) ( string_new )
-    : ( Vec String ) unsafe_rows ( __ct_unsafe_rows rest2 )
+    // (the unsafe rows: Program.core's `unsafe` records, which verify reads
+    // again; nurlc's borrow walk refusing the program cuts them short too)
+    : ( Vec String ) unsafe_rows ( cert_core_unsafe_rows ( string_data . r1 out ) )
+    // ... and they are the report's lines: a nurlc that writes no `unsafe`
+    // records (one from before them, given by --nurlc) would otherwise make
+    // a program with hand-vouched code read as having none
+    ? & compiled ! ( cert_same unsafe_rows ( __ct_unsafe_rows rest2 ) ) {
+        ^ ( __ct_fail `nurlc's core IR and its --unsafe-report list different unsafe places (a nurlc older than its unsafe records?); nothing is certified` )
+    } {}
 
     // B.bind: when --llvm-ir is supplied (e.g. from `nurl.sh --certify`),
     // it must match the exact LLVM IR bytes nurlc produced here.
@@ -1526,7 +1643,7 @@ open A2 C
         : String st ?? ( vec_get [String] statuses k ) { T x → ( string_clone x ) F → ( string_from `open` ) }
         : ( Vec String ) ax ?? ( vec_get [( Vec String )] axioms k ) { T x → ( vec_clone [String] x ) F → ( vec_new [String] ) }
         : String why ? ( nc_is st `open` ) ( string_clone reason ) ( string_new )
-        : String prem ( cert_claim_premises prof k elab enc assumed_ids lib_premise_ids drops )
+        : String prem ( cert_claim_premises prof k elab enc assumed_ids lib_premise_ids drops ( vec_len [String] unsafe_rows ) )
         : s eff ( cert_m_effective_status ( string_data st ) bin_agg )
         ( json_arr_push cl ( __ct_claim_m ( cert_claim_id k ) ( cert_claim_lean k ) ( string_data st ) bin_agg eff
         ( cert_claim_sentence threads cond k ) ( cert_claim_sentence_fi threads cond k ) ( string_data why ) ax ( string_data prem ) ) )
@@ -1534,10 +1651,8 @@ open A2 C
     }
     // M.unsafe: what nurlc's report says.
     : i nu ( vec_len [String] unsafe_rows )
-    : String uen ? == nu 0 ( string_from `It contains no hand-vouched (unsafe) code outside the standard library.` )
-    ( string_from `It contains hand-vouched (unsafe) code outside the standard library: see the ledger rows unsafe-*.` )
-    : String ufi ? == nu 0 ( string_from `Siinä ei ole käsin taattua (unsafe) koodia vakiokirjaston ulkopuolella.` )
-    ( string_from `Siinä on käsin taattua (unsafe) koodia vakiokirjaston ulkopuolella: katso rivit unsafe-*.` )
+    : String uen ( cert_unsafe_en nu )
+    : String ufi ( cert_unsafe_fi nu )
     : s ust ? compiled `assumed` `open`
     : s uwhy ? compiled `nurlc --unsafe-report` `nurlc refuses to compile the program, so its unsafe report is incomplete`
     ( json_arr_push cl ( __ct_claim `M.unsafe` `` ust ( string_data uen ) ( string_data ufi )

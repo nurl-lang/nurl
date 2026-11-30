@@ -134,6 +134,10 @@ theorem Cert.m_race : ∀ C, A3.Reach … C → ¬ A3.Race P C
   the closure again after spawning it is refused. That is a precision gap,
   never a hole.
 - Module globals are not translated yet: such a program is `unsupported`.
+  That holds for a global nothing in `main` reads too: a global set at
+  start by a function (`: ( Channel i ) g ( make )`) runs `make` before
+  `main`, the core IR says so (its `init` record), and the translator and
+  `C.Elab.elabIR` refuse the program (AGORA-1068).
 - **What the threaded claims cover.** The translation takes every
   `thread_spawn_owned` to succeed. A run in which `pthread_create` fails,
   and the code that handles `ThreadCreate`, is outside the claims: that
@@ -198,7 +202,7 @@ has `panic`. The claim's classes are the union over the list.
 
 The classes outside the process are `stdio.out`, `stdio.err`, `stdio.in`,
 `fs.read`, `fs.write`, `fs.meta`, `net.connect`, `net.listen`, `net.dns`,
-`net.io`, `fd`, `proc.exec`, `proc.signal`, `sys.info`, `env`, `args`,
+`net.io`, `fd`, `fd.std`, `proc.exec`, `proc.signal`, `sys.info`, `env`, `args`,
 `clock`, `random`, `thread`, `device`, `exit` and `panic`, plus
 `ffi.unknown` for a runtime function the table has no row for. `compute`
 and `mem` stay inside the process. The sentence lists what it can do and
@@ -210,6 +214,18 @@ what it never does, from fixed phrases:
 A program that reaches an `ffi.unknown` function gets no "never" list:
 that function could do anything, so its sentence lists what it can do and
 ends "Its effects outside its own memory are not bounded."
+
+`fd` and `fd.std` (AGORA-1068). A function of class `fd` works on a stream
+or descriptor the program was handed by the call that opened it (`fread`
+on what `fopen` returned): what it reaches is that call's class. A
+function of class `fd.std` takes a descriptor by its number (`read`,
+`write`, `dup2`) or makes a stream of one (`fdopen`), and the number may
+be 0, 1 or 2, which the process was started with. A program that reaches
+one gets no "never" of standard input, output or error, whatever its other
+classes: the sentence says it can "read or write a descriptor by its
+number, standard input, output and error among them". The table says
+`# table-version 2`; one without that line, from before `fd.std`, is
+refused, and N.cap stays open.
 
 Two halves mean two kinds of trust, and the premises name both. The list
 is a theorem. The classes rest on the table (`caps-table`: the C runtime
@@ -227,6 +243,32 @@ claims are, on each assumed function's row (`assumed-fn:<name>`). The
 assumed function's own classes are read off its real calls in the core
 IR, as any other's are, so a program with a call the translation does not
 cover (a file write) still gets the class of it.
+
+**An `unsafe` function of the program's own is always assumed**
+(AGORA-1068). nurlc marks it in the core IR (the `fn` line's flags, bit
+0), and neither the translator nor `C.Elab.elabIR` reads its body as code
+of the calculus, whatever the body is: the function vouches for itself
+(`formal/CLAIM.md`, trusted base), so its coverage status is
+`unsupported` ("an unsafe function, vouched for by the program and not
+proved"), never `proved`, and the bundle is conditional on its
+`assumed-fn:<name>` row. Its `unsafe-<n>` row, and every other
+hand-vouched place's, is a premise of `M.safe`, `M.leak`, `M.race` and
+N.cap: what they say of the binary holds only if what the program vouches
+for holds.
+
+**What runs outside `main`.** The term's entry is a call of `main`, and
+every claim is about its runs. Code the compiler has the binary run where
+the core IR shows no call is therefore refused, not passed over: a
+global's start-up initialiser (the `init` record, above) refuses the
+program, and a handle type of the program's own with a copy, share, trace
+or thread-crossing hook (`X_clone`, `X_share`, `X_trace`, `X_sendck`
+beside an `X_drop`; nurlc marks the type's `ty` line `k`) refuses every
+function with a value of the type ("a hook of it … runs where the core
+IR shows no call"), as a type whose drop runs a destructor the
+translation does not see does.
+`docs/dev/TRANSLATION_TRUST.md` ("Code the binary runs that no statement
+of the core IR shows") lists each such kind of code, where the core IR
+says it, and the test that holds it.
 
 For every class, `capabilities.classes` gives one shortest chain of calls
 from a function of the list to the runtime function that has it, each
@@ -660,8 +702,8 @@ One row per thing the claims rest on and do not prove:
 | `lib-summary:<name>` | one row per standard-library summary used by the program's non-assumed functions, read mechanically from `formal/B/Summaries.lean` (status `proved`: the row holds a refinement, `B.Refines`: from related states the function's Phase B model does not go wrong, the A2 form the row shows in `B.summaryTable` steps, and the results are related; that the form shown is the one the translation writes for a call is the translator's, trusted, and `formal/Check.lean` does not check it; `model`: a Phase B model exists, its refinement to that form is not stated, which is no row today, AGORA-1072; or `assumed`); `assumed` and `model` rows are also named in the `premises` chain of `M.safe` and `M.leak`, and of `M.race` for a threaded program (not of `M.unsafe`), and `verify` fails closed if any summary has no row or mismatches (bundles issued before AGORA-1014 must be re-certified with `nurl-cert certify`) |
 | `llvm`, `linker`, `os`, `c-runtime` | the path from the IR to a running binary |
 | `drf-sc` | (a threaded program) the C11 / LLVM memory model's DRF-SC guarantee, for `M.race` |
-| `unsafe-report` | `M.unsafe` is what nurlc's `--unsafe-report` says |
-| `unsafe-<n>` | one row per line of that report: each `unsafe` function, `unsafe % Send` / `% Sync` assertion and foreign-declaration claim of the program; with N.cap proved, each backs N.cap too |
+| `unsafe-report` | `M.unsafe` is what nurlc's `--unsafe-report` says (Program.core's `unsafe` records are its lines) |
+| `unsafe-<n>` | one row per line of that report, as Program.core's `unsafe` records hold it (certify refuses a nurlc whose records and report differ, one from before the records): each `unsafe` function, `unsafe % Send` / `% Sync` assertion and foreign-declaration claim of the program. Each is a premise of `M.safe`, `M.leak` and (a threaded program) `M.race`, and of N.cap where it is claimed (AGORA-1068); an `unsafe` function is an assumed function too, with its `assumed-fn:<name>` row |
 | `caps-table` | (N.cap proved) the capability table, `stdlib/caps.tsv`: what each runtime function does |
 | `caps-attribution` | (N.cap proved) the core IR's calls as what a function does, through the library's bodies |
 | `caps-binary` | (N.cap proved) the binary does only what its model does, which rests on `M.safe` and the code generator |
@@ -684,6 +726,19 @@ the library. Each claim's premises name the same rows.
     and premises;
   - the trust ledger exactly as certify writes it for this profile and
     these unsafe rows. A dropped or reworded row does not verify;
+  - that Program.core is of the core IR's format 2 (`version 2`: its
+    `init` and `unsafe` records are there; certify refuses a nurlc that
+    prints an older format);
+  - the `unsafe-<n>` rows, the claims' premises that name them and
+    M.unsafe's sentence made again from Program.core's `unsafe` records,
+    not from the ledger (AGORA-1068, AGORA-1069 item 1): a bundle that
+    lost a row together with its premises, or whose M.unsafe says "no
+    hand-vouched code" over a program that has some, does not verify.
+    Program.core is the hashed input the term is made of, and `--rebuild`
+    makes it again from the sources;
+  - an `unsafe` record for every `unsafe` function of the program's own
+    that Program.core holds (the `fn` line's flags, which the elaboration
+    reads: such a function is one of the term's assumed functions).
 - the hash of every source file, of Program.core, Program.lean and
   Claims.lean, and of Elab.lean when the manifest records it;
 - that the bundle has Elab.lean when the manifest records
@@ -772,8 +827,18 @@ the whole step where nurlc and the translator are at hand: it runs
 `nurlc --emit-core` on the recorded sources, from the program's root, and the translator on
 Program.core again, and compares both byte for byte. The selftest swaps
 another program's term into a bundle without Elab.lean: plain verify
-passes it, and `--rebuild` refuses it. Signing a bundle (an in-toto statement) is out of
-scope.
+passes it, and `--rebuild` refuses it. The same holds of Program.core's own
+records: what a plain `verify` checks against them (the `unsafe-<n>` rows,
+M.unsafe's sentence, the refusal of an `init` record) is checked against
+the Program.core the bundle carries. Its records are words of Elab.lean,
+so one that lost a record, with its hash updated, is refused (the
+selftest drops a `% Send` record); one with Elab.lean made again from it
+too, and every hash updated, is refused by `--rebuild`, which makes
+Program.core again from the sources (the selftest certifies the program
+without its `% Send` assertion, puts it back in the source and the
+source's hash in the manifest: plain `verify` passes that bundle,
+`--rebuild` refuses it).
+Signing a bundle (an in-toto statement) is out of scope.
 
 ## 6. Cost
 

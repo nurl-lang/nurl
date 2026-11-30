@@ -101,15 +101,15 @@ sed 's/^fn\tmain\t/fn\tnot_main\t/' "$TMP/a.core" > "$TMP/f.core"
 expect_unsupported "a program without main" "$TMP/f.core" "no main"
 
 # A raw string held in a struct field (a view, which the field's type does not say).
-printf 'ty\t%%S\t0\t1c----\tS\tA\t0\tF\t2\ta\ti64\tb\ti8*\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t%%S\nret c\nendfn\n' > "$TMP/g.core"
+printf 'ty\t%%S\t0\t1c----\tS\tA\t0\tF\t2\ta\ti64\tb\ti8*\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t%%S\nret c\nendfn\nversion\t2\n' > "$TMP/g.core"
 expect_unsupported "a raw string in a struct field" "$TMP/g.core" "a raw string held in a struct field"
 
 # A closure whose type takes a raw string.
-printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tf\t{ i64 (i8*, i8*)*, i8* }\nret c\nendfn\n' > "$TMP/h.core"
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tf\t{ i64 (i8*, i8*)*, i8* }\nret c\nendfn\nversion\t2\n' > "$TMP/h.core"
 expect_unsupported "a closure type over a raw string" "$TMP/h.core" "a raw string argument or result"
 
 # A core IR the reader cannot read: exit 1, no term, no `unsupported`.
-printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet x use c\nret c\nendfn\n' > "$TMP/i.core"
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet x use c\nret c\nendfn\nversion\t2\n' > "$TMP/i.core"
 rc=$(tl "$TMP/i.core")
 if [ "$rc" = 1 ] && [ ! -s "$TMP/out" ] && grep -q '^nurl-cert: internal: ' "$TMP/err"; then ok "an unreadable core IR stops the translation (exit 1)"
 else bad "an unreadable core IR stops the translation (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
@@ -123,7 +123,7 @@ expect_internal() {
 }
 
 # A small program of two functions, edited below.
-printf 'fn\thelper\ti64\t1\t1\tp.nu\t0\t\nv\t0\t0\t0\t0\t1\t-1\tx\ti64\nscope\nret c\nend\nendfn\nfn\tmain\ti64\t0\t2\tp.nu\t0\t\nscope\neval call helper 1 c\nret c\nend\nendfn\n' > "$TMP/s.core"
+printf 'fn\thelper\ti64\t1\t1\tp.nu\t0\t\nv\t0\t0\t0\t0\t1\t-1\tx\ti64\nscope\nret c\nend\nendfn\nfn\tmain\ti64\t0\t2\tp.nu\t0\t\nscope\neval call helper 1 c\nret c\nend\nendfn\nversion\t2\n' > "$TMP/s.core"
 rc=$(tl "$TMP/s.core"); [ "$rc" = 0 ] && ok "the small program translates" || bad "the small program translates (exit $rc)"
 sed 's/^fn\thelper\ti64\t1/fn\thelper\ti64\toops/' "$TMP/s.core" > "$TMP/n1.core"
 expect_internal "a parameter count that is not an integer" "$TMP/n1.core" "parameter count is not an integer: oops"
@@ -149,7 +149,7 @@ rc=$(tl "$TMP/n5.core")
 if [ "$rc" = 0 ] && grep -q 'params := \[(.inp, .int)\]' "$TMP/out" && ! grep -q '\.sink' "$TMP/out"; then ok "sink=2^64 marks no parameter"
 else bad "sink=2^64 marks no parameter (exit $rc)"; fi
 # Many variables: their first-seen order is found in n log n.
-{ printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\n'; seq 200000 -1 1 | awk '{print "v\t" $1 "\t2\t1\t0\t1\t-1\t\ti64"}'; printf 'scope\nret c\nend\nendfn\n'; } > "$TMP/n6.core"
+{ printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\n'; seq 200000 -1 1 | awk '{print "v\t" $1 "\t2\t1\t0\t1\t-1\t\ti64"}'; printf 'scope\nret c\nend\nendfn\nversion\t2\n'; } > "$TMP/n6.core"
 rc=$(timeout 20 "$CERT" translate "$TMP/n6.core" > "$TMP/out" 2> "$TMP/err"; echo $?)
 [ "$rc" = 0 ] && ok "200000 variables in reverse order translate in time" || bad "200000 variables in reverse order translate in time (exit $rc)"
 # Intentional deviations from the retired prototype (fail closed on malformed IR):
@@ -185,7 +185,7 @@ expect_internal "a parameter count -1" "$TMP/q2.core" "malformed: an fn line's p
 sed -n 6p "$TMP/s.core" | grep -qx endfn || bad "the small program's first endfn is line 6"
 awk 'NR==6 && /^endfn$/ {next} {print}' "$TMP/s.core" > "$TMP/q3.core"
 expect_internal "an fn line while a function is open" "$TMP/q3.core" "malformed: an fn line while function helper is open"
-head -n -1 "$TMP/s.core" > "$TMP/q4.core"
+{ printf 'version\t2\n'; head -n -2 "$TMP/s.core"; } > "$TMP/q4.core"
 expect_internal "the input ending inside a function" "$TMP/q4.core" "malformed: the input ends inside function main"
 sed 's/^eval call helper 1 c$/eval call helper -1/' "$TMP/s.core" > "$TMP/q5.core"
 expect_internal "a call that counts -1 operands" "$TMP/q5.core" "malformed operands: main, statement 2: a call that counts -1 operands"
@@ -254,7 +254,7 @@ awk '/^fn\tmain\t/{m=1} m && /^eval call nurl_print 1 / && !d {print "eval call 
     "$TMP/rt.core" > "$TMP/rt2.core"
 expect_unsupported "nurl_print of two operands" "$TMP/rt2.core" "call of nurl_print, not in the program"
 # A comparison handed a number where it reads text: refused, not read as a number.
-printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nscope\nlet 0 use c\neval call nurl_str_eq 2 v0 c\nret c\nend\nendfn\n' > "$TMP/rt3.core"
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nscope\nlet 0 use c\neval call nurl_str_eq 2 v0 c\nret c\nend\nendfn\nversion\t2\n' > "$TMP/rt3.core"
 expect_unsupported "nurl_str_eq of a number" "$TMP/rt3.core" "nurl_str_eq of a .int"
 # A function of the program's own named like a library call (a program that
 # does not import the library's module may define one): the translation

@@ -152,6 +152,8 @@ example : wordOf 0x16e66 = bytesOf "fn" ∧ wordOf 0x1 = [] ∧ encB (bytesOf "f
 @[match_pattern] def kDash : W := 0x12d
 @[match_pattern] def kPayload : W := 0x164616f6c796170
 @[match_pattern] def kZero : W := 0x130
+@[match_pattern] def kInit : W := 0x174696e69
+example : kInit = enc "init" := by decide +kernel
 example : [kFn, kEndfn, kV, kSum, kTy, kScope, kIf, kElse, kEnd, kLoop, kLoopcond, kForeach, kMatch, kDefer,
     kArm, kLine, kDrop, kBreak, kContinue, kRet, kLet, kEval, kAssign, kCall, kClosure, kCallind, kUse, kNone,
     kScalar, kAgg, kC, kT, kOne, kVoid, kA, kF, kVV, kDash, kPayload, kZero] =
@@ -217,6 +219,10 @@ structure CoreFn where
   /-- `vars` last to first, as the reader gathers them: what a variable's
       lookup (`lastVar`) reads, with no reversed copy made each time. -/
   rvars : List (Nat × Nat × Nat × W)
+  /-- The header's flags, as their word (bit 0 of the number: the body may
+      use raw memory, an `unsafe` function where the file is the program's
+      own; `fnUnsafe`), `0` where the header has none. AGORA-1068. -/
+  flags : W
 deriving DecidableEq, Repr
 
 /-- A `v` line: `v id kind depth flags line value-block name type` (the
@@ -230,35 +236,74 @@ def readVar : List W → Option (Nat × Nat × Nat × W)
     | _, _, _, _ => none
   | _ => none
 
+/-- An `fn` header's flags, the column after the file, as the word it is;
+    a header with none (an older IR's, a witness's) has the flags `0`. They
+    are read as a number where they are asked for, of the program's own
+    functions (`fnUnsafe`): every header's flags read here cost the kernel
+    a number a function, the library's too, for nothing. (The column after
+    them, the generic an instance was made from, is not read.) -/
+def fnFlags : List W → W
+  | [] => 0x130
+  | fl :: _ => fl
+example : (0x130 : W) = enc "0" := by decide +kernel
+
+/-- Is the function's body one that may use raw memory (bit 0 of its
+    header's flags)? `none` where the flags are no number: refused, never
+    read as 0 (stricter than the translator's reader, which notes them and
+    reads 0: an `unsafe` function is told by this column). -/
+def fnUnsafe (flags : W) : Option Bool :=
+  match Nat.beq flags 0x130 with
+  | true => some false      -- the flags `0`, nearly every function's: one comparison
+  | false => (natOf flags).map (· % 2 == 1)
+
+/-- No function of the program's own from index `i` on is `unsafe`, but the
+    assumed ones (`A`); and each one's flags are a number. -/
+def unsafeOk : Nat → List CoreFn → List Nat → Bool
+  | _, [], _ => true
+  | i, f :: fs, A =>
+    match fnUnsafe f.flags with
+    | some false => unsafeOk (i + 1) fs A
+    | some true => A.contains i && unsafeOk (i + 1) fs A
+    | none => false
+
 /-- The functions of the IR, in order: each `fn` header, its `v` lines and
     its statements up to its `endfn`. Fails (`none`) on a function left
     open, an `endfn` with none open, or a malformed header or `v` line, as
     the translator does (fail closed). Lines outside a function (`ty`,
-    `sum`, `virt`) are passed over here. -/
-def readFns : Lines → Option CoreFn → List CoreFn → Option (List CoreFn)
-  | [], none, acc => some acc.reverse
-  | [], some _, _ => none
-  | l :: ls, none, acc =>
+    `sum`, `virt`) are passed over here.
+
+    The open function is its header's record, with no variable and no
+    statement yet: those are gathered in two lists of their own, last
+    first, and the record is completed once, at its `endfn`. A record
+    rebuilt at every line had the kernel build, and keep, one record a
+    line (AGORA-1068). -/
+def readFns : Lines → Option CoreFn → List (Nat × Nat × Nat × W) → List (List W) → List CoreFn →
+    Option (List CoreFn)
+  | [], none, _, _, acc => some acc.reverse
+  | [], some _, _, _, _ => none
+  | l :: ls, none, _, _, acc =>
     match l with
-    | kFn :: name :: ret :: np :: _line :: file :: _ =>
+    | kFn :: name :: ret :: np :: _line :: file :: tail =>
       match natOf np with
-      | some n => readFns ls (some ⟨name, ret, n, file, [], [], []⟩) acc
+      | some n =>
+        readFns ls (some ⟨name, ret, n, file, [], [], [], fnFlags tail⟩) [] [] acc
       | none => none
     | kFn :: _ => none        -- a header cut short
     | kEndfn :: _ => none
-    | _ => readFns ls none acc
-  | l :: ls, some f, acc =>
+    | _ => readFns ls none [] [] acc
+  | l :: ls, some h, vs, body, acc =>
     match l with
-    | kEndfn :: _ => readFns ls none ({ f with vars := f.vars.reverse, rvars := f.vars, body := f.body.reverse } :: acc)
+    | kEndfn :: _ =>
+      readFns ls none [] [] ({ h with vars := vs.reverse, body := body.reverse, rvars := vs } :: acc)
     | kFn :: _ => none
     | kV :: _ =>
       match readVar l with
-      | some v => readFns ls (some { f with vars := v :: f.vars }) acc
+      | some v => readFns ls (some h) (v :: vs) body acc
       | none => none
-    | _ => readFns ls (some { f with body := l :: f.body }) acc
+    | _ => readFns ls (some h) vs (l :: body) acc
 
 /-- The IR's functions, its words read once. -/
-def fnsOfL (ls : Lines) : Option (List CoreFn) := readFns ls none []
+def fnsOfL (ls : Lines) : Option (List CoreFn) := readFns ls none [] [] []
 
 def fnsOf (ir : IR) : Option (List CoreFn) := fnsOfL ir
 
@@ -4130,6 +4175,11 @@ def stubScan (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
 def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) (tv : List Nat := []) :
     Option (Fn × List (Nat × Nat)) := do
   if startsB fn.name closureB then none
+  -- (AGORA-1091) a raw-text parameter the function keeps (`keeps`, not a
+  -- `sink`): a stub's signature cannot say what it keeps (`__fn_stub`)
+  let sk := sumOf tops fn.name
+  if (List.range fn.np).any (fun j => tyD fn.rvars j kEmpty == kI8p && sumHasWord sk kKeeps j &&
+      !sumHasWord sk kSink j) then none
   let rt ← tyOf cl fn.ret
   let own ← match rt with
     | .int => some false
@@ -4209,11 +4259,16 @@ def tyOk : List W → Bool
   | _ => false
 
 /-- The top-level lines the reader would refuse (a `sum` line without its
-    function, a `ty` line of another shape) are outside the subset. -/
+    function, a `ty` line of another shape) are outside the subset. So is
+    an `init` line (AGORA-1068): a global set at start, whose initialiser
+    the entry point calls before `main`. The term's entry is `main` alone,
+    so a program with one is refused until the start sequence is the
+    term's. -/
 def topLineOk (l : List W) : Bool :=
   match l with
   | [kSum] => false
   | kTy :: _ => tyOk l
+  | kInit :: _ => false
   | _ => true
 
 def topOk (tops : List (List W)) : Bool := tops.all topLineOk
@@ -4249,10 +4304,43 @@ def dtorsOf : List (Nat × CoreFn) → Option (List (W × Option Nat))
       pure ((encB k, some i) :: rest)
     else pure rest
 
-/-- A `ty` line's name, where its drops say `d`. -/
+/-- Do a `ty` line's drops say `d` or `k` (the bytes 100, 107)?  One pass
+    over the bytes, each compared as a number (`Nat.beq`, which the kernel
+    computes at once: `List.contains` unfolds a decidable equality a byte,
+    and asking it twice walks the bytes twice). -/
+def dkB : List Nat → Bool
+  | [] => false
+  | c :: cs => Nat.beq c 100 || Nat.beq c 107 || dkB cs
+
+/-- Do they say `k`? -/
+def kB : List Nat → Bool
+  | [] => false
+  | c :: cs => Nat.beq c 107 || kB cs
+
+example : dkB (bytesOf "1-d----") ∧ dkB (bytesOf "1c----k") ∧ !dkB (bytesOf "1c-ht--") ∧
+    kB (bytesOf "1cd---k") ∧ !kB (bytesOf "1-d----") := by decide +kernel
+
+/-- A `ty` line's name, where its drops say `d` (dropping a value runs
+    code of the program's own) or `k` (AGORA-1068: the type is a handle of
+    the program's own with a copy, share, trace or crossing hook, which the
+    compiler calls where a value is copied, traced or sent and the IR shows
+    no call). Either way a value of the type runs code at places the term
+    must know of. -/
 def dName (l : List W) : Option W :=
   match l with
-  | kTy :: name :: _ :: drops :: _ => if (wordOf drops).contains 100 then some name else none
+  | kTy :: name :: _ :: drops :: _ =>
+    match dkB (wordOf drops) with
+    | true => some name
+    | false => none
+  | _ => none
+
+/-- A `ty` line's name, where its drops say `k`. -/
+def kName (l : List W) : Option W :=
+  match l with
+  | kTy :: name :: _ :: drops :: _ =>
+    match kB (wordOf drops) with
+    | true => some name
+    | false => none
   | _ => none
 
 /-- A name of `%` and a name, a struct's of the subset other than `%String`. -/
@@ -4264,8 +4352,9 @@ def dNameOk (name : W) : Bool :=
 /-- (step 9) The other types the translator takes for destructor types
     (`__emit`'s `dtor`): each type whose `ty` line's drops say `d` and that
     has no `drop__` of the program's (a library's: `%RawBlock`,
-    `%MutexImpl`, …, which `stdlib/std/channel.nu` brings), with none for
-    its destructor. A value of one is refused wherever `tyR` meets it, as
+    `%MutexImpl`, …, which `stdlib/std/channel.nu` brings), and each whose
+    drops say `k` (a handle of the program's own with a hook the compiler
+    calls at no call of the IR, AGORA-1068), with none for its destructor. A value of one is refused wherever `tyR` meets it, as
     the translator refuses it ("with a destructor A2's translation does not
     see"); the line itself is not. Stricter (none refuses the program): the
     name is `%` and a name (`identB`, not empty), a struct's name
@@ -4571,8 +4660,20 @@ def elabLTA (ls : Lines) (A : List Nat) : Option (Bool × Prog × List Nat × St
   let tops := topLines ls false
   let prog := fns.filter fun f => !startsB f.file stdlibB
   if !A.isEmpty && !(A.all (· < prog.length) && nodupB A) then none
+  -- (AGORA-1068) an `unsafe` function of the program's own is never
+  -- translated: its body is vouched for, not proved. It is assumed (a
+  -- stub, `A`), or the program is refused.
+  if !unsafeOk 0 prog A then none
   -- (step 8) the program's destructor types, and every `ty` line's
   let dts0 ← dtorsOf (idxFrom 0 prog)
+  -- (AGORA-1068) a hooked handle (`k`) is never one of the program's
+  -- destructor types, which the term models: nurlc prints no such line (a
+  -- `% Drop` of the program's own makes the type no handle), and one that
+  -- had both would be read as modelled (`dtorF` reads the first). Asked
+  -- only where the program has a destructor.
+  if !dts0.isEmpty && tops.any (fun l => match kName l with
+      | some n => dts0.any (·.1 == n)
+      | none => false) then none
   let dts := dts0 ++ (← dOnlyOf tops)
   let names := prog.map (·.name)
   if !(nodupB names) then none

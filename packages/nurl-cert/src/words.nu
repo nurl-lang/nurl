@@ -30,7 +30,9 @@
 // (`C.Elab.readFns`) needs to accept the IR at all. So such a function is
 // left out only when the reader would accept its records: its `fn` line's
 // count of parameters is a number (`natOf`) and each of its `v` lines is
-// one `readVar` reads (`__wd_var_ok`). Otherwise its `fn`, `v` and
+// one `readVar` reads (`__wd_var_ok`). (Its flags are read of the
+// program's own functions only, `C.Elab.fnUnsafe`: a library function's
+// say nothing the term asks.) Otherwise its `fn`, `v` and
 // `endfn` lines are printed (`__wd_records`), the reader refuses them as
 // it would refuse the whole IR, and so does `elabIR`. A line is placed as
 // the reader places it, by its words as printed: a line whose first word

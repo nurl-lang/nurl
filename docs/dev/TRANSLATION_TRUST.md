@@ -112,7 +112,7 @@ encoding is a ledger row with a design note. The decisions:
 | closures → `.fn [σ] .any`; captures by name vs in the environment (`CORE_VF_ENVOWN`, or a binding of the function's own that every literal moves in, AGORA-994: never raw text, whose pointer codegen copies, AGORA-1076), mode `inp` / `(.inout .drop)` | a capture by name is a dependency on the binding (MEMORY.md §2.11) | ledger row (the mode choice is precision, the code is checked against it, but by-name vs by-value is meaning) |
 | a spawned closure → an interface of class `.send`; the spawn → A3's spawn-only `letcall` of a wrapper `[(.sink, .fn [m] .send)] → .int` that calls it; the join → a read; `Thread` / `ThreadErr` → `.int`; `!T E` → `sum E T` | a spawn moves the closure to a new thread; its captures are held by value (no view, no name, no destructor value); `thread_spawn_owned` always succeeds | ledger row: the spawn's failure path is outside the model; the closure is moved, where nurlc copies its environment (a reuse after the spawn is unsupported, not refused) |
 | channels → `lk (prod (vec A) int)`; `Channel_share` → `lockClone`; a channel bound from another binding → a move | A3.4's channel; one owner per handle (nurlc) | design note, `Ty.ChanOf` |
-| `sink=` / `keeps=` summaries → `sink`; a fresh raw string (a temporary an owning call made) handed to a parameter the callee keeps or lets escape and does not take as a `sink` → `unsupported` | the callee owns what nurlc's caller does not drop (AGORA-994); a kept fresh raw string is owned by nothing and released by nothing (nurlc's `resolve_owned_strings_kept` refuses it), which A2 cannot say (AGORA-1076) | ledger row: it reads the walk's summary, which is nurlc's |
+| `sink=` / `keeps=` summaries → `sink`; a fresh raw string (a temporary an owning call made) handed to a parameter the callee keeps or lets escape and does not take as a `sink` → `unsupported`; a function that keeps a raw-text parameter (`keeps=`, no `sink=`) gets no stub | the callee owns what nurlc's caller does not drop (AGORA-994); a kept fresh raw string is owned by nothing and released by nothing (nurlc's `resolve_owned_strings_kept` refuses it), which A2 cannot say (AGORA-1076). For a *bound* raw string the code keeps a view and the caller's binding releases the text at its scope's end, where the `sink` reading has the callee take it over: the model frees earlier than the code, so a checked caller can only be refused more; a checked keeper cannot keep a view of a `sink` past its own end; and since a stub's signature cannot say what the function keeps, a keeper outside the translation gets none (AGORA-1091) | ledger row: it reads the walk's summary, which is nurlc's |
 | a borrowed result (`rviews`) → `(.slice .int)` + `lends` | the result views its parameters | ledger row: it reads the walk's summary |
 | a mutable cursor → a borrow; a loop element → `.view` / `.sat` | AGORA-994's families | ledger row; AGORA-1009 changes these |
 | a `Vec` or `String` parameter the function does not take, or a `: ~` cursor over one (bound once, never given another value), named in a literal the function does not hand back as it is → a fresh `Vec` that a loop gives a copy of its elements (`.new`, then `.at` and `.push` per element; a `Vec` element copied in its turn), bound around the statement inside its temporaries (`t.cpv`, `C.Elab.fieldVarS`) | nurlc copies it there (`fld_param_copy`, `__cursor_lent_local`, agora #824): the literal owns its copy and the caller keeps its value. A literal marked `CORE_VF_AGGLEND` is read as copied only where a call takes it in the same statement (check.py's `lit_lendcopy`). The copy's contents are the source's, so the model's runs include the program's | ledger row: which literal nurlc copies is read from the IR's shape (the literal's temporary handed back or not, the cursor's one binding), not from a flag codegen sets; the kernel builds the same term (`elabIR`, AGORA-1009) |
@@ -1520,6 +1520,52 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
 - **Witness.** `formal/C/ElabWitness.lean`'s conditional witness named
   `nurl_print` as its construct outside the subset; it now uses raw text
   assigned from another binding (`= x a`), which is.
+
+## Code the binary runs that no statement of the core IR shows (AGORA-1068)
+
+The term's entry is a call of `main` from the empty store, and a function
+is in the term because a statement of the core IR calls it. The compiler
+also has the binary run code where the IR has no statement. For each kind,
+either the core IR says it in a record the translator and `C.Elab.elabIR`
+both read, or the program is refused; none is passed over. This is the
+list. A new kind of generated call belongs here with its test before it
+ships.
+
+| what the binary runs | where the core IR says it | the certificate | held by |
+|---|---|---|---|
+| a module global's initialiser, before `main` (`: ( Channel i ) g ( make )`, `emit_global_inits`) | an `init <global> <function> <type>` record, in the order they run | refused: "the global g is set at start by make, which runs before main" (`__emit`; `C.Elab.topLineOk`). A3.6's `make` / `Rhs.glob` are where the start sequence becomes the term's | nurl-cert_test 3i (init); `C/ElabWitness.lean` (an `init` line beside `irRet`) |
+| a `% Drop` type's destructor, where a value of the type is released | the type's `ty` line (its drop flag, `d`) and the IR's drops; the destructor is the function `drop__T` | the term's destructor type (`Ty.dtor`), its body a frame at each release (step 8, `enc-destructors`); a type whose destructor the term cannot hold is refused ("with a destructor A2's translation does not see") | nurl-cert_test 1 (the certify programs with a destructor), 3e (a print in a destructor is in N.cap) |
+| a handle type's drop hook `X_drop` that does something, where a value of the type is released | the `ty` line's drop flag (`d`), with no `drop__X` of the program's | a function with a value of the type is not translated: "type %X, with a destructor A2's translation does not see" (`__dtor_of`; `C.Elab.dOnlyOf`) | nurl-cert_test 3i (drophook) |
+| a handle type's copy, share, trace and thread-crossing hooks (`X_clone`, `X_share`, `X_trace`, `X_sendck`), where the compiler copies, traces or sends a value | the type's `ty` line: `k` in its flags, which nurlc sets from the predicate it calls the hook by (`__core_own_hooked`: a handle whose hook is in a file that is not the standard library's) | a function with a value of the type is not translated: "type %X, a handle of the program's own: a hook of it (copy, share, trace or crossing) runs where the core IR shows no call" (`__dtor_of`; `C.Elab.dName`, with `C.Elab.kName` for one that also had a destructor). The hooks take the type, so they have no stub: the program is `unsupported` | nurl-cert_test 3i (hook); `C/ElabWitness.lean` (the `k` examples beside `irDW`) |
+| a closure's body, from a call through the closure value or from the thread a spawn starts | the `closure <function> …` literal and the `callind` or `thread_spawn_owned` call | the closure's code is a function of the term; a spawn is A3's spawn of a wrapper that calls it (steps 6 and 10, `enc-closures`, `enc-threads`). N.cap's list is closed under every closure literal's code (`C.capsOKB`) | nurl-cert_test 3d, 3e (a print behind a closure and in a thread) |
+| a `dyn` method's implementation | a `virt <callee> <impl>…` record | a function that makes such a call is outside the subset (unsupported, or an assumed stub); N.cap's classes follow the `virt` record to every implementation | nurl-cert_test 3e |
+| the body of an `unsafe` function of the program's own | the `fn` line's flags, bit 0 | never translated: an assumed stub of a conditional certificate, its `unsafe-<n>` row a premise of every claim (`__fn_lean_safe`; `C.Elab.unsafeOk`) | nurl-cert_test 3i (peek; its premise taken off; its row and premises taken off together) |
+| the runtime's own start and exit (`nurl_init`, the C runtime's `main`, `atexit`) | nothing: it is not the program's code | trusted: the ledger's `c-runtime` and `os` rows | — |
+
+The flags are read as a number of the program's own functions only
+(`C.Elab.fnUnsafe`; flags that are no number refuse the program, where the
+translator's reader reads 0: stricter). A library function's say nothing
+the term asks, so `words.nu` still leaves it out of the words by its
+parameter count and `v` lines alone (nurl-cert_test 2d).
+
+**Cost.** The first version of this change found hooks by the functions'
+names and read every header's flags, and the kernel paid for both: on a
+thread program's `Cert.elab`, 112,094 kernel reductions before the change
+became 112,372. Three things brought it under: the flags are read where
+asked (`0`, nearly every function's, by one comparison); the hook is the
+compiler's to state, on the `ty` line, so no name is read; and `readFns`
+gathers an open function's lines in two lists and makes its record once,
+at its `endfn`, where it rebuilt the record at every line. Now 111,804
+(−0.26 %). A `ty` line's `d` and `k` are found in one pass of number
+comparisons (`dkB`).
+
+**What changed for existing bundles.** A program with an `unsafe`
+function used to be `proved` where the function's body happened to be in
+the subset; it is now a conditional certificate. A program with a global
+set at start by a function, or with a handle's copy hook, is
+`unsupported`. Each was a claim about a term that left out code the binary
+runs. The M claims' premises gain the `unsafe-<n>` rows, which the ledger
+already said they back.
 
 ## Next
 
