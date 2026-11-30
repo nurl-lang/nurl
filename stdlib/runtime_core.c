@@ -9764,6 +9764,18 @@ __attribute__((weak)) long long wgpu_launch(long long pipeline, long long total,
  * to drop: a String, a ( Vec u ), a Json leaf. So nurl_vec_drop handles
  * that case itself, keeping only `ctl` across one call, and tail-calls
  * nurl__vec_drop_elems, the general body, when there is an `elem_drop`. */
+/* The elements' loop. The batch ends last, the Vec's storage already
+ * freed: the collection its end may start runs destructors, and one that
+ * panics leaves this function for good (AGORA-1064: the buffer and the
+ * control block leaked). */
+__attribute__((noinline)) static void nurl__vec_drop_run(void *ctl, char *base, long long len,
+                                                         void (*elem_drop)(void*), long long elem_size) {
+    nurl__cc_batch++;
+    for (long long i = 0; i < len; i++) elem_drop(base + i*elem_size);
+    if (base != (char*)ctl + 24) nurl_free(base);
+    nurl_free(ctl);
+    if (--nurl__cc_batch == 0) nurl__cc_batch_end();
+}
 __attribute__((noinline)) static void nurl__vec_drop_elems(void *ctl, void (*elem_drop)(void*), long long elem_size) {
     long long *c = (long long*)ctl;
     void *data = (void*)(intptr_t)c[0];
@@ -9773,12 +9785,7 @@ __attribute__((noinline)) static void nurl__vec_drop_elems(void *ctl, void (*ele
      * it. nurl_free, not free: an owned handle may sit in the panic
      * journal, and only nurl_free takes it out. */
     if (c[2] < 0) { nurl_free(ctl); return; }
-    if (data && elem_size > 0) {
-        char *base = (char*)data;
-        nurl__cc_batch++;
-        for (long long i = 0; i < len; i++) elem_drop(base + i*elem_size);
-        if (--nurl__cc_batch == 0) nurl__cc_batch_end();
-    }
+    if (data && elem_size > 0 && len > 0) { nurl__vec_drop_run(ctl, (char*)data, len, elem_drop, elem_size); return; }
     if (data && data != (void*)((char*)ctl + 24)) nurl_free(data);
     nurl_free(ctl);
 }
@@ -11305,9 +11312,12 @@ typedef struct {
 NURL_TLS_FN static void nurl__vec_drain_end(NurlVecDrain *d) {
     if (d->own) nurl_free(d->own);
     if (!d->ctl) return;
-    if (--nurl__cc_batch == 0) nurl__cc_batch_end();
     if (d->base != (char*)d->ctl + 24) nurl_free(d->base);
     nurl_free(d->ctl);
+    /* (Last, with nothing of the Vec left to free: the collection the end
+     * of the batch may start runs destructors, and one that panics does
+     * not come back here — AGORA-1064.) */
+    if (--nurl__cc_batch == 0) nurl__cc_batch_end();
 }
 
 /* An element's destructor panicked while nurl__vec_drain_resume was
@@ -11482,10 +11492,10 @@ void nurl_vec_move_drop_dtor(const void *a, long long na, const void *b, long lo
  * keeps every count in it above zero forever. Only types whose ownership
  * graph can close (an Rc payload that reaches an Rc, a closure that may
  * capture one) can form such a cycle; the compiler decides which
- * (`mem_cyclic`) and gives each of those a table of two functions — trace
- * (hand every collectable handle the value holds to nurl_cc_visit) and
- * drop_value (drop the value in place). Every other type never reaches this
- * code.
+ * (`mem_cyclic`) and gives each of those a table — trace (hand every
+ * collectable handle the value holds to nurl_cc_visit), drop_value (drop
+ * the value in place), and whether that drop runs code of the program's
+ * own. Every other type never reaches this code.
  *
  * A collectable block is [ i64 strong ][ i64 weak ][ u64 cc ][ value ].
  * When a strong count goes down without reaching zero, the block may have
@@ -11500,18 +11510,34 @@ void nurl_vec_move_drop_dtor(const void *a, long long na, const void *b, long lo
 typedef struct NurlCcOps {
     void (*trace)(void *impl, void *vis);
     void (*drop_value)(void *impl);
+    /* 1: dropping the value runs code of the program's own (a `% Drop`, a
+     * closure's captures, …) before it reaches another block: the order
+     * the collector drops a garbage set in can be seen (nurl__cc_order). */
+    long long drop_code;
 } NurlCcOps;
 typedef struct NurlCcHdr { int64_t strong, weak; uint64_t cc; } NurlCcHdr;
 enum { NURL_CC_BLACK = 0, NURL_CC_GRAY = 1, NURL_CC_WHITE = 2, NURL_CC_PURPLE = 3,
        NURL_CC_COLOR = 3, NURL_CC_BUFFERED = 4, NURL_CC_DEAD = 8, NURL_CC_FREED = 16,
        /* std/rc.nu's RC_TAKEN: the value is checked out (rc_take) and is
         * its taker's — the slot holds zero bytes nobody owns. */
-       NURL_CC_TAKEN = 32 };
-/* Drop a block's value in place — unless it is checked out: zero bytes run
- * through a `% Drop` type's glue ran its destructor a second time (agora
- * #795). */
+       NURL_CC_TAKEN = 32,
+       /* A member of the garbage set being ordered (nurl__cc_order). */
+       NURL_CC_INSET = 64 };
+/* Drop a block's value in place — unless there is none: it is checked out
+ * (zero bytes run through a `% Drop` type's glue ran its destructor a
+ * second time, agora #795), or the collector released it (below: the slot
+ * holds what the drop left). */
 static void nurl__cc_drop_value(const NurlCcOps *o, NurlCcHdr *h) {
     if (!(h->cc & NURL_CC_TAKEN)) o->drop_value(h);
+}
+/* A block's edges. A slot rc_take emptied holds zero bytes, which trace as
+ * nothing. A block the collector emptied (DEAD) is never traced: it is no
+ * root (nurl_cc_possible_root), and a walk that reaches it through a
+ * handle kept elsewhere counts the edge and goes no further
+ * (nurl_cc_visit, MARKGRAY: it is never painted gray, so no later mode
+ * of the walk pushes it). */
+static inline void nurl__cc_trace(NurlCcHdr *h, const NurlCcOps *o, void *vis) {
+    o->trace(h, vis);
 }
 /* A buffered block's position in the roots buffer rides in the upper bits
  * of its cc word: a block whose count reaches zero leaves the buffer at
@@ -11532,8 +11558,12 @@ typedef struct NurlCcState {
     int urgent;
 } NurlCcState;
 typedef struct NurlCcVec { NurlCcRef *v; size_t len, cap; } NurlCcVec;
-enum { NURL_CC_MARKGRAY, NURL_CC_SCAN, NURL_CC_SCANBLACK, NURL_CC_COLLECT, NURL_CC_RESTORE };
-typedef struct NurlCcVis { int mode; NurlCcVec *stack; } NurlCcVis;
+enum { NURL_CC_MARKGRAY, NURL_CC_SCAN, NURL_CC_SCANBLACK, NURL_CC_COLLECT, NURL_CC_RESTORE, NURL_CC_EDGES };
+typedef struct NurlCcVis {
+    int mode; NurlCcVec *stack;
+    /* NURL_CC_EDGES: the targets, by index in the garbage set. */
+    size_t *edge; size_t elen, ecap;
+} NurlCcVis;
 
 #define NURL_CC_MIN_THRESHOLD 4096
 
@@ -11558,7 +11588,7 @@ void nurl_cc_visit(void *vis, void *impl, const void *ops) {
     switch (v->mode) {
     case NURL_CC_MARKGRAY:          /* trial deletion: the edge is internal */
         t->strong--;
-        if (nurl__cc_color(t) != NURL_CC_GRAY) nurl__cc_push(v->stack, t, o);
+        if (nurl__cc_color(t) != NURL_CC_GRAY && !(t->cc & NURL_CC_DEAD)) nurl__cc_push(v->stack, t, o);
         break;
     case NURL_CC_SCAN:
         nurl__cc_push(v->stack, t, o);
@@ -11570,8 +11600,20 @@ void nurl_cc_visit(void *vis, void *impl, const void *ops) {
     case NURL_CC_COLLECT:
         if (nurl__cc_color(t) == NURL_CC_WHITE && !(t->cc & NURL_CC_BUFFERED)) nurl__cc_push(v->stack, t, o);
         break;
-    case NURL_CC_RESTORE:           /* garbage → live edge: give it back */
-        if (!(t->cc & NURL_CC_DEAD)) t->strong++;
+    case NURL_CC_RESTORE:           /* an edge out of a garbage value: give it back */
+        t->strong++;
+        break;
+    case NURL_CC_EDGES:             /* …given back, and noted when it is inside the set */
+        t->strong++;
+        if (t->cc & NURL_CC_INSET) {
+            if (v->elen == v->ecap) {
+                size_t nc = v->ecap ? v->ecap * 2 : 64;
+                size_t *ne = (size_t *)realloc(v->edge, nc * sizeof *ne);
+                if (!ne) { fputs("nurl: out of memory (cycle collector)\n", stderr); abort(); }
+                v->edge = ne; v->ecap = nc;
+            }
+            v->edge[v->elen++] = (size_t)(t->cc >> NURL_CC_IDX_SHIFT);
+        }
         break;
     }
 }
@@ -11583,7 +11625,7 @@ static void nurl__cc_markgray(NurlCcVec *st, NurlCcHdr *h, const NurlCcOps *o) {
         NurlCcRef r = st->v[--st->len];
         if (nurl__cc_color(r.h) == NURL_CC_GRAY) continue;
         nurl__cc_paint(r.h, NURL_CC_GRAY);
-        r.ops->trace(r.h, &vis);
+        nurl__cc_trace(r.h, r.ops, &vis);
     }
 }
 static void nurl__cc_scanblack(NurlCcVec *st, NurlCcHdr *h, const NurlCcOps *o) {
@@ -11593,7 +11635,7 @@ static void nurl__cc_scanblack(NurlCcVec *st, NurlCcHdr *h, const NurlCcOps *o) 
     nurl__cc_push(st, h, o);
     while (st->len > base) {
         NurlCcRef r = st->v[--st->len];
-        r.ops->trace(r.h, &vis);
+        nurl__cc_trace(r.h, r.ops, &vis);
     }
 }
 static void nurl__cc_scan(NurlCcVec *st, NurlCcVec *aux, NurlCcHdr *h, const NurlCcOps *o) {
@@ -11604,10 +11646,11 @@ static void nurl__cc_scan(NurlCcVec *st, NurlCcVec *aux, NurlCcHdr *h, const Nur
         if (nurl__cc_color(r.h) != NURL_CC_GRAY) continue;
         if (r.h->strong > 0) { nurl__cc_scanblack(aux, r.h, r.ops); continue; }
         nurl__cc_paint(r.h, NURL_CC_WHITE);
-        r.ops->trace(r.h, &vis);
+        nurl__cc_trace(r.h, r.ops, &vis);
     }
 }
-static void nurl__cc_collectwhite(NurlCcVec *st, NurlCcVec *garbage, NurlCcHdr *h, const NurlCcOps *o) {
+static void nurl__cc_collectwhite(NurlCcVec *st, NurlCcVec *garbage, NurlCcHdr *h, const NurlCcOps *o,
+                                  long long *drop_code) {
     NurlCcVis vis = { NURL_CC_COLLECT, st };
     nurl__cc_push(st, h, o);
     while (st->len) {
@@ -11615,13 +11658,25 @@ static void nurl__cc_collectwhite(NurlCcVec *st, NurlCcVec *garbage, NurlCcHdr *
         if (nurl__cc_color(r.h) != NURL_CC_WHITE || (r.h->cc & NURL_CC_BUFFERED)) continue;
         nurl__cc_paint(r.h, NURL_CC_BLACK);
         r.h->cc |= NURL_CC_DEAD;
+        *drop_code |= r.ops->drop_code;
         nurl__cc_push(garbage, r.h, r.ops);
-        r.ops->trace(r.h, &vis);
+        nurl__cc_trace(r.h, r.ops, &vis);
     }
 }
 
+/* `weak` is the Weak handles plus one held by the strong handles together
+ * (stdlib/std/rc.nu). The last strong handle gives that one up AFTER the
+ * value is dropped, so a Weak the value itself holds on its own block
+ * lets go with the block still allocated (AGORA-1064: released first, the
+ * block was freed under the drop that was still reading it).
+ * A block whose share went while the collector still listed it: freed
+ * here once no Weak is left. */
 static void nurl__cc_free_block(NurlCcHdr *h) {
     if (h->weak == 0) nurl_free(h);
+}
+/* The strong handles' share of `weak` goes: the last holder frees. */
+static void nurl__cc_release_share(NurlCcHdr *h) {
+    if (--h->weak == 0) nurl_free(h);
 }
 
 void nurl_cc_context_end(void);
@@ -11640,6 +11695,172 @@ static NurlCcState *nurl__cc_state(void) {
     }
     return s;
 }
+
+/* ── The release of a collection's garbage (AGORA-1064) ─────────────────
+ *
+ * The values of a garbage set hold handles on each other's blocks, and
+ * dropping one runs code of the program's own (a `% Drop`), which reaches
+ * the others through those handles. So the release is not a walk that
+ * frees: it is ordinary reference counting, with the collector as one more
+ * owner.
+ *
+ *   - every block of the set is DEAD, for good: its value is not the
+ *     program's any more. Access through a handle (rc_get, rc_set,
+ *     rc_replace, rc_take, rc_restore) panics, an upgrade answers "gone",
+ *     and the block is never a possible root again;
+ *   - the counts are the handles (the edges trial deletion took are handed
+ *     back), plus one the collector holds on each block (the pin): nothing
+ *     reaches zero while values are being dropped, whatever a destructor
+ *     releases, clones or stores elsewhere;
+ *   - each value is dropped once, in place, TAKEN set first: from there the
+ *     slot holds nothing, and no trace and no later release looks at it;
+ *   - then the pins go. A block no handle is left on gives up the strong
+ *     handles' share of `weak` and is freed once no Weak names it. One a
+ *     destructor kept a handle on lives on as an empty block, dead to every
+ *     access, until that handle goes: the ordinary last drop frees it.
+ *
+ * A destructor that panics inside a recover extent leaves the rest to the
+ * panic's drain (nurl__cc_release_resume): the values after it, each once,
+ * then the pins, and the collector is usable again. */
+/* The order the values of a garbage set are dropped in, when dropping one
+ * runs code of the program's own: the one reference counting would have
+ * used, had the cycles not been there.
+ *
+ * Reference counting drops a value when the last handle on it goes, so a
+ * destructor finds everything its value holds a handle on still whole. A
+ * garbage set is cycles and what hangs off them. Its strongly connected
+ * components, taken with everything that holds a component before the
+ * component itself (a topological order of the condensation), give every
+ * value outside a cycle exactly that: it is dropped after each value that
+ * holds a handle on it. Inside a component — a cycle proper — no order
+ * does: there the collector takes one member's value after the other, as a
+ * program breaking the cycle by hand would (rc_take), and a destructor
+ * that reads a member taken before it panics.
+ *
+ * Tarjan's algorithm over the edges noted by one more trace of the set,
+ * iteratively (a chain of a million blocks is a path a million long). It
+ * finds a component after every component it leads to, so the components
+ * are written from the end of the order backwards. The cc word of a
+ * garbage block is free above the flags (it is in no buffer): it carries
+ * the block's index for the trace. */
+/* (A scratch array of the order's; out of memory ends the process, as the
+ * collector's other lists do.) */
+static void *nurl__cc_xmalloc(size_t n, size_t size) {
+    void *p = malloc((n ? n : 1) * size);
+    if (!p) { fputs("nurl: out of memory (cycle collector)\n", stderr); abort(); }
+    return p;
+}
+/* The edges of the set, noted while they are handed back: block i's are
+ * edge[off[i] .. off[i+1]). Each block carries its index (and INSET) in
+ * its cc word for the trace, cleared again here. */
+static void nurl__cc_order(NurlCcRef *g, size_t n, const size_t *off, const size_t *edge) {
+    for (size_t i = 0; i < n; i++) g[i].h->cc &= NURL_CC_FLAGS & ~(uint64_t)NURL_CC_INSET;
+    if (n < 2) return;
+    /* num: 0 unvisited, else the visit number + 1; SIZE_MAX once the
+     * vertex's component is written. low: the lowest number reached. cur:
+     * the next edge to look at. path: the walk's own stack; open:
+     * Tarjan's. One allocation, and only num is cleared. */
+    size_t *num = (size_t *)nurl__cc_xmalloc(5 * n, sizeof *num);
+    size_t *low = num + n, *cur = low + n, *path = cur + n, *open = path + n;
+    memset(num, 0, n * sizeof *num);
+    NurlCcRef *out = (NurlCcRef *)nurl__cc_xmalloc(n, sizeof *out);
+    size_t next = 1, plen = 0, olen = 0, at = n;
+    for (size_t r = 0; r < n; r++) {
+        if (num[r]) continue;
+        num[r] = low[r] = next++; cur[r] = off[r];
+        path[plen++] = r; open[olen++] = r;
+        while (plen) {
+            size_t v = path[plen - 1];
+            if (cur[v] < off[v + 1]) {
+                size_t w = edge[cur[v]++];
+                if (!num[w]) {
+                    num[w] = low[w] = next++; cur[w] = off[w];
+                    path[plen++] = w; open[olen++] = w;
+                } else if (num[w] != SIZE_MAX && num[w] < low[v]) {
+                    low[v] = num[w];
+                }
+                continue;
+            }
+            plen--;
+            if (plen && low[v] < low[path[plen - 1]]) low[path[plen - 1]] = low[v];
+            if (low[v] == num[v]) {
+                /* v roots a component: the vertices opened since it. */
+                size_t w;
+                do {
+                    w = open[--olen];
+                    num[w] = SIZE_MAX;
+                    out[--at] = g[w];
+                } while (w != v);
+            }
+        }
+    }
+    memcpy(g, out, n * sizeof *g);
+    free(out); free(num);
+}
+
+typedef struct NurlCcRelease {
+    NurlCcState *s;
+    NurlCcRef *g; size_t n;       /* the garbage */
+    size_t next;                  /* [next, n): the values still to drop */
+    int whole; size_t alive;
+    int unpinned;                 /* the pins are gone and g is freed */
+} NurlCcRelease;
+static void nurl__cc_run(NurlCcState *s);
+
+/* The cursor moves past a block BEFORE its value's drop begins: that value
+ * is its destructor's from there on. */
+static void nurl__cc_release_values(NurlCcRelease *r) {
+    /* (Only the cursor lives in the record: a panic's drain reads it.) */
+    NurlCcRef *g = r->g;
+    size_t n = r->n;
+    for (size_t i = r->next; i < n; i = r->next) {
+        r->next = i + 1;
+        NurlCcHdr *h = g[i].h;
+        if (h->cc & NURL_CC_TAKEN) continue;
+        h->cc |= NURL_CC_TAKEN;
+        g[i].ops->drop_value(h);
+    }
+}
+/* Every value is dropped: the pins go (no code of the program's runs
+ * here), and the collection is over. Runs again after a panic inside the
+ * collection it may start below, so each half is done once. */
+NURL_TLS_FN static void nurl__cc_release_end(NurlCcRelease *r) {
+    NurlCcState *s = r->s;
+    if (!r->unpinned) {
+        r->unpinned = 1;
+        /* (A garbage block is in no buffer: DEAD is never filed again.) */
+        NurlCcRef *g = r->g;
+        size_t n = r->n;
+        for (size_t i = 0; i < n; i++) {
+            NurlCcHdr *h = g[i].h;
+            if (--h->strong == 0 && --h->weak == 0) nurl_free(h);
+        }
+        free(g);
+        /* The next collection when the buffer has doubled past what
+         * survived this one: the work stays proportional to the garbage
+         * found. */
+        if (r->whole) s->threshold = r->alive * 2 > NURL_CC_MIN_THRESHOLD ? r->alive * 2 : NURL_CC_MIN_THRESHOLD;
+        s->collecting = 0;
+    }
+    /* Releasing the garbage let go of a resource-holding block that may be
+     * garbage now too, or filled the buffer: it is not left waiting. */
+    if (s->urgent && s->depth == 0 && !nurl__cc_batch) { s->urgent = 0; nurl__cc_run(s); }
+}
+#ifndef __wasi__
+/* Called by a panic's drain, which took the record off the slot stack: go
+ * on with the release. A panic of a later destructor is caught here, by a
+ * frame of this function's own, and the loop goes on with the value after
+ * it (as nurl__vec_drain_resume does for a Vec's elements). */
+static void nurl__cc_release_resume(void *rec) {
+    NurlPanicFrame frame;
+    frame.msg = NULL;
+    nurl__recover_enter(&frame);
+    while (setjmp(frame.jb) != 0) nurl__vec_drain_caught(&frame);
+    nurl__cc_release_values((NurlCcRelease *)rec);
+    nurl__cc_release_end((NurlCcRelease *)rec);
+    nurl__recover_leave(&frame);
+}
+#endif
 
 static void nurl__cc_run_roots(NurlCcState *s, NurlCcRef *roots, size_t n, int whole);
 static void nurl__cc_run(NurlCcState *s) {
@@ -11671,37 +11892,62 @@ static void nurl__cc_run_roots(NurlCcState *s, NurlCcRef *roots, size_t n, int w
     for (size_t i = 0; i < live; i++)               /* ScanRoots */
         nurl__cc_scan(&st, &aux, roots[i].h, roots[i].ops);
     size_t alive = 0;
+    long long drop_code = 0;
     for (size_t i = 0; i < live; i++) {             /* CollectRoots */
         roots[i].h->cc &= ~(uint64_t)NURL_CC_BUFFERED;
-        nurl__cc_collectwhite(&st, &garbage, roots[i].h, roots[i].ops);
+        nurl__cc_collectwhite(&st, &garbage, roots[i].h, roots[i].ops, &drop_code);
         if (!(roots[i].h->cc & NURL_CC_DEAD)) alive++;
     }
     free(roots);
-    /* The garbage set is final. Its edges into live blocks were taken away
-     * by the trial deletion: hand them back, so dropping the values below
-     * takes each live block's count down exactly once. */
-    NurlCcVis restore = { NURL_CC_RESTORE, &st };
-    for (size_t i = 0; i < garbage.len; i++) garbage.v[i].ops->trace(garbage.v[i].h, &restore);
-    for (size_t i = 0; i < garbage.len; i++) {
-        garbage.v[i].h->strong = 0;
-        nurl__cc_drop_value(garbage.v[i].ops, garbage.v[i].h);   /* edges into garbage are no-ops (DEAD) */
+    /* The garbage set is final and every block of it is DEAD. Trial
+     * deletion took away the edges its values hold: hand them all back,
+     * into live blocks and into garbage alike. From here on every count is
+     * the handles that name the block, as it is everywhere else. */
+    /* In the same pass the collector pins each garbage block (holds it
+     * itself until every value is dropped: no count reaches zero under the
+     * release). Where dropping a value runs code of the program's own,
+     * the edges inside the set are noted too, for the order. */
+    NurlCcRef *g = garbage.v;
+    size_t gn = garbage.len;
+    NurlCcVis restore = { drop_code ? NURL_CC_EDGES : NURL_CC_RESTORE, &st, NULL, 0, 0 };
+    size_t *off = NULL;
+    if (drop_code) {
+        off = (size_t *)nurl__cc_xmalloc(gn + 1, sizeof *off);
+        for (size_t i = 0; i < gn; i++)
+            g[i].h->cc = (g[i].h->cc & NURL_CC_FLAGS) | NURL_CC_INSET | ((uint64_t)i << NURL_CC_IDX_SHIFT);
     }
-    for (size_t i = 0; i < garbage.len; i++) nurl__cc_free_block(garbage.v[i].h);
-    free(st.v); free(aux.v); free(garbage.v);
-    /* The next collection when the buffer has doubled past what survived
-     * this one: the work stays proportional to the garbage found. */
-    if (whole) s->threshold = alive * 2 > NURL_CC_MIN_THRESHOLD ? alive * 2 : NURL_CC_MIN_THRESHOLD;
-    s->collecting = 0;
-    /* Releasing the garbage let go of a resource-holding block that may be
-     * garbage now too: it is not left for the next threshold. */
-    if (s->urgent && s->depth == 0 && !nurl__cc_batch) { s->urgent = 0; nurl__cc_run(s); }
+    for (size_t i = 0; i < gn; i++) {
+        g[i].h->strong++;
+        if (off) off[i] = restore.elen;
+        nurl__cc_trace(g[i].h, g[i].ops, &restore);
+    }
+    free(st.v); free(aux.v);
+    if (off) {
+        off[gn] = restore.elen;
+        nurl__cc_order(g, gn, off, restore.edge);
+        free(off); free(restore.edge);
+    }
+    NurlCcRelease rel = { s, garbage.v, garbage.len, 0, whole, alive, 0 };
+#ifndef __wasi__
+    /* Inside a recover extent the release is journaled, as a Vec's is
+     * (nurl__vec_drain_run): a destructor that panics leaves the record
+     * to the panic's drain, which goes on from the cursor. */
+    int journaled = NURL_TLS_LD(long long, nurl__jrnl_active) != 0;
+    if (journaled) nurl__jslot_push_slow(&rel, nurl__cc_release_resume, NULL);
+#endif
+    nurl__cc_release_values(&rel);
+#ifndef __wasi__
+    if (journaled) nurl_journal_forget_slot(&rel);
+#endif
+    nurl__cc_release_end(&rel);
 }
 
 /* A strong count went down and is still above zero: the block may now be
  * held only by a cycle. */
 NURL_TLS_FN void nurl_cc_possible_root(void *impl, const void *ops) {
     NurlCcHdr *h = (NurlCcHdr *)impl;
-    if (nurl__cc_color(h) == NURL_CC_PURPLE) return;
+    /* (A block the collector released: an empty block holds no cycle.) */
+    if ((h->cc & NURL_CC_DEAD) || nurl__cc_color(h) == NURL_CC_PURPLE) return;
     nurl__cc_paint(h, NURL_CC_PURPLE);
     if (h->cc & NURL_CC_BUFFERED) return;
     h->cc |= NURL_CC_BUFFERED;
@@ -11714,7 +11960,14 @@ NURL_TLS_FN void nurl_cc_possible_root(void *impl, const void *ops) {
     }
     h->cc = (h->cc & NURL_CC_FLAGS) | ((uint64_t)s->len << NURL_CC_IDX_SHIFT);
     s->roots[s->len].h = h; s->roots[s->len].ops = (const NurlCcOps *)ops; s->len++;
-    if (s->len >= s->threshold && !s->collecting) nurl__cc_run(s);
+    /* Not inside a release (a value's drop by the runtime, a container's
+     * elements): the handle that was just dropped lies in a value whose
+     * drop has begun, and the walk would read what is left of it. It runs
+     * where that release ends, as a block that must not wait does. */
+    if (s->len >= s->threshold && !s->collecting) {
+        if (s->depth || nurl__cc_batch) s->urgent = 1;
+        else nurl__cc_run(s);
+    }
 }
 
 /* A strong count went down on a block whose cycle can hold a resource (a
@@ -11769,8 +12022,9 @@ void nurl_closure_cc_trace(void *env, void *vis) {
 static void nurl__rc_finish(NurlCcState *s, NurlCcHdr *h) {
     if (h->cc & NURL_CC_BUFFERED) {
         /* Mid-collection the buffer it is in is the collector's: it frees
-         * the block when it gets there. Otherwise it leaves the buffer now. */
-        if (s->collecting) { h->cc |= NURL_CC_FREED; return; }
+         * the block when it gets there (the strong share goes now).
+         * Otherwise it leaves the buffer now. */
+        if (s->collecting) { h->cc |= NURL_CC_FREED; h->weak--; return; }
         size_t i = (size_t)(h->cc >> NURL_CC_IDX_SHIFT);
         NurlCcRef last = s->roots[--s->len];
         if (last.h != h) {
@@ -11779,8 +12033,58 @@ static void nurl__rc_finish(NurlCcState *s, NurlCcHdr *h) {
         }
         h->cc &= ~(uint64_t)NURL_CC_BUFFERED;
     }
-    if (h->weak == 0) nurl_free(h);
+    nurl__cc_release_share(h);
 }
+#ifndef __wasi__
+/* A value's drop may panic (a `% Drop` of the program's). Outside a
+ * recover extent that ends the process. Inside one the panic jumps past
+ * nurl_rc_drop_value: the block kept the strong handles' share of `weak`
+ * and was never freed, `depth` stayed raised (no cycle that holds a
+ * resource was collected at once again, and the context's state leaked at
+ * its end), and what waited in the deferred list was dropped by nobody
+ * (AGORA-1064). So there the release is journaled, as a Vec's is: the
+ * record names the block whose value is being dropped, and the panic's
+ * drain finishes that block, puts `depth` back, and — for the outermost
+ * release — goes on with the deferred list. */
+typedef struct NurlRcRelease {
+    NurlCcState *s;
+    NurlCcHdr *cur;               /* its value's drop has begun; not finished */
+    int depth0;                   /* `depth` where this release began */
+} NurlRcRelease;
+/* Finish the block in hand; the outermost release then takes the deferred
+ * ones, each named in the record BEFORE its value's drop begins. */
+static void nurl__rc_release_go(NurlRcRelease *r) {
+    NurlCcState *s = r->s;
+    for (;;) {
+        if (r->cur) { NurlCcHdr *h = r->cur; r->cur = NULL; nurl__rc_finish(s, h); }
+        if (r->depth0 != 0 || !s->dlen) return;
+        NurlCcRef d = s->deferred[--s->dlen];
+        r->cur = d.h;
+        nurl__cc_drop_value(d.ops, d.h);
+    }
+}
+static void nurl__rc_release_resume(void *rec) {
+    NurlRcRelease *r = (NurlRcRelease *)rec;
+    NurlPanicFrame frame;
+    frame.msg = NULL;
+    /* (The releases nested in this one were on the stack the panic left.) */
+    r->s->depth = r->depth0 + 1;
+    nurl__recover_enter(&frame);
+    while (setjmp(frame.jb) != 0) nurl__vec_drain_caught(&frame);
+    nurl__rc_release_go((NurlRcRelease *)rec);
+    nurl__recover_leave(&frame);
+    ((NurlRcRelease *)rec)->s->depth = ((NurlRcRelease *)rec)->depth0;
+}
+NURL_TLS_FN static void nurl__rc_drop_value_journaled(NurlCcState *s, NurlCcHdr *h, const NurlCcOps *o) {
+    NurlRcRelease r = { s, h, s->depth };
+    s->depth++;
+    nurl__jslot_push_slow(&r, nurl__rc_release_resume, NULL);
+    nurl__cc_drop_value(o, h);
+    nurl__rc_release_go(&r);
+    nurl_journal_forget_slot(&r);
+    s->depth--;
+}
+#endif
 NURL_TLS_FN void nurl_rc_drop_value(void *impl, const void *ops) {
     NurlCcHdr *h = (NurlCcHdr *)impl;
     const NurlCcOps *o = (const NurlCcOps *)ops;
@@ -11795,22 +12099,26 @@ NURL_TLS_FN void nurl_rc_drop_value(void *impl, const void *ops) {
         s->deferred[s->dlen].h = h; s->deferred[s->dlen].ops = o; s->dlen++;
         return;
     }
-    s->depth++;
-    nurl__cc_drop_value(o, h);
-    nurl__rc_finish(s, h);
-    if (s->depth == 1) {
-        while (s->dlen) {
-            NurlCcRef r = s->deferred[--s->dlen];
-            nurl__cc_drop_value(r.ops, r.h);
-            nurl__rc_finish(s, r.h);
+#ifndef __wasi__
+    if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0)) {
+        nurl__rc_drop_value_journaled(s, h, o);
+    } else
+#endif
+    {
+        s->depth++;
+        nurl__cc_drop_value(o, h);
+        nurl__rc_finish(s, h);
+        if (s->depth == 1) {
+            while (s->dlen) {
+                NurlCcRef r = s->deferred[--s->dlen];
+                nurl__cc_drop_value(r.ops, r.h);
+                nurl__rc_finish(s, r.h);
+            }
         }
+        s->depth--;
     }
-    s->depth--;
     if (s->depth == 0 && s->urgent && !s->collecting && !nurl__cc_batch) { s->urgent = 0; nurl__cc_run(s); }
 }
-
-/* An edge into a block the collector is releasing: nothing to count. */
-int nurl_cc_dead(void *impl) { return (((NurlCcHdr *)impl)->cc & NURL_CC_DEAD) != 0; }
 
 /* Is the block still listed with the collector (which frees it then)? */
 int nurl_cc_buffered(void *impl) { return (((NurlCcHdr *)impl)->cc & NURL_CC_BUFFERED) != 0; }
