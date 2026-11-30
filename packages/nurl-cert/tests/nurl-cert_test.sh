@@ -2130,8 +2130,9 @@ if [ "$ptrc" != 0 ] && grep -q "FAIL  the claims are the template's" "$RB/peek_t
 else bad "a dropped unsafe premise is caught (rc=$ptrc)"; fi
 
 # ... and neither can the row and its premises be taken off together: the
-# ledger and the claims then agree with each other, and Program.core, which
-# the term is made of, still says the function is unsafe.
+# ledger and the claims then agree with each other, but the rows and the
+# premises are made again from Program.core's `unsafe` records (AGORA-1069
+# item 1), not from the ledger.
 cp -r "$RB/peek.cert" "$RB/peek_c.cert"
 python3 - "$RB/peek_c.cert/manifest.json" <<'EOF3'
 import json, sys
@@ -2143,11 +2144,80 @@ for c in m["claims"]:
 json.dump(m, open(sys.argv[1], "w"), indent=1)
 EOF3
 pcout="$("$C" verify "$RB/peek_c.cert" --formal "$ROOT/formal" 2>&1)"; pcrc=$?
-if [ "$pcrc" != 0 ] && printf '%s\n' "$pcout" | grep -q "FAIL  every unsafe function of Program.core has its unsafe-<n> row in the ledger" \
-    && ! printf '%s\n' "$pcout" | grep -q "FAIL  the claims are the template's" \
-    && ! printf '%s\n' "$pcout" | grep -q "FAIL  the trust ledger is the one certify writes"; then
-    ok "an unsafe row taken off the ledger and every claim together does not verify: Program.core still names the function"
+if [ "$pcrc" != 0 ] && printf '%s\n' "$pcout" | grep -q "FAIL  the claims are the template's" \
+    && printf '%s\n' "$pcout" | grep -q "FAIL  the trust ledger is the one certify writes" \
+    && ! printf '%s\n' "$pcout" | grep -q "FAIL  every unsafe function of Program.core has its unsafe record there"; then
+    ok "an unsafe row taken off the ledger and every claim together does not verify: Program.core's unsafe record still names it"
 else bad "a consistently dropped unsafe row is caught by Program.core (rc=$pcrc)"; printf '%s\n' "$pcout" | grep FAIL | head -5; fi
+
+# AGORA-1069's case: two unsafe functions, their rows and premises taken
+# off and M.unsafe reworded to "no hand-vouched code": its sentence is
+# made again from Program.core's records too.
+cat > "$RB/pp.nu" <<'EOF3'
+unsafe @ peek i a → i { ^ a }
+
+unsafe @ poke i a → i { ^ + a 1 }
+
+@ main → i {
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/pp.nu" "${CA[@]}" --out "$RB/pp.cert" > "$RB/pp.out" 2>&1; pprc=$?
+cp -r "$RB/pp.cert" "$RB/pp_t.cert"
+python3 - "$RB/pp_t.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+own = lambda i: i.startswith("unsafe-") and i != "unsafe-report"
+m["ledger"] = [r for r in m["ledger"] if not own(r["id"])]
+for c in m["claims"]:
+    c["premises"] = [x for x in c["premises"] if not own(x)]
+    if c["id"] == "M.unsafe":
+        c["sentence"]["en"] = "It contains no hand-vouched (unsafe) code outside the standard library."
+        c["sentence"]["fi"] = "Siinä ei ole käsin taattua (unsafe) koodia vakiokirjaston ulkopuolella."
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+ppout="$("$C" verify "$RB/pp_t.cert" --formal "$ROOT/formal" 2>&1)"; pptrc=$?
+"$C" verify "$RB/pp.cert" --formal "$ROOT/formal" > "$RB/pp.ver" 2>&1; ppvrc=$?
+if [ "$pprc" = 0 ] && [ "$ppvrc" = 0 ] && [ "$pptrc" != 0 ] \
+    && printf '%s\n' "$ppout" | grep -q "FAIL  the claims are the template's" \
+    && printf '%s\n' "$ppout" | grep -q "FAIL  the trust ledger is the one certify writes" \
+    && [ "$(grep -c '^unsafe	' "$RB/pp.cert/Program.core")" = 2 ]; then
+    ok "unsafe rows dropped and M.unsafe reworded to 'no hand-vouched code' does not verify (AGORA-1069); the bundle as made does"
+else bad "AGORA-1069's tampered bundle is refused (prc=$pprc vrc=$ppvrc trc=$pptrc)"; printf '%s\n' "$ppout" | grep FAIL | head -5; fi
+
+# An `unsafe % Send` assertion and a foreign function's `in` claim are
+# `unsafe` records of the core IR too, so their rows cannot be dropped.
+cat > "$RB/sendff.nu" <<'EOF3'
+: P { i x }
+
+unsafe % Send P { }
+
+& `c` @ strlen in s p → i
+
+@ main → i {
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/sendff.nu" "${CA[@]}" --out "$RB/sendff.cert" > "$RB/sendff.out" 2>&1; sfrc=$?
+"$C" verify "$RB/sendff.cert" --formal "$ROOT/formal" > "$RB/sendff.ver" 2>&1; sfvrc=$?
+cp -r "$RB/sendff.cert" "$RB/sendff_t.cert"
+python3 - "$RB/sendff_t.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+drop = {r["id"] for r in m["ledger"] if r["id"].startswith("unsafe-") and r["id"] != "unsafe-report"
+        and "% Send" in r["what"]}
+m["ledger"] = [r for r in m["ledger"] if r["id"] not in drop]
+for c in m["claims"]:
+    c["premises"] = [x for x in c["premises"] if x not in drop]
+json.dump(m, open(sys.argv[1], "w"), indent=1)
+EOF3
+sfout="$("$C" verify "$RB/sendff_t.cert" --formal "$ROOT/formal" 2>&1)"; sftrc=$?
+if [ "$sfrc" = 0 ] && [ "$sfvrc" = 0 ] && [ "$sftrc" != 0 ] \
+    && grep -qE '^unsafe	([^ ]*/)?sendff\.nu:3 % Send P$' "$RB/sendff.cert/Program.core" \
+    && grep -qE '^unsafe	([^ ]*/)?sendff\.nu:5 & strlen: in p$' "$RB/sendff.cert/Program.core" \
+    && printf '%s\n' "$sfout" | grep -q "FAIL  the trust ledger is the one certify writes"; then
+    ok "an unsafe % Send assertion and a foreign in claim are Program.core records: their rows cannot be dropped"
+else bad "a dropped % Send row is caught (rc=$sfrc vrc=$sfvrc trc=$sftrc)"; head -5 "$RB/sendff.out"; grep FAIL "$RB/sendff.ver" | head -3; printf '%s\n' "$sfout" | grep FAIL | head -5; fi
 
 cat > "$RB/hook.nu" <<'EOF3'
 $ `stdlib/core/vec.nu`

@@ -55,6 +55,7 @@ ty    <type> <class> <drops> <base> A <n> <type arguments> F <n> (<field> <type>
 virt  <virtual callee> <impl function>…
 sum   <function> <parameters> (<key>=<words>)…
 init  <global> <function> <type>
+unsafe  <file:line what>
 ```
 
 - `v` flags: 1 mutable, 2 `inout`, 4 `sink`, 8 a capture taken by pointer,
@@ -108,6 +109,15 @@ init  <global> <function> <type>
   `main` runs (`emit_global_inits`). No statement of the IR shows that
   call, so a reader that takes `main` as the entry must read these lines
   too: nurl-cert refuses a program with one (AGORA-1068).
+- `unsafe` lists what the program asks to be trusted, one line for each
+  line `--unsafe-report` prints and in its order, the line as it prints
+  it: an `unsafe` function, an `unsafe % Send` / `% Sync` assertion, a
+  foreign function's `in` / `sync` / `nocapture` claim, each at its file
+  and line (`core_print_unsafe`). The standard library's are not listed.
+  nurl-cert's `unsafe-<n>` ledger rows are these lines, and `verify` makes
+  them again from Program.core (AGORA-1068, AGORA-1069 item 1). The
+  elaboration reads nothing of them (`C.Elab.readFns` passes over a line
+  outside every function that it does not know).
 - `sum` lists what the fused walk's own summaries hold for a function once
   every one is final: the tables of
   [COMPILER_INTERNALS.md](COMPILER_INTERNALS.md) ("escape analysis") by

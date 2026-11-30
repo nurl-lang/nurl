@@ -11,6 +11,7 @@
 //   virt  <virtual callee> <impl function>…
 //   sum   <function> <parameters> (<key>=<words>)…
 //   init  <global> <function> <type>
+//   unsafe <file:line what>   (read by certify.nu's cert_core_unsafe_rows; passed over here)
 //
 // One reader for every tool that reads the IR (the certificate's
 // translator, tolean.nu, first). It keeps what the text says and decides

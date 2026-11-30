@@ -137,6 +137,28 @@ if [ "$inits" = "g_a first %Channel__i64;g_b second %Channel__i64;" ]; then note
 else bad "a global set at start: its init record, in order" "got '$inits' $(head -3 "$WORK/g.err")"; fi
 if ! grep -qE '^init	' "$WORK/a.core"; then note "no init record without such a global" "ok"; else bad "no init record without such a global" "found one"; fi
 
+# What the program asks to be trusted: an `unsafe` record for each line of
+# `--unsafe-report`, the line as it prints it (AGORA-1068, AGORA-1069): an
+# unsafe function, an `unsafe % Send` assertion, a foreign `in` claim.
+cat > "$WORK/u.nu" <<'EOF'
+: P { i x }
+
+unsafe % Send P { }
+
+& `c` @ strlen in s p → i
+
+unsafe @ peek i a → i { ^ a }
+
+@ main → i { ^ ( peek 0 ) }
+EOF
+(cd "$WORK" && NURL_STDLIB="$ROOT" "$NURLC" --emit-core u.nu) > "$WORK/u.core" 2> "$WORK/u.err"
+(cd "$WORK" && NURL_STDLIB="$ROOT" "$NURLC" --unsafe-report u.nu) > /dev/null 2> "$WORK/u.rep"
+urec=$(grep -E '^unsafe	' "$WORK/u.core" | cut -f2-)
+if [ -n "$urec" ] && [ "$urec" = "$(cat "$WORK/u.rep")" ] && [ "$(printf '%s\n' "$urec" | wc -l)" = 3 ]; then
+    note "the unsafe records are --unsafe-report's lines" "ok"
+else bad "the unsafe records are --unsafe-report's lines" "got '$urec' vs '$(cat "$WORK/u.rep")'"; fi
+if ! grep -qE '^unsafe	' "$WORK/a.core"; then note "no unsafe record for a program with none" "ok"; else bad "no unsafe record for a program with none" "found one"; fi
+
 # Nothing is left opaque.
 fns=$(grep -cE '^fn	' "$WORK/a.core")
 if [ "$fns" -gt 10 ] && ! grep -qE '(^| )opaque ' "$WORK/a.core" && ! grep -q '^core' "$WORK/a.err"; then

@@ -686,8 +686,8 @@ One row per thing the claims rest on and do not prove:
 | `lib-summary:<name>` | one row per standard-library summary used by the program's non-assumed functions, read mechanically from `formal/B/Summaries.lean` (status `proved`: the row holds a refinement, `B.Refines`: from related states the function's Phase B model does not go wrong, the A2 form the row shows in `B.summaryTable` steps, and the results are related; that the form shown is the one the translation writes for a call is the translator's, trusted, and `formal/Check.lean` does not check it; `model`: a Phase B model exists, its refinement to that form is not stated, which is no row today, AGORA-1072; or `assumed`); `assumed` and `model` rows are also named in the `premises` chain of `M.safe` and `M.leak`, and of `M.race` for a threaded program (not of `M.unsafe`), and `verify` fails closed if any summary has no row or mismatches (bundles issued before AGORA-1014 must be re-certified with `nurl-cert certify`) |
 | `llvm`, `linker`, `os`, `c-runtime` | the path from the IR to a running binary |
 | `drf-sc` | (a threaded program) the C11 / LLVM memory model's DRF-SC guarantee, for `M.race` |
-| `unsafe-report` | `M.unsafe` is what nurlc's `--unsafe-report` says |
-| `unsafe-<n>` | one row per line of that report: each `unsafe` function, `unsafe % Send` / `% Sync` assertion and foreign-declaration claim of the program. Each is a premise of `M.safe`, `M.leak` and (a threaded program) `M.race`, and of N.cap where it is claimed (AGORA-1068); an `unsafe` function is an assumed function too, with its `assumed-fn:<name>` row |
+| `unsafe-report` | `M.unsafe` is what nurlc's `--unsafe-report` says (Program.core's `unsafe` records are its lines) |
+| `unsafe-<n>` | one row per line of that report, as Program.core's `unsafe` records hold it: each `unsafe` function, `unsafe % Send` / `% Sync` assertion and foreign-declaration claim of the program. Each is a premise of `M.safe`, `M.leak` and (a threaded program) `M.race`, and of N.cap where it is claimed (AGORA-1068); an `unsafe` function is an assumed function too, with its `assumed-fn:<name>` row |
 | `caps-table` | (N.cap proved) the capability table, `stdlib/caps.tsv`: what each runtime function does |
 | `caps-attribution` | (N.cap proved) the core IR's calls as what a function does, through the library's bodies |
 | `caps-binary` | (N.cap proved) the binary does only what its model does, which rests on `M.safe` and the code generator |
@@ -710,14 +710,16 @@ the library. Each claim's premises name the same rows.
     and premises;
   - the trust ledger exactly as certify writes it for this profile and
     these unsafe rows. A dropped or reworded row does not verify;
-  - an `unsafe-<n>` row for every `unsafe` function of the program's own
-    that Program.core holds (the `fn` line's flags; AGORA-1068). The ledger
-    and the claims' premises are made again from the ledger's own rows, so
-    a bundle that lost a row and its premises together agrees with itself:
-    Program.core, which the term is made of, is what says the function is
-    there. (An `unsafe % Send` / `% Sync` assertion and a foreign claim
-    are no record of the core IR: their rows rest on the report alone,
-    AGORA-1069.)
+  - the `unsafe-<n>` rows, the claims' premises that name them and
+    M.unsafe's sentence made again from Program.core's `unsafe` records,
+    not from the ledger (AGORA-1068, AGORA-1069 item 1): a bundle that
+    lost a row together with its premises, or whose M.unsafe says "no
+    hand-vouched code" over a program that has some, does not verify.
+    Program.core is the hashed input the term is made of, and `--rebuild`
+    makes it again from the sources;
+  - an `unsafe` record for every `unsafe` function of the program's own
+    that Program.core holds (the `fn` line's flags, which the elaboration
+    reads: such a function is one of the term's assumed functions).
 - the hash of every source file, of Program.core, Program.lean and
   Claims.lean, and of Elab.lean when the manifest records it;
 - that the bundle has Elab.lean when the manifest records

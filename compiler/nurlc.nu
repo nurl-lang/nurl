@@ -4185,7 +4185,8 @@ unsafe @ note_unsafe_fn s pos s name → v { ( note_unsafe_item pos name ) }
 // listed is found by its key in g_unsafe_seen, not by searching the list
 // (which made the scan quadratic in the number of unsafe items).
 unsafe @ note_unsafe_item s pos s what → v {
-    ? == 0 g_unsafe_report { ^ v } {}
+    // (--emit-core lists them too, as `unsafe` records: core_print_unsafe)
+    ? & == 0 g_unsafe_report == 0 g_core_on { ^ v } {}
     : i n ( nurl_str_len pos )
     : *u pp # *u pos
     : ~ i k - n 1
@@ -27176,6 +27177,23 @@ unsafe @ __ws_syncd s f i np → s {
     }
 }
 
+// `unsafe`, one line for each line of `--unsafe-report` (note_unsafe_item),
+// as that report prints it: `file:line what` — an `unsafe` function, an
+// `unsafe % Send` / `% Sync` assertion, a foreign function's `in` / `sync`
+// / `nocapture` claim. What the program asks to be trusted is then part of
+// the IR the certificate is made from, so `nurl-cert verify` makes the
+// ledger's `unsafe-<n>` rows again from it, not from the ledger
+// (AGORA-1068, AGORA-1069 item 1).
+@ core_print_unsafe → v {
+    : ~ s rest ( nurl_str_cat g_unsafe_list `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i nl ( nurl_str_find rest `\n` )
+        : i cut ? < nl 0 ( nurl_str_len rest ) nl
+        ( __core_o `unsafe\t` ) ( __core_o ( nurl_str_slice rest 0 cut ) ) ( __core_o `\n` )
+        = rest ? < nl 0 `` ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
+    }
+}
+
 // The module's IR to stdout, and what was not lowered to stderr.
 unsafe @ core_flush i syms → v {
     ? != 0 g_core_flushed { ^ } {}
@@ -27186,6 +27204,7 @@ unsafe @ core_flush i syms → v {
         ( core_print_prims )
         ( core_print_sums syms )
         ( core_print_inits )
+        ( core_print_unsafe )
     } {}
     ? != 0 g_eng_on {
         ( eng_main syms )

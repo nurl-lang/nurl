@@ -215,7 +215,12 @@ $ `summaries.nu`
     : b has_ll ( __vf_has m `hashes.llvm_ir` )
     : b has_build ( __vf_has m `build` )
     : b has_obj ( __vf_has m `hashes.object` )
-    ( __vf_structure t m ( string_data prof ) threads cond elab enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build )
+    // The unsafe rows a bundle must have: Program.core's `unsafe` records,
+    // not the ledger's own rows, which a bundle can lose together with
+    // their premises and agree with itself (AGORA-1068, AGORA-1069 item 1).
+    : String core_u ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
+    : ( Vec String ) core_urows ( cert_core_unsafe_rows ( string_data core_u ) )
+    ( __vf_structure t m ( string_data prof ) threads cond elab enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows )
 
     // The sources, by their names under the program's root (--root, else
     // the working directory; the library's from --stdlib unless the root
@@ -408,15 +413,12 @@ $ `summaries.nu`
     `no Drops.lean, as the manifest records none` `` )
     // Phase D: re-run pure-NURL drop extraction on Program.ll + Program.core.
     : String core_d ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
-    // The unsafe rows a bundle must have, from Program.core and not from
-    // the ledger (AGORA-1068): the ledger's rows and the claims' premises
-    // are made again from the ledger's own count, so a bundle that lost an
-    // `unsafe-<n>` row and its premises together agreed with itself. Each
-    // `unsafe` function of the program's own in Program.core has its row.
-    // (An `unsafe % Send` and a foreign claim are no record of the core IR:
-    // those rows are still the report's alone, AGORA-1069.)
+    // Program.core's `unsafe` records are the ledger's `unsafe-<n>` rows
+    // (__vf_structure). Each `unsafe` function of the program's own, by its
+    // `fn` line's flags (which the elaboration reads: such a function is
+    // an assumed one of the term), has its record (AGORA-1068).
     : ( Vec String ) ufns ( cert_unsafe_fns ( string_data core_d ) )
-    : ( Vec String ) uwhats ( __vf_unsafe_whats m )
+    : ( Vec String ) uwhats ( cert_core_unsafe_rows ( string_data core_d ) )
     : ~ String umiss ( string_new )
     : ~ i ui 0
     ~ < ui ( vec_len [String] ufns ) {
@@ -430,7 +432,7 @@ $ `summaries.nu`
         ? & ! found == 0 ( string_len umiss ) { = umiss ( string_clone pre ) } {}
         = ui + ui 1
     }
-    ( __vf_check t == 0 ( string_len umiss ) `every unsafe function of Program.core has its unsafe-<n> row in the ledger` ( string_data umiss ) )
+    ( __vf_check t == 0 ( string_len umiss ) `every unsafe function of Program.core has its unsafe record there` ( string_data umiss ) )
     : ( Vec FnRow ) fns_d ( cert_functions ( string_data core_d ) )
     : i nf_d ( vec_len [FnRow] fns_d )
     : DropsExtract de_d ? & has_ll > ( string_len ll_text ) 0 ( cert_extract_drops ( string_data ll_text ) ( string_data core_d ) fns_d ( string_data prof ) )
@@ -830,7 +832,7 @@ $ `summaries.nu`
 
 @ __vf_has Json m s path → b { ^ ?? ( json_get m path ) { T _ → T F → F } }
 
-@ __vf_structure inout Tally t Json m s prof b threads b cond b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build → v {
+@ __vf_structure inout Tally t Json m s prof b threads b cond b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build ( Vec String ) core_urows → v {
     // the top-level members, exactly
     : ( Vec String ) keys ( json_obj_keys m )
     : String wbase ( string_from `schema tool profile program claims coverage hashes versions ledger` )
@@ -1006,22 +1008,10 @@ $ `summaries.nu`
         = f + f 1
     }
     ( __vf_check t == 0 ( string_len bad ) `every member is the schema's, with its required fields and value types` ( string_data bad ) )
-    // (the ledger's `unsafe-<n>` rows, counted: the M claims and N.cap name
-    // each in their premises)
-    : ~ i nus 0
-    : ~ i qu 0
-    : ~ b moreu T
-    ~ moreu {
-        : String lik ( __vf_path `ledger.` qu `.id` )
-        ?? ( json_get m ( string_data lik ) ) {
-            T ij → {
-                : String id ( string_from ( json_as_str ij ) )
-                ? & ( string_starts_with id `unsafe-` ) ! ( nc_is id `unsafe-report` ) { = nus + nus 1 } {}
-                = qu + qu 1
-            }
-            F → { = moreu F }
-        }
-    }
+    // (the `unsafe-<n>` rows, one for each `unsafe` record of Program.core:
+    // the M claims and N.cap name each in their premises, and M.unsafe's
+    // sentence says whether there is any)
+    : i nus ( vec_len [String] core_urows )
     // the claims: the template's, in its order
     : i nc ( cert_claim_count threads )
     : ~ b claims_ok T
@@ -1033,7 +1023,10 @@ $ `summaries.nu`
         : s prem ? == c nc `unsafe-report` ( string_data prem_c )
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.id` ) ) ) id ) { = claims_ok F } {}
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.lean` ) ) ) lean ) { = claims_ok F } {}
-        ? == c nc {} {
+        ? == c nc {
+            ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.sentence.en` ) ) ) ( string_data ( cert_unsafe_en nus ) ) ) { = claims_ok F } {}
+            ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.sentence.fi` ) ) ) ( string_data ( cert_unsafe_fi nus ) ) ) { = claims_ok F } {}
+        } {
             ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.sentence.en` ) ) ) ( cert_claim_sentence threads cond c ) ) { = claims_ok F } {}
             ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` c `.sentence.fi` ) ) ) ( cert_claim_sentence_fi threads cond c ) ) { = claims_ok F } {}
         }
@@ -1059,48 +1052,11 @@ $ `summaries.nu`
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nk `.sentence.fi` ) ) ) ( cert_caps_open_fi ) ) { = claims_ok F } {}
     } {}
     ( __vf_check t claims_ok `the claims are the template's: ids, theorems, sentences, premises` `` )
-    // the ledger, as certify writes it
-    : ( Vec String ) urows ( vec_new [String] )
-    : ~ i q 0
-    : ~ b more T
-    ~ more {
-        : String ik ( __vf_path `ledger.` q `.id` )
-        ?? ( json_get m ( string_data ik ) ) {
-            T ij → {
-                : String id ( string_from ( json_as_str ij ) )
-                ? & ( string_starts_with id `unsafe-` ) ! ( nc_is id `unsafe-report` ) {
-                    ( vec_push [String] urows ( mj_get_str m ( string_data ( __vf_path `ledger.` q `.what` ) ) ) )
-                } {}
-                = q + q 1
-            }
-            F → { = more F }
-        }
-    }
-    : Json lw ( cert_ledger prof urows threads elab enc assumed_rows lib_sums caps drops )
+    // the ledger, as certify writes it, its `unsafe-<n>` rows Program.core's
+    : Json lw ( cert_ledger prof core_urows threads elab enc assumed_rows lib_sums caps drops )
     : String lws ( json_stringify lw )
     : String lhs ?? ( json_get m `ledger` ) { T j → ( json_stringify j ) F → ( string_new ) }
     ( __vf_check t ( string_eq lws lhs ) `the trust ledger is the one certify writes (no row dropped or reworded)` `` )
-}
-
-// The text of each `unsafe-<n>` row of the manifest's ledger.
-@ __vf_unsafe_whats Json m → ( Vec String ) {
-    : ( Vec String ) out ( vec_new [String] )
-    : ~ i q 0
-    : ~ b more T
-    ~ more {
-        : String ik ( __vf_path `ledger.` q `.id` )
-        ?? ( json_get m ( string_data ik ) ) {
-            T ij → {
-                : String id ( string_from ( json_as_str ij ) )
-                ? & ( string_starts_with id `unsafe-` ) ! ( nc_is id `unsafe-report` ) {
-                    ( vec_push [String] out ( mj_get_str m ( string_data ( __vf_path `ledger.` q `.what` ) ) ) )
-                } {}
-                = q + q 1
-            }
-            F → { = more F }
-        }
-    }
-    ^ out
 }
 
 // A JSON array's elements, each as a String (`` for a non-string).
