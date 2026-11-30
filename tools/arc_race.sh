@@ -41,8 +41,22 @@ fi
 
 if [ "$TSAN_ROUNDS" != 0 ]; then
     if "$CLANG" -O1 -g -fsanitize=thread -pthread -Istdlib tools/arc_race.c stdlib/runtime_core.c -lm -ldl -o "$WORK/arc_race_tsan" 2>"$WORK/tsan.err"; then
-        if ! "$WORK/arc_race_tsan" "$TSAN_ROUNDS" > "$WORK/tsan.out" 2>&1; then
-            echo "FAIL: under ThreadSanitizer:"; tail -40 "$WORK/tsan.out"; exit 1
+        "$WORK/arc_race_tsan" "$TSAN_ROUNDS" > "$WORK/tsan.out" 2>&1; trc=$?
+        # ThreadSanitizer needs a memory layout the kernel's address
+        # randomisation may not give it (vm.mmap_rnd_bits above 28 on
+        # x86-64); it then dies before the harness starts. That is the
+        # machine, not a finding: once more with randomisation off.
+        if [ $trc -ne 0 ] && grep -q "ThreadSanitizer: .*incompatible memory layout\|ThreadSanitizer: unexpected memory mapping" "$WORK/tsan.out" \
+           && command -v setarch >/dev/null 2>&1; then
+            setarch "$(uname -m)" -R "$WORK/arc_race_tsan" "$TSAN_ROUNDS" > "$WORK/tsan.out" 2>&1; trc=$?
+        fi
+        if [ $trc -ne 0 ]; then
+            echo "FAIL: under ThreadSanitizer:"; tail -40 "$WORK/tsan.out"
+            if grep -q "incompatible memory layout\|unexpected memory mapping" "$WORK/tsan.out"; then
+                echo "  (ThreadSanitizer could not start under this kernel's address randomisation:"
+                echo "   sysctl -w vm.mmap_rnd_bits=28 lets it; ARC_RACE_TSAN=0 runs without it)"
+            fi
+            exit 1
         fi
         if grep -q "WARNING: ThreadSanitizer" "$WORK/tsan.out"; then
             echo "FAIL: ThreadSanitizer reported:"; head -60 "$WORK/tsan.out"; exit 1
