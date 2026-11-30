@@ -605,11 +605,11 @@ $ `stdlib/core/rcbox.nu`
     : *( LockedImpl T ) p ( shared_ptr [( LockedImpl T )] . l ctl )
     : *u lk ( __lk [T] p )
     ( nurl_lk_enter lk `locked_get` )
-    // (The copy may run a handle's own `_clone`: LkHold.)
-    : T c {
-        : LkHold h @ LkHold { lk 0 }
-        ^ ( mem_dup . p val )
-    }
+    // (The copy may run a handle's own `_clone`: LkHold lets the lock go on
+    // that unwind, and at the return. `c` stays a direct copy out of the
+    // Locked, which is what the send check below reads.)
+    : LkHold h @ LkHold { lk 0 }
+    : T c ( mem_dup . p val )
     // A copy of a handle whose copies are one state is that state, which
     // the threads holding the Locked change: none is handed out.
     ( mem_send_check [T] c `locked_get` )
