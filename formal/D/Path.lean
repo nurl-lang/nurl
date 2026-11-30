@@ -1027,14 +1027,289 @@ theorem stepBlockH_eq (ops : List JOp) (a : Abs) : stepBlockH ops a = stepBlock 
   · rfl
   · exact stepBlockF_eq ops a
 
-/-- `checkCFG` with each block stepped by `stepBlockH`. -/
+/-! ## The edge subsumption on bit sets (AGORA-1098)
+
+`subAbs` pairs the groups of the two states (`pairGrps`) and then asks of
+that list, for every pair of pairs, whether it is one-to-one
+(`mapInjective`), and, for each slot, whether a pair is in it or ends in a
+group (`subSlot`'s `ps.any`): the kernel walks the list each time, so an
+edge costs the square of the slots. `subAbsF` keeps the pairing as two
+numbers, the pair `(a, b)` as bit `a * W + b` and its transpose
+(`pairBits`), whose bit operations the kernel runs natively: a pair is one
+`testBit`, "some pair ends in `gb`" a non-empty row (`rowOf`), and the
+map is one-to-one when every pair's row, and its transpose's, is its own
+bit (`injB`). `W` is the larger next group number of the two states; past
+256 a set would pass 256² bits, and `subAbs` itself is taken, as it is
+when a pair's first group is not below `W`. `subAbsF_eq` says
+it is `subAbs`, so `checkCFGF` stays `checkCFG` (`checkCFGF_eq`). -/
+
+/-- A pair of `pairGrps` pairs a group of the one list with a group of the other. -/
+theorem pairGrps_mem : ∀ {xs ys : List SState} {p : Nat × Nat}, p ∈ pairGrps xs ys →
+    (∃ x ∈ xs, x.grp? = some p.1) ∧ (∃ y ∈ ys, y.grp? = some p.2)
+  | [], _, _, h => by simp [pairGrps] at h
+  | _ :: _, [], _, h => by simp [pairGrps] at h
+  | x :: xs, y :: ys, p, h => by
+    unfold pairGrps at h
+    split at h
+    · rename_i ga gb hx hy
+      rcases List.mem_cons.mp h with rfl | h
+      · exact ⟨⟨x, by simp, hx⟩, ⟨y, by simp, hy⟩⟩
+      · obtain ⟨⟨x', hx', h1⟩, ⟨y', hy', h2⟩⟩ := pairGrps_mem h
+        exact ⟨⟨x', by simp [hx'], h1⟩, ⟨y', by simp [hy'], h2⟩⟩
+    · obtain ⟨⟨x', hx', h1⟩, ⟨y', hy', h2⟩⟩ := pairGrps_mem h
+      exact ⟨⟨x', by simp [hx'], h1⟩, ⟨y', by simp [hy'], h2⟩⟩
+
+/-- A set of pairs as bits: the pair `(a, b)` is bit `a * W + b`. -/
+def pairBits (W : Nat) : List (Nat × Nat) → Nat
+  | [] => 0
+  | p :: ps => (1 <<< (p.1 * W + p.2)) ||| pairBits W ps
+
+theorem pairBits_testBit (W : Nat) (k : Nat) : ∀ ps : List (Nat × Nat),
+    (pairBits W ps).testBit k = true ↔ ∃ p ∈ ps, p.1 * W + p.2 = k
+  | [] => by simp [pairBits]
+  | p :: ps => by
+    simp only [pairBits, Nat.testBit_or, Bool.or_eq_true, List.mem_cons, exists_eq_or_imp]
+    rw [pairBits_testBit W k ps]
+    simp [Nat.one_shiftLeft, Nat.testBit_two_pow, eq_comm]
+
+/-- Below `W`, a bit number names one pair. -/
+theorem idx_inj {W a b a' b' : Nat} (hb : b < W) (hb' : b' < W) (h : a * W + b = a' * W + b') :
+    a = a' ∧ b = b' := by
+  have hW : 0 < W := by omega
+  have m1 : (a * W + b) % W = b := by
+    rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hb]
+  have m2 : (a' * W + b') % W = b' := by
+    rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hb']
+  have d1 : (a * W + b) / W = a := by
+    rw [Nat.add_comm, Nat.add_mul_div_right _ _ hW, Nat.div_eq_of_lt hb, Nat.zero_add]
+  have d2 : (a' * W + b') / W = a' := by
+    rw [Nat.add_comm, Nat.add_mul_div_right _ _ hW, Nat.div_eq_of_lt hb', Nat.zero_add]
+  exact ⟨by rw [← d1, ← d2, h], by rw [← m1, ← m2, h]⟩
+
+theorem pairBits_mem {W a b : Nat} {ps : List (Nat × Nat)} (hb : b < W)
+    (hps : ∀ p ∈ ps, p.2 < W) : (pairBits W ps).testBit (a * W + b) = true ↔ (a, b) ∈ ps := by
+  rw [pairBits_testBit]
+  constructor
+  · rintro ⟨p, hp, he⟩
+    obtain ⟨h1, h2⟩ := idx_inj (hps p hp) hb he
+    rw [← h1, ← h2]; exact hp
+  · intro h; exact ⟨(a, b), h, rfl⟩
+
+/-- Row `a` of a pair set: the bits `b < W` of the pairs `(a, b)`. -/
+def rowOf (M W a : Nat) : Nat := (M >>> (a * W)) % 2 ^ W
+
+theorem rowOf_testBit (M W a i : Nat) :
+    (rowOf M W a).testBit i = (decide (i < W) && M.testBit (a * W + i)) := by
+  simp [rowOf, Nat.testBit_mod_two_pow, Nat.testBit_shiftRight]
+
+/-- A row is empty exactly when no pair of the set starts there. -/
+theorem rowOf_eq_zero {W a : Nat} {ps : List (Nat × Nat)} (hps : ∀ p ∈ ps, p.2 < W) :
+    rowOf (pairBits W ps) W a = 0 ↔ ∀ p ∈ ps, p.1 ≠ a := by
+  constructor
+  · intro h p hp e
+    have := congrArg (fun x => x.testBit p.2) h
+    simp only [rowOf_testBit, Nat.zero_testBit, hps p hp, decide_true, Bool.true_and] at this
+    have hm := (pairBits_mem (a := a) (hps p hp) hps).mpr (by rw [← e]; exact hp)
+    rw [hm] at this; cases this
+  · intro h
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [rowOf_testBit, Nat.zero_testBit]
+    by_cases hi : i < W
+    · simp only [hi, decide_true, Bool.true_and]
+      cases hb : (pairBits W ps).testBit (a * W + i) with
+      | false => rfl
+      | true => exact absurd rfl (h (a, i) ((pairBits_mem hi hps).mp hb))
+    · simp [hi]
+
+/-- A row is the one bit `b` exactly when `(a, b)` is the set's only pair starting at `a`. -/
+theorem rowOf_eq_bit {W a b : Nat} {ps : List (Nat × Nat)} (hb : b < W) (hps : ∀ p ∈ ps, p.2 < W) :
+    rowOf (pairBits W ps) W a = 1 <<< b ↔ ∀ i < W, ((a, i) ∈ ps ↔ i = b) := by
+  constructor
+  · intro h i hi
+    have := congrArg (fun x => x.testBit i) h
+    simp only [rowOf_testBit, hi, decide_true, Bool.true_and, Nat.one_shiftLeft,
+      Nat.testBit_two_pow] at this
+    rw [← pairBits_mem hi hps, this]
+    simp [eq_comm]
+  · intro h
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [rowOf_testBit, Nat.one_shiftLeft, Nat.testBit_two_pow]
+    by_cases hi : i < W
+    · simp only [hi, decide_true, Bool.true_and]
+      have := h i hi
+      cases hm : (pairBits W ps).testBit (a * W + i) with
+      | false =>
+        have : ¬ (a, i) ∈ ps := fun hp => by rw [(pairBits_mem hi hps).mpr hp] at hm; cases hm
+        simp only [Bool.false_eq, decide_eq_false_iff_not]
+        intro e; subst e; exact this ((h b hb).mpr rfl)
+      | true =>
+        have hp := (pairBits_mem hi hps).mp hm
+        simp [((h i hi).mp hp)]
+    · simp only [hi, decide_false, Bool.false_and, Bool.false_eq, decide_eq_false_iff_not]
+      omega
+
+/-- `mapInjective` on bit sets: every pair's row, and its transpose's, is its own bit. -/
+def injB (W F B : Nat) (ps : List (Nat × Nat)) : Bool :=
+  ps.all fun p => rowOf F W p.1 == 1 <<< p.2 && rowOf B W p.2 == 1 <<< p.1
+
+theorem beq_beq_iff (a b c d : Nat) : ((a == b) == (c == d)) = true ↔ (a = b ↔ c = d) := by
+  cases hab : (a == b) <;> cases hcd : (c == d) <;> simp_all [beq_iff_eq, beq_eq_false_iff_ne]
+
+theorem mapInjective_iff (ps : List (Nat × Nat)) :
+    mapInjective ps = true ↔ ∀ p ∈ ps, ∀ q ∈ ps, (p.1 = q.1 ↔ p.2 = q.2) := by
+  simp only [mapInjective, List.all_eq_true, beq_beq_iff]
+
+theorem injB_eq {W : Nat} {ps : List (Nat × Nat)} (hps : ∀ p ∈ ps, p.1 < W ∧ p.2 < W) :
+    injB W (pairBits W ps) (pairBits W (ps.map Prod.swap)) ps = mapInjective ps := by
+  have h2 : ∀ p ∈ ps, p.2 < W := fun p hp => (hps p hp).2
+  have h1 : ∀ p ∈ ps.map Prod.swap, p.2 < W := by
+    intro p hp
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+    exact (hps q hq).1
+  apply Bool.eq_iff_iff.mpr
+  rw [mapInjective_iff]
+  simp only [injB, List.all_eq_true, Bool.and_eq_true, beq_iff_eq]
+  constructor
+  · intro h p hp q hq
+    obtain ⟨hF, hB⟩ := h p hp
+    rw [rowOf_eq_bit (hps p hp).2 h2] at hF
+    rw [rowOf_eq_bit (hps p hp).1 h1] at hB
+    constructor
+    · intro e
+      exact ((hF q.2 (hps q hq).2).mp (by rw [e]; exact hq)).symm
+    · intro e
+      exact ((hB q.1 (hps q hq).1).mp (List.mem_map.mpr ⟨q, hq, by simp [Prod.swap, e]⟩)).symm
+  · intro h p hp
+    refine ⟨(rowOf_eq_bit (hps p hp).2 h2).mpr fun i _ => ?_,
+      (rowOf_eq_bit (hps p hp).1 h1).mpr fun i _ => ?_⟩
+    · constructor
+      · intro hq; exact ((h p hp (p.1, i) hq).mp rfl).symm
+      · rintro rfl; exact hp
+    · constructor
+      · intro hq
+        obtain ⟨q, hq, he⟩ := List.mem_map.mp hq
+        simp only [Prod.swap, Prod.mk.injEq] at he
+        rw [← he.2]; exact ((h p hp q hq).mpr he.1.symm).symm
+      · rintro rfl; exact List.mem_map.mpr ⟨p, hp, rfl⟩
+
+/-- `subSlot` on bit sets: a pair is one bit of `F`, and "some pair ends in `gb`"
+    is a non-empty row of the transpose `B`. -/
+def subSlotB (W F B : Nat) : SState → SState → Bool
+  | .empty, .empty => true
+  | .empty, .cleared => true
+  | .empty, .rel => true
+  | .empty, .maybe gb _ => rowOf B W gb == 0
+  | .cleared, .cleared => true
+  | .cleared, .rel => true
+  | .cleared, .maybe gb false => rowOf B W gb == 0
+  | .rel, .rel => true
+  | .lent, .lent => true
+  | .lent, .cleared => true
+  | .lent, .maybe gb _ => rowOf B W gb == 0
+  | .live ga, .live gb => F.testBit (ga * W + gb)
+  | .live ga, .maybe gb _ => F.testBit (ga * W + gb)
+  | .maybe ga rd1, .maybe gb rd2 => (!rd2 || rd1) && F.testBit (ga * W + gb)
+  | _, _ => false
+
+theorem subSlotB_eq {W : Nat} {ps : List (Nat × Nat)} (hps : ∀ p ∈ ps, p.1 < W ∧ p.2 < W)
+    {x y : SState} (hy : ∀ g, y.grp? = some g → g < W) :
+    subSlotB W (pairBits W ps) (pairBits W (ps.map Prod.swap)) x y = subSlot ps x y := by
+  have h2 : ∀ p ∈ ps, p.2 < W := fun p hp => (hps p hp).2
+  have h1 : ∀ p ∈ ps.map Prod.swap, p.2 < W := by
+    intro p hp
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+    exact (hps q hq).1
+  -- "no pair ends in gb"
+  have hnone : ∀ gb, (rowOf (pairBits W (ps.map Prod.swap)) W gb == 0) = !(ps.any fun p => p.2 == gb) := by
+    intro gb
+    apply Bool.eq_iff_iff.mpr
+    simp only [beq_iff_eq, rowOf_eq_zero h1, Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
+    constructor
+    · intro h p hp e
+      exact h (p.2, p.1) (List.mem_map.mpr ⟨p, hp, rfl⟩) e
+    · intro h q hq e
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+      exact h p hp e
+  -- "the pair (ga, gb) is in"
+  have hpair : ∀ ga gb, gb < W → (pairBits W ps).testBit (ga * W + gb) = ps.any (fun p => p.1 == ga && p.2 == gb) := by
+    intro ga gb hgb
+    apply Bool.eq_iff_iff.mpr
+    rw [pairBits_mem hgb h2]
+    simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
+    constructor
+    · intro h; exact ⟨(ga, gb), h, rfl, rfl⟩
+    · rintro ⟨p, hp, rfl, rfl⟩; exact hp
+  cases x <;> cases y <;> (try cases ‹Bool›) <;> (try cases ‹Bool›) <;>
+    simp only [subSlotB, subSlot, hnone, Bool.not_true, Bool.not_false, Bool.true_or,
+      Bool.false_or, Bool.true_and, Bool.false_and] <;>
+    rw [hpair _ _ (hy _ rfl)]
+
+theorem zipWith_congr_mem {α β γ : Type} {f g : α → β → γ} : ∀ (xs : List α) (ys : List β),
+    (∀ x ∈ xs, ∀ y ∈ ys, f x y = g x y) → List.zipWith f xs ys = List.zipWith g xs ys
+  | [], _, _ => by simp
+  | _ :: _, [], _ => by simp
+  | x :: xs, y :: ys, h => by
+    simp only [List.zipWith_cons_cons]
+    rw [h x (by simp) y (by simp),
+      zipWith_congr_mem xs ys (fun x' hx y' hy => h x' (by simp [hx]) y' (by simp [hy]))]
+
+/-- `subAbs` with the group pairing as bit sets (`pairBits`) of row width
+    `W`, the larger next group number of the two states. A pair's second
+    group is one of `b`'s, which the check's last part asks below `b.nextG`;
+    its first is asked below `W` here, in a pass over the pairs alone. When
+    a pair's first group is not, or `W` passes 256 (a set would pass 256²
+    bits), `subAbs` itself. -/
+def subAbsF (a b : Abs) : Bool :=
+  let W := max a.nextG b.nextG
+  let ps := pairGrps a.st b.st
+  if W ≤ 256 && ps.all (fun p => p.1 < W) then
+    let F := pairBits W ps
+    let B := pairBits W (ps.map Prod.swap)
+    a.st.length == b.st.length &&
+    a.jr == b.jr &&
+    injB W F B ps &&
+    (List.zipWith (subSlotB W F B) a.st b.st).all id &&
+    b.st.all fun y => match y.grp? with | some gb => gb < b.nextG | none => true
+  else subAbs a b
+
+/-- ... which is `subAbs`: where the last part fails both are false, and
+    where it holds every pair is below `W` in both groups, so a bit is a
+    pair. -/
+theorem subAbsF_eq (a b : Abs) : subAbsF a b = subAbs a b := by
+  unfold subAbsF subAbs
+  dsimp only
+  split
+  · rename_i hg
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hg
+    obtain ⟨-, hp1⟩ := hg
+    cases hlast : (b.st.all fun y => match y.grp? with | some gb => gb < b.nextG | none => true) with
+    | false => simp only [Bool.and_false]
+    | true =>
+      have hyb : ∀ y ∈ b.st, ∀ g, y.grp? = some g → g < b.nextG := by
+        intro y hy g hg
+        have := List.all_eq_true.mp hlast y hy
+        rw [hg] at this
+        simpa using this
+      have hps : ∀ p ∈ pairGrps a.st b.st,
+          p.1 < max a.nextG b.nextG ∧ p.2 < max a.nextG b.nextG := by
+        intro p hp
+        obtain ⟨-, ⟨y, hy, h2⟩⟩ := pairGrps_mem hp
+        have := hyb y hy p.2 h2
+        exact ⟨hp1 p hp, by omega⟩
+      rw [injB_eq hps, zipWith_congr_mem a.st b.st (fun x _ y hy =>
+        subSlotB_eq hps (fun g hg => by have := hyb y hy g hg; omega))]
+  · rfl
+
+/-- `checkCFG` with each block stepped by `stepBlockH` and each edge checked by `subAbsF`. -/
 def checkCFGF (n : Nat) (cfg : CFG) (invs : List Abs) : Bool :=
   cfg.length > 0 &&
   invs.length == cfg.length &&
   match invs[0]? with
   | none => false
   | some inv0 =>
-    subAbs (Abs.init n) inv0 &&
+    subAbsF (Abs.init n) inv0 &&
     (List.range cfg.length).all fun i =>
       match cfg[i]?, invs[i]? with
       | some blk, some inv =>
@@ -1045,14 +1320,14 @@ def checkCFGF (n : Nat) (cfg : CFG) (invs : List Abs) : Bool :=
             if blk.isRet then retOK post else true
           else blk.succs.all fun j =>
             match invs[j]? with
-            | some invJ => subAbs post invJ
+            | some invJ => subAbsF post invJ
             | none => false
       | _, _ => false
 
 /-- ... which is `checkCFG`: the same graphs accepted, the same refused. -/
 theorem checkCFGF_eq (n : Nat) (cfg : CFG) (invs : List Abs) : checkCFGF n cfg invs = checkCFG n cfg invs := by
   unfold checkCFGF checkCFG
-  simp only [stepBlockH_eq]
+  simp only [stepBlockH_eq, subAbsF_eq]
 
 /-! ## Soundness proof of `checkCFG` -/
 
