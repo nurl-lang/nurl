@@ -23,9 +23,9 @@ verifies:
 | Linux x86_64 (glibc ≥ 2.28) | 1 | `install.sh` |
 | FreeBSD 14.2 x86_64 | 1 | `install.sh` |
 | Windows x86_64 | 1 | `install.ps1` (bundles `zig cc` + `runtime.mingw.o`) |
-| macOS ARM64 (Apple Silicon) | 1 | `install.sh` |
+| macOS ARM64 (Apple Silicon) | 1 | build from source (no release archive yet) |
 | Linux ARM64 (aarch64) | 2 | `install.sh` |
-| macOS x86_64 (Intel) | 2 | `install.sh` |
+| macOS x86_64 (Intel) | 3 | build from source |
 | Alpine / Linux musl | 3 | build from source |
 
 The shipped `nurl` / `nurlc` / `nurlpkg` / `nurlfmt` binaries link libc only. A program pulls
@@ -35,7 +35,7 @@ make, or Python.
 
 ## Codegen targets
 
-The compiler emits target-agnostic LLVM IR or C (`--emit-c`) and hands native codegen to `clang` (or `zig cc`). A single `--target=<triple>` flag drives every cross build.
+The compiler emits target-agnostic LLVM IR and hands native codegen to `clang` (or `zig cc`). Cross builds go through the playground's build endpoints (`/build_target`, `/build_windows`, `/build_macos`, `/build_unikernel`).
 
 | Target | Tier | Notes |
 |---|---|---|
@@ -44,8 +44,8 @@ The compiler emits target-agnostic LLVM IR or C (`--emit-c`) and hands native co
 | Windows x86_64 | 1 | native MSVC/MinGW + CI test suite on every push |
 | macOS ARM64 | 1 | native Apple Silicon bootstrap + test corpus in CI |
 | Unikernel (`x86_64`, `AArch64`, `RISC-V64`) | 1 | freestanding `nolibc` + VirtIO guest images tested in QEMU on every change — see [Unikernels and embedded targets](./embedded-targets) |
-| Linux ARM64 / RISC-V64 | 2 | `install.sh` (ARM64) or cross-compile via `--target=` / `/build_target` (musl static or glibc) |
-| macOS x86_64 | 2 | prebuilt archive via `install.sh` or cross-compile via `/build_macos` |
+| Linux ARM64 / RISC-V64 | 2 | `install.sh` (ARM64) or cross-compile via `/build_target` (musl static or glibc) |
+| macOS x86_64 | 3 | cross-compile via `/build_macos` |
 | WebAssembly (`wasm32-wasi`) | 2 | via the playground container, or locally with `wasmbuilder` and `nwasm` — see [Editor and tooling](./editor-and-tooling) |
 | Embedded (`ESP32` Xtensa / RISC-V `RV32IMC`) | 3 | bare-metal MMIO HAL in `stdlib/hal/` — see [Unikernels and embedded targets](./embedded-targets) |
 
