@@ -154,7 +154,7 @@ EOF
 (cd "$WORK" && NURL_STDLIB="$ROOT" "$NURLC" --emit-core u.nu) > "$WORK/u.core" 2> "$WORK/u.err"
 (cd "$WORK" && NURL_STDLIB="$ROOT" "$NURLC" --unsafe-report u.nu) > /dev/null 2> "$WORK/u.rep"
 urec=$(grep -E '^unsafe	' "$WORK/u.core" | cut -f2-)
-if [ -n "$urec" ] && [ "$urec" = "$(cat "$WORK/u.rep")" ] && [ "$(printf '%s\n' "$urec" | wc -l)" = 3 ]; then
+if [ -n "$urec" ] && [ "$urec" = "$(cat "$WORK/u.rep")" ] && [ "$(printf '%s\n' "$urec" | wc -l | tr -d ' ')" = 3 ]; then
     note "the unsafe records are --unsafe-report's lines" "ok"
 else bad "the unsafe records are --unsafe-report's lines" "got '$urec' vs '$(cat "$WORK/u.rep")'"; fi
 if ! grep -qE '^unsafe	' "$WORK/a.core"; then note "no unsafe record for a program with none" "ok"; else bad "no unsafe record for a program with none" "found one"; fi
