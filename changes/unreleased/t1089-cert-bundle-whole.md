@@ -9,9 +9,10 @@
     `<out>.old`, the new one to `<out>`, and removes the old.
   - A run that stops early leaves the previous bundle untouched, and so
     does one whose manifest write failed or whose Lean could not start.
-    A
-    `<out>.old` left with no `<out>` beside it is put back by the next
-    certify.
+    A `<out>.old` left with no `<out>` beside it is put back by the next
+    certify. Between the two renames `--out` is briefly absent.
+  - Two certify runs naming the same `--out` at once are not supported:
+    they share `<out>.new` and `<out>.old`.
   - Certify replaces or removes `--out`, `<out>.new` and `<out>.old`
     only when they hold nothing but bundle files; otherwise it stops
     with an error naming the first other file. Move such a file out, or
