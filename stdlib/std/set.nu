@@ -360,17 +360,28 @@ $ `stdlib/core/box.nu`
         : *i sstates # *i ( raw_block_ptr . sc states )
         : *E dkeys # *E ( raw_block_ptr . dc keys )
         : *i dstates # *i ( raw_block_ptr . dc states )
+        // A copy may run a library handle's own `_clone`, which may panic
+        // under a `recover`: a slot's state — what the copy's drop reads —
+        // is written, and counted, only once its element is stored, so a
+        // panic leaves a copy holding exactly the elements it counts
+        // (AGORA-1063, as HashMap_clone).
         : ~ i i 0
         ~ < i cap {
-            = . dstates i . sstates i
-            ? == . sstates i 1 {
+            : i sv . sstates i
+            ? == sv 1 {
                 : E e . skeys i
-                = . dkeys i ( mem_dup e )
-            } {}
+                : E ce ( mem_dup e )
+                = . dkeys i ce
+                = . dstates i sv
+                = . dc len + . dc len 1
+            } {
+                ? == sv 2 {
+                    = . dstates i sv
+                    = . dc tomb + . dc tomb 1
+                } {}
+            }
             = i + i 1
         }
-        = . dc len . sc len
-        = . dc tomb . sc tomb
     } {}
     ^ out
 }

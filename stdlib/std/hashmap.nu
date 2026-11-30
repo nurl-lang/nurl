@@ -536,19 +536,30 @@ $ `stdlib/core/box.nu`
         : *K dkeys # *K ( raw_block_ptr . dc keys )
         : *V dvals # *V ( raw_block_ptr . dc vals )
         : *u dstates # *u ( raw_block_ptr . dc states )
+        // A copy may run a library handle's own `_clone`, which may panic
+        // under a `recover`: stored as map_clone_with stores — both copies
+        // into this frame's bindings, then the slot, its state byte and the
+        // count — so the copy is whole at every point (AGORA-1063).
         : ~ i i 0
         ~ < i cap {
-            = . dstates i . sstates i
-            ? ( __map_occupied # i . sstates i ) {
+            : u st . sstates i
+            ? ( __map_occupied # i st ) {
                 : K k . skeys i
-                = . dkeys i ( mem_dup k )
                 : V v . svals i
-                = . dvals i ( mem_dup v )
-            } {}
+                : K ck ( mem_dup k )
+                : V cv ( mem_dup v )
+                = . dkeys i ck
+                = . dvals i cv
+                = . dstates i st
+                = . dc len + . dc len 1
+            } {
+                ? == # i st 1 {
+                    = . dstates i st
+                    = . dc tomb + . dc tomb 1
+                } {}
+            }
             = i + i 1
         }
-        = . dc len . sc len
-        = . dc tomb . sc tomb
     } {}
     ^ out
 }
