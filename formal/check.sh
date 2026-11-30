@@ -57,8 +57,10 @@ if [ "${FORMAL_REPLAY:-1}" != 0 ]; then
 fi
 
 # 4. The gate. Its one line names the libraries it walked: all six, or fail.
-out=$(lake env lean Check.lean)
-echo "$out"
+# (Lean's messages are shown whether it passes or fails: an error is the
+# gate's answer, and the script would otherwise end on it without a word)
+if out=$(lake env lean Check.lean 2>&1); then echo "$out"
+else echo "$out"; echo "error: the gate (Check.lean) failed" >&2; exit 1; fi
 if ! grep -qE '^formal gate: [0-9]+ constants of [0-9]+ modules of \[A1 A2 A3 B C D\], and the [0-9]+ they reach, rest on \[[A-Za-z. ]*\] only$' <<<"$out"; then
   echo "error: the gate did not report on the six libraries" >&2; exit 1
 fi
