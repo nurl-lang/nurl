@@ -66684,6 +66684,12 @@ unsafe @ __bck_try_exit_check s st i p i line → v {
                 // (…and a field a callee took has a value again: agora #280.)
                 : i fpid ( bck_field_int rec 1 )
                 ? & != fpid fsid | == BCK_MOVED ( bck_st_get st fpid ) == BCK_MAYBE_MOVED ( bck_st_get st fpid ) { = st ( bck_st_set st fpid BCK_OWNED ) } {}
+                // (…and so does every field under it: the store gave the
+                // whole struct at that path a value, as an assignment to a
+                // binding gives all of its fields one. The calls that made
+                // the value were walked before this row, so one that read a
+                // field taken under the path was refused there. AGORA-1061.)
+                ? & != fpid fsid != 0 g_bck_fmv_any { = st ( __bck_fmv_revive st fpid ) } {}
                 = p + p 1
                 = done T
             } {}
