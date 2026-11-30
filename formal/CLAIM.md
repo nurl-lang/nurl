@@ -82,8 +82,13 @@ the LLVM / C11 memory model rather than redefining it.
   a push into a plain Vec parameter of the closure. Programs that take one
   are outside the claim until Agora #332 lands.
   `Rc` cycles are the standard library's (B: the collector's criterion
-  `B/Cycle.lean`, and its release with the garbage's destructors running
-  `B/CycleRelease.lean`, AGORA-1064); see `README.md` for the
+  `B/Cycle.lean`, its release with the garbage's destructors running
+  `B/CycleRelease.lean`, AGORA-1064, and, on an abstract machine of the
+  mutator and the root buffer, that with no release in progress every
+  garbage block is reached from a filed root, so a collection of the whole
+  buffer, as at context end, leaves none, `B/CycleRoots.lean`, with `Rc` and `Weak` over buffered blocks
+  `B/StdRcBuf.lean`, AGORA-1080; that the runtime's C takes the model's
+  steps is phase D's); see `README.md` for the
   refinements of the calculus still planned.
   Elements change through their owner, an `inout` binding, or any borrow
   of them (Agora #295). A push, a truncation or an element set through a
@@ -1252,9 +1257,23 @@ the LLVM / C11 memory model rather than redefining it.
   cleared, `tie_frame_end_no_leak`). They are **not composed** with an
   accepted graph (AGORA-1072): no theorem has both `FrameRel` and
   `D.checkCFG` in its statement, `FrameRel` is established for the empty
-  frame and two hand-built witnesses only, it does not hold after the
-  extractor's register copies (which copy a slot's value and flag), and
-  `lent`, `read`, `dropForce`, `jpush` and `jforget` have no lemma. So what
+  frame and two hand-built witnesses only, and it does not hold after the
+  extractor's register copies (which copy a slot's value and flag).
+  `D/TieReg.lean` (AGORA-1079, step 1) relates the frame with its
+  registers wiped (`D.Tie.FrameRelR`) instead: the lemmas above that are
+  stated over a run of `D.Op`s lift to it (`tie_lift`; not `tie_sink_jop`,
+  whose `sink` is a `D.JOp`, nor the journal's drain), and the shapes
+  the extractor emits keep it, a load, a `sink` hand-on and a release
+  through a register (`tie_reg_read`,
+  `tie_reg_read_lent`, `tie_reg_sink`, `tie_reg_drop`; the last for the
+  state with the dropped slot's flag cleared, which the sequence leaves
+  set, so its own end state is not chained on until the dead slot leaves
+  the relation), a borrowed
+  parameter's lent block (`tie_lent`) and the panic journal (`tie_jpush`,
+  `tie_jforget`, `tie_panicPt`); one hand-built witness chains three
+  steps only, a `new`, a read through a register and a `sink` handover
+  through one, along a path an extracted graph has
+  (`tie_witness_registers`). These too are per step and not composed with `D.checkCFG`. So what
   is proven is, separately: an accepted graph has no failing run in D's own
   event model; and canonical A2 steps correspond to canonical operation
   lists from a related state. That an accepted graph's runs are A2's frame
@@ -2590,14 +2609,28 @@ Even when every phase is done, these remain trusted rather than proven
   addresses when it is made, the runtime allocates the buffer at the first push, and Phase B's
   model has the control block as a value, so its heap holds the buffers only. Under it A2's
   leak freedom is the model's (`B.Sim.no_leak`): of the buffers and a channel's block; the
-  control block's own allocation (`vec_new`: 24 bytes) and release are not in the model. What a refinement does not say: that the relation
-  holds along a whole run (the theorems are one call each: nothing composes them with the steps of
-  the program's own code, and the drop of elements is modelled by imitation of A2's `Frees`);
-  that the form in the row is the one the translation writes (the translator's, trusted; a form
+  control block's own allocation (`vec_new`: 24 bytes) and release are not in the model. A call
+  that does not return is in both (AGORA-1081): `vec_reserve`'s size checks, the count `len + n`
+  and the byte size of the capacity the growth rounds it to, are the model's (B8's `reserveZ`),
+  and the form the translation writes for it has their panic as its other arm (`.ite .any … .panic`,
+  from the store as it was: the checks run before anything changes), so a `recover` around a
+  reserve is checked on the panic's path too (`B.vec_reserve_refines`). A push's or an append's
+  growth (`vec_push__`, `string_from`, `string_push_str`) has no check and no panic: its count is
+  of elements that exist, and so its byte size is below `2^60` (`B.growTo_bytes_fit`, for counts
+  of memory below `2^58` bytes). No row's operation runs a caller's closure; one that did would
+  state its refinement with a closure that may panic at each call, as B11 does.
+  What a refinement does not say: that the relation holds along a whole run. The theorems are one
+  call each, and composing them is phase D's: between two calls the program's own code runs, and
+  what it does to the same blocks is code nurlc writes, not the library's. A binding's scope end
+  frees a node in A2 (`Frees`, whose drop of the elements `B.dropVals` imitates) where the binary
+  runs the drop glue nurlc emits and `nurl_vec_drop`; a move, a `sink` handover or a field store
+  of a handle is a store of the binary's that A2 reads as a change of slots. The handles B9's
+  model counts (`B.RcInv`) are the store's shares only through that code. So the relation at the
+  next call, from the one at the last, is a statement about the compiled program between them:
+  D4 (`D/Tie.lean`) relates such steps of one frame to the binary's path model one operation at a
+  time, and does not yet compose them into a run; a whole run's `B.Sim` waits for that; that the form in the row is the one the translation writes (the translator's, trusted; a form
   is the call's own statement, not the reads and operand statements the translation writes around
-  it); a call that does not return (`vec_reserve`'s panic when the count it is asked for does not
-  fit is in neither the model nor the A2 form; a push's or an append's growth has no such check);
-  and,
+  it); and,
   for a `String`, anything of its bytes (A2's node for a string is a list of numbers that stands
   for no content, so the number `string_len` binds in A2 and the length of `string_data`'s view
   there are A2's own, not the model's: `enc-numbers`).

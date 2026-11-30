@@ -1,14 +1,28 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
-import { Code2, GitBranch, Package, Rocket, Terminal } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Code2, FileCheck2, GitBranch, Package, Rocket, Terminal } from 'lucide-react';
+import { CopyButton } from '@/components/copy-button';
 import { Pill } from '@/components/version-badges';
 import { benchmarkStats } from '@/lib/benchmark-stats.generated';
 import { contributors } from '@/lib/contributors.generated';
 import targetFacts from '@/site-facts.json';
-import { docsCommit, nurlVersion, releaseFacts } from '@/lib/release-facts.generated';
-import { gitConfig, repoUrl } from '@/lib/shared';
-import { addExample, features, fizzBuzzExample, packages, projects, sponsors, tagline } from '@/lib/home-content';
+import { nurlVersion, releaseFacts } from '@/lib/release-facts.generated';
+import { gitConfig, registryUrl, repoUrl } from '@/lib/shared';
+import {
+  addExample,
+  buildFromSource,
+  certifyClaims,
+  certifyCommands,
+  features,
+  fizzBuzzExample,
+  installCommands,
+  packageUrl,
+  packages,
+  projects,
+  sponsors,
+  tagline,
+} from '@/lib/home-content';
 
 export const metadata: Metadata = {
   description: tagline,
@@ -29,52 +43,90 @@ function SponsorLogo({ sponsor, className }: { sponsor: (typeof sponsors)[number
 
 function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="font-medium text-fd-primary hover:underline">
+    <a href={href} target="_blank" rel="noreferrer" className="nurl-link">
       {children}
     </a>
+  );
+}
+
+function InternalLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link href={href} className="nurl-link">
+      {children}
+    </Link>
+  );
+}
+
+function SectionHeading({ eyebrow, title, children }: { eyebrow: string; title: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="max-w-3xl">
+      <p className="nurl-eyebrow">{eyebrow}</p>
+      <h2 className="mt-3 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">{title}</h2>
+      {children && <p className="mt-4 text-base leading-relaxed text-pretty text-fd-muted-foreground sm:text-lg">{children}</p>}
+    </header>
+  );
+}
+
+// A terminal-style command block with a title bar and a copy button.
+function CommandBlock({ title, note, children, copy }: { title: ReactNode; note?: ReactNode; children: string; copy?: string }) {
+  return (
+    <div className="nurl-terminal">
+      <div className="flex items-center gap-3 border-b px-4 py-2">
+        <span className="flex gap-1.5" aria-hidden>
+          <span className="size-2.5 rounded-full bg-fd-foreground/15" />
+          <span className="size-2.5 rounded-full bg-fd-foreground/15" />
+          <span className="size-2.5 rounded-full bg-fd-foreground/15" />
+        </span>
+        <span className="text-sm font-medium text-fd-foreground">{title}</span>
+        {note && <span className="hidden truncate text-xs text-fd-muted-foreground sm:inline">{note}</span>}
+        <span className="ml-auto">
+          <CopyButton text={copy ?? children} />
+        </span>
+      </div>
+      <pre className="px-4 py-3.5 text-sm leading-relaxed"><code>{children}</code></pre>
+    </div>
   );
 }
 
 export default function HomePage() {
   return (
     <main className="nurl-home flex flex-1 flex-col">
-      <section className="border-b bg-gradient-to-b from-fd-muted to-fd-background px-6 py-20 text-center sm:py-28">
+      {/* ── Hero ─────────────────────────────────────────────────────────── */}
+      <section className="nurl-hero relative isolate overflow-hidden border-b px-6 pt-16 pb-16 text-center sm:pt-24 sm:pb-20">
         <div className="mx-auto flex max-w-4xl flex-col items-center">
-          <img src="/graphics/nurl1c.svg" alt="NURL" className="mb-6 h-24 w-24" />
-          <h1 className="text-4xl font-bold tracking-tight sm:text-6xl">NURL</h1>
-          <div className="mt-4">
+          <a href="#certify" className="group mb-8 inline-flex max-w-full items-center gap-2 rounded-full border bg-fd-card/70 px-3 py-1 text-xs font-medium text-fd-muted-foreground backdrop-blur transition-colors hover:border-fd-primary/50 hover:text-fd-foreground sm:text-sm">
+            <FileCheck2 className="size-3.5 shrink-0 text-fd-primary" />
+            <span className="truncate">Every build can carry a Lean 4 proof of what it does</span>
+            <ArrowRight className="size-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
+          </a>
+          <h1 className="w-full">
+            <img src="/graphics/nurlfullc.svg" alt="NURL" className="mx-auto h-auto w-full max-w-[18rem] sm:max-w-[26rem]" />
+          </h1>
+          <div className="mt-6">
             <Pill href={`${repoUrl}/blob/${gitConfig.branch}/CHANGELOG.md`}>{nurlVersion}</Pill>
           </div>
-          <p className="mt-6 max-w-2xl text-lg text-fd-muted-foreground">
+          <p className="mt-6 max-w-2xl text-lg leading-relaxed text-pretty text-fd-muted-foreground sm:text-xl">
             {tagline}
           </p>
-          <div className="mt-8 flex flex-wrap justify-center gap-4">
-            <Link
-              href="/docs"
-              className="w-full rounded-full bg-fd-primary px-6 py-2.5 font-medium text-fd-primary-foreground transition-opacity hover:opacity-90 sm:w-auto"
-            >
-              Start with NURL
+          <div className="mt-9 flex w-full flex-wrap justify-center gap-3">
+            <Link href="/docs" className="nurl-btn nurl-btn-primary">
+              Start with NURL <ArrowRight className="size-4" />
             </Link>
-            <a
-              href="https://play.nurl-lang.org"
-              target="_blank"
-              rel="noreferrer"
-              className="w-full rounded-full border px-6 py-2.5 font-medium transition-opacity hover:bg-fd-accent sm:w-auto"
-            >
-              Open Playground
+            <a href="https://play.nurl-lang.org" target="_blank" rel="noreferrer" className="nurl-btn nurl-btn-secondary">
+              Open Playground <ArrowUpRight className="size-4" />
             </a>
           </div>
-          <div className="mt-8 w-full max-w-3xl rounded-lg border bg-fd-card p-2">
-            <div className="grid grid-cols-1 divide-y text-center sm:grid-cols-5 sm:divide-x sm:divide-y-0">
-              {releaseFacts.map(([value, label]) => (
-                <div key={label} className="min-w-0 px-2 py-2.5 sm:px-3">
-                  <strong className="block text-lg leading-tight font-semibold text-fd-foreground sm:text-xl">{value}</strong>
-                  <span className="mt-1 block break-words text-xs leading-tight text-fd-foreground/70">{label}</span>
+          <div className="mt-12 w-full max-w-3xl overflow-hidden rounded-2xl border bg-fd-card/80 shadow-sm backdrop-blur">
+            <div className="grid grid-cols-2 text-center sm:grid-cols-5">
+              {releaseFacts.map(([value, label], index) => (
+                <div key={label} className={`min-w-0 px-2 py-4 sm:px-3 ${index === releaseFacts.length - 1 ? 'col-span-2 sm:col-span-1' : ''} nurl-fact`}>
+                  <strong className="block text-xl leading-tight font-semibold text-fd-foreground tabular-nums">{value}</strong>
+                  <span className="mt-1 block break-words text-xs leading-tight text-fd-muted-foreground">{label}</span>
                 </div>
               ))}
             </div>
           </div>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm text-fd-muted-foreground">
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3 text-sm text-fd-muted-foreground">
             <span>Contributors</span>
             {contributors.map(({ name, login }) => (
               <a key={login} href={`https://github.com/${login}`} target="_blank" rel="noreferrer" className="flex items-center gap-2 font-medium text-fd-foreground hover:text-fd-primary">
@@ -90,59 +142,130 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section id="why" className="mx-auto w-full max-w-6xl px-6 py-16">
-        <p className="text-sm font-medium text-fd-primary">WHY NURL</p>
-        <h2 className="mt-2 text-3xl font-bold tracking-tight">Built for generated code</h2>
-        <p className="mt-4 max-w-3xl text-fd-muted-foreground">
+      {/* ── Why ──────────────────────────────────────────────────────────── */}
+      <section id="why" className="nurl-section">
+        <SectionHeading eyebrow="Why NURL" title="Built for generated code">
           NURL keeps generated code easy to parse. Fixed arity removes precedence ambiguity, short dependency windows limit context, and the grammar fits on one page.
-        </p>
-        <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        </SectionHeading>
+        <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {features.map(({ icon: Icon, title, description }) => (
-            <article key={title} className="rounded-xl border bg-fd-card p-5">
-              <Icon className="mb-4 size-6 text-fd-primary" />
-              <h3 className="font-semibold">{title}</h3>
-              <p className="mt-2 text-sm text-fd-muted-foreground">{description}</p>
+            <article key={title} className="nurl-card">
+              <span className="nurl-icon"><Icon className="size-5" /></span>
+              <h3 className="mt-4 font-semibold">{title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-fd-muted-foreground">{description}</p>
             </article>
           ))}
         </div>
       </section>
 
-      <section id="syntax" className="border-y bg-fd-muted px-6 py-16">
-        <div className="mx-auto max-w-6xl">
-          <p className="text-sm font-medium text-fd-primary">SYNTAX</p>
-          <h2 className="mt-2 text-3xl font-bold tracking-tight">Prefix notation, end to end</h2>
-          <p className="mt-4 max-w-3xl text-fd-muted-foreground">NURL uses <code>OP ARG1 ARG2 …</code>. There is no operator precedence or infix syntax.</p>
-          <div className="mt-8 grid gap-4 lg:grid-cols-2">
-            <article className="overflow-hidden rounded-xl border bg-fd-card">
-              <p className="border-b px-4 py-3 text-sm font-medium">Add two integers</p>
-              <pre className="overflow-x-auto p-4 text-sm"><code>{addExample}</code></pre>
-            </article>
-            <article className="overflow-hidden rounded-xl border bg-fd-card">
-              <p className="border-b px-4 py-3 text-sm font-medium">FizzBuzz</p>
-              <pre className="overflow-x-auto p-4 text-sm"><code>{fizzBuzzExample}</code></pre>
-            </article>
+      {/* ── Certificates ─────────────────────────────────────────────────── */}
+      <section id="certify" className="nurl-band">
+        <div className="mx-auto grid max-w-6xl grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start">
+          <div>
+            <SectionHeading eyebrow="Proof-carrying programs" title="A binary, and a Lean proof of what it does">
+              The compiler can hand you a proof along with the program. <code>nurl --certify</code> builds it as usual, then writes a certificate: Lean 4 theorems about <em>this</em> program, checked by the Lean kernel against NURL’s mechanized memory model.
+            </SectionHeading>
+            <div className="mt-8">
+              <CommandBlock title="Certify and verify" copy={'nurl --certify prog.nu prog\nnurl verify prog.cert --binary prog'}>{certifyCommands}</CommandBlock>
+            </div>
+            <p className="mt-5 text-sm leading-relaxed text-fd-muted-foreground">
+              A certificate does not ask to be trusted. <code>nurl verify</code> checks it again without the compiler, and every assumption a claim rests on — the translation from the compiler’s core IR, LLVM and the linker, the capability table — is a row of its trust ledger. A program the translation does not cover yet is reported as unsupported, never as proved.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+              <InternalLink href="/docs/formal-verification">Formal verification →</InternalLink>
+              <ExternalLink href={`${repoUrl}/blob/main/docs/dev/CERTIFICATE.md`}>Certificate format →</ExternalLink>
+              <ExternalLink href={`${repoUrl}/blob/main/formal/CLAIM.md`}>The claim →</ExternalLink>
+            </div>
           </div>
-          <p className="mt-6 text-sm text-fd-muted-foreground">See the <Link href="/docs/cheat-sheet" className="font-medium text-fd-primary hover:underline">language reference</Link> for generics, traits, pattern matching, errors, channels, compile-time evaluation, and async runtime support.</p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {certifyClaims.map(({ id, title, description }) => (
+              <article key={id} className="nurl-card">
+                <code className="nurl-claim-id">{id}</code>
+                <h3 className="mt-3 font-semibold">{title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-fd-muted-foreground">{description}</p>
+              </article>
+            ))}
+          </div>
         </div>
       </section>
 
-      <section id="bench" className="mx-auto w-full max-w-6xl px-6 py-16">
-        <p className="text-sm font-medium text-fd-primary">BENCHMARKS</p>
-        <h2 className="mt-2 text-3xl font-bold tracking-tight">Measured runtime performance</h2>
-        <p className="mt-4 max-w-3xl text-fd-muted-foreground">
+      {/* ── Syntax ───────────────────────────────────────────────────────── */}
+      <section id="syntax" className="nurl-section">
+        <SectionHeading eyebrow="Syntax" title="Prefix notation, end to end">
+          NURL uses <code>OP ARG1 ARG2 …</code>. There is no operator precedence or infix syntax.
+        </SectionHeading>
+        <div className="mt-10 grid gap-4 lg:grid-cols-2">
+          <article className="nurl-code-card">
+            <p className="border-b px-4 py-2.5 text-sm font-medium">Add two integers</p>
+            <pre className="p-4 text-sm leading-relaxed"><code>{addExample}</code></pre>
+          </article>
+          <article className="nurl-code-card">
+            <p className="border-b px-4 py-2.5 text-sm font-medium">FizzBuzz</p>
+            <pre className="p-4 text-sm leading-relaxed"><code>{fizzBuzzExample}</code></pre>
+          </article>
+        </div>
+        <p className="mt-6 text-sm text-fd-muted-foreground">See the <InternalLink href="/docs/cheat-sheet">language reference</InternalLink> for generics, traits, pattern matching, errors, channels, compile-time evaluation, and async runtime support.</p>
+      </section>
+
+      {/* ── Get started ──────────────────────────────────────────────────── */}
+      <section id="start" className="nurl-band">
+        <div className="mx-auto max-w-6xl">
+          <SectionHeading eyebrow="Get started" title="Install in one command">
+            Prebuilt toolchains bring <code>nurl</code>, <code>nurlc</code>, <code>nurlpkg</code>, <code>nurlfmt</code>, and the standard library — no system compiler needed on Linux or Windows.
+          </SectionHeading>
+          <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-2">
+            {installCommands.map(({ os, note, command }) => (
+              <div key={os}>
+                <CommandBlock title={os} note={note}>{command}</CommandBlock>
+                <p className="mt-2 px-1 text-xs text-fd-muted-foreground sm:hidden">{note}</p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-4 text-sm text-fd-muted-foreground">
+            macOS has no prebuilt archive yet: build from source. Versions, paths, and uninstalling are in the <InternalLink href="/docs/install">install guide</InternalLink>.
+          </p>
+          <div className="mt-10 grid gap-4 md:grid-cols-3">
+            <article className="nurl-card">
+              <span className="nurl-icon"><Rocket className="size-5" /></span>
+              <h3 className="mt-4 font-semibold">Try it in the browser</h3>
+              <p className="mt-2 text-sm text-fd-muted-foreground">Write, build, and run NURL in your browser — no install.</p>
+              <p className="mt-3 text-sm"><ExternalLink href="https://play.nurl-lang.org">Open the Playground →</ExternalLink></p>
+            </article>
+            <article className="nurl-card">
+              <span className="nurl-icon"><Code2 className="size-5" /></span>
+              <h3 className="mt-4 font-semibold">Build from source</h3>
+              <p className="mt-3 text-xs font-medium text-fd-muted-foreground">Linux, macOS, FreeBSD</p>
+              <pre className="mt-1 rounded-md bg-fd-muted px-3 py-2 text-xs"><code>{buildFromSource.linux}</code></pre>
+              <p className="mt-3 text-xs font-medium text-fd-muted-foreground">Windows (PowerShell)</p>
+              <pre className="mt-1 rounded-md bg-fd-muted px-3 py-2 text-xs"><code>{buildFromSource.windows}</code></pre>
+              <p className="mt-3 text-sm"><ExternalLink href={repoUrl}>View the repository →</ExternalLink></p>
+            </article>
+            <article className="nurl-card">
+              <span className="nurl-icon"><GitBranch className="size-5" /></span>
+              <h3 className="mt-4 font-semibold">Editor support</h3>
+              <p className="mt-2 text-sm text-fd-muted-foreground">The VS Code extension also works in Cursor and Windsurf, with diagnostics, completion, and formatting.</p>
+              <p className="mt-3 text-sm"><InternalLink href="/docs/editor-and-tooling">Editor guide →</InternalLink></p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Benchmarks ───────────────────────────────────────────────────── */}
+      <section id="bench" className="nurl-section">
+        <SectionHeading eyebrow="Benchmarks" title="Measured runtime performance">
           {benchmarkStats.benchmarks} verified benchmarks compare NURL with C, Rust, Node, and Python. Each implementation must produce the same output before timing.
-        </p>
-        <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border bg-fd-card px-4 py-3 text-sm text-fd-foreground/70">
+        </SectionHeading>
+        <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border bg-fd-card px-4 py-3 text-sm text-fd-muted-foreground">
           <span>{benchmarkStats.languages} languages</span>
           <span>{benchmarkStats.host}</span>
           <span>Measured {benchmarkStats.generated}</span>
           <ExternalLink href={`${repoUrl}/tree/main/bench`}>Benchmark sources →</ExternalLink>
           {benchmarkStats.runUrl && <ExternalLink href={benchmarkStats.runUrl}>CI run →</ExternalLink>}
         </div>
-        <div className="mt-4 overflow-x-auto rounded-lg border bg-fd-card">
+        <div className="mt-4 overflow-x-auto rounded-xl border bg-fd-card">
           <table className="w-full min-w-[640px] text-left text-sm">
             <caption className="sr-only">Benchmark runtime in milliseconds; lower is better.</caption>
-            <thead className="border-b bg-fd-muted text-xs text-fd-foreground/70">
+            <thead className="border-b bg-fd-muted/60 text-xs text-fd-muted-foreground">
               <tr>
                 <th scope="col" className="px-4 py-3 font-medium">Benchmark</th>
                 {benchmarkStats.columns.map((label, index) => (
@@ -152,7 +275,7 @@ export default function HomePage() {
             </thead>
             <tbody className="divide-y">
               {benchmarkStats.rows.map((row) => (
-                <tr key={row.name}>
+                <tr key={row.name} className="transition-colors hover:bg-fd-muted/40">
                   <td className="px-4 py-3"><code className="font-medium">{row.name}</code><span className="mt-1 block text-xs text-fd-muted-foreground">{row.blurb}</span></td>
                   {row.values.map((value, index) => {
                     const isNurl = index === 0;
@@ -167,105 +290,124 @@ export default function HomePage() {
         <p className="mt-3 text-xs text-fd-muted-foreground">Median wall-clock time for the full process. Lower is better. NURL is highlighted only when its displayed time is lower than every other displayed time.</p>
       </section>
 
-      <section id="start" className="mx-auto w-full max-w-6xl px-6 py-16">
-        <p className="text-sm font-medium text-fd-primary">GET STARTED</p>
-        <h2 className="mt-2 text-3xl font-bold tracking-tight">Start with NURL</h2>
-        <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <article className="rounded-xl border p-5"><Rocket className="mb-4 size-6 text-fd-primary" /><h3 className="font-semibold">Try it in the browser</h3><p className="mt-2 text-sm text-fd-muted-foreground">Write, build, and run NURL in your browser.</p><ExternalLink href="https://play.nurl-lang.org">Open the Playground →</ExternalLink></article>
-          <article className="rounded-xl border p-5"><Terminal className="mb-4 size-6 text-fd-primary" /><h3 className="font-semibold">Install a release</h3><pre className="mt-3 overflow-x-auto rounded bg-fd-muted p-3 text-xs"><code>{`curl -fsSL https://nurl-lang.org/install.sh | sh\nirm https://nurl-lang.org/install.ps1 | iex`}</code></pre><Link href="/docs/install" className="text-sm font-medium text-fd-primary hover:underline">Install guide →</Link></article>
-          <article className="rounded-xl border p-5"><Code2 className="mb-4 size-6 text-fd-primary" /><h3 className="font-semibold">Build from source</h3><pre className="mt-3 overflow-x-auto rounded bg-fd-muted p-3 text-xs"><code>{`git clone ${repoUrl}\ncd nurl && ./build.sh`}</code></pre><ExternalLink href={repoUrl}>View the repository →</ExternalLink></article>
-          <article className="rounded-xl border p-5"><GitBranch className="mb-4 size-6 text-fd-primary" /><h3 className="font-semibold">Editor support</h3><p className="mt-2 text-sm text-fd-muted-foreground">The VS Code extension also works in Cursor and Windsurf, with diagnostics, completion, and formatting.</p><Link href="/docs/editor-and-tooling" className="text-sm font-medium text-fd-primary hover:underline">Editor guide →</Link></article>
-        </div>
-      </section>
-
-      <section id="targets" className="border-y bg-fd-muted px-6 py-16">
+      {/* ── Targets ──────────────────────────────────────────────────────── */}
+      <section id="targets" className="nurl-band">
         <div className="mx-auto max-w-6xl">
-          <p className="text-sm font-medium text-fd-primary">TARGETS</p>
-          <h2 className="mt-2 text-3xl font-bold tracking-tight">One LLVM pipeline across targets</h2>
-          <p className="mt-4 max-w-3xl text-fd-muted-foreground">The compiler emits target-agnostic LLVM IR for desktop, server, browser, unikernel, and embedded targets.</p>
-          <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <SectionHeading eyebrow="Targets" title="One LLVM pipeline across targets">
+            The compiler emits target-agnostic LLVM IR for desktop, server, browser, unikernel, and embedded targets.
+          </SectionHeading>
+          <div className="mt-10 flex flex-wrap gap-2.5">
             {targetFacts.targets.map((target) => (
-              <div key={target} className="rounded-lg border bg-fd-card px-4 py-3 text-sm font-medium">{target}</div>
+              <span key={target} className="rounded-full border bg-fd-card px-4 py-2 text-sm font-medium">{target}</span>
             ))}
           </div>
-          <div className="mt-6 grid gap-4 text-sm text-fd-muted-foreground md:grid-cols-3">
-            <p><strong className="text-fd-foreground">Embedded hardware.</strong> NURL runs an HTTP file server on the Milk-V Duo and drives ESP32 GPIO through memory-mapped registers.</p>
-            <p><strong className="text-fd-foreground">Browser builds.</strong> The playground compiles to wasm32-wasi in your tab and can cross-compile downloadable native binaries.</p>
-            <p><strong className="text-fd-foreground">Bootable programs.</strong> The unikernel path links NURL programs without a host OS for x64, ARM64, and RISC-V targets.</p>
+          <div className="mt-10 grid gap-6 text-sm leading-relaxed text-fd-muted-foreground md:grid-cols-3">
+            <p><strong className="block text-fd-foreground">Embedded hardware</strong> NURL runs an HTTP file server on the Milk-V Duo and drives ESP32 GPIO through memory-mapped registers.</p>
+            <p><strong className="block text-fd-foreground">Browser builds</strong> The playground compiles to wasm32-wasi in your tab and can cross-compile downloadable native binaries.</p>
+            <p><strong className="block text-fd-foreground">Bootable programs</strong> The unikernel path links NURL programs without a host OS for x64, ARM64, and RISC-V targets.</p>
           </div>
         </div>
       </section>
 
-      <section id="stdlib" className="mx-auto w-full max-w-6xl px-6 py-16">
-        <p className="text-sm font-medium text-fd-primary">STANDARD LIBRARY</p>
-        <h2 className="mt-2 text-3xl font-bold tracking-tight">{releaseFacts[2][0]} modules, included with the toolchain</h2>
-        <p className="mt-4 max-w-3xl text-fd-muted-foreground">The standard library is plain NURL source: core types, general-purpose modules, and optional higher-level integrations.</p>
-        <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <article className="rounded-xl border p-5"><h3 className="font-semibold">Network</h3><p className="mt-2 text-sm text-fd-muted-foreground">TCP, UDP, Post-Quantum TLS 1.3, QUIC, HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, SMTP, and peer-to-peer networking.</p></article>
-          <article className="rounded-xl border p-5"><h3 className="font-semibold">Data</h3><p className="mt-2 text-sm text-fd-muted-foreground">JSON, Protobuf, Zstandard, TOML, YAML, XML, MessagePack, CBOR, CSV, PostgreSQL, and SQLite.</p></article>
-          <article className="rounded-xl border p-5"><h3 className="font-semibold">Concurrency</h3><p className="mt-2 text-sm text-fd-muted-foreground">Threads, mutexes, channels, atomics, and a stackful M:N async runtime.</p></article>
-          <article className="rounded-xl border p-5"><h3 className="font-semibold">Core</h3><p className="mt-2 text-sm text-fd-muted-foreground">Collections, arbitrary-precision numbers, regex, crypto, compression, UUIDs, paths, and processes.</p></article>
-          <article className="rounded-xl border p-5"><h3 className="font-semibold">AI and MCP</h3><p className="mt-2 text-sm text-fd-muted-foreground">Anthropic API support plus MCP clients, servers, sessions, and registries.</p></article>
-          <article className="rounded-xl border p-5"><h3 className="font-semibold">Tooling</h3><p className="mt-2 text-sm text-fd-muted-foreground">LSP, formatter, documentation tools, test and benchmark runners, and a differential fuzzer.</p></article>
-        </div>
-        <Link href="/docs/standard-library" className="mt-6 inline-flex font-medium text-fd-primary hover:underline">Browse the standard library →</Link>
-      </section>
-
-      <section id="projects" className="mx-auto w-full max-w-6xl px-6 py-16">
-        <p className="text-sm font-medium text-fd-primary">PROJECTS</p>
-        <h2 className="mt-2 text-3xl font-bold tracking-tight">NURL projects</h2>
-        <div className="mt-8 grid gap-4 md:grid-cols-2">
-          {projects.map(({ title, description, href }) => (
-            <article key={title} className="rounded-xl border p-5"><h3 className="font-semibold">{title}</h3><p className="mt-2 text-sm text-fd-muted-foreground">{description}</p><ExternalLink href={href}>Explore →</ExternalLink></article>
+      {/* ── Standard library ─────────────────────────────────────────────── */}
+      <section id="stdlib" className="nurl-section">
+        <SectionHeading eyebrow="Standard library" title={<>{releaseFacts[2][0]} modules, included with the toolchain</>}>
+          The standard library is plain NURL source: core types, general-purpose modules, and optional higher-level integrations.
+        </SectionHeading>
+        <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {[
+            ['Network', 'TCP, UDP, Post-Quantum TLS 1.3, QUIC, HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, SMTP, and peer-to-peer networking.'],
+            ['Data', 'JSON, Protobuf, Zstandard, TOML, YAML, XML, MessagePack, CBOR, CSV, PostgreSQL, and SQLite.'],
+            ['Concurrency', 'Threads, mutexes, channels, atomics, and a stackful M:N async runtime.'],
+            ['Core', 'Collections, arbitrary-precision numbers, regex, crypto, compression, UUIDs, paths, and processes.'],
+            ['AI and MCP', 'Anthropic API support plus MCP clients, servers, sessions, and registries.'],
+            ['Tooling', 'LSP, formatter, documentation tools, test and benchmark runners, and a differential fuzzer.'],
+          ].map(([title, description]) => (
+            <article key={title} className="nurl-card">
+              <h3 className="font-semibold">{title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-fd-muted-foreground">{description}</p>
+            </article>
           ))}
         </div>
+        <p className="mt-6 text-sm"><InternalLink href="/docs/standard-library">Browse the standard library →</InternalLink></p>
       </section>
 
-      <section id="packages" className="border-y bg-fd-muted px-6 py-16">
+      {/* ── Packages ─────────────────────────────────────────────────────── */}
+      <section id="packages" className="nurl-band">
         <div className="mx-auto max-w-6xl">
-          <p className="text-sm font-medium text-fd-primary">PACKAGES</p>
-          <h2 className="mt-2 text-3xl font-bold tracking-tight">Packages, one command away</h2>
-          <p className="mt-4 max-w-3xl text-fd-muted-foreground">The registry supports semver ranges, reproducible lockfiles, and signed tarballs verified by <code>nurlpkg</code> before unpacking.</p>
-          <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_2fr]">
-            <article className="rounded-xl border bg-fd-card p-5"><Package className="mb-4 size-6 text-fd-primary" /><pre className="overflow-x-auto rounded bg-fd-muted p-3 text-sm"><code>{`nurlpkg search whisper
+          <SectionHeading eyebrow="Packages" title="Packages, one command away">
+            The registry supports semver ranges, reproducible lockfiles, and signed tarballs verified by <code>nurlpkg</code> before unpacking.
+          </SectionHeading>
+          <div className="mt-10 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <div className="flex flex-col gap-4">
+              <CommandBlock title={<span className="inline-flex items-center gap-2"><Package className="size-4 text-fd-primary" />nurlpkg</span>} copy="nurlpkg install nq">{`nurlpkg search whisper
 nurlpkg install nq
 nurlpkg add tensor
-nurlpkg publish`}</code></pre><ExternalLink href="https://reg.nurl-lang.org">Browse the registry →</ExternalLink></article>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {packages.map((name) => <div key={name} className="rounded-lg border bg-fd-card px-4 py-3 font-mono text-sm">{name}</div>)}
+nurlpkg publish`}</CommandBlock>
+              <p className="text-sm"><ExternalLink href={registryUrl}>Browse the registry →</ExternalLink></p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {packages.map(({ name, blurb }) => (
+                <a key={name} href={packageUrl(name)} target="_blank" rel="noreferrer" className="nurl-card nurl-card-link group !p-4">
+                  <span className="flex items-center justify-between gap-2">
+                    <code className="font-mono text-sm font-semibold text-fd-foreground group-hover:text-fd-primary">{name}</code>
+                    <ArrowUpRight className="size-4 shrink-0 text-fd-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-fd-primary" />
+                  </span>
+                  <span className="mt-1.5 block text-xs leading-snug text-fd-muted-foreground">{blurb}</span>
+                </a>
+              ))}
             </div>
           </div>
         </div>
       </section>
 
-      <section id="mcp" className="mx-auto w-full max-w-6xl px-6 py-16">
-        <p className="text-sm font-medium text-fd-primary">MCP SERVER</p>
-        <h2 className="mt-2 text-3xl font-bold tracking-tight">NURL tools for agents</h2>
-        <p className="mt-4 max-w-3xl text-fd-muted-foreground">Connect an MCP client to build, run, and cross-compile NURL without a local toolchain.</p>
-        <pre className="mt-6 overflow-x-auto rounded-xl border bg-fd-muted p-4 text-sm"><code>claude mcp add --transport http nurl https://play.nurl-lang.org/mcp</code></pre>
-        <Link href="/docs/playground-ai" className="mt-4 inline-flex font-medium text-fd-primary hover:underline">Read the MCP setup guide →</Link>
+      {/* ── Projects ─────────────────────────────────────────────────────── */}
+      <section id="projects" className="nurl-section">
+        <SectionHeading eyebrow="Projects" title="Built with NURL" />
+        <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-2">
+          {projects.map(({ title, description, href }) => (
+            <a key={title} href={href} target="_blank" rel="noreferrer" className="nurl-card nurl-card-link group">
+              <span className="flex items-center justify-between gap-2">
+                <h3 className="font-semibold group-hover:text-fd-primary">{title}</h3>
+                <ArrowUpRight className="size-4 shrink-0 text-fd-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-fd-primary" />
+              </span>
+              <p className="mt-2 text-sm leading-relaxed text-fd-muted-foreground">{description}</p>
+            </a>
+          ))}
+        </div>
       </section>
 
-      <section id="resources" className="border-t bg-fd-muted px-6 py-16">
-        <div className="mx-auto max-w-6xl">
-          <p className="text-sm font-medium text-fd-primary">REFERENCES</p>
-          <h2 className="mt-2 text-3xl font-bold tracking-tight">Source, specification, and release history</h2>
-          <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">Documentation</h3><p className="mt-2 text-sm text-fd-muted-foreground">Guides and language reference for installing, writing, and running NURL.</p><Link href="/docs" className="font-medium text-fd-primary hover:underline">Read the docs →</Link></article>
-            <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">README</h3><p className="mt-2 text-sm text-fd-muted-foreground">A repository overview of the language, runtime, and build pipeline.</p><ExternalLink href={`${repoUrl}#readme`}>Open README →</ExternalLink></article>
-            <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">Formal grammar</h3><p className="mt-2 text-sm text-fd-muted-foreground">The versioned EBNF grammar and historical snapshots.</p><ExternalLink href={`${repoUrl}/tree/main/spec`}>Open grammar →</ExternalLink></article>
-            <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">Formal proof (Lean 4)</h3><p className="mt-2 text-sm text-fd-muted-foreground">60,000+ lines of Lean 4 mechanizing NURL’s memory model (A1, A2 &amp; A3): structs, enums, closures, panics, concurrency, data-race freedom, and leak freedom.</p><div className="mt-2 flex flex-wrap gap-3"><Link href="/docs/formal-verification" className="font-medium text-fd-primary hover:underline">Interactive explorer →</Link><ExternalLink href={`${repoUrl}/tree/main/formal`}>GitHub source →</ExternalLink></div></article>
-            <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">Changelog</h3><p className="mt-2 text-sm text-fd-muted-foreground">A release-by-release record of changes.</p><ExternalLink href={`${repoUrl}/blob/main/CHANGELOG.md`}>Read changelog →</ExternalLink></article>
-            <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">Roadmap</h3><p className="mt-2 text-sm text-fd-muted-foreground">Current work and plans toward 1.0.</p><ExternalLink href={`${repoUrl}/blob/main/ROADMAP.md`}>Read roadmap →</ExternalLink></article>
-            <article className="rounded-xl border bg-fd-card p-5"><h3 className="font-semibold">Package registry</h3><p className="mt-2 text-sm text-fd-muted-foreground">Browse packages, source, and generated API documentation.</p><ExternalLink href="https://reg.nurl-lang.org">Open registry →</ExternalLink></article>
+      {/* ── MCP ──────────────────────────────────────────────────────────── */}
+      <section id="mcp" className="nurl-band">
+        <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 lg:grid-cols-2 lg:items-center">
+          <SectionHeading eyebrow="MCP server" title="NURL tools for agents">
+            Connect an MCP client to build, run, and cross-compile NURL without a local toolchain.
+          </SectionHeading>
+          <div>
+            <CommandBlock title={<span className="inline-flex items-center gap-2"><Terminal className="size-4 text-fd-primary" />Claude Code</span>}>claude mcp add --transport http nurl https://play.nurl-lang.org/mcp</CommandBlock>
+            <p className="mt-4 text-sm"><InternalLink href="/docs/playground-ai">Read the MCP setup guide →</InternalLink></p>
           </div>
         </div>
       </section>
 
-      <section id="sponsors" className="border-t px-6 py-16 text-center">
+      {/* ── References ───────────────────────────────────────────────────── */}
+      <section id="resources" className="nurl-section">
+        <SectionHeading eyebrow="References" title="Source, specification, and release history" />
+        <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <article className="nurl-card"><h3 className="font-semibold">Documentation</h3><p className="mt-2 text-sm text-fd-muted-foreground">Guides and language reference for installing, writing, and running NURL.</p><p className="mt-3 text-sm"><InternalLink href="/docs">Read the docs →</InternalLink></p></article>
+          <article className="nurl-card"><h3 className="font-semibold">README</h3><p className="mt-2 text-sm text-fd-muted-foreground">A repository overview of the language, runtime, and build pipeline.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}#readme`}>Open README →</ExternalLink></p></article>
+          <article className="nurl-card"><h3 className="font-semibold">Formal grammar</h3><p className="mt-2 text-sm text-fd-muted-foreground">The versioned EBNF grammar and historical snapshots.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}/tree/main/spec`}>Open grammar →</ExternalLink></p></article>
+          <article className="nurl-card"><h3 className="font-semibold">Formal proof (Lean 4)</h3><p className="mt-2 text-sm text-fd-muted-foreground">Lean 4 mechanizing NURL’s memory model (A1, A2 &amp; A3): structs, enums, closures, panics, concurrency, data-race freedom, and leak freedom — and the verified checker behind program certificates.</p><p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm"><InternalLink href="/docs/formal-verification">Interactive explorer →</InternalLink><ExternalLink href={`${repoUrl}/tree/main/formal`}>GitHub source →</ExternalLink></p></article>
+          <article className="nurl-card"><h3 className="font-semibold">Changelog</h3><p className="mt-2 text-sm text-fd-muted-foreground">A release-by-release record of changes.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}/blob/main/CHANGELOG.md`}>Read changelog →</ExternalLink></p></article>
+          <article className="nurl-card"><h3 className="font-semibold">Roadmap</h3><p className="mt-2 text-sm text-fd-muted-foreground">Current work and plans toward 1.0.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}/blob/main/ROADMAP.md`}>Read roadmap →</ExternalLink></p></article>
+        </div>
+      </section>
+
+      {/* ── Sponsors ─────────────────────────────────────────────────────── */}
+      <section id="sponsors" className="nurl-band text-center">
         <div className="mx-auto max-w-6xl">
-          <p className="text-sm font-medium text-fd-primary">SPONSORS</p>
-          <h2 className="mt-2 text-3xl font-bold tracking-tight">Supported by</h2>
+          <p className="nurl-eyebrow justify-center">Sponsors</p>
+          <h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Supported by</h2>
           <p className="mx-auto mt-4 max-w-2xl text-fd-muted-foreground">NURL is open source. Thank you to the sponsors who support its development.</p>
           <div className="mt-10 flex flex-wrap items-center justify-center gap-10">
             {sponsors.map((sponsor) => <SponsorLogo key={sponsor.name} sponsor={sponsor} className="h-12 sm:h-14" />)}
@@ -274,13 +416,14 @@ nurlpkg publish`}</code></pre><ExternalLink href="https://reg.nurl-lang.org">Bro
       </section>
 
       <footer className="border-t px-6 py-10 text-center text-sm text-fd-muted-foreground">
+        <img src="/graphics/nurlfullc.svg" alt="NURL" className="mx-auto mb-6 h-7 w-auto opacity-80" />
         <div className="flex flex-wrap justify-center gap-x-5 gap-y-2">
           <Link href="/docs" className="hover:text-fd-foreground">Documentation</Link>
-          <ExternalLink href={repoUrl}>GitHub</ExternalLink>
-          <ExternalLink href="https://play.nurl-lang.org">Playground</ExternalLink>
-          <ExternalLink href="https://reg.nurl-lang.org">Package registry</ExternalLink>
-          <ExternalLink href={`${repoUrl}/blob/main/CHANGELOG.md`}>Changelog</ExternalLink>
-          <ExternalLink href={`${repoUrl}/blob/main/ROADMAP.md`}>Roadmap</ExternalLink>
+          <a href={repoUrl} target="_blank" rel="noreferrer" className="hover:text-fd-foreground">GitHub</a>
+          <a href="https://play.nurl-lang.org" target="_blank" rel="noreferrer" className="hover:text-fd-foreground">Playground</a>
+          <a href={registryUrl} target="_blank" rel="noreferrer" className="hover:text-fd-foreground">Package registry</a>
+          <a href={`${repoUrl}/blob/main/CHANGELOG.md`} target="_blank" rel="noreferrer" className="hover:text-fd-foreground">Changelog</a>
+          <a href={`${repoUrl}/blob/main/ROADMAP.md`} target="_blank" rel="noreferrer" className="hover:text-fd-foreground">Roadmap</a>
         </div>
         <p className="mt-4">Dual-licensed MIT / Apache-2.0</p>
       </footer>

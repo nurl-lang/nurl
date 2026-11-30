@@ -10245,12 +10245,22 @@ long long nurl_native_constant(const char *name) {
     if (strcmp(name, "O_TRUNC")     == 0) return _O_TRUNC;
     if (strcmp(name, "O_APPEND")    == 0) return _O_APPEND;
     if (strcmp(name, "O_BINARY")    == 0) return _O_BINARY;
+    /* A handle a child process does not inherit (CreateProcess with
+     * bInheritHandles, as std/process does): the CRT's O_CLOEXEC. */
+    if (strcmp(name, "O_CLOEXEC")   == 0) return _O_NOINHERIT;
 #endif
 #if !defined(_WIN32)
     /* Zero everywhere else: only the Windows CRT has a text mode to opt
      * out of. A caller ORs it in unconditionally, which is what makes
      * the caller portable rather than conditional. */
     if (strcmp(name, "O_BINARY")    == 0) return 0;
+    /* A descriptor exec(2) closes, so a child process never holds it (an
+     * flock on it included). Zero where there is no exec to survive. */
+#  ifdef O_CLOEXEC
+    if (strcmp(name, "O_CLOEXEC")   == 0) return O_CLOEXEC;
+#  else
+    if (strcmp(name, "O_CLOEXEC")   == 0) return 0;
+#  endif
 #endif
     if (strcmp(name, "ENOENT")      == 0) return ENOENT;
     if (strcmp(name, "EACCES")      == 0) return EACCES;

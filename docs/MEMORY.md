@@ -1134,6 +1134,21 @@ error: 's' is consumed here, but its value was stored into an owner at line N â€
 To hand a value on and keep one, store a copy (`string_clone`,
 `vec_clone`, `mem_dup`).
 
+A standard-library generic that keeps an argument of a bare type
+parameter (`@ rc_new [A] A x`) in memory it manages by hand takes the
+argument over when its type owns what it holds: `rc_new`, `rc_set`,
+`rc_replace`, `arc_new`, `shared_new` keep the value in the counted block,
+which releases it when the block goes. The name it was handed under is
+moved there, as by a `sink` (a read after it, or of a view taken from it
+before, is refused; a binding that is, or may be, a lend hands over a
+copy), and the function owns it from the call on, so a panic before the
+store releases it (AGORA-1096, AGORA-1094). A parameter of a concrete
+type that a library function keeps by hand (a relay client, a connection
+in a server's table) stays a view: the caller keeps it and closes it
+itself. A program's own `unsafe` function that stores a parameter through
+a pointer keeps a view of it (the caller still owns it) unless it declares
+the parameter `sink`.
+
 ### 2.13 A raw string in a value is a view
 
 A raw string (`s`) held by a struct, an option, an enum, a slice or a

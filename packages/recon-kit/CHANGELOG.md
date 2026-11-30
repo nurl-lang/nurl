@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The data directory's lock (`<data>/serve.lock`) is kept from child processes by
+  std/pfile itself, whose descriptors are now close-on-exec on every target
+  (AGORA-1089); the server's own POSIX-only `fcntl` call is gone. On Windows a
+  reconstruction child no longer inherits the lock either.
+
 ## [0.1.0] — 2026-11-23
 
 ### Added

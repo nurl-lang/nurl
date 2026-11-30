@@ -1,10 +1,12 @@
-// closure_read_from_a_vec_moved_into_a_struct_then_an_rc_runs_clean: fs goes
+// closure_read_from_a_vec_called_after_the_vec_moved_into_a_struct_in_an_rc: fs goes
 // into a literal `@ H { fs }`, the holder into `( rc_new h )`, and is
 // cleared through `( rc_get r )` before `( f 2 )`. The walk does not follow
 // a change through the Rc handle (agora #345), so a lent f ran on a freed env
 // (claude-formal's review of #1726). A Vec stored into an owner counts as
 // moved, so the binding copies: clean (agora #552).
-// map: §8.4 | A2 | runs-clean | - | a closure read out of a Vec moved into a struct, the struct into an Rc and cleared through it: the binding copies (agora #552).
+// Since AGORA-1096 `rc_new` takes `h` over, and the borrow of `. h v` ends
+// with it, as after any move: `( f 2 )` is refused.
+// map: §8.4 | A2 | rejected | - | a closure read out of a Vec moved into a struct, the struct into an Rc, called after: refused, as after any move (AGORA-1096; was runs-clean, agora #552)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/rc.nu`

@@ -648,7 +648,7 @@ $ `ui.nu`
 // <data>/serve.lock (pfile_try_lock — flock, taken without waiting). The
 // kernel holds it for the open descriptor and lets go when the process
 // dies, killed or not, so there is no stale lock to judge and no takeover
-// to race; the file itself is never deleted. The descriptor is
+// to race; the file itself is never deleted. pfile_open's descriptor is
 // close-on-exec, so a reconstruction child does not inherit the lock and
 // an orphan cannot keep the next server out. F when another process holds
 // it; the caller keeps the returned handle for the server's lifetime.
@@ -657,9 +657,6 @@ $ `ui.nu`
     ?? ( pfile_open ( string_data lp ) PFILE_CREATE ) {
         F _e → { ^ @ ?PFile { F } }
         T pf → {
-            : i fd ( _pfile_fd pf )
-            : i fl ( fcntl fd ( posix_const `F_GETFD` ) 0 )
-            ? != fl -1 { : i _c ( fcntl fd ( posix_const `F_SETFD` ) | fl ( posix_const `FD_CLOEXEC` ) ) } {}
             ?? ( pfile_try_lock pf ) {
                 T held → { ? held { ^ @ ?PFile { T pf } } {} }
                 F _e → {}
