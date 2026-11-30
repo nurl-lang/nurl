@@ -5000,12 +5000,19 @@ $ `coreir.nu`
     : String body ( __f1 `(.seq % .panic)` ( string_data s ) )
     : String a ( __f5 `{ params := [%], resTy := %, resOwn := %, lends := [%], rholds := [%],\n` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) ( string_data lends ) )
     // (what its `inout` parameters are left holding: the real function's,
-    // which the stub's signature is, `SameSig`)
+    // which the stub's signature is, `SameSig`; a closure code's, its
+    // type's union past the environment, as __lean has it)
     : ~ String oh ( string_new )
     ? ! . t closure {
         : ( Vec String ) modes \ ( __param_modes m t )
         = oh ( __out_holds m ( __name m p ) modes 0 )
-    } {}
+    } {
+        : i ci ( vec_at [i] . m code_cu p )
+        ? >= ci 0 {
+            : ( Vec String ) cms \ ( __code_modes m t )
+            = oh ( __holds_of ( vec_at [( Vec i )] . m cu_pair ci ) cms 1 )
+        } {}
+    }
     : ~ String sig ( __f4 `params := [%], resTy := %, resOwn := %, lends := [%]` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) )
     ? > ( string_len oh ) 0 { ( string_push_str sig ( string_data ( __f1 `, outHolds := [%]` ( string_data oh ) ) ) ) } {}
     : String cstr ( string_new )
