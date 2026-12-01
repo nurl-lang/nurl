@@ -28,6 +28,17 @@ def op2 (op : BinOp) (t : ITy) (a b : Nat) : Except Panic Nat :=
 def op1 (op : UnOp) (t : ITy) (a : Nat) : Except Panic Nat :=
   .ok (op.run t (BitVec.ofNat t.w a))
 
+/-- `vec_at v i` on a `Vec` of numbers: its element, or the bounds panic. -/
+def vget (v : Array Nat) (i : Nat) : Except Panic Nat :=
+  if h : i < v.size then .ok v[i] else .error .bounds
+
+/-- `vec_pop v`'s element: the last, or the panic of an empty `Vec` (the
+    model then drops it: `v := v.pop`). -/
+def vlast (v : Array Nat) : Except Panic Nat :=
+  match v.back? with
+  | some x => .ok x
+  | none => .error .empty
+
 /-- How a run ended, as a model's result: the number binding `x` holds at a
     normal end, or the panic; `none` out of fuel or stuck. -/
 def Outcome.ret (o : Outcome) (t : ITy) (x : Var) : Option (Except Panic Nat) :=

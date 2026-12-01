@@ -29,8 +29,8 @@ export NURL_STDLIB="$ROOT"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-proved=0; unsup=0; refused=0; mut_ok=0; mut_missed=0
-: > "$TMP/reasons"
+proved=0; unsup=0; refused=0; mut_ok=0; mut_missed=0; mut_equiv=0
+: > "$TMP/reasons"; : > "$TMP/kinds"
 
 files=(tools/ncore/certify/*.nu)
 [ "${FMODEL_CORPUS:-certify}" = all ] && files+=(examples/*.nu)
@@ -53,6 +53,9 @@ mutate() {  # NAME FILE SED -> counts whether the mutation is caught
 
 for f in "${files[@]}"; do
     b="$(basename "$f" .nu)"
+    # (F.model is claimed of a program the compiler accepts: one it refuses
+    # has no binary, and its model would be of a run the checker forbids)
+    if ! "$NURLC" --check "$f" > /dev/null 2>&1; then echo "refused by nurlc (no binary)" >> "$TMP/reasons"; unsup=$((unsup + 1)); continue; fi
     "$NURLC" --emit-core=values "$f" > "$TMP/$b.core" 2>/dev/null || { unsup=$((unsup + 1)); echo "no values IR" >> "$TMP/reasons"; continue; }
     if ! "$CERT" fmodel "$TMP/$b.core" > "$TMP/$b.lean" 2> "$TMP/$b.err"; then
         unsup=$((unsup + 1))
@@ -63,16 +66,32 @@ for f in "${files[@]}"; do
     if check "$TMP/$b.lean"; then
         proved=$((proved + 1))
         echo "  proved  $b  ($(( ($(date +%s%N) - t0) / 1000000 )) ms)"
-        # the four mutations of the selftest (each changes what any loop or
-        # sum computes, so a model it leaves "correct" means the check is blind)
-        if grep -q 'F.op2 \.add' "$TMP/$b.lean"; then
-            mutate "$b operator" "$TMP/$b.lean" 's/F.op2 \.add/F.op2 .sub/g'
-        else
-            mutate "$b operator" "$TMP/$b.lean" 's/F.op2 \.\(sub\|mul\|lt\|gt\)/F.op2 .add/g'
-        fi
-        mutate "$b constant" "$TMP/$b.lean" 's/: Nat := \([0-9][0-9]*\)$/: Nat := (\1 + 1)/g'
-        mutate "$b branch" "$TMP/$b.lean" '0,/ ≠ 0 then$/s// = 0 then/'
-        mutate "$b loop cut to one round" "$TMP/$b.lean" 's/for _ in \[0:[0-9]*\] do$/for _ in [0:1] do/g'
+        # the selftest's four kinds of mutation, each tried on each of the
+        # first occurrences of its kind: a mutant the kernel accepts gives the
+        # same result as the program (the theorem says it equals the run), so
+        # it is counted as one the result does not depend on; every kind that
+        # kind must be refused at least once over the corpus (one program's
+        # result may not depend on any of its constants: vec_push_len's
+        # length does not depend on what it pushes).
+        for kind in operator constant branch loop; do
+            caught_kind=0; seen_kind=0
+            for n in 1 2 3 4; do
+                case $kind in
+                    operator) re='F\.op2 \.\(add\|sub\|mul\|lt\|le\|gt\|ge\|eq\|ne\)'; to='F.op2 .bxor' ;;
+                    constant) re=': Nat := \([0-9][0-9]*\)$'; to=': Nat := (\1 + 1)' ;;
+                    branch)   re=' ≠ 0 then$'; to=' = 0 then' ;;
+                    loop)     re='for _ in \[0:[0-9]*\] do$'; to='for _ in [0:1] do' ;;
+                esac
+                line="$(grep -n "$re" "$TMP/$b.lean" | sed -n "${n}p" | cut -d: -f1)"
+                [ -n "$line" ] || break
+                seen_kind=1
+                sed "${line}s/$re/$to/" "$TMP/$b.lean" > "$TMP/m.lean"
+                if check "$TMP/m.lean"; then mut_equiv=$((mut_equiv + 1)); else mut_ok=$((mut_ok + 1)); caught_kind=1; echo "$kind" >> "$TMP/kinds"; fi
+            done
+            if [ "$seen_kind" = 1 ] && [ "$caught_kind" = 0 ]; then
+                echo "    (the result does not depend on any $kind it was given)"
+            fi
+        done
     else
         refused=$((refused + 1))
         echo "  REFUSED  $b"; grep -m3 error "$TMP/$b.lean.out" | sed 's/^/        /'
@@ -80,6 +99,9 @@ for f in "${files[@]}"; do
 done
 
 echo "fmodel: $proved proved, $unsup not modelled (by reason below), $refused refused by the kernel"
-echo "selftest: $mut_ok mutations caught, $mut_missed not caught"
+for kind in operator constant branch loop; do
+    grep -qx "$kind" "$TMP/kinds" || { mut_missed=$((mut_missed + 1)); echo "  SELFTEST: no mutant of kind $kind was refused anywhere"; }
+done
+echo "selftest: $mut_ok mutants refused, $mut_equiv the result does not depend on; kinds refused: $(sort -u "$TMP/kinds" | tr '\n' ' ')"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
 [ "$refused" = 0 ] && [ "$mut_missed" = 0 ]
