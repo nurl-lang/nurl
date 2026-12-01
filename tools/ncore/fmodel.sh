@@ -29,11 +29,18 @@ export NURL_STDLIB="$ROOT"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-proved=0; unsup=0; refused=0; mut_ok=0; mut_missed=0; mut_equiv=0
+proved=0; unsup=0; refused=0; mut_ok=0; mut_missed=0; mut_equiv=0; eq_ok=0; eq_no=0
 : > "$TMP/reasons"; : > "$TMP/kinds"
 
 files=(tools/ncore/certify/*.nu)
 [ "${FMODEL_CORPUS:-certify}" = all ] && files+=(examples/*.nu)
+
+check_thm() {  # LEAN_FILE THEOREM -> 0 iff it builds and THEOREM rests on standard axioms
+    { cat "$1"; echo "#print axioms $2"; } > "$1.ax.lean"
+    ( cd formal && timeout "${FMODEL_TIMEOUT:-300}" lake env lean "$1.ax.lean" ) > "$1.out" 2>&1 || return 1
+    grep -q "^'$2' depends on axioms: \[\(propext\|Quot.sound\|Classical.choice\|, \)*\]$" "$1.out" \
+        || grep -q "^'$2' does not depend on any axioms$" "$1.out"
+}
 
 check() {  # LEAN_FILE -> 0 iff it builds and the theorem rests on standard axioms
     { cat "$1"; echo '#print axioms Prog.model_main_eq'; } > "$1.ax.lean"
@@ -57,15 +64,31 @@ for f in "${files[@]}"; do
     # has no binary, and its model would be of a run the checker forbids)
     if ! "$NURLC" --check "$f" > /dev/null 2>&1; then echo "refused by nurlc (no binary)" >> "$TMP/reasons"; unsup=$((unsup + 1)); continue; fi
     "$NURLC" --emit-core=values "$f" > "$TMP/$b.core" 2>/dev/null || { unsup=$((unsup + 1)); echo "no values IR" >> "$TMP/reasons"; continue; }
-    if ! "$CERT" fmodel "$TMP/$b.core" > "$TMP/$b.lean" 2> "$TMP/$b.err"; then
+    g0=$(date +%s%N)
+    if ! "$CERT" fmodel "$TMP/$b.core" > "$TMP/$b.full.lean" 2> "$TMP/$b.err"; then
         unsup=$((unsup + 1))
         sed -n 's/^unsupported: \([^:]*\).*/\1/p' "$TMP/$b.err" | head -1 >> "$TMP/reasons"
         continue
     fi
+    gen_ms=$(( ($(date +%s%N) - g0) / 1000000 ))
+    # the file without its per-function equations: the program's model and
+    # model_main_eq; each equation is checked on its own below
+    awk '/^-- fmodel: equation /{skip=1} /^end Prog$/{skip=0} !skip' "$TMP/$b.full.lean" > "$TMP/$b.lean"
     t0=$(date +%s%N)
     if check "$TMP/$b.lean"; then
         proved=$((proved + 1))
-        echo "  proved  $b  ($(( ($(date +%s%N) - t0) / 1000000 )) ms)"
+        echo "  proved  $b  (generated in $gen_ms ms, checked in $(( ($(date +%s%N) - t0) / 1000000 )) ms)"
+        for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$b.full.lean"); do
+            { sed '/^end Prog$/d' "$TMP/$b.lean"
+              awk -v f="$fname" '$0 == "-- fmodel: equation " f {on=1; next} /^-- fmodel: equation / || /^end Prog$/ {on=0} on' "$TMP/$b.full.lean"
+              echo "end Prog"; } > "$TMP/$b.eq.lean"
+            e0=$(date +%s%N)
+            if check_thm "$TMP/$b.eq.lean" "Prog.model_${fname}_eq"; then
+                eq_ok=$((eq_ok + 1)); echo "    equation $fname for every argument: proved ($(( ($(date +%s%N) - e0) / 1000000 )) ms)"
+            else
+                eq_no=$((eq_no + 1)); echo "    equation $fname for every argument: not proved ($(( ($(date +%s%N) - e0) / 1000000 )) ms)"
+            fi
+        done
         # the selftest's four kinds of mutation, each tried on each of the
         # first occurrences of its kind: a mutant the kernel accepts gives the
         # same result as the program (the theorem says it equals the run), so
@@ -99,6 +122,7 @@ for f in "${files[@]}"; do
 done
 
 echo "fmodel: $proved proved, $unsup not modelled (by reason below), $refused refused by the kernel"
+echo "equations for every argument (loop-free functions): $eq_ok proved, $eq_no not proved"
 for kind in operator constant branch loop; do
     grep -qx "$kind" "$TMP/kinds" || { mut_missed=$((mut_missed + 1)); echo "  SELFTEST: no mutant of kind $kind was refused anywhere"; }
 done

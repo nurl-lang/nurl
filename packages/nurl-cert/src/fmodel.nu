@@ -800,6 +800,95 @@ $ `interp.nu`
     ^ @ !i String { T 0 }
 }
 
+// The tactic an equation for every argument splits its cases with: the
+// first comparison of numbers in the goal, on which a branch of the
+// program and of its model both turn. (In the generated file, which may
+// import Lean's elaborator; the proof's own library does not.)
+@ __fm_split → String {
+    // (Lean's name and syntax quotations are backticks, which a NURL text
+    // literal cannot hold: they are pushed as the byte 96, where `Q` is)
+    : s t `open Lean Elab Tactic Meta in\n/-- Case on the first comparison of numbers in the goal. -/\nelab "split_cmp" : tactic => do\n  let g ← instantiateMVars (← getMainTarget)\n  let isCmp (e : Lean.Expr) : Bool :=\n    (e.isAppOfArity QQBitVec.slt 3 || e.isAppOfArity QQBitVec.ult 3 || e.isAppOfArity QQBitVec.sle 3 ||\n     e.isAppOfArity QQBitVec.ule 3 || e.isAppOfArity QQBEq.beq 4 || e.isAppOfArity QQbne 4) && !e.hasLooseBVars\n  let some e := g.find? isCmp | throwError "split_cmp: no comparison left"\n  let stx ← Term.exprToSyntax e\n  evalTactic (← Q(tactic| cases _hc : $stx))\n\n`
+    : ( Slice u ) b ( slice_of_str t )
+    : String r ( string_new )
+    : ~ i k 0
+    ~ < k ( slice_len [u] b ) {
+        : i c ( slice_byte b k )
+        ( string_push_char r ? == c 81 96 c )
+        = k + k 1
+    }
+    ^ r
+}
+
+// Does function `fn` run a loop?
+@ __fm_hasloop CoreFn fn → b {
+    : ~ i k 0
+    ~ < k ( _ix_nst fn ) { ? ( _ix_is fn k 0 `loop` ) { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// The fixed simp set of an equation: the evaluator, the model's helpers,
+// and the program's own definitions.
+@ __fm_simpset CoreIR ir ( Vec b ) reach → String {
+    : String r ( string_from `Nat.mod_lt, F.runO, F.run, VP, F.M.go, F.op2, F.op1, F.retO, F.printInt, F.printText, F.vget, F.vlast, callStmtV, wrapParamsV, VStmt.rename, VRhs.rename, VExpr.rename, bindParams, lendSlot, callRen, Mem.set, upd, emptyMem, VRhs.eval, VExpr.eval, readInt, BinOp.run, UnOp.run, closeScope, closeRbind, closeFrozen, closeBlock, dropAt, dropAlloc, Mem.remove, inoutArgs, VStmt.erase, VExpr.checks, BinOp.checked, F.ofBool, VExpr.ty, BinOp.resTy, UnOp.resTy, BinOp.isCmp, VRhs.checks, F.guard, F.Val.flat` )
+    : ~ i k 0
+    ~ < k ( vec_len [CoreFn] . ir fns ) {
+        ? ( vec_at [b] reach k ) {
+            ( string_push_str r `, fn_` ) ( string_push_int r k )
+            ( string_push_str r `, Model.«` ) ( string_push_str r ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) ) ( string_push_str r `»` )
+        } {}
+        = k + k 1
+    }
+    ^ r
+}
+
+// Function k's equation for every argument of its types, in a block the
+// harness checks on its own (`-- fmodel: equation <name>`).
+@ __fm_equation CoreIR ir i fi s ss → !String String {
+    : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
+    : String name ( string_clone . fn name )
+    : ~ String rt ( string_from `⟨64, true⟩` )
+    ? == 0 ( nurl_str_eq ( string_data . fn ret ) `void` ) { = rt \ ( __fm_ity ( string_data . fn ret ) ) } {}
+    : i np . fn np
+    : String binders ( string_new )
+    : String hyps ( string_new )
+    : String hnames ( string_new )
+    : String args ( string_new )
+    : ~ String store ( string_new )
+    ( string_push_str store `(emptyMem ` ) ( string_push_int store + np 2 ) ( string_push_str store `)` )
+    : ~ i pa 0
+    : ~ i k 0
+    ~ < k ( vec_len [CoreVar] . fn vars ) {
+        : CoreVar cv ( vec_at [CoreVar] . fn vars k )
+        ? == . cv kind 0 {
+            : i w ( _ix_width ( string_data . cv ty ) )
+            ( string_push_str binders ` (a` ) ( string_push_int binders pa ) ( string_push_str binders ` : Nat)` )
+            ( string_push_str hyps ` (h` ) ( string_push_int hyps pa ) ( string_push_str hyps ` : a` ) ( string_push_int hyps pa )
+            ( string_push_str hyps ` < 2 ^ ` ) ( string_push_int hyps w ) ( string_push_str hyps `)` )
+            ( string_push_str hnames `h` ) ( string_push_int hnames pa ) ( string_push_str hnames `, ` )
+            ( string_push_str args ` a` ) ( string_push_int args pa )
+            : String st2 ( string_from `(` )
+            ( string_push_str st2 ( string_data store ) ) ( string_push_str st2 `.set ` ) ( string_push_int st2 pa )
+            ( string_push_str st2 ` ⟨false, some (.int a` ) ( string_push_int st2 pa ) ( string_push_str st2 `)⟩)` )
+            = store st2
+            = pa + pa 1
+        } {}
+        = k + k 1
+    }
+    : String r ( string_from `-- fmodel: equation ` ) ( string_push_str r ( string_data name ) )
+    ( string_push_str r `\n/-- ` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `, for every argument of its types: its run is its model. -/\ntheorem «model_` )
+    ( string_push_str r ( string_data name ) ) ( string_push_str r `_eq»` ) ( string_push_str r ( string_data binders ) ) ( string_push_str r ( string_data hyps ) )
+    ( string_push_str r ` :\n    F.retO (F.runO VP 1000 (` ) ( string_push_str r ( string_data store ) ) ( string_push_str r `.set ` ) ( string_push_int r np )
+    ( string_push_str r ` ⟨false, some (.int 0)⟩) [] (.letcall ` ) ( string_push_int r + np 1 ) ( string_push_str r ` ` ) ( string_push_int r fi ) ( string_push_str r ` [` )
+    = k 0
+    ~ < k np { ? > k 0 { ( string_push_str r `, ` ) } {} ( string_push_int r k ) = k + k 1 }
+    ( string_push_str r `] (.assign ` ) ( string_push_int r np ) ( string_push_str r ` (.expr (.var ` ) ( string_push_str r ( string_data rt ) ) ( string_push_str r ` ` ) ( string_push_int r + np 1 )
+    ( string_push_str r `))))) ` ) ( string_push_str r ( string_data rt ) ) ( string_push_str r ` ` ) ( string_push_int r np )
+    ( string_push_str r `\n      = some (Model.«` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `»` ) ( string_push_str r ( string_data args ) ) ( string_push_str r `).go := by\n  simp [` )
+    ( string_push_str r ( string_data hnames ) ) ( string_push_str r ss ) ( string_push_str r `]\n  repeat' (first | rfl | (split_cmp <;> simp [*, ` )
+    ( string_push_str r ( string_data hnames ) ) ( string_push_str r ss ) ( string_push_str r `]))\n\n` )
+    ^ @ !String String { T r }
+}
+
 // The model file of a values IR, or why there is none.
 @ fmodel_gen CoreIR ir → !String String {
     : i nf ( vec_len [CoreFn] . ir fns )
@@ -864,7 +953,9 @@ $ `interp.nu`
         }
     }
     ? > left 0 { ^ @ !String String { F ( string_from `recursion (a function that calls itself, or calls back)` ) } } {}
-    : String out ( string_from `import F\nopen A2 F\n\nset_option maxRecDepth 100000\n\n/-! Generated by nurl-cert fmodel (AGORA-1022): the deep term of each function, its model,\n    and the kernel's check that they agree. -/\n\nnamespace Prog\n\n` )
+    : String out ( string_from `import F\nimport Lean\nopen A2 F\n\nset_option maxRecDepth 100000\n\n/-! Generated by nurl-cert fmodel (AGORA-1022): the deep term of each function, its model,\n    and the kernel's check that they agree. -/\n\n` )
+    ( string_push_str out ( string_data ( __fm_split ) ) )
+    ( string_push_str out `namespace Prog\n\n` )
     ( string_push_str out ( string_data deep ) )
     // (the deep term names a function by its index in the IR; one main
     // does not reach is the empty function there, never run)
@@ -881,6 +972,42 @@ $ `interp.nu`
     ( string_push_str out `/-- **The model is the program's**: the run of main by F.run (whose runs are A2's,\n    F.run_agree; F.runO_fst) ends as Model.main says, with what it printed. -/\ntheorem model_main_eq :\n    F.retO (F.runO VP ` )
     ( string_push_int out FM_FUEL ) ( string_push_str out ` F.entryStore [] (F.callEntry ` ) ( string_push_int out mi ) ( string_push_str out ` ` )
     ( string_push_str out ( string_data rt ) ) ( string_push_str out `)) ` ) ( string_push_str out ( string_data rt ) )
-    ( string_push_str out ` 0 = some Model.«main».go := by\n  decide +kernel\n\nend Prog\n` )
+    ( string_push_str out ` 0 = some Model.«main».go := by\n  decide +kernel\n\n` )
+    // each function main reaches that runs no loop, and calls only such
+    // functions, has its equation for every argument of its types
+    : ~ ( Vec b ) elig ( vec_new [b] )
+    = k 0
+    ~ < k nf {
+        : CoreFn f0 ( vec_at [CoreFn] . ir fns k )
+        ( vec_push [b] elig & & ( vec_at [b] reach k ) != k mi ! ( __fm_hasloop f0 ) )
+        = k + k 1
+    }
+    : ~ i round 0
+    ~ < round nf {
+        = k 0
+        ~ < k nf {
+            ? ( vec_at [b] elig k ) {
+                : ( Vec String ) cs ( __fm_calls ( vec_at [CoreFn] . ir fns k ) )
+                : ~ i q 0
+                ~ < q ( vec_len [String] cs ) {
+                    : i ci ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) )
+                    ? & >= ci 0 ! ( vec_at [b] elig ci ) { ( vec_put [b] elig k F ) } {}
+                    = q + q 1
+                }
+            } {}
+            = k + k 1
+        }
+        = round + round 1
+    }
+    : String ss ( __fm_simpset ir reach )
+    = k 0
+    ~ < k nf {
+        ? ( vec_at [b] elig k ) {
+            : String eq \ ( __fm_equation ir k ( string_data ss ) )
+            ( string_push_str out ( string_data eq ) )
+        } {}
+        = k + k 1
+    }
+    ( string_push_str out `end Prog\n` )
     ^ @ !String String { T out }
 }
