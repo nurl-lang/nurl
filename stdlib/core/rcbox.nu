@@ -53,8 +53,12 @@
     ^ # i b
 }
 
+// The value is at its field's offset in the block, from the type's
+// layout: 8 while T's alignment is at most 8, and T's alignment for a T
+// aligned to 16 or more (a struct holding a v128, v256 or v512) —
+// AGORA-1066. `mem_offset_of` is that offset, a constant LLVM folds.
 @ rcbox_ptr [T] i p → *T {
-    ^ # *T + p 8
+    ^ # *T + p ( mem_offset_of [( RcBox T )] value )
 }
 
 @ rcbox_share i p → i {

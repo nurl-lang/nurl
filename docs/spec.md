@@ -794,6 +794,13 @@ $ `stdlib/std/thread.nu`
 foreign function or an atomic operation writes through. Given an `inout`
 parameter it is the caller's place, valid for the call.
 
+`( mem_offset_of [S] f )` is the byte offset of field `f` in the struct
+`S`, an `i64`, by `S`'s layout: where LLVM places the field, its alignment
+included, as `Z` gives `S`'s size. A raw routine that reaches a field
+through an address adds it rather than a number written by hand: the
+standard library's handles find their payload this way, after a header
+of 8, 16 or 24 bytes rounded up to the payload's alignment.
+
 ## 4. Types
 
 NURL is statically and strongly typed with inference at let-bindings.

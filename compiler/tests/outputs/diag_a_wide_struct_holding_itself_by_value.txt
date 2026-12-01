@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_a_wide_struct_holding_itself_by_value.nu:6:16: error: 'Bad' holds itself by value, so it has no finite size: 'Bad.y' has the type 'Bad'. A value cannot contain a value of its own type. Put the inner one behind an owner: '( Box Bad )' for one owner, '( Rc Bad )' when it is shared, '( Vec Bad )' for several — and '?( Box Bad )' where there may be none.
+: Bad { v256 x Bad y }
+               ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

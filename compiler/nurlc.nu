@@ -30,6 +30,8 @@
 // ── Token type constants (must match runtime.c §5) ────────────────
 // The core IR builder's tables are Vecs (AGORA-905).
 $ `stdlib/core/vec.nu`
+// (a line's bytes read in O(1): __wide_align_at)
+$ `stdlib/core/slice.nu`
 
 : i TT_EOF 0
 : i TT_IDENT 1
@@ -4905,6 +4907,19 @@ unsafe @ note_unsafe_item s pos s what → v {
 // Set once a struct field is itself a wide vector: from then on every
 // function is looked at for indirect calls passing one (emit_hoisted).
 : ~ i g_wide_struct 0
+// __ty_has_wide's answers by type (`tyhw##<type>` in g_impl_name_syms:
+// no table of their own to allocate). A yes holds for good: a struct's body
+// only grows. A no holds while no field noted since was itself wide
+// (g_tyhw_gen counts those) — only such a field can make a type that did
+// not reach a wide vector reach one. Signatures repeat their types, and
+// __ty_has_wide_walk follows every struct a type names: in a module with wide
+// structs it ran for each type of each signature (AGORA-1066).
+: ~ i g_tyhw_gen 0
+
+// __ty_align's answers by LLVM type (`tyal##<type>` in g_impl_name_syms), kept only for a type whose every name
+// it could follow (g_tyalign_unknown stayed down): a struct noted later
+// cannot change one.
+: ~ i g_tyalign_unknown 0
 
 // Which wider ISA the `simd` prefix dispatches to. 1 = x86-64-v3
 // (AVX2 + BMI2 + FMA), 0 = no dispatch, emit the function once.
@@ -32649,10 +32664,21 @@ unsafe @ __sym_w8 s p i off i cnt → i {
     ^ w
 }
 
-// The same window over the concatenation of base[0, bl) and suffix.
-unsafe @ __sym_cw8 s base i bl s suffix i off i cnt → i {
+// The same window over the concatenation of base[0, bl) and suffix (sl bytes).
+unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
     ? <= + off cnt bl { ^ ( __sym_w8 base off cnt ) } {}
     ? >= off bl { ^ ( __sym_w8 suffix - off bl cnt ) } {}
+    // A word across the join, of a base and a suffix of 8 bytes or more:
+    // the base's last word shifted down to its last k bytes, and the
+    // suffix's first 8 - k bytes above them. Two loads, each inside its own
+    // string, where the loop below picks a side for every byte (a key's
+    // middle window crosses the join more often than not).
+    ? & & == cnt 8 >= bl 8 >= sl 8 {
+        : i k - bl off
+        : i lo & >> ( __sym_w8 base - bl 8 8 ) * 8 - 8 k - << 1 * 8 k 1
+        : i hi & ( __sym_w8 suffix 0 8 ) - << 1 * 8 - 8 k 1
+        ^ | lo << hi * 8 k
+    } {}
     : *u bq # *u base
     : *u sq # *u suffix
     : ~ i w 0
@@ -32670,9 +32696,9 @@ unsafe @ __sym_cw8 s base i bl s suffix i off i cnt → i {
     : i n + bl sl
     // (A window of a constant 8 is one load once inlined; a counted one
     // is a byte loop — the first window takes the count only when short.)
-    : i a ? >= n 8 ( __sym_cw8 base bl suffix 0 8 ) ( __sym_cw8 base bl suffix 0 n )
-    : i c ? > n 8 ( __sym_cw8 base bl suffix - n 8 8 ) 0
-    : i b ? > n 16 ( __sym_cw8 base bl suffix - / n 2 4 8 ) 0
+    : i a ? >= n 8 ( __sym_cw8 base bl suffix sl 0 8 ) ( __sym_cw8 base bl suffix sl 0 n )
+    : i c ? > n 8 ( __sym_cw8 base bl suffix sl - n 8 8 ) 0
+    : i b ? > n 16 ( __sym_cw8 base bl suffix sl - / n 2 4 8 ) 0
     ^ ( __sym_mix n a b c )
 }
 
@@ -37594,6 +37620,12 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         {}
         ? ( seq fname `mem_ts_frozen_only` )
         { ^ ( gen_mem_ts_frozen_only lex syms cg ) }
+        {}
+        ? ( seq fname `mem_align_at_most` )
+        { ^ ( gen_mem_align_at_most lex syms cg ) }
+        {}
+        ? ( seq fname `mem_offset_of` )
+        { ^ ( gen_mem_offset_of lex syms cg ) }
         {}
     } {}
     // Dynamic trait object construction `( dyn Trait v )` (docs/spec.md §4.9).
@@ -49741,7 +49773,7 @@ unsafe @ __slice_len_comma s t → b {
         ( gen_drop_for_type elem syms )
         : ~ i ctr 0
         ( nurl_print `define linkonce_odr void @__elem_drop__` ) ( nurl_print ( __drop_mangle elem ) )
-        ( nurl_print `(i8* %p) {\nentry:\n  %ev = load ` ) ( nurl_print ll ) ( nurl_print `, ptr %p\n` )
+        ( nurl_print `(i8* %p) {\nentry:\n` ) ( nurl_print ( __wide_load_ir `%ev` ll `%p` ) )
         ( emit_drop_value elem `%ev` ctr syms )
         ( nurl_print `  ret void\n}\n` )
     }
@@ -54391,7 +54423,9 @@ unsafe @ __jt_reg i cg → s {
     ? != g_dbg_enabled 0 { ( nurl_print ` !dbg !` ) ( nurl_print ( nurl_str_int jsp ) ) } {}
     ( nurl_print ` {\nentry:\n` )
     ( nurl_print `  %t = bitcast i8* %p to ` ) ( nurl_print llvm ) ( nurl_print `*\n` )
-    ( nurl_print `  %v = load ` ) ( nurl_print llvm ) ( nurl_print `, ` ) ( nurl_print llvm ) ( nurl_print `* %t\n` )
+    ? ( __wide_agg llvm ) { ( nurl_print ( __wide_load_ir `%v` llvm `%t` ) ) } {
+        ( nurl_print `  %v = load ` ) ( nurl_print llvm ) ( nurl_print `, ` ) ( nurl_print llvm ) ( nurl_print `* %t` ) ( nurl_print ( __al16 llvm ) ) ( nurl_print `\n` )
+    }
     ( nurl_print `  call void @` ) ( nurl_print ( llvm_source_fn ( nurl_str_cat `drop__` mangle ) ) )
     ( nurl_print `(` ) ( nurl_print llvm ) ( nurl_print ` %v)` ) ( emit_dbg_eol )
     ( emit_call_term `ret void` )
@@ -54406,7 +54440,7 @@ unsafe @ __jt_reg i cg → s {
     ( nurl_print `define void @__jglue_` ) ( nurl_print mangle ) ( nurl_print `(i8* %p)` )
     ? != g_dbg_enabled 0 { ( nurl_print ` !dbg !` ) ( nurl_print ( nurl_str_int jsp ) ) } {}
     ( nurl_print ` {\nentry:\n` )
-    ( nurl_print `  %v = load ` ) ( nurl_print llvm ) ( nurl_print `, ptr %p\n` )
+    ( nurl_print ( __wide_load_ir `%v` llvm `%p` ) )
     ( nurl_print `  call void @` ) ( nurl_print ( llvm_source_fn ( nurl_str_cat `drop_glue__` mangle ) ) )
     ( nurl_print `(` ) ( nurl_print llvm ) ( nurl_print ` %v)` ) ( emit_dbg_eol )
     ( emit_call_term `ret void` )
@@ -56126,7 +56160,8 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ( nurl_print `define linkonce_odr void @__dkpark_` ) ( nurl_print name ) ( nurl_print `(i1 %c, ptr %h, ptr %s) {\nentry:\n  br i1 %c, label %d, label %x\nd:\n` )
     ( nurl_print `  %n = call i8* @malloc(i64 ptrtoint (ptr getelementptr (` ) ( nurl_print nt ) ( nurl_print `, ptr null, i32 1) to i64))\n` )
     ( nurl_print `  %pv = getelementptr ` ) ( nurl_print nt ) ( nurl_print `, ptr %n, i32 0, i32 3\n` )
-    ( nurl_print `  %v = load ` ) ( nurl_print ll ) ( nurl_print `, ptr %s\n  store ` ) ( nurl_print ll ) ( nurl_print ` %v, ptr %pv\n` )
+    : s al ( __al16 ll )
+    ( nurl_print ( __wide_load_ir `%v` ll `%s` ) ) ( nurl_print `  store ` ) ( nurl_print ll ) ( nurl_print ` %v, ptr %pv` ) ( nurl_print al ) ( nurl_print `\n` )
     ( nurl_print `  %o = load ptr, ptr %h\n  store ptr %o, ptr %n\n` )
     ( nurl_print `  %pf = getelementptr ` ) ( nurl_print nt ) ( nurl_print `, ptr %n, i32 0, i32 1\n  store ptr @` ) ( nurl_print thunk ) ( nurl_print `, ptr %pf\n` )
     ( nurl_print `  %pa = getelementptr ` ) ( nurl_print nt ) ( nurl_print `, ptr %n, i32 0, i32 2\n  store ptr %pv, ptr %pa\n` )
@@ -56147,8 +56182,8 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         : s vt ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
         : s mangle ( str_first_word rest ) = rest ( str_skip_word rest )
         : s ll ( nurl_llty vt )
-        ( nurl_print `define linkonce_odr void @__dkdrop_` ) ( nurl_print mangle ) ( nurl_print `(ptr %p) {\nentry:\n  %v = load ` )
-        ( nurl_print ll ) ( nurl_print `, ptr %p\n  call void @` ) ( nurl_print ( llvm_source_fn ( nurl_str_cat `drop__` mangle ) ) )
+        ( nurl_print `define linkonce_odr void @__dkdrop_` ) ( nurl_print mangle ) ( nurl_print `(ptr %p) {\nentry:\n` )
+        ( nurl_print ( __wide_load_ir `%v` ll `%p` ) ) ( nurl_print `  call void @` ) ( nurl_print ( llvm_source_fn ( nurl_str_cat `drop__` mangle ) ) )
         ( nurl_print `(` ) ( nurl_print ll ) ( nurl_print ` %v)\n  ret void\n}\n` )
         ( __dkpark_emit mangle ll ( nurl_str_cat `__dkdrop_` mangle ) )
     }
@@ -56220,8 +56255,8 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         // alwaysinline: most conditions are module-end constants, so the
         // inlined branch folds away (a `vec_get`'s own parameter).
         ( nurl_print `define linkonce_odr void @__dropif_` ) ( nurl_print mangle )
-        ( nurl_print `(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %d, label %x\nd:\n  %v = load ` )
-        ( nurl_print ll ) ( nurl_print `, ptr %p\n  call void @` ) ( nurl_print ( llvm_source_fn ( nurl_str_cat `drop__` mangle ) ) )
+        ( nurl_print `(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %d, label %x\nd:\n` )
+        ( nurl_print ( __wide_load_ir `%v` ll `%p` ) ) ( nurl_print `  call void @` ) ( nurl_print ( llvm_source_fn ( nurl_str_cat `drop__` mangle ) ) )
         ( nurl_print `(` ) ( nurl_print ll ) ( nurl_print ` %v)\n  br label %x\nx:\n  ret void\n}\n` )
     }
 }
@@ -84379,7 +84414,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
     : s ll ( nurl_llty ty )
     ( nurl_print `define linkonce_odr void @__nurl_rawdrop.` ) ( nurl_print id ) ( nurl_print `(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %go, label %out\ngo:\n` )
     : s v ( __dr ctr )
-    ( nurl_print `  ` ) ( nurl_print v ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr %p\n` )
+    ( nurl_print ( __wide_load_ir v ll `%p` ) )
     : b nd ( __type_needs_drop ty syms )
     ? nd { ( emit_drop_value ty v ctr syms ) } {}
     : s ncp ( __nc_opt_payload ty )
@@ -90661,7 +90696,7 @@ unsafe @ __bck_made_from s name → s {
         { : s ct ( nurl_llty vty )
             : s k ( nurl_str_int field_idx )
             : s gep ( nurl_str_cat4 `  %p` k ` = getelementptr ` ( nurl_str_cat4 struct_name `, ` struct_name `* %t, i32 0, i32 ` ) )
-            : s ld ( nurl_str_cat4 `  %v` k ` = load ` ( nurl_str_cat4 ct `, ` ct ( nurl_str_cat3 `* %p` k `\n` ) ) )
+            : s ld ? ( __wide_agg ct ) ( __wide_load_ir ( nurl_str_cat `%v` k ) ct ( nurl_str_cat `%p` k ) ) ( nurl_str_cat4 `  %v` k ` = load ` ( nurl_str_cat4 ct `, ` ct ( nurl_str_cat4 `* %p` k ( __al16 ct ) `\n` ) ) )
             : s ex ( nurl_str_cat4 `  %e` k ` = extractvalue ` ( nurl_str_cat4 ct ` %v` k `, 1\n` ) )
             : s head ( nurl_str_cat4 gep k `\n` ( nurl_str_cat ld ex ) )
             = drop_body ( nurl_str_cat4 ( nurl_str_cat drop_body `;!R\n` ) head `  call void @nurl_closure_drop(i8* %e` ( nurl_str_cat k `)\n` ) )
@@ -90670,7 +90705,7 @@ unsafe @ __bck_made_from s name → s {
             ( nurl_str_cat3 `  %n` k ` = call i8* @nurl_closure_clone(i8* %e` )
             ( nurl_str_cat4 k `)\n  %w` k ( nurl_str_cat4 ` = insertvalue ` ct ` %v` k ) ) )
             = clone_body ( nurl_str_cat4 clone_body `, i8* %n` k
-            ( nurl_str_cat4 `, 1\n  store ` ct ` %w` ( nurl_str_cat4 k `, ` ct ( nurl_str_cat3 `* %p` k `\n` ) ) ) ) }
+            ( nurl_str_cat4 `, 1\n  store ` ct ` %w` ( nurl_str_cat4 k `, ` ct ( nurl_str_cat4 `* %p` k ( __al16 ct ) `\n` ) ) ) ) }
         {}
         // A String / Vec / owning struct a returned closure captured is the
         // env's own (gen_env_allocation moved or copied it in).
@@ -90693,10 +90728,10 @@ unsafe @ __bck_made_from s name → s {
             ( __clone_request vty )
             : s k ( nurl_str_int field_idx )
             : s gep ( nurl_str_cat4 `  %p` k ` = getelementptr ` ( nurl_str_cat4 struct_name `, ` struct_name `* %t, i32 0, i32 ` ) )
-            : s ld ( nurl_str_cat4 `  %v` k ` = load ` ( nurl_str_cat4 ht `, ` ht ( nurl_str_cat3 `* %p` k `\n` ) ) )
+            : s ld ? ( __wide_agg ht ) ( __wide_load_ir ( nurl_str_cat `%v` k ) ht ( nurl_str_cat `%p` k ) ) ( nurl_str_cat4 `  %v` k ` = load ` ( nurl_str_cat4 ht `, ` ht ( nurl_str_cat4 `* %p` k ( __al16 ht ) `\n` ) ) )
             : s head ( nurl_str_cat4 gep k `\n` ld )
             : s cl ( nurl_str_cat3 head ( nurl_str_cat4 `  %n` k ` = call ` ( nurl_str_cat4 ht ` @__nurl_clone_` hm `(` ) )
-            ( nurl_str_cat4 ht ` %v` k ( nurl_str_cat4 `)\n  store ` ht ` %n` ( nurl_str_cat4 k `, ` ht ( nurl_str_cat3 `* %p` k `\n` ) ) ) ) )
+            ( nurl_str_cat4 ht ` %v` k ( nurl_str_cat4 `)\n  store ` ht ` %n` ( nurl_str_cat4 k `, ` ht ( nurl_str_cat4 `* %p` k ( __al16 ht ) `\n` ) ) ) ) )
             = adopt_body ( nurl_str_cat adopt_body cl )
             = oclone_extra ( nurl_str_cat oclone_extra cl )
             = odrop_extra ( nurl_str_cat4 ( nurl_str_cat odrop_extra ( __cenv_part_mark vty ) ) head ( nurl_str_cat4 `  call void @` ( llvm_source_fn ( nurl_str_cat `drop__` hm ) ) `(` ht )
@@ -90713,7 +90748,7 @@ unsafe @ __bck_made_from s name → s {
             ( __clone_request vty )
             : s k ( nurl_str_int field_idx )
             : s gep ( nurl_str_cat4 `  %p` k ` = getelementptr ` ( nurl_str_cat4 struct_name `, ` struct_name `* %t, i32 0, i32 ` ) )
-            : s ld ( nurl_str_cat4 `  %v` k ` = load ` ( nurl_str_cat4 ht `, ` ht ( nurl_str_cat3 `* %p` k `\n` ) ) )
+            : s ld ? ( __wide_agg ht ) ( __wide_load_ir ( nurl_str_cat `%v` k ) ht ( nurl_str_cat `%p` k ) ) ( nurl_str_cat4 `  %v` k ` = load ` ( nurl_str_cat4 ht `, ` ht ( nurl_str_cat4 `* %p` k ( __al16 ht ) `\n` ) ) )
             : s head ( nurl_str_cat4 gep k `\n` ld )
             // (One the body took over, marked taken (g_env_tk_p): skipped —
             // it is the callee's now.)
@@ -90728,7 +90763,7 @@ unsafe @ __bck_made_from s name → s {
                 = trace_body ( nurl_str_cat4 trace_body dgo gep ( nurl_str_cat3 k ( nurl_str_cat4 `\n  call void @__nurl_trace_` ( __cc_mangle vty ) `(ptr %p` ( nurl_str_cat k `, ptr %vis)\n` ) ) dend ) )
             } {}
             = clone_body ( nurl_str_cat4 clone_body dgo head ( nurl_str_cat3 ( nurl_str_cat4 `  %n` k ` = call ` ( nurl_str_cat4 ht ` @__nurl_clone_` hm `(` ) )
-            ( nurl_str_cat4 ht ` %v` k ( nurl_str_cat4 `)\n  store ` ht ` %n` ( nurl_str_cat4 k `, ` ht ( nurl_str_cat3 `* %p` k `\n` ) ) ) ) dend ) ) }
+            ( nurl_str_cat4 ht ` %v` k ( nurl_str_cat4 `)\n  store ` ht ` %n` ( nurl_str_cat4 k `, ` ht ( nurl_str_cat4 `* %p` k ( __al16 ht ) `\n` ) ) ) ) dend ) ) }
         {}
         = vars ( str_skip_word vars )
         = field_idx + field_idx 1
@@ -90758,7 +90793,7 @@ unsafe @ __bck_made_from s name → s {
             : s fl ( nurl_str_cat4 `  %l` k ` = load i1, i1* %f` ( nurl_str_cat k `\n` ) )
             : s br ( nurl_str_cat4 `  br i1 %l` k ( nurl_str_cat3 `, label %y` k `, label %z` ) ( nurl_str_cat3 k `\ny` ( nurl_str_cat k `:\n` ) ) )
             : s vg ( nurl_str_cat4 `  %q` k ` = getelementptr ` ( nurl_str_cat4 struct_name `, ` struct_name ( nurl_str_cat3 `* %t, i32 0, i32 ` vfi `\n` ) ) )
-            : s vl ( nurl_str_cat4 `  %v` k ( nurl_str_cat3 ` = load ` ht `, ` ) ( nurl_str_cat4 ht `* %q` k `\n` ) )
+            : s vl ? ( __wide_agg ht ) ( __wide_load_ir ( nurl_str_cat `%v` k ) ht ( nurl_str_cat `%q` k ) ) ( nurl_str_cat4 `  %v` k ( nurl_str_cat3 ` = load ` ht `, ` ) ( nurl_str_cat4 ht `* %q` k ( nurl_str_cat ( __al16 ht ) `\n` ) ) )
             : s dc ( nurl_str_cat4 `  call void @` ( llvm_source_fn ( nurl_str_cat `drop__` hm ) ) ( nurl_str_cat3 `(` ht ` %v` ) ( nurl_str_cat3 k `)\n  br label %z` ( nurl_str_cat3 k `\nz` ( nurl_str_cat k `:\n` ) ) ) )
             = drop_body ( nurl_str_cat4 ( nurl_str_cat drop_body ( __cenv_part_mark ovt ) ) ( nurl_str_cat3 fg fl br ) ( nurl_str_cat vg vl ) dc )
             = ofi + ofi 1
@@ -99480,6 +99515,7 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
                 ( nurl_sym_def_module syms mangled ( nurl_str_cat `%` mangled ) )
                 ( nurl_sym_def_module syms ( nurl_str_cat mangled `__is_type` ) `1` )
                 ( nurl_sym_def_module syms ( nurl_str_cat mangled `__field_count` ) ( nurl_str_int fidx ) )
+                ? == fidx 0 { ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `tyal##%` mangled ) `1` ) } {}
                 // (An instance that holds itself by value: noted, and
                 // refused where a type names it — __byval_inst_die.)
                 ( nurl_sym_set g_fn_pos_syms `__bv_seen__` `` )
@@ -99592,10 +99628,14 @@ unsafe @ __ha_line_end s text i p i flen → i {
 // Guards on the `  %` register-define prefix so a stray ` = alloca ` in
 // some other context cannot match; the type is always static (no count
 // operand, no SSA reference), which is what makes hoisting sound.
+// The line-shape tests below read a line's first bytes in order under `&`,
+// which stops at the first that fails: the line's NUL fails the first test
+// past its end, so none reads past it, and none measures the line (strlen
+// or strnlen, a call per line of every function emitted).
 unsafe @ __ha_is_ffx s line → b {
-    ? < ( strlen line ) 7 { ^ F } {}
+    // `  ;ffx` and at least 7 bytes
     : *u p # *u line
-    ^ & & == & # i . p 2 255 59 == & # i . p 3 255 102 == & # i . p 4 255 102
+    ^ & & & & & & != # i . p 0 0 != # i . p 1 0 == # i . p 2 59 == # i . p 3 102 == # i . p 4 102 != # i . p 5 0 != # i . p 6 0
 }
 
 // `  ;ffx <ptr> <cond>`: the field-owner drops of `ptr` at a drop point
@@ -99619,8 +99659,15 @@ unsafe @ __ha_is_ffx s line → b {
         ( nurl_print `  %ffxd` ) ( nurl_print n ) ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty sty ) )
         ( nurl_print `, ` ) ( nurl_print ( nurl_llty sty ) ) ( nurl_print `* ` ) ( nurl_print ptr )
         ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path idx ) ) ( nurl_print `\n` )
-        ( nurl_print `  %ffxe` ) ( nurl_print n ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `, ` )
-        ( nurl_print ( nurl_llty fty ) ) ( nurl_print `* %ffxd` ) ( nurl_print n ) ( nurl_print `\n` )
+        ? ( __wide_agg ( nurl_llty fty ) ) {
+            ( nurl_print ( __wide_load_ir ( nurl_str_cat `%ffxe` n ) ( nurl_llty fty ) ( nurl_str_cat `%ffxd` n ) ) )
+        } {
+            ( nurl_print `  %ffxe` ) ( nurl_print n ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `, ` )
+            ( nurl_print ( nurl_llty fty ) ) ( nurl_print `* %ffxd` ) ( nurl_print n )
+            // (the storage's alignment, not a wide field's: __wide_align_at)
+            ? ( __ty_overaligned ( nurl_llty fty ) ) { ( nurl_print `, align 16` ) } {}
+            ( nurl_print `\n` )
+        }
         ( __handle_drop_ensure fty )
         ( __dropifv_request fty )
         ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle fty ) ) ( nurl_print `(i1 %ffxc` ) ( nurl_print n )
@@ -99630,9 +99677,9 @@ unsafe @ __ha_is_ffx s line → b {
 }
 
 unsafe @ __ha_is_dkr s line → b {
-    ? < ( strlen line ) 7 { ^ F } {}
+    // `  ;dk` and at least 7 bytes (the shape tests above __ha_is_ffx)
     : *u p # *u line
-    ^ & & == & # i . p 2 255 59 == & # i . p 3 255 100 == & # i . p 4 255 107
+    ^ & & & & & & != # i . p 0 0 != # i . p 1 0 == # i . p 2 59 == # i . p 3 100 == # i . p 4 107 != # i . p 5 0 != # i . p 6 0
 }
 
 // …a closure binding whose value slot is `ptr`: its env, where its owner
@@ -99727,12 +99774,21 @@ unsafe @ __ha_is_dkr s line → b {
 }
 
 unsafe @ __ha_is_alloca s line → b {
-    ? < ( strlen line ) 3 { ^ F } {}
+    // (the shape tests above __ha_is_ffx: each byte read only once the
+    // one before it matched)
     : *u p # *u line
-    ? != & # i . p 0 255 32 { ^ F } {}
-    ? != & # i . p 1 255 32 { ^ F } {}
-    ? != & # i . p 2 255 37 { ^ F } {}
-    ^ ? >= ( nurl_str_find line ` = alloca ` ) 0 T F
+    ? != # i . p 0 32 { ^ F } {}
+    ? != # i . p 1 32 { ^ F } {}
+    ? != # i . p 2 37 { ^ F } {}
+    // ` = alloca ` right after the name, which runs to its first space —
+    // not a search of the whole line, which nearly every line opens like:
+    // byte by byte, so a ` = load` stops at its `l`.
+    : ~ i e 3
+    ~ & != # i . p e 0 != # i . p e 32 { = e + e 1 }
+    : *u kw # *u ` = alloca `
+    : ~ i j 0
+    ~ & < j 10 == # i . p + e j # i . kw j { = j + j 1 }
+    ^ == j 10
 }
 
 // The start of the first line at or after `p` (a line start) that
@@ -99774,7 +99830,7 @@ unsafe @ __ha_next_alloca * u fp i p i bend → i {
 // newline, print from the buffer, put the byte back. `nurl_print`
 // consumes the string synchronously (fputs, or a memcpy into the output
 // buffer), so the swap is never observable, and no line is copied.
-unsafe @ __emit_hoisted_body s funcdef → v {
+unsafe @ __emit_hoisted_body s funcdef b wide → v {
     : i flen ( strlen funcdef )
     : i ei ( nurl_str_find funcdef `\nentry:\n` )
     ? < ei 0 { ( nurl_print funcdef ) ^ v } {}
@@ -99804,6 +99860,7 @@ unsafe @ __emit_hoisted_body s funcdef → v {
     : ~ s jc_pairs ``
     : ~ i jc_n 0
     : ~ b by_line F
+    : ~ b jcs_seen F
     : ~ i sq ( nurl_str_find funcdef `;` )
     ~ >= sq 0 {
         : b mark & & >= sq 3 == # i . fp - sq 3 10 & == # i . fp - sq 2 32 == # i . fp - sq 1 32
@@ -99821,6 +99878,7 @@ unsafe @ __emit_hoisted_body s funcdef → v {
         } {}
         ? != 0 ( nurl_str_starts tail `jcs` ) {
             = by_line T
+            = jcs_seen T
             ? & mark != 0 ( nurl_str_starts tail `jcs ` ) {
                 : i cs + sq 5
                 : i ce ( __ha_line_end funcdef cs flen )
@@ -99835,6 +99893,8 @@ unsafe @ __emit_hoisted_body s funcdef → v {
         = sq ? < nr 0 -1 + + sq 1 nr
     }
     ? > jf_n 0 { = by_line T } {}
+    // A wide-vector access says the alignment its storage has (__wide_align_at).
+    ? wide { = by_line T } {}
     // Header [0, hdr_end).
     : u sv_h . fp hdr_end
     = . fp hdr_end # u 0
@@ -99910,36 +99970,88 @@ unsafe @ __emit_hoisted_body s funcdef → v {
     } {}
     // Pass 2: everything else, in original order.
     ? by_line {
+        // A line that prints as it stands joins a run of such lines, written
+        // at once where the run ends: before a line that prints otherwise or
+        // not at all, and after the last. (A write per line was most of this
+        // pass's cost on a function it walks line by line.)
+        : ~ i rs -1
         = p hdr_end
         ~ < p bend {
             : i le ( __ha_line_end funcdef p bend )
             : u sv2 . fp le
             = . fp le # u 0
             : s line # s + # i fp p
-            ? & ! ( __ha_is_alloca line ) ! ( __ha_is_jcs line ) {
-                ? & > jf_n 0 ( __ha_is_jfs line ) {
-                    // A binding's slot now holds an owned value: its table
-                    // entry points at it (idempotent on a loop's next pass).
-                    : s jw ( nurl_str_slice line 7 - ( strlen line ) 7 )
-                    ( nurl_print `  store ptr ` ) ( nurl_print jw ) ( nurl_print `, ptr %__jf` )
-                    ( nurl_print ( nurl_str_int + ( str_word_index jf_slots jw ) 1 ) ) ( nurl_print `\n` )
-                } {
-                    // Every return leaves the frame: its table is unregistered
-                    // first.
-                    ? & > jf_n 0 ( __ha_is_ret line ) {
-                        ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jf)\n` )
-                    } {}
-                    ? & > jc_n 0 ( __ha_is_ret line ) {
-                        ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jc)\n` )
-                    } {}
-                    ? & != 0 g_dkr_any ( __ha_is_dkr line ) { ( __dkr_expand line ) } {
-                        ? & != 0 g_ff_any ( __ha_is_ffx line ) { ( __ffx_expand line ) } { ( nurl_print line ) ( nurl_print `\n` ) }
+            // As it stands: its newline there, not hoisted, no marker, no
+            // return a frame table forgets at, no access to rewrite.
+            : ~ b plain == sv2 10
+            ? plain { ? ( __ha_is_alloca line ) { = plain F } {} } {}
+            ? & plain jcs_seen { ? ( __ha_is_jcs line ) { = plain F } {} } {}
+            ? & plain > jf_n 0 { ? | ( __ha_is_jfs line ) ( __ha_is_ret line ) { = plain F } {} } {}
+            ? & plain > jc_n 0 { ? ( __ha_is_ret line ) { = plain F } {} } {}
+            ? & plain != 0 g_dkr_any { ? ( __ha_is_dkr line ) { = plain F } {} } {}
+            ? & plain != 0 g_ff_any { ? ( __ha_is_ffx line ) { = plain F } {} } {}
+            ? & plain wide { ? >= ( __wide_align_at line ) 0 { = plain F } {} } {}
+            ? plain { ? < rs 0 { = rs p } {} } {
+                // The run so far, [rs, p), then this line as before.
+                ? >= rs 0 {
+                    : u rsc . fp p
+                    = . fp p # u 0
+                    ( nurl_print # s + # i fp rs )
+                    = . fp p rsc
+                    = rs -1
+                } {}
+                ? & ! ( __ha_is_alloca line ) ! ( __ha_is_jcs line ) {
+                    ? & > jf_n 0 ( __ha_is_jfs line ) {
+                        // A binding's slot now holds an owned value: its table
+                        // entry points at it (idempotent on a loop's next pass).
+                        : s jw ( nurl_str_slice line 7 - ( strlen line ) 7 )
+                        ( nurl_print `  store ptr ` ) ( nurl_print jw ) ( nurl_print `, ptr %__jf` )
+                        ( nurl_print ( nurl_str_int + ( str_word_index jf_slots jw ) 1 ) ) ( nurl_print `\n` )
+                    } {
+                        // Every return leaves the frame: its table is unregistered
+                        // first.
+                        ? & > jf_n 0 ( __ha_is_ret line ) {
+                            ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jf)\n` )
+                        } {}
+                        ? & > jc_n 0 ( __ha_is_ret line ) {
+                            ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jc)\n` )
+                        } {}
+                        ? & != 0 g_dkr_any ( __ha_is_dkr line ) { ( __dkr_expand line ) } {
+                            ? & != 0 g_ff_any ( __ha_is_ffx line ) { ( __ffx_expand line ) } {
+                                : i wat ? wide ( __wide_align_at line ) -1
+                                // (an aggregate aligned above 16 is read field by field: __wide_load_ir)
+                                : s wl ? >= wat 0 ( __wide_load_line line ) ``
+                                ? > ( nurl_str_len wl ) 0 { ( nurl_print wl ) } {
+                                    ? >= wat 0 {
+                                        ( nurl_print ( nurl_str_slice line 0 wat ) ) ( nurl_print `, align 16` )
+                                        ( nurl_print # s + # i fp + p wat ) ( nurl_print `\n` )
+                                    } {
+                                        ? == sv2 10 {
+                                            // The line and its newline as they
+                                            // stand, in one write.
+                                            : u sv3 . fp + le 1
+                                            = . fp le sv2
+                                            = . fp + le 1 # u 0
+                                            ( nurl_print line )
+                                            = . fp + le 1 sv3
+                                            = . fp le # u 0
+                                        } { ( nurl_print line ) ( nurl_print `\n` ) }
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
-            } {}
+                } {}
+            }
             = . fp le sv2
             = p + le 1
         }
+        ? >= rs 0 {
+            : u rsb . fp bend
+            = . fp bend # u 0
+            ( nurl_print # s + # i fp rs )
+            = . fp bend rsb
+        } {}
     } {
         // Only the allocas want a look, and pass 1 left a NUL on each: the
         // lines up to the next one print as they stand, a run at a time,
@@ -99967,21 +100079,21 @@ unsafe @ __emit_hoisted_body s funcdef → v {
 
 // `  ;jfs %slot` — an owned string binding's slot joins the frame table.
 unsafe @ __ha_is_jfs s line → b {
-    ? < ( strlen line ) 8 { ^ F } {}
+    // `  ;jfs` and at least 8 bytes (the shape tests above __ha_is_ffx)
     : *u p # *u line
-    ^ & & & == # i . p 2 59 == # i . p 3 106 == # i . p 4 102 == # i . p 5 115
+    ^ & & & & & & & != # i . p 0 0 != # i . p 1 0 == # i . p 2 59 == # i . p 3 106 == # i . p 4 102 == # i . p 5 115 != # i . p 6 0 != # i . p 7 0
 }
 
 // `  ;jcs %value %slot` — a closure binding joins the closure frame table.
 unsafe @ __ha_is_jcs s line → b {
-    ? < ( strlen line ) 8 { ^ F } {}
+    // `  ;jcs` and at least 8 bytes (the shape tests above __ha_is_ffx)
     : *u p # *u line
-    ^ & & & == # i . p 2 59 == # i . p 3 106 == # i . p 4 99 == # i . p 5 115
+    ^ & & & & & & & != # i . p 0 0 != # i . p 1 0 == # i . p 2 59 == # i . p 3 106 == # i . p 4 99 == # i . p 5 115 != # i . p 6 0 != # i . p 7 0
 }
 
 // `  ret …` — a return instruction.
 unsafe @ __ha_is_ret s line → b {
-    ? < ( strlen line ) 5 { ^ F } {}
+    // (the shape tests above __ha_is_ffx)
     : *u p # *u line
     ^ & & & & == # i . p 0 32 == # i . p 1 32 == # i . p 2 114 == # i . p 3 101 == # i . p 4 116
 }
@@ -100074,6 +100186,89 @@ unsafe @ __ha_is_ret s line → b {
     : s ll ( nurl_llty ft )
     ( nurl_sym_def g_struct_ll name ( nurl_str_cat3 prev ll ` ; ` ) )
     ? | >= ( nurl_str_find ll `<4 x i64>` ) 0 >= ( nurl_str_find ll `<8 x i64>` ) 0 { = g_wide_struct 1 } {}
+    // (a wide field can turn a cached no of __ty_has_wide into a yes)
+    ? != 0 g_wide_struct { ? ( __ty_has_wide_walk ll ) { = g_tyhw_gen + g_tyhw_gen 1 } {} } {}
+    : s holder ( nurl_str_cat `%` name )
+    ? ( __ty_overaligned ll ) { ( __note_wide_name holder ) } { ( __note_wide_edges holder ll ) }
+}
+
+// `holder` holds what `ll` names: a struct noted later — declared after
+// it, or a generic instance made after — may turn out aligned above 16,
+// and then `holder` is too. So each `%T` in `ll` already listed lists
+// `holder` now, and each other one records `holder` among its containers
+// (`wcont##%T`), which __note_wide_name lists when it lists `%T`. A name
+// read through a pointer or a function type records an edge too: the list
+// only sends a function through the line pass, and __ty_overaligned decides
+// each access exactly (AGORA-1066).
+@ __note_wide_edges s holder s ll → v {
+    : ( Slice u ) lv ( slice_of_str ll )
+    : i n ( slice_len [u] lv )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte lv k ) 37 {
+            : ~ i e + k 1
+            : ~ b more T
+            ~ & more < e n {
+                : i c ( slice_byte lv e )
+                ? | | | | | & >= c 48 <= c 57 & >= c 65 <= c 90 & >= c 97 <= c 122 == c 95 == c 46 == c 36 { = e + e 1 } { = more F }
+            }
+            : s t ( nurl_str_slice ll k - e k )
+            ? >= ( nurl_str_find ( nurl_sym_get g_impl_name_syms `widenames##` ) ( nurl_str_cat t ` ` ) ) 0 {
+                ( __note_wide_name holder )
+            } {
+                : s ck ( nurl_str_cat `wcont##` t )
+                : s cs ( nurl_sym_get g_impl_name_syms ck )
+                ? < ( nurl_str_find cs ( nurl_str_cat holder ` ` ) ) 0 { ( nurl_sym_def g_impl_name_syms ck ( nurl_str_cat3 cs holder ` ` ) ) } {}
+            }
+            = k e
+        } { = k + k 1 }
+    }
+}
+
+// `%Name` is aligned above 16: emit_hoisted looks for it from now on.
+// The named types aligned above 16 so far are listed, each as `%Name `,
+// under `widenames##` (a struct holding a v256 / v512 by value, at any
+// depth, or an option of one): a function whose IR names none of them and
+// spells no wide vector has no access to align (AGORA-1066).
+@ __note_wide_name s nm → v {
+    : s key ( nurl_str_cat nm ` ` )
+    : s all ( nurl_sym_get g_impl_name_syms `widenames##` )
+    ? >= ( nurl_str_find all key ) 0 { ^ } {}
+    ( nurl_sym_def g_impl_name_syms `widenames##` ( nurl_str_cat all key ) )
+    // …and every type noted so far as holding it (__note_wide_edges), at
+    // any depth: each is listed once, so the walk ends.
+    : ~ s rest ( nurl_sym_get g_impl_name_syms ( nurl_str_cat `wcont##` nm ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i sp ( nurl_str_find rest ` ` )
+        ( __note_wide_name ( nurl_str_slice rest 0 sp ) )
+        = rest ( nurl_str_slice rest + sp 1 - - ( nurl_str_len rest ) sp 1 )
+    }
+}
+
+// Can function IR `f` access a type aligned above 16: does it spell a
+// wide vector, or name a type g_wide_names lists? (A name that only
+// prefixes another, or a pointer to one, says yes too: it only costs the
+// line-by-line pass.)
+@ __fn_names_wide s f → b {
+    ? | >= ( nurl_str_find f `<4 x i64>` ) 0 >= ( nurl_str_find f `<8 x i64>` ) 0 { ^ T } {}
+    : ~ s rest ( nurl_sym_get g_impl_name_syms `widenames##` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i sp ( nurl_str_find rest ` ` )
+        ? >= ( nurl_str_find f ( nurl_str_slice rest 0 sp ) ) 0 { ^ T } {}
+        = rest ( nurl_str_slice rest + sp 1 - - ( nurl_str_len rest ) sp 1 )
+    }
+    ^ F
+}
+
+@ __ty_has_wide s t → b {
+    : s key ( nurl_str_cat `tyhw##` t )
+    : s hit ( nurl_sym_get g_impl_name_syms key )
+    ? ( seq hit `T` ) { ^ T } {}
+    : s gen ( nurl_str_int g_tyhw_gen )
+    ? ( seq hit gen ) { ^ F } {}
+    : b r ( __ty_has_wide_walk t )
+    ( nurl_sym_def g_impl_name_syms key ? r `T` gen )
+    ^ r
 }
 
 // Does the LLVM type `t` carry a wide vector — a `<4 x i64>` (v256) or
@@ -100082,7 +100277,7 @@ unsafe @ __ha_is_ret s line → b {
 // value is passed and returned element by element, so it crosses a call
 // in the registers its vectors would. (A function type inside `t` — a
 // closure field — reads as one too: harmless, it only costs a spill.)
-unsafe @ __ty_has_wide s t → b {
+unsafe @ __ty_has_wide_walk s t → b {
     ? | >= ( nurl_str_find t `<4 x i64>` ) 0 >= ( nurl_str_find t `<8 x i64>` ) 0 { ^ T } {}
     // (The struct bodies it names are followed as a worklist with the set
     // of names already asked: a struct named through a pointer or a
@@ -100867,16 +101062,368 @@ unsafe @ __ha_has_wide s t → b {
     ^ F
 }
 
+// The alignment LLVM's layout gives the type `t` (AGORA-1066): a scalar
+// its own size, a pointer — `T*`, `ptr`, a function type — a word, a
+// vector its whole width (a v128 16, a v256 32, a v512 64), an array its
+// element's, a literal or a named struct (g_struct_ll; an option's
+// `optlay##` layout) its strictest field's. An enum is words (its
+// declaration records 8), a struct with no fields 1 (recorded the same
+// way), a trait object two words. A name nothing here lists answers 8 and
+// sets g_tyalign_unknown: a guess, which mem_align_at_most refuses.
+@ __ty_align_walk s t → i {
+    : ( Slice u ) tv ( slice_of_str t )
+    : ~ i lo 0
+    : ~ i hi ( slice_len [u] tv )
+    ~ & < lo hi == ( slice_byte tv lo ) 32 { = lo + lo 1 }
+    ~ & > hi lo == ( slice_byte tv - hi 1 ) 32 { = hi - hi 1 }
+    ? == hi lo { ^ 1 } {}
+    // (a pointer, a function type's included)
+    ? == ( slice_byte tv - hi 1 ) 42 { ^ 8 } {}
+    : s x ( nurl_str_slice t lo - hi lo )
+    ? | ( seq x `i1` ) ( seq x `i8` ) { ^ 1 } {}
+    ? ( seq x `i16` ) { ^ 2 } {}
+    ? | ( seq x `i32` ) ( seq x `float` ) { ^ 4 } {}
+    : i c0 ( slice_byte tv lo )
+    // `<N x T>`: N lanes of T, aligned to the whole vector.
+    ? == c0 60 {
+        : i xi ( nurl_str_find x ` x ` )
+        ? < xi 0 { ^ 8 } {}
+        : i lanes ( nurl_str_to_int ( nurl_str_slice x 1 - xi 1 ) )
+        : i es ( __ty_align ( nurl_str_slice x + xi 3 - - ( nurl_str_len x ) 1 + xi 3 ) )
+        ^ * lanes es
+    } {}
+    // `{ a, b, … }`: its strictest field, split at the top-level commas.
+    ? == c0 123 {
+        : ~ i al 1
+        : ~ i d 0
+        : ~ i st + lo 1
+        : ~ i k + lo 1
+        ~ < k - hi 1 {
+            : i c ( slice_byte tv k )
+            ? | | | == c 60 == c 123 == c 91 == c 40 { = d + d 1 } {
+                ? | | | == c 62 == c 125 == c 93 == c 41 { = d - d 1 } {
+                    ? & == d 0 == c 44 {
+                        : i fa ( __ty_align ( nurl_str_slice t st - k st ) )
+                        ? > fa al { = al fa } {}
+                        = st + k 1
+                    } {}
+                }
+            }
+            = k + k 1
+        }
+        : i la ( __ty_align ( nurl_str_slice t st - - hi 1 st ) )
+        ^ ? > la al la al
+    } {}
+    // `[N x T]`: its element's.
+    ? == c0 91 {
+        : i ai ( nurl_str_find x ` x ` )
+        ? < ai 0 { ^ 8 } {}
+        ^ ( __ty_align ( nurl_str_slice x + ai 3 - - ( nurl_str_len x ) 1 + ai 3 ) )
+    } {}
+    // `%Name`: its fields, as the struct's body lists them. A struct that
+    // holds itself by value (directly or through another struct's field)
+    // has no finite size and __byval_cycle_check refuses it; asked again
+    // while its own fields are asked, it answers a guess (g_tyalign_unknown)
+    // instead of walking round the cycle until the stack runs out, as
+    // __type_needs_drop's `tndwip##` does. (Through a pointer, a Vec or an
+    // option it is a word, answered above without recursing.)
+    ? == c0 37 {
+        : s nm ( nurl_str_slice x 1 - ( nurl_str_len x ) 1 )
+        : ~ s rest ( nurl_sym_get g_struct_ll nm )
+        ? == 0 ( nurl_str_len rest ) {
+            : s lay ( nurl_sym_get2 g_impl_name_syms `optlay##` x )
+            // (a trait object's fat pointer, `%dyn.T`, is two words: its
+            // type is emitted at the module's end, after any body asks)
+            ? == 0 ( nurl_str_len lay ) { ? != 0 ( nurl_str_starts x `%dyn.` ) { ^ 8 } {} = g_tyalign_unknown 1 ^ 8 } {}
+            ^ ( __ty_align ( nurl_llty lay ) )
+        } {}
+        : s wip ( nurl_str_cat `tyalwip##` nm )
+        ? != 0 ( nurl_sym_len g_impl_name_syms wip ) { = g_tyalign_unknown 1 ^ 8 } {}
+        ( nurl_sym_def g_impl_name_syms wip `1` )
+        : ~ i al 1
+        ~ != 0 ( nurl_str_len rest ) {
+            : i sc ( nurl_str_find rest ` ; ` )
+            : s f ? < sc 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 sc )
+            : i fa ( __ty_align f )
+            ? > fa al { = al fa } {}
+            = rest ? < sc 0 `` ( nurl_str_slice rest + sc 3 - - ( nurl_str_len rest ) sc 3 )
+        }
+        ( nurl_sym_def g_impl_name_syms wip `` )
+        ^ al
+    } {}
+    ^ 8
+}
+
+@ __ty_align s t → i {
+    // (A field of a literal struct or an option's layout comes with the
+    // spaces around it: asked as the trimmed type, so ` %Small ` finds the
+    // `%Small` an enum's declaration records. Most types have none, and
+    // pay a length and two byte reads.)
+    : i tn ( nurl_str_len t )
+    ? & > tn 0 | == ( nurl_str_get t 0 ) 32 == ( nurl_str_get t - tn 1 ) 32 { ^ ( __ty_align ( __wtrim t ) ) } {}
+    : s key ( nurl_str_cat `tyal##` t )
+    : s hit ( nurl_sym_get g_impl_name_syms key )
+    ? != 0 ( nurl_str_len hit ) { ^ ( nurl_str_to_int hit ) } {}
+    : i outer g_tyalign_unknown
+    = g_tyalign_unknown 0
+    : i al ( __ty_align_walk t )
+    ? == 0 g_tyalign_unknown { ( nurl_sym_def g_impl_name_syms key ( nurl_str_int al ) ) } {}
+    = g_tyalign_unknown | outer g_tyalign_unknown
+    ^ al
+}
+
+// Is the LLVM type `t` aligned above the 16 every NURL storage place has
+// (__ty_align): a v256 or a v512 held by value? A pointer to one is a word.
+// Only a module with a wide vector in a struct (g_wide_struct) or in `t`
+// itself can have one, which most modules answer at once.
+@ __ty_overaligned s t → b {
+    ? & == 0 g_wide_struct ! ( __has_wide_vec t ) { ^ F } {}
+    ^ > ( __ty_align t ) 16
+}
+
+// Does `t` spell a v256 or a v512 (`<4 x i64>`, `<8 x i64>`) anywhere?
+@ __has_wide_vec s t → b {
+    ^ | >= ( nurl_str_find t `<4 x i64>` ) 0 >= ( nurl_str_find t `<8 x i64>` ) 0
+}
+
+// Is the LLVM type `t` an aggregate aligned above 16 — a named or literal
+// struct, or an array, holding a v256 / v512 by value (__ty_overaligned)?
+@ __wide_agg s t → b {
+    : i c0 ( nurl_str_get t 0 )
+    ? & & != c0 37 != c0 123 != c0 91 { ^ F } {}
+    ^ ( __ty_overaligned t )
+}
+
+// `s` without its leading and trailing spaces (safe: a ( Slice u ) view).
+@ __wtrim s s → s {
+    : ( Slice u ) v ( slice_of_str s )
+    : ~ i a 0
+    : ~ i b ( slice_len [u] v )
+    ~ & < a b == ( slice_byte v a ) 32 { = a + a 1 }
+    ~ & > b a == ( slice_byte v - b 1 ) 32 { = b - b 1 }
+    ^ ( nurl_str_slice s a - b a )
+}
+
+// The field types of the aggregate LLVM type `t`, ` ; `-separated: a named
+// struct's as g_struct_ll lists them (an option's through its `optlay##`
+// layout), a literal struct's split at its top-level commas, an array's
+// element once per element; `` for anything else.
+@ __ty_field_list s t → s {
+    : i n ( nurl_str_len t )
+    : i c0 ( nurl_str_get t 0 )
+    ? == c0 37 {
+        : s nm ( nurl_str_slice t 1 - n 1 )
+        : s body ( nurl_sym_get g_struct_ll nm )
+        ? > ( nurl_str_len body ) 3 { ^ ( nurl_str_slice body 0 - ( nurl_str_len body ) 3 ) } {}
+        : s lay ( nurl_sym_get2 g_impl_name_syms `optlay##` t )
+        ? == 0 ( nurl_str_len lay ) { ^ ( nurl_str_cat `` `` ) } {}
+        ^ ( __ty_field_list ( nurl_llty lay ) )
+    } {}
+    : ( Slice u ) tv ( slice_of_str t )
+    ? == c0 123 {
+        : ~ s out ``
+        : ~ i d 0
+        : ~ i st 1
+        : ~ i k 1
+        ~ < k - n 1 {
+            : i c ( slice_byte tv k )
+            ? | | | == c 60 == c 123 == c 91 == c 40 { = d + d 1 } {
+                ? | | | == c 62 == c 125 == c 93 == c 41 { = d - d 1 } {
+                    ? & == d 0 == c 44 {
+                        : s f ( __wtrim ( nurl_str_slice t st - k st ) )
+                        = out ? == 0 ( nurl_str_len out ) f ( nurl_str_cat3 out ` ; ` f )
+                        = st + k 1
+                    } {}
+                }
+            }
+            = k + k 1
+        }
+        : s lf ( __wtrim ( nurl_str_slice t st - - n 1 st ) )
+        ^ ? == 0 ( nurl_str_len out ) lf ( nurl_str_cat3 out ` ; ` lf )
+    } {}
+    ? == c0 91 {
+        : i xi ( nurl_str_find t ` x ` )
+        ? < xi 0 { ^ ( nurl_str_cat `` `` ) } {}
+        : i cnt ( nurl_str_to_int ( nurl_str_slice t 1 - xi 1 ) )
+        : s et ( nurl_str_slice t + xi 3 - - n 1 + xi 3 )
+        : ~ s out ``
+        : ~ i j 0
+        ~ < j cnt {
+            = out ? == 0 j ( nurl_str_cat et `` ) ( nurl_str_cat3 out ` ; ` et )
+            = j + j 1
+        }
+        ^ out
+    } {}
+    ^ ( nurl_str_cat `` `` )
+}
+
+// The IR (whole lines) that makes `res` the value of LLVM type `ty` at
+// `ptr`, read with the 16 its storage has (AGORA-1066). An aggregate aligned
+// above 16 is read field by field — each over-aligned field the same way, a
+// v256 / v512 with `align 16`, any other field with its own alignment, which
+// its offset in a 16-aligned value keeps (formal B12's field_aligned) — and
+// put back together with insertvalue. Read whole, LLVM 18's InstCombine
+// turns `extractvalue (load T, align 16)` into a load of the field it takes,
+// written with the field type's own alignment — 32 for a v256 — and the
+// claim is lost: an aligned move on a buffer ≡ 16 mod 32 again.
+@ __wide_load_ir s res s ty s ptr → s {
+    ? ! ( __wide_agg ty ) {
+        ^ ( nurl_str_cat4 ( nurl_str_cat4 `  ` res ` = load ` ty ) ( nurl_str_cat `, ptr ` ptr ) ( __al16 ty ) `\n` )
+    } {}
+    : b arr == ( nurl_str_get ty 0 ) 91
+    : ~ s rest ( __ty_field_list ty )
+    : ~ s out ``
+    : ~ s acc `undef`
+    : ~ i i 0
+    ~ != 0 ( nurl_str_len rest ) {
+        : i sc ( nurl_str_find rest ` ; ` )
+        : s ft ? < sc 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 sc )
+        = rest ? < sc 0 `` ( nurl_str_slice rest + sc 3 - - ( nurl_str_len rest ) sc 3 )
+        : s is ( nurl_str_int i )
+        : s fp ( nurl_str_cat3 res `.p` is )
+        : s fv ( nurl_str_cat3 res `.f` is )
+        : s idx ? arr `, i64 0, i64 ` `, i32 0, i32 `
+        = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` fp ` = getelementptr inbounds ` ty ) ( nurl_str_cat4 `, ptr ` ptr idx is ) `\n` )
+        = out ( nurl_str_cat out ( __wide_load_ir fv ft fp ) )
+        : s nv ? == 0 ( nurl_str_len rest ) ( nurl_str_cat res `` ) ( nurl_str_cat3 res `.v` is )
+        = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` nv ` = insertvalue ` ty ) ( nurl_str_cat4 ` ` acc `, ` ft ) ( nurl_str_cat4 ` ` fv `, ` ( nurl_str_cat is `\n` ) ) )
+        = acc nv
+        = i + i 1
+    }
+    ^ out
+}
+
+// A line of the pass, `  %res = load T, PT P[, !md]`, rewritten through
+// __wide_load_ir when T is an aggregate aligned above 16 and the line says
+// no alignment; `` otherwise.
+@ __wide_load_line s line → s {
+    : i li ( nurl_str_find line ` = load ` )
+    ? | < li 3 >= ( nurl_str_find line `, align ` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : ( Slice u ) lv ( slice_of_str line )
+    : i n ( slice_len [u] lv )
+    : i ts + li 8
+    : i c0 ( slice_byte lv ts )
+    ? & & != c0 37 != c0 123 != c0 91 { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ i d 0
+    : ~ i k ts
+    : ~ b more T
+    ~ & more < k n {
+        : i c ( slice_byte lv k )
+        ? | | | == c 60 == c 123 == c 91 == c 40 { = d + d 1 } {
+            ? | | | == c 62 == c 125 == c 93 == c 41 { = d - d 1 } {
+                ? & == d 0 == c 44 { = more F } {}
+            }
+        }
+        ? more { = k + k 1 } {}
+    }
+    ? >= k n { ^ ( nurl_str_cat `` `` ) } {}
+    : s ty ( nurl_str_slice line ts - k ts )
+    ? ! ( __wide_agg ty ) { ^ ( nurl_str_cat `` `` ) } {}
+    // The pointer: the operand's last token, before a metadata attachment.
+    : ~ i e n
+    : ~ i q k
+    ~ < q - n 2 {
+        ? & & == ( slice_byte lv q ) 44 == ( slice_byte lv + q 1 ) 32 == ( slice_byte lv + q 2 ) 33 { = e q = q n } { = q + q 1 }
+    }
+    : ~ i b - e 1
+    ~ & > b k != ( slice_byte lv b ) 32 { = b - b 1 }
+    : s ptr ( nurl_str_slice line + b 1 - - e b 1 )
+    : s res ( __wtrim ( nurl_str_slice line 0 li ) )
+    ^ ( __wide_load_ir res ty ptr )
+}
+
+// `, align 16` after the pointer operand of an access of an LLVM type
+// aligned above 16 (__ty_overaligned), `` otherwise: what every glue
+// thunk below writes for the storage it reads and writes (AGORA-1066,
+// __wide_align_at).
+@ __al16 s ll → s {
+    ? ( __ty_overaligned ll ) { ^ ( nurl_str_cat `, align 16` `` ) } {}
+    ^ ( nurl_str_cat `` `` )
+}
+
+// The alignment a wide access may claim (AGORA-1066). Every NURL storage
+// place is aligned to 16 — malloc's and the allocator's blocks, a Vec's
+// buffer, the runtime's scratch — and no more: a type that carries a
+// v256 or a v512 is aligned to 32 or 64 by LLVM's layout, and a load or
+// a store written without `align` claims that, which licenses an aligned
+// move (vmovaps) that faults on a block ≡ 16 mod 32. So each access of
+// such a type says the alignment the storage has. A local's alloca keeps
+// its natural alignment, which LLVM reads back onto the accesses it sees
+// reach it; on x86 and AArch64 an unaligned vector move on aligned data
+// costs what the aligned one does.
+//
+// Where `line` — a `= load T, …` or a `store T V, …` — takes `, align 16`:
+// after its pointer operand, when T is aligned above 16
+// (__ty_overaligned) and the line names no alignment of its own; -1 when
+// it takes none.
+@ __wide_align_at s line → i {
+    // Which access it is, read off its first bytes: `  store T …`, or
+    // `  %name = load T, …` (a name runs to its first space) — no string
+    // search over a line that is neither, which most lines are.
+    : ( Slice u ) lv ( slice_of_str line )
+    : i n0 ( slice_len [u] lv )
+    ? | < n0 10 | != ( slice_byte lv 0 ) 32 != ( slice_byte lv 1 ) 32 { ^ -1 } {}
+    : ~ i ts -1
+    : i b2 ( slice_byte lv 2 )
+    ? == b2 115 {
+        ? & & & & == ( slice_byte lv 3 ) 116 == ( slice_byte lv 4 ) 111 == ( slice_byte lv 5 ) 114 == ( slice_byte lv 6 ) 101 == ( slice_byte lv 7 ) 32 { = ts 8 } {}
+    } {
+        ? == b2 37 {
+            : ~ i e 3
+            ~ & < e n0 != ( slice_byte lv e ) 32 { = e + e 1 }
+            // ` = load `
+            ? & & & & & & & == ( slice_byte lv + e 1 ) 61 == ( slice_byte lv + e 2 ) 32 == ( slice_byte lv + e 3 ) 108 == ( slice_byte lv + e 4 ) 111 == ( slice_byte lv + e 5 ) 97 == ( slice_byte lv + e 6 ) 100 == ( slice_byte lv + e 7 ) 32 == ( slice_byte lv e ) 32 { = ts + e 8 } {}
+        } {}
+    }
+    ? < ts 0 { ^ -1 } {}
+    // T opens with its first byte: a scalar (`i…`, `double`, `float`) or
+    // a `ptr` is no wide type, and most accesses are one of those — only
+    // a named or literal struct, an array or a vector reads on.
+    : i c0 ( slice_byte lv ts )
+    ? & & & != c0 37 != c0 123 != c0 91 != c0 60 { ^ -1 } {}
+    ? >= ( nurl_str_find line `, align ` ) 0 { ^ -1 } {}
+    : i n ( slice_len [u] lv )
+    // T runs to the first comma outside brackets; a store's value is
+    // the token after T's last space outside them.
+    : ~ i depth 0
+    : ~ i k ts
+    : ~ i sp -1
+    : ~ b more T
+    ~ & more < k n {
+        : i c ( slice_byte lv k )
+        ? | | | == c 60 == c 123 == c 91 == c 40 { = depth + depth 1 } {
+            ? | | | == c 62 == c 125 == c 93 == c 41 { = depth - depth 1 } {
+                ? == depth 0 {
+                    ? == c 44 { = more F } { ? == c 32 { = sp k } {} }
+                } {}
+            }
+        }
+        ? more { = k + k 1 } {}
+    }
+    ? >= k n { ^ -1 } {}
+    : i te ? & == ts 8 > sp ts sp k
+    // (a bare v256 or v512 — the common wide access — needs no lookup)
+    : b bare & & == c0 60 == - te ts 9 & & | == ( slice_byte lv + ts 1 ) 52 == ( slice_byte lv + ts 1 ) 56 == ( slice_byte lv + ts 6 ) 54 == ( slice_byte lv + ts 7 ) 52
+    ? & ! bare ! ( __ty_overaligned ( nurl_str_slice line ts - te ts ) ) { ^ -1 } {}
+    // After the pointer operand: before a metadata attachment, or at the end.
+    : ~ i at n
+    : ~ i q k
+    ~ < q - n 2 {
+        ? & & == ( slice_byte lv q ) 44 == ( slice_byte lv + q 1 ) 32 == ( slice_byte lv + q 2 ) 33 { = at q = q n } { = q + q 1 }
+    }
+    ^ at
+}
+
 // Emit one function's IR with its allocas hoisted (__emit_hoisted_body),
 // its wide-vector indirect calls first routed through their thunks when
 // it could have any.
 unsafe @ emit_hoisted s funcdef → v {
     ? | != 0 g_wide_struct ( __ha_has_wide funcdef ) {
         : s fx ( __vabi_icalls funcdef )
-        ( __emit_hoisted_body fx )
+        ( __emit_hoisted_body fx ( __fn_names_wide fx ) )
         ^ v
     } {}
-    ( __emit_hoisted_body funcdef )
+    ( __emit_hoisted_body funcdef F )
 }
 
 // A crypto-tier function's IR: the attributes of its tier `lvl` on its
@@ -104044,6 +104591,8 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
     ( nurl_sym_def syms sname ( nurl_str_cat `%` sname ) )
     ( nurl_sym_def syms ( nurl_str_cat sname `__is_type` ) `1` )
     ( nurl_sym_def syms ( nurl_str_cat sname `__field_count` ) ( nurl_str_int fidx ) )
+    // (a struct with no fields has no g_struct_ll entry; its alignment is 1)
+    ? == fidx 0 { ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `tyal##%` sname ) `1` ) } {}
     ? __bv_ask { ( __byval_cycle_check lex syms sname fidx __bv_pos ) } {}
     // The stdlib String — one `ctl` handle — is compiler-dropped (docs/
     // MEMORY.md §7.6); a program's own type that happens to be called
@@ -105090,7 +105639,11 @@ unsafe @ __opt_err_mangle s e → s {
     ? == 0 ( nurl_sym_len2 g_impl_name_syms `optof##` sv )
     { ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `optof##` sv ) p )
         ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `opterr##` sv ) ep )
-        ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `optlay##` sv ) ty ) } {}
+        ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `optlay##` sv ) ty )
+        // (an option of a wide vector is a type aligned above 16 by name:
+        // __ty_overaligned looks for one from now on)
+        ? ( __has_wide_vec ( nurl_llty ty ) ) { = g_wide_struct 1 } {}
+        ? ( __ty_overaligned ( nurl_llty ty ) ) { ( __note_wide_name sv ) } { ( __note_wide_edges sv ( nurl_llty ty ) ) } } {}
     ^ sv
 }
 
@@ -106567,7 +107120,9 @@ unsafe @ __type_needs_drop s ty i syms → b {
     : s ep ( __dr ctr )
     ( nurl_print `  ` ) ( nurl_print ep ) ( nurl_print ` = bitcast i8* %p to ` ) ( nurl_print ( nurl_llty elem ) ) ( nurl_print `*\n` )
     : s ev ( __dr ctr )
-    ( nurl_print `  ` ) ( nurl_print ev ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty elem ) ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem ) ) ( nurl_print `* ` ) ( nurl_print ep ) ( nurl_print `\n` )
+    ? ( __wide_agg ( nurl_llty elem ) ) { ( nurl_print ( __wide_load_ir ev ( nurl_llty elem ) ep ) ) } {
+        ( nurl_print `  ` ) ( nurl_print ev ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty elem ) ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem ) ) ( nurl_print `* ` ) ( nurl_print ep ) ( nurl_print ( __al16 ( nurl_llty elem ) ) ) ( nurl_print `\n` )
+    }
     ( emit_drop_value elem ev ctr syms )
     ( nurl_print `  ret void\n}\n` )
 }
@@ -106674,7 +107229,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
                 ( nurl_print `  call void @nurl_journal_push_drop2(ptr %p, ptr null, ptr @` ) ( nurl_print ( __glue_from_name fname + i 1 ) ) ( nurl_print `)\n` )
             } {}
             : s fv ( __dr ctr )
-            ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load %` ) ( nurl_print sname ) ( nurl_print `, ptr %p\n` )
+            ( nurl_print ( __wide_load_ir fv ( nurl_str_cat `%` sname ) `%p` ) )
             ( __emit_drop_field sname i ft fv ctr syms )
             ? later {
                 ( nurl_print `  call void @nurl_journal_forget_slot(ptr %p)\n` )
@@ -106775,7 +107330,9 @@ unsafe @ __type_needs_drop s ty i syms → b {
         : s sb ( __dr ctr )
         ( nurl_print `  ` ) ( nurl_print sb ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print sp ) ( nurl_print ` to ` ) ( nurl_print lt ) ( nurl_print `*\n` )
         : s sv ( __dr ctr )
-        ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print lt ) ( nurl_print `, ` ) ( nurl_print lt ) ( nurl_print `* ` ) ( nurl_print sb ) ( nurl_print `\n` )
+        ? ( __wide_agg lt ) { ( nurl_print ( __wide_load_ir sv lt sb ) ) } {
+            ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print lt ) ( nurl_print `, ` ) ( nurl_print lt ) ( nurl_print `* ` ) ( nurl_print sb ) ( nurl_print ( __al16 lt ) ) ( nurl_print `\n` )
+        }
         : s sdp ( __dr ctr )
         ( nurl_print `  ` ) ( nurl_print sdp ) ( nurl_print ` = extractvalue ` ) ( nurl_print lt ) ( nurl_print ` ` ) ( nurl_print sv ) ( nurl_print `, 0\n` )
         : s sraw ( __dr ctr )
@@ -106814,7 +107371,9 @@ unsafe @ __type_needs_drop s ty i syms → b {
     : s bp ( __dr ctr )
     ( nurl_print `  ` ) ( nurl_print bp ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print sp ) ( nurl_print ` to ` ) ( nurl_print ( nurl_llty pt ) ) ( nurl_print `*\n` )
     : s bv ( __dr ctr )
-    ( nurl_print `  ` ) ( nurl_print bv ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty pt ) ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty pt ) ) ( nurl_print `* ` ) ( nurl_print bp ) ( nurl_print `\n` )
+    ? ( __wide_agg ( nurl_llty pt ) ) { ( nurl_print ( __wide_load_ir bv ( nurl_llty pt ) bp ) ) } {
+        ( nurl_print `  ` ) ( nurl_print bv ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty pt ) ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty pt ) ) ( nurl_print `* ` ) ( nurl_print bp ) ( nurl_print ( __al16 ( nurl_llty pt ) ) ) ( nurl_print `\n` )
+    }
     // (The box is released after its value: while the value's destructor
     // may run code of the program's own, and so panic, the box is in the
     // journal, which nurl_free below takes it out of — agora #617.)
@@ -106930,7 +107489,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
                 : s rest ( __enum_cont_name fname vk + pi 1 )
                 ( nurl_print `  call void @nurl_journal_push_drop2(ptr ` ) ( nurl_print slot ) ( nurl_print `, ptr null, ptr @` ) ( nurl_print rest ) ( nurl_print `)\n` )
                 : s v1 ( __dr ctr )
-                ( nurl_print `  ` ) ( nurl_print v1 ) ( nurl_print ` = load %` ) ( nurl_print ename ) ( nurl_print `, ptr ` ) ( nurl_print slot ) ( nurl_print `\n` )
+                ( nurl_print ( __wide_load_ir v1 ( nurl_str_cat `%` ename ) slot ) )
                 ( emit_drop_enum_payload ename pt + pi 1 v1 ctr syms )
                 ( nurl_print `  call void @nurl_journal_forget_slot(ptr ` ) ( nurl_print slot ) ( nurl_print `)\n` )
                 ( nurl_print ? tail `  musttail call void @` `  call void @` ) ( nurl_print rest ) ( nurl_print `(i8* ` ) ( nurl_print slot ) ( nurl_print `)\n` )
@@ -107082,8 +107641,8 @@ unsafe @ __type_needs_drop s ty i syms → b {
         : s gty ( str_first_word girest ) = girest ( str_skip_word girest )
         : s ll ( nurl_llty gty )
         ( nurl_print `define linkonce_odr void @__glueif_` ) ( nurl_print ( __drop_mangle gty ) )
-        ( nurl_print `(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %d, label %x\nd:\n  %v = load ` )
-        ( nurl_print ll ) ( nurl_print `, ptr %p\n  call void @` ) ( nurl_print ( llvm_source_fn ( nurl_str_cat `drop_glue__` ( __drop_mangle gty ) ) ) )
+        ( nurl_print `(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %d, label %x\nd:\n` )
+        ( nurl_print ( __wide_load_ir `%v` ll `%p` ) ) ( nurl_print `  call void @` ) ( nurl_print ( llvm_source_fn ( nurl_str_cat `drop_glue__` ( __drop_mangle gty ) ) ) )
         ( nurl_print `(` ) ( nurl_print ll ) ( nurl_print ` %v)\n  br label %x\nx:\n  ret void\n}\n` )
     }
     // Journal thunks of handle bindings (mem_journal_push_handle).
@@ -107719,6 +108278,71 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
     ( nurl_set_last_type `i1` )
     = g_const_pred 1
     ^ ? ( __ts_cyclic ty syms ) ( nurl_str_cat `true` `` ) ( nurl_str_cat `false` `` )
+}
+
+// `( mem_align_at_most [T] N `op` )` — a compile error when T's alignment
+// (__ty_align) is above N. A raw routine whose storage is aligned to N
+// and no more says so with it, so a type aligned above that is refused
+// where the routine is instantiated, not a fault at run time — vec.nu's
+// packed layout, whose elements start 24 bytes into a block (AGORA-1066).
+@ gen_mem_align_at_most i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    : i n ( nurl_str_to_int ( nurl_lex_val lex ) )
+    ( nurl_lex_advance lex )
+    : s op ( nurl_lex_val lex )
+    ( nurl_lex_advance lex )
+    ( expect lex TT_RPAREN )
+    // The answer must be the type's final layout. A name with no body here
+    // yet reads as 8, a guess, and sets g_tyalign_unknown: refused, not
+    // accepted on the guess. (Struct bodies, a generic instance's included,
+    // are registered before a body that names them is generated, so this
+    // has no known program; it keeps the check from passing on a guess.)
+    : i unk_outer g_tyalign_unknown
+    = g_tyalign_unknown 0
+    : i al ( __ty_align ( nurl_llty ty ) )
+    : b unk != 0 g_tyalign_unknown
+    = g_tyalign_unknown | unk_outer g_tyalign_unknown
+    // (__ty_align knows every name a program can give here: a struct, a
+    // generic instance, an enum, an option's layout, a trait object. One it
+    // does not is the compiler's own fault, and the check stops rather than
+    // pass on the guess.)
+    ? unk { ( nurl_panic ( nurl_str_cat3 `nurlc: mem_align_at_most asked the alignment of '` ( llvm_to_nurl ty ) `', whose layout the compiler does not know here` ) ) } {}
+    ? > al n {
+        ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat ( nurl_str_cat4 ( nurl_str_cat3 `'` op `' keeps its elements where only an alignment of ` ) ( nurl_str_int n ) ( nurl_str_cat3 ` is guaranteed, and '` ( llvm_to_nurl ty ) `' is aligned to ` ) ( nurl_str_int al ) )
+        ` (it holds a SIMD vector): an access there could fault. Keep such elements in a Vec of the ordinary layout (vec_new, vec_with_cap), whose buffer has the alignment every heap block has.` ) ) }
+    {}
+    ( nurl_set_last_type `void` )
+    ^ ( nurl_str_cat `undef` `` )
+}
+
+// `( mem_offset_of [S] f )` — the byte offset of field `f` in the struct
+// `S`, by S's own layout: where LLVM puts the field, its alignment
+// included (a getelementptr from null, as `Z` measures a size), an i64
+// constant once folded. A handle reaches its payload by it (rcbox_ptr,
+// arc_ptr, rc_ptr, AGORA-1066): the header's size rounded up to the
+// payload's alignment, never a fixed 8, 16 or 24 — and for every payload
+// aligned to 8 or less, the very `add` those were.
+@ gen_mem_offset_of i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    : s st ( nurl_llty ty )
+    : s field ( nurl_lex_val lex )
+    : b fid ( is_ident_tok ( nurl_lex_type lex ) )
+    : s name ? & > ( nurl_str_len st ) 1 == ( nurl_str_get st 0 ) 37 ( nurl_str_slice st 1 - ( nurl_str_len st ) 1 ) ``
+    : s idx ? & fid > ( nurl_str_len name ) 0 ( nurl_sym_get2 syms name ( nurl_str_cat3 `__` field `__idx` ) ) ``
+    ? == 0 ( nurl_str_len idx ) {
+        ( die lex ( nurl_str_cat4 `mem_offset_of takes a struct type and one of its fields, '( mem_offset_of [S] f )': '` ( llvm_to_nurl ty ) ( nurl_str_cat3 `' has no field '` field `'. Name a field its declaration lists.` ) `` ) )
+    } {}
+    : s ft ( nurl_llty ( nurl_sym_get2 syms name ( nurl_str_cat3 `__` field `__type` ) ) )
+    ( nurl_lex_advance lex )
+    ( expect lex TT_RPAREN )
+    : s r0 ( nurl_cg_reg cg )
+    : s r1 ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print r0 ) ( nurl_print ` = getelementptr ` ) ( nurl_print st )
+    ( nurl_print `, ` ) ( nurl_print st ) ( nurl_print `* null, i32 0, i32 ` ) ( nurl_print idx ) ( nurl_print `\n` )
+    ( nurl_print `  ` ) ( nurl_print r1 ) ( nurl_print ` = ptrtoint ` ) ( nurl_print ft )
+    ( nurl_print `* ` ) ( nurl_print r0 ) ( nurl_print ` to i64\n` )
+    ( nurl_set_last_type `i64` )
+    ^ r1
 }
 
 // `( mem_ts_frozen_only [( Arc T )] `op` )` — a compile error when this
@@ -112894,7 +113518,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         : s fl ( nurl_sym_get g_impl_name_syms ( nurl_str_cat `zeroif#` id ) )
         ( nurl_print `define linkonce_odr void @__nurl_zero_if.` ) ( nurl_print id )
         ( nurl_print `(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %z, label %x\nz:\n  store ` )
-        ( nurl_print fl ) ( nurl_print ` zeroinitializer, ptr %p\n  br label %x\nx:\n  ret void\n}\n` )
+        ( nurl_print fl ) ( nurl_print ` zeroinitializer, ptr %p` ) ( nurl_print ( __al16 fl ) ) ( nurl_print `\n  br label %x\nx:\n  ret void\n}\n` )
         = k + k 1
     }
 }
@@ -114427,9 +115051,14 @@ unsafe @ __jpb_note i cg s up → v {
     : s m ( __drop_mangle elem )
     : s ll ( nurl_llty elem )
     ( nurl_print `define linkonce_odr void @__nurl_cloneptr_` ) ( nurl_print m ) ( nurl_print `(i8* %p) {\nentry:\n  %t = bitcast i8* %p to ` )
-    ( nurl_print ll ) ( nurl_print `*\n  %v = load ` ) ( nurl_print ll ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* %t\n  %c = call ` )
+    : s al ( __al16 ll )
+    ? ( __wide_agg ll ) {
+        ( nurl_print ll ) ( nurl_print `*\n` ) ( nurl_print ( __wide_load_ir `%v` ll `%t` ) ) ( nurl_print `  %c = call ` )
+    } {
+        ( nurl_print ll ) ( nurl_print `*\n  %v = load ` ) ( nurl_print ll ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* %t` ) ( nurl_print al ) ( nurl_print `\n  %c = call ` )
+    }
     ( nurl_print ll ) ( nurl_print ` @__nurl_clone_` ) ( nurl_print m ) ( nurl_print `(` ) ( nurl_print ll ) ( nurl_print ` %v)\n  store ` )
-    ( nurl_print ll ) ( nurl_print ` %c, ` ) ( nurl_print ll ) ( nurl_print `* %t\n  ret void\n}\n` )
+    ( nurl_print ll ) ( nurl_print ` %c, ` ) ( nurl_print ll ) ( nurl_print `* %t` ) ( nurl_print al ) ( nurl_print `\n  ret void\n}\n` )
 }
 
 // Recursively emit the drop graph rooted at `ty` (dedup via dgen## keys
@@ -114685,6 +115314,9 @@ unsafe @ __jpb_note i cg s up → v {
 
     // Register the enum type in symbol table
     ( nurl_sym_def syms ename ( nurl_str_cat `%` ename ) )
+    // Its layout is i64 words: aligned to 8, which __ty_align reads here
+    // (no g_struct_ll entry lists an enum's slots).
+    ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `tyal##%` ename ) `8` )
     ( nurl_sym_def syms ( nurl_str_cat ename `__is_type` ) `1` )
 
     // Auto-generate a recursive Drop that reclaims heap-boxed struct

@@ -17,6 +17,7 @@ public import B.StdRcBuf
 public import B.Summaries
 public import B.Callback
 public import B.BTree
+public import B.Layout
 
 @[expose] public section
 
@@ -36,4 +37,6 @@ collector's buffer beside it (`B/StdRcBuf.lean`). B11: a
 caller's closure that panics part-way through a library move — at every
 call the container holds each of its elements once (`B/Callback.lean`:
 `sort_by`'s insertion and merge, `HashMap` / `Set` rehash,
-`map_clone_with`; `B/BTree.lean`: `btree_remove`). -/
+`map_clone_with`; `B/BTree.lean`: `btree_remove`). B12: where a
+payload sits in its block and the alignment its accesses claim, on the
+16-aligned blocks every storage place has (`B/Layout.lean`). -/

@@ -2146,7 +2146,23 @@ The guarantee rests on a surface that is trusted rather than checked:
   cycle collector and the panic journal included, is the base every safe
   program stands on. A library function that trusts its caller's
   pointer or length (`slice_from_raw`, `vec_borrow_raw`, `vec_set_len`,
-  `nurl_str_at`, …) is `unsafe` to call (§6.2).
+  `nurl_str_at`, …) is `unsafe` to call (§6.2). Its storage — an
+  allocator block, a collection's buffer, the runtime's scratch — is
+  aligned to 16 and no more, and the layout the code relies on is the
+  compiler's: a handle's payload is read at its field's address, never a
+  fixed offset, and an access to a type aligned above 16 (one holding a
+  `v256` or a `v512` by value) claims 16, not its own 32 or 64 — an
+  aggregate of that kind is read field by field, so no later fold of the
+  read can claim its fields' own alignment again — and no aligned vector
+  move meets a block ≡ 16 mod 32 (formal B12,
+  `formal/B/Layout.lean`; AGORA-1066). A raw routine whose storage is
+  aligned less than that says so at compile time:
+  `( mem_align_at_most [A] 8 `op` )` refuses an `A` aligned above 8
+  where `op` is instantiated (the packed `Vec` layout,
+  `vec_with_cap_packed` / `vec_split_off_packed`). A handle reaches its
+  payload at `( mem_offset_of [( RcBox T )] value )` (and `ArcImpl`,
+  `RcImpl`): the header rounded up to the payload's alignment, from the
+  layout, never a fixed 8, 16 or 24.
 - **The standard library's marker assertions and foreign claims**, in
   both directions: a `% Send` / `% Sync` it writes (`Mutex`, `Locked`,
   `RwLocked`, `Channel`) is trusted as the program's is, and so is each

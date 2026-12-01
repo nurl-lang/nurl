@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_mem_offset_of_names_a_field_of_its_struct.nu:7:34: error: mem_offset_of takes a struct type and one of its fields, '( mem_offset_of [S] f )': 'Pair' has no field 'c'. Name a field its declaration lists.
+    : i o ( mem_offset_of [Pair] c )
+                                 ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

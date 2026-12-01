@@ -236,7 +236,9 @@ $ `stdlib/core/mem.nu`
 @ rc_ptr [A] ( Rc A ) r → *A {
     : *( RcImpl A ) impl # *( RcImpl A ) . r ctl
     : i base # i impl
-    ^ # *A + base 24
+    // The payload's offset, from the layout: 24 while A is aligned to at
+    // most 8, rounded up to A's alignment above that (AGORA-1066).
+    ^ # *A + base ( mem_offset_of [( RcImpl A )] value )
 }
 
 // ── Handles ─────────────────────────────────────────────────────────

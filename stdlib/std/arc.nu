@@ -167,8 +167,9 @@ unsafe @ arc_set [A] ( Arc A ) r A x → v {
 @ arc_ptr [A] ( Arc A ) r → *A {
     ( mem_ts_frozen_only [( Arc A )] arc_ptr )
     : i base # i . r ctl
-    : *A p # *A + base 16
-    ^ p
+    // The payload's offset, from the layout: 16 while A is aligned to at
+    // most 16, A's alignment above that (AGORA-1066).
+    ^ # *A + base ( mem_offset_of [( ArcImpl A )] value )
 }
 
 // ── Cloning ─────────────────────────────────────────────────────────
