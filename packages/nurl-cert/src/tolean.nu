@@ -1614,6 +1614,20 @@ $ `coreir.nu`
             ? & & ! assign != dest ( __nil ) & & == kd 1 != 0 & fd 1 | == ky 0 == ky 1 {
                 ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns ( __var t y ) ) ) ) }
             } {}
+            // (AGORA-1103) an `inout` parameter has no drop flag to hand its
+            // value over from: codegen binds a local to it as a lend (no
+            // flag of its own) and frees the old value at the parameter's
+            // next assignment. Bound by `:`, the local is a borrow of the
+            // parameter, which A2 then keeps from being replaced while the
+            // borrow lives; given by `=` to an owner, the owner is turned
+            // into a lend, which A2's bindings are not.
+            : b y_io & == ky 0 & != 0 & fy 2 == 0 & fy 4
+            ? & & & ! assign != dest ( __nil ) == kd 1 y_io {
+                ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns ( __var t y ) ) ) ) }
+            } {}
+            ? & & assign == kd 1 y_io {
+                ^ @ !String String { F ( __u m p `an owner given an inout parameter's value` ) }
+            } {}
             ? & & assign == ky 0 & & == 0 & fy 6 ! & y_has y_s != kd 0 {
                 // a borrowed parameter assigned to a local: an owner turned
                 // into a lend, which A2's bindings are not

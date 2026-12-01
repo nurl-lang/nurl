@@ -2507,7 +2507,8 @@ def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × St
     literal of one operand into a variable of a destructor type is the pair
     of the operand and a padding temporary (`dtorU`). Refused as the
     translator refuses them: an owner given a borrowed parameter's value,
-    raw text assigned from another binding, a field that is no number moved
+    an owner given an `inout` parameter's value (bound by `:`, the local
+    is a borrow of it, AGORA-1103), raw text assigned from another binding, a field that is no number moved
     or copied, a literal given no variable, a struct's literal of no
     operand. -/
 def rhsS (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
@@ -2560,8 +2561,15 @@ def rhsS (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
             | none => 0
           let ys := ty0 == kI8p
           let fy6 := !bitB fy 1 && !bitB fy 2
+          -- (AGORA-1103) an `inout` parameter: no drop flag to hand over from
+          let yio := ky == some 0 && bitB fy 1 && !bitB fy 2
           if !asg && dest.isSome && kd == some 1 && bitB fd 0 && (ky == some 0 || ky == some 1) then
             pure ([], .borrow (c.var y))
+          -- (bound by `:`, a borrow of the parameter, as codegen builds it)
+          else if !asg && dest.isSome && kd == some 1 && yio then
+            pure ([], .borrow (c.var y))
+          -- (given by `=` to an owner: the owner turned into a lend)
+          else if asg && kd == some 1 && yio then M.fail
           else if asg && ky == some 0 && fy6 && !ys && kd != some 0 then M.fail
           else if asg && ky == some 0 && fy6 && kd == some 0 && bitB fd 1 && !ys &&
               (match dr with
