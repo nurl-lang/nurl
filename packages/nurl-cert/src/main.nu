@@ -35,6 +35,7 @@ $ `words.nu`
 $ `coverage.nu`
 $ `tv.nu`
 $ `interp.nu`
+$ `fmodel.nu`
 
 @ __usage → v {
     ( nurl_print `nurl-cert — memory-safety certificates for NURL programs\n\n` )
@@ -194,6 +195,36 @@ $ `interp.nu`
     : String w ( cert_words ( string_data text ) )
     ( nurl_print ( string_data w ) )
     ^ 0
+}
+
+// `fmodel`: a program's functional model (fmodel.nu, AGORA-1022): the
+// Lean file on stdout, or `unsupported: <why>` on stderr and exit 2; 1
+// for an IR it cannot read.
+@ __cmd_fmodel String target → i {
+    : String text ?? ( nc_read ( string_data target ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data target ) )
+            ^ 1
+        }
+    }
+    : CoreIR ir ?? ( core_read ( string_data text ) ) {
+        T x → x
+        F why → {
+            ( nc_eprint2 `nurl-cert: ` ( string_data why ) )
+            ^ 1
+        }
+    }
+    ^ ?? ( fmodel_gen ir ) {
+        T lean → {
+            ( nurl_print ( string_data lean ) )
+            0
+        }
+        F why → {
+            ( nc_eprint2 `unsupported: ` ( string_data why ) )
+            2
+        }
+    }
 }
 
 // `interp`: run the value-carrying core IR (`nurlc --emit-core=values`)
@@ -479,9 +510,11 @@ $ `interp.nu`
                                                     = rc ( __cmd_tvir arg arg2 )
                                                 }
                                             } {
-                                                ( nurl_eprint `nurl-cert: unknown command: ` )
-                                                ( nurl_eprintln ( string_data cmd ) )
-                                                = rc 2
+                                                ? ( nc_is cmd `fmodel` ) { = rc ( __cmd_fmodel arg ) } {
+                                                    ( nurl_eprint `nurl-cert: unknown command: ` )
+                                                    ( nurl_eprintln ( string_data cmd ) )
+                                                    = rc 2
+                                                }
                                             }
                                         }
                                     }

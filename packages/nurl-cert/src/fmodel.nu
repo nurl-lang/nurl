@@ -1,0 +1,619 @@
+// fmodel.nu — a program's functional model, generated from its
+// value-carrying core IR (`nurlc --emit-core=values`; AGORA-1022, part 3).
+//
+// For the integer subset (numbers of every width, `if`, loops with `break`
+// and `continue`, early returns, calls of the program's functions that do
+// not recurse) it writes one Lean file:
+//
+//   def fn_<k> : F.VFn            the deep term of function k (formal/F)
+//   def VP : F.VProg              the program, run by `F.run`
+//   def Model.<f> … : Except F.Panic Nat
+//                                 a readable model of each function: Lean
+//                                 `do` code over the operator table
+//                                 (`F.op2`, `F.op1`), a loop a bounded `for`
+//   theorem model_main_eq         the run of `main` by `F.run` ends as
+//                                 Model.main says, checked by the kernel
+//
+// What it does not model it says, and writes nothing: a construct outside
+// the subset, a call of a function it has no model of, recursion. The
+// theorems are checked by Lean's kernel when the file is built against
+// formal/; a theorem the kernel refuses is a model that is not the
+// program's, never admitted.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `coreir.nu`
+$ `interp.nu`
+
+// The fuel the theorems give the run, and the bound of a model's loops.
+: i FM_FUEL 200000
+: i FM_LOOP 50000
+
+// A generator's view of one function: the F variable of each IR variable
+// (by its position in `vids`), the next fresh one, the parameter count.
+: FFn {
+    ( Vec i ) fmap
+    i next
+    i np
+}
+
+@ __fm_err s a s b → String {
+    : String m ( string_from a )
+    ( string_push_str m b )
+    ^ m
+}
+
+// A type as F's `ITy`, or why it is none.
+@ __fm_ity s ty → !String String {
+    : i w ( _ix_width ty )
+    ? == w 0 { ^ @ !String String { F ( __fm_err `a value of a type the model does not have: ` ty ) } } {}
+    : String r ( string_from `⟨` )
+    ( string_push_int r w )
+    ( string_push_str r ? ( _ix_signed ty ) `, true⟩` `, false⟩` )
+    ^ @ !String String { T r }
+}
+
+// The IR variable a word names (`vN`): its position in the function.
+@ __fm_pos CoreFn fn s w → i {
+    ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 118 {
+        : i id ?? ( _ix_num w 1 ) { T x → x F _ → -1 }
+        ^ ( core_var_pos fn id )
+    } {}
+    ^ -1
+}
+
+@ __fm_postype CoreFn fn i p → s {
+    ^ ( string_data . ( vec_at [CoreVar] . fn vars ( vec_at [i] . fn vrec p ) ) ty )
+}
+
+// The F variable of IR operand `w`.
+@ __fm_fv CoreFn fn FFn g s w → !i String {
+    : i p ( __fm_pos fn w )
+    ? < p 0 { ^ @ !i String { F ( __fm_err `an operand that is no variable: ` w ) } } {}
+    ^ @ !i String { T ( vec_at [i] . g fmap p ) }
+}
+
+// The model's name of IR operand `w` (`v<id>`).
+@ __fm_mv s w → !String String {
+    ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 118 { ^ @ !String String { T ( string_from w ) } } {}
+    ^ @ !String String { F ( __fm_err `an operand that is no variable: ` w ) }
+}
+
+// `(.var T x)` for operand `w`.
+@ __fm_vexpr CoreFn fn FFn g s w → !String String {
+    : i p ( __fm_pos fn w )
+    ? < p 0 { ^ @ !String String { F ( __fm_err `an operand that is no variable: ` w ) } } {}
+    : String t \ ( __fm_ity ( __fm_postype fn p ) )
+    : String r ( string_from `(.var ` )
+    ( string_push_str r ( string_data t ) )
+    ( string_push_str r ` ` )
+    ( string_push_int r ( vec_at [i] . g fmap p ) )
+    ( string_push_str r `)` )
+    ^ @ !String String { T r }
+}
+
+// A constant's canonical number: `v` of a type of width `w`.
+@ __fm_canon i v i w → String {
+    : String r ( string_new )
+    ? >= v 0 { ( string_push_int r v ) ^ r } {}
+    // 2^w + v, written as Lean arithmetic (2^64 is past `i`)
+    ( string_push_str r `(2 ^ ` )
+    ( string_push_int r w )
+    ( string_push_str r ` - ` )
+    ( string_push_int r - 0 v )
+    ( string_push_str r `)` )
+    ^ r
+}
+
+// The table's name of a values-IR operator: binary (`.add`, …), or `` for
+// none.
+@ __fm_bin s op → s {
+    ? != 0 ( nurl_str_eq op `add` ) { ^ `.add` } {}
+    ? != 0 ( nurl_str_eq op `sub` ) { ^ `.sub` } {}
+    ? != 0 ( nurl_str_eq op `mul` ) { ^ `.mul` } {}
+    ? != 0 ( nurl_str_eq op `div` ) { ^ `.div` } {}
+    ? != 0 ( nurl_str_eq op `rem` ) { ^ `.rem` } {}
+    ? != 0 ( nurl_str_eq op `shl` ) { ^ `.shl` } {}
+    ? != 0 ( nurl_str_eq op `shr` ) { ^ `.shr` } {}
+    ? != 0 ( nurl_str_eq op `and` ) { ^ `.band` } {}
+    ? != 0 ( nurl_str_eq op `or` ) { ^ `.bor` } {}
+    ? != 0 ( nurl_str_eq op `xor` ) { ^ `.bxor` } {}
+    ? != 0 ( nurl_str_eq op `eq` ) { ^ `.eq` } {}
+    ? != 0 ( nurl_str_eq op `ne` ) { ^ `.ne` } {}
+    ? != 0 ( nurl_str_eq op `lt` ) { ^ `.lt` } {}
+    ? != 0 ( nurl_str_eq op `le` ) { ^ `.le` } {}
+    ? != 0 ( nurl_str_eq op `gt` ) { ^ `.gt` } {}
+    ? != 0 ( nurl_str_eq op `ge` ) { ^ `.ge` } {}
+    ^ ``
+}
+
+// The unary operator of a values-IR operator, as F's `UnOp` on the
+// operand's type (`not` is `!` of a `b`: xor 1, the complement of one bit).
+@ __fm_un s op s rty → !String String {
+    ? | != 0 ( nurl_str_eq op `not` ) != 0 ( nurl_str_eq op `bnot` ) { ^ @ !String String { T ( string_from `.bnot` ) } } {}
+    ? != 0 ( nurl_str_eq op `conv` ) {
+        : String t \ ( __fm_ity rty )
+        : String r ( string_from `(.conv ` )
+        ( string_push_str r ( string_data t ) )
+        ( string_push_str r `)` )
+        ^ @ !String String { T r }
+    } {}
+    ^ @ !String String { F ( __fm_err `an operator the model does not have: ` op ) }
+}
+
+// The deep right-hand side of statement `k` from word `j` (`use`, a
+// constant, a computation): an F.VRhs.
+@ __fm_drhs CoreFn fn FFn g i k i j → !String String {
+    : s kind ( _ix_w fn k j )
+    ? != 0 ( nurl_str_eq kind `use` ) {
+        : String e \ ( __fm_vexpr fn g ( _ix_w fn k + j 1 ) )
+        : String r ( string_from `(.expr ` )
+        ( string_push_str r ( string_data e ) ) ( string_push_str r `)` )
+        ^ @ !String String { T r }
+    } {}
+    ? != 0 ( nurl_str_eq kind `scalar` ) {
+        ? == 0 ( core_nvwords fn k ) { ^ @ !String String { F ( string_from `a computation the IR does not name` ) } } {}
+        : s op ( core_vword fn k 0 )
+        : i n ?? ( _ix_num ( _ix_w fn k + j 1 ) 0 ) { T x → x F _ → -1 }
+        ? != 0 ( nurl_str_eq op `const` ) {
+            : s cty ( core_vword fn k 1 )
+            : String t \ ( __fm_ity cty )
+            : i v ?? ( _ix_num ( core_vword fn k 2 ) 0 ) { T x → x F _ → { ^ @ !String String { F ( string_from `a constant that is no integer` ) } } }
+            : String r ( string_from `(.expr (.lit ` )
+            ( string_push_str r ( string_data t ) ) ( string_push_str r ` ` )
+            ( string_push_str r ( string_data ( __fm_canon v ( _ix_width cty ) ) ) ) ( string_push_str r `))` )
+            ^ @ !String String { T r }
+        } {}
+        : s w1 ( _ix_w fn k + j 2 )
+        : i p1 ( __fm_pos fn w1 )
+        ? < p1 0 { ^ @ !String String { F ( __fm_err `an operand that is no variable: ` w1 ) } } {}
+        : String ot \ ( __fm_ity ( __fm_postype fn p1 ) )
+        : String a \ ( __fm_vexpr fn g w1 )
+        ? == n 2 {
+            : s bo ( __fm_bin op )
+            ? == 0 ( nurl_str_len bo ) { ^ @ !String String { F ( __fm_err `an operator the model does not have: ` op ) } } {}
+            : String b \ ( __fm_vexpr fn g ( _ix_w fn k + j 3 ) )
+            : String r ( string_from `(.expr (.bin ` )
+            ( string_push_str r bo ) ( string_push_str r ` ` ) ( string_push_str r ( string_data ot ) ) ( string_push_str r ` ` )
+            ( string_push_str r ( string_data a ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data b ) ) ( string_push_str r `))` )
+            ^ @ !String String { T r }
+        } {}
+        ? == n 1 {
+            : String uo \ ( __fm_un op ( core_vword fn k 1 ) )
+            : String r ( string_from `(.expr (.un ` )
+            ( string_push_str r ( string_data uo ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data ot ) ) ( string_push_str r ` ` )
+            ( string_push_str r ( string_data a ) ) ( string_push_str r `))` )
+            ^ @ !String String { T r }
+        } {}
+        ^ @ !String String { F ( string_from `a computation of this many operands` ) }
+    } {}
+    ^ @ !String String { F ( __fm_err `a right-hand side the model does not have: ` kind ) }
+}
+
+// The model's right-hand side of statement `k` from word `j`: `:= <term>`
+// or `← <term>`.
+@ __fm_mrhs CoreFn fn i k i j → !String String {
+    : s kind ( _ix_w fn k j )
+    ? != 0 ( nurl_str_eq kind `use` ) {
+        : String v \ ( __fm_mv ( _ix_w fn k + j 1 ) )
+        : String r ( string_from `:= ` ) ( string_push_str r ( string_data v ) )
+        ^ @ !String String { T r }
+    } {}
+    ? != 0 ( nurl_str_eq kind `scalar` ) {
+        : s op ( core_vword fn k 0 )
+        : i n ?? ( _ix_num ( _ix_w fn k + j 1 ) 0 ) { T x → x F _ → -1 }
+        ? != 0 ( nurl_str_eq op `const` ) {
+            : s cty ( core_vword fn k 1 )
+            : i v ?? ( _ix_num ( core_vword fn k 2 ) 0 ) { T x → x F _ → -1 }
+            : String r ( string_from `: Nat := ` )
+            ( string_push_str r ( string_data ( __fm_canon v ( _ix_width cty ) ) ) )
+            ^ @ !String String { T r }
+        } {}
+        : s w1 ( _ix_w fn k + j 2 )
+        : i p1 ( __fm_pos fn w1 )
+        ? < p1 0 { ^ @ !String String { F ( __fm_err `an operand that is no variable: ` w1 ) } } {}
+        : String ot \ ( __fm_ity ( __fm_postype fn p1 ) )
+        ? == n 2 {
+            : String r ( string_from `← F.op2 ` )
+            ( string_push_str r ( __fm_bin op ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data ot ) )
+            ( string_push_str r ` ` ) ( string_push_str r w1 ) ( string_push_str r ` ` ) ( string_push_str r ( _ix_w fn k + j 3 ) )
+            ^ @ !String String { T r }
+        } {}
+        : String uo \ ( __fm_un op ( core_vword fn k 1 ) )
+        : String r ( string_from `← F.op1 ` )
+        ( string_push_str r ( string_data uo ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data ot ) )
+        ( string_push_str r ` ` ) ( string_push_str r w1 )
+        ^ @ !String String { T r }
+    } {}
+    ^ @ !String String { F ( __fm_err `a right-hand side the model does not have: ` kind ) }
+}
+
+// The index of function `name` in the IR, -1 if none.
+@ __fm_fidx CoreIR ir s name → i {
+    : ~ i k 0
+    ~ < k ( vec_len [CoreFn] . ir fns ) {
+        ? != 0 ( nurl_str_eq ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) name ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// The call `call f n args` from word `j` of statement `k`: the callee's
+// index and the F variables of its arguments, `[a, b]`.
+@ __fm_call CoreIR ir CoreFn fn FFn g i k i j → !String String {
+    : s callee ( _ix_w fn k + j 1 )
+    : i fi ( __fm_fidx ir callee )
+    ? < fi 0 { ^ @ !String String { F ( __fm_err `a call of a function the model has no model of: ` callee ) } } {}
+    : i n ?? ( _ix_num ( _ix_w fn k + j 2 ) 0 ) { T x → x F _ → -1 }
+    : String r ( string_new )
+    ( string_push_int r fi )
+    ( string_push_str r ` [` )
+    : ~ i a 0
+    ~ < a n {
+        : i x \ ( __fm_fv fn g ( _ix_w fn k + + j 3 a ) )
+        ? > a 0 { ( string_push_str r `, ` ) } {}
+        ( string_push_int r x )
+        = a + a 1
+    }
+    ( string_push_str r `]` )
+    ^ @ !String String { T r }
+}
+
+@ __fm_mcall CoreFn fn i k i j → String {
+    : String r ( string_from `Model.«` )
+    ( string_push_str r ( _ix_w fn k + j 1 ) )
+    ( string_push_str r `»` )
+    : i n ?? ( _ix_num ( _ix_w fn k + j 2 ) 0 ) { T x → x F _ → 0 }
+    : ~ i a 0
+    ~ < a n { ( string_push_str r ` ` ) ( string_push_str r ( _ix_w fn k + + j 3 a ) ) = a + a 1 }
+    ^ r
+}
+
+// Is the variable statement k lets of type `void`?
+@ __fm_isvoid CoreFn fn i k → b {
+    : i id ?? ( _ix_num ( _ix_w fn k 1 ) 0 ) { T x → x F _ → -1 }
+    : i p ( core_var_pos fn id )
+    ? < p 0 { ^ F } {}
+    ^ != 0 ( nurl_str_eq ( __fm_postype fn p ) `void` )
+}
+
+// The F variable of the let of statement k (`let <id> …`).
+@ __fm_letv CoreFn fn FFn g i k → !i String {
+    : i id ?? ( _ix_num ( _ix_w fn k 1 ) 0 ) { T x → x F _ → -1 }
+    : i p ( core_var_pos fn id )
+    ? < p 0 { ^ @ !i String { F ( string_from `a let of no variable` ) } } {}
+    ^ @ !i String { T ( vec_at [i] . g fmap p ) }
+}
+
+// The deep statements [a, z) of `fn`, followed by `tail`; `dd` blocks
+// between them and the function's own block.
+@ __fm_deep CoreIR ir CoreFn fn IBlocks bl inout FFn g i a i z i dd String tail → !String String {
+    ? >= a z { ^ @ !String String { T tail } } {}
+    : s w ( _ix_w fn a 0 )
+    ? | | | != 0 ( nurl_str_eq w `line` ) != 0 ( nurl_str_eq w `drop` ) != 0 ( nurl_str_eq w `nop` ) == 0 ( nurl_str_len w ) {
+        ^ ( __fm_deep ir fn bl g + a 1 z dd tail )
+    } {}
+    ? != 0 ( nurl_str_eq w `scope` ) {
+        : i e ( vec_at [i] . bl endof a )
+        : String rest \ ( __fm_deep ir fn bl g + e 1 z dd tail )
+        : String inner \ ( __fm_deep ir fn bl g + a 1 e dd ( string_from `.skip` ) )
+        : String r ( string_from `(.seq ` ) ( string_push_str r ( string_data inner ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
+        ^ @ !String String { T r }
+    } {}
+    // (a `void` temporary, an `if` used as a statement, holds nothing)
+    ? & ( _ix_is fn a 0 `let` ) & ( _ix_is fn a 2 `none` ) ( __fm_isvoid fn a ) { ^ ( __fm_deep ir fn bl g + a 1 z dd tail ) } {}
+    ? != 0 ( nurl_str_eq w `let` ) {
+        : i x \ ( __fm_letv fn g a )
+        : String rest \ ( __fm_deep ir fn bl g + a 1 z dd tail )
+        ? ( _ix_is fn a 2 `call` ) {
+            : String c \ ( __fm_call ir fn g a 2 )
+            : String r ( string_from `(.letcall ` ) ( string_push_int r x ) ( string_push_str r ` ` ) ( string_push_str r ( string_data c ) )
+            ( string_push_str r ` ` ) ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
+            ^ @ !String String { T r }
+        } {}
+        : ~ String rh ( string_new )
+        ? ( _ix_is fn a 2 `none` ) {
+            : i id ?? ( _ix_num ( _ix_w fn a 1 ) 0 ) { T q → q F _ → -1 }
+            : String t \ ( __fm_ity ( __fm_postype fn ( core_var_pos fn id ) ) )
+            = rh ( string_from `(.expr (.lit ` ) ( string_push_str rh ( string_data t ) ) ( string_push_str rh ` 0))` )
+        } { = rh \ ( __fm_drhs fn g a 2 ) }
+        : String r ( string_from `(.letv ` ) ( string_push_int r x ) ( string_push_str r ` ` ) ( string_push_str r ( string_data rh ) )
+        ( string_push_str r ` ` ) ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
+        ^ @ !String String { T r }
+    } {}
+    ? != 0 ( nurl_str_eq w `assign` ) {
+        : i x \ ( __fm_fv fn g ( _ix_w fn a 1 ) )
+        : String rh \ ( __fm_drhs fn g a 2 )
+        : String rest \ ( __fm_deep ir fn bl g + a 1 z dd tail )
+        : String r ( string_from `(.seq (.assign ` ) ( string_push_int r x ) ( string_push_str r ` ` ) ( string_push_str r ( string_data rh ) )
+        ( string_push_str r `) ` ) ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
+        ^ @ !String String { T r }
+    } {}
+    ? & ( _ix_is fn a 0 `eval` ) ( _ix_is fn a 1 `call` ) {
+        : i x . g next
+        = . g next + . g next 1
+        : String c \ ( __fm_call ir fn g a 1 )
+        : String rest \ ( __fm_deep ir fn bl g + a 1 z dd tail )
+        : String r ( string_from `(.letcall ` ) ( string_push_int r x ) ( string_push_str r ` ` ) ( string_push_str r ( string_data c ) )
+        ( string_push_str r ` ` ) ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
+        ^ @ !String String { T r }
+    } {}
+    ? != 0 ( nurl_str_eq w `if` ) {
+        : i e ( vec_at [i] . bl endof a )
+        : i m ( vec_at [i] . bl midof a )
+        : String c \ ( __fm_vexpr fn g ( _ix_w fn a 1 ) )
+        : String th \ ( __fm_deep ir fn bl g + a 1 ? < m 0 e m dd ( string_from `.skip` ) )
+        : ~ String el ( string_from `.skip` )
+        ? >= m 0 { = el \ ( __fm_deep ir fn bl g + m 1 e dd ( string_from `.skip` ) ) } {}
+        : String rest \ ( __fm_deep ir fn bl g + e 1 z dd tail )
+        : String r ( string_from `(.seq (.ite ` ) ( string_push_str r ( string_data c ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data th ) )
+        ( string_push_str r ` ` ) ( string_push_str r ( string_data el ) ) ( string_push_str r `) ` ) ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
+        ^ @ !String String { T r }
+    } {}
+    ? != 0 ( nurl_str_eq w `loop` ) {
+        : i e ( vec_at [i] . bl endof a )
+        : i m ( vec_at [i] . bl midof a )
+        : String c \ ( __fm_vexpr fn g ( _ix_w fn m 1 ) )
+        : String body \ ( __fm_deep ir fn bl g + m 1 e + dd 2 ( string_from `.skip` ) )
+        : String test ( string_from `(.ite ` ) ( string_push_str test ( string_data c ) ) ( string_push_str test ` (.block ` )
+        ( string_push_str test ( string_data body ) ) ( string_push_str test `) (.exit 0))` )
+        : String cond \ ( __fm_deep ir fn bl g + a 1 m + dd 1 test )
+        : String rest \ ( __fm_deep ir fn bl g + e 1 z dd tail )
+        : String r ( string_from `(.seq (.block (.loop ` ) ( string_push_str r ( string_data cond ) ) ( string_push_str r `)) ` )
+        ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
+        ^ @ !String String { T r }
+    } {}
+    ? != 0 ( nurl_str_eq w `ret` ) {
+        : s o ( _ix_w fn a 1 )
+        : String r ( string_from `(.seq ` )
+        ? != 0 ( nurl_str_eq o `-` ) { ( string_push_str r `.skip` ) } {
+            : String e \ ( __fm_vexpr fn g o )
+            ( string_push_str r `(.assign ` ) ( string_push_int r . g np ) ( string_push_str r ` (.expr ` ) ( string_push_str r ( string_data e ) ) ( string_push_str r `))` )
+        }
+        ( string_push_str r ` (.exit ` ) ( string_push_int r - dd 1 ) ( string_push_str r `))` )
+        ^ @ !String String { T r }
+    } {}
+    ? != 0 ( nurl_str_eq w `break` ) { ^ @ !String String { T ( string_from `(.exit 1)` ) } } {}
+    ? != 0 ( nurl_str_eq w `continue` ) { ^ @ !String String { T ( string_from `(.exit 0)` ) } } {}
+    ^ @ !String String { F ( __fm_err `a statement the model does not have: ` w ) }
+}
+
+@ __fm_ind String out i n → v {
+    : ~ i k 0
+    ~ < k n { ( string_push_str out ` ` ) = k + k 1 }
+}
+
+// The model's statements [a, z) of `fn`, as `do` lines at indent `n`.
+@ __fm_model CoreFn fn IBlocks bl inout String out i a i z i n → !i String {
+    : ~ i k a
+    : ~ i lines 0
+    ~ < k z {
+        : s w ( _ix_w fn k 0 )
+        ? | | | != 0 ( nurl_str_eq w `line` ) != 0 ( nurl_str_eq w `drop` ) != 0 ( nurl_str_eq w `nop` ) == 0 ( nurl_str_len w ) {
+            = k + k 1
+        } {
+            ? != 0 ( nurl_str_eq w `scope` ) {
+                : i e ( vec_at [i] . bl endof k )
+                : i ls \ ( __fm_model fn bl out + k 1 e n )
+                = lines + lines ls
+                = k + e 1
+            } {
+                ? & & ( _ix_is fn k 0 `let` ) ( _ix_is fn k 2 `none` ) ( __fm_isvoid fn k ) { = k + k 1 } {
+                    ? != 0 ( nurl_str_eq w `let` ) {
+                        ( __fm_ind out n ) ( string_push_str out `let mut v` ) ( string_push_str out ( _ix_w fn k 1 ) )
+                        ? ( _ix_is fn k 2 `call` ) {
+                            ( string_push_str out ` ← ` ) ( string_push_str out ( string_data ( __fm_mcall fn k 2 ) ) )
+                        } {
+                            ? ( _ix_is fn k 2 `none` ) { ( string_push_str out ` : Nat := 0` ) } {
+                                : String rh \ ( __fm_mrhs fn k 2 )
+                                ( string_push_str out ` ` ) ( string_push_str out ( string_data rh ) )
+                            }
+                        }
+                        ( string_push_str out `\n` )
+                        = lines + lines 1
+                        = k + k 1
+                    } {
+                        ? != 0 ( nurl_str_eq w `assign` ) {
+                            : String rh \ ( __fm_mrhs fn k 2 )
+                            ( __fm_ind out n ) ( string_push_str out ( _ix_w fn k 1 ) ) ( string_push_str out ` ` ) ( string_push_str out ( string_data rh ) ) ( string_push_str out `\n` )
+                            = lines + lines 1
+                            = k + k 1
+                        } {
+                            ? & ( _ix_is fn k 0 `eval` ) ( _ix_is fn k 1 `call` ) {
+                                ( __fm_ind out n ) ( string_push_str out `let _ ← ` ) ( string_push_str out ( string_data ( __fm_mcall fn k 1 ) ) ) ( string_push_str out `\n` )
+                                = lines + lines 1
+                                = k + k 1
+                            } {
+                                ? != 0 ( nurl_str_eq w `if` ) {
+                                    : i e ( vec_at [i] . bl endof k )
+                                    : i m ( vec_at [i] . bl midof k )
+                                    ( __fm_ind out n ) ( string_push_str out `if ` ) ( string_push_str out ( _ix_w fn k 1 ) ) ( string_push_str out ` ≠ 0 then\n` )
+                                    : i l1 \ ( __fm_model fn bl out + k 1 ? < m 0 e m + n 2 )
+                                    ? == l1 0 { ( __fm_ind out + n 2 ) ( string_push_str out `pure ()\n` ) } {}
+                                    ( __fm_ind out n ) ( string_push_str out `else\n` )
+                                    : ~ i l2 0
+                                    ? >= m 0 { = l2 \ ( __fm_model fn bl out + m 1 e + n 2 ) } {}
+                                    ? == l2 0 { ( __fm_ind out + n 2 ) ( string_push_str out `pure ()\n` ) } {}
+                                    = lines + lines 1
+                                    = k + e 1
+                                } {
+                                    ? != 0 ( nurl_str_eq w `loop` ) {
+                                        : i e ( vec_at [i] . bl endof k )
+                                        : i m ( vec_at [i] . bl midof k )
+                                        ( __fm_ind out n ) ( string_push_str out `for _ in [0:` ) ( string_push_int out FM_LOOP ) ( string_push_str out `] do\n` )
+                                        : i _lc \ ( __fm_model fn bl out + k 1 m + n 2 )
+                                        ( __fm_ind out + n 2 ) ( string_push_str out `if ` ) ( string_push_str out ( _ix_w fn m 1 ) ) ( string_push_str out ` = 0 then break\n` )
+                                        : i _lb \ ( __fm_model fn bl out + m 1 e + n 2 )
+                                        = lines + lines 1
+                                        = k + e 1
+                                    } {
+                                        ? != 0 ( nurl_str_eq w `ret` ) {
+                                            : s o ( _ix_w fn k 1 )
+                                            ( __fm_ind out n ) ( string_push_str out `return ` ) ( string_push_str out ? != 0 ( nurl_str_eq o `-` ) `0` o ) ( string_push_str out `\n` )
+                                            = lines + lines 1
+                                            = k + k 1
+                                        } {
+                                            ? != 0 ( nurl_str_eq w `break` ) { ( __fm_ind out n ) ( string_push_str out `break\n` ) = lines + lines 1 = k + k 1 } {
+                                                ? != 0 ( nurl_str_eq w `continue` ) { ( __fm_ind out n ) ( string_push_str out `continue\n` ) = lines + lines 1 = k + k 1 } {
+                                                    ^ @ !i String { F ( __fm_err `a statement the model does not have: ` w ) }
+                                                } } } } } } } } } } }
+    }
+    ^ @ !i String { T lines }
+}
+
+// Does function k call itself, or a function after it in the IR's order
+// that leads back? (v1: a call must name a function that comes first in
+// the order the model is written in, the callees' order; recursion is not
+// modelled.)
+@ __fm_calls CoreFn fn → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ~ i k 0
+    ~ < k ( _ix_nst fn ) {
+        ? ( _ix_is fn k 0 `let` ) { ? ( _ix_is fn k 2 `call` ) { ( vec_push [String] out ( string_from ( _ix_w fn k 3 ) ) ) } {} } {}
+        ? ( _ix_is fn k 0 `eval` ) { ? ( _ix_is fn k 1 `call` ) { ( vec_push [String] out ( string_from ( _ix_w fn k 2 ) ) ) } {} } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// One function's deep term and model, appended to `deep` and `model`.
+@ __fm_fn CoreIR ir i fi inout String deep inout String model → !i String {
+    : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
+    : IBlocks bl ( _ix_blocks fn )
+    : String _rt \ ( __fm_ity ( string_data . fn ret ) )
+    // F variables: the parameters first, in the order of their `v` lines,
+    // then the result's slot, then every other variable
+    : ~ FFn g @ FFn { ( vec_new [i] ) 0 . fn np }
+    : i nv ( vec_len [i] . fn vids )
+    : ~ i k 0
+    ~ < k nv { ( vec_push [i] . g fmap -1 ) = k + k 1 }
+    : ~ i pa 0
+    : String sig ( string_new )
+    : String pdecl ( string_new )
+    = k 0
+    ~ < k ( vec_len [CoreVar] . fn vars ) {
+        : CoreVar cv ( vec_at [CoreVar] . fn vars k )
+        ? == . cv kind 0 {
+            ? != 0 & . cv flags 6 { ^ @ !i String { F ( string_from `an inout or sink parameter` ) } } {}
+            : String pt \ ( __fm_ity ( string_data . cv ty ) )
+            ( vec_put [i] . g fmap ( core_var_pos fn . cv id ) pa )
+            ? > pa 0 { ( string_push_str pdecl `, ` ) } {}
+            ( string_push_str pdecl `(.inp, .int)` )
+            ( string_push_str sig ` (v` ) ( string_push_int sig . cv id ) ( string_push_str sig ` : Nat)` )
+            = pa + pa 1
+        } {}
+        = k + k 1
+    }
+    ? != pa . fn np { ^ @ !i String { F ( string_from `parameters the IR does not list` ) } } {}
+    = . g next + pa 1
+    = k 0
+    ~ < k nv {
+        ? < ( vec_at [i] . g fmap k ) 0 { ( vec_put [i] . g fmap k . g next ) = . g next + . g next 1 } {}
+        = k + k 1
+    }
+    : String body \ ( __fm_deep ir fn bl g 0 ( _ix_nst fn ) 1 ( string_from `.skip` ) )
+    : ~ String mbody ( string_new )
+    // (a parameter is a binding the body may assign: a `let mut` of it)
+    = k 0
+    ~ < k ( vec_len [CoreVar] . fn vars ) {
+        : CoreVar cv ( vec_at [CoreVar] . fn vars k )
+        ? == . cv kind 0 { ( string_push_str mbody `  let mut v` ) ( string_push_int mbody . cv id ) ( string_push_str mbody ` := v` ) ( string_push_int mbody . cv id ) ( string_push_str mbody `\n` ) } {}
+        = k + k 1
+    }
+    : i _l \ ( __fm_model fn bl mbody 0 ( _ix_nst fn ) 2 )
+    ( string_push_str mbody `  return 0\n` )
+    ( string_push_str deep `def fn_` ) ( string_push_int deep fi ) ( string_push_str deep ` : F.VFn :=\n  ⟨[` )
+    ( string_push_str deep ( string_data pdecl ) ) ( string_push_str deep `], .int, false, [], [], [],\n   (.block ` )
+    ( string_push_str deep ( string_data body ) ) ( string_push_str deep `), ` ) ( string_push_int deep . g next ) ( string_push_str deep `⟩\n\n` )
+    ( string_push_str model `/-- The model of ` ) ( string_push_str model ( string_data . fn name ) ) ( string_push_str model ` (` )
+    ( string_push_str model ( string_data . fn file ) ) ( string_push_str model `:` ) ( string_push_int model . fn line ) ( string_push_str model `) -/\n` )
+    ( string_push_str model `def Model.«` ) ( string_push_str model ( string_data . fn name ) ) ( string_push_str model `»` )
+    ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : Except F.Panic Nat := do\n` )
+    ( string_push_str model ( string_data mbody ) ) ( string_push_str model `\n` )
+    ^ @ !i String { T 0 }
+}
+
+// The model file of a values IR, or why there is none.
+@ fmodel_gen CoreIR ir → !String String {
+    : i nf ( vec_len [CoreFn] . ir fns )
+    : i mi ( __fm_fidx ir `main` )
+    ? < mi 0 { ^ @ !String String { F ( string_from `no main` ) } } {}
+    ? != 0 . ( vec_at [CoreFn] . ir fns mi ) np { ^ @ !String String { F ( string_from `a main with parameters` ) } } {}
+    // the functions main reaches (the rest of the IR - the library's
+    // functions a program does not call - is not part of its model)
+    : ~ ( Vec b ) reach ( vec_new [b] )
+    : ~ i k 0
+    ~ < k nf { ( vec_push [b] reach F ) = k + k 1 }
+    ( vec_put [b] reach mi T )
+    : ~ b grew T
+    ~ grew {
+        = grew F
+        = k 0
+        ~ < k nf {
+            ? ( vec_at [b] reach k ) {
+                : ( Vec String ) cs ( __fm_calls ( vec_at [CoreFn] . ir fns k ) )
+                : ~ i q 0
+                ~ < q ( vec_len [String] cs ) {
+                    : i ci ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) )
+                    ? & >= ci 0 ! ( vec_at [b] reach ci ) { ( vec_put [b] reach ci T ) = grew T } {}
+                    = q + q 1
+                }
+            } {}
+            = k + k 1
+        }
+    }
+    // the models in callee-first order; a call of a function not yet
+    // written (recursion) is not modelled
+    : ( Vec b ) done ( vec_new [b] )
+    = k 0
+    ~ < k nf { ( vec_push [b] done ! ( vec_at [b] reach k ) ) = k + k 1 }
+    : ~ String deep ( string_new )
+    : ~ String model ( string_new )
+    : ~ i left 0
+    = k 0
+    ~ < k nf { ? ( vec_at [b] reach k ) { = left + left 1 } {} = k + k 1 }
+    : ~ b moved T
+    ~ & > left 0 moved {
+        = moved F
+        = k 0
+        ~ < k nf {
+            ? ! ( vec_at [b] done k ) {
+                : ( Vec String ) cs ( __fm_calls ( vec_at [CoreFn] . ir fns k ) )
+                : ~ b ready T
+                : ~ i q 0
+                ~ < q ( vec_len [String] cs ) {
+                    : i ci ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) )
+                    ? & >= ci 0 ! ( vec_at [b] done ci ) { = ready F } {}
+                    = q + q 1
+                }
+                ? ready {
+                    : i _r \ ( __fm_fn ir k deep model )
+                    ( vec_put [b] done k T )
+                    = left - left 1
+                    = moved T
+                } {}
+            } {}
+            = k + k 1
+        }
+    }
+    ? > left 0 { ^ @ !String String { F ( string_from `recursion (a function that calls itself, or calls back)` ) } } {}
+    : String out ( string_from `import F\nopen A2 F\n\nset_option maxRecDepth 100000\n\n/-! Generated by nurl-cert fmodel (AGORA-1022): the deep term of each function, its model,\n    and the kernel's check that they agree. -/\n\nnamespace Prog\n\n` )
+    ( string_push_str out ( string_data deep ) )
+    // (the deep term names a function by its index in the IR; one main
+    // does not reach is the empty function there, never run)
+    ( string_push_str out `def VP : F.VProg := [` )
+    = k 0
+    ~ < k nf {
+        ? > k 0 { ( string_push_str out `, ` ) } {}
+        ? ( vec_at [b] reach k ) { ( string_push_str out `fn_` ) ( string_push_int out k ) } { ( string_push_str out `⟨[], .int, false, [], [], [], .panic, 0⟩` ) }
+        = k + k 1
+    }
+    ( string_push_str out `]\n\n` )
+    ( string_push_str out ( string_data model ) )
+    : String rt \ ( __fm_ity ( string_data . ( vec_at [CoreFn] . ir fns mi ) ret ) )
+    ( string_push_str out `/-- **The model is the program's**: the run of main by F.run (whose runs are A2's,\n    F.run_agree) ends as Model.main says. -/\ntheorem model_main_eq :\n    (F.run VP ` )
+    ( string_push_int out FM_FUEL ) ( string_push_str out ` F.entryStore (F.callEntry ` ) ( string_push_int out mi ) ( string_push_str out ` ` )
+    ( string_push_str out ( string_data rt ) ) ( string_push_str out `)).ret ` ) ( string_push_str out ( string_data rt ) )
+    ( string_push_str out ` 0 = some Model.«main» := by\n  decide +kernel\n\nend Prog\n` )
+    ^ @ !String String { T out }
+}

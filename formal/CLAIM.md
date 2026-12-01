@@ -2627,9 +2627,20 @@ unfolds as A2's does: `F.callStmtV_erase`), on one thread. Not yet: a
 `Vec` read through a borrow, closures and trait objects, destructors,
 `recover`; the evaluator says it is stuck there and never guesses. The generated
 `Model.lean`, one function per NURL function, and the per-function link
-`model_f_eq` to the evaluator (spec F1, parts 2 and 3) need AGORA-1021's
-value-carrying core IR, and until they land no certificate states
-`F.model`. Floats are `not-claimed` (Lean's `Float` does not reduce in the
+`model_f_eq` to the evaluator (spec F1, parts 2 and 3) are generated from
+AGORA-1021's value-carrying core IR by `nurl-cert fmodel`
+(`packages/nurl-cert/src/fmodel.nu`, helpers `F.op2`, `F.op1`,
+`F.Outcome.ret`): for a program in the subset it writes the deep term `VP`,
+one readable `Model.<f>` per function (Lean `do` code over the operator
+table, a loop a bounded `for`), and `model_main_eq`, that `F.run` of `main`
+ends as `Model.main` says, checked by the kernel (`decide +kernel`, axioms
+printed). `tools/ncore/fmodel.sh` runs it over the certify corpus, with the
+selftest's four mutations (an operator, the constants, a branch, a loop cut
+to one round) each refused. Today it covers numbers, `if`, loops with
+`break` and `continue`, early returns and calls that do not recurse; the
+deep term is the model's own reading of the IR, not yet tied to the
+translator's A2 term (`VP.erase = P`), and no certificate bundle states
+`F.model` yet. Floats are `not-claimed` (Lean's `Float` does not reduce in the
 kernel); a whole concurrent program's `F` claims are `not-claimed` in the
 first version.
 
