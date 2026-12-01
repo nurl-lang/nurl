@@ -1728,6 +1728,10 @@ class FnCheck:
         a Vec) is a cursor and stays one."""
         _, name, ops, site = rv
         sm = self.summary(name)
+        if ops and "__dyn__" in name and 0 in sm.get("consumes", ()):
+            # (a call through a trait object only lends the receiver: the
+            # object still owns the value and releases it - h111)
+            self.err(line, f"an impl of {name} keeps its receiver, but a call through a trait object only lends it")
         takes = []
         for k, op in enumerate(ops):
             if (op[0] != "v" or op[2] or k >= len(sm["modes"]) or sm["modes"][k] != "inout"

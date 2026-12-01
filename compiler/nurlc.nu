@@ -19003,6 +19003,12 @@ unsafe @ eng_byte s w i k → i {
 @ eng_apply_call i st i name i sm i ops i site i line i dest → i {
     : i n ( wv_len ops )
     ? > ( wv_len g_fe_walking ) 0 { ( fe_calls_take name sm ops line ) } {}
+    // (a call through a trait object only lends the receiver: the object
+    // still owns the value and releases it. An impl that takes or keeps its
+    // receiver would hold it while the object releases it - h111)
+    ? & & > n 0 >= ( nurl_str_find ( eng_str name ) `__dyn__` ) 0 ( sm_has sm SM_CONSUMES 0 ) {
+        ( eng_err line EG_TAKESBORROW ( nurl_str_cat3 `an impl of ` ( eng_fname name ) ` keeps its receiver, but a call through a trait object only lends it: the object still owns that value and releases it while it is kept` ) )
+    } {}
     : i takes ( wv_new )
     : ~ i k 0
     ~ < k n {
