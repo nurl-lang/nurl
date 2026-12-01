@@ -1092,6 +1092,29 @@ $ `stdlib/core/slice.nu`
                 = k 0
                 ~ < k ntg { ( llm_eval m + 1000 k + npp k ) = k + k 1 }
                 : i tg_ms ( elapsed_ms_since t1 )
+                // NURLLAMA_BENCH_B=b: also b-token steps (a speculative
+                // decoder's verification), from the same position on
+                ?? ( env_get `NURLLAMA_BENCH_B` ) {
+                    T bv → {
+                        ?? ( string_to_int bv ) {
+                            T bb → {
+                                : ( Vec i ) bt ( vec_new [i] )
+                                : ~ i q 0
+                                ~ < q bb { ( vec_push [i] bt + 2000 q ) = q + q 1 }
+                                : i t2 ( monotonic_ns )
+                                : ~ i r 0
+                                ~ < r 16 { ( llm_eval_n m bt 0 bb + + npp ntg * r bb ) = r + r 1 }
+                                : i b_ms ( elapsed_ms_since t2 )
+                                : String bo ( string_from `batch ` )
+                                ( string_push_int bo bb ) ( string_push_str bo ` step: ` )
+                                ( string_push_float bo / # f b_ms 16.0 ) ( string_push_str bo ` ms` )
+                                ( nurl_println ( string_data bo ) )
+                            }
+                            F _ → {}
+                        }
+                    }
+                    F → {}
+                }
                 : String out ( string_from `pp` )
                 ( string_push_int out npp ) ( string_push_str out `: ` )
                 ( string_push_float out / * # f npp 1000.0 # f ? > pp_ms 0 pp_ms 1 )

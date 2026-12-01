@@ -105,8 +105,11 @@ $ `src/kernels.nu`
     // its error is f16's, not f32's
     : i gt . t gtype
     : b gemm & & warp >= batch 9 | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
-    : f tol ? gemm 0.002 0.00001
+    // so does the skinny one at 5..8 positions (not Q3_K)
+    : b skinny & & & warp > batch 4 <= batch 8 | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
+    : f tol ? | gemm skinny 0.002 0.00001
     ? gemm { ( string_push_str what ` [tensor-core GEMM, f16 tolerance]` ) } {}
+    ? skinny { ( string_push_str what ` [skinny tensor-core matvec, f16 tolerance]` ) } {}
     ( __ok & ran & > maxy 0.0 < rel tol what det )
 }
 
@@ -123,6 +126,7 @@ $ `src/kernels.nu`
         ( __check kit gg ti F 5 )
         ? cuda {
             ( __check kit gg ti T 1 )
+            ( __check kit gg ti T 3 )
             ( __check kit gg ti T 5 )
             ( __check kit gg ti T 13 )
             ( __check kit gg ti T 70 )
