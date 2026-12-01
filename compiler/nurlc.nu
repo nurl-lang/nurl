@@ -17718,6 +17718,17 @@ unsafe @ eng_byte s w i k → i {
                 // - an emptied Vec is a null handle its next push faults on;
                 // AGORA-929)
                 ? & & ! mark == rown OW_P >= ( fv_pidx vid ) 0 { ? == ( fp_mode ( fv_pidx vid ) ) PM_INOUT { = mark T } {} } {}
+                // (…or out of a local's field: codegen empties the field
+                // there too - a null handle, no empty Vec - and a push
+                // through it writes to address 0; h979, AGORA-877)
+                // (Not through a payload: a program enum's arm works on a
+                // copy of it, h231, and an option's is marked above.)
+                ? & ! mark == rown OW_O {
+                    : ~ b viapay F
+                    : ~ i q path
+                    ~ != q 0 { ? ( ee_is_pay ( ep_last q ) ) { = viapay T } {} = q ( ep_parent q ) }
+                    ? ! viapay { = mark T } {}
+                } {}
                 // the field is moved where it lives: it, what is under it
                 // and the value as a whole are not read until it is given a
                 // value again. Taken through a binding of it, the field is
@@ -18438,6 +18449,26 @@ unsafe @ eng_byte s w i k → i {
                             } {
                                 ( eng_effect st ( pl_make cv ( ep_cat ( pl_path place ) ( tp_at t 3 1 ) ) ) ( tp_at t 3 2 ) line 0 )
                             }
+                        } {}
+                        = k + k 2
+                    }
+                } {}
+                = e + e 1
+            }
+            // what the body takes out of a capture it holds by pointer and
+            // does not give a value again - handed to a callee that empties
+            // it - is taken out of the binding outside (AGORA-996)
+            : i ngn ( sm_n f SM_GONE )
+            = e 0
+            ~ < e ngn {
+                : i t ( sm_at f SM_GONE e )
+                : i pk ( tp_at t 2 0 )
+                ? < pk ncap {
+                    = k 0
+                    ~ < k ( wv_len caps ) {
+                        ? == ( wv_at caps k ) pk {
+                            : i place ( wv_at caps + k 1 )
+                            ( wv_put st ST_GONE ( sq_add ( st_gone st ) ( pl_make ( pl_var place ) ( ep_cat ( pl_path place ) ( tp_at t 2 1 ) ) ) ) )
                         } {}
                         = k + k 2
                     }
@@ -25746,7 +25777,10 @@ unsafe @ eng_byte s w i k → i {
             : i pi ( fv_pidx ( pl_var g ) )
             // a part taken out of an `inout` parameter and not given a
             // value again: the caller's binding goes back without it
-            ? & >= pi 0 == ( fp_mode pi ) PM_INOUT { = left_gone ( sq_add left_gone ( tp2 pi ( ep_take ( pl_path g ) 3 ) ) ) } {}
+            // (…or out of a capture the closure body took by pointer: the
+            // binding outside is left without it, as the call written
+            // there leaves it - AGORA-996)
+            ? & >= pi 0 | == ( fp_mode pi ) PM_INOUT & == ( fp_mode pi ) PM_CAP ( fv_byref ( pl_var g ) ) { = left_gone ( sq_add left_gone ( tp2 pi ( ep_take ( pl_path g ) 3 ) ) ) } {}
             = k + k 1
         }
         : ~ i j 0

@@ -2929,7 +2929,12 @@ class FnCheck:
                     # parameter: the caller gets it back with the field
                     # emptied - nurlc's emptied Vec is a null handle, which
                     # the caller's next push faults on; AGORA-929)
-                    or (root.own == "P" and vid in self.pidx and self.fn.modes[self.pidx[vid]] == "inout")):
+                    or (root.own == "P" and vid in self.pidx and self.fn.modes[self.pidx[vid]] == "inout")
+                    # (…or out of a local's field, not through a payload:
+                    # codegen empties it there too - a null handle, no empty
+                    # Vec - and a push through it writes to address 0; h979,
+                    # AGORA-877)
+                    or (root.own == "O" and not any(str(e).startswith("#") for e in path))):
                 # the field is moved where it lives: it, what is under it
                 # and the value as a whole are not read until it is given a
                 # value again (§2.1). Taken through a binding of it, the
@@ -3408,6 +3413,13 @@ class FnCheck:
                             self.var_fresh.add(place[0])
                             continue
                         self.effect(st, (place[0], place[1] + tuple(path)), eff, line, weak=weak)
+            # (what the body takes out of a capture it holds by pointer and
+            # does not give a value again - handed to a callee that empties
+            # it - is taken out of the binding outside, AGORA-996)
+            for (k, path) in sm.get("gone", ()):
+                if k < ncap:
+                    for place in caps.get(k, ()):
+                        st.gone = st.gone | {(place[0], tuple(place[1]) + tuple(path))}
             for pj, add, lk in cap_stores:
                 if lk is not None:
                     j, k, src, kind, dpath = lk
@@ -5876,7 +5888,8 @@ class FnCheck:
                         for _, l in av.held):
                     keeps.add(j)
             for (gv, gp) in st.gone:
-                if gv in self.pidx and self.fn.modes[self.pidx[gv]] == "inout":
+                if gv in self.pidx and (self.fn.modes[self.pidx[gv]] == "inout" or (
+                        self.fn.modes[self.pidx[gv]] == "cap" and getattr(self.fn.vars[gv], "byref", False))):
                     # a part taken out of an `inout` parameter and not given
                     # a value again: the caller's binding goes back without it
                     left_gone.add((self.pidx[gv], tuple(gp)[:3]))
