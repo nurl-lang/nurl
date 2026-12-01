@@ -250,6 +250,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_pl_n 0
 : ~ i g_core_os_n 0
 : ~ i g_core_tmp_n 0
+: ~ i g_core_mb_reltmp 0  // 1: the field read just made released the temporary it read (`. ( mk ) n`, a field that owns nothing: h232) - the IR reads the field and drops the temporary there, as codegen does (AGORA-877)
 // The tables of the functions a closure body or an instance is being built
 // inside, five per level, innermost last; and their scalar state.
 : ~ ( Vec ( Vec i ) ) g_ct_saved 0
@@ -26935,12 +26936,36 @@ unsafe @ eng_print_types → v {
 // `. obj x`: the object is the operand at `h0`; operands above it are an
 // index expression's, read.
 @ core_member i h0 i elem → v {
+    : i rel g_core_mb_reltmp
+    = g_core_mb_reltmp 0
     ? | == elem 0 <= g_core_os_n h0 { ^ } {}
     : i base ( __ct_get CT_OS h0 )
     ? > g_core_os_n + h0 1 {
         ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( __core_w_ops + h0 1 )
     } {}
     = g_core_os_n h0
+    // (a field that owns nothing read out of a temporary codegen releases
+    // right there, `. ( mk ) n` (h232): the field is read and the
+    // temporary is dropped now, not where its statement ends - a `% Drop`
+    // it runs runs here, AGORA-877)
+    ? & != 0 rel >= base 2 {
+        : i p - base 2
+        : i var ( __ct_get CT_PL * p 3 )
+        ? & == ( __ct_get CT_PL + * p 3 1 ) -1 == ( __ct_get CT_VARS + * var CORE_VW 2 ) 2 {
+            : ~ i j -1
+            : ~ i k 0
+            ~ < k g_core_tmp_n { ? == ( __ct_get CT_TMPS k ) var { = j k } {} = k + k 1 }
+            ? >= j 0 {
+                ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( core_w 1 ) ( core_w ( __core_ext_elem base elem ) )
+                = k j
+                ~ < k - g_core_tmp_n 1 { ( __ct_set CT_TMPS k ( __ct_get CT_TMPS + k 1 ) ) = k + k 1 }
+                = g_core_tmp_n - g_core_tmp_n 1
+                ( core_w CO_DROP ) ( core_w var )
+                ( core_push 0 )
+                ^
+            } {}
+        } {}
+    } {}
     ( core_push ( __core_ext_elem base elem ) )
 }
 
@@ -87048,6 +87073,7 @@ inline unsafe @ gen_member i lex i syms i cg → s {
     : i h0 g_core_os_n
     : i e0 g_core_mb_elem
     = g_core_mb_elem 0
+    = g_core_mb_reltmp 0
     : s r ( __gen_member_body lex syms cg )
     ( core_member h0 g_core_mb_elem )
     = g_core_mb_elem e0
@@ -87516,6 +87542,9 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ( __dropifv_request ot )
                             ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ot ) ) ( nurl_print `(i1 ` ) ( nurl_print tro )
                             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ot ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)` ) ( emit_dbg_eol )
+                            // (…a number: the IR reads it and drops the
+                            // temporary here too; a view keeps naming it)
+                            ? ( core_ty_scalar ( nurl_llty ftype ) ) { = g_core_mb_reltmp 1 } {}
                         } {}
                     } {}
                     // …and a field that owns something (`^ . ( mk ) name`):
