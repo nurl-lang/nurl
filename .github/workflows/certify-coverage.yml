@@ -63,6 +63,9 @@ jobs:
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
           COV_OUT: ${{ github.workspace }}/build/coverage
+        # bash runs with -o pipefail: under the container's sh a failing
+        # coverage.sh read as green through the tee (it never ran: mode 644).
+        shell: bash
         run: packages/nurl-cert/tests/coverage.sh certify all | tee build/coverage.md | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the table
         if: ${{ !cancelled() && hashFiles('build/coverage.md') != '' }}

@@ -176,6 +176,9 @@ jobs:
         # The four large corpora run nightly (certify-coverage.yml).
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+        # bash runs with -o pipefail: under the container's sh a failing
+        # coverage.sh read as green through the tee (it never ran: mode 644).
+        shell: bash
         run: packages/nurl-cert/tests/coverage.sh certify | tee -a "$GITHUB_STEP_SUMMARY"
       - name: elab in Lean builds the translator's term (AGORA-1029; scalar subset)
         env:
