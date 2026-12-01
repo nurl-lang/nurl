@@ -74,6 +74,11 @@ version 2
   slot it can name (`vec_get`: `mem_note_vec_get`), and takes out of that
   slot where a consumer takes the payload whole (`mem_vget_consume`) -
   the element leaves its container rather than going over as a copy.
+  8192: a capture of a value its binding owns and that cannot be copied,
+  by a closure that stays in the frame: the env carries the binding's drop
+  flag (h236), so the body takes the value over only where it moves it
+  out, the frame releases it otherwise, and releasing the closure releases
+  nothing of it.
 - `fn` flags: bit 0 the body may use raw memory (`unsafe`, or a file of the
   standard library); bit 1 it crosses the raw boundary itself (a read or a
   store through a pointer, a cast that makes an address, a call only

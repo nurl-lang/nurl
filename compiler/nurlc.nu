@@ -814,6 +814,7 @@ $ `stdlib/core/slice.nu`
 : i CORE_VF_CPCOPY 512  // a variable's flag: the value a `=` gave a by-pointer capture, which codegen copied in on the runs the call lent (gen_assign's capture copy-in, agora #872): the capture owns it (agora #884); on a `:` raw string binding, codegen gave it a copy of its own (AGORA-953)
 : ~ i g_core_asn_op 0  // the operand the last core_assign stored (core_cpcopy_mark)
 : ~ i g_core_let_dup 0  // 1: the `:` binding core_let makes next was given a copy of its value by codegen (a raw view a value block lent out of its own local, AGORA-953): it gets CORE_VF_CPCOPY
+: i CORE_VF_FLAGCAP 8192  // a capture's flag: a value its binding owns that cannot be copied, captured by a closure that stays in the frame: the env carries the binding's drop flag (h236) - the body takes it over only where it moves it out, and the frame releases it otherwise; the closure's own release releases nothing of it (AGORA-877)
 : i CORE_VF_SLOT 256  // a variable's flag: a call's temporary whose payload nurlc reads from a slot it can name, and takes out of it where a consumer takes the payload (mem_note_vec_get, mem_vget_consume)
 : ~ i g_core_slotget 0  // 1: the call just generated read a slot nurlc can name (mem_note_vec_get); its temporary gets CORE_VF_SLOT (core_call)
 : i CORE_VS 1048576
@@ -21920,7 +21921,12 @@ unsafe @ eng_byte s w i k → i {
                         ? & & & == ( he_path he ) cpath ( el_is_loan ( he_loan he ) ) ! ( he_is_clo he ) ! ( __eng_gone_own ( st_own st ( pl_var ( el_place ( he_loan he ) ) ) ) ) { = lent T } {}
                         = j + j 1
                     }
-                    ? & & ! lent != cty ET_NONE | ( et_reaches_dtor cty 0 ) == ( et_kind cty ) EK_CLOSURE {
+                    // (…nor one it holds by pointer - a binding the body may
+                    // move out of, which carries its own drop flag (h236): the
+                    // environment holds its address, and the frame that made
+                    // it releases it; AGORA-877)
+                    : b byref != 0 & ( efp_flags f i ) | 8 CORE_VF_FLAGCAP
+                    ? & & & ! lent ! byref != cty ET_NONE | ( et_reaches_dtor cty 0 ) == ( et_kind cty ) EK_CLOSURE {
                         : i f0 g_capty_f
                         = g_capty_f f
                         ? == g_capty_stk 0 { = g_capty_stk ( wv_new ) } {}
@@ -93419,6 +93425,9 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
                 ( __clo_cap_home body_syms cap_val cap_name )
                 ( __pderiv_alias cap_optr cap_val ) }
             {  // Existing path: alloca + store so the body sees a local.
+                // (A capture under the binding's drop flag, h236: the IR
+                // says so, CORE_VF_FLAGCAP.)
+                ? & != 0 g_core_live ( str_contains_word g_nc_flag_caps cap_name ) { ( core_capture_flag ( __core_in cap_name ) CORE_VF_FLAGCAP F ) } {}
                 // (…and where it is in the env: emptied there when the body
                 // takes it over, __clo_capture_gone.)
                 ( nurl_sym_def body_syms ( nurl_str_cat cap_name `__envslot` ) cap_gep )
