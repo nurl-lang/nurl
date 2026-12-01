@@ -257,6 +257,22 @@ else
     bad "ropecheck build"; tail -4 "$WORK/ropebuild.err"
 fi
 
+# MMA16816 / HPACK2: one warp's m16n8k16 against a host product, exactly —
+# on the CPU backend's emulation, and on the tensor cores when there is a GPU.
+if $NURL tests/mmacheck.nu "$WORK/mmacheck" >/dev/null 2>"$WORK/mmabuild.err"; then
+    NURL_GPU=cpu "$WORK/mmacheck" > "$WORK/mma.out" 2>&1
+    "$WORK/mmacheck" >> "$WORK/mma.out" 2>&1
+    if grep -q "FAIL" "$WORK/mma.out"; then
+        bad "MMA16816"; sed 's/^/    /' "$WORK/mma.out"
+    elif grep -q "^mma|ok" "$WORK/mma.out"; then
+        ok "MMA16816 / HPACK2 vs host product ($(grep -o 'ok [a-z]*' "$WORK/mma.out" | tr '\n' ' '))"
+    else
+        echo "  (mma check skipped — no backend)"
+    fi
+else
+    bad "mmacheck build"; tail -4 "$WORK/mmabuild.err"
+fi
+
 # Checked kernels: the subset's verdicts, and one run on the CPU backend.
 if $NURL tests/checkedcheck.nu "$WORK/checkedcheck" >/dev/null 2>"$WORK/ckbuild.err"; then
     # On the CPU backend, and on CUDA when there is a device: the subset's

@@ -221,6 +221,44 @@ if (gid < rows) {
 
 @ __lk_mv_q8_0_w → String { ^ ( __lk_warp ( string_data ( __lk_q8_row `lane` `32` ) ) ) }
 
+// q8_0 (the split per-row layout) with a BLOCK of 256 threads a row: each
+// thread takes 4-byte words of the row's quants (word w is element 4w of
+// block w / 8), the partials joined by shuffles and the block's eight warp
+// sums in shared memory. For the short, wide matrices of a decode step —
+// a DeltaNet layer's alpha and beta projections are 48 × 5120 — where a
+// warp a row leaves most of the GPU idle. x's rows must start 16-byte
+// aligned (lk_matvec checks).
+@ __lk_mv_q8_0_bk → s {
+    ^ `SHARED_F(red, 8);
+long long rb = bid;
+long long b = rb / rows;
+long long r = rb % rows;
+long long x0 = xoff + b * cols;
+long long nb = cols / 32;
+long long w0 = woff + r * nb * 34;
+long long q0 = w0 + nb * 2;
+long long nw = cols / 4;
+float acc = 0.0f;
+for (long long w = tid; w < nw; w += 256) {
+    float d = F16(LD16(W, w0 + 2 * (w >> 3)));
+    unsigned int qw = LD32(W, q0 + 4 * w);
+    float xa0;
+    float xa1;
+    float xa2;
+    float xa3;
+    LD4(x, x0 + 4 * w, xa0, xa1, xa2, xa3);
+    acc += d * ((float)(signed char)(qw & 255u) * xa0 + (float)(signed char)((qw >> 8) & 255u) * xa1 + (float)(signed char)((qw >> 16) & 255u) * xa2 + (float)(signed char)(qw >> 24) * xa3);
+}
+for (int m = 16; m > 0; m >>= 1) { acc += SHFL_XOR(acc, m); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, acc); }
+SYNC();
+if (tid == 0) {
+    float tot = 0.0f;
+    for (int u = 0; u < 8; u++) { tot += LD(red, u); }
+    ST(y, yoff + b * rows + r, tot);
+}`
+}
+
 // The host's (CPU backend) single-position q8_0 matvec. Four blocks at a
 // time: their 128 products in one loop the host compiler vectorises (no
 // sum in it, so the products are the same floats however many it takes at
@@ -954,6 +992,692 @@ if (gid < rows) {
     }` ) ) )
 }
 
+// ── word-wide warp matvecs (decode) ─────────────────────────────────
+//
+// One warp per output row; the warp walks the row's super-blocks together
+// and lane l reads WORD l of each block's quants (32 lanes · 4 bytes = one
+// coalesced 128-byte load), decodes only the one or two sub-block scales
+// its eight values need, and reads its x values as float4s. The byte-wide
+// forms above read a byte a lane and decoded every scale in every lane:
+// two to five times the memory traffic's worth of instructions.
+// `x0` must be a multiple of 4 for LD4: lk_matvec takes these forms only
+// when xoff is (rows of x are whole multiples of 256), the byte-wide ones
+// otherwise.
+
+// x[i..i+3] into p0..p3 with one LD4 — the word-wide forms run only where
+// x's rows start 16-byte aligned (lk_matvec checks), so there is no
+// scalar fallback in them: that branch alone cost a tenth of the bandwidth.
+@ __lk_x4 s p s idx → String {
+    : ~ String o ( string_from `float ` )
+    ( string_push_str o p ) ( string_push_str o `0; float ` ) ( string_push_str o p ) ( string_push_str o `1; float ` )
+    ( string_push_str o p ) ( string_push_str o `2; float ` ) ( string_push_str o p ) ( string_push_str o `3;
+        LD4(x, ` ) ( string_push_str o idx ) ( string_push_str o `, ` )
+    ( string_push_str o p ) ( string_push_str o `0, ` ) ( string_push_str o p ) ( string_push_str o `1, ` )
+    ( string_push_str o p ) ( string_push_str o `2, ` ) ( string_push_str o p ) ( string_push_str o `3);
+` )
+    ^ o
+}
+
+// Q4_K (five = F) / Q5_K (five = T). Lane l: quant bytes 4l..4l+3 are
+// elements p..p+3 (p = 4·(l % 8)) of sub-blocks a = 2·(l / 8) (low
+// nibbles) and a + 1 (high nibbles).
+@ __lk_mv_qk_w2 b five → String {
+    : s bs ? five `176` `144`
+    : ~ String o ( string_from `    long long nb = cols / 256;
+    long long w0 = woff + r * nb * ` )
+    ( string_push_str o bs )
+    ( string_push_str o `;
+    int jg = (int)(lane >> 3);
+    int p = (int)((lane & 7) * 4);
+    int a = 2 * jg;
+    int k = a & 3;
+    int sh8 = 8 * (a & 3);
+    int sh8b = 8 * ((a + 1) & 3);
+    for (long long blk = 0; blk < nb; blk++) {
+        long long bp = w0 + blk * ` )
+    ( string_push_str o bs )
+    ( string_push_str o `;
+        unsigned int dm = LD32(W, bp);
+        float d = F16(dm & 65535u);
+        float dmin = F16(dm >> 16);
+        unsigned int s0 = LD32(W, bp + 4);
+        unsigned int s1 = LD32(W, bp + 8);
+        unsigned int s2 = LD32(W, bp + 12);
+        int ba0 = (int)((s0 >> sh8) & 255u);
+        int ba1 = (int)((s1 >> sh8) & 255u);
+        int ba2 = (int)((s2 >> sh8) & 255u);
+        int bb0 = (int)((s0 >> sh8b) & 255u);
+        int bb1 = (int)((s1 >> sh8b) & 255u);
+        int bb2 = (int)((s2 >> sh8b) & 255u);
+        int sca = a < 4 ? (ba0 & 63) : ((ba2 & 15) | ((ba0 >> 6) << 4));
+        int mna = a < 4 ? (ba1 & 63) : ((ba2 >> 4) | ((ba1 >> 6) << 4));
+        int scb = (a + 1) < 4 ? (bb0 & 63) : ((bb2 & 15) | ((bb0 >> 6) << 4));
+        int mnb = (a + 1) < 4 ? (bb1 & 63) : ((bb2 >> 4) | ((bb1 >> 6) << 4));
+        unsigned int qw = LD32(W, bp + ` )
+    ( string_push_str o ? five `48` `16` )
+    ( string_push_str o ` + 4 * lane);
+` )
+    ? five { ( string_push_str o `        unsigned int hw = LD32(W, bp + 16 + p);
+` ) } {}
+    ( string_push_str o `        long long xi = x0 + blk * 256 + a * 32 + p;
+` )
+    ( string_push_str o ( string_data ( __lk_x4 `xa` `xi` ) ) )
+    ( string_push_str o ( string_data ( __lk_x4 `xb` `xi + 32` ) ) )
+    ( string_push_str o `        float qa0 = (float)((qw & 15u)` )
+    ? five { ( string_push_str o ` | (((hw >> a) & 1u) << 4)` ) } {}
+    ( string_push_str o `);
+        float qa1 = (float)(((qw >> 8) & 15u)` )
+    ? five { ( string_push_str o ` | (((hw >> (8 + a)) & 1u) << 4)` ) } {}
+    ( string_push_str o `);
+        float qa2 = (float)(((qw >> 16) & 15u)` )
+    ? five { ( string_push_str o ` | (((hw >> (16 + a)) & 1u) << 4)` ) } {}
+    ( string_push_str o `);
+        float qa3 = (float)(((qw >> 24) & 15u)` )
+    ? five { ( string_push_str o ` | (((hw >> (24 + a)) & 1u) << 4)` ) } {}
+    ( string_push_str o `);
+        float qb0 = (float)(((qw >> 4) & 15u)` )
+    ? five { ( string_push_str o ` | (((hw >> (a + 1)) & 1u) << 4)` ) } {}
+    ( string_push_str o `);
+        float qb1 = (float)(((qw >> 12) & 15u)` )
+    ? five { ( string_push_str o ` | (((hw >> (9 + a)) & 1u) << 4)` ) } {}
+    ( string_push_str o `);
+        float qb2 = (float)(((qw >> 20) & 15u)` )
+    ? five { ( string_push_str o ` | (((hw >> (17 + a)) & 1u) << 4)` ) } {}
+    ( string_push_str o `);
+        float qb3 = (float)(((qw >> 28) & 15u)` )
+    ? five { ( string_push_str o ` | (((hw >> (25 + a)) & 1u) << 4)` ) } {}
+    ( string_push_str o `);
+        float sa = qa0 * xa0 + qa1 * xa1 + qa2 * xa2 + qa3 * xa3;
+        float ma = xa0 + xa1 + xa2 + xa3;
+        float sb = qb0 * xb0 + qb1 * xb1 + qb2 * xb2 + qb3 * xb3;
+        float mb = xb0 + xb1 + xb2 + xb3;
+        acc += d * (float)sca * sa - dmin * (float)mna * ma + d * (float)scb * sb - dmin * (float)mnb * mb;
+    }` )
+    ^ ( __lk_warp ( string_data o ) )
+}
+
+// Q6_K: 210-byte super-blocks — 2-byte aligned only, so words are read as
+// two halves. Lane l: low-nibble bytes 4l..4l+3 lie in half n = l / 16 at
+// offset o = 4·(l % 16); o < 32 holds elements 128n + o.. (low nibbles) and
+// 128n + 64 + o.. (high), o ≥ 32 elements 128n + o.. and 128n + 64 + o..,
+// with their upper bits at shift 0/4 or 2/6 of qh[32n + o % 32 ..].
+@ __lk_mv_q6_k_w2 → String {
+    : ~ String o ( string_from `    long long nb = cols / 256;
+    long long w0 = woff + r * nb * 210;
+    int hn = (int)(lane >> 4);
+    int of = (int)((lane & 15) * 4);
+    int lq = of & 31;
+    int up = of >> 5;
+    for (long long blk = 0; blk < nb; blk++) {
+        long long bp = w0 + blk * 210;
+        float d = F16(LD16(W, bp + 208));
+        long long qo = bp + 64 * hn + of;
+        unsigned int qw = LD16(W, qo) | (LD16(W, qo + 2) << 16);
+        long long ho = bp + 128 + 32 * hn + lq;
+        unsigned int hw = LD16(W, ho) | (LD16(W, ho + 2) << 16);
+        int sh = 2 * up;
+        int is = 8 * hn + (lq >> 4) + 2 * up;
+        float sl = d * (float)(signed char)LD(W, bp + 192 + is);
+        float shh = d * (float)(signed char)LD(W, bp + 192 + is + 4);
+        long long xi = x0 + blk * 256 + 128 * hn + of;
+` )
+    ( string_push_str o ( string_data ( __lk_x4 `xa` `xi` ) ) )
+    ( string_push_str o ( string_data ( __lk_x4 `xb` `xi + 64` ) ) )
+    ( string_push_str o `        float la0 = (float)((int)((qw & 15u) | (((hw >> sh) & 3u) << 4)) - 32);
+        float la1 = (float)((int)(((qw >> 8) & 15u) | (((hw >> (8 + sh)) & 3u) << 4)) - 32);
+        float la2 = (float)((int)(((qw >> 16) & 15u) | (((hw >> (16 + sh)) & 3u) << 4)) - 32);
+        float la3 = (float)((int)(((qw >> 24) & 15u) | (((hw >> (24 + sh)) & 3u) << 4)) - 32);
+        float lb0 = (float)((int)(((qw >> 4) & 15u) | (((hw >> (4 + sh)) & 3u) << 4)) - 32);
+        float lb1 = (float)((int)(((qw >> 12) & 15u) | (((hw >> (12 + sh)) & 3u) << 4)) - 32);
+        float lb2 = (float)((int)(((qw >> 20) & 15u) | (((hw >> (20 + sh)) & 3u) << 4)) - 32);
+        float lb3 = (float)((int)(((qw >> 28) & 15u) | (((hw >> (28 + sh)) & 3u) << 4)) - 32);
+        acc += sl * (la0 * xa0 + la1 * xa1 + la2 * xa2 + la3 * xa3) + shh * (lb0 * xb0 + lb1 * xb1 + lb2 * xb2 + lb3 * xb3);
+    }` )
+    ^ ( __lk_warp ( string_data o ) )
+}
+
+// IQ4_XS: lane l reads quant word l — sub-block ib = l / 4, elements
+// j..j+3 (j = 4·(l % 4)) from the low nibbles and j+16.. from the high.
+@ __lk_mv_iq4_xs_w2 → String {
+    : ~ String o ( string_from `    long long nb = cols / 256;
+    long long w0 = woff + r * nb * 136;
+    int ib = (int)(lane >> 2);
+    int j = (int)((lane & 3) * 4);
+    for (long long blk = 0; blk < nb; blk++) {
+        long long bp = w0 + blk * 136;
+        unsigned int dh = LD32(W, bp);
+        unsigned int sl4 = LD32(W, bp + 4);
+        float d = F16(dh & 65535u);
+        int shi = (int)(dh >> 16);
+        int ls = (int)((sl4 >> (8 * (ib >> 1) + 4 * (ib & 1))) & 15u) | (((shi >> (2 * ib)) & 3) << 4);
+        float dl = d * (float)(ls - 32);
+        unsigned int qw = LD32(W, bp + 8 + 4 * lane);
+        long long xi = x0 + blk * 256 + ib * 32 + j;
+` )
+    ( string_push_str o ( string_data ( __lk_x4 `xa` `xi` ) ) )
+    ( string_push_str o ( string_data ( __lk_x4 `xb` `xi + 16` ) ) )
+    ( string_push_str o `        float sa = ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `qw & 15u` ) ) ) ( string_push_str o ` * xa0 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 8) & 15u` ) ) ) ( string_push_str o ` * xa1 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 16) & 15u` ) ) ) ( string_push_str o ` * xa2 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 24) & 15u` ) ) ) ( string_push_str o ` * xa3;
+        float sb = ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 4) & 15u` ) ) ) ( string_push_str o ` * xb0 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 12) & 15u` ) ) ) ( string_push_str o ` * xb1 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 20) & 15u` ) ) ) ( string_push_str o ` * xb2 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 28) & 15u` ) ) ) ( string_push_str o ` * xb3;
+        acc += dl * (sa + sb);
+    }` )
+    ^ ( __lk_warp ( string_data o ) )
+}
+
+// IQ4_NL, a lane a block: its 16 quant bytes as eight 16-bit loads (the
+// 18-byte blocks are only 2-byte aligned), its 32 x values as float4s —
+// one warp step reads 32 consecutive blocks.
+@ __lk_mv_iq4_nl_w2 → String {
+    : ~ String o ( string_from `    long long nb = cols / 32;
+    long long w0 = woff + r * nb * 18;
+    for (long long blk = lane; blk < nb; blk += 32) {
+        long long bp = w0 + blk * 18;
+        float d = F16(LD16(W, bp));
+        long long xb = x0 + blk * 32;
+        float sum = 0.0f;
+        for (int h = 0; h < 4; h++) {
+            unsigned int qw = LD16(W, bp + 2 + 4 * h) | (LD16(W, bp + 4 + 4 * h) << 16);
+` )
+    ( string_push_str o ( string_data ( __lk_x4 `xa` `xb + 4 * h` ) ) )
+    ( string_push_str o ( string_data ( __lk_x4 `xc` `xb + 16 + 4 * h` ) ) )
+    ( string_push_str o `            sum += ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `qw & 15u` ) ) ) ( string_push_str o ` * xa0 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 8) & 15u` ) ) ) ( string_push_str o ` * xa1 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 16) & 15u` ) ) ) ( string_push_str o ` * xa2 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 24) & 15u` ) ) ) ( string_push_str o ` * xa3 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 4) & 15u` ) ) ) ( string_push_str o ` * xc0 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 12) & 15u` ) ) ) ( string_push_str o ` * xc1 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 20) & 15u` ) ) ) ( string_push_str o ` * xc2 + ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `(qw >> 28) & 15u` ) ) ) ( string_push_str o ` * xc3;
+        }
+        acc += d * sum;
+    }` )
+    ^ ( __lk_warp ( string_data o ) )
+}
+
+// ── batched word-wide matvecs (prefill chunks, verification) ────────
+//
+// A warp takes one row and `nb` positions: it dequantises its lane's eight
+// weights of a block ONCE — w0..w3 at x offset `xa`, w4..w7 at `xb` — and
+// multiplies them into each position's x, so a block of weights is read
+// once for nb positions (the forms above read it once per position).
+// Batches past nb take several warps a row; they are adjacent (position
+// group fastest), so a row's later groups find its weights in L2. `wdeq`
+// may use `bp` (the block) and the lane setup in `pre`.
+@ __lk_bt i nb i blk i bs s pre s xa s xb s wdeq → String {
+    : ~ String o ( string_from `long long warp = gid >> 5;
+long long lane = gid & 31;
+long long ng = (batch + ` )
+    ( string_push_int o - nb 1 ) ( string_push_str o `) / ` ) ( string_push_int o nb ) ( string_push_str o `;
+long long r = warp / ng;
+long long b0 = (warp % ng) * ` ) ( string_push_int o nb ) ( string_push_str o `;
+bool live = warp < rows * ng;
+long long rr = live ? r : 0;
+long long nblk = cols / ` ) ( string_push_int o blk ) ( string_push_str o `;
+long long w0 = woff + rr * nblk * ` ) ( string_push_int o bs ) ( string_push_str o `;
+` )
+    : ~ i k 0
+    ~ < k nb {
+        ( string_push_str o `float acc` ) ( string_push_int o k ) ( string_push_str o ` = 0.0f;
+long long xr` ) ( string_push_int o k ) ( string_push_str o ` = xoff + (b0 + ` ) ( string_push_int o k )
+        ( string_push_str o ` < batch ? b0 + ` ) ( string_push_int o k ) ( string_push_str o ` : batch - 1) * cols;
+` )
+        = k + k 1
+    }
+    ( string_push_str o pre )
+    ( string_push_str o `for (long long blkk = 0; blkk < nblk; blkk++) {
+    long long bp = w0 + blkk * ` ) ( string_push_int o bs ) ( string_push_str o `;
+    long long xa = ` ) ( string_push_str o xa ) ( string_push_str o `;
+    long long xb = ` ) ( string_push_str o xb ) ( string_push_str o `;
+` )
+    ( string_push_str o wdeq )
+    = k 0
+    ~ < k nb {
+        : String ks ( string_new )
+        ( string_push_int ks k )
+        : s kk ( string_data ks )
+        ( string_push_str o `    {
+        float a0; float a1; float a2; float a3; float c0; float c1; float c2; float c3;
+        LD4(x, xr` ) ( string_push_str o kk ) ( string_push_str o ` + xa, a0, a1, a2, a3);
+        LD4(x, xr` ) ( string_push_str o kk ) ( string_push_str o ` + xb, c0, c1, c2, c3);
+        acc` ) ( string_push_str o kk ) ( string_push_str o ` += w0 * a0 + w1 * a1 + w2 * a2 + w3 * a3 + w4 * c0 + w5 * c1 + w6 * c2 + w7 * c3;
+    }
+` )
+        = k + k 1
+    }
+    ( string_push_str o `}
+` )
+    = k 0
+    ~ < k nb {
+        ( string_push_str o `for (int off = 16; off > 0; off >>= 1) { acc` ) ( string_push_int o k ) ( string_push_str o ` += SHFL_DOWN(acc` ) ( string_push_int o k ) ( string_push_str o `, off); }
+` )
+        = k + k 1
+    }
+    ( string_push_str o `if (live && lane == 0) {
+` )
+    = k 0
+    ~ < k nb {
+        ( string_push_str o `    if (b0 + ` ) ( string_push_int o k ) ( string_push_str o ` < batch) { ST(y, yoff + (b0 + ` ) ( string_push_int o k ) ( string_push_str o `) * rows + r, acc` ) ( string_push_int o k ) ( string_push_str o `); }
+` )
+        = k + k 1
+    }
+    ( string_push_str o `}` )
+    ^ o
+}
+
+// Q4_K / Q5_K: the lane's eight weights, d·sc·q − dmin·m.
+@ __lk_bt_qk b five i nb → String {
+    : ~ String w ( string_from `    unsigned int dm = LD32(W, bp);
+    unsigned int s0 = LD32(W, bp + 4);
+    unsigned int s1 = LD32(W, bp + 8);
+    unsigned int s2 = LD32(W, bp + 12);
+    unsigned int qw = LD32(W, bp + ` )
+    ( string_push_str w ? five `48` `16` )
+    ( string_push_str w ` + 4 * lane);
+` )
+    ? five { ( string_push_str w `    unsigned int hw = LD32(W, bp + 16 + p);
+` ) } {}
+    ( string_push_str w `    float d = F16(dm & 65535u);
+    float dmin = F16(dm >> 16);
+    int ba0 = (int)((s0 >> sh8) & 255u);
+    int ba1 = (int)((s1 >> sh8) & 255u);
+    int ba2 = (int)((s2 >> sh8) & 255u);
+    int bb0 = (int)((s0 >> sh8b) & 255u);
+    int bb1 = (int)((s1 >> sh8b) & 255u);
+    int bb2 = (int)((s2 >> sh8b) & 255u);
+    float da = d * (float)(a < 4 ? (ba0 & 63) : ((ba2 & 15) | ((ba0 >> 6) << 4)));
+    float ma = dmin * (float)(a < 4 ? (ba1 & 63) : ((ba2 >> 4) | ((ba1 >> 6) << 4)));
+    float db = d * (float)(a < 3 ? (bb0 & 63) : ((bb2 & 15) | ((bb0 >> 6) << 4)));
+    float mb = dmin * (float)(a < 3 ? (bb1 & 63) : ((bb2 >> 4) | ((bb1 >> 6) << 4)));
+` )
+    : s h0 ? five ` | (((hw >> a) & 1u) << 4)` ``
+    : s h1 ? five ` | (((hw >> (8 + a)) & 1u) << 4)` ``
+    : s h2 ? five ` | (((hw >> (16 + a)) & 1u) << 4)` ``
+    : s h3 ? five ` | (((hw >> (24 + a)) & 1u) << 4)` ``
+    : s g0 ? five ` | (((hw >> (a + 1)) & 1u) << 4)` ``
+    : s g1 ? five ` | (((hw >> (9 + a)) & 1u) << 4)` ``
+    : s g2 ? five ` | (((hw >> (17 + a)) & 1u) << 4)` ``
+    : s g3 ? five ` | (((hw >> (25 + a)) & 1u) << 4)` ``
+    ( string_push_str w `    float w0 = da * (float)((qw & 15u)` ) ( string_push_str w h0 ) ( string_push_str w `) - ma;
+    float w1 = da * (float)(((qw >> 8) & 15u)` ) ( string_push_str w h1 ) ( string_push_str w `) - ma;
+    float w2 = da * (float)(((qw >> 16) & 15u)` ) ( string_push_str w h2 ) ( string_push_str w `) - ma;
+    float w3 = da * (float)(((qw >> 24) & 15u)` ) ( string_push_str w h3 ) ( string_push_str w `) - ma;
+    float w4 = db * (float)(((qw >> 4) & 15u)` ) ( string_push_str w g0 ) ( string_push_str w `) - mb;
+    float w5 = db * (float)(((qw >> 12) & 15u)` ) ( string_push_str w g1 ) ( string_push_str w `) - mb;
+    float w6 = db * (float)(((qw >> 20) & 15u)` ) ( string_push_str w g2 ) ( string_push_str w `) - mb;
+    float w7 = db * (float)(((qw >> 28) & 15u)` ) ( string_push_str w g3 ) ( string_push_str w `) - mb;
+` )
+    ^ ( __lk_bt nb 256 ? five 176 144 `int jg = (int)(lane >> 3);
+int p = (int)((lane & 7) * 4);
+int a = 2 * jg;
+int sh8 = 8 * (a & 3);
+int sh8b = 8 * ((a + 1) & 3);
+` `blkk * 256 + a * 32 + p` `blkk * 256 + a * 32 + 32 + p` ( string_data w ) )
+}
+
+@ __lk_bt_q6k i nb → String {
+    ^ ( __lk_bt nb 256 210 `int hn = (int)(lane >> 4);
+int of = (int)((lane & 15) * 4);
+int lq = of & 31;
+int up = of >> 5;
+int sh = 2 * up;
+int is = 8 * hn + (lq >> 4) + 2 * up;
+` `blkk * 256 + 128 * hn + of` `blkk * 256 + 128 * hn + of + 64` `    long long qo = bp + 64 * hn + of;
+    unsigned int qw = LD16(W, qo) | (LD16(W, qo + 2) << 16);
+    long long ho = bp + 128 + 32 * hn + lq;
+    unsigned int hw = LD16(W, ho) | (LD16(W, ho + 2) << 16);
+    float d = F16(LD16(W, bp + 208));
+    float sl = d * (float)(signed char)LD(W, bp + 192 + is);
+    float shh = d * (float)(signed char)LD(W, bp + 192 + is + 4);
+    float w0 = sl * (float)((int)((qw & 15u) | (((hw >> sh) & 3u) << 4)) - 32);
+    float w1 = sl * (float)((int)(((qw >> 8) & 15u) | (((hw >> (8 + sh)) & 3u) << 4)) - 32);
+    float w2 = sl * (float)((int)(((qw >> 16) & 15u) | (((hw >> (16 + sh)) & 3u) << 4)) - 32);
+    float w3 = sl * (float)((int)(((qw >> 24) & 15u) | (((hw >> (24 + sh)) & 3u) << 4)) - 32);
+    float w4 = shh * (float)((int)(((qw >> 4) & 15u) | (((hw >> (4 + sh)) & 3u) << 4)) - 32);
+    float w5 = shh * (float)((int)(((qw >> 12) & 15u) | (((hw >> (12 + sh)) & 3u) << 4)) - 32);
+    float w6 = shh * (float)((int)(((qw >> 20) & 15u) | (((hw >> (20 + sh)) & 3u) << 4)) - 32);
+    float w7 = shh * (float)((int)(((qw >> 28) & 15u) | (((hw >> (28 + sh)) & 3u) << 4)) - 32);
+` )
+}
+
+@ __lk_bt_iq4xs i nb → String {
+    : ~ String w ( string_from `    unsigned int dh = LD32(W, bp);
+    unsigned int sl4 = LD32(W, bp + 4);
+    unsigned int qw = LD32(W, bp + 8 + 4 * lane);
+    int shi = (int)(dh >> 16);
+    int ls = (int)((sl4 >> (8 * (ib >> 1) + 4 * (ib & 1))) & 15u) | (((shi >> (2 * ib)) & 3) << 4);
+    float dl = F16(dh & 65535u) * (float)(ls - 32);
+` )
+    ( string_push_str w `    float w0 = dl * ` ) ( string_push_str w ( string_data ( __lk_iq4 `qw & 15u` ) ) )
+    ( string_push_str w `;
+    float w1 = dl * ` ) ( string_push_str w ( string_data ( __lk_iq4 `(qw >> 8) & 15u` ) ) )
+    ( string_push_str w `;
+    float w2 = dl * ` ) ( string_push_str w ( string_data ( __lk_iq4 `(qw >> 16) & 15u` ) ) )
+    ( string_push_str w `;
+    float w3 = dl * ` ) ( string_push_str w ( string_data ( __lk_iq4 `(qw >> 24) & 15u` ) ) )
+    ( string_push_str w `;
+    float w4 = dl * ` ) ( string_push_str w ( string_data ( __lk_iq4 `(qw >> 4) & 15u` ) ) )
+    ( string_push_str w `;
+    float w5 = dl * ` ) ( string_push_str w ( string_data ( __lk_iq4 `(qw >> 12) & 15u` ) ) )
+    ( string_push_str w `;
+    float w6 = dl * ` ) ( string_push_str w ( string_data ( __lk_iq4 `(qw >> 20) & 15u` ) ) )
+    ( string_push_str w `;
+    float w7 = dl * ` ) ( string_push_str w ( string_data ( __lk_iq4 `(qw >> 28) & 15u` ) ) )
+    ( string_push_str w `;
+` )
+    ^ ( __lk_bt nb 256 136 `int ib = (int)(lane >> 2);
+int j = (int)((lane & 3) * 4);
+` `blkk * 256 + ib * 32 + j` `blkk * 256 + ib * 32 + j + 16` ( string_data w ) )
+}
+
+// ── tensor-core GEMM (prefill) ──────────────────────────────────────
+//
+// y[pos][row] = Σ_k W[row][k]·x[pos][k] for a chunk of positions, on the
+// tensor cores (MMA16816: f16 in, f32 accumulate). A block of 256 threads
+// takes 128 weight rows × 64 positions; per step of 32 k (one K-quant
+// sub-block) every thread dequantises 16 weights (row tid/2, half tid%2 of
+// the sub-block) and two words of x into shared memory, as f16 pairs packed
+// the way the MMA fragments take them, then each of the eight warps — 4
+// along the rows, 2 along the positions — runs 2 × 4 MMA tiles twice, with
+// one 64-bit shared load per fragment pair (rows 12 words apart: no bank
+// conflicts). `dq` writes v0..v15 for row `drow`'s block at `bp`,
+// sub-block `sb`, half `dhf`.
+@ __lk_gemm i bs i blkel s dq → String {
+    : ~ String o ( string_from `SHARED_L(ws, 1536);
+SHARED_L(xs, 768);
+long long nbm = (rows + 127) / 128;
+long long bm = bid % nbm;
+long long bn = bid / nbm;
+long long row0 = bm * 128;
+long long pos0 = bn * 64;
+int warp = (int)(tid >> 5);
+int lane = (int)(tid & 31);
+int g = lane >> 2;
+int t4 = lane & 3;
+int wm = warp >> 1;
+int wn = warp & 1;
+int drow = (int)(tid >> 1);
+int dhf = (int)(tid & 1);
+long long grow = row0 + drow < rows ? row0 + drow : rows - 1;
+long long nblk = cols / ` )
+    ( string_push_int o blkel )
+    ( string_push_str o `;
+long long rbase = woff + grow * nblk * ` )
+    ( string_push_int o bs )
+    ( string_push_str o `;
+int xp = (int)(tid >> 2);
+int xw = (int)(tid & 3);
+long long gpos = pos0 + xp;
+bool xlive = gpos < batch;
+long long xrow = xoff + (xlive ? gpos : 0) * cols;
+` )
+    : ~ i q 0
+    ~ < q 32 { ( string_push_str o `float c` ) ( string_push_int o q ) ( string_push_str o ` = 0.0f;
+` ) = q + q 1 }
+    ( string_push_str o `for (long long kk = 0; kk < cols; kk += 32) {
+    long long blk = kk / ` )
+    ( string_push_int o blkel )
+    ( string_push_str o `;
+    int sb = (int)((kk >> 5) & 7);
+    long long bp = rbase + blk * ` )
+    ( string_push_int o bs )
+    ( string_push_str o `;
+` )
+    ( string_push_str o dq )
+    // word t of a 16-k chunk holds k = 2t, 2t+1, 2t+8, 2t+9 — one 64-bit
+    // load is a fragment's (k, k+1) and (k+8, k+9) registers
+    ( string_push_str o `    int wo = drow * 12 + 4 * dhf;
+    ST(ws, wo, (long long)HPACK2(v0, v1) | ((long long)HPACK2(v8, v9) << 32));
+    ST(ws, wo + 1, (long long)HPACK2(v2, v3) | ((long long)HPACK2(v10, v11) << 32));
+    ST(ws, wo + 2, (long long)HPACK2(v4, v5) | ((long long)HPACK2(v12, v13) << 32));
+    ST(ws, wo + 3, (long long)HPACK2(v6, v7) | ((long long)HPACK2(v14, v15) << 32));
+    for (int ch = 0; ch < 2; ch++) {
+        float y0 = 0.0f; float y1 = 0.0f; float y2 = 0.0f; float y3 = 0.0f;
+        if (xlive) {
+            long long xi = xrow + kk + 16 * ch + 2 * xw;
+            y0 = LD(x, xi); y1 = LD(x, xi + 1); y2 = LD(x, xi + 8); y3 = LD(x, xi + 9);
+        }
+        ST(xs, xp * 12 + 4 * ch + xw, (long long)HPACK2(y0, y1) | ((long long)HPACK2(y2, y3) << 32));
+    }
+    SYNC();
+` )
+    : ~ i ks 0
+    ~ < ks 2 {
+        ( string_push_str o `    {
+` )
+        : ~ i mt 0
+        ~ < mt 2 {
+            ( string_push_str o `    long long la` ) ( string_push_int o mt ) ( string_push_str o ` = LD(ws, (wm * 32 + ` ) ( string_push_int o * mt 16 ) ( string_push_str o ` + g) * 12 + ` ) ( string_push_int o * ks 4 ) ( string_push_str o ` + t4);
+    long long lb` ) ( string_push_int o mt ) ( string_push_str o ` = LD(ws, (wm * 32 + ` ) ( string_push_int o + * mt 16 8 ) ( string_push_str o ` + g) * 12 + ` ) ( string_push_int o * ks 4 ) ( string_push_str o ` + t4);
+` )
+            = mt + mt 1
+        }
+        : ~ i nt 0
+        ~ < nt 4 {
+            ( string_push_str o `    {
+    long long lx = LD(xs, (wn * 32 + ` ) ( string_push_int o * nt 8 ) ( string_push_str o ` + g) * 12 + ` ) ( string_push_int o * ks 4 ) ( string_push_str o ` + t4);
+` )
+            = mt 0
+            ~ < mt 2 {
+                : i cb * 4 + * mt 4 nt
+                ( string_push_str o `    MMA16816(la` ) ( string_push_int o mt ) ( string_push_str o ` & 4294967295LL, lb` ) ( string_push_int o mt ) ( string_push_str o ` & 4294967295LL, la` ) ( string_push_int o mt ) ( string_push_str o ` >> 32, lb` ) ( string_push_int o mt )
+                ( string_push_str o ` >> 32, lx & 4294967295LL, lx >> 32, c` ) ( string_push_int o cb ) ( string_push_str o `, c` ) ( string_push_int o + cb 1 ) ( string_push_str o `, c` ) ( string_push_int o + cb 2 ) ( string_push_str o `, c` ) ( string_push_int o + cb 3 ) ( string_push_str o `);
+` )
+                = mt + mt 1
+            }
+            ( string_push_str o `    }
+` )
+            = nt + nt 1
+        }
+        ( string_push_str o `    }
+` )
+        = ks + ks 1
+    }
+    ( string_push_str o `    SYNC();
+}
+` )
+    // the stores: c[(mt·4 + nt)·4 + q] is row wm·32 + mt·16 + g (+8 for q ≥ 2),
+    // position wn·32 + nt·8 + 2·t4 (+1 for odd q)
+    : ~ i mt2 0
+    ~ < mt2 2 {
+        : ~ i nt2 0
+        ~ < nt2 4 {
+            : ~ i qq 0
+            ~ < qq 4 {
+                : i cb2 + * 4 + * mt2 4 nt2 qq
+                ( string_push_str o `{
+    long long rr = row0 + wm * 32 + ` ) ( string_push_int o + * mt2 16 ? >= qq 2 8 0 ) ( string_push_str o ` + g;
+    long long pp = pos0 + wn * 32 + ` ) ( string_push_int o + * nt2 8 % qq 2 ) ( string_push_str o ` + 2 * t4;
+    if (rr < rows && pp < batch) { ST(y, yoff + pp * rows + rr, c` ) ( string_push_int o cb2 ) ( string_push_str o `); }
+}
+` )
+                = qq + qq 1
+            }
+            = nt2 + nt2 1
+        }
+        = mt2 + mt2 1
+    }
+    ^ o
+}
+
+// IQ4_NL: a 32-element block is the k step; its 16 quant bytes as halves
+// (the 18-byte blocks are 2-byte aligned), low nibbles for half 0.
+@ __lk_gemm_dq_iq4nl → String {
+    : ~ String o ( string_from `    float dsc = F16(LD16(W, bp));
+    int nsh = 4 * dhf;
+` )
+    : ~ i w 0
+    ~ < w 4 {
+        ( string_push_str o `    unsigned int q` ) ( string_push_int o w ) ( string_push_str o ` = (LD16(W, bp + ` ) ( string_push_int o + 2 * w 4 ) ( string_push_str o `) | (LD16(W, bp + ` ) ( string_push_int o + 4 * w 4 ) ( string_push_str o `) << 16)) >> nsh;
+` )
+        = w + w 1
+    }
+    : ~ i e 0
+    ~ < e 16 {
+        : String ex ( string_from `(q` )
+        ( string_push_int ex / e 4 ) ( string_push_str ex ` >> ` ) ( string_push_int ex * 8 % e 4 ) ( string_push_str ex `) & 15u` )
+        ( string_push_str o `    float v` ) ( string_push_int o e ) ( string_push_str o ` = dsc * ` ) ( string_push_str o ( string_data ( __lk_iq4 ( string_data ex ) ) ) ) ( string_push_str o `;
+` )
+        = e + e 1
+    }
+    ^ o
+}
+
+// Q8_0 in the split row layout: the row's scales, then its quants.
+@ __lk_gemm_dq_q8 → String {
+    : ~ String o ( string_from `    float dsc = F16(LD16(W, rbase + 2 * blk));
+    long long qo = rbase + 2 * nblk + 32 * blk + 16 * dhf;
+` )
+    : ~ i w 0
+    ~ < w 4 {
+        ( string_push_str o `    unsigned int q` ) ( string_push_int o w ) ( string_push_str o ` = LD32(W, qo + ` ) ( string_push_int o * w 4 ) ( string_push_str o `);
+` )
+        = w + w 1
+    }
+    : ~ i e 0
+    ~ < e 16 {
+        ( string_push_str o `    float v` ) ( string_push_int o e ) ( string_push_str o ` = dsc * (float)(signed char)((q` ) ( string_push_int o / e 4 ) ( string_push_str o ` >> ` ) ( string_push_int o * 8 % e 4 ) ( string_push_str o `) & 255u);
+` )
+        = e + e 1
+    }
+    ^ o
+}
+
+// Q3_K: sub-block sb is elements 32·sb + k of half n = sb / 4, its 2-bit
+// quants at shift 2·(sb % 4) of quant bytes 32n + k, the mask bit
+// 4n + sb % 4 of mask byte k, scale 8n + 2·(sb % 4) + k / 16.
+@ __lk_gemm_dq_q3k → String {
+    : ~ String o ( string_from `    int n3 = sb >> 2;
+    int j3 = sb & 3;
+    long long sc = bp + 96;
+    int is = 8 * n3 + 2 * j3 + dhf;
+    int lo = is < 8 ? ((int)LD(W, sc + is) & 15) : ((int)LD(W, sc + is - 8) >> 4);
+    int hi = ((int)LD(W, sc + 8 + (is & 3)) >> (2 * (is >> 2))) & 3;
+    float dsc = F16(LD16(W, bp + 108)) * (float)((lo | (hi << 4)) - 32);
+    long long qo = bp + 32 + 32 * n3 + 16 * dhf;
+    long long mo = bp + 16 * dhf;
+    int qsh = 2 * j3;
+    int msh = 4 * n3 + j3;
+` )
+    : ~ i w 0
+    ~ < w 4 {
+        ( string_push_str o `    unsigned int q` ) ( string_push_int o w ) ( string_push_str o ` = (LD16(W, qo + ` ) ( string_push_int o * w 4 ) ( string_push_str o `) | (LD16(W, qo + ` ) ( string_push_int o + * w 4 2 ) ( string_push_str o `) << 16)) >> qsh;
+    unsigned int m` ) ( string_push_int o w ) ( string_push_str o ` = (LD16(W, mo + ` ) ( string_push_int o * w 4 ) ( string_push_str o `) | (LD16(W, mo + ` ) ( string_push_int o + * w 4 2 ) ( string_push_str o `) << 16)) >> msh;
+` )
+        = w + w 1
+    }
+    : ~ i e 0
+    ~ < e 16 {
+        : i wi / e 4
+        : i bi * 8 % e 4
+        ( string_push_str o `    float v` ) ( string_push_int o e ) ( string_push_str o ` = dsc * (float)((int)((q` ) ( string_push_int o wi ) ( string_push_str o ` >> ` ) ( string_push_int o bi ) ( string_push_str o `) & 3u) - (((m` ) ( string_push_int o wi ) ( string_push_str o ` >> ` ) ( string_push_int o bi ) ( string_push_str o `) & 1u) != 0u ? 0 : 4));
+` )
+        = e + e 1
+    }
+    ^ o
+}
+
+// The 16 weights of each format's sub-block half, as v0..v15.
+@ __lk_gemm_dq_qk b five → String {
+    : ~ String o ( string_from `    unsigned int dm = LD32(W, bp);
+    float d = F16(dm & 65535u);
+    float dmin = F16(dm >> 16);
+    unsigned int s0 = LD32(W, bp + 4);
+    unsigned int s1 = LD32(W, bp + 8);
+    unsigned int s2 = LD32(W, bp + 12);
+    int sh8 = 8 * (sb & 3);
+    int b0x = (int)((s0 >> sh8) & 255u);
+    int b1x = (int)((s1 >> sh8) & 255u);
+    int b2x = (int)((s2 >> sh8) & 255u);
+    float dsc = d * (float)(sb < 4 ? (b0x & 63) : ((b2x & 15) | ((b0x >> 6) << 4)));
+    float dmn = dmin * (float)(sb < 4 ? (b1x & 63) : ((b2x >> 4) | ((b1x >> 6) << 4)));
+    long long qo = bp + ` )
+    ( string_push_str o ? five `48` `16` )
+    ( string_push_str o ` + 32 * (sb >> 1) + 16 * dhf;
+    int nsh = 4 * (sb & 1);
+` )
+    : ~ i w 0
+    ~ < w 4 {
+        ( string_push_str o `    unsigned int q` ) ( string_push_int o w ) ( string_push_str o ` = LD32(W, qo + ` ) ( string_push_int o * w 4 ) ( string_push_str o `) >> nsh;
+` )
+        ? five { ( string_push_str o `    unsigned int h` ) ( string_push_int o w ) ( string_push_str o ` = LD32(W, bp + 16 + 16 * dhf + ` ) ( string_push_int o * w 4 ) ( string_push_str o `) >> sb;
+` ) } {}
+        = w + w 1
+    }
+    : ~ i e 0
+    ~ < e 16 {
+        : i wi / e 4
+        : i bi * 8 % e 4
+        ( string_push_str o `    float v` ) ( string_push_int o e ) ( string_push_str o ` = dsc * (float)(((q` ) ( string_push_int o wi ) ( string_push_str o ` >> ` ) ( string_push_int o bi ) ( string_push_str o `) & 15u)` )
+        ? five { ( string_push_str o ` | (((h` ) ( string_push_int o wi ) ( string_push_str o ` >> ` ) ( string_push_int o bi ) ( string_push_str o `) & 1u) << 4)` ) } {}
+        ( string_push_str o `) - dmn;
+` )
+        = e + e 1
+    }
+    ^ o
+}
+
+@ __lk_gemm_dq_q6k → String {
+    : ~ String o ( string_from `    int hn6 = sb >> 2;
+    int grp = sb & 3;
+    float d6 = F16(LD16(W, bp + 208));
+    float dsc = d6 * (float)(signed char)LD(W, bp + 192 + 8 * hn6 + dhf + 2 * grp);
+    long long qo = bp + 64 * hn6 + 32 * (grp & 1) + 16 * dhf;
+    long long ho = bp + 128 + 32 * hn6 + 16 * dhf;
+    int nsh = 4 * (grp >> 1);
+    int hsh = 2 * grp;
+` )
+    : ~ i w 0
+    ~ < w 4 {
+        ( string_push_str o `    unsigned int q` ) ( string_push_int o w ) ( string_push_str o ` = (LD16(W, qo + ` ) ( string_push_int o * w 4 ) ( string_push_str o `) | (LD16(W, qo + ` ) ( string_push_int o + * w 4 2 ) ( string_push_str o `) << 16)) >> nsh;
+    unsigned int h` ) ( string_push_int o w ) ( string_push_str o ` = (LD16(W, ho + ` ) ( string_push_int o * w 4 ) ( string_push_str o `) | (LD16(W, ho + ` ) ( string_push_int o + * w 4 2 ) ( string_push_str o `) << 16)) >> hsh;
+` )
+        = w + w 1
+    }
+    : ~ i e 0
+    ~ < e 16 {
+        : i wi / e 4
+        : i bi * 8 % e 4
+        ( string_push_str o `    float v` ) ( string_push_int o e ) ( string_push_str o ` = dsc * (float)((int)(((q` ) ( string_push_int o wi ) ( string_push_str o ` >> ` ) ( string_push_int o bi ) ( string_push_str o `) & 15u) | (((h` ) ( string_push_int o wi ) ( string_push_str o ` >> ` ) ( string_push_int o bi ) ( string_push_str o `) & 3u) << 4)) - 32);
+` )
+        = e + e 1
+    }
+    ^ o
+}
+
+@ __lk_gemm_dq_iq4xs → String {
+    : ~ String o ( string_from `    unsigned int dh = LD32(W, bp);
+    unsigned int sl4 = LD32(W, bp + 4);
+    int shi = (int)(dh >> 16);
+    int ls = (int)((sl4 >> (8 * (sb >> 1) + 4 * (sb & 1))) & 15u) | (((shi >> (2 * sb)) & 3) << 4);
+    float dsc = F16(dh & 65535u) * (float)(ls - 32);
+    long long qo = bp + 8 + 16 * sb;
+    int nsh = 4 * dhf;
+` )
+    : ~ i w 0
+    ~ < w 4 {
+        ( string_push_str o `    unsigned int q` ) ( string_push_int o w ) ( string_push_str o ` = LD32(W, qo + ` ) ( string_push_int o * w 4 ) ( string_push_str o `) >> nsh;
+` )
+        = w + w 1
+    }
+    : ~ i e 0
+    ~ < e 16 {
+        : String ex ( string_from `(q` )
+        ( string_push_int ex / e 4 ) ( string_push_str ex ` >> ` ) ( string_push_int ex * 8 % e 4 ) ( string_push_str ex `) & 15u` )
+        ( string_push_str o `    float v` ) ( string_push_int o e ) ( string_push_str o ` = dsc * ` ) ( string_push_str o ( string_data ( __lk_iq4 ( string_data ex ) ) ) ) ( string_push_str o `;
+` )
+        = e + e 1
+    }
+    ^ o
+}
+
 // ── EXL3 (exllamav3's trellis quantisation) ─────────────────────────
 //
 // An EXL3 linear (in k, out n) is W = diag(suh) · H · Ŵ · H · diag(svh): Ŵ
@@ -1104,6 +1828,12 @@ if (gid < n) {
     ^ ok
 }
 
+// Positions from which a chunk takes the tensor-core GEMM (below it, the
+// batched matvecs). A variable so a test can run the GEMM at any batch.
+: ~ i g_lk_gemm_min 9
+
+@ lk_set_gemm_min i n → v { = g_lk_gemm_min n }
+
 // The matvec dispatch: `w.gt` is the ggml type of W. F when the type has
 // no device kernel (the caller then falls back — correctness first).
 // `warp` = the CUDA warp shapes; without it, the portable kernels.
@@ -1155,6 +1885,34 @@ if (gid < n) {
             ^ ( __lk_rec kit c `nl_mv_q8_0` ( string_data ( __lk_mv_q8_0 ) ) ( gk_grid * rows batch 64 ) 64 plan )
         } {}
     } {}
+    // a prefill chunk: the tensor-core GEMM (CUDA)
+    ? & & & & warp >= batch g_lk_gemm_min == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
+        : i ggrid * / + rows 127 128 / + batch 63 64
+        ? == which 10 { ^ ( __lk_rec kit c `nl_gemm_iq4_nl` ( string_data ( __lk_gemm 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 2 { ^ ( __lk_rec kit c `nl_gemm_q8_0` ( string_data ( __lk_gemm 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 9 { ^ ( __lk_rec kit c `nl_gemm_q3_k` ( string_data ( __lk_gemm 110 256 ( string_data ( __lk_gemm_dq_q3k ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 3 { ^ ( __lk_rec kit c `nl_gemm_q4_k` ( string_data ( __lk_gemm 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 8 { ^ ( __lk_rec kit c `nl_gemm_q5_k` ( string_data ( __lk_gemm 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 4 { ^ ( __lk_rec kit c `nl_gemm_q6_k` ( string_data ( __lk_gemm 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) ) ggrid 256 plan ) } {}
+        ^ ( __lk_rec kit c `nl_gemm_iq4_xs` ( string_data ( __lk_gemm 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) ) ggrid 256 plan )
+    } {}
+    // several positions: the batched word-wide forms (CUDA), up to 8
+    // positions a warp
+    ? & & & warp > batch 1 == % xoff 4 0 | | | == which 3 == which 8 == which 4 == which 11 {
+        : i nbt ? > batch 8 8 batch
+        : i ngr / + batch - nbt 1 nbt
+        : i wgb ( gk_grid * * rows ngr 32 128 )
+        : String bn ( string_from ? == which 3 `nl_bt_q4_k_` ? == which 8 `nl_bt_q5_k_` ? == which 4 `nl_bt_q6_k_` `nl_bt_iq4_xs_` )
+        ( string_push_int bn nbt )
+        ? == which 3 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk F nbt ) ) wgb 128 plan ) } {}
+        ? == which 8 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk T nbt ) ) wgb 128 plan ) } {}
+        ? == which 4 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q6k nbt ) ) wgb 128 plan ) } {}
+        ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4xs nbt ) ) wgb 128 plan )
+    } {}
+    // q8_0, a few rows: a block a row (CUDA)
+    ? & & & warp == which 2 < rows 2048 == % xoff 4 0 {
+        ^ ( __lk_rec kit c `nl_mv_q8_0_bk` ( __lk_mv_q8_0_bk ) * rows batch 256 plan )
+    } {}
     // warp-per-row variants (CUDA): every type but f16
     ? & warp != which 5 {
         // 128 threads = 4 warps per block, one row each
@@ -1162,13 +1920,19 @@ if (gid < n) {
         ? == which 0 { ^ ( __lk_rec kit c `nl_mv_f32_w` ( string_data ( __lk_mv_f32_w ) ) wg 128 plan ) } {}
         ? == which 1 { ^ ( __lk_rec kit c `nl_mv_q4_0_w` ( string_data ( __lk_mv_q4_0_w ) ) wg 128 plan ) } {}
         ? == which 2 { ^ ( __lk_rec kit c `nl_mv_q8_0_w` ( string_data ( __lk_mv_q8_0_w ) ) wg 128 plan ) } {}
+        : b al == % xoff 4 0
+        ? & al == which 3 { ^ ( __lk_rec kit c `nl_mv_q4_k_w3` ( string_data ( __lk_mv_qk_w2 F ) ) wg 128 plan ) } {}
+        ? & al == which 4 { ^ ( __lk_rec kit c `nl_mv_q6_k_w3` ( string_data ( __lk_mv_q6_k_w2 ) ) wg 128 plan ) } {}
         ? == which 3 { ^ ( __lk_rec kit c `nl_mv_q4_k_w` ( string_data ( __lk_mv_qk_warp F ) ) wg 128 plan ) } {}
         ? == which 4 { ^ ( __lk_rec kit c `nl_mv_q6_k_w` ( string_data ( __lk_mv_q6_k_w ) ) wg 128 plan ) } {}
         ? == which 6 { ^ ( __lk_rec kit c `nl_mv_q5_0_w` ( string_data ( __lk_mv_q5_w F ) ) wg 128 plan ) } {}
         ? == which 7 { ^ ( __lk_rec kit c `nl_mv_q5_1_w` ( string_data ( __lk_mv_q5_w T ) ) wg 128 plan ) } {}
         ? == which 9 { ^ ( __lk_rec kit c `nl_mv_q3_k_w` ( string_data ( __lk_mv_q3_k_w ) ) wg 128 plan ) } {}
+        ? & al == which 10 { ^ ( __lk_rec kit c `nl_mv_iq4_nl_w2` ( string_data ( __lk_mv_iq4_nl_w2 ) ) wg 128 plan ) } {}
         ? == which 10 { ^ ( __lk_rec kit c `nl_mv_iq4_nl_w` ( string_data ( __lk_mv_iq4_nl_w ) ) wg 128 plan ) } {}
+        ? & al == which 11 { ^ ( __lk_rec kit c `nl_mv_iq4_xs_w3` ( string_data ( __lk_mv_iq4_xs_w2 ) ) wg 128 plan ) } {}
         ? == which 11 { ^ ( __lk_rec kit c `nl_mv_iq4_xs_w` ( string_data ( __lk_mv_iq4_xs_w ) ) wg 128 plan ) } {}
+        ? al { ^ ( __lk_rec kit c `nl_mv_q5_k_w3` ( string_data ( __lk_mv_qk_w2 T ) ) wg 128 plan ) } {}
         ^ ( __lk_rec kit c `nl_mv_q5_k_w` ( string_data ( __lk_mv_qk_warp T ) ) wg 128 plan )
     } {}
     ? == which 0 { ^ ( __lk_rec kit c `nl_mv_h` ( __lk_mv_h ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
@@ -2088,14 +2852,16 @@ if (warp < count && lane == 0) {
 
 // ── norms, rotations, attention ─────────────────────────────────────
 
-// RMSNorm. On a GPU every thread recomputes its row's sum of squares —
-// O(n²) a row, but norms are dwarfed by the matvecs at decode shapes and
-// it needs no cross-thread sync. The CPU backend runs threads one after
-// another, so there a thread takes a whole row: the sum once (in the same
-// order — the same bits), then the row. gemma's RMSNorm is documented as
-// `x * inv * (1 + w)`, but the GGUF converter folds that +1 into the
-// stored weights, so this is the plain form for every architecture. `y`
-// must not be `x`: another thread would overwrite the row under the sum.
+// RMSNorm: a block of 256 threads per row on a GPU — each thread sums the
+// squares of every 256th element, then a shared-memory tree folds the 256
+// partials. The CPU backend runs threads one after another, so there a
+// thread takes a whole row and forms the same 256 partials and the same
+// tree in the same order — the same bits on both. (A thread per element,
+// each recomputing its row's whole sum, was O(n²) a row: 56 µs for one
+// 5120-wide norm, a tenth of a 27B model's decode step.) gemma's RMSNorm
+// is documented as `x * inv * (1 + w)`, but the GGUF converter folds that
+// +1 into the stored weights, so this is the plain form for every
+// architecture. `y` must not be `x`.
 @ lk_rmsnorm GpuKit kit GkBuf x GkBuf w GkBuf y i n f eps i batch inout ( Vec GkLaunch ) plan → b {
     ^ ( lk_rmsnorm_s kit x n w y n n eps batch plan )
 }
@@ -2108,25 +2874,32 @@ if (warp < count && lane == 0) {
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
     ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys )
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) {
-        ^ ( __lk_rec kit c `nl_rmsnorm_r` `if (gid < batch) {
-    WIN(xr, x, gid * xs, n);
-    WIN(wr, w, 0, n);
-    WIN(yr, y, gid * ys, n);
-    float ss = 0.0f;
-    for (int j = 0; j < LEN(xr); j++) { ss += LD(xr, j) * LD(xr, j); }
-    float inv = rsqrtf(ss / n + (float)eps);
-    for (int i = 0; i < LEN(xr) && i < LEN(wr) && i < LEN(yr); i++) { ST(yr, i, LD(xr, i) * inv * LD(wr, i)); }
+        ^ ( __lk_rec kit c `nl_rmsnorm_r2` `LOCAL_F(pt, 256);
+if (gid < batch) {
+    for (int t = 0; t < 256; t++) {
+        float ss = 0.0f;
+        for (long long j = t; j < n; j += 256) { float v = LD(x, gid * xs + j); ss += v * v; }
+        ST(pt, t, ss);
+    }
+    for (int s = 128; s > 0; s >>= 1) {
+        for (int t = 0; t < s; t++) { ST(pt, t, LD(pt, t) + LD(pt, t + s)); }
+    }
+    float inv = rsqrtf(LD(pt, 0) / n + (float)eps);
+    for (long long i = 0; i < n; i++) { ST(y, gid * ys + i, LD(x, gid * xs + i) * inv * LD(w, i)); }
 }` ( gk_grid batch 64 ) 64 plan )
     } {}
-    ^ ( __lk_rec kit c `nl_rmsnorm` `if (gid < n * batch) {
-    long long b = gid / n;
-    long long i = gid % n;
-    WIN(xr, x, b * xs, n);
-    float ss = 0.0f;
-    for (int j = 0; j < LEN(xr); j++) { ss += LD(xr, j) * LD(xr, j); }
-    float inv = rsqrtf(ss / n + (float)eps);
-    ST(y, b * ys + i, LD(xr, i) * inv * LD(w, i));
-}` ( gk_grid * n batch 256 ) 256 plan )
+    ^ ( __lk_rec kit c `nl_rmsnorm_b` `SHARED_F(red, 256);
+long long row = bid;
+float ss = 0.0f;
+for (long long j = tid; j < n; j += 256) { float v = LD(x, row * xs + j); ss += v * v; }
+ST(red, tid, ss);
+SYNC();
+for (int s = 128; s > 0; s >>= 1) {
+    if (tid < s) { ST(red, tid, LD(red, tid) + LD(red, tid + s)); }
+    SYNC();
+}
+float inv = rsqrtf(LD(red, 0) / n + (float)eps);
+for (long long i = tid; i < n; i += 256) { ST(y, row * ys + i, LD(x, row * xs + i) * inv * LD(w, i)); }` batch 256 plan )
 }
 
 // LayerNorm with weight and bias, one row of n per batch element: the DSA
@@ -2627,12 +3400,72 @@ if (npos <= topk) {
 //   S ← S·exp(A·softplus(al + dt));  S ← S + k ⊗ σ(bt)·(v − Sᵀk);  o = Sᵀq
 // A thread owns one column j of one head's S and walks the batch in order;
 // every column reads the same k and q, so each thread forms their norms.
+// On CUDA with dk = 128 four threads share a column, each holding its 32
+// rows of S in registers for the whole batch: S is read once and written
+// once a call, and one pass over k and q forms every sum the step needs —
+// with S the state before the step,
+//   kvm = decay·ks·Σ Sᵢkᵢ,  o = qs·(decay·Σ Sᵢqᵢ + δ·ks·Σ kᵢqᵢ)
+// — the four partials joined by warp shuffles. (The thread-per-column form
+// below walks the column three times a position: 54 µs a layer of a 27B
+// model's decode step, against 9 for this one.)
 @ lk_deltanet GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A GkBuf st GkBuf o i nk i nv i dk i dv i batch inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `bt` bt ) ( gk_call_dev_in c `al` al )
     ( gk_call_dev_in c `dt` dt ) ( gk_call_dev_in c `A` A ) ( gk_call_dev c `st` st ) ( gk_call_dev c `o` o )
     ( gk_call_i64 c `nk` nk ) ( gk_call_i64 c `nv` nv ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv )
     ( gk_call_i64 c `batch` batch )
+    ? & == dk 128 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+        ^ ( __lk_rec kit c `nl_deltanet4` `LOCAL_F(sr, 32);
+long long col = gid >> 2;
+int p = (int)(gid & 3);
+bool live = col < nv * dv;
+long long cc = live ? col : 0;
+long long h = cc / dv;
+long long j = cc % dv;
+long long kh = h % nk;
+long long C = 2 * nk * dk + nv * dv;
+long long so = h * dk * dv + j + (long long)(p * 32) * dv;
+for (int u = 0; u < 32; u++) { ST(sr, u, LD(st, so + (long long)u * dv)); }
+for (long long t = 0; t < batch; t++) {
+    long long qo = t * C + kh * dk + p * 32;
+    long long ko = t * C + nk * dk + kh * dk + p * 32;
+    float qq = 0.0f;
+    float kk = 0.0f;
+    float kq = 0.0f;
+    float a1 = 0.0f;
+    float a2 = 0.0f;
+    for (int u = 0; u < 32; u++) {
+        float qv = LD(x, qo + u);
+        float kv0 = LD(x, ko + u);
+        float sv = LD(sr, u);
+        qq += qv * qv;
+        kk += kv0 * kv0;
+        kq += kv0 * qv;
+        a1 += sv * kv0;
+        a2 += sv * qv;
+    }
+    for (int m = 1; m < 4; m <<= 1) {
+        qq += SHFL_XOR(qq, m);
+        kk += SHFL_XOR(kk, m);
+        kq += SHFL_XOR(kq, m);
+        a1 += SHFL_XOR(a1, m);
+        a2 += SHFL_XOR(a2, m);
+    }
+    float qs = rsqrtf(qq + 1e-6f) * rsqrtf((float)dk);
+    float ks = rsqrtf(kk + 1e-6f);
+    float beta = 1.0f / (1.0f + expf(-LD(bt, t * nv + h)));
+    float sp = LD(al, t * nv + h) + LD(dt, h);
+    sp = sp > 20.0f ? sp : log1pf(expf(sp));
+    float decay = expf(LD(A, h) * sp);
+    float delta = (LD(x, t * C + 2 * nk * dk + h * dv + j) - decay * ks * a1) * beta;
+    float acc = qs * (decay * a2 + delta * ks * kq);
+    for (int u = 0; u < 32; u++) { ST(sr, u, LD(sr, u) * decay + LD(x, ko + u) * ks * delta); }
+    if (live && p == 0) { ST(o, t * nv * dv + h * dv + j, acc); }
+}
+if (live) {
+    for (int u = 0; u < 32; u++) { ST(st, so + (long long)u * dv, LD(sr, u)); }
+}` ( gk_grid * * nv dv 4 128 ) 128 plan )
+    } {}
     ^ ( __lk_ew kit c `nl_deltanet` `if (gid < nv * dv) {
     long long h = gid / dv;
     long long j = gid % dv;
@@ -2680,6 +3513,24 @@ if (npos <= topk) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `z` z ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `rows` rows )
+    // CUDA: a warp a row, the lanes striding it, the sum by shuffles (a
+    // thread a row left 48 threads to norm a decode step's heads)
+    ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+        ^ ( __lk_rec kit c `nl_gnorm_w` `long long warp = gid >> 5;
+long long lane = gid & 31;
+bool live = warp < rows;
+long long row = live ? warp : 0;
+float ss = 0.0f;
+for (long long i = lane; i < n; i += 32) { float v = LD(x, row * n + i); ss += v * v; }
+for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+float inv = rsqrtf(ss / n + (float)eps);
+if (live) {
+    for (long long i = lane; i < n; i += 32) {
+        float g = LD(z, row * n + i);
+        ST(y, row * n + i, LD(x, row * n + i) * inv * LD(w, i) * (g / (1.0f + expf(-g))));
+    }
+}` ( gk_grid * rows 32 128 ) 128 plan )
+    } {}
     ^ ( __lk_ew kit c `nl_gnorm` `if (gid < rows) {
     WIN(xr, x, gid * n, n);
     WIN(zr, z, gid * n, n);

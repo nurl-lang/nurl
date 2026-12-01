@@ -7,7 +7,9 @@
 // random blocks of each type, and for every tensor and batch size checks
 // lk_matvec's x · Wᵀ against gguf_dequant's weights multiplied out in
 // doubles: the portable kernel always, the CUDA warp form too when the
-// device is a GPU.
+// device is a GPU — at batch 13 and 70 too: from 9 positions the K-quant and
+// IQ4_XS weights take the tensor-core GEMM (64 positions a block, so 70 is
+// two blocks, the second one short).
 //
 // Run from the package root (tests/quant_mv_test.sh does):
 //   NURL_STDLIB=<repo> ../../nurl.sh tests/quant_mv_test.nu /tmp/qmv && QMV_FIXTURE=f.gguf /tmp/qmv
@@ -99,7 +101,13 @@ $ `src/kernels.nu`
     ( string_push_str det `max |Δ| ` )
     ( string_push_float det maxd ) ( string_push_str det ` of max |y| ` ) ( string_push_float det maxy )
     ( string_push_str det `, relative ` ) ( string_push_float det rel )
-    ( __ok & ran & > maxy 0.0 < rel 0.00001 what det )
+    // the tensor-core GEMM rounds weights and x to f16 (11-bit mantissas):
+    // its error is f16's, not f32's
+    : i gt . t gtype
+    : b gemm & & warp >= batch 9 | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
+    : f tol ? gemm 0.002 0.00001
+    ? gemm { ( string_push_str what ` [tensor-core GEMM, f16 tolerance]` ) } {}
+    ( __ok & ran & > maxy 0.0 < rel tol what det )
 }
 
 @ main → i {
@@ -116,6 +124,8 @@ $ `src/kernels.nu`
         ? cuda {
             ( __check kit gg ti T 1 )
             ( __check kit gg ti T 5 )
+            ( __check kit gg ti T 13 )
+            ( __check kit gg ti T 70 )
         } {}
         = ti + ti 1
     }

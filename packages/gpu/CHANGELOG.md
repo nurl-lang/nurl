@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.17.11] — 2026-12-02
+
+### Added
+
+- `NURL_GPU_DUMP=<dir>` keeps every CUDA kernel's source as
+  `<dir>/<name>.cu` when it is loaded — to read what a generator wrote, or
+  to compile it with `nvcc -Xptxas -v` and see its registers.
+
 ## [0.17.10] — 2026-12-01
 
 ### Fixed

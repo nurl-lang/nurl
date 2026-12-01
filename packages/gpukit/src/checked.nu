@@ -367,7 +367,7 @@ $ `devbuf.nu`
 
 // The math a body may call.
 @ __gkc_callable s w → b {
-    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin acos pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES` w ) { ^ T } {}
+    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin acos pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 HPACK2 LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES` w ) { ^ T } {}
     ^ ( __gkc_type w )
 }
 
@@ -1109,7 +1109,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     : i n ( vec_len [String] t )
     : ~ i k 0
     ~ < k n {
-        ? ( __gkc_word_in `SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR` ( __gkc_ti t k ) ) { ^ T } {}
+        ? ( __gkc_word_in `SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816` ( __gkc_ti t k ) ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -1121,7 +1121,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     : i n ( vec_len [String] t )
     : ~ i k 0
     ~ < k n {
-        ? ( __gkc_word_in `SHFL_DOWN SHFL_XOR` ( __gkc_ti t k ) ) { ^ T } {}
+        ? ( __gkc_word_in `SHFL_DOWN SHFL_XOR MMA16816` ( __gkc_ti t k ) ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -1222,7 +1222,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
         ? ( __gkc_eq w `else` ) { = c 4 } {}
         ? ( __gkc_eq w `{` ) { = c 5 } {}
         ? ( __gkc_eq w `}` ) { = c 6 } {}
-        ? ( __gkc_word_in `SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR` w ) { = c 7 } {}
+        ? ( __gkc_word_in `SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816` w ) { = c 7 } {}
         ? ( __gkc_eq w `LD` ) { = c 8 } {}
         : s nx ( __gkc_ti t + k 1 )
         : ~ i a 0
@@ -1557,14 +1557,14 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     ^ & & == . bk dtype GK_F32 == 0 % . bk dptr 16 >= . bk n 4
 }
 
-// The names LD4 assigns (its last four arguments): per thread, whatever
-// the uniformity walk would make of them.
+// The names LD4 and MMA16816 assign (their last four arguments): per
+// thread, whatever the uniformity walk would make of them.
 @ __gkc_ld4_targets ( Vec String ) t → String {
     : ~ String o ( string_new )
     : i n ( vec_len [String] t )
     : ~ i k 0
     ~ < k n {
-        ? & ( __gkc_eq ( __gkc_ti t k ) `LD4` ) ( __gkc_eq ( __gkc_ti t + k 1 ) `(` ) {
+        ? & | ( __gkc_eq ( __gkc_ti t k ) `LD4` ) ( __gkc_eq ( __gkc_ti t k ) `MMA16816` ) ( __gkc_eq ( __gkc_ti t + k 1 ) `(` ) {
             : i cl ( __gkc_close t + k 1 )
             : ~ i j 1
             ~ < j 8 {
@@ -1750,7 +1750,13 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
 #define SHARED_L(nm, N) __GK_SH_##nm
 #define SHFL_DOWN(v, o) __gk_shfl_down((v), (int)(o))
 #define SHFL_XOR(v, m) __gk_shfl_xor((v), (int)(m))
+#define MMA16816(a0, a1, a2, a3, b0, b1, c0, c1, c2, c3) __gk_mma16816((unsigned)(a0), (unsigned)(a1), (unsigned)(a2), (unsigned)(a3), (unsigned)(b0), (unsigned)(b1), &(c0), &(c1), &(c2), &(c3))
+#define HPACK2(lo, hi) __gk_hpack2((float)(lo), (float)(hi))
 #ifdef __CUDACC__
+static __device__ inline void __gk_mma16816(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1, float* c0, float* c1, float* c2, float* c3) {
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};" : "+f"(*c0), "+f"(*c1), "+f"(*c2), "+f"(*c3) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+}
+static __device__ inline unsigned __gk_hpack2(float lo, float hi) { unsigned r; asm("cvt.rn.f16x2.f32 %0, %1, %2;" : "=r"(r) : "f"(hi), "f"(lo)); return r; }
 static __device__ inline float __gk_shfl_down(float v, int o) { return __shfl_down_sync(0xffffffffu, v, (unsigned)o > 31u ? 0u : (unsigned)o); }
 static __device__ inline float __gk_shfl_xor(float v, int m) { return __shfl_xor_sync(0xffffffffu, v, (unsigned)m > 31u ? 0 : m); }
 static __device__ inline double __gk_shfl_down(double v, int o) { return __shfl_down_sync(0xffffffffu, v, (unsigned)o > 31u ? 0u : (unsigned)o); }
@@ -1768,6 +1774,46 @@ static inline long long __gk_shfl_down(long long v, int o) { __shared__ long lon
 static inline long long __gk_shfl_xor(long long v, int m) { __shared__ long long __gk_x[1024]; int t = threadIdx.x; __gk_x[t] = v; __syncthreads(); long long r = (unsigned)m > 31u ? v : __gk_x[(t & ~31) + ((t & 31) ^ m)]; __syncthreads(); return r; }
 static inline int __gk_shfl_down(int v, int o) { __shared__ int __gk_x[1024]; int t = threadIdx.x; __gk_x[t] = v; __syncthreads(); unsigned l = (unsigned)o > 31u ? 32u : (unsigned)(t & 31) + (unsigned)o; int r = l < 32u ? __gk_x[(t & ~31) + (int)l] : v; __syncthreads(); return r; }
 static inline int __gk_shfl_xor(int v, int m) { __shared__ int __gk_x[1024]; int t = threadIdx.x; __gk_x[t] = v; __syncthreads(); int r = (unsigned)m > 31u ? v : __gk_x[(t & ~31) + ((t & 31) ^ m)]; __syncthreads(); return r; }
+static inline unsigned __gk_f2h(float f) {
+    union { float f; unsigned u; } c; c.f = f;
+    unsigned x = c.u, sign = (x >> 16) & 0x8000u, mant = x & 0x7fffffu;
+    int e = (int)((x >> 23) & 255u) - 127 + 15;
+    if (((x >> 23) & 255u) == 255u) return sign | 0x7c00u | (mant ? 0x200u : 0u);
+    if (e >= 31) return sign | 0x7c00u;
+    if (e <= 0) {
+        if (e < -10) return sign;
+        mant |= 0x800000u;
+        unsigned sh = (unsigned)(14 - e), h = mant >> sh, rem = mant & ((1u << sh) - 1u), half = 1u << (sh - 1);
+        if (rem > half || (rem == half && (h & 1u))) h++;
+        return sign | h;
+    }
+    unsigned h = ((unsigned)e << 10) | (mant >> 13), rem = mant & 0x1fffu;
+    if (rem > 0x1000u || (rem == 0x1000u && (h & 1u))) h++;
+    return sign | h;
+}
+static inline unsigned __gk_hpack2(float lo, float hi) { return __gk_f2h(lo) | (__gk_f2h(hi) << 16); }
+static inline float __gk_hh(unsigned w, int hi) { return __gk_h2f(hi ? (w >> 16) : (w & 65535u)); }
+// One warp's m16n8k16 (row.col, f16 in, f32 accumulate): every lane posts its
+// fragments, then each forms its four outputs from the whole tiles.
+static inline void __gk_mma16816(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1, float* c0, float* c1, float* c2, float* c3) {
+    __shared__ unsigned __gk_ma[1024 * 4]; __shared__ unsigned __gk_mb[1024 * 2];
+    int t = threadIdx.x, w = t & ~31, lane = t & 31, g = lane >> 2, t4 = lane & 3;
+    __gk_ma[4 * t] = a0; __gk_ma[4 * t + 1] = a1; __gk_ma[4 * t + 2] = a2; __gk_ma[4 * t + 3] = a3;
+    __gk_mb[2 * t] = b0; __gk_mb[2 * t + 1] = b1;
+    __syncthreads();
+    float* outs[4] = { c0, c1, c2, c3 };
+    for (int q = 0; q < 4; q++) {
+        int r = g + ((q >> 1) << 3), n = 2 * t4 + (q & 1);
+        float acc = *outs[q];
+        for (int k = 0; k < 16; k++) {
+            int la = w + (r & 7) * 4 + ((k & 7) >> 1), ra = (r >= 8 ? 1 : 0) + (k >= 8 ? 2 : 0);
+            int lb = w + n * 4 + ((k & 7) >> 1), rb = k >= 8 ? 1 : 0;
+            acc += __gk_hh(__gk_ma[4 * la + ra], k & 1) * __gk_hh(__gk_mb[2 * lb + rb], k & 1);
+        }
+        *outs[q] = acc;
+    }
+    __syncthreads();
+}
 #endif
 #endif
 ` )

@@ -1054,6 +1054,50 @@ $ `stdlib/core/slice.nu`
         ^ 0
     } {}
 
+    // bench MODEL [pp] [tg]: llama-bench's two numbers — a pp-token prompt
+    // through prefill, then tg decode steps — each as tokens a second.
+    ? ( nurl_str_eq cmd `bench` ) {
+        : ~ s bmarg ``
+        ?? ( vec_get [String] pos 1 ) { T c → { = bmarg ( string_data c ) } F → {} }
+        : ~ i npp 512
+        : ~ i ntg 128
+        ?? ( vec_get [String] pos 2 ) { T c → { ?? ( string_to_int c ) { T v → { = npp v } F _ → {} } } F → {} }
+        ?? ( vec_get [String] pos 3 ) { T c → { ?? ( string_to_int c ) { T v → { = ntg v } F _ → {} } } F → {} }
+        : String bctx ( args_value_or p `ctx` `0` )
+        : ~ i bwant 0
+        ?? ( string_to_int bctx ) { T v → { = bwant v } F _ → {} }
+        ? < bwant + + npp ntg 8 { = bwant + + npp ntg 8 } {}
+        : String broot ( nl_store_root )
+        : ~ String bres ( string_new )
+        ?? ( __nl_resolve_or_fetch broot bmarg ) { T pth → { = bres pth } F → {} }
+        ? > ( string_len bres ) 0 {} { ^ 1 }
+        ?? ( llm_open ( string_data bres ) bwant ) {
+            T m → {
+                : ( Vec i ) bids ( vec_new [i] )
+                : ~ i k 0
+                ~ < k npp { ( vec_push [i] bids + 1000 % * k 7919 20000 ) = k + k 1 }
+                // warm-up: the kernels compile on first use
+                ( llm_prefill m bids )
+                ( llm_eval m 1000 npp )
+                : i t0 ( monotonic_ns )
+                ( llm_prefill m bids )
+                : i pp_ms ( elapsed_ms_since t0 )
+                : i t1 ( monotonic_ns )
+                = k 0
+                ~ < k ntg { ( llm_eval m + 1000 k + npp k ) = k + k 1 }
+                : i tg_ms ( elapsed_ms_since t1 )
+                : String out ( string_from `pp` )
+                ( string_push_int out npp ) ( string_push_str out `: ` )
+                ( string_push_float out / * # f npp 1000.0 # f ? > pp_ms 0 pp_ms 1 )
+                ( string_push_str out ` tok/s   tg` ) ( string_push_int out ntg ) ( string_push_str out `: ` )
+                ( string_push_float out / * # f ntg 1000.0 # f ? > tg_ms 0 tg_ms 1 )
+                ( string_push_str out ` tok/s   (ctx ` ) ( string_push_int out ( llm_n_ctx m ) ) ( string_push_str out `)` )
+                ( nurl_println ( string_data out ) )
+                ^ 0
+            }
+            F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }
+        }
+    } {}
     ? | ( nurl_str_eq cmd `run` ) ( nurl_str_eq cmd `logits` ) {
         : ~ s mparg ``
         ?? ( vec_get [String] pos 1 ) {

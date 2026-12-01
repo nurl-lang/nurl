@@ -1405,6 +1405,8 @@ $ `stdlib/core/slice.nu`
     // driver enumerates ($NURL_GPU_DEVICE overrides)
     ( __lm_lp `tok` )
     = . m kit ( gk_open_best )
+    // NURLLAMA_PROF=2: every kernel timed on the device, ranked at the end
+    ?? ( env_get `NURLLAMA_PROF` ) { T v → { ? ( nurl_str_eq ( string_data v ) `2` ) { ( gk_prof . m kit T ) } {} } F → {} }
     ( __lm_lp `gpu_open` )
     ? ( gk_ok . m kit ) {} {
         ^ ( __lm_err `nurllama: no compute device (set NURL_GPU=cpu for the host backend)` )
@@ -1774,6 +1776,7 @@ $ `stdlib/core/slice.nu`
             ( string_push_int pm / . m prof_out_ns 1000000 )
             ( string_push_str pm `ms` )
             ( nurl_eprintln ( string_data pm ) )
+            ? ( gk_prof_on ) { ( gk_prof_report . m kit ) } {}
         } {}
         : b loud | . m prof_on ( __lm_verbose )
         ? & loud . . m xc on {

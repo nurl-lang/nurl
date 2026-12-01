@@ -2,7 +2,8 @@
 # Copyright (c) 2026 The NURL Project Developers
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # ============================================================
-#  tests/quant_mv_test.sh — the Q3_K / IQ4_NL / IQ4_XS device matvecs
+#  tests/quant_mv_test.sh — the Q3_K / IQ4_NL / IQ4_XS / Q4_K / Q5_K / Q6_K
+#  device matvecs
 #  against the host dequant oracle (gguf_dequant, itself bit-identical to
 #  the independent decoder in packages/gguf/tests/kquant_ref.py).
 #
@@ -40,7 +41,10 @@ import numpy as np
 # (name, ggml type, block bytes, block elements, f16 scale offsets, cols, rows)
 specs = [('q3_k', 11, 110, 256, [108], 768, 37),
          ('iq4_nl', 20, 18, 32, [0], 160, 41),
-         ('iq4_xs', 23, 136, 256, [0], 512, 33)]
+         ('iq4_xs', 23, 136, 256, [0], 512, 33),
+         ('q4_k', 12, 144, 256, [0, 2], 1280, 35),
+         ('q5_k', 13, 176, 256, [0, 2], 768, 29),
+         ('q6_k', 14, 210, 256, [208], 1280, 31)]
 rng = np.random.default_rng(7)
 def s(x):
     b = x.encode(); return struct.pack('<Q', len(b)) + b

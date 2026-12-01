@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.12.0] — 2026-12-02
+
+### Added
+
+- **Tensor cores in checked kernels.** `MMA16816(a0, a1, a2, a3, b0, b1,
+  c0, c1, c2, c3)` is one warp's `mma.sync.m16n8k16.row.col` — f16 A and
+  B fragments (each register two halves, the PTX layout), f32
+  accumulators c0..c3 added to in place — and `HPACK2(lo, hi)` packs two
+  floats into an f16 pair (round to nearest even). MMA16816 cooperates
+  like a shuffle: its body runs in whole warps under the same uniformity
+  rule, and its last four arguments are assigned as LD4's are. The CPU
+  backend emulates it (each lane posts its fragments, then forms its four
+  outputs from the whole tiles), so a kernel that uses it runs, slowly,
+  without a GPU. `tests/mmacheck.nu` checks both against a host product,
+  exactly. nurllama's prefill GEMM is the first user.
+
 ## [0.11.14] — 2026-11-11
 
 ### Added
