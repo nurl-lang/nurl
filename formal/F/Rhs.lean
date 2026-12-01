@@ -465,4 +465,24 @@ theorem VRhs.eval_panic {m : Mem} {r : VRhs} {p : Panic} (h : r.eval m = some (.
         exact .popEmpty hy
     · cases h
 
+def VRhs.rename (ρ : Var → Var) : VRhs → VRhs
+  | .expr e => .expr (e.rename ρ)
+  | .var y => .var (ρ y)
+  | .pair y z => .pair (ρ y) (ρ z)
+  | .fst y => .fst (ρ y)
+  | .snd y => .snd (ρ y)
+  | .inl y b => .inl (ρ y) b
+  | .inr a y => .inr a (ρ y)
+  | .takel y => .takel (ρ y)
+  | .taker y => .taker (ρ y)
+  | .new t => .new t
+  | .elem y i => .elem (ρ y) (i.rename ρ)
+  | .pop y => .pop (ρ y)
+
+theorem VRhs.erase_rename (ρ : Var → Var) (r : VRhs) : (r.rename ρ).erase = r.erase.rename ρ := by
+  cases r <;> simp [VRhs.rename, VRhs.erase, Rhs.rename, VExpr.erase_rename]
+
+theorem VRhs.checks_rename (ρ : Var → Var) (r : VRhs) : (r.rename ρ).checks = r.checks := by
+  cases r <;> simp [VRhs.rename, VRhs.checks, VExpr.checks_rename]
+
 end F

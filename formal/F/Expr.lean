@@ -257,4 +257,34 @@ theorem VExpr.eval_no_panic {m : Mem} :
     · cases h
   | .isl x, p, _, h => by simp [VExpr.eval] at h
 
+/-- Renaming the variables an expression reads (a call places its callee's
+    variables apart from its caller's, A2's `callRen`). -/
+def VExpr.rename (ρ : Var → Var) : VExpr → VExpr
+  | .lit t n => .lit t n
+  | .var t x => .var t (ρ x)
+  | .bin op t a b => .bin op t (a.rename ρ) (b.rename ρ)
+  | .un op t a => .un op t (a.rename ρ)
+  | .len x => .len (ρ x)
+  | .slen x => .slen (ρ x)
+  | .isl x => .isl (ρ x)
+
+theorem VExpr.erase_rename (ρ : Var → Var) : ∀ e : VExpr, (e.rename ρ).erase = e.erase.rename ρ
+  | .lit _ _ => rfl
+  | .var _ _ => rfl
+  | .bin _ _ a b => by
+    simp only [VExpr.rename, VExpr.erase, Expr.rename, VExpr.erase_rename ρ a, VExpr.erase_rename ρ b]
+  | .un _ _ a => by simp only [VExpr.rename, VExpr.erase, Expr.rename, VExpr.erase_rename ρ a]
+  | .len _ => rfl
+  | .slen _ => rfl
+  | .isl _ => rfl
+
+theorem VExpr.checks_rename (ρ : Var → Var) : ∀ e : VExpr, (e.rename ρ).checks = e.checks
+  | .lit _ _ => rfl
+  | .var _ _ => rfl
+  | .bin _ _ a b => by simp only [VExpr.rename, VExpr.checks, VExpr.checks_rename ρ a, VExpr.checks_rename ρ b]
+  | .un _ _ a => by simp only [VExpr.rename, VExpr.checks, VExpr.checks_rename ρ a]
+  | .len _ => rfl
+  | .slen _ => rfl
+  | .isl _ => rfl
+
 end F

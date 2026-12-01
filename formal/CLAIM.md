@@ -2621,7 +2621,11 @@ popped; a match on the other variant, a read past the end and a pop of an
 empty `Vec` panic as A2's do, `F.VRhs.eval_sound`; a scope's end frees
 what it owns, `F.dropAlloc`), assignments, `if`, `while`, sequences, `panic`, and blocks,
 loops and exits (an exit agrees too: A2 reaches it and the frames of the
-scopes it leaves end in the same store, `F.ExitRun`), on one thread; calls are the next cut. The generated
+scopes it leaves end in the same store, `F.ExitRun`), and calls of the
+program's functions with `in`, `sink` and `inout` parameters (a call
+unfolds as A2's does: `F.callStmtV_erase`), on one thread. Not yet: a
+`Vec` read through a borrow, closures and trait objects, destructors,
+`recover`; the evaluator says it is stuck there and never guesses. The generated
 `Model.lean`, one function per NURL function, and the per-function link
 `model_f_eq` to the evaluator (spec F1, parts 2 and 3) need AGORA-1021's
 value-carrying core IR, and until they land no certificate states

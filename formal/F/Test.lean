@@ -46,31 +46,31 @@ def sumTo (op : BinOp) (cmp : BinOp) (bound : Nat) : VStmt :=
       (.seq (.assign 0 (.expr (.bin op i64 (v 0) (v 1))))
             (.assign 1 (.expr (.bin .add i64 (v 1) (k 1))))))
 
-example : (run 100 (store0 0) (sumTo .add .le 10)).read i64 0 = some 55 := by decide
+example : (run [] 100 (store0 0) (sumTo .add .le 10)).read i64 0 = some 55 := by decide
 -- a mutated operator, a changed constant, a dropped loop round
-example : (run 100 (store0 0) (sumTo .sub .le 10)).read i64 0 ≠ some 55 := by decide
-example : (run 100 (store0 0) (sumTo .add .le 9)).read i64 0 ≠ some 55 := by decide
-example : (run 100 (store0 0) (sumTo .add .lt 10)).read i64 0 ≠ some 55 := by decide
+example : (run [] 100 (store0 0) (sumTo .sub .le 10)).read i64 0 ≠ some 55 := by decide
+example : (run [] 100 (store0 0) (sumTo .add .le 9)).read i64 0 ≠ some 55 := by decide
+example : (run [] 100 (store0 0) (sumTo .add .lt 10)).read i64 0 ≠ some 55 := by decide
 -- wrapping at the width: `0 - 1` is `2^64 - 1` as an `i64`'s bits
-example : (run 10 (store0 0) (.assign 0 (.expr (.bin .sub i64 (v 0) (k 1))))).read i64 0 =
+example : (run [] 10 (store0 0) (.assign 0 (.expr (.bin .sub i64 (v 0) (k 1))))).read i64 0 =
     some (2 ^ 64 - 1) := by decide
 
 /-- `? == d 0 { a } { b }` over the binding `0`. -/
 def pick (a b : Nat) : VStmt :=
   .ite (.bin .eq i64 (v 0) (k 0)) (.assign 0 (.expr (k a))) (.assign 0 (.expr (k b)))
 
-example : (run 10 (store0 0) (pick 7 9)).read i64 0 = some 7 := by decide
-example : (run 10 (store0 3) (pick 7 9)).read i64 0 = some 9 := by decide
+example : (run [] 10 (store0 0) (pick 7 9)).read i64 0 = some 7 := by decide
+example : (run [] 10 (store0 3) (pick 7 9)).read i64 0 = some 9 := by decide
 -- a swapped branch
-example : (run 10 (store0 0) (pick 9 7)).read i64 0 ≠ some 7 := by decide
+example : (run [] 10 (store0 0) (pick 9 7)).read i64 0 ≠ some 7 := by decide
 
 /-- `: q / 7 d`: a division, a checked operator. -/
 def divBy : VStmt := .letv 1 (.expr (.bin .div i64 (k 7) (v 0))) (.assign 0 (.expr (v 1)))
 
-example : (run 10 (store0 2) divBy).read i64 0 = some 3 := by decide
-example : (run 10 (store0 0) divBy).panicOf = some .divZero := by decide
+example : (run [] 10 (store0 2) divBy).read i64 0 = some 3 := by decide
+example : (run [] 10 (store0 0) divBy).panicOf = some .divZero := by decide
 -- signed: `7 / -1` is `-7`
-example : (run 10 (store0 (2 ^ 64 - 1)) divBy).read i64 0 = some (2 ^ 64 - 7) := by decide
+example : (run [] 10 (store0 (2 ^ 64 - 1)) divBy).read i64 0 = some (2 ^ 64 - 7) := by decide
 -- ... and its erasure has the panic point (A2's run of it may panic there)
 example : divBy.erase = .seq (.ite .any .panic .skip)
     (.letv 1 (.expr (.add .any (.lt (.add (.add (.lit 0) (.lit 7)) (.var 0)) (.lit 0))))
@@ -90,13 +90,13 @@ def evens (stop : Nat) : VStmt :=
                      (.assign 0 (.expr (.bin .add i64 (v 0) (v 1))))))))
       (.exit 0))))
 
-example : (run 400 (store0 0) (evens 100)).read i64 0 = some 30 := by decide
-example : (run 400 (store0 0) (evens 6)).read i64 0 = some 12 := by decide
+example : (run [] 400 (store0 0) (evens 100)).read i64 0 = some 30 := by decide
+example : (run [] 400 (store0 0) (evens 6)).read i64 0 = some 12 := by decide
 -- the binding the loop made is gone, whether the loop ended by its test or by a `break`
-example : (run 400 (store0 0) (evens 100)).read i64 1 = none := by decide
-example : (run 400 (store0 0) (evens 6)).read i64 1 = none := by decide
+example : (run [] 400 (store0 0) (evens 100)).read i64 1 = none := by decide
+example : (run [] 400 (store0 0) (evens 6)).read i64 1 = none := by decide
 -- an exit through a scope (an early `^`): the scope's binding is dropped on the way
-example : (run 20 (store0 0) (.block (.letv 2 (.expr (k 5)) (.seq (.assign 0 (.expr (v 2))) (.seq (.exit 0)
+example : (run [] 20 (store0 0) (.block (.letv 2 (.expr (k 5)) (.seq (.assign 0 (.expr (v 2))) (.seq (.exit 0)
     (.assign 0 (.expr (k 9)))))))).read i64 0 = some 5 := by decide
 
 /-- Structs and options of numbers: `: p { a b }` from two numbers, its
@@ -108,7 +108,7 @@ def structs : VStmt :=
       (.letv 4 (.fst 3) (.letv 5 (.snd 3)
         (.assign 0 (.expr (.bin .mul i64 (v 4) (v 5))))))))
 
-example : (run 30 (store0 0) structs).read i64 0 = some 12 := by decide
+example : (run [] 30 (store0 0) structs).read i64 0 = some 12 := by decide
 
 /-- `some x` taken apart by a match: the `some` arm when `isSome`, else a
     `none` default; `wrong` matches the other variant by value. -/
@@ -119,9 +119,9 @@ def option (some_ wrong : Bool) : VStmt :=
         (if wrong then .letv 3 (.taker 2) (.assign 0 (.expr (v 3))) else .assign 0 (.expr (k 0)))
         (.letv 3 (.taker 2) (.assign 0 (.expr (.bin .add i64 (v 3) (k 1)))))))
 
-example : (run 30 (store0 0) (option true false)).read i64 0 = some 8 := by decide
-example : (run 30 (store0 0) (option false false)).read i64 0 = some 0 := by decide
-example : (run 30 (store0 0) (option false true)).panicOf = some .variant := by decide
+example : (run [] 30 (store0 0) (option true false)).read i64 0 = some 8 := by decide
+example : (run [] 30 (store0 0) (option false false)).read i64 0 = some 0 := by decide
+example : (run [] 30 (store0 0) (option false true)).panicOf = some .variant := by decide
 
 /-- Whether a run that ended normally or by a panic left any of the first
     `n` addresses allocated. -/
@@ -143,20 +143,46 @@ def vecSum (xs : List Nat) (tail : VStmt) : VStmt :=
             (.exit 0)))))
         tail))
 
-example : (run 200 (store0 0) (vecSum [10, 20, 12] .skip)).read i64 0 = some 42 := by decide
+example : (run [] 200 (store0 0) (vecSum [10, 20, 12] .skip)).read i64 0 = some 42 := by decide
 -- the `Vec`'s two addresses are freed at its scope's end
-example : (run 200 (store0 0) (vecSum [10, 20, 12] .skip)).leaks 4 = false := by decide
+example : (run [] 200 (store0 0) (vecSum [10, 20, 12] .skip)).leaks 4 = false := by decide
 -- a read past the end panics, and the unwinding frees the `Vec` too
-example : (run 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.elem 1 (k 3)) .skip))).panicOf =
+example : (run [] 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.elem 1 (k 3)) .skip))).panicOf =
     some .bounds := by decide
-example : (run 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.elem 1 (k 3)) .skip))).leaks 4 = false := by
+example : (run [] 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.elem 1 (k 3)) .skip))).leaks 4 = false := by
   decide
 -- `vec_pop` takes the last element; on an empty `Vec` it panics
-example : (run 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.pop 1) (.assign 0 (.expr (v 5)))))).read
+example : (run [] 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.pop 1) (.assign 0 (.expr (v 5)))))).read
     i64 0 = some 12 := by decide
-example : (run 200 (store0 0) (vecSum [] (.letv 5 (.pop 1) .skip))).panicOf = some .empty := by decide
+example : (run [] 200 (store0 0) (vecSum [] (.letv 5 (.pop 1) .skip))).panicOf = some .empty := by decide
+
+/-- A function `@ sq i a → i { ^ * a a }` with its `in` parameter `0` and
+    its result slot `1`, and `@ pick i n → i` that takes a `sink`
+    `Option i` and returns its payload or 0 through an early return. -/
+def sqFn : VFn :=
+  ⟨[(.inp, .int)], .int, false, [], [], [],
+   .block (.seq (.assign 1 (.expr (.bin .mul i64 (v 0) (v 0)))) (.exit 0)), 2⟩
+
+def pickFn : VFn :=
+  ⟨[(.sink, .sum .int .int)], .int, false, [], [], [],
+   .block (.ite (.isl 0) (.seq (.assign 1 (.expr (k 0))) (.exit 0))
+     (.letv 2 (.taker 0) (.seq (.assign 1 (.expr (v 2))) (.exit 0)))), 3⟩
+
+/-- `: y ( sq 7 )`, then `: z ( pick ( some 5 ) )`, the sum in `0`. -/
+def calls : VStmt :=
+  .letv 1 (.expr (k 7))
+    (.letcall 2 0 [1]
+      (.letv 3 (.expr (k 5)) (.letv 4 (.inr .int 3)
+        (.letcall 5 1 [4] (.assign 0 (.expr (.bin .add i64 (v 2) (v 5))))))))
+
+example : (run [sqFn, pickFn] 200 (store0 0) calls).read i64 0 = some 54 := by decide
+-- a call frees its frame: the callee's bindings and the moved argument are gone
+example : (run [sqFn, pickFn] 200 (store0 0) calls).read i64 4 = none := by decide
+-- the callee's body mutated (`+` for `*`) computes something else
+example : (run [{ sqFn with body := .block (.seq (.assign 1 (.expr (.bin .add i64 (v 0) (v 0))))
+    (.exit 0)) }, pickFn] 200 (store0 0) calls).read i64 0 ≠ some 54 := by decide
 
 -- a run out of fuel says so, and never guesses
-example : (run 3 (store0 0) (sumTo .add .le 10)).read i64 0 = none := by decide
+example : (run [] 3 (store0 0) (sumTo .add .le 10)).read i64 0 = none := by decide
 
 end F
