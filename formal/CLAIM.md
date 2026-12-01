@@ -2644,9 +2644,14 @@ model's `F.M` keeps its output across a panic). Today it covers numbers,
 printers; 7 programs of `tools/ncore/certify/` and `examples/` are proved,
 `examples/collatz.nu` and `examples/fizzbuzz.nu` among them, the others
 counted by reason. Not yet: the deep term is the model's own reading of the
-IR, not tied to the translator's A2 term (`VP.erase = P`); a function's
-equation is proved for the arguments `main` gives it, not for all; texts,
-structs, options and recursion; no certificate bundle states `F.model`. Floats are `not-claimed` (Lean's `Float` does not reduce in the
+IR, not tied to the translator's A2 term (`VP.erase = P`); a function that
+runs a loop has its equation only for the arguments `main` gives it (a
+loop-free function, calling only such functions, has `model_<f>_eq` for
+every argument in its parameters' ranges, proved by one fixed tactic:
+the evaluator's simp set, then a case on each comparison left, `split_cmp`);
+texts, structs, options and recursion; no certificate bundle states
+`F.model`. `tools/ncore/fmodel.sh` reports the generation time, and the
+proof time per program and per equation. Floats are `not-claimed` (Lean's `Float` does not reduce in the
 kernel); a whole concurrent program's `F` claims are `not-claimed` in the
 first version.
 
