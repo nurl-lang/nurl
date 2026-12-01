@@ -26721,20 +26721,68 @@ unsafe @ eng_print_types → v {
 // Returns where the temporaries `b` makes begin.
 @ core_sc_begin b is_or → i {
     : i op ( core_pop )
+    // (values: the flag the operator gives is a temporary of its own,
+    // which the arm that decides it is given - `a` for `|`'s then, `b` in
+    // the arm `b` runs in, and `&`'s else; it is the operator's value,
+    // left under `b` on the stack)
+    ? != 0 g_core_vals {
+        : i t ( core_temp `i1` )
+        ( core_w CO_LET ) ( core_w t ) ( core_w RV_NONE )
+        ( core_push ( core_op_var t ) )
+        ( core_w CO_IF ) ( core_w op )
+        ? is_or {
+            ( core_scope_begin )
+            ( __core_sc_const t 1 )
+            ( core_scope_end )
+            ( core_w CO_ELSE )
+        } {}
+        ( core_scope_begin )
+        ^ g_core_tmp_n
+    } {}
     ( core_w CO_IF ) ( core_w op )
     ? is_or { ( core_w CO_ELSE ) } {}
     ( core_scope_begin )
     ^ g_core_tmp_n
 }
 
+// (values) The flag temporary `t` is given the constant `v`.
+@ __core_sc_const i t i v → v {
+    : i t1 g_core_tmp_n
+    ( __core_val_bind `i1` g_core_os_n ( nurl_str_cat `const i1 ` ( nurl_str_int v ) ) )
+    : i k ( core_pop )
+    ( core_w CO_ASSIGN ) ( core_w ( core_op_var t ) ) ( core_w RV_USE ) ( core_w k )
+    ( core_discard g_core_os_n t1 )
+}
+
 // …and after `b` (on top): it is read, and what it made is released.
-@ core_sc_end i t0 → v {
+@ core_sc_end i t0 b is_or → v {
     : i h0 - g_core_os_n 1
+    ? != 0 g_core_vals {
+        : i bop ( core_pop )
+        : i t ( __ct_get CT_OS - g_core_os_n 1 )
+        ( core_w CO_ASSIGN ) ( core_w t ) ( core_w RV_USE ) ( core_w bop )
+        ( core_discard g_core_os_n t0 )
+        ( core_scope_end )
+        ? ! is_or {
+            ( core_w CO_ELSE )
+            ( core_scope_begin )
+            ( __core_sc_const ( __core_op_vid t ) 0 )
+            ( core_scope_end )
+        } {}
+        ( core_w CO_END )
+        ^
+    } {}
     ? >= h0 0 { ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( __core_w_ops h0 ) } {}
     ( core_discard g_core_os_n t0 )
     ( core_scope_end )
     ( core_w CO_END )
     ( core_push 0 )
+}
+
+// The variable a whole-variable operand names.
+@ __core_op_vid i op → i {
+    ? < op 2 { ^ -1 } {}
+    ^ ( __ct_get CT_PL * - op 2 3 )
 }
 
 // `~ cond { body }` before its condition; returns where the LOOP word is,
@@ -28621,7 +28669,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     = g_rp_sc + g_rp_sc 1
     : s rv ( gen_expr lex syms cg )
     = g_rp_sc - g_rp_sc 1
-    ? != 0 g_core_live { ( core_sc_end __sc_t ) } {}
+    ? != 0 g_core_live { ( core_sc_end __sc_t F ) } {}
     : s rt ( nurl_get_last_type )
     // Check type compatibility
     ? ! ( seq rt `i1` )
@@ -28660,7 +28708,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     = g_rp_sc + g_rp_sc 1
     : s rv ( gen_expr lex syms cg )
     = g_rp_sc - g_rp_sc 1
-    ? != 0 g_core_live { ( core_sc_end __sc_t ) } {}
+    ? != 0 g_core_live { ( core_sc_end __sc_t T ) } {}
     : s rt ( nurl_get_last_type )
     // Check type compatibility
     ? ! ( seq rt `i1` )

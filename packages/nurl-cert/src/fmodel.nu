@@ -411,6 +411,13 @@ $ `interp.nu`
     ^ != 0 & . ( vec_at [CoreVar] . fn vars ( vec_at [i] . fn vrec p ) ) flags 1
 }
 
+// Is operand `w` a variable of type `void`?
+@ __fm_voidop CoreFn fn s w → b {
+    : i p ( __fm_pos fn w )
+    ? < p 0 { ^ F } {}
+    ^ != 0 ( nurl_str_eq ( __fm_postype fn p ) `void` )
+}
+
 // Is the variable statement k lets of type `void`?
 @ __fm_isvoid CoreFn fn i k → b {
     : i id ?? ( _ix_num ( _ix_w fn k 1 ) 0 ) { T x → x F _ → -1 }
@@ -503,6 +510,8 @@ $ `interp.nu`
         ( string_push_str r ` ` ) ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
         ^ @ !String String { T r }
     } {}
+    // (an assignment of a `void` join, an `else if` chain's, holds nothing)
+    ? & ( _ix_is fn a 0 `assign` ) ( __fm_voidop fn ( _ix_w fn a 1 ) ) { ^ ( __fm_deep ir fn bl g + a 1 z dd tail ) } {}
     ? != 0 ( nurl_str_eq w `assign` ) {
         : i x \ ( __fm_fv fn g ( _ix_w fn a 1 ) )
         : String rh \ ( __fm_drhs fn g a 2 )
@@ -633,6 +642,10 @@ $ `interp.nu`
             } {}
             ( string_push_str out `\n` )
             = lines + lines 1
+            = k + k 1
+            continue
+        } {}
+        ? & ( _ix_is fn k 0 `assign` ) ( __fm_voidop fn ( _ix_w fn k 1 ) ) {
             = k + k 1
             continue
         } {}
