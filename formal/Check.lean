@@ -84,7 +84,9 @@ run_cmd liftTermElabM do
     ("vec_shrink_to_fit__", ``B.vecShrinkOp), ("slice_from_vec__", ``B.sliceFromVecOp),
     ("slice_len__", ``B.sliceLenOp), ("string_from", ``B.stringFromOp),
     ("string_data", ``B.stringDataOp), ("string_len", ``B.stringLenOp),
-    ("string_push_str", ``B.stringPushStrOp), ("string_free", ``B.stringFreeOp),
+    ("string_push_str", ``B.stringPushStrOp), ("string_push_char", ``B.stringPushCharOp),
+    ("slice_byte", ``B.sliceByteOp),
+    ("string_free", ``B.stringFreeOp),
     ("chan_new__", ``B.chanNewOp), ("Channel_share__", ``B.chanShareOp),
     ("chan_send__", ``B.chanSendOp), ("chan_recv__", ``B.chanRecvOp),
     ("chan_try_recv__", ``B.chanTryRecvOp), ("chan_close__", ``B.chanCloseOp)]

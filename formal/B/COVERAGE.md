@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 12; with none: 19.
-- **Functions in those files**: 1361; named in `formal/B/`: 109.
+- **Functions in those files**: 1361; named in `formal/B/`: 111.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -25,8 +25,8 @@ function has no model at all.
 | `stdlib/core/cell.nu` | yes | 15 | 0 | 15 |
 | `stdlib/core/mem.nu` | yes | 7 | 3 | 4 |
 | `stdlib/core/rcbox.nu` | yes | 16 | 3 | 13 |
-| `stdlib/core/slice.nu` | no | 32 | 2 | 30 |
-| `stdlib/core/string.nu` | yes | 76 | 18 | 58 |
+| `stdlib/core/slice.nu` | no | 32 | 3 | 29 |
+| `stdlib/core/string.nu` | yes | 76 | 19 | 57 |
 | `stdlib/core/symtab.nu` | yes | 11 | 0 | 11 |
 | `stdlib/core/vec.nu` | yes | 81 | 34 | 47 |
 | `stdlib/std/aes_gcm.nu` | yes | 96 | 0 | 96 |
@@ -84,15 +84,15 @@ Not named: `rcbox_zero`, `rcbox_ptr`, `shared_new`, `shared_zero`, `shared_null`
 
 ## `stdlib/core/slice.nu`
 
-Named: `slice_from_vec`, `slice_len`.
+Named: `slice_from_vec`, `slice_len`, `slice_byte`.
 
-Not named: `slice_of_str`, `slice_empty`, `slice_sub`, `slice_from_raw`, `slice_is_empty`, `slice_data`, `slice_get`, `__slice_index_panic`, `__slice_index_panic_at`, `slice_at`, `slice_at_loc`, `slice_put`, `slice_put_loc`, `slice_prefix`, `slice_window`, `slice_bytes_eq`, `slice_bytes_cmp`, `slice_byte`, `slice_to_vec`, `slice_copy`, `slice_move`, `__slice_word_panic`, `slice_u16_le`, `slice_u32_le`, `slice_u64_le`, `slice_put_u16_le`, `slice_put_u32_le`, `slice_put_u64_le`, `slice_first`, `slice_last`.
+Not named: `slice_of_str`, `slice_empty`, `slice_sub`, `slice_from_raw`, `slice_is_empty`, `slice_data`, `slice_get`, `__slice_index_panic`, `__slice_index_panic_at`, `slice_at`, `slice_at_loc`, `slice_put`, `slice_put_loc`, `slice_prefix`, `slice_window`, `slice_bytes_eq`, `slice_bytes_cmp`, `slice_to_vec`, `slice_copy`, `slice_move`, `__slice_word_panic`, `slice_u16_le`, `slice_u32_le`, `slice_u64_le`, `slice_put_u16_le`, `slice_put_u32_le`, `slice_put_u64_le`, `slice_first`, `slice_last`.
 
 ## `stdlib/core/string.nu`
 
-Named: `nurl_str_len`, `nurl_str_eq`, `nurl_str_cmp`, `nurl_str_to_int`, `nurl_str_starts`, `nurl_str_find`, `nurl_str_ends`, `nurl_str_cat`, `nurl_str_cat3`, `nurl_str_cat4`, `__sbuf`, `_string_seal`, `string_from`, `string_len`, `string_data`, `string_push_str`, `string_push_bytes`, `string_free`.
+Named: `nurl_str_len`, `nurl_str_eq`, `nurl_str_cmp`, `nurl_str_to_int`, `nurl_str_starts`, `nurl_str_find`, `nurl_str_ends`, `nurl_str_cat`, `nurl_str_cat3`, `nurl_str_cat4`, `__sbuf`, `_string_seal`, `string_from`, `string_len`, `string_data`, `string_push_char`, `string_push_str`, `string_push_bytes`, `string_free`.
 
-Not named: `nurl_memcmp_lex`, `nurl_str_to_float`, `nurl_str_find_from`, `nurl_memmem_range`, `nurl_str_get`, `nurl_str_at`, `nurl_str_slice`, `nurl_parse_int_range`, `nurl_parse_float_range`, `slice_parse_int`, `slice_parse_float`, `__string_append_raw`, `string_new`, `string_unstash`, `string_stash`, `string_with_cap`, `_string_with_room`, `string_from_take`, `string_adopt`, `string_from_vec`, `string_from_bytes`, `string_from_bytes_packed`, `string_clone`, `string_bytes`, `string_get`, `string_eq`, `string_reserve_at`, `string_commit`, `string_push_char`, `string_append`, `string_push_window`, `string_push_int`, `string_push_float`, `string_set_bytes`, `__string_ctl_set`, `string_unstash_bytes`, `string_clear`, `string_concat`, `string_starts_with`, `string_ends_with`, `string_contains`, `_string_parse_decimal`, `string_to_int`, `slice_to_int`, `string_index_of`, `string_to_float`, `string_substr`, `string_to_lower`, `string_to_upper`, `string_reverse`, `string_repeat`, `string_trim_start`, `string_trim_end`, `string_trim`, `string_split`, `string_replace`, `string_join`, `string_count`.
+Not named: `nurl_memcmp_lex`, `nurl_str_to_float`, `nurl_str_find_from`, `nurl_memmem_range`, `nurl_str_get`, `nurl_str_at`, `nurl_str_slice`, `nurl_parse_int_range`, `nurl_parse_float_range`, `slice_parse_int`, `slice_parse_float`, `__string_append_raw`, `string_new`, `string_unstash`, `string_stash`, `string_with_cap`, `_string_with_room`, `string_from_take`, `string_adopt`, `string_from_vec`, `string_from_bytes`, `string_from_bytes_packed`, `string_clone`, `string_bytes`, `string_get`, `string_eq`, `string_reserve_at`, `string_commit`, `string_append`, `string_push_window`, `string_push_int`, `string_push_float`, `string_set_bytes`, `__string_ctl_set`, `string_unstash_bytes`, `string_clear`, `string_concat`, `string_starts_with`, `string_ends_with`, `string_contains`, `_string_parse_decimal`, `string_to_int`, `slice_to_int`, `string_index_of`, `string_to_float`, `string_substr`, `string_to_lower`, `string_to_upper`, `string_reverse`, `string_repeat`, `string_trim_start`, `string_trim_end`, `string_trim`, `string_split`, `string_replace`, `string_join`, `string_count`.
 
 ## `stdlib/core/symtab.nu`
 

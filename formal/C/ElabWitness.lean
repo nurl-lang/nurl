@@ -378,6 +378,14 @@ example : (elabS (irM vsPs (bodyPs ++ [["eval", "call", "string_push_str", "2", 
     [])).isSome := by decide +kernel
 example : (elabS (irM vsPs (bodyPs ++ [["eval", "call", "string_push_str", "2", "v1", "v2"], ["ret", "c"]])
     [])).isNone := by decide +kernel
+/-- `string_push_char` of a number grows the String through a borrow
+    (AGORA-1015); a `let` of it (it hands back nothing) is refused. -/
+example : (elabS (irM vsPs (bodyPs ++ [["eval", "call", "string_push_char", "2", "v1", "v2"], ["ret", "c"]])
+    [])).isSome := by decide +kernel
+example : (elabS (irM vsPs (bodyPs ++ [["eval", "call", "string_push_char", "2", "v1", "c"], ["ret", "c"]])
+    [])).isSome := by decide +kernel
+example : (elabS (irM vsPs (bodyPs ++ [["let", "2", "call", "string_push_char", "2", "v1", "c"], ["ret", "c"]])
+    [])).isNone := by decide +kernel
 
 /-- A slice parameter is in the subset; a slice handed back is not
     (stricter: the translator takes it as an owned result). -/
@@ -386,6 +394,15 @@ def fnSl (ret : String) (body : SIR) : SIR := [["fn", "f", ret, "1", "1", "a.nu"
 example : (elabS (irM [] [["ret", "c"]] (fnSl "i64" [["eval", "call", "slice_len__i64", "1", "v0"],
     ["ret", "c"]]))).isSome := by decide +kernel
 example : (elabS (irM [] [["ret", "c"]] (fnSl "%Slice__i64" [["ret", "v0"]]))).isNone := by decide +kernel
+/-- `slice_byte` of a slice parameter (AGORA-1015): the view's read, then a
+    number the model does not track, kept or not; its index may be a
+    variable or a literal. -/
+example : (elabS (irM [] [["ret", "c"]] (fnSl "i64" [["eval", "call", "slice_byte", "2", "v0", "c"],
+    ["ret", "c"]]))).isSome := by decide +kernel
+example : (elabS (irM [] [["ret", "c"]] (fnSl "i64" [["let", "1", "call", "slice_byte", "2", "v0", "c"],
+    ["ret", "c"]]))).isSome := by decide +kernel
+example : (elabS (irM [] [["ret", "c"]] (fnSl "i64" [["eval", "call", "slice_byte", "1", "v0"],
+    ["ret", "c"]]))).isNone := by decide +kernel
 
 /-- A borrowed parameter assigned to an `inout` one is copied when it is a
     Vec (here of raw strings: `.new (.slice .int)`); a slice is not, as the
