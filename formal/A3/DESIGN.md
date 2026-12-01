@@ -878,7 +878,11 @@ time. `StmtT.withLock` asks for both:
   `RwLocked`'s write guard's drop does (A3.3's mechanization, below). For
   `Locked` this is more behaviours than the runtime has: other threads may
   take the lock again, where the runtime's wait. The value stays in the
-  block, as the runtime's stays in the lock.
+  block, as the runtime's stays in the lock. Since AGORA-1085 the
+  runtime lets the lock go on the unwind too (a journaled record of the
+  operation's frame), as the model does; it keeps it held only for a
+  panic before the operation's crossing check on a payload that can hold
+  a handle whose copies are one state.
 
 **A2's proof.**
 - `acquire_pres`: taking the payload out of a lock block is a move out of

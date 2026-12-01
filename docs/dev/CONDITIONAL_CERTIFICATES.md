@@ -1,13 +1,15 @@
 # Conditional certificates
 
-Status: **step 1 proved** (AGORA-1015, M2 part 2; spec.program-cert §4,
-spec.program-cert.2 §6 M2): `formal/C/Complete.lean` (phase C15; threaded programs in `formal/C/Complete3.lean`, its witnesses in `formal/C/CompleteWitness.lean`) proves
+Status: **done** (AGORA-1015, M2 part 2; spec.program-cert §4,
+spec.program-cert.2 §6 M2). Step 1: `formal/C/Complete.lean` (phase C15; threaded programs in `formal/C/Complete3.lean`, its witnesses in `formal/C/CompleteWitness.lean`) proves
 the transfer, the decided verdict `certOK2BA` and the three conditional
 claims on the standard axioms, with a witness that their hypotheses hold
-for a real program. Steps 2–4 (the translator, `elabIR`, the bundle) are
-next. Part 1 gives every function its own coverage
+for a real program. Steps 2 and 4, the translator's stubs and the bundle
+(AGORA-1033; threaded programs, AGORA-1035), and step 3, `elabIR`'s
+stubs (AGORA-1036), are in nurl-cert; `docs/dev/CERTIFICATE.md` is the
+format. Part 1 gives every function its own coverage
 status. This note decides the form of the theorem for a program that has
-functions the translation does not cover. Today such a program has no
+functions the translation does not cover. Before it, such a program had no
 proved claim at all.
 
 ## The problem

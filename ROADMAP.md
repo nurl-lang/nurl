@@ -7,7 +7,7 @@ Anything marked done here has a regression test in
 [`compiler/tests/`](compiler/tests/) and is covered by the bootstrap fixed
 point.
 
-_Last reviewed: 2026-11-21 · Current release: **0.95.0** · Language: **Grammar
+_Last reviewed: 2026-12-01 · Current release: **0.96.0** · Language: **Grammar
 v2.12** ([`spec/grammar.ebnf`](spec/grammar.ebnf))._
 
 ---
@@ -673,12 +673,17 @@ new language features.
   Lean 4 (`A1.memory_safe`, `A2.memory_safe`, `A2.no_leak_end`,
   `A2.no_leak_panic`, `A3.claim_full`, `A3.claim_made_full`), building without a
   warning on Lean 4.35. B (the standard library's `unsafe` base) has a
-  proven model of each piece it names (B1–B9); C (nurlc implements the
+  proven model of each piece it names (B1–B9, B11, B12); C (nurlc implements the
   rules, by certificate) has a verified checker for A1–A3 and per-program
-  certificates (`nurl --certify` / `nurl verify`, with the translation from
-  the core IR still trusted); D (code generation) is under way, by
-  translation validation of the drops and the panic journal (D0–D2). Open:
-  C for every program nurlc accepts, and the rest of D.
+  certificates (`nurl --certify` / `nurl verify`), conditional ones for a
+  program with functions the translation leaves out (C15), and `N.cap`,
+  which functions a run can enter (C16); for a program in `C.Elab`'s subset
+  (every certify program is) the kernel builds the term from the core IR,
+  so what stays trusted is the core IR and how its parts are read as the
+  calculus; D (code generation) validates the drops and the panic journal
+  of the LLVM IR against a proven CFG drop-path model (D0–D4), tied to A2
+  one operation at a time. Open: C for every program nurlc accepts, and
+  the rest of D.
 
 ### Evidence for the "LLM-native" thesis
 

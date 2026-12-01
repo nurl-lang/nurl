@@ -1,3 +1,0 @@
-### Added
-
-- **formal A2: the count of a block's shares** (AGORA-1077, item 1). `A2/Count.lean` defines `Mem.count m k`, the number the runtime's count of block `k` stands for: the shares of `k` the store counts in its owned slots' trees and its blocks' payloads. A lent share in a borrowed slot is not counted, as the runtime's borrow is not. `A2.MInv.count_blk`: a block whose count is above zero is in the store. The converse, that every block of the swept store has a count above zero, is not yet stated: the sweep's roots include dead borrows today, so it can keep a block after its last share is dropped. AGORA-1077 records the plan. No rule of nurlc changes.
