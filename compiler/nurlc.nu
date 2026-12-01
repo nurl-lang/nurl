@@ -25862,6 +25862,20 @@ unsafe @ eng_byte s w i k → i {
     : ~ i consumes g_s_consumes
     : ~ i j 0
     ~ < j ( fp_n ) { ? == ( fp_mode j ) PM_SINK { = consumes ( sq_add consumes j ) } {} = j + j 1 }
+    // (…and every parameter codegen takes over at the call: the inferred
+    // `sink`s it compiled this function with (g_fn_sink) - a caller hands
+    // that argument over and its binding is moved, whatever this walk of
+    // the body found. A fact of the code, not a refusal: it stands with
+    // the walk's refusals off. An option parameter's payload the body
+    // falls off with, `?? o { T s → s … }`, is one, AGORA-877)
+    : s fsk ( nurl_sym_get g_fn_sink ( eng_str ( ef_at f EF_NAME ) ) )
+    ? != 0 ( nurl_str_len fsk ) {
+        = j 0
+        ~ < j ( fp_n ) {
+            ? & != ( fp_mode j ) PM_CAP ( str_contains_word fsk ( nurl_str_int - j ( ef_ncap f ) ) ) { = consumes ( sq_add consumes j ) } {}
+            = j + j 1
+        }
+    } {}
     : ~ i effs g_s_effects
     ? != putback 0 {
         // (…and is the slot's value again: what the body did to hand it

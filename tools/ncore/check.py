@@ -20,6 +20,7 @@ formal/A2's Eff.kills, extended from bindings to places.
 Function summaries are nurlc's declared ones (`prim` lines), inferred for program functions by a
 fixpoint over the whole program: definition order plays no part."""
 import os
+import re
 import sys
 
 # The declared summaries: nurlc's own table, as `--emit-core` prints it
@@ -5905,6 +5906,16 @@ class FnCheck:
                     if pl and not (pl[2] in ("held", "heldin") and pl[0] == j):
                         stores.add((j, hp[:3]) + pl)
         consumes = set(self.s_consumes) | {k for k, m in enumerate(self.fn.modes) if m == "sink"}
+        # (…and every parameter codegen takes over at the call: the inferred
+        # `sink`s it compiled this function with - the walk's `sink=` answer,
+        # a fact of the code that stands with its refusals off. An option
+        # parameter's payload the body falls off with is one, AGORA-877)
+        ncap = getattr(self.fn, "ncap", 0)
+        ws = getattr(self.prog, "walk_sums", {}).get(self.fn.name, {})
+        for w in re.findall(r"\d+", ws.get("sink", "")):
+            k = int(w) + ncap
+            if k < len(self.fn.modes) and self.fn.modes[k] != "cap":
+                consumes.add(k)
         return {"modes": list(self.fn.modes), "res": res, "lends": sorted(lends), "rholds": sorted(rholds),
                 "twice": sorted(self.s_twice),
                 "effects": sorted(self.s_effects), "stores": sorted(stores),
