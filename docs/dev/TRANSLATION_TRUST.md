@@ -3,9 +3,12 @@
 (2026-11-28, AGORA-1048: the Python prototype `tools/ncore/tolean.py` and its byte-parity check are retired — no Python mirror of a NURL component. The translator is `tolean.nu`; its term is compared with `elabIR` over the corpus, and a bundle with `Elab.lean` has the kernel-built term. The record below keeps the measurements as they were made.)
 
 Status: **route (b) done, steps 1 to 11** (AGORA-1020 part 2, AGORA-1029):
-`C.Elab.elabIR` builds the term in the kernel for every certify program,
-and a bundle with `Elab.lean` rests on `core-ir-words` and the encodings'
-rows, not on `translation`; what is left is under "Next". Part 1, the translator in NURL
+`C.Elab.elabIR` builds the term in the kernel for a program in its subset
+(every program of `tools/ncore/certify/` is in it), and a bundle with
+`Elab.lean` rests on `core-ir-words` and the encodings' rows, not on
+`translation`. A program outside the subset, or one whose `Cert.elab`
+Lean does not prove, keeps the translator's term and its `translation`
+row, so for it the translator is still trusted; what is left is under "Next". Part 1, the translator in NURL
 (`packages/nurl-cert/src/tolean.nu`, byte-identical to tolean.py over
 4300 core IRs), is what certificates are made with. This note decides how the step from nurlc's core IR to the
 Lean term stops being trusted.
