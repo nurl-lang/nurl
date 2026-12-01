@@ -6085,7 +6085,13 @@ def check_program(prog, max_rounds=40):
         # a payload of what `vec_get` lent - a field is copied back for the
         # struct's own destructor, an element is not; agora #765, #677)
         elif lent and fn.ret is not None and (not T.copyable(fn.ret) or any(
-                k in sm["consumes"] and fn.modes[k] != "sink" and "*" in path
+                k in sm["consumes"] and fn.modes[k] != "sink" and ("*" in path or (
+                    # (…or a payload of a parameter whose type has a
+                    # destructor of its own: handed back with no copy,
+                    # agora #641)
+                    path and str(path[0]).startswith("#") and k < len(fn.params)
+                    and (fn.vars[fn.params[k]].ty or ("?",))[0] == "named"
+                    and ("drop__" + str(fn.vars[fn.params[k]].ty[1])) in prog.fns))
                 for (k, path, kind) in sm["lends"])):
             # the caller cannot both keep an argument the result borrows
             # and have handed it over

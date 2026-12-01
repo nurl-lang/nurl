@@ -26374,6 +26374,10 @@ unsafe @ eng_byte s w i k → i {
         ? & ( sm_has f SM_CONSUMES lk ) ! whole {
             = lent T
             ? & != ( sm_mode f ( tp_at lt 3 0 ) ) PM_SINK ( ep_has_star ( tp_at lt 3 1 ) ) { = elent T } {}
+            // (…and a payload of a parameter whose type has a destructor of
+            // its own: codegen hands it back with no copy, the enum's drop
+            // runs on the whole value - agora #641)
+            ? & & & & != ( sm_mode f lk ) PM_SINK != lpt ET_NONE != ( tp_at lt 3 1 ) 0 ( ee_is_pay ( ep_first ( tp_at lt 3 1 ) ) ) ( eng_own_dtor lpt ) { = elent T } {}
         } {}
         = k + k 1
     }
