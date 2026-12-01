@@ -2572,6 +2572,58 @@ certified (AGORA-1068):
   conditional certificate) and every claim is `assumed` on that function's
   rows.
 
+## What a certified program computes (F.model)
+
+A certificate's `F.model` (AGORA-1022, spec `spec.program-cert.2` §7 F1)
+is to say: **the program's computation is described exactly by the
+functions of its `Model.lean`**, each a pure Lean function of its
+arguments, derived from the program with a proof that it is the
+program's. Everything a certificate later says of what a program does
+(contracts, defined behaviour, the arguments of its foreign calls) is said
+of that model, so the model must be the program's by proof, never by
+reading.
+
+**What is proved today: the deep layer, for integers.** It is a layer over
+A2, not a change of it: no rule of A2 changed, and no theorem's statement.
+
+- *The operators.* `F/Ops.lean` writes each integer operator of
+  `docs/spec.md` §6.1 once, over `BitVec`: `+`, `-` and `*` wrap at the
+  operand width; division and remainder by zero panic, and so do signed
+  `MIN / -1` and `MIN % -1`; signed division truncates toward zero; a shift
+  count that is negative or not below the width panics and is never
+  masked; `>>` is arithmetic for a signed operand and logical for an
+  unsigned one; a comparison is signed or unsigned by its operands' type
+  (`F.BinOp.run`, `F.UnOp.run`). The functional model is held to this
+  table.
+- *The values.* A2 says that a number was computed, not which:
+  `A2.Expr.any`, any number. `F.VExpr` names the computation, and erases
+  to the very expression the translator emits (`F.VExpr.erase`); every
+  number the evaluator computes is one A2 allows (`F.VExpr.eval_sound`).
+- *The evaluator.* `F.run` is a total function with fuel: it ends in a
+  store, or in a panic with its reason and the store the unwinding left, or
+  says the fuel ran out, or that the store does not hold what the
+  statement reads (a well-typed program's always does). A run it computes
+  is a run of `A2.Steps` of the erased statement, to the same store or the
+  same panic (`F.run_ok_steps`, `F.run_panic_steps`), so A2's memory-safety
+  and leak theorems hold of it as they stand (`F.run_no_leak`,
+  `F.run_panic_no_leak`).
+- *A checked operator's panic point.* A2's expressions cannot panic, so the
+  erasure puts the point where a division, a remainder or a shift may
+  panic before the statement that computes it (`F.guard`): the model has
+  the unwinding the binary takes there. Today's core IR says only that a
+  function may panic somewhere; the value-carrying IR (AGORA-1021) is to
+  name each point.
+
+**Its limits, stated with the claim.** The evaluator covers integer
+bindings, assignments, `if`, `while`, sequences and `panic`, on one
+thread; calls, `Vec`s, structs and enums are the next cuts. The generated
+`Model.lean`, one function per NURL function, and the per-function link
+`model_f_eq` to the evaluator (spec F1, parts 2 and 3) need AGORA-1021's
+value-carrying core IR, and until they land no certificate states
+`F.model`. Floats are `not-claimed` (Lean's `Float` does not reduce in the
+kernel); a whole concurrent program's `F` claims are `not-claimed` in the
+first version.
+
 ## Trusted base
 
 Even when every phase is done, these remain trusted rather than proven

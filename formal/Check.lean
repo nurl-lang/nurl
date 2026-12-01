@@ -5,10 +5,11 @@ import A3
 import B
 import C
 import D
+import F
 /-! Run by `check.sh`: what the proof rests on, asked of Lean itself
 (AGORA-1070; `Gate.lean` says how).
 
-Every constant of every module of the six libraries, and everything it
+Every constant of every module of the seven libraries, and everything it
 reaches, rests on `propext`, `Classical.choice` and `Quot.sound` only: no
 admitted step, no proof by compiled code, no assumption of the proof's own
 (`Gate.lean` names each). The command fails, naming the constants, otherwise. It also fails if a source file of the
@@ -17,7 +18,7 @@ module of the proof imports anything but the proof (Lean's elaborator, say).
 
 There is no list of theorems to keep here: a new theorem is checked because
 it is in the environment, not because a line was added for it. -/
-#formal_gate A1 A2 A3 B C D
+#formal_gate A1 A2 A3 B C D F
 
 /-! What the documents say of the proof is checked too. Every name they cite
 with a library's prefix (`A2.memory_safe`) is a constant, a namespace or a
@@ -25,8 +26,9 @@ module of the proof, and every paragraph of a `lean` code block is text of
 its sources: a theorem renamed, or a definition that gained an argument,
 fails here until the document says so too. `rules` is the change rows
 (`RULES.md`'s, one file a change). `B.bind` is a certificate's claim
-(docs/dev/CERTIFICATE.md), not a name of the proof. -/
-#formal_docs A1 A2 A3 B C D in "CLAIM.md" "README.md" "RULES.md" "BLUEPRINT.md" "rules" except B.bind
+(docs/dev/CERTIFICATE.md), not a name of the proof, and so is
+`F.model`, the functional model's claim (AGORA-1022). -/
+#formal_docs A1 A2 A3 B C D F in "CLAIM.md" "README.md" "RULES.md" "BLUEPRINT.md" "rules" except B.bind F.model
 
 -- Kernel-checked completeness: every library call of C.Elab's subset (the runtime's read-only
 -- calls among them, AGORA-1059) has a row in B.summaryTable of its kind (exact name or prefix),

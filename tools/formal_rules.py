@@ -50,13 +50,14 @@ PIPE = re.compile(r"(?<!\\)\|")
 # What `#formal_docs` (formal/Gate.lean) reads, and the same exceptions: a
 # name followed by `*`, `…` or `/`, or ending in `_` or `.lean`, is a pattern
 # or a path.
-LIBS = ("A1", "A2", "A3", "B", "C", "D")
-CITE = re.compile(r"(?<![A-Za-z0-9_'.!?/])(A1|A2|A3|B|C|D)\.[A-Za-z_][A-Za-z0-9_'.!?]*")
+LIBS = ("A1", "A2", "A3", "B", "C", "D", "F")
+CITE = re.compile(r"(?<![A-Za-z0-9_'.!?/])(A1|A2|A3|B|C|D|F)\.[A-Za-z_][A-Za-z0-9_'.!?]*")
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_'!?]*")
 # Names Lean makes for a type; no source spells them.
 AUTO = {"rec", "recOn", "casesOn", "brecOn", "below", "mk", "noConfusion", "inj", "injEq", "induct"}
 # A certificate's claim (docs/dev/CERTIFICATE.md), not a name of the proof.
-NOT_LEAN = {"B.bind"}
+# (`F.model`: the functional model's, AGORA-1022.)
+NOT_LEAN = {"B.bind", "F.model"}
 
 
 def cited(line):
