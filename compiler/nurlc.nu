@@ -19101,7 +19101,10 @@ unsafe @ eng_byte s w i k → i {
                 : i gone ( st_gone st )
                 : ~ i gp -1
                 : ~ i g 0
-                ~ & < gp 0 < g ( sq_len gone ) { ? == ( pl_var ( sq_at gone g ) ) vid { = gp ( sq_at gone g ) } {} = g + g 1 }
+                // (…a part only: an `inout` parameter handed whole to a
+                // consumer leaves the caller's slot empty right there, a
+                // value its unwind releases as nothing - agora #778)
+                ~ & < gp 0 < g ( sq_len gone ) { ? & == ( pl_var ( sq_at gone g ) ) vid | != ( pl_path ( sq_at gone g ) ) 0 capref { = gp ( sq_at gone g ) } {} = g + g 1 }
                 ? & >= gp 0 mayp {
                     ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and ` ( eng_pname gp ) ) ( nurl_str_cat3 ` was taken out of it while ` fname ` runs, which may unwind` ) ) ( eng_vname vid ) fname )
                 } {}
@@ -19656,12 +19659,18 @@ unsafe @ eng_byte s w i k → i {
                     ? | == ( et_kind cty ) EK_S != ( et_at cty ET_E1 ) ET_NONE { = copied ( sq_add copied ck ) = done T } {}
                 } {}
                 ? & & & & & ! done == cown OW_P >= ( fv_pidx ov ) 0 == ( fp_mode ( fv_pidx ov ) ) PM_INOUT & != cty ET_NONE ( et_copyable cty ) ! ( et_scalar cty ) {
-                    // an `inout` parameter is the caller's binding: a
-                    // consumer is given a copy of its value, and the binding
-                    // keeps it. What the caller lent out of the binding ends
-                    // all the same: the call may have given it a new value
+                    // an `inout` parameter handed whole to a consumer goes
+                    // with it: codegen hands the value over and leaves the
+                    // caller's slot empty (a null handle, __nurl_zero_if) -
+                    // the parameter is taken out of the caller's binding
+                    // until it is given a value again, and a caller that
+                    // reads it after the call reads the empty slot (h977-
+                    // h983, AGORA-877). What the caller lent out of the
+                    // binding ends with it.
                     = g_s_effects ( sq_add g_s_effects ( tp3 ( fv_pidx ov ) 0 EF_REPLACE ) )
-                    = copied ( sq_add copied ck ) = done T
+                    ( eng_effect st op EF_REPLACE line 0 )
+                    ( wv_put st ST_GONE ( sq_add ( st_gone st ) ( pl_make ov 0 ) ) )
+                    = done T
                 } {}
                 ? & & & & & ! done == cown OW_P >= ( fv_pidx ov ) 0 == ( fp_mode ( fv_pidx ov ) ) PM_IN == name g_sm_dyn & != cty ET_NONE ( et_copyable cty ) {
                     // `dyn Trait p`, p a parameter the caller keeps: the box
@@ -127927,6 +127936,10 @@ unsafe @ main → i {
         // finds at the end of the module refuses it too)
         ? ( seq a `--engine-rawwalk` ) { = g_eng_rawwalk 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-decides` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = ai + ai 1 continue } {}
+        // (the engine alone decides: the walk's ownership refusals are
+        // passed, as under --emit-core, and the program is still compiled -
+        // mode B's verdict with today's walk, AGORA-877)
+        ? ( seq a `--engine-only` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_walk_owns 0 = ai + ai 1 continue } {}
         ? ( seq a `--engine-trace2` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 2 = ai + ai 1 continue } {}
         ? != 0 ( nurl_str_starts a `--coverage-link-ir=` ) {
             = g_coverage_link_ir ( nurl_str_slice a 19 - ( nurl_str_len a ) 19 )
