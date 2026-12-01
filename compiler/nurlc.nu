@@ -19112,14 +19112,17 @@ unsafe @ eng_byte s w i k → i {
     // (`name` -1: a call through a closure value, whose body is not known
     // here - it may unwind)
     : i callee ? < name 0 -1 ( ef_find name )
-    : b mayp ? < name 0 T ( eng_may_unwind name )
-    : s fname ? < name 0 `the closure` ( eng_fname name )
     // (a field of an `inout` parameter the call itself takes, a consumed
     // argument: handed over as the call starts, so a panic in the call
     // hands it back empty - where the call may panic, as the module's
     // panic graph finds; a number handed over is a copy; AGORA-939)
-    : i ot ? & & >= sm 0 mayp != 0 ( sm_n sm SM_CONSUMES ) ( wv_new ) -1
-    ? >= ot 0 { ( unw_own_takes st sm ops n ot ) } {}
+    : i ot ? & & >= sm 0 != 0 ( sm_n sm SM_CONSUMES ) ( unw_any_inout ) ( wv_new ) -1
+    ? >= ot 0 {
+        ( unw_own_takes st sm ops n ot )
+        // (whether the call may panic is asked only of a call that takes
+        // one: the module's panic graph is walked once per callee asked)
+        ? & > ( wv_len ot ) 0 ! ( unw_mayp name ) { ( wv_trunc ot 0 ) } {}
+    } {}
     ? > ( fp_n ) 0 {
         // a function of the program may unwind, and so may one that may
         // reach a panic (`( panic … )` itself): storage the caller holds
@@ -19137,7 +19140,7 @@ unsafe @ eng_byte s w i k → i {
             : b capref & == ( fp_mode p ) PM_CAP ( fv_byref pvid )
             : ~ b tookf F
             ? & == ( fp_mode p ) PM_INOUT ( unw_wv_has ot pvid ) {
-                ( eng_err_named line EG_INOUTPART ( nurl_str_cat ( nurl_str_cat3 ( eng_vname pvid ) ` is the caller's and ` fname ) ` takes a field of it, which it may unwind without` ) ( eng_vname pvid ) fname )
+                ( eng_err_named line EG_INOUTPART ( nurl_str_cat ( nurl_str_cat3 ( eng_vname pvid ) ` is the caller's and ` ( unw_fname name ) ) ` takes a field of it, which it may unwind without` ) ( eng_vname pvid ) ( unw_fname name ) )
                 = tookf T
             } {}
             ? & ! tookf | == ( fp_mode p ) PM_INOUT capref {
@@ -19163,7 +19166,7 @@ unsafe @ eng_byte s w i k → i {
                         ? & & & ! views ! ( sq_has dead l ) | == kind LK_VIEW == kind LK_HANDLE == ( pl_var ( el_place l ) ) vid { = views T = selfv T } {}
                         = k + k 1
                     }
-                    ? & views ! | | < name 0 ( ef_reported callee ) mayp { = views F } {}
+                    ? & views ! | | < name 0 ( ef_reported callee ) ( unw_mayp name ) { = views F } {}
                     ? views {
                         : ~ b credited F
                         = k 0
@@ -19173,9 +19176,9 @@ unsafe @ eng_byte s w i k → i {
                         }
                         ? ! credited {
                             ? selfv {
-                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a part of itself while ` fname ) ` runs, which may unwind` ) ( eng_vname vid ) fname )
+                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a part of itself while ` ( unw_fname name ) ) ` runs, which may unwind` ) ( eng_vname vid ) ( unw_fname name ) )
                             } {
-                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a value of this frame while ` fname ) ` runs, which may unwind` ) ( eng_vname vid ) fname )
+                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a value of this frame while ` ( unw_fname name ) ) ` runs, which may unwind` ) ( eng_vname vid ) ( unw_fname name ) )
                             }
                         } {}
                     } {}
@@ -19190,8 +19193,8 @@ unsafe @ eng_byte s w i k → i {
                 // consumer leaves the caller's slot empty right there, a
                 // value its unwind releases as nothing - agora #778)
                 ~ & < gp 0 < g ( sq_len gone ) { ? & == ( pl_var ( sq_at gone g ) ) vid | != ( pl_path ( sq_at gone g ) ) 0 capref { = gp ( sq_at gone g ) } {} = g + g 1 }
-                ? & >= gp 0 mayp {
-                    ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and ` ( eng_pname gp ) ) ( nurl_str_cat3 ` was taken out of it while ` fname ` runs, which may unwind` ) ) ( eng_vname vid ) fname )
+                ? & >= gp 0 ( unw_mayp name ) {
+                    ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and ` ( eng_pname gp ) ) ( nurl_str_cat3 ` was taken out of it while ` ( unw_fname name ) ` runs, which may unwind` ) ) ( eng_vname vid ) ( unw_fname name ) )
                 } {}
             } {}
             = p + p 1
@@ -19199,6 +19202,19 @@ unsafe @ eng_byte s w i k → i {
     } {}
     ? >= ot 0 { ( wv_drop ot ) } {}
 }
+
+// Has the function being walked an `inout` parameter at all?
+@ unw_any_inout → b {
+    : ~ i p 0
+    ~ < p ( fp_n ) { ? == ( fp_mode p ) PM_INOUT { ^ T } {} = p + p 1 }
+    ^ F
+}
+
+// May the call of `name` unwind (-1: a closure value's, which may)?
+@ unw_mayp i name → b { ? < name 0 { ^ T } {} ^ ( eng_may_unwind name ) }
+
+// The callee as a finding names it (-1: `the closure`).
+@ unw_fname i name → s { ? < name 0 { ^ `the closure` } {} ^ ( eng_fname name ) }
 
 @ unw_wv_has i w i x → b {
     ? < w 0 { ^ F } {}
