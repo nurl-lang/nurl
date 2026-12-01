@@ -170,6 +170,16 @@ jobs:
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
         run: packages/nurl-cert/tests/nurl-cert_test.sh
+      - name: The values IR reads as the plain IR for ownership (AGORA-1021)
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+        run: tools/ncore/values_parity.sh
+      - name: The values IR's interpreter agrees with the binary (AGORA-1021)
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          INTERP_CORPUS: tests
+        shell: bash
+        run: tools/ncore/interp.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Library-boundary summary table (AGORA-1014)
         run: python3 tools/cert_summaries.py --check --nurlc ./build/nurlc
       - name: Coverage of the certify corpus, function by function (AGORA-1015)

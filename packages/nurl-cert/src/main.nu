@@ -34,6 +34,7 @@ $ `verify.nu`
 $ `words.nu`
 $ `coverage.nu`
 $ `tv.nu`
+$ `interp.nu`
 
 @ __usage → v {
     ( nurl_print `nurl-cert — memory-safety certificates for NURL programs\n\n` )
@@ -193,6 +194,37 @@ $ `tv.nu`
     : String w ( cert_words ( string_data text ) )
     ( nurl_print ( string_data w ) )
     ^ 0
+}
+
+// `interp`: run the value-carrying core IR (`nurlc --emit-core=values`)
+// from `main` (interp.nu, AGORA-1021): what it prints on stdout, and its
+// status — main's value as a process's, `nurl panic: …` on stderr and 134
+// for a panic (the runtime's abort), `interp-unsupported: <why>` on stderr
+// and 3 for what the interpreter does not run; 1 for an IR it cannot read.
+@ __cmd_interp String target → i {
+    : String text ?? ( nc_read ( string_data target ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data target ) )
+            ^ 1
+        }
+    }
+    : CoreIR ir ?? ( core_read ( string_data text ) ) {
+        T x → x
+        F why → {
+            ( nc_eprint2 `nurl-cert: ` ( string_data why ) )
+            ^ 1
+        }
+    }
+    : IState st ( interp_main ir )
+    ( nurl_print ( string_data . st out ) )
+    ? == . st end IX_RET { ^ & . st rv 255 } {}
+    ? == . st end IX_PANIC {
+        ( nc_eprint2 `nurl panic: ` ( string_data . st why ) )
+        ^ 134
+    } {}
+    ( nc_eprint2 `interp-unsupported: ` ( string_data . st why ) )
+    ^ 3
 }
 
 // `translate`: the term on stdout, or `unsupported: <why>` on stderr and
@@ -435,20 +467,22 @@ $ `tv.nu`
                     ? ( nc_is cmd `verify` ) { = rc ( __cmd_verify p arg ) } {
                         ? ( nc_is cmd `words` ) { = rc ( __cmd_words arg ) } {
                             ? ( nc_is cmd `translate` ) { = rc ( __cmd_translate arg ) } {
-                                ? ( nc_is cmd `coverage` ) { = rc ( __cmd_coverage arg ) } {
-                                    ? ( nc_is cmd `tv` ) { = rc ( __cmd_tv p arg ) } {
-                                        ? ( nc_is cmd `tvir` ) {
-                                            ? < np 3 {
-                                                ( nurl_eprintln `nurl-cert: tvir expects <prog.core> <prog.g.ll>` )
-                                                = rc 2
+                                ? ( nc_is cmd `interp` ) { = rc ( __cmd_interp arg ) } {
+                                    ? ( nc_is cmd `coverage` ) { = rc ( __cmd_coverage arg ) } {
+                                        ? ( nc_is cmd `tv` ) { = rc ( __cmd_tv p arg ) } {
+                                            ? ( nc_is cmd `tvir` ) {
+                                                ? < np 3 {
+                                                    ( nurl_eprintln `nurl-cert: tvir expects <prog.core> <prog.g.ll>` )
+                                                    = rc 2
+                                                } {
+                                                    : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
+                                                    = rc ( __cmd_tvir arg arg2 )
+                                                }
                                             } {
-                                                : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
-                                                = rc ( __cmd_tvir arg arg2 )
+                                                ( nurl_eprint `nurl-cert: unknown command: ` )
+                                                ( nurl_eprintln ( string_data cmd ) )
+                                                = rc 2
                                             }
-                                        } {
-                                            ( nurl_eprint `nurl-cert: unknown command: ` )
-                                            ( nurl_eprintln ( string_data cmd ) )
-                                            = rc 2
                                         }
                                     }
                                 }

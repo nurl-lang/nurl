@@ -320,3 +320,126 @@ and the engine's are only printed); a source of diagnostics (its messages
 are the reference's, without the walk's advice); the decider of drops
 (stage S3). `--engine-trace` names each function on stderr as it is
 read, and prints the summaries it made.
+
+## 8. Values (`--emit-core=values`, AGORA-1021)
+
+The IR above is built for ownership: it says that a number was computed,
+not which. `--emit-core=values` prints the same IR with the values a
+functional model needs (formal/F, AGORA-1022): what each computation of
+numbers is, each constant's value, each string literal's bytes. Off (an
+ordinary compile, and `--emit-core`), nothing changes: the builder takes
+none of the paths below, and its output is byte for byte what it was.
+
+### 8.1 The grammar
+
+Every value is bound to a temporary before it is read, and the line that
+binds it goes on after ` :: ` with its values:
+
+```
+let <t> scalar 0 :: const <type> <decimal>          a number constant (a literal, or one codegen folded)
+let <t> scalar 0 :: const i8* x<hex bytes>          a string literal: its bytes, two hex digits each
+let <t> scalar <n> <operands> :: <op> <type>        a computation: its operator and its result's type
+let <t> call <f> <n> <operands>                     a call's number, bound (plain IR leaves it `c`)
+… call <f> <n> <operands> :: ffi <f>                 a call of a foreign function: its C symbol
+```
+
+`<op>` is one of `add sub mul div rem shl shr and or xor eq ne lt le gt ge
+not bnot conv` (`__core_val_op`, from the operator's token). The operands'
+types are their variables' (`v` lines): every operand of a computation is
+a variable in this IR, so its type is known; signedness follows the type
+(`u8`…`u64` unsigned, `i1` a `b`). A join of numbers (`? c a b`, `?? … {}`)
+is the temporary its arms assign, not `c`. A cast, `!` and `~` of a
+variable are bound too (`conv`, `not`, `bnot`: `__core_val_unary`).
+
+**The ownership readers read what they read.** The words after ` :: ` are
+not among a statement's words: the shared reader
+(`packages/nurl-cert/src/coreir.nu`) keeps them apart (`core_nvwords`,
+`core_vword`). Beyond the ` :: ` the values IR differs from the plain IR
+only in temporaries of numbers (bound where the plain IR said `c`), which
+own nothing. Measured: over `tools/ncore/certify/` (77 programs) the
+translation's outcome and the checker's verdict (`progOK2B` / `checkA2`)
+are the same from both IRs for every program.
+
+### 8.2 Where values come from: the choice among (a), (b), (c)
+
+* **(a) extend the core IR in place, behind a flag: chosen.** The builder's
+  hooks already sit at every expression's exit (`core_expr_exit`) and every
+  call (`core_call`); at that point codegen has the operator's token, the
+  result's type and, for a constant, its LLVM operand, which is the
+  constant's decimal text. Adding the values there cost about 150 lines of
+  nurlc and nothing on the default path. It is principle P5's: one IR for
+  every claim, the IR phase D links to LLVM, and the ownership facts and
+  the values are of the same statements, so a claim about values is about
+  the term the memory-safety certificate is about.
+* **(b) lower from the AST a second time: refuted.** It repeats the
+  elaboration `ELABORATION.md` does once (bindings of producers, argument
+  order, joins), and two lowerings can disagree about exactly that: the
+  argument-order rule (`core_arg_read`) would have to be written twice.
+* **(c) lift from the emitted LLVM IR: refuted.** The values are there, but
+  the structure (scopes, which binding a register is, moves and drops) is
+  not, and neither are the ownership facts: the lift would need its own
+  correspondence proof to the ownership term, which (a) gets for free.
+
+What the prototype showed (a) needs that a plain hook does not give: a
+constant argument must not count as a statement that runs
+(`__core_ran_from`; otherwise binding it would move the earlier arguments'
+reads, and the ownership reading would change), and a one-operand
+computation leaves the operand it read on the stack, so it is bound
+explicitly (`__core_val_unary`; found by the interpreter harness, where
+`# i64 # i8 200` was `200`).
+
+### 8.3 What stays unsaid
+
+A computation the IR does not name keeps the plain form (`scalar n ops`
+with no ` :: `): a float computation, a computation on a pointer, an
+aggregate read in place for a call (`eval scalar 1 <place>`). An operand
+that is still `c` (a unit variant, a float constant, a global of numbers)
+carries no value. A reader of values treats each as *not modelled*: the
+interpreter says so (`interp-unsupported: …`), and the functional model
+marks the function `unsupported`. Nothing is guessed. Whether a checked
+operator (`div`, `rem`, `shl`, `shr`) panics is the operator's own row of
+the table below, so every check point is named by the line that computes it.
+
+### 8.4 What each operator means
+
+The table is `docs/spec.md` §6.1, written once in Lean as
+`formal/F/Ops.lean` (`F.BinOp.run`, `F.UnOp.run`, over `BitVec`, each rule
+checked by `decide`) and once in NURL as the interpreter
+(`packages/nurl-cert/src/interp.nu`, `__ix_compute`):
+
+| op | meaning |
+|---|---|
+| `add` `sub` `mul` | wrap at the width |
+| `div` `rem` | by zero: panic (`division by zero`, `remainder by zero`); signed `MIN / -1`, `MIN % -1`: panic (`… overflow`); signed truncates toward zero, the remainder takes the dividend's sign; unsigned for `u*` |
+| `shl` `shr` | a count below 0 or not below the width panics (`shift amount out of range`), never masked; `shr` is arithmetic for a signed type, logical for an unsigned one |
+| `and` `or` `xor` | bitwise (a `b` is one bit) |
+| `eq` `ne` `lt` `le` `gt` `ge` | a `b`; signed or unsigned by the operands' type |
+| `not` | `!`, of a `b` only (`xor 1`) |
+| `bnot` | `~`: `xor -1` |
+| `conv` | a cast: a widening extends by the source's sign, a narrowing truncates |
+
+Floats are not in the table: their claims are `not-claimed`.
+
+### 8.5 The interpreter and its harness
+
+`nurl-cert interp <prog.core>` runs a values IR from `main`: its stdout,
+and main's value as the process status, `nurl panic: …` and 134 for a
+panic, `interp-unsupported: <why>` and 3 for what it does not run. It is a
+test device, untrusted. `tools/ncore/interp.sh` runs it over the programs
+of `compiler/tests/` the suite runs (their goldens are the binary's
+output) and `examples/` (built and run), and compares: every program it
+runs must agree with the binary, stdout and status; the rest are counted
+by reason. A mismatch is an IR gap or a compiler bug. Today it runs
+integer programs with calls (`inout` parameters written back), joins,
+loops, `break` / `continue`, constants of strings and the runtime's
+printers; structs and options (`agg`) and the library's buffers (`Vec`,
+`String`, through `nurl_zalloc` and the C runtime) are the next cuts.
+
+### 8.6 Cost
+
+The flag is off in an ordinary compile. Measured on this machine (median
+of three, CPU time): `nurlc compiler/nurlc.nu` 6.93 s against 7.34 s
+before the change, peak RSS 191 092 KiB against 191 116 KiB; `--emit-core`
+over `examples/` 40.6 s against 40.9 s, its output and the LLVM IR of
+`examples/` and of `nurlc_lastgood.nu` the same bytes. With the flag on,
+see the measurement in the change's PR.

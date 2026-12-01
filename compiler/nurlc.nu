@@ -220,6 +220,9 @@ $ `stdlib/core/slice.nu`
 // `--engine` (in shadow); with the flag off every hook is one test of
 // g_core_on.
 : ~ i g_core_on 0  // 1: the walk builds the core IR (--emit-core)
+: ~ i g_core_opix 0  // the printer: operands printed of the statement being printed (values)
+: ~ i g_core_pann 0  // the printer: the values of its `c` operands (`@<i>=…`), interned (0: none)
+: ~ i g_core_vstr 0  // the last string literal compiled, interned (gen_str_lit; read under g_core_vals)
 : ~ i g_core_vals 0  // 1: the IR carries values: constants, operators, scalar results bound (--emit-core=values, AGORA-1021)
 : ~ i g_prim_print 0  // 1 while core_print_prims prints the declared summaries (eng_prim)
 : ~ i g_core_live 0  // 1 while a function's IR is being built
@@ -5693,6 +5696,7 @@ unsafe @ nurl_cg_lbl i h s hint → s {
 
 @ gen_str_lit i lex i cg → s {
     : s sval ( nurl_lex_val lex )
+    ? != 0 g_core_vals { = g_core_vstr ( __core_in sval ) } {}
     ( nurl_lex_advance lex )
     : i totlen + ( nurl_str_len sval ) 1
     : s enc ( encode_str sval 0 ( nurl_str_len sval ) )
@@ -11811,6 +11815,11 @@ inline @ core_pop → i {
     : b own_hook | == tt TT_BACKSLASH == tt TT_LBRACK
     // (A cast that makes an address or an aggregate is raw memory.)
     ? == tt TT_HASH { ? ! ( core_ty_scalar ( nurl_get_last_type ) ) { = g_core_fflags | g_core_fflags 2 } {} } {}
+    // (values: a computation of one number - a cast, `!`, `~` - leaves the
+    // one operand it read; it is bound, its operator said)
+    ? & & != 0 g_core_vals == n 1 | | == tt TT_HASH == tt TT_BANG == tt TT_TILDE {
+        ? ( __core_val_unary h0 tt ) { ^ } {}
+    } {}
     ? & == n 1 | ! own_hook != acks0 g_core_acks {
         ? | | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_BACKSLASH == tt TT_LBRACE { ( __core_join_fix ) } {}
         ^
@@ -11822,6 +11831,13 @@ inline @ core_pop → i {
         ? sc {
             // (values: a constant is a computation of no operands, bound,
             // its value said - AGORA-1021)
+            // (a string literal stays `c`, as in the plain IR - the
+            // ownership translation reads a literal argument so - and its
+            // bytes go with the operand: `@<i>=x<hex>` on its line)
+            ? & != 0 g_core_vals == tt TT_STR {
+                ( core_push ( __core_kop ( __core_in ( nurl_str_cat `x` ( __core_hex ( __core_str g_core_vstr ) ) ) ) ) )
+                ^
+            } {}
             ? != 0 g_core_vals {
                 : s kv ( __core_val_const v )
                 ? > ( nurl_str_len kv ) 0 { ( __core_val_bind ty g_core_os_n ( nurl_str_cat4 `const ` ty ` ` kv ) ) ^ } {}
@@ -11902,6 +11918,7 @@ inline @ core_pop → i {
     ? == tt TT_GT { ^ `gt` } {}
     ? == tt TT_GE { ^ `ge` } {}
     ? == tt TT_BANG { ^ `not` } {}
+    ? == tt TT_TILDE { ^ `bnot` } {}
     ? == tt TT_HASH { ^ `conv` } {}
     ^ ``
 }
@@ -11922,6 +11939,58 @@ inline @ core_pop → i {
         = k + k 1
     }
     ^ v
+}
+
+// A `c` operand that carries a value (`--emit-core=values`): the interned
+// text of its value, below -1000 so every reader of operands takes it for
+// `c` (an operand below 2 is a value with nothing to track).
+@ __core_kop i id → i { ^ - -1000 id }
+
+@ __core_is_kop i op → b { ^ <= op -1000 }
+
+// A text's bytes as hexadecimal digits, two a byte (a literal's contents
+// on one word of the IR).
+@ __core_hex s x → s {
+    : ( Slice u ) xv ( slice_of_str x )
+    : i n ( slice_len [u] xv )
+    : ~ s out ``
+    : ~ i k 0
+    ~ < k n {
+        : i c & ( slice_byte xv k ) 255
+        : i hi >> c 4
+        : i lo & c 15
+        = out ( nurl_str_cat3 out ( __core_hexd hi ) ( __core_hexd lo ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+@ __core_hexd i d → s {
+    ? < d 10 { ^ ( nurl_str_int d ) } {}
+    ? == d 10 { ^ `a` } {}
+    ? == d 11 { ^ `b` } {}
+    ? == d 12 { ^ `c` } {}
+    ? == d 13 { ^ `d` } {}
+    ? == d 14 { ^ `e` } {}
+    ^ `f`
+}
+
+// The one operand above `h0` was read by the computation `tt` (a cast,
+// `!`, `~`) of a number: bound when the operand is a whole variable of a
+// number and the result is one.
+@ __core_val_unary i h0 i tt → b {
+    : s ty ( nurl_get_last_type )
+    ? | ! ( core_ty_scalar ty ) | ( seq ty `void` ) == 0 ( nurl_str_len ty ) { ^ F } {}
+    : i op ( __ct_get CT_OS h0 )
+    ? < op 2 { ^ F } {}
+    : i p - op 2
+    ? >= ( __ct_get CT_PL + * p 3 1 ) 0 { ^ F } {}
+    : i vid ( __ct_get CT_PL * p 3 )
+    ? | < vid 0 >= vid g_core_var_n { ^ F } {}
+    : s oty ( __core_str ( __ct_get CT_VARS + * vid CORE_VW 1 ) )
+    ? | ! ( core_ty_scalar oty ) == 0 ( nurl_str_len oty ) { ^ F } {}
+    ( __core_val_bind ty h0 ( nurl_str_cat3 ( __core_val_op tt ) ` ` ty ) )
+    ^ T
 }
 
 // The operands above `h0` are a computation of type `ty` whose values
@@ -12101,12 +12170,15 @@ inline @ core_pop → i {
     // raw memory may be an address into what it was read from: a temporary
     // of a pointer type - AGORA-877)
     : b peek & & & != 0 g_eng_rawwalk ! ind != 0 g_core_callee ( seq ( __core_str g_core_callee ) `nurl_peek` )
-    // (values: a call's number is bound too, so what it is can be named)
+    // (values: a call's number is bound too, so what it is can be named;
+    // a foreign function's call says its C symbol, ` :: ffi <symbol>`)
     : b vbind & != 0 g_core_vals ! ( seq ret_ty `void` )
+    : b vffi & & & != 0 g_core_vals ! ind != 0 g_core_callee & != 0 g_root_syms != 0 ( nurl_sym_len2 g_root_syms ( __core_str g_core_callee ) `__ffi` )
     ? & & ! peek ! vbind ( core_ty_scalar ret_ty ) {
         ( core_w CO_EVAL )
         ? ind { ( core_w RV_CALLIND ) } { ( core_w RV_CALL ) ( core_w g_core_callee ) }
         ( __core_w_ops h0 )
+        ? vffi { ( core_w CO_VAL ) ( core_w ( __core_in ( nurl_str_cat `ffi ` ( __core_str g_core_callee ) ) ) ) } {}
         ( core_push 0 )
         ^
     } {}
@@ -12118,6 +12190,7 @@ inline @ core_pop → i {
     ( core_w CO_LET ) ( core_w t )
     ? ind { ( core_w RV_CALLIND ) } { ( core_w RV_CALL ) ( core_w g_core_callee ) }
     ( __core_w_ops h0 )
+    ? vffi { ( core_w CO_VAL ) ( core_w ( __core_in ( nurl_str_cat `ffi ` ( __core_str g_core_callee ) ) ) ) } {}
     ( core_push ( core_op_var t ) )
 }
 
@@ -26522,7 +26595,7 @@ unsafe @ eng_print_types → v {
 // statement releases its own.
 @ core_arm_end i j i t0 b carry → v {
     : i op ( core_pop )
-    ? != op 0 { ( core_w CO_ASSIGN ) ( core_w ( core_op_var j ) ) ( core_w RV_USE ) ( core_w op ) } {}
+    ? & != op 0 ! ( __core_is_kop op ) { ( core_w CO_ASSIGN ) ( core_w ( core_op_var j ) ) ( core_w RV_USE ) ( core_w op ) } {}
     ? carry {
         : ~ i k t0
         ~ < k g_core_tmp_n {
@@ -26562,7 +26635,8 @@ unsafe @ eng_print_types → v {
     : s ty ( nurl_get_last_type )
     ( __ct_set CT_VARS + * vid CORE_VW 1 ( __core_in ? == 0 ( nurl_str_len ty ) `void` ty ) )
     ( core_note_ty ty )
-    ? ( core_ty_scalar ty ) { ( __ct_set CT_OS - g_core_os_n 1 0 ) } {}
+    // (values: a join of numbers is its temporary, which its arms assign)
+    ? & ( core_ty_scalar ty ) == 0 g_core_vals { ( __ct_set CT_OS - g_core_os_n 1 0 ) } {}
 }
 
 // A value block `{ … tail }` begins: its value is a temporary of the
@@ -27057,9 +27131,24 @@ unsafe @ __core_o s x → v {
 
 // An operand: `c` nothing to track, `?` not named, else a place — `v3`,
 // `g:name`, with `/field`, `/*`, `/#Variant.i` steps.
+// An operand of the statement being printed, counted; a `c` that carries
+// a value has it noted for the line's end (`@<i>=<value>`).
+@ __core_o_opv i op → v {
+    ? ( __core_is_kop op ) {
+        ( __core_o `c` )
+        : s prev ( __core_str g_core_pann )
+        = g_core_pann ( __core_in ( nurl_str_cat4 prev ? == 0 ( nurl_str_len prev ) `@` ` @` ( nurl_str_int g_core_opix ) ( nurl_str_cat `=` ( __core_str - -1000 op ) ) ) )
+        = g_core_opix + g_core_opix 1
+        ^
+    } {}
+    ( __core_o_op op )
+    = g_core_opix + g_core_opix 1
+}
+
 @ __core_o_op i op → v {
     ? == op CORE_OP_TRUE { ( __core_o `T` ) ^ } {}
     ? == op 0 { ( __core_o `c` ) ^ } {}
+    ? ( __core_is_kop op ) { ( __core_o `c` ) ^ } {}
     ? == op 1 { ( __core_o `?` ) ^ } {}
     ? < op 0 { ( __core_o `-` ) ^ } {}
     : i p - op 2
@@ -27082,7 +27171,7 @@ unsafe @ __core_o s x → v {
     ( __core_oi n )
     : ~ i k 0
     ~ < k n {
-        ( __core_o ` ` ) ( __core_o_op ( __ct_get CT_CODE + + at 1 k ) )
+        ( __core_o ` ` ) ( __core_o_opv ( __ct_get CT_CODE + + at 1 k ) )
         = k + k 1
     }
     ^ + + at 1 n
@@ -27092,7 +27181,7 @@ unsafe @ __core_o s x → v {
 @ __core_o_rv i at → i {
     : i k ( __ct_get CT_CODE at )
     ? == k RV_NONE { ( __core_o `none` ) ^ + at 1 } {}
-    ? == k RV_USE { ( __core_o `use ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == k RV_USE { ( __core_o `use ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
     ? == k RV_CALL {
         ( __core_o `call ` )
         ? == 0 ( __ct_get CT_CODE + at 1 ) { ( __core_o `?` ) } { ( __core_o ( __core_str ( __ct_get CT_CODE + at 1 ) ) ) }
@@ -27109,7 +27198,7 @@ unsafe @ __core_o s x → v {
     } {}
     ? == k RV_SCALAR { ( __core_o `scalar ` ) ^ ( __core_o_ops + at 1 ) } {}
     ? == k RV_PAYLOAD {
-        ( __core_o `payload ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` )
+        ( __core_o `payload ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` )
         ( __core_o ( __core_str ( __ct_get CT_CODE + at 2 ) ) ) ( __core_o ` ` ) ( __core_oi ( __ct_get CT_CODE + at 3 ) )
         ^ + at 4
     } {}
@@ -27126,19 +27215,19 @@ unsafe @ __core_o s x → v {
 @ __core_o_stmt i at → i {
     : i op ( __ct_get CT_CODE at )
     ? == op CO_LET { ( __core_o `let ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ^ ( __core_o_rv + at 2 ) } {}
-    ? == op CO_ASSIGN { ( __core_o `assign ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ^ ( __core_o_rv + at 2 ) } {}
+    ? == op CO_ASSIGN { ( __core_o `assign ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ^ ( __core_o_rv + at 2 ) } {}
     ? == op CO_EVAL { ( __core_o `eval ` ) ^ ( __core_o_rv + at 1 ) } {}
-    ? == op CO_IF { ( __core_o `if ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == op CO_IF { ( __core_o `if ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
     ? == op CO_ELSE { ( __core_o `else` ) ^ + at 1 } {}
     ? == op CO_END { ( __core_o `end` ) ^ + at 1 } {}
-    ? == op CO_MATCH { ( __core_o `match ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == op CO_MATCH { ( __core_o `match ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
     ? == op CO_ARM { ( __core_o `arm ` ) ( __core_o ( __core_str ( __ct_get CT_CODE + at 1 ) ) ) ^ + at 2 } {}
     ? == op CO_LOOP { ( __core_o `loop` ) ^ + at 1 } {}
-    ? == op CO_LOOPCOND { ( __core_o `loopcond ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
-    ? == op CO_FOREACH { ( __core_o `foreach ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ( __core_o_op ( __ct_get CT_CODE + at 2 ) ) ^ + at 3 } {}
+    ? == op CO_LOOPCOND { ( __core_o `loopcond ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == op CO_FOREACH { ( __core_o `foreach ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ( __core_o_opv ( __ct_get CT_CODE + at 2 ) ) ^ + at 3 } {}
     ? == op CO_SCOPE { ( __core_o `scope` ) ^ + at 1 } {}
     ? == op CO_DROP { ( __core_o `drop ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
-    ? == op CO_RET { ( __core_o `ret ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == op CO_RET { ( __core_o `ret ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
     ? == op CO_BREAK { ( __core_o `break` ) ^ + at 1 } {}
     ? == op CO_CONTINUE { ( __core_o `continue` ) ^ + at 1 } {}
     ? == op CO_NOP { ( __core_o `nop` ) ^ + at 1 } {}
@@ -27174,9 +27263,16 @@ unsafe @ __core_o s x → v {
     }
     : ~ i at 0
     ~ < at g_core_code_n {
+        = g_core_opix 0
+        = g_core_pann 0
         = at ( __core_o_stmt at )
-        // (a statement's values go on its own line: __core_val_bind)
-        ? & < at g_core_code_n == ( __ct_get CT_CODE at ) CO_VAL { = at ( __core_o_stmt at ) } {}
+        // (a statement's values go on its own line: __core_val_bind; its
+        // `c` operands' values after them, __core_o_opv)
+        : ~ b vals F
+        ? & < at g_core_code_n == ( __ct_get CT_CODE at ) CO_VAL { = at ( __core_o_stmt at ) = vals T } {}
+        ? != 0 g_core_pann {
+            ( __core_o ? vals ` ` ` :: ` ) ( __core_o ( __core_str g_core_pann ) )
+        } {}
         ( __core_o `\n` )
     }
     ( __core_o `endfn\n` )
