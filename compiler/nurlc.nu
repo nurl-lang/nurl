@@ -19051,7 +19051,7 @@ unsafe @ eng_byte s w i k → i {
     // (a call through a trait object only lends the receiver: the object
     // still owns the value and releases it. An impl that takes or keeps its
     // receiver would hold it while the object releases it - h111)
-    ? & & > n 0 >= ( nurl_str_find ( eng_str name ) `__dyn__` ) 0 ( sm_has sm SM_CONSUMES 0 ) {
+    ? & & > n 0 ( sm_has sm SM_CONSUMES 0 ) >= ( nurl_str_find ( eng_str name ) `__dyn__` ) 0 {
         ( eng_err line EG_TAKESBORROW ( nurl_str_cat3 `an impl of ` ( eng_fname name ) ` keeps its receiver, but a call through a trait object only lends it: the object still owns that value and releases it while it is kept` ) )
     } {}
     : i takes ( wv_new )
@@ -19118,8 +19118,8 @@ unsafe @ eng_byte s w i k → i {
     // argument: handed over as the call starts, so a panic in the call
     // hands it back empty - where the call may panic, as the module's
     // panic graph finds; a number handed over is a copy; AGORA-939)
-    : i ot ( wv_new )
-    ? & >= sm 0 mayp { ( unw_own_takes st sm ops n ot ) } {}
+    : i ot ? & & >= sm 0 mayp != 0 ( sm_n sm SM_CONSUMES ) ( wv_new ) -1
+    ? >= ot 0 { ( unw_own_takes st sm ops n ot ) } {}
     ? > ( fp_n ) 0 {
         // a function of the program may unwind, and so may one that may
         // reach a panic (`( panic … )` itself): storage the caller holds
@@ -19197,10 +19197,11 @@ unsafe @ eng_byte s w i k → i {
             = p + p 1
         }
     } {}
-    ( wv_drop ot )
+    ? >= ot 0 { ( wv_drop ot ) } {}
 }
 
 @ unw_wv_has i w i x → b {
+    ? < w 0 { ^ F } {}
     : ~ i k 0
     ~ < k ( wv_len w ) { ? == ( wv_at w k ) x { ^ T } {} = k + k 1 }
     ^ F
@@ -19295,6 +19296,7 @@ unsafe @ eng_byte s w i k → i {
 // (`dropreads##T`, __drop_reads_add). check.py's drop_reads.
 @ eng_drop_field_takes i st i name i sm i ops i avs i copied i line → v {
     : i n ( wv_len ops )
+    ? == 0 ( sm_n sm SM_CONSUMES ) { ^ } {}
     : s me ( eng_str ( ef_at g_ec_f EF_NAME ) )
     : i places ( wv_new )
     : ~ i e 0
@@ -19325,7 +19327,7 @@ unsafe @ eng_byte s w i k → i {
                     : ~ i i 0
                     ~ & ! hit < i ( ep_len pp ) {
                         : i oty ( eng_ty_at ( fv_ty pv ) ( ep_take pp i ) )
-                        ? & != oty ET_NONE == ( et_kind oty ) EK_NAMED {
+                        ? & & != oty ET_NONE == ( et_kind oty ) EK_NAMED ( et_reaches_dtor oty 0 ) {
                             : s tn ( eng_str ( et_at oty ET_NAME ) )
                             // (the destructor itself - `drop__T`, or a handle's
                             // drop hook `T_drop` - takes its own receiver apart)
@@ -23393,13 +23395,10 @@ unsafe @ eng_byte s w i k → i {
         // (…through a join too: `= x ? c x ( f )` - where the join may
         // select the target, its value is copied in)
         : ~ b own_parts F
-        // (…not a closure given a binding that is a second name of it: nurlc
-        // releases the env the target owned and the target borrows from
-        // then on - MEMORY.md §7.4 - so what the second name views is gone.
-        // Only a right side that names the target itself keeps it: `= a {
-        // … a }`, `= a a`)
-        : b clo_second & & & & >= psrc 0 != psrc vid != ( fv_kind psrc ) VK_TEMP != vty ET_NONE == ( et_kind vty ) EK_CLOSURE
-        ? & & & | == cown OW_O == cown OW_P | == nown OW_L == nown OW_O != kind VK_TEMP ! clo_second {
+        // (…a closure given a binding that is a second name of it too: codegen
+        // releases nothing where the new env is the old one, by its identity
+        // - AGORA-953, as tools/ncore has it; AGORA-877)
+        ? & & | == cown OW_O == cown OW_P | == nown OW_L == nown OW_O != kind VK_TEMP {
             : i loans ( av_loans new )
             : ~ i a 0
             ~ & ! own_parts < a ( sq_len loans ) {
@@ -87557,7 +87556,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ot ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)` ) ( emit_dbg_eol )
                             // (…a number: the IR reads it and drops the
                             // temporary here too; a view keeps naming it)
-                            ? ( core_ty_scalar ( nurl_llty ftype ) ) { = g_core_mb_reltmp 1 } {}
+                            ? & != 0 g_core_live ( core_ty_scalar ( nurl_llty ftype ) ) { = g_core_mb_reltmp 1 } {}
                         } {}
                     } {}
                     // …and a field that owns something (`^ . ( mk ) name`):
