@@ -4,6 +4,7 @@ public import D.Drops
 public import D.Path
 public import D.Tie
 public import D.TieReg
+public import D.Sim
 
 @[expose] public section
 
@@ -40,4 +41,17 @@ public import D.TieReg
   one (`D.Tie.tie_reg_drop`, with the dead slot's flag cleared: the sequence leaves it set), and the panic journal (`D.Tie.tie_jpush`,
   `D.Tie.tie_jforget`, `D.Tie.tie_panicPt`: where every variable that owns a block is
   registered, the drain releases each live block once). The composition with
-  `D.checkCFG` is the task's next step. -/
+  `D.checkCFG` is the task's next step.
+- **D5 (`D/Sim.lean`, AGORA-1079 step 2a)**: the relation survives what ends each A2 step.
+  Every step of `A2.Steps` ends with the marking sweep and the settling of its orphans,
+  and a panic no frame catches with `Mem.sweep`; the D frame runs no operation for them.
+  On a store whose heap is in order (`A2.HeapOK`) a sweep from any roots keeps
+  `FrameRel` and `FrameRelR` (`D.Tie.frameRel_sweepR`, `D.Tie.frameRel_sweepDR`,
+  `D.Tie.frameRelR_sweepD`, `D.Tie.frameRelR_sweep`): it frees only what a removed
+  block's payload owns, which no owned tree holds (`A2.HeapOK.notPay`). With no orphan
+  settling is the identity (`D.Tie.settle_of_noOrphan`), so a relation a step's D
+  operations leave holds at the step's end (`D.Tie.frameRelR_step_end`,
+  `D.Tie.frameRelR_panic_end`). A slot past its scope's end is dead: `D.Tie.FrameRelD`
+  relates the state with the dead slots wiped, every tie chains on past a scope's end
+  (`D.Tie.tie_dead_lift`), and the release at a scope's end leaves the slot dead in the
+  state it returns (`D.Tie.tie_dead_drop`). -/

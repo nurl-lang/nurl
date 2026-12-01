@@ -459,6 +459,109 @@ $ `stdlib/ext/json.nu`
     ^ ?? ( env_set name v ) { T _ → T F _ → F }
 }
 
+// `lake` for a run of `lean`: $LAKE, else the `lake` beside `lean` (elan's
+// proxies and a toolchain's bin/ hold both), else the one on PATH.
+@ __lt_lake s lean → String {
+    ?? ( env_get `LAKE` ) {
+        T v → { ? > ( string_len v ) 0 { ^ v } {} }
+        F → {}
+    }
+    : String base ( path_basename lean )
+    ? ! ( nc_is_s ( string_data base ) lean ) {
+        : String dir ( path_dirname lean )
+        : String exe ? ( string_ends_with base `.exe` ) ( string_from `lake.exe` ) ( string_from `lake` )
+        : String beside ( nc_join ( string_data dir ) ( string_data exe ) )
+        : b there ?? ( fs_stat ( string_data beside ) ) { T st → ! ( stat_is_dir st ) F _ → F }
+        ? there { ^ beside } {}
+    } {}
+    ^ ( string_from `lake` )
+}
+
+// The modules `text`'s import header names (`import C.Cert`,
+// `meta import C.Elab`), in order.
+@ __lt_imports s text → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i hdr ( __lt_header_lines text )
+    : ( Vec String ) ls ( nc_lines text )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ & < k n < k hdr {
+        : String l ( string_trim ( string_clone ( vec_at [String] ls k ) ) )
+        ? ( string_starts_with l `meta import ` ) { ( vec_push [String] out ( string_trim ( string_substr l 12 - ( string_len l ) 12 ) ) ) } {
+            ? ( string_starts_with l `import ` ) { ( vec_push [String] out ( string_trim ( string_substr l 7 - ( string_len l ) 7 ) ) ) } {}
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+// formal/'s build of the modules `text` imports, made from the tree that
+// was hashed, before Lean reads them from `LEAN_PATH` (AGORA-1069): `lake
+// build` of exactly those modules in formal/ (`-d`, no change of working
+// directory), with formal/'s toolchain (`cert_lean_env` first). On a build
+// that is the tree's it does nothing (≈ 0.2 s); after a source changed it
+// makes the modules again. Before, `.lake/` was not looked at: after a
+// `git pull` that changed a definition and no rebuild, the claims were
+// checked against the old definitions while the bundle named the new
+// tree's hash. Fail closed: none when the build is the tree's, else why
+// not, with formal/'s own path written `formal` (a bundle names no
+// machine's paths).
+@ cert_formal_build s lean s formal s text → ?String {
+    : ( Vec String ) mods ( __lt_imports text )
+    ? == 0 ( vec_len [String] mods ) { ^ @ ?String { F } } {}
+    : String lake ( __lt_lake lean )
+    : ( Vec String ) a ( vec_new [String] )
+    ( vec_push [String] a ( string_from `-d` ) )
+    ( vec_push [String] a ( string_from formal ) )
+    ( vec_push [String] a ( string_from `build` ) )
+    : i n ( vec_len [String] mods )
+    : ~ i k 0
+    ~ < k n { ( vec_push [String] a ( string_clone ( vec_at [String] mods k ) ) ) = k + k 1 }
+    : Run r ( nc_run ( string_data lake ) a )
+    ? & . r started == . r code 0 { ^ @ ?String { F } } {}
+    : String why ( string_from `formal/'s build of ` )
+    = k 0
+    ~ < k n {
+        ? > k 0 { ( string_push_str why ` ` ) } {}
+        ( string_push_str why ( string_data ( vec_at [String] mods k ) ) )
+        = k + k 1
+    }
+    ? ! . r started {
+        ( string_push_str why ` could not be checked against its sources: ` )
+        ( string_push_str why ( string_data ( string_trim . r err ) ) )
+        ^ @ ?String { T why }
+    } {}
+    ( string_push_str why ` is not its sources' and lake could not make it` )
+    // (the first of lake's error lines, formal/'s path as `formal`)
+    : String all ( string_from ( string_data . r out ) )
+    ( string_push_str all ( string_data . r err ) )
+    : ( Vec String ) ls ( nc_lines ( string_data ( string_replace all formal `formal` ) ) )
+    : i m ( vec_len [String] ls )
+    = k 0
+    : ~ b said F
+    ~ & < k m ! said {
+        : String l ( string_trim ( string_clone ( vec_at [String] ls k ) ) )
+        ? ( string_contains l `error` ) {
+            ( string_push_str why `: ` )
+            ( string_push_str why ( string_data l ) )
+            = said T
+        } {}
+        = k + k 1
+    }
+    ^ @ ?String { T why }
+}
+
+// `path` as the bundle names it: below `bundle`, relative to it
+// (`.build/All.lean`), else its file name — a message of the bundle names
+// no machine's path (AGORA-1069).
+@ __lt_rel s bundle s path → String {
+    : String pre ( string_from bundle )
+    ( string_push_str pre `/` )
+    : String ps ( string_from path )
+    ? ( string_starts_with ps ( string_data pre ) ) { ^ ( string_substr ps ( string_len pre ) - ( string_len ps ) ( string_len pre ) ) } {}
+    ^ ( path_basename path )
+}
+
 // The lines of `text`'s import header: its first lines, as long as they
 // start `import ` or `meta import ` (after its `module` line).
 @ __lt_header_lines s text → i {
@@ -516,6 +619,8 @@ $ `stdlib/ext/json.nu`
     : String prog ( nc_join bundle `Program.lean` )
     : String claims ( nc_join bundle `Claims.lean` )
     : String all ( nc_join work `All.lean` )
+    // (the name the log gives it: `.build/All.lean`, not the machine's path)
+    : String allname ( __lt_rel bundle ( string_data all ) )
     : String ptext ?? ( nc_read ( string_data prog ) ) { T x → x F → ( string_new ) }
     : String ctext ?? ( nc_read ( string_data claims ) ) { T x → x F → ( string_new ) }
     : ~ ? String etext @ ?String { F }
@@ -553,7 +658,7 @@ $ `stdlib/ext/json.nu`
     }
     ? ! ( nc_write ( string_data all ) ( string_data text ) ) {
         ( string_push_str log `cannot write the combined Lean file ` )
-        ( string_push_str log ( string_data all ) )
+        ( string_push_str log ( string_data allname ) )
         ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) }
     } {}
     : ( Vec String ) a1 ( vec_new [String] )
@@ -566,7 +671,11 @@ $ `stdlib/ext/json.nu`
     ( vec_push [String] a1 ( string_from `--json` ) )
     ( vec_push [String] a1 ( __lt_root work ) )
     ( vec_push [String] a1 ( string_clone all ) )
-    : Run r ( nc_run lean a1 )
+    // formal/'s build of the imports is the tree's (`cert_formal_build`), or
+    // Lean does not run: the header is not loaded, as when Lean cannot load
+    // it, and the parts are checked again with fewer imports below.
+    : ?String berr ( cert_formal_build lean formal ( string_data text ) )
+    : Run r ?? berr { T _ → @ Run { T 1 ( string_new ) ( string_new ) } F → ( nc_run lean a1 ) }
     : b has_elab ?? etext { T _ → T F → F }
     : b has_caps ?? ktext { T _ → T F → F }
     : b has_drops ?? dtext { T _ → T F → F }
@@ -581,6 +690,16 @@ $ `stdlib/ext/json.nu`
     // an error in the import header
     : ~ b herr F
     : i hdr ( __lt_header_lines ( string_data text ) )
+    ?? berr {
+        T why → {
+            ( string_push_str log ( string_data allname ) )
+            ( string_push_str log `:1:0: error: ` )
+            ( string_push_str log ( string_data why ) )
+            ( string_push_char log 10 )
+            = herr T
+        }
+        F → {}
+    }
     ~ < k n {
         : String l ( string_clone ( vec_at [String] ls k ) )
         ? > ( string_len ( string_trim l ) ) 0 {
@@ -595,7 +714,7 @@ $ `stdlib/ext/json.nu`
                     ?? line {
                         T ln → {
                             ? & ( string_eq file all ) | ( nc_is_s ( string_data sev ) `error` ) | ( nc_is_s ( string_data sev ) `warning` ) ( nc_is_s ( string_data sev ) `information` ) {
-                                : String mt ( cert_lean_msg_text ( string_data file ) ln col ( string_data sev ) ( string_data data ) )
+                                : String mt ( cert_lean_msg_text ( string_data allname ) ln col ( string_data sev ) ( string_data data ) )
                                 ? & has_drops >= ln dstart {
                                     ( string_push_str dlog ( string_data mt ) )
                                 } {
@@ -622,7 +741,7 @@ $ `stdlib/ext/json.nu`
             }
             ? ! placed {
                 // (fail closed: the claims', as an error)
-                ( string_push_str log ( string_data all ) )
+                ( string_push_str log ( string_data allname ) )
                 ( string_push_str log `:0:0: error: Lean output nurl-cert cannot place: ` )
                 ( string_push_str log ( string_data l ) )
                 ( string_push_char log 10 )
@@ -631,7 +750,7 @@ $ `stdlib/ext/json.nu`
         = k + k 1
     }
     ? > ( string_len ( string_trim . r err ) ) 0 {
-        ( string_push_str log ( string_data all ) )
+        ( string_push_str log ( string_data allname ) )
         ( string_push_str log `:0:0: error: Lean wrote to stderr: ` )
         ( string_push_str log ( string_data . r err ) )
         ( string_push_char log 10 )
@@ -749,6 +868,10 @@ theorem refuted : C.certOK2B P entry 1 = false := by decide +kernel
     : String file ( nc_join work `Refute.lean` )
     ? ! ( nc_write ( string_data file ) ( string_data o ) ) { ^ F } {}
     : b set ( cert_lean_env formal )
+    // (formal/'s build of its imports is the tree's, or nothing is proved:
+    // `cert_formal_build`)
+    ? ! set { ^ F } {}
+    ?? ( cert_formal_build lean formal ( string_data o ) ) { T _ → { ^ F } F → {} }
     : ( Vec String ) a ( vec_new [String] )
     ( vec_push [String] a ( string_from LEAN_THREADS ) )
     ( vec_push [String] a ( string_from `--json` ) )

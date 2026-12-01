@@ -51,6 +51,9 @@ if [ -n "${NURL_SAN:-}" ] && [ "$mode" = "// no-asan" ]; then
 fi
 case "$mode" in
   "// hole") body='echo "==1==ERROR: AddressSanitizer: heap-use-after-free on address 0x6020" >&2; exit 1' ;;
+  "// stack-overflow") body='echo "AddressSanitizer:DEADLYSIGNAL" >&2; echo "==1==ERROR: AddressSanitizer: stack-overflow on address 0x7ffd" >&2; exit 1' ;;
+  "// unlisted") body='echo "==1==ERROR: AddressSanitizer: unknown-crash on address 0x1" >&2; exit 1' ;;
+  "// panics") body='echo "panic: index 9 out of range" >&2; kill -ABRT $$' ;;
   "// slow") body='sleep 20' ;;
   *) body='exit 0' ;;
 esac
@@ -107,6 +110,23 @@ class HolesCheck(unittest.TestCase):
         rc, v, out = self.run_check("hole")
         self.assertEqual((rc, v), (1, ["HOLE"]), out)
         self.assertIn("heap-use-after-free", out)
+
+    def test_a_stack_overflow_is_a_hole(self):
+        # Read as "ran clean" before AGORA-1062: the list of fault kinds
+        # missed it, and the exit status is not read.
+        rc, v, out = self.run_check("stack-overflow")
+        self.assertEqual((rc, v), (1, ["HOLE"]), out)
+        self.assertIn("stack-overflow", out)
+
+    def test_any_sanitizer_error_is_a_hole(self):
+        rc, v, out = self.run_check("unlisted")
+        self.assertEqual((rc, v), (1, ["HOLE"]), out)
+        self.assertIn("unknown-crash", out)
+
+    def test_an_uncaught_panic_runs_clean(self):
+        # A panic aborts, by design: a nonzero status alone is no fault.
+        rc, v, out = self.run_check("panics")
+        self.assertEqual((rc, v), (0, ["ACCEPTED"]), out)
 
     def test_a_build_without_its_runtime_is_no_verdict(self):
         # Was REJECTED: every probe "rejected", holes: 0.

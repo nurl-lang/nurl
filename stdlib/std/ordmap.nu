@@ -99,8 +99,13 @@ $ `stdlib/core/vec.nu`
     : ?K kmo ( vec_get [K] . m keys idx )
     : K km ?? kmo { T x → x F → k }
     ? == ( cmp km k ) 0 {
-        ( vec_remove [K] . m keys idx )
-        ^ ( vec_remove [V] . m vals idx )
+        // Both leave the map before the key is dropped: a key whose drop runs
+        // code of the program's own may panic, and the map is whole then
+        // (AGORA-1083; the key dropped first left `keys` one shorter than
+        // `vals`).
+        : ?K gone ( vec_remove [K] . m keys idx )
+        : ?V got ( vec_remove [V] . m vals idx )
+        ^ got
     } {}
     ^ @ ?V { F # V 0 }
 }

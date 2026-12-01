@@ -257,13 +257,22 @@ unsafe @ __dq_len_at inout i n → *i { ^ ( mem_addr n ) }
     : RawBlock nb ( raw_block ( alloc_size Z A len ) )
     : *A dd # *A ( raw_block_ptr nb )
     : *A sd # *A ( raw_block_ptr . sc buf )
+    // The copy is a Deque from the start, counting each element as it is
+    // stored: a copy may run a library handle's own `_clone`, which may
+    // panic under a `recover`, and the copy's drop then takes exactly the
+    // elements copied (AGORA-1083; filled first and wrapped after, they were
+    // in a block nothing dropped).
+    : ( Deque A ) out @ ( Deque A ) { ( box_new [DqCtl] @ DqCtl { nb len 0 0 } ) }
+    : *DqCtl oc ( box_ptr [DqCtl] . out ctl )
     : ~ i i 0
     ~ < i len {
         : A e . sd % + . sc head i . sc cap
-        = . dd i ( mem_dup e )
+        : A c ( mem_dup e )
+        = . dd i c
+        = . oc len + i 1
         = i + i 1
     }
-    ^ @ ( Deque A ) { ( box_new [DqCtl] @ DqCtl { nb len 0 len } ) }
+    ^ out
 }
 
 // Early release: exactly what dropping `d` does (Deque_drop).

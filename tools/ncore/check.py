@@ -4894,6 +4894,18 @@ class FnCheck:
                     sty = self.ty_of_place((sop[1], tuple(sop[2])))
                     if sty is not None and sty[0] == "named" and sty[1] in self.prog.enums:
                         self.enum_lent.add(vid)
+                    # (…and an option's payload, the option kept by a binding,
+                    # a parameter or a field, or a temporary that holds a lend
+                    # - `vec_get`'s result: the arm works on a copy too. A
+                    # temporary that owns its value - a literal, a call's own
+                    # result, one whose payload views an argument, one handed
+                    # back whole by a forwarder - hands the payload over:
+                    # nurlc's `scrut_own`. AGORA-850.)
+                    elif sty is not None and sty[0] == "opt":
+                        sv = self.fn.vars.get(sop[1])
+                        sav = st.vals.get(sop[1])
+                        if sv is not None and (sv.kind != "temp" or (sav is not None and sav.own == "L")):
+                            self.enum_lent.add(vid)
             self.carry_call_lent(vid, rv)
             if (rv is not None and rv[0] == "use" and rv[1][0] == "v" and rv[1][2] and v.kind == "local"
                     and not v.mut):

@@ -290,8 +290,10 @@ $ `stdlib/std/path.nu`
             @ Run { T ( output_exit_code o ) so se }
         }
         F e → {
+            // (by its file name: the words may end up in a bundle's reason,
+            // which names no machine's path, AGORA-1069)
             : String se ( string_from `could not start ` )
-            ( string_push_str se cmd )
+            ( string_push_str se ( string_data ( path_basename cmd ) ) )
             ( string_push_str se `: ` )
             ( string_push_str se ( process_err_name e ) )
             @ Run { F -1 ( string_new ) se }

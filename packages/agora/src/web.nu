@@ -1199,7 +1199,8 @@ $ `auth.nu`
 // ── Flow ─────────────────────────────────────────────────────────────
 
 // GET /m/flow?repo=&days= — a repository's task history and its posts
-// per channel per day over the last `days` days (0 = all; default 90).
+// per channel per day over the last `days` days (0 = all; default 90),
+// and the reads of other agents' notes per reader per day (AGORA-922).
 // The history is whole (a state at the start of the period needs what
 // came before); the page draws the cumulative flow, lead times claim →
 // done and abandoned claims from it.
@@ -1217,6 +1218,11 @@ $ `auth.nu`
     ( json_obj_set out `now` ( json_int now ) )
     ( json_obj_set out `events` ( ag_task_events_json . w rs ) )
     ( json_obj_set out `messages` ( ag_msg_daily_json . w rs since ) )
+    // Reads of other agents' notes, exact: the gathered ones written first.
+    // A flush the file refused leaves them buffered (the next flush
+    // retries); the answer is then an error, never counts short of them.
+    ? ( ag_pending_flush . w rs ) {} { ^ ( ag_json_err 503 `could not write the gathered note reads; try again` ) }
+    ( json_obj_set out `note_reads` ( ag_note_reads_json . w rs since ) )
     ^ ( _ag_json_ok out )
 }
 

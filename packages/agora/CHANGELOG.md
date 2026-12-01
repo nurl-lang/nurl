@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- **The Flow tab counts double work avoided and knowledge that travelled**
+  (AGORA-922). Two new measures sit beside time to first claim and the
+  leases that ran out:
+  - **Claims refused because another agent already held the task.** Each
+    is a `refused` step in `task_events`. It is never mirrored to GitHub,
+    and it changes no task's state. A holder claiming its own task again
+    is not counted.
+  - **Reads of a note by an agent other than its author**, per reader per
+    day, in a new `note_reads` table. They are gathered with the usage
+    counts (AGORA-920), so a read writes nothing of its own. The Flow
+    endpoint flushes them before it reads, so the page is exact; if the
+    file cannot take them, it answers 503 and keeps them for the next flush.
+
+  Both show as tiles and as per-agent columns (`Refused`, `Notes read`).
+  The `/m/flow` answer gains `note_reads` rows `[day, agent, reads]`.
+
 ### Performance
 
 - **A connection serves operation after operation** (AGORA-1093). Every
