@@ -19310,6 +19310,26 @@ unsafe @ eng_byte s w i k → i {
 // `drop__T` (or a handle's drop hook `T_drop`) only its own receiver may be
 // taken apart, not another value of T. Which fields a destructor reads is recorded while it compiles
 // (`dropreads##T`, __drop_reads_add). check.py's drop_reads.
+// Is argument `k` a binding of what a call lent - `: T e ( f … )`, or a
+// `??` arm's payload of such a call - handed to a callee that keeps it,
+// of a type with a copy? codegen hands the callee a copy, so the call
+// changes nothing of what the binding borrows (AGORA-877).
+@ eng_call_lent_copied i st i sm i ops i avs i k → b {
+    : i op ( wv_at ops k )
+    ? | ! ( op_is_place op ) != ( pl_path op ) 0 { ^ F } {}
+    : i ov ( pl_var op )
+    ? | != ( fv_kind ov ) VK_LOCAL ! | ( fx_has ov FX_CALL_BIND ) ( fx_has ov FX_PAYLOAD ) { ^ F } {}
+    // (a payload binding: only for a callee that keeps it through an `in`
+    // parameter - a `sink` takes the binding itself)
+    ? & ( fx_has ov FX_PAYLOAD ) ! ( fx_has ov FX_CALL_BIND ) { ? | == ( sm_mode sm k ) PM_SINK ! ( sm_keeps_arg sm k ) { ^ F } {} } {}
+    ? ! | == ( sm_mode sm k ) PM_SINK ( sm_keeps_arg sm k ) { ^ F } {}
+    ? >= k ( wv_len avs ) { ^ F } {}
+    : i av ( wv_at avs k )
+    ? | != ( av_own av ) OW_L ! ( av_call av ) { ^ F } {}
+    : i ty ( eng_ty_of op )
+    ^ & & != ty ET_NONE ( et_copyable ty ) ( et_owns_handle ty )
+}
+
 @ eng_drop_field_takes i st i name i sm i ops i avs i copied i line → v {
     : i n ( wv_len ops )
     ? == 0 ( sm_n sm SM_CONSUMES ) { ^ } {}
@@ -19574,6 +19594,10 @@ unsafe @ eng_byte s w i k → i {
                     ? ( eng_place_scalar ( pl_make ( pl_var ok ) ( ep_take ( ep_cat ( pl_path ok ) ( tp_at t 3 1 ) ) PATH_MAX ) ) ) { = shared T } {}
                 } {}
             } {}
+            // (…nor an argument the call is handed a copy of: a binding of
+            // what a call lent, handed to a callee that keeps it - the copy
+            // is made before the call, AGORA-877)
+            ? & ! shared < ck n { ? ( eng_call_lent_copied st sm ops avs ck ) { = shared T } {} } {}
             ? ! shared { = changed ( sq_add changed ck ) } {}
         } {}
         = e + e 1
@@ -19605,6 +19629,8 @@ unsafe @ eng_byte s w i k → i {
                         = s + s 1
                     }
                 } {}
+                // (…nor one the call is handed a copy of, made before it)
+                ? & ! skip ( eng_call_lent_copied st sm ops avs m ) { = skip T } {}
                 : i om ( wv_at ops m )
                 ? & ! skip ( op_is_place om ) {
                     : i oty ( eng_ty_of om )
@@ -19885,7 +19911,7 @@ unsafe @ eng_byte s w i k → i {
                         // goes where it did (a `: T e ( vec_at v 0 )`, or a
                         // second name of one). Any other binding of it is
                         // not the binding's to give
-                        : b cbind & & & == ( fv_kind ov ) VK_LOCAL == ( pl_path op ) 0 ( fx_has ov FX_CALL_BIND ) | == ( sm_mode sm ck ) PM_SINK ( sm_keeps_arg sm ck )
+                        : b cbind & & & == ( fv_kind ov ) VK_LOCAL == ( pl_path op ) 0 | ( fx_has ov FX_CALL_BIND ) & ( fx_has ov FX_PAYLOAD ) & != ( sm_mode sm ck ) PM_SINK ( sm_keeps_arg sm ck ) | == ( sm_mode sm ck ) PM_SINK ( sm_keeps_arg sm ck )
                         ? cbind {
                             ? ( et_copyable ty ) { = copied ( sq_add copied ck ) } { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) ) }
                         } {
