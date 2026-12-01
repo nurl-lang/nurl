@@ -394,12 +394,12 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 4335 | 797 | 320 | 3216 | 2 |
+| 4335 | 797 | 320 | 3217 | 1 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (13924) | 132 (0.9 %) | 0 (0.0 %) | 1162 (8.3 %) | 722 (5.2 %) | 2842 (20.4 %) | 9057 (65.0 %) | 9 (0.1 %) |
-| by lines (66717) | 843 (1.3 %) | 0 (0.0 %) | 4386 (6.6 %) | 2979 (4.5 %) | 11047 (16.6 %) | 47434 (71.1 %) | 28 (0.0 %) |
+| by count (13924) | 132 (0.9 %) | 0 (0.0 %) | 1162 (8.3 %) | 722 (5.2 %) | 2847 (20.4 %) | 9057 (65.0 %) | 4 (0.0 %) |
+| by lines (66717) | 843 (1.3 %) | 0 (0.0 %) | 4386 (6.6 %) | 2979 (4.5 %) | 11059 (16.6 %) | 47434 (71.1 %) | 16 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -476,12 +476,12 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 1153 | 215 | 21 | 910 | 7 |
+| 1153 | 215 | 21 | 911 | 6 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (8720) | 137 (1.6 %) | 0 (0.0 %) | 679 (7.8 %) | 58 (0.7 %) | 1503 (17.2 %) | 6303 (72.3 %) | 40 (0.5 %) |
-| by lines (103379) | 1132 (1.1 %) | 0 (0.0 %) | 5960 (5.8 %) | 467 (0.5 %) | 8891 (8.6 %) | 86756 (83.9 %) | 173 (0.2 %) |
+| by count (8720) | 137 (1.6 %) | 0 (0.0 %) | 679 (7.8 %) | 58 (0.7 %) | 1518 (17.4 %) | 6303 (72.3 %) | 25 (0.3 %) |
+| by lines (103379) | 1132 (1.1 %) | 0 (0.0 %) | 5960 (5.8 %) | 467 (0.5 %) | 8937 (8.6 %) | 86756 (83.9 %) | 127 (0.1 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -522,8 +522,8 @@ hand.
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (17583) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 1078 (6.1 %) | 15934 (90.6 %) | 570 (3.2 %) |
-| by lines (449382) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 12265 (2.7 %) | 431739 (96.1 %) | 5374 (1.2 %) |
+| by count (17584) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 1078 (6.1 %) | 15935 (90.6 %) | 570 (3.2 %) |
+| by lines (449534) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 12265 (2.7 %) | 431891 (96.1 %) | 5374 (1.2 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -538,7 +538,7 @@ hand.
 | 691 | 66600 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp30, which runs before main: not translated yet` | `yoloe-demo.cert pb_empty` |
 | 562 | 15095 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp86, which runs before main: not translated yet` | `embed.cert HttpApp_share` |
 | 409 | 12283 | `not translated: the program is refused before its functions are: the global g_bx_name is set at start by __bx_name_start__fp10, which runs before main: not translated yet` | `nurlbox.cert __bx_name_start__fp10` |
-| 216 | 11111 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
+| 217 | 11254 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
 | 207 | 4437 | `not translated: the program is refused before its functions are: the global g_reg_cfg is set at start by __reg_cfg_start__fp96, which runs before main: not translated yet` | `registry.cert HttpApp_share` |
 | 197 | 7766 | `an unsafe function, vouched for by the program and not proved` | `gguf.cert gguf_tensor_ptr` |
 | 181 | 3898 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp19, which runs before main: not translated yet` | `gpu.cert cuda_init` |
@@ -549,10 +549,10 @@ hand.
 | 114 | 1493 | `type %Value` | `nurldb.cert val_is_null` |
 | 109 | 1889 | `rvalue payload` | `arima.cert _ar_at` |
 | 100 | 3047 | `a result owned or lent per call` | `audio.cert __wav_err__fp11` |
-| 77 | 1524 | `call of slice_of_str, not in the program` | `audio.cert __wpush_tag__fp11` |
+| 77 | 1528 | `call of slice_of_str, not in the program` | `audio.cert __wpush_tag__fp11` |
 | 76 | 1354 | `a field as an argument (…)` | `arima.cert __ar_loglik_ml__fp15` |
 | 66 | 1460 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp10, which runs before main: not translated yet` | `tokenizer.cert Tok_share` |
-| 2655 | 53202 | 431 other reasons | |
+| 2655 | 53207 | 431 other reasons | |
 
 Certified on Linux.
 <!-- coverage:end -->
