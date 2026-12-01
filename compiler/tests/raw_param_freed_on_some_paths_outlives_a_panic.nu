@@ -5,11 +5,16 @@
 // drain freed the caller's live string: `keep` below printed freed memory
 // (heap-use-after-free under ASan). `eat`, which frees on every path, keeps
 // its registration: a panic before its free still reclaims the string.
+// `release_if` keeps what it does not free (`g_kept`), as a count's owner
+// keeps its block, and `main` releases it: the callee is handed a copy of
+// `step`'s borrowed string, which it owns from there (`__nurl_sinkstr`).
 $ `stdlib/std/panic.nu`
 $ `stdlib/core/string.nu`
 
+: ~ i g_kept 0
+
 unsafe @ release_if s p i last → v {
-    ? > last 0 { ( nurl_free p ) } {}
+    ? > last 0 { ( nurl_free p ) } { = g_kept # i p }
 }
 
 @ step s p → v {
@@ -29,6 +34,7 @@ unsafe @ main → i {
     : !v PanicInfo r ( recover \ → v { ( step # s addr ) } )
     ( nurl_println # s addr )
     ( nurl_free # s addr )
+    ( nurl_free # s g_kept )
     : !v PanicInfo r2 ( recover \ → v { ( eat ( nurl_strdup `reclaimed by the drain` ) ) } )
     ( nurl_println `done` )
     ^ 0
