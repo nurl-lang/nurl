@@ -5121,6 +5121,18 @@ class FnCheck:
             _, (vid, path), rv, ln = s
             v = self.fn.vars[vid]
             cur = st.vals.get(vid)
+            if (not path and vid in self.pidx and self.fn.modes[self.pidx[vid]] == "inout"
+                    and getattr(v, "owned_slice", False) and self.T.owning(v.ty[1])
+                    and rv[0] == "use" and rv[1][0] == "v"):
+                # (an `inout` slice parameter of elements that own values,
+                # given a slice it does not own: codegen copies a slice that
+                # is not the slot's own in, and such elements have no copy -
+                # stored as it came, two owners release them; agora #545)
+                sv = st.vals.get(rv[1][1])
+                sown = (sv is not None and sv.own == "P" and rv[1][1] in self.pidx
+                        and self.fn.modes[self.pidx[rv[1][1]]] == "sink")
+                if sv is not None and not sown and (sv.own in ("L", "P") or (sv.own == "O" and sv.loans)):
+                    self.err(ln, f"this gives an 'inout' slice parameter {self.vname(vid)} a slice it does not own, of elements that own values of their own")
             if (not path and v.kind == "temp" and v.ty in (None, ("v",)) and rv[0] == "use"
                     and rv[1][0] == "v" and not rv[1][2]):
                 # (a join's temporary the core IR leaves untyped, `? c { ( mk

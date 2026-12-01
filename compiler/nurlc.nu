@@ -23227,6 +23227,23 @@ unsafe @ eng_byte s w i k → i {
     : i vty ( fv_ty vid )
     : b first & & == at g_fc_first_stmt == path 0 >= ( fv_pidx vid ) 0
     : i ddepth ? != kind VK_PARAM ( fv_depth vid ) 0
+    // (An `inout` slice parameter of elements that own values, given a
+    // slice it does not own - another parameter, a view: codegen copies a
+    // slice that is not the slot's own into it, and elements that own
+    // values have no such copy; stored as it came, the caller's slot and
+    // the slice's owner would both release them - agora #545.)
+    ? & & & == path 0 == kind VK_PARAM >= ( fv_pidx vid ) 0 != vty ET_NONE {
+        ? & & == ( fp_mode ( fv_pidx vid ) ) PM_INOUT == ( et_kind vty ) EK_SLICE ( __owned_slice_ty ( eng_str ( et_at vty ET_NAME ) ) ) {
+            ? & ( et_owning ( et_at vty ET_E1 ) ) == ( ec rv ) RV_USE {
+                : i sop ( eng_op ( ec + rv 1 ) )
+                : i sav ? ( op_is_place sop ) ( st_av st ( pl_var sop ) ) 0
+                : b sown & & == ( av_own sav ) OW_P >= ( fv_pidx ( pl_var sop ) ) 0 == ( fp_mode ( fv_pidx ( pl_var sop ) ) ) PM_SINK
+                ? & & != sav 0 ! sown | | == ( av_own sav ) OW_L == ( av_own sav ) OW_P & == ( av_own sav ) OW_O != ( av_loans sav ) 0 {
+                    ( eng_err ln EG_NOCOPY ( nurl_str_cat3 `this gives an 'inout' slice parameter ` ( eng_vname vid ) ` a slice it does not own, of elements that own values of their own: the caller's slot would share them with their owner` ) )
+                } {}
+            } {}
+        } {}
+    } {}
     // (A temporary with no value, `void` - a then-only arm's join, whose
     // conditional is a statement - given an arm's tail whole: the tail is
     // discarded, released right there, as nurlc releases it; its `% Drop`
