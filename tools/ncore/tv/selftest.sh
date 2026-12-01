@@ -71,6 +71,8 @@ read -r VS VF WS WF AC <<< "$(regs_a "$TMP/a.ll")"
 vok() {
   local fn="$1" out; shift
   out="$("$NURL_CERT" tv "$@" --emit-lean "$TMP/vok_drops.lean" -v)"
+  # (something validated: a `--fn` that names no function validates nothing)
+  case "$(echo "$out" | tail -1)" in "validated "[1-9]*) ;; *) return 1 ;; esac
   case "$(echo "$out" | tail -1)" in *"mismatch 0"*) ;; *) return 1 ;; esac
   ! echo "$out" | grep -q "$fn[: ]" || return 1
   if [ -n "$LEAN_BIN" ]; then
@@ -731,8 +733,10 @@ bmut a_terminator_not_read "a block whose terminator is not read" \
   'if ($0 ~ /call void @__nurl_fn.string_free\(/) { print; getline; print "  callbr void asm \"\", \"!i\"() to label %end_3 [label %end_3]"; next } print'
 bmut value_cloned_after_its_release "a value cloned after it may have been released or handed on" \
   'if ($0 ~ /call void @__dropif_String\(/) { print "  %q1 = load %String, %String* " BS; print; print "  %q2 = call %String @__nurl_cloneif_String(i1 true, %String %q1)"; next } print'
+# (a phi whose result is read: one nothing reads forwards nothing, and its
+# operands are dead past their arms, AGORA-1106)
 bmut a_tracked_value_through_a_phi "a tracked value forwarded through a phi" \
-  'if ($0 ~ /^  br i1 /) print "  %q1 = load %String, %String* " BS; if ($0 == "end_3:") { print; print "  %ph = phi %String [ %q1, %then_1 ], [ %q1, %else_2 ]"; next } print'
+  'if ($0 ~ /^  br i1 /) print "  %q1 = load %String, %String* " BS; if ($0 == "end_3:") { print; print "  %ph = phi %String [ %q1, %then_1 ], [ %q1, %else_2 ]"; print "  %ph2 = call i64 @__nurl_fn.string_len(%String %ph)"; next } print'
 # (AGORA-1057 review) a bool read back from an aggregate whose field a
 # newer insertvalue replaced: the element at 0,0 is false, though the older
 # insertion at 0,0 put true. Read as true, the branch pruned the arm that
@@ -827,6 +831,54 @@ rvbad() {  # rvbad <name> <fn> <sed on its sum line>
 rvbad a_borrowed_parameter_handed_back_by_a_function_that_lends_nothing fwd 's/\tlkind=1/\tlkind=0/'
 rvbad a_borrowed_parameter_handed_back_by_a_function_that_lends_another pick 's/\tlkind=[0-9]*/\tlkind=200/'
 rvbad a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call fwd 's/$/\tretdyn=1/'
+# 2c. (AGORA-1106) an owner given another by name, then the source given a
+# new value before a load of it the clear was deferred to: validated; with
+# the source's clear deleted, the source still owns what o owns, and its
+# release before the new value frees o's block: caught
+"$NURLC" "$D/owner_given_another_by_name_then_the_source_given_a_new_value.nu" > "$TMP/og.ll" || exit 1
+"$NURLC" --emit-core "$D/owner_given_another_by_name_then_the_source_given_a_new_value.nu" > "$TMP/og.core" || exit 1
+vok _nurl_main "$TMP/og.ll" --sums "$TMP/og.core" --fn _nurl_main || { echo "FAIL: an owner given another by name, the source then given a new value, does not validate"; fail=1; }
+awk '/^define i64 @_nurl_main\(/ { m = 1 } { if (m && prev ~ /^  store i1 %r[0-9]+, i1\* %r[0-9]+$/ && $0 ~ /^  store i1 0, i1\* %r[0-9]+$/ && !c++) { prev = $0; next } prev = $0; print } m && /^}/ { m = 0 }' "$TMP/og.ll" > "$TMP/og_noclr.ll"
+cmp -s "$TMP/og.ll" "$TMP/og_noclr.ll" && { echo "FAIL: og's edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/og_noclr.ll" --sums "$TMP/og.core" --fn _nurl_main | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_source_not_cleared_after_handing_its_value_to_another_owner caught" ;;
+  *) echo "FAIL: a_source_not_cleared_after_handing_its_value_to_another_owner not caught"; fail=1 ;;
+esac
+# 2d. (AGORA-1106) a defer-local released in fn_cleanup under the `dkeep`
+# guard: validated (the guarded join's region copied per predecessor). Its
+# guarded release deleted, the guard never set, or the outer string
+# released twice: refused
+"$NURLC" "$D/defer_kept_values_released_in_the_cleanup.nu" > "$TMP/dk.ll" || exit 1
+"$NURLC" --emit-core "$D/defer_kept_values_released_in_the_cleanup.nu" > "$TMP/dk.core" || exit 1
+vok __nurl_fn.text "$TMP/dk.ll" --sums "$TMP/dk.core" --fn __nurl_fn.text || { echo "FAIL: a defer-local released under its dkeep guard does not validate"; fail=1; }
+DKG=$(awk '/^define i64 @__nurl_fn.text\(/{m=1} m && /^  %r[0-9]+ = load i1, i1\* %r[0-9]+$/ {r=$1; p=$NF} m && /^  br i1 %r[0-9]+, label %dkeep\.drop/ && $3 == r"," {print p; exit}' "$TMP/dk.ll")
+[ -n "$DKG" ] || { echo "FAIL: text's dkeep guard is not found in the LLVM"; fail=1; }
+dkbad() {  # dkbad <name> <expected: mismatch, or an unsupported reason> <awk program on text's lines>
+  awk '/^define i64 @__nurl_fn.text\(/{m=1} { if (m) { '"$3"' } else print } m && /^}/ { m = 0 }' "$TMP/dk.ll" > "$TMP/dk_$1.ll"
+  cmp -s "$TMP/dk.ll" "$TMP/dk_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  local out; out="$("$NURL_CERT" tv "$TMP/dk_$1.ll" --sums "$TMP/dk.core" --fn __nurl_fn.text -v)"
+  if [ "$2" = mismatch ]; then
+    if echo "$out" | grep -q "^mismatch: __nurl_fn.text "; then echo "ok: $1 caught"; else echo "FAIL: $1 not caught"; fail=1; fi
+  elif echo "$out" | grep -qF "unsupported: __nurl_fn.text: $2"; then echo "ok: $1 unsupported"
+  else echo "FAIL: $1 not unsupported ($2)"; fail=1; fi
+}
+# (the slot's only release gone: the walk finds an owning slot no drop of
+# it reads, and fails closed before any graph)
+dkbad a_defer_local_whose_guarded_release_is_deleted "an owning slot" 'if ($0 ~ /dkeep\.drop/) g = 1; if (g && $0 ~ /call void @__dropif_String\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !c++) next; print'
+dkbad a_defer_local_whose_guard_is_never_set mismatch "if (\$0 == \"  store i1 true, i1* $DKG\") next; print"
+dkbad an_outer_string_released_twice_in_the_cleanup mismatch 'print; if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/ && !c++) print'
+# 2e. (AGORA-1106) an owner given another by name on one arm of a value
+# block whose phi nothing reads: validated; the arm's flag copy into o
+# deleted (other's value handed to no one): caught
+"$NURLC" "$D/owner_given_another_by_name_on_one_arm_of_a_value_block.nu" > "$TMP/vb.ll" || exit 1
+"$NURLC" --emit-core "$D/owner_given_another_by_name_on_one_arm_of_a_value_block.nu" > "$TMP/vb.core" || exit 1
+vok _nurl_main "$TMP/vb.ll" --sums "$TMP/vb.core" --fn _nurl_main || { echo "FAIL: an owner given another by name on one arm of a value block does not validate"; fail=1; }
+awk '/^define i64 @_nurl_main\(/{m=1} { if (m && $0 ~ /^  store i1 %r[0-9]+, i1\* %r[0-9]+$/ && !c++) next; print } m && /^}/ { m = 0 }' "$TMP/vb.ll" > "$TMP/vb_noflag.ll"
+cmp -s "$TMP/vb.ll" "$TMP/vb_noflag.ll" && { echo "FAIL: vb's edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/vb_noflag.ll" --sums "$TMP/vb.core" --fn _nurl_main | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: an_arm_handing_a_value_to_an_owner_without_its_flag caught" ;;
+  *) echo "FAIL: an_arm_handing_a_value_to_an_owner_without_its_flag not caught"; fail=1 ;;
+esac
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`
