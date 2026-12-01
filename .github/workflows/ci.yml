@@ -19,7 +19,8 @@ on:
   # The merge queue (Agora #136): main's ruleset can require the queue,
   # which tests main + the queued PRs together and merges exactly the
   # commit it tested. This workflow's required checks are build + corpus,
-  # FreeBSD and ASan + UBSan. formal.yml and certify.yml answer the event
+  # FreeBSD, ASan + UBSan and the sanitizer corpus (one check over its
+  # three shards, `sanitizers-corpus-result`). formal.yml and certify.yml answer the event
   # too, each with a gate job of its own to require (AGORA-1070). A group
   # always runs everything here (see `changes`).
   merge_group:
@@ -108,7 +109,7 @@ jobs:
             [ "$code" = 404 ] || continue
             # A group branch is also deleted when the group MERGES, as soon
             # as its required checks pass: its commit is then main's, and the
-            # rest of its run (the sanitizer and no-libc corpora) is main's
+            # rest of its run (the no-libc corpus) is main's
             # only run of them. That one goes on. Only a commit main does
             # not contain was dropped.
             # compare/<sha>...main: "ahead" or "identical" when main contains
@@ -1727,6 +1728,32 @@ jobs:
         env:
           NURL_SAN_SHARD: ${{ matrix.shard }}/3
         run: ./compiler/tests/run_san_tests.sh
+
+  sanitizers-corpus-result:
+    name: ASan + UBSan + LSan corpus
+    needs: [changes, sanitizers-corpus]
+    # The shards' one required check. A skipped matrix job reports under
+    # its unexpanded name ("shard ${{ matrix.shard }}/3"), so requiring
+    # "shard 1/3" would hold every pull request without ci:full forever.
+    # This job is skipped exactly when the shards are (a pull request's
+    # fast run, a change with no code), and a skipped required check reads
+    # as passed. Otherwise it fails unless every shard succeeded. A
+    # `changes` that did not succeed fails it too, rather than skipping
+    # it. Until 2026-12-01 the shards were no required check: shard 3 was
+    # red in five queue runs in a row and each group merged anyway. Over 87
+    # queue runs, requiring them added 0 min at p50 and 2.5 min at most
+    # (FreeBSD finishes last).
+    if: ${{ always() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every sanitizer corpus shard passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SHARDS: ${{ needs.sanitizers-corpus.result }}
+        run: |
+          echo "changes=$CHANGES sanitizers-corpus=$SHARDS"
+          [ "$CHANGES" = success ] && [ "$SHARDS" = success ]
 
   webdocs-build:
     name: web docs build (fumadocs)

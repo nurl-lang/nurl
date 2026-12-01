@@ -1,0 +1,3 @@
+### Changed
+
+- **CI: the sanitizer corpus is a required check of main.** The three "ASan + UBSan + LSan corpus" shards ran in every merge-queue run but were no required check, so a red shard did not stop the group: shard 3 was red in five queue runs in a row (github#2464 to the v0.96.0 release PR) and each merged. A new job, "ASan + UBSan + LSan corpus", passes only when every shard did. It is skipped exactly when the shards are, as on a pull request's fast run, so a pull request without `ci:full` is not held. Over 87 queue runs this added 0 min at p50 and 2.5 min at most to a group, since FreeBSD finishes later.
