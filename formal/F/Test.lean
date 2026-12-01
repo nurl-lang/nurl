@@ -123,6 +123,39 @@ example : (run 30 (store0 0) (option true false)).read i64 0 = some 8 := by deci
 example : (run 30 (store0 0) (option false false)).read i64 0 = some 0 := by decide
 example : (run 30 (store0 0) (option false true)).panicOf = some .variant := by decide
 
+/-- Whether a run that ended normally or by a panic left any of the first
+    `n` addresses allocated. -/
+def Outcome.leaks (o : Outcome) (n : Nat) : Bool :=
+  match o with
+  | .ok m => (List.range n).any m.alloc
+  | .panic m _ => (List.range n).any m.alloc
+  | _ => true
+
+/-- A `Vec i` of `xs`, then its elements summed by index in the translator's
+    loop, then `tail` run on it (a read past the end, a pop). -/
+def vecSum (xs : List Nat) (tail : VStmt) : VStmt :=
+  .letv 1 (.new .int)
+    (xs.foldr (fun x s => .seq (.letv 2 (.expr (k x)) (.push 1 2)) s)
+      (.seq (.block (.letv 3 (.expr (k 0))
+          (.loop (.ite (.bin .lt i64 (v 3) (.len 1))
+            (.block (.seq (.letv 4 (.elem 1 (v 3)) (.assign 0 (.expr (.bin .add i64 (v 0) (v 4)))))
+                          (.assign 3 (.expr (.bin .add i64 (v 3) (k 1))))))
+            (.exit 0)))))
+        tail))
+
+example : (run 200 (store0 0) (vecSum [10, 20, 12] .skip)).read i64 0 = some 42 := by decide
+-- the `Vec`'s two addresses are freed at its scope's end
+example : (run 200 (store0 0) (vecSum [10, 20, 12] .skip)).leaks 4 = false := by decide
+-- a read past the end panics, and the unwinding frees the `Vec` too
+example : (run 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.elem 1 (k 3)) .skip))).panicOf =
+    some .bounds := by decide
+example : (run 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.elem 1 (k 3)) .skip))).leaks 4 = false := by
+  decide
+-- `vec_pop` takes the last element; on an empty `Vec` it panics
+example : (run 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.pop 1) (.assign 0 (.expr (v 5)))))).read
+    i64 0 = some 12 := by decide
+example : (run 200 (store0 0) (vecSum [] (.letv 5 (.pop 1) .skip))).panicOf = some .empty := by decide
+
 -- a run out of fuel says so, and never guesses
 example : (run 3 (store0 0) (sumTo .add .le 10)).read i64 0 = none := by decide
 

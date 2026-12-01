@@ -39,10 +39,12 @@ sequences, `panic`, and blocks, loops and exits (the translator's `break`,
 `continue` and early `^`: an exit drops the bindings of the scopes it
 leaves, as A2's `ExitAt` frames do), over the stores of a single thread with no shared
 block (`NoBlk`; every store this fragment makes is one). A binding's value
-is a number, or a struct or an enum built from numbers (`F/Rhs.lean`: built,
-read by field, matched by value, a match on the other variant panicking as
-A2's does). Calls and `Vec`s are the next cuts; the expressions already
-read `Vec` and slice lengths and enum tags.
+is a number, a struct or an enum built from numbers, or a `Vec` of those
+(`F/Rhs.lean`: built, read by field or by index, matched by value, popped;
+a match on the other variant, a read past the end and a pop of an empty
+`Vec` panic as A2's do), and the end of its scope frees what it owns
+(`F.dropAlloc`, A2's `DropSlot`), on the way out of a panic or an exit too.
+Calls are the next cut.
 -/
 
 namespace F
@@ -58,6 +60,7 @@ inductive VStmt where
   | ite (c : VExpr) (a b : VStmt)
   | while (c : VExpr) (body : VStmt)
   | panic
+  | push (x y : Var)                             -- `vec_push x y`: `y`'s value moves in
   | block (s : VStmt)                            -- a block an `exit 0` in `s` leaves
   | loop (s : VStmt)                             -- `s` again and again, left by an exit
   | exit (n : Nat)                               -- leave `n + 1` blocks (`break`, `continue`,
@@ -78,6 +81,7 @@ def VStmt.erase : VStmt → Stmt
   | .ite c a b => .ite c.erase a.erase b.erase
   | .while c b => .while c.erase b.erase
   | .panic => .panic
+  | .push x y => .push x y
   | .block s => .block s.erase
   | .loop s => .loop s.erase
   | .exit n => .exit n
@@ -90,20 +94,25 @@ inductive Outcome where
   | fuel
   | stuck
 
-/-- A slot the end of a scope or an assignment may drop with nothing to
-    free: a borrowed or moved one, or an owned value built from numbers. -/
-def dropOK : Option Slot → Bool
-  | some ⟨false, _⟩ => true
-  | some ⟨true, none⟩ => true
-  | some ⟨true, some v⟩ => Val.flat v
-  | none => false
+/-- What dropping a binding's slot leaves allocated (`F.dropAlloc`), if
+    the binding is there and holds a value of this cut. -/
+def dropAt (m : Mem) (x : Var) : Option (Nat → Bool) :=
+  match m.st x with
+  | some sl => dropAlloc m.alloc sl
+  | none => none
 
 /-- The end of a scope of `x` around a run that ended with `o`: the binding
     goes, whichever way the run ended. -/
 def closeScope (x : Var) : Outcome → Outcome
-  | .ok m1 => if dropOK (m1.st x) then .ok (m1.remove x) else .stuck
-  | .panic m1 p => if dropOK (m1.st x) then .panic (m1.remove x) p else .stuck
-  | .exit m1 n => if dropOK (m1.st x) then .exit (m1.remove x) n else .stuck
+  | .ok m1 => match dropAt m1 x with
+    | some a' => .ok ({ m1 with alloc := a' }.remove x)
+    | none => .stuck
+  | .panic m1 p => match dropAt m1 x with
+    | some a' => .panic ({ m1 with alloc := a' }.remove x) p
+    | none => .stuck
+  | .exit m1 n => match dropAt m1 x with
+    | some a' => .exit ({ m1 with alloc := a' }.remove x) n
+    | none => .stuck
   | o => o
 
 /-- A block around a run that ended with `o`: an exit of it ends it; an
@@ -137,7 +146,18 @@ def run : Nat → Mem → VStmt → Outcome
     match r.eval m with
     | some (.panic p) => .panic m p
     | some (.ok v o m1) =>
-      if (m.st x).isSome && dropOK (m1.st x) then .ok (m1.set x ⟨o, some v⟩) else .stuck
+      if (m.st x).isSome then
+        match dropAt m1 x with
+        | some a' => .ok ({ m1 with alloc := a' }.set x ⟨o, some v⟩)
+        | none => .stuck
+      else .stuck
+    | none => .stuck
+  | _ + 1, m, .push x y =>
+    match takeVal m y with
+    | some (v, m1) =>
+      match ownVec m1 x with
+      | some (t, c, d, es) => .ok (m1.set x ⟨true, some (.node t c d (es ++ [v]))⟩)
+      | none => .stuck
     | none => .stuck
   | k + 1, m, .ite c a b =>
     if c.checks then .stuck else
@@ -255,32 +275,25 @@ theorem NRun.scope {P : Prog} {m m' : Mem} {s s' : Stmt} (x : Var) (h : NRun P m
 
 /-- A panic inside a scope: the unwinding drops the scope's binding
     (`Step.scopeP`). -/
-theorem NRun.scopeP {P : Prog} {m m' : Mem} {s : Stmt} {x : Var} {sl : Slot}
-    (h : NRun P m s (.panic m')) (hx : m'.st x = some sl) (hd : DropSlot m'.alloc sl m'.alloc) :
-    NRun P m (.scope x s) (.panic (m'.remove x)) := by
+theorem NRun.scopeP {P : Prog} {m m' : Mem} {s : Stmt} {x : Var} {sl : Slot} {a' : Nat → Bool}
+    (h : NRun P m s (.panic m')) (hx : m'.st x = some sl) (hd : DropSlot m'.alloc sl a') :
+    NRun P m (.scope x s) (.panic ({ m' with alloc := a' }.remove x)) := by
   generalize hr : Res.panic m' = r at h
   induction h with
   | refl => cases hr
   | step hs hb _ ih => exact .step (Step.scopeIn hs) hb (ih hr)
   | panic hs hb =>
     cases hr
-    exact .panic (Step.scopeP (a' := m'.alloc) hs hx hd) (hb.remove x)
+    exact .panic (Step.scopeP hs hx hd) (fun k => hb k)
 
 /-! ### Agreement: the evaluator's runs are A2's -/
 
-theorem dropOK_drop {a : Nat → Bool} {sl : Slot} (h : dropOK (some sl) = true) : DropSlot a sl a := by
-  rcases sl with ⟨o, v⟩
-  cases o with
-  | false => exact .borrowed
-  | true =>
-    cases v with
-    | none => exact .moved
-    | some v => exact .owned (Val.flat_frees h)
-
-theorem dropOK_some {o : Option Slot} (h : dropOK o = true) : ∃ sl, o = some sl ∧ dropOK (some sl) = true := by
-  cases o with
-  | none => simp [dropOK] at h
-  | some sl => exact ⟨sl, rfl, h⟩
+theorem dropAt_sound {m : Mem} {x : Var} {a' : Nat → Bool} (h : dropAt m x = some a') :
+    ∃ sl, m.st x = some sl ∧ DropSlot m.alloc sl a' := by
+  unfold dropAt at h
+  split at h
+  · rename_i sl hx; exact ⟨sl, hx, dropAlloc_sound h⟩
+  · cases h
 
 /-- A run that takes an exit leaving `n + 1` blocks: it reaches a statement
     at whose head the exit is (`ExitAt`), and the frames of the scopes it
@@ -369,31 +382,29 @@ theorem Agrees.scope {P : Prog} {m : Mem} {s : Stmt} (x : Var) {o : Outcome} (h 
   cases o with
   | ok m1 =>
     simp only [closeScope]
-    by_cases hd : dropOK (m1.st x) = true
-    · simp only [hd, ite_true, Agrees]
-      obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
+    cases hd : dropAt m1 x with
+    | none => trivial
+    | some a' =>
+      obtain ⟨sl, hsl, hd'⟩ := dropAt_sound hd
       have hb1 := NRun.noBlk h hb
-      exact (NRun.scope x h).trans
-        (.single (Step.scopeSkip (a' := m1.alloc) hsl (dropOK_drop hd')) (hb1.remove x))
-    · simp [hd, Agrees]
+      exact (NRun.scope x h).trans (.single (Step.scopeSkip hsl hd') (fun k => hb1 k))
   | panic m1 p =>
     simp only [closeScope]
-    by_cases hd : dropOK (m1.st x) = true
-    · simp only [hd, ite_true, Agrees]
-      obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
-      exact NRun.scopeP h hsl (dropOK_drop hd')
-    · simp [hd, Agrees]
+    cases hd : dropAt m1 x with
+    | none => trivial
+    | some a' =>
+      obtain ⟨sl, hsl, hd'⟩ := dropAt_sound hd
+      exact NRun.scopeP h hsl hd'
   | exit m1 n =>
     simp only [closeScope]
-    by_cases hd : dropOK (m1.st x) = true
-    · simp only [hd, ite_true, Agrees]
-      obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
+    cases hd : dropAt m1 x with
+    | none => trivial
+    | some a' =>
+      obtain ⟨sl, hsl, hd'⟩ := dropAt_sound hd
       obtain ⟨m2, s2, e, h2, hx, he⟩ := h
-      have hb1 := he.noBlk (h2.noBlk hb)
+      have hb1 := NRun.noBlk he (NRun.noBlk h2 hb)
       exact ⟨m2, .scope x s2, .scope x e, NRun.scope x h2, .scope hx,
-        (NRun.scope x he).trans
-          (.single (Step.scopeSkip (a' := m1.alloc) hsl (dropOK_drop hd')) (hb1.remove x))⟩
-    · simp [hd, Agrees]
+        (NRun.scope x he).trans (.single (Step.scopeSkip hsl hd') (fun k => hb1 k))⟩
   | fuel => trivial
   | stuck => trivial
 
@@ -490,15 +501,27 @@ theorem run_agree (P : Prog) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m →
     | ok v o m1 =>
       obtain ⟨hE, _, hbl⟩ := VRhs.eval_sound he
       have hb1 : NoBlk m1 := fun k => by rw [hbl]; exact hb k
-      by_cases hd : ((m.st x).isSome && dropOK (m1.st x)) = true
-      · simp only [hd, ite_true, Agrees]
-        simp only [Bool.and_eq_true] at hd
-        obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd.2
-        have hs : Step P m (.assign x r.erase)
-            (.ok ({ m1 with alloc := m1.alloc }.set x ⟨o, some v⟩) .skip) :=
-          Step.assign hd.1 hE hsl (dropOK_drop hd')
-        exact (guard_pre r.checks hb).trans (.single hs (hb1.set _ _))
-      · simp [hd, Agrees]
+      by_cases hx : (m.st x).isSome = true
+      · simp only [hx, ite_true]
+        cases hd : dropAt m1 x with
+        | none => trivial
+        | some a' =>
+          obtain ⟨sl, hsl, hd'⟩ := dropAt_sound hd
+          have hs : Step P m (.assign x r.erase) (.ok ({ m1 with alloc := a' }.set x ⟨o, some v⟩) .skip) :=
+            Step.assign hx hE hsl hd'
+          exact (guard_pre r.checks hb).trans (.single hs (fun k => hb1 k))
+      · simp [hx, Agrees]
+  | k + 1, m, .push x y, hb => by
+    simp only [run, VStmt.erase]
+    split
+    · rename_i v m1 ht
+      obtain ⟨hT, _, hbl⟩ := takeVal_sound ht
+      split
+      · rename_i t c d es hv
+        obtain ⟨hx, hc, hd⟩ := ownVec_sound hv
+        exact NRun.single (Step.push hT hx hc hd) (fun k => by simp [Mem.set]; rw [hbl]; exact hb k)
+      · trivial
+    · trivial
   | k + 1, m, .ite c a b, hb => by
     simp only [run, VStmt.erase]
     by_cases hck : c.checks = true

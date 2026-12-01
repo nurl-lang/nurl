@@ -81,6 +81,55 @@ theorem Val.flat_noCell {k : Nat} : ∀ {v : Val}, Val.flat v = true → ¬ Sub 
   | .lk _, h, _ => by simp [Val.flat] at h
   | .cell _, h, _ => by simp [Val.flat] at h
 
+theorem flat_freesL {a : Nat → Bool} : ∀ {es : List Val}, es.all Val.flat = true → FreesL a es a
+  | [], _ => .nil
+  | e :: es, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    exact .cons (Val.flat_frees h.1) (flat_freesL h.2)
+
+/-- A value a binding of this cut may own: a flat one, or a `Vec` of flat
+    elements. -/
+def Val.simple : Val → Bool
+  | .node _ _ _ es => es.all Val.flat
+  | v => Val.flat v
+
+theorem Val.simple_of_flat {v : Val} (h : Val.flat v = true) : Val.simple v = true := by
+  cases v <;> simp_all [Val.simple, Val.flat]
+
+/-- What the end of a binding's scope frees, computed: nothing for a borrow,
+    a moved slot or a flat value; a `Vec`'s two addresses for a `Vec` of
+    flat elements (A2's `DropSlot`, `Frees.node`). -/
+def dropAlloc (a : Nat → Bool) : Slot → Option (Nat → Bool)
+  | ⟨false, _⟩ => some a
+  | ⟨true, none⟩ => some a
+  | ⟨true, some (.node _ c d es)⟩ =>
+    if es.all Val.flat && a c && upd a c false d then some (upd (upd a c false) d false) else none
+  | ⟨true, some v⟩ => if Val.flat v then some a else none
+
+theorem dropAlloc_sound {a a' : Nat → Bool} {sl : Slot} (h : dropAlloc a sl = some a') :
+    DropSlot a sl a' := by
+  rcases sl with ⟨o, w⟩
+  cases o with
+  | false => simp only [dropAlloc, Option.some.injEq] at h; subst h; exact .borrowed
+  | true =>
+    cases w with
+    | none => simp only [dropAlloc, Option.some.injEq] at h; subst h; exact .moved
+    | some v =>
+      cases v with
+      | node t c d es =>
+        simp only [dropAlloc] at h
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true] at hc
+          cases h
+          exact .owned (.node hc.1.2 hc.2 (flat_freesL hc.1.1))
+        · cases h
+      | _ =>
+        simp only [dropAlloc] at h
+        split at h
+        · rename_i hf; cases h; exact .owned (Val.flat_frees hf)
+        · cases h
+
 /-- A right-hand side with its values. -/
 inductive VRhs where
   | expr (e : VExpr)            -- an integer expression
@@ -92,6 +141,9 @@ inductive VRhs where
   | inr (a : Ty) (y : Var)      -- its second (`some y`)
   | takel (y : Var)             -- a match by value on the first variant: the other panics
   | taker (y : Var)
+  | new (t : Ty)                -- `vec_new [t]`
+  | elem (y : Var) (i : VExpr)  -- `vec_at y i`: bounds-checked
+  | pop (y : Var)               -- `vec_pop y`: the last element moves out; an empty `Vec` panics
 deriving DecidableEq, Repr
 
 def VRhs.erase : VRhs → Rhs
@@ -104,10 +156,14 @@ def VRhs.erase : VRhs → Rhs
   | .inr a y => .inr a y
   | .takel y => .takel y
   | .taker y => .taker y
+  | .new t => .new t
+  | .elem y i => .at y i.erase
+  | .pop y => .pop y
 
 /-- Does the right-hand side hold a checked operator? -/
 def VRhs.checks : VRhs → Bool
   | .expr e => e.checks
+  | .elem _ i => i.checks
   | _ => false
 
 /-- What a right-hand side gives: a value, whether its binding owns it, and
@@ -130,6 +186,23 @@ def flatAt (m : Mem) (y : Var) : Option (Bool × Val) :=
   | some ⟨o, some v⟩ => if Val.flat v then some (o, v) else none
   | _ => none
 
+/-- The `Vec` a binding owns, with both its addresses live (A2's `VecOf`,
+    its owner's case). -/
+def ownVec (m : Mem) (y : Var) : Option (Ty × Nat × Nat × List Val) :=
+  match m.st y with
+  | some ⟨true, some (.node t c d es)⟩ => if m.alloc c && m.alloc d then some (t, c, d, es) else none
+  | _ => none
+
+theorem ownVec_sound {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val}
+    (h : ownVec m y = some (t, c, d, es)) :
+    m.st y = some ⟨true, some (.node t c d es)⟩ ∧ m.alloc c = true ∧ m.alloc d = true := by
+  unfold ownVec at h
+  split at h
+  · split at h
+    · rename_i hy ha; simp only [Bool.and_eq_true] at ha; cases h; exact ⟨hy, ha⟩
+    · cases h
+  · cases h
+
 /-- **The right-hand side's evaluator.** -/
 def VRhs.eval (m : Mem) : VRhs → Option RVal
   | .expr e => match e.eval m with
@@ -137,7 +210,7 @@ def VRhs.eval (m : Mem) : VRhs → Option RVal
     | some (.error p) => some (.panic p)
     | none => none
   | .var y => match m.st y with
-    | some ⟨true, some v⟩ => if Val.flat v then some (.ok v true (m.set y ⟨true, none⟩)) else none
+    | some ⟨true, some v⟩ => if Val.simple v then some (.ok v true (m.set y ⟨true, none⟩)) else none
     | some ⟨false, some v⟩ => if Val.flat v then some (.ok v false m) else none
     | _ => none
   | .pair y z => match takeVal m y with
@@ -165,6 +238,24 @@ def VRhs.eval (m : Mem) : VRhs → Option RVal
     | some (true, .inr v) => some (.ok v (Val.owns v) (m.set y ⟨true, none⟩))
     | some (true, .inl _) => some (.panic .variant)
     | _ => none
+  | .new t => some (.ok (.node t m.nid (m.nid + 1) []) true
+      { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 })
+  | .elem y i => match i.eval m with
+    | some (.error p) => some (.panic p)
+    | some (.ok n) => match ownVec m y with
+      | some (_, _, _, es) =>
+        match es[n]? with
+        | some e => if Val.flat e then some (.ok e false m) else none
+        | none => some (.panic .bounds)
+      | none => none
+    | none => none
+  | .pop y => match ownVec m y with
+    | some (t, c, d, es) =>
+      match es.getLast? with
+      | some e => if Val.flat e then some (.ok e (Val.owns e) (m.set y ⟨true, some (.node t c d es.dropLast)⟩))
+                  else none
+      | none => some (.panic .empty)
+    | none => none
 
 theorem takeVal_sound {m : Mem} {y : Var} {v : Val} {m1 : Mem} (h : takeVal m y = some (v, m1)) :
     TakeVal m y v m1 ∧ Val.flat v = true ∧ m1.blk = m.blk := by
@@ -188,10 +279,10 @@ theorem flatAt_sound {m : Mem} {y : Var} {o : Bool} {v : Val} (h : flatAt m y = 
   · cases h
 
 /-- **Soundness**: a value the evaluator gives is the one A2's `EvalR` gives
-    for the erased right-hand side, flat, with the store's blocks as they
-    were. -/
+    for the erased right-hand side, of this cut's values, with the store's
+    blocks as they were. -/
 theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
-    (h : r.eval m = some (.ok v o m')) : EvalR m r.erase (.ok v o m') ∧ Val.flat v = true ∧ m'.blk = m.blk := by
+    (h : r.eval m = some (.ok v o m')) : EvalR m r.erase (.ok v o m') ∧ Val.simple v = true ∧ m'.blk = m.blk := by
   cases r with
   | expr e =>
     simp only [VRhs.eval] at h; split at h
@@ -204,7 +295,7 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
       · rename_i hf; cases h; exact ⟨.moveOwn hy, hf, rfl⟩
       · cases h
     · rename_i v' hy; split at h
-      · rename_i hf; cases h; exact ⟨.copy hy, hf, rfl⟩
+      · rename_i hf; cases h; exact ⟨.copy hy, Val.simple_of_flat hf, rfl⟩
       · cases h
     · cases h
   | pair y z =>
@@ -213,7 +304,7 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
       · rename_i w m2 h2; cases h
         obtain ⟨t1, f1, b1⟩ := takeVal_sound h1
         obtain ⟨t2, f2, b2⟩ := takeVal_sound h2
-        exact ⟨.pair t1 t2, by simp [Val.flat, f1, f2], b2.trans b1⟩
+        exact ⟨.pair t1 t2, by simp [Val.simple, Val.flat, f1, f2], b2.trans b1⟩
       · cases h
     · cases h
   | fst y =>
@@ -223,7 +314,7 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
       simp only [Val.flat, Bool.and_eq_true] at hf
       have := EvalR.fst (m := m) hy'
       rw [Val.flat_lend hf.1] at this
-      exact ⟨this, hf.1, rfl⟩
+      exact ⟨this, Val.simple_of_flat hf.1, rfl⟩
     · cases h
   | snd y =>
     simp only [VRhs.eval] at h; split at h
@@ -232,33 +323,79 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
       simp only [Val.flat, Bool.and_eq_true] at hf
       have := EvalR.snd (m := m) hy'
       rw [Val.flat_lend hf.2] at this
-      exact ⟨this, hf.2, rfl⟩
+      exact ⟨this, Val.simple_of_flat hf.2, rfl⟩
     · cases h
   | inl y b =>
     simp only [VRhs.eval] at h; split at h
     · rename_i v1 m1 h1; cases h
       obtain ⟨t1, f1, b1⟩ := takeVal_sound h1
-      exact ⟨.inl t1, f1, b1⟩
+      exact ⟨.inl t1, by simp [Val.simple, Val.flat, f1], b1⟩
     · cases h
   | inr a y =>
     simp only [VRhs.eval] at h; split at h
     · rename_i v1 m1 h1; cases h
       obtain ⟨t1, f1, b1⟩ := takeVal_sound h1
-      exact ⟨.inr t1, f1, b1⟩
+      exact ⟨.inr t1, by simp [Val.simple, Val.flat, f1], b1⟩
     · cases h
   | takel y =>
     simp only [VRhs.eval] at h; split at h
     · rename_i v1 hy; cases h
       obtain ⟨hy', hf⟩ := flatAt_sound hy
-      exact ⟨.takel hy', hf, rfl⟩
+      simp only [Val.flat] at hf
+      exact ⟨.takel hy', Val.simple_of_flat hf, rfl⟩
     · cases h
     · cases h
   | taker y =>
     simp only [VRhs.eval] at h; split at h
     · rename_i v1 hy; cases h
       obtain ⟨hy', hf⟩ := flatAt_sound hy
-      exact ⟨.taker hy', hf, rfl⟩
+      simp only [Val.flat] at hf
+      exact ⟨.taker hy', Val.simple_of_flat hf, rfl⟩
     · cases h
+    · cases h
+  | new t =>
+    simp only [VRhs.eval, Option.some.injEq, RVal.ok.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨.new, by simp [Val.simple], rfl⟩
+  | elem y i =>
+    simp only [VRhs.eval] at h
+    split at h
+    · cases h
+    · rename_i n hi
+      split at h
+      · rename_i t c d es hv
+        obtain ⟨hy, hc, hd⟩ := ownVec_sound hv
+        split at h
+        · rename_i e he
+          split at h
+          · rename_i hf
+            cases h
+            obtain ⟨hlt, heq⟩ := List.getElem?_eq_some_iff.mp he
+            have := EvalR.at (m := m) hlt ⟨hc, hd, Or.inl hy⟩ (VExpr.eval_sound hi)
+            rw [heq, Val.flat_lend hf] at this
+            exact ⟨this, Val.simple_of_flat hf, rfl⟩
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  | pop y =>
+    simp only [VRhs.eval] at h
+    split at h
+    · rename_i t c d es hv
+      obtain ⟨hy, hc, hd⟩ := ownVec_sound hv
+      split at h
+      · rename_i e he
+        split at h
+        · rename_i hf
+          have hes : es = es.dropLast ++ [e] := by
+            rw [List.getLast?_eq_some_iff] at he
+            obtain ⟨ys, rfl⟩ := he
+            simp
+          rw [hes] at hy
+          cases h
+          exact ⟨.pop hy hc hd, Val.simple_of_flat hf, rfl⟩
+        · cases h
+      · cases h
     · cases h
 
 /-- A right-hand side that panics holds a checked operator (its panic point
@@ -294,5 +431,38 @@ theorem VRhs.eval_panic {m : Mem} {r : VRhs} {p : Panic} (h : r.eval m = some (.
   | snd y => simp only [VRhs.eval] at h; split at h <;> cases h
   | inl y b => simp only [VRhs.eval] at h; split at h <;> cases h
   | inr a y => simp only [VRhs.eval] at h; split at h <;> cases h
+  | new t => simp [VRhs.eval] at h
+  | elem y i =>
+    simp only [VRhs.eval] at h
+    split at h
+    · rename_i p' hi
+      left
+      cases hc : i.checks
+      · exact absurd hi (VExpr.eval_no_panic hc)
+      · simpa [VRhs.checks] using hc
+    · rename_i n hi
+      split at h
+      · rename_i t c d es hv
+        split at h
+        · split at h <;> cases h
+        · rename_i hn
+          right
+          obtain ⟨hy, hc, hd⟩ := ownVec_sound hv
+          exact .atOOB ⟨hc, hd, Or.inl hy⟩ (VExpr.eval_sound hi) (List.getElem?_eq_none_iff.mp hn)
+      · cases h
+    · cases h
+  | pop y =>
+    simp only [VRhs.eval] at h
+    split at h
+    · rename_i t c d es hv
+      split at h
+      · split at h <;> cases h
+      · rename_i hn
+        right
+        obtain ⟨hy, -, -⟩ := ownVec_sound hv
+        rw [List.getLast?_eq_none_iff] at hn
+        subst hn
+        exact .popEmpty hy
+    · cases h
 
 end F

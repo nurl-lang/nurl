@@ -2615,11 +2615,13 @@ A2, not a change of it: no rule of A2 changed, and no theorem's statement.
   name each point.
 
 **Its limits, stated with the claim.** The evaluator covers bindings of
-numbers and of structs and enums built from numbers (`F.VRhs`: built, read
-by field, matched by value, a match on the other variant panicking as A2's
-does, `F.VRhs.eval_sound`), assignments, `if`, `while`, sequences, `panic`, and blocks,
+numbers, of structs and enums built from numbers, and of `Vec`s of those
+(`F.VRhs`: built, read by field or by index, matched by value, pushed and
+popped; a match on the other variant, a read past the end and a pop of an
+empty `Vec` panic as A2's do, `F.VRhs.eval_sound`; a scope's end frees
+what it owns, `F.dropAlloc`), assignments, `if`, `while`, sequences, `panic`, and blocks,
 loops and exits (an exit agrees too: A2 reaches it and the frames of the
-scopes it leaves end in the same store, `F.ExitRun`), on one thread; calls and `Vec`s are the next cuts. The generated
+scopes it leaves end in the same store, `F.ExitRun`), on one thread; calls are the next cut. The generated
 `Model.lean`, one function per NURL function, and the per-function link
 `model_f_eq` to the evaluator (spec F1, parts 2 and 3) need AGORA-1021's
 value-carrying core IR, and until they land no certificate states

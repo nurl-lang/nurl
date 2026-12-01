@@ -42,6 +42,8 @@ inductive Panic where
   | shiftRange   -- `shift amount out of range`
   | explicit     -- `( panic … )`
   | variant      -- a match by value on the variant the value is not (A2's `takelP`, `takerP`)
+  | bounds       -- `index out of bounds`: an element read past a `Vec`'s end (A2's `atOOB`)
+  | empty        -- `vec_pop` of an empty `Vec` (A2's `popEmpty`)
 deriving DecidableEq, Repr
 
 /-- An integer type: its width in bits and whether it is signed (`i64` is
