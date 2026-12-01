@@ -19179,6 +19179,74 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
+// A field a call's consumed argument takes out of a struct whose `% Drop`
+// reads it: the destructor runs at the struct's end and reads the emptied
+// field (agora #929) - any struct along the path (`o.inner.buf` read by
+// Outer's); not a number, a raw string or a slice view, which are copied,
+// nor a field copied for a callee that keeps it (`copied`); and inside
+// `drop__T` (or a handle's drop hook `T_drop`) only its own receiver may be
+// taken apart, not another value of T. Which fields a destructor reads is recorded while it compiles
+// (`dropreads##T`, __drop_reads_add). check.py's drop_reads.
+@ eng_drop_field_takes i st i name i sm i ops i avs i copied i line → v {
+    : i n ( wv_len ops )
+    : s me ( eng_str ( ef_at g_ec_f EF_NAME ) )
+    : i places ( wv_new )
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_CONSUMES ) {
+        : i k ( sm_at sm SM_CONSUMES e )
+        : i op ? < k n ( wv_at ops k ) -1
+        ? & & < k n ! ( sq_has copied k ) ( op_is_place op ) {
+            ( wv_trunc places 0 )
+            ? != ( pl_path op ) 0 { ( wv_push places op ) } {
+                // (a binding handed over whole: the field paths it aliases,
+                // `: b . h buf` then `( take b )`)
+                : i al ( av_alias ( wv_at avs k ) )
+                : ~ i a 0
+                ~ < a ( sq_len al ) {
+                    : i pa ( sq_at al a )
+                    ? & & != ( pl_path pa ) 0 >= ( pl_var pa ) 0 ! ( ep_has_star ( pl_path pa ) ) { ( wv_push places pa ) } {}
+                    = a + a 1
+                }
+            }
+            : ~ b hit F
+            : ~ i q 0
+            ~ & ! hit < q ( wv_len places ) {
+                : i pl ( wv_at places q )
+                : i pv ( pl_var pl )
+                : i pp ( pl_path pl )
+                : i fty ( eng_ty_of pl )
+                ? ! & != fty ET_NONE | ( et_scalar fty ) ( et_is_view fty ) {
+                    : ~ i i 0
+                    ~ & ! hit < i ( ep_len pp ) {
+                        : i oty ( eng_ty_at ( fv_ty pv ) ( ep_take pp i ) )
+                        ? & != oty ET_NONE == ( et_kind oty ) EK_NAMED {
+                            : s tn ( eng_str ( et_at oty ET_NAME ) )
+                            // (the destructor itself - `drop__T`, or a handle's
+                            // drop hook `T_drop` - takes its own receiver apart)
+                            : s bare ( nurl_str_slice tn 1 - ( nurl_str_len tn ) 1 )
+                            : b own_recv & & == pv 0 == i 0 | ( seq me ( nurl_str_cat `drop__` bare ) ) ( seq me ( nurl_str_cat bare `_drop` ) )
+                            ? ! own_recv {
+                                : s rd ( nurl_sym_get g_impl_name_syms ( nurl_str_cat `dropreads##` tn ) )
+                                : i fe ( ep_at pp i )
+                                : b named & & ! ( ee_is_pay fe ) != fe EE_STAR ! ( ee_is_cap fe )
+                                ? & != 0 ( nurl_str_len rd ) | ( str_contains_word rd `*` ) & named ( str_contains_word rd ( eng_str ( ee_name fe ) ) ) {
+                                    : s fname ? named ( eng_str ( ee_name fe ) ) `*`
+                                    ( eng_err line EG_DROPREAD ( nurl_str_cat4 ( eng_fname name ) ` takes field ` fname ( nurl_str_cat3 ` of a ` bare `, whose destructor reads it` ) ) )
+                                    = hit T
+                                } {}
+                            } {}
+                        } {}
+                        = i + i 1
+                    }
+                } {}
+                = q + q 1
+            }
+        } {}
+        = e + e 1
+    }
+    ( wv_drop places )
+}
+
 @ eng_apply_call_do i st i name i sm i ops i site i line i dest → i {
     : i n ( wv_len ops )
     : i callee ( ef_find name )
@@ -19836,6 +19904,7 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = e + e 1
     }
+    ( eng_drop_field_takes st name sm ops avs copied line )
     // effects
     // (an argument the callee writes back into the slot it was read from
     // - mem_put_back - is stored there as it is: the slot's old value is

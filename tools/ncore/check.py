@@ -2292,7 +2292,7 @@ class FnCheck:
                     oty = self.ty_of_place((pv, pp[:i]))
                     if oty is None or oty[0] != "named":
                         continue
-                    if self.fn.name == "drop__" + oty[1] and pv == 0 and i == 0:
+                    if self.fn.name in ("drop__" + oty[1], oty[1] + "_drop") and pv == 0 and i == 0:
                         continue
                     rd = self.drop_reads(oty[1])
                     if pp[i] in rd or "*" in rd:
