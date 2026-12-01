@@ -36,6 +36,8 @@ $ `util.nu`
 }
 
 @ ll_map_del ( HashMap String i ) m s k → v {
+    // (a key not there: nothing to remove, and no key String made for it)
+    ? ! ( ll_map_has m k ) { ^ } {}
     : ?i _o ( map_remove [String i] m ( string_from k ) \ String x → i { ^ ( ll_hstr x ) } \ String a String b → b { ^ ( ll_estr a b ) } )
 }
 

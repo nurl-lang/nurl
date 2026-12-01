@@ -62,6 +62,12 @@ $ `llvm_ir.nu`
     // not from the drops present in the LLVM being checked (a type whose
     // every drop a codegen bug left out is still owning)
     ( HashMap String i ) own_ty
+    // (--sums, AGORA-1104) llvm fn -> the parameters its result lends on
+    // every call: bit k for parameter k (k < 62) whose `lkind` digit is not
+    // 0 (1 the argument itself, 2 a part of it). Only a function whose
+    // result lends one is here: none where it is owned or lent per call
+    // (`retdyn=1`)
+    ( HashMap String i ) lend_of
 }
 
 @ tv_ctx_new → TvCtx {
@@ -82,6 +88,7 @@ $ `llvm_ir.nu`
         ( map_new [String i] )
         F
         ( vec_new [( Vec i )] )
+        ( map_new [String i] )
         ( map_new [String i] )
     }
 }
@@ -195,6 +202,17 @@ $ `llvm_ir.nu`
     ^ F
 }
 
+// the first index of x in v, or -1
+@ tv_vec_index_i ( Vec i ) v i x → i {
+    : i n ( vec_len [i] v )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( vec_at [i] v k ) x { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
 @ tv_vec_has_i ( Vec i ) v i x → b {
     : i n ( vec_len [i] v )
     : ~ i k 0
@@ -203,6 +221,31 @@ $ `llvm_ir.nu`
         = k + k 1
     }
     ^ F
+}
+
+// (AGORA-1104) Does function `fname`'s summary say its result lends its
+// parameter `pi` (whole or in part), on every call (not per call:
+// `retdyn`)? Such a result is a view its callers bind as one: returning
+// the borrowed block hands no ownership on.
+@ tv_result_lends TvCtx ctx s fname i pi → b {
+    ? | < pi 0 >= pi 62 { ^ F } {}
+    : i mk ( ll_map_get . ctx lend_of fname )
+    ? <= mk 0 { ^ F } {}
+    ^ != 0 & mk << 1 pi
+}
+
+// the `lend_mask` of an `lkind=` answer (`kv`, with its key)
+@ __tv_lkind_mask String kv → i {
+    : ( Slice u ) t ( slice_of_str ( string_data kv ) )
+    : i n ( slice_len [u] t )
+    : ~ i mk 0
+    : ~ i k 6
+    ~ & < k n < - k 6 62 {
+        : i c ( slice_byte t k )
+        ? & ( ll_is_digit c ) != c 48 { = mk | mk << 1 - k 6 } {}
+        = k + k 1
+    }
+    ^ mk
 }
 
 // D0c: load `sum` lines (sink=/keeps= indices) and `mem_forget` callers from core IR.
@@ -247,10 +290,19 @@ $ `llvm_ir.nu`
                     : ( Vec i ) sinks_only ( vec_new [i] )
                     : ( Vec i ) keeps_only ( vec_new [i] )
                     : ~ b fresh T
+                    : ~ i lmask 0
+                    : ~ b rdyn F
                     : ~ i ci 3
                     ~ < ci nc {
-                        : String kv ( string_clone ( vec_at [String] cols ci ) )
+                        : String kv ( vec_at [String] cols ci )
                         ? | ( nc_is kv `ret_unowned=1` ) & ( string_starts_with kv `rviews=` ) ! ( nc_is kv `rviews=:` ) { = fresh F } {}
+                        // (AGORA-1104) how the result lends each parameter. A
+                        // call's result stays a temporary of the caller's: per
+                        // call site nurlc moves a temporary lent back whole
+                        // into the result, or copies the result (tests/
+                        // lend_back_temps), so `fresh` is not read from it
+                        ? ( string_starts_with kv `lkind=` ) { = lmask ( __tv_lkind_mask kv ) } {}
+                        ? ( nc_is kv `retdyn=1` ) { = rdyn T } {}
                         : ~ String rest ( string_new )
                         : ~ b is_keep F
                         ? ( string_starts_with kv `sink=` ) {
@@ -295,6 +347,17 @@ $ `llvm_ir.nu`
                     }
                     ( vec_push [i] . ctx sink_arity ar )
                     ( vec_push [( Vec i )] . ctx sink_idxs idxs )
+                    : i lm ? rdyn 0 lmask
+                    ? > lm 0 {
+                        ( ll_map_set . ctx lend_of ( string_data lln ) lm )
+                        : ~ i lti 0
+                        ~ < lti 3 {
+                            : String ltn ( string_clone lln )
+                            ( string_push_str ltn ( tv_tier_suffix lti ) )
+                            ( ll_map_set . ctx lend_of ( string_data ltn ) lm )
+                            = lti + lti 1
+                        }
+                    } {}
                     : ( Vec i ) kept ( vec_new [i] )
                     : i nko ( vec_len [i] keeps_only )
                     : ~ i ki 0

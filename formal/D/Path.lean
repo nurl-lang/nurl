@@ -17,7 +17,12 @@ modifying `D.checkA` / `D.validated_safe`:
    - `lent s`: a borrowed parameter (must never be dropped or handed to a `sink`);
    - `sink s`: a value handed to a `sink` callee or returned without clearing
      its slot's flag (so a subsequent `drop s`, `sink s`, `read s`, or enabled
-     journal drain is caught as double-free / double-handover / use-after-release);
+     journal drain is caught as double-free / double-handover / use-after-release).
+     A borrowed parameter returned where the function's summary says its
+     result lends that parameter (`lkind`, on every call) is a view the
+     callers bind as one: the extractor emits `read s` there, which hands no
+     ownership on (AGORA-1104); returned anywhere else it is a `sink s` of a
+     `lent` slot, which fails;
    - `dropForce s`: an unconditional release (`__dropif(true, s)` / `__dropifv(true, %v)`);
    - `read s`: a slot read (D0c: fails if `s` holds a released or sunk block);
    - `jpush s f`, `jforget s`, `panicPt`: the panic journal (D1: at every call

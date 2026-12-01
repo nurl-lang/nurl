@@ -394,12 +394,12 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 4332 | 788 | 319 | 2975 | 250 |
+| 4335 | 797 | 320 | 3216 | 2 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (13918) | 130 (0.9 %) | 0 (0.0 %) | 1152 (8.3 %) | 720 (5.2 %) | 2394 (17.2 %) | 9055 (65.1 %) | 467 (3.4 %) |
-| by lines (66680) | 824 (1.2 %) | 0 (0.0 %) | 4335 (6.5 %) | 2967 (4.4 %) | 9247 (13.9 %) | 47420 (71.1 %) | 1887 (2.8 %) |
+| by count (13924) | 132 (0.9 %) | 0 (0.0 %) | 1162 (8.3 %) | 722 (5.2 %) | 2842 (20.4 %) | 9057 (65.0 %) | 9 (0.1 %) |
+| by lines (66717) | 843 (1.3 %) | 0 (0.0 %) | 4386 (6.6 %) | 2979 (4.5 %) | 11047 (16.6 %) | 47434 (71.1 %) | 28 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -428,9 +428,9 @@ hand.
 | 91 | 354 | `a result literal` | `block_join_tail_try_arm.cert getr` |
 | 68 | 382 | `type %V: a raw string held in a struct field` | `arc_of_views_field_returned_in_an_option.cert answer` |
 | 67 | 502 | `type %Rc__Vec__i64: a raw string held in a struct field` | `callee_reserves_an_rc_payload_of_its_option_parameter_inline.cert g` |
-| 3617 | 20915 | 560 other reasons | |
+| 3619 | 20929 | 561 other reasons | |
 
-204 of the 4536 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): aliased_and_underscore_named_structs_as_type_arguments_holding_an_rc_captured_by_a_thread, arc_of_a_library_handle_on_two_threads, arc_of_an_optional_rc_dropped_by_the_receiving_thread, arc_payload_bufreader_read_through_a_by_value_helper, arcweak_of_an_arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, bare_variant_with_payload, borrowed_response_body_read_after_its_vec, box_ptr_field_copied, buffered_reader_state_built_by_hand, bytes_range_cc_past_its_vector, cast_int_to_string, chacha20_scalar_kernel_given_a_range_past_its_data, closure_handed_on_to_par_map_index_changing_its_capture_is_refused, closure_in_an_arc_captures_a_library_handle, closure_in_an_enum_payload_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_nested_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_an_option_field_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_literal_kept_in_an_arc_grows_its_env and 184 more.
+204 of the 4539 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): aliased_and_underscore_named_structs_as_type_arguments_holding_an_rc_captured_by_a_thread, arc_of_a_library_handle_on_two_threads, arc_of_an_optional_rc_dropped_by_the_receiving_thread, arc_payload_bufreader_read_through_a_by_value_helper, arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, arcweak_of_an_arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, bare_variant_with_payload, borrowed_response_body_read_after_its_vec, box_ptr_field_copied, buffered_reader_state_built_by_hand, bytes_range_cc_past_its_vector, cast_int_to_string, chacha20_scalar_kernel_given_a_range_past_its_data, closure_handed_on_to_par_map_index_changing_its_capture_is_refused, closure_in_a_nested_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_literal_kept_in_an_arc_grows_its_env, closure_in_an_arc_captures_a_library_handle, closure_in_an_enum_payload_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_an_option_field_in_a_vec_in_an_arc_run_by_threads_is_refused and 184 more.
 
 ### examples
 
@@ -476,16 +476,16 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 1153 | 212 | 21 | 888 | 32 |
+| 1153 | 215 | 21 | 910 | 7 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (8720) | 137 (1.6 %) | 0 (0.0 %) | 675 (7.7 %) | 58 (0.7 %) | 1451 (16.6 %) | 6303 (72.3 %) | 96 (1.1 %) |
-| by lines (103378) | 1132 (1.1 %) | 0 (0.0 %) | 5927 (5.7 %) | 467 (0.5 %) | 8603 (8.3 %) | 86755 (83.9 %) | 494 (0.5 %) |
+| by count (8720) | 137 (1.6 %) | 0 (0.0 %) | 679 (7.8 %) | 58 (0.7 %) | 1503 (17.2 %) | 6303 (72.3 %) | 40 (0.5 %) |
+| by lines (103379) | 1132 (1.1 %) | 0 (0.0 %) | 5960 (5.8 %) | 467 (0.5 %) | 8891 (8.6 %) | 86756 (83.9 %) | 173 (0.2 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
-| 670 | 12127 | `an unsafe function, vouched for by the program and not proved` | `allocator.cert main` |
+| 670 | 12128 | `an unsafe function, vouched for by the program and not proved` | `allocator.cert main` |
 | 228 | 2986 | `type %Value` | `dst_flagship.cert val_is_null` |
 | 191 | 2089 | `type %HttpApp, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert HttpApp_share` |
 | 180 | 1610 | `an owner bound before its value` | `agg_join_return_slots.cert pick_o` |
@@ -518,12 +518,12 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 49 | 1 | 0 | 44 | 4 |
+| 49 | 1 | 0 | 46 | 2 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (17568) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 1077 (6.1 %) | 15920 (90.6 %) | 570 (3.2 %) |
-| by lines (448873) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 12252 (2.7 %) | 431243 (96.1 %) | 5374 (1.2 %) |
+| by count (17583) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 1078 (6.1 %) | 15934 (90.6 %) | 570 (3.2 %) |
+| by lines (449382) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 12265 (2.7 %) | 431739 (96.1 %) | 5374 (1.2 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -538,25 +538,23 @@ hand.
 | 691 | 66600 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp30, which runs before main: not translated yet` | `yoloe-demo.cert pb_empty` |
 | 562 | 15095 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp86, which runs before main: not translated yet` | `embed.cert HttpApp_share` |
 | 409 | 12283 | `not translated: the program is refused before its functions are: the global g_bx_name is set at start by __bx_name_start__fp10, which runs before main: not translated yet` | `nurlbox.cert __bx_name_start__fp10` |
-| 209 | 10744 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
+| 216 | 11111 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
 | 207 | 4437 | `not translated: the program is refused before its functions are: the global g_reg_cfg is set at start by __reg_cfg_start__fp96, which runs before main: not translated yet` | `registry.cert HttpApp_share` |
 | 197 | 7766 | `an unsafe function, vouched for by the program and not proved` | `gguf.cert gguf_tensor_ptr` |
 | 181 | 3898 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp19, which runs before main: not translated yet` | `gpu.cert cuda_init` |
 | 166 | 3838 | `not translated: the program is refused before its functions are: the global g_mmd_ts is set at start by __mmds_no_set__fp95, which runs before main: not translated yet` | `mermaid-server.cert HttpApp_share` |
-| 162 | 5884 | `type %Json` | `arima.cert _ar_jarr` |
+| 162 | 5889 | `type %Json` | `arima.cert _ar_jarr` |
 | 151 | 3009 | `not translated: the program is refused before its functions are: the global g_pki_cfg is set at start by __pki_cfg_start__fp86, which runs before main: not translated yet` | `pki-server.cert HttpApp_share` |
 | 136 | 2412 | `type %InterpImpl, holding a value of a destructor type (…)` | `nwasm.cert __ctx_take__fp15` |
 | 114 | 1493 | `type %Value` | `nurldb.cert val_is_null` |
 | 109 | 1889 | `rvalue payload` | `arima.cert _ar_at` |
 | 100 | 3047 | `a result owned or lent per call` | `audio.cert __wav_err__fp11` |
-| 76 | 1508 | `call of slice_of_str, not in the program` | `audio.cert __wpush_tag__fp11` |
-| 74 | 1321 | `a field as an argument (…)` | `arima.cert __ar_loglik_ml__fp15` |
+| 77 | 1524 | `call of slice_of_str, not in the program` | `audio.cert __wpush_tag__fp11` |
+| 76 | 1354 | `a field as an argument (…)` | `arima.cert __ar_loglik_ml__fp15` |
 | 66 | 1460 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp10, which runs before main: not translated yet` | `tokenizer.cert Tok_share` |
-| 2651 | 53127 | 431 other reasons | |
+| 2655 | 53202 | 431 other reasons | |
 
 Certified on Linux.
-
-A hole probe nurlc rejects has a memory claim proved (the model says something else than the code): owner_given_an_inout_parameter_by_name_read_after_the_parameter_is_replaced (M.safe, M.leak).
 <!-- coverage:end -->
 
 ## How it relates to the rest of the repository

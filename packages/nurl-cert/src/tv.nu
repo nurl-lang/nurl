@@ -1202,6 +1202,12 @@ $ `tv_core.nu`
 }
 
 // Is the line a `store` (no copy)?
+// A flag load: a load of an `i1` through a register (ll_load_flag's answer,
+// read off a load already parsed)
+@ __tv_is_flag_load LlLoad pl → b {
+    ^ & & == . pl status 1 ( nc_is . pl ty `i1` ) ( ll_is_reg ( string_data . pl ptr ) )
+}
+
 @ __tv_is_store s ls → b {
     : ( Slice u ) t ( slice_of_str ls )
     ^ ( ll_at t ( ll_skip_ws t 0 ( slice_len [u] t ) ) `store ` )
@@ -1219,6 +1225,21 @@ $ `tv_core.nu`
 @ tv_check_fn LlFn f LlMod m TvCtx ctx b journal → TvFnRes {
     : ~ String lax ( string_new )
     : TvFnRes r ( __tv_check_fn_lax f m ctx journal lax )
+    // (AGORA-1106) refused: the same paths with each guarded join's region
+    // copied per predecessor (__tv_tail_dup) are walked again, and that
+    // graph is the one certified where it validates; a refusal of it, or
+    // no guarded join, leaves the first answer. A function the first walk
+    // validates is never copied.
+    ? & | == . r status 2 > ( string_len lax ) 0 ( __td_retry_ok ctx ( string_data . f name ) ) {
+        ?? ( __tv_tail_dup f ) {
+            T g → {
+                : ~ String lax2 ( string_new )
+                : TvFnRes r2 ( __tv_check_fn_lax g m ctx journal lax2 )
+                ? & == . r2 status 0 == 0 ( string_len lax2 ) { ^ r2 } {}
+            }
+            F → {}
+        }
+    } {}
     // a recorded refusal is a refusal, whatever the walk ended in
     ? & != . r status 2 > ( string_len lax ) 0 {
         : String w ( string_clone lax )
@@ -1273,6 +1294,351 @@ $ `tv_core.nu`
 @ __tv_soft_slot inout TvAbs abs i si inout String lax s why → v {
     ? == 0 ( string_len lax ) { = lax ( string_from why ) } {}
     ( vec_set [i] . abs sk si SS_EMPTY ) ( vec_set [i] . abs sg si -1 )
+}
+
+// ── Tail duplication of a guarded join (AGORA-1106) ──────────────────
+//
+// nurlc releases a value a defer keeps in fn_cleanup under a guard of its
+// own, apart from the slot's drop flag: `br i1 <dkeep>, …` then
+// `__dropif(<flag>, slot)`. The paths that meet at fn_cleanup differ in the
+// guard (true where the value was left to the cleanup, false where the
+// slot never held one), and the walk's state at the join cannot say which
+// slot state goes with which guard value. Copying the join's region once
+// per predecessor keeps the paths apart: each copy is entered from one
+// predecessor only, where the walk knows the guard (a non-drop-flag bool
+// of the frame, `nflag_v`), and its branch on the guard takes one arm.
+// The copy is the same program: the paths of the new graph are those of
+// the old, block for block, with the copied blocks renamed. Applied to a
+// join whose region (what it reaches) does not reach it again, holds no
+// `phi`, and holds a `br i1` on a bool loaded in the same block; at most
+// 8 rounds, a region of at most 60 blocks, 400 copied blocks a round.
+
+// May a refused function be walked again on its copied graph? Not where
+// the core IR protects one of its temporaries (D0d: matched by how many
+// times its callee is called, which copies change) or one of its bindings
+// to one arm of an `if` (D0b/D0d: matched by counting the function's
+// `if`s, which copies change): the copies would walk past the protection
+// that may be what refused it. The first answer stands there.
+@ __td_retry_ok TvCtx ctx s fname → b {
+    : i nt ( vec_len [TvProtTemp] . ctx prot_temps )
+    : ~ i k 0
+    ~ < k nt {
+        ? ( nc_is . ( vec_at [TvProtTemp] . ctx prot_temps k ) fn_name fname ) { ^ F } {}
+        = k + k 1
+    }
+    ? == 0 ( map_len [String i] . ctx arm_of ) { ^ T } {}
+    : String pre ( string_from fname )
+    ( string_push_char pre 9 )
+    : ( Vec String ) aks ( map_keys [String i] . ctx arm_of )
+    : i na ( vec_len [String] aks )
+    = k 0
+    ~ < k na {
+        ? ( string_starts_with ( vec_at [String] aks k ) ( string_data pre ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// the index of block b's terminator: its last line that is no comment
+@ __td_term LlBlock b → i {
+    : ~ i k - ( vec_len [String] . b lines ) 1
+    ~ >= k 0 {
+        : String t ( string_trim ( vec_at [String] . b lines k ) )
+        ? & > ( string_len t ) 0 ! ( string_starts_with t `;` ) { ^ k } {}
+        = k - k 1
+    }
+    ^ -1
+}
+
+// the labels a terminator line branches to (none: a `ret`, `unreachable`,
+// or a line it does not read)
+@ __td_succs s line → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    ?? ( ll_br line ) {
+        T l → { ( vec_push [String] out l ) }
+        F → {
+            : LlBrCond bc ( ll_br_cond line )
+            ? . bc ok {
+                ( vec_push [String] out ( string_clone . bc t_lab ) )
+                ( vec_push [String] out ( string_clone . bc e_lab ) )
+            } {}
+        }
+    }
+    ^ out
+}
+
+// the register a terminator `br i1 %c, …` branches on, or `` (no allocation
+// for any other line)
+@ __td_cond_reg s line → String {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ? ! ( ll_at t a `br i1 %` ) { ^ ( string_new ) } {}
+    : ~ i z + a 6
+    ~ & < z n != ( slice_byte t z ) 44 { = z + z 1 }
+    : String r ( string_new )
+    ( string_push_window r t + a 6 - z + a 6 )
+    ^ r
+}
+
+// the alloca `line` loads a bool into `reg` from (`  <reg> = load i1, i1* %g`
+// or `ptr %g`), or ``
+@ __td_bool_src s line s reg → String {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i rn ( nurl_str_len reg )
+    ? | < n + rn 14 ! & ( ll_at t 2 reg ) ( ll_at t + 2 rn ` = load i1, ` ) { ^ ( string_new ) } {}
+    : String w ( ll_last_word line )
+    ? ! ( string_starts_with w `%` ) { ^ ( string_new ) } {}
+    ^ w
+}
+
+// is `g` a guard of the frame: an `i1` alloca of f that every line naming
+// it only stores a constant into or loads (its value is then known on each
+// path the walk follows, `nflag_v`, and nothing else can change it)?
+@ __td_const_bool LlFn f s g → b {
+    : ~ b alloca F
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : String al ( string_from `  ` ) ( string_push_str al g ) ( string_push_str al ` = alloca i1` )
+    : ~ i k 0
+    ~ < k nb {
+        : LlBlock b ( vec_at [LlBlock] . f blocks k )
+        : i nl ( vec_len [String] . b lines )
+        : ~ i q 0
+        ~ < q nl {
+            : s ln ( string_data ( vec_at [String] . b lines q ) )
+            ? ( ll_has_reg_tok ln g ) {
+                ? ( string_starts_with ( vec_at [String] . b lines q ) ( string_data al ) ) { = alloca T } {
+                    : LlFlagStore fs ( ll_store_flag ln )
+                    : LlLoad ld ( ll_parse_load ln )
+                    : b is_const_store & == . fs kind 1 ( nc_is . fs ptr g )
+                    : b is_load & & == . ld status 1 ( nc_is . ld ty `i1` ) ( nc_is . ld ptr g )
+                    ? ! | is_const_store is_load { ^ F } {}
+                }
+            } {}
+            = q + q 1
+        }
+        = k + k 1
+    }
+    ^ alloca
+}
+
+// is block b's terminator a `br i1` on a guard of the frame loaded in b?
+// (`guards`: the answers so far, 1 a guard, 0 not)
+@ __td_guard_br LlFn f LlBlock b ( HashMap String i ) guards → b {
+    : i ti ( __td_term b )
+    ? < ti 0 { ^ F } {}
+    : String c ( __td_cond_reg ( string_data ( vec_at [String] . b lines ti ) ) )
+    ? == 0 ( string_len c ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ti {
+        : String g ( __td_bool_src ( string_data ( vec_at [String] . b lines k ) ) ( string_data c ) )
+        ? > ( string_len g ) 0 {
+            ? ! ( ll_map_has guards ( string_data g ) ) {
+                ( ll_map_set guards ( string_data g ) ? ( __td_const_bool f ( string_data g ) ) 1 0 )
+            } {}
+            ^ == ( ll_map_get guards ( string_data g ) ) 1
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// `line` with every `label %X` whose X is in `ren` given the suffix
+@ __td_relabel s line ( HashMap String i ) ren s suffix → String {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : String o ( string_new )
+    : ~ i a 0
+    : ~ i k 0
+    ~ < k n {
+        ? ( ll_at t k `label %` ) {
+            : ~ i z + k 7
+            ~ & < z n ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
+            : String lab ( string_new )
+            ( string_push_window lab t + k 7 - z + k 7 )
+            ? ( ll_map_has ren ( string_data lab ) ) {
+                ( string_push_window o t a - z a )
+                ( string_push_str o suffix )
+                = a z
+            } {}
+            = k z
+        } { = k + k 1 }
+    }
+    ( string_push_window o t a - n a )
+    ^ o
+}
+
+@ __td_block_copy LlBlock b ( HashMap String i ) ren s suffix b rename_self → LlBlock {
+    : String lab ( string_clone . b label )
+    ? rename_self { ( string_push_str lab suffix ) } {}
+    : ( Vec String ) ls ( vec_new [String] )
+    : i nl ( vec_len [String] . b lines )
+    : ~ i k 0
+    ~ < k nl {
+        ( vec_push [String] ls ( __td_relabel ( string_data ( vec_at [String] . b lines k ) ) ren suffix ) )
+        = k + k 1
+    }
+    ^ @ LlBlock { lab ls }
+}
+
+// One round on the blocks bs: the first join (in block order) whose region
+// is guarded, copied per predecessor; F where there is none. (`f`: the
+// function, whose allocas the guards are.)
+@ __td_round LlFn f ( Vec LlBlock ) bs ( HashMap String i ) guards i round → ?( Vec LlBlock ) {
+    : i nb ( vec_len [LlBlock] bs )
+    : ( HashMap String i ) idx ( map_new [String i] )
+    : ~ i k 0
+    ~ < k nb { ( ll_map_set idx ( string_data . ( vec_at [LlBlock] bs k ) label ) k ) = k + k 1 }
+    // successors and predecessors by index (a label not read: no copy)
+    : ( Vec ( Vec i ) ) sc ( vec_new [( Vec i )] )
+    : ( Vec ( Vec i ) ) pr ( vec_new [( Vec i )] )
+    = k 0
+    ~ < k nb { ( vec_push [( Vec i )] pr ( vec_new [i] ) ) = k + k 1 }
+    = k 0
+    ~ < k nb {
+        : LlBlock b ( vec_at [LlBlock] bs k )
+        : i ti ( __td_term b )
+        : ( Vec i ) ss ( vec_new [i] )
+        ? >= ti 0 {
+            : ( Vec String ) ls ( __td_succs ( string_data ( vec_at [String] . b lines ti ) ) )
+            : i nls ( vec_len [String] ls )
+            : ~ i q 0
+            ~ < q nls {
+                : i si ( ll_map_get idx ( string_data ( vec_at [String] ls q ) ) )
+                ? < si 0 { ^ @ ?( Vec LlBlock ) { F } } {}
+                ( vec_push [i] ss si )
+                : ( Vec i ) ps ( vec_at [( Vec i )] pr si )
+                ? ! ( tv_vec_has_i ps k ) { ( vec_push [i] ps k ) } {}
+                = q + q 1
+            }
+        } {}
+        ( vec_push [( Vec i )] sc ss )
+        = k + k 1
+    }
+    : ~ i j 1
+    ~ < j nb {
+        : ( Vec i ) pj ( vec_at [( Vec i )] pr j )
+        : i npj ( vec_len [i] pj )
+        ? >= npj 2 {
+            // the region: what j reaches, never j again
+            : ( Vec i ) reg ( vec_new [i] )
+            : ( Vec b ) seen ( vec_new [b] )
+            : ~ i q 0
+            ~ < q nb { ( vec_push [b] seen F ) = q + q 1 }
+            : ( Vec i ) st ( vec_new [i] )
+            ( vec_push [i] st j )
+            : ~ b ok T
+            ~ & ok > ( vec_len [i] st ) 0 {
+                : i x ?? ( vec_pop [i] st ) { T v → v F → -1 }
+                ? ! ( vec_at [b] seen x ) {
+                    ( vec_set [b] seen x T )
+                    ( vec_push [i] reg x )
+                    : ( Vec i ) xs ( vec_at [( Vec i )] sc x )
+                    : i nxs ( vec_len [i] xs )
+                    : ~ i r 0
+                    ~ < r nxs {
+                        : i y ( vec_at [i] xs r )
+                        ? == y j { = ok F } {}
+                        ( vec_push [i] st y )
+                        = r + r 1
+                    }
+                    ? > ( vec_len [i] reg ) 60 { = ok F } {}
+                } {}
+            }
+            : i nr ( vec_len [i] reg )
+            ? > * nr npj 400 { = ok F } {}
+            : ~ b guarded F
+            = q 0
+            ~ & ok < q nr {
+                : LlBlock rb ( vec_at [LlBlock] bs ( vec_at [i] reg q ) )
+                ? ( __td_guard_br f rb guards ) { = guarded T } {}
+                : i nrl ( vec_len [String] . rb lines )
+                : ~ i r 0
+                ~ < r nrl {
+                    ? >= ( nurl_str_find ( string_data ( vec_at [String] . rb lines r ) ) ` = phi ` ) 0 { = ok F } {}
+                    = r + r 1
+                }
+                = q + q 1
+            }
+            ? & ok guarded {
+                // copy the region once per predecessor
+                : ( HashMap String i ) in_reg ( map_new [String i] )
+                = q 0
+                ~ < q nr { ( ll_map_set in_reg ( string_data . ( vec_at [LlBlock] bs ( vec_at [i] reg q ) ) label ) 1 ) = q + q 1 }
+                : ( HashMap String i ) only_j ( map_new [String i] )
+                ( ll_map_set only_j ( string_data . ( vec_at [LlBlock] bs j ) label ) 1 )
+                : ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+                = q 0
+                ~ < q nb {
+                    ? ! ( vec_at [b] seen q ) {
+                        : i pk ( tv_vec_index_i pj q )
+                        ? >= pk 0 {
+                            // a predecessor: its branch to j goes to its own copy
+                            : String sfx ( string_from `.td` )
+                            ( string_push_int sfx round ) ( string_push_char sfx 95 ) ( string_push_int sfx pk )
+                            ( vec_push [LlBlock] nbs ( __td_block_copy ( vec_at [LlBlock] bs q ) only_j ( string_data sfx ) F ) )
+                        } {
+                            : LlBlock ob ( vec_at [LlBlock] bs q )
+                            ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . ob label ) ( vec_clone [String] . ob lines ) } )
+                        }
+                    } {}
+                    = q + q 1
+                }
+                : ~ i pk 0
+                ~ < pk npj {
+                    : String sfx ( string_from `.td` )
+                    ( string_push_int sfx round ) ( string_push_char sfx 95 ) ( string_push_int sfx pk )
+                    : ~ i r 0
+                    ~ < r nr {
+                        ( vec_push [LlBlock] nbs ( __td_block_copy ( vec_at [LlBlock] bs ( vec_at [i] reg r ) ) in_reg ( string_data sfx ) T ) )
+                        = r + r 1
+                    }
+                    = pk + pk 1
+                }
+                ^ @ ?( Vec LlBlock ) { T nbs }
+            } {}
+        } {}
+        = j + j 1
+    }
+    ^ @ ?( Vec LlBlock ) { F }
+}
+
+// f with each guarded join's region copied per predecessor, or F where
+// there is none (the common case: nothing is copied)
+@ __tv_tail_dup LlFn f → ?LlFn {
+    : ( HashMap String i ) guards ( map_new [String i] )
+    // (a guard read anywhere, or nothing to do)
+    : i nb0 ( vec_len [LlBlock] . f blocks )
+    : ~ b any F
+    : ~ i k 0
+    ~ & < k nb0 ! any {
+        ? ( __td_guard_br f ( vec_at [LlBlock] . f blocks k ) guards ) { = any T } {}
+        = k + k 1
+    }
+    ? ! any { ^ @ ?LlFn { F } } {}
+    // (copies are named `<label>.td<round>_<k>`, unique among themselves;
+    // a function whose own labels already hold `.td` is not copied, so no
+    // copy can take an existing block's name)
+    = k 0
+    ~ < k nb0 {
+        ? ( string_contains . ( vec_at [LlBlock] . f blocks k ) label `.td` ) { ^ @ ?LlFn { F } } {}
+        = k + k 1
+    }
+    : ~ ( Vec LlBlock ) bs ?? ( __td_round f . f blocks guards 0 ) {
+        T nb → nb
+        F → { ^ @ ?LlFn { F } }
+    }
+    : ~ i round 1
+    : ~ b more T
+    ~ & more < round 8 {
+        ?? ( __td_round f bs guards round ) {
+            T nb → { = bs nb }
+            F → { = more F }
+        }
+        = round + round 1
+    }
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs } }
 }
 
 @ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal inout String lax_mis → TvFnRes {
@@ -1412,12 +1778,13 @@ $ `tv_core.nu`
     : ~ i li 0
     ~ < li nall {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
-        : LlPair lf ( ll_load_flag ls )
-        ? == . lf status 1 {
-            ( ll_map_set load_f_idx ( string_data . lf a ) ( vec_len [String] load_f_ptr ) )
-            ( vec_push [String] load_f_ptr . lf b )
-        } {}
+        // (one parse of the line: a flag load is a load of an `i1` through a
+        // register, `ll_load_flag`'s answer)
         : LlLoad pl ( ll_parse_load ls )
+        ? ( __tv_is_flag_load pl ) {
+            ( ll_map_set load_f_idx ( string_data . pl reg ) ( vec_len [String] load_f_ptr ) )
+            ( vec_push [String] load_f_ptr ( string_clone . pl ptr ) )
+        } {}
         ? == . pl status 1 {
             ( ll_map_set load_src_idx ( string_data . pl reg ) ( vec_len [String] load_src_ptr ) )
             ( vec_push [String] load_src_ptr . pl ptr )
@@ -1745,6 +2112,12 @@ $ `tv_core.nu`
     : ( Vec ( HashMap String i ) ) blk_def ( vec_new [( HashMap String i )] )
     : ( Vec String ) phi_reg ( vec_new [String] )
     : ( Vec i ) phi_pred ( vec_new [i] )
+    // (AGORA-1106) each phi operand's phi, and every register some line
+    // reads: a phi whose result nothing reads (nurlc's value of a block no
+    // one takes) keeps none of its operands alive
+    : ( Vec String ) phi_dst ( vec_new [String] )
+    : ( HashMap String i ) refd ( map_new [String i] )
+    : ( HashMap String i ) pdst ( map_new [String i] )
     = bi 0
     ~ < bi nb {
         ( ll_map_set lab_idx ( string_data . ( vec_at [LlBlock] . f blocks bi ) label ) bi )
@@ -1791,6 +2164,14 @@ $ `tv_core.nu`
                 // constant `v` names no register
                 : ( Slice u ) pt ( slice_of_str ( string_data rtr ) )
                 : i ptn ( slice_len [u] pt )
+                // (AGORA-1106) only a phi of an owning type can forward a
+                // tracked value; any other keeps its operands alive as before
+                : ~ i pty_end 4
+                ~ & < pty_end ptn != ( slice_byte pt pty_end ) 91 { = pty_end + pty_end 1 }
+                : String pty ( string_new )
+                ( string_push_window pty pt 4 - pty_end 4 )
+                : b pown ( tv_owns ctx m ( string_data ( string_trim pty ) ) )
+                ? pown { ( ll_map_set pdst ( string_data lhs ) 1 ) } {}
                 : ~ i pa 0
                 ~ < pa ptn {
                     ? == ( slice_byte pt pa ) 91 {
@@ -1813,6 +2194,7 @@ $ `tv_core.nu`
                             ? >= pbi 0 {
                                 ( vec_push [String] phi_reg rv )
                                 ( vec_push [i] phi_pred pbi )
+                                ( vec_push [String] phi_dst ? pown ( string_clone lhs ) ( string_new ) )
                             } {}
                         } {}
                         = pa pz
@@ -1826,7 +2208,9 @@ $ `tv_core.nu`
                 : ~ i ri 0
                 ~ < ri nrg {
                     : s rn ( string_data ( vec_at [String] rgs ri ) )
-                    ? ! ( ll_map_has df rn ) { ( ll_map_set us rn 1 ) } {}
+                    ? ! ( ll_map_has df rn ) { ( ll_map_set us rn 1 ) } {
+                        ? ( ll_map_has pdst rn ) { ( ll_map_set refd rn 1 ) } {}
+                    }
                     = ri + ri 1
                 }
             }
@@ -1838,13 +2222,31 @@ $ `tv_core.nu`
         ( vec_push [( HashMap String i )] blk_def df )
         = bi + bi 1
     }
-    // Add phi operands to pred's use
+    // (AGORA-1106) a phi's result read in a later block is in that block's
+    // uses, one read in its own block was recorded above, one read by a
+    // phi is a phi operand
     : i nph ( vec_len [String] phi_reg )
+    : ~ i pq 0
+    ~ < pq nph {
+        : s pd ( string_data ( vec_at [String] phi_dst pq ) )
+        ? & > ( nurl_str_len pd ) 0 ! ( ll_map_has refd pd ) {
+            : ~ i pb 0
+            ~ & < pb nb ! ( ll_map_has refd pd ) {
+                ? ( ll_map_has ( vec_at [( HashMap String i )] blk_use pb ) pd ) { ( ll_map_set refd pd 1 ) } {}
+                = pb + pb 1
+            }
+        } {}
+        // (an owning phi's operand read by another phi)
+        ? ( ll_map_has pdst ( string_data ( vec_at [String] phi_reg pq ) ) ) { ( ll_map_set refd ( string_data ( vec_at [String] phi_reg pq ) ) 1 ) } {}
+        = pq + pq 1
+    }
+    // Add phi operands to pred's use
     : ~ i phi 0
     ~ < phi nph {
         : i pbi ( vec_at [i] phi_pred phi )
         : s rn ( string_data ( vec_at [String] phi_reg phi ) )
-        ? ! ( ll_map_has ( vec_at [( HashMap String i )] blk_def pbi ) rn ) {
+        : s pdv ( string_data ( vec_at [String] phi_dst phi ) )
+        ? & | == 0 ( nurl_str_len pdv ) ( ll_map_has refd pdv ) ! ( ll_map_has ( vec_at [( HashMap String i )] blk_def pbi ) rn ) {
             ( ll_map_set ( vec_at [( HashMap String i )] blk_use pbi ) rn 1 )
         } {}
         = phi + phi 1
@@ -1892,7 +2294,10 @@ $ `tv_core.nu`
     // A phi's operand is read on the edge from its block: live out of it
     : ~ i php 0
     ~ < php ( vec_len [String] phi_reg ) {
-        ( ll_map_set ( vec_at [( HashMap String i )] live_out ( vec_at [i] phi_pred php ) ) ( string_data ( vec_at [String] phi_reg php ) ) 1 )
+        : s pdl ( string_data ( vec_at [String] phi_dst php ) )
+        ? | == 0 ( nurl_str_len pdl ) ( ll_map_has refd pdl ) {
+            ( ll_map_set ( vec_at [( HashMap String i )] live_out ( vec_at [i] phi_pred php ) ) ( string_data ( vec_at [String] phi_reg php ) ) 1 )
+        } {}
         = php + php 1
     }
 
@@ -1903,6 +2308,8 @@ $ `tv_core.nu`
     : ~ i total_slots n_alloca
     : ( Vec i ) param_slots ( vec_new [i] )
     : ( Vec b ) param_is_lent ( vec_new [b] )
+    // (AGORA-1104) each owning parameter slot's parameter index
+    : ( Vec i ) param_index ( vec_new [i] )
     : ~ i pi 0
     ~ < pi np {
         : s pn ( string_data ( vec_at [String] . f params pi ) )
@@ -1912,6 +2319,7 @@ $ `tv_core.nu`
             = total_slots + total_slots 1
             ( ll_map_set vslot_map pn ps )
             ( vec_push [i] param_slots ps )
+            ( vec_push [i] param_index pi )
             ( vec_push [b] param_is_lent ( ll_map_has lent_params pn ) )
         } {}
         = pi + pi 1
@@ -2219,12 +2627,12 @@ $ `tv_core.nu`
                 } {}
             } {}
 
-            // 2. Flag load (`%r = load i1, %f`)
+            // 2. Flag load (`%r = load i1, %f`); the line parsed once for 2 and 3
+            : LlLoad pl23 ? == lk 1 ( ll_parse_load ls ) @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) }
             ? & ! handled == lk 1 {
-                : LlPair lf ( ll_load_flag ls )
-                ? == . lf status 1 {
-                    : s r ( string_data . lf a )
-                    : s fp ( string_data . lf b )
+                ? ( __tv_is_flag_load pl23 ) {
+                    : s r ( string_data . pl23 reg )
+                    : s fp ( string_data . pl23 ptr )
                     : i fi_s ( ll_map_get flag_idx fp )
                     ? >= fi_s 0 {
                         ( ll_map_set . meta reg_fsrc r fi_s )
@@ -2240,7 +2648,7 @@ $ `tv_core.nu`
 
             // 3. Value load from tracked or borrowed slot (`%r = load T, %s`)
             ? & ! handled == lk 1 {
-                : LlLoad pl ( ll_parse_load ls )
+                : LlLoad pl pl23
                 ? == . pl status 1 {
                     : s r ( string_data . pl reg )
                     : s ptr ( string_data . pl ptr )
@@ -2905,6 +3313,22 @@ $ `tv_core.nu`
                                 ? == cm 3 { ( ll_map_set tmp_roots ( string_data sroot ) 2 ) } {}
                             } {}
                             : i vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
+                            // (AGORA-1106) a clear of si's flag deferred to a load still
+                            // to come in the block lands before this store: the slot is
+                            // given a new value first, so that load reads the new value,
+                            // and the old one was handed on where the flag was cleared
+                            // (`= o other` then `= other …`)
+                            // (a store of the value the slot holds already is no new
+                            // value: its pending clear still waits for the move-load)
+                            : b same_val0 & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
+                            ? & ( vec_at [b] def_off si ) ! same_val0 {
+                                ( vec_set [b] def_off si F )
+                                : TvOp oop_dv @ TvOp { OP_OFF si 0 }
+                                ( vec_push [TvOp] ops oop_dv )
+                                ? ! ( tv_step_abs abs oop_dv ) {
+                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                                } {}
+                            } {}
                             : b same_val & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
                             ? ! same_val {
                                 // Check not overwriting an owned slot (`owns(si)`)
@@ -3522,9 +3946,31 @@ $ `tv_core.nu`
                                 ? >= vs 0 {
                                     : i sk ( vec_at [i] . abs sk vs )
                                     ? == sk SS_LENT {
-                                        // the return hands the borrowed block on: in the graph, it fails as a step
-                                        ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
-                                        ^ ( __tv_res_mis_at fname `returns a parameter it only borrows as its own` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                        // (AGORA-1104) a borrowed parameter handed back where the
+                                        // function's summary says its result lends that parameter
+                                        // (`lkind`, on every call): a view, which the callers bind
+                                        // as one. The return reads the borrowed block and hands no
+                                        // ownership on (`read`, D.tie_reg_read_lent). Only the
+                                        // parameter's own slot says which parameter it is.
+                                        : ~ i lpi -1
+                                        ? & >= vs n_alloca < vs n_fixed {
+                                            : i nps ( vec_len [i] param_slots )
+                                            : ~ i pj 0
+                                            ~ < pj nps {
+                                                ? == ( vec_at [i] param_slots pj ) vs { = lpi ( vec_at [i] param_index pj ) } {}
+                                                = pj + pj 1
+                                            }
+                                        } {}
+                                        ? ( tv_result_lends ctx fname lpi ) {
+                                            : TvOp rlop @ TvOp { OP_READ vs 0 }
+                                            ( vec_push [TvOp] ops rlop )
+                                            : b _rl ( tv_step_abs abs rlop )
+                                        } {
+                                            // the return hands the borrowed block on as the caller's
+                                            // own: in the graph, it fails as a step
+                                            ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
+                                            ^ ( __tv_res_mis_at fname `returns a parameter it only borrows as its own` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                        }
                                     } {}
                                     // a value that moved into a slot: returning it hands on
                                     // what that slot holds, which the model does not follow
