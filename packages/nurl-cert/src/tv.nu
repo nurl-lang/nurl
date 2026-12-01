@@ -1230,7 +1230,7 @@ $ `tv_core.nu`
     // graph is the one certified where it validates; a refusal of it, or
     // no guarded join, leaves the first answer. A function the first walk
     // validates is never copied.
-    ? | == . r status 2 > ( string_len lax ) 0 {
+    ? & | == . r status 2 > ( string_len lax ) 0 ( __td_retry_ok ctx ( string_data . f name ) ) {
         ?? ( __tv_tail_dup f ) {
             T g → {
                 : ~ String lax2 ( string_new )
@@ -1312,6 +1312,32 @@ $ `tv_core.nu`
 // join whose region (what it reaches) does not reach it again, holds no
 // `phi`, and holds a `br i1` on a bool loaded in the same block; at most
 // 8 rounds, a region of at most 60 blocks, 400 copied blocks a round.
+
+// May a refused function be walked again on its copied graph? Not where
+// the core IR protects one of its temporaries (D0d: matched by how many
+// times its callee is called, which copies change) or one of its bindings
+// to one arm of an `if` (D0b/D0d: matched by counting the function's
+// `if`s, which copies change): the copies would walk past the protection
+// that may be what refused it. The first answer stands there.
+@ __td_retry_ok TvCtx ctx s fname → b {
+    : i nt ( vec_len [TvProtTemp] . ctx prot_temps )
+    : ~ i k 0
+    ~ < k nt {
+        ? ( nc_is . ( vec_at [TvProtTemp] . ctx prot_temps k ) fn_name fname ) { ^ F } {}
+        = k + k 1
+    }
+    ? == 0 ( map_len [String i] . ctx arm_of ) { ^ T } {}
+    : String pre ( string_from fname )
+    ( string_push_char pre 9 )
+    : ( Vec String ) aks ( map_keys [String i] . ctx arm_of )
+    : i na ( vec_len [String] aks )
+    = k 0
+    ~ < k na {
+        ? ( string_starts_with ( vec_at [String] aks k ) ( string_data pre ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
 
 // the index of block b's terminator: its last line that is no comment
 @ __td_term LlBlock b → i {
@@ -1591,6 +1617,14 @@ $ `tv_core.nu`
         = k + k 1
     }
     ? ! any { ^ @ ?LlFn { F } } {}
+    // (copies are named `<label>.td<round>_<k>`, unique among themselves;
+    // a function whose own labels already hold `.td` is not copied, so no
+    // copy can take an existing block's name)
+    = k 0
+    ~ < k nb0 {
+        ? ( string_contains . ( vec_at [LlBlock] . f blocks k ) label `.td` ) { ^ @ ?LlFn { F } } {}
+        = k + k 1
+    }
     : ~ ( Vec LlBlock ) bs ?? ( __td_round f . f blocks guards 0 ) {
         T nb → nb
         F → { ^ @ ?LlFn { F } }
@@ -3284,7 +3318,10 @@ $ `tv_core.nu`
                             // given a new value first, so that load reads the new value,
                             // and the old one was handed on where the flag was cleared
                             // (`= o other` then `= other …`)
-                            ? ( vec_at [b] def_off si ) {
+                            // (a store of the value the slot holds already is no new
+                            // value: its pending clear still waits for the move-load)
+                            : b same_val0 & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
+                            ? & ( vec_at [b] def_off si ) ! same_val0 {
                                 ( vec_set [b] def_off si F )
                                 : TvOp oop_dv @ TvOp { OP_OFF si 0 }
                                 ( vec_push [TvOp] ops oop_dv )

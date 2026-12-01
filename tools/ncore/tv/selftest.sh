@@ -71,6 +71,8 @@ read -r VS VF WS WF AC <<< "$(regs_a "$TMP/a.ll")"
 vok() {
   local fn="$1" out; shift
   out="$("$NURL_CERT" tv "$@" --emit-lean "$TMP/vok_drops.lean" -v)"
+  # (something validated: a `--fn` that names no function validates nothing)
+  case "$(echo "$out" | tail -1)" in "validated "[1-9]*) ;; *) return 1 ;; esac
   case "$(echo "$out" | tail -1)" in *"mismatch 0"*) ;; *) return 1 ;; esac
   ! echo "$out" | grep -q "$fn[: ]" || return 1
   if [ -n "$LEAN_BIN" ]; then
@@ -851,15 +853,20 @@ esac
 vok __nurl_fn.text "$TMP/dk.ll" --sums "$TMP/dk.core" --fn __nurl_fn.text || { echo "FAIL: a defer-local released under its dkeep guard does not validate"; fail=1; }
 DKG=$(awk '/^define i64 @__nurl_fn.text\(/{m=1} m && /^  %r[0-9]+ = load i1, i1\* %r[0-9]+$/ {r=$1; p=$NF} m && /^  br i1 %r[0-9]+, label %dkeep\.drop/ && $3 == r"," {print p; exit}' "$TMP/dk.ll")
 [ -n "$DKG" ] || { echo "FAIL: text's dkeep guard is not found in the LLVM"; fail=1; }
-dkbad() {  # dkbad <name> <awk program on text's lines>
-  awk '/^define i64 @__nurl_fn.text\(/{m=1} { if (m) { '"$2"' } else print } m && /^}/ { m = 0 }' "$TMP/dk.ll" > "$TMP/dk_$1.ll"
+dkbad() {  # dkbad <name> <expected: mismatch, or an unsupported reason> <awk program on text's lines>
+  awk '/^define i64 @__nurl_fn.text\(/{m=1} { if (m) { '"$3"' } else print } m && /^}/ { m = 0 }' "$TMP/dk.ll" > "$TMP/dk_$1.ll"
   cmp -s "$TMP/dk.ll" "$TMP/dk_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
   local out; out="$("$NURL_CERT" tv "$TMP/dk_$1.ll" --sums "$TMP/dk.core" --fn __nurl_fn.text -v)"
-  if echo "$out" | grep -q "__nurl_fn.text[: ]"; then echo "ok: $1 refused"; else echo "FAIL: $1 validated"; fail=1; fi
+  if [ "$2" = mismatch ]; then
+    if echo "$out" | grep -q "^mismatch: __nurl_fn.text "; then echo "ok: $1 caught"; else echo "FAIL: $1 not caught"; fail=1; fi
+  elif echo "$out" | grep -qF "unsupported: __nurl_fn.text: $2"; then echo "ok: $1 unsupported"
+  else echo "FAIL: $1 not unsupported ($2)"; fail=1; fi
 }
-dkbad a_defer_local_whose_guarded_release_is_deleted 'if ($0 ~ /dkeep\.drop/) g = 1; if (g && $0 ~ /call void @__dropif_String\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !c++) next; print'
-dkbad a_defer_local_whose_guard_is_never_set "if (\$0 == \"  store i1 true, i1* $DKG\") next; print"
-dkbad an_outer_string_released_twice_in_the_cleanup 'print; if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/ && !c++) print'
+# (the slot's only release gone: the walk finds an owning slot no drop of
+# it reads, and fails closed before any graph)
+dkbad a_defer_local_whose_guarded_release_is_deleted "an owning slot" 'if ($0 ~ /dkeep\.drop/) g = 1; if (g && $0 ~ /call void @__dropif_String\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !c++) next; print'
+dkbad a_defer_local_whose_guard_is_never_set mismatch "if (\$0 == \"  store i1 true, i1* $DKG\") next; print"
+dkbad an_outer_string_released_twice_in_the_cleanup mismatch 'print; if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/ && !c++) print'
 # 2e. (AGORA-1106) an owner given another by name on one arm of a value
 # block whose phi nothing reads: validated; the arm's flag copy into o
 # deleted (other's value handed to no one): caught
