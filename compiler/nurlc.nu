@@ -23654,6 +23654,30 @@ unsafe @ eng_byte s w i k → i {
     ( st_put st ov ( av_make ? | == rest 0 == ( av_own cur ) OW_O OW_O OW_L rest ( sq_del ( av_alias cur ) xp ) nh F ) )
 }
 
+// Does the value of `op`, handed back by a closure body, borrow a
+// parameter or a capture the body does not own on some path - the place
+// itself, or a loan of the value on one (a join that selects it)?
+@ clo_ret_lends i st i op → b {
+    ? ! ( op_is_place op ) { ^ F } {}
+    : i v ( pl_var op )
+    : i pk ( fv_pidx v )
+    ? & >= pk 0 == ( st_own st v ) OW_P { ? != ( fp_mode pk ) PM_SINK { ^ T } {} } {}
+    : i av ( st_av st v )
+    ? == av 0 { ^ F } {}
+    : i ls ( av_loans av )
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? & ( el_is_loan l ) | == ( el_kind l ) LK_HANDLE == ( el_kind l ) LK_VIEW {
+            : i lv ( pl_var ( el_place l ) )
+            : i lk ( fv_pidx lv )
+            ? & >= lk 0 == ( st_own st lv ) OW_P { ? != ( fp_mode lk ) PM_SINK { ^ T } {} } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // The `ret` at `at`.
 @ stmt_ret i st i at i ln → v {
     : i op ( eng_op ( ec + at 1 ) )
@@ -23671,6 +23695,16 @@ unsafe @ eng_byte s w i k → i {
     : i ov ? whole ( pl_var op ) -1
     ? & & & whole == 0 ( sq_len ( st_defers st ) ) ! ( ef_is_closure g_ec_f ) ( fx_has ov FX_CALL_LENT_ONLY ) { ( ret_local_hand st ov ln ) } {}
     : i before ? whole ( st_av st ov ) 0
+    // A closure hands its result to its caller as the caller's own: its
+    // type says nothing of what it lends (MEMORY.md §7.5). A value the body
+    // only borrows - a parameter its caller keeps, a capture it keeps for
+    // its next call, or a join that selects one on some path - is copied
+    // there, and one with no copy would be released twice (agora #186).
+    ? & & & & ( ef_is_closure g_ec_f ) != g_f_ret ET_NONE ! ( et_is_view g_f_ret ) ( et_owning g_f_ret ) ! ( et_copyable g_f_ret ) {
+        ? ( clo_ret_lends st op ) {
+            ( eng_err_named ln EG_NOCOPY ( nurl_str_cat3 `a closure hands its result to its caller as the caller's own, but on some path it hands back a value the body only borrows, and a ` ( llvm_to_nurl ( eng_str ( et_at g_f_ret ET_NAME ) ) ) ` cannot be copied` ) `` `` )
+        } {}
+    } {}
     ? < g_fc_ret_sel 0 { = g_fc_ret_sel ( wv_new ) } {}
     ( wv_trunc g_fc_ret_sel 0 )
     : ~ i av ( eng_transfer st op ln TG_RET at 0 g_f_ret WK_RET 0 | TF_COPY_OK TF_RET -1 )

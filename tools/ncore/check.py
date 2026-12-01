@@ -4870,6 +4870,22 @@ class FnCheck:
                         self.links[(vid, a[0])] = at
         return st
 
+    def _clo_ret_lends(self, st, op):
+        """Does the value of `op`, handed back by a closure body, borrow a
+        parameter or capture the body does not own on some path - the place
+        itself, or a loan of the value on one (a join selecting it)?"""
+        def lent(v):
+            k = self.pidx.get(v)
+            cur = st.vals.get(v)
+            return k is not None and cur is not None and cur.own == "P" and self.fn.modes[k] != "sink"
+        if lent(op[1]):
+            return True
+        av = st.vals.get(op[1])
+        if av is None:
+            return False
+        return any(l in self.loans and self.loans[l][1] in ("handle", "view") and lent(self.loans[l][0][0])
+                   for l in av.loans)
+
     def kept_lend(self, st, src):
         """Does nurlc hand `src`'s value over as it is - with its owner flag,
         no copy made: a join's binding, or a call's temporary that holds a
@@ -5464,6 +5480,17 @@ class FnCheck:
                         held |= hroot(moved.held, hp)
                     st.vals[op[1]] = AV("O" if not (cur.loans - mine) or cur.own == "O" else "L", cur.loans - mine,
                                         cur.alias - {(a[1], ())}, frozenset(held))
+            if (op is not None and op[0] == "v" and getattr(self.fn, "is_closure", False)
+                    and self.fn.ret is not None and self.fn.ret[0] not in VIEW_TYPES
+                    and self.T.owning(self.fn.ret) and not self.T.copyable(self.fn.ret)
+                    and self._clo_ret_lends(st, op)):
+                # a closure hands its result to its caller as the caller's
+                # own: its type says nothing of what it lends (MEMORY.md
+                # §7.5). A value the body only borrows - a parameter its
+                # caller keeps, a capture, a join selecting one - is copied
+                # there, and one with no copy is released twice (agora #186)
+                self.err(ln, "a closure hands its result to its caller as the caller's own, but on some path "
+                             "it hands back a value the body only borrows, which cannot be copied")
             if op is not None:
                 before = st.vals.get(op[1]) if op[0] == "v" and not op[2] else None
                 av = self.transfer(st, op, ln, ("ret", id(s)), 0, self.fn.ret, "the returned value",
