@@ -13419,6 +13419,9 @@ unsafe @ eng_keep_fn → v {
         ( wv_pop g_et_seen )
         ^ any
     } {}
+    // (a trait object, `dyn Trait`: the box it holds its value in is its
+    // own, released with it - AGORA-877)
+    ? != 0 ( nurl_str_starts ( eng_str ( et_at t ET_NAME ) ) `%dyn.` ) { ^ T } {}
     ^ F
 }
 
