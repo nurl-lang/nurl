@@ -354,7 +354,9 @@ not bnot conv` (`__core_val_op`, from the operator's token). The operands'
 types are their variables' (`v` lines): every operand of a computation is
 a variable in this IR, so its type is known; signedness follows the type
 (`u8`…`u64` unsigned, `i1` a `b`). A join of numbers (`? c a b`, `?? … {}`)
-is the temporary its arms assign, not `c`. A cast, `!` and `~` of a
+is the temporary its arms assign, not `c`; so is a short-circuit `&` / `|`
+of flags (`core_sc_begin`: `b`'s value in the arm `b` runs in, the
+deciding constant in the other). A cast, `!` and `~` of a
 variable are bound too (`conv`, `not`, `bnot`: `__core_val_unary`).
 
 **The ownership readers read what they read.** The words after ` :: ` are

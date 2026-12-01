@@ -2635,12 +2635,18 @@ one readable `Model.<f>` per function (Lean `do` code over the operator
 table, a loop a bounded `for`), and `model_main_eq`, that `F.run` of `main`
 ends as `Model.main` says, checked by the kernel (`decide +kernel`, axioms
 printed). `tools/ncore/fmodel.sh` runs it over the certify corpus, with the
-selftest's four mutations (an operator, the constants, a branch, a loop cut
-to one round) each refused. Today it covers numbers, `if`, loops with
-`break` and `continue`, early returns and calls that do not recurse; the
-deep term is the model's own reading of the IR, not yet tied to the
-translator's A2 term (`VP.erase = P`), and no certificate bundle states
-`F.model` yet. Floats are `not-claimed` (Lean's `Float` does not reduce in the
+selftest's four kinds of mutation (an operator, a constant, a branch, a
+loop cut to one round), each refused somewhere. What a program prints is
+part of the claim: a print is an event (`F.runO`, `F.runO_fst`; the
+model's `F.M` keeps its output across a panic). Today it covers numbers,
+`Vec`s of numbers at the library's interface, `if`, loops with `break` and
+`continue`, early returns, calls that do not recurse, and the runtime's
+printers; 7 programs of `tools/ncore/certify/` and `examples/` are proved,
+`examples/collatz.nu` and `examples/fizzbuzz.nu` among them, the others
+counted by reason. Not yet: the deep term is the model's own reading of the
+IR, not tied to the translator's A2 term (`VP.erase = P`); a function's
+equation is proved for the arguments `main` gives it, not for all; texts,
+structs, options and recursion; no certificate bundle states `F.model`. Floats are `not-claimed` (Lean's `Float` does not reduce in the
 kernel); a whole concurrent program's `F` claims are `not-claimed` in the
 first version.
 
