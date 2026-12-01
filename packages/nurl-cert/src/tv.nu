@@ -1903,6 +1903,8 @@ $ `tv_core.nu`
     : ~ i total_slots n_alloca
     : ( Vec i ) param_slots ( vec_new [i] )
     : ( Vec b ) param_is_lent ( vec_new [b] )
+    // (AGORA-1104) each owning parameter slot's parameter index
+    : ( Vec i ) param_index ( vec_new [i] )
     : ~ i pi 0
     ~ < pi np {
         : s pn ( string_data ( vec_at [String] . f params pi ) )
@@ -1912,6 +1914,7 @@ $ `tv_core.nu`
             = total_slots + total_slots 1
             ( ll_map_set vslot_map pn ps )
             ( vec_push [i] param_slots ps )
+            ( vec_push [i] param_index pi )
             ( vec_push [b] param_is_lent ( ll_map_has lent_params pn ) )
         } {}
         = pi + pi 1
@@ -3522,9 +3525,31 @@ $ `tv_core.nu`
                                 ? >= vs 0 {
                                     : i sk ( vec_at [i] . abs sk vs )
                                     ? == sk SS_LENT {
-                                        // the return hands the borrowed block on: in the graph, it fails as a step
-                                        ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
-                                        ^ ( __tv_res_mis_at fname `returns a parameter it only borrows as its own` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                        // (AGORA-1104) a borrowed parameter handed back where the
+                                        // function's summary says its result lends that parameter
+                                        // (`lkind`, on every call): a view, which the callers bind
+                                        // as one. The return reads the borrowed block and hands no
+                                        // ownership on (`read`, D.tie_reg_read_lent). Only the
+                                        // parameter's own slot says which parameter it is.
+                                        : ~ i lpi -1
+                                        ? & >= vs n_alloca < vs n_fixed {
+                                            : i nps ( vec_len [i] param_slots )
+                                            : ~ i pj 0
+                                            ~ < pj nps {
+                                                ? == ( vec_at [i] param_slots pj ) vs { = lpi ( vec_at [i] param_index pj ) } {}
+                                                = pj + pj 1
+                                            }
+                                        } {}
+                                        ? ( tv_result_lends ctx fname lpi ) {
+                                            : TvOp rlop @ TvOp { OP_READ vs 0 }
+                                            ( vec_push [TvOp] ops rlop )
+                                            : b _rl ( tv_step_abs abs rlop )
+                                        } {
+                                            // the return hands the borrowed block on as the caller's
+                                            // own: in the graph, it fails as a step
+                                            ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
+                                            ^ ( __tv_res_mis_at fname `returns a parameter it only borrows as its own` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                        }
                                     } {}
                                     // a value that moved into a slot: returning it hands on
                                     // what that slot holds, which the model does not follow

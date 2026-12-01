@@ -62,6 +62,12 @@ $ `llvm_ir.nu`
     // not from the drops present in the LLVM being checked (a type whose
     // every drop a codegen bug left out is still owning)
     ( HashMap String i ) own_ty
+    // (--sums, AGORA-1104) per summary (aligned with sink_arity), how the
+    // result may lend each parameter (`lkind`: one digit per parameter,
+    // 0 never, 1 the argument itself, 2 a part of it), and whether the
+    // result is owned or lent per call (`retdyn=1`)
+    ( Vec String ) lend_kind
+    ( Vec b ) ret_dyn
 }
 
 @ tv_ctx_new → TvCtx {
@@ -83,6 +89,8 @@ $ `llvm_ir.nu`
         F
         ( vec_new [( Vec i )] )
         ( map_new [String i] )
+        ( vec_new [String] )
+        ( vec_new [b] )
     }
 }
 
@@ -205,6 +213,20 @@ $ `llvm_ir.nu`
     ^ F
 }
 
+// (AGORA-1104) Does function `fname`'s summary say its result lends its
+// parameter `pi` (whole or in part), on every call (not per call:
+// `retdyn`)? Such a result is a view its callers bind as one: returning
+// the borrowed block hands no ownership on.
+@ tv_result_lends TvCtx ctx s fname i pi → b {
+    : i si ( ll_map_get . ctx sink_of fname )
+    ? | < si 0 < pi 0 { ^ F } {}
+    ? ( vec_at [b] . ctx ret_dyn si ) { ^ F } {}
+    : ( Slice u ) t ( slice_of_str ( string_data ( vec_at [String] . ctx lend_kind si ) ) )
+    ? >= pi ( slice_len [u] t ) { ^ F } {}
+    : i c ( slice_byte t pi )
+    ^ & ( ll_is_digit c ) != c 48
+}
+
 // D0c: load `sum` lines (sink=/keeps= indices) and `mem_forget` callers from core IR.
 @ tv_ctx_load_sums TvCtx ctx s core_text → v {
     // a line at a time: the core IR's text is not split up front
@@ -247,10 +269,21 @@ $ `llvm_ir.nu`
                     : ( Vec i ) sinks_only ( vec_new [i] )
                     : ( Vec i ) keeps_only ( vec_new [i] )
                     : ~ b fresh T
+                    : ~ String lkind ( string_new )
+                    : ~ b rdyn F
                     : ~ i ci 3
                     ~ < ci nc {
-                        : String kv ( string_clone ( vec_at [String] cols ci ) )
+                        : String kv ( vec_at [String] cols ci )
                         ? | ( nc_is kv `ret_unowned=1` ) & ( string_starts_with kv `rviews=` ) ! ( nc_is kv `rviews=:` ) { = fresh F } {}
+                        // (AGORA-1104) how the result lends each parameter. A
+                        // call's result stays a temporary of the caller's: per
+                        // call site nurlc moves a temporary lent back whole
+                        // into the result, or copies the result (tests/
+                        // lend_back_temps), so `fresh` is not read from it
+                        ? ( string_starts_with kv `lkind=` ) {
+                            = lkind ( string_substr kv 6 - ( string_len kv ) 6 )
+                        } {}
+                        ? ( nc_is kv `retdyn=1` ) { = rdyn T } {}
                         : ~ String rest ( string_new )
                         : ~ b is_keep F
                         ? ( string_starts_with kv `sink=` ) {
@@ -295,6 +328,8 @@ $ `llvm_ir.nu`
                     }
                     ( vec_push [i] . ctx sink_arity ar )
                     ( vec_push [( Vec i )] . ctx sink_idxs idxs )
+                    ( vec_push [String] . ctx lend_kind lkind )
+                    ( vec_push [b] . ctx ret_dyn rdyn )
                     : ( Vec i ) kept ( vec_new [i] )
                     : i nko ( vec_len [i] keeps_only )
                     : ~ i ki 0
