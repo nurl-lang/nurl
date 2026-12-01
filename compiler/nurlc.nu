@@ -21667,6 +21667,8 @@ unsafe @ eng_byte s w i k → i {
         : ~ i k 0
         ~ & ! r < k ( et_at t ET_F_N ) { = r ( et_reaches_dtor ( et_field_ty t k ) + depth 1 ) = k + k 1 }
     } {}
+    // (…a handle's payload: released with what may be its last share)
+    ? & & ! r == kind EK_NAMED ( et_flag t ETF_HANDLE ) { = r ( et_reaches_dtor ( et_at t ET_E1 ) + depth 1 ) } {}
     ? & & ! r == kind EK_NAMED ( et_flag t ETF_ENUM ) {
         : ~ i v 0
         ~ & ! r < v ( et_at t ET_V_N ) {
@@ -21778,6 +21780,37 @@ unsafe @ eng_byte s w i k → i {
             ? ( et_reaches_dtor ft 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path ( ee_of ( et_field_name t k ) ) ) ) ft line + depth 1 ) } {}
             = k + k 1
         }
+    } {}
+    // (a result's payloads and an enum's: released with it - check.py's
+    // dtor_parts, AGORA-877)
+    ? == kind EK_RES {
+        : i pt ( et_at t ET_E1 )
+        : i et ( et_at t ET_E2 )
+        ? & != pt ET_NONE ( et_reaches_dtor pt 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path ( ee_pay g_etn_T 0 ) ) ) pt line + depth 1 ) } {}
+        ? & != et ET_NONE ( et_reaches_dtor et 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path ( ee_pay g_etn_F 0 ) ) ) et line + depth 1 ) } {}
+        ^
+    } {}
+    ? & == kind EK_NAMED ( et_flag t ETF_ENUM ) {
+        : ~ i v 0
+        ~ < v ( et_at t ET_V_N ) {
+            : i at ( __et_variant_at t v )
+            : ~ i k 0
+            ~ < k ( wv_at g_et_w + at 1 ) {
+                : i pt ( et_of ( wv_at g_et_w + + at 2 k ) )
+                ? & != pt ET_NONE ( et_reaches_dtor pt 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path ( ee_pay ( wv_at g_et_w at ) k ) ) ) pt line + depth 1 ) } {}
+                = k + k 1
+            }
+            = v + v 1
+        }
+        ^
+    } {}
+    // (a handle - an Rc, an Arc, a Box of the library's - released by what
+    // may be its last share releases its payload: what the payload's own
+    // `% Drop` changes inside a shared payload is changed; check.py's
+    // dtor_parts, AGORA-877)
+    ? & == kind EK_NAMED ( et_flag t ETF_HANDLE ) {
+        : i pt ( et_at t ET_E1 )
+        ? & != pt ET_NONE ( et_reaches_dtor pt 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path EE_STAR ) ) pt line + depth 1 ) } {}
     } {}
 }
 
