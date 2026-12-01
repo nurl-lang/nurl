@@ -543,6 +543,8 @@ $ `stdlib/core/slice.nu`
 : ~ i g_fx_lent -1  // …a call's temporary: the arguments the call may hand back whole (a sequence of operands)
 : ~ i g_fx_vsrc -1  // …a binding read out of a field of another: that binding + 1
 : ~ i g_fx_vpath -1  // …and the path of that field
+: ~ i g_fx_fetaken -1  // per `~` loop element: the place its loop took over + 1, 0 none (check.py's fe_taken, AGORA-1073)
+: ~ i g_fe_reading -1  // the places taken over by the `~` loops whose last round is walked: no statement of the body reads them (AGORA-1073)
 : i FX_SLOT 1  // the payload of a library getter's option over a container: a slot a consumer may empty
 : i FX_CALL_MIXED 2  // a call's temporary whose value is the caller's own on some calls
 : i FX_CALL_BY_FN 4  // a call's temporary lent by a function of the program
@@ -569,6 +571,7 @@ $ `stdlib/core/slice.nu`
 : i FX_CALL_LENT_ONLY 8388608  // a call's temporary whose callee lends one argument, whole, and nothing else (check.py's call_lent_only, AGORA-995)
 : i FX_LIT_TWICE 16777216  // a literal temporary naming one of its whole parameters more than once (check.py's lit_twice, AGORA-995)
 : i FX_CALL_TWICE 33554432  // a call's result whose callee names a parameter twice in a returned literal (check.py's call_twice, AGORA-995)
+: i FX_FE_MOVED 67108864  // a `~` loop's element its loop moves out, whole or a part (check.py's fe_moved, AGORA-1073)
 : ~ i g_fc_cap_loans 0  // the loans closures captured (a set)
 : ~ i g_fc_wb_pairs 0  // (the loan a place holds of a reader's value, the struct cursor whose field store handed it over: eng_cursor_handover), a set
 : ~ i g_fc_wbs 0  // while a call's effects are applied: the cursors it writes back into the slots they were read from (a set)
@@ -16223,6 +16226,7 @@ unsafe @ eng_byte s w i k → i {
     : i own ( av_own av )
     ? | == own OW_M == own OW_X { ( eng_err_named line EG_MOVED ( nurl_str_cat ( eng_vname vid ) ` is used after it was moved` ) ( eng_vname vid ) `` ) ^ g_av_none } {}
     ? == own OW_D { ( eng_err_named line EG_RELEASED ( nurl_str_cat ( eng_vname vid ) ` is used after it was released` ) ( eng_vname vid ) `` ) ^ g_av_none } {}
+    ? ( fe_read_taken vid path line ) { ^ g_av_none } {}
     ? == own OW_U { ^ g_av_none } {}
     : i held ( av_held av )
     ? & ( fx_has vid FX_STALE_CAP ) != held 0 {
@@ -17654,6 +17658,10 @@ unsafe @ eng_byte s w i k → i {
         // payload taken out leaves the rest of its value as it was: only
         // what was lent out of the part itself ends.)
         : b part & != path 0 != ( ep_last path ) EE_STAR
+        // (an element taken out of its slot through another name of a `~`
+        // loop's element - `: T y x`, then `y` consumed: that loop moves its
+        // element out, AGORA-1073)
+        ? ( ep_has_star path ) { ( fe_second_name_took st vid path line ) } {}
         // (…but not what the value taken holds of itself, a view of its own
         // String's buffer: the buffer goes with the value, and so does the
         // view - `?? o { T x → ( vec_push d x ) }` with x viewing its own
@@ -17687,6 +17695,11 @@ unsafe @ eng_byte s w i k → i {
                     : i pk ( et_kind ( eng_ty_of ( pl_make vid ( ep_parent path ) ) ) )
                     ? & != ( eng_ty_of ( pl_make vid ( ep_parent path ) ) ) ET_NONE | == pk EK_OPT == pk EK_RES { = mark T } {}
                 } {}
+                // (…or taken through a binding of it out of an `inout`
+                // parameter: the caller gets it back with the field emptied
+                // - an emptied Vec is a null handle its next push faults on;
+                // AGORA-929)
+                ? & & ! mark == rown OW_P >= ( fv_pidx vid ) 0 { ? == ( fp_mode ( fv_pidx vid ) ) PM_INOUT { = mark T } {} } {}
                 // the field is moved where it lives: it, what is under it
                 // and the value as a whole are not read until it is given a
                 // value again. Taken through a binding of it, the field is
@@ -18937,6 +18950,7 @@ unsafe @ eng_byte s w i k → i {
 // owner, and the local it copied is moved.
 @ eng_apply_call i st i name i sm i ops i site i line i dest → i {
     : i n ( wv_len ops )
+    ? > ( wv_len g_fe_walking ) 0 { ( fe_calls_take name sm ops line ) } {}
     : i takes ( wv_new )
     : ~ i k 0
     ~ < k n {
@@ -18992,7 +19006,17 @@ unsafe @ eng_byte s w i k → i {
 // caller reads it after the unwind.
 @ eng_unwind_point i st i name i sm i ops i line → v {
     : i n ? < ops 0 0 ( wv_len ops )
-    : i callee ( ef_find name )
+    // (`name` -1: a call through a closure value, whose body is not known
+    // here - it may unwind)
+    : i callee ? < name 0 -1 ( ef_find name )
+    : b mayp ? < name 0 T ( eng_may_unwind name )
+    : s fname ? < name 0 `the closure` ( eng_fname name )
+    // (a field of an `inout` parameter the call itself takes, a consumed
+    // argument: handed over as the call starts, so a panic in the call
+    // hands it back empty - where the call may panic, as the module's
+    // panic graph finds; a number handed over is a copy; AGORA-939)
+    : i ot ( wv_new )
+    ? & >= sm 0 mayp { ( unw_own_takes st sm ops n ot ) } {}
     ? > ( fp_n ) 0 {
         // a function of the program may unwind, and so may one that may
         // reach a panic (`( panic … )` itself): storage the caller holds
@@ -19008,7 +19032,12 @@ unsafe @ eng_byte s w i k → i {
         ~ < p ( fp_n ) {
             : i pvid ( fp_vid p )
             : b capref & == ( fp_mode p ) PM_CAP ( fv_byref pvid )
-            ? | == ( fp_mode p ) PM_INOUT capref {
+            : ~ b tookf F
+            ? & == ( fp_mode p ) PM_INOUT ( unw_wv_has ot pvid ) {
+                ( eng_err_named line EG_INOUTPART ( nurl_str_cat ( nurl_str_cat3 ( eng_vname pvid ) ` is the caller's and ` fname ) ` takes a field of it, which it may unwind without` ) ( eng_vname pvid ) fname )
+                = tookf T
+            } {}
+            ? & ! tookf | == ( fp_mode p ) PM_INOUT capref {
                 : i vid pvid
                 : i av ( st_av st vid )
                 ? != av 0 {
@@ -19031,7 +19060,7 @@ unsafe @ eng_byte s w i k → i {
                         ? & & & ! views ! ( sq_has dead l ) | == kind LK_VIEW == kind LK_HANDLE == ( pl_var ( el_place l ) ) vid { = views T = selfv T } {}
                         = k + k 1
                     }
-                    ? & views ! | ( ef_reported callee ) ( eng_may_unwind name ) { = views F } {}
+                    ? & views ! | | < name 0 ( ef_reported callee ) mayp { = views F } {}
                     ? views {
                         : ~ b credited F
                         = k 0
@@ -19041,9 +19070,9 @@ unsafe @ eng_byte s w i k → i {
                         }
                         ? ! credited {
                             ? selfv {
-                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a part of itself while ` ( eng_fname name ) ) ` runs, which may unwind` ) ( eng_vname vid ) ( eng_fname name ) )
+                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a part of itself while ` fname ) ` runs, which may unwind` ) ( eng_vname vid ) fname )
                             } {
-                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a value of this frame while ` ( eng_fname name ) ) ` runs, which may unwind` ) ( eng_vname vid ) ( eng_fname name ) )
+                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a value of this frame while ` fname ) ` runs, which may unwind` ) ( eng_vname vid ) fname )
                             }
                         } {}
                     } {}
@@ -19055,13 +19084,99 @@ unsafe @ eng_byte s w i k → i {
                 : ~ i gp -1
                 : ~ i g 0
                 ~ & < gp 0 < g ( sq_len gone ) { ? == ( pl_var ( sq_at gone g ) ) vid { = gp ( sq_at gone g ) } {} = g + g 1 }
-                ? & >= gp 0 ( eng_may_unwind name ) {
-                    ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and ` ( eng_pname gp ) ) ( nurl_str_cat3 ` was taken out of it while ` ( eng_fname name ) ` runs, which may unwind` ) ) ( eng_vname vid ) ( eng_fname name ) )
+                ? & >= gp 0 mayp {
+                    ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and ` ( eng_pname gp ) ) ( nurl_str_cat3 ` was taken out of it while ` fname ` runs, which may unwind` ) ) ( eng_vname vid ) fname )
                 } {}
             } {}
             = p + p 1
         }
     } {}
+    ( wv_drop ot )
+}
+
+@ unw_wv_has i w i x → b {
+    : ~ i k 0
+    ~ < k ( wv_len w ) { ? == ( wv_at w k ) x { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// The `inout` parameters a call that may panic takes a field out of: a
+// consumed operand that is a part of one (`( take . h buf k )`, taken
+// where it lives as the call starts), or a binding that reads such a part
+// handed over whole (`: b . h buf`, then `( take b k )`: taking it takes
+// the field out, take_payload). Onto `ot` (check.py's own_takes, AGORA-939).
+@ unw_own_takes i st i sm i ops i n i ot → v {
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_CONSUMES ) {
+        : i k ( sm_at sm SM_CONSUMES e )
+        ? < k n {
+            : i op ( wv_at ops k )
+            ? ( op_is_place op ) {
+                : i v ( pl_var op )
+                ? != ( pl_path op ) 0 {
+                    // (a part named by its path, handed to a `sink`, is
+                    // taken where it lives - codegen empties the field
+                    // before the call - whether or not the sink keeps it,
+                    // AGORA-947; one a function keeps through an `in`
+                    // parameter, in its result or another argument, is
+                    // handed a copy where one can be made, and the field
+                    // stays - codegen's cloneif at the call)
+                    : i fty ( eng_ty_of op )
+                    : b kept & & & != ( sm_mode sm k ) PM_SINK != fty ET_NONE ( et_copyable fty ) ( sm_keeps_arg sm k )
+                    ? & ! & != fty ET_NONE ( et_scalar fty ) ! kept { ( wv_push ot v ) } {}
+                    // (…and a part of a binding that is a whole `inout`
+                    // parameter's alias: the parameter's own part)
+                    ? < ( fv_pidx v ) 0 { ( unw_alias_takes st v ( pl_path op ) k sm ot ) } {}
+                } {
+                    : i av ( st_av st v )
+                    : ~ b copy F
+                    // (a call's temporary is handed over as a copy of the
+                    // value: nothing is taken out of what it was read from)
+                    ? & & != av 0 ( av_call av ) == ( fv_kind v ) VK_TEMP {
+                        : i oty ( eng_ty_of op )
+                        ? & != oty ET_NONE ( et_copyable oty ) { = copy T } {}
+                    } {}
+                    // (…and a value block's temporary that names an outer
+                    // binding's part only lends it: the consumer gets a copy)
+                    ? & & & & != av 0 == ( av_own av ) OW_L ! ( av_call av ) != ( av_alias av ) 0 ( fx_has v FX_BLOCK_TEMP ) { = copy T } {}
+                    ? ! copy { ( unw_alias_takes st v 0 k sm ot ) } {}
+                }
+            } {}
+        } {}
+        = e + e 1
+    }
+}
+
+// The `inout` parameters a consumed operand `vid`+`sub` takes a field out
+// of through `vid`'s aliases. A number, and a part a keeping callee is
+// handed a copy of, are copied - only where every alias is a part of an
+// `inout` parameter or of an element of a parameter's container (a mixed
+// set is taken, take_payload, the parameter's part with it).
+@ unw_alias_takes i st i vid i sub i k i sm i ot → v {
+    : i av ( st_av st vid )
+    ? == av 0 { ^ } {}
+    : i al ( av_alias av )
+    : i na ( sq_len al )
+    : ~ b all_param > na 0
+    : ~ i j 0
+    ~ & all_param < j na {
+        : i b ( sq_at al j )
+        : i bp ( fv_pidx ( pl_var b ) )
+        ? | | == ( ep_cat ( pl_path b ) sub ) 0 < bp 0 ! | == ( fp_mode bp ) PM_INOUT ( ep_has_star ( pl_path b ) ) { = all_param F } {}
+        = j + j 1
+    }
+    = j 0
+    ~ < j na {
+        : i a ( sq_at al j )
+        : i path ( ep_cat ( pl_path a ) sub )
+        : i ap ( fv_pidx ( pl_var a ) )
+        ? & & & != path 0 ! ( ep_has_star path ) >= ap 0 == ( fp_mode ap ) PM_INOUT {
+            : i fty ( eng_ty_at ( fv_ty ( pl_var a ) ) path )
+            : b kept & & & all_param != fty ET_NONE ( et_copyable fty ) ( sm_keeps_arg sm k )
+            ? & ! & != fty ET_NONE ( et_scalar fty ) ! kept { ( wv_push ot ( pl_var a ) ) } {}
+        } {}
+        = j + j 1
+    }
 }
 
 @ eng_apply_call_do i st i name i sm i ops i site i line i dest → i {
@@ -21086,6 +21201,8 @@ unsafe @ eng_byte s w i k → i {
 @ call_closure i st i ops i site i line i dest_ty → i {
     : i n - ( wv_len ops ) 1
     : i cop ( wv_at ops 0 )
+    // (a closure's body is not known here: it may unwind, agora #382)
+    ( eng_unwind_point st -1 -1 -1 line )
     : i cav ( eng_read st cop line TG_ARG * site 256 )
     : i avs ( wv_new )
     : ~ i i 0
@@ -21737,7 +21854,24 @@ unsafe @ eng_byte s w i k → i {
             } {}
             = g + g 1
         }
-    } {}
+    } {
+        // …nor a function's: a field a callee took and not given a value
+        // again leaves the caller's binding without it (agora #929)
+        : i gone ( st_gone st )
+        : i seen ( wv_new )
+        : ~ i g 0
+        ~ < g ( sq_len gone ) {
+            : i gp ( sq_at gone g )
+            : i gv ( pl_var gp )
+            : i pi ( fv_pidx gv )
+            ? & & & >= pi 0 == ( fp_mode pi ) PM_INOUT != ( pl_path gp ) 0 ! ( unw_wv_has seen gv ) {
+                ( wv_push seen gv )
+                ( eng_err_named line EG_INOUTPART ( nurl_str_cat ( eng_vname gv ) ` is the caller's, and goes back with a field taken` ) ( eng_pname gp ) `` )
+            } {}
+            = g + g 1
+        }
+        ( wv_drop seen )
+    }
     : ~ i p 0
     ~ < p ( fp_n ) {
         : i vid ( fp_vid p )
@@ -23644,6 +23778,161 @@ unsafe @ eng_byte s w i k → i {
     ( loop_memo_put st memo )
 }
 
+// ── A `~` loop that moves its element out (AGORA-1073) ──────────────
+// check.py's fe_moved / fe_taken / fe_reading: a loop whose body hands
+// its element, or a part of it, to a parameter that takes it takes over
+// what it iterates. The container must be this function's own (a local it
+// bound with no borrow left in it, a `sink` parameter, whole or a field of
+// it; an enclosing loop's element where that loop took its own container
+// over), every loan on it but the loop's walk ends where the loop starts,
+// no statement of the body reads it, and after the loop it is moved (a
+// field: taken). An emptied slot is no value of a handle type.
+
+// Is `vid` the element of a `~` loop a round of is being walked?
+@ fe_walking_has i vid → b {
+    : ~ i k 0
+    ~ < k ( wv_len g_fe_walking ) { ? == ( wv_at g_fe_walking k ) vid { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// The loop of element `x` moves it out, or a part of it: refused unless
+// the loop took its container over.
+@ fe_note_moved i x i line → v {
+    ( fx_set x FX_FE_MOVED )
+    ? == 0 ( wv_at g_fx_fetaken x ) {
+        ( eng_err line EG_LOOP ( nurl_str_cat ( eng_vname x ) ` is a loop's element, moved out of a container the loop did not take over` ) )
+    } {}
+}
+
+// A call that hands a walked loop's element, or a part of it, to a
+// parameter that takes it: taken out of its slot where its type owns a
+// handle (any other value goes over as a copy). A borrowed value that can
+// be copied, boxed as a `dyn`, is a copy too.
+@ fe_calls_take i name i sm i ops i line → v {
+    : i n ( wv_len ops )
+    : i nc ( sm_n sm SM_CONSUMES )
+    : ~ i e 0
+    ~ < e nc {
+        : i k ( sm_at sm SM_CONSUMES e )
+        ? < k n {
+            : i op ( wv_at ops k )
+            ? & ( op_is_place op ) ( fe_walking_has ( pl_var op ) ) {
+                : i ty ( eng_ty_of op )
+                ? & != ty ET_NONE ( et_owns_handle ty ) {
+                    ? ! & == name g_sm_dyn ( et_copyable ty ) { ( fe_note_moved ( pl_var op ) line ) } {}
+                } {}
+            } {}
+        } {}
+        = e + e 1
+    }
+}
+
+// An element taken out of its slot, `vid`'s `path`, through another name
+// of a walked loop's element: that loop moves its element out.
+@ fe_second_name_took i st i vid i path i line → v {
+    : ~ i k 0
+    ~ < k ( wv_len g_fe_walking ) {
+        : i x ( wv_at g_fe_walking k )
+        : i xa ( st_av st x )
+        ? != xa 0 {
+            : i al ( av_alias xa )
+            : ~ b hit F
+            : ~ i j 0
+            ~ & ! hit < j ( sq_len al ) {
+                : i a ( sq_at al j )
+                ? & == ( pl_var a ) vid ( ep_prefix ( pl_path a ) path ) { = hit T } {}
+                = j + j 1
+            }
+            ? hit { ( fe_note_moved x line ) } {}
+        } {}
+        = k + k 1
+    }
+}
+
+// A read of `vid`'s `path` inside a loop that moves its elements out of
+// it: refused (only the loop looks at what it took over while it runs).
+@ fe_read_taken i vid i path i line → b {
+    : ~ i k 0
+    ~ < k ( wv_len g_fe_reading ) {
+        : i cp ( wv_at g_fe_reading k )
+        ? & == ( pl_var cp ) vid | ( ep_prefix ( pl_path cp ) path ) ( ep_prefix path ( pl_path cp ) ) {
+            ( eng_err line EG_LOOP ( nurl_str_cat ( eng_pname cp ) ` is read inside the loop that moves its elements out` ) )
+            ^ T
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The loop of element `vid` moves it out: it takes over what it iterates,
+// `sop`, which must be this function's own. Every loan on it but the
+// loop's own walk ends in `head`. The place taken over, or -1 with the
+// loop refused.
+@ fe_take i head i vid i sop i walk i ln → i {
+    : ~ b ok F
+    : ~ i cv -1
+    : ~ i cp 0
+    ? ( op_is_place sop ) {
+        = cv ( pl_var sop )
+        = cp ( pl_path sop )
+        : i cur ( st_av head cv )
+        ? ( fe_walking_has cv ) {
+            = ok != 0 ( wv_at g_fx_fetaken cv )
+            // (asked again once that loop is known to move its element
+            // out: this loop moves a part of it)
+            ? ! ok { ( fx_set cv FX_FE_MOVED ) } {}
+        } {
+            : i pk ( fv_pidx cv )
+            ? >= pk 0 {
+                = ok & & == ( fp_mode pk ) PM_SINK != cur 0 | == ( av_own cur ) OW_P == ( av_own cur ) OW_O
+            } {
+                // (not a value that is this function's own on some paths or
+                // calls only: what it holds still carries that borrow)
+                = ok & & & & == ( fv_kind cv ) VK_LOCAL != cur 0 == ( av_own cur ) OW_O == ( av_loans cur ) 0 == ( av_alias cur ) 0
+            }
+        }
+    } {}
+    ? ! ok {
+        ( eng_err ln EG_LOOP ( nurl_str_cat3 `the loop moves ` ( eng_vname vid ) ` out of a container this function does not own` ) )
+        ^ -1
+    } {}
+    : i took ( pl_make cv cp )
+    ( wv_put g_fx_fetaken vid + took 1 )
+    : ~ i dead ( st_dead head )
+    : i nl ( el_n )
+    : ~ i l 0
+    ~ < l nl {
+        ? ( el_is_loan l ) {
+            : i q ( el_place l )
+            ? & & == ( pl_var q ) cv | ( ep_prefix cp ( pl_path q ) ) ( ep_prefix ( pl_path q ) cp ) ! | ( sq_has walk l ) ( sq_has g_fc_walking l ) {
+                = dead ( sq_add dead l )
+            } {}
+        } {}
+        = l + l 1
+    }
+    ( wv_put head ST_DEAD dead )
+    ^ took
+}
+
+// After a loop that took `took` over: it is moved - into the loop, which
+// is gone - dead until it is given a new value; a part of a struct is
+// taken, as by a consuming callee.
+@ fe_took_moved i out i took i ln → v {
+    : i cv ( pl_var took )
+    ? != ( pl_path took ) 0 {
+        ( wv_put out ST_GONE ( sq_add ( st_gone out ) took ) )
+        ^
+    } {}
+    : i cav ( st_av out cv )
+    ? == cav 0 { ^ } {}
+    : i own ( av_own cav )
+    ? | | | == own OW_M == own OW_X == own OW_D == own OW_U { ^ } {}
+    // (an enclosing loop's element: that loop moved it out)
+    ? ( fe_walking_has cv ) { ( fx_set cv FX_FE_MOVED ) } {}
+    ( move_out out cv ln )
+    ( st_put out cv ( av_make OW_M 0 0 0 F ) )
+}
+
 // One round of a `~ x xs { }` loop from the state `head`: `nxt` becomes
 // what holds at the head of the next round, `out` what holds after the
 // loop.
@@ -23732,10 +24021,14 @@ unsafe @ eng_byte s w i k → i {
     }
     ? ! known { ( loop_head_put head memo ) } {}
     = g_fc_final final
+    : i took ? ( fx_has vid FX_FE_MOVED ) ( fe_take head vid sop walk ln ) -1
+    ? >= took 0 { ( wv_push g_fe_reading took ) } {}
     ( fe_round head at vid walk elem_alias src ln nxt out eb ecs )
+    ? >= took 0 { ( wv_pop g_fe_reading ) } {}
     ( el_end_apply ecs ) ( el_end_apply eb )
     ( wv_drop eb ) ( wv_drop ecs )
     = g_fc_walking outer
+    ? & >= took 0 ! ( st_bottom out ) { ( fe_took_moved out took ln ) } {}
     ( wv_copy st out )
     ( st_free head ) ( st_free nxt ) ( st_free out )
     ( loop_memo_put st memo )
@@ -24833,15 +25126,15 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_unsup 0
     = g_fc_selfread 0 = g_fc_virt_used 0
     ? < g_fx 0 {
-        = g_fx ( wv_new ) = g_fx_nocopy ( wv_new ) = g_fx_agg ( wv_new ) = g_fx_litp ( wv_new ) = g_fx_lent ( wv_new ) = g_fx_vsrc ( wv_new ) = g_fx_vpath ( wv_new )
+        = g_fx ( wv_new ) = g_fx_nocopy ( wv_new ) = g_fx_agg ( wv_new ) = g_fx_litp ( wv_new ) = g_fx_lent ( wv_new ) = g_fx_vsrc ( wv_new ) = g_fx_vpath ( wv_new ) = g_fx_fetaken ( wv_new ) = g_fe_reading ( wv_new )
         = g_fc_rets ( wv_new ) = g_fc_exits ( wv_new ) = g_fc_loops ( wv_new ) = g_fc_defers ( wv_new )
         = g_fc_dfe ( wv_new ) = g_fe_walking ( wv_new )
     } {}
-    ( wv_trunc g_fc_defers 0 ) ( wv_trunc g_fc_dfe 0 ) ( wv_trunc g_fe_walking 0 )
+    ( wv_trunc g_fc_defers 0 ) ( wv_trunc g_fc_dfe 0 ) ( wv_trunc g_fe_walking 0 ) ( wv_trunc g_fe_reading 0 )
     = g_fe_outside 0
     = g_fc_dtor ? != 0 ( nurl_str_starts ( eng_str ( ef_at f EF_NAME ) ) `drop__` ) 1 0
     ( wv_fill g_fx g_f_nv 0 ) ( wv_fill g_fx_nocopy g_f_nv 0 ) ( wv_fill g_fx_agg g_f_nv 0 )
-    ( wv_fill g_fx_litp g_f_nv 0 ) ( wv_fill g_fx_lent g_f_nv 0 ) ( wv_fill g_fx_vsrc g_f_nv 0 ) ( wv_fill g_fx_vpath g_f_nv 0 )
+    ( wv_fill g_fx_litp g_f_nv 0 ) ( wv_fill g_fx_lent g_f_nv 0 ) ( wv_fill g_fx_vsrc g_f_nv 0 ) ( wv_fill g_fx_vpath g_f_nv 0 ) ( wv_fill g_fx_fetaken g_f_nv 0 )
     ( wv_trunc g_fc_rets 0 ) ( wv_trunc g_fc_exits 0 ) ( wv_trunc g_fc_loops 0 )
     ? >= g_fc_dvars 0 { ( wv_drop g_fc_dvars ) ( wv_drop g_fc_dbefore ) } {}
     = g_fc_dvars ( im_new )

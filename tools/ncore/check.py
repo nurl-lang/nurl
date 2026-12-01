@@ -3472,14 +3472,23 @@ class FnCheck:
             for k in sm.get("consumes", ()):
                 if k < len(ops) and ops[k][0] == "v" and ops[k][2]:
                     fty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
-                    # (A part named by its path, `( keep . h buf k )`, is
-                    # taken where it lives - codegen empties the field before
-                    # the call - whether or not the callee keeps it, in its
-                    # result or another argument: `= . h buf ( keep . h buf k
-                    # )` with `keep` panicking hands `h` back without it. Only
-                    # a binding that reads the part is handed over as a copy
-                    # where the callee keeps it, _alias_takes. AGORA-947)
-                    if not (fty is not None and self.T.is_scalar(fty)):
+                    # (A part named by its path, `( keep . h buf k )`, handed
+                    # to a `sink` is taken where it lives - codegen empties
+                    # the field before the call - whether or not the sink
+                    # keeps it, in its result or another argument: `= . h
+                    # buf ( keep . h buf k )` with `keep` panicking hands `h`
+                    # back without it, AGORA-947. A function that keeps it
+                    # through an `in` parameter is handed a copy where one
+                    # can be made (codegen's cloneif at the call), and the
+                    # field stays: packages/arima's `( _ar_job . o sp . o w
+                    # … )`, AGORA-877. A binding that reads the part is
+                    # handed over as a copy where the callee keeps it,
+                    # _alias_takes.)
+                    kept = (k < len(sm.get("modes", ())) and sm["modes"][k] != "sink"
+                            and fty is not None and self.T.copyable(fty)
+                            and (any(r[1] == k for r in sm.get("rholds", ()))
+                                 or any(x[2] == k for x in sm.get("stores", ()))))
+                    if not (fty is not None and self.T.is_scalar(fty)) and not kept:
                         own_takes.add(ops[k][1])
                     # (…and a part of a binding that is a whole `inout`
                     # parameter's alias, `b.buf`: the parameter's own part;
