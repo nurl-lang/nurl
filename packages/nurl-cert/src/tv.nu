@@ -3268,13 +3268,19 @@ $ `tv_core.nu`
                                         ? defer_ok {
                                             ( vec_set [b] def_off si T )
                                         } {
-                                            : TvOp oop @ TvOp { OP_OFF si 0 }
-                                            ( vec_push [TvOp] ops oop )
-                                            ? ! ( tv_step_abs abs oop ) {
-                                                ? | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
-                                                    ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere` )
+                                            // (AGORA-1106) a slot holding a borrowed parameter's
+                                            // block (`lent`) has its flag false already: the
+                                            // clear changes nothing, and the slot stays a
+                                            // readable view of the parameter
+                                            ? != ( vec_at [i] . abs sk si ) SS_LENT {
+                                                : TvOp oop @ TvOp { OP_OFF si 0 }
+                                                ( vec_push [TvOp] ops oop )
+                                                ? ! ( tv_step_abs abs oop ) {
+                                                    ? | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
+                                                        ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere` )
+                                                    } {}
+                                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                                                 } {}
-                                                ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                                             } {}
                                         }
                                     } {}
@@ -3298,30 +3304,36 @@ $ `tv_core.nu`
                             : i fsrc ( ll_map_get . meta reg_fsrc freg )
                             : i fval ( ll_map_get . meta reg_bool freg )
                             : i psrc ( vec_at [i] . meta pend_src si )
-                            // Must match what `si` just received (`fcopy.ll` check!)
-                            ? | < fsrc 0 < psrc 0 {
-                                ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
-                            } {}
-                            : i g_fsrc ( tv_ss_grp abs fsrc )
-                            : i g_psrc ( tv_ss_grp abs psrc )
-                            ? | & >= g_fsrc 0 != g_fsrc g_psrc & < g_fsrc 0 >= g_psrc 0 {
-                                ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
-                            } {}
-                            ? == fval 0 {
-                                : TvOp pop @ TvOp { OP_PUT si 0 }
-                                ( vec_push [TvOp] ops pop )
-                                : b _ok ( tv_step_abs abs pop )
-                                ( vec_set [i] . meta flag_v si 0 )
-                            } {
-                                : TvOp cop @ TvOp { OP_COPY si psrc }
-                                ( vec_push [TvOp] ops cop )
-                                ? ! ( tv_step_abs abs cop ) {
-                                    ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                            // (AGORA-1106) the slot's own flag stored back into it
+                            // (`store i1 (load %f), %f`, no store of the slot between):
+                            // nothing changes
+                            : b self_copy & & == fsrc si < psrc 0 ( ll_map_has . meta reg_fsrc freg )
+                            ? self_copy {} {
+                                // Must match what `si` just received (`fcopy.ll` check!)
+                                ? | < fsrc 0 < psrc 0 {
+                                    ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
                                 } {}
-                                ( vec_set [i] . meta flag_v si fval )
+                                : i g_fsrc ( tv_ss_grp abs fsrc )
+                                : i g_psrc ( tv_ss_grp abs psrc )
+                                ? | & >= g_fsrc 0 != g_fsrc g_psrc & < g_fsrc 0 >= g_psrc 0 {
+                                    ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
+                                } {}
+                                ? == fval 0 {
+                                    : TvOp pop @ TvOp { OP_PUT si 0 }
+                                    ( vec_push [TvOp] ops pop )
+                                    : b _ok ( tv_step_abs abs pop )
+                                    ( vec_set [i] . meta flag_v si 0 )
+                                } {
+                                    : TvOp cop @ TvOp { OP_COPY si psrc }
+                                    ( vec_push [TvOp] ops cop )
+                                    ? ! ( tv_step_abs abs cop ) {
+                                        ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                                    } {}
+                                    ( vec_set [i] . meta flag_v si fval )
+                                }
+                                ( vec_set [b] . meta fresh_put si F )
+                                ( vec_set [i] . meta pend_src si -2 )
                             }
-                            ( vec_set [b] . meta fresh_put si F )
-                            ( vec_set [i] . meta pend_src si -2 )
                         } {
                             ( ll_map_del . meta nflag_v fp )
                         }

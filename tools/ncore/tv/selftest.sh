@@ -925,6 +925,21 @@ flbad() {  # flbad <name> <awk program on field_loop's lines>
 }
 flbad a_loop_temporary_never_registered_for_a_panic 'if ($0 ~ /nurl_journal_push_drop2/) next; print'
 flbad a_loop_temporary_of_the_round_before_never_released 'if ($0 ~ /^loop_check_/) c = 1; if (c && $0 ~ /call void @__dropif_Plain\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !d++) next; print'
+# 2i. (AGORA-1106) a slot given a borrowed parameter's value and its flag
+# cleared: the clear of a flag that is false already changes nothing, and
+# the slot stays a readable view; its release made unconditional: caught
+"$NURLC" "$ROOT/compiler/tests/ownership_hand_memory.nu" > "$TMP/hm.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/compiler/tests/ownership_hand_memory.nu" > "$TMP/hm.core" || exit 1
+vok __nurl_fn.jobs_run "$TMP/hm.ll" --sums "$TMP/hm.core" --fn __nurl_fn.jobs_run || { echo "FAIL: a slot holding a borrowed parameter with its flag cleared does not validate"; fail=1; }
+# (the release on the path that keeps the parameter in the slot, the
+# fall-through's, the second; the first arm's is refused as unsupported,
+# released under two flags)
+awk '/^define i64 @__nurl_fn.jobs_run\(/{m=1} { if (m && /call void @__dropif_Vec__i64\(i1 %r[0-9]+, ptr %r0\)/ && c++ == 1) sub(/i1 %r[0-9]+/, "i1 true"); print } m && /^}/ { m = 0 }' "$TMP/hm.ll" > "$TMP/hm_rel.ll"
+cmp -s "$TMP/hm.ll" "$TMP/hm_rel.ll" && { echo "FAIL: hm's edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/hm_rel.ll" --sums "$TMP/hm.core" --fn __nurl_fn.jobs_run | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_borrowed_parameter_released_by_its_holder caught" ;;
+  *) echo "FAIL: a_borrowed_parameter_released_by_its_holder not caught"; fail=1 ;;
+esac
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`
