@@ -1800,6 +1800,24 @@ $ `stdlib/core/slice.nu`
 // Early release (optional): the model's last owner gives everything back.
 @ llm_close sink Llm m → v {}
 
+// Make the model's device usable from the calling thread (CUDA contexts
+// are per thread): a server whose worker threads take turns with one
+// model calls this before each of them touches it.
+@ llm_bind_thread Llm h → b {
+    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : b r ( gk_bind_thread . m kit )
+    ( locked_restore [LlmImpl] . h l m )
+    ^ r
+}
+
+// Device memory the model holds, in bytes.
+@ llm_dev_bytes Llm h → i {
+    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : i r . m dev_bytes
+    ( locked_restore [LlmImpl] . h l m )
+    ^ r
+}
+
 @ llm_tok Llm h → Tok { ^ ( Tok_share . ( arc_get [LlmInfo] . h info ) tok ) }
 
 @ llm_n_vocab Llm h → i { ^ . ( arc_get [LlmInfo] . h info ) n_vocab }

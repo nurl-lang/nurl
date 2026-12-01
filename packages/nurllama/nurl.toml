@@ -16,5 +16,5 @@ nn = { path = "../nn", version = "^0.3" }
 gpukit = { path = "../gpukit", version = "^0.11.14" }
 tensor = { path = "../tensor", version = "^0.6" }
 
-hub = { path = "../hub", version = "^0" }
+hub = { path = "../hub", version = "^0.3.1" }
 nurldb = { path = "../nurldb", version = "^0.3" }

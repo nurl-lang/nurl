@@ -49,6 +49,7 @@
 //   ( hub_fetch_blob root url stage legacy expected size opts got stop )
 //                                                         → !String String
 //   ( hub_fetch_all root jobs opts label )                → !( Vec String ) String
+//   ( hub_progress )                                      → HubProgress  the running batch
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -849,6 +850,27 @@ $ `hf.nu`
     String val
 }
 
+// The batch hub_fetch_all is running, for a program that wants to show it
+// elsewhere than the terminal (nurllama's web UI): what it is, how many of
+// its bytes are on disk, of how many. `active` F once it has ended.
+: HubProgress {
+    b active
+    String label
+    i done
+    i total
+}
+
+@ __hub_progress0 → ( Locked HubProgress ) { ^ ( locked_new [HubProgress] @ HubProgress { F ( string_new ) 0 0 } ) }
+
+: ( Locked HubProgress ) g_hub_progress ( __hub_progress0 )
+
+// A copy of the running batch's progress.
+@ hub_progress → HubProgress { ^ ( locked_get [HubProgress] g_hub_progress ) }
+
+@ __hub_progress_set b active s label i done i total → v {
+    ( locked_set [HubProgress] g_hub_progress @ HubProgress { active ( string_from label ) done total } )
+}
+
 // Fetch every job, `. o jobs` at a time, under one progress line (stderr,
 // a tty only) whose rate is the batch's total. → each job's sha256 hex, in
 // order, or the first error (the others are stopped; all stay resumable).
@@ -869,6 +891,7 @@ $ `hf.nu`
     }
     : Progress pg ( progress_new label total )
     ? > have 0 { ( progress_set pg have ) } {}
+    ( __hub_progress_set T label have total )
 
     : Atomic got ( atomic_new 0 )
     : Atomic stop ( atomic_new 0 )
@@ -917,6 +940,7 @@ $ `hf.nu`
         ? > g seen {
             ( progress_add pg - g seen )
             = seen g
+            ( __hub_progress_set T label + have g total )
         } {}
     }
     = l 0
@@ -925,6 +949,7 @@ $ `hf.nu`
         = l + l 1
     }
     ( progress_done pg )
+    ( __hub_progress_set F label + have seen total )
     ? failed { ^ @ !( Vec String ) String { F ferr } } {}
     ^ @ !( Vec String ) String { T out }
 }

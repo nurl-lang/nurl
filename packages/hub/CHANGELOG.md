@@ -1,5 +1,13 @@
 # hub changelog
 
+## [0.3.1] — 2026-12-01
+
+### Added
+
+- `hub_progress`: the running download batch's label, bytes on disk and
+  total, for a program that shows progress somewhere other than the
+  terminal's bar — nurllama's web UI pulls through hub and polls it.
+
 ## [0.3.0] — 2026-11-11
 
 Requires NURL 0.90.0.

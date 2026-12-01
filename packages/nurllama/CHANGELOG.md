@@ -4,9 +4,41 @@ All notable changes to the `nurllama` package.
 
 ## [0.27.0] — 2026-12-01
 
-Requires gguf 0.6.3 and gpu 0.17.10.
+Requires gguf 0.6.3, gpu 0.17.10 and hub 0.3.1.
 
 ### Added
+
+- **The web UI streams, switches models, downloads them and shows the
+  server's log.** A chat streams as it is generated
+  (`POST /web/chat/stream`, NDJSON frames `start` / `think` / `text` /
+  `done`): with **Think** on, the model's reasoning fills a block that
+  folds away when the answer starts, a **Stop** button ends the
+  generation, and every reply closes with its token count, rate and
+  prompt time; answers render as light markdown (lists, headings, code
+  blocks, a `<tool_call>` as a box). The model menu lists the models
+  directory, hub's shared cache and the `nurllama pull` store and loads
+  the one picked (`GET /web/models`, `POST /web/model`; the old model is
+  unloaded first, and a `start`-ed server saves the choice as its
+  config's default). **Download…** lists a Hugging Face repository's GGUF
+  files with their sizes and fetches one through hub — parallel
+  connections, the shared `~/.nurl/models` cache, sha256-verified — in
+  the background with a progress bar (`GET /web/hf/files`,
+  `POST`/`GET /web/pull`). A drawer on the right, resizable and hidden
+  with `L`, follows the live log (`GET /web/log?since=N`): model loads
+  with their time and device memory, every generation with its prompt
+  time and tokens per second, downloads, refusals; errors also pop up
+  as toasts. The same lines go to stdout, flushed, so a background
+  server's log file has them as they happen. The page has the nurllama
+  logo as its favicon (`/favicon.svg`).
+- The server runs four workers instead of one, so the log, the model
+  list and a download's progress answer while a generation streams; a
+  generation lock keeps model loads and generations one at a time, and
+  each binds the CUDA context to the worker it runs on
+  (`llm_bind_thread`).
+- Qwen3.5 / Qwen3.8 think when asked: ollama's `think: true` (and the web
+  UI's toggle) opens the `<think>` block their template opens with
+  `enable_thinking`; the default is still the template's no-thinking
+  prompt.
 
 - **Q3_K, IQ4_NL and IQ4_XS weights run on the device.** Importance-matrix
   quantisations put these beside the K-quants — unsloth's

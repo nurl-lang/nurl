@@ -417,6 +417,7 @@ $ `convert.nu`
     }
 
     ( __st_summary cfg )
+    ( api_persist_config T )
     : i rc ( api_serve_cfg root cfg )
     ^ rc
 }

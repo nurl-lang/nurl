@@ -472,7 +472,16 @@ $ `deps/gguf/src/gguf.nu`
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
     ? == style CHAT_LLAMA3 { ^ ( __chat_llama3 msgs ) } {}
     ? == style CHAT_CHATML { ^ ( __chat_chatml msgs F ) } {}
-    ? == style CHAT_CHATML_NT { ^ ( __chat_chatml msgs T ) } {}
+    // Qwen3.5 / 3.8 with enable_thinking: the generation prompt opens the
+    // <think> block the model then reasons in
+    ? == style CHAT_CHATML_NT {
+        ? == . o thinking 1 {
+            : String out ( __chat_chatml msgs F )
+            ( string_push_str out `<think>\n` )
+            ^ out
+        } {}
+        ^ ( __chat_chatml msgs T )
+    } {}
     ? == style CHAT_LLAMA2 { ^ ( __chat_llama2 msgs ) } {}
     ? == style CHAT_GEMMA { ^ ( __chat_gemma msgs ) } {}
     ? == style CHAT_PHI3 { ^ ( __chat_phi3 msgs ) } {}
