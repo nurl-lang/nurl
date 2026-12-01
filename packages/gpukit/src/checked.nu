@@ -367,7 +367,7 @@ $ `devbuf.nu`
 
 // The math a body may call.
 @ __gkc_callable s w → b {
-    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin acos pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 HPACK2 LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES` w ) { ^ T } {}
+    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin acos pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 HPACK2 DP4A LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES` w ) { ^ T } {}
     ^ ( __gkc_type w )
 }
 
@@ -622,6 +622,15 @@ static __device__ inline float __gk_h2f(unsigned short h) { float f; asm("cvt.f3
 static __device__ inline float __gk_b2f(unsigned short h) { return __uint_as_float(((unsigned int)h) << 16); }
 static __device__ inline unsigned __gk_hpack2(float lo, float hi) { unsigned r; asm("cvt.rn.f16x2.f32 %0, %1, %2;" : "=r"(r) : "f"(hi), "f"(lo)); return r; }
 #define HPACK2(lo, hi) __gk_hpack2((float)(lo), (float)(hi))
+static __device__ inline int __gk_dp4a(int a, int b, int c) {
+#if __CUDA_ARCH__ >= 610
+    int d; asm("dp4a.s32.s32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(c)); return d;
+#else
+    for (int k = 0; k < 4; k++) { c += (int)(signed char)(a >> (8 * k)) * (int)(signed char)(b >> (8 * k)); }
+    return c;
+#endif
+}
+#define DP4A(a, b, c) __gk_dp4a((int)(a), (int)(b), (int)(c))
 static __device__ inline long long __gk_fkey(float x) { int b = __float_as_int(x); if (b == (int)0x80000000) { b = 0; } return b < 0 ? (long long)(b ^ 0x7fffffff) : (long long)b; }
 static __device__ inline float __gk_ldh(const unsigned short* p, long long n, long long i) { return __gk_h2f(p[(unsigned long long)i < (unsigned long long)n ? i : (n > 0 ? n - 1 : 0)]); }
 static __device__ inline float __gk_ldb(const unsigned short* p, long long n, long long i) { return __gk_b2f(p[(unsigned long long)i < (unsigned long long)n ? i : (n > 0 ? n - 1 : 0)]); }
@@ -670,6 +679,11 @@ static inline unsigned __gk_f2h(float f) {
 }
 static inline unsigned __gk_hpack2(float lo, float hi) { return __gk_f2h(lo) | (__gk_f2h(hi) << 16); }
 #define HPACK2(lo, hi) __gk_hpack2((float)(lo), (float)(hi))
+static inline int __gk_dp4a(int a, int b, int c) {
+    for (int k = 0; k < 4; k++) { c += (int)(signed char)(a >> (8 * k)) * (int)(signed char)(b >> (8 * k)); }
+    return c;
+}
+#define DP4A(a, b, c) __gk_dp4a((int)(a), (int)(b), (int)(c))
 static inline long long __gk_fkey(float x) { union { float f; int i; } c; c.f = x; int b = c.i; if (b == (int)0x80000000) { b = 0; } return b < 0 ? (long long)(b ^ 0x7fffffff) : (long long)b; }
 __attribute__((noinline, cold)) static unsigned short __gk_ldu0(const unsigned short* p, long long n) { return p[n > 0 ? n - 1 : 0]; }
 static inline float __gk_ldh(const unsigned short* p, long long n, long long i) { if (__builtin_expect((unsigned long long)i >= (unsigned long long)n, 0)) return __gk_h2f(__gk_ldu0(p, n)); return __gk_h2f(p[i]); }
