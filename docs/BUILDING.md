@@ -596,8 +596,9 @@ the runtime also runs the ASan/UBSan job on its own, since that job holds
 nurlc's leak gate. Before queueing an ownership change,
 run the sanitizer gates locally (`./build.sh` then
 `compiler/tests/run_san_tests.sh`), so the queue does not eject it for
-what a local run finds. A skipped required check counts as passed, so
-the PR can join the queue.
+what a local run finds: the sanitizer corpus is a required check (one
+check, "ASan + UBSan + LSan corpus", over the three shards). A skipped
+required check counts as passed, so the PR can join the queue.
 
 **Merging through the queue** (Agora #136). `ci.yml` also answers the
 merge queue's `merge_group` event, and there it runs every job whatever
