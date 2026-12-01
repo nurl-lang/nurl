@@ -853,8 +853,11 @@ esac
 vok __nurl_fn.text "$TMP/dk.ll" --sums "$TMP/dk.core" --fn __nurl_fn.text || { echo "FAIL: a defer-local released under its dkeep guard does not validate"; fail=1; }
 DKG=$(awk '/^define i64 @__nurl_fn.text\(/{m=1} m && /^  %r[0-9]+ = load i1, i1\* %r[0-9]+$/ {r=$1; p=$NF} m && /^  br i1 %r[0-9]+, label %dkeep\.drop/ && $3 == r"," {print p; exit}' "$TMP/dk.ll")
 [ -n "$DKG" ] || { echo "FAIL: text's dkeep guard is not found in the LLVM"; fail=1; }
+# (the defer-local's own drop flag: the one set true right after its store)
+DKF=$(awk '/^define i64 @__nurl_fn.text\(/{m=1} m && /^defer_body_/ {b=1} b && /^  store i1 true, i1\* %r[0-9]+$/ { print $NF; exit }' "$TMP/dk.ll")
+[ -n "$DKF" ] || { echo "FAIL: text's defer-local flag is not found in the LLVM"; fail=1; }
 dkbad() {  # dkbad <name> <expected: mismatch, or an unsupported reason> <awk program on text's lines>
-  awk '/^define i64 @__nurl_fn.text\(/{m=1} { if (m) { '"$3"' } else print } m && /^}/ { m = 0 }' "$TMP/dk.ll" > "$TMP/dk_$1.ll"
+  awk -v DF="$DKF" '/^define i64 @__nurl_fn.text\(/{m=1} { if (m) { '"$3"' } else print } m && /^}/ { m = 0 }' "$TMP/dk.ll" > "$TMP/dk_$1.ll"
   cmp -s "$TMP/dk.ll" "$TMP/dk_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
   local out; out="$("$NURL_CERT" tv "$TMP/dk_$1.ll" --sums "$TMP/dk.core" --fn __nurl_fn.text -v)"
   if [ "$2" = mismatch ]; then
@@ -866,6 +869,11 @@ dkbad() {  # dkbad <name> <expected: mismatch, or an unsupported reason> <awk pr
 # it reads, and fails closed before any graph)
 dkbad a_defer_local_whose_guarded_release_is_deleted "an owning slot" 'if ($0 ~ /dkeep\.drop/) g = 1; if (g && $0 ~ /call void @__dropif_String\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !c++) next; print'
 dkbad a_defer_local_whose_guard_is_never_set mismatch "if (\$0 == \"  store i1 true, i1* $DKG\") next; print"
+# (review of github#2533) the defer-local's flag loaded while false, then
+# stored back after the value was stored and the flag set: the value is
+# owned under a false flag and leaks; a flag stored back onto its own slot
+# is no change only while it is the flag's current value
+dkbad a_stale_flag_stored_back_onto_its_slot "a drop flag copied into a slot that does not hold the source flag's value" 'if ($0 ~ /^defer_body_/) { print; getline; print "  %sv = load i1, i1* " DF; print; next } if ($0 == "  store i1 true, i1* " DF) { print; print "  store i1 %sv, i1* " DF; next } print'
 dkbad an_outer_string_released_twice_in_the_cleanup mismatch 'print; if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/ && !c++) print'
 # 2e. (AGORA-1106) an owner given another by name on one arm of a value
 # block whose phi nothing reads: validated; the arm's flag copy into o

@@ -1259,8 +1259,10 @@ $ `tv_core.nu`
             }
             F → {}
         }
-        // (the same for a loop peeled once: see __tv_loop_peel)
-        ?? ( __tv_loop_peel f ) {
+        // (the same for a loop peeled once, where the journal is checked: see
+        // __tv_loop_peel)
+        : ?LlFn pfn ? journal ( __tv_loop_peel f ) @ ?LlFn { F }
+        ?? pfn {
             T g → {
                 : ~ String lax3 ( string_new )
                 : TvFnRes r3 ( __tv_check_fn_lax g m ctx journal lax3 )
@@ -1655,18 +1657,23 @@ $ `tv_core.nu`
         ? ( string_contains . ( vec_at [LlBlock] . f blocks k ) label `.td` ) { ^ @ ?LlFn { F } } {}
         = k + k 1
     }
+    // (at most 32 rounds, and no round's copy past four times the
+    // function's blocks and 256 more, the first's included: a retry costs a
+    // bounded walk; a round past the bound is dropped, the last within it
+    // kept)
+    : i cap_bl + * 4 nb0 256
     : ~ ( Vec LlBlock ) bs ?? ( __td_round f . f blocks guards 0 ) {
         T nb → nb
         F → { ^ @ ?LlFn { F } }
     }
+    ? > ( vec_len [LlBlock] bs ) cap_bl { ^ @ ?LlFn { F } } {}
     : ~ i round 1
     : ~ b more T
-    // (at most 32 rounds, and the copy stops growing past four times the
-    // function's blocks and 256 more: a retry costs a bounded walk)
-    : i cap_bl + * 4 nb0 256
-    ~ & & more < round 32 <= ( vec_len [LlBlock] bs ) cap_bl {
+    ~ & more < round 32 {
         ?? ( __td_round f bs guards round ) {
-            T nb → { = bs nb }
+            T nb → {
+                ? > ( vec_len [LlBlock] nb ) cap_bl { = more F } { = bs nb }
+            }
             F → { = more F }
         }
         = round + round 1
@@ -1686,7 +1693,7 @@ $ `tv_core.nu`
 // block. Applied to a header whose loop (the blocks it reaches that reach
 // it) holds a journal registration and no `phi`, has an entry from outside
 // and at most 60 blocks; at most 4 loops.
-@ __lp_round ( Vec LlBlock ) bs i round → ?( Vec LlBlock ) {
+@ __lp_round ( Vec LlBlock ) bs i round ( HashMap String i ) peeled → ?( Vec LlBlock ) {
     : i nb ( vec_len [LlBlock] bs )
     : ( HashMap String i ) idx ( map_new [String i] )
     : ~ i k 0
@@ -1721,7 +1728,7 @@ $ `tv_core.nu`
         : s jl ( string_data . ( vec_at [LlBlock] bs j ) label )
         // (a header not peeled already: copies and peeled headers are not
         // peeled again)
-        ? ! ( string_contains . ( vec_at [LlBlock] bs j ) label `.lp` ) {
+        ? & ! ( string_contains . ( vec_at [LlBlock] bs j ) label `.lp` ) ! ( ll_map_has peeled jl ) {
             // forward from j, then back to j over predecessors: the loop
             : ( Vec b ) fw ( vec_new [b] )
             : ( Vec b ) bw ( vec_new [b] )
@@ -1762,7 +1769,21 @@ $ `tv_core.nu`
                 : ~ b entry F
                 = q 0
                 ~ < q ( vec_len [i] pj ) { ? ! ( vec_at [b] bw ( vec_at [i] pj q ) ) { = entry T } {} = q + q 1 }
-                : ~ b ok & entry <= nl 60
+                // (entered through its header only: a loop block other than
+                // the header with a predecessor outside the loop would be
+                // entered before the round the peel copies)
+                : ~ b one_door T
+                = q 0
+                ~ < q nl {
+                    : i lx ( vec_at [i] lp q )
+                    ? != lx j {
+                        : ( Vec i ) lxp ( vec_at [( Vec i )] pr lx )
+                        : ~ i r1 0
+                        ~ < r1 ( vec_len [i] lxp ) { ? ! ( vec_at [b] bw ( vec_at [i] lxp r1 ) ) { = one_door F } {} = r1 + r1 1 }
+                    } {}
+                    = q + q 1
+                }
+                : ~ b ok & & entry one_door <= nl 60
                 : ~ b journaled F
                 = q 0
                 ~ & ok < q nl {
@@ -1778,6 +1799,7 @@ $ `tv_core.nu`
                     = q + q 1
                 }
                 ? & ok journaled {
+                    ( ll_map_set peeled jl 1 )
                     : String sfx ( string_from `.lp` )
                     ( string_push_int sfx round )
                     // (inside the copy every loop block but the header is the
@@ -1826,14 +1848,15 @@ $ `tv_core.nu`
         ? ( string_contains . ( vec_at [LlBlock] . f blocks k ) label `.lp` ) { ^ @ ?LlFn { F } } {}
         = k + k 1
     }
-    : ~ ( Vec LlBlock ) bs ?? ( __lp_round . f blocks 0 ) {
+    : ( HashMap String i ) peeled ( map_new [String i] )
+    : ~ ( Vec LlBlock ) bs ?? ( __lp_round . f blocks 0 peeled ) {
         T nb → nb
         F → { ^ @ ?LlFn { F } }
     }
     : ~ i round 1
     : ~ b more T
     ~ & more < round 4 {
-        ?? ( __lp_round bs round ) {
+        ?? ( __lp_round bs round peeled ) {
             T nb → { = bs nb }
             F → { = more F }
         }
@@ -3100,6 +3123,32 @@ $ `tv_core.nu`
                                 ? & >= pag 0 ( vec_at [b] slot_jonly si ) {
                                     : ( Vec i ) jm ( __tv_clone_i_vec ( vec_at [( Vec i )] . meta agg_lists pag ) )
                                     : i njm ( vec_len [i] jm )
+                                    // (the merge only stands for whole containment: the
+                                    // registered aggregate names each member once, and
+                                    // every aggregate naming one of them names them all,
+                                    // each once; an aggregate holding a member twice, or
+                                    // only some of them, would hand on what V does not
+                                    // stand for: refused, review of github#2533)
+                                    : ~ b whole T
+                                    : ~ i wi 0
+                                    ~ < wi njm {
+                                        : ~ i wj + wi 1
+                                        ~ < wj njm { ? == ( vec_at [i] jm wi ) ( vec_at [i] jm wj ) { = whole F } {} = wj + wj 1 }
+                                        = wi + wi 1
+                                    }
+                                    : i nal0 ( vec_len [( Vec i )] . meta agg_lists )
+                                    : ~ i wl 0
+                                    ~ & whole < wl nal0 {
+                                        : ( Vec i ) wol ( vec_at [( Vec i )] . meta agg_lists wl )
+                                        : ~ i wc 0
+                                        : ~ i wk 0
+                                        ~ < wk ( vec_len [i] wol ) { ? ( tv_vec_has_i jm ( vec_at [i] wol wk ) ) { = wc + wc 1 } {} = wk + wk 1 }
+                                        ? & > wc 0 != wc njm { = whole F } {}
+                                        = wl + wl 1
+                                    }
+                                    ? & > njm 0 ! whole {
+                                        ^ ( __tv_res_unsup fname `an aggregate registered for a panic that another aggregate holds in part or twice` )
+                                    } {}
                                     ? > njm 0 {
                                         : ~ i jmi 0
                                         ~ < jmi njm {
@@ -3307,7 +3356,12 @@ $ `tv_core.nu`
                             // (AGORA-1106) the slot's own flag stored back into it
                             // (`store i1 (load %f), %f`, no store of the slot between):
                             // nothing changes
-                            : b self_copy & & == fsrc si < psrc 0 ( ll_map_has . meta reg_fsrc freg )
+                            // (only where the value stored is the flag's current one,
+                            // both known, and no store into the slot is pending: a stale
+                            // value loaded before the flag changed is a real transition,
+                            // review of github#2533)
+                            : i cur_fv ( vec_at [i] . meta flag_v si )
+                            : b self_copy & & & & == fsrc si == psrc -2 ( ll_map_has . meta reg_fsrc freg ) >= fval 0 == fval cur_fv
                             ? self_copy {} {
                                 // Must match what `si` just received (`fcopy.ll` check!)
                                 ? | < fsrc 0 < psrc 0 {
