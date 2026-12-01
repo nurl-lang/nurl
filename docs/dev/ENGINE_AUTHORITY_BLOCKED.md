@@ -44,3 +44,23 @@ B is unsound as it stands. A function whose body crosses the raw boundary (raw m
 
 - The #412 lift, which compared an option or result owner by its payload's key so that `= o ( pick o other k )` compiles. Made sound by itself, it opened new routes into AGORA-872, AGORA-873 and AGORA-874, which main blocked only by refusing #412's form. It returns after those three are fixed.
 - An in-process rerun with the full walk on the error path, to keep the walk's diagnostics. `nurlc.wasm` (WASI) cannot re-execute itself, and an in-process rerun would cost the 5.6 G of recording anyway.
+
+## Status on 2026-12-01 (AGORA-877 / AGORA-869, branch claude/kind-hamilton-7fefhn)
+
+Every hole listed open above was closed in the walk between 2026-11-16 and 2026-12-01 (`tools/fuzz/holes/open/` holds no `t*.md`). What was left of the plan is the flip itself: the engine as the authority, which is now a speed, memory and one-analysis change, not a soundness one. Its gate is the engine's parity with the walk.
+
+**How parity is measured.** `nurlc --engine-only` is mode B's verdict with today's walk: the engine decides, the walk's ownership refusals are passed (as under `--emit-core`), and the program is still compiled, so a probe the engine accepts can be run under ASan. Over all 4,536 hole probes, with the walk silent (`--emit-core --engine-decides`):
+
+| | main de98c1b7 | branch |
+|---|---|---|
+| probes the walk refuses and the engine accepts | 71 | 19 |
+| …of those, faulting under ASan with `--engine-only` | 22 of the 38 tools/ncore also accepted | 3 |
+| runs-clean probes the engine refuses | 11 | 10 |
+| tools/ncore FALSE-ACCEPT / false-reject over all probes | 44 / 37 | 24 / 36 |
+| tracked files the walk accepts and the engine refuses | 18 | 12 |
+
+The 16 probes the engine accepts and that run clean under ASan are the walk's conservative refusals (guards): mode B would accept them, which is a precision gain only once each is proven safe and its `// map:` line moved to runs-clean.
+
+**Root causes fixed on the branch**, each in the engine and in tools/ncore, each with a row in formal/rules/t877-engine-parity.md: the AGORA-1073 loop rule; AGORA-929/939's `inout` field rules and a closure call as an unwind point; a sink taking a field a destructor reads; releasing a handle, a result or an enum runs its payloads' destructors; D4c's bound join lent; an `inout` parameter consumed whole empties the caller's slot (it was modelled as a copy, against codegen's `__nurl_zero_if`); a by-pointer capture emptied by a callee; a local's field taken through a viewer; codegen's inferred sinks (`g_fn_sink`) consumed in the summary; a closure handing back a borrowed value with no copy; an unknown closure's result viewing its arguments; `dyn` owning its box; a join binding lending a local's field handed outward; a view inside an option parameter; an `inout` owned slice given a borrowed one; and one core IR fidelity fix (a temporary released at a number field read is dropped there, h232).
+
+**Left before the flip:** the 3 faulting shapes (field_given_through_a_struct_cursor_released_at_its_repoint, option_of_a_vec_of_drop_values_lent_by_a_generic_out_of_a_temporary, payload_of_an_own_drop_enum_parameter_handed_back_and_the_parameter_sunk_on_another_path); the 10 false refusals of probes (one, the one-path AGORA-1003 hand-over, is tools/ncore's known disagreement: a join that ends a loan on one path ends it for a holder that does not hold it there) and 12 of tracked files (packages/template's payload of a call lend handed to a keeping callee beside its `inout` source is the largest); then raw summaries (option 3 above) and the diagnostics.

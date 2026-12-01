@@ -1,0 +1,18 @@
+### Changed
+
+- **The ownership engine closes most of its gap to the borrow walk** (AGORA-877, AGORA-869). With the walk's refusals off, the engine accepted 71 of the hole probes the walk refuses; it accepts 19 now, and 3 of those fault under ASan. Each fix is a rule the walk already enforces, made in the engine and in the reference checker (`tools/ncore`), with a row in `formal/rules/t877-engine-parity.md`:
+  - a `~` loop that moves its elements out owns the container it walks (AGORA-1073);
+  - an `inout` parameter goes back to its caller whole (AGORA-929, AGORA-939), and a call through a closure value may unwind;
+  - a `sink` may not take a field that the struct's destructor reads;
+  - releasing an `Rc` or `Arc`, a result or an enum runs the destructors of its payloads;
+  - an `inout` parameter consumed whole leaves its caller's slot empty, as codegen does (it had been modelled as a copy). The same holds for a by-pointer capture a callee empties, and for a local's field taken through a binding that reads it;
+  - a parameter that codegen compiles as an inferred `sink` is consumed in the summary;
+  - a closure may not hand back a borrowed value that has no copy, and an unknown closure's result may view its arguments;
+  - a `dyn` value owns its box;
+  - a join binding that lends a local's field is copied in when it is handed outward;
+  - a view inside an option parameter is the caller's lend;
+  - an `inout` owned slice may not be given a slice it does not own.
+
+  The default compile is unchanged: the walk still decides. The reference checker's false accepts over all probes fell from 44 to 24.
+- **The core IR drops a temporary where codegen releases it**: right after a number field is read out of it (`. ( mk ) n`), instead of at the end of the statement (AGORA-877).
+- **`nurlc --engine-only`**: the engine alone decides, the walk's ownership refusals are skipped, and the program is still compiled. This shows mode B's verdict with today's walk, so a probe the engine accepts can be run under a sanitizer (AGORA-877).
