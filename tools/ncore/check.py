@@ -878,8 +878,16 @@ class FnCheck:
         if vid == self.ret_watch and eff != "end":
             self.ret_changed = True
         if av.own == "L" and eff != "end":
+            # (an option made at a call around a lend - a callee's result
+            # handed to an option parameter, wrapped in its `T` - names the
+            # payload's value: inside its `T` is inside what it names,
+            # AGORA-877)
+            vty = self.fn.vars[vid].ty if vid in self.fn.vars else None
+            unwrap = bool(path) and path[0] == "#T0" and vty is not None and vty[0] == "opt"
             for a in self.value_aliases(vid, av.alias):
-                self.effect(st, (a[0], a[1] + path), eff, line, depth + 1, weak)
+                aty = self.ty_of_place(a) if unwrap else None
+                ap = tuple(path)[1:] if unwrap and aty is not None and aty[0] != "opt" else tuple(path)
+                self.effect(st, (a[0], tuple(a[1]) + ap), eff, line, depth + 1, weak)
             return
         if (av.own == "O" and eff != "end" and av.alias
                 and not (not path and eff in ("replace", "take"))):
@@ -2322,6 +2330,13 @@ class FnCheck:
                     break
         # effects
         for (k, path, eff) in sm["effects"]:
+            if path and path[0] == "#T0" and k < len(ops) and ops[k][0] == "v":
+                # (an argument that is no option, handed to an option
+                # parameter - wrapped in its `T` at the call: what is done to
+                # the payload is done to it, AGORA-877)
+                aty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
+                if aty is not None and aty[0] != "opt":
+                    path = tuple(path)[1:]
             if k < len(ops) and ops[k][0] == "v" and not (k in copied and not path):
                 # (a parameter the callee gives a new value on some paths
                 # only may go back holding what it held: `keeps`)
@@ -4565,7 +4580,19 @@ class FnCheck:
                 return NONE
             if pty is not None and pty[0] in VIEW_TYPES:
                 v = self.view_value(sub)
-                return AV("L", v.loans | av.loans, v.alias, frozenset()) if v.own == "L" else NONE
+                # (…the view inside a parameter - the slice an `in` option of
+                # a slice carries - is one the caller lent, as the parameter
+                # itself would be: what is done through it is done to the
+                # caller's argument, AGORA-877)
+                cur = st.vals.get(op[1]) if op[0] == "v" else None
+                if (cur is not None and cur.own == "P" and op[1] in self.pidx
+                        and self.fn.modes[self.pidx[op[1]]] != "sink"):
+                    vp = (op[1], (tuple(op[2]) + (tag,))[:PATH_MAX])
+                    vl = {self.loan(st, ("pl", id(rv), vp), vp, "view")}
+                    return AV("L", vl | (v.loans if v.own == "L" else set()), {vp}, frozenset())
+                if v.own == "L":
+                    return AV("L", v.loans | av.loans, v.alias, frozenset())
+                return NONE
             loans, alias = set(av.loans), set()
             for a in av.alias:
                 aty = self.ty_of_place(a)

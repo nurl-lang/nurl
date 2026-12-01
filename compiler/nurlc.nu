@@ -15915,11 +15915,22 @@ unsafe @ eng_byte s w i k → i {
     ? & & == ( av_own av ) OW_L != eff EF_END ! ownsnone {
         : i al ( av_alias av )
         : b all ! ( eng_alias_typed vid al )
+        // (an option made at a call around a lend - a callee's result
+        // handed to an option parameter, wrapped in its `T` - names the
+        // payload's value: inside its `T` is inside what it names,
+        // AGORA-877)
+        : ~ i apath path
+        ? & != path 0 == ( ep_first path ) ( ee_pay g_etn_T 0 ) {
+            : i vty ( fv_ty vid )
+            ? & != vty ET_NONE == ( et_kind vty ) EK_OPT { = apath ( ep_drop path 1 ) } {}
+        } {}
         : ~ i k 0
         ~ < k ( sq_len al ) {
             : i a ( sq_at al k )
             ? | all ( eng_alias_is_value vid a ) {
-                ( eng_effect st ( pl_make ( pl_var a ) ( ep_cat ( pl_path a ) path ) ) eff line + depth 1 )
+                : i aty ( eng_ty_of a )
+                : i ap ? & & != apath path != aty ET_NONE != ( et_kind aty ) EK_OPT apath path
+                ( eng_effect st ( pl_make ( pl_var a ) ( ep_cat ( pl_path a ) ap ) ) eff line + depth 1 )
             } {}
             = k + k 1
         }
@@ -16283,6 +16294,14 @@ unsafe @ eng_byte s w i k → i {
             ^ ( av_make own ( av_loans av ) ( sq_add 0 op ) held F )
         } {}
         ? ( et_is_view ty ) {
+            // (a view inside a parameter that holds nothing recorded - the
+            // slice an `in` option of a slice carries - is a view the caller
+            // lent, as the parameter itself would be: what is done through
+            // it is done to the caller's argument, AGORA-877)
+            ? & & == own OW_P == sub 0 != ( fp_mode ( fv_pidx vid ) ) PM_SINK {
+                ( el_key2 ktag ka )
+                ^ ( av_make OW_L ( sq_add 0 ( eng_loan st op LK_VIEW ) ) ( sq_add 0 op ) 0 F )
+            } {}
             : i v ( view_value sub )
             ( check_live st ( av_loans v ) 0 WK_PLACE op line )
             ^ v
@@ -20019,8 +20038,15 @@ unsafe @ eng_byte s w i k → i {
     ~ < e ne {
         : i t ( sm_at sm SM_EFFECTS e )
         : i ek ( tp_at t 3 0 )
-        : i epath ( tp_at t 3 1 )
+        : ~ i epath ( tp_at t 3 1 )
         : i eff ( tp_at t 3 2 )
+        // (an argument that is no option, handed to an option parameter -
+        // wrapped in its `T` at the call: what is done to the payload is
+        // done to it, AGORA-877)
+        ? & & & < ek n ( op_is_place ( wv_at ops ek ) ) != epath 0 == ( ep_first epath ) ( ee_pay g_etn_T 0 ) {
+            : i aty ( eng_ty_of ( wv_at ops ek ) )
+            ? & != aty ET_NONE != ( et_kind aty ) EK_OPT { = epath ( ep_drop epath 1 ) } {}
+        } {}
         ? & & < ek n ( op_is_place ( wv_at ops ek ) ) ! & ( sq_has copied ek ) == epath 0 {
             : i ok ( wv_at ops ek )
             // (a parameter the callee gives a new value on some paths only
@@ -22714,6 +22740,18 @@ unsafe @ eng_byte s w i k → i {
         } {}
         ? & != pty ET_NONE ( et_is_view pty ) {
             : i v ( view_value sub )
+            // (the view inside a parameter - the slice an `in` option of a
+            // slice carries - is one the caller lent, as the parameter
+            // itself would be: what is done through it is done to the
+            // caller's argument, AGORA-877)
+            ? & & ( op_is_place op ) == ( st_own st ( pl_var op ) ) OW_P >= ( fv_pidx ( pl_var op ) ) 0 {
+                ? != ( fp_mode ( fv_pidx ( pl_var op ) ) ) PM_SINK {
+                    : i vp ( pl_make ( pl_var op ) ( ep_take ( ep_child ( pl_path op ) tag ) PATH_MAX ) )
+                    ( el_key2 TG_PL at )
+                    : i vl ( sq_add 0 ( eng_loan st vp LK_VIEW ) )
+                    ^ ( av_make OW_L ? == ( av_own v ) OW_L ( sq_union vl ( av_loans v ) ) vl ( sq_add 0 vp ) 0 F )
+                } {}
+            } {}
             // (a copy of the view the matched value holds there: it needs
             // what it views, not the value it was copied out of - a field
             // path matched in place is read as a handle of that field)
