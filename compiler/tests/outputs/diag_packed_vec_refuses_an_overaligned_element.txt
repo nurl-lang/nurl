@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-stdlib/core/vec.nu:1006:5: error: 'vec_with_cap_packed' keeps its elements where only an alignment of 8 is guaranteed, and 'Lane' is aligned to 16 (it holds a SIMD vector): an access there could fault. Keep such elements in a Vec of the ordinary layout (vec_new, vec_with_cap), whose buffer has the alignment every heap block has.
+stdlib/core/vec.nu:1032:5: error: 'vec_with_cap_packed' keeps its elements where only an alignment of 8 is guaranteed, and 'Lane' is aligned to 16 (it holds a SIMD vector): an access there could fault. Keep such elements in a Vec of the ordinary layout (vec_new, vec_with_cap), whose buffer has the alignment every heap block has.
     ( mem_align_at_most [A] 8 `vec_with_cap_packed` )
     ^
 compiler/tests/diag_packed_vec_refuses_an_overaligned_element.nu:11:22: note: in 'vec_with_cap_packed [A = Lane]', instantiated here — the error may depend on these type arguments
