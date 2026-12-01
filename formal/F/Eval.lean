@@ -2,6 +2,7 @@ module
 
 public import A2.Semantics
 public import F.Expr
+public import F.Rhs
 
 @[expose] public section
 
@@ -37,9 +38,11 @@ The fragment, this cut: integer bindings, assignments, `if`, `while`,
 sequences, `panic`, and blocks, loops and exits (the translator's `break`,
 `continue` and early `^`: an exit drops the bindings of the scopes it
 leaves, as A2's `ExitAt` frames do), over the stores of a single thread with no shared
-block (`NoBlk`; every store this fragment makes is one). Calls, `Vec`s,
-structs and enums are the next cuts; the expressions already read `Vec` and
-slice lengths and enum tags.
+block (`NoBlk`; every store this fragment makes is one). A binding's value
+is a number, or a struct or an enum built from numbers (`F/Rhs.lean`: built,
+read by field, matched by value, a match on the other variant panicking as
+A2's does). Calls and `Vec`s are the next cuts; the expressions already
+read `Vec` and slice lengths and enum tags.
 -/
 
 namespace F
@@ -50,8 +53,8 @@ open A2
 inductive VStmt where
   | skip
   | seq (a b : VStmt)
-  | letv (x : Var) (e : VExpr) (body : VStmt)   -- `: x e` scoped over `body`
-  | assign (x : Var) (e : VExpr)                 -- `= x e`
+  | letv (x : Var) (r : VRhs) (body : VStmt)    -- `: x r` scoped over `body`
+  | assign (x : Var) (r : VRhs)                  -- `= x r`
   | ite (c : VExpr) (a b : VStmt)
   | while (c : VExpr) (body : VStmt)
   | panic
@@ -63,15 +66,15 @@ deriving DecidableEq, Repr
 
 /-- The point where a checked operator may panic, before the statement that
     computes it: a run either panics there or goes on. -/
-def guard (e : VExpr) (s : Stmt) : Stmt :=
-  if e.checks then .seq (.ite .any .panic .skip) s else s
+def guard (c : Bool) (s : Stmt) : Stmt :=
+  if c then .seq (.ite .any .panic .skip) s else s
 
 /-- **The erasure** of a statement: A2's statement, the ownership proof's. -/
 def VStmt.erase : VStmt → Stmt
   | .skip => .skip
   | .seq a b => .seq a.erase b.erase
-  | .letv x e b => guard e (.letv x (.expr e.erase) b.erase)
-  | .assign x e => guard e (.assign x (.expr e.erase))
+  | .letv x r b => guard r.checks (.letv x r.erase b.erase)
+  | .assign x r => guard r.checks (.assign x r.erase)
   | .ite c a b => .ite c.erase a.erase b.erase
   | .while c b => .while c.erase b.erase
   | .panic => .panic
@@ -88,12 +91,12 @@ inductive Outcome where
   | stuck
 
 /-- A slot the end of a scope or an assignment may drop with nothing to
-    free: a borrowed or moved one, or an owned number. -/
+    free: a borrowed or moved one, or an owned value built from numbers. -/
 def dropOK : Option Slot → Bool
   | some ⟨false, _⟩ => true
   | some ⟨true, none⟩ => true
-  | some ⟨true, some (.int _)⟩ => true
-  | _ => false
+  | some ⟨true, some v⟩ => Val.flat v
+  | none => false
 
 /-- The end of a scope of `x` around a run that ended with `o`: the binding
     goes, whichever way the run ended. -/
@@ -125,15 +128,16 @@ def run : Nat → Mem → VStmt → Outcome
     match run k m a with
     | .ok m1 => run k m1 b
     | o => o
-  | k + 1, m, .letv x e b =>
-    match m.st x, e.eval m with
-    | none, some (.error p) => .panic m p
-    | none, some (.ok n) => closeScope x (run k (m.set x ⟨false, some (.int n)⟩) b)
+  | k + 1, m, .letv x r b =>
+    match m.st x, r.eval m with
+    | none, some (.panic p) => .panic m p
+    | none, some (.ok v o m1) => closeScope x (run k (m1.set x ⟨o, some v⟩) b)
     | _, _ => .stuck
-  | _ + 1, m, .assign x e =>
-    match e.eval m with
-    | some (.error p) => .panic m p
-    | some (.ok n) => if dropOK (m.st x) then .ok (m.set x ⟨false, some (.int n)⟩) else .stuck
+  | _ + 1, m, .assign x r =>
+    match r.eval m with
+    | some (.panic p) => .panic m p
+    | some (.ok v o m1) =>
+      if (m.st x).isSome && dropOK (m1.st x) then .ok (m1.set x ⟨o, some v⟩) else .stuck
     | none => .stuck
   | k + 1, m, .ite c a b =>
     if c.checks then .stuck else
@@ -271,7 +275,7 @@ theorem dropOK_drop {a : Nat → Bool} {sl : Slot} (h : dropOK (some sl) = true)
   | true =>
     cases v with
     | none => exact .moved
-    | some v => cases v <;> simp [dropOK] at h; exact .owned .int
+    | some v => exact .owned (Val.flat_frees h)
 
 theorem dropOK_some {o : Option Slot} (h : dropOK o = true) : ∃ sl, o = some sl ∧ dropOK (some sl) = true := by
   cases o with
@@ -395,15 +399,15 @@ theorem Agrees.scope {P : Prog} {m : Mem} {s : Stmt} (x : Var) {o : Outcome} (h 
 
 /-- The panic point a guard puts before a statement: a run that does not
     panic there runs the statement. -/
-theorem guard_pre {P : Prog} {m : Mem} {s : Stmt} (e : VExpr) (hb : NoBlk m) :
-    NRun P m (guard e s) (.ok m s) := by
+theorem guard_pre {P : Prog} {m : Mem} {s : Stmt} (c : Bool) (hb : NoBlk m) :
+    NRun P m (guard c s) (.ok m s) := by
   unfold guard; split
   · exact .step (Step.seqL (Step.iteF (Eval.any (n := 0)))) hb (.single Step.seqSkip hb)
   · exact .refl
 
 /-- ... and a run that panics there ends with the store it had. -/
-theorem guard_panic {P : Prog} {m : Mem} {s : Stmt} {e : VExpr} (he : e.checks = true) (hb : NoBlk m) :
-    NRun P m (guard e s) (.panic m) := by
+theorem guard_panic {P : Prog} {m : Mem} {s : Stmt} {c : Bool} (he : c = true) (hb : NoBlk m) :
+    NRun P m (guard c s) (.panic m) := by
   simp only [guard, he, ite_true]
   exact .step (Step.seqL (Step.iteT (Eval.any (n := 1)) (by decide))) hb (.panic (Step.seqP Step.panic) hb)
 
@@ -453,37 +457,47 @@ theorem run_agree (P : Prog) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m →
     | exit m1 n => rw [hs] at ihs; exact Agrees.pre hl (ihs.seq _ (by simp))
     | fuel => trivial
     | stuck => trivial
-  | k + 1, m, .letv x e b, hb => by
+  | k + 1, m, .letv x r b, hb => by
     simp only [run, VStmt.erase]
     cases hx : m.st x with
     | some _ => trivial
     | none =>
-    cases he : e.eval m with
+    cases he : r.eval m with
     | none => trivial
-    | some r =>
-    cases r with
-    | error p => exact guard_panic (checks_of_panic he) hb
-    | ok n =>
-      have hb0 : NoBlk (m.set x ⟨false, some (.int n)⟩) := hb.set _ _
-      have hl : NRun P m (.letv x (.expr e.erase) b.erase)
-          (.ok (m.set x ⟨false, some (.int n)⟩) (.scope x b.erase)) :=
-        .single (Step.letv hx (EvalR.expr (VExpr.eval_sound he))) hb0
-      exact Agrees.pre ((guard_pre e hb).trans hl) ((run_agree P k _ b hb0).scope x hb0)
-  | k + 1, m, .assign x e, hb => by
+    | some rv =>
+    cases rv with
+    | panic p =>
+      rcases VRhs.eval_panic he with hc | hE
+      · exact guard_panic hc hb
+      · exact (guard_pre r.checks hb).trans (.panic (Step.letvP hE) hb)
+    | ok v o m1 =>
+      obtain ⟨hE, _, hbl⟩ := VRhs.eval_sound he
+      have hb1 : NoBlk m1 := fun k => by rw [hbl]; exact hb k
+      have hb0 : NoBlk (m1.set x ⟨o, some v⟩) := hb1.set _ _
+      have hl : NRun P m (.letv x r.erase b.erase) (.ok (m1.set x ⟨o, some v⟩) (.scope x b.erase)) :=
+        .single (Step.letv hx hE) hb0
+      exact Agrees.pre ((guard_pre r.checks hb).trans hl) ((run_agree P k _ b hb0).scope x hb0)
+  | k + 1, m, .assign x r, hb => by
     simp only [run, VStmt.erase]
-    cases he : e.eval m with
+    cases he : r.eval m with
     | none => trivial
-    | some r =>
-    cases r with
-    | error p => exact guard_panic (checks_of_panic he) hb
-    | ok n =>
-      by_cases hd : dropOK (m.st x) = true
+    | some rv =>
+    cases rv with
+    | panic p =>
+      rcases VRhs.eval_panic he with hc | hE
+      · exact guard_panic hc hb
+      · exact (guard_pre r.checks hb).trans (.panic (Step.assignP hE) hb)
+    | ok v o m1 =>
+      obtain ⟨hE, _, hbl⟩ := VRhs.eval_sound he
+      have hb1 : NoBlk m1 := fun k => by rw [hbl]; exact hb k
+      by_cases hd : ((m.st x).isSome && dropOK (m1.st x)) = true
       · simp only [hd, ite_true, Agrees]
-        obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
-        have hs : Step P m (.assign x (.expr e.erase))
-            (.ok ({ m with alloc := m.alloc }.set x ⟨false, some (.int n)⟩) .skip) :=
-          Step.assign (by rw [hsl]; rfl) (EvalR.expr (VExpr.eval_sound he)) hsl (dropOK_drop hd')
-        exact (guard_pre e hb).trans (.single hs (hb.set _ _))
+        simp only [Bool.and_eq_true] at hd
+        obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd.2
+        have hs : Step P m (.assign x r.erase)
+            (.ok ({ m1 with alloc := m1.alloc }.set x ⟨o, some v⟩) .skip) :=
+          Step.assign hd.1 hE hsl (dropOK_drop hd')
+        exact (guard_pre r.checks hb).trans (.single hs (hb1.set _ _))
       · simp [hd, Agrees]
   | k + 1, m, .ite c a b, hb => by
     simp only [run, VStmt.erase]

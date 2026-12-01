@@ -41,10 +41,10 @@ def k (n : Nat) : VExpr := .lit i64 n
     binding `0`: the sum `1 + … + bound`, with `op` for the sum's `+` and
     `cmp` for the loop's test. -/
 def sumTo (op : BinOp) (cmp : BinOp) (bound : Nat) : VStmt :=
-  .letv 1 (k 1)
+  .letv 1 (.expr (k 1))
     (.while (.bin cmp i64 (v 1) (k bound))
-      (.seq (.assign 0 (.bin op i64 (v 0) (v 1)))
-            (.assign 1 (.bin .add i64 (v 1) (k 1)))))
+      (.seq (.assign 0 (.expr (.bin op i64 (v 0) (v 1))))
+            (.assign 1 (.expr (.bin .add i64 (v 1) (k 1))))))
 
 example : (run 100 (store0 0) (sumTo .add .le 10)).read i64 0 = some 55 := by decide
 -- a mutated operator, a changed constant, a dropped loop round
@@ -52,12 +52,12 @@ example : (run 100 (store0 0) (sumTo .sub .le 10)).read i64 0 ≠ some 55 := by 
 example : (run 100 (store0 0) (sumTo .add .le 9)).read i64 0 ≠ some 55 := by decide
 example : (run 100 (store0 0) (sumTo .add .lt 10)).read i64 0 ≠ some 55 := by decide
 -- wrapping at the width: `0 - 1` is `2^64 - 1` as an `i64`'s bits
-example : (run 10 (store0 0) (.assign 0 (.bin .sub i64 (v 0) (k 1)))).read i64 0 =
+example : (run 10 (store0 0) (.assign 0 (.expr (.bin .sub i64 (v 0) (k 1))))).read i64 0 =
     some (2 ^ 64 - 1) := by decide
 
 /-- `? == d 0 { a } { b }` over the binding `0`. -/
 def pick (a b : Nat) : VStmt :=
-  .ite (.bin .eq i64 (v 0) (k 0)) (.assign 0 (k a)) (.assign 0 (k b))
+  .ite (.bin .eq i64 (v 0) (k 0)) (.assign 0 (.expr (k a))) (.assign 0 (.expr (k b)))
 
 example : (run 10 (store0 0) (pick 7 9)).read i64 0 = some 7 := by decide
 example : (run 10 (store0 3) (pick 7 9)).read i64 0 = some 9 := by decide
@@ -65,7 +65,7 @@ example : (run 10 (store0 3) (pick 7 9)).read i64 0 = some 9 := by decide
 example : (run 10 (store0 0) (pick 9 7)).read i64 0 ≠ some 7 := by decide
 
 /-- `: q / 7 d`: a division, a checked operator. -/
-def divBy : VStmt := .letv 1 (.bin .div i64 (k 7) (v 0)) (.assign 0 (v 1))
+def divBy : VStmt := .letv 1 (.expr (.bin .div i64 (k 7) (v 0))) (.assign 0 (.expr (v 1)))
 
 example : (run 10 (store0 2) divBy).read i64 0 = some 3 := by decide
 example : (run 10 (store0 0) divBy).panicOf = some .divZero := by decide
@@ -82,12 +82,12 @@ example : divBy.erase = .seq (.ite .any .panic .skip)
     summed, the odd ones skipped by a `continue`, and a `break` once `i`
     passes `stop`. -/
 def evens (stop : Nat) : VStmt :=
-  .block (.letv 1 (k 0)
+  .block (.letv 1 (.expr (k 0))
     (.loop (.ite (.bin .le i64 (v 1) (k 10))
-      (.block (.seq (.assign 1 (.bin .add i64 (v 1) (k 1)))
+      (.block (.seq (.assign 1 (.expr (.bin .add i64 (v 1) (k 1))))
                (.seq (.ite (.bin .gt i64 (v 1) (k stop)) (.exit 1) .skip)
                (.seq (.ite (.bin .eq i64 (.bin .band i64 (v 1) (k 1)) (k 1)) (.exit 0) .skip)
-                     (.assign 0 (.bin .add i64 (v 0) (v 1)))))))
+                     (.assign 0 (.expr (.bin .add i64 (v 0) (v 1))))))))
       (.exit 0))))
 
 example : (run 400 (store0 0) (evens 100)).read i64 0 = some 30 := by decide
@@ -96,8 +96,32 @@ example : (run 400 (store0 0) (evens 6)).read i64 0 = some 12 := by decide
 example : (run 400 (store0 0) (evens 100)).read i64 1 = none := by decide
 example : (run 400 (store0 0) (evens 6)).read i64 1 = none := by decide
 -- an exit through a scope (an early `^`): the scope's binding is dropped on the way
-example : (run 20 (store0 0) (.block (.letv 2 (k 5) (.seq (.assign 0 (v 2)) (.seq (.exit 0)
-    (.assign 0 (k 9))))))).read i64 0 = some 5 := by decide
+example : (run 20 (store0 0) (.block (.letv 2 (.expr (k 5)) (.seq (.assign 0 (.expr (v 2))) (.seq (.exit 0)
+    (.assign 0 (.expr (k 9)))))))).read i64 0 = some 5 := by decide
+
+/-- Structs and options of numbers: `: p { a b }` from two numbers, its
+    fields read back; an `Option i` built as `some x` (`inr`) and matched by
+    value. A match on the other variant panics. -/
+def structs : VStmt :=
+  .letv 1 (.expr (k 3)) (.letv 2 (.expr (k 4))
+    (.letv 3 (.pair 1 2)
+      (.letv 4 (.fst 3) (.letv 5 (.snd 3)
+        (.assign 0 (.expr (.bin .mul i64 (v 4) (v 5))))))))
+
+example : (run 30 (store0 0) structs).read i64 0 = some 12 := by decide
+
+/-- `some x` taken apart by a match: the `some` arm when `isSome`, else a
+    `none` default; `wrong` matches the other variant by value. -/
+def option (some_ wrong : Bool) : VStmt :=
+  .letv 1 (.expr (k 7))
+    (.letv 2 (if some_ then .inr .int 1 else .inl 1 .int)
+      (.ite (.isl 2)
+        (if wrong then .letv 3 (.taker 2) (.assign 0 (.expr (v 3))) else .assign 0 (.expr (k 0)))
+        (.letv 3 (.taker 2) (.assign 0 (.expr (.bin .add i64 (v 3) (k 1)))))))
+
+example : (run 30 (store0 0) (option true false)).read i64 0 = some 8 := by decide
+example : (run 30 (store0 0) (option false false)).read i64 0 = some 0 := by decide
+example : (run 30 (store0 0) (option false true)).panicOf = some .variant := by decide
 
 -- a run out of fuel says so, and never guesses
 example : (run 3 (store0 0) (sumTo .add .le 10)).read i64 0 = none := by decide

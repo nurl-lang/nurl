@@ -41,6 +41,7 @@ inductive Panic where
   | remOverflow  -- `remainder overflow`: signed `MIN % -1`
   | shiftRange   -- `shift amount out of range`
   | explicit     -- `( panic … )`
+  | variant      -- a match by value on the variant the value is not (A2's `takelP`, `takerP`)
 deriving DecidableEq, Repr
 
 /-- An integer type: its width in bits and whether it is signed (`i64` is

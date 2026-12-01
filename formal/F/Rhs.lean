@@ -1,0 +1,298 @@
+module
+
+public import A2.Semantics
+public import F.Expr
+
+@[expose] public section
+
+/-!
+# F — right-hand sides with values: structs and options (AGORA-1022)
+
+A binding's or an assignment's right-hand side in the value layer: an
+integer expression (`F/Expr.lean`), or a struct or an enum built from
+bindings, a field read, a payload taken by a match. These are A2's own
+right-hand sides (`A2.Rhs`): A2 already carries a struct's and an enum's
+values in its store (`Val.pair`, `Val.inl`, `Val.inr`), so the layer adds
+nothing to them but a deterministic choice of A2's rule, and the proof that
+it is one (`F.VRhs.eval_sound`).
+
+This cut covers values built from numbers by structs and enums (`Val.flat`):
+the trees that own no buffer and no share, so taking, copying and dropping
+them frees nothing. An `Option i` is A2's `sum int int` (`none` is `inl 0`).
+-/
+
+namespace F
+
+open A2
+
+/-- A value built from numbers by structs and enums: it owns no buffer, no
+    share and no code. -/
+def Val.flat : Val → Bool
+  | .int _ => true
+  | .pair v w => Val.flat v && Val.flat w
+  | .inl v => Val.flat v
+  | .inr v => Val.flat v
+  | _ => false
+
+theorem Val.flat_frees {a : Nat → Bool} : ∀ {v : Val}, Val.flat v = true → Frees a v a
+  | .int _, _ => .int
+  | .pair v w, h => by
+    simp only [Val.flat, Bool.and_eq_true] at h
+    exact .pair (Val.flat_frees h.1) (Val.flat_frees h.2)
+  | .inl v, h => .inl (Val.flat_frees (v := v) h)
+  | .inr v, h => .inr (Val.flat_frees (v := v) h)
+  | .node .., h => by simp [Val.flat] at h
+  | .href _, h => by simp [Val.flat] at h
+  | .view .., h => by simp [Val.flat] at h
+  | .pkg .., h => by simp [Val.flat] at h
+  | .arc .., h => by simp [Val.flat] at h
+  | .lk _, h => by simp [Val.flat] at h
+  | .cell _, h => by simp [Val.flat] at h
+
+theorem Val.flat_lend : ∀ {v : Val}, Val.flat v = true → lendOf v = v
+  | .int _, _ => rfl
+  | .pair v w, h => by
+    simp only [Val.flat, Bool.and_eq_true] at h
+    simp only [lendOf, Val.flat_lend h.1, Val.flat_lend h.2]
+  | .inl v, h => by simp only [lendOf, Val.flat_lend (v := v) h]
+  | .inr v, h => by simp only [lendOf, Val.flat_lend (v := v) h]
+  | .node .., h => by simp [Val.flat] at h
+  | .href _, h => by simp [Val.flat] at h
+  | .view .., h => by simp [Val.flat] at h
+  | .pkg .., h => by simp [Val.flat] at h
+  | .arc .., h => by simp [Val.flat] at h
+  | .lk _, h => by simp [Val.flat] at h
+  | .cell _, h => by simp [Val.flat] at h
+
+theorem Val.flat_noCell {k : Nat} : ∀ {v : Val}, Val.flat v = true → ¬ Sub (.cell k) v
+  | .int _, _, hs => by cases hs
+  | .pair v w, h, hs => by
+    simp only [Val.flat, Bool.and_eq_true] at h
+    cases hs with
+    | fst hs => exact Val.flat_noCell h.1 hs
+    | snd hs => exact Val.flat_noCell h.2 hs
+  | .inl v, h, hs => by cases hs with | inl hs => exact Val.flat_noCell (v := v) h hs
+  | .inr v, h, hs => by cases hs with | inr hs => exact Val.flat_noCell (v := v) h hs
+  | .node .., h, _ => by simp [Val.flat] at h
+  | .href _, h, _ => by simp [Val.flat] at h
+  | .view .., h, _ => by simp [Val.flat] at h
+  | .pkg .., h, _ => by simp [Val.flat] at h
+  | .arc .., h, _ => by simp [Val.flat] at h
+  | .lk _, h, _ => by simp [Val.flat] at h
+  | .cell _, h, _ => by simp [Val.flat] at h
+
+/-- A right-hand side with its values. -/
+inductive VRhs where
+  | expr (e : VExpr)            -- an integer expression
+  | var (y : Var)               -- an owner moves, anything else is copied
+  | pair (y z : Var)            -- a struct literal
+  | fst (y : Var)               -- a field read
+  | snd (y : Var)
+  | inl (y : Var) (b : Ty)      -- an enum's first variant (`none`: `inl` of a 0)
+  | inr (a : Ty) (y : Var)      -- its second (`some y`)
+  | takel (y : Var)             -- a match by value on the first variant: the other panics
+  | taker (y : Var)
+deriving DecidableEq, Repr
+
+def VRhs.erase : VRhs → Rhs
+  | .expr e => .expr e.erase
+  | .var y => .var y
+  | .pair y z => .pair y z
+  | .fst y => .fst y
+  | .snd y => .snd y
+  | .inl y b => .inl y b
+  | .inr a y => .inr a y
+  | .takel y => .takel y
+  | .taker y => .taker y
+
+/-- Does the right-hand side hold a checked operator? -/
+def VRhs.checks : VRhs → Bool
+  | .expr e => e.checks
+  | _ => false
+
+/-- What a right-hand side gives: a value, whether its binding owns it, and
+    the store after (a move empties its source); or a panic. -/
+inductive RVal where
+  | ok (v : Val) (o : Bool) (m : Mem)
+  | panic (p : Panic)
+
+/-- Handing a binding's value on (A2's `TakeVal`): an owner gives it up,
+    anything else is copied. -/
+def takeVal (m : Mem) (y : Var) : Option (Val × Mem) :=
+  match m.st y with
+  | some ⟨true, some v⟩ => if Val.flat v then some (v, m.set y ⟨true, none⟩) else none
+  | some ⟨false, some v⟩ => if Val.flat v then some (v, m) else none
+  | _ => none
+
+/-- A binding's flat value, whoever owns it. -/
+def flatAt (m : Mem) (y : Var) : Option (Bool × Val) :=
+  match m.st y with
+  | some ⟨o, some v⟩ => if Val.flat v then some (o, v) else none
+  | _ => none
+
+/-- **The right-hand side's evaluator.** -/
+def VRhs.eval (m : Mem) : VRhs → Option RVal
+  | .expr e => match e.eval m with
+    | some (.ok n) => some (.ok (.int n) false m)
+    | some (.error p) => some (.panic p)
+    | none => none
+  | .var y => match m.st y with
+    | some ⟨true, some v⟩ => if Val.flat v then some (.ok v true (m.set y ⟨true, none⟩)) else none
+    | some ⟨false, some v⟩ => if Val.flat v then some (.ok v false m) else none
+    | _ => none
+  | .pair y z => match takeVal m y with
+    | some (v, m1) => match takeVal m1 z with
+      | some (w, m2) => some (.ok (.pair v w) true m2)
+      | none => none
+    | none => none
+  | .fst y => match flatAt m y with
+    | some (_, .pair v _) => some (.ok v false m)
+    | _ => none
+  | .snd y => match flatAt m y with
+    | some (_, .pair _ w) => some (.ok w false m)
+    | _ => none
+  | .inl y _ => match takeVal m y with
+    | some (v, m1) => some (.ok (.inl v) true m1)
+    | none => none
+  | .inr _ y => match takeVal m y with
+    | some (v, m1) => some (.ok (.inr v) true m1)
+    | none => none
+  | .takel y => match flatAt m y with
+    | some (true, .inl v) => some (.ok v (Val.owns v) (m.set y ⟨true, none⟩))
+    | some (true, .inr _) => some (.panic .variant)
+    | _ => none
+  | .taker y => match flatAt m y with
+    | some (true, .inr v) => some (.ok v (Val.owns v) (m.set y ⟨true, none⟩))
+    | some (true, .inl _) => some (.panic .variant)
+    | _ => none
+
+theorem takeVal_sound {m : Mem} {y : Var} {v : Val} {m1 : Mem} (h : takeVal m y = some (v, m1)) :
+    TakeVal m y v m1 ∧ Val.flat v = true ∧ m1.blk = m.blk := by
+  unfold takeVal at h
+  split at h
+  · rename_i v' hy; split at h
+    · rename_i hf; cases h; exact ⟨.own hy, hf, rfl⟩
+    · cases h
+  · rename_i v' hy; split at h
+    · rename_i hf; cases h; exact ⟨.bor hy (fun _ => Val.flat_noCell hf), hf, rfl⟩
+    · cases h
+  · cases h
+
+theorem flatAt_sound {m : Mem} {y : Var} {o : Bool} {v : Val} (h : flatAt m y = some (o, v)) :
+    m.st y = some ⟨o, some v⟩ ∧ Val.flat v = true := by
+  unfold flatAt at h
+  split at h
+  · split at h
+    · rename_i hy hf; cases h; exact ⟨hy, hf⟩
+    · cases h
+  · cases h
+
+/-- **Soundness**: a value the evaluator gives is the one A2's `EvalR` gives
+    for the erased right-hand side, flat, with the store's blocks as they
+    were. -/
+theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
+    (h : r.eval m = some (.ok v o m')) : EvalR m r.erase (.ok v o m') ∧ Val.flat v = true ∧ m'.blk = m.blk := by
+  cases r with
+  | expr e =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i n he; cases h; exact ⟨.expr (VExpr.eval_sound he), rfl, rfl⟩
+    · cases h
+    · cases h
+  | var y =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i v' hy; split at h
+      · rename_i hf; cases h; exact ⟨.moveOwn hy, hf, rfl⟩
+      · cases h
+    · rename_i v' hy; split at h
+      · rename_i hf; cases h; exact ⟨.copy hy, hf, rfl⟩
+      · cases h
+    · cases h
+  | pair y z =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i v1 m1 h1; split at h
+      · rename_i w m2 h2; cases h
+        obtain ⟨t1, f1, b1⟩ := takeVal_sound h1
+        obtain ⟨t2, f2, b2⟩ := takeVal_sound h2
+        exact ⟨.pair t1 t2, by simp [Val.flat, f1, f2], b2.trans b1⟩
+      · cases h
+    · cases h
+  | fst y =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i o' v1 w hy; cases h
+      obtain ⟨hy', hf⟩ := flatAt_sound hy
+      simp only [Val.flat, Bool.and_eq_true] at hf
+      have := EvalR.fst (m := m) hy'
+      rw [Val.flat_lend hf.1] at this
+      exact ⟨this, hf.1, rfl⟩
+    · cases h
+  | snd y =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i o' v1 w hy; cases h
+      obtain ⟨hy', hf⟩ := flatAt_sound hy
+      simp only [Val.flat, Bool.and_eq_true] at hf
+      have := EvalR.snd (m := m) hy'
+      rw [Val.flat_lend hf.2] at this
+      exact ⟨this, hf.2, rfl⟩
+    · cases h
+  | inl y b =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i v1 m1 h1; cases h
+      obtain ⟨t1, f1, b1⟩ := takeVal_sound h1
+      exact ⟨.inl t1, f1, b1⟩
+    · cases h
+  | inr a y =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i v1 m1 h1; cases h
+      obtain ⟨t1, f1, b1⟩ := takeVal_sound h1
+      exact ⟨.inr t1, f1, b1⟩
+    · cases h
+  | takel y =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i v1 hy; cases h
+      obtain ⟨hy', hf⟩ := flatAt_sound hy
+      exact ⟨.takel hy', hf, rfl⟩
+    · cases h
+    · cases h
+  | taker y =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i v1 hy; cases h
+      obtain ⟨hy', hf⟩ := flatAt_sound hy
+      exact ⟨.taker hy', hf, rfl⟩
+    · cases h
+    · cases h
+
+/-- A right-hand side that panics holds a checked operator (its panic point
+    is the guard's, `F.guard`), or A2's `EvalR` panics there itself (a match
+    on the other variant). -/
+theorem VRhs.eval_panic {m : Mem} {r : VRhs} {p : Panic} (h : r.eval m = some (.panic p)) :
+    r.checks = true ∨ EvalR m r.erase .panic := by
+  cases r with
+  | expr e =>
+    left
+    simp only [VRhs.eval] at h; split at h
+    · cases h
+    · rename_i p' he
+      cases hc : e.checks
+      · exact absurd he (VExpr.eval_no_panic hc)
+      · simpa [VRhs.checks] using hc
+    · cases h
+  | takel y =>
+    right
+    simp only [VRhs.eval] at h; split at h
+    · cases h
+    · rename_i v1 hy; exact .takelP (flatAt_sound hy).1
+    · cases h
+  | taker y =>
+    right
+    simp only [VRhs.eval] at h; split at h
+    · cases h
+    · rename_i v1 hy; exact .takerP (flatAt_sound hy).1
+    · cases h
+  | var y => simp only [VRhs.eval] at h; split at h <;> (try split at h) <;> cases h
+  | pair y z => simp only [VRhs.eval] at h; split at h <;> (try split at h) <;> cases h
+  | fst y => simp only [VRhs.eval] at h; split at h <;> cases h
+  | snd y => simp only [VRhs.eval] at h; split at h <;> cases h
+  | inl y b => simp only [VRhs.eval] at h; split at h <;> cases h
+  | inr a y => simp only [VRhs.eval] at h; split at h <;> cases h
+
+end F
