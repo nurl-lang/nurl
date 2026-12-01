@@ -23714,6 +23714,22 @@ unsafe @ eng_byte s w i k → i {
             ( eng_err_named ln EG_NOCOPY ( nurl_str_cat3 `a closure hands its result to its caller as the caller's own, but on some path it hands back a value the body only borrows, and a ` ( llvm_to_nurl ( eng_str ( et_at g_f_ret ET_NAME ) ) ) ` cannot be copied` ) `` `` )
         } {}
     } {}
+    // (A `?` / `??` handed back under a `;` block that selects a local of
+    // this frame: the block runs after the result is made and may still
+    // read the local, so the local is not moved out - its arm is a lend,
+    // copied for the caller, and a value with no copy would be released
+    // twice: agora #186.)
+    ? & & & & & & whole != 0 ( sq_len ( st_defers st ) ) ( fx_has ov FX_JOIN_TEMP ) != g_f_ret ET_NONE ( et_owning g_f_ret ) ! ( et_copyable g_f_ret ) != before 0 {
+        : i bal ( av_alias before )
+        : ~ b loc F
+        : ~ i k 0
+        ~ & ! loc < k ( sq_len bal ) {
+            : i ba ( sq_at bal k )
+            ? & & == ( pl_path ba ) 0 == ( fv_kind ( pl_var ba ) ) VK_LOCAL == ( st_own st ( pl_var ba ) ) OW_O { = loc T } {}
+            = k + k 1
+        }
+        ? loc { ( eng_err_named ln EG_NOCOPY `the returned value: a borrowed value would have to be copied here, and it cannot be copied - a ';' block still reads the local it selects` `` `` ) } {}
+    } {}
     ? < g_fc_ret_sel 0 { = g_fc_ret_sel ( wv_new ) } {}
     ( wv_trunc g_fc_ret_sel 0 )
     : ~ i av ( eng_transfer st op ln TG_RET at 0 g_f_ret WK_RET 0 | TF_COPY_OK TF_RET -1 )

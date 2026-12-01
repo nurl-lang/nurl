@@ -5495,6 +5495,16 @@ class FnCheck:
                 # there, and one with no copy is released twice (agora #186)
                 self.err(ln, "a closure hands its result to its caller as the caller's own, but on some path "
                              "it hands back a value the body only borrows, which cannot be copied")
+            if (op is not None and op[0] == "v" and not op[2] and st.defers and op[1] in self.join_temps
+                    and self.fn.ret is not None and self.T.owning(self.fn.ret) and not self.T.copyable(self.fn.ret)):
+                # (a join handed back under a `;` block that selects a local:
+                # the block may still read it, so it is not moved out - its
+                # arm is a lend, copied, and this value has no copy: #186)
+                jav = st.vals.get(op[1])
+                if jav is not None and any(not a[1] and self.fn.vars[a[0]].kind == "local"
+                                           and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
+                                           for a in jav.alias):
+                    self.err(ln, "the returned value: a borrowed value would have to be copied here, and it cannot be copied")
             if op is not None:
                 before = st.vals.get(op[1]) if op[0] == "v" and not op[2] else None
                 av = self.transfer(st, op, ln, ("ret", id(s)), 0, self.fn.ret, "the returned value",
