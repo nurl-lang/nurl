@@ -1,9 +1,12 @@
 # The certificate bundle
 
-Status: **S1, S3, M4 and M5 of the certified-programs work** (AGORA-1019; M4,
+Status: **S1, S3, M4 and M5 of the certified-programs work, and M2's
+conditional certificates** (AGORA-1019; M4,
 the translator in NURL and threaded programs, AGORA-1020; the term checked
 by the kernel for the subset of numbers, buffers of numbers, views,
-closures, options and structs, AGORA-1029 steps 3 to 7; S3, what a program
+closures, options and structs, destructor frames, channels and threads,
+AGORA-1029 steps 3 to 11; M2, a certificate for a program with assumed
+functions, AGORA-1015, AGORA-1033; S3, what a program
 can do outside its memory, `N.cap`, AGORA-1013; M5, Phase D LLVM drop-path
 proofs `Drops.lean` and deterministic `B.bind` object binding, AGORA-1017;
 part of AGORA-1010; spec in the agora notes `spec.program-cert`, `.2`, `.3`).

@@ -6,9 +6,11 @@
 > calculus leaves out. Phases B–D are the statement the proof is working
 > towards, not one it has reached for every program nurlc accepts. B's
 > models of the library pieces it names are proven (B1–B9, B11, B12), C's verified
-> checker decides A1–A3 and certifies one program at a time (C13, C14:
-> `nurl --certify`, `docs/dev/CERTIFICATE.md`, with the translation from
-> nurlc's core IR a trusted step), and D is proven for the drop paths of the
+> checker decides A1–A3 and certifies one program at a time (C13, C14, and C15 conditionally, for a
+> program with assumed functions: `nurl --certify`, `docs/dev/CERTIFICATE.md`, with nurlc's core IR and
+> how it is read as the calculus a trusted step: the kernel builds the
+> term from it, `Cert.elab`, for every program in its subset, and
+> nurl-cert's translator is trusted only outside it), and D is proven for the drop paths of the
 > LLVM IR (D2–D4, below; values are not yet in it); the
 > README's phase table says what each covers. A certificate also states
 > which functions a run can enter (C16, `N.cap`, below).
@@ -732,8 +734,12 @@ the LLVM / C11 memory model rather than redefining it.
       a value again at the end.
     - **Panics.** A panic through a lock scope gives the value back
       (`Step.scopeLP`), as `RwLocked`'s guard drop does on the drop
-      journal. `locked_with` instead keeps the lock held, so its runs are
-      among the model's: other threads wait. A thread that would wait may
+      journal. So does the runtime since AGORA-1085: the lock a `locked_*`
+      operation or `mutex_with` holds is a journaled record whose drop lets
+      it go on the unwind, the value left as the code that panicked left
+      it. Where the payload can hold a handle whose copies are one state, a
+      panic before the operation's crossing check keeps the lock held, so
+      those runs are among the model's: other threads wait. A thread that would wait may
       also panic (`Step.waitPanic`), which covers a runtime that detects
       a self-deadlock and panics: `RwLocked` does, and so do `Locked` (a
       holder asking for the lock it holds in place) and `Mutex` (an
@@ -1849,8 +1855,10 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   (`scopeL_panic_gives_back`: `Step.scopeLP`'s release is the give-back
   whenever `x` still owns a `D`; for a typed frame `scopeL_typed_panic`,
   `A3.reach_scopeL_panic`), where nurlc's `locked_update`, which runs
-  `f` in place in the lock's memory, leaves the value there with the lock
-  held (the model releases the lock: A3.2's over-approximation, above). A
+  `f` in place in the lock's memory, leaves the value there and lets the
+  lock go on the unwind (AGORA-1085; before the crossing check, a payload
+  that can hold a handle whose copies are one state keeps it held: A3.2,
+  above). A
   body that moves the value out (to a `letd`, a call's `sink` parameter)
   hands it to an owner that runs its destructor, by the rules above.
   Agora #805 proves the binding's half for a typed frame: the run-time

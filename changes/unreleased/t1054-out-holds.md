@@ -1,7 +1,0 @@
-### Added
-
-- **A function or a closure that leaves a view in an `inout` parameter certifies (AGORA-1054, part 4)**: the translator and `C.Elab` now write A2's `Fn.outHolds`, which was always empty. Previously a function whose `inout` parameter was left holding a view of another parameter could not be stated, and the checker refused it.
-  - **Functions:** a function's `outHolds` come from its summary's `vholds` pairs (`h>k`: parameter `h` may be left holding a view in what `k` is), as `(h, k, .view)` where `h` is `inout` and `k` read only or `inout` (`__out_holds` in `packages/nurl-cert/src/tolean.nu`, `C.Elab.outHoldsOf`). A stub for a function the translation does not cover carries the same.
-  - **Closures:** a closure code's parameters were always read only. They now take their modes, and their `outHolds`, from the union over the closure type's codes (each code's type is its first literal's). The type's interfaces take the same, because A2's `Implements` asks a code's parameters to be its interface's (`__clo_unions`, `C.Elab.litTys` / `cuTab`).
-  - The verified checker checks each body against what it declares (`FnOK`). A wrong declaration is refused, never trusted.
-  - The hole probe `closure_handed_to_a_function_pushes_a_view_of_a_live_string_runs_clean` now certifies, with `Cert.elab`. `tools/ncore/elab/clo_param_left_holding_a_view.nu` is one more program the Elab parity sweep must match.

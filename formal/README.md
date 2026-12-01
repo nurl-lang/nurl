@@ -74,7 +74,7 @@ the implementation (B–D) follow once the rules have stopped moving.
 | **A2** | A1 plus structs and their fields, enum and option payloads, closures and trait objects (packages: code on an environment, called through an interface) with captures by handle and by name, panics with unwinding and `recover`, the drop journal — and **leak freedom**. Generics add nothing to the memory model (a template is instantiated before it is checked). | **done** — see below for what A2 does not model yet |
 | **A3** | A2 plus threads: `Send` / `Sync`, `Arc`, `Mutex`, `Locked`, `RwLocked` and its frozen read guards (`% Frozen`, `% NotSend`), `Atomic`, channels, library handles (`SendCheck`), closures and trait objects across threads, module globals (`make`), M:N fibers, foreign functions marked `sync`. Data-race freedom against the LLVM / C11 memory model. | **done** (`A3.claim_full`, `A3.claim_made_full`). A fiber is a thread of the model (the scheduler only picks which thread steps); a foreign function's `sync` is its author's claim, outside the proof (`CLAIM.md`). What each milestone leaves out (deadlock freedom, phase-D obligations on the runtime): [`A3/DESIGN.md`](A3/DESIGN.md), [`CLAIM.md`](CLAIM.md) |
 | **B** | The standard library's `unsafe` base proven to meet the semantic types it is given: `Vec`, `String`, `HashMap`, `Rc` and the cycle collector, `Arc`, channels. | **B1–B9, B11 and B12 done** (`B/`, on a block heap with provenance: ids never reused, `realloc` always a fresh id). **B1 `Vec`** (`B/Vec.lean`): `vec_push` with `__vec_grow_to` / `__vec_place` / `alloc_grow_cap`, `vec_get`, the in-bounds store, `vec_pop`, `vec_insert` / `vec_remove` with their shift loops, `vec_truncate`, `vec_swap`, `vec_reserve`, `vec_append`, `vec_free`. Every operation on a represented `Vec` succeeds, touches only its live block, keeps the representation, and changes the buffer as A1's `push` / `pushRealloc` does (`B.push_refines`). A borrowed view (`cap < 0`) reads the owner's cells, and its push detaches without writing or freeing the owner's block (`B.vpush_ok`). `__vec_release_from` drops exactly the released elements, in order, whatever their destructors do to the `Vec` (`B.releaseFrom_ok`, Agora #709). **B2 `String`** (`B/String.lean`): the NUL discipline over `Vec u`, kept by `_string_seal` and `string_push_bytes` on both paths, with the source bytes arriving whole from a block never written or freed (`B.pushBytes_ok`); `string_data` reads inside the live block (`B.data_ok`). **B3 `rcbox`** (`B/Rc.lean`, behind `Shared` and every library handle): the count is the handles held; the last release drops the value once and frees the block (`B.rcRelease_ok`). **B4 `HashMap`** (`B/Map.lean`): every slot index below `cap`; a probe's found slot holds the key and its insert slot is empty or a tombstone, so `map_set` never writes over an entry; the load factor leaves an empty slot, so the probe always answers (`B.set_probe_answers`); `__map_grow` moves every entry once (`B.grow_ok`); `__map_release` drops every entry once with the map honest at each destructor (`B.release_ok`, Agora #659). **B5 `Arc`** (`B/Arc.lean`): the value is dropped at the last strong release, the block freed at the last handle of either kind, and an upgrade succeeds exactly while the value lives (`B.arcDrop_ok`, `B.upgrade_ok`). The counts one atomic instruction at a time, any number of threads interleaved (`B/ArcSteps.lean`, AGORA-1065): a release that reads the count as 1 and then the weak word as exactly 1 (its bit "a `Weak` was made, ever" clear) is the only holder (`B.arc_sole`); no instruction of any operation touches a freed block (`B.arc_step_live`); at most one drop, by the last strong owner (`B.arc_drop_once`), and at most one free, exactly when the last holder goes (`B.arc_freed_iff`); with no operation in flight the strong count and the number in the weak word (the bit aside) are what the one-step model says (`B.arc_quiescent`: agreement at quiescent states, not a step-by-step refinement); the same for `rcbox`'s release (`B.rc_sole`, `B.rc_step_live`). Without that bit two loads cannot say it, in either order: the release it replaced frees a block under a live `Weak` (`B.old_two_loads_free_under_a_weak`), and the other order under a live strong handle (`B.no_bit_two_loads_free_under_a_strong`). **B6 `Channel`** (`B/Channel.lean`): the queue under the lock: over any run, the values the sends accepted are, in order, the ones received and then the ones still queued (dropped with the channel), each once; a refused send hands its value back to be dropped (`B.conservation`). **B7 the cycle collector's criterion** (`B/Cycle.lean`): after trial deletion, a white block has no outside handle and every handle on it is a white block's, so freeing the white blocks together leaves no handle into them (`B.collect_safe`); and the criterion is exact: the white blocks are the candidates that no chain of handles reaches from an outside handle or from a non-candidate (`B.white_iff`), so garbage whose ancestors are all candidates is white (`B.garbage_white`). The release with the destructors running (`B/CycleRelease.lean`, AGORA-1064): the counts are the handles again, the collector holds each garbage block until every value is dropped and takes each value once, and the program's code interleaves freely (it reads, clones, stores a clone, takes or replaces a value, upgrades a `Weak`, panics): no access reads a dropped value (`B.cr_access_live`), a block a handle or a `Weak` names is allocated (`B.cr_handle_live`, `B.cr_weak_live`), nothing reaches zero under the release (`B.cr_pinned`), one free, exactly when no holder is left (`B.cr_freed_iff`), and every value is dropped once, in the slot or in its taker's hands (`B.cr_values`). The candidates are enough (`B/CycleRoots.lean`, AGORA-1080): on a model of the mutator with the root buffer (a new handle, a handle cloned, moved into or out of a value, the two drops with `Rc_drop`'s filing test: the payload type can form a cycle and the block is not `DEAD`, and collections of some or all roots), every block that a handle names but no outside handle reaches is reached from a filed root or from a release in progress (`B.CcStep.inv`, `B.CcRun.inv`). With no release in progress every garbage block is reached from a filed root (`B.garbage_filed`), a collection of the whole buffer finds all of it white (`B.collect_frees_garbage`), and after it no garbage is left, as at context end (`B.collect_leaves_none`, `B.run_collect_leaves_none`); a collection keeps every live block live and leaves no release in progress (`B.collect_keeps_live`, `B.collect_quiet`). That the runtime's C takes exactly these steps, and its walks, are not checked. **B8 sizes** (`B/Size.lean`): `alloc_size` and `alloc_count_add` either panic or give the true product or sum, in `i64` range: a size never wraps (`B.allocSize_ok`); a push's or an append's growth, which checks nothing, cannot wrap either, its count being of memory that exists (`B.growTo_bytes_fit`, AGORA-1081), and `vec_reserve`'s refinement is over the checked model, its A2 form panicking where a check refuses (`B.vec_reserve_refines`). **B9 `Rc`** (`B/StdRc.lean`, `std/rc.nu`): with its `Weak` handles and the `rc_take` / `rc_restore` check-out: every operation through a held handle succeeds or panics, never reaching a freed block or reading an empty slot; a read, store or take panics exactly while the value is out; the last strong release drops the value exactly when it is there, and frees the block exactly when no `Weak` is left (`B.rcDrop_ok`, agora #795); the last `Weak` frees a block no strong handle names (`B.rcWeakDrop_ok`). With the collector's buffer beside it (`B/StdRcBuf.lean`, AGORA-1080): a buffered block is freed only when no strong handle, no `Weak` and no buffer entry is left; during a collection the last strong drop leaves the block to the collector, which frees it when it takes the entry off its buffer (`B.rcDropC_ok`, `B.rcWeakDropC_ok`, `B.ccUnbuffer_ok`, and `B.rcTakeB_ok`, `B.rcRestoreB_ok`, `B.rcUpgradeB_ok` with the buffer untouched). The strong handles hold one of `weak` together, given up after the value's drop; step by step, with that drop in the middle and a `Weak` the value holds on its own block released inside it (`B/StdRcSteps.lean`, AGORA-1064): the block is allocated throughout (`B.src_drop_live`), freed at most once and the value dropped at most once (`B.src_free_once`, `B.src_drop_once`). A packed `Vec` (elements in its control block) detaches the same way, never `realloc`ing an interior pointer (`B.packedPush_ok`). **B11 a caller's closure that panics part-way** (`B/Callback.lean`, `B/BTree.lean`, AGORA-1063): the library routines that call a comparator, a hash or a clone of the caller's while they move elements are run against any closure, which may panic at any call under a `recover`; at every call the container holds each of its elements exactly once, and its counts are right: `sort_by`'s insertion sort (`B.CB.insSort_perm`) and its merge of an appended tail, whose journaled record gives the unmerged right part back to the slots it left (`B.CB.merge_perm`); `__map_grow` / `__set_grow`, which install the new buffers only once every entry is in (`B.CB.grow_safe`); `map_clone_with`, whose slot is marked occupied only once its key and value are written (`B.CB.clone_ok`); and `btree_remove`, whose fix-ups keep a node's entries (`B.BT.fixup_flat`) and whose predecessor or successor leaves its subtree, by a descent that calls nothing, before it takes the found entry's slot (`B.BT.btreeRemove_safe`). **B12 layout and alignment** (`B/Layout.lean`, AGORA-1066): the cell models above have no addresses, so this one gives them theirs: the value behind an `h`-word header is at the header rounded up to its alignment: an alignment of at most 8 is enough for it to be the fixed `8 * h` the library used to add, whatever the header (`B.Layout.payloadOff_small`; an `Arc`'s 16-byte header also puts a 16-aligned value at 16), and an alignment above the header's size moves it to that alignment (`B.Layout.payloadOff_fixed_wrong`); on the 16-aligned blocks every storage place has, an access claims its type's alignment up to 16 and 16 above that, and that claim holds for a block's value (`B.Layout.payload_aligned`), every element of a buffer (`B.Layout.elem_aligned`) and every field inside either (`B.Layout.field_aligned`); the packed `Vec` layout's elements 24 bytes in meet it exactly for an alignment of at most 8 (`B.Layout.packed_aligned`, `B.Layout.packed_misaligned`), the condition `mem_align_at_most` checks. Every part of B the README names is covered; the runtime's C (`nurl_vec_drop`, the collector's walks, the atomics and locks across threads) is phase D's |
-| **C** | nurlc implements the rules: the compiler emits a certificate for each accepted program and a small verified checker validates it. | **C0 done** (`C/Check.lean`): the checker's first piece, executable functions over A1's calculus. `checkExpr` / `inferRhs` / `checkStmt` decide or compute `ExprT`, `RhsT` and `StmtT` for the straight-line statements (`skip`, `seq`, `letv`, `assign`, `push`, `free`, `frozen`), each proven sound, so a program they accept is memory-safe (`C.checked_memory_safe`); they run (`decide` accepts a push-then-free and refuses a view used after a realloc). **C1 done** (`C/Join.lean`): `ite` and `while`, with every context kept inside the program's variables (`Supported`), so a join is a comparison over that finite domain (`C.eq_of_agree`); `C.checkedS_memory_safe`. **C2 done** (`C/Sub.lean`): subsumption by certificate: a certificate (`Cert`) names the contexts each `sub` step used, as finite lists, and the checker decides `Weaker` (entry by entry, then `CtxWF`) over the domain (`C.weakerB_sound`, `C.checkedC_memory_safe`). **C3 done** (`C/Call.lean`): `CallT` decided (`C.callB_sound`). **C4 done** (`C/Prog.lean`): `FnOK` / `ProgOK` decided with one certificate per function, so for A1 the chain is complete: a program whose certificates the checker accepts never gets stuck (`C.checked_program_safe`). **C5** (`C/A2Expr.lean`): A2's `ExprT` decided (`C.checkExpr2_sound`), the first piece for A2. **C6** (`C/A2Rhs.lean`): A2's core right-hand sides (moves, copies, borrows, elements, views, `pop` / `remove`), with `NoPin` and `DtorSafe` decided over the finite domain (`C.inferRhs2_sound`). **C7** (`C/A2Stmt.lean`): A2's core statements (`skip`, `seq`, `letv`, `letcall`, `assign`, `unpair`, `ite`, `while`, `push`, `free`, `frozen`, `block`, `loop`) for any exits, `EndOK` decided (`C.checkStmt2_sound`). **C8** (`C/A2Data.lean`): struct and enum right-hand sides (`pair`, field and payload reads, `inl` / `inr`, `takel` / `taker`, `C.inferRhs2d_ok`). **C9** (`C/A2Call.lean`): A2's `CallT` decided, `NamesFree` and `CallDtorSafe` included (the region premise asked unconditionally, which is sound), and `checkA2`: the statement checker with data forms and calls (`C.checkA2_sound`). **C10** (`C/A2Panic.lean`): `CtxWF` and `NameWF` decided over the domain, and `panic` in the checker: with the context unchanged, or, as an arm of an `ite`, into the other arm's context, its premises decided (`C.panicToB_sound`). **C5–C11 done for A2** (`C/A2*.lean`): `checkA2` decides A2's `StmtT` for every statement form a function body holds, `exit` included (`checkX`, `C/A2Exit.lean`: the exits carried as obligations on the exits context, discharged at the blocks they leave; a branch that ends in an exit takes the other branch's end, `exitToB`) (`catchR` is a run-time form only, out of the checker's domain; `sub` is used by the joins: C7w, `C/A2Weaker.lean`, decides A2's `Weaker` (`C.weaker2B_sound`) and joins an `ite` whose arms end apart, a binding moved on one path only, and a loop whose round ends weaker than it began, owners rotated by assignment, in a proposed context both ends are checked to weaken to), each side condition by a decider proven sound over the finite domain (`EndOK`, `KeepOut`, `ThruOKR`/`ThruOK`/`ThruV`, `HeldOK`, `DSelf`, `DropFnOK` with the glue destructors, `¬ ThruFn` by a checked-closed set); `fnOK2B` decides `FnOK`, `progOK2B` `ProgOK` and `ProgCodes` (closure packages' `CodeOK` included), and `C.checked_program_safe2` gives A2's memory safety for a program the checker accepts. **C12 done for A3** (`C/A3Prog.lean`): A3 types programs with A2's rules; `SpawnOK` (spawned functions as a list), `DeclsOK`, `ProgGlobs` and `globsAt` are decided, and `C.checked_claim_made_full` gives A3's claim in full for a checked program. **C7d** (`C/Dedup.lean`, AGORA-988): the checkers keep dependency lists free of duplicates. A push or a call drops the ones it makes by one `sub` step (`EntryWeaker.dedup2` / `dedup1`, with well-formedness decided), and reads the context once into a table over the domain. Re-pushing a slice no longer triples a list every round (`C/DedupWitness.lean`). The glue alternative of `DtorParamsOK` (an enum's or a closure's glue taking its `sink` parameter apart) is decided too (`glueSelfB`). **C7t** (AGORA-1075): a call is decided on the context's tree. `C.callB2T` asks `C.callB2` its verdict on the tree's own reads and builds the context after the call on the tree (`C.callPostT`, which is `A2.callPost`: `C.callPostT_get`); the duplicates a call makes are dropped at its result and its arguments only (`C.settleT`); and a right-hand side whose typing leaves the context as it is (a borrow, an element or a part lent, a view: `A2.RhsT.keeps_ctx`) keeps the tree. Before, each of them read the context back into a table over every variable of the function, and a function of N calls cost the kernel about N^2.4. A push and a change through a borrow build their context on the tree as well (AGORA-1078: `C.pushBT`, `C.editBB`, `C.editBVB`, with `C.pushArgT`); their checks walk the tree for the variable they are about and pass over a subtree whose root set lacks it (`C.allNaming`: `C.dtorSafeT`, `C.heldOKB`), and a kill that ends nothing leaves the tree as it stands (`C.killT`, which is `A2.kill`: `C.killT_get`). nurlc's core IR translated to A2 (`packages/nurl-cert/src/tolean.nu`; first a Python prototype, AGORA-975) and decided by this checker: every translated hole probe agrees with nurlc on safety, and a construct the translation does not yet cover is reported, never guessed. **C13 done** (`C/Cert.lean`, AGORA-1019): the certificate of one program. `certOK2B` is the checker's whole verdict on a program and its entry, one boolean; `cert_safe`, `cert_leak_end` and `cert_leak_panic` give A2's `memory_safe`, `no_leak_end` and `no_leak_panic` for it. `packages/nurl-cert` (NURL; `nurl --certify`, `nurl verify`) writes a bundle whose `Claims.lean` states `M.safe` and `M.leak` about the program's own term, the verdict discharged by `decide +kernel` (the three standard axioms, checked by `#print axioms`); `docs/dev/CERTIFICATE.md` is the bundle's format. Every accepted program of `tools/ncore/certify/` is certified this way, every refused one gets no proved claim, and `verify` re-checks a bundle without nurlc (the tamper cases in `packages/nurl-cert/tests/nurl-cert_test.sh`). The translation is still a trusted step (the bundle's ledger says so; AGORA-1020). **C14 done** (`C/Cert3.lean`, AGORA-1020): a threaded program's certificate. `certOK3B` adds A3's conditions (the spawned functions, no module global) to `certOK2B`, and `cert3_safe`, `cert3_race` and `cert3_leak` give A3's claim on every interleaving from the entry. A closure literal takes the class its interface declares where it fits (`packClass`, `fitsB`), so a spawned closure is of class `send`. AGORA-1030: A2's `Expr.any` is a number the model does not track, any value (`Eval.any`). The translation writes every untracked number with it, so a certificate's model takes either arm of a condition on one (`C.ite_any_both`), and its claims cover every run whatever the program's numbers. AGORA-1029 (`C/Elab.lean`): `elabIR` builds the term from the core IR's words in the kernel, for the scalar subset so far, and the certificate of such a program also proves that its term is that one (`Cert.elab`), so nurl-cert's translator is not trusted for it. |
+| **C** | nurlc implements the rules: the compiler emits a certificate for each accepted program and a small verified checker validates it. | **C0 done** (`C/Check.lean`): the checker's first piece, executable functions over A1's calculus. `checkExpr` / `inferRhs` / `checkStmt` decide or compute `ExprT`, `RhsT` and `StmtT` for the straight-line statements (`skip`, `seq`, `letv`, `assign`, `push`, `free`, `frozen`), each proven sound, so a program they accept is memory-safe (`C.checked_memory_safe`); they run (`decide` accepts a push-then-free and refuses a view used after a realloc). **C1 done** (`C/Join.lean`): `ite` and `while`, with every context kept inside the program's variables (`Supported`), so a join is a comparison over that finite domain (`C.eq_of_agree`); `C.checkedS_memory_safe`. **C2 done** (`C/Sub.lean`): subsumption by certificate: a certificate (`Cert`) names the contexts each `sub` step used, as finite lists, and the checker decides `Weaker` (entry by entry, then `CtxWF`) over the domain (`C.weakerB_sound`, `C.checkedC_memory_safe`). **C3 done** (`C/Call.lean`): `CallT` decided (`C.callB_sound`). **C4 done** (`C/Prog.lean`): `FnOK` / `ProgOK` decided with one certificate per function, so for A1 the chain is complete: a program whose certificates the checker accepts never gets stuck (`C.checked_program_safe`). **C5** (`C/A2Expr.lean`): A2's `ExprT` decided (`C.checkExpr2_sound`), the first piece for A2. **C6** (`C/A2Rhs.lean`): A2's core right-hand sides (moves, copies, borrows, elements, views, `pop` / `remove`), with `NoPin` and `DtorSafe` decided over the finite domain (`C.inferRhs2_sound`). **C7** (`C/A2Stmt.lean`): A2's core statements (`skip`, `seq`, `letv`, `letcall`, `assign`, `unpair`, `ite`, `while`, `push`, `free`, `frozen`, `block`, `loop`) for any exits, `EndOK` decided (`C.checkStmt2_sound`). **C8** (`C/A2Data.lean`): struct and enum right-hand sides (`pair`, field and payload reads, `inl` / `inr`, `takel` / `taker`, `C.inferRhs2d_ok`). **C9** (`C/A2Call.lean`): A2's `CallT` decided, `NamesFree` and `CallDtorSafe` included (the region premise asked unconditionally, which is sound), and `checkA2`: the statement checker with data forms and calls (`C.checkA2_sound`). **C10** (`C/A2Panic.lean`): `CtxWF` and `NameWF` decided over the domain, and `panic` in the checker: with the context unchanged, or, as an arm of an `ite`, into the other arm's context, its premises decided (`C.panicToB_sound`). **C5–C11 done for A2** (`C/A2*.lean`): `checkA2` decides A2's `StmtT` for every statement form a function body holds, `exit` included (`checkX`, `C/A2Exit.lean`: the exits carried as obligations on the exits context, discharged at the blocks they leave; a branch that ends in an exit takes the other branch's end, `exitToB`) (`catchR` is a run-time form only, out of the checker's domain; `sub` is used by the joins: C7w, `C/A2Weaker.lean`, decides A2's `Weaker` (`C.weaker2B_sound`) and joins an `ite` whose arms end apart, a binding moved on one path only, and a loop whose round ends weaker than it began, owners rotated by assignment, in a proposed context both ends are checked to weaken to), each side condition by a decider proven sound over the finite domain (`EndOK`, `KeepOut`, `ThruOKR`/`ThruOK`/`ThruV`, `HeldOK`, `DSelf`, `DropFnOK` with the glue destructors, `¬ ThruFn` by a checked-closed set); `fnOK2B` decides `FnOK`, `progOK2B` `ProgOK` and `ProgCodes` (closure packages' `CodeOK` included), and `C.checked_program_safe2` gives A2's memory safety for a program the checker accepts. **C12 done for A3** (`C/A3Prog.lean`): A3 types programs with A2's rules; `SpawnOK` (spawned functions as a list), `DeclsOK`, `ProgGlobs` and `globsAt` are decided, and `C.checked_claim_made_full` gives A3's claim in full for a checked program. **C7d** (`C/Dedup.lean`, AGORA-988): the checkers keep dependency lists free of duplicates. A push or a call drops the ones it makes by one `sub` step (`EntryWeaker.dedup2` / `dedup1`, with well-formedness decided), and reads the context once into a table over the domain. Re-pushing a slice no longer triples a list every round (`C/DedupWitness.lean`). The glue alternative of `DtorParamsOK` (an enum's or a closure's glue taking its `sink` parameter apart) is decided too (`glueSelfB`). **C7t** (AGORA-1075): a call is decided on the context's tree. `C.callB2T` asks `C.callB2` its verdict on the tree's own reads and builds the context after the call on the tree (`C.callPostT`, which is `A2.callPost`: `C.callPostT_get`); the duplicates a call makes are dropped at its result and its arguments only (`C.settleT`); and a right-hand side whose typing leaves the context as it is (a borrow, an element or a part lent, a view: `A2.RhsT.keeps_ctx`) keeps the tree. Before, each of them read the context back into a table over every variable of the function, and a function of N calls cost the kernel about N^2.4. A push and a change through a borrow build their context on the tree as well (AGORA-1078: `C.pushBT`, `C.editBB`, `C.editBVB`, with `C.pushArgT`); their checks walk the tree for the variable they are about and pass over a subtree whose root set lacks it (`C.allNaming`: `C.dtorSafeT`, `C.heldOKB`), and a kill that ends nothing leaves the tree as it stands (`C.killT`, which is `A2.kill`: `C.killT_get`). nurlc's core IR translated to A2 (`packages/nurl-cert/src/tolean.nu`; first a Python prototype, AGORA-975) and decided by this checker: every translated hole probe agrees with nurlc on safety but one (a move out of an `inout` parameter that is then assigned again, AGORA-1103, which the coverage run below names), and a construct the translation does not yet cover is reported, never guessed. **C13 done** (`C/Cert.lean`, AGORA-1019): the certificate of one program. `certOK2B` is the checker's whole verdict on a program and its entry, one boolean; `cert_safe`, `cert_leak_end` and `cert_leak_panic` give A2's `memory_safe`, `no_leak_end` and `no_leak_panic` for it. `packages/nurl-cert` (NURL; `nurl --certify`, `nurl verify`) writes a bundle whose `Claims.lean` states `M.safe` and `M.leak` about the program's own term, the verdict discharged by `decide +kernel` (the three standard axioms, checked by `#print axioms`); `docs/dev/CERTIFICATE.md` is the bundle's format. Every accepted program of `tools/ncore/certify/` is certified this way, every refused one gets no proved claim, and `verify` re-checks a bundle without nurlc (the tamper cases in `packages/nurl-cert/tests/nurl-cert_test.sh`). The translation was a trusted step then, and still is for a bundle without `Elab.lean` (the bundle's ledger says so; AGORA-1020). **C14 done** (`C/Cert3.lean`, AGORA-1020): a threaded program's certificate. `certOK3B` adds A3's conditions (the spawned functions, no module global) to `certOK2B`, and `cert3_safe`, `cert3_race` and `cert3_leak` give A3's claim on every interleaving from the entry. A closure literal takes the class its interface declares where it fits (`packClass`, `fitsB`), so a spawned closure is of class `send`. AGORA-1030: A2's `Expr.any` is a number the model does not track, any value (`Eval.any`). The translation writes every untracked number with it, so a certificate's model takes either arm of a condition on one (`C.ite_any_both`), and its claims cover every run whatever the program's numbers. AGORA-1029 (`C/Elab.lean`): `elabIR` builds the term from the core IR's words in the kernel (numbers, buffers and views, closures, structs and options, destructor frames, channels; `C.Elab.elabIR3` for threads; `docs/dev/CERTIFICATE.md` lists the subset, which holds every certify program), and the certificate of such a program also proves that its term is that one (`Cert.elab`), so nurl-cert's translator is not trusted for it: its ledger names the core IR's words and each encoding of it instead. **C15** (`C/Complete.lean`, `C/Complete3.lean`, AGORA-1015, AGORA-1035): a conditional certificate, for a program whose translation leaves functions out. Each such function is a stub with its real signature, callees and `hasThru`; `C.certOK2BA` and `C.certOK3BA` decide the rest, and `C.cert_safe_cond`, `C.cert3_safe_cond` and their leak and race twins give the claims for every completion of the program (`C.Completes`) whose assumed functions are well-typed (`C.AssumedOK`, one ledger row each; `C.Elab.elabIRCond`, `C.Elab.elabIR3Cond` build its term). |
 | **D** | Code generation preserves the semantics: drop insertion, drop flags and the panic journal, by translation validation. | **D0–D4 done for the LLVM drop-path model (AGORA-1017).** **D0 / D0b / D0c / D0d / D1** run in pure NURL (`packages/nurl-cert/src/llvm_ir.nu`, `tv_core.nu`, `tv.nu`; `nurl-cert tv`, `nurl-cert tvir`, `tools/ncore/tv.sh`; no Python on the certification path): an LLVM IR reader, the core IR's binding, temporary and one-arm move protection, and a worklist over each function's blocks that computes the block invariants without enumerating paths (`joins_each_freeing_a_different_vec.nu`, 2^22 paths, in milliseconds) and fails closed: what it cannot read makes the function `unsupported`, with the reason. **D2** (`formal/D/Drops.lean`): single-path drop-flag model (`D.checkA`, `D.validated_safe`). **D3** (`formal/D/Path.lean`): the CFG model, D2's operations plus `lent`, `sink`, `dropForce`, `read`, `jpush`, `jforget` and `panicPt`, and `unreachable` blocks (`Block.isRet`); `D.checkCFG` checks the worklist's invariants in one pass over blocks and edges, and is proven sound for every path to a return (`D.checkCFG_sound`, `D.checkCFGs_sound`) and every finite run (`D.checkCFG_prefix_sound`, `D.checkCFGs_prefix_sound`). A block is stepped with its slots in a radix tree (AGORA-1082: `D.stepAbsT`, with the groups the slots carry as a bit set of each subtree, `D.grpsT`), which is the list's step (`D.stepBlockF_eq`; a block of fewer than 8 operations, or whose group numbers may pass 2^16, keeps the list, `D.stepBlockH`), so `D.checkCFGs` decides `D.checkCFG` (`D.checkCFGF_eq`) while a read or a write costs the kernel the slot number's bit length, where the list cost it the number of slots and an `off` of a group's last holder their square. An edge's subsumption keeps the pairing of the two states' groups as bit sets (AGORA-1098: `D.subAbsF`, `D.pairBits`), a pair one bit and the pairing's one-to-one test linear in its pairs, where the list cost it their square; it is `D.subAbs` (`D.subAbsF_eq`). **D4** (`formal/D/Tie.lean`): D3's operations related to A2's frame, scope-end and panic semantics, one operation at a time and not yet composed with a function's graph (AGORA-1072: the correspondence between a graph and its A2 body is the extractor's, trusted) (`FrameRel`, `frees_eq_clearIds`, `tie_dropSlot`, `tie_letv_new`, `tie_letv_unowned`, `tie_letv_move`, `tie_free`, `tie_sink_handover`, `tie_sink_jop`, `tie_assign_new`, `tie_exit_scopes`, `tie_panic_journal`, `tie_panic_accepted`, `tie_frame_end_no_leak`). **Certificate and `B.bind`**: `nurl-cert certify` saves `Program.ll`, and `Drops.lean` when Lean proves `Cert.drops_safe` (`decide +kernel`) for the extracted functions; it records per function `binary` (`proved-path-model`, `validated` or `unsupported`) and `binary_reason`, per M claim `binary_status` and `effective_status`, and the `llvm-path-extractor` ledger row. `nurl.sh --certify` and `nurl-cert verify --binary` bind `Program.ll` to the object (`hashes.object`, `build: { cc, flags, nurlc_flags }`, every host). `tools/ncore/tv/selftest.sh` seeds codegen mistakes, each caught and each refusal refuted in the kernel too (`D.refutesPre_no_witness`, `D.refutesRet_no_witness`, `D.refutesKeep_sound`: `nurl-cert tv --refute-lean`, AGORA-1056), and checks every positive control in Lean's kernel when `lean` and the built `formal/` library are there (a standalone run without them skips that check and says so; CI requires it with `NURL_TV_REQUIRE_LEAN=1`). |
 
 ## Layout
@@ -97,6 +97,8 @@ formal/
   C.lean, C/       phase C: the verified checker (C0–C4: A1, C5–C11: A2, C12: A3, end to end;
                    C13: a program's certificate claims, C/Cert.lean;
                    C14: a threaded program's, C/Cert3.lean;
+                   C15: a conditional certificate, a program with assumed functions,
+                   C/Complete.lean, C/Complete3.lean;
                    C16: which functions a program's runs can enter, N.cap, C/Caps.lean,
                    C/Caps3.lean, on A2/Reach.lean and A3/Reach.lean)
   B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`, B10: the library-boundary summary table `B/Summaries.lean` + generated `B/SUMMARIES.md`: 24 rows that hold a refinement to the A2 step (`B.Refines`, `B/Sim.lean`), 24 assumed; AGORA-1072; B11: a caller's closure that panics part-way, `B/Callback.lean` and `B/BTree.lean`; B12: payload offsets and access alignment, `B/Layout.lean`)
@@ -366,9 +368,9 @@ library's) by status, once each and by the source lines they span:
 conditionally: what is proved holds if its assumed functions follow their
 summaries), `refused` (the checker refuses the program), `open`
 (translated, but the program is not whole), `unsupported` (the translation
-does not cover it, for the reason in the last table), `error`. (The
-`conditional` column joins the tables below at their next regeneration,
-AGORA-1069; until then such functions are counted `proved`.) Generated by
+does not cover it, for the reason in the last table), `error` (certify
+stopped with no verdict, mostly where the LLVM drop validation of Phase D
+finds a mismatch with the code). Generated by
 `packages/nurl-cert/tests/coverage.sh certify all --readme`, not edited by
 hand.
 
@@ -377,32 +379,36 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 68 | 39 | 29 | 0 | 0 |
+| 77 | 44 | 33 | 0 | 0 |
 
-| own functions | proved | validated | refused | open | unsupported | error |
-|---|---:|---:|---:|---:|---:|---:|
-| by count (115) | 64 (55.7 %) | 0 (0.0 %) | 51 (44.3 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) |
-| by lines (628) | 374 (59.6 %) | 0 (0.0 %) | 254 (40.4 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) |
+| own functions | proved | validated | conditional | refused | open | unsupported | error |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| by count (128) | 70 (54.7 %) | 0 (0.0 %) | 0 (0.0 %) | 57 (44.5 %) | 0 (0.0 %) | 1 (0.8 %) | 0 (0.0 %) |
+| by lines (706) | 419 (59.3 %) | 0 (0.0 %) | 0 (0.0 %) | 285 (40.4 %) | 0 (0.0 %) | 2 (0.3 %) | 0 (0.0 %) |
+
+| functions | lines | why unsupported | e.g. |
+|---:|---:|---|---|
+| 1 | 2 | `operand vN/code` | `string_grown_by_a_field_of_a_moved_struct_refused.cert keep` |
 
 ### holes
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 4264 | 729 | 361 | 3159 | 15 |
+| 4332 | 788 | 319 | 2975 | 250 |
 
-| own functions | proved | validated | refused | open | unsupported | error |
-|---|---:|---:|---:|---:|---:|---:|
-| by count (13572) | 1190 (8.8 %) | 0 (0.0 %) | 786 (5.8 %) | 2814 (20.7 %) | 8758 (64.5 %) | 24 (0.2 %) |
-| by lines (64521) | 4837 (7.5 %) | 0 (0.0 %) | 3158 (4.9 %) | 10871 (16.8 %) | 45533 (70.6 %) | 122 (0.2 %) |
+| own functions | proved | validated | conditional | refused | open | unsupported | error |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| by count (13918) | 130 (0.9 %) | 0 (0.0 %) | 1152 (8.3 %) | 720 (5.2 %) | 2394 (17.2 %) | 9055 (65.1 %) | 467 (3.4 %) |
+| by lines (66680) | 824 (1.2 %) | 0 (0.0 %) | 4335 (6.5 %) | 2967 (4.4 %) | 9247 (13.9 %) | 47420 (71.1 %) | 1887 (2.8 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
 | 612 | 3322 | `type %Rc__Vec__u8: a raw string held in a struct field` | `box_of_a_drop_value_released_after_the_last_read_of_a_view_runs_clean.cert drop__H` |
-| 491 | 1672 | `a result owned or lent per call` | `arm_block_call_lend_returned.cert pick` |
+| 489 | 1654 | `a result owned or lent per call` | `arm_block_call_lend_returned.cert pick` |
 | 480 | 2636 | `type %W: a raw string held in a struct field` | `adv_index_panic_in_library.cert fill` |
-| 464 | 1017 | `a result aliasing parameter 0` | `arc_payload_clone_then_repointed_at_an_accessor_lend_below.cert vof` |
-| 422 | 3300 | `vec_at of a non-scalar element` | `alias_of_a_struct_field_handed_to_an_element_grower_view_through_the_path.cert top` |
-| 340 | 892 | `type %{ i64*, i64 }` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert slice_arm` |
+| 461 | 1009 | `a result aliasing parameter 0` | `arc_payload_clone_then_repointed_at_an_accessor_lend_below.cert vof` |
+| 421 | 3289 | `vec_at of a non-scalar element` | `alias_of_a_struct_field_handed_to_an_element_grower_view_through_the_path.cert top` |
+| 342 | 895 | `type %{ i64*, i64 }` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert slice_arm` |
 | 309 | 1058 | `a destructor value handed back` | `arc_temporary_handed_back_or_replaced_runs_clean.cert mk` |
 | 201 | 1660 | `an owner bound before its value` | `arm_assign_block_call_lend.cert main` |
 | 194 | 1522 | `type %Arc__App: a raw string held in a struct field` | `arc_payload_changed_by_a_closure_parameter_called_on_it_is_refused.cert apply` |
@@ -411,20 +417,20 @@ hand.
 | 144 | 746 | `a destructor value a call hands back` | `binding_moved_into_a_literal_whose_later_field_panics_is_dropped_runs_clean.cert flat` |
 | 140 | 1328 | `call of slice_at__u8, not in the program` | `adv_double_forwarder.cert main` |
 | 130 | 286 | `a result aliasing parameter 0 1` | `borrowing_option_bound_by_colon_grown_through_its_payload_while_its_source_is_viewed.cert pick` |
+| 129 | 791 | `a raw string held in a struct field` | `bare_view_of_a_loop_elements_storage_or_held_view_kept_while_the_container_grows_runs_clean.cert pick` |
 | 127 | 654 | `type %Tok` | `callee_handing_back_a_dup_of_a_bound_element_runs_clean.cert show` |
 | 125 | 521 | `a capture of type { i1, %String }` | `borrowing_slot_capture_lent_a_closure_local_runs_clean.cert __closure_1` |
-| 124 | 775 | `a raw string held in a struct field` | `bare_view_of_a_loop_elements_storage_or_held_view_kept_while_the_container_grows_runs_clean.cert pick` |
 | 120 | 698 | `a field as an argument (…)` | `another_value_of_the_receivers_type_taken_apart_in_its_destructor.cert drop__Holder` |
 | 117 | 444 | `the place vN/buf where a variable is needed` | `bound_closure_handed_back_reached_its_frame.cert drop__Res` |
 | 117 | 579 | `type %` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert block_arg` |
 | 106 | 409 | `a closure bound from another binding` | `block_ending_in_a_call_bound_run_by_the_caller.cert mk2` |
 | 104 | 247 | `a destructor value as a sink or inout parameter` | `bound_closure_handed_back_reached_its_frame.cert eat` |
-| 95 | 362 | `a result literal` | `block_join_tail_try_arm.cert getr` |
+| 91 | 354 | `a result literal` | `block_join_tail_try_arm.cert getr` |
 | 68 | 382 | `type %V: a raw string held in a struct field` | `arc_of_views_field_returned_in_an_option.cert answer` |
-| 63 | 309 | `a borrowed result of type %Vec__str` | `clone_of_a_vec_of_views_lent_by_a_call.cert mkv` |
-| 3321 | 19195 | 534 other reasons | |
+| 67 | 502 | `type %Rc__Vec__i64: a raw string held in a struct field` | `callee_reserves_an_rc_payload_of_its_option_parameter_inline.cert g` |
+| 3617 | 20915 | 560 other reasons | |
 
-204 of the 4468 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): aliased_and_underscore_named_structs_as_type_arguments_holding_an_rc_captured_by_a_thread, arc_of_a_library_handle_on_two_threads, arc_of_an_optional_rc_dropped_by_the_receiving_thread, arc_payload_bufreader_read_through_a_by_value_helper, arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, arcweak_of_an_arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, bare_variant_with_payload, borrowed_response_body_read_after_its_vec, box_ptr_field_copied, buffered_reader_state_built_by_hand, bytes_range_cc_past_its_vector, cast_int_to_string, chacha20_scalar_kernel_given_a_range_past_its_data, closure_handed_on_to_par_map_index_changing_its_capture_is_refused, closure_in_a_nested_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_literal_kept_in_an_arc_grows_its_env, closure_in_an_arc_captures_a_library_handle, closure_in_an_enum_payload_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_an_option_field_in_a_vec_in_an_arc_run_by_threads_is_refused and 184 more.
+204 of the 4536 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): aliased_and_underscore_named_structs_as_type_arguments_holding_an_rc_captured_by_a_thread, arc_of_a_library_handle_on_two_threads, arc_of_an_optional_rc_dropped_by_the_receiving_thread, arc_payload_bufreader_read_through_a_by_value_helper, arcweak_of_an_arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, bare_variant_with_payload, borrowed_response_body_read_after_its_vec, box_ptr_field_copied, buffered_reader_state_built_by_hand, bytes_range_cc_past_its_vector, cast_int_to_string, chacha20_scalar_kernel_given_a_range_past_its_data, closure_handed_on_to_par_map_index_changing_its_capture_is_refused, closure_in_an_arc_captures_a_library_handle, closure_in_an_enum_payload_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_nested_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_an_option_field_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_literal_kept_in_an_arc_grows_its_env and 184 more.
 
 ### examples
 
@@ -432,31 +438,26 @@ hand.
 |---:|---:|---:|---:|---:|
 | 65 | 7 | 0 | 58 | 0 |
 
-| own functions | proved | validated | refused | open | unsupported | error |
-|---|---:|---:|---:|---:|---:|---:|
-| by count (430) | 12 (2.8 %) | 0 (0.0 %) | 0 (0.0 %) | 85 (19.8 %) | 333 (77.4 %) | 0 (0.0 %) |
-| by lines (7721) | 80 (1.0 %) | 0 (0.0 %) | 0 (0.0 %) | 650 (8.4 %) | 6991 (90.5 %) | 0 (0.0 %) |
+| own functions | proved | validated | conditional | refused | open | unsupported | error |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| by count (430) | 4 (0.9 %) | 0 (0.0 %) | 8 (1.9 %) | 0 (0.0 %) | 87 (20.2 %) | 331 (77.0 %) | 0 (0.0 %) |
+| by lines (7721) | 58 (0.8 %) | 0 (0.0 %) | 22 (0.3 %) | 0 (0.0 %) | 666 (8.6 %) | 6975 (90.3 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
+| 71 | 1933 | `an unsafe function, vouched for by the program and not proved` | `audio_sparcles2.cert fade_frame` |
 | 58 | 1579 | `type %Json` | `claude_agent.cert one_string_schema` |
-| 32 | 348 | `type %Rc__HttpAppImpl: a raw string held in a struct field` | `h3_server.cert HttpApp_share` |
+| 32 | 348 | `type %HttpApp, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `h3_server.cert HttpApp_share` |
 | 15 | 399 | `type %Shared__TcpConnImpl: a raw string held in a struct field` | `distributed_map.cert run_worker` |
-| 14 | 132 | `type %Expr` | `calculator.cert eval` |
-| 13 | 425 | `type %i64*` | `audio_sparcles2.cert fade_frame` |
-| 12 | 91 | `a raw string held in a struct field` | `chaotic-showcase.cert ps_new` |
-| 9 | 170 | `closure type { i1 (…)*, i8* }: a raw string argument or result` | `dict_coder.cert make_eq` |
-| 9 | 781 | `type %RawBlock, with a destructor A2's translation does not see` | `audio_sparcles2.cert main` |
 | 8 | 183 | `type %Shared__TcpListenerImpl: a raw string held in a struct field` | `async_http_server.cert main` |
+| 7 | 89 | `closure type { i1 (…)*, i8* }: a raw string argument or result` | `dict_coder.cert make_eq` |
 | 6 | 110 | `call of env_arg, not in the program` | `cluster_rpc.cert main` |
-| 6 | 79 | `call of string_push_char, not in the program` | `dchannel.cert print_kv` |
-| 6 | 167 | `type %Shared__RegexImpl: a raw string held in a struct field` | `find.cert __closure_5` |
+| 5 | 73 | `call of string_push_int, not in the program` | `dchannel.cert print_kv` |
 | 5 | 129 | `closure type { i64 (…)*, i8* }: a raw string argument or result` | `dict_coder.cert make_hash` |
+| 5 | 64 | `type %Shared__RegexImpl: a raw string held in a struct field` | `find.cert __closure_5` |
 | 4 | 41 | `a result copying a view an argument holds` | `jira_manager.cert jira_err_name` |
 | 4 | 30 | `call of response_text, not in the program` | `async_http_server.cert health_handler` |
 | 4 | 73 | `type %Shared__SwimNodeImpl, with a destructor A2's translation does not see` | `swim.cert print_view` |
-| 4 | 56 | `type %Stack__f64, with a destructor A2's translation does not see` | `chaotic-aggressor.cert vm_run` |
-| 4 | 74 | `type %{ i64*, i64 }` | `enigma.cert x__P` |
 | 3 | 26 | `a result owned or lent per call` | `claude_agent.cert truncate_for_model` |
 | 3 | 28 | `an owner bound before its value` | `math_basic.cert pb` |
 | 3 | 93 | `call of parse_err_msg, not in the program` | `json_basic.cert show_err` |
@@ -464,91 +465,98 @@ hand.
 | 3 | 13 | `store to c` | `primordial.cert rand_next` |
 | 3 | 138 | `type %Shared__HpResult: a raw string held in a struct field` | `http_basic.cert main` |
 | 3 | 91 | `type %Shared__RouteImpl: a raw string held in a struct field` | `async_http_server.cert __closure_23` |
-| 99 | 1708 | 71 other reasons | |
+| 3 | 37 | `type %Shared__TransportImpl: a raw string held in a struct field` | `membership.cert send_msg` |
+| 3 | 32 | `type %{ i64*, i64 }` | `enigma.cert x__P` |
+| 2 | 4 | `a capture of type %Vec__String` | `find.cert __closure_3` |
+| 2 | 28 | `a closure inside a value (…)` | `mcp_echo_server.cert main` |
+| 2 | 44 | `call of eq_int, not in the program` | `dict_coder.cert __closure_7` |
+| 74 | 1363 | 58 other reasons | |
 
 ### tests
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 1138 | 205 | 24 | 896 | 13 |
+| 1153 | 212 | 21 | 888 | 32 |
 
-| own functions | proved | validated | refused | open | unsupported | error |
-|---|---:|---:|---:|---:|---:|---:|
-| by count (8597) | 788 (9.2 %) | 0 (0.0 %) | 74 (0.9 %) | 1590 (18.5 %) | 6092 (70.9 %) | 53 (0.6 %) |
-| by lines (102409) | 6829 (6.7 %) | 0 (0.0 %) | 557 (0.5 %) | 9372 (9.2 %) | 85398 (83.4 %) | 253 (0.2 %) |
+| own functions | proved | validated | conditional | refused | open | unsupported | error |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| by count (8720) | 137 (1.6 %) | 0 (0.0 %) | 675 (7.7 %) | 58 (0.7 %) | 1451 (16.6 %) | 6303 (72.3 %) | 96 (1.1 %) |
+| by lines (103378) | 1132 (1.1 %) | 0 (0.0 %) | 5927 (5.7 %) | 467 (0.5 %) | 8603 (8.3 %) | 86755 (83.9 %) | 494 (0.5 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
+| 670 | 12127 | `an unsafe function, vouched for by the program and not proved` | `allocator.cert main` |
 | 228 | 2986 | `type %Value` | `dst_flagship.cert val_is_null` |
-| 191 | 2089 | `type %Rc__HttpAppImpl: a raw string held in a struct field` | `dst_flagship.cert HttpApp_share` |
-| 185 | 1731 | `an owner bound before its value` | `agg_join_return_slots.cert pick_o` |
-| 175 | 4866 | `type %Json` | `anthropic_basic.cert main` |
-| 136 | 1068 | `a result owned or lent per call` | `agg_join_return_slots.cert pick_s` |
-| 112 | 1780 | `type %Arc__WalImpl: a raw string held in a struct field` | `dst_flagship.cert Wal_share` |
-| 111 | 2870 | `type %Shared__TcpListenerImpl: a raw string held in a struct field` | `async_http_server.cert run_async_http_test` |
-| 107 | 992 | `a closure inside a value (…)` | `closure_beside_view_stored_through_borrow.cert main` |
-| 104 | 1110 | `type %Arc__DbImpl: a raw string held in a struct field` | `dst_flagship.cert Db_share` |
-| 93 | 1105 | `type %Shared__AtomicCell: a raw string held in a struct field` | `atomic_basic.cert cas_inc` |
-| 91 | 1912 | `rvalue payload` | `aes_gcm_vectors.cert main` |
-| 87 | 1701 | `type %Shared__TcpConnImpl: a raw string held in a struct field` | `dst_flagship.cert line_reader` |
-| 83 | 2328 | `type %u8*` | `arm_join_verdict_drop.cert consumed` |
-| 74 | 918 | `a raw string held in a struct field` | `alias_field_names.cert fl__name` |
-| 72 | 848 | `store to c` | `arm_join_verdict_drop.cert drop__DH` |
-| 67 | 276 | `a destructor value handed back` | `arm_join_verdict_drop.cert open` |
-| 63 | 371 | `a closure parameter taken sink or inout` | `block_after_cond.cert __closure_1` |
-| 62 | 466 | `a destructor value a call hands back` | `arm_local_call_lend_ok.cert main` |
-| 60 | 934 | `type %Shared__ProcChildImpl: a raw string held in a struct field` | `async_http_server_tls.cert py_client_spawn` |
-| 57 | 776 | `raw text assigned from another binding` | `alias_join_nested.cert pick` |
-| 56 | 141 | `a result aliasing parameter 0` | `arm_local_call_lend_ok.cert gets` |
-| 56 | 482 | `type %E` | `call_answers_per_call_ok.cert pick_enum` |
-| 54 | 518 | `type %Locked__HttpClientImpl, with a destructor A2's translation does not see` | `dst_flagship.cert HttpClient_share` |
-| 53 | 393 | `a result copying a view an argument holds` | `assign_owned_rhs_shapes.cert pick` |
-| 52 | 739 | `type %{ i64*, i64 }` | `alias_field_names.cert fl__len` |
-| 3663 | 51998 | 847 other reasons | |
+| 191 | 2089 | `type %HttpApp, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert HttpApp_share` |
+| 180 | 1610 | `an owner bound before its value` | `agg_join_return_slots.cert pick_o` |
+| 169 | 4688 | `type %Json` | `anthropic_basic.cert main` |
+| 131 | 1039 | `a result owned or lent per call` | `agg_join_return_slots.cert pick_s` |
+| 104 | 1110 | `type %Db, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert Db_share` |
+| 102 | 2637 | `type %Shared__TcpListenerImpl: a raw string held in a struct field` | `async_http_server_tls.cert run_async_tls_test` |
+| 101 | 940 | `a closure inside a value (…)` | `closure_beside_view_stored_through_borrow.cert main` |
+| 94 | 1630 | `type %Store, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert Store_share` |
+| 91 | 1095 | `type %Shared__AtomicCell: a raw string held in a struct field` | `atomic_basic.cert cas_inc` |
+| 89 | 1857 | `rvalue payload` | `aes_gcm_vectors.cert main` |
+| 78 | 1390 | `type %Shared__TcpConnImpl: a raw string held in a struct field` | `dst_flagship.cert line_reader` |
+| 71 | 865 | `store to c` | `closure_body_outer_drops.cert drop__DH` |
+| 63 | 474 | `a destructor value a call hands back` | `arm_local_call_lend_ok.cert main` |
+| 63 | 264 | `a destructor value handed back` | `arm_local_call_lend_ok.cert mkw` |
+| 61 | 362 | `a closure parameter taken sink or inout` | `block_after_cond.cert __closure_1` |
+| 58 | 893 | `type %Shared__ProcChildImpl: a raw string held in a struct field` | `async_http_server_tls.cert py_client_spawn` |
+| 57 | 147 | `a result aliasing parameter 0` | `arm_local_call_lend_ok.cert gets` |
+| 54 | 736 | `raw text assigned from another binding` | `alias_join_nested.cert pick` |
+| 54 | 518 | `type %HttpClient, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert HttpClient_share` |
+| 52 | 364 | `type %E` | `call_answers_per_call_ok.cert pick_enum` |
+| 51 | 516 | `call of vec_with_cap__u8, not in the program` | `aead_in_place.cert fill` |
+| 50 | 374 | `a result copying a view an argument holds` | `assign_owned_rhs_shapes.cert pick` |
+| 49 | 278 | `call of panic, not in the program` | `call_temp_owner_panic.cert boom` |
+| 3392 | 45766 | 768 other reasons | |
 
-3 of the 1141 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
+3 of the 1156 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
 
 ### packages
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 49 | 1 | 0 | 45 | 3 |
+| 49 | 1 | 0 | 44 | 4 |
 
-| own functions | proved | validated | refused | open | unsupported | error |
-|---|---:|---:|---:|---:|---:|---:|
-| by count (17495) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 2711 (15.5 %) | 13669 (78.1 %) | 1114 (6.4 %) |
-| by lines (446684) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 103347 (23.1 %) | 327830 (73.4 %) | 15503 (3.5 %) |
+| own functions | proved | validated | conditional | refused | open | unsupported | error |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| by count (17568) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 1077 (6.1 %) | 15920 (90.6 %) | 570 (3.2 %) |
+| by lines (448873) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 12252 (2.7 %) | 431243 (96.1 %) | 5374 (1.2 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
-| 946 | 27864 | `type %Json` | `agora.cert _gh_s` |
-| 907 | 18730 | `type %Arc__GkMemImpl, with a destructor A2's translation does not see` | `anomaly.cert GkMem_share` |
-| 670 | 20200 | `type %Arc__GkInfo: a raw string held in a struct field` | `anomaly.cert GpuKit_share` |
-| 433 | 11213 | `call of slice_byte, not in the program` | `agora.cert _ag_tags_norm` |
-| 357 | 7352 | `rvalue payload` | `agora.cert __cli_detect_color__fp17` |
-| 342 | 8845 | `call of string_push_char, not in the program` | `agora.cert __cli_flag_names__fp17` |
-| 296 | 11994 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `anomaly.cert __gkc_lookup__fp36` |
-| 283 | 9045 | `type %Arc__GpuResImpl, with a destructor A2's translation does not see` | `anomaly.cert GpuRes_share` |
-| 270 | 8095 | `type %InterpImpl, holding a value of a destructor type (…)` | `nwasm.cert __ctx_take__fp15` |
-| 267 | 7375 | `type %u8*` | `anomaly.cert cuda_device_name` |
-| 244 | 7572 | `a result owned or lent per call` | `agora.cert ag_project_norm` |
-| 238 | 4370 | `type %Arc__GpuCtxImpl: a raw string held in a struct field` | `anomaly.cert GpuCtx_share` |
-| 226 | 2991 | `type %Value` | `nurldb.cert val_is_null` |
-| 207 | 4353 | `a field as an argument (…)` | `agora.cert http_client_header` |
-| 206 | 5596 | `type %AgStore, with a destructor A2's translation does not see` | `agora.cert _ag_conn` |
-| 199 | 5739 | `type %Shared__LockedImpl__ArimaModelImpl, with a destructor A2's translation does not see` | `anomaly.cert ArimaModel_share` |
-| 180 | 4757 | `type %Database, with a destructor A2's translation does not see` | `agora.cert ag_store_open` |
-| 154 | 6543 | `a raw string held in a struct field` | `anomaly.cert gpu_host_ptr` |
-| 148 | 3674 | `call of string_new, not in the program` | `agora.cert ag_caller_anon` |
-| 144 | 3761 | `type %Rc__HttpAppImpl: a raw string held in a struct field` | `agora.cert HttpApp_share` |
-| 133 | 2510 | `type %Rc__CliImpl: a raw string held in a struct field` | `agora.cert Cli_share` |
-| 120 | 5259 | `call of string_push_int, not in the program` | `agora.cert __ag_age__fp97` |
-| 116 | 1535 | `type %Arc__DbImpl: a raw string held in a struct field` | `nurldb.cert Db_share` |
-| 114 | 1733 | `store to c` | `agora.cert ag_wait_cap_set` |
-| 112 | 59 | `call of eq_string, not in the program` | `anomaly.cert __closure_19` |
-| 6357 | 136665 | 705 other reasons | |
+| 1762 | 42639 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp33, which runs before main: not translated yet` | `anomaly.cert Cli_share` |
+| 1716 | 36914 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp28, which runs before main: not translated yet` | `nurllama.cert gguf_type_name` |
+| 1712 | 42079 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp13, which runs before main: not translated yet` | `objdet.cert pb_empty` |
+| 1004 | 26326 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp22, which runs before main: not translated yet` | `map-anything.cert cuda_init` |
+| 961 | 25479 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp60, which runs before main: not translated yet` | `lingbot-map.cert hub_store_root` |
+| 892 | 22215 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp24, which runs before main: not translated yet` | `f5tts.cert __wav_err__fp12` |
+| 872 | 17055 | `not translated: the program is refused before its functions are: the global g_ag_flush_gate is set at start by __ag_flush_gate_blank__fp94, which runs before main: not translated yet` | `agora.cert Cli_share` |
+| 740 | 18725 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp21, which runs before main: not translated yet` | `whisper.cert __wav_err__fp11` |
+| 691 | 66600 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp30, which runs before main: not translated yet` | `yoloe-demo.cert pb_empty` |
+| 562 | 15095 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp86, which runs before main: not translated yet` | `embed.cert HttpApp_share` |
+| 409 | 12283 | `not translated: the program is refused before its functions are: the global g_bx_name is set at start by __bx_name_start__fp10, which runs before main: not translated yet` | `nurlbox.cert __bx_name_start__fp10` |
+| 209 | 10744 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
+| 207 | 4437 | `not translated: the program is refused before its functions are: the global g_reg_cfg is set at start by __reg_cfg_start__fp96, which runs before main: not translated yet` | `registry.cert HttpApp_share` |
+| 197 | 7766 | `an unsafe function, vouched for by the program and not proved` | `gguf.cert gguf_tensor_ptr` |
+| 181 | 3898 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp19, which runs before main: not translated yet` | `gpu.cert cuda_init` |
+| 166 | 3838 | `not translated: the program is refused before its functions are: the global g_mmd_ts is set at start by __mmds_no_set__fp95, which runs before main: not translated yet` | `mermaid-server.cert HttpApp_share` |
+| 162 | 5884 | `type %Json` | `arima.cert _ar_jarr` |
+| 151 | 3009 | `not translated: the program is refused before its functions are: the global g_pki_cfg is set at start by __pki_cfg_start__fp86, which runs before main: not translated yet` | `pki-server.cert HttpApp_share` |
+| 136 | 2412 | `type %InterpImpl, holding a value of a destructor type (…)` | `nwasm.cert __ctx_take__fp15` |
+| 114 | 1493 | `type %Value` | `nurldb.cert val_is_null` |
+| 109 | 1889 | `rvalue payload` | `arima.cert _ar_at` |
+| 100 | 3047 | `a result owned or lent per call` | `audio.cert __wav_err__fp11` |
+| 76 | 1508 | `call of slice_of_str, not in the program` | `audio.cert __wpush_tag__fp11` |
+| 74 | 1321 | `a field as an argument (…)` | `arima.cert __ar_loglik_ml__fp15` |
+| 66 | 1460 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp10, which runs before main: not translated yet` | `tokenizer.cert Tok_share` |
+| 2651 | 53127 | 431 other reasons | |
 
 Certified on Linux.
+
+A hole probe nurlc rejects has a memory claim proved (the model says something else than the code): owner_given_an_inout_parameter_by_name_read_after_the_parameter_is_replaced (M.safe, M.leak).
 <!-- coverage:end -->
 
 ## How it relates to the rest of the repository
