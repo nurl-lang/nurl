@@ -17374,6 +17374,24 @@ unsafe @ eng_byte s w i k → i {
             } {}
             = k + k 1
         }
+        // (…but one that lends only what the caller lent this function - no
+        // local, no part of one - is handed back lent on those runs, as the
+        // join handed back directly is: the function answers per call by
+        // the binding's flag, and nothing is copied (codegen's __rjp, D4c,
+        // AGORA-995). Not in a closure's body.)
+        ? & nopay ! ( ef_is_closure g_ec_f ) {
+            : ~ b callers != jl 0
+            = k 0
+            ~ & callers < k ( sq_len jl ) {
+                : i l ( sq_at jl k )
+                ? ( el_is_loan l ) {
+                    : i lv ( pl_var ( el_place l ) )
+                    ? | != ( fv_kind lv ) VK_PARAM < ( fv_pidx lv ) g_f_ncap { = callers F } {}
+                } {}
+                = k + k 1
+            }
+            ? callers { = nopay F } {}
+        } {}
         ? nopay { = av ( av_make OW_O 0 0 ( av_held av ) F ) } {}
     } {}
     ? & & & & & is_ret whole ( fx_has ovid FX_TAIL_TOOK ) != dest_ty ET_NONE ( et_owning dest_ty ) ! ( et_copyable dest_ty ) {
