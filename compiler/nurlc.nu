@@ -220,6 +220,7 @@ $ `stdlib/core/slice.nu`
 // `--engine` (in shadow); with the flag off every hook is one test of
 // g_core_on.
 : ~ i g_core_on 0  // 1: the walk builds the core IR (--emit-core)
+: ~ i g_core_vals 0  // 1: the IR carries values: constants, operators, scalar results bound (--emit-core=values, AGORA-1021)
 : ~ i g_prim_print 0  // 1 while core_print_prims prints the declared summaries (eng_prim)
 : ~ i g_core_live 0  // 1 while a function's IR is being built
 // The builder's tables, words each: one `( Vec i )` per CT_* number
@@ -833,6 +834,7 @@ $ `stdlib/core/slice.nu`
 : i CO_LINE 17  // line
 : i CO_NOP 18
 : i CO_DEFER 19  // … CO_END
+: i CO_VAL 20  // interned text: the values of the statement before it (`--emit-core=values`, AGORA-1021)
 // Rvalue words.
 : i RV_NONE 0
 : i RV_USE 1  // operand
@@ -11802,7 +11804,7 @@ inline @ core_pop → i {
 // with nothing to track when its type says so (a literal, a number); one
 // that left several consumed them without saying how — a computation of
 // numbers reads them (`scalar`), anything else is `opaque`.
-@ core_expr_exit i h0 i tt i acks0 → v {
+@ core_expr_exit i h0 i tt i acks0 s v → v {
     : i n - g_core_os_n h0
     // (A closure literal, a try and a slice literal are lowered by their
     // own hooks or not at all: one operand left is not their value.)
@@ -11817,7 +11819,16 @@ inline @ core_pop → i {
     : b sc & ! own_hook | ( core_ty_scalar ty ) == tt TT_STR
     ? <= n 0 {
         = g_core_os_n h0
-        ? sc { ( core_push 0 ) ^ } {}
+        ? sc {
+            // (values: a constant is a computation of no operands, bound,
+            // its value said - AGORA-1021)
+            ? != 0 g_core_vals {
+                : s kv ( __core_val_const v )
+                ? > ( nurl_str_len kv ) 0 { ( __core_val_bind ty g_core_os_n ( nurl_str_cat4 `const ` ty ` ` kv ) ) ^ } {}
+            } {}
+            ( core_push 0 )
+            ^
+        } {}
     } {}
     ? sc {
         // (…where the engine reads raw bodies, an address moved by a
@@ -11848,6 +11859,11 @@ inline @ core_pop → i {
             ( core_push ( core_op_var at ) )
             ^
         } {}
+        // (values: the computation is bound, its operator said)
+        ? & != 0 g_core_vals != 0 ( nurl_str_len ( __core_val_op tt ) ) {
+            ( __core_val_bind ty h0 ( nurl_str_cat3 ( __core_val_op tt ) ` ` ty ) )
+            ^
+        } {}
         ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( __core_w_ops h0 )
         ( core_push 0 )
         ^
@@ -11856,6 +11872,65 @@ inline @ core_pop → i {
     ( core_w CO_LET ) ( core_w t ) ( core_w RV_OPAQUE ) ( core_w tt ) ( __core_w_ops h0 )
     ( core_push ( core_op_var t ) )
     ( __core_gap ( nurl_str_cat `expr ` ( nurl_str_int tt ) ) )
+}
+
+// ── Values (`--emit-core=values`, AGORA-1021) ──────────────────────────
+// A computation of numbers is bound to a temporary of its type, `let t
+// scalar n ops`, and the line goes on ` :: <op> <type>`: the operator
+// (__core_val_op) and the result's type; the operands' types are their
+// variables'. A constant is `let t scalar 0 :: const <type> <value>`. The
+// words before `::` are the IR the ownership readers read: they skip what
+// follows. docs/dev/CORE_IR.md §9.
+
+// The operator a computation's first token names, or `` for one that is
+// not a value-level operator the table has (the value is then not said).
+@ __core_val_op i tt → s {
+    ? == tt TT_PLUS { ^ `add` } {}
+    ? == tt TT_MINUS { ^ `sub` } {}
+    ? == tt TT_STAR { ^ `mul` } {}
+    ? == tt TT_SLASH { ^ `div` } {}
+    ? == tt TT_PERCENT { ^ `rem` } {}
+    ? == tt TT_SHL { ^ `shl` } {}
+    ? == tt TT_SHR { ^ `shr` } {}
+    ? | == tt TT_AMP == tt TT_ANDAND { ^ `and` } {}
+    ? | == tt TT_PIPE == tt TT_OROR { ^ `or` } {}
+    ? == tt TT_CARETCARET { ^ `xor` } {}
+    ? == tt TT_EQEQ { ^ `eq` } {}
+    ? == tt TT_NE { ^ `ne` } {}
+    ? == tt TT_LT { ^ `lt` } {}
+    ? == tt TT_LE { ^ `le` } {}
+    ? == tt TT_GT { ^ `gt` } {}
+    ? == tt TT_GE { ^ `ge` } {}
+    ? == tt TT_BANG { ^ `not` } {}
+    ? == tt TT_HASH { ^ `conv` } {}
+    ^ ``
+}
+
+// The value an expression's LLVM operand is, when it is an integer
+// constant (a literal, or one codegen folded): its decimal text; `` else.
+@ __core_val_const s v → s {
+    : i n ( nurl_str_len v )
+    ? == n 0 { ^ `` } {}
+    ? ( seq v `true` ) { ^ `1` } {}
+    ? ( seq v `false` ) { ^ `0` } {}
+    : ~ i k 0
+    ? == ( nurl_str_get v 0 ) 45 { = k 1 } {}
+    ? >= k n { ^ `` } {}
+    ~ < k n {
+        : i c ( nurl_str_get v k )
+        ? | < c 48 > c 57 { ^ `` } {}
+        = k + k 1
+    }
+    ^ v
+}
+
+// The operands above `h0` are a computation of type `ty` whose values
+// `what` says: it is bound to a new temporary, which is its operand.
+@ __core_val_bind s ty i h0 s what → v {
+    : i t ( core_temp ty )
+    ( core_w CO_LET ) ( core_w t ) ( core_w RV_SCALAR ) ( __core_w_ops h0 )
+    ( core_w CO_VAL ) ( core_w ( __core_in what ) )
+    ( core_push ( core_op_var t ) )
 }
 
 // A statement begins on `line`.
@@ -12026,7 +12101,9 @@ inline @ core_pop → i {
     // raw memory may be an address into what it was read from: a temporary
     // of a pointer type - AGORA-877)
     : b peek & & & != 0 g_eng_rawwalk ! ind != 0 g_core_callee ( seq ( __core_str g_core_callee ) `nurl_peek` )
-    ? & ! peek ( core_ty_scalar ret_ty ) {
+    // (values: a call's number is bound too, so what it is can be named)
+    : b vbind & != 0 g_core_vals ! ( seq ret_ty `void` )
+    ? & & ! peek ! vbind ( core_ty_scalar ret_ty ) {
         ( core_w CO_EVAL )
         ? ind { ( core_w RV_CALLIND ) } { ( core_w RV_CALL ) ( core_w g_core_callee ) }
         ( __core_w_ops h0 )
@@ -27050,6 +27127,7 @@ unsafe @ __core_o s x → v {
     ? == op CO_CONTINUE { ( __core_o `continue` ) ^ + at 1 } {}
     ? == op CO_NOP { ( __core_o `nop` ) ^ + at 1 } {}
     ? == op CO_DEFER { ( __core_o `defer` ) ^ + at 1 } {}
+    ? == op CO_VAL { ( __core_o ` :: ` ) ( __core_o ( __core_str ( __ct_get CT_CODE + at 1 ) ) ) ^ + at 2 } {}
     ( __core_o `line ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) )
     ^ + at 2
 }
@@ -27081,6 +27159,8 @@ unsafe @ __core_o s x → v {
     : ~ i at 0
     ~ < at g_core_code_n {
         = at ( __core_o_stmt at )
+        // (a statement's values go on its own line: __core_val_bind)
+        ? & < at g_core_code_n == ( __ct_get CT_CODE at ) CO_VAL { = at ( __core_o_stmt at ) } {}
         ( __core_o `\n` )
     }
     ( __core_o `endfn\n` )
@@ -27316,7 +27396,7 @@ unsafe @ core_flush i syms → v {
     : i __ch0 g_core_os_n
     : i __ca0 g_core_acks
     : s v ( __gen_expr_level lex syms cg )
-    ? != 0 g_core_live { ( core_expr_exit __ch0 tt __ca0 ) } {}
+    ? != 0 g_core_live { ( core_expr_exit __ch0 tt __ca0 v ) } {}
     = g_nest_depth - g_nest_depth 1
     // A fresh slice is a literal, or a join or block of them: one a literal
     // inside a call or an aggregate literal marked (an argument, a field)
@@ -127507,6 +127587,7 @@ unsafe @ main → i {
         ? ( seq a `--stdin` ) { = stdin_source T = ai + ai 1 continue } {}
         ? ( seq a `--check` ) { = check_only T = ai + ai 1 continue } {}
         ? ( seq a `--emit-core` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = ai + ai 1 continue } {}
+        ? ( seq a `--emit-core=values` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_core_vals 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-trace` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 1 = ai + ai 1 continue } {}
         // (the engine decides beside the walk: the walk's own refusals
@@ -127621,6 +127702,11 @@ unsafe @ main → i {
     // report, each hashed): they go out as written on every platform, a
     // `\n` as one byte where Windows' C runtime would write two (AGORA-1031).
     ? | | != g_list_sources 0 != g_core_on 0 != g_unsafe_report 0 { ( nurl_stdio_binary ) } {}
+    // (the engine reads the IR's words itself, and the values' words are
+    // not among those it reads: the two are not run together)
+    ? & != 0 g_core_vals != 0 g_eng_on {
+        ( nurl_eprintln `nurlc: --emit-core=values does not run with the ownership engine (--engine…)` ) ^ 2
+    } {}
     ? & != 0 ( nurl_str_len g_coverage_notes ) == 0 ( nurl_str_len g_coverage_prefix ) {
         ( nurl_eprintln `nurlc: --coverage-notes requires --coverage=PREFIX` ) ^ 2
     } {}
