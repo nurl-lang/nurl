@@ -13,7 +13,8 @@
 //   and the device context; ( llm_close m ) is an optional early release.
 //
 // Weights stay QUANTISED on the device: a matvec whose weight type has
-// a device kernel (F32/F16/Q4_0/Q8_0/Q4_K/Q6_K) uploads the GGUF bytes
+// a device kernel (F32/F16/Q4_0/Q5_0/Q5_1/Q8_0/Q3_K/Q4_K/Q5_K/Q6_K/IQ4_NL/
+// IQ4_XS) uploads the GGUF bytes
 // verbatim and decodes each block inside the matmul, so a Q4_K model
 // needs ~7× less device memory than its f32 expansion (and the
 // memory-bound matvec reads ~7× fewer bytes). Any other type falls
@@ -446,7 +447,7 @@ $ `stdlib/core/slice.nu`
         }
         F → {}
     }
-    ^ | | | | | | | | == gt 0 == gt 1 == gt 2 == gt 6 == gt 7 == gt 8 == gt 12 == gt 13 == gt 14
+    ^ | | | | | | | | | | | == gt 0 == gt 1 == gt 2 == gt 6 == gt 7 == gt 8 == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
 }
 
 @ string_eq_raw String a s raw → b {

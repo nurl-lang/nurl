@@ -2,6 +2,29 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.27.0] — 2026-12-01
+
+Requires gguf 0.6.3 and gpu 0.17.10.
+
+### Added
+
+- **Q3_K, IQ4_NL and IQ4_XS weights run on the device.** Importance-matrix
+  quantisations put these beside the K-quants — unsloth's
+  Qwen3.8-27B-UD-Q4_K_XL has 91 IQ4_XS, 9 IQ4_NL and one Q3_K tensor — and
+  such a model did not load: "model is missing required llama tensors (or
+  dequant failed)", since gguf could not size IQ4_XS, and the host
+  fallback would have expanded the rest to f32 (≈ 32 GB for that model).
+  Each type now has a CUDA warp-per-row matvec and a portable one (the
+  CPU backend's) that decode blocks inside the matmul, so the weights stay
+  quantised on the device: the 27B model loads in 16.4 GB on an RTX 4090.
+  IQ4's non-linear codebook rides in two 64-bit constants, a nibble
+  picking its byte. `tests/quant_mv_test.sh` checks every type, at batch 1
+  and 5, on both kernel shapes and both backends, against gguf's host
+  dequant multiplied out in doubles (relative error ≤ 1.5e-6); on
+  unsloth's Qwen3.5-0.8B IQ4_NL and UD-Q4_K_XL files the device logits are
+  within 5e-7 of the span of the host-dequant path's, with the same top 5
+  and the same greedy text on CUDA and the CPU backend.
+
 ## [0.26.0] — 2026-11-11
 
 Requires NURL 0.91.0, gpu 0.17.8 and safetensor 0.6.2.

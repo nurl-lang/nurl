@@ -406,6 +406,13 @@ step "runtime"       bash -c "'$CLANG' -O2 $RT_LTO_FLAG $SAN_CFLAGS $CURL_CFLAGS
 # it builds), the runtime it needs is built here too and shipped, the
 # Linux twin of build.bat's runtime.mingw.o:
 # stdlib/runtime.<cksum of its --version line>.o.
+#
+# `-mcpu=baseline`: without a -target or -mcpu, `zig cc` compiles for the
+# CPU it runs on — unlike clang, whose default is the generic x86-64.
+# A runtime the release runner built that way carries the runner's
+# features (AVX-512 on today's cloud hosts) into every program a user
+# links, and those die with SIGILL on a CPU without them (v0.96.0's
+# nurllama on a Haswell-E: vpermi2q in nurl_fstat_into).
 printf '%s\n' "$CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS" > stdlib/runtime.cflags
 "$CLANG" --version 2>/dev/null | head -1 > stdlib/runtime.cc
 rm -f stdlib/runtime.[0-9]*.o
@@ -418,13 +425,27 @@ if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
     _zig_cc_id="$("$ZIG_RT" cc --version 2>/dev/null | head -1)"
     if [ "$_zig_cc_id" != "$(cat stdlib/runtime.cc)" ]; then
         _zig_rt="stdlib/runtime.$(printf '%s' "$_zig_cc_id" | cksum | cut -d' ' -f1).o"
-        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
+        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
         log "[info] runtime for $ZIG_RT ($_zig_cc_id): $_zig_rt"
+        # The gate for the -mcpu above: lowered, a generic x86-64 runtime
+        # has no ymm/zmm register at all (runtime.c asks for no wider
+        # target anywhere), while one built for an AVX2 or AVX-512 host
+        # has hundreds — the function attributes in the bitcode decide,
+        # not the CPU this lowering runs on.
+        if [ "$(uname -m)" = "x86_64" ]; then
+            cp "$_zig_rt" build/runtime-zig-gate.bc
+            step "runtime-zig-portable" "$ZIG_RT" cc -O2 -c build/runtime-zig-gate.bc -o build/runtime-zig-gate.o
+            if objdump -d --no-show-raw-insn build/runtime-zig-gate.o | grep -qE '%[yz]mm'; then
+                log "[runtime-zig-portable] $_zig_rt uses ymm/zmm registers: built for this host's CPU, not baseline x86-64"
+                fail "runtime-zig-portable"
+            fi
+            rm -f build/runtime-zig-gate.bc build/runtime-zig-gate.o
+        fi
     fi
 fi
 rm -f stdlib/runtime.zig.o stdlib/runtime.zig.ver
 if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
-    step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o stdlib/runtime.zig.o"
+    step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o stdlib/runtime.zig.o"
     "$ZIG_RT" version > stdlib/runtime.zig.ver
     log "[info] zig runtime: stdlib/runtime.zig.o (via $ZIG_RT, zig $(cat stdlib/runtime.zig.ver))"
 fi

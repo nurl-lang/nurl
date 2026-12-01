@@ -773,6 +773,187 @@ if (gid < rows) {
     ^ ( __lk_warp ( string_data o ) )
 }
 
+// ── IQ4_NL / IQ4_XS / Q3_K ──────────────────────────────────────────
+//
+// IQ4_NL and IQ4_XS index ggml's non-linear 4-bit codebook (kvalues_iq4nl:
+// -127 … 113, denser near zero). The sixteen int8 entries ride in two
+// 64-bit constants and a nibble picks its byte — no table in memory.
+@ __lk_iq4 s e → String {
+    : ~ String o ( string_from `(float)(signed char)((((` )
+    ( string_push_str o e ) ( string_push_str o `) & 8) ? 0x7159453526190D01ULL : 0xF6EADDCFBFAD9881ULL) >> (((` )
+    ( string_push_str o e ) ( string_push_str o `) & 7) * 8))` )
+    ^ o
+}
+
+// IQ4_NL: 18-byte blocks of 32 — f16 d, 16 nibble bytes in Q4_0's order
+// (low nibbles are elements 0..15). value = d·kv[q].
+@ __lk_iq4_nl_blk → String {
+    : ~ String o ( string_from `            long long bp = w0 + blk * 18;
+            float d = F16(LD16(W, bp));
+            long long xb = x0 + blk * 32;
+            for (int j = 0; j < 16; j++) {
+                int q = (int)LD(W, bp + 2 + j);
+                acc += d * ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `q & 15` ) ) )
+    ( string_push_str o ` * LD(x, xb + j);
+                acc += d * ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `q >> 4` ) ) )
+    ( string_push_str o ` * LD(x, xb + j + 16);
+            }` )
+    ^ o
+}
+
+// IQ4_XS: 136-byte super-block of 256 — f16 d, u16 of high scale bits, 4
+// bytes of low scale nibbles, 128 nibble bytes: eight IQ4_NL-shaped
+// sub-blocks of 32, sub-block ib under d·(scale − 32).
+@ __lk_iq4_xs_blk → String {
+    : ~ String o ( string_from `            long long bp = w0 + blk * 136;
+            float d = F16(LD16(W, bp));
+            int sh = (int)LD16(W, bp + 2);
+            long long xb = x0 + blk * 256;
+            for (int ib = 0; ib < 8; ib++) {
+                int ls = (((int)LD(W, bp + 4 + ib / 2) >> (4 * (ib & 1))) & 15) | (((sh >> (2 * ib)) & 3) << 4);
+                float dl = d * (float)(ls - 32);
+                for (int j = 0; j < 16; j++) {
+                    int q = (int)LD(W, bp + 8 + ib * 16 + j);
+                    acc += dl * ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `q & 15` ) ) )
+    ( string_push_str o ` * LD(x, xb + ib * 32 + j);
+                    acc += dl * ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `q >> 4` ) ) )
+    ( string_push_str o ` * LD(x, xb + ib * 32 + j + 16);
+                }
+            }` )
+    ^ o
+}
+
+// Q3_K: 110-byte super-block of 256 — 32 bytes of high-bit mask, 64 bytes
+// of 2-bit quants, 12 bytes packing sixteen 6-bit scales, f16 d. Element
+// 128·n + 32·j + k (k < 32) is bits 2j..2j+1 of quant byte 32·n + k, minus
+// 4 unless bit 4·n + j of mask byte k is set, under scale 8·n + 2·j + k/16;
+// scale `is` keeps its low nibble in byte is (is < 8) or the high nibble of
+// byte is − 8, and its top two bits at 2·(is/4) of byte 8 + is%4.
+@ __lk_q3_k_scale → s {
+    ^ `int is = 8 * n + 2 * j + (k >> 4);
+                    int lo = is < 8 ? ((int)LD(W, sc + is) & 15) : ((int)LD(W, sc + is - 8) >> 4);
+                    int hi = ((int)LD(W, sc + 8 + (is & 3)) >> (2 * (is >> 2))) & 3;`
+}
+
+@ __lk_q3_k_blk → String {
+    ^ ( __lk_cat3 `            long long bp = w0 + blk * 110;
+            long long sc = bp + 96;
+            float d = F16(LD16(W, bp + 108));
+            long long xb = x0 + blk * 256;
+            for (int n = 0; n < 2; n++) {
+                for (int j = 0; j < 4; j++) {
+                    for (int k = 0; k < 32; k++) {
+                    ` ( __lk_q3_k_scale ) `
+                    int q = ((int)LD(W, bp + 32 + 32 * n + k) >> (2 * j)) & 3;
+                    int m = ((int)LD(W, bp + k) >> (4 * n + j)) & 1;
+                    acc += d * (float)((lo | (hi << 4)) - 32) * (float)(m ? q : q - 4) * LD(x, xb + 128 * n + 32 * j + k);
+                    }
+                }
+            }` )
+}
+
+// One thread per (position, row): the portable form, and the CPU backend's.
+@ __lk_mv_blk_scalar i blk i bsz String body → String {
+    : ~ String o ( string_from `if (gid < rows * batch) {
+    long long b = gid / rows;
+    long long r = gid % rows;
+    long long x0 = xoff + b * cols;
+    long long nb = cols / ` )
+    ( string_push_int o blk )
+    ( string_push_str o `;
+    long long w0 = woff + r * nb * ` )
+    ( string_push_int o bsz )
+    ( string_push_str o `;
+    float acc = 0.0f;
+    for (long long blk = 0; blk < nb; blk++) {
+` )
+    ( string_push_str o ( string_data body ) )
+    ( string_push_str o `
+    }
+    ST(y, yoff + b * rows + r, acc);
+}` )
+    ^ o
+}
+
+// The warp forms. IQ4_NL: lanes 0..15 take one block's bytes, 16..31 the
+// next block's, as Q5_0's does. IQ4_XS and Q3_K: the warp walks the row's
+// super-blocks together, lane l reading byte l of every 32-byte run, so a
+// warp load is 32 contiguous bytes and the x load beside it 32 floats.
+@ __lk_mv_iq4_nl_w → String {
+    : ~ String o ( string_from `    long long nb = cols / 32;
+    long long w0 = woff + r * nb * 18;
+    for (long long blk = lane >> 4; blk < nb; blk += 2) {
+        long long bp = w0 + blk * 18;
+        int j = (int)(lane & 15);
+        float d = F16(LD16(W, bp));
+        int q = (int)LD(W, bp + 2 + j);
+        long long xs = x0 + blk * 32;
+        acc += d * ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `q & 15` ) ) )
+    ( string_push_str o ` * LD(x, xs + j);
+        acc += d * ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `q >> 4` ) ) )
+    ( string_push_str o ` * LD(x, xs + j + 16);
+    }` )
+    ^ ( __lk_warp ( string_data o ) )
+}
+
+// IQ4_XS, lane l: byte l + 32·p of the quants is sub-block 2·p + l/16,
+// element j = l % 16 (low nibble) and j + 16 (high).
+@ __lk_mv_iq4_xs_w → String {
+    : ~ String o ( string_from `    long long nb = cols / 256;
+    long long w0 = woff + r * nb * 136;
+    int h = (int)(lane >> 4);
+    int j = (int)(lane & 15);
+    for (long long blk = 0; blk < nb; blk++) {
+        long long bp = w0 + blk * 136;
+        float d = F16(LD16(W, bp));
+        int sh = (int)LD16(W, bp + 2);
+        long long xb = x0 + blk * 256;
+        for (int p = 0; p < 4; p++) {
+            int ib = 2 * p + h;
+            int ls = (((int)LD(W, bp + 4 + p) >> (4 * h)) & 15) | (((sh >> (2 * ib)) & 3) << 4);
+            float dl = d * (float)(ls - 32);
+            int q = (int)LD(W, bp + 8 + 32 * p + lane);
+            acc += dl * ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `q & 15` ) ) )
+    ( string_push_str o ` * LD(x, xb + ib * 32 + j);
+            acc += dl * ` )
+    ( string_push_str o ( string_data ( __lk_iq4 `q >> 4` ) ) )
+    ( string_push_str o ` * LD(x, xb + ib * 32 + j + 16);
+        }
+    }` )
+    ^ ( __lk_warp ( string_data o ) )
+}
+
+// Q3_K, lane k: mask byte k, quant bytes k and 32 + k — eight elements
+// from each quant byte, one per (n, j).
+@ __lk_mv_q3_k_w → String {
+    ^ ( __lk_warp ( string_data ( __lk_cat3 `    long long nb = cols / 256;
+    long long w0 = woff + r * nb * 110;
+    int k = (int)lane;
+    for (long long blk = 0; blk < nb; blk++) {
+        long long bp = w0 + blk * 110;
+        long long sc = bp + 96;
+        float d = F16(LD16(W, bp + 108));
+        int mk = (int)LD(W, bp + k);
+        long long xb = x0 + blk * 256;
+        for (int n = 0; n < 2; n++) {
+            int qb = (int)LD(W, bp + 32 + 32 * n + k);
+            for (int j = 0; j < 4; j++) {
+                    ` ( __lk_q3_k_scale ) `
+                int q = (qb >> (2 * j)) & 3;
+                int m = (mk >> (4 * n + j)) & 1;
+                acc += d * (float)((lo | (hi << 4)) - 32) * (float)(m ? q : q - 4) * LD(x, xb + 128 * n + 32 * j + k);
+            }
+        }
+    }` ) ) )
+}
+
 // ── EXL3 (exllamav3's trellis quantisation) ─────────────────────────
 //
 // An EXL3 linear (in k, out n) is W = diag(suh) · H · Ŵ · H · diag(svh): Ŵ
@@ -939,6 +1120,9 @@ if (gid < n) {
     ? == gt 6 { = which 6 } {}
     ? == gt 7 { = which 7 } {}
     ? == gt 13 { = which 8 } {}
+    ? == gt 11 { = which 9 } {}
+    ? == gt 20 { = which 10 } {}
+    ? == gt 23 { = which 11 } {}
     ? < which 0 { ^ F } {}
     : ~ GkCall c ( gk_call_new )
     ? == which 0 { ( gk_call_dev_in c `W` . w f ) } ? == which 5 { ( gk_call_half_in c `W` . w h ) } { ( gk_call_bytes_in c `W` . w q ) }
@@ -982,6 +1166,9 @@ if (gid < n) {
         ? == which 4 { ^ ( __lk_rec kit c `nl_mv_q6_k_w` ( string_data ( __lk_mv_q6_k_w ) ) wg 128 plan ) } {}
         ? == which 6 { ^ ( __lk_rec kit c `nl_mv_q5_0_w` ( string_data ( __lk_mv_q5_w F ) ) wg 128 plan ) } {}
         ? == which 7 { ^ ( __lk_rec kit c `nl_mv_q5_1_w` ( string_data ( __lk_mv_q5_w T ) ) wg 128 plan ) } {}
+        ? == which 9 { ^ ( __lk_rec kit c `nl_mv_q3_k_w` ( string_data ( __lk_mv_q3_k_w ) ) wg 128 plan ) } {}
+        ? == which 10 { ^ ( __lk_rec kit c `nl_mv_iq4_nl_w` ( string_data ( __lk_mv_iq4_nl_w ) ) wg 128 plan ) } {}
+        ? == which 11 { ^ ( __lk_rec kit c `nl_mv_iq4_xs_w` ( string_data ( __lk_mv_iq4_xs_w ) ) wg 128 plan ) } {}
         ^ ( __lk_rec kit c `nl_mv_q5_k_w` ( string_data ( __lk_mv_qk_warp T ) ) wg 128 plan )
     } {}
     ? == which 0 { ^ ( __lk_rec kit c `nl_mv_h` ( __lk_mv_h ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
@@ -997,6 +1184,9 @@ if (gid < n) {
     ? == which 4 { ^ ( __lk_rec kit c `nl_mv_q6_k_h` ( __lk_mv_q6_k_h ) grid 64 plan ) } {}
     ? == which 6 { ^ ( __lk_rec kit c `nl_mv_q5_0_h` ( __lk_mv_q5_0_h ) grid 64 plan ) } {}
     ? == which 7 { ^ ( __lk_rec kit c `nl_mv_q5_1_h` ( __lk_mv_q5_1_h ) grid 64 plan ) } {}
+    ? == which 9 { ^ ( __lk_rec kit c `nl_mv_q3_k` ( string_data ( __lk_mv_blk_scalar 256 110 ( __lk_q3_k_blk ) ) ) grid 64 plan ) } {}
+    ? == which 10 { ^ ( __lk_rec kit c `nl_mv_iq4_nl` ( string_data ( __lk_mv_blk_scalar 32 18 ( __lk_iq4_nl_blk ) ) ) grid 64 plan ) } {}
+    ? == which 11 { ^ ( __lk_rec kit c `nl_mv_iq4_xs` ( string_data ( __lk_mv_blk_scalar 256 136 ( __lk_iq4_xs_blk ) ) ) grid 64 plan ) } {}
     ^ ( __lk_rec kit c `nl_mv_q5_k_h` ( __lk_mv_q5_k_h ) grid 64 plan )
 }
 
