@@ -201,6 +201,7 @@ theorem assignC_typed {ξ : Exits} : StmtT P0 ξ KC2 [] (.assign 0 (.expr (.lit 
     funext v
     rcases v with _ | _ | v <;>
       simp [KC2, KC1, A2.setE, upd, A2.kill, killE, hits, intE, Ew, Entry.vdeps, Mode.ownSlot]
+  rw [Rhs.bindE_of_ne rfl] at h
   rw [he] at h
   exact h
 
@@ -299,6 +300,7 @@ theorem assignR_typed {ξ : Exits} : StmtT PR ξ KR1 [] (.assign 0 (.expr (.lit 
     funext v
     rcases v with _ | _ | v <;>
       simp [KR1, KR2, ctxR, A2.setE, upd, A2.kill, killE, hits, intE, R0, Ew, Entry.vdeps, Mode.ownSlot]
+  rw [Rhs.bindE_of_ne rfl] at h
   rw [he] at h
   exact h
 

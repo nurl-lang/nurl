@@ -786,7 +786,7 @@ def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List V
       match RT T F r with
       | some (E, T1) =>
         if decide (E.mode = .own → E.ty.holdsDtor = false) then
-          match checkXTc chk P RT C D (T1.set x (some E)) F s with
+          match checkXTc chk P RT C D (T1.set x (some (r.bindE x E))) F s with
           | some rs =>
             match oblUnderT x rs.E with
             | some E' =>
@@ -1106,9 +1106,9 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
               · rename_i TΔ' hstep
                 simp only [Option.some.injEq] at h; subst h
                 obtain ⟨hrt, hs1⟩ := hRT T F r E T1 hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr
-                have hset : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
-                have hs2 : Supported2 (T1.set x (some E)).get D := by
-                  rw [hset]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
+                have hset : (T1.set x (some (r.bindE x E))).get = setE T1.get x (r.bindE x E) := set_get_eq_upd
+                have hs2 : Supported2 (T1.set x (some (r.bindE x E))).get D := by
+                  rw [hset]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) (r.bindE x E)
                 obtain ⟨s0, e0, t0, tl0⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
                   hs2 (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
                 obtain ⟨heE', hokE'⟩ := oblUnderT_sound e0 hE'

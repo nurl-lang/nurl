@@ -142,6 +142,7 @@ theorem step_typed {ξ : Exits} {Γ : Ctx} (hc : LoopCtx Γ) (h5 : Γ 5 = none) 
     by_cases hv : v = 4
     · subst hv; simp [A2.setE, upd, hc.h4]; rfl
     · simp [A2.setE, upd, hv]
+  rw [Rhs.bindE_of_ne rfl] at hasg
   rw [he4] at hasg
   -- the round
   have hl := StmtT.letv (P := P) (ξ := ξ) (F := []) (x := 5) (E := intE) (Γ := Γ) (Γ1 := Γ)

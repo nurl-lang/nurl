@@ -1878,10 +1878,16 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
       ((callX fn).mode = .bor ∧ Er.mode = .bor) := by
     rw [hErm]; simp only [callX, callRes, resMode]; split <;> simp
   have hTasg : StmtT P ((ξ.under m.nv).under (m.nv + 1)) Γr F (.assign x (.var (m.nv + 1)))
-      (setE (kill .replace false x Γ2) x { Er with mode := (callX fn).mode }) :=
-    StmtT.assign (by simp [Γr, setE, upd_ne _ _ (Ne.symm hrx), h1x]) hxF hmodes hRhs
-      (by rw [hErt]; rfl) hxroot (by rw [hΓ2eq]; simp [setE, upd_ne _ _ (Ne.symm hrx), h1x])
-      (hfrr.noPin_fresh hi hx) (hfr2.dtorSafe (DtorSafe.of_fresh hi.wf hx _ _)) rfl
+      (setE (kill .replace false x Γ2) x { Er with mode := (callX fn).mode }) := by
+    -- (S2b: the result holds nothing rooted at its own slot: the move moves nothing)
+    have hb : (Rhs.var (m.nv + 1)).bindE x Er = Er := Rhs.bindE_of_not fun d hd he => by
+      have := hErv d (by simp [Entry.vdeps, hd]); rw [he, hΓr] at this; cases this
+    have ha : StmtT P ((ξ.under m.nv).under (m.nv + 1)) Γr F (.assign x (.var (m.nv + 1)))
+        (setE (kill .replace false x Γ2) x { (Rhs.var (m.nv + 1)).bindE x Er with mode := (callX fn).mode }) :=
+      StmtT.assign (by simp [Γr, setE, upd_ne _ _ (Ne.symm hrx), h1x]) hxF hmodes hRhs
+        (by rw [hErt]; rfl) hxroot (by rw [hΓ2eq]; simp [setE, upd_ne _ _ (Ne.symm hrx), h1x])
+        (hfrr.noPin_fresh hi hx) (hfr2.dtorSafe (DtorSafe.of_fresh hi.wf hx _ _)) rfl
+    rwa [hb] at ha
   let Ex1 : Entry := { Er with mode := (callX fn).mode }
   have hΔr : setE (kill .replace false x Γ2) x Ex1 = setE Γ2 x Ex1 := by rw [hroot2.kill_fresh hx]
   have hEx1 : Ex1 = Er := by
@@ -2239,10 +2245,17 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
       ((callX fn).mode = .bor ∧ Er.mode = .bor) := by
     rw [hErm]; simp only [callX, callRes, resMode]; split <;> simp
   have hTasg : StmtT P ((ξ.under m.nv).under (m.nv + 1)) Γr F (.assign x (.var (m.nv + 1)))
-      (setE (kill .replace false x Γ2) x { Er with mode := (callX fn).mode }) :=
-    StmtT.assign (by simp [Γr, setE, upd_ne _ _ (Ne.symm hrx), h1x]) hxF hmodes hRhs
-      (by rw [hErt]; rfl) hxroot (by rw [hΓ2eq]; simp [setE, upd_ne _ _ (Ne.symm hrx), h1x])
-      (hfrr.noPin_fresh hi hx) (hfr2.dtorSafe (DtorSafe.of_fresh hi.wf hx _ _)) rfl
+      (setE (kill .replace false x Γ2) x { Er with mode := (callX fn).mode }) := by
+    -- (S2b: the result holds nothing: the move moves nothing)
+    have hb : (Rhs.var (m.nv + 1)).bindE x Er = Er := Rhs.bindE_of_not fun d hd => by
+      have : d ∈ Er.vdeps := by simp [Entry.vdeps, hd]
+      rw [hErv0] at this; cases this
+    have ha : StmtT P ((ξ.under m.nv).under (m.nv + 1)) Γr F (.assign x (.var (m.nv + 1)))
+        (setE (kill .replace false x Γ2) x { (Rhs.var (m.nv + 1)).bindE x Er with mode := (callX fn).mode }) :=
+      StmtT.assign (by simp [Γr, setE, upd_ne _ _ (Ne.symm hrx), h1x]) hxF hmodes hRhs
+        (by rw [hErt]; rfl) hxroot (by rw [hΓ2eq]; simp [setE, upd_ne _ _ (Ne.symm hrx), h1x])
+        (hfrr.noPin_fresh hi hx) (hfr2.dtorSafe (DtorSafe.of_fresh hi.wf hx _ _)) rfl
+    rwa [hb] at ha
   let Ex1 : Entry := { Er with mode := (callX fn).mode }
   have hΔr : setE (kill .replace false x Γ2) x Ex1 = setE Γ2 x Ex1 := by rw [hroot2.kill_fresh hx]
   have hEx1 : Ex1 = Er := by

@@ -902,7 +902,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     obtain ⟨hn1, hE, _⟩ := hr.names hn
     have hx1 : Γ1 x = none := by
       have := (hr.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
-    exact (ih hks (NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h) hE)).exitScope x
+    exact (ih hks ((NameWF.setE (E := E) hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h) hE).bindE r)).exitScope x
   | @withElem _ Γ Γ1 Δ1 Δ F y x i k Ey E hks hx _ _ _ _ _ _ hr _ _ _ _ _ _ ihs ihp =>
     intro _ hn
     obtain ⟨hn1, hE, _⟩ := hr.names (hn.kill .replace false y)
@@ -953,7 +953,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
       (fun Ex h => by rw [hx1] at h; cases h) hE).kill _ _ _)).exitScope x
   | @unpair _ Γ Δ F y x z k E a b hks hy hl _ hty _ hx hz hxz _ _ _ _ _ _ _ _ _ ih =>
     intro _ hn
-    exact ((ih hks (hn.unpair hy hl (unpair_ne_int hty) hx hz hxz)).exitScope z).exitScope x
+    exact ((ih hks ((hn.unpair hy hl (unpair_ne_int hty) hx hz hxz).bindE2 hxz y)).exitScope z).exitScope x
   | @assign _ Γ Γ1 F x r Ex E hx _ hmodes hr hty hxd _ _ =>
     intro _ hn
     obtain ⟨hn1, hE, X, hk⟩ := hr.names hn
@@ -967,6 +967,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
       · exact h
       · exfalso; simp only at h
         rcases hmodes with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ <;> rw [h1] at h <;> cases h
+    refine NameWF.bindEM ?_ r
     refine hn1.replaced (fun Ex' h => ?_) (fun _ _ d hd _ h => ?_) (fun hl hni => ?_)
     · rw [hx1] at h; cases h
       exact ⟨by rw [ht1, hty], by rw [hm1]⟩
@@ -982,6 +983,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     obtain ⟨hn1, hD, hky⟩ := hpa.names hy hly htyy hn
     obtain ⟨Ex2, hx2, ht2, _⟩ := hky x Ex hx
     rw [hx1] at hx2; cases hx2
+    refine NameWF.pushE ?_ y Ey
     refine NameWF.setE (hn1.kill _ _ _) (fun Ex' h => ?_) (fun Ex' h hnm => Or.inl ?_) (fun hl hni => ?_)
     · simp only [A2.kill, hx1, Option.map_some, Option.some.injEq] at h; subst h
       exact ⟨by rw [killE_ty], by rw [killE_mode]⟩

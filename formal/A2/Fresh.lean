@@ -47,7 +47,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     obtain ⟨h1, hE, _⟩ := hr.freshOK h
     have hx1 : Γ1 x = none := by
       have := (hr.domMode).1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
-    exact FreshOK.exitScope (ih hks (h1.bind hx1 hE)) x
+    exact FreshOK.exitScope (ih hks ((h1.bind (E := E) hx1 hE).bindE r)) x
   | @withElem _ Γ Γ1 Δ1 Δ F y x i k Ey E hks hx _ _ _ _ _ _ hr _ _ _ _ _ _ ihs ihp =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hr.freshOK (h.kill .replace false y)
@@ -99,7 +99,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     have h2 := h1.bind (setE_none (kill_at_none hx _ _ _) hxy) (FreshE.of_fresh (compE_fresh E a))
     have h3 := h2.bind (setE_none (setE_none (kill_at_none hz _ _ _) hzy) (fun e => hxz e.symm))
       (FreshE.of_fresh (compE_fresh E b))
-    exact FreshOK.exitScope (FreshOK.exitScope (ih hks h3) z) x
+    exact FreshOK.exitScope (FreshOK.exitScope (ih hks (h3.bindE2 hxz y)) z) x
   | @assign _ Γ Γ1 F x r Ex E hx _ hmodes hr hty hxd _ _ =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hr.freshOK h
@@ -109,6 +109,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     have hkf : KeepsFrame Γ1 (A2.setE (A2.kill .replace false x Γ1) x { E with mode := Ex.mode }) :=
       (KeepsFrame.kill Γ1 _ _ _).trans (KeepsFrame.setE (fun Ek hEk hm => by
         show Ex.mode.frame; rw [← hkx Ek hEk]; exact hm))
+    refine FreshOK.bindEM ?_ r
     refine (h1.kill _ _ _).setE (fun hl hn hb hf => ?_) (fun Ek hEk hm => by
       show Ex.mode.frame; rw [← hkx Ek hEk]; exact hm)
     have hEb : E.mode = .bor := by
@@ -120,8 +121,9 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx hlx htx _ _ hy hly htyy _ hpa _ hx1 hl1 =>
     intro _ h
     obtain ⟨h1, _⟩ := hpa.freshOK hy h
-    exact h1.reset ((FreshLe.refl Γ1).trans (FreshLe.kill _ _ _ _)) (KeepsFrame.kill _ _ _ _)
-      hx1 rfl rfl rfl rfl rfl
+    have h2 : FreshOK (A2.setE (A2.kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D }) :=
+      h1.reset ((FreshLe.refl Γ1).trans (FreshLe.kill _ _ _ _)) (KeepsFrame.kill _ _ _ _) hx1 rfl rfl rfl rfl rfl
+    exact h2.pushE y Ey
   | @free _ Γ F x E t hx _ _ _ _ _ =>
     intro _ h
     exact (h.moved hx).1

@@ -1630,8 +1630,8 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
     intro h
     obtain ⟨hw1, hdom, _, hE⟩ := hr.wf h
     have hx1 : Γ1 x = none := by have := hdom x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
-    exact (ih (hw1.add hx1 hE (fun hd => absurd hd (by simp [hr.dtor_false.2]))
-      (fun ha => absurd ha (by simp [hr.dtor_false.1])) (fun hd => absurd hd (by simp [hr.dtor_false.2])))).exitScope
+    exact (ih ((hw1.add hx1 hE (fun hd => absurd hd (by simp [hr.dtor_false.2]))
+      (fun ha => absurd ha (by simp [hr.dtor_false.1])) (fun hd => absurd hd (by simp [hr.dtor_false.2]))).bindE r)).exitScope
       x hpx.2.2
   | @letcall _ Γ Γ1 Δ F x f args k E _ hx _ hc _ hpx _ _ ih =>
     intro h
@@ -1725,6 +1725,12 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       rcases hmodes with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> rw [h1, h2] <;> rfl
     have hsome : (A2.kill .replace false x Γ1 x).isSome := by rw [kill_dom, hdom, hx]; rfl
     obtain ⟨Ex1, hEx1⟩ := Option.isSome_iff_exists.mp hsome
+    -- S2b: an owner moved in holds what was rooted at its old owner as rooted at `x`
+    refine CtxWF.bindEM ?_ (fun hmo => by
+      rcases hmodes with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, h2⟩
+      · simp [h1, Mode.ownSlot]
+      · simp [h1, Mode.ownSlot]
+      · rw [hmo] at h2; cases h2) r
     refine (hw1.kill .replace false x).setE ⟨Ex1, hEx1, fun hro => ?_⟩ (fun hl hn r hr' => Or.inr ?_)
       (fun hd => absurd hd (by simp [hr.dtor_false.2])) (fun ha => absurd ha (by simp [hr.dtor_false.1]))
       (fun hd => absurd hd (by simp [hr.dtor_false.2]))
@@ -1779,6 +1785,8 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       rw [hx] at h0; cases h0
       rw [hm0]; rcases hcan with h' | ⟨b, h', _⟩ <;> rw [h'] <;> rfl
     have hnint : Ex1.ty ≠ .int := by rw [hty1, hty]; simp
+    -- S2b: a moved element's dependencies on `y` re-rooted at the container
+    refine CtxWF.pushE (E := { Ex1 with held := Ex1.held ++ ownHeld true t D }) ?_ hos y Ey
     refine (hw1.kill .realloc t.holdsView x).setE ⟨killE .realloc t.holdsView x Ex1,
       by simp [A2.kill, hx1], fun _ => hroot⟩ (fun hl' hn r hr => ?_) (fun hd _ _ d hdd hnm => ?_)
       (fun ha => hw1.arm x Ex1 hx1 ha) (fun hd => hw1.view x Ex1 hx1 hd)
@@ -1821,7 +1829,7 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       x hpx.2.2
   | catchR _ _ hM _ _ _ => exact fun _ => hM.wf
   | @unpair _ Γ Δ F y x z k E a b _ hy hl hm hty _ hx hz hxz _ _ _ _ _ hpz hpx _ _ ih =>
-    exact fun h => ((ih (h.unpair hy hl hm.ownSlot (unpair_ne_int hty) hx hz hxz)).exitScope z hpz.2.2).exitScope x hpx.2.2
+    exact fun h => ((ih ((h.unpair hy hl hm.ownSlot (unpair_ne_int hty) hx hz hxz).bindE2 hxz y)).exitScope z hpz.2.2).exitScope x hpx.2.2
   | sub hw _ ho _ =>
     intro _
     rcases ho with rfl | ho

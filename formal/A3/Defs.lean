@@ -951,6 +951,7 @@ theorem _root_.A2.StmtT.lockedSet {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {a b 
   have hset : A2.setE (A2.kill .replace false x Γbx) x { lockE t with mode := (lockE t).mode } = Γbx := by
     rw [huxx.kill]
     exact setE_self (upd_same _ _ _)
+  rw [Rhs.bindE_of_ne rfl] at hasg
   rw [hset] at hasg
   -- the lock's scope, then the box's
   have hwl := StmtT.withLock (ξ := ξ.under b) (P := P) (a := a) rfl hbx' hxF (show Γb a = some Ea by
@@ -1132,7 +1133,8 @@ theorem _root_.A2.StmtT.withLockField {P : Prog} {Γ Δs Δ : Ctx} {F : List Var
     (hx : Γ x = none) (hxF : x ∉ F) (hxl : x ≠ l) (hxw : x ≠ w) (hxy : x ≠ y)
     (hpin : NoPin Γ y) (hds : DtorSafe Γ .replace false y)
     (hb : StmtT P .none (A2.setE (A2.setE (A2.setE (A2.setE (A2.kill .replace false y Γ) y
-        { Ey with live := false, dtor := false }) l (outE (.lk t) .own)) w (compE Ey b)) x (lockE t)) F s Δs)
+        { Ey with live := false, dtor := false }) l (outE (.lk t) .own)) w ((Rhs.var y).bindE w (compE Ey b))) x
+        (lockE t)) F s Δs)
     (hend : EndOK Δs x) (hlive : ∃ E, Δs x = some E ∧ E.live = true) (hls : l ∉ s.vars) (_hys : y ∉ s.vars)
     (hput : StmtT P ((ξ.under l).under w) (exitScope x Δs) F (.assign y (.pair l w)) Δ)
     (hendw : EndOK Δ w) (hendl : EndOK (exitScope w Δ) l)
@@ -1145,7 +1147,9 @@ theorem _root_.A2.StmtT.withLockField {P : Prog} {Γ Δs Δ : Ctx} {F : List Var
     simp [compE, ownHeld, Ty.holdsView, htv, outE]
   refine StmtT.unpair (a := .lk t) (b := b) (by simp [Stmt.src, hs]) hy hly hcy (Or.inl hty) hyF hl hw hlw hlF hwF ?_
     hpin hds hendw hendl (fun h => by simp [Ty.holdsDtor] at h) (fun h => by rw [hbd] at h; cases h)
-  rw [hcl]
+  -- (S2b: the lock field holds nothing, so nothing is re-rooted at it)
+  rw [hcl, show (Rhs.var y).bindE l (outE (.lk t) .own) = outE (.lk t) .own from
+    Rhs.bindE_of_not (by simp [outE])]
   refine StmtT.seq rfl ?_ hput
   refine StmtT.withLock hs (by simp [A2.setE, A2.kill, upd_ne _ _ hxw, upd_ne _ _ hxl, upd_ne _ _ hxy, hx]) hxF
     (show _ = some (outE (.lk t) .own) by simp [A2.setE, upd_ne _ _ hlw]) rfl (Or.inl rfl) hb hend
@@ -1706,7 +1710,8 @@ theorem _root_.A2.StmtT.callcUp {P : Prog} {Γ Δ : Ctx} {F : List Var} {c c' x 
     (hcall : StmtT P (ξ.under c') (setE Γ c' { Ec with ty := .fn ms q', dtor := false, dbind := false }) F
       (.callc x c' j σ zs k) Δ) (hend : EndOK Δ c') :
     StmtT P ξ Γ F (.letv c' (.var c) (.callc x c' j σ zs k)) (exitScope c' Δ) :=
-  StmtT.letv hks hc' hc'F (RhsT.copyUp hc hl hm hty hle) hcall hend
+  StmtT.letv hks hc' hc'F (RhsT.copyUp hc hl hm hty hle)
+    (by rw [Rhs.bindE_var_not (by simp [hm])]; exact hcall) hend
 
 /-- **h342's fix through an interface declared at `any`**: the Sync handler an
     `Arc` keeps, lent by `arc_get` (`g`), copied as an `any` closure (`g'`) and

@@ -316,6 +316,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
       (by simp) (by simp [K2a, A2.setE]) rfl rfl (by decide) PushArg.int (by simp [roots])
       (by simp [K2a, K2, A2.setE, upd]) rfl (DtorSafe.of_none (fun v E h => (hK2a v E h).2.1) _ _ _)
       (fun h => by simp [Esrc] at h)
+    first | rw [pushE_of_not rfl] at this | rw [pushE_of_noRoot (by decide)] at this | rw [pushE_of_dbind rfl] at this
     rwa [hpk] at this
   have h6 := StmtT.letv (ξ := .none) (P := P) (x := 6) (r := .expr (.lit 5)) (E := intE) (F := []) (Γ := K2)
     (Γ1 := K2) rfl (by simp [K2, K1c, K1, A2.setE, upd]) (by simp) (RhsT.expr ExprT.lit)
@@ -341,6 +342,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
         (DtorSafe.of_none (fun v E h => (hK1a v E h).2.1) _ _ _))
       (by simp [Esrc, roots]) (by simp [K1b, K1a, K1, A2.setE, upd, A2.kill, killE, hits, Evv, Entry.vdeps,
         Mode.ownSlot]) rfl (DtorSafe.of_none (fun v E h => (hK1b v E h).2.1) _ _ _) (fun h => by simp [Evv] at h)
+    first | rw [pushE_of_not rfl] at this | rw [pushE_of_noRoot (by decide)] at this | rw [pushE_of_dbind rfl] at this
     rwa [hpv] at this
   have h5 := StmtT.letv (ξ := .none) (P := P) (x := 5) (r := .new .int) (E := Esrc) (F := []) (Γ := K1)
     (Γ1 := K1) rfl (by simp [K1, A2.setE, upd]) (by simp) (RhsT.new rfl)

@@ -70,13 +70,13 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
   | frozen => intro hs; simp [Stmt.src] at hs
   | @assign _ Γ Γ1 F x r Ex E hx _ _ hr hty _ _ _ =>
     intro _
-    exact (hr.domTy.kill _ _ _).setE ⟨Ex, hx, rfl, hty⟩
+    exact (hr.domTy.kill _ _ _).setE ⟨Ex, hx, rfl, by simp [hty]⟩
   | ite _ _ _ _ _ iha _ => intro _; exact iha (by assumption)
   | «while» => exact fun _ => DomTy.refl _
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx _ _ _ _ hy _ _ _ hpa _ hx1 _ =>
     intro _
     obtain ⟨E0, h0, hm0, ht0⟩ := (hpa.domTy hy).2 x Ex1 hx1
-    exact ((hpa.domTy hy).kill _ _ _).setE ⟨E0, h0, hm0, ht0⟩
+    exact ((hpa.domTy hy).kill _ _ _).setE ⟨E0, h0, by simpa using hm0, by simpa using ht0⟩
   | @editB _ Γ Γ1 F x op Ex Ex1 t D _ _ _ _ _ _ _ harg _ hx1 _ _ =>
     intro _
     obtain ⟨E0, h0, hm0, ht0⟩ := harg.domTy.2 x Ex1 hx1
@@ -3444,6 +3444,9 @@ theorem typedIn_of (h : CallH P Γ F x fn args base)
       (base + fn.params.length) = some Er')
     (hrl : Er'.live = true) (hrm : Er'.mode = resMode fn) (hrt : Er'.ty = fn.resTy)
     (hxr : x ∉ roots Er'.vdeps)
+    -- (S2b: the result holds nothing rooted at its own slot, so the move into
+    -- `x` moves no dependency, `Rhs.bindE_of_not`)
+    (hrr : ∀ d ∈ Er'.held, d.root ≠ base + fn.params.length)
     (hfin : ∀ Γ3, (Γ3 = setE (A2.kill .replace false x
           (if fn.resOwn then setE (A2.kill .replace false (base + fn.params.length)
               (exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x).canon Δa)))
@@ -3513,6 +3516,7 @@ theorem typedIn_of (h : CallH P Γ F x fn args base)
         (hQb.noPin fun hq => absurd hq.1 (Nat.not_lt.mpr (Nat.le_add_right _ _)))
         (hDb.dtorSafe hge _ _)
       have hX : (callX fn).mode = .own := by simp [callX, resMode, ho]
+      rw [← Rhs.bindE_of_not (x := x) (E := (⟨Er'.ty, .own, true, [], Er'.held, false, false, false, false⟩ : Entry)) hrr]
       refine StmtT.seq rfl hfz.ofNone (StmtT.assign hbx h.xF (Or.inl ⟨hX, rfl⟩) hrhs
         (by simp [callX, hrt]) ?_ (by simp [setE, upd_ne _ _ hxr', A2.kill, hbx])
         (hQb.noPin fun hq => by simp [h.fresh] at hq) (((hDb.kill _ _ _).setE_off rfl).dtorSafe hxq _ _)
@@ -3524,10 +3528,12 @@ theorem typedIn_of (h : CallH P Γ F x fn args base)
       have hm : Er'.mode = .bor := by rw [hrm]; simp [resMode, ho]
       have hrhs := RhsT.copyBor (F := F) hr hrl hm
       have hX : (callX fn).mode = .bor := by simp [callX, resMode, ho]
-      exact StmtT.seq rfl hfz.ofNone (StmtT.assign (E := { Er' with dtor := false, dbind := false }) hbx h.xF
+      have ha := StmtT.assign (P := P) (ξ := .none) (E := { Er' with dtor := false, dbind := false }) hbx h.xF
         (Or.inr (Or.inr ⟨hX, hm⟩)) hrhs
         (by simp [callX, hrt]) hxr (by simp [hbx]) (hQb.noPin fun hq => by simp [h.fresh] at hq)
-        (hDb.dtorSafe hxq _ _) (by simp [callX]))
+        (hDb.dtorSafe hxq _ _) (by simp [callX])
+      rw [Rhs.bindE_var_not (by simp [hm])] at ha
+      exact StmtT.seq rfl hfz.ofNone ha
   have hEinr : (callS Γ F fn args base x).canon (sigCtx fn) (base + fn.params.length) =
       some ((callS Γ F fn args base x).liftE fn.params.length
         ⟨fn.resTy, resMode fn, false, [], [], false, false, false, false⟩) := by
@@ -4732,6 +4738,7 @@ theorem typedIn (h : CallH P Γ F x fn args base) (hsr : SrcRel P) :
       · rw [hc] at hv
         exact ⟨E', by rw [RSetup.canon_frame _ hfr]; exact hv⟩
   refine h.typedIn_of habΔ (hren.mono (ξ' := .none) (fun _ _ h' => RSetup.liftX_none h')) hΔd hΔb hko (h.res_at hEr hErm hErv) hl' hm' ht' ?_
+    (fun d hd => (h.dom_ne (hh' d hd).1).2)
     (fun Γ3 hΓ3 => h.fin_weaker hdt hErl hErt hErm hErp hErh hEr0 hio (hΔd _ Er hEr) hΔf Γ3 hΓ3)
   intro hx
   obtain ⟨d, hd, hdx⟩ := List.mem_map.mp hx

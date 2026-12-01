@@ -25,7 +25,8 @@ theorem PushT.mk' {Γ Γ1 : Ctx} {F : List Var} {x y : Var} {Ex Ey Ex1 : Entry} 
     (h5 : x ∉ F) (h6 : Γ y = some Ey) (h7 : Ey.live = true) (h8 : Ey.ty = t) (h9 : y ≠ x)
     (h10 : PushArg Γ F y Ey t D Γ1) (h11 : x ∉ roots D) (h12 : Γ1 x = some Ex1) (h13 : Ex1.live = true)
     (h14 : DtorSafe Γ1 .realloc t.holdsView x) (h15 : Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) :
-    PushT Γ F x y (setE (kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D }) :=
+    PushT Γ F x y (setE (kill .realloc t.holdsView x Γ1) x
+      (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D })) :=
   ⟨Γ1, Ex, Ey, Ex1, t, D, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, rfl⟩
 
 /-- ... and it is the push's typing. -/
@@ -931,6 +932,11 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | «while» => exact fun _ _ => DKeep.refl _ _
   | @push _ _ _ _ _ _ _ _ Ex1 t D hx _ _ _ _ hy _ _ _ hpa _ hx1 _ _ hdb =>
     intro _ _
+    -- (S2b: a push into a container `letd` made moves nothing, `pushE`)
+    by_cases hdb0 : Ex1.dbind = false
+    · exact ((hpa.dkeep hy).kill _ _ _).setE fun hd => by simp [hdb0] at hd
+    have hdb1 : Ex1.dbind = true := by simpa using hdb0
+    rw [pushE_of_dbind (by exact hdb1)]
     refine ((hpa.dkeep hy).kill _ _ _).setE fun hd hos hn _ => ?_
     obtain ⟨E0, h0, hd0, hos0, hn0, hs0⟩ := (hpa.dkeep hy) _ _ hx1 hd hos hn (by simp)
     rw [hx] at h0; cases h0
@@ -1138,7 +1144,7 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
     refine ((hpa.dstay hy).kill _ _ _).setE fun E0 h0 hd hos _ => ?_
     obtain ⟨E1, h1, hd1, hos1⟩ := (hpa.dstay hy) _ E0 h0 hd hos (by simp)
     rw [hx1] at h1; cases h1
-    exact ⟨hd1, hos1⟩
+    exact ⟨by simpa using hd1, by simpa using hos1⟩
   | free hx => exact DStay.moveOut hx _ _
   | insert _ _ _ _ ih => exact ih
   | withElem hs hx _ _ _ _ _ _ hr _ _ _ _ _ _ ihs ihp =>
@@ -1157,7 +1163,7 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | @unpair _ Γ Δ F y x z k E a b hks hy _ _ _ _ hx hz hxz _ _ _ _ _ _ _ _ _ ih =>
     have hzy : z ≠ y := fun e => by rw [e, hy] at hz; cases hz
     have hz1 : (A2.setE (A2.setE (A2.kill .replace false y Γ) y { E with live := false, dtor := false }) x
-        (compE E a)) z = none := by
+        ((Rhs.var y).bindE x (compE E a))) z = none := by
       simp [A2.setE, upd_ne _ _ (Ne.symm hxz), upd_ne _ _ hzy, A2.kill, hz]
     exact DStay.bind hx (DStay.moveOut hy _ _) (DStay.bind hz1 (DStay.refl _ []) (src0 hks ih))
   | callc hk hx _ _ _ _ _ _ _ hc _ _ _ _ _ ih => exact DStay.bind hx hc.dstay (src0 hk ih)

@@ -288,11 +288,11 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     obtain ⟨hn1, hE, _⟩ := hr.names hn
     have hx1 : Γ1 x = none := by
       have := (hr.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
-    have hnx := NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h)
-      (fun Ex h => by rw [hx1] at h; cases h) hE
-    have hnrb : E.mode ≠ .rootb := by rcases (RhsT.out hr).1 with h | h <;> rw [h] <;> simp
+    have hnx := (NameWF.setE (E := E) hn1 (fun Ex h => by rw [hx1] at h; cases h)
+      (fun Ex h => by rw [hx1] at h; cases h) hE).bindE r
+    have hnrb : (r.bindE x E).mode ≠ .rootb := by rcases (RhsT.out hr).1 with h | h <;> simp [h]
     exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (hr.ctxRelS hanch (fun v hv => by simp [Stmt.killVars, hv])) hnrb
-      (by rcases (RhsT.out hr).1 with h | h <;> rw [h] <;> simp) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
+      (by rcases (RhsT.out hr).1 with h | h <;> simp [h]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
   | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx hxF hc4 _ hc6 _ _ hσ hsp _ _ _ hny _ hcT _ hpin _ _ _ ih =>
     intro _ hanch hn
     have hcF : c ∉ F := hsp.elim (fun ⟨_, h, _⟩ => hcT.inout0_notF hσ h) (fun h => hcT.sink0_notF' hσ h.1)
@@ -425,10 +425,15 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
       simp [A2.setE, upd_ne _ _ hxy, A2.kill, hx]
     have hz1 : (A2.setE (A2.setE (A2.kill .replace false y Γ) y { E with live := false, dtor := false }) x (compE E a)) z = none := by
       simp [A2.setE, upd_ne _ _ (Ne.symm hxz), upd_ne _ _ hzy, A2.kill, hz]
-    have hn2 := hn.unpair (a := a) (b := b) hy hl (unpair_ne_int hty) hx hz hxz
-    exact h0.trans (CtxRel.bindS (h0.anchRS hanch) (by simp [Stmt.killVars]) hx0 hxF (CtxRel.refl _) (compE_mode_ne E a)
-      (compE_mode_ne_region E a) (fun ha1 => CtxRel.bindS ha1 (by simp [Stmt.killVars]) hz1 hzF (CtxRel.refl _) (compE_mode_ne E b)
-        (compE_mode_ne_region E b) (fun ha2 => ih hks (ha2.anti (fun v hv => by simp [Stmt.killVars, hv])) hn2) hpz.1) hpx.1)
+    have hn2 := (hn.unpair (a := a) (b := b) hy hl (unpair_ne_int hty) hx hz hxz).bindE2 hxz y
+    have hz1' : (A2.setE (A2.setE (A2.kill .replace false y Γ) y { E with live := false, dtor := false }) x
+        ((Rhs.var y).bindE x (compE E a))) z = none := by
+      simp [A2.setE, upd_ne _ _ (Ne.symm hxz), upd_ne _ _ hzy, A2.kill, hz]
+    exact h0.trans (CtxRel.bindS (h0.anchRS hanch) (by simp [Stmt.killVars]) hx0 hxF (CtxRel.refl _)
+      (by simpa using compE_mode_ne E a)
+      (by simpa using compE_mode_ne_region E a) (fun ha1 => CtxRel.bindS ha1 (by simp [Stmt.killVars]) hz1' hzF (CtxRel.refl _)
+        (by simpa using compE_mode_ne E b)
+        (by simpa using compE_mode_ne_region E b) (fun ha2 => ih hks (ha2.anti (fun v hv => by simp [Stmt.killVars, hv])) hn2) hpz.1) hpx.1)
   | @assign _ Γ Γ1 F x r Ex E hx hxF hmodes hr hty _ hx1s hpin _ =>
     intro _ hanch _
     have h1 := hr.ctxRelS hanch (fun v hv => by simp [Stmt.killVars, hv])
@@ -468,12 +473,16 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
         (fun Ex' h => by rw [hx1] at h; cases h; exact hxn)) _ _)).trans
       (CtxRel.setE (Ex := killE .realloc t.holdsView x Ex1) (by simp [A2.kill, hx1]) (by simp [killE_mode]) (by simp [killE_ty])
         (by simp [killE_mode, hnrb])
-        fun hd => ⟨by rw [killE_dbind]; exact hd, fun d hdd _ => by
-          rw [killE_vdeps]
-          simp only [Entry.vdeps, hos1, ↓reduceIte, List.nil_append, List.mem_append] at hdd ⊢
-          rcases hdd with hdd | hdd
-          · exact hdd
-          · exact hdb hd hdd⟩))
+        fun hd => by
+          -- (S2b: a container `letd` made takes nothing re-rooted, `pushE`)
+          have hd : Ex1.dbind = true := by simpa using hd
+          rw [pushE_of_dbind (by exact hd)]
+          exact ⟨by rw [killE_dbind]; exact hd, fun d hdd _ => by
+            rw [killE_vdeps]
+            simp only [Entry.vdeps, hos1, ↓reduceIte, List.nil_append, List.mem_append] at hdd ⊢
+            rcases hdd with hdd | hdd
+            · exact hdd
+            · exact hdb hd hdd⟩))
   | editB hx hmx _ _ _ _ harg hyx hx1 hl1 hthru =>
     exact fun _ hanch _ => CtxRel.editBH hanch.toRH hx hmx harg hyx hx1 hl1 hthru
       (fun y hy hyF hr => hanch.noHeld (Edit.stored_vars hy) hyF hr)

@@ -1,0 +1,10 @@
+### Changed
+
+- **formal A2: a moved owner's dependencies on its old binding are rooted at its new one** (AGORA-1077, item 1). `StmtT.letv` typed the body with the moved entry as `RhsT.moveOwn` made it. So a view stored in `y`'s tree through a share of `y` (`⟨y, .share⟩`) kept naming `y` after `y` was emptied, and the new owner's writes did not end it. The body is now typed with `r.bindE x E`. For an owner moved out of `y` (`.var y`, mode `.own`), every dependency rooted at `y` in memory is rooted at `x` (`Entry.rootTo`). Every other right-hand side binds as before (`Rhs.bindE_of_ne`).
+  - New lemmas: `ViewAt.moveTo`, `ViewsOK.rootTo`, `MInv.rootTo`, `MInv.bindE`.
+  - Repaired: the preservation, renaming, well-formedness, name and freshness proofs. The C checkers (`C/A2Stmt.lean`, `C/A2Exit.lean`) bind the same entry.
+  - No existing program's typing changes: no rule today gives a binding a dependency on itself, so `bindE` is the identity on every current derivation.
+  - This is the first step towards a landing invariant that names the block a share dependency lands in.
+  - S2b: the other forms that move an owner into a new holder re-root the same way. An assignment `= x r` binds `{ r.bindE x E with mode := Ex.mode }` (`RhsPost.rootTo`, `MInv.rootTo` now for any owned slot). `unpair` binds each field as `(Rhs.var y).bindE` of `compE` (`MInv.bindEvar`). A payload taken out of an enum (`.takel y`, `.taker y`) re-roots like a moved variable (`Rhs.movesFrom`). A push of a moved element leaves the container as `pushE` (`MInv.pushE`; a container `letd` made is left as it is).
+  - `letcall` needs no change: a call's result holds nothing rooted at an argument it moves (`CallT.res_sink_free`, `CallT.res_rootTo`).
+  - `letd` is not re-rooted. Only an armed binding (its type holds views) can hold memory to re-root, and a self-root would break `DSelf`, `EndOK` at its end and the `sink` clause of its glue's call. Allowing that needs an exemption for a share of the binding itself there.
