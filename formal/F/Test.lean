@@ -76,6 +76,29 @@ example : divBy.erase = .seq (.ite .any .panic .skip)
     (.letv 1 (.expr (.add .any (.lt (.add (.add (.lit 0) (.lit 7)) (.var 0)) (.lit 0))))
       (.assign 0 (.expr (.var 1)))) := rfl
 
+/-- The translator's loop (`tolean.nu`): `(.block (.letv i … (.loop (.ite
+    test (.block body) (.exit 0)))))`, where `exit 0` in `body` is a
+    `continue` and `exit 1` a `break`. Here: the even numbers up to 10
+    summed, the odd ones skipped by a `continue`, and a `break` once `i`
+    passes `stop`. -/
+def evens (stop : Nat) : VStmt :=
+  .block (.letv 1 (k 0)
+    (.loop (.ite (.bin .le i64 (v 1) (k 10))
+      (.block (.seq (.assign 1 (.bin .add i64 (v 1) (k 1)))
+               (.seq (.ite (.bin .gt i64 (v 1) (k stop)) (.exit 1) .skip)
+               (.seq (.ite (.bin .eq i64 (.bin .band i64 (v 1) (k 1)) (k 1)) (.exit 0) .skip)
+                     (.assign 0 (.bin .add i64 (v 0) (v 1)))))))
+      (.exit 0))))
+
+example : (run 400 (store0 0) (evens 100)).read i64 0 = some 30 := by decide
+example : (run 400 (store0 0) (evens 6)).read i64 0 = some 12 := by decide
+-- the binding the loop made is gone, whether the loop ended by its test or by a `break`
+example : (run 400 (store0 0) (evens 100)).read i64 1 = none := by decide
+example : (run 400 (store0 0) (evens 6)).read i64 1 = none := by decide
+-- an exit through a scope (an early `^`): the scope's binding is dropped on the way
+example : (run 20 (store0 0) (.block (.letv 2 (k 5) (.seq (.assign 0 (v 2)) (.seq (.exit 0)
+    (.assign 0 (k 9))))))).read i64 0 = some 5 := by decide
+
 -- a run out of fuel says so, and never guesses
 example : (run 3 (store0 0) (sumTo .add .le 10)).read i64 0 = none := by decide
 

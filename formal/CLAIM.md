@@ -2615,8 +2615,9 @@ A2, not a change of it: no rule of A2 changed, and no theorem's statement.
   name each point.
 
 **Its limits, stated with the claim.** The evaluator covers integer
-bindings, assignments, `if`, `while`, sequences and `panic`, on one
-thread; calls, `Vec`s, structs and enums are the next cuts. The generated
+bindings, assignments, `if`, `while`, sequences, `panic`, and blocks,
+loops and exits (an exit agrees too: A2 reaches it and the frames of the
+scopes it leaves end in the same store, `F.ExitRun`), on one thread; calls, `Vec`s, structs and enums are the next cuts. The generated
 `Model.lean`, one function per NURL function, and the per-function link
 `model_f_eq` to the evaluator (spec F1, parts 2 and 3) need AGORA-1021's
 value-carrying core IR, and until they land no certificate states

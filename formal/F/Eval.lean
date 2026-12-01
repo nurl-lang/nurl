@@ -21,7 +21,9 @@ computes is a run of A2's step relation, `A2.Steps`, of the erased statement,
 from the same store to the same store; a panic it computes is a panic of
 A2's, with the same store. So A2's theorems, `A2.memory_safe`,
 `A2.no_leak_end` and `A2.no_leak_panic`, hold of every run the evaluator
-describes as they stand: nothing of A2 was changed.
+describes as they stand: nothing of A2 was changed. An exit agrees too
+(`F.Agrees`, `F.ExitRun`): A2 reaches the exit and the frames it leaves
+end in the same store.
 
 The erasure is the translator's (`F/Expr.lean`); one thing it adds is a
 checked operator's panic point. A2's `Expr` cannot panic, so a statement
@@ -32,7 +34,9 @@ takes there (`F.guard`). AGORA-1021's value-carrying IR is to name that
 point; today's core IR says only that a function may panic somewhere.
 
 The fragment, this cut: integer bindings, assignments, `if`, `while`,
-sequences and `panic`, over the stores of a single thread with no shared
+sequences, `panic`, and blocks, loops and exits (the translator's `break`,
+`continue` and early `^`: an exit drops the bindings of the scopes it
+leaves, as A2's `ExitAt` frames do), over the stores of a single thread with no shared
 block (`NoBlk`; every store this fragment makes is one). Calls, `Vec`s,
 structs and enums are the next cuts; the expressions already read `Vec` and
 slice lengths and enum tags.
@@ -51,6 +55,10 @@ inductive VStmt where
   | ite (c : VExpr) (a b : VStmt)
   | while (c : VExpr) (body : VStmt)
   | panic
+  | block (s : VStmt)                            -- a block an `exit 0` in `s` leaves
+  | loop (s : VStmt)                             -- `s` again and again, left by an exit
+  | exit (n : Nat)                               -- leave `n + 1` blocks (`break`, `continue`,
+                                                 -- an early `^`)
 deriving DecidableEq, Repr
 
 /-- The point where a checked operator may panic, before the statement that
@@ -67,11 +75,15 @@ def VStmt.erase : VStmt → Stmt
   | .ite c a b => .ite c.erase a.erase b.erase
   | .while c b => .while c.erase b.erase
   | .panic => .panic
+  | .block s => .block s.erase
+  | .loop s => .loop s.erase
+  | .exit n => .exit n
 
 /-- What a run ends with. -/
 inductive Outcome where
   | ok (m : Mem)
   | panic (m : Mem) (p : Panic)
+  | exit (m : Mem) (n : Nat)   -- an exit leaving `n + 1` blocks, the scopes it left ended
   | fuel
   | stuck
 
@@ -83,11 +95,32 @@ def dropOK : Option Slot → Bool
   | some ⟨true, some (.int _)⟩ => true
   | _ => false
 
+/-- The end of a scope of `x` around a run that ended with `o`: the binding
+    goes, whichever way the run ended. -/
+def closeScope (x : Var) : Outcome → Outcome
+  | .ok m1 => if dropOK (m1.st x) then .ok (m1.remove x) else .stuck
+  | .panic m1 p => if dropOK (m1.st x) then .panic (m1.remove x) p else .stuck
+  | .exit m1 n => if dropOK (m1.st x) then .exit (m1.remove x) n else .stuck
+  | o => o
+
+/-- A block around a run that ended with `o`: an exit of it ends it; an
+    exit of more blocks leaves one fewer. -/
+def closeBlock : Outcome → Outcome
+  | .exit m1 0 => .ok m1
+  | .exit m1 (n + 1) => .exit m1 n
+  | o => o
+
 /-- **The evaluator**. Every call spends one unit of fuel. -/
 def run : Nat → Mem → VStmt → Outcome
   | 0, _, _ => .fuel
   | _ + 1, m, .skip => .ok m
   | _ + 1, m, .panic => .panic m .explicit
+  | _ + 1, m, .exit n => .exit m n
+  | k + 1, m, .block s => closeBlock (run k m s)
+  | k + 1, m, .loop s =>
+    match run k m s with
+    | .ok m1 => run k m1 (.loop s)
+    | o => o
   | k + 1, m, .seq a b =>
     match run k m a with
     | .ok m1 => run k m1 b
@@ -95,11 +128,7 @@ def run : Nat → Mem → VStmt → Outcome
   | k + 1, m, .letv x e b =>
     match m.st x, e.eval m with
     | none, some (.error p) => .panic m p
-    | none, some (.ok n) =>
-      match run k (m.set x ⟨false, some (.int n)⟩) b with
-      | .ok m1 => if dropOK (m1.st x) then .ok (m1.remove x) else .stuck
-      | .panic m1 p => if dropOK (m1.st x) then .panic (m1.remove x) p else .stuck
-      | o => o
+    | none, some (.ok n) => closeScope x (run k (m.set x ⟨false, some (.int n)⟩) b)
     | _, _ => .stuck
   | _ + 1, m, .assign x e =>
     match e.eval m with
@@ -249,13 +278,128 @@ theorem dropOK_some {o : Option Slot} (h : dropOK o = true) : ∃ sl, o = some s
   | none => simp [dropOK] at h
   | some sl => exact ⟨sl, rfl, h⟩
 
+/-- A run that takes an exit leaving `n + 1` blocks: it reaches a statement
+    at whose head the exit is (`ExitAt`), and the frames of the scopes it
+    leaves (`e`), run when the block it ends takes it, end in `m'`. -/
+def ExitRun (P : Prog) (m : Mem) (s : Stmt) (m' : Mem) (n : Nat) : Prop :=
+  ∃ m1 s1 e, NRun P m s (.ok m1 s1) ∧ ExitAt s1 n e ∧ NRun P m1 e (.ok m' .skip)
+
+/-- **What agreeing with A2 means** for each way a run of the evaluator may
+    end: A2 runs the statement to the same store, the same panic, or the
+    same exit. Running out of fuel, or being stuck, claims nothing. -/
+def Agrees (P : Prog) (m : Mem) (s : Stmt) : Outcome → Prop
+  | .ok m' => NRun P m s (.ok m' .skip)
+  | .panic m' _ => NRun P m s (.panic m')
+  | .exit m' n => ExitRun P m s m' n
+  | .fuel => True
+  | .stuck => True
+
+/-- The stores an agreeing run ends in have no block. -/
+def Outcome.NoBlk : Outcome → Prop
+  | .ok m' => F.NoBlk m'
+  | .panic m' _ => F.NoBlk m'
+  | .exit m' _ => F.NoBlk m'
+  | _ => True
+
+theorem NRun.noBlkP {P : Prog} {m m' : Mem} {s : Stmt} (h : NRun P m s (.panic m')) : NoBlk m' := by
+  generalize hr : Res.panic m' = r at h
+  induction h with
+  | refl => cases hr
+  | step _ _ _ ih => exact ih hr
+  | panic _ hb => cases hr; exact hb
+
+theorem Agrees.noBlk {P : Prog} {m : Mem} {s : Stmt} {o : Outcome} (h : Agrees P m s o) (hb : NoBlk m) :
+    o.NoBlk := by
+  cases o with
+  | ok => exact NRun.noBlk h hb
+  | panic => exact NRun.noBlkP h
+  | exit => obtain ⟨_, _, _, h1, _, h2⟩ := h; exact NRun.noBlk h2 (NRun.noBlk h1 hb)
+  | fuel => trivial
+  | stuck => trivial
+
+/-- A run that begins with steps agrees as its rest does. -/
+theorem Agrees.pre {P : Prog} {m m1 : Mem} {s s1 : Stmt} {o : Outcome} (h1 : NRun P m s (.ok m1 s1))
+    (h : Agrees P m1 s1 o) : Agrees P m s o := by
+  cases o with
+  | ok => exact h1.trans h
+  | panic => exact h1.trans h
+  | exit => obtain ⟨m2, s2, e, h2, hx, he⟩ := h; exact ⟨m2, s2, e, h1.trans h2, hx, he⟩
+  | fuel => trivial
+  | stuck => trivial
+
+/-- A sequence whose first statement ends otherwise than normally ends so
+    too. -/
+theorem Agrees.seq {P : Prog} {m : Mem} {a : Stmt} (b : Stmt) {o : Outcome} (h : Agrees P m a o)
+    (hok : ∀ m', o ≠ .ok m') : Agrees P m (.seq a b) o := by
+  cases o with
+  | ok m' => exact absurd rfl (hok m')
+  | panic => exact NRun.seqP b h
+  | exit => obtain ⟨m1, s1, e, h1, hx, he⟩ := h; exact ⟨m1, .seq s1 b, e, NRun.seq b h1, .seq hx, he⟩
+  | fuel => trivial
+  | stuck => trivial
+
+theorem NRun.block {P : Prog} {m m' : Mem} {s s' : Stmt} (h : NRun P m s (.ok m' s')) :
+    NRun P m (.block s) (.ok m' (.block s')) :=
+  NRun.liftOk (C := .block) Step.blockIn h
+
+/-- A block around a run that agrees, agrees as `closeBlock` says. -/
+theorem Agrees.block {P : Prog} {m : Mem} {s : Stmt} {o : Outcome} (h : Agrees P m s o) (hb : NoBlk m) :
+    Agrees P m (.block s) (closeBlock o) := by
+  cases o with
+  | ok m' => exact (NRun.block h).trans (.single Step.blockSkip (NRun.noBlk h hb))
+  | panic => exact NRun.liftP (C := .block) Step.blockIn Step.blockP h
+  | exit m' n =>
+    obtain ⟨m1, s1, e, h1, hx, he⟩ := h
+    have hb1 := h1.noBlk hb
+    cases n with
+    | zero => exact h1.block.trans (.step (Step.blockExit hx) hb1 he)
+    | succ n => exact ⟨m1, .block s1, e, h1.block, .block hx, he⟩
+  | fuel => trivial
+  | stuck => trivial
+
+/-- A scope of `x` around a run that agrees, agrees as `closeScope` says:
+    the end of the scope, the unwinding through it, and an exit through it
+    each drop the binding. -/
+theorem Agrees.scope {P : Prog} {m : Mem} {s : Stmt} (x : Var) {o : Outcome} (h : Agrees P m s o)
+    (hb : NoBlk m) : Agrees P m (.scope x s) (closeScope x o) := by
+  cases o with
+  | ok m1 =>
+    simp only [closeScope]
+    by_cases hd : dropOK (m1.st x) = true
+    · simp only [hd, ite_true, Agrees]
+      obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
+      have hb1 := NRun.noBlk h hb
+      exact (NRun.scope x h).trans
+        (.single (Step.scopeSkip (a' := m1.alloc) hsl (dropOK_drop hd')) (hb1.remove x))
+    · simp [hd, Agrees]
+  | panic m1 p =>
+    simp only [closeScope]
+    by_cases hd : dropOK (m1.st x) = true
+    · simp only [hd, ite_true, Agrees]
+      obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
+      exact NRun.scopeP h hsl (dropOK_drop hd')
+    · simp [hd, Agrees]
+  | exit m1 n =>
+    simp only [closeScope]
+    by_cases hd : dropOK (m1.st x) = true
+    · simp only [hd, ite_true, Agrees]
+      obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
+      obtain ⟨m2, s2, e, h2, hx, he⟩ := h
+      have hb1 := he.noBlk (h2.noBlk hb)
+      exact ⟨m2, .scope x s2, .scope x e, NRun.scope x h2, .scope hx,
+        (NRun.scope x he).trans
+          (.single (Step.scopeSkip (a' := m1.alloc) hsl (dropOK_drop hd')) (hb1.remove x))⟩
+    · simp [hd, Agrees]
+  | fuel => trivial
+  | stuck => trivial
+
 /-- The panic point a guard puts before a statement: a run that does not
     panic there runs the statement. -/
-theorem guard_ok {P : Prog} {m : Mem} {s : Stmt} {r : Res} (e : VExpr) (hb : NoBlk m)
-    (h : NRun P m s r) : NRun P m (guard e s) r := by
+theorem guard_pre {P : Prog} {m : Mem} {s : Stmt} (e : VExpr) (hb : NoBlk m) :
+    NRun P m (guard e s) (.ok m s) := by
   unfold guard; split
-  · exact .step (Step.seqL (Step.iteF (Eval.any (n := 0)))) hb (.step Step.seqSkip hb h)
-  · exact h
+  · exact .step (Step.seqL (Step.iteF (Eval.any (n := 0)))) hb (.single Step.seqSkip hb)
+  · exact .refl
 
 /-- ... and a run that panics there ends with the store it had. -/
 theorem guard_panic {P : Prog} {m : Mem} {s : Stmt} {e : VExpr} (he : e.checks = true) (hb : NoBlk m) :
@@ -270,208 +414,140 @@ theorem checks_of_panic {m : Mem} {e : VExpr} {p : Panic} (h : e.eval m = some (
   · exact absurd h (VExpr.eval_no_panic hc)
   · rfl
 
-/-- **Agreement.** A run the evaluator computes, from a store with no shared
-    block, is a run of A2's steps of the erased statement: to the same store
-    when it ends normally, to a panic with the same store when it panics. -/
+/-- **Agreement.** Every run the evaluator computes, from a store with no
+    shared block, agrees with A2's steps of the erased statement: the same
+    store when it ends normally, the same panic and store when it panics,
+    the same exit when it leaves blocks. -/
 theorem run_agree (P : Prog) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m →
-    (∀ m', run k m s = .ok m' → NRun P m s.erase (.ok m' .skip)) ∧
-    (∀ m' p, run k m s = .panic m' p → NRun P m s.erase (.panic m'))
-  | 0, m, s, _ => ⟨fun _ h => by simp [run] at h, fun _ _ h => by simp [run] at h⟩
-  | k + 1, m, .skip, _ =>
-    ⟨fun _ h => by simp only [run, Outcome.ok.injEq] at h; subst h; exact .refl,
-     fun _ _ h => by simp [run] at h⟩
-  | k + 1, m, .panic, hb =>
-    ⟨fun _ h => by simp [run] at h,
-     fun _ _ h => by simp only [run, Outcome.panic.injEq] at h; obtain ⟨rfl, -⟩ := h; exact .panic Step.panic hb⟩
+    Agrees P m s.erase (run k m s)
+  | 0, m, s, _ => trivial
+  | k + 1, m, .skip, _ => .refl
+  | k + 1, m, .panic, hb => .panic Step.panic hb
+  | k + 1, m, .exit n, _ => ⟨m, .exit n, .skip, .refl, .exit, .refl⟩
   | k + 1, m, .seq a b, hb => by
     have iha := run_agree P k m a hb
-    constructor
-    · intro m' h
-      simp only [run] at h
-      cases ha : run k m a with
-      | ok m1 =>
-        rw [ha] at h
-        have r1 := iha.1 m1 ha
-        have hb1 := r1.noBlk hb
-        exact (r1.seq b.erase).trans (.step Step.seqSkip hb1 ((run_agree P k m1 b hb1).1 m' h))
-      | panic => rw [ha] at h; cases h
-      | fuel => rw [ha] at h; cases h
-      | stuck => rw [ha] at h; cases h
-    · intro m' p h
-      simp only [run] at h
-      cases ha : run k m a with
-      | ok m1 =>
-        rw [ha] at h
-        have r1 := iha.1 m1 ha
-        have hb1 := r1.noBlk hb
-        exact (r1.seq b.erase).trans (.step Step.seqSkip hb1 ((run_agree P k m1 b hb1).2 m' p h))
-      | panic m1 p1 =>
-        rw [ha] at h
-        simp only [Outcome.panic.injEq] at h
-        obtain ⟨h1, -⟩ := h
-        rw [← h1]
-        exact NRun.seqP b.erase (iha.2 m1 p1 ha)
-      | fuel => rw [ha] at h; cases h
-      | stuck => rw [ha] at h; cases h
+    simp only [run, VStmt.erase]
+    cases ha : run k m a with
+    | ok m1 =>
+      rw [ha] at iha
+      have hb1 := NRun.noBlk iha hb
+      exact Agrees.pre ((NRun.seq b.erase iha).trans (.single Step.seqSkip hb1)) (run_agree P k m1 b hb1)
+    | panic m1 p => rw [ha] at iha; exact iha.seq _ (by simp)
+    | exit m1 n => rw [ha] at iha; exact iha.seq _ (by simp)
+    | fuel => trivial
+    | stuck => trivial
+  | k + 1, m, .block s, hb => by
+    simp only [run, VStmt.erase]
+    exact (run_agree P k m s hb).block hb
+  | k + 1, m, .loop s, hb => by
+    have ihs := run_agree P k m s hb
+    simp only [run, VStmt.erase]
+    have hl : NRun P m (.loop s.erase) (.ok m (.seq s.erase (.loop s.erase))) := .single Step.loop hb
+    cases hs : run k m s with
+    | ok m1 =>
+      rw [hs] at ihs
+      have hb1 := NRun.noBlk ihs hb
+      exact Agrees.pre (hl.trans ((NRun.seq _ ihs).trans (.single Step.seqSkip hb1)))
+        (run_agree P k m1 (.loop s) hb1)
+    | panic m1 p => rw [hs] at ihs; exact Agrees.pre hl (ihs.seq _ (by simp))
+    | exit m1 n => rw [hs] at ihs; exact Agrees.pre hl (ihs.seq _ (by simp))
+    | fuel => trivial
+    | stuck => trivial
   | k + 1, m, .letv x e b, hb => by
+    simp only [run, VStmt.erase]
     cases hx : m.st x with
-    | some sl0 => exact ⟨fun _ h => by simp [run, hx] at h, fun _ _ h => by simp [run, hx] at h⟩
+    | some _ => trivial
     | none =>
     cases he : e.eval m with
-    | none => exact ⟨fun _ h => by simp [run, hx, he] at h, fun _ _ h => by simp [run, hx, he] at h⟩
+    | none => trivial
     | some r =>
     cases r with
-    | error p' =>
-      refine ⟨fun _ h => by simp [run, hx, he] at h, fun m' p h => ?_⟩
-      simp only [run, hx, he, Outcome.panic.injEq] at h
-      obtain ⟨rfl, -⟩ := h
-      exact guard_panic (checks_of_panic he) hb
+    | error p => exact guard_panic (checks_of_panic he) hb
     | ok n =>
       have hb0 : NoBlk (m.set x ⟨false, some (.int n)⟩) := hb.set _ _
-      have ihb := run_agree P k _ b hb0
-      have hl : Step P m (.letv x (.expr e.erase) b.erase)
+      have hl : NRun P m (.letv x (.expr e.erase) b.erase)
           (.ok (m.set x ⟨false, some (.int n)⟩) (.scope x b.erase)) :=
-        Step.letv hx (EvalR.expr (VExpr.eval_sound he))
-      constructor
-      · intro m' h
-        simp only [run, hx, he] at h
-        cases hr : run k (m.set x ⟨false, some (.int n)⟩) b with
-        | ok m1 =>
-          rw [hr] at h
-          by_cases hd : dropOK (m1.st x) = true
-          · simp only [hd, ite_true, Outcome.ok.injEq] at h
-            subst h
-            obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
-            have r1 := ihb.1 m1 hr
-            have hb1 := r1.noBlk hb0
-            refine guard_ok e hb (.step hl hb0 ((r1.scope x).trans ?_))
-            exact .single (Step.scopeSkip (a' := m1.alloc) hsl (dropOK_drop hd')) (hb1.remove x)
-          · simp [hd] at h
-        | panic m1 p1 => rw [hr] at h; simp only at h; split at h <;> cases h
-        | fuel => rw [hr] at h; cases h
-        | stuck => rw [hr] at h; cases h
-      · intro m' p h
-        simp only [run, hx, he] at h
-        cases hr : run k (m.set x ⟨false, some (.int n)⟩) b with
-        | ok m1 => rw [hr] at h; simp only at h; split at h <;> cases h
-        | panic m1 p1 =>
-          rw [hr] at h
-          by_cases hd : dropOK (m1.st x) = true
-          · simp only [hd, ite_true, Outcome.panic.injEq] at h
-            obtain ⟨rfl, -⟩ := h
-            obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
-            exact guard_ok e hb (.step hl hb0 (NRun.scopeP (ihb.2 m1 p1 hr) hsl (dropOK_drop hd')))
-          · simp [hd] at h
-        | fuel => rw [hr] at h; cases h
-        | stuck => rw [hr] at h; cases h
+        .single (Step.letv hx (EvalR.expr (VExpr.eval_sound he))) hb0
+      exact Agrees.pre ((guard_pre e hb).trans hl) ((run_agree P k _ b hb0).scope x hb0)
   | k + 1, m, .assign x e, hb => by
+    simp only [run, VStmt.erase]
     cases he : e.eval m with
-    | none => exact ⟨fun _ h => by simp [run, he] at h, fun _ _ h => by simp [run, he] at h⟩
+    | none => trivial
     | some r =>
     cases r with
-    | error p' =>
-      refine ⟨fun _ h => by simp [run, he] at h, fun m' p h => ?_⟩
-      simp only [run, he, Outcome.panic.injEq] at h
-      obtain ⟨rfl, -⟩ := h
-      exact guard_panic (checks_of_panic he) hb
+    | error p => exact guard_panic (checks_of_panic he) hb
     | ok n =>
-      refine ⟨fun m' h => ?_, fun _ _ h => by simp only [run, he] at h; split at h <;> cases h⟩
-      simp only [run, he] at h
       by_cases hd : dropOK (m.st x) = true
-      · simp only [hd, ite_true, Outcome.ok.injEq] at h
-        subst h
+      · simp only [hd, ite_true, Agrees]
         obtain ⟨sl, hsl, hd'⟩ := dropOK_some hd
         have hs : Step P m (.assign x (.expr e.erase))
             (.ok ({ m with alloc := m.alloc }.set x ⟨false, some (.int n)⟩) .skip) :=
           Step.assign (by rw [hsl]; rfl) (EvalR.expr (VExpr.eval_sound he)) hsl (dropOK_drop hd')
-        exact guard_ok e hb (.single hs (hb.set _ _))
-      · simp [hd] at h
+        exact (guard_pre e hb).trans (.single hs (hb.set _ _))
+      · simp [hd, Agrees]
   | k + 1, m, .ite c a b, hb => by
+    simp only [run, VStmt.erase]
     by_cases hck : c.checks = true
-    · exact ⟨fun _ h => by simp [run, hck] at h, fun _ _ h => by simp [run, hck] at h⟩
+    · simp [hck, Agrees]
+    simp only [hck]
     cases hc : c.eval m with
-    | none => exact ⟨fun _ h => by simp [run, hck, hc] at h, fun _ _ h => by simp [run, hck, hc] at h⟩
+    | none => trivial
     | some r =>
     cases r with
-    | error _ => exact ⟨fun _ h => by simp [run, hck, hc] at h, fun _ _ h => by simp [run, hck, hc] at h⟩
+    | error _ => trivial
     | ok n =>
       by_cases hn : n = 0
       · subst hn
-        have ih := run_agree P k m b hb
-        exact ⟨fun m' h => by
-                simp [run, hck, hc] at h
-                exact .step (Step.iteF (VExpr.eval_sound hc)) hb (ih.1 m' (by simpa using h)),
-               fun m' p h => by
-                simp [run, hck, hc] at h
-                exact .step (Step.iteF (VExpr.eval_sound hc)) hb (ih.2 m' p (by simpa using h))⟩
-      · have ih := run_agree P k m a hb
-        exact ⟨fun m' h => by
-                simp [run, hck, hc, hn] at h
-                exact .step (Step.iteT (VExpr.eval_sound hc) hn) hb (ih.1 m' (by simpa using h)),
-               fun m' p h => by
-                simp [run, hck, hc, hn] at h
-                exact .step (Step.iteT (VExpr.eval_sound hc) hn) hb (ih.2 m' p (by simpa using h))⟩
+        simp only [ite_true]
+        exact Agrees.pre (.single (Step.iteF (VExpr.eval_sound hc)) hb) (run_agree P k m b hb)
+      · simp only [hn, ite_false]
+        exact Agrees.pre (.single (Step.iteT (VExpr.eval_sound hc) hn) hb) (run_agree P k m a hb)
   | k + 1, m, .while c b, hb => by
-    have hw : Step P m (.while c.erase b.erase)
-        (.ok m (.ite c.erase (.seq b.erase (.while c.erase b.erase)) .skip)) := Step.while
+    simp only [run, VStmt.erase]
+    have hw : NRun P m (.while c.erase b.erase)
+        (.ok m (.ite c.erase (.seq b.erase (.while c.erase b.erase)) .skip)) := .single Step.while hb
     by_cases hck : c.checks = true
-    · exact ⟨fun _ h => by simp [run, hck] at h, fun _ _ h => by simp [run, hck] at h⟩
+    · simp [hck, Agrees]
+    simp only [hck]
     cases hc : c.eval m with
-    | none => exact ⟨fun _ h => by simp [run, hck, hc] at h, fun _ _ h => by simp [run, hck, hc] at h⟩
+    | none => trivial
     | some r =>
     cases r with
-    | error _ => exact ⟨fun _ h => by simp [run, hck, hc] at h, fun _ _ h => by simp [run, hck, hc] at h⟩
+    | error _ => trivial
     | ok n =>
     cases n with
-    | zero =>
-      refine ⟨fun m' h => ?_, fun _ _ h => by simp [run, hck, hc] at h⟩
-      simp [run, hck, hc] at h
-      subst h
-      exact .step hw hb (.single (Step.iteF (VExpr.eval_sound hc)) hb)
+    | zero => exact hw.trans (.single (Step.iteF (VExpr.eval_sound hc)) hb)
     | succ n =>
+      have hT : NRun P m (.ite c.erase (.seq b.erase (.while c.erase b.erase)) .skip)
+          (.ok m (.seq b.erase (.while c.erase b.erase))) :=
+        .single (Step.iteT (VExpr.eval_sound hc) (Nat.succ_ne_zero n)) hb
       have ihb := run_agree P k m b hb
-      have hT := Step.iteT (P := P) (a := .seq b.erase (.while c.erase b.erase)) (b := .skip)
-        (VExpr.eval_sound hc) (Nat.succ_ne_zero n)
-      constructor
-      · intro m' h
-        simp only [run, hck, hc] at h
-        cases hr : run k m b with
-        | ok m1 =>
-          rw [hr] at h
-          have r1 := ihb.1 m1 hr
-          have hb1 := r1.noBlk hb
-          have := (run_agree P k m1 (.while c b) hb1).1 m' h
-          exact .step hw hb (.step hT hb ((r1.seq _).trans (.step Step.seqSkip hb1 this)))
-        | panic => rw [hr] at h; cases h
-        | fuel => rw [hr] at h; cases h
-        | stuck => rw [hr] at h; cases h
-      · intro m' p h
-        simp only [run, hck, hc] at h
-        cases hr : run k m b with
-        | ok m1 =>
-          rw [hr] at h
-          have r1 := ihb.1 m1 hr
-          have hb1 := r1.noBlk hb
-          have := (run_agree P k m1 (.while c b) hb1).2 m' p h
-          exact .step hw hb (.step hT hb ((r1.seq _).trans (.step Step.seqSkip hb1 this)))
-        | panic m1 p1 =>
-          rw [hr] at h
-          simp at h
-          obtain ⟨rfl, rfl⟩ := h
-          exact .step hw hb (.step hT hb (NRun.seqP _ (ihb.2 _ _ hr)))
-        | fuel => rw [hr] at h; cases h
-        | stuck => rw [hr] at h; cases h
+      simp only
+      cases hr : run k m b with
+      | ok m1 =>
+        rw [hr] at ihb
+        have hb1 := NRun.noBlk ihb hb
+        exact Agrees.pre (hw.trans (hT.trans ((NRun.seq _ ihb).trans (.single Step.seqSkip hb1))))
+          (run_agree P k m1 (.while c b) hb1)
+      | panic m1 p => rw [hr] at ihb; exact Agrees.pre (hw.trans hT) (ihb.seq _ (by simp))
+      | exit m1 n => rw [hr] at ihb; exact Agrees.pre (hw.trans hT) (ihb.seq _ (by simp))
+      | fuel => trivial
+      | stuck => trivial
 
 /-- **The evaluator agrees with A2** (normal end): a run it computes is a run
     of `A2.Steps` of the erased statement, to the same store. -/
 theorem run_ok_steps {P : Prog} {k : Nat} {m m' : Mem} {s : VStmt} (hb : NoBlk m)
-    (h : run k m s = .ok m') : Steps P m s.erase (.ok m' .skip) :=
-  ((run_agree P k m s hb).1 m' h).steps
+    (h : run k m s = .ok m') : Steps P m s.erase (.ok m' .skip) := by
+  have := run_agree P k m s hb
+  rw [h] at this
+  exact NRun.steps this
 
 /-- **The evaluator agrees with A2** (panic): a panic it computes is a panic
     of `A2.Steps` of the erased statement, with the same store. -/
 theorem run_panic_steps {P : Prog} {k : Nat} {m m' : Mem} {s : VStmt} {p : Panic} (hb : NoBlk m)
-    (h : run k m s = .panic m' p) : Steps P m s.erase (.panic m') :=
-  ((run_agree P k m s hb).2 m' p h).steps
+    (h : run k m s = .panic m' p) : Steps P m s.erase (.panic m') := by
+  have := run_agree P k m s hb
+  rw [h] at this
+  exact NRun.steps this
 
 end F
