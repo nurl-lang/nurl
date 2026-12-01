@@ -107,7 +107,7 @@ theorem letq_typed : StmtT P ξ (ctx R0) [] (.letv 2 (.take 0) .skip) (ctx R0) :
     funext v
     rcases v with _ | _ | _ | v <;>
       simp [exitScope, ctx, setE, upd, kill, killE, hits, Ep, R0, Entry.vdeps, Mode.ownSlot]
-  rw [he] at hl; exact hl
+  rw [show (Rhs.take 0).bindE 2 Eq = Eq from rfl, he] at hl; exact hl
 
 /-- The body: the take, then the answer. -/
 theorem body_typed : StmtT P ξ (sigCtx g) [] g.body (ctx intE) := by
@@ -119,6 +119,7 @@ theorem body_typed : StmtT P ξ (sigCtx g) [] g.body (ctx intE) := by
   have he : setE (kill .replace false 1 (ctx R0)) 1 { intE with mode := R0.mode } = ctx intE := by
     funext v
     rcases v with _ | _ | v <;> simp [ctx, setE, upd, kill, killE, hits, Ep, R0, intE, Entry.vdeps, Mode.ownSlot]
+  rw [Rhs.bindE_of_ne rfl] at ha
   rw [he] at ha
   exact StmtT.seq rfl letq_typed ha
 

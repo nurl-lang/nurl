@@ -422,6 +422,7 @@ theorem mk_typed : ∃ Δ, StmtT P ξ (sigCtx mk) [] mk.body Δ ∧ NoRootb Δ �
     (by simp [C3, C2, C1, S, A2.setE, upd]) (by simp) (Or.inl ⟨rfl, rfl⟩) hmv rfl
     (by simp [roots, Entry.vdeps, Mode.ownSlot]) (by simp [G1, C3, C2, C1, S, A2.setE, upd, kill]) (hC3.noPin _)
     (DtorSafe.of_none (fun v E h => (hG1 v E h).2.1) _ _ _) rfl
+  rw [Rhs.bindE_of_not (by simp)] at ha
   let Da : Ctx := A2.setE (kill .replace false 0 G1) 0 { (⟨DT, .own, true, [], [], false, false, false, false⟩ : Entry) with mode := Rr.mode }
   have hDa : NoRootb Da := (hG1.kill _ _ _).setE (by simp [Rr])
   have hpair : RhsT C2 [] (.pair 1 2) EP C2 :=

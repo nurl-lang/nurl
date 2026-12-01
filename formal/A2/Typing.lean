@@ -1397,6 +1397,527 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | take => exact ⟨Or.inl rfl, rfl⟩
   | @takeS _ _ b => cases b <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
 
+/-! ### S2a (AGORA-1077): a moved value's dependencies on its old owner
+
+When an owned value moves out of `y` into a new binding `x`, what it holds
+that is rooted at `y` in memory is rooted at `x`: `x` owns the tree now (and
+`y` is empty), so a view stored in the value that is valid through a share
+`y` held is valid through the same share, which `x` holds.  What the value
+holds by name stays as it is: a closure's capture names the binding it
+captured (`NamesIn`), and a live owner holds no name of itself
+(`DepsNamed`). -/
+
+/-- One dependency, moved from `y` to `x`. -/
+def Dep.moveTo (y x : Var) (d : Dep) : Dep :=
+  if d.root = y ∧ d.kind.isName = false then ⟨x, d.kind⟩ else d
+
+/-- S2a: dependencies rooted at `y` in memory, rooted at `x` instead. -/
+def rootTo (y x : Var) (ds : List Dep) : List Dep := ds.map (Dep.moveTo y x)
+
+/-- ... in what an entry holds. -/
+def Entry.rootTo (y x : Var) (E : Entry) : Entry := { E with held := A2.rootTo y x E.held }
+
+/-- S2b (AGORA-1077): the binding a right-hand side moves an owned value out
+    of, emptying its owned slot: `y` itself (`RhsT.moveOwn`, `RhsT.moveUp`),
+    or an enum's payload out of `y` (`RhsT.takel`, `RhsT.taker`). -/
+@[simp] def Rhs.movesFrom : Rhs → Option Var
+  | .var y => some y
+  | .takel y => some y
+  | .taker y => some y
+  | _ => none
+
+/-- S2a: the entry the binding `x` takes from the right-hand side `r`, typed
+    `E`: an owner moved out of `y` (`RhsT.moveOwn`, `RhsT.moveUp`; S2b: or a
+    payload taken out of `y`, `RhsT.takel`, `RhsT.taker`) holds what was
+    rooted at `y` as rooted at `x`; anything else as it is. -/
+def Rhs.bindE (r : Rhs) (x : Var) (E : Entry) : Entry :=
+  match r.movesFrom with
+  | some y => if E.mode = .own then E.rootTo y x else E
+  | none => E
+
+
+theorem Dep.moveTo_kind (y x : Var) (d : Dep) : (d.moveTo y x).kind = d.kind := by
+  unfold Dep.moveTo; split <;> rfl
+
+theorem Dep.moveTo_cases (y x : Var) (d : Dep) :
+    (d.moveTo y x = d ∧ ¬ (d.root = y ∧ d.kind.isName = false)) ∨
+      (d.moveTo y x = ⟨x, d.kind⟩ ∧ d.root = y ∧ d.kind.isName = false) := by
+  unfold Dep.moveTo; split
+  · rename_i h; exact Or.inr ⟨rfl, h⟩
+  · rename_i h; exact Or.inl ⟨rfl, h⟩
+
+theorem Dep.moveTo_name {y x : Var} {d : Dep} (h : d.kind.isName = true) : d.moveTo y x = d := by
+  unfold Dep.moveTo; rw [if_neg (by rw [h]; simp)]
+
+theorem mem_rootTo {y x : Var} {ds : List Dep} {d : Dep} :
+    d ∈ rootTo y x ds ↔ ∃ d0 ∈ ds, d0.moveTo y x = d := by
+  simp [rootTo]
+
+/-- What a moved entry holds: what it held, or a memory dependency on `x`
+    that it held on `y`. -/
+theorem rootTo_mem_cases {y x : Var} {ds : List Dep} {d : Dep} (h : d ∈ rootTo y x ds) :
+    (d ∈ ds ∧ ¬ (d.root = y ∧ d.kind.isName = false)) ∨
+      (d.root = x ∧ d.kind.isName = false ∧ (⟨y, d.kind⟩ : Dep) ∈ ds) := by
+  obtain ⟨d0, h0, rfl⟩ := mem_rootTo.mp h
+  rcases Dep.moveTo_cases y x d0 with ⟨he, hn⟩ | ⟨he, hr, hnm⟩
+  · rw [he]; exact Or.inl ⟨h0, hn⟩
+  · rw [he]; refine Or.inr ⟨rfl, hnm, ?_⟩
+    obtain ⟨r, k⟩ := d0; simp only at hr; subst hr; exact h0
+
+theorem mem_rootTo_of {y x : Var} {ds : List Dep} {d : Dep} (h : d ∈ ds) : d.moveTo y x ∈ rootTo y x ds :=
+  mem_rootTo.mpr ⟨d, h, rfl⟩
+
+/-- A name is held after a move as before. -/
+theorem rootTo_name_iff {y x : Var} {ds : List Dep} {d : Dep} (hn : d.kind.isName = true) :
+    d ∈ rootTo y x ds ↔ d ∈ ds := by
+  constructor
+  · intro h
+    rcases rootTo_mem_cases h with ⟨h, _⟩ | ⟨_, hnm, _⟩
+    · exact h
+    · rw [hn] at hnm; cases hnm
+  · intro h; have := mem_rootTo_of (y := y) (x := x) h; rwa [Dep.moveTo_name hn] at this
+
+theorem rootTo_nil_iff {y x : Var} {ds : List Dep} : rootTo y x ds = [] ↔ ds = [] := by
+  simp [rootTo]
+
+theorem rootTo_subset {y x : Var} {a b : List Dep} (h : a ⊆ b) : rootTo y x a ⊆ rootTo y x b :=
+  fun d hd => by obtain ⟨d0, h0, rfl⟩ := mem_rootTo.mp hd; exact mem_rootTo_of (h h0)
+
+theorem rootTo_append (y x : Var) (a b : List Dep) : rootTo y x (a ++ b) = rootTo y x a ++ rootTo y x b := by
+  simp [rootTo]
+
+/-- Where nothing is rooted at `y`, nothing moves. -/
+theorem rootTo_of_not {y x : Var} {ds : List Dep} (h : ∀ d ∈ ds, d.root ≠ y) : rootTo y x ds = ds := by
+  unfold rootTo
+  conv => rhs; rw [← List.map_id ds]
+  apply List.map_congr_left
+  intro d hd; unfold Dep.moveTo; rw [if_neg (fun hc => h d hd hc.1)]; rfl
+
+/-- ... and where nothing there is a memory dependency on `y`. -/
+theorem rootTo_of_not' {y x : Var} {ds : List Dep} (h : ∀ d ∈ ds, ¬ (d.root = y ∧ d.kind.isName = false)) :
+    rootTo y x ds = ds := by
+  unfold rootTo
+  conv => rhs; rw [← List.map_id ds]
+  apply List.map_congr_left
+  intro d hd; unfold Dep.moveTo; rw [if_neg (h d hd)]; rfl
+
+/-- The roots after a move: those before, or `x`. -/
+theorem roots_rootTo {y x r : Var} {ds : List Dep} (h : r ∈ roots (rootTo y x ds)) : r ∈ roots ds ∨ r = x := by
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.mp h
+  rcases rootTo_mem_cases hd with ⟨h, _⟩ | ⟨h, _, _⟩
+  · exact Or.inl (List.mem_map_of_mem h)
+  · exact Or.inr h
+
+@[simp] theorem Entry.rootTo_ty (y x : Var) (E : Entry) : (E.rootTo y x).ty = E.ty := rfl
+@[simp] theorem Entry.rootTo_mode (y x : Var) (E : Entry) : (E.rootTo y x).mode = E.mode := rfl
+@[simp] theorem Entry.rootTo_live (y x : Var) (E : Entry) : (E.rootTo y x).live = E.live := rfl
+@[simp] theorem Entry.rootTo_path (y x : Var) (E : Entry) : (E.rootTo y x).path = E.path := rfl
+@[simp] theorem Entry.rootTo_held (y x : Var) (E : Entry) : (E.rootTo y x).held = A2.rootTo y x E.held := rfl
+@[simp] theorem Entry.rootTo_dtor (y x : Var) (E : Entry) : (E.rootTo y x).dtor = E.dtor := rfl
+@[simp] theorem Entry.rootTo_dbind (y x : Var) (E : Entry) : (E.rootTo y x).dbind = E.dbind := rfl
+@[simp] theorem Entry.rootTo_fresh (y x : Var) (E : Entry) : (E.rootTo y x).fresh = E.fresh := rfl
+@[simp] theorem Entry.rootTo_heldFresh (y x : Var) (E : Entry) : (E.rootTo y x).heldFresh = E.heldFresh := rfl
+
+/-- An owner's dependencies are what it holds. -/
+theorem Entry.rootTo_vdeps {y x : Var} {E : Entry} (h : E.mode.ownSlot = true) :
+    (E.rootTo y x).vdeps = A2.rootTo y x E.vdeps := by
+  simp [Entry.vdeps, h]
+
+/-- Anything that moves nothing out is bound as it is. -/
+@[simp] theorem Rhs.bindE_of_ne {r : Rhs} (h : r.movesFrom = none) (x : Var) (E : Entry) : r.bindE x E = E := by
+  unfold Rhs.bindE; rw [h]
+
+/-- ... as `simp` finds it, from the right-hand side's form. -/
+@[simp] theorem Rhs.bindE_of_noMove {r : Rhs} (h : ∀ y, r ≠ .var y ∧ r ≠ .takel y ∧ r ≠ .taker y) (x : Var)
+    (E : Entry) : r.bindE x E = E :=
+  Rhs.bindE_of_ne (by cases r <;> simp_all) x E
+
+/-- An owner moved out of `y` holds what it held rooted at `y` as rooted at `x`. -/
+theorem Rhs.bindE_some_own {r : Rhs} {y x : Var} {E : Entry} (hr : r.movesFrom = some y) (h : E.mode = .own) :
+    r.bindE x E = E.rootTo y x := by
+  unfold Rhs.bindE; rw [hr]; simp [h]
+
+/-- Anything not an owner is bound as it is. -/
+theorem Rhs.bindE_not_own {r : Rhs} {x : Var} {E : Entry} (h : E.mode ≠ .own) : r.bindE x E = E := by
+  unfold Rhs.bindE; split
+  · simp [h]
+  · rfl
+
+/-- `bindE` is the entry itself, or (an owner moved out of some `y`) it with
+    what it holds moved. -/
+theorem Rhs.bindE_cases (r : Rhs) (x : Var) (E : Entry) :
+    r.bindE x E = E ∨ ∃ y, r.movesFrom = some y ∧ E.mode = .own ∧ r.bindE x E = E.rootTo y x := by
+  cases hr : r.movesFrom with
+  | none => exact Or.inl (Rhs.bindE_of_ne hr x E)
+  | some y =>
+    by_cases h : E.mode = .own
+    · exact Or.inr ⟨y, rfl, h, Rhs.bindE_some_own hr h⟩
+    · exact Or.inl (Rhs.bindE_not_own h)
+
+@[simp] theorem Rhs.bindE_var_own {y x : Var} {E : Entry} (h : E.mode = .own) :
+    (Rhs.var y).bindE x E = E.rootTo y x := Rhs.bindE_some_own rfl h
+
+theorem Rhs.bindE_var_not {y x : Var} {E : Entry} (h : E.mode ≠ .own) :
+    (Rhs.var y).bindE x E = E := Rhs.bindE_not_own h
+
+@[simp] theorem Rhs.bindE_ty (r : Rhs) (x : Var) (E : Entry) : (r.bindE x E).ty = E.ty := by
+  rcases r.bindE_cases x E with h | ⟨_, _, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem Rhs.bindE_mode (r : Rhs) (x : Var) (E : Entry) : (r.bindE x E).mode = E.mode := by
+  rcases r.bindE_cases x E with h | ⟨_, _, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem Rhs.bindE_live (r : Rhs) (x : Var) (E : Entry) : (r.bindE x E).live = E.live := by
+  rcases r.bindE_cases x E with h | ⟨_, _, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem Rhs.bindE_path (r : Rhs) (x : Var) (E : Entry) : (r.bindE x E).path = E.path := by
+  rcases r.bindE_cases x E with h | ⟨_, _, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem Rhs.bindE_dtor (r : Rhs) (x : Var) (E : Entry) : (r.bindE x E).dtor = E.dtor := by
+  rcases r.bindE_cases x E with h | ⟨_, _, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem Rhs.bindE_dbind (r : Rhs) (x : Var) (E : Entry) : (r.bindE x E).dbind = E.dbind := by
+  rcases r.bindE_cases x E with h | ⟨_, _, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem Rhs.bindE_fresh (r : Rhs) (x : Var) (E : Entry) : (r.bindE x E).fresh = E.fresh := by
+  rcases r.bindE_cases x E with h | ⟨_, _, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem Rhs.bindE_heldFresh (r : Rhs) (x : Var) (E : Entry) :
+    (r.bindE x E).heldFresh = E.heldFresh := by
+  rcases r.bindE_cases x E with h | ⟨_, _, _, h⟩ <;> rw [h]; rfl
+
+/-- A right-hand side with no root at `y` in what it holds is bound as it is. -/
+theorem Rhs.bindE_of_not {y x : Var} {E : Entry} (h : ∀ d ∈ E.held, d.root ≠ y) :
+    (Rhs.var y).bindE x E = E := by
+  by_cases hmo : E.mode = .own
+  · rw [Rhs.bindE_var_own hmo]
+    show { E with held := A2.rootTo y x E.held } = E
+    rw [rootTo_of_not h]
+  · exact Rhs.bindE_var_not hmo
+
+/-- The held list of a bound entry: what it held, or a memory dependency on
+    `x` (the binding itself). -/
+theorem Rhs.bindE_held_mem {r : Rhs} {x : Var} {E : Entry} {d : Dep} (h : d ∈ (r.bindE x E).held) :
+    d ∈ E.held ∨ (d.root = x ∧ d.kind.isName = false) := by
+  rcases r.bindE_cases x E with he | ⟨y, _, _, he⟩ <;> rw [he] at h
+  · exact Or.inl h
+  · rcases rootTo_mem_cases h with ⟨h, _⟩ | ⟨h1, h2, _⟩
+    · exact Or.inl h
+    · exact Or.inr ⟨h1, h2⟩
+
+/-- ... and names it holds as before. -/
+theorem Rhs.bindE_name_iff {r : Rhs} {x : Var} {E : Entry} {d : Dep} (hn : d.kind.isName = true) :
+    d ∈ (r.bindE x E).held ↔ d ∈ E.held := by
+  rcases r.bindE_cases x E with he | ⟨y, _, _, he⟩ <;> rw [he]
+  exact rootTo_name_iff hn
+
+theorem Rhs.bindE_vdeps_mem {r : Rhs} {x : Var} {E : Entry} {d : Dep} (h : d ∈ (r.bindE x E).vdeps) :
+    d ∈ E.vdeps ∨ (d.root = x ∧ d.kind.isName = false) := by
+  simp only [Entry.vdeps, Rhs.bindE_mode, Rhs.bindE_path, List.mem_append] at h ⊢
+  rcases h with h | h
+  · exact Or.inl (Or.inl h)
+  · rcases Rhs.bindE_held_mem h with h | h
+    · exact Or.inl (Or.inr h)
+    · exact Or.inr h
+
+theorem Rhs.bindE_vdeps_name {r : Rhs} {x : Var} {E : Entry} {d : Dep} (hn : d.kind.isName = true) :
+    d ∈ (r.bindE x E).vdeps ↔ d ∈ E.vdeps := by
+  simp only [Entry.vdeps, Rhs.bindE_mode, Rhs.bindE_path, List.mem_append, Rhs.bindE_name_iff hn]
+
+/-- S2a: a moved owner bound where it was keeps a context well-formed: its
+    new root is itself, an owner. -/
+theorem CtxWF.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : CtxWF (A2.setE Γ x E)) (hos : E.mode.ownSlot = true)
+    (y : Var) : CtxWF (A2.setE Γ x (E.rootTo y x)) := by
+  have hroot : ∀ q, (∃ Er, A2.setE Γ x E q = some Er ∧ Er.mode.isRoot = true) →
+      ∃ Er, A2.setE Γ x (E.rootTo y x) q = some Er ∧ Er.mode.isRoot = true := by
+    rintro q ⟨Er, hq, hro⟩
+    by_cases hqx : q = x
+    · subst hqx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hq ⊢; subst hq
+      exact ⟨_, rfl, hro⟩
+    · simp only [A2.setE, upd, if_neg hqx] at hq ⊢; exact ⟨Er, hq, hro⟩
+  have hxr : ∃ Er, A2.setE Γ x (E.rootTo y x) x = some Er ∧ Er.mode.isRoot = true :=
+    ⟨E.rootTo y x, by simp [A2.setE, upd], by
+      rw [Entry.rootTo_mode]; revert hos; cases E.mode <;> simp [Mode.ownSlot, Mode.isRoot]⟩
+  have hEx : ∀ v Ev, A2.setE Γ x (E.rootTo y x) v = some Ev → v ≠ x → A2.setE Γ x E v = some Ev :=
+    fun v Ev hv hvx => by simp only [A2.setE, upd, if_neg hvx] at hv ⊢; exact hv
+  have hE : A2.setE Γ x E x = some E := by simp [A2.setE, upd]
+  refine ⟨fun v Ev hv hl hn q hq => ?_, fun v Ev hv hd hos' hn d hdd hnm => ?_,
+    fun v Ev hv ha => ?_, fun v Ev hv hd => ?_⟩
+  · by_cases hvx : v = x
+    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+      rw [Entry.rootTo_vdeps hos] at hq
+      rcases roots_rootTo hq with hq | rfl
+      · exact hroot _ (h.live v E hE hl hn _ hq)
+      · exact hxr
+    · exact hroot q (h.live v Ev (hEx v Ev hv hvx) hl hn q hq)
+  · by_cases hvx : v = x
+    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+      rw [Entry.rootTo_vdeps hos] at hdd
+      rcases rootTo_mem_cases hdd with ⟨hd', _⟩ | ⟨hdx, _, _⟩
+      · exact hroot _ (h.dtor v E hE hd hos' hn d hd' hnm)
+      · rw [hdx]; exact hxr
+    · exact hroot _ (h.dtor v Ev (hEx v Ev hv hvx) hd hos' hn d hdd hnm)
+  · by_cases hvx : v = x
+    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+      exact h.arm v E hE ha
+    · exact h.arm v Ev (hEx v Ev hv hvx) ha
+  · by_cases hvx : v = x
+    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+      exact h.view v E hE hd
+    · exact h.view v Ev (hEx v Ev hv hvx) hd
+
+/-- S2a: a weaker entry, moved, is weaker than the entry moved. -/
+theorem EntryWeaker.rootTo {E E' : Entry} (hw : EntryWeaker E E') (y x : Var) :
+    EntryWeaker (E.rootTo y x) (E'.rootTo y x) := by
+  have hiff : ∀ {A B : List Dep}, (∀ d, d.kind.isName = false → (d ∈ A ↔ d ∈ B)) →
+      ∀ d, d.kind.isName = false → (d ∈ A2.rootTo y x A ↔ d ∈ A2.rootTo y x B) := by
+    intro A B hAB d hd
+    simp only [mem_rootTo]
+    constructor
+    · rintro ⟨d0, h0, rfl⟩
+      exact ⟨d0, (hAB d0 (by rw [← Dep.moveTo_kind y x d0]; exact hd)).mp h0, rfl⟩
+    · rintro ⟨d0, h0, rfl⟩
+      exact ⟨d0, (hAB d0 (by rw [← Dep.moveTo_kind y x d0]; exact hd)).mpr h0, rfl⟩
+  exact
+    { ty := hw.ty
+      mode := hw.mode
+      fixed := fun hf => by rw [hw.fixed hf]
+      live := fun hl => by
+        obtain ⟨h1, h2, h3⟩ := hw.live hl
+        exact ⟨h1, h2, rootTo_subset h3⟩
+      dtor := fun hd => ⟨(hw.dtor hd).1, rootTo_subset (hw.dtor hd).2⟩
+      dbind := hw.dbind
+      raise := hw.raise
+      dheld := fun hd ho hn => hiff (hw.dheld hd ho hn)
+      fresh := hw.fresh
+      heldFresh := hw.heldFresh }
+
+theorem CtxWF.bindE {Γ : Ctx} {x : Var} {E : Entry} (h : CtxWF (A2.setE Γ x E)) (r : Rhs) :
+    CtxWF (A2.setE Γ x (r.bindE x E)) := by
+  rcases r.bindE_cases x E with he | ⟨y, _, hmo, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo (by rw [hmo]; rfl) y
+
+/-- S2a: ... and keeps what it holds by name well-formed: names are kept,
+    and a root's entry holds nothing after the move iff it did before. -/
+theorem NameWF.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : NameWF (A2.setE Γ x E)) (y : Var) :
+    NameWF (A2.setE Γ x (E.rootTo y x)) := by
+  have hroot : ∀ q Er, A2.setE Γ x E q = some Er → ∃ Er', A2.setE Γ x (E.rootTo y x) q = some Er' ∧
+      Er'.live = Er.live ∧ (Er'.held = [] ↔ Er.held = []) ∧ Er'.ty = Er.ty ∧ Er'.mode = Er.mode := by
+    intro q Er hq
+    by_cases hqx : q = x
+    · subst hqx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hq ⊢; subst hq
+      exact ⟨_, rfl, rfl, by simp [rootTo_nil_iff], rfl, rfl⟩
+    · simp only [A2.setE, upd, if_neg hqx] at hq ⊢; exact ⟨Er, hq, rfl, Iff.rfl, rfl, rfl⟩
+  intro v Ev hv hl hn d hd b t hk
+  have hnm : d.kind.isName = true := by rw [hk]; rfl
+  have hd0 : ∃ Ev0, A2.setE Γ x E v = some Ev0 ∧ Ev0.live = true ∧ (Ev0.ty ≠ .int ∨ Ev0.mode = .rootb) ∧
+      d ∈ Ev0.vdeps := by
+    by_cases hvx : v = x
+    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+      refine ⟨E, by simp [A2.setE, upd], hl, hn, ?_⟩
+      simp only [Entry.vdeps, Entry.rootTo_mode, Entry.rootTo_path, Entry.rootTo_held, List.mem_append] at hd ⊢
+      rcases hd with hd | hd
+      · exact Or.inl hd
+      · exact Or.inr ((rootTo_name_iff hnm).mp hd)
+    · simp only [A2.setE, upd, if_neg hvx] at hv ⊢; exact ⟨Ev, hv, hl, hn, hd⟩
+  obtain ⟨Ev0, hv0, hl0, hn0, hdd⟩ := hd0
+  obtain ⟨Er, hEr, hlr, hhr, htr, hor, hcr, hvr⟩ := h v Ev0 hv0 hl0 hn0 d hdd b t hk
+  obtain ⟨Er', hEr', hl', hh', ht', hm'⟩ := hroot _ _ hEr
+  exact ⟨Er', hEr', by rw [hl']; exact hlr, hh'.mpr hhr, by rw [ht']; exact htr, by rw [hm']; exact hor,
+    by rw [hm']; exact hcr, hvr⟩
+
+theorem NameWF.bindE {Γ : Ctx} {x : Var} {E : Entry} (h : NameWF (A2.setE Γ x E)) (r : Rhs) :
+    NameWF (A2.setE Γ x (r.bindE x E)) := by
+  rcases r.bindE_cases x E with he | ⟨y, _, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo y
+
+/-- S2a: ... and keeps it fresh: freshness reads the roots' modes and a
+    borrow's path, which a move keeps. -/
+theorem FreshOK.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : FreshOK (A2.setE Γ x E)) (y : Var) :
+    FreshOK (A2.setE Γ x (E.rootTo y x)) := by
+  have hmode : ∀ q Er, A2.setE Γ x E q = some Er → ∃ Er', A2.setE Γ x (E.rootTo y x) q = some Er' ∧
+      Er'.mode = Er.mode := by
+    intro q Er hq
+    by_cases hqx : q = x
+    · subst hqx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hq ⊢; subst hq; exact ⟨_, rfl, rfl⟩
+    · simp only [A2.setE, upd, if_neg hqx] at hq ⊢; exact ⟨Er, hq, rfl⟩
+  intro v Ev hv hl hn hm hf
+  have hv0 : ∃ Ev0, A2.setE Γ x E v = some Ev0 ∧ Ev0.live = Ev.live ∧ Ev0.ty = Ev.ty ∧ Ev0.mode = Ev.mode ∧
+      Ev0.fresh = Ev.fresh ∧ Ev0.path = Ev.path := by
+    by_cases hvx : v = x
+    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+      exact ⟨E, by simp [A2.setE, upd], rfl, rfl, rfl, rfl, rfl⟩
+    · simp only [A2.setE, upd, if_neg hvx] at hv ⊢; exact ⟨Ev, hv, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨Ev0, hv0, h1, h2, h3, h4, h5⟩ := hv0
+  obtain ⟨hne, hall⟩ := h v Ev0 hv0 (h1 ▸ hl) (h2 ▸ hn) (h3 ▸ hm) (h4 ▸ hf)
+  refine ⟨h5 ▸ hne, fun d hd => ?_⟩
+  obtain ⟨hk, Er, hEr, hfr⟩ := hall d (h5 ▸ hd)
+  obtain ⟨Er', hEr', hm'⟩ := hmode _ _ hEr
+  exact ⟨hk, Er', hEr', hm' ▸ hfr⟩
+
+theorem FreshOK.bindE {Γ : Ctx} {x : Var} {E : Entry} (h : FreshOK (A2.setE Γ x E)) (r : Rhs) :
+    FreshOK (A2.setE Γ x (r.bindE x E)) := by
+  rcases r.bindE_cases x E with he | ⟨y, _, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo y
+
+/-! S2b (AGORA-1077): an assignment `= x r` gives `x` the entry `letv` would
+bind, in `x`'s mode (`{ r.bindE x E with mode := M }`): an owner moved out of
+`y` into `x` (an owner or an `inout` parameter, an owned slot either way)
+holds what was rooted at `y` as rooted at `x`. -/
+
+/-- Where nothing moves, nothing changes. -/
+theorem Dep.moveTo_self (x : Var) (d : Dep) : d.moveTo x x = d := by
+  unfold Dep.moveTo; split
+  · rename_i h; obtain ⟨r, k⟩ := d; simp only at h; rw [h.1]
+  · rfl
+
+theorem rootTo_self (x : Var) (ds : List Dep) : rootTo x x ds = ds := by
+  unfold rootTo; conv => rhs; rw [← List.map_id ds]
+  exact List.map_congr_left fun d _ => Dep.moveTo_self x d
+
+theorem Entry.rootTo_self (x : Var) (E : Entry) : E.rootTo x x = E := by
+  simp only [Entry.rootTo, A2.rootTo_self]
+
+/-- A moved entry in another mode is the entry in that mode, moved. -/
+theorem Entry.rootTo_remode (y x : Var) (E : Entry) (M : Mode) :
+    ({ E.rootTo y x with mode := M } : Entry) = ({ E with mode := M } : Entry).rootTo y x := rfl
+
+/-- `bindE`, in a mode `M`: the entry in `M`, or (an owner moved out of some
+    `y`) it, moved. -/
+theorem Rhs.bindE_casesM (r : Rhs) (x : Var) (E : Entry) (M : Mode) :
+    ({ r.bindE x E with mode := M } : Entry) = { E with mode := M } ∨
+      ∃ y, r.movesFrom = some y ∧ E.mode = .own ∧
+        ({ r.bindE x E with mode := M } : Entry) = ({ E with mode := M } : Entry).rootTo y x := by
+  rcases r.bindE_cases x E with he | ⟨y, hy, hmo, he⟩
+  · exact Or.inl (by rw [he])
+  · exact Or.inr ⟨y, hy, hmo, by rw [he]; rfl⟩
+
+/-! S2b (AGORA-1077): `unpair y x z` moves a struct out of `y` into its
+fields `x` and `z`: each field, an owner, holds what was rooted at `y` as
+rooted at itself (`(Rhs.var y).bindE`, as `letv` binds a value moved out of
+`y`). -/
+
+theorem setE_comm {Γ : Ctx} {x z : Var} (hxz : x ≠ z) (A B : Entry) :
+    A2.setE (A2.setE Γ x A) z B = A2.setE (A2.setE Γ z B) x A := funext fun v => by
+  by_cases hvx : v = x
+  · subst hvx; simp [A2.setE, upd, hxz]
+  · by_cases hvz : v = z
+    · subst hvz; simp [A2.setE, upd, hvx]
+    · simp [A2.setE, upd, hvx, hvz]
+
+theorem CtxWF.bindE2 {Γ : Ctx} {x z : Var} {A B : Entry} (h : CtxWF (A2.setE (A2.setE Γ x A) z B))
+    (hxz : x ≠ z) (y : Var) :
+    CtxWF (A2.setE (A2.setE Γ x ((Rhs.var y).bindE x A)) z ((Rhs.var y).bindE z B)) := by
+  have h1 := h.bindE (Rhs.var y)
+  rw [setE_comm hxz] at h1 ⊢
+  exact h1.bindE (Rhs.var y)
+
+theorem NameWF.bindE2 {Γ : Ctx} {x z : Var} {A B : Entry} (h : NameWF (A2.setE (A2.setE Γ x A) z B))
+    (hxz : x ≠ z) (y : Var) :
+    NameWF (A2.setE (A2.setE Γ x ((Rhs.var y).bindE x A)) z ((Rhs.var y).bindE z B)) := by
+  have h1 := h.bindE (Rhs.var y)
+  rw [setE_comm hxz] at h1 ⊢
+  exact h1.bindE (Rhs.var y)
+
+theorem FreshOK.bindE2 {Γ : Ctx} {x z : Var} {A B : Entry} (h : FreshOK (A2.setE (A2.setE Γ x A) z B))
+    (hxz : x ≠ z) (y : Var) :
+    FreshOK (A2.setE (A2.setE Γ x ((Rhs.var y).bindE x A)) z ((Rhs.var y).bindE z B)) := by
+  have h1 := h.bindE (Rhs.var y)
+  rw [setE_comm hxz] at h1 ⊢
+  exact h1.bindE (Rhs.var y)
+
+/-! S2b (AGORA-1077): a push moves an element out of `y` into the
+container `x` when the element's type owns memory (`PushArg.move`: an
+integer or a slice is copied).  The container then holds what was rooted at
+`y` as rooted at `x` (`pushE`): `x` owns the element's tree now.  A
+container `letd` made (`dbind`) is left as it is: it gains no view
+(`DKeep`), and a view of itself it may not have (`DSelf`, its glue's
+`sink` argument). -/
+
+/-- The container's entry after a push of `y`'s value (typed `Ey`). -/
+def pushE (y x : Var) (Ey E : Entry) : Entry :=
+  if Ey.ty.owning = true ∧ E.dbind = false then E.rootTo y x else E
+
+theorem pushE_cases (y x : Var) (Ey E : Entry) :
+    pushE y x Ey E = E ∨ (Ey.ty.owning = true ∧ E.dbind = false ∧ pushE y x Ey E = E.rootTo y x) := by
+  unfold pushE; split
+  · rename_i h; exact Or.inr ⟨h.1, h.2, rfl⟩
+  · exact Or.inl rfl
+
+@[simp] theorem pushE_of_not {y x : Var} {Ey E : Entry} (h : Ey.ty.owning = false) : pushE y x Ey E = E := by
+  unfold pushE; rw [if_neg (by rw [h]; simp)]
+
+@[simp] theorem pushE_of_dbind {y x : Var} {Ey E : Entry} (h : E.dbind = true) : pushE y x Ey E = E := by
+  unfold pushE; rw [if_neg (by rw [h]; simp)]
+
+/-- Where `y` roots nothing the entry holds, a push moves nothing. -/
+@[simp] theorem pushE_of_noRoot {y x : Var} {Ey E : Entry} (h : ∀ d ∈ E.held, d.root ≠ y) : pushE y x Ey E = E := by
+  rcases pushE_cases y x Ey E with he | ⟨_, _, he⟩
+  · exact he
+  · rw [he]; show { E with held := A2.rootTo y x E.held } = E; rw [rootTo_of_not h]
+
+/-- ... nor where the entry holds nothing. -/
+@[simp] theorem pushE_of_nil {y x : Var} {Ey E : Entry} (h : E.held = []) : pushE y x Ey E = E :=
+  pushE_of_noRoot (by rw [h]; simp)
+
+@[simp] theorem pushE_ty (y x : Var) (Ey E : Entry) : (pushE y x Ey E).ty = E.ty := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_mode (y x : Var) (Ey E : Entry) : (pushE y x Ey E).mode = E.mode := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_live (y x : Var) (Ey E : Entry) : (pushE y x Ey E).live = E.live := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_path (y x : Var) (Ey E : Entry) : (pushE y x Ey E).path = E.path := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_dtor (y x : Var) (Ey E : Entry) : (pushE y x Ey E).dtor = E.dtor := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_dbind (y x : Var) (Ey E : Entry) : (pushE y x Ey E).dbind = E.dbind := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_fresh (y x : Var) (Ey E : Entry) : (pushE y x Ey E).fresh = E.fresh := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+@[simp] theorem pushE_heldFresh (y x : Var) (Ey E : Entry) : (pushE y x Ey E).heldFresh = E.heldFresh := by
+  rcases pushE_cases y x Ey E with h | ⟨_, _, h⟩ <;> rw [h]; rfl
+
+theorem CtxWF.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : CtxWF (A2.setE Γ x E)) (hos : E.mode.ownSlot = true)
+    (y : Var) (Ey : Entry) : CtxWF (A2.setE Γ x (A2.pushE y x Ey E)) := by
+  rcases pushE_cases y x Ey E with he | ⟨_, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo hos y
+
+theorem NameWF.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : NameWF (A2.setE Γ x E)) (y : Var) (Ey : Entry) :
+    NameWF (A2.setE Γ x (A2.pushE y x Ey E)) := by
+  rcases pushE_cases y x Ey E with he | ⟨_, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo y
+
+theorem FreshOK.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : FreshOK (A2.setE Γ x E)) (y : Var) (Ey : Entry) :
+    FreshOK (A2.setE Γ x (A2.pushE y x Ey E)) := by
+  rcases pushE_cases y x Ey E with he | ⟨_, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo y
+
+/-- What an entry holds that is not rooted at the moved owner's old binding,
+    it holds after the move. -/
+theorem Rhs.bindE_held_of {r : Rhs} {x : Var} {E : Entry} {d : Dep} (h : d ∈ E.held)
+    (hd : ∀ y, r.movesFrom = some y → d.root ≠ y) : d ∈ (r.bindE x E).held := by
+  rcases r.bindE_cases x E with he | ⟨y, hy, _, he⟩ <;> rw [he]
+  · exact h
+  · have := mem_rootTo_of (y := y) (x := x) h
+    unfold Dep.moveTo at this; rwa [if_neg (fun hc => hd y hy hc.1)] at this
+
+theorem CtxWF.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : CtxWF (A2.setE Γ x { E with mode := M }))
+    (hos : E.mode = .own → M.ownSlot = true) (r : Rhs) :
+    CtxWF (A2.setE Γ x { r.bindE x E with mode := M }) := by
+  rcases r.bindE_casesM x E M with he | ⟨y, _, hmo, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo (hos hmo) y
+
+theorem NameWF.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : NameWF (A2.setE Γ x { E with mode := M }))
+    (r : Rhs) : NameWF (A2.setE Γ x { r.bindE x E with mode := M }) := by
+  rcases r.bindE_casesM x E M with he | ⟨y, _, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo y
+
+theorem FreshOK.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : FreshOK (A2.setE Γ x { E with mode := M }))
+    (r : Rhs) : FreshOK (A2.setE Γ x { r.bindE x E with mode := M }) := by
+  rcases r.bindE_casesM x E M with he | ⟨y, _, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo y
+
 /-- What the summary pair `(j, k)` means at this call.  An integer argument
     lends nothing.  (AGORA-374: a call speaks of what it lends in the four
     memory ways, as the callee sees its arguments: an index is forgotten,
@@ -2834,6 +3355,9 @@ def Rhs.vars : Rhs → List Var
   | .lockTake a => [a]
   | .lockRestore a y => [a, y]
   | .take y => [y]
+
+theorem Rhs.movesFrom_vars {r : Rhs} {y : Var} (h : r.movesFrom = some y) : y ∈ r.vars := by
+  cases r <;> simp [Rhs.movesFrom] at h <;> subst h <;> simp [Rhs.vars]
 
 def Edit.vars : Edit → List Var
   | .push y => [y]

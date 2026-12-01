@@ -2506,7 +2506,7 @@ def PushT (Γ : Ctx) (F : List Var) (x y : Var) (Δ : Ctx) : Prop :=
     PushArg Γ F y Ey t D Γ1 ∧ x ∉ roots D ∧
     Γ1 x = some Ex1 ∧ Ex1.live = true ∧ DtorSafe Γ1 .realloc t.holdsView x ∧
     (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) ∧
-    Δ = setE (kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D }
+    Δ = setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D })
 
 /-- AGORA-1058: the exits of an element frame's body (`give`, `withElem`):
     the element `x` goes back into `v` first, typed as the give-back at the
@@ -2522,7 +2522,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       b.src = true → StmtT P ξ Γ F a Γ1 → StmtT P ξ Γ1 F b Δ → StmtT P ξ Γ F (.seq a b) Δ
   | letv {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {r : Rhs} {s : Stmt} {E : Entry}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F) (hr : RhsT Γ F r E Γ1)
-      (hb : StmtT P (ξ.under x) (setE Γ1 x E) F s Δ) (he : EndOK Δ x)
+      -- S2a (AGORA-1077): an owner moved out of `y` holds what was rooted
+      -- at `y` in memory as rooted at `x`, its owner now (`Rhs.bindE`)
+      (hb : StmtT P (ξ.under x) (setE Γ1 x (r.bindE x E)) F s Δ) (he : EndOK Δ x)
       -- A2-drop.3a: an owned value of a destructor type, or of a struct or
       -- an enum holding one, is bound by `letd` (its scope runs the
       -- destructor, a struct's glue), wherever it came from
@@ -2567,7 +2569,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       Ex.dbind = false →
       -- (Agora #632: a payload taken out of an enum of a destructor type, as `letd`'s)
       (htk : TakeOK P Γ r := by take_triv) →
-      StmtT P ξ Γ F (.assign x r) (setE (kill .replace false x Γ1) x { E with mode := Ex.mode })
+      -- S2b (AGORA-1077): an owner moved out of `y` into `x` holds what was
+      -- rooted at `y` in memory as rooted at `x` (`Rhs.bindE`, as `letv`'s);
+      -- `x ∉ roots E.vdeps` is asked of the value as it was
+      StmtT P ξ Γ F (.assign x r) (setE (kill .replace false x Γ1) x { r.bindE x E with mode := Ex.mode })
   | ite {Γ Δ : Ctx} {F : List Var} {c : Expr} {a b : Stmt} :
       a.src = true → b.src = true → ExprT Γ c → StmtT P ξ Γ F a Δ → StmtT P ξ Γ F b Δ →
       StmtT P ξ Γ F (.ite c a b) Δ
@@ -2582,8 +2587,11 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- value pushed into one holds, it records as viewing already (`letd`
       -- may record views of older bindings up front, `HeldUp`)
       (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) →
+      -- S2b (AGORA-1077): an element moved out of `y` (of a type that owns
+      -- memory) leaves the container holding what was rooted at `y` as
+      -- rooted at `x` (`pushE`; a container `letd` made, as it was)
       StmtT P ξ Γ F (.push x y)
-        (setE (kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D })
+        (setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D }))
   | free {Γ : Ctx} {F : List Var} {x : Var} {E : Entry} {t : Ty} :
       Γ x = some E → E.live = true → E.mode = .own → E.ty = .vec t → x ∉ F → EndOK Γ x →
       -- (A2-drop.3b: the elements it releases own no destructor value: a `Vec`
@@ -2617,8 +2625,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- struct's glue: taking it apart is what its drop does)
       (h5 : E.ty = .prod a b ∨ ∃ f, E.ty = .dtor f (.prod a b) ∧ GlueOK P f (.prod a b)) (h6 : y ∉ F)
       (h7 : Γ x = none) (h8 : Γ z = none) (h9 : x ≠ z) (h10 : x ∉ F) (h11 : z ∉ F)
-      (h12 : StmtT P ((ξ.under x).under z) (setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x (compE E a)) z
-        (compE E b)) F s Δ)
+      -- S2b (AGORA-1077): each field, an owner moved out of `y`, holds what
+      -- was rooted at `y` in memory as rooted at itself (`Rhs.bindE`)
+      (h12 : StmtT P ((ξ.under x).under z) (setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x
+        ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b))) F s Δ)
       -- `y` is replaced, not ended: what borrows it by name, and a destructor
       -- that views it, are what replacing it ends
       (h13 : NoPin Γ y) (h14 : DtorSafe Γ .replace false y) (h15 : EndOK Δ z) (h16 : EndOK (exitScope z Δ) x)
@@ -3107,6 +3117,81 @@ theorem fnOK_mono {P : Prog} {fn : Fn} (h : FnOK0 P fn) : FnOK P fn := by
   exact ⟨Ei, hEi, hEl, fun d hd => Or.inr (hEh d hd), hE0⟩
 
 def ProgOK (P : Prog) : Prop := ∀ fn ∈ P, FnOK P fn
+
+/-- S2b (AGORA-1077): **a call's result holds nothing rooted at an argument
+    the call moves**: no argument's entry reaches a `sink` argument at all
+    (`CallT`), and what the result holds views of by its summary (`rholds`)
+    is of parameters lent, not moved (`FnOK`). So a `letcall` binding that
+    re-rooted at `x` what its value held on a moved argument (as `letv`
+    does, `Rhs.bindE`) would move nothing: `letcall` binds `callRes` as it
+    is (`CallT.res_rootTo`). -/
+theorem CallT.res_sink_free {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    {Γ' : Ctx} (hc : CallT P Γ F f args E Γ') {fn : Fn} (hf : P[f]? = some fn)
+    (hrh : ∀ jk ∈ fn.rholds, lendable fn jk.1)
+    {i : Nat} (hi : i < fn.params.length) (hs : fn.params[i].1 = .sink) :
+    ∀ d ∈ E.held, d.root ≠ args.getD i 0 := by
+  obtain ⟨fn', hf', hlen, hargs, _, _, rfl, _, _⟩ := hc
+  rw [hf] at hf'; cases hf'
+  obtain ⟨Ea, hEa, _, _, hmv, _⟩ := hargs i hi
+  obtain ⟨_, _, hself, _, hj⟩ := hmv (by rw [hs]; rfl)
+  -- no argument's entry has a root at the moved one
+  have hno : ∀ j < fn.params.length, args.getD i 0 ∉ roots (argE Γ (args.getD j 0)).vdeps := by
+    intro j hj'
+    by_cases hji : j = i
+    · subst hji; simp only [argE, hEa, Option.getD_some]; exact hself hs
+    · exact (hj j hj' hji).2.2.1 hs
+  have hmemA : ∀ a ∈ args, ∃ j < fn.params.length, args.getD j 0 = a := by
+    intro a ha
+    obtain ⟨j, hjl, rfl⟩ := List.mem_iff_getElem.mp ha
+    exact ⟨j, hlen ▸ hjl, by simp [List.getD, hjl]⟩
+  intro d hd
+  have hd' : d ∈ fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args := by
+    simp only [callRes] at hd; unfold ownHeld at hd; split at hd
+    · cases hd
+    · exact hd
+  rcases List.mem_append.mp hd' with hd | hd
+  · obtain ⟨jk, hjk, hd⟩ := List.mem_flatMap.mp hd
+    obtain ⟨hlt, hmode⟩ := hrh jk hjk
+    have hne : jk.1 ≠ i := fun e => by
+      subst e; rcases hmode with h | ⟨b, h⟩ <;> rw [hs] at h <;> cases h
+    unfold argDeps at hd; split at hd
+    · cases hd
+    obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
+    rw [Dep.coarse_root]
+    unfold derive at hd0; split at hd0
+    · simp only [List.mem_singleton] at hd0; subst hd0; exact (hj jk.1 hlt hne).1
+    · rename_i hnr
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd0
+      intro hc; apply hno jk.1 hlt
+      have hos : (argE Γ (args.getD jk.1 0)).mode.ownSlot = false := by
+        revert hnr; cases (argE Γ (args.getD jk.1 0)).mode <;> simp [Mode.isRoot, Mode.ownSlot]
+      exact List.mem_map.mpr ⟨e, by
+        simp only [Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte]; exact List.mem_append_left _ he, hc⟩
+  · rcases List.mem_append.mp hd with hd | hd
+    · obtain ⟨d0, hd0, hr⟩ := compAll_root hd
+      obtain ⟨a, ha, _, hm⟩ := mem_argMem.mp hd0
+      obtain ⟨d1, hd1, hr1, _⟩ := coarseMem_root hm
+      obtain ⟨j, hjl, rfl⟩ := hmemA a ha
+      intro hc; apply hno j hjl
+      exact List.mem_map.mpr ⟨d1, by unfold Entry.vdeps; exact List.mem_append_right _ hd1, by rw [hr1, hr, hc]⟩
+    · simp only [argNames, List.mem_flatMap] at hd
+      obtain ⟨a, ha, hd⟩ := hd
+      split at hd
+      · cases hd
+      obtain ⟨j, hjl, rfl⟩ := hmemA a ha
+      intro hc; apply hno j hjl
+      exact List.mem_map.mpr ⟨d, (List.mem_filter.mp hd).1, hc⟩
+
+/-- S2b: ... so moving what the result holds on a moved argument to the
+    result's binding `x` changes nothing. -/
+theorem CallT.res_rootTo {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var}
+    {E : Entry} {Γ' : Ctx} (hc : CallT P Γ F f args E Γ') {fn : Fn} (hf : P[f]? = some fn)
+    {i : Nat} (hi : i < fn.params.length) (hs : fn.params[i].1 = .sink) (x : Var) :
+    E.rootTo (args.getD i 0) x = E := by
+  have hok := hP fn (List.mem_of_getElem? hf)
+  have h := hc.res_sink_free hf (fun jk hjk => (hok.2.2.2.2.2.2.2.1 jk hjk).1) hi hs
+  show { E with held := A2.rootTo (args.getD i 0) x E.held } = E
+  rw [rootTo_of_not h]
 
 /-- A2-drop.3a: `FnOK`'s clause for a signature none of whose `sink` or
     `inout` parameters, nor its owned result, holds a destructor value. -/

@@ -1330,7 +1330,7 @@ def pushBT (T : CtxT Entry) (F : List Var) (x y : Var) : Option (CtxT Entry) :=
             if dtorSafeT T1 .realloc t.holdsView x && (!Ex1.dbind || subB2 (ownHeld true t Ds) Ex1.held) then
               some (settleOutT [x] T
                 ((killT .realloc t.holdsView x T1).set x
-                  (some { Ex1 with held := Ex1.held ++ ownHeld true t Ds })))
+                  (some (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t Ds }))))
             else none
           | none => none
         | none => none
@@ -1371,11 +1371,11 @@ theorem pushBT_soundP {D : List Var} {T : CtxT Entry} {F : List Var} {x y : Var}
                 obtain ⟨hds, hdb⟩ := hc2
                 simp only [Option.some.injEq] at h; subst h
                 have hsΔ := supported2_setE (supported2_kill hs1' .realloc t.holdsView x) (hD x (by simp [Stmt.vars]))
-                  { Ex1 with held := Ex1.held ++ ownHeld true t Ds }
+                  (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t Ds })
                 have hget : ((killT .realloc t.holdsView x T1).set x
-                      (some { Ex1 with held := Ex1.held ++ ownHeld true t Ds })).get =
+                      (some (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t Ds }))).get =
                     setE (kill .realloc t.holdsView x T1.get) x
-                      { Ex1 with held := Ex1.held ++ ownHeld true t Ds } := by
+                      (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t Ds }) := by
                   rw [set_get_eq_upd, killT_get]; rfl
                 rw [← hget] at hsΔ
                 refine ⟨_, ⟨T1.get, Ex, Ey, Ex1, t, Ds, hx, hxl, vecElem2_some ht, canDoB2_sound hcd, hF, hy, hyl,
@@ -2391,7 +2391,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       match RT T F r with
       | some (E, T1) =>
         if decide (E.mode = .own → E.ty.holdsDtor = false) then
-          match checkStmt2Tc chk P RT C D (T1.set x (some E)) F s with
+          match checkStmt2Tc chk P RT C D (T1.set x (some (r.bindE x E))) F s with
           | some TΔ => exitScopeTree TΔ x
           | none => none
         else none
@@ -2415,11 +2415,11 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
         if assignModes2 Ex E && decide (E.ty = Ex.ty) && decide (x ∉ roots E.vdeps) && (T1.get x).isSome &&
             noPinT x T && !Ex.dbind && takeOKB P T.get r then
           match moveOKTreeGo x T1 true with
-          | some true => some (T1.set x (some { E with mode := Ex.mode }))
-          | some false => some ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode }))
+          | some true => some (T1.set x (some { r.bindE x E with mode := Ex.mode }))
+          | some false => some ((T1.map (killE .replace false x)).set x (some { r.bindE x E with mode := Ex.mode }))
           | none =>
             if dtorSafeT T1 .replace false x then
-              some ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode }))
+              some ((T1.map (killE .replace false x)).set x (some { r.bindE x E with mode := Ex.mode }))
             else none
         else none
       | none => none
@@ -2655,7 +2655,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
             (!a.holdsDtor || (decide (x ∈ s.movedFirst) && decide (x ∉ s.assigns))) &&
             (!b.holdsDtor || (decide (z ∈ s.movedFirst) && decide (z ∉ s.assigns))) then
           match checkStmt2Tc chk P RT C D (tblOf D (setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
-              x (compE E a)) z (compE E b))) F s with
+              x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)))) F s with
           | some TΔ =>
             match exitScopeTree TΔ z with
             | some T1 => exitScopeTree T1 x
@@ -2714,9 +2714,9 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
           split at h
           · rename_i T0 h0
             obtain ⟨hrt, hs1⟩ := hRT T F r E T1 hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hr
-            have hset : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
-            have hs2 : Supported2 (T1.set x (some E)).get D := by
-              rw [hset]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
+            have hset : (T1.set x (some (r.bindE x E))).get = setE T1.get x (r.bindE x E) := set_get_eq_upd
+            have hs2 : Supported2 (T1.set x (some (r.bindE x E))).get D := by
+              rw [hset]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) (r.bindE x E)
             obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) hs2 (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
             rw [hset] at t0
             obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
@@ -2774,8 +2774,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               obtain ⟨hok, hnh⟩ := moveOKTreeGo_sound hg
               obtain ⟨_, hds⟩ := moveOK_of_all_entry hok
               have hk : kill .replace false x T1.get = T1.get := kill_eq_self_of_noHits (hnh rfl).2
-              have heq : (T1.set x (some { E with mode := Ex.mode })).get =
-                  setE (kill .replace false x T1.get) x { E with mode := Ex.mode } := by
+              have heq : (T1.set x (some { r.bindE x E with mode := Ex.mode })).get =
+                  setE (kill .replace false x T1.get) x { r.bindE x E with mode := Ex.mode } := by
                 rw [set_get_eq_upd, hk]; rfl
               rw [heq]
               exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)
@@ -2785,8 +2785,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               simp only [Option.some.injEq] at h; subst h
               obtain ⟨hok, _⟩ := moveOKTreeGo_sound hg
               obtain ⟨_, hds⟩ := moveOK_of_all_entry hok
-              have heq : ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode })).get =
-                  setE (kill .replace false x T1.get) x { E with mode := Ex.mode } := by
+              have heq : ((T1.map (killE .replace false x)).set x (some { r.bindE x E with mode := Ex.mode })).get =
+                  setE (kill .replace false x T1.get) x { r.bindE x E with mode := Ex.mode } := by
                 rw [set_get_eq_upd, map_killE_get]; rfl
               rw [heq]
               exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)
@@ -2795,8 +2795,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
             · split at h
               · rename_i hds
                 simp only [Option.some.injEq] at h; subst h
-                have heq : ((T1.map (killE .replace false x)).set x (some { E with mode := Ex.mode })).get =
-                    setE (kill .replace false x T1.get) x { E with mode := Ex.mode } := by
+                have heq : ((T1.map (killE .replace false x)).set x (some { r.bindE x E with mode := Ex.mode })).get =
+                    setE (kill .replace false x T1.get) x { r.bindE x E with mode := Ex.mode } := by
                   rw [set_get_eq_upd, map_killE_get]; rfl
                 rw [heq]
                 exact ⟨.assign hx hF (of_decide_eq_true hm) hrt hty hroot hsome (noPinT_sound hp)
@@ -3357,11 +3357,11 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               have hxD : x ∈ D := hD x (by simp [Stmt.vars])
               have hzD : z ∈ D := hD z (by simp [Stmt.vars])
               have hs1 := supported2_setE (supported2_setE (supported2_setE (supported2_kill hs .replace false y) hyD
-                { E with live := false, dtor := false }) hxD (compE E a)) hzD (compE E b)
+                { E with live := false, dtor := false }) hxD ((Rhs.var y).bindE x (compE E a))) hzD ((Rhs.var y).bindE z (compE E b))
               have hself : (tblOf D (setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
-                  x (compE E a)) z (compE E b))).get =
+                  x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)))).get =
                   setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
-                    x (compE E a)) z (compE E b) := ctxOfTbl_self hs1
+                    x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)) := ctxOfTbl_self hs1
               obtain ⟨t0, s0⟩ := ih (ξ := (ξ.under x).under z) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (by rwa [hself])
                 (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
               rw [hself] at t0
