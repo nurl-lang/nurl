@@ -307,6 +307,94 @@ $ `interp.nu`
     ^ != 0 ( _ix_width ( string_data el ) )
 }
 
+// The runtime's printer a callee is: 1 nurl_print_int, 2 nurl_println_int,
+// 3 nurl_print, 4 nurl_println; 0 none. A print is an event of the
+// output (F.runO), and touches no memory.
+@ __fm_printop s callee → i {
+    ? != 0 ( nurl_str_eq callee `nurl_print_int` ) { ^ 1 } {}
+    ? != 0 ( nurl_str_eq callee `nurl_println_int` ) { ^ 2 } {}
+    ? != 0 ( nurl_str_eq callee `nurl_print` ) { ^ 3 } {}
+    ? != 0 ( nurl_str_eq callee `nurl_println` ) { ^ 4 } {}
+    ^ 0
+}
+
+// The operand `nurl_str_int` was given for the text in variable `w`
+// (`let t call nurl_str_int 1 <y>`), or ``: `( nurl_print ( nurl_str_int y
+// ) )` prints `y`.
+@ __fm_strint CoreFn fn s w → s {
+    ? | < ( nurl_str_len w ) 2 != ( nurl_str_get w 0 ) 118 { ^ `` } {}
+    : String id ( string_from w )
+    : String ids ( string_substr id 1 - ( string_len id ) 1 )
+    : ~ i k 0
+    ~ < k ( _ix_nst fn ) {
+        ? & & ( _ix_is fn k 0 `let` ) ( _ix_is fn k 2 `call` ) ( _ix_is fn k 3 `nurl_str_int` ) {
+            ? != 0 ( nurl_str_eq ( _ix_w fn k 1 ) ( string_data ids ) ) { ^ ( _ix_w fn k 5 ) } {}
+        } {}
+        = k + k 1
+    }
+    ^ ``
+}
+
+// A literal's bytes, `x<hex>`, as a Lean list `[104, 105]`.
+@ __fm_bytes s hex → !String String {
+    : ( Slice u ) t ( slice_of_str hex )
+    : i n ( slice_len [u] t )
+    ? | < n 1 != ( slice_byte t 0 ) 120 { ^ @ !String String { F ( string_from `a text that is not x<hex>` ) } } {}
+    : String r ( string_from `[` )
+    : ~ i k 1
+    ~ < + k 1 n {
+        : i hi ( _ix_hexd ( slice_byte t k ) )
+        : i lo ( _ix_hexd ( slice_byte t + k 1 ) )
+        ? | < hi 0 < lo 0 { ^ @ !String String { F ( string_from `a text that is not x<hex>` ) } } {}
+        ? > k 1 { ( string_push_str r `, ` ) } {}
+        ( string_push_int r + * hi 16 lo )
+        = k + k 2
+    }
+    ( string_push_str r `]` )
+    ^ @ !String String { T r }
+}
+
+// The print of statement k (`eval call <printer> 1 <x>`): its deep
+// statement (`.out …` / `.text …`), or its model's line (`deep` F).
+@ __fm_print CoreFn fn FFn g i k b deep → !String String {
+    : i po ( __fm_printop ( _ix_w fn k 2 ) )
+    : s x ( _ix_w fn k 4 )
+    : b nl | == po 2 == po 4
+    : ~ s num ``
+    ? | == po 1 == po 2 { = num x } {}
+    ? | == po 3 == po 4 {
+        ? != 0 ( nurl_str_eq x `c` ) {
+            // a literal: its bytes are the line's `@0=` value
+            : ~ String hx ( string_new )
+            : ~ i q 0
+            ~ < q ( core_nvwords fn k ) {
+                : String vw ( string_from ( core_vword fn k q ) )
+                ? ( string_starts_with vw `@0=` ) { = hx ( string_substr vw 3 - ( string_len vw ) 3 ) } {}
+                = q + q 1
+            }
+            : String bs \ ( __fm_bytes ( string_data hx ) )
+            : String r ( string_from ? deep `(.text (` `F.printText (` )
+            ( string_push_str r ( string_data bs ) )
+            ? nl { ( string_push_str r ` ++ [10]` ) } {}
+            ( string_push_str r ? deep `))` `)` )
+            ^ @ !String String { T r }
+        } {}
+        = num ( __fm_strint fn x )
+        ? == 0 ( nurl_str_len num ) { ^ @ !String String { F ( string_from `a text printed that is no literal and no number's` ) } } {}
+    } {}
+    ? deep {
+        : String e \ ( __fm_vexpr fn g num )
+        : String r ( string_from `(.out ` ) ( string_push_str r ( string_data e ) ) ( string_push_str r ? nl ` true)` ` false)` )
+        ^ @ !String String { T r }
+    } {}
+    : i p ( __fm_pos fn num )
+    ? < p 0 { ^ @ !String String { F ( __fm_err `an operand that is no variable: ` num ) } } {}
+    : String t \ ( __fm_ity ( __fm_postype fn p ) )
+    : String r ( string_from `F.printInt ` ) ( string_push_str r ( string_data t ) ) ( string_push_str r ` ` ) ( string_push_str r num )
+    ( string_push_str r ? nl ` true` ` false` )
+    ^ @ !String String { T r }
+}
+
 // Is operand `w` a named binding or a parameter (not a temporary)?
 @ __fm_named CoreFn fn s w → b {
     : i p ( __fm_pos fn w )
@@ -356,6 +444,10 @@ $ `interp.nu`
     } {}
     // (a `void` temporary, an `if` used as a statement, holds nothing)
     ? & ( _ix_is fn a 0 `let` ) & ( _ix_is fn a 2 `none` ) ( __fm_isvoid fn a ) { ^ ( __fm_deep ir fn bl g + a 1 z dd tail ) } {}
+    // (`nurl_str_int`'s text is the number printed, where it is printed)
+    ? & & ( _ix_is fn a 0 `let` ) ( _ix_is fn a 2 `call` ) ( _ix_is fn a 3 `nurl_str_int` ) {
+        ^ ( __fm_deep ir fn bl g + a 1 z dd tail )
+    } {}
     ? != 0 ( nurl_str_eq w `let` ) {
         : i x \ ( __fm_letv fn g a )
         : String rest \ ( __fm_deep ir fn bl g + a 1 z dd tail )
@@ -425,6 +517,12 @@ $ `interp.nu`
         : String rest \ ( __fm_deep ir fn bl g + a 1 z dd tail )
         : String r ( string_from `(.seq (.push ` ) ( string_push_int r x ) ( string_push_str r ` ` ) ( string_push_int r y )
         ( string_push_str r `) ` ) ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
+        ^ @ !String String { T r }
+    } {}
+    ? & & ( _ix_is fn a 0 `eval` ) ( _ix_is fn a 1 `call` ) != 0 ( __fm_printop ( _ix_w fn a 2 ) ) {
+        : String pr \ ( __fm_print fn g a T )
+        : String rest \ ( __fm_deep ir fn bl g + a 1 z dd tail )
+        : String r ( string_from `(.seq ` ) ( string_push_str r ( string_data pr ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data rest ) ) ( string_push_str r `)` )
         ^ @ !String String { T r }
     } {}
     // (vec_free: the binding's scope ends the Vec in the deep term, as A2's
@@ -508,6 +606,10 @@ $ `interp.nu`
             = k + k 1
             continue
         } {}
+        ? & & ( _ix_is fn k 0 `let` ) ( _ix_is fn k 2 `call` ) ( _ix_is fn k 3 `nurl_str_int` ) {
+            = k + k 1
+            continue
+        } {}
         ? != 0 ( nurl_str_eq w `let` ) {
             : i vo ? ( _ix_is fn k 2 `call` ) ( __fm_vecop ( _ix_w fn k 3 ) ) 0
             ( __fm_ind out n ) ( string_push_str out `let mut v` ) ( string_push_str out ( _ix_w fn k 1 ) )
@@ -537,6 +639,13 @@ $ `interp.nu`
         ? != 0 ( nurl_str_eq w `assign` ) {
             : String rh \ ( __fm_mrhs fn k 2 )
             ( __fm_ind out n ) ( string_push_str out ( _ix_w fn k 1 ) ) ( string_push_str out ` ` ) ( string_push_str out ( string_data rh ) ) ( string_push_str out `\n` )
+            = lines + lines 1
+            = k + k 1
+            continue
+        } {}
+        ? & & ( _ix_is fn k 0 `eval` ) ( _ix_is fn k 1 `call` ) != 0 ( __fm_printop ( _ix_w fn k 2 ) ) {
+            : String pr \ ( __fm_print fn @ FFn { ( vec_new [i] ) 0 0 } k F )
+            ( __fm_ind out n ) ( string_push_str out ( string_data pr ) ) ( string_push_str out `\n` )
             = lines + lines 1
             = k + k 1
             continue
@@ -606,7 +715,7 @@ $ `interp.nu`
     : ~ i k 0
     ~ < k ( _ix_nst fn ) {
         ? ( _ix_is fn k 0 `let` ) { ? & ( _ix_is fn k 2 `call` ) == 0 ( __fm_vecop ( _ix_w fn k 3 ) ) { ( vec_push [String] out ( string_from ( _ix_w fn k 3 ) ) ) } {} } {}
-        ? ( _ix_is fn k 0 `eval` ) { ? & ( _ix_is fn k 1 `call` ) == 0 ( __fm_vecop ( _ix_w fn k 2 ) ) { ( vec_push [String] out ( string_from ( _ix_w fn k 2 ) ) ) } {} } {}
+        ? ( _ix_is fn k 0 `eval` ) { ? & & ( _ix_is fn k 1 `call` ) == 0 ( __fm_vecop ( _ix_w fn k 2 ) ) == 0 ( __fm_printop ( _ix_w fn k 2 ) ) { ( vec_push [String] out ( string_from ( _ix_w fn k 2 ) ) ) } {} } {}
         = k + k 1
     }
     ^ out
@@ -616,7 +725,9 @@ $ `interp.nu`
 @ __fm_fn CoreIR ir i fi inout String deep inout String model → !i String {
     : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
     : IBlocks bl ( _ix_blocks fn )
-    : String _rt \ ( __fm_ity ( string_data . fn ret ) )
+    // (a function of no value returns 0 in the model; any other result must
+    // be a number)
+    ? == 0 ( nurl_str_eq ( string_data . fn ret ) `void` ) { : String _rt \ ( __fm_ity ( string_data . fn ret ) ) } {}
     // F variables: the parameters first, in the order of their `v` lines,
     // then the result's slot, then every other variable
     : ~ FFn g @ FFn { ( vec_new [i] ) 0 . fn np }
@@ -647,7 +758,14 @@ $ `interp.nu`
         ? < ( vec_at [i] . g fmap k ) 0 { ( vec_put [i] . g fmap k . g next ) = . g next + . g next 1 } {}
         = k + k 1
     }
-    : String body \ ( __fm_deep ir fn bl g 0 ( _ix_nst fn ) 1 ( string_from `.skip` ) )
+    : String body0 \ ( __fm_deep ir fn bl g 0 ( _ix_nst fn ) 1 ( string_from `.skip` ) )
+    // (a function of no value: its result slot holds a 0, which the call
+    // hands its caller as A2's call does, `assign x (.var r)`)
+    : ~ String body ( string_new )
+    ? != 0 ( nurl_str_eq ( string_data . fn ret ) `void` ) {
+        = body ( string_from `(.seq (.assign ` )
+        ( string_push_int body . g np ) ( string_push_str body ` (.expr (.lit ⟨64, true⟩ 0))) ` ) ( string_push_str body ( string_data body0 ) ) ( string_push_str body `)` )
+    } { = body body0 }
     : ~ String mbody ( string_new )
     // (a parameter is a binding the body may assign: a `let mut` of it)
     = k 0
@@ -664,7 +782,7 @@ $ `interp.nu`
     ( string_push_str model `/-- The model of ` ) ( string_push_str model ( string_data . fn name ) ) ( string_push_str model ` (` )
     ( string_push_str model ( string_data . fn file ) ) ( string_push_str model `:` ) ( string_push_int model . fn line ) ( string_push_str model `) -/\n` )
     ( string_push_str model `def Model.«` ) ( string_push_str model ( string_data . fn name ) ) ( string_push_str model `»` )
-    ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : Except F.Panic Nat := do\n` )
+    ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : F.M Nat := do\n` )
     ( string_push_str model ( string_data mbody ) ) ( string_push_str model `\n` )
     ^ @ !i String { T 0 }
 }
@@ -747,9 +865,9 @@ $ `interp.nu`
     ( string_push_str out `]\n\n` )
     ( string_push_str out ( string_data model ) )
     : String rt \ ( __fm_ity ( string_data . ( vec_at [CoreFn] . ir fns mi ) ret ) )
-    ( string_push_str out `/-- **The model is the program's**: the run of main by F.run (whose runs are A2's,\n    F.run_agree) ends as Model.main says. -/\ntheorem model_main_eq :\n    (F.run VP ` )
-    ( string_push_int out FM_FUEL ) ( string_push_str out ` F.entryStore (F.callEntry ` ) ( string_push_int out mi ) ( string_push_str out ` ` )
-    ( string_push_str out ( string_data rt ) ) ( string_push_str out `)).ret ` ) ( string_push_str out ( string_data rt ) )
-    ( string_push_str out ` 0 = some Model.«main» := by\n  decide +kernel\n\nend Prog\n` )
+    ( string_push_str out `/-- **The model is the program's**: the run of main by F.run (whose runs are A2's,\n    F.run_agree; F.runO_fst) ends as Model.main says, with what it printed. -/\ntheorem model_main_eq :\n    F.retO (F.runO VP ` )
+    ( string_push_int out FM_FUEL ) ( string_push_str out ` F.entryStore [] (F.callEntry ` ) ( string_push_int out mi ) ( string_push_str out ` ` )
+    ( string_push_str out ( string_data rt ) ) ( string_push_str out `)) ` ) ( string_push_str out ( string_data rt ) )
+    ( string_push_str out ` 0 = some Model.«main».go := by\n  decide +kernel\n\nend Prog\n` )
     ^ @ !String String { T out }
 }

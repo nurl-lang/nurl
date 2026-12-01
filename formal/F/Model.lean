@@ -1,6 +1,6 @@
 module
 
-public import F.Eval
+public import F.Out
 
 @[expose] public section
 
@@ -20,24 +20,40 @@ namespace F
 
 open A2
 
+/-- What a model computes in: a panic, and what it has printed so far
+    (kept when it panics, as the binary's stdout is). -/
+abbrev M := ExceptT Panic (StateM (List Nat))
+
+/-- A model's result and its output. -/
+def M.go (x : M Nat) : Except Panic Nat × List Nat := x.run.run []
+
 /-- A binary operator of the table on two canonical numbers of type `t`. -/
-def op2 (op : BinOp) (t : ITy) (a b : Nat) : Except Panic Nat :=
-  op.run t (BitVec.ofNat t.w a) (BitVec.ofNat t.w b)
+def op2 (op : BinOp) (t : ITy) (a b : Nat) : M Nat :=
+  match op.run t (BitVec.ofNat t.w a) (BitVec.ofNat t.w b) with
+  | .ok v => pure v
+  | .error p => throw p
 
 /-- A unary operator of the table on a canonical number of type `t`. -/
-def op1 (op : UnOp) (t : ITy) (a : Nat) : Except Panic Nat :=
-  .ok (op.run t (BitVec.ofNat t.w a))
+def op1 (op : UnOp) (t : ITy) (a : Nat) : M Nat :=
+  pure (op.run t (BitVec.ofNat t.w a))
 
 /-- `vec_at v i` on a `Vec` of numbers: its element, or the bounds panic. -/
-def vget (v : Array Nat) (i : Nat) : Except Panic Nat :=
-  if h : i < v.size then .ok v[i] else .error .bounds
+def vget (v : Array Nat) (i : Nat) : M Nat :=
+  if h : i < v.size then pure v[i] else throw .bounds
 
 /-- `vec_pop v`'s element: the last, or the panic of an empty `Vec` (the
     model then drops it: `v := v.pop`). -/
-def vlast (v : Array Nat) : Except Panic Nat :=
+def vlast (v : Array Nat) : M Nat :=
   match v.back? with
-  | some x => .ok x
-  | none => .error .empty
+  | some x => pure x
+  | none => throw .empty
+
+/-- `nurl_print_int v` (`nl`: `nurl_println_int`) of a number of type `t`. -/
+def printInt (t : ITy) (v : Nat) (nl : Bool) : M Unit :=
+  modify fun o => o ++ showDec t v ++ (if nl then [10] else [])
+
+/-- `nurl_print` of a text's bytes. -/
+def printText (bs : List Nat) : M Unit := modify fun o => o ++ bs
 
 /-- How a run ended, as a model's result: the number binding `x` holds at a
     normal end, or the panic; `none` out of fuel or stuck. -/
