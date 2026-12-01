@@ -8,9 +8,11 @@ Status: **route (b) done, steps 1 to 11** (AGORA-1020 part 2, AGORA-1029):
 `Elab.lean` rests on `core-ir-words` and the encodings' rows, not on
 `translation`. A program outside the subset, or one whose `Cert.elab`
 Lean does not prove, keeps the translator's term and its `translation`
-row, so for it the translator is still trusted; what is left is under "Next". Part 1, the translator in NURL
-(`packages/nurl-cert/src/tolean.nu`, byte-identical to tolean.py over
-4300 core IRs), is what certificates are made with. This note decides how the step from nurlc's core IR to the
+row, so for it the translator is still trusted; what is left is under "Next".
+
+Part 1 is done: the translator in NURL (`packages/nurl-cert/src/tolean.nu`,
+byte-identical to tolean.py over 4300 core IRs) is what certificates are
+made with. This note decides how the step from nurlc's core IR to the
 Lean term stops being trusted.
 
 ## The problem
