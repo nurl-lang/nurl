@@ -337,11 +337,17 @@ binds it goes on after ` :: ` with its values:
 
 ```
 let <t> scalar 0 :: const <type> <decimal>          a number constant (a literal, or one codegen folded)
-let <t> scalar 0 :: const i8* x<hex bytes>          a string literal: its bytes, two hex digits each
 let <t> scalar <n> <operands> :: <op> <type>        a computation: its operator and its result's type
 let <t> call <f> <n> <operands>                     a call's number, bound (plain IR leaves it `c`)
 … call <f> <n> <operands> :: ffi <f>                 a call of a foreign function: its C symbol
+… c … :: @<i>=x<hex bytes>                          a string literal, operand <i> of its line: its bytes
 ```
+
+A string literal stays `c` in the words, where the plain IR has it (the
+ownership translation reads a literal argument as a literal, and a
+temporary of `i8*` in its place would read as a raw text of its own); its
+bytes go after ` :: ` as `@<i>=x<hex>`, `<i>` the operand's place among
+the line's operands, counted from 0 in the order they are printed.
 
 `<op>` is one of `add sub mul div rem shl shr and or xor eq ne lt le gt ge
 not bnot conv` (`__core_val_op`, from the operator's token). The operands'
@@ -358,7 +364,9 @@ not among a statement's words: the shared reader
 only in temporaries of numbers (bound where the plain IR said `c`), which
 own nothing. Measured: over `tools/ncore/certify/` (77 programs) the
 translation's outcome and the checker's verdict (`progOK2B` / `checkA2`)
-are the same from both IRs for every program.
+are the same from both IRs for every program (`tools/ncore/values_parity.sh`,
+in CI). It caught two designs that did not hold: binding a string literal
+to a temporary, and a constant argument counted as a statement that runs.
 
 ### 8.2 Where values come from: the choice among (a), (b), (c)
 
@@ -394,7 +402,8 @@ A computation the IR does not name keeps the plain form (`scalar n ops`
 with no ` :: `): a float computation, a computation on a pointer, an
 aggregate read in place for a call (`eval scalar 1 <place>`). An operand
 that is still `c` (a unit variant, a float constant, a global of numbers)
-carries no value. A reader of values treats each as *not modelled*: the
+carries no value, and neither does a join of strings (its arms' literals
+are `c`, so they assign nothing, as in the plain IR). A reader of values treats each as *not modelled*: the
 interpreter says so (`interp-unsupported: …`), and the functional model
 marks the function `unsupported`. Nothing is guessed. Whether a checked
 operator (`div`, `rem`, `shl`, `shr`) panics is the operator's own row of
@@ -433,7 +442,9 @@ by reason. A mismatch is an IR gap or a compiler bug. Today it runs
 integer programs with calls (`inout` parameters written back), joins,
 loops, `break` / `continue`, constants of strings and the runtime's
 printers; structs and options (`agg`) and the library's buffers (`Vec`,
-`String`, through `nurl_zalloc` and the C runtime) are the next cuts.
+`String`, through `nurl_zalloc` and the C runtime) are the next cuts. A
+variable read before any statement gave it a value is not run (never read
+as 0): the frame keeps, for each variable, whether it has one.
 
 ### 8.6 Cost
 
