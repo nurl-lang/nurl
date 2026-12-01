@@ -17523,6 +17523,28 @@ unsafe @ eng_byte s w i k → i {
     // or a view a destructor may read, is refused where it is stored,
     // agora #896)
     : b kept_lend & != 0 & flags TF_KEEP_LEND ! own_block
+    // (…but given to a holder that outlives what it borrows - an `inout`
+    // parameter, an outer binding - a join's binding is copied in on the
+    // runs it lends (mem_dyn_lend_copy_in), and one with no copy is refused
+    // there: AGORA-953's guard, AGORA-877)
+    ? & & & & & kept_lend ! is_ret | == ( av_own av ) OW_L mixed != dest_ty ET_NONE ( et_owning dest_ty ) ! ( et_copyable dest_ty ) {
+        ? > ( local_depth ( av_loans av ) ( av_alias av ) 0 ) dest_depth {
+            : i kls ( av_loans av )
+            : ~ b kloc F
+            : ~ i kk 0
+            ~ & ! kloc < kk ( sq_len kls ) {
+                : i l ( sq_at kls kk )
+                // (a field of a local: a whole local the join selects
+                // moves out with it)
+                ? & & & ( el_is_loan l ) == ( el_kind l ) LK_HANDLE == ( fv_kind ( pl_var ( el_place l ) ) ) VK_LOCAL != ( pl_path ( el_place l ) ) 0 { = kloc T } {}
+                = kk + kk 1
+            }
+            ? kloc {
+                ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_what wk wa ) `: a borrowed value would have to be copied here, and it cannot be copied` ) ( eng_what wk wa ) `` )
+                ^ av
+            } {}
+        } {}
+    } {}
     ? & ! kept_lend & | == ( av_own av ) OW_L mixed | own_block > ( local_depth ( av_loans av ) ( av_alias av ) 0 ) dest_depth {
         ? & & & copy_ok != dest_ty ET_NONE ( et_copyable dest_ty ) ! ( et_scalar dest_ty ) {
             = av ( av_make OW_O 0 0 ( av_held av ) F )
@@ -17559,9 +17581,11 @@ unsafe @ eng_byte s w i k → i {
                 } {
                     // (an arm that hands out a FIELD of a local - not the local
                     // itself, which the join moves - is a lend of it, copied at
-                    // the return: and this value has no copy)
+                    // the return, or for any holder that outlives the local -
+                    // an `inout` parameter given it: and this value has no
+                    // copy; AGORA-959's guard)
                     : ~ b field_local F
-                    ? & & & is_ret != dest_ty ET_NONE ( et_owning dest_ty ) ! ( et_copyable dest_ty ) {
+                    ? & & != dest_ty ET_NONE ( et_owning dest_ty ) ! ( et_copyable dest_ty ) {
                         : i fls ( av_loans av )
                         : ~ i fk 0
                         ~ < fk ( sq_len fls ) {

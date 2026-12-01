@@ -1572,7 +1572,17 @@ class FnCheck:
             # holds is still checked below: a pointer into the frame is
             # refused where it is stored.)
             if keep_lend and not own_block:
-                pass
+                # (…but given to a holder that outlives what it borrows - an
+                # `inout` parameter, an outer binding - a join's binding is
+                # copied in on the runs it lends (mem_dyn_lend_copy_in), and
+                # one with no copy is refused there: AGORA-953's guard,
+                # AGORA-877)
+                if (not is_ret and dest_ty is not None and self.T.owning(dest_ty) and not self.T.copyable(dest_ty)
+                        and any(l in self.loans and self.loans[l][1] == "handle" and self.loans[l][0][0] >= 0
+                                and self.loans[l][0][1]
+                                and self.fn.vars[self.loans[l][0][0]].kind == "local" for l in av.loans)):
+                    self.err(line, f"{what}: a borrowed value would have to be copied here, and it cannot be copied")
+                    return av
             elif copy_ok and dest_ty is not None and self.T.copyable(dest_ty) and not self.T.is_scalar(dest_ty):
                 av = AV("O", (), (), av.held)
             elif own_block and mixed and dest_ty is not None and self.T.owning(dest_ty):
@@ -1596,7 +1606,7 @@ class FnCheck:
                     # a `;` block that may still release it: its arm is a
                     # lend, copied - and this value has no copy; agora #186)
                     self.err(line, f"{what}: a borrowed value would have to be copied here, and it cannot be copied")
-                elif (is_ret and dest_ty is not None and self.T.owning(dest_ty) and not self.T.copyable(dest_ty)
+                elif (dest_ty is not None and self.T.owning(dest_ty) and not self.T.copyable(dest_ty)
                       and any(l in self.loans and self.loans[l][0][1]
                               and self.fn.vars[self.loans[l][0][0]].kind == "local" for l in av.loans)):
                     # (an arm that hands out a FIELD of a local - not the
