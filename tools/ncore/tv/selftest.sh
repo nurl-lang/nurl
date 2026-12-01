@@ -879,6 +879,28 @@ case "$("$NURL_CERT" tv "$TMP/vb_noflag.ll" --sums "$TMP/vb.core" --fn _nurl_mai
   *"mismatch "[1-9]*) echo "ok: an_arm_handing_a_value_to_an_owner_without_its_flag caught" ;;
   *) echo "FAIL: an_arm_handing_a_value_to_an_owner_without_its_flag not caught"; fail=1 ;;
 esac
+# 2f. (AGORA-1106) an aggregate of owners registered for a panic by one
+# journal-only slot: validated, journal-checked. b's flag clear deleted (b
+# still owned while handed into the Pair): caught; one more fresh value put
+# into the literal before the panicking call, which no registration covers:
+# refused
+"$NURLC" "$D/aggregate_of_owners_registered_for_a_panic.nu" > "$TMP/ag.ll" || exit 1
+"$NURLC" --emit-core "$D/aggregate_of_owners_registered_for_a_panic.nu" > "$TMP/ag.core" || exit 1
+AGJ=(--sums "$TMP/ag.core" --journal --core "$TMP/ag.core" --nurlc "$NURLC" --fn __nurl_fn.nested)
+vok __nurl_fn.nested "$TMP/ag.ll" "${AGJ[@]}" || { echo "FAIL: an aggregate of owners registered for a panic does not validate"; fail=1; }
+BF2=$(awk '/^define void @__nurl_fn.nested\(/{m=1} m && /^  store i1 true, i1\* %r[0-9]+$/ { print $NF; exit }' "$TMP/ag.ll")
+awk -v F="$BF2" '/^define void @__nurl_fn.nested\(/{m=1} { if (m && $0 == "  store i1 0, i1* " F) next; print } m && /^}/ { m = 0 }' "$TMP/ag.ll" > "$TMP/ag_noclr.ll"
+cmp -s "$TMP/ag.ll" "$TMP/ag_noclr.ll" && { echo "FAIL: ag's clear edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/ag_noclr.ll" "${AGJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_member_still_owned_while_registered_in_an_aggregate caught" ;;
+  *) echo "FAIL: a_member_still_owned_while_registered_in_an_aggregate not caught"; fail=1 ;;
+esac
+OI=$(awk '/^define void @__nurl_fn.nested\(/{m=1} m && /= insertvalue %Outer zeroinitializer, %Pair/ { print $1; exit }' "$TMP/ag.ll")
+awk -v OI="$OI" '/^define void @__nurl_fn.nested\(/{m=1} { if (m && $0 ~ /= call %Bomb @__nurl_fn.late\(/) { print "  %xb = call %Bomb @__nurl_fn.bomb(i64 7)"; print "  %xo = insertvalue %Outer " OI ", %Bomb %xb, 1"; print; next } if (m && index($0, "insertvalue %Outer " OI ",") && $0 !~ /zeroinitializer/) sub("%Outer " OI ",", "%Outer %xo,"); print } m && /^}/ { m = 0 }' "$TMP/ag.ll" > "$TMP/ag_extra.ll"
+cmp -s "$TMP/ag.ll" "$TMP/ag_extra.ll" && { echo "FAIL: ag's extra-value edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/ag_extra.ll" "${AGJ[@]}" -v | grep -qF "unsupported: __nurl_fn.nested: an aggregate owed a hand-on at a panicking call"; then
+  echo "ok: an_aggregate_carrying_a_value_no_registration_covers refused"
+else echo "FAIL: an_aggregate_carrying_a_value_no_registration_covers not refused"; fail=1; fi
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`
