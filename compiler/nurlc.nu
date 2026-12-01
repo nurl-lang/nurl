@@ -19602,8 +19602,17 @@ unsafe @ eng_byte s w i k → i {
                     // cursor of t, grows the buffer t is)
                     : ~ i roots ( sq_add 0 ok )
                     = roots ( sq_union roots ( av_alias ( wv_at avs k ) ) )
-                    : ~ i mine ( av_alias ( wv_at avs m ) )
+                    // (…an `inout` the callee does not change is its alone
+                    // as a binding only: the binding, or a value it is a part
+                    // of, passed again - not a part of it read for the call
+                    // or a view read out of it, which nothing the call does
+                    // ends; the walk's rule, AGORA-877)
+                    : b pure ! ( sq_has changed k )
+                    : ~ i mine ? pure 0 ( av_alias ( wv_at avs m ) )
                     ? ( op_is_place om ) { = mine ( sq_add mine om ) } {}
+                    ? & pure ( op_is_place om ) {
+                        ? ! & == ( pl_var om ) ( pl_var ok ) ( ep_prefix ( pl_path om ) ( pl_path ok ) ) { = mine 0 } {}
+                    } {}
                     : ~ b same F
                     : ~ i a 0
                     ~ & ! same < a ( sq_len roots ) {
