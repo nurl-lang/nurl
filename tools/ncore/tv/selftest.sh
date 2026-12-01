@@ -901,6 +901,12 @@ cmp -s "$TMP/ag.ll" "$TMP/ag_extra.ll" && { echo "FAIL: ag's extra-value edit di
 if "$NURL_CERT" tv "$TMP/ag_extra.ll" "${AGJ[@]}" -v | grep -qF "unsupported: __nurl_fn.nested: an aggregate owed a hand-on at a panicking call"; then
   echo "ok: an_aggregate_carrying_a_value_no_registration_covers refused"
 else echo "FAIL: an_aggregate_carrying_a_value_no_registration_covers not refused"; fail=1; fi
+# 2g. (AGORA-1106) two `if` arms each arm a defer, released in one cleanup
+# under two guards in sequence: several joins copied before the walk knows
+# every guard (more rounds than one guard needs)
+"$NURLC" "$ROOT/compiler/tests/defer_in_an_arm_not_taken.nu" > "$TMP/da.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/compiler/tests/defer_in_an_arm_not_taken.nu" > "$TMP/da.core" || exit 1
+vok __nurl_fn.fill "$TMP/da.ll" --sums "$TMP/da.core" --fn __nurl_fn.fill || { echo "FAIL: two arms' defers released in one cleanup do not validate"; fail=1; }
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`

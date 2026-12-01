@@ -1331,7 +1331,8 @@ $ `tv_core.nu`
 // the old, block for block, with the copied blocks renamed. Applied to a
 // join whose region (what it reaches) does not reach it again, holds no
 // `phi`, and holds a `br i1` on a bool loaded in the same block; at most
-// 8 rounds, a region of at most 60 blocks, 400 copied blocks a round.
+// 32 rounds, a region of at most 60 blocks, 400 copied blocks a round,
+// and no round once the copy holds 4 x the function's blocks + 256.
 
 // May a refused function be walked again on its copied graph? Not where
 // the core IR protects one of its temporaries (D0d: matched by how many
@@ -1651,7 +1652,10 @@ $ `tv_core.nu`
     }
     : ~ i round 1
     : ~ b more T
-    ~ & more < round 8 {
+    // (at most 32 rounds, and the copy stops growing past four times the
+    // function's blocks and 256 more: a retry costs a bounded walk)
+    : i cap_bl + * 4 nb0 256
+    ~ & & more < round 32 <= ( vec_len [LlBlock] bs ) cap_bl {
         ?? ( __td_round f bs guards round ) {
             T nb → { = bs nb }
             F → { = more F }
