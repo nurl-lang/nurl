@@ -907,6 +907,24 @@ else echo "FAIL: an_aggregate_carrying_a_value_no_registration_covers not refuse
 "$NURLC" "$ROOT/compiler/tests/defer_in_an_arm_not_taken.nu" > "$TMP/da.ll" || exit 1
 "$NURLC" --emit-core "$ROOT/compiler/tests/defer_in_an_arm_not_taken.nu" > "$TMP/da.core" || exit 1
 vok __nurl_fn.fill "$TMP/da.ll" --sums "$TMP/da.core" --fn __nurl_fn.fill || { echo "FAIL: two arms' defers released in one cleanup do not validate"; fail=1; }
+# 2h. (AGORA-1106) a loop that registers each round's temporary with the
+# panic journal: its header meets an unregistered state from outside and a
+# registered one along its back-edge; peeled once, it validates. The
+# registration deleted, or the release of the round before: caught
+"$NURLC" "$ROOT/compiler/tests/call_temp_owner_panic.nu" > "$TMP/fl.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/compiler/tests/call_temp_owner_panic.nu" > "$TMP/fl.core" || exit 1
+FLJ=(--sums "$TMP/fl.core" --journal --core "$TMP/fl.core" --nurlc "$NURLC" --fn __nurl_fn.field_loop)
+vok __nurl_fn.field_loop "$TMP/fl.ll" "${FLJ[@]}" || { echo "FAIL: a loop registering each round's temporary does not validate"; fail=1; }
+flbad() {  # flbad <name> <awk program on field_loop's lines>
+  awk '/^define void @__nurl_fn.field_loop\(/{m=1} { if (m) { '"$2"' } else print } m && /^}/ { m = 0 }' "$TMP/fl.ll" > "$TMP/fl_$1.ll"
+  cmp -s "$TMP/fl.ll" "$TMP/fl_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/fl_$1.ll" "${FLJ[@]}" | tail -1)" in
+    *"mismatch "[1-9]*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1 not caught"; fail=1 ;;
+  esac
+}
+flbad a_loop_temporary_never_registered_for_a_panic 'if ($0 ~ /nurl_journal_push_drop2/) next; print'
+flbad a_loop_temporary_of_the_round_before_never_released 'if ($0 ~ /^loop_check_/) c = 1; if (c && $0 ~ /call void @__dropif_Plain\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !d++) next; print'
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`

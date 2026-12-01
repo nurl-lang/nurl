@@ -1259,6 +1259,15 @@ $ `tv_core.nu`
             }
             F → {}
         }
+        // (the same for a loop peeled once: see __tv_loop_peel)
+        ?? ( __tv_loop_peel f ) {
+            T g → {
+                : ~ String lax3 ( string_new )
+                : TvFnRes r3 ( __tv_check_fn_lax g m ctx journal lax3 )
+                ? & == . r3 status 0 == 0 ( string_len lax3 ) { ^ r3 } {}
+            }
+            F → {}
+        }
     } {}
     // a recorded refusal is a refusal, whatever the walk ended in
     ? & != . r status 2 > ( string_len lax ) 0 {
@@ -1657,6 +1666,174 @@ $ `tv_core.nu`
     : i cap_bl + * 4 nb0 256
     ~ & & more < round 32 <= ( vec_len [LlBlock] bs ) cap_bl {
         ?? ( __td_round f bs guards round ) {
+            T nb → { = bs nb }
+            F → { = more F }
+        }
+        = round + round 1
+    }
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs } }
+}
+
+// ── Loop peeling (AGORA-1106) ────────────────────────────────────────
+//
+// A loop that registers a value with the panic journal in its body meets
+// its header twice in different journal states: from outside, before the
+// first registration, and along its back-edge, registered. D's join keeps
+// the journal exact, so the two never meet. Peeling the first round
+// copies the loop's blocks once (`<label>.lp<k>`): the entry edges go to
+// the copy, whose back-edges go to the original header, which then meets
+// only states after a round. The paths are the original's, block for
+// block. Applied to a header whose loop (the blocks it reaches that reach
+// it) holds a journal registration and no `phi`, has an entry from outside
+// and at most 60 blocks; at most 4 loops.
+@ __lp_round ( Vec LlBlock ) bs i round → ?( Vec LlBlock ) {
+    : i nb ( vec_len [LlBlock] bs )
+    : ( HashMap String i ) idx ( map_new [String i] )
+    : ~ i k 0
+    ~ < k nb { ( ll_map_set idx ( string_data . ( vec_at [LlBlock] bs k ) label ) k ) = k + k 1 }
+    : ( Vec ( Vec i ) ) sc ( vec_new [( Vec i )] )
+    : ( Vec ( Vec i ) ) pr ( vec_new [( Vec i )] )
+    = k 0
+    ~ < k nb { ( vec_push [( Vec i )] pr ( vec_new [i] ) ) = k + k 1 }
+    = k 0
+    ~ < k nb {
+        : LlBlock b ( vec_at [LlBlock] bs k )
+        : i ti ( __td_term b )
+        : ( Vec i ) ss ( vec_new [i] )
+        ? >= ti 0 {
+            : ( Vec String ) ls ( __td_succs ( string_data ( vec_at [String] . b lines ti ) ) )
+            : i nls ( vec_len [String] ls )
+            : ~ i q 0
+            ~ < q nls {
+                : i si ( ll_map_get idx ( string_data ( vec_at [String] ls q ) ) )
+                ? < si 0 { ^ @ ?( Vec LlBlock ) { F } } {}
+                ( vec_push [i] ss si )
+                : ( Vec i ) ps ( vec_at [( Vec i )] pr si )
+                ? ! ( tv_vec_has_i ps k ) { ( vec_push [i] ps k ) } {}
+                = q + q 1
+            }
+        } {}
+        ( vec_push [( Vec i )] sc ss )
+        = k + k 1
+    }
+    : ~ i j 1
+    ~ < j nb {
+        : s jl ( string_data . ( vec_at [LlBlock] bs j ) label )
+        // (a header not peeled already: copies and peeled headers are not
+        // peeled again)
+        ? ! ( string_contains . ( vec_at [LlBlock] bs j ) label `.lp` ) {
+            // forward from j, then back to j over predecessors: the loop
+            : ( Vec b ) fw ( vec_new [b] )
+            : ( Vec b ) bw ( vec_new [b] )
+            : ~ i q 0
+            ~ < q nb { ( vec_push [b] fw F ) ( vec_push [b] bw F ) = q + q 1 }
+            : ( Vec i ) st ( vec_new [i] )
+            ( vec_push [i] st j )
+            ~ > ( vec_len [i] st ) 0 {
+                : i x ?? ( vec_pop [i] st ) { T v → v F → -1 }
+                ? ! ( vec_at [b] fw x ) {
+                    ( vec_set [b] fw x T )
+                    : ( Vec i ) xs ( vec_at [( Vec i )] sc x )
+                    : ~ i r 0
+                    ~ < r ( vec_len [i] xs ) { ( vec_push [i] st ( vec_at [i] xs r ) ) = r + r 1 }
+                } {}
+            }
+            : ( Vec i ) st2 ( vec_new [i] )
+            : ( Vec i ) pj ( vec_at [( Vec i )] pr j )
+            : ~ i r0 0
+            ~ < r0 ( vec_len [i] pj ) { ( vec_push [i] st2 ( vec_at [i] pj r0 ) ) = r0 + r0 1 }
+            ~ > ( vec_len [i] st2 ) 0 {
+                : i x ?? ( vec_pop [i] st2 ) { T v → v F → -1 }
+                ? & ( vec_at [b] fw x ) ! ( vec_at [b] bw x ) {
+                    ( vec_set [b] bw x T )
+                    ? != x j {
+                        : ( Vec i ) xp ( vec_at [( Vec i )] pr x )
+                        : ~ i r 0
+                        ~ < r ( vec_len [i] xp ) { ( vec_push [i] st2 ( vec_at [i] xp r ) ) = r + r 1 }
+                    } {}
+                } {}
+            }
+            // (j on its own cycle: a back-edge reached it)
+            ? ( vec_at [b] bw j ) {
+                : ( Vec i ) lp ( vec_new [i] )
+                = q 0
+                ~ < q nb { ? ( vec_at [b] bw q ) { ( vec_push [i] lp q ) } {} = q + q 1 }
+                : i nl ( vec_len [i] lp )
+                : ~ b entry F
+                = q 0
+                ~ < q ( vec_len [i] pj ) { ? ! ( vec_at [b] bw ( vec_at [i] pj q ) ) { = entry T } {} = q + q 1 }
+                : ~ b ok & entry <= nl 60
+                : ~ b journaled F
+                = q 0
+                ~ & ok < q nl {
+                    : LlBlock lb ( vec_at [LlBlock] bs ( vec_at [i] lp q ) )
+                    : i nll ( vec_len [String] . lb lines )
+                    : ~ i r 0
+                    ~ < r nll {
+                        : s ln ( string_data ( vec_at [String] . lb lines r ) )
+                        ? >= ( nurl_str_find ln ` = phi ` ) 0 { = ok F } {}
+                        ? >= ( nurl_str_find ln `@nurl_journal_push_drop2(` ) 0 { = journaled T } {}
+                        = r + r 1
+                    }
+                    = q + q 1
+                }
+                ? & ok journaled {
+                    : String sfx ( string_from `.lp` )
+                    ( string_push_int sfx round )
+                    // (inside the copy every loop block but the header is the
+                    // copy's; its back-edges go to the original header)
+                    : ( HashMap String i ) ren ( map_new [String i] )
+                    : ( HashMap String i ) only_j ( map_new [String i] )
+                    ( ll_map_set only_j jl 1 )
+                    = q 0
+                    ~ < q nl {
+                        : i x ( vec_at [i] lp q )
+                        ? != x j { ( ll_map_set ren ( string_data . ( vec_at [LlBlock] bs x ) label ) 1 ) } {}
+                        = q + q 1
+                    }
+                    : ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+                    = q 0
+                    ~ < q nb {
+                        : LlBlock ob ( vec_at [LlBlock] bs q )
+                        ? & ( tv_vec_has_i pj q ) ! ( vec_at [b] bw q ) {
+                            // an entry from outside: into the peeled round
+                            ( vec_push [LlBlock] nbs ( __td_block_copy ob only_j ( string_data sfx ) F ) )
+                        } {
+                            ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . ob label ) ( vec_clone [String] . ob lines ) } )
+                        }
+                        = q + q 1
+                    }
+                    = q 0
+                    ~ < q nl {
+                        : LlBlock cb ( __td_block_copy ( vec_at [LlBlock] bs ( vec_at [i] lp q ) ) ren ( string_data sfx ) T )
+                        ( vec_push [LlBlock] nbs cb )
+                        = q + q 1
+                    }
+                    ^ @ ?( Vec LlBlock ) { T nbs }
+                } {}
+            } {}
+        } {}
+        = j + j 1
+    }
+    ^ @ ?( Vec LlBlock ) { F }
+}
+
+// f with up to 4 journaled loops peeled once, or F where there is none
+@ __tv_loop_peel LlFn f → ?LlFn {
+    : i nb0 ( vec_len [LlBlock] . f blocks )
+    : ~ i k 0
+    ~ < k nb0 {
+        ? ( string_contains . ( vec_at [LlBlock] . f blocks k ) label `.lp` ) { ^ @ ?LlFn { F } } {}
+        = k + k 1
+    }
+    : ~ ( Vec LlBlock ) bs ?? ( __lp_round . f blocks 0 ) {
+        T nb → nb
+        F → { ^ @ ?LlFn { F } }
+    }
+    : ~ i round 1
+    : ~ b more T
+    ~ & more < round 4 {
+        ?? ( __lp_round bs round ) {
             T nb → { = bs nb }
             F → { = more F }
         }
