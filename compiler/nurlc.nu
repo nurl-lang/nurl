@@ -15644,12 +15644,17 @@ unsafe @ eng_byte s w i k → i {
 @ eff_path_t i rt i p i eff → i {
     : ~ i keep 3
     ? & & & != 0 g_eng_rawwalk | == eff EF_REPLACE == eff EF_TAKE > ( ep_len p ) 3 == ( ep_at p 3 ) EE_STAR { = keep 4 } {}
-    ? & & != 0 g_eng_rawwalk != rt ET_NONE > ( ep_len p ) keep {
+    // (…and, in every mode, a change inside the payload of a shared handle
+    // that goes on below where it would be cut - `.client.a[*].transport`,
+    // a handle the payload holds changed through a copy of the payload: cut
+    // at the payload it would read as the payload replaced, which ends every
+    // view of it; AGORA-877)
+    ? & != rt ET_NONE > ( ep_len p ) keep {
         : ~ i j 1
         ~ < j ( ep_len p ) {
             : i jt ( eng_ty_at rt ( ep_take p j ) )
-            : b ord & != jt ET_NONE ( et_flag jt ETF_ORDERS )
-            : b pay & & & >= j keep != jt ET_NONE == ( ep_at p j ) EE_STAR & == ( et_kind jt ) EK_NAMED ( et_flag jt ETF_SHARED )
+            : b ord & & != 0 g_eng_rawwalk != jt ET_NONE ( et_flag jt ETF_ORDERS )
+            : b pay & & & | >= j keep == 0 g_eng_rawwalk != jt ET_NONE == ( ep_at p j ) EE_STAR & == ( et_kind jt ) EK_NAMED ( et_flag jt ETF_SHARED )
             ? | ord pay {
                 = keep ( ep_len p )
                 = j keep
