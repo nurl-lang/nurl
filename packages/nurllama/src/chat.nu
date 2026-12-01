@@ -491,6 +491,30 @@ $ `deps/gguf/src/gguf.nu`
     ^ ( __chat_plain msgs )
 }
 
+// Where a rendered prompt's generation prompt begins — the start of the
+// last assistant turn marker — so everything before it is history that the
+// next turn's prompt repeats token for token (the marker opens with a
+// special token, so the history's tokens do not merge into it). -1 for a
+// style without one.
+@ chat_history_end i style String prompt → i {
+    : ~ s mk ``
+    ? | == style CHAT_CHATML == style CHAT_CHATML_NT { = mk `<|im_start|>assistant` } {}
+    ? == style CHAT_LLAMA3 { = mk `<|start_header_id|>assistant` } {}
+    ? == style CHAT_GEMMA { = mk `<start_of_turn>model` } {}
+    ? | | == style CHAT_PHI3 == style CHAT_GLM5 == style CHAT_GLM53 { = mk `<|assistant|>` } {}
+    ? == style CHAT_BAILING { = mk `<role>ASSISTANT</role>` } {}
+    ? == 0 ( nurl_str_len mk ) { ^ -1 } {}
+    : ~ i last -1
+    : ~ i from 0
+    : s ps ( string_data prompt )
+    : ~ b more T
+    ~ more {
+        : i at ( nurl_str_find_from ps from mk )
+        ? < at 0 { = more F } { = last at = from + at 1 }
+    }
+    ^ last
+}
+
 // Some chat models emit their turn terminator as ordinary text rather
 // than the EOS id (a finetune whose eos_token_id was left at the base
 // value). Treat the dialect's terminator as a stop sequence too.

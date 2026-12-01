@@ -333,6 +333,17 @@ $ `stdlib/core/slice.nu`
     GkBuf exl3_aux
     // the routed experts' device cache when they are streamed (experts.nu)
     LmExp xc
+    // CUDA, a plain (not MLA) KV cache: rows as f16 pairs in byte buffers,
+    // attended by lk_fattn — half the cache, and no score matrix (that is
+    // chunk · heads · n_ctx floats, 1.6 GB at a 27B model's 262k context)
+    b kv16
+    i kvt  // the cache rows (kv16): 16 f16, 8 q8, 4 q4 (lk_kv_row_bytes)
+    GkBuf fpart  // lk_fattn's partials
+    // a copy of the DeltaNet layers' states at position snap_pos (-1: none)
+    // — what a server resumes a conversation from (llm_snap_save / _restore)
+    ( Vec GkBuf ) snap_conv
+    ( Vec GkBuf ) snap_rec
+    i snap_pos
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -388,7 +399,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_I64 )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) } )
+        F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -535,6 +546,8 @@ $ `stdlib/core/slice.nu`
             : b _s ( gk_sync . m kit )
             = __lm_rp_ns + __lm_rp_ns - ( monotonic_ns ) _t1
             ? ok {} { ^ ( lk_w_none ) }
+            // the interleaved copy goes when this returns
+            = . m dev_bytes - . m dev_bytes * 4 ( gk_buf_len bq )
             ^ ( __lm_w_of br gt nb )
         } {}
         ^ ( __lm_w_of bq gt nb )
@@ -1141,6 +1154,12 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
+// The KV cache type the next model opened takes: 16 (f16, the default),
+// 8 (q8) or 4 (q4 — a quarter of f16's memory: the longest contexts).
+: ~ i g_lm_kvt 16
+
+@ llm_set_kv_type i kvt → v { = g_lm_kvt ? | | == kvt 16 == kvt 8 == kvt 4 kvt 16 }
+
 @ llm_open s path i want_ctx → !Llm String {
     ^ ( llm_open_st path `` want_ctx )
 }
@@ -1378,6 +1397,10 @@ $ `stdlib/core/slice.nu`
     : i model_ctx ( __lm_kv_i gg arch `context_length` 2048 )
     : i default_ctx ? < model_ctx 4096 model_ctx 4096
     : ~ i ctx want_ctx
+    // want_ctx < 0: as large as the device holds — sized after the weights
+    // are up, from the memory left (see the KV cache below)
+    : b ctx_max < want_ctx 0
+    ? ctx_max { = ctx model_ctx } {}
     ? < ctx 1 { = ctx default_ctx } {}
     ? > ctx model_ctx { = ctx model_ctx } {}
     = . m n_ctx ctx
@@ -1611,6 +1634,48 @@ $ `stdlib/core/slice.nu`
     } {}
     // KV cache + activation scratch
     : i kvdim * . m n_kv . m head_dim
+    = . m kv16 & & & & . m warp ! . m mla == 0 % . m head_dim 64 > . m n_kv 0 == 0 % . m n_head . m n_kv
+    // the rows' type: NURLLAMA_KV (f32, f16, q8, q4) or the caller's
+    // (llm_set_kv_type), f16 by default; q8 and q4 need head dims of 128+
+    = . m kvt g_lm_kvt
+    ?? ( env_get `NURLLAMA_KV` ) {
+        T kvv → {
+            ? ( string_eq_raw kvv `f32` ) { = . m kv16 F } {}
+            ? ( string_eq_raw kvv `f16` ) { = . m kvt 16 } {}
+            ? ( string_eq_raw kvv `q8` ) { = . m kvt 8 } {}
+            ? ( string_eq_raw kvv `q4` ) { = . m kvt 4 } {}
+        }
+        F → {}
+    }
+    ? & != . m kvt 16 < . m head_dim 128 { = . m kvt 16 } {}
+    // the largest context the device holds: what is free once the weights
+    // are up, less a reserve for the activations (a prefill chunk's, the
+    // logits, the attention partials), over the cache's bytes a position
+    ? & ctx_max . m warp {
+        : ~ i nfull 0
+        : ~ i L2 0
+        ~ < L2 . m n_layer {
+            ? | ! . m hybrid == 0 % + L2 1 . m full_every { = nfull + nfull 1 } {}
+            = L2 + L2 1
+        }
+        : i per_pos * * nfull ? . m mla 1 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvdim ) * 4 kvdim
+        // (+ the DeltaNet states and their snapshot, allocated below)
+        : i nlin - . m n_layer nfull
+        : i ssm_cd + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
+        : i st_bytes ? . m hybrid * * 8 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
+        : i reserve + * 640 1048576 st_bytes
+        : i avail - ( gk_mem_free . m kit ) reserve
+        : ~ i fit ? > per_pos 0 / avail per_pos . m n_ctx
+        = fit * / fit 256 256
+        ? < fit 256 { = fit 256 } {}
+        ? < fit . m n_ctx { = . m n_ctx fit } {}
+        ? ( __lm_verbose ) {
+            : String cm ( string_from `[nurllama] context: ` )
+            ( string_push_int cm . m n_ctx ) ( string_push_str cm ` positions (as large as the device holds)` )
+            ( nurl_eprintln ( string_data cm ) )
+        } {}
+    } {}
+    : i kvel ? . m kv16 / + * . m n_ctx ( lk_kv_row_bytes . m kvt kvdim ) 3 4 * . m n_ctx kvdim
     // qwen35: a KV cache only for the full-attention layers; a DeltaNet layer
     // keeps its conv inputs and its recurrent state instead (a few hundred
     // KB, whatever the context).
@@ -1623,19 +1688,23 @@ $ `stdlib/core/slice.nu`
             ( vec_push [GkBuf] . m vcache ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m conv_state ( __lm_scratch m * - . m ssm_kconv 1 ssm_cdim ) )
             ( vec_push [GkBuf] . m rec_state ( __lm_scratch m * * . m ssm_nv . m ssm_dk . m ssm_dv ) )
+            ( vec_push [GkBuf] . m snap_conv ( __lm_scratch m * - . m ssm_kconv 1 ssm_cdim ) )
+            ( vec_push [GkBuf] . m snap_rec ( __lm_scratch m * * . m ssm_nv . m ssm_dk . m ssm_dv ) )
         } {
-            ( vec_push [GkBuf] . m kcache ( __lm_scratch m * . m n_ctx kvdim ) )
+            ( vec_push [GkBuf] . m kcache ( __lm_scratch m kvel ) )
             // MLA: the latent row is the key AND the value — one cache
             ? . m mla {
                 ( vec_push [GkBuf] . m vcache ( gk_buf_none GK_F32 ) )
                 : b full ( lk_w_ok . ( vec_at [LmW] . m idx_k L ) w )
                 ( vec_push [GkBuf] . m idx_kcache ? full ( __lm_scratch m * . m n_ctx . m idx_hd ) ( gk_buf_none GK_F32 ) )
             } {
-                ( vec_push [GkBuf] . m vcache ( __lm_scratch m * . m n_ctx kvdim ) )
+                ( vec_push [GkBuf] . m vcache ( __lm_scratch m kvel ) )
             }
             ? . m hybrid {
                 ( vec_push [GkBuf] . m conv_state ( gk_buf_none GK_F32 ) )
                 ( vec_push [GkBuf] . m rec_state ( gk_buf_none GK_F32 ) )
+                ( vec_push [GkBuf] . m snap_conv ( gk_buf_none GK_F32 ) )
+                ( vec_push [GkBuf] . m snap_rec ( gk_buf_none GK_F32 ) )
             } {}
         }
         = L + L 1
@@ -1694,7 +1763,10 @@ $ `stdlib/core/slice.nu`
     = . m tn2d ( __lm_scratch m * LM_CHUNK . m n_embd )
     = . m gd ( __lm_scratch m * LM_CHUNK . m n_ff )
     = . m ud ( __lm_scratch m * LM_CHUNK . m n_ff )
-    = . m scored ( __lm_scratch m * * LM_CHUNK . m n_head . m n_ctx )
+    = . m scored ( __lm_scratch m ? . m kv16 1 * * LM_CHUNK . m n_head . m n_ctx )
+    : i fpl0 ( lk_fattn_part_len LM_CHUNK . m n_head . m n_kv . m head_dim )
+    : i fpl1 ( lk_fattn_part_len 1 . m n_head . m n_kv . m head_dim )
+    = . m fpart ( __lm_scratch m ? . m kv16 ? > fpl0 fpl1 fpl0 fpl1 1 )
     // A diffusion model needs logits for EVERY window position, not just
     // the last — the denoise step samples all of them at once.
     : i logit_rows ? . m bidir LM_CHUNK 1
@@ -2500,6 +2572,23 @@ $ `stdlib/core/slice.nu`
 
 // A matvec of weight `w` (its range starting `w.off` bytes in), the dispatch
 // kernels.nu picks for the shape.
+// A chunk's K or V rows into the cache at element `off`: f16 pairs when the
+// cache is (kv16), f32 otherwise. One launch either way, its `off` scalar
+// moved by a recorded step.
+@ __lm_kv_put inout LlmImpl m GkBuf cache GkBuf src i off i n inout ( Vec GkLaunch ) p → b {
+    ? & . m kv16 != . m kvt 16 { ^ ( lk_kv_putq . m kit . m kvt cache src off n * . m n_kv . m head_dim p ) } {}
+    ? . m kv16 { ^ ( lk_kv_put16 . m kit cache src off n p ) } {}
+    ^ ( lk_copyat . m kit cache src off n p )
+}
+
+// Attention over the cache (non-MLA): flash attention over f16 rows when the
+// cache is, lk_attn's score matrix otherwise. Two launches either way, both
+// taking `npos0`.
+@ __lm_attend inout LlmImpl m GkBuf q GkBuf kc GkBuf vc i nh i nkv i hd i npos0 i count i window i causal inout ( Vec GkLaunch ) p → b {
+    ? . m kv16 { ^ ( lk_fattn . m kit . m kvt q kc vc . m aod . m fpart nh nkv hd npos0 count . m attn_scale window causal p ) } {}
+    ^ ( lk_attn . m kit . m warp q kc vc . m aod . m scored . m seld 0 nh nkv hd npos0 count . m n_ctx . m attn_scale window causal p )
+}
+
 @ __lm_mv inout LlmImpl m LmW w i extra GkBuf x i xoff GkBuf y i rows i cols i batch inout ( Vec GkLaunch ) p → b {
     : i gt . . w w gt
     : i boff + . w off extra
@@ -2558,13 +2647,12 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( lk_rope kit . m kn2d nkv hd 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
         ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
         ( vec_push [i] . m pl_copyw kvdim )
-        = ok & ok ( lk_copyat kit ( vec_at [GkBuf] . m kcache L ) . m kn2d * pos0 kvdim * count kvdim p )
+        = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) . m kn2d * pos0 kvdim * count kvdim p )
         ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
         ( vec_push [i] . m pl_copyw kvdim )
-        = ok & ok ( lk_copyat kit ( vec_at [GkBuf] . m vcache L ) . m vd * pos0 kvdim * count kvdim p )
+        = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache L ) . m vd * pos0 kvdim * count kvdim p )
         ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_attn kit . m warp . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) . m aod . m scored . m seld 0
-        nh nkv hd ? causal + pos0 1 kvlen count . m n_ctx . m attn_scale 0 ? causal 1 0 p )
+        = ok & ok ( __lm_attend m . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkv hd ? causal + pos0 1 kvlen count 0 ? causal 1 0 p )
         = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p )
         = ok & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
         ^ ok
@@ -2738,13 +2826,12 @@ $ `stdlib/core/slice.nu`
             // attends, so a position can see every earlier one in this chunk
             ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
             ( vec_push [i] . m pl_copyw kvdim )
-            = ok & ok ( lk_copyat kit ( vec_at [GkBuf] . m kcache L ) kbuf * pos0 kvdim * count kvdim p )
+            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) kbuf * pos0 kvdim * count kvdim p )
             ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
             ( vec_push [i] . m pl_copyw kvdim )
-            = ok & ok ( lk_copyat kit ( vec_at [GkBuf] . m vcache L ) . m vd * pos0 kvdim * count kvdim p )
+            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache L ) . m vd * pos0 kvdim * count kvdim p )
             ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
-            = ok & ok ( lk_attn kit wp qbuf ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) . m aod . m scored . m seld 0
-            nh nkv hd ? causal + pos0 1 kvlen count . m n_ctx . m attn_scale window ? causal 1 0 p )
+            = ok & ok ( __lm_attend m qbuf ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkv hd ? causal + pos0 1 kvlen count window ? causal 1 0 p )
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
             // gemma3 norms the block's OUTPUT as well, before the residual add.
             : ~ GkBuf abuf . m tmpd
@@ -3064,6 +3151,83 @@ $ `stdlib/core/slice.nu`
 // Prefill: run the whole prompt through the model in chunks, leaving the
 // KV cache filled and the logits set for the LAST prompt token — the
 // distribution the first generated token is drawn from.
+// ids[first .. first+count) at positions pos0.., in prefill chunks — to go on
+// from a restored snapshot (llm_snap_restore) rather than from 0.
+@ llm_prefill_range Llm h ( Vec i ) ids i first i count i pos0 → v {
+    : ~ i off 0
+    ~ < off count {
+        : i left - count off
+        : i take ? < left LM_CHUNK left LM_CHUNK
+        ( llm_eval_n h ids + first off take + pos0 off )
+        = off + off take
+    }
+}
+
+// A snapshot of the sequence state at the current position: what the KV
+// cache holds below it stays (nothing later overwrites a lower row), so only
+// the DeltaNet layers' states are copied (a qwen35 27B: ~150 MB). Returns the
+// position, -1 when the model keeps no state to copy (any position can be
+// gone back to) or the copy failed.
+@ llm_snap_save Llm h → i {
+    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ i r -1
+    ? . m hybrid {
+        : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+        : ~ b ok T
+        : ~ i L 0
+        ~ < L . m n_layer {
+            : GkBuf cs ( vec_at [GkBuf] . m conv_state L )
+            ? ( gk_buf_ok cs ) {
+                = ok & ok ( lk_copyat . m kit ( vec_at [GkBuf] . m snap_conv L ) cs 0 ( gk_buf_len cs ) p )
+                : GkBuf rs ( vec_at [GkBuf] . m rec_state L )
+                = ok & ok ( lk_copyat . m kit ( vec_at [GkBuf] . m snap_rec L ) rs 0 ( gk_buf_len rs ) p )
+            } {}
+            = L + L 1
+        }
+        = ok & ok ( lk_run p )
+        = . m snap_pos ? ok . m ssm_pos -1
+        = r . m snap_pos
+    } {}
+    ( locked_restore [LlmImpl] . h l m )
+    ^ r
+}
+
+// Back to the last snapshot: the states as they were, the sequence at its
+// position (returned; -1 when there is none).
+@ llm_snap_restore Llm h → i {
+    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ i r -1
+    ? & . m hybrid >= . m snap_pos 0 {
+        : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+        : ~ b ok T
+        : ~ i L 0
+        ~ < L . m n_layer {
+            : GkBuf cs ( vec_at [GkBuf] . m conv_state L )
+            ? ( gk_buf_ok cs ) {
+                = ok & ok ( lk_copyat . m kit cs ( vec_at [GkBuf] . m snap_conv L ) 0 ( gk_buf_len cs ) p )
+                : GkBuf rs ( vec_at [GkBuf] . m rec_state L )
+                = ok & ok ( lk_copyat . m kit rs ( vec_at [GkBuf] . m snap_rec L ) 0 ( gk_buf_len rs ) p )
+            } {}
+            = L + L 1
+        }
+        = ok & ok ( lk_run p )
+        ? ok {
+            = . m ssm_pos . m snap_pos
+            = r . m snap_pos
+        } {}
+    } {}
+    ( locked_restore [LlmImpl] . h l m )
+    ^ r
+}
+
+// Does the model keep state that only a snapshot can take back (qwen35)?
+@ llm_is_recurrent Llm h → b {
+    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : b r . m hybrid
+    ( locked_restore [LlmImpl] . h l m )
+    ^ r
+}
+
 @ llm_prefill Llm h ( Vec i ) ids → v {
     : i n ( vec_len [i] ids )
     : ~ i off 0

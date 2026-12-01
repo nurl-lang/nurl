@@ -609,7 +609,7 @@ $ `stdlib/core/slice.nu`
     ( args_opt p `topk` 0 `N` `run: top-k filter (default 40; 0 = off)` )
     ( args_opt p `topp` 0 `F` `run: top-p nucleus (default 0.95; 1 = off)` )
     ( args_opt p `seed` 0 `N` `run: RNG seed (default 42)` )
-    ( args_opt p `ctx` 0 `N` `run: context length cap (default: model's)` )
+    ( args_opt p `ctx` 0 `N` `run/serve/bench: context positions (default 4096; max = as large as the device holds, up to the model's own)` )
     ( args_opt p `name` 0 `NAME` `pull: store under this name` )
     ( args_opt p `type` 0 `T` `convert: output tensor type — q8_0 (default), f16, bf16, f32` )
     ( args_opt p `block` 0 `N` `diffusion run: block length (default 32)` )
@@ -814,7 +814,11 @@ $ `stdlib/core/slice.nu`
             ^ ( __nl_err ( string_from `nurllama: --weights replaces the tensors of a model, it does not select one — name the GGUF too: nurllama serve base.gguf --weights merged.safetensors` ) )
         } {}
         ( api_set_weights ( string_data sw ) )
-        : i rc ( api_serve root ( string_data host ) port ( string_data mdef ) )
+        : String svctx ( args_value_or p `ctx` `0` )
+        : ~ i sctx_n 0
+        ?? ( string_to_int svctx ) { T v → { = sctx_n v } F _ → {} }
+        ? ( nurl_str_eq ( string_data svctx ) `max` ) { = sctx_n -1 } {}
+        : i rc ( api_serve root ( string_data host ) port ( string_data mdef ) sctx_n )
         ^ rc
     } {}
 
@@ -1066,7 +1070,9 @@ $ `stdlib/core/slice.nu`
         : String bctx ( args_value_or p `ctx` `0` )
         : ~ i bwant 0
         ?? ( string_to_int bctx ) { T v → { = bwant v } F _ → {} }
-        ? < bwant + + npp ntg 8 { = bwant + + npp ntg 8 } {}
+        ? ( nurl_str_eq ( string_data bctx ) `max` ) { = bwant -1 } {
+            ? < bwant + + npp ntg 8 { = bwant + + npp ntg 8 } {}
+        }
         : String broot ( nl_store_root )
         : ~ String bres ( string_new )
         ?? ( __nl_resolve_or_fetch broot bmarg ) { T pth → { = bres pth } F → {} }
@@ -1126,6 +1132,7 @@ $ `stdlib/core/slice.nu`
         : String sctx ( args_value_or p `ctx` `0` )
         : ~ i want_ctx 0
         ?? ( string_to_int sctx ) { T v2 → { = want_ctx v2 } F _ → {} }
+        ? ( nurl_str_eq ( string_data sctx ) `max` ) { = want_ctx -1 } {}
         : ~ i rc2 0
         : String wpath ( args_value_or p `weights` `` )
         ?? ( llm_open_st mp ( string_data wpath ) want_ctx ) {

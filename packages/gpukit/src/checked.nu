@@ -620,6 +620,8 @@ static __device__ inline float __gk_ldf32(const float* p, long long n, long long
 static __device__ inline long long __gk_ldl32(const long long* p, long long n, long long i) { return p[min((unsigned)i, (unsigned)n - 1u)]; }
 static __device__ inline float __gk_h2f(unsigned short h) { float f; asm("cvt.f32.f16 %0, %1;" : "=f"(f) : "h"(h)); return f; }
 static __device__ inline float __gk_b2f(unsigned short h) { return __uint_as_float(((unsigned int)h) << 16); }
+static __device__ inline unsigned __gk_hpack2(float lo, float hi) { unsigned r; asm("cvt.rn.f16x2.f32 %0, %1, %2;" : "=r"(r) : "f"(hi), "f"(lo)); return r; }
+#define HPACK2(lo, hi) __gk_hpack2((float)(lo), (float)(hi))
 static __device__ inline long long __gk_fkey(float x) { int b = __float_as_int(x); if (b == (int)0x80000000) { b = 0; } return b < 0 ? (long long)(b ^ 0x7fffffff) : (long long)b; }
 static __device__ inline float __gk_ldh(const unsigned short* p, long long n, long long i) { return __gk_h2f(p[(unsigned long long)i < (unsigned long long)n ? i : (n > 0 ? n - 1 : 0)]); }
 static __device__ inline float __gk_ldb(const unsigned short* p, long long n, long long i) { return __gk_b2f(p[(unsigned long long)i < (unsigned long long)n ? i : (n > 0 ? n - 1 : 0)]); }
@@ -649,6 +651,25 @@ static inline float __gk_h2f(unsigned int h) {
     union { unsigned int u; float f; } c; c.u = bits; return c.f;
 }
 static inline float __gk_b2f(unsigned short h) { union { unsigned int u; float f; } c; c.u = ((unsigned int)h) << 16; return c.f; }
+static inline unsigned __gk_f2h(float f) {
+    union { float f; unsigned u; } c; c.f = f;
+    unsigned x = c.u, sign = (x >> 16) & 0x8000u, mant = x & 0x7fffffu;
+    int e = (int)((x >> 23) & 255u) - 127 + 15;
+    if (((x >> 23) & 255u) == 255u) return sign | 0x7c00u | (mant ? 0x200u : 0u);
+    if (e >= 31) return sign | 0x7c00u;
+    if (e <= 0) {
+        if (e < -10) return sign;
+        mant |= 0x800000u;
+        unsigned sh = (unsigned)(14 - e), h = mant >> sh, rem = mant & ((1u << sh) - 1u), half = 1u << (sh - 1);
+        if (rem > half || (rem == half && (h & 1u))) h++;
+        return sign | h;
+    }
+    unsigned h = ((unsigned)e << 10) | (mant >> 13), rem = mant & 0x1fffu;
+    if (rem > 0x1000u || (rem == 0x1000u && (h & 1u))) h++;
+    return sign | h;
+}
+static inline unsigned __gk_hpack2(float lo, float hi) { return __gk_f2h(lo) | (__gk_f2h(hi) << 16); }
+#define HPACK2(lo, hi) __gk_hpack2((float)(lo), (float)(hi))
 static inline long long __gk_fkey(float x) { union { float f; int i; } c; c.f = x; int b = c.i; if (b == (int)0x80000000) { b = 0; } return b < 0 ? (long long)(b ^ 0x7fffffff) : (long long)b; }
 __attribute__((noinline, cold)) static unsigned short __gk_ldu0(const unsigned short* p, long long n) { return p[n > 0 ? n - 1 : 0]; }
 static inline float __gk_ldh(const unsigned short* p, long long n, long long i) { if (__builtin_expect((unsigned long long)i >= (unsigned long long)n, 0)) return __gk_h2f(__gk_ldu0(p, n)); return __gk_h2f(p[i]); }
@@ -1751,12 +1772,10 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
 #define SHFL_DOWN(v, o) __gk_shfl_down((v), (int)(o))
 #define SHFL_XOR(v, m) __gk_shfl_xor((v), (int)(m))
 #define MMA16816(a0, a1, a2, a3, b0, b1, c0, c1, c2, c3) __gk_mma16816((unsigned)(a0), (unsigned)(a1), (unsigned)(a2), (unsigned)(a3), (unsigned)(b0), (unsigned)(b1), &(c0), &(c1), &(c2), &(c3))
-#define HPACK2(lo, hi) __gk_hpack2((float)(lo), (float)(hi))
 #ifdef __CUDACC__
 static __device__ inline void __gk_mma16816(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1, float* c0, float* c1, float* c2, float* c3) {
     asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};" : "+f"(*c0), "+f"(*c1), "+f"(*c2), "+f"(*c3) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
 }
-static __device__ inline unsigned __gk_hpack2(float lo, float hi) { unsigned r; asm("cvt.rn.f16x2.f32 %0, %1, %2;" : "=r"(r) : "f"(hi), "f"(lo)); return r; }
 static __device__ inline float __gk_shfl_down(float v, int o) { return __shfl_down_sync(0xffffffffu, v, (unsigned)o > 31u ? 0u : (unsigned)o); }
 static __device__ inline float __gk_shfl_xor(float v, int m) { return __shfl_xor_sync(0xffffffffu, v, (unsigned)m > 31u ? 0 : m); }
 static __device__ inline double __gk_shfl_down(double v, int o) { return __shfl_down_sync(0xffffffffu, v, (unsigned)o > 31u ? 0u : (unsigned)o); }
@@ -1774,24 +1793,6 @@ static inline long long __gk_shfl_down(long long v, int o) { __shared__ long lon
 static inline long long __gk_shfl_xor(long long v, int m) { __shared__ long long __gk_x[1024]; int t = threadIdx.x; __gk_x[t] = v; __syncthreads(); long long r = (unsigned)m > 31u ? v : __gk_x[(t & ~31) + ((t & 31) ^ m)]; __syncthreads(); return r; }
 static inline int __gk_shfl_down(int v, int o) { __shared__ int __gk_x[1024]; int t = threadIdx.x; __gk_x[t] = v; __syncthreads(); unsigned l = (unsigned)o > 31u ? 32u : (unsigned)(t & 31) + (unsigned)o; int r = l < 32u ? __gk_x[(t & ~31) + (int)l] : v; __syncthreads(); return r; }
 static inline int __gk_shfl_xor(int v, int m) { __shared__ int __gk_x[1024]; int t = threadIdx.x; __gk_x[t] = v; __syncthreads(); int r = (unsigned)m > 31u ? v : __gk_x[(t & ~31) + ((t & 31) ^ m)]; __syncthreads(); return r; }
-static inline unsigned __gk_f2h(float f) {
-    union { float f; unsigned u; } c; c.f = f;
-    unsigned x = c.u, sign = (x >> 16) & 0x8000u, mant = x & 0x7fffffu;
-    int e = (int)((x >> 23) & 255u) - 127 + 15;
-    if (((x >> 23) & 255u) == 255u) return sign | 0x7c00u | (mant ? 0x200u : 0u);
-    if (e >= 31) return sign | 0x7c00u;
-    if (e <= 0) {
-        if (e < -10) return sign;
-        mant |= 0x800000u;
-        unsigned sh = (unsigned)(14 - e), h = mant >> sh, rem = mant & ((1u << sh) - 1u), half = 1u << (sh - 1);
-        if (rem > half || (rem == half && (h & 1u))) h++;
-        return sign | h;
-    }
-    unsigned h = ((unsigned)e << 10) | (mant >> 13), rem = mant & 0x1fffu;
-    if (rem > 0x1000u || (rem == 0x1000u && (h & 1u))) h++;
-    return sign | h;
-}
-static inline unsigned __gk_hpack2(float lo, float hi) { return __gk_f2h(lo) | (__gk_f2h(hi) << 16); }
 static inline float __gk_hh(unsigned w, int hi) { return __gk_h2f(hi ? (w >> 16) : (w & 65535u)); }
 // One warp's m16n8k16 (row.col, f16 in, f32 accumulate): every lane posts its
 // fragments, then each forms its four outputs from the whole tiles.

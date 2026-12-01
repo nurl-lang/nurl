@@ -109,7 +109,7 @@ $ `deps/hub/src/hub.nu`
 // the new default (`nurllama start` sets g_api_persist; a plain `serve`
 // does not write the config).
 @ __api_nlcfg0 → ( Locked NlConfig ) {
-    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) } )
+    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) 0 ( string_from `f16` ) } )
 }
 
 : ( Locked NlConfig ) g_api_nlcfg ( __api_nlcfg0 )
@@ -160,6 +160,7 @@ $ `deps/hub/src/hub.nu`
 @ api_set_root String root → v { ( __api_cfg_set 1 ( string_data root ) ) }
 
 @ __api_unload → v {
+    ( __api_prefix_clear )
     ( locked_set [? Llm] g_api_llm @ ?Llm { F } )
     ( __api_cfg_set 0 `` )
 }
@@ -223,9 +224,14 @@ $ `deps/hub/src/hub.nu`
                 }
                 F _e → {}
             }
+            // the config's context: 0 the default, -1 as large as the device holds
+            : NlConfig ncf ( locked_get [NlConfig] g_api_nlcfg )
+            : i wctx . ncf ctx
+            : s kvs ( string_data . ncf kv )
+            ( llm_set_kv_type ? ( nurl_str_eq kvs `q4` ) 4 ? ( nurl_str_eq kvs `q8` ) 8 16 )
             : !Llm String lr ? > ( nurl_str_len ( string_data ( __api_cfg_weights ) ) ) 0
-            ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) 0 )
-            ( llm_open ( string_data path ) 0 )
+            ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) wctx )
+            ( llm_open ( string_data path ) wctx )
             ?? lr {
                 T m → {
                     : String dm ( string_from `loaded ` )
@@ -871,6 +877,57 @@ $ `deps/hub/src/hub.nu`
     : !v NetErr _e2 ( response_end_chunked c )
 }
 
+// ── the prompt prefix cache ─────────────────────────────────────────
+//
+// A conversation's next prompt repeats the last one's history token for
+// token, so the server keeps the model's state at the end of the history it
+// last prefilled — the KV rows below that position stay put, and a
+// recurrent model's (qwen35's) DeltaNet states are snapshotted there — and
+// the next prompt that starts with those tokens only prefills the rest.
+// Whatever else evaluates the model drops it (__api_prefix_clear).
+: ApiPrefix {
+    String model
+    ( Vec i ) ids
+}
+
+@ __api_prefix0 → ( Locked ApiPrefix ) { ^ ( locked_new [ApiPrefix] @ ApiPrefix { ( string_new ) ( vec_new [i] ) } ) }
+
+: ( Locked ApiPrefix ) g_api_prefix ( __api_prefix0 )
+
+@ __api_prefix_clear → v { ( locked_set [ApiPrefix] g_api_prefix @ ApiPrefix { ( string_new ) ( vec_new [i] ) } ) }
+
+// Prefill `ids` (its first `hist` tokens the conversation's history),
+// reusing the cached prefix where it matches; then the history becomes the
+// cached prefix. → the tokens reused.
+@ __api_prefill Llm m ( Vec i ) ids i hist → i {
+    : i n ( vec_len [i] ids )
+    : String name ( __api_cfg_name )
+    : ApiPrefix pc ( locked_get [ApiPrefix] g_api_prefix )
+    : i c ( vec_len [i] . pc ids )
+    : ~ i start 0
+    ? & & & > c 0 < c n <= c hist != 0 ( nurl_str_eq ( string_data . pc model ) ( string_data name ) ) {
+        : ~ b same T
+        : ~ i k 0
+        ~ & same < k c { ? != ( vec_at [i] ids k ) ( vec_at [i] . pc ids k ) { = same F } {} = k + k 1 }
+        ? same {
+            ? ( llm_is_recurrent m ) {
+                ? == ( llm_snap_restore m ) c { = start c } {}
+            } { = start c }
+        } {}
+    } {}
+    ? < start hist { ( llm_prefill_range m ids start - hist start start ) } {}
+    // the history's end is the next conversation turn's starting point
+    : b keep ? ( llm_is_recurrent m ) == ( llm_snap_save m ) hist T
+    ? & keep > hist 0 {
+        : ( Vec i ) hs ( vec_new [i] )
+        : ~ i k2 0
+        ~ < k2 hist { ( vec_push [i] hs ( vec_at [i] ids k2 ) ) = k2 + k2 1 }
+        ( locked_set [ApiPrefix] g_api_prefix @ ApiPrefix { ( string_clone name ) hs } )
+    } { ( __api_prefix_clear ) }
+    ? < hist n { ( llm_prefill_range m ids hist - n hist hist ) } {}
+    ^ start
+}
+
 // The last reply __api_generate produced, whole — read by the web stream,
 // under g_api_gen, to keep the answer in the conversation.
 @ __api_last0 → ( Locked String ) { ^ ( locked_new [String] ( string_new ) ) }
@@ -894,7 +951,7 @@ $ `deps/hub/src/hub.nu`
     : String m ( string_from ( __api_proto_name . rq proto ) )
     ( string_push_str m ` · ` )
     ( string_push_int m nprompt )
-    ( string_push_str m ` prompt tokens in ` )
+    ( string_push_str m ` new prompt tokens in ` )
     ( __api_push_secs m . rq prompt_ms )
     ( string_push_str m ` s · ` )
     ( string_push_int m produced )
@@ -945,8 +1002,30 @@ $ `deps/hub/src/hub.nu`
     // the stream opens once the prompt is read, so its first frame can say
     // how long that took
     : i t0 ( monotonic_ns )
-    ? diffusion { = gen ( dz_generate m ids limit 32 0.7 0.5 16 . rq temp rng ) } { ( llm_prefill m ids ) }
+    : ~ i reused 0
+    ? diffusion {
+        ( __api_prefix_clear )
+        = gen ( dz_generate m ids limit 32 0.7 0.5 16 . rq temp rng )
+    } {
+        // a chat prompt's history: everything before its last generation
+        // prompt, when that is a token prefix of the whole
+        : ~ i hist nprompt
+        ? . rq split {
+            : i he ( chat_history_end g_api_style . rq prompt )
+            ? > he 0 {
+                : String hp ( string_substr . rq prompt 0 he )
+                : ( Vec i ) hids ( tok_encode t ( string_data hp ) T )
+                : i hn ( vec_len [i] hids )
+                : ~ b pre < hn nprompt
+                : ~ i k 0
+                ~ & pre < k hn { ? != ( vec_at [i] hids k ) ( vec_at [i] ids k ) { = pre F } {} = k + k 1 }
+                ? pre { = hist hn } {}
+            } {}
+        } {}
+        = reused ( __api_prefill m ids hist )
+    }
     = . rq prompt_ms ( elapsed_ms_since t0 )
+    = . rq nprompt - nprompt reused
     : i t1 ( monotonic_ns )
     ? . rq stream { ? ( __api_begin_stream c rq ) {} { ^ T } } {}
     : ~ i pos nprompt
@@ -968,7 +1047,12 @@ $ `deps/hub/src/hub.nu`
         }
     }
     : i gen_ms ( elapsed_ms_since t1 )
-    ( __api_log_gen rq nprompt produced gen_ms broken )
+    ( __api_log_gen rq . rq nprompt produced gen_ms broken )
+    ? > reused 0 {
+        : String rm ( string_from `  (` )
+        ( string_push_int rm reused ) ( string_push_str rm ` prompt tokens reused from the last turn)` )
+        ( weblog ( string_data rm ) )
+    } {}
     ? broken { ^ T } {}
     ( __api_set_last ( string_data full ) )
     : s finish ? ended `stop` ? & diffusion < produced limit `stop` `length`
@@ -1464,6 +1548,7 @@ $ `deps/hub/src/hub.nu`
 // return the decoded text (no streaming — the web UI wants one reply).
 // Diffusion models denoise a block; others sample autoregressively.
 @ __web_gen_reply Llm m ( Vec i ) ids i npredict f temp i seed → String {
+    ( __api_prefix_clear )
     : Tok t ( Tok_share ( llm_tok m ) )
     : String out ( string_new )
     ? > ( vec_len [i] ids ) ( llm_n_ctx m ) { ^ out } {}
@@ -2088,10 +2173,10 @@ $ `deps/hub/src/hub.nu`
 // so serialisation is structural rather than a lock. `model` (may be
 // empty) is the default: the web UI chats with it, and an /api request
 // that names no model of its own falls back to it.
-@ api_serve String root s host i port s model → i {
+@ api_serve String root s host i port s model i ctx → i {
     : NlConfig cfg @ NlConfig {
         ( string_from model ) ( string_from host ) port
-        ( string_from `open` ) ( string_new ) ( string_new )
+        ( string_from `open` ) ( string_new ) ( string_new ) ctx ( string_from `f16` )
     }
     : i rc ( api_serve_cfg root cfg )
     ^ rc
@@ -2103,7 +2188,7 @@ $ `deps/hub/src/hub.nu`
     ( api_set_root root )
     ( locked_set [NlConfig] g_api_nlcfg @ NlConfig {
         ( string_clone . cfg model ) ( string_clone . cfg host ) . cfg port
-        ( string_clone . cfg auth ) ( string_clone . cfg token ) ( string_clone . cfg models_dir )
+        ( string_clone . cfg auth ) ( string_clone . cfg token ) ( string_clone . cfg models_dir ) . cfg ctx ( string_clone . cfg kv )
     } )
     = g_api_auth ? ( nurl_str_eq ( string_data . cfg auth ) `token` ) 1 0
     ( __api_set_token ( string_data . cfg token ) )

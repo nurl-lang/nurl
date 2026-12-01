@@ -28,6 +28,8 @@ $ `stdlib/ext/json.nu`
     String auth
     String token
     String models_dir
+    i ctx  // context positions: 0 = the default (4096), -1 = as large as the device holds
+    String kv  // the KV cache: f16 (default), q8 (about twice the context), q4 (four times)
 }
 
 @ cfg_path String root → String {
@@ -69,6 +71,8 @@ $ `stdlib/ext/json.nu`
                             ( __cfg_str j `auth` `open` )
                             ( __cfg_str j `token` `` )
                             ( __cfg_str j `models_dir` `` )
+                            ( __cfg_int j `ctx` 0 )
+                            ( __cfg_str j `kv` `f16` )
                         } }
                 }
                 F _e → {}
@@ -90,6 +94,8 @@ $ `stdlib/ext/json.nu`
     : b _4 ( json_obj_set j `auth` ( json_str_lit ( string_data . c auth ) ) )
     : b _5 ( json_obj_set j `token` ( json_str_lit ( string_data . c token ) ) )
     : b _6 ( json_obj_set j `models_dir` ( json_str_lit ( string_data . c models_dir ) ) )
+    : b _7 ( json_obj_set j `ctx` ( json_int . c ctx ) )
+    : b _8 ( json_obj_set j `kv` ( json_str_lit ( string_data . c kv ) ) )
     : String txt ( json_pretty j )
     ( string_push_char txt 10 )
     : String p ( cfg_path root )

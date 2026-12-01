@@ -333,7 +333,7 @@ $ `convert.nu`
     // 5. port
     : i port ( __st_ask_int `\nPort [11434]: ` ? > . prev port 0 . prev port 11434 )
 
-    ^ @ NlConfig { model host port auth token models_dir }
+    ^ @ NlConfig { model host port auth token models_dir . prev ctx ( string_clone . prev kv ) }
 }
 
 // Print a summary of the config being served.
@@ -365,7 +365,7 @@ $ `convert.nu`
     : ~ b have_cfg F
     : ~ NlConfig cfg @ NlConfig {
         ( string_new ) ( string_from `127.0.0.1` ) 11434
-        ( string_from `open` ) ( string_new ) ( string_new )
+        ( string_from `open` ) ( string_new ) ( string_new ) 0 ( string_from `f16` )
     }
 
     ? ( cfg_exists root ) {
@@ -392,7 +392,7 @@ $ `convert.nu`
         // wizard, seeded with whatever cfg holds (loaded prev or default)
         : ~ NlConfig prev @ NlConfig {
             ( string_new ) ( string_from `127.0.0.1` ) 11434
-            ( string_from `open` ) ( string_new ) ( string_new )
+            ( string_from `open` ) ( string_new ) ( string_new ) 0 ( string_from `f16` )
         }
         // seed from an existing (but declined) config if present
         ? ( cfg_exists root ) {

@@ -3093,6 +3093,288 @@ for (long long t0 = lo; t0 < npos; t0 += 256) {
 ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 }
 
+// ── flash attention over an f16 KV cache (CUDA) ─────────────────────
+//
+// The cache holds each row as f16 pairs in a byte buffer (`kv` bytes =
+// 2 · elements); lk_kv_put16 writes `n` f32 values from `src` at element
+// `off` (lk_copyat's contract, so a recorded decode step moves it the same
+// way).
+@ lk_kv_put16 GpuKit kit GkBuf cache GkBuf src i off i n inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes c `K` ( gk_bbuf_of cache 0 * 4 ( gk_buf_len cache ) ) ) ( gk_call_dev_in c `src` src )
+    ( gk_call_i64 c `off` off ) ( gk_call_i64 c `n` n )
+    ^ ( __lk_ew kit c `nl_kv_put16` `if (gid < n / 2) {
+    unsigned int h = HPACK2(LD(src, 2 * gid), LD(src, 2 * gid + 1));
+    long long bo = 2 * (off + 2 * gid);
+    ST(K, bo, h & 255u);
+    ST(K, bo + 1, (h >> 8) & 255u);
+    ST(K, bo + 2, (h >> 16) & 255u);
+    ST(K, bo + 3, h >> 24);
+}` / + n 1 2 plan )
+}
+
+// Bytes a cache row of `kvdim` elements takes: f16 pairs (kvt 16); or per
+// 32-element group an f16 scale — all of a row's scales first — then its
+// quants, 8 bits (kvt 8, q8_0's symmetric code) or 4 (kvt 4, q4: element
+// 2i in the low nibble of byte i, value d·(q − 8)). The quants start
+// 4-byte aligned, so a lane's eight dims are one or two words.
+@ lk_kv_row_bytes i kvt i kvdim → i {
+    ? == kvt 8 { ^ + * 2 / kvdim 32 kvdim } {}
+    ? == kvt 4 { ^ + * 2 / kvdim 32 / kvdim 2 } {}
+    ^ * 2 kvdim
+}
+
+// lk_kv_put16's twin for the quantised rows: a thread per 32-element group
+// of the n values at element `off` (whole rows of kvdim).
+@ lk_kv_putq GpuKit kit i kvt GkBuf cache GkBuf src i off i n i kvdim inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes c `K` ( gk_bbuf_of cache 0 * 4 ( gk_buf_len cache ) ) ) ( gk_call_dev_in c `src` src )
+    ( gk_call_i64 c `off` off ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `kvdim` kvdim )
+    ( gk_call_i64 c `rowb` ( lk_kv_row_bytes kvt kvdim ) )
+    : ~ String o ( string_from `if (gid < n / 32) {
+    long long ng = kvdim / 32;
+    long long r = gid / ng;
+    long long gi = gid % ng;
+    long long e0 = gid * 32;
+    float amax = 0.0f;
+    for (int u = 0; u < 32; u++) { amax = fmaxf(amax, fabsf(LD(src, e0 + u))); }
+    long long rb = (off / kvdim + r) * rowb;
+` )
+    ? == kvt 8 {
+        ( string_push_str o `    float d = amax / 127.0f;
+    float id = d > 0.0f ? 1.0f / d : 0.0f;
+    unsigned int hb = HPACK2(d, 0.0f);
+    ST(K, rb + 2 * gi, hb & 255u);
+    ST(K, rb + 2 * gi + 1, (hb >> 8) & 255u);
+    long long qb = rb + 2 * ng + 32 * gi;
+    for (int u = 0; u < 32; u++) {
+        int qv = (int)roundf(LD(src, e0 + u) * id);
+        qv = qv > 127 ? 127 : (qv < -127 ? -127 : qv);
+        ST(K, qb + u, (unsigned int)(qv & 255));
+    }
+}` )
+    } {
+        ( string_push_str o `    float d = amax / 7.0f;
+    float id = d > 0.0f ? 1.0f / d : 0.0f;
+    unsigned int hb = HPACK2(d, 0.0f);
+    ST(K, rb + 2 * gi, hb & 255u);
+    ST(K, rb + 2 * gi + 1, (hb >> 8) & 255u);
+    long long qb = rb + 2 * ng + 16 * gi;
+    for (int u = 0; u < 16; u++) {
+        int q0 = (int)roundf(LD(src, e0 + 2 * u) * id) + 8;
+        int q1 = (int)roundf(LD(src, e0 + 2 * u + 1) * id) + 8;
+        q0 = q0 > 15 ? 15 : (q0 < 0 ? 0 : q0);
+        q1 = q1 > 15 ? 15 : (q1 < 0 ? 0 : q1);
+        ST(K, qb + u, (unsigned int)(q0 | (q1 << 4)));
+    }
+}` )
+    }
+    ^ ( __lk_ew kit c ? == kvt 8 `nl_kv_putq8` `nl_kv_putq4` ( string_data o ) / n 32 plan )
+}
+
+// Splits of the key range a (position, kv head) takes: enough warps to fill
+// the GPU whatever the batch — a decode step's one position spreads its
+// keys over 256 warps a kv head, a prefill chunk's 64 over 16.
+@ lk_fattn_splits i batch i nkv → i {
+    : i w * batch nkv
+    : ~ i s / 4096 ? > w 0 w 1
+    ? < s 1 { = s 1 } {}
+    ? > s 256 { = s 256 } {}
+    ^ s
+}
+
+// The partial buffer lk_fattn needs, in floats.
+@ lk_fattn_part_len i batch i nh i nkv i hd → i { ^ * * * batch nh ( lk_fattn_splits batch nkv ) + hd 2 }
+
+// Attention as lk_attn computes it (causal / window / GQA, query scale),
+// without the score matrix: a warp (a block of 32) per (position, kv head,
+// split of the keys) runs an online softmax over its keys for all g = nh /
+// nkv query heads that share the kv head — each lane holds hd / 32 of the
+// head dims — and writes (max, sum, unnormalised output); a second launch
+// joins the splits. Both launches take `npos0` (lk_set moves it).
+@ lk_fattn GpuKit kit i kvt GkBuf q GkBuf kc GkBuf vc GkBuf out GkBuf part i nh i nkv i hd i npos0 i batch f qscale i window i causal inout ( Vec GkLaunch ) plan → b {
+    : i g / nh nkv
+    : i dpl / hd 32
+    ? | | != * g nkv nh != * dpl 32 hd != % dpl 2 0 { ^ F } {}
+    // the quantised rows: a lane's dims inside one 32-element group
+    ? & != kvt 16 | != % 32 dpl 0 < dpl 4 { ^ F } {}
+    : i ns ( lk_fattn_splits batch nkv )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `q` q )
+    ( gk_call_bytes_in c `K` ( gk_bbuf_of kc 0 * 4 ( gk_buf_len kc ) ) ) ( gk_call_bytes_in c `V` ( gk_bbuf_of vc 0 * 4 ( gk_buf_len vc ) ) )
+    ( gk_call_dev c `part` part )
+    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `nkv` nkv ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `npos0` npos0 )
+    ( gk_call_i64 c `batch` batch ) ( gk_call_f64 c `qscale` qscale ) ( gk_call_i64 c `window` window )
+    ( gk_call_i64 c `causal` causal ) ( gk_call_i64 c `nsplit` ns )
+    ( gk_call_i64 c `rowb` ( lk_kv_row_bytes kvt * nkv hd ) )
+    : ~ String o ( string_from `long long w = bid;
+int lane = (int)tid;
+long long s = w % nsplit;
+long long bk = w / nsplit;
+long long kh = bk % nkv;
+long long b = bk / nkv;
+long long npos = causal != 0 ? npos0 + b : npos0;
+long long lo = (window > 0 && npos - 1 - window > 0) ? (npos - 1 - window) : 0;
+long long span = (npos - lo + nsplit - 1) / nsplit;
+long long t0 = lo + s * span;
+long long t1 = t0 + span < npos ? t0 + span : npos;
+long long kvdim = nkv * hd;
+long long d0 = lane * ` )
+    ( string_push_int o dpl ) ( string_push_str o `;
+float qs = (float)qscale;
+` )
+    : ~ i j 0
+    ~ < j g {
+        : ~ i e 0
+        ~ < e dpl {
+            ( string_push_str o `float q` ) ( string_push_int o j ) ( string_push_str o `_` ) ( string_push_int o e )
+            ( string_push_str o ` = LD(q, (b * nh + kh * ` ) ( string_push_int o g ) ( string_push_str o ` + ` ) ( string_push_int o j ) ( string_push_str o `) * hd + d0 + ` ) ( string_push_int o e ) ( string_push_str o `) * qs;
+float a` ) ( string_push_int o j ) ( string_push_str o `_` ) ( string_push_int o e ) ( string_push_str o ` = 0.0f;
+` )
+            = e + e 1
+        }
+        ( string_push_str o `float m` ) ( string_push_int o j ) ( string_push_str o ` = -1e30f;
+float l` ) ( string_push_int o j ) ( string_push_str o ` = 0.0f;
+` )
+        = j + j 1
+    }
+    ? == kvt 16 {
+        ( string_push_str o `for (long long t = t0; t < t1; t++) {
+    long long kb = 2 * (t * kvdim + kh * hd + d0);
+` )
+        : ~ i wq 0
+        ~ < wq / dpl 2 {
+            ( string_push_str o `    unsigned int kw` ) ( string_push_int o wq ) ( string_push_str o ` = LD32(K, kb + ` ) ( string_push_int o * wq 4 ) ( string_push_str o `);
+    unsigned int vw` ) ( string_push_int o wq ) ( string_push_str o ` = LD32(V, kb + ` ) ( string_push_int o * wq 4 ) ( string_push_str o `);
+    float k` ) ( string_push_int o * wq 2 ) ( string_push_str o ` = F16(kw` ) ( string_push_int o wq ) ( string_push_str o ` & 65535u);
+    float k` ) ( string_push_int o + * wq 2 1 ) ( string_push_str o ` = F16(kw` ) ( string_push_int o wq ) ( string_push_str o ` >> 16);
+    float v` ) ( string_push_int o * wq 2 ) ( string_push_str o ` = F16(vw` ) ( string_push_int o wq ) ( string_push_str o ` & 65535u);
+    float v` ) ( string_push_int o + * wq 2 1 ) ( string_push_str o ` = F16(vw` ) ( string_push_int o wq ) ( string_push_str o ` >> 16);
+` )
+            = wq + wq 1
+        }
+    } {
+        // group gi of the row (scale at 2·gi), the lane's dims at offset
+        // `go` inside it
+        ( string_push_str o `long long gi = (kh * hd + d0) / 32;
+long long go = (kh * hd + d0) % 32;
+long long ngr = kvdim / 32;
+for (long long t = t0; t < t1; t++) {
+    long long rb = t * rowb;
+    float kd = F16(LD16(K, rb + 2 * gi));
+    float vd = F16(LD16(V, rb + 2 * gi));
+` )
+        ? == kvt 8 {
+            : ~ i wq 0
+            ~ < wq / dpl 4 {
+                ( string_push_str o `    unsigned int kw` ) ( string_push_int o wq ) ( string_push_str o ` = LD32(K, rb + 2 * ngr + 32 * gi + go + ` ) ( string_push_int o * wq 4 ) ( string_push_str o `);
+    unsigned int vw` ) ( string_push_int o wq ) ( string_push_str o ` = LD32(V, rb + 2 * ngr + 32 * gi + go + ` ) ( string_push_int o * wq 4 ) ( string_push_str o `);
+` )
+                : ~ i bq 0
+                ~ < bq 4 {
+                    : i e + * wq 4 bq
+                    ( string_push_str o `    float k` ) ( string_push_int o e ) ( string_push_str o ` = kd * (float)(signed char)((kw` ) ( string_push_int o wq ) ( string_push_str o ` >> ` ) ( string_push_int o * bq 8 ) ( string_push_str o `) & 255u);
+    float v` ) ( string_push_int o e ) ( string_push_str o ` = vd * (float)(signed char)((vw` ) ( string_push_int o wq ) ( string_push_str o ` >> ` ) ( string_push_int o * bq 8 ) ( string_push_str o `) & 255u);
+` )
+                    = bq + bq 1
+                }
+                = wq + wq 1
+            }
+        } {
+            // q4: eight dims are four bytes, one word (four dims: a half)
+            ? == dpl 8 {
+                ( string_push_str o `    unsigned int kw = LD32(K, rb + 2 * ngr + 16 * gi + go / 2);
+    unsigned int vw = LD32(V, rb + 2 * ngr + 16 * gi + go / 2);
+` )
+            } {
+                ( string_push_str o `    unsigned int kw = LD16(K, rb + 2 * ngr + 16 * gi + go / 2);
+    unsigned int vw = LD16(V, rb + 2 * ngr + 16 * gi + go / 2);
+` )
+            }
+            : ~ i e 0
+            ~ < e dpl {
+                ( string_push_str o `    float k` ) ( string_push_int o e ) ( string_push_str o ` = kd * (float)((int)((kw >> ` ) ( string_push_int o * e 4 ) ( string_push_str o `) & 15u) - 8);
+    float v` ) ( string_push_int o e ) ( string_push_str o ` = vd * (float)((int)((vw >> ` ) ( string_push_int o * e 4 ) ( string_push_str o `) & 15u) - 8);
+` )
+                = e + e 1
+            }
+        }
+    }
+    = j 0
+    ~ < j g {
+        : String js ( string_new ) ( string_push_int js j )
+        : s jj ( string_data js )
+        ( string_push_str o `    {
+    float sc = ` )
+        : ~ i e 0
+        ~ < e dpl {
+            ? > e 0 { ( string_push_str o ` + ` ) } {}
+            ( string_push_str o `q` ) ( string_push_str o jj ) ( string_push_str o `_` ) ( string_push_int o e ) ( string_push_str o ` * k` ) ( string_push_int o e )
+            = e + e 1
+        }
+        ( string_push_str o `;
+    for (int mk = 16; mk > 0; mk >>= 1) { sc += SHFL_XOR(sc, mk); }
+    float mn = fmaxf(m` ) ( string_push_str o jj ) ( string_push_str o `, sc);
+    float cf = expf(m` ) ( string_push_str o jj ) ( string_push_str o ` - mn);
+    float pe = expf(sc - mn);
+    l` ) ( string_push_str o jj ) ( string_push_str o ` = l` ) ( string_push_str o jj ) ( string_push_str o ` * cf + pe;
+    m` ) ( string_push_str o jj ) ( string_push_str o ` = mn;
+` )
+        = e 0
+        ~ < e dpl {
+            ( string_push_str o `    a` ) ( string_push_str o jj ) ( string_push_str o `_` ) ( string_push_int o e ) ( string_push_str o ` = a` ) ( string_push_str o jj ) ( string_push_str o `_` ) ( string_push_int o e )
+            ( string_push_str o ` * cf + pe * v` ) ( string_push_int o e ) ( string_push_str o `;
+` )
+            = e + e 1
+        }
+        ( string_push_str o `    }
+` )
+        = j + j 1
+    }
+    ( string_push_str o `}
+` )
+    = j 0
+    ~ < j g {
+        ( string_push_str o `{
+    long long pb = ((b * nh + kh * ` ) ( string_push_int o g ) ( string_push_str o ` + ` ) ( string_push_int o j ) ( string_push_str o `) * nsplit + s) * (hd + 2);
+    if (lane == 0) { ST(part, pb, m` ) ( string_push_int o j ) ( string_push_str o `); ST(part, pb + 1, l` ) ( string_push_int o j ) ( string_push_str o `); }
+` )
+        : ~ i e 0
+        ~ < e dpl {
+            ( string_push_str o `    ST(part, pb + 2 + d0 + ` ) ( string_push_int o e ) ( string_push_str o `, a` ) ( string_push_int o j ) ( string_push_str o `_` ) ( string_push_int o e ) ( string_push_str o `);
+` )
+            = e + e 1
+        }
+        ( string_push_str o `}
+` )
+        = j + j 1
+    }
+    : String nm ( string_from `nl_fattn_g` )
+    ( string_push_int nm g ) ( string_push_str nm `_d` ) ( string_push_int nm dpl ) ( string_push_str nm `_kv` ) ( string_push_int nm kvt )
+    ? ( __lk_rec kit c ( string_data nm ) ( string_data o ) * * batch nkv ns 32 plan ) {} { ^ F }
+    // join the splits: a thread per (position, head, dim)
+    : ~ GkCall c2 ( gk_call_new )
+    ( gk_call_dev_in c2 `part` part ) ( gk_call_dev c2 `out` out )
+    ( gk_call_i64 c2 `nh` nh ) ( gk_call_i64 c2 `hd` hd ) ( gk_call_i64 c2 `batch` batch ) ( gk_call_i64 c2 `nsplit` ns )
+    ( gk_call_i64 c2 `npos0` npos0 )
+    ^ ( __lk_ew kit c2 `nl_fattn_join` `if (gid < batch * nh * hd) {
+    long long d = gid % hd;
+    long long bh = gid / hd;
+    long long base = bh * nsplit * (hd + 2);
+    float mx = -1e30f;
+    for (long long s = 0; s < nsplit; s++) { mx = fmaxf(mx, LD(part, base + s * (hd + 2))); }
+    float sum = 0.0f;
+    float acc = 0.0f;
+    for (long long s = 0; s < nsplit; s++) {
+        long long ps = base + s * (hd + 2);
+        float e = LD(part, ps + 1) > 0.0f ? expf(LD(part, ps) - mx) : 0.0f;
+        sum += LD(part, ps + 1) * e;
+        acc += LD(part, ps + 2 + d) * e;
+    }
+    ST(out, gid, sum > 0.0f ? acc / sum : 0.0f);
+}` * * batch nh hd plan )
+}
+
 // ── elementwise ─────────────────────────────────────────────────────
 
 @ __lk_ew GpuKit kit inout GkCall c s name s body i n inout ( Vec GkLaunch ) plan → b {
