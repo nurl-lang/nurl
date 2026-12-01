@@ -12142,6 +12142,22 @@ inline @ core_pop → i {
     ~ < k tail { ( __ct_set CT_CODE + cp k ( vec_at [i] tp k ) ) = k + k 1 }
 }
 
+// Where the code from word `cp` on ends, past the constants bound there
+// (`--emit-core=values`): a constant is a statement that runs nothing, so
+// an argument that is one leaves the arguments before it read where the
+// call reads them, as in the IR without values. (`let t scalar 0 :: …`
+// is six words: CO_LET t RV_SCALAR 0 CO_VAL text.)
+@ __core_ran_from i cp → i {
+    ? == 0 g_core_vals { ^ g_core_code_n } {}
+    : ~ i at cp
+    ~ & & & & < + at 5 g_core_code_n == ( __ct_get CT_CODE at ) CO_LET == ( __ct_get CT_CODE + at 2 ) RV_SCALAR
+    == ( __ct_get CT_CODE + at 3 ) 0 == ( __ct_get CT_CODE + at 4 ) CO_VAL {
+        = at + at 6
+    }
+    ? == at g_core_code_n { ^ cp } {}
+    ^ g_core_code_n
+}
+
 // An argument of the call being compiled has been read; its code began
 // at word `cp`. Codegen loads an argument passed by value where it reads
 // it, and the call takes it only after the arguments that follow have
@@ -12160,7 +12176,7 @@ inline @ core_pop → i {
 //   0  neither: passed by address (`inout`), or an owner the call is lent
 //      when it runs.
 @ core_arg_read i cp i how s ty → v {
-    ? & > g_core_code_n cp > g_core_pend_n g_core_pend_base {
+    ? & > ( __core_ran_from cp ) cp > g_core_pend_n g_core_pend_base {
         : i w0 g_core_code_n
         : ~ i k g_core_pend_base
         ~ < k g_core_pend_n {
