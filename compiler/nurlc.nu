@@ -728,6 +728,7 @@ $ `stdlib/core/slice.nu`
 : i TG_SC 32
 : i TG_RB 33  // a payload taken out of a temporary: what it holds of itself, of its new holder
 : i TG_CV 34  // a view a closure's body hands back: what it lends of an argument, a capture
+: i TG_CA 35  // a view an unknown closure's result may hold of an argument it was handed (AGORA-877)
 : ~ i g_fc_dvars -1  // a `;` block (its offset) → the variables its body names + 1 (a set), for this function
 : ~ i g_fc_dbefore -1  // an armed `;` block (its number) → the variables that had a value when it was armed + 1 (a set)
 : ~ i g_fc_dfe -1  // …→ the `~ x xs` elements whose round armed it (a set, 0 for none)
@@ -21543,6 +21544,21 @@ unsafe @ eng_byte s w i k → i {
         // what a closure the caller chose hands back is its caller's own,
         // and may hold what the closure holds: the views its captures hold
         = out ( clo_result_views st cav out )
+        // …and views of what it is handed: a body nothing here says - `\
+        // String x → ( Vec s ) { … ( string_data x ) … }` - may hand back a
+        // holder of views of its arguments (agora #422, AGORA-877)
+        ? ( et_view_result dest_ty ) {
+            = i 0
+            ~ < i n {
+                : i op ( wv_at ops + i 1 )
+                : i oty ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE
+                ? & & ( op_is_place op ) != oty ET_NONE ! ( et_scalar oty ) {
+                    ( el_key3 TG_CA site i )
+                    = out ( sq_add out ( he_make 0 ( eng_loan st op LK_VIEW ) ) )
+                } {}
+                = i + i 1
+            }
+        } {}
     } {
         // what a known body's result holds of its parameters, the result
         // of this call holds of these arguments

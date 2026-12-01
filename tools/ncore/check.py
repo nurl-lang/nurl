@@ -3720,8 +3720,17 @@ class FnCheck:
                             self.s_cloargs.add((k, i, self.pidx[a[0]], a[1][:3]))
             # what a closure the caller chose hands back is its caller's
             # own, and may hold what the closure holds: the views its
-            # captures hold (an iterator's elements)
-            return AV("O", (), (), self.closure_result_views(st, cav))
+            # captures hold (an iterator's elements) - and views of what it
+            # is handed: a body nothing here says may hand back a holder of
+            # views of its arguments (agora #422, AGORA-877)
+            held = set(self.closure_result_views(st, cav))
+            if dest_ty is not None and self.view_result(dest_ty):
+                for i, op in enumerate(ops[1:]):
+                    if op[0] == "v":
+                        oty = self.ty_of_place((op[1], tuple(op[2])))
+                        if oty is not None and not self.T.is_scalar(oty):
+                            held.add(((), self.loan(st, ("ca", site, i), (op[1], tuple(op[2])), "view")))
+            return AV("O", (), (), frozenset(held))
         # what a known body's result holds of its parameters, the result of
         # this call holds of these arguments (MEMORY.md §2.8, agora #422)
         out = set()
