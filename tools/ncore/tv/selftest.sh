@@ -807,6 +807,26 @@ fo a_field_handed_to_a_sink_and_released_with_its_struct d1 'if ($0 ~ /store %St
 # placeholder graph; every function is walked now
 fo a_borrowed_parameter_returned_with_its_clone_left_out cp 'if ($0 ~ /string_clone/) next; sub(/ret %String %r[0-9]+$/, "ret %String " prev); if ($0 ~ /= load %String, %String\* %r/) { prev = $1 } print'
 fo a_borrowed_parameter_returned_with_no_slot cp 'if ($0 ~ /alloca|store %String %s|load %String|string_clone/) next; sub(/ret %String %r[0-9]+$/, "ret %String %s"); print'
+# 2b. (AGORA-1104) a borrowed parameter handed back where the summary says
+# the result lends it (`lkind`): a view, read by the return, validated, and
+# Drops.lean checked. The same LLVM with a summary that lends nothing, that
+# lends the other parameter only, or that answers per call (`retdyn`):
+# the return hands the borrowed block on as the caller's own, caught
+"$NURLC" "$D/borrowed_parameters_handed_back_as_views.nu" > "$TMP/rv.ll" || exit 1
+"$NURLC" --emit-core "$D/borrowed_parameters_handed_back_as_views.nu" > "$TMP/rv.core" || exit 1
+vok __nurl_fn.fwd "$TMP/rv.ll" --sums "$TMP/rv.core" --fn __nurl_fn.fwd || { echo "FAIL: a forwarder of its borrowed parameter does not validate"; fail=1; }
+vok __nurl_fn.pick "$TMP/rv.ll" --sums "$TMP/rv.core" --fn __nurl_fn.pick || { echo "FAIL: a function handing back one of two borrowed parameters does not validate"; fail=1; }
+rvbad() {  # rvbad <name> <fn> <sed on its sum line>
+  sed "/^sum\t$2\t/ { $3 }" "$TMP/rv.core" > "$TMP/rv_$1.core"
+  cmp -s "$TMP/rv.core" "$TMP/rv_$1.core" && { echo "FAIL: $1: the summary edit did not apply"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/rv.ll" --sums "$TMP/rv_$1.core" --fn "__nurl_fn.$2" | tail -1)" in
+    *"mismatch "[1-9]*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1 not caught"; fail=1 ;;
+  esac
+}
+rvbad a_borrowed_parameter_handed_back_by_a_function_that_lends_nothing fwd 's/\tlkind=1/\tlkind=0/'
+rvbad a_borrowed_parameter_handed_back_by_a_function_that_lends_another pick 's/\tlkind=[0-9]*/\tlkind=200/'
+rvbad a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call fwd 's/$/\tretdyn=1/'
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`
