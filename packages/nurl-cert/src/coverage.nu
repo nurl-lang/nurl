@@ -272,7 +272,12 @@ $ `manifest.nu`
         ( string_push_str o ` |` )
         = q + q 1
     }
-    ( string_push_str o `\n|---|---:|---:|---:|---:|---:|---:|\n| by count (` )
+    // one `---:` per status column, so a new status cannot leave the
+    // separator a cell short (it was, when `conditional` came)
+    ( string_push_str o `\n|---|` )
+    = q 0
+    ~ < q ( vec_len [String] sks ) { ( string_push_str o `---:|` ) = q + q 1 }
+    ( string_push_str o `\n| by count (` )
     ( string_push_int o nfn )
     ( string_push_str o `) |` )
     = q 0

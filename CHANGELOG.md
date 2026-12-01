@@ -1343,6 +1343,8 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 
 ### Known issues
 
+- **A certificate can accept a program nurlc rejects, where the program moves a value out of an `inout` parameter and then assigns the parameter again** (AGORA-1103). The core IR reads `= o p` as a move, and A2 proves the term safe. Codegen frees the parameter's old value at its next assignment, because an `inout` parameter has no drop flag. nurlc refuses such a program, so `nurl --certify`, which certifies only after a build, never reaches it; a direct `nurl-cert certify` does. The coverage run's guard names the probe (`owner_given_an_inout_parameter_by_name_read_after_the_parameter_is_replaced`).
+- **The LLVM drop validation (Phase D) refuses a function that hands back a parameter it borrows** (`@ fwd String x → String { ^ x }`, a result that aliases its parameter; AGORA-1104). Such a program's certificate ends with verdict `error`, which is most of the `error` column in formal/README.md's coverage tables. The validator does not read the summary's `ret_alias`.
 - A function's unnamed temporaries each get a variable of their own and stay in scope to its end, so the verified checker's context still grows with the body: 1000 calls in one function take 58 s and 5.4 GB to certify (AGORA-1075).
 - The statement forms other than a call, a push and a change through a borrow that end in a table over the domain (`.insert`, `.free`, `.rbind`, `.takeB`, `.unpair`, the join of an `if`) still read the context back into a table over the whole domain (AGORA-1078); each is rarer in a function body than a push or a call.
 
