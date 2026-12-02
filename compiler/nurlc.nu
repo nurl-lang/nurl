@@ -26788,6 +26788,42 @@ unsafe @ eng_print_types → v {
     ? == 0 g_eng_decide { ( __core_o ? == ne 0 `eng\tverdict\truns-clean\n` `eng\tverdict\trejected\n` ) } {}
     ? != 0 g_s3_on { ( s3_compare ) ( s3_compare_args ) } {}
     ? != 0 g_eng_ans { ( eng_answers ) } {}
+    ( eng_dump_summary )
+}
+
+// NURL_ENGSUM=<fn>: the engine's final summary of one function, on stderr
+// (state, result, lends, what the result holds, stores, consumes) - the
+// engine's side of NURL_SUMMARY.
+@ eng_dump_summary → v {
+    : s want ( getenv `NURL_ENGSUM` )
+    ? == 0 # i want { ^ } {}
+    : i f ( ef_find ( eng_intern ( nurl_str_cat want `` ) ) )
+    ? < f 0 { ( nurl_eprintln ( nurl_str_cat `engsum: no function ` want ) ) ^ } {}
+    : i sm ( eng_summary_of ( ef_at f EF_NAME ) )
+    ? < sm 0 { ( nurl_eprintln ( nurl_str_cat `engsum: no summary of ` want ) ) ^ } {}
+    ( nurl_eprintln ( nurl_str_cat4 `engsum ` want ( nurl_str_cat ` state=` ( nurl_str_int ( sm_word sm SM_STATE ) ) ) ( nurl_str_cat4 ` res=` ( nurl_str_int ( sm_word sm SM_RES ) ) ` mixed=` ( nurl_str_int ( sm_word sm SM_MIXED ) ) ) ) )
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_LENDS ) {
+        : i t ( sm_at sm SM_LENDS e )
+        ( nurl_eprintln ( nurl_str_cat4 `  lends p=` ( nurl_str_int ( tp_at t 3 0 ) ) ( nurl_str_cat ` path=` ( nurl_str_int ( tp_at t 3 1 ) ) ) ( nurl_str_cat ` kind=` ( nurl_str_int ( tp_at t 3 2 ) ) ) ) )
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n sm SM_RHOLDS ) {
+        : i t ( sm_at sm SM_RHOLDS e )
+        ( nurl_eprintln ( nurl_str_cat4 `  rholds where=` ( nurl_str_int ( tp_at t 4 0 ) ) ( nurl_str_cat4 ` p=` ( nurl_str_int ( tp_at t 4 1 ) ) ` path=` ( nurl_str_int ( tp_at t 4 2 ) ) ) ( nurl_str_cat ` kind=` ( nurl_str_int ( tp_at t 4 3 ) ) ) ) )
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n sm SM_STORES ) {
+        : i t ( sm_at sm SM_STORES e )
+        ( nurl_eprintln ( nurl_str_cat4 `  stores j=` ( nurl_str_int ( tp_at t 5 0 ) ) ( nurl_str_cat4 ` where=` ( nurl_str_int ( tp_at t 5 1 ) ) ` k=` ( nurl_str_int ( tp_at t 5 2 ) ) ) ( nurl_str_cat4 ` path=` ( nurl_str_int ( tp_at t 5 3 ) ) ` kind=` ( nurl_str_int ( tp_at t 5 4 ) ) ) ) )
+        = e + e 1
+    }
+    : ~ s cs ``
+    = e 0
+    ~ < e ( ef_nparams f ) { ? ( sm_has sm SM_CONSUMES e ) { = cs ( nurl_str_cat3 cs ` ` ( nurl_str_int e ) ) } {} = e + e 1 }
+    ( nurl_eprintln ( nurl_str_cat `  consumes=` cs ) )
 }
 
 // The engine's answer for each `@.__nurl_sink` / `__nurl_consume` codegen
@@ -26796,6 +26832,45 @@ unsafe @ eng_print_types → v {
     ( __eng_answer_list ( nurl_sym_get g_pending_impl `sinkflags` ) )
     ( __eng_answer_list ( nurl_sym_get g_pending_impl `consumeflags` ) )
     ( __eng_answer_retown ( nurl_sym_get g_pending_impl `retownflags` ) )
+    ( __eng_answer_view ( nurl_sym_get g_pending_impl `viewflags` ) )
+}
+
+// The engine's answer for each `@.__nurl_view` codegen asked for: may the
+// call's result view argument `index` - lend it, or hold it or a view of it
+// (a `sink` slice handed back, a struct keeping a view) -, so the temporary
+// given there must outlive the result? `eans#vw#<n>`.
+@ __eng_answer_view s list → v {
+    : ~ s rest ( nurl_str_cat list `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s number ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s callee ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s index ( str_first_word rest ) = rest ( str_skip_word rest )
+        = rest ( str_skip_word rest )
+        : ~ i f ( ef_find ( eng_intern callee ) )
+        ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+        : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+        ? >= sm 0 {
+            : i k + ( nurl_str_to_int index ) ( ef_ncap f )
+            : ~ b v F
+            : ~ i e 0
+            ~ < e ( sm_n sm SM_LENDS ) { ? == ( tp_at ( sm_at sm SM_LENDS e ) 3 0 ) k { = v T } {} = e + e 1 }
+            = e 0
+            ~ < e ( sm_n sm SM_RHOLDS ) { ? == ( tp_at ( sm_at sm SM_RHOLDS e ) 4 1 ) k { = v T } {} = e + e 1 }
+            ? v { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#` number ) `1` ) } {}
+        } {}
+    }
+}
+
+// Does the engine answer for calls of `f`? Not for a raw one (a body that
+// may use raw memory: fn flag bit 0): mode B's walk still runs there, and
+// its summary is the trusted input the engine itself derives from it (D2),
+// so codegen keeps the walk's answer - a parameter of a type that owns
+// nothing handed to a raw `sink` included, which the engine's summary
+// leaves out as nothing to take.
+@ __eng_answers_for i f → b {
+    ? < f 0 { ^ F } {}
+    ^ == 0 & ( ef_at f EF_FLAGS ) 1
 }
 
 // The engine's answer for each `@.__nurl_retown` codegen asked for, where it
@@ -26813,7 +26888,7 @@ unsafe @ eng_print_types → v {
         : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
         : ~ i f ( ef_find ( eng_intern callee ) )
         ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
-        : i sm ? >= f 0 ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+        : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
         ? & >= sm 0 ( eng_ret_views_arg f sm ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#rl#` number ) `1` ) } {}
     }
 }
@@ -26866,13 +26941,17 @@ unsafe @ eng_print_types → v {
         : s index ( str_first_word rest ) = rest ( str_skip_word rest )
         : ~ i f ( ef_find ( eng_intern callee ) )
         ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
-        : i sm ? >= f 0 ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+        : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
         ? >= sm 0 {
             : i k + ( nurl_str_to_int index ) ( ef_ncap f )
             // (…not one it writes back into the slot it was read from,
             // mem_put_back: stored as it is, nothing handed over)
             : b v & | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k ) ! ( sm_has sm SM_PUTBACK k )
-            ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#` key ) ? v `1` `0` )
+            // (…and not of a parameter whose type owns nothing: handing it
+            // over or not releases nothing either way, and codegen's own
+            // answer stands)
+            : i pty ? < k ( ef_nparams f ) ( efp_ty f k ) ET_NONE
+            ? | == pty ET_NONE ( et_owning pty ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#` key ) ? v `1` `0` ) } {}
         } {}
     }
 }
@@ -32266,7 +32345,7 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         : i viewflags_e4 ( __word_end viewflags viewflags_n viewflags_p ) : s clo ( __span_dup viewflags viewflags_p viewflags_e4 ) = viewflags_p + viewflags_e4 1
         ( nurl_print `@.__nurl_view.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` )
-        ( nurl_print ? ( __view_flag_value syms callee generic ( nurl_str_to_int index ) ( seq clo `1` ) ) `true` `false` )
+        ( nurl_print ? | ( __view_flag_value syms callee generic ( nurl_str_to_int index ) ( seq clo `1` ) ) & != 0 g_eng_ans ( seq ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#vw#` number ) ) `1` ) `true` `false` )
         ( nurl_print `\n` )
     }
     : s hdrops ( nurl_sym_get g_pending_impl `hdrops` )
