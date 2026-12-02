@@ -138,3 +138,11 @@ Mode B is faster than the baseline (about 9%) and below it in memory (−0.2%). 
 - nurl-cert (3 files): `sink`/`consume` answers more conservative than the walk's, a closure that captures `in` parameters; ASan-clean.
 - `wide_struct_recursive_from_simd`: `lendone`/`lendpart` pick a move where the default copies; ASan-clean.
 - `borrow_closure_stored_capture_freed`, `borrow_owned_string_retained`, `borrow_ret_alias`, `borrow_ret_alias_forward`: tests the walk refuses and the engine accepts. In `borrow_ret_alias`, `( vec_free [i] c2 )` with `c2` maybe the argument's handle: codegen hands a `sink` a copy where one can be made, so the free releases a copy and the program runs clean under ASan. No memory hole, but a pointless free accepted silently, which the walk calls out. The engine should refuse a borrowed value handed to a function whose only effect is to release it. This belongs with diagnostics parity.
+
+**Proof and gates on this branch (2026-12-02).** `formal/check.sh` passes in full, with its gate tests run separately (`gate_tests/run.sh`, also passing):
+- every module builds and the kernel replays all six libraries;
+- 29,420 constants rest on `propext`, `Classical.choice` and `Quot.sound` only;
+- the 701 names that 466 documents cite, the change rows of `formal/rules/t877-engine-parity.md` among them, are the proof's own;
+- the gate refuses everything its tests feed it.
+
+Default build against `main` (the compiler compiling `main`'s own source): peak heap is lower, 85.7 MB against 86.6 MB (massif). Peak RSS is +0.1%: the larger binary (+53 KB of code, the engine's), not the heap.
