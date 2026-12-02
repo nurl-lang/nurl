@@ -615,8 +615,10 @@ theorem nmx_noRec_of_nmio {y : Var} {s : Stmt} (h : y ∉ s.nmio) : y ∉ s.nmx 
   induction s <;> simp_all [Stmt.nmio, NoRec]
 
 /-- A call through a package passes the slot `y` to no `sink` parameter
-    (`CapY` weakened: an `inout` pairing is allowed, its frozen node records
-    the slot). -/
+    as a capture (`CapY` weakened: an `inout` pairing is allowed, its frozen
+    node records the slot). A `sink` pairing with one of the call's own
+    arguments (`nv :: zs`) is allowed even when it is `y`: there `y` is named
+    outside a record, which `Step.koKeep` rules out by `y ∉ s.nmx`. -/
 def CapS (P : Prog) (st : Var → Option A2.Slot) (nv : Nat) (y : Var) : Stmt → Prop
   | .seq a _ => CapS P st nv y a
   | .scope _ s => CapS P st nv y s

@@ -13,8 +13,9 @@ counts the names a statement holds outside every frozen node that records
 them: a frozen node drops from its body's names the ones its `io` lists.
 
 A call's inside holds, outside that record, only its result's binding and
-fresh bindings (`nmx_callIn`). So a caller slot below the call's base is,
-in the callee's run, either named nowhere or covered by a frozen node that
+fresh bindings (`nmx_callIn`). So a caller slot below the call's base,
+other than the result's slot `x` (which the result's binding names), is, in
+the callee's run, either named nowhere or covered by a frozen node that
 records it, which hands it back owned when the node ends
 (`D.Tie.owns_at_frozen_end`).
 
