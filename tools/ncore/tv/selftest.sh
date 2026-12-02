@@ -965,6 +965,27 @@ case "$("$NURL_CERT" tv "$TMP/hm_rel.ll" --sums "$TMP/hm.core" --fn __nurl_fn.jo
   *"mismatch "[1-9]*) echo "ok: a_borrowed_parameter_released_by_its_holder caught" ;;
   *) echo "FAIL: a_borrowed_parameter_released_by_its_holder not caught"; fail=1 ;;
 esac
+# 2j. (AGORA-1106) a field given a new value through a pointer: the old
+# value's drop runs in place before the store (`__nurl_rawdrop.<n>`, the
+# drop glue of a type whose drop runs no code of its own) while the new
+# value is out of its journaled slot. The helper calls only functions that
+# cannot start a panic, so it cannot either. The glue made to call a
+# panicking function, or to hand the Vec an element dropper: caught
+RS="$ROOT/tools/fuzz/holes/rc_set_panicking_before_it_stores_under_recover_runs_clean.nu"
+"$NURLC" "$RS" > "$TMP/rs.ll" || exit 1
+"$NURLC" --emit-core "$RS" > "$TMP/rs.core" || exit 1
+RSJ=(--sums "$TMP/rs.core" --journal --core "$TMP/rs.core" --nurlc "$NURLC" --fn __nurl_fn.rc_set__M)
+vok __nurl_fn.rc_set__M "$TMP/rs.ll" "${RSJ[@]}" || { echo "FAIL: a field's old value dropped in place by a helper that cannot panic does not validate"; fail=1; }
+rsbad() {  # rsbad <name> <awk program on drop__M's lines>
+  awk '/^define void @__nurl_fn.drop__M\(/{m=1} { if (m) { '"$2"' } else print } m && /^}/ { m = 0 }' "$TMP/rs.ll" > "$TMP/rs_$1.ll"
+  cmp -s "$TMP/rs.ll" "$TMP/rs_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/rs_$1.ll" "${RSJ[@]}" | tail -1)" in
+    *"mismatch "[1-9]*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1 not caught"; fail=1 ;;
+  esac
+}
+rsbad drop_glue_that_may_panic_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } print'
+rsbad drop_glue_handing_an_element_dropper_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) sub(/ptr null/, "ptr @__jdrop_M"); print'
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`

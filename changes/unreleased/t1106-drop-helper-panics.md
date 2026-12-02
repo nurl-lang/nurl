@@ -1,0 +1,7 @@
+### Fixed
+
+- **The LLVM drop validation (Phase D) knows that a drop helper nurlc emits cannot start a panic when nothing it calls can** (AGORA-1106). A field given a new value through a pointer has its old value dropped in place before the store (`__nurl_rawdrop.<n>`), while the new value is out of its journaled slot. Phase D counted every function the core IR does not have as one that may panic, and refused the store with a mismatch (tools/fuzz/holes/rc_set_panicking_before_it_stores_under_recover_runs_clean, `rc_set`). Now a function the module defines and the core IR does not have, drop glue `__nurl_fn.drop__T` included, cannot start a panic when every call in its body is a direct call to a function that cannot. This is computed to a fixpoint. An indirect call, or a call not read, still counts as one that may panic. `nurl_vec_drop` with no element dropper counts as `nurl_free`, which is all it calls (runtime_core.c). A selftest control validates. Two negatives must be caught as mismatches with kernel-checked failing runs: the drop glue made to call a panicking function, and the glue handing the Vec an element dropper. No theorem changed. Over the tv corpus, the mismatches left go 10 → 9, and no verdict changes otherwise.
+
+### Performance
+
+- **`nurl-cert tv --journal` releases the LLVM text before the walk** (AGORA-1106). The panic sets, the last to read the text, are loaded with the module. On nurl-cert's own module with `--journal`, the peak RSS is 87.6 MB against 87.8 MB before AGORA-1104, and `tv` runs 16.20 G instructions against 16.32 G.

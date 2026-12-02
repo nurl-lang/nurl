@@ -677,6 +677,21 @@ $ `llvm_ir.nu`
 // Is there a call in bytes [a, z) of `t`: the word `call` or `invoke`, as
 // the call parser reads it (no identifier character on either side, so a
 // tab after it counts, and `recall` does not)?
+// A callee, as the call names it (`@name`), that never starts a panic:
+// the runtime's journal, drop-if and clone-if helpers, intrinsics, free.
+@ __tv_nopanic_callee s callee → b {
+    ^ | | | != 0 ( nurl_str_starts callee `@nurl_journal_` ) != 0 ( nurl_str_starts callee `@__dropif` )
+    | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@nurl_vctl_` )
+    | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
+}
+
+// The same, for the callee at byte `q` (its `@`) of `t`, up to byte `e`
+@ __tv_nopanic_callee_w ( Slice u ) t i q i e → b {
+    ^ | | | ( ll_at t q `@nurl_journal_` ) ( ll_at t q `@__dropif` )
+    | ( ll_at t q `@llvm.` ) ( ll_at t q `@nurl_vctl_` )
+    | ( ll_at t q `@__nurl_cloneif` ) ( ll_at t q `@nurl_free` )
+}
+
 @ __tv_win_call ( Slice u ) t i a i z → b {
     : ~ i k a
     ~ < k z {
@@ -744,7 +759,7 @@ $ `llvm_ir.nu`
 // For each core function, by LLVM text: the type keys of its indirect calls
 // (`ind_keys`, joined with `;`, and `?` for a call whose type is not read)
 // and of its own type (`own_key`).
-@ __tv_fn_keys s ll_text ( HashMap String i ) fn_idx ( HashMap String i ) gid ( Vec String ) own_keys ( Vec String ) ind_keys ( HashMap String i ) nocall → v {
+@ __tv_fn_keys s ll_text ( HashMap String i ) fn_idx ( HashMap String i ) gid ( Vec String ) own_keys ( Vec String ) ind_keys ( HashMap String i ) nocall ( HashMap String i ) hdep_ix ( Vec ( Vec String ) ) hdeps ( HashMap String i ) kf ( HashMap String i ) mp → v {
     : ( Slice u ) t ( slice_of_str ll_text )
     : i n ( slice_len [u] t )
     : ~ i a 0
@@ -754,6 +769,14 @@ $ `llvm_ir.nu`
     // with no call in its body it cannot start a panic
     : ~ String helper ( string_new )
     : ~ b helper_calls F
+    // (AGORA-1106) one whose every call is a direct call: the functions it
+    // calls, so it cannot start a panic where none of them can; one with
+    // an indirect call (or a call not read) can
+    : ~ b helper_ind F
+    : ~ ( Vec String ) helper_cal ( vec_new [String] )
+    // (the same for any function the module defines that the core IR does
+    // not have: drop glue `__nurl_fn.drop__T` too)
+    : ~ String dep_fn ( string_new )
     ~ < a n {
         : ~ i z a
         ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
@@ -765,7 +788,9 @@ $ `llvm_ir.nu`
         // is never followed by `(` with no space); only such a line is parsed
         : b ind_call & has_call ( __tv_win_reg_call t a z )
         : String l ( string_new )
+        : b hcall & has_call > ( string_len dep_fn ) 0
         ? | | is_def is_end ind_call { ( string_push_window l t a - z a ) } {}
+        : i la a
         = a + z 1
         ? is_def {
             : ( Vec String ) ps ( vec_new [String] )
@@ -776,6 +801,10 @@ $ `llvm_ir.nu`
             = acc ( string_new )
             = helper ( string_new )
             = helper_calls F
+            = helper_ind F
+            = helper_cal ( vec_new [String] )
+            = dep_fn ( string_new )
+            ? ! ( ll_map_has fn_idx ( string_data core ) ) { = dep_fn ( string_clone nm ) } {}
             ? & ! ( ll_map_has fn_idx ( string_data core ) ) ! ( string_starts_with nm `__nurl_fn.` ) { = helper ( string_clone nm ) } {}
             // every function the module defines, a helper too (its address
             // may be taken, and it may call through a pointer)
@@ -793,7 +822,47 @@ $ `llvm_ir.nu`
                 ? ! helper_calls { ( ll_map_set nocall ( string_data helper ) 1 ) } {}
                 = helper ( string_new )
             } {}
+            ? & > ( string_len dep_fn ) 0 ( string_starts_with l `}` ) {
+                ? ! helper_ind {
+                    ? == 0 ( vec_len [String] helper_cal ) {
+                        // (every call settled, none that may panic: known now)
+                        ( ll_map_set kf ( string_data dep_fn ) 1 )
+                    } {
+                        ( ll_map_set hdep_ix ( string_data dep_fn ) ( vec_len [( Vec String )] hdeps ) )
+                        ( vec_push [( Vec String )] hdeps helper_cal )
+                        = helper_cal ( vec_new [String] )
+                    }
+                } { = helper_cal ( vec_new [String] ) }
+                = dep_fn ( string_new )
+            } {}
             ? & > ( string_len helper ) 0 has_call { = helper_calls T } {}
+            ? hcall {
+                // (the callee read off the line: the first `@` to its `(`)
+                ? ind_call { = helper_ind T } {
+                    : ~ i q la
+                    ~ & < q z != ( slice_byte t q ) 64 { = q + q 1 }
+                    : ~ i e + q 1
+                    ~ & < e z != ( slice_byte t e ) 40 { = e + e 1 }
+                    ? | >= q z >= e z { = helper_ind T } {
+                        : ~ String cn ( string_new )
+                        ( string_push_window cn t + q 1 - e + q 1 )
+                        // (`nurl_vec_drop` with no element dropper frees the
+                        // buffer and the control block, and calls nothing
+                        // else: runtime_core.c)
+                        // (a callee settled already is not kept: one that
+                        // cannot start a panic is dropped, one that may
+                        // settles the function; only the undecided wait for
+                        // the fixpoint)
+                        : b vd_plain & ( nc_is cn `nurl_vec_drop` ) ( __tv_win_has t e z `, ptr null, ` )
+                        : b np_rt & ( ll_at t q `@` ) ( __tv_nopanic_callee_w t q e )
+                        ? ! | vd_plain np_rt {
+                            ? ( ll_map_has mp ( string_data cn ) ) { = helper_ind T } {
+                                ? ! ( ll_map_has kf ( string_data cn ) ) { ( vec_push [String] helper_cal cn ) } {}
+                            }
+                        } {}
+                    }
+                }
+            } {}
             ? & > ( string_len cur ) 0 is_end {
                 // (a dispatch clone's calls join its function's)
                 : i pi ( ll_map_get gid ( string_data cur ) )
@@ -1282,7 +1351,7 @@ $ `llvm_ir.nu`
 }
 
 // D1: pure NURL port of tvdrops.py's `may_panic_set`.
-@ tv_ctx_load_may_panic inout TvCtx ctx s core_text s ll_text s nurlc → v {
+@ tv_ctx_load_may_panic inout TvCtx ctx s core_text s ll_text String nurlc → v {
     : CoreIR ir ?? ( core_read core_text ) {
         T x → x
         F _ → { ^ }
@@ -1411,7 +1480,7 @@ $ `llvm_ir.nu`
     : ( HashMap String i ) ans ( map_new [String i] )
     : i next ( vec_len [String] ext )
     ? > next 0 {
-        ? > ( nurl_str_len nurlc ) 0 {
+        ? > ( string_len nurlc ) 0 {
             ( nc_sort ext )
             : String flag ( string_from `--may-panic=` )
             : ~ i ei 0
@@ -1422,7 +1491,7 @@ $ `llvm_ir.nu`
             }
             : ( Vec String ) args ( vec_new [String] )
             ( vec_push [String] args flag )
-            : Run r ( nc_run nurlc args )
+            : Run r ( nc_run ( string_data nurlc ) args )
             ? . r started {
                 : ( Vec String ) ols ( nc_lines ( string_data . r out ) )
                 : i nol ( vec_len [String] ols )
@@ -1545,11 +1614,38 @@ $ `llvm_ir.nu`
         = gki + gki 1
     }
     : ( HashMap String i ) nocall ( map_new [String i] )
-    ( __tv_fn_keys ll_text fn_idx . lg id own_keys ind_keys nocall )
+    : ( HashMap String i ) hdep_ix ( map_new [String i] )
+    : ( Vec ( Vec String ) ) hdeps ( vec_new [( Vec String )] )
+    ( __tv_fn_keys ll_text fn_idx . lg id own_keys ind_keys nocall hdep_ix hdeps . ctx known_fn . ctx may_panic )
     // (a helper with no call: known, and not one that may panic)
     : ( Vec String ) ncks ( map_keys [String i] nocall )
     : ~ i nci 0
     ~ < nci ( vec_len [String] ncks ) { ( ll_map_set . ctx known_fn ( string_data ( vec_at [String] ncks nci ) ) 1 ) = nci + nci 1 }
+    // (AGORA-1106) a helper whose every call is a direct call to a function
+    // that cannot start a panic cannot either (a drop helper of a type whose
+    // drop runs no panicking code, `__nurl_rawdrop.<n>`): known, to a
+    // fixpoint, and not one that may panic
+    : ( Vec String ) hks ( map_keys [String i] hdep_ix )
+    : ~ b hchg T
+    ~ hchg {
+        = hchg F
+        : ~ i hki 0
+        ~ < hki ( vec_len [String] hks ) {
+            : s hn ( string_data ( vec_at [String] hks hki ) )
+            ? ! ( ll_map_has . ctx known_fn hn ) {
+                : ( Vec String ) hc ( vec_at [( Vec String )] hdeps ( ll_map_get hdep_ix hn ) )
+                : ~ b all_np T
+                : ~ i hci 0
+                ~ & all_np < hci ( vec_len [String] hc ) {
+                    : s cn ( string_data ( vec_at [String] hc hci ) )
+                    ? | ( ll_map_has . ctx may_panic cn ) ! ( ll_map_has . ctx known_fn cn ) { = all_np F } {}
+                    = hci + hci 1
+                }
+                ? all_np { ( ll_map_set . ctx known_fn hn 1 ) = hchg T } {}
+            } {}
+            = hki + hki 1
+        }
+    }
     : ( Vec String ) work ( vec_new [String] )
     ? all_under {
         : i nt ( vec_len [String] taken )

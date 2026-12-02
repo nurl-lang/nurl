@@ -17,13 +17,6 @@ $ `tv_core.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
-// The same, for a callee as the call names it (`@name`), with no copy.
-@ __tv_nopanic_callee s callee → b {
-    ^ | | | != 0 ( nurl_str_starts callee `@nurl_journal_` ) != 0 ( nurl_str_starts callee `@__dropif` )
-    | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@nurl_vctl_` )
-    | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
-}
-
 @ __tv_can_panic TvCtx ctx s callee → b {
     : i n ( nurl_str_len callee )
     ? == n 0 { ^ T } {}

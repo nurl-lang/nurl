@@ -618,7 +618,7 @@ open A2 C
     ( tv_ctx_load_sums ctx core_text )
     : b want_j . lm has_recover
     ? want_j {
-        ( tv_ctx_load_may_panic ctx core_text ll_text `` )
+        ( tv_ctx_load_may_panic ctx core_text ll_text ( string_new ) )
     } {}
     : ( HashMap String i ) only ( map_new [String i] )
     : i nf ( vec_len [FnRow] fns )
