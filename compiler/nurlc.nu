@@ -25344,6 +25344,12 @@ unsafe @ eng_byte s w i k → i {
     // not the slice it was given - agora #935.)
     ( eng_prim `__nurl_slice_copy_v` `in` `own` `` `- 0 * held` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `arc_clone` `in` `own` `` `- 0 - held` `` `` `` `` `` `` `` `` `` )
+    // (takes the handle over and, holding the last count, runs the closure
+    // on the payload it took out of the block: nothing changes the payload
+    // in place where another handle reads it - the walk's `mutates` of the
+    // parameter, its derived summary, read as such a change, AGORA-877)
+    ( eng_prim `arc_free_with` `sink in` `none` `` `` `` `` `0` `` `` `1` `1 0 0 *` `` `` )
+    ( eng_prim `arc_downgrade` `in` `own` `` `` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `arc_get` `in` `lent` `0 * handle` `` `` `` `` `0` `` `` `` `` `` )
     ( eng_prim `arc_new` `in` `own` `` `* 0 - held` `` `` `0` `` `` `` `` `0` `` )
     ( eng_prim `arc_strong` `in` `none` `` `` `` `` `` `` `` `` `` `` `` )
@@ -25395,6 +25401,13 @@ unsafe @ eng_byte s w i k → i {
     ( eng_prim `puts` `in` `none` `` `` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `rc_clone` `in` `own` `` `- 0 - held` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `rc_free` `sink` `none` `` `` `` `` `0` `` `` `` `` `` `` )
+    ( eng_prim `rc_free_with` `sink in` `none` `` `` `` `` `0` `` `` `1` `1 0 0 *` `` `` )
+    // (a weak handle: the block's weak count raised, nothing of the payload
+    // read, changed or held - it reaches the payload only through
+    // weak_upgrade's new strong handle. Derived from the walk, the count's
+    // store through the block read as a change of what the Rc holds,
+    // AGORA-877)
+    ( eng_prim `rc_downgrade` `in` `own` `` `` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `rc_get` `in` `lent` `0 * handle` `` `` `` `` `0` `` `` `` `` `` )
     ( eng_prim `rc_new` `in` `own` `` `* 0 - held` `` `` `0` `` `` `` `` `` `` )
     ( eng_prim `rc_set` `in in` `none` `` `` `0 * replace` `0 * 1 - value` `` `` `` `` `` `` `` )
