@@ -966,10 +966,12 @@ $ `deps/hub/src/hub.nu`
     ^ o
 }
 
-// The logprobs of the choice's tokens that end in (from, upto] — chat's
+// The logprobs of records [k0, k1) that overlap (from, upto], each cut to
+// the overlap (a stream passes only records the sent content has wholly
+// covered: one that straddles the cursor goes out once, complete) — chat's
 // {content: […]} or the completions API's {tokens, token_logprobs,
 // top_logprobs, text_offset}.
-@ __oai_lp Tok t b chat ( Vec LpTok ) lps ( Vec i ) tends i base i k0 i from i upto → Json {
+@ __oai_lp Tok t b chat ( Vec LpTok ) lps ( Vec i ) tends i base i k0 i k1 i from i upto → Json {
     : Json o ( json_obj_new )
     : Json content ( json_arr_new )
     : Json toks ( json_arr_new )
@@ -977,7 +979,7 @@ $ `deps/hub/src/hub.nu`
     : Json tops ( json_arr_new )
     : Json offs ( json_arr_new )
     : ~ i k k0
-    ~ < k ( vec_len [LpTok] lps ) {
+    ~ & < k k1 < k ( vec_len [LpTok] lps ) {
         // the token's span in `full` (a token starts where the last one
         // ended; the first where the reply began, past a forced prefill),
         // kept where it overlaps (from, upto] and cut to the overlap
@@ -1022,7 +1024,11 @@ $ `deps/hub/src/hub.nu`
     : i n ( string_len full )
     ? | ! called < a 0 { ^ n } {}
     : i tc ( nurl_str_find_from ( string_data full ) a `<tool_call>` )
-    ^ ? < tc 0 n tc
+    ? < tc 0 { ^ n } {}
+    // (the white space before the call is not content either: the parse trims it)
+    : ~ i e tc
+    ~ & > e a != 0 ( is_space ( string_get full - e 1 ) ) { = e - e 1 }
+    ^ e
 }
 
 // A streamed chunk of logprobs alone (an empty delta / text).
@@ -1148,7 +1154,7 @@ $ `deps/hub/src/hub.nu`
             ? >= . rq ntop 0 {
                 : i a ( __api_answer_at rq . one full )
                 : i ce ( __api_content_end rq . one full a called )
-                : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends ( string_len . rq prefill ) 0 ? < a 0 ce a ce ) )
+                : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends ( string_len . rq prefill ) 0 ( vec_len [LpTok] . one lps ) ? < a 0 ce a ce ) )
             } { : b _6b ( json_obj_set ch `logprobs` ( json_null ) ) }
             : b _7 ( json_obj_set ch `finish_reason` ( json_str_lit ? called `tool_calls` ( string_data . one finish ) ) )
             : b _8 ( json_arr_push arr ch )
@@ -1388,7 +1394,7 @@ $ `deps/hub/src/hub.nu`
                                 ~ & < hi ( vec_len [i] tends ) <= ( vec_at [i] tends hi ) csent { = hi + hi 1 }
                                 ? > hi lsent {
                                     : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
-                                    : Json lp ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent ? < from a a from csent )
+                                    : Json lp ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent hi ? < from a a from csent )
                                     ? ( __api_write_str c ( __oai_lp_chunk rq lp ) ) {} { = broken T }
                                     = lsent hi
                                 } {}
@@ -1433,7 +1439,7 @@ $ `deps/hub/src/hub.nu`
                     : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
                     : i ce ( __api_content_end rq full a called )
                     : i lo ? < a 0 ce ? < from a a from
-                    : b _l ( __api_write_str c ( __oai_lp_chunk rq ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent lo ce ) ) )
+                    : b _l ( __api_write_str c ( __oai_lp_chunk rq ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent ( vec_len [LpTok] lps ) lo ce ) ) )
                 } {}
                 ( __api_end_choice c rq ? called `tool_calls` finish0 calls )
             } {}
