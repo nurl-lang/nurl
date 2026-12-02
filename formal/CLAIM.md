@@ -2679,12 +2679,14 @@ from `k`: its own call runs on less fuel). Not yet: an equation for a
 function with a loop that holds a call, a loop or a return, for one that
 calls one without an equation, or for one whose parameters are texts,
 structs, options or `Vec`s; mutual recursion (no model). Over that corpus
-9 equations are proved (`gcd`, `lcm`, `collatz`, `fizzbuzz`, `reverse`,
-`digit_sum`, `palindrome`, `fact`, `dsum`); 3 recursive ones (`fib`,
-`pow`, `steps`) are generated and not proved within the harness's bound
-of 300 s: a recursive body's fuel is peeled a step at a time, and each
-step simplifies the whole run. `tools/ncore/fmodel.sh` reports the generation time, and the
-proof time per program and per equation. Floats are `not-claimed` (Lean's `Float` does not reduce in the
+12 equations are proved, 0 not proved: `gcd`, `lcm`, `collatz`,
+`fizzbuzz`, `reverse`, `digit_sum`, `palindrome` (loops and calls, 15–65 s
+each), and the recursive `fact`, `dsum`, `fib`, `pow`, `steps` (70–380 s
+each; a recursive body peels its fuel a step at a time). The harness bounds
+an equation at `FMODEL_EQ_TIMEOUT` seconds (900 by default). In CI it is
+120, so CI reports the recursive ones as not proved within that bound
+rather than gating on them. `tools/ncore/fmodel.sh` reports the generation
+time, and the proof time per program and per equation. Floats are `not-claimed` (Lean's `Float` does not reduce in the
 kernel); a whole concurrent program's `F` claims are `not-claimed` in the
 first version.
 
