@@ -2590,6 +2590,11 @@ unsafe @ agg_field_count i syms s ot → i {
 // compared with the engine's summaries once it has run (s3_compare: stage
 // S3's differential, AGORA-877). 0: not asked.
 : ~ i g_s3_on 0
+// 1 (`--engine-answers`): the engine runs before the module-end answers are
+// written, and writes `@.__nurl_sink` / `__nurl_consume` from its own
+// summaries where it has one (g_pending_impl `eans#<flag>`), the walk's
+// answer where it has none - stage S3's first step, AGORA-877.
+: ~ i g_eng_ans 0
 // The register a fresh allocation's address is in (nurl_alloc,
 // nurl_zalloc, malloc, calloc, alloc, zalloc — through a cast too): a
 // pointer bound to it reaches memory that holds no value yet, so a store
@@ -24773,6 +24778,7 @@ unsafe @ eng_byte s w i k → i {
     ? ( seq key `keeps` ) { ^ ( __core_tab g_fn_keeps f ) } {}
     ? ( seq key `stores` ) { ^ ( __core_tab g_fn_stores f ) } {}
     ? ( seq key `handkeeps` ) { ^ ( __core_tab g_fn_handkeeps f ) } {}
+    ? ( seq key `ohandkeeps` ) { ^ ( __core_tab g_fn_ohandkeeps f ) } {}
     ? ( seq key `escapes` ) { ^ ( __core_tab g_fn_escapes f ) } {}
     ? ( seq key `mutates` ) { ^ ( __core_tab g_fn_mutates f ) } {}
     ? ( seq key `reallocs` ) { ^ ( __core_tab g_fn_reallocs f ) } {}
@@ -24849,16 +24855,20 @@ unsafe @ eng_byte s w i k → i {
     : i ret ? == rt 0 ET_NONE ( et_of rt )
     : b ret_scalar | == ret ET_NONE ( et_scalar ret )
     : b ret_view & != ret ET_NONE ( et_is_view ret )
-    : i sink ( wv_new ) : i keeps ( wv_new ) : i stored ( wv_new ) : i hand ( wv_new )
+    : i sink ( wv_new ) : i keeps ( wv_new ) : i stored ( wv_new ) : i hand ( wv_new ) : i ohand ( wv_new )
     ( __ws_idx ( ws_get f tmpl `sink` n ) n sink ) ( __ws_idx ( ws_get f tmpl `keeps` n ) n keeps )
     ( __ws_idx ( ws_get f tmpl `stores` n ) n stored ) ( __ws_idx ( ws_get f tmpl `handkeeps` n ) n hand )
+    // (…and one kept in memory managed by hand whose type owns what it
+    // holds: taken over at the call, as a `sink` is - an Rc's block, a
+    // server's table; __param_consumed, AGORA-1096)
+    ( __ws_idx ( ws_get f tmpl `ohandkeeps` n ) n ohand )
     : i tmp ( wv_new )
     : i consumes ( wv_new )
     : ~ i k 0
     ~ < k n {
         : i pty ( efp_ty fi k )
         : b scalar & != pty ET_NONE ( et_scalar pty )
-        : b keep & ( __wv_has keeps k ) | ( __wv_has stored k ) ! ( __wv_has hand k )
+        : b keep & ( __wv_has keeps k ) | | ( __wv_has stored k ) ! ( __wv_has hand k ) ( __wv_has ohand k )
         ? & | ( __wv_has sink k ) keep ! scalar { ( wv_push consumes k ) } {}
         ? != 0 & ( efp_flags fi k ) 4 { ( wv_push consumes k ) } {}
         = k + k 1
@@ -25141,7 +25151,7 @@ unsafe @ eng_byte s w i k → i {
     ( __ws_idx ( ws_get f tmpl `putback` n ) n tmp )
     ( sm_put r SM_PUTBACK ( sm_keep ( sq_set_of_wv tmp ) ) )
     ( wv_drop regions ) ( wv_drop syncd )
-    ( wv_drop sink ) ( wv_drop keeps ) ( wv_drop stored ) ( wv_drop hand ) ( wv_drop tmp ) ( wv_drop consumes )
+    ( wv_drop sink ) ( wv_drop keeps ) ( wv_drop stored ) ( wv_drop hand ) ( wv_drop ohand ) ( wv_drop tmp ) ( wv_drop consumes )
     ( wv_drop reallocs ) ( wv_drop mutates ) ( wv_drop effects ) ( wv_drop changed ) ( wv_drop lends ) ( wv_drop rholds )
     ( wv_drop stores ) ( wv_drop escapes ) ( wv_drop only_run ) ( wv_drop invokes )
     ^ r
@@ -26774,6 +26784,34 @@ unsafe @ eng_print_types → v {
     = g_eng_nref ne
     ? == 0 g_eng_decide { ( __core_o ? == ne 0 `eng\tverdict\truns-clean\n` `eng\tverdict\trejected\n` ) } {}
     ? != 0 g_s3_on { ( s3_compare ) ( s3_compare_args ) } {}
+    ? != 0 g_eng_ans { ( eng_answers ) } {}
+}
+
+// The engine's answer for each `@.__nurl_sink` / `__nurl_consume` codegen
+// asked for: argument `index` taken over or kept itself by the callee.
+@ eng_answers → v {
+    ( __eng_answer_list ( nurl_sym_get g_pending_impl `sinkflags` ) )
+    ( __eng_answer_list ( nurl_sym_get g_pending_impl `consumeflags` ) )
+}
+
+@ __eng_answer_list s list → v {
+    : ~ s rest ( nurl_str_cat list `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s key ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s callee ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s index ( str_first_word rest ) = rest ( str_skip_word rest )
+        : ~ i f ( ef_find ( eng_intern callee ) )
+        ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+        : i sm ? >= f 0 ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+        ? >= sm 0 {
+            : i k + ( nurl_str_to_int index ) ( ef_ncap f )
+            // (…not one it writes back into the slot it was read from,
+            // mem_put_back: stored as it is, nothing handed over)
+            : b v & | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k ) ! ( sm_has sm SM_PUTBACK k )
+            ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#` key ) ? v `1` `0` )
+        } {}
+    }
 }
 
 // A finding of the engine as a diagnostic: the file of the function it is
@@ -27863,6 +27901,7 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `keeps` ( __core_tab g_fn_keeps f ) )
     ( __core_sum_kv `stores` ( __core_tab g_fn_stores f ) )
     ( __core_sum_kv `handkeeps` ( __core_tab g_fn_handkeeps f ) )
+    ( __core_sum_kv `ohandkeeps` ( __core_tab g_fn_ohandkeeps f ) )
     ( __core_sum_kv `escapes` ( __core_tab g_fn_escapes f ) )
     ( __core_sum_kv `inout` ( __core_tab g_fn_inout f ) )
     ( __core_sum_kv `mutates` ( __core_tab g_fn_mutates f ) )
@@ -32199,7 +32238,11 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
     : ~ i e 0
     ~ < e ( sm_n sm SM_RHOLDS ) {
         : i t ( sm_at sm SM_RHOLDS e )
-        ? & == ( tp_at t 4 1 ) k & == ( tp_at t 4 2 ) 0 == ( tp_at t 4 3 ) LK_HANDLE { ^ T } {}
+        // (not into a closure the result is: its env is handed a copy of
+        // the handle where the caller keeps it, AGORA-978)
+        : i rp ( tp_at t 4 0 )
+        : b into_env & != rp 0 ( ee_is_cap ( ep_first rp ) )
+        ? & & == ( tp_at t 4 1 ) k & == ( tp_at t 4 2 ) 0 == ( tp_at t 4 3 ) LK_HANDLE ! into_env { ^ T } {}
         = e + e 1
     }
     = e 0
@@ -32248,7 +32291,7 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
             // (the engine says a kept argument by where it is stored, the
             // walk by `keeps`: either is codegen's "handed over")
             // (`store`: the argument's value stored into another argument)
-            : b ec ? ( seq kind `store` ) ( s3_stores_value sm k ) | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k )
+            : b ec ? ( seq kind `store` ) ( s3_stores_value sm k ) & | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k ) ! ( sm_has sm SM_PUTBACK k )
             ? != ec ( seq wv `1` ) {
                 = bad + bad 1
                 ? ( seq wv `1` ) { = wt + wt 1 } {}
@@ -97275,7 +97318,8 @@ unsafe @ bck_scalar_lty s t → b {
         : ~ s keeps ( nurl_sym_get g_fn_keeps callee )
         ? == 0 ( nurl_str_len keeps ) { = keeps ( nurl_sym_get g_fn_keeps generic ) } {}
         ( nurl_print flag ) ( nurl_print ` = private constant i1 ` )
-        ( nurl_print ? | ( str_contains_word sinks index ) ( str_contains_word keeps index ) `true` `false` ) ( nurl_print `\n` )
+        : s __ea ? != 0 g_eng_ans ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#` flag ) ) ``
+        ( nurl_print ? != 0 ( nurl_str_len __ea ) ? ( seq __ea `1` ) `true` `false` ? | ( str_contains_word sinks index ) ( str_contains_word keeps index ) `true` `false` ) ( nurl_print `\n` )
         ? != 0 g_s3_on { ( s3_note `sink` callee generic index | ( str_contains_word sinks index ) ( str_contains_word keeps index ) ) } {}
     }
     : s consumeflags ( nurl_sym_get g_pending_impl `consumeflags` )
@@ -97300,7 +97344,8 @@ unsafe @ bck_scalar_lty s t → b {
         // __param_consumed.)
         ( nurl_print `@.__nurl_consume.` ) ( nurl_print number ) ( nurl_print ` = private constant i1 ` )
         : b __cv | ( str_contains_word sinks index ) & ( str_contains_word keeps index ) | | ( str_contains_word st index ) ! ( str_contains_word hk index ) ( str_contains_word ohk index )
-        ( nurl_print ? __cv `true` `false` )
+        : s __ea ? != 0 g_eng_ans ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#` number ) ) ``
+        ( nurl_print ? != 0 ( nurl_str_len __ea ) ? ( seq __ea `1` ) `true` `false` ? __cv `true` `false` )
         ( nurl_print `\n` )
         ? != 0 g_s3_on { ( s3_note `consume` callee generic index __cv ) } {}
     }
@@ -128255,6 +128300,9 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         ( __dyn_virtual_check )
         ( resolve_cc_checks syms )
         ( resolve_send_checks syms )
+        // (the engine answers for codegen: it runs now, every function
+        // compiled, before the answers are written)
+        ? != 0 g_eng_ans { ( core_flush syms ) } {}
         ( emit_sink_flags )
         ( mem_emit_arg_flags syms )
         ( resolve_nocopy_lends syms )
@@ -128376,6 +128424,7 @@ unsafe @ main → i {
         // passed, as under --emit-core, and the program is still compiled -
         // mode B's verdict with today's walk, AGORA-877)
         ? ( seq a `--walk-rows-off` ) { = g_bck_rec_off 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-answers` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-only` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_walk_owns 0 = ai + ai 1 continue } {}
         ? ( seq a `--engine-trace2` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 2 = ai + ai 1 continue } {}
         ? != 0 ( nurl_str_starts a `--coverage-link-ir=` ) {
