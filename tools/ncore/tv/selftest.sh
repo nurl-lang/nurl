@@ -1011,7 +1011,13 @@ febad() {  # febad <name> <replacement of the key's definition>
   esac
 }
 febad a_sink_key_that_stores_zero_over_an_owned_box 'private constant i1 true'
-febad a_select_on_a_key_whose_value_is_not_known 'internal global i1 false'
+# (the key a mutable global, the choice not known: refused, review of
+# github#2534)
+sed "s/^\\(@\\.__nurl_sink\\.[0-9]*\\) = private constant i1 false\$/\\1 = internal global i1 false/" "$TMP/fe.ll" > "$TMP/fe_unknown.ll"
+cmp -s "$TMP/fe.ll" "$TMP/fe_unknown.ll" && { echo "FAIL: fe's key edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/fe_unknown.ll" --sums "$TMP/fe.core" --fn _nurl_main -v | grep -qF "a select between values the walk follows, decided at run time"; then
+  echo "ok: a_select_on_a_key_whose_value_is_not_known refused"
+else echo "FAIL: a_select_on_a_key_whose_value_is_not_known not refused"; fail=1; fi
 # 2l. (AGORA-1106) a closure lending on a value its environment owns: the
 # value loaded out of the environment into a slot, the slot's flag set true
 # and false again with only its journal registration between. The slot
@@ -1034,6 +1040,7 @@ cmbad() {  # cmbad <name> <awk program on the closure's lines>
 }
 cmbad a_view_of_the_environment_released_by_the_closure 'if ($0 ~ /call void @__dropif_BTree__String__Res\(i1 %r[0-9]+, ptr %r[0-9]+\)/) sub(/i1 %r[0-9]+/, "i1 true"); print'
 cmbad a_fresh_value_registered_and_turned_off_at_once 'if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  " w[1] " = call %BTree__String__Res @__nurl_fn.btree_new__String__Res()"; next } print'
+cmbad a_field_of_a_local_registered_and_turned_off_at_once 'if ($0 ~ /^entry:$/) { print; print "  %lx = alloca %BTree__String__Res"; next } if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; sub(/%BTree__String__Res\* %r[0-9]+$/, "%BTree__String__Res* %lx") } print'
 # (the view's flag set true again: refused, review of github#2534)
 awk -v F="$CMF" 'index($0, "define void @" F "(") == 1 {m=1} { print; if (m && !d && $0 ~ /^  store i1 0, i1\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  store i1 1, i1* " w[5] } } m && /^}/ { m = 0 }' "$TMP/cm.ll" > "$TMP/cm_rearm.ll"
 cmp -s "$TMP/cm.ll" "$TMP/cm_rearm.ll" && { echo "FAIL: cm's re-arm edit did not apply"; fail=1; }

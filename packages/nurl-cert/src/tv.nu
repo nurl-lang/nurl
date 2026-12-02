@@ -3917,7 +3917,17 @@ $ `tv_core.nu`
                                     ? sv_reg {
                                         : i di ( ll_map_get . pinfo def_idx sv )
                                         ? & >= di 0 ( nc_is ( vec_at [String] def_op di ) `call` ) { = is_call T } {}
-                                        ? & & & >= di 0 ( nc_is ( vec_at [String] def_op di ) `load` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) { = is_view T } {}
+                                        ? & & & >= di 0 ( nc_is ( vec_at [String] def_op di ) `load` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) {
+                                            // (only a load from memory rooted outside the
+                                            // frame, a pointer parameter's or a global's: a
+                                            // field of a tracked local is that local's, and
+                                            // a view would not be tied to its owner, review
+                                            // of github#2534)
+                                            : String vl ( string_from `%v = ` )
+                                            ( string_push_str vl ( string_data ( vec_at [String] . pinfo def_rhs di ) ) )
+                                            : LlLoad vld ( ll_parse_load ( string_data vl ) )
+                                            ? & == . vld status 1 == ( tv_ptr_root pinfo ( string_data . vld ptr ) ) 1 { = is_view T } {}
+                                        } {}
                                     } {}
                                     ( vec_set [b] pend_view si is_view )
                                     ( vec_set [b] . meta pend_call si is_call )
@@ -4380,6 +4390,9 @@ $ `tv_core.nu`
                     T sreg → {
                         : i sp ( nurl_str_find ls `select i1 ` )
                         : ( Vec String ) sops ( ll_split_top st + sp 10 ( slice_len [u] st ) )
+                        // (a result not mapped below keeps no mapping from an
+                        // earlier visit of this line, review of github#2534)
+                        ( ll_map_del . meta reg_slot ( string_data sreg ) )
                         ? == ( vec_len [String] sops ) 3 {
                             : i sc ( __tv_bool_of meta ( string_data ( string_trim ( vec_at [String] sops 0 ) ) ) )
                             ? >= sc 0 {
@@ -4391,7 +4404,19 @@ $ `tv_core.nu`
                                     ( ll_map_set . meta reg_slot ( string_data sreg ) pvs )
                                     = handled T
                                 } {}
-                            } {}
+                            } {
+                                // (the choice not known: an operand the walk follows
+                                // would be handed on, or not, unseen; refused)
+                                : ~ i so 1
+                                ~ < so 3 {
+                                    : String ow ( ll_last_word ( string_data ( string_trim ( vec_at [String] sops so ) ) ) )
+                                    : s ows ( string_data ow )
+                                    ? | | >= ( ll_map_get . meta reg_slot ows ) 0 ( ll_map_has . meta agg_of ows ) ( ll_map_has tmp_roots ows ) {
+                                        ^ ( __tv_res_unsup fname `a select between values the walk follows, decided at run time` )
+                                    } {}
+                                    = so + so 1
+                                }
+                            }
                         } {}
                     }
                     F → {}
