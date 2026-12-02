@@ -6,6 +6,7 @@ public import D.Tie
 public import D.TieReg
 public import D.Sim
 public import D.Rename
+public import D.Straight
 
 @[expose] public section
 
@@ -67,4 +68,26 @@ public import D.Rename
   An injective renaming changes no run (`D.runJC_ren`, `D.runJCPre_ren`): the renamed
   graph's paths are the renamed paths (`D.PathIn_ren`, `D.PathPre_ren`), so what
   `D.checkCFGs` proved holds of every renamed graph (`D.checkCFGs_lowered`,
-  `Cert.drops_lowered`) with no second check. -/
+  `Cert.drops_lowered`) with no second check.
+- **D7 (`D/Straight.lean`, AGORA-1100 step 2c-i)**: the simulation of a straight-line body.
+  The fragment `D.Tie.SL` (`skip`, `seq`, `letv` of a fresh vector, of an expression or of a
+  variable, and the run-time `scope` a `letv` opens) lowers to one list of D operations
+  (`D.Tie.SL.low`), in the order A2 runs them. One A2 step consumes a prefix of it from a
+  frame related to the store before into one related to the store after (`D.Tie.step_low`,
+  from `tie_letv_new`, `tie_letv_unowned`, `tie_letv_move`, `D.Tie.tie_letv_copy` and
+  `tie_dropSlot`; a `.var` binding is `copy x y; off y` whether the run moves an owner or
+  copies a value no one owns). So a whole run that ends runs the whole lowering: without
+  the sweep (`A2.Steps0`, `D.Tie.steps0_low`) and with it (`A2.Steps`, `D.Tie.steps_low`:
+  after each step the marking sweep keeps the relation, on a store in order, `A2.HeapOK`,
+  `D.Tie.steps_low_heap`, or on one with no block, where it changes nothing,
+  `D.Tie.sweepD_of_noBlk`). Both ask only that no orphan waits (A2's `reap`, which runs a
+  destructor). For a well-typed body (A2's invariant, `A2.Inv`, as every run from the empty
+  store keeps), a run that reaps nothing (`D.Tie.StepsNR`) runs its whole lowering with
+  no other run invariant asked: the stores the sweep sees are in order by A2's own preservation
+  (`D.Tie.stepsNR_low_typed`). From a store with no block (an `Arc`, a lock or a destructor value's) no run invariant
+  is left to the caller (`D.Tie.steps0_low_noBlk`, `D.Tie.steps_low_noBlk`): every step keeps
+  the blocks as they are (`D.Tie.step_blk`). `D.Tie.straight_witness` runs `: 0 vec_new`
+  from the empty store, with and without the sweep: its lowering `[new 0, drop 0, off 0]`
+  ends with no block live. Not yet covered: control flow and calls (steps 2c-ii, 2c-iii),
+  among them a destructor's run when settling reaps an orphan, and the extractor's
+  witness that a graph is this lowering (2c-iv). -/
