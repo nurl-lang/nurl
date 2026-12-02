@@ -676,20 +676,25 @@ class FnCheck:
         return e[0] in VIEW_TYPES or (not self.T.is_scalar(e) and not self.T.owning(e))
 
     # -- loans ----------------------------------------------------------------
-    def loan(self, st, site, place, kind, xdt=frozenset()):
+    def loan(self, st, site, place, kind, xdt=frozenset(), exact=True):
         # (a place is followed PATH_MAX steps deep: a walk down a recursive
         # value - a cursor repointed at its own payload's payload - names
         # the place that deep and stops)
-        # (`xdt`: what the cut of the place `place` was made from left out -
-        # an anchor among it: that place was cut, and `place`, below it, is
-        # not exact past it. A place cut here keeps what this cut leaves out
-        # and an anchor of its own. Loans on one cut place that keep
-        # different deep tails are different loans. AGORA-1122)
+        # (`xdt`: what the cut of the place `place` was made from left out,
+        # or what a callee's summary says of its lend. `exact`: `place` is
+        # the place itself, not a path below one cut already. A place cut
+        # here keeps what this cut leaves out, and an anchor of its own
+        # unless `xdt` has one - a summary's, its lend's real end. Loans on
+        # one cut place that keep different deep tails are different loans.
+        # AGORA-1122)
         dt = frozenset(xdt or ())
         if len(place[1]) > PATH_MAX:
-            if not any(d[0] is None for d in dt):
-                end = self.ty_of_place(place) if place[0] in self.fn.vars else None
-                dt = dt | self.cut_tails(place, PATH_MAX, end) | {(None, (), end)}
+            if exact:
+                anch = [d[2] for d in dt if d[0] is None]
+                end = anch[-1] if anch else (self.ty_of_place(place) if place[0] in self.fn.vars else None)
+                dt = dt | self.cut_tails(place, PATH_MAX, end)
+                if not anch:
+                    dt = dt | {(None, (), end)}
             place = (place[0], place[1][:PATH_MAX])
         lid = (site, place, kind) if not dt else (site, place, kind, dt)
         self.add_deep(lid, dt)
@@ -909,10 +914,12 @@ class FnCheck:
         """A loan on `path` below the alias `a` of `av`: with what the cut of
         that alias left out, and what a call's summary `sm` says its loan on
         parameter `k` at `path` may be on below its cut."""
-        xdt = self.deep_ext(self.av_deep_at(av, a), path)
-        if sm is not None:
-            xdt = xdt | self.sm_deep_at(sm, k, path)
-        return self.loan(st, site, (a[0], tuple(a[1]) + tuple(path)), kind, xdt)
+        adt = self.deep_ext(self.av_deep_at(av, a), path)
+        xdt = adt | (self.sm_deep_at(sm, k, path) if sm is not None else frozenset())
+        # (exact unless the alias was cut: a summary's anchor says only where
+        # the lend really ends)
+        return self.loan(st, site, (a[0], tuple(a[1]) + tuple(path)), kind, xdt,
+                         not any(d[0] is None for d in adt))
 
     def sm_deep_at(self, sm, k, path):
         """What summary `sm` says a loan it keeps on parameter `k` at `path`
@@ -3960,8 +3967,9 @@ class FnCheck:
                         valias.add(pl)
                         # (…with what the cut of that place left out, and what
                         # the closure's summary does, AGORA-1122)
+                        adt = self.deep_ext(pdeep.get(a, frozenset()), path)
                         lid = self.loan(st, (site, "cv", k), (a[0], tuple(a[1]) + tuple(path)), kind,
-                                        self.deep_ext(pdeep.get(a, frozenset()), path) | self.sm_deep_at(sm, k, path))
+                                        adt | self.sm_deep_at(sm, k, path), not any(d[0] is None for d in adt))
                         vloans.add(lid)
             # (the closure bodies its result may run: a closure the body
             # builds and hands back, `\ ( Vec u ) p → ( @ v ) { ^ ( mk p ) }`,

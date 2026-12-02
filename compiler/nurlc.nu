@@ -15241,20 +15241,28 @@ unsafe @ eng_byte s w i k → i {
 // loan that ended and is made again at the same place in a later round
 // of a loop is live again: whatever still holds the old one is left
 // holding a dead stand-in.
-@ eng_loan i st i place i kind → i { ^ ( eng_loan_x st place kind 0 ) }
+@ eng_loan i st i place i kind → i { ^ ( eng_loan_x st place kind 0 T ) }
 
 // …that also keeps the deep tails `xdt`: what the cut of the place it was
-// made from left out (an anchor among them: that place was cut, and
-// `place`, a path below it, is not exact past it). A place cut here keeps
-// what this cut leaves out and an anchor of its own (AGORA-1122). Loans on
-// one cut place that keep different deep tails are different loans.
-@ eng_loan_x i st i place i kind i xdt → i {
+// made from left out, or what a callee's summary says of its lend. `exact`:
+// `place` is the place itself - not a path below one cut already, typed
+// wrong past that cut. A place cut here keeps what this cut leaves out, and
+// an anchor of its own unless `xdt` has one: a summary's, its lend's real
+// end, which the place, a summary's path cut at three steps, does not
+// reach (AGORA-1122). Loans on one cut place that keep different deep
+// tails are different loans.
+@ eng_loan_x i st i place i kind i xdt b exact → i {
     : b cut > ( ep_len ( pl_path place ) ) PATH_MAX
     : i pl ? cut ( pl_make ( pl_var place ) ( ep_take ( pl_path place ) PATH_MAX ) ) place
     : ~ i dt xdt
-    ? & cut ! ( dt_has_anchor xdt ) {
-        : i end ( eng_ty_of place )
-        = dt ( sq_union dt ( sq_add ( cut_tails place PATH_MAX end ) ( dt_anchor_of end ) ) )
+    ? & cut exact {
+        : b anch ( dt_has_anchor xdt )
+        // (the real end: the summary anchor's, where there is one)
+        : ~ i end ( eng_ty_of place )
+        : ~ i k 0
+        ~ < k ( sq_len xdt ) { ? ( dt_anchor ( sq_at xdt k ) ) { = end ( dt_end ( sq_at xdt k ) ) } {} = k + k 1 }
+        = dt ( sq_union dt ( cut_tails place PATH_MAX end ) )
+        ? ! anch { = dt ( sq_add dt ( dt_anchor_of end ) ) } {}
     } {}
     ? != dt 0 { ( wv_push g_el_key dt ) } {}
     : i l ( __el_keyed pl kind )
@@ -15327,12 +15335,13 @@ unsafe @ eng_byte s w i k → i {
 
 // A loan on `place` (eng_loan) that also keeps the deep tails `dt`: what
 // the cut of the place it was made from left out.
-@ eng_loan_dt i st i place i kind i dt → i { ^ ( eng_loan_x st place kind dt ) }
+@ eng_loan_dt i st i place i kind i dt b exact → i { ^ ( eng_loan_x st place kind dt exact ) }
 
 // A loan on the place `path` below `pa`, an alias of the value `av`
 // (eng_loan): with what the cut of that alias left out, `path` below it.
 @ eng_loan_al i st i av i pa i path i kind → i {
-    ^ ( eng_loan_x st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) path ) ) kind ( deep_ext ( av_deep_at av pa ) path ) )
+    : i adt ( deep_ext ( av_deep_at av pa ) path )
+    ^ ( eng_loan_x st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) path ) ) kind adt ! ( dt_has_anchor adt ) )
 }
 
 // What summary `sm` says a loan it keeps on (parameter `k`, `path`) may be
@@ -15351,8 +15360,11 @@ unsafe @ eng_byte s w i k → i {
 // eng_loan_al for a loan a call's summary `sm` keeps on its parameter `k`
 // at `path`: with what that summary's cut left out too.
 @ eng_loan_sm i st i av i pa i path i kind i sm i k → i {
-    : i xdt ( sq_union ( deep_ext ( av_deep_at av pa ) path ) ( sm_deep_at sm k path ) )
-    ^ ( eng_loan_x st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) path ) ) kind xdt )
+    // (exact unless the alias was cut: a summary's anchor says only where
+    // the lend really ends)
+    : i adt ( deep_ext ( av_deep_at av pa ) path )
+    : i xdt ( sq_union adt ( sm_deep_at sm k path ) )
+    ^ ( eng_loan_x st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) path ) ) kind xdt ! ( dt_has_anchor adt ) )
 }
 
 // ── Ownership engine: what a cut place leaves out ────────────────────
@@ -22187,7 +22199,7 @@ unsafe @ eng_byte s w i k → i {
                             : i pl ( pl_make ( pl_var pa ) ( ep_take ( ep_cat ( pl_path pa ) lpath ) PATH_MAX ) )
                             = valias ( sq_add valias pl )
                             ( el_key3 TG_CV site lk )
-                            = vloans ( sq_add vloans ( eng_loan_dt st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) lpath ) ) lkind ( sq_union ( deep_ext ( wv_at pld a ) lpath ) ( sm_deep_at f lk lpath ) ) ) )
+                            = vloans ( sq_add vloans ( eng_loan_dt st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) lpath ) ) lkind ( sq_union ( deep_ext ( wv_at pld a ) lpath ) ( sm_deep_at f lk lpath ) ) ! ( dt_has_anchor ( wv_at pld a ) ) ) )
                             = a + a 1
                         }
                         ( wv_drop pls ) ( wv_drop pld )
