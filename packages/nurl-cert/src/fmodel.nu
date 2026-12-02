@@ -29,9 +29,12 @@ $ `coreir.nu`
 $ `interp.nu`
 $ `tolean.nu`
 
-// The fuel the theorems give the run, and the bound of a model's loops.
+// The fuel model_main_eq gives the run.
 : i FM_FUEL 200000
-: i FM_LOOP 50000
+// A model's loop goes round at most this often: more than any run's fuel
+// (the equations are of runs within 2^63 steps), and a numeral costs the
+// kernel nothing.
+: s FM_BOUND `18446744073709551616`
 
 @ __fm_err s a s b → String {
     : String m ( string_from a )
@@ -165,10 +168,16 @@ $ `tolean.nu`
     ^ -1
 }
 
-@ __fm_mcall CoreFn fn i k i j → String {
+@ __fm_mcall CoreFn fn i k i j FMCx cx → String {
     : String r ( string_from `Model.«` )
     ( string_push_str r ( _ix_w fn k + j 1 ) )
     ( string_push_str r `»` )
+    // (a function that calls itself: its own call one level down, any
+    // other's from a depth no run reaches)
+    : String key ( string_from ` ` ) ( string_push_str key ( _ix_w fn k + j 1 ) ) ( string_push_str key ` ` )
+    ? ( string_contains . cx recs ( string_data key ) ) {
+        ( string_push_str r ? != 0 ( nurl_str_eq ( _ix_w fn k + j 1 ) ( string_data . cx fname ) ) ` d` ` 18446744073709551616` )
+    } {}
     : i n ?? ( _ix_num ( _ix_w fn k + j 2 ) 0 ) { T x → x F _ → 0 }
     : ~ i a 0
     ~ < a n { ( string_push_str r ` ` ) ( string_push_str r ( _ix_w fn k + + j 3 a ) ) = a + a 1 }
@@ -332,7 +341,115 @@ $ `tolean.nu`
 }
 
 // The model's statements [a, z) of `fn`, as `do` lines at indent `n`.
-@ __fm_model CoreFn fn IBlocks bl inout String out i a i z i n → !i String {
+// What the model of a function is written in: the definitions of its
+// loops' bodies (before the function's own), the function's name, the
+// loops so far, and the state of the innermost loop being written ("" at
+// the function's level: a `break` or `continue` leaves that loop's body
+// with it, a `return` leaves with `.ret`).
+: FMCx {
+    String defs
+    String fname
+    i nloop
+    String lst
+    // the functions that call themselves, ` f g `: a model of one takes the
+    // depth of its recursion first
+    String recs
+}
+
+// Is `w` a variable operand, `v<digits>`?
+@ __fm_isv s w → b {
+    : i n ( nurl_str_len w )
+    ? | < n 2 != ( nurl_str_get w 0 ) 118 { ^ F } {}
+    : ~ i j 1
+    ~ < j n { : i c ( nurl_str_get w j ) ? | < c 48 > c 57 { ^ F } {} = j + j 1 }
+    ^ T
+}
+
+// A loop's state: the variables lines [a, z) refer to and do not declare
+// (those the loop reads or changes from around it), in the order of their
+// ids, each once.
+@ __fm_loopstate CoreFn fn i a i z → ( Vec i ) {
+    : ( Vec i ) decl ( vec_new [i] )
+    : ~ i k a
+    ~ < k z {
+        ? ( _ix_is fn k 0 `let` ) { ?? ( core_parse_int ( _ix_w fn k 1 ) ) { T x → ( vec_push [i] decl x ) F → {} } } {}
+        = k + k 1
+    }
+    : ( Vec i ) out ( vec_new [i] )
+    = k a
+    ~ < k z {
+        : ~ i j 0
+        ~ < j ( core_nwords fn k ) {
+            : s w ( _ix_w fn k j )
+            ? ( __fm_isv w ) {
+                : String ds ( string_substr ( string_from w ) 1 - ( nurl_str_len w ) 1 )
+                ?? ( core_parse_int ( string_data ds ) ) {
+                    T x → {
+                        : ~ b seen F
+                        : ~ i q 0
+                        ~ < q ( vec_len [i] decl ) { ? == ( vec_at [i] decl q ) x { = seen T } {} = q + q 1 }
+                        = q 0
+                        ~ < q ( vec_len [i] out ) { ? == ( vec_at [i] out q ) x { = seen T } {} = q + q 1 }
+                        ? ! seen { ( vec_push [i] out x ) } {}
+                    }
+                    F → {}
+                }
+            } {}
+            = j + j 1
+        }
+        = k + k 1
+    }
+    // (in the order of their ids)
+    : ~ i x 0
+    ~ < x ( vec_len [i] out ) {
+        : ~ i y + x 1
+        ~ < y ( vec_len [i] out ) {
+            ? > ( vec_at [i] out x ) ( vec_at [i] out y ) {
+                : i t ( vec_at [i] out x )
+                ( vec_put [i] out x ( vec_at [i] out y ) )
+                ( vec_put [i] out y t )
+            } {}
+            = y + y 1
+        }
+        = x + x 1
+    }
+    ^ out
+}
+
+// The state's tuple, with the prefix `p` on each name (`(v2, v3)`, `v2`, `()`).
+@ __fm_tuple ( Vec i ) sv s p → String {
+    : i n ( vec_len [i] sv )
+    ? == n 0 { ^ ( string_from `()` ) } {}
+    : String r ( string_new )
+    ? > n 1 { ( string_push_str r `(` ) } {}
+    : ~ i j 0
+    ~ < j n {
+        ? > j 0 { ( string_push_str r `, ` ) } {}
+        ( string_push_str r p ) ( string_push_int r ( vec_at [i] sv j ) )
+        = j + j 1
+    }
+    ? > n 1 { ( string_push_str r `)` ) } {}
+    ^ r
+}
+
+// The state's type: each variable a `Nat` or, a `Vec` of numbers, an
+// `Array Nat`.
+@ __fm_tuplety CoreFn fn ( Vec i ) sv → String {
+    : i n ( vec_len [i] sv )
+    ? == n 0 { ^ ( string_from `Unit` ) } {}
+    : String r ( string_new )
+    : ~ i j 0
+    ~ < j n {
+        ? > j 0 { ( string_push_str r ` × ` ) } {}
+        : String w ( string_from `v` )
+        ( string_push_int w ( vec_at [i] sv j ) )
+        ( string_push_str r ? ( __fm_isvecv fn ( string_data w ) ) `Array Nat` `Nat` )
+        = j + j 1
+    }
+    ^ r
+}
+
+@ __fm_model CoreFn fn IBlocks bl inout String out i a i z i n inout FMCx cx → !i String {
     : ~ i k a
     : ~ i lines 0
     ~ < k z {
@@ -343,7 +460,7 @@ $ `tolean.nu`
         } {}
         ? != 0 ( nurl_str_eq w `scope` ) {
             : i e ( vec_at [i] . bl endof k )
-            : i ls \ ( __fm_model fn bl out + k 1 e n )
+            : i ls \ ( __fm_model fn bl out + k 1 e n cx )
             = lines + lines ls
             = k + e 1
             continue
@@ -370,7 +487,7 @@ $ `tolean.nu`
             ? | == vo 2 == vo 6 { ^ @ !i String { F ( string_from `a Vec operation that gives no value, bound` ) } } {}
             ? == vo 0 {
                 ? ( _ix_is fn k 2 `call` ) {
-                    ( string_push_str out ` ← ` ) ( string_push_str out ( string_data ( __fm_mcall fn k 2 ) ) )
+                    ( string_push_str out ` ← ` ) ( string_push_str out ( string_data ( __fm_mcall fn k 2 cx ) ) )
                 } {
                     ? ( _ix_is fn k 2 `none` ) { ( string_push_str out ` : Nat := 0` ) } {
                         : String rh \ ( __fm_mrhs fn k 2 )
@@ -411,7 +528,7 @@ $ `tolean.nu`
                 // (vec_free: the model's array is a value, and goes with its binding)
                 ? != vo 6 {
                     ? != vo 0 { ^ @ !i String { F ( string_from `a Vec operation whose value is not taken` ) } } {}
-                    ( __fm_ind out n ) ( string_push_str out `let _ ← ` ) ( string_push_str out ( string_data ( __fm_mcall fn k 1 ) ) ) ( string_push_str out `\n` )
+                    ( __fm_ind out n ) ( string_push_str out `let _ ← ` ) ( string_push_str out ( string_data ( __fm_mcall fn k 1 cx ) ) ) ( string_push_str out `\n` )
                     = lines + lines 1
                 } {}
             }
@@ -422,36 +539,78 @@ $ `tolean.nu`
             : i e ( vec_at [i] . bl endof k )
             : i m ( vec_at [i] . bl midof k )
             ( __fm_ind out n ) ( string_push_str out `if ` ) ( string_push_str out ( _ix_w fn k 1 ) ) ( string_push_str out ` ≠ 0 then\n` )
-            : i l1 \ ( __fm_model fn bl out + k 1 ? < m 0 e m + n 2 )
+            : i l1 \ ( __fm_model fn bl out + k 1 ? < m 0 e m + n 2 cx )
             ? == l1 0 { ( __fm_ind out + n 2 ) ( string_push_str out `pure ()\n` ) } {}
             ( __fm_ind out n ) ( string_push_str out `else\n` )
             : ~ i l2 0
-            ? >= m 0 { = l2 \ ( __fm_model fn bl out + m 1 e + n 2 ) } {}
+            ? >= m 0 { = l2 \ ( __fm_model fn bl out + m 1 e + n 2 cx ) } {}
             ? == l2 0 { ( __fm_ind out + n 2 ) ( string_push_str out `pure ()\n` ) } {}
             = lines + lines 1
             = k + e 1
             continue
         } {}
         ? != 0 ( nurl_str_eq w `loop` ) {
+            // (a loop: its body a definition of its own, run by F.loopM over
+            // the loop's state, which the function takes back after it)
             : i e ( vec_at [i] . bl endof k )
             : i m ( vec_at [i] . bl midof k )
-            ( __fm_ind out n ) ( string_push_str out `for _ in [0:` ) ( string_push_int out FM_LOOP ) ( string_push_str out `] do\n` )
-            : i _lc \ ( __fm_model fn bl out + k 1 m + n 2 )
-            ( __fm_ind out + n 2 ) ( string_push_str out `if ` ) ( string_push_str out ( _ix_w fn m 1 ) ) ( string_push_str out ` = 0 then break\n` )
-            : i _lb \ ( __fm_model fn bl out + m 1 e + n 2 )
+            : ( Vec i ) sv ( __fm_loopstate fn k e )
+            : String st ( __fm_tuple sv `v` )
+            : String wt ( __fm_tuple sv `w` )
+            : String ty ( __fm_tuplety fn sv )
+            : i j . cx nloop
+            = . cx nloop + j 1
+            : String dname ( string_from `Model.«` )
+            ( string_push_str dname ( string_data . cx fname ) ) ( string_push_str dname `».loop` ) ( string_push_int dname j )
+            : ~ String bd ( string_from `/-- A round of loop ` )
+            ( string_push_int bd j ) ( string_push_str bd ` of ` ) ( string_push_str bd ( string_data . cx fname ) )
+            ( string_push_str bd `: over its state; yield goes on, done leaves the loop, ret returns. -/\ndef ` )
+            ( string_push_str bd ( string_data dname ) ) ( string_push_str bd ` (st : ` ) ( string_push_str bd ( string_data ty ) )
+            ( string_push_str bd `) : F.M (F.Step (` ) ( string_push_str bd ( string_data ty ) ) ( string_push_str bd `)) := do\n` )
+            ? > ( vec_len [i] sv ) 0 {
+                ( string_push_str bd `  let ` ) ( string_push_str bd ( string_data st ) ) ( string_push_str bd ` := st\n` )
+                : ~ i q 0
+                ~ < q ( vec_len [i] sv ) {
+                    ( string_push_str bd `  let mut v` ) ( string_push_int bd ( vec_at [i] sv q ) ) ( string_push_str bd ` := v` ) ( string_push_int bd ( vec_at [i] sv q ) ) ( string_push_str bd `\n` )
+                    = q + q 1
+                }
+            } {}
+            : String olst ( string_clone . cx lst )
+            = . cx lst ( string_clone st )
+            : i _lc \ ( __fm_model fn bl bd + k 1 m 2 cx )
+            ( string_push_str bd `  if ` ) ( string_push_str bd ( _ix_w fn m 1 ) ) ( string_push_str bd ` = 0 then return .done ` ) ( string_push_str bd ( string_data st ) ) ( string_push_str bd `\n` )
+            : i _lb \ ( __fm_model fn bl bd + m 1 e 2 cx )
+            ( string_push_str bd `  return .yield ` ) ( string_push_str bd ( string_data st ) ) ( string_push_str bd `\n\n` )
+            = . cx lst olst
+            ( string_push_str . cx defs ( string_data bd ) )
+            : String sn ( string_from `s` )
+            ( string_push_int sn j )
+            ( __fm_ind out n ) ( string_push_str out `let ` ) ( string_push_str out ( string_data sn ) ) ( string_push_str out ` ← F.loopM ` )
+            ( string_push_str out ( string_data dname ) ) ( string_push_str out ` ` ) ( string_push_str out FM_BOUND ) ( string_push_str out ` ` ) ( string_push_str out ( string_data st ) ) ( string_push_str out `\n` )
+            ( __fm_ind out n ) ( string_push_str out `if let .ret r := ` ) ( string_push_str out ( string_data sn ) )
+            ( string_push_str out ? == 0 ( string_len . cx lst ) ` then return r\n` ` then return .ret r\n` )
+            ? > ( vec_len [i] sv ) 0 {
+                ( __fm_ind out n ) ( string_push_str out `let ` ) ( string_push_str out ( string_data wt ) ) ( string_push_str out ` := ` )
+                ( string_push_str out ( string_data sn ) ) ( string_push_str out `.st ` ) ( string_push_str out ( string_data st ) ) ( string_push_str out `\n` )
+                : ~ i q 0
+                ~ < q ( vec_len [i] sv ) {
+                    ( __fm_ind out n ) ( string_push_str out `v` ) ( string_push_int out ( vec_at [i] sv q ) ) ( string_push_str out ` := w` ) ( string_push_int out ( vec_at [i] sv q ) ) ( string_push_str out `\n` )
+                    = q + q 1
+                }
+            } {}
             = lines + lines 1
             = k + e 1
             continue
         } {}
         ? != 0 ( nurl_str_eq w `ret` ) {
             : s o ( _ix_w fn k 1 )
-            ( __fm_ind out n ) ( string_push_str out `return ` ) ( string_push_str out ? != 0 ( nurl_str_eq o `-` ) `0` o ) ( string_push_str out `\n` )
+            ( __fm_ind out n ) ( string_push_str out ? == 0 ( string_len . cx lst ) `return ` `return .ret ` ) ( string_push_str out ? != 0 ( nurl_str_eq o `-` ) `0` o ) ( string_push_str out `\n` )
             = lines + lines 1
             = k + k 1
             continue
         } {}
-        ? != 0 ( nurl_str_eq w `break` ) { ( __fm_ind out n ) ( string_push_str out `break\n` ) = lines + lines 1 = k + k 1 continue } {}
-        ? != 0 ( nurl_str_eq w `continue` ) { ( __fm_ind out n ) ( string_push_str out `continue\n` ) = lines + lines 1 = k + k 1 continue } {}
+        ? != 0 ( nurl_str_eq w `break` ) { ( __fm_ind out n ) ( string_push_str out `return .done ` ) ( string_push_str out ( string_data . cx lst ) ) ( string_push_str out `\n` ) = lines + lines 1 = k + k 1 continue } {}
+        ? != 0 ( nurl_str_eq w `continue` ) { ( __fm_ind out n ) ( string_push_str out `return .yield ` ) ( string_push_str out ( string_data . cx lst ) ) ( string_push_str out `\n` ) = lines + lines 1 = k + k 1 continue } {}
         ^ @ !i String { F ( __fm_err `a statement the model does not have: ` w ) }
     }
     ^ @ !i String { T lines }
@@ -473,7 +632,7 @@ $ `tolean.nu`
 }
 
 // One function's model, appended to `model`.
-@ __fm_fn CoreIR ir i fi inout String model → !i String {
+@ __fm_fn CoreIR ir i fi s recs inout String model → !i String {
     : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
     : IBlocks bl ( _ix_blocks fn )
     // (a function of no value returns 0 in the model; any other result must
@@ -501,14 +660,37 @@ $ `tolean.nu`
         ? == . cv kind 0 { ( string_push_str mbody `  let mut v` ) ( string_push_int mbody . cv id ) ( string_push_str mbody ` := v` ) ( string_push_int mbody . cv id ) ( string_push_str mbody `\n` ) } {}
         = k + k 1
     }
-    : i _l \ ( __fm_model fn bl mbody 0 ( _ix_nst fn ) 2 )
+    : ~ FMCx cx @ FMCx { ( string_new ) ( string_clone . fn name ) 0 ( string_new ) ( string_from recs ) }
+    : i _l \ ( __fm_model fn bl mbody 0 ( _ix_nst fn ) 2 cx )
     ( string_push_str mbody `  return 0\n` )
+    : String key ( string_from ` ` ) ( string_push_str key ( string_data . fn name ) ) ( string_push_str key ` ` )
+    : b rec ( string_contains ( string_from recs ) ( string_data key ) )
+    // (a loop's round is a definition of its own, with no depth to recur
+    // from: a function that calls itself from a loop has no model yet)
+    ? & rec ( string_contains . cx defs ( string_data ( __fm_selfcall ( string_data . fn name ) ) ) ) {
+        ^ @ !i String { F ( string_from `a function that calls itself from a loop` ) }
+    } {}
+    ( string_push_str model ( string_data . cx defs ) )
     ( string_push_str model `-- The model of ` ) ( string_push_str model ( string_data . fn name ) ) ( string_push_str model ` (` )
     ( string_push_str model ( string_data . fn file ) ) ( string_push_str model `:` ) ( string_push_int model . fn line ) ( string_push_str model `)\n` )
     ( string_push_str model `def Model.«` ) ( string_push_str model ( string_data . fn name ) ) ( string_push_str model `»` )
-    ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : F.M Nat := do\n` )
-    ( string_push_str model ( string_data mbody ) ) ( string_push_str model `\n` )
+    ? rec {
+        // (its depth first: one level down at each call of itself; no run
+        // that ends within its fuel reaches depth 0)
+        ( string_push_str model ` (d : Nat)` ) ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : F.M Nat :=\n  match d with\n  | 0 => pure 0\n  | d + 1 => do\n` )
+        ( string_push_str model `    ` ) ( string_push_str model ( string_data ( string_replace mbody `\n` `\n    ` ) ) )
+        ( string_push_str model `\n` )
+    } {
+        ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : F.M Nat := do\n` )
+        ( string_push_str model ( string_data mbody ) ) ( string_push_str model `\n` )
+    }
     ^ @ !i String { T 0 }
+}
+
+// A call of function `name` in a model's text.
+@ __fm_selfcall s name → String {
+    : String r ( string_from `Model.«` ) ( string_push_str r name ) ( string_push_str r `» d` )
+    ^ r
 }
 
 // The tactic an equation for every argument splits its cases with: the
@@ -518,7 +700,7 @@ $ `tolean.nu`
 @ __fm_split → String {
     // (Lean's name and syntax quotations are backticks, which a NURL text
     // literal cannot hold: they are pushed as the byte 96, where `Q` is)
-    : s t `open Lean Elab Tactic Meta in\n/-- Case on the first comparison of numbers in the goal. -/\nelab "split_cmp" : tactic => do\n  let g ← instantiateMVars (← getMainTarget)\n  let isCmp (e : Lean.Expr) : Bool :=\n    (e.isAppOfArity QQBitVec.slt 3 || e.isAppOfArity QQBitVec.ult 3 || e.isAppOfArity QQBitVec.sle 3 ||\n     e.isAppOfArity QQBitVec.ule 3 || e.isAppOfArity QQBEq.beq 4 || e.isAppOfArity QQbne 4) && !e.hasLooseBVars\n  let some e := g.find? isCmp | throwError "split_cmp: no comparison left"\n  let stx ← Term.exprToSyntax e\n  evalTactic (← Q(tactic| cases _hc : $stx))\n\n`
+    : s t `open Lean Elab Tactic Meta in\n/-- Case on the first comparison of numbers in the goal: a Boolean one, or\n    an equality of bit vectors. -/\nelab "split_cmp" : tactic => do\n  let g ← instantiateMVars (← getMainTarget)\n  let isCmp (e : Lean.Expr) : Bool :=\n    (e.isAppOfArity QQBitVec.slt 3 || e.isAppOfArity QQBitVec.ult 3 || e.isAppOfArity QQBitVec.sle 3 ||\n     e.isAppOfArity QQBitVec.ule 3 || e.isAppOfArity QQBEq.beq 4 || e.isAppOfArity QQbne 4) && !e.hasLooseBVars\n  let isEq (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQEq 3 && (e.getArg! 0).isAppOfArity QQBitVec 1 && !e.hasLooseBVars\n  match g.find? isCmp with\n  | some e =>\n    let stx ← Term.exprToSyntax e\n    evalTactic (← Q(tactic| cases _hc : $stx))\n  | none =>\n    let some e := g.find? isEq | throwError "split_cmp: no comparison left"\n    let stx ← Term.exprToSyntax e\n    evalTactic (← Q(tactic| by_cases _hc : $stx))\n\nopen Lean Elab Tactic Meta in\nset_option hygiene false in\n/-- A loop in an equation's proof: the first run of a loop in the goal\n    (QF.runO VP k m o (.loop s)Q) and the first run of a model's loop\n    (Q(F.loopM body n x).run.run o'Q), related by QF.loop_agreeQ (QRQ at\n    base QbQ from the loop's store, its rounds QhiterQ, for fuel Qk + DQ),\n    and named QLQ and QMLQ (the relation: QhrelQ). -/\nelab "loop_step" Rn:ident b:term:max Retn:ident hiter:term:max D:term:max : tactic => do\n  let g ← instantiateMVars (← getMainTarget)\n  let isLoopRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQF.runO 5 && (e.getArg! 4).isAppOfArity QQF.VStmt.loop 1 && !e.hasLooseBVars\n  let isModelRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQStateT.run 5 && !e.hasLooseBVars &&\n      ((e.getArg! 3).isAppOfArity QQExceptT.run 4) &&\n      (((e.getArg! 3).getArg! 3).isAppOfArity QQF.loopM 4)\n  let some lr := g.find? isLoopRun | throwError "loop_step: no loop run"\n  let some mr := g.find? isModelRun | throwError "loop_step: no model loop"\n  let vp ← Term.exprToSyntax (lr.getArg! 0)\n  let k ← Term.exprToSyntax (lr.getArg! 1)\n  let m ← Term.exprToSyntax (lr.getArg! 2)\n  let o ← Term.exprToSyntax (lr.getArg! 3)\n  let s ← Term.exprToSyntax ((lr.getArg! 4).getArg! 0)\n  let lm := (mr.getArg! 3).getArg! 3\n  let body ← Term.exprToSyntax (lm.getArg! 1)\n  let n ← Term.exprToSyntax (lm.getArg! 2)\n  let x ← Term.exprToSyntax (lm.getArg! 3)\n  let R ← Q(($Rn $b $m))\n  let lrs ← Term.exprToSyntax lr\n  let mrs ← Term.exprToSyntax mr\n  evalTactic (← Q(tactic|\n    have hrel := F.loop_agree $vp $s $body $R ($Retn $b $m) (F.iter_of_large $vp $s $body $R ($Retn $b $m) $D ($hiter $m))\n      $k $n $m $o $x (by omega) (by simp [$Rn:ident, Mem.set, upd, *] <;> omega)))\n  evalTactic (← Q(tactic| generalize hL : $lrs = L at *))\n  evalTactic (← Q(tactic| generalize hML : $mrs = ML at *))\n\nopen Lean Elab Tactic Meta in\nset_option hygiene false in\n/-- A call in an equation's proof: the first run of QVQ's body in the goal\n    (renamed to a base QbQ) and the first run of the model QMnQ, related by\n    the callee's body lemma QLQ, and named QLQ and QMLQ (QhrelQ). -/\nelab "call_step" Ln:ident Mn:ident Vn:ident : tactic => do\n  let g ← instantiateMVars (← getMainTarget)\n  let mname ← resolveGlobalConstNoOverload Mn\n  let vname ← resolveGlobalConstNoOverload Vn\n  let isBodyRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQF.runO 5 && !e.hasLooseBVars &&\n      (e.getArg! 4).isAppOfArity QQF.VStmt.rename 2 &&\n      ((e.getArg! 4).getArg! 1).isAppOfArity QQF.VFn.body 1 &&\n      (((e.getArg! 4).getArg! 1).getArg! 0).isConstOf vname\n  let isModelRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQStateT.run 5 && !e.hasLooseBVars &&\n      ((e.getArg! 3).isAppOfArity QQExceptT.run 4) &&\n      (((e.getArg! 3).getArg! 3).getAppFn.isConstOf mname)\n  let some lr := g.find? isBodyRun | throwError "call_step: no run of the callee's body"\n  let some mr := g.find? isModelRun | throwError "call_step: no run of the callee's model"\n  let rho := (lr.getArg! 4).getArg! 0\n  let bE := rho.bindingBody!.getArg! 4\n  let b ← Term.exprToSyntax bE\n  let k ← Term.exprToSyntax (lr.getArg! 1)\n  let m ← Term.exprToSyntax (lr.getArg! 2)\n  let o ← Term.exprToSyntax (lr.getArg! 3)\n  let margs := ((mr.getArg! 3).getArg! 3).getAppArgs\n  let mut t ← Q($Ln $b)\n  for a in margs do\n    let as ← Term.exprToSyntax a\n    t ← Q($t $as)\n  for _ in margs do\n    t ← Q($t (by first | omega | simp [*, F.toNat_lt_64, F.toNat_lt_32, F.toNat_lt_16, F.toNat_lt_8, F.toNat_lt_1]))\n  t ← Q($t $k (by omega) $m $o)\n  for _ in margs do\n    t ← Q($t (by simp (disch := omega) [Mem.set, upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  t ← Q($t (by simp (disch := omega) [Mem.set, upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  t ← Q($t (by intro y hy; simp (disch := omega) [Mem.set, upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  t ← Q($t (by simp [*]))\n  evalTactic (← Q(tactic| have hrel := $t))\n  evalTactic (← Q(tactic| try simp only [VP] at hrel))\n  let lrs ← Term.exprToSyntax lr\n  let mrs ← Term.exprToSyntax mr\n  evalTactic (← Q(tactic| generalize hL : $lrs = L at *))\n  evalTactic (← Q(tactic| generalize hML : $mrs = ML at *))\n\nopen Lean Elab Tactic Meta in\n/-- Take every existential hypothesis apart (its witness and its fact). -/\nelab "elim_exists" : tactic => do\n  for _ in [0:64] do\n    let g ← getMainGoal\n    let lctx := (← g.getDecl).lctx\n    let mut found : Option FVarId := none\n    for d in lctx do\n      if !d.isImplementationDetail && found.isNone then\n        if (← instantiateMVars d.type).isAppOf QQExists then found := some d.fvarId\n    match found with\n    | none => return\n    | some h =>\n      let subs ← g.cases h\n      replaceMainGoal (subs.map (·.mvarId)).toList\n\n`
     : ( Slice u ) b ( slice_of_str t )
     : String r ( string_new )
     : ~ i k 0
@@ -539,11 +721,11 @@ $ `tolean.nu`
 
 // The fixed simp set of an equation: the evaluator, the model's helpers,
 // and the program's own definitions.
-@ __fm_simpset CoreIR ir ( Vec b ) reach → String {
-    : String r ( string_from `Nat.mod_lt, F.runO, F.run, VP, F.M.go, F.op2, F.op1, F.retO, F.emit, F.printInt, F.printText, F.vget, F.vlast, callStmtV, wrapParamsV, VStmt.rename, VRhs.rename, VExpr.rename, bindParams, lendSlot, callRen, Mem.set, upd, emptyMem, VRhs.eval, VExpr.eval, readInt, BinOp.run, UnOp.run, closeScope, closeRbind, closeFrozen, closeBlock, dropAt, dropAlloc, Mem.remove, inoutArgs, VStmt.erase, VExpr.checks, BinOp.checked, F.ofBool, VExpr.ty, BinOp.resTy, UnOp.resTy, BinOp.isCmp, VRhs.checks, F.guard, F.Val.flat` )
+@ __fm_simpset CoreIR ir ( Vec b ) reach b fns → String {
+    : String r ( string_from `Nat.mod_lt, F.runO, F.run, VP, F.M.go, F.op2, F.op1, F.retO, F.emit, F.printInt, F.printText, F.vget, F.vlast, callStmtV, wrapParamsV, VStmt.rename, VRhs.rename, VExpr.rename, bindParams, lendSlot, callRen, Mem.set, upd, emptyMem, VRhs.eval, VExpr.eval, readInt, readNat, F.vecLen, F.sliceLen, BinOp.run, UnOp.run, closeScope, closeRbind, closeFrozen, closeBlock, dropAt, dropAlloc, Mem.remove, inoutArgs, VStmt.erase, VExpr.checks, BinOp.checked, F.ofBool, VExpr.ty, BinOp.resTy, UnOp.resTy, BinOp.isCmp, VRhs.checks, F.guard, F.Val.flat` )
     : ~ i k 0
     ~ < k ( vec_len [CoreFn] . ir fns ) {
-        ? ( vec_at [b] reach k ) {
+        ? & fns ( vec_at [b] reach k ) {
             ( string_push_str r `, vfn` ) ( string_push_int r ( __fm_vpix ir k ) )
             ( string_push_str r `, Model.«` ) ( string_push_str r ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) ) ( string_push_str r `»` )
         } {}
@@ -552,30 +734,342 @@ $ `tolean.nu`
     ^ r
 }
 
-// Function k's equation for every argument of its types, in a block the
-// harness checks on its own (`-- fmodel: equation <name>`).
-@ __fm_equation CoreIR ir i fi s ss → !String String {
+// ── Equations of functions with loops (AGORA-1022) ─────────────────────
+//
+// A loop's equation is F.loop_agree's: the generator writes, for each loop
+// of the function, its body as the translator wrote it (`S`), the relation
+// `R` between a store and the loop's state (the state's slots hold its
+// numbers, the body's own slots are free, and nothing else changed since
+// the loop began), its rounds' lemma (`iter`, by the fixed tactic), and
+// the function's equation, whose proof runs the function up to each loop,
+// takes the loop from F.loop_agree (`loop_step`), and runs on.
+
+// The text of `def vfn<idx>` in `head`, up to the next definition.
+@ __fm_vfntext s head i idx → String {
+    : String key ( string_from `def vfn` )
+    ( string_push_int key idx ) ( string_push_str key ` : F.VFn :=` )
+    : i a ( nurl_str_find head ( string_data key ) )
+    ? < a 0 { ^ ( string_new ) } {}
+    : String all ( string_from head )
+    : String rest ( string_substr all a - ( string_len all ) a )
+    : i z ( nurl_str_find ( string_data rest ) `\ndef ` )
+    ? < z 0 { ^ rest } {}
+    ^ ( string_substr rest 0 z )
+}
+
+// The index past the parenthesis that closes the one at `a` in `t`, or -1.
+@ __fm_close s t i a → i {
+    : i n ( nurl_str_len t )
+    : ~ i d 0
+    : ~ i k a
+    ~ < k n {
+        : i c ( nurl_str_get t k )
+        ? == c 40 { = d + d 1 } {}
+        ? == c 41 {
+            = d - d 1
+            ? == d 0 { ^ + k 1 } {}
+        } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// The bodies of the loops of `vt` (`(.loop <body>)`), in the text's order.
+@ __fm_loopbodies s vt → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : String t ( string_from vt )
+    : ~ i from 0
+    : ~ b go T
+    ~ go {
+        : String rest ( string_substr t from - ( string_len t ) from )
+        : i p ( nurl_str_find ( string_data rest ) `(.loop ` )
+        ? < p 0 { = go F } {
+            : i a + + from p 7
+            : i z ( __fm_close ( string_data t ) a )
+            ? < z 0 { = go F } {
+                ( vec_push [String] out ( string_substr t a - z a ) )
+                = from a
+            }
+        }
+    }
+    ^ out
+}
+
+// The numbers after each `key` in `t` (the variables `(.letv <x>` binds).
+@ __fm_nums_after s t s key → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : String all ( string_from t )
+    : i kl ( nurl_str_len key )
+    : ~ i from 0
+    : ~ b go T
+    ~ go {
+        : String rest ( string_substr all from - ( string_len all ) from )
+        : i p ( nurl_str_find ( string_data rest ) key )
+        ? < p 0 { = go F } {
+            : ~ i q + + from p kl
+            : ~ i v 0
+            : ~ i nd 0
+            ~ & < q ( string_len all ) & >= ( nurl_str_get t q ) 48 <= ( nurl_str_get t q ) 57 {
+                = v + * v 10 - ( nurl_str_get t q ) 48
+                = nd + nd 1
+                = q + q 1
+            }
+            ? > nd 0 { ( vec_push [i] out v ) } {}
+            = from q
+        }
+    }
+    ^ out
+}
+
+@ __fm_count s t i c → i {
+    : ~ i r 0
+    : ~ i k 0
+    ~ < k ( nurl_str_len t ) { ? == ( nurl_str_get t k ) c { = r + r 1 } {} = k + k 1 }
+    ^ r
+}
+
+// Component `i` of a state of `n` numbers, nested pairs (`st.2.1`).
+@ __fm_proj s st i n i k → String {
+    : String r ( string_from st )
+    ? == n 1 { ^ r } {}
+    : ~ i j 0
+    ~ < j k { ( string_push_str r `.2` ) = j + j 1 }
+    ? < k - n 1 { ( string_push_str r `.1` ) } {}
+    ^ r
+}
+
+// The translator's slot of IR variable `id` (a parameter keeps its index,
+// the others are past the result's slot), tolean's numbering.
+@ __fm_tslot CoreFn fn i id → i { ^ ? < id . fn np id + id 1 }
+
+// The text between `from` and `to` in `t` after the first `from`, or "".
+@ __fm_between s t s from s to → String {
+    : String all ( string_from t )
+    : i a ( nurl_str_find t from )
+    ? < a 0 { ^ ( string_new ) } {}
+    : i a2 + a ( nurl_str_len from )
+    : String rest ( string_substr all a2 - ( string_len all ) a2 )
+    : i z ( nurl_str_find ( string_data rest ) to )
+    ? < z 0 { ^ ( string_new ) } {}
+    ^ ( string_substr rest 0 z )
+}
+
+// A function's equation for every argument (AGORA-1022), or why there is
+// none: the lemmas a caller's proof uses of it (its term's fields, its
+// loops' rounds, and `«f.body»`: from any store that holds its arguments at
+// a base, its body's run is its model's, F.FnRel), and `«model_f_eq»`, its
+// run from a store of its arguments ends, if it ends, as its model says.
+// `slack`: each function's fuel margin, -1 for one with no equation.
+@ __fm_fneq CoreIR ir i fi s head s ss inout ( Vec i ) slack → !String String {
     : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
     : String name ( string_clone . fn name )
-    : ~ String rt ( string_from `⟨64, true⟩` )
-    ? == 0 ( nurl_str_eq ( string_data . fn ret ) `void` ) { = rt \ ( __fm_ity ( string_data . fn ret ) ) } {}
     : i np . fn np
+    : IBlocks bl ( _ix_blocks fn )
+    : i vi ( __fm_vpix ir fi )
+    : String vt ( __fm_vfntext head vi )
+    ? == 0 ( string_len vt ) { ^ @ !String String { F ( string_from `no term of the function` ) } } {}
+    : String vn ( string_from `vfn` ) ( string_push_int vn vi )
+    : ( Vec String ) bodies ( __fm_loopbodies ( string_data vt ) )
+    // the IR's loops and calls, in the order they run: a loop (no loop, call
+    // or return inside, a state of numbers), or a call of a function with an
+    // equation
+    : ( Vec i ) lk ( vec_new [i] )
+    : ( Vec i ) le ( vec_new [i] )
+    : ( Vec i ) ev ( vec_new [i] )
+    : ~ i dmax 0
+    : ~ i k 0
+    ~ < k ( _ix_nst fn ) {
+        ? ( _ix_is fn k 0 `loop` ) {
+            : i e ( vec_at [i] . bl endof k )
+            : ~ i q + k 1
+            ~ < q e {
+                : ~ s callee ``
+                ? ( _ix_is fn q 2 `call` ) { = callee ( _ix_w fn q 3 ) } {}
+                ? ( _ix_is fn q 1 `call` ) { = callee ( _ix_w fn q 2 ) } {}
+                : b fcall & >= ( __fm_fidx ir callee ) 0 & == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee )
+                ? | | ( _ix_is fn q 0 `loop` ) ( _ix_is fn q 0 `ret` ) fcall {
+                    ^ @ !String String { F ( string_from `a loop with a loop, a call or a return inside` ) }
+                } {}
+                = q + q 1
+            }
+            ( vec_push [i] ev - -1 ( vec_len [i] lk ) )
+            ( vec_push [i] lk k ) ( vec_push [i] le e )
+            = k e
+        } {
+            : ~ s callee ``
+            ? ( _ix_is fn k 2 `call` ) { = callee ( _ix_w fn k 3 ) } {}
+            ? ( _ix_is fn k 1 `call` ) { = callee ( _ix_w fn k 2 ) } {}
+            : i ci ( __fm_fidx ir callee )
+            ? & & >= ci 0 == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee ) {
+                ? < ( vec_at [i] slack ci ) 0 { ^ @ !String String { F ( string_from `a call of a function with no equation` ) } } {}
+                ( vec_push [i] ev ci )
+                ? > ( vec_at [i] slack ci ) dmax { = dmax ( vec_at [i] slack ci ) } {}
+            } {}
+        }
+        = k + k 1
+    }
+    : i nl ( vec_len [i] lk )
+    ? != nl ( vec_len [String] bodies ) { ^ @ !String String { F ( string_from `the term's loops are not the IR's` ) } } {}
+    : String ssl ( string_from ss )
+    ( string_push_str ssl `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, Prod.exists, F.IterRel, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw` )
+    : String eqs ( string_from `F.runO.eq_1, F.runO.eq_2, F.runO.eq_3, F.runO.eq_4, F.runO.eq_5, F.runO.eq_6, F.runO.eq_7, F.runO.eq_8, F.runO.eq_9, F.runO.eq_11, F.runO.eq_12, F.runO.eq_13, F.runO.eq_14, F.runO.eq_15, F.runO.eq_16, F.runO.eq_17, F.runO.eq_18, F.runO.eq_19, F.runO.eq_20, ` )
+    : String ssf0 ( string_replace ( string_from ss ) `F.runO, ` ( string_data eqs ) )
+    : String ssf ( string_from ( string_data ssf0 ) )
+    ( string_push_str ssf `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw, F.Step.st, List.getElem?_cons_zero, List.getElem?_cons_succ` )
+    // the callees' fields
+    : ~ i q 0
+    ~ < q ( vec_len [i] ev ) {
+        : i ci ( vec_at [i] ev q )
+        ? >= ci 0 {
+            : i cv ( __fm_vpix ir ci )
+            ( string_push_str ssf `, «vfn` ) ( string_push_int ssf cv ) ( string_push_str ssf `.params», «vfn` ) ( string_push_int ssf cv )
+            ( string_push_str ssf `.resTy», «vfn` ) ( string_push_int ssf cv ) ( string_push_str ssf `.resOwn», «vfn` ) ( string_push_int ssf cv ) ( string_push_str ssf `.nvars», «vfn` )
+            ( string_push_int ssf cv ) ( string_push_str ssf `.ren»` )
+        } {}
+        = q + q 1
+    }
+    : String r ( string_from `-- fmodel: equation ` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `\n` )
+    // the term's fields, for its callers
+    : String ptx ( __fm_between ( string_data vt ) `params := ` `, resTy := ` )
+    : String rtx ( __fm_between ( string_data vt ) `resTy := ` `, resOwn := ` )
+    : String otx ( __fm_between ( string_data vt ) `resOwn := ` `, lends := ` )
+    : String ntx ( __fm_between ( string_data vt ) `nvars := ` ` }` )
+    ( string_push_str r `theorem «` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `.params» : ` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `.params = ` ) ( string_push_str r ( string_data ptx ) ) ( string_push_str r ` := rfl\n` )
+    ( string_push_str r `theorem «` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `.resTy» : ` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `.resTy = ` ) ( string_push_str r ( string_data rtx ) ) ( string_push_str r ` := rfl\n` )
+    ( string_push_str r `theorem «` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `.resOwn» : ` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `.resOwn = ` ) ( string_push_str r ( string_data otx ) ) ( string_push_str r ` := rfl\n` )
+    ( string_push_str r `theorem «` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `.nvars» : ` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `.nvars = ` ) ( string_push_str r ( string_data ntx ) ) ( string_push_str r ` := rfl\n` )
+    ( string_push_str r `theorem «` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `.ren» (args : List Var) (b : Nat) : callRen ` ) ( string_push_str r ( string_data ptx ) )
+    ( string_push_str r ` args b = fun v => b + v :=\n  F.callRen_inp _ args b (by decide)\n\n` )
+    : ( Vec String ) lsteps ( vec_new [String] )
+    : ( Vec i ) fp ( __fm_nums_after ( string_data vt ) `(.letv ` )
+    : ( Vec i ) fpa ( __fm_nums_after ( string_data vt ) `(.assign ` )
+    : ( Vec i ) fpc ( __fm_nums_after ( string_data vt ) `(.letcall ` )
+    : String bvar ( string_from `b` )
+    : ~ i j 0
+    ~ < j nl {
+        : String body ( string_clone ( vec_at [String] bodies j ) )
+        ? | ( string_contains body `(.letcall` ) ( string_contains body `(.loop ` ) { ^ @ !String String { F ( string_from `a loop with a call or a loop inside` ) } } {}
+        : ( Vec i ) sv ( __fm_loopstate fn ( vec_at [i] lk j ) ( vec_at [i] le j ) )
+        : i ns ( vec_len [i] sv )
+        : ( Vec i ) locs ( __fm_nums_after ( string_data body ) `(.letv ` )
+        : String jn ( string_new ) ( string_push_int jn j )
+        : String pre ( string_from `«` ) ( string_push_str pre ( string_data name ) ) ( string_push_str pre `.` )
+        : String sname ( string_clone pre ) ( string_push_str sname `S` ) ( string_push_str sname ( string_data jn ) ) ( string_push_str sname `»` )
+        : String rname ( string_clone pre ) ( string_push_str rname `R` ) ( string_push_str rname ( string_data jn ) ) ( string_push_str rname `»` )
+        : String tname ( string_clone pre ) ( string_push_str tname `Ret` ) ( string_push_str tname ( string_data jn ) ) ( string_push_str tname `»` )
+        : String iname ( string_clone pre ) ( string_push_str iname `iter` ) ( string_push_str iname ( string_data jn ) ) ( string_push_str iname `»` )
+        : String lname ( string_from `Model.«` ) ( string_push_str lname ( string_data name ) ) ( string_push_str lname `».loop` ) ( string_push_str lname ( string_data jn ) )
+        : String ty ( __fm_tuplety fn sv )
+        ? ( string_contains ty `Array` ) { ^ @ !String String { F ( string_from `a loop whose state holds a Vec` ) } } {}
+        // S, R, Ret
+        ( string_push_str r `def ` ) ( string_push_str r ( string_data sname ) ) ( string_push_str r ` : F.VStmt := ` ) ( string_push_str r ( string_data body ) ) ( string_push_str r `\n\n` )
+        ( string_push_str r `def ` ) ( string_push_str r ( string_data rname ) ) ( string_push_str r ` (b : Nat) (m0 m : Mem) (st : ` ) ( string_push_str r ( string_data ty ) ) ( string_push_str r `) : Prop :=\n  ` )
+        : String frame ( string_from `∀ y, ` )
+        : ~ i q 0
+        ~ < q ns {
+            : i id ( vec_at [i] sv q )
+            : String w ( string_from `v` ) ( string_push_int w id )
+            : i ww ( _ix_width ( __fm_postype fn ( __fm_pos fn ( string_data w ) ) ) )
+            ? == ww 0 { ^ @ !String String { F ( string_from `a loop whose state is not a number` ) } } {}
+            : String pj ( __fm_proj `st` ns q )
+            : i ts ( __fm_tslot fn id )
+            ( string_push_str r `m.st (b + ` ) ( string_push_int r ts ) ( string_push_str r `) = some ⟨false, some (.int ` ) ( string_push_str r ( string_data pj ) )
+            ( string_push_str r `)⟩ ∧ ` ) ( string_push_str r ( string_data pj ) ) ( string_push_str r ` < 2 ^ ` ) ( string_push_int r ww ) ( string_push_str r ` ∧\n  ` )
+            ( string_push_str frame `y ≠ b + ` ) ( string_push_int frame ts ) ( string_push_str frame ` → ` )
+            = q + q 1
+        }
+        = q 0
+        ~ < q ( vec_len [i] locs ) {
+            ( string_push_str r `m.st (b + ` ) ( string_push_int r ( vec_at [i] locs q ) ) ( string_push_str r `) = none ∧ ` )
+            ( string_push_str frame `y ≠ b + ` ) ( string_push_int frame ( vec_at [i] locs q ) ) ( string_push_str frame ` → ` )
+            = q + q 1
+        }
+        ( string_push_str frame `m.st y = m0.st y` )
+        ( string_push_str r `\n  (` ) ( string_push_str r ( string_data frame ) ) ( string_push_str r `)` )
+        // (and the heap: a round allocates past what was there when the loop
+        // began, and frees it again)
+        ( string_push_str r ` ∧\n  m0.nid ≤ m.nid ∧ (∀ a, a < m0.nid → m.alloc a = m0.alloc a) ∧ m0.nv ≤ m.nv\n\n` )
+        ( string_push_str r `/-- The loop has no return: no round leaves it further than its block. -/\ndef ` ) ( string_push_str r ( string_data tname ) )
+        ( string_push_str r ` (_ : Nat) (_ : Mem) (_ : Nat) (_ : Mem) (_ : Nat) : Prop := False\n\n` )
+        // iter
+        : i dj + * 2 ( __fm_count ( string_data body ) 40 ) 10
+        : String xs ( __fm_tuple sv `x` )
+        : String xpat ( string_new )
+        ? == ns 0 { ( string_push_str xpat `_` ) } {
+            ? == ns 1 { ( string_push_str xpat ( string_data xs ) ) } {
+                : String inner ( string_substr xs 1 - ( string_len xs ) 2 )
+                ( string_push_str xpat `⟨` ) ( string_push_str xpat ( string_data inner ) ) ( string_push_str xpat `⟩` )
+            }
+        }
+        : String hpat ( string_from `⟨` )
+        : String hnames ( string_new )
+        = q 0
+        ~ < q ns {
+            ( string_push_str hpat `h` ) ( string_push_int hpat q ) ( string_push_str hpat `, h` ) ( string_push_int hpat q ) ( string_push_str hpat `', ` )
+            ? > q 0 { ( string_push_str hnames ` ` ) } {}
+            ( string_push_str hnames `h` ) ( string_push_int hnames q ) ( string_push_str hnames ` h` ) ( string_push_int hnames q ) ( string_push_str hnames `'` )
+            = q + q 1
+        }
+        = q 0
+        ~ < q ( vec_len [i] locs ) { ( string_push_str hpat `l` ) ( string_push_int hpat q ) ( string_push_str hpat `, ` ) = q + q 1 }
+        ( string_push_str hpat `hfr, hnid, hal, hnv⟩` )
+        : String ssj ( string_clone ssl )
+        ( string_push_str ssj `, ` ) ( string_push_str ssj ( string_data rname ) ) ( string_push_str ssj `, ` ) ( string_push_str ssj ( string_data tname ) )
+        ( string_push_str ssj `, ` ) ( string_push_str ssj ( string_data lname ) )
+        ( string_push_str r `set_option maxHeartbeats 10000000 in\ntheorem ` ) ( string_push_str r ( string_data iname ) ) ( string_push_str r ` (b : Nat) (m0 : Mem) : ∀ k m o x, ` ) ( string_push_str r ( string_data rname ) )
+        ( string_push_str r ` b m0 m x →\n    F.IterRel (` ) ( string_push_str r ( string_data rname ) ) ( string_push_str r ` b m0) (` ) ( string_push_str r ( string_data tname ) )
+        ( string_push_str r ` b m0) (F.runO VP (k + ` ) ( string_push_int r dj ) ( string_push_str r `) m o (` ) ( string_push_str r ( string_data sname ) )
+        ( string_push_str r `.rename (fun v => b + v))) ((` ) ( string_push_str r ( string_data lname ) ) ( string_push_str r ` x).run.run o) := by\n` )
+        ( string_push_str r `  intro k m o ` ) ( string_push_str r ( string_data xpat ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data hpat ) ) ( string_push_str r `\n` )
+        ? > ns 0 { ( string_push_str r `  try simp at ` ) ( string_push_str r ( string_data hnames ) ) ( string_push_str r `\n` ) } {}
+        ( string_push_str r `  simp only [` ) ( string_push_str r ( string_data sname ) ) ( string_push_str r `, F.VStmt.rename, F.VRhs.rename, F.VExpr.rename]\n` )
+        ( string_push_str r `  simp [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, *]\n` )
+        ( string_push_str r `  repeat' (first | rfl | (split_cmp <;> simp [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, *]))\n` )
+        ( string_push_str r `  all_goals (try and_intros)\n` )
+        // (the heap's frame: what a round allocates is past every address
+        // the loop began with)
+        ( string_push_str r `  all_goals (try (intro a ha; simp (disch := omega) [F.eq_false_of_lt, hal a ha]; done))\n` )
+        ( string_push_str r `  all_goals (try (intros; simp [upd, *]))\n` )
+        ( string_push_str r `  all_goals (try omega)\n\n` )
+        // the body's step through this loop, at its base b
+        : String mpat ( string_new )
+        ? == ns 0 { ( string_push_str mpat `⟨_⟩` ) } {
+            ( string_push_str mpat `⟨` ) ( string_push_str mpat ( string_data xpat ) ) ( string_push_str mpat `⟩` )
+        }
+        : String st ( string_from `  all_goals (try (loop_step ` )
+        ( string_push_str st ( string_data rname ) ) ( string_push_str st ` b ` ) ( string_push_str st ( string_data tname ) ) ( string_push_str st ` (` )
+        ( string_push_str st ( string_data iname ) ) ( string_push_str st ` b) ` ) ( string_push_int st dj ) ( string_push_str st `))\n  all_goals (try (clear hL hML))\n` )
+        ( string_push_str st `  all_goals (try (rcases L with ⟨_ | ⟨m', p⟩ | ⟨m', _ | e⟩ | _ | _, o1⟩ <;> rcases ML with ⟨_ | (` ) ( string_push_str st ( string_data mpat ) )
+        ( string_push_str st ` | ` ) ( string_push_str st ( string_data mpat ) ) ( string_push_str st ` | v), o2⟩ <;> simp [F.LoopRel, ` )
+        ( string_push_str st ( string_data rname ) ) ( string_push_str st `, ` ) ( string_push_str st ( string_data tname ) ) ( string_push_str st `, Prod.exists] at hrel))\n` )
+        ( vec_push [String] lsteps st )
+        = j + j 1
+    }
+    // the body's lemma
+    : ~ i w 64
+    : ~ String rt ( string_from `⟨64, true⟩` )
+    ? == 0 ( nurl_str_eq ( string_data . fn ret ) `void` ) {
+        = rt \ ( __fm_ity ( string_data . fn ret ) )
+        = w ( _ix_width ( string_data . fn ret ) )
+    } {}
     : String binders ( string_new )
     : String hyps ( string_new )
-    : String hnames ( string_new )
+    : String pres ( string_new )
     : String args ( string_new )
     : ~ String store ( string_new )
     ( string_push_str store `(emptyMem ` ) ( string_push_int store + np 2 ) ( string_push_str store `)` )
     : ~ i pa 0
-    : ~ i k 0
+    = k 0
     ~ < k ( vec_len [CoreVar] . fn vars ) {
         : CoreVar cv ( vec_at [CoreVar] . fn vars k )
         ? == . cv kind 0 {
-            : i w ( _ix_width ( string_data . cv ty ) )
+            : i pw ( _ix_width ( string_data . cv ty ) )
             ( string_push_str binders ` (a` ) ( string_push_int binders pa ) ( string_push_str binders ` : Nat)` )
             ( string_push_str hyps ` (h` ) ( string_push_int hyps pa ) ( string_push_str hyps ` : a` ) ( string_push_int hyps pa )
-            ( string_push_str hyps ` < 2 ^ ` ) ( string_push_int hyps w ) ( string_push_str hyps `)` )
-            ( string_push_str hnames `h` ) ( string_push_int hnames pa ) ( string_push_str hnames `, ` )
+            ( string_push_str hyps ` < 2 ^ ` ) ( string_push_int hyps pw ) ( string_push_str hyps `)` )
+            ( string_push_str pres `\n    (hp` ) ( string_push_int pres pa ) ( string_push_str pres ` : m.st ` )
+            ? == pa 0 { ( string_push_str pres `b` ) } { ( string_push_str pres `(b + ` ) ( string_push_int pres pa ) ( string_push_str pres `)` ) }
+            ( string_push_str pres ` = some ⟨false, some (.int a` ) ( string_push_int pres pa ) ( string_push_str pres `)⟩)` )
             ( string_push_str args ` a` ) ( string_push_int args pa )
             : String st2 ( string_from `(` )
             ( string_push_str st2 ( string_data store ) ) ( string_push_str st2 `.set ` ) ( string_push_int st2 pa )
@@ -585,18 +1079,101 @@ $ `tolean.nu`
         } {}
         = k + k 1
     }
-    : String r ( string_from `-- fmodel: equation ` ) ( string_push_str r ( string_data name ) )
-    ( string_push_str r `\n/-- ` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `, for every argument of its types: its run is its model. -/\ntheorem «model_` )
-    ( string_push_str r ( string_data name ) ) ( string_push_str r `_eq»` ) ( string_push_str r ( string_data binders ) ) ( string_push_str r ( string_data hyps ) )
-    ( string_push_str r ` :\n    F.retO (F.runO VP 1000 (` ) ( string_push_str r ( string_data store ) ) ( string_push_str r `.set ` ) ( string_push_int r np )
-    ( string_push_str r ` ⟨false, some (.int 0)⟩) [] (.letcall ` ) ( string_push_int r + np 1 ) ( string_push_str r ` ` ) ( string_push_int r ( __fm_vpix ir fi ) ) ( string_push_str r ` [` )
+    : i d0 + * 2 ( __fm_count ( string_data vt ) 40 ) 20
+    : i sl + d0 dmax
+    : String model ( string_from `(Model.«` ) ( string_push_str model ( string_data name ) ) ( string_push_str model `»` ) ( string_push_str model ( string_data args ) ) ( string_push_str model `)` )
+    : String brun ( string_from `F.runO VP k m o (` ) ( string_push_str brun ( string_data vn ) ) ( string_push_str brun `.body.rename (fun v => b + v))` )
+    : String ssb ( string_clone ssf )
+    ( string_push_str ssb `, Model.«` ) ( string_push_str ssb ( string_data name ) ) ( string_push_str ssb `»` )
+    : String sim ( string_from `simp (config := { maxSteps := 4000000 }) (disch := omega) [` ) ( string_push_str sim ( string_data ssb ) ) ( string_push_str sim `, F.eq_false_of_lt, F.eq_false_of_gt, *]` )
+    ( string_push_str r `set_option maxHeartbeats 10000000 in\n/-- The body of ` ) ( string_push_str r ( string_data name ) )
+    ( string_push_str r `, from any store that holds its arguments at a base: its run is its model's (F.FnRel). -/\ntheorem «` ) ( string_push_str r ( string_data name ) )
+    ( string_push_str r `.body» (b : Nat)` ) ( string_push_str r ( string_data binders ) ) ( string_push_str r ( string_data hyps ) )
+    ( string_push_str r ` (k : Nat) (hk : k + ` ) ( string_push_int r sl ) ( string_push_str r ` ≤ 18446744073709551616) (m : Mem) (o : List Nat)` ) ( string_push_str r ( string_data pres ) )
+    ( string_push_str r `\n    (hr : m.st (b + ` ) ( string_push_int r np ) ( string_push_str r `) = some ⟨false, none⟩) (hfresh : ∀ y, b + ` ) ( string_push_int r np ) ( string_push_str r ` < y → m.st y = none)\n    (hnv : m.nv = b + ` ) ( string_push_str r ( string_data ntx ) ) ( string_push_str r `) :\n    F.FnRel b ` )
+    ( string_push_int r np ) ( string_push_str r ` ` ) ( string_push_int r w ) ( string_push_str r ` m (` ) ( string_push_str r ( string_data brun ) ) ( string_push_str r `) (` ) ( string_push_str r ( string_data model ) ) ( string_push_str r `.run.run o) := by\n` )
+    ( string_push_str r `  by_cases hf : (` ) ( string_push_str r ( string_data brun ) ) ( string_push_str r `).1 = .fuel\n` )
+    ( string_push_str r `  · revert hf; rcases ` ) ( string_push_str r ( string_data brun ) ) ( string_push_str r ` with ⟨oc, o1⟩; intro hf; simp at hf; subst hf; simp [F.FnRel]\n` )
+    ( string_push_str r `  rw [← F.runO_mono VP k (k + ` ) ( string_push_int r d0 ) ( string_push_str r `) _ _ _ (by omega) hf]\n  clear hf\n  simp only [` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `]\n  ` ) ( string_push_str r ( string_data sim ) ) ( string_push_str r `\n` )
+    : ~ i lj 0
+    = q 0
+    ~ < q ( vec_len [i] ev ) {
+        : i ci ( vec_at [i] ev q )
+        ? < ci 0 {
+            ( string_push_str r ( string_data ( vec_at [String] lsteps lj ) ) )
+            = lj + lj 1
+        } {
+            : CoreFn cf ( vec_at [CoreFn] . ir fns ci )
+            ( string_push_str r `  all_goals (try (call_step «` ) ( string_push_str r ( string_data . cf name ) ) ( string_push_str r `.body» Model.«` ) ( string_push_str r ( string_data . cf name ) )
+            ( string_push_str r `» vfn` ) ( string_push_int r ( __fm_vpix ir ci ) ) ( string_push_str r `))\n  all_goals (try (clear hL hML))\n` )
+            ( string_push_str r `  all_goals (try (rcases L with ⟨_ | ⟨m', p⟩ | ⟨m', e⟩ | _ | _, o1⟩ <;> rcases ML with ⟨_ | v, o2⟩ <;> simp [F.FnRel, F.Frame] at hrel))\n` )
+        }
+        ( string_push_str r `  all_goals (try (obtain ⟨rfl, hrel⟩ := hrel))\n  all_goals (repeat' (obtain ⟨_, hrel⟩ := hrel))\n  all_goals (try elim_exists)\n` )
+        ( string_push_str r `  all_goals (try (` ) ( string_push_str r ( string_data sim ) ) ( string_push_str r `))\n` )
+        ( string_push_str r `  repeat' (first | rfl | (split_cmp <;> ` ) ( string_push_str r ( string_data sim ) ) ( string_push_str r `))\n` )
+        = q + q 1
+    }
+    // the frame: what the body leaves, slot by slot (each slot it binds, or
+    // none of them), and the heap
+    : String disj ( string_new )
+    : String pat ( string_new )
+    : String conj ( string_new )
+    : ( Vec i ) all ( vec_new [i] )
+    ( vec_push [i] all np )
+    = q 0
+    ~ < q ( vec_len [i] fp ) { ( vec_push [i] all ( vec_at [i] fp q ) ) = q + q 1 }
+    = q 0
+    ~ < q ( vec_len [i] fpa ) { ( vec_push [i] all ( vec_at [i] fpa q ) ) = q + q 1 }
+    = q 0
+    ~ < q ( vec_len [i] fpc ) { ( vec_push [i] all ( vec_at [i] fpc q ) ) = q + q 1 }
+    : ( Vec i ) uq ( vec_new [i] )
+    = q 0
+    ~ < q ( vec_len [i] all ) {
+        : i x ( vec_at [i] all q )
+        : ~ b seen F
+        : ~ i z 0
+        ~ < z ( vec_len [i] uq ) { ? == ( vec_at [i] uq z ) x { = seen T } {} = z + z 1 }
+        ? ! seen {
+            ( vec_push [i] uq x )
+            ? > ( string_len disj ) 0 { ( string_push_str disj ` ∨ ` ) ( string_push_str pat ` | ` ) ( string_push_str conj ` ∧ ` ) } {}
+            ( string_push_str disj `y = b + ` ) ( string_push_int disj x ) ( string_push_str pat `rfl` )
+            ( string_push_str conj `y ≠ b + ` ) ( string_push_int conj x )
+        } {}
+        = q + q 1
+    }
+    ( string_push_str r `  all_goals (try and_intros)\n  all_goals (try (simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  all_goals (try unfold F.Frame)\n` )
+    ( string_push_str r `  all_goals (try and_intros)\n  all_goals (try rfl)\n  all_goals (try omega)\n  all_goals (try (simp [F.FnRel]; done))\n` )
+    ( string_push_str r `  all_goals (try (simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]; done))\n` )
+    ( string_push_str r `  all_goals (try (intro y hy; simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]; done))\n` )
+    ( string_push_str r `  all_goals (try (intro y hy; have hc : ` ) ( string_push_str r ( string_data disj ) ) ( string_push_str r ` ∨ (` ) ( string_push_str r ( string_data conj ) )
+    ( string_push_str r `) := by omega\n                  rcases hc with ` ) ( string_push_str r ( string_data pat ) ) ( string_push_str r ` | hc <;> first | (exfalso; omega) | simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]; done))\n` )
+    ( string_push_str r `  all_goals (try (intro a ha; simp (disch := omega) [F.eq_false_of_lt, *]; done))\n\n` )
+    // the function's equation, from a store of its arguments
+    : String crun ( string_from `F.runO VP k (` )
+    ( string_push_str crun ( string_data store ) ) ( string_push_str crun `.set ` ) ( string_push_int crun np )
+    ( string_push_str crun ` ⟨false, some (.int 0)⟩) [] (.letcall ` ) ( string_push_int crun + np 1 ) ( string_push_str crun ` ` ) ( string_push_int crun vi ) ( string_push_str crun ` [` )
     = k 0
-    ~ < k np { ? > k 0 { ( string_push_str r `, ` ) } {} ( string_push_int r k ) = k + k 1 }
-    ( string_push_str r `] (.assign ` ) ( string_push_int r np ) ( string_push_str r ` (.expr (.tvar ` ) ( string_push_str r ( string_data rt ) ) ( string_push_str r ` ` ) ( string_push_int r + np 1 )
-    ( string_push_str r `))))) ` ) ( string_push_str r ( string_data rt ) ) ( string_push_str r ` ` ) ( string_push_int r np )
-    ( string_push_str r `\n      = some (Model.«` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `»` ) ( string_push_str r ( string_data args ) ) ( string_push_str r `).go := by\n  simp [` )
-    ( string_push_str r ( string_data hnames ) ) ( string_push_str r ss ) ( string_push_str r `]\n  repeat' (first | rfl | (split_cmp <;> simp [*, ` )
-    ( string_push_str r ( string_data hnames ) ) ( string_push_str r ss ) ( string_push_str r `]))\n\n` )
+    ~ < k np { ? > k 0 { ( string_push_str crun `, ` ) } {} ( string_push_int crun k ) = k + k 1 }
+    ( string_push_str crun `] (.assign ` ) ( string_push_int crun np ) ( string_push_str crun ` (.expr (.tvar ` ) ( string_push_str crun ( string_data rt ) ) ( string_push_str crun ` ` ) ( string_push_int crun + np 1 )
+    ( string_push_str crun `))))` )
+    : String run ( string_from `F.retO (` )
+    ( string_push_str run ( string_data crun ) ) ( string_push_str run `) ` ) ( string_push_str run ( string_data rt ) ) ( string_push_str run ` ` ) ( string_push_int run np )
+    : String ssc ( string_clone ssf )
+    ( string_push_str ssc `, «` ) ( string_push_str ssc ( string_data vn ) ) ( string_push_str ssc `.params», «` ) ( string_push_str ssc ( string_data vn ) )
+    ( string_push_str ssc `.resTy», «` ) ( string_push_str ssc ( string_data vn ) ) ( string_push_str ssc `.resOwn», «` ) ( string_push_str ssc ( string_data vn ) ) ( string_push_str ssc `.nvars», «` )
+    ( string_push_str ssc ( string_data vn ) ) ( string_push_str ssc `.ren»` )
+    : String simc ( string_from `simp (config := { maxSteps := 4000000 }) (disch := omega) [` ) ( string_push_str simc ( string_data ssc ) ) ( string_push_str simc `, F.eq_false_of_lt, F.eq_false_of_gt, *]` )
+    : i dc + d0 20
+    ( string_push_str r `set_option maxHeartbeats 10000000 in\n/-- ` ) ( string_push_str r ( string_data name ) )
+    ( string_push_str r `, for every argument of its types: a run of it that ends within 2 ^ 63 steps ends as its model says. -/\ntheorem «model_` )
+    ( string_push_str r ( string_data name ) ) ( string_push_str r `_eq»` ) ( string_push_str r ( string_data binders ) ) ( string_push_str r ( string_data hyps ) )
+    ( string_push_str r ` (k : Nat) (hk : k < 2 ^ 63) :\n    F.EndsAs (` ) ( string_push_str r ( string_data run ) ) ( string_push_str r `) ` ) ( string_push_str r ( string_data model ) ) ( string_push_str r `.go := by\n` )
+    ( string_push_str r `  unfold F.EndsAs\n  by_cases hf : (` ) ( string_push_str r ( string_data crun ) ) ( string_push_str r `).1 = .fuel\n  · left; simp [F.retO, hf]\n` )
+    ( string_push_str r `  rw [← F.runO_mono VP k (k + ` ) ( string_push_int r dc ) ( string_push_str r `) _ _ _ (by omega) hf]\n  clear hf\n  simp [` ) ( string_push_str r ( string_data ssc ) ) ( string_push_str r `, *]\n` )
+    ( string_push_str r `  all_goals (try (call_step «` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `.body» Model.«` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `» ` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `))\n` )
+    ( string_push_str r `  all_goals (try (clear hL hML))\n  all_goals (try (rcases L with ⟨_ | ⟨m', p⟩ | ⟨m', e⟩ | _ | _, o1⟩ <;> rcases ML with ⟨_ | v, o2⟩ <;> simp [F.FnRel, F.Frame] at hrel))\n` )
+    ( string_push_str r `  all_goals (try (obtain ⟨rfl, hrel⟩ := hrel))\n  all_goals (repeat' (obtain ⟨_, hrel⟩ := hrel))\n  all_goals (try elim_exists)\n  all_goals (try (` ) ( string_push_str r ( string_data simc ) ) ( string_push_str r `))\n\n` )
+    ( vec_put [i] slack fi sl )
     ^ @ !String String { T r }
 }
 
@@ -737,6 +1314,20 @@ $ `tolean.nu`
     = k 0
     ~ < k nf { ( vec_push [b] done ! ( vec_at [b] reach k ) ) = k + k 1 }
     : ~ String model ( string_new )
+    // the functions that call themselves (a call of another function back
+    // is mutual recursion, which has no model yet)
+    : ~ String recs ( string_from ` ` )
+    = k 0
+    ~ < k nf {
+        ? ( vec_at [b] reach k ) {
+            : ( Vec String ) cs ( __fm_calls ( vec_at [CoreFn] . ir fns k ) )
+            : ~ i q 0
+            : ~ b self F
+            ~ < q ( vec_len [String] cs ) { ? == ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) ) k { = self T } {} = q + q 1 }
+            ? self { ( string_push_str recs ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) ) ( string_push_str recs ` ` ) } {}
+        } {}
+        = k + k 1
+    }
     : ~ i left 0
     = k 0
     ~ < k nf { ? ( vec_at [b] reach k ) { = left + left 1 } {} = k + k 1 }
@@ -751,11 +1342,11 @@ $ `tolean.nu`
                 : ~ i q 0
                 ~ < q ( vec_len [String] cs ) {
                     : i ci ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) )
-                    ? & >= ci 0 ! ( vec_at [b] done ci ) { = ready F } {}
+                    ? & & >= ci 0 != ci k ! ( vec_at [b] done ci ) { = ready F } {}
                     = q + q 1
                 }
                 ? ready {
-                    : i _r \ ( __fm_fn ir k model )
+                    : i _r \ ( __fm_fn ir k ( string_data recs ) model )
                     ( vec_put [b] done k T )
                     = left - left 1
                     = moved T
@@ -764,7 +1355,7 @@ $ `tolean.nu`
             = k + k 1
         }
     }
-    ? > left 0 { ^ @ !String String { F ( string_from `recursion (a function that calls itself, or calls back)` ) } } {}
+    ? > left 0 { ^ @ !String String { F ( string_from `mutual recursion (functions that call each other back)` ) } } {}
     // (VP holds the program's own functions: a library function's body is
     // none of them, the library's calls are its constructs)
     = k 0
@@ -792,40 +1383,38 @@ $ `tolean.nu`
         ( string_push_str out `end Prog\n` )
         ^ @ !String String { T out }
     } {}
-    // each function main reaches that runs no loop, and calls only such
-    // functions, has its equation for every argument of its types
-    : ~ ( Vec b ) elig ( vec_new [b] )
+    // each function main reaches has its equation for every argument, when
+    // the generator covers it (__fm_fneq), its callees' first
+    : String ss ( __fm_simpset ir reach F )
+    : ~ ( Vec i ) slack ( vec_new [i] )
+    : ~ ( Vec b ) tried ( vec_new [b] )
     = k 0
-    ~ < k nf {
-        : CoreFn f0 ( vec_at [CoreFn] . ir fns k )
-        ( vec_push [b] elig & & ( vec_at [b] reach k ) != k mi ! ( __fm_hasloop f0 ) )
-        = k + k 1
-    }
-    : ~ i round 0
-    ~ < round nf {
+    ~ < k nf { ( vec_push [i] slack -1 ) ( vec_push [b] tried | ! ( vec_at [b] reach k ) == k mi ) = k + k 1 }
+    : ~ b more T
+    ~ more {
+        = more F
         = k 0
         ~ < k nf {
-            ? ( vec_at [b] elig k ) {
+            ? ! ( vec_at [b] tried k ) {
                 : ( Vec String ) cs ( __fm_calls ( vec_at [CoreFn] . ir fns k ) )
+                : ~ b ready T
                 : ~ i q 0
                 ~ < q ( vec_len [String] cs ) {
                     : i ci ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) )
-                    ? & >= ci 0 ! ( vec_at [b] elig ci ) { ( vec_put [b] elig k F ) } {}
+                    ? & >= ci 0 ! ( vec_at [b] tried ci ) { = ready F } {}
                     = q + q 1
                 }
+                ? ready {
+                    ( vec_put [b] tried k T )
+                    = more T
+                    ?? ( __fm_fneq ir k head ( string_data ss ) slack ) {
+                        T eq → { ( string_push_str out ( string_data eq ) ) }
+                        F _ → {}
+                    }
+                } {}
             } {}
             = k + k 1
         }
-        = round + round 1
-    }
-    : String ss ( __fm_simpset ir reach )
-    = k 0
-    ~ < k nf {
-        ? ( vec_at [b] elig k ) {
-            : String eq \ ( __fm_equation ir k ( string_data ss ) )
-            ( string_push_str out ( string_data eq ) )
-        } {}
-        = k + k 1
     }
     ( string_push_str out `end Prog\n` )
     ^ @ !String String { T out }

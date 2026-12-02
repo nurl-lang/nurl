@@ -78,8 +78,10 @@ for f in "${files[@]}"; do
         # one whose loop no longer ends would run the whole fuel
         mut_s=$(( chk_ms * 4 / 1000 + 10 ))
         for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$b.full.lean"); do
+            # (with the blocks before it: a function's proof uses the lemmas
+            # of the functions it calls, whose blocks come first)
             { sed '/^end Prog$/d' "$TMP/$b.lean"
-              awk -v f="$fname" '$0 == "-- fmodel: equation " f {on=1; next} /^-- fmodel: equation / || /^end Prog$/ {on=0} on' "$TMP/$b.full.lean"
+              awk -v f="$fname" '/^end Prog$/ {exit} /^-- fmodel: equation / {if (mine) exit; on=1; if ($0 == "-- fmodel: equation " f) mine=1} on {print}' "$TMP/$b.full.lean"
               echo "end Prog"; } > "$TMP/$b.eq.lean"
             e0=$(date +%s%N)
             if check_thm "$TMP/$b.eq.lean" "Prog.model_${fname}_eq"; then
@@ -102,7 +104,7 @@ for f in "${files[@]}"; do
                     operator) re='F\.op2 \.\(add\|sub\|mul\|lt\|le\|gt\|ge\|eq\|ne\)'; to='F.op2 .bxor' ;;
                     constant) re=': Nat := \([0-9][0-9]*\)$'; to=': Nat := (\1 + 1)' ;;
                     branch)   re=' ≠ 0 then$'; to=' = 0 then' ;;
-                    loop)     re='for _ in \[0:[0-9]*\] do$'; to='for _ in [0:1] do' ;;
+                    loop)     re='F\.loopM \([^ ]*\) 18446744073709551616'; to='F.loopM \1 1' ;;
                 esac
                 line="$(grep -n "$re" "$TMP/$b.lean" | sed -n "${n}p" | cut -d: -f1)"
                 [ -n "$line" ] || break
@@ -121,7 +123,7 @@ for f in "${files[@]}"; do
 done
 
 echo "fmodel: $proved proved, $unsup not modelled (by reason below), $refused refused by the kernel"
-echo "equations for every argument (loop-free functions): $eq_ok proved, $eq_no not proved"
+echo "equations for every argument (functions besides main; one with loops through F.loop_agree): $eq_ok proved, $eq_no not proved"
 for kind in operator constant branch loop; do
     grep -qx "$kind" "$TMP/kinds" || { mut_missed=$((mut_missed + 1)); echo "  SELFTEST: no mutant of kind $kind was refused anywhere"; }
 done
