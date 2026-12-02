@@ -32384,13 +32384,32 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         // the handle where the caller keeps it, AGORA-978)
         : i rp ( tp_at t 4 0 )
         : b into_env & != rp 0 ( ee_is_cap ( ep_first rp ) )
-        ? & & == ( tp_at t 4 1 ) k & == ( tp_at t 4 2 ) 0 == ( tp_at t 4 3 ) LK_HANDLE ! into_env { ^ T } {}
+        // (…nor the handle that comes with a view of the whole argument at
+        // the same place in the result: a view of a parameter carries the
+        // parameter's own loans along, its handle of itself among them -
+        // the view's base, nothing kept; `proto_reader`'s reader over the
+        // bytes handed it)
+        ? & & & == ( tp_at t 4 1 ) k & == ( tp_at t 4 2 ) 0 == ( tp_at t 4 3 ) LK_HANDLE ! into_env ! ( __sm_rholds_view sm rp k ) { ^ T } {}
         = e + e 1
     }
     = e 0
     ~ < e ( sm_n sm SM_STORES ) {
         : i t ( sm_at sm SM_STORES e )
-        ? & & == ( tp_at t 5 2 ) k == ( tp_at t 5 3 ) 0 | == ( tp_at t 5 4 ) SK_VALUE == ( tp_at t 5 4 ) LK_HANDLE { ^ T } {}
+        // (its value stored: a handle of it stored into another argument
+        // is a share of what the caller keeps - `= . a router r` into an
+        // Rc's payload -, nothing handed over)
+        ? & & == ( tp_at t 5 2 ) k == ( tp_at t 5 3 ) 0 == ( tp_at t 5 4 ) SK_VALUE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// Does the result hold, at `where`, a view of the whole argument `k`?
+@ __sm_rholds_view i sm i where i k → b {
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_RHOLDS ) {
+        : i t ( sm_at sm SM_RHOLDS e )
+        ? & & & == ( tp_at t 4 0 ) where == ( tp_at t 4 1 ) k == ( tp_at t 4 2 ) 0 == ( tp_at t 4 3 ) LK_VIEW { ^ T } {}
         = e + e 1
     }
     ^ F
@@ -97460,6 +97479,7 @@ unsafe @ bck_scalar_lty s t → b {
         ? == 0 ( nurl_str_len sinks ) { = sinks ( nurl_sym_get g_fn_sink generic ) } {}
         : ~ s keeps ( nurl_sym_get g_fn_keeps callee )
         ? == 0 ( nurl_str_len keeps ) { = keeps ( nurl_sym_get g_fn_keeps generic ) } {}
+        ? != 0 g_s3_on { ( nurl_print ( nurl_str_cat4 `; sink ` flag ( nurl_str_cat3 ` ` callee ` ` ) ( nurl_str_cat index `\n` ) ) ) } {}
         ( nurl_print flag ) ( nurl_print ` = private constant i1 ` )
         : s __ea ? != 0 g_eng_ans ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#` flag ) ) ``
         ( nurl_print ? != 0 ( nurl_str_len __ea ) ? ( seq __ea `1` ) `true` `false` ? | ( str_contains_word sinks index ) ( str_contains_word keeps index ) `true` `false` ) ( nurl_print `\n` )
@@ -97485,6 +97505,7 @@ unsafe @ bck_scalar_lty s t → b {
         ? == 0 ( nurl_str_len ohk ) { = ohk ( nurl_sym_get g_fn_ohandkeeps generic ) } {}
         // (…and one kept in memory managed by hand that takes it over:
         // __param_consumed.)
+        ? != 0 g_s3_on { ( nurl_print ( nurl_str_cat4 `; consume ` number ( nurl_str_cat3 ` ` callee ` ` ) ( nurl_str_cat index `\n` ) ) ) } {}
         ( nurl_print `@.__nurl_consume.` ) ( nurl_print number ) ( nurl_print ` = private constant i1 ` )
         : b __cv | ( str_contains_word sinks index ) & ( str_contains_word keeps index ) | | ( str_contains_word st index ) ! ( str_contains_word hk index ) ( str_contains_word ohk index )
         : s __ea ? != 0 g_eng_ans ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#` number ) ) ``
