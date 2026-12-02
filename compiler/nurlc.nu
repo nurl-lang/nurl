@@ -32211,6 +32211,21 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
     ^ F
 }
 
+// Does the callee store argument `k`'s value (or its handle) into another
+// argument?
+@ s3_stores_value i sm i k → b {
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_STORES ) {
+        : i t ( sm_at sm SM_STORES e )
+        // (…or what it holds, stored where the callee takes it over: the
+        // engine says a value moved into a container as consumed and held
+        // there)
+        ? & & & == ( tp_at t 5 2 ) k == ( tp_at t 5 3 ) 0 != ( tp_at t 5 0 ) k | | == ( tp_at t 5 4 ) SK_VALUE == ( tp_at t 5 4 ) LK_HANDLE & == ( tp_at t 5 4 ) LK_HELD ( sm_has sm SM_CONSUMES k ) { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
 // …and the engine's: argument `index` is in the callee's SM_CONSUMES.
 @ s3_compare_args → v {
     : ~ s rest ( nurl_sym_get g_pending_impl `s3args` )
@@ -32232,7 +32247,8 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
             : i k + ( nurl_str_to_int index ) ? >= f 0 ( ef_ncap f ) 0
             // (the engine says a kept argument by where it is stored, the
             // walk by `keeps`: either is codegen's "handed over")
-            : b ec | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k )
+            // (`store`: the argument's value stored into another argument)
+            : b ec ? ( seq kind `store` ) ( s3_stores_value sm k ) | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k )
             ? != ec ( seq wv `1` ) {
                 = bad + bad 1
                 ? ( seq wv `1` ) { = wt + wt 1 } {}
@@ -97243,6 +97259,7 @@ unsafe @ bck_scalar_lty s t → b {
         ? == 0 ( nurl_str_len st ) { = st ( nurl_sym_get g_fn_stores generic ) } {}
         ( nurl_print `@.__nurl_store.` ) ( nurl_print number ) ( nurl_print ` = private constant i1 ` )
         ( nurl_print ? ( str_contains_word st index ) `true` `false` ) ( nurl_print `\n` )
+        ? != 0 g_s3_on { ( s3_note `store` callee generic index ( str_contains_word st index ) ) } {}
         ? ( str_contains_word st index ) { ( __nc_store_check number ) } {}
     }
     : s sinkflags ( nurl_sym_get g_pending_impl `sinkflags` )
