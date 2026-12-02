@@ -1138,6 +1138,9 @@ clbad() {  # clbad <name> <awk program on __nurl_clone_Pair2's lines>
 clbad a_clone_that_keeps_an_owning_field_shared 'if ($0 ~ /%d[345] = /) next; if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %d2"; next } print'
 clbad a_clone_of_a_field_through_a_function_not_known_fresh 'if ($0 ~ /%d4 = call %String @__nurl_clone_String/) sub(/@__nurl_clone_String/, "@nurl_string_alias"); print'
 clbad an_identity_clone 'if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %v"; next } print'
+# A fresh clone made and not handed back: it leaks (the walk gives an unused
+# call result no slot). Refused
+clbad a_clone_that_leaks_an_extra_clone_of_a_field 'if ($0 ~ /^  ret %Pair2 /) print "  %dx = call %String @__nurl_clone_String(%String %d0)"; print'
 # A helper that hands the whole value to a clone proved fresh, and returns
 # that (`dup` made to call it): validated. Handed to the identity instead:
 # refused
@@ -1166,6 +1169,17 @@ for cv in pass fwd; do
     echo "ok: a_clone_handed_on_whole_from_$cv refused"
   else echo "FAIL: a_clone_handed_on_whole_from_$cv not refused"; fail=1; fi
 done
+# ... or cloned whole twice, only the second handed back: the first leaks
+awk '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
+      print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"
+      print "  %d0 = call %Pair2 @__nurl_clone_Pair2(%Pair2 %v)"; print "  %d1 = call %Pair2 @__nurl_clone_Pair2(%Pair2 %v)"
+      print "  ret %Pair2 %d1"; print "}"; m = 1 }
+    if (m && $0 ~ /call %Pair2 @__nurl_clone_Pair2\(/ && $0 !~ /%d[01] = /) sub(/@__nurl_clone_Pair2\(/, "@__nurl_clone_Pair2_via(")
+    print; if (m && /^}/) m = 0 }' "$TMP/cl.ll" > "$TMP/cl_via_twice.ll"
+grep -q 'call %Pair2 @__nurl_clone_Pair2_via(' "$TMP/cl_via_twice.ll" || { echo "FAIL: cl_via_twice's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/cl_via_twice.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_handed_on_whole_cloned_twice refused"
+else echo "FAIL: a_clone_handed_on_whole_cloned_twice not refused"; fail=1; fi
 # ... or to one that lends it back on some calls (`maybe`, `retdyn=1`)
 awk '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
       print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"

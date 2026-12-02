@@ -5207,6 +5207,10 @@ $ `tv_core.nu`
     // (the results of a fresh clone of the whole value: a map of their own,
     // since a field's index may be 0 and ll_map_has reads only >= 0)
     : ( HashMap String i ) whole ( map_new [String i] )
+    // (every fresh result made, and how often it reaches the value handed
+    // back: each must, exactly once, or it leaks or is owned twice)
+    : ( Vec String ) made ( vec_new [String] )
+    : ( HashMap String i ) uses ( map_new [String i] )
     // (a size `ptrtoint (getelementptr T, T* null, i32 1)`: the value -> T)
     : ( HashMap String i ) szn ( map_new [String i] )
     : ( Vec String ) szt ( vec_new [String] )
@@ -5228,9 +5232,15 @@ $ `tv_core.nu`
         ? ( string_starts_with rhs `ret ` ) {
             : String rv ( ll_last_word ( string_data rhs ) )
             ? ( ll_map_has whole ( string_data rv ) ) {
-                ^ & == 0 ( vec_len [i] done ) ( nc_is cur ( string_data v ) )
+                // (the one fresh result made is the one handed back)
+                ^ & & == 0 ( vec_len [i] done ) ( nc_is cur ( string_data v ) ) == 1 ( vec_len [String] made )
             } {}
             ? | ! ( nc_is cur ( string_data rv ) ) == 0 ( vec_len [i] done ) { ^ F } {}
+            : ~ i mi 0
+            ~ < mi ( vec_len [String] made ) {
+                ? != 1 ( ll_map_get uses ( string_data ( vec_at [String] made mi ) ) ) { ^ F } {}
+                = mi + mi 1
+            }
             : i nfl ( vec_len [String] flds )
             ? == 0 nfl {
                 // (a leaf, `{ i8* }` read through its one field)
@@ -5288,6 +5298,8 @@ $ `tv_core.nu`
                     : i ix ( _tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
                     ? | | ! ( nc_is b0 ( string_data cur ) ) < ix 0 ( tv_vec_has_i done ix ) { ^ F } {}
                     ? | ! ( ll_map_has frs ( string_data nv ) ) != ix ( ll_map_get frs ( string_data nv ) ) { ^ F } {}
+                    ? > ( ll_map_get uses ( string_data nv ) ) 0 { ^ F } {}
+                    ( ll_map_set uses ( string_data nv ) 1 )
                     ( vec_push [i] done ix )
                     = cur ( string_clone lhs )
                 } {
@@ -5341,9 +5353,12 @@ $ `tv_core.nu`
                             // (the whole value handed to a fresh clone of it)
                             ? | ! ( nc_is cur ( string_data v ) ) > ( vec_len [i] done ) 0 { ^ F } {}
                             ( ll_map_set whole ( string_data lhs ) 1 )
+                            ( vec_push [String] made ( string_clone lhs ) )
                         } {
                             ? ! ( ll_map_has ext ( string_data a0 ) ) { ^ F } {}
                             ( ll_map_set frs ( string_data lhs ) ( ll_map_get ext ( string_data a0 ) ) )
+                            ( vec_push [String] made ( string_clone lhs ) )
+                            ( ll_map_set uses ( string_data lhs ) 0 )
                         }
                     } { ^ F }
                 }
