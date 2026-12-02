@@ -2930,7 +2930,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
     · rename_i hio
       subst hio
       obtain ⟨t0, s0⟩ := ih (ξ := .none) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) hs (fun v hv => hD v (by simp [Stmt.vars, hv])) h
-      exact ⟨.frozen t0 (fun v hv => hv) (fun _ h => by cases h), s0⟩
+      exact ⟨.frozen t0 (fun v hv => hv) (fun _ h => by cases h) (fun _ h => by cases h), s0⟩
     · cases h
   | panic =>
     intro ξ T F TΔ hck hs hD h

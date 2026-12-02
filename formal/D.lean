@@ -11,6 +11,7 @@ public import D.Control
 public import D.CallFrame
 public import D.OwnFrame
 public import D.OwnStep
+public import D.RecoverFrame
 
 @[expose] public section
 
@@ -129,5 +130,8 @@ public import D.OwnStep
   the caller's D frame, a `sink` and an `off` of each `sink` argument (`D.Tie.letcall_frame`).
   An owned result's move to the caller's binding is a fresh D block for it (a borrowed
   one, `fn.resOwn = false`, is copied and owns nothing) (`D.Tie.frameRel_new_owner`,
-  through `D.Tie.frameRel_mk`). The composition of a whole call, from these pieces, is still to
-  come. -/
+  through `D.Tie.frameRel_mk`). A frozen node's typing lends none of its `inout`
+  arguments (`A2.CallA.inout_notF`), and a `recover` frame's body lends every older slot but
+  its result, so no frozen node inside a `recover` frame records a slot of the frame's caller
+  (`D.Tie.catchR_frozen_io`, `D/RecoverFrame.lean`): a caught panic abandons none that holds
+  one. The composition of a whole call, from these pieces, is still to come. -/

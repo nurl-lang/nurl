@@ -3286,7 +3286,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
         obtain ⟨E', hE', hro'⟩ := h.post_root hΓe' (by rw [clean_mode]; exact hro)
         exact ⟨E', by simp only [setE, upd_ne _ _ hnx]; exact hE', hro'⟩)
     have hT := StmtT.scope (P := P) ⟨callX fn, h.canon_x _, by simp [callX, resMode_ne' fn]⟩ hxF
-      (StmtT.seq hk (StmtT.frozen (z := H0) (io := []) hrbT hHH (fun _ h => by cases h)) (hkT.weakenIn hW)) hpx
+      (StmtT.seq hk (StmtT.frozen (z := H0) (io := []) hrbT hHH (fun _ h => by cases h) (fun _ h => by cases h)) (hkT.weakenIn hW)) hpx
     -- where the call's scopes are
     have hbs := h.body_spine (m := envMem m env)
     have hcin : ∀ v ∈ (callIn fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x).spine, m.nv < v := by

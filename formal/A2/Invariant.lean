@@ -2562,6 +2562,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- frozen node's own typing
       StmtT P .none Γ (F ++ z') s Δ → (∀ v ∈ z', v ∈ z) →
       (∀ v ∈ io, ∃ E, Δ v = some E ∧ E.mode.ownSlot = true ∧ E.live = true) →
+      -- and none of them is lent (`CallT`: an argument moved or changed is
+      -- not frozen), so no frozen node inside a `recover` frame, whose body
+      -- lends every older slot, records one of the frame's caller's slots
+      (∀ v ∈ io, v ∉ F) →
       StmtT P ξ Γ F (.frozen z io s) Δ
   | assign {Γ Γ1 : Ctx} {F : List Var} {x : Var} {r : Rhs} {Ex E : Entry} :
       Γ x = some Ex → x ∉ F →

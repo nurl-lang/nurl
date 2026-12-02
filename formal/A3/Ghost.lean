@@ -165,7 +165,7 @@ theorem StmtT.frozen_repl {P : Prog} {Γ : Ctx} {F : List Var} {z io : List Var}
     (hrep : ∀ {ξ' Γ' F' Δ'}, StmtT P ξ' Γ' F' s Δ' → StmtT P ξ' Γ' F' s' Δ') : StmtT P ξ Γ F (.frozen z io s') Δ := by
   generalize hs : Stmt.frozen z io s = s0 at ht
   induction ht with
-  | frozen hb hz hio _ => cases hs; exact .frozen (hrep hb) hz hio
+  | frozen hb hz hio hioF _ => cases hs; exact .frozen (hrep hb) hz hio hioF
   | sub hw _ hd ih => exact .sub hw (ih hs) hd
   | _ => cases hs
 
