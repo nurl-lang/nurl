@@ -1156,6 +1156,32 @@ clvia "$TMP/cl_via_id.ll" @__nurl_clone_Pair2_id identity
 if "$NURL_CERT" tv "$TMP/cl_via_id.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
   echo "ok: a_clone_handed_on_whole_from_the_identity refused"
 else echo "FAIL: a_clone_handed_on_whole_from_the_identity not refused"; fail=1; fi
+# A fresh result alone is no clone: the whole value handed to a function
+# that takes it as a `sink` and hands it back (`pass`), or lends it back
+# (`fwd`), whose summaries call their results fresh: refused
+for cv in pass fwd; do
+  clvia "$TMP/cl_via_$cv.ll" "@__nurl_fn.$cv"
+  grep -q "call %Pair2 @__nurl_fn.$cv(%Pair2 %v)" "$TMP/cl_via_$cv.ll" || { echo "FAIL: cl_via_$cv's edit did not apply"; fail=1; }
+  if "$NURL_CERT" tv "$TMP/cl_via_$cv.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+    echo "ok: a_clone_handed_on_whole_from_$cv refused"
+  else echo "FAIL: a_clone_handed_on_whole_from_$cv not refused"; fail=1; fi
+done
+# A Vec of Strings: the buffer cloned by `nurl_vec_clone`, each String by
+# the element cloner, both bodies read: validated. No element cloner (the
+# Strings shared), or a cloner that stores the element back uncloned:
+# refused
+"$NURLC" "$D/vec_of_strings_cloned_and_returned.nu" > "$TMP/vs.ll" || exit 1
+"$NURLC" --emit-core "$D/vec_of_strings_cloned_and_returned.nu" > "$TMP/vs.core" || exit 1
+vok __nurl_fn.dup "$TMP/vs.ll" --sums "$TMP/vs.core" --fn __nurl_fn.dup || { echo "FAIL: a Vec of Strings cloned and returned does not validate"; fail=1; }
+vsbad() {  # vsbad <name> <sed program>
+  sed "$2" "$TMP/vs.ll" > "$TMP/vs_$1.ll"
+  cmp -s "$TMP/vs.ll" "$TMP/vs_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  if "$NURL_CERT" tv "$TMP/vs_$1.ll" --sums "$TMP/vs.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+    echo "ok: $1 refused"
+  else echo "FAIL: $1 not refused"; fail=1; fi
+}
+vsbad a_vec_of_strings_cloned_with_no_element_cloner 's/@nurl_vec_clone(i8\* \(%[a-z0-9]*\), ptr @__nurl_cloneptr_String,/@nurl_vec_clone(i8* \1, ptr null,/'
+vsbad an_element_cloner_that_stores_the_element_back 's/^  store %String %c, %String\* %t$/  store %String %v, %String* %t/'
 # A field of a vector type, which holds no pointer, left as it came beside
 # an owner cloned: the parser keeps its type without spaces (`<4xi64>`), and
 # the proof reads it so. The clone-if wrapper returning the clone: validated

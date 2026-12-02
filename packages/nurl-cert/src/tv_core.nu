@@ -68,6 +68,10 @@ $ `llvm_ir.nu`
     // result lends one is here: none where it is owned or lent per call
     // (`retdyn=1`)
     ( HashMap String i ) lend_of
+    // (AGORA-1110) the clone helpers proved from their bodies
+    // (tv_clone_fresh_scan): each hands back a fresh clone of its argument,
+    // which it only borrows
+    ( HashMap String i ) clone_ok
 }
 
 @ tv_ctx_new → TvCtx {
@@ -88,6 +92,7 @@ $ `llvm_ir.nu`
         ( map_new [String i] )
         F
         ( vec_new [( Vec i )] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
     }
