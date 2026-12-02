@@ -3093,11 +3093,13 @@ $ `coreir.nu`
 // (AGORA-1105) Does variable `z` of function p hold a value it does not own:
 // a parameter it only borrows, or a binding whose `let` takes such a value
 // on by `use`, or binds the result of a call that lends an argument whole
-// (__lends_whole)? Followed through at most `d` `use`s. A binding that takes
-// an owner's value by `use` (a move) owns it: no.
+// (__lends_whole)? Followed through at most `d` `use`s; a longer chain is
+// undecided and answered yes, so the guard refuses rather than guesses. A
+// binding that takes an owner's value by `use` (a move) owns it: no.
 @ __holds_unowned TlMod m i p i z i d → b {
     ? == 0 ( __vkind m p z ) { ^ == 0 & ( __vflags m p z ) 6 } {}
-    ? <= d 0 { ^ F } {}
+    // (a chain longer than `d`: undecided, so not taken for an owner)
+    ? <= d 0 { ^ T } {}
     : i nl ( __nl m p )
     : ~ i l 0
     ~ < l nl {
@@ -4003,7 +4005,9 @@ $ `coreir.nu`
             : b own_dst | != 0 & ( __vflags_raw m p y ) 4096 & == 0 ( __vkind m p y ) != 0 & ( __vflags m p y ) 2
             // (a borrowed parameter itself is copied by the right-hand side,
             // `__rhs`; a binding that took one on is not)
-            : b view_src & != 0 ( __vkind m p z ) ( __holds_unowned m p z 8 )
+            // (a cursor given a value of its own, SPLIT: the rest of the list
+            // reads a fresh variable that owns it, `ren_k`)
+            : b view_src & & != 0 ( __vkind m p z ) ! ( __in . t ren_k z ) ( __holds_unowned m p z 8 )
             ? & & own_dst view_src | ( __eq zt `%String` ) ( __sw zt `%Vec__` ) {
                 ^ @ !b String { F ( __u m p `an owner given a value a binding holds without owning it, which nurlc copies` ) }
             } {}
@@ -4621,7 +4625,9 @@ $ `coreir.nu`
         // above): a borrow of the parameters it names, of the result's own
         // type, as nurlc's callers bind it (a view, never dropped)
         : s lk ( __sval m name `lkind` `` )
-        ? | == 0 ( nurl_str_len lk ) ! ( __shas m name `retlend` ) {
+        // (closure code: its interface's result is owned, and `lkind` counts
+        // the code's parameters, environment included or not: not translated)
+        ? | | == 0 ( nurl_str_len lk ) ! ( __shas m name `retlend` ) . t closure {
             ^ @ !v String { F ( __u m p ( string_data ( __f1 `a result aliasing parameter %` ( __sval m name `ret_alias` `` ) ) ) ) }
         } {}
         = . t res_own F
