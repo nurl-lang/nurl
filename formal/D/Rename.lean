@@ -10,7 +10,8 @@ public import D.Path
 The extractor numbers a function's slots in the order it meets them in the
 LLVM IR; A2 numbers its variables as the core IR does. The simulation
 relates a slot to the A2 variable of the same number (`D.Tie.FrameRel`), so a
-graph is read through a map from its slots to A2's variables, `φ`.
+graph is read through a map `φ` from its slots toward A2's variables (the
+emitter's claim; only `φ`'s injectivity is checked here).
 
 An injective `φ` changes nothing a run can tell: every operation of a path
 renamed by `φ` succeeds or fails exactly as the original does, and the run
@@ -337,7 +338,9 @@ theorem SlotMap.inj {sm : SlotMap} (h : Lowers sm = true) : SlotInj sm.φ := by
     exact Nat.add_left_cancel he
 
 /-- A checked graph read through a checked map: what `checkCFGs` proved of
-    the graph holds of it in A2's numbering. -/
+    the graph holds of the graph renamed by the map. (Only the map's
+    injectivity is checked; that a number below `nv` is the slot's A2
+    variable is the emitter's claim, not this theorem's.) -/
 theorem safe_lowers {sm : SlotMap} (hl : Lowers sm = true) {cfg : CFG}
     (hs : ∀ ops, PathIn cfg 0 ops → runJC ops JState.init = true)
     (hp : ∀ ops, PathPre cfg 0 ops → runJCPre ops JState.init = true) :
