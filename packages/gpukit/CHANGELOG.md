@@ -1,18 +1,6 @@
 # Changelog
 
-## [0.13.0] — 2026-12-02
-
-### Changed
-
-- **`LD16` / `LD32` read through a byte window.** A 1-D window into a
-  byte buffer (`WIN(w, q, off, len)`) now takes the word loads as its
-  buffer does: the aligned 2- / 4-byte word holding byte `i`, checked as
-  a window's `LD` is — byte `i` while its word lies inside the window,
-  else the window's first word, so the check folds away in a loop
-  bounded by `LEN` — and a window shorter than a word reads its buffer's
-  word at the window's offset. (0.12 refused them.) Memory safety is the
-  same: every word read is inside the buffer.
-## [0.12.0] — 2026-12-02
+## [0.11.15] — 2026-12-02
 
 ### Added
 
@@ -27,6 +15,23 @@
   outputs from the whole tiles), so a kernel that uses it runs, slowly,
   without a GPU. `tests/mmacheck.nu` checks both against a host product,
   exactly. nurllama's prefill GEMM is the first user.
+- `DP4A(a, b, c)`: the four signed byte products of two words added to
+  `c` (`dp4a.s32.s32` from sm_61, plain C below and on the CPU backend) —
+  pure, addresses nothing. nurllama's integer matvecs use it.
+
+### Changed
+
+- **`LD16` / `LD32` read through a byte window.** A 1-D window into a
+  byte buffer (`WIN(w, q, off, len)`) now takes the word loads as its
+  buffer does: the aligned 2- / 4-byte word holding byte `i`, checked as
+  a window's `LD` is — byte `i` while its word lies inside the window,
+  else the window's first word, so the check folds away in a loop
+  bounded by `LEN` — and a window shorter than a word reads its buffer's
+  word at the window's offset. (0.11.14 refused them.) Memory safety is
+  the same: every word read is inside the buffer.
+
+Everything here adds to the checked subset; a kernel 0.11.14 accepted is
+accepted unchanged, so a dependent on `^0.11` takes this release as is.
 
 ## [0.11.14] — 2026-11-11
 

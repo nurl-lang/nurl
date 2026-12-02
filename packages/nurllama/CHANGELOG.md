@@ -4,7 +4,7 @@ All notable changes to the `nurllama` package.
 
 ## [0.28.0] — 2026-12-02
 
-Requires gpukit 0.13.0.
+Requires gpukit 0.11.15, gpu 0.17.11, gguf 0.6.3 and hub 0.3.1.
 
 ### Added
 
