@@ -20012,15 +20012,24 @@ unsafe @ eng_byte s w i k → i {
                         // second name of one). Any other binding of it is
                         // not the binding's to give
                         : b cbind & & & == ( fv_kind ov ) VK_LOCAL == ( pl_path op ) 0 | ( fx_has ov FX_CALL_BIND ) & ( fx_has ov FX_PAYLOAD ) & != ( sm_mode sm ck ) PM_SINK ( sm_keeps_arg sm ck ) | == ( sm_mode sm ck ) PM_SINK ( sm_keeps_arg sm ck )
-                        ? cbind {
-                            ? ( et_copyable ty ) { = copied ( sq_add copied ck ) } { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) ) }
-                        } {
-                            ? | != ( fv_kind ov ) VK_TEMP != ( pl_path op ) 0 {
-                                ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_fname name ) ` takes ` ( eng_pname op ) ) `, which is a borrow` ) ( eng_pname op ) ( eng_fname name ) )
+                        // (…not one a call lends on every run, handed to a
+                        // `sink` that releases it: it would release a copy on
+                        // every run, nothing of the caller's - the copy is
+                        // the author's to take, `( mem_dup b )`, as the walk
+                        // says, AGORA-1118)
+                        ? & & & & & cbind sinkmode ( fx_has ov FX_CALL_LENT_ONLY ) ! ( fx_has ov FX_CALL_MIXED ) ( sm_has sm SM_CONSUMES ck ) ! ( sm_keeps_arg sm ck ) {
+                            ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat3 ( eng_vname ov ) ` is a borrow, handed to ` ( nurl_str_cat ( eng_fname name ) ` as if it owned the value` ) ) ( eng_vname ov ) ( eng_fname name ) )
+                            = done T
+                        } {}
+                        ? done {} { ? cbind {
+                                ? ( et_copyable ty ) { = copied ( sq_add copied ck ) } { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) ) }
                             } {
-                                ? ! ( et_copyable ty ) { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) ) } {}
-                            }
-                        }
+                                ? | != ( fv_kind ov ) VK_TEMP != ( pl_path op ) 0 {
+                                    ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_fname name ) ` takes ` ( eng_pname op ) ) `, which is a borrow` ) ( eng_pname op ) ( eng_fname name ) )
+                                } {
+                                    ? ! ( et_copyable ty ) { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) ) } {}
+                                }
+                            } }
                     } {
                         // (a second name of a parameter the caller keeps, or a
                         // `: ~` cursor of a binding: a borrow, not this name's
