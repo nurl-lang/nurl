@@ -2637,7 +2637,7 @@ translator's own terms (`packages/nurl-cert/src/tolean.nu`): `P`, the A2
 term of the values IR, and `VP`, the same translation in its values mode,
 whose erasure is `P` by `rfl` (`vp_erase`, AGORA-1111: `F.VExpr` mirrors
 `A2.Expr` constructor for constructor, so a values term differs only at
-its value sites; a print is an event, `F.VStmt.outs`/`.texts`, that
+its value sites; a print is an event, `F.VStmt.outs`/`.texts`/`.outv`, that
 erases to the reads the call makes); then one readable `Model.<f>` per
 function (Lean `do` code over the operator table, a loop a bounded
 `for`), and `model_main_eq`, that `F.run` of `main` ends as `Model.main`
@@ -2654,11 +2654,17 @@ model's `F.M` keeps its output across a panic). Today it covers numbers,
 takes a depth, which its callers give as `2 ^ 64`), and the runtime's
 printers, structs of numbers (a Lean structure `Ty.«Name»` with the
 source's fields) and options of them (`Option`, matched by `isSome`; an
-enum's payload read by a match that lends it, `F.VRhs.getl`/`getr`);
+enum's payload read by a match that lends it, `F.VRhs.getl`/`getr`), and
+texts as the bytes they hold (`List Nat`): a literal, a join
+(`nurl_str_cat`, `cat3`, `cat4`), a copy (`string_from`), a length
+(`nurl_str_len`) and a print of a text a binding holds (`F.VRhs.text`,
+`F.VStmt.outv`; A2's fresh `Vec` of numbers may hold any bytes,
+`A2.NewEls`, and a literal holds its own, `Rhs.slit`, AGORA-1117);
 `examples/collatz.nu`, `fizzbuzz.nu`, `gcd.nu`, `digits.nu`,
-`recursion.nu` and `points.nu` among the proved programs, the others
-counted by reason. Not yet: a string's value (A2 abstracts a string's
-bytes, AGORA-1117), a struct that holds a `Vec`. A certificate bundle states it with `nurl-cert certify
+`recursion.nu`, `points.nu` and `greetings.nu` among the proved programs,
+the others counted by reason. Not yet: a text handed to a function (a
+view, `.view`), a text's bytes compared or searched, a struct that holds
+a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
 `pv_cert`, the verified checker's verdict on `P` (`C.certOK2B`), so M.safe
 and M.leak hold of the very program the model runs. Each function besides

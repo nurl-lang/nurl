@@ -18,7 +18,7 @@ clang -O2 -flto /tmp/fizzbuzz.ll stdlib/runtime.o -lm -lpthread -o /tmp/fizzbuzz
 /tmp/fizzbuzz
 ```
 
-## Catalogue (45 examples)
+## Catalogue (46 examples)
 
 Each example is tagged for where it can run:
 
@@ -52,6 +52,7 @@ Each example is tagged for where it can run:
 | [`digits.nu`](digits.nu) | Numbers by their decimal digits: reversed, summed, and which are palindromes. | playground |
 | [`points.nu`](points.nu) | Points on a grid: a struct read by field, an option returned and matched, a search. | playground |
 | [`recursion.nu`](recursion.nu) | Functions that call themselves: factorial, a digit sum, powers by squaring, Euclid's step count. | playground |
+| [`greetings.nu`](greetings.nu) | Text built from pieces: literals joined, measured and printed. | playground |
 | [`calculator.nu`](calculator.nu) | Recursive-descent expression evaluator with an AST. Demonstrates enums, pattern match, Option, `\` try-propagate, heap allocation. | playground |
 | [`dict_coder.nu`](dict_coder.nu) | Tiny dictionary-based text compressor + decompressor. Demonstrates `Vec[String]`, byte-level I/O. | playground |
 | [`enigma.nu`](enigma.nu) | NURL stress-test: a minimal Enigma-machine evaluator. Tagged "Human readability score: 0" — exercises pattern matching, multiple `Vec`s, bit-twiddling. | playground |

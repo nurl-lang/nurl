@@ -138,6 +138,8 @@ $ `tolean.nu`
         : String r ( string_from `(Option ` ) ( string_push_str r ( string_data it ) ) ( string_push_str r `)` )
         ^ r
     } {}
+    // (AGORA-1117: a string, raw or owned, is its bytes)
+    ? | != 0 ( nurl_str_eq ( string_data t ) `i8*` ) != 0 ( nurl_str_eq ( string_data t ) `%String` ) { ^ ( string_from `(List Nat)` ) } {}
     ? ( string_starts_with t `%Vec__` ) {
         : String el ( string_substr t 6 - n 6 )
         ? != 0 ( _ix_width ( string_data el ) ) { ^ ( string_from `(Array Nat)` ) } {}
@@ -299,6 +301,42 @@ $ `tolean.nu`
     ^ 0
 }
 
+// The library's text operation a callee is (AGORA-1117): 1 a join
+// (nurl_str_cat, cat3, cat4), 2 nurl_str_len, 3 a copy (string_from,
+// nurl_strdup); 0 none. They are the value layer's `VRhs.text` and
+// `VExpr.len` (`F.VRhs.eval_sound`), read at the runtime's interface.
+@ __fm_strop s callee → i {
+    ? | | != 0 ( nurl_str_eq callee `nurl_str_cat` ) != 0 ( nurl_str_eq callee `nurl_str_cat3` ) != 0 ( nurl_str_eq callee `nurl_str_cat4` ) { ^ 1 } {}
+    ? != 0 ( nurl_str_eq callee `nurl_str_len` ) { ^ 2 } {}
+    ? | != 0 ( nurl_str_eq callee `string_from` ) != 0 ( nurl_str_eq callee `nurl_strdup` ) { ^ 3 } {}
+    ^ 0
+}
+
+// The bytes of statement k's literal operand j (its values word
+// `@j=x<hex>`), as a Lean list, or a refusal.
+@ __fm_litop CoreFn fn i k i j → !String String {
+    : String pre ( string_from `@` ) ( string_push_int pre j ) ( string_push_str pre `=` )
+    : ~ i q 0
+    ~ < q ( core_nvwords fn k ) {
+        : String vw ( string_from ( core_vword fn k q ) )
+        ? ( string_starts_with vw ( string_data pre ) ) {
+            : String hx ( string_substr vw ( string_len pre ) - ( string_len vw ) ( string_len pre ) )
+            ^ ( __fm_bytes ( string_data hx ) )
+        } {}
+        = q + q 1
+    }
+    ^ @ !String String { F ( string_from `a literal whose bytes the values IR does not carry` ) }
+}
+
+// The model's term of text operand j of call statement k (word 5 + j): a
+// literal's bytes or the string a variable holds.
+@ __fm_textop CoreFn fn i k i j → !String String {
+    : s op ( _ix_w fn k + 5 j )
+    ? != 0 ( nurl_str_eq op `c` ) { ^ ( __fm_litop fn k j ) } {}
+    ? ( string_contains ( string_from op ) `/` ) { ^ @ !String String { F ( string_from `a field's text as a piece` ) } } {}
+    ^ @ !String String { T ( string_from op ) }
+}
+
 // Is operand `w` a variable of a `Vec` of numbers?
 @ __fm_isvecv CoreFn fn s w → b {
     : i p ( __fm_pos fn w )
@@ -381,7 +419,18 @@ $ `tolean.nu`
             ^ @ !String String { T r }
         } {}
         = num ( __fm_strint fn x )
-        ? == 0 ( nurl_str_len num ) { ^ @ !String String { F ( string_from `a text printed that is no literal and no number's` ) } } {}
+        ? == 0 ( nurl_str_len num ) {
+            // (AGORA-1117: a string a binding holds: its bytes)
+            : i px ( __fm_pos fn x )
+            : String xt ( string_from ? < px 0 `` ( __fm_postype fn px ) )
+            ? | != 0 ( nurl_str_eq ( string_data xt ) `i8*` ) != 0 ( nurl_str_eq ( string_data xt ) `%String` ) {
+                : String r ( string_from `F.printText (` ) ( string_push_str r x )
+                ? nl { ( string_push_str r ` ++ [10]` ) } {}
+                ( string_push_str r `)` )
+                ^ @ !String String { T r }
+            } {}
+            ^ @ !String String { F ( string_from `a text printed that is no literal and no number's` ) }
+        } {}
     } {}
     : i p ( __fm_pos fn num )
     ? < p 0 { ^ @ !String String { F ( __fm_err `an operand that is no variable: ` num ) } } {}
@@ -620,6 +669,42 @@ $ `tolean.nu`
             = k + k 1
             continue
         } {}
+        ? & ( _ix_is fn k 0 `let` ) & ( _ix_is fn k 2 `call` ) != 0 ( __fm_strop ( _ix_w fn k 3 ) ) {
+            // (AGORA-1117: a text the runtime makes, or a text's length)
+            : i so ( __fm_strop ( _ix_w fn k 3 ) )
+            : i na ?? ( _ix_num ( _ix_w fn k 4 ) 0 ) { T x → x F _ → 0 }
+            ( __fm_ind out n ) ( string_push_str out `let mut v` ) ( string_push_str out ( _ix_w fn k 1 ) )
+            ? == so 2 {
+                : String a0 \ ( __fm_textop fn k 0 )
+                ( string_push_str out ` : Nat := (` ) ( string_push_str out ( string_data a0 ) ) ( string_push_str out `).length` )
+            } {
+                ( string_push_str out ` : List Nat := ` )
+                : ~ i q 0
+                ~ < q na {
+                    : String aq \ ( __fm_textop fn k q )
+                    ? > q 0 { ( string_push_str out ` ++ ` ) } {}
+                    ( string_push_str out ( string_data aq ) )
+                    = q + q 1
+                }
+                ? == na 0 { ( string_push_str out `[]` ) } {}
+            }
+            ( string_push_str out `\n` )
+            = lines + lines 1
+            = k + k 1
+            continue
+        } {}
+        ? & & ( _ix_is fn k 0 `let` ) ( _ix_is fn k 2 `use` ) ( _ix_is fn k 3 `c` ) {
+            // (AGORA-1117: a literal bound as a text: its bytes)
+            : String dv ( string_from `v` ) ( string_push_str dv ( _ix_w fn k 1 ) )
+            : String pt ( __fm_placety fn ( string_data dv ) cx )
+            ? ! | != 0 ( nurl_str_eq ( string_data pt ) `i8*` ) != 0 ( nurl_str_eq ( string_data pt ) `%String` ) { ^ @ !i String { F ( string_from `a constant bound by use that is no text` ) } } {}
+            : String bs \ ( __fm_litop fn k 0 )
+            ( __fm_ind out n ) ( string_push_str out `let mut v` ) ( string_push_str out ( _ix_w fn k 1 ) )
+            ( string_push_str out ` : List Nat := ` ) ( string_push_str out ( string_data bs ) ) ( string_push_str out `\n` )
+            = lines + lines 1
+            = k + k 1
+            continue
+        } {}
         ? != 0 ( nurl_str_eq w `let` ) {
             : i vo ? ( _ix_is fn k 2 `call` ) ( __fm_vecop ( _ix_w fn k 3 ) ) 0
             ( __fm_ind out n ) ( string_push_str out `let mut v` ) ( string_push_str out ( _ix_w fn k 1 ) )
@@ -802,7 +887,7 @@ $ `tolean.nu`
     : ( Vec String ) out ( vec_new [String] )
     : ~ i k 0
     ~ < k ( _ix_nst fn ) {
-        ? ( _ix_is fn k 0 `let` ) { ? & ( _ix_is fn k 2 `call` ) == 0 ( __fm_vecop ( _ix_w fn k 3 ) ) { ( vec_push [String] out ( string_from ( _ix_w fn k 3 ) ) ) } {} } {}
+        ? ( _ix_is fn k 0 `let` ) { ? & & ( _ix_is fn k 2 `call` ) == 0 ( __fm_vecop ( _ix_w fn k 3 ) ) == 0 ( __fm_strop ( _ix_w fn k 3 ) ) { ( vec_push [String] out ( string_from ( _ix_w fn k 3 ) ) ) } {} } {}
         ? ( _ix_is fn k 0 `eval` ) { ? & & ( _ix_is fn k 1 `call` ) == 0 ( __fm_vecop ( _ix_w fn k 2 ) ) == 0 ( __fm_printop ( _ix_w fn k 2 ) ) { ( vec_push [String] out ( string_from ( _ix_w fn k 2 ) ) ) } {} } {}
         = k + k 1
     }
@@ -915,7 +1000,7 @@ $ `tolean.nu`
 // The fixed simp set of an equation: the evaluator, the model's helpers,
 // and the program's own definitions.
 @ __fm_simpset CoreIR ir ( Vec b ) reach b fns → String {
-    : String r ( string_from `Nat.mod_lt, F.runO, F.run, VP, F.M.go, F.op2, F.op1, F.retO, F.emit, F.printInt, F.printText, F.vget, F.vlast, callStmtV, wrapParamsV, VStmt.rename, VRhs.rename, VExpr.rename, bindParams, lendSlot, callRen, Mem.set, upd, emptyMem, VRhs.eval, VExpr.eval, readInt, readNat, F.vecLen, F.sliceLen, BinOp.run, UnOp.run, closeScope, closeRbind, closeFrozen, closeBlock, dropAt, dropAlloc, Mem.remove, inoutArgs, VStmt.erase, VExpr.checks, BinOp.checked, F.ofBool, VExpr.ty, BinOp.resTy, UnOp.resTy, BinOp.isCmp, VRhs.checks, F.guard, F.Val.flat` )
+    : String r ( string_from `Nat.mod_lt, F.runO, F.run, VP, F.M.go, F.op2, F.op1, F.retO, F.emit, F.printInt, F.printText, F.vget, F.vlast, callStmtV, wrapParamsV, VStmt.rename, VRhs.rename, VExpr.rename, bindParams, lendSlot, callRen, Mem.set, upd, emptyMem, VRhs.eval, VExpr.eval, readInt, readNat, F.vecLen, F.sliceLen, BinOp.run, UnOp.run, closeScope, closeRbind, closeFrozen, closeBlock, dropAt, dropAlloc, Mem.remove, inoutArgs, VStmt.erase, VExpr.checks, BinOp.checked, F.ofBool, VExpr.ty, BinOp.resTy, UnOp.resTy, BinOp.isCmp, VRhs.checks, F.guard, F.Val.flat, textBytes, TPart.bytes, TPart.rename, intsOf, decBytes` )
     : ~ i k 0
     ~ < k ( vec_len [CoreFn] . ir fns ) {
         ? & fns ( vec_at [b] reach k ) {
@@ -1108,7 +1193,7 @@ $ `tolean.nu`
     ? != nl ( vec_len [String] bodies ) { ^ @ !String String { F ( string_from `the term's loops are not the IR's` ) } } {}
     : String ssl ( string_from ss )
     ( string_push_str ssl `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, Prod.exists, F.IterRel, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw` )
-    : String eqs ( string_from `F.runO.eq_1, F.runO.eq_2, F.runO.eq_3, F.runO.eq_4, F.runO.eq_5, F.runO.eq_6, F.runO.eq_7, F.runO.eq_8, F.runO.eq_9, F.runO.eq_11, F.runO.eq_12, F.runO.eq_13, F.runO.eq_14, F.runO.eq_15, F.runO.eq_16, F.runO.eq_17, F.runO.eq_18, F.runO.eq_19, F.runO.eq_20, ` )
+    : String eqs ( string_from `F.runO.eq_1, F.runO.eq_2, F.runO.eq_3, F.runO.eq_4, F.runO.eq_5, F.runO.eq_6, F.runO.eq_7, F.runO.eq_8, F.runO.eq_9, F.runO.eq_11, F.runO.eq_12, F.runO.eq_13, F.runO.eq_14, F.runO.eq_15, F.runO.eq_16, F.runO.eq_17, F.runO.eq_18, F.runO.eq_19, F.runO.eq_20, F.runO.eq_21, ` )
     : String ssf0 ( string_replace ( string_from ss ) `F.runO, ` ( string_data eqs ) )
     : String ssf ( string_from ( string_data ssf0 ) )
     ( string_push_str ssf `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw, F.Step.st, List.getElem?_cons_zero, List.getElem?_cons_succ` )

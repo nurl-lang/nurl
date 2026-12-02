@@ -1673,7 +1673,13 @@ $ `coreir.nu`
         ^ @ !String String { T ( string_from `.expr .any` ) }
     } {}
     ? & & ( __eq k `use` ) ( __eq w1 `c` ) & != dest ( __nil ) & ( __vhas m p dest ) ( __eq ( __vtyd m p dest `` ) `i8*` ) {
-        // a literal: its own copy of the text
+        // a literal: its own copy of the text (values, AGORA-1117: of its
+        // bytes; a literal whose bytes the IR does not carry is refused)
+        ? g_tl_vals {
+            : String bs ( __vbytes_at m p ? < r 0 - -1 r r 0 )
+            ? == 0 ( string_len bs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
+            ^ @ !String String { T ( __f1 `.text [.lit %]` ( string_data bs ) ) }
+        } {}
         ^ @ !String String { T ( string_from `.new .int` ) }
     } {}
     ? & ( __eq k `use` ) ( __has w1 `/` ) {
@@ -2813,6 +2819,64 @@ $ `coreir.nu`
     ^ ( string_new )
 }
 
+// AGORA-1117 (values): a text call's pieces, `F.TPart`s in order: a
+// literal operand's bytes, or the string a binding holds.
+@ __vtext_parts TlMod m inout TlSt t i r i off i n → !String String {
+    : i p . t p
+    : i rr ? < r 0 - -1 r r
+    : ~ String o ( string_new )
+    : ~ i j 0
+    ~ < j n {
+        : s op ( __rw m t r off + 3 j )
+        ? > j 0 { ( string_push_str o `, ` ) } {}
+        ? ( __eq op `c` ) {
+            : String bs ( __vbytes_at m p rr j )
+            ? == 0 ( string_len bs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
+            ( string_push_str o `.lit ` )
+            ( string_push_str o ( string_data bs ) )
+        } {
+            ? ( __has op `/` ) { ^ @ !String String { F ( __u m p `a field's text as a piece (values)` ) } } {}
+            : i y \ ( __pvar m t op )
+            ( string_push_str o `.str ` )
+            ( string_push_str o ( string_data ( __ns y ) ) )
+        }
+        = j + j 1
+    }
+    ^ @ !String String { T o }
+}
+
+// AGORA-1117: the bytes of statement r's literal operand k (its values
+// word `@k=x<hex>`), as a Lean list; "" when it has none.
+@ __vbytes_at TlMod m i p i r i k → String {
+    : ~ i q 0
+    : i nv ( __nvw m p r )
+    : String pre ( string_from `@` )
+    ( string_push_int pre k )
+    ( string_push_str pre `=x` )
+    ~ < q nv {
+        : s vw ( __vw m p r q )
+        ? ( __sw vw ( string_data pre ) ) {
+            : ( Slice u ) hx ( slice_of_str vw )
+            : i n ( slice_len [u] hx )
+            : i st ( string_len pre )
+            : String o ( string_from `[` )
+            : ~ i j st
+            ~ < + j 1 n {
+                : i hi ( __vhex ( slice_byte hx j ) )
+                : i lo ( __vhex ( slice_byte hx + j 1 ) )
+                ? | < hi 0 < lo 0 { ^ ( string_new ) } {}
+                ? > j st { ( string_push_str o `, ` ) } {}
+                ( string_push_int o + * hi 16 lo )
+                = j + j 2
+            }
+            ( string_push_str o `]` )
+            ^ o
+        } {}
+        = q + q 1
+    }
+    ^ ( string_new )
+}
+
 @ __vhex i c → i {
     ? & >= c 48 <= c 57 { ^ - c 48 } {}
     ? & >= c 97 <= c 102 { ^ - c 87 } {}
@@ -2899,10 +2963,20 @@ $ `coreir.nu`
             ? ( __isc op ) {
                 : String bs ( __vbytes m p r == vo 2 )
                 ? > ( string_len bs ) 0 { = ev ( __f1 `.texts %` ( string_data bs ) ) } {}
-            } { = ev ( __vnum m t ( __vstrint m t op ) ) }
+            } {
+                : s si ( __vstrint m t op )
+                ? & == 0 ( nurl_str_len si ) ( __vref op ) {
+                    // (AGORA-1117: a string a binding holds: its bytes)
+                    : i ky ( __pint_from op 1 )
+                    : s yty ( __vtyd m . t p ky `` )
+                    ? | ( __eq yty `i8*` ) ( __eq yty `%String` ) {
+                        = ev ( __f2 `.outv % %` ( string_data ( __ns ( __var t ky ) ) ) ? == vo 2 `true` `false` )
+                    } {}
+                } { = ev ( __vnum m t si ) }
+            }
         }
         ? == 0 ( string_len ev ) { ^ @ !String String { F ( __u m p `a print of no literal, number or number's digits` ) } } {}
-        ? ! ( __sw ( string_data ev ) `.texts` ) { = ev ( __f2 `.outs % %` ( string_data ev ) ? == vo 2 `true` `false` ) } {}
+        ? & ! ( __sw ( string_data ev ) `.texts` ) ! ( __sw ( string_data ev ) `.outv` ) { = ev ( __f2 `.outs % %` ( string_data ev ) ? == vo 2 `true` `false` ) } {}
         = g_tl_vals F
         : String inner \ ( __intrinsic_ m t r off rest x fpre )
         = g_tl_vals T
@@ -2932,6 +3006,11 @@ $ `coreir.nu`
         // a fresh string from the ones it reads: each read checked live
         = x ( __xf t x )
         : ~ String st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest )
+        ? g_tl_vals {
+            // (values, AGORA-1117: the text of its pieces, in order)
+            : String parts \ ( __vtext_parts m t r off n )
+            = st ( __f3 `(.letv % (.text [%]) %)` ( string_data ( __ns x ) ) ( string_data parts ) rest )
+        } {}
         : ~ i j 0
         ~ < j n {
             : s op ( __rw m t r off + 3 j )
@@ -2984,9 +3063,10 @@ $ `coreir.nu`
     ? & ( __eq f `nurl_str_int` ) == n 1 {
         // a number's digits: a fresh string, the number read first
         = x ( __xf t x )
-        : String st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest )
-        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ ( __ok st ) } {}
+        ? & g_tl_vals ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { F ( __u m p `the digits of a constant (values)` ) } } {}
+        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ ( __ok ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest ) ) } {}
         : i y ( __fresh t )
+        : String st ( __f3 `(.letv % % %)` ( string_data ( __ns x ) ) ? g_tl_vals ( string_data ( __f1 `(.text [.num %])` ( string_data ( __ns y ) ) ) ) `(.new .int)` rest )
         : String o \ ( __operand0 m t ( __opw m t r off 3 n 0 ) )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) ( string_data st ) ) )
     } {}
@@ -2999,6 +3079,10 @@ $ `coreir.nu`
         // a fresh owned String (or raw text) copied from the text it reads
         = x ( __xf t x )
         : ~ String st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest )
+        ? g_tl_vals {
+            : String parts \ ( __vtext_parts m t r off n )
+            = st ( __f3 `(.letv % (.text [%]) %)` ( string_data ( __ns x ) ) ( string_data parts ) rest )
+        } {}
         ? ! ( __isc ( __opw m t r off 3 n 0 ) ) {
             : i tt ( __fresh t )
             : String e \ ( __read m t f ( __opw m t r off 3 n 0 ) fpre )

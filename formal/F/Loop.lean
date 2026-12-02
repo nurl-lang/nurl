@@ -104,7 +104,7 @@ theorem loopM_succ {σ ρ : Type} (body : σ → M (Step σ ρ)) (n : Nat) (s : 
   · cases r <;> simp <;> rfl
 
 /-- The loop's clause of `runO`, by its number: a generated proof unfolds
-    every other clause (`runO.eq_1` … `eq_9`, `eq_11` … `eq_20`) and leaves
+    every other clause (`runO.eq_1` … `eq_9`, `eq_11` … `eq_21`) and leaves
     the loop to `F.loop_agree`; if the clauses are reordered, this stops
     the build. -/
 theorem runO_loop (VP : VProg) (k : Nat) (m : Mem) (o : List Nat) (s : VStmt) :
@@ -150,6 +150,11 @@ theorem runO_mono (VP : VProg) : ∀ (k j : Nat) (m : Mem) (o : List Nat) (s : V
       · rename_i heq; rw [heq] at h; simp only at h; exact ih _ _ _ h
       · rfl
     | texts bs s => simp only [runO] at h ⊢; exact ih _ _ _ h
+    | outv y nl s =>
+      simp only [runO] at h ⊢
+      split
+      · rename_i heq; rw [heq] at h; simp only at h; exact ih _ _ _ h
+      · rfl
     | block s =>
       simp only [runO] at h ⊢
       rw [ih _ _ _ (closeBlock_ne_fuel h)]

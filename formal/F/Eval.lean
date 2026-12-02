@@ -85,6 +85,9 @@ inductive VStmt where
   -- `s`, the translation of the call's reads; they erase to `s`'s erasure
   | outs (e : VExpr) (nl : Bool) (s : VStmt)
   | texts (bs : List Nat) (s : VStmt)
+  -- AGORA-1117: the bytes of the string `y` holds (`nurl_print y`, a
+  -- newline after them for `…ln`), then `s`
+  | outv (y : Var) (nl : Bool) (s : VStmt)
 deriving DecidableEq, Repr
 
 /-- The point where a checked operator may panic, before the statement that
@@ -113,6 +116,7 @@ def VStmt.erase : VStmt → Stmt
   | .text _ => .skip
   | .outs _ _ s => s.erase
   | .texts _ s => s.erase
+  | .outv _ _ s => s.erase
 
 /-- Renaming a statement's variables, as A2's `Stmt.rename`. -/
 def VStmt.rename (ρ : Var → Var) : VStmt → VStmt
@@ -135,6 +139,7 @@ def VStmt.rename (ρ : Var → Var) : VStmt → VStmt
   | .text bs => .text bs
   | .outs e nl s => .outs (e.rename ρ) nl (s.rename ρ)
   | .texts bs s => .texts bs (s.rename ρ)
+  | .outv y nl s => .outv (ρ y) nl (s.rename ρ)
 
 theorem guard_rename (ρ : Var → Var) (c : Bool) (s : Stmt) :
     (guard c s).rename ρ = guard c (s.rename ρ) := by
@@ -166,6 +171,7 @@ theorem VStmt.erase_rename (ρ : Var → Var) : ∀ s : VStmt, (s.rename ρ).era
   | .text _ => rfl
   | .outs _ _ s => by simp [VStmt.rename, VStmt.erase, VStmt.erase_rename ρ s]
   | .texts _ s => by simp [VStmt.rename, VStmt.erase, VStmt.erase_rename ρ s]
+  | .outv _ _ s => by simp [VStmt.rename, VStmt.erase, VStmt.erase_rename ρ s]
 
 /-- A function of the value layer: A2's, with its body's values. -/
 structure VFn where
@@ -339,6 +345,10 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
     | some (.ok _) => run VP k m s
     | _ => .stuck
   | k + 1, m, .texts _ s => run VP k m s
+  | k + 1, m, .outv y _ s =>
+    match (TPart.str y).bytes m with
+    | some _ => run VP k m s
+    | none => .stuck
   | k + 1, m, .block s => closeBlock (run VP k m s)
   | k + 1, m, .loop s =>
     match run VP k m s with
@@ -725,6 +735,11 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m �
   | k + 1, m, .texts _ s, hb => by
     simp only [run, VStmt.erase]
     exact run_agree VP k m s hb
+  | k + 1, m, .outv y nl s, hb => by
+    simp only [run, VStmt.erase]
+    split
+    · exact run_agree VP k m s hb
+    · trivial
   | k + 1, m, .seq a b, hb => by
     have iha := run_agree VP k m a hb
     simp only [run, VStmt.erase]
