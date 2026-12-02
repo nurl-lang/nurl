@@ -174,6 +174,40 @@ else bad "exactly the 44 accepted certify programs in the subset have Elab.lean 
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
 else bad "every accepted certify program has Elab.lean: $(grep 'accepted (translator)' "$TMP/progs.txt" | tr '\n' ' ')"; fi
 
+echo "== 1c. a result lent back (AGORA-1105)"
+# A function whose owning result lends a parameter (`fwd`, `pick`): A2 types
+# its result as a borrow of the parameters, and the caller binds it as a
+# view. Outside C.Elab's subset (elabIR does not build a lent result yet),
+# so the term is the translator's: accepted with M.safe and M.leak proved;
+# its twin, the result read after its source went to a sink, refused.
+for f in packages/nurl-cert/tests/string_lent_back_by_a_forwarder.nu \
+         packages/nurl-cert/tests/string_lent_back_by_a_forwarder_read_after_its_source_moved_refused.nu; do
+    # (bundles of their own: part 3h counts the certify corpus's in progs/)
+    line="$(TMP="$TMP/lent" one "$f")"
+    case "$line" in ok*) ok "${line#ok }" ;; *) bad "${line#FAIL }" ;; esac
+done
+# A borrowed String given to an owner through twelve `use` bindings, longer
+# than __holds_unowned follows: nurlc copies, which A2 has no step for, so
+# the function is assumed with that reason, not written as an assignment of
+# the borrow (which the checker refused, a false refusal). The same for a
+# binding of an `inout` parameter given to another `inout` one: an `inout`
+# value is never moved out of, so the binding borrows it.
+for pr in "deep keep string_borrowed_far_down_a_chain_given_to_an_owner a borrow twelve uses down, given to an owner" \
+          "io put string_inout_binding_given_to_another_inout a binding of an inout parameter, given to another"; do
+    read -r dn fn base what <<< "$pr"
+    d="$TMP/lent/$dn"; mkdir -p "$d"; cp "packages/nurl-cert/tests/$base.nu" "$d/"
+    "$C" certify "$d/$base.nu" "${CA[@]}" > "$d/certify.out" 2>&1; rc=$?
+    if [ "$rc" = 0 ] && python3 - "$d/$base.cert/manifest.json" "$fn" <<'EOF'
+import json, sys
+fs = {f["name"]: f for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
+f = fs[sys.argv[2]]
+sys.exit(0 if f["status"] == "unsupported"
+         and f["reason"].endswith("an owner given a value a binding holds without owning it, which nurlc copies") else 1)
+EOF
+    then ok "$what: assumed, its reason named"
+    else bad "$what: expected assumed with its reason (certify rc $rc)"; fi
+done
+
 echo "== 1b. one Lean file, and the module way"
 # certify and verify check a bundle in one Lean file (Program.lean's
 # definitions in a section, then Claims.lean's and Elab.lean's bodies). The
