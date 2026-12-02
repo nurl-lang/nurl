@@ -93,6 +93,13 @@ def Val.simple : Val → Bool
   | .node _ _ _ es => es.all Val.flat
   | v => Val.flat v
 
+/-- AGORA-1117: a text's node holds numbers only, so every element is flat
+    (what `dropAlloc` asks of a `Vec` at its scope's end). -/
+theorem Val.all_flat_map_int (l : List Nat) : (l.map Val.int).all Val.flat = true := by
+  induction l with
+  | nil => rfl
+  | cons a l ih => simpa [Val.flat] using ih
+
 theorem Val.simple_of_flat {v : Val} (h : Val.flat v = true) : Val.simple v = true := by
   cases v <;> simp_all [Val.simple, Val.flat]
 
