@@ -310,7 +310,8 @@ $ `deps/openai/src/openai.nu`
     : ~ i count ( string_count text ( string_data old ) )
     ? & == count 0 & ( __crlf_only text ) ! ( string_contains old `\r` ) {
         = old ( string_replace old `\n` `\r\n` )
-        = new ( string_replace new `\n` `\r\n` )
+        // only bare LFs: a CRLF the replacement has already stays one
+        = new ( string_replace ( string_replace new `\r\n` `\n` ) `\n` `\r\n` )
         = count ( string_count text ( string_data old ) )
     } {}
     ? == count 0 { ^ ( tool_fail `old_string is not in the file: read the file again and copy the text exactly, whitespace included` ) } {}

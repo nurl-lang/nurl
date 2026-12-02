@@ -369,7 +369,8 @@ $ `stdlib/core/vec.nu`
 // Every entry of a paginated *_list call: each reply's `nextCursor` is
 // sent back as `cursor` for the next page, until a reply gives none. A
 // server that hands back the cursor it was sent, or pages past 10 000,
-// is answered with what came so far rather than asked for ever.
+// is not asked for ever: the call fails with McpStdioProtocol, since the
+// list it gave is not the whole one.
 @ __mcp_stdio_list McpStdioClient c s method s field → !( Vec Json ) McpStdioErr {
     : ( Vec Json ) all ( vec_new [Json] )
     : ~ String cursor ( string_new )
@@ -386,14 +387,15 @@ $ `stdlib/core/vec.nu`
                 ? ( mcp_stdio_response_is_error resp ) { ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioRpc } } } {}
                 ( __mcp_stdio_extract_into resp field all )
                 : String next ( __mcp_stdio_next_cursor resp )
-                ? | == ( string_len next ) 0 ( string_eq next cursor ) { ^ @ !( Vec Json ) McpStdioErr { T all } } {}
+                ? == ( string_len next ) 0 { ^ @ !( Vec Json ) McpStdioErr { T all } } {}
+                ? ( string_eq next cursor ) { ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioProtocol } } } {}
                 = cursor next
             }
             F e → { ^ @ !( Vec Json ) McpStdioErr { F e } }
         }
         = pages + pages 1
     }
-    ^ @ !( Vec Json ) McpStdioErr { T all }
+    ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioProtocol } }
 }
 
 @ mcp_stdio_tools_list McpStdioClient c → !( Vec Json ) McpStdioErr { ^ ( __mcp_stdio_list c `tools/list` `tools` ) }

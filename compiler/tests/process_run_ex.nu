@@ -83,8 +83,16 @@ $ `stdlib/ext/env.nu`
     // a root that exits 0 while what it started holds the output open:
     // the run is cut off, and ends as a killed one (137), not a success
     = t0 ( monotonic_ns )
-    ( show `root exited` ( process_run_ex `sh` ( sh_c `sleep 7 & exit 0` ) `` `` 300 ) )
+    // — and the background job is killed with the rest: it would write
+    // `alive2` a second later
+    ( show `root exited` ( process_run_ex `sh` ( sh_c `(sleep 1; echo x > alive2) & exit 0` ) `` ( string_data dir ) 300 ) )
     ( quick `root exited` t0 )
+    ( sleep_ms 1500 )
+    : String alive2 ( string_from ( string_data dir ) )
+    ( string_push_str alive2 `/alive2` )
+    ( nurl_print `the background job of the exited root survived=` )
+    ( nurl_print ? ( file_exists ( string_data alive2 ) ) `T` `F` )
+    ( nurl_print `\n` )
 
     // …and while its input is still being written: 1 MiB to a child that
     // never reads it, far more than a pipe holds

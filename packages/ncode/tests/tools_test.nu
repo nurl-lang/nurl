@@ -47,6 +47,11 @@ $ `../src/tools.nu`
     ( check fails `edit_file matches lines copied from a CRLF file` ! . c is_error )
     ( check fails `…and keeps its CRLF line ends` ( string_eq ( file `crlf.txt` ) ( string_from `one\r\ntwo\r\ngamma\r\n` ) ) )
 
+    // a replacement that already has CRLF keeps it, with no extra CR
+    : !v IoErr _c2 ( write_file `crlf2.txt` `alpha\r\nbeta\r\n` )
+    : ToolOut c2 ( run `edit_file` `{"path": "crlf2.txt", "old_string": "alpha\\nbeta", "new_string": "one\\r\\ntwo"}` )
+    ( check fails `edit_file keeps a replacement's own CRLF as it is` & ! . c2 is_error ( string_eq ( file `crlf2.txt` ) ( string_from `one\r\ntwo\r\n` ) ) )
+
     // mixed line ends: the exact text matches, and nothing is converted
     : !v IoErr _m ( write_file `mixed.txt` `alpha\nbeta\nlast\r\n` )
     : ToolOut mx ( run `edit_file` `{"path": "mixed.txt", "old_string": "alpha\\nbeta", "new_string": "a\\nb"}` )

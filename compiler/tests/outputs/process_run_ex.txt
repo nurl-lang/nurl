@@ -10,6 +10,7 @@ closed outputs exit=137 timed_out=T out=<>
 closed outputs returned in time=T
 root exited exit=137 timed_out=T out=<>
 root exited returned in time=T
+the background job of the exited root survived=F
 unread input exit=137 timed_out=T out=<>
 unread input returned in time=T
 fed in full=T
