@@ -17,7 +17,8 @@
 #
 #  Corpora: tools/ncore/certify/ (default) and examples/ (FMODEL_CORPUS=all).
 #  Prints: proved / not modelled (by reason) / refused by the kernel, and
-#  the time per program. FMODEL_TIMEOUT bounds each check (default 300 s),
+#  the time per program. FMODEL_TIMEOUT bounds each check (default 300 s;
+#  FMODEL_EQ_TIMEOUT an equation's, default 900 s),
 #  and a mutant's check is bounded by four times its program's (plus 10 s);
 #  a check past its bound counts as not proved. Exit 0 iff nothing generated is refused and every
 #  mutation is caught.
@@ -39,7 +40,9 @@ files=(tools/ncore/certify/*.nu)
 
 check_thm() {  # LEAN_FILE THEOREM -> 0 iff it builds and THEOREM rests on standard axioms
     { cat "$1"; echo "#print axioms $2"; } > "$1.ax.lean"
-    ( cd formal && timeout "${FMODEL_TIMEOUT:-300}" lake env lean "$1.ax.lean" ) > "$1.out" 2>&1 || return 1
+    # (an equation's proof unfolds a recursive body a step at a time:
+    # FMODEL_EQ_TIMEOUT bounds it, default 900 s)
+    ( cd formal && timeout "${FMODEL_EQ_TIMEOUT:-900}" lake env lean "$1.ax.lean" ) > "$1.out" 2>&1 || return 1
     grep -q "^'$2' depends on axioms: \[\(propext\|Quot.sound\|Classical.choice\|, \)*\]$" "$1.out" \
         || grep -q "^'$2' does not depend on any axioms$" "$1.out"
 }

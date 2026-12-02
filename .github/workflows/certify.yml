@@ -184,6 +184,9 @@ jobs:
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
           FMODEL_TIMEOUT: "120"
+          # (an equation for every argument is reported, not gated: CI bounds
+          # each as it bounds a program's check)
+          FMODEL_EQ_TIMEOUT: "120"
         shell: bash
         run: |
           (cd formal && lake build F)
