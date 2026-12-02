@@ -59,13 +59,23 @@ All are views into the reply: `""` / `0` when absent.
 
 ### Streaming
 
-```nurl
-: ~ OpenAIStream st ?? ( openai_chat_stream c req ) { T v → v F e → { … ^ 1 } }
+<!-- doctest-prelude
+$ `deps/openai/src/openai.nu`
+-->
+```nurl params="OpenAI c Json req"
+: ~ OpenAIStream st ?? ( openai_chat_stream c req ) {
+    T v → v
+    F e → {
+        ( nurl_print ( string_data ( openai_err_text e ) ) )
+        ^
+    }
+}
 ~ ( openai_stream_next st ) {
     ( nurl_print ( openai_stream_text st ) )      // this piece of the answer
 }
 ? ( openai_stream_failed st ) { ( nurl_print ( openai_stream_error st ) ) } {}
 : Json r ( openai_stream_reply st )               // the whole reply, assembled
+( nurl_print ( openai_content r ) )
 ```
 
 `openai_stream_thought` is the piece's reasoning. `openai_stream_reply`
