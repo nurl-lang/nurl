@@ -12814,11 +12814,13 @@ unsafe @ eng_keep_fn → v {
         = g_ef_calls ( wv_new ) = g_ef_cl ( wv_new ) = g_ef_cn ( wv_new )
     } {}
     : i f / ( wv_len g_ef ) EF_W
-    // (a trusted function whose body crosses the raw boundary is never
-    // read: the walk's answers stand for it, eng_select. Only what its
-    // summary is read with is kept - its parameters - not its statements)
+    // (a raw function's body is never read: its summary is derived from
+    // the walk's answers, eng_derived, and the engine checks no raw body
+    // (eng_check_module). Only what its summary is read with is kept - its
+    // parameters and the functions it calls - not its statements: most of
+    // the standard library, half the engine's memory)
     // (…unless the engine reads raw bodies itself, g_eng_rawwalk)
-    : b body | != 0 g_eng_rawwalk ! & != 0 & g_core_fflags 1 != 0 & g_core_fflags 6
+    : b body | != 0 g_eng_rawwalk == 0 & g_core_fflags 1
     : i code_n ? body g_core_code_n 0
     : i pl_n ? body g_core_pl_n 0
     // (its parameters and captures, counted once)
