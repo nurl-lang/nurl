@@ -13,4 +13,4 @@
   - a length (`nurl_str_len`), as `.length`;
   - a print of a text a binding holds: `F.VStmt.outv`, the bytes the binding holds, which erases to the call's reads. It is the last clause of `F.runO` (`eq_21`), so the clause numbers the generated proofs name do not move.
 
-  In the values mode, a text call is `F.VRhs.text`, and a literal or piece whose bytes the IR does not carry is refused by name. A function that takes a text (lent as a view) is not modelled yet. `examples/greetings.nu` is new.
+  In the values mode, a text call is `F.VRhs.text`, and a literal or piece whose bytes the IR does not carry is refused by name. A function that takes a text (lent as a view) is not modelled yet. `examples/greetings.nu` is new. Over the certify corpus and the examples, `tools/ncore/fmodel.sh` proves 17 programs (131 not modelled, by reason; 0 refused by the kernel), all 12 equations for every argument, and its selftest refuses 105 mutants of all four kinds.

@@ -2662,7 +2662,9 @@ texts as the bytes they hold (`List Nat`): a literal, a join
 `A2.NewEls`, and a literal holds its own, `Rhs.slit`, AGORA-1117);
 `examples/collatz.nu`, `fizzbuzz.nu`, `gcd.nu`, `digits.nu`,
 `recursion.nu`, `points.nu` and `greetings.nu` among the proved programs,
-the others counted by reason. Not yet: a text handed to a function (a
+the others counted by reason (the last full run: 17 programs proved, 131
+not modelled, 0 refused by the kernel; the selftest refused 105 mutants
+of all four kinds). Not yet: a text handed to a function (a
 view, `.view`), a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
@@ -2686,8 +2688,8 @@ function with a loop that holds a call, a loop or a return, for one that
 calls one without an equation, or for one whose parameters are texts,
 structs, options or `Vec`s; mutual recursion (no model). Over that corpus
 12 equations are proved, 0 not proved: `gcd`, `lcm`, `collatz`,
-`fizzbuzz`, `reverse`, `digit_sum`, `palindrome` (loops and calls, 15–65 s
-each), and the recursive `fact`, `dsum`, `fib`, `pow`, `steps` (70–380 s
+`fizzbuzz`, `reverse`, `digit_sum`, `palindrome` (loops and calls, 15–70 s
+each), and the recursive `fact`, `dsum`, `fib`, `pow`, `steps` (70–395 s
 each; a recursive body peels its fuel a step at a time). The harness bounds
 an equation at `FMODEL_EQ_TIMEOUT` seconds (900 by default). In CI it is
 120, so CI reports the recursive ones as not proved within that bound
