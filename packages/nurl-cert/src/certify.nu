@@ -698,7 +698,7 @@ open A2 C
         }
         = k + k 1
     }
-    : String dl ? & ! has_mis > n_ok 0 ( tv_emit_drops_lean res != 0 ( nurl_str_eq prof `fast` ) ) ( string_new )
+    : String dl ? & ! has_mis > n_ok 0 ( tv_emit_drops_lean res ( tv_slot_maps res lm core_text ) != 0 ( nurl_str_eq prof `fast` ) ) ( string_new )
     ^ @ DropsExtract { has_mis mis_why n_ok n_un dl fn_st fn_why }
 }
 
@@ -1434,6 +1434,9 @@ open A2 C
     // (Lean's run sets its toolchain in the environment, `cert_lean_env`).
     : ( Vec String ) a2 ( vec_new [String] )
     ( vec_push [String] a2 ( string_from `--unsafe-report` ) )
+    // (AGORA-1100) each binding's slot named in a comment, for the slot map
+    // Drops.lean states the graphs in (`tv_slot_maps`); the code is the same
+    ( vec_push [String] a2 ( string_from `--slot-names` ) )
     ? > ( string_len tsw ) 0 { ( vec_push [String] a2 ( string_clone tsw ) ) } {}
     : String tag2 ( rand_hex_str 16 )
     : String tag2_arg ( string_from `--list-sources=` )

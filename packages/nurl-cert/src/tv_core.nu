@@ -1897,6 +1897,9 @@ $ `llvm_ir.nu`
     // moves (or moves on one arm), and the blocks each may be handed on in
     ( Vec i ) prot_s
     ( Vec ( Vec i ) ) prot_b
+    // (AGORA-1100) each slot of a validated function's graph, what it is in
+    // the IR: `a%rN` an alloca, `pname` an owning parameter, `` a register
+    ( Vec String ) slot_keys
 }
 
 @ tv_abs_init i n → TvAbs {
@@ -2519,13 +2522,138 @@ $ `llvm_ir.nu`
     ^ + * 4 c 512
 }
 
-@ tv_emit_drops_lean ( Vec TvFnRes ) fns b fast → String {
+// ── The slot map (AGORA-1100, step 2b) ──────────────────────────────────
+//
+// D's simulation reads a slot as the A2 variable of its number
+// (formal/D/Tie.lean), so each validated graph is emitted with a map from its
+// slots to A2's variables (`D.SlotMap`, formal/D/Rename.lean). A slot is
+// tied to its core-IR variable through nurlc's `--slot-names` notes (an
+// alloca: `; nurl.slot %rN name line|param`) or its parameter's name (an
+// owning parameter's slot); A2 numbers a function's variables as the core IR
+// does. A slot tied to none (a register, or a note that names no variable
+// once) is given a number past the variables, one of its own, so the map has
+// no repeats; `D.Lowers` checks that in the kernel.
+
+// Core variable `kind` (0 a parameter, 1 a binding) named `nm`, at line
+// `line` (-1: any), if exactly one: its id; else -1.
+@ __tv_core_var_of CoreFn cf i kind s nm i line → i {
+    : ~ i hit -1
+    : ~ i nhit 0
+    : i nv ( vec_len [i] . cf vids )
+    : ~ i vi 0
+    ~ < vi nv {
+        : CoreVar cv ( vec_at [CoreVar] . cf vars ( vec_at [i] . cf vrec vi ) )
+        ? & & == . cv kind kind != 0 ( nurl_str_eq ( string_data . cv name ) nm ) | < line 0 == . cv line line {
+            = hit . cv id
+            = nhit + nhit 1
+        } {}
+        = vi + vi 1
+    }
+    ? == nhit 1 { ^ hit } {}
+    ^ -1
+}
+
+// The core variable slot key `key` stands for in function `lf` / `cf`; -1: none.
+@ __tv_key_var String key LlFn lf CoreFn cf → i {
+    ? == 0 ( string_len key ) { ^ -1 } {}
+    : String rest ( string_substr key 1 - ( string_len key ) 1 )
+    ? ( string_starts_with key `p` ) {
+        : String nm ? ( string_starts_with rest `%` ) ( string_substr rest 1 - ( string_len rest ) 1 ) ( string_clone rest )
+        ^ ( __tv_core_var_of cf 0 ( string_data nm ) -1 )
+    } {}
+    : i ns ( vec_len [String] . lf slots )
+    : ~ i k 0
+    ~ < k ns {
+        : ( Vec String ) w ( string_split ( vec_at [String] . lf slots k ) ` ` )
+        ? & == ( vec_len [String] w ) 3 ( string_eq ( vec_at [String] w 0 ) rest ) {
+            : s nm ( string_data ( vec_at [String] w 1 ) )
+            : s third ( string_data ( vec_at [String] w 2 ) )
+            ? != 0 ( nurl_str_eq third `param` ) { ^ ( __tv_core_var_of cf 0 nm -1 ) } {}
+            : i ln ( _tv_parse_uint third )
+            ? < ln 0 { ^ -1 } {}
+            ^ ( __tv_core_var_of cf 1 nm ln )
+        } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// Per function of `res` (parallel to it): the variable count `nv` first,
+// then each slot's number; empty for a function not validated. All empty
+// when the core IR does not read.
+@ tv_slot_maps ( Vec TvFnRes ) res LlMod lm s core_text → ( Vec ( Vec i ) ) {
+    : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
+    : i nr ( vec_len [TvFnRes] res )
+    : CoreIR ir ?? ( core_read core_text ) {
+        T x → x
+        F _ → {
+            : ~ i e 0
+            ~ < e nr { ( vec_push [( Vec i )] out ( vec_new [i] ) ) = e + e 1 }
+            ^ out
+        }
+    }
+    : ( HashMap String i ) cidx ( map_new [String i] )
+    : i nc ( vec_len [CoreFn] . ir fns )
+    : ~ i k 0
+    ~ < k nc {
+        : String ln ( tv_ll_name ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) )
+        ( ll_map_set cidx ( string_data ln ) k )
+        = k + k 1
+    }
+    : ( HashMap String i ) lidx ( map_new [String i] )
+    : i nl ( vec_len [LlFn] . lm fns )
+    = k 0
+    ~ < k nl { ( ll_map_set lidx ( string_data . ( vec_at [LlFn] . lm fns k ) name ) k ) = k + k 1 }
+    = k 0
+    ~ < k nr {
+        : TvFnRes r ( vec_at [TvFnRes] res k )
+        : ( Vec i ) mp ( vec_new [i] )
+        : i ci ( ll_map_get cidx ( string_data . r name ) )
+        : i li ( ll_map_get lidx ( string_data . r name ) )
+        ? & & == . r status 0 >= ci 0 >= li 0 {
+            : CoreFn cf ( vec_at [CoreFn] . ir fns ci )
+            : LlFn lf ( vec_at [LlFn] . lm fns li )
+            : ~ i nv 0
+            : i nvi ( vec_len [i] . cf vids )
+            ? > nvi 0 { = nv + ( vec_at [i] . cf vids - nvi 1 ) 1 } {}
+            ( vec_push [i] mp nv )
+            : ~ i fresh nv
+            : ( HashMap String i ) used ( map_new [String i] )
+            : i nsk ( vec_len [String] . r slot_keys )
+            : ~ i si 0
+            ~ < si nsk {
+                : ~ i v ( __tv_key_var ( vec_at [String] . r slot_keys si ) lf cf )
+                : String vk ( string_new )
+                ( string_push_int vk v )
+                ? | < v 0 ( ll_map_has used ( string_data vk ) ) {
+                    = v fresh
+                    = fresh + fresh 1
+                } {
+                    ( ll_map_set used ( string_data vk ) 1 )
+                }
+                ( vec_push [i] mp v )
+                = si + si 1
+            }
+        } {}
+        ( vec_push [( Vec i )] out mp )
+        = k + k 1
+    }
+    ^ out
+}
+
+// `maps`: tv_slot_maps's, parallel to `fns`, or empty for none. With a map
+// for every function emitted, Drops.lean also states each graph in A2's
+// numbering (`drops_lowered`).
+@ tv_emit_drops_lean ( Vec TvFnRes ) fns ( Vec ( Vec i ) ) maps b fast → String {
     : String o ( string_with_cap 4096 )
-    ( string_push_str o `import D.Path\n\n` )
+    : b with_maps == ( vec_len [( Vec i )] maps ) ( vec_len [TvFnRes] fns )
+    ( string_push_str o `import D.Rename\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
     : String body ( string_with_cap 4096 )
     : i nf ( vec_len [TvFnRes] fns )
     : ~ b first_fn T
+    : String mbody ( string_with_cap 1024 )
+    : ~ b maps_all with_maps
     : ~ i fi 0
     ~ < fi nf {
         : TvFnRes r ( vec_at [TvFnRes] fns fi )
@@ -2548,6 +2676,25 @@ $ `llvm_ir.nu`
                 = ii + ii 1
             }
             ( string_push_str body `]⟩` )
+            ? with_maps {
+                : ( Vec i ) mp ( vec_at [( Vec i )] maps fi )
+                ? > ( vec_len [i] mp ) 0 {
+                    ? > ( string_len mbody ) 0 { ( string_push_str mbody `,\n` ) } {}
+                    ( string_push_str mbody `  ⟨` )
+                    ( string_push_int mbody ( vec_at [i] mp 0 ) )
+                    ( string_push_str mbody `, [` )
+                    : i nm ( vec_len [i] mp )
+                    : ~ i mi 1
+                    ~ < mi nm {
+                        ? > mi 1 { ( string_push_str mbody `, ` ) } {}
+                        ( string_push_int mbody ( vec_at [i] mp mi ) )
+                        = mi + mi 1
+                    }
+                    ( string_push_str mbody `]⟩` )
+                } {
+                    = maps_all F
+                }
+            } {}
         } {}
         = fi + fi 1
     }
@@ -2573,6 +2720,26 @@ $ `llvm_ir.nu`
     ( string_push_str o `    (∀ f ∈ dropCFGs, ∀ ops, D.PathPre f.cfg 0 ops → D.runJCPre ops D.JState.init = true) :=\n` )
     ( string_push_str o `  ⟨D.checkCFGs_sound dropCFGs drops_ok, D.checkCFGs_prefix_sound dropCFGs drops_ok⟩\n\n` )
     ( string_push_str o `#print axioms drops_safe\n\n` )
+    // (AGORA-1100) each graph read through its map to A2's variables
+    ? maps_all {
+        // (the same bound as dropCFGs', for a long map literal)
+        : i mdepth ( __tv_drops_depth mbody )
+        ? > mdepth 0 {
+            ( string_push_str o `set_option maxRecDepth ` )
+            ( string_push_int o mdepth )
+            ( string_push_str o ` in\n` )
+        } {}
+        ( string_push_str o `private def dropMaps : List D.SlotMap := [\n` )
+        ( string_push_str o ( string_data mbody ) )
+        ( string_push_str o `\n]\n\n` )
+        ( string_push_str o ? fast `private theorem maps_ok : dropMaps.all D.Lowers = true := by native_decide\n\n` `private theorem maps_ok : dropMaps.all D.Lowers = true := by decide +kernel\n\n` )
+        ( string_push_str o `theorem drops_lowered :\n` )
+        ( string_push_str o `    ∀ p ∈ dropCFGs.zip dropMaps,\n` )
+        ( string_push_str o `      (∀ ops, D.PathIn (p.1.cfg.ren p.2.φ) 0 ops → D.runJC ops D.JState.init = true) ∧\n` )
+        ( string_push_str o `      (∀ ops, D.PathPre (p.1.cfg.ren p.2.φ) 0 ops → D.runJCPre ops D.JState.init = true) :=\n` )
+        ( string_push_str o `  D.checkCFGs_lowered dropCFGs dropMaps drops_ok maps_ok\n\n` )
+        ( string_push_str o `#print axioms drops_lowered\n\n` )
+    } {}
     ( string_push_str o `end Cert\n` )
     ^ o
 }

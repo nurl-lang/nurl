@@ -3344,6 +3344,12 @@ unsafe @ __fn_io_add s name → v { = g_fn_io_names ( nurl_str_cat3 g_fn_io_name
 // All zero/empty when --g is OFF; emit helpers then produce IR that
 // is byte-identical to a pre-DWARF build. Toggled in main().
 : ~ i g_dbg_enabled 0  // 1 when --g passed on the CLI
+// 1 under --slot-names (AGORA-1100): each binding's slot is named in a
+// comment, `; nurl.slot %rN name line`, where --g declares it to the
+// debugger. nurl-cert ties the slot to its core-IR variable by name and line
+// (the core IR is not built in a compile). Comments only: the code is the
+// same, and without the flag the IR is byte-identical.
+: ~ i g_slot_names 0
 : ~ s g_coverage_prefix ``  // --coverage=PREFIX: GCOV notes/data output stem
 : ~ s g_coverage_notes ``  // optional staged .gcno path; data keeps final stem
 : ~ s g_coverage_link_ir ``  // optional staged module; stdout stays reusable
@@ -3846,6 +3852,22 @@ unsafe @ dbg_escape_string s text → s {
         ( nurl_print `, metadata !DIExpression())` ) ( emit_dbg_eol )
     }
     {}
+}
+
+// (AGORA-1100) Under --slot-names: parameter `name`'s copy is in slot
+// `ptr` (`param`: the core IR's parameter of that name).
+@ slot_param_note s name s ptr → v {
+    ? == g_slot_names 0 { ^ } {}
+    ( nurl_print `  ; nurl.slot ` ) ( nurl_print ptr ) ( nurl_print ` ` ) ( nurl_print name )
+    ( nurl_print ` param\n` )
+}
+
+// (AGORA-1100) Under --slot-names: binding `name`'s slot is `ptr`, at the
+// line the core IR records for it (`bck_line`, not the lexer's).
+@ slot_name_note s name s ptr i line → v {
+    ? == g_slot_names 0 { ^ } {}
+    ( nurl_print `  ; nurl.slot ` ) ( nurl_print ptr ) ( nurl_print ` ` ) ( nurl_print name )
+    ( nurl_print ` ` ) ( nurl_print ( nurl_str_int line ) ) ( nurl_print `\n` )
 }
 
 // Allocate + buffer a !DILocation referencing the given subprogram.
@@ -81317,6 +81339,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         ( nurl_print val ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty vt ) )
         ( nurl_print `* ` ) ( nurl_print ptr ) ( emit_dbg_line_eol bck_line )
         ( dbg_declare_local name ptr vt ( nurl_lex_line lex ) 0 syms )
+        ( slot_name_note name ptr bck_line )
         // (`: T s s`: the right-hand side is the binding this one shadows —
         // its slot, read before the name means the new one; agora #792.)
         = g_let_self_src ? & ( is_ident_tok bck_rhs_tt ) ( seq bck_rhs_val name ) ( nurl_sym_get2 syms name `__ptr` ) ``
@@ -81787,6 +81810,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
             ( nurl_print store_val ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptype ) )
             ( nurl_print `* ` ) ( nurl_print ptr ) ( emit_dbg_line_eol bck_line )
             ( dbg_declare_local name ptr ptype ( nurl_lex_line lex ) 0 syms )
+            ( slot_name_note name ptr bck_line )
             = g_let_self_src ? & ( is_ident_tok bck_rhs_tt ) ( seq bck_rhs_val name ) ( nurl_sym_get2 syms name `__ptr` ) ``
             ( __shadow_reset syms name T )
             ( nurl_sym_def syms name ptype )
@@ -92579,6 +92603,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty bptype ) ) ( nurl_print ` %` )
             ( nurl_print bpname ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty bptype ) )
             ( nurl_print `* ` ) ( nurl_print bpptr ) ( nurl_print `\n` )
+            ( slot_param_note bpname bpptr )
             ( nurl_sym_def body_syms bpname bptype )
             ? != 0 g_core_live { ( core_param body_syms bpname bptype 0 0 ) } {}
             ( nurl_sym_def body_syms ( nurl_str_cat bpname `__ptr` ) bpptr )
@@ -103598,6 +103623,7 @@ unsafe @ __alloca_struct_params i syms i cg → v {
                     ( nurl_print `  store ` ) ( nurl_print ( nurl_llty ptype ) ) ( nurl_print ` %` )
                     ( nurl_print pname ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptype ) )
                     ( nurl_print `* ` ) ( nurl_print pp ) ( nurl_print `\n` )
+                    ( slot_param_note pname pp )
                     ( nurl_sym_def syms ( nurl_str_cat pname `__ptr` ) pp )
                     // (The parameter's own copy: a binding of its name in
                     // the body has a slot of its own — __fs_borrowed_copy_kind.)
@@ -103613,6 +103639,7 @@ unsafe @ __alloca_struct_params i syms i cg → v {
                     ( nurl_print ` = alloca ` ) ( nurl_print ( nurl_llty ptype ) ) ( nurl_print `\n` )
                     ( nurl_print `  store ` ) ( nurl_print ( nurl_llty ptype ) ) ( nurl_print ` %` )
                     ( nurl_print pname ) ( nurl_print `, ptr ` ) ( nurl_print ep ) ( nurl_print `\n` )
+                    ( slot_param_note pname ep )
                     ( nurl_sym_def syms ( nurl_str_cat pname `__gslot` ) ep )
                 } {}
             } }
@@ -103971,6 +103998,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
             ( nurl_print `  ` ) ( nurl_print pptr ) ( nurl_print ` = alloca ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print `\n` )
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` %` ) ( nurl_print name )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print `* ` ) ( nurl_print pptr ) ( nurl_print `\n` )
+            ( slot_param_note name pptr )
             ( nurl_sym_def syms ( nurl_str_cat name `__ptr` ) pptr )
         } {}
         ? & & & & ! __is_dtor ! ( __is_autodrop_enum ty syms ) == 0 ( nurl_sym_len2 syms name `__inout` )
@@ -127575,6 +127603,7 @@ unsafe @ main → i {
         } {}
         ? ( seq a `--stdin` ) { = stdin_source T = ai + ai 1 continue } {}
         ? ( seq a `--check` ) { = check_only T = ai + ai 1 continue } {}
+        ? ( seq a `--slot-names` ) { = g_slot_names 1 = ai + ai 1 continue } {}
         ? ( seq a `--emit-core` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = ai + ai 1 continue } {}
         ? ( seq a `--engine` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-trace` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 1 = ai + ai 1 continue } {}
