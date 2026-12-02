@@ -484,4 +484,93 @@ theorem letcall_frameR {S R : List Var} {m m1 : Mem} {fn : Fn} {args : List Var}
     Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (hlt _ h))
   exact frameRelR_nv (frameRelR_set h1 (Or.inl hout)) _
 
+/-! ## A call inside the caller's evaluation context
+
+In a body, a call runs under the frames and sequences around it: the
+caller's state is `C[scope x (seq c k)]` for a context `C` of `seq _ b`
+and `scope y _`. Every step of it is still a step of `c` while `c` is a
+frame (`ctx_call_step`), and the cover on `c` needs only `c`'s own typing,
+read off the whole state's (`midCall_stepC`); the whole state's typing is
+kept by A2's preservation as for any step. -/
+
+/-- An evaluation context of `seq _ b` and `scope y _` frames. -/
+inductive ECtx where
+  | hole
+  | seqL (C : ECtx) (b : Stmt)
+  | scope (y : Var) (C : ECtx)
+
+def ECtx.plug : ECtx → Stmt → Stmt
+  | .hole, s => s
+  | .seqL C b, s => .seq (C.plug s) b
+  | .scope y C, s => .scope y (C.plug s)
+
+/-- A plugged frame is not source code. -/
+theorem ECtx.plug_src {x : Var} {c k : Stmt} :
+    ∀ C : ECtx, (C.plug (.scope x (.seq c k))).src = false
+  | .hole => rfl
+  | .seqL C b => by simp [ECtx.plug, Stmt.src, ECtx.plug_src C]
+  | .scope _ _ => rfl
+
+/-- A plugged frame is not `skip`. -/
+theorem ECtx.plug_ne_skip {x : Var} {c k : Stmt} :
+    ∀ C : ECtx, C.plug (.scope x (.seq c k)) ≠ .skip
+  | .hole => by simp [ECtx.plug]
+  | .seqL _ _ => by simp [ECtx.plug]
+  | .scope _ _ => by simp [ECtx.plug]
+
+/-- **A caller step inside a context, while a call runs, is a step of the
+    call's inside.** -/
+theorem ctx_call_step {P : Prog} {x : Var} {c k : Stmt} (hc : c.src = false) :
+    ∀ (C : ECtx) {m m' : Mem} {t : Stmt}, Step P m (C.plug (.scope x (.seq c k))) (.ok m' t) →
+      ∃ c', t = C.plug (.scope x (.seq c' k)) ∧ Step P m c (.ok m' c')
+  | .hole, _, _, _, h => callStmt_step h hc
+  | .seqL C b, m, m', t, h => by
+    simp only [ECtx.plug] at h
+    generalize hA : C.plug (.scope x (.seq c k)) = A at h
+    cases h with
+    | seqL h1 =>
+      subst hA
+      obtain ⟨c', rfl, h2⟩ := ctx_call_step hc C h1
+      exact ⟨c', rfl, h2⟩
+    | seqSkip => exact absurd hA (ECtx.plug_ne_skip C)
+    | reap hs _ _ => subst hA; simp [Stmt.src, ECtx.plug_src C] at hs
+  | .scope y C, m, m', t, h => by
+    simp only [ECtx.plug] at h
+    generalize hA : C.plug (.scope x (.seq c k)) = A at h
+    cases h with
+    | scopeIn h1 =>
+      subst hA
+      obtain ⟨c', rfl, h2⟩ := ctx_call_step hc C h1
+      exact ⟨c', rfl, h2⟩
+    | scopeSkip => exact absurd hA (ECtx.plug_ne_skip C)
+    | reap hs _ _ => simp [Stmt.src] at hs
+
+/-- The plugged statement's typing gives its hole's. -/
+theorem ECtx.typedAt {P : Prog} {m : Mem} {s : Stmt} :
+    ∀ C : ECtx, TypedAt P m (C.plug s) → TypedAt P m s
+  | .hole, h => h
+  | .seqL C _, h => ECtx.typedAt C h.seq
+  | .scope _ C, h => ECtx.typedAt C h.scope
+
+/-- `CatchOK` of the plugged statement is its hole's. -/
+theorem ECtx.catchOK {m : Mem} {s : Stmt} : ∀ C : ECtx, CatchOK m (C.plug s) → CatchOK m s
+  | .hole, h => h
+  | .seqL C _, h => ECtx.catchOK C h
+  | .scope _ C, h => ECtx.catchOK C h
+
+/-- **`MidCall` over a caller step inside a context.** -/
+theorem midCall_stepC {P : Prog} (hP : ProgOK P) {x : Var} {c k : Stmt} (C : ECtx) {m : Mem}
+    (hcd : MemCodes P m) (ht : TypedAt P m (C.plug (.scope x (.seq c k))))
+    (hck : CatchOK m (C.plug (.scope x (.seq c k))))
+    {m' : Mem} {t : Stmt} (hst : Step P m (C.plug (.scope x (.seq c k))) (.ok m' t))
+    (hc : c.src = false) (hnv : m.nv ≤ m'.nv) {S : List Var} {M : Mem} (hmc : MidCall S x M m c) :
+    ∃ c', t = C.plug (.scope x (.seq c' k)) ∧ MidCall S x M m' c' := by
+  obtain ⟨c', rfl, hstc⟩ := ctx_call_step hc C hst
+  have hta : TypedAt P m c := ((ECtx.typedAt C ht).scope).seq
+  have hckc : CatchOK m c := ECtx.catchOK (s := .scope x (.seq c k)) C hck
+  refine ⟨c', rfl, fun y hy hyx => ?_⟩
+  obtain ⟨hco, hyn, hlt⟩ := hmc y hy hyx
+  obtain ⟨hc', hy'⟩ := Step.cov hP hstc hcd hta hckc hyn hlt hco
+  exact ⟨hc', hy', Nat.lt_of_lt_of_le hlt hnv⟩
+
 end D.Tie
