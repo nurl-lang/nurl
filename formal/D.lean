@@ -15,6 +15,7 @@ public import D.RecoverFrame
 public import D.OwnCover
 public import D.RunCover
 public import D.RunCov
+public import D.CallWhole
 
 @[expose] public section
 

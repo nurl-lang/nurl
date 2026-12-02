@@ -1,6 +1,6 @@
 ### Added
 
-- **formal D: a call that returns leaves every caller slot as it found it, or, one it found owned, still owned** (AGORA-1100, step 2c-iii; `D.Tie.callIn_keeps_owned`). This is `KO`: for a `Vec` changed in place, the slot still owns one. So the call keeps which caller slots own a value (`callIn_owns_iff`), the fact the caller's D frame needs (`frameRel_reown`). The call's `inout` arguments own a value at its start: by-reference ones by their typing (`letcall_inout_owns`), by-name captures by the package's (`callc_inout_owns`). This holds whichever way the callee reached the slot:
+- **formal D: a call that returns leaves every caller slot below its base, other than the result slot `x`, as it found it, or, one it found owned, still owned** (AGORA-1100, step 2c-iii; `D.Tie.callIn_keeps_owned`). This is `KO`: for a `Vec` changed in place, the slot still owns one. So the call keeps which caller slots own a value (`callIn_owns_iff`), the fact the caller's D frame needs (`frameRel_reown`). The call's `inout` arguments own a value at its start: by-reference ones by their typing (`letcall_inout_owns`), by-name captures by the package's (`callc_inout_owns`). This holds whichever way the callee reached the slot:
   - **An `inout` argument** comes back at its frozen node's end.
   - **A slot a closure captures by name** comes back at the end of the node of the call through the closure.
   - **Every other slot** is kept as it was.
@@ -11,6 +11,7 @@
     - **Records** (`Stmt.nmx`, formal/D/OwnCover.lean). These are the names a statement holds outside the frozen nodes that record them. A step keeps an older slot out of them (`Step.nmx_keep`).
     - **No `sink` capture.** A typed call through a package passes no captured slot to a `sink` parameter, since a package captures only `in` or `inout` (`TypedAt.capS`).
     - **Typed binding forms are source code** (`A2.StmtT.binder_src`).
+    - **The whole call, on the caller's D frame** (`D.Tie.call_frame`, new formal/D/CallWhole.lean). The `sink` hand-overs, then a fresh block for `x` if it comes to own a value, take the caller's frame to one related to the store after the call. Binding the parameters keeps the `inout` arguments owned (`letcall_inout_start`): it changes only `sink` arguments and fresh slots (`bindParams_keep`), and a typed call passes no `inout` argument as a `sink` argument too (`letcall_inout_not_sink`).
 
 ### Changed
 
