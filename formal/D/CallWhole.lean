@@ -23,6 +23,13 @@ inside starts. The caller's typing gives it before the first step
 only `sink` arguments and fresh slots, and a typed call passes no `inout`
 argument as a `sink` argument too (`CallT`: an argument that moves is no
 other argument; `letcall_inout_start`).
+
+In the caller's own run the inside runs as `scope x (seq c k)`. While `c` is
+a frame, each caller step is a step of `c` (`callStmt_step`), so the
+caller's simulation carries the cover on `c` from the start
+(`callStart_cov`) step by step (`step_covE`), and reads the frame off it
+once `c` is `skip`, whose cover is `KO` (`frame_of_ko`). `call_frame` is the
+same for a run of the inside alone.
 -/
 
 namespace D.Tie
@@ -127,6 +134,96 @@ def callStart (m m1 : Mem) (fn : Fn) (x : Var) : Mem :=
   { (m1.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
       with nv := m.nv + fn.nvars }
 
+/-! ## The call inside the caller's run
+
+In the caller's run the call's inside `c` runs as `scope x (seq c k)`
+(`A2.callStmt`). While `c` is not source code (it is a frame, `scope` or
+`scopeD`, until it closes), a step of the caller is a step of `c`: a `reap`
+needs source code at its redex, and `seq c k` is not (`callStmt_step`). So
+the caller's simulation keeps, at every state inside the call, a cover of
+each caller slot on `c` itself (`step_covE`), and reads the D frame off it
+when `c` has closed (`frame_of_ko`). -/
+
+/-- A step of the caller inside a call is a step of the call's inside. -/
+theorem callStmt_step {P : Prog} {m m' : Mem} {x : Var} {c k t : Stmt}
+    (h : Step P m (.scope x (.seq c k)) (.ok m' t)) (hc : c.src = false) :
+    ∃ c', t = .scope x (.seq c' k) ∧ Step P m c (.ok m' c') := by
+  cases h with
+  | scopeIn h1 =>
+    cases h1 with
+    | seqL h2 => exact ⟨_, rfl, h2⟩
+    | seqSkip => simp [Stmt.src] at hc
+    | reap hs _ _ => simp [Stmt.src, hc] at hs
+  | reap hs _ _ => simp [Stmt.src] at hs
+
+/-- **A typed step of the caller inside a call keeps the cover on the call's
+    inside**: the caller stays typed, and each caller slot stays covered by
+    `c` (`Step.cov` on the step of `c`, `callStmt_step`). -/
+theorem step_covE {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F : List Var}
+    {x : Var} {c k : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F (.scope x (.seq c k)) Δ) {m : Mem}
+    (hcd : MemCodes P m) (hsc : (Stmt.scope x (.seq c k)).codesOK P)
+    (hi : A2.Inv m Γ F (.scope x (.seq c k))) (hz : HZ m Γ (.scope x (.seq c k)))
+    {m' : Mem} {t : Stmt} (hst : Step P m (.scope x (.seq c k)) (.ok m' t)) (hc : c.src = false)
+    {M : Mem} {y : Var} (hy : y ∉ c.nmx) (hlt : y < m.nv) (hco : Cov M y m c) :
+    ∃ c', t = .scope x (.seq c' k) ∧
+      ∃ Γ', StmtT P ξ Γ' F t Δ ∧ A2.Inv m' Γ' F t ∧ MemCodes P m' ∧ t.codesOK P ∧ HZ m' Γ' t ∧
+        Cov M y m' c' ∧ y ∉ c'.nmx ∧ y < m'.nv := by
+  obtain ⟨c', rfl, hstc⟩ := callStmt_step hst hc
+  have hta : TypedAt P m c := (TypedAt.scope ⟨_, Γ, F, Δ, ht, hi.toMInv⟩).seq
+  obtain ⟨hc', hy'⟩ := Step.cov hP hstc hcd hta hi.catchOK hy hlt hco
+  obtain ⟨Γ', ht', hi', _, hz', _⟩ := preservation_frz hP ht hcd hi hst hz
+  obtain ⟨hcd', hsc'⟩ := (codes_step hPc hst hcd hcd.blk.1 hsc).1 _ _ rfl
+  exact ⟨c', rfl, Γ', ht', hi', hcd', hsc', hz', hc', hy',
+    Nat.lt_of_lt_of_le hlt (preservation_nv hP ht hcd hi hst hz)⟩
+
+/-- A call's inside is a frame, not source code. -/
+theorem callIn_src (fn : Fn) (args : List Var) (base : Nat) (x : Var) :
+    (callIn fn args base x).src = false := by
+  unfold callIn resFrame; split <;> rfl
+
+/-- **The cover at the call's start**: each caller slot older than the call
+    but `x` is held by the call's inside only in its frozen node's record,
+    and covered by it (`cov_callIn`; the `inout` arguments own a value,
+    `letcall_inout_start`). -/
+theorem callStart_cov {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
+    {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
+    (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
+    (hlt : ∀ a ∈ args, a < m.nv) {y : Var} (hyb : y < m.nv) (hyx : y ≠ x) :
+    Cov (callStart m m1 fn x) y (callStart m m1 fn x) (callIn fn args m.nv x) ∧
+      y ∉ (callIn fn args m.nv x).nmx :=
+  ⟨cov_callIn (body_src hP hf) _ _ _ (letcall_inout_start htl hf hx hb hlt y) (Or.inl rfl),
+    fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) hyx⟩
+
+/-- **The caller's frame once the call's inside has closed**: if every
+    caller slot of `S` but `x` is kept (`KO`, which a cover of `skip` is)
+    from the call's start `M` to `m'`, the `sink` hand-overs and then, if `x`
+    comes to own a value, `new x` relate the frame to `m'`. -/
+theorem frame_of_ko {m m1 m' : Mem} {x : Var} {args : List Var} {fn : Fn}
+    (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
+    {S : List Var} (hargs : ∀ a ∈ args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv) (hxS : x ∈ S)
+    {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRel S m st.fr st.live ownMap)
+    (hko : ∀ y ∈ S, y ≠ x → KO ((callStart m m1 fn x).st y) (m'.st y)) (hh : HeapOK m') :
+    ∃ st1, runJOps (sinkOps fn.params args) st = some st1 ∧
+      ∃ st2, (st2 = st1 ∨ D.stepJC st1 (.new x) = some st2) ∧
+        st2.lentB = st.lentB ∧ st2.jr = st.jr ∧
+        ∃ ownMap', FrameRel S m' st2.fr st2.live ownMap' := by
+  obtain ⟨st1, hrun, hl1, hj1, hr1⟩ := letcall_frame hx hb hargs hlt hr
+  refine ⟨st1, hrun, ?_⟩
+  have hiff : ∀ y ∈ S, y ≠ x → (Owns (callStart m m1 fn x) y ↔ Owns m' y) := fun y hy hyx =>
+    owns_iff_of_ko (hko y hy hyx)
+  have hnx : ¬ Owns (callStart m m1 fn x) x := by
+    have hxr : x ≠ m.nv + fn.params.length := fun e =>
+      Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (e ▸ hlt x hxS))
+    rintro ⟨w, hw⟩
+    simp [callStart, Mem.set, upd_ne _ _ hxr] at hw
+  by_cases hox : Owns m' x
+  · obtain ⟨st2, hnew, hl2, hj2, hr2⟩ := frameRel_new_owner hr1 hxS hnx hox hiff hh
+    exact ⟨st2, .inr hnew, hl2.trans hl1, hj2.trans hj1, hr2⟩
+  · refine ⟨st1, .inl rfl, hl1, hj1, frameRel_reown hr1 (fun y hy => ?_) hh⟩
+    by_cases hyx : y = x
+    · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
+    · exact hiff y hy hyx
+
 /-- **A whole call, on the caller's frame.** A typed call `x := f(args)` that
     returns: its first step binds the parameters (`A2.Step.letcall`), and
     its inside then runs from `callStart` to its end. Seen from the caller's
@@ -150,26 +247,12 @@ theorem call_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {m m1 : Mem} {
       ∃ st2, (st2 = st1 ∨ D.stepJC st1 (.new x) = some st2) ∧
         st2.lentB = st.lentB ∧ st2.jr = st.jr ∧
         ∃ ownMap', FrameRel S m' st2.fr st2.live ownMap' := by
-  obtain ⟨st1, hrun, hl1, hj1, hr1⟩ := letcall_frame hx hb hargs hlt hr
-  refine ⟨st1, hrun, ?_⟩
   have hh : HeapOK m' := by
     obtain ⟨_, _, hi', _⟩ := steps_frz hP hPc ht hcd hsc hi hz hs
     exact hi'.heap
   have hio := letcall_inout_start htl hf hx hb (fun a ha => hlt a (hargs a ha))
-  have hiff : ∀ y ∈ S, y ≠ x → (Owns (callStart m m1 fn x) y ↔ Owns m' y) := fun y hy hyx =>
-    callIn_owns_iff hP hPc (body_src hP hf) ht hcd hsc hi hz hio hs (hlt y hy) hyx
-      (Nat.le_add_right _ _)
-  have hnx : ¬ Owns (callStart m m1 fn x) x := by
-    have hxr : x ≠ m.nv + fn.params.length := fun e =>
-      Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (e ▸ hlt x hxS))
-    rintro ⟨w, hw⟩
-    simp [callStart, Mem.set, upd_ne _ _ hxr] at hw
-  by_cases hox : Owns m' x
-  · obtain ⟨st2, hnew, hl2, hj2, hr2⟩ := frameRel_new_owner hr1 hxS hnx hox hiff hh
-    exact ⟨st2, .inr hnew, hl2.trans hl1, hj2.trans hj1, hr2⟩
-  · refine ⟨st1, .inl rfl, hl1, hj1, frameRel_reown hr1 (fun y hy => ?_) hh⟩
-    by_cases hyx : y = x
-    · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
-    · exact hiff y hy hyx
+  exact frame_of_ko hx hb hargs hlt hxS hr (fun y hy hyx =>
+    callIn_keeps_owned hP hPc (body_src hP hf) ht hcd hsc hi hz hio hs (hlt y hy) hyx
+      (Nat.le_add_right _ _)) hh
 
 end D.Tie
