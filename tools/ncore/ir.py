@@ -33,7 +33,7 @@ SCALARS = {"i", "u", "f", "b", "i8", "i16", "i32", "u16", "u32", "u64", "f32",
 
 class Var:
     __slots__ = ("id", "name", "ty", "kind", "line", "depth", "mut", "blk", "byref", "carried",
-                 "handon", "slot", "cpcopy", "taken", "agglend", "envown", "unlinked")
+                 "handon", "slot", "cpcopy", "taken", "agglend", "envown", "unlinked", "owned_slice")
 
     def __init__(self, vid, name, ty, kind, line, depth):
         self.id, self.name, self.ty, self.kind, self.line, self.depth = vid, name, ty, kind, line, depth
@@ -246,6 +246,8 @@ class Types:
         if k == "named" and ty[1] in self.prog.enums:
             return self._named("owning", ty[1], seen, False, lambda ns: any(
                 any(self.owning(t, ns) for t in tys) for _, tys in self.prog.enums[ty[1]]))
+        if k == "named" and str(ty[1]).startswith("dyn."):
+            return True       # a trait object: its box is its own (AGORA-877)
         return False
 
     def owns_handle(self, ty, seen=()):
