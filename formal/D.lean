@@ -8,6 +8,7 @@ public import D.Sim
 public import D.Rename
 public import D.Straight
 public import D.Control
+public import D.CallFrame
 
 @[expose] public section
 
@@ -104,4 +105,11 @@ public import D.Control
   reaps nothing needs no run invariant beyond A2's own (`D.Tie.stepsNRC_low_typed`).
   `D.Tie.control_witness` runs `? 1 { : 0 vec_new } {}` from the empty store. The path is the
   one some run takes, not named by the statement; calls (2c-iii) and the extractor's witness
-  (2c-iv) are still to come. -/
+  (2c-iv) are still to come.
+- **D9 (`D/CallFrame.lean`, AGORA-1100 step 2c-iii, first part)**: a call's frame. A2 runs
+  a call inline, its body inside `.frozen z …`; what A2's `preserve` proves of the lent-out
+  list (`A2.Frz`) is kept (`D.Tie.preservation_frz`), composed over a run
+  (`D.Tie.steps0_frz`), and read off a frozen body: its steps and runs keep the part `z'` of
+  `z` the typing lends (`D.Tie.frozen_step_frz`, `D.Tie.frozen_steps0_frz`), for a call its
+  `zN`. The rest of a call's effect on its caller (`sink` and `inout` arguments, roots
+  closures or views may change, the result) is what the composition, still to come, adds. -/
