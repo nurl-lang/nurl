@@ -1138,6 +1138,24 @@ clbad() {  # clbad <name> <awk program on __nurl_clone_Pair2's lines>
 clbad a_clone_that_keeps_an_owning_field_shared 'if ($0 ~ /%d[345] = /) next; if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %d2"; next } print'
 clbad a_clone_of_a_field_through_a_function_not_known_fresh 'if ($0 ~ /%d4 = call %String @__nurl_clone_String/) sub(/@__nurl_clone_String/, "@nurl_string_alias"); print'
 clbad an_identity_clone 'if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %v"; next } print'
+# A helper that hands the whole value to a clone proved fresh, and returns
+# that (`dup` made to call it): validated. Handed to the identity instead:
+# refused
+clvia() {  # clvia <out> <the callee of __nurl_clone_Pair2_via> [identity]
+  awk -v C="$2" -v I="${3:-}" '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
+      if (I != "") { print "define linkonce_odr %Pair2 " C "(%Pair2 %v) {"; print "entry:"; print "  ret %Pair2 %v"; print "}" }
+      print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"
+      print "  %d0 = call %Pair2 " C "(%Pair2 %v)"; print "  ret %Pair2 %d0"; print "}"; m = 1 }
+    if (m && $0 ~ /call %Pair2 @__nurl_clone_Pair2\(/) sub(/@__nurl_clone_Pair2\(/, "@__nurl_clone_Pair2_via(")
+    print; if (m && /^}/) m = 0 }' "$TMP/cl.ll" > "$1"
+}
+clvia "$TMP/cl_via.ll" @__nurl_clone_Pair2
+grep -q 'call %Pair2 @__nurl_clone_Pair2_via(' "$TMP/cl_via.ll" || { echo "FAIL: cl_via's edit did not apply"; fail=1; }
+vok __nurl_fn.dup "$TMP/cl_via.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup || { echo "FAIL: a clone handed on whole from a fresh clone does not validate"; fail=1; }
+clvia "$TMP/cl_via_id.ll" @__nurl_clone_Pair2_id identity
+if "$NURL_CERT" tv "$TMP/cl_via_id.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_handed_on_whole_from_the_identity refused"
+else echo "FAIL: a_clone_handed_on_whole_from_the_identity not refused"; fail=1; fi
 # A field of a vector type, which holds no pointer, left as it came beside
 # an owner cloned: the parser keeps its type without spaces (`<4xi64>`), and
 # the proof reads it so. The clone-if wrapper returning the clone: validated

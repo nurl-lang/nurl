@@ -5144,6 +5144,9 @@ $ `tv_core.nu`
     : ( Vec String ) flds ( __tv_named_fields m ( string_data ty ) )
     : ( HashMap String i ) ext ( map_new [String i] )
     : ( HashMap String i ) frs ( map_new [String i] )
+    // (the results of a fresh clone of the whole value: a map of their own,
+    // since a field's index may be 0 and ll_map_has reads only >= 0)
+    : ( HashMap String i ) whole ( map_new [String i] )
     : ~ String cur ( string_clone v )
     : ( Vec i ) done ( vec_new [i] )
     : LlBlock blk ( vec_at [LlBlock] . f blocks 0 )
@@ -5161,7 +5164,7 @@ $ `tv_core.nu`
         : String rhs ( string_trim ( string_substr ln rs - ( string_len ln ) rs ) )
         ? ( string_starts_with rhs `ret ` ) {
             : String rv ( ll_last_word ( string_data rhs ) )
-            ? & ( ll_map_has frs ( string_data rv ) ) == -1 ( ll_map_get frs ( string_data rv ) ) {
+            ? ( ll_map_has whole ( string_data rv ) ) {
                 ^ & == 0 ( vec_len [i] done ) ( nc_is cur ( string_data v ) )
             } {}
             ? | ! ( nc_is cur ( string_data rv ) ) == 0 ( vec_len [i] done ) { ^ F } {}
@@ -5212,7 +5215,7 @@ $ `tv_core.nu`
                         ? & ! vclone ( nc_is a0 ( string_data v ) ) {
                             // (the whole value handed to a fresh clone of it)
                             ? | ! ( nc_is cur ( string_data v ) ) > ( vec_len [i] done ) 0 { ^ F } {}
-                            ( ll_map_set frs ( string_data lhs ) -1 )
+                            ( ll_map_set whole ( string_data lhs ) 1 )
                         } {
                             ? ! ( ll_map_has ext ( string_data a0 ) ) { ^ F } {}
                             ( ll_map_set frs ( string_data lhs ) ( ll_map_get ext ( string_data a0 ) ) )
