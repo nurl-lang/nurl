@@ -2217,7 +2217,7 @@ else
         # a bundle that passed every earlier check
         # a target switch (nurl.sh's on a host that is not x86-64): certify
         # compiles with it, so the IR it binds is the build's on every host
-        "$ROOT/build/nurlc" --no-cpu-dispatch "$BB/vpl.nu" > "$BB/ncd.ll"
+        "$ROOT/build/nurlc" --no-cpu-dispatch --slot-names "$BB/vpl.nu" > "$BB/ncd.ll"
         BFL="$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["build"]["flags"]))' "$BB_MANIFEST")"
         BCC="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build"]["cc"])' "$BB_MANIFEST")"
         # shellcheck disable=SC2086
