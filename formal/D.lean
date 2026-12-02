@@ -7,6 +7,7 @@ public import D.TieReg
 public import D.Sim
 public import D.Rename
 public import D.Straight
+public import D.Control
 
 @[expose] public section
 
@@ -90,4 +91,17 @@ public import D.Straight
   from the empty store, with and without the sweep: its lowering `[new 0, drop 0, off 0]`
   ends with no block live. Not yet covered: control flow and calls (steps 2c-ii, 2c-iii),
   among them a destructor's run when settling reaps an orphan, and the extractor's
-  witness that a graph is this lowering (2c-iv). -/
+  witness that a graph is this lowering (2c-iv).
+- **D8 (`D/Control.lean`, AGORA-1100 step 2c-ii)**: the simulation of a body with branches and
+  loops. `D.Tie.SC` adds `ite` and `while` to D7's fragment; a body has a lowering per path,
+  `D.Tie.Low s p` (an `ite` either arm, a `while` any number of rounds and then its exit), as
+  `D.PathIn` reads a graph's paths. One A2 step runs a prefix of a path: every path of the body
+  it steps to, behind that prefix, is a path of the body it stepped from (`D.Tie.stepC_low`).
+  So a whole run that ends runs one whole path of its body between related frames, without the
+  sweep (`D.Tie.stepsC0_low`) and with it (`D.Tie.stepsC_low`), asking only that no orphan
+  waits; from a store with no block no run invariant is left to the caller
+  (`D.Tie.stepsC_low_noBlk`, with `D.Tie.stepC_blk`), and for a well-typed body a run that
+  reaps nothing needs no run invariant beyond A2's own (`D.Tie.stepsNRC_low_typed`).
+  `D.Tie.control_witness` runs `? 1 { : 0 vec_new } {}` from the empty store. The path is the
+  one some run takes, not named by the statement; calls (2c-iii) and the extractor's witness
+  (2c-iv) are still to come. -/
