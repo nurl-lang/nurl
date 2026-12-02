@@ -399,8 +399,11 @@ theorem midCall_end {S R : List Var} {M m' : Mem} {st : D.JState} {ownMap : Nat 
 /-! ## The call's first step with the extractor's registers
 
 The extractor hands each `sink` argument `a` over through a register `r`:
-`read a; copy r a; off a; sink r; off r` (`tie_reg_sink`). `sinkOpsR`
-lists those hand-overs in parameter order, a register for each argument. -/
+`read a; copy r a; off a; sink r; off r` (`tie_reg_sink`). `sinkOpsR` is a
+model of those hand-overs: it lists them in parameter order, a register for
+each argument, each hand-over whole before the next. The extracted graph
+interleaves them differently (copies at the loads, sinks at the call);
+relating it to this list is step 2c-iv's. -/
 
 /-- `frameRel_set` on `FrameRelR`. -/
 theorem frameRelR_set {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
@@ -489,9 +492,10 @@ theorem letcall_frameR {S R : List Var} {m m1 : Mem} {fn : Fn} {args : List Var}
 In a body, a call runs under the frames and sequences around it: the
 caller's state is `C[scope x (seq c k)]` for a context `C` of `seq _ b`
 and `scope y _`. Every step of it is still a step of `c` while `c` is a
-frame (`ctx_call_step`), and the cover on `c` needs only `c`'s own typing,
-read off the whole state's (`midCall_stepC`); the whole state's typing is
-kept by A2's preservation as for any step. -/
+frame (`ctx_call_step`), and the cover on `c` uses `c`'s own typing and
+`CatchOK`, both read off the whole state's (`ECtx.typedAt`, `ECtx.catchOK`,
+`midCall_stepC`); the whole state's are kept by A2's preservation as for
+any step. -/
 
 /-- An evaluation context of `seq _ b` and `scope y _` frames. -/
 inductive ECtx where
@@ -579,8 +583,9 @@ def resOps (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.new x] els
 /-- **The call's end, with a static result op**: when `x` owns a value after
     the call exactly when the callee hands an owned result back
     (`hres`, AGORA-1124's `call_res_owns`), the frame after it runs
-    `resOps fn.resOwn x`, decided by the callee's signature as the
-    extractor's graph is. -/
+    `resOps fn.resOwn x`, decided by the callee's signature. (The
+    extractor may emit that `new` later, on a virtual slot, for a result
+    it holds in a register; relating the two is step 2c-iv's.) -/
 theorem midCall_end_res {S R : List Var} {M m' : Mem} {st : D.JState}
     {ownMap : Nat → List Nat} (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S)
     (hnx : ¬ Owns M x) (hmc : MidCall S x M m' .skip) (hh : HeapOK m') {resOwn : Bool}
