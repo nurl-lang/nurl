@@ -335,8 +335,16 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_flushed 0  // 1 once core_flush has run
 : ~ i g_ef -1  // the functions kept for it, EF_W words each (eng_keep_fn); -1 none yet
 : ~ i g_ef_code -1  // …their statements, end to end
+: ~ i g_cs_tab -1  // the IR's strings by id - 1: their interned copies' addresses (__core_in)
+: ~ i g_cs_ix -1  // …and an address's id
 : ~ i g_ef_vars -1  // …their variables, CORE_VW words each
 : ~ i g_ef_pl -1  // …their places, 3 words each
+// (g_ef_code, g_ef_vars and g_ef_pl hold two words in each of theirs - every
+// word of the IR a small index, a string's id (__core_in) or a line, in 32
+// bits: pk_at, pk_push - and their lengths in words are these, AGORA-877)
+: ~ i g_ef_code_n 0
+: ~ i g_ef_vars_n 0
+: ~ i g_ef_pl_n 0
 : ~ i g_ef_calls -1  // …the functions called by those whose statements are not kept (end to end)
 : ~ i g_ef_cl -1  // …per function: where its calls start in g_ef_calls, -1 for one whose statements are kept
 : ~ i g_ef_cn -1  // …per function: how many there are
@@ -11700,11 +11708,21 @@ unsafe @ __ct_restore_w → i {
 // never dangles. (AGORA-905)
 unsafe @ __core_str i id → s {
     ? == id 0 { ^ `` } {}
-    ^ # s id
+    ^ # s ( wv_at g_cs_tab - id 1 )
 }
 
+// A string's id: its interned copy's place in g_cs_tab, + 1. A small
+// number, not the copy's address: the engine keeps the module's IR to the
+// end, and every word of it fits 32 bits so (AGORA-877).
 @ __core_in s x → i {
-    ^ # i ( nurl_intern_n x ( nurl_str_len x ) )
+    : i a # i ( nurl_intern_n x ( nurl_str_len x ) )
+    ? < g_cs_tab 0 { = g_cs_tab ( wv_new ) = g_cs_ix ( im_new ) } {}
+    : i have ( im_get g_cs_ix a 0 )
+    ? != have 0 { ^ have } {}
+    ( wv_push g_cs_tab a )
+    : i id ( wv_len g_cs_tab )
+    ( im_put g_cs_ix a id )
+    ^ id
 }
 
 // One statement word.
@@ -12736,7 +12754,10 @@ unsafe @ sq_set_of_wv i h → i {
 }
 
 // An interned string is a word to the engine; this is the string it names.
-unsafe @ eng_str i name → s { ^ # s name }
+unsafe @ eng_str i name → s {
+    ? == name 0 { ^ # s 0 } {}
+    ^ # s ( wv_at g_cs_tab - name 1 )
+}
 
 // …and the word a string is, interned.
 unsafe @ eng_in s x → i { ^ ( __core_in x ) }
@@ -12756,7 +12777,7 @@ unsafe @ eng_in s x → i { ^ ( __core_in x ) }
 // with their entropy anywhere - interned strings' addresses, places with
 // a variable in the high half - so every bit is mixed into the low ones.)
 unsafe @ __im_slot i m i key → i {
-    : *i r # *i ( eng_str g_wv )
+    : *i r # *i # s g_wv
     : *i p # *i # s . r * m 3
     : i mask - . p 0 1
     : ~ i h + key 1
@@ -12812,6 +12833,7 @@ unsafe @ __im_slot i m i key → i {
 unsafe @ eng_keep_fn → v {
     ? < g_ef 0 {
         = g_ef ( wv_new ) = g_ef_code ( wv_new ) = g_ef_vars ( wv_new ) = g_ef_pl ( wv_new )
+        = g_ef_code_n 0 = g_ef_vars_n 0 = g_ef_pl_n 0
         = g_ef_ix ( im_new )
         = g_ef_calls ( wv_new ) = g_ef_cl ( wv_new ) = g_ef_cn ( wv_new )
     } {}
@@ -12828,7 +12850,7 @@ unsafe @ eng_keep_fn → v {
     : i code_n ? body g_core_code_n 0
     : i pl_n ? body g_core_pl_n 0
     // (its parameters and captures, counted once)
-    : *i vs # *i ( eng_str ( __ct_addr CT_VARS ) )
+    : *i vs # *i # s ( __ct_addr CT_VARS )
     : ~ i np 0
     : ~ i ncap 0
     : ~ i v 0
@@ -12848,41 +12870,76 @@ unsafe @ eng_keep_fn → v {
     ( wv_push g_ef g_core_fflags )
     ( wv_push g_ef g_core_ftmpl )
     ( wv_push g_ef g_core_nparam )
-    ( wv_push g_ef ( wv_len g_ef_code ) )
+    ( wv_push g_ef g_ef_code_n )
     ( wv_push g_ef code_n )
-    ( wv_push g_ef ( wv_len g_ef_vars ) )
+    ( wv_push g_ef g_ef_vars_n )
     ( wv_push g_ef var_n )
-    ( wv_push g_ef ( wv_len g_ef_pl ) )
+    ( wv_push g_ef g_ef_pl_n )
     ( wv_push g_ef pl_n )
     ( wv_push g_ef np )
     ( wv_push g_ef ncap )
     = g_ef_count + g_ef_count 1
-    ( wv_append_raw g_ef_code ( __ct_addr CT_CODE ) code_n )
+    : *i cs # *i # s ( __ct_addr CT_CODE )
+    : ~ i w 0
+    ~ < w code_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n . cs w ) = w + w 1 }
     // (…but the functions it calls are: a call of it may reach a panic
     // through them, eng_may_unwind)
     ? body { ( wv_push g_ef_cl -1 ) ( wv_push g_ef_cn 0 ) } {
-        : i base ( wv_len g_ef_code )
+        : i base g_ef_code_n
         : i c0 ( wv_len g_ef_calls )
-        ( wv_append_raw g_ef_code ( __ct_addr CT_CODE ) g_core_code_n )
+        = w 0
+        ~ < w g_core_code_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n . cs w ) = w + w 1 }
         ( __eng_calls_in base g_core_code_n g_ef_calls )
-        ( wv_trunc g_ef_code base )
+        ( pk_trunc g_ef_code base ) = g_ef_code_n base
         ( wv_push g_ef_cl c0 ) ( wv_push g_ef_cn - ( wv_len g_ef_calls ) c0 )
     }
-    ? body { ( wv_append_raw g_ef_vars ( __ct_addr CT_VARS ) * g_core_var_n CORE_VW ) } {
+    ? body {
+        = w 0
+        ~ < w * g_core_var_n CORE_VW { = g_ef_vars_n ( pk_push g_ef_vars g_ef_vars_n . vs w ) = w + w 1 }
+    } {
         = v 0
         ~ < v g_core_var_n {
             : i kind . vs + * v CORE_VW 2
-            ? | == kind 0 == kind 3 { ( wv_append_raw g_ef_vars + ( __ct_addr CT_VARS ) * * v CORE_VW 8 CORE_VW ) } {}
+            ? | == kind 0 == kind 3 {
+                = w 0
+                ~ < w CORE_VW { = g_ef_vars_n ( pk_push g_ef_vars g_ef_vars_n . vs + * v CORE_VW w ) = w + w 1 }
+            } {}
             = v + v 1
         }
     }
-    ( wv_append_raw g_ef_pl ( __ct_addr CT_PL ) * pl_n 3 )
+    : *i ps # *i # s ( __ct_addr CT_PL )
+    = w 0
+    ~ < w * pl_n 3 { = g_ef_pl_n ( pk_push g_ef_pl g_ef_pl_n . ps w ) = w + w 1 }
     ( im_put g_ef_ix g_core_fname + f 1 )
 }
 
 @ ef_n → i { ^ g_ef_count }
 
 @ ef_at i f i field → i { ^ ( wv_at g_ef + * f EF_W field ) }
+
+// Word `k` of a store of two words a slot (g_ef_code, g_ef_vars, g_ef_pl):
+// the slot's low half for an even `k`, its high half for an odd one, each
+// sign-extended.
+@ pk_at i h i k → i {
+    : i w ( wv_at h >> k 1 )
+    ^ ? == 0 & k 1 >> << w 32 32 >> w 32
+}
+
+// …word `w` appended to such a store whose length in words is `n`; the new
+// length. A word that does not fit 32 bits is no word of the IR.
+@ pk_push i h i n i w → i {
+    ? | < w -2147483648 > w 2147483647 { ( __eng_ice `pk_push: an IR word wider than 32 bits` ) ^ n } {}
+    ? == 0 & n 1 {
+        ( wv_push h & w 4294967295 )
+    } {
+        : i at >> n 1
+        ( wv_put h at | & ( wv_at h at ) 4294967295 << w 32 )
+    }
+    ^ + n 1
+}
+
+// …cut back to `n` words.
+@ pk_trunc i h i n → v { ( wv_trunc h >> + n 1 1 ) }
 
 // The function named `name` (interned): its number, -1 if the module has none.
 @ ef_find i name → i {
@@ -12893,11 +12950,11 @@ unsafe @ eng_keep_fn → v {
 // ── Ownership engine: reading a function's words ─────────────────────
 // eng_open makes function `f` the one being read: ec is a word of its
 // statements, ev a word of a variable, ep a word of a place.
-@ ec i at → i { ^ ( wv_at g_ef_code + g_ec at ) }
+@ ec i at → i { ^ ( pk_at g_ef_code + g_ec at ) }
 
-@ ev i vid i field → i { ^ ( wv_at g_ef_vars + + g_ec_vb * vid CORE_VW field ) }
+@ ev i vid i field → i { ^ ( pk_at g_ef_vars + + g_ec_vb * vid CORE_VW field ) }
 
-@ ep i place i field → i { ^ ( wv_at g_ef_pl + + g_ec_pb * place 3 field ) }
+@ ep i place i field → i { ^ ( pk_at g_ef_pl + + g_ec_pb * place 3 field ) }
 
 // How many words the rvalue at `at` takes.
 @ eng_rv_len i at → i {
@@ -14458,7 +14515,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i seen 0
     : ~ i v 0
     ~ < v nv {
-        : i kind ( wv_at g_ef_vars + + base * v CORE_VW 2 )
+        : i kind ( pk_at g_ef_vars + + base * v CORE_VW 2 )
         ? | == kind 3 == kind 0 {
             ? == seen i { ^ ? == kind 3 1 0 } {}
             = seen + seen 1
@@ -16401,10 +16458,10 @@ unsafe @ eng_byte s w i k → i {
     : ~ i seen 0
     : ~ i v 0
     ~ < v nv {
-        : i kind ( wv_at g_ef_vars + + base * v CORE_VW 2 )
+        : i kind ( pk_at g_ef_vars + + base * v CORE_VW 2 )
         ? | == kind 3 == kind 0 {
             ? == seen i {
-                : i tn ( wv_at g_ef_vars + + base * v CORE_VW 1 )
+                : i tn ( pk_at g_ef_vars + + base * v CORE_VW 1 )
                 ? == tn 0 { ^ ET_NONE } {}
                 ? == 0 ( nurl_str_len ( eng_str tn ) ) { ^ ET_NONE } {}
                 ^ ( et_of tn )
@@ -18936,7 +18993,7 @@ unsafe @ eng_byte s w i k → i {
     : i nv ( ef_at f EF_VAR_N )
     : ~ i v 0
     ~ < v nv {
-        : i tn ( wv_at g_ef_vars + + base * v CORE_VW 1 )
+        : i tn ( pk_at g_ef_vars + + base * v CORE_VW 1 )
         ? != tn 0 {
             ? != 0 ( nurl_str_len ( eng_str tn ) ) {
                 : i ty ( et_of tn )
@@ -20949,9 +21006,9 @@ unsafe @ eng_byte s w i k → i {
     : ~ i seen 0
     : ~ i v 0
     ~ < v nv {
-        : i kind ( wv_at g_ef_vars + + base * v CORE_VW 2 )
+        : i kind ( pk_at g_ef_vars + + base * v CORE_VW 2 )
         ? | == kind 3 == kind 0 {
-            ? == seen i { ^ ( wv_at g_ef_vars + + base * v CORE_VW 4 ) } {}
+            ? == seen i { ^ ( pk_at g_ef_vars + + base * v CORE_VW 4 ) } {}
             = seen + seen 1
         } {}
         = v + v 1
@@ -26695,7 +26752,7 @@ unsafe @ eng_byte s w i k → i {
 // is written out: a self-compile's are 25 MB, the most memory the engine
 // holds.
 @ eng_release → v {
-    ? >= g_ef_code 0 { ( wv_drop g_ef_code ) ( wv_drop g_ef_vars ) ( wv_drop g_ef_pl ) = g_ef_code -1 = g_ef_vars -1 = g_ef_pl -1 } {}
+    ? >= g_ef_code 0 { ( wv_drop g_ef_code ) ( wv_drop g_ef_vars ) ( wv_drop g_ef_pl ) = g_ef_code -1 = g_ef_vars -1 = g_ef_pl -1 = g_ef_code_n 0 = g_ef_vars_n 0 = g_ef_pl_n 0 } {}
 }
 
 // ── Ownership engine: what it prints ─────────────────────────────────
@@ -26712,7 +26769,7 @@ unsafe @ eng_byte s w i k → i {
 unsafe @ eng_print_types → v {
     : ~ i k 0
     ~ < k g_core_ty_n {
-        : *i ta # *i ( eng_str ( __ct_addr CT_TYS ) )
+        : *i ta # *i # s ( __ct_addr CT_TYS )
         : i name . ta k
         : i t ( et_of name )
         ( __core_o `ety\t` ) ( __core_o ( eng_str name ) )
