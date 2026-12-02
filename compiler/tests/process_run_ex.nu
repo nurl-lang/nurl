@@ -80,6 +80,12 @@ $ `stdlib/ext/env.nu`
     ( show `closed outputs` ( process_run_ex `sh` ( sh_c `exec >/dev/null 2>&1; sleep 7` ) `` `` 300 ) )
     ( quick `closed outputs` t0 )
 
+    // a root that exits 0 while what it started holds the output open:
+    // the run is cut off, and ends as a killed one (137), not a success
+    = t0 ( monotonic_ns )
+    ( show `root exited` ( process_run_ex `sh` ( sh_c `sleep 7 & exit 0` ) `` `` 300 ) )
+    ( quick `root exited` t0 )
+
     // …and while its input is still being written: 1 MiB to a child that
     // never reads it, far more than a pipe holds
     : String big ( string_with_cap 1048576 )

@@ -700,6 +700,10 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
     NurlProcWriteCtx in_ctx = { in_w, stdin_blob, stdin_blob ? strlen(stdin_blob) : 0 };
     if (in_ctx.n > 0)
         in_th = (HANDLE)_beginthreadex(NULL, 0, nurl__proc_writer_thread, &in_ctx, 0, NULL);
+    /* A thread that could not start (no resources) leaves the input
+     * unsent or an output unread: the run would answer for a child that
+     * did not get what it was given. It is stopped and the run fails. */
+    int start_failed = !out_th || !err_th || (in_ctx.n > 0 && !in_th);
     if (!in_th) CloseHandle(in_w);  /* no input (or no thread): EOF now */
 
     /* One deadline for the whole run: the child, then the threads that
@@ -713,7 +717,11 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
     if (in_th)  waits[nwaits++] = in_th;
     if (out_th) waits[nwaits++] = out_th;
     if (err_th) waits[nwaits++] = err_th;
-    if (WaitForMultipleObjects(nwaits, waits, TRUE, nurl__proc_left_ms(deadline)) == WAIT_TIMEOUT) {
+    if (start_failed) {
+        if (job) TerminateJobObject(job, 137);
+        else TerminateProcess(pi.hProcess, 137);
+        WaitForMultipleObjects(nwaits, waits, TRUE, INFINITE);
+    } else if (WaitForMultipleObjects(nwaits, waits, TRUE, nurl__proc_left_ms(deadline)) == WAIT_TIMEOUT) {
         r->timed_out = 1;
         TerminateJobObject(job, 137);
         WaitForMultipleObjects(nwaits, waits, TRUE, INFINITE);
@@ -730,8 +738,11 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
 
-    int io_err = out_ctx.io_err || err_ctx.io_err;
-    r->exit_code  = io_err ? -1 : (long long)exit_code;
+    int io_err = start_failed || out_ctx.io_err || err_ctx.io_err;
+    /* A run cut off at its deadline ends as a killed one, whatever the
+     * root's own status: it may have exited 0 while what it started held
+     * the captures open. */
+    r->exit_code  = io_err ? -1 : r->timed_out ? 137 : (long long)exit_code;
     r->err_kind   = io_err ? NURL_PROC_ERR_IO : NURL_PROC_ERR_OK;
     r->stdout_buf = out_ctx.buf.data ? out_ctx.buf.data : strdup("");
     r->stdout_len = (long long)out_ctx.buf.len;

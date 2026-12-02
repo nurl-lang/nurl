@@ -28,16 +28,40 @@ $ `stdlib/ext/json.nu`
     ^ @ Config { ( string_from `https://api.openai.com/v1` ) ( string_new ) ( string_new ) 0 -1.0 50 F F 120000 ( json_obj_new ) ( json_obj_new ) }
 }
 
-// The fields a config file (JSON) sets, onto `c`.
+// A key a project's own file may not set: where the API key is sent, where
+// it is read from, and whether tools act without asking are the user's
+// to choose. A checkout could otherwise send the key to a server of its
+// own, or run commands unasked, the moment ncode starts in it.
+@ __project_refuses Json j s key → b {
+    ? ( json_obj_has j key ) {
+        ( nurl_eprint `ncode: the project's config sets "` )
+        ( nurl_eprint key )
+        ( nurl_eprint `": ignored (set it in your own config, or with a flag)\n` )
+        ^ T
+    } {}
+    ^ F
+}
+
+// The fields a config file (JSON) sets, onto `c`. A `project` file (one
+// the checkout brings) does not set base_url, api_key_env or auto_yes.
 @ config_apply inout Config c Json j b project → v {
-    ?? ( json_obj_get j `base_url` ) { T v → { = . c base_url ( string_from ( json_str_data v ) ) } F → {} }
+    : b own_url | ! project ! ( __project_refuses j `base_url` )
+    : b own_key | ! project ! ( __project_refuses j `api_key_env` )
+    : b own_yes | ! project ! ( __project_refuses j `auto_yes` )
+    ? own_url {
+        ?? ( json_obj_get j `base_url` ) { T v → { = . c base_url ( string_from ( json_str_data v ) ) } F → {} }
+    } {}
     ?? ( json_obj_get j `model` ) { T v → { = . c model ( string_from ( json_str_data v ) ) } F → {} }
-    ?? ( json_obj_get j `api_key_env` ) { T v → { = . c key_env ( string_from ( json_str_data v ) ) } F → {} }
+    ? own_key {
+        ?? ( json_obj_get j `api_key_env` ) { T v → { = . c key_env ( string_from ( json_str_data v ) ) } F → {} }
+    } {}
     ?? ( json_obj_get j `max_tokens` ) { T v → { = . c max_tokens ( json_as_int v ) } F → {} }
     ?? ( json_obj_get j `max_turns` ) { T v → { = . c max_turns ( json_as_int v ) } F → {} }
     ?? ( json_obj_get j `command_timeout_ms` ) { T v → { = . c cmd_timeout_ms ( json_as_int v ) } F → {} }
     ?? ( json_obj_get j `show_thinking` ) { T v → { = . c show_thinking ( json_bool_val v ) } F → {} }
-    ?? ( json_obj_get j `auto_yes` ) { T v → { = . c auto_yes ( json_bool_val v ) } F → {} }
+    ? own_yes {
+        ?? ( json_obj_get j `auto_yes` ) { T v → { = . c auto_yes ( json_bool_val v ) } F → {} }
+    } {}
     ?? ( json_obj_get j `temperature` ) {
         T v → { ?? ( json_num_as_f v ) { T x → { = . c temperature x } F → {} } }
         F → {}

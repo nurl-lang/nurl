@@ -253,7 +253,12 @@ raw : __CProcResult { i res }
 // (caller closes the fd), 0 on EAGAIN (more data later). `iov`'s first
 // 4 KiB are the read chunk.
 @ __pb_drain_fd i fd ( Vec u ) buf ( Vec u ) iov → i {
-    ~ T {
+    // at most 16 reads (64 KiB) a call: a child that keeps the pipe full
+    // must not hold the caller past its deadline, nor away from its
+    // other descriptors
+    : ~ i reads 0
+    ~ < reads 16 {
+        = reads + reads 1
         : i rd ( read fd ( vec_data [u] iov ) 4096 )
         ? > rd 0 {
             ( vec_extend_range [u] buf iov 0 rd )
@@ -427,6 +432,7 @@ raw : __CProcResult { i res }
     i in_open
     i deadline_ns  // 0: no deadline
     b timed_out
+    b kill_failed  // the group could not be signalled: nothing was killed
     i io_err
 }
 
@@ -460,8 +466,7 @@ raw : __CProcResult { i res }
                     = out_open 0
                     = err_open 0
                 } {
-                    = . r timed_out T
-                    ( kill - 0 . r pid ( posix_const `SIGKILL` ) )
+                    ( __run_kill r )
                     = . r deadline_ns + ( monotonic_ns ) 200000000
                 }
                 // the input stops with the run
@@ -512,8 +517,10 @@ raw : __CProcResult { i res }
                             }
                             ? >= in_off stdin_len { ( __run_close_in r ) } {}
                         } {
+                            // open until the read says EOF: a POLLHUP can come
+                            // with data still buffered
                             : i drain_rc ? == fd . r out_fd ( __pb_drain_fd fd outb iov ) ( __pb_drain_fd fd errb iov )
-                            ? | == drain_rc -1 != 0 & rev | ( posix_const `POLLHUP` ) ( posix_const `POLLERR` ) {
+                            ? == drain_rc -1 {
                                 ? == fd . r out_fd { = out_open 0 } { = err_open 0 }
                             } {}
                         } }
@@ -525,6 +532,17 @@ raw : __CProcResult { i res }
     ( signal ( posix_const `SIGPIPE` ) old_pipe )
 }
 
+// The deadline passed: kill the child's group. A group that cannot be
+// signalled (its members changed credentials, as `sudo -u` does) is
+// noted: the run must not then wait for the child to end.
+@ __run_kill inout __RunIo r → v {
+    = . r timed_out T
+    ? < ( kill - 0 . r pid ( posix_const `SIGKILL` ) ) 0 {
+        // ESRCH: the group is gone already, which is what the kill wanted
+        ? == ( nurl_errno_get ) ( posix_const `ESRCH` ) {} { = . r kill_failed T }
+    } {}
+}
+
 @ __run_close_in inout __RunIo r → v {
     ? == . r in_open 1 {
         ( close . r in_fd )
@@ -534,12 +552,17 @@ raw : __CProcResult { i res }
 
 // Reap the child: its raw wait status. Both captures can close long
 // before the child ends (it closed or redirected them): while a deadline
-// is still to come the wait polls (WNOHANG), so the deadline holds.
+// is still to come the wait polls (WNOHANG), so the deadline holds. A
+// child that could not be killed is waited for a short grace only, then
+// left: the run reports an I/O error rather than wait for it unbounded,
+// and the child, when it ends, is reaped by whoever reaps the parent's
+// children (init, once the parent has exited).
 @ __run_reap inout __RunIo r → i {
     : ( Vec i ) status_v ( vec_zeroed [i] 1 )
     : *u status_p # *u ( vec_data [i] status_v )
+    ? . r kill_failed { = . r deadline_ns + ( monotonic_ns ) 200000000 } {}
     ~ T {
-        : b watch & > . r deadline_ns 0 ! . r timed_out
+        : b watch & > . r deadline_ns 0 | ! . r timed_out . r kill_failed
         : i w ( waitpid . r pid status_p ? watch ( posix_const `WNOHANG` ) 0 )
         ? > w 0 { ^ ( __le32_read status_p 0 ) } {}
         ? < w 0 {
@@ -551,8 +574,12 @@ raw : __CProcResult { i res }
             // still running (only WNOHANG answers 0)
             : i left_ns - . r deadline_ns ( monotonic_ns )
             ? <= left_ns 0 {
-                = . r timed_out T
-                ( kill - 0 . r pid ( posix_const `SIGKILL` ) )
+                ? . r kill_failed {
+                    = . r io_err 1
+                    ^ 0
+                } {}
+                ( __run_kill r )
+                ? . r kill_failed { = . r deadline_ns + ( monotonic_ns ) 200000000 } {}
             } {
                 // nothing to watch but the clock: sleep a little
                 : i _p ( poll # *u status_p 0 ( __min_i + / left_ns 1000000 1 10 ) )
@@ -592,7 +619,7 @@ raw : __CProcResult { i res }
     ? > stdin_len 0 { ( __set_nonblock sin_wfd ) } { ( close sin_wfd ) }
     : ( Vec u ) outb ( vec_with_cap [u] 256 )
     : ( Vec u ) errb ( vec_with_cap [u] 256 )
-    : ~ __RunIo r @ __RunIo { pid sin_wfd sout_rfd serr_rfd ? > stdin_len 0 1 0 ? > timeout_ms 0 + ( monotonic_ns ) * timeout_ms 1000000 0 F 0 }
+    : ~ __RunIo r @ __RunIo { pid sin_wfd sout_rfd serr_rfd ? > stdin_len 0 1 0 ? > timeout_ms 0 + ( monotonic_ns ) * timeout_ms 1000000 0 F F 0 }
     ( __run_pump r stdin_str outb errb )
 
     ( close sout_rfd )
@@ -608,6 +635,10 @@ raw : __CProcResult { i res }
     : ~ i code 0
     : ~ i ek 0
     ( __decode_status raw_status io_err child_errno code ek )
+    // a run cut off at its deadline ends as a killed one, whatever the
+    // child's own status: its root may have exited 0 while what it
+    // started held the captures open
+    ? & timed_out == ek 0 { = code 137 } {}
 
     // The captures move into the result, each with its NUL.
     : i out_len ( vec_len [u] outb )

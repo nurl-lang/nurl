@@ -10266,6 +10266,7 @@ long long nurl_native_constant(const char *name) {
     if (strcmp(name, "ENOENT")      == 0) return ENOENT;
     if (strcmp(name, "EACCES")      == 0) return EACCES;
     if (strcmp(name, "EPERM")       == 0) return EPERM;
+    if (strcmp(name, "ESRCH")       == 0) return ESRCH;
     if (strcmp(name, "EEXIST")      == 0) return EEXIST;
     if (strcmp(name, "EINTR")       == 0) return EINTR;
     if (strcmp(name, "EAGAIN")      == 0) return EAGAIN;

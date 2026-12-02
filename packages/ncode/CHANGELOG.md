@@ -13,6 +13,7 @@ Requires NURL 0.97.0.
   list, find, search, run commands with a timeout), MCP servers over stdio
   configured as in `.mcp.json`, confirmation before writes and commands
   unless `--yes`, interactive and one-shot modes, config files per user and
-  per project (a project's own MCP servers start only once approved), and
+  per project (a project's own MCP servers start only once approved, and
+  its config cannot set the server, the key variable or `auto_yes`), and
   a setup wizard (`--wizard`, and on the first run) that
   asks for each setting with the current one as its default (AGORA-1113).

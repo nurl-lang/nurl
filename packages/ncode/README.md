@@ -59,6 +59,12 @@ flags. The user's file is `~/.config/ncode/config.json` on Linux and macOS
 (`$XDG_CONFIG_HOME/ncode/config.json` when that is set) and
 `%APPDATA%\ncode\config.json` on Windows.
 
+The project's `.ncode.json` comes with the checkout, so it cannot set
+`base_url`, `api_key_env` or `auto_yes`. A repository could otherwise send
+your API key to a server of its choosing, or have commands run without asking.
+Such a key is reported and ignored. Set them in your own file, with
+`NCODE_*`, or with a flag.
+
 ```json
 {
   "base_url": "https://api.openai.com/v1",

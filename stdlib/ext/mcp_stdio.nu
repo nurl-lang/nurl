@@ -40,7 +40,8 @@
 //                                                  → ! Json McpStdioErr
 //   ( mcp_stdio_prompts_list   McpStdioClient c )  → ! ( Vec Json ) McpStdioErr
 //   ( mcp_stdio_resources_list McpStdioClient c )  → ! ( Vec Json ) McpStdioErr
-//                                    the *_list calls answer McpStdioRpc when
+//                                    the *_list calls follow nextCursor over
+//                                    every page, and answer McpStdioRpc when
 //                                    the server's reply is a JSON-RPC error
 //
 //   ( mcp_stdio_response_is_error      Json r ) → b
@@ -334,13 +335,11 @@ $ `stdlib/core/vec.nu`
     ^ ( mcp_stdio_call c `ping` @ ?Json { F } 0 )
 }
 
-@ __mcp_stdio_extract_array Json r s field → ( Vec Json ) {
-    : ( Vec Json ) out ( vec_new [Json] )
-    : ?Json result ( json_obj_get r `result` )
-    ?? result {
+// The entries of `result.<field>` in `r`, appended to `out`.
+@ __mcp_stdio_extract_into Json r s field ( Vec Json ) out → v {
+    ?? ( json_obj_get r `result` ) {
         T res → {
-            : ?Json arr_o ( json_obj_get res field )
-            ?? arr_o {
+            ?? ( json_obj_get res field ) {
                 T arr → {
                     ( json_arr_each arr \ Json el → v {
                         ( vec_push [Json] out ( json_clone el ) )
@@ -351,44 +350,57 @@ $ `stdlib/core/vec.nu`
         }
         F _ → {}
     }
-    ^ out
 }
 
-@ mcp_stdio_tools_list McpStdioClient c → !( Vec Json ) McpStdioErr {
-    : !Json McpStdioErr r ( mcp_stdio_call c `tools/list` @ ?Json { F } 0 )
-    ?? r {
-        T resp → {
-            ? ( mcp_stdio_response_is_error resp ) { ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioRpc } } } {}
-            : ( Vec Json ) tools ( __mcp_stdio_extract_array resp `tools` )
-            ^ @ !( Vec Json ) McpStdioErr { T tools }
+// `result.nextCursor` of `r`: `` when there is no further page.
+@ __mcp_stdio_next_cursor Json r → String {
+    ?? ( json_obj_get r `result` ) {
+        T res → {
+            ?? ( json_obj_get res `nextCursor` ) {
+                T v → { ? ( json_is_str v ) { ^ ( string_from ( json_str_data v ) ) } {} }
+                F _ → {}
+            }
         }
-        F e → ^ @ !( Vec Json ) McpStdioErr { F e }
+        F _ → {}
     }
+    ^ ( string_new )
 }
 
-@ mcp_stdio_prompts_list McpStdioClient c → !( Vec Json ) McpStdioErr {
-    : !Json McpStdioErr r ( mcp_stdio_call c `prompts/list` @ ?Json { F } 0 )
-    ?? r {
-        T resp → {
-            ? ( mcp_stdio_response_is_error resp ) { ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioRpc } } } {}
-            : ( Vec Json ) ps ( __mcp_stdio_extract_array resp `prompts` )
-            ^ @ !( Vec Json ) McpStdioErr { T ps }
+// Every entry of a paginated *_list call: each reply's `nextCursor` is
+// sent back as `cursor` for the next page, until a reply gives none. A
+// server that hands back the cursor it was sent, or pages past 10 000,
+// is answered with what came so far rather than asked for ever.
+@ __mcp_stdio_list McpStdioClient c s method s field → !( Vec Json ) McpStdioErr {
+    : ( Vec Json ) all ( vec_new [Json] )
+    : ~ String cursor ( string_new )
+    : ~ i pages 0
+    ~ < pages 10000 {
+        : ~ ? Json params @ ?Json { F }
+        ? > ( string_len cursor ) 0 {
+            : Json p ( json_obj_new )
+            ( json_obj_set p `cursor` ( json_str_lit ( string_data cursor ) ) )
+            = params @ ?Json { T p }
+        } {}
+        ?? ( mcp_stdio_call c method params 0 ) {
+            T resp → {
+                ? ( mcp_stdio_response_is_error resp ) { ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioRpc } } } {}
+                ( __mcp_stdio_extract_into resp field all )
+                : String next ( __mcp_stdio_next_cursor resp )
+                ? | == ( string_len next ) 0 ( string_eq next cursor ) { ^ @ !( Vec Json ) McpStdioErr { T all } } {}
+                = cursor next
+            }
+            F e → { ^ @ !( Vec Json ) McpStdioErr { F e } }
         }
-        F e → ^ @ !( Vec Json ) McpStdioErr { F e }
+        = pages + pages 1
     }
+    ^ @ !( Vec Json ) McpStdioErr { T all }
 }
 
-@ mcp_stdio_resources_list McpStdioClient c → !( Vec Json ) McpStdioErr {
-    : !Json McpStdioErr r ( mcp_stdio_call c `resources/list` @ ?Json { F } 0 )
-    ?? r {
-        T resp → {
-            ? ( mcp_stdio_response_is_error resp ) { ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioRpc } } } {}
-            : ( Vec Json ) rs ( __mcp_stdio_extract_array resp `resources` )
-            ^ @ !( Vec Json ) McpStdioErr { T rs }
-        }
-        F e → ^ @ !( Vec Json ) McpStdioErr { F e }
-    }
-}
+@ mcp_stdio_tools_list McpStdioClient c → !( Vec Json ) McpStdioErr { ^ ( __mcp_stdio_list c `tools/list` `tools` ) }
+
+@ mcp_stdio_prompts_list McpStdioClient c → !( Vec Json ) McpStdioErr { ^ ( __mcp_stdio_list c `prompts/list` `prompts` ) }
+
+@ mcp_stdio_resources_list McpStdioClient c → !( Vec Json ) McpStdioErr { ^ ( __mcp_stdio_list c `resources/list` `resources` ) }
 
 @ mcp_stdio_tools_call McpStdioClient c s name Json args → !Json McpStdioErr {
     : Json params ( json_obj_new )

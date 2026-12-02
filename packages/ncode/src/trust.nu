@@ -114,11 +114,19 @@ $ `config.nu`
         = k + k 1
     }
     = . c mcp_servers kept
+    // the file as it is now, not as it was before the questions: another
+    // session (a --wizard) may have saved to it meanwhile. Only the
+    // approvals change; a file that cannot be read is left alone.
     ? & changed have_user {
-        : ~ Json all ( json_obj_new )
-        ?? ( json_obj_get user `approved_mcp` ) { T a → { ? ( json_is_obj a ) { = all ( json_clone a ) } {} } F → {} }
-        ( json_obj_set all ( string_data here ) mine )
-        ( json_obj_set user `approved_mcp` all )
-        ? ( config_user_store ufile user ) {} {}
+        ?? ( config_user_load ufile ) {
+            T fresh → {
+                : ~ Json all ( json_obj_new )
+                ?? ( json_obj_get fresh `approved_mcp` ) { T a → { ? ( json_is_obj a ) { = all ( json_clone a ) } {} } F → {} }
+                ( json_obj_set all ( string_data here ) mine )
+                ( json_obj_set fresh `approved_mcp` all )
+                ? ( config_user_store ufile fresh ) {} {}
+            }
+            F → {}
+        }
     } {}
 }

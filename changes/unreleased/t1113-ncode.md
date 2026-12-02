@@ -9,7 +9,10 @@
   (a process that leaves the group, as a daemon does with setsid, is not
   in it), on Windows it runs in a job object, which holds them all — and returns
   what it had written, with `( output_timed_out o )` true and exit code
-  137 (128 + SIGKILL) on both.
+  137 (128 + SIGKILL) on both, even when the child itself had exited 0
+  and only what it started held the output open. A group that cannot be
+  signalled (its members changed credentials, as under `sudo -u`) is not
+  waited for without end: the run returns `ProcessIo` after a short grace.
   `process_run_shell_ex` is the shell form (`/bin/sh -c`, or cmd.exe on
   Windows) and takes stdin too. A working directory that does not exist is
   `ProcessExecFailed`, not `ProcessNotFound`.
@@ -35,7 +38,8 @@
 - **`mcp_stdio_tools_list`, `_prompts_list` and `_resources_list` report a
   JSON-RPC error** (AGORA-1113) as the new `McpStdioRpc`, instead of an
   empty list: a server that failed the call looked like one with nothing
-  to offer. A `??` over `McpStdioErr` that names every variant adds an arm
+  to offer. They also follow `nextCursor`: a server that lists in pages
+  was read only up to its first page. A `??` over `McpStdioErr` that names every variant adds an arm
   for `McpStdioRpc` (none in the repository did).
 - **`env_temp_dir` and `env_config_dir` keep a trailing backslash on
   POSIX** (AGORA-1113): it is an ordinary file-name character there, and

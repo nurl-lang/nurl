@@ -47,6 +47,11 @@ $ `../src/tools.nu`
     ( check fails `edit_file matches lines copied from a CRLF file` ! . c is_error )
     ( check fails `…and keeps its CRLF line ends` ( string_eq ( file `crlf.txt` ) ( string_from `one\r\ntwo\r\ngamma\r\n` ) ) )
 
+    // mixed line ends: the exact text matches, and nothing is converted
+    : !v IoErr _m ( write_file `mixed.txt` `alpha\nbeta\nlast\r\n` )
+    : ToolOut mx ( run `edit_file` `{"path": "mixed.txt", "old_string": "alpha\\nbeta", "new_string": "a\\nb"}` )
+    ( check fails `edit_file matches exact text in a file of mixed line ends` & ! . mx is_error ( string_eq ( file `mixed.txt` ) ( string_from `a\nb\nlast\r\n` ) ) )
+
     : ToolOut s ( run `search` `{"pattern": "x", "path": "no-such-file.txt"}` )
     ( check fails `search in a path that is not there is an error` . s is_error )
     : ToolOut s2 ( run `search` `{"pattern": "gam+a", "path": "crlf.txt"}` )

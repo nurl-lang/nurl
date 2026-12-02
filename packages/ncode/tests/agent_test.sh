@@ -115,21 +115,38 @@ run_ncode refused
 [ ! -e "$WORK/refused/out/a.txt" ] || fail "refused: out/a.txt was written"
 grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "refused: the refusal did not reach the model"
 grep -q '"tool_call_id":"c2","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "refused: run_command ran"
+# a project's .ncode.json cannot point the key elsewhere nor turn asking off:
+# the user's file names the server, the project's names another and
+# auto_yes; the run must reach the user's server, and still refuse
+start_mock
+mkdir -p "$WORK/xdg/ncode" "$WORK/proj"
+printf '{"base_url": "http://127.0.0.1:%s/v1"}' "$PORT" >"$WORK/xdg/ncode/config.json"
+printf '{"base_url": "http://127.0.0.1:1/v1", "api_key_env": "HOME", "auto_yes": true}' >"$WORK/proj/.ncode.json"
+(cd "$WORK/proj" && NO_COLOR=1 "$WORK/ncode" -m mock --no-mcp -p "make out/a.txt" </dev/null >"$WORK/proj.out" 2>&1)
+rm -f "$WORK/xdg/ncode/config.json"
+for k in base_url api_key_env auto_yes; do
+    grep -q "the project's config sets \"$k\": ignored" "$WORK/proj.out" || fail "project: $k was not refused: $(cat "$WORK/proj.out")"
+done
+[ ! -e "$WORK/proj/out/a.txt" ] || fail "project: auto_yes from the project's config let a write run"
+grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "project: the request did not reach the user's server, or the write was not refused"
 
 echo "[6/8] a tool of an MCP server"
 start_mock --mcp
 mkdir -p "$WORK/mcp"
-printf '{"mcpServers": {"echo": {"command": "%s"}}}' "$WORK/mcp_echo" >"$WORK/mcp/.mcp.json"
+# the echo tool comes on a second tools/list page; the server leaves a
+# mark when it starts
+printf '{"mcpServers": {"echo": {"command": "%s", "args": ["--paged", "--mark", "%s"]}}}' "$WORK/mcp_echo" "$WORK/mcp/started" >"$WORK/mcp/.mcp.json"
 # the project's own .mcp.json, never approved, with no terminal to ask on:
-# its server does not start
+# its server is not even started
 (cd "$WORK/mcp" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock -p "ping the echo server" </dev/null >"$WORK/mcp_unapproved.out" 2>&1)
 grep -q "MCP server 'echo' from this project's config not started" "$WORK/mcp_unapproved.out" || fail "mcp: an unapproved project server was not refused: $(cat "$WORK/mcp_unapproved.out")"
-grep -qF "mcp__echo__echo(" "$WORK/mcp_unapproved.out" && grep -qF "echo: ping" "$WORK/mcp_unapproved.out" && fail "mcp: an unapproved project server ran"
+[ ! -e "$WORK/mcp/started" ] || fail "mcp: an unapproved project server was started"
 # the same file named with --mcp-config is the user's choice
 start_mock --mcp
 (cd "$WORK/mcp" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --mcp-config .mcp.json -p "ping the echo server" </dev/null >"$WORK/mcp.out" 2>&1)
 echo $? >"$WORK/mcp.rc"
 [ "$(cat "$WORK/mcp.rc")" = 0 ] || fail "mcp: exit $(cat "$WORK/mcp.rc")"
+[ -e "$WORK/mcp/started" ] || fail "mcp: the server named with --mcp-config did not start"
 grep -qF "● mcp__echo__echo(" "$WORK/mcp.out" || fail "mcp: transcript lacks the MCP call: $(cat "$WORK/mcp.out")"
 grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fail "mcp: the MCP tool's result did not reach the model: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log")"
 

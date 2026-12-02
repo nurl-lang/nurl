@@ -302,11 +302,17 @@ $ `deps/openai/src/openai.nu`
         T t → t
         F e → { ^ ( tool_fail2 `cannot read the file: ` ( io_err_msg e ) ) }
     }
-    // read_file shows a CRLF file's lines without their CR: text copied
-    // from it into old_string / new_string gets the file's line ends back
-    : String old ( __as_file_eol text ( arg_str a `old_string` ) )
-    : String new ( __as_file_eol text ( arg_str a `new_string` ) )
-    : i count ( string_count text ( string_data old ) )
+    // the text as given; failing that, in a file whose every line ends in
+    // CRLF, with its LFs as CRLF — read_file shows such a file's lines
+    // without their CR, and text copied from it gets them back
+    : ~ String old ( string_from ( arg_str a `old_string` ) )
+    : ~ String new ( string_from ( arg_str a `new_string` ) )
+    : ~ i count ( string_count text ( string_data old ) )
+    ? & == count 0 & ( __crlf_only text ) ! ( string_contains old `\r` ) {
+        = old ( string_replace old `\n` `\r\n` )
+        = new ( string_replace new `\n` `\r\n` )
+        = count ( string_count text ( string_data old ) )
+    } {}
     ? == count 0 { ^ ( tool_fail `old_string is not in the file: read the file again and copy the text exactly, whitespace included` ) } {}
     ? & > count 1 ! all {
         : String m ( string_from `old_string occurs ` )
@@ -343,14 +349,10 @@ $ `deps/openai/src/openai.nu`
     }
 }
 
-// `t` with the line ends of `file`: LF as CRLF when the file's lines end
-// in CRLF (and `t` has no CR of its own), else as it is.
-@ __as_file_eol String file s t → String {
-    : String ts ( string_from t )
-    ? & ( string_contains file `\r\n` ) ! ( string_contains ts `\r` ) {
-        ^ ( string_replace ts `\n` `\r\n` )
-    } {}
-    ^ ts
+// T when `file` has line ends and every one is CRLF.
+@ __crlf_only String file → b {
+    : i crlf ( string_count file `\r\n` )
+    ^ & > crlf 0 == crlf ( string_count file `\n` )
 }
 
 // ── list_dir / find_files ───────────────────────────────────────────
