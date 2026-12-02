@@ -2088,6 +2088,10 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
     if n_ok > 0:
         with_drops += 1
         assert os.path.exists(os.path.join(bdir, "Drops.lean")), f"missing Drops.lean in {bdir}"
+        # (AGORA-1100) every graph has its slot map, and the bundle states
+        # them in A2's numbering
+        dl = open(os.path.join(bdir, "Drops.lean"), encoding="utf-8").read()
+        assert "private def dropMaps : List D.SlotMap" in dl and "theorem drops_lowered" in dl, f"no slot map in {bdir}"
         assert "drops_lean" in m["hashes"], f"missing hashes.drops_lean in {bdir}"
         assert "llvm-path-extractor" in lids, f"missing llvm-path-extractor ledger row in {bdir}"
     else:
@@ -2113,6 +2117,10 @@ else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 if ( cd "$ROOT/formal" && lake env lean "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean" > "$TMP/drops_mod.log" 2>&1 ) \
     && grep -q "'Cert.drops_safe' depends on axioms: \[propext, Classical.choice, Quot.sound\]\|'Cert.drops_safe' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_safe' does not depend on any axioms" "$TMP/drops_mod.log"; then
     ok "Phase D: standalone Drops.lean for joins_each_freeing_a_different_vec proves Cert.drops_safe on standard axioms"
+    if grep -q "'Cert.drops_lowered' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$TMP/drops_mod.log" \
+        && grep -q "⟨67, \[44, 42, 40," "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean"; then
+        ok "Phase D: its graph in A2's numbering, Cert.drops_lowered, on standard axioms (AGORA-1100)"
+    else bad "Phase D: Cert.drops_lowered for joins_each_freeing_a_different_vec"; fi
 else bad "Phase D: standalone Drops.lean check"; cat "$TMP/drops_mod.log" | head -8; fi
 
 # (c) Phase D tamper cases on vec_push_len.cert

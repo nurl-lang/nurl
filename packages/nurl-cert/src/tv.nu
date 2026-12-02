@@ -956,7 +956,7 @@ $ `tv_core.nu`
     : String msg ( string_from name )
     ( string_push_str msg `: ` )
     ( string_push_str msg why )
-    ^ @ TvFnRes { ( string_from name ) 1 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) }
+    ^ @ TvFnRes { ( string_from name ) 1 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) }
 }
 
 @ __tv_res_mis s name s why → TvFnRes {
@@ -964,7 +964,7 @@ $ `tv_core.nu`
     ( string_push_str msg name )
     ( string_push_char msg 32 )
     ( string_push_str msg why )
-    ^ @ TvFnRes { ( string_from name ) 2 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) }
+    ^ @ TvFnRes { ( string_from name ) 2 msg F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) }
 }
 
 // A mismatch, with the graph read up to it (AGORA-1056): every block as last
@@ -984,7 +984,7 @@ $ `tv_core.nu`
         }
         = bi + bi 1
     }
-    ^ @ TvFnRes { ( string_from name ) 2 ( string_clone . r reason ) F 0 cfg ( vec_new [TvAbs] ) ( vec_clone [i] prot_s ) ( vec_clone [( Vec i )] prot_b ) }
+    ^ @ TvFnRes { ( string_from name ) 2 ( string_clone . r reason ) F 0 cfg ( vec_new [TvAbs] ) ( vec_clone [i] prot_s ) ( vec_clone [( Vec i )] prot_b ) ( vec_new [String] ) }
 }
 
 // Allocate or fetch a virtual slot for an SSA register `reg`.
@@ -1749,7 +1749,7 @@ $ `tv_core.nu`
         }
         = round + round 1
     }
-    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs } }
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs ( vec_clone [String] . f slots ) } }
 }
 
 // ── Loop peeling (AGORA-1106) ────────────────────────────────────────
@@ -2082,7 +2082,7 @@ $ `tv_core.nu`
         }
         = round + round 1
     }
-    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs } }
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs ( vec_clone [String] . f slots ) } }
 }
 
 @ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal inout String lax_mis → TvFnRes {
@@ -5049,7 +5049,26 @@ $ `tv_core.nu`
         ^ ( __tv_res_unsup fname `CFG invariant self-check did not close` )
     } {}
 
-    ^ @ TvFnRes { ( string_from fname ) 0 ( string_new ) journal total_slots final_cfg final_invs ( vec_new [i] ) ( vec_new [( Vec i )] ) }
+    // (AGORA-1100) what each slot is: the allocas, then the owning
+    // parameters; the rest are registers
+    : ( Vec String ) skeys ( vec_new [String] )
+    : ~ i ski 0
+    ~ < ski total_slots {
+        : String ky ( string_new )
+        ? < ski n_alloca {
+            ( string_push_char ky 97 )
+            ( string_push_str ky ( string_data ( vec_at [String] slot_names ski ) ) )
+        } {
+            ? < ski n_fixed {
+                : s ppn ( string_data ( vec_at [String] . f params ( vec_at [i] param_index - ski n_alloca ) ) )
+                ( string_push_char ky 112 )
+                ( string_push_str ky ppn )
+            } {}
+        }
+        ( vec_push [String] skeys ky )
+        = ski + ski 1
+    }
+    ^ @ TvFnRes { ( string_from fname ) 0 ( string_new ) journal total_slots final_cfg final_invs ( vec_new [i] ) ( vec_new [( Vec i )] ) skeys }
 }
 
 // Check all functions in LLVM module `m` (or only functions in `only_fns` if non-empty).

@@ -413,7 +413,7 @@ $ `tv.nu`
     : String lean_out ( __opt p `emit-lean` `` `` )
     ? > ( string_len lean_out ) 0 {
         : String prof ( __opt p `profile` `` `kernel` )
-        : String dl ( tv_emit_drops_lean res ( nc_is prof `fast` ) )
+        : String dl ( tv_emit_drops_lean res ( vec_new [( Vec i )] ) ( nc_is prof `fast` ) )
         ? ! ( nc_write ( string_data lean_out ) ( string_data dl ) ) {
             ( nc_eprint2 `nurl-cert: cannot write ` ( string_data lean_out ) )
             ^ 1

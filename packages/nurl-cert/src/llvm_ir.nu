@@ -934,6 +934,9 @@ $ `util.nu`
     ( Vec String ) ptypes
     b unread
     ( Vec LlBlock ) blocks
+    // (AGORA-1100) nurlc --slot-names: `%rN name line`, or `%rN name param`,
+    // one a binding's slot (`; nurl.slot …`); empty without the flag
+    ( Vec String ) slots
 }
 
 : LlMod {
@@ -1124,11 +1127,12 @@ $ `util.nu`
     ( Vec String ) cur_ptypes
     b cur_unread
     ( Vec LlBlock ) cur_blocks
+    ( Vec String ) cur_slots
 }
 
 @ __ll_parse_new → LlParse {
     ^ @ LlParse { ( vec_new [LlFn] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( map_new [String i] )
-        F F ( string_new ) ( vec_new [String] ) ( vec_new [String] ) F ( vec_new [LlBlock] ) }
+        F F ( string_new ) ( vec_new [String] ) ( vec_new [String] ) F ( vec_new [LlBlock] ) ( vec_new [String] ) }
 }
 
 @ __ll_parse_line inout LlParse st String raw → v {
@@ -1188,19 +1192,24 @@ $ `util.nu`
             = . st cur_ptypes pts
             = . st cur_unread ur
             = . st cur_blocks ( vec_new [LlBlock] )
+            = . st cur_slots ( vec_new [String] )
             ( vec_push [LlBlock] . st cur_blocks @ LlBlock { ( string_from `entry` ) ( vec_new [String] ) } )
         } {}
     } {
         ? . st in_fn {
             ? ( string_starts_with raw `}` ) {
-                ( vec_push [LlFn] . st fns @ LlFn { . st cur_name . st cur_params . st cur_ptypes . st cur_unread . st cur_blocks } )
+                ( vec_push [LlFn] . st fns @ LlFn { . st cur_name . st cur_params . st cur_ptypes . st cur_unread . st cur_blocks . st cur_slots } )
                 = . st in_fn F
                 = . st cur_name ( string_new )
                 = . st cur_params ( vec_new [String] )
                 = . st cur_ptypes ( vec_new [String] )
                 = . st cur_unread F
                 = . st cur_blocks ( vec_new [LlBlock] )
+                = . st cur_slots ( vec_new [String] )
             } {
+                ? ( string_starts_with raw `  ; nurl.slot ` ) {
+                    ( vec_push [String] . st cur_slots ( string_substr raw 14 - ( string_len raw ) 14 ) )
+                } {}
                 : String line ( __ll_strip_attach ( __ll_strip_comment rs ) )
                 ? > ( string_len ( string_trim line ) ) 0 {
                     ?? ( __ll_label ( string_data line ) ) {
