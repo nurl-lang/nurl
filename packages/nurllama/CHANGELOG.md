@@ -2,6 +2,45 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.29.0] — 2026-12-02
+
+### Added
+
+- **OpenAI function calling.** `tools` / `functions`, `tool_choice`
+  (`auto`, `none`, `required`, one function), `parallel_tool_calls`,
+  `tool` (and `function`) result messages and assistant `tool_calls` in
+  the history. Rendered as the model's template renders them (Qwen3.5 /
+  3.8's XML call form byte-identical to its Jinja, the Hermes JSON form
+  for other templates); the reply's `<tool_call>` blocks come back as
+  `tool_calls` with `finish_reason: tool_calls`, streamed as one
+  `delta.tool_calls` chunk with the call text held back from `content`.
+  A forced call (`required`, a named function) begins the reply with it —
+  unless the prompt leaves the model reasoning (it ends in `<think>`):
+  then the model is told to call, and the reply is not begun for it.
+  `nurllama chat-template … BODY.json` renders tools too (`chatml-xml`
+  selects the XML form), and `nurllama tool-parse TOOLS.json TEXT` runs the
+  reply parser.
+- **`response_format` `json_object` / `json_schema`**: JSON-constrained
+  generation (`src/jsongram.nu`, a byte-level JSON prefix automaton); the
+  schema is shown to the model, the grammar enforces JSON. The mask applies
+  before top-k / top-p and before logprobs are normalised. Refused (400) on
+  a diffusion model and on a model with no end-of-generation token.
+- **`logprobs` / `top_logprobs`** (chat and completions, streamed too),
+  **`n`** up to 16, **`presence_penalty`**, **`frequency_penalty`** and
+  **`logit_bias`** — one logits processor (`src/lproc.nu`) the decoder
+  calls once per token it hands out, so all of them hold under MTP
+  speculative decoding.
+- **A per-user system prompt in the web UI** (*System prompt…*): stored
+  per browser (`nl_client` cookie) in the history database
+  (`client_settings`, created on the next open of an older database), sent
+  as the system turn of every web chat; `GET/POST /web/settings`.
+
+### Changed
+
+- A chat reply's answer starts at its first visible byte: the blank lines
+  a template writes after `</think>` (and a reply's leading ones) are not
+  sent as content.
+
 ## [0.28.0] — 2026-12-02
 
 Requires gpukit 0.11.15, gpu 0.17.11, gguf 0.6.3 and hub 0.3.1.

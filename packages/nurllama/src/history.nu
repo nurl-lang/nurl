@@ -25,6 +25,8 @@
 //   ( hist_list_conversations guid )          → Json  array
 //   ( hist_get_messages conv )                → Json  array
 //   ( hist_delete_conversation conv guid )    → b
+//   ( hist_read_system guid )                 → !String String  the client's system prompt ("" = none)
+//   ( hist_set_system guid text )             → b       ("" clears it)
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -144,6 +146,10 @@ $ `deps/nurldb/src/nurldb.nu`
     }
     ? ( __hist_has_index d `messages` `idx_msg_conv` ) {} {
         ?? ( session_exec s ( string_from `CREATE INDEX idx_msg_conv ON messages (conversation_id)` ) ) { T _ → {} F e → { = err e } }
+    }
+    // (added in 0.29: an older history directory gains it on its next open)
+    ? ( __hist_has_table d `client_settings` ) {} {
+        ?? ( session_exec s ( string_from `CREATE TABLE client_settings (guid TEXT PRIMARY KEY, system_prompt TEXT NOT NULL)` ) ) { T _ → {} F e → { = err e } }
     }
     ( session_close s )
     ^ err
@@ -407,6 +413,57 @@ $ `deps/nurldb/src/nurldb.nu`
             : ~ b ok ( __hist_ok s ( string_from `BEGIN` ) )
             ? ok { = ok ( __hist_ok s qm ) } {}
             ? ok { = ok ( __hist_ok s qc ) } {}
+            ? ok { = ok ( __hist_ok s ( string_from `COMMIT` ) ) } {}
+            ( session_close s )
+            ^ ok
+        }
+        F → {}
+    }
+    ^ F
+}
+
+// The system prompt this client has set for its chats ("" = none), or why
+// it could not be read — not the same as none: a settings page that took a
+// failed read for an empty prompt would save the empty one over it.
+@ hist_read_system s guid → !String String {
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : String q ( string_from `SELECT system_prompt FROM client_settings WHERE guid = ` )
+            ( string_push_str q ( string_data ( __hist_lit guid ) ) )
+            : ~ String out ( string_new )
+            : ~ String err ( string_new )
+            ?? ( __hist_exec s q ) {
+                T rows → { ? > ( vec_len [( Vec Value )] rows ) 0 { = out ( __hist_text rows 0 0 ) } {} }
+                F e → { = err e }
+            }
+            ( session_close s )
+            ? > ( string_len err ) 0 { ^ @ !String String { F err } } {}
+            ^ @ !String String { T out }
+        }
+        F → {}
+    }
+    ^ @ !String String { T ( string_new ) }
+}
+
+// Set (or, with "", clear) this client's system prompt. One transaction:
+// the old row goes and the new one comes together.
+@ hist_set_system s guid s text → b {
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : String qd ( string_from `DELETE FROM client_settings WHERE guid = ` )
+            ( string_push_str qd ( string_data ( __hist_lit guid ) ) )
+            : ~ b ok ( __hist_ok s ( string_from `BEGIN` ) )
+            ? ok { = ok ( __hist_ok s qd ) } {}
+            ? & ok > ( nurl_str_len text ) 0 {
+                : String qi ( string_from `INSERT INTO client_settings VALUES (` )
+                ( string_push_str qi ( string_data ( __hist_lit guid ) ) )
+                ( string_push_str qi `, ` )
+                ( string_push_str qi ( string_data ( __hist_lit text ) ) )
+                ( string_push_str qi `)` )
+                = ok ( __hist_ok s qi )
+            } {}
             ? ok { = ok ( __hist_ok s ( string_from `COMMIT` ) ) } {}
             ( session_close s )
             ^ ok

@@ -666,6 +666,47 @@ $ `stdlib/core/slice.nu`
     // (["R", reasoning piece] / ["C", answer piece]) and then what one
     // non-streamed reply gives (["END", has reasoning, reasoning, answer,
     // stopped]).
+    // `tool-parse TOOLS.json TEXT`: a reply's text through the OpenAI
+    // tools parser (chat_parse_tools) — printed as {content, calls:[[name,
+    // arguments]…]}; TOOLS.json the request's tools array (for the
+    // parameters' schema types).
+    ? ( nurl_str_eq cmd `tool-parse` ) {
+        : ~ Json tools ( json_arr_new )
+        ?? ( vec_get [String] pos 1 ) {
+            T tf → {
+                // (a named file that is not a tools array is an error: a
+                // schema-free parse would read "42" as a number; `[]` is none)
+                ?? ( read_file ( string_data tf ) ) {
+                    T t → {
+                        ?? ( json_parse ( string_data t ) ) {
+                            T j → { ? ( json_is_arr j ) { = tools j } { ^ ( __nl_err ( string_from `nurllama: the tools file is not a JSON array` ) ) } }
+                            F _ → { ^ ( __nl_err ( string_from `nurllama: the tools file is not JSON` ) ) }
+                        }
+                    }
+                    F _ → { ^ ( __nl_err ( string_from `nurllama: cannot read the tools file` ) ) }
+                }
+            }
+            F → {}
+        }
+        : String text ?? ( vec_get [String] pos 2 ) { T c → ( string_clone c ) F → ( string_new ) }
+        : ToolParse tp ( chat_parse_tools text tools )
+        : Json o ( json_obj_new )
+        : b _1 ( json_obj_set o `content` ( json_str_lit ( string_data . tp content ) ) )
+        : Json arr ( json_arr_new )
+        : ~ i k 0
+        ~ < k ( vec_len [ToolCall] . tp calls ) {
+            : ToolCall tc ( vec_at [ToolCall] . tp calls k )
+            : Json one ( json_arr_new )
+            : b _2 ( json_arr_push one ( json_str_lit ( string_data . tc name ) ) )
+            : b _3 ( json_arr_push one ( json_str_lit ( string_data . tc args ) ) )
+            : b _4 ( json_arr_push arr one )
+            = k + k 1
+        }
+        : b _5 ( json_obj_set o `calls` arr )
+        ( nurl_println ( string_data ( json_stringify o ) ) )
+        ^ 0
+    } {}
+
     ? ( nurl_str_eq cmd `think-split` ) {
         : b open ?? ( vec_get [String] pos 1 ) { T c → != 0 ( nurl_str_eq ( string_data c ) `1` ) F → F }
         : ( Vec String ) stops ( vec_new [String] )
@@ -703,7 +744,10 @@ $ `stdlib/core/slice.nu`
             F → {}
         }
         : ~ i style CHAT_PLAIN
+        : ~ i tfmt TOOLS_JSON
         ? ( nurl_str_eq which `chatml` ) { = style CHAT_CHATML } {}
+        // ChatML with Qwen3.5/3.8's XML function calls
+        ? ( nurl_str_eq which `chatml-xml` ) { = style CHAT_CHATML = tfmt TOOLS_XML } {}
         ? ( nurl_str_eq which `llama3` ) { = style CHAT_LLAMA3 } {}
         ? ( nurl_str_eq which `llama2` ) { = style CHAT_LLAMA2 } {}
         ? ( nurl_str_eq which `gemma` ) { = style CHAT_GEMMA } {}
@@ -714,7 +758,7 @@ $ `stdlib/core/slice.nu`
         // own template selects
         ? | != 0 ( nurl_str_ends which `.gguf` ) ( hf_is_checkpoint which ) {
             ?? ( model_meta which ) {
-                T gg → { = style ( chat_style_of gg ) }
+                T gg → { = style ( chat_style_of gg ) = tfmt ( chat_tool_fmt_of gg ) }
                 F e → { ^ ( __nl_err e ) }
             }
         } {}
@@ -722,11 +766,13 @@ $ `stdlib/core/slice.nu`
         // `chat-template STYLE|MODEL [MESSAGES.json]`: the messages of an
         // OpenAI-style [{"role":…,"content":…}] file — or of a request body
         // {"messages": […], "reasoning_effort": …, "chat_template_kwargs": …},
-        // whose template switches apply too — or a fixed pair. The prompt
-        // is printed as it is, with no newline added.
+        // whose template switches apply too, and its tools / tool_choice and
+        // the messages' tool_calls — or a fixed pair. The prompt is printed
+        // as it is (with a forced call's prefill), with no newline added.
         ?? ( vec_get [String] pos 2 ) {
             T mf → {
                 : ~ ChatOpts opts ( chat_opts_none )
+                = . opts tfmt tfmt
                 : ~ String txt ( string_new )
                 ?? ( read_file ( string_data mf ) ) {
                     T t → { = txt t }
@@ -737,15 +783,27 @@ $ `stdlib/core/slice.nu`
                         : ~ Json arr ( json_arr_new )
                         ? ( json_is_arr body ) { = arr ( json_clone body ) } {
                             ( _api_chat_opts body opts )
+                            : ~ Json tools ( json_arr_new )
+                            : ~ String force ( string_new )
+                            : String terr ( _oai_tools body tools force )
+                            ? > ( string_len terr ) 0 { ^ ( __nl_err terr ) } {}
+                            = . opts tools tools
+                            = . opts force force
                             ?? ( json_obj_get body `messages` ) { T ms → { = arr ( json_clone ms ) } F → {} }
                         }
                         : ~ i k 0
                         ~ < k ( json_arr_len arr ) {
                             ?? ( json_arr_get arr k ) {
                                 T mo → {
-                                    : String role ( __nl_jstr mo `role` `user` )
+                                    : ~ String role ( __nl_jstr mo `role` `user` )
+                                    // (the server's own spellings: developer is system, a
+                                    // legacy function result a tool turn)
+                                    = role ( _api_role_name role )
                                     : String content ( __nl_jstr mo `content` `` )
-                                    ( vec_push [ChatMsg] msgs ( _api_chat_msg ( string_data role ) content mo `reasoning_content` ) )
+                                    : ~ ChatMsg cm ( _api_chat_msg ( string_data role ) content mo `reasoning_content` )
+                                    : String ce ( _oai_msg_calls mo cm )
+                                    ? > ( string_len ce ) 0 { ^ ( __nl_err ce ) } {}
+                                    ( vec_push [ChatMsg] msgs cm )
                                 }
                                 F → {}
                             }
@@ -754,7 +812,9 @@ $ `stdlib/core/slice.nu`
                     }
                     F _ → { ^ ( __nl_err ( string_from `nurllama: the messages file is not JSON` ) ) }
                 }
-                : String out2 ( chat_render_opts style msgs opts )
+                : ~ String out2 ( chat_render_opts style msgs opts )
+                : String pf ( chat_tool_prefill opts out2 )
+                ( string_push_str out2 ( string_data pf ) )
                 ( nurl_print ( string_data out2 ) )
                 ^ 0
             }

@@ -3483,6 +3483,9 @@ $ `stdlib/core/slice.nu`
 
 @ llm_mask_id Llm h → i { ^ . ( arc_get [LlmInfo] . h info ) mask_id }
 
+// The ids that end a generation (see LlmImpl.eog).
+@ llm_eog_ids Llm h → ( Vec i ) { ^ ( vec_clone [i] . ( arc_get [LlmInfo] . h info ) eog ) }
+
 // True when token `id` ends a generation (see LlmImpl.eog).
 @ llm_is_eog Llm h i id → b {
     : LlmInfo inf ( arc_get [LlmInfo] . h info )

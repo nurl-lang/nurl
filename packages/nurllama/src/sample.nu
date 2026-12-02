@@ -2,6 +2,7 @@
 //
 //   ( sample_greedy m )                → i   argmax
 //   ( sample_next m rng temp topk topp ) → i softmax(T) → top-k → top-p → draw
+//   ( sample_logits lg rng temp topk topp ) → i  the same over a row in hand
 //
 // temp ≤ 0 collapses to greedy. top-k ≤ 0 disables the k filter;
 // topp ≥ 1 disables the nucleus filter. Deterministic under a seeded Rng.
@@ -52,8 +53,28 @@ $ `model.nu`
 // The same over row `row` of an every-position evaluation (llm_eval_rows).
 @ sample_row Llm m Rng rng f temp i topk f topp i row → i {
     ? <= temp 0.0 { ^ ( sample_greedy_row m row ) } {}
-    : i n ( llm_n_vocab m )
-    : ( Vec f ) lg ( llm_logits_row m row )
+    ^ ( sample_logits ( llm_logits_row m row ) rng temp topk topp )
+}
+
+// The argmax of a logits row (equal logits: the lowest id).
+@ sample_argmax ( Vec f ) lg → i {
+    : i n ( vec_len [f] lg )
+    : ~ i best 0
+    : ~ f bv ( vec_at [f] lg 0 )
+    : ~ i k 1
+    ~ < k n {
+        : f v ( vec_at [f] lg k )
+        ? > v bv { = best k = bv v } {}
+        = k + k 1
+    }
+    ^ best
+}
+
+// The same draw over a logits row the caller holds (and may have changed:
+// src/lproc.nu's penalties, bias and masks). temp ≤ 0: the argmax.
+@ sample_logits ( Vec f ) lg Rng rng f temp i topk f topp → i {
+    ? <= temp 0.0 { ^ ( sample_argmax lg ) } {}
+    : i n ( vec_len [f] lg )
 
     // the max for a stable softmax
     : ~ f mx -1.0e30
