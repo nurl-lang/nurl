@@ -12814,13 +12814,15 @@ unsafe @ eng_keep_fn → v {
         = g_ef_calls ( wv_new ) = g_ef_cl ( wv_new ) = g_ef_cn ( wv_new )
     } {}
     : i f / ( wv_len g_ef ) EF_W
-    // (a raw function's body is never read: its summary is derived from
-    // the walk's answers, eng_derived, and the engine checks no raw body
-    // (eng_check_module). Only what its summary is read with is kept - its
-    // parameters and the functions it calls - not its statements: most of
-    // the standard library, half the engine's memory)
+    // (a trusted function whose body crosses the raw boundary is never
+    // read: the walk's answers stand for it, eng_select. Only what its
+    // summary is read with is kept - its parameters - not its statements.
+    // A library function that does not cross it is checked like any
+    // other: its body is kept - keeping none, the engine summarised it
+    // from no statements, `json_obj_set` keeping nothing, and a caller
+    // released what it had handed over, AGORA-877)
     // (…unless the engine reads raw bodies itself, g_eng_rawwalk)
-    : b body | != 0 g_eng_rawwalk == 0 & g_core_fflags 1
+    : b body | != 0 g_eng_rawwalk ! & != 0 & g_core_fflags 1 != 0 & g_core_fflags 6
     : i code_n ? body g_core_code_n 0
     : i pl_n ? body g_core_pl_n 0
     // (its parameters and captures, counted once)
@@ -26892,6 +26894,10 @@ unsafe @ eng_print_types → v {
 // leaves out as nothing to take.
 @ __eng_answers_for i f → b {
     ? < f 0 { ^ F } {}
+    // (…nor for an instance of a library generic, made in the program's
+    // file: its flags are the instance's, its body the library's -
+    // shared_clone__RawBlock, arc_get__TableMeta)
+    ? ( bck_trusted_file ( eng_str ( ef_at f EF_FILE ) ) ) { ^ F } {}
     ^ == 0 & ( ef_at f EF_FLAGS ) 1
 }
 
