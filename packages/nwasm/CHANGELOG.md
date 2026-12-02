@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.7] — 2026-12-02
+
+### Fixed
+
+- The C functions the runtime only reads a string from (`creat`, `unlink`, `nurl_tcp_connect`, `nurl_tcp_write_nowait`, …) declare it `in`, so a caller releases a temporary string it handed over instead of leaking it.
+
 ## [3.1.6] — 2026-11-20
 
 ### Fixed
