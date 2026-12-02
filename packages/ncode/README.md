@@ -138,7 +138,8 @@ stdio transport). One that does not start or answer is reported and left out.
 
 `tests/agent_test.sh` runs ncode end to end against `tests/mock_server.nu`, a
 scripted OpenAI-compatible server: streamed and whole replies, every built-in
-tool, refused writes, an unreachable server.
+tool, refused writes, a tool of an MCP server (`tests/mcp_echo.nu`), an
+unreachable server.
 
 ## Built on
 

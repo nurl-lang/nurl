@@ -295,10 +295,10 @@ $ `stdlib/core/vec.nu`
                     ^ @ !Json McpStdioErr { F @ McpStdioErr { McpStdioIo } }
                 } {}
             }
-            ^ @ !Json McpStdioErr { T resp }
         }
-        F e → { ^ @ !Json McpStdioErr { F e } }
+        F _ → {}
     }
+    ^ r
 }
 
 // Send a notification — a message with no `id`, which no reply answers.

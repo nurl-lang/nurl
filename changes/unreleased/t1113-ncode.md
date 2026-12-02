@@ -6,7 +6,8 @@
   own), and once it outlives `timeout_ms` (0 = no limit) kills it together
   with every process it started — on POSIX the child leads a process group
   that is killed as one, on Windows it runs in a job object — and returns
-  what it had written, with `( output_timed_out o )` true.
+  what it had written, with `( output_timed_out o )` true and exit code
+  137 (128 + SIGKILL) on both.
   `process_run_shell_ex` is the shell form (`/bin/sh -c`, or cmd.exe on
   Windows) and takes stdin too. A working directory that does not exist is
   `ProcessExecFailed`, not `ProcessNotFound`.

@@ -4,7 +4,7 @@
 // a fixed script of tool calls; each request's messages are appended to
 // the --log file, one JSON line per request, for the test to inspect.
 //
-//   mock_server --port N --log FILE [--plain]
+//   mock_server --port N --log FILE [--plain] [--mcp]
 //
 // Replies stream as server-sent events, each tool call's arguments split
 // across two events (as real servers send them); --plain answers whole
@@ -30,9 +30,14 @@ $ `../../http/src/http.nu`
     ^ ``
 }
 
-// The script: what the model "says" after `n` tool results.
-@ script i n → Json {
+// The script: what the model "says" after `n` tool results. With --mcp
+// it calls the echo tool of tests/mcp_echo.nu, then answers.
+@ script i n b mcp → Json {
     : Json calls ( json_arr_new )
+    ? mcp {
+        ? == n 0 { ( json_arr_push calls ( call `m1` `mcp__echo__echo` `{"text": "ping"}` ) ) } {}
+        ^ calls
+    } {}
     ? == n 0 {
         ( json_arr_push calls ( call `c1` `write_file` `{"path": "out/a.txt", "content": "one\\ntwo\\n"}` ) )
         ( json_arr_push calls ( call `c2` `run_command` `{"command": "echo hello from the shell"}` ) )
@@ -168,7 +173,7 @@ $ `../../http/src/http.nu`
     ^ ( json_stringify r )
 }
 
-@ h_chat HttpRequest req Params p s log b plain_reply → HttpResponse {
+@ h_chat HttpRequest req Params p s log b plain_reply b mcp → HttpResponse {
     : Json body ?? ( json_parse_bytes . req body ) {
         T j → j
         F _ → { ^ ( response_text 400 `{"error":{"message":"bad json"}}` ) }
@@ -189,7 +194,7 @@ $ `../../http/src/http.nu`
         }
         F → {}
     }
-    : Json calls ( script tools )
+    : Json calls ( script tools mcp )
     : HttpResponse r ( response_new 200 )
     ? plain_reply {
         ( response_set_header r `Content-Type` `application/json` )
@@ -206,13 +211,15 @@ $ `../../http/src/http.nu`
     ( args_opt ap `port` 112 `N` `bind port on 127.0.0.1` )
     ( args_opt ap `log` 108 `FILE` `append each request's messages here` )
     ( args_flag ap `plain` 0 `answer whole JSON replies, not event streams` )
+    ( args_flag ap `mcp` 0 `call the echo tool of tests/mcp_echo.nu instead` )
     ? ( args_parse_argv ap ) {} { ^ 2 }
     : ~ i port 0
     ?? ( args_value ap `port` ) { T v → { ?? ( string_to_int v ) { T x → { = port x } F _ → {} } } F → {} }
     : String log ( args_value_or ap `log` `mock.log` )
     : b plain_reply ( args_present ap `plain` )
+    : b mcp ( args_present ap `mcp` )
     : HttpApp a ( http_app_new )
     ( http_app_quiet a )
-    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply ) } )
+    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp ) } )
     ^ ( http_app_listen a `127.0.0.1` port )
 }

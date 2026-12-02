@@ -207,6 +207,12 @@ raw : __CProcResult { i res }
     ^ ( __le32_read p * which 4 )
 }
 
+// Close both ends of the pipe in `pipe_buf`.
+@ __pipe_close s pipe_buf → v {
+    ( close ( __pipe_fd pipe_buf 0 ) )
+    ( close ( __pipe_fd pipe_buf 1 ) )
+}
+
 @ __set_nonblock i fd → v {
     : i fl ( fcntl fd ( posix_const `F_GETFL` ) 0 )
     ? != fl -1 {
@@ -356,18 +362,10 @@ raw : __CProcResult { i res }
     : i p4 ( pipe # *u err_p )
     ? || || < p1 0 < p2 0 || < p3 0 < p4 0 {
         // Clean up any pipes that did open. -1 means never opened.
-        ? >= p1 0 {
-            ( close ( __pipe_fd sin_p 0 ) ) ( close ( __pipe_fd sin_p 1 ) )
-        } {}
-        ? >= p2 0 {
-            ( close ( __pipe_fd sout_p 0 ) ) ( close ( __pipe_fd sout_p 1 ) )
-        } {}
-        ? >= p3 0 {
-            ( close ( __pipe_fd serr_p 0 ) ) ( close ( __pipe_fd serr_p 1 ) )
-        } {}
-        ? >= p4 0 {
-            ( close ( __pipe_fd err_p 0 ) ) ( close ( __pipe_fd err_p 1 ) )
-        } {}
+        ? >= p1 0 { ( __pipe_close sin_p ) } {}
+        ? >= p2 0 { ( __pipe_close sout_p ) } {}
+        ? >= p3 0 { ( __pipe_close serr_p ) } {}
+        ? >= p4 0 { ( __pipe_close err_p ) } {}
         ^ ( __process_dispatch ( __proc_result_err 3 ) )  // Io
     } {}
 
@@ -383,10 +381,7 @@ raw : __CProcResult { i res }
     ( nurl_flush_stdout )
     : i pid ( fork )
     ? < pid 0 {
-        ( close ( __pipe_fd sin_p 0 ) ) ( close ( __pipe_fd sin_p 1 ) )
-        ( close ( __pipe_fd sout_p 0 ) ) ( close ( __pipe_fd sout_p 1 ) )
-        ( close ( __pipe_fd serr_p 0 ) ) ( close ( __pipe_fd serr_p 1 ) )
-        ( close ( __pipe_fd err_p 0 ) ) ( close ( __pipe_fd err_p 1 ) )
+        ( __pipe_close sin_p ) ( __pipe_close sout_p ) ( __pipe_close serr_p ) ( __pipe_close err_p )
         ^ ( __process_dispatch ( __proc_result_err 3 ) )  // Io
     } {}
 
@@ -405,9 +400,9 @@ raw : __CProcResult { i res }
         ( dup2 ( __pipe_fd sin_p 0 ) 0 )
         ( dup2 ( __pipe_fd sout_p 1 ) 1 )
         ( dup2 ( __pipe_fd serr_p 1 ) 2 )
-        ( close ( __pipe_fd sin_p 0 ) ) ( close ( __pipe_fd sin_p 1 ) )
-        ( close ( __pipe_fd sout_p 0 ) ) ( close ( __pipe_fd sout_p 1 ) )
-        ( close ( __pipe_fd serr_p 0 ) ) ( close ( __pipe_fd serr_p 1 ) )
+        ( __pipe_close sin_p )
+        ( __pipe_close sout_p )
+        ( __pipe_close serr_p )
         ( close ( __pipe_fd err_p 0 ) )
         ( execvp cmd # *u ( vec_data [i] argv ) )
         : i e ( nurl_errno_get )
@@ -888,13 +883,13 @@ raw : ProcChildImpl {
     : i p3 ( pipe # *u err_p )
     ? || || < p1 0 < p2 0 < p3 0 {
         ? >= p1 0 {
-            ( close ( __pipe_fd sin_p 0 ) ) ( close ( __pipe_fd sin_p 1 ) )
+            ( __pipe_close sin_p )
         } {}
         ? >= p2 0 {
-            ( close ( __pipe_fd sout_p 0 ) ) ( close ( __pipe_fd sout_p 1 ) )
+            ( __pipe_close sout_p )
         } {}
         ? >= p3 0 {
-            ( close ( __pipe_fd err_p 0 ) ) ( close ( __pipe_fd err_p 1 ) )
+            ( __pipe_close err_p )
         } {}
         ^ ( __proc_spawn_dispatch ( __pc_new 0 3 ( nurl_errno_get ) ) )  // Io
     } {}
@@ -908,9 +903,9 @@ raw : ProcChildImpl {
     ( nurl_flush_stdout )
     : i pid ( fork )
     ? < pid 0 {
-        ( close ( __pipe_fd sin_p 0 ) ) ( close ( __pipe_fd sin_p 1 ) )
-        ( close ( __pipe_fd sout_p 0 ) ) ( close ( __pipe_fd sout_p 1 ) )
-        ( close ( __pipe_fd err_p 0 ) ) ( close ( __pipe_fd err_p 1 ) )
+        ( __pipe_close sin_p )
+        ( __pipe_close sout_p )
+        ( __pipe_close err_p )
         ^ ( __proc_spawn_dispatch ( __pc_new 0 3 ( nurl_errno_get ) ) )  // Io
     } {}
 
@@ -918,8 +913,8 @@ raw : ProcChildImpl {
         ( dup2 ( __pipe_fd sin_p 0 ) 0 )
         ( dup2 ( __pipe_fd sout_p 1 ) 1 )
         // stderr inherits — no dup
-        ( close ( __pipe_fd sin_p 0 ) ) ( close ( __pipe_fd sin_p 1 ) )
-        ( close ( __pipe_fd sout_p 0 ) ) ( close ( __pipe_fd sout_p 1 ) )
+        ( __pipe_close sin_p )
+        ( __pipe_close sout_p )
         ( close ( __pipe_fd err_p 0 ) )
         ( execvp cmd # *u ( vec_data [i] argv ) )
         : i e ( nurl_errno_get )

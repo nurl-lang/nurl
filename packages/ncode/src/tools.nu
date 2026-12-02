@@ -514,7 +514,8 @@ $ `deps/openai/src/openai.nu`
                 ( string_push_str out `[stderr]\n` )
                 ( string_push_str out ( output_stderr o ) )
             } {}
-            ^ @ ToolOut { ( clip out ) ! ( output_success o ) }
+            // cmd.exe and Windows programs end lines with CRLF: the model reads LF
+            ^ @ ToolOut { ( clip ( string_replace out `\r\n` `\n` ) ) ! ( output_success o ) }
         }
         F e → { ^ ( tool_fail2 `cannot run the command: ` ( process_err_name e ) ) }
     }

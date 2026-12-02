@@ -7,7 +7,9 @@
 #  a `tool` message, and the final answer ends the run. The same
 #  with a server that answers whole JSON instead of a stream; a run
 #  without --yes and without a terminal, where every write and
-#  command is refused; and a server that is not there.
+#  command is refused; a tool of an MCP server (tests/mcp_echo.nu,
+#  which answers nothing before the client's notifications/initialized);
+#  and a server that is not there.
 #
 #  Run from the package dir:  ./tests/agent_test.sh
 #  Env: NURL (build driver; defaults to ../../nurl.sh in a checkout)
@@ -27,10 +29,11 @@ trap cleanup EXIT
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
-echo "[1/5] build ncode and the mock server"
+echo "[1/6] build ncode, the mock server and the MCP server"
 [ -d deps/openai ] || { echo "FAIL: deps/openai missing — run nurlpkg install first"; exit 1; }
 $NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/ncode.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/ncode.err"; exit 1; }
 $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/mock.err" || { echo "FAIL: build mock"; tail -12 "$WORK/mock.err"; exit 1; }
+$NURL tests/mcp_echo.nu "$WORK/mcp_echo" >/dev/null 2>"$WORK/mcp.err" || { echo "FAIL: build mcp_echo"; tail -12 "$WORK/mcp.err"; exit 1; }
 
 # start the mock on a free port: $1 = extra flag
 start_mock() {
@@ -71,17 +74,17 @@ check_run() {
     [ "$(wc -l <"$WORK/requests.log")" = 4 ] || fail "$name: $(wc -l <"$WORK/requests.log") requests, want 4"
 }
 
-echo "[2/5] streamed replies"
+echo "[2/6] streamed replies"
 start_mock
 run_ncode stream --yes
 check_run stream
 
-echo "[3/5] whole JSON replies"
+echo "[3/6] whole JSON replies"
 start_mock --plain
 run_ncode plain --yes
 check_run plain
 
-echo "[4/5] no terminal, no --yes: writes and commands are refused"
+echo "[4/6] no terminal, no --yes: writes and commands are refused"
 start_mock
 run_ncode refused
 [ "$(cat "$WORK/refused.rc")" = 0 ] || fail "refused: exit $(cat "$WORK/refused.rc")"
@@ -89,7 +92,17 @@ run_ncode refused
 grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "refused: the refusal did not reach the model"
 grep -q '"tool_call_id":"c2","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "refused: run_command ran"
 
-echo "[5/5] a server that is not there"
+echo "[5/6] a tool of an MCP server"
+start_mock --mcp
+mkdir -p "$WORK/mcp"
+printf '{"mcpServers": {"echo": {"command": "%s"}}}' "$WORK/mcp_echo" >"$WORK/mcp/.mcp.json"
+(cd "$WORK/mcp" && NO_COLOR=1 NCODE_API_KEY_ENV= "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock -p "ping the echo server" </dev/null >"$WORK/mcp.out" 2>&1)
+echo $? >"$WORK/mcp.rc"
+[ "$(cat "$WORK/mcp.rc")" = 0 ] || fail "mcp: exit $(cat "$WORK/mcp.rc")"
+grep -qF "● mcp__echo__echo(" "$WORK/mcp.out" || fail "mcp: transcript lacks the MCP call: $(cat "$WORK/mcp.out")"
+grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fail "mcp: the MCP tool's result did not reach the model: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log")"
+
+echo "[6/6] a server that is not there"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
 run_ncode gone
 [ "$(cat "$WORK/gone.rc")" = 1 ] || fail "gone: exit $(cat "$WORK/gone.rc"), want 1"

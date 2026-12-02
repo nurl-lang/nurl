@@ -664,8 +664,8 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
         wait_ms = timeout_ms >= (long long)INFINITE ? INFINITE - 1 : (DWORD)timeout_ms;
     if (WaitForSingleObject(pi.hProcess, wait_ms) == WAIT_TIMEOUT) {
         r->timed_out = 1;
-        if (job) TerminateJobObject(job, 1);
-        else TerminateProcess(pi.hProcess, 1);
+        if (job) TerminateJobObject(job, 137);
+        else TerminateProcess(pi.hProcess, 137);
         WaitForSingleObject(pi.hProcess, INFINITE);
     }
     DWORD exit_code = 0;
