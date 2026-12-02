@@ -1289,7 +1289,8 @@ inductive Stmt where
   | free (x : Var)                                        -- `vec_free x`
   | scope (x : Var) (body : Stmt)                         -- run time: `x` is bound
   | rbind (p : Var) (body : Stmt)                         -- run time: `in` parameter `p`
-  | frozen (z : List Var) (body : Stmt)                   -- run time: `z` is lent out
+  | frozen (z io : List Var) (body : Stmt)                -- run time: `z` is lent out; `io` (a
+                                                          -- call's `inout` arguments) end owning-live
   | panic                                                 -- `( panic … )`
   | letrec (x : Var) (f : Nat) (body : Stmt)              -- `: !v PanicInfo x ( recover f )`
   | catchR (x : Var) (m0 : Mem) (body : Stmt)             -- run time: a `recover` frame; `m0`

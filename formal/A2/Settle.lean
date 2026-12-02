@@ -26,7 +26,7 @@ inductive Reapable : Stmt → Prop
   | seq {a b : Stmt} : Reapable a → Reapable (.seq a b)
   | scope {x : Var} {s : Stmt} : Reapable s → Reapable (.scope x s)
   | rbind {p : Var} {s : Stmt} : Reapable s → Reapable (.rbind p s)
-  | frozen {z : List Var} {s : Stmt} : Reapable s → Reapable (.frozen z s)
+  | frozen {z io : List Var} {s : Stmt} : Reapable s → Reapable (.frozen z io s)
   | catchR {x : Var} {m0 : Mem} {s : Stmt} : Reapable s → Reapable (.catchR x m0 s)
   | scopeD {x : Var} {f : Nat} {s : Stmt} : Reapable s → Reapable (.scopeD x f s)
   | scopeL {k : Nat} {t : Ty} {x : Var} {s : Stmt} : Reapable s → Reapable (.scopeL k t x s)

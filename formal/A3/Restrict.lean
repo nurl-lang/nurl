@@ -346,7 +346,7 @@ theorem Step.restrict {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
   | frozenIn _ ih =>
     obtain ⟨r1, h1, hd⟩ := ih
     obtain ⟨s1, rfl, hg⟩ := ResDown.ok_inv hd
-    exact ⟨_, .frozenIn h1, rfl, .frozen _ hg⟩
+    exact ⟨_, .frozenIn h1, rfl, .frozen _ _ hg⟩
   | blockIn _ ih =>
     obtain ⟨r1, h1, hd⟩ := ih
     obtain ⟨s1, rfl, hg⟩ := ResDown.ok_inv hd

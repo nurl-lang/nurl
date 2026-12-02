@@ -54,7 +54,7 @@ def _root_.A2.Stmt.nm : Stmt → List Var
   | .free x => [x]
   | .scope x s => x :: s.nm
   | .rbind p s => p :: s.nm
-  | .frozen _ s => s.nm
+  | .frozen _ _ s => s.nm
   | .panic => []
   | .letrec x _ s => x :: s.nm
   | .catchR x _ s => x :: s.nm
@@ -220,7 +220,7 @@ theorem nm_callIn {fn : Fn} {args : List Var} {base : Nat} {x v : Var}
     (h : v ∈ (callIn fn args base x).nm) :
     base ≤ v ∨ v = x ∨ ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v := by
   have key : v ∈ (Stmt.seq (.frozen ((List.range base).filter
-      (fun v => !(inoutArgs fn.params args).contains v))
+      (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
       (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
       (.assign x (.var (base + fn.params.length)))).nm → base ≤ v ∨ v = x ∨
       ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v := by
@@ -260,7 +260,7 @@ def CapShr (P : Prog) (st : Var → Option Slot) (nv : Nat) : Stmt → Prop
   | .scope _ s => CapShr P st nv s
   | .scopeD _ _ s => CapShr P st nv s
   | .rbind _ s => CapShr P st nv s
-  | .frozen _ s => CapShr P st nv s
+  | .frozen _ _ s => CapShr P st nv s
   | .catchR _ _ s => CapShr P st nv s
   | .scopeL _ _ _ s => CapShr P st nv s
   | .block s => CapShr P st nv s
@@ -677,7 +677,7 @@ theorem TypedAt.capShr {P : Prog} {m : Mem} (hcd : MemCodes P m) :
   | scope _ _ ih => exact fun h => ih h.scope
   | scopeD _ _ _ ih => exact fun h => ih h.scopeD
   | rbind _ _ ih => exact fun h => ih h.rbind
-  | frozen _ _ ih => exact fun h => ih h.frozen
+  | frozen _ _ _ ih => exact fun h => ih h.frozen
   | catchR _ _ _ ih => exact fun h => ih h.catchR
   | scopeL _ _ _ _ ih => exact fun h => ih h.scopeL
   | block _ ih => exact fun h => ih h.block
@@ -712,7 +712,7 @@ def LkRoots (st : Var → Option Slot) : List Var → Stmt → Prop
   | R, .scope _ s => LkRoots st R s
   | R, .scopeD _ _ s => LkRoots st R s
   | R, .rbind p s => LkRoots st (p :: R) s
-  | R, .frozen _ s => LkRoots st R s
+  | R, .frozen _ _ s => LkRoots st R s
   | R, .catchR _ _ s => LkRoots st R s
   | R, .scopeL k _ _ s =>
     (∃ y o w, st y = some ⟨o, some w⟩ ∧ (w = .lk k ∨ w = .cell k) ∧ y ∉ s.nm ∧ (o = false → y ∈ R)) ∧
@@ -728,7 +728,7 @@ def RbOK (st : Var → Option Slot) : List Var → Stmt → Prop
   | R, .scope _ s => RbOK st R s
   | R, .scopeD _ _ s => RbOK st R s
   | R, .rbind p s => RbOK st (p :: R) s
-  | R, .frozen _ s => RbOK st R s
+  | R, .frozen _ _ s => RbOK st R s
   | R, .catchR _ _ s => RbOK st R s
   | R, .scopeL _ _ _ s => RbOK st R s
   | R, .withLock a _ _ => ∀ v, st a = some ⟨false, v⟩ → a ∈ R
@@ -744,7 +744,7 @@ theorem lkRoots_nil (st : Var → Option Slot) : ∀ {s : Stmt} (R : List Var), 
   | scope _ _ ih => exact ih
   | scopeD _ _ _ ih => exact ih
   | rbind _ _ ih => exact fun R => ih _
-  | frozen _ _ ih => exact ih
+  | frozen _ _ _ ih => exact ih
   | catchR _ _ _ ih => exact ih
   | scopeL _ _ _ _ _ => intro _ h; cases h
   | block _ ih => exact ih
@@ -760,7 +760,7 @@ theorem LkRoots.root {st : Var → Option Slot} : ∀ {s : Stmt} {R : List Var},
   | scope _ _ ih => exact ih
   | scopeD _ _ _ ih => exact ih
   | rbind _ _ ih => exact ih
-  | frozen _ _ ih => exact ih
+  | frozen _ _ _ ih => exact ih
   | catchR _ _ _ ih => exact ih
   | scopeL k0 t0 x0 b ih =>
     intro R hl k u hm
@@ -852,11 +852,11 @@ theorem rbOK_of {P : Prog} {m : Mem} : ∀ (s : Stmt) {ξ : Exits} {Γ : Ctx} {F
       exact ih0 (hi.weaker hw) hs (fun p E hp hm => by
         obtain ⟨E0, h0, hm0⟩ := Weaker.rootb hw hp hm; exact hR p E0 h0 hm0)
     | _ => cases hs
-  | frozen z b ih =>
+  | frozen z io b ih =>
     intro ξ Γ F Δ R ht hi hR
-    generalize hs : Stmt.frozen z b = s0 at ht hR
+    generalize hs : Stmt.frozen z io b = s0 at ht hR
     induction ht with
-    | frozen hb _ => cases hs; exact ih R hb hi hR
+    | frozen hb _ _ => cases hs; exact ih R hb hi hR
     | sub hw _ _ ih0 =>
       exact ih0 (hi.weaker hw) hs (fun p E hp hm => by
         obtain ⟨E0, h0, hm0⟩ := Weaker.rootb hw hp hm; exact hR p E0 h0 hm0)

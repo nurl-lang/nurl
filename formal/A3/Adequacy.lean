@@ -321,7 +321,7 @@ inductive AllocRel : Stmt → Stmt → Prop
   | scope (x : Var) {s s' : Stmt} : AllocRel s s' → AllocRel (.scope x s) (.scope x s')
   | scopeD (x : Var) (f : Nat) {s s' : Stmt} : AllocRel s s' → AllocRel (.scopeD x f s) (.scopeD x f s')
   | rbind (p : Var) {s s' : Stmt} : AllocRel s s' → AllocRel (.rbind p s) (.rbind p s')
-  | frozen (z : List Var) {s s' : Stmt} : AllocRel s s' → AllocRel (.frozen z s) (.frozen z s')
+  | frozen (z io : List Var) {s s' : Stmt} : AllocRel s s' → AllocRel (.frozen z io s) (.frozen z io s')
   | scopeL (k : Nat) (t : Ty) (x : Var) {s s' : Stmt} :
       AllocRel s s' → AllocRel (.scopeL k t x s) (.scopeL k t x s')
   | catchR (x : Var) (m0 : Mem) (a0 : Nat → Bool) {s s' : Stmt} :
@@ -400,7 +400,7 @@ theorem Step.mix {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) {D
   | frozenIn _ ih =>
     obtain ⟨r1, h1, hd⟩ := ih fun i w hi => hD i w (.frozen hi)
     obtain ⟨s1, rfl, hg⟩ := ResMix.ok_inv hd
-    exact ⟨_, .frozenIn h1, rfl, .frozen _ hg⟩
+    exact ⟨_, .frozenIn h1, rfl, .frozen _ _ hg⟩
   | blockIn _ ih =>
     obtain ⟨r1, h1, hd⟩ := ih fun i w hi => hD i w (.block hi)
     obtain ⟨s1, rfl, hg⟩ := ResMix.ok_inv hd

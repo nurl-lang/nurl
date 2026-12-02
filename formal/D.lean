@@ -9,6 +9,8 @@ public import D.Rename
 public import D.Straight
 public import D.Control
 public import D.CallFrame
+public import D.OwnFrame
+public import D.OwnStep
 
 @[expose] public section
 
@@ -106,10 +108,26 @@ public import D.CallFrame
   `D.Tie.control_witness` runs `? 1 { : 0 vec_new } {}` from the empty store. The path is the
   one some run takes, not named by the statement; calls (2c-iii) and the extractor's witness
   (2c-iv) are still to come.
-- **D9 (`D/CallFrame.lean`, AGORA-1100 step 2c-iii, first part)**: a call's frame. A2 runs
-  a call inline, its body inside `.frozen z …`; what A2's `preserve` proves of the lent-out
-  list (`A2.Frz`) is kept (`D.Tie.preservation_frz`) and composed over a run without the
-  sweep (`A2.Steps0`, `D.Tie.steps0_frz`). Applied to a frozen body's typing, whose frame list
-  is `F ++ z'` (for a call `A2.Call` builds `z' = zN`), it keeps every slot of `z'`; runs with
-  the sweep and settling are not covered yet. The rest of a call's effect on its caller (`sink` and `inout` arguments, roots
-  closures or views may change, the result) is what the composition, still to come, adds. -/
+- **D9 (`D/CallFrame.lean`, AGORA-1100 step 2c-iii)**: a call's frame. A2 runs a call
+  inline, its body inside `.frozen z …`. What A2's `preserve` proves of the lent-out list
+  (`A2.Frz`) is kept (`D.Tie.preservation_frz`) and composed over a run: without the sweep
+  (`A2.Steps0`, `D.Tie.steps0_frz`), and with the marking sweep and the reaps that settle each
+  step (`A2.Steps`, `D.Tie.settle_frz`, `D.Tie.steps_frz`). Applied to a frozen body's typing,
+  whose frame list is `F ++ z'` (for a call `A2.Call` builds `z' = zN`), it keeps every slot of
+  `z'`. `FrameRel` reads the store only through its slots and the liveness of what they own,
+  which A2's invariant keeps (`HeapOK.alloc`), so a run that keeps the slots of `S ⊆ F` keeps
+  the D frame related, unchanged (`D.Tie.frameRel_frame`, `D.Tie.steps_frameRel`): no lemma
+  about where the callee allocates or frees is needed. A slot a call changes in place (an
+  `inout` argument, a root a closure or view changes) keeps the same D block, now standing for
+  its new value, as long as it owns a value exactly when it did (`D.Tie.frameRel_reown`), which
+  an owning, live entry gives (`D.Tie.owns_of_entry`). A typed run that ends owns a value at
+  every binding its output context holds owning and live (`D.Tie.steps_owns_end`, through
+  `D.Tie.skipT_live`); a call body's output context holds every `inout` parameter live
+  (`A2.FnOK`). A2's run-time frozen node of a call records its `inout` arguments, and its
+  typing holds them owning and live in the body's output (`A2.CallH.inout_end_live`), so once
+  the body has ended each owns a value (`D.Tie.frozen_io_owns`). A call's first step is, on
+  the caller's D frame, a `sink` and an `off` of each `sink` argument (`D.Tie.letcall_frame`).
+  An owned result's move to the caller's binding is a fresh D block for it (a borrowed
+  one, `fn.resOwn = false`, is copied and owns nothing) (`D.Tie.frameRel_new_owner`,
+  through `D.Tie.frameRel_mk`). The composition of a whole call, from these pieces, is still to
+  come. -/

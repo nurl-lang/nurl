@@ -23,7 +23,7 @@ theorem GhostRel.spine {s s' : Stmt} (h : GhostRel s s') : s'.spine = s.spine :=
   | scope _ _ ih => simp only [Stmt.spine, ih]
   | scopeD _ _ _ ih => simp only [Stmt.spine, ih]
   | rbind _ _ ih => simp only [Stmt.spine, ih]
-  | frozen _ _ ih => simpa only [Stmt.spine] using ih
+  | frozen _ _ _ ih => simpa only [Stmt.spine] using ih
   | block _ ih => simpa only [Stmt.spine] using ih
   | give _ ih => simpa only [Stmt.spine] using ih
   | catchR _ _ _ _ _ _ _ ih => simpa only [Stmt.spine] using ih
@@ -36,7 +36,7 @@ theorem GhostRel.vars {s s' : Stmt} (h : GhostRel s s') : s'.vars = s.vars := by
   | scope _ _ ih => simp only [Stmt.vars, ih]
   | scopeD _ _ _ ih => simp only [Stmt.vars, ih]
   | rbind _ _ ih => simp only [Stmt.vars, ih]
-  | frozen _ _ ih => simp only [Stmt.vars, ih]
+  | frozen _ _ _ ih => simp only [Stmt.vars, ih]
   | block _ ih => simp only [Stmt.vars, ih]
   | give _ ih => simp only [Stmt.vars, ih]
   | catchR _ _ _ _ _ _ _ ih => simp only [Stmt.vars, ih]
@@ -49,7 +49,7 @@ theorem GhostRel.killVars {s s' : Stmt} (h : GhostRel s s') : s'.killVars = s.ki
   | scope _ _ ih => simp only [Stmt.killVars, ih]
   | scopeD _ _ _ ih => simp only [Stmt.killVars, ih]
   | rbind _ _ ih => simp only [Stmt.killVars, ih]
-  | frozen _ _ ih => simp only [Stmt.killVars, ih]
+  | frozen _ _ _ ih => simp only [Stmt.killVars, ih]
   | block _ ih => simp only [Stmt.killVars, ih]
   | give _ ih => simp only [Stmt.killVars, ih]
   | catchR _ _ _ _ _ _ _ ih => simp only [Stmt.killVars, ih]
@@ -63,7 +63,7 @@ theorem GhostRel.codesOK {P : Prog} {s s' : Stmt} (h : GhostRel s s') (hc : s.co
   | scope _ _ ih => exact ih hc
   | scopeD _ _ _ ih => exact ih hc
   | rbind _ _ ih => exact ih hc
-  | frozen _ _ ih => exact ih hc
+  | frozen _ _ _ ih => exact ih hc
   | block _ ih => exact ih hc
   | give _ ih => exact ih hc
   | catchR _ _ _ _ _ _ _ ih => exact ih hc
@@ -77,7 +77,7 @@ theorem GhostRel.catchOK {m : Mem} {s s' : Stmt} (h : GhostRel s s') (hc : Catch
   | scope _ _ ih => exact ih hc
   | scopeD _ _ _ ih => exact ih hc
   | rbind _ _ ih => exact ih hc
-  | frozen _ _ ih => exact ih hc
+  | frozen _ _ _ ih => exact ih hc
   | block _ ih => exact ih hc
   | give _ ih => exact ih hc
   | scopeL _ _ _ _ ih => exact ih hc
@@ -97,7 +97,7 @@ theorem GhostRel.pinOK {Γ : Ctx} {s s' : Stmt} (h : GhostRel s s') (hp : PinOK 
   | scope _ _ ih => exact ih hp
   | scopeD _ _ _ ih => exact ih hp
   | rbind _ hg ih => exact ⟨fun E hE hm r hr => by rw [hg.spine]; exact hp.1 E hE hm r hr, ih hp.2⟩
-  | frozen _ _ ih => exact ih hp
+  | frozen _ _ _ ih => exact ih hp
   | block _ ih => exact ih hp
   | give _ ih => exact ih hp
   | catchR _ _ _ _ _ _ _ ih => exact ih hp
@@ -113,7 +113,7 @@ theorem GhostRel.dtorPinOK {Γ : Ctx} {s s' : Stmt} (h : GhostRel s s') (hp : Dt
   | scope _ hg ih => exact ⟨hin hg hp.1, ih hp.2⟩
   | scopeD _ _ hg ih => exact ⟨hin hg hp.1, ih hp.2⟩
   | rbind _ hg ih => exact ⟨hin hg hp.1, ih hp.2⟩
-  | frozen _ _ ih => exact ih hp
+  | frozen _ _ _ ih => exact ih hp
   | block _ ih => exact ih hp
   | give _ ih => exact ih hp
   | catchR _ _ _ _ _ _ _ ih => exact ih hp
@@ -160,12 +160,12 @@ theorem StmtT.rbind_repl {P : Prog} {Γ : Ctx} {F : List Var} {p : Var} {s : Stm
   | sub hw _ hd ih => exact .sub hw (ih hs) hd
   | _ => cases hs
 
-theorem StmtT.frozen_repl {P : Prog} {Γ : Ctx} {F : List Var} {z : List Var} {s : Stmt} {Δ : Ctx}
-    (ht : StmtT P ξ Γ F (.frozen z s) Δ) {s' : Stmt}
-    (hrep : ∀ {ξ' Γ' F' Δ'}, StmtT P ξ' Γ' F' s Δ' → StmtT P ξ' Γ' F' s' Δ') : StmtT P ξ Γ F (.frozen z s') Δ := by
-  generalize hs : Stmt.frozen z s = s0 at ht
+theorem StmtT.frozen_repl {P : Prog} {Γ : Ctx} {F : List Var} {z io : List Var} {s : Stmt} {Δ : Ctx}
+    (ht : StmtT P ξ Γ F (.frozen z io s) Δ) {s' : Stmt}
+    (hrep : ∀ {ξ' Γ' F' Δ'}, StmtT P ξ' Γ' F' s Δ' → StmtT P ξ' Γ' F' s' Δ') : StmtT P ξ Γ F (.frozen z io s') Δ := by
+  generalize hs : Stmt.frozen z io s = s0 at ht
   induction ht with
-  | frozen hb hz _ => cases hs; exact .frozen (hrep hb) hz
+  | frozen hb hz hio _ => cases hs; exact .frozen (hrep hb) hz hio
   | sub hw _ hd ih => exact .sub hw (ih hs) hd
   | _ => cases hs
 
@@ -240,7 +240,7 @@ theorem StmtT.ghost {P : Prog} {s s' : Stmt} (hg : GhostRel s s') :
   | scope _ _ ih => exact fun ht => StmtT.scope_repl ht ih
   | scopeD _ _ hg ih => exact fun ht => StmtT.scopeD_repl ht hg.spine ih
   | rbind _ hg ih => exact fun ht => StmtT.rbind_repl ht hg.killVars ih
-  | frozen _ _ ih => exact fun ht => StmtT.frozen_repl ht ih
+  | frozen _ _ _ ih => exact fun ht => StmtT.frozen_repl ht ih
   | scopeL _ _ _ hg ih => exact fun ht => StmtT.scopeL_repl ht hg.spine ih
   | catchR _ hst hnv hnid hblk hal hg ih =>
     exact fun ht => StmtT.catchR_repl ht hst hnv hnid hblk hal hg.spine ih
@@ -273,7 +273,7 @@ theorem GhostRel.under_kv {s s' : Stmt} (h : GhostRel s s') (p : Var) :
     · split
       · exact ih
       · simp only [Stmt.killVars, hg.killVars]
-  | frozen _ hg ih =>
+  | frozen _ _ hg ih =>
     simp only [Stmt.under, hg.spine]
     split
     · exact ih
@@ -310,7 +310,7 @@ theorem GhostRel.catchFrames_back {s s' : Stmt} (h : GhostRel s s') :
   | scope _ _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
   | scopeD _ _ _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
   | rbind _ _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
-  | frozen _ _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
+  | frozen _ _ _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
   | block _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
   | give _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
   | scopeL _ _ _ _ ih => exact fun x m0' b' h => by simpa [Stmt.catchFrames] using ih x m0' b' (by simpa [Stmt.catchFrames] using h)
