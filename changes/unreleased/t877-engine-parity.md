@@ -16,3 +16,4 @@
   The default compile is unchanged: the walk still decides. The reference checker's false accepts over all probes fell from 44 to 24.
 - **The core IR drops a temporary where codegen releases it**: right after a number field is read out of it (`. ( mk ) n`), instead of at the end of the statement (AGORA-877).
 - **`nurlc --engine-only`**: the engine alone decides, the walk's ownership refusals are skipped, and the program is still compiled. This shows mode B's verdict with today's walk, so a probe the engine accepts can be run under a sanitizer (AGORA-877).
+- **`nurlc --walk-raw-only`** (development flag, with `--engine-answers`): the borrow walk records rows only in bodies that may use raw memory, and the engine decides and answers everywhere else. This is mode B of the move to the ownership engine. The compiler's self-compile emits identical LLVM in this mode, 7% faster. The engine now also answers which calls lend a slice result (AGORA-877).
