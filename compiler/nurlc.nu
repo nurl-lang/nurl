@@ -61683,10 +61683,12 @@ unsafe @ __ty_holds_view s ty i depth → b {
 // compiled records such a move? `m` or `a`, the mark of its row.
 unsafe @ amv_open i syms s src s vt → s {
     = g_amv_cur 0
-    // (Not where the walk records nothing for this statement — a form
-    // compiled again to read it, `g_bck_rec_off` — or runs under rules of
-    // another kind: the cursor there is what that path was written for.)
-    ? | | == g_borrowck 0 != 0 g_bck_rec_off ! ( bck_sound ) { ^ ( nurl_str_cat `a` `` ) } {}
+    // (Not where the walk runs under rules of another kind: the cursor
+    // there is what that path was written for. Where it records no rows -
+    // mode B's safe bodies, `--walk-raw-only` - the move is codegen's all
+    // the same: its rule reads the binding's drop slot, not the walk, and
+    // left out, `= t a  = a b  = b t` dropped a value under two names.)
+    ? | == g_borrowck 0 ! ( bck_sound ) { ^ ( nurl_str_cat `a` `` ) } {}
     // (A value of any other type — an option, a struct, an enum — takes the
     // source's flag wherever it is handed over by name, __mem_udrop_bind_flag:
     // a move too. Told it was a copy, the walk let a source that may own its
