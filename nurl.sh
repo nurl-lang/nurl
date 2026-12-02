@@ -487,10 +487,15 @@ if [ "$SPLIT_N" -gt 0 ]; then
         _k=$((_k + 1))
     done
 fi
+# (--certify: each binding's slot named in a comment, as certify's own nurlc
+# run names them, so the IR built here is the one it checks; the code is the
+# same — AGORA-1100)
+CERT_SLOTS=""
+if [ "$CERTIFY" -eq 1 ]; then CERT_SLOTS="--slot-names"; fi
 if [ -n "$STDIN_NAME" ]; then
-    "$NURLC" "$@" --stdin "$SRCFILE" > "$LLFILE"
+    "$NURLC" "$@" $CERT_SLOTS --stdin "$SRCFILE" > "$LLFILE"
 else
-    "$NURLC" "$@" "$SRCFILE" > "$LLFILE"
+    "$NURLC" "$@" $CERT_SLOTS "$SRCFILE" > "$LLFILE"
 fi
 
 # `--split=N` is a ceiling, and nurlc holds the policy: it writes no

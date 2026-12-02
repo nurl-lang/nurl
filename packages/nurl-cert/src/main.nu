@@ -266,31 +266,54 @@ $ `tv.nu`
 }
 
 // `tv`: validate LLVM IR drops and optionally emit `Drops.lean` (Phase D).
-// `tv`'s module and context: the LLVM read and parsed, the summaries and
-// protections loaded into ctx. The LLVM text is released when this returns,
-// before the walk (the module holds its own lines), unless the panic sets
-// still read it (a journal asked for, and a `recover` in the module).
-: TvLoaded {
-    LlMod m
-    String text
-}
-
-@ __cmd_tv_load ArgParser p String ll_path inout TvCtx ctx → ?TvLoaded {
-    : String ll_text ?? ( nc_read ( string_data ll_path ) ) {
+// `tv`'s LLVM parsed a line at a time, and the panic sets loaded into ctx.
+// The text is read whole only for the panic sets, after the parse, and is
+// released when this returns (the module holds its own lines), so it is
+// never held beside the summaries. The panic-set loader shares no context
+// field with the others.
+@ __cmd_tv_parse ArgParser p String ll_path inout TvCtx ctx → ?LlMod {
+    : LlMod m ?? ( ll_parse_file ( string_data ll_path ) ) {
         T x → x
         F → {
             ( nc_eprint2 `nurl-cert: cannot read ` ( string_data ll_path ) )
-            ^ @ ?TvLoaded { F }
+            ^ @ ?LlMod { F }
         }
     }
-    : LlMod m ( ll_parse_module ( string_data ll_text ) )
+    // (the panic sets: a journal asked for, and a `recover` in the module)
+    : String core_j ( __opt p `core` `` `` )
+    ? & & ( args_present p `journal` ) . m has_recover > ( string_len core_j ) 0 {
+        : String ll_text ?? ( nc_read ( string_data ll_path ) ) {
+            T x → x
+            F → {
+                ( nc_eprint2 `nurl-cert: cannot read ` ( string_data ll_path ) )
+                ^ @ ?LlMod { F }
+            }
+        }
+        ?? ( nc_read ( string_data core_j ) ) {
+            T ct → ( tv_ctx_load_may_panic ctx ( string_data ct ) ( string_data ll_text ) ( __opt_cmd p `nurlc` `NURLC` `nurlc` ) )
+            F → {
+                ( nc_eprint2 `nurl-cert: cannot read ` ( string_data core_j ) )
+                ^ @ ?LlMod { F }
+            }
+        }
+    } {}
+    ^ @ ?LlMod { T m }
+}
+
+// `tv`'s module and context: the module, then the summaries and
+// protections loaded into ctx.
+@ __cmd_tv_load ArgParser p String ll_path inout TvCtx ctx → ?LlMod {
+    : LlMod m ?? ( __cmd_tv_parse p ll_path ctx ) {
+        T x → x
+        F → { ^ @ ?LlMod { F } }
+    }
     : String sums_path ( __opt p `sums` `` `` )
     ? > ( string_len sums_path ) 0 {
         ?? ( nc_read ( string_data sums_path ) ) {
             T ct → ( tv_ctx_load_sums ctx ( string_data ct ) )
             F → {
                 ( nc_eprint2 `nurl-cert: cannot read ` ( string_data sums_path ) )
-                ^ @ ?TvLoaded { F }
+                ^ @ ?LlMod { F }
             }
         }
     } {}
@@ -300,7 +323,7 @@ $ `tv.nu`
             T pt → ( tv_ctx_load_protect_file ctx ( string_data pt ) )
             F → {
                 ( nc_eprint2 `nurl-cert: cannot read ` ( string_data prot_path ) )
-                ^ @ ?TvLoaded { F }
+                ^ @ ?LlMod { F }
             }
         }
     } {}
@@ -314,42 +337,27 @@ $ `tv.nu`
                     T gt → { : String _p ( tv_ctx_load_protect_ir ctx ( string_data ct ) ( string_data gt ) ) }
                     F → {
                         ( nc_eprint2 `nurl-cert: cannot read ` ( string_data gll_path ) )
-                        ^ @ ?TvLoaded { F }
+                        ^ @ ?LlMod { F }
                     }
                 }
             }
             F → {
                 ( nc_eprint2 `nurl-cert: cannot read ` ( string_data csrc ) )
-                ^ @ ?TvLoaded { F }
+                ^ @ ?LlMod { F }
             }
         }
     } {}
-    // (the text kept only where the panic sets read it: a journal asked
-    // for, and a `recover` in the module)
-    : b keep & ( args_present p `journal` ) . m has_recover
-    ^ @ ?TvLoaded { T @ TvLoaded { m ? keep ll_text ( string_new ) } }
+    ^ @ ?LlMod { T m }
 }
 
 @ __cmd_tv ArgParser p String ll_path → i {
     : ~ TvCtx ctx ( tv_ctx_new )
-    : TvLoaded ld ?? ( __cmd_tv_load p ll_path ctx ) {
+    : LlMod m ?? ( __cmd_tv_load p ll_path ctx ) {
         T x → x
         F → { ^ 1 }
     }
-    : LlMod m . ld m
     : b want_j ( args_present p `journal` )
     : b journal & want_j . m has_recover
-    : String nurlc ( __opt_cmd p `nurlc` `NURLC` `nurlc` )
-    : String core_path ( __opt p `core` `` `` )
-    ? & journal > ( string_len core_path ) 0 {
-        ?? ( nc_read ( string_data core_path ) ) {
-            T ct → ( tv_ctx_load_may_panic ctx ( string_data ct ) ( string_data . ld text ) ( string_data nurlc ) )
-            F → {
-                ( nc_eprint2 `nurl-cert: cannot read ` ( string_data core_path ) )
-                ^ 1
-            }
-        }
-    } {}
     = . ctx want_ref > ( string_len ( __opt p `refute-lean` `` `` ) ) 0
     : String only_fn ( __opt p `fn` `` `` )
     : ( HashMap String i ) only_map ( map_new [String i] )
@@ -405,7 +413,7 @@ $ `tv.nu`
     : String lean_out ( __opt p `emit-lean` `` `` )
     ? > ( string_len lean_out ) 0 {
         : String prof ( __opt p `profile` `` `kernel` )
-        : String dl ( tv_emit_drops_lean res ( nc_is prof `fast` ) )
+        : String dl ( tv_emit_drops_lean res ( vec_new [( Vec i )] ) ( nc_is prof `fast` ) )
         ? ! ( nc_write ( string_data lean_out ) ( string_data dl ) ) {
             ( nc_eprint2 `nurl-cert: cannot write ` ( string_data lean_out ) )
             ^ 1

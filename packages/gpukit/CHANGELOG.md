@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.11.15] — 2026-12-02
+
+### Added
+
+- **Tensor cores in checked kernels.** `MMA16816(a0, a1, a2, a3, b0, b1,
+  c0, c1, c2, c3)` is one warp's `mma.sync.m16n8k16.row.col` — f16 A and
+  B fragments (each register two halves, the PTX layout), f32
+  accumulators c0..c3 added to in place — and `HPACK2(lo, hi)` packs two
+  floats into an f16 pair (round to nearest even). MMA16816 cooperates
+  like a shuffle: its body runs in whole warps under the same uniformity
+  rule, and its last four arguments are assigned as LD4's are. The CPU
+  backend emulates it (each lane posts its fragments, then forms its four
+  outputs from the whole tiles), so a kernel that uses it runs, slowly,
+  without a GPU. `tests/mmacheck.nu` checks both against a host product,
+  exactly. nurllama's prefill GEMM is the first user. The tensor-core
+  instruction (and HPACK2's paired convert) needs sm_80; on an older
+  device both lower to an exact software form (the fragments gathered by
+  shuffles), so a kernel that uses them runs everywhere, at full speed
+  from Ampere on.
+- `DP4A(a, b, c)`: the four signed byte products of two words added to
+  `c` (`dp4a.s32.s32` from sm_61, plain C below and on the CPU backend) —
+  pure, addresses nothing. nurllama's integer matvecs use it.
+
+### Changed
+
+- **`LD16` / `LD32` read through a byte window.** A 1-D window into a
+  byte buffer (`WIN(w, q, off, len)`) now takes the word loads: the
+  aligned 2- / 4-byte word holding byte `i` while that whole word lies
+  inside the window, else the window's first whole word; a window holding
+  no whole word reads its buffer's word at its offset, clamped as a buffer
+  load is. (0.11.14 refused them.) Memory safety is the same: every word
+  read is inside the buffer.
+
+Everything here adds to the checked subset, so a dependent on `^0.11`
+takes this release as is — with one exception a kernel can meet: `DP4A`,
+`MMA16816` and `HPACK2` are now reserved, so a binding or local of one of
+those names is refused (rename it). LD4's and MMA16816's assigned
+arguments must be plain names in a cooperative kernel.
+
 ## [0.11.14] — 2026-11-11
 
 ### Added

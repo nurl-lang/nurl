@@ -494,8 +494,46 @@ ST(o, gid, s + LD(acc, 9) - LD(acc, 3));` 2 64 )
     : ~ GkCall c10 ( gk_call_new )
     ( gk_call_bytes_in c10 `q` q ) ( gk_call_dev c10 `o` o )
     : b bad3 ( gk_run_checked_dev kit c10 `bwst` `WIN(qb, q, 0, 4); ST(qb, 0, 1);` 1 32 )
-    : b bad4 ( gk_run_checked_dev kit c10 `bwld32` `WIN(qb, q, 0, 4); ST(o, 0, (double)LD32(qb, 0));` 1 32 )
-    ? | bad3 bad4 { ( nurl_print `FAIL a store into a read byte window or LD32 through a window was launched\n` ) = g_fail + g_fail 1 } { ( nurl_print `ok   refuses a store into a read byte window and LD32 through a window\n` ) }
+    // MMA16816's accumulators are plain names: a parenthesised one would
+    // hide its per-thread value from the barrier rule
+    : b bad5 ( gk_run_checked_dev kit c10 `mmapar` `SHARED_F(sx, 32);
+float c0 = 0.0f; float c1 = 0.0f; float c2 = 0.0f; float c3 = 0.0f;
+MMA16816(0, 0, 0, 0, 0, 0, (c0), c1, c2, c3);
+if (c0 > 0.0f) { SYNC(); }
+ST(o, 0, (double)c0);` 1 32 )
+    ? bad5 { ( nurl_print `FAIL MMA16816 with a parenthesised accumulator was launched\n` ) = g_fail + g_fail 1 } { ( nurl_print `ok   MMA16816's accumulators must be plain names\n` ) }
+    ? bad3 { ( nurl_print `FAIL a store into a read byte window was launched\n` ) = g_fail + g_fail 1 } { ( nurl_print `ok   refuses a store into a read byte window\n` ) }
+    // LD16 / LD32 through a byte window: the aligned word holding byte i
+    // while that word is inside the window (byte 7's word, bytes 12..15, is
+    // the window's last), else the window's first word; a window too short
+    // for a word reads its buffer's (q[j] = 3j but 8..9)
+    : ~ GkCall c11 ( gk_call_new )
+    ( gk_call_bytes_in c11 `q` q ) ( gk_call_dev c11 `o` o )
+    : b wld ( gk_run_checked_dev kit c11 `bwld32` `if (gid == 0) {
+    WIN(qb, q, 8, 8);
+    ST(o, 0, (double)LD32(qb, 0));
+    ST(o, 1, (double)LD32(qb, 4));
+    ST(o, 2, (double)LD32(qb, 7));
+    ST(o, 3, (double)LD16(qb, 3));
+    WIN(qt, q, 20, 2);
+    ST(o, 4, (double)LD32(qt, 0));
+    ST(o, 5, (double)LD32(qb, -4));
+}` 1 32 )
+    : ~ ( Vec f ) g11 ( vec_zeroed [f] 8 )
+    : b _d11 ( gk_dbuf_download kit o g11 )
+    // (bytes 8..9 are the f16 above: 0x00 0x3E)
+    : f w8 # f + + * 62 256 * 30 65536 * 33 16777216
+    : f w12 # f + + + 36 * 39 256 * 42 65536 * 45 16777216
+    : f w20 # f + + + 60 * 63 256 * 66 65536 * 69 16777216
+    ? & & wld & == ( vec_at [f] g11 0 ) w8 == ( vec_at [f] g11 1 ) w12 & & == ( vec_at [f] g11 2 ) w12 == ( vec_at [f] g11 3 ) # f + 30 * 33 256 & == ( vec_at [f] g11 4 ) w20 == ( vec_at [f] g11 5 ) w8 {
+        ( nurl_print `ok   LD16 / LD32 read a byte window's words, inside it\n` )
+    } {
+        ( nurl_print `FAIL LD32 through a byte window: ` ) ( nurl_print ( gk_checked_error c11 ) )
+        : ~ String vs ( string_new )
+        : ~ i q2 0
+        ~ < q2 6 { ( string_push_str vs ` ` ) ( string_push_float vs ( vec_at [f] g11 q2 ) ) = q2 + q2 1 }
+        ( nurl_print ( string_data vs ) ) ( nurl_print `\n` ) = g_fail + g_fail 1
+    }
     // views: 4-byte aligned starts, at least 4 bytes, inside the buffer
     : GkBuf base ( gk_dbuf_new kit 4 GK_F32 )
     ? & & ( gk_bbuf_ok ( gk_bbuf_of base 4 12 ) ) ! ( gk_bbuf_ok ( gk_bbuf_of base 2 8 ) ) & ! ( gk_bbuf_ok ( gk_bbuf_of base 0 3 ) ) ! ( gk_bbuf_ok ( gk_bbuf_of base 8 12 ) ) {

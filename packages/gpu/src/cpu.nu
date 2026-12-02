@@ -2131,13 +2131,15 @@ unsafe @ cpu_function * u handle → i { ^ # i ( dlsym handle `__cpu_launch` ) }
 @ cpu_module_free sink * u handle → v {}
 
 // ── "device" memory — plain host RAM on this backend ──────────────
-// Buffers are f32/i32/i64 arrays (4-byte-aligned, sizes a multiple of 4), so
-// copy word-by-word — avoids declaring libc memcpy (the compiler emits its
-// own memcpy for aggregate copies, and a duplicate FFI declaration collides).
+// Every byte of the range: a view of a buffer need not be a whole number of
+// 4-byte words — a GGUF weight uploaded through a half or byte view is
+// nbytes long, and Q3_K's 110-byte or IQ4_NL's 18-byte blocks make that
+// 2 mod 4 for an odd block count. A word-by-word copy (bytes / 4 words)
+// dropped those last two bytes: the tensor's final block read whatever the
+// pool had left there — its scale, for Q3_K, so its last row came out as
+// noise — on this backend only.
 unsafe @ __copy_words * u dst * u src i bytes → v {
-    : i words / bytes 4
-    : ~ i k 0
-    ~ < k words { ( nurl_poke_i32 dst k ( nurl_peek_i32 src k ) ) = k + k 1 }
+    ? > bytes 0 { ( nurl_memcpy dst src bytes ) } {}
 }
 
 raw @ cpu_htod i dst * u host i bytes → i { ( __copy_words # *u dst host bytes ) ^ 0 }

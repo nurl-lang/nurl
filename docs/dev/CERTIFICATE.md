@@ -37,7 +37,7 @@ of exactly the modules that run imports, in `formal/`. That is a no-op
 again when a source changed since. A build lake cannot make fails closed:
 Lean does not run, and nothing is proved (AGORA-1069). Building `formal/`
 first (`lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps
-C.Caps3 D.Drops D.Path`) only saves that time.
+C.Caps3 D.Drops D.Path D.Rename`) only saves that time.
 
 The flag's and the subcommand's names are working names. The owner
 confirms them before 1.0.

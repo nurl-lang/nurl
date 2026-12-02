@@ -2,6 +2,196 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.29.0] — 2026-12-02
+
+### Added
+
+- **OpenAI function calling.** `tools` / `functions`, `tool_choice`
+  (`auto`, `none`, `required`, one function), `parallel_tool_calls`,
+  `tool` (and `function`) result messages and assistant `tool_calls` in
+  the history. Rendered as the model's template renders them (Qwen3.5 /
+  3.8's XML call form byte-identical to its Jinja, the Hermes JSON form
+  for other templates); the reply's `<tool_call>` blocks come back as
+  `tool_calls` with `finish_reason: tool_calls`, streamed as one
+  `delta.tool_calls` chunk with the call text held back from `content`.
+  A forced call (`required`, a named function) begins the reply with it —
+  unless the prompt leaves the model reasoning (it ends in `<think>`):
+  then the model is told to call, and the reply is not begun for it.
+  `nurllama chat-template … BODY.json` renders tools too (`chatml-xml`
+  selects the XML form), and `nurllama tool-parse TOOLS.json TEXT` runs the
+  reply parser.
+- **`response_format` `json_object` / `json_schema`**: JSON-constrained
+  generation (`src/jsongram.nu`, a byte-level JSON prefix automaton); the
+  schema is shown to the model, the grammar enforces JSON. The mask applies
+  before top-k / top-p and before logprobs are normalised. Refused (400) on
+  a diffusion model and on a model with no end-of-generation token.
+- **`logprobs` / `top_logprobs`** (chat and completions, streamed too),
+  **`n`** up to 16, **`presence_penalty`**, **`frequency_penalty`** and
+  **`logit_bias`** — one logits processor (`src/lproc.nu`) the decoder
+  calls once per token it hands out, so all of them hold under MTP
+  speculative decoding.
+- **A per-user system prompt in the web UI** (*System prompt…*): stored
+  per browser (`nl_client` cookie) in the history database
+  (`client_settings`, created on the next open of an older database), sent
+  as the system turn of every web chat; `GET/POST /web/settings`.
+
+### Changed
+
+- A chat reply's answer starts at its first visible byte: the blank lines
+  a template writes after `</think>` (and a reply's leading ones) are not
+  sent as content.
+
+## [0.28.0] — 2026-12-02
+
+Requires gpukit 0.11.15, gpu 0.17.11, gguf 0.6.3 and hub 0.3.1.
+
+### Added
+
+- **Speculative decoding with the model's own MTP block.** A qwen35 GGUF
+  that carries the multi-token-prediction layer (`blk.N.nextn.*`, as
+  unsloth's Qwen3.8-27B UD-Q4_K_XL does) drafts K tokens a step with it
+  and the main model verifies them in one batch: `run`, `spec` and the
+  server (API and web chat) all go through one decoder (`src/spec.nu`).
+  Greedy keeps a draft when it is the main model's argmax; sampling draws
+  each position from the main model and keeps the draft when the draw is
+  it — the rejection rule of speculative sampling for a point-mass draft,
+  so the output distribution is the main model's. A rejected draft's
+  DeltaNet states come back from per-position slots the verification
+  fills: the next evaluation's conv and DeltaNet kernels start from the
+  slot (`sfrom`), so nothing is re-evaluated or copied. The block's head
+  runs over the first 151936 token ids while the text has gone 64 tokens
+  without one past them (English, code), the whole vocabulary otherwise
+  (`NURLLAMA_DRAFT_VOCAB=n` sets the cut, 0 none). K defaults to 3
+  (`--draft K`, `NURLLAMA_DRAFT`; 0 turns it off). On an RTX 4090,
+  Qwen3.8-27B UD-Q4_K_XL, temp 0, llama.cpp's benchmark prompt: 42.8 →
+  88.9 tok/s (llama.cpp `--spec-type draft-mtp`: 88.4); a Finnish answer
+  ~82, code ~100.
+- qwen35 GGUFs from newer converters load: they fuse `attn_qkv` and
+  `attn_gate` into `attn_qkv_gate` and `ssm_beta` and `ssm_alpha` into
+  `ssm_beta_alpha` (row concatenations, run as row ranges of one upload),
+  and count the MTP block in `block_count` (ggml-org's current
+  Qwen3.5-0.8B would not load at all). tests/qwen35_ref.py splits them
+  too; the test's greedy check no longer passes when both sides fail.
+- `run` prints its speed (and the MTP acceptance) to stderr.
+- Up to 16 evaluation plans are kept (4 made a speculative step evict
+  and re-record one every time), and the last 1024 embedded tokens' rows
+  stay dequantised on the host.
+
+### Changed
+
+- **Prefill chunks of 512 positions** (were 64): the tensor-core GEMM
+  gets 8× the tiles along the batch, so a weight tile is dequantised once
+  for 512 positions: Qwen3.8-27B pp512 467 → 1138 tok/s. A prefill
+  chunk's causal conv runs a thread per (position, channel), and the GEMM
+  takes matrices from 128 rows (48-row ones ran as one block).
+- **Verification-sized batches (2–8 positions) run integer matvecs:** x
+  quantised to int8 in groups of 32 (once for every matvec that reads
+  it, fused into RMSNorm and SwiGLU), weights kept as int8 words, DP4A
+  products (Q4_K, Q5_K, Q6_K, IQ4_XS); every row's weight loads issued
+  before any arithmetic, 2–4 rows a block sharing the x loads. The
+  float batched forms take Q3_K, IQ4_NL and Q8_0 too. A 4-position step
+  of the 27B: 37.0 → 27.8 ms (one position: 22.3 ms).
+  `NURLLAMA_X8=0` restores the float forms.
+- One position decodes through the integer matvecs too (two rows a
+  block), and greedy decode takes its token from the device argmax — one
+  id back instead of a 248k-float logits row for the host to scan:
+  Qwen3.8-27B without MTP 44.2 → 45.8 tok/s (llama.cpp 47.9), with MTP
+  92.6.
+- A dense hybrid layer's residual adds ride in the RMSNorm that reads the
+  sum next (`lk_add_rmsnorm`, int8 output included): two launches a layer
+  fewer.
+- Flash attention: a split past the keys returns at once (most of them
+  at a short context, whose q loads and partial stores were most of the
+  kernel) and the smallest split is 16 keys — decode 22.8 → 22.3 ms.
+- Greedy argmax over the vocabulary is one block of 1024 a row with an
+  online softmax (853 → 33 µs over 248k).
+- Top-k sampling selects the k best in one pass instead of sorting the
+  vocabulary (~25 ms a token less over 248k).
+- Q3_K has a word-wide matvec (one tensor of the UD-Q4_K_XL mix: 317 →
+  74 µs).
+
+### Fixed
+
+- Q8_0 rows of an odd block count read their quants right: the split
+  layout's quant run then starts 2 bytes past a word boundary, and the
+  word loads took the scale bytes beside it.
+- A q4 KV cache with 512-wide heads reads all sixteen of a lane's dims;
+  head shapes flash attention cannot read compact keep an f16 cache.
+- Flash attention's partial buffer is sized for every batch size, not
+  only the largest and one (a 341-position chunk with six KV heads
+  overran it).
+- The integer matvecs' quantised x is never reused after a kernel other
+  than a matvec rewrote its source (an FFN norm after a float matvec).
+- An MTP block that does not load whole is released and the model opens
+  without it; a failed rollback copy stops the generation instead of
+  continuing from mixed states, and no snapshot is taken of them.
+- The web API: a refused prompt no longer leaves the previous reply to be
+  stored as its own; `/web/chat` stores a conversation's turns under the
+  generation lock; two `/web/pull` requests cannot both start a download.
+  The chat page keeps New chat and Delete off while a reply streams, a
+  tool call closed on its own line is rendered, and the model menu comes
+  back after a failed switch.
+- `spec` takes its default drafts from `NURLLAMA_DRAFT`, refuses a prompt
+  longer than the context and stops at its end; `bench` reserves context
+  for its batch steps (and refuses one wider than a chunk); a large
+  `--topk` sorts once instead of an O(n·k) insertion; the live log keeps
+  its last 500 lines; the chat page switches models only between replies.
+
+## [0.27.0] — 2026-12-01
+
+Requires gguf 0.6.3, gpu 0.17.10 and hub 0.3.1.
+
+### Added
+
+- **The web UI streams, switches models, downloads them and shows the
+  server's log.** A chat streams as it is generated
+  (`POST /web/chat/stream`, NDJSON frames `start` / `think` / `text` /
+  `done`): with **Think** on, the model's reasoning fills a block that
+  folds away when the answer starts, a **Stop** button ends the
+  generation, and every reply closes with its token count, rate and
+  prompt time; answers render as light markdown (lists, headings, code
+  blocks, a `<tool_call>` as a box). The model menu lists the models
+  directory, hub's shared cache and the `nurllama pull` store and loads
+  the one picked (`GET /web/models`, `POST /web/model`; the old model is
+  unloaded first, and a `start`-ed server saves the choice as its
+  config's default). **Download…** lists a Hugging Face repository's GGUF
+  files with their sizes and fetches one through hub — parallel
+  connections, the shared `~/.nurl/models` cache, sha256-verified — in
+  the background with a progress bar (`GET /web/hf/files`,
+  `POST`/`GET /web/pull`). A drawer on the right, resizable and hidden
+  with `L`, follows the live log (`GET /web/log?since=N`): model loads
+  with their time and device memory, every generation with its prompt
+  time and tokens per second, downloads, refusals; errors also pop up
+  as toasts. The same lines go to stdout, flushed, so a background
+  server's log file has them as they happen. The page has the nurllama
+  logo as its favicon (`/favicon.svg`).
+- The server runs four workers instead of one, so the log, the model
+  list and a download's progress answer while a generation streams; a
+  generation lock keeps model loads and generations one at a time, and
+  each binds the CUDA context to the worker it runs on
+  (`llm_bind_thread`).
+- Qwen3.5 / Qwen3.8 think when asked: ollama's `think: true` (and the web
+  UI's toggle) opens the `<think>` block their template opens with
+  `enable_thinking`; the default is still the template's no-thinking
+  prompt.
+
+- **Q3_K, IQ4_NL and IQ4_XS weights run on the device.** Importance-matrix
+  quantisations put these beside the K-quants — unsloth's
+  Qwen3.8-27B-UD-Q4_K_XL has 91 IQ4_XS, 9 IQ4_NL and one Q3_K tensor — and
+  such a model did not load: "model is missing required llama tensors (or
+  dequant failed)", since gguf could not size IQ4_XS, and the host
+  fallback would have expanded the rest to f32 (≈ 32 GB for that model).
+  Each type now has a CUDA warp-per-row matvec and a portable one (the
+  CPU backend's) that decode blocks inside the matmul, so the weights stay
+  quantised on the device: the 27B model loads in 16.4 GB on an RTX 4090.
+  IQ4's non-linear codebook rides in two 64-bit constants, a nibble
+  picking its byte. `tests/quant_mv_test.sh` checks every type, at batch 1
+  and 5, on both kernel shapes and both backends, against gguf's host
+  dequant multiplied out in doubles (relative error ≤ 1.5e-6); on
+  unsloth's Qwen3.5-0.8B IQ4_NL and UD-Q4_K_XL files the device logits are
+  within 5e-7 of the span of the host-dequant path's, with the same top 5
+  and the same greedy text on CUDA and the CPU backend.
+
 ## [0.26.0] — 2026-11-11
 
 Requires NURL 0.91.0, gpu 0.17.8 and safetensor 0.6.2.

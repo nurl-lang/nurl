@@ -4,7 +4,7 @@ import numpy as np
 
 def read_gguf(path):
     d = np.memmap(path, dtype=np.uint8, mode='r')
-    raw = bytes(d[:1<<22])
+    raw = bytes(d[:1<<26])  # a 250k-token vocabulary is past 4 MB of header
     off = 8
     nt, nkv = struct.unpack_from('<QQ', raw, off); off += 16
     def rs(off):
@@ -116,7 +116,70 @@ def deq_q6_k(blk, n):
                 out[base + 96] = d * sc[nn*8 + iss + 6] * q4
     return out
 
-DEQ = {6: deq_q5_0, 8: deq_q8_0, 12: deq_q4_k, 13: deq_q5_k, 14: deq_q6_k}
+# The three below are vectorised: their tensors in a real file run to tens
+# of millions of elements. Each still follows ggml's scalar dequantize_row_*
+# step for step, only over every block at once.
+def deq_q3_k(blk, n):
+    nb = n // 256
+    B = np.frombuffer(blk, dtype=np.uint8, count=nb*110).reshape(nb, 110)
+    hm = B[:, 0:32]; qs = B[:, 32:96]
+    d = B[:, 108:110].copy().view('<f2').astype(np.float32)[:, 0]
+    # ggml's aux[] shuffle, as written in dequantize_row_q3_K
+    aux = np.zeros((nb, 4), dtype=np.uint32)
+    aux[:, 0:3] = B[:, 96:108].copy().view('<u4')
+    km1, km2 = np.uint32(0x03030303), np.uint32(0x0f0f0f0f)
+    tmp = aux[:, 2].copy()
+    a0 = aux[:, 0].copy(); a1 = aux[:, 1].copy()
+    aux[:, 2] = ((a0 >> 4) & km2) | (((tmp >> 4) & km1) << 4)
+    aux[:, 3] = ((a1 >> 4) & km2) | (((tmp >> 6) & km1) << 4)
+    aux[:, 0] = (a0 & km2) | (((tmp >> 0) & km1) << 4)
+    aux[:, 1] = (a1 & km2) | (((tmp >> 2) & km1) << 4)
+    scales = aux.view(np.int8).astype(np.int32)            # (nb, 16)
+    out = np.zeros((nb, 256), dtype=np.float32)
+    isc = 0; m = 1; y = 0
+    for nn in range(2):
+        q = qs[:, nn*32:(nn+1)*32].astype(np.int32); shift = 0
+        for j in range(4):
+            for h in range(2):
+                dl = d * (scales[:, isc] - 32).astype(np.float32); isc += 1
+                k = slice(h*16, h*16+16)
+                v = ((q[:, k] >> shift) & 3) - np.where(hm[:, k] & m, 0, 4)
+                out[:, y:y+16] = dl[:, None] * v.astype(np.float32); y += 16
+            shift += 2; m <<= 1
+    return out.reshape(-1)
+
+KV_IQ4NL = np.array([-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113],
+                    dtype=np.float32)
+
+def deq_iq4_nl(blk, n):
+    nb = n // 32
+    B = np.frombuffer(blk, dtype=np.uint8, count=nb*18).reshape(nb, 18)
+    d = B[:, 0:2].copy().view('<f2').astype(np.float32)
+    qs = B[:, 2:18]
+    out = np.zeros((nb, 32), dtype=np.float32)
+    out[:, 0:16] = d * KV_IQ4NL[qs & 0xF]
+    out[:, 16:32] = d * KV_IQ4NL[qs >> 4]
+    return out.reshape(-1)
+
+def deq_iq4_xs(blk, n):
+    nb = n // 256
+    B = np.frombuffer(blk, dtype=np.uint8, count=nb*136).reshape(nb, 136)
+    d = B[:, 0:2].copy().view('<f2').astype(np.float32)[:, 0]
+    sh = B[:, 2:4].copy().view('<u2').astype(np.int32)[:, 0]
+    sl = B[:, 4:8].astype(np.int32); qs = B[:, 8:136]
+    out = np.zeros((nb, 256), dtype=np.float32)
+    for ib in range(8):
+        ls = ((sl[:, ib//2] >> 4*(ib%2)) & 0xF) | (((sh >> 2*ib) & 3) << 4)
+        dl = d * (ls - 32).astype(np.float32)
+        q = qs[:, ib*16:(ib+1)*16]
+        out[:, ib*32:ib*32+16] = dl[:, None] * KV_IQ4NL[q & 0xF]
+        out[:, ib*32+16:ib*32+32] = dl[:, None] * KV_IQ4NL[q >> 4]
+    return out.reshape(-1)
+
+DEQ = {6: deq_q5_0, 8: deq_q8_0, 11: deq_q3_k, 12: deq_q4_k, 13: deq_q5_k, 14: deq_q6_k,
+       20: deq_iq4_nl, 23: deq_iq4_xs}
+BSZ = {6: 22, 8: 34, 11: 110, 12: 144, 13: 176, 14: 210, 20: 18, 23: 136}
+BLK = {6: 32, 8: 32, 11: 256, 12: 256, 13: 256, 14: 256, 20: 32, 23: 256}
 
 # Importable: the decoders above are reused by other references (the numpy
 # forward pass reads K-quant weights through them), so the CLI entry point
@@ -129,7 +192,7 @@ else:
   for nm, dims, ty, rel in infos:
       if nm == want:
           n = int(np.prod(dims))
-          blk = bytes(data[doff+rel: doff+rel + n * {6:22,8:34,12:144,13:176,14:210}[ty] // {6:32,8:32,12:256,13:256,14:256}[ty]])
+          blk = bytes(data[doff+rel: doff+rel + n * BSZ[ty] // BLK[ty]])
           out = DEQ[ty](blk, n)
           out.astype('<f4').tofile(sys.argv[3])
           print("%s type=%d n=%d" % (nm, ty, n))

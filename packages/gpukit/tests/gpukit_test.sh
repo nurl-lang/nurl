@@ -257,6 +257,26 @@ else
     bad "ropecheck build"; tail -4 "$WORK/ropebuild.err"
 fi
 
+# MMA16816 / HPACK2: one warp's m16n8k16 against a host product, exactly —
+# on the CPU backend's emulation, and on the tensor cores when there is a GPU.
+if $NURL tests/mmacheck.nu "$WORK/mmacheck" >/dev/null 2>"$WORK/mmabuild.err"; then
+    # (each run's exit status counts: a crash is a failure, and a skip is
+    # only the program's own `mma|SKIP` line)
+    NURL_GPU=cpu "$WORK/mmacheck" > "$WORK/mma.out" 2>&1; rc_cpu=$?
+    "$WORK/mmacheck" >> "$WORK/mma.out" 2>&1; rc_def=$?
+    if [ "$rc_cpu" -ne 0 ] || [ "$rc_def" -ne 0 ] || grep -q "FAIL" "$WORK/mma.out"; then
+        bad "MMA16816 (exit cpu=$rc_cpu default=$rc_def)"; sed 's/^/    /' "$WORK/mma.out"
+    elif grep -q "^mma|SKIP" "$WORK/mma.out" && ! grep -q "^mma|ok" "$WORK/mma.out"; then
+        echo "  (mma check skipped — no backend)"
+    elif grep -q "^mma|ok" "$WORK/mma.out"; then
+        ok "MMA16816 / HPACK2 vs host product ($(grep -o 'ok [a-z]*' "$WORK/mma.out" | tr '\n' ' '))"
+    else
+        bad "MMA16816: no verdict"; sed 's/^/    /' "$WORK/mma.out"
+    fi
+else
+    bad "mmacheck build"; tail -4 "$WORK/mmabuild.err"
+fi
+
 # Checked kernels: the subset's verdicts, and one run on the CPU backend.
 if $NURL tests/checkedcheck.nu "$WORK/checkedcheck" >/dev/null 2>"$WORK/ckbuild.err"; then
     # On the CPU backend, and on CUDA when there is a device: the subset's

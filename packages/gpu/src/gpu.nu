@@ -584,6 +584,28 @@ raw @ gpu_compile Gpu g s src s name → GpuKernel {
     // the cache was built to remove.
     : ~ b cached F
     : ~ i mod 0
+    // NURL_GPU_DUMP=<dir>: keep every kernel's CUDA source as
+    // <dir>/<name>.<source hash>.cu (to read what a generator wrote, or to
+    // compile it with nvcc and see its registers; two sources of one entry
+    // name both stay). A dump that cannot be written is reported, and the
+    // compile goes on.
+    ?? ( env_get `NURL_GPU_DUMP` ) {
+        T dd → {
+            : String dp ( path_join ( string_data dd ) name )
+            ( string_push_str dp `.` )
+            : String sh ( blake3_hex ( bytes_from_str src ) )
+            ( string_push_str dp ( string_data ( string_substr sh 0 16 ) ) )
+            ( string_push_str dp `.cu` )
+            ?? ( write_file ( string_data dp ) src ) {
+                T _ok → {}
+                F e → {
+                    ( nurl_eprint `gpu: NURL_GPU_DUMP: cannot write ` ) ( nurl_eprint ( string_data dp ) )
+                    ( nurl_eprint `: ` ) ( nurl_eprintln ( io_err_msg e ) )
+                }
+            }
+        }
+        F → {}
+    }
     ? ( __gpu_cache_off ) {} {
         : String ctag ( __gpu_cuda_tag g )
         : String ccp ( __gpu_cache_path src ( string_data ctag ) `.cubin` )

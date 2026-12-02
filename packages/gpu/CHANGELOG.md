@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.17.11] — 2026-12-02
+
+### Added
+
+- `NURL_GPU_DUMP=<dir>` keeps every CUDA kernel's source as
+  `<dir>/<name>.<source hash>.cu` when it is loaded — to read what a
+  generator wrote, or to compile it with `nvcc -Xptxas -v` and see its
+  registers. Two sources of one entry name both stay; a dump that cannot
+  be written is reported on stderr and the compile goes on.
+
+## [0.17.10] — 2026-12-01
+
+### Fixed
+
+- **A copy to or from a CPU-backend buffer moves every byte.** The CPU
+  backend's upload and download copied `bytes / 4` 32-bit words, dropping
+  the last 1–3 bytes of a range that is not a whole number of words. A
+  GGUF weight uploaded through a half or byte view is `nbytes` long, which
+  is 2 mod 4 whenever the block size is (Q4_0, IQ4_NL: 18 bytes; Q5_0: 22;
+  Q3_K: 110; Q6_K: 210) and the block count is odd — the tensor's last
+  block then read what the pool had left in its final two bytes: for Q3_K
+  its scale, so the last output row came out as noise, differently on
+  every run. Only the CPU backend; CUDA copied every byte. Found by
+  nurllama's `tests/quant_mv_test.sh`.
+
 ## [0.17.9] — 2026-11-28
 
 ### Fixed

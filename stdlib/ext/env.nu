@@ -12,6 +12,9 @@
 //                                             when the platform names none
 //   ( env_temp_dir )         → String         where temporary files go on
 //                                             this platform (never "")
+//   ( env_config_dir )       → String         where a user's program settings
+//                                             go on this platform; "" when
+//                                             it names none
 //   ( env_set name value )   → ! v IoErr      Other on failure
 //   ( env_unset name )       → ! v IoErr
 //   ( env_cwd )              → ! String IoErr current working directory
@@ -194,15 +197,46 @@ $ `stdlib/core/posix.nu`  // posix_const + nurl_errno_get
     ^ ( string_from `C:/Windows` )
 }
 
-// `p` without its trailing `/` or `\` separators; a root (`/`, `C:\`)
-// keeps its own.
+// `p` without its trailing separators — `/`, and on Windows `\` too: on
+// POSIX a backslash is an ordinary character of a file name — a root
+// (`/`, `C:\`) keeping its own.
 @ __env_dir_trim String p → String {
+    : b win == ( posix_const `PATH_LIST_SEPARATOR` ) 59
     : ~ i n ( string_len p )
-    ~ & > n 1 | == ( string_get p - n 1 ) 47 == ( string_get p - n 1 ) 92 {
+    ~ & > n 1 | == ( string_get p - n 1 ) 47 & win == ( string_get p - n 1 ) 92 {
         ? & == n 3 == ( string_get p 1 ) 58 { ^ ( string_substr p 0 n ) } {}
         = n - n 1
     }
     ^ ( string_substr p 0 n )
+}
+
+// Where a program keeps its user's settings, on the platform's own terms
+// (a program adds its own directory under it: `<dir>/<program>/…`).
+//
+// Windows: %APPDATA% — the roaming application data folder, where
+// Windows programs keep per-user settings.
+//
+// POSIX: $XDG_CONFIG_HOME when it is set to an absolute path (the XDG
+// Base Directory spec ignores a relative one), else $HOME/.config — on
+// macOS too, where command-line tools keep theirs there rather than in
+// ~/Library/Application Support.
+//
+// "" when the platform names none (no %APPDATA%, no home): like
+// env_home_dir, there is no relative fallback.
+@ env_config_dir → String {
+    ? == ( posix_const `PATH_LIST_SEPARATOR` ) 59 {
+        : String ad ( __env_nonempty `APPDATA` )
+        ? > ( string_len ad ) 0 { ^ ( __env_dir_trim ad ) } {}
+        ^ ad
+    } {}
+    : String x ( __env_nonempty `XDG_CONFIG_HOME` )
+    ? & > ( string_len x ) 0 == ( string_get x 0 ) 47 { ^ ( __env_dir_trim x ) } {}
+    : String h ( env_home_dir )
+    ? == ( string_len h ) 0 { ^ h } {}
+    : String out ( __env_dir_trim h )
+    ? != ( string_get out - ( string_len out ) 1 ) 47 { ( string_push_str out `/` ) } {}
+    ( string_push_str out `.config` )
+    ^ out
 }
 
 @ env_set s name s value → !v IoErr {

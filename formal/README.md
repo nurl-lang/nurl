@@ -394,41 +394,41 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 4335 | 797 | 320 | 3216 | 2 |
+| 4335 | 991 | 323 | 3021 | 0 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (13924) | 132 (0.9 %) | 0 (0.0 %) | 1162 (8.3 %) | 722 (5.2 %) | 2842 (20.4 %) | 9057 (65.0 %) | 9 (0.1 %) |
-| by lines (66717) | 843 (1.3 %) | 0 (0.0 %) | 4386 (6.6 %) | 2979 (4.5 %) | 11047 (16.6 %) | 47434 (71.1 %) | 28 (0.0 %) |
+| by count (13924) | 136 (1.0 %) | 0 (0.0 %) | 1602 (11.5 %) | 732 (5.3 %) | 2723 (19.6 %) | 8731 (62.7 %) | 0 (0.0 %) |
+| by lines (66717) | 866 (1.3 %) | 0 (0.0 %) | 5713 (8.6 %) | 2999 (4.5 %) | 9749 (14.6 %) | 47390 (71.0 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
 | 612 | 3322 | `type %Rc__Vec__u8: a raw string held in a struct field` | `box_of_a_drop_value_released_after_the_last_read_of_a_view_runs_clean.cert drop__H` |
 | 489 | 1654 | `a result owned or lent per call` | `arm_block_call_lend_returned.cert pick` |
 | 480 | 2636 | `type %W: a raw string held in a struct field` | `adv_index_panic_in_library.cert fill` |
-| 461 | 1009 | `a result aliasing parameter 0` | `arc_payload_clone_then_repointed_at_an_accessor_lend_below.cert vof` |
-| 421 | 3289 | `vec_at of a non-scalar element` | `alias_of_a_struct_field_handed_to_an_element_grower_view_through_the_path.cert top` |
+| 417 | 3248 | `vec_at of a non-scalar element` | `alias_of_a_struct_field_handed_to_an_element_grower_view_through_the_path.cert top` |
 | 342 | 895 | `type %{ i64*, i64 }` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert slice_arm` |
 | 309 | 1058 | `a destructor value handed back` | `arc_temporary_handed_back_or_replaced_runs_clean.cert mk` |
-| 201 | 1660 | `an owner bound before its value` | `arm_assign_block_call_lend.cert main` |
 | 194 | 1522 | `type %Arc__App: a raw string held in a struct field` | `arc_payload_changed_by_a_closure_parameter_called_on_it_is_refused.cert apply` |
 | 175 | 1002 | `type %E` | `binding_payload_enum_literal_to_a_borrower.cert show` |
 | 169 | 517 | `a closure inside a value (…)` | `arc_payload_handed_to_a_function_value_read_out_of_a_struct_that_grows_it.cert with` |
-| 144 | 746 | `a destructor value a call hands back` | `binding_moved_into_a_literal_whose_later_field_panics_is_dropped_runs_clean.cert flat` |
+| 152 | 1249 | `an owner bound before its value` | `arm_assigned_from_a_join_dropped_as_the_statement_value.cert range` |
+| 142 | 732 | `a destructor value a call hands back` | `binding_moved_into_a_literal_whose_later_field_panics_is_dropped_runs_clean.cert flat` |
 | 140 | 1328 | `call of slice_at__u8, not in the program` | `adv_double_forwarder.cert main` |
-| 130 | 286 | `a result aliasing parameter 0 1` | `borrowing_option_bound_by_colon_grown_through_its_payload_while_its_source_is_viewed.cert pick` |
 | 129 | 791 | `a raw string held in a struct field` | `bare_view_of_a_loop_elements_storage_or_held_view_kept_while_the_container_grows_runs_clean.cert pick` |
 | 127 | 654 | `type %Tok` | `callee_handing_back_a_dup_of_a_bound_element_runs_clean.cert show` |
 | 125 | 521 | `a capture of type { i1, %String }` | `borrowing_slot_capture_lent_a_closure_local_runs_clean.cert __closure_1` |
-| 120 | 698 | `a field as an argument (…)` | `another_value_of_the_receivers_type_taken_apart_in_its_destructor.cert drop__Holder` |
 | 117 | 444 | `the place vN/buf where a variable is needed` | `bound_closure_handed_back_reached_its_frame.cert drop__Res` |
 | 117 | 579 | `type %` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert block_arg` |
+| 109 | 633 | `a field as an argument (…)` | `another_value_of_the_receivers_type_taken_apart_in_its_destructor.cert drop__Holder` |
 | 106 | 409 | `a closure bound from another binding` | `block_ending_in_a_call_bound_run_by_the_caller.cert mk2` |
 | 104 | 247 | `a destructor value as a sink or inout parameter` | `bound_closure_handed_back_reached_its_frame.cert eat` |
-| 91 | 354 | `a result literal` | `block_join_tail_try_arm.cert getr` |
+| 86 | 324 | `a result literal` | `block_join_tail_try_arm.cert getr` |
 | 68 | 382 | `type %V: a raw string held in a struct field` | `arc_of_views_field_returned_in_an_option.cert answer` |
 | 67 | 502 | `type %Rc__Vec__i64: a raw string held in a struct field` | `callee_reserves_an_rc_payload_of_its_option_parameter_inline.cert g` |
-| 3619 | 20929 | 561 other reasons | |
+| 65 | 132 | `the place vN/s where a variable is needed` | `arm_assign_block_call_lend.cert gets` |
+| 65 | 285 | `type %X, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `clone_hook_deep_copy_runs_clean.cert X_drop` |
+| 3825 | 22324 | 619 other reasons | |
 
 204 of the 4539 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): aliased_and_underscore_named_structs_as_type_arguments_holding_an_rc_captured_by_a_thread, arc_of_a_library_handle_on_two_threads, arc_of_an_optional_rc_dropped_by_the_receiving_thread, arc_payload_bufreader_read_through_a_by_value_helper, arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, arcweak_of_an_arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, bare_variant_with_payload, borrowed_response_body_read_after_its_vec, box_ptr_field_copied, buffered_reader_state_built_by_hand, bytes_range_cc_past_its_vector, cast_int_to_string, chacha20_scalar_kernel_given_a_range_past_its_data, closure_handed_on_to_par_map_index_changing_its_capture_is_refused, closure_in_a_nested_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_literal_kept_in_an_arc_grows_its_env, closure_in_an_arc_captures_a_library_handle, closure_in_an_enum_payload_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_an_option_field_in_a_vec_in_an_arc_run_by_threads_is_refused and 184 more.
 
@@ -476,19 +476,19 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 1153 | 215 | 21 | 910 | 7 |
+| 1154 | 223 | 21 | 910 | 0 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (8720) | 137 (1.6 %) | 0 (0.0 %) | 679 (7.8 %) | 58 (0.7 %) | 1503 (17.2 %) | 6303 (72.3 %) | 40 (0.5 %) |
-| by lines (103379) | 1132 (1.1 %) | 0 (0.0 %) | 5960 (5.8 %) | 467 (0.5 %) | 8891 (8.6 %) | 86756 (83.9 %) | 173 (0.2 %) |
+| by count (8722) | 144 (1.7 %) | 0 (0.0 %) | 702 (8.0 %) | 58 (0.7 %) | 1520 (17.4 %) | 6297 (72.2 %) | 1 (0.0 %) |
+| by lines (103407) | 1158 (1.1 %) | 0 (0.0 %) | 6050 (5.9 %) | 467 (0.5 %) | 8854 (8.6 %) | 86852 (84.0 %) | 26 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
 | 670 | 12128 | `an unsafe function, vouched for by the program and not proved` | `allocator.cert main` |
 | 228 | 2986 | `type %Value` | `dst_flagship.cert val_is_null` |
 | 191 | 2089 | `type %HttpApp, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert HttpApp_share` |
-| 180 | 1610 | `an owner bound before its value` | `agg_join_return_slots.cert pick_o` |
+| 171 | 1533 | `an owner bound before its value` | `agg_join_return_slots.cert pick_o` |
 | 169 | 4688 | `type %Json` | `anthropic_basic.cert main` |
 | 131 | 1039 | `a result owned or lent per call` | `agg_join_return_slots.cert pick_s` |
 | 104 | 1110 | `type %Db, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert Db_share` |
@@ -499,60 +499,60 @@ hand.
 | 89 | 1857 | `rvalue payload` | `aes_gcm_vectors.cert main` |
 | 78 | 1390 | `type %Shared__TcpConnImpl: a raw string held in a struct field` | `dst_flagship.cert line_reader` |
 | 71 | 865 | `store to c` | `closure_body_outer_drops.cert drop__DH` |
-| 63 | 474 | `a destructor value a call hands back` | `arm_local_call_lend_ok.cert main` |
 | 63 | 264 | `a destructor value handed back` | `arm_local_call_lend_ok.cert mkw` |
 | 61 | 362 | `a closure parameter taken sink or inout` | `block_after_cond.cert __closure_1` |
 | 58 | 893 | `type %Shared__ProcChildImpl: a raw string held in a struct field` | `async_http_server_tls.cert py_client_spawn` |
-| 57 | 147 | `a result aliasing parameter 0` | `arm_local_call_lend_ok.cert gets` |
+| 55 | 357 | `a destructor value a call hands back` | `block_scope_drop.cert early` |
 | 54 | 736 | `raw text assigned from another binding` | `alias_join_nested.cert pick` |
 | 54 | 518 | `type %HttpClient, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert HttpClient_share` |
 | 52 | 364 | `type %E` | `call_answers_per_call_ok.cert pick_enum` |
 | 51 | 516 | `call of vec_with_cap__u8, not in the program` | `aead_in_place.cert fill` |
 | 50 | 374 | `a result copying a view an argument holds` | `assign_owned_rhs_shapes.cert pick` |
 | 49 | 278 | `call of panic, not in the program` | `call_temp_owner_panic.cert boom` |
-| 3392 | 45766 | 768 other reasons | |
+| 47 | 790 | `type %` | `block_local_value_ok.cert main` |
+| 3413 | 45413 | 782 other reasons | |
 
-3 of the 1156 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
+3 of the 1157 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
 
 ### packages
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 49 | 1 | 0 | 46 | 2 |
+| 49 | 1 | 0 | 47 | 1 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (17583) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 1078 (6.1 %) | 15934 (90.6 %) | 570 (3.2 %) |
-| by lines (449382) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 12265 (2.7 %) | 431739 (96.1 %) | 5374 (1.2 %) |
+| by count (17801) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 1639 (9.2 %) | 16161 (90.8 %) | 0 (0.0 %) |
+| by lines (457932) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 17602 (3.8 %) | 440326 (96.2 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
-| 1762 | 42639 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp33, which runs before main: not translated yet` | `anomaly.cert Cli_share` |
-| 1716 | 36914 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp28, which runs before main: not translated yet` | `nurllama.cert gguf_type_name` |
-| 1712 | 42079 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp13, which runs before main: not translated yet` | `objdet.cert pb_empty` |
-| 1004 | 26326 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp22, which runs before main: not translated yet` | `map-anything.cert cuda_init` |
-| 961 | 25479 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp60, which runs before main: not translated yet` | `lingbot-map.cert hub_store_root` |
-| 892 | 22215 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp24, which runs before main: not translated yet` | `f5tts.cert __wav_err__fp12` |
+| 1881 | 41700 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp28, which runs before main: not translated yet` | `nurllama.cert gguf_type_name` |
+| 1763 | 42819 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp33, which runs before main: not translated yet` | `anomaly.cert Cli_share` |
+| 1715 | 42619 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp13, which runs before main: not translated yet` | `objdet.cert pb_empty` |
+| 1007 | 26557 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp22, which runs before main: not translated yet` | `map-anything.cert cuda_init` |
+| 964 | 25710 | `not translated: the program is refused before its functions are: the global g_hub_progress is set at start by __hub_progress0__fp51, which runs before main: not translated yet` | `lingbot-map.cert hub_store_root` |
+| 895 | 22446 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp24, which runs before main: not translated yet` | `f5tts.cert __wav_err__fp12` |
 | 872 | 17055 | `not translated: the program is refused before its functions are: the global g_ag_flush_gate is set at start by __ag_flush_gate_blank__fp94, which runs before main: not translated yet` | `agora.cert Cli_share` |
-| 740 | 18725 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp21, which runs before main: not translated yet` | `whisper.cert __wav_err__fp11` |
-| 691 | 66600 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp30, which runs before main: not translated yet` | `yoloe-demo.cert pb_empty` |
-| 562 | 15095 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp86, which runs before main: not translated yet` | `embed.cert HttpApp_share` |
+| 743 | 18956 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp21, which runs before main: not translated yet` | `whisper.cert __wav_err__fp11` |
+| 692 | 66780 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp30, which runs before main: not translated yet` | `yoloe-demo.cert pb_empty` |
+| 565 | 15326 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp86, which runs before main: not translated yet` | `embed.cert HttpApp_share` |
 | 409 | 12283 | `not translated: the program is refused before its functions are: the global g_bx_name is set at start by __bx_name_start__fp10, which runs before main: not translated yet` | `nurlbox.cert __bx_name_start__fp10` |
-| 216 | 11111 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
+| 237 | 12501 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
 | 207 | 4437 | `not translated: the program is refused before its functions are: the global g_reg_cfg is set at start by __reg_cfg_start__fp96, which runs before main: not translated yet` | `registry.cert HttpApp_share` |
 | 197 | 7766 | `an unsafe function, vouched for by the program and not proved` | `gguf.cert gguf_tensor_ptr` |
-| 181 | 3898 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp19, which runs before main: not translated yet` | `gpu.cert cuda_init` |
+| 181 | 3922 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp19, which runs before main: not translated yet` | `gpu.cert cuda_init` |
 | 166 | 3838 | `not translated: the program is refused before its functions are: the global g_mmd_ts is set at start by __mmds_no_set__fp95, which runs before main: not translated yet` | `mermaid-server.cert HttpApp_share` |
-| 162 | 5889 | `type %Json` | `arima.cert _ar_jarr` |
 | 151 | 3009 | `not translated: the program is refused before its functions are: the global g_pki_cfg is set at start by __pki_cfg_start__fp86, which runs before main: not translated yet` | `pki-server.cert HttpApp_share` |
+| 151 | 5344 | `type %Json` | `arima.cert _ar_jarr` |
 | 136 | 2412 | `type %InterpImpl, holding a value of a destructor type (…)` | `nwasm.cert __ctx_take__fp15` |
 | 114 | 1493 | `type %Value` | `nurldb.cert val_is_null` |
 | 109 | 1889 | `rvalue payload` | `arima.cert _ar_at` |
-| 100 | 3047 | `a result owned or lent per call` | `audio.cert __wav_err__fp11` |
-| 77 | 1524 | `call of slice_of_str, not in the program` | `audio.cert __wpush_tag__fp11` |
+| 91 | 2831 | `a result owned or lent per call` | `audio.cert __wav_err__fp11` |
 | 76 | 1354 | `a field as an argument (…)` | `arima.cert __ar_loglik_ml__fp15` |
-| 66 | 1460 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp10, which runs before main: not translated yet` | `tokenizer.cert Tok_share` |
-| 2655 | 53202 | 431 other reasons | |
+| 75 | 1499 | `call of slice_of_str, not in the program` | `audio.cert __wpush_tag__fp11` |
+| 75 | 2081 | `not translated: the program is refused before its functions are: the global g_hub_progress is set at start by __hub_progress0__fp50, which runs before main: not translated yet` | `hub.cert hub_store_root` |
+| 2689 | 53699 | 425 other reasons | |
 
 Certified on Linux.
 <!-- coverage:end -->

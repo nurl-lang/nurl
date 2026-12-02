@@ -7,7 +7,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/bufio.nu`
 
 @ main → i {
-    : BufReaderImpl r @ BufReaderImpl { 4096 ( vec_new [u] ) 0 0 0 1 0 }
+    : BufReaderImpl r @ BufReaderImpl { 4096 ( vec_new [u] ) 0 0 0 1 0 0 }
     ( nurl_println_int . r eof )
     ^ 0
 }

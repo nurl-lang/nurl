@@ -68,6 +68,18 @@ $ `llvm_ir.nu`
     // result lends one is here: none where it is owned or lent per call
     // (`retdyn=1`)
     ( HashMap String i ) lend_of
+    // (AGORA-1110) the clone helpers proved from their bodies
+    // (tv_clone_fresh_scan): each hands back a fresh clone of its argument,
+    // which it only borrows
+    ( HashMap String i ) clone_ok
+    // (--sums) llvm fn -> 1 where its result is owned on some calls and
+    // lent on others (`retdyn=1`), which lend_of leaves out
+    ( HashMap String i ) ret_dyn
+    // (--sums) a `Vec` or `String` type -> its element type, index into
+    // vec_elems: the core IR's `ty` line (a Vec's type argument; a String's
+    // bytes, `i8`)
+    ( HashMap String i ) vec_elem
+    ( Vec String ) vec_elems
 }
 
 @ tv_ctx_new → TvCtx {
@@ -90,6 +102,10 @@ $ `llvm_ir.nu`
         ( vec_new [( Vec i )] )
         ( map_new [String i] )
         ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( vec_new [String] )
     }
 }
 
@@ -177,7 +193,7 @@ $ `llvm_ir.nu`
     ^ k
 }
 
-@ __tv_parse_uint s w → i {
+@ _tv_parse_uint s w → i {
     : ( Slice u ) t ( slice_of_str w )
     : i n ( slice_len [u] t )
     ? == n 0 { ^ -1 } {}
@@ -258,33 +274,58 @@ $ `llvm_ir.nu`
     ~ < ca ctn {
         : ~ i cz ca
         ~ & < cz ctn != ( slice_byte ct cz ) 10 { = cz + cz 1 }
-        : String raw ( string_new )
-        ( string_push_window raw ct ca - cz ca )
+        // (AGORA-1106) the line's kind read off its first bytes: only a
+        // `fn`, `ty` or `sum` line is copied and split into columns; a
+        // statement is only searched for `call mem_forget`, in place
+        : i la ca
+        : i lz cz
         = ca + cz 1
-        : ( Vec String ) cols ( string_split raw `\t` )
+        : b k_fn ( ll_at ct la `fn\t` )
+        : b k_ty ( ll_at ct la `ty\t` )
+        : b k_sum ( ll_at ct la `sum\t` )
+        ? & & & ! k_fn ! k_ty ! k_sum > ( string_len cur ) 0 {
+            ? & ( ll_at ct la `endfn` ) | == - lz la 5 ( ll_at ct + la 5 `\t` ) {
+                = cur ( string_new )
+            } {
+                : ~ i q la
+                : ~ b fg F
+                ~ & ! fg <= + q 15 lz {
+                    ? & == ( slice_byte ct q ) 99 ( ll_at ct q `call mem_forget` ) { = fg T } {}
+                    = q + q 1
+                }
+                ? fg { ( ll_map_set . ctx forgets ( string_data cur ) 1 ) } {}
+            }
+        } {}
+        : String raw ( string_new )
+        ? | | k_fn k_ty k_sum { ( string_push_window raw ct la - lz la ) } {}
+        : ( Vec String ) cols ? | | k_fn k_ty k_sum ( string_split raw `\t` ) ( vec_new [String] )
         : i nc ( vec_len [String] cols )
         ? > nc 0 {
             : s c0 ( string_data ( vec_at [String] cols 0 ) )
             ? & != 0 ( nurl_str_eq c0 `fn` ) > nc 1 {
                 = cur ( tv_ll_name ( string_data ( vec_at [String] cols 1 ) ) )
-            } {
-                ? != 0 ( nurl_str_eq c0 `endfn` ) {
-                    = cur ( string_new )
-                } {
-                    ? & > ( string_len cur ) 0 ( string_contains raw `call mem_forget` ) {
-                        ( ll_map_set . ctx forgets ( string_data cur ) 1 )
-                    } {}
-                }
-            }
+            } {}
             // `ty`, the type, its binding class, then its flags: `1` first
             // when it has something to release
             ? & != 0 ( nurl_str_eq c0 `ty` ) > nc 3 {
                 ? ( string_starts_with ( vec_at [String] cols 3 ) `1` ) {
                     ( ll_map_set . ctx own_ty ( string_data ( vec_at [String] cols 1 ) ) 1 )
                 } {}
+                // (the class, `A`, the count of type arguments, then each)
+                ? > nc 6 {
+                    : String cls ( string_clone ( vec_at [String] cols 4 ) )
+                    ? & ( nc_is cls `String` ) ( nc_is ( vec_at [String] cols 5 ) `A` ) {
+                        ( ll_map_set . ctx vec_elem ( string_data ( vec_at [String] cols 1 ) ) ( vec_len [String] . ctx vec_elems ) )
+                        ( vec_push [String] . ctx vec_elems ( string_from `i8` ) )
+                    } {}
+                    ? & & & ( nc_is cls `Vec` ) ( nc_is ( vec_at [String] cols 5 ) `A` ) ( nc_is ( vec_at [String] cols 6 ) `1` ) > nc 7 {
+                        ( ll_map_set . ctx vec_elem ( string_data ( vec_at [String] cols 1 ) ) ( vec_len [String] . ctx vec_elems ) )
+                        ( vec_push [String] . ctx vec_elems ( string_clone ( vec_at [String] cols 7 ) ) )
+                    } {}
+                } {}
             } {}
             ? & != 0 ( nurl_str_eq c0 `sum` ) > nc 2 {
-                : i ar ( __tv_parse_uint ( string_data ( vec_at [String] cols 2 ) ) )
+                : i ar ( _tv_parse_uint ( string_data ( vec_at [String] cols 2 ) ) )
                 ? >= ar 0 {
                     : ( Vec i ) idxs ( vec_new [i] )
                     : ( Vec i ) sinks_only ( vec_new [i] )
@@ -318,7 +359,7 @@ $ `llvm_ir.nu`
                             : i nw ( vec_len [String] ws )
                             : ~ i wi 0
                             ~ < wi nw {
-                                : i idx ( __tv_parse_uint ( string_data ( vec_at [String] ws wi ) ) )
+                                : i idx ( _tv_parse_uint ( string_data ( vec_at [String] ws wi ) ) )
                                 ? & >= idx 0 ! ( tv_vec_has_i idxs idx ) {
                                     ( vec_push [i] idxs idx )
                                 } {}
@@ -347,6 +388,16 @@ $ `llvm_ir.nu`
                     }
                     ( vec_push [i] . ctx sink_arity ar )
                     ( vec_push [( Vec i )] . ctx sink_idxs idxs )
+                    ? rdyn {
+                        ( ll_map_set . ctx ret_dyn ( string_data lln ) 1 )
+                        : ~ i dti 0
+                        ~ < dti 3 {
+                            : String dtn ( string_clone lln )
+                            ( string_push_str dtn ( tv_tier_suffix dti ) )
+                            ( ll_map_set . ctx ret_dyn ( string_data dtn ) 1 )
+                            = dti + dti 1
+                        }
+                    } {}
                     : i lm ? rdyn 0 lmask
                     ? > lm 0 {
                         ( ll_map_set . ctx lend_of ( string_data lln ) lm )
@@ -664,6 +715,23 @@ $ `llvm_ir.nu`
 // Is there a call in bytes [a, z) of `t`: the word `call` or `invoke`, as
 // the call parser reads it (no identifier character on either side, so a
 // tab after it counts, and `recall` does not)?
+// A callee, as the call names it (`@name`), that never starts a panic:
+// the runtime's journal, drop-if and clone-if helpers, intrinsics, free.
+@ _tv_nopanic_callee s callee → b {
+    ^ | | | != 0 ( nurl_str_starts callee `@nurl_journal_` ) != 0 ( nurl_str_starts callee `@__dropif` )
+    | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@nurl_vctl_` )
+    | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
+}
+
+// For a helper's body (the callee at byte `q`, its `@`, of `t`): a runtime
+// callee that never starts a panic. Not the drop-if and clone-if wrappers:
+// they run a destructor or a clone that may (review of github#2534). The
+// module defines them, so the fixpoint reads them by what they call.
+@ __tv_nopanic_callee_w ( Slice u ) t i q i e → b {
+    ^ | | | ( ll_at t q `@nurl_journal_` ) ( ll_at t q `@llvm.` )
+    ( ll_at t q `@nurl_vctl_` ) ( ll_at t q `@nurl_free` )
+}
+
 @ __tv_win_call ( Slice u ) t i a i z → b {
     : ~ i k a
     ~ < k z {
@@ -731,7 +799,7 @@ $ `llvm_ir.nu`
 // For each core function, by LLVM text: the type keys of its indirect calls
 // (`ind_keys`, joined with `;`, and `?` for a call whose type is not read)
 // and of its own type (`own_key`).
-@ __tv_fn_keys s ll_text ( HashMap String i ) fn_idx ( HashMap String i ) gid ( Vec String ) own_keys ( Vec String ) ind_keys ( HashMap String i ) nocall → v {
+@ __tv_fn_keys s ll_text ( HashMap String i ) fn_idx ( HashMap String i ) gid ( Vec String ) own_keys ( Vec String ) ind_keys ( HashMap String i ) nocall ( HashMap String i ) hdep_ix ( Vec ( Vec String ) ) hdeps ( HashMap String i ) kf ( HashMap String i ) mp → v {
     : ( Slice u ) t ( slice_of_str ll_text )
     : i n ( slice_len [u] t )
     : ~ i a 0
@@ -741,6 +809,14 @@ $ `llvm_ir.nu`
     // with no call in its body it cannot start a panic
     : ~ String helper ( string_new )
     : ~ b helper_calls F
+    // (AGORA-1106) one whose every call is a direct call: the functions it
+    // calls, so it cannot start a panic where none of them can; one with
+    // an indirect call (or a call not read) can
+    : ~ b helper_ind F
+    : ~ ( Vec String ) helper_cal ( vec_new [String] )
+    // (the same for any function the module defines that the core IR does
+    // not have: drop glue `__nurl_fn.drop__T` too)
+    : ~ String dep_fn ( string_new )
     ~ < a n {
         : ~ i z a
         ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
@@ -752,7 +828,9 @@ $ `llvm_ir.nu`
         // is never followed by `(` with no space); only such a line is parsed
         : b ind_call & has_call ( __tv_win_reg_call t a z )
         : String l ( string_new )
+        : b hcall & has_call > ( string_len dep_fn ) 0
         ? | | is_def is_end ind_call { ( string_push_window l t a - z a ) } {}
+        : i la a
         = a + z 1
         ? is_def {
             : ( Vec String ) ps ( vec_new [String] )
@@ -763,6 +841,10 @@ $ `llvm_ir.nu`
             = acc ( string_new )
             = helper ( string_new )
             = helper_calls F
+            = helper_ind F
+            = helper_cal ( vec_new [String] )
+            = dep_fn ( string_new )
+            ? ! ( ll_map_has fn_idx ( string_data core ) ) { = dep_fn ( string_clone nm ) } {}
             ? & ! ( ll_map_has fn_idx ( string_data core ) ) ! ( string_starts_with nm `__nurl_fn.` ) { = helper ( string_clone nm ) } {}
             // every function the module defines, a helper too (its address
             // may be taken, and it may call through a pointer)
@@ -780,7 +862,77 @@ $ `llvm_ir.nu`
                 ? ! helper_calls { ( ll_map_set nocall ( string_data helper ) 1 ) } {}
                 = helper ( string_new )
             } {}
+            ? & > ( string_len dep_fn ) 0 ( string_starts_with l `}` ) {
+                ? ! helper_ind {
+                    ? == 0 ( vec_len [String] helper_cal ) {
+                        // (every call settled, none that may panic: known now)
+                        ( ll_map_set kf ( string_data dep_fn ) 1 )
+                    } {
+                        ( ll_map_set hdep_ix ( string_data dep_fn ) ( vec_len [( Vec String )] hdeps ) )
+                        ( vec_push [( Vec String )] hdeps helper_cal )
+                        = helper_cal ( vec_new [String] )
+                    }
+                } { = helper_cal ( vec_new [String] ) }
+                = dep_fn ( string_new )
+            } {}
             ? & > ( string_len helper ) 0 has_call { = helper_calls T } {}
+            ? hcall {
+                // (the callee read off the line: the first `@` to its `(`)
+                ? ind_call { = helper_ind T } {
+                    : ~ i q la
+                    ~ & < q z != ( slice_byte t q ) 64 { = q + q 1 }
+                    : ~ i e + q 1
+                    ~ & < e z != ( slice_byte t e ) 40 { = e + e 1 }
+                    ? | >= q z >= e z { = helper_ind T } {
+                        : ~ String cn ( string_new )
+                        ( string_push_window cn t + q 1 - e + q 1 )
+                        // (`nurl_vec_drop` with no element dropper frees the
+                        // buffer and the control block, and calls nothing
+                        // else: runtime_core.c)
+                        // (a callee settled already is not kept: one that
+                        // cannot start a panic is dropped, one that may
+                        // settles the function; only the undecided wait for
+                        // the fixpoint)
+                        // (the second argument itself: the first ends at the
+                        // first `,` after `(`, with no nested `(` before it, and
+                        // `ptr null` or `i8* null` follows up to the next `,`;
+                        // nothing else on the line counts, review of
+                        // github#2534)
+                        : ~ i c1 + e 1
+                        ~ & & < c1 z != ( slice_byte t c1 ) 44 != ( slice_byte t c1 ) 40 { = c1 + c1 1 }
+                        : b vd_arg & & < c1 z == ( slice_byte t c1 ) 44 | ( ll_at t c1 `, ptr null,` ) ( ll_at t c1 `, i8* null,` )
+                        // (`nurl_vec_clone` with no element cloner the same: it
+                        // allocates and copies, and an allocation that fails
+                        // ends the process, `nurl__oom`'s abort, with no
+                        // unwinding: AGORA-1109)
+                        : b vd_plain & | | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_drop_dtor` ) ( nc_is cn `nurl_vec_clone` ) vd_arg
+                        : b np_rt & ( ll_at t q `@` ) ( __tv_nopanic_callee_w t q e )
+                        // (`nurl_vec_drop_dtor` is `nurl_vec_drop` with the same
+                        // arguments, runtime_core.c.) (With a direct element
+                        // dropper or cloner, `@F`: the
+                        // runtime calls F on each element and nothing else
+                        // that may panic, so the call is F's, read to the
+                        // fixpoint like any callee: AGORA-1110 coverage, the
+                        // drop of a Vec of Strings is no panic point)
+                        : ~ String elf ( string_new )
+                        ? & & | | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_drop_dtor` ) ( nc_is cn `nurl_vec_clone` ) < c1 z == ( slice_byte t c1 ) 44 {
+                            : ~ i a2 -1
+                            ? ( ll_at t c1 `, ptr @` ) { = a2 + c1 7 } { ? ( ll_at t c1 `, i8* @` ) { = a2 + c1 8 } {} }
+                            ? >= a2 0 {
+                                : ~ i a3 a2
+                                ~ & & < a3 z != ( slice_byte t a3 ) 44 != ( slice_byte t a3 ) 41 { = a3 + a3 1 }
+                                ? & < a3 z > a3 a2 { ( string_push_window elf t a2 - a3 a2 ) } {}
+                            } {}
+                        } {}
+                        ? ! | vd_plain np_rt {
+                            : String dep ? > ( string_len elf ) 0 ( string_clone elf ) ( string_clone cn )
+                            ? ( ll_map_has mp ( string_data dep ) ) { = helper_ind T } {
+                                ? ! ( ll_map_has kf ( string_data dep ) ) { ( vec_push [String] helper_cal dep ) } {}
+                            }
+                        } {}
+                    }
+                }
+            } {}
             ? & > ( string_len cur ) 0 is_end {
                 // (a dispatch clone's calls join its function's)
                 : i pi ( ll_map_get gid ( string_data cur ) )
@@ -879,7 +1031,7 @@ $ `llvm_ir.nu`
                 : i nw ( vec_len [String] ws )
                 : ~ i wi 0
                 ~ < wi nw {
-                    : i idx ( __tv_parse_uint ( string_data ( vec_at [String] ws wi ) ) )
+                    : i idx ( _tv_parse_uint ( string_data ( vec_at [String] ws wi ) ) )
                     ? & >= idx 0 ! ( tv_vec_has_i idxs idx ) { ( vec_push [i] idxs idx ) } {}
                     = wi + wi 1
                 }
@@ -964,9 +1116,9 @@ $ `llvm_ir.nu`
                     : s dstr ( string_data ds )
                     : ~ i did -1
                     ? ( string_starts_with ds `v` ) {
-                        = did ( __tv_parse_uint ( string_data ( string_substr ds 1 - ( string_len ds ) 1 ) ) )
+                        = did ( _tv_parse_uint ( string_data ( string_substr ds 1 - ( string_len ds ) 1 ) ) )
                     } {
-                        = did ( __tv_parse_uint dstr )
+                        = did ( _tv_parse_uint dstr )
                     }
                     ? >= did 0 {
                         : i vi ( core_var fn did )
@@ -996,7 +1148,7 @@ $ `llvm_ir.nu`
                         : i next_c ? < prev_c 0 1 + prev_c 1
                         ( ll_map_set call_cnt cal next_c )
                         ? & & == wi 2 != 0 ( nurl_str_eq w0 `let` ) > nw 1 {
-                            : i tv ( __tv_parse_uint ( string_data ( vec_at [String] . fn words + wa 1 ) ) )
+                            : i tv ( _tv_parse_uint ( string_data ( vec_at [String] . fn words + wa 1 ) ) )
                             ? >= tv 0 {
                                 ( vec_push [i] temp_vid tv )
                                 ( vec_push [String] temp_cal ( string_from cal ) )
@@ -1200,8 +1352,8 @@ $ `llvm_ir.nu`
             ? & == nw 3 ( string_starts_with ( vec_at [String] ws 1 ) `call:` ) {
                 : ( Vec String ) ps ( string_split ( vec_at [String] ws 1 ) `:` )
                 ? == ( vec_len [String] ps ) 4 {
-                    : i ki ( __tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
-                    : i ni ( __tv_parse_uint ( string_data ( vec_at [String] ps 3 ) ) )
+                    : i ki ( _tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
+                    : i ni ( _tv_parse_uint ( string_data ( vec_at [String] ps 3 ) ) )
                     ? & >= ki 0 >= ni 0 {
                         ( vec_push [TvProtTemp] . ctx prot_temps @ TvProtTemp {
                             ( string_clone ( vec_at [String] ws 0 ) )
@@ -1221,8 +1373,8 @@ $ `llvm_ir.nu`
                     ? & == nw 4 ( string_starts_with ( vec_at [String] ws 3 ) `arm:` ) {
                         : ( Vec String ) ps ( string_split ( vec_at [String] ws 3 ) `:` )
                         ? == ( vec_len [String] ps ) 4 {
-                            : i ii ( __tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) )
-                            : i ni ( __tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
+                            : i ii ( _tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) )
+                            : i ni ( _tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
                             : s arm ( string_data ( vec_at [String] ps 3 ) )
                             ? & & >= ii 0 >= ni 0 | != 0 ( nurl_str_eq arm `t` ) != 0 ( nurl_str_eq arm `e` ) {
                                 : String pk ( tv_pair_key ( string_data ( vec_at [String] ws 0 ) ) ( string_data ( vec_at [String] ws 1 ) ) )
@@ -1269,7 +1421,7 @@ $ `llvm_ir.nu`
 }
 
 // D1: pure NURL port of tvdrops.py's `may_panic_set`.
-@ tv_ctx_load_may_panic inout TvCtx ctx s core_text s ll_text s nurlc → v {
+@ tv_ctx_load_may_panic inout TvCtx ctx s core_text s ll_text String nurlc → v {
     : CoreIR ir ?? ( core_read core_text ) {
         T x → x
         F _ → { ^ }
@@ -1398,7 +1550,7 @@ $ `llvm_ir.nu`
     : ( HashMap String i ) ans ( map_new [String i] )
     : i next ( vec_len [String] ext )
     ? > next 0 {
-        ? > ( nurl_str_len nurlc ) 0 {
+        ? > ( string_len nurlc ) 0 {
             ( nc_sort ext )
             : String flag ( string_from `--may-panic=` )
             : ~ i ei 0
@@ -1409,7 +1561,7 @@ $ `llvm_ir.nu`
             }
             : ( Vec String ) args ( vec_new [String] )
             ( vec_push [String] args flag )
-            : Run r ( nc_run nurlc args )
+            : Run r ( nc_run ( string_data nurlc ) args )
             ? . r started {
                 : ( Vec String ) ols ( nc_lines ( string_data . r out ) )
                 : i nol ( vec_len [String] ols )
@@ -1532,11 +1684,56 @@ $ `llvm_ir.nu`
         = gki + gki 1
     }
     : ( HashMap String i ) nocall ( map_new [String i] )
-    ( __tv_fn_keys ll_text fn_idx . lg id own_keys ind_keys nocall )
+    : ( HashMap String i ) hdep_ix ( map_new [String i] )
+    : ( Vec ( Vec String ) ) hdeps ( vec_new [( Vec String )] )
+    ( __tv_fn_keys ll_text fn_idx . lg id own_keys ind_keys nocall hdep_ix hdeps . ctx known_fn . ctx may_panic )
     // (a helper with no call: known, and not one that may panic)
     : ( Vec String ) ncks ( map_keys [String i] nocall )
     : ~ i nci 0
     ~ < nci ( vec_len [String] ncks ) { ( ll_map_set . ctx known_fn ( string_data ( vec_at [String] ncks nci ) ) 1 ) = nci + nci 1 }
+    // (AGORA-1106) a helper whose every call is a direct call to a function
+    // that cannot start a panic cannot either (a drop helper of a type whose
+    // drop runs no panicking code, `__nurl_rawdrop.<n>`): known, to a
+    // fixpoint, and not one that may panic
+    // (the greatest fixpoint: a helper may panic only where a call that may,
+    // or one not known, is reachable from it; a cycle of helpers, the drop
+    // glue of a recursive type, adds none. Each helper starts as one that
+    // cannot, and is marked as one that may as soon as one of its callees
+    // may: AGORA-1110 coverage, `__dropif_Json`)
+    : ( Vec String ) hks ( map_keys [String i] hdep_ix )
+    : ( HashMap String i ) hbad ( map_new [String i] )
+    : ~ b hchg T
+    ~ hchg {
+        = hchg F
+        : ~ i hki 0
+        ~ < hki ( vec_len [String] hks ) {
+            : s hn ( string_data ( vec_at [String] hks hki ) )
+            ? & ! ( ll_map_has hbad hn ) ! ( ll_map_has . ctx known_fn hn ) {
+                : ( Vec String ) hc ( vec_at [( Vec String )] hdeps ( ll_map_get hdep_ix hn ) )
+                : ~ b may F
+                : ~ i hci 0
+                ~ & ! may < hci ( vec_len [String] hc ) {
+                    : s cn ( string_data ( vec_at [String] hc hci ) )
+                    ? ( ll_map_has . ctx may_panic cn ) { = may T } {
+                        ? ! ( ll_map_has . ctx known_fn cn ) {
+                            // (another helper: may only if marked so; anything
+                            // else not known: may)
+                            ? | ! ( ll_map_has hdep_ix cn ) ( ll_map_has hbad cn ) { = may T } {}
+                        } {}
+                    }
+                    = hci + hci 1
+                }
+                ? may { ( ll_map_set hbad hn 1 ) = hchg T } {}
+            } {}
+            = hki + hki 1
+        }
+    }
+    : ~ i hfi 0
+    ~ < hfi ( vec_len [String] hks ) {
+        : s hn ( string_data ( vec_at [String] hks hfi ) )
+        ? ! ( ll_map_has hbad hn ) { ( ll_map_set . ctx known_fn hn 1 ) } {}
+        = hfi + hfi 1
+    }
     : ( Vec String ) work ( vec_new [String] )
     ? all_under {
         : i nt ( vec_len [String] taken )
@@ -1700,6 +1897,9 @@ $ `llvm_ir.nu`
     // moves (or moves on one arm), and the blocks each may be handed on in
     ( Vec i ) prot_s
     ( Vec ( Vec i ) ) prot_b
+    // (AGORA-1100) each slot of a validated function's graph, what it is in
+    // the IR: `a%rN` an alloca, `pname` an owning parameter, `` a register
+    ( Vec String ) slot_keys
 }
 
 @ tv_abs_init i n → TvAbs {
@@ -2322,13 +2522,138 @@ $ `llvm_ir.nu`
     ^ + * 4 c 512
 }
 
-@ tv_emit_drops_lean ( Vec TvFnRes ) fns b fast → String {
+// ── The slot map (AGORA-1100, step 2b) ──────────────────────────────────
+//
+// D's simulation reads a slot as the A2 variable of its number
+// (formal/D/Tie.lean), so each validated graph is emitted with a map from its
+// slots to A2's variables (`D.SlotMap`, formal/D/Rename.lean). A slot is
+// tied to its core-IR variable through nurlc's `--slot-names` notes (an
+// alloca: `; nurl.slot %rN name line|param`) or its parameter's name (an
+// owning parameter's slot); A2 numbers a function's variables as the core IR
+// does. A slot tied to none (a register, or a note that names no variable
+// once) is given a number past the variables, one of its own, so the map has
+// no repeats; `D.Lowers` checks that in the kernel.
+
+// Core variable `kind` (0 a parameter, 1 a binding) named `nm`, at line
+// `line` (-1: any), if exactly one: its id; else -1.
+@ __tv_core_var_of CoreFn cf i kind s nm i line → i {
+    : ~ i hit -1
+    : ~ i nhit 0
+    : i nv ( vec_len [i] . cf vids )
+    : ~ i vi 0
+    ~ < vi nv {
+        : CoreVar cv ( vec_at [CoreVar] . cf vars ( vec_at [i] . cf vrec vi ) )
+        ? & & == . cv kind kind != 0 ( nurl_str_eq ( string_data . cv name ) nm ) | < line 0 == . cv line line {
+            = hit . cv id
+            = nhit + nhit 1
+        } {}
+        = vi + vi 1
+    }
+    ? == nhit 1 { ^ hit } {}
+    ^ -1
+}
+
+// The core variable slot key `key` stands for in function `lf` / `cf`; -1: none.
+@ __tv_key_var String key LlFn lf CoreFn cf → i {
+    ? == 0 ( string_len key ) { ^ -1 } {}
+    : String rest ( string_substr key 1 - ( string_len key ) 1 )
+    ? ( string_starts_with key `p` ) {
+        : String nm ? ( string_starts_with rest `%` ) ( string_substr rest 1 - ( string_len rest ) 1 ) ( string_clone rest )
+        ^ ( __tv_core_var_of cf 0 ( string_data nm ) -1 )
+    } {}
+    : i ns ( vec_len [String] . lf slots )
+    : ~ i k 0
+    ~ < k ns {
+        : ( Vec String ) w ( string_split ( vec_at [String] . lf slots k ) ` ` )
+        ? & == ( vec_len [String] w ) 3 ( string_eq ( vec_at [String] w 0 ) rest ) {
+            : s nm ( string_data ( vec_at [String] w 1 ) )
+            : s third ( string_data ( vec_at [String] w 2 ) )
+            ? != 0 ( nurl_str_eq third `param` ) { ^ ( __tv_core_var_of cf 0 nm -1 ) } {}
+            : i ln ( _tv_parse_uint third )
+            ? < ln 0 { ^ -1 } {}
+            ^ ( __tv_core_var_of cf 1 nm ln )
+        } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// Per function of `res` (parallel to it): the variable count `nv` first,
+// then each slot's number; empty for a function not validated. All empty
+// when the core IR does not read.
+@ tv_slot_maps ( Vec TvFnRes ) res LlMod lm s core_text → ( Vec ( Vec i ) ) {
+    : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
+    : i nr ( vec_len [TvFnRes] res )
+    : CoreIR ir ?? ( core_read core_text ) {
+        T x → x
+        F _ → {
+            : ~ i e 0
+            ~ < e nr { ( vec_push [( Vec i )] out ( vec_new [i] ) ) = e + e 1 }
+            ^ out
+        }
+    }
+    : ( HashMap String i ) cidx ( map_new [String i] )
+    : i nc ( vec_len [CoreFn] . ir fns )
+    : ~ i k 0
+    ~ < k nc {
+        : String ln ( tv_ll_name ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) )
+        ( ll_map_set cidx ( string_data ln ) k )
+        = k + k 1
+    }
+    : ( HashMap String i ) lidx ( map_new [String i] )
+    : i nl ( vec_len [LlFn] . lm fns )
+    = k 0
+    ~ < k nl { ( ll_map_set lidx ( string_data . ( vec_at [LlFn] . lm fns k ) name ) k ) = k + k 1 }
+    = k 0
+    ~ < k nr {
+        : TvFnRes r ( vec_at [TvFnRes] res k )
+        : ( Vec i ) mp ( vec_new [i] )
+        : i ci ( ll_map_get cidx ( string_data . r name ) )
+        : i li ( ll_map_get lidx ( string_data . r name ) )
+        ? & & == . r status 0 >= ci 0 >= li 0 {
+            : CoreFn cf ( vec_at [CoreFn] . ir fns ci )
+            : LlFn lf ( vec_at [LlFn] . lm fns li )
+            : ~ i nv 0
+            : i nvi ( vec_len [i] . cf vids )
+            ? > nvi 0 { = nv + ( vec_at [i] . cf vids - nvi 1 ) 1 } {}
+            ( vec_push [i] mp nv )
+            : ~ i fresh nv
+            : ( HashMap String i ) used ( map_new [String i] )
+            : i nsk ( vec_len [String] . r slot_keys )
+            : ~ i si 0
+            ~ < si nsk {
+                : ~ i v ( __tv_key_var ( vec_at [String] . r slot_keys si ) lf cf )
+                : String vk ( string_new )
+                ( string_push_int vk v )
+                ? | < v 0 ( ll_map_has used ( string_data vk ) ) {
+                    = v fresh
+                    = fresh + fresh 1
+                } {
+                    ( ll_map_set used ( string_data vk ) 1 )
+                }
+                ( vec_push [i] mp v )
+                = si + si 1
+            }
+        } {}
+        ( vec_push [( Vec i )] out mp )
+        = k + k 1
+    }
+    ^ out
+}
+
+// `maps`: tv_slot_maps's, parallel to `fns`, or empty for none. With a map
+// for every function emitted, Drops.lean also states each graph in A2's
+// numbering (`drops_lowered`).
+@ tv_emit_drops_lean ( Vec TvFnRes ) fns ( Vec ( Vec i ) ) maps b fast → String {
     : String o ( string_with_cap 4096 )
-    ( string_push_str o `import D.Path\n\n` )
+    : b with_maps == ( vec_len [( Vec i )] maps ) ( vec_len [TvFnRes] fns )
+    ( string_push_str o `import D.Rename\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
     : String body ( string_with_cap 4096 )
     : i nf ( vec_len [TvFnRes] fns )
     : ~ b first_fn T
+    : String mbody ( string_with_cap 1024 )
+    : ~ b maps_all with_maps
     : ~ i fi 0
     ~ < fi nf {
         : TvFnRes r ( vec_at [TvFnRes] fns fi )
@@ -2351,6 +2676,25 @@ $ `llvm_ir.nu`
                 = ii + ii 1
             }
             ( string_push_str body `]⟩` )
+            ? with_maps {
+                : ( Vec i ) mp ( vec_at [( Vec i )] maps fi )
+                ? > ( vec_len [i] mp ) 0 {
+                    ? > ( string_len mbody ) 0 { ( string_push_str mbody `,\n` ) } {}
+                    ( string_push_str mbody `  ⟨` )
+                    ( string_push_int mbody ( vec_at [i] mp 0 ) )
+                    ( string_push_str mbody `, [` )
+                    : i nm ( vec_len [i] mp )
+                    : ~ i mi 1
+                    ~ < mi nm {
+                        ? > mi 1 { ( string_push_str mbody `, ` ) } {}
+                        ( string_push_int mbody ( vec_at [i] mp mi ) )
+                        = mi + mi 1
+                    }
+                    ( string_push_str mbody `]⟩` )
+                } {
+                    = maps_all F
+                }
+            } {}
         } {}
         = fi + fi 1
     }
@@ -2376,6 +2720,26 @@ $ `llvm_ir.nu`
     ( string_push_str o `    (∀ f ∈ dropCFGs, ∀ ops, D.PathPre f.cfg 0 ops → D.runJCPre ops D.JState.init = true) :=\n` )
     ( string_push_str o `  ⟨D.checkCFGs_sound dropCFGs drops_ok, D.checkCFGs_prefix_sound dropCFGs drops_ok⟩\n\n` )
     ( string_push_str o `#print axioms drops_safe\n\n` )
+    // (AGORA-1100) each graph read through its map to A2's variables
+    ? maps_all {
+        // (the same bound as dropCFGs', for a long map literal)
+        : i mdepth ( __tv_drops_depth mbody )
+        ? > mdepth 0 {
+            ( string_push_str o `set_option maxRecDepth ` )
+            ( string_push_int o mdepth )
+            ( string_push_str o ` in\n` )
+        } {}
+        ( string_push_str o `private def dropMaps : List D.SlotMap := [\n` )
+        ( string_push_str o ( string_data mbody ) )
+        ( string_push_str o `\n]\n\n` )
+        ( string_push_str o ? fast `private theorem maps_ok : dropMaps.all D.Lowers = true := by native_decide\n\n` `private theorem maps_ok : dropMaps.all D.Lowers = true := by decide +kernel\n\n` )
+        ( string_push_str o `theorem drops_lowered :\n` )
+        ( string_push_str o `    ∀ p ∈ dropCFGs.zip dropMaps,\n` )
+        ( string_push_str o `      (∀ ops, D.PathIn (p.1.cfg.ren p.2.φ) 0 ops → D.runJC ops D.JState.init = true) ∧\n` )
+        ( string_push_str o `      (∀ ops, D.PathPre (p.1.cfg.ren p.2.φ) 0 ops → D.runJCPre ops D.JState.init = true) :=\n` )
+        ( string_push_str o `  D.checkCFGs_lowered dropCFGs dropMaps drops_ok maps_ok\n\n` )
+        ( string_push_str o `#print axioms drops_lowered\n\n` )
+    } {}
     ( string_push_str o `end Cert\n` )
     ^ o
 }
