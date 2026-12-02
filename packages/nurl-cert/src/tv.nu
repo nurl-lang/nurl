@@ -5302,24 +5302,33 @@ $ `tv_core.nu`
                             // cloner proved to clone each (__tv_cloneptr_ok),
                             // or, with none, of a type with nothing to release.
                             // The type is the one the size argument names.
+                            // The vector is the helper's own value (its control
+                            // block, field 0), and its element type is the core
+                            // IR's for the helper's type: the size must name
+                            // that type, or be 1 for bytes. A size of another
+                            // type would have the runtime copy elements the
+                            // cloner was not chosen for.
                             ? != 3 ( vec_len [String] . pc raw_args ) { ^ F } {}
+                            : String c0 ( ll_arg_value ( string_data ( string_trim ( vec_at [String] . pc raw_args 0 ) ) ) )
+                            ? != 0 ( ll_map_get ext ( string_data c0 ) ) { ^ F } {}
+                            : i vk ( ll_map_get . ctx vec_elem ( string_data ty ) )
+                            ? < vk 0 { ^ F } {}
+                            : String et ( string_clone ( vec_at [String] . ctx vec_elems vk ) )
                             : String ec ( ll_last_word ( string_data ( string_trim ( vec_at [String] . pc raw_args 1 ) ) ) )
                             : String sz ( ll_last_word ( string_data ( string_trim ( vec_at [String] . pc raw_args 2 ) ) ) )
                             : i k ( ll_map_get szn ( string_data sz ) )
-                            // (a constant size below 4 bytes holds no pointer
-                            // on any target: wasm32's are 4 bytes)
-                            : i csz ? >= k 0 -1 ( _tv_parse_uint ( string_data sz ) )
-                            ? & < k 0 | < csz 1 >= csz 4 { ^ F } {}
-                            : String et ? >= k 0 ( string_clone ( vec_at [String] szt k ) ) ( string_from `i8` )
+                            ? >= k 0 {
+                                ? ! ( nc_is ( vec_at [String] szt k ) ( string_data et ) ) { ^ F } {}
+                            } {
+                                ? | ! ( nc_is et `i8` ) != 1 ( _tv_parse_uint ( string_data sz ) ) { ^ F } {}
+                            }
                             ? ( nc_is ec `null` ) {
-                                ? & < k 0 >= csz 4 { ^ F } {}
                                 // (no element cloner: the bytes copied are the
                                 // clone where an element has nothing to release,
                                 // a view of text the vector does not own included,
                                 // as the core IR's types and the module's drops say)
-                                ? & & >= k 0 ! ( __tv_scalar_only m ( string_data et ) 0 ) ( tv_owns ctx m ( string_data et ) ) { ^ F } {}
+                                ? & ! ( __tv_scalar_only m ( string_data et ) 0 ) ( tv_owns ctx m ( string_data et ) ) { ^ F } {}
                             } {
-                                ? < k 0 { ^ F } {}
                                 ? ! ( string_starts_with ec `@` ) { ^ F } {}
                                 : String en ( string_substr ec 1 - ( string_len ec ) 1 )
                                 ? ! ( __tv_cloneptr_ok m ctx fidx ( string_data en ) ( string_data et ) ) { ^ F } {}

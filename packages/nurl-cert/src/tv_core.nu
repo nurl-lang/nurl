@@ -75,6 +75,11 @@ $ `llvm_ir.nu`
     // (--sums) llvm fn -> 1 where its result is owned on some calls and
     // lent on others (`retdyn=1`), which lend_of leaves out
     ( HashMap String i ) ret_dyn
+    // (--sums) a `Vec` or `String` type -> its element type, index into
+    // vec_elems: the core IR's `ty` line (a Vec's type argument; a String's
+    // bytes, `i8`)
+    ( HashMap String i ) vec_elem
+    ( Vec String ) vec_elems
 }
 
 @ tv_ctx_new → TvCtx {
@@ -99,6 +104,8 @@ $ `llvm_ir.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
+        ( map_new [String i] )
+        ( vec_new [String] )
     }
 }
 
@@ -303,6 +310,18 @@ $ `llvm_ir.nu`
             ? & != 0 ( nurl_str_eq c0 `ty` ) > nc 3 {
                 ? ( string_starts_with ( vec_at [String] cols 3 ) `1` ) {
                     ( ll_map_set . ctx own_ty ( string_data ( vec_at [String] cols 1 ) ) 1 )
+                } {}
+                // (the class, `A`, the count of type arguments, then each)
+                ? > nc 6 {
+                    : String cls ( string_clone ( vec_at [String] cols 4 ) )
+                    ? & ( nc_is cls `String` ) ( nc_is ( vec_at [String] cols 5 ) `A` ) {
+                        ( ll_map_set . ctx vec_elem ( string_data ( vec_at [String] cols 1 ) ) ( vec_len [String] . ctx vec_elems ) )
+                        ( vec_push [String] . ctx vec_elems ( string_from `i8` ) )
+                    } {}
+                    ? & & & ( nc_is cls `Vec` ) ( nc_is ( vec_at [String] cols 5 ) `A` ) ( nc_is ( vec_at [String] cols 6 ) `1` ) > nc 7 {
+                        ( ll_map_set . ctx vec_elem ( string_data ( vec_at [String] cols 1 ) ) ( vec_len [String] . ctx vec_elems ) )
+                        ( vec_push [String] . ctx vec_elems ( string_clone ( vec_at [String] cols 7 ) ) )
+                    } {}
                 } {}
             } {}
             ? & != 0 ( nurl_str_eq c0 `sum` ) > nc 2 {

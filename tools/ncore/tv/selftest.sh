@@ -1192,6 +1192,10 @@ vsbad() {  # vsbad <name> <sed program>
 }
 vsbad a_vec_of_strings_cloned_with_no_element_cloner 's/@nurl_vec_clone(i8\* \(%[a-z0-9]*\), ptr @__nurl_cloneptr_String,/@nurl_vec_clone(i8* \1, ptr null,/'
 vsbad an_element_cloner_that_stores_the_element_back 's/^  store %String %c, %String\* %t$/  store %String %v, %String* %t/'
+# The size naming another element type than the core IR's for the Vec (an
+# i64's), with no element cloner: the runtime would copy the String
+# handles uncloned. Refused
+vsbad a_vec_of_strings_cloned_as_one_of_i64 '/^define linkonce_odr %Vec__String @__nurl_clone_Vec__String(/,/^}/{s/getelementptr %String, %String\* null/getelementptr i64, i64* null/;s/ptrtoint %String\* /ptrtoint i64* /;s/ptr @__nurl_cloneptr_String,/ptr null,/}'
 # A field of a vector type, which holds no pointer, left as it came beside
 # an owner cloned: the parser keeps its type without spaces (`<4xi64>`), and
 # the proof reads it so. The clone-if wrapper returning the clone: validated
