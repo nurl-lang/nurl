@@ -2678,7 +2678,9 @@ if (gid < n) {
         } {}
     } {}
     // a prefill chunk: the tensor-core GEMM (CUDA)
-    ? & & & & warp >= batch g_lk_gemm_min == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
+    // (from 128 rows: below one tile, a few blocks on a long K run alone —
+    // qwen35's 48-row beta / alpha took 136 µs a chunk as one block)
+    ? & & & & & warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         : i ggrid * / + rows 127 128 / + batch 63 64
         ? == which 10 { ^ ( __lk_rec kit c `nl_gemm_iq4_nl` ( string_data ( __lk_gemm 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ggrid 256 plan ) } {}
         ? == which 2 { ^ ( __lk_rec kit c `nl_gemm_q8_0` ( string_data ( __lk_gemm 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ggrid 256 plan ) } {}
@@ -4520,6 +4522,32 @@ if (npos <= topk) {
 // position but the last also lands in slot t of `sk` (K−1 rows of C a slot),
 // so the step can be taken back to any of them (lk_spec_rollback).
 @ lk_ssm_conv GpuKit kit GkBuf x GkBuf w GkBuf st GkBuf y i C i K i batch GkBuf sk i keep i sfrom inout ( Vec GkLaunch ) plan → b {
+    // a prefill chunk: a thread per (position, channel), then the state
+    // (the last K − 1 inputs) in a second launch — a thread walking 512
+    // positions in order, shifting its state each, took 270 µs a layer
+    ? & & > batch 8 < sfrom 0 | ! ( gk_buf_ok sk ) == keep 0 {
+        : ~ GkCall c1 ( gk_call_new )
+        ( gk_call_dev_in c1 `x` x ) ( gk_call_dev_in c1 `w` w ) ( gk_call_dev_in c1 `st` st ) ( gk_call_dev c1 `y` y )
+        ( gk_call_i64 c1 `C` C ) ( gk_call_i64 c1 `K` K ) ( gk_call_i64 c1 `batch` batch )
+        ? ( __lk_ew kit c1 `nl_ssm_conv_p` `if (gid < batch * C) {
+    long long t = gid / C;
+    long long ch = gid % C;
+    float acc = 0.0f;
+    for (long long j = 0; j < K; j++) {
+        long long s = t - (K - 1) + j;
+        float xin = s >= 0 ? LD(x, s * C + ch) : LD(st, (s + K - 1) * C + ch);
+        acc += LD(w, ch * K + j) * xin;
+    }
+    ST(y, t * C + ch, acc / (1.0f + expf(-acc)));
+}` * batch C plan ) {} { ^ F }
+        : ~ GkCall c2 ( gk_call_new )
+        ( gk_call_dev_in c2 `x` x ) ( gk_call_dev c2 `st` st ) ( gk_call_i64 c2 `C` C ) ( gk_call_i64 c2 `K` K ) ( gk_call_i64 c2 `batch` batch )
+        ^ ( __lk_ew kit c2 `nl_ssm_conv_st` `if (gid < C) {
+    long long ch = gid;
+    // (batch > K - 1: the new state is all inputs of this chunk)
+    for (long long j = 0; j < K - 1; j++) { ST(st, j * C + ch, LD(x, (batch - (K - 1) + j) * C + ch)); }
+}` C plan )
+    } {}
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `st` st ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `C` C ) ( gk_call_i64 c `K` K ) ( gk_call_i64 c `batch` batch )

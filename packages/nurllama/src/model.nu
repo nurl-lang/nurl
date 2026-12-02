@@ -518,7 +518,7 @@ $ `stdlib/core/slice.nu`
 
 // Positions per prefill chunk. Bounds the batched activation scratch
 // (chunk × n_ff floats) while keeping the launches amortised.
-: i LM_CHUNK 64
+: i LM_CHUNK 512
 // the most drafts a speculative step verifies (llm_eval_argmax rows - 1)
 : i LM_MTP_MAX 3
 
@@ -1109,10 +1109,35 @@ $ `stdlib/core/slice.nu`
         ( vec_push [LmW] . m wo ( __lm_w_none ) )
         ( vec_push [GkBuf] . m q_norm ( gk_buf_none GK_F32 ) )
         ( vec_push [GkBuf] . m k_norm ( gk_buf_none GK_F32 ) )
-        ? ( __lm_put ( __lm_upload_layer m gg L `attn_qkv.weight` ) . m ssm_qkv ) {} { = ok F }
-        ? ( __lm_put ( __lm_upload_layer m gg L `attn_gate.weight` ) . m ssm_z ) {} { = ok F }
-        ? ( __lm_put ( __lm_upload_layer m gg L `ssm_beta.weight` ) . m ssm_beta ) {} { = ok F }
-        ? ( __lm_put ( __lm_upload_layer m gg L `ssm_alpha.weight` ) . m ssm_alpha ) {} { = ok F }
+        // Newer converters fuse them: attn_qkv_gate rows [qkv | z],
+        // ssm_beta_alpha rows [beta | alpha] — row ranges of one upload, as
+        // phi3's attn_qkv is.
+        : i nv_ . m ssm_nv
+        : i cdim_ + * * 2 . m ssm_nk . m ssm_dk * nv_ . m ssm_dv
+        : String qgn ( __lm_tname L `attn_qkv_gate.weight` )
+        ? >= ( __lm_tensor_rows gg ( string_data qgn ) ) 0 {
+            : LkW qb ( __lm_upload m gg ( string_data qgn ) )
+            ? ( lk_w_ok qb ) {
+                : i rb ( __lm_row_bytes . qb gt . m n_embd )
+                ( vec_push [LmW] . m ssm_qkv @ LmW { ( mem_dup qb ) 0 } )
+                ( vec_push [LmW] . m ssm_z @ LmW { qb * cdim_ rb } )
+            } { = ok F }
+        } {
+            ? ( __lm_put ( __lm_upload_layer m gg L `attn_qkv.weight` ) . m ssm_qkv ) {} { = ok F }
+            ? ( __lm_put ( __lm_upload_layer m gg L `attn_gate.weight` ) . m ssm_z ) {} { = ok F }
+        }
+        : String ban ( __lm_tname L `ssm_beta_alpha.weight` )
+        ? >= ( __lm_tensor_rows gg ( string_data ban ) ) 0 {
+            : LkW bb ( __lm_upload m gg ( string_data ban ) )
+            ? ( lk_w_ok bb ) {
+                : i rb2 ( __lm_row_bytes . bb gt . m n_embd )
+                ( vec_push [LmW] . m ssm_beta @ LmW { ( mem_dup bb ) 0 } )
+                ( vec_push [LmW] . m ssm_alpha @ LmW { bb * nv_ rb2 } )
+            } { = ok F }
+        } {
+            ? ( __lm_put ( __lm_upload_layer m gg L `ssm_beta.weight` ) . m ssm_beta ) {} { = ok F }
+            ? ( __lm_put ( __lm_upload_layer m gg L `ssm_alpha.weight` ) . m ssm_alpha ) {} { = ok F }
+        }
         ? ( __lm_put ( __lm_upload_layer m gg L `ssm_out.weight` ) . m ssm_out ) {} { = ok F }
         ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_conv1d.weight` ) . m ssm_conv ) {} { = ok F }
         ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_dt.bias` ) . m ssm_dt ) {} { = ok F }
@@ -2809,9 +2834,10 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_beta L ) 0 . m xnd 0 . m betad nv ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_alpha L ) 0 . m xnd 0 . m alphad nv ne count p )
     : i kp ? . m spec_keep 1 0
-    ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) )
+    : b sinp <= count + LM_MTP_MAX 1
+    ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_ssm_conv kit . m qkvd ( vec_at [GkBuf] . m ssm_conv L ) ( vec_at [GkBuf] . m conv_state L ) . m convd cdim . m ssm_kconv count ( vec_at [GkBuf] . m conv_slots L ) kp . m spec_sin p )
-    ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) )
+    ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_deltanet kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L )
     ( vec_at [GkBuf] . m rec_state L ) . m dnd nk nv dk dv count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin p )
     = ok & ok ( lk_gnorm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p )
@@ -3170,6 +3196,10 @@ $ `stdlib/core/slice.nu`
     = . m x8_ptr 0
     = . m spec_keep & & & & >= . m mtp_L 0 | == logits_mode 3 == logits_mode 2 causal > count 1 <= count + LM_MTP_MAX 1
     ? & . m hybrid < logits_mode 13 {
+        // a pending rollback: a new sequence drops it; a prefill-sized
+        // batch (whose launches take no `sfrom`) has it copied first
+        ? == pos0 0 { = . m spec_sin -1 } {}
+        ? > count + LM_MTP_MAX 1 { ( __lm_sin_apply m ) } {}
         ? == pos0 0 {
             : ~ ( Vec GkLaunch ) zp ( vec_new [GkLaunch] )
             : ~ b zok T

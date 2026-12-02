@@ -27,6 +27,12 @@ Requires gpukit 0.13.0.
   Qwen3.8-27B UD-Q4_K_XL, temp 0, llama.cpp's benchmark prompt: 42.8 →
   88.9 tok/s (llama.cpp `--spec-type draft-mtp`: 88.4); a Finnish answer
   ~82, code ~100.
+- qwen35 GGUFs from newer converters load: they fuse `attn_qkv` and
+  `attn_gate` into `attn_qkv_gate` and `ssm_beta` and `ssm_alpha` into
+  `ssm_beta_alpha` (row concatenations, run as row ranges of one upload),
+  and count the MTP block in `block_count` (ggml-org's current
+  Qwen3.5-0.8B would not load at all). tests/qwen35_ref.py splits them
+  too; the test's greedy check no longer passes when both sides fail.
 - `run` prints its speed (and the MTP acceptance) to stderr.
 - Up to 16 evaluation plans are kept (4 made a speculative step evict
   and re-record one every time), and the last 1024 embedded tokens' rows
@@ -34,6 +40,11 @@ Requires gpukit 0.13.0.
 
 ### Changed
 
+- **Prefill chunks of 512 positions** (were 64): the tensor-core GEMM
+  gets 8× the tiles along the batch, so a weight tile is dequantised once
+  for 512 positions: Qwen3.8-27B pp512 467 → 1026 tok/s. A prefill
+  chunk's causal conv runs a thread per (position, channel), and the GEMM
+  takes matrices from 128 rows (48-row ones ran as one block).
 - **Verification-sized batches (2–8 positions) run integer matvecs:** x
   quantised to int8 in groups of 32 (once for every matvec that reads
   it, fused into RMSNorm and SwiGLU), weights kept as int8 words, DP4A

@@ -16,7 +16,7 @@
 #    1. final-position logits: same argmax, same top-5, delta small
 #       against the logit span
 #    2. 20-token greedy continuation: TEXT-IDENTICAL to numpy's
-#    3. a prompt longer than one prefill chunk (64 positions): the conv
+#    3. a prompt longer than one prefill chunk (512 positions): the conv
 #       and recurrent states carry across the chunk boundary and on into
 #       decoding — logits and a 16-token greedy continuation
 #    4. (with python3 `tokenizers` and QWEN35_TOKENIZER=tokenizer.json)
@@ -83,12 +83,15 @@ a = np.loadtxt(w+'/ours.logits'); b = np.loadtxt(w+'/ref.logits')
 span = b.max() - b.min()
 assert a.argmax() == b.argmax(), "argmax differs"
 assert list(np.argsort(-a)[:5]) == list(np.argsort(-b)[:5]), "top-5 differ"
-assert np.abs(a-b).max() < span*1e-4, "max delta %g vs span %g" % (np.abs(a-b).max(), span)
+# (the batched prompt paths run the tensor cores, x and weights rounded to
+# f16: a few 1e-4 of the span, where the f32 forms were within 1e-5)
+assert np.abs(a-b).max() < span*1e-3, "max delta %g vs span %g" % (np.abs(a-b).max(), span)
 PYEOF
     ref_ids=$("$PY" tests/qwen35_ref.py "$M" "$ids" greedy "$n")
     ref_txt=$("$NL" detok "$M" $ref_ids)
-    our_txt=$("$NL" run "$M" "$prompt" -n "$n" --temp 0 --ctx 512)
-    if [ "$our_txt" = "$ref_txt" ]; then ok "$label: $n-token greedy text == numpy greedy"; else
+    our_txt=$("$NL" run "$M" "$prompt" -n "$n" --temp 0 --ctx 1024 2>/dev/null)
+    # (both empty — a model neither side could load — is no match)
+    if [ -n "$ref_txt" ] && [ "$our_txt" = "$ref_txt" ]; then ok "$label: $n-token greedy text == numpy greedy"; else
         bad "$label: greedy parity"; echo "    ours: $our_txt"; echo "    ref : $ref_txt"; fi
 }
 
@@ -97,8 +100,10 @@ parity "short prompt" "The capital of France is" 20
 
 echo "[3/4] across a prefill chunk, then decoding"
 LONG="In 1905 Albert Einstein published four papers that changed physics: on the photoelectric effect, on Brownian motion, on special relativity, and on the equivalence of mass and energy. Each of them answered a question that had puzzled physicists for years. A century later, the photoelectric effect underlies every digital camera, Brownian motion is the basis of how we model diffusion in cells and markets, and special relativity is corrected for in every GPS receiver. The fourth paper gave us the most famous equation in science, and together they"
+# (five times over: past one 512-position chunk)
+LONG="$LONG $LONG $LONG $LONG $LONG"
 NTOK=$("$NL" tokenize "$M" "$LONG" | wc -w)
-[ "$NTOK" -gt 64 ] && ok "the long prompt is $NTOK tokens (more than one 64-position chunk)" || bad "long prompt only $NTOK tokens"
+[ "$NTOK" -gt 512 ] && ok "the long prompt is $NTOK tokens (more than one 512-position chunk)" || bad "long prompt only $NTOK tokens"
 parity "long prompt" "$LONG" 16
 
 echo "[4/4] the qwen35 pre-split vs HF tokenizers"

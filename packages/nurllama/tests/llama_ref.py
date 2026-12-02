@@ -52,6 +52,7 @@ def read_gguf(path, lazy=False, keep=()):
                 elif at==6: v.append(struct.unpack_from('<f',d,off)[0]); off+=4
                 elif at==5: v.append(struct.unpack_from('<i',d,off)[0]); off+=4
                 elif at==4: v.append(struct.unpack_from('<I',d,off)[0]); off+=4
+                elif at==7: v.append(d[off]); off+=1
                 else: raise Exception('at')
         elif vt==4: v=struct.unpack_from('<I',d,off)[0]; off+=4
         elif vt==5: v=struct.unpack_from('<i',d,off)[0]; off+=4

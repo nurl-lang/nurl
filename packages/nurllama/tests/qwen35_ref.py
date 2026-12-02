@@ -66,6 +66,17 @@ class Qwen35:
         self.K = [np.zeros((0, self.n_kv * self.hd), f32) for _ in range(self.n_layer)]
         self.V = [np.zeros((0, self.n_kv * self.hd), f32) for _ in range(self.n_layer)]
         cdim = 2 * self.nk * self.dk + self.nv * self.dv
+        # newer converters fuse attn_qkv|attn_gate (attn_qkv_gate) and
+        # ssm_beta|ssm_alpha (ssm_beta_alpha) by rows: split them back
+        for L in range(self.n_layer):
+            qg = tens.get('blk.%d.attn_qkv_gate.weight' % L)
+            if qg is not None:
+                tens['blk.%d.attn_qkv.weight' % L] = qg[:cdim]
+                tens['blk.%d.attn_gate.weight' % L] = qg[cdim:]
+            ba = tens.get('blk.%d.ssm_beta_alpha.weight' % L)
+            if ba is not None:
+                tens['blk.%d.ssm_beta.weight' % L] = ba[:self.nv]
+                tens['blk.%d.ssm_alpha.weight' % L] = ba[self.nv:]
         self.conv = [np.zeros((self.kconv - 1, cdim), f32) for _ in range(self.n_layer)]
         self.S = [np.zeros((self.nv, self.dk, self.dv), f32) for _ in range(self.n_layer)]
 
