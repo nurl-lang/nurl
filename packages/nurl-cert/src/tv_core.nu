@@ -685,11 +685,13 @@ $ `llvm_ir.nu`
     | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
 }
 
-// The same, for the callee at byte `q` (its `@`) of `t`, up to byte `e`
+// For a helper's body (the callee at byte `q`, its `@`, of `t`): a runtime
+// callee that never starts a panic. Not the drop-if and clone-if wrappers:
+// they run a destructor or a clone that may (review of github#2534). The
+// module defines them, so the fixpoint reads them by what they call.
 @ __tv_nopanic_callee_w ( Slice u ) t i q i e → b {
-    ^ | | | ( ll_at t q `@nurl_journal_` ) ( ll_at t q `@__dropif` )
-    | ( ll_at t q `@llvm.` ) ( ll_at t q `@nurl_vctl_` )
-    | ( ll_at t q `@__nurl_cloneif` ) ( ll_at t q `@nurl_free` )
+    ^ | | | ( ll_at t q `@nurl_journal_` ) ( ll_at t q `@llvm.` )
+    ( ll_at t q `@nurl_vctl_` ) ( ll_at t q `@nurl_free` )
 }
 
 @ __tv_win_call ( Slice u ) t i a i z → b {

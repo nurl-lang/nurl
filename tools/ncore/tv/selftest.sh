@@ -986,6 +986,14 @@ rsbad() {  # rsbad <name> <awk program on drop__M's lines>
 }
 rsbad drop_glue_that_may_panic_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } print'
 rsbad drop_glue_handing_an_element_dropper_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) sub(/ptr null/, "ptr @__jdrop_M"); print'
+# (the helper reaching the glue through the drop-if wrapper, the glue made to
+# panic: the wrapper is no exemption, review of github#2534)
+awk '/^define void @__nurl_fn.drop__M\(/{a=1} /^define linkonce_odr void @__nurl_rawdrop\.[0-9]+\(/{b=1} { if (a && $0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } if (b && $0 ~ /call void @__nurl_fn.drop__M\(/) { print "  call void @__dropif_M(i1 true, ptr %p)"; next } print } /^}/ { a = 0; b = 0 }' "$TMP/rs.ll" > "$TMP/rs_viadropif.ll"
+cmp -s "$TMP/rs.ll" "$TMP/rs_viadropif.ll" && { echo "FAIL: rs's drop-if edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/rs_viadropif.ll" "${RSJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_panicking_destructor_behind_a_drop_if_wrapper caught" ;;
+  *) echo "FAIL: a_panicking_destructor_behind_a_drop_if_wrapper not caught"; fail=1 ;;
+esac
 # 2k. (AGORA-1106) nurlc's sink flag: a `select` on a constant key
 # (`@.__nurl_sink.<n> = private constant i1 false`) stores a slot's own
 # value back, its result the operand the key chooses. The key made true
@@ -1026,6 +1034,12 @@ cmbad() {  # cmbad <name> <awk program on the closure's lines>
 }
 cmbad a_view_of_the_environment_released_by_the_closure 'if ($0 ~ /call void @__dropif_BTree__String__Res\(i1 %r[0-9]+, ptr %r[0-9]+\)/) sub(/i1 %r[0-9]+/, "i1 true"); print'
 cmbad a_fresh_value_registered_and_turned_off_at_once 'if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  " w[1] " = call %BTree__String__Res @__nurl_fn.btree_new__String__Res()"; next } print'
+# (the view's flag set true again: refused, review of github#2534)
+awk -v F="$CMF" 'index($0, "define void @" F "(") == 1 {m=1} { print; if (m && !d && $0 ~ /^  store i1 0, i1\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  store i1 1, i1* " w[5] } } m && /^}/ { m = 0 }' "$TMP/cm.ll" > "$TMP/cm_rearm.ll"
+cmp -s "$TMP/cm.ll" "$TMP/cm_rearm.ll" && { echo "FAIL: cm's re-arm edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/cm_rearm.ll" "${CMJ[@]}" -v | grep -qF "a drop flag set on a slot that holds a view of a value it does not own"; then
+  echo "ok: a_view_of_the_environment_given_a_drop_flag refused"
+else echo "FAIL: a_view_of_the_environment_given_a_drop_flag not refused"; fail=1; fi
 # 2m. (AGORA-1106) a runtime call that cannot panic by its arguments:
 # `nurl_closure_drop` of a null environment returns at once
 # (runtime_core.c), so an owner no journal entry covers stays sound across

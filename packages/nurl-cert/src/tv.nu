@@ -3373,6 +3373,15 @@ $ `tv_core.nu`
                                         } {
                                             // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)
                                             : i cur_sk ( vec_at [i] . abs sk si )
+                                            // (a slot holding a view, `.lent`, a borrowed
+                                            // parameter's block or what a closure's
+                                            // environment owns: its flag set true would have a
+                                            // drop or the panic drain release what the slot
+                                            // does not own, and the walk keeps the flag false;
+                                            // refused, review of github#2534)
+                                            ? == cur_sk SS_LENT {
+                                                ^ ( __tv_res_unsup fname `a drop flag set on a slot that holds a view of a value it does not own` )
+                                            } {}
                                             ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
                                                 : TvOp nop @ TvOp { OP_NEW si 0 }
                                                 ( vec_push [TvOp] ops nop )
