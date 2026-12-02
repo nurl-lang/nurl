@@ -917,6 +917,15 @@ case "$("$NURL_CERT" tv "$TMP/ag_off.ll" "${AGJ[@]}" | tail -1)" in
   *"mismatch "[1-9]*) echo "ok: an_aggregate_registration_turned_off_before_the_panic caught" ;;
   *) echo "FAIL: an_aggregate_registration_turned_off_before_the_panic not caught"; fail=1 ;;
 esac
+# (two aggregates built on one partial literal, {b}: the registered one
+# carries x, the other y. They share b, so the registration's merge rewrites
+# both, but y is in no journal entry: the other aggregate keeps its count
+# and is refused at the panicking call, review of github#2533)
+awk '/^define void @__nurl_fn.nested\(/{m=1} { if (m && $0 ~ /^  store %Pair %r[0-9]+, ptr %j[0-9]+$/ && !d++) { print "  %ya = call %Bomb @__nurl_fn.bomb(i64 5)"; print "  %ra = insertvalue %Pair " PB ", %Bomb %ya, 1" } if (m && $0 ~ /= insertvalue %Pair zeroinitializer, %Bomb %r[0-9]+, 0$/) { PB = $1 } print } m && /^}/ { m = 0 }' "$TMP/ag.ll" > "$TMP/ag_share.ll"
+cmp -s "$TMP/ag.ll" "$TMP/ag_share.ll" && { echo "FAIL: ag's shared-member edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/ag_share.ll" "${AGJ[@]}" -v | grep -qF "unsupported: __nurl_fn.nested: an aggregate owed a hand-on at a panicking call"; then
+  echo "ok: an_aggregate_sharing_a_member_with_a_registered_one_carrying_its_own_value refused"
+else echo "FAIL: an_aggregate_sharing_a_member_with_a_registered_one_carrying_its_own_value not refused"; fail=1; fi
 # 2g. (AGORA-1106) two `if` arms each arm a defer, released in one cleanup
 # under two guards in sequence: several joins copied before the walk knows
 # every guard (more rounds than one guard needs)
