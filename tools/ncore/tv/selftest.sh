@@ -853,8 +853,11 @@ esac
 vok __nurl_fn.text "$TMP/dk.ll" --sums "$TMP/dk.core" --fn __nurl_fn.text || { echo "FAIL: a defer-local released under its dkeep guard does not validate"; fail=1; }
 DKG=$(awk '/^define i64 @__nurl_fn.text\(/{m=1} m && /^  %r[0-9]+ = load i1, i1\* %r[0-9]+$/ {r=$1; p=$NF} m && /^  br i1 %r[0-9]+, label %dkeep\.drop/ && $3 == r"," {print p; exit}' "$TMP/dk.ll")
 [ -n "$DKG" ] || { echo "FAIL: text's dkeep guard is not found in the LLVM"; fail=1; }
+# (the defer-local's own drop flag: the one set true right after its store)
+DKF=$(awk '/^define i64 @__nurl_fn.text\(/{m=1} m && /^defer_body_/ {b=1} b && /^  store i1 true, i1\* %r[0-9]+$/ { print $NF; exit }' "$TMP/dk.ll")
+[ -n "$DKF" ] || { echo "FAIL: text's defer-local flag is not found in the LLVM"; fail=1; }
 dkbad() {  # dkbad <name> <expected: mismatch, or an unsupported reason> <awk program on text's lines>
-  awk '/^define i64 @__nurl_fn.text\(/{m=1} { if (m) { '"$3"' } else print } m && /^}/ { m = 0 }' "$TMP/dk.ll" > "$TMP/dk_$1.ll"
+  awk -v DF="$DKF" '/^define i64 @__nurl_fn.text\(/{m=1} { if (m) { '"$3"' } else print } m && /^}/ { m = 0 }' "$TMP/dk.ll" > "$TMP/dk_$1.ll"
   cmp -s "$TMP/dk.ll" "$TMP/dk_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
   local out; out="$("$NURL_CERT" tv "$TMP/dk_$1.ll" --sums "$TMP/dk.core" --fn __nurl_fn.text -v)"
   if [ "$2" = mismatch ]; then
@@ -866,6 +869,11 @@ dkbad() {  # dkbad <name> <expected: mismatch, or an unsupported reason> <awk pr
 # it reads, and fails closed before any graph)
 dkbad a_defer_local_whose_guarded_release_is_deleted "an owning slot" 'if ($0 ~ /dkeep\.drop/) g = 1; if (g && $0 ~ /call void @__dropif_String\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !c++) next; print'
 dkbad a_defer_local_whose_guard_is_never_set mismatch "if (\$0 == \"  store i1 true, i1* $DKG\") next; print"
+# (review of github#2533) the defer-local's flag loaded while false, then
+# stored back after the value was stored and the flag set: the value is
+# owned under a false flag and leaks; a flag stored back onto its own slot
+# is no change only while it is the flag's current value
+dkbad a_stale_flag_stored_back_onto_its_slot "a drop flag copied into a slot that does not hold the source flag's value" 'if ($0 ~ /^defer_body_/) { print; getline; print "  %sv = load i1, i1* " DF; print; next } if ($0 == "  store i1 true, i1* " DF) { print; print "  store i1 %sv, i1* " DF; next } print'
 dkbad an_outer_string_released_twice_in_the_cleanup mismatch 'print; if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/ && !c++) print'
 # 2e. (AGORA-1106) an owner given another by name on one arm of a value
 # block whose phi nothing reads: validated; the arm's flag copy into o
@@ -878,6 +886,84 @@ cmp -s "$TMP/vb.ll" "$TMP/vb_noflag.ll" && { echo "FAIL: vb's edit did not apply
 case "$("$NURL_CERT" tv "$TMP/vb_noflag.ll" --sums "$TMP/vb.core" --fn _nurl_main | tail -1)" in
   *"mismatch "[1-9]*) echo "ok: an_arm_handing_a_value_to_an_owner_without_its_flag caught" ;;
   *) echo "FAIL: an_arm_handing_a_value_to_an_owner_without_its_flag not caught"; fail=1 ;;
+esac
+# 2f. (AGORA-1106) an aggregate of owners registered for a panic by one
+# journal-only slot: validated, journal-checked. b's flag clear deleted (b
+# still owned while handed into the Pair): caught; one more fresh value put
+# into the literal before the panicking call, which no registration covers:
+# refused
+"$NURLC" "$D/aggregate_of_owners_registered_for_a_panic.nu" > "$TMP/ag.ll" || exit 1
+"$NURLC" --emit-core "$D/aggregate_of_owners_registered_for_a_panic.nu" > "$TMP/ag.core" || exit 1
+AGJ=(--sums "$TMP/ag.core" --journal --core "$TMP/ag.core" --nurlc "$NURLC" --fn __nurl_fn.nested)
+vok __nurl_fn.nested "$TMP/ag.ll" "${AGJ[@]}" || { echo "FAIL: an aggregate of owners registered for a panic does not validate"; fail=1; }
+BF2=$(awk '/^define void @__nurl_fn.nested\(/{m=1} m && /^  store i1 true, i1\* %r[0-9]+$/ { print $NF; exit }' "$TMP/ag.ll")
+awk -v F="$BF2" '/^define void @__nurl_fn.nested\(/{m=1} { if (m && $0 == "  store i1 0, i1* " F) next; print } m && /^}/ { m = 0 }' "$TMP/ag.ll" > "$TMP/ag_noclr.ll"
+cmp -s "$TMP/ag.ll" "$TMP/ag_noclr.ll" && { echo "FAIL: ag's clear edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/ag_noclr.ll" "${AGJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_member_still_owned_while_registered_in_an_aggregate caught" ;;
+  *) echo "FAIL: a_member_still_owned_while_registered_in_an_aggregate not caught"; fail=1 ;;
+esac
+OI=$(awk '/^define void @__nurl_fn.nested\(/{m=1} m && /= insertvalue %Outer zeroinitializer, %Pair/ { print $1; exit }' "$TMP/ag.ll")
+awk -v OI="$OI" '/^define void @__nurl_fn.nested\(/{m=1} { if (m && $0 ~ /= call %Bomb @__nurl_fn.late\(/) { print "  %xb = call %Bomb @__nurl_fn.bomb(i64 7)"; print "  %xo = insertvalue %Outer " OI ", %Bomb %xb, 1"; print; next } if (m && index($0, "insertvalue %Outer " OI ",") && $0 !~ /zeroinitializer/) sub("%Outer " OI ",", "%Outer %xo,"); print } m && /^}/ { m = 0 }' "$TMP/ag.ll" > "$TMP/ag_extra.ll"
+cmp -s "$TMP/ag.ll" "$TMP/ag_extra.ll" && { echo "FAIL: ag's extra-value edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/ag_extra.ll" "${AGJ[@]}" -v | grep -qF "unsupported: __nurl_fn.nested: an aggregate owed a hand-on at a panicking call"; then
+  echo "ok: an_aggregate_carrying_a_value_no_registration_covers refused"
+else echo "FAIL: an_aggregate_carrying_a_value_no_registration_covers not refused"; fail=1; fi
+# (the registration's flag set false before the panicking call: the drain
+# skips the Pair, and b, handed into it, leaks; caught, review of github#2533)
+awk '/^define void @__nurl_fn.nested\(/{m=1} { print; if (m && $0 ~ /call void @nurl_journal_push_drop2\(ptr %j[0-9]+, ptr %k[0-9]+, ptr @__jdrop_Pair\)/ && !d++) { split($0, a, "ptr "); f = a[3]; sub(/,.*/, "", f); print "  store i1 0, ptr " f } } m && /^}/ { m = 0 }' "$TMP/ag.ll" > "$TMP/ag_off.ll"
+cmp -s "$TMP/ag.ll" "$TMP/ag_off.ll" && { echo "FAIL: ag's flag-off edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/ag_off.ll" "${AGJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: an_aggregate_registration_turned_off_before_the_panic caught" ;;
+  *) echo "FAIL: an_aggregate_registration_turned_off_before_the_panic not caught"; fail=1 ;;
+esac
+# (two aggregates built on one partial literal, {b}: the registered one
+# carries x, the other y. They share b, so the registration's merge rewrites
+# both, but y is in no journal entry: the other aggregate keeps its count
+# and is refused at the panicking call, review of github#2533)
+awk '/^define void @__nurl_fn.nested\(/{m=1} { if (m && $0 ~ /^  store %Pair %r[0-9]+, ptr %j[0-9]+$/ && !d++) { print "  %ya = call %Bomb @__nurl_fn.bomb(i64 5)"; print "  %ra = insertvalue %Pair " PB ", %Bomb %ya, 1" } if (m && $0 ~ /= insertvalue %Pair zeroinitializer, %Bomb %r[0-9]+, 0$/) { PB = $1 } print } m && /^}/ { m = 0 }' "$TMP/ag.ll" > "$TMP/ag_share.ll"
+cmp -s "$TMP/ag.ll" "$TMP/ag_share.ll" && { echo "FAIL: ag's shared-member edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/ag_share.ll" "${AGJ[@]}" -v | grep -qF "unsupported: __nurl_fn.nested: an aggregate owed a hand-on at a panicking call"; then
+  echo "ok: an_aggregate_sharing_a_member_with_a_registered_one_carrying_its_own_value refused"
+else echo "FAIL: an_aggregate_sharing_a_member_with_a_registered_one_carrying_its_own_value not refused"; fail=1; fi
+# 2g. (AGORA-1106) two `if` arms each arm a defer, released in one cleanup
+# under two guards in sequence: several joins copied before the walk knows
+# every guard (more rounds than one guard needs)
+"$NURLC" "$ROOT/compiler/tests/defer_in_an_arm_not_taken.nu" > "$TMP/da.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/compiler/tests/defer_in_an_arm_not_taken.nu" > "$TMP/da.core" || exit 1
+vok __nurl_fn.fill "$TMP/da.ll" --sums "$TMP/da.core" --fn __nurl_fn.fill || { echo "FAIL: two arms' defers released in one cleanup do not validate"; fail=1; }
+# 2h. (AGORA-1106) a loop that registers each round's temporary with the
+# panic journal: its header meets an unregistered state from outside and a
+# registered one along its back-edge; peeled once, it validates. The
+# registration deleted, or the release of the round before: caught
+"$NURLC" "$ROOT/compiler/tests/call_temp_owner_panic.nu" > "$TMP/fl.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/compiler/tests/call_temp_owner_panic.nu" > "$TMP/fl.core" || exit 1
+FLJ=(--sums "$TMP/fl.core" --journal --core "$TMP/fl.core" --nurlc "$NURLC" --fn __nurl_fn.field_loop)
+vok __nurl_fn.field_loop "$TMP/fl.ll" "${FLJ[@]}" || { echo "FAIL: a loop registering each round's temporary does not validate"; fail=1; }
+flbad() {  # flbad <name> <awk program on field_loop's lines>
+  awk '/^define void @__nurl_fn.field_loop\(/{m=1} { if (m) { '"$2"' } else print } m && /^}/ { m = 0 }' "$TMP/fl.ll" > "$TMP/fl_$1.ll"
+  cmp -s "$TMP/fl.ll" "$TMP/fl_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/fl_$1.ll" "${FLJ[@]}" | tail -1)" in
+    *"mismatch "[1-9]*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1 not caught"; fail=1 ;;
+  esac
+}
+flbad a_loop_temporary_never_registered_for_a_panic 'if ($0 ~ /nurl_journal_push_drop2/) next; print'
+flbad a_loop_temporary_of_the_round_before_never_released 'if ($0 ~ /^loop_check_/) c = 1; if (c && $0 ~ /call void @__dropif_Plain\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !d++) next; print'
+# 2i. (AGORA-1106) a slot given a borrowed parameter's value and its flag
+# cleared: the clear of a flag that is false already changes nothing, and
+# the slot stays a readable view; its release made unconditional: caught
+"$NURLC" "$ROOT/compiler/tests/ownership_hand_memory.nu" > "$TMP/hm.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/compiler/tests/ownership_hand_memory.nu" > "$TMP/hm.core" || exit 1
+vok __nurl_fn.jobs_run "$TMP/hm.ll" --sums "$TMP/hm.core" --fn __nurl_fn.jobs_run || { echo "FAIL: a slot holding a borrowed parameter with its flag cleared does not validate"; fail=1; }
+# (the release on the path that keeps the parameter in the slot, the
+# fall-through's, the second; the first arm's is refused as unsupported,
+# released under two flags)
+awk '/^define i64 @__nurl_fn.jobs_run\(/{m=1} { if (m && /call void @__dropif_Vec__i64\(i1 %r[0-9]+, ptr %r0\)/ && c++ == 1) sub(/i1 %r[0-9]+/, "i1 true"); print } m && /^}/ { m = 0 }' "$TMP/hm.ll" > "$TMP/hm_rel.ll"
+cmp -s "$TMP/hm.ll" "$TMP/hm_rel.ll" && { echo "FAIL: hm's edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/hm_rel.ll" --sums "$TMP/hm.core" --fn __nurl_fn.jobs_run | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_borrowed_parameter_released_by_its_holder caught" ;;
+  *) echo "FAIL: a_borrowed_parameter_released_by_its_holder not caught"; fail=1 ;;
 esac
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own

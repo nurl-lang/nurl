@@ -258,24 +258,37 @@ $ `llvm_ir.nu`
     ~ < ca ctn {
         : ~ i cz ca
         ~ & < cz ctn != ( slice_byte ct cz ) 10 { = cz + cz 1 }
-        : String raw ( string_new )
-        ( string_push_window raw ct ca - cz ca )
+        // (AGORA-1106) the line's kind read off its first bytes: only a
+        // `fn`, `ty` or `sum` line is copied and split into columns; a
+        // statement is only searched for `call mem_forget`, in place
+        : i la ca
+        : i lz cz
         = ca + cz 1
-        : ( Vec String ) cols ( string_split raw `\t` )
+        : b k_fn ( ll_at ct la `fn\t` )
+        : b k_ty ( ll_at ct la `ty\t` )
+        : b k_sum ( ll_at ct la `sum\t` )
+        ? & & & ! k_fn ! k_ty ! k_sum > ( string_len cur ) 0 {
+            ? & ( ll_at ct la `endfn` ) | == - lz la 5 ( ll_at ct + la 5 `\t` ) {
+                = cur ( string_new )
+            } {
+                : ~ i q la
+                : ~ b fg F
+                ~ & ! fg <= + q 15 lz {
+                    ? & == ( slice_byte ct q ) 99 ( ll_at ct q `call mem_forget` ) { = fg T } {}
+                    = q + q 1
+                }
+                ? fg { ( ll_map_set . ctx forgets ( string_data cur ) 1 ) } {}
+            }
+        } {}
+        : String raw ( string_new )
+        ? | | k_fn k_ty k_sum { ( string_push_window raw ct la - lz la ) } {}
+        : ( Vec String ) cols ? | | k_fn k_ty k_sum ( string_split raw `\t` ) ( vec_new [String] )
         : i nc ( vec_len [String] cols )
         ? > nc 0 {
             : s c0 ( string_data ( vec_at [String] cols 0 ) )
             ? & != 0 ( nurl_str_eq c0 `fn` ) > nc 1 {
                 = cur ( tv_ll_name ( string_data ( vec_at [String] cols 1 ) ) )
-            } {
-                ? != 0 ( nurl_str_eq c0 `endfn` ) {
-                    = cur ( string_new )
-                } {
-                    ? & > ( string_len cur ) 0 ( string_contains raw `call mem_forget` ) {
-                        ( ll_map_set . ctx forgets ( string_data cur ) 1 )
-                    } {}
-                }
-            }
+            } {}
             // `ty`, the type, its binding class, then its flags: `1` first
             // when it has something to release
             ? & != 0 ( nurl_str_eq c0 `ty` ) > nc 3 {
