@@ -564,7 +564,7 @@ theorem CatchOK.sweepR {R : Val → Prop} {m : Mem} (hR : ∀ v, m.vals v → R 
   | .scope _ k, h => CatchOK.sweepR hR (s := k) h
   | .scopeD _ _ k, h => CatchOK.sweepR hR (s := k) h
   | .rbind _ k, h => CatchOK.sweepR hR (s := k) h
-  | .frozen _ k, h => CatchOK.sweepR hR (s := k) h
+  | .frozen _ _ k, h => CatchOK.sweepR hR (s := k) h
   | .catchR x m0 k, h => by
     obtain ⟨h1, h2, h3, h4, h5⟩ := h
     exact ⟨h1, h2, h3, fun k' bl hk hr => by

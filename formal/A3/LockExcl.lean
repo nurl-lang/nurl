@@ -47,7 +47,7 @@ def _root_.A2.Stmt.lfr : Stmt → List (Nat × Ty)
   | .scope _ s => s.lfr
   | .scopeD _ _ s => s.lfr
   | .rbind _ s => s.lfr
-  | .frozen _ s => s.lfr
+  | .frozen _ _ s => s.lfr
   | .catchR _ _ s => s.lfr
   | .scopeL k t _ s => (k, t) :: s.lfr
   | .block s => s.lfr
@@ -230,11 +230,11 @@ theorem Typed.rbind {p : Var} {s : Stmt} (h : Typed P (.rbind p s)) : Typed P s 
   | sub _ _ _ ih => exact ih hs
   | _ => cases hs
 
-theorem Typed.frozen {z : List Var} {s : Stmt} (h : Typed P (.frozen z s)) : Typed P s := by
+theorem Typed.frozen {z io : List Var} {s : Stmt} (h : Typed P (.frozen z io s)) : Typed P s := by
   obtain ⟨_, Γ, F, Δ, ht⟩ := h
-  generalize hs : Stmt.frozen z s = s0 at ht
+  generalize hs : Stmt.frozen z io s = s0 at ht
   induction ht with
-  | frozen hb _ _ => cases hs; exact ⟨_, _, _, _, hb⟩
+  | frozen hb _ _ _ => cases hs; exact ⟨_, _, _, _, hb⟩
   | sub _ _ _ ih => exact ih hs
   | _ => cases hs
 

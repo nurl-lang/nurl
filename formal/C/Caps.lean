@@ -94,7 +94,7 @@ def stmtNames : Stmt → List Nat
   | .while _ s => stmtNames s
   | .scope _ s => stmtNames s
   | .rbind _ s => stmtNames s
-  | .frozen _ s => stmtNames s
+  | .frozen _ _ s => stmtNames s
   | .letrec _ f s => f :: stmtNames s
   | .catchR _ _ s => stmtNames s
   | .unpair _ _ _ s => stmtNames s
@@ -153,7 +153,7 @@ theorem stmt_fnsIn_of {A : Nat → Prop} {s : Stmt} (h : ∀ f ∈ stmtNames s, 
   | scopeL k t x s ih =>
     simp only [stmtNames, List.mem_append] at h
     exact ⟨fun f u hr => h f (.inl (reaps_mem_dtors hr)), ih fun g hg => h g (.inr hg)⟩
-  | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ ih | catchR _ _ _ ih | unpair _ _ _ _ ih
+  | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ _ ih | catchR _ _ _ ih | unpair _ _ _ _ ih
   | callc _ _ _ _ _ _ ih | withLock _ _ _ ih | withElem _ _ _ _ ih | callcE _ _ _ _ _ ih | block _ ih
   | give _ _ _ _ ih | loop _ ih | takeB _ _ _ _ ih =>
     exact ih h

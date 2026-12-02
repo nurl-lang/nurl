@@ -1074,7 +1074,7 @@ def Stmt.rename (ρ : Var → Var) : Stmt → Stmt
   | .free x => .free (ρ x)
   | .scope x s => .scope (ρ x) (s.rename ρ)
   | .rbind p s => .rbind (ρ p) (s.rename ρ)
-  | .frozen z s => .frozen (z.map ρ) (s.rename ρ)
+  | .frozen z io s => .frozen (z.map ρ) (io.map ρ) (s.rename ρ)
   | .panic => .panic
   | .letrec x f s => .letrec (ρ x) f (s.rename ρ)
   | .catchR x m0 s => .catchR (ρ x) m0 (s.rename ρ)
@@ -1165,7 +1165,7 @@ def callIn (fn : Fn) (args : List Var) (base : Nat) (x : Var) : Stmt :=
   let r := base + n
   let ρ := callRen fn.params args base
   let z := (List.range base).filter (fun v => !(inoutArgs fn.params args).contains v)
-  resFrame fn r (.seq (.frozen z (wrapParams fn.params base 0 (fn.body.rename ρ))) (.assign x (.var r)))
+  resFrame fn r (.seq (.frozen z (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename ρ))) (.assign x (.var r)))
 
 /-- What a call becomes: `x` is bound for the continuation `k`, after the
     call's inside. -/
@@ -1297,7 +1297,7 @@ def Stmt.src : Stmt → Bool
   | .free _ => true
   | .scope _ _ => false
   | .rbind _ _ => false
-  | .frozen _ _ => false
+  | .frozen _ _ _ => false
   | .panic => true
   | .letrec _ _ s => s.src
   | .catchR _ _ _ => false
@@ -1369,11 +1369,11 @@ inductive Step (P : Prog) : Mem → Stmt → Res → Prop
       Step P m s (.ok m' s') → Step P m (.rbind p s) (.ok m' (.rbind p s'))
   | rbindP {m m1 : Mem} {p : Var} {s : Stmt} {w : Option Val} :
       Step P m s (.panic m1) → m1.st p = some ⟨false, w⟩ → Step P m (.rbind p s) (.panic (m1.remove p))
-  | frozenSkip {m : Mem} {z : List Var} : Step P m (.frozen z .skip) (.ok m .skip)
-  | frozenIn {m m' : Mem} {z : List Var} {s s' : Stmt} :
-      Step P m s (.ok m' s') → Step P m (.frozen z s) (.ok m' (.frozen z s'))
-  | frozenP {m m1 : Mem} {z : List Var} {s : Stmt} :
-      Step P m s (.panic m1) → Step P m (.frozen z s) (.panic m1)
+  | frozenSkip {m : Mem} {z io : List Var} : Step P m (.frozen z io .skip) (.ok m .skip)
+  | frozenIn {m m' : Mem} {z io : List Var} {s s' : Stmt} :
+      Step P m s (.ok m' s') → Step P m (.frozen z io s) (.ok m' (.frozen z io s'))
+  | frozenP {m m1 : Mem} {z io : List Var} {s : Stmt} :
+      Step P m s (.panic m1) → Step P m (.frozen z io s) (.panic m1)
   | assign {m m1 : Mem} {x : Var} {r : Rhs} {v : Val} {o : Bool} {sl : Slot} {a' : Nat → Bool} :
       (m.st x).isSome → EvalR m r (.ok v o m1) → m1.st x = some sl → DropSlot m1.alloc sl a' →
       Step P m (.assign x r) (.ok ({ m1 with alloc := a' }.set x ⟨o, some v⟩) .skip)
@@ -1518,7 +1518,7 @@ inductive Step (P : Prog) : Mem → Stmt → Res → Prop
       Step P m (.callc x c j σ zs k)
         (.ok ({ (m1.set x ⟨fn.resOwn, none⟩).set (m.nv + 1 + fn.params.length) ⟨fn.resOwn, none⟩
                 with nv := m.nv + 1 + fn.nvars })
-             (.scope x (.seq (.frozen (heldFor fn.params (m.nv :: zs ++ cs.map (·.1)) m.nv x)
+             (.scope x (.seq (.frozen (heldFor fn.params (m.nv :: zs ++ cs.map (·.1)) m.nv x) []
                (.rbind m.nv (callIn fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x))) k)))
   /-- A2-envhand: a call through an owned package of a method whose interface
       takes the receiver `inout`.  The environment is handed over: it moves
@@ -1815,7 +1815,7 @@ def Blocked (m : Mem) : Stmt → Prop
   | .seq a _ => Blocked m a
   | .scope _ s => Blocked m s
   | .rbind _ s => Blocked m s
-  | .frozen _ s => Blocked m s
+  | .frozen _ _ s => Blocked m s
   | .catchR _ _ s => Blocked m s
   | .scopeD _ _ s => Blocked m s
   | .scopeL _ _ _ s => Blocked m s

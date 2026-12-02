@@ -256,7 +256,7 @@ theorem Stmt.fnsIn_rename (ρ : Var → Var) (s : Stmt) : (s.rename ρ).fnsIn A 
   | letd x f r s ih => simp only [Stmt.rename, Stmt.fnsIn, ih, Rhs.fnsIn_rename]
   | assign x r => simp only [Stmt.rename, Stmt.fnsIn, Rhs.fnsIn_rename]
   | ite c a b iha ihb => simp only [Stmt.rename, Stmt.fnsIn, iha, ihb]
-  | letcall _ _ _ _ ih | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ ih | letrec _ _ _ ih
+  | letcall _ _ _ _ ih | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ _ ih | letrec _ _ _ ih
   | catchR _ _ _ ih | unpair _ _ _ _ ih | callc _ _ _ _ _ _ ih | scopeD _ _ _ ih | withLock _ _ _ ih
   | scopeL _ _ _ _ ih | withElem _ _ _ _ ih | callcE _ _ _ _ _ ih | block _ ih | give _ _ _ _ ih | loop _ ih
   | takeB _ _ _ _ ih =>
@@ -289,7 +289,7 @@ theorem callIn_fns {fn : Fn} (hfn : fn.fnsIn A) (args : List Var) (base : Nat) (
   have hb : (fn.body.rename (callRen fn.params args base)).fnsIn A :=
     (Stmt.fnsIn_rename _ _).mpr hfn.1
   have hin : (Stmt.seq (.frozen ((List.range base).filter
-      (fun v => !(inoutArgs fn.params args).contains v))
+      (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
         (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
       (.assign x (.var (base + fn.params.length)))).fnsIn A :=
     ⟨wrapParams_fns hb _ _ _, trivial⟩
