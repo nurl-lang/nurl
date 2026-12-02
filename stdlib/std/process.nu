@@ -250,18 +250,24 @@ raw : __CProcResult { i res }
 }
 
 // Drain a non-blocking fd onto `buf`. Returns -1 on EOF or hard error
-// (caller closes the fd), 0 on EAGAIN (more data later). `iov`'s first
-// 4 KiB are the read chunk.
-@ __pb_drain_fd i fd ( Vec u ) buf ( Vec u ) iov → i {
-    // at most 16 reads (64 KiB) a call: a child that keeps the pipe full
-    // must not hold the caller past its deadline, nor away from its
-    // other descriptors
+// (caller closes the fd), 0 on EAGAIN (more data later).
+@ __pb_drain_fd i fd ( Vec u ) buf → i {
+    // at most 16 reads a call: a child that keeps the pipe full must not
+    // hold the caller past its deadline, nor away from its other
+    // descriptors
     : ~ i reads 0
     ~ < reads 16 {
         = reads + reads 1
-        : i rd ( read fd ( vec_data [u] iov ) 4096 )
+        // straight into the capture's spare room, no buffer between: as
+        // much as the capture already holds (4 KiB to 64 KiB), so a
+        // large output takes few reads and a small one stays small
+        : i len ( vec_len [u] buf )
+        : i want ( __min_i ( __max_i len 4096 ) 65536 )
+        ( vec_reserve [u] buf want )
+        : s at # s + # i ( vec_data [u] buf ) len
+        : i rd ( read fd # *u at want )
         ? > rd 0 {
-            ( vec_extend_range [u] buf iov 0 rd )
+            : b _grown ( vec_set_len [u] buf + len rd )
         } {
             ? == rd 0 { ^ -1 } {}
             : i e ( nurl_errno_get )
@@ -450,9 +456,9 @@ raw : __CProcResult { i res }
     : *u old_pipe ( signal ( posix_const `SIGPIPE` ) # *u ( posix_const `SIG_IGN` ) )
     : i stdin_len ( nurl_str_len stdin_str )
     : ~ i in_off 0
-    // A 4 KiB read buffer and three pollfd entries, in one Vec.
-    : ( Vec u ) iov ( vec_zeroed [u] 4120 )
-    : s pollfds # s + # i ( vec_data [u] iov ) 4096
+    // three pollfd entries
+    : ( Vec u ) pfv ( vec_zeroed [u] 24 )
+    : s pollfds # s ( vec_data [u] pfv )
     : ~ i out_open 1
     : ~ i err_open 1
     : i pollin ( posix_const `POLLIN` )
@@ -519,7 +525,7 @@ raw : __CProcResult { i res }
                         } {
                             // open until the read says EOF: a POLLHUP can come
                             // with data still buffered
-                            : i drain_rc ? == fd . r out_fd ( __pb_drain_fd fd outb iov ) ( __pb_drain_fd fd errb iov )
+                            : i drain_rc ? == fd . r out_fd ( __pb_drain_fd fd outb ) ( __pb_drain_fd fd errb )
                             ? == drain_rc -1 {
                                 ? == fd . r out_fd { = out_open 0 } { = err_open 0 }
                             } {}

@@ -50,3 +50,23 @@
   its input waited on the parent while the parent waited on it. The input
   is now fed from the same loop that drains the output (POSIX), or from a
   thread of its own (Windows).
+
+### Performance
+
+- **nurlc keeps less of each source it reads** (AGORA-1113). Every file a
+  compile reads is kept for the whole compile in its source snapshot,
+  and whole-line comments are 39–61 % of the bytes of the library's
+  larger files. A line that is only a `//` comment is now emptied in the
+  snapshot, its newline kept: every line keeps its number, every
+  diagnostic quotes the line it did, and text inside a backtick string
+  is never touched. Lint reads files as written, and a file carrying the
+  autodrop marker keeps its comments. Over 394 corpus programs the
+  compiler's peak heap is 2.0 % lower and its RSS 0.8 % lower than
+  before this change set, and compile time is 1.4 % lower; compiling
+  nurlc itself takes 4.4 MB less. Two compiler functions that needed no
+  `unsafe` lost it, so the compiler has one unsafe function fewer.
+- **`process_run` reads a child's output straight into the capture**
+  (AGORA-1113), at most 64 KiB a read and as much as the capture already
+  holds, instead of through a 4 KiB buffer and a copy: a child that
+  writes 50 MB is captured in half the time (1.31 s → 0.62 s over 20
+  runs), and a small output keeps a small buffer.
