@@ -674,9 +674,16 @@ $ `stdlib/core/slice.nu`
         : ~ Json tools ( json_arr_new )
         ?? ( vec_get [String] pos 1 ) {
             T tf → {
+                // (a named file that is not a tools array is an error: a
+                // schema-free parse would read "42" as a number; `[]` is none)
                 ?? ( read_file ( string_data tf ) ) {
-                    T t → { ?? ( json_parse ( string_data t ) ) { T j → { = tools j } F _ → {} } }
-                    F _ → {}
+                    T t → {
+                        ?? ( json_parse ( string_data t ) ) {
+                            T j → { ? ( json_is_arr j ) { = tools j } { ^ ( __nl_err ( string_from `nurllama: the tools file is not a JSON array` ) ) } }
+                            F _ → { ^ ( __nl_err ( string_from `nurllama: the tools file is not JSON` ) ) }
+                        }
+                    }
+                    F _ → { ^ ( __nl_err ( string_from `nurllama: cannot read the tools file` ) ) }
                 }
             }
             F → {}
@@ -788,7 +795,10 @@ $ `stdlib/core/slice.nu`
                         ~ < k ( json_arr_len arr ) {
                             ?? ( json_arr_get arr k ) {
                                 T mo → {
-                                    : String role ( __nl_jstr mo `role` `user` )
+                                    : ~ String role ( __nl_jstr mo `role` `user` )
+                                    // (the server's own spellings: developer is system, a
+                                    // legacy function result a tool turn)
+                                    = role ( _api_role_name role )
                                     : String content ( __nl_jstr mo `content` `` )
                                     : ~ ChatMsg cm ( _api_chat_msg ( string_data role ) content mo `reasoning_content` )
                                     : String ce ( _oai_msg_calls mo cm )

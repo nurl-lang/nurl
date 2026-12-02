@@ -25,7 +25,8 @@
 //   ( hist_list_conversations guid )          → Json  array
 //   ( hist_get_messages conv )                → Json  array
 //   ( hist_delete_conversation conv guid )    → b
-//   ( hist_get_system guid )                  → String  the client's system prompt ("" = none)
+//   ( hist_read_system guid )                 → !String String  the client's system prompt ("" = none)
+//   ( hist_get_system guid )                  → String  the same, unreadable = none
 //   ( hist_set_system guid text )             → b       ("" clears it)
 
 $ `stdlib/core/string.nu`
@@ -422,24 +423,33 @@ $ `deps/nurldb/src/nurldb.nu`
     ^ F
 }
 
-// The system prompt this client has set for its chats ("" = none).
-@ hist_get_system s guid → String {
+// The system prompt this client has set for its chats ("" = none), or why
+// it could not be read — not the same as none: a settings page that took a
+// failed read for an empty prompt would save the empty one over it.
+@ hist_read_system s guid → !String String {
     ?? ( __hist_db ) {
         T d → {
             : ~ Session s ( session_new d )
             : String q ( string_from `SELECT system_prompt FROM client_settings WHERE guid = ` )
             ( string_push_str q ( string_data ( __hist_lit guid ) ) )
             : ~ String out ( string_new )
+            : ~ String err ( string_new )
             ?? ( __hist_exec s q ) {
                 T rows → { ? > ( vec_len [( Vec Value )] rows ) 0 { = out ( __hist_text rows 0 0 ) } {} }
-                F _ → {}
+                F e → { = err e }
             }
             ( session_close s )
-            ^ out
+            ? > ( string_len err ) 0 { ^ @ !String String { F err } } {}
+            ^ @ !String String { T out }
         }
         F → {}
     }
-    ^ ( string_new )
+    ^ @ !String String { T ( string_new ) }
+}
+
+// The same for a chat: an unreadable prompt is none.
+@ hist_get_system s guid → String {
+    ?? ( hist_read_system guid ) { T v → { ^ v } F _ → { ^ ( string_new ) } }
 }
 
 // Set (or, with "", clear) this client's system prompt. One transaction:

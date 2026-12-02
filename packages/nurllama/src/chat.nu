@@ -50,6 +50,8 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/option.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/char.nu`
 $ `stdlib/ext/json.nu`
 $ `deps/gguf/src/gguf.nu`
 
@@ -66,6 +68,11 @@ $ `deps/gguf/src/gguf.nu`
 
 : i TOOLS_JSON 1
 : i TOOLS_XML 2
+
+// ChatOpts.force for tool_choice `required`: no function can be named it
+// (OpenAI's names are [A-Za-z0-9_-]), so a function called `required`
+// stays a function.
+@ chat_force_any → s { ^ `*` }
 
 // One function call of an assistant turn (OpenAI's tool_calls[k]):
 // `args` is the text of a JSON object.
@@ -95,7 +102,7 @@ $ `deps/gguf/src/gguf.nu`
 // The template's switches, and the functions the model may call:
 // `tools` the request's tool list (an array of {type, function}), `tfmt`
 // how the model writes a call (TOOLS_*), `force` OpenAI's tool_choice
-// beyond auto — `required`, or the one function's name.
+// beyond auto — chat_force_any (`required`), or the one function's name.
 : ChatOpts {
     String effort
     i thinking
@@ -573,7 +580,7 @@ $ `deps/gguf/src/gguf.nu`
     }
     // tool_choice beyond auto: said, and (chat_tool_prefill) begun
     ? > ( string_len . o force ) 0 {
-        ? ( nurl_str_eq ( string_data . o force ) `required` ) {
+        ? ( nurl_str_eq ( string_data . o force ) ( chat_force_any ) ) {
             ( string_push_str out `\n\nYou MUST call at least one of these functions.` )
         } {
             ( string_push_str out `\n\nYou MUST call the function ` )
@@ -731,7 +738,7 @@ $ `deps/gguf/src/gguf.nu`
     ? == 0 ( string_len . o force ) { ^ out } {}
     ? ( string_ends_with ( string_trim_end prompt ) `<think>` ) { ^ out } {}
     ( string_push_str out `<tool_call>\n` )
-    ? ( nurl_str_eq ( string_data . o force ) `required` ) { ^ out } {}
+    ? ( nurl_str_eq ( string_data . o force ) ( chat_force_any ) ) { ^ out } {}
     ? == . o tfmt TOOLS_XML {
         ( string_push_str out `<function=` )
         ( string_push_str out ( string_data . o force ) )
@@ -801,7 +808,9 @@ $ `deps/gguf/src/gguf.nu`
 @ __chat_parse_call String blk Json tools → ?ToolCall {
     : String b ( string_trim blk )
     : s bs ( string_data b )
-    : i fa ( nurl_str_find bs `<function=` )
+    // (the XML form starts with its tag: a JSON call whose argument holds
+    // `<function=` text is still JSON)
+    : i fa ? != 0 ( nurl_str_starts bs `<function=` ) 0 -1
     ? >= fa 0 {
         : i fe ( nurl_str_find_from bs + fa 10 `>` )
         ? < fe 0 { ^ @ ?ToolCall { F } } {}
@@ -850,11 +859,25 @@ $ `deps/gguf/src/gguf.nu`
             : ~ String name ( string_new )
             ?? ( json_obj_get o `name` ) { T nv → { ? ( json_is_str nv ) { = name ( string_from ( json_str_data nv ) ) } {} } F → {} }
             ? == 0 ( string_len name ) { ^ @ ?ToolCall { F } } {}
+            // the arguments: an object (or a string holding one); none,
+            // null or blank is {} — anything else is not a call
             : ~ String args ( string_from `{}` )
             : ~ ? Json av ( json_obj_get o `arguments` )
             ? ( opt_is_some [Json] av ) {} { = av ( json_obj_get o `parameters` ) }
             ?? av {
-                T a → { ? ( json_is_str a ) { = args ( string_from ( json_str_data a ) ) } { = args ( json_stringify a ) } }
+                T a → {
+                    ? ( json_is_obj a ) { = args ( json_stringify a ) } {
+                        ? ( json_is_str a ) {
+                            : String at ( string_trim ( string_from ( json_str_data a ) ) )
+                            ? > ( string_len at ) 0 {
+                                ?? ( json_parse ( string_data at ) ) {
+                                    T ao → { ? ( json_is_obj ao ) { = args ( json_stringify ao ) } { ^ @ ?ToolCall { F } } }
+                                    F _ → { ^ @ ?ToolCall { F } }
+                                }
+                            } {}
+                        } { ? ( json_is_null a ) {} { ^ @ ?ToolCall { F } } }
+                    }
+                }
                 F → {}
             }
             ^ @ ?ToolCall { T @ ToolCall { ( string_new ) name args } }
@@ -862,6 +885,32 @@ $ `deps/gguf/src/gguf.nu`
         F _ → {}
     }
     ^ @ ?ToolCall { F }
+}
+
+// Where the JSON object starting at `from` (a `{`) ends — the index past
+// its closing brace — reading strings so a brace or a `</tool_call>` inside
+// one does not count; -1 when it does not close.
+@ __chat_json_end ( Slice u ) v i from → i {
+    : i n ( slice_len [u] v )
+    : ~ i depth 0
+    : ~ b instr F
+    : ~ b esc F
+    : ~ i k from
+    ~ < k n {
+        : i c ( slice_byte v k )
+        ? instr {
+            ? esc { = esc F } { ? == c 92 { = esc T } { ? == c 34 { = instr F } {} } }
+        } {
+            ? == c 34 { = instr T } {}
+            ? | == c 123 == c 91 { = depth + depth 1 } {}
+            ? | == c 125 == c 93 {
+                = depth - depth 1
+                ? == depth 0 { ^ + k 1 } {}
+            } {}
+        }
+        = k + k 1
+    }
+    ^ -1
 }
 
 @ chat_parse_tools String text Json tools → ToolParse {
@@ -875,9 +924,18 @@ $ `deps/gguf/src/gguf.nu`
     : ~ String content ( string_trim_end ( string_substr text 0 first ) )
     : ~ i at first
     : i n ( string_len text )
+    : ( Slice u ) tv ( slice_of_str ts )
     ~ & >= at 0 < at n {
         : i bs + at 11
-        : ~ i be ( nurl_str_find_from ts bs `</tool_call>` )
+        // a JSON call's close is searched past its object (an argument may
+        // quote `</tool_call>`)
+        : ~ i from bs
+        ~ & < from n != 0 ( is_space ( slice_byte tv from ) ) { = from + from 1 }
+        ? & < from n == ( slice_byte tv from ) 123 {
+            : i je ( __chat_json_end tv from )
+            ? >= je 0 { = from je } {}
+        } {}
+        : ~ i be ( nurl_str_find_from ts from `</tool_call>` )
         : ~ i next -1
         ? < be 0 { = be n } { = next + be 12 }
         : String blk ( string_substr text bs - be bs )

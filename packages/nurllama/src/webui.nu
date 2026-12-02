@@ -113,8 +113,8 @@
   #sysdlg { width:min(720px,94vw); max-height:86vh; display:flex; flex-direction:column; background:var(--panel); border:1px solid #2b3543; border-radius:12px; }
   #sysdlg h2 { margin:0; padding:14px 16px; font-size:16px; border-bottom:1px solid var(--line); display:flex; }
   #sysdlg h2 span { flex:1; }
-  #sysdlg .body2 { padding:14px 16px; display:flex; flex-direction:column; gap:10px; }
-  #systxt { width:100%; min-height:220px; resize:vertical; padding:10px 12px; border-radius:8px; border:1px solid #2b3543; background:#0f141b; color:var(--text); font:inherit; }
+  #sysdlg .body2 { padding:14px 16px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; min-height:0; }
+  #systxt { width:100%; min-height:min(220px,35vh); resize:vertical; padding:10px 12px; border-radius:8px; border:1px solid #2b3543; background:#0f141b; color:var(--text); font:inherit; }
   #sysdlg .hint { color:var(--muted); font-size:12px; }
   #sysbtn.on { border-color:var(--accent); }
 </style>
@@ -170,8 +170,9 @@
       <h2><span>System prompt</span><button class="btn" onclick="closeSys()">Close</button></h2>
       <div class="body2">
         <textarea id="systxt" placeholder="e.g. You are a concise assistant. Answer in Finnish."></textarea>
+        <div class="hint" id="syserr" style="color:var(--err); display:none"></div>
         <div class="hint">Yours alone: stored on the server for this browser, and sent as the system turn of every chat you start or continue — the next message of an open conversation already uses it. Empty = none.</div>
-        <div style="display:flex; gap:8px"><button class="btn primary" onclick="saveSys()">Save</button><button class="btn" onclick="g('systxt').value = ''; saveSys()">Clear</button></div>
+        <div style="display:flex; gap:8px"><button class="btn primary" id="syssave" onclick="saveSys()">Save</button><button class="btn" id="sysclear" onclick="g('systxt').value = ''; saveSys()">Clear</button></div>
       </div>
     </div>
   </div>
@@ -478,12 +479,34 @@
     setTimeout(function () { t.style.opacity = "0"; setTimeout(function () { t.remove(); }, 500); }, err ? 8000 : 3500);
   }
   function markSys(t) { g("sysbtn").classList.toggle("on", !!t); g("sysbtn").textContent = t ? "System prompt ●" : "System prompt…"; }
-  async function loadSys() { try { var s = await api("GET", "/web/settings"); g("systxt").value = s.system_prompt || ""; markSys(s.system_prompt); } catch (e) { toast("settings: " + e.message, true); } }
-  function openSys() { g("sysmodal").classList.add("show"); loadSys().then(function () { g("systxt").focus(); }); }
-  function closeSys() { g("sysmodal").classList.remove("show"); }
+  // The dialog edits only what it loaded: Save stays off until the stored
+  // prompt has come back (a failed load must not save "" over it), and a
+  // load or save that finishes after the dialog was closed or reopened
+  // (sysSeq moved on) touches nothing.
+  var sysSeq = 0;
+  function sysLock(on) { g("systxt").disabled = on; g("syssave").disabled = on; g("sysclear").disabled = on; }
+  async function markSysOnly() { try { var s = await api("GET", "/web/settings"); markSys(s.system_prompt); } catch (ignored) {} }
+  async function openSys() {
+    var my = ++sysSeq;
+    g("sysmodal").classList.add("show"); g("syserr").style.display = "none";
+    g("systxt").value = ""; sysLock(true);
+    try {
+      var s = await api("GET", "/web/settings");
+      if (my !== sysSeq) return;
+      g("systxt").value = s.system_prompt || ""; markSys(s.system_prompt); sysLock(false); g("systxt").focus();
+    } catch (e) {
+      if (my !== sysSeq) return;
+      g("syserr").textContent = "Could not load your system prompt (" + e.message + "). Close and try again."; g("syserr").style.display = "block";
+    }
+  }
+  function closeSys() { if (g("sysmodal").classList.contains("show")) sysSeq++; g("sysmodal").classList.remove("show"); }
   async function saveSys() {
-    try { var s = await api("POST", "/web/settings", { system_prompt: g("systxt").value }); markSys(s.system_prompt); toast(s.system_prompt ? "system prompt saved" : "system prompt cleared"); closeSys(); }
-    catch (e) { toast("could not save: " + e.message, true); }
+    var my = sysSeq; sysLock(true);
+    try {
+      var s = await api("POST", "/web/settings", { system_prompt: g("systxt").value });
+      markSys(s.system_prompt); toast(s.system_prompt ? "system prompt saved" : "system prompt cleared");
+      if (my === sysSeq) closeSys();
+    } catch (e) { toast("could not save: " + e.message, true); if (my === sysSeq) sysLock(false); }
   }
   function saveOpts() { localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value); }
   document.addEventListener("keydown", function (e) {
@@ -498,7 +521,7 @@
     if (localStorage.getItem("nl_maxtok")) g("maxtok").value = localStorage.getItem("nl_maxtok");
     try {
       await api("GET", "/web/session");
-      loadSys();
+      markSysOnly();
       await loadModels();
       await loadConvs();
       pollLog(); pollPull();

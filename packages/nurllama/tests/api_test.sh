@@ -98,6 +98,8 @@ ts_case "a reply that opens <think> itself, after whitespace" '["R","r1"]
 ts_case "the answer starts at its first visible byte past </think>" '["R","r"]
 ["C","B"]
 ["END",true,"r","B",false]' 1 "" "r</think>" "$NLc" "${NLc}B"
+ts_case "a stop that starts with the blank lines after </think> still stops" '["R","r"]
+["END",true,"r","",true]' 1 "${NLc}${NLc}END" "r</think>" "${NLc}${NLc}EN" "D more"
 ts_case "a plain reply's leading blank lines are not its answer" '["C","Hi"]
 ["END",false,"","Hi",false]' 0 "" "$NLc$NLc" "Hi"
 
@@ -198,6 +200,18 @@ tp_case "a reply cut inside its call still parses" '{"content":"","calls":[["f",
 multi
 line'
 tp_case "no call: all content" '{"content":"just text","calls":[]}' 'just text'
+tp_case "JSON: a quoted </tool_call> does not end the call" '{"content":"","calls":[["f","{\"s\":\"a </tool_call> b\"}"]]}' '<tool_call>
+{"name": "f", "arguments": {"s": "a </tool_call> b"}}
+</tool_call>'
+tp_case "JSON: quoted <function= text stays JSON" '{"content":"","calls":[["f","{\"s\":\"<function=x>\"}"]]}' '<tool_call>
+{"name": "f", "arguments": {"s": "<function=x>"}}
+</tool_call>'
+tp_case "JSON: blank arguments are {}" '{"content":"","calls":[["g","{}"]]}' '<tool_call>
+{"name": "g", "arguments": ""}
+</tool_call>'
+tp_case "JSON: arguments that are not an object are no call" '{"content":"<tool_call>\n{\"name\": \"g\", \"arguments\": [1]}\n</tool_call>","calls":[]}' '<tool_call>
+{"name": "g", "arguments": [1]}
+</tool_call>'
 ts_case "a plain reply is all answer" '["C","Hello"]
 ["C"," world"]
 ["END",false,"","Hello world",false]' 0 "" "Hello" " world"

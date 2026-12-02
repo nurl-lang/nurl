@@ -579,9 +579,8 @@ $ `deps/hub/src/hub.nu`
 // each given an id, only the first when parallel calls are off.
 @ __api_reply_tools GenReq rq String answer → ToolParse {
     ? . rq tools_on {} { ^ @ ToolParse { ( string_clone answer ) ( vec_new [ToolCall] ) } }
-    : String txt ( string_from ( string_data . rq prefill ) )
-    ( string_push_str txt ( string_data answer ) )
-    : ~ ToolParse tp ( chat_parse_tools txt . rq tools )
+    // (the answer already starts with a forced call's prefill: `full` does)
+    : ~ ToolParse tp ( chat_parse_tools answer . rq tools )
     : ~ ( Vec ToolCall ) out ( vec_new [ToolCall] )
     : ~ i k 0
     ~ < k ( vec_len [ToolCall] . tp calls ) {
@@ -777,8 +776,15 @@ $ `deps/hub/src/hub.nu`
 // the answer (never in the reasoning) has ended it — cut off at the stop.
 @ _api_take inout String full s piece b split b open ( Vec String ) stops → b {
     ( string_push_str full piece )
-    : i ans . ( __api_think_split full split open ) cs
-    ? < ans 0 { ^ F } {}
+    // stops are matched from the answer's raw start — right past `</think>`,
+    // white space included — never in the reasoning
+    : ThinkSplit ts ( __api_think_split full split open )
+    ? . ts undecided { ^ F } {}
+    : ~ i ans 0
+    ? . ts has {
+        ? == . ts re ( string_len full ) { ^ F } {}
+        = ans + . ts re 8
+    } {}
     : i cut ( __api_stop_at full ans stops )
     ? < cut 0 { ^ F } {}
     = full ( string_substr full 0 cut )
@@ -821,7 +827,10 @@ $ `deps/hub/src/hub.nu`
     : i cs ? . ts undecided 0 . ts cs
     ? >= cs 0 {
         ? < csent 0 { = csent cs } {}
-        : i cup ? last n - n ( __api_hold full csent stops )
+        // (a stop may begin in the white space before the visible answer:
+        // its prefixes are looked for from the answer's raw start)
+        : i raw ? . ts has + . ts re 8 0
+        : i cup ? last n - n ( __api_hold full ? < raw csent raw csent stops )
         ? > cup csent {
             = . r cfrom csent
             = . r cupto cup
@@ -943,14 +952,14 @@ $ `deps/hub/src/hub.nu`
 // The logprobs of the choice's tokens that end in (from, upto] — chat's
 // {content: […]} or the completions API's {tokens, token_logprobs,
 // top_logprobs, text_offset}.
-@ __oai_lp Tok t b chat ( Vec LpTok ) lps ( Vec i ) tends i from i upto → Json {
+@ __oai_lp Tok t b chat ( Vec LpTok ) lps ( Vec i ) tends i k0 i from i upto → Json {
     : Json o ( json_obj_new )
     : Json content ( json_arr_new )
     : Json toks ( json_arr_new )
     : Json tlps ( json_arr_new )
     : Json tops ( json_arr_new )
     : Json offs ( json_arr_new )
-    : ~ i k 0
+    : ~ i k k0
     ~ < k ( vec_len [LpTok] lps ) {
         : i e ( vec_at [i] tends k )
         ? & > e from <= e upto {
@@ -984,6 +993,15 @@ $ `deps/hub/src/hub.nu`
     ^ o
 }
 
+// Where a choice's content ends in `full`: at its first <tool_call> when
+// the reply called (the call is not content), else at the end.
+@ __api_content_end GenReq rq String full i a b called → i {
+    : i n ( string_len full )
+    ? | ! called < a 0 { ^ n } {}
+    : i tc ( nurl_str_find_from ( string_data full ) a `<tool_call>` )
+    ^ ? < tc 0 n tc
+}
+
 // A streamed chunk of logprobs alone (an empty delta / text).
 @ __oai_lp_chunk GenReq rq Json lp → String {
     : b chat == . rq proto API_OAI_CHAT
@@ -998,6 +1016,20 @@ $ `deps/hub/src/hub.nu`
     : b _7 ( json_obj_set j `choices` arr )
     ? . rq usage { : b _8 ( json_obj_set j `usage` ( json_null ) ) } {}
     ^ ( __oai_event j )
+}
+
+// The content a reply that called keeps past its calls — the parse's
+// content beyond the text before the first <tool_call>, which a stream has
+// already sent.
+@ __api_after_calls GenReq rq String full → String {
+    : String ans . ( _api_parts full . rq split . rq think_open ) answer
+    : ToolParse tp ( __api_reply_tools rq ans )
+    : i first ( nurl_str_find ( string_data ans ) `<tool_call>` )
+    ? < first 0 { ^ ( string_new ) } {}
+    : i sent ( string_len ( string_trim_end ( string_substr ans 0 first ) ) )
+    : i n ( string_len . tp content )
+    ? <= n sent { ^ ( string_new ) } {}
+    ^ ( string_substr . tp content sent - n sent )
 }
 
 // Where a reply's answer starts in `full` (the reasoning before it is not
@@ -1092,7 +1124,8 @@ $ `deps/hub/src/hub.nu`
             }
             ? >= . rq ntop 0 {
                 : i a ( __api_answer_at rq . one full )
-                : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends ? < a 0 ( string_len . one full ) a ( string_len . one full ) ) )
+                : i ce ( __api_content_end rq . one full a called )
+                : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends 0 ? < a 0 ce a ce ) )
             } { : b _6b ( json_obj_set ch `logprobs` ( json_null ) ) }
             : b _7 ( json_obj_set ch `finish_reason` ( json_str_lit ? called `tool_calls` ( string_data . one finish ) ) )
             : b _8 ( json_arr_push arr ch )
@@ -1314,8 +1347,11 @@ $ `deps/hub/src/hub.nu`
                 ? & ! diffusion ( chat_stop_matches g_api_style ( string_data piece ) ) { = ended T } {
                     = produced + produced 1
                     // a stop sequence ends the answer (never the reasoning)
-                    ? ( _api_take full ( string_data piece ) . rq split . rq think_open . rq stops ) { = ended T } {}
-                    ? & want_lp ! diffusion {
+                    : b stopped ( _api_take full ( string_data piece ) . rq split . rq think_open . rq stops )
+                    ? stopped { = ended T } {}
+                    // (the token that completed a stop sequence carries text
+                    // past the cut: its record is left out)
+                    ? & & want_lp ! diffusion ! stopped {
                         ( vec_push [LpTok] lps ( lproc_lp_at . dc p - drawn 1 ) )
                         ( vec_push [i] tends ( string_len full ) )
                     } {}
@@ -1329,7 +1365,7 @@ $ `deps/hub/src/hub.nu`
                                 ~ & < hi ( vec_len [i] tends ) <= ( vec_at [i] tends hi ) csent { = hi + hi 1 }
                                 ? > hi lsent {
                                     : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
-                                    : Json lp ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ? < from a a from csent )
+                                    : Json lp ( __oai_lp t == . rq proto API_OAI_CHAT lps tends lsent ? < from a a from csent )
                                     ? ( __api_write_str c ( __oai_lp_chunk rq lp ) ) {} { = broken T }
                                     = lsent hi
                                 } {}
@@ -1363,11 +1399,18 @@ $ `deps/hub/src/hub.nu`
                 // came (and a <tool_call> that did not parse: its text is
                 // the answer's)
                 ? ( __api_flush c rq full T called rsent csent ) {} { ^ T }
+                // text after the calls (the stream held back all of it from
+                // the first <tool_call>): what the parse kept as content
+                ? called {
+                    : String extra ( __api_after_calls rq full )
+                    ? > ( string_len extra ) 0 { ? ( __api_write_str c ( __oai_chunk rq ( string_data ( __api_utf8 extra ) ) F `` F ) ) {} { ^ T } } {}
+                } {}
                 ? & want_lp < lsent ( vec_len [i] tends ) {
                     : i a ( __api_answer_at rq full )
                     : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
-                    : i lo ? < a 0 ( string_len full ) ? < from a a from
-                    : b _l ( __api_write_str c ( __oai_lp_chunk rq ( __oai_lp t == . rq proto API_OAI_CHAT lps tends lo ( string_len full ) ) ) )
+                    : i ce ( __api_content_end rq full a called )
+                    : i lo ? < a 0 ce ? < from a a from
+                    : b _l ( __api_write_str c ( __oai_lp_chunk rq ( __oai_lp t == . rq proto API_OAI_CHAT lps tends lsent lo ce ) ) )
                 } {}
                 ( __api_end_choice c rq ? called `tool_calls` finish0 calls )
             } {}
@@ -1446,6 +1489,14 @@ $ `deps/hub/src/hub.nu`
         }
         F → { ^ T }
     }
+}
+
+// A request's role as the templates know it: OpenAI's newer `developer`
+// is the system turn, the legacy `function` result a tool turn.
+@ _api_role_name String role → String {
+    ? ( nurl_str_eq ( string_data role ) `developer` ) { ^ ( string_from `system` ) } {}
+    ? ( nurl_str_eq ( string_data role ) `function` ) { ^ ( string_from `tool` ) } {}
+    ^ role
 }
 
 // An assistant message's tool_calls (and the legacy function_call) into
@@ -1554,7 +1605,7 @@ $ `deps/hub/src/hub.nu`
             ? ( json_is_str c ) {
                 : s cs ( json_str_data c )
                 ? ( nurl_str_eq cs `none` ) { = tools ( json_arr_new ) ^ ( string_new ) } {}
-                ? ( nurl_str_eq cs `required` ) { = force ( string_from `required` ) } {
+                ? ( nurl_str_eq cs `required` ) { = force ( string_from ( chat_force_any ) ) } {
                     ? ( nurl_str_eq cs `auto` ) {} { ^ ( string_from `tool_choice must be "none", "auto", "required" or a function` ) }
                 }
             } {
@@ -1569,7 +1620,7 @@ $ `deps/hub/src/hub.nu`
     }
     ? > ( string_len force ) 0 {
         ? == 0 ( json_arr_len tools ) { ^ ( string_from `tool_choice asks for a call but no tools are given` ) } {}
-        ? ( nurl_str_eq ( string_data force ) `required` ) {} {
+        ? ( nurl_str_eq ( string_data force ) ( chat_force_any ) ) {} {
             // one function: the model is offered only it
             : ~ Json one ( json_arr_new )
             : ~ i k 0
@@ -1673,7 +1724,7 @@ $ `deps/hub/src/hub.nu`
     : b chat == . rq proto API_OAI_CHAT
     = . rq n ( __api_num_i j `n` 1 )
     ? | < . rq n 1 > . rq n 16 { ^ ( string_from `n must be between 1 and 16` ) } {}
-    ? > ( __api_num_i j `best_of` . rq n ) . rq n { ^ ( string_from `best_of other than n is not supported` ) } {}
+    ? != ( __api_num_i j `best_of` . rq n ) . rq n { ^ ( string_from `best_of other than n is not supported` ) } {}
     = . rq presence ( __api_num_f j `presence_penalty` 0.0 )
     = . rq frequency ( __api_num_f j `frequency_penalty` 0.0 )
     ? | | | < . rq presence -2.0 > . rq presence 2.0 < . rq frequency -2.0 > . rq frequency 2.0 {
@@ -1757,15 +1808,22 @@ $ `deps/hub/src/hub.nu`
     // count of alternatives (0-5)
     ?? ( json_obj_get j `logprobs` ) {
         T lv → {
-            ? ( json_is_bool lv ) {
-                ? ( json_bool_val lv ) { = . rq ntop ( __api_num_i j `top_logprobs` 0 ) } {}
+            ? chat {
+                ? ( json_is_bool lv ) {
+                    ? ( json_bool_val lv ) {
+                        = . rq ntop ( __api_num_i j `top_logprobs` 0 )
+                        ? | < . rq ntop 0 > . rq ntop 20 { ^ ( string_from `top_logprobs must be between 0 and 20` ) } {}
+                    } {}
+                } { ? ( json_is_null lv ) {} { ^ ( string_from `logprobs must be a boolean (with top_logprobs for the alternatives)` ) } }
             } {
-                ? ( json_is_null lv ) {} { = . rq ntop ( __api_num_i j `logprobs` 0 ) }
+                ? ( json_is_null lv ) {} {
+                    ?? ( json_num_as_i lv ) { T nv → { = . rq ntop nv } F → { = . rq ntop -1 } }
+                    ? | < . rq ntop 0 > . rq ntop 5 { ^ ( string_from `logprobs must be between 0 and 5` ) } {}
+                }
             }
         }
         F → {}
     }
-    ? > . rq ntop 20 { ^ ( string_from `top_logprobs must be between 0 and 20` ) } {}
     = . rq stream ( __api_bool j `stream` F )
     ?? ( json_obj_get j `stream_options` ) {
         T so → { = . rq usage ( __api_bool so `include_usage` F ) }
@@ -1789,10 +1847,7 @@ $ `deps/hub/src/hub.nu`
                     ?? ( json_arr_get arr k ) {
                         T mo → {
                             : ~ String role ( __api_str mo `role` `user` )
-                            // OpenAI's newer name for the system turn
-                            ? ( nurl_str_eq ( string_data role ) `developer` ) { = role ( string_from `system` ) } {}
-                            // (the legacy function-result turn is a tool turn)
-                            ? ( nurl_str_eq ( string_data role ) `function` ) { = role ( string_from `tool` ) } {}
+                            = role ( _api_role_name role )
                             : ~ String content ( string_new )
                             ? ( __oai_content mo content ) {} { ^ ( string_from `only text message content is supported` ) }
                             : ~ ChatMsg cm ( _api_chat_msg ( string_data role ) content mo `reasoning_content` )
@@ -1930,6 +1985,15 @@ $ `deps/hub/src/hub.nu`
     : String lerr ( __api_ensure ( string_data model ) )
     ? > ( string_len lerr ) 0 {
         ^ ( __api_error_chunked c proto 404 ( string_data lerr ) `model_not_found` )
+    } {}
+    // what the loaded model's decoder cannot honour is refused, not ignored
+    : Llm lm ( __api_llm )
+    : b adjusts | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0
+    ? & adjusts ( llm_is_diffusion lm ) {
+        ^ ( __api_error_chunked c proto 400 `a diffusion model takes no response_format, logprobs, logit_bias or penalties` `` )
+    } {}
+    ? & . rq json == 0 ( vec_len [i] ( llm_eog_ids lm ) ) {
+        ^ ( __api_error_chunked c proto 400 `this model has no end-of-generation token, so a JSON reply could not end: response_format is not available` `` )
     } {}
     ? oai {
         ? == proto API_OAI_CHAT {
@@ -2216,6 +2280,11 @@ $ `deps/hub/src/hub.nu`
     : ( Vec ChatMsg ) msgs ( __web_msgs guid history new_content )
     : String prompt ( chat_render g_api_style msgs )
     : ( Vec i ) ids ( tok_encode t ( string_data prompt ) T )
+    // (a long saved system prompt can outgrow the context: said, not
+    // answered with an empty reply)
+    ? >= ( vec_len [i] ids ) ( llm_n_ctx m ) {
+        ^ @ !String String { F ( string_from `the conversation (with your system prompt) is longer than the model's context — shorten or clear the system prompt, or start a new chat` ) }
+    } {}
     : String reply ( __web_gen_reply m ids 512 0.0 42 )
     // the conversation keeps the answer; a reasoning model's reasoning is
     // cut off as the APIs cut it (__api_think_split)
@@ -2243,11 +2312,22 @@ $ `deps/hub/src/hub.nu`
     ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
     : HttpResponse resp ( response_new 200 )
     : String guid ( __web_guid req resp )
-    : Json o ( json_obj_new )
-    : b _1 ( json_obj_set o `system_prompt` ( json_str_lit ( string_data ( hist_get_system ( string_data guid ) ) ) ) )
-    : String txt ( json_stringify o )
-    : HttpResponse r ( __web_json resp ( string_data txt ) )
-    ^ r
+    ^ ( __web_settings_reply resp guid )
+}
+
+// { system_prompt } as stored — or a 500 when it cannot be read (the page
+// must not take that for an empty prompt).
+@ __web_settings_reply HttpResponse resp String guid → HttpResponse {
+    ?? ( hist_read_system ( string_data guid ) ) {
+        T sp → {
+            : Json o ( json_obj_new )
+            : b _1 ( json_obj_set o `system_prompt` ( json_str_lit ( string_data sp ) ) )
+            : String txt ( json_stringify o )
+            : HttpResponse r ( __web_json resp ( string_data txt ) )
+            ^ r
+        }
+        F _ → { ^ ( response_text 500 `{"error":"could not read the settings"}\n` ) }
+    }
 }
 
 // POST /web/settings { system_prompt } — set them ("" clears the prompt).
@@ -2266,19 +2346,22 @@ $ `deps/hub/src/hub.nu`
                 T v → {
                     ? ( json_is_str v ) {} { ^ ( response_text 400 `{"error":"system_prompt must be a string"}\n` ) }
                     ? > ( nurl_str_len ( json_str_data v ) ) 65536 { ^ ( response_text 400 `{"error":"system_prompt is longer than 64 KiB"}\n` ) } {}
-                    ? ( hist_set_system ( string_data guid ) ( string_data ( string_trim ( string_from ( json_str_data v ) ) ) ) ) {} {
+                    : String saved ( string_trim ( string_from ( json_str_data v ) ) )
+                    ? ( hist_set_system ( string_data guid ) ( string_data saved ) ) {} {
                         ^ ( response_text 500 `{"error":"could not store the settings"}\n` )
                     }
+                    // (what was stored, not a read-back that might fail)
+                    : Json o ( json_obj_new )
+                    : b _1 ( json_obj_set o `system_prompt` ( json_str_lit ( string_data saved ) ) )
+                    : String txt ( json_stringify o )
+                    : HttpResponse r ( __web_json resp ( string_data txt ) )
+                    ^ r
                 }
                 F → {}
             }
         }
     }
-    : Json o ( json_obj_new )
-    : b _1 ( json_obj_set o `system_prompt` ( json_str_lit ( string_data ( hist_get_system ( string_data guid ) ) ) ) )
-    : String txt ( json_stringify o )
-    : HttpResponse r ( __web_json resp ( string_data txt ) )
-    ^ r
+    ^ ( __web_settings_reply resp guid )
 }
 
 // A web chat's messages: the client's system prompt (when it set one), the

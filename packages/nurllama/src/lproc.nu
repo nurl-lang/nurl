@@ -133,14 +133,88 @@ $ `jsongram.nu`
     ^ @ LpTok { . x id . x lp ( vec_clone [i] . x top_id ) ( vec_clone [f] . x top_lp ) }
 }
 
-// Whether token `id` may be drawn under the JSON mask.
-@ __lp_json_ok LProc p Tok t i id → b {
+// Every token's bytes, decoded once per vocabulary (a byte-level piece's
+// decode is ~12 µs: 3 s for a 248k vocabulary, too slow to repeat for every
+// token a mask has to weigh). Kept for the vocabulary last used — the key
+// is its size and a few pieces — taken out and put back around a use.
+: LpVocab {
+    String key
+    ( Vec ( Vec u ) ) bytes
+}
+
+@ __lp_vocab0 → ( Locked LpVocab ) { ^ ( locked_new [LpVocab] @ LpVocab { ( string_new ) ( vec_new [( Vec u )] ) } ) }
+
+: ( Locked LpVocab ) g_lp_vocab ( __lp_vocab0 )
+
+@ __lp_vocab_key Tok t i n → String {
+    : ~ String key ( string_new )
+    ( string_push_int key n )
+    : ~ i k 1
+    ~ < k n {
+        ( string_push_char key 124 )
+        ( string_push_str key ( tok_piece_str t k ) )
+        = k * k 7
+    }
+    ( string_push_char key 124 )
+    ( string_push_str key ( tok_piece_str t - n 1 ) )
+    ^ key
+}
+
+@ __lp_vocab_take Tok t i n → LpVocab {
+    : ~ LpVocab v ( locked_take [LpVocab] g_lp_vocab )
+    : String key ( __lp_vocab_key t n )
+    ? ( nurl_str_eq ( string_data key ) ( string_data . v key ) ) { ^ v } {}
+    : ~ ( Vec ( Vec u ) ) all ( vec_with_cap [( Vec u )] n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [( Vec u )] all ( tok_piece t k ) ) = k + k 1 }
+    ^ @ LpVocab { key all }
+}
+
+// Whether a token with bytes `bs` may be drawn under the JSON mask: while
+// reasoning (gated) anything may, but the bytes after a `</think>` it
+// completes must already be JSON.
+@ __lp_ok_bytes LProc p i id ( Vec u ) bs → b {
+    ? . p gate {
+        ? ( __lp_is_eog p id ) { ^ T } {}
+        : ~ String tail ( string_clone . p tail )
+        : ~ ( Vec u ) rest ( vec_new [u] )
+        : ~ b closed F
+        : ~ i q 0
+        ~ < q ( vec_len [u] bs ) {
+            : u c ( vec_at [u] bs q )
+            ? closed { ( vec_push [u] rest c ) } {
+                ( string_push_char tail # i c )
+                ? ( string_ends_with tail `</think>` ) { = closed T } {}
+            }
+            = q + q 1
+        }
+        ? closed {} { ^ T }
+        ^ ( jg_accepts . p g rest )
+    } {}
     ? ( __lp_is_eog p id ) { ^ ( jg_complete . p g ) } {}
     ? ( jg_complete . p g ) { ^ F } {}
-    : ( Vec u ) bs ( tok_piece t id )
     ? == 0 ( vec_len [u] bs ) { ^ F } {}
     ^ ( jg_accepts . p g bs )
 }
+
+// Mask every token at or above `cut` that may not be drawn; T when one may.
+@ __lp_mask_from inout LProc p Tok t inout ( Vec f ) lg f cut → b {
+    : i n ( vec_len [f] lg )
+    : ~ LpVocab vv ( __lp_vocab_take t n )
+    : ~ b any F
+    : ~ i k 0
+    ~ < k n {
+        ? >= ( vec_at [f] lg k ) cut {
+            ? ( __lp_ok_bytes p k ( vec_at [( Vec u )] . vv bytes k ) ) { = any T } { : b _0 ( vec_set [f] lg k -1.0e30 ) }
+        } {}
+        = k + k 1
+    }
+    ( locked_restore [LpVocab] g_lp_vocab vv )
+    ^ any
+}
+
+// The same for one token, its bytes decoded on the spot.
+@ __lp_ok LProc p Tok t i id → b { ^ ( __lp_ok_bytes p id ( tok_piece t id ) ) }
 
 // The token after `row`'s logits, the request's adjustments applied; the
 // state moves on with it.
@@ -162,43 +236,54 @@ $ `jsongram.nu`
     }
     : Tok t ( llm_tok m )
     : ~ i pick 0
-    ? & . p json ! . p gate {
+    ? . p json {
         ? == 0 ( vec_len [i] . p eog ) { = . p eog ( llm_eog_ids m ) } {}
-        ? ( jg_complete . p g ) {
-            // the value is whole: the turn ends now, on its likeliest end
-            = pick ( vec_at [i] . p eog 0 )
-            = k 1
-            ~ < k ( vec_len [i] . p eog ) {
-                : i e ( vec_at [i] . p eog k )
-                ? > ( vec_at [f] lg e ) ( vec_at [f] lg pick ) { = pick e } {}
-                = k + k 1
-            }
-        } {
+    } {}
+    // (a model with no end-of-generation id gets no JSON mask: the server
+    // refuses response_format for it; nothing here may index an empty list)
+    : b masked & . p json > ( vec_len [i] . p eog ) 0
+    ? & & masked ! . p gate ( jg_complete . p g ) {
+        // the value is whole: the turn ends now, on its likeliest end
+        = pick ( vec_at [i] . p eog 0 )
+        = k 1
+        ~ < k ( vec_len [i] . p eog ) {
+            : i e ( vec_at [i] . p eog k )
+            ? > ( vec_at [f] lg e ) ( vec_at [f] lg pick ) { = pick e } {}
+            = k + k 1
+        }
+    } {
+        ? masked {
+            // The mask comes before the filters (top-k keeps the k best
+            // VALID tokens, top-p walks valid mass) and before logprobs are
+            // normalised: every token within reach of the draw — 30 nats of
+            // the best at its temperature, the rest weighs under 1e-13 — is
+            // checked first. A plain draw needs no such pass: rejection
+            // from the unfiltered distribution is already exact.
+            : b exact | | & > topk 0 < topk n & > topp 0.0 < topp 1.0 >= . p ntop 0
+            ? & exact ! . p gate {
+                : f mx ( vec_at [f] lg ( sample_argmax lg ) )
+                // (the draw scales by its temperature; logprobs do not)
+                : f cut - mx * 30.0 ? & > temp 0.0 < . p ntop 0 temp 1.0
+                : b _w ( __lp_mask_from p t lg cut )
+            } {}
             : ~ b got F
             : ~ i tries 0
             ~ & ! got < tries LP_TRIES {
                 = pick ( sample_logits lg rng temp topk topp )
-                ? ( __lp_json_ok p t pick ) { = got T } { : b _3 ( vec_set [f] lg pick -1.0e30 ) }
+                ? ( __lp_ok p t pick ) { = got T } { : b _3 ( vec_set [f] lg pick -1.0e30 ) }
                 = tries + tries 1
             }
             ? got {} {
                 // the likeliest tokens are not JSON here: every token is
                 // weighed once, the refused ones taken out
-                : ~ b any F
-                = k 0
-                ~ < k n {
-                    ? > ( vec_at [f] lg k ) -1.0e29 {
-                        ? ( __lp_json_ok p t k ) { = any T } { : b _4 ( vec_set [f] lg k -1.0e30 ) }
-                    } {}
-                    = k + k 1
-                }
+                : b any ( __lp_mask_from p t lg -1.0e29 )
                 ? any { = pick ( sample_logits lg rng temp topk topp ) } {
                     // (nothing can continue: end the turn)
                     = pick ( vec_at [i] . p eog 0 )
                 }
             }
-        }
-    } { = pick ( sample_logits lg rng temp topk topp ) }
+        } { = pick ( sample_logits lg rng temp topk topp ) }
+    }
     ? >= . p ntop 0 { ( vec_push [LpTok] . p lps ( __lp_record p lg pick ) ) } {}
     // the state moves on
     ? | != . p presence 0.0 != . p frequency 0.0 {

@@ -39,12 +39,13 @@ $ `stdlib/core/vec.nu`
     b key  // the string is an object's key
     b obj_only
     i ws  // white space in a row
+    b begun  // a byte of the value has been read (no white space before it)
 }
 
-@ jg_new b obj_only → JG { ^ @ JG { ( vec_new [i] ) JG_VALUE 0 0 0 F 0 F obj_only 0 } }
+@ jg_new b obj_only → JG { ^ @ JG { ( vec_new [i] ) JG_VALUE 0 0 0 F 0 F obj_only 0 F } }
 
 @ __jg_clone JG g → JG {
-    ^ @ JG { ( vec_clone [i] . g st ) . g mode . g num . g lit . g lpos . g esc . g hex . g key . g obj_only . g ws }
+    ^ @ JG { ( vec_clone [i] . g st ) . g mode . g num . g lit . g lpos . g esc . g hex . g key . g obj_only . g ws . g begun }
 }
 
 @ __jg_is_ws i c → b { ^ | | | == c 32 == c 10 == c 13 == c 9 }
@@ -135,12 +136,15 @@ $ `stdlib/core/vec.nu`
         ? == . g lpos ( __jg_lit_len . g lit ) { ( __jg_value_done g ) } {}
         ^ T
     } {}
-    // between tokens
+    // between tokens (none before the value: a constrained model that would
+    // rather write prose otherwise pads the start)
     ? ( __jg_is_ws c ) {
+        ? . g begun {} { ^ F }
         = . g ws + . g ws 1
         ^ <= . g ws JG_WS_MAX
     } {}
     = . g ws 0
+    = . g begun T
     ? == m JG_VALUE { ^ ( __jg_start_value g c ) } {}
     ? == m JG_ARR0 {
         ? == c 93 {

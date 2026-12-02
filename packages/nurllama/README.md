@@ -173,7 +173,9 @@ data: [DONE]
   the moment the value is whole.
 * `logprobs` + `top_logprobs` (0–20; the completions API's `logprobs`
   0–5, as `tokens` / `token_logprobs` / `top_logprobs` / `text_offset`),
-  streamed with the tokens they cover; `n` (1–16) choices; `presence_penalty`,
+  streamed with the tokens they cover (a token that completes a stop
+  sequence, or belongs to a tool call, is not content and has no entry);
+  `n` (1–16) choices; `presence_penalty`,
   `frequency_penalty` (−2…2) and `logit_bias` (token id → −100…100).
   These run under speculative decoding too: the drafts are verified
   against the adjusted distribution.

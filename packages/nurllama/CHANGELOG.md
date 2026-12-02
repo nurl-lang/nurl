@@ -14,13 +14,17 @@ All notable changes to the `nurllama` package.
   for other templates); the reply's `<tool_call>` blocks come back as
   `tool_calls` with `finish_reason: tool_calls`, streamed as one
   `delta.tool_calls` chunk with the call text held back from `content`.
-  A forced call (`required`, a named function) begins the reply with it.
+  A forced call (`required`, a named function) begins the reply with it —
+  unless the prompt leaves the model reasoning (it ends in `<think>`):
+  then the model is told to call, and the reply is not begun for it.
   `nurllama chat-template … BODY.json` renders tools too (`chatml-xml`
   selects the XML form), and `nurllama tool-parse TOOLS.json TEXT` runs the
   reply parser.
 - **`response_format` `json_object` / `json_schema`**: JSON-constrained
   generation (`src/jsongram.nu`, a byte-level JSON prefix automaton); the
-  schema is shown to the model, the grammar enforces JSON.
+  schema is shown to the model, the grammar enforces JSON. The mask applies
+  before top-k / top-p and before logprobs are normalised. Refused (400) on
+  a diffusion model and on a model with no end-of-generation token.
 - **`logprobs` / `top_logprobs`** (chat and completions, streamed too),
   **`n`** up to 16, **`presence_penalty`**, **`frequency_penalty`** and
   **`logit_bias`** — one logits processor (`src/lproc.nu`) the decoder
