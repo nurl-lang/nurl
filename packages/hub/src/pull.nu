@@ -301,8 +301,12 @@ $ `hf.nu`
     : ~ i pre ( __hub_size_or0 ( string_data part ) )
     ? & == pre 0 > ( nurl_str_len legacy ) 0 { = pre ( __hub_size_or0 legacy ) } {}
     // (a stream transfer drops a ranged staging file — holes, no prefix —
-    // so it counts nothing)
-    ? ( _hub_is_ranged size chunk ) {} { ^ ? ( file_exists ( string_data map ) ) 0 pre }
+    // and then resumes from the legacy partial, if there is one: that is
+    // what it has)
+    ? ( _hub_is_ranged size chunk ) {} {
+        ? ( file_exists ( string_data map ) ) { ^ ? > ( nurl_str_len legacy ) 0 ( __hub_size_or0 legacy ) 0 } {}
+        ^ pre
+    }
     ?? ( _hub_map_read ( string_data map ) size chunk ) {
         T done → {
             : ~ i have 0

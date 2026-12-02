@@ -157,7 +157,7 @@
   </div>
 <script>
   var NL = String.fromCharCode(10), BT = String.fromCharCode(96), FENCE = BT + BT + BT;
-  var cur = null, busy = false, ctl = null, models = [], current = "", logSeq = 0, unread = 0, pullTimer = null;
+  var cur = null, busy = false, loading = false, ctl = null, models = [], current = "", logSeq = 0, unread = 0, pullTimer = null;
 
   function g(id) { return document.getElementById(id); }
   function val(id) { return g(id).value.trim(); }
@@ -276,8 +276,8 @@
   function newChat() { if (busy) return; cur = null; g("chat").innerHTML = "<div id='empty'>Start a conversation.</div>"; loadConvs(); g("inp").focus(); }
   function onKey(e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendOrStop(); } }
   function grow() { var t = g("inp"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + "px"; }
-  function setBusy(b) { busy = b; var s = g("send"); s.textContent = b ? "Stop" : "Send"; s.className = b ? "stop" : ""; g("modelsel").disabled = b; }
-  function sendOrStop() { if (busy) { if (ctl) ctl.abort(); return; } send(); }
+  function setBusy(b) { busy = b; var s = g("send"); s.textContent = b ? "Stop" : "Send"; s.className = b ? "stop" : ""; g("modelsel").disabled = b; document.querySelectorAll(".usebtn").forEach(function (u) { u.disabled = b; }); }
+  function sendOrStop() { if (busy) { if (ctl) ctl.abort(); return; } if (loading) return; send(); }
 
   async function send() {
     var text = val("inp"); if (!text) return;
@@ -355,11 +355,12 @@
     if (!v || v === current) return;
     if (busy) { toast("Wait for the reply to finish (or stop it) before switching models.", true); return; }
     var prev = current;
+    loading = true;
     status("busy", "loading " + base(v) + "…"); g("modelsel").disabled = true; g("send").disabled = true;
     if (g("log").classList.contains("hidden")) toast("Loading " + base(v) + " — follow it in the log");
     try { await api("POST", "/web/model", { model: v }); current = v; toast("Model ready: " + base(v)); await loadModels(); }
     catch (e) { toast("Could not load the model: " + e.message, true); current = prev; try { await loadModels(); } catch (e2) {} }
-    finally { g("modelsel").disabled = false; g("send").disabled = false; }
+    finally { loading = false; g("modelsel").disabled = false; g("send").disabled = false; }
   }
 
   // ── downloads ──
@@ -397,7 +398,7 @@
     else if (p.ok) {
       g("ptext").innerHTML = "";
       g("ptext").appendChild(document.createTextNode("Downloaded " + base(p.ref) + ". "));
-      var use = el("button", "btn primary", "Use this model"); use.disabled = busy; use.onclick = function () { if (busy) return; closeDl(); pickModel(p.path); };
+      var use = el("button", "btn primary usebtn", "Use this model"); use.disabled = busy; use.onclick = function () { if (busy) return; closeDl(); pickModel(p.path); };
       g("ptext").appendChild(use);
       loadModels();
     } else if (p.error) { g("ptext").innerHTML = "<span class='errtxt'>" + esc(p.error) + "</span>"; }

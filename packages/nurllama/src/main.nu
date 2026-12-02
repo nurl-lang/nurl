@@ -1154,6 +1154,14 @@ $ `stdlib/core/slice.nu`
         ? > ( string_len bres ) 0 {} { ^ 1 }
         ?? ( llm_open ( string_data bres ) bwant ) {
             T m → {
+                // (the context the device gave must hold the prompt and the
+                // decode: --ctx max can come back smaller)
+                ? < ( llm_n_ctx m ) + npp ntg {
+                    : String ce ( string_from `bench: the context holds ` )
+                    ( string_push_int ce ( llm_n_ctx m ) ) ( string_push_str ce ` positions; pp + tg needs ` ) ( string_push_int ce + npp ntg )
+                    ( nurl_eprintln ( string_data ce ) )
+                    ^ 1
+                } {}
                 : ( Vec i ) bids ( vec_new [i] )
                 : ~ i k 0
                 ~ < k npp { ( vec_push [i] bids + 1000 % * k 7919 20000 ) = k + k 1 }
