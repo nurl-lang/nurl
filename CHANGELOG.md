@@ -90,7 +90,7 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   Bundles are unchanged: Drops.lean does not import the new module. `lake build` gains one module, which Lean checks in 2.2 s at a 493 MB peak.
 - **formal D: a call's frame** (AGORA-1100, step 2c-iii, first part; new formal/D/CallFrame.lean). A2 runs a call inline, with its body inside `.frozen z …`.
   - A2's `preserve` proves that a typed step keeps every slot of the list it lends out (`A2.Frz`), but `A2.preservation` drops that fact. It is now kept (`D.Tie.preservation_frz`) and composed over a run without the sweep (`A2.Steps0`, `D.Tie.steps0_frz`). Runs with the sweep and settling are not covered yet.
-  - A frozen body `.frozen z s` is typed with the frame list `F ++ z'`, where `z'` is the part of `z` the derivation lends. For a call, `A2.Call` builds that typing with `z' = zN`. Applied to it, `steps0_frz` keeps every slot of `z'` over the body's run.
+  - A frozen body `.frozen z io s` (`io`, the `inout` arguments, is added by the entry below) is typed with the frame list `F ++ z'`, where `z'` is the part of `z` the derivation lends. For a call, `A2.Call` builds that typing with `z' = zN`. Applied to it, `steps0_frz` keeps every slot of `z'` over the body's run.
   - The rest of a call's effect on its caller is what the composition still to come adds: `sink` and `inout` arguments, roots that closures or views may change, and the result.
   - No axiom beyond Lean's standard three, and no `sorry`. Lean checks the module in 0.4 s.
 
