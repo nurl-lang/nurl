@@ -78,7 +78,7 @@ Codegen is not yet independent of the walk. Over the 2,037 tracked files that co
 | walk | engine | count | reading |
 |---|---|---|---|
 | owned, answered per call | owned | 20,577 | the walk answers per call for every option or result that may own (`__is_hown_ty`); a callee that always hands back its own value answers 1 each time - the engine's static answer is the same code with the flag folded |
-| lent | owned | 3,076 | **to settle before the engine answers**: handed the engine's answer, the caller would release what the callee lent (functions that hand back a global's or a shared table's value: `__nt`, `__sha256_k_shared`, …) |
+| lent | owned | 3,076 → 35 | functions that hand back a global's or a shared table's value (`__nt`, `__sha256_k_shared`, …): `eng_derive` now says lent where the walk does and no parameter is lent (a static lend); 35 left to settle |
 | lent, per call | lent | 2,364 | `vec_get` and its kind: the engine has no per-call answer for an option of a lend - needs `SM_MIXED`'s meaning extended |
 | owned | lent | 1,144 | `string_data`, `string_from_vec`: a view type the walk does not count as lent - the engine is stricter |
 | owned, per call | lent | 448 | |

@@ -25113,7 +25113,12 @@ unsafe @ eng_byte s w i k → i {
     }
     : i r ( sx_new )
     ( sm_put r SM_STATE 3 )
-    ( sm_put r SM_RES ? ret_scalar RES_NONE ? != 0 ( wv_len lends ) RES_LENT RES_OWN )
+    // (…and lent where the walk's answer says the caller does not own the
+    // result though it lends no parameter: a view of a global or of a table
+    // published once - `__sha256_k_shared`, `__nt` - which codegen compiles
+    // its callers not to release (`@.__nurl_retown` false); AGORA-877)
+    : b static_lend & & & ! ret_scalar == 0 ( wv_len lends ) ! ret_view ( __callee_lent g_root_syms f ? == 0 ( nurl_str_len tmpl ) f tmpl )
+    ( sm_put r SM_RES ? ret_scalar RES_NONE ? | != 0 ( wv_len lends ) static_lend RES_LENT RES_OWN )
     : i at ( wv_len g_sm_w )
     ( wv_push g_sm_w n )
     = k 0
