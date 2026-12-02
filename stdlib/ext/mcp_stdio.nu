@@ -290,8 +290,8 @@ $ `stdlib/core/vec.nu`
     // has seen it (the Python SDK does).
     ?? r {
         T resp → {
-            ? ( mcp_stdio_response_is_error resp ) {} {
-                ? < ( mcp_stdio_notify c `notifications/initialized` @ ?Json { F } ) 0 {
+            ? ( json_obj_has resp `error` ) {} {
+                ? < ( proc_write_line . c child `{"jsonrpc":"2.0","method":"notifications/initialized"}` ) 0 {
                     ^ @ !Json McpStdioErr { F @ McpStdioErr { McpStdioIo } }
                 } {}
             }
