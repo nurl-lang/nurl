@@ -985,8 +985,10 @@ rsbad() {  # rsbad <name> <awk program on drop__M's lines>
   esac
 }
 rsbad drop_glue_that_may_panic_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } print'
-rsbad drop_glue_handing_an_element_dropper_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) sub(/ptr null/, "ptr @__jdrop_M"); print'
-rsbad an_element_dropper_behind_a_comment_that_reads_null 'if ($0 ~ /call void @nurl_vec_drop\(/) { sub(/ptr null/, "ptr @__jdrop_M"); $0 = $0 " ; , ptr null, " } print'
+# (the element dropper a function that may panic: a Vec drop with a direct
+# element function is that function's call, read to the fixpoint)
+rsbad drop_glue_handing_an_element_dropper_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) sub(/ptr null/, "ptr @__nurl_fn.__rc_taken_panic__fp4"); print'
+rsbad an_element_dropper_behind_a_comment_that_reads_null 'if ($0 ~ /call void @nurl_vec_drop\(/) { sub(/ptr null/, "ptr @__nurl_fn.__rc_taken_panic__fp4"); $0 = $0 " ; , ptr null, " } print'
 # (the helper reaching the glue through the drop-if wrapper, the glue made to
 # panic: the wrapper is no exemption, review of github#2534)
 awk '/^define void @__nurl_fn.drop__M\(/{a=1} /^define linkonce_odr void @__nurl_rawdrop\.[0-9]+\(/{b=1} { if (a && $0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } if (b && $0 ~ /call void @__nurl_fn.drop__M\(/) { print "  call void @__dropif_M(i1 true, ptr %p)"; next } print } /^}/ { a = 0; b = 0 }' "$TMP/rs.ll" > "$TMP/rs_viadropif.ll"

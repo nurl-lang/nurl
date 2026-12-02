@@ -30,7 +30,7 @@ $ `tv_core.nu`
     // (`nurl_vec_clone` with no element cloner: it allocates and copies;
     // an allocation that fails aborts the process, `nurl__oom`, and nothing
     // unwinds: AGORA-1109)
-    ? & | ( nc_is . pc callee `@nurl_vec_drop` ) ( nc_is . pc callee `@nurl_vec_clone` ) >= na 2 {
+    ? & | | ( nc_is . pc callee `@nurl_vec_drop` ) ( nc_is . pc callee `@nurl_vec_drop_dtor` ) ( nc_is . pc callee `@nurl_vec_clone` ) >= na 2 {
         : String a1 ( string_trim ( vec_at [String] . pc raw_args 1 ) )
         ^ ( string_ends_with a1 ` null` )
     } {}

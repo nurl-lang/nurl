@@ -867,15 +867,17 @@ $ `llvm_ir.nu`
                         // allocates and copies, and an allocation that fails
                         // ends the process, `nurl__oom`'s abort, with no
                         // unwinding: AGORA-1109)
-                        : b vd_plain & | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_clone` ) vd_arg
+                        : b vd_plain & | | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_drop_dtor` ) ( nc_is cn `nurl_vec_clone` ) vd_arg
                         : b np_rt & ( ll_at t q `@` ) ( __tv_nopanic_callee_w t q e )
-                        // (with a direct element dropper or cloner, `@F`: the
+                        // (`nurl_vec_drop_dtor` is `nurl_vec_drop` with the same
+                        // arguments, runtime_core.c.) (With a direct element
+                        // dropper or cloner, `@F`: the
                         // runtime calls F on each element and nothing else
                         // that may panic, so the call is F's, read to the
                         // fixpoint like any callee: AGORA-1110 coverage, the
                         // drop of a Vec of Strings is no panic point)
                         : ~ String elf ( string_new )
-                        ? & & | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_clone` ) < c1 z == ( slice_byte t c1 ) 44 {
+                        ? & & | | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_drop_dtor` ) ( nc_is cn `nurl_vec_clone` ) < c1 z == ( slice_byte t c1 ) 44 {
                             : ~ i a2 -1
                             ? ( ll_at t c1 `, ptr @` ) { = a2 + c1 7 } { ? ( ll_at t c1 `, i8* @` ) { = a2 + c1 8 } {} }
                             ? >= a2 0 {
@@ -1655,26 +1657,44 @@ $ `llvm_ir.nu`
     // that cannot start a panic cannot either (a drop helper of a type whose
     // drop runs no panicking code, `__nurl_rawdrop.<n>`): known, to a
     // fixpoint, and not one that may panic
+    // (the greatest fixpoint: a helper may panic only where a call that may,
+    // or one not known, is reachable from it; a cycle of helpers, the drop
+    // glue of a recursive type, adds none. Each helper starts as one that
+    // cannot, and is marked as one that may as soon as one of its callees
+    // may: AGORA-1110 coverage, `__dropif_Json`)
     : ( Vec String ) hks ( map_keys [String i] hdep_ix )
+    : ( HashMap String i ) hbad ( map_new [String i] )
     : ~ b hchg T
     ~ hchg {
         = hchg F
         : ~ i hki 0
         ~ < hki ( vec_len [String] hks ) {
             : s hn ( string_data ( vec_at [String] hks hki ) )
-            ? ! ( ll_map_has . ctx known_fn hn ) {
+            ? & ! ( ll_map_has hbad hn ) ! ( ll_map_has . ctx known_fn hn ) {
                 : ( Vec String ) hc ( vec_at [( Vec String )] hdeps ( ll_map_get hdep_ix hn ) )
-                : ~ b all_np T
+                : ~ b may F
                 : ~ i hci 0
-                ~ & all_np < hci ( vec_len [String] hc ) {
+                ~ & ! may < hci ( vec_len [String] hc ) {
                     : s cn ( string_data ( vec_at [String] hc hci ) )
-                    ? | ( ll_map_has . ctx may_panic cn ) ! ( ll_map_has . ctx known_fn cn ) { = all_np F } {}
+                    ? ( ll_map_has . ctx may_panic cn ) { = may T } {
+                        ? ! ( ll_map_has . ctx known_fn cn ) {
+                            // (another helper: may only if marked so; anything
+                            // else not known: may)
+                            ? | ! ( ll_map_has hdep_ix cn ) ( ll_map_has hbad cn ) { = may T } {}
+                        } {}
+                    }
                     = hci + hci 1
                 }
-                ? all_np { ( ll_map_set . ctx known_fn hn 1 ) = hchg T } {}
+                ? may { ( ll_map_set hbad hn 1 ) = hchg T } {}
             } {}
             = hki + hki 1
         }
+    }
+    : ~ i hfi 0
+    ~ < hfi ( vec_len [String] hks ) {
+        : s hn ( string_data ( vec_at [String] hks hfi ) )
+        ? ! ( ll_map_has hbad hn ) { ( ll_map_set . ctx known_fn hn 1 ) } {}
+        = hfi + hfi 1
     }
     : ( Vec String ) work ( vec_new [String] )
     ? all_under {
