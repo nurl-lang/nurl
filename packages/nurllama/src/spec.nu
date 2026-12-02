@@ -105,9 +105,19 @@ $ `sample.nu`
     : i room - - ( llm_n_ctx m ) . d pos 1
     ? > kk room { = kk room } {}
     ? <= kk 0 {
-        ( llm_eval m . d nxt . d pos )
+        // (greedy: the argmax on the device — one id back, not a 248k-float
+        // logits row for the host to scan)
+        : ~ i t1 0
+        ? <= . d temp 0.0 {
+            : ( Vec i ) one1 ( vec_new [i] )
+            ( vec_push [i] one1 . d nxt )
+            ( llm_eval_argmax m one1 0 1 . d pos )
+            = t1 ( llm_win_id m 0 )
+        } {
+            ( llm_eval m . d nxt . d pos )
+            = t1 ( __dec_draw d 0 )
+        }
         = . d pos + . d pos 1
-        : i t1 ( __dec_draw d 0 )
         = . d nxt t1
         = . d steps + . d steps 1
         ( __dec_saw d t1 )

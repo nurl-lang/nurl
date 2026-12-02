@@ -1244,7 +1244,7 @@ if (gid < rows) {
 // g_lk_x8_max positions
 : ~ i g_lk_x8 1
 : ~ i g_lk_x8_max 8
-: ~ i g_lk_x8_min 2
+: ~ i g_lk_x8_min 1
 
 // flash attention's splits: this many warps over (position, kv head)
 // pairs (NURLLAMA_FA_WORK)
@@ -1277,6 +1277,10 @@ if (gid < rows) {
 }
 
 @ __lk_bt_r i nb → i { ^ ? > g_lk_bt_rows 0 g_lk_bt_rows ? == nb 1 1 ? == nb 2 2 4 }
+
+// The integer forms': one position takes two rows a block too (the x loads
+// shared; a row a block is 3 % slower there).
+@ __lk_bq_r i nb → i { ^ ? > g_lk_bt_rows 0 g_lk_bt_rows ? <= nb 2 2 4 }
 
 // ── batched word-wide matvecs (prefill chunks, verification) ────────
 //
@@ -1650,7 +1654,7 @@ int j = (int)((lane & 3) * 4);
 // registers holding them). `wq` declares wa, wb (unsigned) and fa, fb, mna,
 // mnb (float) for the row block at bp.
 @ __lk_bq i nb i blk i bs s pre s xa s xb s wld s wq b mins → String {
-    : i R ( __lk_bt_r nb )
+    : i R ( __lk_bq_r nb )
     : ~ String o ( string_from `SHARED_F(red4, ` )
     ( string_push_int o * * 4 nb R ) ( string_push_str o `);
 long long part = tid >> 5;
@@ -2009,7 +2013,7 @@ if (ok) { ST(g, e, v); }
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `batch` batch )
     : i nbt ? > batch 8 8 batch
     : i ngr / + batch - nbt 1 nbt
-    : i btr ( __lk_bt_r nbt )
+    : i btr ( __lk_bq_r nbt )
     : i wgb * / + rows - btr 1 btr ngr
     : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` `nl_bq_iq4_xs_` )
     ( string_push_int bn nbt ) ( string_push_str bn `r` ) ( string_push_int bn btr )

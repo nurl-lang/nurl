@@ -53,6 +53,11 @@ Requires gpukit 0.13.0.
   float batched forms take Q3_K, IQ4_NL and Q8_0 too. A 4-position step
   of the 27B: 37.0 → 27.8 ms (one position: 22.3 ms).
   `NURLLAMA_X8=0` restores the float forms.
+- One position decodes through the integer matvecs too (two rows a
+  block), and greedy decode takes its token from the device argmax — one
+  id back instead of a 248k-float logits row for the host to scan:
+  Qwen3.8-27B without MTP 44.2 → 45.8 tok/s (llama.cpp 47.9), with MTP
+  92.6.
 - A dense hybrid layer's residual adds ride in the RMSNorm that reads the
   sum next (`lk_add_rmsnorm`, int8 output included): two launches a layer
   fewer.

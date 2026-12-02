@@ -1894,12 +1894,11 @@ $ `stdlib/core/slice.nu`
     : i logit_rows ? . m bidir LM_CHUNK ? >= . m mtp_L 0 + LM_MTP_MAX 1 1
     = . m logitsd ( __lm_scratch m * logit_rows . m n_vocab )
     = . m logits_host ( gpu_host_alloc * * logit_rows . m n_vocab 4 )
-    ? | . m bidir >= . m mtp_L 0 {
-        = . m amid_d ( gk_buf_view_as ( __lm_scratch m * LM_CHUNK 2 ) 0 LM_CHUNK GK_I64 )
-        = . m amprob_d ( __lm_scratch m LM_CHUNK )
-        = . m amid_v ( vec_zeroed [i] LM_CHUNK )
-        = . m amprob_h ( gpu_host_alloc * LM_CHUNK 4 )
-    } {}
+    // (the device argmax buffers: every model's greedy decode uses them)
+    = . m amid_d ( gk_buf_view_as ( __lm_scratch m * LM_CHUNK 2 ) 0 LM_CHUNK GK_I64 )
+    = . m amprob_d ( __lm_scratch m LM_CHUNK )
+    = . m amid_v ( vec_zeroed [i] LM_CHUNK )
+    = . m amprob_h ( gpu_host_alloc * LM_CHUNK 4 )
     ? > . m n_expert 0 {
         = . m rlogitsd ( __lm_scratch m * LM_CHUNK . m n_expert )
         = . m router_host ( gpu_host_alloc * * LM_CHUNK . m n_expert 4 )
