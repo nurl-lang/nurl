@@ -94,9 +94,50 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   - The rest of a call's effect on its caller is what the composition still to come adds: `sink` and `inout` arguments, roots that closures or views may change, and the result.
   - No axiom beyond Lean's standard three, and no `sorry`. Lean checks the module in 0.4 s.
 
+- **formal D: a call's frame over the whole body run** (formal/D/CallFrame.lean). This extends 0.97.0's `D.Tie.steps0_frz`.
+  - **Runs with the sweep.** A run keeps every slot its frozen node lends, with the marking sweep and the reaps that settle each step included (`A2.Steps`, `D.Tie.settle_frz`, `D.Tie.steps_frz`).
+  - **The caller's D frame.** `FrameRel` reads the store only through its slots and the liveness of the addresses they own, which A2's invariant keeps (`HeapOK.alloc`). So a run that keeps the slots of `S ⊆ F` keeps the D frame related, unchanged (`D.Tie.frameRel_frame`, `D.Tie.steps_frameRel`). No lemma about where the callee allocates or frees is needed.
+  - **A slot changed in place.** Some slots a call changes but leaves owned: an `inout` argument, or a root a closure or view changes. Such a slot keeps its D block, which now stands for the new value's addresses, as long as the slot owns a value exactly when it did (`D.Tie.frameRel_reown`). An owning, live entry gives that (`D.Tie.owns_of_entry`).
+  - **What a finished run owns.** A typed run that ends owns a value at every binding its output context holds owning and live (`D.Tie.steps_owns_end`). The typing of `skip` only weakens its context (`D.Tie.skipT_live`).
+- **formal D: an `inout` argument owns a value when the call's body ends** (`D.Tie.frozen_io_owns`, formal/D/CallFrame.lean). It is read off the frozen node's typing, and is the premise `D.Tie.frameRel_reown` needs to keep an `inout` argument's D block through a call.
+- **formal D: a call's first step on the caller's D frame** (`D.Tie.letcall_frame`, `D.Tie.bindParams_frame`). The first step binds the parameters. Each `sink` argument's value moves to the callee's slot, and on the caller's D frame that is a `sink` and an `off` of the argument (`D.Tie.sinkOps`, through `tie_sink_jop`). The callee's slots are none of the caller's, and the result slot is bound owning nothing yet (`D.Tie.frameRel_set`). So the frame stays related.
+- **formal D: the caller's binding takes the call's result** (`D.Tie.frameRel_new_owner`, built on the new `D.Tie.frameRel_mk`). When a call's result moves to the caller's binding `x`, D's `new x` gives `x` a fresh block. The frame stays related as long as every other slot owns a value exactly when it did. `frameRel_mk` builds `FrameRel` from which slot owns which live block, with A2's heap invariant supplying the addresses.
+- **formal D: a step keeps a caller slot's ownership** (`D.Tie.Step.keepOwn`, new formal/D/OwnStep.lean, adapted from `A3.Step.keepSlot`; `D.Tie.BindParams.keepNoSink`, new formal/D/OwnFrame.lean). A step leaves a slot its statement does not name as it was. The one exception is when the slot owns a `Vec` changed in place through a borrow: then it still owns a value (`D.Tie.KO`). Either way, the step names the slot no more after. A closure call is asked to pass the slot only to `in` parameters (`D.Tie.CapY`). One that passes it `inout` opens a frozen node whose `io` records it. Composed over a run (`D.Tie.steps0_keepOwn`, with `D.Tie.KO.trans`), given an invariant that keeps every closure call from passing the slot `inout`, a run that never names the slot leaves it as it was or still owning a value. In any typed state whose next step ends a call's frozen node, that node's `inout` arguments own a value (`D.Tie.owns_at_frozen_end`, through `D.Tie.TypedAt.redex`: a statement's typing types its redex). Composing these phases over a run that enters such nodes, and the whole call, are still to come.
+
 ### Changed
 
 - **CI: the sanitizer corpus is a required check of main.** The three "ASan + UBSan + LSan corpus" shards ran in every merge-queue run but were no required check, so a red shard did not stop the group: shard 3 was red in five queue runs in a row (github#2464 to the v0.96.0 release PR) and each merged. A new job, "ASan + UBSan + LSan corpus", passes only when every shard did. It is skipped exactly when the shards are, as on a pull request's fast run, so a pull request without `ci:full` is not held. Over 87 queue runs this added 0 min at p50 and 2.5 min at most to a group, since FreeBSD finishes later.
+
+- **The ownership engine closes most of its gap to the borrow walk** (AGORA-877, AGORA-869). With the walk's refusals off, the engine accepted 71 of the hole probes the walk refuses; it accepts 19 now, and 3 of those fault under ASan. Each fix is a rule the walk already enforces, made in the engine and in the reference checker (`tools/ncore`), with a row in `formal/rules/t877-engine-parity.md`:
+  - a `~` loop that moves its elements out owns the container it walks (AGORA-1073);
+  - an `inout` parameter goes back to its caller whole (AGORA-929, AGORA-939), and a call through a closure value may unwind;
+  - a `sink` may not take a field that the struct's destructor reads;
+  - releasing an `Rc` or `Arc`, a result or an enum runs the destructors of its payloads;
+  - an `inout` parameter consumed whole leaves its caller's slot empty, as codegen does (it had been modelled as a copy). The same holds for a by-pointer capture a callee empties, and for a local's field taken through a binding that reads it;
+  - a parameter that codegen compiles as an inferred `sink` is consumed in the summary;
+  - a closure may not hand back a borrowed value that has no copy, and an unknown closure's result may view its arguments;
+  - a `dyn` value owns its box;
+  - a join binding that lends a local's field is copied in when it is handed outward;
+  - a view inside an option parameter is the caller's lend;
+  - an `inout` owned slice may not be given a slice it does not own;
+  - a `sink` parameter handed back whole is the caller's value, not a lend (a false refusal fixed);
+  - `arc_free_with`, `rc_free_with`, `arc_downgrade` and `rc_downgrade` have declared summaries, so the engine no longer refuses programs that use them correctly.
+
+  The default compile is unchanged: the walk still decides. The reference checker's false accepts over all probes fell from 44 to 24.
+- **The core IR drops a temporary where codegen releases it**: right after a number field is read out of it (`. ( mk ) n`), instead of at the end of the statement (AGORA-877).
+- **`nurlc --engine-only`**: the engine alone decides, the walk's ownership refusals are skipped, and the program is still compiled. This shows mode B's verdict with today's walk, so a probe the engine accepts can be run under a sanitizer (AGORA-877).
+- **`nurlc --walk-raw-only`** (development flag; it turns the engine's decision on with it): the borrow walk records rows only in bodies that may use raw memory, and the engine decides and answers everywhere else. This is mode B of the move to the ownership engine. The compiler's self-compile emits identical LLVM in this mode, 7% faster. The engine now also answers which calls lend a slice result (AGORA-877).
+- **The ownership engine follows a path below a shared payload at most `PATH_MAX` deep**, as it follows every place: through a recursive type it had taken 96 s on one test (AGORA-877).
+- **The ownership engine keeps its module IR in half the memory.** Core IR strings are referred to by small ids instead of addresses, so every IR word fits 32 bits, and the engine stores two to a slot. Internal only: the `--emit-core` text is unchanged, and tools/ncore reads it as before (AGORA-877).
+- **Mode B is a preview, not a safe mode.** `--engine-answers --walk-raw-only` lets the engine decide in safe code, and the engine still accepts at least one program the walk refuses and that can race: a view lent from deep inside a parameter into an `Arc`'s payload, then written through (`diag_frozen_arc_twelve_structs_down`, AGORA-1122). The default build, where the walk decides, is unaffected (AGORA-877).
+
+- **formal A2: a call's frozen node records its `inout` arguments** (AGORA-1100, step 2c-iii). This is a break in the A2 model's syntax, before v1.0. The run-time form `Stmt.frozen z s` becomes `Stmt.frozen z io s`.
+  - **What `io` is.** For a call (`A2.callIn`), `io` is the call's `inout` arguments. For a closure call's outer frozen node, `io` is empty: its inner call records its own.
+  - **The typing rule.** `A2.StmtT.frozen` gains a premise: every variable of `io` is owning and live in the frozen body's output context.
+  - **Why.** The D simulation needs to know that an `inout` argument still owns a value when the call returns. A2 knew this only inside its call case: the callee's end context holds each `inout` parameter live (`A2.FnOK`). Preservation hides that typing behind an existential, so the fact could not be read back when the call returned. The caller's post-call context does not give it either, since a later argument's effect may mark the entry not live while the slot still owns its value.
+  - **The proof.** A2 discharges the premise at a call from `FnOK`, through the renaming into the caller and the closing of the parameter scopes (`A2.CallH.inout_end_live`). `A2.exitsP_live` shows that closing those scopes ends no binding that depends on no `sink` parameter's slot. Preservation keeps the premise unchanged.
+  - **The checker.** `C`'s statement checker accepts only frozen nodes that record no `inout` argument, which every checked program's statements satisfy.
+  - **Migration.** All in-repo uses are migrated: A2, A3, C and D. No NURL program, nurlc, nurl-cert or runtime code changes, since `Stmt.frozen` is a run-time form of the proof's model only.
 
 ### Performance
 
