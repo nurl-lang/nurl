@@ -18,13 +18,19 @@ Requires gpukit 0.13.0.
   it — the rejection rule of speculative sampling for a point-mass draft,
   so the output distribution is the main model's. A rejected draft's
   DeltaNet states come back from per-position slots the verification
-  fills (`llm_spec_rollback`), no re-evaluation. K defaults to 3
+  fills: the next evaluation's conv and DeltaNet kernels start from the
+  slot (`sfrom`), so nothing is re-evaluated or copied. The block's head
+  runs over the first 151936 token ids while the text has gone 64 tokens
+  without one past them (English, code), the whole vocabulary otherwise
+  (`NURLLAMA_DRAFT_VOCAB=n` sets the cut, 0 none). K defaults to 3
   (`--draft K`, `NURLLAMA_DRAFT`; 0 turns it off). On an RTX 4090,
-  Qwen3.8-27B UD-Q4_K_XL, temp 0: 42.8 → ~82 tok/s (llama.cpp
-  draft-mtp on the same prompt: 88). `NURLLAMA_DRAFT_VOCAB=n` restricts
-  the draft head to the first n token ids (151936: +6 % on English and
-  code, no gain on Finnish).
+  Qwen3.8-27B UD-Q4_K_XL, temp 0, llama.cpp's benchmark prompt: 42.8 →
+  88.9 tok/s (llama.cpp `--spec-type draft-mtp`: 88.4); a Finnish answer
+  ~82, code ~100.
 - `run` prints its speed (and the MTP acceptance) to stderr.
+- Up to 16 evaluation plans are kept (4 made a speculative step evict
+  and re-record one every time), and the last 1024 embedded tokens' rows
+  stay dequantised on the host.
 
 ### Changed
 

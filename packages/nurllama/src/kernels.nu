@@ -4519,13 +4519,18 @@ if (npos <= topk) {
 // `keep` 1 (a speculative step's verification): the state after each
 // position but the last also lands in slot t of `sk` (K−1 rows of C a slot),
 // so the step can be taken back to any of them (lk_spec_rollback).
-@ lk_ssm_conv GpuKit kit GkBuf x GkBuf w GkBuf st GkBuf y i C i K i batch GkBuf sk i keep inout ( Vec GkLaunch ) plan → b {
+@ lk_ssm_conv GpuKit kit GkBuf x GkBuf w GkBuf st GkBuf y i C i K i batch GkBuf sk i keep i sfrom inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `st` st ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `C` C ) ( gk_call_i64 c `K` K ) ( gk_call_i64 c `batch` batch )
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
+    ( gk_call_i64 c `sfrom` ? ( gk_buf_ok sk ) sfrom -1 )
     ^ ( __lk_ew kit c `nl_ssm_conv` `if (gid < C) {
     long long ch = gid;
+    // (sfrom >= 0: the state starts from slot sfrom, as lk_deltanet's)
+    if (sfrom >= 0) {
+        for (long long j = 0; j < K - 1; j++) { ST(st, j * C + ch, LD(sk, sfrom * (K - 1) * C + j * C + ch)); }
+    }
     for (long long t = 0; t < batch; t++) {
         float xin = LD(x, t * C + ch);
         float acc = LD(w, ch * K + (K - 1)) * xin;
@@ -4564,7 +4569,11 @@ if (npos <= topk) {
 // — the four partials joined by warp shuffles. (The thread-per-column form
 // below walks the column three times a position: 54 µs a layer of a 27B
 // model's decode step, against 9 for this one.)
-@ lk_deltanet GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A GkBuf st GkBuf o i nk i nv i dk i dv i batch GkBuf sk i keep inout ( Vec GkLaunch ) plan → b {
+// `sfrom` ≥ 0 (lk_deltanet_sin_ok): the state starts from slot sfrom of `sk`
+// rather than `st` — a rejected draft's state taken back without a copy.
+@ lk_deltanet_sin_ok GpuKit kit i dk → b { ^ & == dk 128 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) }
+
+@ lk_deltanet GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A GkBuf st GkBuf o i nk i nv i dk i dv i batch GkBuf sk i keep i sfrom inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `bt` bt ) ( gk_call_dev_in c `al` al )
     ( gk_call_dev_in c `dt` dt ) ( gk_call_dev_in c `A` A ) ( gk_call_dev c `st` st ) ( gk_call_dev c `o` o )
@@ -4574,6 +4583,7 @@ if (npos <= topk) {
         // (`keep`: the state after each position but the last into slot t
         // of `sk`, as lk_ssm_conv does)
         ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
+        ( gk_call_i64 c `sfrom` ? ( gk_buf_ok sk ) sfrom -1 )
         ^ ( __lk_rec kit c `nl_deltanet4` `LOCAL_F(sr, 32);
 long long col = gid >> 2;
 int p = (int)(gid & 3);
@@ -4584,7 +4594,12 @@ long long j = cc % dv;
 long long kh = h % nk;
 long long C = 2 * nk * dk + nv * dv;
 long long so = h * dk * dv + j + (long long)(p * 32) * dv;
-for (int u = 0; u < 32; u++) { ST(sr, u, LD(st, so + (long long)u * dv)); }
+// (a thread reads its slot-sfrom column before it writes any slot)
+if (sfrom >= 0) {
+    for (int u = 0; u < 32; u++) { ST(sr, u, LD(sk, sfrom * nv * dk * dv + so + (long long)u * dv)); }
+} else {
+    for (int u = 0; u < 32; u++) { ST(sr, u, LD(st, so + (long long)u * dv)); }
+}
 for (long long t = 0; t < batch; t++) {
     long long qo = t * C + kh * dk + p * 32;
     long long ko = t * C + nk * dk + kh * dk + p * 32;

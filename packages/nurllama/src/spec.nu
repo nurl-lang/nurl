@@ -41,7 +41,20 @@ $ `sample.nu`
     i qi
     i steps
     i accepted
+    i cut  // llm_draft_cut: the token ids a cut draft head covers
+    i since_hi  // tokens handed out since the last one past `cut`
 }
+
+// The MTP block's head runs cut (the first `cut` ids) while the text has
+// gone LM_CUT_QUIET tokens without one past it: in English or code the
+// cut head reads 40 % less and drafts the same tokens; in text that uses
+// the rest of the vocabulary (Finnish, say) the full head comes back at
+// the first such token.
+: i LM_CUT_QUIET 64
+
+@ __dec_cut Dec d → b { ^ >= . d since_hi LM_CUT_QUIET }
+
+@ __dec_saw inout Dec d i t → v { = . d since_hi ? >= t . d cut 0 + . d since_hi 1 }
 
 // The default drafts a step: 3 (NURLLAMA_DRAFT overrides; 0 is off). On a
 // 27B qwen35 a verification of 4 positions costs ~1.35 single steps, of 3
@@ -60,7 +73,8 @@ $ `sample.nu`
     : ~ i kk ? ( llm_mtp_on m ) k 0
     ? > kk ( llm_mtp_max ) { = kk ( llm_mtp_max ) } {}
     ? < kk 0 { = kk 0 } {}
-    ^ @ Dec { m rng temp topk topp kk pos -1 -1 ( vec_new [i] ) 0 0 0 }
+    : i cut ( llm_draft_cut m )
+    ^ @ Dec { m rng temp topk topp kk pos -1 -1 ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET }
 }
 
 @ __dec_draw inout Dec d i row → i { ^ ( sample_row . d m . d rng . d temp . d topk . d topp row ) }
@@ -69,6 +83,7 @@ $ `sample.nu`
     ? < . d qi ( vec_len [i] . d q ) {
         : i t ( vec_at [i] . d q . d qi )
         = . d qi + . d qi 1
+        ( __dec_saw d t )
         ^ t
     } {}
     : Llm m . d m
@@ -80,8 +95,9 @@ $ `sample.nu`
         ? > . d k 0 {
             : ( Vec i ) one ( vec_new [i] )
             ( vec_push [i] one t0 )
-            = . d d1 ( llm_mtp_draft m one 0 1 - . d pos 1 - ( llm_last_count m ) 1 )
+            = . d d1 ( llm_mtp_draft_c m one 0 1 - . d pos 1 - ( llm_last_count m ) 1 ( __dec_cut d ) )
         } {}
+        ( __dec_saw d t0 )
         ^ t0
     } {}
     // drafts this step: K, fewer at the end of the context
@@ -94,6 +110,7 @@ $ `sample.nu`
         : i t1 ( __dec_draw d 0 )
         = . d nxt t1
         = . d steps + . d steps 1
+        ( __dec_saw d t1 )
         ^ t1
     } {}
     // nxt, d1 … dkk
@@ -104,7 +121,7 @@ $ `sample.nu`
     ~ < j kk {
         : ( Vec i ) prev ( vec_new [i] )
         ( vec_push [i] prev ( vec_at [i] seq j ) )
-        ( vec_push [i] seq ( llm_mtp_draft m prev 0 1 - + . d pos j 1 -1 ) )
+        ( vec_push [i] seq ( llm_mtp_draft_c m prev 0 1 - + . d pos j 1 -1 ( __dec_cut d ) ) )
         = j + j 1
     }
     : b greedy <= . d temp 0.0
@@ -124,7 +141,7 @@ $ `sample.nu`
     = j 1
     ~ <= j acc { ( vec_push [i] cu ( vec_at [i] seq j ) ) = j + j 1 }
     ( vec_push [i] cu bonus )
-    = . d d1 ( llm_mtp_draft m cu 0 + acc 1 . d pos 0 )
+    = . d d1 ( llm_mtp_draft_c m cu 0 + acc 1 . d pos 0 ( __dec_cut d ) )
     = . d pos + + . d pos acc 1
     = . d nxt bonus
     = . d steps + . d steps 1
@@ -132,5 +149,6 @@ $ `sample.nu`
     : i first ( vec_at [i] cu 0 )
     = . d q cu
     = . d qi 1
+    ( __dec_saw d first )
     ^ first
 }
