@@ -336,14 +336,16 @@ theorem straight_witness (P : Prog) (t : Ty) :
 /-- **With the sweep**: a whole run of `A2.Steps` (each step ends with the
     marking sweep and the settling of orphans) of a straight-line body runs its
     whole lowering between related frames. The invariant `I` the caller
-    provides gives each state its step's conditions, and each step leaves a
-    store in order (`HeapOK`, which the sweep needs, `frameRel_sweepD`) whose
-    sweep keeps `I`. `I` asks for no dead destructor block, so after a sweep
-    there is no orphan and settling changes nothing (`settle_of_noOrphan`). -/
+    provides gives each state its step's conditions; after each step the sweep
+    keeps the relation (on a store in order, `frameRel_sweepD`; on one with no
+    block, the sweep changes nothing, `sweepD_of_noBlk`), and the swept store
+    keeps `I`. `I` asks for no dead destructor block, so there is no orphan
+    and settling changes nothing (`settle_of_noOrphan`). -/
 theorem steps_low {P : Prog} {S : List Var} (I : Mem → SL → Prop)
     (hI : ∀ m s, I m s → s.annOK m ∧ NoDead m)
     (hpres : ∀ m s m' (s2 : SL), I m s → Step P m s.stmt (.ok m' s2.stmt) →
-      HeapOK m' ∧ I m'.sweepD s2) :
+      (∀ {fr live ownMap}, FrameRel S m' fr live ownMap → FrameRel S m'.sweepD fr live ownMap) ∧
+      I m'.sweepD s2) :
     ∀ {m m' : Mem} {t : Stmt}, Steps P m t (.ok m' .skip) →
       ∀ (s : SL), s.stmt = t → I m s → (∀ x ∈ s.vars, x ∈ S) →
       ∀ {fr : D.Fr} {live : List Nat} {ownMap : Nat → List Nat},
@@ -364,15 +366,113 @@ theorem steps_low {P : Prog} {S : List Var} (I : Mem → SL → Prop)
     obtain ⟨ha, hnd⟩ := hI _ _ hIs
     obtain ⟨s2, rfl, hS2, ops, fr1, live1, ow1, hlow, hrun, hr1⟩ :=
       step_low s hst hS ha hnd hr
-    obtain ⟨hheap, hI2⟩ := hpres _ _ _ _ hIs hst
+    obtain ⟨hsw, hI2⟩ := hpres _ _ _ _ hIs hst
     have hno : ¬ Orphan _ := fun ⟨k, n, f, u, p, hk⟩ =>
       (hI _ _ hI2).2 k _ hk rfl
     obtain ⟨rfl, rfl⟩ := settle_of_noOrphan hset hno
-    obtain ⟨fr', live', ow', hrun2, hr'⟩ :=
-      ih hR s2 rfl hI2 hS2 (frameRel_sweepD hr1 hheap)
+    obtain ⟨fr', live', ow', hrun2, hr'⟩ := ih hR s2 rfl hI2 hS2 (hsw hr1)
     refine ⟨fr', live', ow', ?_, hr'⟩
     rw [hlow, runOpsC_append, hrun]
     exact hrun2
   | panic => cases hR
+
+/-- `steps_low` where every store after a step is in order (`HeapOK`). -/
+theorem steps_low_heap {P : Prog} {S : List Var} (I : Mem → SL → Prop)
+    (hI : ∀ m s, I m s → s.annOK m ∧ NoDead m)
+    (hpres : ∀ m s m' (s2 : SL), I m s → Step P m s.stmt (.ok m' s2.stmt) →
+      HeapOK m' ∧ I m'.sweepD s2)
+    {m m' : Mem} (s : SL) (h : Steps P m s.stmt (.ok m' .skip)) (hIs : I m s)
+    (hS : ∀ x ∈ s.vars, x ∈ S) {fr : D.Fr} {live : List Nat} {ownMap : Nat → List Nat}
+    (hr : FrameRel S m fr live ownMap) :
+    ∃ fr' live' ownMap', runOpsC s.low fr live = some (fr', live') ∧
+      FrameRel S m' fr' live' ownMap' :=
+  steps_low I hI (fun m s m' s2 hIs hst =>
+    ⟨fun hr => frameRel_sweepD hr (hpres m s m' s2 hIs hst).1, (hpres m s m' s2 hIs hst).2⟩)
+    h s rfl hIs hS hr
+
+/-- No block at all: an `Arc`, a lock or a destructor value's block. -/
+def NoBlk (m : Mem) : Prop := ∀ k, m.blk k = none
+
+/-- On a store with no block the marking sweep changes nothing: it removes
+    blocks no slot reaches and frees only what their payloads own. -/
+theorem sweepD_of_noBlk {m : Mem} (h : NoBlk m) : m.sweepD = m := by
+  have hb : sweepBlkD m.vals m.blk = m.blk := by
+    funext k
+    unfold sweepBlkD
+    simp only [h k]
+    split
+    · rfl
+    · split <;> rfl
+  have ha : sweepAllocD m.vals m.blk m.alloc = m.alloc := by
+    funext i
+    unfold sweepAllocD UnreachedD
+    simp only [Bool.and_eq_left_iff_imp, Bool.not_eq_true', decide_eq_false_iff_not]
+    rintro - ⟨k, bl, hk, -⟩
+    rw [h k] at hk
+    cases hk
+  unfold Mem.sweepD
+  rw [hb, ha]
+
+/-- **A body with no `.var` binding, from a store with no block, with the
+    sweep**: its whole lowering runs between related frames, with no condition
+    left to the caller. Every step keeps the blocks as they are (`step_keep`),
+    so there is never a block, the sweep changes nothing and no orphan waits. -/
+theorem steps_low_noVar {P : Prog} {S : List Var} {m m' : Mem} (s : SL)
+    (h : Steps P m s.stmt (.ok m' .skip)) (hnb : NoBlk m) (hp : NoVarLet s.stmt)
+    (hS : ∀ x ∈ s.vars, x ∈ S) {fr : D.Fr} {live : List Nat} {ownMap : Nat → List Nat}
+    (hr : FrameRel S m fr live ownMap) :
+    ∃ fr' live' ownMap', runOpsC s.low fr live = some (fr', live') ∧
+      FrameRel S m' fr' live' ownMap' := by
+  have hnd : ∀ {m}, NoBlk m → NoDead m := fun hnb k bl hk => by rw [hnb k] at hk; cases hk
+  refine steps_low (fun m s => NoBlk m ∧ NoVarLet s.stmt)
+    (fun m s hI => ⟨SL.annOK_of_noVarLet m s hI.2, hnd hI.1⟩) ?_ h s rfl ⟨hnb, hp⟩ hS hr
+  intro m s m' s2 hI hst
+  obtain ⟨hb, hp2⟩ := step_keep s hst (hnd hI.1) hI.2
+  have hnb' : NoBlk m' := fun k => by rw [hb]; exact hI.1 k
+  rw [sweepD_of_noBlk hnb']
+  exact ⟨fun hr => hr, hnb', hp2⟩
+
+/-- The witness with the sweep: A2's full run (`Steps`: each step ends with the
+    marking sweep and settling) of `: 0 vec_new` from the empty store is matched
+    by its lowering `[new 0, drop 0, off 0]`, with no block left live, and no
+    condition left to the caller (`steps_low_noVar`). -/
+theorem straight_witness_swept (P : Prog) (t : Ty) :
+    let m0 : Mem := ⟨fun _ => false, 0, 1, fun _ => none, fun _ => none, fun _ => none,
+      fun _ => false⟩
+    ∃ m2 fr' live' ownMap',
+      Steps P m0 (SL.letNew 0 t .skip).stmt (.ok m2 .skip) ∧
+      runOpsC (SL.letNew 0 t .skip).low D.Fr.init [] = some (fr', live') ∧
+      FrameRel [0] m2 fr' live' ownMap' ∧ live' = [] := by
+  intro m0
+  let m1 : Mem := ({ m0 with alloc := A2.upd (A2.upd m0.alloc 0 true) 1 true, nid := 2 }).set 0
+    ⟨true, some (.node t 0 1 [])⟩
+  let m2 : Mem := { m1 with alloc := A2.upd (A2.upd m1.alloc 0 false) 1 false }.remove 0
+  have hnb1 : NoBlk m1 := fun _ => rfl
+  have hnb2 : NoBlk m2 := fun _ => rfl
+  have hno : ∀ {m : Mem}, NoBlk m → ¬ Orphan m := fun hnb ⟨k, _, _, _, _, hk⟩ => by
+    rw [hnb k] at hk; cases hk
+  have hfree : A2.Frees m1.alloc (.node t 0 1 [])
+      (A2.upd (A2.upd m1.alloc 0 false) 1 false) :=
+    .node (by simp [m1, m0, Mem.set, A2.upd]) (by simp [m1, m0, Mem.set, A2.upd]) .nil
+  have h2 : Steps P m1 (Stmt.scope 0 .skip) (.ok m2.sweepD .skip) := by
+    refine .step (.scopeSkip rfl (.owned hfree)) (.done ?_) .refl
+    rw [sweepD_of_noBlk hnb2]; exact hno hnb2
+  have hrun : Steps P m0 (SL.letNew 0 t .skip).stmt (.ok m2 .skip) := by
+    have h1 : Steps P m0 (SL.letNew 0 t .skip).stmt (.ok m2.sweepD .skip) := by
+      refine .step (.letv rfl .new) (.done ?_) ?_
+      · rw [sweepD_of_noBlk hnb1]; exact hno hnb1
+      · rw [sweepD_of_noBlk hnb1]; exact h2
+    rwa [sweepD_of_noBlk hnb2] at h1
+  obtain ⟨fr', live', ow', hops, hr'⟩ :=
+    steps_low_noVar (SL.letNew 0 t .skip) hrun (fun _ => rfl) trivial
+      (by simp [SL.vars]) (frameRel_empty [0] 1)
+  refine ⟨m2, fr', live', ow', hrun, hops, hr', ?_⟩
+  cases hl : live' with
+  | nil => rfl
+  | cons b bs =>
+    obtain ⟨x, hx, v, hxv, _⟩ := hr'.held b (by simp [hl])
+    simp at hx
+    subst hx
+    simp [m2, Mem.remove, A2.upd] at hxv
 
 end D.Tie
