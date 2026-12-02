@@ -573,4 +573,31 @@ theorem midCall_stepC {P : Prog} (hP : ProgOK P) {x : Var} {c k : Stmt} (C : ECt
   obtain ⟨hc', hy'⟩ := Step.cov hP hstc hcd hta hckc hyn hlt hco
   exact ⟨hc', hy', Nat.lt_of_lt_of_le hlt hnv⟩
 
+/-- The D operations at a call's end: `new x` for an owned result. -/
+def resOps (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.new x] else []
+
+/-- **The call's end, with a static result op**: when `x` owns a value after
+    the call exactly when the callee hands an owned result back
+    (`hres`, AGORA-1124's `call_res_owns`), the frame after it runs
+    `resOps fn.resOwn x`, decided by the callee's signature as the
+    extractor's graph is. -/
+theorem midCall_end_res {S R : List Var} {M m' : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S)
+    (hnx : ¬ Owns M x) (hmc : MidCall S x M m' .skip) (hh : HeapOK m') {resOwn : Bool}
+    (hres : Owns m' x ↔ resOwn = true) :
+    ∃ st2, runJOps (resOps resOwn x) st = some st2 ∧
+      st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' := by
+  have hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y) := fun y hy hyx =>
+    owns_iff_of_ko (hmc y hy hyx).1
+  cases ho : resOwn
+  · have hox : ¬ Owns m' x := fun h => by rw [ho] at hres; exact absurd (hres.mp h) (by simp)
+    refine ⟨st, rfl, rfl, rfl, frameRelR_reown hr (fun y hy => ?_) hh⟩
+    by_cases hyx : y = x
+    · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
+    · exact hiff y hy hyx
+  · have hox : Owns m' x := hres.mpr ho
+    obtain ⟨st2, hnew, hl, hj, hr2⟩ := frameRelR_new_owner hr hxS hnx hox hiff hh
+    refine ⟨st2, ?_, hl, hj, hr2⟩
+    simp only [resOps, ite_true, runJOps, hnew, Option.bind_some]
+
 end D.Tie
