@@ -2584,6 +2584,9 @@ unsafe @ agg_field_count i syms s ot → i {
 // so it now gets its own recording context and its own analyze pass, and
 // this flag is left for the places that genuinely want recording off.
 : ~ i g_bck_rec_off 0
+// 1 (`--walk-raw-only`): g_bck_rec_off is set per function, rows recorded
+// only in a body that may use raw memory (mode B's walk, AGORA-877).
+: ~ i g_walk_raw_only 0
 // NURL_S3CMP set: the walk's module-end answers a call's result is
 // compiled by (`@.__nurl_retown` / `__nurl_retdyn`, mem_emit_arg_flags),
 // kept as `callee generic lent dyn` words (g_pending_impl `s3rets`), and
@@ -26792,6 +26795,66 @@ unsafe @ eng_print_types → v {
 @ eng_answers → v {
     ( __eng_answer_list ( nurl_sym_get g_pending_impl `sinkflags` ) )
     ( __eng_answer_list ( nurl_sym_get g_pending_impl `consumeflags` ) )
+    ( __eng_answer_retown ( nurl_sym_get g_pending_impl `retownflags` ) )
+}
+
+// The engine's answer for each `@.__nurl_retown` codegen asked for, where it
+// says the result lent: `eans#rl#<n>`. A result of a type that owns nothing
+// and holds a view of an argument the callee does not take over - a slice
+// over a parameter's storage (`slice_from_vec`, `slice_window`, a protobuf
+// field read out of the reader's buffer) - is lent to the caller, who must
+// not release what it views: the engine's summary says it as a value held
+// by views (SM_RHOLDS), the walk by its rows.
+@ __eng_answer_retown s list → v {
+    : ~ s rest ( nurl_str_cat list `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s number ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s callee ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
+        : ~ i f ( ef_find ( eng_intern callee ) )
+        ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+        : i sm ? >= f 0 ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+        ? & >= sm 0 ( eng_ret_views_arg f sm ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#rl#` number ) `1` ) } {}
+    }
+}
+
+// A slice, or an option or result of one: what codegen's `@.__nurl_retown`
+// answers for by whether the caller releases the buffer (an owned slice).
+// Every other result's lend codegen reads off its own tables (`retlend##`,
+// mem_fn_lends).
+@ __et_is_slice_val i t → b {
+    ? | < t 0 ( et_scalar t ) { ^ F } {}
+    : i kind ( et_kind t )
+    ? == kind EK_SLICE { ^ T } {}
+    // (`( Slice A )`, the library's slice struct)
+    ? & == kind EK_NAMED != 0 ( nurl_str_starts ( eng_str ( et_at t ET_NAME ) ) `%Slice__` ) { ^ T } {}
+    ? == kind EK_OPT { ^ ( __et_is_slice_val ( et_at t ET_E1 ) ) } {}
+    ? == kind EK_RES { ^ | ( __et_is_slice_val ( et_at t ET_E1 ) ) ( __et_is_slice_val ( et_at t ET_E2 ) ) } {}
+    ^ F
+}
+
+// Is `f`'s result a slice that lends, or holds a view of, an argument it
+// does not take over?
+@ eng_ret_views_arg i f i sm → b {
+    : i rt ( ef_at f EF_RET )
+    ? == rt 0 { ^ F } {}
+    ? ! ( __et_is_slice_val ( et_of rt ) ) { ^ F } {}
+    : ~ i e 0
+    ? == ( sm_word sm SM_RES ) RES_LENT {
+        ~ < e ( sm_n sm SM_LENDS ) {
+            : i p ( tp_at ( sm_at sm SM_LENDS e ) 3 0 )
+            ? & ! ( sm_has sm SM_CONSUMES p ) != ( sm_mode sm p ) PM_SINK { ^ T } {}
+            = e + e 1
+        }
+        = e 0
+    } {}
+    ~ < e ( sm_n sm SM_RHOLDS ) {
+        : i t ( sm_at sm SM_RHOLDS e )
+        : i p ( tp_at t 4 1 )
+        ? & & >= p 0 == ( tp_at t 4 3 ) LK_VIEW ! ( sm_has sm SM_CONSUMES p ) { ^ T } {}
+        = e + e 1
+    }
+    ^ F
 }
 
 @ __eng_answer_list s list → v {
@@ -32358,8 +32421,9 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         : i retownflags_e0 ( __word_end retownflags retownflags_n retownflags_p ) : s number ( __span_dup retownflags retownflags_p retownflags_e0 ) = retownflags_p + retownflags_e0 1
         : i retownflags_e1 ( __word_end retownflags retownflags_n retownflags_p ) : s callee ( __span_dup retownflags retownflags_p retownflags_e1 ) = retownflags_p + retownflags_e1 1
         : i retownflags_e2 ( __word_end retownflags retownflags_n retownflags_p ) : s generic ( __span_dup retownflags retownflags_p retownflags_e2 ) = retownflags_p + retownflags_e2 1
-        : b lent ( __callee_lent syms callee generic )
+        : b lent | ( __callee_lent syms callee generic ) & != 0 g_eng_ans ( seq ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#rl#` number ) ) `1` )
         ? != 0 g_s3_on { ( nurl_sym_def g_pending_impl `s3rets` ( nurl_str_cat4 ( nurl_sym_get g_pending_impl `s3rets` ) ( nurl_str_cat3 callee ` ` ? == 0 ( nurl_str_len generic ) `-` generic ) ? lent ` 1 ` ` 0 ` ? | ( __hown_dyn syms callee ) ( __hown_dyn syms generic ) `1 ` `0 ` ) ) } {}
+        ? != 0 g_s3_on { ( nurl_print ( nurl_str_cat4 `; retown ` number ( nurl_str_cat3 ` ` callee ` ` ) ( nurl_str_cat generic `\n` ) ) ) } {}
         ( nurl_print `@.__nurl_retown.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` ) ( nurl_print ? lent `false` `true` ) ( nurl_print `\n` )
         : b dyn | ( __hown_dyn syms callee ) ( __hown_dyn syms generic )
@@ -103065,6 +103129,11 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     ( nurl_sym_set g_fn_escapes `__dret_flags__` `` )
     ( nurl_sym_set g_fn_escapes `__dret_skips__` `` )
     ( nurl_sym_set g_fn_escapes `__in_defer_body__` `` )
+    // (`--walk-raw-only`: the walk records rows only in a body that may use
+    // raw memory - the engine's raw summaries are derived from them -; the
+    // engine decides every other, AGORA-877's mode B.)
+    : i __rro_saved g_bck_rec_off
+    ? != 0 g_walk_raw_only { = g_bck_rec_off ? ( bck_unsafe_ctx ) 0 1 } {}
     // Borrow checker: start a fresh per-function statement list.
     ( bck_fn_begin )
     ? != 0 g_core_on { ( core_fn_begin fname ( nurl_lex_filename lex ) ( nurl_lex_line lex ) ? ( bck_unsafe_ctx ) 1 0 g_inst_tmpl ) } {}
@@ -104116,6 +104185,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_etake_n __etk_saved
     = g_epl_n __epl_saved
     = g_rcfresh_on __rcf_saved
+    = g_bck_rec_off __rro_saved
 }
 
 // Is `fname` a library handle's drop hook — `X_drop` (or an instance of a
@@ -128424,6 +128494,7 @@ unsafe @ main → i {
         // passed, as under --emit-core, and the program is still compiled -
         // mode B's verdict with today's walk, AGORA-877)
         ? ( seq a `--walk-rows-off` ) { = g_bck_rec_off 1 = ai + ai 1 continue } {}
+        ? ( seq a `--walk-raw-only` ) { = g_walk_raw_only 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-answers` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-only` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_walk_owns 0 = ai + ai 1 continue } {}
         ? ( seq a `--engine-trace2` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 2 = ai + ai 1 continue } {}
