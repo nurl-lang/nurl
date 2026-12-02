@@ -5079,14 +5079,20 @@ $ `tv_core.nu`
         ? < ti 0 { ^ F } {}
         ^ ( __tv_scalar_only m ( string_data ( vec_at [String] . m type_body ti ) ) + depth 1 )
     } {}
-    ? ( string_starts_with t `[` ) {
-        ?? ( string_index_of t ` x ` ) {
-            T xi → {
-                : String et ( string_substr t + xi 3 - - ( string_len t ) xi 4 )
-                ^ ( __tv_scalar_only m ( string_data et ) + depth 1 )
-            }
-            F → { ^ F }
-        }
+    // an array `[N x T]` or a vector `<N x T>`, spaces dropped as the parser
+    // keeps a type (`[NxT]`): the count's digits, then `x`, then the element
+    // type
+    ? | & ( string_starts_with t `[` ) ( string_ends_with t `]` )
+    & & ( string_starts_with t `<` ) ( string_ends_with t `>` ) ! ( string_starts_with t `<{` ) {
+        : ( Slice u ) at ( slice_of_str ts )
+        : i an - ( slice_len [u] at ) 1
+        : ~ i k 1
+        ~ & < k an ( ll_is_digit ( slice_byte at k ) ) { = k + k 1 }
+        : i nd - k 1
+        ~ & < k an == ( slice_byte at k ) 32 { = k + k 1 }
+        ? | | == nd 0 >= k an != ( slice_byte at k ) 120 { ^ F } {}
+        : String et ( string_substr t + k 1 - - an k 1 )
+        ^ ( __tv_scalar_only m ( string_data et ) + depth 1 )
     } {}
     : ( Vec String ) fs ( __tv_struct_fields t )
     ? == 0 ( vec_len [String] fs ) { ^ F } {}

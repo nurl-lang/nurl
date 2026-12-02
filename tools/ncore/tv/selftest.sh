@@ -1110,6 +1110,7 @@ case "$("$NURL_CERT" tv "$TMP/rw.ll" "${RWJ[@]}" | tail -1)" in
   *"mismatch 0"*) echo "ok: a_guard_owned_across_a_clone_that_cannot_panic not refuted" ;;
   *) echo "FAIL: a_guard_owned_across_a_clone_that_cannot_panic refuted"; fail=1 ;;
 esac
+vok __nurl_fn.rw_get__Vec__u8 "$TMP/rw.ll" "${RWJ[@]}" || { echo "FAIL: a guard owned across a clone that cannot panic does not validate"; fail=1; }
 awk '/^define linkonce_odr %Vec__u8 @__nurl_clone_Vec__u8\(/{m=1} { if (m && $0 ~ /call i8\* @nurl_vec_clone\(/) sub(/ptr null/, "ptr @__jdrop_Vec__u8"); print } m && /^}/ { m = 0 }' "$TMP/rw.ll" > "$TMP/rw_cloner.ll"
 cmp -s "$TMP/rw.ll" "$TMP/rw_cloner.ll" && { echo "FAIL: rw's edit did not apply"; fail=1; }
 case "$("$NURL_CERT" tv "$TMP/rw_cloner.ll" "${RWJ[@]}" | tail -1)" in
@@ -1135,6 +1136,19 @@ clbad() {  # clbad <name> <awk program on __nurl_clone_Pair2's lines>
 clbad a_clone_that_keeps_an_owning_field_shared 'if ($0 ~ /%d[345] = /) next; if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %d2"; next } print'
 clbad a_clone_of_a_field_through_a_function_not_known_fresh 'if ($0 ~ /%d4 = call %String @__nurl_clone_String/) sub(/@__nurl_clone_String/, "@nurl_string_alias"); print'
 clbad an_identity_clone 'if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %v"; next } print'
+# A field of a vector type, which holds no pointer, left as it came beside
+# an owner cloned: the parser keeps its type without spaces (`<4xi64>`), and
+# the proof reads it so. The clone-if wrapper returning the clone: validated
+"$NURLC" "$D/struct_with_a_vector_field_cloned_and_returned.nu" > "$TMP/clw.ll" || exit 1
+"$NURLC" --emit-core "$D/struct_with_a_vector_field_cloned_and_returned.nu" > "$TMP/clw.core" || exit 1
+grep -q '^%Wide2 = type { <4 x i64>,' "$TMP/clw.ll" || { echo "FAIL: Wide2's vector field is not a <4 x i64>"; fail=1; }
+vok __nurl_cloneif_Wide2 "$TMP/clw.ll" --sums "$TMP/clw.core" --fn __nurl_cloneif_Wide2 || { echo "FAIL: a struct with a vector field cloned and returned does not validate"; fail=1; }
+# The field made a vector of pointers, left shared by the clone: refused
+sed 's/^%Wide2 = type { <4 x i64>,/%Wide2 = type { <4 x ptr>,/' "$TMP/clw.ll" > "$TMP/clw_ptr.ll"
+cmp -s "$TMP/clw.ll" "$TMP/clw_ptr.ll" && { echo "FAIL: clw's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/clw_ptr.ll" --sums "$TMP/clw.core" --fn __nurl_cloneif_Wide2 -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_that_keeps_a_vector_of_pointers_shared refused"
+else echo "FAIL: a_clone_that_keeps_a_vector_of_pointers_shared not refused"; fail=1; fi
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`
