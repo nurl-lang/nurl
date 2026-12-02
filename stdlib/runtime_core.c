@@ -10083,6 +10083,7 @@ int  fork(void)                            { errno = ENOSYS; return -1; }
 int  waitpid(int pid, int *st, int flags)  { (void)pid; (void)st; (void)flags; errno = ENOSYS; return -1; }
 int  pipe(int fds[2])                      { (void)fds; errno = ENOSYS; return -1; }
 int  kill(int pid, int sig)                { (void)pid; (void)sig; errno = ENOSYS; return -1; }
+int  setpgid(int pid, int pgid)            { (void)pid; (void)pgid; errno = ENOSYS; return -1; }
 int  fcntl(int fd, int cmd, ...)           { (void)fd; (void)cmd; errno = ENOSYS; return -1; }
 int  poll(void *fds, unsigned long n, int timeout) {
     (void)fds; (void)n; (void)timeout; errno = ENOSYS; return -1;

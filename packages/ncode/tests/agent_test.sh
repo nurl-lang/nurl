@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# ============================================================
+#  tests/agent_test.sh — ncode end to end against a scripted
+#  OpenAI-compatible server (tests/mock_server.nu): the streamed
+#  tool calls are assembled and run (write, shell, edit, read,
+#  search, an unknown tool), each result goes back to the model as
+#  a `tool` message, and the final answer ends the run. The same
+#  with a server that answers whole JSON instead of a stream; a run
+#  without --yes and without a terminal, where every write and
+#  command is refused; and a server that is not there.
+#
+#  Run from the package dir:  ./tests/agent_test.sh
+#  Env: NURL (build driver; defaults to ../../nurl.sh in a checkout)
+# ============================================================
+set -u
+cd "$(dirname "$0")/.."
+REPO_ROOT="$(cd ../.. && pwd)"
+
+if [ -n "${NURL:-}" ]; then :;
+elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_STDLIB="${NURL_STDLIB:-$REPO_ROOT}";
+else NURL="nurl"; fi
+
+WORK="$(mktemp -d -t ncode-test.XXXXXX)"
+SRV=""
+cleanup() { [ -n "$SRV" ] && kill "$SRV" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $WORK" || rm -rf "$WORK"; }
+trap cleanup EXIT
+FAILS=0
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+
+echo "[1/5] build ncode and the mock server"
+[ -d deps/openai ] || { echo "FAIL: deps/openai missing — run nurlpkg install first"; exit 1; }
+$NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/ncode.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/ncode.err"; exit 1; }
+$NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/mock.err" || { echo "FAIL: build mock"; tail -12 "$WORK/mock.err"; exit 1; }
+
+# start the mock on a free port: $1 = extra flag
+start_mock() {
+    [ -n "$SRV" ] && kill "$SRV" 2>/dev/null && wait "$SRV" 2>/dev/null
+    : > "$WORK/requests.log"
+    for _ in 1 2 3 4 5 6 7 8; do
+        PORT=$((20000 + RANDOM % 9000))
+        "$WORK/mock" --port "$PORT" --log "$WORK/requests.log" ${1:-} 2>/dev/null &
+        SRV=$!
+        for _ in $(seq 1 50); do
+            (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && return 0
+            kill -0 "$SRV" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill "$SRV" 2>/dev/null
+    done
+    echo "FAIL: mock server did not start"; exit 1
+}
+
+# run ncode in a fresh project dir: $1 = dir name, rest = flags
+run_ncode() {
+    local dir="$WORK/$1"; shift
+    mkdir -p "$dir"
+    (cd "$dir" && NO_COLOR=1 NCODE_API_KEY_ENV= "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --no-mcp "$@" -p "make out/a.txt" </dev/null >"$dir.out" 2>&1)
+    echo $? >"$dir.rc"
+}
+
+check_run() {
+    local name="$1"
+    [ "$(cat "$WORK/$name.rc")" = 0 ] || fail "$name: exit $(cat "$WORK/$name.rc")"
+    [ "$(cat "$WORK/$name/out/a.txt" 2>/dev/null)" = "$(printf 'one\nthree')" ] || fail "$name: out/a.txt is '$(cat "$WORK/$name/out/a.txt" 2>/dev/null)'"
+    for want in "● write_file(" "● run_command(" "● edit_file(" "● read_file(" "● search(" "no such tool: no_such_tool" "All done: out/a.txt now ends with three."; do
+        grep -qF "$want" "$WORK/$name.out" || fail "$name: transcript lacks '$want'"
+    done
+    grep -q '"role":"tool","tool_call_id":"c2","content":"\[exit 0\]\\nhello from the shell' "$WORK/requests.log" || fail "$name: run_command's result did not reach the model"
+    grep -q '"tool_call_id":"c5","content":"out/a.txt:2: three' "$WORK/requests.log" || fail "$name: search's result did not reach the model"
+    grep -q '"tool_call_id":"c6","content":"Error: no such tool' "$WORK/requests.log" || fail "$name: the unknown tool's error did not reach the model"
+    [ "$(wc -l <"$WORK/requests.log")" = 4 ] || fail "$name: $(wc -l <"$WORK/requests.log") requests, want 4"
+}
+
+echo "[2/5] streamed replies"
+start_mock
+run_ncode stream --yes
+check_run stream
+
+echo "[3/5] whole JSON replies"
+start_mock --plain
+run_ncode plain --yes
+check_run plain
+
+echo "[4/5] no terminal, no --yes: writes and commands are refused"
+start_mock
+run_ncode refused
+[ "$(cat "$WORK/refused.rc")" = 0 ] || fail "refused: exit $(cat "$WORK/refused.rc")"
+[ ! -e "$WORK/refused/out/a.txt" ] || fail "refused: out/a.txt was written"
+grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "refused: the refusal did not reach the model"
+grep -q '"tool_call_id":"c2","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "refused: run_command ran"
+
+echo "[5/5] a server that is not there"
+kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
+run_ncode gone
+[ "$(cat "$WORK/gone.rc")" = 1 ] || fail "gone: exit $(cat "$WORK/gone.rc"), want 1"
+grep -q "error: transport error: cannot connect" "$WORK/gone.out" || fail "gone: no connect error in: $(cat "$WORK/gone.out")"
+
+if [ "$FAILS" = 0 ]; then echo "PASS"; exit 0; fi
+echo "$FAILS failure(s)"; exit 1

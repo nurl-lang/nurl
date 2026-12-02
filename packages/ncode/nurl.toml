@@ -1,0 +1,10 @@
+[package]
+name = "ncode"
+version = "0.1.0"
+nurl-version = "0.97.0"
+description = "A light coding agent for the terminal that runs on any OpenAI-compatible chat API (OpenAI, nurllama, llama.cpp, vLLM, Ollama, LM Studio, OpenRouter, …): the model reads, writes and edits files, searches the tree, runs commands and scripts, and calls the tools of any MCP server (stdio or HTTP, configured as in .mcp.json). Interactive or one-shot (-p), streaming output, asks before it writes or runs anything unless --yes. Linux, macOS and Windows."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nurl-lang/nurl/tree/main/packages/ncode"
+
+[dependencies]
+openai = { path = "../openai", version = "^0" }

@@ -15,6 +15,12 @@
 //   ( process_run2   s cmd s a0 s a1 )             → ! Output ProcessErr
 //   ( process_run3   s cmd s a0 s a1 s a2 )        → ! Output ProcessErr
 //   ( process_run_shell s sh_cmd )                 → ! Output ProcessErr
+//   ( process_run_ex s cmd ( Vec s ) args s stdin_str s cwd i timeout_ms )
+//                                                  → ! Output ProcessErr
+//   ( process_run_shell_ex s sh_cmd s stdin_str s cwd i timeout_ms )
+//                                                  → ! Output ProcessErr
+//       …in `cwd` (`` = inherit), killed with everything it started
+//       once it outlives `timeout_ms` (0 = no limit)
 //
 //   ( output_exit_code Output o )                  → i
 //   ( output_stdout    Output o )                  → s    BORROWED view
@@ -23,6 +29,7 @@
 //   ( output_stderr_len Output o )                 → i
 //   ( output_free      Output o )                  → v    early release (optional)
 //   ( output_success   Output o )                  → b    exit_code == 0
+//   ( output_timed_out Output o )                  → b    killed at its timeout
 //
 //   ( process_err_name ProcessErr e )              → s    diagnostic
 //
@@ -67,11 +74,9 @@
 //     an absolute path when in doubt.
 //   * wasm32-wasi: every call returns ProcessOther.
 //
-// MVP scope — explicitly left for a follow-up:
-//   - per-call timeout / cancellation
+// Left for a follow-up:
 //   - streaming stdout/stderr (currently full-buffer capture)
 //   - environment variable overrides for the child
-//   - cwd override for the child
 
 $ `stdlib/core/marker.nu`
 $ `stdlib/core/string.nu`
@@ -93,6 +98,7 @@ $ `stdlib/std/time.nu`
     i out_len
     ( Vec u ) err
     i err_len
+    b timed_out  // the run outlived its timeout and was killed
 }
 
 // Output holds a finished run in a counted block: every copy of an Output
@@ -120,7 +126,7 @@ $ `stdlib/std/time.nu`
 
 // A run that failed before it produced anything.
 @ __proc_result_err i ek → ProcResult {
-    ^ @ ProcResult { 0 ek ( __proc_capture `` 0 ) 0 ( __proc_capture `` 0 ) 0 }
+    ^ @ ProcResult { 0 ek ( __proc_capture `` 0 ) 0 ( __proc_capture `` 0 ) 0 F }
 }
 
 // The runtime's C result block (Win32, WASI, the shell form there),
@@ -128,14 +134,21 @@ $ `stdlib/std/time.nu`
 // Sealed (`raw`): `res` is the runtime's result record its drop frees.
 raw : __CProcResult { i res }
 
-% Drop __CProcResult { @ drop __CProcResult c → v { ( nurl_proc_free . c res ) } }
+// The runtime's run with a working directory and a timeout (Win32; a
+// link-time stub elsewhere): `shell` 1 runs `cmd` through cmd.exe.
+& `c` @ nurl_proc_run_ex in s cmd in s argv_buf i argc in s stdin_blob in s cwd i timeout_ms i shell → i
+
+// 1 when that run was killed at its timeout.
+& `c` @ nurl_proc_timed_out i handle → i
+
+%Drop __CProcResult { @ drop __CProcResult c → v { ( nurl_proc_free . c res ) } }
 
 @ __proc_result_from_c i raw → ProcResult {
     ? == raw 0 { ^ ( __proc_result_err 4 ) } {}
     : __CProcResult blk @ __CProcResult { raw }
     : i ol ( nurl_proc_stdout_len raw )
     : i el ( nurl_proc_stderr_len raw )
-    ^ @ ProcResult { ( nurl_proc_exit_code raw ) ( nurl_proc_err_kind raw ) ( __proc_capture ( nurl_proc_stdout raw ) ol ) ol ( __proc_capture ( nurl_proc_stderr raw ) el ) el }
+    ^ @ ProcResult { ( nurl_proc_exit_code raw ) ( nurl_proc_err_kind raw ) ( __proc_capture ( nurl_proc_stdout raw ) ol ) ol ( __proc_capture ( nurl_proc_stderr raw ) el ) el != ( nurl_proc_timed_out raw ) 0 }
 }
 
 // Render a ProcessErr variant name as a raw `s`. Useful for log lines
@@ -285,9 +298,16 @@ raw : __CProcResult { i res }
 
 // Map a child-side exec errno to NurlProcResult err_kind.
 @ __map_exec_errno i e → i {
+    // A failed chdir to the requested working directory is not a missing
+    // program: the child flags it (__CHDIR_FAILED) and it reads as ExecFailed.
+    ? != & e ( __CHDIR_FAILED ) 0 { ^ 2 } {}
     ? == e ( posix_const `ENOENT` ) { ^ 1 } {}  // NotFound
     ^ 2  // ExecFailed
 }
+
+// The bit the child sets on the errno it reports when the chdir to the
+// run's working directory failed, before anything was exec'd.
+@ __CHDIR_FAILED → i { ^ 1073741824 }
 
 // Decode waitpid status (raw int) into a (exit_code, err_kind) pair.
 @ __decode_status i raw_status i io_err i child_errno inout i code inout i ek → v {
@@ -311,7 +331,12 @@ raw : __CProcResult { i res }
 
 // Main entry — translated step-by-step from runtime.c §16
 // `nurl_proc_run` POSIX backend.
-@ __process_run_posix s cmd ( Vec s ) args s stdin_str → !Output ProcessErr {
+// `cwd` (`` = inherit) is the directory the child starts in; with
+// `timeout_ms` > 0 the child leads its own process group, and when the
+// run outlives the timeout that whole group — the child and everything
+// it started — is killed and the run reports `timed_out` with what it
+// had captured so far.
+@ __process_run_posix s cmd ( Vec s ) args s stdin_str s cwd i timeout_ms → !Output ProcessErr {
     : i cmd_len ( nurl_str_len cmd )
     ? <= cmd_len 0 {
         ^ ( __process_dispatch ( __proc_result_err 1 ) )  // NotFound
@@ -370,6 +395,13 @@ raw : __CProcResult { i res }
         // every original pipe end (including the read end of the
         // exec-error sideband). Finally execvp; on failure write errno
         // to the sideband and _exit(127).
+        ? > timeout_ms 0 { ( setpgid 0 0 ) } {}
+        ? > ( nurl_str_len cwd ) 0 {
+            ? < # i ( chdir cwd ) 0 {
+                ( __write_exec_errno ( __pipe_fd err_p 1 ) | ( nurl_errno_get ) ( __CHDIR_FAILED ) )
+                ( _exit 127 )
+            } {}
+        } {}
         ( dup2 ( __pipe_fd sin_p 0 ) 0 )
         ( dup2 ( __pipe_fd sout_p 1 ) 1 )
         ( dup2 ( __pipe_fd serr_p 1 ) 2 )
@@ -382,6 +414,10 @@ raw : __CProcResult { i res }
         ( __write_exec_errno ( __pipe_fd err_p 1 ) e )
         ( _exit 127 )
     } {}
+
+    // The parent sets the group too: whichever of the two runs first, the
+    // child is in its own group before the parent can signal it.
+    ? > timeout_ms 0 { ( setpgid pid pid ) } {}
 
     // Close child-side pipe ends.
     ( close ( __pipe_fd sin_p 0 ) )
@@ -429,40 +465,66 @@ raw : __CProcResult { i res }
     : ~ i err_open 1
     : ~ i io_err 0
     : i pollin ( posix_const `POLLIN` )
+    // The deadline, and once it has passed and the group was killed, a
+    // short grace for the pipes to close: a process that left the group
+    // can hold them open, and the run does not wait for it.
+    : ~ i deadline_ns ? > timeout_ms 0 + ( monotonic_ns ) * timeout_ms 1000000 0
+    : ~ b timed_out F
     ~ || == out_open 1 == err_open 1 {
-        : ~ i n 0
-        ? == out_open 1 {
-            ( posix_pollfd_set # *u pollfds * n 8 sout_rfd pollin )
-            = n + n 1
-        } {}
-        ? == err_open 1 {
-            ( posix_pollfd_set # *u pollfds * n 8 serr_rfd pollin )
-            = n + n 1
-        } {}
-        : i pr ( poll # *u pollfds n -1 )
-        ? < pr 0 {
-            : i pe ( nurl_errno_get )
-            ? == pe ( posix_const `EINTR` ) {} {
-                = io_err 1
-                = out_open 0
-                = err_open 0
+        : ~ i wait_ms -1
+        ? > deadline_ns 0 {
+            : i left_ns - deadline_ns ( monotonic_ns )
+            ? <= left_ns 0 {
+                ? timed_out {
+                    // the grace is over too
+                    = out_open 0
+                    = err_open 0
+                } {
+                    = timed_out T
+                    ( kill - 0 pid ( posix_const `SIGKILL` ) )
+                    = deadline_ns + ( monotonic_ns ) 200000000
+                }
+                = wait_ms 0
+            } {
+                // poll takes an int: wake at least every ~12 days
+                = wait_ms ( __min_i + / left_ns 1000000 1 1000000000 )
             }
-        } {
-            : ~ i k 0
-            ~ < k n {
-                : i off * k 8
-                : i rev ( posix_pollfd_revents # *u pollfds off )
-                ? != rev 0 {
-                    : i fd ( __le32_read # *u pollfds off )
-                    : i drain_rc ? == fd sout_rfd ( __pb_drain_fd fd outb iov ) ( __pb_drain_fd fd errb iov )
-                    : i hup_or_err & rev | ( posix_const `POLLHUP` ) ( posix_const `POLLERR` )
-                    ? || == drain_rc -1 != hup_or_err 0 {
-                        ? == fd sout_rfd { = out_open 0 } { = err_open 0 }
+        } {}
+        ? || == out_open 1 == err_open 1 {
+            : ~ i n 0
+            ? == out_open 1 {
+                ( posix_pollfd_set # *u pollfds * n 8 sout_rfd pollin )
+                = n + n 1
+            } {}
+            ? == err_open 1 {
+                ( posix_pollfd_set # *u pollfds * n 8 serr_rfd pollin )
+                = n + n 1
+            } {}
+            : i pr ( poll # *u pollfds n wait_ms )
+            ? < pr 0 {
+                : i pe ( nurl_errno_get )
+                ? == pe ( posix_const `EINTR` ) {} {
+                    = io_err 1
+                    = out_open 0
+                    = err_open 0
+                }
+            } {
+                : ~ i k 0
+                ~ < k n {
+                    : i off * k 8
+                    : i rev ( posix_pollfd_revents # *u pollfds off )
+                    ? != rev 0 {
+                        : i fd ( __le32_read # *u pollfds off )
+                        : i drain_rc ? == fd sout_rfd ( __pb_drain_fd fd outb iov ) ( __pb_drain_fd fd errb iov )
+                        : i hup_or_err & rev | ( posix_const `POLLHUP` ) ( posix_const `POLLERR` )
+                        ? || == drain_rc -1 != hup_or_err 0 {
+                            ? == fd sout_rfd { = out_open 0 } { = err_open 0 }
+                        } {}
                     } {}
-                } {}
-                = k + k 1
+                    = k + k 1
+                }
             }
-        }
+        } {}
     }
 
     ( close sout_rfd )
@@ -494,7 +556,7 @@ raw : __CProcResult { i res }
     : i err_len ( vec_len [u] errb )
     ( vec_push [u] outb # u 0 )
     ( vec_push [u] errb # u 0 )
-    ^ ( __process_dispatch @ ProcResult { code ek outb out_len errb err_len } )
+    ^ ( __process_dispatch @ ProcResult { code ek outb out_len errb err_len timed_out } )
 }
 
 // Core entry point. `args` carries argv[1..]; argv[0] is `cmd` itself.
@@ -504,14 +566,24 @@ raw : __CProcResult { i res }
 // pure NURL. Win32 / WASI fall through to the C `nurl_proc_run` since
 // the POSIX FFI primitives don't exist there.
 @ process_run s cmd ( Vec s ) args s stdin_str → !Output ProcessErr {
+    ^ ( process_run_ex cmd args stdin_str `` 0 )
+}
+
+// …in the working directory `cwd` (`` = this process's own), and with
+// `timeout_ms` > 0, killed — together with every process it started —
+// once it runs longer than that: the Output then reports
+// `output_timed_out` and holds what the run had written until then.
+@ process_run_ex s cmd ( Vec s ) args s stdin_str s cwd i timeout_ms → !Output ProcessErr {
     ? != ( posix_const `O_NONBLOCK` ) -1 {
-        ^ ( __process_run_posix cmd args stdin_str )
+        ^ ( __process_run_posix cmd args stdin_str cwd timeout_ms )
     } {}
     : *s argv ( vec_data [s] args )
     : i argc ( vec_len [s] args )
     : s argv_buf # s argv
-    ^ ( __process_dispatch ( __proc_result_from_c ( nurl_proc_run cmd argv_buf argc stdin_str ) ) )
+    ^ ( __process_dispatch ( __proc_result_from_c ( nurl_proc_run_ex cmd argv_buf argc stdin_str cwd timeout_ms 0 ) ) )
 }
+
+@ __min_i i a i b → i { ? < a b { ^ a } {} ^ b }
 
 // …with the arguments as Strings the caller owns — an argv built in a
 // loop (numbers, paths, a variable count): they outlive the call, so the
@@ -563,16 +635,23 @@ raw : __CProcResult { i res }
 // Run a shell pipeline via /bin/sh -c (or cmd.exe /c on Windows).
 // Convenient for one-liners with quoting / redirection / pipes that
 // would otherwise need awkward argv handling.
-& `c` @ nurl_proc_run_shell in s command → i
 
 @ process_run_shell s sh_cmd → !Output ProcessErr {
+    ^ ( process_run_shell_ex sh_cmd `` `` 0 )
+}
+
+// The shell form of process_run_ex: `/bin/sh -c sh_cmd` on POSIX, the
+// system cmd.exe on Windows, fed `stdin_str`, in `cwd`, under
+// `timeout_ms` (0 = none).
+@ process_run_shell_ex s sh_cmd s stdin_str s cwd i timeout_ms → !Output ProcessErr {
     ? == ( posix_const `O_NONBLOCK` ) -1 {
-        ^ ( __process_dispatch ( __proc_result_from_c ( nurl_proc_run_shell sh_cmd ) ) )
+        : s none # s 0
+        ^ ( __process_dispatch ( __proc_result_from_c ( nurl_proc_run_ex sh_cmd # s none 0 stdin_str cwd timeout_ms 1 ) ) )
     } {}
     : ( Vec s ) args ( vec_with_cap [s] 2 )
     ( vec_push [s] args `-c` )
     ( vec_push [s] args sh_cmd )
-    : !Output ProcessErr res ( process_run `/bin/sh` args `` )
+    : !Output ProcessErr res ( process_run_ex `/bin/sh` args stdin_str cwd timeout_ms )
     ^ res
 }
 
@@ -587,6 +666,9 @@ raw : __CProcResult { i res }
 @ output_stdout_len Output o → i { ^ . ( __output_res o ) out_len }
 
 @ output_stderr_len Output o → i { ^ . ( __output_res o ) err_len }
+
+// T when the run outlived process_run_ex's timeout and was killed.
+@ output_timed_out Output o → b { ^ . ( __output_res o ) timed_out }
 
 @ output_success Output o → b {
     ^ == 0 ( output_exit_code o )

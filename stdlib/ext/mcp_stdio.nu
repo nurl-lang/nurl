@@ -30,6 +30,10 @@
 //                                                  → ! Json McpStdioErr
 //
 //   ( mcp_stdio_initialize  McpStdioClient c s name s ver ) → ! Json McpStdioErr
+//                                    the legacy handshake, ending with the
+//                                    client's notifications/initialized
+//   ( mcp_stdio_notify McpStdioClient c s method ? Json params ) → i
+//                                    a notification (no reply); < 0 on failure
 //   ( mcp_stdio_ping        McpStdioClient c )              → ! Json McpStdioErr
 //   ( mcp_stdio_tools_list  McpStdioClient c )              → ! ( Vec Json ) McpStdioErr
 //   ( mcp_stdio_tools_call  McpStdioClient c s name Json args )
@@ -280,7 +284,35 @@ $ `stdlib/core/vec.nu`
     ( json_obj_set params `protocolVersion` ( json_str_lit ( mcp_protocol_version_initialize ) ) )
     ( json_obj_set params `capabilities` caps )
     ( json_obj_set params `clientInfo` info )
-    ^ ( mcp_stdio_call c `initialize` @ ?Json { T params } 0 )
+    : !Json McpStdioErr r ( mcp_stdio_call c `initialize` @ ?Json { T params } 0 )
+    // The handshake ends with the client's `notifications/initialized`
+    // (MCP basic/lifecycle): a server may refuse every request until it
+    // has seen it (the Python SDK does).
+    ?? r {
+        T resp → {
+            ? ( mcp_stdio_response_is_error resp ) {} {
+                ? < ( mcp_stdio_notify c `notifications/initialized` @ ?Json { F } ) 0 {
+                    ^ @ !Json McpStdioErr { F @ McpStdioErr { McpStdioIo } }
+                } {}
+            }
+            ^ @ !Json McpStdioErr { T resp }
+        }
+        F e → { ^ @ !Json McpStdioErr { F e } }
+    }
+}
+
+// Send a notification — a message with no `id`, which no reply answers.
+// Returns the bytes written, or < 0 when the write failed.
+@ mcp_stdio_notify McpStdioClient c s method ? Json params → i {
+    : Json out ( json_obj_new )
+    ( json_obj_set out `jsonrpc` ( json_str_lit `2.0` ) )
+    ( json_obj_set out `method` ( json_str_lit method ) )
+    ?? params {
+        T p → ( json_obj_set out `params` p )
+        F _ → {}
+    }
+    : String body ( json_stringify out )
+    ^ ( proc_write_line . c child ( string_data body ) )
 }
 
 // server/discover (2026-07-28) — ALSO the stdio backward-compat probe:

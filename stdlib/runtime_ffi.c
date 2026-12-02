@@ -292,6 +292,7 @@ typedef struct NurlProcResult {
     long long  stdout_len;
     char      *stderr_buf;
     long long  stderr_len;
+    long long  timed_out;   /* 1: killed at nurl_proc_run_ex's timeout */
 } NurlProcResult;
 
 typedef struct NurlProcBuf { char *data; size_t len; size_t cap; } NurlProcBuf;
@@ -413,10 +414,19 @@ static int nurl__proc_build_launch(const char *cmd, const char *const *args,
 #endif
 
 #if !defined(_WIN32) && !defined(__wasi__)
-/* POSIX path is in pure NURL; this stub is link-time only. */
+/* POSIX path is in pure NURL; these stubs are link-time only. */
 long long nurl_proc_run(const char *cmd, const char *argv_buf,
                         long long argc, const char *stdin_blob) {
     (void)cmd; (void)argv_buf; (void)argc; (void)stdin_blob;
+    return 0;
+}
+
+long long nurl_proc_run_ex(const char *cmd, const char *argv_buf,
+                           long long argc, const char *stdin_blob,
+                           const char *cwd, long long timeout_ms,
+                           long long shell) {
+    (void)cmd; (void)argv_buf; (void)argc; (void)stdin_blob;
+    (void)cwd; (void)timeout_ms; (void)shell;
     return 0;
 }
 
@@ -518,9 +528,14 @@ static int nurl__proc_prepare_shell(const char *command, NurlProcLaunch *out,
            nurl__proc_buf_append(&out->command, "\"", 1);
 }
 
+/* Run `cmd` (through cmd.exe when `shell`) in `cwd` (NULL/"" = ours).
+ * With `timeout_ms` > 0 the child runs in a job object, and once the
+ * run outlives the timeout the whole tree it started is terminated
+ * together and the result is marked timed_out. */
 static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
                                     long long argc, const char *stdin_blob,
-                                    int shell) {
+                                    int shell, const char *cwd,
+                                    long long timeout_ms) {
     NurlProcResult *r = (NurlProcResult*)calloc(1, sizeof(NurlProcResult));
     if (!r) return 0;
     if (!cmd || (!*cmd && !shell)) {
@@ -581,10 +596,27 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
     si.hStdOutput = out_w;
     si.hStdError  = err_w;
     PROCESS_INFORMATION pi = {0};
+    /* Under a timeout the child runs in a job, made before it starts (it
+     * starts suspended until it is in the job), so nothing it starts can
+     * escape the kill. */
+    HANDLE job = timeout_ms > 0 ? CreateJobObjectA(NULL, NULL) : NULL;
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+        memset(&li, 0, sizeof(li));
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof(li));
+    }
     BOOL ok = CreateProcessA(launch.application, launch.command.data,
-                             NULL, NULL, TRUE, 0,
-                             NULL, NULL, &si, &pi);
+                             NULL, NULL, TRUE, job ? CREATE_SUSPENDED : 0,
+                             NULL, (cwd && *cwd) ? cwd : NULL, &si, &pi);
     DWORD spawn_err = ok ? 0 : GetLastError();
+    if (ok && job) {
+        if (!AssignProcessToJobObject(job, pi.hProcess)) {
+            CloseHandle(job);
+            job = NULL;
+        }
+        ResumeThread(pi.hThread);
+    }
     nurl__proc_launch_free(&launch);
     /* Close inherited ends on the parent side once the child owns them. */
     CloseHandle(in_r);
@@ -593,10 +625,14 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
 
     if (!ok) {
         DWORD le = spawn_err;
+        if (job) CloseHandle(job);
         CloseHandle(in_w);
         CloseHandle(out_r);
         CloseHandle(err_r);
-        if (le == ERROR_FILE_NOT_FOUND || le == ERROR_PATH_NOT_FOUND)
+        /* A missing working directory is not a missing program. */
+        if (cwd && *cwd && GetFileAttributesA(cwd) == INVALID_FILE_ATTRIBUTES)
+            r->err_kind = NURL_PROC_ERR_EXEC_FAILED;
+        else if (le == ERROR_FILE_NOT_FOUND || le == ERROR_PATH_NOT_FOUND)
             r->err_kind = NURL_PROC_ERR_NOTFOUND;
         else
             r->err_kind = NURL_PROC_ERR_EXEC_FAILED;
@@ -623,12 +659,21 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
     }
     CloseHandle(in_w);
 
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD wait_ms = INFINITE;
+    if (timeout_ms > 0)
+        wait_ms = timeout_ms >= (long long)INFINITE ? INFINITE - 1 : (DWORD)timeout_ms;
+    if (WaitForSingleObject(pi.hProcess, wait_ms) == WAIT_TIMEOUT) {
+        r->timed_out = 1;
+        if (job) TerminateJobObject(job, 1);
+        else TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+    }
     DWORD exit_code = 0;
     GetExitCodeProcess(pi.hProcess, &exit_code);
 
     if (out_th) { WaitForSingleObject(out_th, INFINITE); CloseHandle(out_th); }
     if (err_th) { WaitForSingleObject(err_th, INFINITE); CloseHandle(err_th); }
+    if (job) CloseHandle(job);
     CloseHandle(out_r);
     CloseHandle(err_r);
     CloseHandle(pi.hProcess);
@@ -646,11 +691,19 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
 
 long long nurl_proc_run(const char *cmd, const char *argv_buf,
                         long long argc, const char *stdin_blob) {
-    return nurl__proc_run_mode(cmd, argv_buf, argc, stdin_blob, 0);
+    return nurl__proc_run_mode(cmd, argv_buf, argc, stdin_blob, 0, NULL, 0);
 }
 
 long long nurl_proc_run_shell(const char *command) {
-    return nurl__proc_run_mode(command, NULL, 0, "", 1);
+    return nurl__proc_run_mode(command, NULL, 0, "", 1, NULL, 0);
+}
+
+long long nurl_proc_run_ex(const char *cmd, const char *argv_buf,
+                           long long argc, const char *stdin_blob,
+                           const char *cwd, long long timeout_ms,
+                           long long shell) {
+    return nurl__proc_run_mode(cmd, argv_buf, argc, stdin_blob,
+                               shell ? 1 : 0, cwd, timeout_ms);
 }
 
 #else  /* WASI — stub */
@@ -666,6 +719,14 @@ long long nurl_proc_run(const char *cmd, const char *argv_buf,
     return (long long)(uintptr_t)r;
 }
 
+long long nurl_proc_run_ex(const char *cmd, const char *argv_buf,
+                           long long argc, const char *stdin_blob,
+                           const char *cwd, long long timeout_ms,
+                           long long shell) {
+    (void)cwd; (void)timeout_ms; (void)shell;
+    return nurl_proc_run(cmd, argv_buf, argc, stdin_blob);
+}
+
 #endif
 
 #if !defined(_WIN32) || defined(__wasi__)
@@ -678,6 +739,11 @@ long long nurl_proc_run_shell(const char *command) {
 long long nurl_proc_exit_code(long long h) {
     NurlProcResult *r = (NurlProcResult*)(uintptr_t)h;
     return r ? r->exit_code : -1;
+}
+
+long long nurl_proc_timed_out(long long h) {
+    NurlProcResult *r = (NurlProcResult*)(uintptr_t)h;
+    return r ? r->timed_out : 0;
 }
 
 long long nurl_proc_err_kind(long long h) {

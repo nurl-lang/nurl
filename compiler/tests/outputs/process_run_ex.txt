@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+timeout exit=137 timed_out=T out=<start
+>
+returned before the background sleep=T
+in time exit=0 timed_out=F out=<quick
+>
+stdin exit=0 timed_out=F out=<fed to the child>
+cwd exit=0 timed_out=F out=</
+>
+missing cwd err=ProcessExecFailed
+missing cmd err=ProcessNotFound

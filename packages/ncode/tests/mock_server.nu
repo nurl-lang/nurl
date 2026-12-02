@@ -1,0 +1,218 @@
+// tests/mock_server.nu — a scripted OpenAI-compatible chat server for
+// ncode's tests. It answers POST /v1/chat/completions by the number of
+// tool results the conversation already holds, so one run of ncode walks
+// a fixed script of tool calls; each request's messages are appended to
+// the --log file, one JSON line per request, for the test to inspect.
+//
+//   mock_server --port N --log FILE [--plain]
+//
+// Replies stream as server-sent events, each tool call's arguments split
+// across two events (as real servers send them); --plain answers whole
+// JSON replies instead, as a server that does not stream does.
+
+$ `stdlib/std/args.nu`
+$ `stdlib/std/fs.nu`
+$ `stdlib/ext/json.nu`
+$ `../../http/src/http.nu`
+
+// A string field of `j` (`k`), or of its `function` object (`fk`), read
+// in place; "" when absent.
+@ jstr Json j s k → s {
+    ?? ( json_obj_get j k ) { T v → { ^ ( json_as_str v ) } F → {} }
+    ^ ``
+}
+
+@ fstr Json c s fk → s {
+    ?? ( json_obj_get c `function` ) {
+        T f → { ?? ( json_obj_get f fk ) { T v → { ^ ( json_as_str v ) } F → {} } }
+        F → {}
+    }
+    ^ ``
+}
+
+// The script: what the model "says" after `n` tool results.
+@ script i n → Json {
+    : Json calls ( json_arr_new )
+    ? == n 0 {
+        ( json_arr_push calls ( call `c1` `write_file` `{"path": "out/a.txt", "content": "one\\ntwo\\n"}` ) )
+        ( json_arr_push calls ( call `c2` `run_command` `{"command": "echo hello from the shell"}` ) )
+    } {}
+    ? == n 2 { ( json_arr_push calls ( call `c3` `edit_file` `{"path": "out/a.txt", "old_string": "two", "new_string": "three"}` ) ) } {}
+    ? == n 3 {
+        ( json_arr_push calls ( call `c4` `read_file` `{"path": "out/a.txt"}` ) )
+        ( json_arr_push calls ( call `c5` `search` `{"pattern": "th+ree", "path": "out"}` ) )
+        ( json_arr_push calls ( call `c6` `no_such_tool` `{}` ) )
+    } {}
+    ^ calls
+}
+
+@ call s id s name s args → Json {
+    : Json f ( json_obj_new )
+    ( json_obj_set f `name` ( json_str_lit name ) )
+    ( json_obj_set f `arguments` ( json_str_lit args ) )
+    : Json c ( json_obj_new )
+    ( json_obj_set c `id` ( json_str_lit id ) )
+    ( json_obj_set c `type` ( json_str_lit `function` ) )
+    ( json_obj_set c `function` f )
+    ^ c
+}
+
+@ event inout String out Json d → v {
+    ( string_push_str out `data: ` )
+    ( string_push_str out ( string_data ( json_stringify d ) ) )
+    ( string_push_str out `\n\n` )
+}
+
+@ delta Json d → Json {
+    : Json ch ( json_obj_new )
+    ( json_obj_set ch `index` ( json_int 0 ) )
+    ( json_obj_set ch `delta` d )
+    : Json chs ( json_arr_new )
+    ( json_arr_push chs ch )
+    : Json e ( json_obj_new )
+    ( json_obj_set e `choices` chs )
+    ^ e
+}
+
+@ finish s why → Json {
+    : Json ch ( json_obj_new )
+    ( json_obj_set ch `index` ( json_int 0 ) )
+    ( json_obj_set ch `delta` ( json_obj_new ) )
+    ( json_obj_set ch `finish_reason` ( json_str_lit why ) )
+    : Json chs ( json_arr_new )
+    ( json_arr_push chs ch )
+    : Json e ( json_obj_new )
+    ( json_obj_set e `choices` chs )
+    ^ e
+}
+
+// The reply as an event stream: reasoning, then the calls (each split in
+// two) or the answer, then usage and [DONE].
+@ sse Json calls → String {
+    : ~ String out ( string_new )
+    : Json r0 ( json_obj_new )
+    ( json_obj_set r0 `role` ( json_str_lit `assistant` ) )
+    ( json_obj_set r0 `reasoning_content` ( json_str_lit `planning the next step` ) )
+    ( event out ( delta r0 ) )
+    : i n ( json_arr_len calls )
+    ? > n 0 {
+        : ~ i k 0
+        ~ < k n {
+            ?? ( json_arr_get calls k ) {
+                T c → {
+                    : String args ( string_from ( fstr c `arguments` ) )
+                    : i half / ( string_len args ) 2
+                    : Json f1 ( json_obj_new )
+                    ( json_obj_set f1 `name` ( json_str_lit ( fstr c `name` ) ) )
+                    ( json_obj_set f1 `arguments` ( json_str_lit ( string_data ( string_substr args 0 half ) ) ) )
+                    : Json t1 ( json_obj_new )
+                    ( json_obj_set t1 `index` ( json_int k ) )
+                    ( json_obj_set t1 `id` ( json_str_lit ( jstr c `id` ) ) )
+                    ( json_obj_set t1 `type` ( json_str_lit `function` ) )
+                    ( json_obj_set t1 `function` f1 )
+                    : Json a1 ( json_arr_new )
+                    ( json_arr_push a1 t1 )
+                    : Json d1 ( json_obj_new )
+                    ( json_obj_set d1 `tool_calls` a1 )
+                    ( event out ( delta d1 ) )
+                    : Json f2 ( json_obj_new )
+                    ( json_obj_set f2 `arguments` ( json_str_lit ( string_data ( string_substr args half - ( string_len args ) half ) ) ) )
+                    : Json t2 ( json_obj_new )
+                    ( json_obj_set t2 `index` ( json_int k ) )
+                    ( json_obj_set t2 `function` f2 )
+                    : Json a2 ( json_arr_new )
+                    ( json_arr_push a2 t2 )
+                    : Json d2 ( json_obj_new )
+                    ( json_obj_set d2 `tool_calls` a2 )
+                    ( event out ( delta d2 ) )
+                }
+                F → {}
+            }
+            = k + k 1
+        }
+        ( event out ( finish `tool_calls` ) )
+    } {
+        : Json t ( json_obj_new )
+        ( json_obj_set t `content` ( json_str_lit `\n\nAll done: ` ) )
+        ( event out ( delta t ) )
+        : Json t2 ( json_obj_new )
+        ( json_obj_set t2 `content` ( json_str_lit `out/a.txt now ends with three.` ) )
+        ( event out ( delta t2 ) )
+        ( event out ( finish `stop` ) )
+    }
+    : Json u ( json_obj_new )
+    ( json_obj_set u `prompt_tokens` ( json_int 100 ) )
+    ( json_obj_set u `completion_tokens` ( json_int 10 ) )
+    : Json ue ( json_obj_new )
+    ( json_obj_set ue `choices` ( json_arr_new ) )
+    ( json_obj_set ue `usage` u )
+    ( event out ue )
+    ( string_push_str out `data: [DONE]\n\n` )
+    ^ out
+}
+
+// The reply whole, as a server that does not stream sends it.
+@ plain Json calls → String {
+    : Json m ( json_obj_new )
+    ( json_obj_set m `role` ( json_str_lit `assistant` ) )
+    : b any > ( json_arr_len calls ) 0
+    ? any { ( json_obj_set m `tool_calls` calls ) } { ( json_obj_set m `content` ( json_str_lit `All done: out/a.txt now ends with three.` ) ) }
+    : Json ch ( json_obj_new )
+    ( json_obj_set ch `index` ( json_int 0 ) )
+    ( json_obj_set ch `message` m )
+    ( json_obj_set ch `finish_reason` ( json_str_lit ? any `tool_calls` `stop` ) )
+    : Json chs ( json_arr_new )
+    ( json_arr_push chs ch )
+    : Json r ( json_obj_new )
+    ( json_obj_set r `choices` chs )
+    ^ ( json_stringify r )
+}
+
+@ h_chat HttpRequest req Params p s log b plain_reply → HttpResponse {
+    : Json body ?? ( json_parse_bytes . req body ) {
+        T j → j
+        F _ → { ^ ( response_text 400 `{"error":{"message":"bad json"}}` ) }
+    }
+    : ~ i tools 0
+    ?? ( json_obj_get body `messages` ) {
+        T ms → {
+            ( append_file log ( string_data ( json_stringify ms ) ) )
+            ( append_file log `\n` )
+            : ~ i k 0
+            ~ < k ( json_arr_len ms ) {
+                ?? ( json_arr_get ms k ) {
+                    T m → { ? != 0 ( nurl_str_eq ( jstr m `role` ) `tool` ) { = tools + tools 1 } {} }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    : Json calls ( script tools )
+    : HttpResponse r ( response_new 200 )
+    ? plain_reply {
+        ( response_set_header r `Content-Type` `application/json` )
+        ( response_set_body_str r ( string_data ( plain calls ) ) )
+    } {
+        ( response_set_header r `Content-Type` `text/event-stream` )
+        ( response_set_body_str r ( string_data ( sse calls ) ) )
+    }
+    ^ r
+}
+
+@ main → i {
+    : ArgParser ap ( args_new `mock_server` `scripted OpenAI-compatible server for ncode tests` )
+    ( args_opt ap `port` 112 `N` `bind port on 127.0.0.1` )
+    ( args_opt ap `log` 108 `FILE` `append each request's messages here` )
+    ( args_flag ap `plain` 0 `answer whole JSON replies, not event streams` )
+    ? ( args_parse_argv ap ) {} { ^ 2 }
+    : ~ i port 0
+    ?? ( args_value ap `port` ) { T v → { ?? ( string_to_int v ) { T x → { = port x } F _ → {} } } F → {} }
+    : String log ( args_value_or ap `log` `mock.log` )
+    : b plain_reply ( args_present ap `plain` )
+    : HttpApp a ( http_app_new )
+    ( http_app_quiet a )
+    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply ) } )
+    ^ ( http_app_listen a `127.0.0.1` port )
+}
