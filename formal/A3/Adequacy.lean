@@ -183,19 +183,19 @@ theorem EvalR.mix {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {D b : Na
     ∃ res1, EvalR { m with alloc := patch D b m.alloc } r res1 ∧ RResMix D b res res1 := by
   cases h with
   | expr he => exact ⟨_, .expr (Eval.mix he fun i hi => hD i false (.expr hi)), rfl, rfl, rfl⟩
-  | @new t =>
+  | @new t es hes =>
     have h1 : EvalR { m with alloc := patch D b m.alloc } (.new t)
-        (.ok (.node t m.nid (m.nid + 1) []) true
+        (.ok (.node t m.nid (m.nid + 1) es) true
           { m with alloc := upd (upd (patch D b m.alloc) m.nid true) (m.nid + 1) true,
-                   nid := m.nid + 2 }) := .new
+                   nid := m.nid + 2 }) := .new hes
     rw [← patch_upd true (hfr m.nid (Nat.le_refl _)), ← patch_upd true (hfr (m.nid + 1) (by omega))] at h1
     exact ⟨_, h1, rfl, rfl, rfl⟩
-  | @slit n hfr' =>
-    have h1 : EvalR { m with alloc := patch D b m.alloc } (.slit n)
-        (.ok (.view (m.nid + 1) 0 n) false
+  | @slit bs hfr' =>
+    have h1 : EvalR { m with alloc := patch D b m.alloc } (.slit bs)
+        (.ok (.view (m.nid + 1) 0 bs.length) false
           { m with alloc := upd (upd (patch D b m.alloc) m.nid true) (m.nid + 1) true, nid := m.nid + 3,
                    blk := upd m.blk (m.nid + 2)
-                     (some ⟨.vec .int, .static, some (.node .int m.nid (m.nid + 1) (List.replicate n (.int 0)))⟩) }) :=
+                     (some ⟨.vec .int, .static, some (.node .int m.nid (m.nid + 1) (bs.map .int))⟩) }) :=
       .slit hfr'
     rw [← patch_upd true (hfr m.nid (Nat.le_refl _)), ← patch_upd true (hfr (m.nid + 1) (by omega))] at h1
     exact ⟨_, h1, rfl, rfl, rfl⟩

@@ -869,7 +869,16 @@ theorem EvalR.rep_ok {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
     EvalR (mrep k q m) r (.ok (rep k q v) o (mrep k q m1)) := by
   cases h with
   | expr he => exact .expr (eval_rep he fun h => hr (.expr h))
-  | new => exact .new
+  | @new t es hes =>
+    have hm : ∀ l : List Val, (∀ e ∈ l, ∃ n, e = .int n) → l.map (rep k q) = l := by
+      intro l hl
+      induction l with
+      | nil => rfl
+      | cons e l ih =>
+        obtain ⟨n, rfl⟩ := hl e (List.mem_cons_self ..)
+        simp [rep, ih (fun e he => hl e (List.mem_cons_of_mem _ he))]
+    rw [rep_node, hm es (fun e he => (hes.elem he).2)]
+    exact .new hes
   | moveOwn hy => rw [mrep_set]; exact .moveOwn (mrep_st hy)
   | copy hy => exact .copy (mrep_st hy)
   | borrowOwn hy =>
@@ -962,12 +971,12 @@ theorem EvalR.rep_ok {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
     have := EvalR.cellNew (t := t) (TakeVal.rep h1) hn' hs'
     rw [mrep_nid_blk, blkRep_ne hne]
     exact this
-  | @slit n hn =>
+  | @slit bs hn =>
     have hne : m.nid + 2 ≠ k := hf.fresh hn
     have hn' : (mrep k q m).blk ((mrep k q m).nid + 2) = none := by simp [mrep, hn]
-    have := EvalR.slit (n := n) hn'
+    have := EvalR.slit (bs := bs) hn'
     rw [mrep_anb, blkRep_ne hne]
-    simp only [Option.map_some, rep_node, List.map_replicate]
+    simp only [Option.map_some, rep_node, List.map_map]
     exact this
   | arcClone ha =>
     have ha' := mrep_st (k := k) (q := q) ha

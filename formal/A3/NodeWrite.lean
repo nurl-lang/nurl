@@ -325,7 +325,9 @@ theorem EvalR.cells {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (
     (hb : BorFree m) :
     (o = true → ValGood m (fun i => RTouch m r i true) v) ∧ StoreGood m (fun i => RTouch m r i true) m1 := by
   cases h with
-  | new => exact ⟨fun _ => ValGood.node (.inr (.inl (Nat.le_refl _))) (by simp), StoreGood.self.congr rfl rfl⟩
+  | new hes =>
+    exact ⟨fun _ => ValGood.node (.inr (.inl (Nat.le_refl _)))
+      (fun e he => by obtain ⟨_, _, rfl⟩ := hes.elem he; exact .int), StoreGood.self.congr rfl rfl⟩
   | moveOwn hy => exact ⟨fun _ => ValGood.of_slot hy, StoreGood.self.set_none⟩
   | take hy =>
     exact ⟨fun _ => ValGood.of_slot hy, (StoreGood.self.congr rfl rfl).set_some
@@ -358,7 +360,7 @@ theorem EvalR.cells {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (
   | slit _ =>
     refine ⟨(fun h => nomatch h), ((StoreGood.self.congr rfl rfl).blk fun _ => ?_).congr rfl rfl⟩
     refine ValGood.node (.inr (.inl (Nat.le_refl _))) fun e he => ?_
-    rw [List.eq_of_mem_replicate he]
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp he
     exact .int
   | arcClone _ => exact ⟨fun _ => .arc, StoreGood.self⟩
   | lockClone _ => exact ⟨fun _ => .lk, StoreGood.self⟩

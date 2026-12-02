@@ -396,7 +396,11 @@ theorem _root_.A2.EvalR.cellKeep {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h 
   have hn : m.nid ≤ m1.nid := (EvalR.grows h).nid
   cases h with
   | expr _ => exact CellKeep.setVal x _ hn hst (fun _ _ hs => by cases hs) (fun _ _ h => h)
-  | new => exact CellKeep.setVal x _ hn hst (fun _ _ hs => absurd (sub_cell_node hs) (by simp)) (fun _ _ h => h)
+  | new hes =>
+    refine CellKeep.setVal x _ hn hst (fun _ _ hs => ?_) (fun _ _ h => h)
+    obtain ⟨e, he, hs'⟩ := sub_cell_node hs
+    obtain ⟨_, _, rfl⟩ := hes.elem he
+    cases hs'
   | moveOwn hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy hs) (fun _ _ h => h)
   | take hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy hs) (fun _ _ h => h)
   | copy _ => exact CellKeep.setVal x _ hn hst (fun h => nomatch h) (fun _ _ h => h)

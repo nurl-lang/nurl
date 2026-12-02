@@ -843,7 +843,7 @@ theorem tie_witness_registers :
   intro S R
   have hdisj : ∀ r ∈ R, r ∉ S := by decide
   have hr0 := frameRel_empty S 2
-  obtain ⟨fr1, live1, h1, hr1⟩ := tie_letv_new hr0 (x := 0) (by simp [S]) rfl .int
+  obtain ⟨fr1, live1, h1, hr1⟩ := tie_letv_new hr0 (x := 0) (by simp [S]) rfl .int (es := []) (Or.inl rfl)
   have hrr1 := frameRelR_of_frameRel (R := R) hr1 hdisj
   have hst1 : runJOps [.new 0] D.JState.init = some ⟨fr1, live1, [], []⟩ := by
     have := runJOps_toJOp [.new 0] D.Fr.init []

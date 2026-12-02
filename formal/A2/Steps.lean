@@ -2457,7 +2457,7 @@ theorem rhs_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : R
   have hy1 : Γ1 y = some { E with live := false, dtor := false } := by simp [Γ1, setE]
   have hanch1 : RootbAnch Γ1 F := hanch_of hanch post1.cmode post1.rootb
   -- the fresh `Vec`
-  obtain ⟨post2, out2⟩ := rhs_new (F := F) post1.inv hok
+  obtain ⟨post2, out2⟩ := rhs_new (F := F) post1.inv hok (es := []) (Or.inl rfl)
   have hds1 : DtorSafe Γ1 .replace false y := (hds.kill _ _ _).setE_off rfl
   have post3 := assign_post hanch1 hy1 hyF (NoHeld.of_rootb hno post1.cmode post1.rootb) (Or.inl ⟨hm, rfl⟩) post2 out2 ⟨rfl, rfl⟩
     (by rw [hty]) (by simp [roots, Entry.vdeps, Mode.ownSlot]) (by simp : _ = some ⟨true, none⟩)
@@ -2591,31 +2591,29 @@ theorem rhs_takeS {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
       (fun s x h => hvi _ s x (ViewIn.inr h)) (by simp) hok2.2
       (fun u k q h => hai _ u k q (ArcIn.inr h))
 
-theorem idsL_replicate_int (n k : Nat) : idsL (List.replicate n (Val.int k)) = [] := by
-  induction n with
-  | zero => rfl
-  | succ n ih => simp [List.replicate, Val.ids, ih]
+theorem idsL_map_int (bs : List Nat) : idsL (bs.map Val.int) = [] :=
+  idsL_ints (fun e he => by obtain ⟨k, _, rfl⟩ := List.mem_map.mp he; exact ⟨k, rfl⟩)
 
 /-- The store `slit` leaves (`EvalR.slit`). -/
-def slitMem (m : Mem) (n : Nat) : Mem :=
+def slitMem (m : Mem) (bs : List Nat) : Mem :=
   { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 3,
            blk := upd m.blk (m.nid + 2)
-             (some ⟨.vec .int, .static, some (.node .int m.nid (m.nid + 1) (List.replicate n (.int 0)))⟩) }
+             (some ⟨.vec .int, .static, some (.node .int m.nid (m.nid + 1) (bs.map .int))⟩) }
 
 /-- AGORA-980, `slit`: a literal's text, a node of integers at two fresh
     addresses, put in a fresh static block, and a view of it handed back,
     valid with no dependency (`ValOK.sview`).  The block owns the text: no
     owned tree, no other payload holds its addresses (they are fresh). -/
-theorem rhs_slit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {n : Nat}
+theorem rhs_slit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {bs : List Nat}
     (hfr : m.blk (m.nid + 2) = none) :
-    RhsPost m (slitMem m n) Γ Γ F ∧
-    RhsOut (slitMem m n) Γ ⟨.slice .int, .bor, true, [], [], false, false, false, false⟩ (.view (m.nid + 1) 0 n) false := by
-  let N : Val := .node .int m.nid (m.nid + 1) (List.replicate n (.int 0))
+    RhsPost m (slitMem m bs) Γ Γ F ∧
+    RhsOut (slitMem m bs) Γ ⟨.slice .int, .bor, true, [], [], false, false, false, false⟩ (.view (m.nid + 1) 0 bs.length) false := by
+  let N : Val := .node .int m.nid (m.nid + 1) (bs.map .int)
   let bl : Blk := ⟨.vec .int, .static, some N⟩
   let m1 : Mem := { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 3 }
   let m2 : Mem := { m1 with blk := upd m.blk (m.nid + 2) (some bl) }
   show RhsPost m m2 Γ Γ F ∧ RhsOut m2 Γ _ _ false
-  have hNids : N.ids = [m.nid, m.nid + 1] := by simp [N, ids_node, idsL_replicate_int]
+  have hNids : N.ids = [m.nid, m.nid + 1] := by simp [N, ids_node, idsL_map_int]
   -- the text's addresses are fresh: no owned tree, no payload holds one
   have hold : ∀ i, i < m.nid → m1.alloc i = m.alloc i := fun i hi' => by
     show upd (upd m.alloc m.nid true) (m.nid + 1) true i = m.alloc i
@@ -2673,7 +2671,7 @@ theorem rhs_slit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {n : Nat}
   have hheap : HeapOK m2 :=
     HeapOK.mono hheap1 rfl (fun _ h => h) (Nat.le_refl _) hbo (hheap1.views.fresh hfr (by simp [bl]))
   have hwN : WFv (.vec .int) N :=
-    WFv.node fun e he => by rw [List.eq_of_mem_replicate he]; exact .int
+    WFv.node fun e he => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp he; exact .int
   have hB : BlocksIn m2 := fun k b hk => by
     rcases hcases k b hk with ⟨rfl, rfl⟩ | ⟨_, h⟩
     · have hdt : bl.DtorOK := ⟨fun _ _ => Or.inl rfl, fun h => (by cases h), fun h => (by cases h)⟩
@@ -2724,7 +2722,7 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
     | expr _ => exact ⟨RhsPost.same hi, intE_out _⟩
   | new ht =>
     cases he with
-    | new => exact rhs_new hi ht
+    | new hes => exact rhs_new hi ht hes
   | moveOwn hy hl hm hyF hpin hds =>
     cases he with
     | moveOwn hv => exact rhs_move' hi hanch hy hl hm.ownSlot hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds

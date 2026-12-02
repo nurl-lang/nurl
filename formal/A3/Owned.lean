@@ -121,9 +121,9 @@ theorem EvalR.ownedId {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
     (hb : BorFree m) :
     (o = true → ∀ i ∈ v.ids, OwnedId m i ∨ m.nid ≤ i ∨ PayAddr m i) ∧ ∀ i, OwnedId m1 i → OwnedId m i ∨ m.nid ≤ i := by
   cases h with
-  | new =>
+  | new hes =>
     refine ⟨fun _ i hi => .inr (.inl ?_), fun i hi => .inl hi⟩
-    simp only [ids_node, idsL_nil, List.mem_cons, List.not_mem_nil, or_false] at hi
+    simp only [ids_node, hes.ids, List.mem_cons, List.not_mem_nil, or_false] at hi
     rcases hi with rfl | rfl <;> omega
   | moveOwn hy => exact ⟨fun _ i hi => .inl (OwnedId.of_slot hy hi), fun i hi => .inl (OwnedId.set_none hi)⟩
   -- Agora #826: a take hands on `y`'s tree; the fresh empty `Vec` `y` keeps is new
@@ -595,14 +595,14 @@ theorem EvalR.payAt0 {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
 theorem EvalR.payAt {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.ok v o m'))
     (hb : BorFree m) : ∀ k i, PayAt m'.blk k i → PayAt m.blk k i ∨ OwnedId m i ∨ Refers m'.blk v k := by
   intro k i hp
-  by_cases hs : ∃ n, r = .slit n
-  · obtain ⟨n, rfl⟩ := hs
+  by_cases hs : ∃ bs, r = .slit bs
+  · obtain ⟨bs, rfl⟩ := hs
     obtain ⟨bl, hk, hi⟩ := hp
     cases h with
     | slit hfr =>
       by_cases he : k = m.nid + 2
       · subst he
-        refine .inr (.inr (.inr ⟨bl, hk, .inr ⟨m.nid + 1, 0, n, Sub.refl _, ?_⟩⟩))
+        refine .inr (.inr (.inr ⟨bl, hk, .inr ⟨m.nid + 1, 0, bs.length, Sub.refl _, ?_⟩⟩))
         have hk' : upd m.blk (m.nid + 2) _ (m.nid + 2) = some bl := hk
         simp [upd] at hk'; subst hk'; simp [Blk.rd, Blk.tree, ids_node]
       · have hk' : upd m.blk (m.nid + 2) _ k = some bl := hk

@@ -130,6 +130,36 @@ theorem dropAlloc_sound {a a' : Nat → Bool} {sl : Slot} (h : dropAlloc a sl = 
         · rename_i hf; cases h; exact .owned (Val.flat_frees hf)
         · cases h
 
+/-- AGORA-1117: a piece of a text a library call makes (`nurl_str_cat`,
+    `string_from`, `nurl_str_int`): a literal's bytes, the bytes of a string
+    a binding holds, or the decimal digits of a number a binding holds. -/
+inductive TPart where
+  | lit (bs : List Nat)
+  | str (y : Var)
+  | num (y : Var)
+deriving DecidableEq, Repr
+
+def TPart.rename (ρ : Var → Var) : TPart → TPart
+  | .lit bs => .lit bs
+  | .str y => .str (ρ y)
+  | .num y => .num (ρ y)
+
+/-- The decimal digits, as bytes, of a 64-bit word read as a signed number
+    (the runtime's `nurl_str_int`). -/
+def decBytes (n : Nat) : List Nat :=
+  if n < 2 ^ 63 then (Nat.toDigits 10 n).map Char.toNat
+  else 45 :: (Nat.toDigits 10 (2 ^ 64 - n)).map Char.toNat
+
+/-- A list of integer values, as the numbers they are. -/
+def intsOf : List Val → Option (List Nat)
+  | [] => some []
+  | .int k :: es => (intsOf es).map (k :: ·)
+  | _ => none
+
+theorem intsOf_map_int : ∀ bs : List Nat, intsOf (bs.map .int) = some bs
+  | [] => rfl
+  | b :: bs => by simp [intsOf, intsOf_map_int bs]
+
 /-- A right-hand side with its values. -/
 inductive VRhs where
   | expr (e : VExpr)            -- an integer expression
@@ -146,6 +176,7 @@ inductive VRhs where
   | new (t : Ty)                -- `vec_new [t]`
   | at (y : Var) (i : VExpr)    -- `vec_at y i`: bounds-checked
   | pop (y : Var)               -- `vec_pop y`: the last element moves out; an empty `Vec` panics
+  | text (ps : List TPart)      -- AGORA-1117: a fresh string of the pieces' bytes, in order
 deriving DecidableEq, Repr
 
 def VRhs.erase : VRhs → Rhs
@@ -163,6 +194,7 @@ def VRhs.erase : VRhs → Rhs
   | .new t => .new t
   | .at y i => .at y i.erase
   | .pop y => .pop y
+  | .text _ => .new .int
 
 /-- Does the right-hand side hold a checked operator? -/
 def VRhs.checks : VRhs → Bool
@@ -206,6 +238,23 @@ theorem ownVec_sound {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val}
     · rename_i hy ha; simp only [Bool.and_eq_true] at ha; cases h; exact ⟨hy, ha⟩
     · cases h
   · cases h
+
+/-- The bytes of a text piece in a store. -/
+def TPart.bytes (m : Mem) : TPart → Option (List Nat)
+  | .lit bs => some bs
+  | .str y => match m.st y with
+    | some ⟨_, some (.node _ _ _ es)⟩ => intsOf es
+    | _ => none
+  | .num y => match m.st y with
+    | some ⟨_, some (.int n)⟩ => some (decBytes n)
+    | _ => none
+
+/-- The bytes of a text's pieces, in order. -/
+def textBytes (m : Mem) : List TPart → Option (List Nat)
+  | [] => some []
+  | p :: ps => match p.bytes m, textBytes m ps with
+    | some a, some b => some (a ++ b)
+    | _, _ => none
 
 /-- **The right-hand side's evaluator.** -/
 def VRhs.eval (m : Mem) : VRhs → Option RVal
@@ -267,6 +316,10 @@ def VRhs.eval (m : Mem) : VRhs → Option RVal
       | some e => if Val.flat e then some (.ok e (Val.owns e) (m.set y ⟨true, some (.node t c d es.dropLast)⟩))
                   else none
       | none => some (.panic .empty)
+    | none => none
+  | .text ps => match textBytes m ps with
+    | some bs => some (.ok (.node .int m.nid (m.nid + 1) (bs.map .int)) true
+        { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 })
     | none => none
 
 theorem takeVal_sound {m : Mem} {y : Var} {v : Val} {m1 : Mem} (h : takeVal m y = some (v, m1)) :
@@ -388,7 +441,16 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
   | new t =>
     simp only [VRhs.eval, Option.some.injEq, RVal.ok.injEq] at h
     obtain ⟨rfl, rfl, rfl⟩ := h
-    exact ⟨.new, by simp [Val.simple], rfl⟩
+    exact ⟨.new (Or.inl rfl), by simp [Val.simple], rfl⟩
+  | text ps =>
+    simp only [VRhs.eval] at h
+    split at h
+    · simp only [Option.some.injEq, RVal.ok.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      refine ⟨.new (Or.inr ⟨rfl, fun e he => ?_⟩), by simp [Val.simple, Val.flat], rfl⟩
+      obtain ⟨k, _, rfl⟩ := List.mem_map.mp he
+      exact ⟨k, rfl⟩
+    · cases h
   | «at» y i =>
     simp only [VRhs.eval] at h
     split at h
@@ -476,6 +538,7 @@ theorem VRhs.eval_panic {m : Mem} {r : VRhs} {p : Panic} (h : r.eval m = some (.
   | inl y b => simp only [VRhs.eval] at h; split at h <;> cases h
   | inr a y => simp only [VRhs.eval] at h; split at h <;> cases h
   | new t => simp [VRhs.eval] at h
+  | text ps => simp only [VRhs.eval] at h; split at h <;> cases h
   | «at» y i =>
     simp only [VRhs.eval] at h
     split at h
@@ -524,6 +587,7 @@ def VRhs.rename (ρ : Var → Var) : VRhs → VRhs
   | .new t => .new t
   | .at y i => .at (ρ y) (i.rename ρ)
   | .pop y => .pop (ρ y)
+  | .text ps => .text (ps.map (TPart.rename ρ))
 
 theorem VRhs.erase_rename (ρ : Var → Var) (r : VRhs) : (r.rename ρ).erase = r.erase.rename ρ := by
   cases r <;> simp [VRhs.rename, VRhs.erase, Rhs.rename, VExpr.erase_rename]

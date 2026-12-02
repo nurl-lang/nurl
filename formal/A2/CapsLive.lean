@@ -228,9 +228,10 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
   induction hr generalizing v o m1
   case expr => cases he; exact ValCapsInp.int _ w
   case new =>
-    cases he
+    cases he with
+    | new hes =>
     refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
-    cases hc with | elem he => simp at he
+    cases hc with | elem he => obtain ⟨_, _, rfl⟩ := hes.elem he; exact ValCapsInp.int _ w
   case moveOwn y E0 hy hl _ _ _ _ => cases he <;> exact h.val hy hl (by assumption)
   case borrow =>
     cases he
@@ -824,6 +825,7 @@ theorem RhsT.liveCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
   all_goals first
     | (cases hc; done)
     | (cases hc with | child he _ => simp at he)
+    | exact absurd hc (NewEls.no_href (by assumption))
     | exact h.tgt hM (by assumption) (by assumption) (by assumption) hc
     | exact (hM.slot_no_href (by assumption) hc).elim
     | exact (hM.slot_no_href (by assumption) (Sub.inr hc)).elim
@@ -1515,9 +1517,10 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
   induction hr generalizing v o m1
   case expr => cases he; exact ValCapsInp.int _ w
   case new =>
-    cases he
+    cases he with
+    | new hes =>
     refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
-    cases hc with | elem he => simp at he
+    cases hc with | elem he => obtain ⟨_, _, rfl⟩ := hes.elem he; exact ValCapsInp.int _ w
   case moveOwn y E0 hy hl _ _ _ _ => cases he <;> exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) (by assumption)).1
   case borrow =>
     cases he
@@ -1933,6 +1936,7 @@ theorem RhsT.readsCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
   all_goals first
     | (cases hc; done)
     | (cases hc with | child he _ => simp at he)
+    | exact absurd hc (NewEls.no_href (by assumption))
     | exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).2 _ hc
     | exact (hM.slot_no_href (by assumption) hc).elim
     | exact (hM.slot_no_href (by assumption) (Sub.inr hc)).elim

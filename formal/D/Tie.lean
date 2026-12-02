@@ -427,9 +427,9 @@ theorem tie_dropSlot {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     matches `D.Op.new x` with the fresh D block `fr.next` mapped to `[m.nid, m.nid + 1]`. -/
 theorem tie_letv_new {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
-    {x : Var} (hxS : x ∈ S) (hnone : m.st x = none) (t : Ty) :
+    {x : Var} (hxS : x ∈ S) (hnone : m.st x = none) (t : Ty) {es : List Val} (hes : A2.NewEls t es) :
     let m' := ({ m with alloc := A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true,
-                        nid := m.nid + 2 } : Mem).set x ⟨true, some (.node t m.nid (m.nid + 1) [])⟩
+                        nid := m.nid + 2 } : Mem).set x ⟨true, some (.node t m.nid (m.nid + 1) es)⟩
     let ownMap' := fun b => if b = fr.next then [m.nid, m.nid + 1] else ownMap b
     ∃ fr' live',
       D.stepC fr live (.new x) = some (fr', live') ∧
@@ -485,7 +485,7 @@ theorem tie_letv_new {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
         by_cases hyx : y = x
         · subst hyx
           simp only [m', Mem.set, A2.upd, ↓reduceIte]
-          exact ⟨fr.next, List.mem_cons_self .., by simp [D.upd], by simp [D.upd], by simp [ownMap', Val.ids, A2.idsL]⟩
+          exact ⟨fr.next, List.mem_cons_self .., by simp [D.upd], by simp [D.upd], by simp [ownMap', Val.ids, A2.NewEls.ids hes]⟩
         · simp only [m', Mem.set, A2.upd, hyx, ↓reduceIte]
           have hyOwn := hr.ownIff y hyS
           cases hmy : m.st y with
@@ -506,8 +506,8 @@ theorem tie_letv_new {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
                     by simp [D.upd, hyx, hfy], by simp [ownMap', hne, hbIds]⟩
       held := fun b hb => by
         rcases List.mem_cons.mp hb with rfl | hb
-        · exact ⟨x, hxS, .node t m.nid (m.nid + 1) [], by simp [m', Mem.set, A2.upd],
-            by simp [D.upd], by simp [D.upd], by simp [ownMap', Val.ids, A2.idsL]⟩
+        · exact ⟨x, hxS, .node t m.nid (m.nid + 1) es, by simp [m', Mem.set, A2.upd],
+            by simp [D.upd], by simp [D.upd], by simp [ownMap', Val.ids, A2.NewEls.ids hes]⟩
         · obtain ⟨y, hyS, v, hmy, hvy, hfy, hbIds⟩ := hr.held b hb
           have hyx : y ≠ x := fun e => by subst e; rw [hnone] at hmy; cases hmy
           have hne : b ≠ fr.next := Nat.ne_of_lt (hr.liveMade b hb)
@@ -803,7 +803,7 @@ theorem tie_assign_new {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
   have hnext1 : fr1.next = fr.next := by
     rw [runOpsC_drop_off_fr hrun1]
   have hnone1 : ({ m with alloc := a' }.remove x).st x = none := by simp [Mem.remove, A2.upd]
-  obtain ⟨fr2, live2, hstep2, hrel2⟩ := tie_letv_new hrel1 hxS hnone1 t
+  obtain ⟨fr2, live2, hstep2, hrel2⟩ := tie_letv_new hrel1 hxS hnone1 t (es := []) (Or.inl rfl)
   have hrun : runOpsC [.drop x, .off x, .new x] fr live = some (fr2, live2) := by
     have hcat : ([D.Op.drop x, .off x, .new x]) = [.drop x, .off x] ++ [.new x] := rfl
     rw [hcat, runOpsC_append, hrun1]
@@ -1141,7 +1141,7 @@ theorem tie_witness_move_and_exit :
   intro S
   let m0 : Mem := ⟨fun _ => false, 0, 2, fun _ => none, fun _ => none, fun _ => none, fun _ => false⟩
   have hr0 := frameRel_empty S 2
-  obtain ⟨fr1, live1, h1, hr1⟩ := tie_letv_new hr0 (x := 0) (by simp [S]) rfl .int
+  obtain ⟨fr1, live1, h1, hr1⟩ := tie_letv_new hr0 (x := 0) (by simp [S]) rfl .int (es := []) (Or.inl rfl)
   obtain ⟨fr2, live2, h2, hlive2, hr2⟩ :=
     tie_letv_move hr1 (x := 1) (y := 0) (v := .node .int 0 1 []) (by simp [S]) (by simp [S]) (by decide)
       (by simp [Mem.set, A2.upd]) (by simp [Mem.set, A2.upd])
@@ -1186,7 +1186,7 @@ theorem tie_witness_panic_journal :
   let m0 : Mem := ⟨fun _ => false, 0, 2, fun _ => none, fun _ => none, fun _ => none, fun _ => false⟩
   let S : List Var := [0, 1]
   have hr0 := frameRel_empty S 2
-  obtain ⟨fr1, live1, _, hr1⟩ := tie_letv_new hr0 (x := 0) (by simp [S]) rfl .int
+  obtain ⟨fr1, live1, _, hr1⟩ := tie_letv_new hr0 (x := 0) (by simp [S]) rfl .int (es := []) (Or.inl rfl)
   obtain ⟨fr2, live2, _, _, hr2⟩ :=
     tie_letv_move hr1 (x := 1) (y := 0) (v := .node .int 0 1 []) (by simp [S]) (by simp [S]) (by decide)
       (by simp [Mem.set, A2.upd]) (by simp [Mem.set, A2.upd])

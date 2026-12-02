@@ -4125,8 +4125,10 @@ $ `coreir.nu`
         ? & ! ( __eq h1 `c` ) ! ( __eq h1 `-` ) { = int_ \ ( __is_int m t h1 ) } {}
         ? & ( __eq h1 `c` ) ( __eq ( string_data . t res_ty ) `(.slice .int)` ) {
             // AGORA-980: a literal handed back as a view is a static
-            // block's text (`Rhs.slit`)
-            = asg ( __f1 `(.assign % (.slit 0))` ( string_data rs ) )
+            // block's text (`Rhs.slit`); AGORA-1117: its bytes, which a
+            // values IR carries (`[]` when it has none)
+            : String lb ( __vbytes m p ? < r0 0 - -1 r0 r0 F )
+            = asg ( __f2 `(.assign % (.slit %))` ( string_data rs ) ? == 0 ( string_len lb ) `[]` ( string_data lb ) )
         } {
             ? & & ! ( __eq h1 `-` ) ! ( __eq h1 `c` ) ! int_ {
                 : i v \ ( __pvar m t h1 )

@@ -670,11 +670,54 @@ def GlobFits (B : Nat → Option Blk) (t : Ty) (v : Val) : Prop :=
   (∃ u k o, t = .lk u ∧ v = .lk k ∧ B k = some ⟨u, .lock, o⟩) ∨
   (∃ u k p, t = .arc u ∧ v = .arc k p ∧ ArcBlk (B k) u p)
 
+/-- AGORA-1117: what a fresh `Vec` of element type `t` holds. Empty
+    (`vec_new`), or, for numbers, any list of them: a string a library call
+    makes (`nurl_str_cat`, `string_from`, `nurl_str_int`, …) is a fresh `Vec`
+    of its bytes, which A2 does not compute (as it does not compute `.any`);
+    the value layer F says which bytes (`F.VRhs`), and its runs are A2 runs. -/
+def NewEls (t : Ty) (es : List Val) : Prop :=
+  es = [] ∨ (t = .int ∧ ∀ e ∈ es, ∃ k, e = .int k)
+
+theorem NewEls.elem {t : Ty} {es : List Val} {e : Val} (h : NewEls t es) (he : e ∈ es) :
+    t = .int ∧ ∃ k, e = .int k := by
+  rcases h with rfl | ⟨rfl, h⟩
+  · simp at he
+  · exact ⟨rfl, h e he⟩
+
+/-- A fresh `Vec`'s tree holds no `href`: its elements are numbers. -/
+theorem NewEls.no_href {t t' : Ty} {es : List Val} {a b c : Nat} (h : NewEls t es) :
+    ¬ Sub (.href c) (.node t' a b es) := by
+  intro hs
+  cases hs with
+  | child he hs' =>
+    obtain ⟨_, _, rfl⟩ := h.elem he
+    cases hs'
+
+theorem idsL_ints {es : List Val} (h : ∀ e ∈ es, ∃ k, e = .int k) : idsL es = [] := by
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    obtain ⟨k, rfl⟩ := h e (List.mem_cons_self ..)
+    simp [idsL, Val.ids, ih (fun e he => h e (List.mem_cons_of_mem _ he))]
+
+theorem namesL_ints {es : List Val} (h : ∀ e ∈ es, ∃ k, e = .int k) : namesL es = [] := by
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    obtain ⟨k, rfl⟩ := h e (List.mem_cons_self ..)
+    simp [namesL, Val.names, ih (fun e he => h e (List.mem_cons_of_mem _ he))]
+
+/-- AGORA-1117: a fresh `Vec`'s contents (`NewEls`) hold no address. -/
+theorem NewEls.ids {t : Ty} {es : List Val} (h : NewEls t es) : idsL es = [] := by
+  rcases h with rfl | ⟨_, h⟩
+  · rfl
+  · exact idsL_ints h
+
 inductive EvalR (m : Mem) : Rhs → RRes → Prop
   | expr {e : Expr} {n : Nat} : Eval m e n → EvalR m (.expr e) (.ok (.int n) false m)
-  | new {t : Ty} :
+  | new {t : Ty} {es : List Val} : NewEls t es →
       EvalR m (.new t)
-        (.ok (.node t m.nid (m.nid + 1) []) true
+        (.ok (.node t m.nid (m.nid + 1) es) true
           { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 })
   | moveOwn {y : Var} {v : Val} :
       m.st y = some ⟨true, some v⟩ → EvalR m (.var y) (.ok v true (m.set y ⟨true, none⟩))
@@ -752,13 +795,13 @@ inductive EvalR (m : Mem) : Rhs → RRes → Prop
       block of kind `static` (the program's static data, which no step
       writes, kept by the sweep while a slot reaches it), and the result is
       a view of all of it, not owned. -/
-  | slit {n : Nat} :
+  | slit {bs : List Nat} :
       m.blk (m.nid + 2) = none →
-      EvalR m (.slit n)
-        (.ok (.view (m.nid + 1) 0 n) false
+      EvalR m (.slit bs)
+        (.ok (.view (m.nid + 1) 0 bs.length) false
           { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 3,
                    blk := upd m.blk (m.nid + 2)
-                     (some ⟨.vec .int, .static, some (.node .int m.nid (m.nid + 1) (List.replicate n (.int 0)))⟩) })
+                     (some ⟨.vec .int, .static, some (.node .int m.nid (m.nid + 1) (bs.map .int))⟩) })
   /-- A3.1: a read of the share `a` (owned or lent) makes a new share of its
       block. -/
   | arcClone {a : Var} {o : Bool} {k : Nat} {p : Val} :
@@ -1020,7 +1063,7 @@ def Expr.rename (ρ : Var → Var) : Expr → Expr
 def Rhs.rename (ρ : Var → Var) : Rhs → Rhs
   | .expr e => .expr (e.rename ρ)
   | .new t => .new t
-  | .slit n => .slit n
+  | .slit bs => .slit bs
   | .var y => .var (ρ y)
   | .borrow y => .borrow (ρ y)
   | .at y i => .at (ρ y) (i.rename ρ)

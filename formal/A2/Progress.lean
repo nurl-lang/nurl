@@ -148,7 +148,7 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
   cases hr with
   | expr he =>
     obtain ⟨n, hn⟩ := eval_exists hi he; exact ⟨_, EvalR.expr hn⟩
-  | new _ => exact ⟨_, EvalR.new⟩
+  | new _ => exact ⟨_, EvalR.new (es := []) (Or.inl rfl)⟩
   | take hy hl ht _ hcan =>
     -- Agora #826: `y` owns its `Vec` (a run-time context has no `inout` binding)
     obtain ⟨T, hT, hw, _⟩ := hi.own_val hy hl hcan.ownSlot
@@ -197,7 +197,7 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
     exact ⟨_, EvalR.view hvec⟩
   | slit =>
     -- AGORA-980: a block's key is below `nid`, so `nid + 2` is free
-    refine ⟨_, EvalR.slit (n := _) ?_⟩
+    refine ⟨_, EvalR.slit (bs := _) ?_⟩
     cases hk : m.blk (m.nid + 2) with
     | none => rfl
     | some bl => have := hi.heap.bkey _ bl hk; omega

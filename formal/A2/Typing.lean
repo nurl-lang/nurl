@@ -1043,8 +1043,8 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       RhsT Γ F (.view y) ⟨.slice t, .bor, true, derive y E .view, E.held, false, false, f, h⟩ Γ
   /-- AGORA-980: a literal's text handed back as a view: a fresh static
       block's, valid with no dependency and holding nothing (`ValOK.sview`). -/
-  | slit {n : Nat} :
-      RhsT Γ F (.slit n) ⟨.slice .int, .bor, true, [], [], false, false, false, false⟩ Γ
+  | slit {bs : List Nat} :
+      RhsT Γ F (.slit bs) ⟨.slice .int, .bor, true, [], [], false, false, false, false⟩ Γ
   -- (AGORA-909: an element read through a slice may be fresh, as one read
   -- through a `Vec` (`RhsT.at`) may: the slice is the frame's own, or a fresh
   -- view of a binding of the frame's own. Not a slice element.)
