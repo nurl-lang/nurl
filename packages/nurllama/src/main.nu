@@ -1134,6 +1134,13 @@ $ `stdlib/core/slice.nu`
         // context holds them
         : ~ i bb 0
         ?? ( env_get `NURLLAMA_BENCH_B` ) { T bv → { ?? ( string_to_int bv ) { T n → { ? > n 0 { = bb n } {} } F _ → {} } } F → {} }
+        // (one evaluation takes at most a chunk of positions)
+        ? > bb ( llm_chunk ) {
+            : String be ( string_from `bench: NURLLAMA_BENCH_B is at most ` )
+            ( string_push_int be ( llm_chunk ) )
+            ( nurl_eprintln ( string_data be ) )
+            ^ 1
+        } {}
         : i bneed + + + npp ntg * 16 bb 8
         : String bctx ( args_value_or p `ctx` `0` )
         : ~ i bwant 0

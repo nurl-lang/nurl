@@ -353,6 +353,7 @@
   function status(cls, text) { g("status").className = cls; g("stxt").textContent = text; }
   async function pickModel(v) {
     if (!v || v === current) return;
+    if (busy) { toast("Wait for the reply to finish (or stop it) before switching models.", true); return; }
     var prev = current;
     status("busy", "loading " + base(v) + "…"); g("modelsel").disabled = true; g("send").disabled = true;
     if (g("log").classList.contains("hidden")) toast("Loading " + base(v) + " — follow it in the log");
@@ -396,7 +397,7 @@
     else if (p.ok) {
       g("ptext").innerHTML = "";
       g("ptext").appendChild(document.createTextNode("Downloaded " + base(p.ref) + ". "));
-      var use = el("button", "btn primary", "Use this model"); use.onclick = function () { closeDl(); pickModel(p.path); };
+      var use = el("button", "btn primary", "Use this model"); use.disabled = busy; use.onclick = function () { if (busy) return; closeDl(); pickModel(p.path); };
       g("ptext").appendChild(use);
       loadModels();
     } else if (p.error) { g("ptext").innerHTML = "<span class='errtxt'>" + esc(p.error) + "</span>"; }

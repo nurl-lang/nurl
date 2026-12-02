@@ -754,6 +754,25 @@ static __device__ inline unsigned int __gk_ldu32_32(const unsigned char* p, long
 #define __gk_ldu16_32 __gk_ldu16
 #define __gk_ldu32_32 __gk_ldu32
 #endif
+// A byte window's word (w = 2 or 4 bytes): the aligned word holding window
+// byte i when the whole word lies inside the window [wo, wo + wl); else the
+// window's first whole word; a window with none (or a strided one) reads
+// the buffer's word at its byte, clamped as LD16 / LD32 of the buffer are.
+#ifdef __CUDACC__
+static __device__ inline
+#else
+static inline
+#endif
+unsigned int __gk_wword(const unsigned char* p, long long n, long long wo, long long wl, long long ws, long long i, int w) {
+    long long m = (long long)(w - 1);
+    if (ws == 1) {
+        long long a = (wo + i) & ~m;
+        if (!(i >= 0 && i < wl && a >= wo && a + m < wo + wl)) { a = (wo + m) & ~m; }
+        if (a >= wo && a + m < wo + wl) { return w == 4 ? (unsigned int)*(const unsigned int*)(p + a) : (unsigned int)*(const unsigned short*)(p + a); }
+    }
+    long long b = wo + (i >= 0 && i < wl ? i : 0) * ws;
+    return w == 4 ? __gk_ldu32_32(p, n, b) : __gk_ldu16_32(p, n, b);
+}
 #define LD16(b, i) __GK_LD16_##b(i)
 #define LD32(b, i) __GK_LD32_##b(i)
 #define LD4(b, i, a0, a1, a2, a3) __GK_LD4_##b(i, a0, a1, a2, a3)
@@ -1431,6 +1450,26 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
         } {}
         = k + k 1
     }
+    // LD4's and MMA16816's last four arguments are assigned: they must be
+    // plain names, so the walk below knows exactly what becomes per-thread
+    // (a `(c0)` would hide c0 from it)
+    = k 0
+    ~ < k n {
+        : s w4 ( __gkc_ti t k )
+        ? & | ( __gkc_eq w4 `LD4` ) ( __gkc_eq w4 `MMA16816` ) ( __gkc_eq ( __gkc_ti t + k 1 ) `(` ) {
+            : i cl ( __gkc_close t + k 1 )
+            : ~ i j 1
+            ~ < j 8 {
+                : i at - cl j
+                : b named & > at + k 2 ( __gkc_name_tok ( __gkc_ti t at ) )
+                ? & named ( __gkc_eq ( __gkc_ti t - at 1 ) `,` ) {} {
+                    ^ ( __gkc_why `the last four arguments of LD4 / MMA16816 are plain names (what they assign)` w4 )
+                }
+                = j + j 2
+            }
+        } {}
+        = k + k 1
+    }
     : ~ String nu ( string_from `tid gid` )
     ( string_push_str nu ( string_data ( __gkc_ld4_targets t ) ) )
     ( string_push_str nu ( string_data ( __gkc_window_names t ) ) )
@@ -1598,6 +1637,17 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
 
 // The names LD4 and MMA16816 assign (their last four arguments): per
 // thread, whatever the uniformity walk would make of them.
+// A token that is a plain name (a letter or `_`, then letters, digits, `_`).
+@ __gkc_name_tok s w → b {
+    : ( Slice u ) b ( slice_of_str w )
+    : i n ( slice_len [u] b )
+    ? == n 0 { ^ F } {}
+    ? ( __gkc_alpha ( slice_byte b 0 ) ) {} { ^ F }
+    : ~ i k 1
+    ~ < k n { ? | ( __gkc_alpha ( slice_byte b k ) ) ( __gkc_digit ( slice_byte b k ) ) {} { ^ F } = k + k 1 }
+    ^ T
+}
+
 @ __gkc_ld4_targets ( Vec String ) t → String {
     : ~ String o ( string_new )
     : i n ( vec_len [String] t )
@@ -1753,26 +1803,17 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
                 } {}
             } {
                 ? bytes {
-                    // LD16 / LD32 of a byte window: the aligned 2- / 4-byte
-                    // word holding byte i, as a byte buffer's are — byte i
-                    // inside the window when i + 1 / i + 3 is (else the
-                    // window's first: the check folds as LD's does), and a
-                    // window too short for a word reads the buffer's.
-                    : ~ i wz 0
-                    ~ < wz 2 {
-                        : s pre ? == wz 0 `LD16_` `LD32_`
-                        : s ty ? == wz 0 `unsigned short` `unsigned int`
-                        : s ex ? == wz 0 `1` `3`
-                        : s am ? == wz 0 `~1LL` `~3LL`
-                        : s fb ? == wz 0 `__gk_ldu16_32(` `__gk_ldu32_32(`
-                        ( string_push_str src `#undef __GK_` ) ( string_push_str src pre ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_` ) ( string_push_str src pre ) ( string_push_str src w )
-                        ( string_push_str src `(i) (__gk_wl_` ) ( string_push_str src w ) ( string_push_str src ` > ` ) ( string_push_str src ex )
-                        ( string_push_str src ` ? (unsigned int)(*(const ` ) ( string_push_str src ty ) ( string_push_str src `*)(` ) ( string_push_str src p )
-                        ( string_push_str src ` + ((__gk_wo_` ) ( string_push_str src w ) ( string_push_str src ` + __GK_WI((i), __gk_wl_` ) ( string_push_str src w ) ( string_push_str src ` - ` ) ( string_push_str src ex )
-                        ( string_push_str src `) * __gk_ws_` ) ( string_push_str src w ) ( string_push_str src `) & ` ) ( string_push_str src am ) ( string_push_str src `))) : ` )
-                        ( string_push_str src fb ) ( string_push_str src p ) ( string_push_str src `, ` ) ( string_push_str src ln ) ( string_push_str src `, __gk_wo_` ) ( string_push_str src w ) ( string_push_str src `))\n` )
-                        = wz + wz 1
-                    }
+                    // LD16 / LD32 of a byte window (__gk_wword): the aligned
+                    // 2- / 4-byte word holding byte i while that word lies
+                    // inside the window, else the window's first whole word;
+                    // a window holding no whole word (or strided) reads its
+                    // buffer's word, clamped as a buffer load is
+                    ( string_push_str src `#undef __GK_LD16_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_LD16_` ) ( string_push_str src w )
+                    ( string_push_str src `(i) __gk_wword(` ) ( string_push_str src p ) ( string_push_str src `, ` ) ( string_push_str src ln )
+                    ( string_push_str src `, __gk_wo_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wl_` ) ( string_push_str src w ) ( string_push_str src `, __gk_ws_` ) ( string_push_str src w ) ( string_push_str src `, (long long)(i), 2)\n` )
+                    ( string_push_str src `#undef __GK_LD32_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_LD32_` ) ( string_push_str src w )
+                    ( string_push_str src `(i) __gk_wword(` ) ( string_push_str src p ) ( string_push_str src `, ` ) ( string_push_str src ln )
+                    ( string_push_str src `, __gk_wo_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wl_` ) ( string_push_str src w ) ( string_push_str src `, __gk_ws_` ) ( string_push_str src w ) ( string_push_str src `, (long long)(i), 4)\n` )
                 } {}
                 // (a byte window's load is the byte, as a byte buffer's LD is)
                 ( string_push_str src `#undef __GK_LD_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_LD_` ) ( string_push_str src w )

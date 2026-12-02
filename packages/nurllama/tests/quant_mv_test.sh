@@ -68,6 +68,10 @@ if ! $NURL tests/quant_mv_test.nu "$WORK/qmv" >/dev/null 2>"$WORK/build.err"; th
 fi
 
 echo "[cpu]"
+# (the dispatch thresholds the labels and tolerances assume, whatever the
+# environment holds)
+export NURLLAMA_GEMM_MIN=9
+unset NURLLAMA_X8 NURLLAMA_X8_MIN NURLLAMA_X8_MAX NURLLAMA_BT_ROWS NURLLAMA_GEMM_N
 NURL_GPU=cpu QMV_FIXTURE="$WORK/q.gguf" "$WORK/qmv" || FAIL=1
 if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
     echo "[gpu]"

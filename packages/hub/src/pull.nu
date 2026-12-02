@@ -300,7 +300,9 @@ $ `hf.nu`
     : String map ( __hub_map_path ( string_data part ) )
     : ~ i pre ( __hub_size_or0 ( string_data part ) )
     ? & == pre 0 > ( nurl_str_len legacy ) 0 { = pre ( __hub_size_or0 legacy ) } {}
-    ? ( _hub_is_ranged size chunk ) {} { ^ pre }
+    // (a stream transfer drops a ranged staging file — holes, no prefix —
+    // so it counts nothing)
+    ? ( _hub_is_ranged size chunk ) {} { ^ ? ( file_exists ( string_data map ) ) 0 pre }
     ?? ( _hub_map_read ( string_data map ) size chunk ) {
         T done → {
             : ~ i have 0
@@ -692,7 +694,10 @@ $ `hf.nu`
     }
 }
 
-@ __hub_fetch_stream String root s url s part s legacy s expected Atomic got Atomic stop → !String String {
+// `dropped`: bytes the batch counted as already had and this transfer threw
+// away (a ranged staging file restarted as a stream, a partial file the
+// server answered with the whole body) — `got` stays the network's count.
+@ __hub_fetch_stream String root s url s part s legacy s expected Atomic got Atomic stop Atomic dropped → !String String {
     : String map ( __hub_map_path part )
     // A ranged transfer's staging file has holes: it is no prefix.
     ? ( file_exists ( string_data map ) ) {
@@ -721,10 +726,9 @@ $ `hf.nu`
                 ^ @ !String String { F ( __hub_msg `hub: download failed (HTTP ` status `)` ) }
             } {}
             // a 200 to a ranged request restarts the file: the partial bytes
-            // counted as already had are discarded, so take them back out of
-            // the progress (40 kept + 60 received is 100; 40 dropped + 100
-            // received is 100 too)
-            ? & == status 200 > off 0 { : i _ng ( atomic_add got - 0 off ) } {}
+            // the batch counted as had are dropped (40 kept + 60 received is
+            // 100; 40 dropped + 100 received is 100 too)
+            ? & == status 200 > off 0 { : i _ng ( atomic_add dropped off ) } {}
 
             : String cl ( __hub_find_header st `content-length` )
             : ~ i total 0
@@ -826,6 +830,13 @@ $ `hf.nu`
 // Bytes off the network are added to `got`; a nonzero `stop` ends the
 // transfer early (resumable). → the blob's sha256 hex.
 @ hub_fetch_blob String root s url s stage s legacy s expected i size HubOpts o Atomic got Atomic stop → !String String {
+    : Atomic dropped ( atomic_new 0 )
+    ^ ( __hub_fetch_blob_d root url stage legacy expected size o got stop dropped )
+}
+
+// hub_fetch_blob with the batch's count of dropped bytes (see
+// __hub_fetch_stream).
+@ __hub_fetch_blob_d String root s url s stage s legacy s expected i size HubOpts o Atomic got Atomic stop Atomic dropped → !String String {
     // already cached? a content-addressed name is its own proof.
     ? == ( nurl_str_len expected ) 64 {
         : String bp0 ( hub_blob_path root expected )
@@ -837,7 +848,7 @@ $ `hf.nu`
     ? ( _hub_is_ranged size . o chunk ) {
         ^ ( __hub_fetch_ranged root url ( string_data part ) legacy expected size o got stop )
     } {}
-    ^ ( __hub_fetch_stream root url ( string_data part ) legacy expected got stop )
+    ^ ( __hub_fetch_stream root url ( string_data part ) legacy expected got stop dropped )
 }
 
 // One download of a hub_fetch_all batch.
@@ -899,6 +910,7 @@ $ `hf.nu`
     ( __hub_progress_set T label have total )
 
     : Atomic got ( atomic_new 0 )
+    : Atomic dropped ( atomic_new 0 )
     : Atomic stop ( atomic_new 0 )
     : Atomic next ( atomic_new 0 )
     : ( Channel HubDone ) ch ( chan_new [HubDone] )
@@ -910,10 +922,10 @@ $ `hf.nu`
     ~ < l lanes {
         : String lroot ( string_from ( string_data root ) )
         : ( Vec HubJob ) ljobs ( vec_clone [HubJob] jobs )
-        : ( @ v ) body \ → v { ( __hub_fetch_lane lroot ljobs o next got stop ch ) }
+        : ( @ v ) body \ → v { ( __hub_fetch_lane lroot ljobs o next got stop dropped ch ) }
         ?? ( thread_spawn_owned body ) {
             T t → { ( vec_push [Thread] ts t ) }
-            F _ → { ( __hub_fetch_lane root jobs o next got stop ch ) }
+            F _ → { ( __hub_fetch_lane root jobs o next got stop dropped ch ) }
         }
         = l + l 1
     }
@@ -941,10 +953,11 @@ $ `hf.nu`
             }
             F → { ( sleep_ms 100 ) }
         }
-        : i g ( atomic_load got )
-        ? > g seen {
-            ( progress_add pg - g seen )
+        // (what is on disk: had + received − dropped; it can go down)
+        : i g - ( atomic_load got ) ( atomic_load dropped )
+        ? != g seen {
             = seen g
+            ( progress_set pg + have g )
             ( __hub_progress_set T label + have g total )
         } {}
     }
@@ -953,6 +966,8 @@ $ `hf.nu`
         ?? ( vec_get [Thread] ts l ) { T t → { : i _j ( thread_join t ) } F → {} }
         = l + l 1
     }
+    = seen - ( atomic_load got ) ( atomic_load dropped )
+    ( progress_set pg + have seen )
     ( progress_done pg )
     ( __hub_progress_set F label + have seen total )
     ? failed { ^ @ !( Vec String ) String { F ferr } } {}
@@ -962,7 +977,7 @@ $ `hf.nu`
 // One lane of hub_fetch_all: the next job until none is left. Once `stop`
 // is raised the remaining jobs are answered as stopped, unstarted, so
 // every job is answered exactly once.
-@ __hub_fetch_lane String root ( Vec HubJob ) jobs HubOpts o Atomic next Atomic got Atomic stop ( Channel HubDone ) ch → v {
+@ __hub_fetch_lane String root ( Vec HubJob ) jobs HubOpts o Atomic next Atomic got Atomic stop Atomic dropped ( Channel HubDone ) ch → v {
     : i n ( vec_len [HubJob] jobs )
     : ~ b go T
     ~ go {
@@ -973,7 +988,7 @@ $ `hf.nu`
             } {
                 ?? ( vec_get [HubJob] jobs k ) {
                     T jb → {
-                        : !String String r ( hub_fetch_blob root ( string_data . jb url ) ( string_data . jb stage ) ( string_data . jb legacy ) ( string_data . jb expected ) . jb size o got stop )
+                        : !String String r ( __hub_fetch_blob_d root ( string_data . jb url ) ( string_data . jb stage ) ( string_data . jb legacy ) ( string_data . jb expected ) . jb size o got stop dropped )
                         ?? r {
                             T hex → { : b _s ( chan_send [HubDone] ch @ HubDone { k T hex } ) }
                             F e → { : b _s ( chan_send [HubDone] ch @ HubDone { k F e } ) }

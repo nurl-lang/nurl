@@ -3390,8 +3390,9 @@ $ `stdlib/core/slice.nu`
         = k + k 1
     }
     : i ssin . m spec_sin
+    : ~ b ran T
     ? >= pi 0 {
-        : b _r ( vec_apply [LmPlan b] . m plans pi F \ inout LmPlan q → b {
+        = ran ( vec_apply [LmPlan b] . m plans pi F \ inout LmPlan q → b {
             : ~ b ok T
             : ~ i j 0
             ~ < j ( vec_len [i] . q rope ) { = ok & ok ( lk_set . q l ( vec_at [i] . q rope j ) `pos0` pos0 ) = j + j 1 }
@@ -3414,7 +3415,7 @@ $ `stdlib/core/slice.nu`
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
         : ~ b keep T
         : b ok ( __lm_emit m p count pos0 kvlen causal logits_mode keep )
-        : b _r ( lk_run p )
+        = ran & ok ( lk_run p )
         ? & ok keep {
             // the oldest shape makes room
             ? >= ( vec_len [LmPlan] . m plans ) LM_PLANS { : ?LmPlan _old ( vec_remove [LmPlan] . m plans 0 ) } {}
@@ -3425,6 +3426,9 @@ $ `stdlib/core/slice.nu`
         } {}
     }
 
+    // (a pending rollback is consumed only by an evaluation that ran: one
+    // that failed half way leaves states no later step can trust)
+    ? & & eat_sin >= ssin 0 ! ran { ( nurl_panic `nurllama: the device failed in the evaluation that takes back a rejected draft's states` ) } {}
     ? eat_sin { = . m spec_sin -1 } {}
 
     // what the mode asks back: the logits (one row or the window), or the

@@ -94,8 +94,9 @@ Requires gpukit 0.11.15, gpu 0.17.11, gguf 0.6.3 and hub 0.3.1.
   back after a failed switch.
 - `spec` takes its default drafts from `NURLLAMA_DRAFT`, refuses a prompt
   longer than the context and stops at its end; `bench` reserves context
-  for its batch steps; a large `--topk` sorts once instead of an O(n·k)
-  insertion; the live log keeps its last 500 lines.
+  for its batch steps (and refuses one wider than a chunk); a large
+  `--topk` sorts once instead of an O(n·k) insertion; the live log keeps
+  its last 500 lines; the chat page switches models only between replies.
 
 ## [0.27.0] — 2026-12-01
 

@@ -26,16 +26,18 @@
 ### Changed
 
 - **`LD16` / `LD32` read through a byte window.** A 1-D window into a
-  byte buffer (`WIN(w, q, off, len)`) now takes the word loads as its
-  buffer does: the aligned 2- / 4-byte word holding byte `i`, checked as
-  a window's `LD` is — byte `i` while its word lies inside the window,
-  else the window's first word, so the check folds away in a loop
-  bounded by `LEN` — and a window shorter than a word reads its buffer's
-  word at the window's offset. (0.11.14 refused them.) Memory safety is
-  the same: every word read is inside the buffer.
+  byte buffer (`WIN(w, q, off, len)`) now takes the word loads: the
+  aligned 2- / 4-byte word holding byte `i` while that whole word lies
+  inside the window, else the window's first whole word; a window holding
+  no whole word reads its buffer's word at its offset, clamped as a buffer
+  load is. (0.11.14 refused them.) Memory safety is the same: every word
+  read is inside the buffer.
 
-Everything here adds to the checked subset; a kernel 0.11.14 accepted is
-accepted unchanged, so a dependent on `^0.11` takes this release as is.
+Everything here adds to the checked subset, so a dependent on `^0.11`
+takes this release as is — with one exception a kernel can meet: `DP4A`,
+`MMA16816` and `HPACK2` are now reserved, so a binding or local of one of
+those names is refused (rename it). LD4's and MMA16816's assigned
+arguments must be plain names in a cooperative kernel.
 
 ## [0.11.14] — 2026-11-11
 
