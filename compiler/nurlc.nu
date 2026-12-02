@@ -27002,6 +27002,47 @@ unsafe @ eng_print_types → v {
     ^ == 0 & ( ef_at f EF_FLAGS ) 1
 }
 
+// The module-end text held back under `--engine-answers`, its markers
+// resolved: `#EA#S<key>#<w>#` the engine's answer eans#<key> where it gives
+// one, else the walk's `w`; `#EA#R<n>#<o><l>#` `l` where the engine says
+// call n lends (eans#rl#n), else `o`; `#EA#V<n>#<o><l>#` the same for a
+// view (eans#vw#n). One pass over the text.
+@ eng_print_answered s text → v {
+    : i n ( nurl_str_len text )
+    // (a cursor over its space-separated words, __word_end: a marker is the
+    // start of one; each word is read once)
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __word_end text n p )
+        : s w ( __span_dup text p e )
+        ? == 0 ( nurl_str_starts w `#EA#` ) {
+            ( nurl_print w )
+        } {
+            : i kind ( nurl_str_get w 4 )
+            : s rest ( nurl_str_slice w 5 - ( nurl_str_len w ) 5 )
+            : i h ( nurl_str_find rest `#` )
+            : s key ( nurl_str_slice rest 0 h )
+            : i a ( nurl_str_get rest + h 1 )
+            : i b ( nurl_str_get rest + h 2 )
+            : ~ b v F
+            : ~ i tail 0
+            ? == kind 83 {
+                : s ea ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#` key ) )
+                = v ? != 0 ( nurl_str_len ea ) ( seq ea `1` ) == a 49
+                = tail + h 3
+            } {
+                : s ek ( nurl_sym_get g_pending_impl ( nurl_str_cat ? == kind 82 `eans#rl#` `eans#vw#` key ) )
+                = v ? ( seq ek `1` ) == b 49 == a 49
+                = tail + h 4
+            }
+            ( nurl_print ? v `true` `false` )
+            ( nurl_print ( nurl_str_slice rest tail - ( nurl_str_len rest ) tail ) )
+        }
+        ? < e n { ( nurl_print ` ` ) } {}
+        = p + e 1
+    }
+}
+
 // The engine's answer for each `@.__nurl_retown` codegen asked for, where it
 // says the result lent: `eans#rl#<n>`. A result of a type that owns nothing
 // and holds a view of an argument the callee does not take over - a slice
@@ -32477,7 +32518,8 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         ? != 0 g_s3_on { ( nurl_print ( nurl_str_cat4 `; view ` number ( nurl_str_cat3 ` ` callee ` ` ) ( nurl_str_cat index `\n` ) ) ) } {}
         ( nurl_print `@.__nurl_view.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` )
-        ( nurl_print ? | ( __view_flag_value syms callee generic ( nurl_str_to_int index ) ( seq clo `1` ) ) & != 0 g_eng_ans ( seq ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#vw#` number ) ) `1` ) `true` `false` )
+        : b __vw ( __view_flag_value syms callee generic ( nurl_str_to_int index ) ( seq clo `1` ) )
+        ( nurl_print ? & != 0 g_eng_ans ! __vw ( nurl_str_cat3 `#EA#V` number `#01#` ) ? __vw `true` `false` )
         ( nurl_print `\n` )
     }
     : s hdrops ( nurl_sym_get g_pending_impl `hdrops` )
@@ -32651,11 +32693,13 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         : i retownflags_e0 ( __word_end retownflags retownflags_n retownflags_p ) : s number ( __span_dup retownflags retownflags_p retownflags_e0 ) = retownflags_p + retownflags_e0 1
         : i retownflags_e1 ( __word_end retownflags retownflags_n retownflags_p ) : s callee ( __span_dup retownflags retownflags_p retownflags_e1 ) = retownflags_p + retownflags_e1 1
         : i retownflags_e2 ( __word_end retownflags retownflags_n retownflags_p ) : s generic ( __span_dup retownflags retownflags_p retownflags_e2 ) = retownflags_p + retownflags_e2 1
-        : b lent | ( __callee_lent syms callee generic ) & != 0 g_eng_ans ( seq ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#rl#` number ) ) `1` )
+        : b lent ( __callee_lent syms callee generic )
         ? != 0 g_s3_on { ( nurl_sym_def g_pending_impl `s3rets` ( nurl_str_cat4 ( nurl_sym_get g_pending_impl `s3rets` ) ( nurl_str_cat3 callee ` ` ? == 0 ( nurl_str_len generic ) `-` generic ) ? lent ` 1 ` ` 0 ` ? | ( __hown_dyn syms callee ) ( __hown_dyn syms generic ) `1 ` `0 ` ) ) } {}
         ? != 0 g_s3_on { ( nurl_print ( nurl_str_cat4 `; retown ` number ( nurl_str_cat3 ` ` callee ` ` ) ( nurl_str_cat generic `\n` ) ) ) } {}
         ( nurl_print `@.__nurl_retown.` ) ( nurl_print number )
-        ( nurl_print ` = private constant i1 ` ) ( nurl_print ? lent `false` `true` ) ( nurl_print `\n` )
+        // (…or, where the engine says the call lends - eans#rl#, resolved
+        // once it has run: `false` either way where the walk says so)
+        ( nurl_print ` = private constant i1 ` ) ( nurl_print ? lent `false` ? != 0 g_eng_ans ( nurl_str_cat3 `#EA#R` number `#10#` ) `true` ) ( nurl_print `\n` )
         : b dyn | ( __hown_dyn syms callee ) ( __hown_dyn syms generic )
         ? & & != 0 g_lint != 0 g_lint_fpend & ! lent ! dyn
         { ( nurl_sym_def g_lint_fpend ( nurl_str_cat `owned @.__nurl_retown.` number ) `1` ) } {}
@@ -32666,7 +32710,10 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
             // the callee lends nothing: `rettf##`, gen_ret - agora #936.)
             : b __rso | | ( seq ( __ret_owned_of syms callee ) `1` ) ( seq ( __ret_owned_of syms generic ) `1` ) & ! lent | != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat `rettf##` callee ) ) != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat `rettf##` generic ) )
             ( nurl_print `@.__nurl_retslc.` ) ( nurl_print number )
-            ( nurl_print ` = private constant i1 ` ) ( nurl_print ? __rso `true` `false` ) ( nurl_print `\n` )
+            // (…under the engine's lend, `! lent` turns false: __rso is then
+            // the callee's own answer alone)
+            : b __rso_l | ( seq ( __ret_owned_of syms callee ) `1` ) ( seq ( __ret_owned_of syms generic ) `1` )
+            ( nurl_print ` = private constant i1 ` ) ( nurl_print ? & != 0 g_eng_ans ! lent ( nurl_str_cat4 `#EA#R` number `#` ( nurl_str_cat ? __rso `1` `0` ? __rso_l `1#` `0#` ) ) ? __rso `true` `false` ) ( nurl_print `\n` )
         } {}
     }
     // `@.__nurl_retone.N` (mem_hown_one_answer).
@@ -97615,8 +97662,11 @@ unsafe @ bck_scalar_lty s t → b {
         ? == 0 ( nurl_str_len keeps ) { = keeps ( nurl_sym_get g_fn_keeps generic ) } {}
         ? != 0 g_s3_on { ( nurl_print ( nurl_str_cat4 `; sink ` flag ( nurl_str_cat3 ` ` callee ` ` ) ( nurl_str_cat index `\n` ) ) ) } {}
         ( nurl_print flag ) ( nurl_print ` = private constant i1 ` )
-        : s __ea ? != 0 g_eng_ans ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#` flag ) ) ``
-        ( nurl_print ? != 0 ( nurl_str_len __ea ) ? ( seq __ea `1` ) `true` `false` ? | ( str_contains_word sinks index ) ( str_contains_word keeps index ) `true` `false` ) ( nurl_print `\n` )
+        : b __sw | ( str_contains_word sinks index ) ( str_contains_word keeps index )
+        // (…the engine's answer, where it gives one: a marker the engine
+        // resolves once it has run, eng_print_answered)
+        ? != 0 g_eng_ans { ( nurl_print ( nurl_str_cat4 `#EA#S` flag `#` ? __sw `1#` `0#` ) ) } { ( nurl_print ? __sw `true` `false` ) }
+        ( nurl_print `\n` )
         ? != 0 g_s3_on { ( s3_note `sink` callee generic index | ( str_contains_word sinks index ) ( str_contains_word keeps index ) ) } {}
     }
     : s consumeflags ( nurl_sym_get g_pending_impl `consumeflags` )
@@ -97642,8 +97692,7 @@ unsafe @ bck_scalar_lty s t → b {
         ? != 0 g_s3_on { ( nurl_print ( nurl_str_cat4 `; consume ` number ( nurl_str_cat3 ` ` callee ` ` ) ( nurl_str_cat index `\n` ) ) ) } {}
         ( nurl_print `@.__nurl_consume.` ) ( nurl_print number ) ( nurl_print ` = private constant i1 ` )
         : b __cv | ( str_contains_word sinks index ) & ( str_contains_word keeps index ) | | ( str_contains_word st index ) ! ( str_contains_word hk index ) ( str_contains_word ohk index )
-        : s __ea ? != 0 g_eng_ans ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#` number ) ) ``
-        ( nurl_print ? != 0 ( nurl_str_len __ea ) ? ( seq __ea `1` ) `true` `false` ? __cv `true` `false` )
+        ? != 0 g_eng_ans { ( nurl_print ( nurl_str_cat4 `#EA#S` number `#` ? __cv `1#` `0#` ) ) } { ( nurl_print ? __cv `true` `false` ) }
         ( nurl_print `\n` )
         ? != 0 g_s3_on { ( s3_note `consume` callee generic index __cv ) } {}
     }
@@ -126200,7 +126249,10 @@ unsafe @ __jrnl_elide i n b lib → v {
 
 // Record the flag constants written at module scope in [from, to).
 unsafe @ __fold_scan_flags i from i to → v {
-    : ~ i pos from
+    // (from the byte before the gap: a flag right after a body's `}` has
+    // its newline there - started at the gap, `\n@.__nurl_` missed it, and
+    // the calls that read it were left unfolded, AGORA-877)
+    : ~ i pos ? > from 0 - from 1 from
     ~ < pos to {
         : i rel ( __fold_find pos to `\n@.__nurl_` 10 1 )
         ? < rel 0 { = pos to } {
@@ -128606,9 +128658,14 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         ( resolve_send_checks syms )
         // (the engine answers for codegen: it runs now, every function
         // compiled, before the answers are written)
-        ? != 0 g_eng_ans { ( core_flush syms ) } {}
+        // (`--engine-answers`: what follows is held back until the engine
+        // has run - after the walk's deferred walks, whose answers the
+        // summaries it derives for raw functions read - and its answers
+        // are put in, eng_print_answered)
+        ? != 0 g_eng_ans { ( nurl_print_buf_start ) } {}
         ( emit_sink_flags )
         ( mem_emit_arg_flags syms )
+        : s __eans1 ? != 0 g_eng_ans ( nurl_print_buf_stop ) ``
         ( resolve_nocopy_lends syms )
         ( resolve_clo_nc_rets syms )
         ( resolve_cap_nc_lends syms )
@@ -128626,11 +128683,20 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         ( resolve_pending_escapes )
         = g_vk_assume_on 1
         ( resolve_deferred_borrowck )
+        // (the parked functions' rows are walked: nothing reads them again)
+        ( nurl_sym_free g_deferred_bck ) = g_deferred_bck ( nurl_sym_new )
         ( __vk_assumptions_check )
         // (What a call's result views of a temporary, once every walk has
         // said what its function hands back: agora #464.)
+        ? != 0 g_eng_ans { ( nurl_print_buf_start ) } {}
         ( mem_emit_view_flags syms )
+        : s __eans2 ? != 0 g_eng_ans ( nurl_print_buf_stop ) ``
         ( resolve_view_temps syms )
+        ? != 0 g_eng_ans {
+            ( core_flush syms )
+            ( eng_print_answered __eans1 )
+            ( eng_print_answered __eans2 )
+        } {}
         // (After every walk: the payload views are parked by the walks.)
         ( resolve_arc_mut )
         ( resolve_hold_routes )
