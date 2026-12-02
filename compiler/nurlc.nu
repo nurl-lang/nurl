@@ -2584,6 +2584,12 @@ unsafe @ agg_field_count i syms s ot → i {
 // so it now gets its own recording context and its own analyze pass, and
 // this flag is left for the places that genuinely want recording off.
 : ~ i g_bck_rec_off 0
+// NURL_S3CMP set: the walk's module-end answers a call's result is
+// compiled by (`@.__nurl_retown` / `__nurl_retdyn`, mem_emit_arg_flags),
+// kept as `callee generic lent dyn` words (g_pending_impl `s3rets`), and
+// compared with the engine's summaries once it has run (s3_compare: stage
+// S3's differential, AGORA-877). 0: not asked.
+: ~ i g_s3_on 0
 // The register a fresh allocation's address is in (nurl_alloc,
 // nurl_zalloc, malloc, calloc, alloc, zalloc — through a cast too): a
 // pointer bound to it reaches memory that holds no value yet, so a store
@@ -26762,6 +26768,7 @@ unsafe @ eng_print_types → v {
     }
     = g_eng_nref ne
     ? == 0 g_eng_decide { ( __core_o ? == ne 0 `eng\tverdict\truns-clean\n` `eng\tverdict\trejected\n` ) } {}
+    ? != 0 g_s3_on { ( s3_compare ) } {}
 }
 
 // A finding of the engine as a diagnostic: the file of the function it is
@@ -32170,6 +32177,42 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
     }
 }
 
+// Stage S3's differential (NURL_S3CMP): for each call's result codegen
+// compiled by the walk's answer, what the engine's summary of the callee
+// says - `s3 retown <callee> walk=<lent><dyn> eng=<res><mixed>` on stderr
+// where they differ (walk: 1 lent, 1 answered per call; engine: res 1 own
+// 2 lent, mixed 1). A callee the engine has no summary of is counted.
+@ s3_compare → v {
+    : ~ s rest ( nurl_sym_get g_pending_impl `s3rets` )
+    : ~ i n 0
+    : ~ i bad 0
+    : ~ i none 0
+    ~ != 0 ( nurl_str_len rest ) {
+        : s callee ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s wl ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s wd ( str_first_word rest ) = rest ( str_skip_word rest )
+        = n + n 1
+        : ~ i f ( ef_find ( eng_intern callee ) )
+        ? & < f 0 ! ( seq generic `-` ) { = f ( ef_find ( eng_intern generic ) ) } {}
+        : i sm ? >= f 0 ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+        ? < sm 0 { = none + none 1 } {
+            : i res ( sm_word sm SM_RES )
+            : i mx ( sm_word sm SM_MIXED )
+            // (walk lent, not per call ⇔ engine lent, not mixed; walk per
+            // call ⇔ engine lent and mixed; walk owned ⇔ engine not lent)
+            : b el & == res RES_LENT == mx 0
+            : b ed & == res RES_LENT != mx 0
+            : b ok & == el ( seq wl `1` ) | ! ( seq wd `1` ) ed
+            ? ! ok {
+                = bad + bad 1
+                ( nurl_eprintln ( nurl_str_cat4 ( nurl_str_cat3 `s3 retown ` callee ` walk=` ) ( nurl_str_cat wl wd ) ( nurl_str_cat3 ` eng=` ( nurl_str_int res ) ( nurl_str_int mx ) ) `` ) )
+            } {}
+        }
+    }
+    ( nurl_eprintln ( nurl_str_cat4 ( nurl_str_cat3 `s3 retown total=` ( nurl_str_int n ) ` differ=` ) ( nurl_str_int bad ) ` nosummary=` ( nurl_str_int none ) ) )
+}
+
 @ mem_emit_arg_flags i syms → v {
     = g_summaries_final 1
     ( __dump_summary syms )
@@ -32183,6 +32226,7 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         : i retownflags_e1 ( __word_end retownflags retownflags_n retownflags_p ) : s callee ( __span_dup retownflags retownflags_p retownflags_e1 ) = retownflags_p + retownflags_e1 1
         : i retownflags_e2 ( __word_end retownflags retownflags_n retownflags_p ) : s generic ( __span_dup retownflags retownflags_p retownflags_e2 ) = retownflags_p + retownflags_e2 1
         : b lent ( __callee_lent syms callee generic )
+        ? != 0 g_s3_on { ( nurl_sym_def g_pending_impl `s3rets` ( nurl_str_cat4 ( nurl_sym_get g_pending_impl `s3rets` ) ( nurl_str_cat3 callee ` ` ? == 0 ( nurl_str_len generic ) `-` generic ) ? lent ` 1 ` ` 0 ` ? | ( __hown_dyn syms callee ) ( __hown_dyn syms generic ) `1 ` `0 ` ) ) } {}
         ( nurl_print `@.__nurl_retown.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` ) ( nurl_print ? lent `false` `true` ) ( nurl_print `\n` )
         : b dyn | ( __hown_dyn syms callee ) ( __hown_dyn syms generic )
@@ -128234,7 +128278,7 @@ unsafe @ main → i {
         // still stop the compile where they are met, and what the engine
         // finds at the end of the module refuses it too)
         ? ( seq a `--engine-rawwalk` ) { = g_eng_rawwalk 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-decides` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-decides` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_s3_on ? == 0 # i ( getenv `NURL_S3CMP` ) 0 1 = ai + ai 1 continue } {}
         // (the engine alone decides: the walk's ownership refusals are
         // passed, as under --emit-core, and the program is still compiled -
         // mode B's verdict with today's walk, AGORA-877)
