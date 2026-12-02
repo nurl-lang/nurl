@@ -4285,6 +4285,37 @@ $ `tv_core.nu`
                 } {}
             } {}
 
+            // 12b. (AGORA-1106) a `select` on a known bool (a constant key,
+            // `@.__nurl_sink.<n>`, nurlc's sink flag): its result is the
+            // operand chosen, the same value under a second name. Only an
+            // operand that is a register holding a slot's value is followed
+            // (its slot, as a load of it gives); anything else stays as it
+            // was: a value the walk does not follow.
+            ? & & ! handled == lk 0 ( string_contains l ` = select i1 ` ) {
+                : ( Slice u ) st ( slice_of_str ls )
+                : ~ i srs 0
+                ?? ( ll_lhs_reg st srs ) {
+                    T sreg → {
+                        : i sp ( nurl_str_find ls `select i1 ` )
+                        : ( Vec String ) sops ( ll_split_top st + sp 10 ( slice_len [u] st ) )
+                        ? == ( vec_len [String] sops ) 3 {
+                            : i sc ( __tv_bool_of meta ( string_data ( string_trim ( vec_at [String] sops 0 ) ) ) )
+                            ? >= sc 0 {
+                                : String pick ( ll_last_word ( string_data ( string_trim ( vec_at [String] sops ? == sc 1 1 2 ) ) ) )
+                                : s pk ( string_data pick )
+                                : i pvs ( ll_map_get . meta reg_slot pk )
+                                : b plain ! | | ( ll_map_has . meta agg_of pk ) ( ll_map_has . meta reg_maybe pk ) ( ll_map_has tmp_roots pk )
+                                ? & >= pvs 0 plain {
+                                    ( ll_map_set . meta reg_slot ( string_data sreg ) pvs )
+                                    = handled T
+                                } {}
+                            } {}
+                        } {}
+                    }
+                    F → {}
+                }
+            } {}
+
             // 12a. Known bools: a load of a constant key, and its negation
             // (the release flag of a temporary).
             ? & ! handled | == lk 7 & == lk 1 ( string_contains l `= load i1, ` ) {

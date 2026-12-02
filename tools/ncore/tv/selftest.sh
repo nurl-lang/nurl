@@ -986,6 +986,24 @@ rsbad() {  # rsbad <name> <awk program on drop__M's lines>
 }
 rsbad drop_glue_that_may_panic_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } print'
 rsbad drop_glue_handing_an_element_dropper_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) sub(/ptr null/, "ptr @__jdrop_M"); print'
+# 2k. (AGORA-1106) nurlc's sink flag: a `select` on a constant key
+# (`@.__nurl_sink.<n> = private constant i1 false`) stores a slot's own
+# value back, its result the operand the key chooses. The key made true
+# (the select stores zero over the box), or a mutable global (the choice
+# not known): caught
+"$NURLC" "$ROOT/compiler/tests/forward_enum_payload.nu" > "$TMP/fe.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/compiler/tests/forward_enum_payload.nu" > "$TMP/fe.core" || exit 1
+vok _nurl_main "$TMP/fe.ll" --sums "$TMP/fe.core" --fn _nurl_main || { echo "FAIL: a select on a constant sink key does not validate"; fail=1; }
+febad() {  # febad <name> <replacement of the key's definition>
+  sed "s/^\(@\.__nurl_sink\.[0-9]*\) = private constant i1 false\$/\1 = $2/" "$TMP/fe.ll" > "$TMP/fe_$1.ll"
+  cmp -s "$TMP/fe.ll" "$TMP/fe_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/fe_$1.ll" --sums "$TMP/fe.core" --fn _nurl_main | tail -1)" in
+    *"mismatch "[1-9]*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1 not caught"; fail=1 ;;
+  esac
+}
+febad a_sink_key_that_stores_zero_over_an_owned_box 'private constant i1 true'
+febad a_select_on_a_key_whose_value_is_not_known 'internal global i1 false'
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`
