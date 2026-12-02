@@ -3315,6 +3315,150 @@ $ `coreir.nu`
     ^ @ !String String { T out }
 }
 
+// (AGORA-1105) Does variable `z` of function p hold a value it does not own:
+// a parameter it only borrows, or a binding whose `let` takes such a value
+// on by `use`, or binds the result of a call that lends an argument whole
+// (__lends_whole)? Followed through at most `d` `use`s; a longer chain is
+// undecided and answered yes, so the guard refuses rather than guesses. A
+// binding that takes an owner's value by `use` (a move) owns it: no.
+@ __holds_unowned TlMod m i p i z i d → b {
+    // (a parameter reached through a `use`: the binding owns its value only
+    // if the parameter is a `sink`; an `inout` one is not moved out of, it is
+    // still the caller's, so the binding holds a borrow of it)
+    ? == 0 ( __vkind m p z ) { ^ == 0 & ( __vflags m p z ) 4 } {}
+    // (a chain longer than `d`: undecided, so not taken for an owner)
+    ? <= d 0 { ^ T } {}
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 1 ) ( string_data ( __ns z ) ) ) {
+            : s h2 ( __wd m p l 2 )
+            ? & ( __eq h2 `use` ) ( __vref ( __wd m p l 3 ) ) {
+                ^ ( __holds_unowned m p ( __pint_from ( __wd m p l 3 ) 1 ) - d 1 )
+            } {}
+            ? ( __eq h2 `call` ) { ^ ( __lends_whole m ( __wd m p l 3 ) ) } {}
+            ^ F
+        } {}
+        = l + l 1
+    }
+    ^ F
+}
+
+// (AGORA-1105) lends_whole: does `f` hand back, on every call, a parameter
+// or a part of one, as a value of its own owning type (`ret_alias` with
+// `lkind`, no `retdyn`)? Such a result is a borrow in A2 (__fn_sig_init).
+@ __lends_whole TlMod m s f → b {
+    ? ! ( __shas m f `ret_alias` ) { ^ F } {}
+    ? ( __borrowed m f ) { ^ F } {}
+    ? ( __eq ( __sval m f `retdyn` `` ) `1` ) { ^ F } {}
+    // (`retlend`: the result lends; a raw string handed through, `retpass`,
+    // is not lent)
+    ? ! ( __shas m f `retlend` ) { ^ F } {}
+    ^ > ( nurl_str_len ( __sval m f `lkind` `` ) ) 0
+}
+
+// (AGORA-1105) A call of a function whose result lends an argument whole
+// (__lends_whole), at line r, binding core variable `x` (-1: none): is it
+// one where A2's reading, a view of the arguments held as long as the
+// result, may not be nurlc's? The reason, or empty. Only what is read the
+// same way by both is translated (a whitelist, never a guess):
+// - each argument the result lends is a variable of the function's own,
+//   not a temporary (handed back whole, nurlc moves it into the result; in
+//   part, it copies the result and drops it: compiler/tests/
+//   lend_back_temps.nu), not a capture, and never given a new value in the
+//   function (nurlc then hands its old value over to a binding of the
+//   result, mem_udrop_hand_over, which A2 has no step for);
+// - the result, and every binding that takes it on by `use`, is only bound
+//   so (as a view: no owning flag), read by a callee that neither takes nor
+//   changes it, dropped, or handed back where the function's own result is
+//   lent. Bound as owned, assigned, stored, captured or handed to a `sink`,
+//   nurlc copies it or hands it over.
+@ __lent_taken TlMod m inout TlSt t i r i off s f i x → String {
+    : i p . t p
+    : ( Slice u ) lk ( slice_of_str ( __sval m f `lkind` `` ) )
+    : i n ( __pcount ( __rw m t r off 2 ) )
+    : i nw ( __lnw m p r )
+    : i nl ( __nl m p )
+    : ~ i j 0
+    ~ & < j n < + + off 3 j nw {
+        ? & < j ( slice_len [u] lk ) != 48 ( slice_byte lk j ) {
+            : s op ( __rw m t r off + 3 j )
+            ? ! ( __vref op ) { ^ ( __f1 `a temporary lent back by %, which the result takes over` f ) } {}
+            : i src ( __pint_from op 1 )
+            ? | == 2 ( __vkind m p src ) == 3 ( __vkind m p src ) {
+                ^ ( __f1 `a temporary lent back by %, which the result takes over` f )
+            } {}
+            : String sw ( __f1 `v%` ( string_data ( __ns src ) ) )
+            : ~ i l 0
+            ~ < l nl {
+                ? & >= ( __nw m p l ) 2 & ( __eq ( __wd m p l 0 ) `assign` ) ( __eq ( __wd m p l 1 ) ( string_data sw ) ) {
+                    ^ ( __f1 `an argument lent by % given a new value, which hands its old one over` f )
+                } {}
+                = l + l 1
+            }
+        } {}
+        = j + j 1
+    }
+    ? < x 0 { ^ ( string_new ) } {}
+    // the variables holding the result: `x`, and what binds it by `use`
+    : ( Vec i ) hold ( vec_new [i] )
+    ( vec_push [i] hold x )
+    : ~ b changed T
+    ~ changed {
+        = changed F
+        : ~ i l 0
+        ~ < l nl {
+            ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
+                : s op ( __wd m p l 3 )
+                ? & ( __vref op ) ( __in hold ( __pint_from op 1 ) ) {
+                    : i y ( __pint ( __wd m p l 1 ) )
+                    ? != 0 & ( __vflags_raw m p y ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
+                    ? ! ( __in hold y ) { ( vec_push [i] hold y ) = changed T } {}
+                } {}
+            } {}
+            = l + l 1
+        }
+    }
+    // every other word naming one of them, line by line
+    : ~ i l 0
+    ~ < l nl {
+        : i lw ( __nw m p l )
+        : s w0 ( __wd m p l 0 )
+        : ~ i k 1
+        ~ < k lw {
+            : s wk ( __wd m p l k )
+            : i sl ( nurl_str_find wk `/` )
+            : String base ? < sl 0 ( string_from wk ) ( __sl wk 0 sl )
+            ? & ( __vref ( string_data base ) ) ( __in hold ( __pint_from ( string_data base ) 1 ) ) {
+                : ~ b ok F
+                // (the `let` that binds it, its view's `use`, its drop)
+                ? & == k 1 ( __eq w0 `let` ) { = ok T } {}
+                ? & & == k 3 ( __eq w0 `let` ) & >= lw 4 ( __eq ( __wd m p l 2 ) `use` ) { = ok T } {}
+                ? & == k 1 ( __eq w0 `drop` ) { = ok T } {}
+                ? & & == k 1 ( __eq w0 `ret` ) ! . t res_own { = ok T } {}
+                // (an argument of a call that only reads it)
+                : ~ i ci -1
+                ? & ( __eq w0 `let` ) & >= lw 4 ( __eq ( __wd m p l 2 ) `call` ) { = ci 3 } {}
+                ? & ( __eq w0 `eval` ) & >= lw 3 ( __eq ( __wd m p l 1 ) `call` ) { = ci 2 } {}
+                ? & >= ci 0 & < sl 0 >= k + ci 2 {
+                    : s cf ( __wd m p l ci )
+                    : i aj - k + ci 2
+                    : i cfi ( __mget . m names cf )
+                    : ~ b reads T
+                    ? >= cfi 0 { ? != 0 & ( __vflags m cfi aj ) 6 { = reads F } {} } {}
+                    ? | ( __sum_has_word m cf `sink` aj ) ( __sum_has_word m cf `keeps` aj ) { = reads F } {}
+                    ? | ( __sum_has_word m cf `escapes` aj ) > ( string_len ( __summary_change m cf aj ) ) 0 { = reads F } {}
+                    = ok reads
+                } {}
+                ? ! ok { ^ ( __f1 `a result lent by % used where nurlc copies it or hands it over` f ) } {}
+            } {}
+            = k + k 1
+        }
+        = l + l 1
+    }
+    ^ ( string_new )
+}
+
 @ __call TlMod m inout TlSt t i r i off s rest i x0 → !String String {
     : i p . t p
     : s f ( __rw m t r off 1 )
@@ -3323,6 +3467,11 @@ $ `coreir.nu`
     ? > ( string_len got ) 0 { ^ @ !String String { T got } } {}
     : i fi ( __mget . m names f )
     ? < fi 0 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `call of %, not in the program` f ) ) ) } } {}
+    ? ( __lends_whole m f ) {
+        : i cx ? == off 2 ( __pint ( __rw m t r 0 1 ) ) -1
+        : String why ( __lent_taken m t r off f cx )
+        ? > ( string_len why ) 0 { ^ @ !String String { F ( __u m p ( string_data why ) ) } } {}
+    } {}
     : String args ( string_new )
     : ( Vec i ) texts ( vec_new [i] )
     : ( Vec i ) vsrc ( vec_new [i] )
@@ -4075,6 +4224,22 @@ $ `coreir.nu`
             ( __rcall r li + a 1 b ti )
             ^ @ !b String { T T }
         } {}
+        // (AGORA-1105) an owner given a String's or a Vec's value that a
+        // binding holds without owning it (a view, a borrowed parameter):
+        // nurlc copies it there, a step A2's `assign` of the borrow is not
+        ? & & > ( __lnw m p r0 ) 3 ( __eq h2 `use` ) ( __vref ( __lw m p r0 3 ) ) {
+            : i z ( __pint_from ( __lw m p r0 3 ) 1 )
+            : s zt ( __vtyd m p z `` )
+            : b own_dst | != 0 & ( __vflags_raw m p y ) 4096 & == 0 ( __vkind m p y ) != 0 & ( __vflags m p y ) 2
+            // (a borrowed parameter itself is copied by the right-hand side,
+            // `__rhs`; a binding that took one on is not)
+            // (a cursor given a value of its own, SPLIT: the rest of the list
+            // reads a fresh variable that owns it, `ren_k`)
+            : b view_src & & != 0 ( __vkind m p z ) ! ( __in . t ren_k z ) ( __holds_unowned m p z 8 )
+            ? & & own_dst view_src | ( __eq zt `%String` ) ( __sw zt `%Vec__` ) {
+                ^ @ !b String { F ( __u m p `an owner given a value a binding holds without owning it, which nurlc copies` ) }
+            } {}
+        } {}
         : Pre pre ( __pre_new )
         : String rv \ ( __rhs m t r0 2 y T pre T )
         : i x \ ( __pvar m t h1 )
@@ -4688,7 +4853,29 @@ $ `coreir.nu`
     } {}
     : b bor ( __borrowed m name )
     ? & & ( __shas m name `ret_alias` ) ! bor . t res_own {
-        ^ @ !v String { F ( __u m p ( string_data ( __f1 `a result aliasing parameter %` ( __sval m name `ret_alias` `` ) ) ) ) }
+        // (AGORA-1105) a result that hands back a parameter, or a part of
+        // one, on every call (`lkind`, a digit per parameter: 0 never, 1
+        // the argument itself, 2 possibly a part of it; `retdyn` refused
+        // above): a borrow of the parameters it names, of the result's own
+        // type, as nurlc's callers bind it (a view, never dropped)
+        : s lk ( __sval m name `lkind` `` )
+        // (closure code: its interface's result is owned, and `lkind` counts
+        // the code's parameters, environment included or not: not translated)
+        ? | | == 0 ( nurl_str_len lk ) ! ( __shas m name `retlend` ) . t closure {
+            ^ @ !v String { F ( __u m p ( string_data ( __f1 `a result aliasing parameter %` ( __sval m name `ret_alias` `` ) ) ) ) }
+        } {}
+        = . t res_own F
+        : ( Slice u ) lt ( slice_of_str lk )
+        : i nlk ( slice_len [u] lt )
+        = j 0
+        ~ & < j nlk < j np {
+            : i c ( slice_byte lt j )
+            ? & >= c 49 <= c 57 {
+                ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data ( __ns j ) ) ) )
+                ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data ( __ns j ) ) ) )
+            } {}
+            = j + j 1
+        }
     } {}
     : ~ b any_ret F
     : ~ b lit_only T

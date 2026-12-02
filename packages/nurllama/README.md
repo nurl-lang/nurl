@@ -153,9 +153,34 @@ data: [DONE]
   `false` closes the think block in the prompt); ollama's `think` is
   `enable_thinking`. They render exactly as the model's template renders
   them.
+* **Function calling.** `tools` (and the legacy `functions`), `tool_choice`
+  (`auto`, `none`, `required`, or one function) and `parallel_tool_calls`;
+  a `tool` message (legacy `function`) carries a result back, an assistant
+  message its `tool_calls`. The tool list, the calls and the results are
+  written the way the model's own template writes them — Qwen3.5 / 3.8's
+  `<tool_call><function=…><parameter=…>` form byte for byte, the Hermes
+  `<tool_call>{"name": …, "arguments": …}` form for any other template —
+  and the reply's calls come back as `message.tool_calls` (streamed: one
+  `delta.tool_calls` chunk, the call's text never sent as content) with
+  `finish_reason` `tool_calls`. An XML parameter is a string when the
+  tool's schema says so, else the JSON it reads as. `required` or a named
+  function begins the reply with the call (unless the prompt leaves the
+  model reasoning).
+* **JSON output.** `response_format` `json_object` constrains every token
+  to valid JSON (an object at the top), `json_schema` the same with the
+  schema shown to the model (an object when its `type` is; the grammar
+  enforces JSON, not the schema's types or required keys). The turn ends
+  the moment the value is whole.
+* `logprobs` + `top_logprobs` (0–20; the completions API's `logprobs`
+  0–5, as `tokens` / `token_logprobs` / `top_logprobs` / `text_offset`),
+  streamed with the tokens they cover (a token that completes a stop
+  sequence, or belongs to a tool call, is not content and has no entry);
+  `n` (1–16) choices; `presence_penalty`,
+  `frequency_penalty` (−2…2) and `logit_bias` (token id → −100…100).
+  These run under speculative decoding too: the drafts are verified
+  against the adjusted distribution.
 * What the server cannot do is refused with OpenAI's error shape rather
-  than ignored: `n` > 1, `tools`, a `response_format` other than text,
-  `logprobs`, image or audio content.
+  than ignored: `best_of` other than `n`, image or audio content.
 * `stop` (as `options.stop`) and `finish_reason` (as `done_reason`) work
   on ollama's routes too: both protocols run one generation loop.
 
@@ -458,6 +483,11 @@ remembers it).
 | `GET /web/conversations/:id/messages` | one conversation (owner-checked) |
 | `DELETE /web/conversations/:id` | delete one (owner-checked) |
 | `POST /web/chat` | `{conversation_id, content}` → generates against the full history, persists both turns, returns `{conversation_id, reply}` |
+| `GET /web/settings` | this client's settings: `{system_prompt}` |
+| `POST /web/settings` | `{system_prompt}` — this client's own system prompt (`""` clears it), stored in the history database and given as the system turn of every chat it starts or continues |
+
+The page's **System prompt…** button edits that prompt; it is per browser
+(the `nl_client` cookie), so each user of a shared server has their own.
 
 ## Chat templates
 

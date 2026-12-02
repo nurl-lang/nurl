@@ -47,6 +47,9 @@
 //                                                     rewrite line endings
 //                                                     needs.
 //   ( bufreader_eof br )               → b          T once fully drained
+//   ( bufreader_error br )             → b          T once a read failed
+//                                                     (the end was not the
+//                                                     input's)
 //   ( bufreader_close br )             → v          release now (optional)
 //
 // Example — count lines in a huge file without loading it. Note the
@@ -107,8 +110,10 @@ $ `stdlib/core/rcbox.nu`
 //   eof     — 1 once the underlying stream is exhausted
 //   owns    — 1 if the reader closes the handle (it opened it)
 //   scratch — start offset of the line last returned
+//   err     — 1 once a read failed (`ferror`): the input ended early, not
+//             at its end
 // Sealed (`raw`): `h` is the FILE* its drop closes.
-raw : BufReaderImpl { i h ( Vec u ) buf i start i end i eof i owns i scratch }
+raw : BufReaderImpl { i h ( Vec u ) buf i start i end i eof i owns i scratch i err }
 
 // The stream is the outside world's: closing a file the reader opened is
 // its own drop, run by its last owner (the buffer goes with it).
@@ -145,7 +150,7 @@ raw : BufReaderImpl { i h ( Vec u ) buf i start i end i eof i owns i scratch }
 }
 
 @ __bufreader_make * v h i owns → BufReader {
-    ^ @ BufReader { ( shared_new [BufReaderImpl] @ BufReaderImpl { # i h ( vec_zeroed [u] BUFIO_CAP ) 0 0 0 owns 0 } ) }
+    ^ @ BufReader { ( shared_new [BufReaderImpl] @ BufReaderImpl { # i h ( vec_zeroed [u] BUFIO_CAP ) 0 0 0 owns 0 0 } ) }
 }
 
 // Make room and pull one more chunk from the stream into [end, cap).
@@ -176,7 +181,11 @@ raw : BufReaderImpl { i h ( Vec u ) buf i start i end i eof i owns i scratch }
         : *u b ( vec_data [u] . r buf )
         : i want - cap end
         : i got ( fread # s + # i b end 1 want # s . r h )
-        ? > got 0 { = . r end + end got } { = . r eof 1 }
+        ? > got 0 { = . r end + end got } {
+            = . r eof 1
+            // a failed read ends the input too, and says so
+            ? != # i32 0 ( ferror # *u . r h ) { = . r err 1 } {}
+        }
     }
 }
 
@@ -305,6 +314,13 @@ raw : BufReaderImpl { i h ( Vec u ) buf i start i end i eof i owns i scratch }
     : *BufReaderImpl r ( __br br )
     ? == 0 . r eof { ^ F } {}
     ^ >= . r start . r end
+}
+
+// T once a read failed: what was read is a prefix of the input, and the
+// end the reader reported is not the input's. Check it after the last line.
+@ bufreader_error BufReader br → b {
+    : *BufReaderImpl r ( __br br )
+    ^ != 0 . r err
 }
 
 // Release the buffer and close the file now (optional: the last owner

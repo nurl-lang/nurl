@@ -128,6 +128,20 @@ theorem exit_of_prem {P : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {n : N
     (hp : PanicPrem Γ Δ) (hx : ξ n Γ) : StmtT P ξ Γ F (.exit n) Δ :=
   .exit (Or.inl hx) hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2.1 hp.2.2.2.2.2.1 hp.2.2.2.2.2.2
 
+/-- (AGORA-1105) What an exit allows composes: an exit from Γ1 that may end
+    in Γ2, from where an exit may end in Γ3, may end in Γ3. -/
+theorem PanicPrem.trans {Γ1 Γ2 Γ3 : Ctx} (h1 : PanicPrem Γ1 Γ2) (h2 : PanicPrem Γ2 Γ3) :
+    PanicPrem Γ1 Γ3 := by
+  obtain ⟨_, _, hs1, he1, hk1, hd1, hf1⟩ := h1
+  obtain ⟨w2, n2, hs2, he2, hk2, hd2, hf2⟩ := h2
+  refine ⟨w2, n2, fun v => (hs1 v).trans (hs2 v), fun v E3 h3 => ?_,
+    hk1.trans hk2 (fun _ h => h), hd1.trans hd2 (fun _ h => h), fun h => hf2 (hf1 h)⟩
+  obtain ⟨E2, h2v, hm2, ht2, hx2⟩ := he2 v E3 h3
+  obtain ⟨E1, h1v, hm1, ht1, hx1⟩ := he1 v E2 h2v
+  refine ⟨E1, h1v, hm2.trans hm1, ht2.trans ht1, fun hfx => ?_⟩
+  obtain rfl := hx1 hfx
+  exact hx2 hfx
+
 theorem panic_of_prem {P : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var}
     (hp : PanicPrem Γ Δ) : StmtT P ξ Γ F .panic Δ :=
   .panic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2.1 hp.2.2.2.2.2.1 hp.2.2.2.2.2.2
@@ -644,6 +658,52 @@ theorem iteBothT_some {T : CtxT Entry} {ta tb : Option (Nat × CtxT Entry)} (h :
     exact ⟨na, Tea, nb, Teb, rfl, rfl, h.1, h.2⟩
   · cases h
 
+/-- (AGORA-1105) An `ite` both of whose arms always exit to the same block
+    may end in the join of the two exit contexts, where each arm's exit
+    allows it, and then never falls through either: its tail is that join,
+    an exit of its own to the same block. The block they leave joins the
+    exits (not the context the `ite` began in, where a result each arm set
+    to a borrow of a different parameter is not yet live), and a loop whose
+    round it ends takes the tail to its own context (`loopTailOK`). -/
+def iteJoinT : Option (Nat × CtxT Entry) → Option (Nat × CtxT Entry) → Option (Nat × CtxT Entry)
+  | some (na, Tea), some (nb, Teb) =>
+    if na == nb && exitToTree Tea (joinCandTree Tea Teb) && exitToTree Teb (joinCandTree Tea Teb)
+    then some (na, joinCandTree Tea Teb) else none
+  | _, _ => none
+
+theorem iteJoinT_some {ta tb : Option (Nat × CtxT Entry)} {n : Nat} {J : CtxT Entry}
+    (h : iteJoinT ta tb = some (n, J)) :
+    ∃ Tea Teb, ta = some (n, Tea) ∧ tb = some (n, Teb) ∧ J = joinCandTree Tea Teb ∧
+      exitToTree Tea J = true ∧ exitToTree Teb J = true := by
+  unfold iteJoinT at h
+  split at h
+  · rename_i na Tea nb Teb
+    split at h
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨⟨hn, ha⟩, hb⟩ := hc
+      subst hn
+      exact ⟨Tea, Teb, rfl, rfl, rfl, ha, hb⟩
+    · cases h
+  · cases h
+
+/-- (AGORA-1105) A loop body that never falls through (it has a tail) ends
+    its round wherever its exit allows: in the loop's own context `T` if the
+    tail's exit may end there. -/
+def loopTailOK (T : CtxT Entry) : Option (Nat × CtxT Entry) → Bool
+  | some (_, Te) => exitToTree Te T
+  | none => false
+
+theorem loopTailOK_some {T : CtxT Entry} {t : Option (Nat × CtxT Entry)} (h : loopTailOK T t = true) :
+    ∃ n Te, t = some (n, Te) ∧ exitToTree Te T = true := by
+  unfold loopTailOK at h
+  split at h
+  · rename_i n Te
+    exact ⟨n, Te, rfl, h⟩
+  · cases h
+
 /-- (AGORA-1009) `withElem v i x s`'s checks before its body (`checkXTc`'s
     case): its result where `checkStmt2Tc` checks it whole (`.inl`), else
     the context its body is checked in (`.inr`): `StmtT.withElem`'s premises
@@ -766,7 +826,10 @@ def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List V
       | some ra, some rb =>
         let E := mergeObl ra.E rb.E
         if ra.Δ.eq rb.Δ then some ⟨ra.Δ, E, none⟩
-        else if iteBothT T ra.tail rb.tail then some ⟨T, E, none⟩
+        else match iteJoinT ra.tail rb.tail with
+        | some (n, J) => some ⟨J, addObl (n, J) E, some (n, J)⟩
+        | none =>
+        if iteBothT T ra.tail rb.tail then some ⟨T, E, none⟩
         else if isPanic a && exitToTree T rb.Δ then some ⟨rb.Δ, E, none⟩
         else if isPanic b && exitToTree T ra.Δ then some ⟨ra.Δ, E, none⟩
         else match ra.tail, rb.tail with
@@ -855,6 +918,8 @@ def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List V
       | some rs =>
         let Tle := loopEndT T rs.E
         if rs.Δ.eq T && exitToTree T Tle then
+          some ⟨Tle, rs.E, none⟩
+        else if loopTailOK T rs.tail && exitToTree T Tle then
           some ⟨Tle, rs.E, none⟩
         else
           let TJ := joinCandTree T rs.Δ
@@ -1015,76 +1080,96 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
           obtain ⟨h1, h2⟩ := mergeObl_ok hξ
           exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (heq ▸ tb ξ h2)
         · split at h
-          · rename_i hboth
+          · rename_i n J hJ
             simp only [Option.some.injEq] at h; subst h
-            obtain ⟨na, Tea, nb, Teb, hta, htb, hea, heb⟩ := iteBothT_some hboth
-            obtain ⟨_, _, _, _, hrea⟩ := tla na Tea hta
-            obtain ⟨_, _, _, _, hreb⟩ := tlb nb Teb htb
-            refine ⟨hs, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-            obtain ⟨h1, h2⟩ := mergeObl_ok hξ
-            exact .ite ha hb (checkExpr2_sound hce) (hrea T.get (exitToTree_parts hea) ξ h1)
-              (hreb T.get (exitToTree_parts heb) ξ h2)
+            obtain ⟨Tea, Teb, hta, htb, hJe, hea, heb⟩ := iteJoinT_some hJ
+            obtain ⟨hsea, _, _, _, hrea⟩ := tla n Tea hta
+            obtain ⟨_, _, _, _, hreb⟩ := tlb n Teb htb
+            have hsJ : Supported2 J.get D := hJe ▸ joinCandTree_supported hsea
+            have hpa := exitToTree_parts hea
+            have hpb := exitToTree_parts heb
+            refine ⟨hsJ, addObl_supported hsJ hE, fun ξ hξ => ?_, fun n' Te ht => ?_⟩
+            · obtain ⟨_, hξE⟩ := addObl_ok hξ
+              obtain ⟨h1, h2⟩ := mergeObl_ok hξE
+              exact .ite ha hb (checkExpr2_sound hce) (hrea J.get hpa ξ h1) (hreb J.get hpb ξ h2)
+            · simp only [Option.some.injEq, Prod.mk.injEq] at ht
+              obtain ⟨rfl, rfl⟩ := ht
+              refine ⟨hsJ, hpa.1, rfl, ⟨(n, J), addObl_mem_head, rfl, rfl⟩, fun Δ' hp ξ hξ => ?_⟩
+              obtain ⟨_, hξE⟩ := addObl_ok hξ
+              obtain ⟨h1, h2⟩ := mergeObl_ok hξE
+              exact .ite ha hb (checkExpr2_sound hce) (hrea Δ' (hpa.trans hp) ξ h1)
+                (hreb Δ' (hpb.trans hp) ξ h2)
           · split at h
-            · rename_i hp
-              simp only [Bool.and_eq_true] at hp
+            · rename_i hboth
               simp only [Option.some.injEq] at h; subst h
-              have hap := isPanic_eq hp.1; subst hap
-              refine ⟨sb, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-              obtain ⟨_, h2⟩ := mergeObl_ok hξ
-              exact .ite ha hb (checkExpr2_sound hce) (panic_of_prem (exitToTree_parts hp.2)) (tb ξ h2)
+              obtain ⟨na, Tea, nb, Teb, hta, htb, hea, heb⟩ := iteBothT_some hboth
+              obtain ⟨_, _, _, _, hrea⟩ := tla na Tea hta
+              obtain ⟨_, _, _, _, hreb⟩ := tlb nb Teb htb
+              refine ⟨hs, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+              obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+              exact .ite ha hb (checkExpr2_sound hce) (hrea T.get (exitToTree_parts hea) ξ h1)
+                (hreb T.get (exitToTree_parts heb) ξ h2)
             · split at h
-              · rename_i _ hp
+              · rename_i hp
                 simp only [Bool.and_eq_true] at hp
                 simp only [Option.some.injEq] at h; subst h
-                have hbp := isPanic_eq hp.1; subst hbp
-                refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-                obtain ⟨h1, _⟩ := mergeObl_ok hξ
-                exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (panic_of_prem (exitToTree_parts hp.2))
+                have hap := isPanic_eq hp.1; subst hap
+                refine ⟨sb, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                obtain ⟨_, h2⟩ := mergeObl_ok hξ
+                exact .ite ha hb (checkExpr2_sound hce) (panic_of_prem (exitToTree_parts hp.2)) (tb ξ h2)
               · split at h
-                · rename_i Tea m Teb hta htb
-                  split at h
-                  · rename_i hto
-                    simp only [Option.some.injEq] at h; subst h
-                    obtain ⟨_, _, _, _, hre⟩ := tlb m Teb htb
-                    refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-                    obtain ⟨h1, h2⟩ := mergeObl_ok hξ
-                    exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (hre ra.Δ.get (exitToTree_parts hto) ξ h2)
-                  · split at h
-                    · rename_i _ hto
+                · rename_i _ hp
+                  simp only [Bool.and_eq_true] at hp
+                  simp only [Option.some.injEq] at h; subst h
+                  have hbp := isPanic_eq hp.1; subst hbp
+                  refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                  obtain ⟨h1, _⟩ := mergeObl_ok hξ
+                  exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (panic_of_prem (exitToTree_parts hp.2))
+                · split at h
+                  · rename_i Tea m Teb hta htb
+                    split at h
+                    · rename_i hto
                       simp only [Option.some.injEq] at h; subst h
-                      obtain ⟨_, _, _, _, hre⟩ := tla 0 Tea hta
+                      obtain ⟨_, _, _, _, hre⟩ := tlb m Teb htb
+                      refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                      obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+                      exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (hre ra.Δ.get (exitToTree_parts hto) ξ h2)
+                    · split at h
+                      · rename_i _ hto
+                        simp only [Option.some.injEq] at h; subst h
+                        obtain ⟨_, _, _, _, hre⟩ := tla 0 Tea hta
+                        refine ⟨sb, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                        obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+                        exact .ite ha hb (checkExpr2_sound hce) (hre rb.Δ.get (exitToTree_parts hto) ξ h1) (tb ξ h2)
+                      · cases h
+                  · rename_i n Te hta _
+                    split at h
+                    · rename_i hto
+                      simp only [Option.some.injEq] at h; subst h
+                      obtain ⟨_, _, _, _, hre⟩ := tla n Te hta
                       refine ⟨sb, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
                       obtain ⟨h1, h2⟩ := mergeObl_ok hξ
                       exact .ite ha hb (checkExpr2_sound hce) (hre rb.Δ.get (exitToTree_parts hto) ξ h1) (tb ξ h2)
                     · cases h
-                · rename_i n Te hta _
-                  split at h
-                  · rename_i hto
-                    simp only [Option.some.injEq] at h; subst h
-                    obtain ⟨_, _, _, _, hre⟩ := tla n Te hta
-                    refine ⟨sb, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-                    obtain ⟨h1, h2⟩ := mergeObl_ok hξ
-                    exact .ite ha hb (checkExpr2_sound hce) (hre rb.Δ.get (exitToTree_parts hto) ξ h1) (tb ξ h2)
-                  · cases h
-                · rename_i n Te hta htb
-                  split at h
-                  · rename_i hto
-                    simp only [Option.some.injEq] at h; subst h
-                    obtain ⟨_, _, _, _, hre⟩ := tlb n Te htb
-                    refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-                    obtain ⟨h1, h2⟩ := mergeObl_ok hξ
-                    exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (hre ra.Δ.get (exitToTree_parts hto) ξ h2)
-                  · cases h
-                · split at h
-                  · rename_i TJ hj
-                    simp only [Option.some.injEq] at h; subst h
-                    obtain ⟨sj, wΓ, wa, wb⟩ := joinIte2Tree_sound sa hj
-                    refine ⟨sj, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-                    obtain ⟨k1, k2⟩ := mergeObl_ok hξ
-                    exact .ite ha hb (checkExpr2_sound hce)
-                      (.sub wΓ (ta ξ k1) (Or.inr wa))
-                      (.sub wΓ (tb ξ k2) (Or.inr wb))
-                  · cases h
+                  · rename_i n Te hta htb
+                    split at h
+                    · rename_i hto
+                      simp only [Option.some.injEq] at h; subst h
+                      obtain ⟨_, _, _, _, hre⟩ := tlb n Te htb
+                      refine ⟨sa, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                      obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+                      exact .ite ha hb (checkExpr2_sound hce) (ta ξ h1) (hre ra.Δ.get (exitToTree_parts hto) ξ h2)
+                    · cases h
+                  · split at h
+                    · rename_i TJ hj
+                      simp only [Option.some.injEq] at h; subst h
+                      obtain ⟨sj, wΓ, wa, wb⟩ := joinIte2Tree_sound sa hj
+                      refine ⟨sj, hE, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                      obtain ⟨k1, k2⟩ := mergeObl_ok hξ
+                      exact .ite ha hb (checkExpr2_sound hce)
+                        (.sub wΓ (ta ξ k1) (Or.inr wa))
+                        (.sub wΓ (tb ξ k2) (Or.inr wb))
+                    · cases h
       · cases h
     · cases h
   | letv x r s ih =>
@@ -1287,27 +1372,40 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
           refine ⟨hsl, e0, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
           exact .loop hsrc (heq ▸ t0 ξ hξ) h1 h2 h3 h4 h5 h6 h7
         · split at h
-          · rename_i hwj
-            split at h
-            · rename_i rj hrj
+          · rename_i hc
+            simp only [Bool.and_eq_true] at hc
+            obtain ⟨htl, hto⟩ := hc
+            simp only [Option.some.injEq] at h; subst h
+            obtain ⟨_, e0, _, tl0⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+              hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
+            obtain ⟨n, Te, ht, hte⟩ := loopTailOK_some htl
+            obtain ⟨_, _, _, _, hre⟩ := tl0 n Te ht
+            have hsl := loopEndT_supported hs e0
+            obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToTree_parts hto
+            refine ⟨hsl, e0, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+            exact .loop hsrc (hre T.get (exitToTree_parts hte) ξ hξ) h1 h2 h3 h4 h5 h6 h7
+          · split at h
+            · rename_i hwj
               split at h
-              · rename_i hc
-                simp only [Bool.and_eq_true] at hc
-                obtain ⟨⟨hjj, hwd⟩, hto⟩ := hc
-                simp only [Option.some.injEq] at h; subst h
-                have sJ := joinCandTree_supported (Tb := rs.Δ) hs
-                obtain ⟨_, e0, t0, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
-                  sJ (fun v hv => hD v (by simp [Stmt.vars, hv])) hrj
-                have hsl := loopEndT_supported sJ e0
-                obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToTree_parts hto
-                refine ⟨hsl, e0, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-                exact .sub (weaker2Tree_sound hwj)
-                  (.loop hsrc (.sub (weaker2Tree_sound hjj) (t0 ξ hξ)
-                    (Or.inr (weaker2Tree_sound hwd))) h1 h2 h3 h4 h5 h6 h7)
-                  (Or.inl rfl)
+              · rename_i rj hrj
+                split at h
+                · rename_i hc
+                  simp only [Bool.and_eq_true] at hc
+                  obtain ⟨⟨hjj, hwd⟩, hto⟩ := hc
+                  simp only [Option.some.injEq] at h; subst h
+                  have sJ := joinCandTree_supported (Tb := rs.Δ) hs
+                  obtain ⟨_, e0, t0, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+                    sJ (fun v hv => hD v (by simp [Stmt.vars, hv])) hrj
+                  have hsl := loopEndT_supported sJ e0
+                  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToTree_parts hto
+                  refine ⟨hsl, e0, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
+                  exact .sub (weaker2Tree_sound hwj)
+                    (.loop hsrc (.sub (weaker2Tree_sound hjj) (t0 ξ hξ)
+                      (Or.inr (weaker2Tree_sound hwd))) h1 h2 h3 h4 h5 h6 h7)
+                    (Or.inl rfl)
+                · cases h
               · cases h
             · cases h
-          · cases h
       · cases h
     · cases h
   | withElem v i x s ih =>

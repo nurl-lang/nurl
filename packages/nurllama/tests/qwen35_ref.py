@@ -66,8 +66,23 @@ class Qwen35:
         self.K = [np.zeros((0, self.n_kv * self.hd), f32) for _ in range(self.n_layer)]
         self.V = [np.zeros((0, self.n_kv * self.hd), f32) for _ in range(self.n_layer)]
         cdim = 2 * self.nk * self.dk + self.nv * self.dv
+        self.cdim = cdim
         self.conv = [np.zeros((self.kconv - 1, cdim), f32) for _ in range(self.n_layer)]
         self.S = [np.zeros((self.nv, self.dk, self.dv), f32) for _ in range(self.n_layer)]
+
+    # Newer converters fuse attn_qkv|attn_gate (attn_qkv_gate) and
+    # ssm_beta|ssm_alpha (ssm_beta_alpha) by rows: split them where a layer
+    # reads them (a lazy tensor map is read-only, and a split stored up
+    # front would load every layer at once).
+    def lin_w(self, L, name):
+        t = self.t
+        nm = 'blk.%d.%s.weight' % (L, name)
+        if nm in t: return t[nm]
+        if name in ('attn_qkv', 'attn_gate'):
+            qg = t['blk.%d.attn_qkv_gate.weight' % L]
+            return qg[:self.cdim] if name == 'attn_qkv' else qg[self.cdim:]
+        ba = t['blk.%d.ssm_beta_alpha.weight' % L]
+        return ba[:self.nv] if name == 'ssm_beta' else ba[self.nv:]
 
     def full(self, L):
         return (L + 1) % self.interval == 0
@@ -113,7 +128,7 @@ class Qwen35:
 
     def deltanet(self, L, xn):
         t, nk, nv, dk, dv = self.t, self.nk, self.nv, self.dk, self.dv
-        qkv = (t['blk.%d.attn_qkv.weight' % L] @ xn).astype(np.float32)
+        qkv = (self.lin_w(L, 'attn_qkv') @ xn).astype(np.float32)
         # causal depthwise conv over [the last kconv-1 inputs, this one]
         w = t['blk.%d.ssm_conv1d.weight' % L]          # (channels, kconv)
         hist = np.vstack([self.conv[L], qkv[None, :]])  # (kconv, channels)
@@ -127,13 +142,13 @@ class Qwen35:
         l2 = lambda a: a / np.sqrt((a * a).sum(-1, keepdims=True) + np.float32(1e-6))
         q = l2(q) / np.sqrt(np.float32(dk))
         k = l2(k)
-        b = (t['blk.%d.ssm_beta.weight' % L] @ xn).astype(np.float32)
-        a = (t['blk.%d.ssm_alpha.weight' % L] @ xn).astype(np.float32)
+        b = (self.lin_w(L, 'ssm_beta') @ xn).astype(np.float32)
+        a = (self.lin_w(L, 'ssm_alpha') @ xn).astype(np.float32)
         beta = 1.0 / (1.0 + np.exp(-b))
         sp = a + t['blk.%d.ssm_dt.bias' % L]
         sp = np.where(sp > 20, sp, np.log1p(np.exp(np.minimum(sp, 20))))
         g = t['blk.%d.ssm_a' % L] * sp
-        z = (t['blk.%d.attn_gate.weight' % L] @ xn).astype(np.float32).reshape(nv, dv)
+        z = (self.lin_w(L, 'attn_gate') @ xn).astype(np.float32).reshape(nv, dv)
         o = np.zeros((nv, dv), np.float32)
         S = self.S[L]
         for h in range(nv):

@@ -49,6 +49,10 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/option.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/char.nu`
+$ `stdlib/ext/json.nu`
 $ `deps/gguf/src/gguf.nu`
 
 : i CHAT_PLAIN 0
@@ -62,28 +66,52 @@ $ `deps/gguf/src/gguf.nu`
 : i CHAT_GLM5 8
 : i CHAT_GLM53 9
 
+: i TOOLS_JSON 1
+: i TOOLS_XML 2
+
+// ChatOpts.force for tool_choice `required`: no function can be named it
+// (OpenAI's names are [A-Za-z0-9_-]), so a function called `required`
+// stays a function.
+@ chat_force_any → s { ^ `*` }
+
+// One function call of an assistant turn (OpenAI's tool_calls[k]):
+// `args` is the text of a JSON object.
+: ToolCall {
+    String id
+    String name
+    String args
+}
+
 : ChatMsg {
     String role
     String content
     b has_reasoning
     String reasoning
+    ( Vec ToolCall ) calls  // an assistant turn's function calls
 }
 
 @ chat_msg s role s content → ChatMsg {
-    ^ @ ChatMsg { ( string_from role ) ( string_from content ) F ( string_new ) }
+    ^ @ ChatMsg { ( string_from role ) ( string_from content ) F ( string_new ) ( vec_new [ToolCall] ) }
 }
 
 // An assistant message with its reasoning given apart from its text.
 @ chat_msg_r s role s content s reasoning → ChatMsg {
-    ^ @ ChatMsg { ( string_from role ) ( string_from content ) T ( string_from reasoning ) }
+    ^ @ ChatMsg { ( string_from role ) ( string_from content ) T ( string_from reasoning ) ( vec_new [ToolCall] ) }
 }
 
+// The template's switches, and the functions the model may call:
+// `tools` the request's tool list (an array of {type, function}), `tfmt`
+// how the model writes a call (TOOLS_*), `force` OpenAI's tool_choice
+// beyond auto — chat_force_any (`required`), or the one function's name.
 : ChatOpts {
     String effort
     i thinking
+    Json tools
+    i tfmt
+    String force
 }
 
-@ chat_opts_none → ChatOpts { ^ @ ChatOpts { ( string_new ) -1 } }
+@ chat_opts_none → ChatOpts { ^ @ ChatOpts { ( string_new ) -1 ( json_arr_new ) TOOLS_JSON ( string_new ) } }
 
 // Pick the style from the model's own chat template (substring match on
 // the marker tokens each dialect must contain), falling back to PLAIN
@@ -108,6 +136,23 @@ $ `deps/gguf/src/gguf.nu`
         ? >= ( nurl_str_find tpl `<role>HUMAN</role>` ) 0 { ^ CHAT_BAILING } {}
     } {}
     ^ CHAT_PLAIN
+}
+
+// How the model's template writes function calls (OpenAI `tools`):
+//   TOOLS_XML   Qwen3.5 / 3.8 / Qwen3-Coder: <tool_call>\n<function=NAME>\n
+//               <parameter=KEY>\nVALUE\n</parameter>\n…</function>\n</tool_call>,
+//               the tools listed first in the system turn
+//   TOOLS_JSON  Hermes / Qwen2.5 / Qwen3: <tool_call>\n{"name": …,
+//               "arguments": {…}}\n</tool_call>, after the system prompt —
+//               and the form every other template is given, a convention
+//               instruction-tuned models follow
+// A tool's result goes back as <tool_response>\n…\n</tool_response> in a
+// user turn, in both.
+
+@ chat_tool_fmt_of Gguf g → i {
+    : s tpl ( gguf_kv_str_or g `tokenizer.chat_template` `` )
+    ? >= ( nurl_str_find tpl `<function=` ) 0 { ^ TOOLS_XML } {}
+    ^ TOOLS_JSON
 }
 
 @ __chat_role ChatMsg m → s { ^ ( string_data . m role ) }
@@ -463,6 +508,461 @@ $ `deps/gguf/src/gguf.nu`
     ^ out
 }
 
+// ── function calls (OpenAI tools) ────────────────────────────────────
+//
+// Every template gets them the same way: the messages are lowered to plain
+// system / user / assistant turns first — the tool list into the system
+// turn, an assistant turn's calls into its text, a run of tool results into
+// one user turn of <tool_response> blocks — and the dialect renders those.
+// For ChatML this is the model's own template to the byte (Qwen3.8's
+// `tool | tojson`, its call and response layout); for another dialect it is
+// the Hermes convention, which instruction-tuned models follow.
+
+// Python's json.dumps (the templates' `tojson`): `, ` and `: ` between
+// items, keys in their given order, non-ASCII as itself.
+@ __chat_pyjson Json j inout String out → v {
+    ? ( json_is_obj j ) {
+        ( string_push_char out 123 )
+        : ( Vec String ) ks ( json_obj_keys j )
+        : ~ i k 0
+        ~ < k ( vec_len [String] ks ) {
+            ? > k 0 { ( string_push_str out `, ` ) } {}
+            : String key ( string_clone ( vec_at [String] ks k ) )
+            : String kt ( json_stringify ( json_str_lit ( string_data key ) ) )
+            ( string_push_str out ( string_data kt ) )
+            ( string_push_str out `: ` )
+            ?? ( json_obj_get j ( string_data key ) ) { T v → { ( __chat_pyjson v out ) } F → { ( string_push_str out `null` ) } }
+            = k + k 1
+        }
+        ( string_push_char out 125 )
+        ^
+    } {}
+    ? ( json_is_arr j ) {
+        ( string_push_char out 91 )
+        : ~ i k 0
+        ~ < k ( json_arr_len j ) {
+            ? > k 0 { ( string_push_str out `, ` ) } {}
+            ?? ( json_arr_get j k ) { T v → { ( __chat_pyjson v out ) } F → {} }
+            = k + k 1
+        }
+        ( string_push_char out 93 )
+        ^
+    } {}
+    : String t ( json_stringify j )
+    ( string_push_str out ( string_data t ) )
+}
+
+// The tool list as the system turn gives it.
+@ __chat_tools_prelude ChatOpts o → String {
+    : ~ String out ( string_new )
+    : b xml == . o tfmt TOOLS_XML
+    ? xml {
+        ( string_push_str out `# Tools\n\nYou have access to the following functions:\n\n<tools>` )
+    } {
+        ( string_push_str out `# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>` )
+    }
+    : ~ i k 0
+    ~ < k ( json_arr_len . o tools ) {
+        ?? ( json_arr_get . o tools k ) {
+            T t → {
+                ( string_push_char out 10 )
+                ( __chat_pyjson t out )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ( string_push_str out `\n</tools>` )
+    ? xml {
+        ( string_push_str out `\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>` )
+    } {
+        ( string_push_str out `\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{"name": <function-name>, "arguments": <args-json-object>}\n</tool_call>` )
+    }
+    // tool_choice beyond auto: said, and (chat_tool_prefill) begun
+    ? > ( string_len . o force ) 0 {
+        ? ( nurl_str_eq ( string_data . o force ) ( chat_force_any ) ) {
+            ( string_push_str out `\n\nYou MUST call at least one of these functions.` )
+        } {
+            ( string_push_str out `\n\nYou MUST call the function ` )
+            ( string_push_str out ( string_data . o force ) )
+            ( string_push_str out `.` )
+        }
+    } {}
+    ^ out
+}
+
+// An assistant turn's calls, as its text continues with them.
+@ __chat_calls_text ChatMsg m b xml → String {
+    : ~ String out ( string_new )
+    : b said > ( string_len ( string_trim . m content ) ) 0
+    : ~ i k 0
+    ~ < k ( vec_len [ToolCall] . m calls ) {
+        : ToolCall tc ( vec_at [ToolCall] . m calls k )
+        : ~ Json args ( json_obj_new )
+        : ~ b parsed F
+        ?? ( json_parse ( string_data . tc args ) ) { T a → { = args a = parsed T } F _ → {} }
+        ? xml {
+            ? == k 0 { ? said { ( string_push_str out `\n\n` ) } {} } { ( string_push_char out 10 ) }
+            ( string_push_str out `<tool_call>\n<function=` )
+            ( string_push_str out ( string_data . tc name ) )
+            ( string_push_str out `>\n` )
+            ? ( json_is_obj args ) {
+                : ( Vec String ) ks ( json_obj_keys args )
+                : ~ i p 0
+                ~ < p ( vec_len [String] ks ) {
+                    : String key ( string_clone ( vec_at [String] ks p ) )
+                    ( string_push_str out `<parameter=` )
+                    ( string_push_str out ( string_data key ) )
+                    ( string_push_str out `>\n` )
+                    ?? ( json_obj_get args ( string_data key ) ) {
+                        T v → { ? ( json_is_str v ) { ( string_push_str out ( json_str_data v ) ) } { ( __chat_pyjson v out ) } }
+                        F → {}
+                    }
+                    ( string_push_str out `\n</parameter>\n` )
+                    = p + p 1
+                }
+            } {}
+            ( string_push_str out `</function>\n</tool_call>` )
+        } {
+            ? | > k 0 said { ( string_push_char out 10 ) } {}
+            ( string_push_str out `<tool_call>\n{"name": ` )
+            ( __chat_pyjson ( json_str_lit ( string_data . tc name ) ) out )
+            ( string_push_str out `, "arguments": ` )
+            ? parsed { ( __chat_pyjson args out ) } { ( string_push_str out ( string_data . tc args ) ) }
+            ( string_push_str out `}\n</tool_call>` )
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+@ __chat_copy ChatMsg m → ChatMsg {
+    ^ @ ChatMsg { ( string_clone . m role ) ( string_clone . m content ) . m has_reasoning ( string_clone . m reasoning ) ( vec_new [ToolCall] ) }
+}
+
+// Whether the messages need lowering: tools offered, a tool result, or an
+// assistant turn with calls.
+@ __chat_has_tools ( Vec ChatMsg ) msgs ChatOpts o → b {
+    ? > ( json_arr_len . o tools ) 0 { ^ T } {}
+    : ~ i k 0
+    ~ < k ( vec_len [ChatMsg] msgs ) {
+        ?? ( vec_get [ChatMsg] msgs k ) {
+            T m → { ? | ( __chat_is m `tool` ) > ( vec_len [ToolCall] . m calls ) 0 { ^ T } {} }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
+@ __chat_lower ( Vec ChatMsg ) msgs ChatOpts o → ( Vec ChatMsg ) {
+    : b xml == . o tfmt TOOLS_XML
+    : i n ( vec_len [ChatMsg] msgs )
+    : ~ ( Vec ChatMsg ) out ( vec_new [ChatMsg] )
+    : ~ i k 0
+    ? > ( json_arr_len . o tools ) 0 {
+        // the leading system turns, one system turn with the tools
+        : ~ String sys ( string_new )
+        : ~ b more T
+        ~ & more < k n {
+            ?? ( vec_get [ChatMsg] msgs k ) {
+                T m → {
+                    ? ( __chat_is m `system` ) {
+                        : String t ( string_trim . m content )
+                        ? > ( string_len t ) 0 {
+                            ? > ( string_len sys ) 0 { ( string_push_char sys 10 ) } {}
+                            ( string_push_str sys ( string_data t ) )
+                        } {}
+                        = k + k 1
+                    } { = more F }
+                }
+                F → { = more F }
+            }
+        }
+        : String pre ( __chat_tools_prelude o )
+        : ~ String st ( string_new )
+        ? xml {
+            ( string_push_str st ( string_data pre ) )
+            ? > ( string_len sys ) 0 { ( string_push_str st `\n\n` ) ( string_push_str st ( string_data sys ) ) } {}
+        } {
+            ? > ( string_len sys ) 0 { ( string_push_str st ( string_data sys ) ) ( string_push_str st `\n\n` ) } {}
+            ( string_push_str st ( string_data pre ) )
+        }
+        ( vec_push [ChatMsg] out ( chat_msg `system` ( string_data st ) ) )
+    } {}
+    ~ < k n {
+        ?? ( vec_get [ChatMsg] msgs k ) {
+            T m → {
+                ? ( __chat_is m `tool` ) {
+                    // a run of results: one user turn
+                    : ~ String u ( string_new )
+                    : ~ b run T
+                    ~ & run < k n {
+                        ?? ( vec_get [ChatMsg] msgs k ) {
+                            T r → {
+                                ? ( __chat_is r `tool` ) {
+                                    ? > ( string_len u ) 0 { ( string_push_char u 10 ) } {}
+                                    ( string_push_str u `<tool_response>\n` )
+                                    ( string_push_str u ( string_data ( string_trim . r content ) ) )
+                                    ( string_push_str u `\n</tool_response>` )
+                                    = k + k 1
+                                } { = run F }
+                            }
+                            F → { = run F }
+                        }
+                    }
+                    ( vec_push [ChatMsg] out ( chat_msg `user` ( string_data u ) ) )
+                } {
+                    : ~ ChatMsg c ( __chat_copy m )
+                    ? > ( vec_len [ToolCall] . m calls ) 0 {
+                        : String tail ( __chat_calls_text m xml )
+                        ( string_push_str . c content ( string_data tail ) )
+                    } {}
+                    ( vec_push [ChatMsg] out c )
+                    = k + k 1
+                }
+            }
+            F → { = k + k 1 }
+        }
+    }
+    ^ out
+}
+
+// What the generation prompt is continued with so the reply is a call —
+// tool_choice `required` or one function — "" otherwise, and when the
+// prompt leaves the model reasoning (a call must not cut its thinking
+// short). The reply's text then starts after it: a parser of the reply
+// reads it with this in front (chat_parse_tools).
+@ chat_tool_prefill ChatOpts o String prompt → String {
+    : ~ String out ( string_new )
+    ? == 0 ( string_len . o force ) { ^ out } {}
+    ? ( string_ends_with ( string_trim_end prompt ) `<think>` ) { ^ out } {}
+    ( string_push_str out `<tool_call>\n` )
+    ? ( nurl_str_eq ( string_data . o force ) ( chat_force_any ) ) { ^ out } {}
+    ? == . o tfmt TOOLS_XML {
+        ( string_push_str out `<function=` )
+        ( string_push_str out ( string_data . o force ) )
+        ( string_push_str out `>\n` )
+    } {
+        ( string_push_str out `{"name": ` )
+        ( __chat_pyjson ( json_str_lit ( string_data . o force ) ) out )
+        ( string_push_str out `, "arguments": ` )
+    }
+    ^ out
+}
+
+// A reply's text split into its answer and its function calls: `content`
+// is the text before the first <tool_call> (trailing white space dropped),
+// `calls` the calls in order, each one's arguments a JSON object's text.
+// A parameter of the XML form is a string when the tool's schema says
+// string, else the JSON it reads as (a number, an object, …), else its text.
+// A block that is neither form stays in the content: nothing is lost.
+: ToolParse {
+    String content
+    ( Vec ToolCall ) calls
+}
+
+// The JSON-schema type of `fname`'s parameter `pname` in `tools` ("" when
+// the schema does not say).
+@ __chat_param_type Json tools s fname s pname → String {
+    : ~ i k 0
+    ~ < k ( json_arr_len tools ) {
+        ?? ( json_arr_get tools k ) {
+            T t → {
+                : Json f ?? ( json_obj_get t `function` ) { T x → x F → t }
+                ?? ( json_obj_get f `name` ) {
+                    T nv → {
+                        ? & ( json_is_str nv ) != 0 ( nurl_str_eq ( json_str_data nv ) fname ) {
+                            ?? ( json_obj_get f `parameters` ) {
+                                T ps → {
+                                    ?? ( json_obj_get ps `properties` ) {
+                                        T pr → {
+                                            ?? ( json_obj_get pr pname ) {
+                                                T pd → {
+                                                    ?? ( json_obj_get pd `type` ) {
+                                                        T ty → { ? ( json_is_str ty ) { ^ ( string_from ( json_str_data ty ) ) } {} }
+                                                        F → {}
+                                                    }
+                                                }
+                                                F → {}
+                                            }
+                                        }
+                                        F → {}
+                                    }
+                                }
+                                F → {}
+                            }
+                        } {}
+                    }
+                    F → {}
+                }
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
+// One <tool_call> block's inside as a call; F when it is neither form.
+@ __chat_parse_call String blk Json tools → ?ToolCall {
+    : String b ( string_trim blk )
+    : s bs ( string_data b )
+    // (the XML form starts with its tag: a JSON call whose argument holds
+    // `<function=` text is still JSON)
+    : i fa ? != 0 ( nurl_str_starts bs `<function=` ) 0 -1
+    ? >= fa 0 {
+        : i fe ( nurl_str_find_from bs + fa 10 `>` )
+        ? < fe 0 { ^ @ ?ToolCall { F } } {}
+        : String name ( string_trim ( string_substr b + fa 10 - fe + fa 10 ) )
+        : Json args ( json_obj_new )
+        : ~ i at + fe 1
+        : ~ b more T
+        ~ more {
+            : i pa ( nurl_str_find_from bs at `<parameter=` )
+            ? < pa 0 { = more F } {
+                : i pe ( nurl_str_find_from bs + pa 11 `>` )
+                ? < pe 0 { = more F } {
+                    : String key ( string_trim ( string_substr b + pa 11 - pe + pa 11 ) )
+                    : ~ i vs + pe 1
+                    : ~ i ve ( nurl_str_find_from bs vs `</parameter>` )
+                    // (a last parameter the reply never closed runs to </function>)
+                    ? < ve 0 { = ve ( nurl_str_find_from bs vs `</function>` ) } {}
+                    ? < ve 0 { = ve ( string_len b ) } {}
+                    // the template's one newline after the tag and before the close
+                    ? & < vs ve == ( string_get b vs ) 10 { = vs + vs 1 } {}
+                    : ~ i vend ve
+                    ? & > vend vs == ( string_get b - vend 1 ) 10 { = vend - vend 1 } {}
+                    : String raw ( string_substr b vs - vend vs )
+                    : String ty ( __chat_param_type tools ( string_data name ) ( string_data key ) )
+                    : ~ b done F
+                    ? ( nurl_str_eq ( string_data ty ) `string` ) {} {
+                        ?? ( json_parse ( string_data raw ) ) {
+                            T v → {
+                                : b _1 ( json_obj_set args ( string_data key ) v )
+                                = done T
+                            }
+                            F _ → {}
+                        }
+                    }
+                    ? done {} { : b _2 ( json_obj_set args ( string_data key ) ( json_str_lit ( string_data raw ) ) ) }
+                    = at + ve 1
+                }
+            }
+        }
+        ? == 0 ( string_len name ) { ^ @ ?ToolCall { F } } {}
+        ^ @ ?ToolCall { T @ ToolCall { ( string_new ) name ( json_stringify args ) } }
+    } {}
+    ?? ( json_parse bs ) {
+        T o → {
+            ? ( json_is_obj o ) {} { ^ @ ?ToolCall { F } }
+            : ~ String name ( string_new )
+            ?? ( json_obj_get o `name` ) { T nv → { ? ( json_is_str nv ) { = name ( string_from ( json_str_data nv ) ) } {} } F → {} }
+            ? == 0 ( string_len name ) { ^ @ ?ToolCall { F } } {}
+            // the arguments: an object (or a string holding one); none,
+            // null or blank is {} — anything else is not a call
+            : ~ String args ( string_from `{}` )
+            : ~ ? Json av ( json_obj_get o `arguments` )
+            ? ( opt_is_some [Json] av ) {} { = av ( json_obj_get o `parameters` ) }
+            ?? av {
+                T a → {
+                    ? ( json_is_obj a ) { = args ( json_stringify a ) } {
+                        ? ( json_is_str a ) {
+                            : String at ( string_trim ( string_from ( json_str_data a ) ) )
+                            ? > ( string_len at ) 0 {
+                                ?? ( json_parse ( string_data at ) ) {
+                                    T ao → { ? ( json_is_obj ao ) { = args ( json_stringify ao ) } { ^ @ ?ToolCall { F } } }
+                                    F _ → { ^ @ ?ToolCall { F } }
+                                }
+                            } {}
+                        } { ? ( json_is_null a ) {} { ^ @ ?ToolCall { F } } }
+                    }
+                }
+                F → {}
+            }
+            ^ @ ?ToolCall { T @ ToolCall { ( string_new ) name args } }
+        }
+        F _ → {}
+    }
+    ^ @ ?ToolCall { F }
+}
+
+// Where the JSON object starting at `from` (a `{`) ends — the index past
+// its closing brace — reading strings so a brace or a `</tool_call>` inside
+// one does not count; -1 when it does not close.
+@ __chat_json_end ( Slice u ) v i from → i {
+    : i n ( slice_len [u] v )
+    : ~ i depth 0
+    : ~ b instr F
+    : ~ b esc F
+    : ~ i k from
+    ~ < k n {
+        : i c ( slice_byte v k )
+        ? instr {
+            ? esc { = esc F } { ? == c 92 { = esc T } { ? == c 34 { = instr F } {} } }
+        } {
+            ? == c 34 { = instr T } {}
+            ? | == c 123 == c 91 { = depth + depth 1 } {}
+            ? | == c 125 == c 93 {
+                = depth - depth 1
+                ? == depth 0 { ^ + k 1 } {}
+            } {}
+        }
+        = k + k 1
+    }
+    ^ -1
+}
+
+@ chat_parse_tools String text Json tools → ToolParse {
+    : s ts ( string_data text )
+    : ~ ToolParse r @ ToolParse { ( string_new ) ( vec_new [ToolCall] ) }
+    : i first ( nurl_str_find ts `<tool_call>` )
+    ? < first 0 {
+        = . r content ( string_clone text )
+        ^ r
+    } {}
+    : ~ String content ( string_trim_end ( string_substr text 0 first ) )
+    : ~ i at first
+    : i n ( string_len text )
+    : ( Slice u ) tv ( slice_of_str ts )
+    ~ & >= at 0 < at n {
+        : i bs + at 11
+        // a JSON call's close is searched past its object (an argument may
+        // quote `</tool_call>`)
+        : ~ i from bs
+        ~ & < from n != 0 ( is_space ( slice_byte tv from ) ) { = from + from 1 }
+        ? & < from n == ( slice_byte tv from ) 123 {
+            : i je ( __chat_json_end tv from )
+            ? >= je 0 { = from je } {}
+        } {}
+        : ~ i be ( nurl_str_find_from ts from `</tool_call>` )
+        : ~ i next -1
+        ? < be 0 { = be n } { = next + be 12 }
+        : String blk ( string_substr text bs - be bs )
+        ?? ( __chat_parse_call blk tools ) {
+            T tc → { ( vec_push [ToolCall] . r calls tc ) }
+            F → {
+                ? > ( string_len content ) 0 { ( string_push_str content `\n\n` ) } {}
+                : i stop ? < next 0 n next
+                ( string_push_str content ( string_data ( string_substr text at - stop at ) ) )
+            }
+        }
+        ? < next 0 { = at -1 } {
+            // white space between calls; any other text after a call joins the content
+            : i nx ( nurl_str_find_from ts next `<tool_call>` )
+            : i upto ? < nx 0 n nx
+            : String gap ( string_trim ( string_substr text next - upto next ) )
+            ? > ( string_len gap ) 0 {
+                ? > ( string_len content ) 0 { ( string_push_str content `\n\n` ) } {}
+                ( string_push_str content ( string_data gap ) )
+            } {}
+            = at nx
+        }
+    }
+    = . r content content
+    ^ r
+}
+
 @ chat_render i style ( Vec ChatMsg ) msgs → String {
     ^ ( chat_render_opts style msgs ( chat_opts_none ) )
 }
@@ -470,9 +970,23 @@ $ `deps/gguf/src/gguf.nu`
 // The same, with the template's switches (see ChatOpts); a style without
 // such a switch ignores it, as its template does.
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
+    ? ( __chat_has_tools msgs o ) {
+        : ( Vec ChatMsg ) low ( __chat_lower msgs o )
+        : ChatOpts plain @ ChatOpts { ( string_clone . o effort ) . o thinking ( json_arr_new ) . o tfmt ( string_new ) }
+        ^ ( chat_render_opts style low plain )
+    } {}
     ? == style CHAT_LLAMA3 { ^ ( __chat_llama3 msgs ) } {}
     ? == style CHAT_CHATML { ^ ( __chat_chatml msgs F ) } {}
-    ? == style CHAT_CHATML_NT { ^ ( __chat_chatml msgs T ) } {}
+    // Qwen3.5 / 3.8 with enable_thinking: the generation prompt opens the
+    // <think> block the model then reasons in
+    ? == style CHAT_CHATML_NT {
+        ? == . o thinking 1 {
+            : String out ( __chat_chatml msgs F )
+            ( string_push_str out `<think>\n` )
+            ^ out
+        } {}
+        ^ ( __chat_chatml msgs T )
+    } {}
     ? == style CHAT_LLAMA2 { ^ ( __chat_llama2 msgs ) } {}
     ? == style CHAT_GEMMA { ^ ( __chat_gemma msgs ) } {}
     ? == style CHAT_PHI3 { ^ ( __chat_phi3 msgs ) } {}
@@ -480,6 +994,30 @@ $ `deps/gguf/src/gguf.nu`
     ? == style CHAT_GLM5 { ^ ( __chat_glm msgs F o ) } {}
     ? == style CHAT_GLM53 { ^ ( __chat_glm msgs T o ) } {}
     ^ ( __chat_plain msgs )
+}
+
+// Where a rendered prompt's generation prompt begins — the start of the
+// last assistant turn marker — so everything before it is history that the
+// next turn's prompt repeats token for token (the marker opens with a
+// special token, so the history's tokens do not merge into it). -1 for a
+// style without one.
+@ chat_history_end i style String prompt → i {
+    : ~ s mk ``
+    ? | == style CHAT_CHATML == style CHAT_CHATML_NT { = mk `<|im_start|>assistant` } {}
+    ? == style CHAT_LLAMA3 { = mk `<|start_header_id|>assistant` } {}
+    ? == style CHAT_GEMMA { = mk `<start_of_turn>model` } {}
+    ? | | == style CHAT_PHI3 == style CHAT_GLM5 == style CHAT_GLM53 { = mk `<|assistant|>` } {}
+    ? == style CHAT_BAILING { = mk `<role>ASSISTANT</role>` } {}
+    ? == 0 ( nurl_str_len mk ) { ^ -1 } {}
+    : ~ i last -1
+    : ~ i from 0
+    : s ps ( string_data prompt )
+    : ~ b more T
+    ~ more {
+        : i at ( nurl_str_find_from ps from mk )
+        ? < at 0 { = more F } { = last at = from + at 1 }
+    }
+    ^ last
 }
 
 // Some chat models emit their turn terminator as ordinary text rather

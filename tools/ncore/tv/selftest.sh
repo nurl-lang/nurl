@@ -36,6 +36,8 @@ lean_checks=0
 # on paths that may be memory-safe) gets a run that hands that slot's live
 # block on where its protection forbids it (`D.refutesKeep`).
 REF_DIR="$TMP/refute"; mkdir -p "$REF_DIR"
+# (the binary itself, for a run that must print no summary)
+NURL_CERT_BIN="$NURL_CERT"
 cat > "$TMP/nurl-cert-ref" <<WRAP
 #!/usr/bin/env bash
 if [ "\$1" = tv ]; then
@@ -985,8 +987,10 @@ rsbad() {  # rsbad <name> <awk program on drop__M's lines>
   esac
 }
 rsbad drop_glue_that_may_panic_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } print'
-rsbad drop_glue_handing_an_element_dropper_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) sub(/ptr null/, "ptr @__jdrop_M"); print'
-rsbad an_element_dropper_behind_a_comment_that_reads_null 'if ($0 ~ /call void @nurl_vec_drop\(/) { sub(/ptr null/, "ptr @__jdrop_M"); $0 = $0 " ; , ptr null, " } print'
+# (the element dropper a function that may panic: a Vec drop with a direct
+# element function is that function's call, read to the fixpoint)
+rsbad drop_glue_handing_an_element_dropper_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) sub(/ptr null/, "ptr @__nurl_fn.__rc_taken_panic__fp4"); print'
+rsbad an_element_dropper_behind_a_comment_that_reads_null 'if ($0 ~ /call void @nurl_vec_drop\(/) { sub(/ptr null/, "ptr @__nurl_fn.__rc_taken_panic__fp4"); $0 = $0 " ; , ptr null, " } print'
 # (the helper reaching the glue through the drop-if wrapper, the glue made to
 # panic: the wrapper is no exemption, review of github#2534)
 awk '/^define void @__nurl_fn.drop__M\(/{a=1} /^define linkonce_odr void @__nurl_rawdrop\.[0-9]+\(/{b=1} { if (a && $0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } if (b && $0 ~ /call void @__nurl_fn.drop__M\(/) { print "  call void @__dropif_M(i1 true, ptr %p)"; next } print } /^}/ { a = 0; b = 0 }' "$TMP/rs.ll" > "$TMP/rs_viadropif.ll"
@@ -1098,9 +1102,9 @@ esac
 # 2o. (AGORA-1109) a clone that cannot panic: `nurl_vec_clone` with no
 # element cloner allocates and copies, and an allocation that fails aborts
 # the process. `rw_get`'s guard, owned across the clone, needs no journal
-# entry there: no mismatch. (The function stays unsupported for the clone's
-# result, which no summary calls fresh.) The clone given an element cloner,
-# which may panic: caught
+# entry there: no mismatch (and the function validates: the clone helper's
+# result is proved fresh, 2p). The clone given an element cloner, which may
+# panic: caught
 "$NURLC" "$D/value_cloned_under_a_read_guard.nu" > "$TMP/rw.ll" || exit 1
 "$NURLC" --emit-core "$D/value_cloned_under_a_read_guard.nu" > "$TMP/rw.core" || exit 1
 RWJ=(--sums "$TMP/rw.core" --journal --core "$TMP/rw.core" --nurlc "$NURLC" --fn __nurl_fn.rw_get__Vec__u8)
@@ -1108,12 +1112,138 @@ case "$("$NURL_CERT" tv "$TMP/rw.ll" "${RWJ[@]}" | tail -1)" in
   *"mismatch 0"*) echo "ok: a_guard_owned_across_a_clone_that_cannot_panic not refuted" ;;
   *) echo "FAIL: a_guard_owned_across_a_clone_that_cannot_panic refuted"; fail=1 ;;
 esac
+vok __nurl_fn.rw_get__Vec__u8 "$TMP/rw.ll" "${RWJ[@]}" || { echo "FAIL: a guard owned across a clone that cannot panic does not validate"; fail=1; }
 awk '/^define linkonce_odr %Vec__u8 @__nurl_clone_Vec__u8\(/{m=1} { if (m && $0 ~ /call i8\* @nurl_vec_clone\(/) sub(/ptr null/, "ptr @__jdrop_Vec__u8"); print } m && /^}/ { m = 0 }' "$TMP/rw.ll" > "$TMP/rw_cloner.ll"
 cmp -s "$TMP/rw.ll" "$TMP/rw_cloner.ll" && { echo "FAIL: rw's edit did not apply"; fail=1; }
 case "$("$NURL_CERT" tv "$TMP/rw_cloner.ll" "${RWJ[@]}" | tail -1)" in
   *"mismatch "[1-9]*) echo "ok: a_guard_owned_across_a_clone_with_an_element_cloner caught" ;;
   *) echo "FAIL: a_guard_owned_across_a_clone_with_an_element_cloner not caught"; fail=1 ;;
 esac
+# 2p. (AGORA-1110) a clone helper's result is fresh when its body proves it:
+# each owning field of the value replaced, once, by a fresh clone, every
+# other field scalars only. `dup` returns such a clone: validated. The
+# helper made to keep a field shared, a field cloned through a function
+# whose result is not known fresh, or the value returned as it came (the
+# identity): no fresh value, refused
+"$NURLC" "$D/struct_of_owners_cloned_and_returned.nu" > "$TMP/cl.ll" || exit 1
+"$NURLC" --emit-core "$D/struct_of_owners_cloned_and_returned.nu" > "$TMP/cl.core" || exit 1
+vok __nurl_fn.dup "$TMP/cl.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup || { echo "FAIL: a struct of owners cloned and returned does not validate"; fail=1; }
+clbad() {  # clbad <name> <awk program on __nurl_clone_Pair2's lines>
+  awk '/^define linkonce_odr %Pair2 @__nurl_clone_Pair2\(/{m=1} { if (m) { '"$2"' } else print } m && /^}/ { m = 0 }' "$TMP/cl.ll" > "$TMP/cl_$1.ll"
+  cmp -s "$TMP/cl.ll" "$TMP/cl_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  if "$NURL_CERT" tv "$TMP/cl_$1.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+    echo "ok: $1 refused"
+  else echo "FAIL: $1 not refused"; fail=1; fi
+}
+clbad a_clone_that_keeps_an_owning_field_shared 'if ($0 ~ /%d[345] = /) next; if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %d2"; next } print'
+clbad a_clone_of_a_field_through_a_function_not_known_fresh 'if ($0 ~ /%d4 = call %String @__nurl_clone_String/) sub(/@__nurl_clone_String/, "@nurl_string_alias"); print'
+clbad an_identity_clone 'if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %v"; next } print'
+# A fresh clone made and not handed back: it leaks (the walk gives an unused
+# call result no slot). Refused
+clbad a_clone_that_leaks_an_extra_clone_of_a_field 'if ($0 ~ /^  ret %Pair2 /) print "  %dx = call %String @__nurl_clone_String(%String %d0)"; print'
+# A helper that hands the whole value to a clone proved fresh, and returns
+# that (`dup` made to call it): validated. Handed to the identity instead:
+# refused
+clvia() {  # clvia <out> <the callee of __nurl_clone_Pair2_via> [identity]
+  awk -v C="$2" -v I="${3:-}" '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
+      if (I != "") { print "define linkonce_odr %Pair2 " C "(%Pair2 %v) {"; print "entry:"; print "  ret %Pair2 %v"; print "}" }
+      print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"
+      print "  %d0 = call %Pair2 " C "(%Pair2 %v)"; print "  ret %Pair2 %d0"; print "}"; m = 1 }
+    if (m && $0 ~ /call %Pair2 @__nurl_clone_Pair2\(/) sub(/@__nurl_clone_Pair2\(/, "@__nurl_clone_Pair2_via(")
+    print; if (m && /^}/) m = 0 }' "$TMP/cl.ll" > "$1"
+}
+clvia "$TMP/cl_via.ll" @__nurl_clone_Pair2
+grep -q 'call %Pair2 @__nurl_clone_Pair2_via(' "$TMP/cl_via.ll" || { echo "FAIL: cl_via's edit did not apply"; fail=1; }
+vok __nurl_fn.dup "$TMP/cl_via.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup || { echo "FAIL: a clone handed on whole from a fresh clone does not validate"; fail=1; }
+clvia "$TMP/cl_via_id.ll" @__nurl_clone_Pair2_id identity
+if "$NURL_CERT" tv "$TMP/cl_via_id.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_handed_on_whole_from_the_identity refused"
+else echo "FAIL: a_clone_handed_on_whole_from_the_identity not refused"; fail=1; fi
+# A fresh result alone is no clone: the whole value handed to a function
+# that takes it as a `sink` and hands it back (`pass`), or lends it back
+# (`fwd`), whose summaries call their results fresh: refused
+for cv in pass fwd; do
+  clvia "$TMP/cl_via_$cv.ll" "@__nurl_fn.$cv"
+  grep -q "call %Pair2 @__nurl_fn.$cv(%Pair2 %v)" "$TMP/cl_via_$cv.ll" || { echo "FAIL: cl_via_$cv's edit did not apply"; fail=1; }
+  if "$NURL_CERT" tv "$TMP/cl_via_$cv.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+    echo "ok: a_clone_handed_on_whole_from_$cv refused"
+  else echo "FAIL: a_clone_handed_on_whole_from_$cv not refused"; fail=1; fi
+done
+# ... or cloned whole twice, only the second handed back: the first leaks
+awk '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
+      print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"
+      print "  %d0 = call %Pair2 @__nurl_clone_Pair2(%Pair2 %v)"; print "  %d1 = call %Pair2 @__nurl_clone_Pair2(%Pair2 %v)"
+      print "  ret %Pair2 %d1"; print "}"; m = 1 }
+    if (m && $0 ~ /call %Pair2 @__nurl_clone_Pair2\(/ && $0 !~ /%d[01] = /) sub(/@__nurl_clone_Pair2\(/, "@__nurl_clone_Pair2_via(")
+    print; if (m && /^}/) m = 0 }' "$TMP/cl.ll" > "$TMP/cl_via_twice.ll"
+grep -q 'call %Pair2 @__nurl_clone_Pair2_via(' "$TMP/cl_via_twice.ll" || { echo "FAIL: cl_via_twice's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/cl_via_twice.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_handed_on_whole_cloned_twice refused"
+else echo "FAIL: a_clone_handed_on_whole_cloned_twice not refused"; fail=1; fi
+# ... or handed at argument 1 as well, to one that takes that argument as a
+# `sink` and hands it back (`pass2`): argument 0's mode is not the call's
+awk '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
+      print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"
+      print "  %d0 = call %Pair2 @__nurl_fn.pass2(%Pair2 %v, %Pair2 %v)"; print "  ret %Pair2 %d0"; print "}"; m = 1 }
+    if (m && $0 ~ /call %Pair2 @__nurl_clone_Pair2\(/) sub(/@__nurl_clone_Pair2\(/, "@__nurl_clone_Pair2_via(")
+    print; if (m && /^}/) m = 0 }' "$TMP/cl.ll" > "$TMP/cl_via_pass2.ll"
+grep -q 'call %Pair2 @__nurl_clone_Pair2_via(' "$TMP/cl_via_pass2.ll" || { echo "FAIL: cl_via_pass2's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/cl_via_pass2.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_handed_on_whole_at_a_second_argument_taken_as_a_sink refused"
+else echo "FAIL: a_clone_handed_on_whole_at_a_second_argument_taken_as_a_sink not refused"; fail=1; fi
+# ... or to one that lends it back on some calls (`maybe`, `retdyn=1`)
+awk '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
+      print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"
+      print "  %d0 = call %Pair2 @__nurl_fn.maybe(%Pair2 %v, i64 1)"; print "  ret %Pair2 %d0"; print "}"; m = 1 }
+    if (m && $0 ~ /call %Pair2 @__nurl_clone_Pair2\(/) sub(/@__nurl_clone_Pair2\(/, "@__nurl_clone_Pair2_via(")
+    print; if (m && /^}/) m = 0 }' "$TMP/cl.ll" > "$TMP/cl_via_maybe.ll"
+grep -q 'call %Pair2 @__nurl_clone_Pair2_via(' "$TMP/cl_via_maybe.ll" || { echo "FAIL: cl_via_maybe's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/cl_via_maybe.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_handed_on_whole_from_maybe refused"
+else echo "FAIL: a_clone_handed_on_whole_from_maybe not refused"; fail=1; fi
+# A Vec of Strings: the buffer cloned by `nurl_vec_clone`, each String by
+# the element cloner, both bodies read: validated. No element cloner (the
+# Strings shared), or a cloner that stores the element back uncloned:
+# refused
+"$NURLC" "$D/vec_of_strings_cloned_and_returned.nu" > "$TMP/vs.ll" || exit 1
+"$NURLC" --emit-core "$D/vec_of_strings_cloned_and_returned.nu" > "$TMP/vs.core" || exit 1
+vok __nurl_fn.dup "$TMP/vs.ll" --sums "$TMP/vs.core" --fn __nurl_fn.dup || { echo "FAIL: a Vec of Strings cloned and returned does not validate"; fail=1; }
+vsbad() {  # vsbad <name> <sed program>
+  sed "$2" "$TMP/vs.ll" > "$TMP/vs_$1.ll"
+  cmp -s "$TMP/vs.ll" "$TMP/vs_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  if "$NURL_CERT" tv "$TMP/vs_$1.ll" --sums "$TMP/vs.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+    echo "ok: $1 refused"
+  else echo "FAIL: $1 not refused"; fail=1; fi
+}
+vsbad a_vec_of_strings_cloned_with_no_element_cloner 's/@nurl_vec_clone(i8\* \(%[a-z0-9]*\), ptr @__nurl_cloneptr_String,/@nurl_vec_clone(i8* \1, ptr null,/'
+vsbad an_element_cloner_that_stores_the_element_back 's/^  store %String %c, %String\* %t$/  store %String %v, %String* %t/'
+# The size naming another element type than the core IR's for the Vec (an
+# i64's), with no element cloner: the runtime would copy the String
+# handles uncloned. Refused
+vsbad a_vec_of_strings_cloned_as_one_of_i64 '/^define linkonce_odr %Vec__String @__nurl_clone_Vec__String(/,/^}/{s/getelementptr %String, %String\* null/getelementptr i64, i64* null/;s/ptrtoint %String\* /ptrtoint i64* /;s/ptr @__nurl_cloneptr_String,/ptr null,/}'
+# (all three edits made, in the clone helper: the size retyped, and no cloner)
+awk '/^define linkonce_odr %Vec__String @__nurl_clone_Vec__String\(/,/^}/' "$TMP/vs_a_vec_of_strings_cloned_as_one_of_i64.ll" > "$TMP/vs_i64_body.ll"
+for want in 'getelementptr i64, i64\* null, i32 1' 'ptrtoint i64\* %[a-z0-9]* to i64' '@nurl_vec_clone(i8\* %[a-z0-9]*, ptr null, i64 %'; do
+  grep -q "$want" "$TMP/vs_i64_body.ll" || { echo "FAIL: a_vec_of_strings_cloned_as_one_of_i64: the edit '$want' did not apply"; fail=1; }
+done
+# A field of a vector type, which holds no pointer, left as it came beside
+# an owner cloned: the parser keeps its type without spaces (`<4xi64>`), and
+# the proof reads it so. The clone-if wrapper returning the clone: validated
+"$NURLC" "$D/struct_with_a_vector_field_cloned_and_returned.nu" > "$TMP/clw.ll" || exit 1
+"$NURLC" --emit-core "$D/struct_with_a_vector_field_cloned_and_returned.nu" > "$TMP/clw.core" || exit 1
+grep -q '^%Wide2 = type { <4 x i64>,' "$TMP/clw.ll" || { echo "FAIL: Wide2's vector field is not a <4 x i64>"; fail=1; }
+vok __nurl_cloneif_Wide2 "$TMP/clw.ll" --sums "$TMP/clw.core" --fn __nurl_cloneif_Wide2 || { echo "FAIL: a struct with a vector field cloned and returned does not validate"; fail=1; }
+# The field made a vector of pointers, left shared by the clone: refused
+sed 's/^%Wide2 = type { <4 x i64>,/%Wide2 = type { <4 x ptr>,/' "$TMP/clw.ll" > "$TMP/clw_ptr.ll"
+cmp -s "$TMP/clw.ll" "$TMP/clw_ptr.ll" && { echo "FAIL: clw's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/clw_ptr.ll" --sums "$TMP/clw.core" --fn __nurl_cloneif_Wide2 -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_that_keeps_a_vector_of_pointers_shared refused"
+else echo "FAIL: a_clone_that_keeps_a_vector_of_pointers_shared not refused"; fail=1; fi
+# The LLVM read a line at a time (AGORA-1110): a read that fails (a
+# directory opens, and its first read fails) is no module, not an empty one
+if "$NURL_CERT_BIN" tv "$TMP" >/dev/null 2>&1; then
+  echo "FAIL: a module whose read failed was validated"; fail=1
+else echo "ok: a_module_whose_read_failed refused"; fi
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`

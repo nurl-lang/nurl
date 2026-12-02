@@ -8,7 +8,7 @@ def _deq(d, doff, dims, ty, rel):
         a=np.frombuffer(d,dtype='<f4',count=ne,offset=doff+rel)
     else:
         import kq_vec as kq
-        raw=bytes(d[doff+rel: doff+rel + ne*{6:22,8:34,12:144,13:176,14:210}[ty]//{6:32,8:32,12:256,13:256,14:256}[ty]])
+        raw=bytes(d[doff+rel: doff+rel + ne*{1:2,6:22,8:34,11:110,12:144,13:176,14:210,20:18,23:136}[ty]//{1:1,6:32,8:32,11:256,12:256,13:256,14:256,20:32,23:256}[ty]])
         a=kq.DEQ[ty](raw,ne)
     # ggml ne0 fastest → numpy shape reversed
     return a.reshape(list(reversed(dims)))
@@ -52,6 +52,7 @@ def read_gguf(path, lazy=False, keep=()):
                 elif at==6: v.append(struct.unpack_from('<f',d,off)[0]); off+=4
                 elif at==5: v.append(struct.unpack_from('<i',d,off)[0]); off+=4
                 elif at==4: v.append(struct.unpack_from('<I',d,off)[0]); off+=4
+                elif at==7: v.append(d[off]); off+=1
                 else: raise Exception('at')
         elif vt==4: v=struct.unpack_from('<I',d,off)[0]; off+=4
         elif vt==5: v=struct.unpack_from('<i',d,off)[0]; off+=4

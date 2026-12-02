@@ -10083,6 +10083,7 @@ int  fork(void)                            { errno = ENOSYS; return -1; }
 int  waitpid(int pid, int *st, int flags)  { (void)pid; (void)st; (void)flags; errno = ENOSYS; return -1; }
 int  pipe(int fds[2])                      { (void)fds; errno = ENOSYS; return -1; }
 int  kill(int pid, int sig)                { (void)pid; (void)sig; errno = ENOSYS; return -1; }
+int  setpgid(int pid, int pgid)            { (void)pid; (void)pgid; errno = ENOSYS; return -1; }
 int  fcntl(int fd, int cmd, ...)           { (void)fd; (void)cmd; errno = ENOSYS; return -1; }
 int  poll(void *fds, unsigned long n, int timeout) {
     (void)fds; (void)n; (void)timeout; errno = ENOSYS; return -1;
@@ -10265,6 +10266,7 @@ long long nurl_native_constant(const char *name) {
     if (strcmp(name, "ENOENT")      == 0) return ENOENT;
     if (strcmp(name, "EACCES")      == 0) return EACCES;
     if (strcmp(name, "EPERM")       == 0) return EPERM;
+    if (strcmp(name, "ESRCH")       == 0) return ESRCH;
     if (strcmp(name, "EEXIST")      == 0) return EEXIST;
     if (strcmp(name, "EINTR")       == 0) return EINTR;
     if (strcmp(name, "EAGAIN")      == 0) return EAGAIN;

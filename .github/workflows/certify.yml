@@ -148,9 +148,9 @@ jobs:
             chmod +x "$HOME/leanbin/$t"
           done
           echo "$HOME/leanbin" >> "$GITHUB_PATH"
-      - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path and what they import)
+      - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename and what they import)
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename
       - name: Build the toolchain
         run: ./build.sh --no-tests
       - name: Build nurl-cert
@@ -275,7 +275,7 @@ jobs:
           echo "$HOME/leanbin" >> "$GITHUB_PATH"
       - name: Build the checker's modules
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename
       - name: Build the toolchain
         run: ./build.sh --no-tests
       - name: Build nurl-cert
@@ -355,7 +355,7 @@ jobs:
       - name: Build the checker's modules
         working-directory: formal
         shell: bash
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename
       - name: Certify and verify one program of each kind
         shell: bash
         run: |

@@ -1,5 +1,22 @@
 # hub changelog
 
+## [0.3.1] — 2026-12-01
+
+### Added
+
+- `hub_progress`: the running download batch's label, bytes on disk and
+  total, for a program that shows progress somewhere other than the
+  terminal's bar — nurllama's web UI pulls through hub and polls it.
+
+### Fixed
+
+- The batch progress counts what is on disk: bytes it took as already
+  had and then threw away — a partial file the server answered with the
+  whole body (HTTP 200 to a range), a ranged staging file restarted as a
+  stream — come back out, so `done` stops at `total`, and a restart that
+  fails reports what is left. `hub_fetch_blob`'s `got` stays the count of
+  bytes off the network.
+
 ## [0.3.0] — 2026-11-11
 
 Requires NURL 0.90.0.

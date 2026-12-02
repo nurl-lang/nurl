@@ -294,7 +294,7 @@ $ `stdlib/ext/json.nu`
     : ~ b has_drops F
     ?? drops {
         T d → {
-            ?? ( __lt_unimport d ( __lt_v1 `import D.Path` ) ) {
+            ?? ( __lt_unimport d ( __lt_v1 `import D.Rename` ) ) {
                 T x → {
                     = dbody x
                     = has_drops T
@@ -319,7 +319,7 @@ $ `stdlib/ext/json.nu`
     ? cond { ( __lt_imp o ? cond3 `C.Complete3` `C.Complete` fast ) } {}
     ? has_elab { ( __lt_imp o `C.Elab` F ) } {}
     ? has_caps { ( __lt_imp o ? caps3 `C.Caps3` `C.Caps` fast ) } {}
-    ? has_drops { ( __lt_imp o `D.Path` fast ) } {}
+    ? has_drops { ( __lt_imp o `D.Rename` fast ) } {}
     ( string_push_str o `section\nopen A2 C\n` )
     ( string_push_str o ( string_data pbody ) )
     ( string_push_str o `\nend\n\n` )
@@ -759,7 +759,7 @@ $ `stdlib/ext/json.nu`
     : b any_opt | | has_elab has_caps has_drops
     : b opt_err | | ( cert_lean_has_error elog ) ( cert_lean_has_error klog ) ( cert_lean_has_error dlog )
     : b elab_failed & & & & any_opt . r started == . r code 1 opt_err ! ( cert_lean_has_error log )
-    // An import header Lean cannot load with Drops.lean's D.Path: check the
+    // An import header Lean cannot load with Drops.lean's D.Rename: check the
     // rest again without it before giving up Elab and Caps as well (the
     // nested run falls back to the claims alone if that fails too).
     ? & & & herr has_drops ! cerr ! ok0 {

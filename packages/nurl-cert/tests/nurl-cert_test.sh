@@ -174,6 +174,40 @@ else bad "exactly the 44 accepted certify programs in the subset have Elab.lean 
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
 else bad "every accepted certify program has Elab.lean: $(grep 'accepted (translator)' "$TMP/progs.txt" | tr '\n' ' ')"; fi
 
+echo "== 1c. a result lent back (AGORA-1105)"
+# A function whose owning result lends a parameter (`fwd`, `pick`): A2 types
+# its result as a borrow of the parameters, and the caller binds it as a
+# view. Outside C.Elab's subset (elabIR does not build a lent result yet),
+# so the term is the translator's: accepted with M.safe and M.leak proved;
+# its twin, the result read after its source went to a sink, refused.
+for f in packages/nurl-cert/tests/string_lent_back_by_a_forwarder.nu \
+         packages/nurl-cert/tests/string_lent_back_by_a_forwarder_read_after_its_source_moved_refused.nu; do
+    # (bundles of their own: part 3h counts the certify corpus's in progs/)
+    line="$(TMP="$TMP/lent" one "$f")"
+    case "$line" in ok*) ok "${line#ok }" ;; *) bad "${line#FAIL }" ;; esac
+done
+# A borrowed String given to an owner through twelve `use` bindings, longer
+# than __holds_unowned follows: nurlc copies, which A2 has no step for, so
+# the function is assumed with that reason, not written as an assignment of
+# the borrow (which the checker refused, a false refusal). The same for a
+# binding of an `inout` parameter given to another `inout` one: an `inout`
+# value is never moved out of, so the binding borrows it.
+for pr in "deep keep string_borrowed_far_down_a_chain_given_to_an_owner a borrow twelve uses down, given to an owner" \
+          "io put string_inout_binding_given_to_another_inout a binding of an inout parameter, given to another"; do
+    read -r dn fn base what <<< "$pr"
+    d="$TMP/lent/$dn"; mkdir -p "$d"; cp "packages/nurl-cert/tests/$base.nu" "$d/"
+    "$C" certify "$d/$base.nu" "${CA[@]}" > "$d/certify.out" 2>&1; rc=$?
+    if [ "$rc" = 0 ] && python3 - "$d/$base.cert/manifest.json" "$fn" <<'EOF'
+import json, sys
+fs = {f["name"]: f for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
+f = fs[sys.argv[2]]
+sys.exit(0 if f["status"] == "unsupported"
+         and f["reason"].endswith("an owner given a value a binding holds without owning it, which nurlc copies") else 1)
+EOF
+    then ok "$what: assumed, its reason named"
+    else bad "$what: expected assumed with its reason (certify rc $rc)"; fi
+done
+
 echo "== 1b. one Lean file, and the module way"
 # certify and verify check a bundle in one Lean file (Program.lean's
 # definitions in a section, then Claims.lean's and Elab.lean's bodies). The
@@ -2055,6 +2089,10 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
     if n_ok > 0:
         with_drops += 1
         assert os.path.exists(os.path.join(bdir, "Drops.lean")), f"missing Drops.lean in {bdir}"
+        # (AGORA-1100) every graph has its slot map, and the bundle states
+        # them in A2's numbering
+        dl = open(os.path.join(bdir, "Drops.lean"), encoding="utf-8").read()
+        assert "private def dropMaps : List D.SlotMap" in dl and "theorem drops_lowered" in dl, f"no slot map in {bdir}"
         assert "drops_lean" in m["hashes"], f"missing hashes.drops_lean in {bdir}"
         assert "llvm-path-extractor" in lids, f"missing llvm-path-extractor ledger row in {bdir}"
     else:
@@ -2080,6 +2118,10 @@ else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 if ( cd "$ROOT/formal" && lake env lean "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean" > "$TMP/drops_mod.log" 2>&1 ) \
     && grep -q "'Cert.drops_safe' depends on axioms: \[propext, Classical.choice, Quot.sound\]\|'Cert.drops_safe' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_safe' does not depend on any axioms" "$TMP/drops_mod.log"; then
     ok "Phase D: standalone Drops.lean for joins_each_freeing_a_different_vec proves Cert.drops_safe on standard axioms"
+    if grep -q "'Cert.drops_lowered' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$TMP/drops_mod.log" \
+        && grep -q "⟨67, \[44, 42, 40," "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean"; then
+        ok "Phase D: its graph in A2's numbering, Cert.drops_lowered, on standard axioms (AGORA-1100)"
+    else bad "Phase D: Cert.drops_lowered for joins_each_freeing_a_different_vec"; fi
 else bad "Phase D: standalone Drops.lean check"; cat "$TMP/drops_mod.log" | head -8; fi
 
 # (c) Phase D tamper cases on vec_push_len.cert
@@ -2176,7 +2218,7 @@ else
         # a bundle that passed every earlier check
         # a target switch (nurl.sh's on a host that is not x86-64): certify
         # compiles with it, so the IR it binds is the build's on every host
-        "$ROOT/build/nurlc" --no-cpu-dispatch "$BB/vpl.nu" > "$BB/ncd.ll"
+        "$ROOT/build/nurlc" --no-cpu-dispatch --slot-names "$BB/vpl.nu" > "$BB/ncd.ll"
         BFL="$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["build"]["flags"]))' "$BB_MANIFEST")"
         BCC="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build"]["cc"])' "$BB_MANIFEST")"
         # shellcheck disable=SC2086

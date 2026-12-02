@@ -5,6 +5,8 @@ public import D.Path
 public import D.Tie
 public import D.TieReg
 public import D.Sim
+public import D.Rename
+public import D.Straight
 
 @[expose] public section
 
@@ -54,4 +56,38 @@ public import D.Sim
   `D.Tie.frameRelR_panic_end`). A slot past its scope's end is dead: `D.Tie.FrameRelD`
   relates the state with the dead slots wiped, every tie chains on past a scope's end
   (`D.Tie.tie_dead_lift`), and the release at a scope's end leaves the slot dead in the
-  state it returns (`D.Tie.tie_dead_drop`). -/
+  state it returns (`D.Tie.tie_dead_drop`).
+- **D6 (`D/Rename.lean`, AGORA-1100 step 2b)**: a graph read through an injective slot map.
+  The extractor numbers slots in IR order; A2 numbers variables as the core IR does.
+  `D.SlotMap` (emitted per function in each bundle's `Drops.lean`, from nurlc's
+  `--slot-names` notes) gives each slot a number: below `nv` the A2 variable the emitter
+  tied it to, from `nv` up a number of its own (a register, or a slot it tied to none).
+  What Lean checks is only that the map has no repeats (`D.Lowers`), which makes it
+  injective (`D.SlotMap.inj`); that a number below `nv` is the right variable is the
+  emitter's claim, not checked yet (steps 2c and 3 tie it to A2's frame through `D.Tie`).
+  An injective renaming changes no run (`D.runJC_ren`, `D.runJCPre_ren`): the renamed
+  graph's paths are the renamed paths (`D.PathIn_ren`, `D.PathPre_ren`), so what
+  `D.checkCFGs` proved holds of every renamed graph (`D.checkCFGs_lowered`,
+  `Cert.drops_lowered`) with no second check.
+- **D7 (`D/Straight.lean`, AGORA-1100 step 2c-i)**: the simulation of a straight-line body.
+  The fragment `D.Tie.SL` (`skip`, `seq`, `letv` of a fresh vector, of an expression or of a
+  variable, and the run-time `scope` a `letv` opens) lowers to one list of D operations
+  (`D.Tie.SL.low`), in the order A2 runs them. One A2 step consumes a prefix of it from a
+  frame related to the store before into one related to the store after (`D.Tie.step_low`,
+  from `tie_letv_new`, `tie_letv_unowned`, `tie_letv_move`, `D.Tie.tie_letv_copy` and
+  `tie_dropSlot`; a `.var` binding is `copy x y; off y` whether the run moves an owner or
+  copies a value no one owns). So a whole run that ends runs the whole lowering: without
+  the sweep (`A2.Steps0`, `D.Tie.steps0_low`) and with it (`A2.Steps`, `D.Tie.steps_low`:
+  after each step the marking sweep keeps the relation, on a store in order, `A2.HeapOK`,
+  `D.Tie.steps_low_heap`, or on one with no block, where it changes nothing,
+  `D.Tie.sweepD_of_noBlk`). Both ask only that no orphan waits (A2's `reap`, which runs a
+  destructor). For a well-typed body (A2's invariant, `A2.Inv`, as every run from the empty
+  store keeps), a run that reaps nothing (`D.Tie.StepsNR`) runs its whole lowering with
+  no other run invariant asked: the stores the sweep sees are in order by A2's own preservation
+  (`D.Tie.stepsNR_low_typed`). From a store with no block (an `Arc`, a lock or a destructor value's) no run invariant
+  is left to the caller (`D.Tie.steps0_low_noBlk`, `D.Tie.steps_low_noBlk`): every step keeps
+  the blocks as they are (`D.Tie.step_blk`). `D.Tie.straight_witness` runs `: 0 vec_new`
+  from the empty store, with and without the sweep: its lowering `[new 0, drop 0, off 0]`
+  ends with no block live. Not yet covered: control flow and calls (steps 2c-ii, 2c-iii),
+  among them a destructor's run when settling reaps an orphan, and the extractor's
+  witness that a graph is this lowering (2c-iv). -/

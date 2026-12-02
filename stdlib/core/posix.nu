@@ -134,6 +134,15 @@ $ `stdlib/core/cell.nu`
 // getpid(2): current process id.
 & `c` @ getpid → i32
 
+// setpgid(2): move `pid` (0 = the caller) into process group `pgid`
+// (0 = a new group led by `pid`). A child put in its own group can be
+// signalled together with everything it starts: `kill` with `-pgid`.
+& `c` @ setpgid i32 pid i32 pgid → i32
+
+// chdir(2): change the working directory of the caller — in a forked
+// child, the directory the program it then execs starts in.
+& `c` @ chdir in s path → i32
+
 // ── File descriptor primitives ────────────────────────────────────
 
 // pipe(2): writes the read end into `fds[0]` and the write end into

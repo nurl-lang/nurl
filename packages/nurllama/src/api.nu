@@ -50,6 +50,7 @@ $ `tokenizer.nu`
 $ `model.nu`
 $ `diffuse.nu`
 $ `sample.nu`
+$ `spec.nu`
 $ `chat.nu`
 $ `store.nu`
 $ `config.nu`
@@ -58,6 +59,12 @@ $ `webui.nu`
 $ `stdlib/ext/uuid.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/utf8.nu`
+$ `stdlib/std/time.nu`
+$ `weblog.nu`
+$ `deps/hub/src/store.nu`
+$ `deps/hub/src/hf.nu`
+$ `deps/hub/src/pull.nu`
+$ `deps/hub/src/hub.nu`
 
 // The resident model + the store root, reachable from the handlers. A
 // mutable `s` global owns the string it is given (docs/MEMORY.md §1): an
@@ -67,6 +74,7 @@ $ `stdlib/std/utf8.nu`
 
 : ( Locked ? Llm ) g_api_llm ( __api_llm_blank )  // the resident model (F = none)
 : ~ i g_api_style 0
+: ~ i g_api_tfmt 1  // how the resident model writes a function call (TOOLS_*)
 
 // Config for the wizard-started server (`nurllama start`): the default
 // model the web UI chats with and the bearer token (empty = open access).
@@ -92,6 +100,24 @@ $ `stdlib/std/utf8.nu`
 }
 
 : ( Locked ApiCfg ) g_api_cfg ( __api_cfg0 )
+
+// Generation and model loads are one at a time — the device is one, and a
+// model is one decode state — while the server runs several workers so the
+// web UI's log, model list and download progress answer during a long
+// generation. Every path that loads or runs the model holds this.
+: Mutex g_api_gen ( mutex_new )
+
+// The wizard's config, kept so a model chosen in the web UI is saved as
+// the new default (`nurllama start` sets g_api_persist; a plain `serve`
+// does not write the config).
+@ __api_nlcfg0 → ( Locked NlConfig ) {
+    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) 0 ( string_from `f16` ) } )
+}
+
+: ( Locked NlConfig ) g_api_nlcfg ( __api_nlcfg0 )
+: ~ b g_api_persist F
+
+@ api_persist_config b on → v { = g_api_persist on }
 
 // Setting `k` (0 name, 1 root, 2 token, 3 model, 5 weights).
 @ __api_cfg_set i k s v → v {
@@ -136,6 +162,7 @@ $ `stdlib/std/utf8.nu`
 @ api_set_root String root → v { ( __api_cfg_set 1 ( string_data root ) ) }
 
 @ __api_unload → v {
+    ( __api_prefix_clear )
     ( locked_set [? Llm] g_api_llm @ ?Llm { F } )
     ( __api_cfg_set 0 `` )
 }
@@ -168,31 +195,72 @@ $ `stdlib/std/utf8.nu`
 
 // Load `name` unless it is already resident. Empty error = success.
 @ __api_ensure s name → String {
-    ? & ( __api_resident ) != 0 ( nurl_str_eq ( string_data ( __api_cfg_name ) ) name ) { ^ ( string_new ) } {}
+    ? & ( __api_resident ) != 0 ( nurl_str_eq ( string_data ( __api_cfg_name ) ) name ) {
+        : b _b ( llm_bind_thread ( __api_llm ) )
+        ^ ( string_new )
+    } {}
+    ? ( __api_resident ) {
+        : String was ( __api_cfg_name )
+        : String um ( string_from `unloading ` )
+        ( string_push_str um ( string_data ( __api_disp ( string_data was ) ) ) )
+        ( weblog ( string_data um ) )
+    } {}
     ( __api_unload )
     : String rootS ( __api_cfg_root )
-    : ?String rp ( nl_resolve rootS name )
+    // a local file or a `nurllama pull` name, else a model in hub's cache
+    // (the web UI names those by their hub ref: org/repo@rev/file.gguf)
+    : ~ ? String rp ( nl_resolve rootS name )
+    ? ( opt_is_some [String] rp ) {} { = rp ( __api_hub_cached name ) }
     ?? rp {
         T path → {
+            : String lm ( string_from `loading ` )
+            ( string_push_str lm ( string_data ( __api_disp name ) ) )
+            ( string_push_str lm ` …` )
+            ( weblog ( string_data lm ) )
+            : i t0 ( monotonic_ns )
             // the chat style comes from the model's own metadata
             : ~ i style CHAT_PLAIN
+            : ~ i tfmt TOOLS_JSON
             ?? ( model_meta ( string_data path ) ) {
                 T gg → {
                     = style ( chat_style_of gg )
+                    = tfmt ( chat_tool_fmt_of gg )
                 }
                 F _e → {}
             }
+            // the config's context: 0 the default, -1 as large as the device holds
+            : NlConfig ncf ( locked_get [NlConfig] g_api_nlcfg )
+            : i wctx . ncf ctx
+            : s kvs ( string_data . ncf kv )
+            ( llm_set_kv_type ? ( nurl_str_eq kvs `q4` ) 4 ? ( nurl_str_eq kvs `q8` ) 8 16 )
             : !Llm String lr ? > ( nurl_str_len ( string_data ( __api_cfg_weights ) ) ) 0
-            ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) 0 )
-            ( llm_open ( string_data path ) 0 )
+            ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) wctx )
+            ( llm_open ( string_data path ) wctx )
             ?? lr {
                 T m → {
+                    : String dm ( string_from `loaded ` )
+                    ( string_push_str dm ( string_data ( __api_disp name ) ) )
+                    ( string_push_str dm ` in ` )
+                    ( __api_push_secs dm ( elapsed_ms_since t0 ) )
+                    ( string_push_str dm ` s, ` )
+                    ( string_push_int dm / ( llm_dev_bytes m ) 1048576 )
+                    ( string_push_str dm ` MiB on the device, context ` )
+                    ( string_push_int dm ( llm_n_ctx m ) )
+                    ( weblog ( string_data dm ) )
+                    // the MTP block's KV through every prefill, for the decoder's drafts
+                    ( llm_mtp_fill m > ( dec_default_k ) 0 )
                     ( locked_set [? Llm] g_api_llm @ ?Llm { T ( Llm_share m ) } )
                     = g_api_style style
+                    = g_api_tfmt tfmt
                     ( __api_set_name name )
                     ^ ( string_new )
                 }
-                F e → { ^ e }
+                F e → {
+                    : String fm ( string_from `load failed: ` )
+                    ( string_push_str fm ( string_data e ) )
+                    ( weblog ( string_data fm ) )
+                    ^ e
+                }
             }
         }
         F → {
@@ -202,6 +270,31 @@ $ `stdlib/std/utf8.nu`
             ^ msg
         }
     }
+}
+
+// `ms` as seconds with one decimal ("12.3").
+@ __api_push_secs String out i ms → v {
+    : i t / ms 100
+    ( string_push_int out / t 10 )
+    ( string_push_char out 46 )
+    ( string_push_int out % t 10 )
+}
+
+// How the live log names a model: a file by its file name (the models
+// directory's paths are long), anything else as given.
+@ __api_disp s name → String {
+    ? != 0 ( nurl_str_starts name `/` ) { ^ ( path_basename name ) } {}
+    ^ ( string_from name )
+}
+
+// The cached file a hub ref names — never fetched here.
+@ __api_hub_cached s name → ?String {
+    ? == 0 ( nurl_str_len name ) { ^ @ ?String { F } } {}
+    ?? ( hub_path name ) {
+        T bp → { ? ( file_exists ( string_data bp ) ) { ^ @ ?String { T bp } } {} }
+        F → {}
+    }
+    ^ @ ?String { F }
 }
 
 // ── request-body helpers ────────────────────────────────────────────
@@ -338,8 +431,28 @@ $ `stdlib/std/utf8.nu`
 : i API_OLLAMA_CHAT 1
 : i API_OAI_CHAT 2
 : i API_OAI_TEXT 3
+// the web UI's own stream (POST /web/chat/stream): NDJSON frames
+//   {"t":"start","conversation_id":N,"model":…,"prompt_tokens":N}
+//   {"t":"think","d":piece}   reasoning, as it is generated
+//   {"t":"text","d":piece}    the answer
+//   {"t":"done","finish":…,"tokens":N,"prompt_ms":N,"gen_ms":N}
+: i API_WEB 4
 
-@ __api_is_oai i proto → b { ^ >= proto API_OAI_CHAT }
+@ __api_is_oai i proto → b { ^ | == proto API_OAI_CHAT == proto API_OAI_TEXT }
+
+// One web-stream frame.
+@ __web_frame Json j → String {
+    : String out ( json_stringify j )
+    ( string_push_char out 10 )
+    ^ out
+}
+
+@ __web_piece s t s d → String {
+    : Json j ( json_obj_new )
+    : b _1 ( json_obj_set j `t` ( json_str_lit t ) )
+    : b _2 ( json_obj_set j `d` ( json_str_lit d ) )
+    ^ ( __web_frame j )
+}
 
 // One generation request, whatever protocol it came in.
 : GenReq {
@@ -360,6 +473,27 @@ $ `stdlib/std/utf8.nu`
     // `think_open`: the prompt leaves the reply inside a <think> block
     b split
     b think_open
+    i conv  // the web UI's conversation (API_WEB)
+    i nprompt  // set by __api_generate
+    i prompt_ms
+    // OpenAI tools: the reply's <tool_call> blocks are its tool_calls
+    // (chat_parse_tools), held back from the streamed content; `prefill`
+    // the text the prompt already began the reply with (chat_tool_prefill);
+    // `parallel` F: only the first call is returned
+    b tools_on
+    Json tools
+    String prefill
+    b parallel
+    // the logits adjustments (src/lproc.nu) and what the reply carries
+    f presence
+    f frequency
+    ( Vec i ) bias_id
+    ( Vec f ) bias_v
+    b json  // response_format: the answer is JSON
+    b obj_only  // … a JSON object
+    i ntop  // logprobs: -1 none, else the alternatives each
+    i n  // choices
+    i choice  // the one being generated
 }
 
 // An error in the asking protocol's shape — ollama's {"error": msg}, or
@@ -420,6 +554,53 @@ $ `stdlib/std/utf8.nu`
     ^ u
 }
 
+// A reply's calls as OpenAI's tool_calls array (a streamed delta's
+// entries carry their index).
+@ __oai_tool_calls ( Vec ToolCall ) calls b indexed → Json {
+    : Json arr ( json_arr_new )
+    : ~ i k 0
+    ~ < k ( vec_len [ToolCall] calls ) {
+        : ToolCall tc ( vec_at [ToolCall] calls k )
+        : Json o ( json_obj_new )
+        ? indexed { : b _0 ( json_obj_set o `index` ( json_int k ) ) } {}
+        : b _1 ( json_obj_set o `id` ( json_str_lit ( string_data . tc id ) ) )
+        : b _2 ( json_obj_set o `type` ( json_str_lit `function` ) )
+        : Json f ( json_obj_new )
+        : b _3 ( json_obj_set f `name` ( json_str_lit ( string_data . tc name ) ) )
+        : b _4 ( json_obj_set f `arguments` ( json_str_lit ( string_data . tc args ) ) )
+        : b _5 ( json_obj_set o `function` f )
+        : b _6 ( json_arr_push arr o )
+        = k + k 1
+    }
+    ^ arr
+}
+
+// The finished reply's calls (none when the request offered no tools):
+// each given an id, only the first when parallel calls are off.
+@ __api_reply_tools GenReq rq String answer → ToolParse {
+    ? . rq tools_on {} { ^ @ ToolParse { ( string_clone answer ) ( vec_new [ToolCall] ) } }
+    // (the answer already starts with a forced call's prefill: `full` does)
+    : ~ ToolParse tp ( chat_parse_tools answer . rq tools )
+    : ~ ( Vec ToolCall ) out ( vec_new [ToolCall] )
+    : ~ i k 0
+    ~ < k ( vec_len [ToolCall] . tp calls ) {
+        ? | . rq parallel == k 0 {
+            : ToolCall tc ( vec_at [ToolCall] . tp calls k )
+            : ~ String id ( string_from `call_` )
+            : String u ( uuid_v4 )
+            : ~ i p 0
+            ~ < p ( string_len u ) {
+                : i ch ( string_get u p )
+                ? != ch 45 { ( string_push_char id ch ) } {}
+                = p + p 1
+            }
+            ( vec_push [ToolCall] out @ ToolCall { id ( string_clone . tc name ) ( string_clone . tc args ) } )
+        } {}
+        = k + k 1
+    }
+    ^ @ ToolParse { ( string_clone . tp content ) out }
+}
+
 // `data: <obj>\n\n` — one server-sent event.
 @ __oai_event Json j → String {
     : String out ( string_from `data: ` )
@@ -438,7 +619,7 @@ $ `stdlib/std/utf8.nu`
     : b chat == . rq proto API_OAI_CHAT
     : Json j ( __oai_head rq ? chat `chat.completion.chunk` `text_completion` )
     : Json ch ( json_obj_new )
-    : b _1 ( json_obj_set ch `index` ( json_int 0 ) )
+    : b _1 ( json_obj_set ch `index` ( json_int . rq choice ) )
     : b fin > ( nurl_str_len finish ) 0
     ? chat {
         : Json d ( json_obj_new )
@@ -506,13 +687,19 @@ $ `stdlib/std/utf8.nu`
         : String tail ( string_substr full lead - n lead )
         ? != 0 ( nurl_str_starts ( string_data tail ) `<think>` ) { = rs + lead 7 } {
             ? != 0 ( nurl_str_starts `<think>` ( string_data tail ) ) { ^ @ ThinkSplit { 0 0 -1 F T } } {}
-            ^ none
+            // (the answer from its first visible byte)
+            ^ @ ThinkSplit { 0 0 lead F F }
         }
     }
     : String body ( string_substr full rs - n rs )
     : i e ( nurl_str_find ( string_data body ) `</think>` )
     ? < e 0 { ^ @ ThinkSplit { rs n -1 T F } } {}
-    ^ @ ThinkSplit { rs + rs e + + rs e 8 T F }
+    // The answer starts at its first visible byte past the block (templates
+    // write `</think>\n\n` before it); while only white space has come, it
+    // has not started: cs -1 with the block closed (re < n).
+    : ~ i cs + + rs e 8
+    ~ & < cs n != ( is_space ( string_get full cs ) ) 0 { = cs + cs 1 }
+    ^ @ ThinkSplit { rs + rs e ? < cs n cs -1 T F }
 }
 
 // How many bytes at the end of `full` (past `from`, which is already out)
@@ -577,6 +764,7 @@ $ `stdlib/std/utf8.nu`
 // reasoning, or of the answer.
 @ __api_send TcpConn c GenReq rq String full i from i upto b reasoning → b {
     : String piece ( __api_utf8 ( string_substr full from - upto from ) )
+    ? == . rq proto API_WEB { ^ ( __api_write_str c ( __web_piece ? reasoning `think` `text` ( string_data piece ) ) ) } {}
     ? ( __api_is_oai . rq proto ) {
         ^ ( __api_write_str c ( __oai_chunk rq ( string_data piece ) F `` reasoning ) )
     } {}
@@ -588,8 +776,15 @@ $ `stdlib/std/utf8.nu`
 // the answer (never in the reasoning) has ended it — cut off at the stop.
 @ _api_take inout String full s piece b split b open ( Vec String ) stops → b {
     ( string_push_str full piece )
-    : i ans . ( __api_think_split full split open ) cs
-    ? < ans 0 { ^ F } {}
+    // stops are matched from the answer's raw start — right past `</think>`,
+    // white space included — never in the reasoning
+    : ThinkSplit ts ( __api_think_split full split open )
+    ? . ts undecided { ^ F } {}
+    : ~ i ans 0
+    ? . ts has {
+        ? == . ts re ( string_len full ) { ^ F } {}
+        = ans + . ts re 8
+    } {}
     : i cut ( __api_stop_at full ans stops )
     ? < cut 0 { ^ F } {}
     = full ( string_substr full 0 cut )
@@ -617,7 +812,7 @@ $ `stdlib/std/utf8.nu`
     ? . ts has {
         ? < rsent 0 { = rsent . ts rs } {}
         : ~ i rup . ts re
-        ? & < . ts cs 0 ! last {
+        ? & & < . ts cs 0 ! last == . ts re n {
             : ( Vec String ) close ( vec_new [String] )
             ( vec_push [String] close ( string_from `</think>` ) )
             = rup - n ( __api_hold full rsent close )
@@ -632,7 +827,10 @@ $ `stdlib/std/utf8.nu`
     : i cs ? . ts undecided 0 . ts cs
     ? >= cs 0 {
         ? < csent 0 { = csent cs } {}
-        : i cup ? last n - n ( __api_hold full csent stops )
+        // (a stop may begin in the white space before the visible answer:
+        // its prefixes are looked for from the answer's raw start)
+        : i raw ? . ts has + . ts re 8 0
+        : i cup ? last n - n ( __api_hold full ? < raw csent raw csent stops )
         ? > cup csent {
             = . r cfrom csent
             = . r cupto cup
@@ -643,8 +841,36 @@ $ `stdlib/std/utf8.nu`
 }
 
 // Send what _api_ready says can go: the reasoning's piece, then the answer's.
-@ __api_flush TcpConn c GenReq rq String full b last inout i rsent inout i csent → b {
-    : Ready r ( _api_ready full . rq split . rq think_open . rq stops last rsent csent )
+// `cap`: the answer ends where a <tool_call> begins — a call goes out as
+// tool_calls, not as text (and a possible start of one waits, as a stop
+// sequence's does).
+@ __api_flush TcpConn c GenReq rq String full b last b cap inout i rsent inout i csent → b {
+    : ~ ( Vec String ) holds ( vec_new [String] )
+    : ~ i k 0
+    ~ < k ( vec_len [String] . rq stops ) { ( vec_push [String] holds ( string_clone ( vec_at [String] . rq stops k ) ) ) = k + k 1 }
+    ? cap { ( vec_push [String] holds ( string_from `<tool_call>` ) ) } {}
+    : ~ i rs2 rsent
+    : ~ i cs2 csent
+    : ~ Ready r ( _api_ready full . rq split . rq think_open holds last rs2 cs2 )
+    ? cap {
+        : ThinkSplit ts ( __api_think_split full . rq split . rq think_open )
+        ? >= . ts cs 0 {
+            : i tc ( nurl_str_find_from ( string_data full ) . ts cs `<tool_call>` )
+            // the content ends before a call and the white space before it
+            // (the parse trims it); while the reply runs, trailing white
+            // space waits — a call may follow it
+            : ~ i lim ? < tc 0 ( string_len full ) tc
+            ? | >= tc 0 ! last {
+                ~ & > lim . ts cs != 0 ( is_space ( string_get full - lim 1 ) ) { = lim - lim 1 }
+            } {}
+            ? > . r cupto lim {
+                = . r cupto ? > . r cfrom lim . r cfrom lim
+                ? > cs2 lim { = cs2 lim } {}
+            } {}
+        } {}
+    } {}
+    = rsent rs2
+    = csent cs2
     ? > . r rupto . r rfrom { ? ( __api_send c rq full . r rfrom . r rupto T ) {} { ^ F } } {}
     ? > . r cupto . r cfrom { ? ( __api_send c rq full . r cfrom . r cupto F ) {} { ^ F } } {}
     ^ T
@@ -681,14 +907,206 @@ $ `stdlib/std/utf8.nu`
         ? == . rq proto API_OAI_CHAT { ^ ( __api_write_str c ( __oai_chunk rq `` T `` F ) ) } {}
         ^ T
     } {}
-    ^ ( __api_begin_ndjson c )
+    ? ( __api_begin_ndjson c ) {} { ^ F }
+    ? == . rq proto API_WEB {
+        : Json j ( json_obj_new )
+        : b _1 ( json_obj_set j `t` ( json_str_lit `start` ) )
+        : b _2 ( json_obj_set j `conversation_id` ( json_int . rq conv ) )
+        : b _3 ( json_obj_set j `model` ( json_str_lit ( string_data . rq model ) ) )
+        : b _4 ( json_obj_set j `prompt_tokens` ( json_int . rq nprompt ) )
+        : b _5 ( json_obj_set j `think_open` ( json_bool . rq think_open ) )
+        ^ ( __api_write_str c ( __web_frame j ) )
+    } {}
+    ^ T
 }
 
-// Close a stream: ollama's done frame; OpenAI's closing chunk, the usage
-// chunk when asked for, and `data: [DONE]`.
-@ __api_end_stream TcpConn c GenReq rq s finish i nprompt i neval → v {
+// One choice of a reply: its text, how it ended, and — when logprobs were
+// asked for — each of its tokens' record and where in `full` it ends.
+: Choice {
+    String full
+    String finish
+    i produced
+    ( Vec LpTok ) lps
+    ( Vec i ) tends
+}
+
+// A token's logprob entry as OpenAI's chat gives it: its text, its bytes,
+// its log-probability, and (with `alts`) the likeliest alternatives'.
+@ __oai_lp_one Tok t i id f lp → Json { ^ ( __oai_lp_span t id lp 0 -1 ) }
+
+// The same with the token's text cut to its bytes [lo, hi) (hi -1: all):
+// a token that crosses the content's start or end shows the part that is
+// content, so the tokens' text joins to exactly the content.
+@ __oai_lp_span Tok t i id f lp i lo i hi → Json {
+    : ( Vec u ) all ( tok_piece t id )
+    : i n ( vec_len [u] all )
+    : i h ? | < hi 0 > hi n n hi
+    : ~ ( Vec u ) bs ( vec_new [u] )
+    : ~ i q ? < lo 0 0 lo
+    ~ < q h { ( vec_push [u] bs ( vec_at [u] all q ) ) = q + q 1 }
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `token` ( json_str_lit ( string_data ( __api_utf8 ( bytes_to_str ( vec_clone [u] bs ) ) ) ) ) )
+    : b _2 ( json_obj_set o `logprob` ( json_float lp ) )
+    : Json ba ( json_arr_new )
+    : ~ i k 0
+    ~ < k ( vec_len [u] bs ) { : b _3 ( json_arr_push ba ( json_int # i ( vec_at [u] bs k ) ) ) = k + k 1 }
+    : b _4 ( json_obj_set o `bytes` ba )
+    ^ o
+}
+
+@ __oai_lp_entry Tok t LpTok x i lo i hi → Json {
+    : Json o ( __oai_lp_span t . x id . x lp lo hi )
+    : Json tops ( json_arr_new )
+    : ~ i k 0
+    ~ < k ( vec_len [i] . x top_id ) {
+        : b _1 ( json_arr_push tops ( __oai_lp_one t ( vec_at [i] . x top_id k ) ( vec_at [f] . x top_lp k ) ) )
+        = k + k 1
+    }
+    : b _2 ( json_obj_set o `top_logprobs` tops )
+    ^ o
+}
+
+// The logprobs of records [k0, k1) that overlap (from, upto], each cut to
+// the overlap (a stream passes only records the sent content has wholly
+// covered: one that straddles the cursor goes out once, complete) — chat's
+// {content: […]} or the completions API's {tokens, token_logprobs,
+// top_logprobs, text_offset}.
+@ __oai_lp Tok t b chat ( Vec LpTok ) lps ( Vec i ) tends i base i k0 i k1 i from i upto → Json {
+    : Json o ( json_obj_new )
+    : Json content ( json_arr_new )
+    : Json toks ( json_arr_new )
+    : Json tlps ( json_arr_new )
+    : Json tops ( json_arr_new )
+    : Json offs ( json_arr_new )
+    : ~ i k k0
+    ~ & < k k1 < k ( vec_len [LpTok] lps ) {
+        // the token's span in `full` (a token starts where the last one
+        // ended; the first where the reply began, past a forced prefill),
+        // kept where it overlaps (from, upto] and cut to the overlap
+        : i e ( vec_at [i] tends k )
+        : i st ? > k 0 ( vec_at [i] tends - k 1 ) base
+        ? & > e from < st upto {
+            : LpTok x ( vec_at [LpTok] lps k )
+            : i lo - ? > from st from st st
+            : i hi - ? < upto e upto e st
+            ? chat { : b _1 ( json_arr_push content ( __oai_lp_entry t x lo hi ) ) } {
+                : ( Vec u ) bs ( tok_piece t . x id )
+                : b _2 ( json_arr_push toks ( json_str_lit ( string_data ( __api_utf8 ( bytes_to_str ( vec_clone [u] bs ) ) ) ) ) )
+                : b _3 ( json_arr_push tlps ( json_float . x lp ) )
+                : Json tm ( json_obj_new )
+                : ~ i q 0
+                ~ < q ( vec_len [i] . x top_id ) {
+                    : ( Vec u ) qb ( tok_piece t ( vec_at [i] . x top_id q ) )
+                    : b _4 ( json_obj_set tm ( string_data ( __api_utf8 ( bytes_to_str ( vec_clone [u] qb ) ) ) ) ( json_float ( vec_at [f] . x top_lp q ) ) )
+                    = q + q 1
+                }
+                : b _5 ( json_arr_push tops tm )
+                : b _6 ( json_arr_push offs ( json_int ? > k 0 ( vec_at [i] tends - k 1 ) 0 ) )
+            }
+        } {}
+        = k + k 1
+    }
+    ? chat {
+        : b _7 ( json_obj_set o `content` content )
+        : b _8 ( json_obj_set o `refusal` ( json_null ) )
+    } {
+        : b _9 ( json_obj_set o `tokens` toks )
+        : b _a ( json_obj_set o `token_logprobs` tlps )
+        : b _b ( json_obj_set o `top_logprobs` tops )
+        : b _c ( json_obj_set o `text_offset` offs )
+    }
+    ^ o
+}
+
+// Where a choice's content ends in `full`: at its first <tool_call> when
+// the reply called (the call is not content), else at the end.
+@ __api_content_end GenReq rq String full i a b called → i {
+    : i n ( string_len full )
+    ? | ! called < a 0 { ^ n } {}
+    : i tc ( nurl_str_find_from ( string_data full ) a `<tool_call>` )
+    ? < tc 0 { ^ n } {}
+    // (the white space before the call is not content either: the parse trims it)
+    : ~ i e tc
+    ~ & > e a != 0 ( is_space ( string_get full - e 1 ) ) { = e - e 1 }
+    ^ e
+}
+
+// A streamed chunk of logprobs alone (an empty delta / text).
+@ __oai_lp_chunk GenReq rq Json lp → String {
+    : b chat == . rq proto API_OAI_CHAT
+    : Json j ( __oai_head rq ? chat `chat.completion.chunk` `text_completion` )
+    : Json ch ( json_obj_new )
+    : b _1 ( json_obj_set ch `index` ( json_int . rq choice ) )
+    ? chat { : b _2 ( json_obj_set ch `delta` ( json_obj_new ) ) } { : b _3 ( json_obj_set ch `text` ( json_str_lit `` ) ) }
+    : b _4 ( json_obj_set ch `logprobs` lp )
+    : b _5 ( json_obj_set ch `finish_reason` ( json_null ) )
+    : Json arr ( json_arr_new )
+    : b _6 ( json_arr_push arr ch )
+    : b _7 ( json_obj_set j `choices` arr )
+    ? . rq usage { : b _8 ( json_obj_set j `usage` ( json_null ) ) } {}
+    ^ ( __oai_event j )
+}
+
+// The content a reply that called keeps past its calls — the parse's
+// content beyond the text before the first <tool_call>, which a stream has
+// already sent.
+@ __api_after_calls GenReq rq String full → String {
+    : String ans . ( _api_parts full . rq split . rq think_open ) answer
+    : ToolParse tp ( __api_reply_tools rq ans )
+    : i first ( nurl_str_find ( string_data ans ) `<tool_call>` )
+    ? < first 0 { ^ ( string_new ) } {}
+    : i sent ( string_len ( string_trim_end ( string_substr ans 0 first ) ) )
+    : i n ( string_len . tp content )
+    ? <= n sent { ^ ( string_new ) } {}
+    ^ ( string_substr . tp content sent - n sent )
+}
+
+// Where a reply's answer starts in `full` (the reasoning before it is not
+// the answer's; -1: not yet).
+@ __api_answer_at GenReq rq String full → i {
+    : ThinkSplit ts ( __api_think_split full . rq split . rq think_open )
+    ^ ? . ts undecided -1 . ts cs
+}
+
+// A streamed choice is over: OpenAI's tool_calls chunk when it called, then
+// its closing chunk (the other protocols have one choice and close with
+// the stream).
+@ __api_end_choice TcpConn c GenReq rq s finish ( Vec ToolCall ) calls → v {
+    ? ( __api_is_oai . rq proto ) {} { ^ }
+    ? > ( vec_len [ToolCall] calls ) 0 {
+        : Json tj ( __oai_head rq `chat.completion.chunk` )
+        : Json tch ( json_obj_new )
+        : b _t1 ( json_obj_set tch `index` ( json_int . rq choice ) )
+        : Json td ( json_obj_new )
+        : b _t2 ( json_obj_set td `tool_calls` ( __oai_tool_calls calls T ) )
+        : b _t3 ( json_obj_set tch `delta` td )
+        : b _t4 ( json_obj_set tch `logprobs` ( json_null ) )
+        : b _t5 ( json_obj_set tch `finish_reason` ( json_null ) )
+        : Json tarr ( json_arr_new )
+        : b _t6 ( json_arr_push tarr tch )
+        : b _t7 ( json_obj_set tj `choices` tarr )
+        ? . rq usage { : b _t9 ( json_obj_set tj `usage` ( json_null ) ) } {}
+        : b _t8 ( __api_write_str c ( __oai_event tj ) )
+    } {}
+    : b _1 ( __api_write_str c ( __oai_chunk rq `` F finish F ) )
+}
+
+// Close a stream: ollama's done frame, the web UI's; OpenAI's usage chunk
+// when asked for, and `data: [DONE]`.
+@ __api_close_stream TcpConn c GenReq rq s finish i nprompt i neval i gen_ms → v {
+    ? == . rq proto API_WEB {
+        : Json j ( json_obj_new )
+        : b _1 ( json_obj_set j `t` ( json_str_lit `done` ) )
+        : b _2 ( json_obj_set j `finish` ( json_str_lit finish ) )
+        : b _3 ( json_obj_set j `prompt_tokens` ( json_int nprompt ) )
+        : b _4 ( json_obj_set j `tokens` ( json_int neval ) )
+        : b _5 ( json_obj_set j `prompt_ms` ( json_int . rq prompt_ms ) )
+        : b _6 ( json_obj_set j `gen_ms` ( json_int gen_ms ) )
+        : b _7 ( __api_write_str c ( __web_frame j ) )
+        : !v NetErr _w ( response_end_chunked c )
+        ^
+    } {}
     ? ( __api_is_oai . rq proto ) {
-        : b _1 ( __api_write_str c ( __oai_chunk rq `` F finish F ) )
         ? . rq usage {
             : Json j ( __oai_head rq ? == . rq proto API_OAI_CHAT `chat.completion.chunk` `text_completion` )
             : b _2 ( json_obj_set j `choices` ( json_arr_new ) )
@@ -703,32 +1121,48 @@ $ `stdlib/std/utf8.nu`
     : !v NetErr _e ( response_end_chunked c )
 }
 
-// Answer a non-streaming request with the whole text at once: its answer,
-// and its reasoning apart when it had one.
-@ __api_reply_once TcpConn c GenReq rq s finish i nprompt i neval String raw → v {
-    : Parts ts ( _api_parts raw . rq split . rq think_open )
-    : String full ( __api_utf8 . ts answer )
-    : String thinking ( __api_utf8 . ts reasoning )
+// Answer a non-streaming request with the whole text at once: each
+// choice's answer, its reasoning apart when it had one, its calls, and its
+// logprobs when asked for.
+@ __api_reply_once TcpConn c GenReq rq Tok t ( Vec Choice ) outs i nprompt i neval → v {
     ? ( __api_is_oai . rq proto ) {
         : b chat == . rq proto API_OAI_CHAT
         : Json j ( __oai_head rq ? chat `chat.completion` `text_completion` )
-        : Json ch ( json_obj_new )
-        : b _1 ( json_obj_set ch `index` ( json_int 0 ) )
-        ? chat {
-            : Json msg ( json_obj_new )
-            : b _2 ( json_obj_set msg `role` ( json_str_lit `assistant` ) )
-            : b _3 ( json_obj_set msg `content` ( json_str_lit ( string_data full ) ) )
-            ? . ts has { : b _r ( json_obj_set msg `reasoning_content` ( json_str_lit ( string_data thinking ) ) ) } {}
-            : b _4 ( json_obj_set ch `message` msg )
-        } {
-            : b _5 ( json_obj_set ch `text` ( json_str_lit ( string_data full ) ) )
-        }
-        : b _6 ( json_obj_set ch `logprobs` ( json_null ) )
-        : b _7 ( json_obj_set ch `finish_reason` ( json_str_lit finish ) )
         : Json arr ( json_arr_new )
-        : b _8 ( json_arr_push arr ch )
+        : ~ i k 0
+        ~ < k ( vec_len [Choice] outs ) {
+            : Choice one ( vec_at [Choice] outs k )
+            : Parts ts ( _api_parts . one full . rq split . rq think_open )
+            : ToolParse tp ( __api_reply_tools rq . ts answer )
+            : b called > ( vec_len [ToolCall] . tp calls ) 0
+            : String full ( __api_utf8 ? called . tp content . ts answer )
+            : String thinking ( __api_utf8 . ts reasoning )
+            : Json ch ( json_obj_new )
+            : b _1 ( json_obj_set ch `index` ( json_int k ) )
+            ? chat {
+                : Json msg ( json_obj_new )
+                : b _2 ( json_obj_set msg `role` ( json_str_lit `assistant` ) )
+                // (a reply that only calls has no content: null, as OpenAI's)
+                : b _3 ( json_obj_set msg `content` ? & called == 0 ( string_len full ) ( json_null ) ( json_str_lit ( string_data full ) ) )
+                ? . ts has { : b _r ( json_obj_set msg `reasoning_content` ( json_str_lit ( string_data thinking ) ) ) } {}
+                ? called { : b _tc ( json_obj_set msg `tool_calls` ( __oai_tool_calls . tp calls F ) ) } {}
+                : b _rf ( json_obj_set msg `refusal` ( json_null ) )
+                : b _4 ( json_obj_set ch `message` msg )
+            } {
+                : b _5 ( json_obj_set ch `text` ( json_str_lit ( string_data full ) ) )
+            }
+            ? >= . rq ntop 0 {
+                : i a ( __api_answer_at rq . one full )
+                : i ce ( __api_content_end rq . one full a called )
+                : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends ( string_len . rq prefill ) 0 ( vec_len [LpTok] . one lps ) ? < a 0 ce a ce ) )
+            } { : b _6b ( json_obj_set ch `logprobs` ( json_null ) ) }
+            : b _7 ( json_obj_set ch `finish_reason` ( json_str_lit ? called `tool_calls` ( string_data . one finish ) ) )
+            : b _8 ( json_arr_push arr ch )
+            = k + k 1
+        }
         : b _9 ( json_obj_set j `choices` arr )
         : b _a ( json_obj_set j `usage` ( __oai_usage nprompt neval ) )
+        ? chat { : b _sf ( json_obj_set j `system_fingerprint` ( json_str_lit `nurllama` ) ) } {}
         : ( Vec Header ) hs ( vec_new [Header] )
         ( vec_push [Header] hs ( header_new `Content-Type` `application/json` ) )
         : !v NetErr r ( response_begin_chunked c 200 hs )
@@ -739,20 +1173,119 @@ $ `stdlib/std/utf8.nu`
         : !v NetErr _e ( response_end_chunked c )
         ^
     } {}
+    : Choice one ( vec_at [Choice] outs 0 )
+    : Parts ts ( _api_parts . one full . rq split . rq think_open )
+    : String full ( __api_utf8 . ts answer )
+    : String thinking ( __api_utf8 . ts reasoning )
     ? ( __api_begin_ndjson c ) {} { ^ }
     : s field ? == . rq proto API_OLLAMA_GEN `response` `message`
-    : b _w2 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval T finish ( string_data full ) . ts has ( string_data thinking ) ) )
+    : b _w2 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval T ( string_data . one finish ) ( string_data full ) . ts has ( string_data thinking ) ) )
     : !v NetErr _e2 ( response_end_chunked c )
 }
 
-// Generate for `rq` and answer it. Every token's text is appended to
-// `full`; a stop sequence in the answer (not the reasoning) ends the
-// generation and is cut off; while streaming, everything that can no
-// longer change goes out at once (__api_flush). finish_reason is
-// `stop` when the model ended its turn (end-of-sequence, its dialect's
-// terminator) or a stop sequence matched, `length` when the token budget
-// or the context ran out.
-@ __api_generate TcpConn c GenReq rq → b {
+// ── the prompt prefix cache ─────────────────────────────────────────
+//
+// A conversation's next prompt repeats the last one's history token for
+// token, so the server keeps the model's state at the end of the history it
+// last prefilled — the KV rows below that position stay put, and a
+// recurrent model's (qwen35's) DeltaNet states are snapshotted there — and
+// the next prompt that starts with those tokens only prefills the rest.
+// Whatever else evaluates the model drops it (__api_prefix_clear).
+: ApiPrefix {
+    String model
+    ( Vec i ) ids
+}
+
+@ __api_prefix0 → ( Locked ApiPrefix ) { ^ ( locked_new [ApiPrefix] @ ApiPrefix { ( string_new ) ( vec_new [i] ) } ) }
+
+: ( Locked ApiPrefix ) g_api_prefix ( __api_prefix0 )
+
+@ __api_prefix_clear → v { ( locked_set [ApiPrefix] g_api_prefix @ ApiPrefix { ( string_new ) ( vec_new [i] ) } ) }
+
+// Prefill `ids` (its first `hist` tokens the conversation's history),
+// reusing the cached prefix where it matches; then the history becomes the
+// cached prefix. → the tokens reused.
+@ __api_prefill Llm m ( Vec i ) ids i hist → i {
+    : i n ( vec_len [i] ids )
+    : String name ( __api_cfg_name )
+    : ApiPrefix pc ( locked_get [ApiPrefix] g_api_prefix )
+    : i c ( vec_len [i] . pc ids )
+    : ~ i start 0
+    ? & & & > c 0 < c n <= c hist != 0 ( nurl_str_eq ( string_data . pc model ) ( string_data name ) ) {
+        : ~ b same T
+        : ~ i k 0
+        ~ & same < k c { ? != ( vec_at [i] ids k ) ( vec_at [i] . pc ids k ) { = same F } {} = k + k 1 }
+        ? same {
+            ? ( llm_is_recurrent m ) {
+                ? == ( llm_snap_restore m ) c { = start c } {}
+            } { = start c }
+        } {}
+    } {}
+    ? < start hist { ( llm_prefill_range m ids start - hist start start ) } {}
+    // the history's end is the next conversation turn's starting point
+    : b keep ? ( llm_is_recurrent m ) == ( llm_snap_save m ) hist T
+    ? & keep > hist 0 {
+        : ( Vec i ) hs ( vec_new [i] )
+        : ~ i k2 0
+        ~ < k2 hist { ( vec_push [i] hs ( vec_at [i] ids k2 ) ) = k2 + k2 1 }
+        ( locked_set [ApiPrefix] g_api_prefix @ ApiPrefix { ( string_clone name ) hs } )
+    } { ( __api_prefix_clear ) }
+    ? < hist n { ( llm_prefill_range m ids hist - n hist hist ) } {}
+    ^ start
+}
+
+// The last reply __api_generate produced, whole — read by the web stream,
+// under g_api_gen, to keep the answer in the conversation.
+@ __api_last0 → ( Locked String ) { ^ ( locked_new [String] ( string_new ) ) }
+
+: ( Locked String ) g_api_last ( __api_last0 )
+
+@ __api_set_last s v → v { ( locked_set [String] g_api_last ( string_from v ) ) }
+
+@ __api_get_last → String { ^ ( locked_get [String] g_api_last ) }
+
+@ __api_proto_name i proto → s {
+    ? == proto API_OLLAMA_GEN { ^ `/api/generate` } {}
+    ? == proto API_OLLAMA_CHAT { ^ `/api/chat` } {}
+    ? == proto API_OAI_CHAT { ^ `/v1/chat/completions` } {}
+    ? == proto API_OAI_TEXT { ^ `/v1/completions` } {}
+    ^ `web chat`
+}
+
+// One line of the live log per generation: who asked, how much, how fast.
+@ __api_log_gen GenReq rq i nprompt i produced i gen_ms b broken → v {
+    : String m ( string_from ( __api_proto_name . rq proto ) )
+    ( string_push_str m ` · ` )
+    ( string_push_int m nprompt )
+    ( string_push_str m ` new prompt tokens in ` )
+    ( __api_push_secs m . rq prompt_ms )
+    ( string_push_str m ` s · ` )
+    ( string_push_int m produced )
+    ( string_push_str m ` tokens in ` )
+    ( __api_push_secs m gen_ms )
+    ( string_push_str m ` s` )
+    ? > gen_ms 0 {
+        ( string_push_str m ` (` )
+        ( __api_push_secs m / * produced 1000000 gen_ms )
+        ( string_push_str m ` tok/s)` )
+    } {}
+    ? broken { ( string_push_str m ` · client went away` ) } {}
+    ( weblog ( string_data m ) )
+}
+
+// Generate for `rq` and answer it: `n` choices, one after another. Every
+// token's text is appended to the choice's `full`; a stop sequence in the
+// answer (not the reasoning) ends the generation and is cut off; while
+// streaming, everything that can no longer change goes out at once
+// (__api_flush), and the logprobs of the tokens it covers after it.
+// finish_reason is `stop` when the model ended its turn (end-of-sequence,
+// its dialect's terminator) or a stop sequence matched, `length` when the
+// token budget or the context ran out, `tool_calls` when it called.
+@ __api_generate TcpConn c inout GenReq rq → b {
+    // (the last reply goes first: a request refused below must not leave
+    // the previous one — maybe another client's — for the web stream to
+    // store as this one's)
+    ( __api_set_last `` )
     : Llm m ( __api_llm )
     : Tok t ( Tok_share ( llm_tok m ) )
     : ( Vec i ) ids ( tok_encode t ( string_data . rq prompt ) T )
@@ -762,47 +1295,164 @@ $ `stdlib/std/utf8.nu`
     } {}
     : ~ i limit - ( llm_n_ctx m ) nprompt
     ? & > . rq npredict 0 < . rq npredict limit { = limit . rq npredict } {}
-    ? . rq stream { ? ( __api_begin_stream c rq ) {} { ^ T } } {}
-
-    : ~ String full ( string_new )
-    : ~ i rsent -1
-    : ~ i csent -1
-    : ~ i produced 0
-    : ~ b ended F
-    : ~ b broken F
-    // Diffusion model: the block-denoise loop produces the whole response
-    // (src/diffuse.nu); its tokens then go through the same path as an
-    // autoregressive model's, just all at once.
+    = . rq nprompt nprompt
     : b diffusion ( llm_is_diffusion m )
-    : Rng rng ( rng_seed . rq seed )
-    : ~ ( Vec i ) gen ( vec_new [i] )
-    ? diffusion { = gen ( dz_generate m ids limit 32 0.7 0.5 16 . rq temp rng ) } { ( llm_prefill m ids ) }
-    : ~ i pos nprompt
-    ~ & & ! ended ! broken ? diffusion < produced ( vec_len [i] gen ) < produced limit {
-        : i nt ? diffusion ( vec_at [i] gen produced ) ( sample_next m rng . rq temp . rq topk . rq topp )
-        ? & ! diffusion ( llm_is_eog m nt ) { = ended T } {
-            : String piece ( bytes_to_str ( tok_piece t nt ) )
-            // a chat dialect's terminator may arrive as plain text
-            ? & ! diffusion ( chat_stop_matches g_api_style ( string_data piece ) ) { = ended T } {
-                = produced + produced 1
-                // a stop sequence ends the answer (never the reasoning)
-                ? ( _api_take full ( string_data piece ) . rq split . rq think_open . rq stops ) { = ended T } {}
-                ? . rq stream { ? ( __api_flush c rq full ended rsent csent ) {} { = broken T } } {}
-                ? | | ended broken diffusion {} {
-                    ( llm_eval m nt pos )
-                    = pos + pos 1
+    : b oai ( __api_is_oai . rq proto )
+    : b want_lp & oai >= . rq ntop 0
+    : ~ ( Vec Choice ) outs ( vec_new [Choice] )
+    : ~ i total 0
+    : ~ i gen_total 0
+    : ~ i prompt_new nprompt
+    : ~ b broken F
+    : ~ b opened F
+    : ~ i ci 0
+    ~ & ! broken < ci . rq n {
+        = . rq choice ci
+        // (a reply the prompt already began — a forced function call —
+        // starts with that text, so the stream and the parse see the
+        // whole call)
+        : ~ String full ( string_clone . rq prefill )
+        : ~ i rsent -1
+        : ~ i csent -1
+        : ~ i produced 0
+        : ~ i drawn 0
+        : ~ b ended F
+        : ~ ( Vec LpTok ) lps ( vec_new [LpTok] )
+        : ~ ( Vec i ) tends ( vec_new [i] )
+        : ~ i lsent 0
+        // Diffusion model: the block-denoise loop produces the whole
+        // response (src/diffuse.nu); its tokens then go through the same
+        // path as an autoregressive model's, just all at once.
+        : Rng rng ( rng_seed + . rq seed ci )
+        : ~ ( Vec i ) gen ( vec_new [i] )
+        // the stream opens once the prompt is read, so its first frame can
+        // say how long that took
+        : i t0 ( monotonic_ns )
+        : ~ i reused 0
+        ? diffusion {
+            ( __api_prefix_clear )
+            = gen ( dz_generate m ids limit 32 0.7 0.5 16 . rq temp rng )
+        } {
+            // a chat prompt's history: everything before its last generation
+            // prompt, when that is a token prefix of the whole
+            : ~ i hist nprompt
+            ? . rq split {
+                : i he ( chat_history_end g_api_style . rq prompt )
+                ? > he 0 {
+                    : String hp ( string_substr . rq prompt 0 he )
+                    : ( Vec i ) hids ( tok_encode t ( string_data hp ) T )
+                    : i hn ( vec_len [i] hids )
+                    : ~ b pre < hn nprompt
+                    : ~ i k 0
+                    ~ & pre < k hn { ? != ( vec_at [i] hids k ) ( vec_at [i] ids k ) { = pre F } {} = k + k 1 }
+                    ? pre { = hist hn } {}
+                } {}
+            } {}
+            = reused ( __api_prefill m ids hist )
+        }
+        ? == ci 0 {
+            = . rq prompt_ms ( elapsed_ms_since t0 )
+            = . rq nprompt - nprompt reused
+            = prompt_new - nprompt reused
+        } {}
+        : i t1 ( monotonic_ns )
+        ? & . rq stream ! opened {
+            ? ( __api_begin_stream c rq ) {} { ^ T }
+            = opened T
+        } {}
+        // a later choice's stream opens with its role
+        ? & & . rq stream > ci 0 == . rq proto API_OAI_CHAT { ? ( __api_write_str c ( __oai_chunk rq `` T `` F ) ) {} { = broken T } } {}
+        // the tokens: one a step, or (an MTP block) up to K + 1 (src/spec.nu)
+        : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng . rq temp . rq topk . rq topp ( dec_default_k ) )
+        ? | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0 {
+            ( dec_set_proc dc ( lproc_new . rq presence . rq frequency ( vec_clone [i] . rq bias_id ) ( vec_clone [f] . rq bias_v ) . rq json . rq obj_only . rq think_open . rq ntop ) )
+        } {}
+        ~ & & ! ended ! broken ? diffusion < produced ( vec_len [i] gen ) < produced limit {
+            : ~ i nt 0
+            ? diffusion { = nt ( vec_at [i] gen produced ) } { = nt ( dec_next dc ) = drawn + drawn 1 }
+            ? & ! diffusion ( llm_is_eog m nt ) { = ended T } {
+                : String piece ( bytes_to_str ( tok_piece t nt ) )
+                // a chat dialect's terminator may arrive as plain text
+                ? & ! diffusion ( chat_stop_matches g_api_style ( string_data piece ) ) { = ended T } {
+                    = produced + produced 1
+                    // a stop sequence ends the answer (never the reasoning)
+                    : b stopped ( _api_take full ( string_data piece ) . rq split . rq think_open . rq stops )
+                    ? stopped { = ended T } {}
+                    // (the token that completed a stop sequence carries text
+                    // past the cut: its record is left out)
+                    ? & & want_lp ! diffusion ! stopped {
+                        ( vec_push [LpTok] lps ( lproc_lp_at . dc p - drawn 1 ) )
+                        ( vec_push [i] tends ( string_len full ) )
+                    } {}
+                    ? . rq stream {
+                        ? ( __api_flush c rq full ended . rq tools_on rsent csent ) {} { = broken T }
+                        ? & want_lp ! broken {
+                            : i a ( __api_answer_at rq full )
+                            ? & >= a 0 > csent a {
+                                // the tokens the sent answer now covers
+                                : ~ i hi lsent
+                                ~ & < hi ( vec_len [i] tends ) <= ( vec_at [i] tends hi ) csent { = hi + hi 1 }
+                                ? > hi lsent {
+                                    : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
+                                    : Json lp ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent hi ? < from a a from csent )
+                                    ? ( __api_write_str c ( __oai_lp_chunk rq lp ) ) {} { = broken T }
+                                    = lsent hi
+                                } {}
+                            } {}
+                        } {}
+                    } {}
                 }
             }
         }
+        : i gen_ms ( elapsed_ms_since t1 )
+        = gen_total + gen_total gen_ms
+        ( __api_log_gen rq . rq nprompt produced gen_ms broken )
+        ? > . dc accepted 0 {
+            : String am ( string_from `  (MTP: ` )
+            ( string_push_int am . dc accepted ) ( string_push_str am ` drafted tokens kept in ` )
+            ( string_push_int am . dc steps ) ( string_push_str am ` steps)` )
+            ( weblog ( string_data am ) )
+        } {}
+        ? > reused 0 {
+            : String rm ( string_from `  (` )
+            ( string_push_int rm reused ) ( string_push_str rm ` prompt tokens reused from the last turn)` )
+            ( weblog ( string_data rm ) )
+        } {}
+        ? broken {} {
+            : s finish0 ? ended `stop` ? & diffusion < produced limit `stop` `length`
+            = total + total produced
+            ? . rq stream {
+                : ( Vec ToolCall ) calls . ( __api_reply_tools rq . ( _api_parts full . rq split . rq think_open ) answer ) calls
+                : b called > ( vec_len [ToolCall] calls ) 0
+                // what was held back for a stop or a `</think>` that never
+                // came (and a <tool_call> that did not parse: its text is
+                // the answer's)
+                ? ( __api_flush c rq full T called rsent csent ) {} { ^ T }
+                // text after the calls (the stream held back all of it from
+                // the first <tool_call>): what the parse kept as content
+                ? called {
+                    : String extra ( __api_after_calls rq full )
+                    ? > ( string_len extra ) 0 { ? ( __api_write_str c ( __oai_chunk rq ( string_data ( __api_utf8 extra ) ) F `` F ) ) {} { ^ T } } {}
+                } {}
+                ? & want_lp < lsent ( vec_len [i] tends ) {
+                    : i a ( __api_answer_at rq full )
+                    : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
+                    : i ce ( __api_content_end rq full a called )
+                    : i lo ? < a 0 ce ? < from a a from
+                    : b _l ( __api_write_str c ( __oai_lp_chunk rq ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent ( vec_len [LpTok] lps ) lo ce ) ) )
+                } {}
+                ( __api_end_choice c rq ? called `tool_calls` finish0 calls )
+            } {}
+            ( vec_push [Choice] outs @ Choice { full ( string_from finish0 ) produced lps tends } )
+        }
+        = ci + ci 1
     }
     ? broken { ^ T } {}
-    : s finish ? ended `stop` ? & diffusion < produced limit `stop` `length`
+    ( __api_set_last ( string_data . ( vec_at [Choice] outs 0 ) full ) )
     ? . rq stream {
-        // what was held back for a stop or a `</think>` that never came
-        ? ( __api_flush c rq full T rsent csent ) {} { ^ T }
-        ( __api_end_stream c rq finish nprompt produced )
+        ( __api_close_stream c rq ( string_data . ( vec_at [Choice] outs 0 ) finish ) prompt_new total gen_total )
     } {
-        ( __api_reply_once c rq finish nprompt produced full )
+        ( __api_reply_once c rq t outs prompt_new total )
     }
     ^ T
 }
@@ -870,12 +1520,208 @@ $ `stdlib/std/utf8.nu`
     }
 }
 
+// A request's role as the templates know it: OpenAI's newer `developer`
+// is the system turn, the legacy `function` result a tool turn.
+@ _api_role_name String role → String {
+    ? ( nurl_str_eq ( string_data role ) `developer` ) { ^ ( string_from `system` ) } {}
+    ? ( nurl_str_eq ( string_data role ) `function` ) { ^ ( string_from `tool` ) } {}
+    ^ role
+}
+
+// An assistant message's tool_calls (and the legacy function_call) into
+// `m`: each call's function name and its arguments' text (a string as
+// given, an object as its JSON).
+@ _oai_msg_calls Json mo inout ChatMsg m → String {
+    ?? ( json_obj_get mo `tool_calls` ) {
+        T tcs → {
+            ? ( json_is_null tcs ) { ^ ( string_new ) } {}
+            ? ( json_is_arr tcs ) {} { ^ ( string_from `tool_calls must be an array` ) }
+            : ~ i k 0
+            ~ < k ( json_arr_len tcs ) {
+                ?? ( json_arr_get tcs k ) {
+                    T tc → {
+                        : String e ( __oai_one_call tc m )
+                        ? > ( string_len e ) 0 { ^ e } {}
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    ?? ( json_obj_get mo `function_call` ) {
+        T fc → { ? ( json_is_obj fc ) { ^ ( __oai_one_call fc m ) } {} }
+        F → {}
+    }
+    ^ ( string_new )
+}
+
+@ __oai_one_call Json tc inout ChatMsg m → String {
+    : Json f ?? ( json_obj_get tc `function` ) { T x → x F → tc }
+    : String name ( __api_str f `name` `` )
+    ? == 0 ( string_len name ) { ^ ( string_from `a tool call is missing its function name` ) } {}
+    : ~ String args ( string_from `{}` )
+    ?? ( json_obj_get f `arguments` ) {
+        T a → {
+            ? ( json_is_str a ) {
+                ? > ( string_len ( string_trim ( string_from ( json_str_data a ) ) ) ) 0 { = args ( string_from ( json_str_data a ) ) } {}
+            } { ? ( json_is_null a ) {} { = args ( json_stringify a ) } }
+        }
+        F → {}
+    }
+    ( vec_push [ToolCall] . m calls @ ToolCall { ( __api_str tc `id` `` ) name args } )
+    ^ ( string_new )
+}
+
+// The request's tools (and the legacy `functions`) into `tools`, as
+// {type: function, function: {name, description, parameters}} each, and
+// tool_choice (and the legacy function_call) into `force` — "" auto,
+// `required`, or one function's name; `none` takes the tools away. An
+// error message (empty = none).
+@ _oai_tools Json j inout Json tools inout String force → String {
+    ?? ( json_obj_get j `tools` ) {
+        T tv → {
+            ? ( json_is_null tv ) {} {
+                ? ( json_is_arr tv ) {} { ^ ( string_from `tools must be an array` ) }
+                : ~ i k 0
+                ~ < k ( json_arr_len tv ) {
+                    ?? ( json_arr_get tv k ) {
+                        T t → {
+                            : String ty ( __api_str t `type` `function` )
+                            ? ( nurl_str_eq ( string_data ty ) `function` ) {} { ^ ( string_from `only tools of type "function" are supported` ) }
+                            ?? ( json_obj_get t `function` ) {
+                                T f → {
+                                    ? > ( string_len ( __api_str f `name` `` ) ) 0 {} { ^ ( string_from `a tool's function is missing its name` ) }
+                                    : b _1 ( json_arr_push tools ( json_clone t ) )
+                                }
+                                F → { ^ ( string_from `a tool is missing its "function"` ) }
+                            }
+                        }
+                        F → {}
+                    }
+                    = k + k 1
+                }
+            }
+        }
+        F → {}
+    }
+    ?? ( json_obj_get j `functions` ) {
+        T fv → {
+            ? ( json_is_arr fv ) {
+                : ~ i k 0
+                ~ < k ( json_arr_len fv ) {
+                    ?? ( json_arr_get fv k ) {
+                        T f → {
+                            ? > ( string_len ( __api_str f `name` `` ) ) 0 {} { ^ ( string_from `a function is missing its name` ) }
+                            : Json t ( json_obj_new )
+                            : b _1 ( json_obj_set t `type` ( json_str_lit `function` ) )
+                            : b _2 ( json_obj_set t `function` ( json_clone f ) )
+                            : b _3 ( json_arr_push tools t )
+                        }
+                        F → {}
+                    }
+                    = k + k 1
+                }
+            } {}
+        }
+        F → {}
+    }
+    : ~ ? Json cv ( json_obj_get j `tool_choice` )
+    ? ( opt_is_some [Json] cv ) {} { = cv ( json_obj_get j `function_call` ) }
+    ?? cv {
+        T c → {
+            ? ( json_is_str c ) {
+                : s cs ( json_str_data c )
+                ? ( nurl_str_eq cs `none` ) { = tools ( json_arr_new ) ^ ( string_new ) } {}
+                ? ( nurl_str_eq cs `required` ) { = force ( string_from ( chat_force_any ) ) } {
+                    ? ( nurl_str_eq cs `auto` ) {} { ^ ( string_from `tool_choice must be "none", "auto", "required" or a function` ) }
+                }
+            } {
+                ? ( json_is_obj c ) {
+                    : Json f ?? ( json_obj_get c `function` ) { T x → x F → c }
+                    = force ( __api_str f `name` `` )
+                    ? == 0 ( string_len force ) { ^ ( string_from `tool_choice names no function` ) } {}
+                } {}
+            }
+        }
+        F → {}
+    }
+    ? > ( string_len force ) 0 {
+        ? == 0 ( json_arr_len tools ) { ^ ( string_from `tool_choice asks for a call but no tools are given` ) } {}
+        ? ( nurl_str_eq ( string_data force ) ( chat_force_any ) ) {} {
+            // one function: the model is offered only it
+            : ~ Json one ( json_arr_new )
+            : ~ i k 0
+            ~ < k ( json_arr_len tools ) {
+                ?? ( json_arr_get tools k ) {
+                    T t → {
+                        ?? ( json_obj_get t `function` ) {
+                            T f → { ? ( nurl_str_eq ( string_data ( __api_str f `name` `` ) ) ( string_data force ) ) { : b _1 ( json_arr_push one ( json_clone t ) ) } {} }
+                            F → {}
+                        }
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+            ? == 0 ( json_arr_len one ) {
+                : String m ( string_from `tool_choice names a function that is not among the tools: ` )
+                ( string_push_str m ( string_data force ) )
+                ^ m
+            } {}
+            = tools one
+        }
+    } {}
+    ^ ( string_new )
+}
+
+// The messages with `hint` at the end of their system turn (one made when
+// there is none) — JSON mode's instruction; a json_object request that
+// already asks for JSON in its own words is left as it is.
+@ __api_with_hint ( Vec ChatMsg ) msgs String hint → ( Vec ChatMsg ) {
+    : ~ ( Vec ChatMsg ) out ( vec_new [ChatMsg] )
+    : b schema >= ( nurl_str_find ( string_data hint ) `schema` ) 0
+    : ~ b asks F
+    : ~ i k 0
+    ~ < k ( vec_len [ChatMsg] msgs ) {
+        ?? ( vec_get [ChatMsg] msgs k ) {
+            T m → { ? >= ( nurl_str_find ( string_data . m content ) `JSON` ) 0 { = asks T } {} }
+            F → {}
+        }
+        = k + k 1
+    }
+    : b add | schema ! asks
+    : ~ b first T
+    = k 0
+    ~ < k ( vec_len [ChatMsg] msgs ) {
+        ?? ( vec_get [ChatMsg] msgs k ) {
+            T m → {
+                : ~ ChatMsg c @ ChatMsg { ( string_clone . m role ) ( string_clone . m content ) . m has_reasoning ( string_clone . m reasoning ) ( vec_clone_with [ToolCall] . m calls \ ToolCall x → ToolCall { ^ @ ToolCall { ( string_clone . x id ) ( string_clone . x name ) ( string_clone . x args ) } } ) }
+                ? & & add first == 0 k {
+                    ? ( nurl_str_eq ( string_data . m role ) `system` ) {
+                        ( string_push_str . c content `\n\n` )
+                        ( string_push_str . c content ( string_data hint ) )
+                    } {
+                        ( vec_push [ChatMsg] out ( chat_msg `system` ( string_data hint ) ) )
+                    }
+                    = first F
+                } {}
+                ( vec_push [ChatMsg] out c )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ? & add == 0 ( vec_len [ChatMsg] msgs ) { ( vec_push [ChatMsg] out ( chat_msg `system` ( string_data hint ) ) ) } {}
+    ^ out
+}
+
 // The OpenAI fields of `j` into `rq` — a chat's messages into `msgs`, to be
 // rendered once the model (and so its chat template) is loaded; an error
 // message (empty = none).
 // What this server cannot do is refused with a reason rather than ignored:
-// more than one choice, tools, a structured response format, logprobs, an
-// image part.
+// best_of other than n, an image part.
 // A chat message from a request: its role, its text, and an assistant
 // message's reasoning when the request gives it apart (`rkey`: OpenAI's
 // reasoning_content, ollama's thinking).
@@ -905,20 +1751,112 @@ $ `stdlib/std/utf8.nu`
 
 @ __oai_parse Json j inout GenReq rq inout ( Vec ChatMsg ) msgs inout ChatOpts opts → String {
     : b chat == . rq proto API_OAI_CHAT
-    ? > ( __api_num_i j `n` 1 ) 1 { ^ ( string_from `n > 1 is not supported: nurllama returns one choice` ) } {}
-    ? > ( __api_num_i j `best_of` 1 ) 1 { ^ ( string_from `best_of > 1 is not supported` ) } {}
-    ?? ( json_obj_get j `tools` ) {
-        T tv → { ? & ( json_is_arr tv ) > ( json_arr_len tv ) 0 { ^ ( string_from `tools are not supported` ) } {} }
-        F → {}
-    }
-    ?? ( json_obj_get j `response_format` ) {
-        T rf → {
-            : String ty ( __api_str rf `type` `text` )
-            ? ( nurl_str_eq ( string_data ty ) `text` ) {} { ^ ( string_from `response_format other than text is not supported` ) }
+    = . rq n ( __api_num_i j `n` 1 )
+    ? | < . rq n 1 > . rq n 16 { ^ ( string_from `n must be between 1 and 16` ) } {}
+    ? != ( __api_num_i j `best_of` . rq n ) . rq n { ^ ( string_from `best_of other than n is not supported` ) } {}
+    = . rq presence ( __api_num_f j `presence_penalty` 0.0 )
+    = . rq frequency ( __api_num_f j `frequency_penalty` 0.0 )
+    ? | | | < . rq presence -2.0 > . rq presence 2.0 < . rq frequency -2.0 > . rq frequency 2.0 {
+        ^ ( string_from `presence_penalty and frequency_penalty must be between -2 and 2` )
+    } {}
+    ?? ( json_obj_get j `logit_bias` ) {
+        T lb → {
+            ? ( json_is_null lb ) {} {
+                ? ( json_is_obj lb ) {} { ^ ( string_from `logit_bias must be an object of token ids` ) }
+                : ( Vec String ) ks ( json_obj_keys lb )
+                : ~ i k 0
+                ~ < k ( vec_len [String] ks ) {
+                    : String key ( string_clone ( vec_at [String] ks k ) )
+                    ?? ( string_to_int key ) {
+                        T id → {
+                            : ~ f bv ( __api_num_f lb ( string_data key ) 0.0 )
+                            ? > bv 100.0 { = bv 100.0 } {}
+                            ? < bv -100.0 { = bv -100.0 } {}
+                            ( vec_push [i] . rq bias_id id )
+                            ( vec_push [f] . rq bias_v bv )
+                        }
+                        F _ → { ^ ( string_from `logit_bias keys must be token ids` ) }
+                    }
+                    = k + k 1
+                }
+            }
         }
         F → {}
     }
-    ? ( __api_bool j `logprobs` F ) { ^ ( string_from `logprobs are not supported` ) } {}
+    ? chat {
+        : ~ Json tools ( json_arr_new )
+        : ~ String force ( string_new )
+        : String terr ( _oai_tools j tools force )
+        ? > ( string_len terr ) 0 { ^ terr } {}
+        = . rq tools_on > ( json_arr_len tools ) 0
+        = . rq parallel ( __api_bool j `parallel_tool_calls` T )
+        = . rq tools ( json_clone tools )
+        = . opts tools tools
+        = . opts force force
+    } {}
+    // response_format: the answer is JSON (src/jsongram.nu constrains every
+    // token); a schema is shown to the model, which the grammar does not
+    // enforce beyond JSON itself — an object when the schema's type is
+    : ~ String jhint ( string_new )
+    ?? ( json_obj_get j `response_format` ) {
+        T rf → {
+            : String ty ( __api_str rf `type` `text` )
+            : s ts ( string_data ty )
+            ? ( nurl_str_eq ts `json_object` ) {
+                = . rq json T
+                = . rq obj_only T
+                = jhint ( string_from `Respond with a single JSON object and nothing else.` )
+            } {
+                ? ( nurl_str_eq ts `json_schema` ) {
+                    = . rq json T
+                    = . rq obj_only T
+                    = jhint ( string_from `Respond with a single JSON value and nothing else` )
+                    ?? ( json_obj_get rf `json_schema` ) {
+                        T js → {
+                            ?? ( json_obj_get js `schema` ) {
+                                T sc → {
+                                    : String sty ( __api_str sc `type` `object` )
+                                    = . rq obj_only ( nurl_str_eq ( string_data sty ) `object` )
+                                    ( string_push_str jhint `, matching this JSON schema:\n` )
+                                    : String st ( json_stringify sc )
+                                    ( string_push_str jhint ( string_data st ) )
+                                }
+                                F → { ( string_push_str jhint `.` ) }
+                            }
+                        }
+                        F → { ( string_push_str jhint `.` ) }
+                    }
+                } {
+                    ? ( nurl_str_eq ts `text` ) {} { ^ ( string_from `response_format must be text, json_object or json_schema` ) }
+                }
+            }
+        }
+        F → {}
+    }
+    // a forced call is the reply, not a JSON document: the two cannot both hold
+    ? & . rq json > ( string_len . opts force ) 0 {
+        ^ ( string_from `response_format cannot be combined with a tool_choice that forces a call` )
+    } {}
+    // logprobs: chat's boolean + top_logprobs (0-20); the completions API's
+    // count of alternatives (0-5)
+    ?? ( json_obj_get j `logprobs` ) {
+        T lv → {
+            ? chat {
+                ? ( json_is_bool lv ) {
+                    ? ( json_bool_val lv ) {
+                        = . rq ntop ( __api_num_i j `top_logprobs` 0 )
+                        ? | < . rq ntop 0 > . rq ntop 20 { ^ ( string_from `top_logprobs must be between 0 and 20` ) } {}
+                    } {}
+                } { ? ( json_is_null lv ) {} { ^ ( string_from `logprobs must be a boolean (with top_logprobs for the alternatives)` ) } }
+            } {
+                ? ( json_is_null lv ) {} {
+                    ?? ( json_num_as_i lv ) { T nv → { = . rq ntop nv } F → { = . rq ntop -1 } }
+                    ? | < . rq ntop 0 > . rq ntop 5 { ^ ( string_from `logprobs must be between 0 and 5` ) } {}
+                }
+            }
+        }
+        F → {}
+    }
     = . rq stream ( __api_bool j `stream` F )
     ?? ( json_obj_get j `stream_options` ) {
         T so → { = . rq usage ( __api_bool so `include_usage` F ) }
@@ -942,11 +1880,15 @@ $ `stdlib/std/utf8.nu`
                     ?? ( json_arr_get arr k ) {
                         T mo → {
                             : ~ String role ( __api_str mo `role` `user` )
-                            // OpenAI's newer name for the system turn
-                            ? ( nurl_str_eq ( string_data role ) `developer` ) { = role ( string_from `system` ) } {}
+                            = role ( _api_role_name role )
                             : ~ String content ( string_new )
                             ? ( __oai_content mo content ) {} { ^ ( string_from `only text message content is supported` ) }
-                            ( vec_push [ChatMsg] msgs ( _api_chat_msg ( string_data role ) content mo `reasoning_content` ) )
+                            : ~ ChatMsg cm ( _api_chat_msg ( string_data role ) content mo `reasoning_content` )
+                            ? ( nurl_str_eq ( string_data role ) `assistant` ) {
+                                : String ce ( _oai_msg_calls mo cm )
+                                ? > ( string_len ce ) 0 { ^ ce } {}
+                            } {}
+                            ( vec_push [ChatMsg] msgs cm )
                         }
                         F → {}
                     }
@@ -956,6 +1898,7 @@ $ `stdlib/std/utf8.nu`
             F → { ^ ( string_from `missing "messages"` ) }
         }
         ( _api_chat_opts j opts )
+        ? > ( string_len jhint ) 0 { = msgs ( __api_with_hint msgs jhint ) } {}
     } {
         ?? ( json_obj_get j `prompt` ) {
             T pv → {
@@ -1021,6 +1964,9 @@ $ `stdlib/std/utf8.nu`
 
 @ __api_stream_hook TcpConn c HttpRequest req → b {
     : s path ( string_data . req path )
+    ? ( nurl_str_eq path `/web/chat/stream` ) {
+        ? ( nurl_str_eq ( string_data . req method ) `POST` ) { ^ ( __web_chat_stream c req ) } {}
+    } {}
     : ~ i proto -1
     ? ( nurl_str_eq path `/api/generate` ) { = proto API_OLLAMA_GEN } {}
     ? ( nurl_str_eq path `/api/chat` ) { = proto API_OLLAMA_CHAT } {}
@@ -1029,6 +1975,7 @@ $ `stdlib/std/utf8.nu`
     ? < proto 0 { ^ F } {}
     ? ( nurl_str_eq ( string_data . req method ) `POST` ) {} { ^ F }
     ? ( __api_authed req ) {} {
+        ( weblog `refused a request without the bearer token` )
         ^ ( __api_error_chunked c proto 401 `unauthorized: this server wants Authorization: Bearer <token>` `invalid_api_key` )
     }
 
@@ -1036,40 +1983,66 @@ $ `stdlib/std/utf8.nu`
     ?? pj {
         F _ → { ^ ( __api_error_chunked c proto 400 `invalid JSON body` `` ) }
         T j → {
-            // the request's own model, or the server's default
-            : ~ String model ( __api_str j `model` `` )
-            ? > ( string_len model ) 0 {} {
-                = model ( __api_cfg_model )
-            }
-            ? > ( string_len model ) 0 {} {
-                ^ ( __api_error_chunked c proto 400 `missing "model" and the server has no default — start it as: nurllama serve <model>` `` )
-            }
-            : b oai ( __api_is_oai proto )
-            : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
-            ( string_push_str idp ( string_data ( uuid_v4 ) ) )
-            : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-            : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F }
-            : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
-            : ~ ChatOpts opts ( chat_opts_none )
-            ? oai {
-                : String perr ( __oai_parse j rq msgs opts )
-                ? > ( string_len perr ) 0 { ^ ( __api_error_chunked c proto 400 ( string_data perr ) `` ) } {}
-            } {}
-            // (the model loads after the request is known to be one it can
-            // answer — a refused request must not swap the resident model)
-            : String lerr ( __api_ensure ( string_data model ) )
-            ? > ( string_len lerr ) 0 {
-                ^ ( __api_error_chunked c proto 404 ( string_data lerr ) `model_not_found` )
-            } {}
-            ? oai {
-                ? == proto API_OAI_CHAT { = . rq prompt ( chat_render_opts g_api_style msgs opts ) } {}
-            } { ( __ollama_parse j rq ) }
-            // a chat prompt that ends inside <think> (GLM's) leaves the reply
-            // reasoning from its first token
-            = . rq think_open & chat ( string_ends_with ( string_trim_end . rq prompt ) `<think>` )
-            ^ ( __api_generate c rq )
+            // one generation (and model load) at a time
+            ( mutex_lock g_api_gen )
+            : b r ( __api_hook_gen c proto j )
+            ( mutex_unlock g_api_gen )
+            ^ r
         }
     }
+}
+
+// An API generation request, under g_api_gen.
+@ __api_hook_gen TcpConn c i proto Json j → b {
+    // the request's own model, or the server's default
+    : ~ String model ( __api_str j `model` `` )
+    ? > ( string_len model ) 0 {} {
+        = model ( __api_cfg_model )
+    }
+    ? > ( string_len model ) 0 {} {
+        ^ ( __api_error_chunked c proto 400 `missing "model" and the server has no default — start it as: nurllama serve <model>` `` )
+    }
+    : b oai ( __api_is_oai proto )
+    : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
+    ( string_push_str idp ( string_data ( uuid_v4 ) ) )
+    : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 }
+    : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
+    : ~ ChatOpts opts ( chat_opts_none )
+    ? oai {
+        : String perr ( __oai_parse j rq msgs opts )
+        ? > ( string_len perr ) 0 { ^ ( __api_error_chunked c proto 400 ( string_data perr ) `` ) } {}
+    } {}
+    // (the model loads after the request is known to be one it can
+    // answer — a refused request must not swap the resident model)
+    : String lerr ( __api_ensure ( string_data model ) )
+    ? > ( string_len lerr ) 0 {
+        ^ ( __api_error_chunked c proto 404 ( string_data lerr ) `model_not_found` )
+    } {}
+    // what the loaded model's decoder cannot honour is refused, not ignored
+    : Llm lm ( __api_llm )
+    : b adjusts | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0
+    ? & adjusts ( llm_is_diffusion lm ) {
+        ^ ( __api_error_chunked c proto 400 `a diffusion model takes no response_format, logprobs, logit_bias or penalties` `` )
+    } {}
+    ? & . rq json == 0 ( vec_len [i] ( llm_eog_ids lm ) ) {
+        ^ ( __api_error_chunked c proto 400 `this model has no end-of-generation token, so a JSON reply could not end: response_format is not available` `` )
+    } {}
+    ? oai {
+        ? == proto API_OAI_CHAT {
+            = . opts tfmt g_api_tfmt
+            = . rq prompt ( chat_render_opts g_api_style msgs opts )
+            // a forced call: the reply is begun with it
+            ? . rq tools_on {
+                = . rq prefill ( chat_tool_prefill opts . rq prompt )
+                ( string_push_str . rq prompt ( string_data . rq prefill ) )
+            } {}
+        } {}
+    } { ( __ollama_parse j rq ) }
+    // a chat prompt that ends inside <think> (GLM's) leaves the reply
+    // reasoning from its first token
+    = . rq think_open & chat ( string_ends_with ( string_trim_end . rq prompt ) `<think>` )
+    ^ ( __api_generate c rq )
 }
 
 // ── plain JSON routes ───────────────────────────────────────────────
@@ -1276,6 +2249,7 @@ $ `stdlib/std/utf8.nu`
 // return the decoded text (no streaming — the web UI wants one reply).
 // Diffusion models denoise a block; others sample autoregressively.
 @ __web_gen_reply Llm m ( Vec i ) ids i npredict f temp i seed → String {
+    ( __api_prefix_clear )
     : Tok t ( Tok_share ( llm_tok m ) )
     : String out ( string_new )
     ? > ( vec_len [i] ids ) ( llm_n_ctx m ) { ^ out } {}
@@ -1303,17 +2277,17 @@ $ `stdlib/std/utf8.nu`
     ( llm_prefill m ids )
     : Rng rng ( rng_seed seed )
     : i nprompt ( vec_len [i] ids )
+    : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng temp 40 0.95 ( dec_default_k ) )
     : ~ i pos nprompt
     : ~ i produced 0
     : ~ b stop F
     ~ & & < produced npredict < pos ( llm_n_ctx m ) ! stop {
-        : i nt ( sample_next m rng temp 40 0.95 )
+        : i nt ( dec_next dc )
         ? ( llm_is_eog m nt ) { = stop T } {
             : ( Vec u ) pb ( tok_piece t nt )
             : String piece ( bytes_to_str pb )
             ? ( chat_stop_matches g_api_style ( string_data piece ) ) { = stop T } {
                 ( string_push_str out ( string_data piece ) )
-                ( llm_eval m nt pos )
                 = pos + pos 1
                 = produced + produced 1
             }
@@ -1325,7 +2299,7 @@ $ `stdlib/std/utf8.nu`
 // Ensure the configured model is loaded, render the message history
 // through its chat template, and return the assistant's reply — or
 // the reason it cannot (no model configured / the load failed).
-@ __web_reply Json history s new_content → !String String {
+@ __web_reply String sys Json history s new_content → !String String {
     ? == 0 ( nurl_str_len ( string_data ( __api_cfg_model ) ) ) {
         ^ @ !String String { F ( string_from `no model is configured — restart the server with a model: nurllama serve MODEL (or run the setup wizard: nurllama start)` ) }
     } {}
@@ -1335,23 +2309,15 @@ $ `stdlib/std/utf8.nu`
     } {}
     : Llm m ( __api_llm )
     : Tok t ( Tok_share ( llm_tok m ) )
-    // message list = stored history + the new user turn
-    : ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
-    : ~ i k 0
-    ~ < k ( json_arr_len history ) {
-        ?? ( json_arr_get history k ) {
-            T mo → {
-                : String role ( __api_str mo `role` `user` )
-                : String content ( __api_str mo `content` `` )
-                ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data content ) ) )
-            }
-            F → {}
-        }
-        = k + k 1
-    }
-    ( vec_push [ChatMsg] msgs ( chat_msg `user` new_content ) )
+    // message list = the client's system prompt + stored history + the new user turn
+    : ( Vec ChatMsg ) msgs ( __web_msgs sys history new_content )
     : String prompt ( chat_render g_api_style msgs )
     : ( Vec i ) ids ( tok_encode t ( string_data prompt ) T )
+    // (a long saved system prompt can outgrow the context: said, not
+    // answered with an empty reply)
+    ? >= ( vec_len [i] ids ) ( llm_n_ctx m ) {
+        ^ @ !String String { F ( string_from `the conversation (with your system prompt) is longer than the model's context — shorten or clear the system prompt, or start a new chat` ) }
+    } {}
     : String reply ( __web_gen_reply m ids 512 0.0 42 )
     // the conversation keeps the answer; a reasoning model's reasoning is
     // cut off as the APIs cut it (__api_think_split)
@@ -1372,6 +2338,84 @@ $ `stdlib/std/utf8.nu`
     : String txt ( json_stringify o )
     : HttpResponse r ( __web_json resp ( string_data txt ) )
     ^ r
+}
+
+// GET /web/settings — this client's own settings: { system_prompt }.
+@ __web_settings HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    ^ ( __web_settings_reply resp guid )
+}
+
+// { system_prompt } as stored — or a 500 when it cannot be read (the page
+// must not take that for an empty prompt).
+@ __web_settings_reply HttpResponse resp String guid → HttpResponse {
+    ?? ( hist_read_system ( string_data guid ) ) {
+        T sp → {
+            : Json o ( json_obj_new )
+            : b _1 ( json_obj_set o `system_prompt` ( json_str_lit ( string_data sp ) ) )
+            : String txt ( json_stringify o )
+            : HttpResponse r ( __web_json resp ( string_data txt ) )
+            ^ r
+        }
+        F _ → { ^ ( response_text 500 `{"error":"could not read the settings"}\n` ) }
+    }
+}
+
+// POST /web/settings { system_prompt } — set them ("" clears the prompt).
+// Every chat this client starts or continues opens with the prompt as its
+// system turn; it is not stored in the conversation, so a change applies to
+// the next turn of every conversation.
+@ __web_set_settings HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : b _e ( hist_ensure_client ( string_data guid ) ( hist_now ) )
+    ?? ( __api_body_json req ) {
+        F _ → { ^ ( response_text 400 `{"error":"invalid JSON body"}\n` ) }
+        T j → {
+            ?? ( json_obj_get j `system_prompt` ) {
+                T v → {
+                    ? ( json_is_str v ) {} { ^ ( response_text 400 `{"error":"system_prompt must be a string"}\n` ) }
+                    ? > ( nurl_str_len ( json_str_data v ) ) 65536 { ^ ( response_text 400 `{"error":"system_prompt is longer than 64 KiB"}\n` ) } {}
+                    : String saved ( string_trim ( string_from ( json_str_data v ) ) )
+                    ? ( hist_set_system ( string_data guid ) ( string_data saved ) ) {} {
+                        ^ ( response_text 500 `{"error":"could not store the settings"}\n` )
+                    }
+                    // (what was stored, not a read-back that might fail)
+                    : Json o ( json_obj_new )
+                    : b _1 ( json_obj_set o `system_prompt` ( json_str_lit ( string_data saved ) ) )
+                    : String txt ( json_stringify o )
+                    : HttpResponse r ( __web_json resp ( string_data txt ) )
+                    ^ r
+                }
+                F → {}
+            }
+        }
+    }
+    ^ ( __web_settings_reply resp guid )
+}
+
+// A web chat's messages: the client's system prompt (when it set one), the
+// stored turns, and the new user turn.
+@ __web_msgs String sys Json history s content → ( Vec ChatMsg ) {
+    : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
+    ? > ( string_len sys ) 0 { ( vec_push [ChatMsg] msgs ( chat_msg `system` ( string_data sys ) ) ) } {}
+    : ~ i k 0
+    ~ < k ( json_arr_len history ) {
+        ?? ( json_arr_get history k ) {
+            T mo → {
+                : String role ( __api_str mo `role` `user` )
+                : String text ( __api_str mo `content` `` )
+                ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data text ) ) )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ( vec_push [ChatMsg] msgs ( chat_msg `user` content ) )
+    ^ msgs
 }
 
 // GET /web/conversations — this client's conversations, newest first.
@@ -1462,12 +2506,29 @@ $ `stdlib/std/utf8.nu`
                 ? < conv 0 {
                     = conv ( hist_new_conversation ( string_data guid ) ( string_data ( __api_cfg_model ) ) ( hist_now ) )
                 } {}
+                // (one generation at a time, and the turns of it stored
+                // under the same lock: two requests of a conversation can
+                // neither interleave their turns nor miss each other's)
+                ( mutex_lock g_api_gen )
                 // the prior turns (before adding this one) are the context
                 : Json history ( hist_get_messages conv )
-                : b _u ( hist_add_message conv `user` ( string_data content ) ( hist_now ) )
-                ?? ( __web_reply history ( string_data content ) ) {
+                // (the client's system prompt is read first: a failed read
+                // refuses the turn — not stored, not answered without it)
+                : ~ ! String String wr @ !String String { F ( string_from `could not read your system prompt — try again` ) }
+                ?? ( hist_read_system ( string_data guid ) ) {
+                    T sys → {
+                        : b _u ( hist_add_message conv `user` ( string_data content ) ( hist_now ) )
+                        = wr ( __web_reply sys history ( string_data content ) )
+                    }
+                    F _ → {}
+                }
+                ?? wr {
+                    T rp → { : b _a ( hist_add_message conv `assistant` ( string_data rp ) ( hist_now ) ) }
+                    F _ → {}
+                }
+                ( mutex_unlock g_api_gen )
+                ?? wr {
                     T reply → {
-                        : b _a ( hist_add_message conv `assistant` ( string_data reply ) ( hist_now ) )
                         : Json o ( json_obj_new )
                         : b _1 ( json_obj_set o `conversation_id` ( json_int conv ) )
                         : b _2 ( json_obj_set o `reply` ( json_str_lit ( string_data reply ) ) )
@@ -1490,6 +2551,386 @@ $ `stdlib/std/utf8.nu`
     = . resp status rc_status
     : HttpResponse r ( __web_json resp ( string_data out_txt ) )
     ^ r
+}
+
+// ── the web UI's model management, downloads and live log ────────────
+
+// POST /web/chat/stream  { conversation_id, content, think?, max_tokens? }
+// The chat as the page wants it: the reasoning and the answer stream as
+// they are generated (API_WEB frames), the answer is kept in the
+// conversation when the reply is over.
+@ __web_chat_stream TcpConn c HttpRequest req → b {
+    ? ( __api_authed req ) {} { ^ ( __api_error_chunked c API_WEB 401 `unauthorized` `` ) }
+    : String guid ?? ( request_cookie req `nl_client` ) { T g → g F → ( string_new ) }
+    ? == 0 ( string_len guid ) { ^ ( __api_error_chunked c API_WEB 400 `no session cookie — reload the page` `` ) } {}
+    : b _e ( hist_ensure_client ( string_data guid ) ( hist_now ) )
+    ?? ( __api_body_json req ) {
+        F _ → { ^ ( __api_error_chunked c API_WEB 400 `invalid JSON body` `` ) }
+        T j → {
+            : String content ( __api_str j `content` `` )
+            ? == 0 ( string_len content ) { ^ ( __api_error_chunked c API_WEB 400 `empty content` `` ) } {}
+            : ~ i conv -1
+            ?? ( json_obj_get j `conversation_id` ) {
+                T cv → { ?? ( json_num_as_i cv ) { T n → { = conv n } F → {} } }
+                F → {}
+            }
+            ? >= conv 0 {
+                : String own ( hist_conversation_owner conv )
+                ? ( nurl_str_eq ( string_data own ) ( string_data guid ) ) {} { = conv -1 }
+            } {}
+            : b think ( __api_bool j `think` F )
+            : i npredict ( __api_num_i j `max_tokens` 8192 )
+            ( mutex_lock g_api_gen )
+            : b r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) think npredict )
+            ( mutex_unlock g_api_gen )
+            ^ r
+        }
+    }
+}
+
+// The web stream's generation, under g_api_gen.
+@ __web_stream_gen TcpConn c s guid i conv0 s content b think i npredict → b {
+    : String model ( __api_cfg_model )
+    ? == 0 ( string_len model ) {
+        ^ ( __api_error_chunked c API_WEB 400 `no model is selected — pick one from the model menu` `` )
+    } {}
+    : String lerr ( __api_ensure ( string_data model ) )
+    ? > ( string_len lerr ) 0 { ^ ( __api_error_chunked c API_WEB 500 ( string_data lerr ) `` ) } {}
+    : ~ i conv conv0
+    ? < conv 0 { = conv ( hist_new_conversation guid ( string_data model ) ( hist_now ) ) } {}
+    : Json history ( hist_get_messages conv )
+    // (the client's system prompt first: a failed read refuses the turn
+    // before it is stored, rather than answering without the prompt)
+    : ~ String sys ( string_new )
+    ?? ( hist_read_system guid ) {
+        T v → { = sys v }
+        F _ → { ^ ( __api_error_chunked c API_WEB 500 `could not read your system prompt — try again` `` ) }
+    }
+    : b _u ( hist_add_message conv `user` content ( hist_now ) )
+    : ( Vec ChatMsg ) msgs ( __web_msgs sys history content )
+    : ~ ChatOpts opts ( chat_opts_none )
+    = . opts thinking ? think 1 0
+    : String prompt ( chat_render_opts g_api_style msgs opts )
+    : b open ( string_ends_with ( string_trim_end prompt ) `<think>` )
+    // Qwen's own advice for a thinking model: no greedy decoding (it loops)
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open conv 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 }
+    : b r ( __api_generate c rq )
+    : String full ( __api_get_last )
+    ? > ( string_len full ) 0 {
+        : Parts ps ( _api_parts full T open )
+        : b _a ( hist_add_message conv `assistant` ( string_data ( __api_utf8 . ps answer ) ) ( hist_now ) )
+    } {}
+    ^ r
+}
+
+// A model the page can pick: a value to load it by, a label, a size.
+@ __web_model_obj s value s label i size s kind → Json {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `value` ( json_str_lit value ) )
+    : b _2 ( json_obj_set o `label` ( json_str_lit label ) )
+    : b _3 ( json_obj_set o `size` ( json_int size ) )
+    : b _4 ( json_obj_set o `kind` ( json_str_lit kind ) )
+    ^ o
+}
+
+// GET /web/models — what the model menu offers: the *.gguf files in the
+// configured models directory, the GGUF files in hub's shared cache
+// (~/.nurl/models: what the page downloads lands there) and the
+// `nurllama pull` store; the default model and the one resident.
+@ __web_models HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : Json arr ( json_arr_new )
+    : NlConfig nc ( locked_get [NlConfig] g_api_nlcfg )
+    ? > ( string_len . nc models_dir ) 0 {
+        ?? ( dir_list ( string_data . nc models_dir ) ) {
+            T names → {
+                : ~ i k 0
+                ~ < k ( vec_len [String] names ) {
+                    : String nm ( string_clone ( vec_at [String] names k ) )
+                    ? != 0 ( nurl_str_ends ( string_data nm ) `.gguf` ) {
+                        : String full ( path_join ( string_data . nc models_dir ) ( string_data nm ) )
+                        : i sz ?? ( file_size ( string_data full ) ) { T z → z F _ → 0 }
+                        : b _p ( json_arr_push arr ( __web_model_obj ( string_data full ) ( string_data nm ) sz `file` ) )
+                    } {}
+                    = k + k 1
+                }
+            }
+            F _ → {}
+        }
+    } {}
+    // hub's cache: single GGUF files
+    : String hroot ( hub_store_root )
+    : String hmdir ( path_join ( string_data hroot ) `manifests` )
+    ?? ( dir_list ( string_data hmdir ) ) {
+        T names → {
+            : ~ i k 0
+            ~ < k ( vec_len [String] names ) {
+                : String nm ( string_clone ( vec_at [String] names k ) )
+                ?? ( hub_manifest_read hroot ( string_data nm ) ) {
+                    T j → {
+                        : String hn ( __api_str j `name` `` )
+                        : String kind ( __api_str j `kind` `` )
+                        : i sz ( __api_num_i j `size` 0 )
+                        ? & != 0 ( nurl_str_eq ( string_data kind ) `file` ) != 0 ( nurl_str_ends ( string_data hn ) `.gguf` ) {
+                            ? ( opt_is_some [String] ( __api_hub_cached ( string_data hn ) ) ) {
+                                : b _p ( json_arr_push arr ( __web_model_obj ( string_data hn ) ( string_data hn ) sz `hub` ) )
+                            } {}
+                        } {}
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F _ → {}
+    }
+    // the `nurllama pull` store
+    : ( Vec String ) sn ( __api_store_names )
+    : ~ i k 0
+    ~ < k ( vec_len [String] sn ) {
+        : String nm ( string_clone ( vec_at [String] sn k ) )
+        : i sz ?? ( nl_resolve ( __api_cfg_root ) ( string_data nm ) ) { T bp → ?? ( file_size ( string_data bp ) ) { T z → z F _ → 0 } F → 0 }
+        : b _p ( json_arr_push arr ( __web_model_obj ( string_data nm ) ( string_data nm ) sz `pulled` ) )
+        = k + k 1
+    }
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `current` ( json_str_lit ( string_data ( __api_cfg_model ) ) ) )
+    : b _2 ( json_obj_set o `resident` ( json_str_lit ( string_data ( __api_cfg_name ) ) ) )
+    : b _3 ( json_obj_set o `models` arr )
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// POST /web/model { model } — make `model` the default and load it now (the
+// one resident before is unloaded first: one model fits the device). A
+// wizard-started server saves it as the config's model.
+@ __web_set_model HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String model ?? ( __api_body_json req ) { T j → ( __api_str j `model` `` ) F _ → ( string_new ) }
+    ? == 0 ( string_len model ) { ^ ( response_text 400 `{"error":"no model given"}\n` ) } {}
+    : String sm ( string_from `switching the default model to ` )
+    ( string_push_str sm ( string_data ( __api_disp ( string_data model ) ) ) )
+    ( weblog ( string_data sm ) )
+    ( mutex_lock g_api_gen )
+    : String lerr ( __api_ensure ( string_data model ) )
+    ( mutex_unlock g_api_gen )
+    : Json o ( json_obj_new )
+    ? > ( string_len lerr ) 0 {
+        : b _e ( json_obj_set o `error` ( json_str_lit ( string_data lerr ) ) )
+        : HttpResponse er ( response_new 500 )
+        : String et ( json_stringify o )
+        ^ ( __web_json er ( string_data et ) )
+    } {}
+    ( __api_set_model ( string_data model ) )
+    ? g_api_persist {
+        : ~ NlConfig nc ( locked_take [NlConfig] g_api_nlcfg )
+        = . nc model ( string_clone model )
+        : b saved ( cfg_save ( __api_cfg_root ) nc )
+        ( locked_restore [NlConfig] g_api_nlcfg nc )
+        ? saved { ( weblog `saved as the config's default model` ) } { ( weblog `could not save the config` ) }
+    } {}
+    : b _1 ( json_obj_set o `ok` ( json_bool T ) )
+    : b _2 ( json_obj_set o `model` ( json_str_lit ( string_data model ) ) )
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/hf/files?repo=org/repo — the GGUF files of a Hugging Face
+// repository, with their sizes, for the download dialog.
+@ __web_hf_files HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String repo ( __web_query req `repo` )
+    : Json arr ( json_arr_new )
+    : Json o ( json_obj_new )
+    ? == 0 ( string_len repo ) {
+        ^ ( response_text 400 `{"error":"give a repository: org/repo"}\n` )
+    } {}
+    : HubRef r ( hub_ref_parse ( string_data repo ) )
+    ?? ( hub_hf_tree r ) {
+        T files → {
+            : ~ i k 0
+            ~ < k ( vec_len [HubFile] files ) {
+                : HubFile f ( vec_at [HubFile] files k )
+                ? != 0 ( nurl_str_ends ( string_data . f path ) `.gguf` ) {
+                    : Json fo ( json_obj_new )
+                    : b _1 ( json_obj_set fo `path` ( json_str_lit ( string_data . f path ) ) )
+                    : b _2 ( json_obj_set fo `size` ( json_int . f size ) )
+                    : b _3 ( json_arr_push arr fo )
+                } {}
+                = k + k 1
+            }
+            : b _4 ( json_obj_set o `repo` ( json_str_lit ( string_data . r repo ) ) )
+            : b _5 ( json_obj_set o `files` arr )
+        }
+        F e → {
+            : b _6 ( json_obj_set o `error` ( json_str_lit ( string_data e ) ) )
+        }
+    }
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// One download at a time, in the background, through hub.
+: PullJob {
+    b active
+    b ok
+    String ref
+    String path  // the finished file
+    String error
+}
+
+@ __pull_job0 → ( Locked PullJob ) {
+    ^ ( locked_new [PullJob] @ PullJob { F F ( string_new ) ( string_new ) ( string_new ) } )
+}
+
+: ( Locked PullJob ) g_pull_job ( __pull_job0 )
+
+// (the reference it was started with: the job is reserved for it, so
+// only this worker clears `active`)
+@ __web_pull_worker String ref → v {
+    : String sm ( string_from `download started: ` )
+    ( string_push_str sm ( string_data ref ) )
+    ( weblog ( string_data sm ) )
+    : i t0 ( monotonic_ns )
+    ?? ( hub_get ( string_data ref ) ) {
+        T fpath → {
+            // name it as the model menu does: by its hub ref
+            : HubRef hr ( hub_ref_parse ( string_data ref ) )
+            : ~ String path ( string_clone fpath )
+            ? & ! . hr is_url > ( string_len . hr subpath ) 0 {
+                = path ( string_clone . hr repo )
+                ( string_push_char path 64 )
+                ( string_push_str path ( string_data . hr rev ) )
+                ( string_push_char path 47 )
+                ( string_push_str path ( string_data . hr subpath ) )
+            } {}
+            : String dm ( string_from `downloaded ` )
+            ( string_push_str dm ( string_data ref ) )
+            ( string_push_str dm ` in ` )
+            ( __api_push_secs dm ( elapsed_ms_since t0 ) )
+            ( string_push_str dm ` s` )
+            ( weblog ( string_data dm ) )
+            ( locked_set [PullJob] g_pull_job @ PullJob { F T ref path ( string_new ) } )
+        }
+        F e → {
+            : String em ( string_from `download failed: ` )
+            ( string_push_str em ( string_data e ) )
+            ( weblog ( string_data em ) )
+            ( locked_set [PullJob] g_pull_job @ PullJob { F F ref ( string_new ) e } )
+        }
+    }
+}
+
+// POST /web/pull { ref } — start downloading `ref` (org/repo/file.gguf, a
+// Hugging Face URL…) into hub's cache. 409 while another download runs.
+@ __web_pull HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String ref ?? ( __api_body_json req ) { T j → ( string_trim ( __api_str j `ref` `` ) ) F _ → ( string_new ) }
+    ? == 0 ( string_len ref ) { ^ ( response_text 400 `{"error":"no model reference given"}\n` ) } {}
+    // check and reserve in one locked section: two requests cannot both
+    // find the job idle
+    : ~ PullJob cur ( locked_take [PullJob] g_pull_job )
+    : b busy . cur active
+    ? busy {} { = cur @ PullJob { T F ( string_clone ref ) ( string_new ) ( string_new ) } }
+    ( locked_restore [PullJob] g_pull_job cur )
+    ? busy { ^ ( response_text 409 `{"error":"a download is already running"}\n` ) } {}
+    : String wref ( string_clone ref )
+    : ( @ v ) body \ → v { ( __web_pull_worker wref ) }
+    ?? ( thread_spawn_owned body ) {
+        T t → { ( thread_detach t ) }
+        F _ → {
+            ( locked_set [PullJob] g_pull_job @ PullJob { F F ( string_clone ref ) ( string_new ) ( string_from `could not start a download thread` ) } )
+            ^ ( response_text 500 `{"error":"could not start a download thread"}\n` )
+        }
+    }
+    ^ ( response_text 202 `{"ok":true}\n` )
+}
+
+// GET /web/pull — the download's state and hub's byte counts.
+@ __web_pull_status HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : PullJob jb ( locked_get [PullJob] g_pull_job )
+    : HubProgress hp ( hub_progress )
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `active` ( json_bool . jb active ) )
+    : b _2 ( json_obj_set o `ok` ( json_bool . jb ok ) )
+    : b _3 ( json_obj_set o `ref` ( json_str_lit ( string_data . jb ref ) ) )
+    : b _4 ( json_obj_set o `path` ( json_str_lit ( string_data . jb path ) ) )
+    : b _5 ( json_obj_set o `error` ( json_str_lit ( string_data . jb error ) ) )
+    : b _6 ( json_obj_set o `done` ( json_int . hp done ) )
+    : b _7 ( json_obj_set o `total` ( json_int . hp total ) )
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// A query parameter's value ("" when absent), %XX and + decoded.
+@ __web_query HttpRequest req s key → String {
+    : String q ( string_clone . req query )
+    : String want ( string_from key )
+    ( string_push_char want 61 )
+    : ~ String out ( string_new )
+    : ( Vec String ) parts ( string_split q `&` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] parts ) {
+        : String p ( string_clone ( vec_at [String] parts k ) )
+        ? != 0 ( nurl_str_starts ( string_data p ) ( string_data want ) ) {
+            : String raw ( string_substr p ( string_len want ) - ( string_len p ) ( string_len want ) )
+            = out ( __web_unescape raw )
+            = k ( vec_len [String] parts )
+        } { = k + k 1 }
+    }
+    ^ out
+}
+
+@ __web_hexval i c → i {
+    ? & >= c 48 <= c 57 { ^ - c 48 } {}
+    ? & >= c 97 <= c 102 { ^ - c 87 } {}
+    ? & >= c 65 <= c 70 { ^ - c 55 } {}
+    ^ -1
+}
+
+@ __web_unescape String raw → String {
+    : String out ( string_new )
+    : i n ( string_len raw )
+    : ~ i k 0
+    ~ < k n {
+        : i ch ( string_get raw k )
+        ? == ch 43 { ( string_push_char out 32 ) = k + k 1 } {
+            ? & == ch 37 < + k 2 n {
+                : i hi ( __web_hexval ( string_get raw + k 1 ) )
+                : i lo ( __web_hexval ( string_get raw + k 2 ) )
+                ? & >= hi 0 >= lo 0 {
+                    ( string_push_char out + * hi 16 lo )
+                    = k + k 3
+                } { ( string_push_char out ch ) = k + k 1 }
+            } { ( string_push_char out ch ) = k + k 1 }
+        }
+    }
+    ^ out
+}
+
+// GET /web/log?since=N — the live log's lines after N.
+@ __web_log HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String sv ( __web_query req `since` )
+    : i since ?? ( string_to_int sv ) { T n → n F _ → 0 }
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( weblog_json since )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /favicon.svg — the logo; no token needed (a browser fetches it
+// without one).
+@ __web_favicon → HttpResponse {
+    : HttpResponse resp ( response_new 200 )
+    ( response_set_header resp `Content-Type` `image/svg+xml` )
+    ( response_set_header resp `Cache-Control` `public, max-age=86400` )
+    ( response_set_body_str resp ( webui_favicon ) )
+    ^ resp
 }
 
 // GET / — the web chat app for a browser (Accept: text/html), or the
@@ -1517,10 +2958,10 @@ $ `stdlib/std/utf8.nu`
 // so serialisation is structural rather than a lock. `model` (may be
 // empty) is the default: the web UI chats with it, and an /api request
 // that names no model of its own falls back to it.
-@ api_serve String root s host i port s model → i {
+@ api_serve String root s host i port s model i ctx → i {
     : NlConfig cfg @ NlConfig {
         ( string_from model ) ( string_from host ) port
-        ( string_from `open` ) ( string_new ) ( string_new )
+        ( string_from `open` ) ( string_new ) ( string_new ) ctx ( string_from `f16` )
     }
     : i rc ( api_serve_cfg root cfg )
     ^ rc
@@ -1530,6 +2971,10 @@ $ `stdlib/std/utf8.nu`
 // optional bearer token, and the conversation-history database.
 @ api_serve_cfg String root NlConfig cfg → i {
     ( api_set_root root )
+    ( locked_set [NlConfig] g_api_nlcfg @ NlConfig {
+        ( string_clone . cfg model ) ( string_clone . cfg host ) . cfg port
+        ( string_clone . cfg auth ) ( string_clone . cfg token ) ( string_clone . cfg models_dir ) . cfg ctx ( string_clone . cfg kv )
+    } )
     = g_api_auth ? ( nurl_str_eq ( string_data . cfg auth ) `token` ) 1 0
     ( __api_set_token ( string_data . cfg token ) )
     ( __api_set_model ( string_data . cfg model ) )
@@ -1543,7 +2988,10 @@ $ `stdlib/std/utf8.nu`
     } {}
 
     : HttpApp a ( http_app_new )
-    ( http_app_workers a 1 )
+    // several workers: the log, the model list and a download's progress
+    // answer while a generation streams (g_api_gen keeps the model one
+    // request's at a time)
+    ( http_app_workers a 4 )
     ( http_app_body_max a 4194304 )
     ( http_app_get a `/` \ HttpRequest rq Params ps → HttpResponse { ^ ( __api_root rq ps ) } )
     ( http_app_get a `/api/tags` \ HttpRequest rq Params ps → HttpResponse { ^ ( __api_tags rq ps ) } )
@@ -1551,18 +2999,27 @@ $ `stdlib/std/utf8.nu`
     ( http_app_get a `/v1/models` \ HttpRequest rq Params ps → HttpResponse { ^ ( __oai_models rq ps ) } )
     ( http_app_get a `/v1/models/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __oai_model rq ps ) } )
     ( http_app_get a `/web/session` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_session rq ps ) } )
+    ( http_app_get a `/web/settings` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_settings rq ps ) } )
+    ( http_app_post a `/web/settings` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_set_settings rq ps ) } )
     ( http_app_get a `/web/conversations` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_conversations rq ps ) } )
     ( http_app_get a `/web/conversations/:id/messages` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_messages rq ps ) } )
     ( http_app_delete a `/web/conversations/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_delete rq ps ) } )
     ( http_app_post a `/web/chat` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_chat rq ps ) } )
+    ( http_app_get a `/favicon.svg` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
+    ( http_app_get a `/favicon.ico` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
+    ( http_app_get a `/web/models` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_models rq ps ) } )
+    ( http_app_post a `/web/model` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_set_model rq ps ) } )
+    ( http_app_get a `/web/hf/files` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_hf_files rq ps ) } )
+    ( http_app_post a `/web/pull` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_pull rq ps ) } )
+    ( http_app_get a `/web/pull` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_pull_status rq ps ) } )
+    ( http_app_get a `/web/log` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_log rq ps ) } )
     ( http_app_stream a \ TcpConn c HttpRequest rq → b { ^ ( __api_stream_hook c rq ) } )
 
     : String msg ( string_from `nurllama serving on http://` )
     ( string_push_str msg ( string_data . cfg host ) )
     ( string_push_char msg 58 )
     ( string_push_int msg . cfg port )
-    ( nurl_print ( string_data msg ) )
-    ( nurl_print `\n` )
+    ( weblog ( string_data msg ) )
     : i rc ( http_app_listen a ( string_data . cfg host ) . cfg port )
     ( __api_unload )
     ( hist_close )
