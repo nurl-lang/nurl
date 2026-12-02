@@ -53,6 +53,9 @@ Requires gpukit 0.13.0.
   float batched forms take Q3_K, IQ4_NL and Q8_0 too. A 4-position step
   of the 27B: 37.0 → 27.8 ms (one position: 22.3 ms).
   `NURLLAMA_X8=0` restores the float forms.
+- A dense hybrid layer's residual adds ride in the RMSNorm that reads the
+  sum next (`lk_add_rmsnorm`, int8 output included): two launches a layer
+  fewer.
 - Flash attention: a split past the keys returns at once (most of them
   at a short context, whose q loads and partial stores were most of the
   kernel) and the smallest split is 16 keys — decode 22.8 → 22.3 ms.

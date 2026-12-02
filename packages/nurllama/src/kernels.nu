@@ -1912,6 +1912,36 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
     ^ o
 }
 
+// x ← x + t (the residual), then y ← RMSNorm(x)·w, in one launch (n >
+// 2048, CUDA; rows of n, contiguous) — and, `q8`, y quantised for
+// lk_matvec_x8 as lk_rmsnorm_x8 leaves it.
+@ lk_add_rmsnorm GpuKit kit GkBuf x GkBuf t GkBuf w GkBuf y i n f eps i batch b q8 GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `x` x ) ( gk_call_dev_in c `t` t ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
+    ? q8 { ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd ) } {}
+    ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
+    : ~ String o ( string_from `SHARED_F(red, 32);
+long long row = bid;
+float ss = 0.0f;
+for (long long j = tid; j < n; j += 1024) { float v = LD(x, row * n + j) + LD(t, row * n + j); ST(x, row * n + j, v); ss += v * v; }
+for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
+SYNC();
+float tot = 0.0f;
+for (int u = 0; u < 32; u++) { tot += LD(red, u); }
+float inv = rsqrtf(tot / n + (float)eps);
+long long nit = (n + 1023) / 1024;
+for (long long it = 0; it < nit; it++) {
+    long long i = it * 1024 + tid;
+    bool ok = i < n;
+    float v = ok ? LD(x, row * n + i) * inv * LD(w, i) : 0.0f;
+    if (ok) { ST(y, row * n + i, v); }
+` )
+    ? q8 { ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` ) ) ) } {}
+    ( string_push_str o `}` )
+    ^ ( __lk_rec kit c ? q8 `nl_add_rmsnorm8` `nl_add_rmsnorm` ( string_data o ) batch 1024 plan )
+}
+
 // lk_rmsnorm_s's long-row form (n > 2048, CUDA) that also leaves y
 // quantised for lk_matvec_x8 (XQ / XD: position-major, cols = n).
 @ lk_rmsnorm_x8 GpuKit kit GkBuf x i xs GkBuf w GkBuf y i ys i n f eps i batch GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {

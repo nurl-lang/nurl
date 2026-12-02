@@ -389,6 +389,11 @@ $ `stdlib/core/slice.nu`
     // (pl_sin, LmPlan.sin) take it as `sfrom`, and nothing is copied
     i spec_sin
     ( Vec i ) pl_sin
+    // A residual add not launched yet (pend_on): xd ← xd + pend_res, done
+    // by the RMSNorm that reads xd next (lk_add_rmsnorm) — a launch a layer
+    // less, twice
+    GkBuf pend_res
+    b pend_on
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -446,7 +451,7 @@ $ `stdlib/core/slice.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
         -1 ( __lm_w_none ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
-        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) } )
+        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -2706,9 +2711,37 @@ $ `stdlib/core/slice.nu`
     ^ ( lk_attn . m kit . m warp q kc vc . m aod . m scored . m seld 0 nh nkv hd npos0 count . m n_ctx . m attn_scale window causal p )
 }
 
+// xd ← xd + t over count rows: deferred to the next __lm_norm of xd where
+// that can fuse it (a dense hybrid model on CUDA), else now.
+@ __lm_resid inout LlmImpl m GkBuf t i count inout ( Vec GkLaunch ) p → b {
+    : i ne . m n_embd
+    ? & & & . m hybrid . m warp > ne 2048 == . m n_expert 0 {
+        : b ok ( __lm_res_flush m p count )
+        = . m pend_res t
+        = . m pend_on T
+        ^ ok
+    } {}
+    ^ ( lk_addv . m kit . m xd t * ne count p )
+}
+
+// The deferred residual add, launched (before anything else reads xd).
+@ __lm_res_flush inout LlmImpl m inout ( Vec GkLaunch ) p i count → b {
+    ? . m pend_on {} { ^ T }
+    = . m pend_on F
+    ^ ( lk_addv . m kit . m xd . m pend_res * . m n_embd count p )
+}
+
 // RMSNorm of `count` rows of n into y, leaving y quantised for the
 // integer matvecs that read it next (lk_rmsnorm_x8) when they will.
 @ __lm_norm inout LlmImpl m GkBuf x GkBuf w GkBuf y i n i count inout ( Vec GkLaunch ) p → b {
+    ? & & . m pend_on == . x dptr . . m xd dptr > n 2048 {
+        = . m pend_on F
+        : b q8 ( lk_x8_shape_ok . m kit . m warp n count . m x8q )
+        : b ok ( lk_add_rmsnorm . m kit . m xd . m pend_res w y n . m eps count q8 . m x8q . m x8d p )
+        ? q8 { ( __lm_x8_mark m y n count p ) } {}
+        ^ ok
+    } {}
+    ? . m pend_on { : b _f ( __lm_res_flush m p count ) } {}
     ? & > n 2048 ( lk_x8_shape_ok . m kit . m warp n count . m x8q ) {
         : b ok ( lk_rmsnorm_x8 . m kit x n w y n n . m eps count . m x8q . m x8d p )
         ( __lm_x8_mark m y n count p )
@@ -3015,7 +3048,7 @@ $ `stdlib/core/slice.nu`
             ? . m hybrid
             { = ok & ok ( __lm_q35_mix m p L count pos0 kvlen causal ) }
             { = ok & ok ( __lm_mla_mix m p L count pos0 kvlen causal ) }
-            = ok & ok ( lk_addv kit . m xd . m tmpd * ne count p )
+            = ok & ok ( __lm_resid m . m tmpd count p )
             ? . m prof_on { = . m prof_attn_ns + . m prof_attn_ns - ( __lm_prof_mark m p keep ) _pa } {}
         } {
             = ok & ok ( lk_rmsnorm kit . m xd ( vec_at [GkBuf] . m attn_norm L ) . m xnd ne . m eps count p )
@@ -3151,7 +3184,7 @@ $ `stdlib/core/slice.nu`
                 = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_ffn_norm L ) . m tn2d ne . m eps count p )
                 = fbuf . m tn2d
             } {}
-            = ok & ok ( lk_addv kit . m xd fbuf * ne count p )
+            = ok & ok ( __lm_resid m fbuf count p )
         }
         ? . m prof_on {
             ? ( __lm_is_moe m L )
@@ -3161,6 +3194,7 @@ $ `stdlib/core/slice.nu`
         = L + L 1
     }
 
+    = ok & ok ( __lm_res_flush m p count )
     // the MTP block's input: every row's output-normed hidden state
     ? >= . m mtp_L 0 { = ok & ok ( lk_rmsnorm kit . m xd . m out_norm . m hn ne . m eps count p ) } {}
     // logits: 0 = none (a prefill block), 1 = last position only
@@ -3194,6 +3228,7 @@ $ `stdlib/core/slice.nu`
     // the end of it)
     : b eat_sin < logits_mode 13
     = . m x8_ptr 0
+    = . m pend_on F
     = . m spec_keep & & & & >= . m mtp_L 0 | == logits_mode 3 == logits_mode 2 causal > count 1 <= count + LM_MTP_MAX 1
     ? & . m hybrid < logits_mode 13 {
         // a pending rollback: a new sequence drops it; a prefill-sized
