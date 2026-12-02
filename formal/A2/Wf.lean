@@ -1236,7 +1236,7 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     have hrp : r ≠ p := fun e => hpF (e ▸ hr)
     obtain ⟨E2, h2, hm2⟩ := ih r hr E h
     exact ⟨rerootE p (Ep.path ++ Ep.held) E2, by simp [A2.exitRoot, upd_ne _ _ hrp, h2], by simp [rerootE, hm2]⟩
-  | frozen _ _ ih => exact fun r hr E h => ih r (List.mem_append_left _ hr) E h
+  | frozen _ _ _ _ ih => exact fun r hr E h => ih r (List.mem_append_left _ hr) E h
   | @assign _ Γ Γ1 F x r0 Ex E0 _ hxF _ hrh _ _ _ _ =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
@@ -1425,7 +1425,7 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     have hrp : r ≠ p := fun e => hr (by simp [Stmt.killVars, e])
     obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E h
     exact ⟨rerootE p (Ep.path ++ Ep.held) E2, by simp [A2.exitRoot, upd_ne _ _ hrp, h2], by simp [rerootE, hm2]⟩
-  | frozen _ _ ih => exact ih
+  | frozen _ _ _ _ ih => exact ih
   | @assign _ Γ Γ1 F x r0 Ex E0 _ hxF _ hrh _ _ _ _ =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
@@ -1717,7 +1717,7 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
         obtain ⟨E', h', hm'⟩ := hk.keepKV d.root (fun h' => hv (List.mem_cons_of_mem _ h')) Er hEr
         exact ⟨E', h', by rw [hm']; exact hro⟩
     · exact hrr d hdv' hb
-  | frozen _ _ ih => exact ih
+  | frozen _ _ _ _ ih => exact ih
   | @assign _ Γ Γ1 F x r Ex E hx _ hmodes hr _ hxd _ _ =>
     intro h
     obtain ⟨hw1, hdom, hmode, hE⟩ := hr.wf h

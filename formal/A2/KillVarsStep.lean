@@ -122,7 +122,7 @@ def Stmt.headCallc : Stmt → List Var
   | .scopeD _ _ s => s.headCallc
   | .scopeL _ _ _ s => s.headCallc
   | .catchR _ _ s => s.headCallc
-  | .frozen _ s => s.headCallc
+  | .frozen _ _ s => s.headCallc
   | .block s => s.headCallc
   | .give _ _ _ s => s.headCallc
   | .callc _ c _ _ _ _ => [c]

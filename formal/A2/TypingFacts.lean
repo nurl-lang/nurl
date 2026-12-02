@@ -46,7 +46,7 @@ theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} 
   | letcall a0 a1 a2 a3 a4 a5 a6 a7 ih0 => intro ξ' hξ; exact StmtT.letcall a0 a1 a2 a3 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a5 a6 a7
   | scope a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.scope a0 a1 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a3
   | rbind a0 a1 a2 a3 a4 a5 a6 ih0 => intro ξ' hξ; exact StmtT.rbind a0 a1 a2 a3 a4 a5 a6
-  | frozen a0 a1 ih0 => intro ξ' hξ; exact StmtT.frozen a0 a1
+  | frozen a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.frozen a0 a1 a2 a3
   | assign a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => intro ξ' hξ; exact StmtT.assign a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10
   | ite a0 a1 a2 a3 a4 ih0 ih1 => intro ξ' hξ; exact StmtT.ite a0 a1 a2 (ih0 hξ) (ih1 hξ)
   | «while» a0 a1 a2 ih0 => intro ξ' hξ; exact StmtT.«while» a0 a1 (ih0 hξ)
@@ -561,7 +561,7 @@ theorem Inv.rbindIn {m : Mem} {Γ : Ctx} {F : List Var} {p : Var} {k : Stmt} {Ep
           (by simp [Stmt.spine, hdk])
     dtorIn := hi.dtorIn.2 }
 
-theorem Inv.frozenIn {m : Mem} {Γ : Ctx} {F z z' : List Var} {k : Stmt} (hi : Inv m Γ F (.frozen z k))
+theorem Inv.frozenIn {m : Mem} {Γ : Ctx} {F z z' io : List Var} {k : Stmt} (hi : Inv m Γ F (.frozen z io k))
     (hz : ∀ v ∈ z', v ∈ z) : Inv m Γ (F ++ z') k :=
   { toMInv := hi.toMInv
     nvS := fun v hv => hi.nvS v (by simp [Stmt.vars, hv])
@@ -599,7 +599,7 @@ theorem StmtT.spine_F {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     rcases hv with rfl | hv
     · exact hpF
     · exact ih v hv
-  | frozen _ _ ih => exact fun v hv hF => ih v hv (List.mem_append_left _ hF)
+  | frozen _ _ _ _ ih => exact fun v hv hF => ih v hv (List.mem_append_left _ hF)
   | catchR _ _ _ _ _ _ ih => exact fun v hv hF => ih v hv (List.mem_append_left _ hF)
   | scopeD _ hxF _ _ _ _ _ _ _ _ ih =>
     intro v hv
@@ -924,7 +924,7 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
     refine ((ih (DtorOut.inner ho hp.1) hp.2).mono fun v hv h => hv (List.mem_cons_of_mem _ h)).exitRoot _
       fun v E hv hd hos hn _ hvs d hdd hnm h => ?_
     exact ho v E hv hd hos hn hvs d hdd hnm (by simp [Stmt.spine, h])
-  | frozen _ _ ih => exact ih
+  | frozen _ _ _ _ ih => exact ih
   | assign _ _ _ hr =>
     intro _ _
     exact (hr.dkeep.kill _ _ _).setE fun hd => absurd hd (by simp [hr.dtor_false.2])
@@ -1135,7 +1135,7 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | letcall hs hx _ hc _ _ _ _ ih => exact DStay.bind hx hc.dstay (src0 hs ih)
   | scope _ _ _ _ ih => exact ih.exitScope
   | rbind _ _ _ _ _ _ _ ih => exact ih.exitRoot _
-  | frozen _ _ ih => exact ih
+  | frozen _ _ _ _ ih => exact ih
   | assign hx _ _ hr _ _ _ _ _ hdb =>
     exact (hr.dstay.kill _ _ _).setE fun E0 h0 hd _ _ => by rw [hx] at h0; cases h0; rw [hdb] at hd; cases hd
   | ite ha _ _ _ _ iha _ => exact src0 ha iha

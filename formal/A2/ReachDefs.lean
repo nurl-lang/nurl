@@ -62,7 +62,7 @@ def Stmt.fnsIn (A : Nat → Prop) : Stmt → Prop
   | .while _ s => s.fnsIn A
   | .scope _ s => s.fnsIn A
   | .rbind _ s => s.fnsIn A
-  | .frozen _ s => s.fnsIn A
+  | .frozen _ _ s => s.fnsIn A
   | .letrec _ f s => A f ∧ s.fnsIn A
   | .catchR _ _ s => s.fnsIn A
   | .unpair _ _ _ s => s.fnsIn A

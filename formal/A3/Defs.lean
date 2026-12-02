@@ -143,8 +143,8 @@ inductive Redex : Stmt → (Stmt → Stmt) → Stmt → Prop
       Redex s K r → Redex (.scope x s) (fun y => .scope x (K y)) r
   | rbind {p : Var} {s r : Stmt} {K : Stmt → Stmt} :
       Redex s K r → Redex (.rbind p s) (fun y => .rbind p (K y)) r
-  | frozen {z : List Var} {s r : Stmt} {K : Stmt → Stmt} :
-      Redex s K r → Redex (.frozen z s) (fun y => .frozen z (K y)) r
+  | frozen {z io : List Var} {s r : Stmt} {K : Stmt → Stmt} :
+      Redex s K r → Redex (.frozen z io s) (fun y => .frozen z io (K y)) r
   | catchR {x : Var} {m0 : Mem} {s r : Stmt} {K : Stmt → Stmt} :
       Redex s K r → Redex (.catchR x m0 s) (fun y => .catchR x m0 (K y)) r
   | scopeD {x : Var} {f : Nat} {s r : Stmt} {K : Stmt → Stmt} :
@@ -3236,8 +3236,8 @@ inductive Touch (P : Prog) (m : Mem) : Stmt → Nat → Bool → Prop
       Step P m s (.panic m1) → m1.st x = some ⟨true, some t⟩ → i ∈ t.ids →
       Touch P m (.scope x s) i true
   | rbind {p : Var} {s : Stmt} {i : Nat} {w : Bool} : Touch P m s i w → Touch P m (.rbind p s) i w
-  | frozen {z : List Var} {s : Stmt} {i : Nat} {w : Bool} :
-      Touch P m s i w → Touch P m (.frozen z s) i w
+  | frozen {z io : List Var} {s : Stmt} {i : Nat} {w : Bool} :
+      Touch P m s i w → Touch P m (.frozen z io s) i w
   | catchR {x : Var} {m0 : Mem} {s : Stmt} {i : Nat} {w : Bool} :
       Touch P m s i w → Touch P m (.catchR x m0 s) i w
   /-- A3.2: a lock scope: its body's step; its end drops what `x` owns, or
@@ -3287,7 +3287,7 @@ def _root_.A2.Stmt.lkeys : Stmt → List Nat
   | .scope _ s => s.lkeys
   | .scopeD _ _ s => s.lkeys
   | .rbind _ s => s.lkeys
-  | .frozen _ s => s.lkeys
+  | .frozen _ _ s => s.lkeys
   | .catchR _ _ s => s.lkeys
   | .scopeL k _ _ s => k :: s.lkeys
   | .block s => s.lkeys

@@ -396,11 +396,11 @@ theorem Redex.typed {s r : Stmt} {K : Stmt → Stmt} (hR : Redex s K r) {P : Pro
     | rbind hp _ _ hanch _ hs _ _ => cases hS; exact ih _ _ _ _ hs (hi.rbindIn hp hanch)
     | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw)
     | _ => cases hS
-  | @frozen z s r K _ ih =>
+  | @frozen z io s r K _ ih =>
     intro ξ Γ F Δ ht hi
-    generalize hS : Stmt.frozen z s = S at ht hi
+    generalize hS : Stmt.frozen z io s = S at ht hi
     induction ht with
-    | frozen hs hz _ => cases hS; exact ih _ _ _ _ hs (hi.frozenIn hz)
+    | frozen hs hz _ _ => cases hS; exact ih _ _ _ _ hs (hi.frozenIn hz)
     | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw)
     | _ => cases hS
   | @catchR x m0 s r K _ ih =>
@@ -488,11 +488,11 @@ theorem Redex.plug {s r : Stmt} {K : Stmt → Stmt} (hR : Redex s K r) {P : Prog
         (ih hsp hkv hhole _ _ _ _ hs (hi.rbindIn hp hanch)) hd
     | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS (hi.weaker hw)) ho
     | _ => cases hS
-  | @frozen z s r K _ ih =>
+  | @frozen z io s r K _ ih =>
     intro ξ Γ F Δ ht hi
-    generalize hS : Stmt.frozen z s = S at ht hi
+    generalize hS : Stmt.frozen z io s = S at ht hi
     induction ht with
-    | frozen hs hz _ => cases hS; exact StmtT.frozen (ih hsp hkv hhole _ _ _ _ hs (hi.frozenIn hz)) hz
+    | frozen hs hz hio hioF _ => cases hS; exact StmtT.frozen (ih hsp hkv hhole _ _ _ _ hs (hi.frozenIn hz)) hz hio hioF
     | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS (hi.weaker hw)) ho
     | _ => cases hS
   | @catchR x m0 s r K h ih =>

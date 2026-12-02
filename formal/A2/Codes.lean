@@ -454,7 +454,7 @@ theorem Stmt.codesOK_rename {P : Prog} (ρ : Var → Var) (s : Stmt) : (s.rename
   | letd x f r s ih => simp only [Stmt.rename, Stmt.codesOK, ih, Rhs.codeOK_rename]
   | assign x r => simp only [Stmt.rename, Stmt.codesOK, Rhs.codeOK_rename]
   | ite c a b iha ihb => simp only [Stmt.rename, Stmt.codesOK, iha, ihb]
-  | letcall _ _ _ _ ih | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ ih | letrec _ _ _ ih
+  | letcall _ _ _ _ ih | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ _ ih | letrec _ _ _ ih
   | catchR _ _ _ ih | unpair _ _ _ _ ih | callc _ _ _ _ _ _ ih | scopeD _ _ _ ih | withLock _ _ _ ih
   | scopeL _ _ _ _ ih | withElem _ _ _ _ ih | callcE _ _ _ _ _ ih | block _ ih | give _ _ _ _ ih | loop _ ih
   | takeB _ _ _ _ ih =>
@@ -796,7 +796,7 @@ def Stmt.globsAt (GT : GTy) : Stmt → Prop
   | .while _ s => s.globsAt GT
   | .scope _ s => s.globsAt GT
   | .rbind _ s => s.globsAt GT
-  | .frozen _ s => s.globsAt GT
+  | .frozen _ _ s => s.globsAt GT
   | .letrec _ _ s => s.globsAt GT
   | .catchR _ _ s => s.globsAt GT
   | .unpair _ _ _ s => s.globsAt GT
@@ -828,7 +828,7 @@ theorem Stmt.globsAt_rename {GT : GTy} (ρ : Var → Var) (s : Stmt) : (s.rename
   | letd x f r s ih => simp only [Stmt.rename, Stmt.globsAt, ih, Rhs.globAt_rename]
   | assign x r => simp only [Stmt.rename, Stmt.globsAt, Rhs.globAt_rename]
   | ite c a b iha ihb => simp only [Stmt.rename, Stmt.globsAt, iha, ihb]
-  | letcall _ _ _ _ ih | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ ih | letrec _ _ _ ih
+  | letcall _ _ _ _ ih | «while» _ _ ih | scope _ _ ih | rbind _ _ ih | frozen _ _ _ ih | letrec _ _ _ ih
   | catchR _ _ _ ih | unpair _ _ _ _ ih | callc _ _ _ _ _ _ ih | scopeD _ _ _ ih | withLock _ _ _ ih
   | scopeL _ _ _ _ ih | withElem _ _ _ _ ih | callcE _ _ _ _ _ ih | block _ ih | give _ _ _ _ ih | loop _ ih
   | takeB _ _ _ _ ih =>

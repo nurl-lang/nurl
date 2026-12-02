@@ -370,7 +370,7 @@ def stmtCodesB (P : Prog) : Stmt → Bool
   | .while _ s => stmtCodesB P s
   | .scope _ s => stmtCodesB P s
   | .rbind _ s => stmtCodesB P s
-  | .frozen _ s => stmtCodesB P s
+  | .frozen _ _ s => stmtCodesB P s
   | .letrec _ _ s => stmtCodesB P s
   | .catchR _ _ s => stmtCodesB P s
   | .unpair _ _ _ s => stmtCodesB P s

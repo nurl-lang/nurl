@@ -805,7 +805,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
         have hps : p ∉ k.spine := by
           have := hi.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
         exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.rbindP hr (by rw [hout p hps]; exact hpb)⟩
-  | frozen hsB hz ih =>
+  | frozen hsB hz _ _ ih =>
     intro m hcd hi
     rcases ih hcd (hi.frozenIn hz) with h | hbl | ⟨n, e, hex⟩ | ⟨r, hr⟩
     · subst h; exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.frozenSkip⟩

@@ -20,7 +20,7 @@ theorem Stmt.headCallc_killVars : ∀ (s : Stmt), ∀ c ∈ s.headCallc, c ∈ s
   | .scopeD _ _ s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
   | .scopeL _ _ _ s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
   | .catchR _ _ s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
-  | .frozen _ s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
+  | .frozen _ _ s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
   | .block s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
   | .give _ _ _ s, c, h => by simp only [Stmt.headCallc] at h; simp [Stmt.killVars, Stmt.headCallc_killVars s c h]
   | .callc _ c' _ _ _ _, c, h => by simp [Stmt.headCallc] at h; simp [Stmt.killVars, h]
@@ -40,7 +40,7 @@ def Stmt.catchFrames : Stmt → List (Var × Mem × Stmt)
   | .scopeD _ _ s => s.catchFrames
   | .scopeL _ _ _ s => s.catchFrames
   | .catchR x m0 s => (x, m0, s) :: s.catchFrames
-  | .frozen _ s => s.catchFrames
+  | .frozen _ _ s => s.catchFrames
   | .block s => s.catchFrames
   | .give _ _ _ s => s.catchFrames
   | _ => []
@@ -63,7 +63,7 @@ def Stmt.under (p : Var) : Stmt → Stmt
   | .scope x k => if p ∈ k.spine then k.under p else .scope x k
   | .scopeD x f k => if p ∈ k.spine then k.under p else .scopeD x f k
   | .rbind q k => if q = p then k else if p ∈ k.spine then k.under p else .rbind q k
-  | .frozen z k => if p ∈ k.spine then k.under p else .frozen z k
+  | .frozen z io k => if p ∈ k.spine then k.under p else .frozen z io k
   | .catchR x m0 k => if p ∈ k.spine then k.under p else .catchR x m0 k
   | .scopeL kk t x k => if p ∈ k.spine then k.under p else .scopeL kk t x k
   | .block k => if p ∈ k.spine then k.under p else .block k
@@ -435,8 +435,8 @@ theorem HeldZ.scopeLIn {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt} {k
   bound := hz.bound
   frames x m0 b hx := hz.frames x m0 b (by simp [Stmt.catchFrames, hx])
 
-theorem HeldZ.frozenIn {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt} {z : List Var}
-    (hz : HeldZ m Γ Z (.frozen z k)) : HeldZ m Γ Z k where
+theorem HeldZ.frozenIn {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt} {z io : List Var}
+    (hz : HeldZ m Γ Z (.frozen z io k)) : HeldZ m Γ Z k where
   caps := hz.caps
   reach p E hp hm v hv := by
     by_cases hpk : p ∈ k.spine
@@ -526,8 +526,8 @@ theorem HeldZ.scopeLOut {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt} {
   bound := hz.bound
   frames x0 m1 b0 hx0 := hz.frames x0 m1 b0 (by simpa [Stmt.catchFrames] using hx0)
 
-theorem HeldZ.frozenOut {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt} {z : List Var}
-    (hz : HeldZ m Γ Z k) : HeldZ m Γ Z (.frozen z k) where
+theorem HeldZ.frozenOut {m : Mem} {Γ : Ctx} {Z : Var → List Var} {k : Stmt} {z io : List Var}
+    (hz : HeldZ m Γ Z k) : HeldZ m Γ Z (.frozen z io k) where
   caps := hz.caps
   reach p E hp hm v hv := by
     by_cases hpk : p ∈ k.spine
@@ -742,7 +742,7 @@ theorem Stmt.under_kv_sub (p : Var) : ∀ (s : Stmt), ∀ v ∈ (s.under p).kill
     · split at hv
       · simp [Stmt.killVars, ih v hv]
       · exact hv
-  | frozen z k ih =>
+  | frozen z io k ih =>
     intro v hv; simp only [Stmt.under] at hv; split at hv
     · simp [Stmt.killVars, ih v hv]
     · exact hv
@@ -771,12 +771,12 @@ theorem Stmt.under_kv_sub (p : Var) : ∀ (s : Stmt), ∀ v ∈ (s.under p).kill
 theorem HeldZ.frozenRbind {m : Mem} {Γ : Ctx} {Z : Var → List Var} {x e : Var} {H0 : List Var} {b k : Stmt}
     (hz : HeldZ m Γ Z (.scope x (.seq b k))) (hZe : Z e = []) (heb : e ∉ b.spine)
     (he : ∀ p E, Γ p = some E → E.mode = .rootb → p ∉ b.spine → e ∉ Z p) :
-    HeldZ m Γ Z (.scope x (.seq (.frozen H0 (.rbind e b)) k)) where
+    HeldZ m Γ Z (.scope x (.seq (.frozen H0 [] (.rbind e b)) k)) where
   caps := hz.caps
   reach p E hp hm v hv := by
     by_cases hpb : p ∈ b.spine
     · have hpe : e ≠ p := fun h => heb (h ▸ hpb)
-      have h1 : (Stmt.scope x (.seq (.frozen H0 (.rbind e b)) k)).under p = b.under p := by
+      have h1 : (Stmt.scope x (.seq (.frozen H0 [] (.rbind e b)) k)).under p = b.under p := by
         simp [Stmt.under, Stmt.spine, hpb, hpe]
       have h2 : (Stmt.scope x (.seq b k)).under p = b.under p := by
         simp [Stmt.under, Stmt.spine, hpb]
@@ -784,8 +784,8 @@ theorem HeldZ.frozenRbind {m : Mem} {Γ : Ctx} {Z : Var → List Var} {x e : Var
       exact hz.reach p E hp hm v (by rw [h2]; exact hv)
     · by_cases hpe : e = p
       · subst hpe; rw [hZe]; exact fun h => by cases h
-      · have h1 : (Stmt.scope x (.seq (.frozen H0 (.rbind e b)) k)).under p =
-            .scope x (.seq (.frozen H0 (.rbind e b)) k) := by
+      · have h1 : (Stmt.scope x (.seq (.frozen H0 [] (.rbind e b)) k)).under p =
+            .scope x (.seq (.frozen H0 [] (.rbind e b)) k) := by
           simp [Stmt.under, Stmt.spine, hpb, Ne.symm hpe]
         have h2 : (Stmt.scope x (.seq b k)).under p = .scope x (.seq b k) := by
           simp [Stmt.under, Stmt.spine, hpb]

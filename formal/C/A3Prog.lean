@@ -84,7 +84,7 @@ def stmtGlobsB (GT : GTy) : Stmt → Bool
   | .while _ s => stmtGlobsB GT s
   | .scope _ s => stmtGlobsB GT s
   | .rbind _ s => stmtGlobsB GT s
-  | .frozen _ s => stmtGlobsB GT s
+  | .frozen _ _ s => stmtGlobsB GT s
   | .letrec _ _ s => stmtGlobsB GT s
   | .catchR _ _ s => stmtGlobsB GT s
   | .unpair _ _ _ s => stmtGlobsB GT s
