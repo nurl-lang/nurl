@@ -74,19 +74,17 @@ public import D.Straight
   variable, and the run-time `scope` a `letv` opens) lowers to one list of D operations
   (`D.Tie.SL.low`), in the order A2 runs them. One A2 step consumes a prefix of it from a
   frame related to the store before into one related to the store after (`D.Tie.step_low`,
-  from `tie_letv_new`, `tie_letv_unowned`, `tie_letv_move` and `tie_dropSlot`), so a whole
-  run that ends runs the whole lowering: without the sweep (`A2.Steps0`, `D.Tie.steps0_low`)
-  and with it (`A2.Steps`, `D.Tie.steps_low`: after each step the marking sweep keeps the
-  relation, on a store in order, `A2.HeapOK`, `D.Tie.steps_low_heap`, or on one with no
-  block, where it changes nothing, `D.Tie.sweepD_of_noBlk`; with no dead destructor block
-  settling changes nothing). A `.var`
-  binding's lowering is a move or a copy as its annotation says; the run must take that
-  branch, and no dead destructor block may wait (A2's `reap`), both given as an invariant
-  of the run. For a body with no `.var` binding, from a store with no block, nothing is
-  left to the caller, without the sweep (`D.Tie.steps0_low_noVar`) or with it
-  (`D.Tie.steps_low_noVar`): every step keeps the blocks as they are (`D.Tie.step_keep`).
-  `D.Tie.straight_witness` and `D.Tie.straight_witness_swept` run `: 0 vec_new` from the
-  empty store: its lowering `[new 0, drop 0, off 0]` ends with no block live. Not yet covered:
-  control flow and calls (steps 2c-ii, 2c-iii); deriving the run invariant (the
-  annotation, `HeapOK`, no dead destructor block) from A2's typing; and the extractor's
-  witness that a graph is this lowering (2c-iv). -/
+  from `tie_letv_new`, `tie_letv_unowned`, `tie_letv_move`, `D.Tie.tie_letv_copy` and
+  `tie_dropSlot`; a `.var` binding is `copy x y; off y` whether the run moves an owner or
+  copies a value no one owns). So a whole run that ends runs the whole lowering: without
+  the sweep (`A2.Steps0`, `D.Tie.steps0_low`) and with it (`A2.Steps`, `D.Tie.steps_low`:
+  after each step the marking sweep keeps the relation, on a store in order, `A2.HeapOK`,
+  `D.Tie.steps_low_heap`, or on one with no block, where it changes nothing,
+  `D.Tie.sweepD_of_noBlk`). Both ask only that no dead destructor block waits (A2's
+  `reap`). From a store with no block (an `Arc`, a lock or a destructor value's) nothing is
+  left to the caller (`D.Tie.steps0_low_noBlk`, `D.Tie.steps_low_noBlk`): every step keeps
+  the blocks as they are (`D.Tie.step_blk`). `D.Tie.straight_witness` runs `: 0 vec_new`
+  from the empty store, with and without the sweep: its lowering `[new 0, drop 0, off 0]`
+  ends with no block live. Not yet covered: control flow and calls (steps 2c-ii, 2c-iii),
+  stores with blocks (from A2's invariant, `HeapOK` and no orphan on a well-typed run), and
+  the extractor's witness that a graph is this lowering (2c-iv). -/
