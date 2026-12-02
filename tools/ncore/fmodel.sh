@@ -123,7 +123,7 @@ for f in "${files[@]}"; do
 done
 
 echo "fmodel: $proved proved, $unsup not modelled (by reason below), $refused refused by the kernel"
-echo "equations for every argument (functions besides main; one with loops through F.loop_agree): $eq_ok proved, $eq_no not proved"
+echo "equations for every argument (functions besides main: a loop by F.loop_agree, a call by the callee's body lemma, recursion by induction on the fuel): $eq_ok proved, $eq_no not proved"
 for kind in operator constant branch loop; do
     grep -qx "$kind" "$TMP/kinds" || { mut_missed=$((mut_missed + 1)); echo "  SELFTEST: no mutant of kind $kind was refused anywhere"; }
 done

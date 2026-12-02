@@ -35,6 +35,8 @@ $ `tolean.nu`
 // (the equations are of runs within 2^63 steps), and a numeral costs the
 // kernel nothing.
 : s FM_BOUND `18446744073709551616`
+// (an equation's step through the function's own call)
+: i FM_SELF -1000000
 
 @ __fm_err s a s b → String {
     : String m ( string_from a )
@@ -368,6 +370,14 @@ $ `tolean.nu`
 // A loop's state: the variables lines [a, z) refer to and do not declare
 // (those the loop reads or changes from around it), in the order of their
 // ids, each once.
+// Does the loop at statements a..z assign variable `id`?
+@ __fm_assigns CoreFn fn i a i z i id → b {
+    : String w ( string_from `v` ) ( string_push_int w id )
+    : ~ i k a
+    ~ < k z { ? & ( _ix_is fn k 0 `assign` ) != 0 ( nurl_str_eq ( _ix_w fn k 1 ) ( string_data w ) ) { ^ T } {} = k + k 1 }
+    ^ F
+}
+
 @ __fm_loopstate CoreFn fn i a i z → ( Vec i ) {
     : ( Vec i ) decl ( vec_new [i] )
     : ~ i k a
@@ -631,6 +641,14 @@ $ `tolean.nu`
     ^ out
 }
 
+// Does function `fi` call itself?
+@ __fm_isrec CoreIR ir i fi → b {
+    : ( Vec String ) cs ( __fm_calls ( vec_at [CoreFn] . ir fns fi ) )
+    : ~ i q 0
+    ~ < q ( vec_len [String] cs ) { ? == ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) ) fi { ^ T } {} = q + q 1 }
+    ^ F
+}
+
 // One function's model, appended to `model`.
 @ __fm_fn CoreIR ir i fi s recs inout String model → !i String {
     : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
@@ -700,7 +718,7 @@ $ `tolean.nu`
 @ __fm_split → String {
     // (Lean's name and syntax quotations are backticks, which a NURL text
     // literal cannot hold: they are pushed as the byte 96, where `Q` is)
-    : s t `open Lean Elab Tactic Meta in\n/-- Case on the first comparison of numbers in the goal: a Boolean one, or\n    an equality of bit vectors. -/\nelab "split_cmp" : tactic => do\n  let g ← instantiateMVars (← getMainTarget)\n  let isCmp (e : Lean.Expr) : Bool :=\n    (e.isAppOfArity QQBitVec.slt 3 || e.isAppOfArity QQBitVec.ult 3 || e.isAppOfArity QQBitVec.sle 3 ||\n     e.isAppOfArity QQBitVec.ule 3 || e.isAppOfArity QQBEq.beq 4 || e.isAppOfArity QQbne 4) && !e.hasLooseBVars\n  let isEq (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQEq 3 && (e.getArg! 0).isAppOfArity QQBitVec 1 && !e.hasLooseBVars\n  match g.find? isCmp with\n  | some e =>\n    let stx ← Term.exprToSyntax e\n    evalTactic (← Q(tactic| cases _hc : $stx))\n  | none =>\n    let some e := g.find? isEq | throwError "split_cmp: no comparison left"\n    let stx ← Term.exprToSyntax e\n    evalTactic (← Q(tactic| by_cases _hc : $stx))\n\nopen Lean Elab Tactic Meta in\nset_option hygiene false in\n/-- A loop in an equation's proof: the first run of a loop in the goal\n    (QF.runO VP k m o (.loop s)Q) and the first run of a model's loop\n    (Q(F.loopM body n x).run.run o'Q), related by QF.loop_agreeQ (QRQ at\n    base QbQ from the loop's store, its rounds QhiterQ, for fuel Qk + DQ),\n    and named QLQ and QMLQ (the relation: QhrelQ). -/\nelab "loop_step" Rn:ident b:term:max Retn:ident hiter:term:max D:term:max : tactic => do\n  let g ← instantiateMVars (← getMainTarget)\n  let isLoopRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQF.runO 5 && (e.getArg! 4).isAppOfArity QQF.VStmt.loop 1 && !e.hasLooseBVars\n  let isModelRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQStateT.run 5 && !e.hasLooseBVars &&\n      ((e.getArg! 3).isAppOfArity QQExceptT.run 4) &&\n      (((e.getArg! 3).getArg! 3).isAppOfArity QQF.loopM 4)\n  let some lr := g.find? isLoopRun | throwError "loop_step: no loop run"\n  let some mr := g.find? isModelRun | throwError "loop_step: no model loop"\n  let vp ← Term.exprToSyntax (lr.getArg! 0)\n  let k ← Term.exprToSyntax (lr.getArg! 1)\n  let m ← Term.exprToSyntax (lr.getArg! 2)\n  let o ← Term.exprToSyntax (lr.getArg! 3)\n  let s ← Term.exprToSyntax ((lr.getArg! 4).getArg! 0)\n  let lm := (mr.getArg! 3).getArg! 3\n  let body ← Term.exprToSyntax (lm.getArg! 1)\n  let n ← Term.exprToSyntax (lm.getArg! 2)\n  let x ← Term.exprToSyntax (lm.getArg! 3)\n  let R ← Q(($Rn $b $m))\n  let lrs ← Term.exprToSyntax lr\n  let mrs ← Term.exprToSyntax mr\n  evalTactic (← Q(tactic|\n    have hrel := F.loop_agree $vp $s $body $R ($Retn $b $m) (F.iter_of_large $vp $s $body $R ($Retn $b $m) $D ($hiter $m))\n      $k $n $m $o $x (by omega) (by simp [$Rn:ident, Mem.set, upd, *] <;> omega)))\n  evalTactic (← Q(tactic| generalize hL : $lrs = L at *))\n  evalTactic (← Q(tactic| generalize hML : $mrs = ML at *))\n\nopen Lean Elab Tactic Meta in\nset_option hygiene false in\n/-- A call in an equation's proof: the first run of QVQ's body in the goal\n    (renamed to a base QbQ) and the first run of the model QMnQ, related by\n    the callee's body lemma QLQ, and named QLQ and QMLQ (QhrelQ). -/\nelab "call_step" Ln:ident Mn:ident Vn:ident : tactic => do\n  let g ← instantiateMVars (← getMainTarget)\n  let mname ← resolveGlobalConstNoOverload Mn\n  let vname ← resolveGlobalConstNoOverload Vn\n  let isBodyRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQF.runO 5 && !e.hasLooseBVars &&\n      (e.getArg! 4).isAppOfArity QQF.VStmt.rename 2 &&\n      ((e.getArg! 4).getArg! 1).isAppOfArity QQF.VFn.body 1 &&\n      (((e.getArg! 4).getArg! 1).getArg! 0).isConstOf vname\n  let isModelRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQStateT.run 5 && !e.hasLooseBVars &&\n      ((e.getArg! 3).isAppOfArity QQExceptT.run 4) &&\n      (((e.getArg! 3).getArg! 3).getAppFn.isConstOf mname)\n  let some lr := g.find? isBodyRun | throwError "call_step: no run of the callee's body"\n  let some mr := g.find? isModelRun | throwError "call_step: no run of the callee's model"\n  let rho := (lr.getArg! 4).getArg! 0\n  let bE := rho.bindingBody!.getArg! 4\n  let b ← Term.exprToSyntax bE\n  let k ← Term.exprToSyntax (lr.getArg! 1)\n  let m ← Term.exprToSyntax (lr.getArg! 2)\n  let o ← Term.exprToSyntax (lr.getArg! 3)\n  let margs := ((mr.getArg! 3).getArg! 3).getAppArgs\n  let mut t ← Q($Ln $b)\n  for a in margs do\n    let as ← Term.exprToSyntax a\n    t ← Q($t $as)\n  for _ in margs do\n    t ← Q($t (by first | omega | simp [*, F.toNat_lt_64, F.toNat_lt_32, F.toNat_lt_16, F.toNat_lt_8, F.toNat_lt_1]))\n  t ← Q($t $k (by omega) $m $o)\n  for _ in margs do\n    t ← Q($t (by simp (disch := omega) [Mem.set, upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  t ← Q($t (by simp (disch := omega) [Mem.set, upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  t ← Q($t (by intro y hy; simp (disch := omega) [Mem.set, upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  t ← Q($t (by simp [*]))\n  evalTactic (← Q(tactic| have hrel := $t))\n  evalTactic (← Q(tactic| try simp only [VP] at hrel))\n  let lrs ← Term.exprToSyntax lr\n  let mrs ← Term.exprToSyntax mr\n  evalTactic (← Q(tactic| generalize hL : $lrs = L at *))\n  evalTactic (← Q(tactic| generalize hML : $mrs = ML at *))\n\nopen Lean Elab Tactic Meta in\n/-- Take every existential hypothesis apart (its witness and its fact). -/\nelab "elim_exists" : tactic => do\n  for _ in [0:64] do\n    let g ← getMainGoal\n    let lctx := (← g.getDecl).lctx\n    let mut found : Option FVarId := none\n    for d in lctx do\n      if !d.isImplementationDetail && found.isNone then\n        if (← instantiateMVars d.type).isAppOf QQExists then found := some d.fvarId\n    match found with\n    | none => return\n    | some h =>\n      let subs ← g.cases h\n      replaceMainGoal (subs.map (·.mvarId)).toList\n\n`
+    : s t `open Lean Elab Tactic Meta in\n/-- Case on the first comparison of numbers in the goal: a Boolean one, or\n    an equality of bit vectors. -/\nelab "split_cmp" : tactic => do withMainContext do\n  let g ← instantiateMVars (← getMainTarget)\n  let isCmp (e : Lean.Expr) : Bool :=\n    (e.isAppOfArity QQBitVec.slt 3 || e.isAppOfArity QQBitVec.ult 3 || e.isAppOfArity QQBitVec.sle 3 ||\n     e.isAppOfArity QQBitVec.ule 3 || e.isAppOfArity QQBEq.beq 4 || e.isAppOfArity QQbne 4) && !e.hasLooseBVars\n  let isEq (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQEq 3 && (e.getArg! 0).isAppOfArity QQBitVec 1 && !e.hasLooseBVars\n  match g.find? isCmp with\n  | some e =>\n    let stx ← Term.exprToSyntax e\n    evalTactic (← Q(tactic| cases _hc : $stx))\n  | none =>\n    let some e := g.find? isEq | throwError "split_cmp: no comparison left"\n    let stx ← Term.exprToSyntax e\n    evalTactic (← Q(tactic| by_cases _hc : $stx))\n\nopen Lean Elab Tactic Meta in\nset_option hygiene false in\n/-- A loop in an equation's proof: the first run of a loop in the goal\n    (QF.runO VP k m o (.loop s)Q) and the first run of a model's loop\n    (Q(F.loopM body n x).run.run o'Q), related by QF.loop_agreeQ (QRQ at\n    base QbQ from the loop's store, its rounds QhiterQ, for fuel Qk + DQ),\n    and named QLQ and QMLQ (the relation: QhrelQ). -/\nelab "loop_step" Rn:ident b:term:max Retn:ident hiter:term:max D:term:max : tactic => do withMainContext do\n  let g ← instantiateMVars (← getMainTarget)\n  let isLoopRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQF.runO 5 && (e.getArg! 4).isAppOfArity QQF.VStmt.loop 1 && !e.hasLooseBVars\n  let isModelRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQStateT.run 5 && !e.hasLooseBVars &&\n      ((e.getArg! 3).isAppOfArity QQExceptT.run 4) &&\n      (((e.getArg! 3).getArg! 3).isAppOfArity QQF.loopM 4)\n  let some lr := g.find? isLoopRun | throwError "loop_step: no loop run"\n  let some mr := g.find? isModelRun | throwError "loop_step: no model loop"\n  let vp ← Term.exprToSyntax (lr.getArg! 0)\n  let k ← Term.exprToSyntax (lr.getArg! 1)\n  let m ← Term.exprToSyntax (lr.getArg! 2)\n  let o ← Term.exprToSyntax (lr.getArg! 3)\n  let s ← Term.exprToSyntax ((lr.getArg! 4).getArg! 0)\n  let lm := (mr.getArg! 3).getArg! 3\n  let body ← Term.exprToSyntax (lm.getArg! 1)\n  let n ← Term.exprToSyntax (lm.getArg! 2)\n  let x ← Term.exprToSyntax (lm.getArg! 3)\n  let R ← Q(($Rn $b $m))\n  let lrs ← Term.exprToSyntax lr\n  let mrs ← Term.exprToSyntax mr\n  evalTactic (← Q(tactic|\n    have hrel := F.loop_agree $vp $s $body $R ($Retn $b $m) (F.iter_of_large $vp $s $body $R ($Retn $b $m) $D ($hiter $m))\n      $k $n $m $o $x (by omega) (by simp [$Rn:ident, Mem.set, upd, *] <;> omega)))\n  evalTactic (← Q(tactic| generalize hL : $lrs = L at *))\n  evalTactic (← Q(tactic| generalize hML : $mrs = ML at *))\n\nopen Lean Elab Tactic Meta in\nset_option hygiene false in\n/-- A call in an equation's proof: the first run of QVQ's body in the goal\n    (renamed to a base QbQ) and the first run of the model QMnQ, related by\n    the callee's body lemma QLQ, and named QLQ and QMLQ (QhrelQ). Mode 0: a\n    callee without recursion; 1: a recursive one (its lemma takes the fuel,\n    then the model's depth); 2: the function's own call, by the induction's\n    hypothesis QLQ at the less fuel of the call. -/\nelab "call_step" Ln:term:max Mn:ident Vn:ident md:num : tactic => do withMainContext do\n  let g ← instantiateMVars (← getMainTarget)\n  let mname ← resolveGlobalConstNoOverload Mn\n  let vname ← resolveGlobalConstNoOverload Vn\n  let isBodyRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQF.runO 5 && !e.hasLooseBVars &&\n      (e.getArg! 4).isAppOfArity QQF.VStmt.rename 2 &&\n      ((e.getArg! 4).getArg! 1).isAppOfArity QQF.VFn.body 1 &&\n      (((e.getArg! 4).getArg! 1).getArg! 0).isConstOf vname\n  let isModelRun (e : Lean.Expr) : Bool :=\n    e.isAppOfArity QQStateT.run 5 && !e.hasLooseBVars &&\n      ((e.getArg! 3).isAppOfArity QQExceptT.run 4) &&\n      (((e.getArg! 3).getArg! 3).getAppFn.isConstOf mname)\n  let some lr := g.find? isBodyRun | throwError "call_step: no run of the callee's body"\n  let some mr := g.find? isModelRun | throwError "call_step: no run of the callee's model"\n  let rho := (lr.getArg! 4).getArg! 0\n  let bE := rho.bindingBody!.getArg! 4\n  let b ← Term.exprToSyntax bE\n  let k ← Term.exprToSyntax (lr.getArg! 1)\n  let m ← Term.exprToSyntax (lr.getArg! 2)\n  let o ← Term.exprToSyntax (lr.getArg! 3)\n  let mode := md.getNat\n  let margs0 := ((mr.getArg! 3).getArg! 3).getAppArgs\n  let margs := if mode == 0 then margs0 else margs0.extract 1 margs0.size\n  let mut t ← Q($Ln $b)\n  if mode != 0 then\n    let d ← Term.exprToSyntax margs0[0]!\n    t ← if mode == 1 then Q($Ln $k $d (by omega) $b) else Q($Ln $k (by omega) $d (by omega) $b)\n  for a in margs do\n    let as ← Term.exprToSyntax a\n    t ← Q($t $as)\n  for _ in margs do\n    t ← Q($t (by first | omega | simp [*, F.toNat_lt_64, F.toNat_lt_32, F.toNat_lt_16, F.toNat_lt_8, F.toNat_lt_1]))\n  t ← if mode == 0 then Q($t $k (by omega) $m $o) else Q($t (by omega) $m $o)\n  for _ in margs do\n    t ← Q($t (by simp (disch := omega) [Mem.set, upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  t ← Q($t (by simp (disch := omega) [Mem.set, upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  t ← Q($t (by intro y hy; simp (disch := omega) [Mem.set, upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  t ← Q($t (by simp [*]))\n  evalTactic (← Q(tactic| have hrel := $t))\n  evalTactic (← Q(tactic| try simp only [VP] at hrel))\n  let lrs ← Term.exprToSyntax lr\n  let mrs ← Term.exprToSyntax mr\n  evalTactic (← Q(tactic| generalize hL : $lrs = L at *))\n  evalTactic (← Q(tactic| generalize hML : $mrs = ML at *))\n\nopen Lean Elab Tactic Meta in\n/-- A recursive function's body, at a variable's fuel: case on the fuel of\n    the first run whose fuel is a variable (none left, or one more step). -/\nelab "peel_fuel" : tactic => do withMainContext do\n  let g ← instantiateMVars (← getMainTarget)\n  let isRun (e : Lean.Expr) : Bool := e.isAppOfArity QQF.runO 5 && (e.getArg! 1).isFVar\n  let some r := g.find? isRun | throwError "peel_fuel: no run at a variable's fuel"\n  let subs ← (← getMainGoal).cases (r.getArg! 1).fvarId! #[{ varNames := [] }, { varNames := [Qk] }]\n  replaceMainGoal (subs.map (·.mvarId)).toList\n\nopen Lean Elab Tactic Meta in\n/-- Fail on a goal for every slot (a frame's): a rewrite of its store under\n    the binder, with no bound on the slot to discharge, is a search that\n    ends nowhere; its own steps (Qintro y hyQ) come later. -/\nelab "not_forall" : tactic => do withMainContext do\n  if (← whnfR (← getMainTarget)).isForall then throwError "a goal for every slot"\n\nopen Lean Elab Tactic Meta in\n/-- Take every existential hypothesis apart (its witness and its fact). -/\nelab "elim_exists" : tactic => do withMainContext do\n  for _ in [0:64] do\n    let g ← getMainGoal\n    let lctx := (← g.getDecl).lctx\n    let mut found : Option FVarId := none\n    for d in lctx do\n      if !d.isImplementationDetail && found.isNone then\n        if (← instantiateMVars d.type).isAppOf QQExists then found := some d.fvarId\n    match found with\n    | none => return\n    | some h =>\n      let subs ← g.cases h\n      replaceMainGoal (subs.map (·.mvarId)).toList\n\n`
     : ( Slice u ) b ( slice_of_str t )
     : String r ( string_new )
     : ~ i k 0
@@ -900,11 +918,14 @@ $ `tolean.nu`
             ? ( _ix_is fn k 2 `call` ) { = callee ( _ix_w fn k 3 ) } {}
             ? ( _ix_is fn k 1 `call` ) { = callee ( _ix_w fn k 2 ) } {}
             : i ci ( __fm_fidx ir callee )
-            ? & & >= ci 0 == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee ) {
-                ? < ( vec_at [i] slack ci ) 0 { ^ @ !String String { F ( string_from `a call of a function with no equation` ) } } {}
-                ( vec_push [i] ev ci )
-                ? > ( vec_at [i] slack ci ) dmax { = dmax ( vec_at [i] slack ci ) } {}
-            } {}
+            ? & & == ci fi == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee ) {
+                // (the function's own call: the induction's hypothesis)
+                ( vec_push [i] ev FM_SELF )
+            } { ? & & >= ci 0 == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee ) {
+                    ? < ( vec_at [i] slack ci ) 0 { ^ @ !String String { F ( string_from `a call of a function with no equation` ) } } {}
+                    ( vec_push [i] ev ci )
+                    ? > ( vec_at [i] slack ci ) dmax { = dmax ( vec_at [i] slack ci ) } {}
+                } {} }
         }
         = k + k 1
     }
@@ -920,8 +941,9 @@ $ `tolean.nu`
     : ~ i q 0
     ~ < q ( vec_len [i] ev ) {
         : i ci ( vec_at [i] ev q )
-        ? >= ci 0 {
-            : i cv ( __fm_vpix ir ci )
+        ? | >= ci 0 == ci FM_SELF {
+            : ~ i cv vi
+            ? >= ci 0 { = cv ( __fm_vpix ir ci ) } {}
             ( string_push_str ssf `, «vfn` ) ( string_push_int ssf cv ) ( string_push_str ssf `.params», «vfn` ) ( string_push_int ssf cv )
             ( string_push_str ssf `.resTy», «vfn` ) ( string_push_int ssf cv ) ( string_push_str ssf `.resOwn», «vfn` ) ( string_push_int ssf cv ) ( string_push_str ssf `.nvars», «vfn` )
             ( string_push_int ssf cv ) ( string_push_str ssf `.ren»` )
@@ -973,7 +995,14 @@ $ `tolean.nu`
             ? == ww 0 { ^ @ !String String { F ( string_from `a loop whose state is not a number` ) } } {}
             : String pj ( __fm_proj `st` ns q )
             : i ts ( __fm_tslot fn id )
-            ( string_push_str r `m.st (b + ` ) ( string_push_int r ts ) ( string_push_str r `) = some ⟨false, some (.int ` ) ( string_push_str r ( string_data pj ) )
+            // (one the loop only reads keeps the value it had when the loop
+            // began: the slot is the entry store's, and that holds the value)
+            : ~ String sm ( string_from `m` )
+            ? ! ( __fm_assigns fn ( vec_at [i] lk j ) ( vec_at [i] le j ) id ) {
+                ( string_push_str r `m.st (b + ` ) ( string_push_int r ts ) ( string_push_str r `) = m0.st (b + ` ) ( string_push_int r ts ) ( string_push_str r `) ∧\n  ` )
+                = sm ( string_from `m0` )
+            } {}
+            ( string_push_str r ( string_data sm ) ) ( string_push_str r `.st (b + ` ) ( string_push_int r ts ) ( string_push_str r `) = some ⟨false, some (.int ` ) ( string_push_str r ( string_data pj ) )
             ( string_push_str r `)⟩ ∧ ` ) ( string_push_str r ( string_data pj ) ) ( string_push_str r ` < 2 ^ ` ) ( string_push_int r ww ) ( string_push_str r ` ∧\n  ` )
             ( string_push_str frame `y ≠ b + ` ) ( string_push_int frame ts ) ( string_push_str frame ` → ` )
             = q + q 1
@@ -1005,9 +1034,17 @@ $ `tolean.nu`
         : String hnames ( string_new )
         = q 0
         ~ < q ns {
+            ? ! ( __fm_assigns fn ( vec_at [i] lk j ) ( vec_at [i] le j ) ( vec_at [i] sv q ) ) {
+                ( string_push_str hpat `h` ) ( string_push_int hpat q ) ( string_push_str hpat `'', ` )
+            } {}
             ( string_push_str hpat `h` ) ( string_push_int hpat q ) ( string_push_str hpat `, h` ) ( string_push_int hpat q ) ( string_push_str hpat `', ` )
             ? > q 0 { ( string_push_str hnames ` ` ) } {}
             ( string_push_str hnames `h` ) ( string_push_int hnames q ) ( string_push_str hnames ` h` ) ( string_push_int hnames q ) ( string_push_str hnames `'` )
+            // (the hypotheses of a slot the loop only reads, at their
+            // normal form: simp reads the goal's slot `b` for `b + 0`)
+            ? ! ( __fm_assigns fn ( vec_at [i] lk j ) ( vec_at [i] le j ) ( vec_at [i] sv q ) ) {
+                ( string_push_str hnames ` h` ) ( string_push_int hnames q ) ( string_push_str hnames `''` )
+            } {}
             = q + q 1
         }
         = q 0
@@ -1056,6 +1093,8 @@ $ `tolean.nu`
     : String hyps ( string_new )
     : String pres ( string_new )
     : String args ( string_new )
+    : String hnm ( string_new )
+    : String pnm ( string_new )
     : ~ String store ( string_new )
     ( string_push_str store `(emptyMem ` ) ( string_push_int store + np 2 ) ( string_push_str store `)` )
     : ~ i pa 0
@@ -1071,6 +1110,7 @@ $ `tolean.nu`
             ? == pa 0 { ( string_push_str pres `b` ) } { ( string_push_str pres `(b + ` ) ( string_push_int pres pa ) ( string_push_str pres `)` ) }
             ( string_push_str pres ` = some ⟨false, some (.int a` ) ( string_push_int pres pa ) ( string_push_str pres `)⟩)` )
             ( string_push_str args ` a` ) ( string_push_int args pa )
+            ( string_push_str hnm ` h` ) ( string_push_int hnm pa ) ( string_push_str pnm ` hp` ) ( string_push_int pnm pa )
             : String st2 ( string_from `(` )
             ( string_push_str st2 ( string_data store ) ) ( string_push_str st2 `.set ` ) ( string_push_int st2 pa )
             ( string_push_str st2 ` ⟨false, some (.int a` ) ( string_push_int st2 pa ) ( string_push_str st2 `)⟩)` )
@@ -1081,35 +1121,87 @@ $ `tolean.nu`
     }
     : i d0 + * 2 ( __fm_count ( string_data vt ) 40 ) 20
     : i sl + d0 dmax
-    : String model ( string_from `(Model.«` ) ( string_push_str model ( string_data name ) ) ( string_push_str model `»` ) ( string_push_str model ( string_data args ) ) ( string_push_str model `)` )
+    : b rec ( __fm_isrec ir fi )
+    : String model ( string_from `(Model.«` ) ( string_push_str model ( string_data name ) ) ( string_push_str model `»` )
+    ? rec { ( string_push_str model ` d` ) } {}
+    ( string_push_str model ( string_data args ) ) ( string_push_str model `)` )
+    // (the equation's model: a recursive one at the bound's depth)
+    : String meq ( string_from `(Model.«` ) ( string_push_str meq ( string_data name ) ) ( string_push_str meq `»` )
+    ? rec { ( string_push_str meq ` ` ) ( string_push_str meq FM_BOUND ) } {}
+    ( string_push_str meq ( string_data args ) ) ( string_push_str meq `)` )
     : String brun ( string_from `F.runO VP k m o (` ) ( string_push_str brun ( string_data vn ) ) ( string_push_str brun `.body.rename (fun v => b + v))` )
     : String ssb ( string_clone ssf )
     ( string_push_str ssb `, Model.«` ) ( string_push_str ssb ( string_data name ) ) ( string_push_str ssb `»` )
     : String sim ( string_from `simp (config := { maxSteps := 4000000 }) (disch := omega) [` ) ( string_push_str sim ( string_data ssb ) ) ( string_push_str sim `, F.eq_false_of_lt, F.eq_false_of_gt, *]` )
-    ( string_push_str r `set_option maxHeartbeats 10000000 in\n/-- The body of ` ) ( string_push_str r ( string_data name ) )
-    ( string_push_str r `, from any store that holds its arguments at a base: its run is its model's (F.FnRel). -/\ntheorem «` ) ( string_push_str r ( string_data name ) )
-    ( string_push_str r `.body» (b : Nat)` ) ( string_push_str r ( string_data binders ) ) ( string_push_str r ( string_data hyps ) )
-    ( string_push_str r ` (k : Nat) (hk : k + ` ) ( string_push_int r sl ) ( string_push_str r ` ≤ 18446744073709551616) (m : Mem) (o : List Nat)` ) ( string_push_str r ( string_data pres ) )
-    ( string_push_str r `\n    (hr : m.st (b + ` ) ( string_push_int r np ) ( string_push_str r `) = some ⟨false, none⟩) (hfresh : ∀ y, b + ` ) ( string_push_int r np ) ( string_push_str r ` < y → m.st y = none)\n    (hnv : m.nv = b + ` ) ( string_push_str r ( string_data ntx ) ) ( string_push_str r `) :\n    F.FnRel b ` )
-    ( string_push_int r np ) ( string_push_str r ` ` ) ( string_push_int r w ) ( string_push_str r ` m (` ) ( string_push_str r ( string_data brun ) ) ( string_push_str r `) (` ) ( string_push_str r ( string_data model ) ) ( string_push_str r `.run.run o) := by\n` )
-    ( string_push_str r `  by_cases hf : (` ) ( string_push_str r ( string_data brun ) ) ( string_push_str r `).1 = .fuel\n` )
-    ( string_push_str r `  · revert hf; rcases ` ) ( string_push_str r ( string_data brun ) ) ( string_push_str r ` with ⟨oc, o1⟩; intro hf; simp at hf; subst hf; simp [F.FnRel]\n` )
-    ( string_push_str r `  rw [← F.runO_mono VP k (k + ` ) ( string_push_int r d0 ) ( string_push_str r `) _ _ _ (by omega) hf]\n  clear hf\n  simp only [` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `]\n  ` ) ( string_push_str r ( string_data sim ) ) ( string_push_str r `\n` )
+    // (a recursive function's statement is a definition: the induction's
+    // hypothesis, of it at less fuel, is then no rewrite that simp would
+    // try against its own body's run)
+    ? rec {
+        ( string_push_str r `/-- The body of ` ) ( string_push_str r ( string_data name ) )
+        ( string_push_str r ` at fuel k, from any store that holds its arguments at a base: its run is its model's (F.FnRel) at any depth from k. -/\ndef «` )
+    } {
+        ( string_push_str r `set_option maxHeartbeats 10000000 in\n/-- The body of ` ) ( string_push_str r ( string_data name ) )
+        ( string_push_str r `, from any store that holds its arguments at a base: its run is its model's (F.FnRel). -/\ntheorem «` )
+    }
+    ( string_push_str r ( string_data name ) )
+    // (a recursive function's lemma takes the fuel first, then the
+    // model's depth, at least the fuel: by induction on the fuel, a call of
+    // its own runs on less)
+    ? rec {
+        ( string_push_str r `.P» (k : Nat) : Prop :=\n    ∀ (d : Nat) (_ : k ≤ d) (b : Nat)` ) ( string_push_str r ( string_data binders ) ) ( string_push_str r ( string_data hyps ) )
+        ( string_push_str r ` (hk : k + ` ) ( string_push_int r sl ) ( string_push_str r ` ≤ 18446744073709551616) (m : Mem) (o : List Nat)` )
+    } {
+        ( string_push_str r `.body» (b : Nat)` ) ( string_push_str r ( string_data binders ) ) ( string_push_str r ( string_data hyps ) )
+        ( string_push_str r ` (k : Nat) (hk : k + ` ) ( string_push_int r sl ) ( string_push_str r ` ≤ 18446744073709551616) (m : Mem) (o : List Nat)` )
+    }
+    ( string_push_str r ( string_data pres ) )
+    ( string_push_str r `\n    (hr : m.st (b + ` ) ( string_push_int r np ) ( string_push_str r `) = some ⟨false, none⟩) (hfresh : ∀ y, b + ` ) ( string_push_int r np ) ( string_push_str r ` < y → m.st y = none)\n    (hnv : m.nv = b + ` ) ( string_push_str r ( string_data ntx ) ) ( string_push_str r `)` )
+    ? rec { ( string_push_str r `,` ) } { ( string_push_str r ` :` ) }
+    ( string_push_str r `\n    F.FnRel b ` )
+    ( string_push_int r np ) ( string_push_str r ` ` ) ( string_push_int r w ) ( string_push_str r ` m (` ) ( string_push_str r ( string_data brun ) ) ( string_push_str r `) (` ) ( string_push_str r ( string_data model ) ) ( string_push_str r `.run.run o)` )
+    ? rec {
+        ( string_push_str r `\n\nset_option maxHeartbeats 10000000 in\n/-- The body of ` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `, by induction on the fuel: a call of its own runs on less. -/\ntheorem «` )
+        ( string_push_str r ( string_data name ) ) ( string_push_str r `.body» (k : Nat) : «` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `.P» k` )
+    } {}
+    ( string_push_str r ` := by\n` )
+    // (the step after each loop or call: a recursive body's fuel is peeled
+    // a step at a time, as its runs need it)
+    : String nxt ( string_new )
+    ? rec {
+        ( string_push_str r `  induction k using Nat.strongRecOn with\n  | _ k ih =>\n  unfold «` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `.P»\n  intro d hd b` ) ( string_push_str r ( string_data args ) ) ( string_push_str r ( string_data hnm ) )
+        ( string_push_str r ` hk m o` ) ( string_push_str r ( string_data pnm ) ) ( string_push_str r ` hr hfresh hnv\n  rcases d with _ | d\n  · obtain rfl : k = 0 := by omega\n    simp [F.runO, F.FnRel]\n  simp only [` )
+        ( string_push_str r ( string_data vn ) ) ( string_push_str r `, Model.«` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `»]\n` )
+        ( string_push_str nxt `  repeat' (first | (split_cmp <;> ` ) ( string_push_str nxt ( string_data sim ) ) ( string_push_str nxt `) | (peel_fuel <;> ` ) ( string_push_str nxt ( string_data sim ) )
+        ( string_push_str nxt `) | ` ) ( string_push_str nxt ( string_data sim ) ) ( string_push_str nxt `)\n  all_goals (try (simp [F.FnRel]; done))\n` )
+        ( string_push_str r ( string_data nxt ) )
+    } {
+        ( string_push_str r `  by_cases hf : (` ) ( string_push_str r ( string_data brun ) ) ( string_push_str r `).1 = .fuel\n` )
+        ( string_push_str r `  · revert hf; rcases ` ) ( string_push_str r ( string_data brun ) ) ( string_push_str r ` with ⟨oc, o1⟩; intro hf; simp at hf; subst hf; simp [F.FnRel]\n` )
+        ( string_push_str r `  rw [← F.runO_mono VP k (k + ` ) ( string_push_int r d0 ) ( string_push_str r `) _ _ _ (by omega) hf]\n  clear hf\n  simp only [` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `]\n  ` ) ( string_push_str r ( string_data sim ) ) ( string_push_str r `\n` )
+        ( string_push_str nxt `  all_goals (try (` ) ( string_push_str nxt ( string_data sim ) ) ( string_push_str nxt `))\n` )
+    }
     : ~ i lj 0
     = q 0
     ~ < q ( vec_len [i] ev ) {
         : i ci ( vec_at [i] ev q )
-        ? < ci 0 {
+        : String cstep ( string_new )
+        ? == ci FM_SELF {
+            ( string_push_str cstep `ih Model.«` ) ( string_push_str cstep ( string_data name ) ) ( string_push_str cstep `» ` ) ( string_push_str cstep ( string_data vn ) ) ( string_push_str cstep ` 2` )
+        } { ? >= ci 0 {
+                : CoreFn cf ( vec_at [CoreFn] . ir fns ci )
+                ( string_push_str cstep `«` ) ( string_push_str cstep ( string_data . cf name ) ) ( string_push_str cstep `.body» Model.«` ) ( string_push_str cstep ( string_data . cf name ) )
+                ( string_push_str cstep `» vfn` ) ( string_push_int cstep ( __fm_vpix ir ci ) )
+                ? ( __fm_isrec ir ci ) { ( string_push_str cstep ` 1` ) } { ( string_push_str cstep ` 0` ) }
+            } {} }
+        ? == 0 ( string_len cstep ) {
             ( string_push_str r ( string_data ( vec_at [String] lsteps lj ) ) )
             = lj + lj 1
         } {
-            : CoreFn cf ( vec_at [CoreFn] . ir fns ci )
-            ( string_push_str r `  all_goals (try (call_step «` ) ( string_push_str r ( string_data . cf name ) ) ( string_push_str r `.body» Model.«` ) ( string_push_str r ( string_data . cf name ) )
-            ( string_push_str r `» vfn` ) ( string_push_int r ( __fm_vpix ir ci ) ) ( string_push_str r `))\n  all_goals (try (clear hL hML))\n` )
+            ( string_push_str r `  all_goals (try (call_step ` ) ( string_push_str r ( string_data cstep ) ) ( string_push_str r `))\n  all_goals (try (clear hL hML))\n` )
             ( string_push_str r `  all_goals (try (rcases L with ⟨_ | ⟨m', p⟩ | ⟨m', e⟩ | _ | _, o1⟩ <;> rcases ML with ⟨_ | v, o2⟩ <;> simp [F.FnRel, F.Frame] at hrel))\n` )
         }
         ( string_push_str r `  all_goals (try (obtain ⟨rfl, hrel⟩ := hrel))\n  all_goals (repeat' (obtain ⟨_, hrel⟩ := hrel))\n  all_goals (try elim_exists)\n` )
-        ( string_push_str r `  all_goals (try (` ) ( string_push_str r ( string_data sim ) ) ( string_push_str r `))\n` )
+        ( string_push_str r ( string_data nxt ) )
         ( string_push_str r `  repeat' (first | rfl | (split_cmp <;> ` ) ( string_push_str r ( string_data sim ) ) ( string_push_str r `))\n` )
         = q + q 1
     }
@@ -1126,6 +1218,22 @@ $ `tolean.nu`
     ~ < q ( vec_len [i] fpa ) { ( vec_push [i] all ( vec_at [i] fpa q ) ) = q + q 1 }
     = q 0
     ~ < q ( vec_len [i] fpc ) { ( vec_push [i] all ( vec_at [i] fpc q ) ) = q + q 1 }
+    // (and a callee's frame, from the body's own last slot on: its
+    // parameters and its result, which it leaves empty)
+    : ~ i cmax -1
+    = q 0
+    ~ < q ( vec_len [i] ev ) {
+        : i ci ( vec_at [i] ev q )
+        ? == ci FM_SELF { ? > np cmax { = cmax np } {} } {}
+        ? >= ci 0 { : i cnp . ( vec_at [CoreFn] . ir fns ci ) np ? > cnp cmax { = cmax cnp } {} } {}
+        = q + q 1
+    }
+    // (every slot from the first parameter's to the last the body or a
+    // callee binds: past them, each frame's bound is below the slot)
+    ?? ( core_parse_int ( string_data ntx ) ) {
+        T nvs → { = q 0 ~ <= q + nvs cmax { ( vec_push [i] all q ) = q + q 1 } }
+        F → {}
+    }
     : ( Vec i ) uq ( vec_new [i] )
     = q 0
     ~ < q ( vec_len [i] all ) {
@@ -1141,10 +1249,12 @@ $ `tolean.nu`
         } {}
         = q + q 1
     }
-    ( string_push_str r `  all_goals (try and_intros)\n  all_goals (try (simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  all_goals (try unfold F.Frame)\n` )
-    ( string_push_str r `  all_goals (try and_intros)\n  all_goals (try rfl)\n  all_goals (try omega)\n  all_goals (try (simp [F.FnRel]; done))\n` )
-    ( string_push_str r `  all_goals (try (simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]; done))\n` )
-    ( string_push_str r `  all_goals (try (intro y hy; simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]; done))\n` )
+    // (the induction's hypothesis is no rewrite for the frame's goals)
+    ? rec { ( string_push_str r `  all_goals (try clear ih)\n` ) } {}
+    ( string_push_str r `  all_goals (try and_intros)\n  all_goals (try (not_forall; simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]))\n  all_goals (try unfold F.Frame)\n` )
+    ( string_push_str r `  all_goals (try and_intros)\n  all_goals (try rfl)\n  all_goals (try omega)\n  all_goals (try (not_forall; dsimp only; omega))\n  all_goals (try (simp [F.FnRel]; done))\n` )
+    // (a goal for every slot: slot by slot, each the body binds, and the rest)
+    ( string_push_str r `  all_goals (try (not_forall; simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]; done))\n` )
     ( string_push_str r `  all_goals (try (intro y hy; have hc : ` ) ( string_push_str r ( string_data disj ) ) ( string_push_str r ` ∨ (` ) ( string_push_str r ( string_data conj ) )
     ( string_push_str r `) := by omega\n                  rcases hc with ` ) ( string_push_str r ( string_data pat ) ) ( string_push_str r ` | hc <;> first | (exfalso; omega) | simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, *]; done))\n` )
     ( string_push_str r `  all_goals (try (intro a ha; simp (disch := omega) [F.eq_false_of_lt, *]; done))\n\n` )
@@ -1167,10 +1277,11 @@ $ `tolean.nu`
     ( string_push_str r `set_option maxHeartbeats 10000000 in\n/-- ` ) ( string_push_str r ( string_data name ) )
     ( string_push_str r `, for every argument of its types: a run of it that ends within 2 ^ 63 steps ends as its model says. -/\ntheorem «model_` )
     ( string_push_str r ( string_data name ) ) ( string_push_str r `_eq»` ) ( string_push_str r ( string_data binders ) ) ( string_push_str r ( string_data hyps ) )
-    ( string_push_str r ` (k : Nat) (hk : k < 2 ^ 63) :\n    F.EndsAs (` ) ( string_push_str r ( string_data run ) ) ( string_push_str r `) ` ) ( string_push_str r ( string_data model ) ) ( string_push_str r `.go := by\n` )
+    ( string_push_str r ` (k : Nat) (hk : k < 2 ^ 63) :\n    F.EndsAs (` ) ( string_push_str r ( string_data run ) ) ( string_push_str r `) ` ) ( string_push_str r ( string_data meq ) ) ( string_push_str r `.go := by\n` )
     ( string_push_str r `  unfold F.EndsAs\n  by_cases hf : (` ) ( string_push_str r ( string_data crun ) ) ( string_push_str r `).1 = .fuel\n  · left; simp [F.retO, hf]\n` )
     ( string_push_str r `  rw [← F.runO_mono VP k (k + ` ) ( string_push_int r dc ) ( string_push_str r `) _ _ _ (by omega) hf]\n  clear hf\n  simp [` ) ( string_push_str r ( string_data ssc ) ) ( string_push_str r `, *]\n` )
-    ( string_push_str r `  all_goals (try (call_step «` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `.body» Model.«` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `» ` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r `))\n` )
+    ( string_push_str r `  all_goals (try (call_step «` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `.body» Model.«` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `» ` ) ( string_push_str r ( string_data vn ) )
+    ? rec { ( string_push_str r ` 1))\n` ) } { ( string_push_str r ` 0))\n` ) }
     ( string_push_str r `  all_goals (try (clear hL hML))\n  all_goals (try (rcases L with ⟨_ | ⟨m', p⟩ | ⟨m', e⟩ | _ | _, o1⟩ <;> rcases ML with ⟨_ | v, o2⟩ <;> simp [F.FnRel, F.Frame] at hrel))\n` )
     ( string_push_str r `  all_goals (try (obtain ⟨rfl, hrel⟩ := hrel))\n  all_goals (repeat' (obtain ⟨_, hrel⟩ := hrel))\n  all_goals (try elim_exists)\n  all_goals (try (` ) ( string_push_str r ( string_data simc ) ) ( string_push_str r `))\n\n` )
     ( vec_put [i] slack fi sl )
@@ -1401,7 +1512,7 @@ $ `tolean.nu`
                 : ~ i q 0
                 ~ < q ( vec_len [String] cs ) {
                     : i ci ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) )
-                    ? & >= ci 0 ! ( vec_at [b] tried ci ) { = ready F } {}
+                    ? & & >= ci 0 != ci k ! ( vec_at [b] tried ci ) { = ready F } {}
                     = q + q 1
                 }
                 ? ready {

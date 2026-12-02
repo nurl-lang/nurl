@@ -285,7 +285,8 @@ With `nurl-cert certify --model`, a bundle of a program the checker
 accepts also says what `main` computes and prints, when the program is in
 the functional model's subset (`formal/F`; numbers of every width, `Vec`s
 of numbers at the library's interface, `if`, loops with `break` and
-`continue`, early returns, calls that do not recurse, the runtime's
+`continue`, early returns, calls, a function that calls itself (its
+model takes a depth; mutual recursion is not modelled), the runtime's
 printers; one thread, no assumed functions). certify compiles the
 sources again with `nurlc --emit-core=values` (Model.core: the core IR
 that names every constant and operator, `docs/dev/CORE_IR.md` §8; its

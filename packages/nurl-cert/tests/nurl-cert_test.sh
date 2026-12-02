@@ -194,7 +194,8 @@ log = open(os.path.join(w, "c.log")).read()
 def axioms(text, name):
     x = re.search(r"^'%s' (depends on axioms: \[(.*)\]|does not depend on any axioms)" % re.escape(name), text, re.M)
     return None if x is None else ([] if x.group(2) is None else x.group(2).split(", "))
-lean = [c for c in m["claims"] if c["lean"] and c["id"] != "N.cap"]   # (M.unsafe is the ledger's, not Lean's)
+# (M.unsafe is the ledger's, not Lean's; N.cap is Caps.lean's, F.model Model.lean's)
+lean = [c for c in m["claims"] if c["lean"] and c["id"] not in ("N.cap", "F.model")]
 ok = len(lean) >= 2 and all(c["status"] == "proved" and axioms(log, c["lean"]) == c["axioms"] for c in lean)
 ncap = [c for c in m["claims"] if c["id"] == "N.cap"]
 has_caps = os.path.exists(os.path.join(b, "Caps.lean"))

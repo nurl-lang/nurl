@@ -2650,18 +2650,36 @@ loop cut to one round), each refused somewhere. What a program prints is
 part of the claim: a print is an event (`F.runO`, `F.runO_fst`; the
 model's `F.M` keeps its output across a panic). Today it covers numbers,
 `Vec`s of numbers at the library's interface, `if`, loops with `break` and
-`continue`, early returns, calls that do not recurse, and the runtime's
-printers; 7 programs of `tools/ncore/certify/` and `examples/` are proved,
-`examples/collatz.nu` and `examples/fizzbuzz.nu` among them, the others
-counted by reason. A certificate bundle states it with `nurl-cert certify
+`continue`, early returns, calls, a function that calls itself (its model
+takes a depth, which its callers give as `2 ^ 64`), and the runtime's
+printers; 12 programs of `tools/ncore/certify/` and `examples/` are proved,
+`examples/collatz.nu`, `fizzbuzz.nu`, `gcd.nu`, `digits.nu` and
+`recursion.nu` among them, the others counted by reason. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
 `pv_cert`, the verified checker's verdict on `P` (`C.certOK2B`), so M.safe
-and M.leak hold of the very program the model runs. Not yet: a function that
-runs a loop has its equation only for the arguments `main` gives it (a
-loop-free function, calling only such functions, has `model_<f>_eq` for
-every argument in its parameters' ranges, proved by one fixed tactic:
-the evaluator's simp set, then a case on each comparison left, `split_cmp`);
-texts, structs, options and recursion. `tools/ncore/fmodel.sh` reports the generation time, and the
+and M.leak hold of the very program the model runs. Each function besides
+`main` whose parameters and result are numbers has its equation for every
+argument in its parameters' ranges, `model_<f>_eq`: a run of it from a
+store of its arguments that ends within `2 ^ 63` steps ends as its model
+says (`F.EndsAs`: a run out of fuel claims nothing). It rests on the
+function's body lemma `«f.body»`: from any store that holds its arguments
+at a base `b`, its result's slot empty and nothing above, its body's run
+relates to its model by `F.FnRel` (the model's number in the result's
+slot, or the model's panic; the output; and `F.Frame`: nothing below the
+result's slot or above it changed, no address of the heap it began with).
+A loop steps by `F.loop_agree` (its rounds `«f.iterN»`, over a relation
+`«f.RN»` of the loop's store and the model's state); a call steps by the
+callee's body lemma at the call's base (`call_step`); a function that calls
+itself is proved by induction on the fuel (`«f.P» k`, at any model depth
+from `k`: its own call runs on less fuel). Not yet: an equation for a
+function with a loop that holds a call, a loop or a return, for one that
+calls one without an equation, or for one whose parameters are texts,
+structs, options or `Vec`s; mutual recursion (no model). Over that corpus
+9 equations are proved (`gcd`, `lcm`, `collatz`, `fizzbuzz`, `reverse`,
+`digit_sum`, `palindrome`, `fact`, `dsum`); 3 recursive ones (`fib`,
+`pow`, `steps`) are generated and not proved within the harness's bound
+of 300 s: a recursive body's fuel is peeled a step at a time, and each
+step simplifies the whole run. `tools/ncore/fmodel.sh` reports the generation time, and the
 proof time per program and per equation. Floats are `not-claimed` (Lean's `Float` does not reduce in the
 kernel); a whole concurrent program's `F` claims are `not-claimed` in the
 first version.
