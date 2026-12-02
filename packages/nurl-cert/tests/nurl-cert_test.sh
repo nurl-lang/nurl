@@ -189,18 +189,24 @@ done
 # A borrowed String given to an owner through twelve `use` bindings, longer
 # than __holds_unowned follows: nurlc copies, which A2 has no step for, so
 # the function is assumed with that reason, not written as an assignment of
-# the borrow (which the checker refused, a false refusal).
-f=packages/nurl-cert/tests/string_borrowed_far_down_a_chain_given_to_an_owner.nu
-d="$TMP/lent/deep"; mkdir -p "$d"; cp "$f" "$d/"
-"$C" certify "$d/$(basename "$f")" "${CA[@]}" > "$d/certify.out" 2>&1; rc=$?
-if [ "$rc" = 0 ] && python3 - "$d/$(basename "$f" .nu).cert/manifest.json" <<'EOF'
+# the borrow (which the checker refused, a false refusal). The same for a
+# binding of an `inout` parameter given to another `inout` one: an `inout`
+# value is never moved out of, so the binding borrows it.
+for pr in "deep keep string_borrowed_far_down_a_chain_given_to_an_owner a borrow twelve uses down, given to an owner" \
+          "io put string_inout_binding_given_to_another_inout a binding of an inout parameter, given to another"; do
+    read -r dn fn base what <<< "$pr"
+    d="$TMP/lent/$dn"; mkdir -p "$d"; cp "packages/nurl-cert/tests/$base.nu" "$d/"
+    "$C" certify "$d/$base.nu" "${CA[@]}" > "$d/certify.out" 2>&1; rc=$?
+    if [ "$rc" = 0 ] && python3 - "$d/$base.cert/manifest.json" "$fn" <<'EOF'
 import json, sys
 fs = {f["name"]: f for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
-sys.exit(0 if fs["keep"]["status"] == "unsupported"
-         and fs["keep"]["reason"].endswith("an owner given a value a binding holds without owning it, which nurlc copies") else 1)
+f = fs[sys.argv[2]]
+sys.exit(0 if f["status"] == "unsupported"
+         and f["reason"].endswith("an owner given a value a binding holds without owning it, which nurlc copies") else 1)
 EOF
-then ok "a borrow twelve uses down, given to an owner: assumed, its reason named"
-else bad "a borrow twelve uses down, given to an owner: expected assumed with its reason (certify rc $rc)"; fi
+    then ok "$what: assumed, its reason named"
+    else bad "$what: expected assumed with its reason (certify rc $rc)"; fi
+done
 
 echo "== 1b. one Lean file, and the module way"
 # certify and verify check a bundle in one Lean file (Program.lean's

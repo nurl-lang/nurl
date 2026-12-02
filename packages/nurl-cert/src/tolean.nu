@@ -3097,7 +3097,10 @@ $ `coreir.nu`
 // undecided and answered yes, so the guard refuses rather than guesses. A
 // binding that takes an owner's value by `use` (a move) owns it: no.
 @ __holds_unowned TlMod m i p i z i d → b {
-    ? == 0 ( __vkind m p z ) { ^ == 0 & ( __vflags m p z ) 6 } {}
+    // (a parameter reached through a `use`: the binding owns its value only
+    // if the parameter is a `sink`; an `inout` one is not moved out of, it is
+    // still the caller's, so the binding holds a borrow of it)
+    ? == 0 ( __vkind m p z ) { ^ == 0 & ( __vflags m p z ) 4 } {}
     // (a chain longer than `d`: undecided, so not taken for an owner)
     ? <= d 0 { ^ T } {}
     : i nl ( __nl m p )
