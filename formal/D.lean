@@ -56,12 +56,15 @@ public import D.Rename
   relates the state with the dead slots wiped, every tie chains on past a scope's end
   (`D.Tie.tie_dead_lift`), and the release at a scope's end leaves the slot dead in the
   state it returns (`D.Tie.tie_dead_drop`).
-- **D6 (`D/Rename.lean`, AGORA-1100 step 2b)**: a graph read in A2's numbering. The
-  extractor numbers slots in IR order; A2 numbers variables as the core IR does.
+- **D6 (`D/Rename.lean`, AGORA-1100 step 2b)**: a graph read through an injective slot map.
+  The extractor numbers slots in IR order; A2 numbers variables as the core IR does.
   `D.SlotMap` (emitted per function in each bundle's `Drops.lean`, from nurlc's
-  `--slot-names` notes) maps each slot to its variable, and registers past them; `D.Lowers`
-  checks it has no repeats, so it is injective (`D.SlotMap.inj`). An injective renaming
-  changes no run (`D.runJC_ren`, `D.runJCPre_ren`): the renamed graph's paths are the
-  renamed paths (`D.PathIn_ren`, `D.PathPre_ren`), so what `D.checkCFGs` proved holds of
-  every graph in A2's numbering (`D.checkCFGs_lowered`, `Cert.drops_lowered`) with no
-  second check. -/
+  `--slot-names` notes) gives each slot a number: below `nv` the A2 variable the emitter
+  tied it to, from `nv` up a number of its own (a register, or a slot it tied to none).
+  What Lean checks is only that the map has no repeats (`D.Lowers`), which makes it
+  injective (`D.SlotMap.inj`); that a number below `nv` is the right variable is the
+  emitter's claim, not checked yet (steps 2c and 3 tie it to A2's frame through `D.Tie`).
+  An injective renaming changes no run (`D.runJC_ren`, `D.runJCPre_ren`): the renamed
+  graph's paths are the renamed paths (`D.PathIn_ren`, `D.PathPre_ren`), so what
+  `D.checkCFGs` proved holds of every renamed graph (`D.checkCFGs_lowered`,
+  `Cert.drops_lowered`) with no second check. -/

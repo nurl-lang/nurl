@@ -2722,6 +2722,13 @@ $ `llvm_ir.nu`
     ( string_push_str o `#print axioms drops_safe\n\n` )
     // (AGORA-1100) each graph read through its map to A2's variables
     ? maps_all {
+        // (the same bound as dropCFGs', for a long map literal)
+        : i mdepth ( __tv_drops_depth mbody )
+        ? > mdepth 0 {
+            ( string_push_str o `set_option maxRecDepth ` )
+            ( string_push_int o mdepth )
+            ( string_push_str o ` in\n` )
+        } {}
         ( string_push_str o `private def dropMaps : List D.SlotMap := [\n` )
         ( string_push_str o ( string_data mbody ) )
         ( string_push_str o `\n]\n\n` )

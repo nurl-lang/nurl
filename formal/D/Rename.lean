@@ -274,8 +274,10 @@ theorem safe_ren {φ : Slot → Slot} (hφ : SlotInj φ) {cfg : CFG}
 Per function, the slot map is a list: slot `i < m.length` is A2 variable
 `m[i]` when `m[i] < nv`, the function's variable count; the extractor's
 register slots and any slot it could not tie to a variable get numbers `≥ nv`,
-outside the variables. `Lowers` checks the list has no repeats, which makes
-the map injective (`SlotMap.inj`). -/
+outside the variables. `Lowers` checks only that the list has no repeats,
+which makes the map injective (`SlotMap.inj`). That a number below `nv` is
+the variable the slot stands for is the emitter's claim; nothing here reads
+`nv` or checks the tie (the simulation, AGORA-1100 steps 2c and 3, does). -/
 
 structure SlotMap where
   nv : Nat
