@@ -8,6 +8,10 @@
 
   Packages with verdict `error` go 5 → 1. The one left is anomaly's `mlp_fit`, older than github#2534. Selftest 2j's element-dropper negatives now name a dropper that may panic.
 
+### Added
+
+- **`bufreader_error` tells a failed read from the end of input** (`stdlib/std/bufio.nu`, AGORA-1110). The reader ended at a failed `fread` as at the end of the file, so a caller could take what was read before the failure for the whole input. Now the reader records the failure (`ferror`), and `bufreader_error br` is T once a read failed. A caller checks it after the last line. Nothing changes for code that does not call it. Test: compiler/tests/bufio_read_error. `nurl-cert tv`'s streaming LLVM parse refuses a module whose read failed ("cannot read"), where an empty module would have validated.
+
 ### Performance
 
 - **`nurl-cert tv` runs faster and in less memory, with more functions validated** (AGORA-1110). On nurl-cert's own module, `tv` runs 13.42 G instructions at a 40.0 MB peak RSS, against 14.62 G and 44.1 MB before. With `--journal` it runs 15.04 G at 81.2 MB, against 16.22 G and 87.5 MB. Four changes:

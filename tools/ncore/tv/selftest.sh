@@ -36,6 +36,8 @@ lean_checks=0
 # on paths that may be memory-safe) gets a run that hands that slot's live
 # block on where its protection forbids it (`D.refutesKeep`).
 REF_DIR="$TMP/refute"; mkdir -p "$REF_DIR"
+# (the binary itself, for a run that must print no summary)
+NURL_CERT_BIN="$NURL_CERT"
 cat > "$TMP/nurl-cert-ref" <<WRAP
 #!/usr/bin/env bash
 if [ "\$1" = tv ]; then
@@ -1149,6 +1151,11 @@ cmp -s "$TMP/clw.ll" "$TMP/clw_ptr.ll" && { echo "FAIL: clw's edit did not apply
 if "$NURL_CERT" tv "$TMP/clw_ptr.ll" --sums "$TMP/clw.core" --fn __nurl_cloneif_Wide2 -v | grep -qF "returns an owned value that the walk does not track"; then
   echo "ok: a_clone_that_keeps_a_vector_of_pointers_shared refused"
 else echo "FAIL: a_clone_that_keeps_a_vector_of_pointers_shared not refused"; fail=1; fi
+# The LLVM read a line at a time (AGORA-1110): a read that fails (a
+# directory opens, and its first read fails) is no module, not an empty one
+if "$NURL_CERT_BIN" tv "$TMP" >/dev/null 2>&1; then
+  echo "FAIL: a module whose read failed was validated"; fail=1
+else echo "ok: a_module_whose_read_failed refused"; fi
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`

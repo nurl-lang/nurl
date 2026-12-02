@@ -1289,7 +1289,7 @@ $ `util.nu`
 
 // ll_parse_module over the file at `path`, read a line at a time: the
 // text is never held whole (a `\r` before a line's `\n` is dropped).
-// None when the file cannot be opened.
+// None when the file cannot be opened or a read fails.
 @ ll_parse_file s path → ?LlMod {
     : BufReader br ?? ( bufreader_open path ) {
         T x → x
@@ -1302,6 +1302,8 @@ $ `util.nu`
     ~ more {
         ? ( bufreader_read_line_into br raw ) { ( __ll_parse_line st raw ) } { = more F }
     }
+    // a read that failed ended the input early: no module of a prefix
+    ? ( bufreader_error br ) { ^ @ ?LlMod { F } } {}
     ^ @ ?LlMod { T ( __ll_parse_finish st ) }
 }
 
