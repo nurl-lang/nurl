@@ -2692,6 +2692,59 @@ if "$C" verify "$TMP/progs/vec_push_len/vec_push_len.cert" --formal "$ROOT/forma
     ok "C/Cert.lean put back: the build is the tree's again, and a fresh bundle verifies"
 else bad "C/Cert.lean put back: a fresh bundle verifies"; grep FAIL "$ST/v2" | head -3; fi
 
+echo "== 3f. F.model: the functional model in the bundle (AGORA-1022)"
+FM="$TMP/fmodel"; mkdir -p "$FM"
+cat > "$FM/fm.nu" <<'EOF'
+@ step i n → i {
+    ? == % n 2 0 { ^ / n 2 } {}
+    ^ + * 3 n 1
+}
+
+@ main → i {
+    : ~ i n 7
+    : ~ i k 0
+    ~ > n 1 { = n ( step n ) = k + k 1 }
+    ( nurl_println_int k )
+    ^ 0
+}
+EOF
+( cd "$FM" && "$C" certify fm.nu --out nomodel.cert "${CA[@]}" ) > "$FM/out0" 2>&1
+if [ ! -e "$FM/nomodel.cert/Model.lean" ] && grep -q '"reason": "not asked for (certify --model)"' "$FM/nomodel.cert/manifest.json" \
+    && "$C" verify "$FM/nomodel.cert" --formal "$ROOT/formal" --root "$FM" > /dev/null 2>&1; then
+    ok "without --model, F.model is open (not asked for) and the bundle verifies"
+else bad "without --model, F.model is open (not asked for) and the bundle verifies"; sed 's/^/        /' "$FM/out0"; fi
+( cd "$FM" && "$C" certify fm.nu --model "${CA[@]}" ) > "$FM/out" 2>&1
+if [ -e "$FM/fm.cert/Model.lean" ] && [ -e "$FM/fm.cert/Model.core" ] && python3 - "$FM/fm.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+f = [c for c in m["claims"] if c["id"] == "F.model"]
+sys.exit(0 if len(f) == 1 and f[0]["status"] == "proved" and f[0] is m["claims"][-1] else 1)
+EOF
+then ok "an integer program's bundle states F.model, proved (Model.core, Model.lean)"
+else bad "an integer program's bundle states F.model, proved"; sed 's/^/        /' "$FM/out"; fi
+if "$C" verify "$FM/fm.cert" --formal "$ROOT/formal" --root "$FM" > "$FM/v" 2>&1 && grep -q "ok    Lean proves pv_cert, vp_erase and Prog.model_main_eq" "$FM/v"; then
+    ok "verify proves F.model's theorems again"
+else bad "verify proves F.model's theorems again"; grep FAIL "$FM/v" | head -5; fi
+fm_fail() {  # NAME CHECK-TEXT: verify of $FM/w fails and names the check
+    out="$("$C" verify "$FM/w" --formal "$ROOT/formal" --root "$FM" 2>&1)"; rc=$?
+    if [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q "FAIL  .*$2"; then ok "$1"
+    else bad "$1 (verify rc $rc; expected a FAIL naming: $2)"; printf '%s\n' "$out" | grep FAIL | sed 's/^/        /'; fi
+}
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"
+sed -i 's/\(let mut v[0-9]*\) : Nat := 7$/\1 : Nat := 8/' "$FM/w/Model.lean"
+grep -q ": Nat := 8$" "$FM/w/Model.lean" || bad "the model edit applied"
+fm_fail "Model.lean's model edited" "Model.lean is the one fmodel writes of Model.core"
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"
+python3 - "$FM/w/manifest.json" <<'EOF'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p))
+m["claims"][-1]["status"] = "open"
+open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF
+fm_fail "F.model's status edited (proved → open)" "F.model is proved, as Lean reports"
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"; rm "$FM/w/Model.lean"
+fm_fail "Model.lean removed beside a proved F.model" "Model.lean hashes as recorded"
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
     if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
@@ -2706,7 +2759,7 @@ for p in sys.argv[2:]:
         print(f"        {p}: {e.message}")
 sys.exit(1 if bad else 0)
 EOF2
-    then ok "every manifest is a nurl-cert/2 manifest"; else bad "every manifest is a nurl-cert/2 manifest"; fi
+    then ok "every manifest is a nurl-cert/3 manifest"; else bad "every manifest is a nurl-cert/3 manifest"; fi
 else
     echo "  SKIP  the schema check: python3 has no jsonschema module"
 fi

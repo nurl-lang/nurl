@@ -1013,3 +1013,130 @@ theorem refuted : C.certOK2B P entry 1 = false := by decide +kernel
     ? & & nat some_nat != 0 ( nurl_str_eq prof `fast` ) { ^ `validated` } {}
     ^ `open`
 }
+
+// The text log (cert_lean_msg_text's) of a Lean run of the one file `file`
+// (`lean --json`'s lines `out`, its stderr `err`), its messages named
+// `name`: a line it cannot place, or anything on stderr, is an error in it.
+@ __lt_json_log s out s err s file s name → String {
+    : String log ( string_new )
+    : ( Vec String ) ls ( nc_lines out )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ls ) {
+        : String l ( string_clone ( vec_at [String] ls k ) )
+        ? > ( string_len ( string_trim l ) ) 0 {
+            : ~ b placed F
+            ?? ( json_parse ( string_data l ) ) {
+                T j → {
+                    : String fl ?? ( json_get j `fileName` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
+                    : String sev ?? ( json_get j `severity` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
+                    : String data ?? ( json_get j `data` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
+                    : ?i line ?? ( json_get j `pos.line` ) { T v → ( json_num_as_i v ) F → @ ?i { F 0 } }
+                    : i col ?? ( json_get j `pos.column` ) { T v → ( json_as_int v ) F → 0 }
+                    ?? line {
+                        T ln → {
+                            ? & ( nc_is_s ( string_data fl ) file ) | ( nc_is_s ( string_data sev ) `error` ) | ( nc_is_s ( string_data sev ) `warning` ) ( nc_is_s ( string_data sev ) `information` ) {
+                                ( string_push_str log ( string_data ( cert_lean_msg_text name ln col ( string_data sev ) ( string_data data ) ) ) )
+                                = placed T
+                            } {}
+                        }
+                        F → {}
+                    }
+                }
+                F _ → {}
+            }
+            ? ! placed {
+                ( string_push_str log name ) ( string_push_str log `:0:0: error: Lean output nurl-cert cannot place: ` )
+                ( string_push_str log ( string_data l ) ) ( string_push_char log 10 )
+            } {}
+        } {}
+        = k + k 1
+    }
+    ? > ( string_len ( string_trim ( string_from err ) ) ) 0 {
+        ( string_push_str log name ) ( string_push_str log `:0:0: error: Lean wrote to stderr: ` )
+        ( string_push_str log err ) ( string_push_char log 10 )
+    } {}
+    ^ log
+}
+
+// F.model (AGORA-1022): Model.lean of `bundle`, checked in a Lean run of its
+// own (its P is the values IR's translation, named as Program.lean's is, so
+// it is no part of the combined file): proved when Lean exits 0 with no
+// error and nothing on stderr, and each of its theorems - pv_cert,
+// vp_erase, Prog.model_main_eq - rests on the three standard axioms only
+// (the claim is a kernel proof whatever the profile). `axioms`: the union
+// Lean lists; `why`: what failed.
+: ModelRun {
+    b proved
+    ( Vec String ) axioms
+    String why
+}
+
+@ cert_lean_model s lean s formal s bundle s work → ModelRun {
+    : ( Vec String ) none ( vec_new [String] )
+    : String mtext ?? ( nc_read ( string_data ( nc_join bundle `Model.lean` ) ) ) {
+        T x → x
+        F → { ^ @ ModelRun { F none ( string_from `no Model.lean` ) } }
+    }
+    : String o ( string_clone mtext )
+    ( string_push_str o `#print axioms pv_cert\n#print axioms vp_erase\n#print axioms Prog.model_main_eq\n` )
+    : String file ( nc_join work `Model.lean` )
+    ? ! ( nc_write ( string_data file ) ( string_data o ) ) { ^ @ ModelRun { F none ( string_from `cannot write the Lean file of Model.lean` ) } } {}
+    ? ! ( cert_lean_env formal ) { ^ @ ModelRun { F none ( string_from `cannot set LEAN_PATH for Lean` ) } } {}
+    ?? ( cert_formal_build lean formal ( string_data o ) ) {
+        T e → { ^ @ ModelRun { F none e } }
+        F → {}
+    }
+    : ( Vec String ) a ( vec_new [String] )
+    ( vec_push [String] a ( string_from LEAN_THREADS ) )
+    ( vec_push [String] a ( string_from `--json` ) )
+    ( vec_push [String] a ( __lt_root work ) )
+    ( vec_push [String] a ( string_clone file ) )
+    : Run r ( nc_run lean a )
+    : String log ( __lt_json_log ( string_data . r out ) ( string_data . r err ) ( string_data file ) ( string_data ( __lt_rel bundle ( string_data file ) ) ) )
+    ? | | ! . r started != . r code 0 ( cert_lean_has_error log ) {
+        : String why ( string_from `Lean did not check Model.lean: ` )
+        : ( Vec String ) ls ( nc_lines ( string_data log ) )
+        : ~ i q 0
+        : ~ b put F
+        ~ & < q ( vec_len [String] ls ) ! put {
+            ? ( string_contains ( vec_at [String] ls q ) `: error` ) { ( string_push_str why ( string_data ( string_trim ( vec_at [String] ls q ) ) ) ) = put T } {}
+            = q + q 1
+        }
+        ? ! put { ( string_push_str why `Lean did not run` ) } {}
+        ^ @ ModelRun { F none why }
+    } {}
+    : ~ ( Vec String ) all ( vec_new [String] )
+    : ( Vec String ) names ( string_split ( string_from `pv_cert vp_erase Prog.model_main_eq` ) ` ` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] names ) {
+        : String nm ( string_clone ( vec_at [String] names k ) )
+        ?? ( cert_lean_axioms log ( string_data nm ) ) {
+            T ax → {
+                : ( Vec String ) al ( cert_axiom_list ax )
+                ? ! ( cert_axioms_std al ) {
+                    : String why ( string_clone nm )
+                    ( string_push_str why ` rests on axioms beyond the standard three: ` )
+                    ( string_push_str why ( string_data ax ) )
+                    ^ @ ModelRun { F none why }
+                } {}
+                : ~ i q 0
+                ~ < q ( vec_len [String] al ) {
+                    : String x ( string_clone ( vec_at [String] al q ) )
+                    : ~ b seen F
+                    : ~ i w 0
+                    ~ < w ( vec_len [String] all ) { ? ( string_eq x ( vec_at [String] all w ) ) { = seen T } {} = w + w 1 }
+                    ? ! seen { ( vec_push [String] all x ) } {}
+                    = q + q 1
+                }
+            }
+            F → {
+                : String why ( string_from `Lean reports no axioms for ` )
+                ( string_push_str why ( string_data nm ) )
+                ^ @ ModelRun { F none why }
+            }
+        }
+        = k + k 1
+    }
+    ( nc_sort all )
+    ^ @ ModelRun { T all ( string_new ) }
+}

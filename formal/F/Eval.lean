@@ -81,6 +81,10 @@ inductive VStmt where
   -- which touches no memory; `F.runO` records it, F/Out.lean)
   | out (e : VExpr) (nl : Bool)                  -- a number, in decimal (`nurl_print_int`, `…ln…`)
   | text (bs : List Nat)                         -- bytes (`nurl_print` of a literal)
+  -- the same events written by the translator (AGORA-1111): the print, then
+  -- `s`, the translation of the call's reads; they erase to `s`'s erasure
+  | outs (e : VExpr) (nl : Bool) (s : VStmt)
+  | texts (bs : List Nat) (s : VStmt)
 deriving DecidableEq, Repr
 
 /-- The point where a checked operator may panic, before the statement that
@@ -107,6 +111,8 @@ def VStmt.erase : VStmt → Stmt
   | .frozen z s => .frozen z s.erase
   | .out _ _ => .skip
   | .text _ => .skip
+  | .outs _ _ s => s.erase
+  | .texts _ s => s.erase
 
 /-- Renaming a statement's variables, as A2's `Stmt.rename`. -/
 def VStmt.rename (ρ : Var → Var) : VStmt → VStmt
@@ -127,6 +133,8 @@ def VStmt.rename (ρ : Var → Var) : VStmt → VStmt
   | .frozen z s => .frozen (z.map ρ) (s.rename ρ)
   | .out e nl => .out (e.rename ρ) nl
   | .text bs => .text bs
+  | .outs e nl s => .outs (e.rename ρ) nl (s.rename ρ)
+  | .texts bs s => .texts bs (s.rename ρ)
 
 theorem guard_rename (ρ : Var → Var) (c : Bool) (s : Stmt) :
     (guard c s).rename ρ = guard c (s.rename ρ) := by
@@ -156,6 +164,8 @@ theorem VStmt.erase_rename (ρ : Var → Var) : ∀ s : VStmt, (s.rename ρ).era
   | .frozen z s => by simp [VStmt.rename, VStmt.erase, Stmt.rename, VStmt.erase_rename ρ s]
   | .out _ _ => rfl
   | .text _ => rfl
+  | .outs _ _ s => by simp [VStmt.rename, VStmt.erase, VStmt.erase_rename ρ s]
+  | .texts _ s => by simp [VStmt.rename, VStmt.erase, VStmt.erase_rename ρ s]
 
 /-- A function of the value layer: A2's, with its body's values. -/
 structure VFn where
@@ -324,6 +334,11 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
     | some (.ok _) => .ok m
     | _ => .stuck
   | _ + 1, m, .text _ => .ok m
+  | k + 1, m, .outs e _ s =>
+    match e.eval m with
+    | some (.ok _) => run VP k m s
+    | _ => .stuck
+  | k + 1, m, .texts _ s => run VP k m s
   | k + 1, m, .block s => closeBlock (run VP k m s)
   | k + 1, m, .loop s =>
     match run VP k m s with
@@ -702,6 +717,14 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m �
     · exact .refl
     · trivial
   | k + 1, m, .text _, _ => .refl
+  | k + 1, m, .outs e nl s, hb => by
+    simp only [run, VStmt.erase]
+    split
+    · exact run_agree VP k m s hb
+    · trivial
+  | k + 1, m, .texts _ s, hb => by
+    simp only [run, VStmt.erase]
+    exact run_agree VP k m s hb
   | k + 1, m, .seq a b, hb => by
     have iha := run_agree VP k m a hb
     simp only [run, VStmt.erase]

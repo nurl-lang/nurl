@@ -34,8 +34,8 @@ def Outcome.panicOf : Outcome → Option Panic
 def store0 (n : Nat) : Mem := (emptyMem 8).set 0 ⟨false, some (.int n)⟩
 
 def i64 := ITy.i64
-def v (x : Var) : VExpr := .var i64 x
-def k (n : Nat) : VExpr := .lit i64 n
+def v (x : Var) : VExpr := .tvar i64 x
+def k (n : Nat) : VExpr := .tlit i64 n
 
 /-- `: ~ i 1  ~ <= i bound { = acc + acc i  = i + i 1 }`, with `acc` the
     binding `0`: the sum `1 + … + bound`, with `op` for the sum's `+` and
@@ -138,7 +138,7 @@ def vecSum (xs : List Nat) (tail : VStmt) : VStmt :=
     (xs.foldr (fun x s => .seq (.letv 2 (.expr (k x)) (.push 1 2)) s)
       (.seq (.block (.letv 3 (.expr (k 0))
           (.loop (.ite (.bin .lt i64 (v 3) (.len 1))
-            (.block (.seq (.letv 4 (.elem 1 (v 3)) (.assign 0 (.expr (.bin .add i64 (v 0) (v 4)))))
+            (.block (.seq (.letv 4 (.at 1 (v 3)) (.assign 0 (.expr (.bin .add i64 (v 0) (v 4)))))
                           (.assign 3 (.expr (.bin .add i64 (v 3) (k 1))))))
             (.exit 0)))))
         tail))
@@ -147,9 +147,9 @@ example : (run [] 200 (store0 0) (vecSum [10, 20, 12] .skip)).read i64 0 = some 
 -- the `Vec`'s two addresses are freed at its scope's end
 example : (run [] 200 (store0 0) (vecSum [10, 20, 12] .skip)).leaks 4 = false := by decide
 -- a read past the end panics, and the unwinding frees the `Vec` too
-example : (run [] 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.elem 1 (k 3)) .skip))).panicOf =
+example : (run [] 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.at 1 (k 3)) .skip))).panicOf =
     some .bounds := by decide
-example : (run [] 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.elem 1 (k 3)) .skip))).leaks 4 = false := by
+example : (run [] 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.at 1 (k 3)) .skip))).leaks 4 = false := by
   decide
 -- `vec_pop` takes the last element; on an empty `Vec` it panics
 example : (run [] 200 (store0 0) (vecSum [10, 20, 12] (.letv 5 (.pop 1) (.assign 0 (.expr (v 5)))))).read

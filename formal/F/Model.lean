@@ -7,10 +7,11 @@ public import F.Out
 /-!
 # F — what a generated model is written with (AGORA-1022, part 3)
 
-`nurl-cert fmodel` writes, for a program, its deep term (`VP : F.VProg`,
-run by `F.run`) and a readable model of each function (`Model.<f>`, Lean
-`do` code over these helpers), and proves that they agree
-(`model_<f>_eq`). A model's numbers are the canonical numbers of their
+`nurl-cert fmodel` writes, for a program, the certificate translator's
+term in its values mode (`VP : F.VProg`, run by `F.run`; its erasure is
+the translator's A2 term, `vp_erase`) and a readable model of each
+function (`Model.<f>`, Lean `do` code over these helpers), and proves
+that they agree (`model_main_eq`, `model_<f>_eq`). A model's numbers are the canonical numbers of their
 types, as the store's are (`F.readInt`), and its operators are the table's
 (`F.BinOp.run`, `F.UnOp.run`): `op2 .add i64 a b` is NURL's `+ a b` on two
 `i64`s, a panic is `Except.error`.
@@ -68,6 +69,6 @@ def Outcome.ret (o : Outcome) (t : ITy) (x : Var) : Option (Except Panic Nat) :=
 def entryStore : Mem := (emptyMem 2).set 0 ⟨false, some (.int 0)⟩
 
 /-- `: r ( f )` into the binding `0`. -/
-def callEntry (f : Nat) (t : ITy) : VStmt := .letcall 1 f [] (.assign 0 (.expr (.var t 1)))
+def callEntry (f : Nat) (t : ITy) : VStmt := .letcall 1 f [] (.assign 0 (.expr (.tvar t 1)))
 
 end F

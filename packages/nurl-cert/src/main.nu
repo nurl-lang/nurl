@@ -52,6 +52,9 @@ $ `fmodel.nu`
     ( nurl_print `  --profile P      kernel (default: the Lean kernel decides, standard axioms only)\n` )
     ( nurl_print `                   or fast (compiled code decides; claims are 'validated')\n` )
     ( nurl_print `  --binary FILE    certify: record its hash; verify: check it is that binary\n` )
+    ( nurl_print `  --model          certify: state F.model too, the program's functional model\n` )
+    ( nurl_print `                   (Model.lean: what main computes and prints; its check costs what\n` )
+    ( nurl_print `                   the kernel's run of main costs)\n` )
     ( nurl_print `  --rebuild        verify: make Program.core and Program.lean from the sources\n` )
     ( nurl_print `                   again with nurlc and the translator, and compare them\n` )
     ( nurl_print `  --formal DIR     the formal/ tree (default $NURL_FORMAL, else ./formal)\n` )
@@ -71,6 +74,7 @@ $ `fmodel.nu`
     ( args_flag p `rebuild` 0 `verify: make the core IR and the term again (needs nurlc)` )
     ( args_flag p `journal` 0 `tv: check panic journal registrations (D1)` )
     ( args_flag p `verbose` 0 `tv: print unsupported functions` )
+    ( args_flag p `model` 0 `certify: state F.model too, the program's functional model (Model.lean)` )
     ( args_opt p `out` 111 `DIR` `the bundle` )
     ( args_opt p `profile` 0 `P` `kernel or fast` )
     ( args_opt p `binary` 0 `FILE` `the built program` )
@@ -159,7 +163,8 @@ $ `fmodel.nu`
     // imports resolve from its root, the working directory (AGORA-1032)
     : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
     : String root ( __opt_abs p `root` `` ( string_data cwd ) )
-    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root llvm_ir obj cc cc_flags nurlc_target }
+    : b model ( args_present p `model` )
+    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root llvm_ir obj cc cc_flags nurlc_target model }
     ^ ( cert_certify o )
 }
 
@@ -215,9 +220,41 @@ $ `fmodel.nu`
             ^ 1
         }
     }
-    ^ ?? ( fmodel_gen ir ) {
+    : String head ?? ( fm_vterm_text ( string_data text ) 1 ) {
+        T x → x
+        F why → {
+            ( nc_eprint2 `unsupported: ` ( string_data why ) )
+            ^ 2
+        }
+    }
+    ^ ?? ( fmodel_gen ir ( string_data head ) T ) {
         T lean → {
             ( nurl_print ( string_data lean ) )
+            0
+        }
+        F why → {
+            ( nc_eprint2 `unsupported: ` ( string_data why ) )
+            2
+        }
+    }
+}
+
+// `vterm`: the translation of a values IR twice (AGORA-1111): the plain
+// term P, the values mode's term read as the value layer's VP, and
+// `theorem vp_erase : F.VProg.erase VP = P := rfl`, the model's program is
+// the memory-safety certificate's. On stdout; `unsupported: …` and 2 as
+// `translate`.
+@ __cmd_vterm String target → i {
+    : String text ?? ( nc_read ( string_data target ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data target ) )
+            ^ 1
+        }
+    }
+    ^ ?? ( fm_vterm_text ( string_data text ) 0 ) {
+        T x → {
+            ( nurl_print ( string_data x ) )
             0
         }
         F why → {
@@ -511,9 +548,11 @@ $ `fmodel.nu`
                                                 }
                                             } {
                                                 ? ( nc_is cmd `fmodel` ) { = rc ( __cmd_fmodel arg ) } {
-                                                    ( nurl_eprint `nurl-cert: unknown command: ` )
-                                                    ( nurl_eprintln ( string_data cmd ) )
-                                                    = rc 2
+                                                    ? ( nc_is cmd `vterm` ) { = rc ( __cmd_vterm arg ) } {
+                                                        ( nurl_eprint `nurl-cert: unknown command: ` )
+                                                        ( nurl_eprintln ( string_data cmd ) )
+                                                        = rc 2
+                                                    }
                                                 }
                                             }
                                         }

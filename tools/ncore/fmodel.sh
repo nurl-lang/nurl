@@ -5,7 +5,8 @@
 #  tools/ncore/fmodel.sh — F.model over a corpus (AGORA-1022).
 #
 #  For each program: `nurlc --emit-core=values`, then `nurl-cert fmodel`
-#  writes its Lean model (the deep term VP, Model.<f> per function, and
+#  writes its Lean model (the translator's term P and its values-mode term
+#  VP, `vp_erase : F.VProg.erase VP = P := rfl`, Model.<f> per function, and
 #  model_main_eq: F.run of main ends as Model.main says), and Lean checks
 #  it against the built formal/ library (kernel, `decide +kernel`; the
 #  theorem's axioms are printed and must be Lean's standard ones).

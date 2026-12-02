@@ -94,7 +94,7 @@ $ `summaries.nu`
     ( nurl_print `verifying ` )
     ( nurl_println bundle )
     : String schema ( mj_get_str m `schema` )
-    ( __vf_check t ( nc_is schema CERT_SCHEMA ) `the manifest's schema is nurl-cert/2` ( string_data schema ) )
+    ( __vf_check t ( nc_is schema CERT_SCHEMA ) `the manifest's schema is nurl-cert/3` ( string_data schema ) )
     : String prof ( mj_get_str m `profile` )
     ( __vf_check t ( cert_profile_ok ( string_data prof ) ) `the profile is kernel or fast` ( string_data prof ) )
     ( __vf_portable t m )
@@ -212,6 +212,9 @@ $ `summaries.nu`
     : b caps ( __vf_has m `hashes.caps_lean` )
     // Phase D: Drops.lean and Program.ll, plus optional B.bind build metadata (AGORA-1017)
     : b drops ( __vf_has m `hashes.drops_lean` )
+    // F.model is proved in the bundle when the manifest records Model.lean's
+    // hash (AGORA-1022): Model.core and Model.lean are there
+    : b model ( __vf_has m `hashes.model_lean` )
     : b has_ll ( __vf_has m `hashes.llvm_ir` )
     : b has_build ( __vf_has m `build` )
     : b has_obj ( __vf_has m `hashes.object` )
@@ -558,6 +561,9 @@ $ `summaries.nu`
         } {
             ( __vf_check t ( nc_is nst `open` ) `N.cap is open, as the bundle holds no proof of it` ( string_data nst ) )
         }
+        // F.model: Model.lean is fmodel's of Model.core, byte for byte, and
+        // Lean proves its theorems again, on the standard axioms
+        ( __vf_model t m bundle ( string_data . o lean ) ( string_data . o formal ) ( string_data work ) + nclaims 2 model )
         ?? ( dir_remove_all ( string_data work ) ) { T _ → {} F _ → {} }
         : ~ i c 0
         ~ < c nclaims {
@@ -616,6 +622,9 @@ $ `summaries.nu`
         : String nst0 ( mj_get_str m ( string_data ( __vf_path `claims.` + nclaims 1 `.status` ) ) )
         ( __vf_check t & & & ( nc_is nst0 `open` ) ! caps ! ( file_exists ( string_data ( nc_join bundle `Caps.lean` ) ) ) ! ( __vf_has m `capabilities` )
         `N.cap is open, with no Caps.lean, beside a program the checker did not accept` ( string_data nst0 ) )
+        ( __vf_check t ! model `no Model.lean beside a program the checker did not accept` `` )
+        : String mwork0 ( nc_join bundle `.build` )
+        ( __vf_model t m bundle ( string_data . o lean ) ( string_data . o formal ) ( string_data mwork0 ) + nclaims 2 F )
         : ~ i c 0
         ~ < c nclaims {
             : String mst ( mj_get_str m ( string_data ( __vf_path `claims.` c `.status` ) ) )
@@ -860,11 +869,43 @@ $ `summaries.nu`
     ( __vf_check t & ( nc_is uid `M.unsafe` ) ( nc_is ust uwant ) `M.unsafe is assumed (nurlc's report, not a theorem), open without one` ( string_data ust ) )
     : String nid ( mj_get_str m ( string_data ( __vf_path `claims.` + nclaims 1 `.id` ) ) )
     ( __vf_check t ( nc_is nid `N.cap` ) `the claim after M.unsafe is N.cap` ( string_data nid ) )
-    : String xk ( __vf_path `claims.` + nclaims 2 `.id` )
+    : String fid ( mj_get_str m ( string_data ( __vf_path `claims.` + nclaims 2 `.id` ) ) )
+    ( __vf_check t ( nc_is fid `F.model` ) `the claim after N.cap is F.model` ( string_data fid ) )
+    : String xk ( __vf_path `claims.` + nclaims 3 `.id` )
     : b extra ?? ( json_get m ( string_data xk ) ) { T _ → T F → F }
     ( __vf_check t ! extra `the manifest claims nothing beyond the template's claims` `` )
 
     ^ ( __vf_end t )
+}
+
+// F.model (AGORA-1022), claim `c`: with Model.lean (`model`), its files
+// are the hashed ones, Model.lean is the one fmodel writes of Model.core,
+// and Lean proves pv_cert, vp_erase and Prog.model_main_eq on the standard
+// axioms, which the claim lists; without it, neither file is there and
+// the claim is open.
+@ __vf_model inout Tally t Json m s bundle s lean s formal s work i c b model → v {
+    : String mst ( mj_get_str m ( string_data ( __vf_path `claims.` c `.status` ) ) )
+    : b has_ml ( file_exists ( string_data ( nc_join bundle `Model.lean` ) ) )
+    : b has_mc ( file_exists ( string_data ( nc_join bundle `Model.core` ) ) )
+    ? ! model {
+        ( __vf_check t & & ! has_ml ! has_mc ( nc_is mst `open` ) `F.model is open, with no Model.lean or Model.core` ( string_data mst ) )
+        ^ v
+    } {}
+    ( __vf_hash t m bundle `Model.core` `model_core` )
+    ( __vf_hash t m bundle `Model.lean` `model_lean` )
+    : String core ?? ( nc_read ( string_data ( nc_join bundle `Model.core` ) ) ) { T x → x F → ( string_new ) }
+    : String have ?? ( nc_read ( string_data ( nc_join bundle `Model.lean` ) ) ) { T x → x F → ( string_new ) }
+    : String want ?? ( fmodel_bundle ( string_data core ) ) { T x → x F e → e }
+    ( __vf_check t ( string_eq want have ) `Model.lean is the one fmodel writes of Model.core, byte for byte` `its term, model or statements were edited` )
+    ?? ( dir_remove_all work ) { T _ → {} F _ → {} }
+    ( nc_mkdirs work )
+    : ModelRun mr ( cert_lean_model lean formal bundle work )
+    ?? ( dir_remove_all work ) { T _ → {} F _ → {} }
+    ( __vf_check t . mr proved `Lean proves pv_cert, vp_erase and Prog.model_main_eq (Model.lean) on the standard axioms` ( string_data . mr why ) )
+    ( __vf_check t ( nc_is mst `proved` ) `F.model is proved, as Lean reports` ( string_data mst ) )
+    : String maxp ( __vf_path `claims.` c `.axioms` )
+    : ( Vec String ) mal ?? ( json_get m ( string_data maxp ) ) { T j → ( __vf_strs j ) F → ( vec_new [String] ) }
+    ( __vf_check t ( string_eq ( string_join . mr axioms `, ` ) ( string_join mal `, ` ) ) `F.model: the manifest lists the axioms Lean lists` `` )
 }
 
 @ __vf_end Tally t → i {
@@ -987,7 +1028,7 @@ $ `summaries.nu`
     : ~ String bad ( string_new )
     ( __vf_obj m `tool` `name version` `` bad )
     ( __vf_obj m `program` `source verdict reason slots` `` bad )
-    ( __vf_obj m `hashes` `sources core_ir` `llvm_ir program_lean claims_lean elab_lean drops_lean caps_lean caps_tsv object binary` bad )
+    ( __vf_obj m `hashes` `sources core_ir` `llvm_ir program_lean claims_lean elab_lean drops_lean caps_lean caps_tsv model_core model_lean object binary` bad )
     ( __vf_obj m `versions` `nurlc formal_tree formal_commit lean_toolchain` `` bad )
     ? ! ( nc_is ( mj_get_str m `tool.name` ) `nurl-cert` ) { ( string_push_str bad `tool.name ` ) } {}
     ( __vf_strings m `tool.version program.source program.verdict program.reason hashes.core_ir versions.nurlc versions.formal_tree versions.formal_commit versions.lean_toolchain` bad )
@@ -1001,6 +1042,8 @@ $ `summaries.nu`
     ( __vf_sha m `hashes.drops_lean` drops bad )
     ( __vf_sha m `hashes.caps_lean` F bad )
     ( __vf_sha m `hashes.caps_tsv` caps bad )
+    ( __vf_sha m `hashes.model_core` ( __vf_has m `hashes.model_lean` ) bad )
+    ? != ( __vf_has m `hashes.model_core` ) ( __vf_has m `hashes.model_lean` ) { ( string_push_str bad `hashes.model_core/model_lean ` ) } {}
     ( __vf_sha m `hashes.object` has_build bad )
     ? != has_build ( __vf_has m `hashes.object` ) { ( string_push_str bad `build/hashes.object ` ) } {}
     ? has_build {
@@ -1051,7 +1094,7 @@ $ `summaries.nu`
     }
     ? == q 0 { ( string_push_str bad `hashes.sources ` ) } {}
     : i nmc ( cert_claim_count threads )
-    : i ncl + nmc 2
+    : i ncl + nmc 3
     : ~ i c 0
     ~ < c ncl {
         : String cp ( __vf_path `claims.` c `` )
@@ -1191,9 +1234,19 @@ $ `summaries.nu`
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nk `.sentence.en` ) ) ) ( cert_caps_open_en ) ) { = claims_ok F } {}
         ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nk `.sentence.fi` ) ) ) ( cert_caps_open_fi ) ) { = claims_ok F } {}
     } {}
+    // F.model: its id, theorem, premises and sentences (proved or open)
+    : b model ( __vf_has m `hashes.model_lean` )
+    : i nfm + nc 2
+    ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nfm `.id` ) ) ) `F.model` ) { = claims_ok F } {}
+    ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nfm `.lean` ) ) ) `Prog.model_main_eq` ) { = claims_ok F } {}
+    : String fpk ( __vf_path `claims.` nfm `.premises` )
+    : ( Vec String ) fhave ?? ( json_get m ( string_data fpk ) ) { T j → ( __vf_strs j ) F → ( vec_new [String] ) }
+    ? ! ( cert_same fhave ( string_split ( string_from ( cert_model_premises ) ) ` ` ) ) { = claims_ok F } {}
+    ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nfm `.sentence.en` ) ) ) ( cert_model_en model ) ) { = claims_ok F } {}
+    ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nfm `.sentence.fi` ) ) ) ( cert_model_fi model ) ) { = claims_ok F } {}
     ( __vf_check t claims_ok `the claims are the template's: ids, theorems, sentences, premises` `` )
     // the ledger, as certify writes it, its `unsafe-<n>` rows Program.core's
-    : Json lw ( cert_ledger prof core_urows threads elab enc assumed_rows lib_sums caps drops )
+    : Json lw ( cert_ledger prof core_urows threads elab enc assumed_rows lib_sums caps drops model )
     : String lws ( json_stringify lw )
     : String lhs ?? ( json_get m `ledger` ) { T j → ( json_stringify j ) F → ( string_new ) }
     ( __vf_check t ( string_eq lws lhs ) `the trust ledger is the one certify writes (no row dropped or reworded)` `` )

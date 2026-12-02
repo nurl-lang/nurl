@@ -27,6 +27,7 @@ $ `caps.nu`
 $ `summaries.nu`
 $ `coverage.nu`
 $ `tv.nu`
+$ `fmodel.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/channel.nu`
@@ -53,6 +54,9 @@ $ `stdlib/std/pfile.nu`
     // `--no-cpu-dispatch` on other hosts that are not x86-64; empty on
     // x86-64): certify compiles with it, so its LLVM IR is the build's
     String nurlc_target
+    // `--model`: state F.model too (AGORA-1022): its Lean run costs what
+    // the program's run of main costs the kernel, so only when asked
+    b model
 }
 
 // ── The translation (one interface) ──────────────────────────────────
@@ -848,13 +852,20 @@ open A2 C
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
 // cert_enc_ids), each a row (AGORA-1029). `assumed_rows`: one row per
 // assumed function (AGORA-1033).
-@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b elab ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops → Json {
+@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b elab ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model → Json {
     // the claims a shared row backs: M.race too, for a threaded program
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     : s muc ? threads `M.unsafe M.safe M.leak M.race` `M.unsafe M.safe M.leak`
     : Json L ( json_arr_new )
     ( json_arr_push L ( mj_row `lean-kernel` `the Lean 4 kernel and the toolchain formal/lean-toolchain pins`
-    `it checks every proof in Program.lean and Claims.lean` `formal/lean-toolchain` `the Lean developers` mc ) )
+    ? model `it checks every proof in Program.lean, Claims.lean and Model.lean` `it checks every proof in Program.lean and Claims.lean`
+    `formal/lean-toolchain` `the Lean developers` ? model `M.safe M.leak F.model` mc ) )
+    // F.model (AGORA-1022): what its theorems are about, and what they
+    // do not reach
+    ( json_arr_push L ( mj_row `functional-model` `the program's functional model: nurlc --emit-core=values (Model.core) and nurl-cert's translator in its values mode (packages/nurl-cert/src/tolean.nu, fmodel.nu) make Model.lean's term P, its value layer's program VP and Model.main`
+    ? model `the kernel proves that the verified checker accepts P (pv_cert, C.certOK2B, so M.safe and M.leak hold of it), that VP erases to P (vp_erase), and that F.run of VP from main ends as Model.main says, with what it prints (Prog.model_main_eq); F's operator table (formal/F/Ops.lean) is NURL's arithmetic as the runtime computes it, which is tested (tools/ncore/interp.sh), not proved; nothing proves that Model.core is the source's, as for Program.core; verify makes Model.lean again from Model.core and compares it byte for byte`
+    `no Model.lean: the program's functional model is not claimed`
+    `compiler/nurlc.nu (--emit-core=values), packages/nurl-cert/src/tolean.nu, packages/nurl-cert/src/fmodel.nu, formal/F` `nurlc and nurl-cert (untrusted; the theorems are the kernel's)` `F.model` ) )
     ? != 0 ( nurl_str_eq prof `fast` ) {
         ( json_arr_push L ( mj_row `lean-compiler` `the Lean compiler and its runtime (native_decide)`
         `under the fast profile the checker's verdict is computed by compiled code, not by the kernel`
@@ -1131,9 +1142,9 @@ open A2 C
 // The names certify writes into a bundle's directory (`.build` is its Lean
 // work directory, removed when the check is done).
 @ __ct_bundle_name String n → b {
-    ^ | | | | | | | | | ( nc_is n `manifest.json` ) ( nc_is n `Claims.lean` ) ( nc_is n `Program.lean` )
+    ^ | | | | | | | | | | | ( nc_is n `manifest.json` ) ( nc_is n `Claims.lean` ) ( nc_is n `Program.lean` )
     ( nc_is n `Program.core` ) ( nc_is n `Program.ll` ) ( nc_is n `Elab.lean` ) ( nc_is n `Caps.lean` )
-    ( nc_is n `caps.tsv` ) ( nc_is n `Drops.lean` ) ( nc_is n `.build` )
+    ( nc_is n `caps.tsv` ) ( nc_is n `Drops.lean` ) ( nc_is n `Model.core` ) ( nc_is n `Model.lean` ) ( nc_is n `.build` )
 }
 
 // The first entry of `dir` that is not a file a bundle has ('' = none:
@@ -1741,6 +1752,61 @@ open A2 C
         }
     }
 
+    // F.model (AGORA-1022): the program's functional model, for a program
+    // the checker accepts and F runs (no threads, no assumed functions):
+    // its value-carrying core IR from the same sources (Model.core), the
+    // model fmodel writes of it (Model.lean), checked in a Lean run of its
+    // own; kept only when its theorems rest on the standard axioms.
+    : String model_path ( nc_join out `Model.lean` )
+    : String mcore_path ( nc_join out `Model.core` )
+    : ~ b model F
+    : ~ String model_why ( string_from ? ! . o model `not asked for (certify --model)` ? ( nc_is verdict `accepted` ) `the functional model is of a program without threads or assumed functions` `the program is not accepted: nothing is claimed of it` )
+    : ~ ( Vec String ) model_axioms ( vec_new [String] )
+    ? & & & . o model ( nc_is verdict `accepted` ) ! threads ! cond {
+        : ( Vec String ) a3 ( vec_new [String] )
+        ( vec_push [String] a3 ( string_from `--emit-core=values` ) )
+        ? > ( string_len tsw ) 0 { ( vec_push [String] a3 ( string_clone tsw ) ) } {}
+        : String tag3 ( rand_hex_str 16 )
+        : String tag3_arg ( string_from `--list-sources=` )
+        ( string_push_str tag3_arg ( string_data tag3 ) )
+        ( vec_push [String] a3 tag3_arg )
+        ( vec_push [String] a3 ( string_from src ) )
+        : Run rv ( nc_run ( string_data . o nurlc ) a3 )
+        : ( Vec String ) sources3 ( vec_new [String] )
+        : ( Vec String ) shas3 ( vec_new [String] )
+        : ( Vec String ) rest3 ( vec_new [String] )
+        : ( Vec i ) nls3 ( vec_new [i] )
+        : b rec3 & & . rv started == . rv code 0 ( cert_records . rv err ( string_data tag3 ) sources3 shas3 nls3 rest3 )
+        ? | | ! rec3 ! ( cert_same sources sources3 ) ! ( cert_same shas shas3 ) {
+            = model_why ( string_from `the compile for the value-carrying core IR read other source bytes than the first, or failed` )
+        } {
+            ?? ( fmodel_bundle ( string_data . rv out ) ) {
+                T mt → {
+                    ? & ( nc_write ( string_data mcore_path ) ( string_data . rv out ) ) ( nc_write ( string_data model_path ) ( string_data mt ) ) {
+                        : String mwork ( nc_join out `.build` )
+                        ?? ( dir_remove_all ( string_data mwork ) ) { T _ → {} F _ → {} }
+                        ( nc_mkdirs ( string_data mwork ) )
+                        : ModelRun mr ( cert_lean_model ( string_data . o lean ) ( string_data formal ) out ( string_data mwork ) )
+                        ?? ( dir_remove_all ( string_data mwork ) ) { T _ → {} F _ → {} }
+                        ? . mr proved {
+                            = model T
+                            = model_axioms ( vec_clone [String] . mr axioms )
+                            = model_why ( string_new )
+                        } { = model_why ( string_clone . mr why ) }
+                    } { = model_why ( string_from `cannot write Model.core or Model.lean` ) }
+                }
+                F e → {
+                    = model_why ( string_from `outside the functional model: ` )
+                    ( string_push_str model_why ( string_data e ) )
+                }
+            }
+        }
+    } {}
+    ? ! model {
+        ?? ( file_delete ( string_data model_path ) ) { T _ → {} F _ → {} }
+        ?? ( file_delete ( string_data mcore_path ) ) { T _ → {} F _ → {} }
+    } {}
+
     // Receive nurlc's version from the thread and restore working directory.
     : Run r3 ( __ct_compile2_next c2 )
     ( thread_join . c2 th )
@@ -1860,6 +1926,9 @@ open A2 C
     : String cprem ( cert_caps_premises prof caps elab enc nu assumed_ids )
     ( json_arr_push cl ( __ct_claim `N.cap` `Cert.n_cap` ( string_data caps_status ) ( string_data cen ) ( string_data cfi )
     ( string_data caps_why ) caps_axioms ( string_data cprem ) ) )
+    // F.model: what the program computes and prints (Prog.model_main_eq)
+    ( json_arr_push cl ( __ct_claim `F.model` `Prog.model_main_eq` ? model `proved` `open` ( cert_model_en model ) ( cert_model_fi model )
+    ( string_data model_why ) model_axioms ( cert_model_premises ) ) )
     ( mj_set m `claims` cl )
     ? caps { ( mj_set m `capabilities` caps_json ) } {}
 
@@ -1977,6 +2046,10 @@ open A2 C
     ? drops {
         ?? ( nc_sha256_file ( string_data drops_path ) ) { T h → ( mj_str hs `drops_lean` ( string_data h ) ) F → {} }
     } {}
+    ? model {
+        ?? ( nc_sha256_file ( string_data mcore_path ) ) { T h → ( mj_str hs `model_core` ( string_data h ) ) F → {} }
+        ?? ( nc_sha256_file ( string_data model_path ) ) { T h → ( mj_str hs `model_lean` ( string_data h ) ) F → {} }
+    } {}
     ? caps {
         ?? ( nc_sha256_file ( string_data caps_path ) ) { T h → ( mj_str hs `caps_lean` ( string_data h ) ) F → {} }
         ?? ( nc_sha256_file ( string_data ctab_path ) ) { T h → ( mj_str hs `caps_tsv` ( string_data h ) ) F → {} }
@@ -2018,7 +2091,7 @@ open A2 C
     ( mj_str vs `lean_toolchain` ( string_data tc ) )
     ( mj_set m `versions` vs )
 
-    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads elab enc assumed_rows lib_sums caps drops ) )
+    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads elab enc assumed_rows lib_sums caps drops model ) )
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )
@@ -2066,6 +2139,12 @@ open A2 C
             ( nurl_print `  Cert.elab not proved: ` )
             ( nurl_println ( string_data elab_why ) )
         } {}
+        ? model { ( nurl_println `  F.model: Model.lean (Prog.model_main_eq: the run of main is Model.main)` ) } {
+            ? . o model {
+                ( nurl_print `  F.model not proved: ` )
+                ( nurl_println ( string_data model_why ) )
+            } {}
+        }
         ? drops {
             ( nurl_print `  drops: Drops.lean (` )
             ( nurl_print_int . de n_proved )

@@ -10,7 +10,8 @@ public import F.Eval
 A program's output is an event of the runtime's printers (the spec's "a
 foreign call is an event"): it touches no memory, so in the deep term a
 print is `.out` (a number, in decimal) or `.text` (bytes), and erases to
-`.skip`. `F.runO` is `F.run` that also records the bytes printed, in order;
+`.skip`; in the translator's term it is `.outs` or `.texts` before the
+reads the call makes, and erases to those reads. `F.runO` is `F.run` that also records the bytes printed, in order;
 its run is `F.run`'s (`F.runO_fst`), so everything `F.run_agree` says of a
 run holds of it, and the output is what the model is held to besides the
 result.
@@ -40,6 +41,11 @@ def runO (VP : VProg) : Nat → Mem → List Nat → VStmt → Outcome × List N
     | some (.ok n) => (.ok m, o ++ showDec e.ty n ++ (if nl then [10] else []))
     | _ => (.stuck, o)
   | _ + 1, m, o, .text bs => (.ok m, o ++ bs)
+  | k + 1, m, o, .outs e nl s =>
+    match e.eval m with
+    | some (.ok n) => runO VP k m (o ++ showDec e.ty n ++ (if nl then [10] else [])) s
+    | _ => (.stuck, o)
+  | k + 1, m, o, .texts bs s => runO VP k m (o ++ bs) s
   | k + 1, m, o, .block s =>
     let r := runO VP k m o s
     (closeBlock r.1, r.2)

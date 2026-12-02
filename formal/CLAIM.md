@@ -2630,11 +2630,19 @@ unfolds as A2's does: `F.callStmtV_erase`), on one thread. Not yet: a
 `model_f_eq` to the evaluator (spec F1, parts 2 and 3) are generated from
 AGORA-1021's value-carrying core IR by `nurl-cert fmodel`
 (`packages/nurl-cert/src/fmodel.nu`, helpers `F.op2`, `F.op1`,
-`F.Outcome.ret`): for a program in the subset it writes the deep term `VP`,
-one readable `Model.<f>` per function (Lean `do` code over the operator
-table, a loop a bounded `for`), and `model_main_eq`, that `F.run` of `main`
-ends as `Model.main` says, checked by the kernel (`decide +kernel`, axioms
-printed). `tools/ncore/fmodel.sh` runs it over the certify corpus, with the
+`F.Outcome.ret`): for a program in the subset it writes the certificate
+translator's own terms (`packages/nurl-cert/src/tolean.nu`): `P`, the A2
+term of the values IR, and `VP`, the same translation in its values mode,
+whose erasure is `P` by `rfl` (`vp_erase`, AGORA-1111: `F.VExpr` mirrors
+`A2.Expr` constructor for constructor, so a values term differs only at
+its value sites; a print is an event, `F.VStmt.outs`/`.texts`, that
+erases to the reads the call makes); then one readable `Model.<f>` per
+function (Lean `do` code over the operator table, a loop a bounded
+`for`), and `model_main_eq`, that `F.run` of `main` ends as `Model.main`
+says, checked by the kernel (`decide +kernel`, axioms printed). A
+program whose term holds a construct the value layer does not run (A2's
+`Rhs` and `Stmt` less `F.VRhs` and `F.VStmt`) is refused by name before
+anything is written. `tools/ncore/fmodel.sh` runs it over the certify corpus, with the
 selftest's four kinds of mutation (an operator, a constant, a branch, a
 loop cut to one round), each refused somewhere. What a program prints is
 part of the claim: a print is an event (`F.runO`, `F.runO_fst`; the
@@ -2643,14 +2651,15 @@ model's `F.M` keeps its output across a panic). Today it covers numbers,
 `continue`, early returns, calls that do not recurse, and the runtime's
 printers; 7 programs of `tools/ncore/certify/` and `examples/` are proved,
 `examples/collatz.nu` and `examples/fizzbuzz.nu` among them, the others
-counted by reason. Not yet: the deep term is the model's own reading of the
-IR, not tied to the translator's A2 term (`VP.erase = P`); a function that
+counted by reason. A certificate bundle states it with `nurl-cert certify
+--model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
+`pv_cert`, the verified checker's verdict on `P` (`C.certOK2B`), so M.safe
+and M.leak hold of the very program the model runs. Not yet: a function that
 runs a loop has its equation only for the arguments `main` gives it (a
 loop-free function, calling only such functions, has `model_<f>_eq` for
 every argument in its parameters' ranges, proved by one fixed tactic:
 the evaluator's simp set, then a case on each comparison left, `split_cmp`);
-texts, structs, options and recursion; no certificate bundle states
-`F.model`. `tools/ncore/fmodel.sh` reports the generation time, and the
+texts, structs, options and recursion. `tools/ncore/fmodel.sh` reports the generation time, and the
 proof time per program and per equation. Floats are `not-claimed` (Lean's `Float` does not reduce in the
 kernel); a whole concurrent program's `F` claims are `not-claimed` in the
 first version.

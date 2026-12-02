@@ -307,6 +307,27 @@ $ `coreir.nu`
 // ── The module ───────────────────────────────────────────────────────
 
 // What every function's translation reads, set up before the first one.
+// AGORA-1111: the values mode. The translation of a values IR (`nurlc
+// --emit-core=values`) writes, at the three places a number's value is
+// left `.any` (a constant, a computation, a join's declaration), the value
+// layer's expression whose erasure is that very text (formal/F: `.k`, `.bin`,
+// `.un`). Everything else it writes is text the value layer reads as its
+// own A2 forms, so the term it writes in this mode, read as an `F.VProg`,
+// erases to the plain mode's `Prog` (`F.VProg.erase VP = P`, by `rfl`). Set
+// only for one translation, by `tolean_translate_values`.
+: ~ b g_tl_vals F
+// (AGORA-1111) the rvalue just translated is a checked operator of the
+// values IR (`div`, `rem`, `shl`, `shr`): a point where the run may panic,
+// F.guard's `.ite .any .panic .skip` before its binding in the plain term
+: ~ b g_tl_chk F
+
+// The binding `st` of the rvalue just translated, after its panic point
+// when it has one (F.guard: the value layer's term erases to the same).
+@ __guarded s st → String {
+    ? g_tl_chk { = g_tl_chk F ^ ( __f1 `(.seq (.ite .any .panic .skip) %)` st ) } {}
+    ^ ( string_from st )
+}
+
 : TlMod {
     CoreIR ir
     // the program's functions (no file of the standard library's), as
@@ -1524,6 +1545,68 @@ $ `coreir.nu`
 // rw: word j of an rvalue that starts at word `off` of statement `r`.
 @ __rw TlMod m TlSt t i r i off i j → s { ^ ( __lw m . t p r + off j ) }
 
+// The values words of statement `r` (after its ` :: `): their number and
+// the j-th (AGORA-1111); none for a statement the translation made itself.
+@ __nvw TlMod m i p i r → i {
+    ? < r 0 { ^ 0 } {}
+    ^ ( core_nvwords ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) r )
+}
+
+@ __vw TlMod m i p i r i j → s {
+    ? < r 0 { ^ `` } {}
+    ^ ( core_vword ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) r j )
+}
+
+// A number type as the value layer's `ITy` (`⟨64, true⟩`), or `` for none.
+@ __vity s ty → String {
+    : ~ i w 0
+    ? | ( __eq ty `i64` ) ( __eq ty `u64` ) { = w 64 } {}
+    ? | ( __eq ty `i32` ) ( __eq ty `u32` ) { = w 32 } {}
+    ? | ( __eq ty `i16` ) ( __eq ty `u16` ) { = w 16 } {}
+    ? | ( __eq ty `i8` ) ( __eq ty `u8` ) { = w 8 } {}
+    ? ( __eq ty `i1` ) { = w 1 } {}
+    ? == w 0 { ^ ( string_new ) } {}
+    : String r ( string_from `⟨` )
+    ( string_push_int r w )
+    ( string_push_str r ? & == ( nurl_str_get ty 0 ) 105 ! ( __eq ty `i1` ) `, true⟩` `, false⟩` )
+    ^ r
+}
+
+// A constant's canonical number of a type of width `w`, as Lean text.
+@ __vcanon s v s ty → String {
+    : String r ( string_new )
+    ? != ( nurl_str_get v 0 ) 45 { ( string_push_str r v ) ^ r } {}
+    : ~ i w 64
+    ? | ( __eq ty `i32` ) ( __eq ty `u32` ) { = w 32 } {}
+    ? | ( __eq ty `i16` ) ( __eq ty `u16` ) { = w 16 } {}
+    ? | ( __eq ty `i8` ) ( __eq ty `u8` ) { = w 8 } {}
+    ? ( __eq ty `i1` ) { = w 1 } {}
+    ( string_push_str r `(2 ^ ` ) ( string_push_int r w ) ( string_push_str r ` - ` )
+    ( string_push_str r ( string_data ( __from v 1 ) ) ) ( string_push_str r `)` )
+    ^ r
+}
+
+// The value layer's operator of a values-IR operator (`.add`, …), `` none.
+@ __vbin s op → s {
+    ? ( __eq op `add` ) { ^ `.add` } {}
+    ? ( __eq op `sub` ) { ^ `.sub` } {}
+    ? ( __eq op `mul` ) { ^ `.mul` } {}
+    ? ( __eq op `div` ) { ^ `.div` } {}
+    ? ( __eq op `rem` ) { ^ `.rem` } {}
+    ? ( __eq op `shl` ) { ^ `.shl` } {}
+    ? ( __eq op `shr` ) { ^ `.shr` } {}
+    ? ( __eq op `and` ) { ^ `.band` } {}
+    ? ( __eq op `or` ) { ^ `.bor` } {}
+    ? ( __eq op `xor` ) { ^ `.bxor` } {}
+    ? ( __eq op `eq` ) { ^ `.eq` } {}
+    ? ( __eq op `ne` ) { ^ `.ne` } {}
+    ? ( __eq op `lt` ) { ^ `.lt` } {}
+    ? ( __eq op `le` ) { ^ `.le` } {}
+    ? ( __eq op `gt` ) { ^ `.gt` } {}
+    ? ( __eq op `ge` ) { ^ `.ge` } {}
+    ^ ``
+}
+
 // `words[base:base + n][k]` of the rvalue at `off`: the operand list's k-th.
 @ __opw TlMod m TlSt t i r i off i base i n i k → s {
     ? | >= k n >= + + off base k ( __lnw m . t p r ) { ( panic `internal: an operand the core IR's call does not have` ) } {}
@@ -1535,6 +1618,7 @@ $ `coreir.nu`
 // rhs: an rvalue (the words of statement `r` from `off`) as an A2
 // right-hand side, bound to core variable `dest` (`__nil`: none).
 @ __rhs TlMod m inout TlSt t i r i off i dest b has_pre Pre pre b assign → !String String {
+    = g_tl_chk F
     : i p . t p
     : s k ( __rw m t r off 0 )
     : s w1 ? | | | ( __eq k `agg` ) ( __eq k `use` ) ( __eq k `payload` ) ( __eq k `scalar` ) ( __rw m t r off 1 ) ``
@@ -1573,6 +1657,13 @@ $ `coreir.nu`
         ? != dest ( __nil ) {
             : String lt \ ( __lean_ty m t ( __vtyd m p dest `i64` ) )
             ? ! ( __eq ( string_data lt ) `.int` ) { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
+        } {}
+        // (values: the join's declaration holds a 0 of its type until an arm
+        // gives it its value, an `i64` 0 when it has none - a `void` join,
+        // A2's `.int` above; it erases to the same `.any`)
+        ? & g_tl_vals != dest ( __nil ) {
+            : String vt ( __vity ( __vtyd m p dest `i64` ) )
+            ^ @ !String String { T ( __f1 `.expr (.k % 0)` ? > ( string_len vt ) 0 ( string_data vt ) `⟨64, true⟩` ) }
         } {}
         ^ @ !String String { T ( string_from `.expr .any` ) }
     } {}
@@ -1706,6 +1797,38 @@ $ `coreir.nu`
         }
         // AGORA-1030: the IR says which numbers a computation reads, not what
         // it computes: any number, its operands still read (`lt e 0` is 0)
+        // (AGORA-1111: a values IR says what; the value layer's expression
+        // erases to the same text)
+        ? > ( __nvw m p r ) 0 {
+            : s vop ( __vw m p r 0 )
+            ? & & g_tl_vals == no 0 ( __eq vop `const` ) {
+                : s cty ( __vw m p r 1 )
+                : String it ( __vity cty )
+                ? > ( string_len it ) 0 {
+                    ^ @ !String String { T ( __f2 `.expr (.k % %)` ( string_data it ) ( string_data ( __vcanon ( __vw m p r 2 ) cty ) ) ) }
+                } {}
+            } {}
+            : s w0 ? > no 0 ( __rw m t r off 2 ) ``
+            : String oty ( __vity ? ( __vref w0 ) ( __vtyd m p ( __pint_from w0 1 ) `` ) `` )
+            ? & == no 2 & > ( string_len oty ) 0 > ( nurl_str_len ( __vbin vop ) ) 0 {
+                ? ! g_tl_vals {
+                    = g_tl_chk | | ( __eq vop `div` ) ( __eq vop `rem` ) | ( __eq vop `shl` ) ( __eq vop `shr` )
+                    ^ @ !String String { T ( __f1 `.expr (.add .any (.lt % (.lit 0)))` ( string_data e ) ) }
+                } {}
+                ^ @ !String String { T ( __f4 `.expr (.bin % % % %)` ( __vbin vop ) ( string_data oty ) ( string_data ( vec_at [String] ops 0 ) ) ( string_data ( vec_at [String] ops 1 ) ) ) }
+            } {}
+            ? & & g_tl_vals == no 1 > ( string_len oty ) 0 {
+                ? | ( __eq vop `not` ) ( __eq vop `bnot` ) {
+                    ^ @ !String String { T ( __f2 `.expr (.un .bnot % %)` ( string_data oty ) ( string_data ( vec_at [String] ops 0 ) ) ) }
+                } {}
+                ? ( __eq vop `conv` ) {
+                    : String to ( __vity ( __vw m p r 1 ) )
+                    ? > ( string_len to ) 0 {
+                        ^ @ !String String { T ( __f3 `.expr (.un (.conv %) % %)` ( string_data to ) ( string_data oty ) ( string_data ( vec_at [String] ops 0 ) ) ) }
+                    } {}
+                } {}
+            } {}
+        } {}
         ? == no 0 { ^ @ !String String { T ( string_from `.expr .any` ) } } {}
         ^ @ !String String { T ( __f1 `.expr (.add .any (.lt % (.lit 0)))` ( string_data e ) ) }
     } {}
@@ -2601,6 +2724,78 @@ $ `coreir.nu`
     ^ | | | | ( __eq f `nurl_str_eq` ) ( __eq f `nurl_str_cmp` ) ( __eq f `nurl_str_starts` ) ( __eq f `nurl_str_ends` ) ( __eq f `nurl_str_find` )
 }
 
+// AGORA-1111: the stdout printer `f` is, in the values mode: 1 a print, 2
+// a print and a newline; 0 none (stderr is no event of the model's).
+@ __vout s f → i {
+    ? | ( __eq f `nurl_print` ) ( __eq f `nurl_print_int` ) { ^ 1 } {}
+    ? | ( __eq f `nurl_println` ) ( __eq f `nurl_println_int` ) { ^ 2 } {}
+    ^ 0
+}
+
+// The event of a number printed: the value layer's read of variable `w`
+// (`v<k>`), typed, or "" when it is none.
+@ __vnum TlMod m inout TlSt t s w → String {
+    ? ! ( __vref w ) { ^ ( string_new ) } {}
+    : i k ( __pint_from w 1 )
+    : String it ( __vity ( __vtyd m . t p k `` ) )
+    ? == 0 ( string_len it ) { ^ ( string_new ) } {}
+    ^ ( __f2 `(.tvar % %)` ( string_data it ) ( string_data ( __ns ( __var t k ) ) ) )
+}
+
+// The number `nurl_str_int` was given for the text in variable `w`, the
+// operand word of its `let <w> call nurl_str_int 1 <y>`, or "".
+@ __vstrint TlMod m TlSt t s w → s {
+    ? ! ( __vref w ) { ^ `` } {}
+    : String ids ( __from w 1 )
+    : i p . t p
+    : CoreFn fn ( vec_at [CoreFn] . . m ir fns ( __cf m p ) )
+    : i ns - ( vec_len [i] . fn wstart ) 1
+    : ~ i k 0
+    ~ < k ns {
+        ? & >= ( core_nwords fn k ) 6 & & ( __eq ( core_word fn k 0 ) `let` ) ( __eq ( core_word fn k 2 ) `call` ) ( __eq ( core_word fn k 3 ) `nurl_str_int` ) {
+            ? ( __eq ( core_word fn k 1 ) ( string_data ids ) ) { ^ ( core_word fn k 5 ) } {}
+        } {}
+        = k + k 1
+    }
+    ^ ``
+}
+
+// The bytes of statement r's literal (its values word `@0=x<hex>`), as a
+// Lean list, a newline after them when `nl`; "" when it has none.
+@ __vbytes TlMod m i p i r b nl → String {
+    : ~ i q 0
+    : i nv ( __nvw m p r )
+    ~ < q nv {
+        : s vw ( __vw m p r q )
+        ? ( __sw vw `@0=x` ) {
+            : ( Slice u ) hx ( slice_of_str vw )
+            : i n ( slice_len [u] hx )
+            : String o ( string_from `[` )
+            : ~ i j 4
+            ~ < + j 1 n {
+                : i hi ( __vhex ( slice_byte hx j ) )
+                : i lo ( __vhex ( slice_byte hx + j 1 ) )
+                ? | < hi 0 < lo 0 { ^ ( string_new ) } {}
+                ? > j 4 { ( string_push_str o `, ` ) } {}
+                ( string_push_int o + * hi 16 lo )
+                = j + j 2
+            }
+            ? nl { ( string_push_str o ? > n 4 `, 10` `10` ) } {}
+            ( string_push_str o `]` )
+            ^ o
+        } {}
+        = q + q 1
+    }
+    ^ ( string_new )
+}
+
+@ __vhex i c → i {
+    ? & >= c 48 <= c 57 { ^ - c 48 } {}
+    ? & >= c 97 <= c 102 { ^ - c 87 } {}
+    ? & >= c 65 <= c 70 { ^ - c 55 } {}
+    ^ -1
+}
+
 // (no variable: `x`, `dest` given none; no id can be it, the reader
 // bounds them)
 @ __nil → i { ^ - -9223372036854775807 1 }
@@ -2668,6 +2863,26 @@ $ `coreir.nu`
             ^ ( __ok ( __f3 `(.letv % (.expr (.var %)) %)` ( string_data ( __ns u ) ) ( string_data ( __ns y ) ) rest ) )
         } {}
         ^ ( __ok ( __f4 `(.letv % (.expr (.var %)) (.letv % (.expr .any) %))` ( string_data ( __ns u ) ) ( string_data ( __ns y ) ) ( string_data ( __ns x ) ) rest ) )
+    } {}
+    : i vo ? g_tl_vals ( __vout f ) 0
+    ? & & != vo 0 == n 1 == x ( __nil ) {
+        // (values mode, AGORA-1111: the print is an event before its reads:
+        // the number, or the literal's bytes, or the number whose digits
+        // `nurl_str_int` made; it erases to the reads' translation)
+        : s op ( __opw m t r off 3 n 0 )
+        : ~ String ev ( string_new )
+        ? ( __rt_num_out f ) { = ev ( __vnum m t op ) } {
+            ? ( __isc op ) {
+                : String bs ( __vbytes m p r == vo 2 )
+                ? > ( string_len bs ) 0 { = ev ( __f1 `.texts %` ( string_data bs ) ) } {}
+            } { = ev ( __vnum m t ( __vstrint m t op ) ) }
+        }
+        ? == 0 ( string_len ev ) { ^ @ !String String { F ( __u m p `a print of no literal, number or number's digits` ) } } {}
+        ? ! ( __sw ( string_data ev ) `.texts` ) { = ev ( __f2 `.outs % %` ( string_data ev ) ? == vo 2 `true` `false` ) } {}
+        = g_tl_vals F
+        : String inner \ ( __intrinsic_ m t r off rest x fpre )
+        = g_tl_vals T
+        ^ ( __ok ( __f2 `(% %)` ( string_data ev ) ( string_data ? == 0 ( string_len inner ) ( string_from rest ) inner ) ) )
     } {}
     ? & & ( __rt_num_out f ) == n 1 == x ( __nil ) {
         // it reads a scalar: nothing of memory to check past the read
@@ -3769,7 +3984,7 @@ $ `coreir.nu`
             ? & & == ( __lnw m p rq ) 2 ( __eq ( __lw m p rq 0 ) `ret` ) & ( __eq ( __lw m p rq 1 ) ( string_data want ) ) ! ( __is_dtor m ( __vtyd m p ( __pint h1 ) `` ) ) {
                 : Pre pre ( __pre_new )
                 : String rv \ ( __rhs m t r0 2 ( __pint h1 ) T pre F )
-                : String inner ( __f3 `(.seq (.assign % (%)) (.exit %))` ( string_data ( __ns . t rslot ) ) ( string_data rv ) ( string_data ( __ns . t depth ) ) )
+                : String inner ( __f2 `(.seq % (.exit %))` ( string_data ( __guarded ( string_data ( __f2 `(.assign % (%))` ( string_data ( __ns . t rslot ) ) ( string_data rv ) ) ) ) ) ( string_data ( __ns . t depth ) ) )
                 : String ex ( __wrap pre ( string_data inner ) )
                 ( vec_push [String] . r sv ex )
                 ( vec_push [i] . r fr 2 )
@@ -3839,7 +4054,7 @@ $ `coreir.nu`
         : Pre pre ( __pre_new )
         : String rv \ ( __rhs m t r0 2 y T pre T )
         : i x \ ( __pvar m t h1 )
-        : String a1 ( __wrap pre ( string_data ( __f2 `(.assign % (%))` ( string_data ( __ns x ) ) ( string_data rv ) ) ) )
+        : String a1 ( __wrap pre ( string_data ( __guarded ( string_data ( __f2 `(.assign % (%))` ( string_data ( __ns x ) ) ( string_data rv ) ) ) ) ) )
         ( vec_push [String] . r sv a1 )
         ( vec_push [i] . r fr 2 )
         ( __rcall r li + a 1 b ti )
@@ -4128,7 +4343,7 @@ $ `coreir.nu`
             ( __rval r ( __wrap pre ( string_data ( __f4 `(.letd % % (%) %)` ( string_data ( __ns x ) ) ( string_data ( __ns f ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
             ^ @ !b String { T T }
         } {}
-        ( __rval r ( __wrap pre ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+        ( __rval r ( __wrap pre ( string_data ( __guarded ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) ) ) )
         ^ @ !b String { T T }
     } {}
     // EVAL r0 h
@@ -4147,7 +4362,7 @@ $ `coreir.nu`
     : i xe ( __fresh t )
     : Pre pre ( __pre_new )
     : String rv \ ( __rhs m t r0 1 ( __nil ) T pre F )
-    ( __rval r ( __wrap pre ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns xe ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+    ( __rval r ( __wrap pre ( string_data ( __guarded ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns xe ) ) ( string_data rv ) ( string_data rest ) ) ) ) ) ) )
     ^ @ !b String { T T }
 }
 
@@ -5852,6 +6067,16 @@ $ `coreir.nu`
 // The Lean file of the program in core IR `text`, or why it is not
 // translated: the prototype's `unsupported` reason, or `internal: …` where
 // the core IR is not one the translation can read.
+// AGORA-1111: the translation of a values IR in the values mode (g_tl_vals).
+@ tolean_translate_values s text → !String String {
+    = g_tl_vals T
+    : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
+    : ( Vec TlStub ) stubs ( vec_new [TlStub] )
+    : !String String r ( __translate text miss stubs F )
+    = g_tl_vals F
+    ^ r
+}
+
 @ tolean_translate s text → !String String {
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )

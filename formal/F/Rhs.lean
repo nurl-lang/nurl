@@ -142,7 +142,7 @@ inductive VRhs where
   | takel (y : Var)             -- a match by value on the first variant: the other panics
   | taker (y : Var)
   | new (t : Ty)                -- `vec_new [t]`
-  | elem (y : Var) (i : VExpr)  -- `vec_at y i`: bounds-checked
+  | at (y : Var) (i : VExpr)    -- `vec_at y i`: bounds-checked
   | pop (y : Var)               -- `vec_pop y`: the last element moves out; an empty `Vec` panics
 deriving DecidableEq, Repr
 
@@ -157,13 +157,13 @@ def VRhs.erase : VRhs → Rhs
   | .takel y => .takel y
   | .taker y => .taker y
   | .new t => .new t
-  | .elem y i => .at y i.erase
+  | .at y i => .at y i.erase
   | .pop y => .pop y
 
 /-- Does the right-hand side hold a checked operator? -/
 def VRhs.checks : VRhs → Bool
   | .expr e => e.checks
-  | .elem _ i => i.checks
+  | .at _ i => i.checks
   | _ => false
 
 /-- What a right-hand side gives: a value, whether its binding owns it, and
@@ -240,7 +240,7 @@ def VRhs.eval (m : Mem) : VRhs → Option RVal
     | _ => none
   | .new t => some (.ok (.node t m.nid (m.nid + 1) []) true
       { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 })
-  | .elem y i => match i.eval m with
+  | .at y i => match i.eval m with
     | some (.error p) => some (.panic p)
     | some (.ok n) => match ownVec m y with
       | some (_, _, _, es) =>
@@ -357,7 +357,7 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
     simp only [VRhs.eval, Option.some.injEq, RVal.ok.injEq] at h
     obtain ⟨rfl, rfl, rfl⟩ := h
     exact ⟨.new, by simp [Val.simple], rfl⟩
-  | elem y i =>
+  | «at» y i =>
     simp only [VRhs.eval] at h
     split at h
     · cases h
@@ -432,7 +432,7 @@ theorem VRhs.eval_panic {m : Mem} {r : VRhs} {p : Panic} (h : r.eval m = some (.
   | inl y b => simp only [VRhs.eval] at h; split at h <;> cases h
   | inr a y => simp only [VRhs.eval] at h; split at h <;> cases h
   | new t => simp [VRhs.eval] at h
-  | elem y i =>
+  | «at» y i =>
     simp only [VRhs.eval] at h
     split at h
     · rename_i p' hi
@@ -476,7 +476,7 @@ def VRhs.rename (ρ : Var → Var) : VRhs → VRhs
   | .takel y => .takel (ρ y)
   | .taker y => .taker (ρ y)
   | .new t => .new t
-  | .elem y i => .elem (ρ y) (i.rename ρ)
+  | .at y i => .at (ρ y) (i.rename ρ)
   | .pop y => .pop (ρ y)
 
 theorem VRhs.erase_rename (ρ : Var → Var) (r : VRhs) : (r.rename ρ).erase = r.erase.rename ρ := by

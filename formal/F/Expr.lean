@@ -33,30 +33,48 @@ open A2
 
 /-- An integer expression with its computation named. -/
 inductive VExpr where
-  | lit (t : ITy) (n : Nat)                    -- a constant of type `t` (`n` below `2 ^ t.w`)
-  | var (t : ITy) (x : Var)                    -- a binding of type `t`
+  | tlit (t : ITy) (n : Nat)                   -- a constant of type `t` (`n` below `2 ^ t.w`)
+  | tvar (t : ITy) (x : Var)                   -- a binding of type `t`
   | bin (op : BinOp) (t : ITy) (a b : VExpr)   -- `op` on two operands of type `t`
   | un (op : UnOp) (t : ITy) (a : VExpr)       -- `op` on an operand of type `t`
   | len (x : Var)                              -- `vec_len`: an `i64`
   | slen (x : Var)                             -- `slice_len`: an `i64`
   | isl (x : Var)                              -- an enum's tag test: a `b`
+  -- A2's own expressions, under their own names (`A2.Expr`): each erases to
+  -- itself and is evaluated by A2's rules, so a term the translator writes
+  -- reads as the value layer's too (AGORA-1111)
+  | lit (n : Nat)
+  | var (x : Var)
+  | add (a b : VExpr)
+  | lt (a b : VExpr)
+  | dec (a : VExpr)
+  | any                                        -- a number not tracked: no value
+  -- values the translator writes as `.any` (AGORA-1030): known here
+  | k (t : ITy) (n : Nat)                      -- a constant of type `t`; erases to `.any`
+  | vany (t : ITy) (x : Var)                   -- binding `x`'s number, of type `t`; erases to `.any`
 deriving DecidableEq, Repr
 
 /-- The expression's type. -/
 def VExpr.ty : VExpr → ITy
-  | .lit t _ => t
-  | .var t _ => t
+  | .tlit t _ => t
+  | .tvar t _ => t
+  | .k t _ => t
+  | .vany t _ => t
   | .bin op t _ _ => op.resTy t
   | .un op t _ => op.resTy t
   | .len _ => ITy.i64
   | .slen _ => ITy.i64
   | .isl _ => ITy.bool
+  | _ => ITy.i64
 
 /-- Does the expression hold a checked operator, a point where a run may
     panic? -/
 def VExpr.checks : VExpr → Bool
   | .bin op _ a b => op.checked || a.checks || b.checks
   | .un _ _ a => a.checks
+  | .add a b => a.checks || b.checks
+  | .lt a b => a.checks || b.checks
+  | .dec a => a.checks
   | _ => false
 
 /-- **The erasure**: the A2 expression the ownership proof reads, the same
@@ -65,8 +83,16 @@ def VExpr.checks : VExpr → Bool
     (.add (.lit 0) a) b) (.lit 0)))`; what A2 tracks (a binding read, a
     length, a tag) is kept as it is. -/
 def VExpr.erase : VExpr → Expr
-  | .lit _ n => .lit n
-  | .var _ x => .var x
+  | .tlit _ n => .lit n
+  | .tvar _ x => .var x
+  | .lit n => .lit n
+  | .var x => .var x
+  | .add a b => .add a.erase b.erase
+  | .lt a b => .lt a.erase b.erase
+  | .dec a => .dec a.erase
+  | .any => .any
+  | .k _ _ => .any
+  | .vany _ _ => .any
   | .bin _ _ a b => .add .any (.lt (.add (.add (.lit 0) a.erase) b.erase) (.lit 0))
   | .un _ _ a => .add .any (.lt (.add (.lit 0) a.erase) (.lit 0))
   | .len x => .len x
@@ -98,14 +124,40 @@ def tagOf (m : Mem) (x : Var) : Option Nat :=
   | some ⟨_, some (.inr _)⟩ => some 0
   | _ => none
 
+/-- A binding's number, as A2 reads it (`Eval.var`: any size). -/
+def readNat (m : Mem) (x : Var) : Option Nat :=
+  match m.st x with
+  | some ⟨false, some (.int n)⟩ => some n
+  | _ => none
+
+/-- Two operands, the first panic first, combined by `f` (A2's own
+    arithmetic: no width). -/
+def op2N (f : Nat → Nat → Nat) : Option (Except Panic Nat) → Option (Except Panic Nat) → Option (Except Panic Nat)
+  | some (.error p), _ => some (.error p)
+  | some (.ok _), some (.error p) => some (.error p)
+  | some (.ok p), some (.ok q) => some (.ok (f p q))
+  | _, _ => none
+
 /-- **The evaluator**: the number an expression computes in a store, or
     the panic it raises; `none` where the store does not hold what the
     expression reads (a well-typed program's store always does: A2's
     progress), or holds a number its type cannot. Operands are evaluated
     left to right, and the first panic is the expression's. -/
 def VExpr.eval (m : Mem) : VExpr → Option (Except Panic Nat)
-  | .lit t n => if n < 2 ^ t.w then some (.ok n) else none
-  | .var t x => (readInt m t x).map .ok
+  | .tlit t n => if n < 2 ^ t.w then some (.ok n) else none
+  | .tvar t x => (readInt m t x).map .ok
+  | .k t n => if n < 2 ^ t.w then some (.ok n) else none
+  | .vany t x => (readInt m t x).map .ok
+  | .lit n => some (.ok n)
+  | .var x => (readNat m x).map .ok
+  | .add a b => op2N (· + ·) (a.eval m) (b.eval m)
+  | .lt a b => op2N (fun p q => if p < q then 1 else 0) (a.eval m) (b.eval m)
+  | .dec a =>
+    match a.eval m with
+    | some (.error p) => some (.error p)
+    | some (.ok p) => some (.ok (p - 1))
+    | none => none
+  | .any => none
   | .bin op t a b =>
     match a.eval m, b.eval m with
     | some (.error p), _ => some (.error p)
@@ -150,14 +202,41 @@ theorem eval_comp {m : Mem} {X : Expr} {p : Nat} (hX : Eval m X p) (n : Nat) :
     expression. So a run that takes the evaluator's numbers is a run of A2. -/
 theorem VExpr.eval_sound {m : Mem} :
     ∀ {e : VExpr} {n : Nat}, e.eval m = some (.ok n) → Eval m e.erase n
-  | .lit t k, n, h => by
+  | .tlit t c, n, h => by
     simp only [VExpr.eval] at h; split at h <;> cases h; exact .lit
-  | .var t x, n, h => by
+  | .tvar t x, n, h => by
     simp only [VExpr.eval, Option.map_eq_some_iff] at h
     obtain ⟨k, hk, he⟩ := h; cases he
     unfold readInt at hk; split at hk
     · rename_i k' hx; split at hk <;> cases hk; exact .var hx
     · cases hk
+  | .k t c, n, h => .any
+  | .vany t x, n, h => .any
+  | .lit c, n, h => by simp only [VExpr.eval, Option.some.injEq, Except.ok.injEq] at h; subst h; exact .lit
+  | .var x, n, h => by
+    simp only [VExpr.eval, Option.map_eq_some_iff] at h
+    obtain ⟨k, hk, he⟩ := h; cases he
+    unfold readNat at hk; split at hk
+    · rename_i k' hx; cases hk; exact .var hx
+    · cases hk
+  | .add a b, n, h => by
+    simp only [VExpr.eval] at h
+    unfold op2N at h
+    split at h <;> try cases h
+    rename_i p q ha hb
+    exact .add (VExpr.eval_sound ha) (VExpr.eval_sound hb)
+  | .lt a b, n, h => by
+    simp only [VExpr.eval] at h
+    unfold op2N at h
+    split at h <;> try cases h
+    rename_i p q ha hb
+    exact .lt (VExpr.eval_sound ha) (VExpr.eval_sound hb)
+  | .dec a, n, h => by
+    simp only [VExpr.eval] at h
+    split at h <;> try cases h
+    rename_i p ha
+    exact .dec (VExpr.eval_sound ha)
+  | .any, n, h => by simp [VExpr.eval] at h
   | .bin op t a b, n, h => by
     simp only [VExpr.eval] at h
     split at h <;> try cases h
@@ -191,45 +270,41 @@ theorem VExpr.eval_sound {m : Mem} :
     · cases hk; rename_i hx; exact .isr hx
     · cases hk
 
-/-- A number the evaluator computes is one of its type. -/
-theorem VExpr.eval_lt {m : Mem} :
-    ∀ {e : VExpr} {n : Nat}, e.eval m = some (.ok n) → n < 2 ^ e.ty.w
-  | .lit t k, n, h => by
-    simp only [VExpr.eval] at h; split at h <;> cases h; assumption
-  | .var t x, n, h => by
-    simp only [VExpr.eval, Option.map_eq_some_iff] at h
-    obtain ⟨k, hk, he⟩ := h; cases he
-    unfold readInt at hk; split at hk
-    · split at hk <;> cases hk; assumption
-    · cases hk
-  | .bin op t a b, n, h => by
-    simp only [VExpr.eval] at h
-    split at h <;> try cases h
-    exact BinOp.run_lt (Option.some.inj h)
-  | .un op t a, n, h => by
-    simp only [VExpr.eval] at h
-    split at h <;> try cases h
-    exact UnOp.run_lt _ _ _
-  | .len x, n, h => by
-    simp only [VExpr.eval] at h
-    split at h
-    · split at h <;> cases h; assumption
-    · cases h
-  | .slen x, n, h => by
-    simp only [VExpr.eval] at h
-    split at h
-    · split at h <;> cases h; assumption
-    · cases h
-  | .isl x, n, h => by
-    simp only [VExpr.eval, Option.map_eq_some_iff] at h
-    obtain ⟨k, hk, he⟩ := h; cases he
-    unfold tagOf at hk; split at hk <;> cases hk <;> simp [VExpr.ty, ITy.bool]
-
 /-- An expression with no checked operator does not panic. -/
 theorem VExpr.eval_no_panic {m : Mem} :
     ∀ {e : VExpr} {p : Panic}, e.checks = false → e.eval m ≠ some (.error p)
-  | .lit t k, p, _, h => by simp only [VExpr.eval] at h; split at h <;> cases h
-  | .var t x, p, _, h => by simp [VExpr.eval] at h
+  | .tlit t c, p, _, h => by simp only [VExpr.eval] at h; split at h <;> cases h
+  | .tvar t x, p, _, h => by simp [VExpr.eval] at h
+  | .k t c, p, _, h => by simp only [VExpr.eval] at h; split at h <;> cases h
+  | .vany t x, p, _, h => by simp [VExpr.eval] at h
+  | .lit c, p, _, h => by simp [VExpr.eval] at h
+  | .var x, p, _, h => by simp [VExpr.eval] at h
+  | .any, p, _, h => by simp [VExpr.eval] at h
+  | .add a b, p, hc, h => by
+    simp only [VExpr.checks, Bool.or_eq_false_iff] at hc
+    simp only [VExpr.eval] at h
+    unfold op2N at h
+    split at h
+    · rename_i ha; exact VExpr.eval_no_panic hc.1 ha
+    · rename_i hb; exact VExpr.eval_no_panic hc.2 hb
+    · cases h
+    · cases h
+  | .lt a b, p, hc, h => by
+    simp only [VExpr.checks, Bool.or_eq_false_iff] at hc
+    simp only [VExpr.eval] at h
+    unfold op2N at h
+    split at h
+    · rename_i ha; exact VExpr.eval_no_panic hc.1 ha
+    · rename_i hb; exact VExpr.eval_no_panic hc.2 hb
+    · cases h
+    · cases h
+  | .dec a, p, hc, h => by
+    simp only [VExpr.checks] at hc
+    simp only [VExpr.eval] at h
+    split at h
+    · rename_i ha; exact VExpr.eval_no_panic hc ha
+    · cases h
+    · cases h
   | .bin op t a b, p, hc, h => by
     simp only [VExpr.checks, Bool.or_eq_false_iff] at hc
     simp only [VExpr.eval] at h
@@ -260,8 +335,16 @@ theorem VExpr.eval_no_panic {m : Mem} :
 /-- Renaming the variables an expression reads (a call places its callee's
     variables apart from its caller's, A2's `callRen`). -/
 def VExpr.rename (ρ : Var → Var) : VExpr → VExpr
-  | .lit t n => .lit t n
-  | .var t x => .var t (ρ x)
+  | .tlit t n => .tlit t n
+  | .tvar t x => .tvar t (ρ x)
+  | .k t n => .k t n
+  | .vany t x => .vany t (ρ x)
+  | .lit n => .lit n
+  | .var x => .var (ρ x)
+  | .add a b => .add (a.rename ρ) (b.rename ρ)
+  | .lt a b => .lt (a.rename ρ) (b.rename ρ)
+  | .dec a => .dec (a.rename ρ)
+  | .any => .any
   | .bin op t a b => .bin op t (a.rename ρ) (b.rename ρ)
   | .un op t a => .un op t (a.rename ρ)
   | .len x => .len (ρ x)
@@ -269,8 +352,16 @@ def VExpr.rename (ρ : Var → Var) : VExpr → VExpr
   | .isl x => .isl (ρ x)
 
 theorem VExpr.erase_rename (ρ : Var → Var) : ∀ e : VExpr, (e.rename ρ).erase = e.erase.rename ρ
-  | .lit _ _ => rfl
-  | .var _ _ => rfl
+  | .tlit _ _ => rfl
+  | .tvar _ _ => rfl
+  | .k _ _ => rfl
+  | .vany _ _ => rfl
+  | .lit _ => rfl
+  | .var _ => rfl
+  | .any => rfl
+  | .add a b => by simp only [VExpr.rename, VExpr.erase, Expr.rename, VExpr.erase_rename ρ a, VExpr.erase_rename ρ b]
+  | .lt a b => by simp only [VExpr.rename, VExpr.erase, Expr.rename, VExpr.erase_rename ρ a, VExpr.erase_rename ρ b]
+  | .dec a => by simp only [VExpr.rename, VExpr.erase, Expr.rename, VExpr.erase_rename ρ a]
   | .bin _ _ a b => by
     simp only [VExpr.rename, VExpr.erase, Expr.rename, VExpr.erase_rename ρ a, VExpr.erase_rename ρ b]
   | .un _ _ a => by simp only [VExpr.rename, VExpr.erase, Expr.rename, VExpr.erase_rename ρ a]
@@ -279,8 +370,16 @@ theorem VExpr.erase_rename (ρ : Var → Var) : ∀ e : VExpr, (e.rename ρ).era
   | .isl _ => rfl
 
 theorem VExpr.checks_rename (ρ : Var → Var) : ∀ e : VExpr, (e.rename ρ).checks = e.checks
-  | .lit _ _ => rfl
-  | .var _ _ => rfl
+  | .tlit _ _ => rfl
+  | .tvar _ _ => rfl
+  | .k _ _ => rfl
+  | .vany _ _ => rfl
+  | .lit _ => rfl
+  | .var _ => rfl
+  | .any => rfl
+  | .add a b => by simp only [VExpr.rename, VExpr.checks, VExpr.checks_rename ρ a, VExpr.checks_rename ρ b]
+  | .lt a b => by simp only [VExpr.rename, VExpr.checks, VExpr.checks_rename ρ a, VExpr.checks_rename ρ b]
+  | .dec a => by simp only [VExpr.rename, VExpr.checks, VExpr.checks_rename ρ a]
   | .bin _ _ a b => by simp only [VExpr.rename, VExpr.checks, VExpr.checks_rename ρ a, VExpr.checks_rename ρ b]
   | .un _ _ a => by simp only [VExpr.rename, VExpr.checks, VExpr.checks_rename ρ a]
   | .len _ => rfl

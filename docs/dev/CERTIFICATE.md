@@ -10,7 +10,8 @@ functions, AGORA-1015, AGORA-1033; S3, what a program
 can do outside its memory, `N.cap`, AGORA-1013; M5, Phase D LLVM drop-path
 proofs `Drops.lean` and deterministic `B.bind` object binding, AGORA-1017;
 part of AGORA-1010; spec in the agora notes `spec.program-cert`, `.2`, `.3`).
-Schema **`nurl-cert/2`**, described here and in
+F.model, a program's functional model, with `--model`, AGORA-1022.
+Schema **`nurl-cert/3`**, described here and in
 [`certificate.schema.json`](certificate.schema.json).
 
 A certificate states theorems about one program. It does not ask to be
@@ -278,6 +279,56 @@ from a function of the list to the runtime function that has it, each
 step `name (file:line)` of its call, so a reader sees why a class is
 there.
 
+## 1c. What it computes: F.model
+
+With `nurl-cert certify --model`, a bundle of a program the checker
+accepts also says what `main` computes and prints, when the program is in
+the functional model's subset (`formal/F`; numbers of every width, `Vec`s
+of numbers at the library's interface, `if`, loops with `break` and
+`continue`, early returns, calls that do not recurse, the runtime's
+printers; one thread, no assumed functions). certify compiles the
+sources again with `nurlc --emit-core=values` (Model.core: the core IR
+that names every constant and operator, `docs/dev/CORE_IR.md` §8; its
+compile must read the same source bytes as the first) and writes
+Model.lean, which Lean checks in a run of its own:
+
+```lean
+def P : Prog := …                 -- the translation of Model.core (tolean.nu)
+def VP : F.VProg := …             -- the same translation in its values mode
+theorem vp_erase : F.VProg.erase VP = P := rfl
+theorem pv_cert : C.certOK2B P entry 1 = true := by decide +kernel
+def Model.«f» … : F.M Nat := do … -- one readable model a function
+theorem Prog.model_main_eq :      -- F.run of VP from main ends as Model.main says
+    F.retO (F.runO VP FUEL F.entryStore [] (F.callEntry m t)) t 0 = some Model.«main».go := by
+  decide +kernel
+```
+
+- `vp_erase`: the program the value layer runs is the translator's own
+  term, value by value: `F.VProg.erase` forgets each constant and
+  operator to A2's `.any` and puts F.guard's panic point before each
+  checked operator (`div`, `rem`, `shl`, `shr`; a print is an event that
+  erases to the reads it makes). So `F.run_agree` (every run `F.run`
+  computes is a run of `A2.Steps` of `P`) is about this `P`.
+- `pv_cert`: the verified checker accepts `P`, so C.Cert's M.safe and
+  M.leak hold of the program the model runs, as Cert.verdict's do of
+  Program.lean's term. Model.core is a second IR of the same sources:
+  its plain translation is not Program.lean's term word for word (it
+  binds each constant to a name of its own, and has the panic points),
+  so the claim states the checker's verdict on its own term.
+- `Prog.model_main_eq`: the run of main ends as `Model.main` says, with
+  the same result or the same panic, and the same bytes printed
+  (`F.runO`, `F.runO_fst`). `Model.main` is Lean `do` code over F's
+  operator table (`F.op2`, `F.op1`): what a reader reads the program
+  for.
+
+The claim is `F.model` (`Prog.model_main_eq`), after N.cap: `proved` when
+Lean proves the three theorems on the standard axioms (whatever the
+profile), else `open`, its reason why (not asked for, a construct the
+value layer does not run, a program with threads or assumed functions,
+Lean's first error). It rests on `lean-kernel` and the `functional-model`
+ledger row. F's operator table is NURL's arithmetic as the runtime
+computes it; that is tested (`tools/ncore/interp.sh`), not proved.
+
 ## 2. The bundle
 
 ```
@@ -297,6 +348,10 @@ prog.cert/
                   the list is closed, and Cert.n_cap; only when Lean proves it
   caps.tsv        the capability table the classes were read with (stdlib/caps.tsv);
                   beside Caps.lean
+  Model.core      F.model: nurlc's value-carrying core IR of the program
+                  (--emit-core=values), Model.lean's input; with --model
+  Model.lean      F.model: P, VP, vp_erase, pv_cert, the model and
+                  Prog.model_main_eq; only when Lean proves them
 ```
 
 - **Phase D (`Program.ll`, `Drops.lean`, and `B.bind`):** `nurl-cert` extracts a
@@ -576,15 +631,17 @@ translation, and the link to the binary on LLVM and the linker.
 ## 4. manifest.json
 
 ```
-schema      "nurl-cert/2"
+schema      "nurl-cert/3"
 tool        { name, version }
 profile     "kernel" | "fast"
 program     { source, verdict: accepted | refused | unsupported | error, reason, slots }
 claims      [ { id, lean, status, sentence { en, fi }, reason, axioms [..], premises [ledger ids] } ]
-            M.safe, M.leak, (a threaded program) M.race, M.unsafe, then N.cap, in this order
+            M.safe, M.leak, (a threaded program) M.race, M.unsafe, N.cap, then F.model,
+            in this order
 coverage    { functions: [ { name, file, line, lines, status, reason } ], <status>: count }
 hashes      { sources: [ { path, sha256 } ], core_ir, llvm_ir?, program_lean?, claims_lean?,
-              elab_lean?, caps_lean?, caps_tsv?, binary?: { path, sha256 } }
+              elab_lean?, caps_lean?, caps_tsv?, model_core?, model_lean?,
+              binary?: { path, sha256 } }
 capabilities? { runs [..], functions: [ { index, name, classes [..] } ],
               classes: [ { class, chain [..] } ] }      (N.cap proved)
 versions    { nurlc, formal_tree, formal_commit, lean_toolchain }
@@ -647,7 +704,13 @@ ledger      [ { id, what, why, where, vouches, claims [..] } ]
   and records the case: with it, the ledger has `core-ir-words` and the
   encodings' rows in place of `translation` (below), and verify requires
   the file.
-- **Schema.** `nurl-cert/2` (AGORA-1033) adds conditional certificates
+- **Schema.** `nurl-cert/3` (AGORA-1022) adds the claim `F.model` after
+  N.cap, `hashes.model_core` and `hashes.model_lean` (present together,
+  exactly when F.model is proved) and the `functional-model` ledger row
+  (in every bundle; the `lean-kernel` row backs F.model too when it is
+  proved). Bundles written under `nurl-cert/2` must be re-certified with
+  `nurl-cert certify`; the repository holds none.
+- `nurl-cert/2` (AGORA-1033) added conditional certificates
   (`def assumed : List Nat := […]` in `Program.lean`, `C.certOK2BA` and
   `C.Completes`/`C.AssumedOK` claims in `Claims.lean`, `assumed-fn:<name>`
   trust-ledger rows, and `assumed` status on `M.safe`/`M.leak` when any
@@ -749,6 +812,12 @@ the library. Each claim's premises name the same rows.
     reads: such a function is one of the term's assumed functions).
 - the hash of every source file, of Program.core, Program.lean and
   Claims.lean, and of Elab.lean when the manifest records it;
+- F.model: with `hashes.model_lean`, the hashes of Model.core and
+  Model.lean, that Model.lean is the one `fmodel` writes of Model.core,
+  byte for byte (its term, model and statements made again), and that
+  Lean proves pv_cert, vp_erase and Prog.model_main_eq again on the
+  standard axioms, the ones the claim lists; without it, that neither
+  file is there and the claim is `open`;
 - that the bundle has Elab.lean when the manifest records
   `hashes.elab_lean` (and the program is accepted), and none otherwise;
 - that the `formal/` tree is the pinned one;
