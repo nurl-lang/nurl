@@ -1861,6 +1861,32 @@ $ `tv_core.nu`
     ^ F
 }
 
+// (AGORA-1106) Do the lines after `k` in `blk`, up to the next that does
+// anything, register `slot` with the panic journal under `flag` and then set
+// `flag` false? Then the flag set true at `k` is never read: no panicking
+// call, load or use comes between, and the slot never owns what it holds.
+@ __tv_flag_true_then_off LlBlock blk i k s slot s flag → b {
+    : i nl ( vec_len [String] . blk lines )
+    : ~ i j + k 1
+    : String jp ( string_from `call void @nurl_journal_push_drop2(ptr ` )
+    ( string_push_str jp slot )
+    ( string_push_str jp `, ptr ` )
+    ( string_push_str jp flag )
+    ( string_push_str jp `, ` )
+    : ~ b pushed F
+    ~ < j nl {
+        : String jl ( string_trim ( vec_at [String] . blk lines j ) )
+        ? & > ( string_len jl ) 0 ! ( string_starts_with jl `;` ) {
+            ? & ! pushed ( string_starts_with jl ( string_data jp ) ) { = pushed T } {
+                : LlStore fs ( ll_parse_store ( string_data jl ) )
+                ^ & & & pushed == . fs status 1 ( nc_is . fs ptr flag ) | ( nc_is . fs val `0` ) ( nc_is . fs val `false` )
+            }
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 @ __tv_loop_peel LlFn f → ?LlFn {
     : i nb0 ( vec_len [LlBlock] . f blocks )
     : ~ i k 0
@@ -1919,6 +1945,10 @@ $ `tv_core.nu`
     : ( Vec String ) all_lines ( vec_new [String] )
     : ( Vec String ) pti_srcs ( vec_new [String] )
     : ~ b pti_unk F
+    // (AGORA-1106) a closure that takes a captured value out of its
+    // environment (nurlc's taken check): a value it loads from there may be
+    // its own from then on, so none is read as a view
+    : ~ b takes_env F
 
     // Static pre-checks (exact parity with tvdrops.py)
     ? . f unread {
@@ -1933,6 +1963,7 @@ $ `tv_core.nu`
             : String l ( vec_at [String] . blk lines li )
             : s ls ( string_data l )
             ( vec_push [String] all_lines ( string_clone l ) )
+            ? ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
             ? & journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
             } {}
@@ -2718,9 +2749,14 @@ $ `tv_core.nu`
         : LlBlock blk ( vec_at [LlBlock] . f blocks cur )
         : i nl ( vec_len [String] . blk lines )
         : ( Vec i ) pend_agg ( vec_new [i] )
+        // (AGORA-1106) the slot's pending value a load of memory the walk does
+        // not track: a view of a value something else owns (a closure's
+        // environment), unless the slot comes to own it
+        : ( Vec b ) pend_view ( vec_new [b] )
         : ( Vec b ) def_off ( vec_new [b] )
         : ~ i pdi 0
         ~ < pdi n_alloca {
+            ( vec_push [b] pend_view F )
             ( vec_push [i] pend_agg -1 )
             ( vec_push [b] def_off F )
             = pdi + pdi 1
@@ -3266,49 +3302,67 @@ $ `tv_core.nu`
                                     } {}
                                 } {}
                                 : i psrc ( vec_at [i] . meta pend_src si )
-                                ? == psrc -1 {
-                                    // Fresh value stored into slot `si` now owned
-                                    : TvOp nop @ TvOp { OP_NEW si 0 }
-                                    ( vec_push [TvOp] ops nop )
-                                    ? ! ( tv_step_abs abs nop ) {
+                                : b view_pair & & & ! takes_env == psrc -1 ( vec_at [b] pend_view si ) ( __tv_flag_true_then_off blk k ( string_data ( vec_at [String] slot_names si ) ) ( string_data ( vec_at [String] flag_names si ) ) )
+                                ( vec_set [b] pend_view si F )
+                                ? view_pair {
+                                    // (AGORA-1106) a value loaded from memory the walk
+                                    // does not track, its flag set true and false again
+                                    // with only its journal registration between: the
+                                    // slot never owns it (a closure's environment does,
+                                    // and the closure lends it on). A view of it
+                                    // (`.lent`): the slot may read it and hand it to a
+                                    // callee that borrows, never release it or hand it
+                                    // to a sink.
+                                    : TvOp lvop @ TvOp { OP_LENT si 0 }
+                                    ( vec_push [TvOp] ops lvop )
+                                    ? ! ( tv_step_abs abs lvop ) {
                                         ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                     } {}
-                                    ( vec_set [b] . meta slot_unk si ! ( vec_at [b] . meta pend_call si ) )
                                 } {
-                                    ? >= psrc 0 {
-                                        // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
-                                        : i psk ( vec_at [i] . abs sk psrc )
-                                        ? & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed {
-                                            // Owning (non-lent) parameter materialized into local slot `si`
-                                            : TvOp nop @ TvOp { OP_NEW psrc 0 }
-                                            ( vec_push [TvOp] ops nop )
-                                            : b _o1 ( tv_step_abs abs nop )
-                                            : TvOp cop @ TvOp { OP_COPY si psrc }
-                                            ( vec_push [TvOp] ops cop )
-                                            ? ! ( tv_step_abs abs cop ) {
-                                                ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
-                                            } {}
-                                            : TvOp oop @ TvOp { OP_OFF psrc 0 }
-                                            ( vec_push [TvOp] ops oop )
-                                            : b _o2 ( tv_step_abs abs oop )
-                                            ( __tv_moved_to meta psrc si )
-                                        } {
-                                            ? != psk SS_LENT {
+                                    ? == psrc -1 {
+                                        // Fresh value stored into slot `si` now owned
+                                        : TvOp nop @ TvOp { OP_NEW si 0 }
+                                        ( vec_push [TvOp] ops nop )
+                                        ? ! ( tv_step_abs abs nop ) {
+                                            ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                                        } {}
+                                        ( vec_set [b] . meta slot_unk si ! ( vec_at [b] . meta pend_call si ) )
+                                    } {
+                                        ? >= psrc 0 {
+                                            // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
+                                            : i psk ( vec_at [i] . abs sk psrc )
+                                            ? & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed {
+                                                // Owning (non-lent) parameter materialized into local slot `si`
+                                                : TvOp nop @ TvOp { OP_NEW psrc 0 }
+                                                ( vec_push [TvOp] ops nop )
+                                                : b _o1 ( tv_step_abs abs nop )
                                                 : TvOp cop @ TvOp { OP_COPY si psrc }
                                                 ( vec_push [TvOp] ops cop )
                                                 ? ! ( tv_step_abs abs cop ) {
                                                     ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                                 } {}
+                                                : TvOp oop @ TvOp { OP_OFF psrc 0 }
+                                                ( vec_push [TvOp] ops oop )
+                                                : b _o2 ( tv_step_abs abs oop )
+                                                ( __tv_moved_to meta psrc si )
+                                            } {
+                                                ? != psk SS_LENT {
+                                                    : TvOp cop @ TvOp { OP_COPY si psrc }
+                                                    ( vec_push [TvOp] ops cop )
+                                                    ? ! ( tv_step_abs abs cop ) {
+                                                        ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                                                    } {}
+                                                } {}
+                                            }
+                                        } {
+                                            // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)
+                                            : i cur_sk ( vec_at [i] . abs sk si )
+                                            ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
+                                                : TvOp nop @ TvOp { OP_NEW si 0 }
+                                                ( vec_push [TvOp] ops nop )
+                                                : b _o1 ( tv_step_abs abs nop )
                                             } {}
                                         }
-                                    } {
-                                        // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)
-                                        : i cur_sk ( vec_at [i] . abs sk si )
-                                        ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
-                                            : TvOp nop @ TvOp { OP_NEW si 0 }
-                                            ( vec_push [TvOp] ops nop )
-                                            : b _o1 ( tv_step_abs abs nop )
-                                        } {}
                                     }
                                 }
                                 ( vec_set [b] . meta fresh_put si F )
@@ -3834,10 +3888,13 @@ $ `tv_core.nu`
                                         }
                                     }
                                     : ~ b is_call F
+                                    : ~ b is_view F
                                     ? sv_reg {
                                         : i di ( ll_map_get . pinfo def_idx sv )
                                         ? & >= di 0 ( nc_is ( vec_at [String] def_op di ) `call` ) { = is_call T } {}
+                                        ? & & & >= di 0 ( nc_is ( vec_at [String] def_op di ) `load` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) { = is_view T } {}
                                     } {}
+                                    ( vec_set [b] pend_view si is_view )
                                     ( vec_set [b] . meta pend_call si is_call )
                                     ( vec_set [b] . meta fresh_put si T )
                                 }

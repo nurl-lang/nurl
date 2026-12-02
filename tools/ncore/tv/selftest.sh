@@ -1004,6 +1004,28 @@ febad() {  # febad <name> <replacement of the key's definition>
 }
 febad a_sink_key_that_stores_zero_over_an_owned_box 'private constant i1 true'
 febad a_select_on_a_key_whose_value_is_not_known 'internal global i1 false'
+# 2l. (AGORA-1106) a closure lending on a value its environment owns: the
+# value loaded out of the environment into a slot, the slot's flag set true
+# and false again with only its journal registration between. The slot
+# never owns it: a view (`.lent`), which validates. The view released at
+# the end, or the load made a fresh call result (owned, then handed
+# nowhere): caught
+CM="$ROOT/compiler/tests/closure_panic_mid_library_move.nu"
+"$NURLC" "$CM" > "$TMP/cm.ll" || exit 1
+"$NURLC" --emit-core "$CM" > "$TMP/cm.core" || exit 1
+CMF=$(awk '/^define void @__closure_[0-9]+\(/{ split($3, w, "("); f = substr(w[1], 2) } /call void @__nurl_fn.bt_take\(/{ print f; exit }' "$TMP/cm.ll")
+CMJ=(--sums "$TMP/cm.core" --journal --core "$TMP/cm.core" --nurlc "$NURLC" --fn "$CMF")
+vok "$CMF" "$TMP/cm.ll" "${CMJ[@]}" || { echo "FAIL: a closure lending on its environment's value does not validate"; fail=1; }
+cmbad() {  # cmbad <name> <awk program on the closure's lines>
+  awk -v F="$CMF" '$0 ~ ("^define void @" F "\\(") {m=1} { if (m) { '"$2"' } else print } m && /^}/ { m = 0 }' "$TMP/cm.ll" > "$TMP/cm_$1.ll"
+  cmp -s "$TMP/cm.ll" "$TMP/cm_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/cm_$1.ll" "${CMJ[@]}" | tail -1)" in
+    *"mismatch "[1-9]*) echo "ok: $1 caught" ;;
+    *) echo "FAIL: $1 not caught"; fail=1 ;;
+  esac
+}
+cmbad a_view_of_the_environment_released_by_the_closure 'if ($0 ~ /call void @__dropif_BTree__String__Res\(i1 %r[0-9]+, ptr %r[0-9]+\)/) sub(/i1 %r[0-9]+/, "i1 true"); print'
+cmbad a_fresh_value_registered_and_turned_off_at_once 'if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  " w[1] " = call %BTree__String__Res @__nurl_fn.btree_new__String__Res()"; next } print'
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`
