@@ -108,6 +108,15 @@
   #pbar { height:8px; background:#0a0d12; border-radius:4px; overflow:hidden; margin:10px 0 4px; }
   #pbar div { height:100%; width:0; background:var(--accent); transition:width .4s; }
   #ptext { color:var(--muted); font-size:13px; }
+  #sysmodal { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:center; justify-content:center; z-index:30; }
+  #sysmodal.show { display:flex; }
+  #sysdlg { width:min(720px,94vw); max-height:86vh; display:flex; flex-direction:column; background:var(--panel); border:1px solid #2b3543; border-radius:12px; }
+  #sysdlg h2 { margin:0; padding:14px 16px; font-size:16px; border-bottom:1px solid var(--line); display:flex; }
+  #sysdlg h2 span { flex:1; }
+  #sysdlg .body2 { padding:14px 16px; display:flex; flex-direction:column; gap:10px; }
+  #systxt { width:100%; min-height:220px; resize:vertical; padding:10px 12px; border-radius:8px; border:1px solid #2b3543; background:#0f141b; color:var(--text); font:inherit; }
+  #sysdlg .hint { color:var(--muted); font-size:12px; }
+  #sysbtn.on { border-color:var(--accent); }
 </style>
 </head>
 <body>
@@ -120,6 +129,7 @@
     <div id="bar">
       <select id="modelsel" onchange="pickModel(this.value)" title="Model"></select>
       <button class="btn" onclick="openDl()" title="Download a GGUF model from Hugging Face">Download…</button>
+      <button class="btn" id="sysbtn" onclick="openSys()" title="Your own system prompt, for every chat in this browser">System prompt…</button>
       <div id="status"><span class="dot"></span><span id="stxt">connecting…</span></div>
       <button class="btn" id="logbtn" onclick="toggleLog()" title="Live log (L)">Log<span class="badge" id="logbadge" style="display:none"></span></button>
     </div>
@@ -152,6 +162,16 @@
           <div id="pbar"><div></div></div><div id="ptext"></div>
         </div>
         <div id="files" style="margin-top:12px"></div>
+      </div>
+    </div>
+  </div>
+  <div id="sysmodal" onclick="if (event.target === this) closeSys()">
+    <div id="sysdlg">
+      <h2><span>System prompt</span><button class="btn" onclick="closeSys()">Close</button></h2>
+      <div class="body2">
+        <textarea id="systxt" placeholder="e.g. You are a concise assistant. Answer in Finnish."></textarea>
+        <div class="hint">Yours alone: stored on the server for this browser, and sent as the system turn of every chat you start or continue — the next message of an open conversation already uses it. Empty = none.</div>
+        <div style="display:flex; gap:8px"><button class="btn primary" onclick="saveSys()">Save</button><button class="btn" onclick="g('systxt').value = ''; saveSys()">Clear</button></div>
       </div>
     </div>
   </div>
@@ -457,9 +477,17 @@
     g("toasts").appendChild(t);
     setTimeout(function () { t.style.opacity = "0"; setTimeout(function () { t.remove(); }, 500); }, err ? 8000 : 3500);
   }
+  function markSys(t) { g("sysbtn").classList.toggle("on", !!t); g("sysbtn").textContent = t ? "System prompt ●" : "System prompt…"; }
+  async function loadSys() { try { var s = await api("GET", "/web/settings"); g("systxt").value = s.system_prompt || ""; markSys(s.system_prompt); } catch (e) { toast("settings: " + e.message, true); } }
+  function openSys() { g("sysmodal").classList.add("show"); loadSys().then(function () { g("systxt").focus(); }); }
+  function closeSys() { g("sysmodal").classList.remove("show"); }
+  async function saveSys() {
+    try { var s = await api("POST", "/web/settings", { system_prompt: g("systxt").value }); markSys(s.system_prompt); toast(s.system_prompt ? "system prompt saved" : "system prompt cleared"); closeSys(); }
+    catch (e) { toast("could not save: " + e.message, true); }
+  }
   function saveOpts() { localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value); }
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") closeDl();
+    if (e.key === "Escape") { closeDl(); closeSys(); }
     if ((e.key === "l" || e.key === "L") && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT" && !e.ctrlKey && !e.metaKey) toggleLog();
   });
 
@@ -470,6 +498,7 @@
     if (localStorage.getItem("nl_maxtok")) g("maxtok").value = localStorage.getItem("nl_maxtok");
     try {
       await api("GET", "/web/session");
+      loadSys();
       await loadModels();
       await loadConvs();
       pollLog(); pollPull();

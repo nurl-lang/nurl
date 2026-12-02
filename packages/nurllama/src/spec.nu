@@ -26,6 +26,7 @@ $ `stdlib/std/rng.nu`
 $ `stdlib/ext/env.nu`
 $ `model.nu`
 $ `sample.nu`
+$ `lproc.nu`
 
 : Dec {
     Llm m
@@ -43,6 +44,9 @@ $ `sample.nu`
     i accepted
     i cut  // llm_draft_cut: the token ids a cut draft head covers
     i since_hi  // tokens handed out since the last one past `cut`
+    // the request's logits adjustments (src/lproc.nu): when on, every token
+    // is drawn on the host from its adjusted row — greedy too
+    LProc p
 }
 
 // The MTP block's head runs cut (the first `cut` ids) while the text has
@@ -74,10 +78,19 @@ $ `sample.nu`
     ? > kk ( llm_mtp_max ) { = kk ( llm_mtp_max ) } {}
     ? < kk 0 { = kk 0 } {}
     : i cut ( llm_draft_cut m )
-    ^ @ Dec { m rng temp topk topp kk pos -1 -1 ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET }
+    ^ @ Dec { m rng temp topk topp kk pos -1 -1 ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET ( lproc_off ) }
 }
 
-@ __dec_draw inout Dec d i row → i { ^ ( sample_row . d m . d rng . d temp . d topk . d topp row ) }
+// The request's logits adjustments, before the first dec_next.
+@ dec_set_proc inout Dec d LProc p → v { = . d p p }
+
+@ __dec_draw inout Dec d i row → i {
+    ? . . d p on { ^ ( lproc_draw . d p . d m . d rng . d temp . d topk . d topp row ) } {}
+    ^ ( sample_row . d m . d rng . d temp . d topk . d topp row )
+}
+
+// The device's argmax serves a greedy step unless the logits are adjusted.
+@ __dec_greedy Dec d → b { ^ & <= . d temp 0.0 ! . . d p on }
 
 @ dec_next inout Dec d → i {
     ? < . d qi ( vec_len [i] . d q ) {
@@ -108,7 +121,7 @@ $ `sample.nu`
         // (greedy: the argmax on the device — one id back, not a 248k-float
         // logits row for the host to scan)
         : ~ i t1 0
-        ? <= . d temp 0.0 {
+        ? ( __dec_greedy d ) {
             : ( Vec i ) one1 ( vec_new [i] )
             ( vec_push [i] one1 . d nxt )
             ( llm_eval_argmax m one1 0 1 . d pos )
@@ -134,7 +147,7 @@ $ `sample.nu`
         ( vec_push [i] seq ( llm_mtp_draft_c m prev 0 1 - + . d pos j 1 -1 ( __dec_cut d ) ) )
         = j + j 1
     }
-    : b greedy <= . d temp 0.0
+    : b greedy ( __dec_greedy d )
     ? greedy { ( llm_eval_argmax m seq 0 + kk 1 . d pos ) } { ( llm_eval_rows m seq 0 + kk 1 . d pos ) }
     // the main model's token at each position, while it agrees with the drafts
     : ~ i acc 0

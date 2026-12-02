@@ -93,8 +93,111 @@ ts_case "a </think> split across two tokens is held, then cut" '["R","Let me"]
 ["C","wer."]
 ["END",true,"Let me think","The answer.",false]' 1 "" "Let me" " think</th" "ink>The ans" "wer."
 ts_case "a reply that opens <think> itself, after whitespace" '["R","r1"]
-["C","\n\nA"]
-["END",true,"r1","\n\nA",false]' 0 "" "$NLc" "<thi" "nk>r1" "</think>${NLc}${NLc}A"
+["C","A"]
+["END",true,"r1","A",false]' 0 "" "$NLc" "<thi" "nk>r1" "</think>${NLc}${NLc}A"
+ts_case "the answer starts at its first visible byte past </think>" '["R","r"]
+["C","B"]
+["END",true,"r","B",false]' 1 "" "r</think>" "$NLc" "${NLc}B"
+ts_case "a plain reply's leading blank lines are not its answer" '["C","Hi"]
+["END",false,"","Hi",false]' 0 "" "$NLc$NLc" "Hi"
+
+# OpenAI tools (src/chat.nu): the tool list, an assistant turn's calls and
+# the tool results, rendered as Qwen3.5/3.8's own template renders them
+# (byte for byte against its Jinja; checked by hand with jinja2), and the
+# Hermes JSON form for every other template.
+TB="$WORK/tools_body.json"
+cat > "$TB" <<'JSON'
+{"messages":[{"role":"system","content":"S"},{"role":"user","content":"q"},
+ {"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"f","arguments":"{\"x\": 1, \"s\": \"a b\"}"}}]},
+ {"role":"tool","tool_call_id":"c1","content":"R1"},{"role":"tool","tool_call_id":"c2","content":"R2"}],
+ "tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"x":{"type":"integer"}}}}}]}
+JSON
+TX=$("$NL" chat-template chatml-xml "$TB")
+case "$TX" in
+*'<tools>
+{"type": "function", "function": {"name": "f", "parameters": {"type": "object", "properties": {"x": {"type": "integer"}}}}}
+</tools>'*'</IMPORTANT>
+
+S<|im_end|>
+<|im_start|>user
+q<|im_end|>
+<|im_start|>assistant
+<tool_call>
+<function=f>
+<parameter=x>
+1
+</parameter>
+<parameter=s>
+a b
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+R1
+</tool_response>
+<tool_response>
+R2
+</tool_response><|im_end|>
+<|im_start|>assistant') ok "tools: Qwen3.8's XML layout" ;;
+*) bad "tools: Qwen3.8's XML layout"; printf '%s\n' "$TX" ;;
+esac
+TJ=$("$NL" chat-template chatml "$TB")
+case "$TJ" in
+'<|im_start|>system
+S
+
+# Tools'*'<|im_start|>assistant
+<tool_call>
+{"name": "f", "arguments": {"x": 1, "s": "a b"}}
+</tool_call><|im_end|>'*) ok "tools: the Hermes JSON layout" ;;
+*) bad "tools: the Hermes JSON layout"; printf '%s\n' "$TJ" ;;
+esac
+TF=$(cat <<'JSON'
+{"messages":[{"role":"user","content":"q"}],"tool_choice":{"type":"function","function":{"name":"f"}},
+ "tools":[{"type":"function","function":{"name":"f"}},{"type":"function","function":{"name":"g"}}]}
+JSON
+)
+printf '%s' "$TF" > "$WORK/tf.json"
+TFO=$("$NL" chat-template chatml-xml "$WORK/tf.json")
+case "$TFO" in
+*'"name": "g"'*) bad "tools: a forced function is the only one offered" ;;
+*'You MUST call the function f.'*'<|im_start|>assistant
+<tool_call>
+<function=f>') ok "tools: a forced function is offered alone and begun" ;;
+*) bad "tools: a forced function"; printf '%s\n' "$TFO" ;;
+esac
+TT="$WORK/tools.json"
+printf '%s' '[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"s":{"type":"string"},"n":{"type":"number"}}}}}]' > "$TT"
+tp_case() {   # <label> <expected> <text>
+    local got; got=$("$NL" tool-parse "$TT" "$3")
+    [ "$got" = "$2" ] && ok "tool parse: $1" || { bad "tool parse: $1"; printf '    got:  %s\n    want: %s\n' "$got" "$2"; }
+}
+tp_case "XML: schema types, a string stays a string" '{"content":"Let me look.","calls":[["f","{\"s\":\"42\",\"n\":42}"]]}' "Let me look.
+
+<tool_call>
+<function=f>
+<parameter=s>
+42
+</parameter>
+<parameter=n>
+42
+</parameter>
+</function>
+</tool_call>"
+tp_case "two calls, JSON form, no content" '{"content":"","calls":[["f","{\"s\":\"x\"}"],["g","{}"]]}' '<tool_call>
+{"name": "f", "arguments": {"s": "x"}}
+</tool_call>
+<tool_call>
+{"name": "g", "arguments": {}}
+</tool_call>'
+tp_case "a block that is not a call stays text" '{"content":"a\n\n<tool_call>junk</tool_call>","calls":[]}' 'a <tool_call>junk</tool_call>'
+tp_case "a reply cut inside its call still parses" '{"content":"","calls":[["f","{\"s\":\"multi\\nline\"}"]]}' '<tool_call>
+<function=f>
+<parameter=s>
+multi
+line'
+tp_case "no call: all content" '{"content":"just text","calls":[]}' 'just text'
 ts_case "a plain reply is all answer" '["C","Hello"]
 ["C"," world"]
 ["END",false,"","Hello world",false]' 0 "" "Hello" " world"
