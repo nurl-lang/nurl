@@ -2334,8 +2334,10 @@ class FnCheck:
                 # (an argument that is no option, handed to an option
                 # parameter - wrapped in its `T` at the call: what is done to
                 # the payload is done to it, AGORA-877)
+                # (…not a result: its own `#T0` is its success payload, and a
+                # change there is no change to the whole value)
                 aty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
-                if aty is not None and aty[0] != "opt":
+                if aty is not None and aty[0] not in ("opt", "res"):
                     path = tuple(path)[1:]
             if k < len(ops) and ops[k][0] == "v" and not (k in copied and not path):
                 # (a parameter the callee gives a new value on some paths
@@ -5131,7 +5133,10 @@ class FnCheck:
                 sv = st.vals.get(rv[1][1])
                 sown = (sv is not None and sv.own == "P" and rv[1][1] in self.pidx
                         and self.fn.modes[self.pidx[rv[1][1]]] == "sink")
-                if sv is not None and not sown and (sv.own in ("L", "P") or (sv.own == "O" and sv.loans)):
+                # (…not the slot's own value given back to it, `= a a`:
+                # nothing is copied in, nothing changes hands)
+                selfv = rv[1][1] == vid and not rv[1][2]
+                if sv is not None and not sown and not selfv and (sv.own in ("L", "P") or (sv.own == "O" and sv.loans)):
                     self.err(ln, f"this gives an 'inout' slice parameter {self.vname(vid)} a slice it does not own, of elements that own values of their own")
             if (not path and v.kind == "temp" and v.ty in (None, ("v",)) and rv[0] == "use"
                     and rv[1][0] == "v" and not rv[1][2]):
@@ -5559,6 +5564,11 @@ class FnCheck:
                 # the block may still read it, so it is not moved out - its
                 # arm is a lend, copied, and this value has no copy: #186)
                 jav = st.vals.get(op[1])
+                # (any armed block, whether it reads the local or not: codegen
+                # moves no local out of a join handed back under a `;` block -
+                # the join is a lend, copied for the caller - so a value with
+                # no copy would be released twice;
+                # fall_off_join_selecting_a_local_under_a_defer)
                 if jav is not None and any(not a[1] and self.fn.vars[a[0]].kind == "local"
                                            and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
                                            for a in jav.alias):

@@ -20232,8 +20232,10 @@ unsafe @ eng_byte s w i k → i {
         // wrapped in its `T` at the call: what is done to the payload is
         // done to it, AGORA-877)
         ? & & & < ek n ( op_is_place ( wv_at ops ek ) ) != epath 0 == ( ep_first epath ) ( ee_pay g_etn_T 0 ) {
+            // (…not a result: its own `#T0` is its success payload, and a
+            // change there is no change to the whole value)
             : i aty ( eng_ty_of ( wv_at ops ek ) )
-            ? & != aty ET_NONE != ( et_kind aty ) EK_OPT { = epath ( ep_drop epath 1 ) } {}
+            ? & & != aty ET_NONE != ( et_kind aty ) EK_OPT != ( et_kind aty ) EK_RES { = epath ( ep_drop epath 1 ) } {}
         } {}
         ? & & < ek n ( op_is_place ( wv_at ops ek ) ) ! & ( sq_has copied ek ) == epath 0 {
             : i ok ( wv_at ops ek )
@@ -23431,7 +23433,10 @@ unsafe @ eng_byte s w i k → i {
                 : i sop ( eng_op ( ec + rv 1 ) )
                 : i sav ? ( op_is_place sop ) ( st_av st ( pl_var sop ) ) 0
                 : b sown & & == ( av_own sav ) OW_P >= ( fv_pidx ( pl_var sop ) ) 0 == ( fp_mode ( fv_pidx ( pl_var sop ) ) ) PM_SINK
-                ? & & != sav 0 ! sown | | == ( av_own sav ) OW_L == ( av_own sav ) OW_P & == ( av_own sav ) OW_O != ( av_loans sav ) 0 {
+                // (…not the slot's own value given back to it, `= a a`:
+                // nothing is copied in, nothing changes hands)
+                : b selfv & & ( op_is_place sop ) == ( pl_var sop ) vid == ( pl_path sop ) 0
+                ? & & & != sav 0 ! sown ! selfv | | == ( av_own sav ) OW_L == ( av_own sav ) OW_P & == ( av_own sav ) OW_O != ( av_loans sav ) 0 {
                     ( eng_err ln EG_NOCOPY ( nurl_str_cat3 `this gives an 'inout' slice parameter ` ( eng_vname vid ) ` a slice it does not own, of elements that own values of their own: the caller's slot would share them with their owner` ) )
                 } {}
             } {}
@@ -24006,6 +24011,10 @@ unsafe @ eng_byte s w i k → i {
     // twice: agora #186.)
     ? & & & & & & whole != 0 ( sq_len ( st_defers st ) ) ( fx_has ov FX_JOIN_TEMP ) != g_f_ret ET_NONE ( et_owning g_f_ret ) ! ( et_copyable g_f_ret ) != before 0 {
         : i bal ( av_alias before )
+        // (any armed block, whether it reads the local or not: codegen moves
+        // no local out of a join handed back under a `;` block - the join
+        // is a lend, copied for the caller - so a value with no copy would
+        // be released twice; fall_off_join_selecting_a_local_under_a_defer)
         : ~ b loc F
         : ~ i k 0
         ~ & ! loc < k ( sq_len bal ) {
@@ -32660,7 +32669,9 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
             // (the engine says a kept argument by where it is stored, the
             // walk by `keeps`: either is codegen's "handed over")
             // (`store`: the argument's value stored into another argument)
-            : b ec ? ( seq kind `store` ) ( s3_stores_value sm k ) & | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k ) ! ( sm_has sm SM_PUTBACK k )
+            // (a sink answer counts a parameter kept by hand, as
+            // __eng_answer_list's does; a consume answer does not)
+            : b ec ? ( seq kind `store` ) ( s3_stores_value sm k ) & | | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k ) & ( seq kind `sink` ) ( sm_has sm SM_HANDKEEPS k ) ! ( sm_has sm SM_PUTBACK k )
             ? != ec ( seq wv `1` ) {
                 = bad + bad 1
                 ? ( seq wv `1` ) { = wt + wt 1 } {}
@@ -32705,7 +32716,9 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
             // call ⇔ engine lent and mixed; walk owned ⇔ engine not lent)
             : b el & == res RES_LENT == mx 0
             : b ed & == res RES_LENT != mx 0
-            : b ok & == el ( seq wl `1` ) | ! ( seq wd `1` ) ed
+            // (both bits: an engine result that is the caller's own on some
+            // calls matches only a walk answer per call)
+            : b ok & == el ( seq wl `1` ) == ed ( seq wd `1` )
             ? ! ok {
                 = bad + bad 1
                 ( nurl_eprintln ( nurl_str_cat4 ( nurl_str_cat3 `s3 retown ` callee ` walk=` ) ( nurl_str_cat wl wd ) ( nurl_str_cat3 ` eng=` ( nurl_str_int res ) ( nurl_str_int mx ) ) `` ) )
@@ -128905,7 +128918,9 @@ unsafe @ main → i {
         // passed, as under --emit-core, and the program is still compiled -
         // mode B's verdict with today's walk, AGORA-877)
         ? ( seq a `--walk-rows-off` ) { = g_bck_rec_off 1 = ai + ai 1 continue } {}
-        ? ( seq a `--walk-raw-only` ) { = g_walk_raw_only 1 = ai + ai 1 continue } {}
+        // (…and the engine decides with it: the walk's checks in safe bodies
+        // run on its rows, and nothing else would check them)
+        ? ( seq a `--walk-raw-only` ) { = g_walk_raw_only 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-answers` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-only` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_walk_owns 0 = ai + ai 1 continue } {}
         ? ( seq a `--engine-trace2` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 2 = ai + ai 1 continue } {}

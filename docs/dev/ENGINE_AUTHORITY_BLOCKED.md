@@ -47,7 +47,7 @@ B is unsound as it stands. A function whose body crosses the raw boundary (raw m
 
 ## Status on 2026-12-01 (AGORA-877 / AGORA-869, branch claude/kind-hamilton-7fefhn)
 
-Every hole listed open above was closed in the walk between 2026-11-16 and 2026-12-01 (`tools/fuzz/holes/open/` holds no `t*.md`). What was left of the plan is the flip itself: the engine as the authority, which is now a speed, memory and one-analysis change, not a soundness one. Its gate is the engine's parity with the walk.
+Every hole listed open above was closed in the walk between 2026-11-16 and 2026-12-01 (`tools/fuzz/holes/open/` holds no `t*.md`). What was left of the plan is the flip itself: the engine as the authority. It is a speed, memory and one-analysis change, and a soundness one too: the engine must refuse everything the walk refuses that is unsafe. Its gate is the engine's parity with the walk, its soundness first (shapes it accepts that fault under ASan or race, AGORA-1122).
 
 **How parity is measured.** `nurlc --engine-only` is mode B's verdict with today's walk: the engine decides, the walk's ownership refusals are passed (as under `--emit-core`), and the program is still compiled, so a probe the engine accepts can be run under ASan. Over all 4,536 hole probes, with the walk silent (`--emit-core --engine-decides`):
 
