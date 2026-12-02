@@ -2652,9 +2652,13 @@ model's `F.M` keeps its output across a panic). Today it covers numbers,
 `Vec`s of numbers at the library's interface, `if`, loops with `break` and
 `continue`, early returns, calls, a function that calls itself (its model
 takes a depth, which its callers give as `2 ^ 64`), and the runtime's
-printers; 12 programs of `tools/ncore/certify/` and `examples/` are proved,
-`examples/collatz.nu`, `fizzbuzz.nu`, `gcd.nu`, `digits.nu` and
-`recursion.nu` among them, the others counted by reason. A certificate bundle states it with `nurl-cert certify
+printers, structs of numbers (a Lean structure `Ty.«Name»` with the
+source's fields) and options of them (`Option`, matched by `isSome`; an
+enum's payload read by a match that lends it, `F.VRhs.getl`/`getr`);
+`examples/collatz.nu`, `fizzbuzz.nu`, `gcd.nu`, `digits.nu`,
+`recursion.nu` and `points.nu` among the proved programs, the others
+counted by reason. Not yet: a string's value (A2 abstracts a string's
+bytes, AGORA-1117), a struct that holds a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
 `pv_cert`, the verified checker's verdict on `P` (`C.certOK2B`), so M.safe
 and M.leak hold of the very program the model runs. Each function besides

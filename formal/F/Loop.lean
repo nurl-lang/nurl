@@ -69,28 +69,28 @@ theorem eq_false_of_lt {a c : Nat} (h : a < c) : (a = c) = False := eq_false (Na
 theorem eq_false_of_gt {a c : Nat} (h : a < c) : (c = a) = False := eq_false (Nat.ne_of_gt h)
 
 /-- What one round of a model's loop ends in. -/
-inductive Step (σ : Type) where
+inductive Step (σ ρ : Type) where
   | yield (s : σ)   -- the round ended and the loop goes on
   | done (s : σ)    -- the loop is left: its test failed, or `break`
-  | ret (v : Nat)   -- the function returns from inside the loop
+  | ret (v : ρ)     -- the function returns from inside the loop (its result type `ρ`)
 
 /-- The state a loop left with (`d` for a `return`, which a model has
     already taken before it reads the state). -/
-def Step.st {σ : Type} (d : σ) : Step σ → σ
+def Step.st {σ ρ : Type} (d : σ) : Step σ ρ → σ
   | .yield s => s
   | .done s => s
   | .ret _ => d
 
 /-- A model's loop: `body`, round after round, at most `n` rounds (a run
     that ends within its fuel has fewer: `F.loop_agree`). -/
-def loopM {σ : Type} (body : σ → M (Step σ)) : Nat → σ → M (Step σ)
+def loopM {σ ρ : Type} (body : σ → M (Step σ ρ)) : Nat → σ → M (Step σ ρ)
   | 0, s => pure (.done s)
   | n + 1, s => do
     match ← body s with
     | .yield s' => loopM body n s'
     | r => pure r
 
-theorem loopM_succ {σ : Type} (body : σ → M (Step σ)) (n : Nat) (s : σ) (o : List Nat) :
+theorem loopM_succ {σ ρ : Type} (body : σ → M (Step σ ρ)) (n : Nat) (s : σ) (o : List Nat) :
     (loopM body (n + 1) s).run.run o =
       match (body s).run.run o with
       | (.ok (.yield s'), o') => (loopM body n s').run.run o'
@@ -234,8 +234,8 @@ theorem runO_mono (VP : VProg) : ∀ (k j : Nat) (m : Mem) (o : List Nat) (s : V
     `v` in the store `m`; a panic's store is one `R` relates to some state,
     so the scopes around the loop unwind from it as they would from any
     round's). A run out of fuel or stuck claims nothing. -/
-def IterRel {σ : Type} (R : Mem → σ → Prop) (Ret : Nat → Mem → Nat → Prop) :
-    Outcome × List Nat → Except Panic (Step σ) × List Nat → Prop
+def IterRel {σ ρ : Type} (R : Mem → σ → Prop) (Ret : Nat → Mem → ρ → Prop) :
+    Outcome × List Nat → Except Panic (Step σ ρ) × List Nat → Prop
   | (.ok m', o), (r, o') => o' = o ∧ match r with
     | .ok (.yield x) => R m' x
     | _ => False
@@ -251,8 +251,8 @@ def IterRel {σ : Type} (R : Mem → σ → Prop) (Ret : Nat → Mem → Nat →
 
 /-- The whole loop against `loopM`: it is left by a `break`, a `return` or
     a panic, on both sides alike. -/
-def LoopRel {σ : Type} (R : Mem → σ → Prop) (Ret : Nat → Mem → Nat → Prop) :
-    Outcome × List Nat → Except Panic (Step σ) × List Nat → Prop
+def LoopRel {σ ρ : Type} (R : Mem → σ → Prop) (Ret : Nat → Mem → ρ → Prop) :
+    Outcome × List Nat → Except Panic (Step σ ρ) × List Nat → Prop
   | (.exit m' 0, o), (r, o') => o' = o ∧ match r with
     | .ok (.done x) => R m' x
     | _ => False
@@ -267,8 +267,8 @@ def LoopRel {σ : Type} (R : Mem → σ → Prop) (Ret : Nat → Mem → Nat →
 /-- A round's agreement proved for enough fuel (`k + D`) holds for every
     fuel: with less, the run either runs out (no claim) or ends as it
     would with more (`runO_mono`). -/
-theorem iter_of_large {σ : Type} (VP : VProg) (s : VStmt) (body : σ → M (Step σ))
-    (R : Mem → σ → Prop) (Ret : Nat → Mem → Nat → Prop) (D : Nat)
+theorem iter_of_large {σ ρ : Type} (VP : VProg) (s : VStmt) (body : σ → M (Step σ ρ))
+    (R : Mem → σ → Prop) (Ret : Nat → Mem → ρ → Prop) (D : Nat)
     (h : ∀ k m o x, R m x → IterRel R Ret (runO VP (k + D) m o s) ((body x).run.run o)) :
     ∀ k m o x, R m x → IterRel R Ret (runO VP k m o s) ((body x).run.run o) := by
   intro k m o x hR
@@ -294,8 +294,8 @@ theorem runO_loop_ne_ok (VP : VProg) (s : VStmt) :
 /-- **A loop is its model's**: if every round of `s` agrees with `body`
     from any store and state `R` relates, the loop `.loop s` agrees with
     `loopM body n` from any such pair, for a run within `n` rounds' fuel. -/
-theorem loop_agree {σ : Type} (VP : VProg) (s : VStmt) (body : σ → M (Step σ))
-    (R : Mem → σ → Prop) (Ret : Nat → Mem → Nat → Prop)
+theorem loop_agree {σ ρ : Type} (VP : VProg) (s : VStmt) (body : σ → M (Step σ ρ))
+    (R : Mem → σ → Prop) (Ret : Nat → Mem → ρ → Prop)
     (hb : ∀ k m o x, R m x → IterRel R Ret (runO VP k m o s) ((body x).run.run o)) :
     ∀ k n m o x, k ≤ n → R m x →
       LoopRel R Ret (runO VP k m o (.loop s)) ((loopM body n x).run.run o) := by
@@ -337,8 +337,8 @@ theorem loop_agree {σ : Type} (VP : VProg) (s : VStmt) (body : σ → M (Step �
 
 /-- `LoopRel` of the loop's run, whatever it ended in: a normal end is
     impossible (`runO_loop_ne_ok`), so the relation holds outright. -/
-theorem loop_agree' {σ : Type} (VP : VProg) (s : VStmt) (body : σ → M (Step σ))
-    (R : Mem → σ → Prop) (Ret : Nat → Mem → Nat → Prop)
+theorem loop_agree' {σ ρ : Type} (VP : VProg) (s : VStmt) (body : σ → M (Step σ ρ))
+    (R : Mem → σ → Prop) (Ret : Nat → Mem → ρ → Prop)
     (hb : ∀ k m o x, R m x → IterRel R Ret (runO VP k m o s) ((body x).run.run o))
     (k n : Nat) (m : Mem) (o : List Nat) (x : σ) (hk : k ≤ n) (hR : R m x) :
     LoopRel R Ret (runO VP k m o (.loop s)) ((loopM body n x).run.run o) :=

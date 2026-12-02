@@ -435,6 +435,10 @@ $ `coreir.nu`
     // (AGORA-1009) the loop elements handed over by `withElem` around the
     // statement walked (__we_ok): each an owner of the loop's body
     ( Vec i ) we
+    // (AGORA-1022) the literal temporaries that only pad a value (an
+    // option's `none` payload, which no step reads): in the values mode
+    // each is a number of its own, `0`, which erases to the same `.any`
+    ( Vec i ) pads
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -1631,6 +1635,7 @@ $ `coreir.nu`
         : String pay ( __sl ( string_data ty ) 11 -1 )
         ? ( __eq w1 `F` ) {
             : i lt ( __lit_temp t )
+            ( vec_push [i] . t pads lt )
             ^ @ !String String { T ( __f2 `.inl % %` ( string_data ( __ns lt ) ) ( string_data pay ) ) }
         } {}
         : s op ( __rw m t r off 3 )
@@ -1823,7 +1828,12 @@ $ `coreir.nu`
                 } {}
             } {}
             : s w0 ? > no 0 ( __rw m t r off 2 ) ``
-            : String oty ( __vity ? ( __vref w0 ) ( __vtyd m p ( __pint_from w0 1 ) `` ) `` )
+            // (an operand's type: a variable's, or a field's through its
+            // struct, `v0/x`)
+            : ~ String oty ( __vity ? ( __vref w0 ) ( __vtyd m p ( __pint_from w0 1 ) `` ) `` )
+            ? & g_tl_vals >= ( nurl_str_find w0 `/` ) 0 {
+                ?? ( __vty_place m t w0 ) { T fty → { = oty ( __vity ( string_data fty ) ) } F _ → {} }
+            } {}
             ? & == no 2 & > ( string_len oty ) 0 > ( nurl_str_len ( __vbin vop ) ) 0 {
                 ? ! g_tl_vals {
                     = g_tl_chk | | ( __eq vop `div` ) ( __eq vop `rem` ) | ( __eq vop `shl` ) ( __eq vop `shr` )
@@ -4112,7 +4122,12 @@ $ `coreir.nu`
         }
         : ~ i q - ( vec_len [i] . t lits ) 1
         ~ >= q n0 {
-            = st ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns ( vec_at [i] . t lits q ) ) ) ( string_data st ) )
+            : i lv ( vec_at [i] . t lits q )
+            : String lq ( __ns lv )
+            : ~ b pad F
+            : ~ i pq 0
+            ~ < pq ( vec_len [i] . t pads ) { ? == ( vec_at [i] . t pads pq ) lv { = pad g_tl_vals } {} = pq + pq 1 }
+            = st ( __f2 ? pad `(.letv % (.expr (.k ⟨64, true⟩ 0)) %)` `(.letv % (.expr .any) %)` ( string_data lq ) ( string_data st ) )
             : ?i _o ( vec_pop [i] . t lits )
             = q - q 1
         }
@@ -4528,6 +4543,7 @@ $ `coreir.nu`
     = . t named ( vec_new [i] )
     = . t prms ( vec_new [i] )
     = . t lits ( vec_new [i] )
+    = . t pads ( vec_new [i] )
     // (a split's mapping a failed translation left behind is no next
     // function's)
     = . t ren_k ( vec_new [i] )
@@ -5895,7 +5911,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     : ~ TlSt t @ TlSt { ( vec_new [String] ) nfn ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
     : ~ String out ( string_from ? threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
     // Every function is translated, also after one that is not (AGORA-1015):

@@ -50,6 +50,7 @@ Each example is tagged for where it can run:
 | [`primes.nu`](primes.nu) | The primes below 60 by trial division against the primes found so far: a growing `Vec`, `break`. | playground |
 | [`gcd.nu`](gcd.nu) | Euclid's algorithm: gcd, lcm, and Euler's totient counted with them. Functions calling functions. | playground |
 | [`digits.nu`](digits.nu) | Numbers by their decimal digits: reversed, summed, and which are palindromes. | playground |
+| [`points.nu`](points.nu) | Points on a grid: a struct read by field, an option returned and matched, a search. | playground |
 | [`recursion.nu`](recursion.nu) | Functions that call themselves: factorial, a digit sum, powers by squaring, Euclid's step count. | playground |
 | [`calculator.nu`](calculator.nu) | Recursive-descent expression evaluator with an AST. Demonstrates enums, pattern match, Option, `\` try-propagate, heap allocation. | playground |
 | [`dict_coder.nu`](dict_coder.nu) | Tiny dictionary-based text compressor + decompressor. Demonstrates `Vec[String]`, byte-level I/O. | playground |

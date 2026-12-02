@@ -122,13 +122,97 @@ $ `tolean.nu`
     ^ @ !String String { F ( __fm_err `an operator the model does not have: ` op ) }
 }
 
+// The model's type of IR type `ty`, or `` for one the model does not have:
+// a number is `Nat`; a `Vec` of numbers `Array Nat`; an option `{ i1, T }`
+// is `Option` of T's; a struct `%Name` is the structure `Ty.«Name»`
+// (fmodel_gen writes it, and refuses one whose fields the model does not
+// have).
+@ __fm_mtyname s ty → String {
+    ? != 0 ( _ix_width ty ) { ^ ( string_from `Nat` ) } {}
+    : String t ( string_from ty )
+    : i n ( string_len t )
+    ? & ( string_starts_with t `{ i1, ` ) ( string_ends_with t ` }` ) {
+        : String inner ( string_substr t 6 - n 8 )
+        : String it ( __fm_mtyname ( string_data inner ) )
+        ? == 0 ( string_len it ) { ^ ( string_new ) } {}
+        : String r ( string_from `(Option ` ) ( string_push_str r ( string_data it ) ) ( string_push_str r `)` )
+        ^ r
+    } {}
+    ? ( string_starts_with t `%Vec__` ) {
+        : String el ( string_substr t 6 - n 6 )
+        ? != 0 ( _ix_width ( string_data el ) ) { ^ ( string_from `(Array Nat)` ) } {}
+        ^ ( string_new )
+    } {}
+    ? & ( string_starts_with t `%` ) == 0 ( string_contains t ` ` ) {
+        : String nm ( string_substr t 1 - n 1 )
+        : String r ( string_from `Ty.«` ) ( string_push_str r ( string_data nm ) ) ( string_push_str r `»` )
+        ^ r
+    } {}
+    ^ ( string_new )
+}
+
+// The field-type table of the IR's structs (FMCx.ftys).
+@ __fm_ftys CoreIR ir → String {
+    : String r ( string_new )
+    : ~ i k 0
+    ~ < k ( vec_len [CoreTy] . ir tys ) {
+        : CoreTy ct ( vec_at [CoreTy] . ir tys k )
+        : ~ i f 0
+        ~ < f ( vec_len [String] . ct fnames ) {
+            ( string_push_str r ( string_data . ct name ) ) ( string_push_str r `/` ) ( string_push_str r ( string_data ( vec_at [String] . ct fnames f ) ) )
+            ( string_push_str r `\t` ) ( string_push_str r ( string_data ( vec_at [String] . ct ftys f ) ) ) ( string_push_str r `\n` )
+            = f + f 1
+        }
+        = k + k 1
+    }
+    ^ r
+}
+
+// The IR type of place `w` (`vN`, or `vN/f/…` through its structs), or ``.
+@ __fm_placety CoreFn fn s w FMCx cx → String {
+    : String t ( string_from w )
+    : i sl ( nurl_str_find ( string_data t ) `/` )
+    : String base ? < sl 0 ( string_clone t ) ( string_substr t 0 sl )
+    : i p ( __fm_pos fn ( string_data base ) )
+    ? < p 0 { ^ ( string_new ) } {}
+    : ~ String ty ( string_from ( __fm_postype fn p ) )
+    ? < sl 0 { ^ ty } {}
+    : String path ( string_substr t + sl 1 - - ( string_len t ) sl 1 )
+    : ( Vec String ) fs ( string_split path `/` )
+    : ~ i q 0
+    ~ < q ( vec_len [String] fs ) {
+        : String key ( string_clone ty ) ( string_push_str key `/` ) ( string_push_str key ( string_data ( vec_at [String] fs q ) ) ) ( string_push_str key `\t` )
+        : i at ( nurl_str_find ( string_data . cx ftys ) ( string_data key ) )
+        ? | < at 0 & > at 0 != ( string_get . cx ftys - at 1 ) 10 { ^ ( string_new ) } {}
+        : i st + at ( string_len key )
+        : String rest ( string_substr . cx ftys st - ( string_len . cx ftys ) st )
+        : i nl ( nurl_str_find ( string_data rest ) `\n` )
+        = ty ( string_substr rest 0 ? < nl 0 ( string_len rest ) nl )
+        = q + q 1
+    }
+    ^ ty
+}
+
+// The model's term of place `w`: `vN`, or `vN.«f».«g»` for `vN/f/g`.
+@ __fm_place s w → String {
+    : String t ( string_from w )
+    : i sl ( nurl_str_find ( string_data t ) `/` )
+    ? < sl 0 { ^ t } {}
+    : String r ( string_substr t 0 sl )
+    : String path ( string_substr t + sl 1 - - ( string_len t ) sl 1 )
+    : ( Vec String ) fs ( string_split path `/` )
+    : ~ i q 0
+    ~ < q ( vec_len [String] fs ) { ( string_push_str r `.«` ) ( string_push_str r ( string_data ( vec_at [String] fs q ) ) ) ( string_push_str r `»` ) = q + q 1 }
+    ^ r
+}
+
 // The model's right-hand side of statement `k` from word `j`: `:= <term>`
 // or `← <term>`.
-@ __fm_mrhs CoreFn fn i k i j → !String String {
+@ __fm_mrhs CoreFn fn i k i j FMCx cx → !String String {
     : s kind ( _ix_w fn k j )
     ? != 0 ( nurl_str_eq kind `use` ) {
         : String v \ ( __fm_mv ( _ix_w fn k + j 1 ) )
-        : String r ( string_from `:= ` ) ( string_push_str r ( string_data v ) )
+        : String r ( string_from `:= ` ) ( string_push_str r ( string_data ( __fm_place ( string_data v ) ) ) )
         ^ @ !String String { T r }
     } {}
     ? != 0 ( nurl_str_eq kind `scalar` ) {
@@ -142,19 +226,20 @@ $ `tolean.nu`
             ^ @ !String String { T r }
         } {}
         : s w1 ( _ix_w fn k + j 2 )
-        : i p1 ( __fm_pos fn w1 )
-        ? < p1 0 { ^ @ !String String { F ( __fm_err `an operand that is no variable: ` w1 ) } } {}
-        : String ot \ ( __fm_ity ( __fm_postype fn p1 ) )
+        // (an operand is a variable, or a field read through its struct)
+        : String t1 ( __fm_placety fn w1 cx )
+        ? == 0 ( string_len t1 ) { ^ @ !String String { F ( __fm_err `an operand that is no variable: ` w1 ) } } {}
+        : String ot \ ( __fm_ity ( string_data t1 ) )
         ? == n 2 {
             : String r ( string_from `← F.op2 ` )
             ( string_push_str r ( __fm_bin op ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data ot ) )
-            ( string_push_str r ` ` ) ( string_push_str r w1 ) ( string_push_str r ` ` ) ( string_push_str r ( _ix_w fn k + j 3 ) )
+            ( string_push_str r ` ` ) ( string_push_str r ( string_data ( __fm_place w1 ) ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data ( __fm_place ( _ix_w fn k + j 3 ) ) ) )
             ^ @ !String String { T r }
         } {}
         : String uo \ ( __fm_un op ( core_vword fn k 1 ) )
         : String r ( string_from `← F.op1 ` )
         ( string_push_str r ( string_data uo ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data ot ) )
-        ( string_push_str r ` ` ) ( string_push_str r w1 )
+        ( string_push_str r ` ` ) ( string_push_str r ( string_data ( __fm_place w1 ) ) )
         ^ @ !String String { T r }
     } {}
     ^ @ !String String { F ( __fm_err `a right-hand side the model does not have: ` kind ) }
@@ -356,6 +441,10 @@ $ `tolean.nu`
     // the functions that call themselves, ` f g `: a model of one takes the
     // depth of its recursion first
     String recs
+    // each struct field's type, a line `%P/x\ti64` each
+    String ftys
+    // the model's type of the function's result (a `return` from a loop's round)
+    String rty
 }
 
 // Is `w` a variable operand, `v<digits>`?
@@ -390,7 +479,11 @@ $ `tolean.nu`
     ~ < k z {
         : ~ i j 0
         ~ < j ( core_nwords fn k ) {
-            : s w ( _ix_w fn k j )
+            // (a field read `vN/x` reads `vN`)
+            : s w0 ( _ix_w fn k j )
+            : i sl ( nurl_str_find w0 `/` )
+            : String wb ? < sl 0 ( string_from w0 ) ( string_substr ( string_from w0 ) 0 sl )
+            : s w ( string_data wb )
             ? ( __fm_isv w ) {
                 : String ds ( string_substr ( string_from w ) 1 - ( nurl_str_len w ) 1 )
                 ?? ( core_parse_int ( string_data ds ) ) {
@@ -453,10 +546,53 @@ $ `tolean.nu`
         ? > j 0 { ( string_push_str r ` × ` ) } {}
         : String w ( string_from `v` )
         ( string_push_int w ( vec_at [i] sv j ) )
-        ( string_push_str r ? ( __fm_isvecv fn ( string_data w ) ) `Array Nat` `Nat` )
+        : i p ( __fm_pos fn ( string_data w ) )
+        : String mt ? < p 0 ( string_new ) ( __fm_mtyname ( __fm_postype fn p ) )
+        ( string_push_str r ? == 0 ( string_len mt ) `Nat` ( string_data mt ) )
         = j + j 1
     }
     ^ r
+}
+
+// A struct or an option built (`let N agg …`), or an option's payload
+// read in its `T` arm (`let N payload vX T 0`): the binding's type and value.
+@ __fm_agg CoreFn fn i k FMCx cx → !String String {
+    : String dw ( string_from `v` ) ( string_push_str dw ( _ix_w fn k 1 ) )
+    : String dty ( __fm_placety fn ( string_data dw ) cx )
+    : String mt ( __fm_mtyname ( string_data dty ) )
+    ? == 0 ( string_len mt ) { ^ @ !String String { F ( __fm_err `a value of a type the model does not have: ` ( string_data dty ) ) } } {}
+    : String r ( string_from ` : ` ) ( string_push_str r ( string_data mt ) ) ( string_push_str r ` := ` )
+    ? ( _ix_is fn k 2 `payload` ) {
+        ? ! ( _ix_is fn k 4 `T` ) { ^ @ !String String { F ( string_from `a payload of an arm the model does not have` ) } } {}
+        ( string_push_str r ( string_data ( __fm_place ( _ix_w fn k 3 ) ) ) ) ( string_push_str r `.getD default` )
+        ^ @ !String String { T r }
+    } {}
+    : s tag ( _ix_w fn k 3 )
+    : i na ?? ( _ix_num ( _ix_w fn k 4 ) 0 ) { T x → x F _ → -1 }
+    ? ( string_starts_with dty `{ i1, ` ) {
+        ? & ( _ix_is fn k 3 `F` ) == na 0 { ( string_push_str r `none` ) ^ @ !String String { T r } } {}
+        ? & ( _ix_is fn k 3 `T` ) == na 1 {
+            : s a ( _ix_w fn k 5 )
+            ? ! ( __fm_isv a ) { ^ @ !String String { F ( __fm_err `an option of no variable: ` a ) } } {}
+            ( string_push_str r `some ` ) ( string_push_str r ( string_data ( __fm_place a ) ) )
+            ^ @ !String String { T r }
+        } {}
+        ^ @ !String String { F ( string_from `an option built the model does not read` ) }
+    } {}
+    ? & ( _ix_is fn k 3 `-` ) >= na 2 {
+        ( string_push_str r `⟨` )
+        : ~ i q 0
+        ~ < q na {
+            : s a ( _ix_w fn k + 5 q )
+            ? ! ( __fm_isv a ) { ^ @ !String String { F ( __fm_err `a struct field of no variable: ` a ) } } {}
+            ? > q 0 { ( string_push_str r `, ` ) } {}
+            ( string_push_str r ( string_data ( __fm_place a ) ) )
+            = q + q 1
+        }
+        ( string_push_str r `⟩` )
+        ^ @ !String String { T r }
+    } {}
+    ^ @ !String String { F ( __fm_err `a value the model does not build: ` tag ) }
 }
 
 @ __fm_model CoreFn fn IBlocks bl inout String out i a i z i n inout FMCx cx → !i String {
@@ -498,12 +634,15 @@ $ `tolean.nu`
             ? == vo 0 {
                 ? ( _ix_is fn k 2 `call` ) {
                     ( string_push_str out ` ← ` ) ( string_push_str out ( string_data ( __fm_mcall fn k 2 cx ) ) )
-                } {
-                    ? ( _ix_is fn k 2 `none` ) { ( string_push_str out ` : Nat := 0` ) } {
-                        : String rh \ ( __fm_mrhs fn k 2 )
-                        ( string_push_str out ` ` ) ( string_push_str out ( string_data rh ) )
-                    }
-                }
+                } { ? | ( _ix_is fn k 2 `agg` ) ( _ix_is fn k 2 `payload` ) {
+                        : String ag \ ( __fm_agg fn k cx )
+                        ( string_push_str out ( string_data ag ) )
+                    } {
+                        ? ( _ix_is fn k 2 `none` ) { ( string_push_str out ` : Nat := 0` ) } {
+                            : String rh \ ( __fm_mrhs fn k 2 cx )
+                            ( string_push_str out ` ` ) ( string_push_str out ( string_data rh ) )
+                        }
+                    } }
             } {}
             ( string_push_str out `\n` )
             = lines + lines 1
@@ -515,7 +654,7 @@ $ `tolean.nu`
             continue
         } {}
         ? != 0 ( nurl_str_eq w `assign` ) {
-            : String rh \ ( __fm_mrhs fn k 2 )
+            : String rh \ ( __fm_mrhs fn k 2 cx )
             ( __fm_ind out n ) ( string_push_str out ( _ix_w fn k 1 ) ) ( string_push_str out ` ` ) ( string_push_str out ( string_data rh ) ) ( string_push_str out `\n` )
             = lines + lines 1
             = k + k 1
@@ -543,6 +682,35 @@ $ `tolean.nu`
                 } {}
             }
             = k + k 1
+            continue
+        } {}
+        ? != 0 ( nurl_str_eq w `match` ) {
+            // (a match of an option: its arms `T` and `F`, each a block of
+            // its own; the model asks `isSome`)
+            : i e ( vec_at [i] . bl endof k )
+            : String ot ( __fm_placety fn ( _ix_w fn k 1 ) cx )
+            ? ! ( string_starts_with ot `{ i1, ` ) { ^ @ !i String { F ( string_from `a match of a value that is no option` ) } } {}
+            : ~ i at -1
+            : ~ i af -1
+            : ~ i q + k 1
+            ~ < q e {
+                ? ( _ix_is fn q 0 `arm` ) {
+                    ? ( _ix_is fn q 1 `T` ) { = at q } { ? ( _ix_is fn q 1 `F` ) { = af q } { ^ @ !i String { F ( string_from `a match arm the model does not have` ) } } }
+                } {}
+                : i qe ( vec_at [i] . bl endof q )
+                = q ? >= qe 0 + qe 1 + q 1
+            }
+            ? | < at 0 < af 0 { ^ @ !i String { F ( string_from `a match without both of an option's arms` ) } } {}
+            : i et ? > af at af e
+            : i ef ? > at af at e
+            ( __fm_ind out n ) ( string_push_str out `if ` ) ( string_push_str out ( string_data ( __fm_place ( _ix_w fn k 1 ) ) ) ) ( string_push_str out `.isSome then\n` )
+            : i l1 \ ( __fm_model fn bl out + at 1 et + n 2 cx )
+            ? == l1 0 { ( __fm_ind out + n 2 ) ( string_push_str out `pure ()\n` ) } {}
+            ( __fm_ind out n ) ( string_push_str out `else\n` )
+            : i l2 \ ( __fm_model fn bl out + af 1 ef + n 2 cx )
+            ? == l2 0 { ( __fm_ind out + n 2 ) ( string_push_str out `pure ()\n` ) } {}
+            = lines + lines 1
+            = k + e 1
             continue
         } {}
         ? != 0 ( nurl_str_eq w `if` ) {
@@ -576,7 +744,7 @@ $ `tolean.nu`
             ( string_push_int bd j ) ( string_push_str bd ` of ` ) ( string_push_str bd ( string_data . cx fname ) )
             ( string_push_str bd `: over its state; yield goes on, done leaves the loop, ret returns. -/\ndef ` )
             ( string_push_str bd ( string_data dname ) ) ( string_push_str bd ` (st : ` ) ( string_push_str bd ( string_data ty ) )
-            ( string_push_str bd `) : F.M (F.Step (` ) ( string_push_str bd ( string_data ty ) ) ( string_push_str bd `)) := do\n` )
+            ( string_push_str bd `) : F.M (F.Step (` ) ( string_push_str bd ( string_data ty ) ) ( string_push_str bd `) ` ) ( string_push_str bd ( string_data . cx rty ) ) ( string_push_str bd `) := do\n` )
             ? > ( vec_len [i] sv ) 0 {
                 ( string_push_str bd `  let ` ) ( string_push_str bd ( string_data st ) ) ( string_push_str bd ` := st\n` )
                 : ~ i q 0
@@ -653,9 +821,13 @@ $ `tolean.nu`
 @ __fm_fn CoreIR ir i fi s recs inout String model → !i String {
     : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
     : IBlocks bl ( _ix_blocks fn )
-    // (a function of no value returns 0 in the model; any other result must
-    // be a number)
-    ? == 0 ( nurl_str_eq ( string_data . fn ret ) `void` ) { : String _rt \ ( __fm_ity ( string_data . fn ret ) ) } {}
+    // (a function of no value returns 0 in the model; any other result is
+    // of a type the model has)
+    : ~ String rty ( string_from `Nat` )
+    ? == 0 ( nurl_str_eq ( string_data . fn ret ) `void` ) {
+        = rty ( __fm_mtyname ( string_data . fn ret ) )
+        ? == 0 ( string_len rty ) { ^ @ !i String { F ( __fm_err `a value of a type the model does not have: ` ( string_data . fn ret ) ) } } {}
+    } {}
     : ~ i pa 0
     : String sig ( string_new )
     : ~ i k 0
@@ -663,8 +835,9 @@ $ `tolean.nu`
         : CoreVar cv ( vec_at [CoreVar] . fn vars k )
         ? == . cv kind 0 {
             ? != 0 & . cv flags 6 { ^ @ !i String { F ( string_from `an inout or sink parameter` ) } } {}
-            : String pt \ ( __fm_ity ( string_data . cv ty ) )
-            ( string_push_str sig ` (v` ) ( string_push_int sig . cv id ) ( string_push_str sig ` : Nat)` )
+            : String pt ( __fm_mtyname ( string_data . cv ty ) )
+            ? == 0 ( string_len pt ) { ^ @ !i String { F ( __fm_err `a value of a type the model does not have: ` ( string_data . cv ty ) ) } } {}
+            ( string_push_str sig ` (v` ) ( string_push_int sig . cv id ) ( string_push_str sig ` : ` ) ( string_push_str sig ( string_data pt ) ) ( string_push_str sig `)` )
             = pa + pa 1
         } {}
         = k + k 1
@@ -678,9 +851,10 @@ $ `tolean.nu`
         ? == . cv kind 0 { ( string_push_str mbody `  let mut v` ) ( string_push_int mbody . cv id ) ( string_push_str mbody ` := v` ) ( string_push_int mbody . cv id ) ( string_push_str mbody `\n` ) } {}
         = k + k 1
     }
-    : ~ FMCx cx @ FMCx { ( string_new ) ( string_clone . fn name ) 0 ( string_new ) ( string_from recs ) }
+    : ~ FMCx cx @ FMCx { ( string_new ) ( string_clone . fn name ) 0 ( string_new ) ( string_from recs ) ( __fm_ftys ir ) ( string_clone rty ) }
     : i _l \ ( __fm_model fn bl mbody 0 ( _ix_nst fn ) 2 cx )
-    ( string_push_str mbody `  return 0\n` )
+    // (no path ends here: what Lean asks of a `do` block's last line)
+    ( string_push_str mbody ? != 0 ( nurl_str_eq ( string_data rty ) `Nat` ) `  return 0\n` `  return default\n` )
     : String key ( string_from ` ` ) ( string_push_str key ( string_data . fn name ) ) ( string_push_str key ` ` )
     : b rec ( string_contains ( string_from recs ) ( string_data key ) )
     // (a loop's round is a definition of its own, with no depth to recur
@@ -695,11 +869,12 @@ $ `tolean.nu`
     ? rec {
         // (its depth first: one level down at each call of itself; no run
         // that ends within its fuel reaches depth 0)
-        ( string_push_str model ` (d : Nat)` ) ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : F.M Nat :=\n  match d with\n  | 0 => pure 0\n  | d + 1 => do\n` )
+        ( string_push_str model ` (d : Nat)` ) ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : F.M ` ) ( string_push_str model ( string_data rty ) )
+        ( string_push_str model ` :=\n  match d with\n  | 0 => pure default\n  | d + 1 => do\n` )
         ( string_push_str model `    ` ) ( string_push_str model ( string_data ( string_replace mbody `\n` `\n    ` ) ) )
         ( string_push_str model `\n` )
     } {
-        ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : F.M Nat := do\n` )
+        ( string_push_str model ( string_data sig ) ) ( string_push_str model ` : F.M ` ) ( string_push_str model ( string_data rty ) ) ( string_push_str model ` := do\n` )
         ( string_push_str model ( string_data mbody ) ) ( string_push_str model `\n` )
     }
     ^ @ !i String { T 0 }
@@ -1103,6 +1278,7 @@ $ `tolean.nu`
         : CoreVar cv ( vec_at [CoreVar] . fn vars k )
         ? == . cv kind 0 {
             : i pw ( _ix_width ( string_data . cv ty ) )
+            ? == pw 0 { ^ @ !String String { F ( string_from `a parameter that is not a number` ) } } {}
             ( string_push_str binders ` (a` ) ( string_push_int binders pa ) ( string_push_str binders ` : Nat)` )
             ( string_push_str hyps ` (h` ) ( string_push_int hyps pa ) ( string_push_str hyps ` : a` ) ( string_push_int hyps pa )
             ( string_push_str hyps ` < 2 ^ ` ) ( string_push_int hyps pw ) ( string_push_str hyps `)` )
@@ -1332,7 +1508,7 @@ $ `tolean.nu`
 // `Rhs` and `Stmt` less F's `VRhs` and `VStmt`, formal/A2/Syntax.lean,
 // formal/F): a program whose term holds one has no model of F's.
 @ __fm_unrun s w → b {
-    : ( Slice u ) t ( slice_of_str `borrow view sat remove getl getr pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take slit free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give` )
+    : ( Slice u ) t ( slice_of_str `borrow view sat remove pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take slit free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give` )
     : ( Slice u ) x ( slice_of_str w )
     : i n ( slice_len [u] t )
     : i nx ( slice_len [u] x )
@@ -1482,6 +1658,9 @@ $ `tolean.nu`
     ( string_push_str out `set_option maxRecDepth 100000\n\n/-! Generated by nurl-cert fmodel (AGORA-1022): the model of each function, and the kernel's\n    check that the run of VP - the program whose erasure is the certificate's P - is it. -/\n\n` )
     ? eqs { ( string_push_str out ( string_data ( __fm_split ) ) ) } {}
     ( string_push_str out `namespace Prog\n\n` )
+    // (the structs the reached functions hold, each before its users)
+    : String sdefs \ ( __fm_structs ir reach )
+    ( string_push_str out ( string_data sdefs ) )
     ( string_push_str out ( string_data model ) )
     : String rt \ ( __fm_ity ( string_data . ( vec_at [CoreFn] . ir fns mi ) ret ) )
     ( string_push_str out `/-- **The model is the program's**: the run of main by F.run (whose runs are A2's,\n    F.run_agree; F.runO_fst) ends as Model.main says, with what it printed. -/\ntheorem model_main_eq :\n    F.retO (F.runO VP ` )
@@ -1528,6 +1707,69 @@ $ `tolean.nu`
         }
     }
     ( string_push_str out `end Prog\n` )
+    ^ @ !String String { T out }
+}
+
+// The structure of each struct type the reached functions' bindings hold
+// (through options and other structs too), each after those of its fields:
+// `structure Ty.«P» where «x» : Nat …`, its fields the source's, in order.
+@ __fm_structs CoreIR ir ( Vec b ) reach → !String String {
+    : ( Vec String ) todo ( vec_new [String] )
+    : ~ i k 0
+    ~ < k ( vec_len [CoreFn] . ir fns ) {
+        ? ( vec_at [b] reach k ) {
+            : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+            : ~ i q 0
+            ~ < q ( vec_len [CoreVar] . fn vars ) { ( vec_push [String] todo ( string_clone . ( vec_at [CoreVar] . fn vars q ) ty ) ) = q + q 1 }
+            ( vec_push [String] todo ( string_clone . fn ret ) )
+        } {}
+        = k + k 1
+    }
+    : String out ( string_new )
+    : ~ String seen ( string_from ` ` )
+    = k 0
+    ~ < k ( vec_len [String] todo ) {
+        : String r \ ( __fm_struct1 ir ( string_data ( vec_at [String] todo k ) ) seen 0 )
+        ( string_push_str out ( string_data r ) )
+        = k + k 1
+    }
+    ^ @ !String String { T out }
+}
+
+// The structures type `ty` needs that `seen` lacks (` %P %Q `), written.
+@ __fm_struct1 CoreIR ir s ty inout String seen i depth → !String String {
+    : String t ( string_from ty )
+    : i n ( string_len t )
+    ? > depth 16 { ^ @ !String String { F ( __fm_err `a struct nested too deep: ` ty ) } } {}
+    ? & ( string_starts_with t `{ i1, ` ) ( string_ends_with t ` }` ) {
+        : String inner ( string_substr t 6 - n 8 )
+        ^ ( __fm_struct1 ir ( string_data inner ) seen + depth 1 )
+    } {}
+    ? | ! ( string_starts_with t `%` ) | ( string_starts_with t `%Vec__` ) ( string_contains t ` ` ) { ^ @ !String String { T ( string_new ) } } {}
+    : String key ( string_from ` ` ) ( string_push_str key ty ) ( string_push_str key ` ` )
+    ? ( string_contains seen ( string_data key ) ) { ^ @ !String String { T ( string_new ) } } {}
+    : i ti ( core_ty_index ir ty )
+    ? < ti 0 { ^ @ !String String { T ( string_new ) } } {}
+    : CoreTy ct ( vec_at [CoreTy] . ir tys ti )
+    // (a type the model has no struct of is refused where it is used)
+    ? | > ( vec_len [String] . ct vnames ) 0 == 0 ( vec_len [String] . ct fnames ) { ^ @ !String String { T ( string_new ) } } {}
+    ( string_push_str seen ( string_data key ) ) ( string_push_str seen ` ` )
+    : String out ( string_new )
+    : String body ( string_new )
+    : ~ i f 0
+    ~ < f ( vec_len [String] . ct fnames ) {
+        : s fty ( string_data ( vec_at [String] . ct ftys f ) )
+        : String sub \ ( __fm_struct1 ir fty seen + depth 1 )
+        ( string_push_str out ( string_data sub ) )
+        : String mt ( __fm_mtyname fty )
+        // (a field is a number, an option or a struct of them: a struct that
+        // holds an owner, a `Vec`, is not a value the value layer copies)
+        ? | == 0 ( string_len mt ) ( string_contains mt `Array` ) { ^ @ !String String { F ( __fm_err `a struct field of a type the model does not have: ` fty ) } } {}
+        ( string_push_str body `  «` ) ( string_push_str body ( string_data ( vec_at [String] . ct fnames f ) ) ) ( string_push_str body `» : ` ) ( string_push_str body ( string_data mt ) ) ( string_push_str body `\n` )
+        = f + f 1
+    }
+    ( string_push_str out `/-- The struct ` ) ( string_push_str out ( string_data ( string_substr t 1 - n 1 ) ) ) ( string_push_str out ` of the source. -/\nstructure ` ) ( string_push_str out ( string_data ( __fm_mtyname ty ) ) )
+    ( string_push_str out ` where\n` ) ( string_push_str out ( string_data body ) ) ( string_push_str out `  deriving Inhabited\n\n` )
     ^ @ !String String { T out }
 }
 

@@ -141,6 +141,8 @@ inductive VRhs where
   | inr (a : Ty) (y : Var)      -- its second (`some y`)
   | takel (y : Var)             -- a match by value on the first variant: the other panics
   | taker (y : Var)
+  | getl (y : Var)              -- a match that lends the first variant's payload: the other panics
+  | getr (y : Var)
   | new (t : Ty)                -- `vec_new [t]`
   | at (y : Var) (i : VExpr)    -- `vec_at y i`: bounds-checked
   | pop (y : Var)               -- `vec_pop y`: the last element moves out; an empty `Vec` panics
@@ -156,6 +158,8 @@ def VRhs.erase : VRhs → Rhs
   | .inr a y => .inr a y
   | .takel y => .takel y
   | .taker y => .taker y
+  | .getl y => .getl y
+  | .getr y => .getr y
   | .new t => .new t
   | .at y i => .at y i.erase
   | .pop y => .pop y
@@ -237,6 +241,14 @@ def VRhs.eval (m : Mem) : VRhs → Option RVal
   | .taker y => match flatAt m y with
     | some (true, .inr v) => some (.ok v (Val.owns v) (m.set y ⟨true, none⟩))
     | some (true, .inl _) => some (.panic .variant)
+    | _ => none
+  | .getl y => match flatAt m y with
+    | some (_, .inl v) => some (.ok v false m)
+    | some (_, .inr _) => some (.panic .variant)
+    | _ => none
+  | .getr y => match flatAt m y with
+    | some (_, .inr v) => some (.ok v false m)
+    | some (_, .inl _) => some (.panic .variant)
     | _ => none
   | .new t => some (.ok (.node t m.nid (m.nid + 1) []) true
       { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 })
@@ -353,6 +365,26 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
       exact ⟨.taker hy', Val.simple_of_flat hf, rfl⟩
     · cases h
     · cases h
+  | getl y =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i o' v1 hy; cases h
+      obtain ⟨hy', hf⟩ := flatAt_sound hy
+      simp only [Val.flat] at hf
+      have := EvalR.getl (m := m) hy'
+      rw [Val.flat_lend hf] at this
+      exact ⟨this, Val.simple_of_flat hf, rfl⟩
+    · cases h
+    · cases h
+  | getr y =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i o' v1 hy; cases h
+      obtain ⟨hy', hf⟩ := flatAt_sound hy
+      simp only [Val.flat] at hf
+      have := EvalR.getr (m := m) hy'
+      rw [Val.flat_lend hf] at this
+      exact ⟨this, Val.simple_of_flat hf, rfl⟩
+    · cases h
+    · cases h
   | new t =>
     simp only [VRhs.eval, Option.some.injEq, RVal.ok.injEq] at h
     obtain ⟨rfl, rfl, rfl⟩ := h
@@ -425,6 +457,18 @@ theorem VRhs.eval_panic {m : Mem} {r : VRhs} {p : Panic} (h : r.eval m = some (.
     · cases h
     · rename_i v1 hy; exact .takerP (flatAt_sound hy).1
     · cases h
+  | getl y =>
+    right
+    simp only [VRhs.eval] at h; split at h
+    · cases h
+    · rename_i o' v1 hy; exact .getlP (flatAt_sound hy).1
+    · cases h
+  | getr y =>
+    right
+    simp only [VRhs.eval] at h; split at h
+    · cases h
+    · rename_i o' v1 hy; exact .getrP (flatAt_sound hy).1
+    · cases h
   | var y => simp only [VRhs.eval] at h; split at h <;> (try split at h) <;> cases h
   | pair y z => simp only [VRhs.eval] at h; split at h <;> (try split at h) <;> cases h
   | fst y => simp only [VRhs.eval] at h; split at h <;> cases h
@@ -475,6 +519,8 @@ def VRhs.rename (ρ : Var → Var) : VRhs → VRhs
   | .inr a y => .inr a (ρ y)
   | .takel y => .takel (ρ y)
   | .taker y => .taker (ρ y)
+  | .getl y => .getl (ρ y)
+  | .getr y => .getr (ρ y)
   | .new t => .new t
   | .at y i => .at (ρ y) (i.rename ρ)
   | .pop y => .pop (ρ y)

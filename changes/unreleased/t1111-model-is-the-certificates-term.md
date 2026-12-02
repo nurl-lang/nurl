@@ -4,6 +4,8 @@
 
 - **An equation for every argument: loops, calls and recursion** (AGORA-1022). `nurl-cert fmodel` writes, for each function besides `main` whose parameters and result are numbers, `model_<f>_eq`: a run from a store of its arguments that ends within `2 ^ 63` steps ends as its model says (`F.EndsAs`). It rests on a body lemma `«f.body»` at any base (`F.FnRel`, `F.Frame`, new `formal/F/Call.lean`). A loop steps by `F.loop_agree` (new `formal/F/Loop.lean`), a call by its callee's body lemma, and a function that calls itself by induction on the fuel. Its model takes a depth (`Model.f (d : Nat)`, at `2 ^ 64` from its callers). examples/gcd.nu, digits.nu, collatz.nu, fizzbuzz.nu and the new recursion.nu have their equations proved; `tools/ncore/fmodel.sh` checks each.
 
+- **F.model for structs and options** (AGORA-1022). A struct of numbers is a Lean structure `Ty.«Name»` with the source's fields. An option is an `Option`, matched by `isSome`. A loop's round may return any result type (`F.Step σ ρ`). The value layer reads a lent enum payload (`F.VRhs.getl`/`getr`, sound against A2's `EvalR`), and the values mode reads a field operand's type through its struct. An option's `none` padding is a 0 that erases to `.any`. `examples/points.nu` is new.
+
 ### Fixed
 
 - **The values mode gives a `void` join a value** (AGORA-1111). The join slot of an `if` with no result (`? == n 3 { continue } {}`) was `.expr .any`, which the value layer cannot evaluate, so a model with such a branch was refused by the kernel. It is now an `i64` 0, which erases to the same `.any`.
