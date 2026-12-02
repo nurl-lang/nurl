@@ -4,7 +4,14 @@ EXIT 0
 OUTPUT
 timeout exit=137 timed_out=T out=<start
 >
-returned before the background sleep=T
+timeout returned in time=T
+the background job survived=F
+closed outputs exit=137 timed_out=T out=<>
+closed outputs returned in time=T
+unread input exit=137 timed_out=T out=<>
+unread input returned in time=T
+fed in full=T
+output before input: out=3000000 timed_out=F
 in time exit=0 timed_out=F out=<quick>
 stdin exit=0 timed_out=F out=<fed to the child>
 cwd exit=0 timed_out=F out=<marker.txt

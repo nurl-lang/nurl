@@ -40,6 +40,8 @@
 //                                                  → ! Json McpStdioErr
 //   ( mcp_stdio_prompts_list   McpStdioClient c )  → ! ( Vec Json ) McpStdioErr
 //   ( mcp_stdio_resources_list McpStdioClient c )  → ! ( Vec Json ) McpStdioErr
+//                                    the *_list calls answer McpStdioRpc when
+//                                    the server's reply is a JSON-RPC error
 //
 //   ( mcp_stdio_response_is_error      Json r ) → b
 //   ( mcp_stdio_response_error_code    Json r ) → i
@@ -86,6 +88,7 @@ $ `stdlib/core/vec.nu`
     McpStdioEof  // child closed its stdout (server crash / clean exit)
     McpStdioJson  // server replied with non-JSON / malformed JSON
     McpStdioProtocol  // missing jsonrpc/id/result/error envelope fields
+    McpStdioRpc  // the server answered with a JSON-RPC error (a *_list call)
     McpStdioOther
 }
 
@@ -97,6 +100,7 @@ $ `stdlib/core/vec.nu`
         McpStdioEof → `McpStdioEof`
         McpStdioJson → `McpStdioJson`
         McpStdioProtocol → `McpStdioProtocol`
+        McpStdioRpc → `McpStdioRpc`
         McpStdioOther → `McpStdioOther`
     }
 }
@@ -354,6 +358,7 @@ $ `stdlib/core/vec.nu`
     : !Json McpStdioErr r ( mcp_stdio_call c `tools/list` @ ?Json { F } 0 )
     ?? r {
         T resp → {
+            ? ( mcp_stdio_response_is_error resp ) { ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioRpc } } } {}
             : ( Vec Json ) tools ( __mcp_stdio_extract_array resp `tools` )
             ^ @ !( Vec Json ) McpStdioErr { T tools }
         }
@@ -365,6 +370,7 @@ $ `stdlib/core/vec.nu`
     : !Json McpStdioErr r ( mcp_stdio_call c `prompts/list` @ ?Json { F } 0 )
     ?? r {
         T resp → {
+            ? ( mcp_stdio_response_is_error resp ) { ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioRpc } } } {}
             : ( Vec Json ) ps ( __mcp_stdio_extract_array resp `prompts` )
             ^ @ !( Vec Json ) McpStdioErr { T ps }
         }
@@ -376,6 +382,7 @@ $ `stdlib/core/vec.nu`
     : !Json McpStdioErr r ( mcp_stdio_call c `resources/list` @ ?Json { F } 0 )
     ?? r {
         T resp → {
+            ? ( mcp_stdio_response_is_error resp ) { ^ @ !( Vec Json ) McpStdioErr { F @ McpStdioErr { McpStdioRpc } } } {}
             : ( Vec Json ) rs ( __mcp_stdio_extract_array resp `resources` )
             ^ @ !( Vec Json ) McpStdioErr { T rs }
         }

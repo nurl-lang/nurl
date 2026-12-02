@@ -181,38 +181,27 @@ $ `config.nu`
     ^ T
 }
 
-// Write the wizard's settings into `file`, keeping its other keys.
+// Write the wizard's settings into `file`, keeping its other keys. A
+// file that is there but cannot be read as JSON is left alone.
 @ wizard_save Config c s file → v {
     ? == ( nurl_str_len file ) 0 {
         ( nurl_eprint `ncode: this system names no config directory: the settings hold for this session only\n` )
         ^
     } {}
-    : ~ Json j ( json_obj_new )
-    ? ( file_exists file ) {
-        ?? ( read_file file ) {
-            T text → { ?? ( json_parse ( string_data text ) ) { T old → { ? ( json_is_obj old ) { = j old } {} } F _ → {} } }
-            F _ → {}
+    ?? ( config_user_load file ) {
+        T j → {
+            ( json_obj_set j `base_url` ( json_str_lit ( string_data . c base_url ) ) )
+            ( json_obj_set j `api_key_env` ( json_str_lit ( string_data . c key_env ) ) )
+            ( json_obj_set j `model` ( json_str_lit ( string_data . c model ) ) )
+            ( json_obj_set j `auto_yes` ( json_bool . c auto_yes ) )
+            ( json_obj_set j `show_thinking` ( json_bool . c show_thinking ) )
+            ( json_obj_set j `command_timeout_ms` ( json_int . c cmd_timeout_ms ) )
+            ? ( config_user_store file j ) {
+                ( nurl_print `\nSaved to ` )
+                ( nurl_print file )
+                ( nurl_print `\n\n` )
+            } { ( nurl_eprint `ncode: the settings hold for this session only\n` ) }
         }
-    } {}
-    ( json_obj_set j `base_url` ( json_str_lit ( string_data . c base_url ) ) )
-    ( json_obj_set j `api_key_env` ( json_str_lit ( string_data . c key_env ) ) )
-    ( json_obj_set j `model` ( json_str_lit ( string_data . c model ) ) )
-    ( json_obj_set j `auto_yes` ( json_bool . c auto_yes ) )
-    ( json_obj_set j `show_thinking` ( json_bool . c show_thinking ) )
-    ( json_obj_set j `command_timeout_ms` ( json_int . c cmd_timeout_ms ) )
-    : !v IoErr _d ( dir_create_all ( string_data ( path_dirname file ) ) )
-    : String text ( json_pretty j )
-    ( string_push_str text `\n` )
-    ?? ( write_file file ( string_data text ) ) {
-        T _ → {
-            ( nurl_print `\nSaved to ` )
-            ( nurl_print file )
-            ( nurl_print `\n\n` )
-        }
-        F _ → {
-            ( nurl_eprint `ncode: cannot write ` )
-            ( nurl_eprint file )
-            ( nurl_eprint `: the settings hold for this session only\n` )
-        }
+        F → { ( nurl_eprint `ncode: the settings hold for this session only\n` ) }
     }
 }

@@ -28,7 +28,7 @@ $ `deps/openai/src/openai.nu`
 | Call | Gives |
 |---|---|
 | `( openai_new s base_url s api_key )` | `OpenAI` — `base_url` is the API root (`…/v1`); an empty key sends no `Authorization` |
-| `( openai_with_timeout OpenAI c i ms )` | the client with another timeout (default 10 min: the whole request, or for a stream each wait for the next piece) |
+| `( openai_with_timeout OpenAI c i ms )` | the client with another timeout: the longest wait for the server's next bytes — the start of the reply, or a stream's next piece (default 10 min). It does not limit the whole request, which goes on while the server keeps sending. |
 | `( openai_with_retries OpenAI c i n )` | the client sending a request that failed for a passing reason up to `n` more times (default 2, 0 = never): no connection, or the server's 408, 429 or 5xx. The waits double from half a second. A timeout is not tried again. |
 | `( openai_request s model ( Vec Json ) messages ( Vec Json ) tools )` | a request body; set any other field on it with `json_obj_set` (`max_tokens`, `temperature`, `tool_choice`, …) |
 | `( openai_chat OpenAI c Json req )` | `! Json OpenAIErr` — the reply |
@@ -75,7 +75,7 @@ $ `deps/openai/src/openai.nu`
 }
 ? ( openai_stream_failed st ) { ( nurl_print ( openai_stream_error st ) ) } {}
 : Json r ( openai_stream_reply st )               // the whole reply, assembled
-( nurl_print ( openai_content r ) )
+( nurl_print ( openai_finish_reason r ) )          // stop, length, tool_calls, …
 ```
 
 `openai_stream_thought` is the piece's reasoning. `openai_stream_reply`

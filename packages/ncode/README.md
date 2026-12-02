@@ -15,7 +15,7 @@ nurlpkg install ncode            # → ~/.nurl/bin/ncode
 
 ncode                            # the first time it asks what to use (see Setup), then talks with you
 ncode -p "the tests in tests/ fail since the last commit; find out why and fix it"
-git diff | ncode -p "review this change"          # the task can come on stdin too
+git diff | ncode -p "review this change"          # piped input goes with the task
 ```
 
 ## Setup
@@ -84,7 +84,7 @@ flags. The user's file is `~/.config/ncode/config.json` on Linux and macOS
 | `list_dir` | a directory's entries; subdirectories end with `/` |
 | `find_files` | paths matching a glob — `*`, `?`, `[a-z]`, `**` for any depth |
 | `search` | lines matching a regular expression, under a file or directory (skips `.git` and other dot-directories, `node_modules`, `target`, `deps`, `__pycache__`, binary files) |
-| `run_command` | a command line in the system shell — `/bin/sh` on Linux and macOS, `cmd.exe` on Windows — in a directory of its choosing, killed with everything it started when it outlives its timeout (default 2 minutes) |
+| `run_command` | a command line in the system shell — `/bin/sh` on Linux and macOS, `cmd.exe` on Windows — in a directory of its choosing, killed with what it started (its process group on Linux and macOS, its job on Windows) when it outlives its timeout (default 2 minutes) |
 
 Before `write_file`, `edit_file` or `run_command` acts, ncode shows what it is
 about to do and asks. `--yes` (`-y`), or `"auto_yes": true` in a config
@@ -115,6 +115,21 @@ A server is a program ncode starts and talks to over stdin and stdout (the
 stdio transport). One that does not start or answer is reported and left out.
 `--no-mcp` starts none. Not yet supported: HTTP servers (`"url"`) and an
 `"env"` of the server's own.
+
+A tool's name for the model is at most 64 characters, as the API allows. A
+name that would be longer, or that two servers would share (server `a` with
+tool `b__c`, server `a__b` with tool `c`), is cut and numbered (`…_2`);
+`/tools` lists the names in use.
+
+**A project's own servers start only once you approve them.** The servers in
+the project's `.mcp.json` or `.ncode.json` are commands a repository brings
+with it, so ncode shows each one and asks: yes for this session, always for
+this project, or no. "Always" is kept in your config file under
+`approved_mcp`, per project directory and with the exact command: if the
+command changes, ncode asks again. Without a terminal to ask on, a project
+server that is not approved does not start. Servers in your own config file,
+and in a file you name with `--config` or `--mcp-config`, are yours and start
+without asking.
 
 ## Interactive commands
 
@@ -162,4 +177,4 @@ unreachable server.
 - the [`openai`](../openai) package: the OpenAI-compatible client
 - `stdlib/ext/mcp_stdio.nu`: MCP over stdio
 - `stdlib/std/process.nu`: `process_run_shell_ex` (working directory and a
-  timeout that kills the whole process tree)
+  timeout that kills the process group, or the job on Windows)

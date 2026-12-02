@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
-#  tests/agent_test.sh — ncode end to end against a scripted
+#  tests/agent_test.sh — ncode's tools on their edge cases
+#  (tests/tools_test.nu), then ncode end to end against a scripted
 #  OpenAI-compatible server (tests/mock_server.nu): the streamed
 #  tool calls are assembled and run (write, shell, edit, read,
 #  search, an unknown tool), each result goes back to the model as
@@ -25,6 +26,11 @@ elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_ST
 else NURL="nurl"; fi
 
 WORK="$(mktemp -d -t ncode-test.XXXXXX)"
+# the scenarios see nothing of the user's own setup: no config file, no
+# NCODE_* overrides (a user's "auto_yes" would let the refused writes run)
+mkdir -p "$WORK/xdg"
+export XDG_CONFIG_HOME="$WORK/xdg" APPDATA="$WORK/xdg"
+unset NCODE_BASE_URL NCODE_MODEL NCODE_API_KEY_ENV NCODE_API_KEY
 SRV=""
 cleanup() { [ -n "$SRV" ] && kill "$SRV" 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $WORK" || rm -rf "$WORK"; }
 trap cleanup EXIT
@@ -76,10 +82,19 @@ check_run() {
     [ "$(wc -l <"$WORK/requests.log")" = 4 ] || fail "$name: $(wc -l <"$WORK/requests.log") requests, want 4"
 }
 
+echo "     the built-in tools on their edge cases (tests/tools_test.nu)"
+$NURL tests/tools_test.nu "$WORK/tools_test" >/dev/null 2>"$WORK/tt.err" || { echo "FAIL: build tools_test"; tail -12 "$WORK/tt.err"; exit 1; }
+mkdir -p "$WORK/tt" && (cd "$WORK/tt" && "$WORK/tools_test" >"$WORK/tt.out" 2>&1) || fail "tools: $(grep FAIL "$WORK/tt.out")"
+
 echo "[2/8] streamed replies"
 start_mock
 run_ncode stream --yes
 check_run stream
+# input piped beside -p goes with it: `git diff | ncode -p "review this"`
+start_mock
+mkdir -p "$WORK/piped"
+(cd "$WORK/piped" && echo "PIPED-CONTEXT" | NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --no-mcp -p "make out/a.txt" >"$WORK/piped.out" 2>&1)
+grep -q '"role":"user","content":"make out/a.txt\\n\\nPIPED-CONTEXT"' "$WORK/requests.log" || fail "piped: the model did not get both the prompt and stdin: $(head -c 600 "$WORK/requests.log" | grep -o '"role":"user"[^}]*')"
 
 echo "[3/8] the server fails the first request (503): it is sent again"
 start_mock --flaky
@@ -105,7 +120,14 @@ echo "[6/8] a tool of an MCP server"
 start_mock --mcp
 mkdir -p "$WORK/mcp"
 printf '{"mcpServers": {"echo": {"command": "%s"}}}' "$WORK/mcp_echo" >"$WORK/mcp/.mcp.json"
-(cd "$WORK/mcp" && NO_COLOR=1 NCODE_API_KEY_ENV= "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock -p "ping the echo server" </dev/null >"$WORK/mcp.out" 2>&1)
+# the project's own .mcp.json, never approved, with no terminal to ask on:
+# its server does not start
+(cd "$WORK/mcp" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock -p "ping the echo server" </dev/null >"$WORK/mcp_unapproved.out" 2>&1)
+grep -q "MCP server 'echo' from this project's config not started" "$WORK/mcp_unapproved.out" || fail "mcp: an unapproved project server was not refused: $(cat "$WORK/mcp_unapproved.out")"
+grep -qF "mcp__echo__echo(" "$WORK/mcp_unapproved.out" && grep -qF "echo: ping" "$WORK/mcp_unapproved.out" && fail "mcp: an unapproved project server ran"
+# the same file named with --mcp-config is the user's choice
+start_mock --mcp
+(cd "$WORK/mcp" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --mcp-config .mcp.json -p "ping the echo server" </dev/null >"$WORK/mcp.out" 2>&1)
 echo $? >"$WORK/mcp.rc"
 [ "$(cat "$WORK/mcp.rc")" = 0 ] || fail "mcp: exit $(cat "$WORK/mcp.rc")"
 grep -qF "● mcp__echo__echo(" "$WORK/mcp.out" || fail "mcp: transcript lacks the MCP call: $(cat "$WORK/mcp.out")"

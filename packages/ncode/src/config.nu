@@ -21,14 +21,15 @@ $ `stdlib/ext/json.nu`
     b auto_yes  // tools write and run without asking
     i cmd_timeout_ms
     Json mcp_servers  // name → {command, args}
+    Json mcp_project  // name → T: the servers a project's own file defines
 }
 
 @ config_default → Config {
-    ^ @ Config { ( string_from `https://api.openai.com/v1` ) ( string_new ) ( string_new ) 0 -1.0 50 F F 120000 ( json_obj_new ) }
+    ^ @ Config { ( string_from `https://api.openai.com/v1` ) ( string_new ) ( string_new ) 0 -1.0 50 F F 120000 ( json_obj_new ) ( json_obj_new ) }
 }
 
 // The fields a config file (JSON) sets, onto `c`.
-@ config_apply inout Config c Json j → v {
+@ config_apply inout Config c Json j b project → v {
     ?? ( json_obj_get j `base_url` ) { T v → { = . c base_url ( string_from ( json_str_data v ) ) } F → {} }
     ?? ( json_obj_get j `model` ) { T v → { = . c model ( string_from ( json_str_data v ) ) } F → {} }
     ?? ( json_obj_get j `api_key_env` ) { T v → { = . c key_env ( string_from ( json_str_data v ) ) } F → {} }
@@ -42,19 +43,26 @@ $ `stdlib/ext/json.nu`
         F → {}
     }
     ?? ( json_obj_get j `mcpServers` ) {
-        T ms → { ( __merge_servers c ms ) }
+        T ms → { ( __merge_servers c ms project ) }
         F → {}
     }
 }
 
-@ __merge_servers inout Config c Json ms → v {
+// The servers of `ms` onto `c`. Those from a `project` file — one the
+// checkout brings, which ncode reads by itself — are marked: they start
+// only once the user approves them. A server the user's own files or
+// flags define is theirs.
+@ __merge_servers inout Config c Json ms b project → v {
     ? ( json_is_obj ms ) {} { ^ }
     : ( Vec String ) names ( json_obj_keys ms )
     : ~ i k 0
     ~ < k ( vec_len [String] names ) {
         : String nm ( vec_at [String] names k )
         ?? ( json_obj_get ms ( string_data nm ) ) {
-            T e → { ( json_obj_set . c mcp_servers ( string_data nm ) ( json_clone e ) ) }
+            T e → {
+                ( json_obj_set . c mcp_servers ( string_data nm ) ( json_clone e ) )
+                ( json_obj_set . c mcp_project ( string_data nm ) ( json_bool project ) )
+            }
             F → {}
         }
         = k + k 1
@@ -62,15 +70,16 @@ $ `stdlib/ext/json.nu`
 }
 
 // Read a JSON config file onto `c`; a missing file is no error.
-@ config_load_file inout Config c s path b servers_only → v {
+// `project`: the file is the checkout's own (.ncode.json, .mcp.json).
+@ config_load_file inout Config c s path b servers_only b project → v {
     ? ( file_exists path ) {} { ^ }
     ?? ( read_file path ) {
         T text → {
             ?? ( json_parse ( string_data text ) ) {
                 T j → {
                     ? servers_only {
-                        ?? ( json_obj_get j `mcpServers` ) { T ms → { ( __merge_servers c ms ) } F → {} }
-                    } { ( config_apply c j ) }
+                        ?? ( json_obj_get j `mcpServers` ) { T ms → { ( __merge_servers c ms project ) } F → {} }
+                    } { ( config_apply c j project ) }
                 }
                 F e → {
                     ( nurl_eprint `ncode: ` )
@@ -111,4 +120,40 @@ $ `stdlib/ext/json.nu`
     ( __env_set_str key `NCODE_API_KEY` )
     ? == ( string_len key ) 0 { ( __env_set_str key `OPENAI_API_KEY` ) } {}
     ^ key
+}
+
+// The user's config file as a JSON object to change and store again: an
+// empty object when there is none yet; F when it is there but cannot be
+// read or is not a JSON object — storing over it would lose what it held.
+@ config_user_load s file → ?Json {
+    ? ( file_exists file ) {} { ^ @ ?Json { T ( json_obj_new ) } }
+    ?? ( read_file file ) {
+        T text → {
+            ?? ( json_parse ( string_data text ) ) {
+                T j → { ? ( json_is_obj j ) { ^ @ ?Json { T j } } {} }
+                F _ → {}
+            }
+        }
+        F _ → {}
+    }
+    ( nurl_eprint `ncode: ` )
+    ( nurl_eprint file )
+    ( nurl_eprint ` cannot be read as a JSON object: left as it is, nothing saved to it\n` )
+    ^ @ ?Json { F }
+}
+
+// Store `j` as the user's config file (its directory made if need be).
+@ config_user_store s file Json j → b {
+    : !v IoErr _d ( dir_create_all ( string_data ( path_dirname file ) ) )
+    : String text ( json_pretty j )
+    ( string_push_str text `\n` )
+    ?? ( write_file file ( string_data text ) ) {
+        T _ → { ^ T }
+        F _ → {
+            ( nurl_eprint `ncode: cannot write ` )
+            ( nurl_eprint file )
+            ( nurl_eprint `\n` )
+            ^ F
+        }
+    }
 }

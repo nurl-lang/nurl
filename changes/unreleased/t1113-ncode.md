@@ -3,9 +3,11 @@
 - **`process_run_ex` and `process_run_shell_ex`: a working directory and a
   timeout for a child process** (AGORA-1113). `( process_run_ex cmd args
   stdin cwd timeout_ms )` starts the child in `cwd` (`` = this process's
-  own), and once it outlives `timeout_ms` (0 = no limit) kills it together
-  with every process it started — on POSIX the child leads a process group
-  that is killed as one, on Windows it runs in a job object — and returns
+  own), and once it outlives `timeout_ms` (0 = no limit) — input still
+  being fed or output long closed — kills it together with what it
+  started: on POSIX the child leads a process group that is killed as one
+  (a process that leaves the group, as a daemon does with setsid, is not
+  in it), on Windows it runs in a job object, which holds them all — and returns
   what it had written, with `( output_timed_out o )` true and exit code
   137 (128 + SIGKILL) on both.
   `process_run_shell_ex` is the shell form (`/bin/sh -c`, or cmd.exe on
@@ -30,3 +32,17 @@
   `initialize`, as the lifecycle requires. A server that refuses requests
   until it has seen it — the Python SDK's does — answered every later call
   with an error.
+- **`mcp_stdio_tools_list`, `_prompts_list` and `_resources_list` report a
+  JSON-RPC error** (AGORA-1113) as the new `McpStdioRpc`, instead of an
+  empty list: a server that failed the call looked like one with nothing
+  to offer. A `??` over `McpStdioErr` that names every variant adds an arm
+  for `McpStdioRpc` (none in the repository did).
+- **`env_temp_dir` and `env_config_dir` keep a trailing backslash on
+  POSIX** (AGORA-1113): it is an ordinary file-name character there, and
+  only `/` is trimmed; on Windows both separators still are.
+- **`process_run` no longer hangs on a large stdin** (AGORA-1113). The
+  input was written whole before the output was read, so a child that
+  wrote more than a pipe holds before it had read all of
+  its input waited on the parent while the parent waited on it. The input
+  is now fed from the same loop that drains the output (POSIX), or from a
+  thread of its own (Windows).

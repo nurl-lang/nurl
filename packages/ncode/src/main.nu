@@ -22,6 +22,7 @@ $ `tools.nu`
 $ `mcp.nu`
 $ `config.nu`
 $ `wizard.nu`
+$ `trust.nu`
 
 @ VERSION → s { ^ `0.1.0` }
 
@@ -400,11 +401,12 @@ $ `wizard.nu`
     // file and .mcp.json, NCODE_* variables, then the flags
     : ~ Config cfg ( config_default )
     : String ufile ( config_user_file )
-    ? > ( string_len ufile ) 0 { ( config_load_file cfg ( string_data ufile ) F ) } {}
-    ( config_load_file cfg `.ncode.json` F )
-    ( config_load_file cfg `.mcp.json` T )
-    ?? ( args_value p `config` ) { T f → { ( config_load_file cfg ( string_data f ) F ) } F → {} }
-    ?? ( args_value p `mcp-config` ) { T f → { ( config_load_file cfg ( string_data f ) T ) } F → {} }
+    ? > ( string_len ufile ) 0 { ( config_load_file cfg ( string_data ufile ) F F ) } {}
+    ( config_load_file cfg `.ncode.json` F T )
+    ( config_load_file cfg `.mcp.json` T T )
+    // the files the user names are theirs
+    ?? ( args_value p `config` ) { T f → { ( config_load_file cfg ( string_data f ) F F ) } F → {} }
+    ?? ( args_value p `mcp-config` ) { T f → { ( config_load_file cfg ( string_data f ) T F ) } F → {} }
     ( __env_set_str . cfg base_url `NCODE_BASE_URL` )
     ( __env_set_str . cfg model `NCODE_MODEL` )
     ( __env_set_str . cfg key_env `NCODE_API_KEY_ENV` )
@@ -480,14 +482,26 @@ $ `wizard.nu`
         ( string_push_str task ( string_data ( vec_at [String] pos k ) ) )
         = k + k 1
     }
+    // stdin that is not a terminal is the task, or what the task is
+    // about: `git diff | ncode -p "review this change"`
     : b stdin_tty ( term_is_tty 0 )
-    ? & == ( string_len task ) 0 ! stdin_tty {
-        ?? ( read_stdin ) { T t → { = task ( string_trim t ) } F _ → {} }
+    ? stdin_tty {} {
+        ?? ( read_stdin ) {
+            T t → {
+                : String piped ( string_trim t )
+                ? > ( string_len piped ) 0 {
+                    ? > ( string_len task ) 0 { ( string_push_str task `\n\n` ) } {}
+                    ( string_push_str task ( string_data piped ) )
+                } {}
+            }
+            F _ → {}
+        }
     } {}
     : b one_shot > ( string_len task ) 0
 
     // a tool can ask the user when stdin is the terminal
     : ToolCtx ctx @ ToolCtx { | ( args_present p `yes` ) . cfg auto_yes stdin_tty . cfg cmd_timeout_ms }
+    ( trust_project_servers cfg ( string_data ufile ) & stdin_tty ( term_is_tty 1 ) )
     : McpHub hub ( mcp_hub_start . cfg mcp_servers )
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )

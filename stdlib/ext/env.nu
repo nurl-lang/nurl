@@ -197,11 +197,13 @@ $ `stdlib/core/posix.nu`  // posix_const + nurl_errno_get
     ^ ( string_from `C:/Windows` )
 }
 
-// `p` without its trailing `/` or `\` separators; a root (`/`, `C:\`)
-// keeps its own.
+// `p` without its trailing separators — `/`, and on Windows `\` too: on
+// POSIX a backslash is an ordinary character of a file name — a root
+// (`/`, `C:\`) keeping its own.
 @ __env_dir_trim String p → String {
+    : b win == ( posix_const `PATH_LIST_SEPARATOR` ) 59
     : ~ i n ( string_len p )
-    ~ & > n 1 | == ( string_get p - n 1 ) 47 == ( string_get p - n 1 ) 92 {
+    ~ & > n 1 | == ( string_get p - n 1 ) 47 & win == ( string_get p - n 1 ) 92 {
         ? & == n 3 == ( string_get p 1 ) 58 { ^ ( string_substr p 0 n ) } {}
         = n - n 1
     }

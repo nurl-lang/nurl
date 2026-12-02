@@ -161,6 +161,13 @@ $ `deps/openai/src/openai.nu`
 
 // ── Arguments ───────────────────────────────────────────────────────
 
+// T when the arguments give `k` as a string — "" included: a missing
+// key and an empty string are different requests.
+@ arg_has_str Json a s k → b {
+    ?? ( json_obj_get a k ) { T v → { ^ ( json_is_str v ) } F → {} }
+    ^ F
+}
+
 @ arg_str Json a s k → s {
     ?? ( json_obj_get a k ) { T v → { ^ ( json_str_data v ) } F → {} }
     ^ ``
@@ -267,6 +274,7 @@ $ `deps/openai/src/openai.nu`
     : s path ( arg_str a `path` )
     : s content ( arg_str a `content` )
     ? == ( nurl_str_len path ) 0 { ^ ( tool_fail `write_file needs a path` ) } {}
+    ? ( arg_has_str a `content` ) {} { ^ ( tool_fail `write_file needs the content (an empty string for an empty file)` ) }
     : String what ( string_from `write_file ` )
     ( string_push_str what path )
     ( string_push_str what ` (` )
@@ -286,16 +294,19 @@ $ `deps/openai/src/openai.nu`
 
 @ tool_edit_file ToolCtx ctx Json a → ToolOut {
     : s path ( arg_str a `path` )
-    : s old ( arg_str a `old_string` )
-    : s new ( arg_str a `new_string` )
     : b all ( arg_bool a `replace_all` )
     ? == ( nurl_str_len path ) 0 { ^ ( tool_fail `edit_file needs a path` ) } {}
-    ? == ( nurl_str_len old ) 0 { ^ ( tool_fail `edit_file needs the old_string to replace (to write a whole file, use write_file)` ) } {}
+    ? == ( nurl_str_len ( arg_str a `old_string` ) ) 0 { ^ ( tool_fail `edit_file needs the old_string to replace (to write a whole file, use write_file)` ) } {}
+    ? ( arg_has_str a `new_string` ) {} { ^ ( tool_fail `edit_file needs the new_string (an empty string to delete the old_string)` ) }
     : String text ?? ( read_file path ) {
         T t → t
         F e → { ^ ( tool_fail2 `cannot read the file: ` ( io_err_msg e ) ) }
     }
-    : i count ( string_count text old )
+    // read_file shows a CRLF file's lines without their CR: text copied
+    // from it into old_string / new_string gets the file's line ends back
+    : String old ( __as_file_eol text ( arg_str a `old_string` ) )
+    : String new ( __as_file_eol text ( arg_str a `new_string` ) )
+    : i count ( string_count text ( string_data old ) )
     ? == count 0 { ^ ( tool_fail `old_string is not in the file: read the file again and copy the text exactly, whitespace included` ) } {}
     ? & > count 1 ! all {
         : String m ( string_from `old_string occurs ` )
@@ -306,11 +317,19 @@ $ `deps/openai/src/openai.nu`
     : String what ( string_from `edit_file ` )
     ( string_push_str what path )
     ( string_push_str what `\n- ` )
-    ( string_push_str what old )
+    ( string_push_str what ( arg_str a `old_string` ) )
     ( string_push_str what `\n+ ` )
-    ( string_push_str what new )
+    ( string_push_str what ( arg_str a `new_string` ) )
     ? ( approve ctx ( string_data what ) ) {} { ^ ( __denied ) }
-    : String result ( string_replace text old new )
+    // the file as it is now: an editor may have changed it while the
+    // approval waited, and the edit must not undo that
+    ?? ( read_file path ) {
+        T now → {
+            ? ( string_eq now text ) {} { ^ ( tool_fail `the file changed while the edit waited for approval: read it again` ) }
+        }
+        F e → { ^ ( tool_fail2 `cannot read the file: ` ( io_err_msg e ) ) }
+    }
+    : String result ( string_replace text ( string_data old ) ( string_data new ) )
     ?? ( write_file path ( string_data result ) ) {
         T _ → {
             : String m ( string_from `edited ` )
@@ -322,6 +341,16 @@ $ `deps/openai/src/openai.nu`
         }
         F e → { ^ ( tool_fail2 `cannot write the file: ` ( io_err_msg e ) ) }
     }
+}
+
+// `t` with the line ends of `file`: LF as CRLF when the file's lines end
+// in CRLF (and `t` has no CR of its own), else as it is.
+@ __as_file_eol String file s t → String {
+    : String ts ( string_from t )
+    ? & ( string_contains file `\r\n` ) ! ( string_contains ts `\r` ) {
+        ^ ( string_replace ts `\n` `\r\n` )
+    } {}
+    ^ ts
 }
 
 // ── list_dir / find_files ───────────────────────────────────────────
@@ -470,7 +499,14 @@ $ `deps/openai/src/openai.nu`
         F _ → { ^ ( tool_fail `the pattern is not a regular expression this search understands (. * + ? | () [] ^ $ \d \w \s and escapes)` ) }
     }
     : ~ SearchState st @ SearchState { ( string_with_cap 256 ) 0 0 }
-    ? ( __is_dir ( string_data root ) ) { ( __search_tree re ( string_data root ) ( string_data glob ) st 0 ) } { ( __search_file re ( string_data root ) st ) }
+    ? ( __is_dir ( string_data root ) ) { ( __search_tree re ( string_data root ) ( string_data glob ) st 0 ) } {
+        // a file named as the root that cannot be read is an error, not a
+        // search that found nothing
+        ?? ( read_file ( string_data root ) ) {
+            T _ → { ( __search_file re ( string_data root ) st ) }
+            F e → { ^ ( tool_fail2 `cannot search there: ` ( io_err_msg e ) ) }
+        }
+    }
     ? == . st hits 0 {
         : String m ( string_from `no matches (in ` )
         ( string_push_int m . st files )

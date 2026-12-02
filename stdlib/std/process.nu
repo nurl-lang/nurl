@@ -19,8 +19,8 @@
 //                                                  → ! Output ProcessErr
 //   ( process_run_shell_ex s sh_cmd s stdin_str s cwd i timeout_ms )
 //                                                  → ! Output ProcessErr
-//       …in `cwd` (`` = inherit), killed with everything it started
-//       once it outlives `timeout_ms` (0 = no limit)
+//       …in `cwd` (`` = inherit), killed with what it started (see
+//       process_run_ex) once it outlives `timeout_ms` (0 = no limit)
 //
 //   ( output_exit_code Output o )                  → i
 //   ( output_stdout    Output o )                  → s    BORROWED view
@@ -431,41 +431,35 @@ raw : __CProcResult { i res }
     // Ignore SIGPIPE locally so an early-exiting child doesn't crash
     // the parent on the stdin write.
     : *u old_pipe ( signal ( posix_const `SIGPIPE` ) # *u ( posix_const `SIG_IGN` ) )
+    // stdin is fed from the same poll loop that drains stdout and stderr,
+    // never by a blocking write before it: a child that does not read its
+    // input, or writes more output than a pipe holds before it reads,
+    // would otherwise hold the parent in that write — past the deadline,
+    // or for ever.
     : i stdin_len ( nurl_str_len stdin_str )
+    : ~ i in_off 0
+    : ~ i in_open 0
     ? > stdin_len 0 {
-        : ~ i off 0
-        ~ < off stdin_len {
-            : s slice # s + # i # *u stdin_str off
-            : i wr ( write sin_wfd # *u slice - stdin_len off )
-            ? > wr 0 {
-                = off + off wr
-            } {
-                ? < wr 0 {
-                    : i e ( nurl_errno_get )
-                    ? == e ( posix_const `EINTR` ) {} { = off stdin_len }
-                } { = off stdin_len }
-            }
-        }
-    } {}
-    ( close sin_wfd )
-    ( signal ( posix_const `SIGPIPE` ) old_pipe )
+        ( __set_nonblock sin_wfd )
+        = in_open 1
+    } { ( close sin_wfd ) }
 
-    // Drain stdout + stderr in a poll loop until both report EOF.
     : ( Vec u ) outb ( vec_with_cap [u] 256 )
     : ( Vec u ) errb ( vec_with_cap [u] 256 )
-    // A 4 KiB read buffer and two pollfd entries, in one Vec.
-    : ( Vec u ) iov ( vec_zeroed [u] 4112 )
+    // A 4 KiB read buffer and three pollfd entries, in one Vec.
+    : ( Vec u ) iov ( vec_zeroed [u] 4120 )
     : s pollfds # s + # i ( vec_data [u] iov ) 4096
     : ~ i out_open 1
     : ~ i err_open 1
     : ~ i io_err 0
     : i pollin ( posix_const `POLLIN` )
+    : i pollout ( posix_const `POLLOUT` )
     // The deadline, and once it has passed and the group was killed, a
     // short grace for the pipes to close: a process that left the group
     // can hold them open, and the run does not wait for it.
     : ~ i deadline_ns ? > timeout_ms 0 + ( monotonic_ns ) * timeout_ms 1000000 0
     : ~ b timed_out F
-    ~ || == out_open 1 == err_open 1 {
+    ~ || || == out_open 1 == err_open 1 == in_open 1 {
         : ~ i wait_ms -1
         ? > deadline_ns 0 {
             : i left_ns - deadline_ns ( monotonic_ns )
@@ -479,13 +473,15 @@ raw : __CProcResult { i res }
                     ( kill - 0 pid ( posix_const `SIGKILL` ) )
                     = deadline_ns + ( monotonic_ns ) 200000000
                 }
+                // the input stops with the run
+                ? == in_open 1 { ( close sin_wfd ) = in_open 0 } {}
                 = wait_ms 0
             } {
                 // poll takes an int: wake at least every ~12 days
                 = wait_ms ( __min_i + / left_ns 1000000 1 1000000000 )
             }
         } {}
-        ? || == out_open 1 == err_open 1 {
+        ? || || == out_open 1 == err_open 1 == in_open 1 {
             : ~ i n 0
             ? == out_open 1 {
                 ( posix_pollfd_set # *u pollfds * n 8 sout_rfd pollin )
@@ -495,6 +491,10 @@ raw : __CProcResult { i res }
                 ( posix_pollfd_set # *u pollfds * n 8 serr_rfd pollin )
                 = n + n 1
             } {}
+            ? == in_open 1 {
+                ( posix_pollfd_set # *u pollfds * n 8 sin_wfd pollout )
+                = n + n 1
+            } {}
             : i pr ( poll # *u pollfds n wait_ms )
             ? < pr 0 {
                 : i pe ( nurl_errno_get )
@@ -502,6 +502,7 @@ raw : __CProcResult { i res }
                     = io_err 1
                     = out_open 0
                     = err_open 0
+                    ? == in_open 1 { ( close sin_wfd ) = in_open 0 } {}
                 }
             } {
                 : ~ i k 0
@@ -510,17 +511,31 @@ raw : __CProcResult { i res }
                     : i rev ( posix_pollfd_revents # *u pollfds off )
                     ? != rev 0 {
                         : i fd ( __le32_read # *u pollfds off )
-                        : i drain_rc ? == fd sout_rfd ( __pb_drain_fd fd outb iov ) ( __pb_drain_fd fd errb iov )
-                        : i hup_or_err & rev | ( posix_const `POLLHUP` ) ( posix_const `POLLERR` )
-                        ? || == drain_rc -1 != hup_or_err 0 {
-                            ? == fd sout_rfd { = out_open 0 } { = err_open 0 }
-                        } {}
+                        ? & == in_open 1 == fd sin_wfd {
+                            // as much of the input as the pipe takes now; the
+                            // rest when poll says it has room again
+                            : s slice # s + # i # *u stdin_str in_off
+                            : i wr ( write sin_wfd # *u slice - stdin_len in_off )
+                            ? > wr 0 { = in_off + in_off wr } {
+                                : i we ( nurl_errno_get )
+                                // a child that closed its stdin (EPIPE) has all it wanted
+                                ? | == we ( posix_const `EINTR` ) == we ( posix_const `EAGAIN` ) {} { = in_off stdin_len }
+                            }
+                            ? >= in_off stdin_len { ( close sin_wfd ) = in_open 0 } {}
+                        } {
+                            : i drain_rc ? == fd sout_rfd ( __pb_drain_fd fd outb iov ) ( __pb_drain_fd fd errb iov )
+                            : i hup_or_err & rev | ( posix_const `POLLHUP` ) ( posix_const `POLLERR` )
+                            ? || == drain_rc -1 != hup_or_err 0 {
+                                ? == fd sout_rfd { = out_open 0 } { = err_open 0 }
+                            } {}
+                        }
                     } {}
                     = k + k 1
                 }
             }
         } {}
     }
+    ( signal ( posix_const `SIGPIPE` ) old_pipe )
 
     ( close sout_rfd )
     ( close serr_rfd )
@@ -533,6 +548,30 @@ raw : __CProcResult { i res }
     : *u status_p # *u ( vec_data [i] status_v )
     : ~ i w 0
     : ~ i wait_done 0
+    // Both captures can close long before the child ends (it closed or
+    // redirected them): the deadline still holds while it runs.
+    ? & > deadline_ns 0 ! timed_out {
+        : i wnohang ( posix_const `WNOHANG` )
+        ~ == wait_done 0 {
+            = w ( waitpid pid status_p wnohang )
+            ? > w 0 { = wait_done 1 } {
+                ? < w 0 {
+                    ? == ( nurl_errno_get ) ( posix_const `EINTR` ) {} { = wait_done 1 = io_err 1 }
+                } {
+                    : i left_ns - deadline_ns ( monotonic_ns )
+                    ? <= left_ns 0 {
+                        = timed_out T
+                        ( kill - 0 pid ( posix_const `SIGKILL` ) )
+                        = wait_done 2  // reaped below
+                    } {
+                        // nothing to watch but the clock: sleep a little
+                        : i _p ( poll # *u pollfds 0 ( __min_i + / left_ns 1000000 1 10 ) )
+                    }
+                }
+            }
+        }
+        ? == wait_done 2 { = wait_done 0 } {}
+    } {}
     ~ == wait_done 0 {
         = w ( waitpid pid status_p 0 )
         ? >= w 0 { = wait_done 1 } {
@@ -565,9 +604,17 @@ raw : __CProcResult { i res }
 }
 
 // …in the working directory `cwd` (`` = this process's own), and with
-// `timeout_ms` > 0, killed — together with every process it started —
-// once it runs longer than that: the Output then reports
-// `output_timed_out` and holds what the run had written until then.
+// `timeout_ms` > 0, killed once it runs longer than that — the input
+// still being written, the output still being read, or both already
+// closed: the Output then reports `output_timed_out`, exit code 137, and
+// holds what the run had written until then.
+//
+// What goes with it: on POSIX the child leads a process group of its own
+// and the whole group is killed — everything it started, except a
+// process that left the group on purpose (setsid / setpgid: a daemon);
+// the run does not wait for one that still holds the output open. On
+// Windows the child runs in a job object, which holds every process it
+// starts, and the job is killed.
 @ process_run_ex s cmd ( Vec s ) args s stdin_str s cwd i timeout_ms → !Output ProcessErr {
     ? != ( posix_const `O_NONBLOCK` ) -1 {
         ^ ( __process_run_posix cmd args stdin_str cwd timeout_ms )

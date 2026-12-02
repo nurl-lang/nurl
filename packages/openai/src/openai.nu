@@ -14,10 +14,15 @@
 //       base_url is the API root, e.g. `https://api.openai.com/v1` or
 //       `http://localhost:11434/v1` (a trailing `/` is dropped). An
 //       empty api_key sends no Authorization header (local servers).
-//   ( openai_with_timeout OpenAI c i ms )      → OpenAI   whole-request
-//       budget for openai_chat; for a stream, the budget of the wait for
-//       each next piece. Default 600 000 (10 min): a large model on a
-//       small box can think that long before its first byte.
+//   ( openai_with_timeout OpenAI c i ms )      → OpenAI   the longest
+//       wait for the server's next bytes — the first of the reply, or of
+//       a stream the next piece; not a limit on the whole request, which
+//       goes on as long as the server keeps sending. Default 600 000
+//       (10 min): a large model on a small box can think that long before
+//       its first byte.
+//   ( openai_with_retries OpenAI c i n )       → OpenAI   how many times
+//       a request that failed for a passing reason is sent again
+//       (default 2).
 //
 // ── Requests ────────────────────────────────────────────────────────
 //
@@ -715,8 +720,11 @@ $ `stdlib/std/time.nu`
                     ?? ( http_stream_err . st http ) {
                         T e → { = . st error ( string_from ( __oai_http_err_name e ) ) }
                         F → {
-                            ? & == ( string_len . st finish ) 0 == ( vec_len [__OAICall] . st calls ) 0 {
-                                ? == ( string_len . st content ) 0 { = . st error ( string_from `the stream ended before the reply` ) } {}
+                            // a reply ends with [DONE] or a finish_reason: an
+                            // end of the stream before either cut it short —
+                            // text half written, a tool call's arguments half sent
+                            ? == ( string_len . st finish ) 0 {
+                                = . st error ( string_from `the stream ended before the reply was complete` )
                             } {}
                         }
                     }

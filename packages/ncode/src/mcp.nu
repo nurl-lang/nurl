@@ -1,6 +1,10 @@
 // mcp.nu — the MCP servers a session uses: each is started, asked for
 // its tools, and its tools are offered to the model beside the built-in
-// ones, named `mcp__<server>__<tool>` (as Claude Code names them).
+// ones, named `mcp__<server>__<tool>` (as Claude Code names them) — a
+// name of at most 64 characters of [A-Za-z0-9_-], as the API allows, and
+// one no other tool of the session has: a name that would be too long,
+// or that two server/tool pairs would share (`a` + `b__c`, `a__b` + `c`),
+// is cut and numbered. Calls are matched on that name.
 //
 // Servers are configured the way `.mcp.json` writes them:
 //
@@ -24,6 +28,7 @@ $ `tools.nu`
     String name
     McpStdioClient cli
     ( Vec Json ) tools  // the server's tools/list entries
+    ( Vec String ) names  // each tool's name for the model, by index
 }
 
 : McpHub { ( Vec McpServer ) servers }
@@ -51,6 +56,35 @@ $ `tools.nu`
     ( string_push_str n `__` )
     ( string_push_str n ( string_data ( __mcp_safe tool ) ) )
     ^ n
+}
+
+@ __MCP_NAME_MAX → i { ^ 64 }
+
+@ __mcp_name_taken ( Vec String ) taken s n → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] taken ) {
+        ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] taken k ) ) n ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The model's name for `tool` of `server`: the full name when it fits
+// and is free, else cut to leave room for `_<n>` and numbered until free.
+@ __mcp_alias s server s tool ( Vec String ) taken → String {
+    : String full ( __mcp_full_name server tool )
+    ? & <= ( string_len full ) ( __MCP_NAME_MAX ) ! ( __mcp_name_taken taken ( string_data full ) ) { ^ full } {}
+    : ~ i n 2
+    ~ T {
+        : String tag ( string_from `_` )
+        ( string_push_int tag n )
+        : i room - ( __MCP_NAME_MAX ) ( string_len tag )
+        : String cand ( string_substr full 0 ? < ( string_len full ) room ( string_len full ) room )
+        ( string_push_str cand ( string_data tag ) )
+        ? ( __mcp_name_taken taken ( string_data cand ) ) {} { ^ cand }
+        = n + n 1
+    }
+    ^ full
 }
 
 @ __mcp_warn s server s what → v {
@@ -108,9 +142,12 @@ $ `tools.nu`
         }
     }
     ?? ( mcp_stdio_tools_list cli ) {
-        T tools → { ^ @ ?McpServer { T @ McpServer { ( string_from name ) cli tools } } }
+        T tools → { ^ @ ?McpServer { T @ McpServer { ( string_from name ) cli tools ( vec_new [String] ) } } }
         F e → {
-            ( __mcp_warn name ( mcp_stdio_err_name e ) )
+            ?? e {
+                McpStdioRpc → { ( __mcp_warn name `it answered tools/list with an error` ) }
+                _ → { ( __mcp_warn name ( mcp_stdio_err_name e ) ) }
+            }
             ^ @ ?McpServer { F }
         }
     }
@@ -121,13 +158,26 @@ $ `tools.nu`
     : ~ McpHub h ( mcp_hub_empty )
     ? ( json_is_obj servers ) {} { ^ h }
     : ( Vec String ) names ( json_obj_keys servers )
+    : ( Vec String ) taken ( vec_new [String] )
     : ~ i k 0
     ~ < k ( vec_len [String] names ) {
         : String nm ( vec_at [String] names k )
         ?? ( json_obj_get servers ( string_data nm ) ) {
             T ent → {
                 ?? ( __mcp_start ( string_data nm ) ent ) {
-                    T srv → { ( vec_push [McpServer] . h servers srv ) }
+                    T srv0 → {
+                        : ~ McpServer srv srv0
+                        : ~ i t 0
+                        ~ < t ( vec_len [Json] . srv tools ) {
+                            : Json tool ( vec_at [Json] . srv tools t )
+                            : s tname ?? ( json_obj_get tool `name` ) { T v → ( json_str_data v ) F → `` }
+                            : String al ( __mcp_alias ( string_data nm ) tname taken )
+                            ( vec_push [String] taken ( string_clone al ) )
+                            ( vec_push [String] . srv names al )
+                            = t + t 1
+                        }
+                        ( vec_push [McpServer] . h servers srv )
+                    }
                     F → {}
                 }
             }
@@ -184,8 +234,7 @@ $ `tools.nu`
                     e
                 }
             }
-            : String full ( __mcp_full_name ( string_data . srv name ) tname )
-            ( vec_push [Json] out ( openai_tool ( string_data full ) desc params ) )
+            ( vec_push [Json] out ( openai_tool ( string_data ( vec_at [String] . srv names t ) ) desc params ) )
             = t + t 1
         }
         = k + k 1
@@ -238,8 +287,7 @@ $ `tools.nu`
         ~ < t ( vec_len [Json] . srv tools ) {
             : Json tool ( vec_at [Json] . srv tools t )
             : s tname ?? ( json_obj_get tool `name` ) { T v → ( json_str_data v ) F → `` }
-            : String fn ( __mcp_full_name ( string_data . srv name ) tname )
-            ? != 0 ( nurl_str_eq ( string_data fn ) full ) {
+            ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . srv names t ) ) full ) {
                 // the server's client and the name it reads are both the hub's:
                 // the call gets a name of its own
                 : String tn ( string_from tname )
