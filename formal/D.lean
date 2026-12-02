@@ -99,8 +99,8 @@ public import D.CallFrame
   `D.PathIn` reads a graph's paths. One A2 step runs a prefix of a path: every path of the body
   it steps to, behind that prefix, is a path of the body it stepped from (`D.Tie.stepC_low`).
   So a whole run that ends runs one whole path of its body between related frames, without the
-  sweep (`D.Tie.stepsC0_low`) and with it (`D.Tie.stepsC_low`), asking only that no orphan
-  waits; from a store with no block no run invariant is left to the caller
+  sweep (`D.Tie.stepsC0_low`) and with it (`D.Tie.stepsC_low`), given a run invariant that
+  says no orphan waits and, for `stepsC_low`, that each step's sweep keeps `FrameRel`; from a store with no block no run invariant is left to the caller
   (`D.Tie.stepsC_low_noBlk`, with `D.Tie.stepC_blk`), and for a well-typed body a run that
   reaps nothing needs no run invariant beyond A2's own (`D.Tie.stepsNRC_low_typed`).
   `D.Tie.control_witness` runs `? 1 { : 0 vec_new } {}` from the empty store. The path is the
@@ -108,8 +108,8 @@ public import D.CallFrame
   (2c-iv) are still to come.
 - **D9 (`D/CallFrame.lean`, AGORA-1100 step 2c-iii, first part)**: a call's frame. A2 runs
   a call inline, its body inside `.frozen z …`; what A2's `preserve` proves of the lent-out
-  list (`A2.Frz`) is kept (`D.Tie.preservation_frz`), composed over a run
-  (`D.Tie.steps0_frz`), and read off a frozen body: its steps and runs keep the part `z'` of
-  `z` the typing lends (`D.Tie.frozen_step_frz`, `D.Tie.frozen_steps0_frz`), for a call its
-  `zN`. The rest of a call's effect on its caller (`sink` and `inout` arguments, roots
+  list (`A2.Frz`) is kept (`D.Tie.preservation_frz`) and composed over a run without the
+  sweep (`A2.Steps0`, `D.Tie.steps0_frz`). Applied to a frozen body's typing, whose frame list
+  is `F ++ z'` (for a call `A2.Call` builds `z' = zN`), it keeps every slot of `z'`; runs with
+  the sweep and settling are not covered yet. The rest of a call's effect on its caller (`sink` and `inout` arguments, roots
   closures or views may change, the result) is what the composition, still to come, adds. -/

@@ -265,7 +265,9 @@ theorem stepsC_low {P : Prog} {S : List Var} (I : Mem → SC → Prop)
     exact hrun2
   | panic => cases hR
 
-/-- A step of a body with branches and loops leaves the blocks as they are. -/
+/-- A step of a body with branches and loops, from a store with no orphan,
+    leaves the blocks as they are. (From a store with an orphan, A2's `reap`
+    may step any statement and empty a dead block; `¬ Orphan m` rules it out.) -/
 theorem stepC_blk {P : Prog} :
     ∀ (s : SC) {m m' : Mem} {t : Stmt}, Step P m s.stmt (.ok m' t) → ¬ Orphan m →
       m'.blk = m.blk
@@ -310,7 +312,10 @@ theorem stepC_blk {P : Prog} :
 
 /-- From a store with no block, with the sweep: a whole run of a body with
     branches and loops runs one whole path of its lowering between related
-    frames, with nothing left to the caller. -/
+    frames, without the caller supplying a run invariant (it still gives the
+    completed run, that `S` covers the body's variables, and the initial
+    `FrameRel`; `NoBlk` speaks of `Mem.blk` only, not of the frame's live D
+    blocks, which the relation tracks). -/
 theorem stepsC_low_noBlk {P : Prog} {S : List Var} {m m' : Mem} (s : SC)
     (h : Steps P m s.stmt (.ok m' .skip)) (hnb : NoBlk m)
     (hS : ∀ x ∈ s.vars, x ∈ S) {fr : D.Fr} {live : List Nat} {ownMap : Nat → List Nat}

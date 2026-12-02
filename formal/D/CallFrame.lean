@@ -15,13 +15,14 @@ callee's run leaves as they were.
 
 A2 proves it inside `A2.preserve` (`A2.Frz`: a typed step keeps every slot of
 the list it lends out) but its `A2.preservation` drops it. Here it is kept
-(`D.Tie.preservation_frz`), composed over a whole run (`D.Tie.steps0_frz`),
-and read off a frozen body: every step, and every run, of the body inside
-`.frozen z s` keeps the part `z'` of `z` the typing lends
-(`D.Tie.frozen_step_frz`, `D.Tie.frozen_steps0_frz`). For a call that part is
-`zN` (`A2.Call`): the caller's variables but the `inout` arguments, the roots
-closures handed to the call may change and those the callee changes through
-views; those the simulation composes as the call's effects.
+(`D.Tie.preservation_frz`) and composed over a run that ends without the
+sweep (`A2.Steps0`, `D.Tie.steps0_frz`). A frozen body `.frozen z s` is typed
+with the frame list `F ++ z'` (`A2.StmtT.frozen`, `z'` the part of `z` the
+derivation lends; for a call, `A2.Call` builds it with `z' = zN`: the caller's
+variables but the `inout` arguments, the roots closures handed to the call may
+change and those the callee changes through views). Applied to that typing,
+`steps0_frz` keeps every slot of `z'` over the body's run. Runs of `A2.Steps`,
+with the sweep and settling, are not covered here.
 -/
 
 namespace D.Tie
@@ -37,31 +38,6 @@ theorem preservation_frz {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s
   obtain ⟨Γ', ht', hi', _, hk, hf, Z', hz', _⟩ :=
     preserve (callCase hP) (recCase hP) (cloCase hP) (handCase hP) (srcCase hP) ht hcd hi hst Z hz
   exact ⟨Γ', ht', hi', hk, ⟨Z', hz'⟩, hf⟩
-
-
-
-/-- **A frozen body's step leaves what it lends out as it was**: a typed step
-    inside `.frozen z s` keeps every slot of the `z'` the typing lends (the
-    `zN` of a call: its caller's variables but the `inout` arguments, the
-    roots closures handed to it may change and those it changes through
-    views). -/
-theorem frozen_step_frz {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F z : List Var} {s : Stmt}
-    {Δ : Ctx} (ht : StmtT P ξ Γ F (.frozen z s) Δ) {m m' : Mem} {s' : Stmt}
-    (hcd : MemCodes P m) (hi : Inv m Γ F (.frozen z s)) (hz : HZ m Γ (.frozen z s))
-    (hst : Step P m s (.ok m' s')) :
-    ∃ z' : List Var, (∀ v ∈ z', v ∈ z) ∧ ∀ v ∈ z', m'.st v = m.st v := by
-  generalize hs0 : Stmt.frozen z s = t at ht hi hz
-  induction ht with
-  | @frozen ξ0 Γ0 Δ0 F0 z0 z' k htk hsub _ =>
-    cases hs0
-    obtain ⟨Z, hZ⟩ := hz
-    obtain ⟨_, _, _, _, _, hf⟩ :=
-      preservation_frz hP htk hcd (hi.frozenIn hsub) hst ⟨Z, hZ.frozenIn⟩
-    exact ⟨z', hsub, fun v hv => hf v (List.mem_append_right _ hv)⟩
-  | sub hw _ _ ih =>
-    obtain ⟨Z, hZ⟩ := hz
-    exact ih hs0 (hi.weaker hw) ⟨Z, hZ.of_rootb hw.rootb_eq⟩
-  | _ => cases hs0
 
 
 
@@ -81,27 +57,5 @@ theorem steps0_frz {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F 
     intro v hv
     rw [ih ht' hcd' hsc' hi' hz' hr v hv, hf v hv]
   | panic _ => cases hr
-
-/-- **A call's frozen body, over its whole run**: a run of the body inside
-    `.frozen z s`, from a typed configuration, keeps every slot of the part
-    `z'` of `z` the typing lends (for a call, its `zN`). -/
-theorem frozen_steps0_frz {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx}
-    {F z : List Var} {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F (.frozen z s) Δ) {m : Mem}
-    (hcd : MemCodes P m) (hsc : (Stmt.frozen z s).codesOK P) (hi : Inv m Γ F (.frozen z s))
-    (hz : HZ m Γ (.frozen z s)) :
-    ∃ z' : List Var, (∀ v ∈ z', v ∈ z) ∧
-      ∀ {m' : Mem} {s' : Stmt}, Steps0 P m s (.ok m' s') → ∀ v ∈ z', m'.st v = m.st v := by
-  generalize hs0 : Stmt.frozen z s = t at ht hi hz hsc
-  induction ht with
-  | @frozen ξ0 Γ0 Δ0 F0 z0 z' k htk hsub _ =>
-    cases hs0
-    obtain ⟨Z, hZ⟩ := hz
-    refine ⟨z', hsub, fun hs v hv => ?_⟩
-    exact steps0_frz hP hPc htk hcd hsc (hi.frozenIn hsub) ⟨Z, hZ.frozenIn⟩ hs v
-      (List.mem_append_right _ hv)
-  | sub hw _ _ ih =>
-    obtain ⟨Z, hZ⟩ := hz
-    exact ih hs0 (hi.weaker hw) ⟨Z, hZ.of_rootb hw.rootb_eq⟩ hsc
-  | _ => cases hs0
 
 end D.Tie
