@@ -17,11 +17,39 @@ $ `tv_core.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
-// The same, for a callee as the call names it (`@name`), with no copy.
-@ __tv_nopanic_callee s callee → b {
-    ^ | | | != 0 ( nurl_str_starts callee `@nurl_journal_` ) != 0 ( nurl_str_starts callee `@__dropif` )
-    | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@nurl_vctl_` )
-    | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
+// (AGORA-1106) A runtime call that cannot start a panic by its arguments
+// (stdlib/runtime_core.c): `nurl_closure_drop` of a null environment returns
+// at once; `nurl_vec_drop` with no element dropper frees and calls nothing;
+// `nurl_vec_clone` with no element cloner allocates and copies.
+@ __tv_call_args_nopanic LlCall pc → b {
+    : i na ( vec_len [String] . pc raw_args )
+    ? & ( nc_is . pc callee `@nurl_closure_drop` ) == na 1 {
+        : String a0 ( string_trim ( vec_at [String] . pc raw_args 0 ) )
+        ^ ( string_ends_with a0 ` null` )
+    } {}
+    // (`nurl_vec_clone` with no element cloner: it allocates and copies;
+    // an allocation that fails aborts the process, `nurl__oom`, and nothing
+    // unwinds: AGORA-1109)
+    ? & | ( nc_is . pc callee `@nurl_vec_drop` ) ( nc_is . pc callee `@nurl_vec_clone` ) >= na 2 {
+        : String a1 ( string_trim ( vec_at [String] . pc raw_args 1 ) )
+        ^ ( string_ends_with a1 ` null` )
+    } {}
+    ^ F
+}
+
+// (AGORA-1106) A drop-if call's wrapper (`@__dropif_T`) that may panic:
+// the destructor it runs may. The wrapper is read by what it calls
+// (tv_ctx_load_may_panic's fixpoint), not exempt as a callee is
+// (review of github#2534).
+@ __tv_dropif_can_panic TvCtx ctx s line → b {
+    : LlCall pc ( ll_parse_call line )
+    ? ! & . pc is_call . pc has_callee { ^ T } {}
+    : i n ( string_len . pc callee )
+    ? | < n 2 ! ( string_starts_with . pc callee `@` ) { ^ T } {}
+    : String nm ( string_substr . pc callee 1 - n 1 )
+    : s ns ( string_data nm )
+    ? ! . ctx has_may_panic { ^ T } {}
+    ^ | ( ll_map_has . ctx may_panic ns ) ! ( ll_map_has . ctx known_fn ns )
 }
 
 @ __tv_can_panic TvCtx ctx s callee → b {
@@ -267,6 +295,49 @@ $ `tv_core.nu`
         = k + k 1
     }
     ( vec_set [i] . pi fpti_state 0 2 )
+    ^ F
+}
+
+// (AGORA-1106) Is `p` an address into memory the frame does not own: a
+// global, or a pointer-typed parameter (a closure's environment), reached
+// through `getelementptr` and `bitcast` only? Not a by-value parameter's
+// field (an owned parameter's storage is the frame's), not a load or an
+// `extractvalue` (review of github#2534).
+@ tv_view_root TvPtrInfo pi ( Vec String ) ptypes s p0 → b {
+    : ~ String p ( string_from p0 )
+    : ~ i hops 0
+    ~ < hops 32 {
+        : s ps ( string_data p )
+        ? == 0 ( nurl_str_len ps ) { ^ F } {}
+        ? ( string_starts_with p `@` ) { ^ T } {}
+        ? ! ( string_starts_with p `%` ) { ^ F } {}
+        : i pix ( ll_map_get . pi params ps )
+        ? >= pix 0 {
+            ? >= pix ( vec_len [String] ptypes ) { ^ F } {}
+            : String pty ( string_trim ( vec_at [String] ptypes pix ) )
+            ^ | ( nc_is pty `ptr` ) ( string_ends_with pty `*` )
+        } {}
+        : i di ( ll_map_get . pi def_idx ps )
+        ? < di 0 { ^ F } {}
+        : String d ( string_clone ( vec_at [String] . pi def_rhs di ) )
+        ? ( string_starts_with d `getelementptr ` ) {
+            : ( Slice u ) dt ( slice_of_str ( string_data d ) )
+            : i dn ( slice_len [u] dt )
+            : ~ i off 14
+            ? ( ll_at dt off `inbounds ` ) { = off + off 9 } {}
+            : ( Vec String ) gops ( ll_split_top dt off dn )
+            ? < ( vec_len [String] gops ) 2 { ^ F } {}
+            = p ( ll_arg_value ( string_data ( vec_at [String] gops 1 ) ) )
+        } {
+            ? ( string_starts_with d `bitcast ` ) {
+                ?? ( string_index_of d ` to ` ) {
+                    T ti → { = p ( ll_last_word ( string_data ( string_substr d 0 ti ) ) ) }
+                    F → { ^ F }
+                }
+            } { ^ F }
+        }
+        = hops + hops 1
+    }
     ^ F
 }
 
@@ -1868,6 +1939,117 @@ $ `tv_core.nu`
     ^ F
 }
 
+// Before a panic point (a call that may panic, or a destructor that may):
+// deferred flag clears land, journaled flags must be the slots' own, and no
+// aggregate may be owed a hand-on that a journal entry covers only in part
+// or past a fresh value it carries. Returns why the function is refused, or
+// "" (review of github#2534: shared by both panic points).
+@ __tv_panic_prep inout TvAbs abs ( Vec TvOp ) ops TvMeta meta ( Vec b ) def_off i n_alloca b has_forget ( Vec b ) slot_uncond ( Vec String ) flag_names ( Vec b ) slot_jonly inout String lax_mis → String {
+    // Flush any deferred flag clears before a panicking call (no load arrived before panic!)
+    : ~ i di_p 0
+    ~ < di_p n_alloca {
+        ? ( vec_at [b] def_off di_p ) {
+            ( vec_set [b] def_off di_p F )
+            : TvOp oop_p @ TvOp { OP_OFF di_p 0 }
+            ( vec_push [TvOp] ops oop_p )
+            ? ! ( tv_step_abs abs oop_p ) {
+                ? | | ( vec_at [b] . meta slot_unk di_p ) ( vec_at [b] . meta slot_mearly di_p ) has_forget {
+                    ^ ( string_from `flag cleared with value handed nowhere before panicking call` )
+                } {}
+                ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value before panicking call` )
+            } {}
+        } {}
+        = di_p + di_p 1
+    }
+    // Check registered flags match expected drop flags first
+    : ~ i si 0
+    ~ < si n_alloca {
+        : String jf ( string_clone ( vec_at [String] . meta jr_flag si ) )
+        ? > ( string_len jf ) 0 {
+            : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
+            ? ! ( nc_is jf exp_f ) {
+                ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot journaled with wrong drop flag at panicking call` ) } {}
+            } {}
+        } {}
+        = si + si 1
+    }
+    // Check partial-aggregate-held-by-one-member-registration (`jpart.ll`)
+    : ( Vec String ) aks ( map_keys [String i] . meta agg_of )
+    : i nak ( vec_len [String] aks )
+    : ~ i aki 0
+    ~ < aki nak {
+        : i ai ( ll_map_get . meta agg_of ( string_data ( vec_at [String] aks aki ) ) )
+        : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
+        : i nm ( vec_len [i] mems )
+        : ~ b any_jr F
+        : ~ b any_not_jr F
+        : ~ b any_jonly_only F
+        : ~ i mi 0
+        ~ < mi nm {
+            : i ms ( vec_at [i] mems mi )
+            : i mg ( tv_ss_grp abs ms )
+            ? >= mg 0 {
+                // Check if mg is held by any slot in abs.jr, and whether any non-jonly alloca owns mg
+                : ~ b in_jr F
+                : ~ b has_real_owner F
+                : i nj ( vec_len [i] . abs jr )
+                : ~ i ji 0
+                ~ < ji nj {
+                    : i js ( vec_at [i] . abs jr ji )
+                    ? == ( tv_ss_grp abs js ) mg {
+                        = in_jr T
+                        ? & < js n_alloca ! ( vec_at [b] slot_jonly js ) { = has_real_owner T } {}
+                    } {}
+                    = ji + ji 1
+                }
+                ? in_jr {
+                    = any_jr T
+                    ? ! has_real_owner { = any_jonly_only T } {}
+                } {
+                    = any_not_jr T
+                }
+            } {}
+            = mi + mi 1
+        }
+        // (AGORA-1106) a journal-only registration covers an
+        // aggregate only where it carries nothing outside the
+        // journaled groups: no fresh value of its own
+        : s akn ( string_data ( vec_at [String] aks aki ) )
+        : b carries ? ( ll_map_has . meta agg_tmpn akn ) > ( ll_map_get . meta agg_tmpn akn ) 0 F
+        ? | & any_jr any_not_jr & any_jonly_only | carries any_not_jr {
+            ^ ( string_from `an aggregate owed a hand-on at a panicking call, held by a registration of one value it carries` )
+        } {}
+        = aki + aki 1
+    }
+    ^ ( string_new )
+}
+
+// (AGORA-1106) Do the lines after `k` in `blk`, up to the next that does
+// anything, set `flag` false, with at most `slot`'s registration with the
+// panic journal under `flag` before it? Then the flag set true at `k` is never read: no panicking
+// call, load or use comes between, and the slot never owns what it holds.
+@ __tv_flag_true_then_off LlBlock blk i k s slot s flag → b {
+    : i nl ( vec_len [String] . blk lines )
+    : ~ i j + k 1
+    : String jp ( string_from `call void @nurl_journal_push_drop2(ptr ` )
+    ( string_push_str jp slot )
+    ( string_push_str jp `, ptr ` )
+    ( string_push_str jp flag )
+    ( string_push_str jp `, ` )
+    : ~ b pushed F
+    ~ < j nl {
+        : String jl ( string_trim ( vec_at [String] . blk lines j ) )
+        ? & > ( string_len jl ) 0 ! ( string_starts_with jl `;` ) {
+            ? & ! pushed ( string_starts_with jl ( string_data jp ) ) { = pushed T } {
+                : LlStore fs ( ll_parse_store ( string_data jl ) )
+                ^ & & == . fs status 1 ( nc_is . fs ptr flag ) | ( nc_is . fs val `0` ) ( nc_is . fs val `false` )
+            }
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 @ __tv_loop_peel LlFn f → ?LlFn {
     : i nb0 ( vec_len [LlBlock] . f blocks )
     : ~ i k 0
@@ -1926,6 +2108,10 @@ $ `tv_core.nu`
     : ( Vec String ) all_lines ( vec_new [String] )
     : ( Vec String ) pti_srcs ( vec_new [String] )
     : ~ b pti_unk F
+    // (AGORA-1106) a closure that takes a captured value out of its
+    // environment (nurlc's taken check): a value it loads from there may be
+    // its own from then on, so none is read as a view
+    : ~ b takes_env F
 
     // Static pre-checks (exact parity with tvdrops.py)
     ? . f unread {
@@ -1940,6 +2126,7 @@ $ `tv_core.nu`
             : String l ( vec_at [String] . blk lines li )
             : s ls ( string_data l )
             ( vec_push [String] all_lines ( string_clone l ) )
+            ? ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
             ? & journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
             } {}
@@ -2725,9 +2912,14 @@ $ `tv_core.nu`
         : LlBlock blk ( vec_at [LlBlock] . f blocks cur )
         : i nl ( vec_len [String] . blk lines )
         : ( Vec i ) pend_agg ( vec_new [i] )
+        // (AGORA-1106) the slot's pending value a load of memory the walk does
+        // not track: a view of a value something else owns (a closure's
+        // environment), unless the slot comes to own it
+        : ( Vec b ) pend_view ( vec_new [b] )
         : ( Vec b ) def_off ( vec_new [b] )
         : ~ i pdi 0
         ~ < pdi n_alloca {
+            ( vec_push [b] pend_view F )
             ( vec_push [i] pend_agg -1 )
             ( vec_push [b] def_off F )
             = pdi + pdi 1
@@ -2807,83 +2999,9 @@ $ `tv_core.nu`
                 ? ! handled {
                     : LlCall pc ( ll_parse_call ls )
                     : LlPair pd_chk ( ll_dropif ls )
-                    ? & . pc is_call & ( __tv_can_panic ctx ( string_data . pc callee ) ) == . pd_chk status 0 {
-                        // Flush any deferred flag clears before a panicking call (no load arrived before panic!)
-                        : ~ i di_p 0
-                        ~ < di_p n_alloca {
-                            ? ( vec_at [b] def_off di_p ) {
-                                ( vec_set [b] def_off di_p F )
-                                : TvOp oop_p @ TvOp { OP_OFF di_p 0 }
-                                ( vec_push [TvOp] ops oop_p )
-                                ? ! ( tv_step_abs abs oop_p ) {
-                                    ? | | ( vec_at [b] . meta slot_unk di_p ) ( vec_at [b] . meta slot_mearly di_p ) has_forget {
-                                        ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere before panicking call` )
-                                    } {}
-                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value before panicking call` )
-                                } {}
-                            } {}
-                            = di_p + di_p 1
-                        }
-                        // Check registered flags match expected drop flags first
-                        : ~ i si 0
-                        ~ < si n_alloca {
-                            : String jf ( string_clone ( vec_at [String] . meta jr_flag si ) )
-                            ? > ( string_len jf ) 0 {
-                                : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
-                                ? ! ( nc_is jf exp_f ) {
-                                    ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot journaled with wrong drop flag at panicking call` ) } {}
-                                } {}
-                            } {}
-                            = si + si 1
-                        }
-                        // Check partial-aggregate-held-by-one-member-registration (`jpart.ll`)
-                        : ( Vec String ) aks ( map_keys [String i] . meta agg_of )
-                        : i nak ( vec_len [String] aks )
-                        : ~ i aki 0
-                        ~ < aki nak {
-                            : i ai ( ll_map_get . meta agg_of ( string_data ( vec_at [String] aks aki ) ) )
-                            : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
-                            : i nm ( vec_len [i] mems )
-                            : ~ b any_jr F
-                            : ~ b any_not_jr F
-                            : ~ b any_jonly_only F
-                            : ~ i mi 0
-                            ~ < mi nm {
-                                : i ms ( vec_at [i] mems mi )
-                                : i mg ( tv_ss_grp abs ms )
-                                ? >= mg 0 {
-                                    // Check if mg is held by any slot in abs.jr, and whether any non-jonly alloca owns mg
-                                    : ~ b in_jr F
-                                    : ~ b has_real_owner F
-                                    : i nj ( vec_len [i] . abs jr )
-                                    : ~ i ji 0
-                                    ~ < ji nj {
-                                        : i js ( vec_at [i] . abs jr ji )
-                                        ? == ( tv_ss_grp abs js ) mg {
-                                            = in_jr T
-                                            ? & < js n_alloca ! ( vec_at [b] slot_jonly js ) { = has_real_owner T } {}
-                                        } {}
-                                        = ji + ji 1
-                                    }
-                                    ? in_jr {
-                                        = any_jr T
-                                        ? ! has_real_owner { = any_jonly_only T } {}
-                                    } {
-                                        = any_not_jr T
-                                    }
-                                } {}
-                                = mi + mi 1
-                            }
-                            // (AGORA-1106) a journal-only registration covers an
-                            // aggregate only where it carries nothing outside the
-                            // journaled groups: no fresh value of its own
-                            : s akn ( string_data ( vec_at [String] aks aki ) )
-                            : b carries ? ( ll_map_has . meta agg_tmpn akn ) > ( ll_map_get . meta agg_tmpn akn ) 0 F
-                            ? | & any_jr any_not_jr & any_jonly_only | carries any_not_jr {
-                                ^ ( __tv_res_unsup fname `an aggregate owed a hand-on at a panicking call, held by a registration of one value it carries` )
-                            } {}
-                            = aki + aki 1
-                        }
+                    ? & & . pc is_call & ( __tv_can_panic ctx ( string_data . pc callee ) ) == . pd_chk status 0 ! ( __tv_call_args_nopanic pc ) {
+                        : String ppe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
+                        ? > ( string_len ppe ) 0 { ^ ( __tv_res_unsup fname ( string_data ppe ) ) } {}
                         : ~ i psi -1
                         ? & . pc has_callee ( string_starts_with . pc callee `@` ) {
                             : String pcn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
@@ -3273,49 +3391,95 @@ $ `tv_core.nu`
                                     } {}
                                 } {}
                                 : i psrc ( vec_at [i] . meta pend_src si )
-                                ? == psrc -1 {
-                                    // Fresh value stored into slot `si` now owned
-                                    : TvOp nop @ TvOp { OP_NEW si 0 }
-                                    ( vec_push [TvOp] ops nop )
-                                    ? ! ( tv_step_abs abs nop ) {
+                                : b view_pair & & & ! takes_env == psrc -1 ( vec_at [b] pend_view si ) ( __tv_flag_true_then_off blk k ( string_data ( vec_at [String] slot_names si ) ) ( string_data ( vec_at [String] flag_names si ) ) )
+                                ( vec_set [b] pend_view si F )
+                                ? view_pair {
+                                    // (AGORA-1106) a value loaded from memory the walk
+                                    // does not track, its flag set true and false again
+                                    // with only its journal registration between: the
+                                    // slot never owns it (a closure's environment does,
+                                    // and the closure lends it on). A view of it
+                                    // (`.lent`): the slot may read it and hand it to a
+                                    // callee that borrows, never release it or hand it
+                                    // to a sink.
+                                    : TvOp lvop @ TvOp { OP_LENT si 0 }
+                                    ( vec_push [TvOp] ops lvop )
+                                    ? ! ( tv_step_abs abs lvop ) {
                                         ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                     } {}
-                                    ( vec_set [b] . meta slot_unk si ! ( vec_at [b] . meta pend_call si ) )
                                 } {
-                                    ? >= psrc 0 {
-                                        // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
-                                        : i psk ( vec_at [i] . abs sk psrc )
-                                        ? & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed {
-                                            // Owning (non-lent) parameter materialized into local slot `si`
-                                            : TvOp nop @ TvOp { OP_NEW psrc 0 }
-                                            ( vec_push [TvOp] ops nop )
-                                            : b _o1 ( tv_step_abs abs nop )
-                                            : TvOp cop @ TvOp { OP_COPY si psrc }
-                                            ( vec_push [TvOp] ops cop )
-                                            ? ! ( tv_step_abs abs cop ) {
-                                                ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
-                                            } {}
-                                            : TvOp oop @ TvOp { OP_OFF psrc 0 }
-                                            ( vec_push [TvOp] ops oop )
-                                            : b _o2 ( tv_step_abs abs oop )
-                                            ( __tv_moved_to meta psrc si )
-                                        } {
-                                            ? != psk SS_LENT {
+                                    ? == psrc -1 {
+                                        // Fresh value stored into slot `si` now owned
+                                        : TvOp nop @ TvOp { OP_NEW si 0 }
+                                        ( vec_push [TvOp] ops nop )
+                                        ? ! ( tv_step_abs abs nop ) {
+                                            ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                                        } {}
+                                        ( vec_set [b] . meta slot_unk si ! ( vec_at [b] . meta pend_call si ) )
+                                    } {
+                                        ? >= psrc 0 {
+                                            // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
+                                            : i psk ( vec_at [i] . abs sk psrc )
+                                            ? & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed {
+                                                // Owning (non-lent) parameter materialized into local slot `si`
+                                                : TvOp nop @ TvOp { OP_NEW psrc 0 }
+                                                ( vec_push [TvOp] ops nop )
+                                                : b _o1 ( tv_step_abs abs nop )
                                                 : TvOp cop @ TvOp { OP_COPY si psrc }
                                                 ( vec_push [TvOp] ops cop )
                                                 ? ! ( tv_step_abs abs cop ) {
                                                     ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                                 } {}
+                                                : TvOp oop @ TvOp { OP_OFF psrc 0 }
+                                                ( vec_push [TvOp] ops oop )
+                                                : b _o2 ( tv_step_abs abs oop )
+                                                ( __tv_moved_to meta psrc si )
+                                            } {
+                                                ? != psk SS_LENT {
+                                                    : TvOp cop @ TvOp { OP_COPY si psrc }
+                                                    ( vec_push [TvOp] ops cop )
+                                                    ? ! ( tv_step_abs abs cop ) {
+                                                        ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                                                    } {}
+                                                } {
+                                                    // (a view stored into the slot, `lent`: its
+                                                    // flag set true would have a drop or the panic
+                                                    // drain release what the slot does not own;
+                                                    // only the true set false again with nothing
+                                                    // between that reads it stands, review of
+                                                    // github#2534)
+                                                    // (the flag on, a drop or the drain may release
+                                                    // the view: the walk takes that release,
+                                                    // `.dropForce`, which fails on a borrowed block,
+                                                    // and the refutation names that run; soft, as
+                                                    // the run goes on)
+                                                    ? ! ( __tv_flag_true_then_off blk k ( string_data ( vec_at [String] slot_names si ) ) ( string_data ( vec_at [String] flag_names si ) ) ) {
+                                                        : TvOp vrop @ TvOp { OP_DROPFORCE si 0 }
+                                                        ( vec_push [TvOp] ops vrop )
+                                                        ? ! ( tv_step_abs abs vrop ) {
+                                                            ( __tv_soft_last abs ops lax_mis `a drop flag set on a slot that holds a view of a value it does not own` )
+                                                        } {}
+                                                    } {}
+                                                }
+                                            }
+                                        } {
+                                            // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)
+                                            : i cur_sk ( vec_at [i] . abs sk si )
+                                            // (a slot holding a view, `.lent`, a borrowed
+                                            // parameter's block or what a closure's
+                                            // environment owns: its flag set true would have a
+                                            // drop or the panic drain release what the slot
+                                            // does not own, and the walk keeps the flag false;
+                                            // refused, review of github#2534)
+                                            ? == cur_sk SS_LENT {
+                                                ^ ( __tv_res_unsup fname `a drop flag set on a slot that holds a view of a value it does not own` )
+                                            } {}
+                                            ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
+                                                : TvOp nop @ TvOp { OP_NEW si 0 }
+                                                ( vec_push [TvOp] ops nop )
+                                                : b _o1 ( tv_step_abs abs nop )
                                             } {}
                                         }
-                                    } {
-                                        // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)
-                                        : i cur_sk ( vec_at [i] . abs sk si )
-                                        ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
-                                            : TvOp nop @ TvOp { OP_NEW si 0 }
-                                            ( vec_push [TvOp] ops nop )
-                                            : b _o1 ( tv_step_abs abs nop )
-                                        } {}
                                     }
                                 }
                                 ( vec_set [b] . meta fresh_put si F )
@@ -3841,10 +4005,23 @@ $ `tv_core.nu`
                                         }
                                     }
                                     : ~ b is_call F
+                                    : ~ b is_view F
                                     ? sv_reg {
                                         : i di ( ll_map_get . pinfo def_idx sv )
                                         ? & >= di 0 ( nc_is ( vec_at [String] def_op di ) `call` ) { = is_call T } {}
+                                        ? & & & >= di 0 ( nc_is ( vec_at [String] def_op di ) `load` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) {
+                                            // (only a load from memory rooted outside the
+                                            // frame, a pointer parameter's or a global's: a
+                                            // field of a tracked local is that local's, and
+                                            // a view would not be tied to its owner, review
+                                            // of github#2534)
+                                            : String vl ( string_from `%v = ` )
+                                            ( string_push_str vl ( string_data ( vec_at [String] . pinfo def_rhs di ) ) )
+                                            : LlLoad vld ( ll_parse_load ( string_data vl ) )
+                                            ? & == . vld status 1 ( tv_view_root pinfo . f ptypes ( string_data . vld ptr ) ) { = is_view T } {}
+                                        } {}
                                     } {}
+                                    ( vec_set [b] pend_view si is_view )
                                     ( vec_set [b] . meta pend_call si is_call )
                                     ( vec_set [b] . meta fresh_put si T )
                                 }
@@ -3983,6 +4160,20 @@ $ `tv_core.nu`
                             } {}
                         } {}
                     } {}
+                    // (AGORA-1106) the by-value wrapper's destructor may panic
+                    // too: a panic point after the release, as for `__dropif_T`
+                    // (review of github#2534)
+                    ? & & journal != on 0 ( __tv_dropif_can_panic ctx ls ) {
+                        : String vpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
+                        ? > ( string_len vpe ) 0 { ^ ( __tv_res_unsup fname ( string_data vpe ) ) } {}
+                        : TvOp vpp @ TvOp { OP_PANICPT 0 0 }
+                        ( vec_push [TvOp] ops vpp )
+                        ? ! ( tv_step_abs abs vpp ) {
+                            : String vpw ( string_from `panic journal invariant violated at a destructor that may panic, in ` )
+                            ( string_push_str vpw ( string_data ( string_trim ( string_from ls ) ) ) )
+                            ^ ( __tv_res_mis_at fname ( string_data vpw ) cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                        } {}
+                    } {}
                     = handled T
                 } {}
             } {}
@@ -4059,6 +4250,27 @@ $ `tv_core.nu`
                                 }
                             } {}
                         }
+                        // (AGORA-1106) a destructor that may panic: the value it
+                        // releases is its own from here, and every other value
+                        // the frame owns must be in the journal when it does
+                        // (review of github#2534: a drop-if call was never a
+                        // panic point, and an owner no journal entry covered
+                        // leaked past a panicking destructor unseen)
+                        // (not where the flag is known false: no destructor runs;
+                        // and the same checks as at a panicking call first,
+                        // deferred clears landed and aggregates covered whole,
+                        // review of github#2534)
+                        ? & & journal != ( __tv_bool_of meta fv ) 0 ( __tv_dropif_can_panic ctx ls ) {
+                            : String dpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
+                            ? > ( string_len dpe ) 0 { ^ ( __tv_res_unsup fname ( string_data dpe ) ) } {}
+                            : TvOp dpp @ TvOp { OP_PANICPT 0 0 }
+                            ( vec_push [TvOp] ops dpp )
+                            ? ! ( tv_step_abs abs dpp ) {
+                                : String dpw ( string_from `panic journal invariant violated at a destructor that may panic, in ` )
+                                ( string_push_str dpw ( string_data ( string_trim ( string_from ls ) ) ) )
+                                ^ ( __tv_res_mis_at fname ( string_data dpw ) cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                            } {}
+                        } {}
                     }
                     = handled T
                 } {}
@@ -4290,6 +4502,52 @@ $ `tv_core.nu`
                     } {}
                     = handled T
                 } {}
+            } {}
+
+            // 12b. (AGORA-1106) a `select` on a known bool (a constant key,
+            // `@.__nurl_sink.<n>`, nurlc's sink flag): its result is the
+            // operand chosen, the same value under a second name. Only an
+            // operand that is a register holding a slot's value is followed
+            // (its slot, as a load of it gives); anything else stays as it
+            // was: a value the walk does not follow.
+            ? & & ! handled == lk 0 ( string_contains l ` = select i1 ` ) {
+                : ( Slice u ) st ( slice_of_str ls )
+                : ~ i srs 0
+                ?? ( ll_lhs_reg st srs ) {
+                    T sreg → {
+                        : i sp ( nurl_str_find ls `select i1 ` )
+                        : ( Vec String ) sops ( ll_split_top st + sp 10 ( slice_len [u] st ) )
+                        // (a result not mapped below keeps no mapping from an
+                        // earlier visit of this line, review of github#2534)
+                        ( ll_map_del . meta reg_slot ( string_data sreg ) )
+                        ? == ( vec_len [String] sops ) 3 {
+                            : i sc ( __tv_bool_of meta ( string_data ( string_trim ( vec_at [String] sops 0 ) ) ) )
+                            ? >= sc 0 {
+                                : String pick ( ll_last_word ( string_data ( string_trim ( vec_at [String] sops ? == sc 1 1 2 ) ) ) )
+                                : s pk ( string_data pick )
+                                : i pvs ( ll_map_get . meta reg_slot pk )
+                                : b plain ! | | ( ll_map_has . meta agg_of pk ) ( ll_map_has . meta reg_maybe pk ) ( ll_map_has tmp_roots pk )
+                                ? & >= pvs 0 plain {
+                                    ( ll_map_set . meta reg_slot ( string_data sreg ) pvs )
+                                    = handled T
+                                } {}
+                            } {
+                                // (the choice not known: an operand the walk follows
+                                // would be handed on, or not, unseen; refused)
+                                : ~ i so 1
+                                ~ < so 3 {
+                                    : String ow ( ll_last_word ( string_data ( string_trim ( vec_at [String] sops so ) ) ) )
+                                    : s ows ( string_data ow )
+                                    ? | | >= ( ll_map_get . meta reg_slot ows ) 0 ( ll_map_has . meta agg_of ows ) ( ll_map_has tmp_roots ows ) {
+                                        ^ ( __tv_res_unsup fname `a select between values the walk follows, decided at run time` )
+                                    } {}
+                                    = so + so 1
+                                }
+                            }
+                        } {}
+                    }
+                    F → {}
+                }
             } {}
 
             // 12a. Known bools: a load of a constant key, and its negation
