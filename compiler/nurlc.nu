@@ -128528,7 +128528,10 @@ unsafe @ main → i {
     = g_closure_emit_base 0
     = g_type_emit_base 0
     = g_vis_syms ( nurl_sym_new )
-    ? != g_borrowck 0 { = g_bck ( nurl_sym_new ) } {}
+    // (made whether or not the walk runs: a code path that reaches it
+    // outside the walk's gate finds an empty table, not a null handle -
+    // the engine deciding alone, AGORA-877)
+    = g_bck ( nurl_sym_new )
     // Dangling-borrow tracking table (see __ptr_src_add). A table of its
     // own, not `syms`: `syms` is scoped — a mutation inside a loop body
     // would have its invalidation popped with the block, which is exactly
