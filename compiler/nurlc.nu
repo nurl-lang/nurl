@@ -128238,6 +128238,7 @@ unsafe @ main → i {
         // (the engine alone decides: the walk's ownership refusals are
         // passed, as under --emit-core, and the program is still compiled -
         // mode B's verdict with today's walk, AGORA-877)
+        ? ( seq a `--walk-rows-off` ) { = g_bck_rec_off 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-only` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_walk_owns 0 = ai + ai 1 continue } {}
         ? ( seq a `--engine-trace2` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 2 = ai + ai 1 continue } {}
         ? != 0 ( nurl_str_starts a `--coverage-link-ir=` ) {
