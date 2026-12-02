@@ -26880,7 +26880,16 @@ unsafe @ eng_print_types → v {
             : ~ i e 0
             ~ < e ( sm_n sm SM_LENDS ) { ? == ( tp_at ( sm_at sm SM_LENDS e ) 3 0 ) k { = v T } {} = e + e 1 }
             = e 0
-            ~ < e ( sm_n sm SM_RHOLDS ) { ? == ( tp_at ( sm_at sm SM_RHOLDS e ) 4 1 ) k { = v T } {} = e + e 1 }
+            // (…a view, a handle or a reference of it held: not what it
+            // holds - a share of the handles it holds, LK_HELD, kept by the
+            // result while the argument itself may go, `pool_new`'s file and
+            // log; counted, the temporary handed there was never released)
+            ~ < e ( sm_n sm SM_RHOLDS ) {
+                : i t ( sm_at sm SM_RHOLDS e )
+                : i kd ( tp_at t 4 3 )
+                ? & == ( tp_at t 4 1 ) k | | == kd LK_VIEW == kd LK_HANDLE == kd LK_REF { = v T } {}
+                = e + e 1
+            }
             ? v { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#` number ) `1` ) } {}
         } {}
     }
@@ -32371,6 +32380,7 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         : i viewflags_e2 ( __word_end viewflags viewflags_n viewflags_p ) : s generic ( __span_dup viewflags viewflags_p viewflags_e2 ) = viewflags_p + viewflags_e2 1
         : i viewflags_e3 ( __word_end viewflags viewflags_n viewflags_p ) : s index ( __span_dup viewflags viewflags_p viewflags_e3 ) = viewflags_p + viewflags_e3 1
         : i viewflags_e4 ( __word_end viewflags viewflags_n viewflags_p ) : s clo ( __span_dup viewflags viewflags_p viewflags_e4 ) = viewflags_p + viewflags_e4 1
+        ? != 0 g_s3_on { ( nurl_print ( nurl_str_cat4 `; view ` number ( nurl_str_cat3 ` ` callee ` ` ) ( nurl_str_cat index `\n` ) ) ) } {}
         ( nurl_print `@.__nurl_view.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` )
         ( nurl_print ? | ( __view_flag_value syms callee generic ( nurl_str_to_int index ) ( seq clo `1` ) ) & != 0 g_eng_ans ( seq ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#vw#` number ) ) `1` ) `true` `false` )
