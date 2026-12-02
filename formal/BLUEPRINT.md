@@ -4,7 +4,7 @@
 
 * **Toolchain:** `leanprover/lean4:v4.35.0` (zero external dependencies; standard axioms `propext`, `Classical.choice`, `Quot.sound` only; `0` `sorry`s)
 * **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **23,472 lines of Lean 4**, **1127 theorems**, **1332 total declarations**
-* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **98 modules**, **92,515 lines of Lean 4**, **4096 theorems**, **5189 total declarations**
+* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **98 modules**, **92,657 lines of Lean 4**, **4098 theorems**, **5191 total declarations**
 * **Phase A1 (Core Calculus):** **22 modules**, **9,659 lines of Lean 4**, **449 theorems**, **613 total declarations**
 * **Soundness Corpus (`corpus/map.tsv`):** every hole probe in [`tools/fuzz/holes/`](../tools/fuzz/holes/), with the rule and the proof phase (A1, A2, A3, B) that covers it. The table is generated from the probes' `// map:` lines by `tools/fuzz/holes/map.sh` (build.sh writes it; it is not committed); `tools/fuzz/holes/map.py --counts` gives the totals
 
@@ -151,7 +151,7 @@ flowchart BT
   ArcPanicWitness["ArcPanicWitness<br/>(800L, 52 thms)"]
   Basic["Basic<br/>(641L, 48 thms)"]
   Bind["Bind<br/>(192L, 4 thms)"]
-  Call["Call<br/>(4765L, 194 thms)"]
+  Call["Call<br/>(4901L, 196 thms)"]
   CallInv["CallInv<br/>(1000L, 28 thms)"]
   CallMem["CallMem<br/>(1651L, 60 thms)"]
   CapClause["CapClause<br/>(84L, 4 thms)"]
@@ -192,7 +192,7 @@ flowchart BT
   Heap["Heap<br/>(215L, 14 thms)"]
   HeldViewThruWitness["HeldViewThruWitness<br/>(204L, 17 thms)"]
   InoutViewArgWitness["InoutViewArgWitness<br/>(420L, 34 thms)"]
-  Invariant["Invariant<br/>(3421L, 210 thms)"]
+  Invariant["Invariant<br/>(3426L, 210 thms)"]
   KillVarsStep["KillVarsStep<br/>(306L, 11 thms)"]
   Layout["Layout<br/>(186L, 12 thms)"]
   Leak["Leak<br/>(681L, 26 thms)"]
@@ -228,7 +228,7 @@ flowchart BT
   SubDcKill["SubDcKill<br/>(187L, 9 thms)"]
   Sweep["Sweep<br/>(628L, 67 thms)"]
   SweepD["SweepD<br/>(480L, 39 thms)"]
-  Syntax["Syntax<br/>(1517L, 70 thms)"]
+  Syntax["Syntax<br/>(1518L, 70 thms)"]
   TakeB["TakeB<br/>(354L, 17 thms)"]
   TakeBDWitness["TakeBDWitness<br/>(211L, 4 thms)"]
   TakeBVWitness["TakeBVWitness<br/>(441L, 15 thms)"]
@@ -393,13 +393,13 @@ flowchart BT
 | Layer | Module | Lines | Theorems | Defs / Types | Summary |
 |---|---|---:|---:|---:|---|
 | 0. Syntax & Store | [`A2/Semantics.lean`](A2/Semantics.lean) | 1838 | 13 | 97 | Small-step operational semantics (Step, Steps), tree deallocation (Frees, DropSlot), call expansion, and Stuck. |
-| 0. Syntax & Store | [`A2/Syntax.lean`](A2/Syntax.lean) | 1517 | 70 | 80 | Types, effect & kill lattice (Eff.kills), expressions, statements, and store values (Mem, Slot, Val). |
+| 0. Syntax & Store | [`A2/Syntax.lean`](A2/Syntax.lean) | 1518 | 70 | 80 | Types, effect & kill lattice (Eff.kills), expressions, statements, and store values (Mem, Slot, Val). |
 | 1. Flow-Sensitive Typing | [`A2/Basic.lean`](A2/Basic.lean) | 641 | 48 | 1 | Foundational lemmas for store updates (upd), value subtrees, and contexts. |
 | 1. Flow-Sensitive Typing | [`A2/Ctx.lean`](A2/Ctx.lean) | 436 | 42 | 0 | Algebraic properties and monotonicity of context operations (kill, exitScope, derive). |
 | 1. Flow-Sensitive Typing | [`A2/Typing.lean`](A2/Typing.lean) | 3414 | 211 | 142 | Flow-sensitive context Γ, kill operation, and typing rules for RHS, statements, calls, and functions (RhsT, StmtT, CallT, FnOK). |
 | 1. Flow-Sensitive Typing | [`A2/TypingFacts.lean`](A2/TypingFacts.lean) | 1201 | 70 | 1 | Inversion lemmas and structural properties of well-typed statements (StmtT). |
 | 2. Memory Invariant | [`A2/Heap.lean`](A2/Heap.lean) | 215 | 14 | 0 | Preservation of heap disjointness and allocation validity (HeapOK) across store operations. |
-| 2. Memory Invariant | [`A2/Invariant.lean`](A2/Invariant.lean) | 3421 | 210 | 103 | Configuration invariant (Inv, HeapOK, Covers, ValOK, ViewsOK): single ownership and valid borrows/views. |
+| 2. Memory Invariant | [`A2/Invariant.lean`](A2/Invariant.lean) | 3426 | 210 | 103 | Configuration invariant (Inv, HeapOK, Covers, ValOK, ViewsOK): single ownership and valid borrows/views. |
 | 2. Memory Invariant | [`A2/NameWf.lean`](A2/NameWf.lean) | 1080 | 50 | 3 | Well-formedness and invariants for by-name closure captures (Kind.name). |
 | 2. Memory Invariant | [`A2/SrcKeep.lean`](A2/SrcKeep.lean) | 585 | 25 | 0 | Source typing keeps a borrowed parameter's entry (StmtT.ctxRel), so a destructor's frame gets KeepOut, CtxWF and NameWF of its body without premises on letd (srcCase). |
 | 2. Memory Invariant | [`A2/Stability.lean`](A2/Stability.lean) | 1538 | 103 | 5 | Stability of borrows and views under store and context updates. |
@@ -471,7 +471,7 @@ flowchart BT
 | 3. Step & Unwinding Lemmas | [`A2/StepFrame.lean`](A2/StepFrame.lean) | 421 | 17 | 1 | Invariant preservation across frame steps and panic unwinding frames. |
 | 3. Step & Unwinding Lemmas | [`A2/Steps.lean`](A2/Steps.lean) | 4588 | 136 | 7 | Preservation lemmas for individual statement steps (letv, assign, push, free, unpair). |
 | 4. Calls & Closures | [`A2/Bind.lean`](A2/Bind.lean) | 192 | 4 | 1 | Binding call arguments (in, inout, sink) from caller context into callee frame. |
-| 4. Calls & Closures | [`A2/Call.lean`](A2/Call.lean) | 4765 | 194 | 22 | Typing of expanded function calls (callStmt) from function summaries (FnOK + CallT). |
+| 4. Calls & Closures | [`A2/Call.lean`](A2/Call.lean) | 4901 | 196 | 22 | Typing of expanded function calls (callStmt) from function summaries (FnOK + CallT). |
 | 4. Calls & Closures | [`A2/CallInv.lean`](A2/CallInv.lean) | 1000 | 28 | 0 | Full invariant preservation (callCase, recCase) across function call and recover expansion. |
 | 4. Calls & Closures | [`A2/CallMem.lean`](A2/CallMem.lean) | 1651 | 60 | 2 | Store state and owned trees immediately after binding parameters in a call. |
 | 4. Calls & Closures | [`A2/Closure.lean`](A2/Closure.lean) | 3679 | 118 | 7 | Closure and trait-object package calls (callc, cloCase, cloProgress) and by-name capture soundness. |
