@@ -122,3 +122,13 @@ Not engine, and not removable in mode B: the `origin` graph (about 8 MB, codegen
 1. Pack the kept IR into 32-bit words. Every value is a small index or an interned id, and reading goes through three accessors (`ec`/`ev`/`ep`) plus four direct reads. It saves about 9.5 MB. It needs a word store narrower than `wv` without adding `unsafe`: `wv`'s own store generalised by an element width, not a second raw buffer.
 2. Key the loop memo per function and release it when the function's check ends: it is read only inside one function's fixpoint.
 3. Check a function's body when its callees are settled, outside a cycle, and release its statements then, instead of keeping every body to the end.
+
+**Mode B against the baseline (2026-12-02, after 7edbe017).** The IR's strings are interned to small ids, and the engine keeps its IR two 32-bit words to a slot. The compiler compiling `main`'s own source (de98c1b7), three interleaved runs each:
+
+| build | time | peak memory |
+|---|---|---|
+| `main` (baseline) | 7.19–8.10 s (mean 7.62) | 191.06 MB |
+| this branch, default | 6.80–7.62 s (mean 7.24) | 191.28 MB |
+| this branch, `--engine-answers --walk-raw-only` | 6.70–7.26 s (mean 6.92) | 190.64 MB |
+
+Mode B is faster than the baseline (about 9%) and below it in memory (−0.2%). It emits byte-identical LLVM on the self-compile. Across the tree, every accepted file whose mode-B LLVM differs from the default build runs clean under ASan. The branch's default build is +0.1% in memory against `main` (the heap-alignment effect measured before); the default becomes mode B when the engine is the authority. Left: the engine's diagnostics against the walk's goldens, its false refusals (http-client before the deferred walks, `elem_lend_grow_keeps_other_views`, tokenizer `unigram`), the `redundant-free` lint, and making mode B the default.
