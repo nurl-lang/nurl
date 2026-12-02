@@ -22,10 +22,11 @@
  *
  * So each of these refuses the way its callers already handle:
  *
- *   pipe/fork/execvp/waitpid/dup2/fcntl/poll   -1, which is what
+ *   pipe/fork/execvp/waitpid/setpgid/dup2/     -1, which is what
+ *   fcntl/poll
  *       std/process.nu's POSIX path checks first — a failed `pipe` is
  *       reported as ProcessIo before a fork is ever attempted.
- *   nurl_proc_run                              a zero handle, which
+ *   nurl_proc_run, nurl_proc_run_ex            a zero handle, which
  *       std/process.nu maps to ProcessOther (its `raw == 0` branch).
  *   signal                                     SIG_ERR.
  *   mkstemp/rename/rmdir                       -1: the filesystem is
@@ -138,6 +139,7 @@ int pipe(int fds[2]) {
 int fork(void)                          { return ns_refuse(NS_ENOSYS); }
 int execvp(const char *f, char *const a[]) { (void)f; (void)a; return ns_refuse(NS_ENOSYS); }
 int waitpid(int pid, int *st, int opt)  { (void)pid; (void)st; (void)opt; return ns_refuse(NS_ENOSYS); }
+int setpgid(int pid, int pgid)          { (void)pid; (void)pgid; return ns_refuse(NS_ENOSYS); }
 /* `dup2` and `fcntl(F_DUPFD)` live in boot/vfs.c: on this machine they
  * are not process plumbing, they are the redirection table for the three
  * standard descriptors, and that table belongs with the filesystem. */
@@ -171,8 +173,19 @@ long long nurl_proc_run(const char *cmd, const char *argv_buf,
     return 0;
 }
 long long nurl_proc_run_shell(const char *command) { (void)command; return 0; }
+/* process_run_ex / process_run_shell_ex (a working directory and a
+ * timeout): the same refusal, so the guest image links. */
+long long nurl_proc_run_ex(const char *cmd, const char *argv_buf,
+                           long long argc, const char *stdin_blob,
+                           const char *cwd, long long timeout_ms,
+                           long long shell) {
+    (void)cmd; (void)argv_buf; (void)argc; (void)stdin_blob;
+    (void)cwd; (void)timeout_ms; (void)shell;
+    return 0;
+}
 
 long long nurl_proc_exit_code(long long h) { (void)h; return -1; }
+long long nurl_proc_timed_out(long long h) { (void)h; return 0; }
 long long nurl_proc_err_kind(long long h)  { (void)h; return 4; }  /* OTHER */
 const char *nurl_proc_stdout(long long h)  { (void)h; return ""; }
 const char *nurl_proc_stderr(long long h)  { (void)h; return ""; }
