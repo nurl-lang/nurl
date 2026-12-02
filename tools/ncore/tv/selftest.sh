@@ -1086,6 +1086,25 @@ case "$("$NURL_CERT" tv "$TMP/dp_nojr.ll" "${DPJ[@]}" | tail -1)" in
   *"mismatch "[1-9]*) echo "ok: an_owner_left_out_of_the_journal_across_a_panicking_destructor caught" ;;
   *) echo "FAIL: an_owner_left_out_of_the_journal_across_a_panicking_destructor not caught"; fail=1 ;;
 esac
+# 2o. (AGORA-1109) a clone that cannot panic: `nurl_vec_clone` with no
+# element cloner allocates and copies, and an allocation that fails aborts
+# the process. `rw_get`'s guard, owned across the clone, needs no journal
+# entry there: no mismatch. (The function stays unsupported for the clone's
+# result, which no summary calls fresh.) The clone given an element cloner,
+# which may panic: caught
+"$NURLC" "$D/value_cloned_under_a_read_guard.nu" > "$TMP/rw.ll" || exit 1
+"$NURLC" --emit-core "$D/value_cloned_under_a_read_guard.nu" > "$TMP/rw.core" || exit 1
+RWJ=(--sums "$TMP/rw.core" --journal --core "$TMP/rw.core" --nurlc "$NURLC" --fn __nurl_fn.rw_get__Vec__u8)
+case "$("$NURL_CERT" tv "$TMP/rw.ll" "${RWJ[@]}" | tail -1)" in
+  *"mismatch 0"*) echo "ok: a_guard_owned_across_a_clone_that_cannot_panic not refuted" ;;
+  *) echo "FAIL: a_guard_owned_across_a_clone_that_cannot_panic refuted"; fail=1 ;;
+esac
+awk '/^define linkonce_odr %Vec__u8 @__nurl_clone_Vec__u8\(/{m=1} { if (m && $0 ~ /call i8\* @nurl_vec_clone\(/) sub(/ptr null/, "ptr @__jdrop_Vec__u8"); print } m && /^}/ { m = 0 }' "$TMP/rw.ll" > "$TMP/rw_cloner.ll"
+cmp -s "$TMP/rw.ll" "$TMP/rw_cloner.ll" && { echo "FAIL: rw's edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/rw_cloner.ll" "${RWJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_guard_owned_across_a_clone_with_an_element_cloner caught" ;;
+  *) echo "FAIL: a_guard_owned_across_a_clone_with_an_element_cloner not caught"; fail=1 ;;
+esac
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`

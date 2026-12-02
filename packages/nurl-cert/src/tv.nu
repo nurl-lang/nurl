@@ -19,14 +19,18 @@ $ `tv_core.nu`
 
 // (AGORA-1106) A runtime call that cannot start a panic by its arguments
 // (stdlib/runtime_core.c): `nurl_closure_drop` of a null environment returns
-// at once; `nurl_vec_drop` with no element dropper frees and calls nothing.
+// at once; `nurl_vec_drop` with no element dropper frees and calls nothing;
+// `nurl_vec_clone` with no element cloner allocates and copies.
 @ __tv_call_args_nopanic LlCall pc → b {
     : i na ( vec_len [String] . pc raw_args )
     ? & ( nc_is . pc callee `@nurl_closure_drop` ) == na 1 {
         : String a0 ( string_trim ( vec_at [String] . pc raw_args 0 ) )
         ^ ( string_ends_with a0 ` null` )
     } {}
-    ? & ( nc_is . pc callee `@nurl_vec_drop` ) >= na 2 {
+    // (`nurl_vec_clone` with no element cloner: it allocates and copies;
+    // an allocation that fails aborts the process, `nurl__oom`, and nothing
+    // unwinds: AGORA-1109)
+    ? & | ( nc_is . pc callee `@nurl_vec_drop` ) ( nc_is . pc callee `@nurl_vec_clone` ) >= na 2 {
         : String a1 ( string_trim ( vec_at [String] . pc raw_args 1 ) )
         ^ ( string_ends_with a1 ` null` )
     } {}
