@@ -464,6 +464,7 @@ $ `stdlib/core/slice.nu`
 : i EE_STAR 0  // element 0 is `*`
 : i PATH_MAX 5  // a loan's place is followed this deep and no further
 : i KP_OF -2  // kills_paths: the loan's type is its place's (kp_ty)
+: i KP_ANY -3  // kills_paths: the loan's type is not known, and may be any (a deep tail's: deep_ty)
 : i HELD_MAX 8  // where in a value a loan is held is followed this deep: held deeper, it is held at the prefix (a loop storing into a value what it holds re-roots it under itself every round)
 : i HELD_WIDEN 8  // one loan is held in at most this many places of a value; held in more, it is held at their longest common prefix (held_widen)
 : ~ i g_et_ee 0  // an enum type → its one container element type + 3 (__et_enum_elem)
@@ -716,7 +717,7 @@ $ `stdlib/core/slice.nu`
 : i SM_CATCHES 24  // the closure parameters it runs where a panic in them is caught (`recover`): the body may stop anywhere
 : i SM_PUTBACK 25  // the parameters it writes back into the slot they were read from (mem_put_back): stored as they are, nothing there released
 : i SM_TWICE 26  // 1: it hands back a literal naming a parameter twice - a lend in part, no return handover (check.py's twice, AGORA-995)
-: i SM_DEEP 28  // (parameter, path, shared handle type, path below its `*`): a loan the summary keeps on (parameter, path) may be on a place inside that payload, below the cut (cut_tails, AGORA-1122)
+: i SM_DEEP 28  // (parameter, path, deep tail): a loan the summary keeps on (parameter, path) may be on a place inside that payload, below the cut (cut_tails, dt_*, AGORA-1122)
 : i SM_HANDKEEPS 27  // the parameters it keeps in memory managed by hand without taking them over (the walk's keeps and handkeeps, not consumed): a caller hands such an argument over, codegen's @.__nurl_sink (AGORA-877)
 : i RES_NONE 0
 : i RES_OWN 1
@@ -15244,7 +15245,7 @@ unsafe @ eng_byte s w i k → i {
     : b cut > ( ep_len ( pl_path place ) ) PATH_MAX
     : i pl ? cut ( pl_make ( pl_var place ) ( ep_take ( pl_path place ) PATH_MAX ) ) place
     // (…and what the cut leaves out of the payloads below, AGORA-1122)
-    : i dt ? cut ( cut_tails place PATH_MAX ) 0
+    : i dt ? cut ( cut_tails place PATH_MAX F ) 0
     : i l ( __el_keyed pl kind )
     ( el_add_deep l dt )
     ? ! ( sq_has ( st_dead st ) l ) { ^ l } {}
@@ -15336,7 +15337,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i e 0
     ~ < e ( sm_n sm SM_DEEP ) {
         : i t ( sm_at sm SM_DEEP e )
-        ? & == ( tp_at t 4 0 ) k == ( tp_at t 4 1 ) path { = out ( sq_add out ( tp2 ( tp_at t 4 2 ) ( tp_at t 4 3 ) ) ) } {}
+        ? & == ( tp_at t 3 0 ) k == ( tp_at t 3 1 ) path { = out ( sq_add out ( tp_at t 3 2 ) ) } {}
         = e + e 1
     }
     ^ out
@@ -15368,29 +15369,73 @@ unsafe @ eng_byte s w i k → i {
 // the payload (shared_tails). The handle type reaches every payload of the
 // type, as a shared payload is one place per type here already.
 
-// The payloads below the first `n` elements of `path`, a path into a value
-// of type `rt`: (handle type, the path below its `*`) for each shared
-// handle whose `*` is at element `n` or deeper, and for each `% Frozen`
-// type at element `n` or deeper with a `*` below it.
-@ cut_tails_t i rt i path i n → i {
+// A deep tail is (the handle type, the path below its `*` - or, for a
+// `% Frozen` value, below the value itself - kept PATH_MAX deep, whether a
+// value around the place orders every change made through a borrow of it
+// (ETF_ORDERS, between the payload and the place: eng_change_ordered), and
+// the type at the place itself, ET_NONE if not known). A path further
+// below the place is typed from the place's own type: the path kept may
+// be cut, and so typed it would say nothing.
+@ dt_ty i d → i { ^ ( tp_at d 4 0 ) }
+
+@ dt_below i d → i { ^ ( tp_at d 4 1 ) }
+
+@ dt_ord i d → b { ^ != 0 ( tp_at d 4 2 ) }
+
+// (kept + 1: ET_NONE is -1, and a tuple's members are not)
+@ dt_end i d → i { ^ - ( tp_at d 4 3 ) 1 }
+
+// A type as a deep tail keeps it: any type not known is ET_NONE.
+@ dt_tyk i t → i { ? < t 0 { ^ ET_NONE } {} ^ t }
+
+// Is there a `*` among elements [a, b) of `p`?
+@ ep_star_in i p i a i b → b {
+    : ~ i q p
+    ~ > ( ep_len q ) a {
+        ? & <= ( ep_len q ) b == ( ep_last q ) EE_STAR { ^ T } {}
+        = q ( ep_parent q )
+    }
+    ^ F
+}
+
+// Does a value at element `from` of `path` (into a value of type `rt`) or
+// below it, above the path's end, order every change made through a
+// borrow of it?
+@ ord_in i rt i path i from → b {
+    : ~ i j from
+    ~ < j ( ep_len path ) {
+        : i ty ( eng_ty_at rt ( ep_take path j ) )
+        ? & != ty ET_NONE ( et_flag ty ETF_ORDERS ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// The deep tails of `path`, into a value of type `rt`, below its first `n`
+// elements: each shared handle whose `*` is element `n` or deeper, and each
+// `% Frozen` value whose lend - a `*` below it - is past element `n` with
+// none between the value and the cut (the cut place keeps such a value but
+// not its lend). `end`: the type at the path's end, ET_NONE if not known.
+@ cut_tails_t i rt i path i n i end → i {
     : i len ( ep_len path )
     ? | <= len n == rt ET_NONE { ^ 0 } {}
-    // (a payload below the cut is past a `*` there: none, nothing to type)
-    : ~ i q path
-    : ~ b star F
-    ~ & ! star > ( ep_len q ) n { ? == ( ep_last q ) EE_STAR { = star T } {} = q ( ep_parent q ) }
-    ? ! star { ^ 0 } {}
+    // (what the cut leaves out is past a `*` there: none, nothing to type)
+    ? ! ( ep_star_in path n len ) { ^ 0 } {}
     : ~ i out 0
     : ~ i ty rt
     : ~ i k 0
     ~ & < k len != ty ET_NONE {
-        ? & >= k n == ( et_kind ty ) EK_NAMED {
-            ? & == ( ep_at path k ) EE_STAR ( et_flag ty ETF_SHARED ) {
-                = out ( sq_add out ( tp2 ty ( ep_take ( ep_drop path + k 1 ) PATH_MAX ) ) )
+        ? == ( et_kind ty ) EK_NAMED {
+            ? & & >= k n == ( ep_at path k ) EE_STAR ( et_flag ty ETF_SHARED ) {
+                : i ordw ? ( ord_in rt path + k 1 ) 1 0
+                : i nb ( ep_take ( ep_drop path + k 1 ) PATH_MAX )
+                = out ( sq_add out ( tp4 ty nb ordw + ( dt_tyk end ) 1 ) )
             } {}
-            ? & ( et_flag ty ETF_FROZEN ) ! ( et_flag ty ETF_SHARED ) {
-                : i rest ( ep_drop path k )
-                ? ( ep_has_star rest ) { = out ( sq_add out ( tp2 ty ( ep_take rest PATH_MAX ) ) ) } {}
+            : i from ? > k n k n
+            ? & & ( et_flag ty ETF_FROZEN ) ! ( et_flag ty ETF_SHARED ) & ! ( ep_star_in path k n ) ( ep_star_in path from len ) {
+                : i ordw ? ( ord_in rt path k ) 1 0
+                : i nb ( ep_take ( ep_drop path k ) PATH_MAX )
+                = out ( sq_add out ( tp4 ty nb ordw + ( dt_tyk end ) 1 ) )
             } {}
         } {}
         = ty ( eng_ty_at rt ( ep_take path + k 1 ) )
@@ -15399,34 +15444,34 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
-// …of a place, below its first `n` elements.
-@ cut_tails i place i n → i {
-    ? <= ( ep_len ( pl_path place ) ) n { ^ 0 } {}
-    ^ ( cut_tails_t ( fv_ty ( pl_var place ) ) ( pl_path place ) n )
-}
-
-// The path from a deep tail's handle type to the place it names: through
-// a shared handle's `*` (the path kept is below it), or from a `% Frozen`
-// value (the path kept starts at it).
-@ deep_full i ty i below → i {
-    ? ( et_flag ty ETF_SHARED ) { ^ ( ep_cat ( ep_child 0 EE_STAR ) below ) } {}
-    ^ below
+// …of a place, below its first `n` elements: its end's type known unless
+// the place was cut already (`cutp`).
+@ cut_tails i place i n b cutp → i {
+    : i path ( pl_path place )
+    ? <= ( ep_len path ) n { ^ 0 } {}
+    : i rt ( fv_ty ( pl_var place ) )
+    ^ ( cut_tails_t rt path n ? cutp ET_NONE ( eng_ty_at rt path ) )
 }
 
 // Deep tails `dt` with `rest` below each: where a part of the place a loan
 // is on, `rest` below it, sits in those payloads - and the payloads `rest`
-// goes on into below the cut.
+// itself goes into, typed from the place's own type.
 @ deep_ext i dt i rest → i {
     ? | == dt 0 == rest 0 { ^ dt } {}
     : ~ i out 0
     : ~ i k 0
     ~ < k ( sq_len dt ) {
         : i d ( sq_at dt k )
-        : i ty ( tp_at d 2 0 )
-        : i b ( ep_cat ( tp_at d 2 1 ) rest )
-        = out ( sq_add out ( tp2 ty ( ep_take b PATH_MAX ) ) )
-        : i full ( deep_full ty b )
-        = out ( sq_union out ( cut_tails_t ty full + PATH_MAX - ( ep_len full ) ( ep_len b ) ) )
+        : i end ( dt_end d )
+        : b known >= end 0
+        // (around the new place: what was around the old one, the old one
+        // itself, and what `rest` goes through above its end)
+        : b ord | | ( dt_ord d ) & known ( et_flag end ETF_ORDERS ) & known ( ord_in end rest 1 )
+        : i nend ? known ( dt_tyk ( eng_ty_at end rest ) ) ET_NONE
+        : i ordw ? ord 1 0
+        : i nb ( ep_take ( ep_cat ( dt_below d ) rest ) PATH_MAX )
+        = out ( sq_add out ( tp4 ( dt_ty d ) nb ordw + nend 1 ) )
+        ? known { = out ( sq_union out ( cut_tails_t end rest 0 ( eng_ty_at end rest ) ) ) } {}
         = k + k 1
     }
     ^ out
@@ -15468,10 +15513,12 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
-// The type at the end of a deep tail's place.
+// The type at the end of a deep tail's place (KP_ANY if not known: it may
+// be any).
 @ deep_ty i d → i {
-    : i ty ( tp_at d 2 0 )
-    ^ ( eng_ty_at ty ( deep_full ty ( tp_at d 2 1 ) ) )
+    : i e ( dt_end d )
+    ? == e ET_NONE { ^ KP_ANY } {}
+    ^ e
 }
 
 // A change `eff` made through a place whose cut left out the deep tails
@@ -15486,16 +15533,15 @@ unsafe @ eng_byte s w i k → i {
     : ~ i k 0
     ~ < k ( sq_len all ) {
         : i d ( sq_at all k )
-        : i ty ( tp_at d 2 0 )
-        : i below ( tp_at d 2 1 )
-        : i full ( deep_full ty below )
+        : i ty ( dt_ty d )
+        : i below ( dt_below d )
         ? ( et_flag ty ETF_SHARED ) {
             ( region_effect st ty below eff 0 )
-            ? & ( et_flag ty ETF_ARC ) ! ( eng_change_ordered_t ty full ( ep_len below ) ) {
+            ? & ( et_flag ty ETF_ARC ) ! ( dt_ord d ) {
                 ( eng_err_named line EG_ARC ( nurl_str_cat3 `what an Arc shares, below ` ( eng_pname place ) `, is changed here` ) ( eng_pname place ) `` )
             } {}
         } {
-            ? & != 0 g_frozen_impls ! ( eng_change_ordered_t ty full - ( ep_len full ) 0 ) {
+            ? & != 0 g_frozen_impls ! ( dt_ord d ) {
                 ( eng_err_named line EG_FROZEN ( nurl_str_cat3 `what a '% Frozen' handle lends, below ` ( eng_pname place ) `, is changed here` ) ( eng_pname place ) `` )
             } {}
         }
@@ -15835,7 +15881,7 @@ unsafe @ eng_byte s w i k → i {
 
 // The type at the loan's place for kills_paths: `qty`, or the type of
 // place `q` where it is KP_OF (asked only when a rule needs it).
-@ kp_ty i q i qty → i { ? == qty KP_OF { ^ ( eng_ty_of q ) } {} ^ qty }
+@ kp_ty i q i qty → i { ? == qty KP_OF { ^ ( eng_ty_of q ) } {} ? == qty KP_ANY { ^ ET_NONE } {} ^ qty }
 
 @ kills_paths i eff i pp i q i qty i qp i k b pscalar → b {
     ? | | | | == k LK_SHARE == k LK_HELD == k LK_HELDIN == k LK_STALE == eff EF_PERMUTE { ^ F } {}
@@ -15881,7 +15927,7 @@ unsafe @ eng_byte s w i k → i {
         // may be the one it views, agora #411)
         ? & == k LK_VIEW | | == eff EF_REALLOC == eff EF_REPLACE == eff EF_DROP {
             : i qt ( kp_ty q qty )
-            ? & != qt ET_NONE | | == ( et_kind qt ) EK_NAMED == ( et_kind qt ) EK_OPT == ( et_kind qt ) EK_RES { ^ T } {}
+            ? | == qty KP_ANY & != qt ET_NONE | | == ( et_kind qt ) EK_NAMED == ( et_kind qt ) EK_OPT == ( et_kind qt ) EK_RES { ^ T } {}
         } {}
         ? & == k LK_HANDLE == eff EF_REPLACE {
             : ~ i r pp
@@ -15934,7 +15980,7 @@ unsafe @ eng_byte s w i k → i {
         : i d ( sq_at dq a )
         : ~ i b b0
         ~ < b ( sq_len ps ) {
-            ? & == ( tp_at d 2 0 ) ( sq_at ps b ) ( kills_paths eff ( sq_at ps + b 1 ) q ( deep_ty d ) ( tp_at d 2 1 ) k pscalar ) { ^ T } {}
+            ? & == ( dt_ty d ) ( sq_at ps b ) ( kills_paths eff ( sq_at ps + b 1 ) q ( deep_ty d ) ( dt_below d ) k pscalar ) { ^ T } {}
             = b + b 2
         }
         = a + a 1
@@ -16011,7 +16057,7 @@ unsafe @ eng_byte s w i k → i {
             = a 0
             ~ & ! hit < a ( sq_len dq ) {
                 : i d ( sq_at dq a )
-                ? & == ( tp_at d 2 0 ) ty ( kills_paths eff tail q ( deep_ty d ) ( tp_at d 2 1 ) ( el_kind l ) F ) { = hit T } {}
+                ? & == ( dt_ty d ) ty ( kills_paths eff tail q ( deep_ty d ) ( dt_below d ) ( el_kind l ) F ) { = hit T } {}
                 = a + a 1
             }
             ? hit { = dead ( sq_add dead l ) ( el_end_note l g_fc_line eff 0 EN_SHARED ) } {}
@@ -17303,7 +17349,7 @@ unsafe @ eng_byte s w i k → i {
                         ( el_key4 TG_RR l vid ( ep_child 0 fname ) )
                         : i nfull ( pl_make vid ( ep_cat ( ep_child 0 fname ) ( pl_path ( el_place l ) ) ) )
                         : i nl ( __el_keyed ( pl_make vid ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
-                        ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ) ) )
+                        ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX T ) ) )
                         ( im_put moved l + nl 1 )
                     } {}
                     = j + j 1
@@ -25918,13 +25964,16 @@ unsafe @ eng_byte s w i k → i {
     : i p3 ( ep_take ( pl_path place ) 3 )
     // (…and what its cut there leaves out - and what the cut of the loan's
     // own place left out - for the summary's SM_DEEP, AGORA-1122)
-    : i dt0 ( cut_tails place 3 )
     : i dl ( el_deep l )
+    // (a place PATH_MAX long may be one cut already: its end is not known
+    // then, unless the cut left something out, which says it)
+    : b pcut == ( ep_len ( pl_path place ) ) PATH_MAX
+    : i dt0 ( cut_tails place 3 pcut )
     : i dt ? == dl 0 dt0 ( sq_union dt0 dl )
     : ~ i k 0
     ~ < k ( sq_len dt ) {
         : i d ( sq_at dt k )
-        = g_s_deep ( sq_add g_s_deep ( tp4 pi p3 ( tp_at d 2 0 ) ( tp_at d 2 1 ) ) )
+        = g_s_deep ( sq_add g_s_deep ( tp3 pi p3 d ) )
         = k + k 1
     }
     ^ ( tp3 pi p3 kind )
@@ -26142,7 +26191,7 @@ unsafe @ eng_byte s w i k → i {
         ? < hit 0 { ( wv_push tmp he ) } {
             ( el_key3 TG_RB l vid )
             : i nl ( __el_keyed ( pl_make vid ( ep_take hit PATH_MAX ) ) ( el_kind l ) )
-            ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails ( pl_make vid hit ) PATH_MAX ) ) )
+            ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails ( pl_make vid hit ) PATH_MAX T ) ) )
             ( wv_push tmp ( he_make ( he_path he ) nl ) )
         }
         = k + k 1
