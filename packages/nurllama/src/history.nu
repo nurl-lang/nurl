@@ -26,7 +26,6 @@
 //   ( hist_get_messages conv )                → Json  array
 //   ( hist_delete_conversation conv guid )    → b
 //   ( hist_read_system guid )                 → !String String  the client's system prompt ("" = none)
-//   ( hist_get_system guid )                  → String  the same, unreadable = none
 //   ( hist_set_system guid text )             → b       ("" clears it)
 
 $ `stdlib/core/string.nu`
@@ -445,11 +444,6 @@ $ `deps/nurldb/src/nurldb.nu`
         F → {}
     }
     ^ @ !String String { T ( string_new ) }
-}
-
-// The same for a chat: an unreadable prompt is none.
-@ hist_get_system s guid → String {
-    ?? ( hist_read_system guid ) { T v → { ^ v } F _ → { ^ ( string_new ) } }
 }
 
 // Set (or, with "", clear) this client's system prompt. One transaction:

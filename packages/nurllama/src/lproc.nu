@@ -26,7 +26,10 @@
 // this once per token it hands out (a verified draft or the step's own
 // token), so it holds under speculative decoding too.
 
+$ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/thread.nu`
 $ `stdlib/std/float.nu`
 $ `stdlib/std/rng.nu`
 $ `deps/tokenizer/src/tokenizer.nu`
@@ -59,15 +62,16 @@ $ `jsongram.nu`
     ( Vec i ) eog
     i ntop  // logprobs: -1 none, else the alternatives each
     ( Vec LpTok ) lps
+    String vkey  // the vocabulary's identity for g_lp_vocab ("" until needed)
 }
 
 @ lproc_off → LProc {
-    ^ @ LProc { F 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) F ( jg_new F ) F ( string_new ) ( vec_new [i] ) -1 ( vec_new [LpTok] ) }
+    ^ @ LProc { F 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) F ( jg_new F ) F ( string_new ) ( vec_new [i] ) -1 ( vec_new [LpTok] ) ( string_new ) }
 }
 
 @ lproc_new f presence f frequency ( Vec i ) bias_id ( Vec f ) bias_v b json b obj_only b gate i ntop → LProc {
     : b on | | | | != presence 0.0 != frequency 0.0 > ( vec_len [i] bias_id ) 0 json >= ntop 0
-    ^ @ LProc { on presence frequency bias_id bias_v ( vec_new [i] ) ( vec_new [i] ) json ( jg_new obj_only ) & json gate ( string_new ) ( vec_new [i] ) ntop ( vec_new [LpTok] ) }
+    ^ @ LProc { on presence frequency bias_id bias_v ( vec_new [i] ) ( vec_new [i] ) json ( jg_new obj_only ) & json gate ( string_new ) ( vec_new [i] ) ntop ( vec_new [LpTok] ) ( string_new ) }
 }
 
 @ __lp_is_eog LProc p i id → b {
@@ -146,28 +150,46 @@ $ `jsongram.nu`
 
 : ( Locked LpVocab ) g_lp_vocab ( __lp_vocab0 )
 
+// The vocabulary's identity: its size, its total length and two
+// independent polynomial hashes of every piece (≈62 bits), computed once a
+// request (~20 ms for 248k pieces) — every piece counts, so two tokenizers
+// share cached bytes only if they agree everywhere a hash can see.
 @ __lp_vocab_key Tok t i n → String {
-    : ~ String key ( string_new )
-    ( string_push_int key n )
-    : ~ i k 1
+    : ~ i h1 7
+    : ~ i h2 11
+    : ~ i tot 0
+    : ~ i k 0
     ~ < k n {
-        ( string_push_char key 124 )
-        ( string_push_str key ( tok_piece_str t k ) )
-        = k * k 7
+        : ( Slice u ) v ( slice_of_str ( tok_piece_str t k ) )
+        : i m ( slice_len [u] v )
+        : ~ i q 0
+        ~ < q m {
+            : i c ( slice_byte v q )
+            = h1 % + * h1 131 c 2147483647
+            = h2 % + * h2 137 c 2147483629
+            = q + q 1
+        }
+        // (a piece boundary counts too)
+        = h1 % + * h1 131 256 2147483647
+        = h2 % + * h2 137 256 2147483629
+        = tot + tot m
+        = k + k 1
     }
-    ( string_push_char key 124 )
-    ( string_push_str key ( tok_piece_str t - n 1 ) )
+    : ~ String key ( string_new )
+    ( string_push_int key n ) ( string_push_char key 47 )
+    ( string_push_int key tot ) ( string_push_char key 47 )
+    ( string_push_int key h1 ) ( string_push_char key 47 )
+    ( string_push_int key h2 )
     ^ key
 }
 
-@ __lp_vocab_take Tok t i n → LpVocab {
+@ __lp_vocab_take Tok t i n String key → LpVocab {
     : ~ LpVocab v ( locked_take [LpVocab] g_lp_vocab )
-    : String key ( __lp_vocab_key t n )
     ? ( nurl_str_eq ( string_data key ) ( string_data . v key ) ) { ^ v } {}
     : ~ ( Vec ( Vec u ) ) all ( vec_with_cap [( Vec u )] n )
     : ~ i k 0
     ~ < k n { ( vec_push [( Vec u )] all ( tok_piece t k ) ) = k + k 1 }
-    ^ @ LpVocab { key all }
+    ^ @ LpVocab { ( string_clone key ) all }
 }
 
 // Whether a token with bytes `bs` may be drawn under the JSON mask: while
@@ -200,7 +222,8 @@ $ `jsongram.nu`
 // Mask every token at or above `cut` that may not be drawn; T when one may.
 @ __lp_mask_from inout LProc p Tok t inout ( Vec f ) lg f cut → b {
     : i n ( vec_len [f] lg )
-    : ~ LpVocab vv ( __lp_vocab_take t n )
+    ? == 0 ( string_len . p vkey ) { = . p vkey ( __lp_vocab_key t n ) } {}
+    : ~ LpVocab vv ( __lp_vocab_take t n . p vkey )
     : ~ b any F
     : ~ i k 0
     ~ < k n {

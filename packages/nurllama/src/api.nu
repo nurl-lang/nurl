@@ -856,9 +856,16 @@ $ `deps/hub/src/hub.nu`
         : ThinkSplit ts ( __api_think_split full . rq split . rq think_open )
         ? >= . ts cs 0 {
             : i tc ( nurl_str_find_from ( string_data full ) . ts cs `<tool_call>` )
-            ? & >= tc 0 > . r cupto tc {
-                = . r cupto ? > . r cfrom tc . r cfrom tc
-                ? > cs2 tc { = cs2 tc } {}
+            // the content ends before a call and the white space before it
+            // (the parse trims it); while the reply runs, trailing white
+            // space waits — a call may follow it
+            : ~ i lim ? < tc 0 ( string_len full ) tc
+            ? | >= tc 0 ! last {
+                ~ & > lim . ts cs != 0 ( is_space ( string_get full - lim 1 ) ) { = lim - lim 1 }
+            } {}
+            ? > . r cupto lim {
+                = . r cupto ? > . r cfrom lim . r cfrom lim
+                ? > cs2 lim { = cs2 lim } {}
             } {}
         } {}
     } {}
@@ -925,8 +932,18 @@ $ `deps/hub/src/hub.nu`
 
 // A token's logprob entry as OpenAI's chat gives it: its text, its bytes,
 // its log-probability, and (with `alts`) the likeliest alternatives'.
-@ __oai_lp_one Tok t i id f lp → Json {
-    : ( Vec u ) bs ( tok_piece t id )
+@ __oai_lp_one Tok t i id f lp → Json { ^ ( __oai_lp_span t id lp 0 -1 ) }
+
+// The same with the token's text cut to its bytes [lo, hi) (hi -1: all):
+// a token that crosses the content's start or end shows the part that is
+// content, so the tokens' text joins to exactly the content.
+@ __oai_lp_span Tok t i id f lp i lo i hi → Json {
+    : ( Vec u ) all ( tok_piece t id )
+    : i n ( vec_len [u] all )
+    : i h ? | < hi 0 > hi n n hi
+    : ~ ( Vec u ) bs ( vec_new [u] )
+    : ~ i q ? < lo 0 0 lo
+    ~ < q h { ( vec_push [u] bs ( vec_at [u] all q ) ) = q + q 1 }
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `token` ( json_str_lit ( string_data ( __api_utf8 ( bytes_to_str ( vec_clone [u] bs ) ) ) ) ) )
     : b _2 ( json_obj_set o `logprob` ( json_float lp ) )
@@ -937,8 +954,8 @@ $ `deps/hub/src/hub.nu`
     ^ o
 }
 
-@ __oai_lp_entry Tok t LpTok x → Json {
-    : Json o ( __oai_lp_one t . x id . x lp )
+@ __oai_lp_entry Tok t LpTok x i lo i hi → Json {
+    : Json o ( __oai_lp_span t . x id . x lp lo hi )
     : Json tops ( json_arr_new )
     : ~ i k 0
     ~ < k ( vec_len [i] . x top_id ) {
@@ -952,7 +969,7 @@ $ `deps/hub/src/hub.nu`
 // The logprobs of the choice's tokens that end in (from, upto] — chat's
 // {content: […]} or the completions API's {tokens, token_logprobs,
 // top_logprobs, text_offset}.
-@ __oai_lp Tok t b chat ( Vec LpTok ) lps ( Vec i ) tends i k0 i from i upto → Json {
+@ __oai_lp Tok t b chat ( Vec LpTok ) lps ( Vec i ) tends i base i k0 i from i upto → Json {
     : Json o ( json_obj_new )
     : Json content ( json_arr_new )
     : Json toks ( json_arr_new )
@@ -961,10 +978,16 @@ $ `deps/hub/src/hub.nu`
     : Json offs ( json_arr_new )
     : ~ i k k0
     ~ < k ( vec_len [LpTok] lps ) {
+        // the token's span in `full` (a token starts where the last one
+        // ended; the first where the reply began, past a forced prefill),
+        // kept where it overlaps (from, upto] and cut to the overlap
         : i e ( vec_at [i] tends k )
-        ? & > e from <= e upto {
+        : i st ? > k 0 ( vec_at [i] tends - k 1 ) base
+        ? & > e from < st upto {
             : LpTok x ( vec_at [LpTok] lps k )
-            ? chat { : b _1 ( json_arr_push content ( __oai_lp_entry t x ) ) } {
+            : i lo - ? > from st from st st
+            : i hi - ? < upto e upto e st
+            ? chat { : b _1 ( json_arr_push content ( __oai_lp_entry t x lo hi ) ) } {
                 : ( Vec u ) bs ( tok_piece t . x id )
                 : b _2 ( json_arr_push toks ( json_str_lit ( string_data ( __api_utf8 ( bytes_to_str ( vec_clone [u] bs ) ) ) ) ) )
                 : b _3 ( json_arr_push tlps ( json_float . x lp ) )
@@ -1125,7 +1148,7 @@ $ `deps/hub/src/hub.nu`
             ? >= . rq ntop 0 {
                 : i a ( __api_answer_at rq . one full )
                 : i ce ( __api_content_end rq . one full a called )
-                : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends 0 ? < a 0 ce a ce ) )
+                : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends ( string_len . rq prefill ) 0 ? < a 0 ce a ce ) )
             } { : b _6b ( json_obj_set ch `logprobs` ( json_null ) ) }
             : b _7 ( json_obj_set ch `finish_reason` ( json_str_lit ? called `tool_calls` ( string_data . one finish ) ) )
             : b _8 ( json_arr_push arr ch )
@@ -1365,7 +1388,7 @@ $ `deps/hub/src/hub.nu`
                                 ~ & < hi ( vec_len [i] tends ) <= ( vec_at [i] tends hi ) csent { = hi + hi 1 }
                                 ? > hi lsent {
                                     : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
-                                    : Json lp ( __oai_lp t == . rq proto API_OAI_CHAT lps tends lsent ? < from a a from csent )
+                                    : Json lp ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent ? < from a a from csent )
                                     ? ( __api_write_str c ( __oai_lp_chunk rq lp ) ) {} { = broken T }
                                     = lsent hi
                                 } {}
@@ -1410,7 +1433,7 @@ $ `deps/hub/src/hub.nu`
                     : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
                     : i ce ( __api_content_end rq full a called )
                     : i lo ? < a 0 ce ? < from a a from
-                    : b _l ( __api_write_str c ( __oai_lp_chunk rq ( __oai_lp t == . rq proto API_OAI_CHAT lps tends lsent lo ce ) ) )
+                    : b _l ( __api_write_str c ( __oai_lp_chunk rq ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent lo ce ) ) )
                 } {}
                 ( __api_end_choice c rq ? called `tool_calls` finish0 calls )
             } {}
@@ -1804,6 +1827,10 @@ $ `deps/hub/src/hub.nu`
         }
         F → {}
     }
+    // a forced call is the reply, not a JSON document: the two cannot both hold
+    ? & . rq json > ( string_len . opts force ) 0 {
+        ^ ( string_from `response_format cannot be combined with a tool_choice that forces a call` )
+    } {}
     // logprobs: chat's boolean + top_logprobs (0-20); the completions API's
     // count of alternatives (0-5)
     ?? ( json_obj_get j `logprobs` ) {
@@ -2266,7 +2293,7 @@ $ `deps/hub/src/hub.nu`
 // Ensure the configured model is loaded, render the message history
 // through its chat template, and return the assistant's reply — or
 // the reason it cannot (no model configured / the load failed).
-@ __web_reply s guid Json history s new_content → !String String {
+@ __web_reply String sys Json history s new_content → !String String {
     ? == 0 ( nurl_str_len ( string_data ( __api_cfg_model ) ) ) {
         ^ @ !String String { F ( string_from `no model is configured — restart the server with a model: nurllama serve MODEL (or run the setup wizard: nurllama start)` ) }
     } {}
@@ -2277,7 +2304,7 @@ $ `deps/hub/src/hub.nu`
     : Llm m ( __api_llm )
     : Tok t ( Tok_share ( llm_tok m ) )
     // message list = the client's system prompt + stored history + the new user turn
-    : ( Vec ChatMsg ) msgs ( __web_msgs guid history new_content )
+    : ( Vec ChatMsg ) msgs ( __web_msgs sys history new_content )
     : String prompt ( chat_render g_api_style msgs )
     : ( Vec i ) ids ( tok_encode t ( string_data prompt ) T )
     // (a long saved system prompt can outgrow the context: said, not
@@ -2366,9 +2393,8 @@ $ `deps/hub/src/hub.nu`
 
 // A web chat's messages: the client's system prompt (when it set one), the
 // stored turns, and the new user turn.
-@ __web_msgs s guid Json history s content → ( Vec ChatMsg ) {
+@ __web_msgs String sys Json history s content → ( Vec ChatMsg ) {
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
-    : String sys ( hist_get_system guid )
     ? > ( string_len sys ) 0 { ( vec_push [ChatMsg] msgs ( chat_msg `system` ( string_data sys ) ) ) } {}
     : ~ i k 0
     ~ < k ( json_arr_len history ) {
@@ -2480,8 +2506,16 @@ $ `deps/hub/src/hub.nu`
                 ( mutex_lock g_api_gen )
                 // the prior turns (before adding this one) are the context
                 : Json history ( hist_get_messages conv )
-                : b _u ( hist_add_message conv `user` ( string_data content ) ( hist_now ) )
-                : !String String wr ( __web_reply ( string_data guid ) history ( string_data content ) )
+                // (the client's system prompt is read first: a failed read
+                // refuses the turn — not stored, not answered without it)
+                : ~ ! String String wr @ !String String { F ( string_from `could not read your system prompt — try again` ) }
+                ?? ( hist_read_system ( string_data guid ) ) {
+                    T sys → {
+                        : b _u ( hist_add_message conv `user` ( string_data content ) ( hist_now ) )
+                        = wr ( __web_reply sys history ( string_data content ) )
+                    }
+                    F _ → {}
+                }
                 ?? wr {
                     T rp → { : b _a ( hist_add_message conv `assistant` ( string_data rp ) ( hist_now ) ) }
                     F _ → {}
@@ -2559,8 +2593,15 @@ $ `deps/hub/src/hub.nu`
     : ~ i conv conv0
     ? < conv 0 { = conv ( hist_new_conversation guid ( string_data model ) ( hist_now ) ) } {}
     : Json history ( hist_get_messages conv )
+    // (the client's system prompt first: a failed read refuses the turn
+    // before it is stored, rather than answering without the prompt)
+    : ~ String sys ( string_new )
+    ?? ( hist_read_system guid ) {
+        T v → { = sys v }
+        F _ → { ^ ( __api_error_chunked c API_WEB 500 `could not read your system prompt — try again` `` ) }
+    }
     : b _u ( hist_add_message conv `user` content ( hist_now ) )
-    : ( Vec ChatMsg ) msgs ( __web_msgs guid history content )
+    : ( Vec ChatMsg ) msgs ( __web_msgs sys history content )
     : ~ ChatOpts opts ( chat_opts_none )
     = . opts thinking ? think 1 0
     : String prompt ( chat_render_opts g_api_style msgs opts )
