@@ -11,7 +11,8 @@
   - a `dyn` value owns its box;
   - a join binding that lends a local's field is copied in when it is handed outward;
   - a view inside an option parameter is the caller's lend;
-  - an `inout` owned slice may not be given a slice it does not own.
+  - an `inout` owned slice may not be given a slice it does not own;
+  - a `sink` parameter handed back whole is the caller's value, not a lend (a false refusal fixed).
 
   The default compile is unchanged: the walk still decides. The reference checker's false accepts over all probes fell from 44 to 24.
 - **The core IR drops a temporary where codegen releases it**: right after a number field is read out of it (`. ( mk ) n`), instead of at the end of the statement (AGORA-877).

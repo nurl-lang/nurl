@@ -6072,6 +6072,13 @@ def check_program(prog, max_rounds=40):
             # closure), handed back as a handle: codegen answers per run by
             # its flag (`^ p`)
             ty = fn.vars[fn.params[k]].ty if k < len(fn.params) else None
+            # (…or a `sink` one handed back whole - as a handle, or a raw
+            # string or slice as the view it is: the function's own value,
+            # owned by the caller once handed back, `@ keep sink [i a → [i
+            # { ^ a }`; a part of it, a view into it, stays a lend)
+            if (not path and k < len(fn.modes) and fn.modes[k] == "sink" and ty is not None
+                    and ty[0] != "closure" and (kind == "handle" or (kind == "view" and ty[0] in VIEW_TYPES))):
+                return True
             return (not path and kind == "handle" and k < len(fn.modes) and fn.modes[k] != "sink"
                     and ty is not None and ty[0] not in VIEW_TYPES and ty[0] != "closure")
         lent = {k for (k, path, kind) in sm["lends"] if not whole_back(k, path, kind)} & set(sm["consumes"])
