@@ -10,7 +10,8 @@ public import D.TieReg
 # D9: a call's frame (AGORA-1100, step 2c-iii, first part)
 
 A2 runs a call inline in one store (`A2.callStmt`): the callee's body runs
-inside `.frozen z …`, `z` the caller's variables but the `inout` arguments.
+inside `.frozen z io …`, `z` the caller's variables but the `inout` arguments,
+`io` those arguments.
 The D graph of the caller is one frame, so the simulation composes a call by
 its effect on the caller's frame. That needs to know which caller slots the
 callee's run leaves as they were.
@@ -18,7 +19,7 @@ callee's run leaves as they were.
 A2 proves it inside `A2.preserve` (`A2.Frz`: a typed step keeps every slot of
 the list it lends out) but its `A2.preservation` drops it. Here it is kept
 (`D.Tie.preservation_frz`) and composed over a run that ends without the
-sweep (`A2.Steps0`, `D.Tie.steps0_frz`). A frozen body `.frozen z s` is typed
+sweep (`A2.Steps0`, `D.Tie.steps0_frz`). A frozen body `.frozen z io s` is typed
 with the frame list `F ++ z'` (`A2.StmtT.frozen`, `z'` the part of `z` the
 derivation lends; for a call, `A2.Call` builds it with `z' = zN`: the caller's
 variables but the `inout` arguments, the roots closures handed to the call may
@@ -173,6 +174,62 @@ theorem ownIff_of {m : Mem} {x : Var} {P : Val → Prop} {Q : Prop}
   · rename_i hx
     exact ⟨fun v h' => absurd h' (hx v), fun _ => h⟩
 
+/-- **`FrameRel` from its owners**: a D frame whose live blocks each have
+    one owning slot of `S`, owning a value, and whose owning slots of `S` are
+    exactly those that own a value, relates to a store A2's heap invariant
+    holds of, each block standing for its owner's value's addresses. -/
+theorem frameRel_mk {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
+    (hnd : live.Nodup) (hlm : ∀ b ∈ live, b < fr.next)
+    (hvm : ∀ s b, fr.val s = some b → b < fr.next)
+    (hout : ∀ x, x ∉ S → fr.val x = none ∧ fr.flg x = false)
+    (huniq : ∀ x y b, x ∈ S → y ∈ S → b ∈ live →
+      fr.val x = some b → fr.flg x = true → fr.val y = some b → fr.flg y = true → x = y)
+    (hheld : ∀ b ∈ live, ∃ y ∈ S, fr.val y = some b ∧ fr.flg y = true ∧ Owns m y)
+    (hown : ∀ y ∈ S, Owns m y → ∃ b ∈ live, fr.val y = some b ∧ fr.flg y = true)
+    (hnown : ∀ y ∈ S, ¬ Owns m y → fr.flg y = false) (hh : HeapOK m) :
+    ∃ ownMap, FrameRel S m fr live ownMap := by
+  classical
+  let ownMap : Nat → List Nat := fun b =>
+    if hb : ∃ x ∈ S, fr.val x = some b ∧ fr.flg x = true then
+      match m.st (Classical.choose hb) with
+      | some ⟨true, some v⟩ => v.ids
+      | _ => []
+    else []
+  have hmap : ∀ b ∈ live, ∀ x ∈ S, fr.val x = some b → fr.flg x = true →
+      ∀ v, m.st x = some ⟨true, some v⟩ → ownMap b = v.ids := by
+    intro b hb x hx hv hf v hxv
+    have hex : ∃ x ∈ S, fr.val x = some b ∧ fr.flg x = true := ⟨x, hx, hv, hf⟩
+    have hc := Classical.choose_spec hex
+    have heq : Classical.choose hex = x := huniq _ _ _ hc.1 hx hb hc.2.1 hc.2.2 hv hf
+    show (if hb : _ then _ else _) = _
+    rw [dite_eq_left hex]
+    simp only [heq, hxv]
+  have hheld' : ∀ b ∈ live, ∃ x ∈ S, ∃ v, m.st x = some ⟨true, some v⟩ ∧
+      fr.val x = some b ∧ fr.flg x = true ∧ ownMap b = v.ids := by
+    intro b hb
+    obtain ⟨y, hy, hv, hf, v, hyv⟩ := hheld b hb
+    exact ⟨y, hy, v, hyv, hv, hf, hmap b hb y hy hv hf v hyv⟩
+  refine ⟨ownMap, {
+    nodup := hnd
+    liveMade := hlm
+    valMade := hvm
+    outside := hout
+    addrLive := fun b hb i hi => ?_
+    addrDisj := fun b1 hb1 b2 hb2 hne i hi1 hi2 => ?_
+    ownIff := fun x hx => ?_
+    held := hheld'
+    uniqOwner := huniq }⟩
+  · obtain ⟨x, _, v, hxv, _, _, hob⟩ := hheld' b hb
+    exact hh.alloc x v hxv i (hob ▸ hi)
+  · obtain ⟨x1, _, v1, hx1, hv1, _, hob1⟩ := hheld' b1 hb1
+    obtain ⟨x2, _, v2, hx2, hv2, _, hob2⟩ := hheld' b2 hb2
+    have hne' : x1 ≠ x2 := fun he => by
+      subst he; rw [hv1] at hv2; exact hne (Option.some.inj hv2)
+    exact hh.disj x1 x2 v1 v2 hne' hx1 hx2 i (hob1 ▸ hi1) (hob2 ▸ hi2)
+  · refine ownIff_split (fun v hxv => ?_) (hnown x hx)
+    obtain ⟨b, hb, hv, hf⟩ := hown x hx ⟨v, hxv⟩
+    exact ⟨b, hb, hv, hf, hmap b hb x hx hv hf v hxv⟩
+
 /-- **The frame rule of `FrameRel`, values changed in place**: a store in
     which every slot of `S` owns a value exactly when it did, and A2's heap
     invariant holds, relates to the same D frame, each block now standing
@@ -184,52 +241,14 @@ theorem frameRel_reown {S : List Var} {m m' : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (h : FrameRel S m fr live ownMap)
     (hown : ∀ x ∈ S, Owns m x ↔ Owns m' x) (hh : HeapOK m') :
     ∃ ownMap', FrameRel S m' fr live ownMap' := by
-  classical
-  let ownMap' : Nat → List Nat := fun b =>
-    if hb : ∃ x ∈ S, fr.val x = some b ∧ fr.flg x = true then
-      match m'.st (Classical.choose hb) with
-      | some ⟨true, some v⟩ => v.ids
-      | _ => []
-    else []
-  -- the map at a block is its owner's value
-  have hmap : ∀ b ∈ live, ∀ x ∈ S, fr.val x = some b → fr.flg x = true →
-      ∀ v, m'.st x = some ⟨true, some v⟩ → ownMap' b = v.ids := by
-    intro b hb x hx hv hf v hxv
-    have hex : ∃ x ∈ S, fr.val x = some b ∧ fr.flg x = true := ⟨x, hx, hv, hf⟩
-    have hc := Classical.choose_spec hex
-    have heq : Classical.choose hex = x := h.uniqOwner _ _ _ hc.1 hx hb hc.2.1 hc.2.2 hv hf
-    show (if hb : _ then _ else _) = _
-    rw [dite_eq_left hex]
-    simp only [heq, hxv]
-  -- every live block's owner owns a value in the new store
-  have hheld : ∀ b ∈ live, ∃ x ∈ S, ∃ v, m'.st x = some ⟨true, some v⟩ ∧
-      fr.val x = some b ∧ fr.flg x = true ∧ ownMap' b = v.ids := by
-    intro b hb
-    obtain ⟨x, hx, v, hxv, hv, hf, _⟩ := h.held b hb
-    obtain ⟨v', hv'⟩ := (hown x hx).mp ⟨v, hxv⟩
-    exact ⟨x, hx, v', hv', hv, hf, hmap b hb x hx hv hf v' hv'⟩
-  refine ⟨ownMap', {
-    nodup := h.nodup
-    liveMade := h.liveMade
-    valMade := h.valMade
-    outside := h.outside
-    addrLive := fun b hb i hi => ?_
-    addrDisj := fun b1 hb1 b2 hb2 hne i hi1 hi2 => ?_
-    ownIff := fun x hx => ?_
-    held := hheld
-    uniqOwner := h.uniqOwner }⟩
-  · obtain ⟨x, _, v, hxv, _, _, hob⟩ := hheld b hb
-    exact hh.alloc x v hxv i (hob ▸ hi)
-  · obtain ⟨x1, _, v1, hx1, hv1, _, hob1⟩ := hheld b1 hb1
-    obtain ⟨x2, _, v2, hx2, hv2, _, hob2⟩ := hheld b2 hb2
-    have hne' : x1 ≠ x2 := fun he => by
-      subst he; rw [hv1] at hv2; exact hne (Option.some.inj hv2)
-    exact hh.disj x1 x2 v1 v2 hne' hx1 hx2 i (hob1 ▸ hi1) (hob2 ▸ hi2)
-  · obtain ⟨hown1, hnown⟩ := ownIff_of (h.ownIff x hx)
-    refine ownIff_split (fun v' hxv' => ?_) (fun hn => hnown (fun ho => hn ((hown x hx).mp ho)))
-    obtain ⟨v, hxv⟩ := (hown x hx).mpr ⟨v', hxv'⟩
-    obtain ⟨b, hb, hv, hf, _⟩ := hown1 v hxv
-    exact ⟨b, hb, hv, hf, hmap b hb x hx hv hf v' hxv'⟩
+  refine frameRel_mk h.nodup h.liveMade h.valMade h.outside h.uniqOwner (fun b hb => ?_)
+    (fun y hy ho => ?_) (fun y hy hn => ?_) hh
+  · obtain ⟨y, hy, v, hyv, hv, hf, _⟩ := h.held b hb
+    exact ⟨y, hy, hv, hf, (hown y hy).mp ⟨v, hyv⟩⟩
+  · obtain ⟨v, hv⟩ := (hown y hy).mpr ho
+    obtain ⟨b, hb, hvb, hf, _⟩ := (ownIff_of (h.ownIff y hy)).1 v hv
+    exact ⟨b, hb, hvb, hf⟩
+  · exact (ownIff_of (h.ownIff y hy)).2 (fun ho => hn ((hown y hy).mp ho))
 
 /-- The bridge from A2's typing to `Owns`: a binding whose entry owns and is
     live owns a value in a store A2's invariant holds of (`MInv.slot`,
@@ -296,19 +315,25 @@ theorem steps_owns_end {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx}
     holds them live too (`skipT_live`), so each owns a value
     (`owns_of_entry`). This is the store fact `frameRel_reown` needs of an
     `inout` argument. -/
-theorem frozen_io_owns {P : Prog} {ξ : Exits} {Γ : Ctx} {F z io : List Var} {Δ : Ctx}
-    (ht : StmtT P ξ Γ F (.frozen z io .skip) Δ) {m : Mem} (hi : A2.Inv m Γ F (.frozen z io .skip)) :
+theorem frozen_io_owns' {P : Prog} {ξ : Exits} {Γ : Ctx} {F z io : List Var} {Δ : Ctx}
+    (ht : StmtT P ξ Γ F (.frozen z io .skip) Δ) {m : Mem} (hi : MInv m Γ) :
     ∀ v ∈ io, Owns m v := by
-  generalize hs : Stmt.frozen z io .skip = s0 at ht hi
+  generalize hs : Stmt.frozen z io .skip = s0 at ht
   induction ht with
   | frozen hb _ hio =>
     cases hs
     intro v hv
     obtain ⟨E, hE, ho, hl⟩ := hio v hv
     obtain ⟨E0, h0, hm0, hl0⟩ := skipT_live hb hE hl
-    exact owns_of_entry hi.toMInv h0 (hm0 ▸ ho) hl0
-  | sub hw _ _ ih => exact ih hs (hi.weaker hw)
+    exact owns_of_entry hi h0 (hm0 ▸ ho) hl0
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
+
+/-- `frozen_io_owns'` from the whole invariant. -/
+theorem frozen_io_owns {P : Prog} {ξ : Exits} {Γ : Ctx} {F z io : List Var} {Δ : Ctx}
+    (ht : StmtT P ξ Γ F (.frozen z io .skip) Δ) {m : Mem} (hi : A2.Inv m Γ F (.frozen z io .skip)) :
+    ∀ v ∈ io, Owns m v :=
+  frozen_io_owns' ht hi.toMInv
 
 /-! ## The call step: the `sink` arguments
 
@@ -458,62 +483,6 @@ theorem letcall_frame {S : List Var} {m m' : Mem} {fn : Fn} {args : List Var} {x
 `FrameRel` is determined, up to the addresses each block stands for, by
 which slot owns which live block: given that, and A2's heap invariant, the
 addresses are the owners' values'. -/
-
-/-- **`FrameRel` from its owners**: a D frame whose live blocks each have
-    one owning slot of `S`, owning a value, and whose owning slots of `S` are
-    exactly those that own a value, relates to a store A2's heap invariant
-    holds of, each block standing for its owner's value's addresses. -/
-theorem frameRel_mk {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
-    (hnd : live.Nodup) (hlm : ∀ b ∈ live, b < fr.next)
-    (hvm : ∀ s b, fr.val s = some b → b < fr.next)
-    (hout : ∀ x, x ∉ S → fr.val x = none ∧ fr.flg x = false)
-    (huniq : ∀ x y b, x ∈ S → y ∈ S → b ∈ live →
-      fr.val x = some b → fr.flg x = true → fr.val y = some b → fr.flg y = true → x = y)
-    (hheld : ∀ b ∈ live, ∃ y ∈ S, fr.val y = some b ∧ fr.flg y = true ∧ Owns m y)
-    (hown : ∀ y ∈ S, Owns m y → ∃ b ∈ live, fr.val y = some b ∧ fr.flg y = true)
-    (hnown : ∀ y ∈ S, ¬ Owns m y → fr.flg y = false) (hh : HeapOK m) :
-    ∃ ownMap, FrameRel S m fr live ownMap := by
-  classical
-  let ownMap : Nat → List Nat := fun b =>
-    if hb : ∃ x ∈ S, fr.val x = some b ∧ fr.flg x = true then
-      match m.st (Classical.choose hb) with
-      | some ⟨true, some v⟩ => v.ids
-      | _ => []
-    else []
-  have hmap : ∀ b ∈ live, ∀ x ∈ S, fr.val x = some b → fr.flg x = true →
-      ∀ v, m.st x = some ⟨true, some v⟩ → ownMap b = v.ids := by
-    intro b hb x hx hv hf v hxv
-    have hex : ∃ x ∈ S, fr.val x = some b ∧ fr.flg x = true := ⟨x, hx, hv, hf⟩
-    have hc := Classical.choose_spec hex
-    have heq : Classical.choose hex = x := huniq _ _ _ hc.1 hx hb hc.2.1 hc.2.2 hv hf
-    show (if hb : _ then _ else _) = _
-    rw [dite_eq_left hex]
-    simp only [heq, hxv]
-  have hheld' : ∀ b ∈ live, ∃ x ∈ S, ∃ v, m.st x = some ⟨true, some v⟩ ∧
-      fr.val x = some b ∧ fr.flg x = true ∧ ownMap b = v.ids := by
-    intro b hb
-    obtain ⟨y, hy, hv, hf, v, hyv⟩ := hheld b hb
-    exact ⟨y, hy, v, hyv, hv, hf, hmap b hb y hy hv hf v hyv⟩
-  refine ⟨ownMap, {
-    nodup := hnd
-    liveMade := hlm
-    valMade := hvm
-    outside := hout
-    addrLive := fun b hb i hi => ?_
-    addrDisj := fun b1 hb1 b2 hb2 hne i hi1 hi2 => ?_
-    ownIff := fun x hx => ?_
-    held := hheld'
-    uniqOwner := huniq }⟩
-  · obtain ⟨x, _, v, hxv, _, _, hob⟩ := hheld' b hb
-    exact hh.alloc x v hxv i (hob ▸ hi)
-  · obtain ⟨x1, _, v1, hx1, hv1, _, hob1⟩ := hheld' b1 hb1
-    obtain ⟨x2, _, v2, hx2, hv2, _, hob2⟩ := hheld' b2 hb2
-    have hne' : x1 ≠ x2 := fun he => by
-      subst he; rw [hv1] at hv2; exact hne (Option.some.inj hv2)
-    exact hh.disj x1 x2 v1 v2 hne' hx1 hx2 i (hob1 ▸ hi1) (hob2 ▸ hi2)
-  · refine ownIff_split (fun v hxv => ?_) (hnown x hx)
-    obtain ⟨b, hb, hv, hf⟩ := hown x hx ⟨v, hxv⟩
-    exact ⟨b, hb, hv, hf, hmap b hb x hx hv hf v hxv⟩
 
 /-- **A binding that comes to own a value takes a fresh D block** (`new x`):
     the call's result moved to the caller's binding `x`, every other slot of

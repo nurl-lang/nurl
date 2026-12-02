@@ -127,6 +127,7 @@ public import D.OwnStep
   typing holds them owning and live in the body's output (`A2.CallH.inout_end_live`), so once
   the body has ended each owns a value (`D.Tie.frozen_io_owns`). A call's first step is, on
   the caller's D frame, a `sink` and an `off` of each `sink` argument (`D.Tie.letcall_frame`).
-  The result's move to the caller's binding is a fresh D block for it (`D.Tie.frameRel_new_owner`,
+  An owned result's move to the caller's binding is a fresh D block for it (a borrowed
+  one, `fn.resOwn = false`, is copied and owns nothing) (`D.Tie.frameRel_new_owner`,
   through `D.Tie.frameRel_mk`). The composition of a whole call, from these pieces, is still to
   come. -/

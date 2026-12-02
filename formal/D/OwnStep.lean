@@ -11,7 +11,8 @@ public import D.OwnFrame
 statement does not name as it was, or, when the slot is the owner of a `Vec`
 changed in place through a borrow (`A2.NodeOf`), still owning a value (`KO`);
 and names it no more after. A call through a package is asked to pass the
-slot only to `in` parameters (`CapY`): one that passes it `inout`, a capture
+slot only to `in` parameters (`CapY`: not `inout`, nor `sink`, which would
+clear the slot): one that passes it `inout`, a capture
 by name, opens a frozen node whose `io` records it, which the run-level
 composition handles.
 -/
@@ -388,8 +389,10 @@ theorem KO.trans {a b c : Option A2.Slot} (h1 : KO a b) (h2 : KO b c) : KO a c :
 
 /-- **A run keeps the ownership of a slot it never names** (`Step.keepOwn`,
     composed over `A2.Steps0`): given an invariant of the run's
-    configurations that keeps every closure call from passing the slot
-    `inout` (`CapY`) and the slot below the next fresh variable, a run from
+    configurations that keeps every closure call from passing the slot to
+    any parameter but an `in` one, `inout` or `sink` (`CapY`; a `sink` one
+    would clear the slot, `A2.BindParams.sink`), and the slot below the next
+    fresh variable, a run from
     a statement that does not name the slot leaves it as it was or still
     owning a value, and names it no more. -/
 theorem steps0_keepOwn {P : Prog} {y : Var} {Q : Mem → Stmt → Prop}
@@ -407,21 +410,6 @@ theorem steps0_keepOwn {P : Prog} {y : Var} {Q : Mem → Stmt → Prop}
     obtain ⟨h3, h4⟩ := ih hr (hQ hq hst) (h2 _ _ rfl)
     exact ⟨h1.trans h3, h4⟩
   | panic _ => cases hr
-
-/-- `frozen_io_owns` asks only the store invariant (`A2.MInv`). -/
-theorem frozen_io_owns' {P : Prog} {ξ : Exits} {Γ : Ctx} {F z io : List Var} {Δ : Ctx}
-    (ht : StmtT P ξ Γ F (.frozen z io .skip) Δ) {m : Mem} (hi : MInv m Γ) :
-    ∀ v ∈ io, Owns m v := by
-  generalize hs : Stmt.frozen z io .skip = s0 at ht
-  induction ht with
-  | frozen hb _ hio =>
-    cases hs
-    intro v hv
-    obtain ⟨E, hE, ho, hl⟩ := hio v hv
-    obtain ⟨E0, h0, hm0, hl0⟩ := skipT_live hb hE hl
-    exact owns_of_entry hi h0 (hm0 ▸ ho) hl0
-  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
-  | _ => cases hs
 
 /-- The typing of a statement types its redex (`A3.Redex`, through the
     typing of each frame around it). -/
@@ -449,9 +437,9 @@ theorem owns_at_frozen_end {P : Prog} {m : Mem} {s : Stmt} {K : Stmt → Stmt} {
 
 /-- The names a statement holds, counting what each frozen node records as
     its call's `inout` arguments (`io`): a slot recorded there may be moved
-    and given back inside the node, and is owned again only at its end
-    (`owns_at_frozen_end`), so the node holds it from the call that records
-    it to its end. -/
+    and given back inside the node. If the node then finishes normally, the
+    slot is owned again at its end (`owns_at_frozen_end`), so the node holds
+    it from the call that records it to its end. -/
 def _root_.A2.Stmt.nmio : Stmt → List Var
   | .skip => []
   | .seq a b => a.nmio ++ b.nmio
