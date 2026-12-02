@@ -11,3 +11,7 @@
 ### Changed
 
 - **Certificate schema `nurl-cert/3`** (AGORA-1022). A bundle's claims are M.safe, M.leak, (M.race,) M.unsafe, N.cap, then **F.model**; `hashes.model_core` and `hashes.model_lean` are present together, exactly when F.model is proved; every bundle's ledger has the `functional-model` row, and `lean-kernel` backs F.model too when it is proved. Without `--model` F.model is `open` ("not asked for"), so a certify run costs what it did. Migration: certify again any bundle written under `nurl-cert/2`; `verify` refuses them by their schema. The repository holds none.
+
+### Performance
+
+- **F.model, measured against its base de98c1b** (AGORA-1021, AGORA-1022). An ordinary compile emits the same bytes, so binaries are unchanged; nurlc compiles in 6.24 s against 6.35 s with the same peak memory. nurl-cert `translate` gives the same output in 0.166 s CPU against 0.190 s, with the same peak RSS. `certify` without `--model` takes 98.7 s CPU against 102.2 s over the 77 certify programs (−3.4 %), with the same 44 certified. docs/dev/CERTIFICATE.md §6.

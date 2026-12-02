@@ -992,6 +992,28 @@ changelog names: an accepted program loads 1.7 MB less of `C.Elab`, a
 threaded one 17 MB less in all). A single-threaded program's Caps.lean
 loads no A3 (`C.Caps3` is apart).
 
+
+F.model (AGORA-1021, AGORA-1022, AGORA-1111) costs certify nothing when it
+is not asked for. The whole work was measured against its base de98c1b on
+one machine. Both nurl-cert builds came from the same compiler and ran
+against the same `formal/`, base first, then the change:
+
+- nurlc: `docs/dev/CORE_IR.md` §8.6. An ordinary compile emits the same
+  bytes (LLVM IR and `--emit-core`), so a program's binary runs exactly as
+  before. Compile time 6.24 s against 6.35 s, the same peak memory.
+- nurl-cert `translate` over the 77 certify programs' core IR: the same
+  output bytes, 0.166 s CPU against 0.190 s (median of five), the same
+  peak RSS (13.2 MB).
+- `nurl-cert certify` without `--model`, over the 77 certify programs:
+  98.7 s CPU against 102.2 s (median of three, −3.4 %), the same 44
+  certified.
+- `formal/`: F/Loop.lean and F/Call.lean add 2.9 s CPU to the build.
+- `--model` costs what Lean's check of Model.lean costs, from 2 s
+  (`while_loop_summing`) to 85 s (`int_recursion_early_return`, a recursive
+  model run at depth `2 ^ 64`). The equations for every argument are not
+  part of a bundle. `tools/ncore/fmodel.sh` proves them: 15 s to 140 s
+  each.
+
 Without `--certify`, nothing changes:
 - `--list-sources=TAG` is off by default;
 - 2120 programs compile byte-identical (compiler/tests, the certify
