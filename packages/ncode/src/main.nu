@@ -20,90 +20,10 @@ $ `stdlib/ext/json.nu`
 $ `deps/openai/src/openai.nu`
 $ `tools.nu`
 $ `mcp.nu`
+$ `config.nu`
+$ `wizard.nu`
 
 @ VERSION → s { ^ `0.1.0` }
-
-// ── Configuration ───────────────────────────────────────────────────
-
-: Config {
-    String base_url
-    String model
-    String key_env  // the environment variable that holds the API key
-    i max_tokens  // 0: the server's default
-    f temperature  // < 0: the server's default
-    i max_turns  // model round trips for one request
-    b show_thinking
-    i cmd_timeout_ms
-    Json mcp_servers  // name → {command, args}
-}
-
-@ config_default → Config {
-    ^ @ Config { ( string_from `https://api.openai.com/v1` ) ( string_new ) ( string_new ) 0 -1.0 50 F 120000 ( json_obj_new ) }
-}
-
-// The fields a config file (JSON) sets, onto `c`.
-@ config_apply inout Config c Json j → v {
-    ?? ( json_obj_get j `base_url` ) { T v → { = . c base_url ( string_from ( json_str_data v ) ) } F → {} }
-    ?? ( json_obj_get j `model` ) { T v → { = . c model ( string_from ( json_str_data v ) ) } F → {} }
-    ?? ( json_obj_get j `api_key_env` ) { T v → { = . c key_env ( string_from ( json_str_data v ) ) } F → {} }
-    ?? ( json_obj_get j `max_tokens` ) { T v → { = . c max_tokens ( json_as_int v ) } F → {} }
-    ?? ( json_obj_get j `max_turns` ) { T v → { = . c max_turns ( json_as_int v ) } F → {} }
-    ?? ( json_obj_get j `command_timeout_ms` ) { T v → { = . c cmd_timeout_ms ( json_as_int v ) } F → {} }
-    ?? ( json_obj_get j `show_thinking` ) { T v → { = . c show_thinking ( json_bool_val v ) } F → {} }
-    ?? ( json_obj_get j `temperature` ) {
-        T v → { ?? ( json_num_as_f v ) { T x → { = . c temperature x } F → {} } }
-        F → {}
-    }
-    ?? ( json_obj_get j `mcpServers` ) {
-        T ms → { ( __merge_servers c ms ) }
-        F → {}
-    }
-}
-
-@ __merge_servers inout Config c Json ms → v {
-    ? ( json_is_obj ms ) {} { ^ }
-    : ( Vec String ) names ( json_obj_keys ms )
-    : ~ i k 0
-    ~ < k ( vec_len [String] names ) {
-        : String nm ( vec_at [String] names k )
-        ?? ( json_obj_get ms ( string_data nm ) ) {
-            T e → { ( json_obj_set . c mcp_servers ( string_data nm ) ( json_clone e ) ) }
-            F → {}
-        }
-        = k + k 1
-    }
-}
-
-// Read a JSON config file onto `c`; a missing file is no error.
-@ config_load_file inout Config c s path b servers_only → v {
-    ? ( file_exists path ) {} { ^ }
-    ?? ( read_file path ) {
-        T text → {
-            ?? ( json_parse ( string_data text ) ) {
-                T j → {
-                    ? servers_only {
-                        ?? ( json_obj_get j `mcpServers` ) { T ms → { ( __merge_servers c ms ) } F → {} }
-                    } { ( config_apply c j ) }
-                }
-                F e → {
-                    ( nurl_eprint `ncode: ` )
-                    ( nurl_eprint path )
-                    ( nurl_eprint ` is not valid JSON (` )
-                    ( nurl_eprint ( string_data ( json_format_error e ) ) )
-                    ( nurl_eprint `): ignored\n` )
-                }
-            }
-        }
-        F _ → {}
-    }
-}
-
-@ __env_set_str inout String dst s name → v {
-    ?? ( env_get name ) {
-        T v → { ? > ( string_len v ) 0 { = dst v } {} }
-        F → {}
-    }
-}
 
 // ── Output ──────────────────────────────────────────────────────────
 
@@ -464,6 +384,7 @@ $ `mcp.nu`
     ( args_flag p `yes` 121 `let tools write files and run commands without asking` )
     ( args_flag p `show-thinking` 0 `print the model's reasoning as it streams` )
     ( args_flag p `list-models` 0 `print the models the server offers, then exit` )
+    ( args_flag p `wizard` 0 `set ncode up question by question (server, key variable, model, …) and save the answers` )
     ( args_flag p `version` 0 `print the version` )
     ( args_flag p `help` 104 `this help` )
     ? ( args_parse_argv p ) {} {
@@ -478,11 +399,8 @@ $ `mcp.nu`
     // configuration: built-in defaults, the user's file, the project's
     // file and .mcp.json, NCODE_* variables, then the flags
     : ~ Config cfg ( config_default )
-    : String cdir ( env_config_dir )
-    ? > ( string_len cdir ) 0 {
-        : String uf ( path_join ( string_data cdir ) `ncode/config.json` )
-        ( config_load_file cfg ( string_data uf ) F )
-    } {}
+    : String ufile ( config_user_file )
+    ? > ( string_len ufile ) 0 { ( config_load_file cfg ( string_data ufile ) F ) } {}
     ( config_load_file cfg `.ncode.json` F )
     ( config_load_file cfg `.mcp.json` T )
     ?? ( args_value p `config` ) { T f → { ( config_load_file cfg ( string_data f ) F ) } F → {} }
@@ -499,20 +417,32 @@ $ `mcp.nu`
     ? ( args_present p `show-thinking` ) { = . cfg show_thinking T } {}
     ? ( args_present p `no-mcp` ) { = . cfg mcp_servers ( json_obj_new ) } {}
 
-    // the key: the named variable, else the usual ones
-    : ~ String key ( string_new )
-    ? > ( string_len . cfg key_env ) 0 {
-        ( __env_set_str key ( string_data . cfg key_env ) )
-        ? == ( string_len key ) 0 {
-            ( nurl_eprint `ncode: the API key variable ` )
-            ( nurl_eprint ( string_data . cfg key_env ) )
-            ( nurl_eprint ` is not set\n` )
+    // the wizard: when asked for, or on a terminal while no model is set
+    : b tty & ( term_is_tty 0 ) ( term_is_tty 1 )
+    : ~ b wiz ( args_present p `wizard` )
+    ? & & ! wiz tty & == ( string_len . cfg model ) 0 ! ( args_present p `list-models` ) {
+        ( nurl_print `No model is set up yet.\n` )
+        = wiz T
+    } {}
+    ? wiz {
+        ? ( term_is_tty 0 ) {} {
+            ( nurl_eprint `ncode: --wizard asks its questions on a terminal: run it in one\n` )
             ^ 2
-        } {}
-    } {
-        ( __env_set_str key `NCODE_API_KEY` )
-        ? == ( string_len key ) 0 { ( __env_set_str key `OPENAI_API_KEY` ) } {}
-    }
+        }
+        ? ( wizard_run cfg ( string_data ufile ) ) {} {
+            ( nurl_print `\nSetup left; nothing saved.\n` )
+            ^ 1
+        }
+    } {}
+
+    // the key: the named variable, else the usual ones
+    : String key ( config_api_key cfg )
+    ? & > ( string_len . cfg key_env ) 0 == ( string_len key ) 0 {
+        ( nurl_eprint `ncode: the API key variable ` )
+        ( nurl_eprint ( string_data . cfg key_env ) )
+        ( nurl_eprint ` is not set\n` )
+        ^ 2
+    } {}
     : OpenAI api ( openai_new ( string_data . cfg base_url ) ( string_data key ) )
 
     ? ( args_present p `list-models` ) {
@@ -535,7 +465,7 @@ $ `mcp.nu`
         }
     } {}
     ? == ( string_len . cfg model ) 0 {
-        ( nurl_eprint `ncode: no model: give --model (or NCODE_MODEL, or "model" in a config file); --list-models shows what the server has\n` )
+        ( nurl_eprint `ncode: no model: run ncode --wizard, or give --model (or NCODE_MODEL, or "model" in a config file); --list-models shows what the server has\n` )
         ^ 2
     } {}
 
@@ -557,7 +487,7 @@ $ `mcp.nu`
     : b one_shot > ( string_len task ) 0
 
     // a tool can ask the user when stdin is the terminal
-    : ToolCtx ctx @ ToolCtx { ( args_present p `yes` ) stdin_tty . cfg cmd_timeout_ms }
+    : ToolCtx ctx @ ToolCtx { | ( args_present p `yes` ) . cfg auto_yes stdin_tty . cfg cmd_timeout_ms }
     : McpHub hub ( mcp_hub_start . cfg mcp_servers )
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )

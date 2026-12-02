@@ -6,6 +6,8 @@
 //
 //   mock_server --port N --log FILE [--plain] [--mcp] [--flaky]
 //
+// GET /v1/models lists two models (for the setup wizard).
+//
 // Replies stream as server-sent events, each tool call's arguments split
 // across two events (as real servers send them); --plain answers whole
 // JSON replies instead, as a server that does not stream does.
@@ -227,6 +229,12 @@ $ `../../http/src/http.nu`
     : b flaky ( args_present ap `flaky` )
     : HttpApp a ( http_app_new )
     ( http_app_quiet a )
+    ( http_app_get a `/v1/models` \ HttpRequest req Params p → HttpResponse {
+        : HttpResponse r ( response_new 200 )
+        ( response_set_header r `Content-Type` `application/json` )
+        ( response_set_body_str r `{"object":"list","data":[{"id":"mock-small","object":"model"},{"id":"mock-large","object":"model"}]}` )
+        ^ r
+    } )
     ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp flaky ) } )
     ^ ( http_app_listen a `127.0.0.1` port )
 }

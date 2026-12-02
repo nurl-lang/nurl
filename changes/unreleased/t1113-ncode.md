@@ -21,7 +21,7 @@
   LM Studio, …) with tool calling, streaming, and requests sent again
   after a passing failure; `ncode` is a coding agent for the terminal
   built on it: file and shell tools, MCP servers over stdio, interactive
-  and one-shot modes, on Linux, macOS and Windows.
+  and one-shot modes, a setup wizard, on Linux, macOS and Windows.
 
 ### Fixed
 

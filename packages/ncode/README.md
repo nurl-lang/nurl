@@ -13,12 +13,24 @@ It is small on purpose: one binary, written in NURL, no runtime to install.
 ```sh
 nurlpkg install ncode            # → ~/.nurl/bin/ncode
 
-export NCODE_BASE_URL=http://localhost:11434/v1   # the API root
-export NCODE_MODEL=qwen3:14b
-ncode                            # talk with it; /help lists the commands
+ncode                            # the first time it asks what to use (see Setup), then talks with you
 ncode -p "the tests in tests/ fail since the last commit; find out why and fix it"
 git diff | ncode -p "review this change"          # the task can come on stdin too
 ```
+
+## Setup
+
+`ncode --wizard` sets ncode up question by question, the way
+`nurllama start` does: the server (OpenAI, Ollama, llama.cpp or nurllama,
+LM Studio, or any API root), the environment variable that holds the key,
+the model (picked from the list the server gives), whether tools ask
+before they write or run, whether the model's reasoning is shown, and how
+long a command may run. Each question offers the value in force now —
+from the config files, the variables and the flags — and Enter keeps it,
+so running it again changes only what you answer. The answers are saved
+to your config file (below), whose other keys, such as `mcpServers`, are
+kept; the session then starts with them. The first time ncode runs on a
+terminal with no model set, the wizard starts by itself.
 
 ## Where the model is
 
@@ -57,6 +69,7 @@ flags. The user's file is `~/.config/ncode/config.json` on Linux and macOS
   "max_turns": 50,
   "command_timeout_ms": 120000,
   "show_thinking": false,
+  "auto_yes": false,
   "mcpServers": { }
 }
 ```
@@ -74,7 +87,8 @@ flags. The user's file is `~/.config/ncode/config.json` on Linux and macOS
 | `run_command` | a command line in the system shell — `/bin/sh` on Linux and macOS, `cmd.exe` on Windows — in a directory of its choosing, killed with everything it started when it outlives its timeout (default 2 minutes) |
 
 Before `write_file`, `edit_file` or `run_command` acts, ncode shows what it is
-about to do and asks. `--yes` (`-y`) lets them act without asking. When ncode
+about to do and asks. `--yes` (`-y`), or `"auto_yes": true` in a config
+file, lets them act without asking. When ncode
 has no terminal to ask on (stdin is a pipe or a file) and no `--yes`, they are
 refused, and the model is told so.
 
@@ -130,6 +144,7 @@ stdio transport). One that does not start or answer is reported and left out.
 -y, --yes              let tools write files and run commands without asking
     --show-thinking    print the model's reasoning as it streams
     --list-models      print the models the server offers, then exit
+    --wizard           set ncode up question by question and save the answers
 ```
 
 `NO_COLOR` turns colors off; they are off anyway when stdout is not a terminal.
@@ -138,7 +153,8 @@ stdio transport). One that does not start or answer is reported and left out.
 
 `tests/agent_test.sh` runs ncode end to end against `tests/mock_server.nu`, a
 scripted OpenAI-compatible server: streamed and whole replies, every built-in
-tool, refused writes, a tool of an MCP server (`tests/mcp_echo.nu`), an
+tool, a 503 that is sent again, refused writes, the setup wizard (on a
+pseudo-terminal), a tool of an MCP server (`tests/mcp_echo.nu`), an
 unreachable server.
 
 ## Built on

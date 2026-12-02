@@ -10,7 +10,8 @@
 #  without --yes and without a terminal, where every write and
 #  command is refused; a tool of an MCP server (tests/mcp_echo.nu,
 #  which answers nothing before the client's notifications/initialized);
-#  and a server that is not there.
+#  the setup wizard (--wizard, on a pseudo-terminal); and a server
+#  that is not there.
 #
 #  Run from the package dir:  ./tests/agent_test.sh
 #  Env: NURL (build driver; defaults to ../../nurl.sh in a checkout)
@@ -30,7 +31,7 @@ trap cleanup EXIT
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
-echo "[1/7] build ncode, the mock server and the MCP server"
+echo "[1/8] build ncode, the mock server and the MCP server"
 [ -d deps/openai ] || { echo "FAIL: deps/openai missing — run nurlpkg install first"; exit 1; }
 $NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/ncode.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/ncode.err"; exit 1; }
 $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/mock.err" || { echo "FAIL: build mock"; tail -12 "$WORK/mock.err"; exit 1; }
@@ -75,24 +76,24 @@ check_run() {
     [ "$(wc -l <"$WORK/requests.log")" = 4 ] || fail "$name: $(wc -l <"$WORK/requests.log") requests, want 4"
 }
 
-echo "[2/7] streamed replies"
+echo "[2/8] streamed replies"
 start_mock
 run_ncode stream --yes
 check_run stream
 
-echo "[3/7] the server fails the first request (503): it is sent again"
+echo "[3/8] the server fails the first request (503): it is sent again"
 start_mock --flaky
 run_ncode flaky --yes
 [ "$(head -1 "$WORK/requests.log")" = 503 ] || fail "flaky: the first request was not refused"
 sed -i '1d' "$WORK/requests.log"
 check_run flaky
 
-echo "[4/7] whole JSON replies"
+echo "[4/8] whole JSON replies"
 start_mock --plain
 run_ncode plain --yes
 check_run plain
 
-echo "[5/7] no terminal, no --yes: writes and commands are refused"
+echo "[5/8] no terminal, no --yes: writes and commands are refused"
 start_mock
 run_ncode refused
 [ "$(cat "$WORK/refused.rc")" = 0 ] || fail "refused: exit $(cat "$WORK/refused.rc")"
@@ -100,7 +101,7 @@ run_ncode refused
 grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "refused: the refusal did not reach the model"
 grep -q '"tool_call_id":"c2","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "refused: run_command ran"
 
-echo "[6/7] a tool of an MCP server"
+echo "[6/8] a tool of an MCP server"
 start_mock --mcp
 mkdir -p "$WORK/mcp"
 printf '{"mcpServers": {"echo": {"command": "%s"}}}' "$WORK/mcp_echo" >"$WORK/mcp/.mcp.json"
@@ -110,7 +111,24 @@ echo $? >"$WORK/mcp.rc"
 grep -qF "● mcp__echo__echo(" "$WORK/mcp.out" || fail "mcp: transcript lacks the MCP call: $(cat "$WORK/mcp.out")"
 grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fail "mcp: the MCP tool's result did not reach the model: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log")"
 
-echo "[7/7] a server that is not there"
+echo "[7/8] the setup wizard (on a pseudo-terminal)"
+if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
+    start_mock
+    mkdir -p "$WORK/wiz/cfg/ncode" "$WORK/wiz/proj"
+    printf '{"mcpServers": {"keep": {"command": "none"}}}' >"$WORK/wiz/cfg/ncode/config.json"
+    # server, key variable, model 2, ask first (Enter), reasoning y, 30 s, then leave
+    (sleep 1; for a in "http://127.0.0.1:$PORT/v1" WIZ_KEY 2 "" y 30 /exit; do printf '%s\r' "$a"; sleep 0.6; done) |
+        (cd "$WORK/wiz/proj" && XDG_CONFIG_HOME="$WORK/wiz/cfg" WIZ_KEY=k NO_COLOR=1 NCODE_API_KEY_ENV= timeout 30 script -q -c "'$WORK/ncode' --wizard --no-mcp" /dev/null >"$WORK/wiz.out" 2>&1)
+    W="$WORK/wiz/cfg/ncode/config.json"
+    for want in '"base_url": "http://127.0.0.1:'"$PORT"'/v1"' '"api_key_env": "WIZ_KEY"' '"model": "mock-large"' '"auto_yes": false' '"show_thinking": true' '"command_timeout_ms": 30000' '"keep"'; do
+        grep -qF "$want" "$W" || fail "wizard: the config lacks $want: $(cat "$W")"
+    done
+    grep -q "ncode 0.*mock-large" "$WORK/wiz.out" || fail "wizard: the session did not start with the new model"
+else
+    echo "  SKIP: no script(1) for a pseudo-terminal"
+fi
+
+echo "[8/8] a server that is not there"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
 run_ncode gone
 [ "$(cat "$WORK/gone.rc")" = 1 ] || fail "gone: exit $(cat "$WORK/gone.rc"), want 1"
