@@ -472,7 +472,16 @@ $ `deps/gguf/src/gguf.nu`
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
     ? == style CHAT_LLAMA3 { ^ ( __chat_llama3 msgs ) } {}
     ? == style CHAT_CHATML { ^ ( __chat_chatml msgs F ) } {}
-    ? == style CHAT_CHATML_NT { ^ ( __chat_chatml msgs T ) } {}
+    // Qwen3.5 / 3.8 with enable_thinking: the generation prompt opens the
+    // <think> block the model then reasons in
+    ? == style CHAT_CHATML_NT {
+        ? == . o thinking 1 {
+            : String out ( __chat_chatml msgs F )
+            ( string_push_str out `<think>\n` )
+            ^ out
+        } {}
+        ^ ( __chat_chatml msgs T )
+    } {}
     ? == style CHAT_LLAMA2 { ^ ( __chat_llama2 msgs ) } {}
     ? == style CHAT_GEMMA { ^ ( __chat_gemma msgs ) } {}
     ? == style CHAT_PHI3 { ^ ( __chat_phi3 msgs ) } {}
@@ -480,6 +489,30 @@ $ `deps/gguf/src/gguf.nu`
     ? == style CHAT_GLM5 { ^ ( __chat_glm msgs F o ) } {}
     ? == style CHAT_GLM53 { ^ ( __chat_glm msgs T o ) } {}
     ^ ( __chat_plain msgs )
+}
+
+// Where a rendered prompt's generation prompt begins — the start of the
+// last assistant turn marker — so everything before it is history that the
+// next turn's prompt repeats token for token (the marker opens with a
+// special token, so the history's tokens do not merge into it). -1 for a
+// style without one.
+@ chat_history_end i style String prompt → i {
+    : ~ s mk ``
+    ? | == style CHAT_CHATML == style CHAT_CHATML_NT { = mk `<|im_start|>assistant` } {}
+    ? == style CHAT_LLAMA3 { = mk `<|start_header_id|>assistant` } {}
+    ? == style CHAT_GEMMA { = mk `<start_of_turn>model` } {}
+    ? | | == style CHAT_PHI3 == style CHAT_GLM5 == style CHAT_GLM53 { = mk `<|assistant|>` } {}
+    ? == style CHAT_BAILING { = mk `<role>ASSISTANT</role>` } {}
+    ? == 0 ( nurl_str_len mk ) { ^ -1 } {}
+    : ~ i last -1
+    : ~ i from 0
+    : s ps ( string_data prompt )
+    : ~ b more T
+    ~ more {
+        : i at ( nurl_str_find_from ps from mk )
+        ? < at 0 { = more F } { = last at = from + at 1 }
+    }
+    ^ last
 }
 
 // Some chat models emit their turn terminator as ordinary text rather

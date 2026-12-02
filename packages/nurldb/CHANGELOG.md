@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.2] — 2026-12-02
+
+### Changed
+
+- The SQL lexer's token constructor takes its text as `sink` (the
+  checker's spelling for a parameter whose value the callee keeps, since
+  AGORA-995). No behaviour change; the registry copy is brought level with
+  the repository.
+
 ## [0.3.1] — 2026-11-11
 
 ### Fixed

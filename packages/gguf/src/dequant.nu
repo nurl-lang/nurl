@@ -12,9 +12,10 @@
 //   ( gguf_dequant_f64 g idx )   → !( Vec f ) String   convenience
 //
 // Supported source types: F32, F64, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1,
-// Q8_0, and the K-quants Q4_K / Q5_K / Q6_K (the formats modern
+// Q8_0, the K-quants Q3_K / Q4_K / Q5_K / Q6_K (the formats modern
 // llama.cpp models actually ship in — a Q4_K_M file mixes Q4_K and
-// Q6_K tensors).
+// Q6_K tensors) and the non-linear IQ4_NL / IQ4_XS that importance-
+// matrix mixes (unsloth's UD-Q4_K_XL, for one) put beside them.
 // Anything else is a clean error naming the type — never a wrong
 // answer. Layouts follow ggml exactly:
 //   Q4_0: 18-byte block = f16 scale d + 16 nibble bytes; elements
@@ -75,6 +76,37 @@ inline @ __gg_k4_scale ( Slice u ) P i base i j → i {
 inline @ __gg_k4_min ( Slice u ) P i base i j → i {
     ? < j 4 { ^ & ( __gg_b P + base + j 4 ) 63 } {}
     ^ | >> ( __gg_b P + base + j 4 ) 4 << >> ( __gg_b P + base j ) 6 4
+}
+
+// IQ4_NL / IQ4_XS: a 4-bit index into ggml's non-linear codebook
+// (kvalues_iq4nl) — denser near zero, where weights cluster.
+inline @ __gg_iq4nl i v → i {
+    ? == v 0 { ^ -127 } {}
+    ? == v 1 { ^ -104 } {}
+    ? == v 2 { ^ -83 } {}
+    ? == v 3 { ^ -65 } {}
+    ? == v 4 { ^ -49 } {}
+    ? == v 5 { ^ -35 } {}
+    ? == v 6 { ^ -22 } {}
+    ? == v 7 { ^ -10 } {}
+    ? == v 8 { ^ 1 } {}
+    ? == v 9 { ^ 13 } {}
+    ? == v 10 { ^ 25 } {}
+    ? == v 11 { ^ 38 } {}
+    ? == v 12 { ^ 53 } {}
+    ? == v 13 { ^ 69 } {}
+    ? == v 14 { ^ 89 } {}
+    ^ 113
+}
+
+// Q3_K packs sixteen 6-bit scales into 12 bytes: scale `is` takes its low
+// nibble from byte is (is < 8, low half) or is − 8 (high half), and its
+// top 2 bits from byte 8 + is%4, at bit 2·(is/4). Stored offset by 32.
+// This is ggml's aux[] shuffle in dequantize_row_q3_K, unrolled.
+inline @ __gg_q3k_scale ( Slice u ) P i base i is → i {
+    : i lo ? < is 8 & ( __gg_b P + base is ) 15 >> ( __gg_b P + base - is 8 ) 4
+    : i hi & >> ( __gg_b P + base + 8 % is 4 ) * 2 / is 4 3
+    ^ - | lo << hi 4 32
 }
 
 // Dequantise a contiguous ELEMENT RANGE of tensor #idx — [first,
@@ -402,6 +434,103 @@ inline @ __gg_k4_min ( Slice u ) P i base i j → i {
                     = l + l 1
                 }
                 = n + n 1
+            }
+            = b + b 1
+        }
+        ^ @ !( Vec u ) String { T outv }
+    } {}
+
+    // Q3_K — 110-byte super-block of 256: 32 bytes of high-bit mask +
+    // 64 bytes of 2-bit quants + 12 packed 6-bit scales + f16 d. Each
+    // 128-element half reads its own 32 quant bytes four times (shift
+    // 0, 2, 4, 6) and the mask bit 4·half + shift/2; a set bit means the
+    // quant is q, a clear one q − 4. value = d·(scale − 32)·q.
+    ? == gt 11 {
+        : i nblk / ne 256
+        : ~ i b 0
+        ~ < b nblk {
+            : ( Slice u ) B ( slice_window [u] P * b 110 110 )
+            : ( Slice u ) W ( slice_window [u] O * b 1024 1024 )
+            : f d ( __gg_ld_f16 B 108 )
+            : ~ i n 0
+            ~ < n 2 {
+                : ~ i j 0
+                ~ < j 4 {
+                    : i sh * j 2
+                    : i mb + * n 4 j
+                    : ~ i h 0
+                    ~ < h 2 {
+                        : i is + + * n 8 * j 2 h
+                        : f dl * d # f ( __gg_q3k_scale B 96 is )
+                        : i ob + + * n 128 * j 32 * h 16
+                        : ~ i l 0
+                        ~ < l 16 {
+                            : i k + * h 16 l
+                            : i q & >> ( __gg_b B + 32 + * n 32 k ) sh 3
+                            : i m & >> ( __gg_b B k ) mb 1
+                            ( __gg_put W + ob l * dl # f ? == m 1 q - q 4 )
+                            = l + l 1
+                        }
+                        = h + h 1
+                    }
+                    = j + j 1
+                }
+                = n + n 1
+            }
+            = b + b 1
+        }
+        ^ @ !( Vec u ) String { T outv }
+    } {}
+
+    // IQ4_NL — 18-byte block of 32: f16 d + 16 nibble bytes, the Q4_0
+    // order (low nibbles first), each nibble an index into the
+    // non-linear codebook: value = d·kvalues[q].
+    ? == gt 20 {
+        : i nblk / ne 32
+        : ~ i b 0
+        ~ < b nblk {
+            : ( Slice u ) B ( slice_window [u] P * b 18 18 )
+            : ( Slice u ) W ( slice_window [u] O * b 128 128 )
+            : f d ( __gg_ld_f16 B 0 )
+            : ~ i j 0
+            ~ < j 16 {
+                : i x ( __gg_b B + 2 j )
+                ( __gg_put W j * d # f ( __gg_iq4nl & x 15 ) )
+                ( __gg_put W + j 16 * d # f ( __gg_iq4nl >> x 4 ) )
+                = j + j 1
+            }
+            = b + b 1
+        }
+        ^ @ !( Vec u ) String { T outv }
+    } {}
+
+    // IQ4_XS — 136-byte super-block of 256: f16 d + u16 of high scale
+    // bits + 4 bytes of low scale nibbles + 128 nibble bytes. Eight
+    // 32-element sub-blocks, each IQ4_NL-shaped under its own 6-bit
+    // scale: value = d·(scale − 32)·kvalues[q].
+    ? == gt 23 {
+        : i nblk / ne 256
+        : ~ i b 0
+        ~ < b nblk {
+            : ( Slice u ) B ( slice_window [u] P * b 136 136 )
+            : ( Slice u ) W ( slice_window [u] O * b 1024 1024 )
+            : f d ( __gg_ld_f16 B 0 )
+            : i sh ( slice_u16_le B 2 )
+            : ~ i ib 0
+            ~ < ib 8 {
+                : i lo & >> ( __gg_b B + 4 / ib 2 ) * 4 % ib 2 15
+                : i hi & >> sh * 2 ib 3
+                : f dl * d # f - | lo << hi 4 32
+                : i qb + 8 * ib 16
+                : i ob * ib 32
+                : ~ i j 0
+                ~ < j 16 {
+                    : i x ( __gg_b B + qb j )
+                    ( __gg_put W + ob j * dl # f ( __gg_iq4nl & x 15 ) )
+                    ( __gg_put W + + ob j 16 * dl # f ( __gg_iq4nl >> x 4 ) )
+                    = j + j 1
+                }
+                = ib + ib 1
             }
             = b + b 1
         }

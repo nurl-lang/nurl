@@ -1,0 +1,168 @@
+// packages/nurllama/src/spec.nu — the token stream of a generation, drawn
+// speculatively when the model has a multi-token-prediction block.
+//
+//   : ~ Dec d ( dec_new m pos rng temp topk topp k )   after the prefill
+//   ( dec_next d ) → i                                  the next token
+//
+// A step evaluates the last token handed out together with K drafts of the
+// MTP block (qwen35's nextn layer: the main model's last hidden state and
+// the token after it → the token after that), all in one batch, and keeps
+// the drafts the main model agrees with plus the main model's own next
+// token: 1 … K + 1 tokens for one batch of K + 1 positions. Greedy keeps a
+// draft when it is the main model's argmax; sampling draws each position
+// from the main model's distribution and keeps the draft when the draw IS
+// it — the draft being a point mass, that is exactly the rejection rule of
+// speculative sampling, so the tokens come from the main model's
+// distribution as without drafts. A rejected draft's DeltaNet states are
+// taken back from the step's per-position slots (llm_spec_rollback); the
+// KV rows past it are overwritten later.
+//
+// Without an MTP block (or K = 0) a step is one token, as ever. The prefill
+// must have run with llm_mtp_fill on for the block's KV cache to hold the
+// prompt.
+
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/rng.nu`
+$ `stdlib/ext/env.nu`
+$ `model.nu`
+$ `sample.nu`
+
+: Dec {
+    Llm m
+    Rng rng
+    f temp
+    i topk
+    f topp
+    i k  // drafts a step (0: one token a step)
+    i pos  // the position of `nxt`, the next to evaluate
+    i nxt  // the last token handed out, not yet evaluated (-1: none yet)
+    i d1  // the MTP block's first draft for the next step
+    ( Vec i ) q  // the tokens of the last step not yet handed out
+    i qi
+    i steps
+    i accepted
+    i cut  // llm_draft_cut: the token ids a cut draft head covers
+    i since_hi  // tokens handed out since the last one past `cut`
+}
+
+// The MTP block's head runs cut (the first `cut` ids) while the text has
+// gone LM_CUT_QUIET tokens without one past it: in English or code the
+// cut head reads 40 % less and drafts the same tokens; in text that uses
+// the rest of the vocabulary (Finnish, say) the full head comes back at
+// the first such token.
+: i LM_CUT_QUIET 64
+
+@ __dec_cut Dec d → b { ^ >= . d since_hi LM_CUT_QUIET }
+
+@ __dec_saw inout Dec d i t → v { = . d since_hi ? >= t . d cut 0 + . d since_hi 1 }
+
+// The default drafts a step: 3 (NURLLAMA_DRAFT overrides; 0 is off). On a
+// 27B qwen35 a verification of 4 positions costs ~1.35 single steps, of 3
+// ~1.25; ~2.3 of 3 drafts survive greedy, ~2 sampling.
+@ dec_default_k → i {
+    ?? ( env_get `NURLLAMA_DRAFT` ) {
+        T v → { ?? ( string_to_int v ) { T n → { ^ n } F _ → {} } }
+        F → {}
+    }
+    ^ 3
+}
+
+// After the prefill of `pos` tokens: the logits row 0 holds the next
+// token's distribution, the last evaluation's last h row its hidden state.
+@ dec_new Llm m i pos Rng rng f temp i topk f topp i k → Dec {
+    : ~ i kk ? ( llm_mtp_on m ) k 0
+    ? > kk ( llm_mtp_max ) { = kk ( llm_mtp_max ) } {}
+    ? < kk 0 { = kk 0 } {}
+    : i cut ( llm_draft_cut m )
+    ^ @ Dec { m rng temp topk topp kk pos -1 -1 ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET }
+}
+
+@ __dec_draw inout Dec d i row → i { ^ ( sample_row . d m . d rng . d temp . d topk . d topp row ) }
+
+@ dec_next inout Dec d → i {
+    ? < . d qi ( vec_len [i] . d q ) {
+        : i t ( vec_at [i] . d q . d qi )
+        = . d qi + . d qi 1
+        ( __dec_saw d t )
+        ^ t
+    } {}
+    : Llm m . d m
+    ? < . d nxt 0 {
+        // the first: from the prefill's logits; the MTP block pairs the
+        // prompt's last h row with it for the first draft
+        : i t0 ( __dec_draw d 0 )
+        = . d nxt t0
+        ? > . d k 0 {
+            : ( Vec i ) one ( vec_new [i] )
+            ( vec_push [i] one t0 )
+            = . d d1 ( llm_mtp_draft_c m one 0 1 - . d pos 1 - ( llm_last_count m ) 1 ( __dec_cut d ) )
+        } {}
+        ( __dec_saw d t0 )
+        ^ t0
+    } {}
+    // drafts this step: K, fewer at the end of the context
+    : ~ i kk . d k
+    : i room - - ( llm_n_ctx m ) . d pos 1
+    ? > kk room { = kk room } {}
+    ? <= kk 0 {
+        // (greedy: the argmax on the device — one id back, not a 248k-float
+        // logits row for the host to scan)
+        : ~ i t1 0
+        ? <= . d temp 0.0 {
+            : ( Vec i ) one1 ( vec_new [i] )
+            ( vec_push [i] one1 . d nxt )
+            ( llm_eval_argmax m one1 0 1 . d pos )
+            = t1 ( llm_win_id m 0 )
+        } {
+            ( llm_eval m . d nxt . d pos )
+            = t1 ( __dec_draw d 0 )
+        }
+        = . d pos + . d pos 1
+        = . d nxt t1
+        = . d steps + . d steps 1
+        ( __dec_saw d t1 )
+        ^ t1
+    } {}
+    // nxt, d1 … dkk
+    : ~ ( Vec i ) seq ( vec_with_cap [i] + kk 1 )
+    ( vec_push [i] seq . d nxt )
+    ( vec_push [i] seq . d d1 )
+    : ~ i j 1
+    ~ < j kk {
+        : ( Vec i ) prev ( vec_new [i] )
+        ( vec_push [i] prev ( vec_at [i] seq j ) )
+        ( vec_push [i] seq ( llm_mtp_draft_c m prev 0 1 - + . d pos j 1 -1 ( __dec_cut d ) ) )
+        = j + j 1
+    }
+    : b greedy <= . d temp 0.0
+    ? greedy { ( llm_eval_argmax m seq 0 + kk 1 . d pos ) } { ( llm_eval_rows m seq 0 + kk 1 . d pos ) }
+    // the main model's token at each position, while it agrees with the drafts
+    : ~ i acc 0
+    : ~ i bonus -1
+    ~ < bonus 0 {
+        : ~ i x 0
+        ? greedy { = x ( llm_win_id m acc ) } { = x ( __dec_draw d acc ) }
+        ? & < acc kk == x ( vec_at [i] seq + acc 1 ) { = acc + acc 1 } { = bonus x }
+    }
+    // (a rollback the device could not do leaves states no later step can
+    // trust: stop rather than go on from them)
+    ? < acc kk {
+        ? ( llm_spec_rollback m . d pos acc + kk 1 ) {} { ( nurl_panic `nurllama: the device failed taking back a rejected draft's states` ) }
+    } {}
+    // the MTP block catches up on the kept positions with their true h; its
+    // last row drafts the next step's d1
+    : ~ ( Vec i ) cu ( vec_with_cap [i] + acc 1 )
+    = j 1
+    ~ <= j acc { ( vec_push [i] cu ( vec_at [i] seq j ) ) = j + j 1 }
+    ( vec_push [i] cu bonus )
+    = . d d1 ( llm_mtp_draft_c m cu 0 + acc 1 . d pos 0 ( __dec_cut d ) )
+    = . d pos + + . d pos acc 1
+    = . d nxt bonus
+    = . d steps + . d steps 1
+    = . d accepted + . d accepted acc
+    : i first ( vec_at [i] cu 0 )
+    = . d q cu
+    = . d qi 1
+    ( __dec_saw d first )
+    ^ first
+}

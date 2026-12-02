@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.3] — 2026-12-01
+
+### Added
+
+- Dequantisation of Q3_K, IQ4_NL and IQ4_XS, and IQ4_XS's block size
+  (256 elements in 136 bytes) in the type tables. Importance-matrix mixes
+  put these beside the K-quants — unsloth's UD-Q4_K_XL Qwen3.8-27B has 91
+  IQ4_XS, 9 IQ4_NL and one Q3_K tensor — and without a size an IQ4_XS
+  tensor was unsized: listed, but neither verifiable nor exportable.
+  Checked bit for bit against `tests/kquant_ref.py`, which gains numpy
+  decoders for the three written from ggml's `dequantize_row_*`: on
+  random blocks in `tests/gguf_test.sh`, and on that model's own tensors.
+
 ## [0.6.2] — 2026-11-11
 
 ### Changed

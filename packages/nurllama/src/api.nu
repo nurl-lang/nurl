@@ -50,6 +50,7 @@ $ `tokenizer.nu`
 $ `model.nu`
 $ `diffuse.nu`
 $ `sample.nu`
+$ `spec.nu`
 $ `chat.nu`
 $ `store.nu`
 $ `config.nu`
@@ -58,6 +59,12 @@ $ `webui.nu`
 $ `stdlib/ext/uuid.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/utf8.nu`
+$ `stdlib/std/time.nu`
+$ `weblog.nu`
+$ `deps/hub/src/store.nu`
+$ `deps/hub/src/hf.nu`
+$ `deps/hub/src/pull.nu`
+$ `deps/hub/src/hub.nu`
 
 // The resident model + the store root, reachable from the handlers. A
 // mutable `s` global owns the string it is given (docs/MEMORY.md §1): an
@@ -92,6 +99,24 @@ $ `stdlib/std/utf8.nu`
 }
 
 : ( Locked ApiCfg ) g_api_cfg ( __api_cfg0 )
+
+// Generation and model loads are one at a time — the device is one, and a
+// model is one decode state — while the server runs several workers so the
+// web UI's log, model list and download progress answer during a long
+// generation. Every path that loads or runs the model holds this.
+: Mutex g_api_gen ( mutex_new )
+
+// The wizard's config, kept so a model chosen in the web UI is saved as
+// the new default (`nurllama start` sets g_api_persist; a plain `serve`
+// does not write the config).
+@ __api_nlcfg0 → ( Locked NlConfig ) {
+    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) 0 ( string_from `f16` ) } )
+}
+
+: ( Locked NlConfig ) g_api_nlcfg ( __api_nlcfg0 )
+: ~ b g_api_persist F
+
+@ api_persist_config b on → v { = g_api_persist on }
 
 // Setting `k` (0 name, 1 root, 2 token, 3 model, 5 weights).
 @ __api_cfg_set i k s v → v {
@@ -136,6 +161,7 @@ $ `stdlib/std/utf8.nu`
 @ api_set_root String root → v { ( __api_cfg_set 1 ( string_data root ) ) }
 
 @ __api_unload → v {
+    ( __api_prefix_clear )
     ( locked_set [? Llm] g_api_llm @ ?Llm { F } )
     ( __api_cfg_set 0 `` )
 }
@@ -168,12 +194,29 @@ $ `stdlib/std/utf8.nu`
 
 // Load `name` unless it is already resident. Empty error = success.
 @ __api_ensure s name → String {
-    ? & ( __api_resident ) != 0 ( nurl_str_eq ( string_data ( __api_cfg_name ) ) name ) { ^ ( string_new ) } {}
+    ? & ( __api_resident ) != 0 ( nurl_str_eq ( string_data ( __api_cfg_name ) ) name ) {
+        : b _b ( llm_bind_thread ( __api_llm ) )
+        ^ ( string_new )
+    } {}
+    ? ( __api_resident ) {
+        : String was ( __api_cfg_name )
+        : String um ( string_from `unloading ` )
+        ( string_push_str um ( string_data ( __api_disp ( string_data was ) ) ) )
+        ( weblog ( string_data um ) )
+    } {}
     ( __api_unload )
     : String rootS ( __api_cfg_root )
-    : ?String rp ( nl_resolve rootS name )
+    // a local file or a `nurllama pull` name, else a model in hub's cache
+    // (the web UI names those by their hub ref: org/repo@rev/file.gguf)
+    : ~ ? String rp ( nl_resolve rootS name )
+    ? ( opt_is_some [String] rp ) {} { = rp ( __api_hub_cached name ) }
     ?? rp {
         T path → {
+            : String lm ( string_from `loading ` )
+            ( string_push_str lm ( string_data ( __api_disp name ) ) )
+            ( string_push_str lm ` …` )
+            ( weblog ( string_data lm ) )
+            : i t0 ( monotonic_ns )
             // the chat style comes from the model's own metadata
             : ~ i style CHAT_PLAIN
             ?? ( model_meta ( string_data path ) ) {
@@ -182,17 +225,38 @@ $ `stdlib/std/utf8.nu`
                 }
                 F _e → {}
             }
+            // the config's context: 0 the default, -1 as large as the device holds
+            : NlConfig ncf ( locked_get [NlConfig] g_api_nlcfg )
+            : i wctx . ncf ctx
+            : s kvs ( string_data . ncf kv )
+            ( llm_set_kv_type ? ( nurl_str_eq kvs `q4` ) 4 ? ( nurl_str_eq kvs `q8` ) 8 16 )
             : !Llm String lr ? > ( nurl_str_len ( string_data ( __api_cfg_weights ) ) ) 0
-            ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) 0 )
-            ( llm_open ( string_data path ) 0 )
+            ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) wctx )
+            ( llm_open ( string_data path ) wctx )
             ?? lr {
                 T m → {
+                    : String dm ( string_from `loaded ` )
+                    ( string_push_str dm ( string_data ( __api_disp name ) ) )
+                    ( string_push_str dm ` in ` )
+                    ( __api_push_secs dm ( elapsed_ms_since t0 ) )
+                    ( string_push_str dm ` s, ` )
+                    ( string_push_int dm / ( llm_dev_bytes m ) 1048576 )
+                    ( string_push_str dm ` MiB on the device, context ` )
+                    ( string_push_int dm ( llm_n_ctx m ) )
+                    ( weblog ( string_data dm ) )
+                    // the MTP block's KV through every prefill, for the decoder's drafts
+                    ( llm_mtp_fill m > ( dec_default_k ) 0 )
                     ( locked_set [? Llm] g_api_llm @ ?Llm { T ( Llm_share m ) } )
                     = g_api_style style
                     ( __api_set_name name )
                     ^ ( string_new )
                 }
-                F e → { ^ e }
+                F e → {
+                    : String fm ( string_from `load failed: ` )
+                    ( string_push_str fm ( string_data e ) )
+                    ( weblog ( string_data fm ) )
+                    ^ e
+                }
             }
         }
         F → {
@@ -202,6 +266,31 @@ $ `stdlib/std/utf8.nu`
             ^ msg
         }
     }
+}
+
+// `ms` as seconds with one decimal ("12.3").
+@ __api_push_secs String out i ms → v {
+    : i t / ms 100
+    ( string_push_int out / t 10 )
+    ( string_push_char out 46 )
+    ( string_push_int out % t 10 )
+}
+
+// How the live log names a model: a file by its file name (the models
+// directory's paths are long), anything else as given.
+@ __api_disp s name → String {
+    ? != 0 ( nurl_str_starts name `/` ) { ^ ( path_basename name ) } {}
+    ^ ( string_from name )
+}
+
+// The cached file a hub ref names — never fetched here.
+@ __api_hub_cached s name → ?String {
+    ? == 0 ( nurl_str_len name ) { ^ @ ?String { F } } {}
+    ?? ( hub_path name ) {
+        T bp → { ? ( file_exists ( string_data bp ) ) { ^ @ ?String { T bp } } {} }
+        F → {}
+    }
+    ^ @ ?String { F }
 }
 
 // ── request-body helpers ────────────────────────────────────────────
@@ -338,8 +427,28 @@ $ `stdlib/std/utf8.nu`
 : i API_OLLAMA_CHAT 1
 : i API_OAI_CHAT 2
 : i API_OAI_TEXT 3
+// the web UI's own stream (POST /web/chat/stream): NDJSON frames
+//   {"t":"start","conversation_id":N,"model":…,"prompt_tokens":N}
+//   {"t":"think","d":piece}   reasoning, as it is generated
+//   {"t":"text","d":piece}    the answer
+//   {"t":"done","finish":…,"tokens":N,"prompt_ms":N,"gen_ms":N}
+: i API_WEB 4
 
-@ __api_is_oai i proto → b { ^ >= proto API_OAI_CHAT }
+@ __api_is_oai i proto → b { ^ | == proto API_OAI_CHAT == proto API_OAI_TEXT }
+
+// One web-stream frame.
+@ __web_frame Json j → String {
+    : String out ( json_stringify j )
+    ( string_push_char out 10 )
+    ^ out
+}
+
+@ __web_piece s t s d → String {
+    : Json j ( json_obj_new )
+    : b _1 ( json_obj_set j `t` ( json_str_lit t ) )
+    : b _2 ( json_obj_set j `d` ( json_str_lit d ) )
+    ^ ( __web_frame j )
+}
 
 // One generation request, whatever protocol it came in.
 : GenReq {
@@ -360,6 +469,9 @@ $ `stdlib/std/utf8.nu`
     // `think_open`: the prompt leaves the reply inside a <think> block
     b split
     b think_open
+    i conv  // the web UI's conversation (API_WEB)
+    i nprompt  // set by __api_generate
+    i prompt_ms
 }
 
 // An error in the asking protocol's shape — ollama's {"error": msg}, or
@@ -577,6 +689,7 @@ $ `stdlib/std/utf8.nu`
 // reasoning, or of the answer.
 @ __api_send TcpConn c GenReq rq String full i from i upto b reasoning → b {
     : String piece ( __api_utf8 ( string_substr full from - upto from ) )
+    ? == . rq proto API_WEB { ^ ( __api_write_str c ( __web_piece ? reasoning `think` `text` ( string_data piece ) ) ) } {}
     ? ( __api_is_oai . rq proto ) {
         ^ ( __api_write_str c ( __oai_chunk rq ( string_data piece ) F `` reasoning ) )
     } {}
@@ -681,12 +794,34 @@ $ `stdlib/std/utf8.nu`
         ? == . rq proto API_OAI_CHAT { ^ ( __api_write_str c ( __oai_chunk rq `` T `` F ) ) } {}
         ^ T
     } {}
-    ^ ( __api_begin_ndjson c )
+    ? ( __api_begin_ndjson c ) {} { ^ F }
+    ? == . rq proto API_WEB {
+        : Json j ( json_obj_new )
+        : b _1 ( json_obj_set j `t` ( json_str_lit `start` ) )
+        : b _2 ( json_obj_set j `conversation_id` ( json_int . rq conv ) )
+        : b _3 ( json_obj_set j `model` ( json_str_lit ( string_data . rq model ) ) )
+        : b _4 ( json_obj_set j `prompt_tokens` ( json_int . rq nprompt ) )
+        : b _5 ( json_obj_set j `think_open` ( json_bool . rq think_open ) )
+        ^ ( __api_write_str c ( __web_frame j ) )
+    } {}
+    ^ T
 }
 
 // Close a stream: ollama's done frame; OpenAI's closing chunk, the usage
 // chunk when asked for, and `data: [DONE]`.
-@ __api_end_stream TcpConn c GenReq rq s finish i nprompt i neval → v {
+@ __api_end_stream TcpConn c GenReq rq s finish i nprompt i neval i gen_ms → v {
+    ? == . rq proto API_WEB {
+        : Json j ( json_obj_new )
+        : b _1 ( json_obj_set j `t` ( json_str_lit `done` ) )
+        : b _2 ( json_obj_set j `finish` ( json_str_lit finish ) )
+        : b _3 ( json_obj_set j `prompt_tokens` ( json_int nprompt ) )
+        : b _4 ( json_obj_set j `tokens` ( json_int neval ) )
+        : b _5 ( json_obj_set j `prompt_ms` ( json_int . rq prompt_ms ) )
+        : b _6 ( json_obj_set j `gen_ms` ( json_int gen_ms ) )
+        : b _7 ( __api_write_str c ( __web_frame j ) )
+        : !v NetErr _w ( response_end_chunked c )
+        ^
+    } {}
     ? ( __api_is_oai . rq proto ) {
         : b _1 ( __api_write_str c ( __oai_chunk rq `` F finish F ) )
         ? . rq usage {
@@ -745,6 +880,96 @@ $ `stdlib/std/utf8.nu`
     : !v NetErr _e2 ( response_end_chunked c )
 }
 
+// ── the prompt prefix cache ─────────────────────────────────────────
+//
+// A conversation's next prompt repeats the last one's history token for
+// token, so the server keeps the model's state at the end of the history it
+// last prefilled — the KV rows below that position stay put, and a
+// recurrent model's (qwen35's) DeltaNet states are snapshotted there — and
+// the next prompt that starts with those tokens only prefills the rest.
+// Whatever else evaluates the model drops it (__api_prefix_clear).
+: ApiPrefix {
+    String model
+    ( Vec i ) ids
+}
+
+@ __api_prefix0 → ( Locked ApiPrefix ) { ^ ( locked_new [ApiPrefix] @ ApiPrefix { ( string_new ) ( vec_new [i] ) } ) }
+
+: ( Locked ApiPrefix ) g_api_prefix ( __api_prefix0 )
+
+@ __api_prefix_clear → v { ( locked_set [ApiPrefix] g_api_prefix @ ApiPrefix { ( string_new ) ( vec_new [i] ) } ) }
+
+// Prefill `ids` (its first `hist` tokens the conversation's history),
+// reusing the cached prefix where it matches; then the history becomes the
+// cached prefix. → the tokens reused.
+@ __api_prefill Llm m ( Vec i ) ids i hist → i {
+    : i n ( vec_len [i] ids )
+    : String name ( __api_cfg_name )
+    : ApiPrefix pc ( locked_get [ApiPrefix] g_api_prefix )
+    : i c ( vec_len [i] . pc ids )
+    : ~ i start 0
+    ? & & & > c 0 < c n <= c hist != 0 ( nurl_str_eq ( string_data . pc model ) ( string_data name ) ) {
+        : ~ b same T
+        : ~ i k 0
+        ~ & same < k c { ? != ( vec_at [i] ids k ) ( vec_at [i] . pc ids k ) { = same F } {} = k + k 1 }
+        ? same {
+            ? ( llm_is_recurrent m ) {
+                ? == ( llm_snap_restore m ) c { = start c } {}
+            } { = start c }
+        } {}
+    } {}
+    ? < start hist { ( llm_prefill_range m ids start - hist start start ) } {}
+    // the history's end is the next conversation turn's starting point
+    : b keep ? ( llm_is_recurrent m ) == ( llm_snap_save m ) hist T
+    ? & keep > hist 0 {
+        : ( Vec i ) hs ( vec_new [i] )
+        : ~ i k2 0
+        ~ < k2 hist { ( vec_push [i] hs ( vec_at [i] ids k2 ) ) = k2 + k2 1 }
+        ( locked_set [ApiPrefix] g_api_prefix @ ApiPrefix { ( string_clone name ) hs } )
+    } { ( __api_prefix_clear ) }
+    ? < hist n { ( llm_prefill_range m ids hist - n hist hist ) } {}
+    ^ start
+}
+
+// The last reply __api_generate produced, whole — read by the web stream,
+// under g_api_gen, to keep the answer in the conversation.
+@ __api_last0 → ( Locked String ) { ^ ( locked_new [String] ( string_new ) ) }
+
+: ( Locked String ) g_api_last ( __api_last0 )
+
+@ __api_set_last s v → v { ( locked_set [String] g_api_last ( string_from v ) ) }
+
+@ __api_get_last → String { ^ ( locked_get [String] g_api_last ) }
+
+@ __api_proto_name i proto → s {
+    ? == proto API_OLLAMA_GEN { ^ `/api/generate` } {}
+    ? == proto API_OLLAMA_CHAT { ^ `/api/chat` } {}
+    ? == proto API_OAI_CHAT { ^ `/v1/chat/completions` } {}
+    ? == proto API_OAI_TEXT { ^ `/v1/completions` } {}
+    ^ `web chat`
+}
+
+// One line of the live log per generation: who asked, how much, how fast.
+@ __api_log_gen GenReq rq i nprompt i produced i gen_ms b broken → v {
+    : String m ( string_from ( __api_proto_name . rq proto ) )
+    ( string_push_str m ` · ` )
+    ( string_push_int m nprompt )
+    ( string_push_str m ` new prompt tokens in ` )
+    ( __api_push_secs m . rq prompt_ms )
+    ( string_push_str m ` s · ` )
+    ( string_push_int m produced )
+    ( string_push_str m ` tokens in ` )
+    ( __api_push_secs m gen_ms )
+    ( string_push_str m ` s` )
+    ? > gen_ms 0 {
+        ( string_push_str m ` (` )
+        ( __api_push_secs m / * produced 1000000 gen_ms )
+        ( string_push_str m ` tok/s)` )
+    } {}
+    ? broken { ( string_push_str m ` · client went away` ) } {}
+    ( weblog ( string_data m ) )
+}
+
 // Generate for `rq` and answer it. Every token's text is appended to
 // `full`; a stop sequence in the answer (not the reasoning) ends the
 // generation and is cut off; while streaming, everything that can no
@@ -752,7 +977,11 @@ $ `stdlib/std/utf8.nu`
 // `stop` when the model ended its turn (end-of-sequence, its dialect's
 // terminator) or a stop sequence matched, `length` when the token budget
 // or the context ran out.
-@ __api_generate TcpConn c GenReq rq → b {
+@ __api_generate TcpConn c inout GenReq rq → b {
+    // (the last reply goes first: a request refused below must not leave
+    // the previous one — maybe another client's — for the web stream to
+    // store as this one's)
+    ( __api_set_last `` )
     : Llm m ( __api_llm )
     : Tok t ( Tok_share ( llm_tok m ) )
     : ( Vec i ) ids ( tok_encode t ( string_data . rq prompt ) T )
@@ -762,7 +991,7 @@ $ `stdlib/std/utf8.nu`
     } {}
     : ~ i limit - ( llm_n_ctx m ) nprompt
     ? & > . rq npredict 0 < . rq npredict limit { = limit . rq npredict } {}
-    ? . rq stream { ? ( __api_begin_stream c rq ) {} { ^ T } } {}
+    = . rq nprompt nprompt
 
     : ~ String full ( string_new )
     : ~ i rsent -1
@@ -776,10 +1005,40 @@ $ `stdlib/std/utf8.nu`
     : b diffusion ( llm_is_diffusion m )
     : Rng rng ( rng_seed . rq seed )
     : ~ ( Vec i ) gen ( vec_new [i] )
-    ? diffusion { = gen ( dz_generate m ids limit 32 0.7 0.5 16 . rq temp rng ) } { ( llm_prefill m ids ) }
-    : ~ i pos nprompt
+    // the stream opens once the prompt is read, so its first frame can say
+    // how long that took
+    : i t0 ( monotonic_ns )
+    : ~ i reused 0
+    ? diffusion {
+        ( __api_prefix_clear )
+        = gen ( dz_generate m ids limit 32 0.7 0.5 16 . rq temp rng )
+    } {
+        // a chat prompt's history: everything before its last generation
+        // prompt, when that is a token prefix of the whole
+        : ~ i hist nprompt
+        ? . rq split {
+            : i he ( chat_history_end g_api_style . rq prompt )
+            ? > he 0 {
+                : String hp ( string_substr . rq prompt 0 he )
+                : ( Vec i ) hids ( tok_encode t ( string_data hp ) T )
+                : i hn ( vec_len [i] hids )
+                : ~ b pre < hn nprompt
+                : ~ i k 0
+                ~ & pre < k hn { ? != ( vec_at [i] hids k ) ( vec_at [i] ids k ) { = pre F } {} = k + k 1 }
+                ? pre { = hist hn } {}
+            } {}
+        } {}
+        = reused ( __api_prefill m ids hist )
+    }
+    = . rq prompt_ms ( elapsed_ms_since t0 )
+    = . rq nprompt - nprompt reused
+    : i t1 ( monotonic_ns )
+    ? . rq stream { ? ( __api_begin_stream c rq ) {} { ^ T } } {}
+    // the tokens: one a step, or (an MTP block) up to K + 1 (src/spec.nu)
+    : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng . rq temp . rq topk . rq topp ( dec_default_k ) )
     ~ & & ! ended ! broken ? diffusion < produced ( vec_len [i] gen ) < produced limit {
-        : i nt ? diffusion ( vec_at [i] gen produced ) ( sample_next m rng . rq temp . rq topk . rq topp )
+        : ~ i nt 0
+        ? diffusion { = nt ( vec_at [i] gen produced ) } { = nt ( dec_next dc ) }
         ? & ! diffusion ( llm_is_eog m nt ) { = ended T } {
             : String piece ( bytes_to_str ( tok_piece t nt ) )
             // a chat dialect's terminator may arrive as plain text
@@ -788,19 +1047,29 @@ $ `stdlib/std/utf8.nu`
                 // a stop sequence ends the answer (never the reasoning)
                 ? ( _api_take full ( string_data piece ) . rq split . rq think_open . rq stops ) { = ended T } {}
                 ? . rq stream { ? ( __api_flush c rq full ended rsent csent ) {} { = broken T } } {}
-                ? | | ended broken diffusion {} {
-                    ( llm_eval m nt pos )
-                    = pos + pos 1
-                }
             }
         }
     }
+    : i gen_ms ( elapsed_ms_since t1 )
+    ( __api_log_gen rq . rq nprompt produced gen_ms broken )
+    ? > . dc accepted 0 {
+        : String am ( string_from `  (MTP: ` )
+        ( string_push_int am . dc accepted ) ( string_push_str am ` drafted tokens kept in ` )
+        ( string_push_int am . dc steps ) ( string_push_str am ` steps)` )
+        ( weblog ( string_data am ) )
+    } {}
+    ? > reused 0 {
+        : String rm ( string_from `  (` )
+        ( string_push_int rm reused ) ( string_push_str rm ` prompt tokens reused from the last turn)` )
+        ( weblog ( string_data rm ) )
+    } {}
     ? broken { ^ T } {}
+    ( __api_set_last ( string_data full ) )
     : s finish ? ended `stop` ? & diffusion < produced limit `stop` `length`
     ? . rq stream {
         // what was held back for a stop or a `</think>` that never came
         ? ( __api_flush c rq full T rsent csent ) {} { ^ T }
-        ( __api_end_stream c rq finish nprompt produced )
+        ( __api_end_stream c rq finish nprompt produced gen_ms )
     } {
         ( __api_reply_once c rq finish nprompt produced full )
     }
@@ -1021,6 +1290,9 @@ $ `stdlib/std/utf8.nu`
 
 @ __api_stream_hook TcpConn c HttpRequest req → b {
     : s path ( string_data . req path )
+    ? ( nurl_str_eq path `/web/chat/stream` ) {
+        ? ( nurl_str_eq ( string_data . req method ) `POST` ) { ^ ( __web_chat_stream c req ) } {}
+    } {}
     : ~ i proto -1
     ? ( nurl_str_eq path `/api/generate` ) { = proto API_OLLAMA_GEN } {}
     ? ( nurl_str_eq path `/api/chat` ) { = proto API_OLLAMA_CHAT } {}
@@ -1029,6 +1301,7 @@ $ `stdlib/std/utf8.nu`
     ? < proto 0 { ^ F } {}
     ? ( nurl_str_eq ( string_data . req method ) `POST` ) {} { ^ F }
     ? ( __api_authed req ) {} {
+        ( weblog `refused a request without the bearer token` )
         ^ ( __api_error_chunked c proto 401 `unauthorized: this server wants Authorization: Bearer <token>` `invalid_api_key` )
     }
 
@@ -1036,40 +1309,49 @@ $ `stdlib/std/utf8.nu`
     ?? pj {
         F _ → { ^ ( __api_error_chunked c proto 400 `invalid JSON body` `` ) }
         T j → {
-            // the request's own model, or the server's default
-            : ~ String model ( __api_str j `model` `` )
-            ? > ( string_len model ) 0 {} {
-                = model ( __api_cfg_model )
-            }
-            ? > ( string_len model ) 0 {} {
-                ^ ( __api_error_chunked c proto 400 `missing "model" and the server has no default — start it as: nurllama serve <model>` `` )
-            }
-            : b oai ( __api_is_oai proto )
-            : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
-            ( string_push_str idp ( string_data ( uuid_v4 ) ) )
-            : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-            : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F }
-            : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
-            : ~ ChatOpts opts ( chat_opts_none )
-            ? oai {
-                : String perr ( __oai_parse j rq msgs opts )
-                ? > ( string_len perr ) 0 { ^ ( __api_error_chunked c proto 400 ( string_data perr ) `` ) } {}
-            } {}
-            // (the model loads after the request is known to be one it can
-            // answer — a refused request must not swap the resident model)
-            : String lerr ( __api_ensure ( string_data model ) )
-            ? > ( string_len lerr ) 0 {
-                ^ ( __api_error_chunked c proto 404 ( string_data lerr ) `model_not_found` )
-            } {}
-            ? oai {
-                ? == proto API_OAI_CHAT { = . rq prompt ( chat_render_opts g_api_style msgs opts ) } {}
-            } { ( __ollama_parse j rq ) }
-            // a chat prompt that ends inside <think> (GLM's) leaves the reply
-            // reasoning from its first token
-            = . rq think_open & chat ( string_ends_with ( string_trim_end . rq prompt ) `<think>` )
-            ^ ( __api_generate c rq )
+            // one generation (and model load) at a time
+            ( mutex_lock g_api_gen )
+            : b r ( __api_hook_gen c proto j )
+            ( mutex_unlock g_api_gen )
+            ^ r
         }
     }
+}
+
+// An API generation request, under g_api_gen.
+@ __api_hook_gen TcpConn c i proto Json j → b {
+    // the request's own model, or the server's default
+    : ~ String model ( __api_str j `model` `` )
+    ? > ( string_len model ) 0 {} {
+        = model ( __api_cfg_model )
+    }
+    ? > ( string_len model ) 0 {} {
+        ^ ( __api_error_chunked c proto 400 `missing "model" and the server has no default — start it as: nurllama serve <model>` `` )
+    }
+    : b oai ( __api_is_oai proto )
+    : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
+    ( string_push_str idp ( string_data ( uuid_v4 ) ) )
+    : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F -1 0 0 }
+    : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
+    : ~ ChatOpts opts ( chat_opts_none )
+    ? oai {
+        : String perr ( __oai_parse j rq msgs opts )
+        ? > ( string_len perr ) 0 { ^ ( __api_error_chunked c proto 400 ( string_data perr ) `` ) } {}
+    } {}
+    // (the model loads after the request is known to be one it can
+    // answer — a refused request must not swap the resident model)
+    : String lerr ( __api_ensure ( string_data model ) )
+    ? > ( string_len lerr ) 0 {
+        ^ ( __api_error_chunked c proto 404 ( string_data lerr ) `model_not_found` )
+    } {}
+    ? oai {
+        ? == proto API_OAI_CHAT { = . rq prompt ( chat_render_opts g_api_style msgs opts ) } {}
+    } { ( __ollama_parse j rq ) }
+    // a chat prompt that ends inside <think> (GLM's) leaves the reply
+    // reasoning from its first token
+    = . rq think_open & chat ( string_ends_with ( string_trim_end . rq prompt ) `<think>` )
+    ^ ( __api_generate c rq )
 }
 
 // ── plain JSON routes ───────────────────────────────────────────────
@@ -1276,6 +1558,7 @@ $ `stdlib/std/utf8.nu`
 // return the decoded text (no streaming — the web UI wants one reply).
 // Diffusion models denoise a block; others sample autoregressively.
 @ __web_gen_reply Llm m ( Vec i ) ids i npredict f temp i seed → String {
+    ( __api_prefix_clear )
     : Tok t ( Tok_share ( llm_tok m ) )
     : String out ( string_new )
     ? > ( vec_len [i] ids ) ( llm_n_ctx m ) { ^ out } {}
@@ -1303,17 +1586,17 @@ $ `stdlib/std/utf8.nu`
     ( llm_prefill m ids )
     : Rng rng ( rng_seed seed )
     : i nprompt ( vec_len [i] ids )
+    : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng temp 40 0.95 ( dec_default_k ) )
     : ~ i pos nprompt
     : ~ i produced 0
     : ~ b stop F
     ~ & & < produced npredict < pos ( llm_n_ctx m ) ! stop {
-        : i nt ( sample_next m rng temp 40 0.95 )
+        : i nt ( dec_next dc )
         ? ( llm_is_eog m nt ) { = stop T } {
             : ( Vec u ) pb ( tok_piece t nt )
             : String piece ( bytes_to_str pb )
             ? ( chat_stop_matches g_api_style ( string_data piece ) ) { = stop T } {
                 ( string_push_str out ( string_data piece ) )
-                ( llm_eval m nt pos )
                 = pos + pos 1
                 = produced + produced 1
             }
@@ -1462,12 +1745,21 @@ $ `stdlib/std/utf8.nu`
                 ? < conv 0 {
                     = conv ( hist_new_conversation ( string_data guid ) ( string_data ( __api_cfg_model ) ) ( hist_now ) )
                 } {}
+                // (one generation at a time, and the turns of it stored
+                // under the same lock: two requests of a conversation can
+                // neither interleave their turns nor miss each other's)
+                ( mutex_lock g_api_gen )
                 // the prior turns (before adding this one) are the context
                 : Json history ( hist_get_messages conv )
                 : b _u ( hist_add_message conv `user` ( string_data content ) ( hist_now ) )
-                ?? ( __web_reply history ( string_data content ) ) {
+                : !String String wr ( __web_reply history ( string_data content ) )
+                ?? wr {
+                    T rp → { : b _a ( hist_add_message conv `assistant` ( string_data rp ) ( hist_now ) ) }
+                    F _ → {}
+                }
+                ( mutex_unlock g_api_gen )
+                ?? wr {
                     T reply → {
-                        : b _a ( hist_add_message conv `assistant` ( string_data reply ) ( hist_now ) )
                         : Json o ( json_obj_new )
                         : b _1 ( json_obj_set o `conversation_id` ( json_int conv ) )
                         : b _2 ( json_obj_set o `reply` ( json_str_lit ( string_data reply ) ) )
@@ -1490,6 +1782,392 @@ $ `stdlib/std/utf8.nu`
     = . resp status rc_status
     : HttpResponse r ( __web_json resp ( string_data out_txt ) )
     ^ r
+}
+
+// ── the web UI's model management, downloads and live log ────────────
+
+// POST /web/chat/stream  { conversation_id, content, think?, max_tokens? }
+// The chat as the page wants it: the reasoning and the answer stream as
+// they are generated (API_WEB frames), the answer is kept in the
+// conversation when the reply is over.
+@ __web_chat_stream TcpConn c HttpRequest req → b {
+    ? ( __api_authed req ) {} { ^ ( __api_error_chunked c API_WEB 401 `unauthorized` `` ) }
+    : String guid ?? ( request_cookie req `nl_client` ) { T g → g F → ( string_new ) }
+    ? == 0 ( string_len guid ) { ^ ( __api_error_chunked c API_WEB 400 `no session cookie — reload the page` `` ) } {}
+    : b _e ( hist_ensure_client ( string_data guid ) ( hist_now ) )
+    ?? ( __api_body_json req ) {
+        F _ → { ^ ( __api_error_chunked c API_WEB 400 `invalid JSON body` `` ) }
+        T j → {
+            : String content ( __api_str j `content` `` )
+            ? == 0 ( string_len content ) { ^ ( __api_error_chunked c API_WEB 400 `empty content` `` ) } {}
+            : ~ i conv -1
+            ?? ( json_obj_get j `conversation_id` ) {
+                T cv → { ?? ( json_num_as_i cv ) { T n → { = conv n } F → {} } }
+                F → {}
+            }
+            ? >= conv 0 {
+                : String own ( hist_conversation_owner conv )
+                ? ( nurl_str_eq ( string_data own ) ( string_data guid ) ) {} { = conv -1 }
+            } {}
+            : b think ( __api_bool j `think` F )
+            : i npredict ( __api_num_i j `max_tokens` 8192 )
+            ( mutex_lock g_api_gen )
+            : b r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) think npredict )
+            ( mutex_unlock g_api_gen )
+            ^ r
+        }
+    }
+}
+
+// The web stream's generation, under g_api_gen.
+@ __web_stream_gen TcpConn c s guid i conv0 s content b think i npredict → b {
+    : String model ( __api_cfg_model )
+    ? == 0 ( string_len model ) {
+        ^ ( __api_error_chunked c API_WEB 400 `no model is selected — pick one from the model menu` `` )
+    } {}
+    : String lerr ( __api_ensure ( string_data model ) )
+    ? > ( string_len lerr ) 0 { ^ ( __api_error_chunked c API_WEB 500 ( string_data lerr ) `` ) } {}
+    : ~ i conv conv0
+    ? < conv 0 { = conv ( hist_new_conversation guid ( string_data model ) ( hist_now ) ) } {}
+    : Json history ( hist_get_messages conv )
+    : b _u ( hist_add_message conv `user` content ( hist_now ) )
+    : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
+    : ~ i k 0
+    ~ < k ( json_arr_len history ) {
+        ?? ( json_arr_get history k ) {
+            T mo → {
+                : String role ( __api_str mo `role` `user` )
+                : String text ( __api_str mo `content` `` )
+                ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data text ) ) )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ( vec_push [ChatMsg] msgs ( chat_msg `user` content ) )
+    : ~ ChatOpts opts ( chat_opts_none )
+    = . opts thinking ? think 1 0
+    : String prompt ( chat_render_opts g_api_style msgs opts )
+    : b open ( string_ends_with ( string_trim_end prompt ) `<think>` )
+    // Qwen's own advice for a thinking model: no greedy decoding (it loops)
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open conv 0 0 }
+    : b r ( __api_generate c rq )
+    : String full ( __api_get_last )
+    ? > ( string_len full ) 0 {
+        : Parts ps ( _api_parts full T open )
+        : b _a ( hist_add_message conv `assistant` ( string_data ( __api_utf8 . ps answer ) ) ( hist_now ) )
+    } {}
+    ^ r
+}
+
+// A model the page can pick: a value to load it by, a label, a size.
+@ __web_model_obj s value s label i size s kind → Json {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `value` ( json_str_lit value ) )
+    : b _2 ( json_obj_set o `label` ( json_str_lit label ) )
+    : b _3 ( json_obj_set o `size` ( json_int size ) )
+    : b _4 ( json_obj_set o `kind` ( json_str_lit kind ) )
+    ^ o
+}
+
+// GET /web/models — what the model menu offers: the *.gguf files in the
+// configured models directory, the GGUF files in hub's shared cache
+// (~/.nurl/models: what the page downloads lands there) and the
+// `nurllama pull` store; the default model and the one resident.
+@ __web_models HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : Json arr ( json_arr_new )
+    : NlConfig nc ( locked_get [NlConfig] g_api_nlcfg )
+    ? > ( string_len . nc models_dir ) 0 {
+        ?? ( dir_list ( string_data . nc models_dir ) ) {
+            T names → {
+                : ~ i k 0
+                ~ < k ( vec_len [String] names ) {
+                    : String nm ( string_clone ( vec_at [String] names k ) )
+                    ? != 0 ( nurl_str_ends ( string_data nm ) `.gguf` ) {
+                        : String full ( path_join ( string_data . nc models_dir ) ( string_data nm ) )
+                        : i sz ?? ( file_size ( string_data full ) ) { T z → z F _ → 0 }
+                        : b _p ( json_arr_push arr ( __web_model_obj ( string_data full ) ( string_data nm ) sz `file` ) )
+                    } {}
+                    = k + k 1
+                }
+            }
+            F _ → {}
+        }
+    } {}
+    // hub's cache: single GGUF files
+    : String hroot ( hub_store_root )
+    : String hmdir ( path_join ( string_data hroot ) `manifests` )
+    ?? ( dir_list ( string_data hmdir ) ) {
+        T names → {
+            : ~ i k 0
+            ~ < k ( vec_len [String] names ) {
+                : String nm ( string_clone ( vec_at [String] names k ) )
+                ?? ( hub_manifest_read hroot ( string_data nm ) ) {
+                    T j → {
+                        : String hn ( __api_str j `name` `` )
+                        : String kind ( __api_str j `kind` `` )
+                        : i sz ( __api_num_i j `size` 0 )
+                        ? & != 0 ( nurl_str_eq ( string_data kind ) `file` ) != 0 ( nurl_str_ends ( string_data hn ) `.gguf` ) {
+                            ? ( opt_is_some [String] ( __api_hub_cached ( string_data hn ) ) ) {
+                                : b _p ( json_arr_push arr ( __web_model_obj ( string_data hn ) ( string_data hn ) sz `hub` ) )
+                            } {}
+                        } {}
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F _ → {}
+    }
+    // the `nurllama pull` store
+    : ( Vec String ) sn ( __api_store_names )
+    : ~ i k 0
+    ~ < k ( vec_len [String] sn ) {
+        : String nm ( string_clone ( vec_at [String] sn k ) )
+        : i sz ?? ( nl_resolve ( __api_cfg_root ) ( string_data nm ) ) { T bp → ?? ( file_size ( string_data bp ) ) { T z → z F _ → 0 } F → 0 }
+        : b _p ( json_arr_push arr ( __web_model_obj ( string_data nm ) ( string_data nm ) sz `pulled` ) )
+        = k + k 1
+    }
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `current` ( json_str_lit ( string_data ( __api_cfg_model ) ) ) )
+    : b _2 ( json_obj_set o `resident` ( json_str_lit ( string_data ( __api_cfg_name ) ) ) )
+    : b _3 ( json_obj_set o `models` arr )
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// POST /web/model { model } — make `model` the default and load it now (the
+// one resident before is unloaded first: one model fits the device). A
+// wizard-started server saves it as the config's model.
+@ __web_set_model HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String model ?? ( __api_body_json req ) { T j → ( __api_str j `model` `` ) F _ → ( string_new ) }
+    ? == 0 ( string_len model ) { ^ ( response_text 400 `{"error":"no model given"}\n` ) } {}
+    : String sm ( string_from `switching the default model to ` )
+    ( string_push_str sm ( string_data ( __api_disp ( string_data model ) ) ) )
+    ( weblog ( string_data sm ) )
+    ( mutex_lock g_api_gen )
+    : String lerr ( __api_ensure ( string_data model ) )
+    ( mutex_unlock g_api_gen )
+    : Json o ( json_obj_new )
+    ? > ( string_len lerr ) 0 {
+        : b _e ( json_obj_set o `error` ( json_str_lit ( string_data lerr ) ) )
+        : HttpResponse er ( response_new 500 )
+        : String et ( json_stringify o )
+        ^ ( __web_json er ( string_data et ) )
+    } {}
+    ( __api_set_model ( string_data model ) )
+    ? g_api_persist {
+        : ~ NlConfig nc ( locked_take [NlConfig] g_api_nlcfg )
+        = . nc model ( string_clone model )
+        : b saved ( cfg_save ( __api_cfg_root ) nc )
+        ( locked_restore [NlConfig] g_api_nlcfg nc )
+        ? saved { ( weblog `saved as the config's default model` ) } { ( weblog `could not save the config` ) }
+    } {}
+    : b _1 ( json_obj_set o `ok` ( json_bool T ) )
+    : b _2 ( json_obj_set o `model` ( json_str_lit ( string_data model ) ) )
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/hf/files?repo=org/repo — the GGUF files of a Hugging Face
+// repository, with their sizes, for the download dialog.
+@ __web_hf_files HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String repo ( __web_query req `repo` )
+    : Json arr ( json_arr_new )
+    : Json o ( json_obj_new )
+    ? == 0 ( string_len repo ) {
+        ^ ( response_text 400 `{"error":"give a repository: org/repo"}\n` )
+    } {}
+    : HubRef r ( hub_ref_parse ( string_data repo ) )
+    ?? ( hub_hf_tree r ) {
+        T files → {
+            : ~ i k 0
+            ~ < k ( vec_len [HubFile] files ) {
+                : HubFile f ( vec_at [HubFile] files k )
+                ? != 0 ( nurl_str_ends ( string_data . f path ) `.gguf` ) {
+                    : Json fo ( json_obj_new )
+                    : b _1 ( json_obj_set fo `path` ( json_str_lit ( string_data . f path ) ) )
+                    : b _2 ( json_obj_set fo `size` ( json_int . f size ) )
+                    : b _3 ( json_arr_push arr fo )
+                } {}
+                = k + k 1
+            }
+            : b _4 ( json_obj_set o `repo` ( json_str_lit ( string_data . r repo ) ) )
+            : b _5 ( json_obj_set o `files` arr )
+        }
+        F e → {
+            : b _6 ( json_obj_set o `error` ( json_str_lit ( string_data e ) ) )
+        }
+    }
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// One download at a time, in the background, through hub.
+: PullJob {
+    b active
+    b ok
+    String ref
+    String path  // the finished file
+    String error
+}
+
+@ __pull_job0 → ( Locked PullJob ) {
+    ^ ( locked_new [PullJob] @ PullJob { F F ( string_new ) ( string_new ) ( string_new ) } )
+}
+
+: ( Locked PullJob ) g_pull_job ( __pull_job0 )
+
+// (the reference it was started with: the job is reserved for it, so
+// only this worker clears `active`)
+@ __web_pull_worker String ref → v {
+    : String sm ( string_from `download started: ` )
+    ( string_push_str sm ( string_data ref ) )
+    ( weblog ( string_data sm ) )
+    : i t0 ( monotonic_ns )
+    ?? ( hub_get ( string_data ref ) ) {
+        T fpath → {
+            // name it as the model menu does: by its hub ref
+            : HubRef hr ( hub_ref_parse ( string_data ref ) )
+            : ~ String path ( string_clone fpath )
+            ? & ! . hr is_url > ( string_len . hr subpath ) 0 {
+                = path ( string_clone . hr repo )
+                ( string_push_char path 64 )
+                ( string_push_str path ( string_data . hr rev ) )
+                ( string_push_char path 47 )
+                ( string_push_str path ( string_data . hr subpath ) )
+            } {}
+            : String dm ( string_from `downloaded ` )
+            ( string_push_str dm ( string_data ref ) )
+            ( string_push_str dm ` in ` )
+            ( __api_push_secs dm ( elapsed_ms_since t0 ) )
+            ( string_push_str dm ` s` )
+            ( weblog ( string_data dm ) )
+            ( locked_set [PullJob] g_pull_job @ PullJob { F T ref path ( string_new ) } )
+        }
+        F e → {
+            : String em ( string_from `download failed: ` )
+            ( string_push_str em ( string_data e ) )
+            ( weblog ( string_data em ) )
+            ( locked_set [PullJob] g_pull_job @ PullJob { F F ref ( string_new ) e } )
+        }
+    }
+}
+
+// POST /web/pull { ref } — start downloading `ref` (org/repo/file.gguf, a
+// Hugging Face URL…) into hub's cache. 409 while another download runs.
+@ __web_pull HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String ref ?? ( __api_body_json req ) { T j → ( string_trim ( __api_str j `ref` `` ) ) F _ → ( string_new ) }
+    ? == 0 ( string_len ref ) { ^ ( response_text 400 `{"error":"no model reference given"}\n` ) } {}
+    // check and reserve in one locked section: two requests cannot both
+    // find the job idle
+    : ~ PullJob cur ( locked_take [PullJob] g_pull_job )
+    : b busy . cur active
+    ? busy {} { = cur @ PullJob { T F ( string_clone ref ) ( string_new ) ( string_new ) } }
+    ( locked_restore [PullJob] g_pull_job cur )
+    ? busy { ^ ( response_text 409 `{"error":"a download is already running"}\n` ) } {}
+    : String wref ( string_clone ref )
+    : ( @ v ) body \ → v { ( __web_pull_worker wref ) }
+    ?? ( thread_spawn_owned body ) {
+        T t → { ( thread_detach t ) }
+        F _ → {
+            ( locked_set [PullJob] g_pull_job @ PullJob { F F ( string_clone ref ) ( string_new ) ( string_from `could not start a download thread` ) } )
+            ^ ( response_text 500 `{"error":"could not start a download thread"}\n` )
+        }
+    }
+    ^ ( response_text 202 `{"ok":true}\n` )
+}
+
+// GET /web/pull — the download's state and hub's byte counts.
+@ __web_pull_status HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : PullJob jb ( locked_get [PullJob] g_pull_job )
+    : HubProgress hp ( hub_progress )
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `active` ( json_bool . jb active ) )
+    : b _2 ( json_obj_set o `ok` ( json_bool . jb ok ) )
+    : b _3 ( json_obj_set o `ref` ( json_str_lit ( string_data . jb ref ) ) )
+    : b _4 ( json_obj_set o `path` ( json_str_lit ( string_data . jb path ) ) )
+    : b _5 ( json_obj_set o `error` ( json_str_lit ( string_data . jb error ) ) )
+    : b _6 ( json_obj_set o `done` ( json_int . hp done ) )
+    : b _7 ( json_obj_set o `total` ( json_int . hp total ) )
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// A query parameter's value ("" when absent), %XX and + decoded.
+@ __web_query HttpRequest req s key → String {
+    : String q ( string_clone . req query )
+    : String want ( string_from key )
+    ( string_push_char want 61 )
+    : ~ String out ( string_new )
+    : ( Vec String ) parts ( string_split q `&` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] parts ) {
+        : String p ( string_clone ( vec_at [String] parts k ) )
+        ? != 0 ( nurl_str_starts ( string_data p ) ( string_data want ) ) {
+            : String raw ( string_substr p ( string_len want ) - ( string_len p ) ( string_len want ) )
+            = out ( __web_unescape raw )
+            = k ( vec_len [String] parts )
+        } { = k + k 1 }
+    }
+    ^ out
+}
+
+@ __web_hexval i c → i {
+    ? & >= c 48 <= c 57 { ^ - c 48 } {}
+    ? & >= c 97 <= c 102 { ^ - c 87 } {}
+    ? & >= c 65 <= c 70 { ^ - c 55 } {}
+    ^ -1
+}
+
+@ __web_unescape String raw → String {
+    : String out ( string_new )
+    : i n ( string_len raw )
+    : ~ i k 0
+    ~ < k n {
+        : i ch ( string_get raw k )
+        ? == ch 43 { ( string_push_char out 32 ) = k + k 1 } {
+            ? & == ch 37 < + k 2 n {
+                : i hi ( __web_hexval ( string_get raw + k 1 ) )
+                : i lo ( __web_hexval ( string_get raw + k 2 ) )
+                ? & >= hi 0 >= lo 0 {
+                    ( string_push_char out + * hi 16 lo )
+                    = k + k 3
+                } { ( string_push_char out ch ) = k + k 1 }
+            } { ( string_push_char out ch ) = k + k 1 }
+        }
+    }
+    ^ out
+}
+
+// GET /web/log?since=N — the live log's lines after N.
+@ __web_log HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String sv ( __web_query req `since` )
+    : i since ?? ( string_to_int sv ) { T n → n F _ → 0 }
+    : HttpResponse resp ( response_new 200 )
+    : String txt ( weblog_json since )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /favicon.svg — the logo; no token needed (a browser fetches it
+// without one).
+@ __web_favicon → HttpResponse {
+    : HttpResponse resp ( response_new 200 )
+    ( response_set_header resp `Content-Type` `image/svg+xml` )
+    ( response_set_header resp `Cache-Control` `public, max-age=86400` )
+    ( response_set_body_str resp ( webui_favicon ) )
+    ^ resp
 }
 
 // GET / — the web chat app for a browser (Accept: text/html), or the
@@ -1517,10 +2195,10 @@ $ `stdlib/std/utf8.nu`
 // so serialisation is structural rather than a lock. `model` (may be
 // empty) is the default: the web UI chats with it, and an /api request
 // that names no model of its own falls back to it.
-@ api_serve String root s host i port s model → i {
+@ api_serve String root s host i port s model i ctx → i {
     : NlConfig cfg @ NlConfig {
         ( string_from model ) ( string_from host ) port
-        ( string_from `open` ) ( string_new ) ( string_new )
+        ( string_from `open` ) ( string_new ) ( string_new ) ctx ( string_from `f16` )
     }
     : i rc ( api_serve_cfg root cfg )
     ^ rc
@@ -1530,6 +2208,10 @@ $ `stdlib/std/utf8.nu`
 // optional bearer token, and the conversation-history database.
 @ api_serve_cfg String root NlConfig cfg → i {
     ( api_set_root root )
+    ( locked_set [NlConfig] g_api_nlcfg @ NlConfig {
+        ( string_clone . cfg model ) ( string_clone . cfg host ) . cfg port
+        ( string_clone . cfg auth ) ( string_clone . cfg token ) ( string_clone . cfg models_dir ) . cfg ctx ( string_clone . cfg kv )
+    } )
     = g_api_auth ? ( nurl_str_eq ( string_data . cfg auth ) `token` ) 1 0
     ( __api_set_token ( string_data . cfg token ) )
     ( __api_set_model ( string_data . cfg model ) )
@@ -1543,7 +2225,10 @@ $ `stdlib/std/utf8.nu`
     } {}
 
     : HttpApp a ( http_app_new )
-    ( http_app_workers a 1 )
+    // several workers: the log, the model list and a download's progress
+    // answer while a generation streams (g_api_gen keeps the model one
+    // request's at a time)
+    ( http_app_workers a 4 )
     ( http_app_body_max a 4194304 )
     ( http_app_get a `/` \ HttpRequest rq Params ps → HttpResponse { ^ ( __api_root rq ps ) } )
     ( http_app_get a `/api/tags` \ HttpRequest rq Params ps → HttpResponse { ^ ( __api_tags rq ps ) } )
@@ -1555,14 +2240,21 @@ $ `stdlib/std/utf8.nu`
     ( http_app_get a `/web/conversations/:id/messages` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_messages rq ps ) } )
     ( http_app_delete a `/web/conversations/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_delete rq ps ) } )
     ( http_app_post a `/web/chat` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_chat rq ps ) } )
+    ( http_app_get a `/favicon.svg` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
+    ( http_app_get a `/favicon.ico` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
+    ( http_app_get a `/web/models` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_models rq ps ) } )
+    ( http_app_post a `/web/model` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_set_model rq ps ) } )
+    ( http_app_get a `/web/hf/files` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_hf_files rq ps ) } )
+    ( http_app_post a `/web/pull` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_pull rq ps ) } )
+    ( http_app_get a `/web/pull` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_pull_status rq ps ) } )
+    ( http_app_get a `/web/log` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_log rq ps ) } )
     ( http_app_stream a \ TcpConn c HttpRequest rq → b { ^ ( __api_stream_hook c rq ) } )
 
     : String msg ( string_from `nurllama serving on http://` )
     ( string_push_str msg ( string_data . cfg host ) )
     ( string_push_char msg 58 )
     ( string_push_int msg . cfg port )
-    ( nurl_print ( string_data msg ) )
-    ( nurl_print `\n` )
+    ( weblog ( string_data msg ) )
     : i rc ( http_app_listen a ( string_data . cfg host ) . cfg port )
     ( __api_unload )
     ( hist_close )

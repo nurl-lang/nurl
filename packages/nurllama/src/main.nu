@@ -75,6 +75,7 @@ $ `tokenizer.nu`
 $ `kernels.nu`
 $ `model.nu`
 $ `sample.nu`
+$ `spec.nu`
 $ `store.nu`
 $ `pull.nu`
 $ `chat.nu`
@@ -607,9 +608,10 @@ $ `stdlib/core/slice.nu`
     ( args_opt p `n-predict` 110 `N` `run: max tokens to generate (default 64)` )
     ( args_opt p `temp` 0 `F` `run: temperature; 0 = greedy (default 0.8)` )
     ( args_opt p `topk` 0 `N` `run: top-k filter (default 40; 0 = off)` )
+    ( args_opt p `draft` 0 `K` `run/spec: tokens the MTP block drafts a step (default 3, NURLLAMA_DRAFT; 0 off)` )
     ( args_opt p `topp` 0 `F` `run: top-p nucleus (default 0.95; 1 = off)` )
     ( args_opt p `seed` 0 `N` `run: RNG seed (default 42)` )
-    ( args_opt p `ctx` 0 `N` `run: context length cap (default: model's)` )
+    ( args_opt p `ctx` 0 `N` `run/serve/bench: context positions (default 4096; max = as large as the device holds, up to the model's own)` )
     ( args_opt p `name` 0 `NAME` `pull: store under this name` )
     ( args_opt p `type` 0 `T` `convert: output tensor type — q8_0 (default), f16, bf16, f32` )
     ( args_opt p `block` 0 `N` `diffusion run: block length (default 32)` )
@@ -814,7 +816,11 @@ $ `stdlib/core/slice.nu`
             ^ ( __nl_err ( string_from `nurllama: --weights replaces the tensors of a model, it does not select one — name the GGUF too: nurllama serve base.gguf --weights merged.safetensors` ) )
         } {}
         ( api_set_weights ( string_data sw ) )
-        : i rc ( api_serve root ( string_data host ) port ( string_data mdef ) )
+        : String svctx ( args_value_or p `ctx` `0` )
+        : ~ i sctx_n 0
+        ?? ( string_to_int svctx ) { T v → { = sctx_n v } F _ → {} }
+        ? ( nurl_str_eq ( string_data svctx ) `max` ) { = sctx_n -1 } {}
+        : i rc ( api_serve root ( string_data host ) port ( string_data mdef ) sctx_n )
         ^ rc
     } {}
 
@@ -1054,6 +1060,150 @@ $ `stdlib/core/slice.nu`
         ^ 0
     } {}
 
+    // spec MODEL PROMPT [-n N] [--draft K]: greedy decoding with the model's
+    // MTP block drafting K tokens a step and the main model verifying them
+    // in one batch; prints the text, the acceptance and the speed.
+    ? ( nurl_str_eq cmd `spec` ) {
+        : ~ s smarg ``
+        ?? ( vec_get [String] pos 1 ) { T c → { = smarg ( string_data c ) } F → {} }
+        : ~ s sprompt ``
+        ?? ( vec_get [String] pos 2 ) { T c → { = sprompt ( string_data c ) } F → {} }
+        : ~ i sn 128
+        ?? ( string_to_int ( args_value_or p `n-predict` `128` ) ) { T v → { = sn v } F _ → {} }
+        // (the default as run's: dec_default_k, NURLLAMA_DRAFT included)
+        : ~ i dk ( dec_default_k )
+        ?? ( string_to_int ( args_value_or p `draft` `-1` ) ) { T v → { ? >= v 0 { = dk v } {} } F _ → {} }
+        : String sroot ( nl_store_root )
+        : ~ String sres ( string_new )
+        ?? ( __nl_resolve_or_fetch sroot smarg ) { T pth → { = sres pth } F → {} }
+        ? > ( string_len sres ) 0 {} { ^ 1 }
+        ?? ( llm_open ( string_data sres ) 0 ) {
+            T m → {
+                ? ( llm_mtp_on m ) {} { ( nurl_eprintln `spec: the model has no MTP block` ) ^ 1 }
+                : Tok t ( Tok_share ( llm_tok m ) )
+                : ( Vec i ) ids ( tok_encode t sprompt T )
+                : i np ( vec_len [i] ids )
+                ? >= np ( llm_n_ctx m ) { ( nurl_eprintln `spec: the prompt is longer than the context` ) ^ 1 } {}
+                // (generation stops at the context's end, as run's does)
+                ? > sn - ( llm_n_ctx m ) np { = sn - ( llm_n_ctx m ) np } {}
+                : i t0 ( monotonic_ns )
+                ( llm_mtp_fill m T )
+                ( llm_prefill m ids )
+                : i t1 ( monotonic_ns )
+                : ~ Dec dc ( dec_new ( Llm_share m ) np ( rng_seed 42 ) 0.0 0 1.0 dk )
+                : ~ ( Vec i ) out ( vec_new [i] )
+                : ~ b done F
+                ~ & ! done < ( vec_len [i] out ) sn {
+                    : i tk ( dec_next dc )
+                    ( vec_push [i] out tk )
+                    ? ( llm_is_eog m tk ) { = done T } {}
+                }
+                : i steps . dc steps
+                : i accepted . dc accepted
+                : i gen_ms ( elapsed_ms_since t1 )
+                : ~ i oi 0
+                ~ < oi ( vec_len [i] out ) {
+                    : ( Vec u ) pb ( tok_piece t ( vec_at [i] out oi ) )
+                    : i _w ( fd_write_all 1 pb )
+                    = oi + oi 1
+                }
+                ( nurl_print `\n` )
+                : String st ( string_from `[spec] ` )
+                ( string_push_int st ( vec_len [i] out ) ) ( string_push_str st ` tokens in ` ) ( string_push_int st steps )
+                ( string_push_str st ` steps (` ) ( string_push_float st / # f accepted # f ? > steps 0 steps 1 )
+                ( string_push_str st ` drafts accepted a step): ` )
+                ( string_push_float st / * # f ( vec_len [i] out ) 1000.0 # f ? > gen_ms 0 gen_ms 1 ) ( string_push_str st ` tok/s, prompt ` )
+                ( string_push_int st np ) ( string_push_str st ` tokens in ` ) ( string_push_int st / - t1 t0 1000000 ) ( string_push_str st ` ms` )
+                ( nurl_eprintln ( string_data st ) )
+                ^ 0
+            }
+            F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }
+        }
+    } {}
+    // bench MODEL [pp] [tg]: llama-bench's two numbers — a pp-token prompt
+    // through prefill, then tg decode steps — each as tokens a second.
+    ? ( nurl_str_eq cmd `bench` ) {
+        : ~ s bmarg ``
+        ?? ( vec_get [String] pos 1 ) { T c → { = bmarg ( string_data c ) } F → {} }
+        : ~ i npp 512
+        : ~ i ntg 128
+        ?? ( vec_get [String] pos 2 ) { T c → { ?? ( string_to_int c ) { T v → { = npp v } F _ → {} } } F → {} }
+        ?? ( vec_get [String] pos 3 ) { T c → { ?? ( string_to_int c ) { T v → { = ntg v } F _ → {} } } F → {} }
+        // NURLLAMA_BENCH_B=b: also sixteen b-token steps (a speculative
+        // decoder's verification) after the decode — read first, so the
+        // context holds them
+        : ~ i bb 0
+        ?? ( env_get `NURLLAMA_BENCH_B` ) { T bv → { ?? ( string_to_int bv ) { T n → { ? > n 0 { = bb n } {} } F _ → {} } } F → {} }
+        // (one evaluation takes at most a chunk of positions)
+        ? > bb ( llm_chunk ) {
+            : String be ( string_from `bench: NURLLAMA_BENCH_B is at most ` )
+            ( string_push_int be ( llm_chunk ) )
+            ( nurl_eprintln ( string_data be ) )
+            ^ 1
+        } {}
+        : i bneed + + + npp ntg * 16 bb 8
+        : String bctx ( args_value_or p `ctx` `0` )
+        : ~ i bwant 0
+        ?? ( string_to_int bctx ) { T v → { = bwant v } F _ → {} }
+        ? ( nurl_str_eq ( string_data bctx ) `max` ) { = bwant -1 } {
+            ? < bwant bneed { = bwant bneed } {}
+        }
+        : String broot ( nl_store_root )
+        : ~ String bres ( string_new )
+        ?? ( __nl_resolve_or_fetch broot bmarg ) { T pth → { = bres pth } F → {} }
+        ? > ( string_len bres ) 0 {} { ^ 1 }
+        ?? ( llm_open ( string_data bres ) bwant ) {
+            T m → {
+                // (the context the device gave must hold the prompt and the
+                // decode: --ctx max can come back smaller)
+                ? < ( llm_n_ctx m ) + npp ntg {
+                    : String ce ( string_from `bench: the context holds ` )
+                    ( string_push_int ce ( llm_n_ctx m ) ) ( string_push_str ce ` positions; pp + tg needs ` ) ( string_push_int ce + npp ntg )
+                    ( nurl_eprintln ( string_data ce ) )
+                    ^ 1
+                } {}
+                : ( Vec i ) bids ( vec_new [i] )
+                : ~ i k 0
+                ~ < k npp { ( vec_push [i] bids + 1000 % * k 7919 20000 ) = k + k 1 }
+                // warm-up: the kernels compile on first use
+                ( llm_prefill m bids )
+                ( llm_eval m 1000 npp )
+                : i t0 ( monotonic_ns )
+                ( llm_prefill m bids )
+                : i pp_ms ( elapsed_ms_since t0 )
+                : i t1 ( monotonic_ns )
+                = k 0
+                ~ < k ntg { ( llm_eval m + 1000 k + npp k ) = k + k 1 }
+                : i tg_ms ( elapsed_ms_since t1 )
+                // the b-token steps, from the decode's end on (only when the
+                // loaded context holds them all)
+                ? & > bb 0 <= bneed ( llm_n_ctx m ) {
+                    : ( Vec i ) bt ( vec_new [i] )
+                    : ~ i q 0
+                    ~ < q bb { ( vec_push [i] bt + 2000 q ) = q + q 1 }
+                    : i t2 ( monotonic_ns )
+                    : ~ i r 0
+                    ~ < r 16 { ( llm_eval_n m bt 0 bb + + npp ntg * r bb ) = r + r 1 }
+                    : i b_ms ( elapsed_ms_since t2 )
+                    : String bo ( string_from `batch ` )
+                    ( string_push_int bo bb ) ( string_push_str bo ` step: ` )
+                    ( string_push_float bo / # f b_ms 16.0 ) ( string_push_str bo ` ms` )
+                    ( nurl_println ( string_data bo ) )
+                } {
+                    ? > bb 0 { ( nurl_eprintln `bench: the context cannot hold the batch steps; skipped` ) } {}
+                }
+                : String out ( string_from `pp` )
+                ( string_push_int out npp ) ( string_push_str out `: ` )
+                ( string_push_float out / * # f npp 1000.0 # f ? > pp_ms 0 pp_ms 1 )
+                ( string_push_str out ` tok/s   tg` ) ( string_push_int out ntg ) ( string_push_str out `: ` )
+                ( string_push_float out / * # f ntg 1000.0 # f ? > tg_ms 0 tg_ms 1 )
+                ( string_push_str out ` tok/s   (ctx ` ) ( string_push_int out ( llm_n_ctx m ) ) ( string_push_str out `)` )
+                ( nurl_println ( string_data out ) )
+                ^ 0
+            }
+            F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }
+        }
+    } {}
     ? | ( nurl_str_eq cmd `run` ) ( nurl_str_eq cmd `logits` ) {
         : ~ s mparg ``
         ?? ( vec_get [String] pos 1 ) {
@@ -1082,6 +1232,7 @@ $ `stdlib/core/slice.nu`
         : String sctx ( args_value_or p `ctx` `0` )
         : ~ i want_ctx 0
         ?? ( string_to_int sctx ) { T v2 → { = want_ctx v2 } F _ → {} }
+        ? ( nurl_str_eq ( string_data sctx ) `max` ) { = want_ctx -1 } {}
         : ~ i rc2 0
         : String wpath ( args_value_or p `weights` `` )
         ?? ( llm_open_st mp ( string_data wpath ) want_ctx ) {
@@ -1130,6 +1281,9 @@ $ `stdlib/core/slice.nu`
                     } {
                         // prefill: the whole prompt in batched chunks
 
+                        : i rdraft ?? ( string_to_int ( args_value_or p `draft` `-1` ) ) { T v2 → v2 F _ → -1 }
+                        : i rk ? < rdraft 0 ( dec_default_k ) rdraft
+                        ( llm_mtp_fill m & > rk 0 == 0 ( nurl_str_eq cmd `logits` ) )
                         ( llm_prefill m ids )
                         ? ( nurl_str_eq cmd `logits` ) {
                             : ( Vec f ) lg ( llm_logits m )
@@ -1159,22 +1313,32 @@ $ `stdlib/core/slice.nu`
                             ?? ( string_to_int ssd ) { T v2 → { = seed v2 } F _ → {} }
                             : Rng rng ( rng_seed seed )
 
-                            : ~ i pos nprompt
+                            : i tg0 ( monotonic_ns )
+                            : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng temp topk topp rk )
                             : ~ i produced 0
                             : ~ b stop F
-                            ~ & & < produced npredict < pos ( llm_n_ctx m ) ! stop {
-                                : i nt2 ( sample_next m rng temp topk topp )
+                            ~ & & < produced npredict < + nprompt produced ( llm_n_ctx m ) ! stop {
+                                : i nt2 ( dec_next dc )
                                 ? ( llm_is_eog m nt2 ) { = stop T } {
                                     : ( Vec u ) pb ( tok_piece t nt2 )
                                     : i pn ( vec_len [u] pb )
                                     ? > pn 0 { : i _w ( fd_write_all 1 pb ) } {}
                                     ( flush )
-                                    ( llm_eval m nt2 pos )
-                                    = pos + pos 1
                                     = produced + produced 1
                                 }
                             }
                             ( nurl_print `\n` )
+                            // the speed, to stderr (llama.cpp prints its timings there too)
+                            : i gms ( elapsed_ms_since tg0 )
+                            : String rs ( string_from `[run] ` )
+                            ( string_push_int rs produced ) ( string_push_str rs ` tokens, ` )
+                            ( string_push_float rs / * # f produced 1000.0 # f ? > gms 0 gms 1 ) ( string_push_str rs ` tok/s` )
+                            ? > . dc accepted 0 {
+                                ( string_push_str rs `, ` )
+                                ( string_push_float rs / # f . dc accepted # f ? > . dc steps 0 . dc steps 1 )
+                                ( string_push_str rs ` MTP drafts kept a step` )
+                            } {}
+                            ( nurl_eprintln ( string_data rs ) )
                         }
                     }
                 }
