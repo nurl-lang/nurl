@@ -12,6 +12,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/hashmap.nu`
+$ `stdlib/std/bufio.nu`
 $ `util.nu`
 
 // ── HashMap helpers for String keys ──────────────────────────────────
@@ -941,6 +942,9 @@ $ `util.nu`
     ( HashMap String i ) owning_names
     ( HashMap String i ) owning_types
     b has_recover
+    // named types (`%Name = type { … }`): name -> index into type_body
+    ( HashMap String i ) type_idx
+    ( Vec String ) type_body
 }
 
 // Parse `define ... @name(params)`: returns function name or empty, setting
@@ -1102,126 +1106,134 @@ $ `util.nu`
     }
 }
 
-@ ll_parse_module s text → LlMod {
-    : ( Vec LlFn ) fns ( vec_new [LlFn] )
-    : ( HashMap String i ) consts ( map_new [String i] )
-    : ( HashMap String i ) owning_names ( map_new [String i] )
-    : ( HashMap String i ) owning_types ( map_new [String i] )
-    : ( Vec String ) named_keys ( vec_new [String] )
-    : ( Vec String ) named_vals ( vec_new [String] )
-    : ( HashMap String i ) named_idx ( map_new [String i] )
-    : ~ b has_recover F
-    // The lines are read one at a time, not split up front: the module's
-    // text and the functions' lines are what is held at once.
-    : ( Slice u ) tx ( slice_of_str text )
-    : i tn ( slice_len [u] tx )
-    : ~ i ta 0
-    : ~ b in_fn F
-    : ~ String cur_name ( string_new )
-    : ~ ( Vec String ) cur_params ( vec_new [String] )
-    : ~ ( Vec String ) cur_ptypes ( vec_new [String] )
-    : ~ b cur_unread F
-    : ~ ( Vec LlBlock ) cur_blocks ( vec_new [LlBlock] )
-    ~ < ta tn {
-        : ~ i tz ta
-        ~ & < tz tn != ( slice_byte tx tz ) 10 { = tz + tz 1 }
-        : String raw ( string_new )
-        ( string_push_window raw tx ta - tz ta )
-        = ta + tz 1
-        : s rs ( string_data raw )
-        ? ( string_contains raw `@__dropif` ) {
-            ( __ll_scan_dropif_names rs owning_names )
-        } {}
-        ? & ! has_recover ( string_contains raw `call i64 @nurl_recover` ) {
-            = has_recover T
-        } {}
-        // `@key = private constant i1 true|false`
-        ? & ! in_fn ( string_starts_with raw `@` ) {
-            : ( Slice u ) rt ( slice_of_str rs )
-            : i rn ( slice_len [u] rt )
-            : ~ i sp 1
-            ~ & < sp rn ( ll_is_reg_ch ( slice_byte rt sp ) ) { = sp + sp 1 }
-            ? ( ll_at rt sp ` = private constant i1 true` ) {
+// The parser's state between lines: what ll_parse_module and
+// ll_parse_file feed __ll_parse_line one line at a time, and
+// __ll_parse_finish makes the module of. The lines are read one at a time,
+// not split up front: what is held at once is the functions' lines, and the
+// module's text only where the caller holds it anyway.
+: LlParse {
+    ( Vec LlFn ) fns
+    ( HashMap String i ) consts
+    ( HashMap String i ) owning_names
+    ( Vec String ) named_vals
+    ( HashMap String i ) named_idx
+    b has_recover
+    b in_fn
+    String cur_name
+    ( Vec String ) cur_params
+    ( Vec String ) cur_ptypes
+    b cur_unread
+    ( Vec LlBlock ) cur_blocks
+}
+
+@ __ll_parse_new → LlParse {
+    ^ @ LlParse { ( vec_new [LlFn] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( map_new [String i] )
+        F F ( string_new ) ( vec_new [String] ) ( vec_new [String] ) F ( vec_new [LlBlock] ) }
+}
+
+@ __ll_parse_line inout LlParse st String raw → v {
+    : s rs ( string_data raw )
+    ? ( string_contains raw `@__dropif` ) {
+        ( __ll_scan_dropif_names rs . st owning_names )
+    } {}
+    ? & ! . st has_recover ( string_contains raw `call i64 @nurl_recover` ) {
+        = . st has_recover T
+    } {}
+    // `@key = private constant i1 true|false`
+    ? & ! . st in_fn ( string_starts_with raw `@` ) {
+        : ( Slice u ) rt ( slice_of_str rs )
+        : i rn ( slice_len [u] rt )
+        : ~ i sp 1
+        ~ & < sp rn ( ll_is_reg_ch ( slice_byte rt sp ) ) { = sp + sp 1 }
+        ? ( ll_at rt sp ` = private constant i1 true` ) {
+            : String ck ( string_new )
+            ( string_push_window ck rt 0 sp )
+            ( ll_map_set . st consts ( string_data ck ) 1 )
+        } {
+            ? ( ll_at rt sp ` = private constant i1 false` ) {
                 : String ck ( string_new )
                 ( string_push_window ck rt 0 sp )
-                ( ll_map_set consts ( string_data ck ) 1 )
+                ( ll_map_set . st consts ( string_data ck ) 0 )
+            } {}
+        }
+    } {}
+    // `%Name = type T`
+    ? & ! . st in_fn ( string_starts_with raw `%` ) {
+        : ( Slice u ) rt ( slice_of_str rs )
+        : i rn ( slice_len [u] rt )
+        : ~ i sp 1
+        ~ & < sp rn ( ll_is_id_ch ( slice_byte rt sp ) ) { = sp + sp 1 }
+        ? ( ll_at rt sp ` = type ` ) {
+            : ~ i e0 0
+            ?? ( ll_take_type rt + sp 8 e0 ) {
+                T body_ty → {
+                    : String tn ( string_new )
+                    ( string_push_window tn rt 0 sp )
+                    ( ll_map_set . st named_idx ( string_data tn ) ( vec_len [String] . st named_vals ) )
+                    ( vec_push [String] . st named_vals body_ty )
+                }
+                F → {}
+            }
+        } {}
+    } {}
+    ? ( string_starts_with raw `define ` ) {
+        : ( Vec String ) ps ( vec_new [String] )
+        : ( Vec String ) pts ( vec_new [String] )
+        : ~ b ur F
+        : String fnm ( __ll_parse_define rs ps pts ur )
+        ? > ( string_len fnm ) 0 {
+            = . st in_fn T
+            = . st cur_name fnm
+            = . st cur_params ps
+            = . st cur_ptypes pts
+            = . st cur_unread ur
+            = . st cur_blocks ( vec_new [LlBlock] )
+            ( vec_push [LlBlock] . st cur_blocks @ LlBlock { ( string_from `entry` ) ( vec_new [String] ) } )
+        } {}
+    } {
+        ? . st in_fn {
+            ? ( string_starts_with raw `}` ) {
+                ( vec_push [LlFn] . st fns @ LlFn { . st cur_name . st cur_params . st cur_ptypes . st cur_unread . st cur_blocks } )
+                = . st in_fn F
+                = . st cur_name ( string_new )
+                = . st cur_params ( vec_new [String] )
+                = . st cur_ptypes ( vec_new [String] )
+                = . st cur_unread F
+                = . st cur_blocks ( vec_new [LlBlock] )
             } {
-                ? ( ll_at rt sp ` = private constant i1 false` ) {
-                    : String ck ( string_new )
-                    ( string_push_window ck rt 0 sp )
-                    ( ll_map_set consts ( string_data ck ) 0 )
+                : String line ( __ll_strip_attach ( __ll_strip_comment rs ) )
+                ? > ( string_len ( string_trim line ) ) 0 {
+                    ?? ( __ll_label ( string_data line ) ) {
+                        T lab → {
+                            : i ncb ( vec_len [LlBlock] . st cur_blocks )
+                            ? & == ncb 1 == 0 ( vec_len [String] . ( vec_at [LlBlock] . st cur_blocks 0 ) lines ) {
+                                ( vec_set [LlBlock] . st cur_blocks 0 @ LlBlock { lab ( vec_new [String] ) } )
+                            } {
+                                ( vec_push [LlBlock] . st cur_blocks @ LlBlock { lab ( vec_new [String] ) } )
+                            }
+                        }
+                        F → {
+                            : i bi - ( vec_len [LlBlock] . st cur_blocks ) 1
+                            ? >= bi 0 {
+                                : LlBlock blk ( vec_at [LlBlock] . st cur_blocks bi )
+                                ( vec_push [String] . blk lines line )
+                            } {}
+                        }
+                    }
                 } {}
             }
         } {}
-        // `%Name = type T`
-        ? & ! in_fn ( string_starts_with raw `%` ) {
-            : ( Slice u ) rt ( slice_of_str rs )
-            : i rn ( slice_len [u] rt )
-            : ~ i sp 1
-            ~ & < sp rn ( ll_is_id_ch ( slice_byte rt sp ) ) { = sp + sp 1 }
-            ? ( ll_at rt sp ` = type ` ) {
-                : ~ i e0 0
-                ?? ( ll_take_type rt + sp 8 e0 ) {
-                    T body_ty → {
-                        : String tn ( string_new )
-                        ( string_push_window tn rt 0 sp )
-                        ( ll_map_set named_idx ( string_data tn ) ( vec_len [String] named_keys ) )
-                        ( vec_push [String] named_keys tn )
-                        ( vec_push [String] named_vals body_ty )
-                    }
-                    F → {}
-                }
-            } {}
-        } {}
-        ? ( string_starts_with raw `define ` ) {
-            : ( Vec String ) ps ( vec_new [String] )
-            : ( Vec String ) pts ( vec_new [String] )
-            : ~ b ur F
-            : String fnm ( __ll_parse_define rs ps pts ur )
-            ? > ( string_len fnm ) 0 {
-                = in_fn T
-                = cur_name fnm
-                = cur_params ps
-                = cur_ptypes pts
-                = cur_unread ur
-                = cur_blocks ( vec_new [LlBlock] )
-                ( vec_push [LlBlock] cur_blocks @ LlBlock { ( string_from `entry` ) ( vec_new [String] ) } )
-            } {}
-        } {
-            ? in_fn {
-                ? ( string_starts_with raw `}` ) {
-                    ( vec_push [LlFn] fns @ LlFn { cur_name cur_params cur_ptypes cur_unread cur_blocks } )
-                    = in_fn F
-                    = cur_name ( string_new )
-                    = cur_params ( vec_new [String] )
-                    = cur_ptypes ( vec_new [String] )
-                    = cur_unread F
-                    = cur_blocks ( vec_new [LlBlock] )
-                } {
-                    : String line ( __ll_strip_attach ( __ll_strip_comment rs ) )
-                    ? > ( string_len ( string_trim line ) ) 0 {
-                        ?? ( __ll_label ( string_data line ) ) {
-                            T lab → {
-                                : i ncb ( vec_len [LlBlock] cur_blocks )
-                                ? & == ncb 1 == 0 ( vec_len [String] . ( vec_at [LlBlock] cur_blocks 0 ) lines ) {
-                                    ( vec_set [LlBlock] cur_blocks 0 @ LlBlock { lab ( vec_new [String] ) } )
-                                } {
-                                    ( vec_push [LlBlock] cur_blocks @ LlBlock { lab ( vec_new [String] ) } )
-                                }
-                            }
-                            F → {
-                                : i bi - ( vec_len [LlBlock] cur_blocks ) 1
-                                ? >= bi 0 {
-                                    : LlBlock blk ( vec_at [LlBlock] cur_blocks bi )
-                                    ( vec_push [String] . blk lines line )
-                                } {}
-                            }
-                        }
-                    } {}
-                }
-            } {}
-        }
     }
+}
+
+@ __ll_parse_finish sink LlParse st → LlMod {
+    : ( Vec LlFn ) fns . st fns
+    : ( HashMap String i ) consts . st consts
+    : ( HashMap String i ) owning_names . st owning_names
+    : ( HashMap String i ) owning_types ( map_new [String i] )
+    : ( Vec String ) named_vals . st named_vals
+    : ( HashMap String i ) named_idx . st named_idx
+    : b has_recover . st has_recover
     // Resolve OWNING_T from `__dropif_` and `__dropifv_` definitions
     : i nf ( vec_len [LlFn] fns )
     : ~ i fi 0
@@ -1256,7 +1268,43 @@ $ `util.nu`
         } {}
         = fi + fi 1
     }
-    ^ @ LlMod { fns consts owning_names owning_types has_recover }
+    ^ @ LlMod { fns consts owning_names owning_types has_recover named_idx named_vals }
+}
+
+@ ll_parse_module s text → LlMod {
+    : ~ LlParse st ( __ll_parse_new )
+    : ( Slice u ) tx ( slice_of_str text )
+    : i tn ( slice_len [u] tx )
+    : ~ i ta 0
+    ~ < ta tn {
+        : ~ i tz ta
+        ~ & < tz tn != ( slice_byte tx tz ) 10 { = tz + tz 1 }
+        : String raw ( string_new )
+        ( string_push_window raw tx ta - tz ta )
+        = ta + tz 1
+        ( __ll_parse_line st raw )
+    }
+    ^ ( __ll_parse_finish st )
+}
+
+// ll_parse_module over the file at `path`, read a line at a time: the
+// text is never held whole (a `\r` before a line's `\n` is dropped).
+// None when the file cannot be opened or a read fails.
+@ ll_parse_file s path → ?LlMod {
+    : BufReader br ?? ( bufreader_open path ) {
+        T x → x
+        F _ → { ^ @ ?LlMod { F } }
+    }
+    : ~ LlParse st ( __ll_parse_new )
+    // one line buffer, refilled: what the module keeps is copied out of it
+    : String raw ( string_new )
+    : ~ b more T
+    ~ more {
+        ? ( bufreader_read_line_into br raw ) { ( __ll_parse_line st raw ) } { = more F }
+    }
+    // a read that failed ended the input early: no module of a prefix
+    ? ( bufreader_error br ) { ^ @ ?LlMod { F } } {}
+    ^ @ ?LlMod { T ( __ll_parse_finish st ) }
 }
 
 // Does LLVM type `ty` own (named type in owning_names, or type in owning_types)?

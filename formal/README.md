@@ -518,12 +518,12 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 49 | 1 | 0 | 46 | 2 |
+| 49 | 1 | 0 | 47 | 1 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (17590) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 1079 (6.1 %) | 15940 (90.6 %) | 570 (3.2 %) |
-| by lines (450032) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 12274 (2.7 %) | 432380 (96.1 %) | 5374 (1.2 %) |
+| by count (17600) | 1 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 1649 (9.4 %) | 15950 (90.6 %) | 0 (0.0 %) |
+| by lines (450449) | 4 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 17650 (3.9 %) | 432795 (96.1 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -538,7 +538,7 @@ hand.
 | 691 | 66600 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp30, which runs before main: not translated yet` | `yoloe-demo.cert pb_empty` |
 | 562 | 15095 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp86, which runs before main: not translated yet` | `embed.cert HttpApp_share` |
 | 409 | 12283 | `not translated: the program is refused before its functions are: the global g_bx_name is set at start by __bx_name_start__fp10, which runs before main: not translated yet` | `nurlbox.cert __bx_name_start__fp10` |
-| 221 | 11720 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
+| 228 | 12088 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nurl-cert.cert __wd_see__fp16` |
 | 207 | 4437 | `not translated: the program is refused before its functions are: the global g_reg_cfg is set at start by __reg_cfg_start__fp96, which runs before main: not translated yet` | `registry.cert HttpApp_share` |
 | 197 | 7766 | `an unsafe function, vouched for by the program and not proved` | `gguf.cert gguf_tensor_ptr` |
 | 181 | 3898 | `not translated: the program is refused before its functions are: the global g_gpu_stage_lk is set at start by __gpu_stage_lk0__fp19, which runs before main: not translated yet` | `gpu.cert cuda_init` |
@@ -549,10 +549,10 @@ hand.
 | 114 | 1493 | `type %Value` | `nurldb.cert val_is_null` |
 | 109 | 1889 | `rvalue payload` | `arima.cert _ar_at` |
 | 100 | 3047 | `a result owned or lent per call` | `audio.cert __wav_err__fp11` |
-| 77 | 1528 | `call of slice_of_str, not in the program` | `audio.cert __wpush_tag__fp11` |
+| 77 | 1531 | `call of slice_of_str, not in the program` | `audio.cert __wpush_tag__fp11` |
 | 76 | 1354 | `a field as an argument (…)` | `arima.cert __ar_loglik_ml__fp15` |
 | 66 | 1460 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp10, which runs before main: not translated yet` | `tokenizer.cert Tok_share` |
-| 2656 | 53230 | 431 other reasons | |
+| 2659 | 53274 | 431 other reasons | |
 
 Certified on Linux.
 <!-- coverage:end -->

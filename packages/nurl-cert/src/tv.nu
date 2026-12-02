@@ -30,7 +30,7 @@ $ `tv_core.nu`
     // (`nurl_vec_clone` with no element cloner: it allocates and copies;
     // an allocation that fails aborts the process, `nurl__oom`, and nothing
     // unwinds: AGORA-1109)
-    ? & | ( nc_is . pc callee `@nurl_vec_drop` ) ( nc_is . pc callee `@nurl_vec_clone` ) >= na 2 {
+    ? & | | ( nc_is . pc callee `@nurl_vec_drop` ) ( nc_is . pc callee `@nurl_vec_drop_dtor` ) ( nc_is . pc callee `@nurl_vec_clone` ) >= na 2 {
         : String a1 ( string_trim ( vec_at [String] . pc raw_args 1 ) )
         ^ ( string_ends_with a1 ` null` )
     } {}
@@ -57,7 +57,7 @@ $ `tv_core.nu`
     ? == n 0 { ^ T } {}
     : ( Slice u ) t ( slice_of_str callee )
     ? != ( slice_byte t 0 ) 64 { ^ T } {}
-    ? ( __tv_nopanic_callee callee ) { ^ F } {}
+    ? ( _tv_nopanic_callee callee ) { ^ F } {}
     : String nm ( string_new )
     ( string_push_window nm t 1 - n 1 )
     : s ns ( string_data nm )
@@ -2223,6 +2223,11 @@ $ `tv_core.nu`
     : ( HashMap String i ) load_src_idx ( map_new [String i] )
     : ( Vec String ) load_src_ptr ( vec_new [String] )
     : ( HashMap String i ) stored ( map_new [String i] )
+    // (AGORA-1110) every store's pointer and value, parsed once here: the
+    // owning-slot fixpoint below reads them on each round, for each slot,
+    // where it parsed every line again)
+    : ( Vec String ) st_ptr ( vec_new [String] )
+    : ( Vec String ) st_val ( vec_new [String] )
     : i nall ( vec_len [String] . pinfo all_lines )
     : ~ i li 0
     ~ < li nall {
@@ -2241,6 +2246,8 @@ $ `tv_core.nu`
         : LlStore ps ( ll_parse_store ls )
         ? == . ps status 1 {
             ( ll_map_set stored ( string_data . ps ptr ) 1 )
+            ( vec_push [String] st_ptr ( string_clone . ps ptr ) )
+            ( vec_push [String] st_val ( string_clone . ps val ) )
         } {}
         = li + li 1
     }
@@ -2464,12 +2471,12 @@ $ `tv_core.nu`
                 ? & ! ( ll_map_has slot_idx sl ) ! ( ll_map_has borrowed sl ) {
                     : ~ i st_cnt 0
                     : ~ b all_bor T
+                    : i nst ( vec_len [String] st_ptr )
                     = li 0
-                    ~ & < li nall all_bor {
-                        : LlStore ps ( ll_parse_store ( string_data ( vec_at [String] . pinfo all_lines li ) ) )
-                        ? & == . ps status 1 ( nc_is . ps ptr sl ) {
+                    ~ & < li nst all_bor {
+                        ? ( nc_is ( vec_at [String] st_ptr li ) sl ) {
                             = st_cnt + st_cnt 1
-                            : s sv ( string_data . ps val )
+                            : s sv ( string_data ( vec_at [String] st_val li ) )
                             ? ! ( ll_is_reg sv ) {
                                 = all_bor F
                             } {
@@ -4281,7 +4288,7 @@ $ `tv_core.nu`
                 : LlCall pc ( ll_parse_call ls )
                 ? . pc is_call {
                     : s cal ( string_data . pc callee )
-                    : b is_nop | ( __tv_nopanic_callee ( string_data . pc callee ) ) ( nc_is . pc callee `@__nurl_clear_if` )
+                    : b is_nop | ( _tv_nopanic_callee ( string_data . pc callee ) ) ( nc_is . pc callee `@__nurl_clear_if` )
                     // A raw free, or a memory copy, of memory a tracked value
                     // owns is a release or a move the model does not read; and a
                     // destructor called outside `__dropif` is a release.
@@ -5046,7 +5053,364 @@ $ `tv_core.nu`
 }
 
 // Check all functions in LLVM module `m` (or only functions in `only_fns` if non-empty).
+// ── Clone helpers proved fresh (AGORA-1110) ──────────────────────────
+//
+// A clone helper nurlc emits (`__nurl_clone_T`) has no core-IR summary, so
+// its result was no fresh value of the walk. Its name proves nothing (a
+// module may define one as the identity): its body does. One block, one
+// parameter `%v` of type T, and either
+//  - a call of a function whose result is fresh, on `%v`, returned; or
+//  - fields of `%v` extracted, each handed to a fresh clone (a helper proved
+//    so, `nurl_vec_clone` of a control block), and the clone inserted back
+//    at the same index of the value built so far, each index once; the
+//    value returned, and every field not replaced holding scalars only (no
+//    pointer: nothing owned or viewed is shared with `%v`).
+// Anything else in the body (a load, a store, another call) proves nothing.
+// The helpers are read to a fixpoint: a struct's clone calls its fields'.
+
+// Is `ty` scalars only: integers and floats, and structs and arrays of them?
+@ __tv_scalar_only LlMod m s ty i depth → b {
+    ? > depth 16 { ^ F } {}
+    : String t ( string_trim ( string_from ty ) )
+    : s ts ( string_data t )
+    ? ( __tv_is_scalar_ty ts ) { ^ T } {}
+    ? ( string_starts_with t `%` ) {
+        : i ti ( ll_map_get . m type_idx ts )
+        ? < ti 0 { ^ F } {}
+        ^ ( __tv_scalar_only m ( string_data ( vec_at [String] . m type_body ti ) ) + depth 1 )
+    } {}
+    // an array `[N x T]` or a vector `<N x T>`, spaces dropped as the parser
+    // keeps a type (`[NxT]`): the count's digits, then `x`, then the element
+    // type
+    ? | & ( string_starts_with t `[` ) ( string_ends_with t `]` )
+    & & ( string_starts_with t `<` ) ( string_ends_with t `>` ) ! ( string_starts_with t `<{` ) {
+        : ( Slice u ) at ( slice_of_str ts )
+        : i an - ( slice_len [u] at ) 1
+        : ~ i k 1
+        ~ & < k an ( ll_is_digit ( slice_byte at k ) ) { = k + k 1 }
+        : i nd - k 1
+        ~ & < k an == ( slice_byte at k ) 32 { = k + k 1 }
+        ? | | == nd 0 >= k an != ( slice_byte at k ) 120 { ^ F } {}
+        : String et ( string_substr t + k 1 - - an k 1 )
+        ^ ( __tv_scalar_only m ( string_data et ) + depth 1 )
+    } {}
+    : ( Vec String ) fs ( __tv_struct_fields t )
+    ? == 0 ( vec_len [String] fs ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [String] fs ) {
+        ? ! ( __tv_scalar_only m ( string_data ( vec_at [String] fs k ) ) + depth 1 ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// The field types of a literal struct type `{ A, B }` (or `<{ … }>`); none
+// for anything else.
+@ __tv_struct_fields String t → ( Vec String ) {
+    : ~ String b ( string_trim t )
+    ? & ( string_starts_with b `<{` ) ( string_ends_with b `}>` ) { = b ( string_substr b 1 - ( string_len b ) 2 ) } {}
+    ? ! & ( string_starts_with b `{` ) ( string_ends_with b `}` ) { ^ ( vec_new [String] ) } {}
+    : String inner ( string_trim ( string_substr b 1 - ( string_len b ) 2 ) )
+    ? == 0 ( string_len inner ) { ^ ( vec_new [String] ) } {}
+    : ( Slice u ) it ( slice_of_str ( string_data inner ) )
+    : ( Vec String ) raw ( ll_split_top it 0 ( slice_len [u] it ) )
+    : ( Vec String ) out ( vec_new [String] )
+    : ~ i k 0
+    ~ < k ( vec_len [String] raw ) { ( vec_push [String] out ( string_trim ( vec_at [String] raw k ) ) ) = k + k 1 }
+    ^ out
+}
+
+// A named type's field types (none if not a named struct).
+@ __tv_named_fields LlMod m s ty → ( Vec String ) {
+    : i ti ( ll_map_get . m type_idx ty )
+    ? < ti 0 { ^ ( vec_new [String] ) } {}
+    ^ ( __tv_struct_fields ( vec_at [String] . m type_body ti ) )
+}
+
+// `op T %base, …`'s parts after the opcode, split at top-level commas.
+@ __tv_op_parts s rhs i skip → ( Vec String ) {
+    : ( Slice u ) t ( slice_of_str rhs )
+    : ( Vec String ) raw ( ll_split_top t skip ( slice_len [u] t ) )
+    : ( Vec String ) out ( vec_new [String] )
+    : ~ i k 0
+    ~ < k ( vec_len [String] raw ) { ( vec_push [String] out ( string_trim ( vec_at [String] raw k ) ) ) = k + k 1 }
+    ^ out
+}
+
+// (AGORA-1110) Does a call of `cn` hand back a fresh value of its own, not
+// its argument 0 or a part of it? A clone helper proved from its body does
+// (it borrows the argument); else a function whose summary calls its result
+// fresh, that lends the result out of no parameter (`lkind`) on any call
+// (`retdyn`: on some) and takes argument 0 neither as a `sink` nor to keep.
+// A fresh result alone is not enough: a `sink` identity's is its argument,
+// as is a forwarder's.
+@ __tv_fresh_of_arg0 TvCtx ctx s cn → b {
+    ? ( ll_map_has . ctx clone_ok cn ) { ^ T } {}
+    ? ! ( ll_map_has . ctx ret_fresh cn ) { ^ F } {}
+    ? | ( ll_map_has . ctx lend_of cn ) ( ll_map_has . ctx ret_dyn cn ) { ^ F } {}
+    : i si ( ll_map_get . ctx sink_of cn )
+    ? < si 0 { ^ F } {}
+    ^ ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs si ) 0 )
+}
+
+// (AGORA-1110) An element cloner `nurl_vec_clone` runs on each element in
+// place (`__nurl_cloneptr_T`): its one block casts the element's pointer to
+// `T*`, loads it, hands it to a clone of T proved fresh (__tv_fresh_of_arg0)
+// and stores the clone back over it. `elty` is the element type the call's
+// size names; `fidx` the module's functions by name.
+@ __tv_cloneptr_ok LlMod m TvCtx ctx ( HashMap String i ) fidx s fname s elty → b {
+    : i fi ( ll_map_get fidx fname )
+    ? < fi 0 { ^ F } {}
+    : LlFn f ( vec_at [LlFn] . m fns fi )
+    ? | != 1 ( vec_len [String] . f params ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+    : String p0 ( string_clone ( vec_at [String] . f params 0 ) )
+    : LlBlock blk ( vec_at [LlBlock] . f blocks 0 )
+    : i nl ( vec_len [String] . blk lines )
+    ? != nl 5 { ^ F } {}
+    : String l0 ( string_trim ( vec_at [String] . blk lines 0 ) )
+    : String l1 ( string_trim ( vec_at [String] . blk lines 1 ) )
+    : String l2 ( string_trim ( vec_at [String] . blk lines 2 ) )
+    : String l3 ( string_trim ( vec_at [String] . blk lines 3 ) )
+    : String l4 ( string_trim ( vec_at [String] . blk lines 4 ) )
+    // %t = bitcast i8* %p to T*
+    : String w0 ( string_from `%t = bitcast i8* ` )
+    ( string_push_str w0 ( string_data p0 ) ) ( string_push_str w0 ` to ` ) ( string_push_str w0 elty ) ( string_push_str w0 `*` )
+    ? ! ( nc_is l0 ( string_data w0 ) ) { ^ F } {}
+    // %v = load T, T* %t
+    : String w1 ( string_from `%v = load ` )
+    ( string_push_str w1 elty ) ( string_push_str w1 `, ` ) ( string_push_str w1 elty ) ( string_push_str w1 `* %t` )
+    ? ! ( nc_is l1 ( string_data w1 ) ) { ^ F } {}
+    // %c = call T @C(T %v), C fresh of its argument
+    : String w2 ( string_from `%c = call ` )
+    ( string_push_str w2 elty ) ( string_push_str w2 ` @` )
+    ? ! ( string_starts_with l2 ( string_data w2 ) ) { ^ F } {}
+    : String tail ( string_from `(` )
+    ( string_push_str tail elty ) ( string_push_str tail ` %v)` )
+    ? ! ( string_ends_with l2 ( string_data tail ) ) { ^ F } {}
+    : i c0 ( string_len w2 )
+    : String cn ( string_substr l2 c0 - - ( string_len l2 ) c0 ( string_len tail ) )
+    ? ! ( __tv_fresh_of_arg0 ctx ( string_data cn ) ) { ^ F } {}
+    // store T %c, T* %t
+    : String w3 ( string_from `store ` )
+    ( string_push_str w3 elty ) ( string_push_str w3 ` %c, ` ) ( string_push_str w3 elty ) ( string_push_str w3 `* %t` )
+    ? ! ( nc_is l3 ( string_data w3 ) ) { ^ F } {}
+    ^ ( nc_is l4 `ret void` )
+}
+
+@ __tv_clone_fresh LlMod m TvCtx ctx ( HashMap String i ) fidx LlFn f → b {
+    ? | != 1 ( vec_len [String] . f params ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+    : String v ( string_clone ( vec_at [String] . f params 0 ) )
+    : String ty ( string_trim ( vec_at [String] . f ptypes 0 ) )
+    : ( Vec String ) flds ( __tv_named_fields m ( string_data ty ) )
+    : ( HashMap String i ) ext ( map_new [String i] )
+    : ( HashMap String i ) frs ( map_new [String i] )
+    // (the results of a fresh clone of the whole value: a map of their own,
+    // since a field's index may be 0 and ll_map_has reads only >= 0)
+    : ( HashMap String i ) whole ( map_new [String i] )
+    // (every fresh result made, and how often it reaches the value handed
+    // back: each must, exactly once, or it leaks or is owned twice)
+    : ( Vec String ) made ( vec_new [String] )
+    : ( HashMap String i ) uses ( map_new [String i] )
+    // (a size `ptrtoint (getelementptr T, T* null, i32 1)`: the value -> T)
+    : ( HashMap String i ) szn ( map_new [String i] )
+    : ( Vec String ) szt ( vec_new [String] )
+    : ~ String cur ( string_clone v )
+    : ( Vec i ) done ( vec_new [i] )
+    : LlBlock blk ( vec_at [LlBlock] . f blocks 0 )
+    : i nl ( vec_len [String] . blk lines )
+    : ~ i li 0
+    ~ < li nl {
+        : String ln ( string_trim ( vec_at [String] . blk lines li ) )
+        : ( Slice u ) lt ( slice_of_str ( string_data ln ) )
+        : ~ i rs 0
+        : ~ String lhs ( string_new )
+        ?? ( ll_lhs_reg lt rs ) {
+            T r → { = lhs r }
+            F → { = rs 0 }
+        }
+        : String rhs ( string_trim ( string_substr ln rs - ( string_len ln ) rs ) )
+        ? ( string_starts_with rhs `ret ` ) {
+            : String rv ( ll_last_word ( string_data rhs ) )
+            ? ( ll_map_has whole ( string_data rv ) ) {
+                // (the one fresh result made is the one handed back)
+                ^ & & == 0 ( vec_len [i] done ) ( nc_is cur ( string_data v ) ) == 1 ( vec_len [String] made )
+            } {}
+            ? | ! ( nc_is cur ( string_data rv ) ) == 0 ( vec_len [i] done ) { ^ F } {}
+            : ~ i mi 0
+            ~ < mi ( vec_len [String] made ) {
+                ? != 1 ( ll_map_get uses ( string_data ( vec_at [String] made mi ) ) ) { ^ F } {}
+                = mi + mi 1
+            }
+            : i nfl ( vec_len [String] flds )
+            ? == 0 nfl {
+                // (a leaf, `{ i8* }` read through its one field)
+                ^ F
+            } {}
+            : ~ i k 0
+            ~ < k nfl {
+                ? & ! ( tv_vec_has_i done k ) ! ( __tv_scalar_only m ( string_data ( vec_at [String] flds k ) ) 0 ) { ^ F } {}
+                = k + k 1
+            }
+            ^ T
+        } {}
+        ? == 0 ( string_len lhs ) { ^ F } {}
+        ? | ( string_starts_with rhs `getelementptr ` ) ( string_starts_with rhs `ptrtoint ` ) {
+            // (a size computed: nothing owned. The element type it names is
+            // kept for a `nurl_vec_clone` that is handed it)
+            ? ( string_starts_with rhs `getelementptr ` ) {
+                : ( Vec String ) ps ( __tv_op_parts ( string_data rhs ) 14 )
+                ? == 3 ( vec_len [String] ps ) {
+                    : String t0 ( string_trim ( vec_at [String] ps 0 ) )
+                    : String nul ( string_clone t0 )
+                    ( string_push_str nul `* null` )
+                    ? & ( nc_is ( string_trim ( vec_at [String] ps 1 ) ) ( string_data nul ) ) ( nc_is ( string_trim ( vec_at [String] ps 2 ) ) `i32 1` ) {
+                        ( ll_map_set szn ( string_data lhs ) ( vec_len [String] szt ) )
+                        ( vec_push [String] szt t0 )
+                    } {}
+                } {}
+            } {
+                : ( Vec String ) ws ( string_split rhs ` ` )
+                ? & == 5 ( vec_len [String] ws ) ( nc_is ( vec_at [String] ws 4 ) `i64` ) {
+                    : i k ( ll_map_get szn ( string_data ( vec_at [String] ws 2 ) ) )
+                    : String pty ( string_clone ( vec_at [String] ws 1 ) )
+                    ? >= k 0 {
+                        : String want ( string_clone ( vec_at [String] szt k ) )
+                        ( string_push_str want `*` )
+                        ? ( nc_is pty ( string_data want ) ) { ( ll_map_set szn ( string_data lhs ) k ) } {}
+                    } {}
+                } {}
+            }
+        } {
+            ? ( string_starts_with rhs `extractvalue ` ) {
+                : ( Vec String ) ps ( __tv_op_parts ( string_data rhs ) 13 )
+                ? != 2 ( vec_len [String] ps ) { ^ F } {}
+                : String b0 ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) )
+                ? ! ( nc_is b0 ( string_data cur ) ) { ^ F } {}
+                : i ix ( _tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) )
+                ? < ix 0 { ^ F } {}
+                ( ll_map_set ext ( string_data lhs ) ix )
+            } {
+                ? ( string_starts_with rhs `insertvalue ` ) {
+                    : ( Vec String ) ps ( __tv_op_parts ( string_data rhs ) 12 )
+                    ? != 3 ( vec_len [String] ps ) { ^ F } {}
+                    : String b0 ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) )
+                    : String nv ( ll_last_word ( string_data ( vec_at [String] ps 1 ) ) )
+                    : i ix ( _tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
+                    ? | | ! ( nc_is b0 ( string_data cur ) ) < ix 0 ( tv_vec_has_i done ix ) { ^ F } {}
+                    ? | ! ( ll_map_has frs ( string_data nv ) ) != ix ( ll_map_get frs ( string_data nv ) ) { ^ F } {}
+                    ? > ( ll_map_get uses ( string_data nv ) ) 0 { ^ F } {}
+                    ( ll_map_set uses ( string_data nv ) 1 )
+                    ( vec_push [i] done ix )
+                    = cur ( string_clone lhs )
+                } {
+                    ? ( string_starts_with rhs `call ` ) {
+                        : LlCall pc ( ll_parse_call ( string_data ln ) )
+                        ? | | ! . pc is_call ! . pc has_callee ! ( string_starts_with . pc callee `@` ) { ^ F } {}
+                        ? == 0 ( vec_len [String] . pc raw_args ) { ^ F } {}
+                        : String cn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
+                        : b vclone ( nc_is cn `nurl_vec_clone` )
+                        ? vclone {
+                            // its elements cloned as their type asks: by a
+                            // cloner proved to clone each (__tv_cloneptr_ok),
+                            // or, with none, of a type with nothing to release.
+                            // The type is the one the size argument names.
+                            // The vector is the helper's own value (its control
+                            // block, field 0), and its element type is the core
+                            // IR's for the helper's type: the size must name
+                            // that type, or be 1 for bytes. A size of another
+                            // type would have the runtime copy elements the
+                            // cloner was not chosen for.
+                            ? != 3 ( vec_len [String] . pc raw_args ) { ^ F } {}
+                            : String c0 ( ll_arg_value ( string_data ( string_trim ( vec_at [String] . pc raw_args 0 ) ) ) )
+                            ? != 0 ( ll_map_get ext ( string_data c0 ) ) { ^ F } {}
+                            : i vk ( ll_map_get . ctx vec_elem ( string_data ty ) )
+                            ? < vk 0 { ^ F } {}
+                            : String et ( string_clone ( vec_at [String] . ctx vec_elems vk ) )
+                            : String ec ( ll_last_word ( string_data ( string_trim ( vec_at [String] . pc raw_args 1 ) ) ) )
+                            : String sz ( ll_last_word ( string_data ( string_trim ( vec_at [String] . pc raw_args 2 ) ) ) )
+                            : i k ( ll_map_get szn ( string_data sz ) )
+                            ? >= k 0 {
+                                ? ! ( nc_is ( vec_at [String] szt k ) ( string_data et ) ) { ^ F } {}
+                            } {
+                                ? | ! ( nc_is et `i8` ) != 1 ( _tv_parse_uint ( string_data sz ) ) { ^ F } {}
+                            }
+                            ? ( nc_is ec `null` ) {
+                                // (no element cloner: the bytes copied are the
+                                // clone where an element has nothing to release,
+                                // a view of text the vector does not own included,
+                                // as the core IR's types and the module's drops say)
+                                ? & ! ( __tv_scalar_only m ( string_data et ) 0 ) ( tv_owns ctx m ( string_data et ) ) { ^ F } {}
+                            } {
+                                ? ! ( string_starts_with ec `@` ) { ^ F } {}
+                                : String en ( string_substr ec 1 - ( string_len ec ) 1 )
+                                ? ! ( __tv_cloneptr_ok m ctx fidx ( string_data en ) ( string_data et ) ) { ^ F } {}
+                            }
+                        } {
+                            ? ! ( __tv_fresh_of_arg0 ctx ( string_data cn ) ) { ^ F } {}
+                            // (the value reaches the callee at argument 0 only,
+                            // which __tv_fresh_of_arg0 read: every other argument
+                            // is a scalar, so no other position can take it)
+                            : ~ i ak 1
+                            ~ < ak ( vec_len [String] . pc raw_args ) {
+                                : String ar ( string_trim ( vec_at [String] . pc raw_args ak ) )
+                                : String aw ( ll_last_word ( string_data ar ) )
+                                : i tl - - ( string_len ar ) ( string_len aw ) 1
+                                ? < tl 1 { ^ F } {}
+                                : String aty ( string_trim ( string_substr ar 0 tl ) )
+                                ? ! ( __tv_is_scalar_ty ( string_data aty ) ) { ^ F } {}
+                                = ak + ak 1
+                            }
+                        }
+                        : String a0 ( ll_arg_value ( string_data ( string_trim ( vec_at [String] . pc raw_args 0 ) ) ) )
+                        ? & ! vclone ( nc_is a0 ( string_data v ) ) {
+                            // (the whole value handed to a fresh clone of it)
+                            ? | ! ( nc_is cur ( string_data v ) ) > ( vec_len [i] done ) 0 { ^ F } {}
+                            ( ll_map_set whole ( string_data lhs ) 1 )
+                            ( vec_push [String] made ( string_clone lhs ) )
+                        } {
+                            ? ! ( ll_map_has ext ( string_data a0 ) ) { ^ F } {}
+                            ( ll_map_set frs ( string_data lhs ) ( ll_map_get ext ( string_data a0 ) ) )
+                            ( vec_push [String] made ( string_clone lhs ) )
+                            ( ll_map_set uses ( string_data lhs ) 0 )
+                        }
+                    } { ^ F }
+                }
+            }
+        }
+        = li + li 1
+    }
+    ^ F
+}
+
+// Every clone helper of the module proved fresh, to a fixpoint, into the
+// context's fresh results.
+@ tv_clone_fresh_scan LlMod m TvCtx ctx → v {
+    : i nf ( vec_len [LlFn] . m fns )
+    : ( HashMap String i ) fidx ( map_new [String i] )
+    : ~ i xi 0
+    ~ < xi nf { ( ll_map_set fidx ( string_data . ( vec_at [LlFn] . m fns xi ) name ) xi ) = xi + xi 1 }
+    : ~ b chg T
+    : ~ i rounds 0
+    ~ & chg < rounds 32 {
+        = chg F
+        : ~ i fi 0
+        ~ < fi nf {
+            : LlFn f ( vec_at [LlFn] . m fns fi )
+            ? & ( string_starts_with . f name `__nurl_clone_` ) ! ( ll_map_has . ctx ret_fresh ( string_data . f name ) ) {
+                ? ( __tv_clone_fresh m ctx fidx f ) {
+                    ( ll_map_set . ctx ret_fresh ( string_data . f name ) 1 )
+                    ( ll_map_set . ctx clone_ok ( string_data . f name ) 1 )
+                    = chg T
+                } {}
+            } {}
+            = fi + fi 1
+        }
+        = rounds + rounds 1
+    }
+}
+
 @ tv_check_module LlMod m TvCtx ctx b want_journal ( HashMap String i ) only_fns b filter_only → ( Vec TvFnRes ) {
+    ( tv_clone_fresh_scan m ctx )
     : ( Vec TvFnRes ) out ( vec_new [TvFnRes] )
     : b journal & want_journal . m has_recover
     : i nf ( vec_len [LlFn] . m fns )
