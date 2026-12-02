@@ -720,6 +720,11 @@ $ `hf.nu`
                 ( http_stream_close st )
                 ^ @ !String String { F ( __hub_msg `hub: download failed (HTTP ` status `)` ) }
             } {}
+            // a 200 to a ranged request restarts the file: the partial bytes
+            // counted as already had are discarded, so take them back out of
+            // the progress (40 kept + 60 received is 100; 40 dropped + 100
+            // received is 100 too)
+            ? & == status 200 > off 0 { : i _ng ( atomic_add got - 0 off ) } {}
 
             : String cl ( __hub_find_header st `content-length` )
             : ~ i total 0

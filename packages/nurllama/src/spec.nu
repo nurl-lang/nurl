@@ -144,7 +144,11 @@ $ `sample.nu`
         ? greedy { = x ( llm_win_id m acc ) } { = x ( __dec_draw d acc ) }
         ? & < acc kk == x ( vec_at [i] seq + acc 1 ) { = acc + acc 1 } { = bonus x }
     }
-    ? < acc kk { : b _rb ( llm_spec_rollback m . d pos acc + kk 1 ) } {}
+    // (a rollback the device could not do leaves states no later step can
+    // trust: stop rather than go on from them)
+    ? < acc kk {
+        ? ( llm_spec_rollback m . d pos acc + kk 1 ) {} { ( nurl_panic `nurllama: the device failed taking back a rejected draft's states` ) }
+    } {}
     // the MTP block catches up on the kept positions with their true h; its
     // last row drafts the next step's d1
     : ~ ( Vec i ) cu ( vec_with_cap [i] + acc 1 )

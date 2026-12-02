@@ -8,6 +8,12 @@
   total, for a program that shows progress somewhere other than the
   terminal's bar — nurllama's web UI pulls through hub and polls it.
 
+### Fixed
+
+- A server answering a resumed download with the whole file (HTTP 200
+  instead of 206) no longer counts the discarded partial bytes twice in
+  the progress: `done` stops at `total`.
+
 ## [0.3.0] — 2026-11-11
 
 Requires NURL 0.90.0.

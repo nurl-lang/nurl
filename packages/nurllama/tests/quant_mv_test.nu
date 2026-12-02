@@ -75,9 +75,11 @@ $ `src/kernels.nu`
     : GkBuf xd ( gk_dbuf_new kit + / * batch cols 32 1 GK_F32 )
     ? & x8 ! ( lk_x8_ok kit warp w 0 cols batch xq ) { ^ } {}
     : b rec ? x8 ( lk_matvec_x8 kit w 0 xb 0 yb 0 rows cols batch xq xd T p ) ( lk_matvec kit warp w 0 xb 0 yb 0 rows cols batch p )
-    : b ran & up & rec ( lk_run p )
+    : b launched & up & rec ( lk_run p )
     : ( Vec u ) yg ( vec_zeroed [u] * * batch rows 4 )
-    : b _d ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
+    : b dn ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
+    // (both transfers count: a buffer a failed copy touched is not compared)
+    : b ran & & launched _u dn
     : ( Slice u ) ygv ( slice_from_vec [u] yg )
     : ~ f maxd 0.0
     : ~ f maxy 0.0
@@ -91,7 +93,10 @@ $ `src/kernels.nu`
                 = ref + ref * ( __f32_at wv + * r cols c ) ( __f32_at xv + * bi cols c )
                 = c + c 1
             }
-            : f d ( fabs - ( __f32_at ygv + * bi rows r ) ref )
+            : f got ( __f32_at ygv + * bi rows r )
+            : f d ( fabs - got ref )
+            // (a NaN or infinity fails the case outright: it compares false)
+            ? | != got got > ( fabs got ) 1.0e30 { = maxd 1.0e30 } {}
             ? > d maxd { = maxd d } {}
             ? > ( fabs ref ) maxy { = maxy ( fabs ref ) } {}
             = r + r 1
@@ -105,14 +110,15 @@ $ `src/kernels.nu`
     ( string_push_str what ` batch ` ) ( string_push_int what batch )
     ( string_push_str what ` (` ) ( string_push_int what rows ) ( string_push_str what `x` ) ( string_push_int what cols )
     ( string_push_str what `)` )
-    : String det ( string_from ? up ? rec ? ran `` `(the launch failed) ` `(no kernel) ` `(the upload failed) ` )
+    : String det ( string_from ? up ? rec ? launched ? _u ? dn `` `(the result download failed) ` `(the x upload failed) ` `(the launch failed) ` `(no kernel) ` `(the upload failed) ` )
     ( string_push_str det `max |Δ| ` )
     ( string_push_float det maxd ) ( string_push_str det ` of max |y| ` ) ( string_push_float det maxy )
     ( string_push_str det `, relative ` ) ( string_push_float det rel )
     // the tensor-core GEMM rounds weights and x to f16 (11-bit mantissas):
     // its error is f16's, not f32's
     : i gt . t gtype
-    : b gemm & & warp >= batch 9 | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
+    // (as lk_matvec picks it: 9+ positions, 128+ rows)
+    : b gemm & & & warp >= batch 9 >= rows 128 | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
     // so does the skinny one at 5..8 positions (not Q3_K)
     : b skinny & & & warp > batch 4 <= batch 8 | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
     // int8 x: 1/254 of each group's largest, a random walk over the row

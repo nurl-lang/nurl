@@ -14,7 +14,11 @@
   backend emulates it (each lane posts its fragments, then forms its four
   outputs from the whole tiles), so a kernel that uses it runs, slowly,
   without a GPU. `tests/mmacheck.nu` checks both against a host product,
-  exactly. nurllama's prefill GEMM is the first user.
+  exactly. nurllama's prefill GEMM is the first user. The tensor-core
+  instruction (and HPACK2's paired convert) needs sm_80; on an older
+  device both lower to an exact software form (the fragments gathered by
+  shuffles), so a kernel that uses them runs everywhere, at full speed
+  from Ampere on.
 - `DP4A(a, b, c)`: the four signed byte products of two words added to
   `c` (`dp4a.s32.s32` from sm_61, plain C below and on the CPU backend) —
   pure, addresses nothing. nurllama's integer matvecs use it.

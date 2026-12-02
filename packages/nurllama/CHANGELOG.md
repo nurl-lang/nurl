@@ -71,6 +71,32 @@ Requires gpukit 0.11.15, gpu 0.17.11, gguf 0.6.3 and hub 0.3.1.
 - Q3_K has a word-wide matvec (one tensor of the UD-Q4_K_XL mix: 317 →
   74 µs).
 
+### Fixed
+
+- Q8_0 rows of an odd block count read their quants right: the split
+  layout's quant run then starts 2 bytes past a word boundary, and the
+  word loads took the scale bytes beside it.
+- A q4 KV cache with 512-wide heads reads all sixteen of a lane's dims;
+  head shapes flash attention cannot read compact keep an f16 cache.
+- Flash attention's partial buffer is sized for every batch size, not
+  only the largest and one (a 341-position chunk with six KV heads
+  overran it).
+- The integer matvecs' quantised x is never reused after a kernel other
+  than a matvec rewrote its source (an FFN norm after a float matvec).
+- An MTP block that does not load whole is released and the model opens
+  without it; a failed rollback copy stops the generation instead of
+  continuing from mixed states, and no snapshot is taken of them.
+- The web API: a refused prompt no longer leaves the previous reply to be
+  stored as its own; `/web/chat` stores a conversation's turns under the
+  generation lock; two `/web/pull` requests cannot both start a download.
+  The chat page keeps New chat and Delete off while a reply streams, a
+  tool call closed on its own line is rendered, and the model menu comes
+  back after a failed switch.
+- `spec` takes its default drafts from `NURLLAMA_DRAFT`, refuses a prompt
+  longer than the context and stops at its end; `bench` reserves context
+  for its batch steps; a large `--topk` sorts once instead of an O(n·k)
+  insertion; the live log keeps its last 500 lines.
+
 ## [0.27.0] — 2026-12-01
 
 Requires gguf 0.6.3, gpu 0.17.10 and hub 0.3.1.

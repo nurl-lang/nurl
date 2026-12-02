@@ -620,7 +620,11 @@ static __device__ inline float __gk_ldf32(const float* p, long long n, long long
 static __device__ inline long long __gk_ldl32(const long long* p, long long n, long long i) { return p[min((unsigned)i, (unsigned)n - 1u)]; }
 static __device__ inline float __gk_h2f(unsigned short h) { float f; asm("cvt.f32.f16 %0, %1;" : "=f"(f) : "h"(h)); return f; }
 static __device__ inline float __gk_b2f(unsigned short h) { return __uint_as_float(((unsigned int)h) << 16); }
+#if __CUDA_ARCH__ >= 800
 static __device__ inline unsigned __gk_hpack2(float lo, float hi) { unsigned r; asm("cvt.rn.f16x2.f32 %0, %1, %2;" : "=r"(r) : "f"(hi), "f"(lo)); return r; }
+#else
+static __device__ inline unsigned __gk_hpack2(float lo, float hi) { unsigned short l, h; asm("cvt.rn.f16.f32 %0, %1;" : "=h"(l) : "f"(lo)); asm("cvt.rn.f16.f32 %0, %1;" : "=h"(h) : "f"(hi)); return (unsigned)l | ((unsigned)h << 16); }
+#endif
 #define HPACK2(lo, hi) __gk_hpack2((float)(lo), (float)(hi))
 static __device__ inline int __gk_dp4a(int a, int b, int c) {
 #if __CUDA_ARCH__ >= 610
@@ -1810,7 +1814,33 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
 #define MMA16816(a0, a1, a2, a3, b0, b1, c0, c1, c2, c3) __gk_mma16816((unsigned)(a0), (unsigned)(a1), (unsigned)(a2), (unsigned)(a3), (unsigned)(b0), (unsigned)(b1), &(c0), &(c1), &(c2), &(c3))
 #ifdef __CUDACC__
 static __device__ inline void __gk_mma16816(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1, float* c0, float* c1, float* c2, float* c3) {
+#if __CUDA_ARCH__ >= 800
     asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};" : "+f"(*c0), "+f"(*c1), "+f"(*c2), "+f"(*c3) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+#else
+    // (before sm_80 the m16n8k16 f16 form does not exist: the same product
+    // from the fragments by shuffles — lane 4·r + j holds A row r's k pair
+    // j (a0/a1 rows g / g + 8, a2/a3 the k + 8 half) and B column r's k pair
+    // j (b0, b1 the k + 8 half); slow, and the same sums)
+    int lane = (int)(threadIdx.x & 31u);
+    int g = lane >> 2, t4 = lane & 3;
+    float s0 = *c0, s1 = *c1, s2 = *c2, s3 = *c3;
+    for (int hi = 0; hi < 2; hi++) {
+        for (int kk = 0; kk < 4; kk++) {
+            unsigned r0 = __shfl_sync(0xffffffffu, hi ? a2 : a0, g * 4 + kk);
+            unsigned r1 = __shfl_sync(0xffffffffu, hi ? a3 : a1, g * 4 + kk);
+            unsigned q0 = __shfl_sync(0xffffffffu, hi ? b1 : b0, (2 * t4) * 4 + kk);
+            unsigned q1 = __shfl_sync(0xffffffffu, hi ? b1 : b0, (2 * t4 + 1) * 4 + kk);
+            for (int e = 0; e < 2; e++) {
+                float x0 = __gk_h2f((unsigned short)(e ? r0 >> 16 : r0 & 65535u));
+                float x1 = __gk_h2f((unsigned short)(e ? r1 >> 16 : r1 & 65535u));
+                float y0 = __gk_h2f((unsigned short)(e ? q0 >> 16 : q0 & 65535u));
+                float y1 = __gk_h2f((unsigned short)(e ? q1 >> 16 : q1 & 65535u));
+                s0 += x0 * y0; s1 += x0 * y1; s2 += x1 * y0; s3 += x1 * y1;
+            }
+        }
+    }
+    *c0 = s0; *c1 = s1; *c2 = s2; *c3 = s3;
+#endif
 }
 static __device__ inline float __gk_shfl_down(float v, int o) { return __shfl_down_sync(0xffffffffu, v, (unsigned)o > 31u ? 0u : (unsigned)o); }
 static __device__ inline float __gk_shfl_xor(float v, int m) { return __shfl_xor_sync(0xffffffffu, v, (unsigned)m > 31u ? 0 : m); }

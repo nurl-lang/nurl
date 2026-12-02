@@ -39,12 +39,14 @@ fi
 import struct, sys
 import numpy as np
 # (name, ggml type, block bytes, block elements, f16 scale offsets, cols, rows)
-specs = [('q3_k', 11, 110, 256, [108], 768, 37),
-         ('iq4_nl', 20, 18, 32, [0], 512, 41),
-         ('iq4_xs', 23, 136, 256, [0], 512, 33),
-         ('q4_k', 12, 144, 256, [0, 2], 1280, 35),
-         ('q5_k', 13, 176, 256, [0, 2], 768, 29),
-         ('q6_k', 14, 210, 256, [208], 1280, 31)]
+# (rows past 128, odd: the tensor-core GEMM takes 128-row tiles and leaves a
+# partial one; the batched and warp forms see a ragged last block)
+specs = [('q3_k', 11, 110, 256, [108], 768, 137),
+         ('iq4_nl', 20, 18, 32, [0], 512, 141),
+         ('iq4_xs', 23, 136, 256, [0], 512, 133),
+         ('q4_k', 12, 144, 256, [0, 2], 1280, 135),
+         ('q5_k', 13, 176, 256, [0, 2], 768, 129),
+         ('q6_k', 14, 210, 256, [208], 1280, 131)]
 rng = np.random.default_rng(7)
 def s(x):
     b = x.encode(); return struct.pack('<Q', len(b)) + b
@@ -69,7 +71,11 @@ echo "[cpu]"
 NURL_GPU=cpu QMV_FIXTURE="$WORK/q.gguf" "$WORK/qmv" || FAIL=1
 if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
     echo "[gpu]"
-    QMV_FIXTURE="$WORK/q.gguf" "$WORK/qmv" || FAIL=1
+    # (CUDA asked for, not inherited: a NURL_GPU=cpu in the environment would
+    # turn this phase into a second CPU run — and it must say it ran on cuda)
+    NURL_GPU=cuda QMV_FIXTURE="$WORK/q.gguf" "$WORK/qmv" > "$WORK/gpu.out" 2>&1 || FAIL=1
+    cat "$WORK/gpu.out"
+    grep -q '^backend cuda' "$WORK/gpu.out" || { echo "  FAIL the GPU phase did not run on CUDA"; FAIL=1; }
 else
     echo "SKIP gpu: no NVIDIA device"
 fi

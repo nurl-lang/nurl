@@ -1070,8 +1070,9 @@ $ `stdlib/core/slice.nu`
         ?? ( vec_get [String] pos 2 ) { T c → { = sprompt ( string_data c ) } F → {} }
         : ~ i sn 128
         ?? ( string_to_int ( args_value_or p `n-predict` `128` ) ) { T v → { = sn v } F _ → {} }
-        : ~ i dk 3
-        ?? ( string_to_int ( args_value_or p `draft` `3` ) ) { T v → { = dk v } F _ → {} }
+        // (the default as run's: dec_default_k, NURLLAMA_DRAFT included)
+        : ~ i dk ( dec_default_k )
+        ?? ( string_to_int ( args_value_or p `draft` `-1` ) ) { T v → { ? >= v 0 { = dk v } {} } F _ → {} }
         : String sroot ( nl_store_root )
         : ~ String sres ( string_new )
         ?? ( __nl_resolve_or_fetch sroot smarg ) { T pth → { = sres pth } F → {} }
@@ -1082,6 +1083,9 @@ $ `stdlib/core/slice.nu`
                 : Tok t ( Tok_share ( llm_tok m ) )
                 : ( Vec i ) ids ( tok_encode t sprompt T )
                 : i np ( vec_len [i] ids )
+                ? >= np ( llm_n_ctx m ) { ( nurl_eprintln `spec: the prompt is longer than the context` ) ^ 1 } {}
+                // (generation stops at the context's end, as run's does)
+                ? > sn - ( llm_n_ctx m ) np { = sn - ( llm_n_ctx m ) np } {}
                 : i t0 ( monotonic_ns )
                 ( llm_mtp_fill m T )
                 ( llm_prefill m ids )
@@ -1125,11 +1129,17 @@ $ `stdlib/core/slice.nu`
         : ~ i ntg 128
         ?? ( vec_get [String] pos 2 ) { T c → { ?? ( string_to_int c ) { T v → { = npp v } F _ → {} } } F → {} }
         ?? ( vec_get [String] pos 3 ) { T c → { ?? ( string_to_int c ) { T v → { = ntg v } F _ → {} } } F → {} }
+        // NURLLAMA_BENCH_B=b: also sixteen b-token steps (a speculative
+        // decoder's verification) after the decode — read first, so the
+        // context holds them
+        : ~ i bb 0
+        ?? ( env_get `NURLLAMA_BENCH_B` ) { T bv → { ?? ( string_to_int bv ) { T n → { ? > n 0 { = bb n } {} } F _ → {} } } F → {} }
+        : i bneed + + + npp ntg * 16 bb 8
         : String bctx ( args_value_or p `ctx` `0` )
         : ~ i bwant 0
         ?? ( string_to_int bctx ) { T v → { = bwant v } F _ → {} }
         ? ( nurl_str_eq ( string_data bctx ) `max` ) { = bwant -1 } {
-            ? < bwant + + npp ntg 8 { = bwant + + npp ntg 8 } {}
+            ? < bwant bneed { = bwant bneed } {}
         }
         : String broot ( nl_store_root )
         : ~ String bres ( string_new )
@@ -1150,28 +1160,22 @@ $ `stdlib/core/slice.nu`
                 = k 0
                 ~ < k ntg { ( llm_eval m + 1000 k + npp k ) = k + k 1 }
                 : i tg_ms ( elapsed_ms_since t1 )
-                // NURLLAMA_BENCH_B=b: also b-token steps (a speculative
-                // decoder's verification), from the same position on
-                ?? ( env_get `NURLLAMA_BENCH_B` ) {
-                    T bv → {
-                        ?? ( string_to_int bv ) {
-                            T bb → {
-                                : ( Vec i ) bt ( vec_new [i] )
-                                : ~ i q 0
-                                ~ < q bb { ( vec_push [i] bt + 2000 q ) = q + q 1 }
-                                : i t2 ( monotonic_ns )
-                                : ~ i r 0
-                                ~ < r 16 { ( llm_eval_n m bt 0 bb + + npp ntg * r bb ) = r + r 1 }
-                                : i b_ms ( elapsed_ms_since t2 )
-                                : String bo ( string_from `batch ` )
-                                ( string_push_int bo bb ) ( string_push_str bo ` step: ` )
-                                ( string_push_float bo / # f b_ms 16.0 ) ( string_push_str bo ` ms` )
-                                ( nurl_println ( string_data bo ) )
-                            }
-                            F _ → {}
-                        }
-                    }
-                    F → {}
+                // the b-token steps, from the decode's end on (only when the
+                // loaded context holds them all)
+                ? & > bb 0 <= bneed ( llm_n_ctx m ) {
+                    : ( Vec i ) bt ( vec_new [i] )
+                    : ~ i q 0
+                    ~ < q bb { ( vec_push [i] bt + 2000 q ) = q + q 1 }
+                    : i t2 ( monotonic_ns )
+                    : ~ i r 0
+                    ~ < r 16 { ( llm_eval_n m bt 0 bb + + npp ntg * r bb ) = r + r 1 }
+                    : i b_ms ( elapsed_ms_since t2 )
+                    : String bo ( string_from `batch ` )
+                    ( string_push_int bo bb ) ( string_push_str bo ` step: ` )
+                    ( string_push_float bo / # f b_ms 16.0 ) ( string_push_str bo ` ms` )
+                    ( nurl_println ( string_data bo ) )
+                } {
+                    ? > bb 0 { ( nurl_eprintln `bench: the context cannot hold the batch steps; skipped` ) } {}
                 }
                 : String out ( string_from `pp` )
                 ( string_push_int out npp ) ( string_push_str out `: ` )

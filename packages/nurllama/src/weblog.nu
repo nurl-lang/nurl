@@ -41,9 +41,11 @@ $ `stdlib/ext/json.nu`
     : ~ WebLog w ( locked_take [WebLog] g_weblog )
     = . w seq + . w seq 1
     ( vec_push [WebLogLine] . w lines @ WebLogLine { . w seq t ( string_from msg ) } )
-    ? > ( vec_len [WebLogLine] . w lines ) WEBLOG_KEEP {
+    // (trimmed once it holds twice the keep, to the last WEBLOG_KEEP: a
+    // copy every WEBLOG_KEEP lines, and never fewer than the promised)
+    ? > ( vec_len [WebLogLine] . w lines ) * 2 WEBLOG_KEEP {
         : ( Vec WebLogLine ) keep ( vec_new [WebLogLine] )
-        : ~ i k - ( vec_len [WebLogLine] . w lines ) / WEBLOG_KEEP 2
+        : ~ i k - ( vec_len [WebLogLine] . w lines ) WEBLOG_KEEP
         ~ < k ( vec_len [WebLogLine] . w lines ) {
             : WebLogLine l ( vec_at [WebLogLine] . w lines k )
             ( vec_push [WebLogLine] keep @ WebLogLine { . l n . l t ( string_clone . l msg ) } )

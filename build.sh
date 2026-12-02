@@ -435,11 +435,14 @@ if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
         if [ "$(uname -m)" = "x86_64" ]; then
             cp "$_zig_rt" build/runtime-zig-gate.bc
             step "runtime-zig-portable" "$ZIG_RT" cc -O2 -c build/runtime-zig-gate.bc -o build/runtime-zig-gate.o
-            if objdump -d --no-show-raw-insn build/runtime-zig-gate.o | grep -qE '%[yz]mm'; then
+            # (disassembled first, as a step of its own: a missing or
+            # failing objdump stops the build instead of passing the gate)
+            step "runtime-zig-disasm" bash -c "objdump -d --no-show-raw-insn build/runtime-zig-gate.o > build/runtime-zig-gate.s"
+            if grep -qE '%[yz]mm' build/runtime-zig-gate.s; then
                 log "[runtime-zig-portable] $_zig_rt uses ymm/zmm registers: built for this host's CPU, not baseline x86-64"
                 fail "runtime-zig-portable"
             fi
-            rm -f build/runtime-zig-gate.bc build/runtime-zig-gate.o
+            rm -f build/runtime-zig-gate.bc build/runtime-zig-gate.o build/runtime-zig-gate.s
         fi
     fi
 fi

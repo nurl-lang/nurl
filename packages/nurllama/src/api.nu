@@ -978,6 +978,10 @@ $ `deps/hub/src/hub.nu`
 // terminator) or a stop sequence matched, `length` when the token budget
 // or the context ran out.
 @ __api_generate TcpConn c inout GenReq rq → b {
+    // (the last reply goes first: a request refused below must not leave
+    // the previous one — maybe another client's — for the web stream to
+    // store as this one's)
+    ( __api_set_last `` )
     : Llm m ( __api_llm )
     : Tok t ( Tok_share ( llm_tok m ) )
     : ( Vec i ) ids ( tok_encode t ( string_data . rq prompt ) T )
@@ -988,7 +992,6 @@ $ `deps/hub/src/hub.nu`
     : ~ i limit - ( llm_n_ctx m ) nprompt
     ? & > . rq npredict 0 < . rq npredict limit { = limit . rq npredict } {}
     = . rq nprompt nprompt
-    ( __api_set_last `` )
 
     : ~ String full ( string_new )
     : ~ i rsent -1
@@ -1742,15 +1745,21 @@ $ `deps/hub/src/hub.nu`
                 ? < conv 0 {
                     = conv ( hist_new_conversation ( string_data guid ) ( string_data ( __api_cfg_model ) ) ( hist_now ) )
                 } {}
+                // (one generation at a time, and the turns of it stored
+                // under the same lock: two requests of a conversation can
+                // neither interleave their turns nor miss each other's)
+                ( mutex_lock g_api_gen )
                 // the prior turns (before adding this one) are the context
                 : Json history ( hist_get_messages conv )
                 : b _u ( hist_add_message conv `user` ( string_data content ) ( hist_now ) )
-                ( mutex_lock g_api_gen )
                 : !String String wr ( __web_reply history ( string_data content ) )
+                ?? wr {
+                    T rp → { : b _a ( hist_add_message conv `assistant` ( string_data rp ) ( hist_now ) ) }
+                    F _ → {}
+                }
                 ( mutex_unlock g_api_gen )
                 ?? wr {
                     T reply → {
-                        : b _a ( hist_add_message conv `assistant` ( string_data reply ) ( hist_now ) )
                         : Json o ( json_obj_new )
                         : b _1 ( json_obj_set o `conversation_id` ( json_int conv ) )
                         : b _2 ( json_obj_set o `reply` ( json_str_lit ( string_data reply ) ) )
@@ -2016,9 +2025,9 @@ $ `deps/hub/src/hub.nu`
 
 : ( Locked PullJob ) g_pull_job ( __pull_job0 )
 
-@ __web_pull_worker → v {
-    : PullJob jb ( locked_get [PullJob] g_pull_job )
-    : String ref ( string_clone . jb ref )
+// (the reference it was started with: the job is reserved for it, so
+// only this worker clears `active`)
+@ __web_pull_worker String ref → v {
     : String sm ( string_from `download started: ` )
     ( string_push_str sm ( string_data ref ) )
     ( weblog ( string_data sm ) )
@@ -2058,10 +2067,16 @@ $ `deps/hub/src/hub.nu`
     ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
     : String ref ?? ( __api_body_json req ) { T j → ( string_trim ( __api_str j `ref` `` ) ) F _ → ( string_new ) }
     ? == 0 ( string_len ref ) { ^ ( response_text 400 `{"error":"no model reference given"}\n` ) } {}
-    : PullJob cur ( locked_get [PullJob] g_pull_job )
-    ? . cur active { ^ ( response_text 409 `{"error":"a download is already running"}\n` ) } {}
-    ( locked_set [PullJob] g_pull_job @ PullJob { T F ( string_clone ref ) ( string_new ) ( string_new ) } )
-    ?? ( thread_spawn \ → v { ( __web_pull_worker ) } ) {
+    // check and reserve in one locked section: two requests cannot both
+    // find the job idle
+    : ~ PullJob cur ( locked_take [PullJob] g_pull_job )
+    : b busy . cur active
+    ? busy {} { = cur @ PullJob { T F ( string_clone ref ) ( string_new ) ( string_new ) } }
+    ( locked_restore [PullJob] g_pull_job cur )
+    ? busy { ^ ( response_text 409 `{"error":"a download is already running"}\n` ) } {}
+    : String wref ( string_clone ref )
+    : ( @ v ) body \ → v { ( __web_pull_worker wref ) }
+    ?? ( thread_spawn_owned body ) {
         T t → { ( thread_detach t ) }
         F _ → {
             ( locked_set [PullJob] g_pull_job @ PullJob { F F ( string_clone ref ) ( string_new ) ( string_from `could not start a download thread` ) } )

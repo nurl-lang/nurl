@@ -73,8 +73,11 @@ $ `model.nu`
     // takes them as they come.
     : b ktop & > topk 0 < topk n
     : b ptop & > topp 0.0 < topp 1.0
-    : ~ ( Vec SCand ) c ( vec_with_cap [SCand] ? ktop + topk 1 n )
-    ? ktop {
+    // (the insertion run is O(n·k) in the worst order: a large k sorts the
+    // whole vocabulary once instead, O(n log n), and keeps its k best)
+    : b kins & ktop <= topk 256
+    : ~ ( Vec SCand ) c ( vec_with_cap [SCand] ? kins + topk 1 n )
+    ? kins {
         = k 0
         ~ < k n {
             : f v / ( vec_at [f] lg k ) temp
@@ -98,10 +101,11 @@ $ `model.nu`
         = k 0
         ~ < k n {
             : f v / ( vec_at [f] lg k ) temp
-            ? | ! ptop >= v - mx 30.0 { ( vec_push [SCand] c @ SCand { v k } ) } {}
+            ? | | ktop ! ptop >= v - mx 30.0 { ( vec_push [SCand] c @ SCand { v k } ) } {}
             = k + k 1
         }
-        ? ptop { ( sort_by [SCand] c \ SCand a SCand b → i { ^ ( __sm_by_logit a b ) } ) } {}
+        ? | ktop ptop { ( sort_by [SCand] c \ SCand a SCand b → i { ^ ( __sm_by_logit a b ) } ) } {}
+        ? ktop { : b _t ( vec_truncate [SCand] c topk ) } {}
     }
     : i keep ( vec_len [SCand] c )
 

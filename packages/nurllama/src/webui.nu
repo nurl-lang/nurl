@@ -208,12 +208,18 @@
         html += "<pre><code>" + esc(code.join(NL)) + "</code></pre>"; i++; continue;
       }
       if (tl.startsWith("<tool_call>")) {
-        flush(); var call = []; var first = tl.slice(11);
-        if (first) call.push(first);
-        i++;
-        while (i < lines.length && lines[i].indexOf("</tool_call>") < 0) { call.push(lines[i]); i++; }
-        if (i < lines.length) { var last = lines[i].split("</tool_call>")[0]; if (last.trim()) call.push(last); }
-        html += "<div class='tool'><b>tool call</b><pre><code>" + esc(call.join(NL).trim()) + "</code></pre></div>"; i++; continue;
+        flush(); var call = []; var first = tl.slice(11), rest = "";
+        var ce = first.indexOf("</tool_call>");
+        if (ce >= 0) { call.push(first.slice(0, ce)); rest = first.slice(ce + 12); }
+        else {
+          if (first) call.push(first);
+          i++;
+          while (i < lines.length && lines[i].indexOf("</tool_call>") < 0) { call.push(lines[i]); i++; }
+          if (i < lines.length) { var parts = lines[i].split("</tool_call>"); if (parts[0].trim()) call.push(parts[0]); rest = parts.slice(1).join("</tool_call>"); }
+        }
+        html += "<div class='tool'><b>tool call</b><pre><code>" + esc(call.join(NL).trim()) + "</code></pre></div>";
+        if (rest.trim() && i < lines.length) { lines[i] = rest; } else { i++; }
+        continue;
       }
       var h = 0; while (h < tl.length && tl[h] === "#") h++;
       if (h > 0 && h < 5 && tl[h] === " ") { flush(); html += "<h" + h + ">" + inline(tl.slice(h + 1)) + "</h" + h + ">"; i++; continue; }
@@ -254,7 +260,7 @@
       var d = el("div", "conv" + (c.id === cur ? " active" : ""));
       d.appendChild(el("span", "", c.title || "New chat"));
       var x = el("button", "del", "×"); x.title = "Delete";
-      x.onclick = async function (ev) { ev.stopPropagation(); if (!confirm("Delete this conversation?")) return; await api("DELETE", "/web/conversations/" + c.id); if (cur === c.id) newChat(); else loadConvs(); };
+      x.onclick = async function (ev) { ev.stopPropagation(); if (busy) return; if (!confirm("Delete this conversation?")) return; await api("DELETE", "/web/conversations/" + c.id); if (cur === c.id) newChat(); else loadConvs(); };
       d.appendChild(x);
       d.onclick = function () { if (!busy) openConv(c.id); };
       box.appendChild(d);
@@ -267,7 +273,7 @@
     msgs.forEach(function (m) { if (m.role === "user") userMsg(m.content); else aiMsg(m.content); });
     scroll(true); loadConvs();
   }
-  function newChat() { cur = null; g("chat").innerHTML = "<div id='empty'>Start a conversation.</div>"; loadConvs(); g("inp").focus(); }
+  function newChat() { if (busy) return; cur = null; g("chat").innerHTML = "<div id='empty'>Start a conversation.</div>"; loadConvs(); g("inp").focus(); }
   function onKey(e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendOrStop(); } }
   function grow() { var t = g("inp"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + "px"; }
   function setBusy(b) { busy = b; var s = g("send"); s.textContent = b ? "Stop" : "Send"; s.className = b ? "stop" : ""; g("modelsel").disabled = b; }
@@ -351,8 +357,8 @@
     status("busy", "loading " + base(v) + "…"); g("modelsel").disabled = true; g("send").disabled = true;
     if (g("log").classList.contains("hidden")) toast("Loading " + base(v) + " — follow it in the log");
     try { await api("POST", "/web/model", { model: v }); current = v; toast("Model ready: " + base(v)); await loadModels(); }
-    catch (e) { toast("Could not load the model: " + e.message, true); current = prev; await loadModels(); }
-    g("modelsel").disabled = false; g("send").disabled = false;
+    catch (e) { toast("Could not load the model: " + e.message, true); current = prev; try { await loadModels(); } catch (e2) {} }
+    finally { g("modelsel").disabled = false; g("send").disabled = false; }
   }
 
   // ── downloads ──

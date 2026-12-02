@@ -5,8 +5,10 @@
 ### Added
 
 - `NURL_GPU_DUMP=<dir>` keeps every CUDA kernel's source as
-  `<dir>/<name>.cu` when it is loaded — to read what a generator wrote, or
-  to compile it with `nvcc -Xptxas -v` and see its registers.
+  `<dir>/<name>.<source hash>.cu` when it is loaded — to read what a
+  generator wrote, or to compile it with `nvcc -Xptxas -v` and see its
+  registers. Two sources of one entry name both stay; a dump that cannot
+  be written is reported on stderr and the compile goes on.
 
 ## [0.17.10] — 2026-12-01
 
