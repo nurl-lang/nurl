@@ -1026,6 +1026,22 @@ cmbad() {  # cmbad <name> <awk program on the closure's lines>
 }
 cmbad a_view_of_the_environment_released_by_the_closure 'if ($0 ~ /call void @__dropif_BTree__String__Res\(i1 %r[0-9]+, ptr %r[0-9]+\)/) sub(/i1 %r[0-9]+/, "i1 true"); print'
 cmbad a_fresh_value_registered_and_turned_off_at_once 'if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  " w[1] " = call %BTree__String__Res @__nurl_fn.btree_new__String__Res()"; next } print'
+# 2m. (AGORA-1106) a runtime call that cannot panic by its arguments:
+# `nurl_closure_drop` of a null environment returns at once
+# (runtime_core.c), so an owner no journal entry covers stays sound across
+# it. The environment made non-null (its destructor may panic): caught
+RF="$ROOT/compiler/tests/recover_fiber_interleave.nu"
+"$NURLC" "$RF" > "$TMP/rf.ll" || exit 1
+"$NURLC" --emit-core "$RF" > "$TMP/rf.core" || exit 1
+RFF=$(awk '/^define /{ f = ""; if ($0 ~ /^define void @__closure_[0-9]+\(/) { split($3, w, "("); f = substr(w[1], 2) } } f != "" && /call void @nurl_closure_drop\(i8\* null\)/{ print f; exit }' "$TMP/rf.ll")
+RFJ=(--sums "$TMP/rf.core" --journal --core "$TMP/rf.core" --nurlc "$NURLC" --fn "$RFF")
+vok "$RFF" "$TMP/rf.ll" "${RFJ[@]}" || { echo "FAIL: a closure drop of a null environment counted as one that may panic"; fail=1; }
+awk -v F="$RFF" 'index($0, "define void @" F "(") == 1 {m=1} { if (m && $0 ~ /call void @nurl_closure_drop\(i8\* null\)/) sub(/i8\* null/, "i8* %__env"); print } m && /^}/ { m = 0 }' "$TMP/rf.ll" > "$TMP/rf_env.ll"
+cmp -s "$TMP/rf.ll" "$TMP/rf_env.ll" && { echo "FAIL: rf's edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/rf_env.ll" "${RFJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_closure_environment_dropped_past_an_unjournaled_owner caught" ;;
+  *) echo "FAIL: a_closure_environment_dropped_past_an_unjournaled_owner not caught"; fail=1 ;;
+esac
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`

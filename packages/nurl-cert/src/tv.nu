@@ -17,6 +17,22 @@ $ `tv_core.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
+// (AGORA-1106) A runtime call that cannot start a panic by its arguments
+// (stdlib/runtime_core.c): `nurl_closure_drop` of a null environment returns
+// at once; `nurl_vec_drop` with no element dropper frees and calls nothing.
+@ __tv_call_args_nopanic LlCall pc → b {
+    : i na ( vec_len [String] . pc raw_args )
+    ? & ( nc_is . pc callee `@nurl_closure_drop` ) == na 1 {
+        : String a0 ( string_trim ( vec_at [String] . pc raw_args 0 ) )
+        ^ ( string_ends_with a0 ` null` )
+    } {}
+    ? & ( nc_is . pc callee `@nurl_vec_drop` ) >= na 2 {
+        : String a1 ( string_trim ( vec_at [String] . pc raw_args 1 ) )
+        ^ ( string_ends_with a1 ` null` )
+    } {}
+    ^ F
+}
+
 @ __tv_can_panic TvCtx ctx s callee → b {
     : i n ( nurl_str_len callee )
     ? == n 0 { ^ T } {}
@@ -2836,7 +2852,7 @@ $ `tv_core.nu`
                 ? ! handled {
                     : LlCall pc ( ll_parse_call ls )
                     : LlPair pd_chk ( ll_dropif ls )
-                    ? & . pc is_call & ( __tv_can_panic ctx ( string_data . pc callee ) ) == . pd_chk status 0 {
+                    ? & & . pc is_call & ( __tv_can_panic ctx ( string_data . pc callee ) ) == . pd_chk status 0 ! ( __tv_call_args_nopanic pc ) {
                         // Flush any deferred flag clears before a panicking call (no load arrived before panic!)
                         : ~ i di_p 0
                         ~ < di_p n_alloca {
