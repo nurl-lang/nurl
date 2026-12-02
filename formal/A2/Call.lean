@@ -347,6 +347,20 @@ structure CallA (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop whe
       (B3) held anchors of roots that are no argument and hold no views. -/
   anch    : RootbAnchRS Γ F args
 
+/-- AGORA-1100: a call's `inout` arguments are not lent: each is an argument
+    the call changes, which `CallT` keeps out of the frame list. -/
+theorem CallA.inout_notF {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
+    (h : CallA Γ F fn args) : ∀ v ∈ inoutArgs fn.params args, v ∉ F := by
+  intro v hv
+  simp only [inoutArgs, List.mem_map, List.mem_filter, List.mem_range] at hv
+  obtain ⟨i, ⟨hi, hm⟩, rfl⟩ := hv
+  obtain ⟨Ea, -, -, -, hmv⟩ := h.arg i hi
+  refine (hmv.1 ?_).1
+  rw [List.getElem?_eq_getElem hi] at hm
+  rcases hp : fn.params[i] with ⟨pm, t⟩
+  rw [hp] at hm
+  cases pm <;> simp_all [PMode.moves]
+
 /-- What a well-typed call, in a well-formed configuration, gives. -/
 structure CallH (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args : List Var) (base : Nat) :
     Prop extends CallA Γ F fn args where
@@ -3611,7 +3625,7 @@ theorem typedIn_of (h : CallH P Γ F x fn args base)
   have hwrap := wrap_typed (pe := callPe Γ fn.params args) (base := base) hbody (fun _ h => h) h.pe_lt hpw
     (fun p E hp hm d hd => (h.canon_rbq habΔ p E hp hm d hd).1)
     ((h.canon_dtq hΔd).mono fun _ h => h.1) ((h.canon_dbq hΔb).mono fun _ h => h.1) fn.params 0 h.wrapCond
-  have hfz := StmtT.frozen (ξ := .none) (z := zOf fn args base) hwrap zN_sub hioΔ
+  have hfz := StmtT.frozen (ξ := .none) (z := zOf fn args base) hwrap zN_sub hioΔ h.toCallA.inout_notF
   have hQb := exitsP_rblt (base := base) (Q := fun r => r < base ∧ (Γ r).isSome) h.pe_q fn.params 0 _
     (h.canon_rbq habΔ)
   have hDb := exitsP_dtq (base := base) (Q := fun r => r < base ∧ (Γ r).isSome) h.pe_q fn.params 0 _
