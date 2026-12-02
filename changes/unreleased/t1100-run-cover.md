@@ -13,6 +13,7 @@
     - **Typed binding forms are source code** (`A2.StmtT.binder_src`).
     - **The whole call, on the caller's D frame** (`D.Tie.call_frame`, new formal/D/CallWhole.lean). The `sink` hand-overs, then a fresh block for `x` if it comes to own a value, take the caller's frame to one related to the store after the call. Binding the parameters keeps the `inout` arguments owned (`letcall_inout_start`): it changes only `sink` arguments and fresh slots (`bindParams_keep`), and a typed call passes no `inout` argument as a `sink` argument too (`letcall_inout_not_sink`).
     - **The call inside the caller's run** (formal/D/CallWhole.lean). The caller runs the call's inside `c` as `scope x (seq c k)`. While `c` is a frame, every caller step is a step of `c`, because a `reap` needs source code at its redex (`callStmt_step`). So the caller keeps each slot's cover on `c` itself, from the call's start (`callStart_cov`) step by step (`step_covE`), whatever `k` names. Once `c` is `skip` the cover is `KO`, and the frame follows (`frame_of_ko`).
+    - **With the extractor's registers** (`frameRelR_reown`, `frameRelR_new_owner`, `frameR_of_ko`). The extractor hands a `sink` argument over through a register (`tie_reg_sink`), so the caller's simulation runs on `FrameRelR`. A call's end keeps it too: only the store changes, and then `new x` runs on a variable, which commutes with wiping the registers (`scrub_new`).
 
 ### Changed
 
