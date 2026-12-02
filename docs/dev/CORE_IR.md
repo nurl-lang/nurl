@@ -450,9 +450,19 @@ as 0): the frame keeps, for each variable, whether it has one.
 
 ### 8.6 Cost
 
-The flag is off in an ordinary compile. Measured on this machine (median
-of three, CPU time): `nurlc compiler/nurlc.nu` 6.93 s against 7.34 s
-before the change, peak RSS 191 092 KiB against 191 116 KiB; `--emit-core`
-over `examples/` 40.6 s against 40.9 s, its output and the LLVM IR of
-`examples/` and of `nurlc_lastgood.nu` the same bytes. With the flag on,
-see the measurement in the change's PR.
+The flag is off in an ordinary compile, and none of its paths run there
+(the builder is idle unless `--emit-core` is given). Measured on the
+finished change against the base it was made on, both built from source
+on one machine, on the same input (`nurlc compiler/nurlc_lastgood.nu`):
+
+* output: the LLVM IR of `examples/` and `nurlc_lastgood.nu`, and the
+  `--emit-core` IR of `examples/` and of all 4536 hole probes (with their
+  diagnostics and exit codes), the same bytes;
+* compile time (median CPU of five): 6.24 s against 6.35 s;
+* peak memory (median of nine): 188 096 KiB against 187 964 KiB. A control
+  build, the base with one unused function added and nothing else, gives
+  188 208 KiB: the difference is the binary's layout, which any change of
+  its code moves, not work the change does.
+
+With the flag on (reported, not gated): CPU +5.5 % over `--emit-core`, the
+output 1.9 times as large, peak memory +10 MB on nurlc's own source.
