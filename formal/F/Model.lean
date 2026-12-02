@@ -26,7 +26,9 @@ open A2
 abbrev M := ExceptT Panic (StateM (List Nat))
 
 /-- A model's result and its output. -/
-def M.go (x : M Nat) : Except Panic Nat × List Nat := x.run.run []
+def M.go (x : M Nat) : Except Panic Nat × List Nat :=
+  let r := x.run.run []
+  (r.1, r.2.reverse)
 
 /-- A binary operator of the table on two canonical numbers of type `t`. -/
 def op2 (op : BinOp) (t : ITy) (a b : Nat) : M Nat :=
@@ -51,10 +53,10 @@ def vlast (v : Array Nat) : M Nat :=
 
 /-- `nurl_print_int v` (`nl`: `nurl_println_int`) of a number of type `t`. -/
 def printInt (t : ITy) (v : Nat) (nl : Bool) : M Unit :=
-  modify fun o => o ++ showDec t v ++ (if nl then [10] else [])
+  modify fun o => emit o (showDec t v ++ (if nl then [10] else []))
 
 /-- `nurl_print` of a text's bytes. -/
-def printText (bs : List Nat) : M Unit := modify fun o => o ++ bs
+def printText (bs : List Nat) : M Unit := modify fun o => emit o bs
 
 /-- How a run ended, as a model's result: the number binding `x` holds at a
     normal end, or the panic; `none` out of fuel or stuck. -/

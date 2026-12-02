@@ -540,7 +540,7 @@ $ `tolean.nu`
 // The fixed simp set of an equation: the evaluator, the model's helpers,
 // and the program's own definitions.
 @ __fm_simpset CoreIR ir ( Vec b ) reach → String {
-    : String r ( string_from `Nat.mod_lt, F.runO, F.run, VP, F.M.go, F.op2, F.op1, F.retO, F.printInt, F.printText, F.vget, F.vlast, callStmtV, wrapParamsV, VStmt.rename, VRhs.rename, VExpr.rename, bindParams, lendSlot, callRen, Mem.set, upd, emptyMem, VRhs.eval, VExpr.eval, readInt, BinOp.run, UnOp.run, closeScope, closeRbind, closeFrozen, closeBlock, dropAt, dropAlloc, Mem.remove, inoutArgs, VStmt.erase, VExpr.checks, BinOp.checked, F.ofBool, VExpr.ty, BinOp.resTy, UnOp.resTy, BinOp.isCmp, VRhs.checks, F.guard, F.Val.flat` )
+    : String r ( string_from `Nat.mod_lt, F.runO, F.run, VP, F.M.go, F.op2, F.op1, F.retO, F.emit, F.printInt, F.printText, F.vget, F.vlast, callStmtV, wrapParamsV, VStmt.rename, VRhs.rename, VExpr.rename, bindParams, lendSlot, callRen, Mem.set, upd, emptyMem, VRhs.eval, VExpr.eval, readInt, BinOp.run, UnOp.run, closeScope, closeRbind, closeFrozen, closeBlock, dropAt, dropAlloc, Mem.remove, inoutArgs, VStmt.erase, VExpr.checks, BinOp.checked, F.ofBool, VExpr.ty, BinOp.resTy, UnOp.resTy, BinOp.isCmp, VRhs.checks, F.guard, F.Val.flat` )
     : ~ i k 0
     ~ < k ( vec_len [CoreFn] . ir fns ) {
         ? ( vec_at [b] reach k ) {

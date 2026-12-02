@@ -17,8 +17,9 @@
 #
 #  Corpora: tools/ncore/certify/ (default) and examples/ (FMODEL_CORPUS=all).
 #  Prints: proved / not modelled (by reason) / refused by the kernel, and
-#  the time per program. FMODEL_TIMEOUT bounds each check (default 300 s);
-#  a check past it counts as not proved. Exit 0 iff nothing generated is refused and every
+#  the time per program. FMODEL_TIMEOUT bounds each check (default 300 s),
+#  and a mutant's check is bounded by four times its program's (plus 10 s);
+#  a check past its bound counts as not proved. Exit 0 iff nothing generated is refused and every
 #  mutation is caught.
 #  Needs build/nurlc, NURL_CERT (default build/nurl-cert), lake, and
 #  formal/ built (lake build F).
@@ -43,20 +44,13 @@ check_thm() {  # LEAN_FILE THEOREM -> 0 iff it builds and THEOREM rests on stand
         || grep -q "^'$2' does not depend on any axioms$" "$1.out"
 }
 
-check() {  # LEAN_FILE -> 0 iff it builds and the theorem rests on standard axioms
+check() {  # LEAN_FILE [SECONDS] -> 0 iff it builds and the theorem rests on standard axioms
     { cat "$1"; echo '#print axioms Prog.model_main_eq'; } > "$1.ax.lean"
     # (a model the kernel does not check within the bound is not proved: a
     # mutant whose loop never ends runs the whole fuel)
-    ( cd formal && timeout "${FMODEL_TIMEOUT:-300}" lake env lean "$1.ax.lean" ) > "$1.out" 2>&1 || return 1
+    ( cd formal && timeout "${2:-${FMODEL_TIMEOUT:-300}}" lake env lean "$1.ax.lean" ) > "$1.out" 2>&1 || return 1
     grep -q "^'Prog.model_main_eq' depends on axioms: \[\(propext\|Quot.sound\|Classical.choice\|, \)*\]$" "$1.out" \
         || grep -q "^'Prog.model_main_eq' does not depend on any axioms$" "$1.out"
-}
-
-mutate() {  # NAME FILE SED -> counts whether the mutation is caught
-    sed "$3" "$2" > "$TMP/m.lean"
-    if cmp -s "$2" "$TMP/m.lean"; then return; fi   # nothing of that kind in this model
-    if check "$TMP/m.lean"; then mut_missed=$((mut_missed + 1)); echo "  MUTATION NOT CAUGHT  $1: $3"
-    else mut_ok=$((mut_ok + 1)); fi
 }
 
 for f in "${files[@]}"; do
@@ -78,7 +72,11 @@ for f in "${files[@]}"; do
     t0=$(date +%s%N)
     if check "$TMP/$b.lean"; then
         proved=$((proved + 1))
-        echo "  proved  $b  (generated in $gen_ms ms, checked in $(( ($(date +%s%N) - t0) / 1000000 )) ms)"
+        chk_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+        echo "  proved  $b  (generated in $gen_ms ms, checked in $chk_ms ms)"
+        # a mutant is checked within four times the program's own check:
+        # one whose loop no longer ends would run the whole fuel
+        mut_s=$(( chk_ms * 4 / 1000 + 10 ))
         for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$b.full.lean"); do
             { sed '/^end Prog$/d' "$TMP/$b.lean"
               awk -v f="$fname" '$0 == "-- fmodel: equation " f {on=1; next} /^-- fmodel: equation / || /^end Prog$/ {on=0} on' "$TMP/$b.full.lean"
@@ -110,7 +108,7 @@ for f in "${files[@]}"; do
                 [ -n "$line" ] || break
                 seen_kind=1
                 sed "${line}s/$re/$to/" "$TMP/$b.lean" > "$TMP/m.lean"
-                if check "$TMP/m.lean"; then mut_equiv=$((mut_equiv + 1)); else mut_ok=$((mut_ok + 1)); caught_kind=1; echo "$kind" >> "$TMP/kinds"; fi
+                if check "$TMP/m.lean" "$mut_s"; then mut_equiv=$((mut_equiv + 1)); else mut_ok=$((mut_ok + 1)); caught_kind=1; echo "$kind" >> "$TMP/kinds"; fi
             done
             if [ "$seen_kind" = 1 ] && [ "$caught_kind" = 0 ]; then
                 echo "    (the result does not depend on any $kind it was given)"

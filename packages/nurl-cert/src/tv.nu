@@ -17,11 +17,39 @@ $ `tv_core.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
-// The same, for a callee as the call names it (`@name`), with no copy.
-@ __tv_nopanic_callee s callee → b {
-    ^ | | | != 0 ( nurl_str_starts callee `@nurl_journal_` ) != 0 ( nurl_str_starts callee `@__dropif` )
-    | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@nurl_vctl_` )
-    | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
+// (AGORA-1106) A runtime call that cannot start a panic by its arguments
+// (stdlib/runtime_core.c): `nurl_closure_drop` of a null environment returns
+// at once; `nurl_vec_drop` with no element dropper frees and calls nothing;
+// `nurl_vec_clone` with no element cloner allocates and copies.
+@ __tv_call_args_nopanic LlCall pc → b {
+    : i na ( vec_len [String] . pc raw_args )
+    ? & ( nc_is . pc callee `@nurl_closure_drop` ) == na 1 {
+        : String a0 ( string_trim ( vec_at [String] . pc raw_args 0 ) )
+        ^ ( string_ends_with a0 ` null` )
+    } {}
+    // (`nurl_vec_clone` with no element cloner: it allocates and copies;
+    // an allocation that fails aborts the process, `nurl__oom`, and nothing
+    // unwinds: AGORA-1109)
+    ? & | ( nc_is . pc callee `@nurl_vec_drop` ) ( nc_is . pc callee `@nurl_vec_clone` ) >= na 2 {
+        : String a1 ( string_trim ( vec_at [String] . pc raw_args 1 ) )
+        ^ ( string_ends_with a1 ` null` )
+    } {}
+    ^ F
+}
+
+// (AGORA-1106) A drop-if call's wrapper (`@__dropif_T`) that may panic:
+// the destructor it runs may. The wrapper is read by what it calls
+// (tv_ctx_load_may_panic's fixpoint), not exempt as a callee is
+// (review of github#2534).
+@ __tv_dropif_can_panic TvCtx ctx s line → b {
+    : LlCall pc ( ll_parse_call line )
+    ? ! & . pc is_call . pc has_callee { ^ T } {}
+    : i n ( string_len . pc callee )
+    ? | < n 2 ! ( string_starts_with . pc callee `@` ) { ^ T } {}
+    : String nm ( string_substr . pc callee 1 - n 1 )
+    : s ns ( string_data nm )
+    ? ! . ctx has_may_panic { ^ T } {}
+    ^ | ( ll_map_has . ctx may_panic ns ) ! ( ll_map_has . ctx known_fn ns )
 }
 
 @ __tv_can_panic TvCtx ctx s callee → b {
@@ -267,6 +295,49 @@ $ `tv_core.nu`
         = k + k 1
     }
     ( vec_set [i] . pi fpti_state 0 2 )
+    ^ F
+}
+
+// (AGORA-1106) Is `p` an address into memory the frame does not own: a
+// global, or a pointer-typed parameter (a closure's environment), reached
+// through `getelementptr` and `bitcast` only? Not a by-value parameter's
+// field (an owned parameter's storage is the frame's), not a load or an
+// `extractvalue` (review of github#2534).
+@ tv_view_root TvPtrInfo pi ( Vec String ) ptypes s p0 → b {
+    : ~ String p ( string_from p0 )
+    : ~ i hops 0
+    ~ < hops 32 {
+        : s ps ( string_data p )
+        ? == 0 ( nurl_str_len ps ) { ^ F } {}
+        ? ( string_starts_with p `@` ) { ^ T } {}
+        ? ! ( string_starts_with p `%` ) { ^ F } {}
+        : i pix ( ll_map_get . pi params ps )
+        ? >= pix 0 {
+            ? >= pix ( vec_len [String] ptypes ) { ^ F } {}
+            : String pty ( string_trim ( vec_at [String] ptypes pix ) )
+            ^ | ( nc_is pty `ptr` ) ( string_ends_with pty `*` )
+        } {}
+        : i di ( ll_map_get . pi def_idx ps )
+        ? < di 0 { ^ F } {}
+        : String d ( string_clone ( vec_at [String] . pi def_rhs di ) )
+        ? ( string_starts_with d `getelementptr ` ) {
+            : ( Slice u ) dt ( slice_of_str ( string_data d ) )
+            : i dn ( slice_len [u] dt )
+            : ~ i off 14
+            ? ( ll_at dt off `inbounds ` ) { = off + off 9 } {}
+            : ( Vec String ) gops ( ll_split_top dt off dn )
+            ? < ( vec_len [String] gops ) 2 { ^ F } {}
+            = p ( ll_arg_value ( string_data ( vec_at [String] gops 1 ) ) )
+        } {
+            ? ( string_starts_with d `bitcast ` ) {
+                ?? ( string_index_of d ` to ` ) {
+                    T ti → { = p ( ll_last_word ( string_data ( string_substr d 0 ti ) ) ) }
+                    F → { ^ F }
+                }
+            } { ^ F }
+        }
+        = hops + hops 1
+    }
     ^ F
 }
 
@@ -633,6 +704,10 @@ $ `tv_core.nu`
     // slots (decimal) whose value a callee kept (`keeps=`, not `sink=`):
     // read later while the keeper may still hold it
     ( HashMap String i ) kept
+    // (AGORA-1106) aggregate register -> how many fresh values (call results
+    // no slot holds, or literals of them) it carries besides its tracked
+    // members: what a journal registration of its members does not cover
+    ( HashMap String i ) agg_tmpn
 }
 
 @ __tv_clone_i_vec ( Vec i ) v → ( Vec i ) {
@@ -705,6 +780,7 @@ $ `tv_core.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
+        ( map_new [String i] )
     }
 }
 
@@ -736,6 +812,7 @@ $ `tv_core.nu`
         ( __tv_clone_map . m bor_val )
         ( __tv_clone_map . m moved_to )
         ( __tv_clone_map . m kept )
+        ( __tv_clone_map . m agg_tmpn )
     }
 }
 
@@ -837,6 +914,20 @@ $ `tv_core.nu`
         : s ky ( string_data ( vec_at [String] sks k ) )
         ? ! ( ll_map_has . a reg_slot ky ) {
             ( ll_map_set . a reg_slot ky ( ll_map_get . b reg_slot ky ) )
+            = chg T
+        } {}
+        = k + k 1
+    }
+    // (AGORA-1106) carried fresh values: the larger count where the paths
+    // differ (a count is only ever read to refuse)
+    : ( Vec String ) tks ( map_keys [String i] . b agg_tmpn )
+    : i ntk ( vec_len [String] tks )
+    = k 0
+    ~ < k ntk {
+        : s tky ( string_data ( vec_at [String] tks k ) )
+        : i tb ( ll_map_get . b agg_tmpn tky )
+        ? > tb ( ll_map_get . a agg_tmpn tky ) {
+            ( ll_map_set . a agg_tmpn tky tb )
             = chg T
         } {}
         = k + k 1
@@ -1202,6 +1293,12 @@ $ `tv_core.nu`
 }
 
 // Is the line a `store` (no copy)?
+// A flag load: a load of an `i1` through a register (ll_load_flag's answer,
+// read off a load already parsed)
+@ __tv_is_flag_load LlLoad pl → b {
+    ^ & & == . pl status 1 ( nc_is . pl ty `i1` ) ( ll_is_reg ( string_data . pl ptr ) )
+}
+
 @ __tv_is_store s ls → b {
     : ( Slice u ) t ( slice_of_str ls )
     ^ ( ll_at t ( ll_skip_ws t 0 ( slice_len [u] t ) ) `store ` )
@@ -1219,6 +1316,32 @@ $ `tv_core.nu`
 @ tv_check_fn LlFn f LlMod m TvCtx ctx b journal → TvFnRes {
     : ~ String lax ( string_new )
     : TvFnRes r ( __tv_check_fn_lax f m ctx journal lax )
+    // (AGORA-1106) refused: the same paths with each guarded join's region
+    // copied per predecessor (__tv_tail_dup) are walked again, and that
+    // graph is the one certified where it validates; a refusal of it, or
+    // no guarded join, leaves the first answer. A function the first walk
+    // validates is never copied.
+    ? & | == . r status 2 > ( string_len lax ) 0 ( __td_retry_ok ctx ( string_data . f name ) ) {
+        ?? ( __tv_tail_dup f ) {
+            T g → {
+                : ~ String lax2 ( string_new )
+                : TvFnRes r2 ( __tv_check_fn_lax g m ctx journal lax2 )
+                ? & == . r2 status 0 == 0 ( string_len lax2 ) { ^ r2 } {}
+            }
+            F → {}
+        }
+        // (the same for a loop peeled once, where the journal is checked: see
+        // __tv_loop_peel)
+        : ?LlFn pfn ? journal ( __tv_loop_peel f ) @ ?LlFn { F }
+        ?? pfn {
+            T g → {
+                : ~ String lax3 ( string_new )
+                : TvFnRes r3 ( __tv_check_fn_lax g m ctx journal lax3 )
+                ? & == . r3 status 0 == 0 ( string_len lax3 ) { ^ r3 } {}
+            }
+            F → {}
+        }
+    } {}
     // a recorded refusal is a refusal, whatever the walk ended in
     ? & != . r status 2 > ( string_len lax ) 0 {
         : String w ( string_clone lax )
@@ -1275,6 +1398,693 @@ $ `tv_core.nu`
     ( vec_set [i] . abs sk si SS_EMPTY ) ( vec_set [i] . abs sg si -1 )
 }
 
+// ── Tail duplication of a guarded join (AGORA-1106) ──────────────────
+//
+// nurlc releases a value a defer keeps in fn_cleanup under a guard of its
+// own, apart from the slot's drop flag: `br i1 <dkeep>, …` then
+// `__dropif(<flag>, slot)`. The paths that meet at fn_cleanup differ in the
+// guard (true where the value was left to the cleanup, false where the
+// slot never held one), and the walk's state at the join cannot say which
+// slot state goes with which guard value. Copying the join's region once
+// per predecessor keeps the paths apart: each copy is entered from one
+// predecessor only, where the walk knows the guard (a non-drop-flag bool
+// of the frame, `nflag_v`), and its branch on the guard takes one arm.
+// The copy is the same program: the paths of the new graph are those of
+// the old, block for block, with the copied blocks renamed. Applied to a
+// join whose region (what it reaches) does not reach it again, holds no
+// `phi`, and holds a `br i1` on a bool loaded in the same block; at most
+// 32 rounds, a region of at most 60 blocks, 400 copied blocks a round,
+// and no round once the copy holds 4 x the function's blocks + 256.
+
+// May a refused function be walked again on its copied graph? Not where
+// the core IR protects one of its temporaries (D0d: matched by how many
+// times its callee is called, which copies change) or one of its bindings
+// to one arm of an `if` (D0b/D0d: matched by counting the function's
+// `if`s, which copies change): the copies would walk past the protection
+// that may be what refused it. The first answer stands there.
+@ __td_retry_ok TvCtx ctx s fname → b {
+    : i nt ( vec_len [TvProtTemp] . ctx prot_temps )
+    : ~ i k 0
+    ~ < k nt {
+        ? ( nc_is . ( vec_at [TvProtTemp] . ctx prot_temps k ) fn_name fname ) { ^ F } {}
+        = k + k 1
+    }
+    ? == 0 ( map_len [String i] . ctx arm_of ) { ^ T } {}
+    : String pre ( string_from fname )
+    ( string_push_char pre 9 )
+    : ( Vec String ) aks ( map_keys [String i] . ctx arm_of )
+    : i na ( vec_len [String] aks )
+    = k 0
+    ~ < k na {
+        ? ( string_starts_with ( vec_at [String] aks k ) ( string_data pre ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// the index of block b's terminator: its last line that is no comment
+@ __td_term LlBlock b → i {
+    : ~ i k - ( vec_len [String] . b lines ) 1
+    ~ >= k 0 {
+        : String t ( string_trim ( vec_at [String] . b lines k ) )
+        ? & > ( string_len t ) 0 ! ( string_starts_with t `;` ) { ^ k } {}
+        = k - k 1
+    }
+    ^ -1
+}
+
+// the labels a terminator line branches to (none: a `ret`, `unreachable`,
+// or a line it does not read)
+@ __td_succs s line → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    ?? ( ll_br line ) {
+        T l → { ( vec_push [String] out l ) }
+        F → {
+            : LlBrCond bc ( ll_br_cond line )
+            ? . bc ok {
+                ( vec_push [String] out ( string_clone . bc t_lab ) )
+                ( vec_push [String] out ( string_clone . bc e_lab ) )
+            } {}
+        }
+    }
+    ^ out
+}
+
+// the register a terminator `br i1 %c, …` branches on, or `` (no allocation
+// for any other line)
+@ __td_cond_reg s line → String {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ? ! ( ll_at t a `br i1 %` ) { ^ ( string_new ) } {}
+    : ~ i z + a 6
+    ~ & < z n != ( slice_byte t z ) 44 { = z + z 1 }
+    : String r ( string_new )
+    ( string_push_window r t + a 6 - z + a 6 )
+    ^ r
+}
+
+// the alloca `line` loads a bool into `reg` from (`  <reg> = load i1, i1* %g`
+// or `ptr %g`), or ``
+@ __td_bool_src s line s reg → String {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i rn ( nurl_str_len reg )
+    ? | < n + rn 14 ! & ( ll_at t 2 reg ) ( ll_at t + 2 rn ` = load i1, ` ) { ^ ( string_new ) } {}
+    : String w ( ll_last_word line )
+    ? ! ( string_starts_with w `%` ) { ^ ( string_new ) } {}
+    ^ w
+}
+
+// is `g` a guard of the frame: an `i1` alloca of f that every line naming
+// it only stores a constant into or loads (its value is then known on each
+// path the walk follows, `nflag_v`, and nothing else can change it)?
+@ __td_const_bool LlFn f s g → b {
+    : ~ b alloca F
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : String al ( string_from `  ` ) ( string_push_str al g ) ( string_push_str al ` = alloca i1` )
+    : ~ i k 0
+    ~ < k nb {
+        : LlBlock b ( vec_at [LlBlock] . f blocks k )
+        : i nl ( vec_len [String] . b lines )
+        : ~ i q 0
+        ~ < q nl {
+            : s ln ( string_data ( vec_at [String] . b lines q ) )
+            ? ( ll_has_reg_tok ln g ) {
+                ? ( string_starts_with ( vec_at [String] . b lines q ) ( string_data al ) ) { = alloca T } {
+                    : LlFlagStore fs ( ll_store_flag ln )
+                    : LlLoad ld ( ll_parse_load ln )
+                    : b is_const_store & == . fs kind 1 ( nc_is . fs ptr g )
+                    : b is_load & & == . ld status 1 ( nc_is . ld ty `i1` ) ( nc_is . ld ptr g )
+                    ? ! | is_const_store is_load { ^ F } {}
+                }
+            } {}
+            = q + q 1
+        }
+        = k + k 1
+    }
+    ^ alloca
+}
+
+// is block b's terminator a `br i1` on a guard of the frame loaded in b?
+// (`guards`: the answers so far, 1 a guard, 0 not)
+@ __td_guard_br LlFn f LlBlock b ( HashMap String i ) guards → b {
+    : i ti ( __td_term b )
+    ? < ti 0 { ^ F } {}
+    : String c ( __td_cond_reg ( string_data ( vec_at [String] . b lines ti ) ) )
+    ? == 0 ( string_len c ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ti {
+        : String g ( __td_bool_src ( string_data ( vec_at [String] . b lines k ) ) ( string_data c ) )
+        ? > ( string_len g ) 0 {
+            ? ! ( ll_map_has guards ( string_data g ) ) {
+                ( ll_map_set guards ( string_data g ) ? ( __td_const_bool f ( string_data g ) ) 1 0 )
+            } {}
+            ^ == ( ll_map_get guards ( string_data g ) ) 1
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// `line` with every `label %X` whose X is in `ren` given the suffix
+@ __td_relabel s line ( HashMap String i ) ren s suffix → String {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : String o ( string_new )
+    : ~ i a 0
+    : ~ i k 0
+    ~ < k n {
+        ? ( ll_at t k `label %` ) {
+            : ~ i z + k 7
+            ~ & < z n ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
+            : String lab ( string_new )
+            ( string_push_window lab t + k 7 - z + k 7 )
+            ? ( ll_map_has ren ( string_data lab ) ) {
+                ( string_push_window o t a - z a )
+                ( string_push_str o suffix )
+                = a z
+            } {}
+            = k z
+        } { = k + k 1 }
+    }
+    ( string_push_window o t a - n a )
+    ^ o
+}
+
+@ __td_block_copy LlBlock b ( HashMap String i ) ren s suffix b rename_self → LlBlock {
+    : String lab ( string_clone . b label )
+    ? rename_self { ( string_push_str lab suffix ) } {}
+    : ( Vec String ) ls ( vec_new [String] )
+    : i nl ( vec_len [String] . b lines )
+    : ~ i k 0
+    ~ < k nl {
+        ( vec_push [String] ls ( __td_relabel ( string_data ( vec_at [String] . b lines k ) ) ren suffix ) )
+        = k + k 1
+    }
+    ^ @ LlBlock { lab ls }
+}
+
+// One round on the blocks bs: the first join (in block order) whose region
+// is guarded, copied per predecessor; F where there is none. (`f`: the
+// function, whose allocas the guards are.)
+@ __td_round LlFn f ( Vec LlBlock ) bs ( HashMap String i ) guards i round → ?( Vec LlBlock ) {
+    : i nb ( vec_len [LlBlock] bs )
+    : ( HashMap String i ) idx ( map_new [String i] )
+    : ~ i k 0
+    ~ < k nb { ( ll_map_set idx ( string_data . ( vec_at [LlBlock] bs k ) label ) k ) = k + k 1 }
+    // successors and predecessors by index (a label not read: no copy)
+    : ( Vec ( Vec i ) ) sc ( vec_new [( Vec i )] )
+    : ( Vec ( Vec i ) ) pr ( vec_new [( Vec i )] )
+    = k 0
+    ~ < k nb { ( vec_push [( Vec i )] pr ( vec_new [i] ) ) = k + k 1 }
+    = k 0
+    ~ < k nb {
+        : LlBlock b ( vec_at [LlBlock] bs k )
+        : i ti ( __td_term b )
+        : ( Vec i ) ss ( vec_new [i] )
+        ? >= ti 0 {
+            : ( Vec String ) ls ( __td_succs ( string_data ( vec_at [String] . b lines ti ) ) )
+            : i nls ( vec_len [String] ls )
+            : ~ i q 0
+            ~ < q nls {
+                : i si ( ll_map_get idx ( string_data ( vec_at [String] ls q ) ) )
+                ? < si 0 { ^ @ ?( Vec LlBlock ) { F } } {}
+                ( vec_push [i] ss si )
+                : ( Vec i ) ps ( vec_at [( Vec i )] pr si )
+                ? ! ( tv_vec_has_i ps k ) { ( vec_push [i] ps k ) } {}
+                = q + q 1
+            }
+        } {}
+        ( vec_push [( Vec i )] sc ss )
+        = k + k 1
+    }
+    : ~ i j 1
+    ~ < j nb {
+        : ( Vec i ) pj ( vec_at [( Vec i )] pr j )
+        : i npj ( vec_len [i] pj )
+        ? >= npj 2 {
+            // the region: what j reaches, never j again
+            : ( Vec i ) reg ( vec_new [i] )
+            : ( Vec b ) seen ( vec_new [b] )
+            : ~ i q 0
+            ~ < q nb { ( vec_push [b] seen F ) = q + q 1 }
+            : ( Vec i ) st ( vec_new [i] )
+            ( vec_push [i] st j )
+            : ~ b ok T
+            ~ & ok > ( vec_len [i] st ) 0 {
+                : i x ?? ( vec_pop [i] st ) { T v → v F → -1 }
+                ? ! ( vec_at [b] seen x ) {
+                    ( vec_set [b] seen x T )
+                    ( vec_push [i] reg x )
+                    : ( Vec i ) xs ( vec_at [( Vec i )] sc x )
+                    : i nxs ( vec_len [i] xs )
+                    : ~ i r 0
+                    ~ < r nxs {
+                        : i y ( vec_at [i] xs r )
+                        ? == y j { = ok F } {}
+                        ( vec_push [i] st y )
+                        = r + r 1
+                    }
+                    ? > ( vec_len [i] reg ) 60 { = ok F } {}
+                } {}
+            }
+            : i nr ( vec_len [i] reg )
+            ? > * nr npj 400 { = ok F } {}
+            : ~ b guarded F
+            = q 0
+            ~ & ok < q nr {
+                : LlBlock rb ( vec_at [LlBlock] bs ( vec_at [i] reg q ) )
+                ? ( __td_guard_br f rb guards ) { = guarded T } {}
+                : i nrl ( vec_len [String] . rb lines )
+                : ~ i r 0
+                ~ < r nrl {
+                    ? >= ( nurl_str_find ( string_data ( vec_at [String] . rb lines r ) ) ` = phi ` ) 0 { = ok F } {}
+                    = r + r 1
+                }
+                = q + q 1
+            }
+            ? & ok guarded {
+                // copy the region once per predecessor
+                : ( HashMap String i ) in_reg ( map_new [String i] )
+                = q 0
+                ~ < q nr { ( ll_map_set in_reg ( string_data . ( vec_at [LlBlock] bs ( vec_at [i] reg q ) ) label ) 1 ) = q + q 1 }
+                : ( HashMap String i ) only_j ( map_new [String i] )
+                ( ll_map_set only_j ( string_data . ( vec_at [LlBlock] bs j ) label ) 1 )
+                : ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+                = q 0
+                ~ < q nb {
+                    ? ! ( vec_at [b] seen q ) {
+                        : i pk ( tv_vec_index_i pj q )
+                        ? >= pk 0 {
+                            // a predecessor: its branch to j goes to its own copy
+                            : String sfx ( string_from `.td` )
+                            ( string_push_int sfx round ) ( string_push_char sfx 95 ) ( string_push_int sfx pk )
+                            ( vec_push [LlBlock] nbs ( __td_block_copy ( vec_at [LlBlock] bs q ) only_j ( string_data sfx ) F ) )
+                        } {
+                            : LlBlock ob ( vec_at [LlBlock] bs q )
+                            ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . ob label ) ( vec_clone [String] . ob lines ) } )
+                        }
+                    } {}
+                    = q + q 1
+                }
+                : ~ i pk 0
+                ~ < pk npj {
+                    : String sfx ( string_from `.td` )
+                    ( string_push_int sfx round ) ( string_push_char sfx 95 ) ( string_push_int sfx pk )
+                    : ~ i r 0
+                    ~ < r nr {
+                        ( vec_push [LlBlock] nbs ( __td_block_copy ( vec_at [LlBlock] bs ( vec_at [i] reg r ) ) in_reg ( string_data sfx ) T ) )
+                        = r + r 1
+                    }
+                    = pk + pk 1
+                }
+                ^ @ ?( Vec LlBlock ) { T nbs }
+            } {}
+        } {}
+        = j + j 1
+    }
+    ^ @ ?( Vec LlBlock ) { F }
+}
+
+// f with each guarded join's region copied per predecessor, or F where
+// there is none (the common case: nothing is copied)
+@ __tv_tail_dup LlFn f → ?LlFn {
+    : ( HashMap String i ) guards ( map_new [String i] )
+    // (a guard read anywhere, or nothing to do)
+    : i nb0 ( vec_len [LlBlock] . f blocks )
+    : ~ b any F
+    : ~ i k 0
+    ~ & < k nb0 ! any {
+        ? ( __td_guard_br f ( vec_at [LlBlock] . f blocks k ) guards ) { = any T } {}
+        = k + k 1
+    }
+    ? ! any { ^ @ ?LlFn { F } } {}
+    // (copies are named `<label>.td<round>_<k>`, unique among themselves;
+    // a function whose own labels already hold `.td` is not copied, so no
+    // copy can take an existing block's name)
+    = k 0
+    ~ < k nb0 {
+        ? ( string_contains . ( vec_at [LlBlock] . f blocks k ) label `.td` ) { ^ @ ?LlFn { F } } {}
+        = k + k 1
+    }
+    // (at most 32 rounds, and no round's copy past four times the
+    // function's blocks and 256 more, the first's included: a retry costs a
+    // bounded walk; a round past the bound is dropped, the last within it
+    // kept)
+    : i cap_bl + * 4 nb0 256
+    : ~ ( Vec LlBlock ) bs ?? ( __td_round f . f blocks guards 0 ) {
+        T nb → nb
+        F → { ^ @ ?LlFn { F } }
+    }
+    ? > ( vec_len [LlBlock] bs ) cap_bl { ^ @ ?LlFn { F } } {}
+    : ~ i round 1
+    : ~ b more T
+    ~ & more < round 32 {
+        ?? ( __td_round f bs guards round ) {
+            T nb → {
+                ? > ( vec_len [LlBlock] nb ) cap_bl { = more F } { = bs nb }
+            }
+            F → { = more F }
+        }
+        = round + round 1
+    }
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs } }
+}
+
+// ── Loop peeling (AGORA-1106) ────────────────────────────────────────
+//
+// A loop that registers a value with the panic journal in its body meets
+// its header twice in different journal states: from outside, before the
+// first registration, and along its back-edge, registered. D's join keeps
+// the journal exact, so the two never meet. Peeling the first round
+// copies the loop's blocks once (`<label>.lp<k>`): the entry edges go to
+// the copy, whose back-edges go to the original header, which then meets
+// only states after a round. The paths are the original's, block for
+// block. Applied to a header whose loop (the blocks it reaches that reach
+// it) holds a journal registration and no `phi`, has an entry from outside
+// and at most 60 blocks; at most 4 loops.
+@ __lp_round ( Vec LlBlock ) bs i round ( HashMap String i ) peeled → ?( Vec LlBlock ) {
+    : i nb ( vec_len [LlBlock] bs )
+    : ( HashMap String i ) idx ( map_new [String i] )
+    : ~ i k 0
+    ~ < k nb { ( ll_map_set idx ( string_data . ( vec_at [LlBlock] bs k ) label ) k ) = k + k 1 }
+    : ( Vec ( Vec i ) ) sc ( vec_new [( Vec i )] )
+    : ( Vec ( Vec i ) ) pr ( vec_new [( Vec i )] )
+    = k 0
+    ~ < k nb { ( vec_push [( Vec i )] pr ( vec_new [i] ) ) = k + k 1 }
+    = k 0
+    ~ < k nb {
+        : LlBlock b ( vec_at [LlBlock] bs k )
+        : i ti ( __td_term b )
+        : ( Vec i ) ss ( vec_new [i] )
+        ? >= ti 0 {
+            : ( Vec String ) ls ( __td_succs ( string_data ( vec_at [String] . b lines ti ) ) )
+            : i nls ( vec_len [String] ls )
+            : ~ i q 0
+            ~ < q nls {
+                : i si ( ll_map_get idx ( string_data ( vec_at [String] ls q ) ) )
+                ? < si 0 { ^ @ ?( Vec LlBlock ) { F } } {}
+                ( vec_push [i] ss si )
+                : ( Vec i ) ps ( vec_at [( Vec i )] pr si )
+                ? ! ( tv_vec_has_i ps k ) { ( vec_push [i] ps k ) } {}
+                = q + q 1
+            }
+        } {}
+        ( vec_push [( Vec i )] sc ss )
+        = k + k 1
+    }
+    : ~ i j 1
+    ~ < j nb {
+        : s jl ( string_data . ( vec_at [LlBlock] bs j ) label )
+        // (a header not peeled already: copies and peeled headers are not
+        // peeled again)
+        ? & ! ( string_contains . ( vec_at [LlBlock] bs j ) label `.lp` ) ! ( ll_map_has peeled jl ) {
+            // forward from j, then back to j over predecessors: the loop
+            : ( Vec b ) fw ( vec_new [b] )
+            : ( Vec b ) bw ( vec_new [b] )
+            : ~ i q 0
+            ~ < q nb { ( vec_push [b] fw F ) ( vec_push [b] bw F ) = q + q 1 }
+            : ( Vec i ) st ( vec_new [i] )
+            ( vec_push [i] st j )
+            ~ > ( vec_len [i] st ) 0 {
+                : i x ?? ( vec_pop [i] st ) { T v → v F → -1 }
+                ? ! ( vec_at [b] fw x ) {
+                    ( vec_set [b] fw x T )
+                    : ( Vec i ) xs ( vec_at [( Vec i )] sc x )
+                    : ~ i r 0
+                    ~ < r ( vec_len [i] xs ) { ( vec_push [i] st ( vec_at [i] xs r ) ) = r + r 1 }
+                } {}
+            }
+            : ( Vec i ) st2 ( vec_new [i] )
+            : ( Vec i ) pj ( vec_at [( Vec i )] pr j )
+            : ~ i r0 0
+            ~ < r0 ( vec_len [i] pj ) { ( vec_push [i] st2 ( vec_at [i] pj r0 ) ) = r0 + r0 1 }
+            ~ > ( vec_len [i] st2 ) 0 {
+                : i x ?? ( vec_pop [i] st2 ) { T v → v F → -1 }
+                ? & ( vec_at [b] fw x ) ! ( vec_at [b] bw x ) {
+                    ( vec_set [b] bw x T )
+                    ? != x j {
+                        : ( Vec i ) xp ( vec_at [( Vec i )] pr x )
+                        : ~ i r 0
+                        ~ < r ( vec_len [i] xp ) { ( vec_push [i] st2 ( vec_at [i] xp r ) ) = r + r 1 }
+                    } {}
+                } {}
+            }
+            // (j on its own cycle: a back-edge reached it)
+            ? ( vec_at [b] bw j ) {
+                : ( Vec i ) lp ( vec_new [i] )
+                = q 0
+                ~ < q nb { ? ( vec_at [b] bw q ) { ( vec_push [i] lp q ) } {} = q + q 1 }
+                : i nl ( vec_len [i] lp )
+                : ~ b entry F
+                = q 0
+                ~ < q ( vec_len [i] pj ) { ? ! ( vec_at [b] bw ( vec_at [i] pj q ) ) { = entry T } {} = q + q 1 }
+                // (entered through its header only: a loop block other than
+                // the header with a predecessor outside the loop would be
+                // entered before the round the peel copies)
+                : ~ b one_door T
+                = q 0
+                ~ < q nl {
+                    : i lx ( vec_at [i] lp q )
+                    ? != lx j {
+                        : ( Vec i ) lxp ( vec_at [( Vec i )] pr lx )
+                        : ~ i r1 0
+                        ~ < r1 ( vec_len [i] lxp ) { ? ! ( vec_at [b] bw ( vec_at [i] lxp r1 ) ) { = one_door F } {} = r1 + r1 1 }
+                    } {}
+                    = q + q 1
+                }
+                : ~ b ok & & entry one_door <= nl 60
+                : ~ b journaled F
+                = q 0
+                ~ & ok < q nl {
+                    : LlBlock lb ( vec_at [LlBlock] bs ( vec_at [i] lp q ) )
+                    : i nll ( vec_len [String] . lb lines )
+                    : ~ i r 0
+                    ~ < r nll {
+                        : s ln ( string_data ( vec_at [String] . lb lines r ) )
+                        ? >= ( nurl_str_find ln ` = phi ` ) 0 { = ok F } {}
+                        ? >= ( nurl_str_find ln `@nurl_journal_push_drop2(` ) 0 { = journaled T } {}
+                        = r + r 1
+                    }
+                    = q + q 1
+                }
+                ? & ok journaled {
+                    ( ll_map_set peeled jl 1 )
+                    : String sfx ( string_from `.lp` )
+                    ( string_push_int sfx round )
+                    // (inside the copy every loop block but the header is the
+                    // copy's; its back-edges go to the original header)
+                    : ( HashMap String i ) ren ( map_new [String i] )
+                    : ( HashMap String i ) only_j ( map_new [String i] )
+                    ( ll_map_set only_j jl 1 )
+                    = q 0
+                    ~ < q nl {
+                        : i x ( vec_at [i] lp q )
+                        ? != x j { ( ll_map_set ren ( string_data . ( vec_at [LlBlock] bs x ) label ) 1 ) } {}
+                        = q + q 1
+                    }
+                    : ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+                    = q 0
+                    ~ < q nb {
+                        : LlBlock ob ( vec_at [LlBlock] bs q )
+                        ? & ( tv_vec_has_i pj q ) ! ( vec_at [b] bw q ) {
+                            // an entry from outside: into the peeled round
+                            ( vec_push [LlBlock] nbs ( __td_block_copy ob only_j ( string_data sfx ) F ) )
+                        } {
+                            ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . ob label ) ( vec_clone [String] . ob lines ) } )
+                        }
+                        = q + q 1
+                    }
+                    = q 0
+                    ~ < q nl {
+                        : LlBlock cb ( __td_block_copy ( vec_at [LlBlock] bs ( vec_at [i] lp q ) ) ren ( string_data sfx ) T )
+                        ( vec_push [LlBlock] nbs cb )
+                        = q + q 1
+                    }
+                    ^ @ ?( Vec LlBlock ) { T nbs }
+                } {}
+            } {}
+        } {}
+        = j + j 1
+    }
+    ^ @ ?( Vec LlBlock ) { F }
+}
+
+// f with up to 4 journaled loops peeled once, or F where there is none
+// (AGORA-1106) `reg`, an aggregate an insertvalue builds on, and what it was
+// built from, into `al` where it carries fresh values (review of github#2533)
+@ __tv_anc_add ( Vec String ) al ( HashMap String i ) anc_ix ( Vec ( Vec String ) ) anc_l ( HashMap String i ) tmpn s reg → v {
+    ? <= ( ll_map_get tmpn reg ) 0 { ^ } {}
+    ( vec_push [String] al ( string_from reg ) )
+    : i ix ( ll_map_get anc_ix reg )
+    ? < ix 0 { ^ } {}
+    : ( Vec String ) ra ( vec_at [( Vec String )] anc_l ix )
+    : i n ( vec_len [String] ra )
+    : ~ i k 0
+    ~ < k n { ( vec_push [String] al ( string_clone ( vec_at [String] ra k ) ) ) = k + k 1 }
+}
+
+// Whether `reg`'s ancestry (__tv_anc_add) names a register of aggregate `pag`
+@ __tv_anc_of ( HashMap String i ) anc_ix ( Vec ( Vec String ) ) anc_l ( HashMap String i ) agg_of s reg i pag → b {
+    : i ix ( ll_map_get anc_ix reg )
+    ? < ix 0 { ^ F } {}
+    : ( Vec String ) ra ( vec_at [( Vec String )] anc_l ix )
+    : i n ( vec_len [String] ra )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( ll_map_get agg_of ( string_data ( vec_at [String] ra k ) ) ) pag { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Before a panic point (a call that may panic, or a destructor that may):
+// deferred flag clears land, journaled flags must be the slots' own, and no
+// aggregate may be owed a hand-on that a journal entry covers only in part
+// or past a fresh value it carries. Returns why the function is refused, or
+// "" (review of github#2534: shared by both panic points).
+@ __tv_panic_prep inout TvAbs abs ( Vec TvOp ) ops TvMeta meta ( Vec b ) def_off i n_alloca b has_forget ( Vec b ) slot_uncond ( Vec String ) flag_names ( Vec b ) slot_jonly inout String lax_mis → String {
+    // Flush any deferred flag clears before a panicking call (no load arrived before panic!)
+    : ~ i di_p 0
+    ~ < di_p n_alloca {
+        ? ( vec_at [b] def_off di_p ) {
+            ( vec_set [b] def_off di_p F )
+            : TvOp oop_p @ TvOp { OP_OFF di_p 0 }
+            ( vec_push [TvOp] ops oop_p )
+            ? ! ( tv_step_abs abs oop_p ) {
+                ? | | ( vec_at [b] . meta slot_unk di_p ) ( vec_at [b] . meta slot_mearly di_p ) has_forget {
+                    ^ ( string_from `flag cleared with value handed nowhere before panicking call` )
+                } {}
+                ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value before panicking call` )
+            } {}
+        } {}
+        = di_p + di_p 1
+    }
+    // Check registered flags match expected drop flags first
+    : ~ i si 0
+    ~ < si n_alloca {
+        : String jf ( string_clone ( vec_at [String] . meta jr_flag si ) )
+        ? > ( string_len jf ) 0 {
+            : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
+            ? ! ( nc_is jf exp_f ) {
+                ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot journaled with wrong drop flag at panicking call` ) } {}
+            } {}
+        } {}
+        = si + si 1
+    }
+    // Check partial-aggregate-held-by-one-member-registration (`jpart.ll`)
+    : ( Vec String ) aks ( map_keys [String i] . meta agg_of )
+    : i nak ( vec_len [String] aks )
+    : ~ i aki 0
+    ~ < aki nak {
+        : i ai ( ll_map_get . meta agg_of ( string_data ( vec_at [String] aks aki ) ) )
+        : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
+        : i nm ( vec_len [i] mems )
+        : ~ b any_jr F
+        : ~ b any_not_jr F
+        : ~ b any_jonly_only F
+        : ~ i mi 0
+        ~ < mi nm {
+            : i ms ( vec_at [i] mems mi )
+            : i mg ( tv_ss_grp abs ms )
+            ? >= mg 0 {
+                // Check if mg is held by any slot in abs.jr, and whether any non-jonly alloca owns mg
+                : ~ b in_jr F
+                : ~ b has_real_owner F
+                : i nj ( vec_len [i] . abs jr )
+                : ~ i ji 0
+                ~ < ji nj {
+                    : i js ( vec_at [i] . abs jr ji )
+                    ? == ( tv_ss_grp abs js ) mg {
+                        = in_jr T
+                        ? & < js n_alloca ! ( vec_at [b] slot_jonly js ) { = has_real_owner T } {}
+                    } {}
+                    = ji + ji 1
+                }
+                ? in_jr {
+                    = any_jr T
+                    ? ! has_real_owner { = any_jonly_only T } {}
+                } {
+                    = any_not_jr T
+                }
+            } {}
+            = mi + mi 1
+        }
+        // (AGORA-1106) a journal-only registration covers an
+        // aggregate only where it carries nothing outside the
+        // journaled groups: no fresh value of its own
+        : s akn ( string_data ( vec_at [String] aks aki ) )
+        : b carries ? ( ll_map_has . meta agg_tmpn akn ) > ( ll_map_get . meta agg_tmpn akn ) 0 F
+        ? | & any_jr any_not_jr & any_jonly_only | carries any_not_jr {
+            ^ ( string_from `an aggregate owed a hand-on at a panicking call, held by a registration of one value it carries` )
+        } {}
+        = aki + aki 1
+    }
+    ^ ( string_new )
+}
+
+// (AGORA-1106) Do the lines after `k` in `blk`, up to the next that does
+// anything, set `flag` false, with at most `slot`'s registration with the
+// panic journal under `flag` before it? Then the flag set true at `k` is never read: no panicking
+// call, load or use comes between, and the slot never owns what it holds.
+@ __tv_flag_true_then_off LlBlock blk i k s slot s flag → b {
+    : i nl ( vec_len [String] . blk lines )
+    : ~ i j + k 1
+    : String jp ( string_from `call void @nurl_journal_push_drop2(ptr ` )
+    ( string_push_str jp slot )
+    ( string_push_str jp `, ptr ` )
+    ( string_push_str jp flag )
+    ( string_push_str jp `, ` )
+    : ~ b pushed F
+    ~ < j nl {
+        : String jl ( string_trim ( vec_at [String] . blk lines j ) )
+        ? & > ( string_len jl ) 0 ! ( string_starts_with jl `;` ) {
+            ? & ! pushed ( string_starts_with jl ( string_data jp ) ) { = pushed T } {
+                : LlStore fs ( ll_parse_store ( string_data jl ) )
+                ^ & & == . fs status 1 ( nc_is . fs ptr flag ) | ( nc_is . fs val `0` ) ( nc_is . fs val `false` )
+            }
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+@ __tv_loop_peel LlFn f → ?LlFn {
+    : i nb0 ( vec_len [LlBlock] . f blocks )
+    : ~ i k 0
+    // (a function that registers nothing with the panic journal has no loop
+    // to peel: no candidate search, review of github#2533)
+    : ~ b any_reg F
+    ~ < k nb0 {
+        : LlBlock kb ( vec_at [LlBlock] . f blocks k )
+        ? ( string_contains . kb label `.lp` ) { ^ @ ?LlFn { F } } {}
+        : i nkl ( vec_len [String] . kb lines )
+        : ~ i kl 0
+        ~ & ! any_reg < kl nkl {
+            ? >= ( nurl_str_find ( string_data ( vec_at [String] . kb lines kl ) ) `@nurl_journal_push_drop2(` ) 0 { = any_reg T } {}
+            = kl + kl 1
+        }
+        = k + k 1
+    }
+    ? ! any_reg { ^ @ ?LlFn { F } } {}
+    : ( HashMap String i ) peeled ( map_new [String i] )
+    : ~ ( Vec LlBlock ) bs ?? ( __lp_round . f blocks 0 peeled ) {
+        T nb → nb
+        F → { ^ @ ?LlFn { F } }
+    }
+    : ~ i round 1
+    : ~ b more T
+    ~ & more < round 4 {
+        ?? ( __lp_round bs round peeled ) {
+            T nb → { = bs nb }
+            F → { = more F }
+        }
+        = round + round 1
+    }
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs } }
+}
+
 @ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal inout String lax_mis → TvFnRes {
     : s fname ( string_data . f name )
     : i nb ( vec_len [LlBlock] . f blocks )
@@ -1298,6 +2108,10 @@ $ `tv_core.nu`
     : ( Vec String ) all_lines ( vec_new [String] )
     : ( Vec String ) pti_srcs ( vec_new [String] )
     : ~ b pti_unk F
+    // (AGORA-1106) a closure that takes a captured value out of its
+    // environment (nurlc's taken check): a value it loads from there may be
+    // its own from then on, so none is read as a view
+    : ~ b takes_env F
 
     // Static pre-checks (exact parity with tvdrops.py)
     ? . f unread {
@@ -1312,6 +2126,7 @@ $ `tv_core.nu`
             : String l ( vec_at [String] . blk lines li )
             : s ls ( string_data l )
             ( vec_push [String] all_lines ( string_clone l ) )
+            ? ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
             ? & journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
             } {}
@@ -1412,12 +2227,13 @@ $ `tv_core.nu`
     : ~ i li 0
     ~ < li nall {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
-        : LlPair lf ( ll_load_flag ls )
-        ? == . lf status 1 {
-            ( ll_map_set load_f_idx ( string_data . lf a ) ( vec_len [String] load_f_ptr ) )
-            ( vec_push [String] load_f_ptr . lf b )
-        } {}
+        // (one parse of the line: a flag load is a load of an `i1` through a
+        // register, `ll_load_flag`'s answer)
         : LlLoad pl ( ll_parse_load ls )
+        ? ( __tv_is_flag_load pl ) {
+            ( ll_map_set load_f_idx ( string_data . pl reg ) ( vec_len [String] load_f_ptr ) )
+            ( vec_push [String] load_f_ptr ( string_clone . pl ptr ) )
+        } {}
         ? == . pl status 1 {
             ( ll_map_set load_src_idx ( string_data . pl reg ) ( vec_len [String] load_src_ptr ) )
             ( vec_push [String] load_src_ptr . pl ptr )
@@ -1745,6 +2561,12 @@ $ `tv_core.nu`
     : ( Vec ( HashMap String i ) ) blk_def ( vec_new [( HashMap String i )] )
     : ( Vec String ) phi_reg ( vec_new [String] )
     : ( Vec i ) phi_pred ( vec_new [i] )
+    // (AGORA-1106) each phi operand's phi, and every register some line
+    // reads: a phi whose result nothing reads (nurlc's value of a block no
+    // one takes) keeps none of its operands alive
+    : ( Vec String ) phi_dst ( vec_new [String] )
+    : ( HashMap String i ) refd ( map_new [String i] )
+    : ( HashMap String i ) pdst ( map_new [String i] )
     = bi 0
     ~ < bi nb {
         ( ll_map_set lab_idx ( string_data . ( vec_at [LlBlock] . f blocks bi ) label ) bi )
@@ -1791,6 +2613,14 @@ $ `tv_core.nu`
                 // constant `v` names no register
                 : ( Slice u ) pt ( slice_of_str ( string_data rtr ) )
                 : i ptn ( slice_len [u] pt )
+                // (AGORA-1106) only a phi of an owning type can forward a
+                // tracked value; any other keeps its operands alive as before
+                : ~ i pty_end 4
+                ~ & < pty_end ptn != ( slice_byte pt pty_end ) 91 { = pty_end + pty_end 1 }
+                : String pty ( string_new )
+                ( string_push_window pty pt 4 - pty_end 4 )
+                : b pown ( tv_owns ctx m ( string_data ( string_trim pty ) ) )
+                ? pown { ( ll_map_set pdst ( string_data lhs ) 1 ) } {}
                 : ~ i pa 0
                 ~ < pa ptn {
                     ? == ( slice_byte pt pa ) 91 {
@@ -1813,6 +2643,7 @@ $ `tv_core.nu`
                             ? >= pbi 0 {
                                 ( vec_push [String] phi_reg rv )
                                 ( vec_push [i] phi_pred pbi )
+                                ( vec_push [String] phi_dst ? pown ( string_clone lhs ) ( string_new ) )
                             } {}
                         } {}
                         = pa pz
@@ -1826,7 +2657,9 @@ $ `tv_core.nu`
                 : ~ i ri 0
                 ~ < ri nrg {
                     : s rn ( string_data ( vec_at [String] rgs ri ) )
-                    ? ! ( ll_map_has df rn ) { ( ll_map_set us rn 1 ) } {}
+                    ? ! ( ll_map_has df rn ) { ( ll_map_set us rn 1 ) } {
+                        ? ( ll_map_has pdst rn ) { ( ll_map_set refd rn 1 ) } {}
+                    }
                     = ri + ri 1
                 }
             }
@@ -1838,13 +2671,31 @@ $ `tv_core.nu`
         ( vec_push [( HashMap String i )] blk_def df )
         = bi + bi 1
     }
-    // Add phi operands to pred's use
+    // (AGORA-1106) a phi's result read in a later block is in that block's
+    // uses, one read in its own block was recorded above, one read by a
+    // phi is a phi operand
     : i nph ( vec_len [String] phi_reg )
+    : ~ i pq 0
+    ~ < pq nph {
+        : s pd ( string_data ( vec_at [String] phi_dst pq ) )
+        ? & > ( nurl_str_len pd ) 0 ! ( ll_map_has refd pd ) {
+            : ~ i pb 0
+            ~ & < pb nb ! ( ll_map_has refd pd ) {
+                ? ( ll_map_has ( vec_at [( HashMap String i )] blk_use pb ) pd ) { ( ll_map_set refd pd 1 ) } {}
+                = pb + pb 1
+            }
+        } {}
+        // (an owning phi's operand read by another phi)
+        ? ( ll_map_has pdst ( string_data ( vec_at [String] phi_reg pq ) ) ) { ( ll_map_set refd ( string_data ( vec_at [String] phi_reg pq ) ) 1 ) } {}
+        = pq + pq 1
+    }
+    // Add phi operands to pred's use
     : ~ i phi 0
     ~ < phi nph {
         : i pbi ( vec_at [i] phi_pred phi )
         : s rn ( string_data ( vec_at [String] phi_reg phi ) )
-        ? ! ( ll_map_has ( vec_at [( HashMap String i )] blk_def pbi ) rn ) {
+        : s pdv ( string_data ( vec_at [String] phi_dst phi ) )
+        ? & | == 0 ( nurl_str_len pdv ) ( ll_map_has refd pdv ) ! ( ll_map_has ( vec_at [( HashMap String i )] blk_def pbi ) rn ) {
             ( ll_map_set ( vec_at [( HashMap String i )] blk_use pbi ) rn 1 )
         } {}
         = phi + phi 1
@@ -1892,7 +2743,10 @@ $ `tv_core.nu`
     // A phi's operand is read on the edge from its block: live out of it
     : ~ i php 0
     ~ < php ( vec_len [String] phi_reg ) {
-        ( ll_map_set ( vec_at [( HashMap String i )] live_out ( vec_at [i] phi_pred php ) ) ( string_data ( vec_at [String] phi_reg php ) ) 1 )
+        : s pdl ( string_data ( vec_at [String] phi_dst php ) )
+        ? | == 0 ( nurl_str_len pdl ) ( ll_map_has refd pdl ) {
+            ( ll_map_set ( vec_at [( HashMap String i )] live_out ( vec_at [i] phi_pred php ) ) ( string_data ( vec_at [String] phi_reg php ) ) 1 )
+        } {}
         = php + php 1
     }
 
@@ -1903,6 +2757,8 @@ $ `tv_core.nu`
     : ~ i total_slots n_alloca
     : ( Vec i ) param_slots ( vec_new [i] )
     : ( Vec b ) param_is_lent ( vec_new [b] )
+    // (AGORA-1104) each owning parameter slot's parameter index
+    : ( Vec i ) param_index ( vec_new [i] )
     : ~ i pi 0
     ~ < pi np {
         : s pn ( string_data ( vec_at [String] . f params pi ) )
@@ -1912,6 +2768,7 @@ $ `tv_core.nu`
             = total_slots + total_slots 1
             ( ll_map_set vslot_map pn ps )
             ( vec_push [i] param_slots ps )
+            ( vec_push [i] param_index pi )
             ( vec_push [b] param_is_lent ( ll_map_has lent_params pn ) )
         } {}
         = pi + pi 1
@@ -1970,6 +2827,16 @@ $ `tv_core.nu`
     : ( HashMap String i ) tmp_alias ( map_new [String i] )
     : ( Vec String ) tmp_src ( vec_new [String] )
     : ( HashMap String i ) tmp_roots ( map_new [String i] )
+    // (a literal no tracked member of which the walk holds, `tmp_roots` 3,
+    // that carries no fresh value either: scalars only; as a base it adds
+    // no fresh value to what is built on it, review of github#2533)
+    : ( HashMap String i ) lit_scalar ( map_new [String i] )
+    // (an aggregate register carrying fresh values -> the aggregate registers
+    // carrying fresh values it was built from, by base or element, at any
+    // depth: its count includes theirs. An SSA register's derivation is its
+    // instruction's, the same on every path. Review of github#2533)
+    : ( HashMap String i ) anc_ix ( map_new [String i] )
+    : ( Vec ( Vec String ) ) anc_l ( vec_new [( Vec String )] )
 
     // Worklist abstract interpretation
     : ( Vec b ) visited ( vec_new [b] )
@@ -2045,9 +2912,14 @@ $ `tv_core.nu`
         : LlBlock blk ( vec_at [LlBlock] . f blocks cur )
         : i nl ( vec_len [String] . blk lines )
         : ( Vec i ) pend_agg ( vec_new [i] )
+        // (AGORA-1106) the slot's pending value a load of memory the walk does
+        // not track: a view of a value something else owns (a closure's
+        // environment), unless the slot comes to own it
+        : ( Vec b ) pend_view ( vec_new [b] )
         : ( Vec b ) def_off ( vec_new [b] )
         : ~ i pdi 0
         ~ < pdi n_alloca {
+            ( vec_push [b] pend_view F )
             ( vec_push [i] pend_agg -1 )
             ( vec_push [b] def_off F )
             = pdi + pdi 1
@@ -2127,78 +2999,9 @@ $ `tv_core.nu`
                 ? ! handled {
                     : LlCall pc ( ll_parse_call ls )
                     : LlPair pd_chk ( ll_dropif ls )
-                    ? & . pc is_call & ( __tv_can_panic ctx ( string_data . pc callee ) ) == . pd_chk status 0 {
-                        // Flush any deferred flag clears before a panicking call (no load arrived before panic!)
-                        : ~ i di_p 0
-                        ~ < di_p n_alloca {
-                            ? ( vec_at [b] def_off di_p ) {
-                                ( vec_set [b] def_off di_p F )
-                                : TvOp oop_p @ TvOp { OP_OFF di_p 0 }
-                                ( vec_push [TvOp] ops oop_p )
-                                ? ! ( tv_step_abs abs oop_p ) {
-                                    ? | | ( vec_at [b] . meta slot_unk di_p ) ( vec_at [b] . meta slot_mearly di_p ) has_forget {
-                                        ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere before panicking call` )
-                                    } {}
-                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value before panicking call` )
-                                } {}
-                            } {}
-                            = di_p + di_p 1
-                        }
-                        // Check registered flags match expected drop flags first
-                        : ~ i si 0
-                        ~ < si n_alloca {
-                            : String jf ( string_clone ( vec_at [String] . meta jr_flag si ) )
-                            ? > ( string_len jf ) 0 {
-                                : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
-                                ? ! ( nc_is jf exp_f ) {
-                                    ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot journaled with wrong drop flag at panicking call` ) } {}
-                                } {}
-                            } {}
-                            = si + si 1
-                        }
-                        // Check partial-aggregate-held-by-one-member-registration (`jpart.ll`)
-                        : ( Vec String ) aks ( map_keys [String i] . meta agg_of )
-                        : i nak ( vec_len [String] aks )
-                        : ~ i aki 0
-                        ~ < aki nak {
-                            : i ai ( ll_map_get . meta agg_of ( string_data ( vec_at [String] aks aki ) ) )
-                            : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
-                            : i nm ( vec_len [i] mems )
-                            : ~ b any_jr F
-                            : ~ b any_not_jr F
-                            : ~ b any_jonly_only F
-                            : ~ i mi 0
-                            ~ < mi nm {
-                                : i ms ( vec_at [i] mems mi )
-                                : i mg ( tv_ss_grp abs ms )
-                                ? >= mg 0 {
-                                    // Check if mg is held by any slot in abs.jr, and whether any non-jonly alloca owns mg
-                                    : ~ b in_jr F
-                                    : ~ b has_real_owner F
-                                    : i nj ( vec_len [i] . abs jr )
-                                    : ~ i ji 0
-                                    ~ < ji nj {
-                                        : i js ( vec_at [i] . abs jr ji )
-                                        ? == ( tv_ss_grp abs js ) mg {
-                                            = in_jr T
-                                            ? & < js n_alloca ! ( vec_at [b] slot_jonly js ) { = has_real_owner T } {}
-                                        } {}
-                                        = ji + ji 1
-                                    }
-                                    ? in_jr {
-                                        = any_jr T
-                                        ? ! has_real_owner { = any_jonly_only T } {}
-                                    } {
-                                        = any_not_jr T
-                                    }
-                                } {}
-                                = mi + mi 1
-                            }
-                            ? | & any_jr any_not_jr any_jonly_only {
-                                ^ ( __tv_res_unsup fname `an aggregate owed a hand-on at a panicking call, held by a registration of one value it carries` )
-                            } {}
-                            = aki + aki 1
-                        }
+                    ? & & . pc is_call & ( __tv_can_panic ctx ( string_data . pc callee ) ) == . pd_chk status 0 ! ( __tv_call_args_nopanic pc ) {
+                        : String ppe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
+                        ? > ( string_len ppe ) 0 { ^ ( __tv_res_unsup fname ( string_data ppe ) ) } {}
                         : ~ i psi -1
                         ? & . pc has_callee ( string_starts_with . pc callee `@` ) {
                             : String pcn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
@@ -2219,12 +3022,12 @@ $ `tv_core.nu`
                 } {}
             } {}
 
-            // 2. Flag load (`%r = load i1, %f`)
+            // 2. Flag load (`%r = load i1, %f`); the line parsed once for 2 and 3
+            : LlLoad pl23 ? == lk 1 ( ll_parse_load ls ) @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) }
             ? & ! handled == lk 1 {
-                : LlPair lf ( ll_load_flag ls )
-                ? == . lf status 1 {
-                    : s r ( string_data . lf a )
-                    : s fp ( string_data . lf b )
+                ? ( __tv_is_flag_load pl23 ) {
+                    : s r ( string_data . pl23 reg )
+                    : s fp ( string_data . pl23 ptr )
                     : i fi_s ( ll_map_get flag_idx fp )
                     ? >= fi_s 0 {
                         ( ll_map_set . meta reg_fsrc r fi_s )
@@ -2240,7 +3043,7 @@ $ `tv_core.nu`
 
             // 3. Value load from tracked or borrowed slot (`%r = load T, %s`)
             ? & ! handled == lk 1 {
-                : LlLoad pl ( ll_parse_load ls )
+                : LlLoad pl pl23
                 ? == . pl status 1 {
                     : s r ( string_data . pl reg )
                     : s ptr ( string_data . pl ptr )
@@ -2475,50 +3278,208 @@ $ `tv_core.nu`
                                         = pmi + pmi 1
                                     }
                                 } {}
+                                // (AGORA-1106) an aggregate of owners that a
+                                // journal-only slot registers for a panic (`%j…`, the
+                                // drain releasing it whole): its members are handed on
+                                // into one value of the walk, V (a virtual slot of its
+                                // own), which every aggregate naming them now names;
+                                // the slot is a second name of V. One journal entry
+                                // then covers what the drain releases, and whatever
+                                // the aggregate goes into after takes V over.
+                                ? & >= pag 0 ( vec_at [b] slot_jonly si ) {
+                                    : ( Vec i ) jm ( __tv_clone_i_vec ( vec_at [( Vec i )] . meta agg_lists pag ) )
+                                    : i njm ( vec_len [i] jm )
+                                    // (the merge only stands for whole containment: the
+                                    // registered aggregate names each member once, and
+                                    // every aggregate naming one of them names them all,
+                                    // each once; an aggregate holding a member twice, or
+                                    // only some of them, would hand on what V does not
+                                    // stand for: refused, review of github#2533)
+                                    : ~ b whole T
+                                    : ~ i wi 0
+                                    ~ < wi njm {
+                                        : ~ i wj + wi 1
+                                        ~ < wj njm { ? == ( vec_at [i] jm wi ) ( vec_at [i] jm wj ) { = whole F } {} = wj + wj 1 }
+                                        = wi + wi 1
+                                    }
+                                    : i nal0 ( vec_len [( Vec i )] . meta agg_lists )
+                                    : ~ i wl 0
+                                    ~ & whole < wl nal0 {
+                                        : ( Vec i ) wol ( vec_at [( Vec i )] . meta agg_lists wl )
+                                        : ~ i wc 0
+                                        : ~ i wk 0
+                                        ~ < wk ( vec_len [i] wol ) { ? ( tv_vec_has_i jm ( vec_at [i] wol wk ) ) { = wc + wc 1 } {} = wk + wk 1 }
+                                        ? & > wc 0 != wc njm { = whole F } {}
+                                        = wl + wl 1
+                                    }
+                                    ? & > njm 0 ! whole {
+                                        ^ ( __tv_res_unsup fname `an aggregate registered for a panic that another aggregate holds in part or twice` )
+                                    } {}
+                                    ? > njm 0 {
+                                        : ~ i jmi 0
+                                        ~ < jmi njm {
+                                            : TvOp jsop @ TvOp { OP_SINK ( vec_at [i] jm jmi ) 0 }
+                                            ( vec_push [TvOp] ops jsop )
+                                            ? ! ( tv_step_abs abs jsop ) {
+                                                ^ ( __tv_res_mis_at fname `aggregate member registered for a panic after release or twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                            } {}
+                                            = jmi + jmi 1
+                                        }
+                                        : String vk ( string_from `%jagg.` )
+                                        ( string_push_str vk sl_name )
+                                        : i cv ( __tv_get_vslot vslot_map total_slots ( string_data vk ) abs )
+                                        : TvOp cnop @ TvOp { OP_NEW cv 0 }
+                                        ( vec_push [TvOp] ops cnop )
+                                        ? ! ( tv_step_abs abs cnop ) {
+                                            ^ ( __tv_res_unsup fname `an aggregate registered for a panic while its value is still owned` )
+                                        } {}
+                                        : i nal ( vec_len [( Vec i )] . meta agg_lists )
+                                        : ~ i ali 0
+                                        ~ < ali nal {
+                                            : ( Vec i ) ol ( vec_at [( Vec i )] . meta agg_lists ali )
+                                            : i nol ( vec_len [i] ol )
+                                            : ( Vec i ) nl ( vec_new [i] )
+                                            : ~ b put_cv F
+                                            : ~ b touched F
+                                            : ~ i oj 0
+                                            ~ < oj nol {
+                                                : i x ( vec_at [i] ol oj )
+                                                ? ( tv_vec_has_i jm x ) {
+                                                    = touched T
+                                                    ? ! put_cv { ( vec_push [i] nl cv ) = put_cv T } {}
+                                                } { ( vec_push [i] nl x ) }
+                                                = oj + oj 1
+                                            }
+                                            ? touched { ( vec_set [( Vec i )] . meta agg_lists ali nl ) } {}
+                                            = ali + ali 1
+                                        }
+                                        // what V now stands for includes the fresh values
+                                        // the registered aggregate carries: it carries that
+                                        // many less, and so does each aggregate built from it
+                                        // (its count includes them). Another aggregate V
+                                        // replaced members in keeps its count: the count does
+                                        // not say which fresh values it holds, and they need
+                                        // not be the registered ones (R = {b, x} registered,
+                                        // A = {b, y}: y is in no journal entry, and A still
+                                        // carrying 1 refuses it at a panicking call, review
+                                        // of github#2533)
+                                        : ~ i reg_n 0
+                                        : ( Vec String ) gks ( map_keys [String i] . meta agg_of )
+                                        : i ngk ( vec_len [String] gks )
+                                        : ~ i gk 0
+                                        ~ < gk ngk {
+                                            : s gr ( string_data ( vec_at [String] gks gk ) )
+                                            ? == ( ll_map_get . meta agg_of gr ) pag { = reg_n ( ll_map_get . meta agg_tmpn gr ) } {}
+                                            = gk + gk 1
+                                        }
+                                        ? < reg_n 0 { = reg_n 0 } {}
+                                        = gk 0
+                                        ~ < gk ngk {
+                                            : s gr ( string_data ( vec_at [String] gks gk ) )
+                                            ? | == ( ll_map_get . meta agg_of gr ) pag ( __tv_anc_of anc_ix anc_l . meta agg_of gr pag ) {
+                                                : i gn ( ll_map_get . meta agg_tmpn gr )
+                                                : i left ? >= gn 0 - gn reg_n 0
+                                                ? < left 0 {
+                                                    // (more taken out than it carried: the counts
+                                                    // do not add up, so no registration covers it)
+                                                    ( ll_map_set . meta agg_tmpn gr 1000000 )
+                                                } { ( ll_map_set . meta agg_tmpn gr left ) }
+                                            } {}
+                                            = gk + gk 1
+                                        }
+                                        ( vec_set [i] . meta pend_src si cv )
+                                    } {}
+                                } {}
                                 : i psrc ( vec_at [i] . meta pend_src si )
-                                ? == psrc -1 {
-                                    // Fresh value stored into slot `si` now owned
-                                    : TvOp nop @ TvOp { OP_NEW si 0 }
-                                    ( vec_push [TvOp] ops nop )
-                                    ? ! ( tv_step_abs abs nop ) {
+                                : b view_pair & & & ! takes_env == psrc -1 ( vec_at [b] pend_view si ) ( __tv_flag_true_then_off blk k ( string_data ( vec_at [String] slot_names si ) ) ( string_data ( vec_at [String] flag_names si ) ) )
+                                ( vec_set [b] pend_view si F )
+                                ? view_pair {
+                                    // (AGORA-1106) a value loaded from memory the walk
+                                    // does not track, its flag set true and false again
+                                    // with only its journal registration between: the
+                                    // slot never owns it (a closure's environment does,
+                                    // and the closure lends it on). A view of it
+                                    // (`.lent`): the slot may read it and hand it to a
+                                    // callee that borrows, never release it or hand it
+                                    // to a sink.
+                                    : TvOp lvop @ TvOp { OP_LENT si 0 }
+                                    ( vec_push [TvOp] ops lvop )
+                                    ? ! ( tv_step_abs abs lvop ) {
                                         ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                     } {}
-                                    ( vec_set [b] . meta slot_unk si ! ( vec_at [b] . meta pend_call si ) )
                                 } {
-                                    ? >= psrc 0 {
-                                        // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
-                                        : i psk ( vec_at [i] . abs sk psrc )
-                                        ? & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed {
-                                            // Owning (non-lent) parameter materialized into local slot `si`
-                                            : TvOp nop @ TvOp { OP_NEW psrc 0 }
-                                            ( vec_push [TvOp] ops nop )
-                                            : b _o1 ( tv_step_abs abs nop )
-                                            : TvOp cop @ TvOp { OP_COPY si psrc }
-                                            ( vec_push [TvOp] ops cop )
-                                            ? ! ( tv_step_abs abs cop ) {
-                                                ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
-                                            } {}
-                                            : TvOp oop @ TvOp { OP_OFF psrc 0 }
-                                            ( vec_push [TvOp] ops oop )
-                                            : b _o2 ( tv_step_abs abs oop )
-                                            ( __tv_moved_to meta psrc si )
-                                        } {
-                                            ? != psk SS_LENT {
+                                    ? == psrc -1 {
+                                        // Fresh value stored into slot `si` now owned
+                                        : TvOp nop @ TvOp { OP_NEW si 0 }
+                                        ( vec_push [TvOp] ops nop )
+                                        ? ! ( tv_step_abs abs nop ) {
+                                            ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                                        } {}
+                                        ( vec_set [b] . meta slot_unk si ! ( vec_at [b] . meta pend_call si ) )
+                                    } {
+                                        ? >= psrc 0 {
+                                            // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
+                                            : i psk ( vec_at [i] . abs sk psrc )
+                                            ? & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed {
+                                                // Owning (non-lent) parameter materialized into local slot `si`
+                                                : TvOp nop @ TvOp { OP_NEW psrc 0 }
+                                                ( vec_push [TvOp] ops nop )
+                                                : b _o1 ( tv_step_abs abs nop )
                                                 : TvOp cop @ TvOp { OP_COPY si psrc }
                                                 ( vec_push [TvOp] ops cop )
                                                 ? ! ( tv_step_abs abs cop ) {
                                                     ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                                 } {}
+                                                : TvOp oop @ TvOp { OP_OFF psrc 0 }
+                                                ( vec_push [TvOp] ops oop )
+                                                : b _o2 ( tv_step_abs abs oop )
+                                                ( __tv_moved_to meta psrc si )
+                                            } {
+                                                ? != psk SS_LENT {
+                                                    : TvOp cop @ TvOp { OP_COPY si psrc }
+                                                    ( vec_push [TvOp] ops cop )
+                                                    ? ! ( tv_step_abs abs cop ) {
+                                                        ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                                                    } {}
+                                                } {
+                                                    // (a view stored into the slot, `lent`: its
+                                                    // flag set true would have a drop or the panic
+                                                    // drain release what the slot does not own;
+                                                    // only the true set false again with nothing
+                                                    // between that reads it stands, review of
+                                                    // github#2534)
+                                                    // (the flag on, a drop or the drain may release
+                                                    // the view: the walk takes that release,
+                                                    // `.dropForce`, which fails on a borrowed block,
+                                                    // and the refutation names that run; soft, as
+                                                    // the run goes on)
+                                                    ? ! ( __tv_flag_true_then_off blk k ( string_data ( vec_at [String] slot_names si ) ) ( string_data ( vec_at [String] flag_names si ) ) ) {
+                                                        : TvOp vrop @ TvOp { OP_DROPFORCE si 0 }
+                                                        ( vec_push [TvOp] ops vrop )
+                                                        ? ! ( tv_step_abs abs vrop ) {
+                                                            ( __tv_soft_last abs ops lax_mis `a drop flag set on a slot that holds a view of a value it does not own` )
+                                                        } {}
+                                                    } {}
+                                                }
+                                            }
+                                        } {
+                                            // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)
+                                            : i cur_sk ( vec_at [i] . abs sk si )
+                                            // (a slot holding a view, `.lent`, a borrowed
+                                            // parameter's block or what a closure's
+                                            // environment owns: its flag set true would have a
+                                            // drop or the panic drain release what the slot
+                                            // does not own, and the walk keeps the flag false;
+                                            // refused, review of github#2534)
+                                            ? == cur_sk SS_LENT {
+                                                ^ ( __tv_res_unsup fname `a drop flag set on a slot that holds a view of a value it does not own` )
+                                            } {}
+                                            ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
+                                                : TvOp nop @ TvOp { OP_NEW si 0 }
+                                                ( vec_push [TvOp] ops nop )
+                                                : b _o1 ( tv_step_abs abs nop )
                                             } {}
                                         }
-                                    } {
-                                        // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)
-                                        : i cur_sk ( vec_at [i] . abs sk si )
-                                        ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
-                                            : TvOp nop @ TvOp { OP_NEW si 0 }
-                                            ( vec_push [TvOp] ops nop )
-                                            : b _o1 ( tv_step_abs abs nop )
-                                        } {}
                                     }
                                 }
                                 ( vec_set [b] . meta fresh_put si F )
@@ -2550,27 +3511,40 @@ $ `tv_core.nu`
                                     ( vec_push [TvOp] ops pop )
                                     : b _ok ( tv_step_abs abs pop )
                                 } {
-                                    ? ! ( vec_at [b] slot_jonly si ) {
-                                        : i g_sf ( tv_ss_grp abs si )
-                                        // deferred while the slot holds a block and is the sole
-                                        // holder, or a load of it follows in the block (the move):
-                                        // that load still reads the block, and the clear lands
-                                        // after it (AGORA-1057: an earlier borrow's register,
-                                        // dead by now, made the clear land first, and the move
-                                        // then carried nothing). With no load to come, the
-                                        // hand-on is through a register loaded already.
-                                        : ~ b defer_ok & >= g_sf 0 ! ( vec_at [b] def_off si )
-                                        ? & defer_ok ( tv_has_other_grp abs si g_sf ) {
-                                            // (another holder: only a load still to come defers it)
-                                            : String llk ( string_new )
-                                            ( string_push_int llk cur )
-                                            ( string_push_char llk 9 )
-                                            ( string_push_str llk ( string_data ( vec_at [String] slot_names si ) ) )
-                                            = defer_ok > ( ll_map_get last_load ( string_data llk ) ) k
-                                        } {}
-                                        ? defer_ok {
-                                            ( vec_set [b] def_off si T )
-                                        } {
+                                    // (AGORA-1106) a journal-only slot's flag set false
+                                    // too: its entry no longer releases anything at a
+                                    // panic, so the walk turns it off as well (`.off`: the
+                                    // slot no second name of what it registered, which
+                                    // stays live in its other holder, V or a member's own
+                                    // slot, or moves on by the load that follows). With the
+                                    // flag left set in the walk, the entry would cover V at
+                                    // a panicking call that the real drain skips. Review of
+                                    // github#2533.
+                                    : i g_sf ( tv_ss_grp abs si )
+                                    // deferred while the slot holds a block and is the sole
+                                    // holder, or a load of it follows in the block (the move):
+                                    // that load still reads the block, and the clear lands
+                                    // after it (AGORA-1057: an earlier borrow's register,
+                                    // dead by now, made the clear land first, and the move
+                                    // then carried nothing). With no load to come, the
+                                    // hand-on is through a register loaded already.
+                                    : ~ b defer_ok & >= g_sf 0 ! ( vec_at [b] def_off si )
+                                    ? & defer_ok ( tv_has_other_grp abs si g_sf ) {
+                                        // (another holder: only a load still to come defers it)
+                                        : String llk ( string_new )
+                                        ( string_push_int llk cur )
+                                        ( string_push_char llk 9 )
+                                        ( string_push_str llk ( string_data ( vec_at [String] slot_names si ) ) )
+                                        = defer_ok > ( ll_map_get last_load ( string_data llk ) ) k
+                                    } {}
+                                    ? defer_ok {
+                                        ( vec_set [b] def_off si T )
+                                    } {
+                                        // (AGORA-1106) a slot holding a borrowed parameter's
+                                        // block (`lent`) has its flag false already: the
+                                        // clear changes nothing, and the slot stays a
+                                        // readable view of the parameter
+                                        ? != ( vec_at [i] . abs sk si ) SS_LENT {
                                             : TvOp oop @ TvOp { OP_OFF si 0 }
                                             ( vec_push [TvOp] ops oop )
                                             ? ! ( tv_step_abs abs oop ) {
@@ -2579,8 +3553,8 @@ $ `tv_core.nu`
                                                 } {}
                                                 ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                                             } {}
-                                        }
-                                    } {}
+                                        } {}
+                                    }
                                 }
                                 ( vec_set [i] . meta flag_v si 0 )
                             }
@@ -2601,30 +3575,41 @@ $ `tv_core.nu`
                             : i fsrc ( ll_map_get . meta reg_fsrc freg )
                             : i fval ( ll_map_get . meta reg_bool freg )
                             : i psrc ( vec_at [i] . meta pend_src si )
-                            // Must match what `si` just received (`fcopy.ll` check!)
-                            ? | < fsrc 0 < psrc 0 {
-                                ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
-                            } {}
-                            : i g_fsrc ( tv_ss_grp abs fsrc )
-                            : i g_psrc ( tv_ss_grp abs psrc )
-                            ? | & >= g_fsrc 0 != g_fsrc g_psrc & < g_fsrc 0 >= g_psrc 0 {
-                                ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
-                            } {}
-                            ? == fval 0 {
-                                : TvOp pop @ TvOp { OP_PUT si 0 }
-                                ( vec_push [TvOp] ops pop )
-                                : b _ok ( tv_step_abs abs pop )
-                                ( vec_set [i] . meta flag_v si 0 )
-                            } {
-                                : TvOp cop @ TvOp { OP_COPY si psrc }
-                                ( vec_push [TvOp] ops cop )
-                                ? ! ( tv_step_abs abs cop ) {
-                                    ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                            // (AGORA-1106) the slot's own flag stored back into it
+                            // (`store i1 (load %f), %f`, no store of the slot between):
+                            // nothing changes
+                            // (only where the value stored is the flag's current one,
+                            // both known, and no store into the slot is pending: a stale
+                            // value loaded before the flag changed is a real transition,
+                            // review of github#2533)
+                            : i cur_fv ( vec_at [i] . meta flag_v si )
+                            : b self_copy & & & & == fsrc si == psrc -2 ( ll_map_has . meta reg_fsrc freg ) >= fval 0 == fval cur_fv
+                            ? self_copy {} {
+                                // Must match what `si` just received (`fcopy.ll` check!)
+                                ? | < fsrc 0 < psrc 0 {
+                                    ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
                                 } {}
-                                ( vec_set [i] . meta flag_v si fval )
+                                : i g_fsrc ( tv_ss_grp abs fsrc )
+                                : i g_psrc ( tv_ss_grp abs psrc )
+                                ? | & >= g_fsrc 0 != g_fsrc g_psrc & < g_fsrc 0 >= g_psrc 0 {
+                                    ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
+                                } {}
+                                ? == fval 0 {
+                                    : TvOp pop @ TvOp { OP_PUT si 0 }
+                                    ( vec_push [TvOp] ops pop )
+                                    : b _ok ( tv_step_abs abs pop )
+                                    ( vec_set [i] . meta flag_v si 0 )
+                                } {
+                                    : TvOp cop @ TvOp { OP_COPY si psrc }
+                                    ( vec_push [TvOp] ops cop )
+                                    ? ! ( tv_step_abs abs cop ) {
+                                        ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                                    } {}
+                                    ( vec_set [i] . meta flag_v si fval )
+                                }
+                                ( vec_set [b] . meta fresh_put si F )
+                                ( vec_set [i] . meta pend_src si -2 )
                             }
-                            ( vec_set [b] . meta fresh_put si F )
-                            ( vec_set [i] . meta pend_src si -2 )
                         } {
                             ( ll_map_del . meta nflag_v fp )
                         }
@@ -2728,6 +3713,10 @@ $ `tv_core.nu`
                         = walk ( string_clone ( vec_at [String] ins_base wi ) )
                         = wsteps + wsteps 1
                     }
+                    // (AGORA-1106) the fresh values it carries: the base's, a
+                    // literal base's (1), and the element's below
+                    : ~ i ntmp ? & > ( nurl_str_len base ) 0 ( ll_map_has . meta agg_tmpn base ) ( ll_map_get . meta agg_tmpn base ) 0
+                    ? & base_lit ! ( ll_map_has lit_scalar base ) { = ntmp + ntmp 1 } {}
                     // Start new aggregate slot list from `base`'s list
                     : ( Vec i ) nlist ( vec_new [i] )
                     ? & > ( nurl_str_len base ) 0 ( ll_map_has . meta agg_of base ) {
@@ -2764,6 +3753,7 @@ $ `tv_core.nu`
                                         ^ ( __tv_res_unsup fname `a fresh value put into an aggregate twice` )
                                     } {}
                                     ( ll_map_set tmp_roots ( string_data eroot ) 2 )
+                                    = ntmp + ntmp 1
                                     // (an owned field: replacing it is refused, as for a
                                     // tracked member, review)
                                     ( ll_map_set owning_ins r 1 )
@@ -2812,6 +3802,7 @@ $ `tv_core.nu`
                             }
                         } {
                             ? ( ll_map_has . meta agg_of elt ) {
+                                ? ( ll_map_has . meta agg_tmpn elt ) { = ntmp + ntmp ( ll_map_get . meta agg_tmpn elt ) } {}
                                 : i eai ( ll_map_get . meta agg_of elt )
                                 : ( Vec i ) el ( vec_at [( Vec i )] . meta agg_lists eai )
                                 : i nel ( vec_len [i] el )
@@ -2843,6 +3834,17 @@ $ `tv_core.nu`
                         }
                     } {}
                     ? > ( vec_len [i] nlist ) 0 {
+                        ? > ntmp 0 {
+                            ( ll_map_set . meta agg_tmpn r ntmp )
+                            : ( Vec String ) al ( vec_new [String] )
+                            ? > ( nurl_str_len base ) 0 { ( __tv_anc_add al anc_ix anc_l . meta agg_tmpn base ) } {}
+                            ? > ( nurl_str_len elt ) 0 { ( __tv_anc_add al anc_ix anc_l . meta agg_tmpn elt ) } {}
+                            : i aix ( ll_map_get anc_ix r )
+                            ? >= aix 0 { ( vec_set [( Vec String )] anc_l aix al ) } {
+                                ( ll_map_set anc_ix r ( vec_len [( Vec String )] anc_l ) )
+                                ( vec_push [( Vec String )] anc_l al )
+                            }
+                        } {}
                         ( ll_map_set . meta agg_of r ( vec_len [( Vec i )] . meta agg_lists ) )
                         ( vec_push [( Vec i )] . meta agg_lists nlist )
                     } {
@@ -2864,6 +3866,7 @@ $ `tv_core.nu`
                                 ( ll_map_del . meta reg_slot r )
                             } {}
                             ( ll_map_set tmp_roots r 3 )
+                            ? == ntmp 0 { ( ll_map_set lit_scalar r 1 ) } { ( ll_map_del lit_scalar r ) }
                         } {}
                     }
                     = handled T
@@ -2905,6 +3908,22 @@ $ `tv_core.nu`
                                 ? == cm 3 { ( ll_map_set tmp_roots ( string_data sroot ) 2 ) } {}
                             } {}
                             : i vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
+                            // (AGORA-1106) a clear of si's flag deferred to a load still
+                            // to come in the block lands before this store: the slot is
+                            // given a new value first, so that load reads the new value,
+                            // and the old one was handed on where the flag was cleared
+                            // (`= o other` then `= other …`)
+                            // (a store of the value the slot holds already is no new
+                            // value: its pending clear still waits for the move-load)
+                            : b same_val0 & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
+                            ? & ( vec_at [b] def_off si ) ! same_val0 {
+                                ( vec_set [b] def_off si F )
+                                : TvOp oop_dv @ TvOp { OP_OFF si 0 }
+                                ( vec_push [TvOp] ops oop_dv )
+                                ? ! ( tv_step_abs abs oop_dv ) {
+                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                                } {}
+                            } {}
                             : b same_val & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
                             ? ! same_val {
                                 // Check not overwriting an owned slot (`owns(si)`)
@@ -2986,10 +4005,23 @@ $ `tv_core.nu`
                                         }
                                     }
                                     : ~ b is_call F
+                                    : ~ b is_view F
                                     ? sv_reg {
                                         : i di ( ll_map_get . pinfo def_idx sv )
                                         ? & >= di 0 ( nc_is ( vec_at [String] def_op di ) `call` ) { = is_call T } {}
+                                        ? & & & >= di 0 ( nc_is ( vec_at [String] def_op di ) `load` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) {
+                                            // (only a load from memory rooted outside the
+                                            // frame, a pointer parameter's or a global's: a
+                                            // field of a tracked local is that local's, and
+                                            // a view would not be tied to its owner, review
+                                            // of github#2534)
+                                            : String vl ( string_from `%v = ` )
+                                            ( string_push_str vl ( string_data ( vec_at [String] . pinfo def_rhs di ) ) )
+                                            : LlLoad vld ( ll_parse_load ( string_data vl ) )
+                                            ? & == . vld status 1 ( tv_view_root pinfo . f ptypes ( string_data . vld ptr ) ) { = is_view T } {}
+                                        } {}
                                     } {}
+                                    ( vec_set [b] pend_view si is_view )
                                     ( vec_set [b] . meta pend_call si is_call )
                                     ( vec_set [b] . meta fresh_put si T )
                                 }
@@ -3128,6 +4160,20 @@ $ `tv_core.nu`
                             } {}
                         } {}
                     } {}
+                    // (AGORA-1106) the by-value wrapper's destructor may panic
+                    // too: a panic point after the release, as for `__dropif_T`
+                    // (review of github#2534)
+                    ? & & journal != on 0 ( __tv_dropif_can_panic ctx ls ) {
+                        : String vpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
+                        ? > ( string_len vpe ) 0 { ^ ( __tv_res_unsup fname ( string_data vpe ) ) } {}
+                        : TvOp vpp @ TvOp { OP_PANICPT 0 0 }
+                        ( vec_push [TvOp] ops vpp )
+                        ? ! ( tv_step_abs abs vpp ) {
+                            : String vpw ( string_from `panic journal invariant violated at a destructor that may panic, in ` )
+                            ( string_push_str vpw ( string_data ( string_trim ( string_from ls ) ) ) )
+                            ^ ( __tv_res_mis_at fname ( string_data vpw ) cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                        } {}
+                    } {}
                     = handled T
                 } {}
             } {}
@@ -3204,6 +4250,27 @@ $ `tv_core.nu`
                                 }
                             } {}
                         }
+                        // (AGORA-1106) a destructor that may panic: the value it
+                        // releases is its own from here, and every other value
+                        // the frame owns must be in the journal when it does
+                        // (review of github#2534: a drop-if call was never a
+                        // panic point, and an owner no journal entry covered
+                        // leaked past a panicking destructor unseen)
+                        // (not where the flag is known false: no destructor runs;
+                        // and the same checks as at a panicking call first,
+                        // deferred clears landed and aggregates covered whole,
+                        // review of github#2534)
+                        ? & & journal != ( __tv_bool_of meta fv ) 0 ( __tv_dropif_can_panic ctx ls ) {
+                            : String dpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
+                            ? > ( string_len dpe ) 0 { ^ ( __tv_res_unsup fname ( string_data dpe ) ) } {}
+                            : TvOp dpp @ TvOp { OP_PANICPT 0 0 }
+                            ( vec_push [TvOp] ops dpp )
+                            ? ! ( tv_step_abs abs dpp ) {
+                                : String dpw ( string_from `panic journal invariant violated at a destructor that may panic, in ` )
+                                ( string_push_str dpw ( string_data ( string_trim ( string_from ls ) ) ) )
+                                ^ ( __tv_res_mis_at fname ( string_data dpw ) cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                            } {}
+                        } {}
                     }
                     = handled T
                 } {}
@@ -3437,6 +4504,52 @@ $ `tv_core.nu`
                 } {}
             } {}
 
+            // 12b. (AGORA-1106) a `select` on a known bool (a constant key,
+            // `@.__nurl_sink.<n>`, nurlc's sink flag): its result is the
+            // operand chosen, the same value under a second name. Only an
+            // operand that is a register holding a slot's value is followed
+            // (its slot, as a load of it gives); anything else stays as it
+            // was: a value the walk does not follow.
+            ? & & ! handled == lk 0 ( string_contains l ` = select i1 ` ) {
+                : ( Slice u ) st ( slice_of_str ls )
+                : ~ i srs 0
+                ?? ( ll_lhs_reg st srs ) {
+                    T sreg → {
+                        : i sp ( nurl_str_find ls `select i1 ` )
+                        : ( Vec String ) sops ( ll_split_top st + sp 10 ( slice_len [u] st ) )
+                        // (a result not mapped below keeps no mapping from an
+                        // earlier visit of this line, review of github#2534)
+                        ( ll_map_del . meta reg_slot ( string_data sreg ) )
+                        ? == ( vec_len [String] sops ) 3 {
+                            : i sc ( __tv_bool_of meta ( string_data ( string_trim ( vec_at [String] sops 0 ) ) ) )
+                            ? >= sc 0 {
+                                : String pick ( ll_last_word ( string_data ( string_trim ( vec_at [String] sops ? == sc 1 1 2 ) ) ) )
+                                : s pk ( string_data pick )
+                                : i pvs ( ll_map_get . meta reg_slot pk )
+                                : b plain ! | | ( ll_map_has . meta agg_of pk ) ( ll_map_has . meta reg_maybe pk ) ( ll_map_has tmp_roots pk )
+                                ? & >= pvs 0 plain {
+                                    ( ll_map_set . meta reg_slot ( string_data sreg ) pvs )
+                                    = handled T
+                                } {}
+                            } {
+                                // (the choice not known: an operand the walk follows
+                                // would be handed on, or not, unseen; refused)
+                                : ~ i so 1
+                                ~ < so 3 {
+                                    : String ow ( ll_last_word ( string_data ( string_trim ( vec_at [String] sops so ) ) ) )
+                                    : s ows ( string_data ow )
+                                    ? | | >= ( ll_map_get . meta reg_slot ows ) 0 ( ll_map_has . meta agg_of ows ) ( ll_map_has tmp_roots ows ) {
+                                        ^ ( __tv_res_unsup fname `a select between values the walk follows, decided at run time` )
+                                    } {}
+                                    = so + so 1
+                                }
+                            }
+                        } {}
+                    }
+                    F → {}
+                }
+            } {}
+
             // 12a. Known bools: a load of a constant key, and its negation
             // (the release flag of a temporary).
             ? & ! handled | == lk 7 & == lk 1 ( string_contains l `= load i1, ` ) {
@@ -3522,9 +4635,31 @@ $ `tv_core.nu`
                                 ? >= vs 0 {
                                     : i sk ( vec_at [i] . abs sk vs )
                                     ? == sk SS_LENT {
-                                        // the return hands the borrowed block on: in the graph, it fails as a step
-                                        ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
-                                        ^ ( __tv_res_mis_at fname `returns a parameter it only borrows as its own` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                        // (AGORA-1104) a borrowed parameter handed back where the
+                                        // function's summary says its result lends that parameter
+                                        // (`lkind`, on every call): a view, which the callers bind
+                                        // as one. The return reads the borrowed block and hands no
+                                        // ownership on (`read`, D.tie_reg_read_lent). Only the
+                                        // parameter's own slot says which parameter it is.
+                                        : ~ i lpi -1
+                                        ? & >= vs n_alloca < vs n_fixed {
+                                            : i nps ( vec_len [i] param_slots )
+                                            : ~ i pj 0
+                                            ~ < pj nps {
+                                                ? == ( vec_at [i] param_slots pj ) vs { = lpi ( vec_at [i] param_index pj ) } {}
+                                                = pj + pj 1
+                                            }
+                                        } {}
+                                        ? ( tv_result_lends ctx fname lpi ) {
+                                            : TvOp rlop @ TvOp { OP_READ vs 0 }
+                                            ( vec_push [TvOp] ops rlop )
+                                            : b _rl ( tv_step_abs abs rlop )
+                                        } {
+                                            // the return hands the borrowed block on as the caller's
+                                            // own: in the graph, it fails as a step
+                                            ( vec_push [TvOp] ops @ TvOp { OP_SINK vs 0 } )
+                                            ^ ( __tv_res_mis_at fname `returns a parameter it only borrows as its own` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                        }
                                     } {}
                                     // a value that moved into a slot: returning it hands on
                                     // what that slot holds, which the model does not follow

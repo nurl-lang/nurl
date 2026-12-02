@@ -47,6 +47,9 @@ Each example is tagged for where it can run:
 |---|---|---|
 | [`fizzbuzz.nu`](fizzbuzz.nu) | Classic FizzBuzz. Loops, conditionals, mutable vars. | playground |
 | [`collatz.nu`](collatz.nu) | Collatz (3n+1) sequence length for a given start. | playground |
+| [`primes.nu`](primes.nu) | The primes below 60 by trial division against the primes found so far: a growing `Vec`, `break`. | playground |
+| [`gcd.nu`](gcd.nu) | Euclid's algorithm: gcd, lcm, and Euler's totient counted with them. Functions calling functions. | playground |
+| [`digits.nu`](digits.nu) | Numbers by their decimal digits: reversed, summed, and which are palindromes. | playground |
 | [`calculator.nu`](calculator.nu) | Recursive-descent expression evaluator with an AST. Demonstrates enums, pattern match, Option, `\` try-propagate, heap allocation. | playground |
 | [`dict_coder.nu`](dict_coder.nu) | Tiny dictionary-based text compressor + decompressor. Demonstrates `Vec[String]`, byte-level I/O. | playground |
 | [`enigma.nu`](enigma.nu) | NURL stress-test: a minimal Enigma-machine evaluator. Tagged "Human readability score: 0" — exercises pattern matching, multiple `Vec`s, bit-twiddling. | playground |

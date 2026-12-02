@@ -1249,7 +1249,9 @@ the LLVM / C11 memory model rather than redefining it.
   updates, `__dropif` calls, reads, hand-ons and journal registrations,
   and its edges) that `D.checkCFG` accepts, every path from the entry to a
   return runs with no double free, no use after release, no release or
-  hand-on of a borrowed parameter, nothing live at the return, and a panic
+  hand-on of a borrowed parameter (a borrowed parameter returned where the
+  function's summary says its result lends it is a read of it, not a
+  hand-on: AGORA-1104), nothing live at the return, and a panic
   journal that at every call that may panic releases every live block
   exactly once (`D.checkCFG_sound`); and no finite run, also one that
   stops at a panic, in an `unreachable` block or never returns, takes a

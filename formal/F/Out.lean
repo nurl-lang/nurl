@@ -11,7 +11,8 @@ A program's output is an event of the runtime's printers (the spec's "a
 foreign call is an event"): it touches no memory, so in the deep term a
 print is `.out` (a number, in decimal) or `.text` (bytes), and erases to
 `.skip`; in the translator's term it is `.outs` or `.texts` before the
-reads the call makes, and erases to those reads. `F.runO` is `F.run` that also records the bytes printed, in order;
+reads the call makes, and erases to those reads. `F.runO` is `F.run` that also records the bytes printed (last first,
+`F.emit`; `F.retO` puts them in order);
 its run is `F.run`'s (`F.runO_fst`), so everything `F.run_agree` says of a
 run holds of it, and the output is what the model is held to besides the
 result.
@@ -29,6 +30,13 @@ def digits (n : Nat) : List Nat := (Nat.toDigits 10 n).map Char.toNat
 def showDec (t : ITy) (n : Nat) : List Nat :=
   if t.signed && decide (2 ^ (t.w - 1) ≤ n) then 45 :: digits (2 ^ t.w - n) else digits n
 
+/-- The output so far, `o`, kept last byte first, with `bs` printed after it:
+    a print costs its own length, however much was printed before (an
+    append to the end would walk all of it, and the kernel's check of a
+    long run would pay that at every print). `retO` and `M.go` put the
+    bytes back in order. -/
+def emit (o bs : List Nat) : List Nat := List.reverseAux bs o
+
 /-- **The evaluator with output**: `F.run`, and the bytes printed, appended
     to `o`. -/
 def runO (VP : VProg) : Nat → Mem → List Nat → VStmt → Outcome × List Nat
@@ -38,14 +46,14 @@ def runO (VP : VProg) : Nat → Mem → List Nat → VStmt → Outcome × List N
   | _ + 1, m, o, .exit n => (.exit m n, o)
   | _ + 1, m, o, .out e nl =>
     match e.eval m with
-    | some (.ok n) => (.ok m, o ++ showDec e.ty n ++ (if nl then [10] else []))
+    | some (.ok n) => (.ok m, emit o (showDec e.ty n ++ (if nl then [10] else [])))
     | _ => (.stuck, o)
-  | _ + 1, m, o, .text bs => (.ok m, o ++ bs)
+  | _ + 1, m, o, .text bs => (.ok m, emit o bs)
   | k + 1, m, o, .outs e nl s =>
     match e.eval m with
-    | some (.ok n) => runO VP k m (o ++ showDec e.ty n ++ (if nl then [10] else [])) s
+    | some (.ok n) => runO VP k m (emit o (showDec e.ty n ++ (if nl then [10] else []))) s
     | _ => (.stuck, o)
-  | k + 1, m, o, .texts bs s => runO VP k m (o ++ bs) s
+  | k + 1, m, o, .texts bs s => runO VP k m (emit o bs) s
   | k + 1, m, o, .block s =>
     let r := runO VP k m o s
     (closeBlock r.1, r.2)
@@ -112,8 +120,8 @@ theorem runO_fst (VP : VProg) : ∀ (k : Nat) (m : Mem) (o : List Nat) (s : VStm
     before it; `none` out of fuel or stuck. -/
 def retO (r : Outcome × List Nat) (t : ITy) (x : Var) : Option (Except Panic Nat × List Nat) :=
   match r.1 with
-  | .ok m => (readInt m t x).map fun v => (.ok v, r.2)
-  | .panic _ p => some (.error p, r.2)
+  | .ok m => (readInt m t x).map fun v => (.ok v, r.2.reverse)
+  | .panic _ p => some (.error p, r.2.reverse)
   | _ => none
 
 end F
