@@ -298,6 +298,49 @@ $ `tv_core.nu`
     ^ F
 }
 
+// (AGORA-1106) Is `p` an address into memory the frame does not own: a
+// global, or a pointer-typed parameter (a closure's environment), reached
+// through `getelementptr` and `bitcast` only? Not a by-value parameter's
+// field (an owned parameter's storage is the frame's), not a load or an
+// `extractvalue` (review of github#2534).
+@ tv_view_root TvPtrInfo pi ( Vec String ) ptypes s p0 → b {
+    : ~ String p ( string_from p0 )
+    : ~ i hops 0
+    ~ < hops 32 {
+        : s ps ( string_data p )
+        ? == 0 ( nurl_str_len ps ) { ^ F } {}
+        ? ( string_starts_with p `@` ) { ^ T } {}
+        ? ! ( string_starts_with p `%` ) { ^ F } {}
+        : i pix ( ll_map_get . pi params ps )
+        ? >= pix 0 {
+            ? >= pix ( vec_len [String] ptypes ) { ^ F } {}
+            : String pty ( string_trim ( vec_at [String] ptypes pix ) )
+            ^ | ( nc_is pty `ptr` ) ( string_ends_with pty `*` )
+        } {}
+        : i di ( ll_map_get . pi def_idx ps )
+        ? < di 0 { ^ F } {}
+        : String d ( string_clone ( vec_at [String] . pi def_rhs di ) )
+        ? ( string_starts_with d `getelementptr ` ) {
+            : ( Slice u ) dt ( slice_of_str ( string_data d ) )
+            : i dn ( slice_len [u] dt )
+            : ~ i off 14
+            ? ( ll_at dt off `inbounds ` ) { = off + off 9 } {}
+            : ( Vec String ) gops ( ll_split_top dt off dn )
+            ? < ( vec_len [String] gops ) 2 { ^ F } {}
+            = p ( ll_arg_value ( string_data ( vec_at [String] gops 1 ) ) )
+        } {
+            ? ( string_starts_with d `bitcast ` ) {
+                ?? ( string_index_of d ` to ` ) {
+                    T ti → { = p ( ll_last_word ( string_data ( string_substr d 0 ti ) ) ) }
+                    F → { ^ F }
+                }
+            } { ^ F }
+        }
+        = hops + hops 1
+    }
+    ^ F
+}
+
 @ tv_ptr_root TvPtrInfo pi s p → i {
     : ( Vec String ) seen ( vec_new [String] )
     ^ ( __tv_ptr_root pi p seen )
@@ -1896,6 +1939,91 @@ $ `tv_core.nu`
     ^ F
 }
 
+// Before a panic point (a call that may panic, or a destructor that may):
+// deferred flag clears land, journaled flags must be the slots' own, and no
+// aggregate may be owed a hand-on that a journal entry covers only in part
+// or past a fresh value it carries. Returns why the function is refused, or
+// "" (review of github#2534: shared by both panic points).
+@ __tv_panic_prep inout TvAbs abs ( Vec TvOp ) ops TvMeta meta ( Vec b ) def_off i n_alloca b has_forget ( Vec b ) slot_uncond ( Vec String ) flag_names ( Vec b ) slot_jonly inout String lax_mis → String {
+    // Flush any deferred flag clears before a panicking call (no load arrived before panic!)
+    : ~ i di_p 0
+    ~ < di_p n_alloca {
+        ? ( vec_at [b] def_off di_p ) {
+            ( vec_set [b] def_off di_p F )
+            : TvOp oop_p @ TvOp { OP_OFF di_p 0 }
+            ( vec_push [TvOp] ops oop_p )
+            ? ! ( tv_step_abs abs oop_p ) {
+                ? | | ( vec_at [b] . meta slot_unk di_p ) ( vec_at [b] . meta slot_mearly di_p ) has_forget {
+                    ^ ( string_from `flag cleared with value handed nowhere before panicking call` )
+                } {}
+                ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value before panicking call` )
+            } {}
+        } {}
+        = di_p + di_p 1
+    }
+    // Check registered flags match expected drop flags first
+    : ~ i si 0
+    ~ < si n_alloca {
+        : String jf ( string_clone ( vec_at [String] . meta jr_flag si ) )
+        ? > ( string_len jf ) 0 {
+            : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
+            ? ! ( nc_is jf exp_f ) {
+                ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot journaled with wrong drop flag at panicking call` ) } {}
+            } {}
+        } {}
+        = si + si 1
+    }
+    // Check partial-aggregate-held-by-one-member-registration (`jpart.ll`)
+    : ( Vec String ) aks ( map_keys [String i] . meta agg_of )
+    : i nak ( vec_len [String] aks )
+    : ~ i aki 0
+    ~ < aki nak {
+        : i ai ( ll_map_get . meta agg_of ( string_data ( vec_at [String] aks aki ) ) )
+        : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
+        : i nm ( vec_len [i] mems )
+        : ~ b any_jr F
+        : ~ b any_not_jr F
+        : ~ b any_jonly_only F
+        : ~ i mi 0
+        ~ < mi nm {
+            : i ms ( vec_at [i] mems mi )
+            : i mg ( tv_ss_grp abs ms )
+            ? >= mg 0 {
+                // Check if mg is held by any slot in abs.jr, and whether any non-jonly alloca owns mg
+                : ~ b in_jr F
+                : ~ b has_real_owner F
+                : i nj ( vec_len [i] . abs jr )
+                : ~ i ji 0
+                ~ < ji nj {
+                    : i js ( vec_at [i] . abs jr ji )
+                    ? == ( tv_ss_grp abs js ) mg {
+                        = in_jr T
+                        ? & < js n_alloca ! ( vec_at [b] slot_jonly js ) { = has_real_owner T } {}
+                    } {}
+                    = ji + ji 1
+                }
+                ? in_jr {
+                    = any_jr T
+                    ? ! has_real_owner { = any_jonly_only T } {}
+                } {
+                    = any_not_jr T
+                }
+            } {}
+            = mi + mi 1
+        }
+        // (AGORA-1106) a journal-only registration covers an
+        // aggregate only where it carries nothing outside the
+        // journaled groups: no fresh value of its own
+        : s akn ( string_data ( vec_at [String] aks aki ) )
+        : b carries ? ( ll_map_has . meta agg_tmpn akn ) > ( ll_map_get . meta agg_tmpn akn ) 0 F
+        ? | & any_jr any_not_jr & any_jonly_only | carries any_not_jr {
+            ^ ( string_from `an aggregate owed a hand-on at a panicking call, held by a registration of one value it carries` )
+        } {}
+        = aki + aki 1
+    }
+    ^ ( string_new )
+}
+
 // (AGORA-1106) Do the lines after `k` in `blk`, up to the next that does
 // anything, set `flag` false, with at most `slot`'s registration with the
 // panic journal under `flag` before it? Then the flag set true at `k` is never read: no panicking
@@ -2872,82 +3000,8 @@ $ `tv_core.nu`
                     : LlCall pc ( ll_parse_call ls )
                     : LlPair pd_chk ( ll_dropif ls )
                     ? & & . pc is_call & ( __tv_can_panic ctx ( string_data . pc callee ) ) == . pd_chk status 0 ! ( __tv_call_args_nopanic pc ) {
-                        // Flush any deferred flag clears before a panicking call (no load arrived before panic!)
-                        : ~ i di_p 0
-                        ~ < di_p n_alloca {
-                            ? ( vec_at [b] def_off di_p ) {
-                                ( vec_set [b] def_off di_p F )
-                                : TvOp oop_p @ TvOp { OP_OFF di_p 0 }
-                                ( vec_push [TvOp] ops oop_p )
-                                ? ! ( tv_step_abs abs oop_p ) {
-                                    ? | | ( vec_at [b] . meta slot_unk di_p ) ( vec_at [b] . meta slot_mearly di_p ) has_forget {
-                                        ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere before panicking call` )
-                                    } {}
-                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value before panicking call` )
-                                } {}
-                            } {}
-                            = di_p + di_p 1
-                        }
-                        // Check registered flags match expected drop flags first
-                        : ~ i si 0
-                        ~ < si n_alloca {
-                            : String jf ( string_clone ( vec_at [String] . meta jr_flag si ) )
-                            ? > ( string_len jf ) 0 {
-                                : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
-                                ? ! ( nc_is jf exp_f ) {
-                                    ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot journaled with wrong drop flag at panicking call` ) } {}
-                                } {}
-                            } {}
-                            = si + si 1
-                        }
-                        // Check partial-aggregate-held-by-one-member-registration (`jpart.ll`)
-                        : ( Vec String ) aks ( map_keys [String i] . meta agg_of )
-                        : i nak ( vec_len [String] aks )
-                        : ~ i aki 0
-                        ~ < aki nak {
-                            : i ai ( ll_map_get . meta agg_of ( string_data ( vec_at [String] aks aki ) ) )
-                            : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
-                            : i nm ( vec_len [i] mems )
-                            : ~ b any_jr F
-                            : ~ b any_not_jr F
-                            : ~ b any_jonly_only F
-                            : ~ i mi 0
-                            ~ < mi nm {
-                                : i ms ( vec_at [i] mems mi )
-                                : i mg ( tv_ss_grp abs ms )
-                                ? >= mg 0 {
-                                    // Check if mg is held by any slot in abs.jr, and whether any non-jonly alloca owns mg
-                                    : ~ b in_jr F
-                                    : ~ b has_real_owner F
-                                    : i nj ( vec_len [i] . abs jr )
-                                    : ~ i ji 0
-                                    ~ < ji nj {
-                                        : i js ( vec_at [i] . abs jr ji )
-                                        ? == ( tv_ss_grp abs js ) mg {
-                                            = in_jr T
-                                            ? & < js n_alloca ! ( vec_at [b] slot_jonly js ) { = has_real_owner T } {}
-                                        } {}
-                                        = ji + ji 1
-                                    }
-                                    ? in_jr {
-                                        = any_jr T
-                                        ? ! has_real_owner { = any_jonly_only T } {}
-                                    } {
-                                        = any_not_jr T
-                                    }
-                                } {}
-                                = mi + mi 1
-                            }
-                            // (AGORA-1106) a journal-only registration covers an
-                            // aggregate only where it carries nothing outside the
-                            // journaled groups: no fresh value of its own
-                            : s akn ( string_data ( vec_at [String] aks aki ) )
-                            : b carries ? ( ll_map_has . meta agg_tmpn akn ) > ( ll_map_get . meta agg_tmpn akn ) 0 F
-                            ? | & any_jr any_not_jr & any_jonly_only | carries any_not_jr {
-                                ^ ( __tv_res_unsup fname `an aggregate owed a hand-on at a panicking call, held by a registration of one value it carries` )
-                            } {}
-                            = aki + aki 1
-                        }
+                        : String ppe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
+                        ? > ( string_len ppe ) 0 { ^ ( __tv_res_unsup fname ( string_data ppe ) ) } {}
                         : ~ i psi -1
                         ? & . pc has_callee ( string_starts_with . pc callee `@` ) {
                             : String pcn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
@@ -3964,7 +4018,7 @@ $ `tv_core.nu`
                                             : String vl ( string_from `%v = ` )
                                             ( string_push_str vl ( string_data ( vec_at [String] . pinfo def_rhs di ) ) )
                                             : LlLoad vld ( ll_parse_load ( string_data vl ) )
-                                            ? & == . vld status 1 == ( tv_ptr_root pinfo ( string_data . vld ptr ) ) 1 { = is_view T } {}
+                                            ? & == . vld status 1 ( tv_view_root pinfo . f ptypes ( string_data . vld ptr ) ) { = is_view T } {}
                                         } {}
                                     } {}
                                     ( vec_set [b] pend_view si is_view )
@@ -4106,6 +4160,20 @@ $ `tv_core.nu`
                             } {}
                         } {}
                     } {}
+                    // (AGORA-1106) the by-value wrapper's destructor may panic
+                    // too: a panic point after the release, as for `__dropif_T`
+                    // (review of github#2534)
+                    ? & & journal != on 0 ( __tv_dropif_can_panic ctx ls ) {
+                        : String vpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
+                        ? > ( string_len vpe ) 0 { ^ ( __tv_res_unsup fname ( string_data vpe ) ) } {}
+                        : TvOp vpp @ TvOp { OP_PANICPT 0 0 }
+                        ( vec_push [TvOp] ops vpp )
+                        ? ! ( tv_step_abs abs vpp ) {
+                            : String vpw ( string_from `panic journal invariant violated at a destructor that may panic, in ` )
+                            ( string_push_str vpw ( string_data ( string_trim ( string_from ls ) ) ) )
+                            ^ ( __tv_res_mis_at fname ( string_data vpw ) cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                        } {}
+                    } {}
                     = handled T
                 } {}
             } {}
@@ -4188,7 +4256,13 @@ $ `tv_core.nu`
                         // (review of github#2534: a drop-if call was never a
                         // panic point, and an owner no journal entry covered
                         // leaked past a panicking destructor unseen)
-                        ? & journal ( __tv_dropif_can_panic ctx ls ) {
+                        // (not where the flag is known false: no destructor runs;
+                        // and the same checks as at a panicking call first,
+                        // deferred clears landed and aggregates covered whole,
+                        // review of github#2534)
+                        ? & & journal != ( __tv_bool_of meta fv ) 0 ( __tv_dropif_can_panic ctx ls ) {
+                            : String dpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
+                            ? > ( string_len dpe ) 0 { ^ ( __tv_res_unsup fname ( string_data dpe ) ) } {}
                             : TvOp dpp @ TvOp { OP_PANICPT 0 0 }
                             ( vec_push [TvOp] ops dpp )
                             ? ! ( tv_step_abs abs dpp ) {

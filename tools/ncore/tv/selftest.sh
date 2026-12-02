@@ -1042,6 +1042,15 @@ cmbad() {  # cmbad <name> <awk program on the closure's lines>
 cmbad a_view_of_the_environment_released_by_the_closure 'if ($0 ~ /call void @__dropif_BTree__String__Res\(i1 %r[0-9]+, ptr %r[0-9]+\)/) sub(/i1 %r[0-9]+/, "i1 true"); print'
 cmbad a_fresh_value_registered_and_turned_off_at_once 'if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  " w[1] " = call %BTree__String__Res @__nurl_fn.btree_new__String__Res()"; next } print'
 cmbad a_field_of_a_local_registered_and_turned_off_at_once 'if ($0 ~ /^entry:$/) { print; print "  %lx = alloca %BTree__String__Res"; next } if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; sub(/%BTree__String__Res\* %r[0-9]+$/, "%BTree__String__Res* %lx") } print'
+# (the environment reached through a by-value parameter, `extractvalue`:
+# an owned parameter's storage is the frame's, no view; caught, review of
+# github#2534)
+awk -v F="$CMF" 'index($0, "define void @" F "(i8* %__env) {") == 1 { print "define void @" F "({ i8* } %__envs) {"; m = 1; next } { print; if (m && $0 == "entry:") { print "  %__env = extractvalue { i8* } %__envs, 0"; m = 0 } }' "$TMP/cm.ll" > "$TMP/cm_byval.ll"
+cmp -s "$TMP/cm.ll" "$TMP/cm_byval.ll" && { echo "FAIL: cm's by-value edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/cm_byval.ll" "${CMJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_view_of_a_by_value_parameter_s_field caught" ;;
+  *) echo "FAIL: a_view_of_a_by_value_parameter_s_field not caught"; fail=1 ;;
+esac
 # (the view stored back into its slot, its flag set true, and the path
 # ending there, no release to fail on: caught, review of github#2534)
 awk -v F="$CMF" 'index($0, "define void @" F "(") == 1 {m=1} { if (m && cut && $0 !~ /^}/) next; print; if (m && !d && $0 ~ /^  store i1 0, i1\* %r[0-9]+$/) { d = 1; split($0, w, " "); fl = w[5]; print "  %vb = load %BTree__String__Res, %BTree__String__Res* " SL; print "  store %BTree__String__Res %vb, %BTree__String__Res* " SL; print "  store i1 1, i1* " fl; print "  unreachable"; cut = 1 } if (m && $0 ~ /^  store %BTree__String__Res %r[0-9]+, %BTree__String__Res\* %r[0-9]+$/ && SL == "") { SL = $NF } } m && /^}/ { m = 0; cut = 0 }' "$TMP/cm.ll" > "$TMP/cm_storeback.ll"
