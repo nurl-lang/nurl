@@ -182,7 +182,8 @@ echo "== 1c. a result lent back (AGORA-1105)"
 # its twin, the result read after its source went to a sink, refused.
 for f in packages/nurl-cert/tests/string_lent_back_by_a_forwarder.nu \
          packages/nurl-cert/tests/string_lent_back_by_a_forwarder_read_after_its_source_moved_refused.nu; do
-    line="$(one "$f")"
+    # (bundles of their own: part 3h counts the certify corpus's in progs/)
+    line="$(TMP="$TMP/lent" one "$f")"
     case "$line" in ok*) ok "${line#ok }" ;; *) bad "${line#FAIL }" ;; esac
 done
 
