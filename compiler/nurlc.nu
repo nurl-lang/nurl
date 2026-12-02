@@ -15671,8 +15671,10 @@ unsafe @ eng_byte s w i k → i {
             : b ord & & != 0 g_eng_rawwalk != jt ET_NONE ( et_flag jt ETF_ORDERS )
             : b pay & & & | >= j keep == 0 g_eng_rawwalk != jt ET_NONE == ( ep_at p j ) EE_STAR & == ( et_kind jt ) EK_NAMED ( et_flag jt ETF_SHARED )
             ? | ord pay {
-                = keep ( ep_len p )
-                = j keep
+                // (no deeper than PATH_MAX, as every place: a path through a
+                // recursive type grows by its cycle at each call it passes)
+                = keep ? > ( ep_len p ) PATH_MAX PATH_MAX ( ep_len p )
+                = j ( ep_len p )
             } { = j + j 1 }
         }
     } {}
