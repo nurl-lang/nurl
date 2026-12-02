@@ -1,6 +1,7 @@
 module
 
 public import D.Sim
+public import A2.Soundness
 
 @[expose] public section
 
@@ -129,9 +130,6 @@ def SL.vars : SL → List Var
   | .letVar x y s => x :: y :: s.vars
   | .scope x s => x :: s.vars
 
-/-- No dead block of a destructor type is waiting: A2's `reap` step, which
-    runs such a block's destructor (outside the fragment), cannot fire. -/
-def NoDead (m : Mem) : Prop := ∀ k bl, m.blk k = some bl → bl.kind ≠ .dead
 
 theorem SL.stmt_skip {s : SL} (h : s.stmt = .skip) : s = .skip := by
   cases s <;> simp [SL.stmt] at h ⊢
@@ -146,21 +144,21 @@ theorem runOpsC_one (o : D.Op) (fr : D.Fr) (live : List Nat) :
 theorem step_low {P : Prog} {S : List Var} :
     ∀ (s : SL) {m m' : Mem} {s' : Stmt} {fr : D.Fr} {live : List Nat}
       {ownMap : Nat → List Nat},
-      Step P m s.stmt (.ok m' s') → (∀ x ∈ s.vars, x ∈ S) → NoDead m →
+      Step P m s.stmt (.ok m' s') → (∀ x ∈ s.vars, x ∈ S) → ¬ Orphan m →
       FrameRel S m fr live ownMap →
       ∃ s2 : SL, s2.stmt = s' ∧ (∀ x ∈ s2.vars, x ∈ S) ∧
         ∃ ops fr' live' ownMap', s.low = ops ++ s2.low ∧
           runOpsC ops fr live = some (fr', live') ∧ FrameRel S m' fr' live' ownMap'
   | .skip, _, _, _, _, _, _, h, _, hnd, _ => by
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
   | .seq a b, m, m', s', fr, live, ownMap, h, hS, hnd, hr => by
     have hSa : ∀ x ∈ a.vars, x ∈ S := fun x hx => hS x (by simp [SL.vars, hx])
     have hSb : ∀ x ∈ b.vars, x ∈ S := fun x hx => hS x (by simp [SL.vars, hx])
     simp only [SL.stmt] at h
     generalize hA : a.stmt = A at h
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | seqSkip =>
       obtain rfl := SL.stmt_skip hA
       exact ⟨b, rfl, hSb, [], fr, live, ownMap, by simp [SL.low], rfl, hr⟩
@@ -175,7 +173,7 @@ theorem step_low {P : Prog} {S : List Var} :
   | .letNew x t body, m, m', s', fr, live, ownMap, h, hS, hnd, hr => by
     have hx : x ∈ S := hS x (by simp [SL.vars])
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | letv hnone hev =>
       cases hev
       obtain ⟨fr', live', hst, hr'⟩ := tie_letv_new hr hx hnone t
@@ -184,7 +182,7 @@ theorem step_low {P : Prog} {S : List Var} :
   | .letExpr x e body, m, m', s', fr, live, ownMap, h, hS, hnd, hr => by
     have hx : x ∈ S := hS x (by simp [SL.vars])
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | letv hnone hev =>
       cases hev
       obtain ⟨fr', live', hst, hr'⟩ := tie_letv_unowned hr hx hnone _
@@ -199,7 +197,7 @@ theorem step_low {P : Prog} {S : List Var} :
       · exact Or.inl h
       · exact Or.inr (Or.inr h))
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | letv hnone hev =>
       cases hev with
       | moveOwn hyv =>
@@ -218,7 +216,7 @@ theorem step_low {P : Prog} {S : List Var} :
     simp only [SL.stmt] at h
     generalize hB : body.stmt = B at h
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | scopeSkip hst hd =>
       obtain rfl := SL.stmt_skip hB
       obtain ⟨fr', live', hrun, hr', _⟩ := tie_dropSlot hr hx hst hd
@@ -236,9 +234,10 @@ theorem step_low {P : Prog} {S : List Var} :
     themselves, without the sweep each step of `Steps` ends with) runs its
     whole lowering, from a related frame into a related frame. `I` is an
     invariant of the run the caller provides, kept by each step, that says no
-    dead destructor block waits (A2's `reap` step, outside the fragment). -/
+    orphan waits (A2's `reap` step, which runs a destructor, outside the
+    fragment). -/
 theorem steps0_low {P : Prog} {S : List Var} (I : Mem → SL → Prop)
-    (hI : ∀ m s, I m s → NoDead m)
+    (hI : ∀ m s, I m s → ¬ Orphan m)
     (hpres : ∀ m s m' (s2 : SL), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m' s2) :
     ∀ {m m' : Mem} {t : Stmt}, Steps0 P m t (.ok m' .skip) →
       ∀ (s : SL), s.stmt = t → I m s → (∀ x ∈ s.vars, x ∈ S) →
@@ -269,40 +268,40 @@ theorem steps0_low {P : Prog} {S : List Var} (I : Mem → SL → Prop)
 /-- No block at all: an `Arc`, a lock or a destructor value's block. -/
 def NoBlk (m : Mem) : Prop := ∀ k, m.blk k = none
 
-theorem NoBlk.noDead {m : Mem} (h : NoBlk m) : NoDead m := fun k bl hk => by
+theorem NoBlk.noOrphan {m : Mem} (h : NoBlk m) : ¬ Orphan m := fun ⟨k, _, _, _, _, hk⟩ => by
   rw [h k] at hk; cases hk
 
 /-- A step of the fragment leaves the blocks as they are. -/
 theorem step_blk {P : Prog} :
-    ∀ (s : SL) {m m' : Mem} {t : Stmt}, Step P m s.stmt (.ok m' t) → NoDead m →
+    ∀ (s : SL) {m m' : Mem} {t : Stmt}, Step P m s.stmt (.ok m' t) → ¬ Orphan m →
       m'.blk = m.blk
   | .skip, _, _, _, h, hnd => by
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
   | .seq a b, m, m', t, h, hnd => by
     simp only [SL.stmt] at h
     generalize hA : a.stmt = A at h
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | seqSkip => rfl
     | seqL ha' => subst hA; exact step_blk a ha' hnd
   | .letNew _ _ _, m, m', t, h, hnd => by
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | letv _ hev => cases hev; rfl
   | .letExpr _ _ _, m, m', t, h, hnd => by
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | letv _ hev => cases hev; rfl
   | .letVar _ _ _, m, m', t, h, hnd => by
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | letv _ hev => cases hev <;> rfl
   | .scope x body, m, m', t, h, hnd => by
     simp only [SL.stmt] at h
     generalize hB : body.stmt = B at h
     cases h with
-    | reap _ hb _ => exact absurd rfl (hnd _ _ hb)
+    | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hnd
     | scopeSkip _ _ => rfl
     | scopeIn hb => subst hB; exact step_blk body hb hnd
 
@@ -314,19 +313,18 @@ theorem steps0_low_noBlk {P : Prog} {S : List Var} {m m' : Mem} (s : SL)
     (hr : FrameRel S m fr live ownMap) :
     ∃ fr' live' ownMap', runOpsC s.low fr live = some (fr', live') ∧
       FrameRel S m' fr' live' ownMap' :=
-  steps0_low (fun m _ => NoBlk m) (fun _ _ h => h.noDead)
-    (fun _ s _ _ hI hst k => by rw [step_blk s hst hI.noDead]; exact hI k) h s rfl hnb hS hr
+  steps0_low (fun m _ => NoBlk m) (fun _ _ h => h.noOrphan)
+    (fun _ s _ _ hI hst k => by rw [step_blk s hst hI.noOrphan]; exact hI k) h s rfl hnb hS hr
 
 /-- **With the sweep**: a whole run of `A2.Steps` (each step ends with the
     marking sweep and the settling of orphans) of a straight-line body runs its
     whole lowering between related frames. The invariant `I` the caller
-    provides says no dead destructor block waits; after each step the sweep
+    provides says no orphan waits; after each step the sweep
     keeps the relation (on a store in order, `frameRel_sweepD`; on one with no
     block, the sweep changes nothing, `sweepD_of_noBlk`), and the swept store
-    keeps `I`. With no dead destructor block there is no orphan and settling
-    changes nothing (`settle_of_noOrphan`). -/
+    keeps `I`, so settling changes nothing (`settle_of_noOrphan`). -/
 theorem steps_low {P : Prog} {S : List Var} (I : Mem → SL → Prop)
-    (hI : ∀ m s, I m s → NoDead m)
+    (hI : ∀ m s, I m s → ¬ Orphan m)
     (hpres : ∀ m s m' (s2 : SL), I m s → Step P m s.stmt (.ok m' s2.stmt) →
       (∀ {fr live ownMap}, FrameRel S m' fr live ownMap → FrameRel S m'.sweepD fr live ownMap) ∧
       I m'.sweepD s2) :
@@ -350,7 +348,7 @@ theorem steps_low {P : Prog} {S : List Var} (I : Mem → SL → Prop)
     obtain ⟨s2, rfl, hS2, ops, fr1, live1, ow1, hlow, hrun, hr1⟩ :=
       step_low s hst hS (hI _ _ hIs) hr
     obtain ⟨hsw, hI2⟩ := hpres _ _ _ _ hIs hst
-    have hno : ¬ Orphan _ := fun ⟨k, n, f, u, p, hk⟩ => hI _ _ hI2 k _ hk rfl
+    have hno : ¬ Orphan _ := hI _ _ hI2
     obtain ⟨rfl, rfl⟩ := settle_of_noOrphan hset hno
     obtain ⟨fr', live', ow', hrun2, hr'⟩ := ih hR s2 rfl hI2 hS2 (hsw hr1)
     refine ⟨fr', live', ow', ?_, hr'⟩
@@ -360,7 +358,7 @@ theorem steps_low {P : Prog} {S : List Var} (I : Mem → SL → Prop)
 
 /-- `steps_low` where every store after a step is in order (`HeapOK`). -/
 theorem steps_low_heap {P : Prog} {S : List Var} (I : Mem → SL → Prop)
-    (hI : ∀ m s, I m s → NoDead m)
+    (hI : ∀ m s, I m s → ¬ Orphan m)
     (hpres : ∀ m s m' (s2 : SL), I m s → Step P m s.stmt (.ok m' s2.stmt) →
       HeapOK m' ∧ I m'.sweepD s2)
     {m m' : Mem} (s : SL) (h : Steps P m s.stmt (.ok m' .skip)) (hIs : I m s)
@@ -402,11 +400,64 @@ theorem steps_low_noBlk {P : Prog} {S : List Var} {m m' : Mem} (s : SL)
     (hr : FrameRel S m fr live ownMap) :
     ∃ fr' live' ownMap', runOpsC s.low fr live = some (fr', live') ∧
       FrameRel S m' fr' live' ownMap' := by
-  refine steps_low (fun m _ => NoBlk m) (fun _ _ h => h.noDead) ?_ h s rfl hnb hS hr
+  refine steps_low (fun m _ => NoBlk m) (fun _ _ h => h.noOrphan) ?_ h s rfl hnb hS hr
   intro m s m' s2 hI hst
-  have hnb' : NoBlk m' := fun k => by rw [step_blk s hst hI.noDead]; exact hI k
+  have hnb' : NoBlk m' := fun k => by rw [step_blk s hst hI.noOrphan]; exact hI k
   rw [sweepD_of_noBlk hnb']
   exact ⟨fun hr => hr, hnb'⟩
+
+/-! ## A well-typed body -/
+
+/-- An `A2.Steps` run whose settling reaps nothing: no step leaves an orphan
+    for the sweep, so no destructor runs (a destructor's run is a call, step
+    2c-iii). -/
+inductive StepsNR (P : Prog) : Mem → Stmt → Mem → Stmt → Prop
+  | refl {m : Mem} {s : Stmt} : StepsNR P m s m s
+  | step {m m' m'' : Mem} {s s' s'' : Stmt} :
+      Step P m s (.ok m' s') → ¬ Orphan m'.sweepD → StepsNR P m'.sweepD s' m'' s'' →
+      StepsNR P m s m'' s''
+
+theorem StepsNR.steps {P : Prog} {m m' : Mem} {s s' : Stmt} (h : StepsNR P m s m' s') :
+    Steps P m s (.ok m' s') := by
+  induction h with
+  | refl => exact .refl
+  | step hst hno _ ih => exact .step hst (.done hno) ih
+
+/-- **A well-typed straight-line body**: a run that reaps nothing, from a
+    configuration A2's invariant holds of (`A2.Inv`, as every run from the
+    empty store keeps, `A2.reach_ok`), runs its whole lowering between related
+    frames. The stores the sweep sees are in order because A2's preservation
+    says so (`A2.preservation`, `Inv.heap`); nothing else is asked. -/
+theorem stepsNR_low_typed {P : Prog} {S : List Var} (hP : ProgOK P) (hPc : ProgCodes P) :
+    ∀ {m m' : Mem} {t t' : Stmt}, StepsNR P m t m' t' → t' = .skip →
+    ∀ (s : SL) {ξ : Exits} {Γ : Ctx} {F : List Var} {Δ : Ctx}, s.stmt = t →
+      StmtT P ξ Γ F t Δ → MemCodes P m → t.codesOK P → A2.Inv m Γ F t → A2.Closed Γ t →
+      A2.HZ m Γ t →
+      ¬ Orphan m → (∀ x ∈ s.vars, x ∈ S) →
+      ∀ {fr : D.Fr} {live : List Nat} {ownMap : Nat → List Nat},
+      FrameRel S m fr live ownMap →
+      ∃ fr' live' ownMap', runOpsC s.low fr live = some (fr', live') ∧
+        FrameRel S m' fr' live' ownMap' := by
+  intro m m' t t' h
+  induction h with
+  | refl =>
+    intro ht' s _ _ _ _ hs _ _ _ _ _ _ _ _ fr live ownMap hr
+    subst ht'
+    obtain rfl := SL.stmt_skip hs
+    exact ⟨fr, live, ownMap, rfl, hr⟩
+  | step hst hno' _ ih =>
+    intro ht' s ξ Γ F Δ hs ht hcd hsc hi hc hz hno hS fr live ownMap hr
+    subst hs
+    obtain ⟨s2, rfl, hS2, ops, fr1, live1, ow1, hlow, hrun, hr1⟩ :=
+      step_low s hst hS hno hr
+    obtain ⟨_, _, hi1, _, _⟩ := A2.preservation hP ht hcd hi hst hz
+    obtain ⟨Γ'', ht'', hi'', hc'', hcd'', hsc'', hz''⟩ :=
+      A2.reach_ok hP hPc ht hcd hsc hi hc hz (.step hst (.done hno') .refl)
+    obtain ⟨fr', live', ow', hrun2, hr'⟩ :=
+      ih ht' s2 rfl ht'' hcd'' hsc'' hi'' hc'' hz'' hno' hS2 (frameRel_sweepD hr1 hi1.heap)
+    refine ⟨fr', live', ow', ?_, hr'⟩
+    rw [hlow, runOpsC_append, hrun]
+    exact hrun2
 
 /-- A witness that the theorems are not vacuous: A2 runs `: 0 vec_new` to its
     end (the binding, then the scope's release) from the empty store, without
@@ -429,8 +480,7 @@ theorem straight_witness (P : Prog) (t : Ty) :
   let m2 : Mem := { m1 with alloc := A2.upd (A2.upd m1.alloc 0 false) 1 false }.remove 0
   have hnb1 : NoBlk m1 := fun _ => rfl
   have hnb2 : NoBlk m2 := fun _ => rfl
-  have hno : ∀ {m : Mem}, NoBlk m → ¬ Orphan m := fun hnb ⟨k, _, _, _, _, hk⟩ => by
-    rw [hnb k] at hk; cases hk
+  have hno : ∀ {m : Mem}, NoBlk m → ¬ Orphan m := fun hnb => hnb.noOrphan
   have hfree : A2.Frees m1.alloc (.node t 0 1 [])
       (A2.upd (A2.upd m1.alloc 0 false) 1 false) :=
     .node (by simp [m1, m0, Mem.set, A2.upd]) (by simp [m1, m0, Mem.set, A2.upd]) .nil

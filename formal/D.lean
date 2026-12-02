@@ -80,11 +80,14 @@ public import D.Straight
   the sweep (`A2.Steps0`, `D.Tie.steps0_low`) and with it (`A2.Steps`, `D.Tie.steps_low`:
   after each step the marking sweep keeps the relation, on a store in order, `A2.HeapOK`,
   `D.Tie.steps_low_heap`, or on one with no block, where it changes nothing,
-  `D.Tie.sweepD_of_noBlk`). Both ask only that no dead destructor block waits (A2's
-  `reap`). From a store with no block (an `Arc`, a lock or a destructor value's) nothing is
+  `D.Tie.sweepD_of_noBlk`). Both ask only that no orphan waits (A2's `reap`, which runs a
+  destructor). For a well-typed body (A2's invariant, `A2.Inv`, as every run from the empty
+  store keeps), a run that reaps nothing (`D.Tie.StepsNR`) runs its whole lowering with
+  nothing else asked: the stores the sweep sees are in order by A2's own preservation
+  (`D.Tie.stepsNR_low_typed`). From a store with no block (an `Arc`, a lock or a destructor value's) nothing is
   left to the caller (`D.Tie.steps0_low_noBlk`, `D.Tie.steps_low_noBlk`): every step keeps
   the blocks as they are (`D.Tie.step_blk`). `D.Tie.straight_witness` runs `: 0 vec_new`
   from the empty store, with and without the sweep: its lowering `[new 0, drop 0, off 0]`
   ends with no block live. Not yet covered: control flow and calls (steps 2c-ii, 2c-iii),
-  stores with blocks (from A2's invariant, `HeapOK` and no orphan on a well-typed run), and
-  the extractor's witness that a graph is this lowering (2c-iv). -/
+  among them a destructor's run when settling reaps an orphan, and the extractor's
+  witness that a graph is this lowering (2c-iv). -/

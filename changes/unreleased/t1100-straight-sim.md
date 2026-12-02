@@ -6,13 +6,14 @@
   - A whole run that ends therefore runs the whole lowering:
     - without the sweep (`A2.Steps0`, `D.Tie.steps0_low`);
     - with it (`A2.Steps`, `D.Tie.steps_low`), after which the marking sweep keeps the relation, on a store in order (`A2.HeapOK`, `D.Tie.steps_low_heap`) or on one with no block, where it changes nothing (`D.Tie.sweepD_of_noBlk`).
-  - Both ask only that no dead destructor block waits, so that A2's `reap` step cannot fire.
+  - Both ask only that no orphan waits, so that A2's `reap` step, which runs a destructor, cannot fire.
+  - **A well-typed body needs nothing else** (`D.Tie.stepsNR_low_typed`). A run that reaps nothing (`D.Tie.StepsNR`, a `Steps` run, `StepsNR.steps`) runs its whole lowering, from a configuration A2's invariant holds of (`A2.Inv`, which every run from the empty store keeps). The stores the sweep sees are in order by A2's own preservation (`A2.preservation`, `Inv.heap`).
   - From a store with no block (no `Arc`, lock or destructor value), nothing is left to the caller (`D.Tie.steps0_low_noBlk`, `D.Tie.steps_low_noBlk`). Every step keeps the blocks as they are (`D.Tie.step_blk`).
   - `D.Tie.straight_witness` runs `: 0 vec_new` from the empty store, with and without the sweep. Its lowering `[new 0, drop 0, off 0]` runs and leaves no block live.
   - No axiom beyond Lean's standard three, and no `sorry`.
   - Not yet covered:
     - control flow and calls (steps 2c-ii and 2c-iii);
-    - stores with blocks, which need `HeapOK` and no orphan from A2's invariant on a well-typed run;
+    - a run whose settling reaps an orphan: the destructor it runs is a call;
     - the extractor's witness that a bundle's graph is this lowering (2c-iv).
 
-  Bundles are unchanged: Drops.lean does not import the new module. `lake build` gains one module, which Lean checks in 1.9 s at a 440 MB peak.
+  Bundles are unchanged: Drops.lean does not import the new module. `lake build` gains one module, which Lean checks in 2.1 s at a 468 MB peak.
