@@ -5,4 +5,6 @@
   - **The cover stays on `c`.** The caller keeps each slot's cover on `c` itself, from the call's start (`callStart_cov`) step by step (`step_covE`), whatever `k` names.
   - **The frame follows at the end.** Once `c` is `skip` the cover is `KO`, and the frame follows (`frame_of_ko`; `call_frame` now uses it).
   - **With the extractor's registers.** The extractor hands a `sink` argument over through a register (`tie_reg_sink`), so the caller's simulation runs on `FrameRelR`. A call's end keeps it too (`frameRelR_reown`, `frameRelR_new_owner`, `frameR_of_ko`): only the store changes, and then `new x` runs on a variable, which commutes with wiping the registers (`scrub_new`).
+  - **One invariant for every caller slot** (`MidCall`). The caller's simulation carries it from the call's start (`midCall_start`), over each step (`midCall_step`) and the sweep after it (`midCall_sweepD`), to the call's end (`midCall_end`).
+  - **The call's first step with registers** (`letcall_frameR`, `bindParams_frameR`, `sinkOpsR`). Each `sink` argument is handed over through its register as the extractor emits it, `read a; copy r a; off a; sink r; off r`, and this takes the caller's `FrameRelR` to the call's start.
   - No NURL program, nurlc, nurl-cert or runtime code changes.
