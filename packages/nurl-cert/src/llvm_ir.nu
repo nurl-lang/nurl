@@ -941,6 +941,9 @@ $ `util.nu`
     ( HashMap String i ) owning_names
     ( HashMap String i ) owning_types
     b has_recover
+    // named types (`%Name = type { … }`): name -> index into type_body
+    ( HashMap String i ) type_idx
+    ( Vec String ) type_body
 }
 
 // Parse `define ... @name(params)`: returns function name or empty, setting
@@ -1256,7 +1259,7 @@ $ `util.nu`
         } {}
         = fi + fi 1
     }
-    ^ @ LlMod { fns consts owning_names owning_types has_recover }
+    ^ @ LlMod { fns consts owning_names owning_types has_recover named_idx named_vals }
 }
 
 // Does LLVM type `ty` own (named type in owning_names, or type in owning_types)?

@@ -1098,9 +1098,9 @@ esac
 # 2o. (AGORA-1109) a clone that cannot panic: `nurl_vec_clone` with no
 # element cloner allocates and copies, and an allocation that fails aborts
 # the process. `rw_get`'s guard, owned across the clone, needs no journal
-# entry there: no mismatch. (The function stays unsupported for the clone's
-# result, which no summary calls fresh.) The clone given an element cloner,
-# which may panic: caught
+# entry there: no mismatch (and the function validates: the clone helper's
+# result is proved fresh, 2p). The clone given an element cloner, which may
+# panic: caught
 "$NURLC" "$D/value_cloned_under_a_read_guard.nu" > "$TMP/rw.ll" || exit 1
 "$NURLC" --emit-core "$D/value_cloned_under_a_read_guard.nu" > "$TMP/rw.core" || exit 1
 RWJ=(--sums "$TMP/rw.core" --journal --core "$TMP/rw.core" --nurlc "$NURLC" --fn __nurl_fn.rw_get__Vec__u8)
@@ -1114,6 +1114,25 @@ case "$("$NURL_CERT" tv "$TMP/rw_cloner.ll" "${RWJ[@]}" | tail -1)" in
   *"mismatch "[1-9]*) echo "ok: a_guard_owned_across_a_clone_with_an_element_cloner caught" ;;
   *) echo "FAIL: a_guard_owned_across_a_clone_with_an_element_cloner not caught"; fail=1 ;;
 esac
+# 2p. (AGORA-1110) a clone helper's result is fresh when its body proves it:
+# each owning field of the value replaced, once, by a fresh clone, every
+# other field scalars only. `dup` returns such a clone: validated. The
+# helper made to keep a field shared, a field cloned through a function
+# whose result is not known fresh, or the value returned as it came (the
+# identity): no fresh value, refused
+"$NURLC" "$D/struct_of_owners_cloned_and_returned.nu" > "$TMP/cl.ll" || exit 1
+"$NURLC" --emit-core "$D/struct_of_owners_cloned_and_returned.nu" > "$TMP/cl.core" || exit 1
+vok __nurl_fn.dup "$TMP/cl.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup || { echo "FAIL: a struct of owners cloned and returned does not validate"; fail=1; }
+clbad() {  # clbad <name> <awk program on __nurl_clone_Pair2's lines>
+  awk '/^define linkonce_odr %Pair2 @__nurl_clone_Pair2\(/{m=1} { if (m) { '"$2"' } else print } m && /^}/ { m = 0 }' "$TMP/cl.ll" > "$TMP/cl_$1.ll"
+  cmp -s "$TMP/cl.ll" "$TMP/cl_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  if "$NURL_CERT" tv "$TMP/cl_$1.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+    echo "ok: $1 refused"
+  else echo "FAIL: $1 not refused"; fail=1; fi
+}
+clbad a_clone_that_keeps_an_owning_field_shared 'if ($0 ~ /%d[345] = /) next; if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %d2"; next } print'
+clbad a_clone_of_a_field_through_a_function_not_known_fresh 'if ($0 ~ /%d4 = call %String @__nurl_clone_String/) sub(/@__nurl_clone_String/, "@nurl_string_alias"); print'
+clbad an_identity_clone 'if ($0 ~ /^  ret %Pair2 /) { print "  ret %Pair2 %v"; next } print'
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`
