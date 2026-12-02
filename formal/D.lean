@@ -83,9 +83,9 @@ public import D.Straight
   `D.Tie.sweepD_of_noBlk`). Both ask only that no orphan waits (A2's `reap`, which runs a
   destructor). For a well-typed body (A2's invariant, `A2.Inv`, as every run from the empty
   store keeps), a run that reaps nothing (`D.Tie.StepsNR`) runs its whole lowering with
-  nothing else asked: the stores the sweep sees are in order by A2's own preservation
-  (`D.Tie.stepsNR_low_typed`). From a store with no block (an `Arc`, a lock or a destructor value's) nothing is
-  left to the caller (`D.Tie.steps0_low_noBlk`, `D.Tie.steps_low_noBlk`): every step keeps
+  no other run invariant asked: the stores the sweep sees are in order by A2's own preservation
+  (`D.Tie.stepsNR_low_typed`). From a store with no block (an `Arc`, a lock or a destructor value's) no run invariant
+  is left to the caller (`D.Tie.steps0_low_noBlk`, `D.Tie.steps_low_noBlk`): every step keeps
   the blocks as they are (`D.Tie.step_blk`). `D.Tie.straight_witness` runs `: 0 vec_new`
   from the empty store, with and without the sweep: its lowering `[new 0, drop 0, off 0]`
   ends with no block live. Not yet covered: control flow and calls (steps 2c-ii, 2c-iii),

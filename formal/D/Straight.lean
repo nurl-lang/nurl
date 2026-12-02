@@ -306,7 +306,7 @@ theorem step_blk {P : Prog} :
     | scopeIn hb => subst hB; exact step_blk body hb hnd
 
 /-- `steps0_low` from a store with no block: every step keeps it so
-    (`step_blk`), so nothing is left to the caller. -/
+    (`step_blk`), so no run invariant is left to the caller. -/
 theorem steps0_low_noBlk {P : Prog} {S : List Var} {m m' : Mem} (s : SL)
     (h : Steps0 P m s.stmt (.ok m' .skip)) (hnb : NoBlk m)
     (hS : ∀ x ∈ s.vars, x ∈ S) {fr : D.Fr} {live : List Nat} {ownMap : Nat → List Nat}
@@ -391,8 +391,8 @@ theorem sweepD_of_noBlk {m : Mem} (h : NoBlk m) : m.sweepD = m := by
   rw [hb, ha]
 
 /-- **A straight-line body, from a store with no block, with the sweep**: its
-    whole lowering runs between related frames, with no condition left to the
-    caller. Every step keeps the blocks as they are (`step_blk`), so there is
+    whole lowering runs between related frames, with no run invariant left to
+    the caller. Every step keeps the blocks as they are (`step_blk`), so there is
     never a block, the sweep changes nothing and no orphan waits. -/
 theorem steps_low_noBlk {P : Prog} {S : List Var} {m m' : Mem} (s : SL)
     (h : Steps P m s.stmt (.ok m' .skip)) (hnb : NoBlk m)
@@ -427,7 +427,7 @@ theorem StepsNR.steps {P : Prog} {m m' : Mem} {s s' : Stmt} (h : StepsNR P m s m
     configuration A2's invariant holds of (`A2.Inv`, as every run from the
     empty store keeps, `A2.reach_ok`), runs its whole lowering between related
     frames. The stores the sweep sees are in order because A2's preservation
-    says so (`A2.preservation`, `Inv.heap`); nothing else is asked. -/
+    says so (`A2.preservation`, `Inv.heap`); no other run invariant is asked. -/
 theorem stepsNR_low_typed {P : Prog} {S : List Var} (hP : ProgOK P) (hPc : ProgCodes P) :
     ∀ {m m' : Mem} {t t' : Stmt}, StepsNR P m t m' t' → t' = .skip →
     ∀ (s : SL) {ξ : Exits} {Γ : Ctx} {F : List Var} {Δ : Ctx}, s.stmt = t →
