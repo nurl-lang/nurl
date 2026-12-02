@@ -9020,6 +9020,7 @@ unsafe @ __sx_top_roots s sx → s {
     ? == 0 g_ret_blk_exit { ^ v } {}
     : i ln g_ret_blk_exit
     = g_ret_blk_exit 0
+    ? & & != g_borrowck 0 != g_bck_rec_off 0 > g_bck_depth 0 { = g_bck_depth - g_bck_depth 1 } {}
     ? & != g_borrowck 0 == g_bck_rec_off 0 {
         ? > g_bck_depth 0 { = g_bck_depth - g_bck_depth 1 } {}
         ( bck_record `endblock` `` ln )
@@ -11302,7 +11303,9 @@ unsafe @ __gen_ret i lex i syms i cg → s {
 // After each statement of a block: a release call joins the tail, `^`
 // flushes it, anything else ends it.
 @ lint_free_stmt i tt s callee i line i col → v {
-    ? | | == g_lint 0 == 0 g_lint_fpend != 0 g_bck_rec_off { ^ v } {}
+    // (whether or not the walk records rows: the lint is a shape of the
+    // source, on the walk's block depth, which counts either way)
+    ? | == g_lint 0 == 0 g_lint_fpend { ^ v } {}
     : s cand ( nurl_sym_get g_lint_fpend `cand` )
     ( nurl_sym_def g_lint_fpend `cand` `` )
     : s pk ( nurl_str_cat `p` ( nurl_str_int g_bck_depth ) )
@@ -11314,7 +11317,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
 }
 
 @ lint_free_block_exit → v {
-    ? | | == g_lint 0 == 0 g_lint_fpend != 0 g_bck_rec_off { ^ v } {}
+    ? | == g_lint 0 == 0 g_lint_fpend { ^ v } {}
     ( lint_free_flush g_bck_depth F )
 }
 
@@ -63996,6 +63999,9 @@ unsafe @ bck_record_binding s kind s name i line i cls s lty → v {
 // descends a level; exit ascends then records `endblock`.
 @ bck_block_enter i line → v {
     = g_cg_blk_depth + g_cg_blk_depth 1
+    // (the depth counts whether or not rows are recorded: the
+    // redundant-free lint reads it - mode B's safe bodies, AGORA-1119)
+    ? & != g_borrowck 0 != g_bck_rec_off 0 { = g_bck_depth + g_bck_depth 1 } {}
     ? & != g_borrowck 0 == g_bck_rec_off 0 {
         : s kind ( nurl_sym_get g_bck `pending_kind` )
         ( bck_record `block`
@@ -64016,6 +64022,7 @@ unsafe @ bck_record_binding s kind s name i line i cls s lty → v {
 @ bck_block_exit i line → v {
     ? > g_cg_blk_depth 0 { = g_cg_blk_depth - g_cg_blk_depth 1 } {}
     ( lint_free_block_exit )
+    ? & & != g_borrowck 0 != g_bck_rec_off 0 > g_bck_depth 0 { = g_bck_depth - g_bck_depth 1 } {}
     ? & != g_borrowck 0 == g_bck_rec_off 0 {
         ? > g_bck_depth 0 { = g_bck_depth - g_bck_depth 1 } {}
         // (The `}`'s line: where what the block declared goes.)
