@@ -986,6 +986,7 @@ rsbad() {  # rsbad <name> <awk program on drop__M's lines>
 }
 rsbad drop_glue_that_may_panic_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } print'
 rsbad drop_glue_handing_an_element_dropper_run_while_a_value_is_unjournaled 'if ($0 ~ /call void @nurl_vec_drop\(/) sub(/ptr null/, "ptr @__jdrop_M"); print'
+rsbad an_element_dropper_behind_a_comment_that_reads_null 'if ($0 ~ /call void @nurl_vec_drop\(/) { sub(/ptr null/, "ptr @__jdrop_M"); $0 = $0 " ; , ptr null, " } print'
 # (the helper reaching the glue through the drop-if wrapper, the glue made to
 # panic: the wrapper is no exemption, review of github#2534)
 awk '/^define void @__nurl_fn.drop__M\(/{a=1} /^define linkonce_odr void @__nurl_rawdrop\.[0-9]+\(/{b=1} { if (a && $0 ~ /call void @nurl_vec_drop\(/) { print "  call void @__nurl_fn.__rc_taken_panic__fp4(i64 0)"; next } if (b && $0 ~ /call void @__nurl_fn.drop__M\(/) { print "  call void @__dropif_M(i1 true, ptr %p)"; next } print } /^}/ { a = 0; b = 0 }' "$TMP/rs.ll" > "$TMP/rs_viadropif.ll"
@@ -1041,6 +1042,14 @@ cmbad() {  # cmbad <name> <awk program on the closure's lines>
 cmbad a_view_of_the_environment_released_by_the_closure 'if ($0 ~ /call void @__dropif_BTree__String__Res\(i1 %r[0-9]+, ptr %r[0-9]+\)/) sub(/i1 %r[0-9]+/, "i1 true"); print'
 cmbad a_fresh_value_registered_and_turned_off_at_once 'if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  " w[1] " = call %BTree__String__Res @__nurl_fn.btree_new__String__Res()"; next } print'
 cmbad a_field_of_a_local_registered_and_turned_off_at_once 'if ($0 ~ /^entry:$/) { print; print "  %lx = alloca %BTree__String__Res"; next } if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; sub(/%BTree__String__Res\* %r[0-9]+$/, "%BTree__String__Res* %lx") } print'
+# (the view stored back into its slot, its flag set true, and the path
+# ending there, no release to fail on: caught, review of github#2534)
+awk -v F="$CMF" 'index($0, "define void @" F "(") == 1 {m=1} { if (m && cut && $0 !~ /^}/) next; print; if (m && !d && $0 ~ /^  store i1 0, i1\* %r[0-9]+$/) { d = 1; split($0, w, " "); fl = w[5]; print "  %vb = load %BTree__String__Res, %BTree__String__Res* " SL; print "  store %BTree__String__Res %vb, %BTree__String__Res* " SL; print "  store i1 1, i1* " fl; print "  unreachable"; cut = 1 } if (m && $0 ~ /^  store %BTree__String__Res %r[0-9]+, %BTree__String__Res\* %r[0-9]+$/ && SL == "") { SL = $NF } } m && /^}/ { m = 0; cut = 0 }' "$TMP/cm.ll" > "$TMP/cm_storeback.ll"
+cmp -s "$TMP/cm.ll" "$TMP/cm_storeback.ll" && { echo "FAIL: cm's store-back edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/cm_storeback.ll" "${CMJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_view_stored_back_and_given_a_drop_flag caught" ;;
+  *) echo "FAIL: a_view_stored_back_and_given_a_drop_flag not caught"; fail=1 ;;
+esac
 # (the view's flag set true again: refused, review of github#2534)
 awk -v F="$CMF" 'index($0, "define void @" F "(") == 1 {m=1} { print; if (m && !d && $0 ~ /^  store i1 0, i1\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  store i1 1, i1* " w[5] } } m && /^}/ { m = 0 }' "$TMP/cm.ll" > "$TMP/cm_rearm.ll"
 cmp -s "$TMP/cm.ll" "$TMP/cm_rearm.ll" && { echo "FAIL: cm's re-arm edit did not apply"; fail=1; }

@@ -1893,8 +1893,8 @@ $ `tv_core.nu`
 }
 
 // (AGORA-1106) Do the lines after `k` in `blk`, up to the next that does
-// anything, register `slot` with the panic journal under `flag` and then set
-// `flag` false? Then the flag set true at `k` is never read: no panicking
+// anything, set `flag` false, with at most `slot`'s registration with the
+// panic journal under `flag` before it? Then the flag set true at `k` is never read: no panicking
 // call, load or use comes between, and the slot never owns what it holds.
 @ __tv_flag_true_then_off LlBlock blk i k s slot s flag → b {
     : i nl ( vec_len [String] . blk lines )
@@ -1910,7 +1910,7 @@ $ `tv_core.nu`
         ? & > ( string_len jl ) 0 ! ( string_starts_with jl `;` ) {
             ? & ! pushed ( string_starts_with jl ( string_data jp ) ) { = pushed T } {
                 : LlStore fs ( ll_parse_store ( string_data jl ) )
-                ^ & & & pushed == . fs status 1 ( nc_is . fs ptr flag ) | ( nc_is . fs val `0` ) ( nc_is . fs val `false` )
+                ^ & & == . fs status 1 ( nc_is . fs ptr flag ) | ( nc_is . fs val `0` ) ( nc_is . fs val `false` )
             }
         } {}
         = j + j 1
@@ -3383,7 +3383,26 @@ $ `tv_core.nu`
                                                     ? ! ( tv_step_abs abs cop ) {
                                                         ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
                                                     } {}
-                                                } {}
+                                                } {
+                                                    // (a view stored into the slot, `lent`: its
+                                                    // flag set true would have a drop or the panic
+                                                    // drain release what the slot does not own;
+                                                    // only the true set false again with nothing
+                                                    // between that reads it stands, review of
+                                                    // github#2534)
+                                                    // (the flag on, a drop or the drain may release
+                                                    // the view: the walk takes that release,
+                                                    // `.dropForce`, which fails on a borrowed block,
+                                                    // and the refutation names that run; soft, as
+                                                    // the run goes on)
+                                                    ? ! ( __tv_flag_true_then_off blk k ( string_data ( vec_at [String] slot_names si ) ) ( string_data ( vec_at [String] flag_names si ) ) ) {
+                                                        : TvOp vrop @ TvOp { OP_DROPFORCE si 0 }
+                                                        ( vec_push [TvOp] ops vrop )
+                                                        ? ! ( tv_step_abs abs vrop ) {
+                                                            ( __tv_soft_last abs ops lax_mis `a drop flag set on a slot that holds a view of a value it does not own` )
+                                                        } {}
+                                                    } {}
+                                                }
                                             }
                                         } {
                                             // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)

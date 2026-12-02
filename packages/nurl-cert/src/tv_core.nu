@@ -855,7 +855,15 @@ $ `llvm_ir.nu`
                         // cannot start a panic is dropped, one that may
                         // settles the function; only the undecided wait for
                         // the fixpoint)
-                        : b vd_plain & ( nc_is cn `nurl_vec_drop` ) ( __tv_win_has t e z `, ptr null, ` )
+                        // (the second argument itself: the first ends at the
+                        // first `,` after `(`, with no nested `(` before it, and
+                        // `ptr null` or `i8* null` follows up to the next `,`;
+                        // nothing else on the line counts, review of
+                        // github#2534)
+                        : ~ i c1 + e 1
+                        ~ & & < c1 z != ( slice_byte t c1 ) 44 != ( slice_byte t c1 ) 40 { = c1 + c1 1 }
+                        : b vd_arg & & < c1 z == ( slice_byte t c1 ) 44 | ( ll_at t c1 `, ptr null,` ) ( ll_at t c1 `, i8* null,` )
+                        : b vd_plain & ( nc_is cn `nurl_vec_drop` ) vd_arg
                         : b np_rt & ( ll_at t q `@` ) ( __tv_nopanic_callee_w t q e )
                         ? ! | vd_plain np_rt {
                             ? ( ll_map_has mp ( string_data cn ) ) { = helper_ind T } {
