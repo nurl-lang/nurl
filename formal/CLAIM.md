@@ -2657,15 +2657,21 @@ source's fields) and options of them (`Option`, matched by `isSome`; an
 enum's payload read by a match that lends it, `F.VRhs.getl`/`getr`), and
 texts as the bytes they hold (`List Nat`): a literal, a join
 (`nurl_str_cat`, `cat3`, `cat4`), a copy (`string_from`), a length
-(`nurl_str_len`) and a print of a text a binding holds (`F.VRhs.text`,
-`F.VStmt.outv`; A2's fresh `Vec` of numbers may hold any bytes,
-`A2.NewEls`, and a literal holds its own, `Rhs.slit`, AGORA-1117);
+(`nurl_str_len`), a text lent to a function (a view of the whole of an
+owned text, `F.VRhs.view`, whose bytes are read through the buffer the
+view names, `F.dataOf`) and a print of a text a binding holds
+(`F.VRhs.text`, `F.VStmt.outv`; A2's fresh `Vec` of numbers may hold any
+bytes, `A2.NewEls`, and a literal holds its own, `Rhs.slit`, AGORA-1117);
 `examples/collatz.nu`, `fizzbuzz.nu`, `gcd.nu`, `digits.nu`,
 `recursion.nu`, `points.nu` and `greetings.nu` among the proved programs,
 the others counted by reason (the last full run: 17 programs proved, 131
 not modelled, 0 refused by the kernel; the selftest refused 105 mutants
-of all four kinds). Not yet: a text handed to a function (a
-view, `.view`), a text's bytes compared or searched, a struct that holds
+of all four kinds). The harness also runs each proved model against
+its binary (Lean's `#eval` of `Model.main`, the binary with stdin empty):
+the bytes printed and the exit status must be the same. A difference fails
+the run, as a refused proof does. Not yet: a literal handed straight to a
+function (a static text, `Rhs.slit`: F runs stores with no block), a view
+of part of a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
 `pv_cert`, the verified checker's verdict on `P` (`C.certOK2B`), so M.safe

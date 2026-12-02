@@ -180,7 +180,7 @@ jobs:
           INTERP_CORPUS: tests
         shell: bash
         run: tools/ncore/interp.sh | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: F.model over the certify corpus, with its mutation selftest (AGORA-1022)
+      - name: F.model over the certify corpus, with its mutation selftest and each model run against its binary (AGORA-1022)
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
           FMODEL_TIMEOUT: "120"

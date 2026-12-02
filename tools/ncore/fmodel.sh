@@ -15,6 +15,12 @@
 #  - an operator, a constant, a swapped branch, a dropped loop round -
 #  each must make model_main_eq fail. One that does not is a failure.
 #
+#  Differential, on every proved model: Lean runs Model.main (`#eval` of
+#  `M.go`: what it prints and its result), and the program's binary runs
+#  (stdin empty, 10 s); the bytes on stdout and the exit status (main's
+#  result mod 256, a panic's 134) must be the same. A difference is a
+#  failure: the model (and F with it) says what the binary does not do.
+#
 #  Corpora: tools/ncore/certify/ (default) and examples/ (FMODEL_CORPUS=all).
 #  Prints: proved / not modelled (by reason) / refused by the kernel, and
 #  the time per program. FMODEL_TIMEOUT bounds each check (default 300 s;
@@ -32,11 +38,32 @@ export NURL_STDLIB="$ROOT"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+dif_ok=0; dif_bad=0; dif_none=0
 proved=0; unsup=0; refused=0; mut_ok=0; mut_missed=0; mut_equiv=0; eq_ok=0; eq_no=0
 : > "$TMP/reasons"; : > "$TMP/kinds"
 
 files=(tools/ncore/certify/*.nu)
 [ "${FMODEL_CORPUS:-certify}" = all ] && files+=(examples/*.nu)
+# (FMODEL_FILES: these programs only, space-separated)
+[ -n "${FMODEL_FILES:-}" ] && read -r -a files <<< "$FMODEL_FILES"
+
+differ() {  # NAME SRC LEAN_FILE -> 0 iff the model's output and status are the binary's
+    { cat "$3"
+      echo '#eval show IO Unit from do'
+      echo '  let (r, o) := Prog.Model.«main».go'
+      echo '  IO.println ("fmodel-out" ++ String.join (o.map (fun b => " " ++ toString b)))'
+      echo '  match r with'
+      echo '  | .ok n => IO.println s!"fmodel-rc {n % 256}"'
+      echo '  | .error _ => IO.println "fmodel-rc 134"'; } > "$3.run.lean"
+    ( cd formal && timeout "${FMODEL_TIMEOUT:-300}" lake env lean "$3.run.lean" ) > "$3.run.out" 2>&1 || return 2
+    "$ROOT/nurl.sh" "$2" "$TMP/$1.bin" > /dev/null 2>&1 || return 2
+    timeout 10 "$TMP/$1.bin" < /dev/null > "$TMP/$1.stdout" 2>/dev/null
+    local rc=$?
+    local got want
+    want="fmodel-out$(od -An -tu1 -v "$TMP/$1.stdout" | tr -s ' \n' ' ' | sed 's/ *$//; s/^\([^ ]\)/ \1/')"
+    got="$(grep '^fmodel-out' "$3.run.out")"
+    [ "$got" = "$want" ] && grep -qx "fmodel-rc $rc" "$3.run.out"
+}
 
 check_thm() {  # LEAN_FILE THEOREM -> 0 iff it builds and THEOREM rests on standard axioms
     { cat "$1"; echo "#print axioms $2"; } > "$1.ax.lean"
@@ -77,6 +104,13 @@ for f in "${files[@]}"; do
         proved=$((proved + 1))
         chk_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
         echo "  proved  $b  (generated in $gen_ms ms, checked in $chk_ms ms)"
+        differ "$b" "$f" "$TMP/$b.lean"; dr=$?
+        if [ "$dr" = 0 ]; then dif_ok=$((dif_ok + 1))
+        elif [ "$dr" = 2 ]; then dif_none=$((dif_none + 1)); echo "    differential: no run (the model's #eval or the binary did not build)"
+        else dif_bad=$((dif_bad + 1)); echo "    DIFFERS  $b: the model's output or status is not the binary's"
+            grep '^fmodel-' "$TMP/$b.lean.run.out" | cut -c1-200 | sed 's/^/        model:  /'
+            echo "        binary: rc $(timeout 10 "$TMP/$b.bin" < /dev/null > /dev/null 2>&1; echo $?), $(wc -c < "$TMP/$b.stdout") bytes"
+        fi
         # a mutant is checked within four times the program's own check:
         # one whose loop no longer ends would run the whole fuel
         mut_s=$(( chk_ms * 4 / 1000 + 10 ))
@@ -126,10 +160,11 @@ for f in "${files[@]}"; do
 done
 
 echo "fmodel: $proved proved, $unsup not modelled (by reason below), $refused refused by the kernel"
+echo "differential (the model's run against the binary's: stdout and status): $dif_ok agree, $dif_bad differ, $dif_none not run"
 echo "equations for every argument (functions besides main: a loop by F.loop_agree, a call by the callee's body lemma, recursion by induction on the fuel): $eq_ok proved, $eq_no not proved"
 for kind in operator constant branch loop; do
     grep -qx "$kind" "$TMP/kinds" || { mut_missed=$((mut_missed + 1)); echo "  SELFTEST: no mutant of kind $kind was refused anywhere"; }
 done
 echo "selftest: $mut_ok mutants refused, $mut_equiv the result does not depend on; kinds refused: $(sort -u "$TMP/kinds" | tr '\n' ' ')"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
-[ "$refused" = 0 ] && [ "$mut_missed" = 0 ]
+[ "$refused" = 0 ] && [ "$mut_missed" = 0 ] && [ "$dif_bad" = 0 ] && [ "$dif_none" = 0 ]

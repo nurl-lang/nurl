@@ -1618,7 +1618,7 @@ $ `tolean.nu`
 // `Rhs` and `Stmt` less F's `VRhs` and `VStmt`, formal/A2/Syntax.lean,
 // formal/F): a program whose term holds one has no model of F's.
 @ __fm_unrun s w → b {
-    : ( Slice u ) t ( slice_of_str `borrow view sat remove pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take slit free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give` )
+    : ( Slice u ) t ( slice_of_str `borrow sat remove pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take slit free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give` )
     : ( Slice u ) x ( slice_of_str w )
     : i n ( slice_len [u] t )
     : i nx ( slice_len [u] x )

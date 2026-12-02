@@ -91,6 +91,7 @@ theorem flat_freesL {a : Nat → Bool} : ∀ {es : List Val}, es.all Val.flat = 
     elements. -/
 def Val.simple : Val → Bool
   | .node _ _ _ es => es.all Val.flat
+  | .view _ _ _ => true
   | v => Val.flat v
 
 /-- AGORA-1117: a text's node holds numbers only, so every element is flat
@@ -208,6 +209,8 @@ inductive VRhs where
   | at (y : Var) (i : VExpr)    -- `vec_at y i`: bounds-checked
   | pop (y : Var)               -- `vec_pop y`: the last element moves out; an empty `Vec` panics
   | text (ps : List TPart)      -- AGORA-1117: a fresh string of the pieces' bytes, in order
+  | view (y : Var)              -- AGORA-1022: `string_data` / a text lent to a call: a view of
+                                -- the whole buffer an owned `Vec` or text holds
 deriving DecidableEq, Repr
 
 def VRhs.erase : VRhs → Rhs
@@ -226,6 +229,7 @@ def VRhs.erase : VRhs → Rhs
   | .at y i => .at y i.erase
   | .pop y => .pop y
   | .text _ => .new .int
+  | .view y => .view y
 
 /-- Does the right-hand side hold a checked operator? -/
 def VRhs.checks : VRhs → Bool
@@ -270,11 +274,23 @@ theorem ownVec_sound {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val}
     · cases h
   · cases h
 
+/-- AGORA-1022: the elements of the buffer `d`, held at the top of an owned
+    binding's slot below `n` (A2's `DataAt`, searched from the top binding
+    down). A view's bytes are read through it. -/
+def dataOf (m : Mem) (d : Nat) : Nat → Option (List Val)
+  | 0 => none
+  | i + 1 => match m.st i with
+    | some ⟨true, some (.node _ _ d' es)⟩ => if d' = d then some es else dataOf m d i
+    | _ => dataOf m d i
+
 /-- The bytes of a text piece in a store. -/
 def TPart.bytes (m : Mem) : TPart → Option (List Nat)
   | .lit bs => some bs
   | .str y => match m.st y with
     | some ⟨_, some (.node _ _ _ es)⟩ => intsOf es
+    | some ⟨false, some (.view d o l)⟩ => match dataOf m d m.nv with
+      | some es => intsOf ((es.drop o).take l)
+      | none => none
     | _ => none
   | .num y => match m.st y with
     | some ⟨_, some (.int n)⟩ => some (decBytes n)
@@ -351,6 +367,9 @@ def VRhs.eval (m : Mem) : VRhs → Option RVal
   | .text ps => match textBytes m ps with
     | some bs => some (.ok (.node .int m.nid (m.nid + 1) (bs.map .int)) true
         { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 })
+    | none => none
+  | .view y => match ownVec m y with
+    | some (_, _, d, es) => some (.ok (.view d 0 es.length) false m)
     | none => none
 
 theorem takeVal_sound {m : Mem} {y : Var} {v : Val} {m1 : Mem} (h : takeVal m y = some (v, m1)) :
@@ -482,6 +501,15 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
       obtain ⟨k, _, rfl⟩ := List.mem_map.mp he
       exact ⟨k, rfl⟩
     · cases h
+  | view y =>
+    simp only [VRhs.eval] at h
+    split at h
+    · rename_i t c d es hv
+      obtain ⟨hy, hc, hd⟩ := ownVec_sound hv
+      simp only [Option.some.injEq, RVal.ok.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      exact ⟨.view ⟨hc, hd, Or.inl hy⟩, rfl, rfl⟩
+    · cases h
   | «at» y i =>
     simp only [VRhs.eval] at h
     split at h
@@ -570,6 +598,7 @@ theorem VRhs.eval_panic {m : Mem} {r : VRhs} {p : Panic} (h : r.eval m = some (.
   | inr a y => simp only [VRhs.eval] at h; split at h <;> cases h
   | new t => simp [VRhs.eval] at h
   | text ps => simp only [VRhs.eval] at h; split at h <;> cases h
+  | view y => simp only [VRhs.eval] at h; split at h <;> cases h
   | «at» y i =>
     simp only [VRhs.eval] at h
     split at h
@@ -619,6 +648,7 @@ def VRhs.rename (ρ : Var → Var) : VRhs → VRhs
   | .at y i => .at (ρ y) (i.rename ρ)
   | .pop y => .pop (ρ y)
   | .text ps => .text (ps.map (TPart.rename ρ))
+  | .view y => .view (ρ y)
 
 theorem VRhs.erase_rename (ρ : Var → Var) (r : VRhs) : (r.rename ρ).erase = r.erase.rename ρ := by
   cases r <;> simp [VRhs.rename, VRhs.erase, Rhs.rename, VExpr.erase_rename]
