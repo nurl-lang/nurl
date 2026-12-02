@@ -1,0 +1,8 @@
+### Added
+
+- **formal D: the pieces of a call in the caller's simulation** (AGORA-1100, step 2c-iii; formal/D/CallWhole.lean).
+  - **One invariant for every caller slot** (`MidCall`). The caller's simulation carries it from the call's start (`midCall_start`), over each step (`midCall_step`) and the sweep after it (`midCall_sweepD`), to the call's end (`midCall_end`).
+  - **The call's first step with registers** (`letcall_frameR`, `bindParams_frameR`, `sinkOpsR`). Each `sink` argument is handed over through its register in the extractor's shape, `read a; copy r a; off a; sink r; off r`, and this takes the caller's `FrameRelR` to the call's start. `sinkOpsR` models the hand-overs one after another; the extracted graph interleaves them (copies at the loads, sinks at the call), and relating the two is step 2c-iv's.
+  - **A call under the body's frames** (`ECtx`, `ctx_call_step`, `midCall_stepC`). In a body, a call runs under the `seq` and `scope` frames around it, as `C[scope x (seq c k)]`. Each step there is still a step of `c` while `c` is a frame. The cover on `c` uses `c`'s typing and `CatchOK`, both obtained from the whole state's (`ECtx.typedAt`, `ECtx.catchOK`).
+  - **The call's end with a static result op** (`resOps`, `midCall_end_res`). The frame after the call runs `new x` exactly when the callee hands back an owned result (`fn.resOwn`). For an owned result it holds in a register, the extractor may emit that `new` later, on a virtual slot, when it takes up the value; relating the two is step 2c-iv's. This holds given that `x` owns a value after the call iff `fn.resOwn`. That premise is AGORA-1124's `call_res_owns`, and is still to be proved.
+  - No NURL program, nurlc, nurl-cert or runtime code changes.

@@ -338,4 +338,271 @@ theorem frameR_of_ko {S R : List Var} {M m' : Mem} {st : D.JState} {ownMap : Nat
     · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
     · exact hiff y hy hyx
 
+/-! ## The caller inside a call: one invariant for every caller slot
+
+`MidCall S x M m c`: at the store `m`, the call's inside `c` (started at
+`M`) covers every caller slot of `S` but the result binding `x`, holds it
+nowhere outside a record, and the slot is older than `m`'s fresh ones. The
+caller's simulation carries it from the call's start (`midCall_start`)
+over each step (`midCall_step`) and the sweep after it (`midCall_sweepD`),
+and reads the frame off it when `c` is `skip` (`midCall_end`). -/
+
+def MidCall (S : List Var) (x : Var) (M m : Mem) (c : Stmt) : Prop :=
+  ∀ y ∈ S, y ≠ x → Cov M y m c ∧ y ∉ c.nmx ∧ y < m.nv
+
+/-- At the call's start. -/
+theorem midCall_start {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
+    {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
+    (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
+    {S : List Var} (hargs : ∀ a ∈ args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv) :
+    MidCall S x (callStart m m1 fn x) (callStart m m1 fn x) (callIn fn args m.nv x) := by
+  intro y hy hyx
+  obtain ⟨hc, hn⟩ := callStart_cov hP htl hf hx hb (fun a ha => hlt a (hargs a ha)) (hlt y hy) hyx
+  exact ⟨hc, hn, Nat.lt_of_lt_of_le (hlt y hy) (Nat.le_add_right _ _)⟩
+
+/-- **Over a typed step of the caller**, while the inside is a frame. -/
+theorem midCall_step {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F : List Var}
+    {x : Var} {c k : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F (.scope x (.seq c k)) Δ) {m : Mem}
+    (hcd : MemCodes P m) (hsc : (Stmt.scope x (.seq c k)).codesOK P)
+    (hi : A2.Inv m Γ F (.scope x (.seq c k))) (hz : HZ m Γ (.scope x (.seq c k)))
+    {m' : Mem} {t : Stmt} (hst : Step P m (.scope x (.seq c k)) (.ok m' t)) (hc : c.src = false)
+    {S : List Var} {M : Mem} (hmc : MidCall S x M m c) :
+    ∃ c', t = .scope x (.seq c' k) ∧
+      ∃ Γ', StmtT P ξ Γ' F t Δ ∧ A2.Inv m' Γ' F t ∧ MemCodes P m' ∧ t.codesOK P ∧ HZ m' Γ' t ∧
+        MidCall S x M m' c' := by
+  obtain ⟨c', rfl, hstc⟩ := callStmt_step hst hc
+  obtain ⟨Γ', ht', hi', _, hz', _⟩ := preservation_frz hP ht hcd hi hst hz
+  obtain ⟨hcd', hsc'⟩ := (codes_step hPc hst hcd hcd.blk.1 hsc).1 _ _ rfl
+  refine ⟨c', rfl, Γ', ht', hi', hcd', hsc', hz', fun y hy hyx => ?_⟩
+  obtain ⟨hco, hyn, hlt⟩ := hmc y hy hyx
+  obtain ⟨c'', he, -, -, -, -, -, -, hc', hy', hlt'⟩ :=
+    step_covE hP hPc ht hcd hsc hi hz hst hc hyn hlt hco
+  cases he
+  exact ⟨hc', hy', hlt'⟩
+
+/-- **Over the sweep** after a step: it keeps every slot. -/
+theorem midCall_sweepD {S : List Var} {x : Var} {M m : Mem} {c : Stmt}
+    (h : MidCall S x M m c) : MidCall S x M m.sweepD c := fun y hy hyx =>
+  have ⟨hc, hn, hl⟩ := h y hy hyx
+  ⟨cov_st (by rw [Mem.sweepD_st]) hc, hn, by simpa using hl⟩
+
+/-- **At the call's end** (the inside is `skip`): the caller's frame, related
+    at the call's start, is related after it, through `new x` if `x` comes to
+    own a value. -/
+theorem midCall_end {S R : List Var} {M m' : Mem} {st : D.JState} {ownMap : Nat → List Nat}
+    (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S) (hnx : ¬ Owns M x)
+    (hmc : MidCall S x M m' .skip) (hh : HeapOK m') :
+    ∃ st2, (st2 = st ∨ D.stepJC st (.new x) = some st2) ∧
+      st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' :=
+  frameR_of_ko hr hxS hnx (fun y hy hyx => (hmc y hy hyx).1) hh
+
+/-! ## The call's first step with the extractor's registers
+
+The extractor hands each `sink` argument `a` over through a register `r`:
+`read a; copy r a; off a; sink r; off r` (`tie_reg_sink`). `sinkOpsR` is a
+model of those hand-overs: it lists them in parameter order, a register for
+each argument, each hand-over whole before the next. The extracted graph
+interleaves them differently (copies at the loads, sinks at the call);
+relating it to this list is step 2c-iv's. -/
+
+/-- `frameRel_set` on `FrameRelR`. -/
+theorem frameRelR_set {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : FrameRelR S R m st ownMap) {x : Var} {sl : A2.Slot}
+    (hx : x ∉ S ∨ (¬ Owns m x ∧ ∀ v, sl ≠ ⟨true, some v⟩)) :
+    FrameRelR S R (m.set x sl) st ownMap :=
+  ⟨h.disj, h.regFlg, h.regMade, h.lentMade, h.jrIn, h.jrNodup, frameRel_set h.rel hx⟩
+
+/-- `frameRel_nv` on `FrameRelR`. -/
+theorem frameRelR_nv {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : FrameRelR S R m st ownMap) (n : Nat) : FrameRelR S R { m with nv := n } st ownMap :=
+  ⟨h.disj, h.regFlg, h.regMade, h.lentMade, h.jrIn, h.jrNodup, frameRel_nv h.rel n⟩
+
+/-- The `sink` hand-overs of a call through registers, in parameter order. -/
+def sinkOpsR : List (PMode × Ty) → List Var → List Var → List D.JOp
+  | (.sink, _) :: ps, a :: as, r :: rs =>
+      [.read a, .copy r a, .off a, .sink r, .off r] ++ sinkOpsR ps as rs
+  | _ :: ps, _ :: as, _ :: rs => sinkOpsR ps as rs
+  | _, _, _ => []
+
+/-- **Binding the parameters, with registers**: the hand-overs of the `sink`
+    arguments through their registers take a frame related to the caller's
+    store to one related to the store with the parameters bound. -/
+theorem bindParams_frameR {S R : List Var} :
+    ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
+      BindParams m ps as base i m' → ∀ {rs : List Var}, rs.length = as.length →
+      (∀ r ∈ rs, r ∈ R) → (∀ a ∈ as, a ∈ S) → (∀ y ∈ S, y < base) →
+      ∀ {st : D.JState} {ownMap : Nat → List Nat}, FrameRelR S R m st ownMap →
+        ∃ st', runJOps (sinkOpsR ps as rs) st = some st' ∧ FrameRelR S R m' st' ownMap := by
+  intro m m' ps as base i hb
+  induction hb with
+  | nil => intro rs _ _ _ _ st _ hr; exact ⟨st, by cases rs <;> rfl, hr⟩
+  | @inp m m' t ps a as base i sl v _ _ _ ih =>
+    intro rs hlen hrR has hlt st ownMap hr
+    obtain _ | ⟨r, rs⟩ := rs
+    · cases hlen
+    have hout : base + i ∉ S := fun h =>
+      Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
+    exact ih (Nat.succ.inj hlen) (fun r' h => hrR r' (List.mem_cons_of_mem _ h))
+      (fun a' h => has a' (List.mem_cons_of_mem _ h)) hlt (frameRelR_set hr (Or.inl hout))
+  | @sink m m' t ps a as base i v hav _ ih =>
+    intro rs hlen hrR has hlt st ownMap hr
+    obtain _ | ⟨r, rs⟩ := rs
+    · cases hlen
+    have haS : a ∈ S := has a List.mem_cons_self
+    obtain ⟨st1, -, -, -, -, hrun1, -, hr1⟩ :=
+      tie_reg_sink hr haS (hrR r List.mem_cons_self) hav
+    have hout : base + i ∉ S := fun h =>
+      Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
+    obtain ⟨st', hrun, hr'⟩ := ih (Nat.succ.inj hlen) (fun r' h => hrR r' (List.mem_cons_of_mem _ h))
+      (fun a' h => has a' (List.mem_cons_of_mem _ h)) hlt (frameRelR_set hr1 (Or.inl hout))
+    refine ⟨st', ?_, hr'⟩
+    simp only [sinkOpsR]
+    rw [runJOps_append, hrun1]
+    exact hrun
+  | @inout m m' b t ps a as base i _ ih =>
+    intro rs hlen hrR has hlt st ownMap hr
+    obtain _ | ⟨r, rs⟩ := rs
+    · cases hlen
+    exact ih (Nat.succ.inj hlen) (fun r' h => hrR r' (List.mem_cons_of_mem _ h))
+      (fun a' h => has a' (List.mem_cons_of_mem _ h)) hlt hr
+
+/-- **A call's first step, with registers** (`letcall_frame` on
+    `FrameRelR`): the caller's frame after the register hand-overs is related
+    to the call's start. -/
+theorem letcall_frameR {S R : List Var} {m m1 : Mem} {fn : Fn} {args : List Var} {x : Var}
+    (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
+    {rs : List Var} (hlen : rs.length = args.length) (hrR : ∀ r ∈ rs, r ∈ R)
+    (hargs : ∀ a ∈ args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv)
+    {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRelR S R m st ownMap) :
+    ∃ st', runJOps (sinkOpsR fn.params args rs) st = some st' ∧
+      FrameRelR S R (callStart m m1 fn x) st' ownMap := by
+  obtain ⟨st', hrun, hr'⟩ := bindParams_frameR hb hlen hrR hargs hlt hr
+  refine ⟨st', hrun, ?_⟩
+  have h1 := frameRelR_set hr' (x := x) (sl := ⟨fn.resOwn, none⟩) (by
+    by_cases hxS : x ∈ S
+    · refine Or.inr ⟨fun ho => ?_, fun v h => by injection h with _ h2; cases h2⟩
+      obtain ⟨w, hw⟩ := bindParams_owns hb (hlt x hxS) ho; rw [hx] at hw; cases hw
+    · exact Or.inl hxS)
+  have hout : m.nv + fn.params.length ∉ S := fun h =>
+    Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (hlt _ h))
+  exact frameRelR_nv (frameRelR_set h1 (Or.inl hout)) _
+
+/-! ## A call inside the caller's evaluation context
+
+In a body, a call runs under the frames and sequences around it: the
+caller's state is `C[scope x (seq c k)]` for a context `C` of `seq _ b`
+and `scope y _`. Every step of it is still a step of `c` while `c` is a
+frame (`ctx_call_step`), and the cover on `c` uses `c`'s own typing and
+`CatchOK`, both read off the whole state's (`ECtx.typedAt`, `ECtx.catchOK`,
+`midCall_stepC`); the whole state's are kept by A2's preservation as for
+any step. -/
+
+/-- An evaluation context of `seq _ b` and `scope y _` frames. -/
+inductive ECtx where
+  | hole
+  | seqL (C : ECtx) (b : Stmt)
+  | scope (y : Var) (C : ECtx)
+
+def ECtx.plug : ECtx → Stmt → Stmt
+  | .hole, s => s
+  | .seqL C b, s => .seq (C.plug s) b
+  | .scope y C, s => .scope y (C.plug s)
+
+/-- A plugged frame is not source code. -/
+theorem ECtx.plug_src {x : Var} {c k : Stmt} :
+    ∀ C : ECtx, (C.plug (.scope x (.seq c k))).src = false
+  | .hole => rfl
+  | .seqL C b => by simp [ECtx.plug, Stmt.src, ECtx.plug_src C]
+  | .scope _ _ => rfl
+
+/-- A plugged frame is not `skip`. -/
+theorem ECtx.plug_ne_skip {x : Var} {c k : Stmt} :
+    ∀ C : ECtx, C.plug (.scope x (.seq c k)) ≠ .skip
+  | .hole => by simp [ECtx.plug]
+  | .seqL _ _ => by simp [ECtx.plug]
+  | .scope _ _ => by simp [ECtx.plug]
+
+/-- **A caller step inside a context, while a call runs, is a step of the
+    call's inside.** -/
+theorem ctx_call_step {P : Prog} {x : Var} {c k : Stmt} (hc : c.src = false) :
+    ∀ (C : ECtx) {m m' : Mem} {t : Stmt}, Step P m (C.plug (.scope x (.seq c k))) (.ok m' t) →
+      ∃ c', t = C.plug (.scope x (.seq c' k)) ∧ Step P m c (.ok m' c')
+  | .hole, _, _, _, h => callStmt_step h hc
+  | .seqL C b, m, m', t, h => by
+    simp only [ECtx.plug] at h
+    generalize hA : C.plug (.scope x (.seq c k)) = A at h
+    cases h with
+    | seqL h1 =>
+      subst hA
+      obtain ⟨c', rfl, h2⟩ := ctx_call_step hc C h1
+      exact ⟨c', rfl, h2⟩
+    | seqSkip => exact absurd hA (ECtx.plug_ne_skip C)
+    | reap hs _ _ => subst hA; simp [Stmt.src, ECtx.plug_src C] at hs
+  | .scope y C, m, m', t, h => by
+    simp only [ECtx.plug] at h
+    generalize hA : C.plug (.scope x (.seq c k)) = A at h
+    cases h with
+    | scopeIn h1 =>
+      subst hA
+      obtain ⟨c', rfl, h2⟩ := ctx_call_step hc C h1
+      exact ⟨c', rfl, h2⟩
+    | scopeSkip => exact absurd hA (ECtx.plug_ne_skip C)
+    | reap hs _ _ => simp [Stmt.src] at hs
+
+/-- The plugged statement's typing gives its hole's. -/
+theorem ECtx.typedAt {P : Prog} {m : Mem} {s : Stmt} :
+    ∀ C : ECtx, TypedAt P m (C.plug s) → TypedAt P m s
+  | .hole, h => h
+  | .seqL C _, h => ECtx.typedAt C h.seq
+  | .scope _ C, h => ECtx.typedAt C h.scope
+
+/-- `CatchOK` of the plugged statement is its hole's. -/
+theorem ECtx.catchOK {m : Mem} {s : Stmt} : ∀ C : ECtx, CatchOK m (C.plug s) → CatchOK m s
+  | .hole, h => h
+  | .seqL C _, h => ECtx.catchOK C h
+  | .scope _ C, h => ECtx.catchOK C h
+
+/-- **`MidCall` over a caller step inside a context.** -/
+theorem midCall_stepC {P : Prog} (hP : ProgOK P) {x : Var} {c k : Stmt} (C : ECtx) {m : Mem}
+    (hcd : MemCodes P m) (ht : TypedAt P m (C.plug (.scope x (.seq c k))))
+    (hck : CatchOK m (C.plug (.scope x (.seq c k))))
+    {m' : Mem} {t : Stmt} (hst : Step P m (C.plug (.scope x (.seq c k))) (.ok m' t))
+    (hc : c.src = false) (hnv : m.nv ≤ m'.nv) {S : List Var} {M : Mem} (hmc : MidCall S x M m c) :
+    ∃ c', t = C.plug (.scope x (.seq c' k)) ∧ MidCall S x M m' c' := by
+  obtain ⟨c', rfl, hstc⟩ := ctx_call_step hc C hst
+  have hta : TypedAt P m c := ((ECtx.typedAt C ht).scope).seq
+  have hckc : CatchOK m c := ECtx.catchOK (s := .scope x (.seq c k)) C hck
+  refine ⟨c', rfl, fun y hy hyx => ?_⟩
+  obtain ⟨hco, hyn, hlt⟩ := hmc y hy hyx
+  obtain ⟨hc', hy'⟩ := Step.cov hP hstc hcd hta hckc hyn hlt hco
+  exact ⟨hc', hy', Nat.lt_of_lt_of_le hlt hnv⟩
+
+/-- The D operations at a call's end: `new x` for an owned result. -/
+def resOps (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.new x] else []
+
+/-- **The call's end, with a static result op**: when `x` owns a value after
+    the call exactly when the callee hands an owned result back
+    (`hres`, AGORA-1124's `call_res_owns`), the frame after it runs
+    `resOps fn.resOwn x`, decided by the callee's signature. (The
+    extractor may emit that `new` later, on a virtual slot, for a result
+    it holds in a register; relating the two is step 2c-iv's.) -/
+theorem midCall_end_res {S R : List Var} {M m' : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S)
+    (hnx : ¬ Owns M x) (hmc : MidCall S x M m' .skip) (hh : HeapOK m') {resOwn : Bool}
+    (hres : Owns m' x ↔ resOwn = true) :
+    ∃ st2, runJOps (resOps resOwn x) st = some st2 ∧
+      st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' := by
+  have hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y) := fun y hy hyx =>
+    owns_iff_of_ko (hmc y hy hyx).1
+  cases ho : resOwn
+  · have hox : ¬ Owns m' x := fun h => by rw [ho] at hres; exact absurd (hres.mp h) (by simp)
+    refine ⟨st, rfl, rfl, rfl, frameRelR_reown hr (fun y hy => ?_) hh⟩
+    by_cases hyx : y = x
+    · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
+    · exact hiff y hy hyx
+  · have hox : Owns m' x := hres.mpr ho
+    obtain ⟨st2, hnew, hl, hj, hr2⟩ := frameRelR_new_owner hr hxS hnx hox hiff hh
+    refine ⟨st2, ?_, hl, hj, hr2⟩
+    simp only [resOps, ite_true, runJOps, hnew, Option.bind_some]
+
 end D.Tie
