@@ -272,6 +272,7 @@ nurl_proc_err_kind	proc.exec	starts another program, or talks to one it started
 nurl_proc_exit_code	proc.exec	starts another program, or talks to one it started
 nurl_proc_free	proc.exec	starts another program, or talks to one it started
 nurl_proc_run	proc.exec	starts another program, or talks to one it started
+nurl_proc_run_ex	proc.exec	starts another program, or talks to one it started
 nurl_proc_run_shell	proc.exec	starts another program, or talks to one it started
 nurl_proc_spawn	proc.exec	starts another program, or talks to one it started
 nurl_proc_spawn_close_stdin	proc.exec	starts another program, or talks to one it started
@@ -289,6 +290,7 @@ nurl_proc_stderr	proc.exec	starts another program, or talks to one it started
 nurl_proc_stderr_len	proc.exec	starts another program, or talks to one it started
 nurl_proc_stdout	proc.exec	starts another program, or talks to one it started
 nurl_proc_stdout_len	proc.exec	starts another program, or talks to one it started
+nurl_proc_timed_out	proc.exec	starts another program, or talks to one it started
 nurl_pthread_create_owned	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_pthread_detach_ptr	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_pthread_join_ptr	thread	starts, joins, schedules or synchronises threads and fibers
@@ -448,6 +450,7 @@ rint	compute	computes on its arguments and memory the program owns; no effect ou
 rmdir	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 round	compute	computes on its arguments and memory the program owns; no effect outside the process
 setenv	env	reads or changes the environment or the working directory
+setpgid	proc.exec	starts another program, or talks to one it started
 signal	proc.signal	sends, raises, installs or reads signals
 sin	compute	computes on its arguments and memory the program owns; no effect outside the process
 socket	net.connect	opens a network connection, or sends to an address

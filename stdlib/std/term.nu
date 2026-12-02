@@ -23,9 +23,10 @@
 //       Raw-mode line editor on stdin/stdout: printable insert,
 //       backspace, ←/→ cursor, ↑/↓ history (borrowed, newest last),
 //       Ctrl-A/Ctrl-E home/end, Ctrl-K kill-to-end, Enter → Some(line),
-//       Ctrl-C (or Ctrl-D on an empty line) → None. Returns None
-//       immediately when stdin is not a tty — callers fall back to
-//       plain buffered reads.
+//       Ctrl-C (or Ctrl-D on an empty line) → None. Where there is no
+//       raw mode — stdin is not a tty, or on Windows and WASI — it
+//       prints the prompt and reads a plain line (a Windows console
+//       edits it itself): None only at the end of input.
 //
 // Win32/WASI: termios is absent — term_raw_enable returns None and the
 // ANSI builders still work (Windows Terminal/ConPTY understands VT).
@@ -36,6 +37,7 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/core/posix.nu`  // read / write / close / posix_const
 $ `stdlib/std/utf8.nu`
 $ `stdlib/ext/env.nu`  // $COLUMNS / $LINES fallback for term_width
+$ `stdlib/core/io.nu`  // read_line / flush: the line read where there is no raw mode
 
 & `c` @ isatty i32 fd → i32
 
@@ -554,11 +556,18 @@ raw : TermState { i fd ( Vec u ) saved }
 }
 
 @ term_read_line s prompt ( Vec String ) history → ?String {
-    : ?TermState rawst ( term_raw_enable 0 )
-    ^ ?? rawst {
-        T st → ( __term_edit st prompt history )
-        F _ → @ ?String { F }
+    ?? ( term_raw_enable 0 ) {
+        T st → { ^ ( __term_edit st prompt history ) }
+        F _ → {}
     }
+    // No raw mode — stdin is not a terminal, or the platform has none
+    // (Windows, WASI): the line as the input gives it. A Windows console
+    // edits it itself, history included. None only at the end of input.
+    ( nurl_print prompt )
+    ( flush )
+    : String ln ( read_line )
+    ? & == ( string_len ln ) 0 != 0 ( nurl_stdin_eof ) { ^ @ ?String { F } } {}
+    ^ @ ?String { T ln }
 }
 
 // The raw-mode editing loop proper (st is consumed: disabled before

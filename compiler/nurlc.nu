@@ -12500,7 +12500,7 @@ unsafe @ __sq_intern * i p i n → i {
     ^ id
 }
 
-unsafe @ __sq_ok i id → b {
+@ __sq_ok i id → b {
     ? | < id 0 >= id g_sq_n { ( __eng_ice `no such sequence` ) ^ F } {}
     ^ T
 }
@@ -48932,6 +48932,69 @@ unsafe @ __is_fall_value_stmt i lex i syms i tt → b {
     ^ T
 }
 
+// Empty every line of `src` that is only a `//` comment (indentation
+// before it included), in place: its newline stays, so every line keeps
+// its number and every other line its text — a diagnostic quotes and
+// points into the same lines it did. Every pass that reads a source
+// skips comments, so they changed nothing but the memory the snapshot
+// held for the whole compile. A comment after code on its line stays (a
+// diagnostic quotes that line), and so does any text inside a backtick
+// string, which may span lines (no escape spells a backtick: __lex_one).
+// Why `unsafe`, and sound: it reads and writes the bytes of `src`, a
+// buffer nurl_read_file allocated and handed over (__ret_owned), only at
+// offsets below its length, and the text only shrinks — the write offset
+// never passes the read offset — before the terminator is written at it.
+unsafe @ __src_drop_comment_lines s src → v {
+    : *u p # *u src
+    : i n ( nurl_str_len src )
+    : ~ i r 0  // read offset
+    : ~ i w 0  // write offset
+    : ~ i lw 0  // where the current line starts in the output
+    : ~ b fresh T  // only blanks so far on this line
+    ~ < r n {
+        : i c & # i . p r 255
+        : b slashes & & == c 47 < + r 1 n == & # i . p + r 1 255 47
+        ? & fresh slashes {
+            // a whole-line comment: back to the line's start, past it
+            = w lw
+            ~ & < r n != & # i . p r 255 10 { = r + r 1 }
+        } {
+            ? slashes {
+                // a comment after code: kept as it is, up to its newline
+                ~ & < r n != & # i . p r 255 10 {
+                    = . p w . p r
+                    = w + w 1
+                    = r + r 1
+                }
+            } {
+                ? == c 96 {
+                    // a backtick string, kept whole whatever it holds
+                    = . p w . p r
+                    = w + w 1
+                    = r + r 1
+                    ~ & < r n != & # i . p r 255 96 {
+                        = . p w . p r
+                        = w + w 1
+                        = r + r 1
+                    }
+                    = fresh F
+                } {
+                    ? == c 10 {
+                        = fresh T
+                        = lw + w 1
+                    } { ? ( __lx_is_space c ) {} { = fresh F } }
+                }
+                ? < r n {
+                    = . p w . p r
+                    = w + w 1
+                    = r + r 1
+                } {}
+            }
+        }
+    }
+    = . p w # u 0
+}
+
 // Past whitespace and `//` comments from `pos`.
 unsafe @ __src_skip_ws * u src i len i pos → i {
     : ~ i q pos
@@ -59843,7 +59906,7 @@ unsafe @ __pay_tree i syms s lty b full → s {
 // Whether `nm` is spelled as an instance of a generic type: something
 // stands after its base (__lty_base_end — a `__` past the name's leading
 // underscores and past an import alias).
-unsafe @ __name_is_inst s nm → b { ^ < ( __lty_base_end nm ) ( nurl_str_len nm ) }
+@ __name_is_inst s nm → b { ^ < ( __lty_base_end nm ) ( nurl_str_len nm ) }
 
 // The return type of a closure's LLVM type `{ R (i8*, P…)*, i8* }`.
 unsafe @ __clo_llty_ret s lty → s {
@@ -123617,6 +123680,12 @@ unsafe @ __dce_index i mlen → i {
     ? == 0 ( nurl_sym_len t seen_key ) {
         : s source ( nurl_read_file path )
         ? & != g_list_sources 0 != # i source 0 { ( __list_source ( bck_core_file_name path ) source ) } {}
+        // The snapshot is kept for the whole compile, and whole-line
+        // comments are a large part of a library file (39-61 % of the
+        // bytes of the larger ones): they go (__src_drop_comment_lines).
+        // Lint reads the file as written, and a file that carries the
+        // autodrop marker (a comment, as a rule) keeps it.
+        ? & == g_lint 0 < ( nurl_str_find source ( nurl_str_cat `@@nurl-disable` `-autodrop-strings@@` ) ) 0 { ( __src_drop_comment_lines source ) } {}
         ( nurl_sym_def t key source )
         ( nurl_sym_def t seen_key `1` )
     } {}
