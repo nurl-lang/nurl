@@ -146,3 +146,5 @@ Mode B is faster than the baseline (about 9%) and below it in memory (−0.2%). 
 - the gate refuses everything its tests feed it.
 
 Default build against `main` (the compiler compiling `main`'s own source): peak heap is lower, 85.7 MB against 86.6 MB (massif). Peak RSS is +0.1%: the larger binary (+53 KB of code, the engine's), not the heap.
+
+**`tokenizer/unigram` (2026-12-02).** The engine refuses `( __uni_set . u lookup ( string_data pc ) k )`, which stores a view of an element of `u.pieces` into `u.lookup` while the call may unwind. This is the unwind rule for an `inout` parameter that views a part of itself (eng_apply_call_do, EG_UNWIND, agora #280's family): a `recover` caller would get `u` back viewing itself, and nothing it is handed back says so. The function's normal exit records the same self-view in its summary (SM_STORES), and the caller is checked against it. The refusal can be lifted only where the `recover` path applies that same summary fact to the caller. That has to be shown in the model (A2's unwind exits) before the rule changes; a false refusal is kept until then, not traded for an unproven accept.
