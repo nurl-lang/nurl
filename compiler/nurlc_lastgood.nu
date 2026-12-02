@@ -3374,6 +3374,12 @@ unsafe @ __fn_io_add s name → v { = g_fn_io_names ( nurl_str_cat3 g_fn_io_name
 // All zero/empty when --g is OFF; emit helpers then produce IR that
 // is byte-identical to a pre-DWARF build. Toggled in main().
 : ~ i g_dbg_enabled 0  // 1 when --g passed on the CLI
+// 1 under --slot-names (AGORA-1100): each binding's slot is named in a
+// comment, `; nurl.slot %rN name line`, where --g declares it to the
+// debugger. nurl-cert ties the slot to its core-IR variable by name and line
+// (the core IR is not built in a compile). Comments only: the code is the
+// same, and without the flag the IR is byte-identical.
+: ~ i g_slot_names 0
 : ~ s g_coverage_prefix ``  // --coverage=PREFIX: GCOV notes/data output stem
 : ~ s g_coverage_notes ``  // optional staged .gcno path; data keeps final stem
 : ~ s g_coverage_link_ir ``  // optional staged module; stdout stays reusable
@@ -3876,6 +3882,22 @@ unsafe @ dbg_escape_string s text → s {
         ( nurl_print `, metadata !DIExpression())` ) ( emit_dbg_eol )
     }
     {}
+}
+
+// (AGORA-1100) Under --slot-names: parameter `name`'s copy is in slot
+// `ptr` (`param`: the core IR's parameter of that name).
+@ slot_param_note s name s ptr → v {
+    ? == g_slot_names 0 { ^ } {}
+    ( nurl_print `  ; nurl.slot ` ) ( nurl_print ptr ) ( nurl_print ` ` ) ( nurl_print name )
+    ( nurl_print ` param\n` )
+}
+
+// (AGORA-1100) Under --slot-names: binding `name`'s slot is `ptr`, at the
+// line the core IR records for it (`bck_line`, not the lexer's).
+@ slot_name_note s name s ptr i line → v {
+    ? == g_slot_names 0 { ^ } {}
+    ( nurl_print `  ; nurl.slot ` ) ( nurl_print ptr ) ( nurl_print ` ` ) ( nurl_print name )
+    ( nurl_print ` ` ) ( nurl_print ( nurl_str_int line ) ) ( nurl_print `\n` )
 }
 
 // Allocate + buffer a !DILocation referencing the given subprogram.
@@ -9020,6 +9042,7 @@ unsafe @ __sx_top_roots s sx → s {
     ? == 0 g_ret_blk_exit { ^ v } {}
     : i ln g_ret_blk_exit
     = g_ret_blk_exit 0
+    ? & & != g_borrowck 0 != g_bck_rec_off 0 > g_bck_depth 0 { = g_bck_depth - g_bck_depth 1 } {}
     ? & != g_borrowck 0 == g_bck_rec_off 0 {
         ? > g_bck_depth 0 { = g_bck_depth - g_bck_depth 1 } {}
         ( bck_record `endblock` `` ln )
@@ -11302,7 +11325,9 @@ unsafe @ __gen_ret i lex i syms i cg → s {
 // After each statement of a block: a release call joins the tail, `^`
 // flushes it, anything else ends it.
 @ lint_free_stmt i tt s callee i line i col → v {
-    ? | | == g_lint 0 == 0 g_lint_fpend != 0 g_bck_rec_off { ^ v } {}
+    // (whether or not the walk records rows: the lint is a shape of the
+    // source, on the walk's block depth, which counts either way)
+    ? | == g_lint 0 == 0 g_lint_fpend { ^ v } {}
     : s cand ( nurl_sym_get g_lint_fpend `cand` )
     ( nurl_sym_def g_lint_fpend `cand` `` )
     : s pk ( nurl_str_cat `p` ( nurl_str_int g_bck_depth ) )
@@ -11314,7 +11339,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
 }
 
 @ lint_free_block_exit → v {
-    ? | | == g_lint 0 == 0 g_lint_fpend != 0 g_bck_rec_off { ^ v } {}
+    ? | == g_lint 0 == 0 g_lint_fpend { ^ v } {}
     ( lint_free_flush g_bck_depth F )
 }
 
@@ -12540,7 +12565,7 @@ unsafe @ __sq_intern * i p i n → i {
     ^ id
 }
 
-unsafe @ __sq_ok i id → b {
+@ __sq_ok i id → b {
     ? | < id 0 >= id g_sq_n { ( __eng_ice `no such sequence` ) ^ F } {}
     ^ T
 }
@@ -20012,15 +20037,24 @@ unsafe @ eng_byte s w i k → i {
                         // second name of one). Any other binding of it is
                         // not the binding's to give
                         : b cbind & & & == ( fv_kind ov ) VK_LOCAL == ( pl_path op ) 0 | ( fx_has ov FX_CALL_BIND ) & ( fx_has ov FX_PAYLOAD ) & != ( sm_mode sm ck ) PM_SINK ( sm_keeps_arg sm ck ) | == ( sm_mode sm ck ) PM_SINK ( sm_keeps_arg sm ck )
-                        ? cbind {
-                            ? ( et_copyable ty ) { = copied ( sq_add copied ck ) } { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) ) }
-                        } {
-                            ? | != ( fv_kind ov ) VK_TEMP != ( pl_path op ) 0 {
-                                ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_fname name ) ` takes ` ( eng_pname op ) ) `, which is a borrow` ) ( eng_pname op ) ( eng_fname name ) )
+                        // (…not one a call lends on every run, handed to a
+                        // `sink` that releases it: it would release a copy on
+                        // every run, nothing of the caller's - the copy is
+                        // the author's to take, `( mem_dup b )`, as the walk
+                        // says, AGORA-1118)
+                        ? & & & & & cbind sinkmode ( fx_has ov FX_CALL_LENT_ONLY ) ! ( fx_has ov FX_CALL_MIXED ) ( sm_has sm SM_CONSUMES ck ) ! ( sm_keeps_arg sm ck ) {
+                            ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat3 ( eng_vname ov ) ` is a borrow, handed to ` ( nurl_str_cat ( eng_fname name ) ` as if it owned the value` ) ) ( eng_vname ov ) ( eng_fname name ) )
+                            = done T
+                        } {}
+                        ? done {} { ? cbind {
+                                ? ( et_copyable ty ) { = copied ( sq_add copied ck ) } { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) ) }
                             } {
-                                ? ! ( et_copyable ty ) { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) ) } {}
-                            }
-                        }
+                                ? | != ( fv_kind ov ) VK_TEMP != ( pl_path op ) 0 {
+                                    ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_fname name ) ` takes ` ( eng_pname op ) ) `, which is a borrow` ) ( eng_pname op ) ( eng_fname name ) )
+                                } {
+                                    ? ! ( et_copyable ty ) { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) ) } {}
+                                }
+                            } }
                     } {
                         // (a second name of a parameter the caller keeps, or a
                         // `: ~` cursor of a binding: a borrow, not this name's
@@ -50164,6 +50198,69 @@ unsafe @ __is_fall_value_stmt i lex i syms i tt → b {
     ^ T
 }
 
+// Empty every line of `src` that is only a `//` comment (indentation
+// before it included), in place: its newline stays, so every line keeps
+// its number and every other line its text — a diagnostic quotes and
+// points into the same lines it did. Every pass that reads a source
+// skips comments, so they changed nothing but the memory the snapshot
+// held for the whole compile. A comment after code on its line stays (a
+// diagnostic quotes that line), and so does any text inside a backtick
+// string, which may span lines (no escape spells a backtick: __lex_one).
+// Why `unsafe`, and sound: it reads and writes the bytes of `src`, a
+// buffer nurl_read_file allocated and handed over (__ret_owned), only at
+// offsets below its length, and the text only shrinks — the write offset
+// never passes the read offset — before the terminator is written at it.
+unsafe @ __src_drop_comment_lines s src → v {
+    : *u p # *u src
+    : i n ( nurl_str_len src )
+    : ~ i r 0  // read offset
+    : ~ i w 0  // write offset
+    : ~ i lw 0  // where the current line starts in the output
+    : ~ b fresh T  // only blanks so far on this line
+    ~ < r n {
+        : i c & # i . p r 255
+        : b slashes & & == c 47 < + r 1 n == & # i . p + r 1 255 47
+        ? & fresh slashes {
+            // a whole-line comment: back to the line's start, past it
+            = w lw
+            ~ & < r n != & # i . p r 255 10 { = r + r 1 }
+        } {
+            ? slashes {
+                // a comment after code: kept as it is, up to its newline
+                ~ & < r n != & # i . p r 255 10 {
+                    = . p w . p r
+                    = w + w 1
+                    = r + r 1
+                }
+            } {
+                ? == c 96 {
+                    // a backtick string, kept whole whatever it holds
+                    = . p w . p r
+                    = w + w 1
+                    = r + r 1
+                    ~ & < r n != & # i . p r 255 96 {
+                        = . p w . p r
+                        = w + w 1
+                        = r + r 1
+                    }
+                    = fresh F
+                } {
+                    ? == c 10 {
+                        = fresh T
+                        = lw + w 1
+                    } { ? ( __lx_is_space c ) {} { = fresh F } }
+                }
+                ? < r n {
+                    = . p w . p r
+                    = w + w 1
+                    = r + r 1
+                } {}
+            }
+        }
+    }
+    = . p w # u 0
+}
+
 // Past whitespace and `//` comments from `pos`.
 unsafe @ __src_skip_ws * u src i len i pos → i {
     : ~ i q pos
@@ -61075,7 +61172,7 @@ unsafe @ __pay_tree i syms s lty b full → s {
 // Whether `nm` is spelled as an instance of a generic type: something
 // stands after its base (__lty_base_end — a `__` past the name's leading
 // underscores and past an import alias).
-unsafe @ __name_is_inst s nm → b { ^ < ( __lty_base_end nm ) ( nurl_str_len nm ) }
+@ __name_is_inst s nm → b { ^ < ( __lty_base_end nm ) ( nurl_str_len nm ) }
 
 // The return type of a closure's LLVM type `{ R (i8*, P…)*, i8* }`.
 unsafe @ __clo_llty_ret s lty → s {
@@ -63987,6 +64084,9 @@ unsafe @ bck_record_binding s kind s name i line i cls s lty → v {
 // descends a level; exit ascends then records `endblock`.
 @ bck_block_enter i line → v {
     = g_cg_blk_depth + g_cg_blk_depth 1
+    // (the depth counts whether or not rows are recorded: the
+    // redundant-free lint reads it - mode B's safe bodies, AGORA-1119)
+    ? & != g_borrowck 0 != g_bck_rec_off 0 { = g_bck_depth + g_bck_depth 1 } {}
     ? & != g_borrowck 0 == g_bck_rec_off 0 {
         : s kind ( nurl_sym_get g_bck `pending_kind` )
         ( bck_record `block`
@@ -64007,6 +64107,7 @@ unsafe @ bck_record_binding s kind s name i line i cls s lty → v {
 @ bck_block_exit i line → v {
     ? > g_cg_blk_depth 0 { = g_cg_blk_depth - g_cg_blk_depth 1 } {}
     ( lint_free_block_exit )
+    ? & & != g_borrowck 0 != g_bck_rec_off 0 > g_bck_depth 0 { = g_bck_depth - g_bck_depth 1 } {}
     ? & != g_borrowck 0 == g_bck_rec_off 0 {
         ? > g_bck_depth 0 { = g_bck_depth - g_bck_depth 1 } {}
         // (The `}`'s line: where what the block declared goes.)
@@ -82488,6 +82589,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         ( nurl_print val ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty vt ) )
         ( nurl_print `* ` ) ( nurl_print ptr ) ( emit_dbg_line_eol bck_line )
         ( dbg_declare_local name ptr vt ( nurl_lex_line lex ) 0 syms )
+        ( slot_name_note name ptr bck_line )
         // (`: T s s`: the right-hand side is the binding this one shadows —
         // its slot, read before the name means the new one; agora #792.)
         = g_let_self_src ? & ( is_ident_tok bck_rhs_tt ) ( seq bck_rhs_val name ) ( nurl_sym_get2 syms name `__ptr` ) ``
@@ -82958,6 +83060,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
             ( nurl_print store_val ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptype ) )
             ( nurl_print `* ` ) ( nurl_print ptr ) ( emit_dbg_line_eol bck_line )
             ( dbg_declare_local name ptr ptype ( nurl_lex_line lex ) 0 syms )
+            ( slot_name_note name ptr bck_line )
             = g_let_self_src ? & ( is_ident_tok bck_rhs_tt ) ( seq bck_rhs_val name ) ( nurl_sym_get2 syms name `__ptr` ) ``
             ( __shadow_reset syms name T )
             ( nurl_sym_def syms name ptype )
@@ -93754,6 +93857,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty bptype ) ) ( nurl_print ` %` )
             ( nurl_print bpname ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty bptype ) )
             ( nurl_print `* ` ) ( nurl_print bpptr ) ( nurl_print `\n` )
+            ( slot_param_note bpname bpptr )
             ( nurl_sym_def body_syms bpname bptype )
             ? != 0 g_core_live { ( core_param body_syms bpname bptype 0 0 ) } {}
             ( nurl_sym_def body_syms ( nurl_str_cat bpname `__ptr` ) bpptr )
@@ -104791,6 +104895,7 @@ unsafe @ __alloca_struct_params i syms i cg → v {
                     ( nurl_print `  store ` ) ( nurl_print ( nurl_llty ptype ) ) ( nurl_print ` %` )
                     ( nurl_print pname ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptype ) )
                     ( nurl_print `* ` ) ( nurl_print pp ) ( nurl_print `\n` )
+                    ( slot_param_note pname pp )
                     ( nurl_sym_def syms ( nurl_str_cat pname `__ptr` ) pp )
                     // (The parameter's own copy: a binding of its name in
                     // the body has a slot of its own — __fs_borrowed_copy_kind.)
@@ -104806,6 +104911,7 @@ unsafe @ __alloca_struct_params i syms i cg → v {
                     ( nurl_print ` = alloca ` ) ( nurl_print ( nurl_llty ptype ) ) ( nurl_print `\n` )
                     ( nurl_print `  store ` ) ( nurl_print ( nurl_llty ptype ) ) ( nurl_print ` %` )
                     ( nurl_print pname ) ( nurl_print `, ptr ` ) ( nurl_print ep ) ( nurl_print `\n` )
+                    ( slot_param_note pname ep )
                     ( nurl_sym_def syms ( nurl_str_cat pname `__gslot` ) ep )
                 } {}
             } }
@@ -105164,6 +105270,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
             ( nurl_print `  ` ) ( nurl_print pptr ) ( nurl_print ` = alloca ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print `\n` )
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` %` ) ( nurl_print name )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print `* ` ) ( nurl_print pptr ) ( nurl_print `\n` )
+            ( slot_param_note name pptr )
             ( nurl_sym_def syms ( nurl_str_cat name `__ptr` ) pptr )
         } {}
         ? & & & & ! __is_dtor ! ( __is_autodrop_enum ty syms ) == 0 ( nurl_sym_len2 syms name `__inout` )
@@ -124873,6 +124980,12 @@ unsafe @ __dce_index i mlen → i {
     ? == 0 ( nurl_sym_len t seen_key ) {
         : s source ( nurl_read_file path )
         ? & != g_list_sources 0 != # i source 0 { ( __list_source ( bck_core_file_name path ) source ) } {}
+        // The snapshot is kept for the whole compile, and whole-line
+        // comments are a large part of a library file (39-61 % of the
+        // bytes of the larger ones): they go (__src_drop_comment_lines).
+        // Lint reads the file as written, and a file that carries the
+        // autodrop marker (a comment, as a rule) keeps it.
+        ? & == g_lint 0 < ( nurl_str_find source ( nurl_str_cat `@@nurl-disable` `-autodrop-strings@@` ) ) 0 { ( __src_drop_comment_lines source ) } {}
         ( nurl_sym_def t key source )
         ( nurl_sym_def t seen_key `1` )
     } {}
@@ -126249,10 +126362,7 @@ unsafe @ __jrnl_elide i n b lib → v {
 
 // Record the flag constants written at module scope in [from, to).
 unsafe @ __fold_scan_flags i from i to → v {
-    // (from the byte before the gap: a flag right after a body's `}` has
-    // its newline there - started at the gap, `\n@.__nurl_` missed it, and
-    // the calls that read it were left unfolded, AGORA-877)
-    : ~ i pos ? > from 0 - from 1 from
+    : ~ i pos from
     ~ < pos to {
         : i rel ( __fold_find pos to `\n@.__nurl_` 10 1 )
         ? < rel 0 { = pos to } {
@@ -128782,6 +128892,7 @@ unsafe @ main → i {
         } {}
         ? ( seq a `--stdin` ) { = stdin_source T = ai + ai 1 continue } {}
         ? ( seq a `--check` ) { = check_only T = ai + ai 1 continue } {}
+        ? ( seq a `--slot-names` ) { = g_slot_names 1 = ai + ai 1 continue } {}
         ? ( seq a `--emit-core` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = ai + ai 1 continue } {}
         ? ( seq a `--engine` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-trace` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 1 = ai + ai 1 continue } {}

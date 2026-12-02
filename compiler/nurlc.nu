@@ -126362,10 +126362,7 @@ unsafe @ __jrnl_elide i n b lib → v {
 
 // Record the flag constants written at module scope in [from, to).
 unsafe @ __fold_scan_flags i from i to → v {
-    // (from the byte before the gap: a flag right after a body's `}` has
-    // its newline there - started at the gap, `\n@.__nurl_` missed it, and
-    // the calls that read it were left unfolded, AGORA-877)
-    : ~ i pos ? > from 0 - from 1 from
+    : ~ i pos from
     ~ < pos to {
         : i rel ( __fold_find pos to `\n@.__nurl_` 10 1 )
         ? < rel 0 { = pos to } {
