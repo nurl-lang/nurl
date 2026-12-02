@@ -151,11 +151,35 @@ def TPart.rename (ρ : Var → Var) : TPart → TPart
   | .str y => .str (ρ y)
   | .num y => .num (ρ y)
 
+/-- The decimal digits of `n`, as bytes, before `acc`, with `f` digits at
+    most (20 hold any 64-bit word). -/
+def decDigits : Nat → Nat → List Nat → List Nat
+  | 0, _, acc => acc
+  | f + 1, n, acc => if n < 10 then (48 + n) :: acc else decDigits f (n / 10) ((48 + n % 10) :: acc)
+
 /-- The decimal digits, as bytes, of a 64-bit word read as a signed number
     (the runtime's `nurl_str_int`). -/
 def decBytes (n : Nat) : List Nat :=
-  if n < 2 ^ 63 then (Nat.toDigits 10 n).map Char.toNat
-  else 45 :: (Nat.toDigits 10 (2 ^ 64 - n)).map Char.toNat
+  if n < 2 ^ 63 then decDigits 20 n [] else 45 :: decDigits 20 (2 ^ 64 - n) []
+
+theorem decDigits_length_le : ∀ (f n : Nat) (acc : List Nat), (decDigits f n acc).length ≤ f + acc.length
+  | 0, _, _ => by simp [decDigits]
+  | f + 1, n, acc => by
+    simp only [decDigits]
+    split
+    · simp; omega
+    · have := decDigits_length_le f (n / 10) ((48 + n % 10) :: acc)
+      simp at this ⊢; omega
+
+/-- A number's digits fit a length the `i64` length reads (`VExpr.len` of
+    the text `nurl_str_int` makes). -/
+theorem decBytes_length_lt (n : Nat) : (decBytes n).length < 18446744073709551616 := by
+  unfold decBytes
+  split
+  · have := decDigits_length_le 20 n []
+    simp at this ⊢; omega
+  · have := decDigits_length_le 20 (2 ^ 64 - n) []
+    simp at this ⊢; omega
 
 /-- A list of integer values, as the numbers they are. -/
 def intsOf : List Val → Option (List Nat)
