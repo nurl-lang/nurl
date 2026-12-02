@@ -86,6 +86,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/std/time.nu`
 
 // ── Client ──────────────────────────────────────────────────────────
 
@@ -93,6 +94,7 @@ $ `stdlib/ext/json.nu`
     String base
     String key
     i timeout_ms
+    i retries  // how many times a failed request is sent again
 }
 
 @ openai_new s base_url s api_key → OpenAI {
@@ -100,7 +102,7 @@ $ `stdlib/ext/json.nu`
     ~ & > ( string_len b ) 0 == ( string_get b - ( string_len b ) 1 ) 47 {
         = b ( string_substr b 0 - ( string_len b ) 1 )
     }
-    ^ @ OpenAI { b ( string_from api_key ) 600000 }
+    ^ @ OpenAI { b ( string_from api_key ) 600000 2 }
 }
 
 @ openai_with_timeout sink OpenAI c i ms → OpenAI {
@@ -132,6 +134,41 @@ $ `stdlib/ext/json.nu`
     }
     ( string_push_str out ( string_data . e message ) )
     ^ out
+}
+
+// Send a request that failed for a passing reason up to `n` more times
+// (default 2; 0 = never): no connection, a reply cut off, or the server's
+// 408, 429 or 5xx. Each try waits twice as long as the one before it,
+// from half a second.
+@ openai_with_retries sink OpenAI c i n → OpenAI {
+    : ~ OpenAI o c
+    = . o retries ? > n 0 n 0
+    ^ o
+}
+
+// T when the request may go again: tries are left and the failure is a
+// passing one (`status` 0 = no reply; `e` the transport's error then).
+// A timeout is not: the server was answering, only too slowly, and
+// another try would wait the whole timeout again. The wait comes here.
+@ __oai_again OpenAI c inout i tries i status HttpErr e → b {
+    ? >= tries . c retries { ^ F } {}
+    ? == status 0 {
+        : b final ?? e {
+            HttpTimeout → T
+            HttpInvalidUrl → T
+            HttpTooLarge → T
+            HttpConnect → F
+            HttpTls → F
+            HttpDns → F
+            HttpOther → F
+        }
+        ? final { ^ F } {}
+    } {
+        ? | | == status 408 == status 429 >= status 500 {} { ^ F }
+    }
+    ( sleep_ms * 500 << 1 tries )
+    = tries + tries 1
+    ^ T
 }
 
 @ __oai_err OpenAIErrKind k i status s msg → OpenAIErr {
@@ -203,16 +240,32 @@ $ `stdlib/ext/json.nu`
     : String body ( json_stringify req )
     : String url ( __oai_url c `/chat/completions` )
     : String hdr ( __oai_headers c F )
-    ?? ( http_request_to `POST` ( string_data url ) ( string_data body ) ( string_data hdr ) . c timeout_ms 15000 ) {
+    ?? ( __oai_send c `POST` url body hdr ) {
         T r → { ^ ( __oai_parse_reply ( http_status r ) ( http_body_str r ) ) }
         F e → { ^ @ !Json OpenAIErr { F ( __oai_err # OpenAIErrKind OAITransport 0 ( __oai_http_err_name e ) ) } }
     }
 }
 
+// One request, sent again while __oai_again allows; the last reply or
+// error is the answer.
+@ __oai_send OpenAI c s method String url String body String hdr → !Response HttpErr {
+    : ~ i tries 0
+    ~ T {
+        : !Response HttpErr res ( http_request_to method ( string_data url ) ( string_data body ) ( string_data hdr ) . c timeout_ms 15000 )
+        : b again ?? res {
+            T r → ( __oai_again c tries ( http_status r ) # HttpErr HttpOther )
+            F e → ( __oai_again c tries 0 e )
+        }
+        ? again {} { ^ res }
+    }
+    ^ @ !Response HttpErr { F # HttpErr HttpOther }
+}
+
 @ openai_models OpenAI c → !( Vec String ) OpenAIErr {
     : String url ( __oai_url c `/models` )
     : String hdr ( __oai_headers c F )
-    ?? ( http_request_to `GET` ( string_data url ) `` ( string_data hdr ) . c timeout_ms 15000 ) {
+    : String none ( string_new )
+    ?? ( __oai_send c `GET` url none hdr ) {
         T r → {
             ?? ( __oai_parse_reply ( http_status r ) ( http_body_str r ) ) {
                 T j → {
@@ -419,6 +472,13 @@ $ `stdlib/ext/json.nu`
     : String bs ( json_stringify body )
     : String url ( __oai_url c `/chat/completions` )
     : String hdr ( __oai_headers c T )
+    ^ ( __oai_stream_try c bs url hdr 0 )
+}
+
+// Open the stream, and while __oai_again allows, open it again when the
+// connection or the server failed before the reply began.
+@ __oai_stream_try OpenAI c String bs String url String hdr i tries_in → !OpenAIStream OpenAIErr {
+    : ~ i tries tries_in
     ?? ( http_stream_open_to `POST` ( string_data url ) ( string_data bs ) ( string_data hdr ) . c timeout_ms 15000 ) {
         T st → {
             : i status ( http_stream_status st )
@@ -433,6 +493,7 @@ $ `stdlib/ext/json.nu`
                     }
                 }
                 ( http_stream_close st )
+                ? ( __oai_again c tries status # HttpErr HttpOther ) { ^ ( __oai_stream_try c bs url hdr tries ) } {}
                 ^ @ !OpenAIStream OpenAIErr { F ( __oai_status_err status ( string_data eb ) ) }
             } {}
             : ~ OpenAIStream os @ OpenAIStream { st ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( vec_new [__OAICall] ) ( string_new ) 0 0 F ( string_new ) F }
@@ -459,7 +520,10 @@ $ `stdlib/ext/json.nu`
             }
             ^ @ !OpenAIStream OpenAIErr { T os }
         }
-        F e → { ^ @ !OpenAIStream OpenAIErr { F ( __oai_err # OpenAIErrKind OAITransport 0 ( __oai_http_err_name e ) ) } }
+        F e → {
+            ? ( __oai_again c tries 0 e ) { ^ ( __oai_stream_try c bs url hdr tries ) } {}
+            ^ @ !OpenAIStream OpenAIErr { F ( __oai_err # OpenAIErrKind OAITransport 0 ( __oai_http_err_name e ) ) }
+        }
     }
 }
 

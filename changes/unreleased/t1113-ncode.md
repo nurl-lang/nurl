@@ -18,9 +18,10 @@
   notification.
 - **Packages `openai` and `ncode`** (AGORA-1113). `openai` is a client for
   OpenAI-compatible chat APIs (OpenAI, nurllama, llama.cpp, vLLM, Ollama,
-  LM Studio, …) with tool calling and streaming; `ncode` is a coding agent
-  for the terminal built on it: file and shell tools, MCP servers over
-  stdio, interactive and one-shot modes.
+  LM Studio, …) with tool calling, streaming, and requests sent again
+  after a passing failure; `ncode` is a coding agent for the terminal
+  built on it: file and shell tools, MCP servers over stdio, interactive
+  and one-shot modes, on Linux, macOS and Windows.
 
 ### Fixed
 

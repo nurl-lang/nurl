@@ -29,6 +29,7 @@ $ `deps/openai/src/openai.nu`
 |---|---|
 | `( openai_new s base_url s api_key )` | `OpenAI` — `base_url` is the API root (`…/v1`); an empty key sends no `Authorization` |
 | `( openai_with_timeout OpenAI c i ms )` | the client with another timeout (default 10 min: the whole request, or for a stream each wait for the next piece) |
+| `( openai_with_retries OpenAI c i n )` | the client sending a request that failed for a passing reason up to `n` more times (default 2, 0 = never): no connection, or the server's 408, 429 or 5xx. The waits double from half a second. A timeout is not tried again. |
 | `( openai_request s model ( Vec Json ) messages ( Vec Json ) tools )` | a request body; set any other field on it with `json_obj_set` (`max_tokens`, `temperature`, `tool_choice`, …) |
 | `( openai_chat OpenAI c Json req )` | `! Json OpenAIErr` — the reply |
 | `( openai_chat_stream OpenAI c Json req )` | `! OpenAIStream OpenAIErr` — the reply as it is written |
