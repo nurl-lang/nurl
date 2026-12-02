@@ -32258,8 +32258,21 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         ? & < f 0 ! ( seq generic `-` ) { = f ( ef_find ( eng_intern generic ) ) } {}
         : i sm ? >= f 0 ( eng_summary_of ( ef_at f EF_NAME ) ) -1
         ? < sm 0 { = none + none 1 } {
-            : i res ( sm_word sm SM_RES )
+            : ~ i res ( sm_word sm SM_RES )
             : i mx ( sm_word sm SM_MIXED )
+            // (a result that lends only parameters the callee takes over -
+            // `sink`s - is its own: what it lends is the function's to hand
+            // on; a lend of nothing named is a static one, still a lend)
+            ? & == res RES_LENT > ( sm_n sm SM_LENDS ) 0 {
+                : ~ b any_kept F
+                : ~ i e 0
+                ~ < e ( sm_n sm SM_LENDS ) {
+                    : i lk ( tp_at ( sm_at sm SM_LENDS e ) 3 0 )
+                    ? & ! ( sm_has sm SM_CONSUMES lk ) != ( sm_mode sm lk ) PM_SINK { = any_kept T } {}
+                    = e + e 1
+                }
+                ? ! any_kept { = res RES_OWN } {}
+            } {}
             // (walk lent, not per call ⇔ engine lent, not mixed; walk per
             // call ⇔ engine lent and mixed; walk owned ⇔ engine not lent)
             : b el & == res RES_LENT == mx 0
