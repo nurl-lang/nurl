@@ -174,6 +174,18 @@ else bad "exactly the 44 accepted certify programs in the subset have Elab.lean 
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
 else bad "every accepted certify program has Elab.lean: $(grep 'accepted (translator)' "$TMP/progs.txt" | tr '\n' ' ')"; fi
 
+echo "== 1c. a result lent back (AGORA-1105)"
+# A function whose owning result lends a parameter (`fwd`, `pick`): A2 types
+# its result as a borrow of the parameters, and the caller binds it as a
+# view. Outside C.Elab's subset (elabIR does not build a lent result yet),
+# so the term is the translator's: accepted with M.safe and M.leak proved;
+# its twin, the result read after its source went to a sink, refused.
+for f in packages/nurl-cert/tests/string_lent_back_by_a_forwarder.nu \
+         packages/nurl-cert/tests/string_lent_back_by_a_forwarder_read_after_its_source_moved_refused.nu; do
+    line="$(one "$f")"
+    case "$line" in ok*) ok "${line#ok }" ;; *) bad "${line#FAIL }" ;; esac
+done
+
 echo "== 1b. one Lean file, and the module way"
 # certify and verify check a bundle in one Lean file (Program.lean's
 # definitions in a section, then Claims.lean's and Elab.lean's bodies). The
