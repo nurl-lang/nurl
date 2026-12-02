@@ -2668,8 +2668,8 @@ the others counted by reason (the last full run: 17 programs proved, 131
 not modelled, 0 refused by the kernel; the selftest refused 105 mutants
 of all four kinds). The harness also runs each proved model against
 its binary (Lean's `#eval` of `Model.main`, the binary with stdin empty):
-the bytes printed and the exit status must be the same. A difference fails
-the run, as a refused proof does. Not yet: a literal handed straight to a
+the bytes printed and the exit status must be the same (the last full
+run: 17 of 17 agree). A difference fails the run, as a refused proof does. Not yet: a literal handed straight to a
 function (a static text, `Rhs.slit`: F runs stores with no block), a view
 of part of a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
