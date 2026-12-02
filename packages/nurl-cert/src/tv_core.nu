@@ -869,9 +869,25 @@ $ `llvm_ir.nu`
                         // unwinding: AGORA-1109)
                         : b vd_plain & | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_clone` ) vd_arg
                         : b np_rt & ( ll_at t q `@` ) ( __tv_nopanic_callee_w t q e )
+                        // (with a direct element dropper or cloner, `@F`: the
+                        // runtime calls F on each element and nothing else
+                        // that may panic, so the call is F's, read to the
+                        // fixpoint like any callee: AGORA-1110 coverage, the
+                        // drop of a Vec of Strings is no panic point)
+                        : ~ String elf ( string_new )
+                        ? & & | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_clone` ) < c1 z == ( slice_byte t c1 ) 44 {
+                            : ~ i a2 -1
+                            ? ( ll_at t c1 `, ptr @` ) { = a2 + c1 7 } { ? ( ll_at t c1 `, i8* @` ) { = a2 + c1 8 } {} }
+                            ? >= a2 0 {
+                                : ~ i a3 a2
+                                ~ & & < a3 z != ( slice_byte t a3 ) 44 != ( slice_byte t a3 ) 41 { = a3 + a3 1 }
+                                ? & < a3 z > a3 a2 { ( string_push_window elf t a2 - a3 a2 ) } {}
+                            } {}
+                        } {}
                         ? ! | vd_plain np_rt {
-                            ? ( ll_map_has mp ( string_data cn ) ) { = helper_ind T } {
-                                ? ! ( ll_map_has kf ( string_data cn ) ) { ( vec_push [String] helper_cal cn ) } {}
+                            : String dep ? > ( string_len elf ) 0 ( string_clone elf ) ( string_clone cn )
+                            ? ( ll_map_has mp ( string_data dep ) ) { = helper_ind T } {
+                                ? ! ( ll_map_has kf ( string_data dep ) ) { ( vec_push [String] helper_cal dep ) } {}
                             }
                         } {}
                     }
