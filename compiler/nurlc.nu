@@ -591,6 +591,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_clo_priv -1  // per function: for a closure body, its captures that are such handles wherever it is made (a mask) + 1, 0 not made yet
 : ~ i g_s_effects 0  // the summary being made: what the body does to its parameters (a set of parameter * 2^36 + path * 16 + effect)
 : ~ i g_s_consumes 0  // …the parameters it takes over (a set)
+: ~ i g_s_handkeeps 0  // …the parameters it keeps by hand (a set, SM_HANDKEEPS)
 : ~ i g_s_elems 0
 : ~ i g_s_invokes 0
 : ~ i g_s_detaches 0
@@ -677,7 +678,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_sm -1  // the summaries, SM_W words a function (by its number); each set a place in g_sm_w, 0 the empty one
 : ~ i g_sm_w -1  // …their sets: a count, then the words in order
 : ~ i g_sm_tmp -1
-: i SM_W 27
+: i SM_W 28
 : i SM_STATE 0  // 0 none yet, 1 made by the engine, 2 declared, 3 derived from the walk's tables
 : i SM_RES 1  // RES_*
 : i SM_LENDS 2  // (parameter, path, kind): the result is a handle of / a view into it
@@ -705,6 +706,7 @@ $ `stdlib/core/slice.nu`
 : i SM_CATCHES 24  // the closure parameters it runs where a panic in them is caught (`recover`): the body may stop anywhere
 : i SM_PUTBACK 25  // the parameters it writes back into the slot they were read from (mem_put_back): stored as they are, nothing there released
 : i SM_TWICE 26  // 1: it hands back a literal naming a parameter twice - a lend in part, no return handover (check.py's twice, AGORA-995)
+: i SM_HANDKEEPS 27  // the parameters it keeps in memory managed by hand without taking them over (the walk's keeps and handkeeps, not consumed): a caller hands such an argument over, codegen's @.__nurl_sink (AGORA-877)
 : i RES_NONE 0
 : i RES_OWN 1
 : i RES_LENT 2
@@ -19776,6 +19778,21 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = k + k 1
     }
+    // arguments the callee keeps by hand (SM_HANDKEEPS): a whole parameter
+    // of this function handed there is kept so by this function too
+    : i nhk ( sm_n sm SM_HANDKEEPS )
+    = e 0
+    ~ < e nhk {
+        : i hk ( sm_at sm SM_HANDKEEPS e )
+        ? < hk n {
+            : i hop ( wv_at ops hk )
+            ? & & ( op_is_place hop ) == ( pl_path hop ) 0 == ( st_own st ( pl_var hop ) ) OW_P {
+                : i hpi ( fv_pidx ( pl_var hop ) )
+                ? >= hpi 0 { = g_s_handkeeps ( sq_add g_s_handkeeps hpi ) } {}
+            } {}
+        } {}
+        = e + e 1
+    }
     // consumed arguments
     : ~ i copied 0
     : i ncs ( sm_n sm SM_CONSUMES )
@@ -24873,6 +24890,10 @@ unsafe @ eng_byte s w i k → i {
     ( __ws_idx ( ws_get f tmpl `ohandkeeps` n ) n ohand )
     : i tmp ( wv_new )
     : i consumes ( wv_new )
+    // (…and one kept by hand that is not taken over - its handle in the
+    // library's own memory: the caller hands it over, `transport_open`'s
+    // relay client, SM_HANDKEEPS)
+    : i handkept ( wv_new )
     : ~ i k 0
     ~ < k n {
         : i pty ( efp_ty fi k )
@@ -24880,6 +24901,7 @@ unsafe @ eng_byte s w i k → i {
         : b keep & ( __wv_has keeps k ) | | ( __wv_has stored k ) ! ( __wv_has hand k ) ( __wv_has ohand k )
         ? & | ( __wv_has sink k ) keep ! scalar { ( wv_push consumes k ) } {}
         ? != 0 & ( efp_flags fi k ) 4 { ( wv_push consumes k ) } {}
+        ? & & & ( __wv_has keeps k ) ( __wv_has hand k ) ! scalar ! ( __wv_has consumes k ) { ( wv_push handkept k ) } {}
         = k + k 1
     }
     : i reallocs ( wv_new ) : i mutates ( wv_new )
@@ -25153,6 +25175,8 @@ unsafe @ eng_byte s w i k → i {
     ( sm_put r SM_EFFECTS ( sm_keep ( sq_set_of_wv effects ) ) )
     ( sm_put r SM_STORES ( sm_keep ( sq_set_of_wv stores ) ) )
     ( sm_put r SM_CONSUMES ( sm_keep ( sq_set_of_wv consumes ) ) )
+    ( sm_put r SM_HANDKEEPS ( sm_keep ( sq_set_of_wv handkept ) ) )
+    ( wv_drop handkept )
     ( sm_put r SM_INVOKES ( sm_keep ( sq_set_of_wv invokes ) ) )
     ( sm_put r SM_REGIONS ( sm_keep ( sq_set_of_wv regions ) ) )
     // (the arguments it writes back into the slots they were read from)
@@ -25287,6 +25311,15 @@ unsafe @ eng_byte s w i k → i {
         = k + k 1
     }
     ( sm_put r SM_KEEPS ( sm_keep kset ) )
+    // (…and what any of them keeps by hand)
+    : ~ i hkset 0
+    = k 0
+    ~ < k ( wv_len impls ) {
+        : i f ( ef_find ( wv_at impls k ) )
+        ? & & >= f 0 ( ef_walked f ) ( sm_have f ) { = hkset ( sq_union hkset ( sm_load f SM_HANDKEEPS ) ) } {}
+        = k + k 1
+    }
+    ( sm_put r SM_HANDKEEPS ( sm_keep hkset ) )
     = kset 0
     = k 0
     ~ < k ( wv_len impls ) {
@@ -25565,6 +25598,7 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_twice 0
     = g_fc_moved_vid -1 = g_fc_moved_own 0
     = g_fc_line ( ef_at f EF_LINE )
+    = g_s_handkeeps 0
     = g_s_effects 0 = g_s_consumes 0 = g_s_elems 0 = g_s_invokes 0 = g_s_detaches 0 = g_s_shares 0
     = g_s_stale 0 = g_s_credits 0 = g_s_cloargs 0 = g_s_regions 0 = g_s_selfholds 0 = g_s_catches 0
     = g_fc_weak 0
@@ -26178,6 +26212,7 @@ unsafe @ eng_byte s w i k → i {
     ? ( sm_merge f SM_EFFECTS effs ) { = changed T } {}
     ? ( sm_merge f SM_STORES stores ) { = changed T } {}
     ? ( sm_merge f SM_CONSUMES consumes ) { = changed T } {}
+    ? ( sm_merge f SM_HANDKEEPS g_s_handkeeps ) { = changed T } {}
     ? ( sm_merge f SM_ELEMS g_s_elems ) { = changed T } {}
     ? ( sm_merge f SM_INVOKES g_s_invokes ) { = changed T } {}
     ? ( sm_merge f SM_CLOARGS g_s_cloargs ) { = changed T } {}
@@ -26853,8 +26888,8 @@ unsafe @ eng_print_types → v {
 // The engine's answer for each `@.__nurl_sink` / `__nurl_consume` codegen
 // asked for: argument `index` taken over or kept itself by the callee.
 @ eng_answers → v {
-    ( __eng_answer_list ( nurl_sym_get g_pending_impl `sinkflags` ) )
-    ( __eng_answer_list ( nurl_sym_get g_pending_impl `consumeflags` ) )
+    ( __eng_answer_list ( nurl_sym_get g_pending_impl `sinkflags` ) T )
+    ( __eng_answer_list ( nurl_sym_get g_pending_impl `consumeflags` ) F )
     ( __eng_answer_retown ( nurl_sym_get g_pending_impl `retownflags` ) )
     ( __eng_answer_view ( nurl_sym_get g_pending_impl `viewflags` ) )
 }
@@ -26969,7 +27004,9 @@ unsafe @ eng_print_types → v {
     ^ F
 }
 
-@ __eng_answer_list s list → v {
+// (`sinks`: the sink answers, which a parameter kept by hand is one of -
+// the walk's `sinks || keeps`; the consume answers are not)
+@ __eng_answer_list s list b sinks → v {
     : ~ s rest ( nurl_str_cat list `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s key ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -26983,7 +27020,7 @@ unsafe @ eng_print_types → v {
             : i k + ( nurl_str_to_int index ) ( ef_ncap f )
             // (…not one it writes back into the slot it was read from,
             // mem_put_back: stored as it is, nothing handed over)
-            : b v & | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k ) ! ( sm_has sm SM_PUTBACK k )
+            : b v & | | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k ) & sinks ( sm_has sm SM_HANDKEEPS k ) ! ( sm_has sm SM_PUTBACK k )
             // (…and not of a parameter whose type owns nothing: handing it
             // over or not releases nothing either way, and codegen's own
             // answer stands)
