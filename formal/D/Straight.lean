@@ -1,6 +1,6 @@
 module
 
-public import D.Tie
+public import D.Sim
 
 @[expose] public section
 
@@ -14,7 +14,9 @@ from `s` to `s'` runs operations `ops` with `low s = ops ++ low s'`, from a
 frame related to the store before into one related to the store after
 (`step_low`). A `.var` binding is lowered as a move or as a copy (`Ann`),
 as the type says; the step lemma asks that the run take the branch the
-annotation names.
+annotation names. A whole run that ends runs the whole lowering, without the
+sweep (`steps0_low`) and with it (`steps_low`, `A2.Steps`: each step's
+marking sweep keeps the relation on a store in order, `frameRel_sweepD`).
 -/
 
 namespace D.Tie
@@ -330,5 +332,47 @@ theorem straight_witness (P : Prog) (t : Ty) :
     simp at hx
     subst hx
     simp [Mem.remove, A2.upd] at hxv
+
+/-- **With the sweep**: a whole run of `A2.Steps` (each step ends with the
+    marking sweep and the settling of orphans) of a straight-line body runs its
+    whole lowering between related frames. The invariant `I` the caller
+    provides gives each state its step's conditions, and each step leaves a
+    store in order (`HeapOK`, which the sweep needs, `frameRel_sweepD`) whose
+    sweep keeps `I`. `I` asks for no dead destructor block, so after a sweep
+    there is no orphan and settling changes nothing (`settle_of_noOrphan`). -/
+theorem steps_low {P : Prog} {S : List Var} (I : Mem → SL → Prop)
+    (hI : ∀ m s, I m s → s.annOK m ∧ NoDead m)
+    (hpres : ∀ m s m' (s2 : SL), I m s → Step P m s.stmt (.ok m' s2.stmt) →
+      HeapOK m' ∧ I m'.sweepD s2) :
+    ∀ {m m' : Mem} {t : Stmt}, Steps P m t (.ok m' .skip) →
+      ∀ (s : SL), s.stmt = t → I m s → (∀ x ∈ s.vars, x ∈ S) →
+      ∀ {fr : D.Fr} {live : List Nat} {ownMap : Nat → List Nat},
+      FrameRel S m fr live ownMap →
+      ∃ fr' live' ownMap', runOpsC s.low fr live = some (fr', live') ∧
+        FrameRel S m' fr' live' ownMap' := by
+  intro m m' t h
+  generalize hR : (Res.ok m' Stmt.skip) = R at h
+  induction h with
+  | refl =>
+    intro s hs _ _ fr live ownMap hr
+    cases hR
+    obtain rfl := SL.stmt_skip hs
+    exact ⟨fr, live, ownMap, rfl, hr⟩
+  | step hst hset _ ih =>
+    intro s hs hIs hS fr live ownMap hr
+    subst hs
+    obtain ⟨ha, hnd⟩ := hI _ _ hIs
+    obtain ⟨s2, rfl, hS2, ops, fr1, live1, ow1, hlow, hrun, hr1⟩ :=
+      step_low s hst hS ha hnd hr
+    obtain ⟨hheap, hI2⟩ := hpres _ _ _ _ hIs hst
+    have hno : ¬ Orphan _ := fun ⟨k, n, f, u, p, hk⟩ =>
+      (hI _ _ hI2).2 k _ hk rfl
+    obtain ⟨rfl, rfl⟩ := settle_of_noOrphan hset hno
+    obtain ⟨fr', live', ow', hrun2, hr'⟩ :=
+      ih hR s2 rfl hI2 hS2 (frameRel_sweepD hr1 hheap)
+    refine ⟨fr', live', ow', ?_, hr'⟩
+    rw [hlow, runOpsC_append, hrun]
+    exact hrun2
+  | panic => cases hR
 
 end D.Tie

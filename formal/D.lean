@@ -75,12 +75,14 @@ public import D.Straight
   (`D.Tie.SL.low`), in the order A2 runs them. One A2 step consumes a prefix of it from a
   frame related to the store before into one related to the store after (`D.Tie.step_low`,
   from `tie_letv_new`, `tie_letv_unowned`, `tie_letv_move` and `tie_dropSlot`), so a whole
-  run that ends (`A2.Steps0`) runs the whole lowering (`D.Tie.steps0_low`). A `.var`
+  run that ends runs the whole lowering: without the sweep (`A2.Steps0`, `D.Tie.steps0_low`)
+  and with it (`A2.Steps`, `D.Tie.steps_low`: on a store in order, `A2.HeapOK`, the marking
+  sweep keeps the relation, and with no dead destructor block settling changes nothing). A `.var`
   binding's lowering is a move or a copy as its annotation says; the run must take that
   branch, and no dead destructor block may wait (A2's `reap`), both given as an invariant
   of the run. `D.Tie.steps0_low_noVar` discharges both for a body with no `.var` binding
   (`D.Tie.step_keep`), and `D.Tie.straight_witness` runs `: 0 vec_new` from the empty
   store: its lowering `[new 0, drop 0, off 0]` ends with no block live. Not yet covered:
-  the sweep each step of `A2.Steps` ends with, control flow and calls (steps 2c-ii, 2c-iii),
-  the annotation's tie to A2's typing, and the extractor's witness that a graph is this
-  lowering (2c-iv). -/
+  control flow and calls (steps 2c-ii, 2c-iii); deriving the run invariant (the
+  annotation, `HeapOK`, no dead destructor block) from A2's typing; and the extractor's
+  witness that a graph is this lowering (2c-iv). -/
