@@ -33,6 +33,21 @@ $ `tv_core.nu`
     ^ F
 }
 
+// (AGORA-1106) A drop-if call's wrapper (`@__dropif_T`) that may panic:
+// the destructor it runs may. The wrapper is read by what it calls
+// (tv_ctx_load_may_panic's fixpoint), not exempt as a callee is
+// (review of github#2534).
+@ __tv_dropif_can_panic TvCtx ctx s line → b {
+    : LlCall pc ( ll_parse_call line )
+    ? ! & . pc is_call . pc has_callee { ^ T } {}
+    : i n ( string_len . pc callee )
+    ? | < n 2 ! ( string_starts_with . pc callee `@` ) { ^ T } {}
+    : String nm ( string_substr . pc callee 1 - n 1 )
+    : s ns ( string_data nm )
+    ? ! . ctx has_may_panic { ^ T } {}
+    ^ | ( ll_map_has . ctx may_panic ns ) ! ( ll_map_has . ctx known_fn ns )
+}
+
 @ __tv_can_panic TvCtx ctx s callee → b {
     : i n ( nurl_str_len callee )
     ? == n 0 { ^ T } {}
@@ -4144,6 +4159,21 @@ $ `tv_core.nu`
                                 }
                             } {}
                         }
+                        // (AGORA-1106) a destructor that may panic: the value it
+                        // releases is its own from here, and every other value
+                        // the frame owns must be in the journal when it does
+                        // (review of github#2534: a drop-if call was never a
+                        // panic point, and an owner no journal entry covered
+                        // leaked past a panicking destructor unseen)
+                        ? & journal ( __tv_dropif_can_panic ctx ls ) {
+                            : TvOp dpp @ TvOp { OP_PANICPT 0 0 }
+                            ( vec_push [TvOp] ops dpp )
+                            ? ! ( tv_step_abs abs dpp ) {
+                                : String dpw ( string_from `panic journal invariant violated at a destructor that may panic, in ` )
+                                ( string_push_str dpw ( string_data ( string_trim ( string_from ls ) ) ) )
+                                ^ ( __tv_res_mis_at fname ( string_data dpw ) cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                            } {}
+                        } {}
                     }
                     = handled T
                 } {}

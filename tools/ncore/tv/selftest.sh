@@ -1063,6 +1063,20 @@ case "$("$NURL_CERT" tv "$TMP/rf_env.ll" "${RFJ[@]}" | tail -1)" in
   *"mismatch "[1-9]*) echo "ok: a_closure_environment_dropped_past_an_unjournaled_owner caught" ;;
   *) echo "FAIL: a_closure_environment_dropped_past_an_unjournaled_owner not caught"; fail=1 ;;
 esac
+# 2n. (AGORA-1106) a destructor that may panic is a panic point: the value
+# it releases is its own, and every other value the frame owns must be in
+# the journal. nurlc journals `s` across `b`'s drop: validated. The entry
+# deleted: caught (review of github#2534)
+"$NURLC" "$D/destructor_that_may_panic_beside_another_owner.nu" > "$TMP/dp.ll" || exit 1
+"$NURLC" --emit-core "$D/destructor_that_may_panic_beside_another_owner.nu" > "$TMP/dp.core" || exit 1
+DPJ=(--sums "$TMP/dp.core" --journal --core "$TMP/dp.core" --nurlc "$NURLC" --fn __nurl_fn.two)
+vok __nurl_fn.two "$TMP/dp.ll" "${DPJ[@]}" || { echo "FAIL: an owner journaled across a destructor that may panic does not validate"; fail=1; }
+awk '/^define void @__nurl_fn.two\(/{m=1} { if (m && $0 ~ /call void @nurl_journal_push_drop2\(ptr %r[0-9]+, ptr null, ptr @__jdrop_String\)/) next; if (m && $0 ~ /call void @nurl_journal_forget_slot\(/) next; print } m && /^}/ { m = 0 }' "$TMP/dp.ll" > "$TMP/dp_nojr.ll"
+cmp -s "$TMP/dp.ll" "$TMP/dp_nojr.ll" && { echo "FAIL: dp's edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/dp_nojr.ll" "${DPJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: an_owner_left_out_of_the_journal_across_a_panicking_destructor caught" ;;
+  *) echo "FAIL: an_owner_left_out_of_the_journal_across_a_panicking_destructor not caught"; fail=1 ;;
+esac
 # 3. a flag cleared before a closure call that only borrows s: the callee's
 # modes are not known, so the clear is no hand-on (it was its own
 # justification): refused. The flag: the one cleared before `pass`
