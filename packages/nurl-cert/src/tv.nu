@@ -5140,13 +5140,14 @@ $ `tv_core.nu`
 // (AGORA-1110) Does a call of `cn` hand back a fresh value of its own, not
 // its argument 0 or a part of it? A clone helper proved from its body does
 // (it borrows the argument); else a function whose summary calls its result
-// fresh, that lends the result out of no parameter (`lkind`) and takes
-// argument 0 neither as a `sink` nor to keep. A fresh result alone is not
-// enough: a `sink` identity's is its argument, as is a forwarder's.
+// fresh, that lends the result out of no parameter (`lkind`) on any call
+// (`retdyn`: on some) and takes argument 0 neither as a `sink` nor to keep.
+// A fresh result alone is not enough: a `sink` identity's is its argument,
+// as is a forwarder's.
 @ __tv_fresh_of_arg0 TvCtx ctx s cn → b {
     ? ( ll_map_has . ctx clone_ok cn ) { ^ T } {}
     ? ! ( ll_map_has . ctx ret_fresh cn ) { ^ F } {}
-    ? ( ll_map_has . ctx lend_of cn ) { ^ F } {}
+    ? | ( ll_map_has . ctx lend_of cn ) ( ll_map_has . ctx ret_dyn cn ) { ^ F } {}
     : i si ( ll_map_get . ctx sink_of cn )
     ? < si 0 { ^ F } {}
     ^ ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs si ) 0 )

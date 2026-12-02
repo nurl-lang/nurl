@@ -72,6 +72,9 @@ $ `llvm_ir.nu`
     // (tv_clone_fresh_scan): each hands back a fresh clone of its argument,
     // which it only borrows
     ( HashMap String i ) clone_ok
+    // (--sums) llvm fn -> 1 where its result is owned on some calls and
+    // lent on others (`retdyn=1`), which lend_of leaves out
+    ( HashMap String i ) ret_dyn
 }
 
 @ tv_ctx_new → TvCtx {
@@ -92,6 +95,7 @@ $ `llvm_ir.nu`
         ( map_new [String i] )
         F
         ( vec_new [( Vec i )] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -365,6 +369,16 @@ $ `llvm_ir.nu`
                     }
                     ( vec_push [i] . ctx sink_arity ar )
                     ( vec_push [( Vec i )] . ctx sink_idxs idxs )
+                    ? rdyn {
+                        ( ll_map_set . ctx ret_dyn ( string_data lln ) 1 )
+                        : ~ i dti 0
+                        ~ < dti 3 {
+                            : String dtn ( string_clone lln )
+                            ( string_push_str dtn ( tv_tier_suffix dti ) )
+                            ( ll_map_set . ctx ret_dyn ( string_data dtn ) 1 )
+                            = dti + dti 1
+                        }
+                    } {}
                     : i lm ? rdyn 0 lmask
                     ? > lm 0 {
                         ( ll_map_set . ctx lend_of ( string_data lln ) lm )

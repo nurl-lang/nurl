@@ -9,15 +9,22 @@ $ `stdlib/core/string.nu`
 @ dup Pair2 p → Pair2 { ^ ( mem_dup p ) }
 
 // (for selftest 2p's negatives: a function whose summary calls its result
-// fresh while it is the argument itself, taken as a `sink` or lent back)
+// fresh while it is the argument itself, taken as a `sink`, lent back, or
+// lent back on some calls only)
 @ pass sink Pair2 p → Pair2 { ^ p }
 
 @ fwd Pair2 p → Pair2 { ^ p }
+
+@ maybe Pair2 p i k → Pair2 {
+    ? > k 0 { ^ p } {}
+    ^ @ Pair2 { ( string_from `x` ) ( string_from `y` ) 0 }
+}
 
 @ main → i {
     : Pair2 x @ Pair2 { ( string_from `a string long enough for the heap, one` ) ( string_from `a string long enough for the heap, two` ) 3 }
     : Pair2 y ( dup x )
     : Pair2 z ( pass ( dup y ) )
     : i k . ( fwd z ) n
-    ^ - + . y n k 6
+    : i j . ( maybe z 0 ) n
+    ^ - + + . y n k j 6
 }

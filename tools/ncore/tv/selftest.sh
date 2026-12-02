@@ -1166,6 +1166,16 @@ for cv in pass fwd; do
     echo "ok: a_clone_handed_on_whole_from_$cv refused"
   else echo "FAIL: a_clone_handed_on_whole_from_$cv not refused"; fail=1; fi
 done
+# ... or to one that lends it back on some calls (`maybe`, `retdyn=1`)
+awk '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
+      print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"
+      print "  %d0 = call %Pair2 @__nurl_fn.maybe(%Pair2 %v, i64 1)"; print "  ret %Pair2 %d0"; print "}"; m = 1 }
+    if (m && $0 ~ /call %Pair2 @__nurl_clone_Pair2\(/) sub(/@__nurl_clone_Pair2\(/, "@__nurl_clone_Pair2_via(")
+    print; if (m && /^}/) m = 0 }' "$TMP/cl.ll" > "$TMP/cl_via_maybe.ll"
+grep -q 'call %Pair2 @__nurl_clone_Pair2_via(' "$TMP/cl_via_maybe.ll" || { echo "FAIL: cl_via_maybe's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/cl_via_maybe.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_handed_on_whole_from_maybe refused"
+else echo "FAIL: a_clone_handed_on_whole_from_maybe not refused"; fail=1; fi
 # A Vec of Strings: the buffer cloned by `nurl_vec_clone`, each String by
 # the element cloner, both bodies read: validated. No element cloner (the
 # Strings shared), or a cloner that stores the element back uncloned:
