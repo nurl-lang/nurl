@@ -26773,7 +26773,7 @@ unsafe @ eng_print_types → v {
     }
     = g_eng_nref ne
     ? == 0 g_eng_decide { ( __core_o ? == ne 0 `eng\tverdict\truns-clean\n` `eng\tverdict\trejected\n` ) } {}
-    ? != 0 g_s3_on { ( s3_compare ) } {}
+    ? != 0 g_s3_on { ( s3_compare ) ( s3_compare_args ) } {}
 }
 
 // A finding of the engine as a diagnostic: the file of the function it is
@@ -32187,6 +32187,62 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
 // says - `s3 retown <callee> walk=<lent><dyn> eng=<res><mixed>` on stderr
 // where they differ (walk: 1 lent, 1 answered per call; engine: res 1 own
 // 2 lent, mixed 1). A callee the engine has no summary of is counted.
+// One of the walk's per-argument answers, for s3_compare_args.
+@ s3_note s kind s callee s generic s index b v → v {
+    ( nurl_sym_def g_pending_impl `s3args` ( nurl_str_cat4 ( nurl_sym_get g_pending_impl `s3args` ) ( nurl_str_cat4 kind ` ` callee ` ` ) ( nurl_str_cat4 ? == 0 ( nurl_str_len generic ) `-` generic ` ` index ` ` ) ? v `1 ` `0 ` ) )
+}
+
+// Does the callee keep argument `k` itself - its handle in the result, or
+// its value stored into another argument - not only a view of it, which
+// codegen hands over nothing for?
+@ s3_keeps_value i sm i k → b {
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_RHOLDS ) {
+        : i t ( sm_at sm SM_RHOLDS e )
+        ? & == ( tp_at t 4 1 ) k & == ( tp_at t 4 2 ) 0 == ( tp_at t 4 3 ) LK_HANDLE { ^ T } {}
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n sm SM_STORES ) {
+        : i t ( sm_at sm SM_STORES e )
+        ? & & == ( tp_at t 5 2 ) k == ( tp_at t 5 3 ) 0 | == ( tp_at t 5 4 ) SK_VALUE == ( tp_at t 5 4 ) LK_HANDLE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// …and the engine's: argument `index` is in the callee's SM_CONSUMES.
+@ s3_compare_args → v {
+    : ~ s rest ( nurl_sym_get g_pending_impl `s3args` )
+    : ~ i n 0
+    : ~ i bad 0
+    : ~ i wt 0
+    : ~ i none 0
+    ~ != 0 ( nurl_str_len rest ) {
+        : s kind ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s callee ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s index ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s wv ( str_first_word rest ) = rest ( str_skip_word rest )
+        = n + n 1
+        : ~ i f ( ef_find ( eng_intern callee ) )
+        ? & < f 0 ! ( seq generic `-` ) { = f ( ef_find ( eng_intern generic ) ) } {}
+        : i sm ? >= f 0 ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+        ? < sm 0 { = none + none 1 } {
+            : i k + ( nurl_str_to_int index ) ? >= f 0 ( ef_ncap f ) 0
+            // (the engine says a kept argument by where it is stored, the
+            // walk by `keeps`: either is codegen's "handed over")
+            : b ec | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k )
+            ? != ec ( seq wv `1` ) {
+                = bad + bad 1
+                ? ( seq wv `1` ) { = wt + wt 1 } {}
+                ( nurl_eprintln ( nurl_str_cat4 ( nurl_str_cat4 `s3 ` kind ` ` callee ) ( nurl_str_cat3 `[` index `]` ) ( nurl_str_cat ` walk=` wv ) ? ec ` eng=1` ` eng=0` ) )
+            } {}
+        }
+    }
+    ( nurl_eprintln ( nurl_str_cat4 ( nurl_str_cat3 `s3 args total=` ( nurl_str_int n ) ` differ=` ) ( nurl_str_int bad ) ( nurl_str_cat ` walk-consumes-engine-not=` ( nurl_str_int wt ) ) ( nurl_str_cat ` nosummary=` ( nurl_str_int none ) ) ) )
+}
+
 @ s3_compare → v {
     : ~ s rest ( nurl_sym_get g_pending_impl `s3rets` )
     : ~ i n 0
@@ -97190,6 +97246,7 @@ unsafe @ bck_scalar_lty s t → b {
         ? == 0 ( nurl_str_len keeps ) { = keeps ( nurl_sym_get g_fn_keeps generic ) } {}
         ( nurl_print flag ) ( nurl_print ` = private constant i1 ` )
         ( nurl_print ? | ( str_contains_word sinks index ) ( str_contains_word keeps index ) `true` `false` ) ( nurl_print `\n` )
+        ? != 0 g_s3_on { ( s3_note `sink` callee generic index | ( str_contains_word sinks index ) ( str_contains_word keeps index ) ) } {}
     }
     : s consumeflags ( nurl_sym_get g_pending_impl `consumeflags` )
     : i consumeflags_n ( nurl_str_len consumeflags )
@@ -97212,9 +97269,10 @@ unsafe @ bck_scalar_lty s t → b {
         // (…and one kept in memory managed by hand that takes it over:
         // __param_consumed.)
         ( nurl_print `@.__nurl_consume.` ) ( nurl_print number ) ( nurl_print ` = private constant i1 ` )
-        ( nurl_print ? | ( str_contains_word sinks index ) & ( str_contains_word keeps index )
-        | | ( str_contains_word st index ) ! ( str_contains_word hk index ) ( str_contains_word ohk index ) `true` `false` )
+        : b __cv | ( str_contains_word sinks index ) & ( str_contains_word keeps index ) | | ( str_contains_word st index ) ! ( str_contains_word hk index ) ( str_contains_word ohk index )
+        ( nurl_print ? __cv `true` `false` )
         ( nurl_print `\n` )
+        ? != 0 g_s3_on { ( s3_note `consume` callee generic index __cv ) } {}
     }
 }
 

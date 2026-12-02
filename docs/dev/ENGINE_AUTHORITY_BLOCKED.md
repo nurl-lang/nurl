@@ -84,4 +84,4 @@ Codegen is not yet independent of the walk. Over the 2,037 tracked files that co
 | owned, per call | lent | 448 | |
 | lent | none | 210 | |
 
-Retown is one of the nine module-end answers; the others (`consume`, `sink`, `argtransfer`, `store`, `dtor`, `lendone`, `lendpart`, `retslc`) want the same differential before the engine can write them.
+The per-argument answers `@.__nurl_sink` (the callee takes or keeps the argument) and `@.__nurl_consume` are compared the same way (`s3 args`): the engine's answer is the argument in `SM_CONSUMES`, or kept itself - its handle in the result, or its value stored into another argument (`s3_keeps_value`; a view kept, or what a share holds, is no handover). Over the same files: 791,769 answers, 679 differ (0.09 %) - mostly `mem_put_back`'s write-back (`vec_put_back`, `__h2_set_stream`), which the engine says as `SM_PUTBACK` - and 2,087 have no engine summary. The others (`argtransfer`, `store`, `dtor`, `lendone`, `lendpart`, `retslc`) want the same differential before the engine can write them.
