@@ -909,6 +909,14 @@ cmp -s "$TMP/ag.ll" "$TMP/ag_extra.ll" && { echo "FAIL: ag's extra-value edit di
 if "$NURL_CERT" tv "$TMP/ag_extra.ll" "${AGJ[@]}" -v | grep -qF "unsupported: __nurl_fn.nested: an aggregate owed a hand-on at a panicking call"; then
   echo "ok: an_aggregate_carrying_a_value_no_registration_covers refused"
 else echo "FAIL: an_aggregate_carrying_a_value_no_registration_covers not refused"; fail=1; fi
+# (the registration's flag set false before the panicking call: the drain
+# skips the Pair, and b, handed into it, leaks; caught, review of github#2533)
+awk '/^define void @__nurl_fn.nested\(/{m=1} { print; if (m && $0 ~ /call void @nurl_journal_push_drop2\(ptr %j[0-9]+, ptr %k[0-9]+, ptr @__jdrop_Pair\)/ && !d++) { split($0, a, "ptr "); f = a[3]; sub(/,.*/, "", f); print "  store i1 0, ptr " f } } m && /^}/ { m = 0 }' "$TMP/ag.ll" > "$TMP/ag_off.ll"
+cmp -s "$TMP/ag.ll" "$TMP/ag_off.ll" && { echo "FAIL: ag's flag-off edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/ag_off.ll" "${AGJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: an_aggregate_registration_turned_off_before_the_panic caught" ;;
+  *) echo "FAIL: an_aggregate_registration_turned_off_before_the_panic not caught"; fail=1 ;;
+esac
 # 2g. (AGORA-1106) two `if` arms each arm a defer, released in one cleanup
 # under two guards in sequence: several joins copied before the walk knows
 # every guard (more rounds than one guard needs)
