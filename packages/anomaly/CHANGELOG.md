@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.36.9] — 2026-12-02
+
+### Fixed
+
+- **The published manifest asks for oauth `^0.3`**, as the source has since 0.36.8's release: 0.36.8's tarball still named `^0.2`, so an install resolved the oauth 0.2 line instead of the 0.3 line the tree builds and tests against.
+
 ## [0.36.8] — 2026-11-11
 
 ### Fixed

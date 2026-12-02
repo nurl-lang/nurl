@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.9] — 2026-12-02
+
+### Changed
+
+- `image_of` takes its pixel buffer as `sink`: the buffer moves into the image, as the comment always said. The compiler now reads a parameter handed back whole as lent unless it is `sink` (D4c), and an image must own its pixels.
+
 ## [0.7.8] — 2026-11-03
 
 Requires NURL 0.86.0.

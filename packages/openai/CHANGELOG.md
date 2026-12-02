@@ -2,7 +2,7 @@
 
 All notable changes to this package are documented here.
 
-## [0.1.0] — unreleased
+## [0.1.0] — 2026-12-02
 
 Requires NURL 0.96.0.
 
