@@ -5347,6 +5347,19 @@ $ `tv_core.nu`
                             }
                         } {
                             ? ! ( __tv_fresh_of_arg0 ctx ( string_data cn ) ) { ^ F } {}
+                            // (the value reaches the callee at argument 0 only,
+                            // which __tv_fresh_of_arg0 read: every other argument
+                            // is a scalar, so no other position can take it)
+                            : ~ i ak 1
+                            ~ < ak ( vec_len [String] . pc raw_args ) {
+                                : String ar ( string_trim ( vec_at [String] . pc raw_args ak ) )
+                                : String aw ( ll_last_word ( string_data ar ) )
+                                : i tl - - ( string_len ar ) ( string_len aw ) 1
+                                ? < tl 1 { ^ F } {}
+                                : String aty ( string_trim ( string_substr ar 0 tl ) )
+                                ? ! ( __tv_is_scalar_ty ( string_data aty ) ) { ^ F } {}
+                                = ak + ak 1
+                            }
                         }
                         : String a0 ( ll_arg_value ( string_data ( string_trim ( vec_at [String] . pc raw_args 0 ) ) ) )
                         ? & ! vclone ( nc_is a0 ( string_data v ) ) {

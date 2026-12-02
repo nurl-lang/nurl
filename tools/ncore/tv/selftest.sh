@@ -1180,6 +1180,17 @@ grep -q 'call %Pair2 @__nurl_clone_Pair2_via(' "$TMP/cl_via_twice.ll" || { echo 
 if "$NURL_CERT" tv "$TMP/cl_via_twice.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
   echo "ok: a_clone_handed_on_whole_cloned_twice refused"
 else echo "FAIL: a_clone_handed_on_whole_cloned_twice not refused"; fail=1; fi
+# ... or handed at argument 1 as well, to one that takes that argument as a
+# `sink` and hands it back (`pass2`): argument 0's mode is not the call's
+awk '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
+      print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"
+      print "  %d0 = call %Pair2 @__nurl_fn.pass2(%Pair2 %v, %Pair2 %v)"; print "  ret %Pair2 %d0"; print "}"; m = 1 }
+    if (m && $0 ~ /call %Pair2 @__nurl_clone_Pair2\(/) sub(/@__nurl_clone_Pair2\(/, "@__nurl_clone_Pair2_via(")
+    print; if (m && /^}/) m = 0 }' "$TMP/cl.ll" > "$TMP/cl_via_pass2.ll"
+grep -q 'call %Pair2 @__nurl_clone_Pair2_via(' "$TMP/cl_via_pass2.ll" || { echo "FAIL: cl_via_pass2's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/cl_via_pass2.ll" --sums "$TMP/cl.core" --fn __nurl_fn.dup -v | grep -qF "returns an owned value that the walk does not track"; then
+  echo "ok: a_clone_handed_on_whole_at_a_second_argument_taken_as_a_sink refused"
+else echo "FAIL: a_clone_handed_on_whole_at_a_second_argument_taken_as_a_sink not refused"; fail=1; fi
 # ... or to one that lends it back on some calls (`maybe`, `retdyn=1`)
 awk '{ if ($0 ~ /^define %Pair2 @__nurl_fn.dup\(/) {
       print "define linkonce_odr %Pair2 @__nurl_clone_Pair2_via(%Pair2 %v) {"; print "entry:"
