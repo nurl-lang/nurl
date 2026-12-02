@@ -1,0 +1,21 @@
+### Added
+
+- **formal D: a call that returns leaves every caller slot it found owned, owned** (AGORA-1100, step 2c-iii; `D.Tie.callIn_keeps_owned`). Ownership here is `KO`: the slot is as it was, or, for a `Vec` changed in place, still owns one. This holds whichever way the callee reached the slot:
+  - **An `inout` argument** comes back at its frozen node's end.
+  - **A slot a closure captures by name** comes back at the end of the node of the call through the closure.
+  - **Every other slot** is kept as it was.
+  - The new pieces:
+    - **The cover, along the spine** (`D.Tie.Cov`, new formal/D/RunCov.lean). Along the spine of the call's inside, the slot is recorded by a frozen node, or a panic waits, or a `recover` frame started with it owned (A2's `CatchOK` keeps it there), or it is still owned.
+    - **Steps and runs keep the cover.** A typed step keeps it (`Step.cov`), and so does a typed run with its sweeps and reaps (`steps_cov`, `steps_cov_end`).
+    - **A waiting panic** (`D.Tie.Pend`, new formal/D/RunCover.lean). A destructor frame that holds a panic abandons its body's frozen nodes. The run after it has no normal end, and no `exit` drops the waiting panic (`Stmt.noex`, `Step.pend_keep`).
+    - **Records** (`Stmt.nmx`, formal/D/OwnCover.lean). These are the names a statement holds outside the frozen nodes that record them. A step keeps an older slot out of them (`Step.nmx_keep`).
+    - **No `sink` capture.** A typed call through a package passes no captured slot to a `sink` parameter, since a package captures only `in` or `inout` (`TypedAt.capS`).
+    - **Typed binding forms are source code** (`A2.StmtT.binder_src`).
+
+### Changed
+
+- **formal D: `Step.keepOwnIO` is split.** It becomes `Step.koKeep` (ownership) and `Step.nmioKeep` (names), and `keepOwnIO` is now their pair.
+  - `koKeep` asks less than before. It needs only that no `sink` parameter takes the slot (`CapS`), and that the slot is held nowhere outside a record and recorded by no frozen node on the spine (`NoRec`).
+  - `Stmt.nmx` moves into formal/D/OwnStep.lean.
+  - The proof is 47 lines shorter.
+  - No NURL program, nurlc, nurl-cert or runtime code changes.

@@ -12,6 +12,9 @@ public import D.CallFrame
 public import D.OwnFrame
 public import D.OwnStep
 public import D.RecoverFrame
+public import D.OwnCover
+public import D.RunCover
+public import D.RunCov
 
 @[expose] public section
 

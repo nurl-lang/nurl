@@ -557,342 +557,352 @@ local macro "nmio_close" : tactic => `(tactic| simp_all only [Stmt.nmio, Rhs.var
   not_false_eq_true, and_true, true_and, and_self, ne_eq, List.cons_append, List.nil_append,
   List.mem_map, List.map_nil])
 
-/-- **`Step.keepOwn`, counting what frozen nodes record**: a step that
-    names the slot nowhere, not even as a frozen node's `inout` argument,
-    keeps it as `Step.keepOwn` does and names it nowhere after. -/
-theorem Step.keepOwnIO {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) :
-    ∀ {y : Var}, CapY P m.st m.nv y s →
-      y ∉ s.nmio → y < m.nv → KO (m.st y) (r.mem.st y) ∧ ∀ m' s', r = .ok m' s' → y ∉ s'.nmio := by
+/-- The names a statement holds outside every frozen node that records
+    them as its call's `inout` arguments. -/
+def _root_.A2.Stmt.nmx : Stmt → List Var
+  | .skip => []
+  | .seq a b => a.nmx ++ b.nmx
+  | .letv x r s => x :: r.vars ++ s.nmx
+  | .letcall x _ args s => x :: args ++ s.nmx
+  | .assign x r => x :: r.vars
+  | .ite c a b => c.vars ++ a.nmx ++ b.nmx
+  | .while c s => c.vars ++ s.nmx
+  | .push x y => [x, y]
+  | .free x => [x]
+  | .scope x s => x :: s.nmx
+  | .rbind p s => p :: s.nmx
+  | .frozen _ io s => s.nmx.filter (fun v => !io.contains v)
+  | .panic => []
+  | .letrec x _ s => x :: s.nmx
+  | .catchR x _ s => x :: s.nmx
+  | .unpair y x z s => y :: x :: z :: s.nmx
+  | .callc x c _ _ zs s => x :: c :: zs ++ s.nmx
+  | .letd x _ r s => x :: r.vars ++ s.nmx
+  | .scopeD x _ s => x :: s.nmx
+  | .edit _ x op => x :: op.vars
+  | .withLock a x s => x :: a :: s.nmx
+  | .scopeL _ _ x s => x :: s.nmx
+  | .insert x i y => x :: y :: i.vars
+  | .withElem v i x s => x :: v :: i.vars ++ s.nmx
+  | .callcE x c _ zs s => x :: c :: zs ++ s.nmx
+  | .block s => s.nmx
+  | .give v _ x s => x :: v :: s.nmx
+  | .exit _ => []
+  | .loop s => s.nmx
+  | .takeB x i y s => y :: x :: i.vars ++ s.nmx
+
+/-- What a statement holds outside its records, it names. -/
+theorem nmx_sub_nm (s : Stmt) : ∀ v, v ∈ s.nmx → v ∈ s.nm := by
+  induction s <;> intro v hv <;> simp_all [Stmt.nm, Stmt.nmx] <;> grind
+
+/-- No frozen node on the statement's spine records `y`. -/
+def NoRec (y : Var) : Stmt → Prop
+  | .seq a _ => NoRec y a
+  | .scope _ s => NoRec y s
+  | .scopeD _ _ s => NoRec y s
+  | .rbind _ s => NoRec y s
+  | .frozen _ io s => y ∉ io ∧ NoRec y s
+  | .catchR _ _ s => NoRec y s
+  | .scopeL _ _ _ s => NoRec y s
+  | .block s => NoRec y s
+  | .give _ _ _ s => NoRec y s
+  | _ => True
+
+/-- A slot named nowhere, not even in a record, is held nowhere outside
+    one, and no record on the spine holds it. -/
+theorem nmx_noRec_of_nmio {y : Var} {s : Stmt} (h : y ∉ s.nmio) : y ∉ s.nmx ∧ NoRec y s := by
+  refine ⟨fun hm => h (nm_sub_nmio _ _ (nmx_sub_nm _ _ hm)), ?_⟩
+  induction s <;> simp_all [Stmt.nmio, NoRec]
+
+/-- A call through a package passes the slot `y` to no `sink` parameter
+    (`CapY` weakened: an `inout` pairing is allowed, its frozen node records
+    the slot). -/
+def CapS (P : Prog) (st : Var → Option A2.Slot) (nv : Nat) (y : Var) : Stmt → Prop
+  | .seq a _ => CapS P st nv y a
+  | .scope _ s => CapS P st nv y s
+  | .scopeD _ _ s => CapS P st nv y s
+  | .rbind _ s => CapS P st nv y s
+  | .frozen _ _ s => CapS P st nv y s
+  | .catchR _ _ s => CapS P st nv y s
+  | .scopeL _ _ _ s => CapS P st nv y s
+  | .block s => CapS P st nv y s
+  | .give _ _ _ s => CapS P st nv y s
+  | .callc _ c j _σ zs _ => ∀ o fs te ms env cs f fn, st c = some ⟨o, some (.pkg fs te ms env cs)⟩ →
+      fs[j]? = some f → P[f]? = some fn → ∀ p ∈ fn.params.zip (nv :: zs ++ cs.map (·.1)),
+      p.1.1 = .sink → p.2 ∈ nv :: zs ∨ p.2 ≠ y
+  | _ => True
+
+/-- Passing `y` only to `in` parameters passes it to no `sink` one. -/
+theorem CapY.toS {P : Prog} {st : Var → Option A2.Slot} {nv : Nat} {y : Var} {s : Stmt}
+    (h : CapY P st nv y s) : CapS P st nv y s := by
+  induction s <;> simp only [CapY, CapS] at h ⊢ <;> try trivial
+  all_goals first
+    | (intro o fs te ms env cs f fn hc hf hfn p hp hs
+       exact h o fs te ms env cs f fn hc hf hfn p hp (fun e => by rw [hs] at e; cases e))
+    | (expose_names; solve_by_elim)
+
+/-- **A step keeps a slot its statement holds nowhere outside a frozen
+    node's record, and that no record on its spine holds, owned** (`KO`), if a
+    call through a package passes it to no `sink` parameter (`CapS`). -/
+theorem Step.koKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) :
+    ∀ {y : Var}, CapS P m.st m.nv y s → y ∉ s.nmx → NoRec y s → y < m.nv → KO (m.st y) (r.mem.st y) := by
   induction h with
-  | seqSkip =>
-    intro y _ hyn _
-    exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
-  | seqL _ ih =>
-    intro y hck hyn hlt
-    have hyn' : y ∉ _ := fun h => hyn (List.mem_append_left _ h)
-    obtain ⟨h1, h2⟩ := ih hck hyn' hlt
-    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; nmio_close⟩
-  | seqP _ ih =>
-    intro y hck hyn hlt
-    exact ⟨(ih hck (fun h => hyn (List.mem_append_left _ h)) hlt).1, fun _ _ he => by cases he⟩
+  | seqL _ ih | seqP _ ih =>
+    intro y hck hyn hr hlt
+    exact ih hck (fun h => hyn (List.mem_append_left _ h)) hr hlt
   | @letv m' x r s v o0 hx he =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
-    refine ⟨?_, fun _ _ he' => by cases he'; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
     show KO _ ((m'.set x _).st y); refine Or.inl ?_
     rw [Mem.set_st, upd_ne _ _ hyn.1, EvalR.st_ne he hyn.2.1]
-  | letvP _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he⟩
   | @letcall m' x f args s fn hf hx hb =>
-    intro y _ hyn hlt
-    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
-    obtain ⟨hyx, hya, hys⟩ := hyn
-    refine ⟨?_, fun _ _ he => ?_⟩
-    · show KO _ ((({ (m'.set x _).set (m.nv + fn.params.length) _ with nv := _ } : Mem)).st y); refine Or.inl ?_
-      simp only [Mem.set_st]
-      rw [upd_ne _ _ (ne_add_of_lt hlt _), upd_ne _ _ hyx]
-      exact BindParams.keep hb (Nat.lt_of_lt_of_le hlt (Nat.le_add_right _ 0))
-        (fun p hp e => absurd (e ▸ (List.of_mem_zip hp).2) hya)
-    · cases he
-      simp only [callStmt, Stmt.nmio, List.mem_cons, List.mem_append, not_or]
-      refine ⟨hyx, fun hm => ?_, hys⟩
-      rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, he⟩
-      · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
-      · exact hyx h
-      · have hil : i < args.length := by
-          rw [← BindParams.len hb]; exact (List.getElem?_eq_some_iff.mp hi).1
-        exact hya (he ▸ getD_mem hil 0)
+    intro y _ hyn _ hlt
+    simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
+    obtain ⟨hyx, hya, -⟩ := hyn
+    show KO _ ((({ (m'.set x _).set (m.nv + fn.params.length) _ with nv := _ } : Mem)).st y); refine Or.inl ?_
+    simp only [Mem.set_st]
+    rw [upd_ne _ _ (ne_add_of_lt hlt _), upd_ne _ _ hyx]
+    exact BindParams.keep hb (Nat.lt_of_lt_of_le hlt (Nat.le_add_right _ 0))
+      (fun p hp e => absurd (e ▸ (List.of_mem_zip hp).2) hya)
   | @scopeSkip x sl a' hx hd =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    exact ⟨Or.inl <| by show (({ m with alloc := a' } : Mem).remove x).st y = _; simp [upd_ne _ _ hyn.1],
-      fun _ _ he => by cases he; nmio_close⟩
-  | scopeIn _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    obtain ⟨h1, h2⟩ := ih hck hyn.2 hlt
-    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
+    exact Or.inl <| by show (({ m with alloc := a' } : Mem).remove x).st y = _; simp [upd_ne _ _ hyn.1]
+  | scopeIn _ ih | rbindIn _ ih | catchIn _ ih | scopeDIn _ ih | scopeLIn _ ih | scopeDP _ _ _ ih
+  | scopeDPDrain _ _ ih | scopeLPD _ _ _ _ _ ih =>
+    intro y hck hyn hr hlt
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
+    exact ih hck hyn.2 hr hlt
   | @scopeP m1 x s sl a' _ hx hd ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he⟩
+    intro y hck hyn hr hlt
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
     show KO _ ((({ m1 with alloc := a' } : Mem).remove x).st y)
-    simp only [Mem.remove_st]; rw [upd_ne _ _ hyn.1]; exact (ih hck hyn.2 hlt).1
+    simp only [Mem.remove_st]; rw [upd_ne _ _ hyn.1]; exact ih hck hyn.2 hr hlt
   | @rbindSkip p w0 hp =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    exact ⟨Or.inl <| by show (m.remove p).st y = _; simp [upd_ne _ _ hyn.1], fun _ _ he => by cases he; nmio_close⟩
-  | rbindIn _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    obtain ⟨h1, h2⟩ := ih hck hyn.2 hlt
-    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
+    exact Or.inl <| by show (m.remove p).st y = _; simp [upd_ne _ _ hyn.1]
   | @rbindP m1 p s w0 _ hp ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he⟩
+    intro y hck hyn hr hlt
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
     show KO _ ((m1.remove p).st y)
-    simp only [Mem.remove_st]; rw [upd_ne _ _ hyn.1]; exact (ih hck hyn.2 hlt).1
-  | frozenSkip => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
-  | blockSkip => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
-  | blockExit hx =>
-    intro y _ hyn _
-    exact ⟨Or.inl rfl, fun _ _ he => by cases he; exact fun h => hyn (hx.nmio h)⟩
-  | loop => intro _ y hyn _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; simp_all [Stmt.nmio]⟩
-  | frozenIn _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_append, not_or] at hyn
-    obtain ⟨h1, h2⟩ := ih hck hyn.2 hlt
-    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; nmio_close⟩
-  | blockIn _ ih =>
-    intro y hck hyn hlt
-    obtain ⟨h1, h2⟩ := ih hck hyn hlt
-    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; exact this⟩
-  | frozenP _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_append, not_or] at hyn
-    exact ⟨(ih hck hyn.2 hlt).1, fun _ _ he => by cases he⟩
-  | blockP _ ih =>
-    intro y hck hyn hlt
-    exact ⟨(ih hck hyn hlt).1, fun _ _ he => by cases he⟩
-  | giveIn _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    obtain ⟨h1, h2⟩ := ih hck hyn.2.2 hlt
-    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; nmio_close⟩
-  | giveP _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    exact ⟨(ih hck hyn.2.2 hlt).1, fun _ _ he => by cases he⟩
-  | giveSkip => intro _ y hyn _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
+    simp only [Mem.remove_st]; rw [upd_ne _ _ hyn.1]; exact ih hck hyn.2 hr hlt
+  | frozenIn _ ih | frozenP _ ih =>
+    intro y hck hyn hr hlt
+    exact ih hck (fun h => hyn (List.mem_filter.mpr ⟨h, by simpa using hr.1⟩)) hr.2 hlt
+  | blockIn _ ih | blockP _ ih => intro y hck hyn hr hlt; exact ih hck hyn hr hlt
+  | giveIn _ ih | giveP _ ih =>
+    intro y hck hyn hr hlt
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
+    exact ih hck hyn.2.2 hr hlt
   | @assign m1 x r v o0 sl a' _ he hx hd =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he' => by cases he'; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
     show KO _ ((({ m1 with alloc := a' } : Mem).set x _).st y); refine Or.inl ?_
     simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1]; exact EvalR.st_ne he hyn.2
-  | assignP _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he⟩
-  | iteT _ _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
-  | iteF _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
-  | «while» => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
   | @push m1 x y' v t c d es ht _ _ _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
     show KO _ ((m1.set x _).st y); refine Or.inl ?_
     simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1]; exact TakeVal.st_ne ht hyn.2
   | @pushRealloc m1 x y' v t c d es ht _ _ _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
     show KO _ ((({ m1 with alloc := _, nid := _ } : Mem).set x _).st y); refine Or.inl ?_
     simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1]; exact TakeVal.st_ne ht hyn.2
   | @editPush m1 b x y' ow v T T' t c d es ht hn _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, Edit.vars, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
-    have h1 := TakeVal.st_ne ht hyn.2
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, Edit.vars, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
     show KO _ ((m1.set ow _).st y)
-    exact ko_set h1 hn.2.2.1
+    exact ko_set (TakeVal.st_ne ht hyn.2) hn.2.2.1
   | @editPushRealloc m1 b x y' ow v T T' t c d es ht hn _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, Edit.vars, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
-    have h1 := TakeVal.st_ne ht hyn.2
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, Edit.vars, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
     show KO _ ((({ m1 with alloc := _, nid := _ } : Mem).set ow _).st y)
-    exact ko_set (m1 := { m1 with alloc := _, nid := _ }) h1 hn.2.2.1
+    exact ko_set (m1 := { m1 with alloc := _, nid := _ }) (TakeVal.st_ne ht hyn.2) hn.2.2.1
   | @editTrunc b x ow i n T T' t c d es a' _ hn _ _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ _ _ _
     show KO _ ((({ m with alloc := a' } : Mem).set ow _).st y)
     exact ko_set (m1 := { m with alloc := a' }) rfl hn.2.2.1
   | @editSet m1 b x y' ow i n v T T' t c d es a' _ _ ht hn _ _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, Edit.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, Edit.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
       not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
-    have h1 := TakeVal.st_ne ht hyn.2.2
     show KO _ ((({ m1 with alloc := a' } : Mem).set ow _).st y)
-    exact ko_set (m1 := { m1 with alloc := a' }) h1 hn.2.2.1
+    exact ko_set (m1 := { m1 with alloc := a' }) (TakeVal.st_ne ht hyn.2.2) hn.2.2.1
   | @editSetOOB m1 b x y' ow i n v T t c d es a' _ ht _ _ _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, Edit.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, Edit.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
       not_or] at hyn
-    exact ⟨Or.inl (TakeVal.st_ne ht hyn.2.2), fun _ _ he => by cases he; nmio_close⟩
+    exact Or.inl (TakeVal.st_ne ht hyn.2.2)
   | @insert m1 x y' i n v t c d es _ ht _ _ _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
     show KO _ ((m1.set x _).st y); refine Or.inl ?_
     simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1]; exact TakeVal.st_ne ht hyn.2.1
   | @withElem v x i s t c d n es _ _ _ _ _ hx =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
     show KO _ (((m.set v _).set x _).st y); refine Or.inl ?_
     simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1, upd_ne _ _ hyn.2.1]
-  | withElemOOB _ _ _ _ | takeBOOB _ _ _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he⟩
   | @takeB x y' ow i s0 n T T' t c d es _ _ hn _ _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
     show KO _ (((m.set ow _).set y' _).st y)
     rw [Mem.set_st, upd_ne _ _ hyn.1]; exact ko_set (m1 := m) rfl hn.2.2.1
   | @free x t a' _ _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, List.not_mem_nil, or_false] at hyn
-    exact ⟨Or.inl <| by show (({ m with alloc := a' } : Mem).set x _).st y = _; simp [upd_ne _ _ hyn],
-      fun _ _ he => by cases he; nmio_close⟩
-  | panic => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he⟩
-  | waitPanic _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, List.not_mem_nil, or_false] at hyn
+    exact Or.inl <| by show (({ m with alloc := a' } : Mem).set x _).st y = _; simp [upd_ne _ _ hyn]
   | @letrec x f s fn hf hps hx =>
-    intro y _ hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => ?_⟩
-    · show KO _ ((({ (m.set x _).set (m.nv + fn.params.length) _ with nv := _ } : Mem)).st y); refine Or.inl ?_
-      simp only [Mem.set_st]
-      rw [upd_ne _ _ (ne_add_of_lt hlt _), upd_ne _ _ hyn.1]
-    · cases he
-      have hci : y ∉ (callIn fn [] m.nv x).nmio := fun hm => by
-        rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, _⟩
-        · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
-        · exact hyn.1 h
-        · rw [hps] at hi; cases hi
-      simp only [recStmt]; nmio_close
-  | catchIn _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    obtain ⟨h1, h2⟩ := ih hck hyn.2 hlt
-    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; nmio_close⟩
-  | catchSkip => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ hyn _ hlt
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
+    show KO _ ((({ (m.set x _).set (m.nv + fn.params.length) _ with nv := _ } : Mem)).st y); refine Or.inl ?_
+    simp only [Mem.set_st]
+    rw [upd_ne _ _ (ne_add_of_lt hlt _), upd_ne _ _ hyn.1]
   | @unpair y0 x z s v w0 _ _ _ _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
     show KO _ ((((m.set y0 _).set x _).set z _).st y); refine Or.inl ?_
     simp only [Mem.set_st]; rw [upd_ne _ _ hyn.2.2.1, upd_ne _ _ hyn.2.1, upd_ne _ _ hyn.1]
   | @callc m1 x c j σc zs k o0 fs te ms env cs f fn hc hfs hf hx hb =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
-    obtain ⟨hyx, hyc, hyz, hyk⟩ := hyn
+    intro y hck hyn hr hlt
+    simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
+    obtain ⟨hyx, -, hyz, -⟩ := hyn
     have hyv : y ≠ m.nv := Nat.ne_of_lt hlt
-    -- every argument equal to `y` is an `in` one
-    have hinp : ∀ p ∈ fn.params.zip (m.nv :: zs ++ cs.map (·.1)), p.2 = y → p.1.1 = .inp := by
-      intro p hp e
-      refine Classical.byContradiction fun hne => ?_
-      rcases hck o0 fs te ms env cs f fn hc hfs hf p hp hne with h | h
+    -- no argument equal to `y` is a `sink` one
+    have hns : ∀ p ∈ fn.params.zip (m.nv :: zs ++ cs.map (·.1)), p.2 = y → p.1.1 ≠ .sink := by
+      intro p hp e hs
+      rcases hck o0 fs te ms env cs f fn hc hfs hf p hp hs with h | h
       · rw [e] at h
         rcases List.mem_cons.mp h with h | h
         · exact hyv h
         · exact hyz h
       · exact h e
-    refine ⟨?_, fun _ _ he => ?_⟩
-    · show KO _ ((({ (m1.set x _).set (m.nv + 1 + fn.params.length) _ with nv := _ } : Mem)).st y); refine Or.inl ?_
-      simp only [Mem.set_st]
-      rw [upd_ne _ _ (ne_add_of_lt (Nat.lt_succ_of_lt hlt) _), upd_ne _ _ hyx,
-        BindParams.keep hb (Nat.lt_succ_of_lt hlt) hinp]
-      show A2.upd m.st m.nv _ y = _
-      rw [upd_ne _ _ hyv]
-    · cases he
-      have hci : y ∉ (callIn fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x).nmio := fun hm => by
-        rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, he⟩
-        · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_succ_of_lt hlt) h)
-        · exact hyx h
-        · have hz := mem_zip_of_getElem? (BindParams.len hb) hi
-          rw [he] at hz
-          have := hinp _ hz rfl
-          cases this
-      nmio_close
-  | @callcE x c j zs k fs te ms env f fn _ _ _ hx _ =>
-    intro y _ hyn hlt
-    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
+    show KO _ ((({ (m1.set x _).set (m.nv + 1 + fn.params.length) _ with nv := _ } : Mem)).st y); refine Or.inl ?_
+    simp only [Mem.set_st]
+    rw [upd_ne _ _ (ne_add_of_lt (Nat.lt_succ_of_lt hlt) _), upd_ne _ _ hyx,
+      BindParams.keepNoSink hb (Nat.lt_succ_of_lt hlt) hns]
+    show A2.upd m.st m.nv _ y = _
+    rw [upd_ne _ _ hyv]
+  | @callcE x c j zs k fs te ms env f fn _ _ _ hx _ | @callcD x c j zs k fs te ms env f fn _ _ _ _ hx _ =>
+    intro y _ hyn _ hlt
+    simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
     have hyv : y ≠ m.nv := Nat.ne_of_lt hlt
-    have hyv1 : y ≠ m.nv + 1 := ne_add_of_lt hlt 1
-    refine ⟨?_, fun _ _ he => by cases he; simp only [handStmt]; nmio_close⟩
-    show KO _ ((({ ((m.set c _).set m.nv _).set x _ with nv := _ } : Mem)).st y); refine Or.inl ?_
-    simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1, upd_ne _ _ hyv, upd_ne _ _ hyn.2.1]
-  | @callcD x c j zs k fs te ms env f fn pt _ _ _ hx _ =>
-    intro y _ hyn hlt
-    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
-    have hyv : y ≠ m.nv := Nat.ne_of_lt hlt
-    have hyv1 : y ≠ m.nv + 1 := ne_add_of_lt hlt 1
-    refine ⟨?_, fun _ _ he => by cases he; simp only [handStmtD]; nmio_close⟩
     show KO _ ((({ ((m.set c _).set m.nv _).set x _ with nv := _ } : Mem)).st y); refine Or.inl ?_
     simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1, upd_ne _ _ hyv, upd_ne _ _ hyn.2.1]
   | @catchP m1 x m0 s _ _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
+    intro y hck hyn hr hlt
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
     show KO _ ((m1.set x _).st y)
-    simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1]; exact (ih hck hyn.2 hlt).1
+    simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1]; exact ih hck hyn.2 hr hlt
   | @letd m' x f r s v o0 hx he =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
-    refine ⟨?_, fun _ _ he' => by cases he'; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
     show KO _ ((m'.set x _).st y); refine Or.inl ?_
     rw [Mem.set_st, upd_ne _ _ hyn.1, EvalR.st_ne he hyn.2.1]
-  | letdP _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he⟩
-  | scopeDIn _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    obtain ⟨h1, h2⟩ := ih hck hyn.2 hlt
-    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; nmio_close⟩
-  | scopeDEnd _ _ =>
-    intro y _ hyn hlt
-    have hyv : y ≠ _ := Nat.ne_of_lt hlt
-    exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
   | @scopeDMoved x f _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    exact ⟨Or.inl <| by show (m.remove x).st y = _; simp [upd_ne _ _ hyn.1], fun _ _ he => by cases he; nmio_close⟩
-  | scopeDDrain _ =>
-    intro y _ hyn hlt
-    have hyv : y ≠ _ := Nat.ne_of_lt hlt
-    exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
-  | scopeDEmpty _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
-  | scopeDP _ _ _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    exact ⟨(ih hck hyn.2 hlt).1, fun _ _ he => by cases he; nmio_close⟩
-  | scopeDPDrain _ _ ih | scopeLPD _ _ _ _ _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    exact ⟨(ih hck hyn.2 hlt).1, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
+    exact Or.inl <| by show (m.remove x).st y = _; simp [upd_ne _ _ hyn.1]
   | @scopeDPMoved m1 x f s _ _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he⟩
+    intro y hck hyn hr hlt
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
     show KO _ ((m1.remove x).st y)
-    simp only [Mem.remove_st]; rw [upd_ne _ _ hyn.1]; exact (ih hck hyn.2 hlt).1
+    simp only [Mem.remove_st]; rw [upd_ne _ _ hyn.1]; exact ih hck hyn.2 hr hlt
   | @withLock a x s k t v _ _ hx _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
     show KO _ ((({ m with blk := _, taken := _ } : Mem).set x _).st y); refine Or.inl ?_
     simp only [Mem.set_st]; rw [upd_ne _ _ hyn.1]
-  | scopeLIn _ ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    obtain ⟨h1, h2⟩ := ih hck hyn.2 hlt
-    exact ⟨h1, fun _ _ he => by cases he; have := h2 _ _ rfl; nmio_close⟩
   | scopeLSkip hr _ =>
-    intro y _ hyn _
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    exact ⟨Or.inl <| by show _ = _; rw [Res.mem, Release.st_eq hr, upd_ne _ _ hyn.1],
-      fun _ _ he => by cases he; nmio_close⟩
-  | scopeLFail _ _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he; nmio_close⟩
-  | scopeLP _ hr ih =>
-    intro y hck hyn hlt
-    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
-    refine ⟨?_, fun _ _ he => by cases he⟩
-    rw [Res.mem, Release.st_eq hr, upd_ne _ _ hyn.1]; exact (ih hck hyn.2 hlt).1
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
+    exact Or.inl <| by show _ = _; rw [Res.mem, Release.st_eq hr, upd_ne _ _ hyn.1]
+  | scopeLP _ hrl ih =>
+    intro y hck hyn hr hlt
+    simp only [Stmt.nmx, List.mem_cons, not_or] at hyn
+    rw [Res.mem, Release.st_eq hrl, upd_ne _ _ hyn.1]; exact ih hck hyn.2 hr hlt
   | reap _ _ _ =>
-    intro y _ hyn hlt
+    intro y _ _ _ hlt
     have hyv : y ≠ _ := Nat.ne_of_lt hlt
-    refine ⟨?_, fun _ _ he => by cases he; nmio_close⟩
     show KO _ (A2.upd _ _ _ y); refine Or.inl ?_
     rw [upd_ne _ _ hyv]
+  | _ => intro _ _ _ _ _; exact Or.inl rfl
 
+/-- **A step keeps a slot its statement names nowhere, not even as a frozen
+    node's `inout` argument, so after**, if a call through a package passes
+    it only to `in` parameters (`CapY`). -/
+theorem Step.nmioKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) :
+    ∀ {y : Var}, CapY P m.st m.nv y s → y ∉ s.nmio → y < m.nv →
+      ∀ m' s', r = .ok m' s' → y ∉ s'.nmio := by
+  induction h with
+  | seqL _ ih | scopeIn _ ih | rbindIn _ ih | catchIn _ ih | scopeDIn _ ih | scopeLIn _ ih
+  | frozenIn _ ih | giveIn _ ih =>
+    intro y hck hyn hlt _ _ he; cases he
+    have := ih hck (by nmio_close) hlt _ _ rfl; nmio_close
+  | blockIn _ ih =>
+    intro y hck hyn hlt _ _ he; cases he; have := ih hck hyn hlt _ _ rfl; exact this
+  | blockExit hx =>
+    intro y _ hyn _ _ _ he; cases he; exact fun h => hyn (hx.nmio h)
+  | loop => intro y _ hyn _ _ _ he; cases he; simp_all [Stmt.nmio]
+  | @letcall m' x f args s fn hf hx hb =>
+    intro y _ hyn hlt _ _ he; cases he
+    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
+    obtain ⟨hyx, hya, hys⟩ := hyn
+    simp only [callStmt, Stmt.nmio, List.mem_cons, List.mem_append, not_or]
+    refine ⟨hyx, fun hm => ?_, hys⟩
+    rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, he⟩
+    · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
+    · exact hyx h
+    · have hil : i < args.length := by
+        rw [← BindParams.len hb]; exact (List.getElem?_eq_some_iff.mp hi).1
+      exact hya (he ▸ getD_mem hil 0)
+  | @letrec x f s fn hf hps hx =>
+    intro y _ hyn hlt _ _ he; cases he
+    simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
+    have hci : y ∉ (callIn fn [] m.nv x).nmio := fun hm => by
+      rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, _⟩
+      · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
+      · exact hyn.1 h
+      · rw [hps] at hi; cases hi
+    simp only [recStmt]; nmio_close
+  | @callc m1 x c j σc zs k o0 fs te ms env cs f fn hc hfs hf hx hb =>
+    intro y hck hyn hlt _ _ he; cases he
+    simp only [Stmt.nmio, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
+    obtain ⟨hyx, hyc, hyz, hyk⟩ := hyn
+    have hyv : y ≠ m.nv := Nat.ne_of_lt hlt
+    have hci : y ∉ (callIn fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x).nmio := fun hm => by
+      rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, he⟩
+      · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_succ_of_lt hlt) h)
+      · exact hyx h
+      · have hz := mem_zip_of_getElem? (BindParams.len hb) hi
+        rw [he] at hz
+        rcases hck o0 fs te ms env cs f fn hc hfs hf _ hz (fun e => by cases e) with h | h
+        · rcases List.mem_cons.mp h with h | h
+          · exact hyv h
+          · exact hyz h
+        · exact h rfl
+    nmio_close
+  | callcE _ _ _ _ _ | callcD _ _ _ _ _ =>
+    intro y _ hyn hlt _ _ he; cases he
+    have hyv : y ≠ _ := Nat.ne_of_lt hlt
+    have hyv1 : y ≠ _ + 1 := ne_add_of_lt hlt 1
+    simp only [handStmt, handStmtD]; nmio_close
+  | reap _ _ _ | scopeDEnd _ _ | scopeDDrain _ =>
+    intro y _ hyn hlt _ _ he; cases he
+    have hyv : y ≠ _ := Nat.ne_of_lt hlt
+    nmio_close
+  | _ => intro y _ hyn _ _ _ he; cases he <;> nmio_close
+
+/-- **`Step.keepOwn`, counting what frozen nodes record**: a step that
+    names the slot nowhere, not even as a frozen node's `inout` argument,
+    keeps it as `Step.keepOwn` does and names it nowhere after. -/
+theorem Step.keepOwnIO {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) :
+    ∀ {y : Var}, CapY P m.st m.nv y s →
+      y ∉ s.nmio → y < m.nv → KO (m.st y) (r.mem.st y) ∧ ∀ m' s', r = .ok m' s' → y ∉ s'.nmio :=
+  fun hck hyn hlt => ⟨Step.koKeep h hck.toS (nmx_noRec_of_nmio hyn).1 (nmx_noRec_of_nmio hyn).2 hlt,
+    Step.nmioKeep h hck hyn hlt⟩
 
 /-- A statement whose redex is a frozen node is no source statement, and no
     `skip`. -/
