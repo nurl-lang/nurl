@@ -676,16 +676,22 @@ class FnCheck:
         return e[0] in VIEW_TYPES or (not self.T.is_scalar(e) and not self.T.owning(e))
 
     # -- loans ----------------------------------------------------------------
-    def loan(self, st, site, place, kind):
+    def loan(self, st, site, place, kind, xdt=frozenset()):
         # (a place is followed PATH_MAX steps deep: a walk down a recursive
         # value - a cursor repointed at its own payload's payload - names
         # the place that deep and stops)
-        dt = frozenset()
+        # (`xdt`: what the cut of the place `place` was made from left out -
+        # an anchor among it: that place was cut, and `place`, below it, is
+        # not exact past it. A place cut here keeps what this cut leaves out
+        # and an anchor of its own. Loans on one cut place that keep
+        # different deep tails are different loans. AGORA-1122)
+        dt = frozenset(xdt or ())
         if len(place[1]) > PATH_MAX:
-            # (…and what the cut leaves out of the payloads below, AGORA-1122)
-            dt = self.cut_tails(place, PATH_MAX, False)
+            if not any(d[0] is None for d in dt):
+                end = self.ty_of_place(place) if place[0] in self.fn.vars else None
+                dt = dt | self.cut_tails(place, PATH_MAX, end) | {(None, (), end)}
             place = (place[0], place[1][:PATH_MAX])
-        lid = (site, place, kind)
+        lid = (site, place, kind) if not dt else (site, place, kind, dt)
         self.add_deep(lid, dt)
         if lid in st.dead:
             # made again at the same site in a later round of a loop: whatever
@@ -782,7 +788,8 @@ class FnCheck:
         # (…and the payloads below the loan's place its cut left out, AGORA-1122)
         for (ty, qtail, qend) in self.deep.get(lid, ()):
             for (pty, ptail) in ps:
-                if ty == pty and self.kills_paths(eff, p, ptail, q, qtail, k, qend):
+                # (a path kept cut: its end's type is not known)
+                if ty is not None and ty == pty and self.kills_paths(eff, p, ptail, q, qtail, k, None if len(qtail) >= PATH_MAX else qend):
                     return True
         return False
 
@@ -802,7 +809,7 @@ class FnCheck:
             else:
                 # (…and the payloads its cut left out, AGORA-1122)
                 for (qty, qtail, qend) in self.deep.get(lid, ()):
-                    if qty == ty and self.kills_paths(eff, None, tail, q, qtail, k, qend):
+                    if qty is not None and qty == ty and self.kills_paths(eff, None, tail, q, qtail, k, None if len(qtail) >= PATH_MAX else qend):
                         killed.add(lid)
                         break
         if killed:
@@ -859,12 +866,14 @@ class FnCheck:
             ty = self.ty_at(root, path[:i + 1])
         return frozenset(out)
 
-    def cut_tails(self, place, n, cutp):
-        """…of a place: its end's type known unless it was cut already."""
+    def cut_tails(self, place, n, end):
+        """…of a place, `end` the type at its real end (None: not known).
+        An anchor `(None, (), end)` is no payload: only that type, kept where
+        a place was cut, so a path below the cut place is typed from it."""
         if len(place[1]) <= n:
             return frozenset()
         rt = self.fn.vars[place[0]].ty if place[0] in self.fn.vars else None
-        return self.cut_tails_t(rt, place[1], n, None if cutp or rt is None else self.ty_at(rt, tuple(place[1])))
+        return self.cut_tails_t(rt, place[1], n, end)
 
     def add_deep(self, lid, dt):
         if dt:
@@ -879,7 +888,7 @@ class FnCheck:
         out = set()
         for (name, below, end) in dt:
             nend = None if end is None else self.ty_at(end, rest)
-            out.add((name, (tuple(below) + rest)[:PATH_MAX], nend))
+            out.add((name, () if name is None else (tuple(below) + rest)[:PATH_MAX], nend))
             if end is not None:
                 out |= self.cut_tails_t(end, rest, 0, nend)
         return frozenset(out)
@@ -900,11 +909,10 @@ class FnCheck:
         """A loan on `path` below the alias `a` of `av`: with what the cut of
         that alias left out, and what a call's summary `sm` says its loan on
         parameter `k` at `path` may be on below its cut."""
-        lid = self.loan(st, site, (a[0], tuple(a[1]) + tuple(path)), kind)
-        self.add_deep(lid, self.deep_ext(self.av_deep_at(av, a), path))
+        xdt = self.deep_ext(self.av_deep_at(av, a), path)
         if sm is not None:
-            self.add_deep(lid, self.sm_deep_at(sm, k, path))
-        return lid
+            xdt = xdt | self.sm_deep_at(sm, k, path)
+        return self.loan(st, site, (a[0], tuple(a[1]) + tuple(path)), kind, xdt)
 
     def sm_deep_at(self, sm, k, path):
         """What summary `sm` says a loan it keeps on parameter `k` at `path`
@@ -923,6 +931,8 @@ class FnCheck:
             return
         arcs = getattr(self.prog, "arcs", ())
         for (name, below, _end) in self.deep_ext(dt, rest):
+            if name is None:
+                continue
             self.region_effect(st, name, below, eff)
             if name in arcs:
                 self.err(line, f"what an Arc shares, below {self.pname(place)}, is changed here")
@@ -1215,7 +1225,7 @@ class FnCheck:
             else:
                 nl = ("rb", l, vid, tuple(base))
                 self.loans[nl] = ((vid, (tuple(base) + hit)[:PATH_MAX]), self.loans[l][1])
-                self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((vid, tuple(base) + tuple(hit)), PATH_MAX, True))
+                self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((vid, tuple(base) + tuple(hit)), PATH_MAX, None))
                 out.add((hp, nl))
         return frozenset(out)
 
@@ -1503,7 +1513,7 @@ class FnCheck:
                         if l in self.loans and l not in gone and self.loans[l][0][0] == b:
                             nl = ("rr", l, vid, (fname,))
                             self.loans[nl] = ((vid, ((fname,) + self.loans[l][0][1])[:PATH_MAX]), self.loans[l][1])
-                            self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((vid, (fname,) + tuple(self.loans[l][0][1])), PATH_MAX, True))
+                            self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((vid, (fname,) + tuple(self.loans[l][0][1])), PATH_MAX, None))
                             moved[l] = nl
                     self.effect(st, (b, ()), "replace", line)
                     st.vals[b] = AV("M")
@@ -3948,10 +3958,10 @@ class FnCheck:
                     for a in places:
                         pl = (a[0], (a[1] + tuple(path))[:PATH_MAX])
                         valias.add(pl)
-                        lid = self.loan(st, (site, "cv", k), (a[0], tuple(a[1]) + tuple(path)), kind)
                         # (…with what the cut of that place left out, and what
                         # the closure's summary does, AGORA-1122)
-                        self.add_deep(lid, self.deep_ext(pdeep.get(a, frozenset()), path) | self.sm_deep_at(sm, k, path))
+                        lid = self.loan(st, (site, "cv", k), (a[0], tuple(a[1]) + tuple(path)), kind,
+                                        self.deep_ext(pdeep.get(a, frozenset()), path) | self.sm_deep_at(sm, k, path))
                         vloans.add(lid)
             # (the closure bodies its result may run: a closure the body
             # builds and hands back, `\ ( Vec u ) p → ( @ v ) { ^ ( mk p ) }`,
@@ -6082,9 +6092,19 @@ class FnCheck:
             pi, p3 = self.pidx[place[0]], tuple(place[1][:3])
             # (…and what its cut there leaves out - and what the cut of the
             # loan's own place left out - for the summary's `deep`, AGORA-1122)
-            # (a place PATH_MAX long may be one cut already: its end not known)
-            for (name, below, end) in self.cut_tails(place, 3, len(place[1]) == PATH_MAX) | self.deep.get(lid, frozenset()):
-                self.s_deep.add((pi, p3, name, tuple(below), end))
+            dl = self.deep.get(lid, frozenset())
+            # (the type at the loan's real place: its anchor's, where its
+            # place was cut - one end, or not known - and the place's own
+            # otherwise)
+            ends = {d[2] for d in dl if d[0] is None}
+            end = (next(iter(ends)) if len(ends) == 1 else None) if ends else self.ty_of_place(place)
+            dt = set(dl)
+            if len(place[1]) > 3:
+                # (…and a path past the summary's three steps: what its cut
+                # leaves out, and its real end, so a caller types below it)
+                dt |= self.cut_tails(place, 3, end) | {(None, (), end)}
+            for (name, below, e) in dt:
+                self.s_deep.add((pi, p3, name, tuple(below), e))
             return pi, p3, kind
         return None
 
