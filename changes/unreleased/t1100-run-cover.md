@@ -1,11 +1,11 @@
 ### Added
 
-- **formal D: a call that returns leaves every caller slot it found owned, owned** (AGORA-1100, step 2c-iii; `D.Tie.callIn_keeps_owned`). Ownership here is `KO`: the slot is as it was, or, for a `Vec` changed in place, still owns one. This holds whichever way the callee reached the slot:
+- **formal D: a call that returns leaves every caller slot as it found it, or, one it found owned, still owned** (AGORA-1100, step 2c-iii; `D.Tie.callIn_keeps_owned`). This is `KO`: for a `Vec` changed in place, the slot still owns one. So the call keeps which caller slots own a value (`callIn_owns_iff`), the fact the caller's D frame needs (`frameRel_reown`). The call's `inout` arguments own a value at its start: by-reference ones by their typing (`letcall_inout_owns`), by-name captures by the package's (`callc_inout_owns`). This holds whichever way the callee reached the slot:
   - **An `inout` argument** comes back at its frozen node's end.
   - **A slot a closure captures by name** comes back at the end of the node of the call through the closure.
   - **Every other slot** is kept as it was.
   - The new pieces:
-    - **The cover, along the spine** (`D.Tie.Cov`, new formal/D/RunCov.lean). Along the spine of the call's inside, the slot is recorded by a frozen node, or a panic waits, or a `recover` frame started with it owned (A2's `CatchOK` keeps it there), or it is still owned.
+    - **The cover, along the spine** (`D.Tie.Cov`, new formal/D/RunCov.lean). Along the spine of the call's inside, the slot is recorded by a frozen node (then it was owned at the start), or a panic waits, or a `recover` frame started with it kept, or it is still kept.
     - **Steps and runs keep the cover.** A typed step keeps it (`Step.cov`), and so does a typed run with its sweeps and reaps (`steps_cov`, `steps_cov_end`).
     - **A waiting panic** (`D.Tie.Pend`, new formal/D/RunCover.lean). A destructor frame that holds a panic abandons its body's frozen nodes. The run after it has no normal end, and no `exit` drops the waiting panic (`Stmt.noex`, `Step.pend_keep`).
     - **Records** (`Stmt.nmx`, formal/D/OwnCover.lean). These are the names a statement holds outside the frozen nodes that record them. A step keeps an older slot out of them (`Step.nmx_keep`).
