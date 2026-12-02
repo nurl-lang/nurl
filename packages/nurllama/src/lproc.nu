@@ -62,16 +62,15 @@ $ `jsongram.nu`
     ( Vec i ) eog
     i ntop  // logprobs: -1 none, else the alternatives each
     ( Vec LpTok ) lps
-    String vkey  // the vocabulary's identity for g_lp_vocab ("" until needed)
 }
 
 @ lproc_off → LProc {
-    ^ @ LProc { F 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) F ( jg_new F ) F ( string_new ) ( vec_new [i] ) -1 ( vec_new [LpTok] ) ( string_new ) }
+    ^ @ LProc { F 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) F ( jg_new F ) F ( string_new ) ( vec_new [i] ) -1 ( vec_new [LpTok] ) }
 }
 
 @ lproc_new f presence f frequency ( Vec i ) bias_id ( Vec f ) bias_v b json b obj_only b gate i ntop → LProc {
     : b on | | | | != presence 0.0 != frequency 0.0 > ( vec_len [i] bias_id ) 0 json >= ntop 0
-    ^ @ LProc { on presence frequency bias_id bias_v ( vec_new [i] ) ( vec_new [i] ) json ( jg_new obj_only ) & json gate ( string_new ) ( vec_new [i] ) ntop ( vec_new [LpTok] ) ( string_new ) }
+    ^ @ LProc { on presence frequency bias_id bias_v ( vec_new [i] ) ( vec_new [i] ) json ( jg_new obj_only ) & json gate ( string_new ) ( vec_new [i] ) ntop ( vec_new [LpTok] ) }
 }
 
 @ __lp_is_eog LProc p i id → b {
@@ -150,36 +149,13 @@ $ `jsongram.nu`
 
 : ( Locked LpVocab ) g_lp_vocab ( __lp_vocab0 )
 
-// The vocabulary's identity: its size, its total length and two
-// independent polynomial hashes of every piece (≈62 bits), computed once a
-// request (~20 ms for 248k pieces) — every piece counts, so two tokenizers
-// share cached bytes only if they agree everywhere a hash can see.
-@ __lp_vocab_key Tok t i n → String {
-    : ~ i h1 7
-    : ~ i h2 11
-    : ~ i tot 0
-    : ~ i k 0
-    ~ < k n {
-        : ( Slice u ) v ( slice_of_str ( tok_piece_str t k ) )
-        : i m ( slice_len [u] v )
-        : ~ i q 0
-        ~ < q m {
-            : i c ( slice_byte v q )
-            = h1 % + * h1 131 c 2147483647
-            = h2 % + * h2 137 c 2147483629
-            = q + q 1
-        }
-        // (a piece boundary counts too)
-        = h1 % + * h1 131 256 2147483647
-        = h2 % + * h2 137 256 2147483629
-        = tot + tot m
-        = k + k 1
-    }
-    : ~ String key ( string_new )
-    ( string_push_int key n ) ( string_push_char key 47 )
-    ( string_push_int key tot ) ( string_push_char key 47 )
-    ( string_push_int key h1 ) ( string_push_char key 47 )
-    ( string_push_int key h2 )
+// The vocabulary's identity: the opened model's serial (llm_serial) — the
+// decoded bytes depend on the whole tokenizer (pieces, token types, mode),
+// and one opening is one tokenizer; another opening, even of the same
+// file, decodes afresh.
+@ __lp_vocab_key Llm m → String {
+    : ~ String key ( string_from `model#` )
+    ( string_push_int key ( llm_serial m ) )
     ^ key
 }
 
@@ -197,7 +173,8 @@ $ `jsongram.nu`
 // completes must already be JSON.
 @ __lp_ok_bytes LProc p i id ( Vec u ) bs → b {
     ? . p gate {
-        ? ( __lp_is_eog p id ) { ^ T } {}
+        // (no end while reasoning: the reply owes a JSON answer)
+        ? ( __lp_is_eog p id ) { ^ F } {}
         : ~ String tail ( string_clone . p tail )
         : ~ ( Vec u ) rest ( vec_new [u] )
         : ~ b closed F
@@ -220,10 +197,9 @@ $ `jsongram.nu`
 }
 
 // Mask every token at or above `cut` that may not be drawn; T when one may.
-@ __lp_mask_from inout LProc p Tok t inout ( Vec f ) lg f cut → b {
+@ __lp_mask_from inout LProc p Llm m Tok t inout ( Vec f ) lg f cut → b {
     : i n ( vec_len [f] lg )
-    ? == 0 ( string_len . p vkey ) { = . p vkey ( __lp_vocab_key t n ) } {}
-    : ~ LpVocab vv ( __lp_vocab_take t n . p vkey )
+    : ~ LpVocab vv ( __lp_vocab_take t n ( __lp_vocab_key m ) )
     : ~ b any F
     : ~ i k 0
     ~ < k n {
@@ -282,13 +258,18 @@ $ `jsongram.nu`
             // the best at its temperature, the rest weighs under 1e-13 — is
             // checked first. A plain draw needs no such pass: rejection
             // from the unfiltered distribution is already exact.
-            : b exact | | & > topk 0 < topk n & > topp 0.0 < topp 1.0 >= . p ntop 0
-            ? & exact ! . p gate {
-                : f mx ( vec_at [f] lg ( sample_argmax lg ) )
-                // (the draw scales by its temperature; logprobs do not)
-                : f cut - mx * 30.0 ? & > temp 0.0 < . p ntop 0 temp 1.0
-                : b _w ( __lp_mask_from p t lg cut )
-            } {}
+            ? >= . p ntop 0 {
+                // logprobs: the whole row, reasoning included — they are
+                // normalised over exactly the tokens that may be drawn
+                : b _l ( __lp_mask_from p m t lg -1.0e29 )
+            } {
+                : b exact | & > topk 0 < topk n & > topp 0.0 < topp 1.0
+                ? & exact ! . p gate {
+                    : f mx ( vec_at [f] lg ( sample_argmax lg ) )
+                    : f cut - mx * 30.0 ? > temp 0.0 temp 1.0
+                    : b _w ( __lp_mask_from p m t lg cut )
+                } {}
+            }
             : ~ b got F
             : ~ i tries 0
             ~ & ! got < tries LP_TRIES {
@@ -299,7 +280,7 @@ $ `jsongram.nu`
             ? got {} {
                 // the likeliest tokens are not JSON here: every token is
                 // weighed once, the refused ones taken out
-                : b any ( __lp_mask_from p t lg -1.0e29 )
+                : b any ( __lp_mask_from p m t lg -1.0e29 )
                 ? any { = pick ( sample_logits lg rng temp topk topp ) } {
                     // (nothing can continue: end the turn)
                     = pick ( vec_at [i] . p eog 0 )

@@ -405,7 +405,16 @@ $ `stdlib/core/slice.nu`
     i mask_id
     b bidir
     ( Vec i ) eog
+    i serial  // this opening's number in the process: what it loaded is its own
 }
+
+@ __lm_serial0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+: ( Locked i ) g_lm_serial ( __lm_serial0 )
+
+// A number no other opened model in this process has (a cache of anything
+// derived from a model — its tokenizer's decoded bytes — keys on it).
+@ llm_serial Llm h → i { ^ . ( arc_get [LlmInfo] . h info ) serial }
 
 // A Llm is a handle: the engine in a Locked — an evaluation takes it for
 // the call and gives it back, so two threads using one model take turns
@@ -455,7 +464,9 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
-    : LlmInfo inf @ LlmInfo { ( Tok_share . m tok ) . m n_vocab . m n_ctx . m mask_id . m bidir ( vec_clone [i] . m eog ) }
+    : i sn + ( locked_take [i] g_lm_serial ) 1
+    ( locked_restore [i] g_lm_serial sn )
+    : LlmInfo inf @ LlmInfo { ( Tok_share . m tok ) . m n_vocab . m n_ctx . m mask_id . m bidir ( vec_clone [i] . m eog ) sn }
     ^ @ Llm { ( locked_new [LlmImpl] m ) ( arc_new [LlmInfo] inf ) }
 }
 
