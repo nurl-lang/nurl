@@ -177,7 +177,7 @@ $ `llvm_ir.nu`
     ^ k
 }
 
-@ __tv_parse_uint s w → i {
+@ _tv_parse_uint s w → i {
     : ( Slice u ) t ( slice_of_str w )
     : i n ( slice_len [u] t )
     ? == n 0 { ^ -1 } {}
@@ -297,7 +297,7 @@ $ `llvm_ir.nu`
                 } {}
             } {}
             ? & != 0 ( nurl_str_eq c0 `sum` ) > nc 2 {
-                : i ar ( __tv_parse_uint ( string_data ( vec_at [String] cols 2 ) ) )
+                : i ar ( _tv_parse_uint ( string_data ( vec_at [String] cols 2 ) ) )
                 ? >= ar 0 {
                     : ( Vec i ) idxs ( vec_new [i] )
                     : ( Vec i ) sinks_only ( vec_new [i] )
@@ -331,7 +331,7 @@ $ `llvm_ir.nu`
                             : i nw ( vec_len [String] ws )
                             : ~ i wi 0
                             ~ < wi nw {
-                                : i idx ( __tv_parse_uint ( string_data ( vec_at [String] ws wi ) ) )
+                                : i idx ( _tv_parse_uint ( string_data ( vec_at [String] ws wi ) ) )
                                 ? & >= idx 0 ! ( tv_vec_has_i idxs idx ) {
                                     ( vec_push [i] idxs idx )
                                 } {}
@@ -679,7 +679,7 @@ $ `llvm_ir.nu`
 // tab after it counts, and `recall` does not)?
 // A callee, as the call names it (`@name`), that never starts a panic:
 // the runtime's journal, drop-if and clone-if helpers, intrinsics, free.
-@ __tv_nopanic_callee s callee → b {
+@ _tv_nopanic_callee s callee → b {
     ^ | | | != 0 ( nurl_str_starts callee `@nurl_journal_` ) != 0 ( nurl_str_starts callee `@__dropif` )
     | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@nurl_vctl_` )
     | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
@@ -993,7 +993,7 @@ $ `llvm_ir.nu`
                 : i nw ( vec_len [String] ws )
                 : ~ i wi 0
                 ~ < wi nw {
-                    : i idx ( __tv_parse_uint ( string_data ( vec_at [String] ws wi ) ) )
+                    : i idx ( _tv_parse_uint ( string_data ( vec_at [String] ws wi ) ) )
                     ? & >= idx 0 ! ( tv_vec_has_i idxs idx ) { ( vec_push [i] idxs idx ) } {}
                     = wi + wi 1
                 }
@@ -1078,9 +1078,9 @@ $ `llvm_ir.nu`
                     : s dstr ( string_data ds )
                     : ~ i did -1
                     ? ( string_starts_with ds `v` ) {
-                        = did ( __tv_parse_uint ( string_data ( string_substr ds 1 - ( string_len ds ) 1 ) ) )
+                        = did ( _tv_parse_uint ( string_data ( string_substr ds 1 - ( string_len ds ) 1 ) ) )
                     } {
-                        = did ( __tv_parse_uint dstr )
+                        = did ( _tv_parse_uint dstr )
                     }
                     ? >= did 0 {
                         : i vi ( core_var fn did )
@@ -1110,7 +1110,7 @@ $ `llvm_ir.nu`
                         : i next_c ? < prev_c 0 1 + prev_c 1
                         ( ll_map_set call_cnt cal next_c )
                         ? & & == wi 2 != 0 ( nurl_str_eq w0 `let` ) > nw 1 {
-                            : i tv ( __tv_parse_uint ( string_data ( vec_at [String] . fn words + wa 1 ) ) )
+                            : i tv ( _tv_parse_uint ( string_data ( vec_at [String] . fn words + wa 1 ) ) )
                             ? >= tv 0 {
                                 ( vec_push [i] temp_vid tv )
                                 ( vec_push [String] temp_cal ( string_from cal ) )
@@ -1314,8 +1314,8 @@ $ `llvm_ir.nu`
             ? & == nw 3 ( string_starts_with ( vec_at [String] ws 1 ) `call:` ) {
                 : ( Vec String ) ps ( string_split ( vec_at [String] ws 1 ) `:` )
                 ? == ( vec_len [String] ps ) 4 {
-                    : i ki ( __tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
-                    : i ni ( __tv_parse_uint ( string_data ( vec_at [String] ps 3 ) ) )
+                    : i ki ( _tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
+                    : i ni ( _tv_parse_uint ( string_data ( vec_at [String] ps 3 ) ) )
                     ? & >= ki 0 >= ni 0 {
                         ( vec_push [TvProtTemp] . ctx prot_temps @ TvProtTemp {
                             ( string_clone ( vec_at [String] ws 0 ) )
@@ -1335,8 +1335,8 @@ $ `llvm_ir.nu`
                     ? & == nw 4 ( string_starts_with ( vec_at [String] ws 3 ) `arm:` ) {
                         : ( Vec String ) ps ( string_split ( vec_at [String] ws 3 ) `:` )
                         ? == ( vec_len [String] ps ) 4 {
-                            : i ii ( __tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) )
-                            : i ni ( __tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
+                            : i ii ( _tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) )
+                            : i ni ( _tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
                             : s arm ( string_data ( vec_at [String] ps 3 ) )
                             ? & & >= ii 0 >= ni 0 | != 0 ( nurl_str_eq arm `t` ) != 0 ( nurl_str_eq arm `e` ) {
                                 : String pk ( tv_pair_key ( string_data ( vec_at [String] ws 0 ) ) ( string_data ( vec_at [String] ws 1 ) ) )

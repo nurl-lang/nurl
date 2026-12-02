@@ -57,7 +57,7 @@ $ `tv_core.nu`
     ? == n 0 { ^ T } {}
     : ( Slice u ) t ( slice_of_str callee )
     ? != ( slice_byte t 0 ) 64 { ^ T } {}
-    ? ( __tv_nopanic_callee callee ) { ^ F } {}
+    ? ( _tv_nopanic_callee callee ) { ^ F } {}
     : String nm ( string_new )
     ( string_push_window nm t 1 - n 1 )
     : s ns ( string_data nm )
@@ -2223,6 +2223,11 @@ $ `tv_core.nu`
     : ( HashMap String i ) load_src_idx ( map_new [String i] )
     : ( Vec String ) load_src_ptr ( vec_new [String] )
     : ( HashMap String i ) stored ( map_new [String i] )
+    // (AGORA-1110) every store's pointer and value, parsed once here: the
+    // owning-slot fixpoint below reads them on each round, for each slot,
+    // where it parsed every line again)
+    : ( Vec String ) st_ptr ( vec_new [String] )
+    : ( Vec String ) st_val ( vec_new [String] )
     : i nall ( vec_len [String] . pinfo all_lines )
     : ~ i li 0
     ~ < li nall {
@@ -2241,6 +2246,8 @@ $ `tv_core.nu`
         : LlStore ps ( ll_parse_store ls )
         ? == . ps status 1 {
             ( ll_map_set stored ( string_data . ps ptr ) 1 )
+            ( vec_push [String] st_ptr ( string_clone . ps ptr ) )
+            ( vec_push [String] st_val ( string_clone . ps val ) )
         } {}
         = li + li 1
     }
@@ -2464,12 +2471,12 @@ $ `tv_core.nu`
                 ? & ! ( ll_map_has slot_idx sl ) ! ( ll_map_has borrowed sl ) {
                     : ~ i st_cnt 0
                     : ~ b all_bor T
+                    : i nst ( vec_len [String] st_ptr )
                     = li 0
-                    ~ & < li nall all_bor {
-                        : LlStore ps ( ll_parse_store ( string_data ( vec_at [String] . pinfo all_lines li ) ) )
-                        ? & == . ps status 1 ( nc_is . ps ptr sl ) {
+                    ~ & < li nst all_bor {
+                        ? ( nc_is ( vec_at [String] st_ptr li ) sl ) {
                             = st_cnt + st_cnt 1
-                            : s sv ( string_data . ps val )
+                            : s sv ( string_data ( vec_at [String] st_val li ) )
                             ? ! ( ll_is_reg sv ) {
                                 = all_bor F
                             } {
@@ -4281,7 +4288,7 @@ $ `tv_core.nu`
                 : LlCall pc ( ll_parse_call ls )
                 ? . pc is_call {
                     : s cal ( string_data . pc callee )
-                    : b is_nop | ( __tv_nopanic_callee ( string_data . pc callee ) ) ( nc_is . pc callee `@__nurl_clear_if` )
+                    : b is_nop | ( _tv_nopanic_callee ( string_data . pc callee ) ) ( nc_is . pc callee `@__nurl_clear_if` )
                     // A raw free, or a memory copy, of memory a tracked value
                     // owns is a release or a move the model does not read; and a
                     // destructor called outside `__dropif` is a release.
@@ -5173,7 +5180,7 @@ $ `tv_core.nu`
                 ? != 2 ( vec_len [String] ps ) { ^ F } {}
                 : String b0 ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) )
                 ? ! ( nc_is b0 ( string_data cur ) ) { ^ F } {}
-                : i ix ( __tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) )
+                : i ix ( _tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) )
                 ? < ix 0 { ^ F } {}
                 ( ll_map_set ext ( string_data lhs ) ix )
             } {
@@ -5182,7 +5189,7 @@ $ `tv_core.nu`
                     ? != 3 ( vec_len [String] ps ) { ^ F } {}
                     : String b0 ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) )
                     : String nv ( ll_last_word ( string_data ( vec_at [String] ps 1 ) ) )
-                    : i ix ( __tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
+                    : i ix ( _tv_parse_uint ( string_data ( vec_at [String] ps 2 ) ) )
                     ? | | ! ( nc_is b0 ( string_data cur ) ) < ix 0 ( tv_vec_has_i done ix ) { ^ F } {}
                     ? | ! ( ll_map_has frs ( string_data nv ) ) != ix ( ll_map_get frs ( string_data nv ) ) { ^ F } {}
                     ( vec_push [i] done ix )
