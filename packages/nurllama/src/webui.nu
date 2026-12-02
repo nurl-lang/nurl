@@ -354,6 +354,7 @@
   async function pickModel(v) {
     if (!v || v === current) return;
     if (busy) { toast("Wait for the reply to finish (or stop it) before switching models.", true); return; }
+    if (loading) { toast("A model is still loading.", true); return; }
     var prev = current;
     loading = true;
     status("busy", "loading " + base(v) + "…"); g("modelsel").disabled = true; g("send").disabled = true;

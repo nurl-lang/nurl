@@ -729,10 +729,6 @@ $ `hf.nu`
                 ( http_stream_close st )
                 ^ @ !String String { F ( __hub_msg `hub: download failed (HTTP ` status `)` ) }
             } {}
-            // a 200 to a ranged request restarts the file: the partial bytes
-            // the batch counted as had are dropped (40 kept + 60 received is
-            // 100; 40 dropped + 100 received is 100 too)
-            ? & == status 200 > off 0 { : i _ng ( atomic_add dropped off ) } {}
 
             : String cl ( __hub_find_header st `content-length` )
             : ~ i total 0
@@ -763,7 +759,14 @@ $ `hf.nu`
                 }
             } {
                 ?? ( file_create part ) {
-                    T fa → { = fo @ ?File { T fa } }
+                    T fa → {
+                        = fo @ ?File { T fa }
+                        // a 200 to a ranged request restarts the file: once it
+                        // is truncated, the partial bytes the batch counted as
+                        // had are dropped (40 kept + 60 received is 100; 40
+                        // dropped + 100 received is 100 too)
+                        ? & == status 200 > off 0 { : i _ng ( atomic_add dropped off ) } {}
+                    }
                     F _ → { = failed T = ferr ( string_from `hub: cannot create the staging file` ) }
                 }
             }
