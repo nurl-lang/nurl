@@ -2,6 +2,8 @@
 
 ## [0.10.0] — 2026-12-02
 
+Requires NURL 0.96.0 (`sqlite_open_pooled`).
+
 ### Added
 
 - **The Flow tab counts double work avoided and knowledge that travelled**

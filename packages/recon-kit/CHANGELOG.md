@@ -2,6 +2,8 @@
 
 ## [0.1.1] — 2026-12-02
 
+Requires NURL 0.96.0 (std/pfile descriptors close-on-exec, AGORA-1089).
+
 ### Changed
 
 - Depends on glb `^0.2` (the version in the registry and in the tree; 0.1.0 named `^0.1`) and image 0.7.9.
