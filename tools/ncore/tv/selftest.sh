@@ -1196,6 +1196,11 @@ vsbad an_element_cloner_that_stores_the_element_back 's/^  store %String %c, %St
 # i64's), with no element cloner: the runtime would copy the String
 # handles uncloned. Refused
 vsbad a_vec_of_strings_cloned_as_one_of_i64 '/^define linkonce_odr %Vec__String @__nurl_clone_Vec__String(/,/^}/{s/getelementptr %String, %String\* null/getelementptr i64, i64* null/;s/ptrtoint %String\* /ptrtoint i64* /;s/ptr @__nurl_cloneptr_String,/ptr null,/}'
+# (all three edits made, in the clone helper: the size retyped, and no cloner)
+awk '/^define linkonce_odr %Vec__String @__nurl_clone_Vec__String\(/,/^}/' "$TMP/vs_a_vec_of_strings_cloned_as_one_of_i64.ll" > "$TMP/vs_i64_body.ll"
+for want in 'getelementptr i64, i64\* null, i32 1' 'ptrtoint i64\* %[a-z0-9]* to i64' '@nurl_vec_clone(i8\* %[a-z0-9]*, ptr null, i64 %'; do
+  grep -q "$want" "$TMP/vs_i64_body.ll" || { echo "FAIL: a_vec_of_strings_cloned_as_one_of_i64: the edit '$want' did not apply"; fail=1; }
+done
 # A field of a vector type, which holds no pointer, left as it came beside
 # an owner cloned: the parser keeps its type without spaces (`<4xi64>`), and
 # the proof reads it so. The clone-if wrapper returning the clone: validated
