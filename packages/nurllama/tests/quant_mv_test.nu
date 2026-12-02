@@ -43,7 +43,11 @@ $ `src/kernels.nu`
 }
 
 // One tensor through one kernel shape at one batch size.
-@ __check GpuKit kit Gguf gg i ti b warp i batch → v {
+@ __check GpuKit kit Gguf gg i ti b warp i batch → v { ( __check2 kit gg ti warp batch F ) }
+
+// x8: the integer batched matvec (lk_matvec_x8: x as int8 in groups of 32),
+// or — where it does not apply — no check at all.
+@ __check2 GpuKit kit Gguf gg i ti b warp i batch b x8 → v {
     : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ti )
     : i cols . t d0
     : i rows . t d1
@@ -67,7 +71,10 @@ $ `src/kernels.nu`
     : GkBuf yb ( gk_dbuf_new kit * batch rows GK_F32 )
     : b _u ( gk_dbuf_upload_bytes kit xb xv )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
-    : b rec ( lk_matvec kit warp w 0 xb 0 yb 0 rows cols batch p )
+    : GkBuf xq ( gk_dbuf_new kit + / * batch cols 4 1 GK_F32 )
+    : GkBuf xd ( gk_dbuf_new kit + / * batch cols 32 1 GK_F32 )
+    ? & x8 ! ( lk_x8_ok kit warp w 0 cols batch xq ) { ^ } {}
+    : b rec ? x8 ( lk_matvec_x8 kit w 0 xb 0 yb 0 rows cols batch xq xd T p ) ( lk_matvec kit warp w 0 xb 0 yb 0 rows cols batch p )
     : b ran & up & rec ( lk_run p )
     : ( Vec u ) yg ( vec_zeroed [u] * * batch rows 4 )
     : b _d ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
@@ -94,6 +101,7 @@ $ `src/kernels.nu`
     : f rel ? > maxy 0.0 / maxd maxy 1.0
     : String what ( string_from ( gguf_type_name . t gtype ) )
     ( string_push_str what ? warp ` warp` ` portable` )
+    ( string_push_str what ? x8 ` int8-x` `` )
     ( string_push_str what ` batch ` ) ( string_push_int what batch )
     ( string_push_str what ` (` ) ( string_push_int what rows ) ( string_push_str what `x` ) ( string_push_int what cols )
     ( string_push_str what `)` )
@@ -107,9 +115,10 @@ $ `src/kernels.nu`
     : b gemm & & warp >= batch 9 | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
     // so does the skinny one at 5..8 positions (not Q3_K)
     : b skinny & & & warp > batch 4 <= batch 8 | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
-    : f tol ? | gemm skinny 0.002 0.00001
-    ? gemm { ( string_push_str what ` [tensor-core GEMM, f16 tolerance]` ) } {}
-    ? skinny { ( string_push_str what ` [skinny tensor-core matvec, f16 tolerance]` ) } {}
+    // int8 x: 1/254 of each group's largest, a random walk over the row
+    : f tol ? x8 0.01 ? | gemm skinny 0.002 0.00001
+    ? & gemm ! x8 { ( string_push_str what ` [tensor-core GEMM, f16 tolerance]` ) } {}
+    ? & skinny ! x8 { ( string_push_str what ` [skinny tensor-core matvec, f16 tolerance]` ) } {}
     ( __ok & ran & > maxy 0.0 < rel tol what det )
 }
 
@@ -127,6 +136,8 @@ $ `src/kernels.nu`
         ? cuda {
             ( __check kit gg ti T 1 )
             ( __check kit gg ti T 3 )
+            ( __check2 kit gg ti T 3 T )
+            ( __check2 kit gg ti T 8 T )
             ( __check kit gg ti T 5 )
             ( __check kit gg ti T 13 )
             ( __check kit gg ti T 70 )

@@ -2,6 +2,50 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.28.0] — 2026-12-02
+
+Requires gpukit 0.13.0.
+
+### Added
+
+- **Speculative decoding with the model's own MTP block.** A qwen35 GGUF
+  that carries the multi-token-prediction layer (`blk.N.nextn.*`, as
+  unsloth's Qwen3.8-27B UD-Q4_K_XL does) drafts K tokens a step with it
+  and the main model verifies them in one batch: `run`, `spec` and the
+  server (API and web chat) all go through one decoder (`src/spec.nu`).
+  Greedy keeps a draft when it is the main model's argmax; sampling draws
+  each position from the main model and keeps the draft when the draw is
+  it — the rejection rule of speculative sampling for a point-mass draft,
+  so the output distribution is the main model's. A rejected draft's
+  DeltaNet states come back from per-position slots the verification
+  fills (`llm_spec_rollback`), no re-evaluation. K defaults to 3
+  (`--draft K`, `NURLLAMA_DRAFT`; 0 turns it off). On an RTX 4090,
+  Qwen3.8-27B UD-Q4_K_XL, temp 0: 42.8 → ~82 tok/s (llama.cpp
+  draft-mtp on the same prompt: 88). `NURLLAMA_DRAFT_VOCAB=n` restricts
+  the draft head to the first n token ids (151936: +6 % on English and
+  code, no gain on Finnish).
+- `run` prints its speed (and the MTP acceptance) to stderr.
+
+### Changed
+
+- **Verification-sized batches (2–8 positions) run integer matvecs:** x
+  quantised to int8 in groups of 32 (once for every matvec that reads
+  it, fused into RMSNorm and SwiGLU), weights kept as int8 words, DP4A
+  products (Q4_K, Q5_K, Q6_K, IQ4_XS); every row's weight loads issued
+  before any arithmetic, 2–4 rows a block sharing the x loads. The
+  float batched forms take Q3_K, IQ4_NL and Q8_0 too. A 4-position step
+  of the 27B: 37.0 → 27.8 ms (one position: 22.3 ms).
+  `NURLLAMA_X8=0` restores the float forms.
+- Flash attention: a split past the keys returns at once (most of them
+  at a short context, whose q loads and partial stores were most of the
+  kernel) and the smallest split is 16 keys — decode 22.8 → 22.3 ms.
+- Greedy argmax over the vocabulary is one block of 1024 a row with an
+  online softmax (853 → 33 µs over 248k).
+- Top-k sampling selects the k best in one pass instead of sorting the
+  vocabulary (~25 ms a token less over 248k).
+- Q3_K has a word-wide matvec (one tensor of the UD-Q4_K_XL mix: 317 →
+  74 µs).
+
 ## [0.27.0] — 2026-12-01
 
 Requires gguf 0.6.3, gpu 0.17.10 and hub 0.3.1.

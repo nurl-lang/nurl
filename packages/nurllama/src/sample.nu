@@ -13,9 +13,12 @@ $ `stdlib/std/sort.nu`
 $ `deps/gpu/src/gpu.nu`
 $ `model.nu`
 
-@ sample_greedy Llm m → i {
+@ sample_greedy Llm m → i { ^ ( sample_greedy_row m 0 ) }
+
+// The same over row `row` of an every-position evaluation (llm_eval_rows).
+@ sample_greedy_row Llm m i row → i {
     : i n ( llm_n_vocab m )
-    : ( Vec f ) lg ( llm_logits m )
+    : ( Vec f ) lg ( llm_logits_row m row )
     : ~ i best 0
     : ~ f bv ( vec_at [f] lg 0 )
     : ~ i k 1
@@ -44,33 +47,63 @@ $ `model.nu`
     ^ ? < . a id . b id -1 ? > . a id . b id 1 0
 }
 
-@ sample_next Llm m Rng rng f temp i topk f topp → i {
-    ? <= temp 0.0 { ^ ( sample_greedy m ) } {}
-    : i n ( llm_n_vocab m )
-    : ( Vec f ) lg ( llm_logits m )
+@ sample_next Llm m Rng rng f temp i topk f topp → i { ^ ( sample_row m rng temp topk topp 0 ) }
 
-    // the candidates: logits over temperature, and the max for a stable
-    // softmax
-    : ( Vec SCand ) c ( vec_with_cap [SCand] n )
+// The same over row `row` of an every-position evaluation (llm_eval_rows).
+@ sample_row Llm m Rng rng f temp i topk f topp i row → i {
+    ? <= temp 0.0 { ^ ( sample_greedy_row m row ) } {}
+    : i n ( llm_n_vocab m )
+    : ( Vec f ) lg ( llm_logits_row m row )
+
+    // the max for a stable softmax
     : ~ f mx -1.0e30
     : ~ i k 0
     ~ < k n {
         : f v / ( vec_at [f] lg k ) temp
-        ( vec_push [SCand] c @ SCand { v k } )
         ? > v mx { = mx v } {}
         = k + k 1
     }
 
-    // Only a filter needs the candidates in order — top-k keeps the k best,
-    // top-p walks them best first — and then one O(n log n) sort serves
-    // both. Without either, the draw takes them as they come. (This was a
-    // selection sort of the k best, O(n·k): fine for k = 40, but with no
-    // top-k — OpenAI's default — that is O(n²), 2.4·10¹⁰ steps a token over
-    // a 155k vocabulary.)
+    // The candidates. Only a filter needs them in order — top-k keeps the k
+    // best, top-p walks them best first. top-k keeps its k best in one pass
+    // (an insertion into a sorted run of k, rare once it fills: O(n), where
+    // sorting a 248k vocabulary cost ~25 ms a token). top-p alone sorts only
+    // the logits within 30 of the max (e^−30 a token: the rest of the
+    // vocabulary holds under 10⁻⁷ of the mass). Without either, the draw
+    // takes them as they come.
     : b ktop & > topk 0 < topk n
     : b ptop & > topp 0.0 < topp 1.0
-    ? | ktop ptop { ( sort_by [SCand] c \ SCand a SCand b → i { ^ ( __sm_by_logit a b ) } ) } {}
-    : i keep ? ktop topk n
+    : ~ ( Vec SCand ) c ( vec_with_cap [SCand] ? ktop + topk 1 n )
+    ? ktop {
+        = k 0
+        ~ < k n {
+            : f v / ( vec_at [f] lg k ) temp
+            : i nc ( vec_len [SCand] c )
+            ? | < nc topk > v . ( vec_at [SCand] c - nc 1 ) v {
+                // the first kept one it beats (ties keep id order)
+                : ~ i at nc
+                ~ & > at 0 > v . ( vec_at [SCand] c - at 1 ) v { = at - at 1 }
+                ( vec_push [SCand] c @ SCand { v k } )
+                : ~ i j - ( vec_len [SCand] c ) 1
+                ~ > j at {
+                    ( vec_set [SCand] c j ( vec_at [SCand] c - j 1 ) )
+                    = j - j 1
+                }
+                ( vec_set [SCand] c at @ SCand { v k } )
+                ? > ( vec_len [SCand] c ) topk { : ?SCand _d ( vec_pop [SCand] c ) } {}
+            } {}
+            = k + k 1
+        }
+    } {
+        = k 0
+        ~ < k n {
+            : f v / ( vec_at [f] lg k ) temp
+            ? | ! ptop >= v - mx 30.0 { ( vec_push [SCand] c @ SCand { v k } ) } {}
+            = k + k 1
+        }
+        ? ptop { ( sort_by [SCand] c \ SCand a SCand b → i { ^ ( __sm_by_logit a b ) } ) } {}
+    }
+    : i keep ( vec_len [SCand] c )
 
     // softmax over the kept prefix
     : ( Vec f ) w ( vec_with_cap [f] keep )

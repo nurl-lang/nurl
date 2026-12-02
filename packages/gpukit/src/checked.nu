@@ -1748,6 +1748,28 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
                     ( string_push_str src ? st8 `, (r), (c), (unsigned int)(v))\n` `, (r), (c), (v))\n` )
                 } {}
             } {
+                ? bytes {
+                    // LD16 / LD32 of a byte window: the aligned 2- / 4-byte
+                    // word holding byte i, as a byte buffer's are — byte i
+                    // inside the window when i + 1 / i + 3 is (else the
+                    // window's first: the check folds as LD's does), and a
+                    // window too short for a word reads the buffer's.
+                    : ~ i wz 0
+                    ~ < wz 2 {
+                        : s pre ? == wz 0 `LD16_` `LD32_`
+                        : s ty ? == wz 0 `unsigned short` `unsigned int`
+                        : s ex ? == wz 0 `1` `3`
+                        : s am ? == wz 0 `~1LL` `~3LL`
+                        : s fb ? == wz 0 `__gk_ldu16_32(` `__gk_ldu32_32(`
+                        ( string_push_str src `#undef __GK_` ) ( string_push_str src pre ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_` ) ( string_push_str src pre ) ( string_push_str src w )
+                        ( string_push_str src `(i) (__gk_wl_` ) ( string_push_str src w ) ( string_push_str src ` > ` ) ( string_push_str src ex )
+                        ( string_push_str src ` ? (unsigned int)(*(const ` ) ( string_push_str src ty ) ( string_push_str src `*)(` ) ( string_push_str src p )
+                        ( string_push_str src ` + ((__gk_wo_` ) ( string_push_str src w ) ( string_push_str src ` + __GK_WI((i), __gk_wl_` ) ( string_push_str src w ) ( string_push_str src ` - ` ) ( string_push_str src ex )
+                        ( string_push_str src `) * __gk_ws_` ) ( string_push_str src w ) ( string_push_str src `) & ` ) ( string_push_str src am ) ( string_push_str src `))) : ` )
+                        ( string_push_str src fb ) ( string_push_str src p ) ( string_push_str src `, ` ) ( string_push_str src ln ) ( string_push_str src `, __gk_wo_` ) ( string_push_str src w ) ( string_push_str src `))\n` )
+                        = wz + wz 1
+                    }
+                } {}
                 // (a byte window's load is the byte, as a byte buffer's LD is)
                 ( string_push_str src `#undef __GK_LD_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_LD_` ) ( string_push_str src w )
                 ( string_push_str src ? bytes `(i) ((unsigned int)` `(i) (` ) ( string_push_str src cv ) ( string_push_str src p ) ( string_push_str src `[__gk_wo_` ) ( string_push_str src w )
@@ -2123,6 +2145,8 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
         ~ < k ( vec_len [String] wn ) {
             ( string_push_char bufs 32 ) ( string_push_str bufs ( string_data ( vec_at [String] wn k ) ) )
             ? ( __gkc_word_in ( string_data outs ) ( string_data ( vec_at [String] wb k ) ) ) { ( string_push_char outs 32 ) ( string_push_str outs ( string_data ( vec_at [String] wn k ) ) ) } {}
+            // (a 1-D window into a byte buffer is read a word at a time too)
+            ? & == 1 ( vec_at [i] wd k ) ( __gkc_word_in ( string_data wbufs ) ( string_data ( vec_at [String] wb k ) ) ) { ( string_push_char wbufs 32 ) ( string_push_str wbufs ( string_data ( vec_at [String] wn k ) ) ) } {}
             = k + k 1
         }
         : ~ ( Vec i ) inits ( vec_new [i] )

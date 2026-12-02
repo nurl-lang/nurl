@@ -50,6 +50,7 @@ $ `tokenizer.nu`
 $ `model.nu`
 $ `diffuse.nu`
 $ `sample.nu`
+$ `spec.nu`
 $ `chat.nu`
 $ `store.nu`
 $ `config.nu`
@@ -243,6 +244,8 @@ $ `deps/hub/src/hub.nu`
                     ( string_push_str dm ` MiB on the device, context ` )
                     ( string_push_int dm ( llm_n_ctx m ) )
                     ( weblog ( string_data dm ) )
+                    // the MTP block's KV through every prefill, for the decoder's drafts
+                    ( llm_mtp_fill m > ( dec_default_k ) 0 )
                     ( locked_set [? Llm] g_api_llm @ ?Llm { T ( Llm_share m ) } )
                     = g_api_style style
                     ( __api_set_name name )
@@ -1028,9 +1031,11 @@ $ `deps/hub/src/hub.nu`
     = . rq nprompt - nprompt reused
     : i t1 ( monotonic_ns )
     ? . rq stream { ? ( __api_begin_stream c rq ) {} { ^ T } } {}
-    : ~ i pos nprompt
+    // the tokens: one a step, or (an MTP block) up to K + 1 (src/spec.nu)
+    : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng . rq temp . rq topk . rq topp ( dec_default_k ) )
     ~ & & ! ended ! broken ? diffusion < produced ( vec_len [i] gen ) < produced limit {
-        : i nt ? diffusion ( vec_at [i] gen produced ) ( sample_next m rng . rq temp . rq topk . rq topp )
+        : ~ i nt 0
+        ? diffusion { = nt ( vec_at [i] gen produced ) } { = nt ( dec_next dc ) }
         ? & ! diffusion ( llm_is_eog m nt ) { = ended T } {
             : String piece ( bytes_to_str ( tok_piece t nt ) )
             // a chat dialect's terminator may arrive as plain text
@@ -1039,15 +1044,17 @@ $ `deps/hub/src/hub.nu`
                 // a stop sequence ends the answer (never the reasoning)
                 ? ( _api_take full ( string_data piece ) . rq split . rq think_open . rq stops ) { = ended T } {}
                 ? . rq stream { ? ( __api_flush c rq full ended rsent csent ) {} { = broken T } } {}
-                ? | | ended broken diffusion {} {
-                    ( llm_eval m nt pos )
-                    = pos + pos 1
-                }
             }
         }
     }
     : i gen_ms ( elapsed_ms_since t1 )
     ( __api_log_gen rq . rq nprompt produced gen_ms broken )
+    ? > . dc accepted 0 {
+        : String am ( string_from `  (MTP: ` )
+        ( string_push_int am . dc accepted ) ( string_push_str am ` drafted tokens kept in ` )
+        ( string_push_int am . dc steps ) ( string_push_str am ` steps)` )
+        ( weblog ( string_data am ) )
+    } {}
     ? > reused 0 {
         : String rm ( string_from `  (` )
         ( string_push_int rm reused ) ( string_push_str rm ` prompt tokens reused from the last turn)` )
@@ -1576,17 +1583,17 @@ $ `deps/hub/src/hub.nu`
     ( llm_prefill m ids )
     : Rng rng ( rng_seed seed )
     : i nprompt ( vec_len [i] ids )
+    : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng temp 40 0.95 ( dec_default_k ) )
     : ~ i pos nprompt
     : ~ i produced 0
     : ~ b stop F
     ~ & & < produced npredict < pos ( llm_n_ctx m ) ! stop {
-        : i nt ( sample_next m rng temp 40 0.95 )
+        : i nt ( dec_next dc )
         ? ( llm_is_eog m nt ) { = stop T } {
             : ( Vec u ) pb ( tok_piece t nt )
             : String piece ( bytes_to_str pb )
             ? ( chat_stop_matches g_api_style ( string_data piece ) ) { = stop T } {
                 ( string_push_str out ( string_data piece ) )
-                ( llm_eval m nt pos )
                 = pos + pos 1
                 = produced + produced 1
             }

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0] — 2026-12-02
+
+### Changed
+
+- **`LD16` / `LD32` read through a byte window.** A 1-D window into a
+  byte buffer (`WIN(w, q, off, len)`) now takes the word loads as its
+  buffer does: the aligned 2- / 4-byte word holding byte `i`, checked as
+  a window's `LD` is — byte `i` while its word lies inside the window,
+  else the window's first word, so the check folds away in a loop
+  bounded by `LEN` — and a window shorter than a word reads its buffer's
+  word at the window's offset. (0.12 refused them.) Memory safety is the
+  same: every word read is inside the buffer.
 ## [0.12.0] — 2026-12-02
 
 ### Added
