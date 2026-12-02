@@ -105,7 +105,7 @@ def runO (VP : VProg) : Nat → Mem → List Nat → VStmt → Outcome × List N
     | none => (.stuck, o)
   | k + 1, m, o, .scope x s => let r := runO VP k m o s; (closeScope x r.1, r.2)
   | k + 1, m, o, .rbind p s => let r := runO VP k m o s; (closeRbind p r.1, r.2)
-  | k + 1, m, o, .frozen _ s => let r := runO VP k m o s; (closeFrozen r.1, r.2)
+  | k + 1, m, o, .frozen _ _ s => let r := runO VP k m o s; (closeFrozen r.1, r.2)
   | k + 1, m, o, .outv y nl s =>
     match (TPart.str y).bytes m with
     | some bs => runO VP k m (emit o (bs ++ (if nl then [10] else []))) s

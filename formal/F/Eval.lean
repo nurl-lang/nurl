@@ -76,7 +76,7 @@ inductive VStmt where
   -- run time, as A2's: a call unfolds into them (`F.callStmtV`)
   | scope (x : Var) (s : VStmt)                  -- `x` is bound
   | rbind (p : Var) (s : VStmt)                  -- `in` parameter `p` is bound
-  | frozen (z : List Var) (s : VStmt)            -- the caller's bindings `z` are lent out
+  | frozen (z io : List Var) (s : VStmt)         -- the caller's bindings `z` are lent out, `io` its inout arguments
   -- what the program prints (a call of the runtime's printers: an event,
   -- which touches no memory; `F.runO` records it, F/Out.lean)
   | out (e : VExpr) (nl : Bool)                  -- a number, in decimal (`nurl_print_int`, `…ln…`)
@@ -111,7 +111,7 @@ def VStmt.erase : VStmt → Stmt
   | .letcall x f args b => .letcall x f args b.erase
   | .scope x s => .scope x s.erase
   | .rbind p s => .rbind p s.erase
-  | .frozen z s => .frozen z s.erase
+  | .frozen z io s => .frozen z io s.erase
   | .out _ _ => .skip
   | .text _ => .skip
   | .outs _ _ s => s.erase
@@ -134,7 +134,7 @@ def VStmt.rename (ρ : Var → Var) : VStmt → VStmt
   | .letcall x f args b => .letcall (ρ x) f (args.map ρ) (b.rename ρ)
   | .scope x s => .scope (ρ x) (s.rename ρ)
   | .rbind p s => .rbind (ρ p) (s.rename ρ)
-  | .frozen z s => .frozen (z.map ρ) (s.rename ρ)
+  | .frozen z io s => .frozen (z.map ρ) (io.map ρ) (s.rename ρ)
   | .out e nl => .out (e.rename ρ) nl
   | .text bs => .text bs
   | .outs e nl s => .outs (e.rename ρ) nl (s.rename ρ)
@@ -166,7 +166,7 @@ theorem VStmt.erase_rename (ρ : Var → Var) : ∀ s : VStmt, (s.rename ρ).era
   | .letcall x f args b => by simp [VStmt.rename, VStmt.erase, Stmt.rename, VStmt.erase_rename ρ b]
   | .scope x s => by simp [VStmt.rename, VStmt.erase, Stmt.rename, VStmt.erase_rename ρ s]
   | .rbind p s => by simp [VStmt.rename, VStmt.erase, Stmt.rename, VStmt.erase_rename ρ s]
-  | .frozen z s => by simp [VStmt.rename, VStmt.erase, Stmt.rename, VStmt.erase_rename ρ s]
+  | .frozen z io s => by simp [VStmt.rename, VStmt.erase, Stmt.rename, VStmt.erase_rename ρ s]
   | .out _ _ => rfl
   | .text _ => rfl
   | .outs _ _ s => by simp [VStmt.rename, VStmt.erase, VStmt.erase_rename ρ s]
@@ -216,7 +216,7 @@ def callStmtV (fn : VFn) (args : List Var) (base : Nat) (x : Var) (k : VStmt) : 
   let r := base + n
   let ρ := callRen fn.params args base
   let z := (List.range base).filter (fun v => !(inoutArgs fn.params args).contains v)
-  .scope x (.seq (.scope r (.seq (.frozen z (wrapParamsV fn.params base 0 (fn.body.rename ρ)))
+  .scope x (.seq (.scope r (.seq (.frozen z (inoutArgs fn.params args) (wrapParamsV fn.params base 0 (fn.body.rename ρ)))
     (.assign x (.var r)))) k)
 
 theorem callStmtV_erase (fn : VFn) (args : List Var) (base : Nat) (x : Var) (k : VStmt)
@@ -408,7 +408,7 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
     | none => .stuck
   | k + 1, m, .scope x s => closeScope x (run VP k m s)
   | k + 1, m, .rbind p s => closeRbind p (run VP k m s)
-  | k + 1, m, .frozen _ s => closeFrozen (run VP k m s)
+  | k + 1, m, .frozen _ _ s => closeFrozen (run VP k m s)
 
 /-! ### Runs of A2 over stores with no shared block -/
 
@@ -679,13 +679,13 @@ theorem Agrees.rbind {P : Prog} {m : Mem} {s : Stmt} (p : Var) {o : Outcome} (h 
 
 /-- A lend of the caller's bindings around a run that agrees, agrees as
     `closeFrozen` says. -/
-theorem Agrees.frozen {P : Prog} {m : Mem} {s : Stmt} (z : List Var) {o : Outcome} (h : Agrees P m s o)
-    (hb : NoBlk m) : Agrees P m (.frozen z s) (closeFrozen o) := by
+theorem Agrees.frozen {P : Prog} {m : Mem} {s : Stmt} (z io : List Var) {o : Outcome} (h : Agrees P m s o)
+    (hb : NoBlk m) : Agrees P m (.frozen z io s) (closeFrozen o) := by
   cases o with
   | ok m1 =>
     have hb1 : NoBlk m1 := NRun.noBlk h hb
-    exact (NRun.liftOk (C := .frozen z) Step.frozenIn h).trans (.single Step.frozenSkip hb1)
-  | panic m1 q => exact NRun.liftP (C := .frozen z) Step.frozenIn Step.frozenP h
+    exact (NRun.liftOk (C := .frozen z io) Step.frozenIn h).trans (.single Step.frozenSkip hb1)
+  | panic m1 q => exact NRun.liftP (C := .frozen z io) Step.frozenIn Step.frozenP h
   | exit => trivial
   | fuel => trivial
   | stuck => trivial
@@ -877,9 +877,9 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m �
   | k + 1, m, .rbind p s, hb => by
     simp only [run, VStmt.erase]
     exact (run_agree VP k m s hb).rbind p hb
-  | k + 1, m, .frozen z s, hb => by
+  | k + 1, m, .frozen z io s, hb => by
     simp only [run, VStmt.erase]
-    exact (run_agree VP k m s hb).frozen z hb
+    exact (run_agree VP k m s hb).frozen z io hb
   | k + 1, m, .letcall x f args b, hb => by
     simp only [run, VStmt.erase]
     split

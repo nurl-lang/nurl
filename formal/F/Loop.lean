@@ -164,7 +164,7 @@ theorem runO_mono (VP : VProg) : ∀ (k j : Nat) (m : Mem) (o : List Nat) (s : V
     | rbind p s =>
       simp only [runO] at h ⊢
       rw [ih _ _ _ (closeRbind_ne_fuel h)]
-    | frozen z s =>
+    | frozen z io s =>
       simp only [runO] at h ⊢
       rw [ih _ _ _ (closeFrozen_ne_fuel h)]
     | seq a b =>
