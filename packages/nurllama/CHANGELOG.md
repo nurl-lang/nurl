@@ -42,7 +42,7 @@ Requires gpukit 0.13.0.
 
 - **Prefill chunks of 512 positions** (were 64): the tensor-core GEMM
   gets 8× the tiles along the batch, so a weight tile is dequantised once
-  for 512 positions: Qwen3.8-27B pp512 467 → 1026 tok/s. A prefill
+  for 512 positions: Qwen3.8-27B pp512 467 → 1138 tok/s. A prefill
   chunk's causal conv runs a thread per (position, channel), and the GEMM
   takes matrices from 128 rows (48-row ones ran as one block).
 - **Verification-sized batches (2–8 positions) run integer matvecs:** x

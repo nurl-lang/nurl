@@ -1237,6 +1237,9 @@ if (gid < rows) {
 // the batched matvecs' butterfly reduction (NURLLAMA_BFLY=0 off)
 : ~ i g_lk_bfly 1
 
+// positions a tensor-core GEMM block takes (64 or 128; NURLLAMA_GEMM_N)
+: ~ i g_lk_gemm_n 64
+
 // the integer batched matvecs (lk_matvec_x8; NURLLAMA_X8=0 off) up to
 // g_lk_x8_max positions
 : ~ i g_lk_x8 1
@@ -1269,6 +1272,7 @@ if (gid < rows) {
     ?? ( env_get `NURLLAMA_FA_WORK` ) { T fv → { ?? ( string_to_int fv ) { T fn → { = g_lk_fa_work fn } F _ → {} } } F → {} }
     ?? ( env_get `NURLLAMA_FA_SPAN` ) { T fv → { ?? ( string_to_int fv ) { T fn → { = g_lk_fa_span fn } F _ → {} } } F → {} }
     ?? ( env_get `NURLLAMA_BT_ROWS` ) { T bv → { ?? ( string_to_int bv ) { T bn → { = g_lk_bt_rows bn } F _ → {} } } F → {} }
+    ?? ( env_get `NURLLAMA_GEMM_N` ) { T gv → { ?? ( string_to_int gv ) { T gn → { = g_lk_gemm_n gn } F _ → {} } } F → {} }
     ?? ( env_get `NURLLAMA_GEMM_MIN` ) { T gv → { ?? ( string_to_int gv ) { T gn → { = g_lk_gemm_min gn } F _ → {} } } F → {} }
 }
 
@@ -1998,13 +2002,16 @@ if (ok) { ST(g, e, v); }
 // conflicts). `dq` writes v0..v15 for row `drow`'s block at `bp`,
 // sub-block `sb`, half `dhf`.
 @ __lk_gemm i bs i blkel s dq → String {
+    : i PN g_lk_gemm_n
+    : i NT / PN 16
     : ~ String o ( string_from `SHARED_L(ws, 1536);
-SHARED_L(xs, 768);
+SHARED_L(xs, ` )
+    ( string_push_int o * PN 12 ) ( string_push_str o `);
 long long nbm = (rows + 127) / 128;
 long long bm = bid % nbm;
 long long bn = bid / nbm;
 long long row0 = bm * 128;
-long long pos0 = bn * 64;
+long long pos0 = bn * ` ) ( string_push_int o PN ) ( string_push_str o `;
 int warp = (int)(tid >> 5);
 int lane = (int)(tid & 31);
 int g = lane >> 2;
@@ -2020,14 +2027,14 @@ long long nblk = cols / ` )
 long long rbase = woff + grow * nblk * ` )
     ( string_push_int o bs )
     ( string_push_str o `;
-int xp = (int)(tid >> 2);
-int xw = (int)(tid & 3);
+int xp = (int)(tid / ` ) ( string_push_int o / 256 PN ) ( string_push_str o `);
+int xw0 = (int)(tid % ` ) ( string_push_int o / 256 PN ) ( string_push_str o `);
 long long gpos = pos0 + xp;
 bool xlive = gpos < batch;
 long long xrow = xoff + (xlive ? gpos : 0) * cols;
 ` )
     : ~ i q 0
-    ~ < q 32 { ( string_push_str o `float c` ) ( string_push_int o q ) ( string_push_str o ` = 0.0f;
+    ~ < q * 8 NT { ( string_push_str o `float c` ) ( string_push_int o q ) ( string_push_str o ` = 0.0f;
 ` ) = q + q 1 }
     ( string_push_str o `for (long long kk = 0; kk < cols; kk += 32) {
     long long blk = kk / ` )
@@ -2046,7 +2053,10 @@ long long xrow = xoff + (xlive ? gpos : 0) * cols;
     ST(ws, wo + 1, (long long)HPACK2(v2, v3) | ((long long)HPACK2(v10, v11) << 32));
     ST(ws, wo + 2, (long long)HPACK2(v4, v5) | ((long long)HPACK2(v12, v13) << 32));
     ST(ws, wo + 3, (long long)HPACK2(v6, v7) | ((long long)HPACK2(v14, v15) << 32));
-    for (int ch = 0; ch < 2; ch++) {
+    for (int xc = 0; xc < ` ) ( string_push_int o / * PN 8 256 ) ( string_push_str o `; xc++) {
+        int xq = xw0 * ` ) ( string_push_int o / * PN 8 256 ) ( string_push_str o ` + xc;
+        int ch = xq >> 2;
+        int xw = xq & 3;
         float y0 = 0.0f; float y1 = 0.0f; float y2 = 0.0f; float y3 = 0.0f;
         if (xlive) {
             long long xi = xrow + kk + 16 * ch + 2 * xw;
@@ -2068,13 +2078,13 @@ long long xrow = xoff + (xlive ? gpos : 0) * cols;
             = mt + mt 1
         }
         : ~ i nt 0
-        ~ < nt 4 {
+        ~ < nt NT {
             ( string_push_str o `    {
-    long long lx = LD(xs, (wn * 32 + ` ) ( string_push_int o * nt 8 ) ( string_push_str o ` + g) * 12 + ` ) ( string_push_int o * ks 4 ) ( string_push_str o ` + t4);
+    long long lx = LD(xs, (wn * ` ) ( string_push_int o / PN 2 ) ( string_push_str o ` + ` ) ( string_push_int o * nt 8 ) ( string_push_str o ` + g) * 12 + ` ) ( string_push_int o * ks 4 ) ( string_push_str o ` + t4);
 ` )
             = mt 0
             ~ < mt 2 {
-                : i cb * 4 + * mt 4 nt
+                : i cb * 4 + * mt NT nt
                 ( string_push_str o `    MMA16816(la` ) ( string_push_int o mt ) ( string_push_str o ` & 4294967295LL, lb` ) ( string_push_int o mt ) ( string_push_str o ` & 4294967295LL, la` ) ( string_push_int o mt ) ( string_push_str o ` >> 32, lb` ) ( string_push_int o mt )
                 ( string_push_str o ` >> 32, lx & 4294967295LL, lx >> 32, c` ) ( string_push_int o cb ) ( string_push_str o `, c` ) ( string_push_int o + cb 1 ) ( string_push_str o `, c` ) ( string_push_int o + cb 2 ) ( string_push_str o `, c` ) ( string_push_int o + cb 3 ) ( string_push_str o `);
 ` )
@@ -2096,13 +2106,13 @@ long long xrow = xoff + (xlive ? gpos : 0) * cols;
     : ~ i mt2 0
     ~ < mt2 2 {
         : ~ i nt2 0
-        ~ < nt2 4 {
+        ~ < nt2 NT {
             : ~ i qq 0
             ~ < qq 4 {
-                : i cb2 + * 4 + * mt2 4 nt2 qq
+                : i cb2 + * 4 + * mt2 NT nt2 qq
                 ( string_push_str o `{
     long long rr = row0 + wm * 32 + ` ) ( string_push_int o + * mt2 16 ? >= qq 2 8 0 ) ( string_push_str o ` + g;
-    long long pp = pos0 + wn * 32 + ` ) ( string_push_int o + * nt2 8 % qq 2 ) ( string_push_str o ` + 2 * t4;
+    long long pp = pos0 + wn * ` ) ( string_push_int o / PN 2 ) ( string_push_str o ` + ` ) ( string_push_int o + * nt2 8 % qq 2 ) ( string_push_str o ` + 2 * t4;
     if (rr < rows && pp < batch) { ST(y, yoff + pp * rows + rr, c` ) ( string_push_int o cb2 ) ( string_push_str o `); }
 }
 ` )
@@ -2681,7 +2691,7 @@ if (gid < n) {
     // (from 128 rows: below one tile, a few blocks on a long K run alone —
     // qwen35's 48-row beta / alpha took 136 µs a chunk as one block)
     ? & & & & & warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
-        : i ggrid * / + rows 127 128 / + batch 63 64
+        : i ggrid * / + rows 127 128 / + batch - g_lk_gemm_n 1 g_lk_gemm_n
         ? == which 10 { ^ ( __lk_rec kit c `nl_gemm_iq4_nl` ( string_data ( __lk_gemm 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ggrid 256 plan ) } {}
         ? == which 2 { ^ ( __lk_rec kit c `nl_gemm_q8_0` ( string_data ( __lk_gemm 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ggrid 256 plan ) } {}
         ? == which 9 { ^ ( __lk_rec kit c `nl_gemm_q3_k` ( string_data ( __lk_gemm 110 256 ( string_data ( __lk_gemm_dq_q3k ) ) ) ) ggrid 256 plan ) } {}
