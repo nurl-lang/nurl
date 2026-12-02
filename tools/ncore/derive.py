@@ -52,7 +52,10 @@ def derive(prog, fn, ws):
 
     sink, keeps = set(_idx(ws, "sink", n)), set(_idx(ws, "keeps", n))
     stored, hand = set(_idx(ws, "stores", n)), set(_idx(ws, "handkeeps", n))
-    consumes = {k for k in sink | {k for k in keeps if k in stored or k not in hand} if not scalar(pty[k])}
+    # (…and one kept in memory managed by hand whose type owns what it holds
+    # is taken over at the call, as a `sink` is: __param_consumed, AGORA-1096)
+    ohand = set(_idx(ws, "ohandkeeps", n))
+    consumes = {k for k in sink | {k for k in keeps if k in stored or k not in hand or k in ohand} if not scalar(pty[k])}
     consumes |= {k for k, m in enumerate(fn.modes) if m == "sink"}
 
     reallocs, mutates = set(_idx(ws, "reallocs", n)), set(_idx(ws, "mutates", n))

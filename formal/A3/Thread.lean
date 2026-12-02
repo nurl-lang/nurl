@@ -181,7 +181,7 @@ theorem Blocked.of_eq {m m' : Mem} (hst : m'.st = m.st) (hb : m'.blk = m.blk) {s
   | seq _ _ ih _ => exact ih h
   | scope _ _ ih => exact ih h
   | rbind _ _ ih => exact ih h
-  | frozen _ _ ih => exact ih h
+  | frozen _ _ _ ih => exact ih h
   | catchR _ _ _ ih => exact ih h
   | scopeD _ _ _ ih => exact ih h
   | scopeL _ _ _ _ ih => exact ih h

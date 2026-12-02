@@ -138,12 +138,12 @@ theorem TypedAt.rbind {P : Prog} {m : Mem} {p : Var} {s : Stmt} (h : TypedAt P m
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
-theorem TypedAt.frozen {P : Prog} {m : Mem} {z : List Var} {s : Stmt} (h : TypedAt P m (.frozen z s)) :
+theorem TypedAt.frozen {P : Prog} {m : Mem} {z io : List Var} {s : Stmt} (h : TypedAt P m (.frozen z io s)) :
     TypedAt P m s := by
   obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
-  generalize hs : Stmt.frozen z s = s0 at ht
+  generalize hs : Stmt.frozen z io s = s0 at ht
   induction ht with
-  | frozen hb _ _ => cases hs; exact ⟨_, _, _, _, hb, hi⟩
+  | frozen hb _ _ _ => cases hs; exact ⟨_, _, _, _, hb, hi⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 

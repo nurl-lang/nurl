@@ -5209,7 +5209,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         simp only [Stmt.spine, List.mem_cons, not_or] at hvs
         obtain ⟨hvs', rest⟩ := hk.2.1 v E' hv hvs.2
         exact ⟨by simp only [Stmt.spine, List.mem_cons, not_or]; exact ⟨hvs.1, hvs'⟩, rest⟩
-  | @frozen ξ Γ Δ F z z' k hs hz ihs =>
+  | @frozen ξ Γ Δ F z z' io k hs hz hio ihs =>
     intro m m' s' hcd hi hst Z hzz
     cases hst with
     | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hzz
@@ -5224,7 +5224,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     | frozenIn hst' =>
       have hi0 : Inv m Γ (F ++ z') k := hi.frozenIn hz
       obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ihs hs hcd hi0 hst' Z hzz.frozenIn
-      refine ⟨Γ', StmtT.frozen ht' hz, ?_, hnv, hk, fun v hv => hfz v (List.mem_append_left _ hv),
+      refine ⟨Γ', StmtT.frozen ht' hz hio, ?_, hnv, hk, fun v hv => hfz v (List.mem_append_left _ hv),
         Z', hz'.frozenOut, hzk⟩
       exact
         { toMInv := hi'.toMInv

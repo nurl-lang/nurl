@@ -91,7 +91,7 @@ theorem DtorPinOK.of_spine_dbind {Γ : Ctx} {s : Stmt}
     fun x k hx E hE hd => by rw [hx E hE] at hd; cases hd
   induction s with
   | seq a _ iha _ => exact iha h
-  | frozen _ k ih => exact ih h
+  | frozen _ _ k ih => exact ih h
   | block k ih => exact ih h
   | give _ _ _ k ih => exact ih h
   | catchR _ _ k ih => exact ih h
@@ -622,7 +622,7 @@ theorem callStmt_under (fn : Fn) (args : List Var) (base : Nat) (x : Var) (k : S
   have hpW : p ∈ (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))).spine := by
     rw [spine_wrap]; exact List.mem_append_left _ hp
   have hpF : p ∈ (Stmt.frozen ((List.range base).filter (fun v => !(inoutArgs fn.params args).contains v))
-      (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))).spine := hpW
+      (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))).spine := hpW
   unfold callStmt callIn resFrame at hv
   split at hv <;> simp only [Stmt.under, Stmt.spine, List.mem_cons, hpW, hpF, or_true, ↓reduceIte] at hv <;> exact hv
 

@@ -111,7 +111,7 @@ theorem pinOK_noRootb {Γ : Ctx} (h : ∀ p E, Γ p = some E → E.mode ≠ .roo
   | scope _ k ih => exact ih
   | scopeD _ _ k ih => exact ih
   | rbind p k ih => exact ⟨fun E hE hm => absurd hm (h p E hE), ih⟩
-  | frozen _ k ih => exact ih
+  | frozen _ _ k ih => exact ih
   | catchR _ _ k ih => exact ih
   | _ => trivial
 

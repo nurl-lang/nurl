@@ -945,7 +945,7 @@ def Stmt.spine : Stmt → List Var
   | .scope x s => x :: s.spine
   | .scopeD x _ s => x :: s.spine
   | .rbind p s => p :: s.spine
-  | .frozen _ s => s.spine
+  | .frozen _ _ s => s.spine
   | .catchR _ _ s => s.spine
   | .scopeL _ _ x s => x :: s.spine
   | .block s => s.spine
@@ -967,7 +967,7 @@ def Stmt.killVars : Stmt → List Var
   | .free x => [x]
   | .scope x s => x :: s.killVars
   | .rbind p s => p :: s.killVars
-  | .frozen _ s => s.killVars
+  | .frozen _ _ s => s.killVars
   | .panic => []
   | .letrec x _ s => x :: s.killVars
   | .catchR x _ s => x :: s.killVars
@@ -1024,7 +1024,7 @@ def CatchOK (m : Mem) : Stmt → Prop
   | .scope _ s => CatchOK m s
   | .scopeD _ _ s => CatchOK m s
   | .rbind _ s => CatchOK m s
-  | .frozen _ s => CatchOK m s
+  | .frozen _ _ s => CatchOK m s
   | .catchR x m0 s => (∀ v, v ∉ s.spine → v ≠ x → m.st v = m0.st v) ∧
       x ∉ s.spine ∧ m0.nv ≤ m.nv ∧
       (∀ k bl, m0.blk k = some bl → Reached (OutVals m0 x s.spine) (rdBlk m0.blk) k →
@@ -1043,7 +1043,7 @@ def PinOK (Γ : Ctx) : Stmt → Prop
   | .scope _ s => PinOK Γ s
   | .scopeD _ _ s => PinOK Γ s
   | .rbind p s => (∀ E, Γ p = some E → E.mode = .rootb → ∀ r ∈ roots E.vdeps, r ∉ s.spine) ∧ PinOK Γ s
-  | .frozen _ s => PinOK Γ s
+  | .frozen _ _ s => PinOK Γ s
   | .catchR _ _ s => PinOK Γ s
   | .scopeL _ _ _ s => PinOK Γ s
   | .block s => PinOK Γ s
@@ -1062,7 +1062,7 @@ def DtorPinOK (Γ : Ctx) : Stmt → Prop
   | .scope x s => DtorIn Γ x s ∧ DtorPinOK Γ s
   | .scopeD x _ s => DtorIn Γ x s ∧ DtorPinOK Γ s
   | .rbind p s => DtorIn Γ p s ∧ DtorPinOK Γ s
-  | .frozen _ s => DtorPinOK Γ s
+  | .frozen _ _ s => DtorPinOK Γ s
   | .catchR _ _ s => DtorPinOK Γ s
   | .scopeL _ _ x s => DtorIn Γ x s ∧ DtorPinOK Γ s
   | .block s => DtorPinOK Γ s
@@ -1073,7 +1073,7 @@ def DtorPinOK (Γ : Ctx) : Stmt → Prop
 theorem DtorPinOK.of_spine_nil {Γ : Ctx} {s : Stmt} (h : s.spine = []) : DtorPinOK Γ s := by
   induction s with
   | seq a _ iha _ => exact iha h
-  | frozen _ k ih => exact ih h
+  | frozen _ _ k ih => exact ih h
   | block k ih => exact ih h
   | give _ _ _ k ih => exact ih h
   | catchR _ _ k ih => exact ih h
@@ -1099,7 +1099,7 @@ theorem DtorPinOK.of_dbind {Γ Γ' : Ctx}
   | scope x k ih => exact ⟨hin x k hp.1, ih hp.2⟩
   | scopeD x _ k ih => exact ⟨hin x k hp.1, ih hp.2⟩
   | rbind p k ih => exact ⟨hin p k hp.1, ih hp.2⟩
-  | frozen _ k ih => exact ih hp
+  | frozen _ _ k ih => exact ih hp
   | block k ih => exact ih hp
   | give _ _ _ k ih => exact ih hp
   | catchR _ _ k ih => exact ih hp
@@ -1119,7 +1119,7 @@ theorem PinOK.of_rootb {Γ Γ' : Ctx} (h : ∀ p E, Γ' p = some E → E.mode = 
   | scope _ k ih => exact ih hp
   | scopeD _ _ k ih => exact ih hp
   | rbind p k ih => exact ⟨fun E hE hm => hp.1 E (h p E hE hm) hm, ih hp.2⟩
-  | frozen _ k ih => exact ih hp
+  | frozen _ _ k ih => exact ih hp
   | block k ih => exact ih hp
   | give _ _ _ k ih => exact ih hp
   | catchR _ _ k ih => exact ih hp
@@ -1130,7 +1130,7 @@ theorem PinOK.of_rootb {Γ Γ' : Ctx} (h : ∀ p E, Γ' p = some E → E.mode = 
 theorem PinOK.of_spine_nil {Γ : Ctx} {s : Stmt} (h : s.spine = []) : PinOK Γ s := by
   induction s with
   | seq a _ iha _ => exact iha h
-  | frozen _ k ih => exact ih h
+  | frozen _ _ k ih => exact ih h
   | block k ih => exact ih h
   | give _ _ _ k ih => exact ih h
   | catchR _ _ k ih => exact ih h
@@ -2555,9 +2555,14 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- bound for its scope: it is the caller's
       (∀ d ∈ E.vdeps, d.kind.bound ≠ .none → d.root ≠ p ∧ ∃ Er, Δ d.root = some Er ∧ Er.mode.isRoot = true) →
       StmtT P ξ Γ F (.rbind p s) (exitRoot p (E.path ++ E.held) Δ)
-  | frozen {Γ Δ : Ctx} {F z z' : List Var} {s : Stmt} :
-      -- `z` bounds what is lent: the typing lends a part of it
-      StmtT P .none Γ (F ++ z') s Δ → (∀ v ∈ z', v ∈ z) → StmtT P ξ Γ F (.frozen z s) Δ
+  | frozen {Γ Δ : Ctx} {F z z' io : List Var} {s : Stmt} :
+      -- `z` bounds what is lent: the typing lends a part of it; AGORA-1100:
+      -- the call's `inout` arguments `io` end owning and live (`A2.FnOK`),
+      -- so the store fact a caller's frame needs of them is read off the
+      -- frozen node's own typing
+      StmtT P .none Γ (F ++ z') s Δ → (∀ v ∈ z', v ∈ z) →
+      (∀ v ∈ io, ∃ E, Δ v = some E ∧ E.mode.ownSlot = true ∧ E.live = true) →
+      StmtT P ξ Γ F (.frozen z io s) Δ
   | assign {Γ Γ1 : Ctx} {F : List Var} {x : Var} {r : Rhs} {Ex E : Entry} :
       Γ x = some Ex → x ∉ F →
       (Ex.mode = .own ∧ E.mode = .own ∨ Ex.mode = .inout .replace ∧ E.mode = .own ∨
@@ -3398,7 +3403,7 @@ def Stmt.codesOK (P : Prog) : Stmt → Prop
   | .while _ s => s.codesOK P
   | .scope _ s => s.codesOK P
   | .rbind _ s => s.codesOK P
-  | .frozen _ s => s.codesOK P
+  | .frozen _ _ s => s.codesOK P
   | .letrec _ _ s => s.codesOK P
   | .catchR _ _ s => s.codesOK P
   | .unpair _ _ _ s => s.codesOK P

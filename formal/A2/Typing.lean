@@ -2731,7 +2731,7 @@ def Stmt.hasThru : Stmt → Bool
   | .while _ s => s.hasThru
   | .scope _ s => s.hasThru
   | .rbind _ s => s.hasThru
-  | .frozen _ s => s.hasThru
+  | .frozen _ _ s => s.hasThru
   | .letrec _ _ s => s.hasThru
   | .catchR _ _ s => s.hasThru
   | .unpair _ _ _ s => s.hasThru
@@ -2762,7 +2762,7 @@ def Stmt.calls : Stmt → List Nat
   | .while _ s => s.calls
   | .scope _ s => s.calls
   | .rbind _ s => s.calls
-  | .frozen _ s => s.calls
+  | .frozen _ _ s => s.calls
   | .letrec _ f s => f :: s.calls
   | .catchR _ _ s => s.calls
   | .unpair _ _ _ s => s.calls
@@ -3008,7 +3008,7 @@ def Stmt.assigns : Stmt → List Var
   | .letcall _ _ _ s => s.assigns
   | .scope _ s => s.assigns
   | .rbind _ s => s.assigns
-  | .frozen _ s => s.assigns
+  | .frozen _ _ s => s.assigns
   | .letrec _ _ s => s.assigns
   | .catchR _ _ s => s.assigns
   | .unpair _ _ _ s => s.assigns
@@ -3038,7 +3038,7 @@ def Stmt.asgMax (x : Var) : Stmt → Nat
   | .letcall _ _ _ s => s.asgMax x
   | .scope _ s => s.asgMax x
   | .rbind _ s => s.asgMax x
-  | .frozen _ s => s.asgMax x
+  | .frozen _ _ s => s.asgMax x
   | .letrec _ _ s => s.asgMax x
   | .catchR _ _ s => s.asgMax x
   | .unpair _ _ _ s => s.asgMax x
@@ -3376,7 +3376,7 @@ def Stmt.vars : Stmt → List Var
   | .free x => [x]
   | .scope x s => x :: s.vars
   | .rbind p s => p :: s.vars
-  | .frozen z s => z ++ s.vars
+  | .frozen z _ s => z ++ s.vars
   | .panic => []
   | .letrec x _ s => x :: s.vars
   | .catchR x _ s => x :: s.vars

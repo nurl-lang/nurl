@@ -7,6 +7,10 @@ public import D.TieReg
 public import D.Sim
 public import D.Rename
 public import D.Straight
+public import D.Control
+public import D.CallFrame
+public import D.OwnFrame
+public import D.OwnStep
 
 @[expose] public section
 
@@ -90,4 +94,40 @@ public import D.Straight
   from the empty store, with and without the sweep: its lowering `[new 0, drop 0, off 0]`
   ends with no block live. Not yet covered: control flow and calls (steps 2c-ii, 2c-iii),
   among them a destructor's run when settling reaps an orphan, and the extractor's
-  witness that a graph is this lowering (2c-iv). -/
+  witness that a graph is this lowering (2c-iv).
+- **D8 (`D/Control.lean`, AGORA-1100 step 2c-ii)**: the simulation of a body with branches and
+  loops. `D.Tie.SC` adds `ite` and `while` to D7's fragment; a body has a lowering per path,
+  `D.Tie.Low s p` (an `ite` either arm, a `while` any number of rounds and then its exit), as
+  `D.PathIn` reads a graph's paths. One A2 step runs a prefix of a path: every path of the body
+  it steps to, behind that prefix, is a path of the body it stepped from (`D.Tie.stepC_low`).
+  So a whole run that ends runs one whole path of its body between related frames, without the
+  sweep (`D.Tie.stepsC0_low`) and with it (`D.Tie.stepsC_low`), given a run invariant that
+  says no orphan waits and, for `stepsC_low`, that each step's sweep keeps `FrameRel`; from a store with no block no run invariant is left to the caller
+  (`D.Tie.stepsC_low_noBlk`, with `D.Tie.stepC_blk`), and for a well-typed body a run that
+  reaps nothing needs no run invariant beyond A2's own (`D.Tie.stepsNRC_low_typed`).
+  `D.Tie.control_witness` runs `? 1 { : 0 vec_new } {}` from the empty store. The path is the
+  one some run takes, not named by the statement; calls (2c-iii) and the extractor's witness
+  (2c-iv) are still to come.
+- **D9 (`D/CallFrame.lean`, AGORA-1100 step 2c-iii)**: a call's frame. A2 runs a call
+  inline, its body inside `.frozen z …`. What A2's `preserve` proves of the lent-out list
+  (`A2.Frz`) is kept (`D.Tie.preservation_frz`) and composed over a run: without the sweep
+  (`A2.Steps0`, `D.Tie.steps0_frz`), and with the marking sweep and the reaps that settle each
+  step (`A2.Steps`, `D.Tie.settle_frz`, `D.Tie.steps_frz`). Applied to a frozen body's typing,
+  whose frame list is `F ++ z'` (for a call `A2.Call` builds `z' = zN`), it keeps every slot of
+  `z'`. `FrameRel` reads the store only through its slots and the liveness of what they own,
+  which A2's invariant keeps (`HeapOK.alloc`), so a run that keeps the slots of `S ⊆ F` keeps
+  the D frame related, unchanged (`D.Tie.frameRel_frame`, `D.Tie.steps_frameRel`): no lemma
+  about where the callee allocates or frees is needed. A slot a call changes in place (an
+  `inout` argument, a root a closure or view changes) keeps the same D block, now standing for
+  its new value, as long as it owns a value exactly when it did (`D.Tie.frameRel_reown`), which
+  an owning, live entry gives (`D.Tie.owns_of_entry`). A typed run that ends owns a value at
+  every binding its output context holds owning and live (`D.Tie.steps_owns_end`, through
+  `D.Tie.skipT_live`); a call body's output context holds every `inout` parameter live
+  (`A2.FnOK`). A2's run-time frozen node of a call records its `inout` arguments, and its
+  typing holds them owning and live in the body's output (`A2.CallH.inout_end_live`), so once
+  the body has ended each owns a value (`D.Tie.frozen_io_owns`). A call's first step is, on
+  the caller's D frame, a `sink` and an `off` of each `sink` argument (`D.Tie.letcall_frame`).
+  An owned result's move to the caller's binding is a fresh D block for it (a borrowed
+  one, `fn.resOwn = false`, is copied and owns nothing) (`D.Tie.frameRel_new_owner`,
+  through `D.Tie.frameRel_mk`). The composition of a whole call, from these pieces, is still to
+  come. -/

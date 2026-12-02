@@ -280,7 +280,7 @@ theorem Step.lifts {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) 
   | loop => exact ⟨_, GhostRel.refl _, Step.loop⟩
   | frozenIn _ ih =>
     obtain ⟨s'', hg, hs⟩ := ih
-    exact ⟨_, GhostRel.frozen _ hg, Step.frozenIn hs⟩
+    exact ⟨_, GhostRel.frozen _ _ hg, Step.frozenIn hs⟩
   | blockIn _ ih =>
     obtain ⟨s'', hg, hs⟩ := ih
     exact ⟨_, GhostRel.block hg, Step.blockIn hs⟩

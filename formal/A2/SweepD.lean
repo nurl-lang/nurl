@@ -25,7 +25,7 @@ theorem CatchOK.of_st {m m' : Mem} (hst : m'.st = m.st) (hnv : m.nv ≤ m'.nv) (
   | .scope _ k, h => CatchOK.of_st hst hnv hb (s := k) h
   | .scopeD _ _ k, h => CatchOK.of_st hst hnv hb (s := k) h
   | .rbind _ k, h => CatchOK.of_st hst hnv hb (s := k) h
-  | .frozen _ k, h => CatchOK.of_st hst hnv hb (s := k) h
+  | .frozen _ _ k, h => CatchOK.of_st hst hnv hb (s := k) h
   | .catchR x m0 k, h => by
     obtain ⟨h1, h2, h3, h4, h5⟩ := h
     exact ⟨fun v hv hx => by rw [hst]; exact h1 v hv hx, h2, Nat.le_trans h3 hnv,

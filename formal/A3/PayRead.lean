@@ -1373,7 +1373,7 @@ inductive BTouch (P : Prog) (m : Mem) : Stmt → Nat → Prop
   | scope {x : Var} {s : Stmt} {k : Nat} : BTouch P m s k → BTouch P m (.scope x s) k
   | scopeD {x : Var} {f : Nat} {s : Stmt} {k : Nat} : BTouch P m s k → BTouch P m (.scopeD x f s) k
   | rbind {p : Var} {s : Stmt} {k : Nat} : BTouch P m s k → BTouch P m (.rbind p s) k
-  | frozen {z : List Var} {s : Stmt} {k : Nat} : BTouch P m s k → BTouch P m (.frozen z s) k
+  | frozen {z io : List Var} {s : Stmt} {k : Nat} : BTouch P m s k → BTouch P m (.frozen z io s) k
   | catchR {x : Var} {m0 : Mem} {s : Stmt} {k : Nat} : BTouch P m s k → BTouch P m (.catchR x m0 s) k
   | block {s : Stmt} {k : Nat} : BTouch P m s k → BTouch P m (.block s) k
   | give {v x : Var} {n : Nat} {s : Stmt} {k : Nat} : BTouch P m s k → BTouch P m (.give v n x s) k
@@ -1395,7 +1395,7 @@ inductive RepStmt (k : Nat) (q : Val) : Stmt → Stmt → Prop
   | scope (x : Var) {s s' : Stmt} : RepStmt k q s s' → RepStmt k q (.scope x s) (.scope x s')
   | scopeD (x : Var) (f : Nat) {s s' : Stmt} : RepStmt k q s s' → RepStmt k q (.scopeD x f s) (.scopeD x f s')
   | rbind (p : Var) {s s' : Stmt} : RepStmt k q s s' → RepStmt k q (.rbind p s) (.rbind p s')
-  | frozen (z : List Var) {s s' : Stmt} : RepStmt k q s s' → RepStmt k q (.frozen z s) (.frozen z s')
+  | frozen (z io : List Var) {s s' : Stmt} : RepStmt k q s s' → RepStmt k q (.frozen z io s) (.frozen z io s')
   | scopeL (j : Nat) (t : Ty) (x : Var) {s s' : Stmt} :
       RepStmt k q s s' → RepStmt k q (.scopeL j t x s) (.scopeL j t x s')
   | catchR (x : Var) (m0 : Mem) {s s' : Stmt} :
@@ -1575,7 +1575,7 @@ theorem Step.rep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) {k
   | frozenIn _ ih =>
     obtain ⟨r1, h1, hd⟩ := ih fun h => hB (.frozen h)
     obtain ⟨s1, rfl, hg⟩ := RepRes.ok_inv hd
-    exact ⟨_, .frozenIn h1, rfl, .frozen _ hg⟩
+    exact ⟨_, .frozenIn h1, rfl, .frozen _ _ hg⟩
   | frozenP _ ih =>
     obtain ⟨r1, h1, hd⟩ := ih fun h => hB (.frozen h)
     obtain rfl := RepRes.panic_inv hd

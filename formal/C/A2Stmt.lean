@@ -2460,7 +2460,10 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
         else none
       | none => none
     | none => none
-  | T, F, .frozen z s => checkStmt2Tc chk P RT C D T (F ++ z) s
+  -- AGORA-1100: a run-time frozen node of a call, whose `inout` arguments
+  -- end owning-live, is never a checked program's: the checker takes only
+  -- the frozen nodes that record none (`io = []`)
+  | T, F, .frozen z io s => if io = [] then checkStmt2Tc chk P RT C D T (F ++ z) s else none
   | T, F, .rbind p s =>
     match T.get p with
     | some E =>
@@ -2920,11 +2923,15 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
         · cases h
       · cases h
     · cases h
-  | frozen z s ih =>
+  | frozen z io s ih =>
     intro ξ T F TΔ hck hs hD h
     simp only [checkStmt2Tc] at h
-    obtain ⟨t0, s0⟩ := ih (ξ := .none) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) hs (fun v hv => hD v (by simp [Stmt.vars, hv])) h
-    exact ⟨.frozen t0 (fun v hv => hv), s0⟩
+    split at h
+    · rename_i hio
+      subst hio
+      obtain ⟨t0, s0⟩ := ih (ξ := .none) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) hs (fun v hv => hD v (by simp [Stmt.vars, hv])) h
+      exact ⟨.frozen t0 (fun v hv => hv) (fun _ h => by cases h), s0⟩
+    · cases h
   | panic =>
     intro ξ T F TΔ hck hs hD h
     simp only [checkStmt2Tc] at h
