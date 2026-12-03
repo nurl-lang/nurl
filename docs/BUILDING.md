@@ -642,7 +642,7 @@ touching: they are read from the checkout they judge.
 beside the one that certifies the corpus. The scripts of both run their
 Lean checks `JOBS` at a time (default `nproc`): F.model's mutants,
 differentials and equations are one queue over the whole corpus, the
-slowest model's first. Every certify job restores `formal/.lake` from an
+slowest model's first. Each Lean run there is capped at `FMODEL_MEM` MB, and a run past the cap is run again alone and uncapped: a recursive model's kernel check takes about 10 GB, so a model that large has its checks run one at a time. Every certify job restores `formal/.lake` from an
 earlier run (`actions/cache`, keyed by the toolchain, the lakefile and
 the hash of `formal/**/*.lean`) before `lake build`. Lake builds again
 every module whose sources changed (its trace holds their hashes, not

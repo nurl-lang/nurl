@@ -184,13 +184,23 @@ else bad "every accepted certify program has Elab.lean: $(grep 'accepted (transl
 L="$TMP/long"; LE="$TMP/long_exit"; mkdir -p "$L" "$LE"
 awk -v n=3000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) print "    = x + x 1"; print "    ^ x"; print "}" }' > "$L/main.nu"
 awk -v n=2000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) { print "    = x + x 1"; if (k % 10 == 9) print "    ? == x " k*7+3 " { ^ x } {}" } print "    ^ x"; print "}" }' > "$LE/main.nu"
-(
-    ( cd "$L" && "$C" certify main.nu "${CA[@]}" --out "$L/long.cert" > "$L/out" 2>&1 ); echo $? > "$L/rc"
-    ( cd "$L" && "$C" verify long.cert --formal "$ROOT/formal" > "$L/vout" 2>&1 ); echo $? > "$L/vrc"
-    ( cd "$LE" && "$C" certify main.nu "${CA[@]}" --out "$LE/long_exit.cert" > "$LE/out" 2>&1 ); echo $? > "$LE/rc"
-    ( cd "$LE" && "$C" verify long_exit.cert --formal "$ROOT/formal" > "$LE/vout" 2>&1 ); echo $? > "$LE/vrc"
-) &
+# (each bundle is verified only when its certify did what part 2f asks)
+long_one() {  # DIR NAME
+    ( cd "$1" && "$C" certify main.nu "${CA[@]}" --out "$1/$2.cert" > "$1/out" 2>&1 ); echo $? > "$1/rc"
+    if [ "$(cat "$1/rc")" = 0 ] && grep -q "M.safe proved" "$1/out" && grep -q "term: Cert.elab" "$1/out"; then
+        ( cd "$1" && "$C" verify "$2.cert" --formal "$ROOT/formal" > "$1/vout" 2>&1 ); echo $? > "$1/vrc"
+    fi
+}
+( long_one "$L" long; long_one "$LE" long_exit ) &
 long_pid=$!
+# (a run that ends before part 2f stops the worker and the certify or
+# verify it is running, not only its subshell)
+kill_tree() {
+    local c
+    if command -v pgrep > /dev/null; then for c in $(pgrep -P "$1"); do kill_tree "$c"; done; fi
+    kill "$1" 2> /dev/null
+}
+trap '[ -n "${long_pid:-}" ] && kill_tree "$long_pid"; rm -rf "$TMP"' EXIT
 
 echo "== 1c. a result lent back (AGORA-1105, AGORA-1116)"
 # A function whose owning result lends a parameter (`fwd`, `pick`): A2 types
@@ -811,6 +821,7 @@ expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's
 # depth asks for (8d + 128). About 2 minutes and 7 GB of Lean, one run
 # (started in the background after part 1, with the next one).
 wait "$long_pid"
+long_pid=""; trap 'rm -rf "$TMP"' EXIT
 lrc="$(cat "$L/rc" 2>/dev/null || echo none)"
 if [ "$lrc" = 0 ] && grep -q "M.safe proved" "$L/out" && grep -q "term: Cert.elab" "$L/out" \
     && [ "$(cat "$L/vrc" 2>/dev/null)" = 0 ]; then

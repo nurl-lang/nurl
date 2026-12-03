@@ -111,9 +111,14 @@ if [ "$CORPUS" = examples ] || [ "$CORPUS" = all ]; then
 fi
 # (a source path has no blank: compiler/tests/ and examples/ names)
 awk '{print NR, $0}' "$TMP/jobs" | xargs -L 1 -P "$JOBS" bash -c 'one "$@"' _
+xrc=$?
+# (a job that left no verdict - or a queue that did not run - fails the
+# run: that program was never compared)
+lost=0
+[ "$xrc" = 0 ] || echo "  QUEUE  xargs exited $xrc (JOBS=$JOBS)"
 n=$(wc -l < "$TMP/jobs")
 for i in $(seq 1 "$n"); do
-    [ -s "$TMP/r/$i" ] || { noir=$((noir + 1)); echo "  NO RESULT  $(sed -n "${i}p" "$TMP/jobs")"; continue; }
+    [ -s "$TMP/r/$i" ] || { lost=$((lost + 1)); echo "  NO RESULT  $(sed -n "${i}p" "$TMP/jobs")"; continue; }
     read -r v why < "$TMP/r/$i"
     case "$v" in
         agree) agree=$((agree + 1)) ;;
@@ -126,4 +131,5 @@ done
 
 echo "interp: $agree agree, $disagree disagree, $unsup not run (by reason below), $noir with no IR or no binary"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
-[ "$disagree" = 0 ] && [ "$slow" = 0 ]
+[ "$lost" = 0 ] || echo "  $lost programs with no verdict"
+[ "$disagree" = 0 ] && [ "$slow" = 0 ] && [ "$lost" = 0 ] && [ "$xrc" = 0 ]
