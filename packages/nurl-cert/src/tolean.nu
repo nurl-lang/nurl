@@ -1393,11 +1393,12 @@ $ `coreir.nu`
                         = a + a 1
                     }
                     : s w2a ( __wd m p l 2 )
-                    ? & hit2 | ( __eq w2a `agg` ) ( __eq w2a `use` ) {
+                    ? & & hit2 | ( __eq w2a `agg` ) ( __eq w2a `use` ) ! ( __int_ty ( __vtyd m p j `` ) ) {
                         // (AGORA-1101: a literal holding a view of `k`, or a
                         // copy of a value holding one, views `k` - a struct
                         // with a raw-text field; a `use` of `k` itself is a
-                        // move, not a view; CodeRabbit on github#2572)
+                        // move, not a view, and a number holds none;
+                        // CodeRabbit on github#2572)
                         ( vec_push [i] out j )
                         = changed T
                         = hit F
