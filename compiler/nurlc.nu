@@ -34247,7 +34247,7 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
 : ~ i g_in_tab 0  // one word a slot: the string's address (0 = empty)
 : ~ i g_in_cap 0
 : ~ i g_in_n 0
-: ~ i g_in_chunk 0  // the arena chunk being filled; its word 0 links the one before
+: ~ i g_in_chunk 0  // the arena chunk being filled; its word 0 links the one before, word 1 is its end
 : ~ i g_in_pos 0
 : ~ i g_in_end 0
 
@@ -34258,11 +34258,12 @@ unsafe @ __in_room i n → s {
     : i need + n 5
     = g_in_pos & + g_in_pos 3 -4
     ? > + g_in_pos need g_in_end {
-        : i sz ? > + need 8 1048576 + need 8 1048576
+        : i sz ? > + need 16 1048576 + need 16 1048576
         : s c # s ( nurl_alloc sz )
         ( nurl_poke c 0 g_in_chunk )
+        ( nurl_poke c 1 + # i c sz )
         = g_in_chunk # i c
-        = g_in_pos + # i c 8
+        = g_in_pos + # i c 16
         = g_in_end + # i c sz
     } {}
     : i at + g_in_pos 4
@@ -34329,6 +34330,8 @@ unsafe @ nurl_intern_n s p i n i h → s {
     ~ != . tb j 0 {
         : i a . tb j
         ? == ( __in_len a ) n {
+            // (the entry itself: no bytes to compare)
+            ? == a # i p { ^ # s a } {}
             ? == 0 # i ( memcmp # s a p n ) { ^ # s a } {}
         } {}
         = j & + j 1 mask
@@ -35461,10 +35464,13 @@ unsafe @ __suggest_ident i syms s name → s {
 : i TF_START 4
 : i TF_VALID 5
 
-: i LX_SIZE 320  // 40 slots × 8 bytes; 37/38 are compilation ownership links
+: i LX_SIZE 328  // 41 slots × 8 bytes; 37/38 are compilation ownership links
 // The identity of this lexer's text for g_body_ends — "path len hash",
 // owned — or 0 when brace ends are not shared (see skip_balanced).
 : i LX_MEMOKEY 39
+// 1: LX_SRC is an interned text the lexer reads in place (it outlives
+// every lexer, see nurl_lex_new), so nurl_lex_free leaves it; 0: its own copy.
+: i LX_SRC_BORROWED 40
 // The aliased imports' table (see __import_eff_src): the lexer reads a
 // module's second spelling from it. 0 until the first aliased import.
 : ~ i g_alias_tab 0
@@ -36311,10 +36317,30 @@ unsafe @ nurl_lex_new s src s filename → i {
     ( nurl_poke lx 38 g_live_lexers )
     ? != g_live_lexers 0 { ( nurl_poke # s g_live_lexers 37 # i lx ) } {}
     = g_live_lexers # i lx
-    ( nurl_poke lx LX_SRC # i ( nurl_strdup src ) )
+    // A whole file's text is interned (compiler_read_source keeps it for
+    // the compile): read in place, it is not held twice at the compile's
+    // peak. A short probe text is copied, which is cheaper than asking.
+    // (An interned text is one that points into the arena's chunks; it
+    // lives until nurl_intern_free, the last thing a compile releases.)
+    : i srclen ( strlen src )
+    : ~ b interned F
+    ? >= srclen 4096 {
+        : i sa # i src
+        : ~ i c g_in_chunk
+        ~ & != c 0 ! interned {
+            ? & >= sa c < sa ( nurl_peek # s c 1 ) { = interned T } {}
+            = c ( nurl_peek # s c 0 )
+        }
+    } {}
+    ? interned {
+        // The interner's view of it: the entry it already holds, handed
+        // back as it is, valid for the compile.
+        ( nurl_poke lx LX_SRC # i ( nurl_intern_n src srclen -1 ) )
+        ( nurl_poke lx LX_SRC_BORROWED 1 )
+    } { ( nurl_poke lx LX_SRC # i ( nurl_strdup src ) ) }
     ( nurl_poke lx LX_FILENAME # i ( nurl_strdup filename ) )
     ( nurl_poke lx LX_POS 0 )
-    ( nurl_poke lx LX_LEN ( strlen src ) )
+    ( nurl_poke lx LX_LEN srclen )
     ( nurl_poke lx LX_LINE 1 )
     ( __lex_build_linetab lx )
     // A '<…>' name is a probe or template text: short-lived, not shared.
@@ -36351,7 +36377,7 @@ unsafe @ nurl_lex_free sink i h → v {
         = b + b 6
     }
     : i sp ( nurl_peek p LX_SRC )
-    ? != 0 sp { ( nurl_free # s sp ) } {}
+    ? & != 0 sp == 0 ( nurl_peek p LX_SRC_BORROWED ) { ( nurl_free # s sp ) } {}
     : i fp ( nurl_peek p LX_FILENAME )
     ? != 0 fp { ( nurl_free # s fp ) } {}
     : i tp ( nurl_peek p LX_LINETAB )
