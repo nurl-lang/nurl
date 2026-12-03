@@ -18,6 +18,11 @@
 #       a file that is not the pinned release is refused, and a failed
 #       fetch is not retried for a minute; a copy put in place by hand
 #       is served, plain and gzip'd (NURL_NET_TESTS=1: from the real CDN)
+#    5. remote sessions (src/remote.nu): an agent opens one; only the
+#       browser that opens its link sees it; the agent's events and
+#       question reach that browser, its messages and answers reach the
+#       agent's poll; a wrong secret is refused; a closed one takes nothing
+#    6. /?nl_client=ID moves a browser's session (a malformed id does not)
 #  With a model (NURLLAMA_TEST_GGUF=/path/to/chat-model.gguf):
 #    4. a text attachment reaches the model: it answers from the file
 #    5. the stream's frames name the stored user turn and reply; the
@@ -27,7 +32,9 @@
 #       shared file until it goes too
 #    7. API chats group into sessions: a follow-up continues its session,
 #       a different chat starts one, a named session (X-Nurllama-Session)
-#       is one whatever it sends; a streamed reply is readable while live
+#       is one whatever it sends; a streamed reply is readable while live;
+#       a session is shown only to the browser its X-Nurllama-Client names,
+#       and a chat that names none is not kept
 #
 #  Run from the package dir:  ./tests/webui_test.sh
 # ============================================================
@@ -56,7 +63,7 @@ for d in gguf safetensor gpu tokenizer http http-client grad nn gpukit tensor hu
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 
-echo "[1/4] build nurllama"
+echo "[1/5] build nurllama"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
@@ -75,7 +82,7 @@ SRVPID=$!
 base="http://127.0.0.1:$PORT"
 for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "$base/api/tags" && break; sleep 0.2; done
 
-echo "[2/4] uploads (no model needed)"
+echo "[2/5] uploads (no model needed)"
 curl -s -c "$WORK/j1" "$base/web/session" >/dev/null
 curl -s -c "$WORK/j2" "$base/web/session" >/dev/null
 printf 'the password is swordfish\n' > "$WORK/note.txt"
@@ -96,10 +103,10 @@ pid=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @
 h=$(curl -s -D - -o /dev/null -b "$WORK/j1" "$base/web/uploads/$pid")
 grep -qi '^Content-Type: image/png' <<<"$h" && grep -qi '^Content-Disposition: inline' <<<"$h" && ok "a picture is served inline" || bad "png served: $h"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST --data-binary '' "$base/web/uploads?name=e")" = 400 ] && ok "an empty upload is refused" || bad "empty upload"
-[ "$(curl -s "$base/web/api-sessions")" = "[]" ] && ok "no API sessions yet" || bad "api sessions not empty"
-[ "$(curl -s -o /dev/null -w '%{http_code}' "$base/web/api-sessions/7")" = 404 ] && ok "an unknown API session is 404" || bad "unknown api session"
+[ "$(curl -s -b "$WORK/j1" "$base/web/api-sessions")" = "[]" ] && ok "no API sessions yet" || bad "api sessions not empty"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/api-sessions/7")" = 404 ] && ok "an unknown API session is 404" || bad "unknown api session"
 
-echo "[3/4] mermaid.js"
+echo "[3/5] mermaid.js"
 src=$(curl -s -H 'Accept: text/html' "$base/" | python3 -c 'import sys; s=sys.stdin.read(); i=s.find("MERMAID_SRC = "); print(s[i+15:s.index(chr(34), i+15)] if i >= 0 else "")')
 case "$src" in /assets/mermaid-*.min.js) ok "the page names the served mermaid.js";; *) bad "page mermaid src: '$src'";; esac
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/assets/other.js")" = 404 ] && ok "no other asset" || bad "other asset"
@@ -120,7 +127,35 @@ else
     echo "  SKIP the release itself (NURL_NET_TESTS=1 fetches it from the CDN)"
 fi
 
-echo "[4/4] chats with a model"
+echo "[4/5] remote sessions"
+o=$(curl -s -X POST -d '{"client":"agent-test","cwd":"/w","model":"m"}' "$base/remote/open")
+rid=$(echo "$o" | jget 'd["id"]'); rsec=$(echo "$o" | jget 'd["secret"]'); rcode=$(echo "$o" | jget 'd["code"]')
+push() { curl -s -X POST -H "X-Remote-Secret: $1" -d "$2" "$base/remote/$rid/push"; }
+[ "$(push "$rsec" '{"events":[{"t":"user","text":"hi"}],"busy":true,"live":"so far","ask":{"id":7,"text":"run make?"}}')" = '{"adopted":false}' ] && ok "an agent opens a session and pushes to it" || bad "remote push"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Remote-Secret: nope' -d '{}' "$base/remote/$rid/push")" = 403 ] && ok "a wrong secret is refused" || bad "wrong secret"
+[ "$(curl -s -b "$WORK/j1" "$base/web/remote")" = "[]" ] && ok "nobody sees a session nobody took" || bad "unadopted visible"
+[ "$(curl -s -b "$WORK/j1" -X POST -d "{\"code\":\"$rcode\"}" "$base/web/remote/pair" | jget 'd["id"]')" = "$rid" ] && ok "the link adopts it" || bad "pair"
+[ "$(curl -s -b "$WORK/j2" "$base/web/remote")" = "[]" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" "$base/web/remote/$rid")" = 404 ] \
+    && ok "another browser neither lists nor opens it" || bad "foreign browser"
+g=$(curl -s -b "$WORK/j1" "$base/web/remote/$rid")
+[ "$(echo "$g" | jget 'd["events"][0]["text"] == "hi" and d["live"] == "so far" and d["ask"]["id"] == 7 and d["busy"]')" = True ] && ok "the owner sees its events, live text and question" || bad "owner view: $g"
+[ "$(curl -s -b "$WORK/j1" "$base/web/remote/$rid?v=$(echo "$g" | jget 'd["events_version"]')" | jget '"events" in d')" = False ] && ok "events are not resent unchanged" || bad "events resent"
+curl -s -b "$WORK/j1" -X POST -d '{"text":"do it"}' "$base/web/remote/$rid/say" >/dev/null
+curl -s -b "$WORK/j1" -X POST -d '{"id":7,"yes":true}' "$base/web/remote/$rid/answer" >/dev/null
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST -d '{"text":"x"}' "$base/web/remote/$rid/say")" = 404 ] && ok "another browser cannot write to it" || bad "foreign say"
+p=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=2")
+[ "$(echo "$p" | jget 'd["adopted"] and d["inbox"] == [{"t":"say","text":"do it"},{"t":"answer","id":7,"yes":True}]')" = True ] && ok "the agent's poll gets the message and the answer" || bad "poll: $p"
+t0=$(date +%s%N); p=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1"); t1=$(date +%s%N)
+[ "$(echo "$p" | jget 'd["inbox"]')" = "[]" ] && [ $(( (t1 - t0) / 1000000 )) -ge 900 ] && ok "an empty poll waits, then answers empty" || bad "empty poll: $p"
+curl -s -X POST -H "X-Remote-Secret: $rsec" -d '{}' "$base/remote/$rid/close" >/dev/null
+[ "$(curl -s -b "$WORK/j1" "$base/web/remote" | jget 'd[0]["closed"]')" = True ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -d '{"text":"x"}' "$base/web/remote/$rid/say")" = 404 ] \
+    && ok "a closed session is shown closed and takes nothing" || bad "closed"
+c1=$(grep nl_client "$WORK/j1" | awk '{print $7}')
+mv=$(curl -s -D - -o /dev/null -H 'Accept: text/html' "$base/?nl_client=$c1" | grep -i '^Set-Cookie: nl_client=' | tr -d '\r')
+[ "$mv" = "Set-Cookie: nl_client=$c1; Path=/; Max-Age=34560000; SameSite=Lax; HttpOnly" ] && ok "/?nl_client= moves a session to this browser" || bad "move: $mv"
+curl -s -D - -o /dev/null -H 'Accept: text/html' "$base/?nl_client=a%3Bb%3Dc" | grep -qi "nl_client=a;b" && bad "a malformed id was taken" || ok "a malformed id is not taken"
+
+echo "[5/5] chats with a model"
 if [ -z "$MODEL" ]; then
     echo "  SKIP (set NURLLAMA_TEST_GGUF to a chat model's GGUF)"
 else
@@ -158,26 +193,28 @@ PY
     [ "$(nfiles)" = $((before - 1)) ] && ok "the file goes with the last conversation that kept it" || bad "file not removed ($(nfiles) of $before)"
 
     # API sessions
-    oai() { curl -s -X POST -H 'Content-Type: application/json' -H 'User-Agent: webui-test' "$@" "$base/v1/chat/completions"; }
+    oai() { curl -s -X POST -H 'Content-Type: application/json' -H 'User-Agent: webui-test' -H "X-Nurllama-Client: $c1" "$@" "$base/v1/chat/completions"; }
+    curl -s -X POST -H 'Content-Type: application/json' -d "{\"model\":\"$MODEL\",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"unowned\"}]}" "$base/v1/chat/completions" >/dev/null
     a1=$(oai -d "{\"model\":\"$MODEL\",\"max_tokens\":40,\"messages\":[{\"role\":\"system\",\"content\":\"Be brief.\"},{\"role\":\"user\",\"content\":\"Name a fruit.\"}]}" | jget 'json.dumps(d["choices"][0]["message"]["content"])')
     oai -d "{\"model\":\"$MODEL\",\"max_tokens\":40,\"messages\":[{\"role\":\"system\",\"content\":\"Be brief.\"},{\"role\":\"user\",\"content\":\"Name a fruit.\"},{\"role\":\"assistant\",\"content\":$a1},{\"role\":\"user\",\"content\":\"Another.\"}]}" >/dev/null
     oai -d "{\"model\":\"$MODEL\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"Something else.\"}]}" >/dev/null
     oai -H 'X-Nurllama-Session: s-1' -d "{\"model\":\"$MODEL\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"one\"}]}" >/dev/null
     oai -H 'X-Nurllama-Session: s-1' -d "{\"model\":\"$MODEL\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"two, unrelated\"}]}" >/dev/null
-    L=$(curl -s "$base/web/api-sessions")
+    [ "$(curl -s -b "$WORK/j2" "$base/web/api-sessions")" = "[]" ] && ok "another browser sees none of them" || bad "foreign api sessions"
+    L=$(curl -s -b "$WORK/j1" "$base/web/api-sessions")
     [ "$(echo "$L" | jget 'sorted((s["title"], s["requests"], s["named"]) for s in d) == sorted([("Name a fruit.", 2, False), ("Something else.", 1, False), ("two, unrelated", 2, True)])')" = True ] \
         && ok "API chats group into sessions (follow-up, new chat, named)" || bad "sessions: $L"
     oai -N -d "{\"model\":\"$MODEL\",\"stream\":true,\"max_tokens\":800,\"messages\":[{\"role\":\"user\",\"content\":\"Write a long story about a llama.\"}]}" > /dev/null &
     CP=$!
     live=""
     for _ in $(seq 1 50); do
-        sid=$(curl -s "$base/web/api-sessions" | jget '[s["id"] for s in d if s["state"] == "live"][0] if any(s["state"] == "live" for s in d) else ""')
-        [ -n "$sid" ] && live=$(curl -s "$base/web/api-sessions/$sid" | jget 'len(d.get("live", ""))') && [ "${live:-0}" -gt 0 ] && break
+        sid=$(curl -s -b "$WORK/j1" "$base/web/api-sessions" | jget '[s["id"] for s in d if s["state"] == "live"][0] if any(s["state"] == "live" for s in d) else ""')
+        [ -n "$sid" ] && live=$(curl -s -b "$WORK/j1" "$base/web/api-sessions/$sid" | jget 'len(d.get("live", ""))') && [ "${live:-0}" -gt 0 ] && break
         sleep 0.1
     done
     wait $CP
     [ "${live:-0}" -gt 0 ] && ok "a streamed reply is readable while it is generated" || bad "no live text"
-    [ "$(curl -s "$base/web/api-sessions/$sid" | jget 'd["state"] == "done" and len(d["reply"]) > 0 and "live" not in d')" = True ] && ok "… and kept when it is over" || bad "finished session"
+    [ "$(curl -s -b "$WORK/j1" "$base/web/api-sessions/$sid" | jget 'd["state"] == "done" and len(d["reply"]) > 0 and "live" not in d')" = True ] && ok "… and kept when it is over" || bad "finished session"
 fi
 
 echo "webui_test: $PASS passed, $FAIL failed"

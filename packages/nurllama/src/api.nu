@@ -58,6 +58,7 @@ $ `store.nu`
 $ `config.nu`
 $ `history.nu`
 $ `apisess.nu`
+$ `remote.nu`
 $ `assets.nu`
 $ `webui.nu`
 $ `stdlib/ext/uuid.nu`
@@ -2009,9 +2010,11 @@ $ `deps/hub/src/hub.nu`
             // the API session it belongs to, when the client names one
             : String skey ?? ( header_get . req headers `X-Nurllama-Session` ) { T v → v F → ( string_new ) }
             : String ua ?? ( header_get . req headers `User-Agent` ) { T v → v F → ( string_new ) }
+            // … and the browser it is shown to (none: it is not kept)
+            : String owner ?? ( header_get . req headers `X-Nurllama-Client` ) { T v → ( string_trim v ) F → ( string_new ) }
             // one generation (and model load) at a time
             ( mutex_lock g_api_gen )
-            : b r ( __api_hook_gen c proto j skey ua )
+            : b r ( __api_hook_gen c proto j skey ua owner )
             ( mutex_unlock g_api_gen )
             ^ r
         }
@@ -2019,7 +2022,7 @@ $ `deps/hub/src/hub.nu`
 }
 
 // An API generation request, under g_api_gen.
-@ __api_hook_gen TcpConn c i proto Json j String skey String ua → b {
+@ __api_hook_gen TcpConn c i proto Json j String skey String ua String owner → b {
     // the request's own model, or the server's default
     : ~ String model ( __api_str j `model` `` )
     ? > ( string_len model ) 0 {} {
@@ -2068,11 +2071,11 @@ $ `deps/hub/src/hub.nu`
     // a chat prompt that ends inside <think> (GLM's) leaves the reply
     // reasoning from its first token
     = . rq think_open & chat ( string_ends_with ( string_trim_end . rq prompt ) `<think>` )
-    // a chat goes on in the web UI's list of API sessions
-    ? chat {
+    // a chat goes on in its browser's list of API sessions
+    ? & chat > ( string_len owner ) 0 {
         ?? ( json_obj_get j `messages` ) {
             T ms → {
-                = . rq sess ( apis_begin ( string_data skey ) ( string_data ua ) ( __api_proto_name proto ) ( string_data model ) ms ( string_data . rq prefill ) . rq think_open )
+                = . rq sess ( apis_begin ( string_data owner ) ( string_data skey ) ( string_data ua ) ( __api_proto_name proto ) ( string_data model ) ms ( string_data . rq prefill ) . rq think_open )
             }
             F → {}
         }
@@ -2273,6 +2276,19 @@ $ `deps/hub/src/hub.nu`
         F → {}
     }
     ^ F
+}
+
+// A client id as the cookie carries it: 8–64 letters, digits and dashes.
+@ __web_guid_ok String g → b {
+    : i n ( string_len g )
+    ? | < n 8 > n 64 { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        : i c ( string_get g k )
+        ? | | == c 45 & >= c 48 <= c 57 | & >= c 97 <= c 122 & >= c 65 <= c 90 {} { ^ F }
+        = k + k 1
+    }
+    ^ T
 }
 
 @ __web_unauth → HttpResponse {
@@ -2988,7 +3004,8 @@ $ `deps/hub/src/hub.nu`
 @ __web_api_sessions HttpRequest req Params ps → HttpResponse {
     ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
     : HttpResponse resp ( response_new 200 )
-    : String txt ( apis_list_json )
+    : String guid ( __web_guid req resp )
+    : String txt ( apis_list_json ( string_data guid ) )
     ^ ( __web_json resp ( string_data txt ) )
 }
 
@@ -2999,9 +3016,10 @@ $ `deps/hub/src/hub.nu`
     : i id ?? ( params_get ps `id` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
     : String vs ( __web_query req `v` )
     : i ver ?? ( string_to_int vs ) { T n → n F _ → -1 }
-    : String txt ( apis_get_json id ver )
-    ? == 0 ( string_len txt ) { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
     : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : String txt ( apis_get_json id ( string_data guid ) ver )
+    ? == 0 ( string_len txt ) { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
     ^ ( __web_json resp ( string_data txt ) )
 }
 
@@ -3315,6 +3333,136 @@ $ `deps/hub/src/hub.nu`
     ^ resp
 }
 
+// ── remote sessions (src/remote.nu) ─────────────────────────────────
+//
+// The agent's side (/remote/*) needs the server's bearer token, like the
+// API, and the session's secret in X-Remote-Secret; the browser's side
+// (/web/remote/*) is its nl_client's.
+
+@ __rem_id Params ps → i {
+    ^ ?? ( params_get ps `id` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
+}
+
+@ __rem_secret HttpRequest req → String {
+    ^ ?? ( header_get . req headers `X-Remote-Secret` ) { T v → ( string_trim v ) F → ( string_new ) }
+}
+
+@ __rem_json s txt → HttpResponse {
+    : HttpResponse resp ( response_new 200 )
+    ^ ( __web_json resp txt )
+}
+
+// POST /remote/open {client, cwd, model} → {id, secret, code}: the link
+// that adopts it is /?pair=CODE.
+@ __remote_open HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : Json j ?? ( __api_body_json req ) { T v → v F _ → ( json_obj_new ) }
+    : String client ( __api_str j `client` `` )
+    : String txt ( rem_open ( string_data client ) ( string_data ( __api_str j `cwd` `` ) ) ( string_data ( __api_str j `model` `` ) ) )
+    : String m ( string_from `remote session opened by ` )
+    ( string_push_str m ( string_data client ) )
+    ( weblog ( string_data m ) )
+    ^ ( __rem_json ( string_data txt ) )
+}
+
+// POST /remote/:id/push {events, live, think, busy, ask} → {adopted}
+@ __remote_push HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    ?? ( __api_body_json req ) {
+        T j → {
+            : i r ( rem_push ( __rem_id ps ) ( string_data ( __rem_secret req ) ) j )
+            ? == r -1 { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+            ? == r -2 { ^ ( response_text 403 `{"error":"not this session's secret"}\n` ) } {}
+            ^ ( __rem_json ? == r 1 `{"adopted":true}` `{"adopted":false}` )
+        }
+        F _ → { ^ ( response_text 400 `{"error":"invalid JSON body"}\n` ) }
+    }
+}
+
+// GET /remote/:id/poll?wait=SECONDS → {adopted, inbox: [...]}: what the
+// browser said, waiting up to SECONDS (≤ 25) for something.
+@ __remote_poll HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : i w0 ?? ( string_to_int ( __web_query req `wait` ) ) { T n → n F _ → 20 }
+    : i w ? < w0 0 0 ? > w0 25 25 w0
+    : String txt ( rem_poll ( __rem_id ps ) ( string_data ( __rem_secret req ) ) * w 1000 )
+    ? == ( string_len txt ) 0 { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ? != 0 ( nurl_str_eq ( string_data txt ) `!` ) { ^ ( response_text 403 `{"error":"not this session's secret"}\n` ) } {}
+    ^ ( __rem_json ( string_data txt ) )
+}
+
+// POST /remote/:id/close — the agent is done with it.
+@ __remote_close HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    ? ( rem_close ( __rem_id ps ) ( string_data ( __rem_secret req ) ) ) {} { ^ ( response_text 404 `{"error":"no such session"}\n` ) }
+    ^ ( __rem_json `{"ok":true}` )
+}
+
+// POST /web/remote/pair {code} → {id}: this browser adopts the session.
+@ __web_remote_pair HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : String code ?? ( __api_body_json req ) { T j → ( __api_str j `code` `` ) F _ → ( string_new ) }
+    : i id ( rem_pair ( string_data code ) ( string_data guid ) )
+    ? < id 0 { ^ ( response_text 404 `{"error":"no open session has that link (it was closed, or the server restarted)"}\n` ) } {}
+    ( weblog `a browser adopted a remote session` )
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `id` ( json_int id ) )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/remote — this browser's remote sessions.
+@ __web_remotes HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : String txt ( rem_list_json ( string_data guid ) )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/remote/:id?v=VERSION — one of them; its events only when they
+// changed since VERSION.
+@ __web_remote HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : i ver ?? ( string_to_int ( __web_query req `v` ) ) { T n → n F _ → -1 }
+    : String txt ( rem_get_json ( __rem_id ps ) ( string_data guid ) ver )
+    ? == 0 ( string_len txt ) { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// POST /web/remote/:id/say {text} — a message for the agent.
+@ __web_remote_say HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : String text ?? ( __api_body_json req ) { T j → ( __api_str j `text` `` ) F _ → ( string_new ) }
+    ? == ( string_len ( string_trim text ) ) 0 { ^ ( response_text 400 `{"error":"say something"}\n` ) } {}
+    ? ( rem_say ( __rem_id ps ) ( string_data guid ) ( string_data text ) ) {} { ^ ( response_text 404 `{"error":"no such open session"}\n` ) }
+    ^ ( __web_json resp `{"ok":true}` )
+}
+
+// POST /web/remote/:id/answer {id, yes} — the answer to the agent's question.
+@ __web_remote_answer HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : ~ i ask -1
+    : ~ b yes F
+    ?? ( __api_body_json req ) {
+        T j → {
+            = ask ( __api_num_i j `id` -1 )
+            ?? ( json_obj_get j `yes` ) { T v → { = yes & ( json_is_bool v ) ( json_bool_val v ) } F → {} }
+        }
+        F _ → {}
+    }
+    ? ( rem_answer ( __rem_id ps ) ( string_data guid ) ask yes ) {} { ^ ( response_text 404 `{"error":"no such open session"}\n` ) }
+    ^ ( __web_json resp `{"ok":true}` )
+}
+
 // Where the page finds mermaid.js: versioned, so a browser may keep it.
 @ __web_mermaid_path → String {
     : String p ( string_from `/assets/mermaid-` )
@@ -3376,7 +3524,18 @@ $ `deps/hub/src/hub.nu`
     }
     ? wants_html {
         : HttpResponse resp ( response_new 200 )
-        : String guid ( __web_guid req resp )
+        // `/?nl_client=ID` moves a browser's session here: the page then
+        // takes the parameter off the address bar
+        : String moved ( __web_query req `nl_client` )
+        ? ( __web_guid_ok moved ) {
+            : String sc ( string_from `nl_client=` )
+            ( string_push_str sc ( string_data moved ) )
+            ( string_push_str sc `; Path=/; Max-Age=34560000; SameSite=Lax; HttpOnly` )
+            ( response_set_header resp `Set-Cookie` ( string_data sc ) )
+            ( weblog `a browser took over a session by its link` )
+        } {
+            : String _g ( __web_guid req resp )
+        }
         ( response_set_header resp `Content-Type` `text/html; charset=utf-8` )
         : String page ( string_replace ( string_from ( webui_html ) ) `@MERMAID_SRC@` ( string_data ( __web_mermaid_path ) ) )
         ( response_set_body_str resp ( string_data page ) )
@@ -3422,7 +3581,8 @@ $ `deps/hub/src/hub.nu`
     // several workers: the log, the model list and a download's progress
     // answer while a generation streams (g_api_gen keeps the model one
     // request's at a time)
-    ( http_app_workers a 4 )
+    // remote agents long-poll (/remote/:id/poll), each holding a worker
+    ( http_app_workers a 16 )
     // (an upload is one request: the body cap is the file cap)
     ( http_app_body_max a WEB_UPLOAD_MAX )
     ( http_app_get a `/` \ HttpRequest rq Params ps → HttpResponse { ^ ( __api_root rq ps ) } )
@@ -3443,6 +3603,15 @@ $ `deps/hub/src/hub.nu`
     ( http_app_get a `/web/api-sessions` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_api_sessions rq ps ) } )
     ( http_app_get a `/web/api-sessions/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_api_session rq ps ) } )
     ( http_app_post a `/web/chat` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_chat rq ps ) } )
+    ( http_app_post a `/remote/open` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_open rq ps ) } )
+    ( http_app_post a `/remote/:id/push` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_push rq ps ) } )
+    ( http_app_get a `/remote/:id/poll` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_poll rq ps ) } )
+    ( http_app_post a `/remote/:id/close` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_close rq ps ) } )
+    ( http_app_post a `/web/remote/pair` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_pair rq ps ) } )
+    ( http_app_get a `/web/remote` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remotes rq ps ) } )
+    ( http_app_get a `/web/remote/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote rq ps ) } )
+    ( http_app_post a `/web/remote/:id/say` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_say rq ps ) } )
+    ( http_app_post a `/web/remote/:id/answer` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_answer rq ps ) } )
     ( http_app_get a `/assets/:name` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_asset rq ps ) } )
     ( http_app_get a `/favicon.svg` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
     ( http_app_get a `/favicon.ico` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )

@@ -48,6 +48,15 @@
   .sechead { padding:8px 16px 6px; font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); border-top:1px solid var(--line); background:var(--panel); }
   #apis { overflow-y:auto; max-height:38%; flex:none; }
   #apis:empty, #apishead.none { display:none; }
+  #rems { overflow-y:auto; max-height:30%; flex:none; } #rems:empty, #remhead.none { display:none; }
+  #movebtn { margin:6px 12px 10px; padding:6px; border:none; background:none; color:var(--muted); font-size:12px; cursor:pointer; text-align:left; border-top:1px solid var(--line); }
+  #movebtn:hover { color:var(--text); }
+  .conv span.live.away { background:#8a6d2f; } .conv span.live.gone { background:#3b4658; }
+  .rnote { text-align:center; color:var(--muted); font-size:12px; margin:2px 0 14px; } .rnote.err { color:#f08080; }
+  .askcard { max-width:800px; margin:0 auto 16px; border:1px solid #6b5a2b; background:#211c10; border-radius:10px; padding:10px 14px; }
+  .askcard b { display:block; color:#f0c75a; font-size:13px; margin-bottom:4px; } .askcard pre { white-space:pre-wrap; word-break:break-word; margin:0 0 8px; font-size:13px; }
+  .askcard button { margin-right:8px; padding:5px 14px; border-radius:6px; border:1px solid #2b3543; background:#182030; cursor:pointer; } .askcard button.yes { background:#1f6f5c; border-color:#1f6f5c; }
+  #composer.rem #attbtn, #composer.rem .opts, #composer.rem #pending { display:none; }
   .conv { padding:9px 16px; cursor:pointer; border-bottom:1px solid #1a1f27; white-space:nowrap; overflow:hidden;
           text-overflow:ellipsis; color:#c3ccd8; display:flex; gap:6px; align-items:center; }
   .conv span { flex:1; overflow:hidden; text-overflow:ellipsis; }
@@ -192,8 +201,11 @@
     <h1><img src="/favicon.svg" alt="" width="22" height="22"> nurllama</h1>
     <button id="newbtn" onclick="newChat()">+ New chat</button>
     <div id="convs"></div>
+ <div class="sechead none" id="remhead" title="ncode sessions this browser took with ncode's /remote link: follow them and write to them">Remote sessions</div>
+    <div id="rems"></div>
     <div class="sechead none" id="apishead" title="Chats that API clients (ncode, the openai client …) are having with this server — follow them here, read-only">API sessions</div>
     <div id="apis"></div>
+    <button id="movebtn" onclick="moveSession()" title="A link that opens this browser's conversations and sessions in another browser">⇄ Open these in another browser…</button>
   </div>
   <div id="main">
     <div id="bar">
@@ -258,6 +270,7 @@
   var MERMAID_SRC = "@MERMAID_SRC@";  // filled in by the server: the mermaid.js it serves
   var cur = null, busy = false, loading = false, ctl = null, models = [], current = "", logSeq = 0, unread = 0, pullTimer = null;
   var convList = [], pending = [], blobs = {}, apiCur = null, apiVer = -1, apiTimer = null, apiList = [], apiHead = null;
+  var remList = [], remCur = null, remVer = -1, remTimer = null, remHead = null, clientId = "";
 
   function g(id) { return document.getElementById(id); }
   function val(id) { return g(id).value.trim(); }
@@ -662,6 +675,7 @@
   }
   function addFiles(files) {
     if (apiCur !== null) { toast("This API session is read-only.", true); return; }
+    if (remCur !== null) { toast("ncode takes text: write to it instead.", true); return; }
     for (var k = 0; k < files.length; k++) upload(files[k]);
   }
   function upload(f) {
@@ -720,7 +734,7 @@
   function addActions(col, text, id) {
     var a = el("div", "actions");
     var cp = el("button", "act", "Copy"); cp.title = "Copy this reply (markdown)"; cp.onclick = function () { copyText(text, cp); }; a.appendChild(cp);
-    if (id && apiCur === null) {
+    if (id && apiCur === null && remCur === null) {
       var br = el("button", "act", "⎇ Branch"); br.title = "A new conversation with the turns up to this reply, and none after";
       br.onclick = function () { branch(id); }; a.appendChild(br);
     }
@@ -758,7 +772,10 @@
     roots.forEach(function (c) { row(c, 0); });
   }
   function readOnly(on) { g("composer").classList.toggle("ro", on); }
-  function leaveApi() { apiCur = null; apiVer = -1; clearTimeout(apiTimer); readOnly(false); drawApis(); }
+  function leaveApi() {
+    apiCur = null; apiVer = -1; clearTimeout(apiTimer); readOnly(false); drawApis();
+    remCur = null; remVer = -1; clearTimeout(remTimer); g("composer").classList.remove("rem"); g("inp").placeholder = "Message the model…  (Enter sends, Shift+Enter new line)"; drawRems();
+  }
   async function openConv(id) {
     leaveApi();
     cur = id;
@@ -791,6 +808,7 @@
   function sendOrStop() { if (busy) { if (ctl) ctl.abort(); return; } if (loading) return; send(); }
 
   async function send() {
+    if (remCur !== null) { remSay(); return; }
     if (apiCur !== null) return;
     var text = val("inp");
     if (pending.some(function (p) { return !p.id && !p.err; })) { toast("Wait for the uploads to finish.", true); return; }
@@ -886,6 +904,7 @@
     });
   }
   function openApi(id) {
+    leaveApi();
     cur = null; apiCur = id; apiVer = -1; apiHead = null;
     g("chat").innerHTML = "<div id='empty'>loading…</div>";
     readOnly(true); drawConvs(); drawApis(); setCtx(null); pollApi();
@@ -971,6 +990,105 @@
     setCtx(d.prompt_tokens + d.tokens > 0 ? { tokens: d.prompt_tokens + d.tokens, n_ctx: 0, exact: true, title: "The last finished request of this session: its prompt and the reply" } : null);
     if (stick) c.scrollTop = c.scrollHeight;
     apiTimer = setTimeout(pollApi, d.state === "live" ? 700 : 2000);
+  }
+
+  // ── remote sessions (ncode's /remote): followed and written to ──
+  async function loadRems() { try { remList = await api("GET", "/web/remote"); drawRems(); } catch (ignored) {} }
+  async function pollRems() {
+    await loadRems();
+    setTimeout(pollRems, remList.some(function (s) { return s.busy; }) ? 1500 : 4000);
+  }
+  function remState(s) { return s.closed ? "closed" : !s.connected ? "away" : s.busy ? "working" : "connected"; }
+  function remName(s) { return s.title || ("ncode · " + base(s.cwd || "") ); }
+  function drawRems() {
+    var box = g("rems"); box.innerHTML = "";
+    g("remhead").className = "sechead" + (remList.length ? "" : " none");
+    remList.forEach(function (s) {
+      var st = remState(s), d = el("div", "conv" + (s.id === remCur ? " active" : ""));
+      d.appendChild(el("span", "live" + (st === "working" ? " on" : st === "away" ? " away" : st === "closed" ? " gone" : "")));
+      d.appendChild(el("span", "", remName(s)));
+      d.appendChild(el("small", "", st === "working" ? "working" : st === "closed" ? "closed" : ago(s.updated)));
+      d.title = (s.client || "ncode") + " · " + s.cwd + " · " + s.model + " · " + st;
+      d.onclick = function () { if (!busy) openRem(s.id); };
+      box.appendChild(d);
+    });
+  }
+  function openRem(id) {
+    leaveApi();
+    cur = null; remCur = id; remVer = -1; remHead = null;
+    g("chat").innerHTML = "<div id='empty'>loading…</div>";
+    g("composer").classList.add("rem"); g("inp").placeholder = "Write to ncode…  (Enter sends; it takes the message when it is free)";
+    drawConvs(); drawRems(); setCtx(null); pollRem(); g("inp").focus();
+  }
+  async function remSay() {
+    var text = val("inp"), my = remCur; if (!text) return;
+    try {
+      await api("POST", "/web/remote/" + my + "/say", { text: text });
+      g("inp").value = ""; grow(); pollRem();
+    } catch (e) { toast("Could not send: " + e.message, true); }
+  }
+  async function remAnswer(id, yes) {
+    try { await api("POST", "/web/remote/" + remCur + "/answer", { id: id, yes: yes }); pollRem(); }
+    catch (e) { toast("Could not answer: " + e.message, true); }
+  }
+  function remBanner(d) {
+    var b = el("div", "banner"), st = remState(d);
+    b.textContent = (d.client || "ncode") + " · " + d.cwd + " · " + d.model + " · " +
+      (st === "closed" ? "closed: ncode left this session" : st === "away" ? "ncode is not answering (away?)" : st === "working" ? "working" : "connected — write below");
+    return b;
+  }
+  function remEv(e) {
+    var col;
+    if (e.t === "user") { col = userMsg(e.text); if (e.via === "browser") col.appendChild(el("div", "stats", "sent from a browser")); return; }
+    if (e.t === "assistant") {
+      col = addMsg("assistant");
+      if (e.think) { var th = el("details", "think"); th.appendChild(el("summary", "", "Thoughts")); th.appendChild(el("div", "tbody", e.think)); col.appendChild(th); }
+      if (e.text) { var b = el("div", "body"); b.innerHTML = md(e.text); col.appendChild(b); addActions(col, e.text, 0); }
+      return;
+    }
+    if (e.t === "tool") { col = addMsg("tool"); fold(col, (e.error ? "✗ " : "● ") + e.call + "   ⎿ " + e.text, e.output || e.text, false); return; }
+    g("chat").appendChild(el("div", "rnote" + (e.t === "error" ? " err" : ""), (e.t === "error" ? "error: " : "") + e.text));
+  }
+  async function pollRem() {
+    clearTimeout(remTimer);
+    if (remCur === null) return;
+    var my = remCur, d;
+    try { d = await api("GET", "/web/remote/" + my + "?v=" + remVer); }
+    catch (e) {
+      if (my !== remCur) return;
+      if (e.message.indexOf("no such") >= 0) { g("chat").innerHTML = "<div id='empty'>This session is gone: the server keeps them in memory, until it restarts.</div>"; return; }
+      remTimer = setTimeout(pollRem, 3000); return;
+    }
+    if (my !== remCur) return;
+    var c = g("chat"), stick = remVer < 0 || c.scrollHeight - c.scrollTop - c.clientHeight < 120;
+    var old = g("remtail"); if (old) old.remove();
+    if (d.events) {
+      c.innerHTML = ""; remHead = remBanner(d); c.appendChild(remHead);
+      d.events.forEach(remEv);
+      if (!d.events.length) c.appendChild(el("div", "rnote", "Nothing yet: what ncode and you say shows here."));
+      remVer = d.events_version;
+    } else if (remHead) { var nb = remBanner(d); remHead.replaceWith(nb); remHead = nb; }
+    var tail = el("div"); tail.id = "remtail"; c.appendChild(tail);
+    if (d.busy && (d.live || d.think)) {
+      var lc = addMsg("assistant"); tail.appendChild(lc.parentNode);
+      if (d.think) { var th = el("details", "think"); th.open = !d.live; th.appendChild(el("summary", "", d.live ? "Thoughts" : "Thinking…")); th.appendChild(el("div", "tbody", d.think)); lc.appendChild(th); }
+      var lb = el("div", "body cursor"); lb.innerHTML = md(d.live || ""); lc.appendChild(lb);
+    } else if (d.busy) tail.appendChild(el("div", "rnote", "ncode is working…"));
+    if (d.ask) {
+      var ac = el("div", "askcard"); ac.appendChild(el("b", "", "ncode asks: may it go ahead?")); ac.appendChild(el("pre", "", d.ask.text));
+      var y = el("button", "yes", "Allow"), n = el("button", "", "Deny"), aid = d.ask.id;
+      y.onclick = function () { remAnswer(aid, true); }; n.onclick = function () { remAnswer(aid, false); };
+      ac.appendChild(y); ac.appendChild(n); tail.appendChild(ac);
+    }
+    if (d.pending) tail.appendChild(el("div", "rnote", d.pending + " message" + (d.pending === 1 ? "" : "s") + " waiting for ncode to take " + (d.pending === 1 ? "it" : "them")));
+    if (stick) c.scrollTop = c.scrollHeight;
+    remTimer = setTimeout(pollRem, d.busy || d.pending ? 600 : 1500);
+  }
+  function moveSession() {
+    if (!clientId) return;
+    var link = location.origin + "/?nl_client=" + encodeURIComponent(clientId);
+    copyText(link, g("movebtn"));
+    prompt("Open this link in another browser: it gets this browser's conversations and remote sessions (whoever has the link does). Copied.", link);
   }
 
   // ── models ──
@@ -1158,12 +1276,21 @@
     var w = localStorage.getItem("nl_logw"); if (w) document.documentElement.style.setProperty("--logw", w);
     g("think").checked = localStorage.getItem("nl_think") === "1";
     if (localStorage.getItem("nl_maxtok")) g("maxtok").value = localStorage.getItem("nl_maxtok");
+    // a session moved here (?nl_client=, the server took it) or an ncode
+    // session to take (?pair=): the address bar is cleaned at once
+    var q = new URLSearchParams(location.search), pair = q.get("pair"), moved = q.has("nl_client");
+    if (pair || moved) history.replaceState(null, "", location.pathname);
     try {
-      await api("GET", "/web/session");
+      var ss = await api("GET", "/web/session"); clientId = ss.client;
       markSysOnly();
       await loadModels();
       await loadConvs();
-      pollLog(); pollPull(); pollApis();
+      pollLog(); pollPull(); pollApis(); pollRems();
+      if (moved) toast("This browser has the moved conversations now.");
+      if (pair) {
+        try { var pr = await api("POST", "/web/remote/pair", { code: pair }); await loadRems(); openRem(pr.id); toast("This browser took the ncode session."); }
+        catch (e) { toast("Could not take the ncode session: " + e.message, true); }
+      }
     } catch (e) { status("err", "cannot reach the server: " + e.message); }
     g("inp").focus();
   }

@@ -491,8 +491,13 @@ remembers it).
 | `POST /web/uploads?name=FILE` | the body is the file (≤ 256 MiB) → `{id, name, mime, size}`, sent with the next message's `attachments` |
 | `GET /web/uploads/:id` | the file, to its owner (HTML, SVG and other active kinds only as a download) |
 | `GET /assets/mermaid-12.4.1.min.js` | mermaid.js, fetched once and kept; open like the page (no token) |
-| `GET /web/api-sessions` | the API clients' chat sessions, most recently active first |
+| `GET /web/api-sessions` | this browser's API chat sessions (`X-Nurllama-Client`), most recently active first |
 | `GET /web/api-sessions/:id?v=N` | one session: messages and last reply (when changed since version `N`), the reply so far while `live` |
+| `POST /web/remote/pair` | `{code}` → `{id}`: this browser takes the remote session whose link carries `code` |
+| `GET /web/remote` | this browser's remote sessions |
+| `GET /web/remote/:id?v=N` | one: its state, the reply streaming, the question waiting, and its events when they changed since `events_version` `N` |
+| `POST /web/remote/:id/say` · `/answer` | `{text}` for the agent · `{id, yes}` to its question |
+| `POST /remote/open` · `/remote/:id/push` · `GET /remote/:id/poll?wait=S` · `POST /remote/:id/close` | the agent's side (token as for the API, plus `X-Remote-Secret`) |
 
 The page's **System prompt…** button edits that prompt; it is per browser
 (the `nl_client` cookie), so each user of a shared server has their own.
@@ -517,14 +522,35 @@ that cannot reach the CDN serves a copy put there by hand
 `dist/`); without one, a diagram shows its source and why it was not
 drawn.
 
-**API sessions.** Below the conversations, the sidebar lists the chats
-API clients — [ncode](../ncode), the openai client, anything on
-`/v1/chat/completions` or `/api/chat` — are having with the server. One
-opens read-only and follows the client as it works, the reply appearing
-as it is generated. A client can name its session with an
-`X-Nurllama-Session: <id>` header; without one, a request belongs to the
-session whose system, user and tool messages it repeats (every follow-up
-of a chat does). The server keeps the last 40 sessions in memory.
+**Who sees what.** The web UI has no accounts: a browser is its
+`nl_client` cookie, and everything it shows is that browser's. The
+sidebar's **⇄ Open these in another browser…** gives a link,
+`/?nl_client=ID`, that moves the cookie to another browser (the page
+takes the parameter off the address bar at once) — whoever has the link
+has the conversations, so it is a convenience for testing, not security.
+
+**Remote sessions** — [ncode](../ncode)'s `/remote`. ncode opens a
+session on the server (`POST /remote/open`) and prints its link,
+`/?pair=CODE`; the browser that opens it takes the session. It lists
+under *Remote sessions*, and opens as a conversation that goes both ways:
+ncode's turns, its replies as they stream, its tool calls (output folded),
+and a question it is waiting on (*Allow* / *Deny* — it is asked at
+ncode's terminal too, and the first answer counts). What you write goes
+to ncode as its next turn. ncode pushes what changed
+(`POST /remote/:id/push`) and long-polls for what the browser said
+(`GET /remote/:id/poll`), proving itself with the secret it got when it
+opened the session; the server's token is needed as for the API. Kept in
+memory, the last 40, until the server restarts.
+
+**API sessions.** The chats API clients have with the server
+(`/v1/chat/completions`, `/api/chat`) show, read-only, to the browser a
+client names with an `X-Nurllama-Client: <nl_client>` header (the id in
+the link above); a chat that names none is not kept. One opens and
+follows the client as it works, the reply appearing as it is generated.
+A client can name its session with `X-Nurllama-Session: <id>`; without
+one, a request belongs to the session whose system, user and tool
+messages it repeats (every follow-up of a chat does). The server keeps
+the last 40 sessions in memory.
 
 ## Chat templates
 

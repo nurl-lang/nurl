@@ -53,8 +53,21 @@ All notable changes to the `nurllama` package.
   a browser could run (HTML, SVG, …) is only ever served as a download;
   every file is served sandboxed and `nosniff`. A branch shares its
   parent's files; a file is deleted with the last conversation keeping it.
+- **Remote sessions** (`src/remote.nu`), for ncode's `/remote`: an agent
+  opens a session (`POST /remote/open` → id, secret, pairing code),
+  pushes its events, live reply, busy state and a pending question
+  (`/remote/:id/push`), and long-polls for the browser's messages and
+  answers (`/remote/:id/poll`). The browser that opens `/?pair=CODE`
+  takes the session (only it sees it) and talks back: a message, or
+  *Allow* / *Deny*. `/web/remote*`. 16 HTTP workers (were 4): a polling
+  agent holds one.
+- **Moving a browser's session**: `/?nl_client=ID` sets the cookie (the
+  page cleans the address bar); the sidebar's *Open these in another
+  browser…* gives the link.
 - **API sessions, read-only.** The sidebar lists the chats API clients
-  are having (`/v1/chat/completions`, `/api/chat`); one opens read-only —
+  are having (`/v1/chat/completions`, `/api/chat`) — to the browser a
+  client names with `X-Nurllama-Client`; a chat naming none is not kept.
+  One opens read-only —
   system prompt, turns, tool calls and tool results folded, the reasoning
   apart — and follows a reply live as it is generated. A client may name
   its session with an `X-Nurllama-Session` header; otherwise a request
