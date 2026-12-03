@@ -19,6 +19,7 @@ public import D.CallWhole
 public import D.CallSim
 public import D.CallRes
 public import D.CallStep
+public import D.HandOver
 
 @[expose] public section
 
@@ -141,4 +142,10 @@ public import D.CallStep
   arguments (`A2.CallA.inout_notF`), and a `recover` frame's body lends every older slot but
   its result, so no frozen node inside a `recover` frame records a slot of the frame's caller
   (`D.Tie.catchR_frozen_io`, `D/RecoverFrame.lean`): a caught panic abandons none that holds
-  one. The composition of a whole call, from these pieces, is still to come. -/
+  one. The composition of a whole call, from these pieces, is still to come.
+- **D/HandOver.lean (AGORA-1100, step 2c-iv)**: the `sink` hand-overs in the extractor's
+  order. `D.Tie.sinkOpsR` hands each argument over in one go; the extracted graph puts each
+  argument's load (`D.Tie.loadsR`) where the IR loads it and every sink (`D.Tie.sinksR`) at
+  the call. A sink on a register and a load on other slots commute (`D.Tie.swap_step`), so a
+  run of `sinkOpsR` that succeeds is a run of the loads then the sinks, with the same result,
+  when the registers are distinct and none is an argument (`D.Tie.sinkOpsR_split`). -/
