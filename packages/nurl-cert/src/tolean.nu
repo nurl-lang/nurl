@@ -414,6 +414,8 @@ $ `coreir.nu`
     // (AGORA-1009) the loop elements handed over by `withElem` around the
     // statement walked (__we_ok): each an owner of the loop's body
     ( Vec i ) we
+    // (AGORA-1129) the function's bindings of a lent result (__lent_holds)
+    ( Vec i ) lh
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -1284,6 +1286,56 @@ $ `coreir.nu`
     }
 }
 
+// lent_holds: the variables holding the result of a call that lends an
+// argument whole (__lends_whole), and every one a `let … use` binds it to:
+// each is a borrow of the arguments (AGORA-1129).
+@ __lent_holds TlMod m i p → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i nl ( __nl m p )
+    : ~ b changed T
+    ~ changed {
+        = changed F
+        : ~ i l 0
+        ~ < l nl {
+            ? & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) {
+                : i j ( __pint ( __wd m p l 1 ) )
+                ? ! ( __in out j ) {
+                    : s w2 ( __wd m p l 2 )
+                    : s op ( __wd m p l 3 )
+                    : ~ b add F
+                    ? ( __eq w2 `call` ) { = add ( __lends_whole m op ) } {}
+                    ? & ( __eq w2 `use` ) ( __vref op ) { = add ( __in out ( __pint_from op 1 ) ) } {}
+                    ? add { ( vec_push [i] out j ) = changed T } {}
+                } {}
+            } {}
+            = l + l 1
+        }
+    }
+    ^ out
+}
+
+// (AGORA-1129) Does the call at line l, of `f`, hand it an argument its
+// `lkind` says the result lends that names a variable of `out`?
+@ __lent_hit TlMod m i p i l s f ( Vec i ) out → b {
+    : ( Slice u ) lk ( slice_of_str ( __sval m f `lkind` `` ) )
+    : i nw ( __nw m p l )
+    : ~ i j 0
+    ~ < + 5 j nw {
+        ? & < j ( slice_len [u] lk ) != 48 ( slice_byte lk j ) {
+            : s arg ( __wd m p l + 5 j )
+            : i sl ( nurl_str_find arg `/` )
+            : String base ? < sl 0 ( string_from arg ) ( __sl arg 0 sl )
+            : ~ i q 0
+            ~ < q ( vec_len [i] out ) {
+                ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) { ^ T } {}
+                = q + q 1
+            }
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 // views_of: `k` and the variables that may view it.
 @ __views_of TlMod m TlSt t i k → ( Vec i ) {
     : i p . t p
@@ -1318,12 +1370,34 @@ $ `coreir.nu`
                         : s w2 ( __wd m p l 2 )
                         ? ( __eq w2 `call` ) {
                             : s f ( __wd m p l 3 )
-                            ? | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) | ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) ( __borrowed m f ) {
+                            ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) ( __borrowed m f ) {
                                 ( vec_push [i] out j )
                                 = changed T
-                            } {}
+                            } {
+                                // (…or one whose result lends an argument
+                                // whole, __lends_whole: a borrow of the ones
+                                // its `lkind` names - unless what is dropped
+                                // is a lent binding itself, AGORA-1129)
+                                ? & & ( __lends_whole m f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
+                                    ( vec_push [i] out j )
+                                    = changed T
+                                } {}
+                            }
                         } {
-                            ? & & ( __eq w2 `use` ) == ( __vkind m p j ) 2 ( __in . t views j ) {
+                            // (a raw view temporary, or a binding of a lent
+                            // result, __lent_holds - when what is dropped is
+                            // not one itself, whose drop releases nothing)
+                            : b lent & ( __in . t lh j ) ! ( __in . t lh k )
+                            // (…or a cursor: a named binding without the
+                            // owning flag over a variable that is not a
+                            // temporary nor a lent binding, AGORA-1129)
+                            : s op ( __wd m p l 3 )
+                            : ~ b cur F
+                            ? & & == ( __vkind m p j ) 1 == 0 & ( __vflags_raw m p j ) 4096 ( __vref op ) {
+                                : i y ( __pint_from op 1 )
+                                = cur & != 2 ( __vkind m p y ) ! ( __in . t lh y )
+                            } {}
+                            ? & ( __eq w2 `use` ) | | & == ( __vkind m p j ) 2 ( __in . t views j ) lent cur {
                                 ( vec_push [i] out j )
                                 = changed T
                             } {}
@@ -4509,6 +4583,7 @@ $ `coreir.nu`
     = . t cps ( vec_new [String] )
     = . t elems ( vec_new [i] )
     = . t views ( vec_new [i] )
+    = . t lh ( __lent_holds m p )
     = . t lends ( vec_new [String] )
     = . t depth 0
     : ( Vec i ) ids ( __ids_sorted m p )
@@ -5888,7 +5963,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     : ~ TlSt t @ TlSt { ( vec_new [String] ) nfn ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
     : ~ String out ( string_from ? threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
     // Every function is translated, also after one that is not (AGORA-1015):

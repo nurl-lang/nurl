@@ -1753,17 +1753,29 @@ def viewVars (body : List (List W)) : Nat → List Nat → List Nat
 def lastVar (rvs : List (Nat × Nat × Nat × W)) (k : Nat) : Option (Nat × Nat × Nat × W) :=
   rvs.find? (·.1 == k)
 
+/-- (the translator's `__lends_whole`, AGORA-1105) Does a function with
+    summary `sm` hand back, on every call, a parameter or a part of one as
+    a value of its own owning type (`ret_alias` with `retlend` and `lkind`,
+    no `retdyn`, not `__borrowed`)? Its result is a borrow in A2
+    (`fnElab`). -/
+def lendsWholeB (sm : Summary) : Bool :=
+  (sm.val kRetAlias).isSome && !borrowedB sm && sm.val kRetdyn != some [49] &&
+    (sm.val kRetlend).isSome && !((sm.val kLkind).getD []).isEmpty
+
 /-- The lines of the body that may add a variable to `__views_of`'s set,
     in order, each as the variable it adds and the variables its words name
     by their roots (from the fourth word on): a `let j call f …` whose `f`
     hands back a view of what it is handed (`viewCallB`), or a `let j use …`
     of a temporary `j` that is raw text holding a view (`views`,
-    `__view_vars`). (The translator adds a call whose summary says it lends
-    its result too, `__borrowed`; the subset has no other, `letCallOk`.)
-    Read once per function: every `drop` of it runs the passes below over
-    these lines only. -/
-def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat) :
-    List (Nat × List Nat) :=
+    `__view_vars`), or of a cursor: a named `j` without the owning flag
+    over a variable that is not a temporary nor a lent binding (`lh`,
+    whose `use`s are `lentEdges`'), which borrows it (AGORA-1129).
+    (The translator adds a call whose summary says it lends its result
+    too, `__borrowed`; the subset has no other, `letCallOk`. A result lent
+    whole is `lentEdges`'.) Read once per function: every `drop` of it runs
+    the passes below over these lines only. -/
+def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat)
+    (lh : List Nat) : List (Nat × List Nat) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
     | kLet :: j :: kCall :: f :: more =>
@@ -1774,7 +1786,58 @@ def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views
       match idOf j with
       | some jj =>
         -- (`views` first: it is short, mostly empty)
-        if views.contains jj && (lastVar vs jj).map (·.2.1) == some 2 then some (jj, roots more) else none
+        if views.contains jj && (lastVar vs jj).map (·.2.1) == some 2 then some (jj, roots more)
+        else
+          let cursor := (lastVar vs jj).map (·.2.1) == some 1 &&
+            ((lastVar vs jj).map (·.2.2.1) |>.getD 0) / 4096 % 2 == 0 &&
+            (match more.head?.bind vref with
+              | some y => (lastVar vs y).map (·.2.1) != some 2 && !lh.contains y
+              | none => false)
+          if cursor then some (jj, roots more) else none
+      | none => none
+    | _ => none
+
+/-- (the translator's `__lent_holds`, AGORA-1129) The variables holding the
+    result of a call that lends an argument whole (`lendsWholeB`), and every
+    one a `let … use` binds it to, in the whole body: each a borrow of the
+    arguments. Passes until one adds nothing (`n` of them). -/
+def lentHolds (tops : List (List W)) (body : List (List W)) : Nat → List Nat → List Nat
+  | 0, out => out
+  | n + 1, out =>
+    let o' := body.foldl (fun acc l => match l with
+      | kLet :: j :: h2 :: op :: _ =>
+        match idOf j with
+        | some jj =>
+          if acc.contains jj then acc
+          else if h2 == kCall && lendsWholeB (sumOf tops op) then acc ++ [jj]
+          else if h2 == kUse && (match vref op with | some y => acc.contains y | none => false) then acc ++ [jj]
+          else acc
+        | none => acc
+      | _ => acc) out
+    if o'.length == out.length then out else lentHolds tops body n o'
+
+/-- (AGORA-1129) The lines that make a lent result, as `viewEdges`' lines:
+    a `let j call f n a₀ …` whose `f` lends an argument whole
+    (`lendsWholeB`), naming the arguments its `lkind` says it lends, and a
+    `let j use …` binding a lent result on (`lh`, from `lentHolds`). A drop
+    of what the result lends ends them too. (Not a drop of a lent binding
+    itself, which releases nothing: the translator's `__views_of` leaves
+    them out then.) -/
+def lentEdges (tops : List (List W)) (lh : List Nat) (body : List (List W)) : List (Nat × List Nat) :=
+  let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
+  body.filterMap fun l => match l with
+    | kLet :: j :: kCall :: f :: _ :: args =>
+      match idOf j with
+      | some jj =>
+        let sm := sumOf tops f
+        if lendsWholeB sm then
+          let lk := (sm.val kLkind).getD []
+          some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if lk.getD i 48 != 48 then some a else none))
+        else none
+      | none => none
+    | kLet :: j :: kUse :: more =>
+      match idOf j with
+      | some jj => if lh.contains jj then some (jj, roots more) else none
       | none => none
     | _ => none
 
@@ -1835,6 +1898,10 @@ structure Ctx where
       a number, or a lend of its parameters): a value lent by a call may be
       handed back (`lentTakenOk`). -/
   resLent : Bool := false
+  /-- (AGORA-1129) The function's bindings of a lent result (`lentHolds`),
+      and the lines making one (`lentEdges`). -/
+  lh : List Nat := []
+  ledges : List (Nat × List Nat) := []
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
@@ -3404,15 +3471,6 @@ def keptFresh (c : Ctx) (fname : W) (args : List W) : Bool :=
 
 /-! ### A result that lends a parameter whole (AGORA-1116) -/
 
-/-- (the translator's `__lends_whole`, AGORA-1105) Does a function with
-    summary `sm` hand back, on every call, a parameter or a part of one as
-    a value of its own owning type (`ret_alias` with `retlend` and `lkind`,
-    no `retdyn`, not `__borrowed`)? Its result is a borrow in A2
-    (`fnElab`). -/
-def lendsWholeB (sm : Summary) : Bool :=
-  (sm.val kRetAlias).isSome && !borrowedB sm && sm.val kRetdyn != some [49] &&
-    (sm.val kRetlend).isSome && !((sm.val kLkind).getD []).isEmpty
-
 /-- (the translator's `__holds_unowned`) Does variable `z` hold a value it
     does not own: a parameter it only borrows (no `sink`), or a binding
     whose `let` takes such a value on by `use`, or binds the result of a
@@ -3916,7 +3974,8 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
             let k ← M.lift (idOf h)
             if c.int k || c.ty k == some .int then go c f false rest tail
             else if c.obj k then
-              let dead := viewsOf c.edges (c.edges.length + 1) [k]
+              let es := if c.lh.contains k then c.edges else c.edges ++ c.ledges
+              let dead := viewsOf es (es.length + 1) [k]
               if (if dead.all (· ≤ maskB) then maskAfter after &&& dead.foldl (fun m d => m ||| 2 ^ d) 0 != 0
                   else after.any fun l => (lineIds l).any dead.contains) then M.fail
               else go c f false rest tail
@@ -4284,8 +4343,9 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
-    fn.np, none, tops, sv, tv, [], !own⟩
+  let lh := lentHolds tops fn.body (fn.body.length + 1) []
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
+    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops lh fn.body⟩
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
@@ -4433,8 +4493,9 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if borrowedB sm then none
   let (own, lends) ← lentSig sm fn own
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
-    fn.np, none, tops, [], [], [], !own⟩
+  let lh := lentHolds tops fn.body (fn.body.length + 1) []
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
+    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops lh fn.body⟩
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   let params ← (List.range fn.np).mapM fun j =>

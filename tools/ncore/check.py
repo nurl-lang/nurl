@@ -3761,9 +3761,12 @@ class FnCheck:
             ncap = getattr(fn, "ncap", 0)
             n = len(base)
             caps = {}
+            # (…and what the cut of each one's place left out, AGORA-1122)
+            capdeep = {}
             for hp, l in av.held:
                 if hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] != "^f" and l in self.loans:
                     caps.setdefault(int(hp[n][1:]), []).append(self.loans[l][0])
+                    capdeep.setdefault(int(hp[n][1:]), []).append(self.deep.get(l, frozenset()))
             for k, places in caps.items():
                 for place in places:
                     self.stale_capture_check(st, fname, k, place, line)
@@ -3812,7 +3815,7 @@ class FnCheck:
                         break
             for (k, path, eff) in sm["effects"]:
                 if k < ncap:
-                    for place in caps.get(k, ()):
+                    for place, pdt in zip(caps.get(k, ()), capdeep.get(k, ())):
                         cur = st.vals.get(place[0])
                         if (eff == "replace" and not path and not place[1] and cur is not None and cur.own == "L"
                                 and self.fn.vars[place[0]].kind == "local"):
@@ -3830,6 +3833,9 @@ class FnCheck:
                             self.var_fresh.add(place[0])
                             continue
                         self.effect(st, (place[0], place[1] + tuple(path)), eff, line, weak=weak)
+                        # (…and in the payloads below the capture's place its
+                        # cut left out, AGORA-1122)
+                        self.effect_deep(st, pdt, tuple(path), eff, line, place)
             # (what the body takes out of a capture it holds by pointer and
             # does not give a value again - handed to a callee that empties
             # it - is taken out of the binding outside, AGORA-996)

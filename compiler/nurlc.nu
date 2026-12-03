@@ -19085,15 +19085,17 @@ unsafe @ eng_byte s w i k → i {
         ? ( sm_have f ) {
             : i ncap ( ef_ncap f )
             : i bl ( ep_len base )
-            // the captures: (number, place) pairs
+            // the captures: (number, place) pairs - and each one's loan, for
+            // what the cut of its place left out (AGORA-1122)
             : i caps ( wv_new )
+            : i capl ( wv_new )
             : ~ i k 0
             ~ < k ( sq_len held ) {
                 : i he ( sq_at held k )
                 : i hp ( he_path he )
                 : i l ( he_loan he )
                 ? & & & & == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN ( el_is_loan l ) {
-                    ( wv_push caps ( ee_cap_no ( ep_last hp ) ) ) ( wv_push caps ( el_place l ) )
+                    ( wv_push caps ( ee_cap_no ( ep_last hp ) ) ) ( wv_push caps ( el_place l ) ) ( wv_push capl l )
                 } {}
                 = k + k 1
             }
@@ -19204,6 +19206,9 @@ unsafe @ eng_byte s w i k → i {
                                 ( fx_set cv FX_VAR_FRESH )
                             } {
                                 ( eng_effect st ( pl_make cv ( ep_cat ( pl_path place ) ( tp_at t 3 1 ) ) ) ( tp_at t 3 2 ) line 0 )
+                                // (…and in the payloads below the capture's
+                                // place its cut left out, AGORA-1122)
+                                ? != 0 g_el_ndeep { ( eng_effect_deep st ( el_deep ( wv_at capl / k 2 ) ) ( tp_at t 3 1 ) ( tp_at t 3 2 ) line place ) } {}
                             }
                         } {}
                         = k + k 2
@@ -19281,7 +19286,7 @@ unsafe @ eng_byte s w i k → i {
                 } {}
                 = e + e 1
             }
-            ( wv_drop caps )
+            ( wv_drop caps ) ( wv_drop capl )
         } {}
         = c + c 2
     }
