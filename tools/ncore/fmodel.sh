@@ -21,6 +21,11 @@
 #  result mod 256, a panic's 134) must be the same. A difference is a
 #  failure: the model (and F with it) says what the binary does not do.
 #
+#  F.defined (AGORA-1023), on every proved model: `main_defined`, that
+#  main's run ends and not with a panic, from model_main_eq (main takes no
+#  input: its one run is the program's). A model that panics is reported
+#  as stopping with an error, not claimed.
+#
 #  Corpora: tools/ncore/certify/ (default) and examples/ (FMODEL_CORPUS=all).
 #  Prints: proved / not modelled (by reason) / refused by the kernel, and
 #  the time per program. FMODEL_TIMEOUT bounds each check (default 300 s;
@@ -38,7 +43,7 @@ export NURL_STDLIB="$ROOT"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-dif_ok=0; dif_bad=0; dif_none=0
+dif_ok=0; dif_bad=0; dif_none=0; def_ok=0; def_no=0
 proved=0; unsup=0; refused=0; mut_ok=0; mut_missed=0; mut_equiv=0; eq_ok=0; eq_no=0
 : > "$TMP/reasons"; : > "$TMP/kinds"
 
@@ -104,6 +109,16 @@ for f in "${files[@]}"; do
         proved=$((proved + 1))
         chk_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
         echo "  proved  $b  (generated in $gen_ms ms, checked in $chk_ms ms)"
+        # F.defined: main's run ends, and not with a panic
+        ret="$(grep -A1 '^theorem model_main_eq :' "$TMP/$b.lean" | tail -1 | sed 's/^ *//; s/ = some Model.«main».go := by$//')"
+        { sed '/^end Prog$/d' "$TMP/$b.lean"
+          echo '/-- F.defined (AGORA-1023): main'"'"'s run ends, and not with a panic. -/'
+          echo 'theorem main_defined :'
+          echo "    Option.map (fun r => r.1.toBool) ($ret) = some true := by"
+          echo '  rw [model_main_eq]; decide +kernel'
+          echo 'end Prog'; } > "$TMP/$b.def.lean"
+        if FMODEL_EQ_TIMEOUT="${FMODEL_TIMEOUT:-300}" check_thm "$TMP/$b.def.lean" "Prog.main_defined"; then def_ok=$((def_ok + 1)); echo "    defined: it never stops with an error (main_defined)"
+        else def_no=$((def_no + 1)); echo "    defined: not proved (the model stops with an error, or the check failed)"; fi
         differ "$b" "$f" "$TMP/$b.lean"; dr=$?
         if [ "$dr" = 0 ]; then dif_ok=$((dif_ok + 1))
         elif [ "$dr" = 2 ]; then dif_none=$((dif_none + 1)); echo "    differential: no run (the model's #eval or the binary did not build)"
@@ -161,6 +176,7 @@ done
 
 echo "fmodel: $proved proved, $unsup not modelled (by reason below), $refused refused by the kernel"
 echo "differential (the model's run against the binary's: stdout and status): $dif_ok agree, $dif_bad differ, $dif_none not run"
+echo "F.defined (main's run ends, not with a panic): $def_ok proved, $def_no not proved"
 echo "equations for every argument (functions besides main: a loop by F.loop_agree, a call by the callee's body lemma, recursion by induction on the fuel): $eq_ok proved, $eq_no not proved"
 for kind in operator constant branch loop; do
     grep -qx "$kind" "$TMP/kinds" || { mut_missed=$((mut_missed + 1)); echo "  SELFTEST: no mutant of kind $kind was refused anywhere"; }
