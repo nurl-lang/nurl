@@ -1767,12 +1767,15 @@ def lendsWholeB (sm : Summary) : Bool :=
     by their roots (from the fourth word on): a `let j call f …` whose `f`
     hands back a view of what it is handed (`viewCallB`), or a `let j use …`
     of a temporary `j` that is raw text holding a view (`views`,
-    `__view_vars`). (The translator adds a call whose summary says it lends
-    its result too, `__borrowed`; the subset has no other, `letCallOk`.
-    A result lent whole is `lentEdges`'.) Read once per function: every
-    `drop` of it runs the passes below over these lines only. -/
-def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat) :
-    List (Nat × List Nat) :=
+    `__view_vars`), or of a cursor: a named `j` without the owning flag
+    over a variable that is not a temporary nor a lent binding (`lh`,
+    whose `use`s are `lentEdges`'), which borrows it (AGORA-1129).
+    (The translator adds a call whose summary says it lends its result
+    too, `__borrowed`; the subset has no other, `letCallOk`. A result lent
+    whole is `lentEdges`'.) Read once per function: every `drop` of it runs
+    the passes below over these lines only. -/
+def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat)
+    (lh : List Nat) : List (Nat × List Nat) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
     | kLet :: j :: kCall :: f :: more =>
@@ -1783,7 +1786,14 @@ def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views
       match idOf j with
       | some jj =>
         -- (`views` first: it is short, mostly empty)
-        if views.contains jj && (lastVar vs jj).map (·.2.1) == some 2 then some (jj, roots more) else none
+        if views.contains jj && (lastVar vs jj).map (·.2.1) == some 2 then some (jj, roots more)
+        else
+          let cursor := (lastVar vs jj).map (·.2.1) == some 1 &&
+            ((lastVar vs jj).map (·.2.2.1) |>.getD 0) / 4096 % 2 == 0 &&
+            (match more.head?.bind vref with
+              | some y => (lastVar vs y).map (·.2.1) != some 2 && !lh.contains y
+              | none => false)
+          if cursor then some (jj, roots more) else none
       | none => none
     | _ => none
 
@@ -4334,7 +4344,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | some (its, .eof, _) => some its
     | _ => none
   let lh := lentHolds tops fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
     fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops lh fn.body⟩
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
@@ -4484,7 +4494,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let (own, lends) ← lentSig sm fn own
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let lh := lentHolds tops fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
     fn.np, none, tops, [], [], [], !own, lh, lentEdges tops lh fn.body⟩
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none

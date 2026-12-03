@@ -83,6 +83,20 @@ lk_drop() { awk -v d="drop $1" '/^fn\tmain\t/{m=1} m && /^line 12$/ && !x {print
 lk_drop 3; rc=$(tl "$TMP/lk3.core"); [ "$rc" = 0 ] && ok "a result read after a drop of an argument it does not lend" || bad "a result read after a drop of an argument it does not lend (exit $rc)"
 lk_drop 5; rc=$(tl "$TMP/lk5.core"); [ "$rc" = 0 ] && ok "a forwarded result read after a drop of the lent binding it came from" || bad "a forwarded result read after a drop of the lent binding it came from (exit $rc)"
 lk_drop 1; expect_unsupported "a forwarded result read after its source's drop" "$TMP/lk1.core" "read after its drop"
+# A cursor (a named binding without the owning flag, `let w use v1`)
+# borrows its owner: a read of it, or of a result lent from it, after the
+# owner's drop is of released memory (#2578's review). Unedited, each
+# translates.
+"$NURLC" --emit-core tools/ncore/certify/cursor_over_a_vec.nu > "$TMP/cu.core" || bad "cu: nurlc --emit-core"
+awk '/^fn\tmain\t/{m=1} m && /^line 7$/ && !x {print; print "drop 1"; x=1; next} {print}' "$TMP/cu.core" > "$TMP/cu1.core"
+grep -qx 'drop 1' "$TMP/cu1.core" || bad "the cursor edit applied"
+expect_unsupported "a cursor read after its owner's drop" "$TMP/cu1.core" "read after its drop"
+printf '$ `stdlib/core/string.nu`\n\n@ fwd String x → String { ^ x }\n\n@ main → i {\n    : ~ String s ( string_from `a string long enough for the heap, one` )\n    : ~ String c s\n    : String r ( fwd c )\n    ^ ( string_len r )\n}\n' > "$TMP/cf.nu"
+"$NURLC" --emit-core "$TMP/cf.nu" > "$TMP/cf.core" 2> /dev/null || bad "cf: nurlc --emit-core"
+rc=$(tl "$TMP/cf.core"); [ "$rc" = 0 ] && ok "a result lent from a cursor translates" || bad "a result lent from a cursor translates (exit $rc)"
+awk '/^fn\tmain\t/{m=1} m && /^eval call string_len 1 v/ && !x {print "drop 1"; x=1} {print}' "$TMP/cf.core" > "$TMP/cf1.core"
+grep -qx 'drop 1' "$TMP/cf1.core" || bad "the cursor-lend edit applied"
+expect_unsupported "a result lent from a cursor read after the owner's drop" "$TMP/cf1.core" "read after its drop"
 
 # A statement the translation has no rule for.
 awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "defer"; print "end"; d=1; next} {print}' \

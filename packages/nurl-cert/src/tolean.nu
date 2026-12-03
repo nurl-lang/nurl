@@ -1388,7 +1388,16 @@ $ `coreir.nu`
                             // result, __lent_holds - when what is dropped is
                             // not one itself, whose drop releases nothing)
                             : b lent & ( __in . t lh j ) ! ( __in . t lh k )
-                            ? & ( __eq w2 `use` ) | & == ( __vkind m p j ) 2 ( __in . t views j ) lent {
+                            // (…or a cursor: a named binding without the
+                            // owning flag over a variable that is not a
+                            // temporary nor a lent binding, AGORA-1129)
+                            : s op ( __wd m p l 3 )
+                            : ~ b cur F
+                            ? & & == ( __vkind m p j ) 1 == 0 & ( __vflags_raw m p j ) 4096 ( __vref op ) {
+                                : i y ( __pint_from op 1 )
+                                = cur & != 2 ( __vkind m p y ) ! ( __in . t lh y )
+                            } {}
+                            ? & ( __eq w2 `use` ) | | & == ( __vkind m p j ) 2 ( __in . t views j ) lent cur {
                                 ( vec_push [i] out j )
                                 = changed T
                             } {}
