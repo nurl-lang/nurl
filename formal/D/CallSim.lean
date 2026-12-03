@@ -230,4 +230,93 @@ theorem midCall_stepK {P : Prog} (hP : ProgOK P) {x : Var} {c k : Stmt} (C : ECt
   subst hcc
   exact ⟨c', ht', hfc.step hstc, hmc'⟩
 
+/-! ## An unwinding call never returns normally
+
+A statement is `Dead` when a panic is all it can end in: a `panic`, a `seq`
+with a dead part on either side, or a frame around a dead statement. A dead
+statement is not `skip`, and every ok step keeps it dead (`Dead.step`): a
+step inside a dead part keeps that part dead, a `reap` only puts a
+destructor frame in front, and a frame that catches a panic hands it on
+(`scopeDP`: `seq (scopeD x f skip) panic`). So a run from a dead statement
+never ends in `skip` (`Dead.steps0`). An unwinding call (`Unw`) is dead, and
+so is the caller around it (`Dead.ctx`): the third way out of `InCall.step`
+cannot end the caller's run normally. -/
+
+/-- Only a panic can end it. -/
+inductive Dead : Stmt → Prop
+  | panic : Dead .panic
+  | seqL {a : Stmt} (b : Stmt) : Dead a → Dead (.seq a b)
+  | seqR (a : Stmt) {b : Stmt} : Dead b → Dead (.seq a b)
+  | scope (x : Var) {a : Stmt} : Dead a → Dead (.scope x a)
+  | scopeD (x : Var) (f : Nat) {a : Stmt} : Dead a → Dead (.scopeD x f a)
+
+theorem Dead.ne_skip {c : Stmt} (h : Dead c) : c ≠ .skip := by
+  cases h <;> simp
+
+/-- An ok step keeps a dead statement dead. -/
+theorem Dead.step {P : Prog} {c : Stmt} (hc : Dead c) :
+    ∀ {m m' : Mem} {c' : Stmt}, Step P m c (.ok m' c') → Dead c' := by
+  induction hc with
+  | panic =>
+    intro m m' c' h
+    cases h with
+    | reap _ _ _ => exact .seqR _ .panic
+  | seqL b ha ih =>
+    intro m m' c' h
+    cases h with
+    | seqL h1 => exact .seqL _ (ih h1)
+    | seqSkip => exact absurd rfl ha.ne_skip
+    | reap _ _ _ => exact .seqR _ (.seqL _ ha)
+  | seqR a hb _ =>
+    intro m m' c' h
+    cases h with
+    | seqL _ => exact .seqR _ hb
+    | seqSkip => exact hb
+    | reap _ _ _ => exact .seqR _ (.seqR _ hb)
+  | scope x ha ih =>
+    intro m m' c' h
+    cases h with
+    | scopeIn h1 => exact .scope _ (ih h1)
+    | scopeSkip _ _ => exact absurd rfl ha.ne_skip
+    | reap hs _ _ => simp [Stmt.src] at hs
+  | scopeD x f ha ih =>
+    intro m m' c' h
+    cases h with
+    | scopeDIn h1 => exact .scopeD _ _ (ih h1)
+    | scopeDEnd _ _ => exact absurd rfl ha.ne_skip
+    | scopeDMoved _ => exact absurd rfl ha.ne_skip
+    | scopeDDrain _ => exact absurd rfl ha.ne_skip
+    | scopeDEmpty _ => exact absurd rfl ha.ne_skip
+    | scopeDP _ _ _ => exact .seqR _ .panic
+    | scopeDPDrain _ _ => exact .seqR _ .panic
+    | reap hs _ _ => simp [Stmt.src] at hs
+
+/-- **A run from a dead statement never ends normally.** -/
+theorem Dead.steps0 {P : Prog} {m m' : Mem} {c t : Stmt} (h : Steps0 P m c (.ok m' t))
+    (hc : Dead c) : Dead t := by
+  generalize hR : (Res.ok m' t) = R at h
+  induction h with
+  | refl => cases hR; exact hc
+  | step hst _ ih => exact ih (hc.step hst) hR
+  | panic => cases hR
+
+/-- An unwinding call is dead. -/
+theorem Unw.dead {u : Stmt} (h : Unw u) : Dead u := by
+  induction h with
+  | base => exact .seqR _ .panic
+  | nest _ _ => exact .seqR _ .panic
+
+/-- The caller around a dead call is dead. -/
+theorem Dead.ctx {x : Var} {u k : Stmt} (hu : Dead u) :
+    ∀ C : ECtx, Dead (C.plug (.scope x (.seq u k)))
+  | .hole => .scope _ (.seqL _ hu)
+  | .seqL C _ => .seqL _ (Dead.ctx hu C)
+  | .scope _ C => .scope _ (Dead.ctx hu C)
+
+/-- **An unwinding call never lets the caller return normally**: no run from
+    the caller with the call unwinding ends in `skip`. -/
+theorem unw_no_return {P : Prog} {x : Var} {u k : Stmt} (hu : Unw u) (C : ECtx)
+    {m m' : Mem} (h : Steps0 P m (C.plug (.scope x (.seq u k))) (.ok m' .skip)) : False :=
+  (Dead.steps0 h (Dead.ctx hu.dead C)).ne_skip rfl
+
 end D.Tie
