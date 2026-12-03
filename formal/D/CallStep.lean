@@ -480,4 +480,46 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} :
             rw [runJOps_append, hpp]; exact hrun2
           · simp only [RelK, SK.call?, SK.call?_of_noMid hwf]; exact hr2
 
+/-- **A whole run of a body with calls** (`Steps0`) runs one whole way
+    through its lowering between related frames. `I` is what A2's side keeps
+    over each step (the typing, the stores' codes, no orphan at a source
+    step, `call_res_owns` at a call's end); the run's frames stay safe by the
+    checker's verdict, carried along each step's operations
+    (`runJCPre_after`). A call that unwinds cannot end the run (`Dead`). -/
+theorem stepsK0_low {P : Prog} (hP : ProgOK P) {S R : List Var} (I : Mem → SK → Prop)
+    (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ s.Settled m ∧ s.ResOK m ∧ MemCodes P m ∧
+      TypedAt P m s.stmt ∧ CatchOK m s.stmt)
+    (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+    (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m' s2) :
+    ∀ {m m' : Mem} {t : Stmt}, Steps0 P m t (.ok m' .skip) →
+      ∀ (s : SK), s.stmt = t → I m s → s.WF → s.Calls P R → (∀ x ∈ s.vars, x ∈ S) →
+      ∀ {st : D.JState} {ownMap : Nat → List Nat},
+      (∀ p, LowK P s p → D.runJCPre p st = true) → RelK S R s m st ownMap →
+      ∃ p st' ownMap', LowK P s p ∧ runJOps p st = some st' ∧ FrameRelR S R m' st' ownMap' := by
+  intro m m' t h
+  generalize hR : (Res.ok m' Stmt.skip) = R0 at h
+  induction h with
+  | refl =>
+    intro s hs _ _ _ _ st ownMap _ hr
+    cases hR
+    obtain rfl := SK.stmt_skip hs
+    exact ⟨[], st, ownMap, .skip, rfl, hr⟩
+  | @step m1 m2 t1 t2 _ hst hrest ih =>
+    intro s hs hIs hwf hcl hS st ownMap hsafe hr
+    subst hs
+    obtain ⟨hlt, hno, hres, hcd, ht, hck⟩ := hI _ _ hIs
+    obtain ⟨hnv, hh⟩ := hstep _ _ _ _ hIs hst
+    rcases stepK_low hP s hst hwf hcl hS hlt hno hres hcd ht hck hnv hh hsafe hr with
+      hd | ⟨s2, rfl, hwf2, hcl2, hS2, ops, st1, ow1, hlow, hrun, hr1⟩
+    · subst hR
+      exact absurd rfl (Dead.steps0 hrest hd).ne_skip
+    have hsafe2 : ∀ p, LowK P s2 p → D.runJCPre p st1 = true := fun p hp =>
+      runJCPre_after (hsafe _ (hlow _ hp)) hrun
+    obtain ⟨p2, st', ow', hp2, hrun2, hr'⟩ :=
+      ih hR s2 rfl (hpres _ _ _ _ hIs hst) hwf2 hcl2 hS2 hsafe2 hr1
+    refine ⟨ops ++ p2, st', ow', hlow _ hp2, ?_, hr'⟩
+    rw [runJOps_append, hrun]
+    exact hrun2
+  | panic => cases hR
+
 end D.Tie
