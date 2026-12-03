@@ -22,7 +22,7 @@
 //   ( remote_on )                       → b
 //   ( remote_link )                     → String
 //   ( remote_user s text b web s files )   ( remote_reply s text s think )   ( remote_live s text s think )
-//   ( remote_tokens i context i prompt i completion i n_ctx i compressed )
+//   ( remote_tokens i context b estimate i prompt i completion i n_ctx i compressed )
 //   ( remote_tool s call s result s output b err )   ( remote_note s text )   ( remote_busy b on )
 //   ( remote_model s model )
 //   ( rin_next s prompt ( Vec String ) history )  → String  "L…" typed, "E" end of input,
@@ -267,12 +267,13 @@ $ `stdlib/ext/json.nu`
     ( __rem_add e )
 }
 
-// How full the context is (`context` tokens of the model's `n_ctx`, 0
-// unknown), the tokens of every request so far, and how often the
-// conversation was compressed.
-@ remote_tokens i context i prompt i completion i n_ctx i compressed → v {
+// How full the context is (`context` tokens — an `estimate` when no
+// server counted them — of the model's `n_ctx`, 0 unknown), the tokens of
+// every request so far, and how often the conversation was compressed.
+@ remote_tokens i context b estimate i prompt i completion i n_ctx i compressed → v {
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `context` ( json_int context ) )
+    : b _6 ( json_obj_set o `estimate` ( json_bool estimate ) )
     : b _2 ( json_obj_set o `prompt` ( json_int prompt ) )
     : b _3 ( json_obj_set o `completion` ( json_int completion ) )
     : b _4 ( json_obj_set o `n_ctx` ( json_int n_ctx ) )

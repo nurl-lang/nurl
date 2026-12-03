@@ -21,7 +21,8 @@ All notable changes to this package are documented here.
   In the middle of a task the model is told to carry on from the summary.
 - `/tokens` says how full the context is (of how much, and where it is
   compressed), the tokens of all requests, and how often it was
-  compressed; a `/remote` browser sees the same in its meter.
+  compressed; a `/remote` browser sees the same in its meter, from the
+  moment it opens the session (an estimate until the first reply).
 - A `/remote` browser can attach files to its message: they are named on
   the terminal (`[+ notes.txt]`) and given to the model as nurllama's web
   chat gives them (a text file's contents in an `<attachment>` element).

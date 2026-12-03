@@ -457,7 +457,7 @@ $ `stdlib/core/option.nu`
 }
 
 @ __push_tokens Session ss → v {
-    ( remote_tokens . ss ctx_tokens . ss prompt_tokens . ss completion_tokens ( __ctx_known ss ) . ss compressed )
+    ( remote_tokens . ss ctx_tokens . ss ctx_est . ss prompt_tokens . ss completion_tokens ( __ctx_known ss ) . ss compressed )
 }
 
 // The context window, as far as it is known (0: not).
@@ -801,6 +801,14 @@ $ `stdlib/core/option.nu`
             ( nurl_print `remote: open this link in your browser to follow this session there and write to it:\n  ` )
             ( nurl_print ( string_data link ) )
             ( nurl_print `\n` )
+            // the browser's meter from the start: the conversation so far
+            // (estimated before the first reply) and the model's context
+            ? == . ss ctx_tokens 0 {
+                = . ss ctx_tokens ( __ctx_estimate . ss msgs )
+                = . ss ctx_est T
+            } {}
+            : i _w ( __ctx_window ss )
+            ( __push_tokens ss )
         }
         F e → {
             ( ui_err . ss ui )

@@ -9,7 +9,8 @@
 #  "browser" is curl with its own cookie; ncode runs on a pseudo-terminal.
 #
 #    1. /remote prints a link; opening it adopts the session, and ncode
-#       says so; another browser does not see it
+#       says so; another browser does not see it; the browser has the
+#       context's size from the start
 #    2. a message from the browser is ncode's next turn
 #    3. a question is asked on both sides: answered in the browser
 #       (allowed, then refused) and at the terminal; the browser sees the
@@ -99,6 +100,8 @@ sid = (web("/web/remote/pair", {"code": m.group(1)}) or {}).get("id")
 ok(sid, "the link adopts the session")
 ok(until(lambda: "a browser took this session" in buf, 25), "ncode says a browser took it", buf[-300:])
 ok(web("/web/remote", jar=B) == [], "another browser does not see it")
+t0 = until(lambda: (web(f"/web/remote/{sid}") or {}).get("tokens"))
+ok(t0 and t0["context"] > 0 and t0["estimate"] is True, "the meter has the context from the start (an estimate)", t0)
 web(f"/web/remote/{sid}/say", {"text": "make out/a.txt"})
 ok(until(lambda: "make out/a.txt" in buf and "from the browser" in buf), "the browser's message is the next turn", buf[-300:])
 def ask():
