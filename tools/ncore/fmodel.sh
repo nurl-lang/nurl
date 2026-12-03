@@ -319,7 +319,7 @@ export -f leanrun strip_main_eq differ axioms_ok check_thm check mut_re prep tas
 echo "fmodel: $JOBS Lean runs at a time, each capped at ${LEAN_CAP:-no} MB"
 # Pass A, then the programs whose check passed the memory cap, one at a
 # time and uncapped.
-for i in "${!files[@]}"; do printf '%s\0%s\0' "$i" "${files[$i]}"; done | xargs -0 -n 2 -P "$JOBS" bash -c 'prep "$0" "$1"'
+for i in "${!files[@]}"; do printf '%s\0%s\0' "$i" "${files[$i]}"; done | xargs -r -0 -n 2 -P "$JOBS" bash -c 'prep "$0" "$1"'
 retried=0
 for i in "${!files[@]}"; do
     f="${files[$i]}"; k="$i.$(basename "$f" .nu)"
@@ -358,7 +358,7 @@ if [ -s "$TMP/heavy" ]; then
     LEAN_CAP="" xargs -L 1 -P 1 bash -c 'task "$@"' _ < "$TMP/heavy" &
     heavy_pid=$!
 fi
-xargs -L 1 -P "$light_jobs" bash -c 'task "$@"' _ < "$TMP/light"
+xargs -r -L 1 -P "$light_jobs" bash -c 'task "$@"' _ < "$TMP/light"
 [ -n "${heavy_pid:-}" ] && wait "$heavy_pid"
 # (the checks past the memory cap, one at a time and uncapped)
 if [ -s "$TMP/retry" ]; then

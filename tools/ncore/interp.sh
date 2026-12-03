@@ -110,7 +110,7 @@ if [ "$CORPUS" = examples ] || [ "$CORPUS" = all ]; then
     for src in examples/*.nu; do echo "examples $src" >> "$TMP/jobs"; done
 fi
 # (a source path has no blank: compiler/tests/ and examples/ names)
-awk '{print NR, $0}' "$TMP/jobs" | xargs -L 1 -P "$JOBS" bash -c 'one "$@"' _
+awk '{print NR, $0}' "$TMP/jobs" | xargs -r -L 1 -P "$JOBS" bash -c 'one "$@"' _
 xrc=$?
 # (a job that left no verdict - or a queue that did not run - fails the
 # run: that program was never compared)

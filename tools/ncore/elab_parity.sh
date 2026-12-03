@@ -233,7 +233,7 @@ compare_one() {
 export -f compare_one; export W ROOT KERNEL
 # (the status is the line's last word; the path before it may hold spaces)
 sed -n 's|^.*/\([0-9][0-9]*\)\.json some$|\1|p' "$W/run.txt" > "$W/some.txt"
-xargs -P "$JOBS" -n 1 bash -c 'compare_one "$0"' < "$W/some.txt"
+xargs -r -P "$JOBS" -n 1 bash -c 'compare_one "$0"' < "$W/some.txt"
 : > "$W/verdicts.txt"
 while read -r k; do
     if [ -s "$W/r/$k.verdict" ]; then cat "$W/r/$k.verdict" >> "$W/verdicts.txt"
