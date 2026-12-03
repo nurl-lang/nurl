@@ -2858,6 +2858,24 @@ else bad "a vec_at: its index check is listed"; sed 's/^/        /' "$PP/at.pp";
 if pp_list "$PP/sh.nu" && [ "$(grep -c '^panic point' "$PP/sh.pp")" = 1 ] && grep -q ': a shift by the width or more, in main → f$' "$PP/sh.pp"; then
     ok "a shift by a constant below the width is not listed; one by a variable is"
 else bad "a shift by a constant below the width is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh.pp"; fi
+# (a struct cast stored into a field, `assign v6/n use v3`, with a listed
+# division beside it: the cast's inline check is listed, not lost under it)
+cat > "$PP/fd.nu" <<'EOF'
+: W { f v }
+: D { i n }
+@ f i a i b → i {
+    : W w @ W { 1.5 }
+    : ~ D d @ D { 0 }
+    = . d n # i w
+    ^ + . d n / a b
+}
+
+@ main → i { ^ ( f 6 2 ) }
+EOF
+if pp_list "$PP/fd.nu" && grep -q ': a conversion of a float to an integer, out of range, in main → f$' "$PP/fd.pp" \
+    && grep -q ': a division by zero, or of the least value by -1, in main → f$' "$PP/fd.pp"; then
+    ok "a struct of a float first field cast into a field is listed, beside a listed division"
+else bad "a struct cast into a field is listed"; sed 's/^/        /' "$PP/fd.pp"; fi
 # (a callee nurlc gave no answer for is listed, never taken as safe)
 if "$C" panics "$PP/greetings.core" > "$PP/noans.pp" && grep -q "^panic point: .*a call to nurl_println_int, which can start a panic (nurlc gave no answer for it)" "$PP/noans.pp"; then
     ok "with no answers, every runtime call is listed as one that may panic"
