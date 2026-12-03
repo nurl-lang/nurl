@@ -181,73 +181,73 @@ mut_re() {
     esac
 }
 
-# Pass A, one program: SRC. Writes $TMP/<b>.vars and $TMP/<b>.log.
+# Pass A, one program: INDEX SRC. Writes $TMP/<INDEX>.<name>.vars and .log.
 prep() {
-    local f="$1" b; b="$(basename "$f" .nu)"
-    local V="$TMP/$b.vars" L="$TMP/$b.log"
-    : > "$L"; printf '%s\n' "$f" > "$TMP/$b.src"
+    local f="$2" b k; b="$(basename "$f" .nu)"; k="$1.$b"   # (k: the files' key, b: the name shown)
+    local V="$TMP/$k.vars" L="$TMP/$k.log"
+    : > "$L"; printf '%s\n' "$f" > "$TMP/$k.src"
     {
     # (F.model is claimed of a program the compiler accepts: one it refuses
     # has no binary, and its model would be of a run the checker forbids)
     if ! "$NURLC" --check "$f" > /dev/null 2>&1; then echo "st=unsup; reason='refused by nurlc (no binary)'" > "$V"; return; fi
-    "$NURLC" --emit-core=values "$f" > "$TMP/$b.core" 2>/dev/null || { echo "st=unsup; reason='no values IR'" > "$V"; return; }
+    "$NURLC" --emit-core=values "$f" > "$TMP/$k.core" 2>/dev/null || { echo "st=unsup; reason='no values IR'" > "$V"; return; }
     # the list of places it can stop with an error (F.defined, step 1)
     local pp_n=-1 pp_fail=0 names
-    if names="$("$CERT" panics "$TMP/$b.core" --foreign)" \
-        && "$NURLC" --may-panic="$names" > "$TMP/$b.ans" 2>/dev/null \
-        && "$CERT" panics "$TMP/$b.core" "$TMP/$b.ans" > "$TMP/$b.pp"; then
-        pp_n=$(grep -c '^panic point' "$TMP/$b.pp")
+    if names="$("$CERT" panics "$TMP/$k.core" --foreign)" \
+        && "$NURLC" --may-panic="$names" > "$TMP/$k.ans" 2>/dev/null \
+        && "$CERT" panics "$TMP/$k.core" "$TMP/$k.ans" > "$TMP/$k.pp"; then
+        pp_n=$(grep -c '^panic point' "$TMP/$k.pp")
     else
         pp_fail=1; echo "  PANICS  $b: nurl-cert panics failed"
     fi
     local g0 grc gen_ms
     g0=$(date +%s%N)
-    "$CERT" fmodel "$TMP/$b.core" > "$TMP/$b.full.lean" 2> "$TMP/$b.err"; grc=$?
+    "$CERT" fmodel "$TMP/$k.core" > "$TMP/$k.full.lean" 2> "$TMP/$k.err"; grc=$?
     # (exit 2 is `unsupported: <why>`; any other failure - an IR it cannot
     # read, a crash - is the generator's, and fails the run)
     if [ "$grc" = 2 ]; then
-        printf 'st=unsup; pp_n=%s; pp_fail=%s; reason=%q\n' "$pp_n" "$pp_fail" "$(sed -n 's/^unsupported: \([^:]*\).*/\1/p' "$TMP/$b.err" | head -1)" > "$V"
+        printf 'st=unsup; pp_n=%s; pp_fail=%s; reason=%q\n' "$pp_n" "$pp_fail" "$(sed -n 's/^unsupported: \([^:]*\).*/\1/p' "$TMP/$k.err" | head -1)" > "$V"
         return
     elif [ "$grc" != 0 ]; then
-        echo "  FMODEL  $b: nurl-cert fmodel failed (exit $grc)"; head -3 "$TMP/$b.err" | sed 's/^/        /'
+        echo "  FMODEL  $b: nurl-cert fmodel failed (exit $grc)"; head -3 "$TMP/$k.err" | sed 's/^/        /'
         echo "st=genbad; pp_n=$pp_n; pp_fail=$pp_fail" > "$V"; return
     fi
     gen_ms=$(( ($(date +%s%N) - g0) / 1000000 ))
     # the file without its per-function equations: the program's model and
     # model_main_eq; each equation is checked on its own in pass B
-    awk '/^-- fmodel: equation /{skip=1} /^end Prog$/{skip=0} !skip' "$TMP/$b.full.lean" > "$TMP/$b.lean"
+    awk '/^-- fmodel: equation /{skip=1} /^end Prog$/{skip=0} !skip' "$TMP/$k.full.lean" > "$TMP/$k.lean"
     # F.defined: main's run ends, and not with a panic. Checked in the
     # same Lean run as model_main_eq (it rewrites with it, so a file of its
     # own would check the model a second time); each theorem's axioms are
     # read on their own.
     local ret t0 chk_ms def_this=0
-    ret="$(grep -A1 '^theorem model_main_eq :' "$TMP/$b.lean" | tail -1 | sed 's/^ *//; s/ = some Model.«main».go := by$//')"
-    { sed '/^end Prog$/d' "$TMP/$b.lean"
+    ret="$(grep -A1 '^theorem model_main_eq :' "$TMP/$k.lean" | tail -1 | sed 's/^ *//; s/ = some Model.«main».go := by$//')"
+    { sed '/^end Prog$/d' "$TMP/$k.lean"
       echo '/-- F.defined (AGORA-1023): main'"'"'s run ends, and not with a panic. -/'
       echo 'theorem main_defined :'
       echo "    Option.map (fun r => r.1.toBool) ($ret) = some true := by"
       echo '  rw [model_main_eq]; decide +kernel'
       echo 'end Prog'
       echo '#print axioms Prog.model_main_eq'
-      echo '#print axioms Prog.main_defined'; } > "$TMP/$b.both.lean"
+      echo '#print axioms Prog.main_defined'; } > "$TMP/$k.both.lean"
     t0=$(date +%s%N)
-    leanrun "$FMODEL_TIMEOUT" "$TMP/$b.both.lean" "$TMP/$b.lean.out"; local lrc=$?
+    leanrun "$FMODEL_TIMEOUT" "$TMP/$k.both.lean" "$TMP/$k.lean.out"; local lrc=$?
     chk_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
     # (past the memory cap: run again, alone and uncapped, after pass A)
     if [ "$lrc" = 99 ]; then echo "st=retry" > "$V"; return; fi
     local ok=0 crc
-    if axioms_ok "$TMP/$b.lean.out" Prog.model_main_eq; then
-        ok=1; axioms_ok "$TMP/$b.lean.out" Prog.main_defined && def_this=1
+    if axioms_ok "$TMP/$k.lean.out" Prog.model_main_eq; then
+        ok=1; axioms_ok "$TMP/$k.lean.out" Prog.main_defined && def_this=1
     elif [ "$lrc" = 124 ]; then
         # (the two together past the bound: the model alone, as it was
         # checked before, then main_defined on its own)
         t0=$(date +%s%N)
-        check "$TMP/$b.lean"; crc=$?
+        check "$TMP/$k.lean"; crc=$?
         if [ "$crc" = 99 ]; then echo "st=retry" > "$V"; return; fi
         if [ "$crc" = 0 ]; then
             ok=1; chk_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
-            sed '$d' "$TMP/$b.both.lean" | sed '$d' > "$TMP/$b.def.lean"
-            FMODEL_EQ_TIMEOUT="$FMODEL_TIMEOUT" check_thm "$TMP/$b.def.lean" "Prog.main_defined"; crc=$?
+            sed '$d' "$TMP/$k.both.lean" | sed '$d' > "$TMP/$k.def.lean"
+            FMODEL_EQ_TIMEOUT="$FMODEL_TIMEOUT" check_thm "$TMP/$k.def.lean" "Prog.main_defined"; crc=$?
             if [ "$crc" = 99 ]; then echo "st=retry" > "$V"; return; fi
             [ "$crc" = 0 ] && def_this=1
         fi
@@ -268,7 +268,7 @@ prep() {
         if [ "$pp_n" = 0 ] && [ "$def_this" = 0 ]; then echo "  PANICS  $b: no panic point listed, but main_defined is not proved"; fi
         echo "st=proved; pp_n=$pp_n; pp_fail=$pp_fail; def_this=$def_this; chk_ms=$chk_ms" > "$V"
     else
-        echo "  REFUSED  $b"; grep -m3 error "$TMP/$b.lean.out" | sed 's/^/        /'
+        echo "  REFUSED  $b"; grep -m3 error "$TMP/$k.lean.out" | sed 's/^/        /'
         echo "st=refused; pp_n=$pp_n; pp_fail=$pp_fail" > "$V"
     fi
     } >> "$L" 2>&1
@@ -319,12 +319,12 @@ export -f leanrun strip_main_eq differ axioms_ok check_thm check mut_re prep tas
 echo "fmodel: $JOBS Lean runs at a time, each capped at ${LEAN_CAP:-no} MB"
 # Pass A, then the programs whose check passed the memory cap, one at a
 # time and uncapped.
-printf '%s\0' "${files[@]}" | xargs -0 -n 1 -P "$JOBS" bash -c 'prep "$0"'
+for i in "${!files[@]}"; do printf '%s\0%s\0' "$i" "${files[$i]}"; done | xargs -0 -n 2 -P "$JOBS" bash -c 'prep "$0" "$1"'
 retried=0
-for f in "${files[@]}"; do
-    b="$(basename "$f" .nu)"
-    if grep -qx 'st=retry' "$TMP/$b.vars" 2>/dev/null; then
-        retried=$((retried + 1)); LEAN_CAP="" prep "$f"; echo "heavy=1" >> "$TMP/$b.vars"
+for i in "${!files[@]}"; do
+    f="${files[$i]}"; k="$i.$(basename "$f" .nu)"
+    if grep -qx 'st=retry' "$TMP/$k.vars" 2>/dev/null; then
+        retried=$((retried + 1)); LEAN_CAP="" prep "$i" "$f"; echo "heavy=1" >> "$TMP/$k.vars"
     fi
 done
 
@@ -336,8 +336,8 @@ done
 # ones); with no heavy model, the light tasks run JOBS at a time.
 # (one task a line; a program's name, a function's and a kind have no blank)
 mkdir -p "$TMP/t"; : > "$TMP/heavy"; : > "$TMP/retry"
-for f in "${files[@]}"; do
-    b="$(basename "$f" .nu)"
+for i in "${!files[@]}"; do
+    f="${files[$i]}"; b="$i.$(basename "$f" .nu)"   # (the files' key)
     st=; chk_ms=0; heavy=0; . "$TMP/$b.vars"
     [ "$st" = proved ] || continue
     {
@@ -367,14 +367,14 @@ if [ -s "$TMP/retry" ]; then
 fi
 
 # Pass C: the report.
-for f in "${files[@]}"; do
-    b="$(basename "$f" .nu)"
+for i in "${!files[@]}"; do
+    f="${files[$i]}"; b="$(basename "$f" .nu)"; k="$i.$b"   # (k: the files' key, b: the name shown)
     st=; pp_n=-1; pp_fail=0; def_this=0; reason=
     # (a program pass A left no verdict for fails the run)
-    if [ ! -s "$TMP/$b.vars" ] || ! . "$TMP/$b.vars" || [ -z "$st" ] || [ "$st" = retry ]; then
+    if [ ! -s "$TMP/$k.vars" ] || ! . "$TMP/$k.vars" || [ -z "$st" ] || [ "$st" = retry ]; then
         gen_bad=$((gen_bad + 1)); echo "  FMODEL  $b: no verdict (its check did not finish)"; continue
     fi
-    cat "$TMP/$b.log"
+    cat "$TMP/$k.log"
     # (the panic-point list, of every program nurlc gave a values IR)
     [ "$pp_fail" = 1 ] && pp_bad=$((pp_bad + 1))
     if [ "$pp_n" = 0 ]; then pp_none=$((pp_none + 1))
@@ -390,17 +390,17 @@ for f in "${files[@]}"; do
         if [ "$pp_n" -gt 0 ] 2>/dev/null; then pp_disc=$((pp_disc + pp_n)); pp_disc_progs=$((pp_disc_progs + 1)); fi
     else def_no=$((def_no + 1)); fi
     if [ "$pp_n" = 0 ] && [ "$def_this" = 0 ]; then pp_bad=$((pp_bad + 1)); fi
-    dr="$(cat "$TMP/t/$b.differ" 2>/dev/null || echo 2)"
+    dr="$(cat "$TMP/t/$k.differ" 2>/dev/null || echo 2)"
     # (a binary that stopped with a panic ran a listed place)
-    if [ "$(cat "$TMP/$b.rc" 2>/dev/null)" = 134 ] && [ "$pp_n" = 0 ]; then pp_bad=$((pp_bad + 1)); echo "  PANICS  $b: the binary panicked, but no panic point is listed"; fi
+    if [ "$(cat "$TMP/$k.rc" 2>/dev/null)" = 134 ] && [ "$pp_n" = 0 ]; then pp_bad=$((pp_bad + 1)); echo "  PANICS  $b: the binary panicked, but no panic point is listed"; fi
     if [ "$dr" = 0 ]; then dif_ok=$((dif_ok + 1))
     elif [ "$dr" = 2 ]; then dif_none=$((dif_none + 1)); echo "    differential: no run (the model's #eval or the binary did not build)"
     else dif_bad=$((dif_bad + 1)); echo "    DIFFERS  $b: the model's output or status is not the binary's"
-        grep '^fmodel-' "$TMP/$b.lean.run.out" | cut -c1-200 | sed 's/^/        model:  /'
-        echo "        binary: rc $(timeout 10 "$TMP/$b.bin" < /dev/null > /dev/null 2>&1; echo $?), $(wc -c < "$TMP/$b.stdout") bytes"
+        grep '^fmodel-' "$TMP/$k.lean.run.out" | cut -c1-200 | sed 's/^/        model:  /'
+        echo "        binary: rc $(timeout 10 "$TMP/$k.bin" < /dev/null > /dev/null 2>&1; echo $?), $(wc -c < "$TMP/$k.stdout") bytes"
     fi
-    for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$b.full.lean"); do
-        read -r er ems < "$TMP/t/$b.eq.$fname" 2>/dev/null || { er=no; ems=0; }
+    for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$k.full.lean"); do
+        read -r er ems < "$TMP/t/$k.eq.$fname" 2>/dev/null || { er=no; ems=0; }
         if [ "$er" = ok ]; then eq_ok=$((eq_ok + 1)); echo "    equation $fname for every argument: proved ($ems ms)"
         else eq_no=$((eq_no + 1)); echo "    equation $fname for every argument: not proved ($ems ms)"; fi
     done
@@ -413,12 +413,12 @@ for f in "${files[@]}"; do
         caught_kind=0; seen_kind=0
         # (the occurrences pass B scheduled: each must have a verdict)
         mut_re "$kind"
-        nk=$(grep -c "$re" "$TMP/$b.lean"); [ "$nk" -gt 4 ] && nk=4
+        nk=$(grep -c "$re" "$TMP/$k.lean"); [ "$nk" -gt 4 ] && nk=4
         for n in $(seq 1 "$nk"); do
             seen_kind=1
-            if [ ! -s "$TMP/t/$b.mut.$kind.$n" ]; then
+            if [ ! -s "$TMP/t/$k.mut.$kind.$n" ]; then
                 mut_lost=$((mut_lost + 1)); echo "  SELFTEST  $b: the $kind mutant $n has no verdict"
-            elif [ "$(cat "$TMP/t/$b.mut.$kind.$n")" = equiv ]; then mut_equiv=$((mut_equiv + 1))
+            elif [ "$(cat "$TMP/t/$k.mut.$kind.$n")" = equiv ]; then mut_equiv=$((mut_equiv + 1))
             else mut_ok=$((mut_ok + 1)); caught_kind=1; echo "$kind" >> "$TMP/kinds"; fi
         done
         if [ "$seen_kind" = 1 ] && [ "$caught_kind" = 0 ]; then
