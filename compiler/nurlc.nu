@@ -285,6 +285,9 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_fflags 0  // the function being built: bit 0 its body may use raw memory (bck_unsafe_ctx); bit 3 it may start a panic itself (core_note_panic_point)
 : ~ i g_core_ftmpl 0  // …and the generic it is an instance of, interned (`` none)
 : ~ i g_core_acks 0  // bumped by the hooks of the constructs only a hook can lower (core_expr_exit)
+: ~ i g_core_lit_slot -1  // the operand-stack slot an integer literal was last left at, -1 none: an expression ending at that slot or below forgets it (gen_expr, AGORA-1120)
+: ~ i g_core_lit_val 0  // …and the literal's value
+: ~ i g_core_int_lit 0  // the value of the integer literal gen_int_lit read last
 : ~ i g_core_last_agg -1  // the temporary core_agg made last
 : ~ i g_argtmp_inert 0  // the argument mem_arg_temps just read is an inert literal (AGORA-995)
 : ~ i g_llh_set 0  // `__last_local_hand__` holds a record (mem_local_lend_of)
@@ -467,6 +470,8 @@ $ `stdlib/core/slice.nu`
 : i EE_FN 4  // `^f`: the closure's body
 : i EE_STAR 0  // element 0 is `*`
 : i PATH_MAX 5  // a loan's place is followed this deep and no further
+: i KP_OF -2  // kills_paths: the loan's type is its place's (kp_ty)
+: i KP_ANY -3  // kills_paths: the loan's type is not known, and may be any (a deep tail's: deep_ty)
 : i HELD_MAX 8  // where in a value a loan is held is followed this deep: held deeper, it is held at the prefix (a loop storing into a value what it holds re-roots it under itself every round)
 : i HELD_WIDEN 8  // one loan is held in at most this many places of a value; held in more, it is held at their longest common prefix (held_widen)
 : ~ i g_et_ee 0  // an enum type → its one container element type + 3 (__et_enum_elem)
@@ -539,6 +544,8 @@ $ `stdlib/core/slice.nu`
 : i OP_CONST -1  // an operand that is a number, or anything else with nothing to follow
 : i OP_NONE -2  // no operand
 : i OP_UNSUP -3  // an operand the IR did not name: the function is not checked
+: i OP_K0 -16  // the literal number n an element read's index argument is: OP_K0 - n, a number to every other rule (CORE_OP_K0, AGORA-1120)
+: i EIX_POS 4194304  // a loan's element index: (position of its element step + 1) * EIX_POS + n (g_el_idx)
 : i EF_REALLOC 1  // a place's buffer may move
 : i EF_DROP 2  // its elements may be released
 : i EF_REPLACE 3  // it is given a new value, or released
@@ -602,6 +609,11 @@ $ `stdlib/core/slice.nu`
 : ~ i g_fc_priv_src -1  // …per variable: the temporary it was handed whole, -1 none
 : ~ i g_clo_priv -1  // per function: for a closure body, its captures that are such handles wherever it is made (a mask) + 1, 0 not made yet
 : ~ i g_s_effects 0  // the summary being made: what the body does to its parameters (a set of parameter * 2^36 + path * 16 + effect)
+: ~ i g_s_unw_sclos 0  // …and the closure bodies it holds there (SM_SCLOS; CodeRabbit on github#2569)
+: ~ i g_s_unw_stores 0  // …what an `inout` parameter or a capture by pointer holds where the body may unwind: a `recover` caller reads it after the unwind, as it reads a normal exit's (SM_STORES; AGORA-1121)
+: ~ i g_unw_memo -1  // per parameter, 2 words: the value and the ended loans eng_unw_note last read it with (the same twice: nothing new to note)
+: ~ i g_unw_rt -1  // a function with no body → whether it may start a panic + 1 (__eng_unw)
+: ~ i g_f_unw_h -1  // unw_any_holder's answer for the function being walked, -1 not asked yet
 : ~ i g_s_consumes 0  // …the parameters it takes over (a set)
 : ~ i g_s_handkeeps 0  // …the parameters it keeps by hand (a set, SM_HANDKEEPS)
 : ~ i g_s_elems 0
@@ -611,6 +623,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_s_stale 0  // …(capture * 2^32 + path): read before the body gave it a value
 : ~ i g_s_credits 0
 : ~ i g_s_cloargs 0  // …(closure parameter, its parameter, the parameter handed, path): a sequence each
+: ~ i g_s_deep 0  // …(parameter, path, handle type, path below its `*`): SM_DEEP
 : ~ i g_s_regions 0  // …(shared handle type, tail, effect, parameter through + 1): a sequence each
 : ~ i g_s_selfholds 0  // …(where in the result, path, kind): a sequence each
 : i WK_VALUE 0  // what a finding calls its value (eng_what): "value"
@@ -685,12 +698,14 @@ $ `stdlib/core/slice.nu`
 : i TG_CAP 25
 : i TG_EVAL 26
 : i TG_STALE 9001
+: i TG_IXSHIFT 9002  // a loan inside one element by its index, after that element's index may have changed: the same loan at any element (AGORA-1120)
+: i TG_IXRELY 9003  // …and one an effect inside another element left by its index
 : ~ i g_pp -1  // tuples kept for the module: pairs, 2 words each (a tuple of n is a pair of a tuple of n-1 and its last)
 : ~ i g_pp_ix -1  // (first * 2^32 + second) → the pair + 1
 : ~ i g_sm -1  // the summaries, SM_W words a function (by its number); each set a place in g_sm_w, 0 the empty one
 : ~ i g_sm_w -1  // …their sets: a count, then the words in order
 : ~ i g_sm_tmp -1
-: i SM_W 28
+: i SM_W 29
 : i SM_STATE 0  // 0 none yet, 1 made by the engine, 2 declared, 3 derived from the walk's tables
 : i SM_RES 1  // RES_*
 : i SM_LENDS 2  // (parameter, path, kind): the result is a handle of / a view into it
@@ -718,6 +733,7 @@ $ `stdlib/core/slice.nu`
 : i SM_CATCHES 24  // the closure parameters it runs where a panic in them is caught (`recover`): the body may stop anywhere
 : i SM_PUTBACK 25  // the parameters it writes back into the slot they were read from (mem_put_back): stored as they are, nothing there released
 : i SM_TWICE 26  // 1: it hands back a literal naming a parameter twice - a lend in part, no return handover (check.py's twice, AGORA-995)
+: i SM_DEEP 28  // (parameter, path, deep tail): a loan the summary keeps on (parameter, path) may be on a place inside that payload, below the cut (cut_tails, dt_*, AGORA-1122)
 : i SM_HANDKEEPS 27  // the parameters it keeps in memory managed by hand without taking them over (the walk's keeps and handkeeps, not consumed): a caller hands such an argument over, codegen's @.__nurl_sink (AGORA-877)
 : i RES_NONE 0
 : i RES_OWN 1
@@ -809,7 +825,17 @@ $ `stdlib/core/slice.nu`
 : ~ i g_sm_rd_head -1  // per function: the first of the edges that read its summary + 1, 0 none (g_sm_readers: reader, next)
 : ~ i g_el_first -1  // per variable (+ the pseudo ones): its first loan + 1, 0 none
 : ~ i g_el_next -1  // per loan: the next loan on the same variable + 1
+: ~ i g_el_idx -1  // per loan: the element of a Vec or a slice it lies inside, by a constant index read (`( vec_at v 1 )`): EIX_POS * (position of the place's element step + 1) + the index; 0 any element, or none (AGORA-1120)
+: ~ i g_el_newidx 0  // the element index the loan being made gets (eng_loan_ix)
+: ~ i g_eff_ix 0  // the element index of the place the next eng_effect is made on, where it was reached through a lend of one element (alias forwarding)
+: ~ i g_kill_ix 0  // …of the effect whose loans eng_kills is asked about
+: ~ i g_f_ix 0  // 1: this function made a loan with an element index
+: ~ i g_el_rely -1  // per loan: 1 if an effect inside another element was found to leave it by its index (A2 typed its borrow `.innerAt n`, which a `realloc` ends)
+: ~ i g_kill_spared 0  // set by eng_kills when it left a loan by its element index
+: ~ i g_eff_edit 0  // 1 while the effects of a call that changes its argument as A2's `Edit` does are applied (__eng_ix_edit_callee)
 : ~ i g_el_shared -1  // the loans whose place reaches through a shared handle
+: ~ i g_el_deep -1  // a loan whose place was cut short → what the cut left out: the payloads below it (cut_tails, AGORA-1122)
+: ~ i g_el_ndeep 0  // how many loans g_el_deep names (0: none, and nothing to look up)
 : ~ i g_av_all -1  // an AV → the loans it is or holds + 1 (a set), for this function
 : ~ i g_al_seen -1  // the alias sets av_make has met in this function (an im_ map: set → 1)
 : ~ i g_f_aliased -1  // per variable (+ g_f_nv + 1): 1 if a place of it is in one of them (eng_handover)
@@ -844,6 +870,8 @@ $ `stdlib/core/slice.nu`
 : i CO_LOOP 9  // condition statements, CO_LOOPCOND operand, body, CO_END
 : i CO_LOOPCOND 10
 : i CORE_OP_TRUE -2  // a loop condition that is a true literal (core_loop_cond)
+: i CORE_OP_K0 -16  // the index argument of an element read that a literal number n wrote: CORE_OP_K0 - n, printed `c<n>` (AGORA-1120)
+: i CORE_K_MAX 4194304  // …for n below this
 : i CO_FOREACH 11  // vid operand … CO_END
 : i CO_SCOPE 12  // … CO_END
 : i CO_DROP 13  // vid
@@ -5729,6 +5757,7 @@ unsafe @ nurl_cg_lbl i h s hint → s {
 
 @ gen_int_lit i lex → s {
     : i n ( nurl_lex_inum lex )
+    = g_core_int_lit n
     ( nurl_lex_advance lex )
     ( nurl_set_last_type `i64` )
     ( nurl_str_int n )
@@ -12007,11 +12036,15 @@ inline @ core_pop → i {
 }
 
 // A `c` operand that carries a value (`--emit-core=values`): the interned
-// text of its value, below -1000 so every reader of operands takes it for
-// `c` (an operand below 2 is a value with nothing to track).
-@ __core_kop i id → i { ^ - -1000 id }
+// text of its value, at or below KOP_BASE, so every reader of operands
+// takes it for `c` (an operand below 2 is a value with nothing to track).
+// It lies below every literal index (CORE_OP_K0 - n, n < CORE_K_MAX), and a
+// reader asks __core_is_kop before it asks for one.
+: i KOP_BASE -8388608
 
-@ __core_is_kop i op → b { ^ <= op -1000 }
+@ __core_kop i id → i { ^ - KOP_BASE id }
+
+@ __core_is_kop i op → b { ^ <= op KOP_BASE }
 
 // A text's bytes as hexadecimal digits, two a byte (a literal's contents
 // on one word of the IR).
@@ -12220,6 +12253,41 @@ inline @ core_pop → i {
     = g_core_callee_n + g_core_callee_n 1
 }
 
+// The library's element read whose second argument is the index, `vec_at`
+// (any instance): its result is inside that one element (AGORA-1120,
+// formal A2's `RhsT.atIdx`).
+@ __core_idx_callee s cn → b {
+    ? ( seq cn `vec_at` ) { ^ T } {}
+    ^ != 0 ( nurl_str_starts cn `vec_at__` )
+}
+
+// AGORA-1120: the library calls that lend a view of what they are handed as
+// A2's `RhsT.view` does - `string_data`, `string_bytes`, `slice_from_vec`:
+// such a view of a value lent out of one element is inside that element.
+@ __eng_ix_view_callee s cn → b {
+    ? | ( seq cn `string_data` ) ( seq cn `string_bytes` ) { ^ T } {}
+    ^ | ( seq cn `slice_from_vec` ) != 0 ( nurl_str_starts cn `slice_from_vec__` )
+}
+
+// Is `name` (interned) a function the standard library defines - one with
+// no body here (a runtime entry, a primitive) or one whose file is the
+// library's? Only those are the calls the three lists above name: a
+// program's own function may be named `vec_push__mine` (AGORA-1120;
+// CodeRabbit on github#2569).
+@ __eng_lib_callee i name → b {
+    : i f ( ef_find name )
+    ? < f 0 { ^ T } {}
+    ^ ( bck_trusted_file ( eng_str ( ef_at f EF_FILE ) ) )
+}
+
+// …and those that change what they are handed as A2's `Edit` does through
+// a borrow (`StmtT.editB`): a push, a set, a truncation.
+@ __eng_ix_edit_callee s cn → b {
+    ? | | | ( seq cn `string_push_str` ) ( seq cn `string_push` ) ( seq cn `string_clear` ) ( seq cn `string_truncate` ) { ^ T } {}
+    ? | | | != 0 ( nurl_str_starts cn `vec_push__` ) != 0 ( nurl_str_starts cn `vec_set__` ) != 0 ( nurl_str_starts cn `vec_truncate__` ) != 0 ( nurl_str_starts cn `vec_clear__` ) { ^ T } {}
+    ^ | | | ( seq cn `vec_push` ) ( seq cn `vec_set` ) ( seq cn `vec_truncate` ) ( seq cn `vec_clear` )
+}
+
 // A call through a closure value (`ind`): the value is the first operand.
 @ core_call i h0 s ret_ty b ind → v {
     : b slot != 0 g_core_slotget
@@ -12239,6 +12307,11 @@ inline @ core_pop → i {
     // a foreign function's call says its C symbol, ` :: ffi <symbol>`)
     : b vbind & != 0 g_core_vals ! ( seq ret_ty `void` )
     : b vffi & & & != 0 g_core_vals ! ind != 0 g_core_callee & != 0 g_root_syms != 0 ( nurl_sym_len2 g_root_syms ( __core_str g_core_callee ) `__ffi` )
+    // (the index of an element read, a literal number: the element it reads,
+    // `c<n>` - AGORA-1120)
+    ? & & & & ! ind != 0 g_core_callee == - g_core_os_n h0 2 == g_core_lit_slot + h0 1 == 0 ( __ct_get CT_OS + h0 1 ) {
+        ? ( __core_idx_callee ( __core_str g_core_callee ) ) { ( __ct_set CT_OS + h0 1 - CORE_OP_K0 g_core_lit_val ) } {}
+    } {}
     ? & & ! peek ! vbind ( core_ty_scalar ret_ty ) {
         ( core_w CO_EVAL )
         ? ind { ( core_w RV_CALLIND ) } { ( core_w RV_CALL ) ( core_w g_core_callee ) }
@@ -13930,6 +14003,22 @@ unsafe @ eng_keep_fn → v {
     ^ | ( et_is_view e ) & ! ( et_scalar e ) ! ( et_owning e )
 }
 
+// Does a value of type `t` hold a view at any depth of Vecs inside Vecs
+// (A2's `Ty.holdsView`; et_holds_views looks one level down)? AGORA-1120,
+// CodeRabbit on github#2569.
+@ et_holds_views_deep i t → b {
+    : ~ i u t
+    : ~ i k 0
+    ~ < k 16 {
+        ? ( et_holds_views u ) { ^ T } {}
+        : i e ( et_elem u )
+        ? | == e ET_NONE ! | == ( et_kind e ) EK_VEC == ( et_kind e ) EK_STRING { ^ F } {}
+        = u e
+        = k + k 1
+    }
+    ^ T
+}
+
 // ── Ownership engine: paths and places ───────────────────────────────
 // A place is a variable and a path of elements below it: a field's name,
 // `*` (an element, a boxed value, a handle's payload), `#Variant0` (a
@@ -14115,7 +14204,7 @@ unsafe @ eng_keep_fn → v {
     ( __ep_init )
     ? < g_fv_ty 0 {
         = g_fv_ty ( wv_new ) = g_fv_pidx ( wv_new ) = g_fp ( wv_new ) = g_fp_mode ( wv_new )
-        = g_el ( wv_new ) = g_el_ix ( im_new ) = g_el_key ( wv_new )
+        = g_el ( wv_new ) = g_el_ix ( im_new ) = g_el_key ( wv_new ) = g_el_idx ( wv_new ) = g_el_rely ( wv_new )
     } {}
     ( eng_open f )
     ( eng_sq_reset )
@@ -14142,6 +14231,9 @@ unsafe @ eng_keep_fn → v {
         = v + v 1
     }
     ( wv_trunc g_el 0 )
+    ( wv_trunc g_el_idx 0 )
+    ( wv_trunc g_el_rely 0 )
+    = g_f_ix 0 = g_eff_ix 0 = g_kill_ix 0
     ( wv_drop g_el_ix )
     = g_el_ix ( im_new )
     // (the records and their log are made anew for each function: the
@@ -14155,6 +14247,8 @@ unsafe @ eng_keep_fn → v {
     ( wv_fill g_el_first + * g_f_nv 2 2 0 )
     ( wv_trunc g_el_next 0 )
     ( wv_trunc g_el_shared 0 )
+    ? >= g_el_deep 0 { ( wv_drop g_el_deep ) } {}
+    = g_el_deep ( im_new ) = g_el_ndeep 0
     ? >= g_fc_tails 0 { ( wv_drop g_fc_tails ) } {}
     = g_fc_tails ( im_new )
     ? < g_fc_priv 0 { = g_fc_priv ( wv_new ) = g_fc_priv_src ( wv_new ) } {}
@@ -14192,16 +14286,24 @@ unsafe @ eng_keep_fn → v {
 // Is `l` a loan (and no marker of a closure's body)?
 @ el_is_loan i l → b { ^ != ( el_kind l ) LK_CLO }
 
+// The element a loan lies inside by a constant index (g_el_idx): 0 none.
+@ el_idx i l → i { ^ ( wv_at g_el_idx l ) }
+
+@ el_rely i l → b { ^ != 0 ( wv_at g_el_rely l ) }
+
 // The loan made under the key in g_el_key (the place and the kind added
 // to it here): its number, made if there is none.
 @ __el_keyed i place i kind → i {
     ( wv_push g_el_key place ) ( wv_push g_el_key kind )
+    ? != g_el_newidx 0 { ( wv_push g_el_key g_el_newidx ) } {}
     : i key ( sq_of_wv g_el_key 0 ( wv_len g_el_key ) )
     ( wv_trunc g_el_key 0 )
     : i have ( im_get g_el_ix key 0 )
     ? != have 0 { ^ - have 1 } {}
     : i l ( el_n )
     ( wv_push g_el place ) ( wv_push g_el kind ) ( wv_push g_el key )
+    ( wv_push g_el_idx g_el_newidx )
+    ( wv_push g_el_rely 0 )
     ( im_put g_el_ix key + l 1 )
     // (the loans on one variable are chained: an effect on it looks at
     // those, not at every loan of the function)
@@ -15120,6 +15222,10 @@ unsafe @ eng_byte s w i k → i {
 @ eng_op i irop → i {
     ? == irop 0 { ^ OP_CONST } {}
     ? == irop CORE_OP_TRUE { ^ OP_CONST } {}
+    // (a value, `--emit-core=values`: what it was before values had a range)
+    ? ( __core_is_kop irop ) { ^ OP_NONE } {}
+    // (a literal index: a number to every rule but the element reads')
+    ? <= irop CORE_OP_K0 { ^ + OP_K0 - irop CORE_OP_K0 } {}
     ? < irop 0 { ^ OP_NONE } {}
     ? == irop 1 { ( eng_unsup `operand nurlc did not name` ) ^ OP_UNSUP } {}
     // the place's elements, root first
@@ -15399,12 +15505,36 @@ unsafe @ eng_byte s w i k → i {
 // loan that ended and is made again at the same place in a later round
 // of a loop is live again: whatever still holds the old one is left
 // holding a dead stand-in.
-@ eng_loan i st i place i kind → i {
-    : i pl ? > ( ep_len ( pl_path place ) ) PATH_MAX ( pl_make ( pl_var place ) ( ep_take ( pl_path place ) PATH_MAX ) ) place
+@ eng_loan i st i place i kind → i { ^ ( eng_loan_x st place kind 0 T ) }
+
+// …that also keeps the deep tails `xdt`: what the cut of the place it was
+// made from left out, or what a callee's summary says of its lend. `exact`:
+// `place` is the place itself - not a path below one cut already, typed
+// wrong past that cut. A place cut here keeps what this cut leaves out, and
+// an anchor of its own unless `xdt` has one: a summary's, its lend's real
+// end, which the place, a summary's path cut at three steps, does not
+// reach (AGORA-1122). Loans on one cut place that keep different deep
+// tails are different loans.
+@ eng_loan_x i st i place i kind i xdt b exact → i {
+    : b cut > ( ep_len ( pl_path place ) ) PATH_MAX
+    : i pl ? cut ( pl_make ( pl_var place ) ( ep_take ( pl_path place ) PATH_MAX ) ) place
+    : ~ i dt xdt
+    ? & cut exact {
+        : b anch ( dt_has_anchor xdt )
+        // (the real end: the summary anchor's, where there is one)
+        : ~ i end ( eng_ty_of place )
+        : ~ i k 0
+        ~ < k ( sq_len xdt ) { ? ( dt_anchor ( sq_at xdt k ) ) { = end ( dt_end ( sq_at xdt k ) ) } {} = k + k 1 }
+        = dt ( sq_union dt ( cut_tails place PATH_MAX end ) )
+        ? ! anch { = dt ( sq_add dt ( dt_anchor_of end ) ) } {}
+    } {}
+    ? != dt 0 { ( wv_push g_el_key dt ) } {}
     : i l ( __el_keyed pl kind )
+    ( el_add_deep l dt )
     ? ! ( sq_has ( st_dead st ) l ) { ^ l } {}
     ( el_key2 TG_STALE l )
     : i stale ( __el_keyed pl kind )
+    ( el_add_deep stale ( el_deep l ) )
     // (the stand-in ended where the old one did)
     ( el_end_copy l stale )
     : ~ i v 0
@@ -15438,6 +15568,124 @@ unsafe @ eng_byte s w i k → i {
     ^ l
 }
 
+// AGORA-1120: a loan on `place` inside element `n` of the Vec or slice
+// whose element step is at position `pos` of the place's path (`ix`:
+// EIX_POS * (pos + 1) + n; 0 any element). An effect inside another
+// element by its index leaves it (eng_kills); one that may move the
+// elements between slots makes it a loan at any element (eng_ix_shift).
+// Formal A2's `Kind.innerAt n` and `Eff.dropInAt i`.
+@ eng_loan_ix i st i place i kind i ix → i {
+    : ~ i x ix
+    ? & != x 0 >= - / x EIX_POS 1 ( ep_len ( pl_path place ) ) { = x 0 } {}
+    ? & != x 0 >= - / x EIX_POS 1 PATH_MAX { = x 0 } {}
+    = g_el_newidx x
+    : i l ( eng_loan st place kind )
+    = g_el_newidx 0
+    ? != x 0 { = g_f_ix 1 } {}
+    ^ l
+}
+
+// The element index of the place `pa` a value names (one of its aliases),
+// read off the value's own loans on that place: 0 unless every one of them
+// has the same index.
+@ av_alias_ix i av i pa → i {
+    ? == 0 g_f_ix { ^ 0 } {}
+    : i ls ( av_loans av )
+    : ~ i ix -1
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? & ( el_is_loan l ) == ( el_place l ) pa {
+            : i li ( el_idx l )
+            ? | == li 0 & >= ix 0 != ix li { ^ 0 } {}
+            = ix li
+        } {}
+        = k + k 1
+    }
+    ^ ? < ix 0 0 ix
+}
+
+// Are an effect at `pp` inside element index `a` and a loan at `qp` inside
+// element index `b` in two different elements of one Vec or slice: the
+// same element step, the same path above it, two indices?
+@ ix_apart i a i pp i b i qp → b {
+    : i pos - / a EIX_POS 1
+    ? | != pos - / b EIX_POS 1 == % a EIX_POS % b EIX_POS { ^ F } {}
+    ? | <= ( ep_len pp ) pos <= ( ep_len qp ) pos { ^ F } {}
+    ^ == ( ep_take pp + pos 1 ) ( ep_take qp + pos 1 )
+}
+
+// AGORA-1120: effect `eff` on `path` of `vid` may move the elements of a
+// Vec or slice between slots - a push may be an insert's first step, a
+// permute swaps them: a loan inside one of them by its index (eng_loan_ix)
+// is from here a loan inside any element, the loan it was made as with
+// the index forgotten. (A2 ends such a borrow at a `realloc`,
+// `Eff.kills .realloc (.innerAt _)`; keeping it as `.inner` keeps what the
+// walk keeps.)
+@ eng_ix_shift i st i vid i path i eff i eix i line → v {
+    : ~ i dead ( st_dead st )
+    : ~ i x ( wv_at g_el_first + + vid g_f_nv 1 )
+    ~ != x 0 {
+        : i l - x 1
+        = x ( wv_at g_el_next l )
+        : i li ( el_idx l )
+        ? & != li 0 ! ( sq_has dead l ) {
+            : i pos - / li EIX_POS 1
+            : i q ( pl_path ( el_place l ) )
+            : i lim ? == eff EF_PERMUTE + pos 1 pos
+            ? & & <= ( ep_len path ) lim ( ep_prefix path q ) ! & != eix 0 ( ix_apart eix path li q ) {
+                ? ( el_rely l ) {
+                    // (a borrow already kept past a change inside another
+                    // element by its index: A2's `.innerAt n`, which this
+                    // ends - `Eff.kills .realloc (.innerAt _)`)
+                    = dead ( sq_add dead l )
+                    ( el_end_note l line eff ( pl_make vid path ) 0 )
+                } {
+                    // (…else a borrow A2 may type `.inner` from the start:
+                    // inside some element, which no `realloc` ends)
+                    ( el_key2 TG_IXSHIFT l )
+                    : i l2 ( __el_keyed ( el_place l ) ( el_kind l ) )
+                    ( el_add_deep l2 ( el_deep l ) )
+                    ( eng_loan_swap st l l2 )
+                }
+            } {}
+        } {}
+    }
+    ( wv_put st ST_DEAD dead )
+}
+
+// Every value of `st` that is loan `l` or holds it is or holds `l2` instead.
+@ eng_loan_swap i st i l i l2 → v {
+    : ~ i v 0
+    ~ < v g_f_nv {
+        : i av ( st_av st v )
+        ? != av 0 {
+            : b in_loans ( sq_has ( av_loans av ) l )
+            : b in_held ( sq_has ( held_loans ( av_held av ) ) l )
+            ? | in_loans in_held {
+                : i loans ? in_loans ( sq_add ( sq_del ( av_loans av ) l ) l2 ) ( av_loans av )
+                : ~ i held ( av_held av )
+                ? in_held {
+                    : i tmp ( wv_new )
+                    : i n ( sq_len held )
+                    : ~ i k 0
+                    ~ < k n {
+                        : i he ( sq_at held k )
+                        ( wv_push tmp ? == ( he_loan he ) l ( he_make ( he_path he ) l2 ) he )
+                        = k + k 1
+                    }
+                    = held ( sq_set_of_wv tmp )
+                    ( wv_drop tmp )
+                } {}
+                ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) )
+            } {}
+        } {}
+        = v + v 1
+    }
+    ? ( sq_has g_fc_cap_loans l ) { = g_fc_cap_loans ( sq_add g_fc_cap_loans l2 ) } {}
+    ? ( sq_has g_fc_walking l ) { = g_fc_walking ( sq_add g_fc_walking l2 ) } {}
+}
+
 // ── Ownership engine: what an effect ends ────────────────────────────
 // The shared handles `place` reaches through: a sequence of (handle
 // type, the path below its payload).
@@ -15465,6 +15713,275 @@ unsafe @ eng_byte s w i k → i {
     ( wv_drop tmp )
     ? < g_capty_f 0 { ( im_put g_fc_tails place out ) } {}
     ^ out
+}
+
+// A loan on `place` (eng_loan) that also keeps the deep tails `dt`: what
+// the cut of the place it was made from left out.
+@ eng_loan_dt i st i place i kind i dt b exact → i { ^ ( eng_loan_x st place kind dt exact ) }
+
+// A loan on the place `path` below `pa`, an alias of the value `av`
+// (eng_loan): with what the cut of that alias left out, `path` below it.
+@ eng_loan_al i st i av i pa i path i kind → i {
+    : i adt ( deep_ext ( av_deep_at av pa ) path )
+    ^ ( eng_loan_x st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) path ) ) kind adt ! ( dt_has_anchor adt ) )
+}
+
+// What summary `sm` says a loan it keeps on (parameter `k`, `path`) may be
+// on below the cut: deep tails (SM_DEEP, AGORA-1122).
+@ sm_deep_at i sm i k i path → i {
+    : ~ i out 0
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_DEEP ) {
+        : i t ( sm_at sm SM_DEEP e )
+        ? & == ( tp_at t 3 0 ) k == ( tp_at t 3 1 ) path { = out ( sq_add out ( tp_at t 3 2 ) ) } {}
+        = e + e 1
+    }
+    ^ out
+}
+
+// eng_loan_al for a loan a call's summary `sm` keeps on its parameter `k`
+// at `path`: with what that summary's cut left out too.
+@ eng_loan_sm i st i av i pa i path i kind i sm i k → i {
+    // (exact unless the alias was cut: a summary's anchor says only where
+    // the lend really ends)
+    : i adt ( deep_ext ( av_deep_at av pa ) path )
+    : i xdt ( sq_union adt ( sm_deep_at sm k path ) )
+    ^ ( eng_loan_x st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) path ) ) kind xdt ! ( dt_has_anchor adt ) )
+}
+
+// eng_loan_sm, the loan inside one element by its index `ix` (eng_loan_ix,
+// AGORA-1120).
+@ eng_loan_sm_ix i st i av i pa i path i kind i sm i k i ix → i {
+    ? == ix 0 { ^ ( eng_loan_sm st av pa path kind sm k ) } {}
+    : i plen + ( ep_len ( pl_path pa ) ) ( ep_len path )
+    : ~ i x ix
+    ? | >= - / x EIX_POS 1 plen >= - / x EIX_POS 1 PATH_MAX { = x 0 } {}
+    = g_el_newidx x
+    : i l ( eng_loan_sm st av pa path kind sm k )
+    = g_el_newidx 0
+    ? != x 0 { = g_f_ix 1 } {}
+    ^ l
+}
+
+// ── Ownership engine: what a cut place leaves out ────────────────────
+// A place is followed PATH_MAX elements deep, a summary's three: a loan
+// on a place deeper than that is on the place cut there, which stands for
+// everything below it. What it views or holds is still somewhere below;
+// but if that is inside the payload of a shared handle (an Rc, an Arc),
+// or below a `% Frozen` handle's `*`, the cut place says nothing of it:
+// shared_tails finds no payload in a path that stops above it. A change
+// through the loan would be no change to that payload, nor would a change
+// to the payload through another handle end the loan (AGORA-1122).
+//
+// So a loan whose place was cut keeps what the cut left out: each payload
+// the full path goes into below the cut, as (the handle type, the path
+// below its `*`, no deeper than PATH_MAX). The set is the loan's deep
+// tails; a change made through the loan is made in those payloads too, and
+// a change in one of them ends the loan, as for a loan on a place inside
+// the payload (shared_tails). The handle type reaches every payload of the
+// type, as a shared payload is one place per type here already.
+
+// A deep tail is (the handle type, the path below its `*` - or, for a
+// `% Frozen` value, below the value itself - kept PATH_MAX deep, whether a
+// value around the place orders every change made through a borrow of it
+// (ETF_ORDERS, between the payload and the place: eng_change_ordered), and
+// the type at the place itself, ET_NONE if not known). A path further
+// below the place is typed from the place's own type: the path kept may
+// be cut, and so typed it would say nothing.
+@ dt_ty i d → i { ^ ( tp_at d 4 0 ) }
+
+@ dt_below i d → i { ^ ( tp_at d 4 1 ) }
+
+@ dt_ord i d → b { ^ != 0 & ( tp_at d 4 2 ) 1 }
+
+// An anchor is no payload: only the type at the loan's real place, kept
+// where the place was cut - a path further below the cut place is typed
+// from it, so the payloads it goes into are found (deep_ext).
+@ dt_anchor i d → b { ^ != 0 & ( tp_at d 4 2 ) 2 }
+
+@ dt_anchor_of i end → i { ^ ( tp4 0 0 2 + ( dt_tyk end ) 1 ) }
+
+// Does `dt` hold an anchor (the place it is about was cut: not exact)?
+@ dt_has_anchor i dt → b {
+    : ~ i k 0
+    ~ < k ( sq_len dt ) { ? ( dt_anchor ( sq_at dt k ) ) { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// …a payload?
+@ dt_has_pay i dt → b {
+    : ~ i k 0
+    ~ < k ( sq_len dt ) { ? ! ( dt_anchor ( sq_at dt k ) ) { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// (kept + 1: ET_NONE is -1, and a tuple's members are not)
+@ dt_end i d → i { ^ - ( tp_at d 4 3 ) 1 }
+
+// A type as a deep tail keeps it: any type not known is ET_NONE.
+@ dt_tyk i t → i { ? < t 0 { ^ ET_NONE } {} ^ t }
+
+// Is there a `*` among elements [a, b) of `p`?
+@ ep_star_in i p i a i b → b {
+    : ~ i q p
+    ~ > ( ep_len q ) a {
+        ? & <= ( ep_len q ) b == ( ep_last q ) EE_STAR { ^ T } {}
+        = q ( ep_parent q )
+    }
+    ^ F
+}
+
+// Does a value at element `from` of `path` (into a value of type `rt`) or
+// below it, above the path's end, order every change made through a
+// borrow of it?
+@ ord_in i rt i path i from → b {
+    : ~ i j from
+    ~ < j ( ep_len path ) {
+        : i ty ( eng_ty_at rt ( ep_take path j ) )
+        ? & != ty ET_NONE ( et_flag ty ETF_ORDERS ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// The deep tails of `path`, into a value of type `rt`, below its first `n`
+// elements: each shared handle whose `*` is element `n` or deeper, and each
+// `% Frozen` value whose lend - a `*` below it - is past element `n` with
+// none between the value and the cut (the cut place keeps such a value but
+// not its lend). `end`: the type at the path's end, ET_NONE if not known.
+@ cut_tails_t i rt i path i n i end → i {
+    : i len ( ep_len path )
+    ? | <= len n == rt ET_NONE { ^ 0 } {}
+    // (what the cut leaves out is past a `*` there: none, nothing to type)
+    ? ! ( ep_star_in path n len ) { ^ 0 } {}
+    : ~ i out 0
+    : ~ i ty rt
+    : ~ i k 0
+    ~ & < k len != ty ET_NONE {
+        ? == ( et_kind ty ) EK_NAMED {
+            ? & & >= k n == ( ep_at path k ) EE_STAR ( et_flag ty ETF_SHARED ) {
+                : i ordw ? ( ord_in rt path + k 1 ) 1 0
+                : i nb ( ep_take ( ep_drop path + k 1 ) PATH_MAX )
+                = out ( sq_add out ( tp4 ty nb ordw + ( dt_tyk end ) 1 ) )
+            } {}
+            : i from ? > k n k n
+            ? & & ( et_flag ty ETF_FROZEN ) ! ( et_flag ty ETF_SHARED ) & ! ( ep_star_in path k n ) ( ep_star_in path from len ) {
+                : i ordw ? ( ord_in rt path k ) 1 0
+                : i nb ( ep_take ( ep_drop path k ) PATH_MAX )
+                = out ( sq_add out ( tp4 ty nb ordw + ( dt_tyk end ) 1 ) )
+            } {}
+        } {}
+        = ty ( eng_ty_at rt ( ep_take path + k 1 ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+// …of a place, below its first `n` elements, `end` the type at its real
+// end (ET_NONE if not known).
+@ cut_tails i place i n i end → i {
+    : i path ( pl_path place )
+    ? <= ( ep_len path ) n { ^ 0 } {}
+    ^ ( cut_tails_t ( fv_ty ( pl_var place ) ) path n end )
+}
+
+// Deep tails `dt` with `rest` below each: where a part of the place a loan
+// is on, `rest` below it, sits in those payloads - and the payloads `rest`
+// itself goes into, typed from the place's own type.
+@ deep_ext i dt i rest → i {
+    ? | == dt 0 == rest 0 { ^ dt } {}
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len dt ) {
+        : i d ( sq_at dt k )
+        : i end ( dt_end d )
+        : b known >= end 0
+        // (around the new place: what was around the old one, the old one
+        // itself, and what `rest` goes through above its end)
+        : b ord | | ( dt_ord d ) & known ( et_flag end ETF_ORDERS ) & known ( ord_in end rest 1 )
+        : i nend ? known ( dt_tyk ( eng_ty_at end rest ) ) ET_NONE
+        ? ( dt_anchor d ) { = out ( sq_add out ( dt_anchor_of nend ) ) } {
+            : i ordw ? ord 1 0
+            : i nb ( ep_take ( ep_cat ( dt_below d ) rest ) PATH_MAX )
+            = out ( sq_add out ( tp4 ( dt_ty d ) nb ordw + nend 1 ) )
+        }
+        ? known { = out ( sq_union out ( cut_tails_t end rest 0 ( eng_ty_at end rest ) ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+@ el_deep i l → i {
+    ? == g_el_ndeep 0 { ^ 0 } {}
+    ^ ( im_get g_el_deep l 0 )
+}
+
+// Loan `l` keeps the deep tails `dt` too: a loan on a payload of a shared
+// handle type is one the payload's changes end (g_el_shared).
+@ el_add_deep i l i dt → v {
+    ? | == dt 0 ! ( el_is_loan l ) { ^ } {}
+    : i have ( el_deep l )
+    : i nw ( sq_union have dt )
+    ? == nw have { ^ } {}
+    ( im_put g_el_deep l nw )
+    ? == have 0 { = g_el_ndeep + g_el_ndeep 1 } {}
+    ? & ! ( dt_has_pay have ) ( dt_has_pay dt ) {
+        ? == 0 ( sq_len ( shared_tails ( el_place l ) ) ) { ( wv_push g_el_shared l ) } {}
+    } {}
+}
+
+// The deep tails of the loans of `av` on `place`: what the cut of an alias
+// left out (its loan is made on the same place).
+@ av_deep_at i av i place → i {
+    ? == g_el_ndeep 0 { ^ 0 } {}
+    : ~ i out 0
+    // (an alias is a place as written, its loan the place cut: eng_loan)
+    : i pc ? > ( ep_len ( pl_path place ) ) PATH_MAX ( pl_make ( pl_var place ) ( ep_take ( pl_path place ) PATH_MAX ) ) place
+    : i ls ( av_loans av )
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? == ( el_place l ) pc { = out ( sq_union out ( el_deep l ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// The type at the end of a deep tail's place (KP_ANY if not known: it may
+// be any).
+@ deep_ty i d → i {
+    : i e ( dt_end d )
+    // (…nor where the path kept is cut: the end is below it)
+    ? | == e ET_NONE >= ( ep_len ( dt_below d ) ) PATH_MAX { ^ KP_ANY } {}
+    ^ e
+}
+
+// A change `eff` made through a place whose cut left out the deep tails
+// `dt` (`rest` below the place): made in each of those payloads too - an
+// effect inside every payload of that handle type (region_effect), and,
+// inside an Arc's payload or below a `% Frozen` handle, one that is
+// refused unless a value around it orders it, as eng_effect refuses one
+// at a place inside it. `place` names it in the message.
+@ eng_effect_deep i st i dt i rest i eff i line i place → v {
+    ? | == dt 0 == eff EF_END { ^ } {}
+    : i all ( deep_ext dt rest )
+    : ~ i k 0
+    ~ < k ( sq_len all ) {
+        : i d ( sq_at all k )
+        : i ty ( dt_ty d )
+        : i below ( dt_below d )
+        ? ( dt_anchor d ) {} { ? ( et_flag ty ETF_SHARED ) {
+                ( region_effect st ty below eff 0 )
+                ? & ( et_flag ty ETF_ARC ) ! ( dt_ord d ) {
+                    ( eng_err_named line EG_ARC ( nurl_str_cat3 `what an Arc shares, below ` ( eng_pname place ) `, is changed here` ) ( eng_pname place ) `` )
+                } {}
+            } {
+                ? & != 0 g_frozen_impls ! ( dt_ord d ) {
+                    ( eng_err_named line EG_FROZEN ( nurl_str_cat3 `what a '% Frozen' handle lends, below ` ( eng_pname place ) `, is changed here` ) ( eng_pname place ) `` )
+                } {}
+            } }
+        = k + k 1
+    }
 }
 
 // ── Ownership engine: payloads no other handle reaches ───────────────
@@ -15737,11 +16254,14 @@ unsafe @ eng_byte s w i k → i {
 // Is the change at `path` of `vid`, `below` steps under a shared payload,
 // made inside a value that orders every change made through a borrow of it
 // (ETF_ORDERS): the payload itself or a part of it around the changed place?
-@ eng_change_ordered i vid i path i below → b {
+@ eng_change_ordered i vid i path i below → b { ^ ( eng_change_ordered_t ( fv_ty vid ) path below ) }
+
+// …of a path into a value of type `rt`.
+@ eng_change_ordered_t i rt i path i below → b {
     : i n ( ep_len path )
     : ~ i j - n below
     ~ < j n {
-        : i ty ( eng_ty_at ( fv_ty vid ) ( ep_take path j ) )
+        : i ty ( eng_ty_at rt ( ep_take path j ) )
         ? ( et_flag ty ETF_ORDERS ) { ^ T } {}
         = j + j 1
     }
@@ -15794,7 +16314,11 @@ unsafe @ eng_byte s w i k → i {
     ^ & != ty ET_NONE == ( et_kind ty ) EK_SCALAR
 }
 
-@ kills_paths i eff i pp i q i qp i k b pscalar → b {
+// The type at the loan's place for kills_paths: `qty`, or the type of
+// place `q` where it is KP_OF (asked only when a rule needs it).
+@ kp_ty i q i qty → i { ? == qty KP_OF { ^ ( eng_ty_of q ) } {} ? == qty KP_ANY { ^ ET_NONE } {} ^ qty }
+
+@ kills_paths i eff i pp i q i qty i qp i k b pscalar → b {
     ? | | | | == k LK_SHARE == k LK_HELD == k LK_HELDIN == k LK_STALE == eff EF_PERMUTE { ^ F } {}
     // (a value that owns nothing - numbers, and views of what others own -
     // releases nothing when it is given a new value: what was lent through
@@ -15813,7 +16337,7 @@ unsafe @ eng_byte s w i k → i {
     } {}
     ? == pp qp {
         ? | == eff EF_REPLACE == k LK_VIEW { ^ T } {}
-        ^ ( et_holds_views ( eng_ty_of q ) )
+        ^ ( et_holds_views ( kp_ty q qty ) )
     } {}
     ? ( ep_prefix pp qp ) {
         // the effect is on an ancestor of the loan's place
@@ -15831,14 +16355,14 @@ unsafe @ eng_byte s w i k → i {
     } {}
     ? ( ep_prefix qp pp ) {
         // the effect is inside the loan's place
-        ? & == k LK_HANDLE ( et_holds_views ( eng_ty_of q ) ) { ^ T } {}
+        ? & == k LK_HANDLE ( et_holds_views ( kp_ty q qty ) ) { ^ T } {}
         // (a view of a struct, an option or a result is a view of
         // something inside it - a summary's place cut short, `o.#T0.inner.#T0`
         // for `o.#T0.inner.#T0.name`: a buffer that moves or goes in there
         // may be the one it views, agora #411)
         ? & == k LK_VIEW | | == eff EF_REALLOC == eff EF_REPLACE == eff EF_DROP {
-            : i qt ( eng_ty_of q )
-            ? & != qt ET_NONE | | == ( et_kind qt ) EK_NAMED == ( et_kind qt ) EK_OPT == ( et_kind qt ) EK_RES { ^ T } {}
+            : i qt ( kp_ty q qty )
+            ? | == qty KP_ANY & != qt ET_NONE | | == ( et_kind qt ) EK_NAMED == ( et_kind qt ) EK_OPT == ( et_kind qt ) EK_RES { ^ T } {}
         } {}
         ? & == k LK_HANDLE == eff EF_REPLACE {
             : ~ i r pp
@@ -15858,8 +16382,14 @@ unsafe @ eng_byte s w i k → i {
     ? ! ( el_is_loan l ) { ^ F } {}
     : i q ( el_place l )
     : i k ( el_kind l )
+    // (AGORA-1120: an effect inside one element of a Vec or slice by its
+    // index ends nothing inside another element by its index: A2's
+    // `Eff.kills (.dropInAt i) false (.innerAt j)`, i ≠ j)
+    ? & & != g_kill_ix 0 != 0 ( el_idx l ) == ( pl_var q ) ( pl_var p ) {
+        ? ( ix_apart g_kill_ix ( pl_path p ) ( el_idx l ) ( pl_path q ) ) { = g_kill_spared 1 ^ F } {}
+    } {}
     : b pscalar & | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE ( eng_owns_nothing p )
-    ? & == ( pl_var q ) ( pl_var p ) ( kills_paths eff ( pl_path p ) q ( pl_path q ) k pscalar ) { ^ T } {}
+    ? & == ( pl_var q ) ( pl_var p ) ( kills_paths eff ( pl_path p ) q KP_OF ( pl_path q ) k pscalar ) { ^ T } {}
     ? & & & == eff EF_TAKE ( sq_has g_fc_cap_loans l ) == ( pl_var q ) ( pl_var p ) & ( ep_prefix ( pl_path q ) ( pl_path p ) ) != k LK_REF {
         // (a closure that captured the value around the part taken may
         // read that part when it runs)
@@ -15879,10 +16409,22 @@ unsafe @ eng_byte s w i k → i {
     ~ < a ( sq_len qs ) {
         : ~ i b b0
         ~ < b ( sq_len ps ) {
-            ? & == ( sq_at qs a ) ( sq_at ps b ) ( kills_paths eff ( sq_at ps + b 1 ) q ( sq_at qs + a 1 ) k pscalar ) { ^ T } {}
+            ? & == ( sq_at qs a ) ( sq_at ps b ) ( kills_paths eff ( sq_at ps + b 1 ) q KP_OF ( sq_at qs + a 1 ) k pscalar ) { ^ T } {}
             = b + b 2
         }
         = a + a 2
+    }
+    // (…and the payloads below the loan's place its cut left out, AGORA-1122)
+    : i dq ( el_deep l )
+    = a 0
+    ~ < a ( sq_len dq ) {
+        : i d ( sq_at dq a )
+        : ~ i b b0
+        ~ < b ( sq_len ps ) {
+            ? & & ! ( dt_anchor d ) == ( dt_ty d ) ( sq_at ps b ) ( kills_paths eff ( sq_at ps + b 1 ) q ( deep_ty d ) ( dt_below d ) k pscalar ) { ^ T } {}
+            = b + b 2
+        }
+        = a + a 1
     }
     ^ F
 }
@@ -15948,8 +16490,16 @@ unsafe @ eng_byte s w i k → i {
             : ~ i a 0
             : ~ b hit F
             ~ & ! hit < a ( sq_len qs ) {
-                ? & == ( sq_at qs a ) ty ( kills_paths eff tail q ( sq_at qs + a 1 ) ( el_kind l ) F ) { = hit T } {}
+                ? & == ( sq_at qs a ) ty ( kills_paths eff tail q KP_OF ( sq_at qs + a 1 ) ( el_kind l ) F ) { = hit T } {}
                 = a + a 2
+            }
+            // (…and the payloads its cut left out, AGORA-1122)
+            : i dq ( el_deep l )
+            = a 0
+            ~ & ! hit < a ( sq_len dq ) {
+                : i d ( sq_at dq a )
+                ? & & ! ( dt_anchor d ) == ( dt_ty d ) ty ( kills_paths eff tail q ( deep_ty d ) ( dt_below d ) ( el_kind l ) F ) { = hit T } {}
+                = a + a 1
             }
             ? hit { = dead ( sq_add dead l ) ( el_end_note l g_fc_line eff 0 EN_SHARED ) } {}
         } {}
@@ -16114,6 +16664,9 @@ unsafe @ eng_byte s w i k → i {
                 ? & >= qv 0 != 0 ( st_av st qv ) {
                     ( eng_effect st ( pl_make qv ( ep_take ( ep_cat ( pl_path q ) ( ep_drop path ( ep_len hp ) ) ) PATH_MAX ) ) eff line + depth 1 )
                 } {}
+                // (…and in the payloads below the view's place its cut left
+                // out, AGORA-1122)
+                ? != 0 g_el_ndeep { ( eng_effect_deep st ( el_deep l ) ( ep_drop path ( ep_len hp ) ) eff line q ) } {}
             } {}
         } {}
         = k + k 1
@@ -16177,6 +16730,10 @@ unsafe @ eng_byte s w i k → i {
 }
 
 @ eng_effect i st i place i eff i line i depth → v {
+    // (the element index of the place, where it was reached through a lend
+    // of one element by its index - AGORA-1120)
+    : i eix g_eff_ix
+    = g_eff_ix 0
     ? == depth 0 { = g_ek_top place } {}
     : i vid ( pl_var place )
     : i path ( pl_path place )
@@ -16207,7 +16764,11 @@ unsafe @ eng_byte s w i k → i {
             ? | all ( eng_alias_is_value vid a ) {
                 : i aty ( eng_ty_of a )
                 : i ap ? & & != apath path != aty ET_NONE != ( et_kind aty ) EK_OPT apath path
+                = g_eff_ix ? != 0 g_eff_edit ( av_alias_ix av a ) 0
                 ( eng_effect st ( pl_make ( pl_var a ) ( ep_cat ( pl_path a ) ap ) ) eff line + depth 1 )
+                // (…and in the payloads below the alias its cut left out,
+                // AGORA-1122)
+                ? != 0 g_el_ndeep { ( eng_effect_deep st ( av_deep_at av a ) ap eff line a ) } {}
             } {}
             = k + k 1
         }
@@ -16230,6 +16791,7 @@ unsafe @ eng_byte s w i k → i {
             : i a ( sq_at al k )
             ? & != ( pl_var a ) vid | all ( eng_alias_is_value vid a ) {
                 ( eng_effect st ( pl_make ( pl_var a ) ( ep_cat ( pl_path a ) path ) ) eff line + depth 1 )
+                ? != 0 g_el_ndeep { ( eng_effect_deep st ( av_deep_at av a ) path eff line a ) } {}
             } {}
             = k + k 1
         }
@@ -16272,6 +16834,7 @@ unsafe @ eng_byte s w i k → i {
                     : i qv ( pl_var q )
                     ? & & >= qv 0 != qv vid != 0 ( st_av st qv ) {
                         ( eng_effect st ( pl_make qv ( ep_take ( ep_cat ( pl_path q ) ( ep_drop path ( ep_len hp ) ) ) PATH_MAX ) ) eff line + depth 1 )
+                        ? != 0 g_el_ndeep { ( eng_effect_deep st ( el_deep l ) ( ep_drop path ( ep_len hp ) ) eff line q ) } {}
                     } {}
                 } {}
             } {}
@@ -16342,11 +16905,40 @@ unsafe @ eng_byte s w i k → i {
     } {
         // the loans on this variable, and - if the place is inside a
         // shared payload - the ones on any payload of that handle type
+        = g_kill_ix eix
+        : ~ i spared 0
         : ~ i x ( wv_at g_el_first + + vid g_f_nv 1 )
-        ~ != x 0 {
-            : i l - x 1
-            ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {}
-            = x ( wv_at g_el_next l )
+        ? == eix 0 {
+            ~ != x 0 {
+                : i l - x 1
+                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {}
+                = x ( wv_at g_el_next l )
+            }
+        } {
+            ~ != x 0 {
+                : i l - x 1
+                = g_kill_spared 0
+                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {
+                    ? & != 0 g_kill_spared ! ( el_rely l ) { = spared ( sq_add spared l ) } {}
+                }
+                = x ( wv_at g_el_next l )
+            }
+            = g_kill_spared 0
+        }
+        // (a loan an effect inside another element left by its index is a
+        // borrow A2 types `.innerAt n`: one a later `realloc` ends,
+        // eng_ix_shift)
+        : ~ i r 0
+        ~ < r ( sq_len spared ) {
+            : i l ( sq_at spared r )
+            ( el_key2 TG_IXRELY l )
+            = g_el_newidx ( el_idx l )
+            : i l2 ( __el_keyed ( el_place l ) ( el_kind l ) )
+            = g_el_newidx 0
+            ( el_add_deep l2 ( el_deep l ) )
+            ( wv_put g_el_rely l2 1 )
+            ( eng_loan_swap st l l2 )
+            = r + r 1
         }
         ? != 0 ( sq_len ( shared_tails place ) ) {
             : i n ( wv_len g_el_shared )
@@ -16357,8 +16949,12 @@ unsafe @ eng_byte s w i k → i {
                 = y + y 1
             }
         } {}
+        = g_kill_ix 0
     }
     ( wv_put st ST_DEAD dead )
+    // (elements that may change slots: a loan inside one by its index is
+    // one inside any from here - AGORA-1120)
+    ? & != 0 g_f_ix | == eff EF_REALLOC == eff EF_PERMUTE { ( eng_ix_shift st vid path eff eix line ) } {}
     // what the place held is gone with what the effect released
     : i av2 ( st_av st vid )
     : i held ( av_held av2 )
@@ -16613,7 +17209,7 @@ unsafe @ eng_byte s w i k → i {
             : i a2 ( pl_make ( pl_var a ) ( ep_cat ( pl_path a ) path ) )
             = alias ( sq_add alias a2 )
             ( el_key2 ktag ka )
-            = loans ( sq_add loans ( eng_loan st a2 LK_HANDLE ) )
+            = loans ( sq_add loans ( eng_loan_al st av a path LK_HANDLE ) )
             // (…and what that part of the value it is a second name of
             // holds - a view pushed in through another name of it: read,
             // what the view points into must still be there, MEMORY.md
@@ -16932,6 +17528,7 @@ unsafe @ eng_byte s w i k → i {
         ? ( sq_has own l ) {
             ( el_key4 TG_RR l dest base )
             : i nl ( __el_keyed ( pl_make dest ( ep_cat base ( pl_path ( el_place l ) ) ) ) ( el_kind l ) )
+            ( el_add_deep nl ( el_deep l ) )
             ( wv_push tmp ( he_make ( he_path he ) nl ) )
         } { ( wv_push tmp he ) }
         = k + k 1
@@ -16958,6 +17555,7 @@ unsafe @ eng_byte s w i k → i {
             ? & & == ( pl_var pl ) tmp != pp 0 == ( ep_at pp 0 ) tag {
                 ( el_key3 TG_RB l dest )
                 : i nl ( __el_keyed ( pl_make dest ( ep_take ( ep_drop pp 1 ) PATH_MAX ) ) ( el_kind l ) )
+                ( el_add_deep nl ( el_deep l ) )
                 ( wv_push tmp_w ( he_make ( he_path he ) nl ) )
                 = done T
             } {}
@@ -17033,7 +17631,9 @@ unsafe @ eng_byte s w i k → i {
             // (only one some value still is or holds)
             ( wv_push from l )
             ( el_key3 TG_RH l went )
-            ( wv_push to ( __el_keyed went LK_VIEW ) )
+            : i nl ( __el_keyed went LK_VIEW )
+            ( el_add_deep nl ( el_deep l ) )
+            ( wv_push to nl )
         } {}
         = l + l 1
     }
@@ -17097,7 +17697,9 @@ unsafe @ eng_byte s w i k → i {
         ? & ( el_is_loan l ) == ( pl_var ( el_place l ) ) src {
             ( wv_push from l )
             ( el_key3 TG_RH l dest )
-            ( wv_push to ( __el_keyed ( pl_make dest ( pl_path ( el_place l ) ) ) ( el_kind l ) ) )
+            : i nl ( __el_keyed ( pl_make dest ( pl_path ( el_place l ) ) ) ( el_kind l ) )
+            ( el_add_deep nl ( el_deep l ) )
+            ( wv_push to nl )
         } {}
         = k + k 1
     }
@@ -17224,7 +17826,9 @@ unsafe @ eng_byte s w i k → i {
                     : i l ( he_loan ( sq_at held0 j ) )
                     ? & & & ( el_is_loan l ) ! ( sq_has gone l ) == ( pl_var ( el_place l ) ) b == 0 ( im_get moved l 0 ) {
                         ( el_key4 TG_RR l vid ( ep_child 0 fname ) )
-                        : i nl ( __el_keyed ( pl_make vid ( ep_take ( ep_cat ( ep_child 0 fname ) ( pl_path ( el_place l ) ) ) PATH_MAX ) ) ( el_kind l ) )
+                        : i nfull ( pl_make vid ( ep_cat ( ep_child 0 fname ) ( pl_path ( el_place l ) ) ) )
+                        : i nl ( __el_keyed ( pl_make vid ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
+                        ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
                         ( im_put moved l + nl 1 )
                     } {}
                     = j + j 1
@@ -19237,7 +19841,16 @@ unsafe @ eng_byte s w i k → i {
 // (g_fc_unw per function: 0 not asked yet, 1 may not, 2 may, 3 being asked.)
 @ __eng_unw i name i depth → i {
     : i f ( ef_find name )
-    ? < f 0 { ^ ? ( rt_starts_panic ( eng_str name ) ) 1 0 } {}
+    ? < f 0 {
+        // (a function with no body here - the runtime's, a foreign one -
+        // by its name, the answer kept: asked at every call it is named at)
+        ? < g_unw_rt 0 { = g_unw_rt ( im_new ) } {}
+        : i have ( im_get g_unw_rt name 0 )
+        ? != have 0 { ^ - have 1 } {}
+        : i a ? ( rt_starts_panic ( eng_str name ) ) 1 0
+        ( im_put g_unw_rt name + a 1 )
+        ^ a
+    } {}
     : i m ( wv_at g_fc_unw f )
     ? == m 1 { ^ 0 } {}
     ? == m 2 { ^ 1 } {}
@@ -19361,6 +19974,18 @@ unsafe @ eng_byte s w i k → i {
         = k + k 1
     }
     : i out ( eng_apply_call_do st name sm ops site line dest )
+    // (…and what the callee may have stored into them before it unwound:
+    // its summary's stores, applied - AGORA-1121)
+    ? & ! ( st_bottom st ) ( unw_any_holder ) {
+        ( eng_unw_note_at st name )
+        // (…and a view the call itself ended, before it may have unwound)
+        : ~ i hp 0
+        ~ < hp ( fp_n ) {
+            : i hv ( fp_vid hp )
+            ? | == ( fp_mode hp ) PM_INOUT & == ( fp_mode hp ) PM_CAP ( fv_byref hv ) { ( eng_unw_ended st hv name sm ops n line ) } {}
+            = hp + hp 1
+        }
+    } {}
     = k 0
     ~ < k ( wv_len takes ) {
         : i vid ( wv_at takes k )
@@ -19385,6 +20010,7 @@ unsafe @ eng_byte s w i k → i {
 // caller reads it after the unwind.
 @ eng_unwind_point i st i name i sm i ops i line → v {
     : i n ? < ops 0 0 ( wv_len ops )
+    ? ( unw_any_holder ) { ( eng_unw_note_at st name ) } {}
     // (`name` -1: a call through a closure value, whose body is not known
     // here - it may unwind)
     : i callee ? < name 0 -1 ( ef_find name )
@@ -19426,7 +20052,6 @@ unsafe @ eng_byte s w i k → i {
                     : i held ( av_held av )
                     : i dead ( st_dead st )
                     : ~ b views F
-                    : ~ b selfv F
                     : ~ i k 0
                     ~ & ! views < k ( sq_len held ) {
                         : i l ( he_loan ( sq_at held k ) )
@@ -19435,11 +20060,10 @@ unsafe @ eng_byte s w i k → i {
                         // caller's, or the closure maker's: there after
                         // the unwind)
                         ? & & & & & != kind LK_CLO ! ( sq_has dead l ) != kind LK_SHARE != kind LK_HELD != kind LK_HELDIN & != kind LK_STALE != ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM { = views T } {}
-                        // (…save one of its own parts: unwound there, the
-                        // `recover` caller gets it back viewing itself - a
-                        // change to the part it views then ends the view it
-                        // still holds, and nothing it is handed back says so)
-                        ? & & & ! views ! ( sq_has dead l ) | == kind LK_VIEW == kind LK_HANDLE == ( pl_var ( el_place l ) ) vid { = views T = selfv T } {}
+                        // (…and so is one of its own parts: unwound there, the
+                        // `recover` caller gets it back viewing itself, which
+                        // the summary's stores tell it as after a normal exit -
+                        // eng_unw_note, AGORA-1121)
                         = k + k 1
                     }
                     ? & views ! | | < name 0 ( ef_reported callee ) ( unw_mayp name ) { = views F } {}
@@ -19451,14 +20075,17 @@ unsafe @ eng_byte s w i k → i {
                             = k + k 1
                         }
                         ? ! credited {
-                            ? selfv {
-                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a part of itself while ` ( unw_fname name ) ) ` runs, which may unwind` ) ( eng_vname vid ) ( unw_fname name ) )
-                            } {
-                                ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a value of this frame while ` ( unw_fname name ) ) ` runs, which may unwind` ) ( eng_vname vid ) ( unw_fname name ) )
-                            }
+                            ( eng_err_named line EG_UNWIND ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` is the caller's and views a value of this frame while ` ( unw_fname name ) ) ` runs, which may unwind` ) ( eng_vname vid ) ( unw_fname name ) )
                         } {}
                     } {}
                 } {}
+                // …nor hold a view of a parameter's value that ended in
+                // this frame: unwound there, the caller's storage points at
+                // the old buffer, as at a normal exit (params_hold_locals),
+                // and no store the summary records says so - its stores
+                // are made against the caller's value after the call
+                // (AGORA-1121; CodeRabbit on github#2569)
+                ? & ! tookf != av 0 { ( eng_unw_ended st vid name sm ops n line ) } {}
                 // …nor have a part taken out of it that is not given a
                 // value again yet: unwound there, it goes back to the
                 // `recover` caller without that part (agora #280)
@@ -19477,6 +20104,118 @@ unsafe @ eng_byte s w i k → i {
         }
     } {}
     ? >= ot 0 { ( wv_drop ot ) } {}
+}
+
+// What parameter `j` holding `he` adds to the summary's `stores`: a loan of
+// a parameter's part, by where in `j` it is held (SM_STORES).
+@ __eng_store_of i stores i j i he b selfown → i {
+    : i pl ( param_loan ( he_loan he ) )
+    ? < pl 0 { ^ stores } {}
+    : i pk ( tp_at pl 3 2 )
+    // (…nor, where the engine reads raw bodies, a handle of the very part
+    // that holds it, of a type that can hold no view: the value put back
+    // where it was read from is that part's own value, nothing the caller
+    // follows - AGORA-877. One that may hold views carries them: kept.)
+    : b selfh & & & & != 0 g_eng_rawwalk == pk LK_HANDLE == ( tp_at pl 3 0 ) j == ( ep_take ( he_path he ) 3 ) ( ep_take ( tp_at pl 3 1 ) 3 ) ! ( et_view_capable ( eng_ty_of ( pl_make ( fp_vid j ) ( he_path he ) ) ) )
+    ? ! | selfh & | | == pk LK_HELD == pk LK_HELDIN & selfown | == pk LK_VIEW == pk LK_HANDLE == ( tp_at pl 3 0 ) j {
+        ^ ( sq_add stores ( tp5 j ( ep_take ( he_path he ) 3 ) ( tp_at pl 3 0 ) ( tp_at pl 3 1 ) pk ) )
+    } {}
+    ^ stores
+}
+
+// AGORA-1121: storage the caller holds (`vid`, an `inout` parameter or a
+// capture by pointer) may not hold, where a call of `name` may unwind, a
+// view of a parameter's value that ended in this frame: unwound there, the
+// `recover` caller would read the old buffer, as at a normal exit
+// (params_hold_locals), and no store the summary records says so. Asked
+// before the call and after it - the call itself may end the view, then
+// unwind (CodeRabbit on github#2569, twice).
+@ eng_unw_ended i st i vid i name i sm i ops i n i line → v {
+    : i av ( st_av st vid )
+    ? == av 0 { ^ } {}
+    : i dead ( st_dead st )
+    : i held ( av_held av )
+    : ~ i el -1
+    : ~ i k 0
+    ~ & < el 0 < k ( sq_len held ) {
+        : i l ( he_loan ( sq_at held k ) )
+        : i ek ( el_kind l )
+        ? & & & & ( el_is_loan l ) != ek LK_SHARE >= ( pl_var ( el_place l ) ) 0 == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM ( sq_has dead l ) { = el l } {}
+        = k + k 1
+    }
+    ? < el 0 { ^ } {}
+    ? ! ( unw_mayp name ) { ^ } {}
+    : ~ i c 0
+    ~ & >= sm 0 < c n {
+        ? & == ( wv_at ops c ) ( pl_make vid 0 ) ( sm_has sm SM_CREDITS c ) { ^ } {}
+        = c + c 1
+    }
+    ( eng_err_named line EG_UNWIND ( nurl_str_cat4 ( eng_vname vid ) ` is the caller's and holds a view of ` ( eng_pname ( el_place el ) ) ( nurl_str_cat4 `, which ended at line ` ( nurl_str_int ( el_end_line el ) ) `, while ` ( nurl_str_cat ( unw_fname name ) ` runs, which may unwind` ) ) ) ( eng_vname vid ) ( unw_fname name ) )
+}
+
+// AGORA-1121: where the body may unwind, what each `inout` parameter and
+// each capture by pointer holds of the parameters is what a `recover`
+// caller gets back: it goes into the summary's stores as a normal exit's
+// does (g_s_unw_stores), so every caller - the `recover` one too - is told
+// it. (A part viewing another part of the same parameter is one such
+// store: the caller's binding views itself, as after a normal exit.)
+// …at a call of `name`, where it may unwind: asked only when some holder's
+// value is not the one last noted.
+@ eng_unw_note_at i st i name → v {
+    : i dead ( st_dead st )
+    : ~ b fresh F
+    : ~ i p 0
+    ~ & ! fresh < p ( fp_n ) {
+        ? | == ( fp_mode p ) PM_INOUT & == ( fp_mode p ) PM_CAP ( fv_byref ( fp_vid p ) ) {
+            : i av ( st_av st ( fp_vid p ) )
+            ? & != av 0 | >= + * p 2 1 ( wv_len g_unw_memo ) | != ( wv_at g_unw_memo * p 2 ) av != ( wv_at g_unw_memo + * p 2 1 ) dead { = fresh T } {}
+        } {}
+        = p + p 1
+    }
+    ? & fresh ( unw_mayp name ) { ( eng_unw_note st ) } {}
+}
+
+@ eng_unw_note i st → v {
+    : ~ i p 0
+    ~ < p ( fp_n ) {
+        : i vid ( fp_vid p )
+        ? | == ( fp_mode p ) PM_INOUT & == ( fp_mode p ) PM_CAP ( fv_byref vid ) {
+            : i av ( st_av st vid )
+            : i dead ( st_dead st )
+            // (values and sets are interned: the same two as last time
+            // note nothing new)
+            : b seen & & < + * p 2 1 ( wv_len g_unw_memo ) == ( wv_at g_unw_memo * p 2 ) av == ( wv_at g_unw_memo + * p 2 1 ) dead
+            ? & != av 0 ! seen {
+                ? < + * p 2 1 ( wv_len g_unw_memo ) { ( wv_put g_unw_memo * p 2 av ) ( wv_put g_unw_memo + * p 2 1 dead ) } {}
+                : i held ( av_held av )
+                : ~ i k 0
+                ~ < k ( sq_len held ) {
+                    : i he ( sq_at held k )
+                    : i l ( he_loan he )
+                    ? ! ( sq_has dead l ) {
+                        ? == ( el_kind l ) LK_CLO {
+                            = g_s_unw_sclos ( sq_add g_s_unw_sclos ( tp3 p ( clo_path ( he_path he ) ) ( el_place l ) ) )
+                        } { = g_s_unw_stores ( __eng_store_of g_s_unw_stores p he F ) }
+                    } {}
+                    = k + k 1
+                }
+            } {}
+        } {}
+        = p + p 1
+    }
+}
+
+// …or a capture taken by pointer: storage a `recover` caller reads after
+// an unwind (eng_unw_note)?
+@ unw_any_holder → b {
+    ? >= g_f_unw_h 0 { ^ != g_f_unw_h 0 } {}
+    = g_f_unw_h 0
+    : ~ i p 0
+    ~ < p ( fp_n ) {
+        ? | == ( fp_mode p ) PM_INOUT & == ( fp_mode p ) PM_CAP ( fv_byref ( fp_vid p ) ) { = g_f_unw_h 1 ^ T } {}
+        = p + p 1
+    }
+    ^ F
 }
 
 // Has the function being walked an `inout` parameter at all?
@@ -20409,7 +21148,9 @@ unsafe @ eng_byte s w i k → i {
             // may go back holding what it held)
             = g_fc_weak ? & & == eff EF_REPLACE == epath 0 ( sm_has sm SM_KEEPS ek ) 1 0
             = g_ek_arg ok
+            = g_eff_edit ? & & != 0 g_f_ix ( __eng_ix_edit_callee ( eng_str name ) ) ( __eng_lib_callee name ) 1 0
             ( eng_effect st ( pl_make ( pl_var ok ) ( ep_cat ( pl_path ok ) epath ) ) eff line 0 )
+            = g_eff_edit 0
             = g_fc_weak 0
             : i cav ( st_av st ( pl_var ok ) )
             // (…a field of a binding the callee took, `( f . h vs )` with f
@@ -20871,7 +21612,7 @@ unsafe @ eng_byte s w i k → i {
                             : i pa ( sq_at al a )
                             ( wv_trunc g_el_key 0 )
                             ( wv_push g_el_key TG_S ) ( wv_push g_el_key site ) ( wv_push g_el_key j ) ( wv_push g_el_key sk ) ( wv_push g_el_key dpath )
-                            = add ( sq_add add ( he_make dpath ( eng_loan st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) spath ) ) kind ) ) )
+                            = add ( sq_add add ( he_make dpath ( eng_loan_sm st src pa spath kind sm sk ) ) )
                             = a + a 1
                         }
                     }
@@ -21006,7 +21747,7 @@ unsafe @ eng_byte s w i k → i {
                         ~ < a ( sq_len al ) {
                             : i pa ( sq_at al a )
                             ( el_key4 TG_R site rk dpath )
-                            = held ( sq_add held ( he_make dpath ( eng_loan st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) rpath ) ) kind ) ) )
+                            = held ( sq_add held ( he_make dpath ( eng_loan_sm st av pa rpath kind sm rk ) ) )
                             = a + a 1
                         }
                     } }
@@ -21128,10 +21869,27 @@ unsafe @ eng_byte s w i k → i {
                                 ? ! ( eng_ill_typed ( pl_make ( pl_var pa0 ) ( ep_take ( ep_cat ( pl_path pa0 ) lpath ) PATH_MAX ) ) ) { = any_typed T } {}
                                 = a + a 1
                             }
+                            // (AGORA-1120: an element read at an index a literal
+                            // wrote lends that one element: its loan says which,
+                            // where the elements hold no views - A2's `RhsT.atIdx`)
+                            : ~ i kix 0
+                            ? & & & & & == lk 0 == n 2 == lpath ( ep_child 0 EE_STAR ) <= ( wv_at ops 1 ) OP_K0 == lkind LK_HANDLE & ( __core_idx_callee ( eng_str name ) ) ( __eng_lib_callee name ) {
+                                = kix + EIX_POS - OP_K0 ( wv_at ops 1 )
+                            } {}
                             = a 0
                             ~ < a ( sq_len al ) {
                                 : i pa ( sq_at al a )
                                 : i pl ( pl_make ( pl_var pa ) ( ep_take ( ep_cat ( pl_path pa ) lpath ) PATH_MAX ) )
+                                // (…and what is lent out of a value that lends one
+                                // element is inside that element too)
+                                : ~ i pix ? & & != 0 g_f_ix ( __eng_ix_view_callee ( eng_str name ) ) ( __eng_lib_callee name ) ( av_alias_ix av pa ) 0
+                                ? & & & & != kix 0 == ( pl_path pa ) 0 == ( fv_kind ( pl_var pa ) ) VK_LOCAL ! ( fv_byref ( pl_var pa ) ) == ( st_own st ( pl_var pa ) ) OW_O {
+                                    // (…of an owned Vec a local of the function
+                                    // holds, of Strings or Vecs that hold no views:
+                                    // what `RhsT.atIdx` types)
+                                    : i ety ( eng_ty_of pl )
+                                    ? & & != ety ET_NONE | == ( et_kind ety ) EK_STRING == ( et_kind ety ) EK_VEC ! ( et_holds_views_deep ety ) { = pix kix } {}
+                                } {}
                                 : b skip_ill & any_typed ( eng_ill_typed pl )
                                 // (a handle of a number is no handle: a lend
                                 // of the elements of a `Vec f` lends their
@@ -21141,7 +21899,7 @@ unsafe @ eng_byte s w i k → i {
                                 ? & ! skip_ill | | != lkind LK_HANDLE == lpath 0 | == plty ET_NONE != ( et_kind plty ) EK_SCALAR {
                                     = alias ( sq_add alias pl )
                                     ( el_key3 TG_L site lk )
-                                    = loans ( sq_add loans ( eng_loan st pl lkind ) )
+                                    = loans ( sq_add loans ( eng_loan_sm_ix st av pa lpath lkind sm lk pix ) )
                                     ? & != 0 g_eng_rawwalk != pl pa { = covered ( sq_add covered pa ) } {}
                                 } {}
                                 = a + a 1
@@ -21576,7 +22334,7 @@ unsafe @ eng_byte s w i k → i {
                                 : i aty ? ( op_is_place aop ) ( eng_ty_of aop ) ET_NONE
                                 ? & & & & ! hit ( op_is_place aop ) == ( pl_var aop ) ( pl_var ch ) != ( sm_mode f + ncap a ) PM_SINK & != aty ET_NONE ! ( et_scalar aty ) {
                                     : b psc & | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE ( eng_owns_nothing ch )
-                                    ? ( kills_paths eff ( pl_path ch ) aop ( pl_path aop ) LK_HANDLE psc ) {
+                                    ? ( kills_paths eff ( pl_path ch ) aop KP_OF ( pl_path aop ) LK_HANDLE psc ) {
                                         ( eng_err_named line EG_EXCL ( nurl_str_cat ( nurl_str_cat3 `argument ` ( nurl_str_int + a 1 ) ` is reached by this call through the closure it calls, which gives ` ) ( nurl_str_cat ( eng_pname ch ) ` a new value when it runs here` ) ) ( eng_pname ch ) `` )
                                         = hit T
                                     } {}
@@ -21997,16 +22755,20 @@ unsafe @ eng_byte s w i k → i {
                         : i lkind ( tp_at t 3 2 )
                         : i ai - lk ncap
                         : i pls ( wv_new )
+                        // (…and what the cut of each of those places left out, AGORA-1122)
+                        : i pld ( wv_new )
                         ? & >= ai 0 < ai n {
                             : i av ( wv_at avs ai )
                             ? == lkind LK_HELD { = vloans ( sq_union vloans ( held_loans ( held_sub ( av_held av ) lpath ) ) ) } {
                                 ? != ( av_own av ) OW_N {
                                     = vloans ( sq_union vloans ( av_loans av ) )
                                     ( sq_to_wv ( av_alias av ) pls )
+                                    : ~ i q 0
+                                    ~ < q ( wv_len pls ) { ( wv_push pld ( av_deep_at av ( wv_at pls q ) ) ) = q + q 1 }
                                     : i op ( wv_at ops + ai 1 )
                                     ? ( op_is_place op ) {
                                         : i oo ( st_own st ( pl_var op ) )
-                                        ? | == oo OW_O == oo OW_P { ( wv_push pls op ) } {}
+                                        ? | == oo OW_O == oo OW_P { ( wv_push pls op ) ( wv_push pld 0 ) } {}
                                     } {}
                                 } {}
                             }
@@ -22019,7 +22781,7 @@ unsafe @ eng_byte s w i k → i {
                                     : i hp ( he_path he )
                                     : i l ( he_loan he )
                                     ? & & & & & == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN == ( ee_cap_no ( ep_last hp ) ) lk ( el_is_loan l ) {
-                                        ( wv_push pls ( el_place l ) )
+                                        ( wv_push pls ( el_place l ) ) ( wv_push pld ( el_deep l ) )
                                     } {}
                                     = h + h 1
                                 }
@@ -22031,10 +22793,10 @@ unsafe @ eng_byte s w i k → i {
                             : i pl ( pl_make ( pl_var pa ) ( ep_take ( ep_cat ( pl_path pa ) lpath ) PATH_MAX ) )
                             = valias ( sq_add valias pl )
                             ( el_key3 TG_CV site lk )
-                            = vloans ( sq_add vloans ( eng_loan st pl lkind ) )
+                            = vloans ( sq_add vloans ( eng_loan_dt st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) lpath ) ) lkind ( sq_union ( deep_ext ( wv_at pld a ) lpath ) ( sm_deep_at f lk lpath ) ) ! ( dt_has_anchor ( wv_at pld a ) ) ) )
                             = a + a 1
                         }
-                        ( wv_drop pls )
+                        ( wv_drop pls ) ( wv_drop pld )
                         = e + e 1
                     }
                 } {}
@@ -22091,7 +22853,7 @@ unsafe @ eng_byte s w i k → i {
                                 ~ < a ( sq_len pls ) {
                                     : i pa ( sq_at pls a )
                                     ( el_key4 TG_CR site ai dpath )
-                                    = out ( sq_add out ( he_make dpath ( eng_loan st ( pl_make ( pl_var pa ) ( ep_cat ( pl_path pa ) rpath ) ) kind ) ) )
+                                    = out ( sq_add out ( he_make dpath ( eng_loan_sm st av pa rpath kind f ( tp_at t 4 1 ) ) ) )
                                     = a + a 1
                                 }
                             } {}
@@ -23109,7 +23871,7 @@ unsafe @ eng_byte s w i k → i {
                 ? != ( fp_mode ( fv_pidx ( pl_var op ) ) ) PM_SINK {
                     : i vp ( pl_make ( pl_var op ) ( ep_take ( ep_child ( pl_path op ) tag ) PATH_MAX ) )
                     ( el_key2 TG_PL at )
-                    : i vl ( sq_add 0 ( eng_loan st vp LK_VIEW ) )
+                    : i vl ( sq_add 0 ( eng_loan st ( pl_make ( pl_var op ) ( ep_child ( pl_path op ) tag ) ) LK_VIEW ) )
                     ^ ( av_make OW_L ? == ( av_own v ) OW_L ( sq_union vl ( av_loans v ) ) vl ( sq_add 0 vp ) 0 F )
                 } {}
             } {}
@@ -23150,7 +23912,7 @@ unsafe @ eng_byte s w i k → i {
             } {}
             = alias ( sq_add alias pl )
             ( el_key3 TG_PL at pl )
-            = loans ( sq_add loans ( eng_loan st pl LK_HANDLE ) )
+            = loans ( sq_add loans ( eng_loan_al st av pa ? wrapped 0 ( ep_child 0 tag ) LK_HANDLE ) )
             = a + a 1
         }
         // (the payload of what a function of the program lent is that
@@ -25594,6 +26356,15 @@ unsafe @ eng_byte s w i k → i {
         = k + k 1
     }
     ( sm_put r SM_CATCHES ( sm_keep kset ) )
+    // (…and what any of them lends below a cut, AGORA-1122)
+    = kset 0
+    = k 0
+    ~ < k ( wv_len impls ) {
+        : i f ( ef_find ( wv_at impls k ) )
+        ? & & >= f 0 ( ef_walked f ) ( sm_have f ) { = kset ( sq_union kset ( sm_load f SM_DEEP ) ) } {}
+        = k + k 1
+    }
+    ( sm_put r SM_DEEP ( sm_keep kset ) )
     ( sm_put r SM_RES res )
     ( sm_put r SM_MIXED mixed )
     ( sm_put r SM_TWICE twice )
@@ -25823,7 +26594,36 @@ unsafe @ eng_byte s w i k → i {
     } {}
     : i pi ( fv_pidx v )
     ? < pi 0 { ^ -1 } {}
-    ^ ( tp3 pi ( ep_take ( pl_path place ) 3 ) kind )
+    : i p3 ( ep_take ( pl_path place ) 3 )
+    // (…and what its cut there leaves out - and what the cut of the loan's
+    // own place left out - for the summary's SM_DEEP, AGORA-1122)
+    : i dl ( el_deep l )
+    // (the type at the loan's real place: its anchor's, where its place was
+    // cut - one end, or not known - and the place's own otherwise)
+    : ~ i end ( eng_ty_of place )
+    : ~ b seen F
+    : ~ i k 0
+    ~ < k ( sq_len dl ) {
+        : i d ( sq_at dl k )
+        ? ( dt_anchor d ) {
+            = end ? | ! seen == end ( dt_end d ) ( dt_end d ) ET_NONE
+            = seen T
+        } {}
+        = k + k 1
+    }
+    : ~ i dt dl
+    ? > ( ep_len ( pl_path place ) ) 3 {
+        // (…and a path past the summary's three steps: what its cut leaves
+        // out, and its real end, so a caller types a path below it)
+        = dt ( sq_union dt ( sq_add ( cut_tails place 3 end ) ( dt_anchor_of end ) ) )
+    } {}
+    = k 0
+    ~ < k ( sq_len dt ) {
+        : i d ( sq_at dt k )
+        = g_s_deep ( sq_add g_s_deep ( tp3 pi p3 d ) )
+        = k + k 1
+    }
+    ^ ( tp3 pi p3 kind )
 }
 
 // A held path as a summary keeps it: at most six elements, the body
@@ -25865,8 +26665,11 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_moved_vid -1 = g_fc_moved_own 0
     = g_fc_line ( ef_at f EF_LINE )
     = g_s_handkeeps 0
-    = g_s_effects 0 = g_s_consumes 0 = g_s_elems 0 = g_s_invokes 0 = g_s_detaches 0 = g_s_shares 0
-    = g_s_stale 0 = g_s_credits 0 = g_s_cloargs 0 = g_s_regions 0 = g_s_selfholds 0 = g_s_catches 0
+    = g_s_effects 0 = g_s_unw_stores 0 = g_s_unw_sclos 0 = g_f_unw_h -1 = g_s_consumes 0 = g_s_elems 0
+    ? < g_unw_memo 0 { = g_unw_memo ( wv_new ) } {}
+    ( wv_fill g_unw_memo * 2 ( fp_n ) -1 )
+    = g_s_invokes 0 = g_s_detaches 0 = g_s_shares 0
+    = g_s_stale 0 = g_s_credits 0 = g_s_cloargs 0 = g_s_regions 0 = g_s_selfholds 0 = g_s_catches 0 = g_s_deep 0
     = g_fc_weak 0
     // the value block temporaries: made empty and given the block's tail
     // in the same run of statements (a join's is given its value inside
@@ -26038,6 +26841,7 @@ unsafe @ eng_byte s w i k → i {
         ? < hit 0 { ( wv_push tmp he ) } {
             ( el_key3 TG_RB l vid )
             : i nl ( __el_keyed ( pl_make vid ( ep_take hit PATH_MAX ) ) ( el_kind l ) )
+            ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails ( pl_make vid hit ) PATH_MAX ET_NONE ) ) )
             ( wv_push tmp ( he_make ( he_path he ) nl ) )
         }
         = k + k 1
@@ -26355,20 +27159,7 @@ unsafe @ eng_byte s w i k → i {
                     : i he ( sq_at held k )
                     ? & == ( el_kind ( he_loan he ) ) LK_HELD == ( pl_var ( el_place ( he_loan he ) ) ) - -1 ( fp_vid j ) { = keeps ( sq_add keeps j ) } {}
                     ? == ( el_kind ( he_loan he ) ) LK_CLO { = sclos ( sq_add sclos ( tp3 j ( clo_path ( he_path he ) ) ( el_place ( he_loan he ) ) ) ) } {
-                        : i pl ( param_loan ( he_loan he ) )
-                        ? >= pl 0 {
-                            : i pk ( tp_at pl 3 2 )
-                            // (…nor, where the engine reads raw bodies, a
-                            // handle of the very part that holds it, of a
-                            // type that can hold no view: the value put back
-                            // where it was read from is that part's own
-                            // value, nothing the caller follows - AGORA-877.
-                            // One that may hold views carries them: kept.)
-                            : b selfh & & & & != 0 g_eng_rawwalk == pk LK_HANDLE == ( tp_at pl 3 0 ) j == ( ep_take ( he_path he ) 3 ) ( ep_take ( tp_at pl 3 1 ) 3 ) ! ( et_view_capable ( eng_ty_of ( pl_make ( fp_vid j ) ( he_path he ) ) ) )
-                            ? ! | selfh & | | == pk LK_HELD == pk LK_HELDIN & selfown | == pk LK_VIEW == pk LK_HANDLE == ( tp_at pl 3 0 ) j {
-                                = stores ( sq_add stores ( tp5 j ( ep_take ( he_path he ) 3 ) ( tp_at pl 3 0 ) ( tp_at pl 3 1 ) pk ) )
-                            } {}
-                        } {}
+                        = stores ( __eng_store_of stores j he selfown )
                     }
                     = k + k 1
                 }
@@ -26476,7 +27267,7 @@ unsafe @ eng_byte s w i k → i {
     ? ( sm_merge f SM_LENDS lends ) { = changed T } {}
     ? ( sm_merge f SM_RHOLDS rholds ) { = changed T } {}
     ? ( sm_merge f SM_EFFECTS effs ) { = changed T } {}
-    ? ( sm_merge f SM_STORES stores ) { = changed T } {}
+    ? ( sm_merge f SM_STORES ( sq_union stores g_s_unw_stores ) ) { = changed T } {}
     ? ( sm_merge f SM_CONSUMES consumes ) { = changed T } {}
     ? ( sm_merge f SM_HANDKEEPS g_s_handkeeps ) { = changed T } {}
     ? ( sm_merge f SM_ELEMS g_s_elems ) { = changed T } {}
@@ -26487,13 +27278,14 @@ unsafe @ eng_byte s w i k → i {
     ? ( sm_merge f SM_REGIONS g_s_regions ) { = changed T } {}
     ? ( sm_merge f SM_SELFHOLDS g_s_selfholds ) { = changed T } {}
     ? ( sm_merge f SM_RCLOS rclos ) { = changed T } {}
-    ? ( sm_merge f SM_SCLOS sclos ) { = changed T } {}
+    ? ( sm_merge f SM_SCLOS ( sq_union sclos g_s_unw_sclos ) ) { = changed T } {}
     ? ( sm_merge f SM_CALLLENDS calllends ) { = changed T } {}
     ? ( sm_merge f SM_GONE left_gone ) { = changed T } {}
     ? ( sm_merge f SM_STALE g_s_stale ) { = changed T } {}
     ? ( sm_merge f SM_CREDITS g_s_credits ) { = changed T } {}
     ? ( sm_merge f SM_KEEPS keeps ) { = changed T } {}
     ? ( sm_merge f SM_CATCHES g_s_catches ) { = changed T } {}
+    ? ( sm_merge f SM_DEEP g_s_deep ) { = changed T } {}
     ? ( sm_merge f SM_PUTBACK putback ) { = changed T } {}
     ? changed { = g_sm_version + g_sm_version 1 } {}
     ^ changed
@@ -26542,6 +27334,7 @@ unsafe @ eng_byte s w i k → i {
     ( sm_put f SM_KEEPS 0 )
     ( sm_put f SM_CATCHES 0 )
     ( sm_put f SM_PUTBACK 0 )
+    ( sm_put f SM_DEEP 0 )
     ( sm_put f SM_CONSUMES ( sm_keep ( sq_set_of_wv sinks ) ) )
     ( wv_drop sinks )
 }
@@ -28298,15 +29091,13 @@ unsafe @ __core_o s x → v {
     ( __core_o ( nurl_str_int x ) )
 }
 
-// An operand: `c` nothing to track, `?` not named, else a place — `v3`,
-// `g:name`, with `/field`, `/*`, `/#Variant.i` steps.
 // An operand of the statement being printed, counted; a `c` that carries
 // a value has it noted for the line's end (`@<i>=<value>`).
 @ __core_o_opv i op → v {
     ? ( __core_is_kop op ) {
         ( __core_o `c` )
         : s prev ( __core_str g_core_pann )
-        = g_core_pann ( __core_in ( nurl_str_cat4 prev ? == 0 ( nurl_str_len prev ) `@` ` @` ( nurl_str_int g_core_opix ) ( nurl_str_cat `=` ( __core_str - -1000 op ) ) ) )
+        = g_core_pann ( __core_in ( nurl_str_cat4 prev ? == 0 ( nurl_str_len prev ) `@` ` @` ( nurl_str_int g_core_opix ) ( nurl_str_cat `=` ( __core_str - KOP_BASE op ) ) ) )
         = g_core_opix + g_core_opix 1
         ^
     } {}
@@ -28314,10 +29105,14 @@ unsafe @ __core_o s x → v {
     = g_core_opix + g_core_opix 1
 }
 
+// An operand: `c` nothing to track, `c<n>` the literal number n an element
+// read's index argument is, `?` not named, else a place — `v3`, `g:name`,
+// with `/field`, `/*`, `/#Variant.i` steps.
 @ __core_o_op i op → v {
     ? == op CORE_OP_TRUE { ( __core_o `T` ) ^ } {}
-    ? == op 0 { ( __core_o `c` ) ^ } {}
     ? ( __core_is_kop op ) { ( __core_o `c` ) ^ } {}
+    ? <= op CORE_OP_K0 { ( __core_o `c` ) ( __core_oi - CORE_OP_K0 op ) ^ } {}
+    ? == op 0 { ( __core_o `c` ) ^ } {}
     ? == op 1 { ( __core_o `?` ) ^ } {}
     ? < op 0 { ( __core_o `-` ) ^ } {}
     : i p - op 2
@@ -28637,8 +29432,9 @@ unsafe @ core_flush i syms → v {
         ( core_print_unsafe )
         // the format's version (docs/dev/CORE_IR.md): 2 has the `init` and
         // `unsafe` records and seven flags on a `ty` line, which a reader
-        // that relies on them cannot tell missing from absent without it
-        ( __core_o `version\t2\n` )
+        // that relies on them cannot tell missing from absent without it;
+        // 3 the `c<n>` operand (AGORA-1120)
+        ( __core_o `version\t3\n` )
     } {}
     ? != 0 g_eng_on {
         ( eng_main syms )
@@ -28678,7 +29474,15 @@ unsafe @ core_flush i syms → v {
     : i __ch0 g_core_os_n
     : i __ca0 g_core_acks
     : s v ( __gen_expr_level lex syms cg )
-    ? != 0 g_core_live { ( core_expr_exit __ch0 tt __ca0 v ) } {}
+    ? != 0 g_core_live {
+        ( core_expr_exit __ch0 tt __ca0 v )
+        // (an integer literal's value, where it left its operand: an element
+        // read at that index argument may say which element - AGORA-1120.
+        // Any other expression ending at or below that slot forgets it.)
+        ? & & == tt TT_INT >= g_core_int_lit 0 < g_core_int_lit CORE_K_MAX { = g_core_lit_slot __ch0 = g_core_lit_val g_core_int_lit } {
+            ? <= __ch0 g_core_lit_slot { = g_core_lit_slot -1 } {}
+        }
+    } {}
     = g_nest_depth - g_nest_depth 1
     // A fresh slice is a literal, or a join or block of them: one a literal
     // inside a call or an aggregate literal marked (an argument, a field)
@@ -97104,7 +97908,7 @@ unsafe @ str_has_index s list i k → b {
 
 // Node words: 0 next node, 1 edges out, 2 bits 0-63, 3 higher bit words,
 // 4 work-list link, 5 queued, 6 edges conditioned on this node, 7 summary
-// name, 8 summary map, 9 copy of the summary text last synced, 10 dirty
+// name (interned: not released with the node), 8 summary map, 9 copy of the summary text last synced, 10 dirty
 // (bits changed since that sync), 11 next named node. The named (summary)
 // nodes are a small fraction of the graph and the only ones origin_resolve
 // syncs, so they get a list of their own, and a round skips the summaries
@@ -97173,16 +97977,47 @@ unsafe @ origin_edge i source i dest i condition i index → v {
     ( origin_queue source )
 }
 
+// The key prefix of a summary table origin_summary is asked of: a literal
+// for each of the four tables the compiler asks it of, so a lookup is
+// two-part (nurl_sym_get2: the same probe as the concatenated key) and
+// makes no string; `` for any other table, whose key is made as
+// `<summaries>##<name>`. Asked once per call site of the program, where a
+// key was formatted and concatenated on every ask.
+@ __origin_pfx i summaries → s {
+    ? == summaries g_origin_returns { ^ `r##` } {}
+    ? == summaries g_fn_sink { ^ `k##` } {}
+    ? == summaries g_fn_escapes { ^ `e##` } {}
+    ? == summaries g_fn_unverified { ^ `u##` } {}
+    ^ ``
+}
+
 unsafe @ origin_summary i summaries s name → i {
-    : s key ( nurl_str_cat3 ( nurl_str_int summaries ) `##` name )
-    : s known ( nurl_sym_get g_origin_functions key )
+    : s pfx ( __origin_pfx summaries )
+    ? == 0 ( nurl_str_len pfx ) {
+        : s key ( nurl_str_cat3 ( nurl_str_int summaries ) `##` name )
+        : s known0 ( nurl_sym_get g_origin_functions key )
+        ? != 0 ( nurl_str_len known0 ) { ^ ( nurl_str_to_int known0 ) } {}
+        : i node0 ( __origin_summary_node summaries name )
+        ( nurl_sym_def g_origin_functions key ( nurl_str_int node0 ) )
+        ^ node0
+    } {}
+    : s known ( nurl_sym_get2 g_origin_functions pfx name )
     ? != 0 ( nurl_str_len known ) { ^ ( nurl_str_to_int known ) } {}
+    : i node ( __origin_summary_node summaries name )
+    : s key ( nurl_str_cat pfx name )
+    ( nurl_sym_def g_origin_functions key ( nurl_str_int node ) )
+    ^ node
+}
+
+// A new summary node of function `name` in table `summaries`.
+unsafe @ __origin_summary_node i summaries s name → i {
     : i node ( origin_new )
-    ( nurl_poke # s node 7 # i ( nurl_strdup name ) )
+    // (the interned name, a view valid for the compile: one per name,
+    // where each of the four summary tables' nodes held a copy of its own)
+    ( nurl_poke # s node 7 # i ( nurl_intern_n name ( nurl_str_len name ) -1 ) )
     ( nurl_poke # s node 8 summaries )
     ( nurl_poke # s node 11 g_origin_named )
     = g_origin_named node
-    ( nurl_sym_def g_origin_functions key ( nurl_str_int node ) )
     ^ node
 }
 
@@ -97400,7 +98235,6 @@ unsafe @ origin_free → v {
             : i next ( nurl_peek # s word 0 )
             ( nurl_free # s word ) = word next
         }
-        ( nurl_free # s ( nurl_peek # s node 7 ) )
         ( nurl_free # s ( nurl_peek # s node 9 ) )
         ( nurl_free # s node )
     }

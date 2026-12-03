@@ -492,7 +492,7 @@ theorem Redex.plug {s r : Stmt} {K : Stmt → Stmt} (hR : Redex s K r) {P : Prog
     intro ξ Γ F Δ ht hi
     generalize hS : Stmt.frozen z io s = S at ht hi
     induction ht with
-    | frozen hs hz hio _ => cases hS; exact StmtT.frozen (ih hsp hkv hhole _ _ _ _ hs (hi.frozenIn hz)) hz hio
+    | frozen hs hz hio hioF _ => cases hS; exact StmtT.frozen (ih hsp hkv hhole _ _ _ _ hs (hi.frozenIn hz)) hz hio hioF
     | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS (hi.weaker hw)) ho
     | _ => cases hS
   | @catchR x m0 s r K h ih =>
