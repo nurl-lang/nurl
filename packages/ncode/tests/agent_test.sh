@@ -11,8 +11,10 @@
 #  without --yes and without a terminal, where every write and
 #  command is refused; a tool of an MCP server (tests/mcp_echo.nu,
 #  which answers nothing before the client's notifications/initialized);
-#  the setup wizard (--wizard, on a pseudo-terminal); and a server
-#  that is not there.
+#  the setup wizard (--wizard, on a pseudo-terminal); the context —
+#  compressed when the server says it overflows, when the model's
+#  context_length is nearly full, and by /compress (with /tokens); and a
+#  server that is not there.
 #
 #  Run from the package dir:  ./tests/agent_test.sh
 #  Env: NURL (build driver; defaults to ../../nurl.sh in a checkout)
@@ -37,7 +39,7 @@ trap cleanup EXIT
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
-echo "[1/8] build ncode, the mock server and the MCP server"
+echo "[1/9] build ncode, the mock server and the MCP server"
 [ -d deps/openai ] || { echo "FAIL: deps/openai missing — run nurlpkg install first"; exit 1; }
 $NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/ncode.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/ncode.err"; exit 1; }
 $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/mock.err" || { echo "FAIL: build mock"; tail -12 "$WORK/mock.err"; exit 1; }
@@ -86,7 +88,7 @@ echo "     the built-in tools on their edge cases (tests/tools_test.nu)"
 $NURL tests/tools_test.nu "$WORK/tools_test" >/dev/null 2>"$WORK/tt.err" || { echo "FAIL: build tools_test"; tail -12 "$WORK/tt.err"; exit 1; }
 mkdir -p "$WORK/tt" && (cd "$WORK/tt" && "$WORK/tools_test" >"$WORK/tt.out" 2>&1) || fail "tools: $(grep FAIL "$WORK/tt.out")"
 
-echo "[2/8] streamed replies"
+echo "[2/9] streamed replies"
 start_mock
 run_ncode stream --yes
 check_run stream
@@ -96,19 +98,33 @@ mkdir -p "$WORK/piped"
 (cd "$WORK/piped" && echo "PIPED-CONTEXT" | NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --no-mcp -p "make out/a.txt" >"$WORK/piped.out" 2>&1)
 grep -q '"role":"user","content":"make out/a.txt\\n\\nPIPED-CONTEXT"' "$WORK/requests.log" || fail "piped: the model did not get both the prompt and stdin: $(head -c 600 "$WORK/requests.log" | grep -o '"role":"user"[^}]*')"
 
-echo "[3/8] the server fails the first request (503): it is sent again"
+# the reasoning: hidden by default (a "thinking…" line stands for it),
+# printed with --show-thinking
+grep -q "planning the next step" "$WORK/stream.out" && fail "stream: the reasoning was printed without --show-thinking"
+grep -q "^thinking…$" "$WORK/stream.out" || fail "stream: no thinking… line: $(head -5 "$WORK/stream.out")"
+start_mock
+run_ncode think --yes --show-thinking
+grep -q "planning the next step" "$WORK/think.out" || fail "think: --show-thinking did not print the reasoning"
+
+echo "[3/9] the server fails the first request (503): it is sent again"
 start_mock --flaky
 run_ncode flaky --yes
 [ "$(head -1 "$WORK/requests.log")" = 503 ] || fail "flaky: the first request was not refused"
 sed -i '1d' "$WORK/requests.log"
 check_run flaky
 
-echo "[4/8] whole JSON replies"
+echo "[4/9] whole JSON replies"
 start_mock --plain
 run_ncode plain --yes
 check_run plain
 
-echo "[5/8] no terminal, no --yes: writes and commands are refused"
+# --dangerously-skip-permissions asks for nothing either, and says so
+start_mock
+run_ncode skip --dangerously-skip-permissions
+check_run skip
+grep -q "dangerously-skip-permissions: nothing is asked" "$WORK/skip.out" || fail "skip: no warning: $(head -3 "$WORK/skip.out")"
+
+echo "[5/9] no terminal, no --yes: writes and commands are refused"
 start_mock
 run_ncode refused
 [ "$(cat "$WORK/refused.rc")" = 0 ] || fail "refused: exit $(cat "$WORK/refused.rc")"
@@ -130,7 +146,7 @@ done
 [ ! -e "$WORK/proj/out/a.txt" ] || fail "project: auto_yes from the project's config let a write run"
 grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "project: the request did not reach the user's server, or the write was not refused"
 
-echo "[6/8] a tool of an MCP server"
+echo "[6/9] a tool of an MCP server"
 start_mock --mcp
 mkdir -p "$WORK/mcp"
 # the echo tool comes on a second tools/list page; the server leaves a
@@ -141,6 +157,12 @@ printf '{"mcpServers": {"echo": {"command": "%s", "args": ["--paged", "--mark", 
 (cd "$WORK/mcp" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock -p "ping the echo server" </dev/null >"$WORK/mcp_unapproved.out" 2>&1)
 grep -q "MCP server 'echo' from this project's config not started" "$WORK/mcp_unapproved.out" || fail "mcp: an unapproved project server was not refused: $(cat "$WORK/mcp_unapproved.out")"
 [ ! -e "$WORK/mcp/started" ] || fail "mcp: an unapproved project server was started"
+# --dangerously-skip-permissions starts it unasked
+start_mock --mcp
+(cd "$WORK/mcp" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --dangerously-skip-permissions -p "ping the echo server" </dev/null >"$WORK/mcp_skip.out" 2>&1)
+[ -e "$WORK/mcp/started" ] || fail "mcp: --dangerously-skip-permissions did not start the project's server: $(cat "$WORK/mcp_skip.out")"
+grep -qF "● mcp__echo__echo(" "$WORK/mcp_skip.out" || fail "mcp: --dangerously-skip-permissions: no MCP call: $(cat "$WORK/mcp_skip.out")"
+rm -f "$WORK/mcp/started"
 # the same file named with --mcp-config is the user's choice
 start_mock --mcp
 (cd "$WORK/mcp" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --mcp-config .mcp.json -p "ping the echo server" </dev/null >"$WORK/mcp.out" 2>&1)
@@ -150,7 +172,7 @@ echo $? >"$WORK/mcp.rc"
 grep -qF "● mcp__echo__echo(" "$WORK/mcp.out" || fail "mcp: transcript lacks the MCP call: $(cat "$WORK/mcp.out")"
 grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fail "mcp: the MCP tool's result did not reach the model: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log")"
 
-echo "[7/8] the setup wizard (on a pseudo-terminal)"
+echo "[7/9] the setup wizard (on a pseudo-terminal)"
 if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
     start_mock
     mkdir -p "$WORK/wiz/cfg/ncode" "$WORK/wiz/proj"
@@ -163,11 +185,58 @@ if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2
         grep -qF "$want" "$W" || fail "wizard: the config lacks $want: $(cat "$W")"
     done
     grep -q "ncode 0.*mock-large" "$WORK/wiz.out" || fail "wizard: the session did not start with the new model"
+    # /thinking on a terminal, with colors: real escape sequences, never
+    # a literal "\x1b" (a backtick literal cannot carry ESC)
+    (sleep 1; for a in "/thinking" "/thinking disable" "/thinking bogus" "/thinking enable" /exit; do printf '%s\r' "$a"; sleep 0.4; done) |
+        (cd "$WORK/wiz/proj" && XDG_CONFIG_HOME="$WORK/wiz/cfg" WIZ_KEY=k NCODE_API_KEY_ENV= timeout 30 script -q -c "'$WORK/ncode' --no-mcp" /dev/null >"$WORK/slash.out" 2>&1)
+    # what the four commands answered, in order (the line editor redraws
+    # the prompt as it goes, so the answers are matched, not the prompts)
+    got="$(tr -d '\r' <"$WORK/slash.out" | grep -E '^(thinking: |usage: /thinking)' | tr '\n' '|')"
+    [ "$got" = "thinking: shown|thinking: hidden|usage: /thinking [enable|disable]|thinking: shown|" ] || fail "slash: /thinking answered '$got'"
+    grep -q "$(printf '\033')\[2m" "$WORK/slash.out" || fail "slash: no color on a terminal"
+    grep -qF '\x1b' "$WORK/slash.out" && fail "slash: a literal \\x1b on the screen: $(cat -v "$WORK/slash.out" | head -3)"
 else
     echo "  SKIP: no script(1) for a pseudo-terminal"
 fi
 
-echo "[8/8] a server that is not there"
+echo "[8/9] the context: compressed when it overflows, when it is nearly full, and by /compress"
+# a server whose context takes 1500 bytes of messages: the run overflows
+# it, compresses (the mock's summary carries on its script) and finishes
+start_mock "--ctx 1500"
+run_ncode ctx --yes
+check_ctx() {
+    local name="$1" why="$2"
+    [ "$(cat "$WORK/$name.rc")" = 0 ] || fail "$name: exit $(cat "$WORK/$name.rc"): $(tail -5 "$WORK/$name.out")"
+    grep -qF "compressing the conversation ($why)" "$WORK/$name.out" || fail "$name: not compressed ($why): $(cat "$WORK/$name.out")"
+    grep -q "(conversation compressed: ~[0-9]* → ~[0-9]* tokens)" "$WORK/$name.out" || fail "$name: no compression note"
+    grep -q "Write a summary of this conversation" "$WORK/requests.log" || fail "$name: no summary was asked for"
+    grep -q "SUMMARY TOOLS=" "$WORK/requests.log" || fail "$name: the summary did not become the conversation"
+    [ "$(cat "$WORK/$name/out/a.txt" 2>/dev/null)" = "$(printf 'one\nthree')" ] || fail "$name: out/a.txt is '$(cat "$WORK/$name/out/a.txt" 2>/dev/null)'"
+    grep -qF "All done: out/a.txt now ends with three." "$WORK/$name.out" || fail "$name: the task did not finish"
+}
+check_ctx ctx "it no longer fits the model's context"
+# a model whose context (the server's context_length) is nearly full
+start_mock "--window 130"
+run_ncode window --yes
+check_ctx window "the context is nearly full"
+# /compress and /tokens at the prompt
+if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
+    start_mock "--window 100000"
+    mkdir -p "$WORK/cmp"
+    (sleep 1; for a in "make out/a.txt" "" "" "" "" "/tokens" "/compress the file" "/tokens" /exit; do printf '%s\r' "$a"; sleep 0.7; done) |
+        (cd "$WORK/cmp" && NO_COLOR=1 NCODE_API_KEY_ENV= timeout 40 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:$PORT/v1 -m mock --no-mcp --yes" /dev/null >"$WORK/cmp.out" 2>&1)
+    got="$(tr -d '\r' <"$WORK/cmp.out" | grep -E '^(context |used: )' | tr '\n' '|')"
+    case "$got" in
+        "context 110 of 100000 (0 %; compressed at 80 %)|used: prompt 400, completion 40|context ~"*" of 100000 (0 %; compressed at 80 %)|used: prompt 400, completion 40; compressed 1 time(s)|") ;;
+        *) fail "/tokens answered '$got'" ;;
+    esac
+    grep -qF "compressing the conversation (/compress)" "$WORK/cmp.out" || fail "/compress did not compress: $(tr -d '\r' <"$WORK/cmp.out" | tail -5)"
+    grep -q "Give most room to: the file" "$WORK/requests.log" || fail "/compress FOCUS did not reach the summary request"
+else
+    echo "  SKIP /compress: no script(1)"
+fi
+
+echo "[9/9] a server that is not there"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
 run_ncode gone
 [ "$(cat "$WORK/gone.rc")" = 1 ] || fail "gone: exit $(cat "$WORK/gone.rc"), want 1"

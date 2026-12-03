@@ -22,10 +22,14 @@ $ `stdlib/ext/json.nu`
     i cmd_timeout_ms
     Json mcp_servers  // name → {command, args}
     Json mcp_project  // name → T: the servers a project's own file defines
+    String remote_url  // /remote's server ("": the API root without its /v1)
+    String remote_key_env  // the variable holding its token ("": the API key)
+    i context_window  // the model's context in tokens (0: ask the server)
+    i auto_compress  // compress at this % of the context (0: never by itself)
 }
 
 @ config_default → Config {
-    ^ @ Config { ( string_from `https://api.openai.com/v1` ) ( string_new ) ( string_new ) 0 -1.0 50 F F 120000 ( json_obj_new ) ( json_obj_new ) }
+    ^ @ Config { ( string_from `https://api.openai.com/v1` ) ( string_new ) ( string_new ) 0 -1.0 50 F F 120000 ( json_obj_new ) ( json_obj_new ) ( string_new ) ( string_new ) 0 80 }
 }
 
 // A key a project's own file may not set: where the API key is sent, where
@@ -48,6 +52,15 @@ $ `stdlib/ext/json.nu`
     : b own_url | ! project ! ( __project_refuses j `base_url` )
     : b own_key | ! project ! ( __project_refuses j `api_key_env` )
     : b own_yes | ! project ! ( __project_refuses j `auto_yes` )
+    // where the transcript goes, and with which token, is the user's too
+    : b own_remote | ! project ! ( __project_refuses j `remote_url` )
+    : b own_rkey | ! project ! ( __project_refuses j `remote_key_env` )
+    ? own_remote {
+        ?? ( json_obj_get j `remote_url` ) { T v → { = . c remote_url ( string_from ( json_str_data v ) ) } F → {} }
+    } {}
+    ? own_rkey {
+        ?? ( json_obj_get j `remote_key_env` ) { T v → { = . c remote_key_env ( string_from ( json_str_data v ) ) } F → {} }
+    } {}
     ? own_url {
         ?? ( json_obj_get j `base_url` ) { T v → { = . c base_url ( string_from ( json_str_data v ) ) } F → {} }
     } {}
@@ -57,6 +70,11 @@ $ `stdlib/ext/json.nu`
     } {}
     ?? ( json_obj_get j `max_tokens` ) { T v → { = . c max_tokens ( json_as_int v ) } F → {} }
     ?? ( json_obj_get j `max_turns` ) { T v → { = . c max_turns ( json_as_int v ) } F → {} }
+    ?? ( json_obj_get j `context_window` ) { T v → { = . c context_window ( json_as_int v ) } F → {} }
+    ?? ( json_obj_get j `auto_compress` ) {
+        T v → { = . c auto_compress ? ( json_is_bool v ) ? ( json_bool_val v ) 80 0 ( json_as_int v ) }
+        F → {}
+    }
     ?? ( json_obj_get j `command_timeout_ms` ) { T v → { = . c cmd_timeout_ms ( json_as_int v ) } F → {} }
     ?? ( json_obj_get j `show_thinking` ) { T v → { = . c show_thinking ( json_bool_val v ) } F → {} }
     ? own_yes {
@@ -118,7 +136,7 @@ $ `stdlib/ext/json.nu`
     }
 }
 
-@ __env_set_str inout String dst s name → v {
+@ _env_set_str inout String dst s name → v {
     ?? ( env_get name ) {
         T v → { ? > ( string_len v ) 0 { = dst v } {} }
         F → {}
@@ -138,11 +156,11 @@ $ `stdlib/ext/json.nu`
 @ config_api_key Config c → String {
     : ~ String key ( string_new )
     ? > ( string_len . c key_env ) 0 {
-        ( __env_set_str key ( string_data . c key_env ) )
+        ( _env_set_str key ( string_data . c key_env ) )
         ^ key
     } {}
-    ( __env_set_str key `NCODE_API_KEY` )
-    ? == ( string_len key ) 0 { ( __env_set_str key `OPENAI_API_KEY` ) } {}
+    ( _env_set_str key `NCODE_API_KEY` )
+    ? == ( string_len key ) 0 { ( _env_set_str key `OPENAI_API_KEY` ) } {}
     ^ key
 }
 

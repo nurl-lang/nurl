@@ -23,53 +23,199 @@ $ `mcp.nu`
 $ `config.nu`
 $ `wizard.nu`
 $ `trust.nu`
+$ `remote.nu`
+$ `stdlib/std/time.nu`
+$ `stdlib/ext/http.nu`
+$ `stdlib/core/option.nu`
 
-@ VERSION → s { ^ `0.1.0` }
+@ VERSION → s { ^ `0.2.0` }
 
 // ── Output ──────────────────────────────────────────────────────────
 
+// Colors only on a terminal and without NO_COLOR; `tty` alone lets a
+// placeholder line be taken back.
 : Ui {
     b color
+    b tty
 }
 
 @ ui_new → Ui {
     : b no_color ?? ( env_get `NO_COLOR` ) { T v → > ( string_len v ) 0 F → F }
-    ^ @ Ui { & ( term_is_tty 1 ) ! no_color }
+    : b tty ( term_is_tty 1 )
+    ^ @ Ui { & tty ! no_color tty }
 }
 
-@ __sgr Ui ui s code → v {
-    ? . ui color {
-        ( nurl_print `\x1b[` )
-        ( nurl_print code )
-        ( nurl_print `m` )
-    } {}
+// ESC cannot ride in a backtick literal: term.nu's builders put it in.
+@ __sgr Ui ui i code → v {
+    ? . ui color { ( nurl_print ( string_data ( ansi_sgr code ) ) ) } {}
 }
 
-@ ui_dim Ui ui → v { ( __sgr ui `2` ) }
+@ ui_dim Ui ui → v { ( __sgr ui 2 ) }
 
-@ ui_tool Ui ui → v { ( __sgr ui `36` ) }
+@ ui_tool Ui ui → v { ( __sgr ui 36 ) }
 
-@ ui_err Ui ui → v { ( __sgr ui `31` ) }
+@ ui_err Ui ui → v { ( __sgr ui 31 ) }
 
-@ ui_reset Ui ui → v { ( __sgr ui `0` ) }
+@ ui_reset Ui ui → v { ( __sgr ui 0 ) }
 
-// The first line of `t`, at most `n` bytes of it.
+// Back to the start of the line, and wipe it.
+@ ui_wipe_line Ui ui → v {
+    : String s ( string_from `\r` )
+    ( string_push_char s 27 )
+    ( string_push_str s `[2K` )
+    ( nurl_print ( string_data s ) )
+}
+
+@ __is_ws i c → b { ^ | | == c 32 == c 10 | == c 9 == c 13 }
+
+// The first line of `t` that is not blank, at most `n` bytes of it; and
+// how many lines are left after it.
 @ __first_line s t i n → String {
-    : String src ( string_trim_end ( string_from t ) )
+    : String src ( string_trim ( string_from t ) )
     : ~ i k 0
     : i len ( string_len src )
     ~ & < k len & < k n != ( string_get src k ) 10 { = k + k 1 }
-    : String out ( string_substr src 0 k )
-    ? < k len { ( string_push_str out ` …` ) } {}
+    : String out ( string_trim_end ( string_substr src 0 k ) )
+    ? & < k len != ( string_get src k ) 10 { ( string_push_str out ` …` ) } {}
     ^ out
 }
 
-// How a call looks in the transcript: `name(args)`, the args cut short.
+// Streamed text, printed tidily: blank space before the first words is
+// dropped, and blank space after the last is held back until more words
+// follow (a run of blank lines becomes one).
+: Pen {
+    String held
+    b started
+}
+
+@ pen_new → Pen { ^ @ Pen { ( string_new ) F } }
+
+@ __has_words s t → b {
+    : String src ( string_from t )
+    : ~ i k 0
+    ~ < k ( string_len src ) {
+        ? ( __is_ws ( string_get src k ) ) {} { ^ T }
+        = k + k 1
+    }
+    ^ F
+}
+
+@ pen_put inout Pen p s piece → v {
+    : String t ( string_from piece )
+    : i n ( string_len t )
+    : ~ i e n
+    ~ & > e 0 ( __is_ws ( string_get t - e 1 ) ) { = e - e 1 }
+    ? == e 0 {
+        ? . p started { ( string_push_str . p held piece ) } {}
+        ^
+    } {}
+    : ~ i b 0
+    ? . p started {
+        ? > ( string_count . p held `\n` ) 2 { ( nurl_print `\n\n` ) } { ( nurl_print ( string_data . p held ) ) }
+    } {
+        ~ ( __is_ws ( string_get t b ) ) { = b + b 1 }
+        = . p started T
+    }
+    ( nurl_print ( string_data ( string_substr t b - e b ) ) )
+    = . p held ( string_substr t e - n e )
+}
+
+// `p` as the transcript shows it: relative to the working directory
+// when it is under it ("." for the directory itself).
+@ __rel s p → String {
+    : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_new ) }
+    : String path ( string_from p )
+    ? == ( string_len cwd ) 0 { ^ path } {}
+    ? != 0 ( nurl_str_eq p ( string_data cwd ) ) { ^ ( string_from `.` ) } {}
+    : String pre ( string_clone cwd )
+    ? ( string_ends_with pre `/` ) {} { ( string_push_str pre `/` ) }
+    ? ( string_starts_with path ( string_data pre ) ) {
+        ^ ( string_substr path ( string_len pre ) - ( string_len path ) ( string_len pre ) )
+    } {}
+    ^ path
+}
+
+// What a tool call is about, for the transcript: a built-in tool's main
+// argument, or the arguments as written.
+@ __call_args s name s raw → String {
+    : String out ( string_new )
+    ?? ( json_parse raw ) {
+        T a → {
+            ? ( json_is_obj a ) {
+                ? != 0 ( nurl_str_eq name `run_command` ) {
+                    ( string_push_str out ( arg_str a `command` ) )
+                    : String dir ( __rel ( arg_str a `cwd` ) )
+                    ? & > ( string_len dir ) 0 == 0 ( nurl_str_eq ( string_data dir ) `.` ) {
+                        ( string_push_str out `  (in ` )
+                        ( string_push_str out ( string_data dir ) )
+                        ( string_push_str out `)` )
+                    } {}
+                    ^ out
+                } {}
+                ? | != 0 ( nurl_str_eq name `find_files` ) != 0 ( nurl_str_eq name `search` ) {
+                    ( string_push_str out ( arg_str a `pattern` ) )
+                    ? > ( nurl_str_len ( arg_str a `path` ) ) 0 {
+                        ( string_push_str out ` in ` )
+                        ( string_push_str out ( string_data ( __rel ( arg_str a `path` ) ) ) )
+                    } {}
+                    ? > ( nurl_str_len ( arg_str a `glob` ) ) 0 {
+                        ( string_push_str out ` (` )
+                        ( string_push_str out ( arg_str a `glob` ) )
+                        ( string_push_str out `)` )
+                    } {}
+                    ^ out
+                } {}
+                ? ( is_builtin name ) {
+                    ( string_push_str out ( string_data ( __rel ( arg_str a `path` ) ) ) )
+                    ^ out
+                } {}
+            } {}
+        }
+        F _ → {}
+    }
+    ( string_push_str out raw )
+    ^ out
+}
+
+// How a call looks in the transcript: `name(what)`, cut short.
 @ __call_line s name s args → String {
     : String out ( string_from name )
     ( string_push_str out `(` )
-    ( string_push_str out ( string_data ( __first_line args 160 ) ) )
+    ( string_push_str out ( string_data ( __first_line ( string_data ( __call_args name args ) ) 160 ) ) )
     ( string_push_str out `)` )
+    ^ out
+}
+
+// How a result looks in the transcript: its first line (after
+// run_command's "[exit 0]"), and how many more there are.
+@ __result_line s text → String {
+    : String t ( string_trim ( string_from text ) )
+    : ~ String body ( string_clone t )
+    : ~ String out ( string_new )
+    ?? ( string_index_of t `\n` ) {
+        T nl → {
+            : String head ( string_substr t 0 nl )
+            ? & ( string_starts_with head `[exit ` ) ( string_ends_with head `]` ) {
+                ? != 0 ( nurl_str_eq ( string_data head ) `[exit 0]` ) {} {
+                    ( string_push_str out ( string_data head ) )
+                    ( string_push_str out ` ` )
+                }
+                = body ( string_trim ( string_substr t + nl 1 - - ( string_len t ) nl 1 ) )
+            } {}
+        }
+        F → {}
+    }
+    ? == ( string_len body ) 0 {
+        ? == ( string_len out ) 0 { ( string_push_str out `(no output)` ) } {}
+        ^ out
+    } {}
+    ( string_push_str out ( string_data ( __first_line ( string_data body ) 120 ) ) )
+    : i more ( string_count body `\n` )
+    ? > more 0 {
+        ( string_push_str out `  (+` )
+        ( string_push_int out more )
+        ( string_push_str out ? == more 1 ` line)` ` lines)` )
+    } {}
     ^ out
 }
 
@@ -83,8 +229,14 @@ $ `trust.nu`
     ( Vec Json ) tools
     ( Vec Json ) msgs
     Ui ui
-    i prompt_tokens
+    i prompt_tokens  // every request's, summed
     i completion_tokens
+    i ctx_tokens  // the conversation as the model last read it (prompt and reply)
+    i n_ctx  // the model's context (0: not known)
+    i win_tries  // times the server was asked for it
+    i compressed  // times the conversation was compressed
+    b overflow  // the last request failed: the conversation is longer than the context
+    b ctx_est  // ctx_tokens is an estimate (no usage came, or compressed since)
 }
 
 @ __os_name → s {
@@ -148,6 +300,7 @@ $ `trust.nu`
     } {}
     : String name ( string_from ( openai_call_name call ) )
     : String raw ( string_from ( openai_call_args call ) )
+    : String callln ( __call_line ( string_data name ) ( string_data raw ) )
     ( ui_tool . ss ui )
     ( nurl_print `● ` )
     ( nurl_print ( string_data ( __call_line ( string_data name ) ( string_data raw ) ) ) )
@@ -171,9 +324,15 @@ $ `trust.nu`
     }
     ? . out is_error { ( ui_err . ss ui ) } { ( ui_dim . ss ui ) }
     ( nurl_print `  ⎿ ` )
-    ( nurl_print ( string_data ( __first_line ( string_data . out text ) 200 ) ) )
+    : String rline ( __result_line ( string_data . out text ) )
+    ( nurl_print ( string_data rline ) )
     ( ui_reset . ss ui )
     ( nurl_print `\n` )
+    ? ( remote_on ) {
+        : String full ( string_from ( string_data . out text ) )
+        : String cut ? > ( string_len full ) 8000 ( string_substr full 0 8000 ) full
+        ( remote_tool ( string_data callln ) ( string_data rline ) ( string_data cut ) . out is_error )
+    } {}
     : String body ? . out is_error ( string_from `Error: ` ) ( string_new )
     ( string_push_str body ( string_data . out text ) )
     ( vec_push [Json] . ss msgs ( openai_msg_tool ( string_data id ) ( string_data body ) ) )
@@ -188,46 +347,82 @@ $ `trust.nu`
     : ~ OpenAIStream st ?? ( openai_chat_stream . ss api req ) {
         T v → v
         F e → {
+            ? ( __is_overflow e ) {
+                // (run_turns compresses the conversation and asks again)
+                = . ss overflow T
+                ^ @ ?Json { F }
+            } {}
             ( ui_err . ss ui )
             ( nurl_print `error: ` )
             ( nurl_print ( string_data ( openai_err_text e ) ) )
             ( ui_reset . ss ui )
             ( nurl_print `\n` )
+            ( remote_error ( string_data ( openai_err_text e ) ) )
             ^ @ ?Json { F }
         }
     }
-    : ~ b thinking F  // the dim reasoning text is on screen
-    : ~ b any_text F
-    : ~ b noted F  // "thinking…" was said
+    // what streams, for a /remote session's browser
+    : b mirror ( remote_on )
+    : ~ String said ( string_new )
+    : ~ String mused ( string_new )
+    : ~ i shown 0
+    : ~ Pen thought ( pen_new )
+    : ~ Pen answer ( pen_new )
+    : ~ b thinking F  // the dim reasoning text is being printed
+    : ~ b noted F  // the "thinking…" placeholder is on screen
     ~ ( openai_stream_next st ) {
         : s th ( openai_stream_thought st )
-        ? > ( nurl_str_len th ) 0 {
+        ? ( __has_words th ) {
             ? . . ss cfg show_thinking {
                 ? thinking {} { ( ui_dim . ss ui ) = thinking T }
-                ( nurl_print th )
+                ( pen_put thought th )
             } {
-                ? | noted any_text {} {
+                ? | noted . answer started {} {
                     ( ui_dim . ss ui )
-                    ( nurl_print `thinking…\n` )
+                    ( nurl_print `thinking…` )
                     ( ui_reset . ss ui )
+                    ? . . ss ui tty {} { ( nurl_print `\n` ) }
                     = noted T
                 }
             }
-        } {}
+        } {
+            ? thinking { ( pen_put thought th ) } {}
+        }
         : s tx ( openai_stream_text st )
-        ? > ( nurl_str_len tx ) 0 {
-            ? thinking { ( ui_reset . ss ui ) ( nurl_print `\n` ) = thinking F } {}
-            // the answer starts at its first non-blank piece
-            ? any_text { ( nurl_print tx ) } {
-                : String t ( string_trim_start ( string_from tx ) )
-                ? > ( string_len t ) 0 { ( nurl_print ( string_data t ) ) = any_text T } {}
-            }
+        ? ( __has_words tx ) {
+            ? thinking {
+                ( ui_reset . ss ui )
+                ( nurl_print `\n\n` )
+                = thinking F
+            } {}
+            ? & noted . . ss ui tty { ( ui_wipe_line . ss ui ) = noted F } {}
         } {}
+        ( pen_put answer tx )
         ( flush )
+        ? mirror {
+            ( string_push_str said tx )
+            ( string_push_str mused th )
+            : i now ( now_ms )
+            ? > - now shown 150 {
+                ( remote_live ( string_data said ) ( string_data mused ) )
+                = shown now
+            } {}
+        } {}
     }
-    ? thinking { ( ui_reset . ss ui ) ( nurl_print `\n` ) } {}
-    ? any_text { ( nurl_print `\n` ) } {}
+    ? mirror {
+        ( remote_live `` `` )
+        ? | > ( string_len ( string_trim said ) ) 0 > ( string_len ( string_trim mused ) ) 0 {
+            ( remote_reply ( string_data ( string_trim said ) ) ( string_data ( string_trim mused ) ) )
+        } {}
+    } {}
+    ? thinking {
+        ( ui_reset . ss ui )
+        ( nurl_print ? . answer started `\n` `\n\n` )
+    } {}
+    ? & noted . . ss ui tty { ( ui_wipe_line . ss ui ) } {}
+    ? . answer started { ( nurl_print `\n` ) } {}
     ? ( openai_stream_failed st ) {
+        ( remote_error ( openai_stream_error st ) )
         ( ui_err . ss ui )
         ( nurl_print `error: ` )
         ( nurl_print ( openai_stream_error st ) )
@@ -236,19 +431,279 @@ $ `trust.nu`
         ^ @ ?Json { F }
     } {}
     : Json r ( openai_stream_reply st )
-    = . ss prompt_tokens + . ss prompt_tokens ( openai_prompt_tokens r )
-    = . ss completion_tokens + . ss completion_tokens ( openai_completion_tokens r )
+    : i pt ( openai_prompt_tokens r )
+    : i ct ( openai_completion_tokens r )
+    = . ss prompt_tokens + . ss prompt_tokens pt
+    = . ss completion_tokens + . ss completion_tokens ct
+    // how full the context is: the server's count, else an estimate
+    = . ss ctx_tokens ? > + pt ct 0 + pt ct + ( __ctx_estimate . ss msgs ) / + ( string_len ( json_stringify r ) ) 3 4
+    = . ss ctx_est == + pt ct 0
+    ? & == . ss n_ctx 0 < . ss win_tries 3 { : i _w ( __ctx_window ss ) } {}
+    ( __push_tokens ss )
     ^ @ ?Json { T r }
+}
+
+// ── The context: how full it is, and compressing it ─────────────────
+
+// A rough count when the server sent no usage: a token ≈ 4 bytes.
+@ __ctx_estimate ( Vec Json ) msgs → i {
+    : ~ i n 0
+    : ~ i k 0
+    ~ < k ( vec_len [Json] msgs ) {
+        = n + n ( string_len ( json_stringify ( vec_at [Json] msgs k ) ) )
+        = k + k 1
+    }
+    ^ / + n 3 4
+}
+
+@ __push_tokens Session ss → v {
+    ( remote_tokens . ss ctx_tokens . ss prompt_tokens . ss completion_tokens ( __ctx_known ss ) . ss compressed )
+}
+
+// The context window, as far as it is known (0: not).
+@ __ctx_known Session ss → i {
+    ? > . . ss cfg context_window 0 { ^ . . ss cfg context_window } {}
+    ^ . ss n_ctx
+}
+
+@ __ctx_field Json m → i {
+    ?? ( json_obj_get m `context_length` ) { T v → { ^ ( json_as_int v ) } F → {} }
+    ?? ( json_obj_get m `max_model_len` ) { T v → { ^ ( json_as_int v ) } F → {} }
+    ?? ( json_obj_get m `context_window` ) { T v → { ^ ( json_as_int v ) } F → {} }
+    ^ 0
+}
+
+// The model's context window: the config's context_window, else what the
+// server's /models says of the model (context_length, max_model_len or
+// context_window — nurllama tells it once the model is loaded, so it is
+// asked again after a reply, three times at most); 0 when nobody says.
+@ __ctx_window inout Session ss → i {
+    ? > . . ss cfg context_window 0 { ^ . . ss cfg context_window } {}
+    ? | > . ss n_ctx 0 >= . ss win_tries 3 { ^ . ss n_ctx } {}
+    = . ss win_tries + . ss win_tries 1
+    : ~ String u ( string_clone . . ss cfg base_url )
+    ? ( string_ends_with u `/` ) { = u ( string_substr u 0 - ( string_len u ) 1 ) } {}
+    ( string_push_str u `/models` )
+    : String key ( config_api_key . ss cfg )
+    : String h ( string_new )
+    ? > ( string_len key ) 0 {
+        ( string_push_str h `Authorization: Bearer ` )
+        ( string_push_str h ( string_data key ) )
+        ( string_push_str h `\r\n` )
+    } {}
+    : ~ i found 0
+    ?? ( http_request_to `GET` ( string_data u ) `` ( string_data h ) 10000 5000 ) {
+        T r → {
+            ? == ( http_status r ) 200 {
+                ?? ( json_parse ( http_body_str r ) ) {
+                    T j → {
+                        ?? ( json_obj_get j `data` ) {
+                            T arr → {
+                                : ~ i k 0
+                                ~ < k ( json_arr_len arr ) {
+                                    ?? ( json_arr_get arr k ) {
+                                        T m → {
+                                            : String id ?? ( json_obj_get m `id` ) { T v → ( string_from ( json_str_data v ) ) F → ( string_new ) }
+                                            ? ( string_eq id . . ss cfg model ) { = found ( __ctx_field m ) } {}
+                                        }
+                                        F → {}
+                                    }
+                                    = k + k 1
+                                }
+                            }
+                            F → {}
+                        }
+                    }
+                    F _ → {}
+                }
+            } {}
+        }
+        F _ → {}
+    }
+    = . ss n_ctx found
+    ^ found
+}
+
+// The request failed because the conversation does not fit the context.
+@ __is_overflow OpenAIErr e → b {
+    ? != . e status 400 { ^ F } {}
+    : String m ( string_to_lower . e message )
+    ^ | ( string_contains m `context` ) ( string_contains m `too long` )
+}
+
+// Time to compress: auto_compress % of a known context is full.
+@ __should_compress Session ss → b {
+    : i win ( __ctx_known ss )
+    ? | | == . . ss cfg auto_compress 0 == win 0 <= ( vec_len [Json] . ss msgs ) 2 { ^ F } {}
+    ^ >= * . ss ctx_tokens 100 * win . . ss cfg auto_compress
+}
+
+@ __compress_ask → s {
+    ^ `Write a summary of this conversation so far, for yourself: the conversation will be replaced by it, and you will carry on from the summary alone. Include the user's requests and goals (their exact words where they matter), what was decided and why, the files read or changed (paths) and what in them matters, the commands run and what they showed, what is done, what remains, and the next step. Keep exact names, paths, numbers and error messages. Call no tools; write only the summary.`
+}
+
+// `msgs` with each message's text cut to `max` bytes (its start and its
+// end): long tool results are what fills a context.
+@ __msgs_cut ( Vec Json ) msgs i max → ( Vec Json ) {
+    : ~ ( Vec Json ) out ( vec_new [Json] )
+    : ~ i k 0
+    ~ < k ( vec_len [Json] msgs ) {
+        : Json m ( json_clone ( vec_at [Json] msgs k ) )
+        : ~ ? String cut @ ?String { F }
+        ?? ( json_obj_get m `content` ) {
+            T v → {
+                ? ( json_is_str v ) {
+                    : String c ( string_from ( json_str_data v ) )
+                    ? > ( string_len c ) max {
+                        : String t ( string_substr c 0 / max 2 )
+                        ( string_push_str t `\n…(cut)…\n` )
+                        ( string_push_str t ( string_data ( string_substr c - ( string_len c ) / max 4 / max 4 ) ) )
+                        = cut @ ?String { T t }
+                    } {}
+                } {}
+            }
+            F → {}
+        }
+        ?? cut { T t → { ( json_obj_set m `content` ( json_str_lit ( string_data t ) ) ) } F → {} }
+        ( vec_push [Json] out m )
+        = k + k 1
+    }
+    ^ out
+}
+
+// The model's summary of the conversation (each message cut to `max`).
+@ __summarize Session ss i max s focus → !String OpenAIErr {
+    : ~ ( Vec Json ) ms ( __msgs_cut . ss msgs max )
+    : String ask ( string_from ( __compress_ask ) )
+    ? > ( nurl_str_len focus ) 0 {
+        ( string_push_str ask `\nGive most room to: ` )
+        ( string_push_str ask focus )
+    } {}
+    ( vec_push [Json] ms ( openai_msg `user` ( string_data ask ) ) )
+    // the same tools as ever (the prompt's start stays as the server has
+    // it cached), but none to call
+    : Json req ( openai_request ( string_data . . ss cfg model ) ms . ss tools )
+    ? > ( vec_len [Json] . ss tools ) 0 { ( json_obj_set req `tool_choice` ( json_str_lit `none` ) ) } {}
+    ?? ( openai_chat . ss api req ) {
+        T r → {
+            : ~ String t ( string_from ( openai_content r ) )
+            ?? ( string_index_of t `</think>` ) {
+                T at → { = t ( string_substr t + at 8 - ( string_len t ) + at 8 ) }
+                F → {}
+            }
+            ^ @ !String OpenAIErr { T ( string_trim t ) }
+        }
+        F e → { ^ @ !String OpenAIErr { F e } }
+    }
+}
+
+// Replace the conversation with the model's summary of it (the system
+// prompt, with the summary under it). `focus`: what the summary should
+// keep most of; `why`: said on the transcript. T when it was done.
+@ compress inout Session ss s focus s why → b {
+    ? <= ( vec_len [Json] . ss msgs ) 1 {
+        ( nurl_print `(nothing to compress yet)\n` )
+        ^ F
+    } {}
+    // (the estimate counts what came after the last reply too)
+    : i est ( __ctx_estimate . ss msgs )
+    : i before ? > . ss ctx_tokens est . ss ctx_tokens est
+    ( ui_dim . ss ui )
+    ( nurl_print `compressing the conversation (` )
+    ( nurl_print why )
+    ( nurl_print `)…` )
+    ( ui_reset . ss ui )
+    ( nurl_print `\n` )
+    ( flush )
+    : ~ ? String sum @ ?String { F }
+    : ~ String err ( string_new )
+    ?? ( __summarize ss 1000000000 focus ) {
+        T t → { = sum @ ?String { T t } }
+        F e → {
+            ? ( __is_overflow e ) {
+                // too long to summarize whole: the long messages cut
+                ?? ( __summarize ss 4000 focus ) {
+                    T t → { = sum @ ?String { T t } }
+                    F e2 → { = err ( openai_err_text e2 ) }
+                }
+            } { = err ( openai_err_text e ) }
+        }
+    }
+    ?? sum {
+        T t → {
+            ? == ( string_len t ) 0 {} {
+                : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
+                : String sp ( system_prompt ( string_data cwd ) )
+                ( string_push_str sp `\n\n## The conversation so far (compressed)\n\nThe earlier turns of this session were replaced by this summary, which you wrote:\n\n` )
+                ( string_push_str sp ( string_data t ) )
+                = . ss msgs ( vec_new [Json] )
+                ( vec_push [Json] . ss msgs ( openai_msg `system` ( string_data sp ) ) )
+                = . ss ctx_tokens ( __ctx_estimate . ss msgs )
+                = . ss ctx_est T
+                = . ss compressed + . ss compressed 1
+                : String note ( string_from `(conversation compressed: ~` )
+                ( string_push_str note ( nurl_str_int before ) )
+                ( string_push_str note ` → ~` )
+                ( string_push_str note ( nurl_str_int . ss ctx_tokens ) )
+                ( string_push_str note ` tokens)` )
+                ( ui_dim . ss ui )
+                ( nurl_print ( string_data note ) )
+                ( ui_reset . ss ui )
+                ( nurl_print `\n` )
+                ( remote_note ( string_data note ) )
+                ( __push_tokens ss )
+                ^ T
+            }
+            = err ( string_from `the model gave no summary` )
+        }
+        F → {}
+    }
+    : String m ( string_from `could not compress the conversation: ` )
+    ( string_push_str m ( string_data err ) )
+    ( ui_err . ss ui )
+    ( nurl_print ( string_data m ) )
+    ( ui_reset . ss ui )
+    ( nurl_print `\n` )
+    ( remote_error ( string_data m ) )
+    ^ F
+}
+
+// After a compression in the middle of a task: the model is to go on.
+@ __carry_on inout Session ss → v {
+    ( vec_push [Json] . ss msgs ( openai_msg `user` `(The conversation was compressed to fit the model's context: the summary is in the system prompt. Carry on with the task from where it leaves off.)` ) )
 }
 
 // Work on the conversation until the model answers without a tool call.
 // T when it did.
 @ run_turns inout Session ss → b {
     : ~ i turn 0
+    : ~ b retried F
     ~ < turn . . ss cfg max_turns {
-        : Json r ?? ( ask_model ss ) {
+        ? & > turn 0 ( __should_compress ss ) {
+            ? ( compress ss `` `the context is nearly full` ) { ( __carry_on ss ) } {}
+        } {}
+        = . ss overflow F
+        : ?Json got ( ask_model ss )
+        ? & ! ( opt_is_some [Json] got ) & . ss overflow ! retried {
+            // too long for the model: compressed, then asked again
+            = retried T
+            ? ( compress ss `` `it no longer fits the model's context` ) {
+                ( __carry_on ss )
+                continue
+            } { ^ F }
+        } {}
+        ? ( opt_is_some [Json] got ) { = retried F } {}  // (a new overflow later may be compressed again)
+        : Json r ?? got {
             T v → v
-            F → { ^ F }
+            F → {
+                ? . ss overflow {
+                    ( ui_err . ss ui )
+                    ( nurl_print `error: the conversation does not fit the model's context, even compressed\n` )
+                    ( ui_reset . ss ui )
+                    ( remote_error `the conversation does not fit the model's context, even compressed` )
+                } {}
+                ^ F
+            }
         }
         ( vec_push [Json] . ss msgs ( openai_msg_from_reply r ) )
         : ( Vec Json ) calls ( openai_tool_calls r )
@@ -276,8 +731,12 @@ $ `trust.nu`
 }
 
 @ ask inout Session ss s text → b {
+    ( remote_busy T )
+    ? ( __should_compress ss ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
     ( vec_push [Json] . ss msgs ( openai_msg `user` text ) )
-    ^ ( run_turns ss )
+    : b ok ( run_turns ss )
+    ( remote_busy F )
+    ^ ok
 }
 
 // ── Interactive ─────────────────────────────────────────────────────
@@ -288,7 +747,10 @@ $ `trust.nu`
     ( nurl_print `  /model [NAME]  show or change the model\n` )
     ( nurl_print `  /models        the models the server offers\n` )
     ( nurl_print `  /tools         the tools the model can use\n` )
-    ( nurl_print `  /tokens        tokens used so far\n` )
+    ( nurl_print `  /tokens        how full the context is, and the tokens used so far\n` )
+    ( nurl_print `  /compress [FOCUS]  replace the conversation with the model's summary of it\n` )
+    ( nurl_print `  /thinking [enable|disable]  show or hide the model's reasoning\n` )
+    ( nurl_print `  /remote [off]  follow and drive this session from a browser (a link to open), or stop\n` )
     ( nurl_print `  /exit          leave (or Ctrl-D)\n` )
 }
 
@@ -311,30 +773,215 @@ $ `trust.nu`
     ^ ( term_read_line `› ` history )
 }
 
+// The server /remote uses: remote_url, or the API root without its /v1.
+@ __remote_root Config c → String {
+    ? > ( string_len . c remote_url ) 0 { ^ ( string_clone . c remote_url ) } {}
+    : ~ String b ( string_clone . c base_url )
+    ? ( string_ends_with b `/` ) { = b ( string_substr b 0 - ( string_len b ) 1 ) } {}
+    ? ( string_ends_with b `/v1` ) { = b ( string_substr b 0 - ( string_len b ) 3 ) } {}
+    ^ b
+}
+
+// Open a /remote session and say where to take it.
+@ __remote_start inout Session ss → v {
+    ? ( remote_on ) {
+        ( nurl_print `remote: on — open ` )
+        ( nurl_print ( string_data ( remote_link ) ) )
+        ( nurl_print `\n` )
+        ^
+    } {}
+    : String root ( __remote_root . ss cfg )
+    : ~ String key ( string_new )
+    ? > ( string_len . . ss cfg remote_key_env ) 0 { ( _env_set_str key ( string_data . . ss cfg remote_key_env ) ) } { = key ( config_api_key . ss cfg ) }
+    : String client ( string_from `ncode ` )
+    ( string_push_str client ( VERSION ) )
+    : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
+    ?? ( remote_start ( string_data root ) ( string_data key ) ( string_data client ) ( string_data cwd ) ( string_data . . ss cfg model ) ) {
+        T link → {
+            ( nurl_print `remote: open this link in your browser to follow this session there and write to it:\n  ` )
+            ( nurl_print ( string_data link ) )
+            ( nurl_print `\n` )
+        }
+        F e → {
+            ( ui_err . ss ui )
+            ( nurl_print `remote: ` )
+            ( nurl_print ( string_data e ) )
+            ( ui_reset . ss ui )
+            ( nurl_print `\n` )
+        }
+    }
+}
+
+// The next line to act on: "L…" typed, "W…" from the browser, "E" at the
+// end of input. With /remote on, the browser is listened to while waiting.
+@ __next_input Session ss ( Vec String ) history → String {
+    ? ( remote_keys ) {} {
+        ?? ( read_input history ) {
+            T l → {
+                : String o ( string_from `L` )
+                ( string_push_str o ( string_data l ) )
+                ^ o
+            }
+            F → { ^ ( string_from `E` ) }
+        }
+    }
+    ~ T {
+        : String m ( rin_next `› ` history )
+        : i k ? > ( string_len m ) 0 ( string_get m 0 ) 69
+        : String rest ( string_substr m 1 - ( string_len m ) 1 )
+        ? == k 78 {
+            ( ui_dim . ss ui )
+            ( nurl_print `(` )
+            ( nurl_print ( string_data rest ) )
+            ( nurl_print `)\n` )
+            ( ui_reset . ss ui )
+            continue
+        } {}
+        ? == k 65 { continue } {}
+        ? == k 83 {
+            : ( Vec String ) parts ( __rs_split rest )
+            ( nurl_print `› ` )
+            ( nurl_print ( string_data ( vec_at [String] parts 0 ) ) )
+            ( ui_dim . ss ui )
+            : String names ( __file_names ( string_data ( vec_at [String] parts 1 ) ) )
+            ? > ( string_len names ) 0 {
+                ( nurl_print `  [+ ` )
+                ( nurl_print ( string_data names ) )
+                ( nurl_print `]` )
+            } {}
+            ( nurl_print `   ← from the browser` )
+            ( ui_reset . ss ui )
+            ( nurl_print `\n` )
+            : String o ( string_from `W` )
+            ( string_push_str o ( string_data rest ) )
+            ^ o
+        } {}
+        ^ m
+    }
+    ^ ( string_from `E` )
+}
+
+// A browser message's three parts (text, files, what the model gets of
+// them), apart by RS.
+@ __rs_split String m → ( Vec String ) {
+    : String rs ( string_new )
+    ( string_push_char rs 30 )
+    : ~ ( Vec String ) p ( string_split m ( string_data rs ) )
+    ~ < ( vec_len [String] p ) 3 { ( vec_push [String] p ( string_new ) ) }
+    ^ p
+}
+
+// The names in a JSON array of file heads, comma-separated.
+@ __file_names s files → String {
+    : ~ String out ( string_new )
+    ? == ( nurl_str_len files ) 0 { ^ out } {}
+    ?? ( json_parse files ) {
+        T a → {
+            : ~ i k 0
+            ~ < k ( json_arr_len a ) {
+                ?? ( json_arr_get a k ) {
+                    T f → {
+                        ?? ( json_obj_get f `name` ) {
+                            T n → {
+                                ? > ( string_len out ) 0 { ( string_push_str out `, ` ) } {}
+                                ( string_push_str out ( json_str_data n ) )
+                            }
+                            F → {}
+                        }
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F _ → {}
+    }
+    ^ out
+}
+
 @ repl inout Session ss → v {
     : ( Vec String ) history ( vec_new [String] )
     ~ T {
-        : String line ?? ( read_input history ) {
-            T l → ( string_trim l )
-            F → { ( nurl_print `\n` ) ^ }
-        }
-        ? == ( string_len line ) 0 { continue } {}
+        : String got ( __next_input ss history )
+        ? | == ( string_len got ) 0 == ( string_get got 0 ) 69 { ( nurl_print `\n` ) ^ } {}
+        : b web == ( string_get got 0 ) 87
+        : ( Vec String ) parts ( __rs_split ( string_substr got 1 - ( string_len got ) 1 ) )
+        : String line ( string_trim ( vec_at [String] parts 0 ) )
+        : String files ( string_clone ( vec_at [String] parts 1 ) )
+        : String attached ( string_clone ( vec_at [String] parts 2 ) )
+        ? & == ( string_len line ) 0 == ( string_len attached ) 0 { continue } {}
         ( vec_push [String] history ( string_clone line ) )
         : s l ( string_data line )
         ? | != 0 ( nurl_str_eq l `/exit` ) != 0 ( nurl_str_eq l `/quit` ) { ^ } {}
         ? != 0 ( nurl_str_eq l `/help` ) { ( __help ) continue } {}
+        ? != 0 ( nurl_str_eq l `/remote` ) { ( __remote_start ss ) continue } {}
+        ? != 0 ( nurl_str_eq l `/remote off` ) {
+            ? ( remote_on ) { ( remote_stop ) ( nurl_print `remote: closed\n` ) } { ( nurl_print `remote: off\n` ) }
+            continue
+        } {}
         ? != 0 ( nurl_str_eq l `/clear` ) {
+            ( remote_note `(new conversation)` )
             ( session_reset ss )
+            = . ss ctx_tokens 0
+            ( __push_tokens ss )
             ( nurl_print `(new conversation)\n` )
+            continue
+        } {}
+        ? | != 0 ( nurl_str_eq l `/thinking` ) != 0 ( nurl_str_starts l `/thinking ` ) {
+            : String arg ( string_trim ( string_substr line 9 - ( string_len line ) 9 ) )
+            : s a ( string_data arg )
+            ? | != 0 ( nurl_str_eq a `enable` ) | != 0 ( nurl_str_eq a `on` ) != 0 ( nurl_str_eq a `show` ) {
+                = . . ss cfg show_thinking T
+            } {
+                ? | != 0 ( nurl_str_eq a `disable` ) | != 0 ( nurl_str_eq a `off` ) != 0 ( nurl_str_eq a `hide` ) {
+                    = . . ss cfg show_thinking F
+                } {
+                    ? > ( string_len arg ) 0 {
+                        ( nurl_print `usage: /thinking [enable|disable]\n` )
+                        continue
+                    } {}
+                }
+            }
+            ( nurl_print ? . . ss cfg show_thinking `thinking: shown\n` `thinking: hidden\n` )
             continue
         } {}
         ? != 0 ( nurl_str_eq l `/tools` ) { ( __list_tools ss ) continue } {}
         ? != 0 ( nurl_str_eq l `/tokens` ) {
-            ( nurl_print `prompt ` )
+            : i win ( __ctx_window ss )
+            : i cur ? > . ss ctx_tokens 0 . ss ctx_tokens ( __ctx_estimate . ss msgs )
+            ( nurl_print `context ` )
+            ( nurl_print ? & > . ss ctx_tokens 0 ! . ss ctx_est `` `~` )
+            ( nurl_print ( nurl_str_int cur ) )
+            ? > win 0 {
+                ( nurl_print ` of ` )
+                ( nurl_print ( nurl_str_int win ) )
+                ( nurl_print ` (` )
+                ( nurl_print ( nurl_str_int / * cur 100 win ) )
+                ( nurl_print ` %` )
+                ? > . . ss cfg auto_compress 0 {
+                    ( nurl_print `; compressed at ` )
+                    ( nurl_print ( nurl_str_int . . ss cfg auto_compress ) )
+                    ( nurl_print ` %` )
+                } {}
+                ( nurl_print `)` )
+            } { ( nurl_print ` (the model's context is not known: set context_window)` ) }
+            ( nurl_print `\nused: prompt ` )
             ( nurl_print ( nurl_str_int . ss prompt_tokens ) )
             ( nurl_print `, completion ` )
             ( nurl_print ( nurl_str_int . ss completion_tokens ) )
+            ? > . ss compressed 0 {
+                ( nurl_print `; compressed ` )
+                ( nurl_print ( nurl_str_int . ss compressed ) )
+                ( nurl_print ` time(s)` )
+            } {}
             ( nurl_print `\n` )
+            continue
+        } {}
+        ? | != 0 ( nurl_str_eq l `/compress` ) != 0 ( nurl_str_starts l `/compress ` ) {
+            : String focus ( string_trim ( string_substr line 9 - ( string_len line ) 9 ) )
+            ( remote_busy T )
+            : b _c ( compress ss ( string_data focus ) `/compress` )
+            ( remote_busy F )
             continue
         } {}
         ? != 0 ( nurl_str_eq l `/models` ) {
@@ -354,7 +1001,13 @@ $ `trust.nu`
         } {}
         ? != 0 ( nurl_str_starts l `/model` ) {
             : String rest ( string_trim ( string_substr line 6 - ( string_len line ) 6 ) )
-            ? > ( string_len rest ) 0 { = . . ss cfg model rest } {}
+            ? > ( string_len rest ) 0 {
+                ( remote_model ( string_data rest ) )
+                = . . ss cfg model rest
+                // (another model, another context)
+                = . ss n_ctx 0
+                = . ss win_tries 0
+            } {}
             ( nurl_print `model: ` )
             ( nurl_print ( string_data . . ss cfg model ) )
             ( nurl_print `\n` )
@@ -364,7 +1017,14 @@ $ `trust.nu`
             ( nurl_print `unknown command; /help lists them\n` )
             continue
         } {}
-        ( ask ss l )
+        ( remote_user l web ( string_data files ) )
+        : String said ( string_clone line )
+        ? > ( string_len attached ) 0 {
+            ? > ( string_len said ) 0 { ( string_push_str said `\n\n` ) } {}
+            ( string_push_str said ( string_data attached ) )
+        } {}
+        ( ask ss ( string_data said ) )
+        ( nurl_print `\n` )
     }
 }
 
@@ -383,7 +1043,10 @@ $ `trust.nu`
     ( args_opt p `max-tokens` 0 `N` `most tokens in one reply` )
     ( args_opt p `temperature` 0 `X` `sampling temperature` )
     ( args_flag p `yes` 121 `let tools write files and run commands without asking` )
+    ( args_flag p `dangerously-skip-permissions` 0 `ask for nothing: tools write and run without asking, and the project's MCP servers start unapproved` )
     ( args_flag p `show-thinking` 0 `print the model's reasoning as it streams` )
+    ( args_flag p `remote` 0 `start with /remote on: the session can be followed and driven from a browser` )
+    ( args_opt p `remote-url` 0 `URL` `the nurllama server /remote uses (NCODE_REMOTE_URL; default: the API root without /v1)` )
     ( args_flag p `list-models` 0 `print the models the server offers, then exit` )
     ( args_flag p `wizard` 0 `set ncode up question by question (server, key variable, model, …) and save the answers` )
     ( args_flag p `version` 0 `print the version` )
@@ -407,12 +1070,14 @@ $ `trust.nu`
     // the files the user names are theirs
     ?? ( args_value p `config` ) { T f → { ( config_load_file cfg ( string_data f ) F F ) } F → {} }
     ?? ( args_value p `mcp-config` ) { T f → { ( config_load_file cfg ( string_data f ) T F ) } F → {} }
-    ( __env_set_str . cfg base_url `NCODE_BASE_URL` )
-    ( __env_set_str . cfg model `NCODE_MODEL` )
-    ( __env_set_str . cfg key_env `NCODE_API_KEY_ENV` )
+    ( _env_set_str . cfg base_url `NCODE_BASE_URL` )
+    ( _env_set_str . cfg model `NCODE_MODEL` )
+    ( _env_set_str . cfg key_env `NCODE_API_KEY_ENV` )
+    ( _env_set_str . cfg remote_url `NCODE_REMOTE_URL` )
     ?? ( args_value p `base-url` ) { T v → { = . cfg base_url v } F → {} }
     ?? ( args_value p `model` ) { T v → { = . cfg model v } F → {} }
     ?? ( args_value p `api-key-env` ) { T v → { = . cfg key_env v } F → {} }
+    ?? ( args_value p `remote-url` ) { T v → { = . cfg remote_url v } F → {} }
     ?? ( args_value p `max-turns` ) { T v → { ?? ( string_to_int v ) { T n → { = . cfg max_turns n } F _ → {} } } F → {} }
     ?? ( args_value p `max-tokens` ) { T v → { ?? ( string_to_int v ) { T n → { = . cfg max_tokens n } F _ → {} } } F → {} }
     ?? ( args_value p `temperature` ) { T v → { ?? ( string_to_float v ) { T x → { = . cfg temperature x } F _ → {} } } F → {} }
@@ -500,13 +1165,16 @@ $ `trust.nu`
     : b one_shot > ( string_len task ) 0
 
     // a tool can ask the user when stdin is the terminal
-    : ToolCtx ctx @ ToolCtx { | ( args_present p `yes` ) . cfg auto_yes stdin_tty . cfg cmd_timeout_ms }
-    ( trust_project_servers cfg ( string_data ufile ) & stdin_tty ( term_is_tty 1 ) )
+    : b skip_perms ( args_present p `dangerously-skip-permissions` )
+    : ToolCtx ctx @ ToolCtx { | | skip_perms ( args_present p `yes` ) . cfg auto_yes stdin_tty . cfg cmd_timeout_ms }
+    ? skip_perms {
+        ( nurl_eprint `ncode: --dangerously-skip-permissions: nothing is asked — every write, command and MCP server of this project goes ahead\n` )
+    } { ( trust_project_servers cfg ( string_data ufile ) & stdin_tty ( term_is_tty 1 ) ) }
     : McpHub hub ( mcp_hub_start . cfg mcp_servers )
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )
     : Ui ui ( ui_new )
-    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 }
+    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T }
     ( session_reset ss )
 
     ? one_shot {
@@ -525,6 +1193,8 @@ $ `trust.nu`
     } {}
     ( nurl_print `\n/help for commands, Ctrl-D to leave\n` )
     ( ui_reset ui )
+    ? ( args_present p `remote` ) { ( __remote_start ss ) } {}
     ( repl ss )
+    ( remote_stop )
     ^ 0
 }
