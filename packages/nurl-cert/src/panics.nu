@@ -315,14 +315,18 @@ $ `coreir.nu`
             // s`, of another type): its first field converted, checked
             // inline when that is a float
             ? & | ( __pp_is w0 `let` ) ( __pp_is w0 `assign` ) & >= ( core_nwords fn k ) 4 ( __pp_is ( core_word fn k 2 ) `use` ) {
-                : i did ? ( __pp_is w0 `let` ) ?? ( __pp_num ( core_word fn k 1 ) 0 ) { T x → x F → -1 } ( __pp_opid ( core_word fn k 1 ) )
+                // (the destination's type through its field path too: `assign
+                // v3/n use v5` stores into a field)
+                : String dtyv ? ( __pp_is w0 `let` ) ( string_from ( __pp_vty fn ?? ( __pp_num ( core_word fn k 1 ) 0 ) { T x → x F → -1 } ) ) ( __pp_placety ir fn ( core_word fn k 1 ) )
+                : s dty ( string_data dtyv )
                 : String styv ( __pp_placety ir fn ( core_word fn k 3 ) )
                 : s sty ( string_data styv )
-                // (a source whose type is not found - a place read through
-                // a pointer - may be such a struct: the function's inline
-                // check is then listed whatever else is)
-                ? & > ( __pp_width ( __pp_vty fn did ) ) 0 == 0 ( nurl_str_len sty ) { = unk T } {}
-                ? & & > ( __pp_width ( __pp_vty fn did ) ) 0 > ( nurl_str_len sty ) 0 & == ( nurl_str_get sty 0 ) 37 ( __pp_firstfloat ir sty ) {
+                : b sfl & > ( nurl_str_len sty ) 0 & == ( nurl_str_get sty 0 ) 37 ( __pp_firstfloat ir sty )
+                // (a source or destination whose type is not found - a place
+                // read through a pointer - may be such a cast: the function's
+                // inline check is then listed whatever else is)
+                ? | & > ( __pp_width dty ) 0 == 0 ( nurl_str_len sty ) & == 0 ( nurl_str_len dty ) | sfl == 0 ( nurl_str_len sty ) { = unk T } {}
+                ? & > ( __pp_width dty ) 0 sfl {
                     = inl + inl 1
                     ( __pp_point pts f fn line `a conversion of a float to an integer, out of range` )
                 } {}
