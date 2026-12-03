@@ -3175,6 +3175,9 @@ $ `coreir.nu`
         = j + j 1
     }
     ? < x 0 { ^ ( string_new ) } {}
+    // (…bound as a view: a destination with the owning flag takes the result
+    // as its own, which nurlc copies or hands over - AGORA-1116)
+    ? != 0 & ( __vflags_raw m p x ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
     // the variables holding the result: `x`, and what binds it by `use`
     : ( Vec i ) hold ( vec_new [i] )
     ( vec_push [i] hold x )
@@ -3222,6 +3225,8 @@ $ `coreir.nu`
                     : ~ b reads T
                     ? >= cfi 0 { ? != 0 & ( __vflags m cfi aj ) 6 { = reads F } {} } {}
                     ? | ( __sum_has_word m cf `sink` aj ) ( __sum_has_word m cf `keeps` aj ) { = reads F } {}
+                    // (…nor stores it where it outlives the call, AGORA-1116)
+                    ? ( __sum_has_word m cf `stores` aj ) { = reads F } {}
                     ? | ( __sum_has_word m cf `escapes` aj ) > ( string_len ( __summary_change m cf aj ) ) 0 { = reads F } {}
                     = ok reads
                 } {}

@@ -91,6 +91,7 @@ EXPECT_CERTIFY="cursor_over_a_vec int_recursion_early_return joins_each_freeing_
     runtime_text_written_out runtime_texts_compared runtime_fresh_text_from_a_number
     runtime_text_written_out_after_its_string_is_freed_refused
     runtime_text_compared_after_its_sink_refused runtime_fresh_text_joined_after_its_sink_refused
+    string_lent_back_by_a_forwarder string_lent_back_by_a_forwarder_read_after_its_source_moved_refused
     view_handed_to_a_raw_text_parameter view_handed_to_a_raw_text_parameter_after_its_string_moved_refused"
 
 # (the list is copied aside first: it may be the work directory's own

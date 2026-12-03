@@ -476,11 +476,13 @@ $ `words.nu`
 // (Step 8 adds `.letd` and `.dtor`, which elabIR builds for a value of a
 // destructor type of the program's own, and its type; AGORA-1009 `.taker`,
 // a match's payload handed over through a cursor, mvOperandS; AGORA-1054
-// `.take` and `.callcE`, a run-once closure's code and call.)
+// `.take` and `.callcE`, a run-once closure's code and call; AGORA-1116
+// the Kind `.self` of what a result lending a parameter lends, beside its
+// `.view`.)
 // Of those, the ones elabIR builds for closures alone (step 6; step 7's
 // structs build `.prod .pair .fst .snd` too).
 : s ELAB_CLO_CTORS `callc pack callcE`
-: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr any lit add lt len slen isl trunc inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone chanSend chanRecv chanClose lk getl send taker take callcE`
+: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr any lit add lt len slen isl trunc inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone chanSend chanRecv chanClose lk getl send taker take callcE self`
 
 // Can Program.lean's term be `elabIR`'s at all? F when it holds a
 // constructor outside ELAB_CTORS: `elabIs` compares the two terms
@@ -601,9 +603,10 @@ $ `words.nu`
     ? ( __enc_any cs `send` ) { ( vec_push [String] out ( string_from `enc-threads` ) ) } {}
     ? ( __enc_any cs `lk lockNew lockClone chanSend chanRecv chanClose` ) { ( vec_push [String] out ( string_from `enc-channels` ) ) } {}
     // (the walk's summaries read into the term: a `sink` or `inout`
-    // parameter, a change through a borrow, a cursor; elabIR's results lend
-    // nothing, `lends := []`)
-    ? ( __enc_any cs `sink inout borrow sat edit` ) { ( vec_push [String] out ( string_from `enc-summaries` ) ) } {}
+    // parameter, a change through a borrow, a cursor, and a result that
+    // lends a parameter whole, its `lends := [(j, .view), (j, .self)]`,
+    // AGORA-1116)
+    ? ( __enc_any cs `sink inout borrow sat edit self` ) { ( vec_push [String] out ( string_from `enc-summaries` ) ) } {}
     ^ out
 }
 
