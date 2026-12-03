@@ -153,13 +153,15 @@ public import D.Embed
 - **D/Embed.lean (AGORA-1100, step 2c-iv)**: a body's lowering inside the extracted graph.
   `D.Tie.Walk cfg P os Q`: from a position (a block and an offset) the graph runs exactly `os`
   and stands at `Q`; a walk from a block's start is a finite execution (`D.Tie.Walk.toPathPre`),
-  the paths `D.checkCFG_prefix_sound` covers. `D.Tie.LowKO` is a way through a source body in
-  the graph's order (loads where the IR loads, sinks at the call), with each binding's own bit
-  the drop flag `own` gives it. `D.Tie.Emb` places the body in the graph, and `D.Tie.Emb.sound`
-  shows every such way is a walk from where the body starts to where it ends. The positions are
-  checked by evaluation: `D.Tie.wk` searches a walk within a bound (`D.Tie.wk_sound`), and
-  `D.Tie.embB` checks the positions nurl-cert will emit for a body (`D.Tie.EA`) against the
-  graph (`D.Tie.embB_sound`). An owned result the extractor makes on a register and copies into its
-  binding leaves the frame as its `new` on the binding does (`D.Tie.resOpsO_run`). A2's invariant fixes a
-  slot's own bit by its binding's mode (`D.Tie.ownBit_iff_mode`). Still to come: nurl-cert
-  emitting the positions, and that the run's own bits are `own`'s. -/
+  the paths `D.checkCFG_prefix_sound` covers. The call step's lowering `D.Tie.LowK P own rv` is
+  in the graph's order (loads where the IR loads, sinks at the call, an owned result through
+  its register, `D.Tie.resOpsO_run`), with each binding's own bit the drop flag `own` gives
+  it: `D.Tie.SK.Calls` asks that `own` agree with the body, and `D.Tie.RelK` carries
+  `D.Tie.OwnAgree`, so the run takes the path `own` names. A2's invariant fixes a slot's own bit
+  by its binding's mode (`D.Tie.ownBit_iff_mode`). `D.Tie.Emb` places the body in the graph,
+  and `D.Tie.Emb.sound` shows every way through it is a walk from where the body starts to
+  where it ends; so a run's lowering is a finite execution of the graph
+  (`D.Tie.LowK.pathPre`). The positions are checked by evaluation: `D.Tie.wk` searches a walk
+  within a bound (`D.Tie.wk_sound`), and `D.Tie.embB` checks the positions nurl-cert will emit
+  for a body (`D.Tie.EA`) against the graph (`D.Tie.embB_sound`). Still to come: nurl-cert
+  emitting the positions and the maps. -/
