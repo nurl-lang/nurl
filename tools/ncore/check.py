@@ -35,6 +35,27 @@ RT_PANICS = {"nurl_panic", "nurl_panic_index", "nurl_sendck_end", "nurl_mutex_lo
              "nurl_lk_enter", "nurl_lk_take", "nurl_lk_await"}
 
 
+def idx_callee(name):
+    """The library's element read whose second argument is the index,
+    `vec_at` (nurlc's __core_idx_callee): its result is inside that one
+    element (AGORA-1120, A2's `RhsT.atIdx`)."""
+    return name == "vec_at" or name.startswith("vec_at__")
+
+
+def ix_view_callee(name):
+    """The calls that lend a view as A2's `RhsT.view` does (nurlc's
+    __eng_ix_view_callee)."""
+    return name in ("string_data", "string_bytes", "slice_from_vec") or name.startswith("slice_from_vec__")
+
+
+def ix_edit_callee(name):
+    """The calls that change their argument as A2's `Edit` does through a
+    borrow: a push, a set, a truncation (nurlc's __eng_ix_edit_callee)."""
+    return (name in ("string_push_str", "string_push", "string_clear", "string_truncate",
+                     "vec_push", "vec_set", "vec_truncate", "vec_clear")
+            or name.startswith(("vec_push__", "vec_set__", "vec_truncate__", "vec_clear__")))
+
+
 def call_may_unwind(name):
     """May a call of `name` start a panic?  A function of the program or
     the library may; a runtime entry (`nurl_…`) only by nurlc's table."""
@@ -432,6 +453,17 @@ class FnCheck:
         self.errors = []
         self.loans = {}          # loan id -> (place, kind)
         self.deep = {}           # loan id -> what the cut of its place left out (cut_tails, AGORA-1122)
+        # AGORA-1120: loan id -> (pos, n): the loan lies inside element n of
+        # the Vec or slice whose element step is at position pos of its
+        # place's path (nurlc's g_el_idx); an effect inside another element
+        # by its index leaves it (kills), one that may move the elements
+        # between slots makes it a loan at any element (ix_shift)
+        self.loan_ix = {}
+        self.eff_ix = None       # the element index of the place the next effect is made on (alias forwarding)
+        self.kill_ix = None      # ...of the effect `kills` is asked about
+        self.kill_spared = False  # `kills` left a loan by its element index
+        self.loan_rely = set()   # loans an effect inside another element left by index: A2 typed them `.innerAt n`, which a realloc ends
+        self.eff_edit = False    # the effects of a call that changes its argument as A2's `Edit` does are applied
         self.ended = {}          # loan id -> (line, effect): where and why it ended last (nurlc's g_el_end)
         self.ek_line = None      # the line what an effect ends is recorded at, when not its own (nurlc's g_ek_line)
         self.end_log = []        # each write to self.ended: (loan id, what it held before) - an arm no path leaves undoes its own (nurlc's g_el_undo)
@@ -447,6 +479,12 @@ class FnCheck:
                 fn.vars[h] = Var(h, f"what {fn.vars[vid].name} holds", None, "param", fn.vars[vid].line, 0)
             self.hvid[h] = i
         self.s_effects = set()
+        # AGORA-1121: what an `inout` parameter or a capture by pointer holds
+        # of the parameters where the body may unwind - a `recover` caller
+        # reads it after the unwind, as after a normal exit (nurlc's
+        # g_s_unw_stores): it goes into the summary's `stores`
+        self.s_unw_stores = set()
+        self.s_unw_sclos = set()  # ...and the closure bodies it holds there (CodeRabbit on github#2569)
         self.s_consumes = set()
         self.s_twice = set()     # parameters a returned literal names more than once
         self.call_twice = {}     # a call's result: the parameters of this function its callee names twice
@@ -675,8 +713,21 @@ class FnCheck:
             return False
         return e[0] in VIEW_TYPES or (not self.T.is_scalar(e) and not self.T.owning(e))
 
+    def holds_views_deep(self, ty):
+        """Does a value of type `ty` hold a view at any depth of Vecs inside
+        Vecs (A2's `Ty.holdsView`; holds_views looks one level down)?
+        nurlc's et_holds_views_deep."""
+        for _ in range(16):
+            if self.holds_views(ty):
+                return True
+            e = self.T.elem(ty)
+            if e is None or e[0] not in ("vec", "String"):
+                return False
+            ty = e
+        return True
+
     # -- loans ----------------------------------------------------------------
-    def loan(self, st, site, place, kind, xdt=frozenset(), exact=True):
+    def loan(self, st, site, place, kind, xdt=frozenset(), exact=True, ix=None):
         # (a place is followed PATH_MAX steps deep: a walk down a recursive
         # value - a cursor repointed at its own payload's payload - names
         # the place that deep and stops)
@@ -696,7 +747,12 @@ class FnCheck:
                 if not anch:
                     dt = dt | {(None, (), end)}
             place = (place[0], place[1][:PATH_MAX])
+        if ix is not None and ix[0] >= len(place[1]):
+            ix = None
         lid = (site, place, kind) if not dt else (site, place, kind, dt)
+        if ix is not None:
+            lid = lid + (("ix",) + tuple(ix),)
+            self.loan_ix[lid] = tuple(ix)
         self.add_deep(lid, dt)
         if lid in st.dead:
             # made again at the same site in a later round of a loop: whatever
@@ -710,6 +766,8 @@ class FnCheck:
             st.dead = (st.dead - {lid}) | {stale}
             self.loans[stale] = (place, kind)
             self.add_deep(stale, self.deep.get(lid, frozenset()))
+            if ix is not None:
+                self.loan_ix[stale] = tuple(ix)
             # (with no record, the stand-in's earlier one is cleared)
             self.end_set(stale, self.ended.get(lid))
         self.loans[lid] = (place, kind)
@@ -769,8 +827,76 @@ class FnCheck:
             self.end_undo(mark)
         return out
 
+    def alias_ix(self, av, a):
+        """The element index of the place `a` a value names, read off the
+        value's own loans on it: None unless all of them have the same."""
+        if not self.loan_ix:
+            return None
+        out = None
+        for l in av.loans:
+            if l in self.loans and self.loans[l][1] not in ("clo",) and self.loans[l][0] == a:
+                ix = self.loan_ix.get(l)
+                if ix is None or (out is not None and out != ix):
+                    return None
+                out = ix
+        return out
+
+    @staticmethod
+    def ix_apart(a, pp, b, qp):
+        """An effect at `pp` inside element index `a` and a loan at `qp`
+        inside element index `b`: two different elements of one Vec or
+        slice (A2's `Eff.kills (.dropInAt i) false (.innerAt j)`, i != j)?"""
+        pos = a[0]
+        if pos != b[0] or a[1] == b[1] or len(pp) <= pos or len(qp) <= pos:
+            return False
+        return tuple(pp[:pos + 1]) == tuple(qp[:pos + 1])
+
+    def ix_shift(self, st, vid, path, eff, eix, line):
+        """AGORA-1120: `eff` on `path` of `vid` may move the elements of a
+        Vec or slice between slots: a loan inside one of them by its index
+        is a loan inside any from here (the same loan, its index forgotten)."""
+        for l in [l for l in self.loan_ix if l in self.loans and l not in st.dead]:
+            q = self.loans[l][0]
+            if q[0] != vid:
+                continue
+            pos = self.loan_ix[l][0]
+            lim = pos + 1 if eff == "permute" else pos
+            if len(path) > lim or not prefix(tuple(path), tuple(q[1])):
+                continue
+            if eix is not None and self.ix_apart(eix, path, self.loan_ix[l], q[1]):
+                continue
+            if l in self.loan_rely:
+                # (kept past a change inside another element by its index:
+                # A2's `.innerAt n`, which this ends)
+                st.dead = st.dead | {l}
+                self.end_set(l, (self.ek_line or line, eff))
+                continue
+            # (...else a borrow A2 may type `.inner` from the start)
+            l2 = ("ixshift", l)
+            self.loans[l2] = self.loans[l]
+            self.add_deep(l2, self.deep.get(l, frozenset()))
+            self.swap_loan(st, l, l2)
+
+    def swap_loan(self, st, l, l2):
+        """Every value that is loan `l` or holds it is or holds `l2` instead."""
+        sw = lambda x: l2 if x == l else x
+        for v, av in list(st.vals.items()):
+            if l in av.loans or l in hloans(av.held):
+                st.vals[v] = AV(av.own, {sw(x) for x in av.loans}, av.alias,
+                                {(hp, sw(x)) for hp, x in av.held}, call=av.call)
+        if l in self.cap_loans:
+            self.cap_loans.add(l2)
+        if l in self.walking:
+            self.walking.add(l2)
+
     def kills(self, eff, p, lid):
         (q, k) = self.loans[lid]
+        if (self.kill_ix is not None and q[0] == p[0] and lid in self.loan_ix
+                and self.ix_apart(self.kill_ix, p[1], self.loan_ix[lid], q[1])):
+            # (AGORA-1120: an effect inside one element by its index ends
+            # nothing inside another element by its index)
+            self.kill_spared = True
+            return False
         if q[0] == p[0] and self.kills_paths(eff, p, p[1], q, q[1], k):
             return True
         if (eff == "take" and (lid in self.cap_loans or lid in self.dep_loans) and q[0] == p[0]
@@ -910,7 +1036,7 @@ class FnCheck:
                 out |= self.deep.get(l, frozenset())
         return out
 
-    def loan_al(self, st, site, av, a, path, kind, sm=None, k=None):
+    def loan_al(self, st, site, av, a, path, kind, sm=None, k=None, ix=None):
         """A loan on `path` below the alias `a` of `av`: with what the cut of
         that alias left out, and what a call's summary `sm` says its loan on
         parameter `k` at `path` may be on below its cut."""
@@ -919,7 +1045,7 @@ class FnCheck:
         # (exact unless the alias was cut: a summary's anchor says only where
         # the lend really ends)
         return self.loan(st, site, (a[0], tuple(a[1]) + tuple(path)), kind, xdt,
-                         not any(d[0] is None for d in adt))
+                         not any(d[0] is None for d in adt), ix=ix)
 
     def sm_deep_at(self, sm, k, path):
         """What summary `sm` says a loan it keeps on parameter `k` at `path`
@@ -1007,6 +1133,7 @@ class FnCheck:
         lent out of the place ends all the same, what the place holds it
         may still hold."""
         vid, path = place
+        eix, self.eff_ix = self.eff_ix, None
         av = st.vals.get(vid)
         if av is None or depth > 8:
             return
@@ -1022,6 +1149,7 @@ class FnCheck:
             for a in self.value_aliases(vid, av.alias):
                 aty = self.ty_of_place(a) if unwrap else None
                 ap = tuple(path)[1:] if unwrap and aty is not None and aty[0] != "opt" else tuple(path)
+                self.eff_ix = self.alias_ix(av, a) if self.eff_edit else None
                 self.effect(st, (a[0], tuple(a[1]) + ap), eff, line, depth + 1, weak)
                 # (…and in the payloads below the alias its cut left out, AGORA-1122)
                 self.effect_deep(st, self.av_deep_at(av, a), ap, eff, line, a)
@@ -1075,7 +1203,28 @@ class FnCheck:
                     # every thread holding a copy of the Arc reads its
                     # payload: nothing changes it in place (MEMORY.md §6.5)
                     self.err(line, f"{self.pname(place)} is inside what an Arc shares, and is changed here")
-        killed = {l for l in self.loans if l not in st.dead and self.kills(eff, place, l)}
+        self.kill_ix = eix
+        killed = set()
+        spared = []
+        for l in list(self.loans):
+            if l in st.dead:
+                continue
+            self.kill_spared = False
+            if self.kills(eff, place, l):
+                killed.add(l)
+            elif self.kill_spared and l not in self.loan_rely:
+                spared.append(l)
+        self.kill_spared = False
+        self.kill_ix = None
+        for l in spared:
+            # (a loan an effect inside another element left by its index is
+            # a borrow A2 types `.innerAt n`, which a later realloc ends)
+            l2 = ("ixrely", l)
+            self.loans[l2] = self.loans[l]
+            self.add_deep(l2, self.deep.get(l, frozenset()))
+            self.loan_ix[l2] = self.loan_ix[l]
+            self.loan_rely.add(l2)
+            self.swap_loan(st, l, l2)
         if eff == "permute":
             # (elements moved between slots: a loop walking them is upset)
             killed = {l for l in self.walking if l in self.loans and l not in st.dead
@@ -1086,6 +1235,8 @@ class FnCheck:
             st.dead = st.dead | killed
             for l in killed:
                 self.end_set(l, (self.ek_line or line, eff))
+        if self.loan_ix and eff in ("realloc", "permute"):
+            self.ix_shift(st, vid, path, eff, eix, line)
         # what the place held is gone with what the effect released
         if eff in ("drop", "replace", "take") and av.held and not weak:
             keep = set()
@@ -1875,7 +2026,69 @@ class FnCheck:
                             # copy, and the element stays - apply_call0)
                             continue
                         self.fe_note_moved(ops[k][1], line)
-        return self.apply_call0(st, rv, line, dest_vid)
+        out = self.apply_call0(st, rv, line, dest_vid)
+        # (...and what the callee may have stored into them before it
+        # unwound: its summary's stores, applied - AGORA-1121)
+        name = rv[1]
+        if not getattr(st, "bottom", False) and call_may_panic(self.prog, name):
+            self.unw_note(st)
+            # (...and a view the call itself ended, before it may have
+            # unwound - CodeRabbit on github#2569)
+            ops = rv[2]
+            sm = self.summary(name)
+            for vid, k in self.pidx.items():
+                if self.fn.modes[k] != "inout" and not (
+                        self.fn.modes[k] == "cap" and getattr(self.fn.vars[vid], "byref", False)):
+                    continue
+                if any(op == ("v", vid, ()) and i in sm.get("credits", ()) for i, op in enumerate(ops)):
+                    continue
+                self.unw_ended(st, vid, name, line)
+        return out
+
+    def unw_ended(self, st, vid, name, line):
+        """AGORA-1121: may storage the caller holds (`vid`) hold, where the
+        call of `name` may unwind, a view of a parameter's value that ended
+        in this frame? Refused: the `recover` caller would read the old
+        buffer, as at a normal exit. Asked before the call and after it."""
+        av = st.vals.get(vid)
+        if av is None or not call_may_panic(self.prog, None if name == "the closure" else name):
+            return False
+        ended = [l for _, l in av.held if l in self.loans and l in st.dead and self.loans[l][1] != "share"
+                 and self.loans[l][0][0] >= 0 and self.fn.vars[self.loans[l][0][0]].kind == "param"]
+        if not ended:
+            return False
+        self.err(line, f"{self.vname(vid)} is the caller's and holds a view of "
+                       f"{self.pname(self.loans[ended[0]][0])}, which ended, while {name} runs, "
+                       f"which may unwind")
+        return True
+
+    def lib_callee(self, name):
+        """A function the standard library defines: no body here, or one in
+        a file of the library's (nurlc's __eng_lib_callee)."""
+        f = getattr(self.prog, "fn_file", {}).get(name)
+        return f is None or f.startswith("stdlib/") or "/stdlib/" in f
+
+    def unw_note(self, st):
+        """AGORA-1121: where the body may unwind, what each `inout`
+        parameter and each capture by pointer holds of the parameters (a
+        part viewing another part of itself too) goes into the summary's
+        `stores`, as at a normal exit."""
+        for vid, j in self.pidx.items():
+            if self.fn.modes[j] != "inout" and not (
+                    self.fn.modes[j] == "cap" and getattr(self.fn.vars[vid], "byref", False)):
+                continue
+            av = st.vals.get(vid)
+            if av is None:
+                continue
+            for hp, lid in av.held:
+                if lid in st.dead:
+                    continue
+                if isinstance(lid, tuple) and len(lid) == 2 and lid[0] == "clo":
+                    self.s_unw_sclos.add((j, clo_path(hp), lid[1]))
+                    continue
+                pl = self.param_loan(lid)
+                if pl and not (pl[2] in ("held", "heldin") and pl[0] == j):
+                    self.s_unw_stores.add((j, hp[:3]) + pl)
 
     def fe_note_moved(self, x, line):
         """The loop of element `x` moves it out, or a part of it: refused
@@ -2489,8 +2702,10 @@ class FnCheck:
             if k < len(ops) and ops[k][0] == "v" and not (k in copied and not path):
                 # (a parameter the callee gives a new value on some paths
                 # only may go back holding what it held: `keeps`)
+                self.eff_edit = bool(self.loan_ix) and ix_edit_callee(name) and self.lib_callee(name)
                 self.effect(st, (ops[k][1], ops[k][2] + tuple(path)), eff, line,
                             weak=eff == "replace" and not path and k in sm.get("keeps", ()))
+                self.eff_edit = False
                 cur = st.vals.get(ops[k][1])
                 # (…a field of a binding the callee took, `( f . h vs )` with f
                 # `sink`, as much as a binding: agora #949)
@@ -2926,11 +3141,30 @@ class FnCheck:
                     part = True
                     continue
                 loans |= av.loans
+                # (AGORA-1120: an element read at an index a literal wrote
+                # lends that one element, where the elements hold no views:
+                # A2's `RhsT.atIdx`; what is lent out of a value lending one
+                # element is inside that element too)
+                kix = None
+                if (k == 0 and len(ops) == 2 and tuple(path) == ("*",) and kind == "handle"
+                        and ops[1][0] == "c" and len(ops[1]) > 2 and idx_callee(name) and self.lib_callee(name)):
+                    kix = ops[1][2]
                 cands = [(a[0], (a[1] + tuple(path))[:PATH_MAX]) for a in av.alias]
                 # (the alias each place is below: what its cut left out, AGORA-1122)
                 srcal = {(a[0], (a[1] + tuple(path))[:PATH_MAX]): a for a in av.alias}
                 typed = [pl for pl in cands if not self.ill_typed(pl)]
                 for pl in (typed or cands):
+                    a0 = srcal[pl]
+                    pix = self.alias_ix(av, a0) if ix_view_callee(name) and self.lib_callee(name) else None
+                    if (kix is not None and not a0[1] and self.fn.vars[a0[0]].kind == "local"
+                            and not self.fn.vars[a0[0]].byref and st.vals.get(a0[0]) is not None
+                            and st.vals[a0[0]].own == "O"):
+                        # (...of an owned Vec a local of the function holds,
+                        # of Strings or Vecs that hold no views: what
+                        # `RhsT.atIdx` types)
+                        ety = self.ty_of_place(pl)
+                        if ety is not None and ety[0] in ("String", "vec") and not self.holds_views_deep(ety):
+                            pix = (0, kix)
                     # (a place the path cannot reach - a variant's payload
                     # asked of a Vec - is none the lend is of, where one
                     # the path reaches is there)
@@ -2940,7 +3174,7 @@ class FnCheck:
                         # `view` beside it - and nothing else)
                         continue
                     alias.add(pl)
-                    loans.add(self.loan_al(st, (site, "l", k), av, srcal[pl], path, kind, sm, k))
+                    loans.add(self.loan_al(st, (site, "l", k), av, srcal[pl], path, kind, sm, k, ix=pix))
                 held |= hsub(av.held, tuple(path))
             if whole or part:
                 # (its own on the calls that handed a temporary back, a lend
@@ -3661,6 +3895,9 @@ class FnCheck:
         else (MEMORY.md §3.3d; agora #382). That is an `inout` parameter,
         or in a closure body a capture taken by pointer: the binding
         outside."""
+        # (where the call may panic, as nurlc's module pass finds: a way out)
+        if call_may_panic(self.prog, None if name == "the closure" else name):
+            self.unw_note(st)
         # (a field of an `inout` parameter the call itself takes, a consumed
         # argument: handed over as the call starts, so a panic in the call
         # hands it back empty - where the call may panic, as nurlc's module
@@ -3736,6 +3973,14 @@ class FnCheck:
                                f"while {name} runs, which may unwind")
                 continue
             av = st.vals.get(vid)
+            credited = sm is not None and any(
+                op == ("v", vid, ()) and i in sm.get("credits", ()) for i, op in enumerate(ops))
+            # (...nor hold a view of a parameter's value that ended in this
+            # frame: unwound there, the caller's storage points at the old
+            # buffer, as at a normal exit, and no store the summary records
+            # says so - AGORA-1121; CodeRabbit on github#2569)
+            if not credited and self.unw_ended(st, vid, name, line):
+                continue
             if av is None or not any(
                     l in self.loans and l not in st.dead and self.loans[l][1] not in ("share", "held", "heldin", "stale")
                     and self.fn.vars[self.loans[l][0][0]].kind != "param" for _, l in av.held):
@@ -6192,6 +6437,8 @@ class FnCheck:
                     pl = self.param_loan(lid)
                     if pl and not (pl[2] in ("held", "heldin") and pl[0] == j):
                         stores.add((j, hp[:3]) + pl)
+        stores |= self.s_unw_stores
+        sclos |= self.s_unw_sclos
         consumes = set(self.s_consumes) | {k for k, m in enumerate(self.fn.modes) if m == "sink"}
         # (…and every parameter codegen takes over at the call: the inferred
         # `sink`s it compiled this function with - the walk's `sink=` answer,

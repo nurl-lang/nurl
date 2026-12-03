@@ -1433,7 +1433,9 @@ $ `coreir.nu`
     // AGORA-1030: a number the IR does not track is any number (`.any`), so
     // the model's runs include the program's whatever its numbers (a
     // `.lit 0` would make the model take every if's else arm)
-    ? ( __eq op `c` ) { ^ @ !String String { T ( string_from `.any` ) } } {}
+    // (AGORA-1120: so is `c<n>`, the literal index of an element read -
+    // C.Elab.operandP reads it the same way)
+    ? | ( __eq op `c` ) ( __is_cnum op ) { ^ @ !String String { T ( string_from `.any` ) } } {}
     ? & ( __has op `/` ) has_pre {
         : i x \ ( __field_temp m t op pre )
         ^ @ !String String { T ( __f1 `(.var %)` ( string_data ( __ns x ) ) ) }
@@ -1531,6 +1533,20 @@ $ `coreir.nu`
 }
 
 @ __isc s op → b { ^ ( __eq op `c` ) }
+
+// `c<n>`: a literal number the IR names, an element read's index (IR
+// version 3, AGORA-1120).
+@ __is_cnum s op → b {
+    : i n ( nurl_str_len op )
+    ? | < n 2 != ( nurl_str_get op 0 ) 99 { ^ F } {}
+    : ~ i k 1
+    ~ < k n {
+        : i c ( nurl_str_get op k )
+        ? | < c 48 > c 57 { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
 
 // rhs: an rvalue (the words of statement `r` from `off`) as an A2
 // right-hand side, bound to core variable `dest` (`__nil`: none).

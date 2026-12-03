@@ -22,7 +22,11 @@ model (`formal/A2`), extended only where NURL has more.
   `#n` (the n-th member of an option, a result or another inline
   aggregate). A global is a place of its own, `g:name`.
 - An **operand** is a place, or `c`: a value with nothing to track (a
-  number, a literal, a unit variant, a global of numbers).
+  number, a literal, a unit variant, a global of numbers). The index
+  argument of an element read (`vec_at`, `vec_get`, `slice_at`,
+  `slice_get`, any instance) that is a literal number n is `c<n>`: still
+  nothing to track, but the engine reads which element the result lies
+  inside (`( vec_at vs 1 )` is `call vec_at__String 2 v1 c1`; AGORA-1120).
 - **Every producer is bound before anything consumes it.** A call's
   result, a literal, a join, a value block, a closure and a try each land
   in a temporary. A consumer only ever sees an operand. This is
@@ -116,7 +120,8 @@ version 2
   call, so a reader that takes `main` as the entry must read these lines
   too: nurl-cert refuses a program with one (AGORA-1068).
 - `version` is the format's version: 2 has the `init` and `unsafe` records
-  and seven flags on a `ty` line (AGORA-1068). Without it an IR that has no
+  and seven flags on a `ty` line (AGORA-1068); 3 has the `c<n>` operand
+  (AGORA-1120), which a reader of version 2 takes for no operand it knows. Without it an IR that has no
   such records cannot be told from one of a program that needs none, so a
   reader that relies on them refuses an IR of an older version, as
   nurl-cert's certify and verify do.

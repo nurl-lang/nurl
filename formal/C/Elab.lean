@@ -1925,9 +1925,23 @@ def freshTextB (c : Ctx) (o : W) : Bool :=
         | _ => false
   | none => false
 
-/-- An operand (`__operand`): an untracked number (`c`) is any number. -/
+/-- AGORA-1120: `c<n>`, the literal number an element read's index
+    argument is (IR version 3), read as `c`: any number (`__is_cnum`). The
+    word's first byte is its lowest one (`wordOf`), so most words are told
+    apart without being read. -/
+def cnumB (w : W) : Bool :=
+  w % 256 == 99 &&
+    match wordOf w with
+    | 99 :: d :: ds => (digitsN (d :: ds) 0).isSome
+    | _ => false
+
+example : cnumB (enc "c0") = true ∧ cnumB (enc "c17") = true ∧ cnumB kC = false ∧
+    cnumB (enc "call") = false ∧ cnumB (enc "v3") = false := by decide +kernel
+
+/-- An operand (`__operand`): an untracked number (`c`, or `c<n>`) is any
+    number. -/
 def operandE (c : Ctx) (w : W) : Option Expr :=
-  if w == kC then some .any
+  if w == kC || cnumB w then some .any
   else (vref w).map fun k => .var (c.var k)
 
 /-! #### Fields (step 7) -/
@@ -2016,7 +2030,7 @@ def hasSlash (w : W) : Bool := (wordOf w).contains 47
 /-- An operand where a field may be read (`__operand` with `has_pre`): a
     field's value is read into a temporary first (`pre`). -/
 def operandP (c : Ctx) (w : W) : M (List (Nat × Rhs) × Expr) :=
-  if w == kC then pure ([], .any)
+  if w == kC || cnumB w then pure ([], .any)
   else if hasSlash w then do
     let (pre, x) ← fieldTemp c w
     pure (pre, .var x)
