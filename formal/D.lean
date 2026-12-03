@@ -159,5 +159,6 @@ public import D.Embed
   shows every such way is a walk from where the body starts to where it ends. The positions are
   checked by evaluation: `D.Tie.wk` searches a walk within a bound (`D.Tie.wk_sound`), and
   `D.Tie.embB` checks the positions nurl-cert will emit for a body (`D.Tie.EA`) against the
-  graph (`D.Tie.embB_sound`). Still to come: nurl-cert emitting them, an owned result's `new` on
-  a virtual slot, and that the run's own bits are `own`'s. -/
+  graph (`D.Tie.embB_sound`). An owned result the extractor makes on a register and copies into its
+  binding leaves the frame as its `new` on the binding does (`D.Tie.resOpsO_run`). Still to
+  come: nurl-cert emitting the positions, and that the run's own bits are `own`'s. -/

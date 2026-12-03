@@ -16,7 +16,7 @@ one operation, or, at a block's end, takes an edge to a successor's start.
 A walk from a block's start is a finite execution of the graph
 (`Walk.toPathPre`), the paths `D.checkCFG_prefix_sound` covers.
 
-`LowKO P own s p` is one way through a source body `s` in the graph's order.
+`LowKO P own rv s p` is one way through a source body `s` in the graph's order.
 A `sink` argument is loaded into its register where the IR loads it and
 sunk at the call (`loadsR`, `sinksR`, D/HandOver.lean). The own bit of each
 binding is the one `own` gives it, the compiler's drop flag. An owning
@@ -30,9 +30,14 @@ a walk from `P` to `Q`.
 
 `embB` checks the positions nurl-cert emits (`EA`) by evaluation, searching
 each walk within a bound (`wk`); what it accepts is an embedding
-(`embB_sound`). Still to come: nurl-cert emitting the positions; an owned
-result's `new` that the extractor puts on a virtual slot; and that the run's
-own bits are `own`'s.
+(`embB_sound`). Still to come: nurl-cert emitting the positions, and that
+the run's own bits are `own`'s.
+
+A call's owned result may come through a register `v` (`rv x = some v`):
+the extractor makes its block there and copies it into the binding
+(`resOpsV`: `new v; copy x v; off v`). Up to the register, which
+`FrameRelR` wipes, that leaves the frame as the result's `new` on its
+binding does (`resOpsV_run`, `resOpsO_run`).
 -/
 
 namespace D.Tie
@@ -88,77 +93,156 @@ theorem Walk.toPathPre {cfg : D.CFG} {i : Nat} {b : D.Block} (hb : cfg[i]? = som
     {os : List D.JOp} {q : Nat × Nat} (h : Walk cfg (i, 0) os q) : D.PathPre cfg i os := by
   simpa using h.toPathPre' hb (Nat.zero_le _)
 
+/-- The extractor's shape for an owned call result put into a binding: a
+    block made on the register `v`, copied into `x`, the register's flag
+    then off. -/
+def resOpsV (resOwn : Bool) (x v : Var) : List D.JOp :=
+  if resOwn then [.new v, .copy x v, .off v] else []
+
+/-- **An owned result through a register** leaves the frame as the result's
+    `new` on its binding does, up to the register, which `FrameRelR` wipes. -/
+theorem resOpsV_run {S R : List Var} {m : Mem} {st st1 : D.JState} {ownMap : Nat → List Nat}
+    {resOwn : Bool} {x v : Var} (hv : v ∈ R)
+    (h1 : runJOps (resOps resOwn x) st = some st1) (hr1 : FrameRelR S R m st1 ownMap)
+    (hxv : x ≠ v) :
+    ∃ st2, runJOps (resOpsV resOwn x v) st = some st2 ∧ st2.jr = st1.jr ∧
+      st2.lentB = st1.lentB ∧ FrameRelR S R m st2 ownMap := by
+  cases hro : resOwn
+  · simp only [resOps, resOpsV, hro, Bool.false_eq_true, ite_false, runJOps,
+      Option.some.injEq] at h1 ⊢
+    subst h1; exact ⟨st, rfl, rfl, rfl, hr1⟩
+  · simp only [resOps, resOpsV, hro, ite_true, runJOps, D.stepJC, Option.bind_some,
+      Option.some.injEq] at h1 ⊢
+    subst h1
+    obtain ⟨⟨val, flg, next⟩, live, lentB, jr⟩ := st
+    have hfv : flg v = false := by
+      have := hr1.regFlg v hv
+      simpa [D.upd, Ne.symm hxv] using this
+    refine ⟨_, rfl, rfl, rfl, ?_⟩
+    have hfl : D.upd (D.upd (D.upd flg v true) x (D.upd flg v true v)) v false =
+        D.upd flg x true := by
+      funext t; simp only [D.upd]
+      by_cases htv : t = v <;> by_cases htx : t = x <;> simp_all
+    have hsc : scrub R ⟨D.upd (D.upd val v (some next)) x (D.upd val v (some next) v),
+        D.upd (D.upd (D.upd flg v true) x (D.upd flg v true v)) v false, next + 1⟩ =
+        scrub R ⟨D.upd val x (some next), D.upd flg x true, next + 1⟩ := by
+      simp only [scrub, hfl, D.Fr.mk.injEq, and_true]
+      funext t
+      by_cases htR : t ∈ R
+      · simp [htR]
+      · have htv : t ≠ v := fun e => htR (e ▸ hv)
+        simp only [htR, ite_false, D.upd]
+        by_cases htx : t = x <;> simp [htx, htv]
+    exact
+      { disj := hr1.disj
+        regFlg := fun r hr => by
+          simp only at hr1 ⊢; rw [hfl]; exact hr1.regFlg r hr
+        regMade := fun r hr b hb => by
+          simp only [D.upd] at hb ⊢
+          by_cases hrx : r = x
+          · subst hrx; simp at hb; omega
+          · by_cases hrv : r = v
+            · subst hrv; simp [hrx] at hb; omega
+            · have := hr1.regMade r hr b (by simpa [D.upd, hrx, hrv] using hb)
+              simpa using this
+        lentMade := hr1.lentMade
+        jrIn := hr1.jrIn
+        jrNodup := hr1.jrNodup
+        rel := by simp only at hr1 ⊢; rw [hsc]; exact hr1.rel }
+
+/-- A call's result operations: on the binding, or through the register
+    `rv x` names. -/
+def resOpsO (rv : Var → Option Var) (resOwn : Bool) (x : Var) : List D.JOp :=
+  match rv x with
+  | none => resOps resOwn x
+  | some v => resOpsV resOwn x v
+
+/-- Either shape of a call's result operations leaves the frame as `resOps`
+    does, when the register is one of `R` and not the binding. -/
+theorem resOpsO_run {S R : List Var} {m : Mem} {st st1 : D.JState} {ownMap : Nat → List Nat}
+    {rv : Var → Option Var} {resOwn : Bool} {x : Var}
+    (hv : ∀ v, rv x = some v → v ∈ R ∧ x ≠ v)
+    (h1 : runJOps (resOps resOwn x) st = some st1) (hr1 : FrameRelR S R m st1 ownMap) :
+    ∃ st2, runJOps (resOpsO rv resOwn x) st = some st2 ∧ st2.jr = st1.jr ∧
+      st2.lentB = st1.lentB ∧ FrameRelR S R m st2 ownMap := by
+  unfold resOpsO
+  cases hx : rv x with
+  | none => exact ⟨st1, h1, rfl, rfl, hr1⟩
+  | some v =>
+    obtain ⟨hvR, hxv⟩ := hv v hx
+    exact resOpsV_run hvR h1 hr1 hxv
+
 /-- `p` is one way through the source body `s` in the graph's order, with the
     own bit `own` gives each binding. -/
-inductive LowKO (P : Prog) (own : Var → Bool) : SK → List D.JOp → Prop
-  | skip : LowKO P own .skip []
+inductive LowKO (P : Prog) (own : Var → Bool) (rv : Var → Option Var) : SK → List D.JOp → Prop
+  | skip : LowKO P own rv .skip []
   | seq {a b : SK} {p q : List D.JOp} :
-      LowKO P own a p → LowKO P own b q → LowKO P own (.seq a b) (p ++ q)
+      LowKO P own rv a p → LowKO P own rv b q → LowKO P own rv (.seq a b) (p ++ q)
   | letNew {x : Var} {t : Ty} {s : SK} {q : List D.JOp} : own x = true →
-      LowKO P own (.scope x s) q → LowKO P own (.letNew x t s) (.new x :: .jpush x x :: q)
+      LowKO P own rv (.scope x s) q → LowKO P own rv (.letNew x t s) (.new x :: .jpush x x :: q)
   | letExpr {x : Var} {e : Expr} {s : SK} {q : List D.JOp} : own x = false →
-      LowKO P own (.scope x s) q → LowKO P own (.letExpr x e s) (.put x :: q)
+      LowKO P own rv (.scope x s) q → LowKO P own rv (.letExpr x e s) (.put x :: q)
   | letVar {x y : Var} {s : SK} {q : List D.JOp} : own x = true →
-      LowKO P own (.scope x s) q →
-      LowKO P own (.letVar x y s) (.copy x y :: .off y :: .jpush x x :: q)
+      LowKO P own rv (.scope x s) q →
+      LowKO P own rv (.letVar x y s) (.copy x y :: .off y :: .jpush x x :: q)
   | letVarB {x y : Var} {s : SK} {q : List D.JOp} : own x = false →
-      LowKO P own (.scope x s) q → LowKO P own (.letVar x y s) (.copy x y :: .off y :: q)
+      LowKO P own rv (.scope x s) q → LowKO P own rv (.letVar x y s) (.copy x y :: .off y :: q)
   | scope {x : Var} {s : SK} {p : List D.JOp} : own x = true →
-      LowKO P own s p → LowKO P own (.scope x s) (p ++ [.jforget x, .drop x, .off x])
+      LowKO P own rv s p → LowKO P own rv (.scope x s) (p ++ [.jforget x, .drop x, .off x])
   | scopeB {x : Var} {s : SK} {p : List D.JOp} : own x = false →
-      LowKO P own s p → LowKO P own (.scope x s) (p ++ [.drop x, .off x])
-  | iteT {c : Expr} {a b : SK} {p : List D.JOp} : LowKO P own a p → LowKO P own (.ite c a b) p
-  | iteF {c : Expr} {a b : SK} {p : List D.JOp} : LowKO P own b p → LowKO P own (.ite c a b) p
-  | whileExit {c : Expr} {s : SK} : LowKO P own (.while c s) []
+      LowKO P own rv s p → LowKO P own rv (.scope x s) (p ++ [.drop x, .off x])
+  | iteT {c : Expr} {a b : SK} {p : List D.JOp} : LowKO P own rv a p → LowKO P own rv (.ite c a b) p
+  | iteF {c : Expr} {a b : SK} {p : List D.JOp} : LowKO P own rv b p → LowKO P own rv (.ite c a b) p
+  | whileExit {c : Expr} {s : SK} : LowKO P own rv (.while c s) []
   | whileRound {c : Expr} {s : SK} {p q : List D.JOp} :
-      LowKO P own s p → LowKO P own (.while c s) q → LowKO P own (.while c s) (p ++ q)
+      LowKO P own rv s p → LowKO P own rv (.while c s) q → LowKO P own rv (.while c s) (p ++ q)
   | letcall {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn} {q : List D.JOp} :
-      P[f]? = some fn → own x = fn.resOwn → LowKO P own (.scope x (.seq .skip k)) q →
-      LowKO P own (.letcall x f args rs k)
+      P[f]? = some fn → own x = fn.resOwn → LowKO P own rv (.scope x (.seq .skip k)) q →
+      LowKO P own rv (.letcall x f args rs k)
         (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
-          .panicPt :: (resOps fn.resOwn x ++ (resJ fn.resOwn x ++ q))))
+          .panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q))))
 
 /-- `Emb cfg own s P Q`: the source body `s`, its bindings' own bits read off
     `own`, sits in the graph from `P` to `Q`. -/
-inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) : SK → Nat × Nat → Nat × Nat → Prop
-  | skip {A : Nat × Nat} : Emb P cfg own .skip A A
+inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var) : SK → Nat × Nat → Nat × Nat → Prop
+  | skip {A : Nat × Nat} : Emb P cfg own rv .skip A A
   | seq {a b : SK} {A B C : Nat × Nat} :
-      Emb P cfg own a A B → Emb P cfg own b B C → Emb P cfg own (.seq a b) A C
+      Emb P cfg own rv a A B → Emb P cfg own rv b B C → Emb P cfg own rv (.seq a b) A C
   /-- a binding's operations along a walk, then its scope -/
   | letNew {x : Var} {t : Ty} {s : SK} {A B C : Nat × Nat} :
-      Walk cfg A [.new x, .jpush x x] B → Emb P cfg own (.scope x s) B C →
-      Emb P cfg own (.letNew x t s) A C
+      Walk cfg A [.new x, .jpush x x] B → Emb P cfg own rv (.scope x s) B C →
+      Emb P cfg own rv (.letNew x t s) A C
   | letExpr {x : Var} {e : Expr} {s : SK} {A B C : Nat × Nat} :
-      Walk cfg A [.put x] B → Emb P cfg own (.scope x s) B C →
-      Emb P cfg own (.letExpr x e s) A C
+      Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
+      Emb P cfg own rv (.letExpr x e s) A C
   | letVar {x y : Var} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B →
-      Emb P cfg own (.scope x s) B C → Emb P cfg own (.letVar x y s) A C
+      Emb P cfg own rv (.scope x s) B C → Emb P cfg own rv (.letVar x y s) A C
   /-- a scope's body, then the drop of its slot -/
   | scope {x : Var} {s : SK} {A B C : Nat × Nat} :
-      Emb P cfg own s A B →
+      Emb P cfg own rv s A B →
       Walk cfg B (if own x then [.jforget x, .drop x, .off x] else [.drop x, .off x]) C →
-      Emb P cfg own (.scope x s) A C
+      Emb P cfg own rv (.scope x s) A C
   /-- a branch: both arms from the branch point, to the same join -/
   | ite {c : Expr} {a b : SK} {A A1 A2 C : Nat × Nat} :
-      Walk cfg A [] A1 → Emb P cfg own a A1 C → Walk cfg A [] A2 → Emb P cfg own b A2 C →
-      Emb P cfg own (.ite c a b) A C
+      Walk cfg A [] A1 → Emb P cfg own rv a A1 C → Walk cfg A [] A2 → Emb P cfg own rv b A2 C →
+      Emb P cfg own rv (.ite c a b) A C
   /-- a loop: from its head the body back to the head, or the exit -/
   | while {c : Expr} {s : SK} {A B C : Nat × Nat} :
-      Walk cfg A [] B → Emb P cfg own s B A → Walk cfg A [] C → Emb P cfg own (.while c s) A C
+      Walk cfg A [] B → Emb P cfg own rv s B A → Walk cfg A [] C → Emb P cfg own rv (.while c s) A C
   /-- a call: the loads, the sinks, the panic point and the result's
       operations along a walk, then the result's scope -/
   | letcall {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn} {A B C : Nat × Nat} :
       P[f]? = some fn →
       Walk cfg A (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
-        .panicPt :: (resOps fn.resOwn x ++ resJ fn.resOwn x))) B →
-      Emb P cfg own (.scope x (.seq .skip k)) B C → Emb P cfg own (.letcall x f args rs k) A C
+        .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))) B →
+      Emb P cfg own rv (.scope x (.seq .skip k)) B C → Emb P cfg own rv (.letcall x f args rs k) A C
 
 /-- **The embedding is sound**: every way through the body in the graph's
     order, with the bindings' own bits `own` gives, is a walk of the graph
     from where the body starts to where it ends. -/
-theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {s : SK} {p : List D.JOp}
-    (hl : LowKO P own s p) : ∀ {A C : Nat × Nat}, Emb P cfg own s A C → Walk cfg A p C := by
+theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Option Var} {s : SK} {p : List D.JOp}
+    (hl : LowKO P own rv s p) : ∀ {A C : Nat × Nat}, Emb P cfg own rv s A C → Walk cfg A p C := by
   induction hl with
   | skip => intro A C he; cases he; exact .refl
   | seq _ _ iha ihb =>
@@ -261,35 +345,35 @@ deriving DecidableEq, Repr
 
 /-- The embedding, checked against the emitted positions, with `n` moves
     allowed per walk. -/
-def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (n : Nat) :
+def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var) (n : Nat) :
     SK → EA → Nat × Nat → Nat × Nat → Bool
   | .skip, .skip, A, C => A == C
-  | .seq a b, .seq B ea eb, A, C => embB P cfg own n a ea A B && embB P cfg own n b eb B C
+  | .seq a b, .seq B ea eb, A, C => embB P cfg own rv n a ea A B && embB P cfg own rv n b eb B C
   | .letNew x _ s, .bind B e, A, C =>
-    wk cfg n A [.new x, .jpush x x] B && embB P cfg own n (.scope x s) e B C
-  | .letExpr x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own n (.scope x s) e B C
+    wk cfg n A [.new x, .jpush x x] B && embB P cfg own rv n (.scope x s) e B C
+  | .letExpr x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letVar x y s, .bind B e, A, C =>
     wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
-      embB P cfg own n (.scope x s) e B C
+      embB P cfg own rv n (.scope x s) e B C
   | .scope x s, .scope B e, A, C =>
-    embB P cfg own n s e A B &&
+    embB P cfg own rv n s e A B &&
       wk cfg n B (if own x then [.jforget x, .drop x, .off x] else [.drop x, .off x]) C
   | .ite _ a b, .ite A1 A2 ea eb, A, C =>
-    wk cfg n A [] A1 && embB P cfg own n a ea A1 C && wk cfg n A [] A2 && embB P cfg own n b eb A2 C
+    wk cfg n A [] A1 && embB P cfg own rv n a ea A1 C && wk cfg n A [] A2 && embB P cfg own rv n b eb A2 C
   | .while _ s, .while B e, A, C =>
-    wk cfg n A [] B && embB P cfg own n s e B A && wk cfg n A [] C
+    wk cfg n A [] B && embB P cfg own rv n s e B A && wk cfg n A [] C
   | .letcall x f args rs k, .bind B e, A, C =>
     match P[f]? with
     | some fn =>
       wk cfg n A (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
-        .panicPt :: (resOps fn.resOwn x ++ resJ fn.resOwn x))) B &&
-        embB P cfg own n (.scope x (.seq .skip k)) e B C
+        .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))) B &&
+        embB P cfg own rv n (.scope x (.seq .skip k)) e B C
     | none => false
   | _, _, _, _ => false
 
 /-- **The check is sound**: positions it accepts place the body in the graph. -/
-theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {n : Nat} :
-    ∀ {s : SK} {e : EA} {A C : Nat × Nat}, embB P cfg own n s e A C = true → Emb P cfg own s A C
+theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Option Var} {n : Nat} :
+    ∀ {s : SK} {e : EA} {A C : Nat × Nat}, embB P cfg own rv n s e A C = true → Emb P cfg own rv s A C
   | .skip, .skip, A, C, h => by
     simp only [embB, beq_iff_eq] at h; subst h; exact .skip
   | .seq a b, .seq B ea eb, A, C, h => by
@@ -344,7 +428,7 @@ theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {n : Nat} :
 /-- A small graph and body, checked by evaluation: `let x = new; drop x`
     in one block. -/
 example : embB [] [⟨[.new 0, .jpush 0 0, .jforget 0, .drop 0, .off 0], [], true⟩]
-    (fun _ => true) 8 (.letNew 0 (.vec .int) .skip) (.bind (0, 2) (.scope (0, 2) .skip)) (0, 0) (0, 5) =
+    (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip) (.bind (0, 2) (.scope (0, 2) .skip)) (0, 0) (0, 5) =
     true := by decide
 
 end D.Tie
