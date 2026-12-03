@@ -22,7 +22,9 @@ computes is a run of A2's step relation, `A2.Steps`, of the erased statement,
 from the same store to the same store; a panic it computes is a panic of
 A2's, with the same store. So A2's theorems, `A2.memory_safe`,
 `A2.no_leak_end` and `A2.no_leak_panic`, hold of every run the evaluator
-describes as they stand: nothing of A2 was changed. An exit agrees too
+describes as they stand: F restates none of them (A2 changed once for F,
+its vector and text rules, AGORA-1117, and its proofs were redone with
+the same headline statements). An exit agrees too
 (`F.Agrees`, `F.ExitRun`): A2 reaches the exit and the frames it leaves
 end in the same store.
 
@@ -31,8 +33,10 @@ checked operator's panic point. A2's `Expr` cannot panic, so a statement
 whose expression holds a checked operator (§6.1: a division, a remainder, a
 shift) is erased with the point where the run may panic before it,
 `.seq (.ite .any .panic .skip) …`: the model has the unwinding the binary
-takes there (`F.guard`). AGORA-1021's value-carrying IR is to name that
-point; today's core IR says only that a function may panic somewhere.
+takes there (`F.guard`). The values core IR (`--emit-core=values`,
+AGORA-1021) names the operator, so the translator puts the point before a
+`div`, `rem`, `shl` or `shr`; the plain core IR names none, and its term
+has no such point.
 
 The fragment, this cut: integer bindings, assignments, `if`, `while`,
 sequences, `panic`, and blocks, loops and exits (the translator's `break`,
@@ -48,8 +52,9 @@ A call of a function of the program (`F.VProg`: A2's functions with their
 bodies' values) unfolds as A2's does, into its parameters' scopes, the lend
 of the caller's bindings and the result's frame (`F.callStmtV`, which erases
 to A2's `callStmt`, `F.callStmtV_erase`), for `in`, `sink` and `inout`
-parameters and a result that is not a destructor value. Not yet: a `Vec`
-read through a borrow (`href`), closures and trait objects, destructors,
+parameters and a result that is not a destructor value. Not yet: an
+index read or a view of a `Vec` through a borrow (`href`; its length is
+read, `F.vecLen`), closures and trait objects, destructors,
 `recover`, and threads; the evaluator is stuck there, never guessing.
 -/
 

@@ -223,6 +223,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_opix 0  // the printer: operands printed of the statement being printed (values)
 : ~ i g_core_pann 0  // the printer: the values of its `c` operands (`@<i>=…`), interned (0: none)
 : ~ i g_core_vstr 0  // the last string literal compiled, interned (gen_str_lit; read under g_core_vals)
+: ~ i g_core_cast_sty 0  // the type the last cast converted from, interned (gen_cast; read under g_core_vals)
 : ~ i g_core_vals 0  // 1: the IR carries values: constants, operators, scalar results bound (--emit-core=values, AGORA-1021)
 : ~ i g_prim_print 0  // 1 while core_print_prims prints the declared summaries (eng_prim)
 : ~ i g_core_live 0  // 1 while a function's IR is being built
@@ -12050,17 +12051,20 @@ inline @ core_pop → i {
 // on one word of the IR).
 @ __core_hex s x → s {
     : ( Slice u ) xv ( slice_of_str x )
-    : i n ( slice_len [u] xv )
-    : ~ s out ``
-    : ~ i k 0
-    ~ < k n {
-        : i c & ( slice_byte xv k ) 255
-        : i hi >> c 4
-        : i lo & c 15
-        = out ( nurl_str_cat3 out ( __core_hexd hi ) ( __core_hexd lo ) )
-        = k + k 1
-    }
-    ^ out
+    ^ ( __core_hex_r xv 0 ( slice_len [u] xv ) )
+}
+
+// The bytes [a, b) of `xv` in hexadecimal: the two halves' digits joined,
+// so each byte is copied once a level, O(n log n), not once a byte (a
+// digit pair appended to the whole text so far was quadratic).
+@ __core_hex_r ( Slice u ) xv i a i b → s {
+    ? <= b a { ^ `` } {}
+    ? == b + a 1 {
+        : i c & ( slice_byte xv a ) 255
+        ^ ( nurl_str_cat ( __core_hexd >> c 4 ) ( __core_hexd & c 15 ) )
+    } {}
+    : i m + a / - b a 2
+    ^ ( nurl_str_cat ( __core_hex_r xv a m ) ( __core_hex_r xv m b ) )
 }
 
 @ __core_hexd i d → s {
@@ -12074,19 +12078,18 @@ inline @ core_pop → i {
 }
 
 // The one operand above `h0` was read by the computation `tt` (a cast,
-// `!`, `~`) of a number: bound when the operand is a whole variable of a
-// number and the result is one.
+// `!`, `~`) of a number: bound when the operand is a number and the
+// result is one. The operand may be any form - a whole variable, a field
+// or element read, a value - so the result is never the operand itself.
+// `!` and `~` keep their operand's type; a cast's source type is the one
+// gen_cast recorded (g_core_cast_sty). A cast of anything but a number
+// (an address, an aggregate) is not bound: the operand stays the result,
+// as in the plain IR, and nothing says its value.
 @ __core_val_unary i h0 i tt → b {
     : s ty ( nurl_get_last_type )
     ? | ! ( core_ty_scalar ty ) | ( seq ty `void` ) == 0 ( nurl_str_len ty ) { ^ F } {}
-    : i op ( __ct_get CT_OS h0 )
-    ? < op 2 { ^ F } {}
-    : i p - op 2
-    ? >= ( __ct_get CT_PL + * p 3 1 ) 0 { ^ F } {}
-    : i vid ( __ct_get CT_PL * p 3 )
-    ? | < vid 0 >= vid g_core_var_n { ^ F } {}
-    : s oty ( __core_str ( __ct_get CT_VARS + * vid CORE_VW 1 ) )
-    ? | ! ( core_ty_scalar oty ) == 0 ( nurl_str_len oty ) { ^ F } {}
+    : s oty ? == tt TT_HASH ( __core_str g_core_cast_sty ) ty
+    ? | ! ( core_ty_scalar oty ) | ( seq oty `void` ) == 0 ( nurl_str_len oty ) { ^ F } {}
     ( __core_val_bind ty h0 ( nurl_str_cat3 ( __core_val_op tt ) ` ` ty ) )
     ^ T
 }
@@ -88328,6 +88331,7 @@ unsafe @ gen_cast i lex i syms i cg → s {
     : s source_val ( nurl_lex_val lex )
     : s val ( gen_operand lex syms cg )
     : s st ( nurl_get_last_type )
+    ? != 0 g_core_vals { = g_core_cast_sty ( __core_in st ) } {}
     = g_cast_fresh_in ? & != 0 ( nurl_str_len val ) ( seq val g_last_alloc_reg ) 1 0
     // A cast of a call is that call's result (raw provenance: __rprov_bind).
     ? != 0 g_rpg_on { ( nurl_sym_set syms `__last_cast_of_call__` ? == source_tt TT_LPAREN `1` `` ) } {}

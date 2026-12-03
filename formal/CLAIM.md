@@ -2586,7 +2586,12 @@ of that model, so the model must be the program's by proof, never by
 reading.
 
 **What is proved today: the deep layer, for integers.** It is a layer over
-A2, not a change of it: no rule of A2 changed, and no theorem's statement.
+A2: it gives A2's computations their values and reuses A2's safety
+theorems. A2 changed once for it (AGORA-1117: a fresh `Vec` of numbers
+may hold any list of them, `A2.NewEls`, so a library call's string has its
+bytes, and a static text holds its own bytes); A2's lemmas were proved
+again over the new rules, and its headline theorems (`A2.memory_safe`, the
+leak theorems) keep their statements, now of those rules.
 
 - *The operators.* `F/Ops.lean` writes each integer operator of
   `docs/spec.md` §6.1 once, over `BitVec`: `+`, `-` and `*` wrap at the
@@ -2612,9 +2617,13 @@ A2, not a change of it: no rule of A2 changed, and no theorem's statement.
 - *A checked operator's panic point.* A2's expressions cannot panic, so the
   erasure puts the point where a division, a remainder or a shift may
   panic before the statement that computes it (`F.guard`): the model has
-  the unwinding the binary takes there. Today's core IR says only that a
-  function may panic somewhere; the value-carrying IR (AGORA-1021) is to
-  name each point.
+  the unwinding the binary takes there. The ordinary core IR
+  (`nurlc --emit-core`) does not name the operators, so its A2 term has no
+  such point and says only that a function may panic somewhere; the values
+  core IR (`nurlc --emit-core=values`, AGORA-1021), which this release
+  emits and the functional model reads, names each operator and its
+  operands' type, and the translator's term of it puts `F.guard`'s point
+  before each checked one (`div`, `rem`, `shl`, `shr`).
 
 **Its limits, stated with the claim.** The evaluator covers bindings of
 numbers, of structs and enums built from numbers, and of `Vec`s of those
@@ -2625,9 +2634,14 @@ what it owns, `F.dropAlloc`), assignments, `if`, `while`, sequences, `panic`, an
 loops and exits (an exit agrees too: A2 reaches it and the frames of the
 scopes it leaves end in the same store, `F.ExitRun`), and calls of the
 program's functions with `in`, `sink` and `inout` parameters (a call
-unfolds as A2's does: `F.callStmtV_erase`), on one thread. Not yet: a
-`Vec` read through a borrow, closures and trait objects, destructors,
-`recover`; the evaluator says it is stuck there and never guesses. The generated
+unfolds as A2's does: `F.callStmtV_erase`), on one thread. A lent `Vec`'s
+length is read through its handle (`F.nodeOf`, sound against A2's
+`VecOf`), when the `Vec` is held at the top of an owned binding. Not yet:
+an index read or a view through a borrowed `Vec`, the length of a lent
+`Vec` nested in another value or held in a shared block, closures and trait objects, destructors, `recover`, a
+checked operator in an `if` or `while` condition (only a binding's or an
+assignment's right-hand side has its panic point in the erasure); the
+evaluator says it is stuck there and never guesses. The generated
 `Model.lean`, one function per NURL function, and the per-function link
 `model_f_eq` to the evaluator (spec F1, parts 2 and 3) are generated from
 AGORA-1021's value-carrying core IR by `nurl-cert fmodel`
@@ -2683,9 +2697,14 @@ chain from main; what is reached is over-approximated, so a point a run
 reaches is never missing. It is not a theorem: the harness holds it
 against the model (no point listed and a proved model: main_defined must
 be proved; a binary that panics: a point must be listed). Step 2 and
-F.term for a program with no input: a proved model's calls into the
-runtime are prints only (any other is not modelled), so main's one run is
-the program's, and `main_defined` discharges every point the list holds
+F.term for a program with no input: the program reads no external input
+(every runtime call a proved model makes is one the model computes: the
+prints, `nurl_print`, `nurl_println`, `nurl_print_int`, `nurl_println_int`;
+a text's join, `nurl_str_cat`, `nurl_str_cat3`, `nurl_str_cat4`; its copy,
+`string_from`, `nurl_strdup`; its length, `nurl_str_len`; a number's
+digits, `nurl_str_int`; none of them reads stdin, the arguments, the
+environment, a file or the clock, and any other call is not modelled), so
+main's one run is the program's, and `main_defined` discharges every point the list holds
 and says the program always finishes. The harness reports both per
 program (the last full run: 7 points in 5 programs discharged, F.term
 for 17 of 17). Not done yet: a proof per point for a function's every argument

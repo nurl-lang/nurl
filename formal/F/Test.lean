@@ -24,6 +24,21 @@ def Outcome.read (o : Outcome) (t : ITy) (x : Var) : Option Nat :=
   | .ok m => readInt m t x
   | _ => none
 
+/-- Whether a run ended normally with no binding `x` in its store. -/
+def Outcome.gone (o : Outcome) (x : Var) : Bool :=
+  match o with
+  | .ok m => (m.st x).isNone
+  | _ => false
+
+/-- Whether a run ended normally with `x` an owned binding whose value
+    was moved out of it (a `sink` argument after the call). -/
+def Outcome.moved (o : Outcome) (x : Var) : Bool :=
+  match o with
+  | .ok m => match m.st x with
+    | some ⟨true, none⟩ => true
+    | _ => false
+  | _ => false
+
 /-- The panic a run ended with. -/
 def Outcome.panicOf : Outcome → Option Panic
   | .panic _ p => some p
@@ -47,10 +62,11 @@ def sumTo (op : BinOp) (cmp : BinOp) (bound : Nat) : VStmt :=
             (.assign 1 (.expr (.bin .add i64 (v 1) (k 1))))))
 
 example : (run [] 100 (store0 0) (sumTo .add .le 10)).read i64 0 = some 55 := by decide
--- a mutated operator, a changed constant, a dropped loop round
-example : (run [] 100 (store0 0) (sumTo .sub .le 10)).read i64 0 ≠ some 55 := by decide
-example : (run [] 100 (store0 0) (sumTo .add .le 9)).read i64 0 ≠ some 55 := by decide
-example : (run [] 100 (store0 0) (sumTo .add .lt 10)).read i64 0 ≠ some 55 := by decide
+-- a mutated operator, a changed constant, a dropped loop round: each computes
+-- its own value (`0 - 1 - … - 10` wraps to `2^64 - 55`; the other two stop at 9)
+example : (run [] 100 (store0 0) (sumTo .sub .le 10)).read i64 0 = some (2 ^ 64 - 55) := by decide
+example : (run [] 100 (store0 0) (sumTo .add .le 9)).read i64 0 = some 45 := by decide
+example : (run [] 100 (store0 0) (sumTo .add .lt 10)).read i64 0 = some 45 := by decide
 -- wrapping at the width: `0 - 1` is `2^64 - 1` as an `i64`'s bits
 example : (run [] 10 (store0 0) (.assign 0 (.expr (.bin .sub i64 (v 0) (k 1))))).read i64 0 =
     some (2 ^ 64 - 1) := by decide
@@ -61,8 +77,8 @@ def pick (a b : Nat) : VStmt :=
 
 example : (run [] 10 (store0 0) (pick 7 9)).read i64 0 = some 7 := by decide
 example : (run [] 10 (store0 3) (pick 7 9)).read i64 0 = some 9 := by decide
--- a swapped branch
-example : (run [] 10 (store0 0) (pick 9 7)).read i64 0 ≠ some 7 := by decide
+-- a swapped branch takes the other value
+example : (run [] 10 (store0 0) (pick 9 7)).read i64 0 = some 9 := by decide
 
 /-- `: q / 7 d`: a division, a checked operator. -/
 def divBy : VStmt := .letv 1 (.expr (.bin .div i64 (k 7) (v 0))) (.assign 0 (.expr (v 1)))
@@ -93,8 +109,8 @@ def evens (stop : Nat) : VStmt :=
 example : (run [] 400 (store0 0) (evens 100)).read i64 0 = some 30 := by decide
 example : (run [] 400 (store0 0) (evens 6)).read i64 0 = some 12 := by decide
 -- the binding the loop made is gone, whether the loop ended by its test or by a `break`
-example : (run [] 400 (store0 0) (evens 100)).read i64 1 = none := by decide
-example : (run [] 400 (store0 0) (evens 6)).read i64 1 = none := by decide
+example : (run [] 400 (store0 0) (evens 100)).gone 1 = true := by decide
+example : (run [] 400 (store0 0) (evens 6)).gone 1 = true := by decide
 -- an exit through a scope (an early `^`): the scope's binding is dropped on the way
 example : (run [] 20 (store0 0) (.block (.letv 2 (.expr (k 5)) (.seq (.assign 0 (.expr (v 2))) (.seq (.exit 0)
     (.assign 0 (.expr (k 9)))))))).read i64 0 = some 5 := by decide
@@ -176,13 +192,36 @@ def calls : VStmt :=
         (.letcall 5 1 [4] (.assign 0 (.expr (.bin .add i64 (v 2) (v 5))))))))
 
 example : (run [sqFn, pickFn] 200 (store0 0) calls).read i64 0 = some 54 := by decide
--- a call frees its frame: the callee's bindings and the moved argument are gone
-example : (run [sqFn, pickFn] 200 (store0 0) calls).read i64 4 = none := by decide
--- the callee's body mutated (`+` for `*`) computes something else
+-- a call frees its frame: after the run only the binding `0` is left, none of
+-- the callees' frames (from `8` on) nor the caller's bindings
+example : (List.range' 1 19).all (run [sqFn, pickFn] 200 (store0 0) calls).gone = true := by decide
+-- a `sink` argument is moved: after the call, in its continuation, the
+-- argument's binding is still there, owned and empty (here it is the
+-- store's own binding `4`, so no enclosing scope removes it)
+example : (run [sqFn, pickFn] 200 ((store0 0).set 4 ⟨true, some (.inr (.int 5))⟩)
+    (.letcall 5 1 [4] (.assign 0 (.expr (v 5))))).moved 4 = true := by decide
+example : (run [sqFn, pickFn] 200 ((store0 0).set 4 ⟨true, some (.inr (.int 5))⟩)
+    (.letcall 5 1 [4] (.assign 0 (.expr (v 5))))).read i64 0 = some 5 := by decide
+-- the callee's body mutated (`+` for `*`) computes `7 + 7 + 5 = 19`
 example : (run [{ sqFn with body := .block (.seq (.assign 1 (.expr (.bin .add i64 (v 0) (v 0))))
-    (.exit 0)) }, pickFn] 200 (store0 0) calls).read i64 0 ≠ some 54 := by decide
+    (.exit 0)) }, pickFn] 200 (store0 0) calls).read i64 0 = some 19 := by decide
+
+/-- `@ size Vec i v → i { ^ vec_len v }`, its `in` parameter a borrowed
+    handle (`href`), called on a `Vec` of two numbers: the length is read
+    through the borrow, from the caller's `Vec` (`F.nodeOf`). -/
+def lenFn : VFn :=
+  ⟨[(.inp, .vec .int)], .int, false, [], [], [],
+   .block (.seq (.assign 1 (.expr (.len 0))) (.exit 0)), 2⟩
+
+def lenCall : VStmt :=
+  .letv 1 (.new .int)
+    (.seq (.letv 2 (.expr (k 10)) (.push 1 2)) (.seq (.letv 2 (.expr (k 20)) (.push 1 2))
+      (.letcall 3 0 [1] (.assign 0 (.expr (v 3))))))
+
+example : (run [lenFn] 100 (store0 0) lenCall).read i64 0 = some 2 := by decide
+example : (run [lenFn] 100 (store0 0) lenCall).leaks 4 = false := by decide
 
 -- a run out of fuel says so, and never guesses
-example : (run [] 3 (store0 0) (sumTo .add .le 10)).read i64 0 = none := by decide
+example : (run [] 3 (store0 0) (sumTo .add .le 10)) matches .fuel := by decide
 
 end F

@@ -20,7 +20,9 @@ is a layer over A2, not a change of it: `VExpr.erase` maps it to the very
 `A2.Expr` the translator emits, and `VExpr.eval_sound` shows that what the
 evaluator computes is one of the numbers A2's `Eval` allows. So every
 theorem of A2 (memory safety, no leak) holds of a run the value layer
-describes, unchanged, and nothing of A2 was edited.
+describes, unchanged. (A2 itself changed once for F: AGORA-1117 gave a
+fresh `Vec` its elements, `A2.NewEls`, and a static text its bytes; its
+theorems were proved again over the new rules.)
 
 A value is the canonical number of its type (below `2 ^ w`), so a store's
 `.int n` is read as the type's bits of `n`; a number the type cannot hold is
@@ -105,12 +107,42 @@ def readInt (m : Mem) (t : ITy) (x : Var) : Option Nat :=
   | some ⟨false, some (.int n)⟩ => if n < 2 ^ t.w then some n else none
   | _ => none
 
+/-- The `Vec` whose handle is `c`, held at the top of an owned binding's
+    slot below `n` (A2's `NodeAt`, searched from the top binding down): its
+    element type, its buffer and its elements. -/
+def nodeOf (m : Mem) (c : Nat) : Nat → Option (Ty × Nat × List Val)
+  | 0 => none
+  | i + 1 => match m.st i with
+    | some ⟨true, some (.node t c' d es)⟩ => if c' = c then some (t, d, es) else nodeOf m c i
+    | _ => nodeOf m c i
+
+theorem nodeOf_sound {m : Mem} {c : Nat} :
+    ∀ {n : Nat} {t : Ty} {d : Nat} {es : List Val},
+      nodeOf m c n = some (t, d, es) → NodeAt m c (.node t c d es)
+  | 0, _, _, _, h => by simp [nodeOf] at h
+  | i + 1, t, d, es, h => by
+    simp only [nodeOf] at h
+    split at h
+    · rename_i t' c' d' es' hi
+      split at h
+      · rename_i hc
+        cases h; subst hc
+        exact Or.inl ⟨i, _, hi, .refl _, t, d, es, rfl⟩
+      · exact nodeOf_sound h
+    · exact nodeOf_sound h
+
 /-- A `Vec`'s length, read through its owner or a borrow of it (A2's
-    `VecOf`, decided). -/
+    `VecOf`, decided). A borrow's `Vec` is found by `nodeOf`: one held at
+    the top of an owned binding's slot below `m.nv`, not one nested in
+    another value or held in a shared block. -/
 def vecLen (m : Mem) (x : Var) : Option Nat :=
   match m.st x with
   | some ⟨true, some (.node _ c d es)⟩ =>
     if m.alloc c = true ∧ m.alloc d = true then some es.length else none
+  | some ⟨false, some (.href c)⟩ =>
+    match nodeOf m c m.nv with
+    | some (_, d, es) => if m.alloc c = true ∧ m.alloc d = true then some es.length else none
+    | none => none
   | _ => none
 
 def sliceLen (m : Mem) (x : Var) : Option Nat :=
@@ -188,6 +220,15 @@ theorem vecLen_sound {m : Mem} {x : Var} {n : Nat} (h : vecLen m x = some n) :
     · rename_i ha
       cases h
       exact ⟨t, c, d, es, ⟨ha.1, ha.2, Or.inl hx⟩, rfl⟩
+    · cases h
+  · rename_i c hx
+    split at h
+    · rename_i t d es hn
+      split at h
+      · rename_i ha
+        cases h
+        exact ⟨t, c, d, es, ⟨ha.1, ha.2, Or.inr ⟨hx, nodeOf_sound hn⟩⟩, rfl⟩
+      · cases h
     · cases h
   · cases h
 
