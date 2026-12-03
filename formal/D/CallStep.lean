@@ -688,8 +688,9 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
     cases h with
     | reap hs _ _ => exact .inr (reap_low hwf hs hcl hS hlt hr hj ho)
     | letv hnone hev =>
-      cases hev
-      obtain ⟨fr', live', hst, hr'⟩ := tie_letv_new hr.rel hx hnone t
+      cases hev with
+      | new hes =>
+      obtain ⟨fr', live', hst, hr'⟩ := tie_letv_new hr.rel hx hnone t hes
       obtain ⟨st1, hrun1, hr1⟩ := lift1 hr (o := .new x) (by simp [D.Op.slots, hx]) hst hr'
       have hjr1 : st1.jr = st.jr := runJOps_jr (by simp [jfree, D.Op.toJOp]) hrun1
       have hfr := JReg.fresh hr hj hnone
