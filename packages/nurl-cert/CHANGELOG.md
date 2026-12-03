@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.5.0] — 2026-12-03
+
+Requires NURL 0.98.0 (`nurlc --emit-core=values` and core IR version 3).
+
+### Added
+
+- **F.model: the functional model** (AGORA-1022, AGORA-1111). `nurl-cert fmodel <prog.core>` writes a program's model from its values IR. The model holds a readable `Model.<f>` for each function, `model_main_eq` (main's run ends as `Model.main` says), and an equation for every argument of each numeric function. `certify --model` adds the claim F.model to a bundle (Model.core and Model.lean, proved by Lean), and `verify` makes Model.lean again and proves it again.
+- **`nurl-cert panics`: the places a program can stop with an error** (AGORA-1023). It lists every division, shift, cast, inline check and runtime call that can panic in a function reached from `main`, each with its call chain from `main`. A runtime call counts as non-panicking only when `nurlc --may-panic=` says so.
+- **`nurl-cert interp`**: an interpreter of the values IR, a test device (AGORA-1021).
+- **A struct of the program's own with a raw-text field certifies**, its field read as a view (AGORA-1101).
+- **The kernel builds the term of a function whose owning result lends a parameter** (AGORA-1116).
+
+### Changed
+
+- **Certificate schema `nurl-cert/3`**: F.model follows N.cap among the claims, and `hashes.model_core` and `hashes.model_lean` are added (AGORA-1022).
+- Reads core IR version 3, where a literal `vec_at` index is the operand `c<n>` (AGORA-1120).
+
+### Fixed
+
+- **A lent result read after its source's drop is refused** (AGORA-1129). Before, the certificate covered it.
+- **`panics` lists a cast stored into a struct field** (#2583).
+
+### Performance
+
+- **`nurl-cert tv` is about twice as fast**: drop validation's register liveness was quadratic (AGORA-1128).
+
 ## [0.4.0] — 2026-12-02
 
 Requires NURL 0.97.0.
