@@ -48940,56 +48940,67 @@ unsafe @ __is_fall_value_stmt i lex i syms i tt → b {
 // held for the whole compile. A comment after code on its line stays (a
 // diagnostic quotes that line), and so does any text inside a backtick
 // string, which may span lines (no escape spells a backtick: __lex_one).
+// A line is found and moved whole (memchr, nurl_memmove), not byte by
+// byte: this runs over every source a compile reads.
 // Why `unsafe`, and sound: it reads and writes the bytes of `src`, a
 // buffer nurl_read_file allocated and handed over (__ret_owned), only at
 // offsets below its length, and the text only shrinks — the write offset
 // never passes the read offset — before the terminator is written at it.
 unsafe @ __src_drop_comment_lines s src → v {
+    : i base # i src
     : *u p # *u src
     : i n ( nurl_str_len src )
-    : ~ i r 0  // read offset
+    : ~ i r 0  // read offset, at a line's start
     : ~ i w 0  // write offset
-    : ~ i lw 0  // where the current line starts in the output
-    : ~ b fresh T  // only blanks so far on this line
+    // The next backtick and the next `//` at or past the read point, found
+    // again only once it has passed them: one search over the text each.
+    // (A search that finds nothing answers `n`.)
+    : ~ i bt -1
+    : ~ i sl -1
+    : ~ i hit 0
     ~ < r n {
-        : i c & # i . p r 255
-        : b slashes & & == c 47 < + r 1 n == & # i . p + r 1 255 47
-        ? & fresh slashes {
-            // a whole-line comment: back to the line's start, past it
-            = w lw
-            ~ & < r n != & # i . p r 255 10 { = r + r 1 }
+        : ~ i q r
+        ~ & < q n | == # i . p q 32 == # i . p q 9 { = q + q 1 }
+        = hit ? < q n # i ( memchr # *u + base q 10 - n q ) 0
+        : ~ i nl ? == hit 0 n - hit base
+        ? & < + q 1 n & == # i . p q 47 == # i . p + q 1 47 {
+            // a whole-line comment: only its newline is kept
+            ? < nl n { = . p w # u 10 = w + w 1 } {}
+            = r + nl 1
         } {
-            ? slashes {
-                // a comment after code: kept as it is, up to its newline
-                ~ & < r n != & # i . p r 255 10 {
-                    = . p w . p r
-                    = w + w 1
-                    = r + r 1
-                }
-            } {
-                ? == c 96 {
-                    // a backtick string, kept whole whatever it holds
-                    = . p w . p r
-                    = w + w 1
-                    = r + r 1
-                    ~ & < r n != & # i . p r 255 96 {
-                        = . p w . p r
-                        = w + w 1
-                        = r + r 1
-                    }
-                    = fresh F
-                } {
-                    ? == c 10 {
-                        = fresh T
-                        = lw + w 1
-                    } { ? ( __lx_is_space c ) {} { = fresh F } }
-                }
-                ? < r n {
-                    = . p w . p r
-                    = w + w 1
-                    = r + r 1
+            // a line of code, to its end past every string opened on it
+            // before its own comment, if it has one
+            : ~ i at q
+            : ~ b more T
+            ~ more {
+                ? < bt at {
+                    = hit ? < at n # i ( memchr # *u + base at 96 - n at ) 0
+                    = bt ? == hit 0 n - hit base
                 } {}
+                ? < sl at {
+                    = sl at
+                    : ~ b look T
+                    ~ look {
+                        = hit ? < sl n # i ( memchr # *u + base sl 47 - n sl ) 0
+                        = sl ? == hit 0 n - hit base
+                        = look F
+                        ? < + sl 1 n { ? != # i . p + sl 1 47 { = sl + sl 1 = look T } {} } { = sl n }
+                    }
+                } {}
+                ? & < bt nl < bt sl {
+                    // the string's closing backtick, and the line it ends on
+                    = at + bt 1
+                    = hit ? < at n # i ( memchr # *u + base at 96 - n at ) 0
+                    = at ? == hit 0 n + - hit base 1
+                    = hit ? < at n # i ( memchr # *u + base at 10 - n at ) 0
+                    = nl ? == hit 0 n - hit base
+                    = more < at n
+                } { = more F }
             }
+            : i e ? < nl n + nl 1 n
+            ? != w r { ( nurl_memmove # s + base w # s + base r - e r ) } {}
+            = w + w - e r
+            = r e
         }
     }
     = . p w # u 0
