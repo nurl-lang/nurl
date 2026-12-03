@@ -28570,6 +28570,21 @@ unsafe @ eng_print_types → v {
     ^ ! ( bck_trusted_file f )
 }
 
+// Is `ty` a named type (`%X`, `%X__args`) the standard library defines,
+// or one whose defining file nurlc does not know (fail closed: a
+// certificate takes its fields for the library's)? A pointer to one, a
+// number, an aggregate literal type is none (`l` on its `ty` line,
+// AGORA-1101).
+@ __core_lib_ty s ty → b {
+    : i n ( nurl_str_len ty )
+    ? | == n 0 != ( nurl_str_get ty 0 ) 37 { ^ F } {}
+    ? == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
+    : s base ( __lty_base_name ty )
+    : s f ( nurl_sym_get2 g_vis_syms base `__src_file` )
+    ? == 0 ( nurl_str_len f ) { ^ T } {}
+    ^ ( bck_trusted_file f )
+}
+
 // Is `ty` a handle with a hook of the program's own that the compiler
 // calls where no statement of the IR shows a call: `S_clone` / `S_share`
 // where a value is copied, `S_trace` where the collector walks one,
@@ -28587,8 +28602,9 @@ unsafe @ eng_print_types → v {
 // something to release (`1`), whether a copy of it can be made (`c`) and
 // whether dropping it runs code of the program's own that may read the
 // views it holds (`d`),
-// (then `h`, `t`, `z`, and `k`: a handle of the program's own with a copy,
-// share, trace or crossing hook, __core_own_hooked),
+// (then `h`, `t`, `z`, `k`: a handle of the program's own with a copy,
+// share, trace or crossing hook, __core_own_hooked, and `l`: a type the
+// standard library defines, __core_lib_ty),
 // its base name, then `A` and its type arguments,
 // `F` and its fields (name, type), `V` and its variants (name, payload
 // types). The lists a type has none of are empty.
@@ -28614,6 +28630,11 @@ unsafe @ eng_print_types → v {
         // crossing hook: code the binary runs where a value of the type is
         // copied, traced or sent, at no call the IR shows, AGORA-1068)
         ( __core_o ? ( __core_own_hooked ty ) `k` `-` )
+        // (a type the standard library defines, or one whose file is not
+        // known: the raw pointers among its fields are the library's to
+        // manage - an Rc's `ctl`, a Cell's `ptr` into its sibling block - not
+        // views of text, AGORA-1101)
+        ( __core_o ? ( __core_lib_ty ty ) `l` `-` )
         : i c0 ( nurl_str_get ty 0 )
         : b ptr == ( nurl_str_get ty - n 1 ) 42
         ( __core_o `\t` )
@@ -29192,7 +29213,7 @@ unsafe @ core_flush i syms → v {
         // the format's version (docs/dev/CORE_IR.md): 2 has the `init` and
         // `unsafe` records and seven flags on a `ty` line, which a reader
         // that relies on them cannot tell missing from absent without it;
-        // 3 the `c<n>` operand (AGORA-1120)
+        // 3 the `c<n>` operand (AGORA-1120) and the eighth `ty` flag `l` (AGORA-1101)
         ( __core_o `version\t3\n` )
     } {}
     ? != 0 g_eng_on {

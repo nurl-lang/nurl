@@ -751,25 +751,40 @@ $ `coreir.nu`
     ^ ( __lean_ty m t ft )
 }
 
+// Is `ty` a type the standard library defines (its `ty` line's `l`), or
+// one with no `ty` line? Its raw pointers are the library's to manage, not
+// views of text (AGORA-1101).
+@ __lib_ty TlMod m s ty → b {
+    : i k ( core_ty_index . m ir ty )
+    ? < k 0 { ^ T } {}
+    : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+    ^ ( __has ( string_data . ct drops ) `l` )
+}
+
 // _struct_ty: a struct, its fields nested in pairs to the right; `dt`:
-// a destructor struct's fields (dtor_field_ty), else lean_ty's.
-@ __struct_ty TlMod m inout TlSt t i fs b dt → !String String {
+// a destructor struct's fields (dtor_field_ty), else lean_ty's. A raw
+// string field (`i8*`) is a view of the text it was made from in a
+// destructor struct and in any struct of the program's own (`own`,
+// MEMORY.md §2.13: safe code stores no fresh string there, EG_FRESHSTR);
+// in one of the standard library's it is a pointer the library manages,
+// refused (AGORA-1101).
+@ __struct_ty TlMod m inout TlSt t i fs b dt b own → !String String {
     : i nf ( __nf m fs )
-    ? ! dt {
+    ? ! | dt own {
         : ~ i k 0
         ~ < k nf {
-            ? ( __eq ( __fty m fs k ) `i8*` ) { ^ @ !String String { F ( string_from `a raw string held in a struct field` ) } } {}
+            ? ( __eq ( __fty m fs k ) `i8*` ) { ^ @ !String String { F ( string_from `a raw string held in a field of the standard library's type` ) } } {}
             = k + k 1
         }
     } {}
     : s last ( __fty m fs - nf 1 )
     \ ( __no_clo last )
-    : ~ String acc ? dt \ ( __dtor_field_ty m t last ) \ ( __lean_ty m t last )
+    : ~ String acc ? | dt own \ ( __dtor_field_ty m t last ) \ ( __lean_ty m t last )
     : ~ i k - nf 2
     ~ >= k 0 {
         : s ft ( __fty m fs k )
         \ ( __no_clo ft )
-        : String x ? dt \ ( __dtor_field_ty m t ft ) \ ( __lean_ty m t ft )
+        : String x ? | dt own \ ( __dtor_field_ty m t ft ) \ ( __lean_ty m t ft )
         = acc ( __f2 `(.prod % %)` ( string_data x ) ( string_data acc ) )
         = k - k 1
     }
@@ -815,7 +830,7 @@ $ `coreir.nu`
         : String x \ ( __dtor_field_ty m t ( __fty m fs 0 ) )
         = u ( __f1 `(.prod % .int)` ( string_data x ) )
     } {
-        = u \ ( __struct_ty m t fs T )
+        = u \ ( __struct_ty m t fs T F )
     }
     ( __exp_pop t )
     ^ @ !String String { T u }
@@ -977,8 +992,13 @@ $ `coreir.nu`
     ? & >= fs 0 ( __expanding t t2 ) { ^ @ !String String { F ( __f1 `type %, recursive` t2 ) } } {}
     ? >= fs 0 {
         : i nf ( __nf m fs )
+        // (a raw string held in a struct field is a view of the text it was
+        // made from, in a struct of the program's own; in one of the
+        // standard library's, a pointer the library manages - AGORA-1101)
+        : b own ! ( __lib_ty m t2 )
         ? & == nf 1 ( __eq ( __fty m fs 0 ) `i8*` ) {
-            ^ @ !String String { F ( __f1 `type %: a raw string held in a struct field` t2 ) }
+            ? own { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
+            ^ @ !String String { F ( __f1 `type %: a raw string held in a field of the standard library's type` t2 ) }
         } {}
         ? == nf 1 {
             // a struct of one field: A2 has no one-element tuple, so it is its field
@@ -990,7 +1010,7 @@ $ `coreir.nu`
         } {}
         ? >= nf 2 {
             ( vec_push [String] . t expanding ( string_from t2 ) )
-            : String x \ ( __struct_ty m t fs F )
+            : String x \ ( __struct_ty m t fs F own )
             ( __exp_pop t )
             ^ @ !String String { T x }
         } {}
@@ -1353,19 +1373,36 @@ $ `coreir.nu`
                 ? ! ( __in out j ) {
                     // args = {a.split("/")[0] for a in w[3:]}: does one name a variable of `out`?
                     : ~ b hit F
+                    // (…and whether one names a variable of `out` other than
+                    // `k` itself: a view of `k`, or a value holding one)
+                    : ~ b hit2 F
                     : i no ( vec_len [i] out )
                     : ~ i a 3
-                    ~ & < a nw ! hit {
+                    ~ & < a nw ! hit2 {
                         : s arg ( __wd m p l a )
                         : i sl ( nurl_str_find arg `/` )
                         : String base ? < sl 0 ( string_from arg ) ( __sl arg 0 sl )
                         : ~ i q 0
-                        ~ & < q no ! hit {
-                            ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) { = hit T } {}
+                        ~ & < q no ! hit2 {
+                            ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) {
+                                = hit T
+                                ? != ( vec_at [i] out q ) k { = hit2 T } {}
+                            } {}
                             = q + q 1
                         }
                         = a + a 1
                     }
+                    : s w2a ( __wd m p l 2 )
+                    ? & & hit2 | ( __eq w2a `agg` ) ( __eq w2a `use` ) ! ( __int_ty ( __vtyd m p j `` ) ) {
+                        // (AGORA-1101: a literal holding a view of `k`, or a
+                        // copy of a value holding one, views `k` - a struct
+                        // with a raw-text field; a `use` of `k` itself is a
+                        // move, not a view, and a number holds none;
+                        // CodeRabbit on github#2572)
+                        ( vec_push [i] out j )
+                        = changed T
+                        = hit F
+                    } {}
                     ? hit {
                         : s w2 ( __wd m p l 2 )
                         ? ( __eq w2 `call` ) {
@@ -1556,13 +1593,14 @@ $ `coreir.nu`
     ^ @ !String String { T ty }
 }
 
-// flean: a field's A2 type: a destructor struct's raw string field is a view.
+// flean: a field's A2 type: a raw string field of a destructor struct, or
+// of any struct of the program's own, is a view (AGORA-1101).
 @ __flean TlMod m inout TlSt t s op → !String String {
     : i sl ( nurl_str_find op `/` )
     : String base ? < sl 0 ( string_from op ) ( __sl op 0 sl )
     : s bt ( __vtyd m . t p ( __pint_from ( string_data base ) 1 ) `` )
     : String vt \ ( __vty_place m t op )
-    ? ( __is_dtor m bt ) { ^ ( __dtor_field_ty m t ( string_data vt ) ) } {}
+    ? | ( __is_dtor m bt ) ! ( __lib_ty m bt ) { ^ ( __dtor_field_ty m t ( string_data vt ) ) } {}
     ^ ( __lean_ty m t ( string_data vt ) )
 }
 
@@ -1758,6 +1796,18 @@ $ `coreir.nu`
         ? == n 1 {
             // a struct of one field is its field's value
             : s op ( __rw m t r off 3 )
+            // (AGORA-1101: a raw string field holds a view, as above)
+            : i dfs1 ( __sfields m ( __vty m p dest ) )
+            ? & >= dfs1 0 ( __eq ( __fty m dfs1 0 ) `i8*` ) {
+                ? ( __eq op `c` ) { ^ @ !String String { F ( __u m p `a string literal held in a struct field` ) } } {}
+                : i x1 \ ( __field_var m t op dest )
+                : String xt1 \ ( __rd_ty m t op )
+                ? ( __sw ( string_data xt1 ) `(.vec` ) {
+                    ? ! ( __lit_text m t op ) { ^ @ !String String { F ( __u m p `owned text held in a struct field` ) } } {}
+                    ^ @ !String String { T ( __f1 `.view %` ( string_data ( __ns x1 ) ) ) }
+                } {}
+                ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns x1 ) ) ) }
+            } {}
             : ~ b sc ( __eq op `c` )
             ? ! sc { = sc \ ( __is_int m t op ) } {}
             ? sc {
@@ -1770,12 +1820,31 @@ $ `coreir.nu`
         // a struct literal: its fields nested in pairs to the right
         : ( Vec i ) vs ( vec_new [i] )
         : i nw ( __lnw m p r )
+        // (AGORA-1101: a raw string field of a struct of the program's own
+        // holds a view: of the text a view operand already is, or of owned
+        // text through a `.view` of it; a string literal has no buffer A2
+        // models)
+        : i dfs ( __sfields m ( __vty m p dest ) )
         : ~ i j 0
         ~ & < j n < + + off 3 j nw {
             : s o ( __rw m t r off + 3 j )
+            : b rawf & >= dfs 0 ( __eq ( __fty m dfs j ) `i8*` )
+            ? & rawf ( __eq o `c` ) { ^ @ !String String { F ( __u m p `a string literal held in a struct field` ) } } {}
             ? ( __eq o `c` ) { ( vec_push [i] vs ( __lit_temp t ) ) } {
                 : i x \ ( __field_var m t o dest )
-                ( vec_push [i] vs x )
+                : ~ b viewit F
+                ? rawf {
+                    : String xt \ ( __rd_ty m t o )
+                    = viewit ( __sw ( string_data xt ) `(.vec` )
+                } {}
+                // (…of owned text only where it is a literal's: a fresh string
+                // stored there is handed to nothing, nurlc's EG_FRESHSTR)
+                ? & viewit ! ( __lit_text m t o ) { ^ @ !String String { F ( __u m p `owned text held in a struct field` ) } } {}
+                ? viewit {
+                    : i y ( __fresh t )
+                    ( __pre_add pre y ( string_data ( __f1 `.view %` ( string_data ( __ns x ) ) ) ) )
+                    ( vec_push [i] vs y )
+                } { ( vec_push [i] vs x ) }
             }
             = j + j 1
         }
@@ -3137,6 +3206,22 @@ $ `coreir.nu`
         = l + l 1
     }
     ^ @ !b String { T F }
+}
+
+// lit_text: is operand `op` a variable bound from a string literal (`let x
+// use c`): static text the program never frees, of which a view stays good
+// (AGORA-1101)?
+@ __lit_text TlMod m TlSt t s op → b {
+    ? ! ( __vref op ) { ^ F } {}
+    : i p . t p
+    : String w ( __ns ( __pint_from op 1 ) )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & & ( __eq ( __wd m p l 1 ) ( string_data w ) ) ( __eq ( __wd m p l 2 ) `use` ) ( __eq ( __wd m p l 3 ) `c` ) { ^ T } {}
+        = l + l 1
+    }
+    ^ F
 }
 
 // kept: does `f` keep its parameter `j` or let it escape, not taking it over

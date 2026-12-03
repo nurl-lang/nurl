@@ -167,9 +167,11 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     view_handed_to_a_raw_text_parameter string_grown_by_chars slice_bytes_read_past_its_end \
     string_grown_by_a_field_byte string_grown_by_a_one_field_struct_byte \
     string_lent_back_by_a_forwarder \
+    struct_raw_text_field_viewing_a_string struct_raw_text_field_handed_to_a_reader \
+    struct_raw_text_field_given_owned_text \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 45 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 45 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 48 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 48 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -2100,13 +2102,13 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 45, f"expected 45 accepted certify programs, got {acc}"
+assert acc == 48, f"expected 48 accepted certify programs, got {acc}"
 assert own_proved >= 52, f"expected >= 52 proved-path-model own functions, got {own_proved}"
 # (13: string_lent_back_by_a_forwarder's main binds a lent result in a
 # slot the extractor reads as an owner with no drop flag, AGORA-1116)
 assert own_unsup <= 13, f"expected <= 13 unsupported own functions, got {own_unsup}"
 EOF3
-then ok "Phase D: all 45 accepted certify programs verified (>=52 own proved-path-model, <=13 unsupported, incl. joins_each_freeing_a_different_vec)"
+then ok "Phase D: all 48 accepted certify programs verified (>=52 own proved-path-model, <=13 unsupported, incl. joins_each_freeing_a_different_vec)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -2527,7 +2529,7 @@ EOF3
 "$C" certify "$RB/hook.nu" "${CA[@]}" --out "$RB/hook.cert" > "$RB/hook.out" 2>&1; hrc=$?
 "$NURLC" --emit-core "$RB/hook.nu" > "$RB/hook.core" 2>/dev/null
 if [ "$hrc" = 2 ] && grep -q "type %X, a handle of the program's own: a hook of it (copy, share, trace or crossing) runs where the core IR shows no call" "$RB/hook.out" \
-    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
+    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k-${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
     ok "a program's own handle with a copy hook: its ty line says so (k), the library's does not, and a function with a value of it is unsupported"
 else bad "an own handle's hook is refused (rc=$hrc)"; head -5 "$RB/hook.out"; fi
 

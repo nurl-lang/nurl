@@ -35,6 +35,12 @@ RT_PANICS = {"nurl_panic", "nurl_panic_index", "nurl_sendck_end", "nurl_mutex_lo
              "nurl_lk_enter", "nurl_lk_take", "nurl_lk_await"}
 
 
+def clo_path(hp):
+    """Where in a value a closure body's marker is held, as a summary keeps it:
+    six steps deep at most, the rest cut to `^f` (make_summary, unw_note)."""
+    return hp if len(hp) <= 6 else hp[:5] + ("^f",)
+
+
 def idx_callee(name):
     """The library's element read whose second argument is the index,
     `vec_at` (nurlc's __core_idx_callee): its result is inside that one
@@ -6372,8 +6378,6 @@ class FnCheck:
         lends, rholds = set(), set()
         rclos, sclos = set(), set()
 
-        def clo_path(hp):
-            return hp if len(hp) <= 6 else hp[:5] + ("^f",)
         calllends = set()
         for av, _ in self.rets:
             if av.call and av.loans and av.own in ("L", "O"):
