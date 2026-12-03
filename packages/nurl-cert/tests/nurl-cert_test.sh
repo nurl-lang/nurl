@@ -2529,7 +2529,7 @@ EOF3
 "$C" certify "$RB/hook.nu" "${CA[@]}" --out "$RB/hook.cert" > "$RB/hook.out" 2>&1; hrc=$?
 "$NURLC" --emit-core "$RB/hook.nu" > "$RB/hook.core" 2>/dev/null
 if [ "$hrc" = 2 ] && grep -q "type %X, a handle of the program's own: a hook of it (copy, share, trace or crossing) runs where the core IR shows no call" "$RB/hook.out" \
-    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k[-l]${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
+    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k-${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
     ok "a program's own handle with a copy hook: its ty line says so (k), the library's does not, and a function with a value of it is unsupported"
 else bad "an own handle's hook is refused (rc=$hrc)"; head -5 "$RB/hook.out"; fi
 

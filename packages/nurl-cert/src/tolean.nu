@@ -1373,19 +1373,35 @@ $ `coreir.nu`
                 ? ! ( __in out j ) {
                     // args = {a.split("/")[0] for a in w[3:]}: does one name a variable of `out`?
                     : ~ b hit F
+                    // (…and whether one names a variable of `out` other than
+                    // `k` itself: a view of `k`, or a value holding one)
+                    : ~ b hit2 F
                     : i no ( vec_len [i] out )
                     : ~ i a 3
-                    ~ & < a nw ! hit {
+                    ~ & < a nw ! hit2 {
                         : s arg ( __wd m p l a )
                         : i sl ( nurl_str_find arg `/` )
                         : String base ? < sl 0 ( string_from arg ) ( __sl arg 0 sl )
                         : ~ i q 0
-                        ~ & < q no ! hit {
-                            ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) { = hit T } {}
+                        ~ & < q no ! hit2 {
+                            ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) {
+                                = hit T
+                                ? != ( vec_at [i] out q ) k { = hit2 T } {}
+                            } {}
                             = q + q 1
                         }
                         = a + a 1
                     }
+                    : s w2a ( __wd m p l 2 )
+                    ? & hit2 | ( __eq w2a `agg` ) ( __eq w2a `use` ) {
+                        // (AGORA-1101: a literal holding a view of `k`, or a
+                        // copy of a value holding one, views `k` - a struct
+                        // with a raw-text field; a `use` of `k` itself is a
+                        // move, not a view; CodeRabbit on github#2572)
+                        ( vec_push [i] out j )
+                        = changed T
+                        = hit F
+                    } {}
                     ? hit {
                         : s w2 ( __wd m p l 2 )
                         ? ( __eq w2 `call` ) {

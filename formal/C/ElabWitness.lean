@@ -254,11 +254,12 @@ example : (elabS (irM (vsStr ++ [["v", "4", "2", "1", "0", "1", "-1", "", "void"
     (bodyStr ++ [["let", "4", "call", "nurl_println", "1", "v3"], ["ret", "c"]]) [])).isNone := by
   decide +kernel
 
-/-- A drop ends the views copied out of a view into a temporary
-    (`__views_of`'s `use` case): the String's temporary `v0` is viewed (`v2`),
-    the view copied into the temporary `v3`, and `v3` read after `v0`'s drop
-    is refused; copied into a binding instead, it is not followed (the
-    translator's rule), and the program is in the subset. -/
+/-- A drop ends the views copied out of a view (`__views_of`'s `use`
+    case): the String's temporary `v0` is viewed (`v2`), the view copied
+    into `v3`, and `v3` read after `v0`'s drop is refused - copied into a
+    temporary or, since AGORA-1101, into a binding too (a copy through a
+    variable other than the dropped one views what it viewed; CodeRabbit on
+    github#2572: a struct holding a view, copied, read after the drop). -/
 def vsChain (k3 : String) : SIR := [["v", "0", "2", "1", "0", "1", "-1", "", "%String"],
   ["v", "1", "1", "1", "4096", "1", "-1", "t", "%String"], ["v", "2", "2", "1", "0", "1", "-1", "", "i8*"],
   ["v", "3", k3, "1", "0", "1", "-1", "", "i8*"]]
@@ -266,7 +267,7 @@ def bodyChain : SIR := [["let", "0", "call", "string_from", "1", "c"], ["let", "
   ["let", "3", "use", "v2"], ["let", "1", "use", "v0"], ["drop", "0"],
   ["eval", "call", "nurl_str_len", "1", "v3"], ["ret", "c"]]
 example : (elabS (irM (vsChain "2") bodyChain [])).isNone := by decide +kernel
-example : (elabS (irM (vsChain "1") bodyChain [])).isSome := by decide +kernel
+example : (elabS (irM (vsChain "1") bodyChain [])).isNone := by decide +kernel
 
 /-- A slice of a Vec of numbers (`.view`) and its length (`.slen`); a
     `slice_from_vec` whose summary says it lends its result is refused

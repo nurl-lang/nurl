@@ -1797,25 +1797,35 @@ def lendsWholeB (sm : Summary) : Bool :=
     whole is `lentEdges`'.) Read once per function: every `drop` of it runs
     the passes below over these lines only. -/
 def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat)
-    (lh : List Nat) : List (Nat × List Nat) :=
+    (lh : List Nat) : List (Nat × List Nat × Bool) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
     | kLet :: j :: kCall :: f :: more =>
       match idOf j with
-      | some jj => if viewCallB.any (prefixN · (wordOf f)) then some (jj, roots (f :: more)) else none
+      | some jj => if viewCallB.any (prefixN · (wordOf f)) then some (jj, roots (f :: more), false) else none
       | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with
       | some jj =>
         -- (`views` first: it is short, mostly empty)
-        if views.contains jj && (lastVar vs jj).map (·.2.1) == some 2 then some (jj, roots more)
+        if views.contains jj && (lastVar vs jj).map (·.2.1) == some 2 then some (jj, roots more, false)
         else
           let cursor := (lastVar vs jj).map (·.2.1) == some 1 &&
             ((lastVar vs jj).map (·.2.2.1) |>.getD 0) / 4096 % 2 == 0 &&
             (match more.head?.bind vref with
               | some y => (lastVar vs y).map (·.2.1) != some 2 && !lh.contains y
               | none => false)
-          if cursor then some (jj, roots more) else none
+          if cursor then some (jj, roots more, false)
+          -- (AGORA-1101: any other copy is an edge through a member other
+          -- than the root, below; a number copied holds no view)
+          else if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none
+          else some (jj, roots more, true)
+      | none => none
+    -- (AGORA-1101: a literal holding a view of the root, or of a value
+    -- holding one: a struct with a raw-text field; CodeRabbit on #2572)
+    | kLet :: j :: kAgg :: more =>
+      match idOf j with
+      | some jj => if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none else some (jj, roots more, true)
       | none => none
     | _ => none
 
@@ -1845,7 +1855,7 @@ def lentHolds (tops : List (List W)) (body : List (List W)) : Nat → List Nat �
     of what the result lends ends them too. (Not a drop of a lent binding
     itself, which releases nothing: the translator's `__views_of` leaves
     them out then.) -/
-def lentEdges (tops : List (List W)) (lh : List Nat) (body : List (List W)) : List (Nat × List Nat) :=
+def lentEdges (tops : List (List W)) (lh : List Nat) (body : List (List W)) : List (Nat × List Nat × Bool) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
     | kLet :: j :: kCall :: f :: _ :: args =>
@@ -1854,28 +1864,31 @@ def lentEdges (tops : List (List W)) (lh : List Nat) (body : List (List W)) : Li
         let sm := sumOf tops f
         if lendsWholeB sm then
           let lk := (sm.val kLkind).getD []
-          some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if lk.getD i 48 != 48 then some a else none))
+          some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if lk.getD i 48 != 48 then some a else none), false)
         else none
       | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with
-      | some jj => if lh.contains jj then some (jj, roots more) else none
+      | some jj => if lh.contains jj then some (jj, roots more, false) else none
       | none => none
     | _ => none
 
 /-- One pass of `__views_of` over the lines: one not yet in the set that
-    names a variable of it adds its own. -/
-def viewsStep (es : List (Nat × List Nat)) (out : List Nat) : List Nat :=
-  es.foldl (fun acc e => if !acc.contains e.1 && e.2.any acc.contains then e.1 :: acc else acc) out
+    names a variable of it adds its own; an edge that asks for it (a
+    literal, a copy: AGORA-1101) only through a variable other than the
+    root `k` - a `use` of `k` itself is a move, not a view. -/
+def viewsStep (k : Nat) (es : List (Nat × List Nat × Bool)) (out : List Nat) : List Nat :=
+  es.foldl (fun acc e => if !acc.contains e.1 && e.2.1.any (fun v => acc.contains v && (!e.2.2 || v != k))
+    then e.1 :: acc else acc) out
 
 /-- `out` and every variable that may view one of it (`__views_of`): passes
     until one adds nothing (each adds one at least, of the lines' variables,
     so `es.length + 1` passes suffice). -/
-def viewsOf (es : List (Nat × List Nat)) : Nat → List Nat → List Nat
+def viewsOf (k : Nat) (es : List (Nat × List Nat × Bool)) : Nat → List Nat → List Nat
   | 0, out => out
   | n + 1, out =>
-    let o' := viewsStep es out
-    if o'.length == out.length then out else viewsOf es n o'
+    let o' := viewsStep k es out
+    if o'.length == out.length then out else viewsOf k es n o'
 
 /-- The elements a `foreach` lends (`foreach x v`: `x`), in the whole body.
     The translator changes such an element in place without a borrow of it
@@ -1902,7 +1915,7 @@ structure Ctx where
   body : List (List W)
   views : List Nat
   elems : List Nat
-  edges : List (Nat × List Nat)
+  edges : List (Nat × List Nat × Bool)
   cl : CloTab
   rslot : Nat
   vmap : Option (List (Nat × Nat))
@@ -1923,7 +1936,7 @@ structure Ctx where
   /-- (AGORA-1129) The function's bindings of a lent result (`lentHolds`),
       and the lines making one (`lentEdges`). -/
   lh : List Nat := []
-  ledges : List (Nat × List Nat) := []
+  ledges : List (Nat × List Nat × Bool) := []
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
@@ -4039,7 +4052,7 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
             if c.int k || c.ty k == some .int then go c f false rest tail
             else if c.obj k then
               let es := if c.lh.contains k then c.edges else c.edges ++ c.ledges
-              let dead := viewsOf es (es.length + 1) [k]
+              let dead := viewsOf k es (es.length + 1) [k]
               if (if dead.all (· ≤ maskB) then maskAfter after &&& dead.foldl (fun m d => m ||| 2 ^ d) 0 != 0
                   else after.any fun l => (lineIds l).any dead.contains) then M.fail
               else go c f false rest tail
