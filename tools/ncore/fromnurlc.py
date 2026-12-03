@@ -290,6 +290,10 @@ class Reader:
     def operand(self, tok, fn):
         if tok == "c":
             return ("c", ("i",))
+        if len(tok) > 1 and tok[0] == "c" and tok[1:].isdigit():
+            # `c<n>`: the literal number an element read's index is (IR
+            # version 3, AGORA-1120)
+            return ("c", ("i",), int(tok[1:]))
         if tok == "-":
             return None
         if tok == "?":

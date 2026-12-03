@@ -166,26 +166,20 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     runtime_text_written_out runtime_texts_compared runtime_fresh_text_from_a_number \
     view_handed_to_a_raw_text_parameter string_grown_by_chars slice_bytes_read_past_its_end \
     string_grown_by_a_field_byte string_grown_by_a_one_field_struct_byte \
+    string_lent_back_by_a_forwarder \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 44 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 44 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 45 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 45 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
 else bad "every accepted certify program has Elab.lean: $(grep 'accepted (translator)' "$TMP/progs.txt" | tr '\n' ' ')"; fi
 
-echo "== 1c. a result lent back (AGORA-1105)"
+echo "== 1c. a result lent back (AGORA-1105, AGORA-1116)"
 # A function whose owning result lends a parameter (`fwd`, `pick`): A2 types
 # its result as a borrow of the parameters, and the caller binds it as a
-# view. Outside C.Elab's subset (elabIR does not build a lent result yet),
-# so the term is the translator's: accepted with M.safe and M.leak proved;
-# its twin, the result read after its source went to a sink, refused.
-for f in packages/nurl-cert/tests/string_lent_back_by_a_forwarder.nu \
-         packages/nurl-cert/tests/string_lent_back_by_a_forwarder_read_after_its_source_moved_refused.nu; do
-    # (bundles of their own: part 3h counts the certify corpus's in progs/)
-    line="$(TMP="$TMP/lent" one "$f")"
-    case "$line" in ok*) ok "${line#ok }" ;; *) bad "${line#FAIL }" ;; esac
-done
+# view. C.Elab builds it too (AGORA-1116), so those programs are certify
+# programs (string_lent_back_by_a_forwarder*.nu, part 1, with Elab.lean).
 # A borrowed String given to an owner through twelve `use` bindings, longer
 # than __holds_unowned follows: nurlc copies, which A2 has no step for, so
 # the function is assumed with that reason, not written as an assignment of
@@ -2059,7 +2053,7 @@ rm -rf "$F_M3"
 echo "== 3h. Phase D (Drops.lean, binary status, tamper, and B.bind, AGORA-1017)"
 # (a) Every accepted certify program has Program.ll and valid Phase D statuses;
 #     every one with at least one proved-path-model own function has Drops.lean
-#     and llvm-path-extractor; total own proved-path-model >= 47, unsupported <= 12
+#     and llvm-path-extractor; total own proved-path-model >= 47, unsupported <= 13
 #     (matching Python's 46 validated + 12 unsupported + 1 timeout with 0 timeouts);
 #     joins_each_freeing_a_different_vec (2^22 paths) is proved-path-model.
 if python3 - "$TMP/progs" <<'EOF3'
@@ -2106,11 +2100,13 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 44, f"expected 44 accepted certify programs, got {acc}"
+assert acc == 45, f"expected 45 accepted certify programs, got {acc}"
 assert own_proved >= 52, f"expected >= 52 proved-path-model own functions, got {own_proved}"
-assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
+# (13: string_lent_back_by_a_forwarder's main binds a lent result in a
+# slot the extractor reads as an owner with no drop flag, AGORA-1116)
+assert own_unsup <= 13, f"expected <= 13 unsupported own functions, got {own_unsup}"
 EOF3
-then ok "Phase D: all 44 accepted certify programs verified (>=52 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec)"
+then ok "Phase D: all 45 accepted certify programs verified (>=52 own proved-path-model, <=13 unsupported, incl. joins_each_freeing_a_different_vec)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
