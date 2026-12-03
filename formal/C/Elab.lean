@@ -186,6 +186,9 @@ def kRetdyn : List Nat := [114, 101, 116, 100, 121, 110]
 def kRetAlias : List Nat := [114, 101, 116, 95, 97, 108, 105, 97, 115]
 def kVholds : List Nat := [118, 104, 111, 108, 100, 115]
 def kRetclo : List Nat := [114, 101, 116, 99, 108, 111]
+def kRetlend : List Nat := [114, 101, 116, 108, 101, 110, 100]
+def kLkind : List Nat := [108, 107, 105, 110, 100]
+example : [kRetlend, kLkind] = ["retlend", "lkind"].map bytesOf := by decide +kernel
 example : [kI64, kMain, kEmpty, kI8p, kString] = ["i64", "main", "", "i8*", "%String"].map enc ∧ [kSink, kKeeps, kRetOwned, kRetUnowned, kRviews, kDrops,
     kReallocs, kIreallocs, kMutates, kRetdyn, kRetAlias, kVholds, kRetclo] = ["sink", "keeps", "ret_owned", "ret_unowned", "rviews",
     "drops", "reallocs", "ireallocs", "mutates", "retdyn", "ret_alias", "vholds", "retclo"].map bytesOf := by decide +kernel
@@ -1828,6 +1831,10 @@ structure Ctx where
   /-- (AGORA-1054) A closure code's lending captures (`CloTab.lc`): each a
       view of its literal's parameter, a `.slice`. -/
   lv : List Nat := []
+  /-- (AGORA-1116) The function's result is not its own (`resOwn` false:
+      a number, or a lend of its parameters): a value lent by a call may be
+      handed back (`lentTakenOk`). -/
+  resLent : Bool := false
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
@@ -3380,14 +3387,165 @@ def keptFresh (c : Ctx) (fname : W) (args : List W) : Bool :=
     | none => false
   (idxFrom 0 args).any fun (j, o) => freshTextB c o && keptB sm j && !dsink j
 
+
+/-! ### A result that lends a parameter whole (AGORA-1116) -/
+
+/-- (the translator's `__lends_whole`, AGORA-1105) Does a function with
+    summary `sm` hand back, on every call, a parameter or a part of one as
+    a value of its own owning type (`ret_alias` with `retlend` and `lkind`,
+    no `retdyn`, not `__borrowed`)? Its result is a borrow in A2
+    (`fnElab`). -/
+def lendsWholeB (sm : Summary) : Bool :=
+  (sm.val kRetAlias).isSome && !borrowedB sm && sm.val kRetdyn != some [49] &&
+    (sm.val kRetlend).isSome && !((sm.val kLkind).getD []).isEmpty
+
+/-- (the translator's `__holds_unowned`) Does variable `z` hold a value it
+    does not own: a parameter it only borrows (no `sink`), or a binding
+    whose `let` takes such a value on by `use`, or binds the result of a
+    call that lends an argument whole? Followed through at most `d` `use`s;
+    a longer chain is undecided and answered yes. -/
+def holdsUnowned (c : Ctx) : Nat → Nat → Bool
+  | z, d =>
+    if c.kind z == some 0 then !bitB (c.flags z) 2
+    else match d with
+      | 0 => true
+      | d + 1 =>
+        match c.body.find? (fun l => match l with
+            | w0 :: x :: _ :: _ :: _ => w0 == kLet && idOf x == some z
+            | _ => false) with
+        | some (_ :: _ :: h2 :: w3 :: _) =>
+          if h2 == kUse then match vref w3 with
+            | some y => holdsUnowned c y d
+            | none => false
+          else if h2 == kCall then lendsWholeB (sumOf c.tops w3)
+          else false
+        | _ => false
+
+/-- (the translator's check before an `assign`) Is owner `y` given, by
+    `use` (`more`), a `String`'s or a `Vec`'s value a binding holds without
+    owning it? nurlc copies it there, a step A2's `assign` of the borrow is
+    not: refused. (The translator passes over a cursor split earlier, whose
+    reads are of a fresh owner; here it is refused too: stricter.) -/
+def ownerGivenUnowned (c : Ctx) (y : Nat) (more : List W) : Bool :=
+  match more with
+  | kUse :: w3 :: _ =>
+    match vref w3 with
+    | some z =>
+      let zt := tyD c.rvars z kEmpty
+      let ownDst := bitB (baseFlags c.rvars y) 12 || (c.kind y == some 0 && bitB (c.flags y) 1)
+      let viewSrc := c.kind z != some 0 && holdsUnowned c z 8
+      ownDst && viewSrc && (zt == kString || startsW zt vecTyB)
+    | none => false
+  | _ => false
+
+/-- A function's parameter `j`'s flags as `__vflags` reads them in a
+    caller: its `v` line's, with `sink` for one the walk inferred taken over
+    (none for a library function: 0). -/
+def calleeFlags (c : Ctx) (f : W) (j : Nat) : Option Nat :=
+  (c.prog.find? (·.name == f)).map fun fn =>
+    let base := baseFlags fn.rvars j
+    if j < fn.np && sinkP (sumOf c.tops f) j && !bitB base 1 && !bitB base 2 then base + 4 else base
+
+/-- (the translator's `__lent_taken`) A call of `f`, whose result lends an
+    argument whole (`lendsWholeB`), with arguments `args`, binding core
+    variable `x` (none: an `eval`): is it one where A2's reading - a view of
+    the arguments, held as long as the result - is nurlc's? Each argument
+    the result lends is a variable of the function's own, not a temporary
+    or a capture, never given a new value; the result, and every binding
+    that takes it on by `use`, is only bound so (no owning flag), read by a
+    callee that neither takes nor changes it, dropped, or handed back where
+    the function's own result is lent. -/
+def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) : Bool :=
+  let lk := ((sumOf c.tops f).val kLkind).getD []
+  let argsOk := (idxFrom 0 args).all fun (j, op) =>
+    match lk[j]? with
+    | some ch =>
+      if ch == 48 then true
+      else match vref op with
+        | none => false
+        | some src =>
+          c.kind src != some 2 && c.kind src != some 3 &&
+            !(c.body.any fun l => match l with
+              | w0 :: w1 :: _ => w0 == kAssign && vref w1 == some src
+              | _ => false)
+    | none => true
+  match x with
+  | none => argsOk
+  | some x0 =>
+    -- the variables holding the result: `x`, and what binds it by `use`
+    let step (hold : List Nat) : Option (List Nat) :=
+      c.body.foldlM (fun h l => match l with
+        | w0 :: yw :: h2 :: op :: _ =>
+          if w0 == kLet && h2 == kUse then
+            match vref op, idOf yw with
+            | some src, some y =>
+              if h.contains src then
+                if bitB (baseFlags c.rvars y) 12 then none
+                else if h.contains y then some h else some (h ++ [y])
+              else some h
+            | _, _ => some h
+          else some h
+        | _ => some h) hold
+    let rec grow : Nat → List Nat → Option (List Nat)
+      | 0, h => some h
+      | n + 1, h => match step h with
+        | none => none
+        | some h' => if h'.length == h.length then some h else grow n h'
+    match grow (c.body.length + 1) [x0] with
+    | none => false
+    | some hold =>
+      -- every other word naming one of them, line by line
+      argsOk && c.body.all fun l =>
+        let lw := l.length
+        (idxFrom 0 l).all fun (k, wk) =>
+          if k == 0 then true
+          else
+            let slash := hasSlash wk
+            let base := match slashPieces (wordOf wk) [] with
+              | p :: _ => vIdOf p
+              | [] => none
+            match base with
+            | some b =>
+              if !hold.contains b then true
+              else
+                let w0 := l.headD 0
+                let w1 := l.getD 1 0
+                let w2 := l.getD 2 0
+                if k == 1 && w0 == kLet then true
+                else if k == 3 && w0 == kLet && lw ≥ 4 && w2 == kUse then true
+                else if k == 1 && w0 == kDrop then true
+                else if k == 1 && w0 == kRet && c.resLent then true
+                else
+                  let ci : Option Nat :=
+                    if w0 == kLet && lw ≥ 4 && w2 == kCall then some 3
+                    else if w0 == kEval && lw ≥ 3 && w1 == kCall then some 2
+                    else none
+                  match ci with
+                  | some ci =>
+                    if !slash && k ≥ ci + 2 then
+                      let cf := l.getD ci 0
+                      let aj := k - (ci + 2)
+                      let sm := sumOf c.tops cf
+                      (match calleeFlags c cf aj with
+                        | some fl => !bitB fl 1 && !bitB fl 2
+                        | none => true) &&
+                        !sumHasWord sm kSink aj && !sumHasWord sm kKeeps aj &&
+                        !sumHasWord sm kEscapes aj && (changeOf sm aj).isNone
+                    else false
+                  | none => false
+            | none => true
+
 /-- A call (`__call`, `__intrinsic`): the library's, as its construct, or
-    a function of the program's, into `x0` (`none`: a fresh variable). -/
-def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt :=
+    a function of the program's, into `x0` (`none`: a fresh variable). `xc`:
+    the core variable it binds (AGORA-1116: a call whose result lends an
+    argument whole is checked against its uses, `lentTakenOk`). -/
+def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) (xc : Option Nat := none) : M Stmt :=
   match ws with
   | fname :: n :: args =>
     if natOf n != some args.length then M.fail
     else if intrinsicName fname then intrS c fname args x0 rest
     else if keptFresh c fname args then M.fail
+    else if lendsWholeB (sumOf c.tops fname) && !lentTakenOk c fname args xc then M.fail
     else do
       let (fi, as, cps) ← callS c ws
       let x ← xfS x0
@@ -3691,7 +3849,7 @@ def retTerm (c : Ctx) (pre : List (Nat × Rhs)) (rv : Rhs) (d : Nat) (r : Stmt) 
     refused, as the translator refuses it; one through a closure too,
     stricter). -/
 def letRest (c : Ctx) (k : Nat) (h2 : W) (more : List W) (dt : Option Nat) (r : Stmt) : M Stmt :=
-  if h2 == kCall then if dt.isSome then M.fail else callAny c more (some (c.var k)) r
+  if h2 == kCall then if dt.isSome then M.fail else callAny c more (some (c.var k)) r (some k)
   else if h2 == kClosure then do
     let (pre, rv) ← cloLitS c more k
     pure (wrapPre pre (.letv (c.var k) rv r))
@@ -3781,7 +3939,7 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
               let r ← go c f false rest tail
               -- (a destructor value a call hands back is refused, as the
               -- translator refuses it; one through a closure too, stricter)
-              if h2 == kCall then if dt.isSome then M.fail else callAny c more (some (c.var k)) r
+              if h2 == kCall then if dt.isSome then M.fail else callAny c more (some (c.var k)) r (some k)
               else if h2 == kClosure then do
                 let (pre, rv) ← cloLitS c more k
                 pure (wrapPre pre (.letv (c.var k) rv r))
@@ -3803,6 +3961,8 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
             if (lastVar c.rvars y).map (·.2.2.2) == some kVoid then go c f false rest tail
             -- (step 8) a destructor binding is given no other value
             else if (c.cl.dtorF (tyD c.rvars y kEmpty)).isSome then M.fail
+            -- (AGORA-1116) nor is an owner a value a binding holds without owning it
+            else if ownerGivenUnowned c y more then M.fail
             else do
               let (pre, rv, cps, x2) ← asgPre c y more
               let r ← go c f false rest tail
@@ -4064,6 +4224,25 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   pure ({ params := env0 :: ps ++ ns, resTy := rt, resOwn := own, lends := [], rholds := [],
           outHolds := holdsOf prs (ps.map (·.1)) 1, body := .block (wrapPre binds inner), nvars := s'.next + 1 }, s'.wsig)
 
+/-- (AGORA-1116, the translator's AGORA-1105) A function's result and what
+    it lends (`__fn_sig_init`): an owned result aliasing a parameter
+    (`ret_alias`) on every call - `retlend`, and `lkind` a digit per
+    parameter, 1 to 9 where it may hand that one back - is a borrow of the
+    parameters it names, of the result's own type: `resOwn` false, and each
+    one's handle and buffer lent. Without them, or in closure code (its
+    interface's result is owned), it is not translated. -/
+def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) : Option (Bool × List (Nat × Kind)) := do
+  let lentRes := own && (sm.val kRetAlias).isSome
+  let lk := (sm.val kLkind).getD []
+  if lentRes && ((sm.val kRetlend).isNone || lk.isEmpty || startsB fn.name closureB) then none
+  let lends : List (Nat × Kind) :=
+    if lentRes then
+      ((List.range (min lk.length fn.np)).filter fun j => match lk[j]? with
+        | some ch => 49 ≤ ch && ch ≤ 57
+        | none => false).flatMap fun j => [(j, .view), (j, .self)]
+    else []
+  pure (own && !lentRes, lends)
+
 /-- A function of the subset as A2's `Fn` (`__fn_init`, `__lean`): its
     variables, parameters and result numbers, buffers, views or closures
     (`tyOf`); a closure's code by `cloFnElab`. -/
@@ -4081,8 +4260,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   let sm := sumOf tops fn.name
   if sm.val kRetdyn == some [49] then none
   if borrowedB sm then none
-  -- an owned result aliasing a parameter (`ret_alias`) is not translated
-  if own && (sm.val kRetAlias).isSome then none
+  let (own, lends) ← lentSig sm fn own
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
@@ -4090,7 +4268,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | some (its, .eof, _) => some its
     | _ => none
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
-    fn.np, none, tops, sv, tv, []⟩
+    fn.np, none, tops, sv, tv, [], !own⟩
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
@@ -4107,7 +4285,8 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     let s0 : St := ⟨max (fn.np + 1) (topNext fn.vars), [], 0, []⟩
     let (inner, s) ← go c (4 * fn.body.length + 4) true items tail s0
     if !s.lits.isEmpty then none
-    pure ({ params := params, resTy := rt, resOwn := own, lends := [], rholds := retHolds sm params rt,
+    -- (what the result holds: what it lends first, `__rholds`)
+    pure ({ params := params, resTy := rt, resOwn := own, lends := lends, rholds := lends ++ retHolds sm params rt,
             outHolds := outHoldsOf sm params 0, body := .block inner, nvars := s.next + 1 }, s.wsig)
 
 /-! ### Conditional stubs (AGORA-1036, step 3 of CONDITIONAL_CERTIFICATES.md) -/
@@ -4235,10 +4414,10 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let sm := sumOf tops fn.name
   if sm.val kRetdyn == some [49] then none
   if borrowedB sm then none
-  if own && (sm.val kRetAlias).isSome then none
+  let (own, lends) ← lentSig sm fn own
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
-    fn.np, none, tops, [], [], []⟩
+    fn.np, none, tops, [], [], [], !own⟩
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   let params ← (List.range fn.np).mapM fun j =>
@@ -4250,7 +4429,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     match acc with
     | .skip => .letcall 0 g [] .skip
     | _ => .seq (.letcall 0 g [] .skip) acc) s0
-  pure ({ params := params, resTy := rt, resOwn := own, lends := [], rholds := retHolds sm params rt,
+  pure ({ params := params, resTy := rt, resOwn := own, lends := lends, rholds := lends ++ retHolds sm params rt,
           outHolds := outHoldsOf sm params 0, body := .seq s .panic, nvars := 0 }, [])
 
 /-- Drop exactly `n` elements, or fail if there are fewer. -/

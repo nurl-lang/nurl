@@ -5,6 +5,7 @@ conditional certificates** (AGORA-1019; M4,
 the translator in NURL and threaded programs, AGORA-1020; the term checked
 by the kernel for the subset of numbers, buffers of numbers, views,
 closures, options and structs, destructor frames, channels and threads,
+and an owning result a function lends from its parameters (AGORA-1116),
 AGORA-1029 steps 3 to 11; M2, a certificate for a program with assumed
 functions, AGORA-1015, AGORA-1033; S3, what a program
 can do outside its memory, `N.cap`, AGORA-1013; M5, Phase D LLVM drop-path
