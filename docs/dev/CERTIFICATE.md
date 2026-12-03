@@ -1016,7 +1016,7 @@ against the same `formal/`, base first, then the change:
   certified.
 - `formal/`: F/Loop.lean and F/Call.lean add 2.9 s CPU to the build.
 - `--model` costs what Lean's check of Model.lean costs, from 2 s
-  (`while_loop_summing`) to 85 s (`int_recursion_early_return`, a recursive
+  (`while_loop_summing`) to 8 s (`int_recursion_early_return`, a recursive
   model run at depth `2 ^ 64`). The equations for every argument are not
   part of a bundle. `tools/ncore/fmodel.sh` proves them: 15 s to 140 s
   each.
