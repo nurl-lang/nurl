@@ -2788,6 +2788,50 @@ fm_fail "F.model's status edited (proved → open)" "F.model is proved, as Lean 
 rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"; rm "$FM/w/Model.lean"
 fm_fail "Model.lean removed beside a proved F.model" "Model.lean hashes as recorded"
 
+echo "== 3h. F.defined, step 1: the places a program can stop with an error (AGORA-1023)"
+PP="$TMP/panics"; mkdir -p "$PP"
+pp_list() {  # SRC -> $PP/<name>.pp, the list with nurlc's answers
+    b="$(basename "$1" .nu)"
+    NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$1" > "$PP/$b.core" 2> /dev/null \
+        && names="$("$C" panics "$PP/$b.core" --foreign)" \
+        && NURL_STDLIB="$ROOT" "$NURLC" --may-panic="$names" > "$PP/$b.ans" \
+        && "$C" panics "$PP/$b.core" "$PP/$b.ans" > "$PP/$b.pp"
+}
+if ( cd "$ROOT" && pp_list examples/gcd.nu ) \
+    && grep -qx 'panic point: examples/gcd.nu:18: a remainder by zero, or of the least value by -1, in main → gcd' "$PP/gcd.pp" \
+    && grep -qx 'panic point: examples/gcd.nu:27: a division by zero, or of the least value by -1, in main → lcm' "$PP/gcd.pp" \
+    && [ "$(grep -c '^panic point' "$PP/gcd.pp")" = 2 ] && grep -q '^F.defined: It can stop with an error only at the 2 panic points' "$PP/gcd.pp"; then
+    ok "gcd.nu: its remainder and its division are listed, each with its chain from main, and nothing else"
+else bad "gcd.nu: its remainder and its division are listed"; sed 's/^/        /' "$PP/gcd.pp"; fi
+if ( cd "$ROOT" && pp_list examples/greetings.nu ) && ! grep -q '^panic point' "$PP/greetings.pp" \
+    && grep -q '^F.defined: It never stops with an error' "$PP/greetings.pp"; then
+    ok "greetings.nu: no place is listed, and the claim says it never stops with an error"
+else bad "greetings.nu: no place is listed"; sed 's/^/        /' "$PP/greetings.pp"; fi
+cat > "$PP/at.nu" <<'EOF'
+$ `stdlib/core/vec.nu`
+
+@ main → i {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v 3 )
+    ^ ( vec_at [i] v 5 )
+}
+EOF
+cat > "$PP/sh.nu" <<'EOF'
+@ f i a i b → i { ^ + << a 3 >> a b }
+
+@ main → i { ^ ( f 1 2 ) }
+EOF
+if pp_list "$PP/at.nu" && grep -q '^panic point: stdlib/core/vec.nu:[0-9]*: an index past the end (nurl_panic_index), in main → vec_at' "$PP/at.pp"; then
+    ok "a vec_at: its index check in the standard library is listed, reached from main"
+else bad "a vec_at: its index check is listed"; sed 's/^/        /' "$PP/at.pp"; fi
+if pp_list "$PP/sh.nu" && [ "$(grep -c '^panic point' "$PP/sh.pp")" = 1 ] && grep -q ': a shift by the width or more, in main → f$' "$PP/sh.pp"; then
+    ok "a shift by a constant below the width is not listed; one by a variable is"
+else bad "a shift by a constant below the width is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh.pp"; fi
+# (a callee nurlc gave no answer for is listed, never taken as safe)
+if "$C" panics "$PP/greetings.core" > "$PP/noans.pp" && grep -q "^panic point: .*a call to nurl_println_int, which can start a panic (nurlc gave no answer for it)" "$PP/noans.pp"; then
+    ok "with no answers, every runtime call is listed as one that may panic"
+else bad "with no answers, every runtime call is listed"; sed 's/^/        /' "$PP/noans.pp"; fi
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
     if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'

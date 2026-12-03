@@ -26,6 +26,13 @@
 #  input: its one run is the program's). A model that panics is reported
 #  as stopping with an error, not claimed.
 #
+#  F.defined, step 1 (AGORA-1023), on every program nurlc accepts: `nurl-cert
+#  panics` lists the places it can stop with an error, with no reasoning
+#  about values (a runtime entry by nurlc's own `--may-panic=` answer). Two
+#  cross-checks fail the run: a program with no place listed whose model
+#  is proved must have main_defined proved, and a program whose binary
+#  stops with a panic (status 134) must have a place listed.
+#
 #  Corpora: tools/ncore/certify/ (default) and examples/ (FMODEL_CORPUS=all).
 #  Prints: proved / not modelled (by reason) / refused by the kernel, and
 #  the time per program. FMODEL_TIMEOUT bounds each check (default 300 s;
@@ -44,6 +51,7 @@ NURLC="${NURLC:-$ROOT/build/nurlc}"
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 dif_ok=0; dif_bad=0; dif_none=0; def_ok=0; def_no=0
+pp_none=0; pp_some=0; pp_pts=0; pp_bad=0
 proved=0; unsup=0; refused=0; mut_ok=0; mut_missed=0; mut_equiv=0; eq_ok=0; eq_no=0
 : > "$TMP/reasons"; : > "$TMP/kinds"
 
@@ -64,6 +72,7 @@ differ() {  # NAME SRC LEAN_FILE -> 0 iff the model's output and status are the 
     "$ROOT/nurl.sh" "$2" "$TMP/$1.bin" > /dev/null 2>&1 || return 2
     timeout 10 "$TMP/$1.bin" < /dev/null > "$TMP/$1.stdout" 2>/dev/null
     local rc=$?
+    echo "$rc" > "$TMP/$1.rc"
     local got want
     want="fmodel-out$(od -An -tu1 -v "$TMP/$1.stdout" | tr -s ' \n' ' ' | sed 's/ *$//; s/^\([^ ]\)/ \1/')"
     got="$(grep '^fmodel-out' "$3.run.out")"
@@ -94,6 +103,16 @@ for f in "${files[@]}"; do
     # has no binary, and its model would be of a run the checker forbids)
     if ! "$NURLC" --check "$f" > /dev/null 2>&1; then echo "refused by nurlc (no binary)" >> "$TMP/reasons"; unsup=$((unsup + 1)); continue; fi
     "$NURLC" --emit-core=values "$f" > "$TMP/$b.core" 2>/dev/null || { unsup=$((unsup + 1)); echo "no values IR" >> "$TMP/reasons"; continue; }
+    # the list of places it can stop with an error (F.defined, step 1)
+    pp_n=-1
+    if names="$("$CERT" panics "$TMP/$b.core" --foreign)" \
+        && "$NURLC" --may-panic="$names" > "$TMP/$b.ans" 2>/dev/null \
+        && "$CERT" panics "$TMP/$b.core" "$TMP/$b.ans" > "$TMP/$b.pp"; then
+        pp_n=$(grep -c '^panic point' "$TMP/$b.pp")
+        if [ "$pp_n" = 0 ]; then pp_none=$((pp_none + 1)); else pp_some=$((pp_some + 1)); pp_pts=$((pp_pts + pp_n)); fi
+    else
+        pp_bad=$((pp_bad + 1)); echo "  PANICS  $b: nurl-cert panics failed"
+    fi
     g0=$(date +%s%N)
     if ! "$CERT" fmodel "$TMP/$b.core" > "$TMP/$b.full.lean" 2> "$TMP/$b.err"; then
         unsup=$((unsup + 1))
@@ -117,9 +136,14 @@ for f in "${files[@]}"; do
           echo "    Option.map (fun r => r.1.toBool) ($ret) = some true := by"
           echo '  rw [model_main_eq]; decide +kernel'
           echo 'end Prog'; } > "$TMP/$b.def.lean"
-        if FMODEL_EQ_TIMEOUT="${FMODEL_TIMEOUT:-300}" check_thm "$TMP/$b.def.lean" "Prog.main_defined"; then def_ok=$((def_ok + 1)); echo "    defined: it never stops with an error (main_defined)"
-        else def_no=$((def_no + 1)); echo "    defined: not proved (the model stops with an error, or the check failed)"; fi
+        if FMODEL_EQ_TIMEOUT="${FMODEL_TIMEOUT:-300}" check_thm "$TMP/$b.def.lean" "Prog.main_defined"; then def_ok=$((def_ok + 1)); def_this=1; echo "    defined: it never stops with an error (main_defined)"
+        else def_no=$((def_no + 1)); def_this=0; echo "    defined: not proved (the model stops with an error, or the check failed)"; fi
+        echo "    panic points listed: $pp_n"
+        # (no place listed: no run can stop with an error, so main's must not)
+        if [ "$pp_n" = 0 ] && [ "$def_this" = 0 ]; then pp_bad=$((pp_bad + 1)); echo "  PANICS  $b: no panic point listed, but main_defined is not proved"; fi
         differ "$b" "$f" "$TMP/$b.lean"; dr=$?
+        # (a binary that stopped with a panic ran a listed place)
+        if [ "$(cat "$TMP/$b.rc" 2>/dev/null)" = 134 ] && [ "$pp_n" = 0 ]; then pp_bad=$((pp_bad + 1)); echo "  PANICS  $b: the binary panicked, but no panic point is listed"; fi
         if [ "$dr" = 0 ]; then dif_ok=$((dif_ok + 1))
         elif [ "$dr" = 2 ]; then dif_none=$((dif_none + 1)); echo "    differential: no run (the model's #eval or the binary did not build)"
         else dif_bad=$((dif_bad + 1)); echo "    DIFFERS  $b: the model's output or status is not the binary's"
@@ -177,10 +201,11 @@ done
 echo "fmodel: $proved proved, $unsup not modelled (by reason below), $refused refused by the kernel"
 echo "differential (the model's run against the binary's: stdout and status): $dif_ok agree, $dif_bad differ, $dif_none not run"
 echo "F.defined (main's run ends, not with a panic): $def_ok proved, $def_no not proved"
+echo "F.defined, step 1 (the places it can stop with an error, no value reasoning): $pp_none programs with none, $pp_some with a list ($pp_pts places), $pp_bad failed or inconsistent"
 echo "equations for every argument (functions besides main: a loop by F.loop_agree, a call by the callee's body lemma, recursion by induction on the fuel): $eq_ok proved, $eq_no not proved"
 for kind in operator constant branch loop; do
     grep -qx "$kind" "$TMP/kinds" || { mut_missed=$((mut_missed + 1)); echo "  SELFTEST: no mutant of kind $kind was refused anywhere"; }
 done
 echo "selftest: $mut_ok mutants refused, $mut_equiv the result does not depend on; kinds refused: $(sort -u "$TMP/kinds" | tr '\n' ' ')"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
-[ "$refused" = 0 ] && [ "$mut_missed" = 0 ] && [ "$dif_bad" = 0 ] && [ "$dif_none" = 0 ]
+[ "$refused" = 0 ] && [ "$mut_missed" = 0 ] && [ "$dif_bad" = 0 ] && [ "$dif_none" = 0 ] && [ "$pp_bad" = 0 ]

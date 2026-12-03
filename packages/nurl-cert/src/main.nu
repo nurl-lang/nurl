@@ -36,6 +36,7 @@ $ `coverage.nu`
 $ `tv.nu`
 $ `interp.nu`
 $ `fmodel.nu`
+$ `panics.nu`
 
 @ __usage → v {
     ( nurl_print `nurl-cert — memory-safety certificates for NURL programs\n\n` )
@@ -46,7 +47,9 @@ $ `fmodel.nu`
     ( nurl_print `  nurl-cert words <prog.core>             print the core IR as Lean data (C.Elab.IR)\n` )
     ( nurl_print `  nurl-cert coverage <dir>                the coverage table of the bundles dir/*.cert (Markdown)\n` )
     ( nurl_print `  nurl-cert tv <prog.ll> [options]        validate LLVM drops and extract D.FnCFG (Phase D)\n` )
-    ( nurl_print `  nurl-cert tvir <prog.core> <prog.g.ll>  list never-moved bindings and temporaries from core IR\n\n` )
+    ( nurl_print `  nurl-cert tvir <prog.core> <prog.g.ll>  list never-moved bindings and temporaries from core IR\n` )
+    ( nurl_print `  nurl-cert panics <prog.core> [<answers>] the places it can stop with an error (F.defined, step 1);\n` )
+    ( nurl_print `                   <answers>: nurlc --may-panic= on the names --foreign prints\n\n` )
     ( nurl_print `Options:\n` )
     ( nurl_print `  --out DIR        the bundle (default <prog>.cert)\n` )
     ( nurl_print `  --profile P      kernel (default: the Lean kernel decides, standard axioms only)\n` )
@@ -55,6 +58,7 @@ $ `fmodel.nu`
     ( nurl_print `  --model          certify: state F.model too, the program's functional model\n` )
     ( nurl_print `                   (Model.lean: what main computes and prints; its check costs what\n` )
     ( nurl_print `                   the kernel's run of main costs)\n` )
+    ( nurl_print `  --foreign        panics: print the callee names outside the IR to ask nurlc about\n` )
     ( nurl_print `  --rebuild        verify: make Program.core and Program.lean from the sources\n` )
     ( nurl_print `                   again with nurlc and the translator, and compare them\n` )
     ( nurl_print `  --formal DIR     the formal/ tree (default $NURL_FORMAL, else ./formal)\n` )
@@ -75,6 +79,7 @@ $ `fmodel.nu`
     ( args_flag p `journal` 0 `tv: check panic journal registrations (D1)` )
     ( args_flag p `verbose` 0 `tv: print unsupported functions` )
     ( args_flag p `model` 0 `certify: state F.model too, the program's functional model (Model.lean)` )
+    ( args_flag p `foreign` 0 `panics: print the callee names outside the IR to ask nurlc --may-panic= about` )
     ( args_opt p `out` 111 `DIR` `the bundle` )
     ( args_opt p `profile` 0 `P` `kernel or fast` )
     ( args_opt p `binary` 0 `FILE` `the built program` )
@@ -199,6 +204,49 @@ $ `fmodel.nu`
     } {}
     : String w ( cert_words ( string_data text ) )
     ( nurl_print ( string_data w ) )
+    ^ 0
+}
+
+// `panics`: F.defined, step 1 (panics.nu, AGORA-1023): the places the
+// program can stop with an error, and the claim. `panics <prog.core>
+// --foreign` prints the callee names outside the IR to ask nurlc about
+// (`nurlc --may-panic=<names>`); `panics <prog.core> [<answers>]` the list,
+// a callee with no answer listed as one that can panic. 1 for an IR it
+// cannot read.
+@ __cmd_panics String target String answers b foreign → i {
+    : String text ?? ( nc_read ( string_data target ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data target ) )
+            ^ 1
+        }
+    }
+    : CoreIR ir ?? ( core_read ( string_data text ) ) {
+        T x → x
+        F why → {
+            ( nc_eprint2 `nurl-cert: ` ( string_data why ) )
+            ^ 1
+        }
+    }
+    ? foreign {
+        : String names ( panics_foreign ir )
+        ( nurl_println ( string_data names ) )
+        ^ 0
+    } {}
+    : ~ String atext ( string_new )
+    ? > ( string_len answers ) 0 {
+        = atext ?? ( nc_read ( string_data answers ) ) {
+            T x → x
+            F → {
+                ( nc_eprint2 `nurl-cert: cannot read ` ( string_data answers ) )
+                ^ 1
+            }
+        }
+    } {}
+    : ( HashMap String i ) ans ( panics_answers ( string_data atext ) )
+    : ~ i n 0
+    : String rep ( panics_report ir ans n )
+    ( nurl_print ( string_data rep ) )
     ^ 0
 }
 
@@ -579,9 +627,14 @@ $ `fmodel.nu`
                                             } {
                                                 ? ( nc_is cmd `fmodel` ) { = rc ( __cmd_fmodel arg ) } {
                                                     ? ( nc_is cmd `vterm` ) { = rc ( __cmd_vterm arg ) } {
-                                                        ( nurl_eprint `nurl-cert: unknown command: ` )
-                                                        ( nurl_eprintln ( string_data cmd ) )
-                                                        = rc 2
+                                                        ? ( nc_is cmd `panics` ) {
+                                                            : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
+                                                            = rc ( __cmd_panics arg arg2 ( args_present p `foreign` ) )
+                                                        } {
+                                                            ( nurl_eprint `nurl-cert: unknown command: ` )
+                                                            ( nurl_eprintln ( string_data cmd ) )
+                                                            = rc 2
+                                                        }
                                                     }
                                                 }
                                             }

@@ -2674,8 +2674,16 @@ On each proved model it also states a first `F.defined` (AGORA-1023):
 `main_defined`, that main's run ends and not with a panic, from
 `model_main_eq` (main takes no input, so its one run is the program's;
 the kernel decides it on `Model.main`). A model that panics is reported,
-not claimed (the last full run: 17 of 17 proved). The rest of AGORA-1023 is not done yet: the list of panic
-points, and the proof per point over the model for every input. Not yet: a literal handed straight to a
+not claimed (the last full run: 17 of 17 proved). Its first step, the list
+of panic points with no reasoning about values, is `nurl-cert panics`
+(panics.nu): every inline check (division, remainder, shift, float to
+integer, a capture's taken check) and every runtime call nurlc answers
+can panic (`--may-panic=`), in each function main reaches, with its
+chain from main; what is reached is over-approximated, so a point a run
+reaches is never missing. It is not a theorem: the harness holds it
+against the model (no point listed and a proved model: main_defined must
+be proved; a binary that panics: a point must be listed). Not done yet:
+the proof per point over the model for every input, and F.term. Not yet: a literal handed straight to a
 function (a static text, `Rhs.slit`: F runs stores with no block), a view
 of part of a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify

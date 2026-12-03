@@ -1,0 +1,14 @@
+### Added
+
+- **F.defined, step 1: the list of places a program can stop with an error** (AGORA-1023). `nurl-cert panics <prog.core>` reads the value-carrying core IR (`nurlc --emit-core=values`) and lists every place a function reached from `main` can panic, each with its source line, its kind and the shortest call chain from `main`:
+  - a division or a remainder (by zero; signed, also the least value by -1), a shift (by the width or more), a float converted to an integer (out of range), which are the checks codegen writes inline (the `fn` flag bit 3);
+  - a closure capture's taken check, and any other inline check that flag reports and no statement shows;
+  - a call into the runtime that can start a panic (`nurl_panic`, `nurl_panic_index`, a fiber or a lock entry). For these the list uses nurlc's own answer: `nurl-cert panics <prog.core> --foreign` prints the names to ask about, and `nurlc --may-panic=<names>` answers them. A callee with no answer is listed as one that may panic, never taken as safe;
+  - a construct the IR does not show (`opaque`).
+
+  It ends with the claim: "It never stops with an error, except when the machine runs out of memory or stack", or "It can stop with an error only at the N panic points above". What counts as reached is over-approximated, so the list may hold a place no run reaches but never misses one a run does. This includes: a closure body once its literal is made, every impl of a `dyn` call, the functions `init` runs, and the program's own `_drop` / `_clone` / `_share` / `_trace` / `_sendck` hooks. No reasoning about values is done yet, except that a constant divisor other than 0 and -1, or a constant shift amount below the width, is not listed. A `recover` frame is not followed, so a panic it catches is still listed.
+  - Over the certify corpus and the examples (115 programs nurlc accepts), 44 have no reachable place and 71 have a list (3349 places, 2314 of them shifts by a variable amount, mostly in the cryptography and hash libraries).
+  - `tools/ncore/fmodel.sh` runs it on every program and checks it against the model. A proved model with no place listed must have `main_defined` proved, and a binary that stops with a panic (status 134) must have a place listed. Either failing fails the run.
+  - Tests: `nurl-cert_test.sh` section 3h. `examples/gcd.nu` gets exactly its remainder and its division (in `gcd` and `lcm`, with their chains), and `examples/greetings.nu` gets none. A `vec_at` gets its index check in the standard library. A shift by a constant below the width is not listed, and one by a variable is. With no answers, every runtime call is listed.
+  - Not yet done: step 2 (each listed place proved unreachable over the functional model for every input, by a fixed ladder of tactics) and `F.term`.
+  - Cost: `nurlc` is unchanged. `nurl-cert panics` (built at -O0) takes 3 ms on `gcd.nu`, 366 ms on `jira_manager.nu` (a 3.4 MB IR), and 9.5 s over all 115 programs.
