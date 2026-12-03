@@ -92,6 +92,54 @@ $ `coreir.nu`
     ^ ( string_data . ( vec_at [CoreVar] . fn vars r ) ty )
 }
 
+// Constant `x` as type `ty` holds it: its low bits, signed for an `i<w>`.
+@ __pp_as s ty i x → i {
+    : i w ( __pp_width ty )
+    ? | == w 0 >= w 64 { ^ x } {}
+    : i m - << 1 w 1
+    : i y & x m
+    ? & ( __pp_is_signed ty ) >= y << 1 - w 1 { ^ - y << 1 w } {}
+    ^ y
+}
+
+@ __pp_is_signed s ty → b { ^ & > ( nurl_str_len ty ) 0 == ( nurl_str_get ty 0 ) 105 }
+
+// The type of the place operand `w` names: a variable's (`v3`), or a
+// field's through its struct (`v3/a/b`); "" when not found (a path
+// through a pointer, `*`, a variable of no type).
+@ __pp_placety CoreIR ir CoreFn fn s w → String {
+    ? | < ( nurl_str_len w ) 2 != ( nurl_str_get w 0 ) 118 { ^ ( string_new ) } {}
+    : i cut ( nurl_str_find w `/` )
+    : s base ? < cut 0 w ( nurl_str_slice w 0 cut )
+    : i id ?? ( __pp_num base 1 ) { T x → x F → -1 }
+    ? < id 0 { ^ ( string_new ) } {}
+    : ~ String ty ( string_from ( __pp_vty fn id ) )
+    ? < cut 0 { ^ ty } {}
+    : String path ( string_from ( nurl_str_slice w + cut 1 - ( nurl_str_len w ) + cut 1 ) )
+    : ( Slice u ) pt ( slice_of_str ( string_data path ) )
+    : i n ( slice_len [u] pt )
+    : ~ i a 0
+    ~ <= a n {
+        : ~ i z a
+        ~ & < z n != ( slice_byte pt z ) 47 { = z + z 1 }
+        : String fld ( string_new )
+        ( string_push_window fld pt a - z a )
+        : i r ( core_ty_index ir ( string_data ty ) )
+        ? < r 0 { ^ ( string_new ) } {}
+        : CoreTy ct ( vec_at [CoreTy] . ir tys r )
+        : ~ i fx -1
+        : ~ i q 0
+        ~ < q ( vec_len [String] . ct fnames ) {
+            ? ( string_eq ( vec_at [String] . ct fnames q ) fld ) { = fx q } {}
+            = q + q 1
+        }
+        ? | < fx 0 >= fx ( vec_len [String] . ct ftys ) { ^ ( string_new ) } {}
+        = ty ( string_clone ( vec_at [String] . ct ftys fx ) )
+        = a + z 1
+    }
+    ^ ty
+}
+
 @ __pp_width s ty → i {
     ? | ( __pp_is ty `i64` ) ( __pp_is ty `u64` ) { ^ 64 } {}
     ? | ( __pp_is ty `i32` ) ( __pp_is ty `u32` ) { ^ 32 } {}
@@ -219,6 +267,7 @@ $ `coreir.nu`
     : i ns ( __pp_nst fn )
     : ~ i line . fn line
     : ~ i inl 0
+    : ~ b unk F
     : ~ i k 0
     ~ < k ns {
         : s w0 ( core_word fn k 0 )
@@ -267,7 +316,12 @@ $ `coreir.nu`
             // inline when that is a float
             ? & | ( __pp_is w0 `let` ) ( __pp_is w0 `assign` ) & >= ( core_nwords fn k ) 4 ( __pp_is ( core_word fn k 2 ) `use` ) {
                 : i did ? ( __pp_is w0 `let` ) ?? ( __pp_num ( core_word fn k 1 ) 0 ) { T x → x F → -1 } ( __pp_opid ( core_word fn k 1 ) )
-                : s sty ( __pp_vty fn ( __pp_opid ( core_word fn k 3 ) ) )
+                : String styv ( __pp_placety ir fn ( core_word fn k 3 ) )
+                : s sty ( string_data styv )
+                // (a source whose type is not found - a place read through
+                // a pointer - may be such a struct: the function's inline
+                // check is then listed whatever else is)
+                ? & > ( __pp_width ( __pp_vty fn did ) ) 0 == 0 ( nurl_str_len sty ) { = unk T } {}
                 ? & & > ( __pp_width ( __pp_vty fn did ) ) 0 > ( nurl_str_len sty ) 0 & == ( nurl_str_get sty 0 ) 37 ( __pp_firstfloat ir sty ) {
                     = inl + inl 1
                     ( __pp_point pts f fn line `a conversion of a float to an integer, out of range` )
@@ -280,9 +334,12 @@ $ `coreir.nu`
                 : s a2 ( core_word fn k + js 3 )
                 : s t1 ( __pp_vty fn ( __pp_opid a1 ) )
                 ? | ( __pp_is op `div` ) ( __pp_is op `rem` ) {
-                    = inl + inl 1
-                    : b safe ?? ( __pp_constof cids cvals a2 ) { T x → & != x 0 != x -1 F → F }
+                    // (the divisor as the statement's type holds it: a
+                    // constant 255 divides an `i8` as -1)
+                    : s dty ( core_vword fn k 1 )
+                    : b safe ?? ( __pp_constof cids cvals a2 ) { T x → { : i y ( __pp_as dty x ) & != y 0 != y -1 } F → F }
                     ? ! safe {
+                        = inl + inl 1
                         : String kd ( string_from ? ( __pp_is op `div` ) `a division by zero` `a remainder by zero` )
                         : s rty ( core_vword fn k 1 )
                         ? & > ( nurl_str_len rty ) 0 == ( nurl_str_get rty 0 ) 105 {
@@ -292,12 +349,11 @@ $ `coreir.nu`
                     } {}
                 } {}
                 ? | ( __pp_is op `shl` ) ( __pp_is op `shr` ) {
-                    = inl + inl 1
                     // (the statement's own type: an operand read through a
                     // pointer, `v1/*`, has no variable to ask)
                     : i wd ( __pp_width ( core_vword fn k 1 ) )
                     : b safe ?? ( __pp_constof cids cvals a2 ) { T x → & > wd 0 & >= x 0 < x wd F → F }
-                    ? ! safe { ( __pp_point pts f fn line `a shift by the width or more` ) } {}
+                    ? ! safe { = inl + inl 1 ( __pp_point pts f fn line `a shift by the width or more` ) } {}
                 } {}
                 // (a source whose type is not known, read through a
                 // pointer, is taken as one that may be a float)
@@ -320,7 +376,7 @@ $ `coreir.nu`
             = q + q 1
         }
         ? cap { ( __pp_point pts f fn . fn line `a closure capture's taken check` ) } {
-            ? == inl 0 { ( __pp_point pts f fn . fn line `a check codegen writes inline that no statement shows` ) } {}
+            ? | == inl 0 unk { ( __pp_point pts f fn . fn line `a check codegen writes inline that no statement shows` ) } {}
         }
     } {}
 }
@@ -389,6 +445,19 @@ $ `coreir.nu`
     ~ < k ( vec_len [CoreInit] . ir inits ) {
         : i g ( __pp_get fidx ( string_data . ( vec_at [CoreInit] . ir inits k ) func ) -1 )
         ? & >= g 0 == ( vec_at [i] par g ) -2 { ( vec_put [i] par g -1 ) ( vec_push [i] reach g ) } {}
+        // (an initializer the IR holds no body of - a foreign one - is a
+        // call startup makes: listed at main as any runtime call is, so
+        // its answer is asked for, never dropped)
+        ? & < g 0 >= mi 0 {
+            : s nm ( string_data . ( vec_at [CoreInit] . ir inits k ) func )
+            : i a ( __pp_get ans nm -1 )
+            ? != a 0 {
+                : CoreFn mf ( vec_at [CoreFn] . ir fns mi )
+                : String kd ( __pp_rt_kind nm )
+                ? < a 0 { ( string_push_str kd ` (nurlc gave no answer for it)` ) } {}
+                ( __pp_point pts mi mf . mf line ( string_data kd ) )
+            } {}
+        } {}
         = k + k 1
     }
     = k 0
