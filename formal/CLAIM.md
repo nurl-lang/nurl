@@ -2682,8 +2682,13 @@ can panic (`--may-panic=`), in each function main reaches, with its
 chain from main; what is reached is over-approximated, so a point a run
 reaches is never missing. It is not a theorem: the harness holds it
 against the model (no point listed and a proved model: main_defined must
-be proved; a binary that panics: a point must be listed). Not done yet:
-the proof per point over the model for every input, and F.term. Not yet: a literal handed straight to a
+be proved; a binary that panics: a point must be listed). Step 2 and
+`F.term` for a program with no input: a proved model's calls into the
+runtime are prints only (any other is not modelled), so main's one run is
+the program's, and `main_defined` discharges every point the list holds
+and says the program always finishes. The harness reports both per
+program. Not done yet: a proof per point for a function's every argument
+(a program that reads input), and `F.term` beyond that one run. Not yet: a literal handed straight to a
 function (a static text, `Rhs.slit`: F runs stores with no block), a view
 of part of a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify

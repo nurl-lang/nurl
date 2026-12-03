@@ -33,6 +33,12 @@
 #  is proved must have main_defined proved, and a program whose binary
 #  stops with a panic (status 134) must have a place listed.
 #
+#  F.defined, step 2, and F.term (AGORA-1023), for a program with no
+#  input: its one run is main's, so main_defined (that run ends, and not
+#  with a panic) discharges every place the list holds and proves that the
+#  program always finishes. A place in any other program stays open, and
+#  F.term is not claimed for it.
+#
 #  Corpora: tools/ncore/certify/ (default) and examples/ (FMODEL_CORPUS=all).
 #  Prints: proved / not modelled (by reason) / refused by the kernel, and
 #  the time per program. FMODEL_TIMEOUT bounds each check (default 300 s;
@@ -51,7 +57,7 @@ NURLC="${NURLC:-$ROOT/build/nurlc}"
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 dif_ok=0; dif_bad=0; dif_none=0; def_ok=0; def_no=0
-pp_none=0; pp_some=0; pp_pts=0; pp_bad=0
+pp_none=0; pp_some=0; pp_pts=0; pp_bad=0; pp_disc=0; pp_disc_progs=0; term_ok=0
 proved=0; unsup=0; refused=0; mut_ok=0; mut_missed=0; mut_equiv=0; eq_ok=0; eq_no=0
 : > "$TMP/reasons"; : > "$TMP/kinds"
 
@@ -139,6 +145,14 @@ for f in "${files[@]}"; do
         if FMODEL_EQ_TIMEOUT="${FMODEL_TIMEOUT:-300}" check_thm "$TMP/$b.def.lean" "Prog.main_defined"; then def_ok=$((def_ok + 1)); def_this=1; echo "    defined: it never stops with an error (main_defined)"
         else def_no=$((def_no + 1)); def_this=0; echo "    defined: not proved (the model stops with an error, or the check failed)"; fi
         echo "    panic points listed: $pp_n"
+        # (step 2: main takes no input, so its one run is the program's;
+        # main_defined says that run ends and reaches no panic, so every
+        # listed place is discharged by it, and the program always finishes)
+        if [ "$def_this" = 1 ]; then
+            term_ok=$((term_ok + 1))
+            if [ "$pp_n" -gt 0 ] 2>/dev/null; then pp_disc=$((pp_disc + pp_n)); pp_disc_progs=$((pp_disc_progs + 1)); echo "    discharged: all $pp_n listed places (no run reaches them, by main_defined)"; fi
+            echo "    terminates: it always finishes (main_defined: its one run ends)"
+        fi
         # (no place listed: no run can stop with an error, so main's must not)
         if [ "$pp_n" = 0 ] && [ "$def_this" = 0 ]; then pp_bad=$((pp_bad + 1)); echo "  PANICS  $b: no panic point listed, but main_defined is not proved"; fi
         differ "$b" "$f" "$TMP/$b.lean"; dr=$?
@@ -202,6 +216,8 @@ echo "fmodel: $proved proved, $unsup not modelled (by reason below), $refused re
 echo "differential (the model's run against the binary's: stdout and status): $dif_ok agree, $dif_bad differ, $dif_none not run"
 echo "F.defined (main's run ends, not with a panic): $def_ok proved, $def_no not proved"
 echo "F.defined, step 1 (the places it can stop with an error, no value reasoning): $pp_none programs with none, $pp_some with a list ($pp_pts places), $pp_bad failed or inconsistent"
+echo "F.defined, step 2 (a listed place proved unreachable): $pp_disc places in $pp_disc_progs programs discharged by main_defined (a program with no input has one run); the rest stay open"
+echo "F.term (it always finishes): $term_ok programs proved by main_defined; every other program not claimed"
 echo "equations for every argument (functions besides main: a loop by F.loop_agree, a call by the callee's body lemma, recursion by induction on the fuel): $eq_ok proved, $eq_no not proved"
 for kind in operator constant branch loop; do
     grep -qx "$kind" "$TMP/kinds" || { mut_missed=$((mut_missed + 1)); echo "  SELFTEST: no mutant of kind $kind was refused anywhere"; }
