@@ -2574,6 +2574,175 @@ certified (AGORA-1068):
   conditional certificate) and every claim is `assumed` on that function's
   rows.
 
+## What a certified program computes (F.model)
+
+A certificate's `F.model` (AGORA-1022, spec `spec.program-cert.2` §7 F1)
+is to say: **the program's computation is described exactly by the
+functions of its `Model.lean`**, each a pure Lean function of its
+arguments, derived from the program with a proof that it is the
+program's. Everything a certificate later says of what a program does
+(contracts, defined behaviour, the arguments of its foreign calls) is said
+of that model, so the model must be the program's by proof, never by
+reading.
+
+**What is proved today: the deep layer, for integers.** It is a layer over
+A2: it gives A2's computations their values and reuses A2's safety
+theorems. A2 changed once for it (AGORA-1117: a fresh `Vec` of numbers
+may hold any list of them, `A2.NewEls`, so a library call's string has its
+bytes, and a static text holds its own bytes); A2's lemmas were proved
+again over the new rules, and its headline theorems (`A2.memory_safe`, the
+leak theorems) keep their statements, now of those rules.
+
+- *The operators.* `F/Ops.lean` writes each integer operator of
+  `docs/spec.md` §6.1 once, over `BitVec`: `+`, `-` and `*` wrap at the
+  operand width; division and remainder by zero panic, and so do signed
+  `MIN / -1` and `MIN % -1`; signed division truncates toward zero; a shift
+  count that is negative or not below the width panics and is never
+  masked; `>>` is arithmetic for a signed operand and logical for an
+  unsigned one; a comparison is signed or unsigned by its operands' type
+  (`F.BinOp.run`, `F.UnOp.run`). The functional model is held to this
+  table.
+- *The values.* A2 says that a number was computed, not which:
+  `A2.Expr.any`, any number. `F.VExpr` names the computation, and erases
+  to the very expression the translator emits (`F.VExpr.erase`); every
+  number the evaluator computes is one A2 allows (`F.VExpr.eval_sound`).
+- *The evaluator.* `F.run` is a total function with fuel: it ends in a
+  store, or in a panic with its reason and the store the unwinding left, or
+  says the fuel ran out, or that the store does not hold what the
+  statement reads (a well-typed program's always does). A run it computes
+  is a run of `A2.Steps` of the erased statement, to the same store or the
+  same panic (`F.run_ok_steps`, `F.run_panic_steps`), so A2's memory-safety
+  and leak theorems hold of it as they stand (`F.run_no_leak`,
+  `F.run_panic_no_leak`).
+- *A checked operator's panic point.* A2's expressions cannot panic, so the
+  erasure puts the point where a division, a remainder or a shift may
+  panic before the statement that computes it (`F.guard`): the model has
+  the unwinding the binary takes there. The ordinary core IR
+  (`nurlc --emit-core`) does not name the operators, so its A2 term has no
+  such point and says only that a function may panic somewhere; the values
+  core IR (`nurlc --emit-core=values`, AGORA-1021), which this release
+  emits and the functional model reads, names each operator and its
+  operands' type, and the translator's term of it puts `F.guard`'s point
+  before each checked one (`div`, `rem`, `shl`, `shr`).
+
+**Its limits, stated with the claim.** The evaluator covers bindings of
+numbers, of structs and enums built from numbers, and of `Vec`s of those
+(`F.VRhs`: built, read by field or by index, matched by value, pushed and
+popped; a match on the other variant, a read past the end and a pop of an
+empty `Vec` panic as A2's do, `F.VRhs.eval_sound`; a scope's end frees
+what it owns, `F.dropAlloc`), assignments, `if`, `while`, sequences, `panic`, and blocks,
+loops and exits (an exit agrees too: A2 reaches it and the frames of the
+scopes it leaves end in the same store, `F.ExitRun`), and calls of the
+program's functions with `in`, `sink` and `inout` parameters (a call
+unfolds as A2's does: `F.callStmtV_erase`), on one thread. A lent `Vec`'s
+length is read through its handle (`F.nodeOf`, sound against A2's
+`VecOf`), when the `Vec` is held at the top of an owned binding. Not yet:
+an index read or a view through a borrowed `Vec`, the length of a lent
+`Vec` nested in another value or held in a shared block, closures and trait objects, destructors, `recover`, a
+checked operator in an `if` or `while` condition (only a binding's or an
+assignment's right-hand side has its panic point in the erasure); the
+evaluator says it is stuck there and never guesses. The generated
+`Model.lean`, one function per NURL function, and the per-function link
+`model_f_eq` to the evaluator (spec F1, parts 2 and 3) are generated from
+AGORA-1021's value-carrying core IR by `nurl-cert fmodel`
+(`packages/nurl-cert/src/fmodel.nu`, helpers `F.op2`, `F.op1`,
+`F.Outcome.ret`): for a program in the subset it writes the certificate
+translator's own terms (`packages/nurl-cert/src/tolean.nu`): `P`, the A2
+term of the values IR, and `VP`, the same translation in its values mode,
+whose erasure is `P` by `rfl` (`vp_erase`, AGORA-1111: `F.VExpr` mirrors
+`A2.Expr` constructor for constructor, so a values term differs only at
+its value sites; a print is an event, `F.VStmt.outs`/`.texts`/`.outv`, that
+erases to the reads the call makes); then one readable `Model.<f>` per
+function (Lean `do` code over the operator table, a loop a bounded
+`for`), and `model_main_eq`, that `F.run` of `main` ends as `Model.main`
+says, checked by the kernel (`decide +kernel`, axioms printed). A
+program whose term holds a construct the value layer does not run (A2's
+`Rhs` and `Stmt` less `F.VRhs` and `F.VStmt`) is refused by name before
+anything is written. `tools/ncore/fmodel.sh` runs it over the certify corpus, with the
+selftest's four kinds of mutation (an operator, a constant, a branch, a
+loop cut to one round), each refused somewhere. What a program prints is
+part of the claim: a print is an event (`F.runO`, `F.runO_fst`; the
+model's `F.M` keeps its output across a panic). Today it covers numbers,
+`Vec`s of numbers at the library's interface, `if`, loops with `break` and
+`continue`, early returns, calls, a function that calls itself (its model
+takes a depth, which its callers give as `2 ^ 64`), and the runtime's
+printers, structs of numbers (a Lean structure `Ty.«Name»` with the
+source's fields) and options of them (`Option`, matched by `isSome`; an
+enum's payload read by a match that lends it, `F.VRhs.getl`/`getr`), and
+texts as the bytes they hold (`List Nat`): a literal, a join
+(`nurl_str_cat`, `cat3`, `cat4`), a copy (`string_from`), a length
+(`nurl_str_len`), a text lent to a function (a view of the whole of an
+owned text, `F.VRhs.view`, whose bytes are read through the buffer the
+view names, `F.dataOf`) and a print of a text a binding holds
+(`F.VRhs.text`, `F.VStmt.outv`; A2's fresh `Vec` of numbers may hold any
+bytes, `A2.NewEls`, and a literal holds its own, `Rhs.slit`, AGORA-1117);
+`examples/collatz.nu`, `fizzbuzz.nu`, `gcd.nu`, `digits.nu`,
+`recursion.nu`, `points.nu` and `greetings.nu` among the proved programs,
+the others counted by reason (the last full run: 17 programs proved, 131
+not modelled, 0 refused by the kernel; the selftest refused 105 mutants
+of all four kinds). The harness also runs each proved model against
+its binary (Lean's `#eval` of `Model.main`, the binary with stdin empty):
+the bytes printed and the exit status must be the same (the last full
+run: 17 of 17 agree). A difference fails the run, as a refused proof does.
+On each proved model it also states a first F.defined (AGORA-1023):
+`main_defined`, that main's run ends and not with a panic, from
+`model_main_eq` (main takes no input, so its one run is the program's;
+the kernel decides it on `Model.main`). A model that panics is reported,
+not claimed (the last full run: 17 of 17 proved). Its first step, the list
+of panic points with no reasoning about values, is `nurl-cert panics`
+(panics.nu): every inline check (division, remainder, shift, float to
+integer, a capture's taken check) and every runtime call nurlc answers
+can panic (`--may-panic=`), in each function main reaches, with its
+chain from main; what is reached is over-approximated, so a point a run
+reaches is never missing. It is not a theorem: the harness holds it
+against the model (no point listed and a proved model: main_defined must
+be proved; a binary that panics: a point must be listed). Step 2 and
+F.term for a program with no input: the program reads no external input
+(every runtime call a proved model makes is one the model computes: the
+prints, `nurl_print`, `nurl_println`, `nurl_print_int`, `nurl_println_int`;
+a text's join, `nurl_str_cat`, `nurl_str_cat3`, `nurl_str_cat4`; its copy,
+`string_from`, `nurl_strdup`; its length, `nurl_str_len`; a number's
+digits, `nurl_str_int`; none of them reads stdin, the arguments, the
+environment, a file or the clock, and any other call is not modelled), so
+main's one run is the program's, and `main_defined` discharges every point the list holds
+and says the program always finishes. The harness reports both per
+program (the last full run: 7 points in 5 programs discharged, F.term
+for 17 of 17). Not done yet: a proof per point for a function's every argument
+(a program that reads input), and F.term beyond that one run. Not yet: a literal handed straight to a
+function (a static text, `Rhs.slit`: F runs stores with no block), a view
+of part of a text, a text's bytes compared or searched, a struct that holds
+a `Vec`. A certificate bundle states it with `nurl-cert certify
+--model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
+`pv_cert`, the verified checker's verdict on `P` (`C.certOK2B`), so M.safe
+and M.leak hold of the very program the model runs. Each function besides
+`main` whose parameters and result are numbers has its equation for every
+argument in its parameters' ranges, `model_<f>_eq`: a run of it from a
+store of its arguments that ends within `2 ^ 63` steps ends as its model
+says (`F.EndsAs`: a run out of fuel claims nothing). It rests on the
+function's body lemma `«f.body»`: from any store that holds its arguments
+at a base `b`, its result's slot empty and nothing above, its body's run
+relates to its model by `F.FnRel` (the model's number in the result's
+slot, or the model's panic; the output; and `F.Frame`: nothing below the
+result's slot or above it changed, no address of the heap it began with).
+A loop steps by `F.loop_agree` (its rounds `«f.iterN»`, over a relation
+`«f.RN»` of the loop's store and the model's state); a call steps by the
+callee's body lemma at the call's base (`call_step`); a function that calls
+itself is proved by induction on the fuel (`«f.P» k`, at any model depth
+from `k`: its own call runs on less fuel). Not yet: an equation for a
+function with a loop that holds a call, a loop or a return, for one that
+calls one without an equation, or for one whose parameters are texts,
+structs, options or `Vec`s; mutual recursion (no model). Over that corpus
+12 equations are proved, 0 not proved: `gcd`, `lcm`, `collatz`,
+`fizzbuzz`, `reverse`, `digit_sum`, `palindrome` (loops and calls, 15–70 s
+each), and the recursive `fact`, `dsum`, `fib`, `pow`, `steps` (70–395 s
+each; a recursive body peels its fuel a step at a time). The harness bounds
+an equation at `FMODEL_EQ_TIMEOUT` seconds (900 by default). In CI it is
+120, so CI reports the recursive ones as not proved within that bound
+rather than gating on them. `tools/ncore/fmodel.sh` reports the generation
+time, and the proof time per program and per equation. Floats are `not-claimed` (Lean's `Float` does not reduce in the
+kernel); a whole concurrent program's `F` claims are `not-claimed` in the
+first version.
+
 ## Trusted base
 
 Even when every phase is done, these remain trusted rather than proven

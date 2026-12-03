@@ -251,7 +251,7 @@ theorem EvalR.kinds_of {κ : Nat → Bool} {m m' : Mem} {r : Rhs} {v : Val} {o :
     MKinds κ m' ∧ KK κ v := by
   cases h with
   | expr _ => exact ⟨hk, .int⟩
-  | new => exact ⟨hk.of_eq rfl rfl rfl, .node fun _ h => by cases h⟩
+  | new hes => exact ⟨hk.of_eq rfl rfl rfl, .node fun _ h => by obtain ⟨_, _, rfl⟩ := hes.elem h; exact .int⟩
   | moveOwn hy => exact ⟨hk.set _ (fun _ h => by cases h), hk.st _ _ _ hy⟩
   | take hy =>
     exact ⟨(hk.of_eq (m' := { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 })
@@ -265,7 +265,7 @@ theorem EvalR.kinds_of {κ : Nat → Bool} {m m' : Mem} {r : Rhs} {v : Val} {o :
   | slit _ =>
     -- AGORA-980: a static literal's block holds integers only
     exact ⟨(hk.updBlk _ (fun w hw => by
-      cases hw; exact .node fun e he => by rw [List.eq_of_mem_replicate he]; exact .int)).of_eq rfl rfl rfl, .view⟩
+      cases hw; exact .node fun e he => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp he; exact .int)).of_eq rfl rfl rfl, .view⟩
   | sat h _ _ _ _ hd => exact ⟨hk, ((hk.dataAt hd).node_elem (List.getElem_mem h)).lendOf⟩
   | pop hy _ _ =>
     have hT := hk.st _ _ _ hy

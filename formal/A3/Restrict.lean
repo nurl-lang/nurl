@@ -140,21 +140,21 @@ theorem EvalR.restrict {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {a2 
     ∃ res1, EvalR { m with alloc := minus m.alloc a2 } r res1 ∧ RResDown a2 res res1 := by
   cases h with
   | expr he => exact ⟨_, .expr (Eval.restrict he hav hp), rfl, rfl, rfl⟩
-  | @new t =>
+  | @new t es hes =>
     have h1 : EvalR { m with alloc := minus m.alloc a2 } (.new t)
-        (.ok (.node t m.nid (m.nid + 1) []) true
+        (.ok (.node t m.nid (m.nid + 1) es) true
           { m with alloc := upd (upd (minus m.alloc a2) m.nid true) (m.nid + 1) true,
-                   nid := m.nid + 2 }) := .new
+                   nid := m.nid + 2 }) := .new hes
     rw [← minus_upd_true (hf m.nid (Nat.le_refl _)), ← minus_upd_true (hf (m.nid + 1) (by omega))]
       at h1
     exact ⟨_, h1, rfl, rfl, rfl⟩
-  | @slit n hfr =>
+  | @slit bs hfr =>
     -- AGORA-980: a static literal's node is past the part, as `new`'s
-    have h1 : EvalR { m with alloc := minus m.alloc a2 } (.slit n)
-        (.ok (.view (m.nid + 1) 0 n) false
+    have h1 : EvalR { m with alloc := minus m.alloc a2 } (.slit bs)
+        (.ok (.view (m.nid + 1) 0 bs.length) false
           { m with alloc := upd (upd (minus m.alloc a2) m.nid true) (m.nid + 1) true, nid := m.nid + 3,
                    blk := upd m.blk (m.nid + 2)
-                     (some ⟨.vec .int, .static, some (.node .int m.nid (m.nid + 1) (List.replicate n (.int 0)))⟩) }) :=
+                     (some ⟨.vec .int, .static, some (.node .int m.nid (m.nid + 1) (bs.map .int))⟩) }) :=
       .slit hfr
     rw [← minus_upd_true (hf m.nid (Nat.le_refl _)), ← minus_upd_true (hf (m.nid + 1) (by omega))]
       at h1

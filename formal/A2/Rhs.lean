@@ -2568,10 +2568,20 @@ theorem out_arcGet {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : Entry} (
     rw [bor_vdeps _ rfl] at hr
     exact wf_append (wf_derive hi ha hl hnint _) (wf_held hi ha hl hnint) r hr
 
-theorem rhs_new {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {t : Ty} (ht : (Ty.vec t).ok = true) :
+theorem rhs_new {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {t : Ty} (ht : (Ty.vec t).ok = true)
+    {es : List Val} (hes : NewEls t es) :
     let m1 : Mem := { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }
-    RhsPost m m1 Γ Γ F ∧ RhsOut m1 Γ ⟨.vec t, .own, true, [], [], false, false, false, false⟩ (.node t m.nid (m.nid + 1) []) true := by
+    RhsPost m m1 Γ Γ F ∧ RhsOut m1 Γ ⟨.vec t, .own, true, [], [], false, false, false, false⟩ (.node t m.nid (m.nid + 1) es) true := by
   intro m1
+  have hids := hes.ids
+  have hint : ∀ e ∈ es, ∃ k, e = .int k := fun e he => by
+    rcases hes with rfl | ⟨_, h⟩
+    · simp at he
+    · exact h e he
+  have hwfe : ∀ e ∈ es, WFv t e := fun e he => by
+    rcases hes with rfl | ⟨rfl, h⟩
+    · simp at he
+    · obtain ⟨k, rfl⟩ := h e he; exact .int
   have hold : ∀ o U, OwnedAt m o U → ∀ i ∈ U.ids, m1.alloc i = m.alloc i := by
     intro o U hU i hi'
     have hlt := (hi.heap.alloc o U hU i hi').2
@@ -2593,32 +2603,49 @@ theorem rhs_new {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {t : Ty} (h
   refine ⟨⟨hi.of_st rfl hheap (Nat.le_refl _), rfl, by show m.nid ≤ m.nid + 2; omega, fun _ => rfl, fun _ _ => rfl,
     fun _ _ h _ => h, fun _ => rfl, fun x E1 h => ⟨E1, h, rfl, rfl⟩, DKeep.refl _ _, BlkLe.refl _⟩, ?_⟩
   refine ⟨rfl, Or.inl rfl, rfl, ht, fun _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr,
-    fun _ => ⟨rfl, WFv.node (fun e he => by simp at he), fun s v hin => ?_, ?_, ?_, ?_, ?_, ?_⟩,
-    (fun h => by cases h), (fun _ _ hd => by cases hd), NamesIn.nil _ rfl,
-    PkgsOK.leaf (fun _ h => by cases h with | elem he => cases he) (fun _ _ _ _ _ h => by cases h),
-    fun _ => SharesOK.nil_node, fun i hn => ?_⟩
+    fun _ => ⟨rfl, WFv.node hwfe, fun s v hin => ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    (fun h => by cases h), (fun _ _ hd => by cases hd), NamesIn.nil _ (by simp only [Val.names]; exact namesL_ints hint),
+    (fun fs te ms e cs hs => by
+      rcases hs.cases' with h | ⟨e', hc, hsub⟩
+      · cases h
+      · cases hc with
+        | elem he =>
+          obtain ⟨_, rfl⟩ := hint _ he
+          rcases hsub.cases' with h2 | ⟨_, hc2, _⟩
+          · cases h2
+          · cases hc2),
+    (fun _ u k p ha => by
+      cases ha with
+      | child he rest => obtain ⟨rfl, _, rfl⟩ := hes.elem he; cases rest),
+    fun i hn => ?_⟩
   rotate_right
   · obtain ⟨_, o, l, hs⟩ := hn.own rfl
-    cases hs with | child he _ => simp at he
-  · cases hin with | child he _ => simp at he
-  · simp
+    cases hs with | child he hv => obtain ⟨rfl, _, rfl⟩ := hes.elem he; cases hv
+  · cases hin with | child he hv => obtain ⟨rfl, _, rfl⟩ := hes.elem he; cases hv
+  · simp [hids]
   · intro i hi'
-    simp only [ids_node, idsL_nil, List.mem_cons, List.not_mem_nil, or_false] at hi'
+    simp only [ids_node, hids, List.mem_cons, List.not_mem_nil, or_false] at hi'
     show upd (upd m.alloc m.nid true) (m.nid + 1) true i = true ∧ i < m.nid + 2
     rcases hi' with rfl | rfl
     · rw [upd_ne _ _ (by omega)]; simp
     · simp
   · intro x U hU i hi' hiU
     have hlt := (hi.heap.alloc x U hU i hiU).2
-    simp only [ids_node, idsL_nil, List.mem_cons, List.not_mem_nil, or_false] at hi'
+    simp only [ids_node, hids, List.mem_cons, List.not_mem_nil, or_false] at hi'
     rcases hi' with rfl | rfl <;> omega
   · intro d o l hs
     rcases hs.cases' with h | ⟨e, hc, _⟩
     · cases h
-    · cases hc with | elem he => simp at he
+    · cases hc with
+      | elem he =>
+        obtain ⟨_, _, rfl⟩ := hes.elem he
+        rename_i hsub
+        rcases hsub.cases' with h2 | ⟨_, hc2, _⟩
+        · cases h2
+        · cases hc2
   · intro i hi' hp
     have hlt := (hi.heap.payAlloc hp).2
-    simp only [ids_node, idsL_nil, List.mem_cons, List.not_mem_nil, or_false] at hi'
+    simp only [ids_node, hids, List.mem_cons, List.not_mem_nil, or_false] at hi'
     rcases hi' with rfl | rfl <;> omega
 
 /-- AGORA-901: a value moved out of its owner names what it named there:

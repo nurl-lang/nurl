@@ -34,6 +34,9 @@ $ `verify.nu`
 $ `words.nu`
 $ `coverage.nu`
 $ `tv.nu`
+$ `interp.nu`
+$ `fmodel.nu`
+$ `panics.nu`
 
 @ __usage → v {
     ( nurl_print `nurl-cert — memory-safety certificates for NURL programs\n\n` )
@@ -44,14 +47,24 @@ $ `tv.nu`
     ( nurl_print `  nurl-cert words <prog.core>             print the core IR as Lean data (C.Elab.IR)\n` )
     ( nurl_print `  nurl-cert coverage <dir>                the coverage table of the bundles dir/*.cert (Markdown)\n` )
     ( nurl_print `  nurl-cert tv <prog.ll> [options]        validate LLVM drops and extract D.FnCFG (Phase D)\n` )
-    ( nurl_print `  nurl-cert tvir <prog.core> <prog.g.ll>  list never-moved bindings and temporaries from core IR\n\n` )
+    ( nurl_print `  nurl-cert tvir <prog.core> <prog.g.ll>  list never-moved bindings and temporaries from core IR\n` )
+    ( nurl_print `  nurl-cert panics <prog.core> [<answers>] the places it can stop with an error (F.defined, step 1);\n` )
+    ( nurl_print `                   <answers>: nurlc --may-panic= on the names --foreign prints\n` )
+    ( nurl_print `  nurl-cert interp <prog.vcore>           run main of a values IR (nurlc --emit-core=values):\n` )
+    ( nurl_print `                   what it prints, and its status\n` )
+    ( nurl_print `  nurl-cert fmodel <prog.vcore>           print the functional model (Lean) of a values IR\n` )
+    ( nurl_print `                   (nurlc --emit-core=values)\n\n` )
     ( nurl_print `Options:\n` )
     ( nurl_print `  --out DIR        the bundle (default <prog>.cert)\n` )
     ( nurl_print `  --profile P      kernel (default: the Lean kernel decides, standard axioms only)\n` )
     ( nurl_print `                   or fast (compiled code decides; claims are 'validated')\n` )
     ( nurl_print `  --binary FILE    certify: record its hash; verify: check it is that binary\n` )
-    ( nurl_print `  --rebuild        verify: make Program.core and Program.lean from the sources\n` )
-    ( nurl_print `                   again with nurlc and the translator, and compare them\n` )
+    ( nurl_print `  --model          certify: state F.model too, the program's functional model\n` )
+    ( nurl_print `                   (Model.lean: what main computes and prints; its check costs what\n` )
+    ( nurl_print `                   the kernel's run of main costs)\n` )
+    ( nurl_print `  --foreign        panics: print the callee names outside the IR to ask nurlc about\n` )
+    ( nurl_print `  --rebuild        verify: make Program.core, Program.lean (and Model.core) from the\n` )
+    ( nurl_print `                   sources again with nurlc and the translator, and compare them\n` )
     ( nurl_print `  --formal DIR     the formal/ tree (default $NURL_FORMAL, else ./formal)\n` )
     ( nurl_print `  --nurlc PATH     the compiler (default $NURLC, else nurlc)\n` )
     ( nurl_print `  --lean PATH      Lean (default $LEAN, else lean: elan's picks formal/'s toolchain)\n` )
@@ -69,6 +82,8 @@ $ `tv.nu`
     ( args_flag p `rebuild` 0 `verify: make the core IR and the term again (needs nurlc)` )
     ( args_flag p `journal` 0 `tv: check panic journal registrations (D1)` )
     ( args_flag p `verbose` 0 `tv: print unsupported functions` )
+    ( args_flag p `model` 0 `certify: state F.model too, the program's functional model (Model.lean)` )
+    ( args_flag p `foreign` 0 `panics: print the callee names outside the IR to ask nurlc --may-panic= about` )
     ( args_opt p `out` 111 `DIR` `the bundle` )
     ( args_opt p `profile` 0 `P` `kernel or fast` )
     ( args_opt p `binary` 0 `FILE` `the built program` )
@@ -157,7 +172,8 @@ $ `tv.nu`
     // imports resolve from its root, the working directory (AGORA-1032)
     : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
     : String root ( __opt_abs p `root` `` ( string_data cwd ) )
-    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root llvm_ir obj cc cc_flags nurlc_target }
+    : b model ( args_present p `model` )
+    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root llvm_ir obj cc cc_flags nurlc_target model }
     ^ ( cert_certify o )
 }
 
@@ -193,6 +209,142 @@ $ `tv.nu`
     : String w ( cert_words ( string_data text ) )
     ( nurl_print ( string_data w ) )
     ^ 0
+}
+
+// `panics`: F.defined, step 1 (panics.nu, AGORA-1023): the places the
+// program can stop with an error, and the claim. `panics <prog.core>
+// --foreign` prints the callee names outside the IR to ask nurlc about
+// (`nurlc --may-panic=<names>`); `panics <prog.core> [<answers>]` the list,
+// a callee with no answer listed as one that can panic. 1 for an IR it
+// cannot read.
+@ __cmd_panics String target String answers b foreign → i {
+    : String text ?? ( nc_read ( string_data target ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data target ) )
+            ^ 1
+        }
+    }
+    : CoreIR ir ?? ( core_read ( string_data text ) ) {
+        T x → x
+        F why → {
+            ( nc_eprint2 `nurl-cert: ` ( string_data why ) )
+            ^ 1
+        }
+    }
+    ? foreign {
+        : String names ( panics_foreign ir )
+        ( nurl_println ( string_data names ) )
+        ^ 0
+    } {}
+    : ~ String atext ( string_new )
+    ? > ( string_len answers ) 0 {
+        = atext ?? ( nc_read ( string_data answers ) ) {
+            T x → x
+            F → {
+                ( nc_eprint2 `nurl-cert: cannot read ` ( string_data answers ) )
+                ^ 1
+            }
+        }
+    } {}
+    : ( HashMap String i ) ans ( panics_answers ( string_data atext ) )
+    : ~ i n 0
+    : String rep ( panics_report ir ans n )
+    ( nurl_print ( string_data rep ) )
+    ^ 0
+}
+
+// `fmodel`: a program's functional model (fmodel.nu, AGORA-1022): the
+// Lean file on stdout, or `unsupported: <why>` on stderr and exit 2; 1
+// for an IR it cannot read.
+@ __cmd_fmodel String target → i {
+    : String text ?? ( nc_read ( string_data target ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data target ) )
+            ^ 1
+        }
+    }
+    : CoreIR ir ?? ( core_read ( string_data text ) ) {
+        T x → x
+        F why → {
+            ( nc_eprint2 `nurl-cert: ` ( string_data why ) )
+            ^ 1
+        }
+    }
+    : String head ?? ( fm_vterm_text ( string_data text ) 1 ) {
+        T x → x
+        F why → {
+            ( nc_eprint2 `unsupported: ` ( string_data why ) )
+            ^ 2
+        }
+    }
+    ^ ?? ( fmodel_gen ir ( string_data head ) T ) {
+        T lean → {
+            ( nurl_print ( string_data lean ) )
+            0
+        }
+        F why → {
+            ( nc_eprint2 `unsupported: ` ( string_data why ) )
+            2
+        }
+    }
+}
+
+// `vterm`: the translation of a values IR twice (AGORA-1111): the plain
+// term P, the values mode's term read as the value layer's VP, and
+// `theorem vp_erase : F.VProg.erase VP = P := rfl`, the model's program is
+// the memory-safety certificate's. On stdout; `unsupported: …` and 2 as
+// `translate`.
+@ __cmd_vterm String target → i {
+    : String text ?? ( nc_read ( string_data target ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data target ) )
+            ^ 1
+        }
+    }
+    ^ ?? ( fm_vterm_text ( string_data text ) 0 ) {
+        T x → {
+            ( nurl_print ( string_data x ) )
+            0
+        }
+        F why → {
+            ( nc_eprint2 `unsupported: ` ( string_data why ) )
+            2
+        }
+    }
+}
+
+// `interp`: run the value-carrying core IR (`nurlc --emit-core=values`)
+// from `main` (interp.nu, AGORA-1021): what it prints on stdout, and its
+// status — main's value as a process's, `nurl panic: …` on stderr and 134
+// for a panic (the runtime's abort), `interp-unsupported: <why>` on stderr
+// and 3 for what the interpreter does not run; 1 for an IR it cannot read.
+@ __cmd_interp String target → i {
+    : String text ?? ( nc_read ( string_data target ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data target ) )
+            ^ 1
+        }
+    }
+    : CoreIR ir ?? ( core_read ( string_data text ) ) {
+        T x → x
+        F why → {
+            ( nc_eprint2 `nurl-cert: ` ( string_data why ) )
+            ^ 1
+        }
+    }
+    : IState st ( interp_main ir )
+    ( nurl_print ( string_data . st out ) )
+    ? == . st end IX_RET { ^ & . st rv 255 } {}
+    ? == . st end IX_PANIC {
+        ( nc_eprint2 `nurl panic: ` ( string_data . st why ) )
+        ^ 134
+    } {}
+    ( nc_eprint2 `interp-unsupported: ` ( string_data . st why ) )
+    ^ 3
 }
 
 // `translate`: the term on stdout, or `unsupported: <why>` on stderr and
@@ -465,20 +617,31 @@ $ `tv.nu`
                     ? ( nc_is cmd `verify` ) { = rc ( __cmd_verify p arg ) } {
                         ? ( nc_is cmd `words` ) { = rc ( __cmd_words arg ) } {
                             ? ( nc_is cmd `translate` ) { = rc ( __cmd_translate arg ) } {
-                                ? ( nc_is cmd `coverage` ) { = rc ( __cmd_coverage arg ) } {
-                                    ? ( nc_is cmd `tv` ) { = rc ( __cmd_tv p arg ) } {
-                                        ? ( nc_is cmd `tvir` ) {
-                                            ? < np 3 {
-                                                ( nurl_eprintln `nurl-cert: tvir expects <prog.core> <prog.g.ll>` )
-                                                = rc 2
+                                ? ( nc_is cmd `interp` ) { = rc ( __cmd_interp arg ) } {
+                                    ? ( nc_is cmd `coverage` ) { = rc ( __cmd_coverage arg ) } {
+                                        ? ( nc_is cmd `tv` ) { = rc ( __cmd_tv p arg ) } {
+                                            ? ( nc_is cmd `tvir` ) {
+                                                ? < np 3 {
+                                                    ( nurl_eprintln `nurl-cert: tvir expects <prog.core> <prog.g.ll>` )
+                                                    = rc 2
+                                                } {
+                                                    : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
+                                                    = rc ( __cmd_tvir arg arg2 )
+                                                }
                                             } {
-                                                : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
-                                                = rc ( __cmd_tvir arg arg2 )
+                                                ? ( nc_is cmd `fmodel` ) { = rc ( __cmd_fmodel arg ) } {
+                                                    ? ( nc_is cmd `vterm` ) { = rc ( __cmd_vterm arg ) } {
+                                                        ? ( nc_is cmd `panics` ) {
+                                                            : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
+                                                            = rc ( __cmd_panics arg arg2 ( args_present p `foreign` ) )
+                                                        } {
+                                                            ( nurl_eprint `nurl-cert: unknown command: ` )
+                                                            ( nurl_eprintln ( string_data cmd ) )
+                                                            = rc 2
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        } {
-                                            ( nurl_eprint `nurl-cert: unknown command: ` )
-                                            ( nurl_eprintln ( string_data cmd ) )
-                                            = rc 2
                                         }
                                     }
                                 }

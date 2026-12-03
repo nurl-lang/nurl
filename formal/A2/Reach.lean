@@ -315,7 +315,7 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
   have hB := h.blk.1
   cases he with
   | expr _ => exact ⟨pkgFns_int A _, h⟩
-  | new => exact ⟨pkgFns_node (fun e he => by simp at he), h.of_st rfl⟩
+  | new hes => exact ⟨pkgFns_node (fun e he => by obtain ⟨_, _, rfl⟩ := hes.elem he; exact pkgFns_int A _), h.of_st rfl⟩
   | moveOwn hv => exact ⟨h.slot hv, h.set (fun _ e => by cases e)⟩
   | take hv =>
     refine ⟨h.slot hv, (h.of_st rfl).set (fun V e => ?_)⟩
@@ -325,9 +325,9 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
   | borrowBor hv => exact ⟨h.slot hv, h⟩
   | «at» hn hv _ => exact ⟨pkgFns_lend (pkgFns_elem (h.vecOf hv) (List.getElem_mem hn)), h⟩
   | view _ => exact ⟨pkgFns_view A _ _ _, h⟩
-  | @slit n _ =>
-    have hn : PkgFns A (.node .int m.nid (m.nid + 1) (List.replicate n (.int 0))) :=
-      pkgFns_node (fun e he => by rw [List.eq_of_mem_replicate he]; exact pkgFns_int A 0)
+  | @slit bs _ =>
+    have hn : PkgFns A (.node .int m.nid (m.nid + 1) (bs.map .int)) :=
+      pkgFns_node (fun e he => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp he; exact pkgFns_int A _)
     exact ⟨pkgFns_view A _ _ _, h.withBlk rfl (h.blk.upd ⟨hn, hn⟩)⟩
   | sat hn _ _ _ _ hda => exact ⟨pkgFns_lend (pkgFns_elem (h.dataAt hda) (List.getElem_mem hn)), h⟩
   | pop hv _ _ =>
@@ -363,7 +363,7 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
     -- AGORA-1054: the payload is the option's; the place keeps `inl 0`
     refine ⟨(h.slot hv).child Child.inr, h.set (fun V e => ?_)⟩
     cases e
-    exact pkgFns_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc with | inl => exact pkgFns_int A 0)
+    exact pkgFns_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc with | inl => exact pkgFns_int A _)
   | pack h1 =>
     obtain ⟨hv, hm1⟩ := h1.fns h
     refine ⟨pkgFns_of_children (fun fs te ms e cs he => ?_) (fun e hc => ?_), hm1⟩

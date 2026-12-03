@@ -224,7 +224,8 @@ log = open(os.path.join(w, "c.log")).read()
 def axioms(text, name):
     x = re.search(r"^'%s' (depends on axioms: \[(.*)\]|does not depend on any axioms)" % re.escape(name), text, re.M)
     return None if x is None else ([] if x.group(2) is None else x.group(2).split(", "))
-lean = [c for c in m["claims"] if c["lean"] and c["id"] != "N.cap"]   # (M.unsafe is the ledger's, not Lean's)
+# (M.unsafe is the ledger's, not Lean's; N.cap is Caps.lean's, F.model Model.lean's)
+lean = [c for c in m["claims"] if c["lean"] and c["id"] not in ("N.cap", "F.model")]
 ok = len(lean) >= 2 and all(c["status"] == "proved" and axioms(log, c["lean"]) == c["axioms"] for c in lean)
 ncap = [c for c in m["claims"] if c["id"] == "N.cap"]
 has_caps = os.path.exists(os.path.join(b, "Caps.lean"))
@@ -2732,9 +2733,139 @@ if "$C" verify "$TMP/progs/vec_push_len/vec_push_len.cert" --formal "$ROOT/forma
     ok "C/Cert.lean put back: the build is the tree's again, and a fresh bundle verifies"
 else bad "C/Cert.lean put back: a fresh bundle verifies"; grep FAIL "$ST/v2" | head -3; fi
 
+echo "== 3f. F.model: the functional model in the bundle (AGORA-1022)"
+FM="$TMP/fmodel"; mkdir -p "$FM"
+cat > "$FM/fm.nu" <<'EOF'
+@ step i n → i {
+    ? == % n 2 0 { ^ / n 2 } {}
+    ^ + * 3 n 1
+}
+
+@ main → i {
+    : ~ i n 7
+    : ~ i k 0
+    ~ > n 1 { = n ( step n ) = k + k 1 }
+    ( nurl_println_int k )
+    ^ 0
+}
+EOF
+( cd "$FM" && "$C" certify fm.nu --out nomodel.cert "${CA[@]}" ) > "$FM/out0" 2>&1
+if [ ! -e "$FM/nomodel.cert/Model.lean" ] && grep -q '"reason": "not asked for (certify --model)"' "$FM/nomodel.cert/manifest.json" \
+    && "$C" verify "$FM/nomodel.cert" --formal "$ROOT/formal" --root "$FM" > /dev/null 2>&1; then
+    ok "without --model, F.model is open (not asked for) and the bundle verifies"
+else bad "without --model, F.model is open (not asked for) and the bundle verifies"; sed 's/^/        /' "$FM/out0"; fi
+( cd "$FM" && "$C" certify fm.nu --model "${CA[@]}" ) > "$FM/out" 2>&1
+if [ -e "$FM/fm.cert/Model.lean" ] && [ -e "$FM/fm.cert/Model.core" ] && python3 - "$FM/fm.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+f = [c for c in m["claims"] if c["id"] == "F.model"]
+sys.exit(0 if len(f) == 1 and f[0]["status"] == "proved" and f[0] is m["claims"][-1] else 1)
+EOF
+then ok "an integer program's bundle states F.model, proved (Model.core, Model.lean)"
+else bad "an integer program's bundle states F.model, proved"; sed 's/^/        /' "$FM/out"; fi
+if "$C" verify "$FM/fm.cert" --formal "$ROOT/formal" --root "$FM" > "$FM/v" 2>&1 && grep -q "ok    Lean proves pv_cert, vp_erase and Prog.model_main_eq" "$FM/v"; then
+    ok "verify proves F.model's theorems again"
+else bad "verify proves F.model's theorems again"; grep FAIL "$FM/v" | head -5; fi
+fm_fail() {  # NAME CHECK-TEXT: verify of $FM/w fails and names the check
+    out="$("$C" verify "$FM/w" --formal "$ROOT/formal" --root "$FM" 2>&1)"; rc=$?
+    if [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q "FAIL  .*$2"; then ok "$1"
+    else bad "$1 (verify rc $rc; expected a FAIL naming: $2)"; printf '%s\n' "$out" | grep FAIL | sed 's/^/        /'; fi
+}
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"
+sed -i 's/\(let mut v[0-9]*\) : Nat := 7$/\1 : Nat := 8/' "$FM/w/Model.lean"
+grep -q ": Nat := 8$" "$FM/w/Model.lean" || bad "the model edit applied"
+fm_fail "Model.lean's model edited" "Model.lean is the one fmodel writes of Model.core"
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"
+python3 - "$FM/w/manifest.json" <<'EOF'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p))
+m["claims"][-1]["status"] = "open"
+open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF
+fm_fail "F.model's status edited (proved → open)" "F.model is proved, as Lean reports"
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"; rm "$FM/w/Model.lean"
+fm_fail "Model.lean removed beside a proved F.model" "Model.lean hashes as recorded"
+# A Model.lean that fails its checks is never elaborated: a command
+# appended to it would run in Lean (here: write a marker file).
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"; rm -f "$FM/lean_ran"
+printf '\n#eval (IO.FS.writeFile "%s" "ran" : IO Unit)\n' "$FM/lean_ran" >> "$FM/w/Model.lean"
+fm_fail "a command appended to Model.lean" "Model.lean hashes as recorded"
+if [ ! -e "$FM/lean_ran" ] \
+    && printf '%s\n' "$out" | grep -q "FAIL  Lean proves pv_cert, vp_erase and Prog.model_main_eq (Model.lean) on the standard axioms: not run: Model.lean or Model.core was rejected above"; then
+    ok "a rejected Model.lean never reaches Lean"
+else bad "a rejected Model.lean never reaches Lean"; printf '%s\n' "$out" | grep FAIL | sed 's/^/        /'; fi
+# --rebuild makes Model.core from the sources again (--emit-core=values)
+if "$C" verify "$FM/fm.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" --root "$FM" > "$FM/vr" 2>&1 \
+    && grep -q "ok    --rebuild: nurlc makes Model.core from the sources again" "$FM/vr"; then
+    ok "--rebuild: a fresh bundle's Model.core is its source's"
+else bad "--rebuild: a fresh bundle's Model.core is its source's"; grep FAIL "$FM/vr" | head -5; fi
+# A bundle whose Model.core and Model.lean are another program's, their
+# hashes made to match: every other check holds (the model is a proved one,
+# fmodel's of that Model.core), and only --rebuild ties Model.core to the
+# sources.
+mkdir -p "$FM/r2"; sed 's/: ~ i n 7/: ~ i n 9/' "$FM/fm.nu" > "$FM/r2/fm.nu"
+( cd "$FM/r2" && "$C" certify fm.nu --model "${CA[@]}" ) > "$FM/r2/out" 2>&1
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"; cp "$FM/r2/fm.cert/Model.core" "$FM/r2/fm.cert/Model.lean" "$FM/w/"
+python3 - "$FM/w" <<'EOF'
+import hashlib, json, sys
+d = sys.argv[1]; p = d + "/manifest.json"; m = json.load(open(p))
+for f, k in (("Model.core", "model_core"), ("Model.lean", "model_lean")):
+    m["hashes"][k] = hashlib.sha256(open(d + "/" + f, "rb").read()).hexdigest()
+open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF
+cmp -s "$FM/w/Model.core" "$FM/fm.cert/Model.core" && bad "the other program's Model.core differs"
+out="$("$C" verify "$FM/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" --root "$FM" 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q "FAIL  --rebuild: nurlc makes Model.core from the sources again"; then
+    ok "--rebuild: a Model.core that is not the sources' fails"
+else bad "--rebuild: a Model.core that is not the sources' fails (verify rc $rc)"; printf '%s\n' "$out" | grep FAIL | sed 's/^/        /'; fi
+
+echo "== 3h. F.defined, step 1: the places a program can stop with an error (AGORA-1023)"
+PP="$TMP/panics"; mkdir -p "$PP"
+pp_list() {  # SRC -> $PP/<name>.pp, the list with nurlc's answers
+    b="$(basename "$1" .nu)"
+    NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$1" > "$PP/$b.core" 2> /dev/null \
+        && names="$("$C" panics "$PP/$b.core" --foreign)" \
+        && NURL_STDLIB="$ROOT" "$NURLC" --may-panic="$names" > "$PP/$b.ans" \
+        && "$C" panics "$PP/$b.core" "$PP/$b.ans" > "$PP/$b.pp"
+}
+if ( cd "$ROOT" && pp_list examples/gcd.nu ) \
+    && grep -qx 'panic point: examples/gcd.nu:18: a remainder by zero, or of the least value by -1, in main → gcd' "$PP/gcd.pp" \
+    && grep -qx 'panic point: examples/gcd.nu:27: a division by zero, or of the least value by -1, in main → lcm' "$PP/gcd.pp" \
+    && [ "$(grep -c '^panic point' "$PP/gcd.pp")" = 2 ] && grep -q '^F.defined: It can stop with an error only at the 2 panic points' "$PP/gcd.pp"; then
+    ok "gcd.nu: its remainder and its division are listed, each with its chain from main, and nothing else"
+else bad "gcd.nu: its remainder and its division are listed"; sed 's/^/        /' "$PP/gcd.pp"; fi
+if ( cd "$ROOT" && pp_list examples/greetings.nu ) && ! grep -q '^panic point' "$PP/greetings.pp" \
+    && grep -q '^F.defined: It never stops with an error' "$PP/greetings.pp"; then
+    ok "greetings.nu: no place is listed, and the claim says it never stops with an error"
+else bad "greetings.nu: no place is listed"; sed 's/^/        /' "$PP/greetings.pp"; fi
+cat > "$PP/at.nu" <<'EOF'
+$ `stdlib/core/vec.nu`
+
+@ main → i {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v 3 )
+    ^ ( vec_at [i] v 5 )
+}
+EOF
+cat > "$PP/sh.nu" <<'EOF'
+@ f i a i b → i { ^ + << a 3 >> a b }
+
+@ main → i { ^ ( f 1 2 ) }
+EOF
+if pp_list "$PP/at.nu" && grep -q '^panic point: stdlib/core/vec.nu:[0-9]*: an index past the end (nurl_panic_index), in main → vec_at' "$PP/at.pp"; then
+    ok "a vec_at: its index check in the standard library is listed, reached from main"
+else bad "a vec_at: its index check is listed"; sed 's/^/        /' "$PP/at.pp"; fi
+if pp_list "$PP/sh.nu" && [ "$(grep -c '^panic point' "$PP/sh.pp")" = 1 ] && grep -q ': a shift by the width or more, in main → f$' "$PP/sh.pp"; then
+    ok "a shift by a constant below the width is not listed; one by a variable is"
+else bad "a shift by a constant below the width is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh.pp"; fi
+# (a callee nurlc gave no answer for is listed, never taken as safe)
+if "$C" panics "$PP/greetings.core" > "$PP/noans.pp" && grep -q "^panic point: .*a call to nurl_println_int, which can start a panic (nurlc gave no answer for it)" "$PP/noans.pp"; then
+    ok "with no answers, every runtime call is listed as one that may panic"
+else bad "with no answers, every runtime call is listed"; sed 's/^/        /' "$PP/noans.pp"; fi
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0
@@ -2746,7 +2877,7 @@ for p in sys.argv[2:]:
         print(f"        {p}: {e.message}")
 sys.exit(1 if bad else 0)
 EOF2
-    then ok "every manifest is a nurl-cert/2 manifest"; else bad "every manifest is a nurl-cert/2 manifest"; fi
+    then ok "every manifest is a nurl-cert/3 manifest"; else bad "every manifest is a nurl-cert/3 manifest"; fi
 else
     echo "  SKIP  the schema check: python3 has no jsonschema module"
 fi

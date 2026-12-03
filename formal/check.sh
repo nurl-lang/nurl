@@ -19,7 +19,7 @@
 # run; CI runs all five.
 set -euo pipefail
 cd "$(dirname "$0")"
-LIBS="A1 A2 A3 B C D"
+LIBS="A1 A2 A3 B C D F"
 SRC=""
 for l in $LIBS; do SRC="$SRC $l $l.lean"; done
 
@@ -58,13 +58,13 @@ if [ "${FORMAL_REPLAY:-1}" != 0 ]; then
   echo "formal: the kernel replayed the modules of $LIBS"
 fi
 
-# 4. The gate. Its one line names the libraries it walked: all six, or fail.
+# 4. The gate. Its one line names the libraries it walked: all seven, or fail.
 # (Lean's messages are shown whether it passes or fails: an error is the
 # gate's answer, and the script would otherwise end on it without a word)
 if out=$(lake env lean Check.lean 2>&1); then echo "$out"
 else echo "$out"; echo "error: the gate (Check.lean) failed" >&2; exit 1; fi
-if ! grep -qE '^formal gate: [0-9]+ constants of [0-9]+ modules of \[A1 A2 A3 B C D\], and the [0-9]+ they reach, rest on \[[A-Za-z. ]*\] only$' <<<"$out"; then
-  echo "error: the gate did not report on the six libraries" >&2; exit 1
+if ! grep -qE '^formal gate: [0-9]+ constants of [0-9]+ modules of \[A1 A2 A3 B C D F\], and the [0-9]+ they reach, rest on \[[A-Za-z. ]*\] only$' <<<"$out"; then
+  echo "error: the gate did not report on the seven libraries" >&2; exit 1
 fi
 if ! grep -qE "^formal docs: [0-9]+ names cited in [0-9]+ documents are the proof's, and [0-9]+ quoted declarations are its sources' text$" <<<"$out"; then
   echo "error: the documents' names and quotes were not checked" >&2; exit 1
@@ -79,4 +79,4 @@ fi
 if [ "${FORMAL_GATE_TESTS:-1}" != 0 ]; then
   gate_tests/run.sh
 fi
-echo "formal: the proofs of A1, A2, A3, B, C and D are complete"
+echo "formal: the proofs of A1, A2, A3, B, C, D and F are complete"

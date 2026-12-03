@@ -125,12 +125,12 @@ theorem EvalR.lift {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
     EvalR (liftMem a2 m) r (.ok v o (liftMem a2 m1)) := by
   cases h with
   | expr he => exact EvalR.expr (Eval.lift he a2)
-  | new =>
+  | new hes =>
     show EvalR _ _ (.ok _ _
       ⟨union (upd (upd m.alloc m.nid true) (m.nid + 1) true) a2, m.nid + 2, m.nv, m.st, m.blk, m.gl,
         m.taken⟩)
     rw [union_alloc2]
-    exact EvalR.new
+    exact EvalR.new hes
   | slit hfr =>
     show EvalR _ _ (.ok _ _
       ⟨union (upd (upd m.alloc m.nid true) (m.nid + 1) true) a2, m.nid + 3, m.nv, m.st, _, m.gl,

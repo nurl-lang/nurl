@@ -1136,8 +1136,8 @@ inductive Rhs where
   -- slot to the type's empty value)
   | take (y : Var)             -- `y`'s `Vec` moves out, owned; `y` keeps a fresh empty `Vec` of
                                -- its element type, and stays live
-  | slit (n : Nat)            -- AGORA-980: a string literal of n bytes, handed out as a view of
-                               -- the program's static text (a block of kind `static`, kept while a
+  | slit (bs : List Nat)      -- AGORA-980, AGORA-1117: a string literal of bytes bs, handed out as a
+                               -- view of the program's static text (a block of kind `static`, kept while a
                                -- slot reaches it)
 deriving DecidableEq, Repr
 

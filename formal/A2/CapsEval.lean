@@ -179,9 +179,9 @@ theorem EvalR.capsInp {m m1 : Mem} {Γ : Ctx} {r : Rhs} {v : Val} {o : Bool} {w 
     fun a b => ValCapsInp.leaf a b
   cases he with
   | expr _ => exact ⟨ValCapsInp.int _ w, h⟩
-  | new =>
+  | new hes =>
     refine ⟨ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_), h.of_st rfl⟩
-    cases hc with | elem he => simp at he
+    cases hc with | elem he => obtain ⟨_, _, rfl⟩ := hes.elem he; exact ValCapsInp.int _ w
   | moveOwn hv => exact ⟨h.slot hv, h.set (fun _ e => by cases e)⟩
   | take hv =>
     refine ⟨h.slot hv, (h.of_st rfl).set (fun V e => ?_)⟩

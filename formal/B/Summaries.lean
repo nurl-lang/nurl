@@ -186,7 +186,7 @@ def vecNewPost (a : Operands) (m : A2.Mem) (s : (Nat → Option Nat) × Heap A2.
     (The runtime's `vec_new` allocates the 24-byte control block: that
     allocation, and its release, are not in the model.) -/
 theorem vec_new_refines : Refines vecNewForm vecNewPre vecNewOp vecNewPost := by
-  refine ⟨fun P a m s ⟨hx, hs⟩ => ⟨vecNew, _, rfl, .one (.letv hx .new), rfl, ?_, ?_⟩⟩
+  refine ⟨fun P a m s ⟨hx, hs⟩ => ⟨vecNew, _, rfl, .one (.letv hx (.new (Or.inl rfl))), rfl, ?_, ?_⟩⟩
   · refine hs.allocA (by omega) (fun i hi => ?_) (fun i hi => ?_)
     · simp only [A2.upd]
       rw [ite_eq_right (show ¬ i = m.nid + 1 by omega), ite_eq_right (show ¬ i = m.nid by omega)]
@@ -1732,7 +1732,7 @@ theorem string_from_refines :
           have := hs.1.below i hi; omega
   have h2 := h1.allocB (d := m.nid + 1) (h' := h'.mask s.2.2.1) (by simp [A2.upd])
     (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
-  refine ⟨(h', v'), _, he, .one (.letv hx .new), rfl, ⟨h2, fun b hb => ?_⟩, ⟨hr', ?_, ?_, by omega⟩,
+  refine ⟨(h', v'), _, he, .one (.letv hx (.new (Or.inl rfl))), rfl, ⟨h2, fun b hb => ?_⟩, ⟨hr', ?_, ?_, by omega⟩,
     hlsb, (by rw [hssb]; exact hsz), (fun i hi => by rw [hcsb]; exact hsc i hi), hnz,
     (by rw [hcsb]; exact hnul)⟩
   · show b < h'.nid

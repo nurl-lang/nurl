@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://nurl-lang.org/schemas/nurl-cert/2/manifest.json",
-  "title": "nurl-cert/2 manifest",
+  "$id": "https://nurl-lang.org/schemas/nurl-cert/3/manifest.json",
+  "title": "nurl-cert/3 manifest",
   "description": "manifest.json of a NURL certificate bundle (docs/dev/CERTIFICATE.md, AGORA-1019, AGORA-1033).",
   "type": "object",
   "required": [
@@ -181,7 +181,7 @@
   },
   "properties": {
     "schema": {
-      "const": "nurl-cert/2"
+      "const": "nurl-cert/3"
     },
     "tool": {
       "type": "object",
@@ -240,11 +240,11 @@
       "items": {
         "$ref": "#/$defs/claim"
       },
-      "description": "M.safe, M.leak, M.unsafe, then N.cap; a threaded program: M.safe, M.leak, M.race, M.unsafe, then N.cap",
+      "description": "M.safe, M.leak, M.unsafe, N.cap, then F.model; a threaded program: M.safe, M.leak, M.race, M.unsafe, N.cap, then F.model",
       "oneOf": [
         {
-          "minItems": 4,
-          "maxItems": 4,
+          "minItems": 5,
+          "maxItems": 5,
           "prefixItems": [
             {
               "required": [
@@ -327,12 +327,22 @@
                   "const": "Cert.n_cap"
                 }
               }
+            },
+            {
+              "properties": {
+                "id": {
+                  "const": "F.model"
+                },
+                "lean": {
+                  "const": "Prog.model_main_eq"
+                }
+              }
             }
           ]
         },
         {
-          "minItems": 5,
-          "maxItems": 5,
+          "minItems": 6,
+          "maxItems": 6,
           "prefixItems": [
             {
               "required": [
@@ -427,6 +437,16 @@
                 },
                 "lean": {
                   "const": "Cert.n_cap"
+                }
+              }
+            },
+            {
+              "properties": {
+                "id": {
+                  "const": "F.model"
+                },
+                "lean": {
+                  "const": "Prog.model_main_eq"
                 }
               }
             }
@@ -548,6 +568,14 @@
         "caps_tsv": {
           "$ref": "#/$defs/sha256",
           "description": "caps.tsv, the capability table the classes are read with (N.cap proved)"
+        },
+        "model_core": {
+          "$ref": "#/$defs/sha256",
+          "description": "Model.core, the value-carrying core IR Model.lean is made from (F.model proved; AGORA-1022)"
+        },
+        "model_lean": {
+          "$ref": "#/$defs/sha256",
+          "description": "Model.lean: the program's functional model and its theorems pv_cert, vp_erase and Prog.model_main_eq (F.model proved; AGORA-1022)"
         }
       }
     },
@@ -695,5 +723,63 @@
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "description": "Model.core and Model.lean are in the bundle, hashed, exactly when F.model is proved (AGORA-1022)",
+      "if": {
+        "required": [
+          "claims"
+        ],
+        "properties": {
+          "claims": {
+            "contains": {
+              "required": [
+                "id",
+                "status"
+              ],
+              "properties": {
+                "id": {
+                  "const": "F.model"
+                },
+                "status": {
+                  "const": "proved"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "hashes": {
+            "required": [
+              "model_core",
+              "model_lean"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "hashes": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "model_core"
+                  ]
+                },
+                {
+                  "required": [
+                    "model_lean"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
 }

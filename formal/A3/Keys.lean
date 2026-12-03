@@ -228,8 +228,9 @@ theorem EvalR.keys {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
   have hn : m.nid ≤ m'.nid := (EvalR.grows h).nid
   cases h with
   | expr _ => exact ⟨hk, .int⟩
-  | new =>
-    exact ⟨hk.of_eq rfl rfl rfl (by show m.nid ≤ m.nid + 2; omega), .node fun _ h => by cases h⟩
+  | new hes =>
+    exact ⟨hk.of_eq rfl rfl rfl (by show m.nid ≤ m.nid + 2; omega),
+      .node fun _ h => by obtain ⟨_, _, rfl⟩ := hes.elem h; exact .int⟩
   | moveOwn hy => exact ⟨hk.set _ (fun _ h => by cases h), hk.st _ _ _ hy⟩
   | take hy =>
     exact ⟨(hk.withAN _ (n := m.nid + 2) (by omega)).set _ (fun _ h => by cases h; exact .node fun _ h => by cases h),
@@ -242,7 +243,7 @@ theorem EvalR.keys {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
   | slit _ =>
     -- AGORA-980: a static literal's block holds integers only
     refine ⟨(hk.updBlk _ (fun w hw => by
-      cases hw; exact .node fun e he => by rw [List.eq_of_mem_replicate he]; exact .int)).of_eq rfl rfl rfl
+      cases hw; exact .node fun e he => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp he; exact .int)).of_eq rfl rfl rfl
       (by show m.nid ≤ m.nid + 3; omega), .view⟩
   | sat h _ _ _ _ hd => exact ⟨hk, ((hk.dataAt hd).node_elem (List.getElem_mem h)).lendOf⟩
   | pop hy _ _ =>

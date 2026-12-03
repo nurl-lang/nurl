@@ -621,3 +621,16 @@ $ `words.nu`
     }
     ^ F
 }
+
+// F.model (AGORA-1022): its sentences, proved or open, and its premises.
+@ cert_model_en b proved → s {
+    ? proved { ^ `Run from main, it computes and prints what its functional model (Model.lean, Model.main) says: the same result, or the same panic.` } {}
+    ^ `What it computes is not claimed: it has no functional model here.`
+}
+
+@ cert_model_fi b proved → s {
+    ? proved { ^ `Mainista ajettuna se laskee ja tulostaa sen, minkä sen funktionaalinen malli (Model.lean, Model.main) sanoo: saman tuloksen tai saman paniikin.` } {}
+    ^ `Sitä, mitä se laskee, ei väitetä: sillä ei ole tässä funktionaalista mallia.`
+}
+
+@ cert_model_premises → s { ^ `lean-kernel functional-model` }

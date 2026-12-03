@@ -110,13 +110,14 @@ theorem stepC_low {P : Prog} {S : List Var} :
     cases h with
     | reap _ hb _ => exact absurd ⟨_, _, _, _, _, hb⟩ hno
     | letv hnone hev =>
-      cases hev
-      obtain ⟨fr', live', hst, hr'⟩ := tie_letv_new hr hx hnone t
-      refine ⟨.scope x body, rfl, fun y hy => hS y (by simpa [SC.vars] using hy),
-        [.new x], fr', live', _, ?_, by rw [runOpsC_one]; exact hst, hr'⟩
-      intro p2 h2
-      cases h2 with
-      | scope hb => exact .letNew hb
+      cases hev with
+      | new hes =>
+        obtain ⟨fr', live', hst, hr'⟩ := tie_letv_new hr hx hnone t hes
+        refine ⟨.scope x body, rfl, fun y hy => hS y (by simpa [SC.vars] using hy),
+          [.new x], fr', live', _, ?_, by rw [runOpsC_one]; exact hst, hr'⟩
+        intro p2 h2
+        cases h2 with
+        | scope hb => exact .letNew hb
   | .letExpr x e body, m, m', s', fr, live, ownMap, h, hS, hno, hr => by
     have hx : x ∈ S := hS x (by simp [SC.vars])
     cases h with
@@ -390,7 +391,7 @@ theorem control_witness (P : Prog) (t : Ty) :
       rw [sweepD_of_noBlk hnb2]; exact hnb2.noOrphan
     rwa [sweepD_of_noBlk hnb2] at this
   have h1 : Steps P m0 (Stmt.letv 0 (.new t) .skip) (.ok m2 .skip) := by
-    refine .step (.letv rfl .new) (.done ?_) ?_
+    refine .step (.letv rfl (.new (es := []) (Or.inl rfl))) (.done ?_) ?_
     · rw [sweepD_of_noBlk hnb1]; exact hnb1.noOrphan
     · rw [sweepD_of_noBlk hnb1]; exact h2
   have hrun : Steps P m0 (SC.ite (.lit 1) (.letNew 0 t .skip) .skip).stmt (.ok m2 .skip) := by

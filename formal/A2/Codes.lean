@@ -149,7 +149,7 @@ theorem blkCodes_dead {P : Prog} {t : Ty} {p : Option Val} (hp : ∀ v, p = some
     PkgOK P (Blk.tree ⟨t, .dead, p⟩) ∧ PkgOK P (Blk.rd ⟨t, .dead, p⟩) := by
   refine ⟨?_, pkgOK_int P 0⟩
   cases p with
-  | none => exact pkgOK_int P 0
+  | none => exact pkgOK_int P _
   | some v => exact hp v rfl
 
 /-- ... a lock block's: it owns its payload, and its holders read nothing. -/
@@ -157,7 +157,7 @@ theorem blkCodes_lock {P : Prog} {t : Ty} {p : Option Val} (hp : ∀ v, p = some
     PkgOK P (Blk.tree ⟨t, .lock, p⟩) ∧ PkgOK P (Blk.rd ⟨t, .lock, p⟩) := by
   refine ⟨?_, pkgOK_int P 0⟩
   cases p with
-  | none => exact pkgOK_int P 0
+  | none => exact pkgOK_int P _
   | some v => exact hp v rfl
 
 /-- ... an `arc` block's: it owns its payload, which its holders read. -/
@@ -243,9 +243,9 @@ theorem EvalR.codes {P : Prog} {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he :
     PkgOK P v ∧ MemCodes P m1 := by
   cases he with
   | expr _ => exact ⟨pkgOK_int P _, h⟩
-  | new =>
+  | new hes =>
     refine ⟨pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_), h.of_st rfl⟩
-    cases hc with | elem he => simp at he
+    cases hc with | elem he => obtain ⟨_, _, rfl⟩ := hes.elem he; exact pkgOK_int P _
   | moveOwn hv => exact ⟨h.slot hv, h.set (fun _ e => by cases e)⟩
   | take hv =>
     refine ⟨h.slot hv, (h.of_st rfl).set (fun V e => ?_)⟩
@@ -257,11 +257,11 @@ theorem EvalR.codes {P : Prog} {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he :
   | borrowBor hv => exact ⟨h.slot hv, h⟩
   | «at» hn hv _ => exact ⟨pkgOK_lend (pkgOK_elem (h.vecOf hB hv) (List.getElem_mem hn)), h⟩
   | view _ => exact ⟨pkgOK_view P _ _ _, h⟩
-  | @slit n _ =>
+  | @slit bs _ =>
     -- AGORA-980: a static literal's block owns, and its holders read, a node of integers
-    have hn : PkgOK P (.node .int m.nid (m.nid + 1) (List.replicate n (.int 0))) := by
+    have hn : PkgOK P (.node .int m.nid (m.nid + 1) (bs.map .int)) := by
       refine pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
-      cases hc with | elem he => rw [List.eq_of_mem_replicate he]; exact pkgOK_int P 0
+      cases hc with | elem he => obtain ⟨_, _, rfl⟩ := List.mem_map.mp he; exact pkgOK_int P _
     exact ⟨pkgOK_view P _ _ _, h.withBlk rfl (h.blk.upd ⟨hn, hn⟩)⟩
   | sat hn _ _ _ _ hda => exact ⟨pkgOK_lend (pkgOK_elem (h.dataAt hB hda) (List.getElem_mem hn)), h⟩
   | pop hv _ _ =>
@@ -302,7 +302,7 @@ theorem EvalR.codes {P : Prog} {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he :
     refine ⟨(h.slot hv).child Child.inr, h.set (fun V e => ?_)⟩
     cases e
     refine pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
-    cases hc with | inl => exact pkgOK_int P 0
+    cases hc with | inl => exact pkgOK_int P _
   | pack h1 =>
     obtain ⟨hv, hm1⟩ := h1.codes h
     refine ⟨pkgOK_of_children (fun fs te ms e cs he => ?_) (fun e hc => ?_), hm1⟩

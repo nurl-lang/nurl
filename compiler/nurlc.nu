@@ -220,6 +220,11 @@ $ `stdlib/core/slice.nu`
 // `--engine` (in shadow); with the flag off every hook is one test of
 // g_core_on.
 : ~ i g_core_on 0  // 1: the walk builds the core IR (--emit-core)
+: ~ i g_core_opix 0  // the printer: operands printed of the statement being printed (values)
+: ~ i g_core_pann 0  // the printer: the values of its `c` operands (`@<i>=…`), interned (0: none)
+: ~ i g_core_vstr 0  // the last string literal compiled, interned (gen_str_lit; read under g_core_vals)
+: ~ i g_core_cast_sty 0  // the type the last cast converted from, interned (gen_cast; read under g_core_vals)
+: ~ i g_core_vals 0  // 1: the IR carries values: constants, operators, scalar results bound (--emit-core=values, AGORA-1021)
 : ~ i g_prim_print 0  // 1 while core_print_prims prints the declared summaries (eng_prim)
 : ~ i g_core_live 0  // 1 while a function's IR is being built
 // The builder's tables, words each: one `( Vec i )` per CT_* number
@@ -877,6 +882,7 @@ $ `stdlib/core/slice.nu`
 : i CO_LINE 17  // line
 : i CO_NOP 18
 : i CO_DEFER 19  // … CO_END
+: i CO_VAL 20  // interned text: the values of the statement before it (`--emit-core=values`, AGORA-1021)
 // Rvalue words.
 : i RV_NONE 0
 : i RV_USE 1  // operand
@@ -5772,6 +5778,7 @@ unsafe @ nurl_cg_lbl i h s hint → s {
 
 @ gen_str_lit i lex i cg → s {
     : s sval ( nurl_lex_val lex )
+    ? != 0 g_core_vals { = g_core_vstr ( __core_in sval ) } {}
     ( nurl_lex_advance lex )
     : i totlen + ( nurl_str_len sval ) 1
     : s enc ( encode_str sval 0 ( nurl_str_len sval ) )
@@ -11769,7 +11776,7 @@ unsafe @ __core_str i id → s {
 // number, not the copy's address: the engine keeps the module's IR to the
 // end, and every word of it fits 32 bits so (AGORA-877).
 @ __core_in s x → i {
-    : i a # i ( nurl_intern_n x ( nurl_str_len x ) )
+    : i a # i ( nurl_intern_n x ( nurl_str_len x ) -1 )
     ? < g_cs_tab 0 { = g_cs_tab ( wv_new ) = g_cs_ix ( im_new ) } {}
     : i have ( im_get g_cs_ix a 0 )
     ? != have 0 { ^ have } {}
@@ -11896,13 +11903,18 @@ inline @ core_pop → i {
 // with nothing to track when its type says so (a literal, a number); one
 // that left several consumed them without saying how — a computation of
 // numbers reads them (`scalar`), anything else is `opaque`.
-@ core_expr_exit i h0 i tt i acks0 → v {
+@ core_expr_exit i h0 i tt i acks0 s v → v {
     : i n - g_core_os_n h0
     // (A closure literal, a try and a slice literal are lowered by their
     // own hooks or not at all: one operand left is not their value.)
     : b own_hook | == tt TT_BACKSLASH == tt TT_LBRACK
     // (A cast that makes an address or an aggregate is raw memory.)
     ? == tt TT_HASH { ? ! ( core_ty_scalar ( nurl_get_last_type ) ) { = g_core_fflags | g_core_fflags 2 } {} } {}
+    // (values: a computation of one number - a cast, `!`, `~` - leaves the
+    // one operand it read; it is bound, its operator said)
+    ? & & != 0 g_core_vals == n 1 | | == tt TT_HASH == tt TT_BANG == tt TT_TILDE {
+        ? ( __core_val_unary h0 tt ) { ^ } {}
+    } {}
     ? & == n 1 | ! own_hook != acks0 g_core_acks {
         ? | | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_BACKSLASH == tt TT_LBRACE { ( __core_join_fix ) } {}
         ^
@@ -11911,7 +11923,23 @@ inline @ core_pop → i {
     : b sc & ! own_hook | ( core_ty_scalar ty ) == tt TT_STR
     ? <= n 0 {
         = g_core_os_n h0
-        ? sc { ( core_push 0 ) ^ } {}
+        ? sc {
+            // (values: a constant is a computation of no operands, bound,
+            // its value said - AGORA-1021)
+            // (a string literal stays `c`, as in the plain IR - the
+            // ownership translation reads a literal argument so - and its
+            // bytes go with the operand: `@<i>=x<hex>` on its line)
+            ? & != 0 g_core_vals == tt TT_STR {
+                ( core_push ( __core_kop ( __core_in ( nurl_str_cat `x` ( __core_hex ( __core_str g_core_vstr ) ) ) ) ) )
+                ^
+            } {}
+            ? != 0 g_core_vals {
+                : s kv ( __core_val_const v )
+                ? > ( nurl_str_len kv ) 0 { ( __core_val_bind ty g_core_os_n ( nurl_str_cat4 `const ` ty ` ` kv ) ) ^ } {}
+            } {}
+            ( core_push 0 )
+            ^
+        } {}
     } {}
     ? sc {
         // (…where the engine reads raw bodies, an address moved by a
@@ -11942,6 +11970,11 @@ inline @ core_pop → i {
             ( core_push ( core_op_var at ) )
             ^
         } {}
+        // (values: the computation is bound, its operator said)
+        ? & != 0 g_core_vals != 0 ( nurl_str_len ( __core_val_op tt ) ) {
+            ( __core_val_bind ty h0 ( nurl_str_cat3 ( __core_val_op tt ) ` ` ty ) )
+            ^
+        } {}
         ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( __core_w_ops h0 )
         ( core_push 0 )
         ^
@@ -11950,6 +11983,124 @@ inline @ core_pop → i {
     ( core_w CO_LET ) ( core_w t ) ( core_w RV_OPAQUE ) ( core_w tt ) ( __core_w_ops h0 )
     ( core_push ( core_op_var t ) )
     ( __core_gap ( nurl_str_cat `expr ` ( nurl_str_int tt ) ) )
+}
+
+// ── Values (`--emit-core=values`, AGORA-1021) ──────────────────────────
+// A computation of numbers is bound to a temporary of its type, `let t
+// scalar n ops`, and the line goes on ` :: <op> <type>`: the operator
+// (__core_val_op) and the result's type; the operands' types are their
+// variables'. A constant is `let t scalar 0 :: const <type> <value>`. The
+// words before `::` are the IR the ownership readers read: they skip what
+// follows. docs/dev/CORE_IR.md §9.
+
+// The operator a computation's first token names, or `` for one that is
+// not a value-level operator the table has (the value is then not said).
+@ __core_val_op i tt → s {
+    ? == tt TT_PLUS { ^ `add` } {}
+    ? == tt TT_MINUS { ^ `sub` } {}
+    ? == tt TT_STAR { ^ `mul` } {}
+    ? == tt TT_SLASH { ^ `div` } {}
+    ? == tt TT_PERCENT { ^ `rem` } {}
+    ? == tt TT_SHL { ^ `shl` } {}
+    ? == tt TT_SHR { ^ `shr` } {}
+    ? | == tt TT_AMP == tt TT_ANDAND { ^ `and` } {}
+    ? | == tt TT_PIPE == tt TT_OROR { ^ `or` } {}
+    ? == tt TT_CARETCARET { ^ `xor` } {}
+    ? == tt TT_EQEQ { ^ `eq` } {}
+    ? == tt TT_NE { ^ `ne` } {}
+    ? == tt TT_LT { ^ `lt` } {}
+    ? == tt TT_LE { ^ `le` } {}
+    ? == tt TT_GT { ^ `gt` } {}
+    ? == tt TT_GE { ^ `ge` } {}
+    ? == tt TT_BANG { ^ `not` } {}
+    ? == tt TT_TILDE { ^ `bnot` } {}
+    ? == tt TT_HASH { ^ `conv` } {}
+    ^ ``
+}
+
+// The value an expression's LLVM operand is, when it is an integer
+// constant (a literal, or one codegen folded): its decimal text; `` else.
+@ __core_val_const s v → s {
+    : i n ( nurl_str_len v )
+    ? == n 0 { ^ `` } {}
+    ? ( seq v `true` ) { ^ `1` } {}
+    ? ( seq v `false` ) { ^ `0` } {}
+    : ~ i k 0
+    ? == ( nurl_str_get v 0 ) 45 { = k 1 } {}
+    ? >= k n { ^ `` } {}
+    ~ < k n {
+        : i c ( nurl_str_get v k )
+        ? | < c 48 > c 57 { ^ `` } {}
+        = k + k 1
+    }
+    ^ v
+}
+
+// A `c` operand that carries a value (`--emit-core=values`): the interned
+// text of its value, at or below KOP_BASE, so every reader of operands
+// takes it for `c` (an operand below 2 is a value with nothing to track).
+// It lies below every literal index (CORE_OP_K0 - n, n < CORE_K_MAX), and a
+// reader asks __core_is_kop before it asks for one.
+: i KOP_BASE -8388608
+
+@ __core_kop i id → i { ^ - KOP_BASE id }
+
+@ __core_is_kop i op → b { ^ <= op KOP_BASE }
+
+// A text's bytes as hexadecimal digits, two a byte (a literal's contents
+// on one word of the IR).
+@ __core_hex s x → s {
+    : ( Slice u ) xv ( slice_of_str x )
+    ^ ( __core_hex_r xv 0 ( slice_len [u] xv ) )
+}
+
+// The bytes [a, b) of `xv` in hexadecimal: the two halves' digits joined,
+// so each byte is copied once a level, O(n log n), not once a byte (a
+// digit pair appended to the whole text so far was quadratic).
+@ __core_hex_r ( Slice u ) xv i a i b → s {
+    ? <= b a { ^ `` } {}
+    ? == b + a 1 {
+        : i c & ( slice_byte xv a ) 255
+        ^ ( nurl_str_cat ( __core_hexd >> c 4 ) ( __core_hexd & c 15 ) )
+    } {}
+    : i m + a / - b a 2
+    ^ ( nurl_str_cat ( __core_hex_r xv a m ) ( __core_hex_r xv m b ) )
+}
+
+@ __core_hexd i d → s {
+    ? < d 10 { ^ ( nurl_str_int d ) } {}
+    ? == d 10 { ^ `a` } {}
+    ? == d 11 { ^ `b` } {}
+    ? == d 12 { ^ `c` } {}
+    ? == d 13 { ^ `d` } {}
+    ? == d 14 { ^ `e` } {}
+    ^ `f`
+}
+
+// The one operand above `h0` was read by the computation `tt` (a cast,
+// `!`, `~`) of a number: bound when the operand is a number and the
+// result is one. The operand may be any form - a whole variable, a field
+// or element read, a value - so the result is never the operand itself.
+// `!` and `~` keep their operand's type; a cast's source type is the one
+// gen_cast recorded (g_core_cast_sty). A cast of anything but a number
+// (an address, an aggregate) is not bound: the operand stays the result,
+// as in the plain IR, and nothing says its value.
+@ __core_val_unary i h0 i tt → b {
+    : s ty ( nurl_get_last_type )
+    ? | ! ( core_ty_scalar ty ) | ( seq ty `void` ) == 0 ( nurl_str_len ty ) { ^ F } {}
+    : s oty ? == tt TT_HASH ( __core_str g_core_cast_sty ) ty
+    ? | ! ( core_ty_scalar oty ) | ( seq oty `void` ) == 0 ( nurl_str_len oty ) { ^ F } {}
+    ( __core_val_bind ty h0 ( nurl_str_cat3 ( __core_val_op tt ) ` ` ty ) )
+    ^ T
+}
+
+// The operands above `h0` are a computation of type `ty` whose values
+// `what` says: it is bound to a new temporary, which is its operand.
+@ __core_val_bind s ty i h0 s what → v {
+    : i t ( core_temp ty )
+    ( core_w CO_LET ) ( core_w t ) ( core_w RV_SCALAR ) ( __core_w_ops h0 )
+    ( core_w CO_VAL ) ( core_w ( __core_in what ) )
+    ( core_push ( core_op_var t ) )
 }
 
 // A statement begins on `line`.
@@ -12155,15 +12306,20 @@ inline @ core_pop → i {
     // raw memory may be an address into what it was read from: a temporary
     // of a pointer type - AGORA-877)
     : b peek & & & != 0 g_eng_rawwalk ! ind != 0 g_core_callee ( seq ( __core_str g_core_callee ) `nurl_peek` )
+    // (values: a call's number is bound too, so what it is can be named;
+    // a foreign function's call says its C symbol, ` :: ffi <symbol>`)
+    : b vbind & != 0 g_core_vals ! ( seq ret_ty `void` )
+    : b vffi & & & != 0 g_core_vals ! ind != 0 g_core_callee & != 0 g_root_syms != 0 ( nurl_sym_len2 g_root_syms ( __core_str g_core_callee ) `__ffi` )
     // (the index of an element read, a literal number: the element it reads,
     // `c<n>` - AGORA-1120)
     ? & & & & ! ind != 0 g_core_callee == - g_core_os_n h0 2 == g_core_lit_slot + h0 1 == 0 ( __ct_get CT_OS + h0 1 ) {
         ? ( __core_idx_callee ( __core_str g_core_callee ) ) { ( __ct_set CT_OS + h0 1 - CORE_OP_K0 g_core_lit_val ) } {}
     } {}
-    ? & ! peek ( core_ty_scalar ret_ty ) {
+    ? & & ! peek ! vbind ( core_ty_scalar ret_ty ) {
         ( core_w CO_EVAL )
         ? ind { ( core_w RV_CALLIND ) } { ( core_w RV_CALL ) ( core_w g_core_callee ) }
         ( __core_w_ops h0 )
+        ? vffi { ( core_w CO_VAL ) ( core_w ( __core_in ( nurl_str_cat `ffi ` ( __core_str g_core_callee ) ) ) ) } {}
         ( core_push 0 )
         ^
     } {}
@@ -12175,6 +12331,7 @@ inline @ core_pop → i {
     ( core_w CO_LET ) ( core_w t )
     ? ind { ( core_w RV_CALLIND ) } { ( core_w RV_CALL ) ( core_w g_core_callee ) }
     ( __core_w_ops h0 )
+    ? vffi { ( core_w CO_VAL ) ( core_w ( __core_in ( nurl_str_cat `ffi ` ( __core_str g_core_callee ) ) ) ) } {}
     ( core_push ( core_op_var t ) )
 }
 
@@ -12199,6 +12356,22 @@ inline @ core_pop → i {
     ~ < k tail { ( __ct_set CT_CODE + cp k ( vec_at [i] tp k ) ) = k + k 1 }
 }
 
+// Where the code from word `cp` on ends, past the constants bound there
+// (`--emit-core=values`): a constant is a statement that runs nothing, so
+// an argument that is one leaves the arguments before it read where the
+// call reads them, as in the IR without values. (`let t scalar 0 :: …`
+// is six words: CO_LET t RV_SCALAR 0 CO_VAL text.)
+@ __core_ran_from i cp → i {
+    ? == 0 g_core_vals { ^ g_core_code_n } {}
+    : ~ i at cp
+    ~ & & & & < + at 5 g_core_code_n == ( __ct_get CT_CODE at ) CO_LET == ( __ct_get CT_CODE + at 2 ) RV_SCALAR
+    == ( __ct_get CT_CODE + at 3 ) 0 == ( __ct_get CT_CODE + at 4 ) CO_VAL {
+        = at + at 6
+    }
+    ? == at g_core_code_n { ^ cp } {}
+    ^ g_core_code_n
+}
+
 // An argument of the call being compiled has been read; its code began
 // at word `cp`. Codegen loads an argument passed by value where it reads
 // it, and the call takes it only after the arguments that follow have
@@ -12217,7 +12390,7 @@ inline @ core_pop → i {
 //   0  neither: passed by address (`inout`), or an owner the call is lent
 //      when it runs.
 @ core_arg_read i cp i how s ty → v {
-    ? & > g_core_code_n cp > g_core_pend_n g_core_pend_base {
+    ? & > ( __core_ran_from cp ) cp > g_core_pend_n g_core_pend_base {
         : i w0 g_core_code_n
         : ~ i k g_core_pend_base
         ~ < k g_core_pend_n {
@@ -15052,6 +15225,8 @@ unsafe @ eng_byte s w i k → i {
 @ eng_op i irop → i {
     ? == irop 0 { ^ OP_CONST } {}
     ? == irop CORE_OP_TRUE { ^ OP_CONST } {}
+    // (a value, `--emit-core=values`: what it was before values had a range)
+    ? ( __core_is_kop irop ) { ^ OP_NONE } {}
     // (a literal index: a number to every rule but the element reads')
     ? <= irop CORE_OP_K0 { ^ + OP_K0 - irop CORE_OP_K0 } {}
     ? < irop 0 { ^ OP_NONE } {}
@@ -28342,7 +28517,7 @@ unsafe @ eng_print_types → v {
 // statement releases its own.
 @ core_arm_end i j i t0 b carry → v {
     : i op ( core_pop )
-    ? != op 0 { ( core_w CO_ASSIGN ) ( core_w ( core_op_var j ) ) ( core_w RV_USE ) ( core_w op ) } {}
+    ? & != op 0 ! ( __core_is_kop op ) { ( core_w CO_ASSIGN ) ( core_w ( core_op_var j ) ) ( core_w RV_USE ) ( core_w op ) } {}
     ? carry {
         : ~ i k t0
         ~ < k g_core_tmp_n {
@@ -28382,7 +28557,8 @@ unsafe @ eng_print_types → v {
     : s ty ( nurl_get_last_type )
     ( __ct_set CT_VARS + * vid CORE_VW 1 ( __core_in ? == 0 ( nurl_str_len ty ) `void` ty ) )
     ( core_note_ty ty )
-    ? ( core_ty_scalar ty ) { ( __ct_set CT_OS - g_core_os_n 1 0 ) } {}
+    // (values: a join of numbers is its temporary, which its arms assign)
+    ? & ( core_ty_scalar ty ) == 0 g_core_vals { ( __ct_set CT_OS - g_core_os_n 1 0 ) } {}
 }
 
 // A value block `{ … tail }` begins: its value is a temporary of the
@@ -28467,20 +28643,68 @@ unsafe @ eng_print_types → v {
 // Returns where the temporaries `b` makes begin.
 @ core_sc_begin b is_or → i {
     : i op ( core_pop )
+    // (values: the flag the operator gives is a temporary of its own,
+    // which the arm that decides it is given - `a` for `|`'s then, `b` in
+    // the arm `b` runs in, and `&`'s else; it is the operator's value,
+    // left under `b` on the stack)
+    ? != 0 g_core_vals {
+        : i t ( core_temp `i1` )
+        ( core_w CO_LET ) ( core_w t ) ( core_w RV_NONE )
+        ( core_push ( core_op_var t ) )
+        ( core_w CO_IF ) ( core_w op )
+        ? is_or {
+            ( core_scope_begin )
+            ( __core_sc_const t 1 )
+            ( core_scope_end )
+            ( core_w CO_ELSE )
+        } {}
+        ( core_scope_begin )
+        ^ g_core_tmp_n
+    } {}
     ( core_w CO_IF ) ( core_w op )
     ? is_or { ( core_w CO_ELSE ) } {}
     ( core_scope_begin )
     ^ g_core_tmp_n
 }
 
+// (values) The flag temporary `t` is given the constant `v`.
+@ __core_sc_const i t i v → v {
+    : i t1 g_core_tmp_n
+    ( __core_val_bind `i1` g_core_os_n ( nurl_str_cat `const i1 ` ( nurl_str_int v ) ) )
+    : i k ( core_pop )
+    ( core_w CO_ASSIGN ) ( core_w ( core_op_var t ) ) ( core_w RV_USE ) ( core_w k )
+    ( core_discard g_core_os_n t1 )
+}
+
 // …and after `b` (on top): it is read, and what it made is released.
-@ core_sc_end i t0 → v {
+@ core_sc_end i t0 b is_or → v {
     : i h0 - g_core_os_n 1
+    ? != 0 g_core_vals {
+        : i bop ( core_pop )
+        : i t ( __ct_get CT_OS - g_core_os_n 1 )
+        ( core_w CO_ASSIGN ) ( core_w t ) ( core_w RV_USE ) ( core_w bop )
+        ( core_discard g_core_os_n t0 )
+        ( core_scope_end )
+        ? ! is_or {
+            ( core_w CO_ELSE )
+            ( core_scope_begin )
+            ( __core_sc_const ( __core_op_vid t ) 0 )
+            ( core_scope_end )
+        } {}
+        ( core_w CO_END )
+        ^
+    } {}
     ? >= h0 0 { ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( __core_w_ops h0 ) } {}
     ( core_discard g_core_os_n t0 )
     ( core_scope_end )
     ( core_w CO_END )
     ( core_push 0 )
+}
+
+// The variable a whole-variable operand names.
+@ __core_op_vid i op → i {
+    ? < op 2 { ^ -1 } {}
+    ^ ( __ct_get CT_PL * - op 2 3 )
 }
 
 // `~ cond { body }` before its condition; returns where the LOOP word is,
@@ -28896,11 +29120,26 @@ unsafe @ __core_o s x → v {
     ( __core_o ( nurl_str_int x ) )
 }
 
+// An operand of the statement being printed, counted; a `c` that carries
+// a value has it noted for the line's end (`@<i>=<value>`).
+@ __core_o_opv i op → v {
+    ? ( __core_is_kop op ) {
+        ( __core_o `c` )
+        : s prev ( __core_str g_core_pann )
+        = g_core_pann ( __core_in ( nurl_str_cat4 prev ? == 0 ( nurl_str_len prev ) `@` ` @` ( nurl_str_int g_core_opix ) ( nurl_str_cat `=` ( __core_str - KOP_BASE op ) ) ) )
+        = g_core_opix + g_core_opix 1
+        ^
+    } {}
+    ( __core_o_op op )
+    = g_core_opix + g_core_opix 1
+}
+
 // An operand: `c` nothing to track, `c<n>` the literal number n an element
 // read's index argument is, `?` not named, else a place — `v3`, `g:name`,
 // with `/field`, `/*`, `/#Variant.i` steps.
 @ __core_o_op i op → v {
     ? == op CORE_OP_TRUE { ( __core_o `T` ) ^ } {}
+    ? ( __core_is_kop op ) { ( __core_o `c` ) ^ } {}
     ? <= op CORE_OP_K0 { ( __core_o `c` ) ( __core_oi - CORE_OP_K0 op ) ^ } {}
     ? == op 0 { ( __core_o `c` ) ^ } {}
     ? == op 1 { ( __core_o `?` ) ^ } {}
@@ -28925,7 +29164,7 @@ unsafe @ __core_o s x → v {
     ( __core_oi n )
     : ~ i k 0
     ~ < k n {
-        ( __core_o ` ` ) ( __core_o_op ( __ct_get CT_CODE + + at 1 k ) )
+        ( __core_o ` ` ) ( __core_o_opv ( __ct_get CT_CODE + + at 1 k ) )
         = k + k 1
     }
     ^ + + at 1 n
@@ -28935,7 +29174,7 @@ unsafe @ __core_o s x → v {
 @ __core_o_rv i at → i {
     : i k ( __ct_get CT_CODE at )
     ? == k RV_NONE { ( __core_o `none` ) ^ + at 1 } {}
-    ? == k RV_USE { ( __core_o `use ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == k RV_USE { ( __core_o `use ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
     ? == k RV_CALL {
         ( __core_o `call ` )
         ? == 0 ( __ct_get CT_CODE + at 1 ) { ( __core_o `?` ) } { ( __core_o ( __core_str ( __ct_get CT_CODE + at 1 ) ) ) }
@@ -28952,7 +29191,7 @@ unsafe @ __core_o s x → v {
     } {}
     ? == k RV_SCALAR { ( __core_o `scalar ` ) ^ ( __core_o_ops + at 1 ) } {}
     ? == k RV_PAYLOAD {
-        ( __core_o `payload ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` )
+        ( __core_o `payload ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` )
         ( __core_o ( __core_str ( __ct_get CT_CODE + at 2 ) ) ) ( __core_o ` ` ) ( __core_oi ( __ct_get CT_CODE + at 3 ) )
         ^ + at 4
     } {}
@@ -28969,23 +29208,24 @@ unsafe @ __core_o s x → v {
 @ __core_o_stmt i at → i {
     : i op ( __ct_get CT_CODE at )
     ? == op CO_LET { ( __core_o `let ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ^ ( __core_o_rv + at 2 ) } {}
-    ? == op CO_ASSIGN { ( __core_o `assign ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ^ ( __core_o_rv + at 2 ) } {}
+    ? == op CO_ASSIGN { ( __core_o `assign ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ^ ( __core_o_rv + at 2 ) } {}
     ? == op CO_EVAL { ( __core_o `eval ` ) ^ ( __core_o_rv + at 1 ) } {}
-    ? == op CO_IF { ( __core_o `if ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == op CO_IF { ( __core_o `if ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
     ? == op CO_ELSE { ( __core_o `else` ) ^ + at 1 } {}
     ? == op CO_END { ( __core_o `end` ) ^ + at 1 } {}
-    ? == op CO_MATCH { ( __core_o `match ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == op CO_MATCH { ( __core_o `match ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
     ? == op CO_ARM { ( __core_o `arm ` ) ( __core_o ( __core_str ( __ct_get CT_CODE + at 1 ) ) ) ^ + at 2 } {}
     ? == op CO_LOOP { ( __core_o `loop` ) ^ + at 1 } {}
-    ? == op CO_LOOPCOND { ( __core_o `loopcond ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
-    ? == op CO_FOREACH { ( __core_o `foreach ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ( __core_o_op ( __ct_get CT_CODE + at 2 ) ) ^ + at 3 } {}
+    ? == op CO_LOOPCOND { ( __core_o `loopcond ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == op CO_FOREACH { ( __core_o `foreach ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) ) ( __core_o ` ` ) ( __core_o_opv ( __ct_get CT_CODE + at 2 ) ) ^ + at 3 } {}
     ? == op CO_SCOPE { ( __core_o `scope` ) ^ + at 1 } {}
     ? == op CO_DROP { ( __core_o `drop ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
-    ? == op CO_RET { ( __core_o `ret ` ) ( __core_o_op ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
+    ? == op CO_RET { ( __core_o `ret ` ) ( __core_o_opv ( __ct_get CT_CODE + at 1 ) ) ^ + at 2 } {}
     ? == op CO_BREAK { ( __core_o `break` ) ^ + at 1 } {}
     ? == op CO_CONTINUE { ( __core_o `continue` ) ^ + at 1 } {}
     ? == op CO_NOP { ( __core_o `nop` ) ^ + at 1 } {}
     ? == op CO_DEFER { ( __core_o `defer` ) ^ + at 1 } {}
+    ? == op CO_VAL { ( __core_o ` :: ` ) ( __core_o ( __core_str ( __ct_get CT_CODE + at 1 ) ) ) ^ + at 2 } {}
     ( __core_o `line ` ) ( __core_oi ( __ct_get CT_CODE + at 1 ) )
     ^ + at 2
 }
@@ -29016,7 +29256,16 @@ unsafe @ __core_o s x → v {
     }
     : ~ i at 0
     ~ < at g_core_code_n {
+        = g_core_opix 0
+        = g_core_pann 0
         = at ( __core_o_stmt at )
+        // (a statement's values go on its own line: __core_val_bind; its
+        // `c` operands' values after them, __core_o_opv)
+        : ~ b vals F
+        ? & < at g_core_code_n == ( __ct_get CT_CODE at ) CO_VAL { = at ( __core_o_stmt at ) = vals T } {}
+        ? != 0 g_core_pann {
+            ( __core_o ? vals ` ` ` :: ` ) ( __core_o ( __core_str g_core_pann ) )
+        } {}
         ( __core_o `\n` )
     }
     ( __core_o `endfn\n` )
@@ -29255,7 +29504,7 @@ unsafe @ core_flush i syms → v {
     : i __ca0 g_core_acks
     : s v ( __gen_expr_level lex syms cg )
     ? != 0 g_core_live {
-        ( core_expr_exit __ch0 tt __ca0 )
+        ( core_expr_exit __ch0 tt __ca0 v )
         // (an integer literal's value, where it left its operand: an element
         // read at that index argument may say which element - AGORA-1120.
         // Any other expression ending at or below that slot forgets it.)
@@ -30375,7 +30624,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     = g_rp_sc + g_rp_sc 1
     : s rv ( gen_expr lex syms cg )
     = g_rp_sc - g_rp_sc 1
-    ? != 0 g_core_live { ( core_sc_end __sc_t ) } {}
+    ? != 0 g_core_live { ( core_sc_end __sc_t F ) } {}
     : s rt ( nurl_get_last_type )
     // Check type compatibility
     ? ! ( seq rt `i1` )
@@ -30414,7 +30663,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     = g_rp_sc + g_rp_sc 1
     : s rv ( gen_expr lex syms cg )
     = g_rp_sc - g_rp_sc 1
-    ? != 0 g_core_live { ( core_sc_end __sc_t ) } {}
+    ? != 0 g_core_live { ( core_sc_end __sc_t T ) } {}
     : s rt ( nurl_get_last_type )
     // Check type compatibility
     ? ! ( seq rt `i1` )
@@ -34831,7 +35080,7 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
 : ~ i g_in_tab 0  // one word a slot: the string's address (0 = empty)
 : ~ i g_in_cap 0
 : ~ i g_in_n 0
-: ~ i g_in_chunk 0  // the arena chunk being filled; its word 0 links the one before
+: ~ i g_in_chunk 0  // the arena chunk being filled; its word 0 links the one before, word 1 is its end
 : ~ i g_in_pos 0
 : ~ i g_in_end 0
 
@@ -34842,11 +35091,12 @@ unsafe @ __in_room i n → s {
     : i need + n 5
     = g_in_pos & + g_in_pos 3 -4
     ? > + g_in_pos need g_in_end {
-        : i sz ? > + need 8 1048576 + need 8 1048576
+        : i sz ? > + need 16 1048576 + need 16 1048576
         : s c # s ( nurl_alloc sz )
         ( nurl_poke c 0 g_in_chunk )
+        ( nurl_poke c 1 + # i c sz )
         = g_in_chunk # i c
-        = g_in_pos + # i c 8
+        = g_in_pos + # i c 16
         = g_in_end + # i c sz
     } {}
     : i at + g_in_pos 4
@@ -34897,19 +35147,24 @@ unsafe @ __in_grow → v {
 }
 
 // The interned copy of bytes [p, p + n): a view valid for the compile.
-unsafe @ nurl_intern_n s p i n → s {
+// `h`: __sym_hash_n of the `n` bytes when the caller has it already
+// (nurl_sym_def hashes the name for its bucket: interning it hashed the
+// same bytes a second time), masked to 31 bits as the index wants, or -1.
+unsafe @ nurl_intern_n s p i n i h → s {
     ? == n 0 { ^ `` } {}
     // The stored length is four bytes; a longer string could match an
     // entry whose length was cut to 32 bits.
     ? > n 2147483647 { ( nurl_eprintln `nurlc: a name or type of 2 GiB or more cannot be interned` ) ( nurl_exit 1 ) } {}
     ? >= * 4 + g_in_n 1 * 3 g_in_cap { ( __in_grow ) } {}
-    : i hh & ( __sym_hash_n p n ) 2147483647
+    : i hh ? < h 0 & ( __sym_hash_n p n ) 2147483647 h
     : *i tb # *i # s g_in_tab
     : i mask - g_in_cap 1
     : ~ i j & hh mask
     ~ != . tb j 0 {
         : i a . tb j
         ? == ( __in_len a ) n {
+            // (the entry itself: no bytes to compare)
+            ? == a # i p { ^ # s a } {}
             ? == 0 # i ( memcmp # s a p n ) { ^ # s a } {}
         } {}
         = j & + j 1 mask
@@ -34961,14 +35216,14 @@ unsafe @ __sym_view s t i idx → s {
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
     ? == 0 # i . owns idx { ^ . types idx } {}
     : *i32 lens # *i32 # s ( nurl_peek t 11 )
-    ^ ( nurl_intern_n . types idx # i . lens idx )
+    ^ ( nurl_intern_n . types idx # i . lens idx -1 )
 }
 
 // Entry `idx` takes `v` (length `vl`) as its value: interned, after the
 // buffer it held is released (when it had one). Interning first: `v` may
 // be that very buffer's text.
 unsafe @ __sym_put s t i idx s v i vl → v {
-    : s nv ( nurl_intern_n v vl )
+    : s nv ( nurl_intern_n v vl -1 )
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
     : *i32 lens # *i32 # s ( nurl_peek t 11 )
@@ -35224,8 +35479,8 @@ unsafe @ nurl_sym_def i h s name s type → v {
             } { = cur # i . prev idx }
         }
     }
-    = . names count ( nurl_intern_n name nl )
-    = . types count ( nurl_intern_n type tl )
+    = . names count ( nurl_intern_n name nl & hn 2147483647 )
+    = . types count ( nurl_intern_n type tl -1 )
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
     = . owns count # i32 0
     = . depths count # i32 ( nurl_peek t 1 )
@@ -36042,10 +36297,13 @@ unsafe @ __suggest_ident i syms s name → s {
 : i TF_START 4
 : i TF_VALID 5
 
-: i LX_SIZE 320  // 40 slots × 8 bytes; 37/38 are compilation ownership links
+: i LX_SIZE 328  // 41 slots × 8 bytes; 37/38 are compilation ownership links
 // The identity of this lexer's text for g_body_ends — "path len hash",
 // owned — or 0 when brace ends are not shared (see skip_balanced).
 : i LX_MEMOKEY 39
+// 1: LX_SRC is an interned text the lexer reads in place (it outlives
+// every lexer, see nurl_lex_new), so nurl_lex_free leaves it; 0: its own copy.
+: i LX_SRC_BORROWED 40
 // The aliased imports' table (see __import_eff_src): the lexer reads a
 // module's second spelling from it. 0 until the first aliased import.
 : ~ i g_alias_tab 0
@@ -36892,10 +37150,30 @@ unsafe @ nurl_lex_new s src s filename → i {
     ( nurl_poke lx 38 g_live_lexers )
     ? != g_live_lexers 0 { ( nurl_poke # s g_live_lexers 37 # i lx ) } {}
     = g_live_lexers # i lx
-    ( nurl_poke lx LX_SRC # i ( nurl_strdup src ) )
+    // A whole file's text is interned (compiler_read_source keeps it for
+    // the compile): read in place, it is not held twice at the compile's
+    // peak. A short probe text is copied, which is cheaper than asking.
+    // (An interned text is one that points into the arena's chunks; it
+    // lives until nurl_intern_free, the last thing a compile releases.)
+    : i srclen ( strlen src )
+    : ~ b interned F
+    ? >= srclen 4096 {
+        : i sa # i src
+        : ~ i c g_in_chunk
+        ~ & != c 0 ! interned {
+            ? & >= sa c < sa ( nurl_peek # s c 1 ) { = interned T } {}
+            = c ( nurl_peek # s c 0 )
+        }
+    } {}
+    ? interned {
+        // The interner's view of it: the entry it already holds, handed
+        // back as it is, valid for the compile.
+        ( nurl_poke lx LX_SRC # i ( nurl_intern_n src srclen -1 ) )
+        ( nurl_poke lx LX_SRC_BORROWED 1 )
+    } { ( nurl_poke lx LX_SRC # i ( nurl_strdup src ) ) }
     ( nurl_poke lx LX_FILENAME # i ( nurl_strdup filename ) )
     ( nurl_poke lx LX_POS 0 )
-    ( nurl_poke lx LX_LEN ( strlen src ) )
+    ( nurl_poke lx LX_LEN srclen )
     ( nurl_poke lx LX_LINE 1 )
     ( __lex_build_linetab lx )
     // A '<…>' name is a probe or template text: short-lived, not shared.
@@ -36932,7 +37210,7 @@ unsafe @ nurl_lex_free sink i h → v {
         = b + b 6
     }
     : i sp ( nurl_peek p LX_SRC )
-    ? != 0 sp { ( nurl_free # s sp ) } {}
+    ? & != 0 sp == 0 ( nurl_peek p LX_SRC_BORROWED ) { ( nurl_free # s sp ) } {}
     : i fp ( nurl_peek p LX_FILENAME )
     ? != 0 fp { ( nurl_free # s fp ) } {}
     : i tp ( nurl_peek p LX_LINETAB )
@@ -88053,6 +88331,7 @@ unsafe @ gen_cast i lex i syms i cg → s {
     : s source_val ( nurl_lex_val lex )
     : s val ( gen_operand lex syms cg )
     : s st ( nurl_get_last_type )
+    ? != 0 g_core_vals { = g_core_cast_sty ( __core_in st ) } {}
     = g_cast_fresh_in ? & != 0 ( nurl_str_len val ) ( seq val g_last_alloc_reg ) 1 0
     // A cast of a call is that call's result (raw provenance: __rprov_bind).
     ? != 0 g_rpg_on { ( nurl_sym_set syms `__last_cast_of_call__` ? == source_tt TT_LPAREN `1` `` ) } {}
@@ -97776,7 +98055,7 @@ unsafe @ __origin_summary_node i summaries s name → i {
     : i node ( origin_new )
     // (the interned name, a view valid for the compile: one per name,
     // where each of the four summary tables' nodes held a copy of its own)
-    ( nurl_poke # s node 7 # i ( nurl_intern_n name ( nurl_str_len name ) ) )
+    ( nurl_poke # s node 7 # i ( nurl_intern_n name ( nurl_str_len name ) -1 ) )
     ( nurl_poke # s node 8 summaries )
     ( nurl_poke # s node 11 g_origin_named )
     = g_origin_named node
@@ -99060,7 +99339,7 @@ unsafe inline @ __ic_kept i k i f → s {
 unsafe @ __ic_word s rest i rn i pos → s {
     : i e ( __word_end rest rn pos )
     = g_ic_next + e 1
-    ^ ( nurl_intern_n # s + # i rest pos - e pos )
+    ^ ( nurl_intern_n # s + # i rest pos - e pos -1 )
 }
 
 // Parse the four lists, every record dirty for every rule. Each resolver
@@ -129772,6 +130051,7 @@ unsafe @ main → i {
         ? ( seq a `--check` ) { = check_only T = ai + ai 1 continue } {}
         ? ( seq a `--slot-names` ) { = g_slot_names 1 = ai + ai 1 continue } {}
         ? ( seq a `--emit-core` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = ai + ai 1 continue } {}
+        ? ( seq a `--emit-core=values` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_core_vals 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine-trace` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 1 = ai + ai 1 continue } {}
         // (the engine decides beside the walk: the walk's own refusals
@@ -129895,6 +130175,11 @@ unsafe @ main → i {
     // report, each hashed): they go out as written on every platform, a
     // `\n` as one byte where Windows' C runtime would write two (AGORA-1031).
     ? | | != g_list_sources 0 != g_core_on 0 != g_unsafe_report 0 { ( nurl_stdio_binary ) } {}
+    // (the engine reads the IR's words itself, and the values' words are
+    // not among those it reads: the two are not run together)
+    ? & != 0 g_core_vals != 0 g_eng_on {
+        ( nurl_eprintln `nurlc: --emit-core=values does not run with the ownership engine (--engine…)` ) ^ 2
+    } {}
     ? & != 0 ( nurl_str_len g_coverage_notes ) == 0 ( nurl_str_len g_coverage_prefix ) {
         ( nurl_eprintln `nurlc: --coverage-notes requires --coverage=PREFIX` ) ^ 2
     } {}

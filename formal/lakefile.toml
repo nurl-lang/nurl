@@ -1,5 +1,5 @@
 name = "NurlFormal"
-defaultTargets = ["A1", "A2", "A3", "B", "C", "D", "Gate"]
+defaultTargets = ["A1", "A2", "A3", "B", "C", "D", "F", "Gate"]
 
 [[lean_lib]]
 name = "A1"
@@ -18,6 +18,9 @@ name = "C"
 
 [[lean_lib]]
 name = "D"
+
+[[lean_lib]]
+name = "F"
 
 [[lean_lib]]
 name = "Gate"

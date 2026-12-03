@@ -19,6 +19,8 @@ on:
       - 'tools/cert_summaries.py'
       - 'examples/**'
       - 'compiler/nurlc.nu'
+      # (the interpreter gate's corpus: compiler/tests/*.nu and its goldens)
+      - 'compiler/tests/**'
       - 'stdlib/runtime_core.c'
       - 'stdlib/caps.tsv'
       - 'nurl.sh'
@@ -82,7 +84,7 @@ jobs:
                 # (the push's `paths:` above, kept in step with them)
                 certify="$(python3 tools/ci_touches.py --base "$BASE" \
                   'formal/**' '!formal/rules/**' 'packages/nurl-cert/**' 'tools/ncore/**' \
-                  'tools/cert_summaries.py' 'examples/**' 'compiler/nurlc.nu' \
+                  'tools/cert_summaries.py' 'examples/**' 'compiler/nurlc.nu' 'compiler/tests/**' \
                   'stdlib/runtime_core.c' 'stdlib/caps.tsv' 'nurl.sh' 'nurl.bat' 'build.bat' \
                   'docs/dev/certificate.schema.json' '.github/workflows/certify.yml')"
               fi ;;
@@ -170,6 +172,27 @@ jobs:
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
         run: packages/nurl-cert/tests/nurl-cert_test.sh
+      - name: The values IR reads as the plain IR for ownership (AGORA-1021)
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+        run: tools/ncore/values_parity.sh
+      - name: The values IR's interpreter agrees with the binary (AGORA-1021)
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          INTERP_CORPUS: tests
+        shell: bash
+        run: tools/ncore/interp.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: F.model over the certify corpus, with its mutation selftest and each model run against its binary (AGORA-1022)
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          FMODEL_TIMEOUT: "120"
+          # (an equation for every argument is reported, not gated: CI bounds
+          # each as it bounds a program's check)
+          FMODEL_EQ_TIMEOUT: "120"
+        shell: bash
+        run: |
+          (cd formal && lake build F)
+          tools/ncore/fmodel.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Library-boundary summary table (AGORA-1014)
         run: python3 tools/cert_summaries.py --check --nurlc ./build/nurlc
       - name: Coverage of the certify corpus, function by function (AGORA-1015)

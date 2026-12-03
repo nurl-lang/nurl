@@ -80,6 +80,13 @@ $ `stdlib/std/hashmap.nu`
     // words[wstart[k] .. wstart[k + 1])
     ( Vec String ) words
     ( Vec i ) wstart
+    // `--emit-core=values` (AGORA-1021): the words after a statement's
+    // ` :: `, its values; line k's are vwords[vstart[k] .. vstart[k + 1])
+    // (none for a line without them, and for every line of plain IR).
+    // They are not among `words`: a reader of the ownership IR reads
+    // exactly what it read before.
+    ( Vec String ) vwords
+    ( Vec i ) vstart
 }
 
 // A type (`ty`): its columns, its fields and its variants.
@@ -400,7 +407,7 @@ $ `stdlib/std/hashmap.nu`
 
 @ __cr_empty_fn → CoreFn {
     ^ @ CoreFn { ( string_new ) ( string_new ) 0 0 ( string_new ) 0 ( string_new ) ( vec_new [CoreVar] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) }
 }
 
 @ __cr_new_fn ( Vec String ) f i line ( Vec String ) bad → !CoreFn String {
@@ -413,7 +420,7 @@ $ `stdlib/std/hashmap.nu`
     ? > n 6 { = fl ( __cr_info f 6 0 line `an fn line's flags` bad ) } {}
     ^ @ !CoreFn String { T @ CoreFn { ( string_from ( __cr_col f 1 ) ) ( string_from ( __cr_col f 2 ) ) np ln
             ( string_from ( __cr_col f 5 ) ) fl ( string_from ( __cr_col f 7 ) ) ( vec_new [CoreVar] ) ( vec_new [i] )
-            ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) } }
+            ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) } }
 }
 
 @ __cr_var ( Vec String ) f i line ( Vec String ) bad → !CoreVar String {
@@ -502,12 +509,22 @@ $ `stdlib/std/hashmap.nu`
         = k + k 1
     }
     ( vec_push [i] . fn wstart ( vec_len [String] . fn words ) )
+    ( vec_push [i] . fn vstart ( vec_len [String] . fn vwords ) )
 }
 
 // Statement line t[sa, sz) of function `fn`: its words.
 @ __cr_stmt inout CoreFn fn ( Slice u ) t i sa i sz → v {
     ( vec_push [i] . fn wstart ( vec_len [String] . fn words ) )
-    ( core_split_words t sa sz . fn words )
+    ( vec_push [i] . fn vstart ( vec_len [String] . fn vwords ) )
+    // (a line's values follow ` :: `: --emit-core=values)
+    : ~ i cut sz
+    : ~ i k sa
+    ~ & == cut sz < + k 3 sz {
+        ? & & & == ( slice_byte t k ) 32 == ( slice_byte t + k 1 ) 58 == ( slice_byte t + k 2 ) 58 == ( slice_byte t + k 3 ) 32 { = cut k } {}
+        = k + k 1
+    }
+    ( core_split_words t sa cut . fn words )
+    ? < cut sz { ( core_split_words t + cut 4 sz . fn vwords ) } {}
 }
 
 // The kind of line t[a, z) by its first tab-separated column, read in
@@ -671,6 +688,15 @@ $ `stdlib/std/hashmap.nu`
 
 // The number of words of statement k.
 @ core_nwords CoreFn fn i k → i { ^ - ( vec_at [i] . fn wstart + k 1 ) ( vec_at [i] . fn wstart k ) }
+
+// The number of value words of statement k (`--emit-core=values`).
+@ core_nvwords CoreFn fn i k → i { ^ - ( vec_at [i] . fn vstart + k 1 ) ( vec_at [i] . fn vstart k ) }
+
+// Value word j of statement k ("" past its last).
+@ core_vword CoreFn fn i k i j → s {
+    ? | < j 0 >= j ( core_nvwords fn k ) { ^ `` } {}
+    ^ ( string_data ( vec_at [String] . fn vwords + ( vec_at [i] . fn vstart k ) j ) )
+}
 
 // Word j of statement k ("" past its last).
 @ core_word CoreFn fn i k i j → s {
