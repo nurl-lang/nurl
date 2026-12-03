@@ -19870,6 +19870,37 @@ unsafe @ eng_byte s w i k → i {
                         } {}
                     } {}
                 } {}
+                // …nor hold a view of a parameter's value that ended in
+                // this frame: unwound there, the caller's storage points at
+                // the old buffer, as at a normal exit (params_hold_locals),
+                // and no store the summary records says so - its stores
+                // are made against the caller's value after the call
+                // (AGORA-1121; CodeRabbit on github#2569)
+                ? & ! tookf != av 0 {
+                    : i dead ( st_dead st )
+                    : i held ( av_held av )
+                    : ~ i el -1
+                    : ~ i k 0
+                    ~ & < el 0 < k ( sq_len held ) {
+                        : i l ( he_loan ( sq_at held k ) )
+                        : i ek ( el_kind l )
+                        ? & & & & ( el_is_loan l ) != ek LK_SHARE >= ( pl_var ( el_place l ) ) 0 == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM ( sq_has dead l ) { = el l } {}
+                        = k + k 1
+                    }
+                    ? >= el 0 {
+                        ? ( unw_mayp name ) {
+                            : ~ b credited F
+                            : ~ i c 0
+                            ~ & >= sm 0 < c n {
+                                ? & == ( wv_at ops c ) ( pl_make vid 0 ) ( sm_has sm SM_CREDITS c ) { = credited T } {}
+                                = c + c 1
+                            }
+                            ? ! credited {
+                                ( eng_err_named line EG_UNWIND ( nurl_str_cat4 ( eng_vname vid ) ` is the caller's and holds a view of ` ( eng_pname ( el_place el ) ) ( nurl_str_cat4 `, which ended at line ` ( nurl_str_int ( el_end_line el ) ) `, while ` ( nurl_str_cat ( unw_fname name ) ` runs, which may unwind` ) ) ) ( eng_vname vid ) ( unw_fname name ) )
+                            } {}
+                        } {}
+                    } {}
+                } {}
                 // …nor have a part taken out of it that is not given a
                 // value again yet: unwound there, it goes back to the
                 // `recover` caller without that part (agora #280)

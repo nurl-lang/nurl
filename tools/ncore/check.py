@@ -2016,7 +2016,7 @@ class FnCheck:
         # (...and what the callee may have stored into them before it
         # unwound: its summary's stores, applied - AGORA-1121)
         name = rv[1]
-        if (name in self.prog.fns or call_may_unwind(name)) and not getattr(st, "bottom", False):
+        if not getattr(st, "bottom", False) and call_may_panic(self.prog, name):
             self.unw_note(st)
         return out
 
@@ -3844,7 +3844,9 @@ class FnCheck:
         else (MEMORY.md §3.3d; agora #382). That is an `inout` parameter,
         or in a closure body a capture taken by pointer: the binding
         outside."""
-        self.unw_note(st)
+        # (where the call may panic, as nurlc's module pass finds: a way out)
+        if call_may_panic(self.prog, None if name == "the closure" else name):
+            self.unw_note(st)
         # (a field of an `inout` parameter the call itself takes, a consumed
         # argument: handed over as the call starts, so a panic in the call
         # hands it back empty - where the call may panic, as nurlc's module
@@ -3920,6 +3922,20 @@ class FnCheck:
                                f"while {name} runs, which may unwind")
                 continue
             av = st.vals.get(vid)
+            credited = sm is not None and any(
+                op == ("v", vid, ()) and i in sm.get("credits", ()) for i, op in enumerate(ops))
+            # (...nor hold a view of a parameter's value that ended in this
+            # frame: unwound there, the caller's storage points at the old
+            # buffer, as at a normal exit, and no store the summary records
+            # says so - AGORA-1121; CodeRabbit on github#2569)
+            if av is not None and not credited and call_may_panic(self.prog, None if name == "the closure" else name):
+                ended = [l for _, l in av.held if l in self.loans and l in st.dead and self.loans[l][1] != "share"
+                         and self.loans[l][0][0] >= 0 and self.fn.vars[self.loans[l][0][0]].kind == "param"]
+                if ended:
+                    self.err(line, f"{self.vname(vid)} is the caller's and holds a view of "
+                                   f"{self.pname(self.loans[ended[0]][0])}, which ended, while {name} runs, "
+                                   f"which may unwind")
+                    continue
             if av is None or not any(
                     l in self.loans and l not in st.dead and self.loans[l][1] not in ("share", "held", "heldin", "stale")
                     and self.fn.vars[self.loans[l][0][0]].kind != "param" for _, l in av.held):
