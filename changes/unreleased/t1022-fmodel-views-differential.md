@@ -4,7 +4,7 @@
 
 - **The cost of F.model** (AGORA-1022). These figures were measured on 4 cores against main at 37a85a0, with both compilers built by `build.sh`.
   - nurlc without `--emit-core` emits byte-identical LLVM IR for all 71 examples, so compiled programs run exactly as before.
-  - nurlc runs fewer instructions than main (callgrind, deterministic): −0.06% on its own self-compile (27.049 G vs 27.065 G instructions), −0.09% on `jira_manager.nu`, −0.02% on `collatz.nu`, +0.02% on `greetings.nu`. Wall-clock compile time is within noise. Over the 71 examples, interleaved, best of 6, it is +0.44%. On nurlc's own source and nurl-cert's, best of 10 in three runs, it is +0.20%, −0.48% and +1.18%.
+  - nurlc is faster than main (callgrind instruction counts, which are deterministic): −0.29% on its own self-compile (26.987 G vs 27.065 G instructions), −0.48% on `jira_manager.nu`, −0.64% on `greetings.nu` and −1.06% on `collatz.nu`. Most of this comes from interning a defined name with the hash `nurl_sym_def` has already computed, so the name is not hashed a second time. Wall-clock compile time is within noise. The compiler suite passes: 2012 passed, 0 failed.
   - nurlc peak memory is lower: −0.47% summed over the examples and −0.14% on the self-compiles.
   - A program's model costs 4–16 ms to generate. The kernel checks `model_main_eq` in 2–17 s, and in 76 s for `int_recursion_early_return`.
   - An equation for every argument takes 14–67 s for loops and calls, and 74–379 s for recursion.
