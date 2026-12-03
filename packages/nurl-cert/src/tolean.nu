@@ -1763,7 +1763,9 @@ $ `coreir.nu`
         : String pay ( __sl ( string_data ty ) 11 -1 )
         ? ( __eq w1 `F` ) {
             : i lt ( __lit_temp t )
-            ( vec_push [i] . t pads lt )
+            // (only the values mode reads it: no record, and no scan of
+            // them, in a plain translation)
+            ? g_tl_vals { ( vec_push [i] . t pads lt ) } {}
             ^ @ !String String { T ( __f2 `.inl % %` ( string_data ( __ns lt ) ) ( string_data pay ) ) }
         } {}
         : s op ( __rw m t r off 3 )
@@ -2932,8 +2934,12 @@ $ `coreir.nu`
 }
 
 // The number `nurl_str_int` was given for the text in variable `w`, the
-// operand word of its `let <w> call nurl_str_int 1 <y>`, or "".
-@ __vstrint TlMod m TlSt t s w → s {
+// operand word of its `let <w> call nurl_str_int 1 <y>`, or "": only when
+// statement `r`, which reads the text, follows that conversion with
+// nothing between them that runs (`line`, `drop`), so that `y` still holds
+// the number the digits are of. Else the text is read as the bytes it
+// holds, made when the conversion ran.
+@ __vstrint TlMod m TlSt t s w i r → s {
     ? ! ( __vref w ) { ^ `` } {}
     : String ids ( __from w 1 )
     : i p . t p
@@ -2942,7 +2948,16 @@ $ `coreir.nu`
     : ~ i k 0
     ~ < k ns {
         ? & >= ( core_nwords fn k ) 6 & & ( __eq ( core_word fn k 0 ) `let` ) ( __eq ( core_word fn k 2 ) `call` ) ( __eq ( core_word fn k 3 ) `nurl_str_int` ) {
-            ? ( __eq ( core_word fn k 1 ) ( string_data ids ) ) { ^ ( core_word fn k 5 ) } {}
+            ? ( __eq ( core_word fn k 1 ) ( string_data ids ) ) {
+                ? | < r 0 >= k r { ^ `` } {}
+                : ~ i q + k 1
+                ~ < q r {
+                    : s wq ( core_word fn q 0 )
+                    ? ! | | | ( __eq wq `line` ) ( __eq wq `drop` ) ( __eq wq `nop` ) == 0 ( nurl_str_len wq ) { ^ `` } {}
+                    = q + q 1
+                }
+                ^ ( core_word fn k 5 )
+            } {}
         } {}
         = k + k 1
     }
@@ -2959,6 +2974,8 @@ $ `coreir.nu`
         ? ( __sw vw `@0=x` ) {
             : ( Slice u ) hx ( slice_of_str vw )
             : i n ( slice_len [u] hx )
+            // (two digits a byte: an odd count is no literal's)
+            ? != 0 % - n 4 2 { ^ ( string_new ) } {}
             : String o ( string_from `[` )
             : ~ i j 4
             ~ < + j 1 n {
@@ -3018,6 +3035,8 @@ $ `coreir.nu`
             : ( Slice u ) hx ( slice_of_str vw )
             : i n ( slice_len [u] hx )
             : i st ( string_len pre )
+            // (two digits a byte: an odd count is no literal's)
+            ? != 0 % - n st 2 { ^ ( string_new ) } {}
             : String o ( string_from `[` )
             : ~ i j st
             ~ < + j 1 n {
@@ -3123,7 +3142,7 @@ $ `coreir.nu`
                 : String bs ( __vbytes m p r == vo 2 )
                 ? > ( string_len bs ) 0 { = ev ( __f1 `.texts %` ( string_data bs ) ) } {}
             } {
-                : s si ( __vstrint m t op )
+                : s si ( __vstrint m t op r )
                 ? & == 0 ( nurl_str_len si ) ( __vref op ) {
                     // (AGORA-1117: a string a binding holds: its bytes)
                     : i ky ( __pint_from op 1 )
@@ -4556,8 +4575,17 @@ $ `coreir.nu`
             : i lv ( vec_at [i] . t lits q )
             : String lq ( __ns lv )
             : ~ b pad F
+            // (its padding record, if any, taken with it: the list holds the
+            // literals not yet bound, not every one so far)
             : ~ i pq 0
-            ~ < pq ( vec_len [i] . t pads ) { ? == ( vec_at [i] . t pads pq ) lv { = pad g_tl_vals } {} = pq + pq 1 }
+            ~ & g_tl_vals < pq ( vec_len [i] . t pads ) {
+                ? == ( vec_at [i] . t pads pq ) lv {
+                    = pad T
+                    : ?i _pr ( vec_remove [i] . t pads pq )
+                    break
+                } {}
+                = pq + pq 1
+            }
             = st ( __f2 ? pad `(.letv % (.expr (.k ⟨64, true⟩ 0)) %)` `(.letv % (.expr .any) %)` ( string_data lq ) ( string_data st ) )
             : ?i _o ( vec_pop [i] . t lits )
             = q - q 1

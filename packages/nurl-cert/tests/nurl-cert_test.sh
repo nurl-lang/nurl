@@ -2785,6 +2785,25 @@ EOF
 fm_fail "F.model's status edited (proved → open)" "F.model is proved, as Lean reports"
 rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"; rm "$FM/w/Model.lean"
 fm_fail "Model.lean removed beside a proved F.model" "Model.lean hashes as recorded"
+# A Model.lean that fails its checks is never elaborated: a command
+# appended to it would run in Lean (here: write a marker file).
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"; rm -f "$FM/lean_ran"
+printf '\n#eval (IO.FS.writeFile "%s" "ran" : IO Unit)\n' "$FM/lean_ran" >> "$FM/w/Model.lean"
+fm_fail "a command appended to Model.lean" "Model.lean hashes as recorded"
+if [ ! -e "$FM/lean_ran" ] \
+    && printf '%s\n' "$out" | grep -q "FAIL  Lean proves pv_cert, vp_erase and Prog.model_main_eq (Model.lean) on the standard axioms: not run: Model.lean or Model.core was rejected above"; then
+    ok "a rejected Model.lean never reaches Lean"
+else bad "a rejected Model.lean never reaches Lean"; printf '%s\n' "$out" | grep FAIL | sed 's/^/        /'; fi
+# --rebuild makes Model.core from the sources again (--emit-core=values)
+if "$C" verify "$FM/fm.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" --root "$FM" > "$FM/vr" 2>&1 \
+    && grep -q "ok    --rebuild: nurlc makes Model.core from the sources again" "$FM/vr"; then
+    ok "--rebuild: a fresh bundle's Model.core is its source's"
+else bad "--rebuild: a fresh bundle's Model.core is its source's"; grep FAIL "$FM/vr" | head -5; fi
+mkdir -p "$FM/r2"; sed 's/: ~ i n 7/: ~ i n 9/' "$FM/fm.nu" > "$FM/r2/fm.nu"
+out="$("$C" verify "$FM/fm.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" --root "$FM/r2" 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q "FAIL  --rebuild: nurlc makes Model.core from the sources again"; then
+    ok "--rebuild: a Model.core that is not the sources' fails"
+else bad "--rebuild: a Model.core that is not the sources' fails (verify rc $rc)"; printf '%s\n' "$out" | grep FAIL | sed 's/^/        /'; fi
 
 echo "== 3h. F.defined, step 1: the places a program can stop with an error (AGORA-1023)"
 PP="$TMP/panics"; mkdir -p "$PP"
@@ -2832,7 +2851,7 @@ else bad "with no answers, every runtime call is listed"; sed 's/^/        /' "$
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0

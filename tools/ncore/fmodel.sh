@@ -44,8 +44,8 @@
 #  the time per program. FMODEL_TIMEOUT bounds each check (default 300 s;
 #  FMODEL_EQ_TIMEOUT an equation's, default 900 s),
 #  and a mutant's check is bounded by four times its program's (plus 10 s);
-#  a check past its bound counts as not proved. Exit 0 iff nothing generated is refused and every
-#  mutation is caught.
+#  a check past its bound counts as not proved. Exit 0 iff nothing generated is refused,
+#  nurl-cert fmodel fails only as `unsupported` (exit 2), and every mutation is caught.
 #  Needs build/nurlc, NURL_CERT (default build/nurl-cert), lake, and
 #  formal/ built (lake build F).
 # ============================================================
@@ -54,11 +54,17 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 export NURL_STDLIB="$ROOT"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
+# (the differential's binary is built by nurl.sh, which compiles with
+# build/nurlc: the values IR the model is made of must be that compiler's)
+if [ "$(readlink -f "$NURLC")" != "$(readlink -f "$ROOT/build/nurlc")" ]; then
+    echo "fmodel: NURLC=$NURLC is not build/nurlc, the compiler nurl.sh builds the binaries with: the model and the binary would come from two compilers" >&2
+    exit 2
+fi
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 dif_ok=0; dif_bad=0; dif_none=0; def_ok=0; def_no=0
 pp_none=0; pp_some=0; pp_pts=0; pp_bad=0; pp_disc=0; pp_disc_progs=0; term_ok=0
-proved=0; unsup=0; refused=0; mut_ok=0; mut_missed=0; mut_equiv=0; eq_ok=0; eq_no=0
+proved=0; unsup=0; gen_bad=0; refused=0; mut_ok=0; mut_missed=0; mut_equiv=0; eq_ok=0; eq_no=0
 : > "$TMP/reasons"; : > "$TMP/kinds"
 
 files=(tools/ncore/certify/*.nu)
@@ -120,9 +126,16 @@ for f in "${files[@]}"; do
         pp_bad=$((pp_bad + 1)); echo "  PANICS  $b: nurl-cert panics failed"
     fi
     g0=$(date +%s%N)
-    if ! "$CERT" fmodel "$TMP/$b.core" > "$TMP/$b.full.lean" 2> "$TMP/$b.err"; then
+    "$CERT" fmodel "$TMP/$b.core" > "$TMP/$b.full.lean" 2> "$TMP/$b.err"; grc=$?
+    # (exit 2 is `unsupported: <why>`; any other failure - an IR it cannot
+    # read, a crash - is the generator's, and fails the run)
+    if [ "$grc" = 2 ]; then
         unsup=$((unsup + 1))
         sed -n 's/^unsupported: \([^:]*\).*/\1/p' "$TMP/$b.err" | head -1 >> "$TMP/reasons"
+        continue
+    elif [ "$grc" != 0 ]; then
+        gen_bad=$((gen_bad + 1))
+        echo "  FMODEL  $b: nurl-cert fmodel failed (exit $grc)"; head -3 "$TMP/$b.err" | sed 's/^/        /'
         continue
     fi
     gen_ms=$(( ($(date +%s%N) - g0) / 1000000 ))
@@ -224,4 +237,4 @@ for kind in operator constant branch loop; do
 done
 echo "selftest: $mut_ok mutants refused, $mut_equiv the result does not depend on; kinds refused: $(sort -u "$TMP/kinds" | tr '\n' ' ')"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
-[ "$refused" = 0 ] && [ "$mut_missed" = 0 ] && [ "$dif_bad" = 0 ] && [ "$dif_none" = 0 ] && [ "$pp_bad" = 0 ]
+[ "$refused" = 0 ] && [ "$gen_bad" = 0 ] && [ "$mut_missed" = 0 ] && [ "$dif_bad" = 0 ] && [ "$dif_none" = 0 ] && [ "$pp_bad" = 0 ]

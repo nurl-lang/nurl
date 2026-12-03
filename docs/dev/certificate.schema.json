@@ -723,5 +723,63 @@
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "description": "Model.core and Model.lean are in the bundle, hashed, exactly when F.model is proved (AGORA-1022)",
+      "if": {
+        "required": [
+          "claims"
+        ],
+        "properties": {
+          "claims": {
+            "contains": {
+              "required": [
+                "id",
+                "status"
+              ],
+              "properties": {
+                "id": {
+                  "const": "F.model"
+                },
+                "status": {
+                  "const": "proved"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "hashes": {
+            "required": [
+              "model_core",
+              "model_lean"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "hashes": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "model_core"
+                  ]
+                },
+                {
+                  "required": [
+                    "model_lean"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
 }

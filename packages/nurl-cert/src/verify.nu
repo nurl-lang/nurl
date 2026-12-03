@@ -831,6 +831,17 @@ $ `summaries.nu`
         // (no compile from a root that failed that check: nurlc would read
         // its files; the checks below then fail on a run never started)
         : Run r1 ? root_ok ( nc_run ( string_data . o nurlc ) a1 ) @ Run { F -1 ( string_new ) ( string_new ) }
+        // and Model.core, where the bundle holds one: nurlc's value-carrying
+        // core IR of the same sources, from the same root, as certify ran it
+        : b has_mcore ( file_exists ( string_data ( nc_join bundle `Model.core` ) ) )
+        : ( Vec String ) a2 ( vec_new [String] )
+        ( vec_push [String] a2 ( string_from `--emit-core=values` ) )
+        : String tag2 ( rand_hex_str 16 )
+        : String tag2_arg ( string_from `--list-sources=` )
+        ( string_push_str tag2_arg ( string_data tag2 ) )
+        ( vec_push [String] a2 tag2_arg )
+        ( vec_push [String] a2 ( string_clone src ) )
+        : Run r2 ? & root_ok has_mcore ( nc_run ( string_data . o nurlc ) a2 ) @ Run { F -1 ( string_new ) ( string_new ) }
         ?? ( env_chdir ( string_data back ) ) { T _ → {} F _ → {} }
         : String core_have ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
         ( __vf_check t & & . r1 started == . r1 code 0 ( string_eq . r1 out core_have )
@@ -852,6 +863,18 @@ $ `summaries.nu`
         }
         ( __vf_check t & & rec_ok ( cert_same rp mp ) ( cert_same rs ms )
         `--rebuild: the compile read exactly the recorded source bytes` `` )
+        ? has_mcore {
+            : String mcore_have ?? ( nc_read ( string_data ( nc_join bundle `Model.core` ) ) ) { T x → x F → ( string_new ) }
+            ( __vf_check t & & . r2 started == . r2 code 0 ( string_eq . r2 out mcore_have )
+            `--rebuild: nurlc makes Model.core from the sources again (--emit-core=values)` `` )
+            : ( Vec String ) mrp ( vec_new [String] )
+            : ( Vec String ) mrs ( vec_new [String] )
+            : ( Vec String ) mrrest ( vec_new [String] )
+            : ( Vec i ) mrnl ( vec_new [i] )
+            : b mrec_ok ( cert_records . r2 err ( string_data tag2 ) mrp mrs mrnl mrrest )
+            ( __vf_check t & & mrec_ok ( cert_same mrp mp ) ( cert_same mrs ms )
+            `--rebuild: the Model.core compile read exactly the recorded source bytes` `` )
+        } {}
         : String plp ( nc_join bundle `Program.lean` )
         ? ( file_exists ( string_data plp ) ) {
             : Translated tr ( cert_translate ( string_data ( nc_join bundle `Program.core` ) ) T )
@@ -891,12 +914,19 @@ $ `summaries.nu`
         ( __vf_check t & & ! has_ml ! has_mc ( nc_is mst `open` ) `F.model is open, with no Model.lean or Model.core` ( string_data mst ) )
         ^ v
     } {}
+    : i bad0 . t bad
     ( __vf_hash t m bundle `Model.core` `model_core` )
     ( __vf_hash t m bundle `Model.lean` `model_lean` )
     : String core ?? ( nc_read ( string_data ( nc_join bundle `Model.core` ) ) ) { T x → x F → ( string_new ) }
     : String have ?? ( nc_read ( string_data ( nc_join bundle `Model.lean` ) ) ) { T x → x F → ( string_new ) }
     : String want ?? ( fmodel_bundle ( string_data core ) ) { T x → x F e → e }
     ( __vf_check t ( string_eq want have ) `Model.lean is the one fmodel writes of Model.core, byte for byte` `its term, model or statements were edited` )
+    // A Model.lean that failed a check above is the bundle's text, not
+    // fmodel's: Lean never elaborates it (its commands could run anything).
+    ? != . t bad bad0 {
+        ( __vf_bad t `Lean proves pv_cert, vp_erase and Prog.model_main_eq (Model.lean) on the standard axioms` `not run: Model.lean or Model.core was rejected above` )
+        ^ v
+    } {}
     ?? ( dir_remove_all work ) { T _ → {} F _ → {} }
     ( nc_mkdirs work )
     : ModelRun mr ( cert_lean_model lean formal bundle work )

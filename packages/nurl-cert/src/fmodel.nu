@@ -73,17 +73,30 @@ $ `tolean.nu`
     ^ @ !String String { F ( __fm_err `an operand that is no variable: ` w ) }
 }
 
-// A constant's canonical number: `v` of a type of width `w`.
-@ __fm_canon i v i w → String {
+// A constant's canonical number: literal `v` (decimal, `-` for a negative
+// one) of a type of width `w`, from its digits (the least i64's magnitude
+// is past `i`), or why it is no number.
+@ __fm_canon s v i w → !String String {
+    : ( Slice u ) t ( slice_of_str v )
+    : i n ( slice_len [u] t )
+    : b neg & > n 0 == ( slice_byte t 0 ) 45
+    : i a ? neg 1 0
+    ? >= a n { ^ @ !String String { F ( __fm_err `a constant that is no number: ` v ) } } {}
+    : ~ i k a
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ? | < c 48 > c 57 { ^ @ !String String { F ( __fm_err `a constant that is no number: ` v ) } } {}
+        = k + k 1
+    }
     : String r ( string_new )
-    ? >= v 0 { ( string_push_int r v ) ^ r } {}
+    ? ! neg { ( string_push_str r v ) ^ @ !String String { T r } } {}
     // 2^w + v, written as Lean arithmetic (2^64 is past `i`)
     ( string_push_str r `(2 ^ ` )
     ( string_push_int r w )
     ( string_push_str r ` - ` )
-    ( string_push_int r - 0 v )
+    ( string_push_str r ( string_data ( string_substr ( string_from v ) 1 - n 1 ) ) )
     ( string_push_str r `)` )
-    ^ r
+    ^ @ !String String { T r }
 }
 
 // The table's name of a values-IR operator: binary (`.add`, …), or `` for
@@ -222,9 +235,9 @@ $ `tolean.nu`
         : i n ?? ( _ix_num ( _ix_w fn k + j 1 ) 0 ) { T x → x F _ → -1 }
         ? != 0 ( nurl_str_eq op `const` ) {
             : s cty ( core_vword fn k 1 )
-            : i v ?? ( _ix_num ( core_vword fn k 2 ) 0 ) { T x → x F _ → -1 }
+            : String cv \ ( __fm_canon ( core_vword fn k 2 ) ( _ix_width cty ) )
             : String r ( string_from `: Nat := ` )
-            ( string_push_str r ( string_data ( __fm_canon v ( _ix_width cty ) ) ) )
+            ( string_push_str r ( string_data cv ) )
             ^ @ !String String { T r }
         } {}
         : s w1 ( _ix_w fn k + j 2 )
@@ -358,28 +371,13 @@ $ `tolean.nu`
     ^ 0
 }
 
-// The operand `nurl_str_int` was given for the text in variable `w`
-// (`let t call nurl_str_int 1 <y>`), or ``: `( nurl_print ( nurl_str_int y
-// ) )` prints `y`.
-@ __fm_strint CoreFn fn s w → s {
-    ? | < ( nurl_str_len w ) 2 != ( nurl_str_get w 0 ) 118 { ^ `` } {}
-    : String id ( string_from w )
-    : String ids ( string_substr id 1 - ( string_len id ) 1 )
-    : ~ i k 0
-    ~ < k ( _ix_nst fn ) {
-        ? & & ( _ix_is fn k 0 `let` ) ( _ix_is fn k 2 `call` ) ( _ix_is fn k 3 `nurl_str_int` ) {
-            ? != 0 ( nurl_str_eq ( _ix_w fn k 1 ) ( string_data ids ) ) { ^ ( _ix_w fn k 5 ) } {}
-        } {}
-        = k + k 1
-    }
-    ^ ``
-}
-
 // A literal's bytes, `x<hex>`, as a Lean list `[104, 105]`.
 @ __fm_bytes s hex → !String String {
     : ( Slice u ) t ( slice_of_str hex )
     : i n ( slice_len [u] t )
     ? | < n 1 != ( slice_byte t 0 ) 120 { ^ @ !String String { F ( string_from `a text that is not x<hex>` ) } } {}
+    // (two digits a byte: an odd count is no literal's)
+    ? != 1 % n 2 { ^ @ !String String { F ( string_from `a text that is not x<hex>` ) } } {}
     : String r ( string_from `[` )
     : ~ i k 1
     ~ < + k 1 n {
@@ -418,19 +416,17 @@ $ `tolean.nu`
             ( string_push_str r `)` )
             ^ @ !String String { T r }
         } {}
-        = num ( __fm_strint fn x )
-        ? == 0 ( nurl_str_len num ) {
-            // (AGORA-1117: a string a binding holds: its bytes)
-            : i px ( __fm_pos fn x )
-            : String xt ( string_from ? < px 0 `` ( __fm_postype fn px ) )
-            ? | != 0 ( nurl_str_eq ( string_data xt ) `i8*` ) != 0 ( nurl_str_eq ( string_data xt ) `%String` ) {
-                : String r ( string_from `F.printText (` ) ( string_push_str r x )
-                ? nl { ( string_push_str r ` ++ [10]` ) } {}
-                ( string_push_str r `)` )
-                ^ @ !String String { T r }
-            } {}
-            ^ @ !String String { F ( string_from `a text printed that is no literal and no number's` ) }
+        // (AGORA-1117: a string a binding holds: its bytes; a number's
+        // digits `nurl_str_int` made are bound as bytes when it runs)
+        : i px ( __fm_pos fn x )
+        : String xt ( string_from ? < px 0 `` ( __fm_postype fn px ) )
+        ? | != 0 ( nurl_str_eq ( string_data xt ) `i8*` ) != 0 ( nurl_str_eq ( string_data xt ) `%String` ) {
+            : String r ( string_from `F.printText (` ) ( string_push_str r x )
+            ? nl { ( string_push_str r ` ++ [10]` ) } {}
+            ( string_push_str r `)` )
+            ^ @ !String String { T r }
         } {}
+        ^ @ !String String { F ( string_from `a text printed that is no literal and no number's` ) }
     } {}
     : i p ( __fm_pos fn num )
     ? < p 0 { ^ @ !String String { F ( __fm_err `an operand that is no variable: ` num ) } } {}
@@ -666,6 +662,17 @@ $ `tolean.nu`
             continue
         } {}
         ? & & ( _ix_is fn k 0 `let` ) ( _ix_is fn k 2 `call` ) ( _ix_is fn k 3 `nurl_str_int` ) {
+            // a number's digits, as the bytes they are when the conversion
+            // runs (a later print or text of them reads these, never the
+            // operand again, which may have changed since)
+            : s y ( _ix_w fn k 5 )
+            : String yt ( __fm_placety fn y cx )
+            ? == 0 ( string_len yt ) { ^ @ !i String { F ( __fm_err `the digits of no variable: ` y ) } } {}
+            : String it \ ( __fm_ity ( string_data yt ) )
+            ( __fm_ind out n ) ( string_push_str out `let mut v` ) ( string_push_str out ( _ix_w fn k 1 ) )
+            ( string_push_str out ` : List Nat := F.showDec ` ) ( string_push_str out ( string_data it ) )
+            ( string_push_str out ` ` ) ( string_push_str out ( string_data ( __fm_place y ) ) ) ( string_push_str out `\n` )
+            = lines + lines 1
             = k + k 1
             continue
         } {}
@@ -841,7 +848,11 @@ $ `tolean.nu`
             : String olst ( string_clone . cx lst )
             = . cx lst ( string_clone st )
             : i _lc \ ( __fm_model fn bl bd + k 1 m 2 cx )
-            ( string_push_str bd `  if ` ) ( string_push_str bd ( _ix_w fn m 1 ) ) ( string_push_str bd ` = 0 then return .done ` ) ( string_push_str bd ( string_data st ) ) ( string_push_str bd `\n` )
+            // (`loopcond T`, `~ T { … }`: no condition, as the translator's)
+            : s lc ( _ix_w fn m 1 )
+            ? ! | != 0 ( nurl_str_eq lc `T` ) != 0 ( nurl_str_eq lc `1` ) {
+                ( string_push_str bd `  if ` ) ( string_push_str bd lc ) ( string_push_str bd ` = 0 then return .done ` ) ( string_push_str bd ( string_data st ) ) ( string_push_str bd `\n` )
+            } {}
             : i _lb \ ( __fm_model fn bl bd + m 1 e 2 cx )
             ( string_push_str bd `  return .yield ` ) ( string_push_str bd ( string_data st ) ) ( string_push_str bd `\n\n` )
             = . cx lst olst
@@ -1776,7 +1787,11 @@ $ `tolean.nu`
     ( string_push_str out `/-- **The model is the program's**: the run of main by F.run (whose runs are A2's,\n    F.run_agree; F.runO_fst) ends as Model.main says, with what it printed. -/\ntheorem model_main_eq :\n    F.retO (F.runO VP ` )
     ( string_push_int out FM_FUEL ) ( string_push_str out ` F.entryStore [] (F.callEntry ` ) ( string_push_int out ( __fm_vpix ir mi ) ) ( string_push_str out ` ` )
     ( string_push_str out ( string_data rt ) ) ( string_push_str out `)) ` ) ( string_push_str out ( string_data rt ) )
-    ( string_push_str out ` 0 = some Model.«main».go := by\n  decide +kernel\n\n` )
+    // (a main that calls itself: its model from the depth no run reaches,
+    // as any other caller's call of it)
+    : b mrec ( string_contains recs ` main ` )
+    ( string_push_str out ? mrec ` 0 = some (Model.«main» ` ` 0 = some Model.«main».go := by\n  decide +kernel\n\n` )
+    ? mrec { ( string_push_str out FM_BOUND ) ( string_push_str out `).go := by\n  decide +kernel\n\n` ) } {}
     // (a bundle's Model.lean states the program's model only: its
     // equations need Lean's elaborator, which the bundle does not import)
     ? ! eqs {

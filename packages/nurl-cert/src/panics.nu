@@ -100,7 +100,27 @@ $ `coreir.nu`
     ^ 0
 }
 
-@ __pp_isfloat s ty → b { ^ & > ( nurl_str_len ty ) 1 == ( nurl_str_get ty 0 ) 102 }
+// (a float's type as the IR spells it: `f32`/`f64`, or LLVM's `float`,
+// `double`)
+@ __pp_isfloat s ty → b { ^ | & > ( nurl_str_len ty ) 1 == ( nurl_str_get ty 0 ) 102 ( __pp_is ty `double` ) }
+
+// Is `ty` a float, or a struct whose first field is one (at any depth): a
+// cast of it to an integer converts that field, checked inline?
+@ __pp_firstfloat CoreIR ir s ty → b {
+    : ~ String t ( string_from ty )
+    : ~ i d 0
+    ~ < d 16 {
+        ? ( __pp_isfloat ( string_data t ) ) { ^ T } {}
+        ? | == 0 ( string_len t ) != ( string_get t 0 ) 37 { ^ F } {}
+        : i r ( core_ty_index ir ( string_data t ) )
+        ? < r 0 { ^ F } {}
+        : CoreTy ct ( vec_at [CoreTy] . ir tys r )
+        ? == 0 ( vec_len [String] . ct ftys ) { ^ F } {}
+        = t ( string_clone ( vec_at [String] . ct ftys 0 ) )
+        = d + d 1
+    }
+    ^ F
+}
 
 // The variables of `fn` bound to a constant (`let <v> scalar 0 :: const
 // <type> <value>`) and their values: ids in `ids`, values in `vals`.
@@ -126,7 +146,11 @@ $ `coreir.nu`
                 : i id ?? ( __pp_num ( core_word fn k 1 ) 0 ) { T x → x F → -1 }
                 ?? ( __pp_constof ids vals ( core_word fn k 4 ) ) {
                     T x → {
-                        ? & & & >= id 0 >= x 0 < x 2147483648 & ( __pp_is ( core_word fn k 3 ) `1` ) ! ( __pp_isfloat ( core_vword fn k 1 ) ) {
+                        // (only a value the target type holds unchanged: one
+                        // below 2^(w-1) for a target of width w, and below 2^31)
+                        : i tw ( __pp_width ( core_vword fn k 1 ) )
+                        : i lim ? >= tw 32 2147483648 << 1 - tw 1
+                        ? & & & & >= id 0 > tw 0 >= x 0 < x lim ( __pp_is ( core_word fn k 3 ) `1` ) {
                             ( vec_push [i] ids id )
                             ( vec_push [i] vals x )
                         } {}
@@ -234,6 +258,17 @@ $ `coreir.nu`
             } {}
             ? >= ( __pp_find_word fn k `opaque` ) 0 {
                 ( __pp_point pts f fn line `a construct the IR does not show (opaque)` )
+            } {}
+            // a cast of a struct to an integer (`let d use s`, `assign d use
+            // s`, of another type): its first field converted, checked
+            // inline when that is a float
+            ? & | ( __pp_is w0 `let` ) ( __pp_is w0 `assign` ) & >= ( core_nwords fn k ) 4 ( __pp_is ( core_word fn k 2 ) `use` ) {
+                : i did ? ( __pp_is w0 `let` ) ?? ( __pp_num ( core_word fn k 1 ) 0 ) { T x → x F → -1 } ( __pp_opid ( core_word fn k 1 ) )
+                : s sty ( __pp_vty fn ( __pp_opid ( core_word fn k 3 ) ) )
+                ? & & > ( __pp_width ( __pp_vty fn did ) ) 0 > ( nurl_str_len sty ) 0 & == ( nurl_str_get sty 0 ) 37 ( __pp_firstfloat ir sty ) {
+                    = inl + inl 1
+                    ( __pp_point pts f fn line `a conversion of a float to an integer, out of range` )
+                } {}
             } {}
             : i js ( __pp_find_word fn k `scalar` )
             ? >= js 0 {

@@ -351,7 +351,8 @@ prog.cert/
   caps.tsv        the capability table the classes were read with (stdlib/caps.tsv);
                   beside Caps.lean
   Model.core      F.model: nurlc's value-carrying core IR of the program
-                  (--emit-core=values), Model.lean's input; with --model
+                  (--emit-core=values), Model.lean's input; only when F.model
+                  is proved (with --model; certify removes both files otherwise)
   Model.lean      F.model: P, VP, vp_erase, pv_cert, the model and
                   Prog.model_main_eq; only when Lean proves them
 ```
@@ -818,8 +819,9 @@ the library. Each claim's premises name the same rows.
   Model.lean, that Model.lean is the one `fmodel` writes of Model.core,
   byte for byte (its term, model and statements made again), and that
   Lean proves pv_cert, vp_erase and Prog.model_main_eq again on the
-  standard axioms, the ones the claim lists; without it, that neither
-  file is there and the claim is `open`;
+  standard axioms, the ones the claim lists (Lean is not run on a
+  Model.lean that failed one of the checks before it); without it, that
+  neither file is there and the claim is `open`;
 - that the bundle has Elab.lean when the manifest records
   `hashes.elab_lean` (and the program is accepted), and none otherwise;
 - that the `formal/` tree is the pinned one;
@@ -859,7 +861,8 @@ the library. Each claim's premises name the same rows.
   reason (a conditional program's assumed ones `unsupported`); in one not
   accepted none is above `open` (a refused one's are `refused`). The
   counts beside them are exactly what the functions add up to;
-- that N.cap follows M.unsafe, and that nothing is claimed beyond it.
+- that N.cap follows M.unsafe, that F.model follows N.cap (open or
+  not), and that nothing is claimed beyond F.model.
 
 For a refused or unsupported program it checks instead that there is no
 Claims.lean and that no claim is above `open`. The exit code is 0 only
@@ -910,7 +913,9 @@ the step from Program.core on: the kernel refuses any term but the one
 `C.Elab.elabIR` builds from Program.core's words. `verify --rebuild` checks
 the whole step where nurlc and the translator are at hand: it runs
 `nurlc --emit-core` on the recorded sources, from the program's root, and the translator on
-Program.core again, and compares both byte for byte. The selftest swaps
+Program.core again, and compares both byte for byte; with Model.core in
+the bundle, it runs `nurlc --emit-core=values` on the same sources too
+and compares its output with Model.core byte for byte. The selftest swaps
 another program's term into a bundle without Elab.lean: plain verify
 passes it, and `--rebuild` refuses it. The same holds of Program.core's own
 records: what a plain `verify` checks against them (the `unsafe-<n>` rows,

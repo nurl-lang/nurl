@@ -17,7 +17,9 @@
 #
 #  Env: NURLC (default build/nurlc), NURL_CERT (default build/nurl-cert),
 #  INTERP_CORPUS=tests|examples|all (default all).
-#  Exit 0 iff no program the interpreter runs disagrees.
+#  Exit 0 iff no program the interpreter runs disagrees, and every binary
+#  run as a reference finishes within its 10 s (one that does not is
+#  reported as TIMEOUT, not compared). An unknown INTERP_CORPUS exits 2.
 # ============================================================
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -26,11 +28,12 @@ export NURL_STDLIB="$ROOT"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 CORPUS="${INTERP_CORPUS:-all}"
+case "$CORPUS" in tests|examples|all) ;; *) echo "interp: INTERP_CORPUS=$CORPUS: expected tests, examples or all" >&2; exit 2 ;; esac
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 [ -x "$NURLC" ] || { echo "interp: $NURLC not found — run ./build.sh" >&2; exit 2; }
 [ -x "$CERT" ] || { echo "interp: $CERT not found — build packages/nurl-cert" >&2; exit 2; }
 
-agree=0; disagree=0; unsup=0; noir=0
+agree=0; disagree=0; unsup=0; noir=0; slow=0
 : > "$TMP/reasons"
 
 # run_one NAME SRC EXPECTED_STATUS EXPECTED_STDOUT_FILE
@@ -84,10 +87,13 @@ if [ "$CORPUS" = examples ] || [ "$CORPUS" = all ]; then
         fi
         if ! "$ROOT/nurl.sh" "$src" "$TMP/e.bin" > /dev/null 2>&1; then noir=$((noir + 1)); continue; fi
         timeout 10 "$TMP/e.bin" < /dev/null > "$TMP/e.out" 2>/dev/null
-        run_one "examples/$name" "$src" "$?" "$TMP/e.out"
+        brc=$?
+        # (a binary past its 10 s did not finish: no reference to compare with)
+        if [ "$brc" = 124 ]; then slow=$((slow + 1)); echo "  TIMEOUT  examples/$name: the binary did not finish in 10 s"; continue; fi
+        run_one "examples/$name" "$src" "$brc" "$TMP/e.out"
     done
 fi
 
 echo "interp: $agree agree, $disagree disagree, $unsup not run (by reason below), $noir with no IR or no binary"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
-[ "$disagree" = 0 ]
+[ "$disagree" = 0 ] && [ "$slow" = 0 ]

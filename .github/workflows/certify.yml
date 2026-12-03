@@ -19,6 +19,8 @@ on:
       - 'tools/cert_summaries.py'
       - 'examples/**'
       - 'compiler/nurlc.nu'
+      # (the interpreter gate's corpus: compiler/tests/*.nu and its goldens)
+      - 'compiler/tests/**'
       - 'stdlib/runtime_core.c'
       - 'stdlib/caps.tsv'
       - 'nurl.sh'
@@ -82,7 +84,7 @@ jobs:
                 # (the push's `paths:` above, kept in step with them)
                 certify="$(python3 tools/ci_touches.py --base "$BASE" \
                   'formal/**' '!formal/rules/**' 'packages/nurl-cert/**' 'tools/ncore/**' \
-                  'tools/cert_summaries.py' 'examples/**' 'compiler/nurlc.nu' \
+                  'tools/cert_summaries.py' 'examples/**' 'compiler/nurlc.nu' 'compiler/tests/**' \
                   'stdlib/runtime_core.c' 'stdlib/caps.tsv' 'nurl.sh' 'nurl.bat' 'build.bat' \
                   'docs/dev/certificate.schema.json' '.github/workflows/certify.yml')"
               fi ;;

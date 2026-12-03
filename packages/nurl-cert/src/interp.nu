@@ -466,6 +466,9 @@ $ `coreir.nu`
                                     ? | < e 0 < m 0 { ^ ( _ix_unsup st `a loop with no loopcond or end` ) } {}
                                     : ~ b go T
                                     ~ go {
+                                        // (each round counts, an empty one too)
+                                        = . st steps + . st steps 1
+                                        ? > . st steps 50000000 { ^ ( _ix_unsup st `a run longer than the interpreter's bound` ) } {}
                                         : i rc ( _ix_range ir fn bl vals st + k 1 m )
                                         ? != rc IX_NEXT { ^ rc } {}
                                         : i c ?? ( _ix_op fn vals st m 0 ( _ix_w fn m 1 ) ) { T x → x F ex → { ^ ( _ix_unsup st ( string_data ex ) ) } }
@@ -497,6 +500,10 @@ $ `coreir.nu`
 // printer of numbers. Its value in st.rv.
 @ _ix_call CoreIR ir s callee ( Vec i ) args inout IState st → i {
     : i na ( vec_len [i] args )
+    // (this call's `inout` values only: a printer has none, and an earlier
+    // call's are no one's now)
+    = . st outi ( vec_new [i] )
+    = . st outv ( vec_new [i] )
     ? & == na 1 | | != 0 ( nurl_str_eq callee `nurl_print` ) != 0 ( nurl_str_eq callee `nurl_println` ) != 0 ( nurl_str_eq callee `puts` ) {
         : i si ( vec_at [i] args 0 )
         ? | < si 0 >= si ( vec_len [String] . st strs ) { ^ ( _ix_unsup2 st `a text the interpreter did not make, printed by ` callee ) } {}
@@ -564,6 +571,13 @@ $ `coreir.nu`
 // value in st.rv, IX_PANIC, IX_UNSUP), and the message.
 @ interp_main CoreIR ir → IState {
     : ~ IState st @ IState { ( string_new ) ( string_new ) 0 0 0 0 ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) }
+    // (a global set at start: its initialiser runs before main, and the
+    // interpreter does not run it)
+    ? > ( vec_len [CoreInit] . ir inits ) 0 {
+        : CoreInit gi ( vec_at [CoreInit] . ir inits 0 )
+        = . st end ( _ix_unsup2 st `a global set at start, before main, by ` ( string_data . gi func ) )
+        ^ st
+    } {}
     : ( Vec i ) none ( vec_new [i] )
     : i r ( _ix_call ir `main` none st )
     = . st end ? == r IX_NEXT IX_RET r
