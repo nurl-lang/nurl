@@ -1785,7 +1785,10 @@ $ `coreir.nu`
                 ? ( __eq op `c` ) { ^ @ !String String { F ( __u m p `a string literal held in a struct field` ) } } {}
                 : i x1 \ ( __field_var m t op dest )
                 : String xt1 \ ( __rd_ty m t op )
-                ? ( __sw ( string_data xt1 ) `(.vec` ) { ^ @ !String String { T ( __f1 `.view %` ( string_data ( __ns x1 ) ) ) } } {}
+                ? ( __sw ( string_data xt1 ) `(.vec` ) {
+                    ? ! ( __lit_text m t op ) { ^ @ !String String { F ( __u m p `owned text held in a struct field` ) } } {}
+                    ^ @ !String String { T ( __f1 `.view %` ( string_data ( __ns x1 ) ) ) }
+                } {}
                 ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns x1 ) ) ) }
             } {}
             : ~ b sc ( __eq op `c` )
@@ -1817,6 +1820,9 @@ $ `coreir.nu`
                     : String xt \ ( __rd_ty m t o )
                     = viewit ( __sw ( string_data xt ) `(.vec` )
                 } {}
+                // (…of owned text only where it is a literal's: a fresh string
+                // stored there is handed to nothing, nurlc's EG_FRESHSTR)
+                ? & viewit ! ( __lit_text m t o ) { ^ @ !String String { F ( __u m p `owned text held in a struct field` ) } } {}
                 ? viewit {
                     : i y ( __fresh t )
                     ( __pre_add pre y ( string_data ( __f1 `.view %` ( string_data ( __ns x ) ) ) ) )
@@ -3183,6 +3189,22 @@ $ `coreir.nu`
         = l + l 1
     }
     ^ @ !b String { T F }
+}
+
+// lit_text: is operand `op` a variable bound from a string literal (`let x
+// use c`): static text the program never frees, of which a view stays good
+// (AGORA-1101)?
+@ __lit_text TlMod m TlSt t s op → b {
+    ? ! ( __vref op ) { ^ F } {}
+    : i p . t p
+    : String w ( __ns ( __pint_from op 1 ) )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & & ( __eq ( __wd m p l 1 ) ( string_data w ) ) ( __eq ( __wd m p l 2 ) `use` ) ( __eq ( __wd m p l 3 ) `c` ) { ^ T } {}
+        = l + l 1
+    }
+    ^ F
 }
 
 // kept: does `f` keep its parameter `j` or let it escape, not taking it over

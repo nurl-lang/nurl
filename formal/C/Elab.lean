@@ -2014,6 +2014,15 @@ def freshTextB (c : Ctx) (o : W) : Bool :=
         | _ => false
   | none => false
 
+/-- AGORA-1101: is operand `o` a variable bound from a string literal (`let
+    x use c`, `__lit_text`): static text, of which a view stays good? -/
+def litTextB (c : Ctx) (o : W) : Bool :=
+  match vref o with
+  | some id => c.body.any fun l => match l with
+      | [k0, x, k2, k3] => k0 == kLet && k2 == kUse && k3 == kC && idOf x == some id
+      | _ => false
+  | none => false
+
 /-- AGORA-1120: `c<n>`, the literal number an element read's index
     argument is (IR version 3), read as `c`: any number (`__is_cnum`). The
     word's first byte is its lowest one (`wordOf`), so most words are told
@@ -2787,7 +2796,9 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
               if op == kC then M.fail else do
                 let (x, cp) ← fieldVarS c d op
                 match rdTy c op with
-                | some (.vec _) => pure ([], .view x, cp)
+                -- (owned text only where it is a literal's: a fresh string
+                -- stored there is handed to nothing, nurlc's EG_FRESHSTR)
+                | some (.vec _) => if litTextB c op then pure ([], .view x, cp) else M.fail
                 | some _ => pure ([], .var x, cp)
                 | none => M.fail
             else if op == kC then pure ([], .expr .any, [])
@@ -2810,7 +2821,7 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
               let (x, cp) ← fieldVarS c d op
               if rawFieldAt c d j then
                 match rdTy c op with
-                | some (.vec _) => do
+                | some (.vec _) => if !litTextB c op then M.fail else do
                   let y ← M.fresh
                   pure (y, cp, [(y, Rhs.view x)])
                 | some _ => pure (x, cp, [])
