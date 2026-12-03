@@ -2670,7 +2670,7 @@ of all four kinds). The harness also runs each proved model against
 its binary (Lean's `#eval` of `Model.main`, the binary with stdin empty):
 the bytes printed and the exit status must be the same (the last full
 run: 17 of 17 agree). A difference fails the run, as a refused proof does.
-On each proved model it also states a first `F.defined` (AGORA-1023):
+On each proved model it also states a first F.defined (AGORA-1023):
 `main_defined`, that main's run ends and not with a panic, from
 `model_main_eq` (main takes no input, so its one run is the program's;
 the kernel decides it on `Model.main`). A model that panics is reported,
@@ -2683,13 +2683,13 @@ chain from main; what is reached is over-approximated, so a point a run
 reaches is never missing. It is not a theorem: the harness holds it
 against the model (no point listed and a proved model: main_defined must
 be proved; a binary that panics: a point must be listed). Step 2 and
-`F.term` for a program with no input: a proved model's calls into the
+F.term for a program with no input: a proved model's calls into the
 runtime are prints only (any other is not modelled), so main's one run is
 the program's, and `main_defined` discharges every point the list holds
 and says the program always finishes. The harness reports both per
 program (the last full run: 7 points in 5 programs discharged, F.term
 for 17 of 17). Not done yet: a proof per point for a function's every argument
-(a program that reads input), and `F.term` beyond that one run. Not yet: a literal handed straight to a
+(a program that reads input), and F.term beyond that one run. Not yet: a literal handed straight to a
 function (a static text, `Rhs.slit`: F runs stores with no block), a view
 of part of a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
