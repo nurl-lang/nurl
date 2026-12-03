@@ -1314,6 +1314,28 @@ $ `coreir.nu`
     ^ out
 }
 
+// (AGORA-1129) Does the call at line l, of `f`, hand it an argument its
+// `lkind` says the result lends that names a variable of `out`?
+@ __lent_hit TlMod m i p i l s f ( Vec i ) out → b {
+    : ( Slice u ) lk ( slice_of_str ( __sval m f `lkind` `` ) )
+    : i nw ( __nw m p l )
+    : ~ i j 0
+    ~ < + 5 j nw {
+        ? & < j ( slice_len [u] lk ) != 48 ( slice_byte lk j ) {
+            : s arg ( __wd m p l + 5 j )
+            : i sl ( nurl_str_find arg `/` )
+            : String base ? < sl 0 ( string_from arg ) ( __sl arg 0 sl )
+            : ~ i q 0
+            ~ < q ( vec_len [i] out ) {
+                ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) { ^ T } {}
+                = q + q 1
+            }
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 // views_of: `k` and the variables that may view it.
 @ __views_of TlMod m TlSt t i k → ( Vec i ) {
     : i p . t p
@@ -1348,12 +1370,19 @@ $ `coreir.nu`
                         : s w2 ( __wd m p l 2 )
                         ? ( __eq w2 `call` ) {
                             : s f ( __wd m p l 3 )
-                            // (…or one whose result lends an argument whole,
-                            // __lends_whole: a borrow of it, AGORA-1129)
-                            ? | | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) ( __borrowed m f ) ( __lends_whole m f ) {
+                            ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) ( __borrowed m f ) {
                                 ( vec_push [i] out j )
                                 = changed T
-                            } {}
+                            } {
+                                // (…or one whose result lends an argument
+                                // whole, __lends_whole: a borrow of the ones
+                                // its `lkind` names - unless what is dropped
+                                // is a lent binding itself, AGORA-1129)
+                                ? & & ( __lends_whole m f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
+                                    ( vec_push [i] out j )
+                                    = changed T
+                                } {}
+                            }
                         } {
                             // (a raw view temporary, or a binding of a lent
                             // result, __lent_holds - when what is dropped is

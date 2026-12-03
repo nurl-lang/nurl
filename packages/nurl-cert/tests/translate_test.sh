@@ -71,6 +71,18 @@ rc=$(tl "$TMP/lf.core"); [ "$rc" = 0 ] && ok "a lent-back String's program trans
 awk '/^fn\tmain\t/{m=1} m && /^line 18$/ && !d {print; print "drop 1"; d=1; next} {print}' "$TMP/lf.core" > "$TMP/lf2.core"
 grep -qx 'drop 1' "$TMP/lf2.core" || bad "the lent-back edit applied"
 expect_unsupported "a lent-back String read after its source's drop" "$TMP/lf2.core" "read after its drop"
+# ...and only what the result lends counts: `r := first s t` lends `s`
+# alone (`lkind=10`), `q := fwd r` lends it on. A drop of `t`, or of the
+# lent binding `r` (which releases nothing), before a read of `q` stays a
+# translation; a drop of `s` does not (#2578's review).
+printf '$ `stdlib/core/string.nu`\n\n@ first String a String b → String { ^ a }\n\n@ fwd String x → String { ^ x }\n\n@ main → i {\n    : String s ( string_from `a string long enough for the heap, one` )\n    : String t ( string_from `a string long enough for the heap, two` )\n    : String r ( first s t )\n    : String q ( fwd r )\n    ^ + ( string_len r ) ( string_len q )\n}\n' > "$TMP/lk.nu"
+"$NURLC" --emit-core "$TMP/lk.nu" > "$TMP/lk.core" 2> /dev/null || bad "lk: nurlc --emit-core"
+lk_drop() { awk -v d="drop $1" '/^fn\tmain\t/{m=1} m && /^line 12$/ && !x {print; print d; x=1; next}
+    m && /^eval call string_len 1 v5$/ && !y {y=1; next} {print}' "$TMP/lk.core" > "$TMP/lk$1.core"
+    grep -qx "drop $1" "$TMP/lk$1.core" || bad "the lk edit drop $1 applied"; }
+lk_drop 3; rc=$(tl "$TMP/lk3.core"); [ "$rc" = 0 ] && ok "a result read after a drop of an argument it does not lend" || bad "a result read after a drop of an argument it does not lend (exit $rc)"
+lk_drop 5; rc=$(tl "$TMP/lk5.core"); [ "$rc" = 0 ] && ok "a forwarded result read after a drop of the lent binding it came from" || bad "a forwarded result read after a drop of the lent binding it came from (exit $rc)"
+lk_drop 1; expect_unsupported "a forwarded result read after its source's drop" "$TMP/lk1.core" "read after its drop"
 
 # A statement the translation has no rule for.
 awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "defer"; print "end"; d=1; next} {print}' \

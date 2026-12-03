@@ -1765,23 +1765,19 @@ def lendsWholeB (sm : Summary) : Bool :=
 /-- The lines of the body that may add a variable to `__views_of`'s set,
     in order, each as the variable it adds and the variables its words name
     by their roots (from the fourth word on): a `let j call f …` whose `f`
-    hands back a view of what it is handed (`viewCallB`) or lends an
-    argument whole (`lendsWholeB`: its result is a borrow of the argument,
-    so a drop of the argument ends it, AGORA-1129), or a `let j use …` of a
-    temporary `j` that is raw text holding a view (`views`, `__view_vars`).
-    (The translator adds a call whose summary says it lends its result too,
-    `__borrowed`; the subset has no other, `letCallOk`.) Read once per
-    function: every `drop` of it runs the passes below over these lines
-    only. -/
-def viewEdges (tops : List (List W)) (body : List (List W)) (vs : List (Nat × Nat × Nat × W))
-    (views : List Nat) : List (Nat × List Nat) :=
+    hands back a view of what it is handed (`viewCallB`), or a `let j use …`
+    of a temporary `j` that is raw text holding a view (`views`,
+    `__view_vars`). (The translator adds a call whose summary says it lends
+    its result too, `__borrowed`; the subset has no other, `letCallOk`.
+    A result lent whole is `lentEdges`'.) Read once per function: every
+    `drop` of it runs the passes below over these lines only. -/
+def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat) :
+    List (Nat × List Nat) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
     | kLet :: j :: kCall :: f :: more =>
       match idOf j with
-      | some jj =>
-        if viewCallB.any (prefixN · (wordOf f)) || lendsWholeB (sumOf tops f) then some (jj, roots (f :: more))
-        else none
+      | some jj => if viewCallB.any (prefixN · (wordOf f)) then some (jj, roots (f :: more)) else none
       | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with
@@ -1810,15 +1806,28 @@ def lentHolds (tops : List (List W)) (body : List (List W)) : Nat → List Nat �
       | _ => acc) out
     if o'.length == out.length then out else lentHolds tops body n o'
 
-/-- (AGORA-1129) The lines binding a lent result on by `use` (`lh`, from
-    `lentHolds`), as `viewEdges`' lines: a drop of what the result lends
-    ends them too. (Not for a drop of a lent binding itself, which releases
-    nothing: the translator's `__views_of` leaves them out then.) -/
-def lentUseEdges (lh : List Nat) (body : List (List W)) : List (Nat × List Nat) :=
+/-- (AGORA-1129) The lines that make a lent result, as `viewEdges`' lines:
+    a `let j call f n a₀ …` whose `f` lends an argument whole
+    (`lendsWholeB`), naming the arguments its `lkind` says it lends, and a
+    `let j use …` binding a lent result on (`lh`, from `lentHolds`). A drop
+    of what the result lends ends them too. (Not a drop of a lent binding
+    itself, which releases nothing: the translator's `__views_of` leaves
+    them out then.) -/
+def lentEdges (tops : List (List W)) (lh : List Nat) (body : List (List W)) : List (Nat × List Nat) :=
+  let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
+    | kLet :: j :: kCall :: f :: _ :: args =>
+      match idOf j with
+      | some jj =>
+        let sm := sumOf tops f
+        if lendsWholeB sm then
+          let lk := (sm.val kLkind).getD []
+          some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if lk.getD i 48 != 48 then some a else none))
+        else none
+      | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with
-      | some jj => if lh.contains jj then some (jj, more.filterMap fun w => rootId (wordOf w)) else none
+      | some jj => if lh.contains jj then some (jj, roots more) else none
       | none => none
     | _ => none
 
@@ -1880,7 +1889,7 @@ structure Ctx where
       handed back (`lentTakenOk`). -/
   resLent : Bool := false
   /-- (AGORA-1129) The function's bindings of a lent result (`lentHolds`),
-      and the lines binding one on by `use` (`lentUseEdges`). -/
+      and the lines making one (`lentEdges`). -/
   lh : List Nat := []
   ledges : List (Nat × List Nat) := []
 
@@ -4325,8 +4334,8 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | some (its, .eof, _) => some its
     | _ => none
   let lh := lentHolds tops fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges tops fn.body fn.rvars views, cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, lentUseEdges lh fn.body⟩
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
+    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops lh fn.body⟩
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
@@ -4475,8 +4484,8 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let (own, lends) ← lentSig sm fn own
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let lh := lentHolds tops fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges tops fn.body fn.rvars views, cl,
-    fn.np, none, tops, [], [], [], !own, lh, lentUseEdges lh fn.body⟩
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
+    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops lh fn.body⟩
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   let params ← (List.range fn.np).mapM fun j =>
