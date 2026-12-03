@@ -38,7 +38,9 @@ AGORA-1124's `call_res_owns`). The one premise the step takes from the run
 around it is that no orphan waits where a source statement steps (`hno`).
 A run without the sweep (`stepsK0_low`) meets it from a start with no
 orphan, since no step marks a block dead (`A2.Step.noOrphan`). That run
-ends normally, at `skip`; a run that panics is not one of them.
+ends normally, at `skip`; a run that panics is not one of them. `stepsK_low`
+lifts it to a run with the sweep (`A2.Steps`) whose invariant says no orphan
+waits after the sweep, as `stepsC_low` does.
 -/
 
 namespace D.Tie
@@ -781,6 +783,101 @@ theorem stepsK0_low {P : Prog} (hP : ProgOK P) {S R : List Var} (I : Mem → SK 
       exact absurd rfl (Dead.steps0 hrest hd).ne_skip
     obtain ⟨p2, st', ow', hp2, hrun2, hr'⟩ :=
       ih hR (Step.noOrphan hst hno0) s2 rfl (hpres _ _ _ _ hIs hst) hwf2 hcl2 hS2 hr1
+    refine ⟨ops ++ p2, st', ow', hlow _ hp2, ?_, hr'⟩
+    rw [runJOps_append, hrun]
+    exact hrun2
+  | panic => cases hR
+
+/-! ## With the sweep
+
+A2's `Steps` ends every step with the marking sweep and the settling after
+it. The sweep keeps every slot (`Mem.sweepD_st`), so it keeps `RelK`:
+`FrameRelR` by `frameRelR_sweepD`, `MidCall` by `midCall_sweepD`, and `JReg`
+and `XInv` read the slots alone. As in `stepsC_low` (D/Control.lean), the
+run's invariant says no orphan waits, so the settling reaps nothing. -/
+
+theorem XP.st {M : Mem} {x : Var} {m : Mem} {c : Stmt} (h : XP M x m c) :
+    ∀ {m' : Mem}, m'.st x = m.st x → XP M x m' c := by
+  induction h with
+  | assign r h => intro m' he; exact .assign r (he.trans h)
+  | seq hn hc hg => intro m' he; exact .seq hn (cov_st he hc) hg
+  | scope hr _ ih => intro m' he; exact .scope hr (ih he)
+  | scopeD hr _ ih => intro m' he; exact .scopeD hr (ih he)
+
+theorem XInv.st {M : Mem} {x : Var} {fn : Fn} {m m' : Mem} {c : Stmt} (h : XInv M x fn m c)
+    (he : m'.st x = m.st x) : XInv M x fn m' c := by
+  rcases h with h | ⟨M2, v, h1, h2, h3⟩ | h
+  · exact .inl (h.st he)
+  · exact .inr (.inl ⟨M2, v, h1, cov_st he h2, h3⟩)
+  · exact .inr (.inr h)
+
+/-- **The sweep keeps the caller's relation.** -/
+theorem RelK.sweepD {S R : List Var} {s : SK} {m : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (h : RelK S R s m st ownMap) (hh : HeapOK m) :
+    RelK S R s m.sweepD st ownMap := by
+  cases hq : s.call? with
+  | none =>
+    simp only [RelK, hq] at h ⊢
+    exact ⟨frameRelR_sweepD h.1 hh, h.2⟩
+  | some q =>
+    obtain ⟨x, fn, M, c⟩ := q
+    simp only [RelK, hq] at h ⊢
+    obtain ⟨hrM, hjM, hxj, hmc, hnx, hxS, hfc, hMx, hxi⟩ := h
+    exact ⟨hrM, hjM, hxj, midCall_sweepD hmc, hnx, hxS, hfc, hMx, hxi.st (by simp)⟩
+
+/-- A dead statement stays dead over the settling. -/
+theorem Dead.settle {P : Prog} {m m2 : Mem} {s s2 : Stmt} (h : Settle P m s m2 s2)
+    (hd : Dead s) : Dead s2 := by
+  induction h with
+  | done _ => exact hd
+  | reap hst _ _ ih => exact ih (hd.step hst)
+
+/-- A dead statement stays dead over a run with the sweep. -/
+theorem Dead.steps {P : Prog} {m m' : Mem} {c t : Stmt} (h : Steps P m c (.ok m' t))
+    (hc : Dead c) : Dead t := by
+  generalize hR : (Res.ok m' t) = R0 at h
+  induction h with
+  | refl => cases hR; exact hc
+  | step hst hset _ ih => exact ih (Dead.settle hset (hc.step hst)) hR
+  | panic => cases hR
+
+/-- **A whole run with the sweep** (`A2.Steps`) of a body with calls, when it
+    ends normally (at `skip`), runs one whole way through its lowering
+    between related frames. `I` says, besides what `stepsK0_low` asks of it,
+    that no orphan waits (as in `stepsC_low`), and holds at the swept store
+    after each step, so the settling reaps nothing. -/
+theorem stepsK_low {P : Prog} (hP : ProgOK P) {S R : List Var} (I : Mem → SK → Prop)
+    (hI : ∀ m s, I m s → ¬ Orphan m ∧ (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧
+      TypedAt P m s.stmt ∧ CatchOK m s.stmt)
+    (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+    (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2) :
+    ∀ {m m' : Mem} {t : Stmt}, Steps P m t (.ok m' .skip) →
+      ∀ (s : SK), s.stmt = t → I m s → s.WF → s.Calls P R → (∀ x ∈ s.vars, x ∈ S) →
+      ∀ {st : D.JState} {ownMap : Nat → List Nat}, RelK S R s m st ownMap →
+      ∃ p st' ownMap', LowK P s p ∧ runJOps p st = some st' ∧
+        FrameRelR S R m' st' ownMap' ∧ JReg S m' st' := by
+  intro m m' t h
+  generalize hR : (Res.ok m' Stmt.skip) = R0 at h
+  induction h with
+  | refl =>
+    intro s hs _ _ _ _ st ownMap hr
+    cases hR
+    obtain rfl := SK.stmt_skip hs
+    exact ⟨[], st, ownMap, .skip, rfl, hr⟩
+  | @step m1 m2 m3 t1 t2 t3 _ hst hset hrest ih =>
+    intro s hs hIs hwf hcl hS st ownMap hr
+    subst hs
+    obtain ⟨hno0, hlt, hcd, ht, hck⟩ := hI _ _ hIs
+    have hno : s.Settled m1 := fun _ _ _ => hno0
+    obtain ⟨hnv, hh⟩ := hstep _ _ _ _ hIs hst
+    rcases stepK_low hP s hst hwf hcl hS hlt hno hcd ht hck hnv hh hr with
+      hd | ⟨s2, rfl, hwf2, hcl2, hS2, ops, st1, ow1, hlow, hrun, hr1⟩
+    · subst hR
+      exact absurd rfl (Dead.steps hrest (Dead.settle hset hd)).ne_skip
+    have hI2 := hpres _ _ _ _ hIs hst
+    obtain ⟨rfl, rfl⟩ := settle_of_noOrphan hset (hI _ _ hI2).1
+    obtain ⟨p2, st', ow', hp2, hrun2, hr'⟩ :=
+      ih hR s2 rfl hI2 hwf2 hcl2 hS2 (hr1.sweepD hh)
     refine ⟨ops ++ p2, st', ow', hlow _ hp2, ?_, hr'⟩
     rw [runJOps_append, hrun]
     exact hrun2
