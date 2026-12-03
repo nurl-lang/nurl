@@ -17,6 +17,7 @@ public import D.RunCover
 public import D.RunCov
 public import D.CallWhole
 public import D.CallSim
+public import D.CallRes
 public import D.CallStep
 
 @[expose] public section
