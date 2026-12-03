@@ -2799,8 +2799,22 @@ if "$C" verify "$FM/fm.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" 
     && grep -q "ok    --rebuild: nurlc makes Model.core from the sources again" "$FM/vr"; then
     ok "--rebuild: a fresh bundle's Model.core is its source's"
 else bad "--rebuild: a fresh bundle's Model.core is its source's"; grep FAIL "$FM/vr" | head -5; fi
+# A bundle whose Model.core and Model.lean are another program's, their
+# hashes made to match: every other check holds (the model is a proved one,
+# fmodel's of that Model.core), and only --rebuild ties Model.core to the
+# sources.
 mkdir -p "$FM/r2"; sed 's/: ~ i n 7/: ~ i n 9/' "$FM/fm.nu" > "$FM/r2/fm.nu"
-out="$("$C" verify "$FM/fm.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" --root "$FM/r2" 2>&1)"; rc=$?
+( cd "$FM/r2" && "$C" certify fm.nu --model "${CA[@]}" ) > "$FM/r2/out" 2>&1
+rm -rf "$FM/w"; cp -r "$FM/fm.cert" "$FM/w"; cp "$FM/r2/fm.cert/Model.core" "$FM/r2/fm.cert/Model.lean" "$FM/w/"
+python3 - "$FM/w" <<'EOF'
+import hashlib, json, sys
+d = sys.argv[1]; p = d + "/manifest.json"; m = json.load(open(p))
+for f, k in (("Model.core", "model_core"), ("Model.lean", "model_lean")):
+    m["hashes"][k] = hashlib.sha256(open(d + "/" + f, "rb").read()).hexdigest()
+open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF
+cmp -s "$FM/w/Model.core" "$FM/fm.cert/Model.core" && bad "the other program's Model.core differs"
+out="$("$C" verify "$FM/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" --root "$FM" 2>&1)"; rc=$?
 if [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q "FAIL  --rebuild: nurlc makes Model.core from the sources again"; then
     ok "--rebuild: a Model.core that is not the sources' fails"
 else bad "--rebuild: a Model.core that is not the sources' fails (verify rc $rc)"; printf '%s\n' "$out" | grep FAIL | sed 's/^/        /'; fi
