@@ -16,6 +16,7 @@ public import D.OwnCover
 public import D.RunCover
 public import D.RunCov
 public import D.CallWhole
+public import D.CallSim
 
 @[expose] public section
 
