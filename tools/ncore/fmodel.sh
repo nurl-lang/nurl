@@ -181,9 +181,9 @@ mut_re() {
     esac
 }
 
-# Pass A, one program: INDEX SRC. Writes $TMP/<INDEX>.<name>.vars and .log.
+# Pass A, one program: INDEX SRC. Writes $TMP/p<INDEX>.vars and .log.
 prep() {
-    local f="$2" b k; b="$(basename "$f" .nu)"; k="$1.$b"   # (k: the files' key, b: the name shown)
+    local f="$2" b k; b="$(basename "$f" .nu)"; k="p$1"   # (k: the files' key, the index alone; b: the name shown)
     local V="$TMP/$k.vars" L="$TMP/$k.log"
     : > "$L"; printf '%s\n' "$f" > "$TMP/$k.src"
     {
@@ -322,7 +322,7 @@ echo "fmodel: $JOBS Lean runs at a time, each capped at ${LEAN_CAP:-no} MB"
 for i in "${!files[@]}"; do printf '%s\0%s\0' "$i" "${files[$i]}"; done | xargs -r -0 -n 2 -P "$JOBS" bash -c 'prep "$0" "$1"'
 retried=0
 for i in "${!files[@]}"; do
-    f="${files[$i]}"; k="$i.$(basename "$f" .nu)"
+    f="${files[$i]}"; k="p$i"
     if grep -qx 'st=retry' "$TMP/$k.vars" 2>/dev/null; then
         retried=$((retried + 1)); LEAN_CAP="" prep "$i" "$f"; echo "heavy=1" >> "$TMP/$k.vars"
     fi
@@ -337,7 +337,7 @@ done
 # (one task a line; a program's name, a function's and a kind have no blank)
 mkdir -p "$TMP/t"; : > "$TMP/heavy"; : > "$TMP/retry"
 for i in "${!files[@]}"; do
-    f="${files[$i]}"; b="$i.$(basename "$f" .nu)"   # (the files' key)
+    f="${files[$i]}"; b="p$i"   # (the files' key: the index alone, so a task line is safe for xargs)
     st=; chk_ms=0; heavy=0; . "$TMP/$b.vars"
     [ "$st" = proved ] || continue
     {
@@ -368,7 +368,7 @@ fi
 
 # Pass C: the report.
 for i in "${!files[@]}"; do
-    f="${files[$i]}"; b="$(basename "$f" .nu)"; k="$i.$b"   # (k: the files' key, b: the name shown)
+    f="${files[$i]}"; b="$(basename "$f" .nu)"; k="p$i"   # (k: the files' key, b: the name shown)
     st=; pp_n=-1; pp_fail=0; def_this=0; reason=
     # (a program pass A left no verdict for fails the run)
     if [ ! -s "$TMP/$k.vars" ] || ! . "$TMP/$k.vars" || [ -z "$st" ] || [ "$st" = retry ]; then
