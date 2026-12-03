@@ -144,17 +144,17 @@ public import D.Embed
   its result, so no frozen node inside a `recover` frame records a slot of the frame's caller
   (`D.Tie.catchR_frozen_io`, `D/RecoverFrame.lean`): a caught panic abandons none that holds
   one. The composition of a whole call, from these pieces, is still to come.
-- **D/HandOver.lean (AGORA-1100, step 2c-iv)**: the `sink` hand-overs in the extractor's
-  order. `D.Tie.sinkOpsR` hands each argument over in one go; the extracted graph puts each
-  argument's load (`D.Tie.loadsR`) where the IR loads it and every sink (`D.Tie.sinksR`) at
-  the call. A sink on a register and a load on other slots commute (`D.Tie.swap_step`), so a
+- **D/HandOver.lean (AGORA-1100, step 2c-iv)**: a call's `sink` loads ahead of its sinks.
+  `D.Tie.sinkOpsR` hands each argument over in one go; `D.Tie.loadsR` puts each argument's
+  load ahead of the call and `D.Tie.sinksR` every sink at the call. A sink on a register then a
+  load on other slots may swap in that direction (`D.Tie.swap_step`), so a
   run of `sinkOpsR` that succeeds is a run of the loads then the sinks, with the same result,
   when the registers are distinct and none is an argument (`D.Tie.sinkOpsR_split`).
 - **D/Embed.lean (AGORA-1100, step 2c-iv)**: a body's lowering inside the extracted graph.
   `D.Tie.Walk cfg P os Q`: from a position (a block and an offset) the graph runs exactly `os`
   and stands at `Q`; a walk from a block's start is a finite execution (`D.Tie.Walk.toPathPre`),
   the paths `D.checkCFG_prefix_sound` covers. The call step's lowering `D.Tie.LowK P own rv` is
-  in the graph's order (loads where the IR loads, sinks at the call, an owned result through
+  an ideal one (loads ahead of the call, sinks at the call, an owned result through
   its register, `D.Tie.resOpsO_run`), with each binding's own bit the drop flag `own` gives
   it: `D.Tie.SK.Calls` asks that `own` agree with the body, and `D.Tie.RelK` carries
   `D.Tie.OwnAgree`, so the run takes the path `own` names. A2's invariant fixes a slot's own bit
@@ -162,7 +162,9 @@ public import D.Embed
   and `D.Tie.Emb.sound` shows every way through it is a walk from where the body starts to
   where it ends; so a run's lowering is a finite execution of the graph
   (`D.Tie.LowK.pathPre`). The positions are checked by evaluation: `D.Tie.wk` searches a walk
-  within a bound (`D.Tie.wk_sound`), and `D.Tie.embB` checks the positions nurl-cert will emit
-  for a body (`D.Tie.EA`) against the graph (`D.Tie.embB_sound`). A source statement's body
-  shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`). Still to come:
+  within a bound (`D.Tie.wk_sound`), and `D.Tie.embB` checks positions for a body
+  (`D.Tie.EA`) against the graph (`D.Tie.embB_sound`). A source statement's body
+  shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`). Still to come
+  (step 2c-iv, AGORA-1130): relating `LowK` to the graph nurl-cert emits, which differs from it
+  in order and in which operations it has, so `embB` accepts no extracted function yet; then
   nurl-cert emitting the positions and the maps. -/

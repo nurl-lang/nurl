@@ -16,8 +16,8 @@ one operation, or, at a block's end, takes an edge to a successor's start.
 A walk from a block's start is a finite execution of the graph
 (`Walk.toPathPre`), the paths `D.checkCFG_prefix_sound` covers.
 
-`LowK P own rv s p` is one way through a source body `s` in the graph's order.
-A `sink` argument is loaded into its register where the IR loads it and
+`LowK P own rv s p` is one way through a source body `s` in an ideal
+lowering's order. A `sink` argument is loaded into its register ahead of the call and
 sunk at the call (`loadsR`, `sinksR`, D/HandOver.lean). The own bit of each
 binding is the one `own` gives it, the compiler's drop flag. An owning
 binding is registered in the panic journal and forgotten before its drop;
@@ -25,15 +25,20 @@ a borrowing one is neither.
 
 `Emb cfg own s P Q` places `s` in the graph: each binding's operations
 along a walk, each branch's arms from the branch, each loop's body from its
-head back to it. `Emb.sound`: every way through `s` in the graph's order is
+head back to it. `Emb.sound`: every way through `s` in that order is
 a walk from `P` to `Q`.
 
-`embB` checks the positions nurl-cert emits (`EA`) by evaluation, searching
+`embB` checks positions for a body (`EA`) by evaluation, searching
 each walk within a bound (`wk`); what it accepts is an embedding
 (`embB_sound`). A2's invariant fixes the own bit by the typing (`ownBit_iff_mode`):
 a slot is an owning one exactly when its binding's mode owns its slot. Still
-to come: nurl-cert emitting the positions, and that a binding keeps its mode
-through its scope, so the run's own bits are `own`'s.
+to come in step 2c-iv (AGORA-1130): relating this lowering to the graph
+nurl-cert emits, which differs from it (a call's sinks back to back with its
+registers cleared later, a panic point only at a call that may panic, a
+borrowed argument read through its register, no journal operations where
+the journal is off, `jpush` before `new`, `dropForce` only on a slot that
+still owns), so `embB` accepts no extracted function yet; then nurl-cert
+emitting the positions, and that a binding keeps its mode through its scope.
 
 A call's owned result may come through a register `v` (`rv x = some v`):
 the extractor makes its block there and copies it into the binding
@@ -237,7 +242,7 @@ theorem wk_sound {cfg : D.CFG} :
           obtain ⟨bj, hbj⟩ := Option.isSome_iff_exists.mp hjs
           exact .edge hb hk hj hbj (wk_sound hw)
 
-/-- The positions nurl-cert emits for a body: after each binding's
+/-- The positions in the graph for a body: after each binding's
     operations, after each scope's body, each branch's arms, each loop's body. -/
 inductive EA where
   | skip

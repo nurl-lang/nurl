@@ -15,13 +15,14 @@ inside `c`, started at the store `M`, runs as `scope x (seq c k)`; and
 `dtor M c k`, a destructor frame `c` that a reap at the store `M` put in
 front of the source code `k`, running as `seq c k`.
 
-`LowK P own rv` is one way through it as journal operations, in the
-extracted graph's order, with each binding's own bit the compiler's drop
-flag `own` gives it. An owning slot registers in the panic journal as it
+`LowK P own rv` is one way through it as journal operations, in an ideal
+lowering's order, with each binding's own bit the compiler's drop flag `own`
+gives it. The graph nurl-cert emits differs in order and in which operations
+it has; relating the two is step 2c-iv (AGORA-1130). An owning slot registers in the panic journal as it
 comes into scope (`jpush x x`) and is forgotten before its drop
 (`jforget x`); a borrowing slot is never registered, as the compiler
 registers drop-flagged slots only. A call loads each `sink` argument into
-its register where the IR loads it (`loadsR`), sinks them at the call
+its register ahead of the call (`loadsR`), sinks them at the call
 (`sinksR`), then runs its panic point, the result's operations on the
 binding or through the register `rv x` (`resOpsO`) and its registration if
 the callee hands back an owned value (`resJ`), then the rest and the drop
@@ -36,7 +37,7 @@ related to the call's start (`letcall_frameR`, `midCall_start`). While the
 call runs, it runs nothing, and `MidCall` carries the caller's slots
 (`midCall_stepK`), unless the call unwinds, which leaves the whole body
 `Dead`. At the call's end it runs the panic point and the result's operations
-(`midCall_end_res`, `resOpsO_run`); the hand-overs run in the graph's order
+(`midCall_end_res`, `resOpsO_run`); the loads run ahead of the sinks
 (`sinkOpsR_split`). `RelK` carries `OwnAgree`: each slot in scope has the own
 bit `own` gives it, set at its binding, kept by a call (`KO`), so the scope's
 end takes the path `own` names. The panic point is safe by the journal itself:
@@ -216,8 +217,8 @@ theorem SK.stmt_skip {s : SK} (h : s.stmt = .skip) : s = .skip := by
     an owned value. -/
 def resJ (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.jpush x x] else []
 
-/-- `p` is the journal operations of one way through `s`, in the extracted
-    graph's order, with each binding's own bit the one `own` gives it (the
+/-- `p` is the journal operations of one way through `s`, in the ideal
+    lowering's order (not yet the emitted graph's, AGORA-1130), with each binding's own bit the one `own` gives it (the
     compiler's drop flag). An owning slot is registered in the panic journal
     as it comes into scope (`jpush x x`, its own flag) and forgotten as its
     scope ends (`jforget x`); a borrowing slot is neither. A call loads each

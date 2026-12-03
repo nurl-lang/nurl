@@ -5,28 +5,34 @@ public import D.CallWhole
 @[expose] public section
 
 /-!
-# The hand-overs in the extractor's order (AGORA-1100, step 2c-iv)
+# A call's `sink` loads ahead of its sinks (AGORA-1100, step 2c-iv)
 
 `sinkOpsR` (D/CallWhole.lean) hands each `sink` argument `a` over through
-its register `r` in one go: `read a; copy r a; off a; sink r; off r`. The
-extracted graph puts them where the IR has them: each argument's load
-(`read a; copy r a; off a`) where it is loaded, and every sink
-(`sink r; off r`) at the call. `loadsR` and `sinksR` are those two halves.
+its register `r` in one go: `read a; copy r a; off a; sink r; off r`.
+`loadsR` puts each argument's load (`read a; copy r a; off a`) ahead of the
+call, as the IR loads it, and `sinksR` every sink (`sink r; off r`) at the
+call.
 
-A sink on `r` and a load on other slots commute where the sink goes first:
-the load writes no slot the sink reads, the sink only removes a block from
-the live list, and a `read` that passes on a smaller live list passes on the
-larger one (`swap_step`). So a run of `sinkOpsR` that succeeds is also a run
+A sink on `r` then a load on other slots may swap in one direction only: if
+the sink then the load succeeds, so does the load then the sink, with the
+same result. The load writes no slot the sink reads, the sink only removes a
+block from the live list, and a `read` that passes on a smaller live list
+passes on the larger one (`swap_step`). The other direction fails when two
+slots hold the same block. So a run of `sinkOpsR` that succeeds is also a run
 of `loadsR ++ sinksR` with the same result (`sinkOpsR_split`), when the
 registers are distinct and none of them is an argument, as the extractor's
 registers and the caller's slots are (`FrameRelR.disj`).
+
+This is not yet the graph nurl-cert emits: there a call's sinks come back to
+back and its registers are cleared later. Matching it is step 2c-iv
+(AGORA-1130).
 -/
 
 namespace D.Tie
 
 open A2 A3
 
-/-- The loads of the `sink` arguments, in the extractor's order. -/
+/-- The loads of the `sink` arguments, ahead of the call. -/
 def loadsR : List (PMode × Ty) → List Var → List Var → List D.JOp
   | (.sink, _) :: ps, a :: as, r :: rs => [.read a, .copy r a, .off a] ++ loadsR ps as rs
   | _ :: ps, _ :: as, _ :: rs => loadsR ps as rs
@@ -174,7 +180,7 @@ theorem sinksR_slots : ∀ {ps : List (PMode × Ty)} {as rs : List Var} {x : D.J
     exact ⟨r', List.mem_cons_of_mem _ hr, ho⟩
   | [], _, _, _, h | _ :: _, [], _, _, h | _ :: _, _ :: _, [], _, h => by simp [sinksR] at h
 
-/-- **The hand-overs in the extractor's order**: a run of `sinkOpsR` that
+/-- **The loads ahead of the sinks**: a run of `sinkOpsR` that
     succeeds is a run of the loads then the sinks, with the same result,
     when the registers are distinct and none of them is an argument. -/
 theorem sinkOpsR_split :
