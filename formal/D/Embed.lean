@@ -355,4 +355,73 @@ theorem ownBit_iff_mode {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Ent
   · intro he
     exact ⟨v, by rw [hsl, ho, he]⟩
 
+/-! ## A body read off A2's term -/
+
+/-- The body shape of a source statement, if it has one; a call's registers
+    are read off `regs` at its result binding (the extractor's loads). -/
+def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
+  | .skip => some .skip
+  | .seq a b =>
+    match SK.ofStmt regs a, SK.ofStmt regs b with
+    | some a', some b' => some (.seq a' b')
+    | _, _ => none
+  | .letv x (.new t) s => (SK.ofStmt regs s).map (.letNew x t)
+  | .letv x (.expr e) s => (SK.ofStmt regs s).map (.letExpr x e)
+  | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
+  | .ite c a b =>
+    match SK.ofStmt regs a, SK.ofStmt regs b with
+    | some a', some b' => some (.ite c a' b')
+    | _, _ => none
+  | .while c s => (SK.ofStmt regs s).map (.while c)
+  | .letcall x f args s => (SK.ofStmt regs s).map (.letcall x f args (regs x))
+  | _ => none
+
+/-- **The body read off a statement is that statement**, with nothing in
+    flight. -/
+theorem SK.ofStmt_sound {regs : Var → List Var} :
+    ∀ {t : Stmt} {k : SK}, SK.ofStmt regs t = some k → k.stmt = t ∧ k.noMid := by
+  intro t
+  induction t with
+  | skip => intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
+  | seq a b iha ihb =>
+    intro k h
+    simp only [SK.ofStmt] at h
+    split at h
+    · rename_i a' b' ha hb
+      simp only [Option.some.injEq] at h; subst h
+      obtain ⟨h1, h2⟩ := iha ha
+      obtain ⟨h3, h4⟩ := ihb hb
+      exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
+    · cases h
+  | letv x r s ih =>
+    intro k h
+    cases r <;> simp only [SK.ofStmt] at h <;> try cases h
+    all_goals
+      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨h1, h2⟩ := ih hs
+      exact ⟨by simp [SK.stmt, h1], h2⟩
+  | ite c a b iha ihb =>
+    intro k h
+    simp only [SK.ofStmt] at h
+    split at h
+    · rename_i a' b' ha hb
+      simp only [Option.some.injEq] at h; subst h
+      obtain ⟨h1, h2⟩ := iha ha
+      obtain ⟨h3, h4⟩ := ihb hb
+      exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
+    · cases h
+  | «while» c s ih =>
+    intro k h
+    simp only [SK.ofStmt] at h
+    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨h1, h2⟩ := ih hs
+    exact ⟨by simp [SK.stmt, h1], h2⟩
+  | letcall x f args s ih =>
+    intro k h
+    simp only [SK.ofStmt] at h
+    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨h1, h2⟩ := ih hs
+    exact ⟨by simp [SK.stmt, h1], h2⟩
+  | _ => intro k h; simp [SK.ofStmt] at h
+
 end D.Tie

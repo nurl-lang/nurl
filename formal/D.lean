@@ -163,5 +163,6 @@ public import D.Embed
   where it ends; so a run's lowering is a finite execution of the graph
   (`D.Tie.LowK.pathPre`). The positions are checked by evaluation: `D.Tie.wk` searches a walk
   within a bound (`D.Tie.wk_sound`), and `D.Tie.embB` checks the positions nurl-cert will emit
-  for a body (`D.Tie.EA`) against the graph (`D.Tie.embB_sound`). Still to come: nurl-cert
-  emitting the positions and the maps. -/
+  for a body (`D.Tie.EA`) against the graph (`D.Tie.embB_sound`). A source statement's body
+  shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`). Still to come:
+  nurl-cert emitting the positions and the maps. -/
