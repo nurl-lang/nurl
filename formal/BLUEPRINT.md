@@ -3,8 +3,8 @@
 > **Interactive Explorer:** You can also explore this proof interactively (with a step-by-step memory & borrow-checker simulator, clickable theorem dependency graph, and searchable soundness-hole corpus) on **[nurl-lang.org/docs/formal-verification](https://nurl-lang.org/docs/formal-verification)**.
 
 * **Toolchain:** `leanprover/lean4:v4.35.0` (zero external dependencies; standard axioms `propext`, `Classical.choice`, `Quot.sound` only; `0` `sorry`s)
-* **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **23,472 lines of Lean 4**, **1127 theorems**, **1332 total declarations**
-* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **98 modules**, **92,675 lines of Lean 4**, **4099 theorems**, **5192 total declarations**
+* **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **23,488 lines of Lean 4**, **1127 theorems**, **1332 total declarations**
+* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **98 modules**, **92,747 lines of Lean 4**, **4104 theorems**, **5198 total declarations**
 * **Phase A1 (Core Calculus):** **22 modules**, **9,659 lines of Lean 4**, **449 theorems**, **613 total declarations**
 * **Soundness Corpus (`corpus/map.tsv`):** every hole probe in [`tools/fuzz/holes/`](../tools/fuzz/holes/), with the rule and the proof phase (A1, A2, A3, B) that covers it. The table is generated from the probes' `// map:` lines by `tools/fuzz/holes/map.sh` (build.sh writes it; it is not committed); `tools/fuzz/holes/map.py --counts` gives the totals
 
@@ -156,7 +156,7 @@ flowchart BT
   CallMem["CallMem<br/>(1651L, 60 thms)"]
   CapClause["CapClause<br/>(84L, 4 thms)"]
   CapsEval["CapsEval<br/>(297L, 21 thms)"]
-  CapsLive["CapsLive<br/>(2054L, 82 thms)"]
+  CapsLive["CapsLive<br/>(2058L, 82 thms)"]
   CapsStore["CapsStore<br/>(191L, 18 thms)"]
   Closure["Closure<br/>(3679L, 118 thms)"]
   ClosureDropWitness["ClosureDropWitness<br/>(879L, 51 thms)"]
@@ -213,9 +213,9 @@ flowchart BT
   RemoveLoopWitness["RemoveLoopWitness<br/>(257L, 10 thms)"]
   Rename["Rename<br/>(9560L, 383 thms)"]
   Repl["Repl<br/>(416L, 23 thms)"]
-  Rhs["Rhs<br/>(3534L, 166 thms)"]
+  Rhs["Rhs<br/>(3561L, 166 thms)"]
   SelfViewCall["SelfViewCall<br/>(64L, 2 thms)"]
-  Semantics["Semantics<br/>(1838L, 13 thms)"]
+  Semantics["Semantics<br/>(1881L, 18 thms)"]
   Settle["Settle<br/>(220L, 12 thms)"]
   SliceCopyViewWitness["SliceCopyViewWitness<br/>(196L, 11 thms)"]
   Soundness["Soundness<br/>(319L, 18 thms)"]
@@ -223,7 +223,7 @@ flowchart BT
   Stability["Stability<br/>(1538L, 103 thms)"]
   StepCaps["StepCaps<br/>(241L, 4 thms)"]
   StepFrame["StepFrame<br/>(421L, 17 thms)"]
-  Steps["Steps<br/>(4588L, 136 thms)"]
+  Steps["Steps<br/>(4586L, 136 thms)"]
   StoreViewWitness["StoreViewWitness<br/>(350L, 17 thms)"]
   SubDcKill["SubDcKill<br/>(187L, 9 thms)"]
   Sweep["Sweep<br/>(628L, 67 thms)"]
@@ -392,7 +392,7 @@ flowchart BT
 <!-- BEGIN generated: A2 module index (webdocs/scripts/gen-formal-data.mjs) -->
 | Layer | Module | Lines | Theorems | Defs / Types | Summary |
 |---|---|---:|---:|---:|---|
-| 0. Syntax & Store | [`A2/Semantics.lean`](A2/Semantics.lean) | 1838 | 13 | 97 | Small-step operational semantics (Step, Steps), tree deallocation (Frees, DropSlot), call expansion, and Stuck. |
+| 0. Syntax & Store | [`A2/Semantics.lean`](A2/Semantics.lean) | 1881 | 18 | 98 | Small-step operational semantics (Step, Steps), tree deallocation (Frees, DropSlot), call expansion, and Stuck. |
 | 0. Syntax & Store | [`A2/Syntax.lean`](A2/Syntax.lean) | 1518 | 70 | 80 | Types, effect & kill lattice (Eff.kills), expressions, statements, and store values (Mem, Slot, Val). |
 | 1. Flow-Sensitive Typing | [`A2/Basic.lean`](A2/Basic.lean) | 641 | 48 | 1 | Foundational lemmas for store updates (upd), value subtrees, and contexts. |
 | 1. Flow-Sensitive Typing | [`A2/Ctx.lean`](A2/Ctx.lean) | 436 | 42 | 0 | Algebraic properties and monotonicity of context operations (kill, exitScope, derive). |
@@ -409,7 +409,7 @@ flowchart BT
 | 3. Proof Infrastructure | [`A2/ArcPanicWitness.lean`](A2/ArcPanicWitness.lean) | 800 | 52 | 15 |  |
 | 3. Proof Infrastructure | [`A2/CapClause.lean`](A2/CapClause.lean) | 84 | 4 | 0 |  |
 | 3. Proof Infrastructure | [`A2/CapsEval.lean`](A2/CapsEval.lean) | 297 | 21 | 0 |  |
-| 3. Proof Infrastructure | [`A2/CapsLive.lean`](A2/CapsLive.lean) | 2054 | 82 | 4 |  |
+| 3. Proof Infrastructure | [`A2/CapsLive.lean`](A2/CapsLive.lean) | 2058 | 82 | 4 |  |
 | 3. Proof Infrastructure | [`A2/CapsStore.lean`](A2/CapsStore.lean) | 191 | 18 | 1 |  |
 | 3. Proof Infrastructure | [`A2/ClosureDropWitness.lean`](A2/ClosureDropWitness.lean) | 879 | 51 | 21 |  |
 | 3. Proof Infrastructure | [`A2/ClosureParamViewWitness.lean`](A2/ClosureParamViewWitness.lean) | 361 | 18 | 6 |  |
@@ -467,9 +467,9 @@ flowchart BT
 | 3. Step & Unwinding Lemmas | [`A2/Frame.lean`](A2/Frame.lean) | 1984 | 97 | 9 | How runtime frames (scope, rbind, frozen) interact with the memory invariant. |
 | 3. Step & Unwinding Lemmas | [`A2/Leak.lean`](A2/Leak.lean) | 681 | 26 | 1 | Leak-freedom invariant (Covers): every allocated address is owned by a live binding. |
 | 3. Step & Unwinding Lemmas | [`A2/Panic.lean`](A2/Panic.lean) | 391 | 23 | 1 | Panic unwinding (panic_unwind): every exited scope drops its owned trees via the drop journal. |
-| 3. Step & Unwinding Lemmas | [`A2/Rhs.lean`](A2/Rhs.lean) | 3534 | 166 | 3 | Stepping and invariant preservation for right-hand side evaluations (Rhs). |
+| 3. Step & Unwinding Lemmas | [`A2/Rhs.lean`](A2/Rhs.lean) | 3561 | 166 | 3 | Stepping and invariant preservation for right-hand side evaluations (Rhs). |
 | 3. Step & Unwinding Lemmas | [`A2/StepFrame.lean`](A2/StepFrame.lean) | 421 | 17 | 1 | Invariant preservation across frame steps and panic unwinding frames. |
-| 3. Step & Unwinding Lemmas | [`A2/Steps.lean`](A2/Steps.lean) | 4588 | 136 | 7 | Preservation lemmas for individual statement steps (letv, assign, push, free, unpair). |
+| 3. Step & Unwinding Lemmas | [`A2/Steps.lean`](A2/Steps.lean) | 4586 | 136 | 7 | Preservation lemmas for individual statement steps (letv, assign, push, free, unpair). |
 | 4. Calls & Closures | [`A2/Bind.lean`](A2/Bind.lean) | 192 | 4 | 1 | Binding call arguments (in, inout, sink) from caller context into callee frame. |
 | 4. Calls & Closures | [`A2/Call.lean`](A2/Call.lean) | 4915 | 197 | 22 | Typing of expanded function calls (callStmt) from function summaries (FnOK + CallT). |
 | 4. Calls & Closures | [`A2/CallInv.lean`](A2/CallInv.lean) | 1000 | 28 | 0 | Full invariant preservation (callCase, recCase) across function call and recover expansion. |
