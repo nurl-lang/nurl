@@ -677,6 +677,21 @@ def fieldsOf (tyls : List (List W)) (t : W) : Option (List (W × W)) :=
     | kTy :: name :: _ :: _ :: _ :: rest => if name == t then some (tyFieldsW rest) else acc
     | _ => acc) none
 
+/-- AGORA-1101: does type `t`'s `ty` line say `l` (a type the standard
+    library defines, whose raw pointers the library manages), or has `t` no
+    `ty` line (fail closed)? (`__lib_ty`; its last line, as `fieldsOf` and
+    the reader's `core_ty_index`.) -/
+def libTyB (tyls : List (List W)) (t : W) : Bool :=
+  match tyls.foldl (fun acc l => match l with
+    | kTy :: name :: _ :: drops :: _ => if name == t then some drops else acc
+    | _ => acc) none with
+  | some d => (wordOf d).contains 108
+  | none => true
+
+example : libTyB [["ty", "%S", "2", "0-------", "S", "A", "0", "F", "1", "x", "i8*", "V", "0"].map enc] (enc "%S") = false ∧
+    libTyB [["ty", "%String", "0", "1c-----l", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"].map enc] (enc "%String") = true ∧
+    libTyB [] (enc "%S") = true := by decide +kernel
+
 /-- A closure's environment of captures of types `tys` (`__env_ty`), and a
     struct of two fields or more (`_struct_ty`): a number for none, the one,
     or pairs nested to the right. -/
@@ -701,8 +716,10 @@ def tyFuel : Nat := 32
     a number; a buffer of numbers (`i8*`, `%String`, a `Vec` of numbers);
     a `Vec` of raw text; a `Slice` of numbers; an option of such a type
     (`.sum .int T`); a struct of such fields (`.prod`, nested to the right;
-    one field: its type). As the translator: a struct holding raw text (a
-    field `i8*`), an option of raw text (`{ i1, i8* }`), a struct of no fields, a struct inside itself (`exp`, the
+    one field: its type); a raw text field (`i8*`) of a struct of the
+    program's own is a view, `.slice .int` (AGORA-1101). As the translator:
+    a struct the standard library defines holding raw text (`libTyB`), an
+    option of raw text (`{ i1, i8* }`), a struct of no fields, a struct inside itself (`exp`, the
     structs being expanded) and a closure inside a value (`__no_clo`) are
     refused. Stricter: a struct whose fields' names are not distinct (the
     translator reads a field by its first name in one place and its last in
@@ -730,10 +747,15 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
         | 37 :: _ =>
           if !structNameB cs || exp.contains t || dts.any (·.1 == t) then none
           else match fieldsOf tyls t with
-            | some [(_, ft)] => if ft == kI8p then none else tyR tyls dts f (t :: exp) ft
+            -- (AGORA-1101: a raw text field is a view of the text it was made
+            -- from in a struct of the program's own, `.slice .int`; in one the
+            -- standard library defines, a pointer it manages, refused)
+            | some [(_, ft)] =>
+              if ft == kI8p then (if libTyB tyls t then none else some (.slice .int))
+              else tyR tyls dts f (t :: exp) ft
             | some fs@(_ :: _ :: _) =>
-              if fs.any (·.2 == kI8p) || !nodupB (fs.map (·.1)) then none
-              else (fs.mapM fun p => tyR tyls dts f (t :: exp) p.2).map envTy
+              if (fs.any (·.2 == kI8p) && libTyB tyls t) || !nodupB (fs.map (·.1)) then none
+              else (fs.mapM fun p => if p.2 == kI8p then some (.slice .int) else tyR tyls dts f (t :: exp) p.2).map envTy
             | _ => none
         | _ => none
 
@@ -2695,6 +2717,21 @@ def rhsS (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
   | _ => M.fail
 
 
+/-- An argument's A2 type where it is read (`__rd_ty`): a field's (`__flean`)
+    or the variable's (`__vlean`). -/
+def rdTy (c : Ctx) (op : W) : Option Ty :=
+  if hasSlash op then (fieldAt c.cl c.rvars op).bind fun r => fieldTy r.2.2.2.1 r.2.1 r.2.2.1
+  else (vref op).bind c.vl
+
+/-- AGORA-1101: is field `j` of the struct variable `d` raw text
+    (`i8*` on its type's `ty` line, `__sfields` / `__fty`)? -/
+def rawFieldAt (c : Ctx) (d : Nat) (j : Nat) : Bool :=
+  match fieldsOf c.cl.tyls (tyD c.rvars d kEmpty) with
+  | some fs => match fs[j]? with
+    | some (_, ft) => ft == kI8p
+    | none => false
+  | none => false
+
 /-- A literal given a variable (`__rhs`'s `agg`, step 7): an option's
     (`T`/`F`, of a variable of an option type) or a struct's (`-`), with
     the copies nurlc makes of its operands (`fieldVarS`, AGORA-1009). -/
@@ -2743,6 +2780,16 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
                 else fieldVarS c d op)
               let lt ← M.litTemp
               pure ([], .pair v lt, cp)
+            -- (AGORA-1101: a raw text field holds a view: of the text a view
+            -- operand is, or of owned text through `.view`; a string literal
+            -- is refused)
+            else if rawFieldAt c d 0 then
+              if op == kC then M.fail else do
+                let (x, cp) ← fieldVarS c d op
+                match rdTy c op with
+                | some (.vec _) => pure ([], .view x, cp)
+                | some _ => pure ([], .var x, cp)
+                | none => M.fail
             else if op == kC then pure ([], .expr .any, [])
             else match vref op with
               | some y => if c.int y then pure ([], .expr (.var (c.var y)), []) else do
@@ -2753,15 +2800,27 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
         | some k => if k < 2 then M.fail else do
           -- its fields nested in pairs to the right (`opsOk`: at least
           -- `k` operand words; the type's words follow them)
-          let vcs ← (ops.take k).mapM (fun op => if op == kC then do
-              let lt ← M.litTemp
-              pure (lt, [])
-            else fieldVarS c d op)
+          -- (AGORA-1101: a raw text field takes a view of owned text,
+          -- bound first; a string literal there is refused)
+          let vcs ← ((ops.take k).zipIdx).mapM (fun (op, j) => if op == kC then
+              (if rawFieldAt c d j then M.fail else do
+                let lt ← M.litTemp
+                pure (lt, [], []))
+            else do
+              let (x, cp) ← fieldVarS c d op
+              if rawFieldAt c d j then
+                match rdTy c op with
+                | some (.vec _) => do
+                  let y ← M.fresh
+                  pure (y, cp, [(y, Rhs.view x)])
+                | some _ => pure (x, cp, [])
+                | none => M.fail
+              else pure (x, cp, []))
           let vs := vcs.map (·.1)
           match vs, vs.reverse with
           | v0 :: _, last :: init => do
             let (pre, acc) ← pairUp init.dropLast last
-            pure (pre, .pair v0 acc, (vcs.map (·.2)).flatten)
+            pure ((vcs.map (·.2.2)).flatten ++ pre, .pair v0 acc, (vcs.map (·.2.1)).flatten)
           | _, _ => M.fail
         | none => M.fail
       | [] => M.fail
@@ -2988,12 +3047,6 @@ def rdF (c : Ctx) (op : W) : M (List (Nat × Rhs) × Nat) :=
   if hasSlash op then fieldTemp c op else do
     let y ← rdS c op
     pure ([], y)
-
-/-- An argument's A2 type where it is read (`__rd_ty`): a field's (`__flean`)
-    or the variable's (`__vlean`). -/
-def rdTy (c : Ctx) (op : W) : Option Ty :=
-  if hasSlash op then (fieldAt c.cl c.rvars op).bind fun r => fieldTy r.2.2.2.1 r.2.1 r.2.2.1
-  else (vref op).bind c.vl
 
 /-- A read of raw text (`__read`): the argument read (`rdF`), then a view's
     length (`.slen`) or an owner's (`.len`). -/
@@ -4706,11 +4759,14 @@ def idsInc : List (Nat × Nat × Nat × W) → Bool
   | a :: r => idsAbove a.1 r
 
 /-- A closure type's argument may be a struct of the subset (its `ty` line
-    read as a variable's type is), not a struct holding raw text, nor a
-    struct with no `ty` line. -/
+    read as a variable's type is): one of the program's own holding raw text
+    holds a view (AGORA-1101), one the standard library defines holding raw
+    text is refused, and so is a struct with no `ty` line. -/
 example : cloTysB (strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "y", "i64", "V", "0"]]) []
       (bytesOf "{ i64 (i8*, %P)*, i8* }") = some [.int, .prod .int .int] ∧
     cloTysB (strs [["ty", "%Q", "1", "0-----", "Q", "A", "0", "F", "2", "x", "i64", "s", "i8*", "V", "0"]]) []
+      (bytesOf "{ i64 (i8*, %Q)*, i8* }") = some [.int, .prod .int (.slice .int)] ∧
+    cloTysB (strs [["ty", "%Q", "1", "0------l", "Q", "A", "0", "F", "2", "x", "i64", "s", "i8*", "V", "0"]]) []
       (bytesOf "{ i64 (i8*, %Q)*, i8* }") = none ∧
     cloTysB (strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "y", "i64", "V", "0"]]) []
       (bytesOf "{ i64 (i8*, %R)*, i8* }") = none := by decide +kernel
