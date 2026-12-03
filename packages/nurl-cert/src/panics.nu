@@ -149,7 +149,10 @@ $ `coreir.nu`
                         // (only a value the target type holds unchanged: one
                         // below 2^(w-1) for a target of width w, and below 2^31)
                         : i tw ( __pp_width ( core_vword fn k 1 ) )
-                        : i lim ? >= tw 32 2147483648 << 1 - tw 1
+                        // (a target that is no integer - an `f64`, width 0 -
+                        // takes none: no shift by a negative amount)
+                        : ~ i lim 0
+                        ? > tw 0 { = lim ? >= tw 32 2147483648 << 1 - tw 1 } {}
                         ? & & & & >= id 0 > tw 0 >= x 0 < x lim ( __pp_is ( core_word fn k 3 ) `1` ) {
                             ( vec_push [i] ids id )
                             ( vec_push [i] vals x )

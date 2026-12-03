@@ -781,6 +781,7 @@ One row per thing the claims rest on and do not prove:
 | `caps-table` | (N.cap proved) the capability table, `stdlib/caps.tsv`: what each runtime function does |
 | `caps-attribution` | (N.cap proved) the core IR's calls as what a function does, through the library's bodies |
 | `caps-binary` | (N.cap proved) the binary does only what its model does, which rests on `M.safe` and the code generator |
+| `functional-model` | (F.model proved) the program's functional model: `nurlc --emit-core=values` (Model.core) and nurl-cert's values-mode translator (`packages/nurl-cert/src/tolean.nu`, `packages/nurl-cert/src/fmodel.nu`) make Model.lean's term and the model `Prog.model_main_eq` relates it to; the kernel proves that relation, not that the values IR is the program's |
 
 A bundle with no `unsafe-<n>` row and `M.unsafe` assumed has no
 hand-vouched code of its own. Apart from the translation (its core IR,

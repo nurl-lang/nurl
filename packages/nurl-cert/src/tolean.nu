@@ -2001,9 +2001,14 @@ $ `coreir.nu`
             ? & g_tl_vals >= ( nurl_str_find w0 `/` ) 0 {
                 ?? ( __vty_place m t w0 ) { T fty → { = oty ( __vity ( string_data fty ) ) } F _ → {} }
             } {}
+            // (plain mode: a checked operator's panic point goes before the
+            // statement whatever its operands are - a field's type unknown
+            // here too; the values mode names it in the term itself)
+            ? & ! g_tl_vals == no 2 {
+                = g_tl_chk | | ( __eq vop `div` ) ( __eq vop `rem` ) | ( __eq vop `shl` ) ( __eq vop `shr` )
+            } {}
             ? & == no 2 & > ( string_len oty ) 0 > ( nurl_str_len ( __vbin vop ) ) 0 {
                 ? ! g_tl_vals {
-                    = g_tl_chk | | ( __eq vop `div` ) ( __eq vop `rem` ) | ( __eq vop `shl` ) ( __eq vop `shr` )
                     ^ @ !String String { T ( __f1 `.expr (.add .any (.lt % (.lit 0)))` ( string_data e ) ) }
                 } {}
                 ^ @ !String String { T ( __f4 `.expr (.bin % % % %)` ( __vbin vop ) ( string_data oty ) ( string_data ( vec_at [String] ops 0 ) ) ( string_data ( vec_at [String] ops 1 ) ) ) }
