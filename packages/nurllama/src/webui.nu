@@ -102,6 +102,11 @@
   .copybtn, .act { border:1px solid transparent; background:none; color:var(--muted); cursor:pointer; font-size:12px; padding:2px 8px; border-radius:6px; }
   .copybtn:hover, .act:hover { color:var(--text); border-color:#2b3543; background:#1b2230; }
   .tablewrap { overflow-x:auto; margin:0 0 10px; }
+  .mmwrap pre { display:none; } .mmwrap.showsrc pre, .mmwrap.failed pre { display:block; } .mmwrap.showsrc .mmd { display:none; }
+  .mmd { background:#0a0d12; border:1px solid var(--line); border-radius:0 0 8px 8px; padding:12px; overflow-x:auto; text-align:center; }
+  .mmwrap.failed .mmd { border-radius:0; border-bottom:none; text-align:left; } .mmwrap.failed .mmtoggle, .mmwrap.failed .mmsvg { display:none; }
+  .mmd svg { max-width:100%; height:auto; cursor:zoom-in; } .mmwait { color:var(--muted); font-size:13px; } .mmerr { color:#f0a35a; font-size:13px; white-space:pre-wrap; }
+  #lightbox img.svg { width:92vw; height:92vh; object-fit:contain; background:#0b0e14; }
   .body table { border-collapse:collapse; font-size:14px; }
   .body th, .body td { border:1px solid #2b3543; padding:5px 10px; vertical-align:top; }
   .body th { background:#161c25; font-weight:600; } .body tr:nth-child(even) td { background:#11161d; }
@@ -250,6 +255,7 @@
 <script>
   var NL = String.fromCharCode(10), TAB = String.fromCharCode(9), BT = String.fromCharCode(96), BS = String.fromCharCode(92), FENCE = BT + BT + BT;
   var MAXUP = 256 * 1024 * 1024;
+  var MERMAID_SRC = "@MERMAID_SRC@";  // filled in by the server: the mermaid.js it serves
   var cur = null, busy = false, loading = false, ctl = null, models = [], current = "", logSeq = 0, unread = 0, pullTimer = null;
   var convList = [], pending = [], blobs = {}, apiCur = null, apiVer = -1, apiTimer = null, apiList = [], apiHead = null;
 
@@ -415,7 +421,9 @@
     }
     return true;
   }
-  function codeBlock(code, lang) {
+  function codeBlock(code, lang, closed) {
+    // a finished mermaid block is drawn; one still streaming in is code
+    if (closed && lang.toLowerCase() === "mermaid" && code.trim()) return mermaidBlock(code);
     return "<div class='codewrap'><div class='codehead'><span>" + esc(lang || "code") + "</span><button class='copybtn' type='button' title='Copy the code'>Copy</button></div><pre><code>" + esc(code) + "</code></pre></div>";
   }
   function table(lines, i) {
@@ -492,8 +500,8 @@
         flush();
         var mark = tl.slice(0, 3), lang = tl.slice(3).trim().split(" ")[0], code = [], ind = indentOf(l); i++;
         while (i < n && !lines[i].trim().startsWith(mark)) { var cl = lines[i]; code.push(cl.slice(Math.min(ind, indentOf(cl)))); i++; }
-        i++;
-        html += codeBlock(code.join(NL), lang); continue;
+        var closed = i < n; i++;
+        html += codeBlock(code.join(NL), lang, closed); continue;
       }
       if (tl.startsWith("<tool_call>")) { flush(); r = toolCall(lines, i); html += r.html; i = r.next; continue; }
       var h = headLevel(tl);
@@ -527,6 +535,76 @@
   }
   function md(src) { return blocks(String(src).split(TAB).join("    ").split(NL)); }
 
+  // ── mermaid diagrams: the library is loaded on the first diagram, and
+  // each source is drawn once (a streaming reply re-renders on every
+  // token; a drawn diagram comes back from mmCache) ──
+  var mmCache = {}, mmLib = null, mmPending = false, mmSeq = 0;
+  function mermaidBlock(code) {
+    var e = mmCache[code], ready = e && (e.svg || e.err);
+    if (!ready) mmLater();
+    var fig = !ready ? "<div class='mmwait'>drawing the diagram…</div>" : e.svg ? e.svg : "<div class='mmerr'>" + esc(e.err) + "</div>";
+    return "<div class='codewrap mmwrap" + (ready && !e.svg ? " failed" : "") + "'" + (ready ? "" : " data-mm='1'") + "><div class='codehead'><span>mermaid</span>" +
+      "<button class='copybtn mmtoggle' type='button' title='Show the diagram or its source'>Source</button>" +
+      "<button class='copybtn mmsvg' type='button' title='Download the diagram as SVG'>SVG</button>" +
+      "<button class='copybtn' type='button' title='Copy the source'>Copy</button></div><div class='mmd'>" + fig + "</div><pre><code>" + esc(code) + "</code></pre></div>";
+  }
+  function mmLater() { if (!mmPending && typeof document !== "undefined") { mmPending = true; setTimeout(mmDraw, 0); } }
+  function mmLoad() {
+    if (!mmLib) mmLib = new Promise(function (ok, no) {
+      var sc = document.createElement("script"); sc.src = MERMAID_SRC; sc.async = true;
+      sc.onload = function () {
+        try { mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "dark", fontFamily: "system-ui, sans-serif" }); ok(); } catch (e) { no(e); }
+      };
+      sc.onerror = function () {
+        fetch(MERMAID_SRC).then(function (r) { return r.text(); }).then(function (t) { no(new Error(t.trim() || "cannot load it")); }, function () { no(new Error("cannot load it")); });
+      };
+      document.head.appendChild(sc);
+    });
+    return mmLib;
+  }
+  function mmGet(src) {
+    if (!mmCache[src]) {
+      var e = mmCache[src] = {}, id = "mmd" + (++mmSeq);
+      e.p = mmLoad().then(function () {
+        return mermaid.render(id, src).then(function (r) { e.svg = r.svg; }, function (x) {
+          e.err = "This diagram does not parse: " + String((x && x.message) || x);
+          [id, "d" + id].forEach(function (k) { var j = g(k); if (j) j.remove(); });
+        });
+      }, function (x) { e.err = "Diagrams are unavailable — mermaid.js: " + String((x && x.message) || x) + " (reload the page to try again)"; });
+    }
+    return mmCache[src].p;
+  }
+  function mmDraw() {
+    mmPending = false;
+    document.querySelectorAll(".mmwrap[data-mm]").forEach(function (w) {
+      var src = w.querySelector("code").textContent;
+      w.removeAttribute("data-mm");
+      mmGet(src).then(function () {
+        var e = mmCache[src], d = w.querySelector(".mmd");
+        if (e.svg) d.innerHTML = e.svg; else { d.innerHTML = "<div class='mmerr'>" + esc(e.err) + "</div>"; w.classList.add("failed"); }
+      });
+    });
+  }
+  function mmClick(e) {
+    var t = e.target.closest(".mmtoggle"), w;
+    if (t) { w = t.closest(".mmwrap"); t.textContent = w.classList.toggle("showsrc") ? "Diagram" : "Source"; return true; }
+    t = e.target.closest(".mmsvg");
+    if (t) {
+      var sv = t.closest(".mmwrap").querySelector(".mmd svg"); if (!sv) return true;
+      var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([sv.outerHTML], { type: "image/svg+xml" })); a.download = "diagram.svg";
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+      return true;
+    }
+    t = e.target.closest(".mmd svg");
+    if (t) {
+      var c = t.cloneNode(true), vb = t.viewBox && t.viewBox.baseVal;
+      if (vb && vb.width) { c.setAttribute("width", vb.width); c.setAttribute("height", vb.height); c.removeAttribute("style"); }
+      var im = g("lbimg"); im.className = "svg"; im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(c.outerHTML);
+      g("lightbox").classList.add("show"); return true;
+    }
+    return false;
+  }
+
   // ── clipboard ──
   function fallbackCopy(t) {
     var a = el("textarea"); a.value = t; a.style.position = "fixed"; a.style.opacity = "0"; document.body.appendChild(a); a.select();
@@ -544,7 +622,8 @@
     else done(fallbackCopy(t));
   }
   document.addEventListener("click", function (e) {
-    var b = e.target.closest ? e.target.closest(".copybtn") : null;
+    if (!e.target.closest || mmClick(e)) return;
+    var b = e.target.closest(".copybtn");
     if (!b) return;
     var w = b.closest(".codewrap"); if (w) copyText(w.querySelector("code").textContent, b);
   });
@@ -566,7 +645,7 @@
       var m = a.mime || "";
       if (isImg(m)) {
         var im = el("img"); im.alt = a.name; im.title = a.name + " · " + human(a.size); box.appendChild(im);
-        blobUrl(a.id).then(function (u) { im.src = u; im.onclick = function () { g("lbimg").src = u; g("lightbox").classList.add("show"); }; }).catch(function () { im.alt = a.name + " (unavailable)"; });
+        blobUrl(a.id).then(function (u) { im.src = u; im.onclick = function () { g("lbimg").className = ""; g("lbimg").src = u; g("lightbox").classList.add("show"); }; }).catch(function () { im.alt = a.name + " (unavailable)"; });
       } else if (m.startsWith("video/") || m.startsWith("audio/")) {
         var v = el(m.startsWith("video/") ? "video" : "audio"); v.controls = true; v.preload = "metadata"; v.title = a.name; box.appendChild(v);
         blobUrl(a.id).then(function (u) { v.src = u; }).catch(function () {});

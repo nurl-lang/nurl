@@ -22,6 +22,19 @@ All notable changes to the `nurllama` package.
   lists, block quotes, rules. Still no regular expressions, and raw HTML
   is shown as text. `tests/webui_md_test.sh` runs the page's own renderer
   under node.
+- **Mermaid diagrams.** A finished ```` ```mermaid ```` block in a reply is
+  drawn (flowcharts, sequence, class, state, ER, gantt, pie, … — all of
+  mermaid.js 12.4.1), with *Source* / *SVG* / *Copy* in its header and a
+  click to enlarge; a block still streaming in stays code, a broken one
+  shows mermaid's error over its source, and a drawn one is not redrawn
+  on every token. The library is not compiled in: the first page that
+  needs it asks `GET /assets/mermaid-12.4.1.min.js`, and the server
+  fetches it once with `packages/http-client`, checks the pinned SHA-256,
+  and keeps it (and a gzip copy) in `$NURLLAMA_HOME/assets` — served from
+  there, `immutable`, ever after (`src/assets.nu`).
+  `NURLLAMA_MERMAID_URL` fetches it from a mirror instead; a copy put
+  there by hand is used once its hash checks. A failed fetch is not
+  retried for a minute. Drawn with `securityLevel: "strict"`.
 - **Branches.** *⎇ Branch* under a reply makes a new conversation holding
   the turns up to and including it (and their files) — none after; the
   original is unchanged. Branches nest under their parent in the sidebar
@@ -51,6 +64,7 @@ All notable changes to the `nurllama` package.
 
 ### Changed
 
+- Depends on `http-client` ^0.3.8 (the mermaid.js fetch).
 - The request body cap is 256 MiB (it was 4 MiB) — an upload is one
   request.
 - The history database gains the tables `attachments` and

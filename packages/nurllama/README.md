@@ -490,6 +490,7 @@ remembers it).
 | `POST /web/conversations/:id/branch` | `{message_id}` → `{conversation_id}`: a new conversation with the turns up to that one |
 | `POST /web/uploads?name=FILE` | the body is the file (≤ 256 MiB) → `{id, name, mime, size}`, sent with the next message's `attachments` |
 | `GET /web/uploads/:id` | the file, to its owner (HTML, SVG and other active kinds only as a download) |
+| `GET /assets/mermaid-12.4.1.min.js` | mermaid.js, fetched once and kept; open like the page (no token) |
 | `GET /web/api-sessions` | the API clients' chat sessions, most recently active first |
 | `GET /web/api-sessions/:id?v=N` | one session: messages and last reply (when changed since version `N`), the reply so far while `live` |
 
@@ -497,7 +498,8 @@ The page's **System prompt…** button edits that prompt; it is per browser
 (the `nl_client` cookie), so each user of a shared server has their own.
 
 In the page: replies render as markdown — tables, headings, lists,
-emphasis, links — and every code block has a **Copy** button. The bar
+emphasis, links — and every code block has a **Copy** button; a
+```` ```mermaid ```` block is drawn as a diagram. The bar
 shows how many tokens the conversation takes of the model's context.
 **⎇ Branch** under a reply starts a new conversation from it, keeping the
 turns before and dropping the ones after; branches nest under their
@@ -505,6 +507,15 @@ parent in the sidebar. Files are attached with the paperclip, by dropping
 them on the chat, or by pasting an image; a text file is given to the
 model whole, pictures and video are shown in the conversation (the model
 itself reads text only).
+
+**Mermaid.** The diagrams are drawn by mermaid.js 12.4.1, which is not
+in the binary: the server fetches it the first time a page needs it (from
+jsDelivr, or `NURLLAMA_MERMAID_URL`), accepts it only if its SHA-256 is
+the pinned release's, and keeps it in `$NURLLAMA_HOME/assets`. A server
+that cannot reach the CDN serves a copy put there by hand
+(`assets/mermaid-12.4.1.min.js`, the file from the npm package's
+`dist/`); without one, a diagram shows its source and why it was not
+drawn.
 
 **API sessions.** Below the conversations, the sidebar lists the chats
 API clients — [ncode](../ncode), the openai client, anything on
@@ -642,7 +653,7 @@ Not by trusting itself:
 ./tests/store_test.sh && ./tests/api_test.sh
 ./tests/convert_test.sh && ./tests/llada_infer_test.sh && ./tests/bailing_tok_test.sh
 ./tests/start_test.sh    # wizard, config, cookie sessions, history store and scoping, token auth
-./tests/webui_test.sh    # uploads, branches, token counts, API sessions (NURLLAMA_TEST_GGUF=… for the model parts)
+./tests/webui_test.sh    # uploads, mermaid.js, branches, token counts, API sessions (NURLLAMA_TEST_GGUF=… for the model parts)
 ./tests/webui_md_test.sh # the page's markdown renderer, under node
 NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the conversation store: ids, attachments, branches
 ./tests/qwen35_test.sh   # QWEN35_GGUF=… (or NURL_NET_TESTS=1); QWEN35_TOKENIZER=tokenizer.json adds the split

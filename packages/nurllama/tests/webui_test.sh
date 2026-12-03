@@ -13,6 +13,11 @@
 #    2. a kind a browser could run (HTML, SVG) downloads as an attachment,
 #       a picture is served inline; both sandboxed, nosniff
 #    3. an empty upload is refused; the API session list starts empty
+#    4. mermaid.js (src/assets.nu): the page names the served path; it is
+#       fetched once (from NURLLAMA_MERMAID_URL, a local stand-in here),
+#       a file that is not the pinned release is refused, and a failed
+#       fetch is not retried for a minute; a copy put in place by hand
+#       is served, plain and gzip'd (NURL_NET_TESTS=1: from the real CDN)
 #  With a model (NURLLAMA_TEST_GGUF=/path/to/chat-model.gguf):
 #    4. a text attachment reaches the model: it answers from the file
 #    5. the stream's frames name the stored user turn and reply; the
@@ -47,23 +52,30 @@ ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 jget() { python3 -c 'import json,sys; d=json.load(sys.stdin); exec("print(" + sys.argv[1] + ")")' "$@"; }
 
-for d in gguf safetensor gpu tokenizer http grad nn gpukit tensor hub nurldb; do
+for d in gguf safetensor gpu tokenizer http http-client grad nn gpukit tensor hub nurldb; do
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 
-echo "[1/3] build nurllama"
+echo "[1/4] build nurllama"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
 export NURLLAMA_HOME="$WORK/home"
 mkdir -p "$NURLLAMA_HOME"
 MODEL="${NURLLAMA_TEST_GGUF:-}"
+# a stand-in CDN that logs every request: it serves a file that is not mermaid
+mkdir -p "$WORK/cdn" && echo 'console.log("not mermaid")' > "$WORK/cdn/mermaid.min.js"
+CDNPORT=$((PORT + 300))
+(cd "$WORK/cdn" && exec python3 -m http.server "$CDNPORT" --bind 127.0.0.1 > "$WORK/cdn.log" 2>&1) &
+CDNPID=$!
+trap 'kill $CDNPID 2>/dev/null; cleanup' EXIT
+NURLLAMA_MERMAID_URL="http://127.0.0.1:$CDNPORT/mermaid.min.js" \
 "$WORK/nurllama" serve $MODEL --host 127.0.0.1 --port "$PORT" > "$WORK/srv.log" 2>&1 &
 SRVPID=$!
 base="http://127.0.0.1:$PORT"
 for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "$base/api/tags" && break; sleep 0.2; done
 
-echo "[2/3] uploads (no model needed)"
+echo "[2/4] uploads (no model needed)"
 curl -s -c "$WORK/j1" "$base/web/session" >/dev/null
 curl -s -c "$WORK/j2" "$base/web/session" >/dev/null
 printf 'the password is swordfish\n' > "$WORK/note.txt"
@@ -87,7 +99,28 @@ grep -qi '^Content-Type: image/png' <<<"$h" && grep -qi '^Content-Disposition: i
 [ "$(curl -s "$base/web/api-sessions")" = "[]" ] && ok "no API sessions yet" || bad "api sessions not empty"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/web/api-sessions/7")" = 404 ] && ok "an unknown API session is 404" || bad "unknown api session"
 
-echo "[3/3] chats with a model"
+echo "[3/4] mermaid.js"
+src=$(curl -s -H 'Accept: text/html' "$base/" | python3 -c 'import sys; s=sys.stdin.read(); i=s.find("MERMAID_SRC = "); print(s[i+15:s.index(chr(34), i+15)] if i >= 0 else "")')
+case "$src" in /assets/mermaid-*.min.js) ok "the page names the served mermaid.js";; *) bad "page mermaid src: '$src'";; esac
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$base/assets/other.js")" = 404 ] && ok "no other asset" || bad "other asset"
+for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$CDNPORT/" && break; sleep 0.1; done
+r1=$(curl -s -w ' %{http_code}' "$base$src"); r2=$(curl -s -w ' %{http_code}' "$base$src")
+gets=$(grep -c 'GET /mermaid.min.js' "$WORK/cdn.log")
+case "$r1" in *"is not the release file"*503) ok "a file that is not the pinned release is refused";; *) bad "wrong file: $r1";; esac
+[ "$r2" = "$r1" ] && [ "$gets" = 1 ] && ok "a failed fetch is not retried at once" || bad "retry: $gets fetches, '$r2'"
+[ ! -e "$NURLLAMA_HOME/assets/${src##*/}" ] && ok "nothing refused is kept" || bad "kept a refused file"
+if [ "${NURL_NET_TESTS:-0}" = 1 ]; then
+    mkdir -p "$NURLLAMA_HOME/assets"
+    curl -s -o "$NURLLAMA_HOME/assets/${src##*/}" "https://cdn.jsdelivr.net/npm/mermaid@$(echo "$src" | sed 's|.*mermaid-||; s|.min.js||')/dist/mermaid.min.js"
+    curl -s -o "$WORK/m.js" "$base$src"; curl -s --compressed -D "$WORK/mh" -o "$WORK/mz.js" "$base$src"
+    cmp -s "$WORK/m.js" "$NURLLAMA_HOME/assets/${src##*/}" && cmp -s "$WORK/m.js" "$WORK/mz.js" && grep -qi '^Content-Encoding: gzip' "$WORK/mh" \
+        && grep -qi 'immutable' "$WORK/mh" && ok "the release put in place is served, plain and gzip'd" || bad "served release"
+    [ "$(grep -c 'GET /mermaid.min.js' "$WORK/cdn.log")" = 1 ] && ok "… without asking the CDN again" || bad "fetched again"
+else
+    echo "  SKIP the release itself (NURL_NET_TESTS=1 fetches it from the CDN)"
+fi
+
+echo "[4/4] chats with a model"
 if [ -z "$MODEL" ]; then
     echo "  SKIP (set NURLLAMA_TEST_GGUF to a chat model's GGUF)"
 else

@@ -58,6 +58,7 @@ $ `store.nu`
 $ `config.nu`
 $ `history.nu`
 $ `apisess.nu`
+$ `assets.nu`
 $ `webui.nu`
 $ `stdlib/ext/uuid.nu`
 $ `stdlib/std/thread.nu`
@@ -3314,6 +3315,54 @@ $ `deps/hub/src/hub.nu`
     ^ resp
 }
 
+// Where the page finds mermaid.js: versioned, so a browser may keep it.
+@ __web_mermaid_path → String {
+    : String p ( string_from `/assets/mermaid-` )
+    ( string_push_str p ( mermaid_version ) )
+    ( string_push_str p `.min.js` )
+    ^ p
+}
+
+// GET /assets/:name — mermaid.js for the page, fetched by the server the
+// first time (src/assets.nu). Open like the page itself: a <script src>
+// carries no bearer token, and the library is public.
+@ __web_asset HttpRequest req Params ps → HttpResponse {
+    : String want ( __web_mermaid_path )
+    : ~ b ok F
+    ?? ( params_get ps `name` ) {
+        T v → {
+            : String full ( string_from `/assets/` )
+            ( string_push_str full ( string_data v ) )
+            = ok != 0 ( nurl_str_eq ( string_data full ) ( string_data want ) )
+        }
+        F → {}
+    }
+    ? ok {} { ^ ( response_text 404 `no such asset\n` ) }
+    : ~ b gz F
+    ?? ( header_get . req headers `Accept-Encoding` ) {
+        T a → { = gz >= ( nurl_str_find ( string_data a ) `gzip` ) 0 }
+        F → {}
+    }
+    ?? ( asset_mermaid ( __api_cfg_root ) gz ) {
+        T b → {
+            : HttpResponse resp ( response_new 200 )
+            ( response_set_header resp `Content-Type` `text/javascript; charset=utf-8` )
+            ( response_set_header resp `Cache-Control` `public, max-age=31536000, immutable` )
+            ( response_set_header resp `Vary` `Accept-Encoding` )
+            ( response_set_header resp `X-Content-Type-Options` `nosniff` )
+            ? gz { ( response_set_header resp `Content-Encoding` `gzip` ) } {}
+            ( response_set_body_bytes resp b )
+            ^ resp
+        }
+        F m → {
+            ( weblog ( string_data m ) )
+            : HttpResponse resp ( response_text 503 ( string_data m ) )
+            ( response_set_header resp `Cache-Control` `no-store` )
+            ^ resp
+        }
+    }
+}
+
 // GET / — the web chat app for a browser (Accept: text/html), or the
 // ollama-compatible status line for a programmatic client, so existing
 // tooling that probes `/` is undisturbed.
@@ -3329,7 +3378,8 @@ $ `deps/hub/src/hub.nu`
         : HttpResponse resp ( response_new 200 )
         : String guid ( __web_guid req resp )
         ( response_set_header resp `Content-Type` `text/html; charset=utf-8` )
-        ( response_set_body_str resp ( webui_html ) )
+        : String page ( string_replace ( string_from ( webui_html ) ) `@MERMAID_SRC@` ( string_data ( __web_mermaid_path ) ) )
+        ( response_set_body_str resp ( string_data page ) )
         ^ resp
     } {}
     ^ ( response_text 200 `nurllama is running\n` )
@@ -3393,6 +3443,7 @@ $ `deps/hub/src/hub.nu`
     ( http_app_get a `/web/api-sessions` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_api_sessions rq ps ) } )
     ( http_app_get a `/web/api-sessions/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_api_session rq ps ) } )
     ( http_app_post a `/web/chat` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_chat rq ps ) } )
+    ( http_app_get a `/assets/:name` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_asset rq ps ) } )
     ( http_app_get a `/favicon.svg` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
     ( http_app_get a `/favicon.ico` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
     ( http_app_get a `/web/models` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_models rq ps ) } )

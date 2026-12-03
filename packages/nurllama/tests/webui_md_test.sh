@@ -9,7 +9,8 @@
 #    headings h1–h6 (and setext), emphasis (bold, italic, both, strike;
 #    snake_case left alone), code spans and fenced blocks (with a copy
 #    button, the language named, an unclosed fence while streaming),
-#    GFM tables (alignment, a | inside a code span), nested and ordered
+#    mermaid blocks (a finished one is a diagram to draw, one still
+#    streaming in is code), GFM tables (alignment, a | inside a code span), nested and ordered
 #    lists, task lists, block quotes, rules, links (inline, <auto>, bare)
 #    — and what must NOT render: javascript: links, raw HTML, a quote
 #    breaking out of an attribute.
@@ -53,6 +54,9 @@ check('code span keeps its markup literal', 'x ' + BT + '**a** <b>' + BT, ['<cod
 check('fenced code: language, copy button, escaped', F + 'py\nif a < b:\n    pass\n' + F,
   ["<span>py</span>", "class='copybtn'", 'if a &lt; b:\n    pass']);
 check('an unclosed fence (streaming) is code', F + 'js\nlet a = 1', ['<code>let a = 1</code>']);
+check('a mermaid block is a diagram to draw, its source kept escaped', F + 'mermaid\ngraph LR\n  A[<b>x</b>] --> B\n' + F,
+  ["class='codewrap mmwrap'", "data-mm='1'", 'mmtoggle', '<code>graph LR\n  A[&lt;b&gt;x&lt;/b&gt;] --&gt; B</code>'], ['<b>x']);
+check('a mermaid block still streaming in is code', F + 'mermaid\ngraph LR\n  A --> B', ['<code>graph LR'], ['mmwrap']);
 check('table with alignment', '| L | R | C |\n|:--|--:|:-:|\n| 1 | 2 | 3 |',
   ["<th style='text-align:left'>L</th>", "<td style='text-align:right'>2</td>", "<td style='text-align:center'>3</td>"]);
 check('a | inside a code span stays in its cell', '| a | b |\n|---|---|\n| ' + BT + 'x|y' + BT + ' | z |', ['<td><code>x|y</code></td><td>z</td>']);
