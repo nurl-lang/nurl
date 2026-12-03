@@ -605,4 +605,47 @@ theorem midCall_end_res {S R : List Var} {M m' : Mem} {st : D.JState}
     refine ⟨st2, ?_, hl, hj, hr2⟩
     simp only [resOps, ite_true, runJOps, hnew, Option.bind_some]
 
+/-! ## A call that may panic, from the checker's verdict (Option B)
+
+`tie_panicPt` asks that every slot owning a block be in the journal. The
+certificate's checker already decides more: `D.checkCFG_prefix_sound` says
+every finite execution of the lowered graph, one cut off at a panicking call
+included, runs without a failing step (`runJCPre`). So where the frame's
+operations so far are a prefix of such an execution and the next one is the
+call's `panicPt`, the drain succeeds there, and the step leaves the state,
+and so the frame relation, as they are. -/
+
+/-- A prefix run the checker accepts goes on accepting after any part of it
+    that ran. -/
+theorem runJCPre_after {a b : List D.JOp} {st st' : D.JState}
+    (h : D.runJCPre (a ++ b) st = true) (ha : runJOps a st = some st') :
+    D.runJCPre b st' = true := by
+  induction a generalizing st with
+  | nil => cases ha; simpa using h
+  | cons o os ih =>
+    simp only [List.cons_append, D.runJCPre] at h
+    simp only [runJOps] at ha
+    cases hs : D.stepJC st o with
+    | none => rw [hs] at ha; cases ha
+    | some s1 =>
+      rw [hs] at h ha
+      exact ih h ha
+
+/-- **A call that may panic, by the checker**: where the checker accepts the
+    run `pre ++ panicPt :: rest` and `pre` took the frame to `st`, the drain
+    at the call succeeds, the `panicPt` step keeps `st`, and the frame stays
+    related to the same A2 store. No journal-completeness premise is needed. -/
+theorem panicPt_of_pre {S R : List Var} {m : Mem} {st0 st : D.JState}
+    {ownMap : Nat → List Nat} {pre rest : List D.JOp}
+    (hpre : D.runJCPre (pre ++ .panicPt :: rest) st0 = true)
+    (hrun : runJOps pre st0 = some st) (hr : FrameRelR S R m st ownMap) :
+    D.drainJ st.fr st.jr st.live = true ∧ runJOps [.panicPt] st = some st ∧
+      FrameRelR S R m st ownMap := by
+  have h := runJCPre_after hpre hrun
+  simp only [D.runJCPre, D.stepJC] at h
+  by_cases hd : D.drainJ st.fr st.jr st.live = true
+  · refine ⟨hd, ?_, hr⟩
+    simp [runJOps, D.stepJC, hd]
+  · simp [hd] at h
+
 end D.Tie
