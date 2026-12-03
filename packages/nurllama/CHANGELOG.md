@@ -2,6 +2,66 @@
 
 All notable changes to the `nurllama` package.
 
+## [Unreleased]
+
+### Added
+
+- **Web chat: the context it fills.** The bar shows the conversation's
+  size in tokens against the model's context (`12,345 / 32,768 tokens`,
+  amber past 80 %, red past 95 %): the system prompt, every turn and the
+  attached files through the model's own chat template and tokenizer —
+  what the next turn sends. `GET /web/conversations/:id/tokens`; with no
+  model resident it is an estimate (bytes / 4), and says so. The stream's
+  last frame carries `context_tokens` (reasoning included) and `n_ctx`.
+- **Copy buttons**: every code block has one (its language named in its
+  header), and every reply a *Copy* for its markdown.
+- **Markdown**: GFM tables (column alignment, `|` inside a code span),
+  headings h1–h6 and setext, bold, italic, both, ~~strikethrough~~,
+  links (inline, `<auto>`, bare URLs; only http(s), mailto and relative
+  ones become links), nested and ordered lists (with their start), task
+  lists, block quotes, rules. Still no regular expressions, and raw HTML
+  is shown as text. `tests/webui_md_test.sh` runs the page's own renderer
+  under node.
+- **Branches.** *⎇ Branch* under a reply makes a new conversation holding
+  the turns up to and including it (and their files) — none after; the
+  original is unchanged. Branches nest under their parent in the sidebar
+  and open with a link back to it; deleting a parent leaves its branches
+  whole. `POST /web/conversations/:id/branch {message_id}`; messages now
+  carry their `id`, and the stream's frames name the stored turns
+  (`user_message_id`, `message_id`).
+- **Attachments**: the paperclip, dropping files on the chat, or pasting
+  an image. Files up to 256 MiB go to `$NURLLAMA_HOME/uploads` as the
+  browser's own (`POST /web/uploads?name=…`, `GET /web/uploads/:id`,
+  owner-checked) and show in the conversation: pictures (click to
+  enlarge), video and sound players, a download for anything else. A text
+  file (UTF-8, no NUL, ≤ 256 KiB) reaches the model whole, in an
+  `<attachment name="…">` element after the message; any other kind is
+  named to it as not readable (no image/video understanding yet). A kind
+  a browser could run (HTML, SVG, …) is only ever served as a download;
+  every file is served sandboxed and `nosniff`. A branch shares its
+  parent's files; a file is deleted with the last conversation keeping it.
+- **API sessions, read-only.** The sidebar lists the chats API clients
+  are having (`/v1/chat/completions`, `/api/chat`); one opens read-only —
+  system prompt, turns, tool calls and tool results folded, the reasoning
+  apart — and follows a reply live as it is generated. A client may name
+  its session with an `X-Nurllama-Session` header; otherwise a request
+  continues the session whose system/user/tool messages it repeats.
+  The last 40 sessions are kept in memory (`src/apisess.nu`;
+  `GET /web/api-sessions`, `GET /web/api-sessions/:id?v=VERSION`).
+
+### Changed
+
+- The request body cap is 256 MiB (it was 4 MiB) — an upload is one
+  request.
+- The history database gains the tables `attachments` and
+  `conversation_branches`, made on the first open; existing histories are
+  kept as they are.
+
+### Fixed
+
+- `tests/api_test.sh` expected `n > 1` to be refused; it is supported
+  since 0.29.0 and is now checked to return two choices.
+
 ## [0.29.0] — 2026-12-02
 
 ### Added

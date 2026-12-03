@@ -1,0 +1,332 @@
+// packages/nurllama/src/apisess.nu — the API's chat sessions, for the web
+// UI to watch (read-only).
+//
+// A chat request over the API (/v1/chat/completions, /api/chat) carries
+// its whole conversation every time; nothing in the protocol says which
+// requests belong together. A session is found two ways:
+//
+//   * the client names it: an `X-Nurllama-Session: <id>` header (ncode
+//     will send one) — every request with the same id is the same session;
+//   * otherwise by its messages: a follow-up request repeats every earlier
+//     system, user and tool message verbatim (the assistant's own turns a
+//     client may re-serialise, so they are left out of the comparison). A
+//     request continues the session whose such messages are a prefix of
+//     its own — the longest such prefix, the most recent on a tie.
+//
+// Each session keeps the last request's messages, the reply to it (raw:
+// reasoning and tool calls as the model wrote them) and, while the reply
+// is being generated, the text so far — so a browser on the other side of
+// the world can follow an agent at work. Sessions live in memory (the
+// last APIS_KEEP, least recently active dropped first) and go when the
+// server stops.
+//
+//   ( apis_begin key client proto model messages prefill think_open ) → i  the session's id
+//   ( apis_live_push piece )            → v       the generation in progress gained text
+//   ( apis_end id reply nprompt ntok )  → v       the reply is over ("" = none came)
+//   ( apis_list_json )                  → String  [ { id, title, client, … }, … ]
+//   ( apis_get_json id ver )            → String  one session ("" = no such)
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/time.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/ext/json.nu`
+
+: i APIS_KEEP 40
+
+: i APIS_DONE 0
+: i APIS_LIVE 1
+: i APIS_NOREPLY 2  // the client went away, or the request failed
+
+: ApiSess {
+    i id
+    String key  // the client's X-Nurllama-Session ("" = matched by its messages)
+    String client  // its User-Agent
+    String proto  // the route it came in on
+    String model
+    String title
+    i created  // unix ms
+    i updated
+    ( Vec i ) fps  // hashes of its system/user/tool messages, in order
+    String msgs  // the last request's messages, as JSON text
+    String reply  // the last reply, raw ("" while none)
+    b think_open  // the prompt left the reply inside a <think> block
+    i state
+    i nprompt  // the last request's prompt tokens
+    i ntok  // … and the reply's
+    i nreq  // requests so far
+    i ver  // bumped by every change but the live text
+}
+
+: ApiSessions {
+    ( Vec ApiSess ) list
+    i next  // the last id given out
+    i live  // the session generating now (-1: none)
+    String text  // its reply so far
+}
+
+@ __apis0 → ( Locked ApiSessions ) {
+    ^ ( locked_new [ApiSessions] @ ApiSessions { ( vec_new [ApiSess] ) 0 -1 ( string_new ) } )
+}
+
+: ( Locked ApiSessions ) g_apis ( __apis0 )
+
+// The hashes a request is matched by: one per message that is not the
+// assistant's.
+@ __apis_fps Json msgs → ( Vec i ) {
+    : ~ ( Vec i ) out ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ( json_arr_len msgs ) {
+        ?? ( json_arr_get msgs k ) {
+            T mo → {
+                : ~ b asst F
+                ?? ( json_obj_get mo `role` ) { T r → { = asst != 0 ( nurl_str_eq ( json_str_data r ) `assistant` ) } F → {} }
+                ? asst {} {
+                    : String t ( json_stringify mo )
+                    ( vec_push [i] out ( hash_string ( string_data t ) ) )
+                }
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+// A label: the first user message's opening (a multi-part content's first
+// text part), one line, at most 80 bytes cut on a character boundary.
+@ __apis_title Json msgs → String {
+    : ~ String t ( string_new )
+    : ~ i k 0
+    ~ & == 0 ( string_len t ) < k ( json_arr_len msgs ) {
+        ?? ( json_arr_get msgs k ) {
+            T mo → {
+                : ~ b user F
+                ?? ( json_obj_get mo `role` ) { T r → { = user != 0 ( nurl_str_eq ( json_str_data r ) `user` ) } F → {} }
+                ? user {
+                    ?? ( json_obj_get mo `content` ) {
+                        T c → {
+                            ? ( json_is_str c ) { = t ( string_from ( json_str_data c ) ) } {
+                                : ~ i p 0
+                                ~ & == 0 ( string_len t ) < p ( json_arr_len c ) {
+                                    ?? ( json_arr_get c p ) {
+                                        T part → { ?? ( json_obj_get part `text` ) { T tx → { = t ( string_from ( json_str_data tx ) ) } F → {} } }
+                                        F → {}
+                                    }
+                                    = p + p 1
+                                }
+                            }
+                        }
+                        F → {}
+                    }
+                } {}
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    : String out ( string_new )
+    : i n ( string_len t )
+    : ~ i cut ? < n 80 n 80
+    // (back to a character's first byte)
+    ~ & & > cut 0 < cut n == 128 & ( string_get t cut ) 192 { = cut - cut 1 }
+    : ~ i j 0
+    ~ < j cut {
+        : i c ( string_get t j )
+        ( string_push_char out ? | == c 10 == c 13 32 c )
+        = j + j 1
+    }
+    ? > n cut { ( string_push_str out `…` ) } {}
+    ^ out
+}
+
+// Whether `pre` is a prefix of `all`.
+@ __apis_prefix ( Vec i ) pre ( Vec i ) all → b {
+    ? > ( vec_len [i] pre ) ( vec_len [i] all ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [i] pre ) {
+        ? != ( vec_at [i] pre k ) ( vec_at [i] all k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// A request has begun generating: the session it continues (or a new one)
+// takes its messages and goes live. Its id.
+@ apis_begin s key s client s proto s model Json messages s prefill b think_open → i {
+    : ( Vec i ) fps ( __apis_fps messages )
+    : String mtxt ( json_stringify messages )
+    : i now ( now_ms )
+    : ~ ApiSessions st ( locked_take [ApiSessions] g_apis )
+    // which one it continues
+    : ~ i best -1
+    : ~ i best_len -1
+    : ~ i best_t -1
+    : i n ( vec_len [ApiSess] . st list )
+    : ~ i k 0
+    ~ < k n {
+        : ApiSess x ( vec_at [ApiSess] . st list k )
+        ? > ( nurl_str_len key ) 0 {
+            ? != 0 ( nurl_str_eq ( string_data . x key ) key ) { = best k } {}
+        } {
+            : i ln ( vec_len [i] . x fps )
+            ? & & & == 0 ( string_len . x key ) > ln 0 ( __apis_prefix . x fps fps ) | > ln best_len & == ln best_len > . x updated best_t {
+                = best k
+                = best_len ln
+                = best_t . x updated
+            } {}
+        }
+        = k + k 1
+    }
+    : ~ i id 0
+    ? >= best 0 {
+        : ApiSess old ( vec_at [ApiSess] . st list best )
+        = id . old id
+        : ApiSess nx @ ApiSess {
+            id ( string_clone . old key ) ( string_from client ) ( string_from proto ) ( string_from model ) ( __apis_title messages )
+            . old created now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 + . old nreq 1 + . old ver 1
+        }
+        : b _s ( vec_set [ApiSess] . st list best nx )
+    } {
+        // room for one more: the least recently active one that is not live goes
+        ? >= n APIS_KEEP {
+            : ~ i drop -1
+            : ~ i dt -1
+            : ~ i j 0
+            ~ < j n {
+                : ApiSess y ( vec_at [ApiSess] . st list j )
+                ? & != . y state APIS_LIVE | < drop 0 < . y updated dt { = drop j = dt . y updated } {}
+                = j + j 1
+            }
+            ? >= drop 0 { : ?ApiSess _r ( vec_remove [ApiSess] . st list drop ) } {}
+        } {}
+        = . st next + . st next 1
+        = id . st next
+        ( vec_push [ApiSess] . st list @ ApiSess {
+            id ( string_from key ) ( string_from client ) ( string_from proto ) ( string_from model ) ( __apis_title messages )
+            now now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 1 1
+        } )
+    }
+    = . st live id
+    = . st text ( string_from prefill )
+    ( locked_restore [ApiSessions] g_apis st )
+    ^ id
+}
+
+// The generation in progress gained `piece`.
+@ apis_live_push s piece → v {
+    : ~ ApiSessions st ( locked_take [ApiSessions] g_apis )
+    ( string_push_str . st text piece )
+    ( locked_restore [ApiSessions] g_apis st )
+}
+
+// Session `id`'s reply is over: `reply` the whole of it ("" when none
+// came — the client went away, or the request failed).
+@ apis_end i id s reply i nprompt i ntok → v {
+    : ~ ApiSessions st ( locked_take [ApiSessions] g_apis )
+    : ~ i k 0
+    ~ < k ( vec_len [ApiSess] . st list ) {
+        : ApiSess x ( vec_at [ApiSess] . st list k )
+        ? == . x id id {
+            : ApiSess nx @ ApiSess {
+                . x id ( string_clone . x key ) ( string_clone . x client ) ( string_clone . x proto ) ( string_clone . x model )
+                ( string_clone . x title ) . x created ( now_ms ) ( vec_clone [i] . x fps ) ( string_clone . x msgs )
+                ( string_from reply ) . x think_open ? > ( nurl_str_len reply ) 0 APIS_DONE APIS_NOREPLY
+                nprompt ntok . x nreq + . x ver 1
+            }
+            : b _s ( vec_set [ApiSess] . st list k nx )
+        } {}
+        = k + k 1
+    }
+    ? == . st live id {
+        = . st live -1
+        = . st text ( string_new )
+    } {}
+    ( locked_restore [ApiSessions] g_apis st )
+}
+
+@ __apis_state_name i s → s {
+    ? == s APIS_LIVE { ^ `live` } {}
+    ? == s APIS_NOREPLY { ^ `no reply` } {}
+    ^ `done`
+}
+
+@ __apis_head ApiSess x → Json {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `id` ( json_int . x id ) )
+    : b _2 ( json_obj_set o `title` ( json_str_lit ( string_data . x title ) ) )
+    : b _3 ( json_obj_set o `client` ( json_str_lit ( string_data . x client ) ) )
+    : b _4 ( json_obj_set o `named` ( json_bool > ( string_len . x key ) 0 ) )
+    : b _5 ( json_obj_set o `proto` ( json_str_lit ( string_data . x proto ) ) )
+    : b _6 ( json_obj_set o `model` ( json_str_lit ( string_data . x model ) ) )
+    : b _7 ( json_obj_set o `created` ( json_int . x created ) )
+    : b _8 ( json_obj_set o `updated` ( json_int . x updated ) )
+    : b _9 ( json_obj_set o `state` ( json_str_lit ( __apis_state_name . x state ) ) )
+    : b _10 ( json_obj_set o `prompt_tokens` ( json_int . x nprompt ) )
+    : b _11 ( json_obj_set o `tokens` ( json_int . x ntok ) )
+    : b _12 ( json_obj_set o `requests` ( json_int . x nreq ) )
+    : b _13 ( json_obj_set o `version` ( json_int . x ver ) )
+    ^ o
+}
+
+// The sessions, the most recently active first.
+@ apis_list_json → String {
+    : ~ ApiSessions st ( locked_take [ApiSessions] g_apis )
+    : ~ ( Vec Json ) heads ( vec_new [Json] )
+    : ~ ( Vec i ) times ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ( vec_len [ApiSess] . st list ) {
+        : ApiSess x ( vec_at [ApiSess] . st list k )
+        ( vec_push [Json] heads ( __apis_head x ) )
+        ( vec_push [i] times . x updated )
+        = k + k 1
+    }
+    ( locked_restore [ApiSessions] g_apis st )
+    // (a selection sort: there are APIS_KEEP at most)
+    : Json arr ( json_arr_new )
+    : ~ ( Vec b ) used ( vec_new [b] )
+    = k 0
+    ~ < k ( vec_len [i] times ) { ( vec_push [b] used F ) = k + k 1 }
+    : ~ i round 0
+    ~ < round ( vec_len [i] times ) {
+        : ~ i pick -1
+        : ~ i j 0
+        ~ < j ( vec_len [i] times ) {
+            ? & ! ( vec_at [b] used j ) | < pick 0 > ( vec_at [i] times j ) ( vec_at [i] times pick ) { = pick j } {}
+            = j + j 1
+        }
+        ( vec_put [b] used pick T )
+        : b _p ( json_arr_push arr ( json_clone ( vec_at [Json] heads pick ) ) )
+        = round + round 1
+    }
+    ^ ( json_stringify arr )
+}
+
+// Session `id`: its head, and — unless the caller has version `ver`
+// already — its messages and last reply; while it generates, the reply so
+// far as `live`. "" when there is no such session.
+@ apis_get_json i id i ver → String {
+    : ~ ApiSessions st ( locked_take [ApiSessions] g_apis )
+    : ~ String out ( string_new )
+    : ~ i k 0
+    ~ < k ( vec_len [ApiSess] . st list ) {
+        : ApiSess x ( vec_at [ApiSess] . st list k )
+        ? == . x id id {
+            : Json o ( __apis_head x )
+            : b _1 ( json_obj_set o `think_open` ( json_bool . x think_open ) )
+            ? != ver . x ver {
+                ?? ( json_parse ( string_data . x msgs ) ) {
+                    T ms → { : b _2 ( json_obj_set o `messages` ms ) }
+                    F _ → { : b _3 ( json_obj_set o `messages` ( json_arr_new ) ) }
+                }
+                : b _4 ( json_obj_set o `reply` ( json_str_lit ( string_data . x reply ) ) )
+            } {}
+            ? == . st live id { : b _5 ( json_obj_set o `live` ( json_str_lit ( string_data . st text ) ) ) } {}
+            = out ( json_stringify o )
+        } {}
+        = k + k 1
+    }
+    ( locked_restore [ApiSessions] g_apis st )
+    ^ out
+}
