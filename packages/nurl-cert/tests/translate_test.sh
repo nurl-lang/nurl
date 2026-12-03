@@ -135,9 +135,13 @@ expect_unsupported "a struct with an option of raw text, held in a result" "$TMP
 sed 's/^fn\tmain\t/fn\tnot_main\t/' "$TMP/a.core" > "$TMP/f.core"
 expect_unsupported "a program without main" "$TMP/f.core" "no main"
 
-# A raw string held in a struct field (a view, which the field's type does not say).
-printf 'ty\t%%S\t0\t1c----\tS\tA\t0\tF\t2\ta\ti64\tb\ti8*\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t%%S\nret c\nendfn\nversion\t2\n' > "$TMP/g.core"
-expect_unsupported "a raw string in a struct field" "$TMP/g.core" "a raw string held in a struct field"
+# A raw string held in a struct field: in a struct the standard library
+# defines (`l` on its ty line), a pointer the library manages - refused; in
+# one of the program's own, a view of the text it was made from (AGORA-1101).
+printf 'ty\t%%S\t0\t1c-----l\tS\tA\t0\tF\t2\ta\ti64\tb\ti8*\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t%%S\nret c\nendfn\nversion\t3\n' > "$TMP/g.core"
+expect_unsupported "a raw string in a field of a library struct" "$TMP/g.core" "a raw string held in a field of the standard library's type"
+sed 's/1c-----l/1c------/' "$TMP/g.core" > "$TMP/g2.core"
+if [ "$(tl "$TMP/g2.core")" = 0 ]; then ok "a raw string in a field of the program's own struct is a view"; else bad "a raw string in a field of the program's own struct is a view"; fi
 
 # A closure whose type takes a raw string.
 printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tf\t{ i64 (i8*, i8*)*, i8* }\nret c\nendfn\nversion\t2\n' > "$TMP/h.core"
