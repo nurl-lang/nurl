@@ -3472,6 +3472,9 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) : Bool :=
   match x with
   | none => argsOk
   | some x0 =>
+    -- (bound as a view: a destination with the owning flag takes the result
+    -- as its own, which nurlc copies or hands over)
+    if bitB (baseFlags c.rvars x0) 12 then false else
     -- the variables holding the result: `x`, and what binds it by `use`
     let step (hold : List Nat) : Option (List Nat) :=
       c.body.foldlM (fun h l => match l with
