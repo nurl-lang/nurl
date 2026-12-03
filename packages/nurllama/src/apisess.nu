@@ -29,7 +29,7 @@
 //   ( apis_live_push piece )            → v       the generation in progress gained text
 //   ( apis_end id reply nprompt ntok )  → v       the reply is over ("" = none came)
 //   ( apis_list_json owner )            → String  [ { id, title, client, … }, … ]
-//   ( apis_get_json id owner ver )      → String  one session ("" = no such, or not owner's)
+//   ( apis_get_json id owner ver nctx ) → String  one session ("" = no such, or not owner's)
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -63,6 +63,8 @@ $ `stdlib/ext/json.nu`
     i nreq  // requests so far
     i ver  // bumped by every change but the live text
     String owner  // the browser it is shown to (its nl_client)
+    i ptotal  // every request's prompt tokens, summed
+    i ctotal  // … and its replies'
 }
 
 : ApiSessions {
@@ -191,7 +193,7 @@ $ `stdlib/ext/json.nu`
         = id . old id
         : ApiSess nx @ ApiSess {
             id ( string_clone . old key ) ( string_from client ) ( string_from proto ) ( string_from model ) ( __apis_title messages )
-            . old created now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 + . old nreq 1 + . old ver 1 ( string_from owner )
+            . old created now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 + . old nreq 1 + . old ver 1 ( string_from owner ) . old ptotal . old ctotal
         }
         : b _s ( vec_set [ApiSess] . st list best nx )
     } {
@@ -211,7 +213,7 @@ $ `stdlib/ext/json.nu`
         = id . st next
         ( vec_push [ApiSess] . st list @ ApiSess {
             id ( string_from key ) ( string_from client ) ( string_from proto ) ( string_from model ) ( __apis_title messages )
-            now now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 1 1 ( string_from owner )
+            now now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 1 1 ( string_from owner ) 0 0
         } )
     }
     = . st live id
@@ -239,7 +241,7 @@ $ `stdlib/ext/json.nu`
                 . x id ( string_clone . x key ) ( string_clone . x client ) ( string_clone . x proto ) ( string_clone . x model )
                 ( string_clone . x title ) . x created ( now_ms ) ( vec_clone [i] . x fps ) ( string_clone . x msgs )
                 ( string_from reply ) . x think_open ? > ( nurl_str_len reply ) 0 APIS_DONE APIS_NOREPLY
-                nprompt ntok . x nreq + . x ver 1 ( string_clone . x owner )
+                nprompt ntok . x nreq + . x ver 1 ( string_clone . x owner ) + . x ptotal nprompt + . x ctotal ntok
             }
             : b _s ( vec_set [ApiSess] . st list k nx )
         } {}
@@ -273,6 +275,7 @@ $ `stdlib/ext/json.nu`
     : b _11 ( json_obj_set o `tokens` ( json_int . x ntok ) )
     : b _12 ( json_obj_set o `requests` ( json_int . x nreq ) )
     : b _13 ( json_obj_set o `version` ( json_int . x ver ) )
+    : b _14 ( json_obj_set o `total_tokens` ( json_int + . x ptotal . x ctotal ) )
     ^ o
 }
 
@@ -314,7 +317,7 @@ $ `stdlib/ext/json.nu`
 // Session `id`: its head, and — unless the caller has version `ver`
 // already — its messages and last reply; while it generates, the reply so
 // far as `live`. "" when there is no such session.
-@ apis_get_json i id s owner i ver → String {
+@ apis_get_json i id s owner i ver i nctx → String {
     : ~ ApiSessions st ( locked_take [ApiSessions] g_apis )
     : ~ String out ( string_new )
     : ~ i k 0
@@ -323,6 +326,7 @@ $ `stdlib/ext/json.nu`
         ? & == . x id id != 0 ( nurl_str_eq ( string_data . x owner ) owner ) {
             : Json o ( __apis_head x )
             : b _1 ( json_obj_set o `think_open` ( json_bool . x think_open ) )
+            : b _1n ( json_obj_set o `n_ctx` ( json_int nctx ) )
             ? != ver . x ver {
                 ?? ( json_parse ( string_data . x msgs ) ) {
                     T ms → { : b _2 ( json_obj_set o `messages` ms ) }

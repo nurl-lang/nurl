@@ -191,6 +191,13 @@ $ `deps/hub/src/hub.nu`
     }
 }
 
+// The resident model's context (0: none is resident).
+@ __api_n_ctx → i {
+    ? ( __api_resident ) {} { ^ 0 }
+    : Llm m ( __api_llm )
+    ^ ( llm_n_ctx m )
+}
+
 @ __api_resident → b {
     : ?Llm cur ( locked_take [? Llm] g_api_llm )
     : b r ( opt_is_some [Llm] cur )
@@ -555,11 +562,16 @@ $ `deps/hub/src/hub.nu`
     ^ j
 }
 
-@ __oai_usage i nprompt i neval → Json {
+// OpenAI's usage: `nprompt` the whole prompt's tokens, `cached` those of
+// them the server did not evaluate again (prompt_tokens_details).
+@ __oai_usage i nprompt i neval i cached → Json {
     : Json u ( json_obj_new )
     : b _1 ( json_obj_set u `prompt_tokens` ( json_int nprompt ) )
     : b _2 ( json_obj_set u `completion_tokens` ( json_int neval ) )
     : b _3 ( json_obj_set u `total_tokens` ( json_int + nprompt neval ) )
+    : Json d ( json_obj_new )
+    : b _4 ( json_obj_set d `cached_tokens` ( json_int ? > cached 0 cached 0 ) )
+    : b _5 ( json_obj_set u `prompt_tokens_details` d )
     ^ u
 }
 
@@ -1101,6 +1113,10 @@ $ `deps/hub/src/hub.nu`
     : b _1 ( __api_write_str c ( __oai_chunk rq `` F finish F ) )
 }
 
+// The whole prompt's tokens of a request whose `nprompt` were evaluated
+// (the rest came from the cache).
+@ __api_whole_prompt GenReq rq i nprompt → i { ^ ? > . rq ctx_prompt nprompt . rq ctx_prompt nprompt }
+
 // Close a stream: ollama's done frame, the web UI's; OpenAI's usage chunk
 // when asked for, and `data: [DONE]`.
 @ __api_close_stream TcpConn c GenReq rq s finish i nprompt i neval i gen_ms i nctx i amsg → v {
@@ -1125,7 +1141,7 @@ $ `deps/hub/src/hub.nu`
         ? . rq usage {
             : Json j ( __oai_head rq ? == . rq proto API_OAI_CHAT `chat.completion.chunk` `text_completion` )
             : b _2 ( json_obj_set j `choices` ( json_arr_new ) )
-            : b _3 ( json_obj_set j `usage` ( __oai_usage nprompt neval ) )
+            : b _3 ( json_obj_set j `usage` ( __oai_usage ( __api_whole_prompt rq nprompt ) neval - ( __api_whole_prompt rq nprompt ) nprompt ) )
             : b _4 ( __api_write_str c ( __oai_event j ) )
         } {}
         : b _5 ( __api_write_str c ( string_from `data: [DONE]\n\n` ) )
@@ -1176,7 +1192,7 @@ $ `deps/hub/src/hub.nu`
             = k + k 1
         }
         : b _9 ( json_obj_set j `choices` arr )
-        : b _a ( json_obj_set j `usage` ( __oai_usage nprompt neval ) )
+        : b _a ( json_obj_set j `usage` ( __oai_usage ( __api_whole_prompt rq nprompt ) neval - ( __api_whole_prompt rq nprompt ) nprompt ) )
         ? chat { : b _sf ( json_obj_set j `system_fingerprint` ( json_str_lit `nurllama` ) ) } {}
         : ( Vec Header ) hs ( vec_new [Header] )
         ( vec_push [Header] hs ( header_new `Content-Type` `application/json` ) )
@@ -2192,6 +2208,11 @@ $ `deps/hub/src/hub.nu`
     }
     : b _3 ( json_obj_set o `created` ( json_int created ) )
     : b _4 ( json_obj_set o `owned_by` ( json_str_lit `nurllama` ) )
+    // the context, when it is the resident model (it is decided at load)
+    : String res ( __api_cfg_name )
+    ? & != 0 ( nurl_str_eq ( string_data res ) name ) ( __api_resident ) {
+        : b _5 ( json_obj_set o `context_length` ( json_int ( __api_n_ctx ) ) )
+    } {}
     ^ o
 }
 
@@ -3018,7 +3039,7 @@ $ `deps/hub/src/hub.nu`
     : i ver ?? ( string_to_int vs ) { T n → n F _ → -1 }
     : HttpResponse resp ( response_new 200 )
     : String guid ( __web_guid req resp )
-    : String txt ( apis_get_json id ( string_data guid ) ver )
+    : String txt ( apis_get_json id ( string_data guid ) ver ( __api_n_ctx ) )
     ? == 0 ( string_len txt ) { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
     ^ ( __web_json resp ( string_data txt ) )
 }
@@ -3439,9 +3460,47 @@ $ `deps/hub/src/hub.nu`
     ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
     : HttpResponse resp ( response_new 200 )
     : String guid ( __web_guid req resp )
-    : String text ?? ( __api_body_json req ) { T j → ( __api_str j `text` `` ) F _ → ( string_new ) }
-    ? == ( string_len ( string_trim text ) ) 0 { ^ ( response_text 400 `{"error":"say something"}\n` ) } {}
-    ? ( rem_say ( __rem_id ps ) ( string_data guid ) ( string_data text ) ) {} { ^ ( response_text 404 `{"error":"no such open session"}\n` ) }
+    : ~ String text ( string_new )
+    // the files sent along: this browser's own uploads
+    : Json files ( json_arr_new )
+    : Json refs ( json_arr_new )
+    ?? ( __api_body_json req ) {
+        T j → {
+            = text ( __api_str j `text` `` )
+            ?? ( json_obj_get j `attachments` ) {
+                T av → {
+                    : ~ i k 0
+                    ~ < k ( json_arr_len av ) {
+                        : i aid ?? ( json_arr_get av k ) { T x → ?? ( json_num_as_i x ) { T n → n F → -1 } F → -1 }
+                        ?? ( hist_att_get aid ) {
+                            T ha → {
+                                ? ( nurl_str_eq ( string_data . ha guid ) ( string_data guid ) ) {
+                                    : Json f ( json_obj_new )
+                                    : b _1 ( json_obj_set f `id` ( json_int aid ) )
+                                    : b _2 ( json_obj_set f `name` ( json_str_lit ( string_data . ha name ) ) )
+                                    : b _3 ( json_obj_set f `mime` ( json_str_lit ( string_data . ha mime ) ) )
+                                    : b _4 ( json_obj_set f `size` ( json_int . ha size ) )
+                                    : b _5 ( json_arr_push files f )
+                                    : Json r ( json_obj_new )
+                                    : b _6 ( json_obj_set r `id` ( json_int aid ) )
+                                    : b _7 ( json_arr_push refs r )
+                                } {}
+                            }
+                            F → {}
+                        }
+                        = k + k 1
+                    }
+                }
+                F → {}
+            }
+        }
+        F _ → {}
+    }
+    ? & == ( string_len ( string_trim text ) ) 0 == ( json_arr_len files ) 0 { ^ ( response_text 400 `{"error":"say something"}\n` ) } {}
+    : Json mo ( json_obj_new )
+    : b _m ( json_obj_set mo `attachments` refs )
+    : String context ( __web_turn_text mo )
+    ? ( rem_say ( __rem_id ps ) ( string_data guid ) ( string_data text ) files ( string_data context ) ) {} { ^ ( response_text 404 `{"error":"no such open session"}\n` ) }
     ^ ( __web_json resp `{"ok":true}` )
 }
 

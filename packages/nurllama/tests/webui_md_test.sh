@@ -26,7 +26,8 @@ trap 'rm -rf "$WORK"' EXIT
 python3 - src/webui.nu "$WORK/md.js" <<'PY'
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
-js = s[s.index("<script>") + 8:s.index("</script>")]
+a = s.index("<script>")  # the page's own script (not the theme boot one)
+js = s[a + 8:s.index("</script>", a)]
 head = js[:js.index("function g(id)")]
 esc = js[js.index("function esc(s)"):js.index("function human(n)")]
 md = js[js.index("// ── markdown"):js.index("// ── clipboard")]

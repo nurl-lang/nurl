@@ -65,6 +65,7 @@ $ `stdlib/ext/uuid.nu`
     i ver
     b told  // the agent has heard of its current owner
     i ever  // bumped when events come (ver: by every change)
+    String tokens  // the agent's token counts, a JSON object's text ("": none)
 }
 
 : RemList {
@@ -119,7 +120,7 @@ $ `stdlib/ext/uuid.nu`
     : i id . st next
     ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new )
     } ) )
     ( locked_restore [RemList] g_rem st )
     : Json o ( json_obj_new )
@@ -212,6 +213,7 @@ $ `stdlib/ext/uuid.nu`
                 F → {}
             }
             ?? ( json_obj_get body `model` ) { T v → { ? ( json_is_str v ) { = . x model ( string_from ( json_str_data v ) ) } {} } F → {} }
+            ?? ( json_obj_get body `tokens` ) { T v → { ? ( json_is_obj v ) { = . x tokens ( json_stringify v ) } {} } F → {} }
             = . x ver + . x ver 1
             : i adopted ? > ( string_len . x owner ) 0 1 0
             ( locked_restore [RemSess] h x )
@@ -388,6 +390,9 @@ $ `stdlib/ext/uuid.nu`
         : b _5 ( json_obj_set o `ask` a )
     } {}
     : b _6 ( json_obj_set o `pending` ( json_int ( vec_len [String] . x inbox ) ) )
+    ? > ( string_len . x tokens ) 0 {
+        ?? ( json_parse ( string_data . x tokens ) ) { T t → { : b _t ( json_obj_set o `tokens` t ) } F _ → {} }
+    } {}
     ? != ver . x ever {
         : Json arr ( json_arr_new )
         : ~ i k 0
@@ -420,10 +425,17 @@ $ `stdlib/ext/uuid.nu`
     }
 }
 
-@ rem_say i id s guid s text → b {
+// `text` for the agent, with the files sent along: `files` their heads
+// ({id, name, mime, size}) for the transcript, `context` what the model
+// gets of them (as a web chat's turn has them).
+@ rem_say i id s guid s text Json files s context → b {
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `t` ( json_str_lit `say` ) )
     : b _2 ( json_obj_set o `text` ( json_str_lit text ) )
+    ? > ( json_arr_len files ) 0 {
+        : b _3 ( json_obj_set o `files` ( json_clone files ) )
+        : b _4 ( json_obj_set o `context` ( json_str_lit context ) )
+    } {}
     ^ ( __rem_send id guid ( json_stringify o ) )
 }
 

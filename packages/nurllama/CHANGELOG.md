@@ -61,6 +61,16 @@ All notable changes to the `nurllama` package.
   takes the session (only it sees it) and talks back: a message, or
   *Allow* / *Deny*. `/web/remote*`. 16 HTTP workers (were 4): a polling
   agent holds one.
+- Remote sessions take **files**: what the browser attaches goes with its
+  message (`/web/remote/:id/say {text, attachments}` — the browser's own
+  uploads only), its heads for the transcript and the text files'
+  contents for the model, as a web chat sends them. The agent's **token
+  counts** (`tokens` in a push: context, prompt, completion, n_ctx,
+  compressed) show in the bar's meter, with Σ the total.
+- **Light and dark themes**: the system's by default, ◐ in the bar picks
+  one (kept in the browser); mermaid diagrams are redrawn in it.
+- **Phones**: under 760 px the sidebar is a drawer, the bar icons, the
+  log full-screen; on touch screens Enter is a new line.
 - **Moving a browser's session**: `/?nl_client=ID` sets the cookie (the
   page cleans the address bar); the sidebar's *Open these in another
   browser…* gives the link.
@@ -73,7 +83,11 @@ All notable changes to the `nurllama` package.
   its session with an `X-Nurllama-Session` header; otherwise a request
   continues the session whose system/user/tool messages it repeats.
   The last 40 sessions are kept in memory (`src/apisess.nu`;
-  `GET /web/api-sessions`, `GET /web/api-sessions/:id?v=VERSION`).
+  `GET /web/api-sessions`, `GET /web/api-sessions/:id?v=VERSION`). The
+  meter shows the last request against the loaded model's context
+  (`n_ctx`) and every request's tokens together (`total_tokens`).
+- `/v1/models` gives the loaded model's `context_length` (a client can
+  size its conversation by it — ncode compresses by it).
 
 ### Changed
 
@@ -86,6 +100,10 @@ All notable changes to the `nurllama` package.
 
 ### Fixed
 
+- OpenAI's `usage.prompt_tokens` counted only the prompt tokens the
+  server evaluated, not those it reused from the cache — a client could
+  not tell how full the context was. It is the whole prompt now, the
+  reused part in `prompt_tokens_details.cached_tokens`.
 - `tests/api_test.sh` expected `n > 1` to be refused; it is supported
   since 0.29.0 and is now checked to return two choices.
 

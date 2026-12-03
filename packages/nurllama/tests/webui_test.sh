@@ -21,7 +21,10 @@
 #    5. remote sessions (src/remote.nu): an agent opens one; only the
 #       browser that opens its link sees it; the agent's events and
 #       question reach that browser, its messages and answers reach the
-#       agent's poll; a wrong secret is refused; a closed one takes nothing
+#       agent's poll — a message with this browser's files (another's
+#       are dropped), the text ones' contents for the model; the agent's
+#       token counts reach the browser; a wrong secret is refused; a
+#       closed one takes nothing
 #    6. /?nl_client=ID moves a browser's session (a malformed id does not)
 #  With a model (NURLLAMA_TEST_GGUF=/path/to/chat-model.gguf):
 #    4. a text attachment reaches the model: it answers from the file
@@ -34,7 +37,10 @@
 #       a different chat starts one, a named session (X-Nurllama-Session)
 #       is one whatever it sends; a streamed reply is readable while live;
 #       a session is shown only to the browser its X-Nurllama-Client names,
-#       and a chat that names none is not kept
+#       and a chat that names none is not kept; a session counts all its
+#       tokens and knows the model's context; OpenAI's usage counts the
+#       whole prompt (the cached part apart); /v1/models tells the loaded
+#       model's context_length
 #
 #  Run from the package dir:  ./tests/webui_test.sh
 # ============================================================
@@ -131,7 +137,7 @@ echo "[4/5] remote sessions"
 o=$(curl -s -X POST -d '{"client":"agent-test","cwd":"/w","model":"m"}' "$base/remote/open")
 rid=$(echo "$o" | jget 'd["id"]'); rsec=$(echo "$o" | jget 'd["secret"]'); rcode=$(echo "$o" | jget 'd["code"]')
 push() { curl -s -X POST -H "X-Remote-Secret: $1" -d "$2" "$base/remote/$rid/push"; }
-[ "$(push "$rsec" '{"events":[{"t":"user","text":"hi"}],"busy":true,"live":"so far","ask":{"id":7,"text":"run make?"}}')" = '{"adopted":false}' ] && ok "an agent opens a session and pushes to it" || bad "remote push"
+[ "$(push "$rsec" '{"events":[{"t":"user","text":"hi"}],"busy":true,"live":"so far","ask":{"id":7,"text":"run make?"},"tokens":{"context":900,"prompt":5000,"completion":300,"n_ctx":4096,"compressed":1}}')" = '{"adopted":false}' ] && ok "an agent opens a session and pushes to it" || bad "remote push"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Remote-Secret: nope' -d '{}' "$base/remote/$rid/push")" = 403 ] && ok "a wrong secret is refused" || bad "wrong secret"
 [ "$(curl -s -b "$WORK/j1" "$base/web/remote")" = "[]" ] && ok "nobody sees a session nobody took" || bad "unadopted visible"
 [ "$(curl -s -b "$WORK/j1" -X POST -d "{\"code\":\"$rcode\"}" "$base/web/remote/pair" | jget 'd["id"]')" = "$rid" ] && ok "the link adopts it" || bad "pair"
@@ -139,12 +145,16 @@ push() { curl -s -X POST -H "X-Remote-Secret: $1" -d "$2" "$base/remote/$rid/pus
     && ok "another browser neither lists nor opens it" || bad "foreign browser"
 g=$(curl -s -b "$WORK/j1" "$base/web/remote/$rid")
 [ "$(echo "$g" | jget 'd["events"][0]["text"] == "hi" and d["live"] == "so far" and d["ask"]["id"] == 7 and d["busy"]')" = True ] && ok "the owner sees its events, live text and question" || bad "owner view: $g"
+[ "$(echo "$g" | jget 'd["tokens"] == {"context":900,"prompt":5000,"completion":300,"n_ctx":4096,"compressed":1}')" = True ] && ok "… and its token counts" || bad "tokens: $g"
 [ "$(curl -s -b "$WORK/j1" "$base/web/remote/$rid?v=$(echo "$g" | jget 'd["events_version"]')" | jget '"events" in d')" = False ] && ok "events are not resent unchanged" || bad "events resent"
-curl -s -b "$WORK/j1" -X POST -d '{"text":"do it"}' "$base/web/remote/$rid/say" >/dev/null
+u2=$(curl -s -b "$WORK/j2" -X POST -H 'Content-Type: text/plain' --data-binary 'not yours' "$base/web/uploads?name=other.txt" | jget 'd["id"]')
+curl -s -b "$WORK/j1" -X POST -d "{\"text\":\"do it\",\"attachments\":[$aid,$u2]}" "$base/web/remote/$rid/say" >/dev/null
 curl -s -b "$WORK/j1" -X POST -d '{"id":7,"yes":true}' "$base/web/remote/$rid/answer" >/dev/null
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST -d '{"text":"x"}' "$base/web/remote/$rid/say")" = 404 ] && ok "another browser cannot write to it" || bad "foreign say"
 p=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=2")
-[ "$(echo "$p" | jget 'd["adopted"] and d["inbox"] == [{"t":"say","text":"do it"},{"t":"answer","id":7,"yes":True}]')" = True ] && ok "the agent's poll gets the message and the answer" || bad "poll: $p"
+[ "$(echo "$p" | jget 'd["adopted"] and [m["t"] for m in d["inbox"]] == ["say", "answer"] and d["inbox"][0]["text"] == "do it" and d["inbox"][1] == {"t":"answer","id":7,"yes":True}')" = True ] && ok "the agent's poll gets the message and the answer" || bad "poll: $p"
+[ "$(echo "$p" | jget '[(f["id"], f["name"], f["mime"], f["size"]) for f in d["inbox"][0]["files"]] == [('"$aid"', "note.txt", "text/plain", 26)]')" = True ] && ok "… with this browser's file, not another's" || bad "files: $p"
+[ "$(echo "$p" | jget 'd["inbox"][0]["context"].startswith("<attachment name=\"note.txt\">") and d["inbox"][0]["context"].endswith("</attachment>")')" = True ] && ok "… whose text is there for the model" || bad "context: $p"
 t0=$(date +%s%N); p=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1"); t1=$(date +%s%N)
 [ "$(echo "$p" | jget 'd["inbox"]')" = "[]" ] && [ $(( (t1 - t0) / 1000000 )) -ge 900 ] && ok "an empty poll waits, then answers empty" || bad "empty poll: $p"
 curl -s -X POST -H "X-Remote-Secret: $rsec" -d '{}' "$base/remote/$rid/close" >/dev/null
@@ -215,6 +225,15 @@ PY
     wait $CP
     [ "${live:-0}" -gt 0 ] && ok "a streamed reply is readable while it is generated" || bad "no live text"
     [ "$(curl -s -b "$WORK/j1" "$base/web/api-sessions/$sid" | jget 'd["state"] == "done" and len(d["reply"]) > 0 and "live" not in d')" = True ] && ok "… and kept when it is over" || bad "finished session"
+    S=$(curl -s -b "$WORK/j1" "$base/web/api-sessions/$sid")
+    [ "$(echo "$S" | jget 'd["n_ctx"] > 0 and d["total_tokens"] == d["prompt_tokens"] + d["tokens"] > 0')" = True ] && ok "a session counts its tokens and knows the context" || bad "session tokens: $S"
+    # OpenAI's usage: the whole prompt (asked twice: the second time it is cached)
+    U1=$(oai -d "{\"model\":\"$MODEL\",\"max_tokens\":4,\"messages\":[{\"role\":\"user\",\"content\":\"Count to three.\"}]}" | jget 'd["usage"]')
+    U2=$(oai -d "{\"model\":\"$MODEL\",\"max_tokens\":4,\"messages\":[{\"role\":\"user\",\"content\":\"Count to three.\"}]}" | jget 'd["usage"]')
+    python3 -c "import ast,sys; a=ast.literal_eval(sys.argv[1]); b=ast.literal_eval(sys.argv[2]); sys.exit(0 if a['prompt_tokens'] == b['prompt_tokens'] > 0 and b['prompt_tokens_details']['cached_tokens'] > 0 else 1)" "$U1" "$U2" \
+        && ok "usage counts the whole prompt, the cached part apart" || bad "usage: $U1 / $U2"
+    [ "$(curl -s "$base/v1/models" | jget '[m.get("context_length", 0) > 0 for m in d["data"] if m["id"] == "'"$MODEL"'"] == [True]')" = True ] \
+        && ok "/v1/models tells the loaded model's context_length" || bad "context_length: $(curl -s "$base/v1/models")"
 fi
 
 echo "webui_test: $PASS passed, $FAIL failed"

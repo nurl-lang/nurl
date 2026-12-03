@@ -513,6 +513,16 @@ them on the chat, or by pasting an image; a text file is given to the
 model whole, pictures and video are shown in the conversation (the model
 itself reads text only).
 
+**Light and dark.** The page follows the system's theme; the ◐ button in
+the bar picks light or dark instead (☀ / ☾; a third click goes back to
+the system's), remembered per browser. Diagrams are drawn again in the
+new theme.
+
+**On a phone.** Under 760 px the sidebar is a drawer (☰), the bar's
+buttons are icons and the context meter a line of its own, the log takes
+the whole screen, and on a touch screen Enter is a new line — the Send
+button sends.
+
 **Mermaid.** The diagrams are drawn by mermaid.js 12.4.1, which is not
 in the binary: the server fetches it the first time a page needs it (from
 jsDelivr, or `NURLLAMA_MERMAID_URL`), accepts it only if its SHA-256 is
@@ -536,7 +546,9 @@ under *Remote sessions*, and opens as a conversation that goes both ways:
 ncode's turns, its replies as they stream, its tool calls (output folded),
 and a question it is waiting on (*Allow* / *Deny* — it is asked at
 ncode's terminal too, and the first answer counts). What you write goes
-to ncode as its next turn. ncode pushes what changed
+to ncode as its next turn, with the files you attach: a text file's
+contents reach its model as a web chat's do. The bar shows how full
+ncode's context is and, after Σ, the tokens of all its requests. ncode pushes what changed
 (`POST /remote/:id/push`) and long-polls for what the browser said
 (`GET /remote/:id/poll`), proving itself with the secret it got when it
 opened the session; the server's token is needed as for the API. Kept in
@@ -546,7 +558,9 @@ memory, the last 40, until the server restarts.
 (`/v1/chat/completions`, `/api/chat`) show, read-only, to the browser a
 client names with an `X-Nurllama-Client: <nl_client>` header (the id in
 the link above); a chat that names none is not kept. One opens and
-follows the client as it works, the reply appearing as it is generated.
+follows the client as it works, the reply appearing as it is generated;
+the bar shows the last request's size against the loaded model's context
+and, after Σ, the tokens of all the session's requests.
 A client can name its session with `X-Nurllama-Session: <id>`; without
 one, a request belongs to the session whose system, user and tool
 messages it repeats (every follow-up of a chat does). The server keeps
