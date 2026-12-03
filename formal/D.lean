@@ -20,6 +20,7 @@ public import D.CallSim
 public import D.CallRes
 public import D.CallStep
 public import D.HandOver
+public import D.Embed
 
 @[expose] public section
 
@@ -148,4 +149,13 @@ public import D.HandOver
   argument's load (`D.Tie.loadsR`) where the IR loads it and every sink (`D.Tie.sinksR`) at
   the call. A sink on a register and a load on other slots commute (`D.Tie.swap_step`), so a
   run of `sinkOpsR` that succeeds is a run of the loads then the sinks, with the same result,
-  when the registers are distinct and none is an argument (`D.Tie.sinkOpsR_split`). -/
+  when the registers are distinct and none is an argument (`D.Tie.sinkOpsR_split`).
+- **D/Embed.lean (AGORA-1100, step 2c-iv)**: a body's lowering inside the extracted graph.
+  `D.Tie.Walk cfg P os Q`: from a position (a block and an offset) the graph runs exactly `os`
+  and stands at `Q`; a walk from a block's start is a finite execution (`D.Tie.Walk.toPathPre`),
+  the paths `D.checkCFG_prefix_sound` covers. `D.Tie.LowKO` is a way through a source body in
+  the graph's order (loads where the IR loads, sinks at the call), with each binding's own bit
+  the drop flag `own` gives it. `D.Tie.Emb` places the body in the graph, and `D.Tie.Emb.sound`
+  shows every such way is a walk from where the body starts to where it ends. Still to come:
+  nurl-cert emitting `Emb`'s positions with a decidable check, an owned result's `new` on a
+  virtual slot, and that the run's own bits are `own`'s. -/
