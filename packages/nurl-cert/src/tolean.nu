@@ -3225,6 +3225,8 @@ $ `coreir.nu`
                     : ~ b reads T
                     ? >= cfi 0 { ? != 0 & ( __vflags m cfi aj ) 6 { = reads F } {} } {}
                     ? | ( __sum_has_word m cf `sink` aj ) ( __sum_has_word m cf `keeps` aj ) { = reads F } {}
+                    // (…nor stores it where it outlives the call, AGORA-1116)
+                    ? ( __sum_has_word m cf `stores` aj ) { = reads F } {}
                     ? | ( __sum_has_word m cf `escapes` aj ) > ( string_len ( __summary_change m cf aj ) ) 0 { = reads F } {}
                     = ok reads
                 } {}

@@ -3533,7 +3533,7 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) : Bool :=
                         | some fl => !bitB fl 1 && !bitB fl 2
                         | none => true) &&
                         !sumHasWord sm kSink aj && !sumHasWord sm kKeeps aj &&
-                        !sumHasWord sm kEscapes aj && (changeOf sm aj).isNone
+                        !sumHasWord sm kStores aj && !sumHasWord sm kEscapes aj && (changeOf sm aj).isNone
                     else false
                   | none => false
             | none => true
