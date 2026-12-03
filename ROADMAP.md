@@ -7,7 +7,7 @@ Anything marked done here has a regression test in
 [`compiler/tests/`](compiler/tests/) and is covered by the bootstrap fixed
 point.
 
-_Last reviewed: 2026-12-02 · Current release: **0.97.0** · Language: **Grammar
+_Last reviewed: 2026-12-03 · Current release: **0.98.0** · Language: **Grammar
 v2.12** ([`spec/grammar.ebnf`](spec/grammar.ebnf))._
 
 ---
@@ -682,8 +682,13 @@ new language features.
   so what stays trusted is the core IR and how its parts are read as the
   calculus; D (code generation) validates the drops and the panic journal
   of the LLVM IR against a proven CFG drop-path model (D0–D4), tied to A2
-  one operation at a time. Open: C for every program nurlc accepts, and
-  the rest of D.
+  one operation at a time. F (what a program computes, 0.98.0) has a
+  functional model over A2 for programs of numbers, structs, options and
+  texts: a per-program claim F.model (`certify --model`), the places a
+  program can stop with an error (`nurl-cert panics`), and, for a program
+  with no input, that it never panics and always finishes. Open: C for
+  every program nurlc accepts, the rest of D, and F for a program that
+  reads input.
 
 ### Evidence for the "LLM-native" thesis
 

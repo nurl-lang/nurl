@@ -1,3 +1,0 @@
-### Fixed
-
-- **A closure's run reaches the shared payload below a capture's cut** (AGORA-1125). When a closure ran, mode B (`--engine-answers --walk-raw-only`) and `--engine-only` applied what its body does to a capture only at the capture's place, cut five steps deep. So a closure that pushed into a `Vec` captured from an `Arc` payload six structs down was accepted (a data race once the `Arc` is shared). A closure that grew a `Vec` captured from an `Rc` payload six structs down also left a view of that payload live, a use after free. The payloads the cut left out are now changed too. tools/ncore does the same. The default build, where the walk decides, is unchanged.
