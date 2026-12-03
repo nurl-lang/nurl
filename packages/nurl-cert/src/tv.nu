@@ -1001,14 +1001,54 @@ $ `tv_core.nu`
     ^ idx
 }
 
+// A value's number in the liveness sets: a register some line defines its
+// `def_idx`, a parameter the definitions' count plus its index; -1 for any
+// other name (a label, a named type), which is never live.
+@ __tv_val_id TvPtrInfo pi s rn → i {
+    : i d ( ll_map_get . pi def_idx rn )
+    ? >= d 0 { ^ d } {}
+    : i pix ( ll_map_get . pi params rn )
+    ? >= pix 0 { ^ + ( vec_len [String] . pi def_rhs ) pix } {}
+    ^ -1
+}
+
+// The numbers of the values among a map's names.
+@ __tv_val_ids TvPtrInfo pi ( HashMap String i ) m → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Vec String ) ks ( map_keys [String i] m )
+    : i n ( vec_len [String] ks )
+    : ~ i k 0
+    ~ < k n {
+        : i d ( __tv_val_id pi ( string_data ( vec_at [String] ks k ) ) )
+        ? >= d 0 { ( vec_push [i] out d ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// Set value `id`'s bit in the word set at `base` of `w` (nothing for -1).
+@ __tv_bit_set ( Vec i ) w i base i id → v {
+    ? >= id 0 {
+        : i k + base / id 64
+        ( vec_set [i] w k | ( vec_at [i] w k ) << 1 % id 64 )
+    } {}
+}
+
+// Is the value `rn` in the liveness set at `base` of `lv`?
+@ __tv_live TvPtrInfo pi ( Vec i ) lv i base s rn → b {
+    : i id ( __tv_val_id pi rn )
+    ? < id 0 { ^ F } {}
+    ^ != 0 & ( vec_at [i] lv + base / id 64 ) << 1 % id 64
+}
+
 // Check if any active aggregate in `meta` (that is still live) references slot `s`.
-@ __tv_slot_in_live_agg TvMeta meta i s ( HashMap String i ) live_out → b {
+@ __tv_slot_in_live_agg TvMeta meta i s TvPtrInfo pi ( Vec i ) live_out i lbase → b {
     : ( Vec String ) aks ( map_keys [String i] . meta agg_of )
     : i n ( vec_len [String] aks )
     : ~ i k 0
     ~ < k n {
         : s rk ( string_data ( vec_at [String] aks k ) )
-        ? ( ll_map_has live_out rk ) {
+        ? ( __tv_live pi live_out lbase rk ) {
             : i ai ( ll_map_get . meta agg_of rk )
             ? & >= ai 0 ( tv_vec_has_i ( vec_at [( Vec i )] . meta agg_lists ai ) s ) { ^ T } {}
         } {}
@@ -2664,9 +2704,18 @@ $ `tv_core.nu`
                 : ~ i ri 0
                 ~ < ri nrg {
                     : s rn ( string_data ( vec_at [String] rgs ri ) )
-                    ? ! ( ll_map_has df rn ) { ( ll_map_set us rn 1 ) } {
-                        ? ( ll_map_has pdst rn ) { ( ll_map_set refd rn 1 ) } {}
-                    }
+                    // (AGORA-1128) only a value is live: a line's `%name`s
+                    // also take in a branch's labels and named types, which
+                    // nothing defines, so each was live in every block before
+                    // its use (a function's live sets grew with its block
+                    // count). A value is a register some line defines or a
+                    // parameter; each name's liveness is its own, so the
+                    // values' liveness is as before
+                    ? | ( ll_map_has . pinfo def_idx rn ) ( ll_map_has . pinfo params rn ) {
+                        ? ! ( ll_map_has df rn ) { ( ll_map_set us rn 1 ) } {
+                            ? ( ll_map_has pdst rn ) { ( ll_map_set refd rn 1 ) } {}
+                        }
+                    } {}
                     = ri + ri 1
                 }
             }
@@ -2707,43 +2756,103 @@ $ `tv_core.nu`
         } {}
         = phi + phi 1
     }
-    // Liveness fixpoint (`live_in[bi]`, `live_out[bi]`)
-    : ( Vec ( HashMap String i ) ) live_in ( vec_new [( HashMap String i )] )
-    : ( Vec ( HashMap String i ) ) live_out ( vec_new [( HashMap String i )] )
+    // Liveness fixpoint (`live_in`, `live_out`), over the values numbered:
+    // a register some line defines its `def_idx`, a parameter the
+    // definitions' count plus its index (`__tv_val_id`). Each block's sets
+    // are `lw` words of bits, block `bi`'s at `bi * lw`, so the fixpoint
+    // holds a bit per value and block where a hash map of names held a copy
+    // of each name (AGORA-1128: a 4272-block function of nurlc's took
+    // minutes and gigabytes). A block is worked again only when a
+    // successor's live-in grew (`ldirty`), and blocks go last to first, as
+    // a backward problem settles fastest that way. The least fixpoint is
+    // the same in any order.
+    : i nval + ( vec_len [String] . pinfo def_rhs ) ( vec_len [String] . f params )
+    : i lw / + nval 63 64
+    : ( Vec i ) live_in ( vec_zeroed [i] * nb lw )
+    : ( Vec i ) live_out ( vec_zeroed [i] * nb lw )
+    : ( Vec i ) ladd ( vec_zeroed [i] lw )
+    : ( Vec ( Vec i ) ) blk_def_v ( vec_new [( Vec i )] )
+    : ( Vec ( Vec i ) ) cfg_preds ( vec_new [( Vec i )] )
+    : ( Vec b ) ldirty ( vec_new [b] )
     = bi 0
     ~ < bi nb {
-        ( vec_push [( HashMap String i )] live_in ( __tv_clone_map ( vec_at [( HashMap String i )] blk_use bi ) ) )
-        ( vec_push [( HashMap String i )] live_out ( map_new [String i] ) )
+        // live in to start with: the block's own uses
+        : ( Vec i ) uv ( __tv_val_ids pinfo ( vec_at [( HashMap String i )] blk_use bi ) )
+        : ~ i ui 0
+        ~ < ui ( vec_len [i] uv ) {
+            ( __tv_bit_set live_in * bi lw ( vec_at [i] uv ui ) )
+            = ui + ui 1
+        }
+        ( vec_push [( Vec i )] blk_def_v ( __tv_val_ids pinfo ( vec_at [( HashMap String i )] blk_def bi ) ) )
+        ( vec_push [( Vec i )] cfg_preds ( vec_new [i] ) )
+        ( vec_push [b] ldirty T )
+        = bi + bi 1
+    }
+    = bi 0
+    ~ < bi nb {
+        : ( Vec i ) sc ( vec_at [( Vec i )] cfg_succs bi )
+        : ~ i si 0
+        ~ < si ( vec_len [i] sc ) {
+            ( vec_push [i] ( vec_at [( Vec i )] cfg_preds ( vec_at [i] sc si ) ) bi )
+            = si + si 1
+        }
         = bi + bi 1
     }
     : ~ b lchg T
     ~ lchg {
         = lchg F
-        = bi 0
-        ~ < bi nb {
-            : ( Vec i ) sc ( vec_at [( Vec i )] cfg_succs bi )
-            : i ns ( vec_len [i] sc )
-            : ( HashMap String i ) lo ( vec_at [( HashMap String i )] live_out bi )
-            : ( HashMap String i ) li_m ( vec_at [( HashMap String i )] live_in bi )
-            : ( HashMap String i ) df_m ( vec_at [( HashMap String i )] blk_def bi )
-            : ~ i si 0
-            ~ < si ns {
-                : i sbi ( vec_at [i] sc si )
-                : ( Vec String ) sks ( map_keys [String i] ( vec_at [( HashMap String i )] live_in sbi ) )
-                : i nsk ( vec_len [String] sks )
-                : ~ i ski 0
-                ~ < ski nsk {
-                    : s rn ( string_data ( vec_at [String] sks ski ) )
-                    ? ! ( ll_map_has lo rn ) { ( ll_map_set lo rn 1 ) } {}
-                    ? & ! ( ll_map_has df_m rn ) ! ( ll_map_has li_m rn ) {
-                        ( ll_map_set li_m rn 1 )
-                        = lchg T
-                    } {}
-                    = ski + ski 1
+        = bi nb
+        ~ > bi 0 {
+            = bi - bi 1
+            ? ( vec_at [b] ldirty bi ) {
+                ( vec_set [b] ldirty bi F )
+                : i ob * bi lw
+                // live out: what each successor has live in
+                : ( Vec i ) sc ( vec_at [( Vec i )] cfg_succs bi )
+                : ~ i si 0
+                ~ < si ( vec_len [i] sc ) {
+                    : i sb * ( vec_at [i] sc si ) lw
+                    : ~ i k 0
+                    ~ < k lw {
+                        ( vec_set [i] live_out + ob k | ( vec_at [i] live_out + ob k ) ( vec_at [i] live_in + sb k ) )
+                        = k + k 1
+                    }
+                    = si + si 1
                 }
-                = si + si 1
-            }
-            = bi + bi 1
+                // live in grows by what is live out, not yet live in, and
+                // not defined here (its uses are in from the start)
+                : ~ i k 0
+                ~ < k lw {
+                    ( vec_set [i] ladd k & ( vec_at [i] live_out + ob k ) - -1 ( vec_at [i] live_in + ob k ) )
+                    = k + k 1
+                }
+                : ( Vec i ) dv ( vec_at [( Vec i )] blk_def_v bi )
+                : ~ i di 0
+                ~ < di ( vec_len [i] dv ) {
+                    : i d ( vec_at [i] dv di )
+                    ( vec_set [i] ladd / d 64 & ( vec_at [i] ladd / d 64 ) - -1 << 1 % d 64 )
+                    = di + di 1
+                }
+                : ~ b grew F
+                = k 0
+                ~ < k lw {
+                    : i a ( vec_at [i] ladd k )
+                    ? != a 0 {
+                        ( vec_set [i] live_in + ob k | ( vec_at [i] live_in + ob k ) a )
+                        = grew T
+                    } {}
+                    = k + k 1
+                }
+                ? grew {
+                    : ( Vec i ) pv ( vec_at [( Vec i )] cfg_preds bi )
+                    : ~ i pj 0
+                    ~ < pj ( vec_len [i] pv ) {
+                        ( vec_set [b] ldirty ( vec_at [i] pv pj ) T )
+                        = pj + pj 1
+                    }
+                    = lchg T
+                } {}
+            } {}
         }
     }
 
@@ -2752,7 +2861,7 @@ $ `tv_core.nu`
     ~ < php ( vec_len [String] phi_reg ) {
         : s pdl ( string_data ( vec_at [String] phi_dst php ) )
         ? | == 0 ( nurl_str_len pdl ) ( ll_map_has refd pdl ) {
-            ( ll_map_set ( vec_at [( HashMap String i )] live_out ( vec_at [i] phi_pred php ) ) ( string_data ( vec_at [String] phi_reg php ) ) 1 )
+            ( __tv_bit_set live_out * ( vec_at [i] phi_pred php ) lw ( __tv_val_id pinfo ( string_data ( vec_at [String] phi_reg php ) ) ) )
         } {}
         = php + php 1
     }
@@ -4861,7 +4970,7 @@ $ `tv_core.nu`
 
         // Before propagating to successors, clear dead virtual slots (`>= n_fixed`) not in `live_out[cur]`
         ? > ( vec_len [i] out_succs ) 0 {
-            : ( HashMap String i ) lo ( vec_at [( HashMap String i )] live_out cur )
+            : i lob * cur lw
             : ( Vec String ) rks ( map_keys [String i] . meta reg_slot )
             : i nrk ( vec_len [String] rks )
             // the slots a register live out still holds (an alias of a dead
@@ -4870,15 +4979,15 @@ $ `tv_core.nu`
             : ~ i ri 0
             ~ < ri nrk {
                 : s rn ( string_data ( vec_at [String] rks ri ) )
-                ? ( ll_map_has lo rn ) { ( vec_push [i] live_vs ( ll_map_get . meta reg_slot rn ) ) } {}
+                ? ( __tv_live pinfo live_out lob rn ) { ( vec_push [i] live_vs ( ll_map_get . meta reg_slot rn ) ) } {}
                 = ri + ri 1
             }
             = ri 0
             ~ < ri nrk {
                 : s rn ( string_data ( vec_at [String] rks ri ) )
                 : i vs ( ll_map_get . meta reg_slot rn )
-                ? & >= vs n_fixed ! ( ll_map_has lo rn ) {
-                    ? & ! ( __tv_slot_in_live_agg meta vs lo ) ! ( tv_vec_has_i live_vs vs ) {
+                ? & >= vs n_fixed ! ( __tv_live pinfo live_out lob rn ) {
+                    ? & ! ( __tv_slot_in_live_agg meta vs pinfo live_out lob ) ! ( tv_vec_has_i live_vs vs ) {
                         : i sk ( vec_at [i] . abs sk vs )
                         ? & != sk SS_EMPTY != sk SS_CLEARED {
                             : TvOp oop @ TvOp { OP_OFF vs 0 }

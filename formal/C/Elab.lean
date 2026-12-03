@@ -677,6 +677,21 @@ def fieldsOf (tyls : List (List W)) (t : W) : Option (List (W × W)) :=
     | kTy :: name :: _ :: _ :: _ :: rest => if name == t then some (tyFieldsW rest) else acc
     | _ => acc) none
 
+/-- AGORA-1101: does type `t`'s `ty` line say `l` (a type the standard
+    library defines, whose raw pointers the library manages), or has `t` no
+    `ty` line (fail closed)? (`__lib_ty`; its last line, as `fieldsOf` and
+    the reader's `core_ty_index`.) -/
+def libTyB (tyls : List (List W)) (t : W) : Bool :=
+  match tyls.foldl (fun acc l => match l with
+    | kTy :: name :: _ :: drops :: _ => if name == t then some drops else acc
+    | _ => acc) none with
+  | some d => (wordOf d).contains 108
+  | none => true
+
+example : libTyB [["ty", "%S", "2", "0-------", "S", "A", "0", "F", "1", "x", "i8*", "V", "0"].map enc] (enc "%S") = false ∧
+    libTyB [["ty", "%String", "0", "1c-----l", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"].map enc] (enc "%String") = true ∧
+    libTyB [] (enc "%S") = true := by decide +kernel
+
 /-- A closure's environment of captures of types `tys` (`__env_ty`), and a
     struct of two fields or more (`_struct_ty`): a number for none, the one,
     or pairs nested to the right. -/
@@ -701,8 +716,10 @@ def tyFuel : Nat := 32
     a number; a buffer of numbers (`i8*`, `%String`, a `Vec` of numbers);
     a `Vec` of raw text; a `Slice` of numbers; an option of such a type
     (`.sum .int T`); a struct of such fields (`.prod`, nested to the right;
-    one field: its type). As the translator: a struct holding raw text (a
-    field `i8*`), an option of raw text (`{ i1, i8* }`), a struct of no fields, a struct inside itself (`exp`, the
+    one field: its type); a raw text field (`i8*`) of a struct of the
+    program's own is a view, `.slice .int` (AGORA-1101). As the translator:
+    a struct the standard library defines holding raw text (`libTyB`), an
+    option of raw text (`{ i1, i8* }`), a struct of no fields, a struct inside itself (`exp`, the
     structs being expanded) and a closure inside a value (`__no_clo`) are
     refused. Stricter: a struct whose fields' names are not distinct (the
     translator reads a field by its first name in one place and its last in
@@ -730,10 +747,15 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
         | 37 :: _ =>
           if !structNameB cs || exp.contains t || dts.any (·.1 == t) then none
           else match fieldsOf tyls t with
-            | some [(_, ft)] => if ft == kI8p then none else tyR tyls dts f (t :: exp) ft
+            -- (AGORA-1101: a raw text field is a view of the text it was made
+            -- from in a struct of the program's own, `.slice .int`; in one the
+            -- standard library defines, a pointer it manages, refused)
+            | some [(_, ft)] =>
+              if ft == kI8p then (if libTyB tyls t then none else some (.slice .int))
+              else tyR tyls dts f (t :: exp) ft
             | some fs@(_ :: _ :: _) =>
-              if fs.any (·.2 == kI8p) || !nodupB (fs.map (·.1)) then none
-              else (fs.mapM fun p => tyR tyls dts f (t :: exp) p.2).map envTy
+              if (fs.any (·.2 == kI8p) && libTyB tyls t) || !nodupB (fs.map (·.1)) then none
+              else (fs.mapM fun p => if p.2 == kI8p then some (.slice .int) else tyR tyls dts f (t :: exp) p.2).map envTy
             | _ => none
         | _ => none
 
@@ -1753,44 +1775,120 @@ def viewVars (body : List (List W)) : Nat → List Nat → List Nat
 def lastVar (rvs : List (Nat × Nat × Nat × W)) (k : Nat) : Option (Nat × Nat × Nat × W) :=
   rvs.find? (·.1 == k)
 
+/-- (the translator's `__lends_whole`, AGORA-1105) Does a function with
+    summary `sm` hand back, on every call, a parameter or a part of one as
+    a value of its own owning type (`ret_alias` with `retlend` and `lkind`,
+    no `retdyn`, not `__borrowed`)? Its result is a borrow in A2
+    (`fnElab`). -/
+def lendsWholeB (sm : Summary) : Bool :=
+  (sm.val kRetAlias).isSome && !borrowedB sm && sm.val kRetdyn != some [49] &&
+    (sm.val kRetlend).isSome && !((sm.val kLkind).getD []).isEmpty
+
 /-- The lines of the body that may add a variable to `__views_of`'s set,
     in order, each as the variable it adds and the variables its words name
     by their roots (from the fourth word on): a `let j call f …` whose `f`
     hands back a view of what it is handed (`viewCallB`), or a `let j use …`
     of a temporary `j` that is raw text holding a view (`views`,
-    `__view_vars`). (The translator adds a call whose summary says it lends
-    its result too, `__borrowed`; the subset has no other, `letCallOk`.)
-    Read once per function: every `drop` of it runs the passes below over
-    these lines only. -/
-def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat) :
-    List (Nat × List Nat) :=
+    `__view_vars`), or of a cursor: a named `j` without the owning flag
+    over a variable that is not a temporary nor a lent binding (`lh`,
+    whose `use`s are `lentEdges`'), which borrows it (AGORA-1129).
+    (The translator adds a call whose summary says it lends its result
+    too, `__borrowed`; the subset has no other, `letCallOk`. A result lent
+    whole is `lentEdges`'.) Read once per function: every `drop` of it runs
+    the passes below over these lines only. -/
+def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat)
+    (lh : List Nat) : List (Nat × List Nat × Bool) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
     | kLet :: j :: kCall :: f :: more =>
       match idOf j with
-      | some jj => if viewCallB.any (prefixN · (wordOf f)) then some (jj, roots (f :: more)) else none
+      | some jj => if viewCallB.any (prefixN · (wordOf f)) then some (jj, roots (f :: more), false) else none
       | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with
       | some jj =>
         -- (`views` first: it is short, mostly empty)
-        if views.contains jj && (lastVar vs jj).map (·.2.1) == some 2 then some (jj, roots more) else none
+        if views.contains jj && (lastVar vs jj).map (·.2.1) == some 2 then some (jj, roots more, false)
+        else
+          let cursor := (lastVar vs jj).map (·.2.1) == some 1 &&
+            ((lastVar vs jj).map (·.2.2.1) |>.getD 0) / 4096 % 2 == 0 &&
+            (match more.head?.bind vref with
+              | some y => (lastVar vs y).map (·.2.1) != some 2 && !lh.contains y
+              | none => false)
+          if cursor then some (jj, roots more, false)
+          -- (AGORA-1101: any other copy is an edge through a member other
+          -- than the root, below; a number copied holds no view)
+          else if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none
+          else some (jj, roots more, true)
+      | none => none
+    -- (AGORA-1101: a literal holding a view of the root, or of a value
+    -- holding one: a struct with a raw-text field; CodeRabbit on #2572)
+    | kLet :: j :: kAgg :: more =>
+      match idOf j with
+      | some jj => if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none else some (jj, roots more, true)
+      | none => none
+    | _ => none
+
+/-- (the translator's `__lent_holds`, AGORA-1129) The variables holding the
+    result of a call that lends an argument whole (`lendsWholeB`), and every
+    one a `let … use` binds it to, in the whole body: each a borrow of the
+    arguments. Passes until one adds nothing (`n` of them). -/
+def lentHolds (tops : List (List W)) (body : List (List W)) : Nat → List Nat → List Nat
+  | 0, out => out
+  | n + 1, out =>
+    let o' := body.foldl (fun acc l => match l with
+      | kLet :: j :: h2 :: op :: _ =>
+        match idOf j with
+        | some jj =>
+          if acc.contains jj then acc
+          else if h2 == kCall && lendsWholeB (sumOf tops op) then acc ++ [jj]
+          else if h2 == kUse && (match vref op with | some y => acc.contains y | none => false) then acc ++ [jj]
+          else acc
+        | none => acc
+      | _ => acc) out
+    if o'.length == out.length then out else lentHolds tops body n o'
+
+/-- (AGORA-1129) The lines that make a lent result, as `viewEdges`' lines:
+    a `let j call f n a₀ …` whose `f` lends an argument whole
+    (`lendsWholeB`), naming the arguments its `lkind` says it lends, and a
+    `let j use …` binding a lent result on (`lh`, from `lentHolds`). A drop
+    of what the result lends ends them too. (Not a drop of a lent binding
+    itself, which releases nothing: the translator's `__views_of` leaves
+    them out then.) -/
+def lentEdges (tops : List (List W)) (lh : List Nat) (body : List (List W)) : List (Nat × List Nat × Bool) :=
+  let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
+  body.filterMap fun l => match l with
+    | kLet :: j :: kCall :: f :: _ :: args =>
+      match idOf j with
+      | some jj =>
+        let sm := sumOf tops f
+        if lendsWholeB sm then
+          let lk := (sm.val kLkind).getD []
+          some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if lk.getD i 48 != 48 then some a else none), false)
+        else none
+      | none => none
+    | kLet :: j :: kUse :: more =>
+      match idOf j with
+      | some jj => if lh.contains jj then some (jj, roots more, false) else none
       | none => none
     | _ => none
 
 /-- One pass of `__views_of` over the lines: one not yet in the set that
-    names a variable of it adds its own. -/
-def viewsStep (es : List (Nat × List Nat)) (out : List Nat) : List Nat :=
-  es.foldl (fun acc e => if !acc.contains e.1 && e.2.any acc.contains then e.1 :: acc else acc) out
+    names a variable of it adds its own; an edge that asks for it (a
+    literal, a copy: AGORA-1101) only through a variable other than the
+    root `k` - a `use` of `k` itself is a move, not a view. -/
+def viewsStep (k : Nat) (es : List (Nat × List Nat × Bool)) (out : List Nat) : List Nat :=
+  es.foldl (fun acc e => if !acc.contains e.1 && e.2.1.any (fun v => acc.contains v && (!e.2.2 || v != k))
+    then e.1 :: acc else acc) out
 
 /-- `out` and every variable that may view one of it (`__views_of`): passes
     until one adds nothing (each adds one at least, of the lines' variables,
     so `es.length + 1` passes suffice). -/
-def viewsOf (es : List (Nat × List Nat)) : Nat → List Nat → List Nat
+def viewsOf (k : Nat) (es : List (Nat × List Nat × Bool)) : Nat → List Nat → List Nat
   | 0, out => out
   | n + 1, out =>
-    let o' := viewsStep es out
-    if o'.length == out.length then out else viewsOf es n o'
+    let o' := viewsStep k es out
+    if o'.length == out.length then out else viewsOf k es n o'
 
 /-- The elements a `foreach` lends (`foreach x v`: `x`), in the whole body.
     The translator changes such an element in place without a borrow of it
@@ -1817,7 +1915,7 @@ structure Ctx where
   body : List (List W)
   views : List Nat
   elems : List Nat
-  edges : List (Nat × List Nat)
+  edges : List (Nat × List Nat × Bool)
   cl : CloTab
   rslot : Nat
   vmap : Option (List (Nat × Nat))
@@ -1835,6 +1933,10 @@ structure Ctx where
       a number, or a lend of its parameters): a value lent by a call may be
       handed back (`lentTakenOk`). -/
   resLent : Bool := false
+  /-- (AGORA-1129) The function's bindings of a lent result (`lentHolds`),
+      and the lines making one (`lentEdges`). -/
+  lh : List Nat := []
+  ledges : List (Nat × List Nat × Bool) := []
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
@@ -1923,6 +2025,15 @@ def freshTextB (c : Ctx) (o : W) : Bool :=
       c.body.any fun l => match l with
         | k0 :: x :: k2 :: _ => k0 == kLet && k2 == kCall && idOf x == some id
         | _ => false
+  | none => false
+
+/-- AGORA-1101: is operand `o` a variable bound from a string literal (`let
+    x use c`, `__lit_text`): static text, of which a view stays good? -/
+def litTextB (c : Ctx) (o : W) : Bool :=
+  match vref o with
+  | some id => c.body.any fun l => match l with
+      | [k0, x, k2, k3] => k0 == kLet && k2 == kUse && k3 == kC && idOf x == some id
+      | _ => false
   | none => false
 
 /-- AGORA-1120: `c<n>`, the literal number an element read's index
@@ -2628,6 +2739,21 @@ def rhsS (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
   | _ => M.fail
 
 
+/-- An argument's A2 type where it is read (`__rd_ty`): a field's (`__flean`)
+    or the variable's (`__vlean`). -/
+def rdTy (c : Ctx) (op : W) : Option Ty :=
+  if hasSlash op then (fieldAt c.cl c.rvars op).bind fun r => fieldTy r.2.2.2.1 r.2.1 r.2.2.1
+  else (vref op).bind c.vl
+
+/-- AGORA-1101: is field `j` of the struct variable `d` raw text
+    (`i8*` on its type's `ty` line, `__sfields` / `__fty`)? -/
+def rawFieldAt (c : Ctx) (d : Nat) (j : Nat) : Bool :=
+  match fieldsOf c.cl.tyls (tyD c.rvars d kEmpty) with
+  | some fs => match fs[j]? with
+    | some (_, ft) => ft == kI8p
+    | none => false
+  | none => false
+
 /-- A literal given a variable (`__rhs`'s `agg`, step 7): an option's
     (`T`/`F`, of a variable of an option type) or a struct's (`-`), with
     the copies nurlc makes of its operands (`fieldVarS`, AGORA-1009). -/
@@ -2676,6 +2802,18 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
                 else fieldVarS c d op)
               let lt ← M.litTemp
               pure ([], .pair v lt, cp)
+            -- (AGORA-1101: a raw text field holds a view: of the text a view
+            -- operand is, or of owned text through `.view`; a string literal
+            -- is refused)
+            else if rawFieldAt c d 0 then
+              if op == kC then M.fail else do
+                let (x, cp) ← fieldVarS c d op
+                match rdTy c op with
+                -- (owned text only where it is a literal's: a fresh string
+                -- stored there is handed to nothing, nurlc's EG_FRESHSTR)
+                | some (.vec _) => if litTextB c op then pure ([], .view x, cp) else M.fail
+                | some _ => pure ([], .var x, cp)
+                | none => M.fail
             else if op == kC then pure ([], .expr .any, [])
             else match vref op with
               | some y => if c.int y then pure ([], .expr (.var (c.var y)), []) else do
@@ -2686,15 +2824,27 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
         | some k => if k < 2 then M.fail else do
           -- its fields nested in pairs to the right (`opsOk`: at least
           -- `k` operand words; the type's words follow them)
-          let vcs ← (ops.take k).mapM (fun op => if op == kC then do
-              let lt ← M.litTemp
-              pure (lt, [])
-            else fieldVarS c d op)
+          -- (AGORA-1101: a raw text field takes a view of owned text,
+          -- bound first; a string literal there is refused)
+          let vcs ← ((ops.take k).zipIdx).mapM (fun (op, j) => if op == kC then
+              (if rawFieldAt c d j then M.fail else do
+                let lt ← M.litTemp
+                pure (lt, [], []))
+            else do
+              let (x, cp) ← fieldVarS c d op
+              if rawFieldAt c d j then
+                match rdTy c op with
+                | some (.vec _) => if !litTextB c op then M.fail else do
+                  let y ← M.fresh
+                  pure (y, cp, [(y, Rhs.view x)])
+                | some _ => pure (x, cp, [])
+                | none => M.fail
+              else pure (x, cp, []))
           let vs := vcs.map (·.1)
           match vs, vs.reverse with
           | v0 :: _, last :: init => do
             let (pre, acc) ← pairUp init.dropLast last
-            pure (pre, .pair v0 acc, (vcs.map (·.2)).flatten)
+            pure ((vcs.map (·.2.2)).flatten ++ pre, .pair v0 acc, (vcs.map (·.2.1)).flatten)
           | _, _ => M.fail
         | none => M.fail
       | [] => M.fail
@@ -2921,12 +3071,6 @@ def rdF (c : Ctx) (op : W) : M (List (Nat × Rhs) × Nat) :=
   if hasSlash op then fieldTemp c op else do
     let y ← rdS c op
     pure ([], y)
-
-/-- An argument's A2 type where it is read (`__rd_ty`): a field's (`__flean`)
-    or the variable's (`__vlean`). -/
-def rdTy (c : Ctx) (op : W) : Option Ty :=
-  if hasSlash op then (fieldAt c.cl c.rvars op).bind fun r => fieldTy r.2.2.2.1 r.2.1 r.2.2.1
-  else (vref op).bind c.vl
 
 /-- A read of raw text (`__read`): the argument read (`rdF`), then a view's
     length (`.slen`) or an owner's (`.len`). -/
@@ -3403,15 +3547,6 @@ def keptFresh (c : Ctx) (fname : W) (args : List W) : Bool :=
 
 
 /-! ### A result that lends a parameter whole (AGORA-1116) -/
-
-/-- (the translator's `__lends_whole`, AGORA-1105) Does a function with
-    summary `sm` hand back, on every call, a parameter or a part of one as
-    a value of its own owning type (`ret_alias` with `retlend` and `lkind`,
-    no `retdyn`, not `__borrowed`)? Its result is a borrow in A2
-    (`fnElab`). -/
-def lendsWholeB (sm : Summary) : Bool :=
-  (sm.val kRetAlias).isSome && !borrowedB sm && sm.val kRetdyn != some [49] &&
-    (sm.val kRetlend).isSome && !((sm.val kLkind).getD []).isEmpty
 
 /-- (the translator's `__holds_unowned`) Does variable `z` hold a value it
     does not own: a parameter it only borrows (no `sink`), or a binding
@@ -3916,7 +4051,8 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
             let k ← M.lift (idOf h)
             if c.int k || c.ty k == some .int then go c f false rest tail
             else if c.obj k then
-              let dead := viewsOf c.edges (c.edges.length + 1) [k]
+              let es := if c.lh.contains k then c.edges else c.edges ++ c.ledges
+              let dead := viewsOf k es (es.length + 1) [k]
               if (if dead.all (· ≤ maskB) then maskAfter after &&& dead.foldl (fun m d => m ||| 2 ^ d) 0 != 0
                   else after.any fun l => (lineIds l).any dead.contains) then M.fail
               else go c f false rest tail
@@ -4284,8 +4420,9 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
-    fn.np, none, tops, sv, tv, [], !own⟩
+  let lh := lentHolds tops fn.body (fn.body.length + 1) []
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
+    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops lh fn.body⟩
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
@@ -4433,8 +4570,9 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if borrowedB sm then none
   let (own, lends) ← lentSig sm fn own
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views, cl,
-    fn.np, none, tops, [], [], [], !own⟩
+  let lh := lentHolds tops fn.body (fn.body.length + 1) []
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
+    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops lh fn.body⟩
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   let params ← (List.range fn.np).mapM fun j =>
@@ -4645,11 +4783,14 @@ def idsInc : List (Nat × Nat × Nat × W) → Bool
   | a :: r => idsAbove a.1 r
 
 /-- A closure type's argument may be a struct of the subset (its `ty` line
-    read as a variable's type is), not a struct holding raw text, nor a
-    struct with no `ty` line. -/
+    read as a variable's type is): one of the program's own holding raw text
+    holds a view (AGORA-1101), one the standard library defines holding raw
+    text is refused, and so is a struct with no `ty` line. -/
 example : cloTysB (strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "y", "i64", "V", "0"]]) []
       (bytesOf "{ i64 (i8*, %P)*, i8* }") = some [.int, .prod .int .int] ∧
     cloTysB (strs [["ty", "%Q", "1", "0-----", "Q", "A", "0", "F", "2", "x", "i64", "s", "i8*", "V", "0"]]) []
+      (bytesOf "{ i64 (i8*, %Q)*, i8* }") = some [.int, .prod .int (.slice .int)] ∧
+    cloTysB (strs [["ty", "%Q", "1", "0------l", "Q", "A", "0", "F", "2", "x", "i64", "s", "i8*", "V", "0"]]) []
       (bytesOf "{ i64 (i8*, %Q)*, i8* }") = none ∧
     cloTysB (strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "y", "i64", "V", "0"]]) []
       (bytesOf "{ i64 (i8*, %R)*, i8* }") = none := by decide +kernel

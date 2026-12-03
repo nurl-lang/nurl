@@ -109,8 +109,13 @@ version 2
   file that is not the standard library's; the compiler calls the hook
   where a value is copied, traced or sent, at no call the IR shows, so a
   reader that follows the program by its calls must know the type,
-  AGORA-1068), and its layout. The flags are seven letters, each its own
-  or `-`.
+  AGORA-1068), whether the standard library defines it (`l`: a named type
+  whose base is declared in a file of the standard library, or one whose
+  file nurlc does not know; the raw pointers among its fields - an `Rc`'s
+  `ctl`, a `Cell`'s `ptr` into its sibling block - are the library's to
+  manage, where a raw string field of a struct of the program's own is a
+  view of text, MEMORY.md §2.13; AGORA-1101), and its layout. The flags
+  are eight letters, each its own or `-`.
 - `virt` lists, for each `dyn` method the IR calls (`m__dyn__Trait`), the
   impl functions the call may run.
 - `init` lists, in the order they run, the module globals set at start by
@@ -121,7 +126,8 @@ version 2
   too: nurl-cert refuses a program with one (AGORA-1068).
 - `version` is the format's version: 2 has the `init` and `unsafe` records
   and seven flags on a `ty` line (AGORA-1068); 3 has the `c<n>` operand
-  (AGORA-1120), which a reader of version 2 takes for no operand it knows. Without it an IR that has no
+  (AGORA-1120), which a reader of version 2 takes for no operand it knows,
+  and the eighth flag `l` (AGORA-1101). Without it an IR that has no
   such records cannot be told from one of a program that needs none, so a
   reader that relies on them refuses an IR of an older version, as
   nurl-cert's certify and verify do.

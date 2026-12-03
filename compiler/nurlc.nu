@@ -19257,15 +19257,17 @@ unsafe @ eng_byte s w i k → i {
         ? ( sm_have f ) {
             : i ncap ( ef_ncap f )
             : i bl ( ep_len base )
-            // the captures: (number, place) pairs
+            // the captures: (number, place) pairs - and each one's loan, for
+            // what the cut of its place left out (AGORA-1122)
             : i caps ( wv_new )
+            : i capl ( wv_new )
             : ~ i k 0
             ~ < k ( sq_len held ) {
                 : i he ( sq_at held k )
                 : i hp ( he_path he )
                 : i l ( he_loan he )
                 ? & & & & == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN ( el_is_loan l ) {
-                    ( wv_push caps ( ee_cap_no ( ep_last hp ) ) ) ( wv_push caps ( el_place l ) )
+                    ( wv_push caps ( ee_cap_no ( ep_last hp ) ) ) ( wv_push caps ( el_place l ) ) ( wv_push capl l )
                 } {}
                 = k + k 1
             }
@@ -19376,6 +19378,9 @@ unsafe @ eng_byte s w i k → i {
                                 ( fx_set cv FX_VAR_FRESH )
                             } {
                                 ( eng_effect st ( pl_make cv ( ep_cat ( pl_path place ) ( tp_at t 3 1 ) ) ) ( tp_at t 3 2 ) line 0 )
+                                // (…and in the payloads below the capture's
+                                // place its cut left out, AGORA-1122)
+                                ? != 0 g_el_ndeep { ( eng_effect_deep st ( el_deep ( wv_at capl / k 2 ) ) ( tp_at t 3 1 ) ( tp_at t 3 2 ) line place ) } {}
                             }
                         } {}
                         = k + k 2
@@ -19453,7 +19458,7 @@ unsafe @ eng_byte s w i k → i {
                 } {}
                 = e + e 1
             }
-            ( wv_drop caps )
+            ( wv_drop caps ) ( wv_drop capl )
         } {}
         = c + c 2
     }
@@ -28786,6 +28791,21 @@ unsafe @ eng_print_types → v {
     ^ ! ( bck_trusted_file f )
 }
 
+// Is `ty` a named type (`%X`, `%X__args`) the standard library defines,
+// or one whose defining file nurlc does not know (fail closed: a
+// certificate takes its fields for the library's)? A pointer to one, a
+// number, an aggregate literal type is none (`l` on its `ty` line,
+// AGORA-1101).
+@ __core_lib_ty s ty → b {
+    : i n ( nurl_str_len ty )
+    ? | == n 0 != ( nurl_str_get ty 0 ) 37 { ^ F } {}
+    ? == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
+    : s base ( __lty_base_name ty )
+    : s f ( nurl_sym_get2 g_vis_syms base `__src_file` )
+    ? == 0 ( nurl_str_len f ) { ^ T } {}
+    ^ ( bck_trusted_file f )
+}
+
 // Is `ty` a handle with a hook of the program's own that the compiler
 // calls where no statement of the IR shows a call: `S_clone` / `S_share`
 // where a value is copied, `S_trace` where the collector walks one,
@@ -28803,8 +28823,9 @@ unsafe @ eng_print_types → v {
 // something to release (`1`), whether a copy of it can be made (`c`) and
 // whether dropping it runs code of the program's own that may read the
 // views it holds (`d`),
-// (then `h`, `t`, `z`, and `k`: a handle of the program's own with a copy,
-// share, trace or crossing hook, __core_own_hooked),
+// (then `h`, `t`, `z`, `k`: a handle of the program's own with a copy,
+// share, trace or crossing hook, __core_own_hooked, and `l`: a type the
+// standard library defines, __core_lib_ty),
 // its base name, then `A` and its type arguments,
 // `F` and its fields (name, type), `V` and its variants (name, payload
 // types). The lists a type has none of are empty.
@@ -28830,6 +28851,11 @@ unsafe @ eng_print_types → v {
         // crossing hook: code the binary runs where a value of the type is
         // copied, traced or sent, at no call the IR shows, AGORA-1068)
         ( __core_o ? ( __core_own_hooked ty ) `k` `-` )
+        // (a type the standard library defines, or one whose file is not
+        // known: the raw pointers among its fields are the library's to
+        // manage - an Rc's `ctl`, a Cell's `ptr` into its sibling block - not
+        // views of text, AGORA-1101)
+        ( __core_o ? ( __core_lib_ty ty ) `l` `-` )
         : i c0 ( nurl_str_get ty 0 )
         : b ptr == ( nurl_str_get ty - n 1 ) 42
         ( __core_o `\t` )
@@ -29433,7 +29459,7 @@ unsafe @ core_flush i syms → v {
         // the format's version (docs/dev/CORE_IR.md): 2 has the `init` and
         // `unsafe` records and seven flags on a `ty` line, which a reader
         // that relies on them cannot tell missing from absent without it;
-        // 3 the `c<n>` operand (AGORA-1120)
+        // 3 the `c<n>` operand (AGORA-1120) and the eighth `ty` flag `l` (AGORA-1101)
         ( __core_o `version\t3\n` )
     } {}
     ? != 0 g_eng_on {
@@ -51292,56 +51318,67 @@ unsafe @ __is_fall_value_stmt i lex i syms i tt → b {
 // held for the whole compile. A comment after code on its line stays (a
 // diagnostic quotes that line), and so does any text inside a backtick
 // string, which may span lines (no escape spells a backtick: __lex_one).
+// A line is found and moved whole (memchr, nurl_memmove), not byte by
+// byte: this runs over every source a compile reads.
 // Why `unsafe`, and sound: it reads and writes the bytes of `src`, a
 // buffer nurl_read_file allocated and handed over (__ret_owned), only at
 // offsets below its length, and the text only shrinks — the write offset
 // never passes the read offset — before the terminator is written at it.
 unsafe @ __src_drop_comment_lines s src → v {
+    : i base # i src
     : *u p # *u src
     : i n ( nurl_str_len src )
-    : ~ i r 0  // read offset
+    : ~ i r 0  // read offset, at a line's start
     : ~ i w 0  // write offset
-    : ~ i lw 0  // where the current line starts in the output
-    : ~ b fresh T  // only blanks so far on this line
+    // The next backtick and the next `//` at or past the read point, found
+    // again only once it has passed them: one search over the text each.
+    // (A search that finds nothing answers `n`.)
+    : ~ i bt -1
+    : ~ i sl -1
+    : ~ i hit 0
     ~ < r n {
-        : i c & # i . p r 255
-        : b slashes & & == c 47 < + r 1 n == & # i . p + r 1 255 47
-        ? & fresh slashes {
-            // a whole-line comment: back to the line's start, past it
-            = w lw
-            ~ & < r n != & # i . p r 255 10 { = r + r 1 }
+        : ~ i q r
+        ~ & < q n | == # i . p q 32 == # i . p q 9 { = q + q 1 }
+        = hit ? < q n # i ( memchr # *u + base q 10 - n q ) 0
+        : ~ i nl ? == hit 0 n - hit base
+        ? & < + q 1 n & == # i . p q 47 == # i . p + q 1 47 {
+            // a whole-line comment: only its newline is kept
+            ? < nl n { = . p w # u 10 = w + w 1 } {}
+            = r + nl 1
         } {
-            ? slashes {
-                // a comment after code: kept as it is, up to its newline
-                ~ & < r n != & # i . p r 255 10 {
-                    = . p w . p r
-                    = w + w 1
-                    = r + r 1
-                }
-            } {
-                ? == c 96 {
-                    // a backtick string, kept whole whatever it holds
-                    = . p w . p r
-                    = w + w 1
-                    = r + r 1
-                    ~ & < r n != & # i . p r 255 96 {
-                        = . p w . p r
-                        = w + w 1
-                        = r + r 1
-                    }
-                    = fresh F
-                } {
-                    ? == c 10 {
-                        = fresh T
-                        = lw + w 1
-                    } { ? ( __lx_is_space c ) {} { = fresh F } }
-                }
-                ? < r n {
-                    = . p w . p r
-                    = w + w 1
-                    = r + r 1
+            // a line of code, to its end past every string opened on it
+            // before its own comment, if it has one
+            : ~ i at q
+            : ~ b more T
+            ~ more {
+                ? < bt at {
+                    = hit ? < at n # i ( memchr # *u + base at 96 - n at ) 0
+                    = bt ? == hit 0 n - hit base
                 } {}
+                ? < sl at {
+                    = sl at
+                    : ~ b look T
+                    ~ look {
+                        = hit ? < sl n # i ( memchr # *u + base sl 47 - n sl ) 0
+                        = sl ? == hit 0 n - hit base
+                        = look F
+                        ? < + sl 1 n { ? != # i . p + sl 1 47 { = sl + sl 1 = look T } {} } { = sl n }
+                    }
+                } {}
+                ? & < bt nl < bt sl {
+                    // the string's closing backtick, and the line it ends on
+                    = at + bt 1
+                    = hit ? < at n # i ( memchr # *u + base at 96 - n at ) 0
+                    = at ? == hit 0 n + - hit base 1
+                    = hit ? < at n # i ( memchr # *u + base at 10 - n at ) 0
+                    = nl ? == hit 0 n - hit base
+                    = more < at n
+                } { = more F }
             }
+            : i e ? < nl n + nl 1 n
+            ? != w r { ( nurl_memmove # s + base w # s + base r - e r ) } {}
+            = w + w - e r
+            = r e
         }
     }
     = . p w # u 0

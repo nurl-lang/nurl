@@ -63,6 +63,41 @@ awk '/^fn\tmain\t/{m=1} m && /^drop 3$/ && !d {print; print "eval call string_le
     "$TMP/a.core" > "$TMP/b.core"
 expect_unsupported "a temporary read after an arm's drop" "$TMP/b.core" "read after its drop"
 
+# (AGORA-1129) A String a forwarder lends back (`r := fwd s`, bound on by
+# `use`), read after its source `s` is dropped: the result is a borrow of
+# `s`, so the read is of released memory. Unedited, it translates.
+"$NURLC" --emit-core tools/ncore/certify/string_lent_back_by_a_forwarder.nu > "$TMP/lf.core" || { echo "FAIL: nurlc"; exit 1; }
+rc=$(tl "$TMP/lf.core"); [ "$rc" = 0 ] && ok "a lent-back String's program translates" || bad "a lent-back String's program translates (exit $rc)"
+awk '/^fn\tmain\t/{m=1} m && /^line 18$/ && !d {print; print "drop 1"; d=1; next} {print}' "$TMP/lf.core" > "$TMP/lf2.core"
+grep -qx 'drop 1' "$TMP/lf2.core" || bad "the lent-back edit applied"
+expect_unsupported "a lent-back String read after its source's drop" "$TMP/lf2.core" "read after its drop"
+# ...and only what the result lends counts: `r := first s t` lends `s`
+# alone (`lkind=10`), `q := fwd r` lends it on. A drop of `t`, or of the
+# lent binding `r` (which releases nothing), before a read of `q` stays a
+# translation; a drop of `s` does not (#2578's review).
+printf '$ `stdlib/core/string.nu`\n\n@ first String a String b → String { ^ a }\n\n@ fwd String x → String { ^ x }\n\n@ main → i {\n    : String s ( string_from `a string long enough for the heap, one` )\n    : String t ( string_from `a string long enough for the heap, two` )\n    : String r ( first s t )\n    : String q ( fwd r )\n    ^ + ( string_len r ) ( string_len q )\n}\n' > "$TMP/lk.nu"
+"$NURLC" --emit-core "$TMP/lk.nu" > "$TMP/lk.core" 2> /dev/null || bad "lk: nurlc --emit-core"
+lk_drop() { awk -v d="drop $1" '/^fn\tmain\t/{m=1} m && /^line 12$/ && !x {print; print d; x=1; next}
+    m && /^eval call string_len 1 v5$/ && !y {y=1; next} {print}' "$TMP/lk.core" > "$TMP/lk$1.core"
+    grep -qx "drop $1" "$TMP/lk$1.core" || bad "the lk edit drop $1 applied"; }
+lk_drop 3; rc=$(tl "$TMP/lk3.core"); [ "$rc" = 0 ] && ok "a result read after a drop of an argument it does not lend" || bad "a result read after a drop of an argument it does not lend (exit $rc)"
+lk_drop 5; rc=$(tl "$TMP/lk5.core"); [ "$rc" = 0 ] && ok "a forwarded result read after a drop of the lent binding it came from" || bad "a forwarded result read after a drop of the lent binding it came from (exit $rc)"
+lk_drop 1; expect_unsupported "a forwarded result read after its source's drop" "$TMP/lk1.core" "read after its drop"
+# A cursor (a named binding without the owning flag, `let w use v1`)
+# borrows its owner: a read of it, or of a result lent from it, after the
+# owner's drop is of released memory (#2578's review). Unedited, each
+# translates.
+"$NURLC" --emit-core tools/ncore/certify/cursor_over_a_vec.nu > "$TMP/cu.core" || bad "cu: nurlc --emit-core"
+awk '/^fn\tmain\t/{m=1} m && /^line 7$/ && !x {print; print "drop 1"; x=1; next} {print}' "$TMP/cu.core" > "$TMP/cu1.core"
+grep -qx 'drop 1' "$TMP/cu1.core" || bad "the cursor edit applied"
+expect_unsupported "a cursor read after its owner's drop" "$TMP/cu1.core" "read after its drop"
+printf '$ `stdlib/core/string.nu`\n\n@ fwd String x → String { ^ x }\n\n@ main → i {\n    : ~ String s ( string_from `a string long enough for the heap, one` )\n    : ~ String c s\n    : String r ( fwd c )\n    ^ ( string_len r )\n}\n' > "$TMP/cf.nu"
+"$NURLC" --emit-core "$TMP/cf.nu" > "$TMP/cf.core" 2> /dev/null || bad "cf: nurlc --emit-core"
+rc=$(tl "$TMP/cf.core"); [ "$rc" = 0 ] && ok "a result lent from a cursor translates" || bad "a result lent from a cursor translates (exit $rc)"
+awk '/^fn\tmain\t/{m=1} m && /^eval call string_len 1 v/ && !x {print "drop 1"; x=1} {print}' "$TMP/cf.core" > "$TMP/cf1.core"
+grep -qx 'drop 1' "$TMP/cf1.core" || bad "the cursor-lend edit applied"
+expect_unsupported "a result lent from a cursor read after the owner's drop" "$TMP/cf1.core" "read after its drop"
+
 # A statement the translation has no rule for.
 awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "defer"; print "end"; d=1; next} {print}' \
     "$TMP/a.core" > "$TMP/c.core"
@@ -100,9 +135,19 @@ expect_unsupported "a struct with an option of raw text, held in a result" "$TMP
 sed 's/^fn\tmain\t/fn\tnot_main\t/' "$TMP/a.core" > "$TMP/f.core"
 expect_unsupported "a program without main" "$TMP/f.core" "no main"
 
-# A raw string held in a struct field (a view, which the field's type does not say).
-printf 'ty\t%%S\t0\t1c----\tS\tA\t0\tF\t2\ta\ti64\tb\ti8*\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t%%S\nret c\nendfn\nversion\t2\n' > "$TMP/g.core"
-expect_unsupported "a raw string in a struct field" "$TMP/g.core" "a raw string held in a struct field"
+# A raw string held in a struct field: in a struct the standard library
+# defines (`l` on its ty line), a pointer the library manages - refused; in
+# one of the program's own, a view of the text it was made from (AGORA-1101).
+printf 'ty\t%%S\t0\t1c-----l\tS\tA\t0\tF\t2\ta\ti64\tb\ti8*\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t%%S\nret c\nendfn\nversion\t3\n' > "$TMP/g.core"
+expect_unsupported "a raw string in a field of a library struct" "$TMP/g.core" "a raw string held in a field of the standard library's type"
+sed 's/1c-----l/1c------/' "$TMP/g.core" > "$TMP/g2.core"
+if [ "$(tl "$TMP/g2.core")" = 0 ]; then ok "a raw string in a field of the program's own struct is a view"; else bad "a raw string in a field of the program's own struct is a view"; fi
+
+# A struct holding a view of a temporary String, copied, read after the
+# temporary's drop (AGORA-1101; CodeRabbit on github#2572): the literal and
+# its copy view the String, and the read is refused.
+printf 'ty\t%%Tok\t2\t0-------\tTok\tA\t0\tF\t2\ttext\ti8*\tn\ti64\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t2\t1\t0\t1\t-1\t\t%%String\nv\t1\t2\t1\t0\t1\t-1\t\ti8*\nv\t2\t2\t1\t0\t1\t-1\t\t%%Tok\nv\t3\t1\t1\t0\t1\t-1\tt\t%%Tok\nscope\nlet 0 call string_from 1 c\nlet 1 call string_data 1 v0\nlet 2 agg - 2 v1 c\t%%Tok\nlet 3 use v2\ndrop 2\ndrop 1\ndrop 0\neval call nurl_println 1 v3/text\nret c\nend\nendfn\nversion\t3\n' > "$TMP/tv.core"
+expect_unsupported "a struct's view of a temporary, copied, read after its drop" "$TMP/tv.core" "read after its drop"
 
 # A closure whose type takes a raw string.
 printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tf\t{ i64 (i8*, i8*)*, i8* }\nret c\nendfn\nversion\t2\n' > "$TMP/h.core"
