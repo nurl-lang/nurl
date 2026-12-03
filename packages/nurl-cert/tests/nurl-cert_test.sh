@@ -177,6 +177,31 @@ else bad "exactly the 48 accepted certify programs in the subset have Elab.lean 
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
 else bad "every accepted certify program has Elab.lean: $(grep 'accepted (translator)' "$TMP/progs.txt" | tr '\n' ' ')"; fi
 
+# The two long programs of part 2f run in the background from here, one
+# after the other (the first takes about 7 GB of Lean: not beside part 1's
+# JOBS certify runs, nor beside each other), while the parts between run;
+# part 2f waits for them and reads their results.
+L="$TMP/long"; LE="$TMP/long_exit"; mkdir -p "$L" "$LE"
+awk -v n=3000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) print "    = x + x 1"; print "    ^ x"; print "}" }' > "$L/main.nu"
+awk -v n=2000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) { print "    = x + x 1"; if (k % 10 == 9) print "    ? == x " k*7+3 " { ^ x } {}" } print "    ^ x"; print "}" }' > "$LE/main.nu"
+# (each bundle is verified only when its certify did what part 2f asks)
+long_one() {  # DIR NAME
+    ( cd "$1" && "$C" certify main.nu "${CA[@]}" --out "$1/$2.cert" > "$1/out" 2>&1 ); echo $? > "$1/rc"
+    if [ "$(cat "$1/rc")" = 0 ] && grep -q "M.safe proved" "$1/out" && grep -q "term: Cert.elab" "$1/out"; then
+        ( cd "$1" && "$C" verify "$2.cert" --formal "$ROOT/formal" > "$1/vout" 2>&1 ); echo $? > "$1/vrc"
+    fi
+}
+( long_one "$L" long; long_one "$LE" long_exit ) &
+long_pid=$!
+# (a run that ends before part 2f stops the worker and the certify or
+# verify it is running, not only its subshell)
+kill_tree() {
+    local c
+    if command -v pgrep > /dev/null; then for c in $(pgrep -P "$1"); do kill_tree "$c"; done; fi
+    kill "$1" 2> /dev/null
+}
+trap '[ -n "${long_pid:-}" ] && kill_tree "$long_pid"; rm -rf "$TMP"' EXIT
+
 echo "== 1c. a result lent back (AGORA-1105, AGORA-1116)"
 # A function whose owning result lends a parameter (`fwd`, `pick`): A2 types
 # its result as a borrow of the parameters, and the caller binds it as a
@@ -793,12 +818,13 @@ expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's
 # of its own; the checker's context walks skip subtrees that do not name the
 # variable and ask a source statement's `src` once, so the kernel's verdict
 # grows with the body, not with its square; the term's bound is the one its
-# depth asks for (8d + 128). About 2 minutes and 7 GB of Lean, one run.
-L="$P/long"; rm -rf "$L"; mkdir -p "$L"
-awk -v n=3000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) print "    = x + x 1"; print "    ^ x"; print "}" }' > "$L/main.nu"
-( cd "$L" && "$C" certify main.nu "${CA[@]}" --out "$L/long.cert" > "$L/out" 2>&1 ); lrc=$?
+# depth asks for (8d + 128). About 2 minutes and 7 GB of Lean, one run
+# (started in the background after part 1, with the next one).
+wait "$long_pid"
+long_pid=""; trap 'rm -rf "$TMP"' EXIT
+lrc="$(cat "$L/rc" 2>/dev/null || echo none)"
 if [ "$lrc" = 0 ] && grep -q "M.safe proved" "$L/out" && grep -q "term: Cert.elab" "$L/out" \
-    && ( cd "$L" && "$C" verify long.cert --formal "$ROOT/formal" > "$L/vout" 2>&1 ); then
+    && [ "$(cat "$L/vrc" 2>/dev/null)" = 0 ]; then
     ok "a function of 3000 statements: accepted, its term the kernel's (Cert.elab), and it verifies"
 else bad "a function of 3000 statements (certify rc $lrc)"; tail -5 "$L/out"; tail -5 "$L/vout" 2> /dev/null; fi
 # AGORA-1053: a generated function of 2000 statements with an early return
@@ -806,11 +832,10 @@ else bad "a function of 3000 statements (certify rc $lrc)"; tail -5 "$L/out"; ta
 # kernel's, and verifies. checkXTc runs directly on CtxT with deduplicated
 # obligations (OblT), memoized wfSimpleT/freshSimpleT skips, single-pass
 # Stmt.src, and tail-recursive seq when the left side has no obligations.
-LE="$P/long_exit"; rm -rf "$LE"; mkdir -p "$LE"
-awk -v n=2000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) { print "    = x + x 1"; if (k % 10 == 9) print "    ? == x " k*7+3 " { ^ x } {}" } print "    ^ x"; print "}" }' > "$LE/main.nu"
-( cd "$LE" && "$C" certify main.nu "${CA[@]}" --out "$LE/long_exit.cert" > "$LE/out" 2>&1 ); lerc=$?
+# (run in the background after the one above)
+lerc="$(cat "$LE/rc" 2>/dev/null || echo none)"
 if [ "$lerc" = 0 ] && grep -q "M.safe proved" "$LE/out" && grep -q "term: Cert.elab" "$LE/out" \
-    && ( cd "$LE" && "$C" verify long_exit.cert --formal "$ROOT/formal" > "$LE/vout" 2>&1 ); then
+    && [ "$(cat "$LE/vrc" 2>/dev/null)" = 0 ]; then
     ok "a function of 2000 statements with an early return every 10: accepted, its term the kernel's (Cert.elab), and it verifies"
 else bad "a function of 2000 statements with early returns (certify rc $lerc)"; tail -5 "$LE/out"; tail -5 "$LE/vout" 2> /dev/null; fi
 # Lean's explanation of a failed decision fails on this term too: the

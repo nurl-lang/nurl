@@ -192,12 +192,14 @@ def fn (f : Fn) : String :=
   s!"params := {repr f.params}, resTy := {repr f.resTy}, resOwn := {f.resOwn}, body := {s f.body}, nvars := {f.nvars}"
 end Show
 EOF
-: > "$W/verdicts.txt"
-# (the status is the line's last word; the path before it may hold spaces)
-for k in $(sed -n 's|^.*/\([0-9][0-9]*\)\.json some$|\1|p' "$W/run.txt"); do
+# (one Lean process a program, JOBS at a time; each writes its verdict to
+# r/<k>.verdict, gathered in the order of run.txt)
+compare_one() {
+    k="$1"
     p=$(cat "$W/r/$k.path")
+    V="$W/r/$k.verdict"
     if [ "$(cat "$W/r/$k.rc")" != 0 ]; then
-        { echo "LAX $p"; head -2 "$W/r/$k.tl"; } >> "$W/verdicts.txt"; continue; fi
+        { echo "LAX $p"; head -2 "$W/r/$k.tl"; } > "$V"; return; fi
     f="$W/r/$k.lean"
     {
         echo "import C.Elab"; echo "open A2 C"; echo "set_option maxRecDepth 1000000"; echo
@@ -224,10 +226,19 @@ for k in $(sed -n 's|^.*/\([0-9][0-9]*\)\.json some$|\1|p' "$W/run.txt"); do
     out=$(cd "$ROOT/formal" && lake env lean "$f" 2>&1); lrc=$?
     v=$(printf '%s\n' "$out" | head -1)
     # (a match is Lean's exit status 0 too: the kernel check completed)
-    if [ "$v" = match ] && [ "$lrc" = 0 ] && [ "$(printf '%s\n' "$out" | wc -l)" = 1 ]; then echo "match $p" >> "$W/verdicts.txt"
-    elif [ "$v" = DIFF ]; then { echo "DIFF $p"; printf '%s\n' "$out" | tail -n +2; echo "translator:"; grep 'body :=' "$W/r/$k.tl"; } >> "$W/verdicts.txt"
-    else { echo "ERROR $p"; printf '%s\n' "$out" | head -20; } >> "$W/verdicts.txt"; fi
-done
+    if [ "$v" = match ] && [ "$lrc" = 0 ] && [ "$(printf '%s\n' "$out" | wc -l)" = 1 ]; then echo "match $p" > "$V"
+    elif [ "$v" = DIFF ]; then { echo "DIFF $p"; printf '%s\n' "$out" | tail -n +2; echo "translator:"; grep 'body :=' "$W/r/$k.tl"; } > "$V"
+    else { echo "ERROR $p"; printf '%s\n' "$out" | head -20; } > "$V"; fi
+}
+export -f compare_one; export W ROOT KERNEL
+# (the status is the line's last word; the path before it may hold spaces)
+sed -n 's|^.*/\([0-9][0-9]*\)\.json some$|\1|p' "$W/run.txt" > "$W/some.txt"
+xargs -r -P "$JOBS" -n 1 bash -c 'compare_one "$0"' < "$W/some.txt"
+: > "$W/verdicts.txt"
+while read -r k; do
+    if [ -s "$W/r/$k.verdict" ]; then cat "$W/r/$k.verdict" >> "$W/verdicts.txt"
+    else echo "ERROR $(cat "$W/r/$k.path") (no verdict)" >> "$W/verdicts.txt"; fi
+done < "$W/some.txt"
 t3=$(date +%s)
 
 grep -v '^match ' "$W/verdicts.txt"

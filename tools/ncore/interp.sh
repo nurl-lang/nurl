@@ -16,7 +16,7 @@
 #  mismatch is a gap of the IR or a compiler bug, and fails the run.
 #
 #  Env: NURLC (default build/nurlc), NURL_CERT (default build/nurl-cert),
-#  INTERP_CORPUS=tests|examples|all (default all).
+#  INTERP_CORPUS=tests|examples|all (default all), JOBS (default nproc).
 #  Exit 0 iff no program the interpreter runs disagrees, and every binary
 #  run as a reference finishes within its 10 s (one that does not is
 #  reported as TIMEOUT, not compared). An unknown INTERP_CORPUS exits 2.
@@ -36,29 +36,65 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 agree=0; disagree=0; unsup=0; noir=0; slow=0
 : > "$TMP/reasons"
 
-# run_one NAME SRC EXPECTED_STATUS EXPECTED_STDOUT_FILE
+# Each program is a job of its own (JOBS at a time, default nproc); job I
+# writes $TMP/r/I: its verdict on the first line (agree, disagree, unsup
+# <why>, noir, slow), then what it prints. The report reads them in order.
+JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
+export ROOT NURLC CERT TMP
+mkdir -p "$TMP/r"
+
+# run_one I NAME SRC EXPECTED_STATUS EXPECTED_STDOUT_FILE
 run_one() {
-    local name="$1" src="$2" want_rc="$3" want_out="$4"
-    if ! "$NURLC" --emit-core=values "$src" > "$TMP/p.core" 2>/dev/null; then
-        noir=$((noir + 1)); return
+    local i="$1" name="$2" src="$3" want_rc="$4" want_out="$5" R="$TMP/r/$1"
+    if ! "$NURLC" --emit-core=values "$src" > "$TMP/$i.core" 2>/dev/null; then
+        echo noir > "$R"; return
     fi
-    "$CERT" interp "$TMP/p.core" > "$TMP/p.out" 2> "$TMP/p.err"
+    "$CERT" interp "$TMP/$i.core" > "$TMP/$i.out" 2> "$TMP/$i.err"
     local rc=$?
-    if grep -q '^interp-unsupported: ' "$TMP/p.err"; then
-        unsup=$((unsup + 1))
+    if grep -q '^interp-unsupported: ' "$TMP/$i.err"; then
         # the reason up to its first `:`, so the table counts kinds
-        sed -n 's/^interp-unsupported: \([^:]*\).*/\1/p' "$TMP/p.err" | head -1 >> "$TMP/reasons"
+        echo "unsup $(sed -n 's/^interp-unsupported: \([^:]*\).*/\1/p' "$TMP/$i.err" | head -1)" > "$R"
         return
     fi
-    if [ "$rc" = "$want_rc" ] && cmp -s "$TMP/p.out" "$want_out"; then
-        agree=$((agree + 1))
+    if [ "$rc" = "$want_rc" ] && cmp -s "$TMP/$i.out" "$want_out"; then
+        echo agree > "$R"
     else
-        disagree=$((disagree + 1))
-        echo "  DISAGREE  $name: interpreter exit $rc, binary exit $want_rc"
-        diff <(head -c 2000 "$TMP/p.out") <(head -c 2000 "$want_out") | head -6 | sed 's/^/        /'
+        { echo disagree
+          echo "  DISAGREE  $name: interpreter exit $rc, binary exit $want_rc"
+          diff <(head -c 2000 "$TMP/$i.out") <(head -c 2000 "$want_out") | head -6 | sed 's/^/        /'; } > "$R"
     fi
 }
 
+# one I KIND SRC: a program of compiler/tests/ (KIND tests: its golden is
+# the reference) or of examples/ (KIND examples: built and run here)
+one() {
+    local i="$1" kind="$2" src="$3" name
+    name="$(basename "$src" .nu)"
+    if [ "$kind" = tests ]; then
+        local gold="compiler/tests/outputs/$name.txt" want_rc
+        want_rc="$(sed -n 's/^EXIT //p' "$gold" | head -1)"
+        sed '1,/^OUTPUT$/d' "$gold" > "$TMP/$i.want"
+        run_one "$i" "tests/$name" "$src" "$want_rc" "$TMP/$i.want"
+        return
+    fi
+    "$NURLC" --emit-core=values "$src" > "$TMP/$i.ecore" 2>/dev/null || { echo noir > "$TMP/r/$i"; return; }
+    # (only a program the interpreter runs is built: the binary is the
+    # reference for those)
+    "$CERT" interp "$TMP/$i.ecore" > /dev/null 2> "$TMP/$i.eerr"
+    if grep -q '^interp-unsupported: ' "$TMP/$i.eerr"; then
+        echo "unsup $(sed -n 's/^interp-unsupported: \([^:]*\).*/\1/p' "$TMP/$i.eerr" | head -1)" > "$TMP/r/$i"
+        return
+    fi
+    if ! "$ROOT/nurl.sh" "$src" "$TMP/$i.bin" > /dev/null 2>&1; then echo noir > "$TMP/r/$i"; return; fi
+    timeout 10 "$TMP/$i.bin" < /dev/null > "$TMP/$i.bout" 2>/dev/null
+    local brc=$?
+    # (a binary past its 10 s did not finish: no reference to compare with)
+    if [ "$brc" = 124 ]; then printf 'slow\n  TIMEOUT  examples/%s: the binary did not finish in 10 s\n' "$name" > "$TMP/r/$i"; return; fi
+    run_one "$i" "examples/$name" "$src" "$brc" "$TMP/$i.bout"
+}
+export -f run_one one
+
+: > "$TMP/jobs"
 if [ "$CORPUS" = tests ] || [ "$CORPUS" = all ]; then
     for gold in compiler/tests/outputs/*.txt; do
         name="$(basename "$gold" .txt)"
@@ -66,34 +102,34 @@ if [ "$CORPUS" = tests ] || [ "$CORPUS" = all ]; then
         [ -f "$src" ] || continue
         case "$name" in should_fail_*|diag_*|borrow_*|should_warn_*|lint_*) continue ;; esac
         [ "$(sed -n 1p "$gold")" = "COMPILE OK" ] && [ "$(sed -n 2p "$gold")" = "LINK OK" ] || continue
-        want_rc="$(sed -n 's/^EXIT //p' "$gold" | head -1)"
-        [ -n "$want_rc" ] || continue
-        sed '1,/^OUTPUT$/d' "$gold" > "$TMP/want.out"
-        run_one "tests/$name" "$src" "$want_rc" "$TMP/want.out"
+        [ -n "$(sed -n 's/^EXIT //p' "$gold" | head -1)" ] || continue
+        echo "tests $src" >> "$TMP/jobs"
     done
 fi
-
 if [ "$CORPUS" = examples ] || [ "$CORPUS" = all ]; then
-    for src in examples/*.nu; do
-        name="$(basename "$src" .nu)"
-        "$NURLC" --emit-core=values "$src" > "$TMP/e.core" 2>/dev/null || { noir=$((noir + 1)); continue; }
-        # (only a program the interpreter runs is built: the binary is the
-        # reference for those)
-        "$CERT" interp "$TMP/e.core" > /dev/null 2> "$TMP/e.err"
-        if grep -q '^interp-unsupported: ' "$TMP/e.err"; then
-            unsup=$((unsup + 1))
-            sed -n 's/^interp-unsupported: \([^:]*\).*/\1/p' "$TMP/e.err" | head -1 >> "$TMP/reasons"
-            continue
-        fi
-        if ! "$ROOT/nurl.sh" "$src" "$TMP/e.bin" > /dev/null 2>&1; then noir=$((noir + 1)); continue; fi
-        timeout 10 "$TMP/e.bin" < /dev/null > "$TMP/e.out" 2>/dev/null
-        brc=$?
-        # (a binary past its 10 s did not finish: no reference to compare with)
-        if [ "$brc" = 124 ]; then slow=$((slow + 1)); echo "  TIMEOUT  examples/$name: the binary did not finish in 10 s"; continue; fi
-        run_one "examples/$name" "$src" "$brc" "$TMP/e.out"
-    done
+    for src in examples/*.nu; do echo "examples $src" >> "$TMP/jobs"; done
 fi
+# (a source path has no blank: compiler/tests/ and examples/ names)
+awk '{print NR, $0}' "$TMP/jobs" | xargs -r -L 1 -P "$JOBS" bash -c 'one "$@"' _
+xrc=$?
+# (a job that left no verdict - or a queue that did not run - fails the
+# run: that program was never compared)
+lost=0
+[ "$xrc" = 0 ] || echo "  QUEUE  xargs exited $xrc (JOBS=$JOBS)"
+n=$(wc -l < "$TMP/jobs")
+for i in $(seq 1 "$n"); do
+    [ -s "$TMP/r/$i" ] || { lost=$((lost + 1)); echo "  NO RESULT  $(sed -n "${i}p" "$TMP/jobs")"; continue; }
+    read -r v why < "$TMP/r/$i"
+    case "$v" in
+        agree) agree=$((agree + 1)) ;;
+        disagree) disagree=$((disagree + 1)); tail -n +2 "$TMP/r/$i" ;;
+        unsup) unsup=$((unsup + 1)); echo "$why" >> "$TMP/reasons" ;;
+        slow) slow=$((slow + 1)); tail -n +2 "$TMP/r/$i" ;;
+        *) noir=$((noir + 1)) ;;
+    esac
+done
 
 echo "interp: $agree agree, $disagree disagree, $unsup not run (by reason below), $noir with no IR or no binary"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
-[ "$disagree" = 0 ] && [ "$slow" = 0 ]
+[ "$lost" = 0 ] || echo "  $lost programs with no verdict"
+[ "$disagree" = 0 ] && [ "$slow" = 0 ] && [ "$lost" = 0 ] && [ "$xrc" = 0 ]
