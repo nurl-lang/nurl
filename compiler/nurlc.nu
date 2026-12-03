@@ -97586,7 +97586,7 @@ unsafe @ str_has_index s list i k → b {
 
 // Node words: 0 next node, 1 edges out, 2 bits 0-63, 3 higher bit words,
 // 4 work-list link, 5 queued, 6 edges conditioned on this node, 7 summary
-// name, 8 summary map, 9 copy of the summary text last synced, 10 dirty
+// name (interned: not released with the node), 8 summary map, 9 copy of the summary text last synced, 10 dirty
 // (bits changed since that sync), 11 next named node. The named (summary)
 // nodes are a small fraction of the graph and the only ones origin_resolve
 // syncs, so they get a list of their own, and a round skips the summaries
@@ -97655,16 +97655,47 @@ unsafe @ origin_edge i source i dest i condition i index → v {
     ( origin_queue source )
 }
 
+// The key prefix of a summary table origin_summary is asked of: a literal
+// for each of the four tables the compiler asks it of, so a lookup is
+// two-part (nurl_sym_get2: the same probe as the concatenated key) and
+// makes no string; `` for any other table, whose key is made as
+// `<summaries>##<name>`. Asked once per call site of the program, where a
+// key was formatted and concatenated on every ask.
+@ __origin_pfx i summaries → s {
+    ? == summaries g_origin_returns { ^ `r##` } {}
+    ? == summaries g_fn_sink { ^ `k##` } {}
+    ? == summaries g_fn_escapes { ^ `e##` } {}
+    ? == summaries g_fn_unverified { ^ `u##` } {}
+    ^ ``
+}
+
 unsafe @ origin_summary i summaries s name → i {
-    : s key ( nurl_str_cat3 ( nurl_str_int summaries ) `##` name )
-    : s known ( nurl_sym_get g_origin_functions key )
+    : s pfx ( __origin_pfx summaries )
+    ? == 0 ( nurl_str_len pfx ) {
+        : s key ( nurl_str_cat3 ( nurl_str_int summaries ) `##` name )
+        : s known0 ( nurl_sym_get g_origin_functions key )
+        ? != 0 ( nurl_str_len known0 ) { ^ ( nurl_str_to_int known0 ) } {}
+        : i node0 ( __origin_summary_node summaries name )
+        ( nurl_sym_def g_origin_functions key ( nurl_str_int node0 ) )
+        ^ node0
+    } {}
+    : s known ( nurl_sym_get2 g_origin_functions pfx name )
     ? != 0 ( nurl_str_len known ) { ^ ( nurl_str_to_int known ) } {}
+    : i node ( __origin_summary_node summaries name )
+    : s key ( nurl_str_cat pfx name )
+    ( nurl_sym_def g_origin_functions key ( nurl_str_int node ) )
+    ^ node
+}
+
+// A new summary node of function `name` in table `summaries`.
+unsafe @ __origin_summary_node i summaries s name → i {
     : i node ( origin_new )
-    ( nurl_poke # s node 7 # i ( nurl_strdup name ) )
+    // (the interned name, a view valid for the compile: one per name,
+    // where each of the four summary tables' nodes held a copy of its own)
+    ( nurl_poke # s node 7 # i ( nurl_intern_n name ( nurl_str_len name ) ) )
     ( nurl_poke # s node 8 summaries )
     ( nurl_poke # s node 11 g_origin_named )
     = g_origin_named node
-    ( nurl_sym_def g_origin_functions key ( nurl_str_int node ) )
     ^ node
 }
 
@@ -97882,7 +97913,6 @@ unsafe @ origin_free → v {
             : i next ( nurl_peek # s word 0 )
             ( nurl_free # s word ) = word next
         }
-        ( nurl_free # s ( nurl_peek # s node 7 ) )
         ( nurl_free # s ( nurl_peek # s node 9 ) )
         ( nurl_free # s node )
     }
