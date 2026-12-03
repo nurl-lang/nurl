@@ -63,6 +63,15 @@ awk '/^fn\tmain\t/{m=1} m && /^drop 3$/ && !d {print; print "eval call string_le
     "$TMP/a.core" > "$TMP/b.core"
 expect_unsupported "a temporary read after an arm's drop" "$TMP/b.core" "read after its drop"
 
+# (AGORA-1129) A String a forwarder lends back (`r := fwd s`, bound on by
+# `use`), read after its source `s` is dropped: the result is a borrow of
+# `s`, so the read is of released memory. Unedited, it translates.
+"$NURLC" --emit-core tools/ncore/certify/string_lent_back_by_a_forwarder.nu > "$TMP/lf.core" || { echo "FAIL: nurlc"; exit 1; }
+rc=$(tl "$TMP/lf.core"); [ "$rc" = 0 ] && ok "a lent-back String's program translates" || bad "a lent-back String's program translates (exit $rc)"
+awk '/^fn\tmain\t/{m=1} m && /^line 18$/ && !d {print; print "drop 1"; d=1; next} {print}' "$TMP/lf.core" > "$TMP/lf2.core"
+grep -qx 'drop 1' "$TMP/lf2.core" || bad "the lent-back edit applied"
+expect_unsupported "a lent-back String read after its source's drop" "$TMP/lf2.core" "read after its drop"
+
 # A statement the translation has no rule for.
 awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "defer"; print "end"; d=1; next} {print}' \
     "$TMP/a.core" > "$TMP/c.core"

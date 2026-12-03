@@ -414,6 +414,8 @@ $ `coreir.nu`
     // (AGORA-1009) the loop elements handed over by `withElem` around the
     // statement walked (__we_ok): each an owner of the loop's body
     ( Vec i ) we
+    // (AGORA-1129) the function's bindings of a lent result (__lent_holds)
+    ( Vec i ) lh
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -1284,6 +1286,34 @@ $ `coreir.nu`
     }
 }
 
+// lent_holds: the variables holding the result of a call that lends an
+// argument whole (__lends_whole), and every one a `let … use` binds it to:
+// each is a borrow of the arguments (AGORA-1129).
+@ __lent_holds TlMod m i p → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i nl ( __nl m p )
+    : ~ b changed T
+    ~ changed {
+        = changed F
+        : ~ i l 0
+        ~ < l nl {
+            ? & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) {
+                : i j ( __pint ( __wd m p l 1 ) )
+                ? ! ( __in out j ) {
+                    : s w2 ( __wd m p l 2 )
+                    : s op ( __wd m p l 3 )
+                    : ~ b add F
+                    ? ( __eq w2 `call` ) { = add ( __lends_whole m op ) } {}
+                    ? & ( __eq w2 `use` ) ( __vref op ) { = add ( __in out ( __pint_from op 1 ) ) } {}
+                    ? add { ( vec_push [i] out j ) = changed T } {}
+                } {}
+            } {}
+            = l + l 1
+        }
+    }
+    ^ out
+}
+
 // views_of: `k` and the variables that may view it.
 @ __views_of TlMod m TlSt t i k → ( Vec i ) {
     : i p . t p
@@ -1318,12 +1348,18 @@ $ `coreir.nu`
                         : s w2 ( __wd m p l 2 )
                         ? ( __eq w2 `call` ) {
                             : s f ( __wd m p l 3 )
-                            ? | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) | ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) ( __borrowed m f ) {
+                            // (…or one whose result lends an argument whole,
+                            // __lends_whole: a borrow of it, AGORA-1129)
+                            ? | | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) ( __borrowed m f ) ( __lends_whole m f ) {
                                 ( vec_push [i] out j )
                                 = changed T
                             } {}
                         } {
-                            ? & & ( __eq w2 `use` ) == ( __vkind m p j ) 2 ( __in . t views j ) {
+                            // (a raw view temporary, or a binding of a lent
+                            // result, __lent_holds - when what is dropped is
+                            // not one itself, whose drop releases nothing)
+                            : b lent & ( __in . t lh j ) ! ( __in . t lh k )
+                            ? & ( __eq w2 `use` ) | & == ( __vkind m p j ) 2 ( __in . t views j ) lent {
                                 ( vec_push [i] out j )
                                 = changed T
                             } {}
@@ -4509,6 +4545,7 @@ $ `coreir.nu`
     = . t cps ( vec_new [String] )
     = . t elems ( vec_new [i] )
     = . t views ( vec_new [i] )
+    = . t lh ( __lent_holds m p )
     = . t lends ( vec_new [String] )
     = . t depth 0
     : ( Vec i ) ids ( __ids_sorted m p )
@@ -5888,7 +5925,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     : ~ TlSt t @ TlSt { ( vec_new [String] ) nfn ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
     : ~ String out ( string_from ? threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
     // Every function is translated, also after one that is not (AGORA-1015):
