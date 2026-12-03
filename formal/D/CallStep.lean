@@ -29,8 +29,9 @@ verdict makes safe (`panicPt_of_pre`), and the result's `new`
 At the call's end `x` owns a value exactly when the callee's result is
 owned: `RelK` tracks `x` through the call (`XInv`, D/CallRes.lean;
 AGORA-1124's `call_res_owns`). The one premise the step takes from the run
-around it is that no orphan waits where a source statement steps (A2's
-`Settle` reaps them; `hno`).
+around it is that no orphan waits where a source statement steps (`hno`).
+A run without the sweep (`stepsK0_low`) meets it from a start with no
+orphan, since no step marks a block dead (`A2.Step.noOrphan`).
 -/
 
 namespace D.Tie
@@ -490,16 +491,17 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} :
 
 /-- **A whole run of a body with calls** (`Steps0`) runs one whole way
     through its lowering between related frames. `I` is what A2's side keeps
-    over each step (the typing, the stores' codes, no orphan at a source
-    step); the run's frames stay safe by the
+    over each step (the typing, the stores' codes). No orphan waits at any
+    store of the run if none waits at its start: without the sweep, no step
+    marks a block dead (`A2.Step.noOrphan`). The run's frames stay safe by the
     checker's verdict, carried along each step's operations
     (`runJCPre_after`). A call that unwinds cannot end the run (`Dead`). -/
 theorem stepsK0_low {P : Prog} (hP : ProgOK P) {S R : List Var} (I : Mem → SK → Prop)
-    (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ s.Settled m ∧ MemCodes P m ∧
-      TypedAt P m s.stmt ∧ CatchOK m s.stmt)
+    (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
+      CatchOK m s.stmt)
     (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
     (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m' s2) :
-    ∀ {m m' : Mem} {t : Stmt}, Steps0 P m t (.ok m' .skip) →
+    ∀ {m m' : Mem} {t : Stmt}, Steps0 P m t (.ok m' .skip) → ¬ Orphan m →
       ∀ (s : SK), s.stmt = t → I m s → s.WF → s.Calls P R → (∀ x ∈ s.vars, x ∈ S) →
       ∀ {st : D.JState} {ownMap : Nat → List Nat},
       (∀ p, LowK P s p → D.runJCPre p st = true) → RelK S R s m st ownMap →
@@ -508,14 +510,15 @@ theorem stepsK0_low {P : Prog} (hP : ProgOK P) {S R : List Var} (I : Mem → SK 
   generalize hR : (Res.ok m' Stmt.skip) = R0 at h
   induction h with
   | refl =>
-    intro s hs _ _ _ _ st ownMap _ hr
+    intro _ s hs _ _ _ _ st ownMap _ hr
     cases hR
     obtain rfl := SK.stmt_skip hs
     exact ⟨[], st, ownMap, .skip, rfl, hr⟩
   | @step m1 m2 t1 t2 _ hst hrest ih =>
-    intro s hs hIs hwf hcl hS st ownMap hsafe hr
+    intro hno0 s hs hIs hwf hcl hS st ownMap hsafe hr
     subst hs
-    obtain ⟨hlt, hno, hcd, ht, hck⟩ := hI _ _ hIs
+    obtain ⟨hlt, hcd, ht, hck⟩ := hI _ _ hIs
+    have hno : s.Settled m1 := fun _ _ _ => hno0
     obtain ⟨hnv, hh⟩ := hstep _ _ _ _ hIs hst
     rcases stepK_low hP s hst hwf hcl hS hlt hno hcd ht hck hnv hh hsafe hr with
       hd | ⟨s2, rfl, hwf2, hcl2, hS2, ops, st1, ow1, hlow, hrun, hr1⟩
@@ -524,7 +527,7 @@ theorem stepsK0_low {P : Prog} (hP : ProgOK P) {S R : List Var} (I : Mem → SK 
     have hsafe2 : ∀ p, LowK P s2 p → D.runJCPre p st1 = true := fun p hp =>
       runJCPre_after (hsafe _ (hlow _ hp)) hrun
     obtain ⟨p2, st', ow', hp2, hrun2, hr'⟩ :=
-      ih hR s2 rfl (hpres _ _ _ _ hIs hst) hwf2 hcl2 hS2 hsafe2 hr1
+      ih hR (Step.noOrphan hst hno0) s2 rfl (hpres _ _ _ _ hIs hst) hwf2 hcl2 hS2 hsafe2 hr1
     refine ⟨ops ++ p2, st', ow', hlow _ hp2, ?_, hr'⟩
     rw [runJOps_append, hrun]
     exact hrun2
