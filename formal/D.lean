@@ -160,5 +160,6 @@ public import D.Embed
   checked by evaluation: `D.Tie.wk` searches a walk within a bound (`D.Tie.wk_sound`), and
   `D.Tie.embB` checks the positions nurl-cert will emit for a body (`D.Tie.EA`) against the
   graph (`D.Tie.embB_sound`). An owned result the extractor makes on a register and copies into its
-  binding leaves the frame as its `new` on the binding does (`D.Tie.resOpsO_run`). Still to
-  come: nurl-cert emitting the positions, and that the run's own bits are `own`'s. -/
+  binding leaves the frame as its `new` on the binding does (`D.Tie.resOpsO_run`). A2's invariant fixes a
+  slot's own bit by its binding's mode (`D.Tie.ownBit_iff_mode`). Still to come: nurl-cert
+  emitting the positions, and that the run's own bits are `own`'s. -/

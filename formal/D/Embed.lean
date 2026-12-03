@@ -30,8 +30,10 @@ a walk from `P` to `Q`.
 
 `embB` checks the positions nurl-cert emits (`EA`) by evaluation, searching
 each walk within a bound (`wk`); what it accepts is an embedding
-(`embB_sound`). Still to come: nurl-cert emitting the positions, and that
-the run's own bits are `own`'s.
+(`embB_sound`). A2's invariant fixes the own bit by the typing (`ownBit_iff_mode`):
+a slot is an owning one exactly when its binding's mode owns its slot. Still
+to come: nurl-cert emitting the positions, and that a binding keeps its mode
+through its scope, so the run's own bits are `own`'s.
 
 A call's owned result may come through a register `v` (`rv x = some v`):
 the extractor makes its block there and copies it into the binding
@@ -430,5 +432,24 @@ theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → O
 example : embB [] [⟨[.new 0, .jpush 0 0, .jforget 0, .drop 0, .off 0], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip) (.bind (0, 2) (.scope (0, 2) .skip)) (0, 0) (0, 5) =
     true := by decide
+
+/-! ## The own bit is the binding's mode -/
+
+/-- **A2's invariant fixes the own bit by the typing**: a slot whose
+    binding's entry is `E` is an owning slot exactly when `E`'s mode owns its
+    slot. So the drop-flag map `own` is the mode's `ownSlot`, read off the
+    typing; what is left is that a binding keeps its mode through its scope. -/
+theorem ownBit_iff_mode {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry}
+    (hx : Γ x = some E) : OwnBit m x ↔ E.mode.ownSlot = true := by
+  obtain ⟨sl, hsl, -, hok, -⟩ := hi.slot x E hx
+  obtain ⟨o, v⟩ := sl
+  have ho : o = E.mode.ownSlot := hok
+  constructor
+  · rintro ⟨w, hw⟩
+    rw [hsl] at hw
+    simp only [Option.some.injEq, A2.Slot.mk.injEq] at hw
+    rw [← ho, hw.1]
+  · intro he
+    exact ⟨v, by rw [hsl, ho, he]⟩
 
 end D.Tie
