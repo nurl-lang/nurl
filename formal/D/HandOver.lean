@@ -1,6 +1,6 @@
 module
 
-public import D.CallStep
+public import D.CallWhole
 
 @[expose] public section
 
@@ -218,5 +218,84 @@ theorem sinkOpsR_split :
       (fun r' hr' ha => hdis r' (List.mem_cons_of_mem _ hr') (List.mem_cons_of_mem _ ha)) h
   | [], _, _, _, _, _, _, h | _ :: _, [], _, _, _, _, _, h | _ :: _, _ :: _, [], _, _, _, _, h => by
     simpa [sinkOpsR, loadsR, sinksR] using h
+
+/-- The extractor's shape for an owned call result put into a binding: a
+    block made on the register `v`, copied into `x`, the register's flag
+    then off. -/
+def resOpsV (resOwn : Bool) (x v : Var) : List D.JOp :=
+  if resOwn then [.new v, .copy x v, .off v] else []
+
+/-- **An owned result through a register** leaves the frame as the result's
+    `new` on its binding does, up to the register, which `FrameRelR` wipes. -/
+theorem resOpsV_run {S R : List Var} {m : Mem} {st st1 : D.JState} {ownMap : Nat → List Nat}
+    {resOwn : Bool} {x v : Var} (hv : v ∈ R)
+    (h1 : runJOps (resOps resOwn x) st = some st1) (hr1 : FrameRelR S R m st1 ownMap)
+    (hxv : x ≠ v) :
+    ∃ st2, runJOps (resOpsV resOwn x v) st = some st2 ∧ st2.jr = st1.jr ∧
+      st2.lentB = st1.lentB ∧ FrameRelR S R m st2 ownMap := by
+  cases hro : resOwn
+  · simp only [resOps, resOpsV, hro, Bool.false_eq_true, ite_false, runJOps,
+      Option.some.injEq] at h1 ⊢
+    subst h1; exact ⟨st, rfl, rfl, rfl, hr1⟩
+  · simp only [resOps, resOpsV, hro, ite_true, runJOps, D.stepJC, Option.bind_some,
+      Option.some.injEq] at h1 ⊢
+    subst h1
+    obtain ⟨⟨val, flg, next⟩, live, lentB, jr⟩ := st
+    have hfv : flg v = false := by
+      have := hr1.regFlg v hv
+      simpa [D.upd, Ne.symm hxv] using this
+    refine ⟨_, rfl, rfl, rfl, ?_⟩
+    have hfl : D.upd (D.upd (D.upd flg v true) x (D.upd flg v true v)) v false =
+        D.upd flg x true := by
+      funext t; simp only [D.upd]
+      by_cases htv : t = v <;> by_cases htx : t = x <;> simp_all
+    have hsc : scrub R ⟨D.upd (D.upd val v (some next)) x (D.upd val v (some next) v),
+        D.upd (D.upd (D.upd flg v true) x (D.upd flg v true v)) v false, next + 1⟩ =
+        scrub R ⟨D.upd val x (some next), D.upd flg x true, next + 1⟩ := by
+      simp only [scrub, hfl, D.Fr.mk.injEq, and_true]
+      funext t
+      by_cases htR : t ∈ R
+      · simp [htR]
+      · have htv : t ≠ v := fun e => htR (e ▸ hv)
+        simp only [htR, ite_false, D.upd]
+        by_cases htx : t = x <;> simp [htx, htv]
+    exact
+      { disj := hr1.disj
+        regFlg := fun r hr => by
+          simp only at hr1 ⊢; rw [hfl]; exact hr1.regFlg r hr
+        regMade := fun r hr b hb => by
+          simp only [D.upd] at hb ⊢
+          by_cases hrx : r = x
+          · subst hrx; simp at hb; omega
+          · by_cases hrv : r = v
+            · subst hrv; simp [hrx] at hb; omega
+            · have := hr1.regMade r hr b (by simpa [D.upd, hrx, hrv] using hb)
+              simpa using this
+        lentMade := hr1.lentMade
+        jrIn := hr1.jrIn
+        jrNodup := hr1.jrNodup
+        rel := by simp only at hr1 ⊢; rw [hsc]; exact hr1.rel }
+
+/-- A call's result operations: on the binding, or through the register
+    `rv x` names. -/
+def resOpsO (rv : Var → Option Var) (resOwn : Bool) (x : Var) : List D.JOp :=
+  match rv x with
+  | none => resOps resOwn x
+  | some v => resOpsV resOwn x v
+
+/-- Either shape of a call's result operations leaves the frame as `resOps`
+    does, when the register is one of `R` and not the binding. -/
+theorem resOpsO_run {S R : List Var} {m : Mem} {st st1 : D.JState} {ownMap : Nat → List Nat}
+    {rv : Var → Option Var} {resOwn : Bool} {x : Var}
+    (hv : ∀ v, rv x = some v → v ∈ R ∧ x ≠ v)
+    (h1 : runJOps (resOps resOwn x) st = some st1) (hr1 : FrameRelR S R m st1 ownMap) :
+    ∃ st2, runJOps (resOpsO rv resOwn x) st = some st2 ∧ st2.jr = st1.jr ∧
+      st2.lentB = st1.lentB ∧ FrameRelR S R m st2 ownMap := by
+  unfold resOpsO
+  cases hx : rv x with
+  | none => exact ⟨st1, h1, rfl, rfl, hr1⟩
+  | some v =>
+    obtain ⟨hvR, hxv⟩ := hv v hx
+    exact resOpsV_run hvR h1 hr1 hxv
 
 end D.Tie

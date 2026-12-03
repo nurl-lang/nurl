@@ -1,6 +1,6 @@
 module
 
-public import D.HandOver
+public import D.CallStep
 
 @[expose] public section
 
@@ -16,7 +16,7 @@ one operation, or, at a block's end, takes an edge to a successor's start.
 A walk from a block's start is a finite execution of the graph
 (`Walk.toPathPre`), the paths `D.checkCFG_prefix_sound` covers.
 
-`LowKO P own rv s p` is one way through a source body `s` in the graph's order.
+`LowK P own rv s p` is one way through a source body `s` in the graph's order.
 A `sink` argument is loaded into its register where the IR loads it and
 sunk at the call (`loadsR`, `sinksR`, D/HandOver.lean). The own bit of each
 binding is the one `own` gives it, the compiler's drop flag. An owning
@@ -95,115 +95,6 @@ theorem Walk.toPathPre {cfg : D.CFG} {i : Nat} {b : D.Block} (hb : cfg[i]? = som
     {os : List D.JOp} {q : Nat × Nat} (h : Walk cfg (i, 0) os q) : D.PathPre cfg i os := by
   simpa using h.toPathPre' hb (Nat.zero_le _)
 
-/-- The extractor's shape for an owned call result put into a binding: a
-    block made on the register `v`, copied into `x`, the register's flag
-    then off. -/
-def resOpsV (resOwn : Bool) (x v : Var) : List D.JOp :=
-  if resOwn then [.new v, .copy x v, .off v] else []
-
-/-- **An owned result through a register** leaves the frame as the result's
-    `new` on its binding does, up to the register, which `FrameRelR` wipes. -/
-theorem resOpsV_run {S R : List Var} {m : Mem} {st st1 : D.JState} {ownMap : Nat → List Nat}
-    {resOwn : Bool} {x v : Var} (hv : v ∈ R)
-    (h1 : runJOps (resOps resOwn x) st = some st1) (hr1 : FrameRelR S R m st1 ownMap)
-    (hxv : x ≠ v) :
-    ∃ st2, runJOps (resOpsV resOwn x v) st = some st2 ∧ st2.jr = st1.jr ∧
-      st2.lentB = st1.lentB ∧ FrameRelR S R m st2 ownMap := by
-  cases hro : resOwn
-  · simp only [resOps, resOpsV, hro, Bool.false_eq_true, ite_false, runJOps,
-      Option.some.injEq] at h1 ⊢
-    subst h1; exact ⟨st, rfl, rfl, rfl, hr1⟩
-  · simp only [resOps, resOpsV, hro, ite_true, runJOps, D.stepJC, Option.bind_some,
-      Option.some.injEq] at h1 ⊢
-    subst h1
-    obtain ⟨⟨val, flg, next⟩, live, lentB, jr⟩ := st
-    have hfv : flg v = false := by
-      have := hr1.regFlg v hv
-      simpa [D.upd, Ne.symm hxv] using this
-    refine ⟨_, rfl, rfl, rfl, ?_⟩
-    have hfl : D.upd (D.upd (D.upd flg v true) x (D.upd flg v true v)) v false =
-        D.upd flg x true := by
-      funext t; simp only [D.upd]
-      by_cases htv : t = v <;> by_cases htx : t = x <;> simp_all
-    have hsc : scrub R ⟨D.upd (D.upd val v (some next)) x (D.upd val v (some next) v),
-        D.upd (D.upd (D.upd flg v true) x (D.upd flg v true v)) v false, next + 1⟩ =
-        scrub R ⟨D.upd val x (some next), D.upd flg x true, next + 1⟩ := by
-      simp only [scrub, hfl, D.Fr.mk.injEq, and_true]
-      funext t
-      by_cases htR : t ∈ R
-      · simp [htR]
-      · have htv : t ≠ v := fun e => htR (e ▸ hv)
-        simp only [htR, ite_false, D.upd]
-        by_cases htx : t = x <;> simp [htx, htv]
-    exact
-      { disj := hr1.disj
-        regFlg := fun r hr => by
-          simp only at hr1 ⊢; rw [hfl]; exact hr1.regFlg r hr
-        regMade := fun r hr b hb => by
-          simp only [D.upd] at hb ⊢
-          by_cases hrx : r = x
-          · subst hrx; simp at hb; omega
-          · by_cases hrv : r = v
-            · subst hrv; simp [hrx] at hb; omega
-            · have := hr1.regMade r hr b (by simpa [D.upd, hrx, hrv] using hb)
-              simpa using this
-        lentMade := hr1.lentMade
-        jrIn := hr1.jrIn
-        jrNodup := hr1.jrNodup
-        rel := by simp only at hr1 ⊢; rw [hsc]; exact hr1.rel }
-
-/-- A call's result operations: on the binding, or through the register
-    `rv x` names. -/
-def resOpsO (rv : Var → Option Var) (resOwn : Bool) (x : Var) : List D.JOp :=
-  match rv x with
-  | none => resOps resOwn x
-  | some v => resOpsV resOwn x v
-
-/-- Either shape of a call's result operations leaves the frame as `resOps`
-    does, when the register is one of `R` and not the binding. -/
-theorem resOpsO_run {S R : List Var} {m : Mem} {st st1 : D.JState} {ownMap : Nat → List Nat}
-    {rv : Var → Option Var} {resOwn : Bool} {x : Var}
-    (hv : ∀ v, rv x = some v → v ∈ R ∧ x ≠ v)
-    (h1 : runJOps (resOps resOwn x) st = some st1) (hr1 : FrameRelR S R m st1 ownMap) :
-    ∃ st2, runJOps (resOpsO rv resOwn x) st = some st2 ∧ st2.jr = st1.jr ∧
-      st2.lentB = st1.lentB ∧ FrameRelR S R m st2 ownMap := by
-  unfold resOpsO
-  cases hx : rv x with
-  | none => exact ⟨st1, h1, rfl, rfl, hr1⟩
-  | some v =>
-    obtain ⟨hvR, hxv⟩ := hv v hx
-    exact resOpsV_run hvR h1 hr1 hxv
-
-/-- `p` is one way through the source body `s` in the graph's order, with the
-    own bit `own` gives each binding. -/
-inductive LowKO (P : Prog) (own : Var → Bool) (rv : Var → Option Var) : SK → List D.JOp → Prop
-  | skip : LowKO P own rv .skip []
-  | seq {a b : SK} {p q : List D.JOp} :
-      LowKO P own rv a p → LowKO P own rv b q → LowKO P own rv (.seq a b) (p ++ q)
-  | letNew {x : Var} {t : Ty} {s : SK} {q : List D.JOp} : own x = true →
-      LowKO P own rv (.scope x s) q → LowKO P own rv (.letNew x t s) (.new x :: .jpush x x :: q)
-  | letExpr {x : Var} {e : Expr} {s : SK} {q : List D.JOp} : own x = false →
-      LowKO P own rv (.scope x s) q → LowKO P own rv (.letExpr x e s) (.put x :: q)
-  | letVar {x y : Var} {s : SK} {q : List D.JOp} : own x = true →
-      LowKO P own rv (.scope x s) q →
-      LowKO P own rv (.letVar x y s) (.copy x y :: .off y :: .jpush x x :: q)
-  | letVarB {x y : Var} {s : SK} {q : List D.JOp} : own x = false →
-      LowKO P own rv (.scope x s) q → LowKO P own rv (.letVar x y s) (.copy x y :: .off y :: q)
-  | scope {x : Var} {s : SK} {p : List D.JOp} : own x = true →
-      LowKO P own rv s p → LowKO P own rv (.scope x s) (p ++ [.jforget x, .drop x, .off x])
-  | scopeB {x : Var} {s : SK} {p : List D.JOp} : own x = false →
-      LowKO P own rv s p → LowKO P own rv (.scope x s) (p ++ [.drop x, .off x])
-  | iteT {c : Expr} {a b : SK} {p : List D.JOp} : LowKO P own rv a p → LowKO P own rv (.ite c a b) p
-  | iteF {c : Expr} {a b : SK} {p : List D.JOp} : LowKO P own rv b p → LowKO P own rv (.ite c a b) p
-  | whileExit {c : Expr} {s : SK} : LowKO P own rv (.while c s) []
-  | whileRound {c : Expr} {s : SK} {p q : List D.JOp} :
-      LowKO P own rv s p → LowKO P own rv (.while c s) q → LowKO P own rv (.while c s) (p ++ q)
-  | letcall {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn} {q : List D.JOp} :
-      P[f]? = some fn → own x = fn.resOwn → LowKO P own rv (.scope x (.seq .skip k)) q →
-      LowKO P own rv (.letcall x f args rs k)
-        (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
-          .panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q))))
-
 /-- `Emb cfg own s P Q`: the source body `s`, its bindings' own bits read off
     `own`, sits in the graph from `P` to `Q`. -/
 inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var) : SK → Nat × Nat → Nat × Nat → Prop
@@ -244,16 +135,16 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
     order, with the bindings' own bits `own` gives, is a walk of the graph
     from where the body starts to where it ends. -/
 theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Option Var} {s : SK} {p : List D.JOp}
-    (hl : LowKO P own rv s p) : ∀ {A C : Nat × Nat}, Emb P cfg own rv s A C → Walk cfg A p C := by
+    (hl : LowK P own rv s p) : ∀ {A C : Nat × Nat}, Emb P cfg own rv s A C → Walk cfg A p C := by
   induction hl with
   | skip => intro A C he; cases he; exact .refl
   | seq _ _ iha ihb =>
     intro A C he; cases he with
     | seq h1 h2 => exact (iha h1).trans (ihb h2)
-  | letNew _ _ ih =>
+  | letNew _ ih =>
     intro A C he; cases he with
     | letNew hw h2 => exact hw.trans (ih h2)
-  | letExpr _ _ ih =>
+  | letExpr _ ih =>
     intro A C he; cases he with
     | letExpr hw h2 => exact hw.trans (ih h2)
   | letVar ho _ ih =>
@@ -283,12 +174,24 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
     | «while» w1 hs w2 =>
       have := (w1.trans (ihs hs)).trans (ihw (.while w1 hs w2))
       simpa using this
-  | letcall hf _ _ ih =>
+  | letcall hf _ ih =>
     intro A C he; cases he with
     | letcall hf' hw h2 =>
       rw [hf] at hf'; cases hf'
       have := hw.trans (ih h2)
       simpa [List.append_assoc] using this
+  | mid _ _ => intro A C he; cases he
+  | dtor _ _ => intro A C he; cases he
+
+/-- **A run's lowering is an execution of the graph**: a way through a body
+    placed in the graph from a block's start (`stepsK_low` gives the run's) is
+    a finite execution of the graph from that block, one of those
+    `D.checkCFG_prefix_sound` proves safe. -/
+theorem LowK.pathPre {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Option Var}
+    {s : SK} {p : List D.JOp} {i : Nat} {b : D.Block} {C : Nat × Nat}
+    (hl : LowK P own rv s p) (he : Emb P cfg own rv s (i, 0) C) (hb : cfg[i]? = some b) :
+    D.PathPre cfg i p :=
+  (Emb.sound hl he).toPathPre hb
 
 /-! ## The check nurl-cert's positions go through -/
 
