@@ -637,6 +637,22 @@ run that skipped them proves nothing) runs neither again. A change to
 the classifier, its controls or the workflow itself always counts as
 touching: they are read from the checkout they judge.
 
+**`certify.yml`'s Lean work, and its Lake cache** (AGORA-1131). F.model
+(`tools/ncore/fmodel.sh`) runs in a job of its own, `certify-fmodel`,
+beside the one that certifies the corpus. The scripts of both run their
+Lean checks `JOBS` at a time (default `nproc`): F.model's mutants,
+differentials and equations are one queue over the whole corpus, the
+slowest model's first. Every certify job restores `formal/.lake` from an
+earlier run (`actions/cache`, keyed by the toolchain, the lakefile and
+the hash of `formal/**/*.lean`) before `lake build`. Lake builds again
+every module whose sources changed (its trace holds their hashes, not
+their times), and `tools/formal_cache_prune.sh` takes away the build of
+a module whose source is gone, which Lake would leave for an `import` to
+find. A cache saved in a pull request or a queue group is that ref's
+alone, so `lake-cache` saves main's on each push that touches the chain
+(Linux x86-64, the two jobs of the critical path). `formal.yml` builds
+from nothing: the proof gate never reads a cache.
+
 **Squashing a branch** (Agora #652). Squash onto the branch's merge-base
 with `main`, never onto `main`'s tip:
 

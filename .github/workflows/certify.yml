@@ -17,6 +17,7 @@ on:
       - 'packages/nurl-cert/**'
       - 'tools/ncore/**'
       - 'tools/cert_summaries.py'
+      - 'tools/formal_cache_prune.sh'
       - 'examples/**'
       - 'compiler/nurlc.nu'
       # (the interpreter gate's corpus: compiler/tests/*.nu and its goldens)
@@ -84,21 +85,21 @@ jobs:
                 # (the push's `paths:` above, kept in step with them)
                 certify="$(python3 tools/ci_touches.py --base "$BASE" \
                   'formal/**' '!formal/rules/**' 'packages/nurl-cert/**' 'tools/ncore/**' \
-                  'tools/cert_summaries.py' 'examples/**' 'compiler/nurlc.nu' 'compiler/tests/**' \
+                  'tools/cert_summaries.py' 'tools/formal_cache_prune.sh' 'examples/**' 'compiler/nurlc.nu' 'compiler/tests/**' \
                   'stdlib/runtime_core.c' 'stdlib/caps.tsv' 'nurl.sh' 'nurl.bat' 'build.bat' \
                   'docs/dev/certificate.schema.json' '.github/workflows/certify.yml')"
               fi ;;
             push)
               # The queue lands exactly the commit its group's run certified
               # (same sha). Only a run that passed counts, and only one
-              # whose three certify jobs themselves passed: a run that
+              # whose four certify jobs themselves passed: a run that
               # skipped them passes too, and certified nothing.
               run="$(gh api "repos/${{ github.repository }}/actions/workflows/certify.yml/runs?event=merge_group&head_sha=${{ github.sha }}&status=success" --jq '.workflow_runs[0].id // empty' 2>/dev/null || true)"
               n=0
               if [ -n "$run" ]; then
                 n="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("certify ")) and .name != "certify gate" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
               fi
-              if [ "${n:-0}" -ge 3 ]; then
+              if [ "${n:-0}" -ge 4 ]; then
                 echo "::notice::the merge queue certified ${{ github.sha }} (certify.yml merge_group run); this push certifies nothing again"
                 certify=false
               else certify=true; fi ;;
@@ -150,9 +151,27 @@ jobs:
             chmod +x "$HOME/leanbin/$t"
           done
           echo "$HOME/leanbin" >> "$GITHUB_PATH"
-      - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename and what they import)
+      # formal/.lake from an earlier run (AGORA-1131): Lake builds again every module
+      # whose sources or toolchain changed (its trace holds their hashes),
+      # and formal_cache_prune.sh takes away the build of a module whose
+      # source is gone. A pull request reads main's (lake-cache saves Linux x86-64's)
+      # and saves its own; formal.yml still builds from nothing. The jobs
+      # that share a key build the same modules, so whichever saves it
+      # saves the same build.
+      - name: Restore formal/'s Lake build
+        uses: actions/cache@v4
+        with:
+          path: formal/.lake
+          key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
+          restore-keys: |
+            formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
+      - name: Drop the build of a module with no source
+        shell: bash
+        run: tools/formal_cache_prune.sh
+      - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename, F and what they import)
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename
+        # (F as certify-fmodel and lake-cache build it: the same build under the same cache key)
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename F
       - name: Build the toolchain
         run: ./build.sh --no-tests
       - name: Build nurl-cert
@@ -182,17 +201,6 @@ jobs:
           INTERP_CORPUS: tests
         shell: bash
         run: tools/ncore/interp.sh | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: F.model over the certify corpus, with its mutation selftest and each model run against its binary (AGORA-1022)
-        env:
-          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
-          FMODEL_TIMEOUT: "120"
-          # (an equation for every argument is reported, not gated: CI bounds
-          # each as it bounds a program's check)
-          FMODEL_EQ_TIMEOUT: "120"
-        shell: bash
-        run: |
-          (cd formal && lake build F)
-          tools/ncore/fmodel.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Library-boundary summary table (AGORA-1014)
         run: python3 tools/cert_summaries.py --check --nurlc ./build/nurlc
       - name: Coverage of the certify corpus, function by function (AGORA-1015)
@@ -227,6 +235,85 @@ jobs:
           path: build/nurl-cert-self.cert
           retention-days: 30
           if-no-files-found: error
+
+  certify-fmodel:
+    # F.model (AGORA-1022, -1023) in a job of its own (AGORA-1131), beside the one above:
+    # its kernel checks are the longest part of the certificates' run.
+    name: certify F.model over the certify corpus (model, differential, mutants)
+    needs: changes
+    if: needs.changes.outputs.certify == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: nurllang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
+        # As formal.yml: the release archive checked against its digest; no
+        # elan. Bumping lean-toolchain means bumping both workflows.
+        env:
+          LEAN_VERSION: "4.35.0"
+          LEAN_SHA256: "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
+        run: |
+          want="leanprover/lean4:v${LEAN_VERSION}"
+          have="$(tr -d '[:space:]' < formal/lean-toolchain)"
+          if [ "$have" != "$want" ]; then
+            echo "formal/lean-toolchain says $have; this step pins $want: update LEAN_VERSION and LEAN_SHA256" >&2
+            exit 1
+          fi
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/lean.tar.zst \
+            "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/lean-${LEAN_VERSION}-linux.tar.zst"
+          echo "${LEAN_SHA256}  /tmp/lean.tar.zst" | sha256sum -c -
+          mkdir -p "$HOME/lean"
+          tar --zstd -xf /tmp/lean.tar.zst -C "$HOME/lean"
+          # Only lake and lean go on PATH: the archive's bin/ also has its
+          # own clang, which must not stand in for the toolchain's when
+          # build.sh compiles the runtime.
+          mkdir -p "$HOME/leanbin"
+          for t in lake lean; do
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$HOME/lean/lean-${LEAN_VERSION}-linux/bin/$t" > "$HOME/leanbin/$t"
+            chmod +x "$HOME/leanbin/$t"
+          done
+          echo "$HOME/leanbin" >> "$GITHUB_PATH"
+      # formal/.lake from an earlier run (AGORA-1131): Lake builds again every module
+      # whose sources or toolchain changed (its trace holds their hashes),
+      # and formal_cache_prune.sh takes away the build of a module whose
+      # source is gone. A pull request reads main's (lake-cache saves Linux x86-64's)
+      # and saves its own; formal.yml still builds from nothing. The jobs
+      # that share a key build the same modules, so whichever saves it
+      # saves the same build.
+      - name: Restore formal/'s Lake build
+        uses: actions/cache@v4
+        with:
+          path: formal/.lake
+          key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
+          restore-keys: |
+            formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
+      - name: Drop the build of a module with no source
+        shell: bash
+        run: tools/formal_cache_prune.sh
+      - name: Build F (and the checker's modules, as the job above builds them under the same cache key)
+        working-directory: formal
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename F
+      - name: Build the toolchain
+        run: ./build.sh --no-tests
+      - name: Build nurl-cert
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+        run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
+      - name: F.model over the certify corpus, with its mutation selftest and each model run against its binary (AGORA-1022)
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          FMODEL_TIMEOUT: "120"
+          # (an equation for every argument is reported, not gated: CI bounds
+          # each as it bounds a program's check)
+          FMODEL_EQ_TIMEOUT: "120"
+        shell: bash
+        run: |
+          tools/ncore/fmodel.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
   certify-arm64:
     # The object binding on a host where nurl.sh compiles with a target
@@ -275,6 +362,23 @@ jobs:
             chmod +x "$HOME/leanbin/$t"
           done
           echo "$HOME/leanbin" >> "$GITHUB_PATH"
+      # formal/.lake from an earlier run (AGORA-1131): Lake builds again every module
+      # whose sources or toolchain changed (its trace holds their hashes),
+      # and formal_cache_prune.sh takes away the build of a module whose
+      # source is gone. A pull request reads main's (lake-cache saves Linux x86-64's)
+      # and saves its own; formal.yml still builds from nothing. The jobs
+      # that share a key build the same modules, so whichever saves it
+      # saves the same build.
+      - name: Restore formal/'s Lake build
+        uses: actions/cache@v4
+        with:
+          path: formal/.lake
+          key: formal-lake-linux-arm64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
+          restore-keys: |
+            formal-lake-linux-arm64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
+      - name: Drop the build of a module with no source
+        shell: bash
+        run: tools/formal_cache_prune.sh
       - name: Build the checker's modules
         working-directory: formal
         run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename
@@ -354,6 +458,23 @@ jobs:
           echo "${LEAN_SHA256}  $RUNNER_TEMP/lean.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/lean.zip" -d "$RUNNER_TEMP/lean"
           echo "$(cygpath -w "$RUNNER_TEMP/lean/lean-${LEAN_VERSION}-windows/bin")" >> "$GITHUB_PATH"
+      # formal/.lake from an earlier run (AGORA-1131): Lake builds again every module
+      # whose sources or toolchain changed (its trace holds their hashes),
+      # and formal_cache_prune.sh takes away the build of a module whose
+      # source is gone. A pull request reads main's (lake-cache saves Linux x86-64's)
+      # and saves its own; formal.yml still builds from nothing. The jobs
+      # that share a key build the same modules, so whichever saves it
+      # saves the same build.
+      - name: Restore formal/'s Lake build
+        uses: actions/cache@v4
+        with:
+          path: formal/.lake
+          key: formal-lake-windows-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
+          restore-keys: |
+            formal-lake-windows-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
+      - name: Drop the build of a module with no source
+        shell: bash
+        run: tools/formal_cache_prune.sh
       - name: Build the checker's modules
         working-directory: formal
         shell: bash
@@ -377,12 +498,76 @@ jobs:
           done
           exit $fail
 
+  # On a push to main, formal/'s Lake build is saved for the pull requests
+  # (a cache saved in a pull request or in the merge queue is that ref's
+  # alone; a push the queue already certified runs none of the jobs above).
+  # Linux x86-64 only: the two jobs of the critical path.
+  lake-cache:
+    name: save formal/'s Lake build for pull requests
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: nurllang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
+        # As formal.yml: the release archive checked against its digest; no
+        # elan. Bumping lean-toolchain means bumping both workflows.
+        env:
+          LEAN_VERSION: "4.35.0"
+          LEAN_SHA256: "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
+        run: |
+          want="leanprover/lean4:v${LEAN_VERSION}"
+          have="$(tr -d '[:space:]' < formal/lean-toolchain)"
+          if [ "$have" != "$want" ]; then
+            echo "formal/lean-toolchain says $have; this step pins $want: update LEAN_VERSION and LEAN_SHA256" >&2
+            exit 1
+          fi
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/lean.tar.zst \
+            "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/lean-${LEAN_VERSION}-linux.tar.zst"
+          echo "${LEAN_SHA256}  /tmp/lean.tar.zst" | sha256sum -c -
+          mkdir -p "$HOME/lean"
+          tar --zstd -xf /tmp/lean.tar.zst -C "$HOME/lean"
+          # Only lake and lean go on PATH: the archive's bin/ also has its
+          # own clang, which must not stand in for the toolchain's when
+          # build.sh compiles the runtime.
+          mkdir -p "$HOME/leanbin"
+          for t in lake lean; do
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$HOME/lean/lean-${LEAN_VERSION}-linux/bin/$t" > "$HOME/leanbin/$t"
+            chmod +x "$HOME/leanbin/$t"
+          done
+          echo "$HOME/leanbin" >> "$GITHUB_PATH"
+      # formal/.lake from an earlier run (AGORA-1131): Lake builds again every module
+      # whose sources or toolchain changed (its trace holds their hashes),
+      # and formal_cache_prune.sh takes away the build of a module whose
+      # source is gone. A pull request reads main's (lake-cache saves Linux x86-64's)
+      # and saves its own; formal.yml still builds from nothing. The jobs
+      # that share a key build the same modules, so whichever saves it
+      # saves the same build.
+      - name: Restore formal/'s Lake build
+        uses: actions/cache@v4
+        with:
+          path: formal/.lake
+          key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
+          restore-keys: |
+            formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
+      - name: Drop the build of a module with no source
+        shell: bash
+        run: tools/formal_cache_prune.sh
+      - name: Build the checker's modules and F
+        working-directory: formal
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename F
+
   # The one check of this workflow that main can require (AGORA-1070). It
-  # runs whatever became of the jobs above and passes only when all three
-  # passed, or when `changes` said the change does not touch them.
+  # runs whatever became of the jobs above and passes only when all four
+  # certify jobs passed, or when `changes` said the change does not touch them.
   gate:
     name: certify gate
-    needs: [changes, certify, certify-arm64, certify-windows]
+    needs: [changes, certify, certify-fmodel, certify-arm64, certify-windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -392,15 +577,16 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           APPLIES: ${{ needs.changes.outputs.certify }}
           LINUX: ${{ needs.certify.result }}
+          FMODEL: ${{ needs.certify-fmodel.result }}
           ARM64: ${{ needs.certify-arm64.result }}
           WINDOWS: ${{ needs.certify-windows.result }}
         run: |
-          echo "changes: $CHANGES, the certificates apply: $APPLIES, linux: $LINUX, arm64: $ARM64, windows: $WINDOWS"
+          echo "changes: $CHANGES, the certificates apply: $APPLIES, linux: $LINUX, F.model: $FMODEL, arm64: $ARM64, windows: $WINDOWS"
           if [ "$CHANGES" != success ]; then
             echo "::error::the job that decides whether the certificates run did not succeed ($CHANGES)"; exit 1
           fi
-          case "$APPLIES/$LINUX/$ARM64/$WINDOWS" in
-            true/success/success/success) echo "the certificates passed" ;;
-            false/skipped/skipped/skipped) echo "the change does not touch the certificates" ;;
-            *) echo "::error::the certificates did not pass (apply: $APPLIES; linux $LINUX, arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;
+          case "$APPLIES/$LINUX/$FMODEL/$ARM64/$WINDOWS" in
+            true/success/success/success/success) echo "the certificates passed" ;;
+            false/skipped/skipped/skipped/skipped) echo "the change does not touch the certificates" ;;
+            *) echo "::error::the certificates did not pass (apply: $APPLIES; linux $LINUX, F.model $FMODEL, arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;
           esac
