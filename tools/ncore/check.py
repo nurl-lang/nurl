@@ -484,6 +484,7 @@ class FnCheck:
         # reads it after the unwind, as after a normal exit (nurlc's
         # g_s_unw_stores): it goes into the summary's `stores`
         self.s_unw_stores = set()
+        self.s_unw_sclos = set()  # ...and the closure bodies it holds there (CodeRabbit on github#2569)
         self.s_consumes = set()
         self.s_twice = set()     # parameters a returned literal names more than once
         self.call_twice = {}     # a call's result: the parameters of this function its callee names twice
@@ -711,6 +712,19 @@ class FnCheck:
         if e is None:
             return False
         return e[0] in VIEW_TYPES or (not self.T.is_scalar(e) and not self.T.owning(e))
+
+    def holds_views_deep(self, ty):
+        """Does a value of type `ty` hold a view at any depth of Vecs inside
+        Vecs (A2's `Ty.holdsView`; holds_views looks one level down)?
+        nurlc's et_holds_views_deep."""
+        for _ in range(16):
+            if self.holds_views(ty):
+                return True
+            e = self.T.elem(ty)
+            if e is None or e[0] not in ("vec", "String"):
+                return False
+            ty = e
+        return True
 
     # -- loans ----------------------------------------------------------------
     def loan(self, st, site, place, kind, xdt=frozenset(), exact=True, ix=None):
@@ -2018,7 +2032,41 @@ class FnCheck:
         name = rv[1]
         if not getattr(st, "bottom", False) and call_may_panic(self.prog, name):
             self.unw_note(st)
+            # (...and a view the call itself ended, before it may have
+            # unwound - CodeRabbit on github#2569)
+            ops = rv[2]
+            sm = self.summary(name)
+            for vid, k in self.pidx.items():
+                if self.fn.modes[k] != "inout" and not (
+                        self.fn.modes[k] == "cap" and getattr(self.fn.vars[vid], "byref", False)):
+                    continue
+                if any(op == ("v", vid, ()) and i in sm.get("credits", ()) for i, op in enumerate(ops)):
+                    continue
+                self.unw_ended(st, vid, name, line)
         return out
+
+    def unw_ended(self, st, vid, name, line):
+        """AGORA-1121: may storage the caller holds (`vid`) hold, where the
+        call of `name` may unwind, a view of a parameter's value that ended
+        in this frame? Refused: the `recover` caller would read the old
+        buffer, as at a normal exit. Asked before the call and after it."""
+        av = st.vals.get(vid)
+        if av is None or not call_may_panic(self.prog, None if name == "the closure" else name):
+            return False
+        ended = [l for _, l in av.held if l in self.loans and l in st.dead and self.loans[l][1] != "share"
+                 and self.loans[l][0][0] >= 0 and self.fn.vars[self.loans[l][0][0]].kind == "param"]
+        if not ended:
+            return False
+        self.err(line, f"{self.vname(vid)} is the caller's and holds a view of "
+                       f"{self.pname(self.loans[ended[0]][0])}, which ended, while {name} runs, "
+                       f"which may unwind")
+        return True
+
+    def lib_callee(self, name):
+        """A function the standard library defines: no body here, or one in
+        a file of the library's (nurlc's __eng_lib_callee)."""
+        f = getattr(self.prog, "fn_file", {}).get(name)
+        return f is None or f.startswith("stdlib/") or "/stdlib/" in f
 
     def unw_note(self, st):
         """AGORA-1121: where the body may unwind, what each `inout`
@@ -2033,7 +2081,10 @@ class FnCheck:
             if av is None:
                 continue
             for hp, lid in av.held:
-                if lid in st.dead or (isinstance(lid, tuple) and len(lid) == 2 and lid[0] == "clo"):
+                if lid in st.dead:
+                    continue
+                if isinstance(lid, tuple) and len(lid) == 2 and lid[0] == "clo":
+                    self.s_unw_sclos.add((j, clo_path(hp), lid[1]))
                     continue
                 pl = self.param_loan(lid)
                 if pl and not (pl[2] in ("held", "heldin") and pl[0] == j):
@@ -2651,7 +2702,7 @@ class FnCheck:
             if k < len(ops) and ops[k][0] == "v" and not (k in copied and not path):
                 # (a parameter the callee gives a new value on some paths
                 # only may go back holding what it held: `keeps`)
-                self.eff_edit = bool(self.loan_ix) and ix_edit_callee(name)
+                self.eff_edit = bool(self.loan_ix) and ix_edit_callee(name) and self.lib_callee(name)
                 self.effect(st, (ops[k][1], ops[k][2] + tuple(path)), eff, line,
                             weak=eff == "replace" and not path and k in sm.get("keeps", ()))
                 self.eff_edit = False
@@ -3096,7 +3147,7 @@ class FnCheck:
                 # element is inside that element too)
                 kix = None
                 if (k == 0 and len(ops) == 2 and tuple(path) == ("*",) and kind == "handle"
-                        and ops[1][0] == "c" and len(ops[1]) > 2 and idx_callee(name)):
+                        and ops[1][0] == "c" and len(ops[1]) > 2 and idx_callee(name) and self.lib_callee(name)):
                     kix = ops[1][2]
                 cands = [(a[0], (a[1] + tuple(path))[:PATH_MAX]) for a in av.alias]
                 # (the alias each place is below: what its cut left out, AGORA-1122)
@@ -3104,7 +3155,7 @@ class FnCheck:
                 typed = [pl for pl in cands if not self.ill_typed(pl)]
                 for pl in (typed or cands):
                     a0 = srcal[pl]
-                    pix = self.alias_ix(av, a0) if ix_view_callee(name) else None
+                    pix = self.alias_ix(av, a0) if ix_view_callee(name) and self.lib_callee(name) else None
                     if (kix is not None and not a0[1] and self.fn.vars[a0[0]].kind == "local"
                             and not self.fn.vars[a0[0]].byref and st.vals.get(a0[0]) is not None
                             and st.vals[a0[0]].own == "O"):
@@ -3112,7 +3163,7 @@ class FnCheck:
                         # of Strings or Vecs that hold no views: what
                         # `RhsT.atIdx` types)
                         ety = self.ty_of_place(pl)
-                        if ety is not None and ety[0] in ("String", "vec") and not self.holds_views(ety):
+                        if ety is not None and ety[0] in ("String", "vec") and not self.holds_views_deep(ety):
                             pix = (0, kix)
                     # (a place the path cannot reach - a variant's payload
                     # asked of a Vec - is none the lend is of, where one
@@ -3928,14 +3979,8 @@ class FnCheck:
             # frame: unwound there, the caller's storage points at the old
             # buffer, as at a normal exit, and no store the summary records
             # says so - AGORA-1121; CodeRabbit on github#2569)
-            if av is not None and not credited and call_may_panic(self.prog, None if name == "the closure" else name):
-                ended = [l for _, l in av.held if l in self.loans and l in st.dead and self.loans[l][1] != "share"
-                         and self.loans[l][0][0] >= 0 and self.fn.vars[self.loans[l][0][0]].kind == "param"]
-                if ended:
-                    self.err(line, f"{self.vname(vid)} is the caller's and holds a view of "
-                                   f"{self.pname(self.loans[ended[0]][0])}, which ended, while {name} runs, "
-                                   f"which may unwind")
-                    continue
+            if not credited and self.unw_ended(st, vid, name, line):
+                continue
             if av is None or not any(
                     l in self.loans and l not in st.dead and self.loans[l][1] not in ("share", "held", "heldin", "stale")
                     and self.fn.vars[self.loans[l][0][0]].kind != "param" for _, l in av.held):
@@ -6393,6 +6438,7 @@ class FnCheck:
                     if pl and not (pl[2] in ("held", "heldin") and pl[0] == j):
                         stores.add((j, hp[:3]) + pl)
         stores |= self.s_unw_stores
+        sclos |= self.s_unw_sclos
         consumes = set(self.s_consumes) | {k for k, m in enumerate(self.fn.modes) if m == "sink"}
         # (…and every parameter codegen takes over at the call: the inferred
         # `sink`s it compiled this function with - the walk's `sink=` answer,

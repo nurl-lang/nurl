@@ -605,6 +605,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_fc_priv_src -1  // …per variable: the temporary it was handed whole, -1 none
 : ~ i g_clo_priv -1  // per function: for a closure body, its captures that are such handles wherever it is made (a mask) + 1, 0 not made yet
 : ~ i g_s_effects 0  // the summary being made: what the body does to its parameters (a set of parameter * 2^36 + path * 16 + effect)
+: ~ i g_s_unw_sclos 0  // …and the closure bodies it holds there (SM_SCLOS; CodeRabbit on github#2569)
 : ~ i g_s_unw_stores 0  // …what an `inout` parameter or a capture by pointer holds where the body may unwind: a `recover` caller reads it after the unwind, as it reads a normal exit's (SM_STORES; AGORA-1121)
 : ~ i g_unw_memo -1  // per parameter, 2 words: the value and the ended loans eng_unw_note last read it with (the same twice: nothing new to note)
 : ~ i g_unw_rt -1  // a function with no body → whether it may start a panic + 1 (__eng_unw)
@@ -12120,6 +12121,17 @@ inline @ core_pop → i {
     ^ | ( seq cn `slice_from_vec` ) != 0 ( nurl_str_starts cn `slice_from_vec__` )
 }
 
+// Is `name` (interned) a function the standard library defines - one with
+// no body here (a runtime entry, a primitive) or one whose file is the
+// library's? Only those are the calls the three lists above name: a
+// program's own function may be named `vec_push__mine` (AGORA-1120;
+// CodeRabbit on github#2569).
+@ __eng_lib_callee i name → b {
+    : i f ( ef_find name )
+    ? < f 0 { ^ T } {}
+    ^ ( bck_trusted_file ( eng_str ( ef_at f EF_FILE ) ) )
+}
+
 // …and those that change what they are handed as A2's `Edit` does through
 // a borrow (`StmtT.editB`): a push, a set, a truncation.
 @ __eng_ix_edit_callee s cn → b {
@@ -13819,6 +13831,22 @@ unsafe @ eng_keep_fn → v {
     : i e ( et_elem t )
     ? == e ET_NONE { ^ F } {}
     ^ | ( et_is_view e ) & ! ( et_scalar e ) ! ( et_owning e )
+}
+
+// Does a value of type `t` hold a view at any depth of Vecs inside Vecs
+// (A2's `Ty.holdsView`; et_holds_views looks one level down)? AGORA-1120,
+// CodeRabbit on github#2569.
+@ et_holds_views_deep i t → b {
+    : ~ i u t
+    : ~ i k 0
+    ~ < k 16 {
+        ? ( et_holds_views u ) { ^ T } {}
+        : i e ( et_elem u )
+        ? | == e ET_NONE ! | == ( et_kind e ) EK_VEC == ( et_kind e ) EK_STRING { ^ F } {}
+        = u e
+        = k + k 1
+    }
+    ^ T
 }
 
 // ── Ownership engine: paths and places ───────────────────────────────
@@ -19776,7 +19804,16 @@ unsafe @ eng_byte s w i k → i {
     : i out ( eng_apply_call_do st name sm ops site line dest )
     // (…and what the callee may have stored into them before it unwound:
     // its summary's stores, applied - AGORA-1121)
-    ? & ! ( st_bottom st ) ( unw_any_holder ) { ( eng_unw_note_at st name ) } {}
+    ? & ! ( st_bottom st ) ( unw_any_holder ) {
+        ( eng_unw_note_at st name )
+        // (…and a view the call itself ended, before it may have unwound)
+        : ~ i hp 0
+        ~ < hp ( fp_n ) {
+            : i hv ( fp_vid hp )
+            ? | == ( fp_mode hp ) PM_INOUT & == ( fp_mode hp ) PM_CAP ( fv_byref hv ) { ( eng_unw_ended st hv name sm ops n line ) } {}
+            = hp + hp 1
+        }
+    } {}
     = k 0
     ~ < k ( wv_len takes ) {
         : i vid ( wv_at takes k )
@@ -19876,31 +19913,7 @@ unsafe @ eng_byte s w i k → i {
                 // and no store the summary records says so - its stores
                 // are made against the caller's value after the call
                 // (AGORA-1121; CodeRabbit on github#2569)
-                ? & ! tookf != av 0 {
-                    : i dead ( st_dead st )
-                    : i held ( av_held av )
-                    : ~ i el -1
-                    : ~ i k 0
-                    ~ & < el 0 < k ( sq_len held ) {
-                        : i l ( he_loan ( sq_at held k ) )
-                        : i ek ( el_kind l )
-                        ? & & & & ( el_is_loan l ) != ek LK_SHARE >= ( pl_var ( el_place l ) ) 0 == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM ( sq_has dead l ) { = el l } {}
-                        = k + k 1
-                    }
-                    ? >= el 0 {
-                        ? ( unw_mayp name ) {
-                            : ~ b credited F
-                            : ~ i c 0
-                            ~ & >= sm 0 < c n {
-                                ? & == ( wv_at ops c ) ( pl_make vid 0 ) ( sm_has sm SM_CREDITS c ) { = credited T } {}
-                                = c + c 1
-                            }
-                            ? ! credited {
-                                ( eng_err_named line EG_UNWIND ( nurl_str_cat4 ( eng_vname vid ) ` is the caller's and holds a view of ` ( eng_pname ( el_place el ) ) ( nurl_str_cat4 `, which ended at line ` ( nurl_str_int ( el_end_line el ) ) `, while ` ( nurl_str_cat ( unw_fname name ) ` runs, which may unwind` ) ) ) ( eng_vname vid ) ( unw_fname name ) )
-                            } {}
-                        } {}
-                    } {}
-                } {}
+                ? & ! tookf != av 0 { ( eng_unw_ended st vid name sm ops n line ) } {}
                 // …nor have a part taken out of it that is not given a
                 // value again yet: unwound there, it goes back to the
                 // `recover` caller without that part (agora #280)
@@ -19936,6 +19949,36 @@ unsafe @ eng_byte s w i k → i {
         ^ ( sq_add stores ( tp5 j ( ep_take ( he_path he ) 3 ) ( tp_at pl 3 0 ) ( tp_at pl 3 1 ) pk ) )
     } {}
     ^ stores
+}
+
+// AGORA-1121: storage the caller holds (`vid`, an `inout` parameter or a
+// capture by pointer) may not hold, where a call of `name` may unwind, a
+// view of a parameter's value that ended in this frame: unwound there, the
+// `recover` caller would read the old buffer, as at a normal exit
+// (params_hold_locals), and no store the summary records says so. Asked
+// before the call and after it - the call itself may end the view, then
+// unwind (CodeRabbit on github#2569, twice).
+@ eng_unw_ended i st i vid i name i sm i ops i n i line → v {
+    : i av ( st_av st vid )
+    ? == av 0 { ^ } {}
+    : i dead ( st_dead st )
+    : i held ( av_held av )
+    : ~ i el -1
+    : ~ i k 0
+    ~ & < el 0 < k ( sq_len held ) {
+        : i l ( he_loan ( sq_at held k ) )
+        : i ek ( el_kind l )
+        ? & & & & ( el_is_loan l ) != ek LK_SHARE >= ( pl_var ( el_place l ) ) 0 == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM ( sq_has dead l ) { = el l } {}
+        = k + k 1
+    }
+    ? < el 0 { ^ } {}
+    ? ! ( unw_mayp name ) { ^ } {}
+    : ~ i c 0
+    ~ & >= sm 0 < c n {
+        ? & == ( wv_at ops c ) ( pl_make vid 0 ) ( sm_has sm SM_CREDITS c ) { ^ } {}
+        = c + c 1
+    }
+    ( eng_err_named line EG_UNWIND ( nurl_str_cat4 ( eng_vname vid ) ` is the caller's and holds a view of ` ( eng_pname ( el_place el ) ) ( nurl_str_cat4 `, which ended at line ` ( nurl_str_int ( el_end_line el ) ) `, while ` ( nurl_str_cat ( unw_fname name ) ` runs, which may unwind` ) ) ) ( eng_vname vid ) ( unw_fname name ) )
 }
 
 // AGORA-1121: where the body may unwind, what each `inout` parameter and
@@ -19977,7 +20020,11 @@ unsafe @ eng_byte s w i k → i {
                 ~ < k ( sq_len held ) {
                     : i he ( sq_at held k )
                     : i l ( he_loan he )
-                    ? & != ( el_kind l ) LK_CLO ! ( sq_has dead l ) { = g_s_unw_stores ( __eng_store_of g_s_unw_stores p he F ) } {}
+                    ? ! ( sq_has dead l ) {
+                        ? == ( el_kind l ) LK_CLO {
+                            = g_s_unw_sclos ( sq_add g_s_unw_sclos ( tp3 p ( clo_path ( he_path he ) ) ( el_place l ) ) )
+                        } { = g_s_unw_stores ( __eng_store_of g_s_unw_stores p he F ) }
+                    } {}
                     = k + k 1
                 }
             } {}
@@ -20929,7 +20976,7 @@ unsafe @ eng_byte s w i k → i {
             // may go back holding what it held)
             = g_fc_weak ? & & == eff EF_REPLACE == epath 0 ( sm_has sm SM_KEEPS ek ) 1 0
             = g_ek_arg ok
-            = g_eff_edit ? & != 0 g_f_ix ( __eng_ix_edit_callee ( eng_str name ) ) 1 0
+            = g_eff_edit ? & & != 0 g_f_ix ( __eng_ix_edit_callee ( eng_str name ) ) ( __eng_lib_callee name ) 1 0
             ( eng_effect st ( pl_make ( pl_var ok ) ( ep_cat ( pl_path ok ) epath ) ) eff line 0 )
             = g_eff_edit 0
             = g_fc_weak 0
@@ -21654,7 +21701,7 @@ unsafe @ eng_byte s w i k → i {
                             // wrote lends that one element: its loan says which,
                             // where the elements hold no views - A2's `RhsT.atIdx`)
                             : ~ i kix 0
-                            ? & & & & & == lk 0 == n 2 == lpath ( ep_child 0 EE_STAR ) <= ( wv_at ops 1 ) OP_K0 == lkind LK_HANDLE ( __core_idx_callee ( eng_str name ) ) {
+                            ? & & & & & == lk 0 == n 2 == lpath ( ep_child 0 EE_STAR ) <= ( wv_at ops 1 ) OP_K0 == lkind LK_HANDLE & ( __core_idx_callee ( eng_str name ) ) ( __eng_lib_callee name ) {
                                 = kix + EIX_POS - OP_K0 ( wv_at ops 1 )
                             } {}
                             = a 0
@@ -21663,13 +21710,13 @@ unsafe @ eng_byte s w i k → i {
                                 : i pl ( pl_make ( pl_var pa ) ( ep_take ( ep_cat ( pl_path pa ) lpath ) PATH_MAX ) )
                                 // (…and what is lent out of a value that lends one
                                 // element is inside that element too)
-                                : ~ i pix ? & != 0 g_f_ix ( __eng_ix_view_callee ( eng_str name ) ) ( av_alias_ix av pa ) 0
+                                : ~ i pix ? & & != 0 g_f_ix ( __eng_ix_view_callee ( eng_str name ) ) ( __eng_lib_callee name ) ( av_alias_ix av pa ) 0
                                 ? & & & & != kix 0 == ( pl_path pa ) 0 == ( fv_kind ( pl_var pa ) ) VK_LOCAL ! ( fv_byref ( pl_var pa ) ) == ( st_own st ( pl_var pa ) ) OW_O {
                                     // (…of an owned Vec a local of the function
                                     // holds, of Strings or Vecs that hold no views:
                                     // what `RhsT.atIdx` types)
                                     : i ety ( eng_ty_of pl )
-                                    ? & & != ety ET_NONE | == ( et_kind ety ) EK_STRING == ( et_kind ety ) EK_VEC ! ( et_holds_views ety ) { = pix kix } {}
+                                    ? & & != ety ET_NONE | == ( et_kind ety ) EK_STRING == ( et_kind ety ) EK_VEC ! ( et_holds_views_deep ety ) { = pix kix } {}
                                 } {}
                                 : b skip_ill & any_typed ( eng_ill_typed pl )
                                 // (a handle of a number is no handle: a lend
@@ -26446,7 +26493,7 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_moved_vid -1 = g_fc_moved_own 0
     = g_fc_line ( ef_at f EF_LINE )
     = g_s_handkeeps 0
-    = g_s_effects 0 = g_s_unw_stores 0 = g_f_unw_h -1 = g_s_consumes 0 = g_s_elems 0
+    = g_s_effects 0 = g_s_unw_stores 0 = g_s_unw_sclos 0 = g_f_unw_h -1 = g_s_consumes 0 = g_s_elems 0
     ? < g_unw_memo 0 { = g_unw_memo ( wv_new ) } {}
     ( wv_fill g_unw_memo * 2 ( fp_n ) -1 )
     = g_s_invokes 0 = g_s_detaches 0 = g_s_shares 0
@@ -27059,7 +27106,7 @@ unsafe @ eng_byte s w i k → i {
     ? ( sm_merge f SM_REGIONS g_s_regions ) { = changed T } {}
     ? ( sm_merge f SM_SELFHOLDS g_s_selfholds ) { = changed T } {}
     ? ( sm_merge f SM_RCLOS rclos ) { = changed T } {}
-    ? ( sm_merge f SM_SCLOS sclos ) { = changed T } {}
+    ? ( sm_merge f SM_SCLOS ( sq_union sclos g_s_unw_sclos ) ) { = changed T } {}
     ? ( sm_merge f SM_CALLLENDS calllends ) { = changed T } {}
     ? ( sm_merge f SM_GONE left_gone ) { = changed T } {}
     ? ( sm_merge f SM_STALE g_s_stale ) { = changed T } {}
