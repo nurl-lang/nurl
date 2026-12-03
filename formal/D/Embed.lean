@@ -28,9 +28,11 @@ along a walk, each branch's arms from the branch, each loop's body from its
 head back to it. `Emb.sound`: every way through `s` in the graph's order is
 a walk from `P` to `Q`.
 
-Still to come: emitting `Emb`'s positions from nurl-cert, with a decidable
-check of them; an owned result's `new` that the extractor puts on a virtual
-slot; and that the run's own bits are `own`'s.
+`embB` checks the positions nurl-cert emits (`EA`) by evaluation, searching
+each walk within a bound (`wk`); what it accepts is an embedding
+(`embB_sound`). Still to come: nurl-cert emitting the positions; an owned
+result's `new` that the extractor puts on a virtual slot; and that the run's
+own bits are `own`'s.
 -/
 
 namespace D.Tie
@@ -201,5 +203,148 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {s : SK} {p : Li
       rw [hf] at hf'; cases hf'
       have := hw.trans (ih h2)
       simpa [List.append_assoc] using this
+
+/-! ## The check nurl-cert's positions go through -/
+
+/-- A walk, checked: from `P` the graph runs exactly `os` and can stand at
+    `Q`, within `n` moves. At a block's end it tries each successor. -/
+def wk (cfg : D.CFG) : Nat → Nat × Nat → List D.JOp → Nat × Nat → Bool
+  | 0, p, os, q => os.isEmpty && p == q
+  | n + 1, (i, k), os, q =>
+    (os.isEmpty && (i, k) == q) ||
+    match cfg[i]? with
+    | none => false
+    | some b =>
+      if k < b.ops.length then
+        match os with
+        | [] => false
+        | o :: os' => b.ops[k]? == some o && wk cfg n (i, k + 1) os' q
+      else
+        k == b.ops.length && b.succs.any (fun j => (cfg[j]?).isSome && wk cfg n (j, 0) os q)
+
+theorem wk_sound {cfg : D.CFG} :
+    ∀ {n : Nat} {p : Nat × Nat} {os : List D.JOp} {q : Nat × Nat},
+      wk cfg n p os q = true → Walk cfg p os q
+  | 0, p, os, q, h => by
+    simp only [wk, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
+    obtain ⟨rfl, rfl⟩ := h; exact .refl
+  | n + 1, (i, k), os, q, h => by
+    simp only [wk, Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
+    rcases h with ⟨rfl, rfl⟩ | h
+    · exact .refl
+    · cases hb : cfg[i]? with
+      | none => rw [hb] at h; cases h
+      | some b =>
+        rw [hb] at h
+        simp only at h
+        split at h
+        · cases os with
+          | nil => cases h
+          | cons o os' =>
+            simp only [Bool.and_eq_true, beq_iff_eq] at h
+            exact .op hb h.1 (wk_sound h.2)
+        · simp only [Bool.and_eq_true, beq_iff_eq, List.any_eq_true] at h
+          obtain ⟨hk, j, hj, hjs, hw⟩ := h
+          obtain ⟨bj, hbj⟩ := Option.isSome_iff_exists.mp hjs
+          exact .edge hb hk hj hbj (wk_sound hw)
+
+/-- The positions nurl-cert emits for a body: after each binding's
+    operations, after each scope's body, each branch's arms, each loop's body. -/
+inductive EA where
+  | skip
+  | seq (B : Nat × Nat) (a b : EA)
+  | bind (B : Nat × Nat) (body : EA)
+  | scope (B : Nat × Nat) (body : EA)
+  | ite (A1 A2 : Nat × Nat) (a b : EA)
+  | while (B : Nat × Nat) (body : EA)
+deriving DecidableEq, Repr
+
+/-- The embedding, checked against the emitted positions, with `n` moves
+    allowed per walk. -/
+def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (n : Nat) :
+    SK → EA → Nat × Nat → Nat × Nat → Bool
+  | .skip, .skip, A, C => A == C
+  | .seq a b, .seq B ea eb, A, C => embB P cfg own n a ea A B && embB P cfg own n b eb B C
+  | .letNew x _ s, .bind B e, A, C =>
+    wk cfg n A [.new x, .jpush x x] B && embB P cfg own n (.scope x s) e B C
+  | .letExpr x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own n (.scope x s) e B C
+  | .letVar x y s, .bind B e, A, C =>
+    wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
+      embB P cfg own n (.scope x s) e B C
+  | .scope x s, .scope B e, A, C =>
+    embB P cfg own n s e A B &&
+      wk cfg n B (if own x then [.jforget x, .drop x, .off x] else [.drop x, .off x]) C
+  | .ite _ a b, .ite A1 A2 ea eb, A, C =>
+    wk cfg n A [] A1 && embB P cfg own n a ea A1 C && wk cfg n A [] A2 && embB P cfg own n b eb A2 C
+  | .while _ s, .while B e, A, C =>
+    wk cfg n A [] B && embB P cfg own n s e B A && wk cfg n A [] C
+  | .letcall x f args rs k, .bind B e, A, C =>
+    match P[f]? with
+    | some fn =>
+      wk cfg n A (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
+        .panicPt :: (resOps fn.resOwn x ++ resJ fn.resOwn x))) B &&
+        embB P cfg own n (.scope x (.seq .skip k)) e B C
+    | none => false
+  | _, _, _, _ => false
+
+/-- **The check is sound**: positions it accepts place the body in the graph. -/
+theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {n : Nat} :
+    ∀ {s : SK} {e : EA} {A C : Nat × Nat}, embB P cfg own n s e A C = true → Emb P cfg own s A C
+  | .skip, .skip, A, C, h => by
+    simp only [embB, beq_iff_eq] at h; subst h; exact .skip
+  | .seq a b, .seq B ea eb, A, C, h => by
+    simp only [embB, Bool.and_eq_true] at h
+    exact .seq (embB_sound h.1) (embB_sound h.2)
+  | .letNew x t s, .bind B e, A, C, h => by
+    simp only [embB, Bool.and_eq_true] at h
+    exact .letNew (wk_sound h.1) (embB_sound h.2)
+  | .letExpr x ex s, .bind B e, A, C, h => by
+    simp only [embB, Bool.and_eq_true] at h
+    exact .letExpr (wk_sound h.1) (embB_sound h.2)
+  | .letVar x y s, .bind B e, A, C, h => by
+    simp only [embB, Bool.and_eq_true] at h
+    exact .letVar (wk_sound h.1) (embB_sound h.2)
+  | .scope x s, .scope B e, A, C, h => by
+    simp only [embB, Bool.and_eq_true] at h
+    exact .scope (embB_sound h.1) (wk_sound h.2)
+  | .ite c a b, .ite A1 A2 ea eb, A, C, h => by
+    simp only [embB, Bool.and_eq_true] at h
+    exact .ite (wk_sound h.1.1.1) (embB_sound h.1.1.2) (wk_sound h.1.2) (embB_sound h.2)
+  | .while c s, .while B e, A, C, h => by
+    simp only [embB, Bool.and_eq_true] at h
+    exact .while (wk_sound h.1.1) (embB_sound h.1.2) (wk_sound h.2)
+  | .letcall x f args rs k, .bind B e, A, C, h => by
+    simp only [embB] at h
+    cases hf : P[f]? with
+    | none => rw [hf] at h; cases h
+    | some fn =>
+      rw [hf] at h
+      simp only [Bool.and_eq_true] at h
+      exact .letcall hf (wk_sound h.1) (embB_sound h.2)
+  | .skip, .seq .., _, _, h | .skip, .bind .., _, _, h | .skip, .scope .., _, _, h
+  | .skip, .ite .., _, _, h | .skip, .while .., _, _, h => by simp [embB] at h
+  | .seq .., .skip, _, _, h | .seq .., .bind .., _, _, h | .seq .., .scope .., _, _, h
+  | .seq .., .ite .., _, _, h | .seq .., .while .., _, _, h => by simp [embB] at h
+  | .letNew .., .skip, _, _, h | .letNew .., .seq .., _, _, h | .letNew .., .scope .., _, _, h
+  | .letNew .., .ite .., _, _, h | .letNew .., .while .., _, _, h => by simp [embB] at h
+  | .letExpr .., .skip, _, _, h | .letExpr .., .seq .., _, _, h | .letExpr .., .scope .., _, _, h
+  | .letExpr .., .ite .., _, _, h | .letExpr .., .while .., _, _, h => by simp [embB] at h
+  | .letVar .., .skip, _, _, h | .letVar .., .seq .., _, _, h | .letVar .., .scope .., _, _, h
+  | .letVar .., .ite .., _, _, h | .letVar .., .while .., _, _, h => by simp [embB] at h
+  | .scope .., .skip, _, _, h | .scope .., .seq .., _, _, h | .scope .., .bind .., _, _, h
+  | .scope .., .ite .., _, _, h | .scope .., .while .., _, _, h => by simp [embB] at h
+  | .ite .., .skip, _, _, h | .ite .., .seq .., _, _, h | .ite .., .bind .., _, _, h
+  | .ite .., .scope .., _, _, h | .ite .., .while .., _, _, h => by simp [embB] at h
+  | .while .., .skip, _, _, h | .while .., .seq .., _, _, h | .while .., .bind .., _, _, h
+  | .while .., .scope .., _, _, h | .while .., .ite .., _, _, h => by simp [embB] at h
+  | .letcall .., .skip, _, _, h | .letcall .., .seq .., _, _, h | .letcall .., .scope .., _, _, h
+  | .letcall .., .ite .., _, _, h | .letcall .., .while .., _, _, h => by simp [embB] at h
+  | .mid .., _, _, _, h | .dtor .., _, _, _, h => by simp [embB] at h
+
+/-- A small graph and body, checked by evaluation: `let x = new; drop x`
+    in one block. -/
+example : embB [] [⟨[.new 0, .jpush 0 0, .jforget 0, .drop 0, .off 0], [], true⟩]
+    (fun _ => true) 8 (.letNew 0 (.vec .int) .skip) (.bind (0, 2) (.scope (0, 2) .skip)) (0, 0) (0, 5) =
+    true := by decide
 
 end D.Tie

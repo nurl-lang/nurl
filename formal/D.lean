@@ -156,6 +156,8 @@ public import D.Embed
   the paths `D.checkCFG_prefix_sound` covers. `D.Tie.LowKO` is a way through a source body in
   the graph's order (loads where the IR loads, sinks at the call), with each binding's own bit
   the drop flag `own` gives it. `D.Tie.Emb` places the body in the graph, and `D.Tie.Emb.sound`
-  shows every such way is a walk from where the body starts to where it ends. Still to come:
-  nurl-cert emitting `Emb`'s positions with a decidable check, an owned result's `new` on a
-  virtual slot, and that the run's own bits are `own`'s. -/
+  shows every such way is a walk from where the body starts to where it ends. The positions are
+  checked by evaluation: `D.Tie.wk` searches a walk within a bound (`D.Tie.wk_sound`), and
+  `D.Tie.embB` checks the positions nurl-cert will emit for a body (`D.Tie.EA`) against the
+  graph (`D.Tie.embB_sound`). Still to come: nurl-cert emitting them, an owned result's `new` on
+  a virtual slot, and that the run's own bits are `own`'s. -/
