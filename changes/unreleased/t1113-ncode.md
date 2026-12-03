@@ -61,9 +61,9 @@
   diagnostic quotes the line it did, and text inside a backtick string
   is never touched. Lint reads files as written, and a file carrying the
   autodrop marker keeps its comments. Over 394 corpus programs the
-  compiler's peak heap is 2.0 % lower and its RSS 0.8 % lower than
-  before this change set, and compile time is 1.4 % lower; compiling
-  nurlc itself takes 4.4 MB less. Two compiler functions that needed no
+  compiler's peak heap is 2.0 % lower and its RSS 1.6 % lower than
+  before this change set, with the same CPU time; compiling nurlc
+  itself takes 4.4 MB less. Two compiler functions that needed no
   `unsafe` lost it, so the compiler has one unsafe function fewer.
 - **`process_run` reads a child's output straight into the capture**
   (AGORA-1113), at most 64 KiB a read and as much as the capture already
