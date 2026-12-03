@@ -11746,7 +11746,7 @@ unsafe @ __core_str i id → s {
 // number, not the copy's address: the engine keeps the module's IR to the
 // end, and every word of it fits 32 bits so (AGORA-877).
 @ __core_in s x → i {
-    : i a # i ( nurl_intern_n x ( nurl_str_len x ) )
+    : i a # i ( nurl_intern_n x ( nurl_str_len x ) -1 )
     ? < g_cs_tab 0 { = g_cs_tab ( wv_new ) = g_cs_ix ( im_new ) } {}
     : i have ( im_get g_cs_ix a 0 )
     ? != have 0 { ^ have } {}
@@ -34313,13 +34313,16 @@ unsafe @ __in_grow → v {
 }
 
 // The interned copy of bytes [p, p + n): a view valid for the compile.
-unsafe @ nurl_intern_n s p i n → s {
+// `h`: __sym_hash_n of the `n` bytes when the caller has it already
+// (nurl_sym_def hashes the name for its bucket: interning it hashed the
+// same bytes a second time), masked to 31 bits as the index wants, or -1.
+unsafe @ nurl_intern_n s p i n i h → s {
     ? == n 0 { ^ `` } {}
     // The stored length is four bytes; a longer string could match an
     // entry whose length was cut to 32 bits.
     ? > n 2147483647 { ( nurl_eprintln `nurlc: a name or type of 2 GiB or more cannot be interned` ) ( nurl_exit 1 ) } {}
     ? >= * 4 + g_in_n 1 * 3 g_in_cap { ( __in_grow ) } {}
-    : i hh & ( __sym_hash_n p n ) 2147483647
+    : i hh ? < h 0 & ( __sym_hash_n p n ) 2147483647 h
     : *i tb # *i # s g_in_tab
     : i mask - g_in_cap 1
     : ~ i j & hh mask
@@ -34377,14 +34380,14 @@ unsafe @ __sym_view s t i idx → s {
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
     ? == 0 # i . owns idx { ^ . types idx } {}
     : *i32 lens # *i32 # s ( nurl_peek t 11 )
-    ^ ( nurl_intern_n . types idx # i . lens idx )
+    ^ ( nurl_intern_n . types idx # i . lens idx -1 )
 }
 
 // Entry `idx` takes `v` (length `vl`) as its value: interned, after the
 // buffer it held is released (when it had one). Interning first: `v` may
 // be that very buffer's text.
 unsafe @ __sym_put s t i idx s v i vl → v {
-    : s nv ( nurl_intern_n v vl )
+    : s nv ( nurl_intern_n v vl -1 )
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
     : *i32 lens # *i32 # s ( nurl_peek t 11 )
@@ -34640,8 +34643,8 @@ unsafe @ nurl_sym_def i h s name s type → v {
             } { = cur # i . prev idx }
         }
     }
-    = . names count ( nurl_intern_n name nl )
-    = . types count ( nurl_intern_n type tl )
+    = . names count ( nurl_intern_n name nl & hn 2147483647 )
+    = . types count ( nurl_intern_n type tl -1 )
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
     = . owns count # i32 0
     = . depths count # i32 ( nurl_peek t 1 )
@@ -98435,7 +98438,7 @@ unsafe inline @ __ic_kept i k i f → s {
 unsafe @ __ic_word s rest i rn i pos → s {
     : i e ( __word_end rest rn pos )
     = g_ic_next + e 1
-    ^ ( nurl_intern_n # s + # i rest pos - e pos )
+    ^ ( nurl_intern_n # s + # i rest pos - e pos -1 )
 }
 
 // Parse the four lists, every record dirty for every rule. Each resolver
