@@ -277,6 +277,24 @@ else
     bad "mmacheck build"; tail -4 "$WORK/mmabuild.err"
 fi
 
+# IMMA16832 / IMMA16816: one warp's int8 m16n8k32 / m16n8k16 against a host
+# product, exactly — the CPU backend's emulation and the device's MMA.
+if $NURL tests/immacheck.nu "$WORK/immacheck" >/dev/null 2>"$WORK/immabuild.err"; then
+    NURL_GPU=cpu "$WORK/immacheck" > "$WORK/imma.out" 2>&1; rc_cpu=$?
+    "$WORK/immacheck" >> "$WORK/imma.out" 2>&1; rc_def=$?
+    if [ "$rc_cpu" -ne 0 ] || [ "$rc_def" -ne 0 ] || grep -q "FAIL" "$WORK/imma.out"; then
+        bad "IMMA16832 (exit cpu=$rc_cpu default=$rc_def)"; sed 's/^/    /' "$WORK/imma.out"
+    elif grep -q "^imma|SKIP" "$WORK/imma.out" && ! grep -q "^imma|ok" "$WORK/imma.out"; then
+        echo "  (imma check skipped — no backend)"
+    elif grep -q "^imma|ok" "$WORK/imma.out"; then
+        ok "IMMA16832 / IMMA16816 vs host product ($(grep -o 'ok [a-z]*' "$WORK/imma.out" | tr '\n' ' '))"
+    else
+        bad "IMMA16832: no verdict"; sed 's/^/    /' "$WORK/imma.out"
+    fi
+else
+    bad "immacheck build"; tail -4 "$WORK/immabuild.err"
+fi
+
 # Checked kernels: the subset's verdicts, and one run on the CPU backend.
 if $NURL tests/checkedcheck.nu "$WORK/checkedcheck" >/dev/null 2>"$WORK/ckbuild.err"; then
     # On the CPU backend, and on CUDA when there is a device: the subset's

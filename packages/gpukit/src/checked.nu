@@ -367,7 +367,7 @@ $ `devbuf.nu`
 
 // The math a body may call.
 @ __gkc_callable s w → b {
-    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin acos pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 HPACK2 DP4A LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES` w ) { ^ T } {}
+    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin acos pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 IMMA16832 IMMA16816 HPACK2 DP4A LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES` w ) { ^ T } {}
     ^ ( __gkc_type w )
 }
 
@@ -1167,7 +1167,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     : i n ( vec_len [String] t )
     : ~ i k 0
     ~ < k n {
-        ? ( __gkc_word_in `SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816` ( __gkc_ti t k ) ) { ^ T } {}
+        ? ( __gkc_word_in `SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 IMMA16832 IMMA16816` ( __gkc_ti t k ) ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -1179,7 +1179,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     : i n ( vec_len [String] t )
     : ~ i k 0
     ~ < k n {
-        ? ( __gkc_word_in `SHFL_DOWN SHFL_XOR MMA16816` ( __gkc_ti t k ) ) { ^ T } {}
+        ? ( __gkc_word_in `SHFL_DOWN SHFL_XOR MMA16816 IMMA16832 IMMA16816` ( __gkc_ti t k ) ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -1280,7 +1280,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
         ? ( __gkc_eq w `else` ) { = c 4 } {}
         ? ( __gkc_eq w `{` ) { = c 5 } {}
         ? ( __gkc_eq w `}` ) { = c 6 } {}
-        ? ( __gkc_word_in `SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816` w ) { = c 7 } {}
+        ? ( __gkc_word_in `SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 IMMA16832 IMMA16816` w ) { = c 7 } {}
         ? ( __gkc_eq w `LD` ) { = c 8 } {}
         : s nx ( __gkc_ti t + k 1 )
         : ~ i a 0
@@ -1450,20 +1450,20 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
         } {}
         = k + k 1
     }
-    // LD4's and MMA16816's last four arguments are assigned: they must be
+    // LD4's and the MMAs' last four arguments are assigned: they must be
     // plain names, so the walk below knows exactly what becomes per-thread
     // (a `(c0)` would hide c0 from it)
     = k 0
     ~ < k n {
         : s w4 ( __gkc_ti t k )
-        ? & | ( __gkc_eq w4 `LD4` ) ( __gkc_eq w4 `MMA16816` ) ( __gkc_eq ( __gkc_ti t + k 1 ) `(` ) {
+        ? & | ( __gkc_eq w4 `LD4` ) ( __gkc_word_in `MMA16816 IMMA16832 IMMA16816` w4 ) ( __gkc_eq ( __gkc_ti t + k 1 ) `(` ) {
             : i cl ( __gkc_close t + k 1 )
             : ~ i j 1
             ~ < j 8 {
                 : i at - cl j
                 : b named & > at + k 2 ( __gkc_name_tok ( __gkc_ti t at ) )
                 ? & named ( __gkc_eq ( __gkc_ti t - at 1 ) `,` ) {} {
-                    ^ ( __gkc_why `the last four arguments of LD4 / MMA16816 are plain names (what they assign)` w4 )
+                    ^ ( __gkc_why `the last four arguments of LD4 / MMA16816 / IMMA16832 / IMMA16816 are plain names (what they assign)` w4 )
                 }
                 = j + j 2
             }
@@ -1635,7 +1635,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     ^ & & == . bk dtype GK_F32 == 0 % . bk dptr 16 >= . bk n 4
 }
 
-// The names LD4 and MMA16816 assign (their last four arguments): per
+// The names LD4 and the MMAs assign (their last four arguments): per
 // thread, whatever the uniformity walk would make of them.
 // A token that is a plain name (a letter or `_`, then letters, digits, `_`).
 @ __gkc_name_tok s w → b {
@@ -1653,7 +1653,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     : i n ( vec_len [String] t )
     : ~ i k 0
     ~ < k n {
-        ? & | ( __gkc_eq ( __gkc_ti t k ) `LD4` ) ( __gkc_eq ( __gkc_ti t k ) `MMA16816` ) ( __gkc_eq ( __gkc_ti t + k 1 ) `(` ) {
+        ? & | ( __gkc_eq ( __gkc_ti t k ) `LD4` ) ( __gkc_word_in `MMA16816 IMMA16832 IMMA16816` ( __gkc_ti t k ) ) ( __gkc_eq ( __gkc_ti t + k 1 ) `(` ) {
             : i cl ( __gkc_close t + k 1 )
             : ~ i j 1
             ~ < j 8 {
@@ -1853,6 +1853,8 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
 #define SHFL_DOWN(v, o) __gk_shfl_down((v), (int)(o))
 #define SHFL_XOR(v, m) __gk_shfl_xor((v), (int)(m))
 #define MMA16816(a0, a1, a2, a3, b0, b1, c0, c1, c2, c3) __gk_mma16816((unsigned)(a0), (unsigned)(a1), (unsigned)(a2), (unsigned)(a3), (unsigned)(b0), (unsigned)(b1), &(c0), &(c1), &(c2), &(c3))
+#define IMMA16832(a0, a1, a2, a3, b0, b1, c0, c1, c2, c3) __gk_imma16832((unsigned)(a0), (unsigned)(a1), (unsigned)(a2), (unsigned)(a3), (unsigned)(b0), (unsigned)(b1), &(c0), &(c1), &(c2), &(c3))
+#define IMMA16816(a0, a1, b0, c0, c1, c2, c3) __gk_imma16816((unsigned)(a0), (unsigned)(a1), (unsigned)(b0), &(c0), &(c1), &(c2), &(c3))
 #ifdef __CUDACC__
 static __device__ inline void __gk_mma16816(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1, float* c0, float* c1, float* c2, float* c3) {
 #if __CUDA_ARCH__ >= 800
@@ -1879,6 +1881,47 @@ static __device__ inline void __gk_mma16816(unsigned a0, unsigned a1, unsigned a
                 s0 += x0 * y0; s1 += x0 * y1; s2 += x1 * y0; s3 += x1 * y1;
             }
         }
+    }
+    *c0 = s0; *c1 = s1; *c2 = s2; *c3 = s3;
+#endif
+}
+// The int8 MMAs (row.col, s8 in, s32 accumulate): m16n8k32 — a0/a1 rows g /
+// g + 8 at k 4·t4.., a2/a3 the same rows at k 16 + 4·t4.., b0/b1 column g
+// at k 4·t4.. / 16 + 4·t4.. — and m16n8k16 (a0/a1, b0: the first half).
+// Every product and sum is an integer: exact, in any order. Before sm_80
+// the same sums from the fragments gathered by shuffles.
+static __device__ inline void __gk_imma16832(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1, int* c0, int* c1, int* c2, int* c3) {
+#if __CUDA_ARCH__ >= 800
+    asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};" : "+r"(*c0), "+r"(*c1), "+r"(*c2), "+r"(*c3) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+#else
+    int lane = (int)(threadIdx.x & 31u);
+    int g = lane >> 2, t4 = lane & 3;
+    int s0 = *c0, s1 = *c1, s2 = *c2, s3 = *c3;
+    for (int j = 0; j < 4; j++) {
+        unsigned r0 = __shfl_sync(0xffffffffu, a0, g * 4 + j), r1 = __shfl_sync(0xffffffffu, a1, g * 4 + j);
+        unsigned r2 = __shfl_sync(0xffffffffu, a2, g * 4 + j), r3 = __shfl_sync(0xffffffffu, a3, g * 4 + j);
+        unsigned p0 = __shfl_sync(0xffffffffu, b0, (2 * t4) * 4 + j), p1 = __shfl_sync(0xffffffffu, b1, (2 * t4) * 4 + j);
+        unsigned q0 = __shfl_sync(0xffffffffu, b0, (2 * t4 + 1) * 4 + j), q1 = __shfl_sync(0xffffffffu, b1, (2 * t4 + 1) * 4 + j);
+        s0 = __gk_dp4a((int)r2, (int)p1, __gk_dp4a((int)r0, (int)p0, s0));
+        s1 = __gk_dp4a((int)r2, (int)q1, __gk_dp4a((int)r0, (int)q0, s1));
+        s2 = __gk_dp4a((int)r3, (int)p1, __gk_dp4a((int)r1, (int)p0, s2));
+        s3 = __gk_dp4a((int)r3, (int)q1, __gk_dp4a((int)r1, (int)q0, s3));
+    }
+    *c0 = s0; *c1 = s1; *c2 = s2; *c3 = s3;
+#endif
+}
+static __device__ inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0, int* c1, int* c2, int* c3) {
+#if __CUDA_ARCH__ >= 800
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};" : "+r"(*c0), "+r"(*c1), "+r"(*c2), "+r"(*c3) : "r"(a0), "r"(a1), "r"(b0));
+#else
+    int lane = (int)(threadIdx.x & 31u);
+    int g = lane >> 2, t4 = lane & 3;
+    int s0 = *c0, s1 = *c1, s2 = *c2, s3 = *c3;
+    for (int j = 0; j < 4; j++) {
+        unsigned r0 = __shfl_sync(0xffffffffu, a0, g * 4 + j), r1 = __shfl_sync(0xffffffffu, a1, g * 4 + j);
+        unsigned p0 = __shfl_sync(0xffffffffu, b0, (2 * t4) * 4 + j), q0 = __shfl_sync(0xffffffffu, b0, (2 * t4 + 1) * 4 + j);
+        s0 = __gk_dp4a((int)r0, (int)p0, s0); s1 = __gk_dp4a((int)r0, (int)q0, s1);
+        s2 = __gk_dp4a((int)r1, (int)p0, s2); s3 = __gk_dp4a((int)r1, (int)q0, s3);
     }
     *c0 = s0; *c1 = s1; *c2 = s2; *c3 = s3;
 #endif
@@ -1917,6 +1960,47 @@ static inline void __gk_mma16816(unsigned a0, unsigned a1, unsigned a2, unsigned
             int la = w + (r & 7) * 4 + ((k & 7) >> 1), ra = (r >= 8 ? 1 : 0) + (k >= 8 ? 2 : 0);
             int lb = w + n * 4 + ((k & 7) >> 1), rb = k >= 8 ? 1 : 0;
             acc += __gk_hh(__gk_ma[4 * la + ra], k & 1) * __gk_hh(__gk_mb[2 * lb + rb], k & 1);
+        }
+        *outs[q] = acc;
+    }
+    __syncthreads();
+}
+// The int8 MMAs: every lane posts its fragments, then each forms its four
+// outputs from the whole tiles (A row r, k: lane 4·(r & 7) + (k & 15) / 4,
+// register (r >= 8) + 2·(k >= 16); B column n: lane 4·n + (k & 15) / 4,
+// register k >= 16; byte k & 3).
+static inline void __gk_imma16832(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1, int* c0, int* c1, int* c2, int* c3) {
+    __shared__ unsigned __gk_ia[1024 * 4]; __shared__ unsigned __gk_ib[1024 * 2];
+    int t = threadIdx.x, w = t & ~31, lane = t & 31, g = lane >> 2, t4 = lane & 3;
+    __gk_ia[4 * t] = a0; __gk_ia[4 * t + 1] = a1; __gk_ia[4 * t + 2] = a2; __gk_ia[4 * t + 3] = a3;
+    __gk_ib[2 * t] = b0; __gk_ib[2 * t + 1] = b1;
+    __syncthreads();
+    int* outs[4] = { c0, c1, c2, c3 };
+    for (int q = 0; q < 4; q++) {
+        int r = g + ((q >> 1) << 3), n = 2 * t4 + (q & 1);
+        int acc = *outs[q];
+        for (int k = 0; k < 32; k++) {
+            unsigned wa = __gk_ia[4 * (w + (r & 7) * 4 + ((k & 15) >> 2)) + (r >= 8 ? 1 : 0) + (k >= 16 ? 2 : 0)];
+            unsigned wb = __gk_ib[2 * (w + n * 4 + ((k & 15) >> 2)) + (k >= 16 ? 1 : 0)];
+            acc += (int)(signed char)(wa >> (8 * (k & 3))) * (int)(signed char)(wb >> (8 * (k & 3)));
+        }
+        *outs[q] = acc;
+    }
+    __syncthreads();
+}
+static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0, int* c1, int* c2, int* c3) {
+    __shared__ unsigned __gk_ja[1024 * 2]; __shared__ unsigned __gk_jb[1024];
+    int t = threadIdx.x, w = t & ~31, lane = t & 31, g = lane >> 2, t4 = lane & 3;
+    __gk_ja[2 * t] = a0; __gk_ja[2 * t + 1] = a1; __gk_jb[t] = b0;
+    __syncthreads();
+    int* outs[4] = { c0, c1, c2, c3 };
+    for (int q = 0; q < 4; q++) {
+        int r = g + ((q >> 1) << 3), n = 2 * t4 + (q & 1);
+        int acc = *outs[q];
+        for (int k = 0; k < 16; k++) {
+            unsigned wa = __gk_ja[2 * (w + (r & 7) * 4 + (k >> 2)) + (r >= 8 ? 1 : 0)];
+            unsigned wb = __gk_jb[w + n * 4 + (k >> 2)];
+            acc += (int)(signed char)(wa >> (8 * (k & 3))) * (int)(signed char)(wb >> (8 * (k & 3)));
         }
         *outs[q] = acc;
     }

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.11.16] — 2026-12-04
+
+### Added
+
+- **Integer tensor cores in checked kernels.** `IMMA16832(a0, a1, a2, a3,
+  b0, b1, c0, c1, c2, c3)` is one warp's `mma.sync.m16n8k32.row.col` on
+  signed bytes — each register four int8s, the PTX fragment layout (a0/a1
+  rows g / g + 8 at k 4·t4.., a2/a3 the same rows at k 16 + 4·t4.., b0/b1
+  column g) — with int32 accumulators c0..c3 added to in place;
+  `IMMA16816(a0, a1, b0, c0, c1, c2, c3)` is the m16n8k16 form. On an RTX
+  4090 the int8 MMA has four times the f16-with-f32-accumulate rate. They
+  cooperate as MMA16816 does (whole warps, block-uniform flow, the last
+  four arguments assigned names), need sm_80 for the instruction, and lower
+  to an exact shuffle + DP4A form below it and to an emulation on the CPU
+  backend: every sum is an integer, so all three agree exactly.
+  `tests/immacheck.nu` checks them against a host product. nurllama's int8
+  prefill GEMM is the first user.
+
+`IMMA16832` and `IMMA16816` are now reserved names.
+
 ## [0.11.15] — 2026-12-02
 
 ### Added

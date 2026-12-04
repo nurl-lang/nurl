@@ -71,6 +71,7 @@ $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
 $ `kernels.nu`
+$ `gemm8.nu`
 $ `experts.nu`
 $ `tokenizer.nu`
 $ `stdlib/std/arc.nu`
@@ -394,6 +395,16 @@ $ `stdlib/core/slice.nu`
     // less, twice
     GkBuf pend_res
     b pend_on
+    // the int8 prefill GEMM's x (lk_gemm8): int8, group scales, scale·Σ —
+    // and which x they hold, valid as x8's tag is (g8_plen)
+    GkBuf g8q
+    GkBuf g8d
+    GkBuf g8s
+    i g8_ptr
+    i g8_off
+    i g8_cols
+    i g8_batch
+    i g8_plen
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -460,7 +471,8 @@ $ `stdlib/core/slice.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
         -1 ( __lm_w_none ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
-        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F } )
+        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -1819,7 +1831,12 @@ $ `stdlib/core/slice.nu`
     // the largest context the device holds: what is free once the weights
     // are up, less a reserve for the activations (a prefill chunk's, the
     // logits, the attention partials), over the cache's bytes a position
+    // (the pool's idle blocks — the upload's repack temporaries — go back
+    // to the driver first, or the free memory measured here is short by
+    // them and the context by gigabytes' worth of positions)
     ? & ctx_max . m warp {
+        ( gpu_staging_free )
+        ( gk_pool_release . m kit )
         : ~ i nfull ? >= . m mtp_L 0 1 0
         : ~ i L2 0
         ~ < L2 . m n_layer {
@@ -1973,6 +1990,18 @@ $ `stdlib/core/slice.nu`
     // the integer batched matvecs' quantised x: 8 positions of up to 32768
     = . m x8q ( __lm_scratch m * 8 8192 )
     = . m x8d ( __lm_scratch m * 8 1024 )
+    // the int8 GEMM's quantised x: a prefill chunk of the widest input a
+    // matvec takes (CUDA)
+    ? . m warp {
+        : ~ i g8c * 2 . m n_embd
+        ? > . m n_ff g8c { = g8c . m n_ff } {}
+        ? > . m q_dim g8c { = g8c . m q_dim } {}
+        ? > . m moe_ff g8c { = g8c . m moe_ff } {}
+        ? . m hybrid { ? > * . m ssm_nv . m ssm_dv g8c { = g8c * . m ssm_nv . m ssm_dv } {} } {}
+        = . m g8q ( __lm_scratch m / * LM_CHUNK g8c 4 )
+        = . m g8d ( __lm_scratch m / * LM_CHUNK g8c 32 )
+        = . m g8s ( __lm_scratch m / * LM_CHUNK g8c 32 )
+    } {}
     // (a speculative step verifies up to LM_MTP_MAX drafts + 1 at once)
     : i logit_rows ? . m bidir LM_CHUNK + LM_MTP_MAX 1
     = . m logitsd ( __lm_scratch m * logit_rows . m n_vocab )
@@ -2859,7 +2888,18 @@ $ `stdlib/core/slice.nu`
     : ~ b ok T
     // (the tag holds only while nothing but matvecs ran since it was set)
     : b tag_live == . m x8_plen ( vec_len [GkLaunch] p )
-    ? ( lk_x8_ok . m kit . m warp . w w xoff cols batch . m x8q ) {
+    : b g8_live == . m g8_plen ( vec_len [GkLaunch] p )
+    : b g8 ( lk_g8_ok . m warp . w w woff rows cols batch . m g8q )
+    ? g8 {
+        // a prefill chunk on the int8 tensor cores, x quantised once for
+        // the matvecs that read it in a row
+        : b gsame & & & & & == . m g8_ptr . x dptr == . m g8_off xoff == . m g8_cols cols == . m g8_batch batch g8_live != . m g8_ptr 0
+        = ok ( lk_gemm8 . m kit . w w woff x xoff y 0 rows cols batch . m g8q . m g8d . m g8s ! gsame p )
+        = . m g8_ptr . x dptr
+        = . m g8_off xoff
+        = . m g8_cols cols
+        = . m g8_batch batch
+    } ? ( lk_x8_ok . m kit . m warp . w w xoff cols batch . m x8q ) {
         // x quantised once for the matvecs that read it in a row (q/k/v,
         // gate/up)
         : b same & & & & & == . m x8_ptr . x dptr == . m x8_off xoff == . m x8_cols cols == . m x8_batch batch == . m x8_plen ( vec_len [GkLaunch] p ) != . m x8_ptr 0
@@ -2876,6 +2916,8 @@ $ `stdlib/core/slice.nu`
     // kernel in between — a norm — must not be matched later)
     ? == . y dptr . m x8_ptr { = . m x8_ptr 0 } {}
     ? | tag_live ( lk_x8_ok . m kit . m warp . w w xoff cols batch . m x8q ) { = . m x8_plen ( vec_len [GkLaunch] p ) } { = . m x8_ptr 0 }
+    ? == . y dptr . m g8_ptr { = . m g8_ptr 0 } {}
+    ? | g8_live g8 { = . m g8_plen ( vec_len [GkLaunch] p ) } { = . m g8_ptr 0 }
     ^ ok
 }
 
@@ -2884,6 +2926,7 @@ $ `stdlib/core/slice.nu`
 // evaluation that does this is not kept as a plan.
 @ __lm_flush inout LlmImpl m inout ( Vec GkLaunch ) p inout b keep → v {
     = . m x8_ptr 0
+    = . m g8_ptr 0
     : b _r ( lk_run p )
     ( vec_clear [GkLaunch] p )
     = keep F
@@ -3314,6 +3357,7 @@ $ `stdlib/core/slice.nu`
     // the end of it)
     : b eat_sin < logits_mode 13
     = . m x8_ptr 0
+    = . m g8_ptr 0
     = . m pend_on F
     = . m spec_keep & & & & >= . m mtp_L 0 | == logits_mode 3 == logits_mode 2 causal > count 1 <= count + LM_MTP_MAX 1
     ? & . m hybrid < logits_mode 13 {

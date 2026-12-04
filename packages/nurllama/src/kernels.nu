@@ -47,7 +47,7 @@ $ `stdlib/ext/env.nu`
 
 // Record `body` over `c`, append it to `plan`. F (and why, on stderr — a
 // refused kernel is a bug in this file) when it is refused.
-@ __lk_rec GpuKit kit inout GkCall c s name s body i nblocks i block inout ( Vec GkLaunch ) plan → b {
+@ _lk_rec GpuKit kit inout GkCall c s name s body i nblocks i block inout ( Vec GkLaunch ) plan → b {
     : GkLaunch l ( gk_record_dev kit c name body nblocks block )
     ? ( gk_launch_ok l ) {} {
         ( nurl_eprint `nurllama: kernel ` ) ( nurl_eprint name ) ( nurl_eprint `: ` )
@@ -1263,7 +1263,7 @@ if (gid < rows) {
 // — a plan records what they chose).
 : ~ i g_lk_env_done 0
 
-@ __lk_env → v {
+@ _lk_env → v {
     ? != g_lk_env_done 0 { ^ } {}
     = g_lk_env_done 1
     ?? ( env_get `NURLLAMA_BFLY` ) { T xv → { ?? ( string_to_int xv ) { T xn → { = g_lk_bfly xn } F _ → {} } } F → {} }
@@ -1885,7 +1885,7 @@ int j = (int)((lane & 3) * 4);
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
     ( gk_call_i64 c `xoff` xoff ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_rec kit c `nl_quant_x8` `long long e = bid * 128 + tid;
+    ^ ( _lk_rec kit c `nl_quant_x8` `long long e = bid * 128 + tid;
 float v = e < n ? LD(x, xoff + e) : 0.0f;
 float am = fabsf(v);
 for (int off = 16; off > 0; off >>= 1) { am = fmaxf(am, SHFL_XOR(am, off)); }
@@ -1900,7 +1900,7 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
 // (lk_rmsnorm_x8, lk_silumul_x8)? (The weights' type is the matvec's
 // business: one that cannot read int8 reads the f32 x, written anyway.)
 @ lk_x8_shape_ok GpuKit kit b warp i cols i batch GkBuf xq → b {
-    ( __lk_env )
+    ( _lk_env )
     ? | | ! warp ! ( gk_buf_ok xq ) < g_lk_x8 1 { ^ F } {}
     ^ & & & >= batch g_lk_x8_min <= batch g_lk_x8_max == % cols 256 0 <= * batch cols * 4 ( gk_buf_len xq )
 }
@@ -1952,7 +1952,7 @@ for (long long it = 0; it < nit; it++) {
 ` )
     ? q8 { ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` ) ) ) } {}
     ( string_push_str o `}` )
-    ^ ( __lk_rec kit c ? q8 `nl_add_rmsnorm8` `nl_add_rmsnorm` ( string_data o ) batch 1024 plan )
+    ^ ( _lk_rec kit c ? q8 `nl_add_rmsnorm8` `nl_add_rmsnorm` ( string_data o ) batch 1024 plan )
 }
 
 // lk_rmsnorm_s's long-row form (n > 2048, CUDA) that also leaves y
@@ -1982,7 +1982,7 @@ for (long long it = 0; it < nit; it++) {
 ` )
     ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` ) ) )
     ( string_push_str o `}` )
-    ^ ( __lk_rec kit c `nl_rmsnorm_k8` ( string_data o ) batch 1024 plan )
+    ^ ( _lk_rec kit c `nl_rmsnorm_k8` ( string_data o ) batch 1024 plan )
 }
 
 // lk_silumul that also leaves g quantised for lk_matvec_x8 (g: position-
@@ -1998,12 +1998,12 @@ float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
 if (ok) { ST(g, e, v); }
 ` )
     ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` ) ) )
-    ^ ( __lk_rec kit c `nl_silumul8` ( string_data o ) / + n 255 256 256 plan )
+    ^ ( _lk_rec kit c `nl_silumul8` ( string_data o ) / + n 255 256 256 plan )
 }
 
 // Can lk_matvec_x8 take this matvec (else lk_matvec)?
 @ lk_x8_ok GpuKit kit b warp LkW w i xoff i cols i batch GkBuf xq → b {
-    ( __lk_env )
+    ( _lk_env )
     ? | | ! warp ! ( gk_buf_ok xq ) < g_lk_x8 1 { ^ F } {}
     : i gt . w gt
     ? | | | == gt 12 == gt 13 == gt 14 == gt 23 {} { ^ F }
@@ -2026,10 +2026,10 @@ if (ok) { ST(g, e, v); }
     : i wgb * / + rows - btr 1 btr ngr
     : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` `nl_bq_iq4_xs_` )
     ( string_push_int bn nbt ) ( string_push_str bn `r` ) ( string_push_int bn btr )
-    ? == gt 12 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk F nbt ) ) wgb 128 plan ) } {}
-    ? == gt 13 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk T nbt ) ) wgb 128 plan ) } {}
-    ? == gt 14 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k nbt ) ) wgb 128 plan ) } {}
-    ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs nbt ) ) wgb 128 plan )
+    ? == gt 12 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk F nbt ) ) wgb 128 plan ) } {}
+    ? == gt 13 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk T nbt ) ) wgb 128 plan ) } {}
+    ? == gt 14 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k nbt ) ) wgb 128 plan ) } {}
+    ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs nbt ) ) wgb 128 plan )
 }
 
 // ── tensor-core GEMM (prefill) ──────────────────────────────────────
@@ -2684,7 +2684,7 @@ if (gid < n) {
 // no device kernel (the caller then falls back — correctness first).
 // `warp` = the CUDA warp shapes; without it, the portable kernels.
 @ lk_matvec GpuKit kit b warp LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch inout ( Vec GkLaunch ) plan → b {
-    ( __lk_env )
+    ( _lk_env )
     : i gt . w gt
     ? >= gt LK_EXL3 { ^ ( __lk_exl3_matvec kit w woff x xoff y yoff rows cols batch plan ) } {}
     : ~ i which -1
@@ -2717,19 +2717,22 @@ if (gid < n) {
     // The CPU backend always takes the batch-reuse kernel: the row stays
     // in cache across the batch.
     ? & >= batch 4 | == which 0 == which 2 {
-        : b use_b | ! warp >= rows 16384
+        // (a q8_0 chunk the tensor-core GEMM takes goes there: at 512
+        // positions a 17408-row FFN weight took 64 ms here, ~3 ms there)
+        : b gemm_q8 & & & & & & == which 2 warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 T
+        : b use_b & ! gemm_q8 | ! warp >= rows 16384
         : b use_sp & warp < cols 1024
         ? use_b {
             ? == which 0 {
-                ? warp { ^ ( __lk_rec kit c `nl_mv_f32_b` ( __lk_mv_f32_b ) ( gk_grid rows 64 ) 64 plan ) } {}
-                ^ ( __lk_rec kit c `nl_mv_f32_bh` ( __lk_mv_f32_bh ) ( gk_grid rows 64 ) 64 plan )
+                ? warp { ^ ( _lk_rec kit c `nl_mv_f32_b` ( __lk_mv_f32_b ) ( gk_grid rows 64 ) 64 plan ) } {}
+                ^ ( _lk_rec kit c `nl_mv_f32_bh` ( __lk_mv_f32_bh ) ( gk_grid rows 64 ) 64 plan )
             } {}
-            ? warp { ^ ( __lk_rec kit c `nl_mv_q8_0_b` ( string_data ( __lk_mv_q8_0_b ) ) ( gk_grid rows 64 ) 64 plan ) } {}
-            ^ ( __lk_rec kit c `nl_mv_q8_0_bh` ( string_data ( __lk_mv_q8_0_bh ) ) ( gk_grid rows 64 ) 64 plan )
+            ? warp { ^ ( _lk_rec kit c `nl_mv_q8_0_b` ( string_data ( __lk_mv_q8_0_b ) ) ( gk_grid rows 64 ) 64 plan ) } {}
+            ^ ( _lk_rec kit c `nl_mv_q8_0_bh` ( string_data ( __lk_mv_q8_0_bh ) ) ( gk_grid rows 64 ) 64 plan )
         } {}
         ? use_sp {
-            ? == which 0 { ^ ( __lk_rec kit c `nl_mv` ( __lk_mv_body ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
-            ^ ( __lk_rec kit c `nl_mv_q8_0` ( string_data ( __lk_mv_q8_0 ) ) ( gk_grid * rows batch 64 ) 64 plan )
+            ? == which 0 { ^ ( _lk_rec kit c `nl_mv` ( __lk_mv_body ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
+            ^ ( _lk_rec kit c `nl_mv_q8_0` ( string_data ( __lk_mv_q8_0 ) ) ( gk_grid * rows batch 64 ) 64 plan )
         } {}
     } {}
     // a prefill chunk: the tensor-core GEMM (CUDA)
@@ -2737,25 +2740,25 @@ if (gid < n) {
     // qwen35's 48-row beta / alpha took 136 µs a chunk as one block)
     ? & & & & & warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         : i ggrid * / + rows 127 128 / + batch - g_lk_gemm_n 1 g_lk_gemm_n
-        ? == which 10 { ^ ( __lk_rec kit c `nl_gemm_iq4_nl` ( string_data ( __lk_gemm 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 2 { ^ ( __lk_rec kit c `nl_gemm_q8_0` ( string_data ( __lk_gemm 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 9 { ^ ( __lk_rec kit c `nl_gemm_q3_k` ( string_data ( __lk_gemm 110 256 ( string_data ( __lk_gemm_dq_q3k ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 3 { ^ ( __lk_rec kit c `nl_gemm_q4_k` ( string_data ( __lk_gemm 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 8 { ^ ( __lk_rec kit c `nl_gemm_q5_k` ( string_data ( __lk_gemm 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 4 { ^ ( __lk_rec kit c `nl_gemm_q6_k` ( string_data ( __lk_gemm 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) ) ggrid 256 plan ) } {}
-        ^ ( __lk_rec kit c `nl_gemm_iq4_xs` ( string_data ( __lk_gemm 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) ) ggrid 256 plan )
+        ? == which 10 { ^ ( _lk_rec kit c `nl_gemm_iq4_nl` ( string_data ( __lk_gemm 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 2 { ^ ( _lk_rec kit c `nl_gemm_q8_0` ( string_data ( __lk_gemm 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 9 { ^ ( _lk_rec kit c `nl_gemm_q3_k` ( string_data ( __lk_gemm 110 256 ( string_data ( __lk_gemm_dq_q3k ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 3 { ^ ( _lk_rec kit c `nl_gemm_q4_k` ( string_data ( __lk_gemm 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 8 { ^ ( _lk_rec kit c `nl_gemm_q5_k` ( string_data ( __lk_gemm 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 4 { ^ ( _lk_rec kit c `nl_gemm_q6_k` ( string_data ( __lk_gemm 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) ) ggrid 256 plan ) } {}
+        ^ ( _lk_rec kit c `nl_gemm_iq4_xs` ( string_data ( __lk_gemm 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) ) ggrid 256 plan )
     } {}
     // 5..8 positions: the skinny tensor-core matvecs (CUDA) — flat in the
     // batch (45 ms a 27B step at 5..8), where the batched word-wide forms
     // below grow 5 ms a position (39 ms at 4)
     ? & & & & & warp > batch 4 <= batch 8 == % xoff 4 0 == % cols 32 0 | | == which 2 == which 10 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         : i tg * / + rows 15 16 / + batch 7 8
-        ? == which 3 { ^ ( __lk_rec kit c `nl_tc_q4_k` ( string_data ( __lk_tcmv 256 144 ( string_data ( __lk_tcw_qk F ) ) ) ) tg 256 plan ) } {}
-        ? == which 8 { ^ ( __lk_rec kit c `nl_tc_q5_k` ( string_data ( __lk_tcmv 256 176 ( string_data ( __lk_tcw_qk T ) ) ) ) tg 256 plan ) } {}
-        ? == which 4 { ^ ( __lk_rec kit c `nl_tc_q6_k` ( string_data ( __lk_tcmv 256 210 ( __lk_tcw_q6k ) ) ) tg 256 plan ) } {}
-        ? == which 11 { ^ ( __lk_rec kit c `nl_tc_iq4_xs` ( string_data ( __lk_tcmv 256 136 ( string_data ( __lk_tcw_iq4xs ) ) ) ) tg 256 plan ) } {}
-        ? == which 10 { ^ ( __lk_rec kit c `nl_tc_iq4_nl` ( string_data ( __lk_tcmv 32 18 ( string_data ( __lk_tcw_iq4nl ) ) ) ) tg 256 plan ) } {}
-        ^ ( __lk_rec kit c `nl_tc_q8_0` ( string_data ( __lk_tcmv 32 34 ( __lk_tcw_q8 ) ) ) tg 256 plan )
+        ? == which 3 { ^ ( _lk_rec kit c `nl_tc_q4_k` ( string_data ( __lk_tcmv 256 144 ( string_data ( __lk_tcw_qk F ) ) ) ) tg 256 plan ) } {}
+        ? == which 8 { ^ ( _lk_rec kit c `nl_tc_q5_k` ( string_data ( __lk_tcmv 256 176 ( string_data ( __lk_tcw_qk T ) ) ) ) tg 256 plan ) } {}
+        ? == which 4 { ^ ( _lk_rec kit c `nl_tc_q6_k` ( string_data ( __lk_tcmv 256 210 ( __lk_tcw_q6k ) ) ) tg 256 plan ) } {}
+        ? == which 11 { ^ ( _lk_rec kit c `nl_tc_iq4_xs` ( string_data ( __lk_tcmv 256 136 ( string_data ( __lk_tcw_iq4xs ) ) ) ) tg 256 plan ) } {}
+        ? == which 10 { ^ ( _lk_rec kit c `nl_tc_iq4_nl` ( string_data ( __lk_tcmv 32 18 ( string_data ( __lk_tcw_iq4nl ) ) ) ) tg 256 plan ) } {}
+        ^ ( _lk_rec kit c `nl_tc_q8_0` ( string_data ( __lk_tcmv 32 34 ( __lk_tcw_q8 ) ) ) tg 256 plan )
     } {}
     // several positions: the batched word-wide forms (CUDA), up to 8
     // positions a warp
@@ -2767,62 +2770,62 @@ if (gid < n) {
         : String bn ( string_from ? == which 9 `nl_bt4_q3_k_` ? == which 3 `nl_bt4_q4_k_` ? == which 8 `nl_bt4_q5_k_` ? == which 4 `nl_bt4_q6_k_` ? == which 10 `nl_bt4_iq4_nl_` ? == which 2 `nl_bt4_q8_0_` `nl_bt4_iq4_xs_` )
         ( string_push_int bn nbt )
         ( string_push_str bn `r` ) ( string_push_int bn btr )
-        ? == which 10 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4nl nbt ) ) wgb 128 plan ) } {}
-        ? == which 9 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q3k nbt ) ) wgb 128 plan ) } {}
-        ? == which 2 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q8 nbt ) ) wgb 128 plan ) } {}
-        ? == which 3 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk F nbt ) ) wgb 128 plan ) } {}
-        ? == which 8 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk T nbt ) ) wgb 128 plan ) } {}
-        ? == which 4 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q6k nbt ) ) wgb 128 plan ) } {}
-        ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4xs nbt ) ) wgb 128 plan )
+        ? == which 10 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4nl nbt ) ) wgb 128 plan ) } {}
+        ? == which 9 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q3k nbt ) ) wgb 128 plan ) } {}
+        ? == which 2 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q8 nbt ) ) wgb 128 plan ) } {}
+        ? == which 3 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk F nbt ) ) wgb 128 plan ) } {}
+        ? == which 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk T nbt ) ) wgb 128 plan ) } {}
+        ? == which 4 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q6k nbt ) ) wgb 128 plan ) } {}
+        ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4xs nbt ) ) wgb 128 plan )
     } {}
     // q8_0, a few rows: a block a row (CUDA)
     ? & & & warp == which 2 < rows 2048 == % xoff 4 0 {
-        ^ ( __lk_rec kit c `nl_mv_q8_0_bk` ( __lk_mv_q8_0_bk ) * rows batch 256 plan )
+        ^ ( _lk_rec kit c `nl_mv_q8_0_bk` ( __lk_mv_q8_0_bk ) * rows batch 256 plan )
     } {}
     // warp-per-row variants (CUDA): every type but f16
     ? & warp != which 5 {
         // 128 threads = 4 warps per block, one row each
         : i wg ( gk_grid * * rows batch 32 128 )
-        ? == which 0 { ^ ( __lk_rec kit c `nl_mv_f32_w` ( string_data ( __lk_mv_f32_w ) ) wg 128 plan ) } {}
-        ? == which 1 { ^ ( __lk_rec kit c `nl_mv_q4_0_w` ( string_data ( __lk_mv_q4_0_w ) ) wg 128 plan ) } {}
-        ? == which 2 { ^ ( __lk_rec kit c `nl_mv_q8_0_w` ( string_data ( __lk_mv_q8_0_w ) ) wg 128 plan ) } {}
+        ? == which 0 { ^ ( _lk_rec kit c `nl_mv_f32_w` ( string_data ( __lk_mv_f32_w ) ) wg 128 plan ) } {}
+        ? == which 1 { ^ ( _lk_rec kit c `nl_mv_q4_0_w` ( string_data ( __lk_mv_q4_0_w ) ) wg 128 plan ) } {}
+        ? == which 2 { ^ ( _lk_rec kit c `nl_mv_q8_0_w` ( string_data ( __lk_mv_q8_0_w ) ) wg 128 plan ) } {}
         : b al == % xoff 4 0
         // one position: four warps a row (a block each); more: a warp a
         // (row, position)
         : b w4 == batch 1
         : i wgr ? w4 rows wg
         : i wbs ? w4 128 128
-        ? & al == which 3 { ^ ( __lk_rec kit c ? w4 `nl_mv_q4_k_w4` `nl_mv_q4_k_w3` ( string_data ( __lk_mv_qk_w2 F w4 ) ) wgr wbs plan ) } {}
-        ? & al == which 4 { ^ ( __lk_rec kit c ? w4 `nl_mv_q6_k_w4` `nl_mv_q6_k_w3` ( string_data ( __lk_mv_q6_k_w2 w4 ) ) wgr wbs plan ) } {}
-        ? == which 3 { ^ ( __lk_rec kit c `nl_mv_q4_k_w` ( string_data ( __lk_mv_qk_warp F ) ) wg 128 plan ) } {}
-        ? == which 4 { ^ ( __lk_rec kit c `nl_mv_q6_k_w` ( string_data ( __lk_mv_q6_k_w ) ) wg 128 plan ) } {}
-        ? == which 6 { ^ ( __lk_rec kit c `nl_mv_q5_0_w` ( string_data ( __lk_mv_q5_w F ) ) wg 128 plan ) } {}
-        ? == which 7 { ^ ( __lk_rec kit c `nl_mv_q5_1_w` ( string_data ( __lk_mv_q5_w T ) ) wg 128 plan ) } {}
-        ? == which 9 { ^ ( __lk_rec kit c `nl_mv_q3_k_w` ( string_data ( __lk_mv_q3_k_w ) ) wg 128 plan ) } {}
-        ? & al == which 10 { ^ ( __lk_rec kit c ? w4 `nl_mv_iq4_nl_w4` `nl_mv_iq4_nl_w2` ( string_data ( __lk_mv_iq4_nl_w2 w4 ) ) wgr wbs plan ) } {}
-        ? == which 10 { ^ ( __lk_rec kit c `nl_mv_iq4_nl_w` ( string_data ( __lk_mv_iq4_nl_w ) ) wg 128 plan ) } {}
-        ? & al == which 11 { ^ ( __lk_rec kit c ? w4 `nl_mv_iq4_xs_w4` `nl_mv_iq4_xs_w3` ( string_data ( __lk_mv_iq4_xs_w2 w4 ) ) wgr wbs plan ) } {}
-        ? == which 11 { ^ ( __lk_rec kit c `nl_mv_iq4_xs_w` ( string_data ( __lk_mv_iq4_xs_w ) ) wg 128 plan ) } {}
-        ? al { ^ ( __lk_rec kit c ? w4 `nl_mv_q5_k_w4` `nl_mv_q5_k_w3` ( string_data ( __lk_mv_qk_w2 T w4 ) ) wgr wbs plan ) } {}
-        ^ ( __lk_rec kit c `nl_mv_q5_k_w` ( string_data ( __lk_mv_qk_warp T ) ) wg 128 plan )
+        ? & al == which 3 { ^ ( _lk_rec kit c ? w4 `nl_mv_q4_k_w4` `nl_mv_q4_k_w3` ( string_data ( __lk_mv_qk_w2 F w4 ) ) wgr wbs plan ) } {}
+        ? & al == which 4 { ^ ( _lk_rec kit c ? w4 `nl_mv_q6_k_w4` `nl_mv_q6_k_w3` ( string_data ( __lk_mv_q6_k_w2 w4 ) ) wgr wbs plan ) } {}
+        ? == which 3 { ^ ( _lk_rec kit c `nl_mv_q4_k_w` ( string_data ( __lk_mv_qk_warp F ) ) wg 128 plan ) } {}
+        ? == which 4 { ^ ( _lk_rec kit c `nl_mv_q6_k_w` ( string_data ( __lk_mv_q6_k_w ) ) wg 128 plan ) } {}
+        ? == which 6 { ^ ( _lk_rec kit c `nl_mv_q5_0_w` ( string_data ( __lk_mv_q5_w F ) ) wg 128 plan ) } {}
+        ? == which 7 { ^ ( _lk_rec kit c `nl_mv_q5_1_w` ( string_data ( __lk_mv_q5_w T ) ) wg 128 plan ) } {}
+        ? == which 9 { ^ ( _lk_rec kit c `nl_mv_q3_k_w` ( string_data ( __lk_mv_q3_k_w ) ) wg 128 plan ) } {}
+        ? & al == which 10 { ^ ( _lk_rec kit c ? w4 `nl_mv_iq4_nl_w4` `nl_mv_iq4_nl_w2` ( string_data ( __lk_mv_iq4_nl_w2 w4 ) ) wgr wbs plan ) } {}
+        ? == which 10 { ^ ( _lk_rec kit c `nl_mv_iq4_nl_w` ( string_data ( __lk_mv_iq4_nl_w ) ) wg 128 plan ) } {}
+        ? & al == which 11 { ^ ( _lk_rec kit c ? w4 `nl_mv_iq4_xs_w4` `nl_mv_iq4_xs_w3` ( string_data ( __lk_mv_iq4_xs_w2 w4 ) ) wgr wbs plan ) } {}
+        ? == which 11 { ^ ( _lk_rec kit c `nl_mv_iq4_xs_w` ( string_data ( __lk_mv_iq4_xs_w ) ) wg 128 plan ) } {}
+        ? al { ^ ( _lk_rec kit c ? w4 `nl_mv_q5_k_w4` `nl_mv_q5_k_w3` ( string_data ( __lk_mv_qk_w2 T w4 ) ) wgr wbs plan ) } {}
+        ^ ( _lk_rec kit c `nl_mv_q5_k_w` ( string_data ( __lk_mv_qk_warp T ) ) wg 128 plan )
     } {}
-    ? == which 0 { ^ ( __lk_rec kit c `nl_mv_h` ( __lk_mv_h ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
+    ? == which 0 { ^ ( _lk_rec kit c `nl_mv_h` ( __lk_mv_h ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
     : i grid ( gk_grid * rows batch 64 )
-    ? == which 1 { ^ ( __lk_rec kit c `nl_mv_q4_0_h` ( __lk_mv_q4_0_h ) grid 64 plan ) } {}
+    ? == which 1 { ^ ( _lk_rec kit c `nl_mv_q4_0_h` ( __lk_mv_q4_0_h ) grid 64 plan ) } {}
     // (here only the CPU backend — a GPU took a warp kernel above — but f16)
     ? == which 5 {
-        ? warp { ^ ( __lk_rec kit c `nl_mv_f16` ( __lk_mv_f16_body ) grid 64 plan ) } {}
-        ^ ( __lk_rec kit c `nl_mv_f16_h` ( __lk_mv_f16_h ) grid 64 plan )
+        ? warp { ^ ( _lk_rec kit c `nl_mv_f16` ( __lk_mv_f16_body ) grid 64 plan ) } {}
+        ^ ( _lk_rec kit c `nl_mv_f16_h` ( __lk_mv_f16_h ) grid 64 plan )
     } {}
-    ? == which 2 { ^ ( __lk_rec kit c `nl_mv_q8_0_h` ( string_data ( __lk_mv_q8_0_h ) ) grid 64 plan ) } {}
-    ? == which 3 { ^ ( __lk_rec kit c `nl_mv_q4_k_h` ( __lk_mv_q4_k_h ) grid 64 plan ) } {}
-    ? == which 4 { ^ ( __lk_rec kit c `nl_mv_q6_k_h` ( __lk_mv_q6_k_h ) grid 64 plan ) } {}
-    ? == which 6 { ^ ( __lk_rec kit c `nl_mv_q5_0_h` ( __lk_mv_q5_0_h ) grid 64 plan ) } {}
-    ? == which 7 { ^ ( __lk_rec kit c `nl_mv_q5_1_h` ( __lk_mv_q5_1_h ) grid 64 plan ) } {}
-    ? == which 9 { ^ ( __lk_rec kit c `nl_mv_q3_k` ( string_data ( __lk_mv_blk_scalar 256 110 ( __lk_q3_k_blk ) ) ) grid 64 plan ) } {}
-    ? == which 10 { ^ ( __lk_rec kit c `nl_mv_iq4_nl` ( string_data ( __lk_mv_blk_scalar 32 18 ( __lk_iq4_nl_blk ) ) ) grid 64 plan ) } {}
-    ? == which 11 { ^ ( __lk_rec kit c `nl_mv_iq4_xs` ( string_data ( __lk_mv_blk_scalar 256 136 ( __lk_iq4_xs_blk ) ) ) grid 64 plan ) } {}
-    ^ ( __lk_rec kit c `nl_mv_q5_k_h` ( __lk_mv_q5_k_h ) grid 64 plan )
+    ? == which 2 { ^ ( _lk_rec kit c `nl_mv_q8_0_h` ( string_data ( __lk_mv_q8_0_h ) ) grid 64 plan ) } {}
+    ? == which 3 { ^ ( _lk_rec kit c `nl_mv_q4_k_h` ( __lk_mv_q4_k_h ) grid 64 plan ) } {}
+    ? == which 4 { ^ ( _lk_rec kit c `nl_mv_q6_k_h` ( __lk_mv_q6_k_h ) grid 64 plan ) } {}
+    ? == which 6 { ^ ( _lk_rec kit c `nl_mv_q5_0_h` ( __lk_mv_q5_0_h ) grid 64 plan ) } {}
+    ? == which 7 { ^ ( _lk_rec kit c `nl_mv_q5_1_h` ( __lk_mv_q5_1_h ) grid 64 plan ) } {}
+    ? == which 9 { ^ ( _lk_rec kit c `nl_mv_q3_k` ( string_data ( __lk_mv_blk_scalar 256 110 ( __lk_q3_k_blk ) ) ) grid 64 plan ) } {}
+    ? == which 10 { ^ ( _lk_rec kit c `nl_mv_iq4_nl` ( string_data ( __lk_mv_blk_scalar 32 18 ( __lk_iq4_nl_blk ) ) ) grid 64 plan ) } {}
+    ? == which 11 { ^ ( _lk_rec kit c `nl_mv_iq4_xs` ( string_data ( __lk_mv_blk_scalar 256 136 ( __lk_iq4_xs_blk ) ) ) grid 64 plan ) } {}
+    ^ ( _lk_rec kit c `nl_mv_q5_k_h` ( __lk_mv_q5_k_h ) grid 64 plan )
 }
 
 // ── the CPU backend's matvecs ───────────────────────────────────────
@@ -3567,8 +3570,8 @@ if (gid < rows) {
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `xk` xk ) ( gk_call_i64 c `n_assign` n_assign )
     ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys )
     : i grid ( gk_grid * rows n_assign 64 )
-    ? == . w gt 0 { ^ ( __lk_rec kit c `nl_mv_exp_f32` ( __lk_mv_exp_f32 ) grid 64 plan ) } {}
-    ^ ( __lk_rec kit c `nl_mv_exp_q8_0` ( string_data ( __lk_mv_exp_q8_0 ) ) grid 64 plan )
+    ? == . w gt 0 { ^ ( _lk_rec kit c `nl_mv_exp_f32` ( __lk_mv_exp_f32 ) grid 64 plan ) } {}
+    ^ ( _lk_rec kit c `nl_mv_exp_q8_0` ( string_data ( __lk_mv_exp_q8_0 ) ) grid 64 plan )
 }
 
 // On-device MoE router: one thread per position. The sigmoid gating scores,
@@ -3647,7 +3650,7 @@ if (gid < count) {
     ( gk_call_dev_in c `logits` logits ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev c `expid` expid ) ( gk_call_dev c `wts` wts )
     ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `n_group` n_group ) ( gk_call_i64 c `topk_group` topk_group )
     ( gk_call_i64 c `n_used` n_used ) ( gk_call_f64 c `scale` scale ) ( gk_call_i64 c `norm` norm ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_rec kit c `nl_moe_route` ( __lk_moe_route ) ( gk_grid count 64 ) 64 plan )
+    ^ ( _lk_rec kit c `nl_moe_route` ( __lk_moe_route ) ( gk_grid count 64 ) 64 plan )
 }
 
 // Scatter-accumulate the experts' down-projections onto the residual:
@@ -3657,7 +3660,7 @@ if (gid < count) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `down` down ) ( gk_call_dev_in c `wts` wts ) ( gk_call_dev c `out` out )
     ( gk_call_i64 c `K` K ) ( gk_call_i64 c `dim` dim ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_rec kit c `nl_moe_scatter` `if (gid < count * dim) {
+    ^ ( _lk_rec kit c `nl_moe_scatter` `if (gid < count * dim) {
     long long pos = gid / dim;
     long long d = gid % dim;
     float acc = 0.0f;
@@ -3684,7 +3687,7 @@ if (gid < count) {
         // max, the index of its first max and Σ exp(logit − max) rescaled
         // as the max grows (online softmax); warps then the block fold the
         // triples. (A warp a row, two passes: ~850 µs over a 248k vocabulary.)
-        ^ ( __lk_rec kit c `nl_argmax_conf_b` `SHARED_F(smx, 32);
+        ^ ( _lk_rec kit c `nl_argmax_conf_b` `SHARED_F(smx, 32);
 SHARED_F(ssum, 32);
 SHARED_L(sarg, 32);
 long long row = bid;
@@ -3728,7 +3731,7 @@ if (tid == 0) {
     ST(out_prob, row, 1.0f / sum);
 }` count 1024 plan )
     } {}
-    ^ ( __lk_rec kit c `nl_argmax_conf` `if (gid < count) {
+    ^ ( _lk_rec kit c `nl_argmax_conf` `if (gid < count) {
     long long lg = gid * vocab;
     float mx = -1e30f;
     long long arg = 0;
@@ -3767,7 +3770,7 @@ if (tid == 0) {
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
     ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys )
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) {
-        ^ ( __lk_rec kit c `nl_rmsnorm_r2` `LOCAL_F(pt, 256);
+        ^ ( _lk_rec kit c `nl_rmsnorm_r2` `LOCAL_F(pt, 256);
 if (gid < batch) {
     for (int t = 0; t < 256; t++) {
         float ss = 0.0f;
@@ -3784,7 +3787,7 @@ if (gid < batch) {
     // a long row (a hidden state): 1024 threads, the sum by warp shuffles
     // and one round through shared memory — two barriers, not eight
     ? > n 2048 {
-        ^ ( __lk_rec kit c `nl_rmsnorm_k` `SHARED_F(red, 32);
+        ^ ( _lk_rec kit c `nl_rmsnorm_k` `SHARED_F(red, 32);
 long long row = bid;
 float ss = 0.0f;
 for (long long j = tid; j < n; j += 1024) { float v = LD(x, row * xs + j); ss += v * v; }
@@ -3796,7 +3799,7 @@ for (int u = 0; u < 32; u++) { tot += LD(red, u); }
 float inv = rsqrtf(tot / n + (float)eps);
 for (long long i = tid; i < n; i += 1024) { ST(y, row * ys + i, LD(x, row * xs + i) * inv * LD(w, i)); }` batch 1024 plan )
     } {}
-    ^ ( __lk_rec kit c `nl_rmsnorm_b` `SHARED_F(red, 256);
+    ^ ( _lk_rec kit c `nl_rmsnorm_b` `SHARED_F(red, 256);
 long long row = bid;
 float ss = 0.0f;
 for (long long j = tid; j < n; j += 256) { float v = LD(x, row * xs + j); ss += v * v; }
@@ -3816,7 +3819,7 @@ for (long long i = tid; i < n; i += 256) { ST(y, row * ys + i, LD(x, row * xs + 
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
-    ^ ( __lk_rec kit c `nl_layernorm` `if (gid < batch) {
+    ^ ( _lk_rec kit c `nl_layernorm` `if (gid < batch) {
     WIN(xr, x, gid * n, n);
     WIN(wr, w, 0, n);
     WIN(br, bias, 0, n);
@@ -3868,7 +3871,7 @@ if (gid < nh * pairs * batch) {
     ST(x, v0, a0 * cs - a1 * sn);
     ST(x, v1, a0 * sn + a1 * cs);
 }` )
-    ^ ( __lk_rec kit c ? == style 1 `nl_rope_neox` `nl_rope` ( string_data body ) ( gk_grid total 256 ) 256 plan )
+    ^ ( _lk_rec kit c ? == style 1 `nl_rope_neox` `nl_rope` ( string_data body ) ( gk_grid total 256 ) 256 plan )
 }
 
 // Attention, two passes: one thread per (position, head, cache row) for the
@@ -3896,7 +3899,7 @@ if (gid < nh * pairs * batch) {
     ( gk_call_i64 c `window` window ) ( gk_call_i64 c `causal` causal ) ( gk_call_i64 c `use_sel` use_sel )
     // (the CPU backend: a thread per (position, head) walks its cache rows
     // — the same dots, without a thread and its index arithmetic per row)
-    : b sc_ok ? coop T ( __lk_rec kit c `nl_attn_sc_r` `if (gid < nh * batch) {
+    : b sc_ok ? coop T ( _lk_rec kit c `nl_attn_sc_r` `if (gid < nh * batch) {
     long long h = gid % nh;
     long long b = gid / nh;
     long long npos = causal != 0 ? npos0 + b : npos0;
@@ -3914,7 +3917,7 @@ if (gid < nh * pairs * batch) {
     }
 }` ( gk_grid * nh batch 64 ) 64 plan )
     ? sc_ok {} { ^ F }
-    : b sc2 ? coop ( __lk_rec kit c `nl_attn_sc` `long long total = nh * batch * maxpos;
+    : b sc2 ? coop ( _lk_rec kit c `nl_attn_sc` `long long total = nh * batch * maxpos;
 if (gid < total) {
     long long t = gid % maxpos;
     long long hb = gid / maxpos;
@@ -3939,7 +3942,7 @@ if (gid < total) {
     ( gk_call_i64 c2 `nh` nh ) ( gk_call_i64 c2 `nkv` nkv ) ( gk_call_i64 c2 `hd` hd ) ( gk_call_i64 c2 `npos0` npos0 )
     ( gk_call_i64 c2 `batch` batch ) ( gk_call_i64 c2 `maxpos` maxpos ) ( gk_call_i64 c2 `window` window ) ( gk_call_i64 c2 `causal` causal )
     ? coop {} {
-        ^ ( __lk_rec kit c2 `nl_attn_out_t` `if (gid < nh * batch * hd) {
+        ^ ( _lk_rec kit c2 `nl_attn_out_t` `if (gid < nh * batch * hd) {
     long long d = gid % hd;
     long long hb = gid / hd;
     long long h = hb % nh;
@@ -3968,7 +3971,7 @@ if (gid < total) {
     // by every thread in position order — the bits of one thread looping
     // over every position, without each of hd threads recomputing every
     // weight.
-    ^ ( __lk_rec kit c2 `nl_attn_out` `SHARED_F(pw, 256);
+    ^ ( _lk_rec kit c2 `nl_attn_out` `SHARED_F(pw, 256);
 SHARED_F(red, 1024);
 long long h = bid % nh;
 long long b = bid / nh;
@@ -4084,7 +4087,7 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 // the GPU whatever the batch — a decode step's one position spreads its
 // keys over 256 warps a kv head, a prefill chunk's 64 over 16.
 @ lk_fattn_splits i batch i nkv → i {
-    ( __lk_env )
+    ( _lk_env )
     : i w * batch nkv
     : ~ i s / g_lk_fa_work ? > w 0 w 1
     ? < s 1 { = s 1 } {}
@@ -4271,7 +4274,7 @@ for (long long t = t0; t < t1; t++) {
     ( string_push_str o `}` )
     : String nm ( string_from `nl_fattn_g` )
     ( string_push_int nm g ) ( string_push_str nm `_d` ) ( string_push_int nm dpl ) ( string_push_str nm `_kv` ) ( string_push_int nm kvt )
-    ? ( __lk_rec kit c ( string_data nm ) ( string_data o ) * * batch nkv ns 32 plan ) {} { ^ F }
+    ? ( _lk_rec kit c ( string_data nm ) ( string_data o ) * * batch nkv ns 32 plan ) {} { ^ F }
     // join the splits: a thread per (position, head, dim)
     : ~ GkCall c2 ( gk_call_new )
     ( gk_call_dev_in c2 `part` part ) ( gk_call_dev c2 `out` out )
@@ -4307,7 +4310,7 @@ for (long long t = t0; t < t1; t++) {
 // ── elementwise ─────────────────────────────────────────────────────
 
 @ __lk_ew GpuKit kit inout GkCall c s name s body i n inout ( Vec GkLaunch ) plan → b {
-    ^ ( __lk_rec kit c name body ( gk_grid n 256 ) 256 plan )
+    ^ ( _lk_rec kit c name body ( gk_grid n 256 ) 256 plan )
 }
 
 // y ← y + a·x — a routed expert's weighted down-projection onto the
@@ -4509,7 +4512,7 @@ for (long long t = t0; t < t1; t++) {
         }
     }
 }` batch plan ) } {}
-    ^ ( __lk_rec kit c `nl_dsa_select` `SHARED_L(red, 256);
+    ^ ( _lk_rec kit c `nl_dsa_select` `SHARED_L(red, 256);
 long long npos = npos0 + bid < maxpos ? npos0 + bid : maxpos;
 WIN(sr, isc, bid * maxpos, npos);
 WIN(out, sel, bid * maxpos, maxpos);
@@ -4673,7 +4676,7 @@ if (npos <= topk) {
         // of `sk`, as lk_ssm_conv does)
         ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
         ( gk_call_i64 c `sfrom` ? ( gk_buf_ok sk ) sfrom -1 )
-        ^ ( __lk_rec kit c `nl_deltanet4` `LOCAL_F(sr, 32);
+        ^ ( _lk_rec kit c `nl_deltanet4` `LOCAL_F(sr, 32);
 long long col = gid >> 2;
 int p = (int)(gid & 3);
 bool live = col < nv * dv;
@@ -4782,7 +4785,7 @@ if (live) {
     // CUDA: a warp a row, the lanes striding it, the sum by shuffles (a
     // thread a row left 48 threads to norm a decode step's heads)
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
-        ^ ( __lk_rec kit c `nl_gnorm_w` `long long warp = gid >> 5;
+        ^ ( _lk_rec kit c `nl_gnorm_w` `long long warp = gid >> 5;
 long long lane = gid & 31;
 bool live = warp < rows;
 long long row = live ? warp : 0;
@@ -4846,7 +4849,7 @@ if (live) {
     // destinations as 2-D windows (a block a row of each) — no check per
     // byte, and no per-thread cost per 34 bytes.
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) {
-        ^ ( __lk_rec kit c `nl_q8_repack_r` `if (gid < nblk / nb) {
+        ^ ( _lk_rec kit c `nl_q8_repack_r` `if (gid < nblk / nb) {
     long long drow = gid * nb * 34;
     WIN2(sb, src, gid * nb * 34, nb, 34, 34);
     WIN2(dd, dst, drow, nb, 2, 2);
@@ -4862,7 +4865,7 @@ if (live) {
     } {}
     // (the block and its two destinations as windows: a copy with no check
     // per byte)
-    ^ ( __lk_rec kit c `nl_q8_repack` `if (gid < nblk) {
+    ^ ( _lk_rec kit c `nl_q8_repack` `if (gid < nblk) {
     long long row = gid / nb;
     long long blk = gid - row * nb;
     long long drow = row * nb * 34;
