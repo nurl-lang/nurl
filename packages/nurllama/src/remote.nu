@@ -190,7 +190,12 @@ $ `weblog.nu`
         ? >= drop_id 0 { ( vec_push [i] . st gone drop_id ) } {}
         ? ( hist_rem_open id ( string_data ( __rem_state nx ) ) . st next . st gone ) {
             ( vec_clear [i] . st gone )
-        } { ( __rem_wfail id ) }
+        } {
+            // (its opening not written: it is never written later either,
+            // so the rows on disk stay the ones the evictions left)
+            = . nx evicted T
+            ( __rem_wfail id )
+        }
     } {}
     ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] nx ) )
     ( locked_restore [RemList] g_rem st )
