@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.17.12] — 2026-12-04
+
+### Added
+
+- `gpu_sm_count`: the device's streaming multiprocessors (CUDA attribute
+  `MULTIPROCESSOR_COUNT`; 0 on the CPU and WebGPU backends) — what a
+  persistent kernel sizes its grid by. nurllama's stream-K GEMM is the
+  first user.
+
+### Changed
+
+- A captured graph is uploaded to the device once, when it is
+  instantiated (`cuGraphUpload`): a 1000-node graph's every launch paid
+  ~0.44 ms of host time for it before. Needs a toolchain whose
+  `cuda_stubs` carries `cuGraphUpload` (added alongside) to link where
+  there is no CUDA driver.
+- `gpu_graph_launch` first drains the legacy stream: the graph's own
+  stream is non-blocking, so an upload the graph reads (a pageable
+  `cuMemcpyHtoD`, which may return before its DMA lands) was not ordered
+  before it.
+
 ## [0.17.11] — 2026-12-02
 
 ### Added

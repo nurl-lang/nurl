@@ -274,6 +274,10 @@ $ `deps/gpu/src/gpu.nu`
 
 @ gk_mem_total GpuKit kit → i { ^ ( gpu_mem_total . ( arc_get [GkInfo] . kit info ) gpu ) }
 
+// The device's streaming multiprocessors (0 on a backend without them):
+// a persistent kernel's grid.
+@ gk_sm_count GpuKit kit → i { ^ ( gpu_sm_count . ( arc_get [GkInfo] . kit info ) gpu ) }
+
 // ── Device-memory pool ────────────────────────────────────────────────
 //
 // cuMemAlloc and cuMemFree are not cheap and they SYNCHRONISE: measured

@@ -1259,6 +1259,10 @@ $ `stdlib/core/slice.nu`
                 ( string_push_float out / * # f ntg 1000.0 # f ? > tg_ms 0 tg_ms 1 )
                 ( string_push_str out ` tok/s   (ctx ` ) ( string_push_int out ( llm_n_ctx m ) ) ( string_push_str out `)` )
                 ( nurl_println ( string_data out ) )
+                ?? ( env_get `NURLLAMA_VERBOSE` ) { T _v → {
+                        : String pm ( string_from `[nurllama] device pool: ` )
+                        ( string_push_int pm / ( gk_pool_idle_bytes ) 1048576 ) ( string_push_str pm ` MiB idle; ` ) ( string_push_int pm ( gk_pool_count ) ) ( string_push_str pm ` blocks in all` )
+                        ( nurl_eprintln ( string_data pm ) ) } F → {} }
                 ^ 0
             }
             F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }

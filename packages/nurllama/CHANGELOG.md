@@ -2,6 +2,67 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.31.0] — 2026-12-04
+
+Qwen3.8-27B UD-Q5_K_XL on an RTX 4090, against llama.cpp (same GGUF, -fa 1):
+prompt pp512 873 -> 2830 tok/s (llama.cpp 3279), decode tg128 39.1 ->
+42.55 tok/s (llama.cpp 42.39), MTP decode ~87-98 tok/s (llama.cpp
+draft-mtp 69-81), and a larger context in less memory (65536 positions at
+q4 KV: 21818 MiB against llama.cpp + MTP's 22128; the whole free device
+now holds ~179k positions).
+
+### Added
+
+- **Integer tensor-core prefill GEMM** (`src/gemm8.nu`, gpukit's
+  IMMA16832): a chunk's x quantised to int8 per 32 (the norms and the
+  SwiGLU write it as they go), weights unpacked to int8 tiles (Q4_K, Q5_K,
+  Q6_K, Q8_0, IQ4_XS), K-quant mins by one f16 MMA a step, tail tiles split
+  along K with a fixed-order fixup (results do not depend on timing). x
+  lies in each 32-byte group as the MMA's B fragment takes it, so a tile
+  row is a plain 16-byte copy (gpukit LDQ). `NURLLAMA_G8=0` turns the
+  int8 GEMM off (and allocates none of its buffers): the shape-based
+  dispatch it bypassed takes those products again.
+- **Tensor-core flash attention for prefill** (`src/fattn_tc.nu`): f16
+  MMA, q4 / f16 KV, GQA rows a warp, online softmax in the accumulators.
+  `NURLLAMA_FA_TC=0`: the warp kernel.
+- **CUDA graphs for decode.** A decode step, a verification and a draft
+  replay as one graph each; the scalars that change between replays (the
+  rope position, the KV row, the attention's key count, a rollback's
+  state slot) are read from a small device buffer written before the
+  launch. `NURLLAMA_GRAPH=0`: launch by launch.
+- `NURLLAMA_DRAFT_PMIN` stops drafting after a draft the MTP block gives
+  less probability (default 0: off). `NURLLAMA_ARENA` (bit 1 the weights'
+  arena, bit 2 the small-block chunks; default both).
+
+### Changed
+
+- Decode: out-projections add into the residual stream (`NURLLAMA_ACC=0`
+  writes and adds as before), so the RMSNorm after them reads it only and
+  spreads over n/256 blocks; the sigmoid gate and DeltaNet's gated norm
+  leave their output quantised for the next matvec; beta and alpha are one
+  launch; Q8_0 takes the integer (DP4A) matvecs, and rows of 64+
+  superblocks (16384+ columns) share eight warps a row instead of four.
+- DeltaNet prefill: per-position norms and gates in one parallel prep
+  kernel, the recurrence staging 16 steps in shared memory (496 -> 183 us
+  a layer).
+- Weights live in one device allocation (views into an arena) and small
+  blocks come from 32 MB chunks: ~600 MB less than a cuMemAlloc a tensor;
+  the token table is dequantised on the device from raw rows; the context
+  is sized after the upload pool is released.
+- One model works on the device at a time in the process (every taking
+  of a model holds a process-wide lock first: the PRM bindings and a
+  graph capture act on process-wide state); a graph launch
+  waits for the uploads before it (gpu 0.17.12). The token table's device
+  path stands aside under `--weights` and falls back to the host rows when
+  its upload or dequantise fails.
+- Web chat: the *Think* box decides whether a reply's reasoning shows. A
+  model that reasons anyway (Qwen3.8 does with the box clear) gathers it
+  in a closed *Thinking…* fold that opens on a click; with the box ticked
+  the fold streams open as before.
+- `tests/qwen35_test.sh` checks the exact forms (`NURLLAMA_G8=0
+  NURLLAMA_X8=0 NURLLAMA_FA_TC=0`) to 1e-3 of the span with the same top-5,
+  and the default int8 forms to 2e-2 with the same argmax.
+
 ## [0.30.0] — 2026-12-04
 
 ### Added

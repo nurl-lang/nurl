@@ -88,6 +88,8 @@ $ `stdlib/std/floatbits.nu`
 
 & `cuda` @ cuGraphLaunch i exec i stream → i32
 
+& `cuda` @ cuGraphUpload i exec i stream → i32
+
 & `cuda` @ cuGraphExecDestroy i exec → i32
 
 & `cuda` @ cuGraphDestroy i graph → i32
@@ -197,6 +199,14 @@ unsafe @ cuda_device_cc i dev → i {
     ? != # i ( cuDeviceGetAttribute major # i32 75 # i32 dev ) 0 { = major # i32 0 } {}
     ? != # i ( cuDeviceGetAttribute minor # i32 76 # i32 dev ) 0 { = minor # i32 0 } {}
     ^ + * # i major 10 # i minor
+}
+
+// The device's streaming multiprocessors (attribute 16,
+// MULTIPROCESSOR_COUNT). 0 when the query fails.
+unsafe @ cuda_device_sms i dev → i {
+    : ~ i32 n # i32 0
+    ? != # i ( cuDeviceGetAttribute n # i32 16 # i32 dev ) 0 { ^ 0 } {}
+    ^ # i n
 }
 
 // Total device memory in bytes (0 on failure).
@@ -458,13 +468,25 @@ unsafe @ cuda_graph_end → i {
     : ~ i exec 0
     : i rc2 # i ( cuGraphInstantiateWithFlags exec graph 0 )
     : i _d # i ( cuGraphDestroy graph )
-    ? & == rc2 0 != exec 0 { ^ exec } {}
+    // (uploaded to the device once, now: a large graph's every launch
+    // otherwise pays for it — 0.44 ms of host time a launch for a 1000-node
+    // decode step)
+    ? & == rc2 0 != exec 0 {
+        : i _u # i ( cuGraphUpload exec ( __cuda_gstream ) )
+        ^ exec
+    } {}
     ^ 0
 }
 
 // Launch the captured sequence and wait for it. 0 = ok.
+// (The graph's stream is non-blocking: nothing orders it after work on
+// the legacy stream — an upload the graph reads, whose pageable copy may
+// return before its DMA lands. So that stream is drained first; with the
+// device idle between replays this costs microseconds.)
 raw @ cuda_graph_launch i exec → i {
     : i st ( __cuda_gstream )
+    : i rc0 # i ( cuStreamSynchronize 0 )
+    ? == rc0 0 {} { ^ rc0 }
     : i rc # i ( cuGraphLaunch exec st )
     ? == rc 0 { ^ # i ( cuStreamSynchronize st ) } {}
     ^ rc

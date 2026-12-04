@@ -74,18 +74,36 @@ parity() {
     local label="$1" prompt="$2" n="$3"
     local ids ref_ids ref_txt our_txt
     ids=$("$NL" tokenize "$M" "$prompt")
-    "$NL" logits "$M" "$prompt" > "$WORK/ours.logits"
     "$PY" tests/qwen35_ref.py "$M" "$ids" > "$WORK/ref.logits"
-    "$PY" - "$WORK" <<'PYEOF' && ok "$label: logits match numpy (same argmax + top-5)" || bad "$label: logits parity"
+    # the exact forms: the f16 tensor-core GEMM (NURLLAMA_G8=0), float x
+    # in the few-position matvecs (NURLLAMA_X8=0), the warp attention
+    # (NURLLAMA_FA_TC=0) — x and weights rounded to f16 at most
+    NURLLAMA_G8=0 NURLLAMA_X8=0 NURLLAMA_FA_TC=0 "$NL" logits "$M" "$prompt" > "$WORK/ours.logits"
+    "$PY" - "$WORK" 1e-3 5 <<'PYEOF' && ok "$label: logits match numpy (same argmax + top-5)" || bad "$label: logits parity"
 import sys, numpy as np
-w = sys.argv[1]
+w, tol, top = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
 a = np.loadtxt(w+'/ours.logits'); b = np.loadtxt(w+'/ref.logits')
+assert a.ndim == 1 and b.ndim == 1 and a.shape == b.shape, "logits shapes %s vs %s" % (a.shape, b.shape)
 span = b.max() - b.min()
 assert a.argmax() == b.argmax(), "argmax differs"
-assert list(np.argsort(-a)[:5]) == list(np.argsort(-b)[:5]), "top-5 differ"
+assert list(np.argsort(-a)[:top]) == list(np.argsort(-b)[:top]), "top-%d differ" % top
 # (the batched prompt paths run the tensor cores, x and weights rounded to
-# f16: a few 1e-4 of the span, where the f32 forms were within 1e-5)
-assert np.abs(a-b).max() < span*1e-3, "max delta %g vs span %g" % (np.abs(a-b).max(), span)
+# f16: a few 1e-4 of the span, where the f32 forms were within 1e-5; the
+# int8 GEMM rounds x to int8 a 32-group — llama.cpp's MMQ activations —
+# about 1e-2)
+assert np.abs(a-b).max() < span*tol, "max delta %g vs span %g" % (np.abs(a-b).max(), span)
+PYEOF
+    # the default fast forms: int8 x in the GEMM and the matvecs (llama.cpp
+    # MMQ / MMVQ's q8_1 activations), f16 Q and P in the tensor-core attention
+    "$NL" logits "$M" "$prompt" > "$WORK/ours.logits"
+    "$PY" - "$WORK" 2e-2 1 <<'PYEOF' && ok "$label: default (int8 x) logits match numpy (same argmax, 2e-2 of the span)" || bad "$label: default logits parity"
+import sys, numpy as np
+w, tol, top = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
+a = np.loadtxt(w+'/ours.logits'); b = np.loadtxt(w+'/ref.logits')
+assert a.ndim == 1 and b.ndim == 1 and a.shape == b.shape, "logits shapes %s vs %s" % (a.shape, b.shape)
+span = b.max() - b.min()
+assert a.argmax() == b.argmax(), "argmax differs"
+assert np.abs(a-b).max() < span*tol, "max delta %g vs span %g" % (np.abs(a-b).max(), span)
 PYEOF
     ref_ids=$("$PY" tests/qwen35_ref.py "$M" "$ids" greedy "$n")
     ref_txt=$("$NL" detok "$M" $ref_ids)

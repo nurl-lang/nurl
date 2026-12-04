@@ -47,7 +47,7 @@ $ `stdlib/ext/env.nu`
 
 // Record `body` over `c`, append it to `plan`. F (and why, on stderr — a
 // refused kernel is a bug in this file) when it is refused.
-@ __lk_rec GpuKit kit inout GkCall c s name s body i nblocks i block inout ( Vec GkLaunch ) plan → b {
+@ _lk_rec GpuKit kit inout GkCall c s name s body i nblocks i block inout ( Vec GkLaunch ) plan → b {
     : GkLaunch l ( gk_record_dev kit c name body nblocks block )
     ? ( gk_launch_ok l ) {} {
         ( nurl_eprint `nurllama: kernel ` ) ( nurl_eprint name ) ( nurl_eprint `: ` )
@@ -56,6 +56,78 @@ $ `stdlib/ext/env.nu`
     }
     ( vec_push [GkLaunch] plan l )
     ^ T
+}
+
+// ── per-replay scalars in device memory ─────────────────────────────
+//
+// A plan replayed as a CUDA graph cannot have its launches' arguments
+// changed; the few that change from replay to replay — the position
+// (rope, the KV row written), the attention's key count, a rollback's
+// state slot — are read instead from PRM, a small i64 device buffer the
+// host writes before each replay: PRM[0] = pos0, PRM[1] = npos0,
+// PRM[2] = sfrom. While lk_prm_on is in force, the kernels that take them
+// are built that way (their scalar bound under a spare name).
+: LkPrm { b on GkBuf buf }
+
+@ __lk_prm0 → ( Locked LkPrm ) { ^ ( locked_new [LkPrm] @ LkPrm { F ( gk_buf_none GK_I64 ) } ) }
+
+: ( Locked LkPrm ) g_lk_prm ( __lk_prm0 )
+
+@ lk_prm_on GkBuf b → v {
+    : ~ LkPrm st ( locked_take [LkPrm] g_lk_prm )
+    = . st on T
+    = . st buf ( gk_buf_view b 0 ( gk_buf_len b ) )
+    ( locked_restore [LkPrm] g_lk_prm st )
+}
+
+@ lk_prm_off → v {
+    : ~ LkPrm st ( locked_take [LkPrm] g_lk_prm )
+    = . st on F
+    = . st buf ( gk_buf_none GK_I64 )
+    ( locked_restore [LkPrm] g_lk_prm st )
+}
+
+@ lk_prm_active → b {
+    : LkPrm st ( locked_take [LkPrm] g_lk_prm )
+    : b r . st on
+    ( locked_restore [LkPrm] g_lk_prm st )
+    ^ r
+}
+
+// Scalar `name` (value v) of call c: bound as is, or — PRM on — read from
+// PRM[slot] (times mul) by a line the caller puts first in the body.
+@ _lk_pscalar inout GkCall c s name i v i slot i mul → String {
+    : ~ LkPrm st ( locked_take [LkPrm] g_lk_prm )
+    : b on . st on
+    : GkBuf pb ( gk_buf_view . st buf 0 ( gk_buf_len . st buf ) )
+    ( locked_restore [LkPrm] g_lk_prm st )
+    ? on {} {
+        ( gk_call_i64 c name v )
+        ^ ( string_new )
+    }
+    ? < ( __gkc_find_name c `PRM` ) 0 { ( gk_call_dev_in c `PRM` pb ) } {}
+    : ~ String o ( string_from `long long ` )
+    ( string_push_str o name ) ( string_push_str o ` = LD(PRM, ` ) ( string_push_int o slot ) ( string_push_str o `) * ` ) ( string_push_int o mul ) ( string_push_str o `;
+` )
+    ^ o
+}
+
+@ __gkc_find_name GkCall c s name → i {
+    : i n ( vec_len [String] . c names )
+    : ~ i k 0
+    ~ < k n {
+        ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . c names k ) ) name ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// sfrom (lk_ssm_conv / lk_deltanet): from PRM[2] while PRM is on and the
+// call has slots; -1 without them.
+@ __lk_psfrom inout GkCall c GkBuf sk i sfrom → String {
+    ? ( gk_buf_ok sk ) { ^ ( _lk_pscalar c `sfrom` sfrom 2 1 ) } {}
+    ( gk_call_i64 c `sfrom` -1 )
+    ^ ( string_new )
 }
 
 // Replay `plan`, in order. F on a device error.
@@ -283,6 +355,128 @@ if (tid == 0) {
     for (int u = 0; u < 8; u++) { tot += LD(red, u); }
     ST(y, yoff + b * rows + r, tot);
 }`
+}
+
+// Two q8_0 matvecs of `rows` rows each over the same x — a DeltaNet
+// layer's beta and alpha projections (48 × 5120) — in one launch of the
+// block-a-row kernel: y ← W·x, y2 ← W2·x. (CUDA, rows < 2048, few
+// positions; two launches of 2.4 µs were most of their cost.)
+@ lk_matvec2_q8 GpuKit kit LkW w i woff LkW w2 i woff2 GkBuf x i xoff GkBuf y GkBuf y2 i rows i cols i batch inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes_in c `W` . w q ) ( gk_call_bytes_in c `W2` . w2 q )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y ) ( gk_call_dev c `y2` y2 )
+    ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_i64 c `woff` woff ) ( gk_call_i64 c `woff2` woff2 ) ( gk_call_i64 c `xoff` xoff )
+    ^ ( _lk_rec kit c `nl_mv2_q8_0_bk` `SHARED_F(red, 8);
+long long nrb = rows * batch;
+bool two = bid >= nrb;
+long long rb = two ? bid - nrb : bid;
+long long b = rb / rows;
+long long r = rb % rows;
+long long x0 = xoff + b * cols;
+long long nb = cols / 32;
+long long w0 = (two ? woff2 : woff) + r * nb * 34;
+long long q0 = w0 + nb * 2;
+long long nw = cols / 4;
+float acc = 0.0f;
+for (long long w = tid; w < nw; w += 256) {
+    long long da = w0 + 2 * (w >> 3);
+    long long qa = q0 + 4 * w;
+    float d = F16(two ? LD16(W2, da) : LD16(W, da));
+    unsigned int qw = (qa & 3) == 0 ? (two ? LD32(W2, qa) : LD32(W, qa)) : (two ? (LD16(W2, qa) | (LD16(W2, qa + 2) << 16)) : (LD16(W, qa) | (LD16(W, qa + 2) << 16)));
+    float xa0;
+    float xa1;
+    float xa2;
+    float xa3;
+    LD4(x, x0 + 4 * w, xa0, xa1, xa2, xa3);
+    acc += d * ((float)(signed char)(qw & 255u) * xa0 + (float)(signed char)((qw >> 8) & 255u) * xa1 + (float)(signed char)((qw >> 16) & 255u) * xa2 + (float)(signed char)(qw >> 24) * xa3);
+}
+for (int m = 16; m > 0; m >>= 1) { acc += SHFL_XOR(acc, m); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, acc); }
+SYNC();
+if (tid == 0) {
+    float tot = 0.0f;
+    for (int u = 0; u < 8; u++) { tot += LD(red, u); }
+    if (two) { ST(y2, b * rows + r, tot); } else { ST(y, b * rows + r, tot); }
+}` * 2 * rows batch 256 plan )
+}
+
+// q8_0 (split layout) with few rows over many positions — a DeltaNet
+// layer's alpha and beta projections (48 × 5120) on a prefill chunk: a
+// warp takes 4 positions × 8 rows, each lane a word of each row per step
+// (a row's word serves the four positions, a position's x word the eight
+// rows), the partials joined by shuffles. The block-a-row kernel took
+// 104 µs a chunk: it re-read x for every row.
+@ __lk_mv_q8_0_sr → String {
+    : ~ String o ( string_from `long long gw = bid * 8 + (tid >> 5);
+long long lane = tid & 31;
+long long ngr = (rows + 7) / 8;
+long long p0 = (gw / ngr) * 4;
+long long r0 = (gw % ngr) * 8;
+long long nb = cols / 32;
+long long rb = nb * 34;
+long long nw = cols / 4;
+` )
+    : ~ i q 0
+    ~ < q 4 {
+        ( string_push_str o `long long xp` ) ( string_push_int o q ) ( string_push_str o ` = xoff + (p0 + ` ) ( string_push_int o q ) ( string_push_str o ` < batch ? p0 + ` ) ( string_push_int o q ) ( string_push_str o ` : 0) * cols;
+` )
+        = q + q 1
+    }
+    : ~ i r 0
+    ~ < r 8 {
+        ( string_push_str o `long long wb` ) ( string_push_int o r ) ( string_push_str o ` = woff + (r0 + ` ) ( string_push_int o r ) ( string_push_str o ` < rows ? r0 + ` ) ( string_push_int o r ) ( string_push_str o ` : rows - 1) * rb;
+` )
+        = q 0
+        ~ < q 4 { ( string_push_str o `float a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o ` = 0.0f;
+` ) = q + q 1 }
+        = r + r 1
+    }
+    ( string_push_str o `for (long long w = lane; w < nw; w += 32) {
+` )
+    = q 0
+    ~ < q 4 {
+        ( string_push_str o `    float x` ) ( string_push_int o q ) ( string_push_str o `a; float x` ) ( string_push_int o q ) ( string_push_str o `b; float x` ) ( string_push_int o q ) ( string_push_str o `c; float x` ) ( string_push_int o q ) ( string_push_str o `d;
+    LD4(x, xp` ) ( string_push_int o q ) ( string_push_str o ` + 4 * w, x` ) ( string_push_int o q ) ( string_push_str o `a, x` ) ( string_push_int o q ) ( string_push_str o `b, x` ) ( string_push_int o q ) ( string_push_str o `c, x` ) ( string_push_int o q ) ( string_push_str o `d);
+` )
+        = q + q 1
+    }
+    = r 0
+    ~ < r 8 {
+        ( string_push_str o `    {
+    long long qa = wb` ) ( string_push_int o r ) ( string_push_str o ` + 2 * nb + 4 * w;
+    float d = F16(LD16(W, wb` ) ( string_push_int o r ) ( string_push_str o ` + 2 * (w >> 3)));
+    unsigned int qw = (((qa & 3) == 0) ? LD32(W, qa) : (LD16(W, qa) | (LD16(W, qa + 2) << 16)));
+    float w0 = d * (float)(signed char)(qw & 255u);
+    float w1 = d * (float)(signed char)((qw >> 8) & 255u);
+    float w2 = d * (float)(signed char)((qw >> 16) & 255u);
+    float w3 = d * (float)(signed char)(qw >> 24);
+` )
+        = q 0
+        ~ < q 4 {
+            ( string_push_str o `    a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o ` += w0 * x` )
+            ( string_push_int o q ) ( string_push_str o `a + w1 * x` ) ( string_push_int o q ) ( string_push_str o `b + w2 * x` ) ( string_push_int o q ) ( string_push_str o `c + w3 * x` ) ( string_push_int o q ) ( string_push_str o `d;
+` )
+            = q + q 1
+        }
+        ( string_push_str o `    }
+` )
+        = r + r 1
+    }
+    ( string_push_str o `}
+` )
+    = r 0
+    ~ < r 8 {
+        = q 0
+        ~ < q 4 {
+            ( string_push_str o `for (int m = 16; m > 0; m >>= 1) { a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o ` += SHFL_XOR(a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o `, m); }
+if (lane == ` ) ( string_push_int o + * r 4 q ) ( string_push_str o ` && r0 + ` ) ( string_push_int o r ) ( string_push_str o ` < rows && p0 + ` ) ( string_push_int o q ) ( string_push_str o ` < batch) { ST(y, yoff + (p0 + ` ) ( string_push_int o q ) ( string_push_str o `) * rows + r0 + ` ) ( string_push_int o r ) ( string_push_str o `, a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o `); }
+` )
+            = q + q 1
+        }
+        = r + r 1
+    }
+    ^ o
 }
 
 // The host's (CPU backend) single-position q8_0 matvec. Four blocks at a
@@ -1263,7 +1457,7 @@ if (gid < rows) {
 // — a plan records what they chose).
 : ~ i g_lk_env_done 0
 
-@ __lk_env → v {
+@ _lk_env → v {
     ? != g_lk_env_done 0 { ^ } {}
     = g_lk_env_done 1
     ?? ( env_get `NURLLAMA_BFLY` ) { T xv → { ?? ( string_to_int xv ) { T xn → { = g_lk_bfly xn } F _ → {} } } F → {} }
@@ -1662,10 +1856,13 @@ int j = (int)((lane & 3) * 4);
 // few positions that is what bounded __lk_bt (the x reads and the
 // registers holding them). `wq` declares wa, wb (unsigned) and fa, fb, mna,
 // mnb (float) for the row block at bp.
-@ __lk_bq i nb i blk i bs s pre s xa s xb s wld s wq b mins → String {
+// (`P`: warps a block — 4; 8 for long rows, where a warp's run of blocks
+// is long. `acc`: the matvec adds into y — y ← y + W·x, a residual stream
+// updated by its out-projection — rather than writing it.)
+@ __lk_bq i P b acc i nb i blk i bs s pre s xa s xb s wld s wq b mins → String {
     : i R ( __lk_bq_r nb )
     : ~ String o ( string_from `SHARED_F(red4, ` )
-    ( string_push_int o * * 4 nb R ) ( string_push_str o `);
+    ( string_push_int o * * P nb R ) ( string_push_str o `);
 long long part = tid >> 5;
 long long lane = tid & 31;
 long long ng = (batch + ` )
@@ -1696,7 +1893,7 @@ long long ngx = cols / 32;
         = k + k 1
     }
     ( string_push_str o pre )
-    ( string_push_str o `for (long long blkk = part; blkk < nblk; blkk += 4) {
+    ( string_push_str o `for (long long blkk = part; blkk < nblk; blkk += ` ) ( string_push_int o P ) ( string_push_str o `) {
     long long xa = ` ) ( string_push_str o xa ) ( string_push_str o `;
     long long xb = ` ) ( string_push_str o xb ) ( string_push_str o `;
 ` )
@@ -1776,14 +1973,19 @@ if (lane == 0) { ST(red4, part * ` ) ( string_push_int o * R nb ) ( string_push_
 if (tid < ` ) ( string_push_int o ns ) ( string_push_str o `) {
     long long kq = tid % ` ) ( string_push_int o nb ) ( string_push_str o `;
     long long rq = rb + tid / ` ) ( string_push_int o nb ) ( string_push_str o `;
-    float tot = LD(red4, tid) + LD(red4, ` ) ( string_push_int o ns ) ( string_push_str o ` + tid) + LD(red4, ` ) ( string_push_int o * 2 ns ) ( string_push_str o ` + tid) + LD(red4, ` ) ( string_push_int o * 3 ns ) ( string_push_str o ` + tid);
-    if (b0 + kq < batch && rq < rows) { ST(y, yoff + (b0 + kq) * rows + rq, tot); }
+    float tot = LD(red4, tid)` )
+    : ~ i pp 1
+    ~ < pp P { ( string_push_str o ` + LD(red4, ` ) ( string_push_int o * pp ns ) ( string_push_str o ` + tid)` ) = pp + pp 1 }
+    ( string_push_str o `;
+    if (b0 + kq < batch && rq < rows) { ` )
+    ? acc { ( string_push_str o `long long yi = yoff + (b0 + kq) * rows + rq; ST(y, yi, LD(y, yi) + tot);` ) } { ( string_push_str o `ST(y, yoff + (b0 + kq) * rows + rq, tot);` ) }
+    ( string_push_str o ` }
 }` )
     ^ o
 }
 
 // Q4_K / Q5_K: the lane's runs are sub-blocks a and a + 1 (as __lk_bt_qk).
-@ __lk_bq_qk b five i nb → String {
+@ __lk_bq_qk i P b acc b five i nb → String {
     : ~ String ld ( string_from `    unsigned int dm# = LD32(W, bp#);
     unsigned int s0# = LD32(W, bp# + 4);
     unsigned int s1# = LD32(W, bp# + 8);
@@ -1814,7 +2016,7 @@ if (tid < ` ) ( string_push_int o ns ) ( string_push_str o `) {
     wb = wb | (((hw# >> (a + 1)) & 16843009u) << 4);
 ` )
     } {}
-    ^ ( __lk_bq nb 256 ? five 176 144 `int jg = (int)(lane >> 3);
+    ^ ( __lk_bq P acc nb 256 ? five 176 144 `int jg = (int)(lane >> 3);
 int p = (int)((lane & 7) * 4);
 int a = 2 * jg;
 int sh8 = 8 * (a & 3);
@@ -1824,8 +2026,8 @@ int sh8b = 8 * ((a + 1) & 3);
 
 // Q6_K: six-bit q − 32 as int8, per byte without borrows: (v | 0x80) − 32,
 // then the top bit flipped back.
-@ __lk_bq_q6k i nb → String {
-    ^ ( __lk_bq nb 256 210 `int hn = (int)(lane >> 4);
+@ __lk_bq_q6k i P b acc i nb → String {
+    ^ ( __lk_bq P acc nb 256 210 `int hn = (int)(lane >> 4);
 int of = (int)((lane & 15) * 4);
 int lq = of & 31;
 int up = of >> 5;
@@ -1846,6 +2048,22 @@ int is = 8 * hn + (lq >> 4) + 2 * up;
 ` F )
 }
 
+// Q8_0 (the split row layout: the row's f16 scales, then its quants): a
+// "superblock" is 256 elements — eight blocks — so lane l takes elements
+// 4l .. 4l + 3 and 128 + 4l .. of it; its quants are int8 already.
+@ __lk_bq_q8 i P b acc i nb → String {
+    ^ ( __lk_bq P acc nb 256 272 `int qh8 = (int)(lane >> 3);
+` `blkk * 256 + 4 * lane` `blkk * 256 + 128 + 4 * lane` `    unsigned int qwa# = LD32(W, wr# + 2 * ngx + blkk * 256 + 4 * lane);
+    unsigned int qwb# = LD32(W, wr# + 2 * ngx + blkk * 256 + 128 + 4 * lane);
+    unsigned int dwa# = LD16(W, wr# + 2 * (blkk * 8 + qh8));
+    unsigned int dwb# = LD16(W, wr# + 2 * (blkk * 8 + 4 + qh8));
+` `    float fa = F16(dwa#);
+    float fb = F16(dwb#);
+    unsigned int wa = qwa#;
+    unsigned int wb = qwb#;
+` F )
+}
+
 // IQ4_XS: the codebook's int8 values, four nibbles to a word.
 @ __lk_iq4b s e → String {
     : ~ String o ( string_from `((unsigned int)((((` )
@@ -1854,7 +2072,7 @@ int is = 8 * hn + (lq >> 4) + 2 * up;
     ^ o
 }
 
-@ __lk_bq_iq4xs i nb → String {
+@ __lk_bq_iq4xs i P b acc i nb → String {
     : ~ String w ( string_from `    unsigned int qw = qw#;
     int shi = (int)(dh# >> 16);
     int ls = (int)((sl4# >> (8 * (ib >> 1) + 4 * (ib & 1))) & 15u) | (((shi >> (2 * ib)) & 3) << 4);
@@ -1871,7 +2089,7 @@ int is = 8 * hn + (lq >> 4) + 2 * up;
     ( string_push_str w ( string_data ( __lk_iq4b `qw >> 20` ) ) ) ( string_push_str w ` << 16) | (` )
     ( string_push_str w ( string_data ( __lk_iq4b `qw >> 28` ) ) ) ( string_push_str w ` << 24);
 ` )
-    ^ ( __lk_bq nb 256 136 `int ib = (int)(lane >> 2);
+    ^ ( __lk_bq P acc nb 256 136 `int ib = (int)(lane >> 2);
 int j = (int)((lane & 3) * 4);
 ` `blkk * 256 + ib * 32 + j` `blkk * 256 + ib * 32 + j + 16` `    unsigned int dh# = LD32(W, bp#);
     unsigned int sl4# = LD32(W, bp# + 4);
@@ -1885,12 +2103,12 @@ int j = (int)((lane & 3) * 4);
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
     ( gk_call_i64 c `xoff` xoff ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_rec kit c `nl_quant_x8` `long long e = bid * 128 + tid;
+    ^ ( _lk_rec kit c `nl_quant_x8` `long long e = bid * 128 + tid;
 float v = e < n ? LD(x, xoff + e) : 0.0f;
 float am = fabsf(v);
 for (int off = 16; off > 0; off >>= 1) { am = fmaxf(am, SHFL_XOR(am, off)); }
-float d = am / 127.0f;
-float id = d > 0.0f ? 1.0f / d : 0.0f;
+float d = am * (1.0f / 127.0f);
+float id = am > 0.0f ? 127.0f / am : 0.0f;
 int q = (int)roundf(v * id);
 if (e < n) { ST(XQ, e, (unsigned int)(q & 255)); }
 if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
@@ -1900,9 +2118,17 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
 // (lk_rmsnorm_x8, lk_silumul_x8)? (The weights' type is the matvec's
 // business: one that cannot read int8 reads the f32 x, written anyway.)
 @ lk_x8_shape_ok GpuKit kit b warp i cols i batch GkBuf xq → b {
-    ( __lk_env )
+    ( _lk_env )
     ? | | ! warp ! ( gk_buf_ok xq ) < g_lk_x8 1 { ^ F } {}
     ^ & & & >= batch g_lk_x8_min <= batch g_lk_x8_max == % cols 256 0 <= * batch cols * 4 ( gk_buf_len xq )
+}
+
+// Where lk_gemm8's x holds element e (an expression over the C text e).
+@ lk_g8_pos s e → String {
+    : ~ String o ( string_from `((((` )
+    ( string_push_str o e ) ( string_push_str o `) >> 5) << 5) | ((` ) ( string_push_str o e ) ( string_push_str o `) & 3) | ((((` )
+    ( string_push_str o e ) ( string_push_str o `) >> 2) & 3) << 3) | ((((` ) ( string_push_str o e ) ( string_push_str o `) >> 4) & 1) << 2))` )
+    ^ o
 }
 
 // The int8 quantisation of value `v` at element `e` (of a position-major
@@ -1910,17 +2136,26 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
 // group (e consecutive across the warp, the group 32-aligned) — so it is
 // cut into a cooperative body in block-uniform flow, `ok` masking the
 // stores of lanes past the end.
-@ __lk_q8_tail s v s e s ok → String {
+@ __lk_q8_tail s v s e s ok b sums → String {
     : ~ String o ( string_from `    {
     float am = fabsf(` )
     ( string_push_str o v ) ( string_push_str o `);
     for (int m8 = 16; m8 > 0; m8 >>= 1) { am = fmaxf(am, SHFL_XOR(am, m8)); }
-    float d8 = am / 127.0f;
-    float id8 = d8 > 0.0f ? 1.0f / d8 : 0.0f;
+    float d8 = am * (1.0f / 127.0f);
+    float id8 = am > 0.0f ? 127.0f / am : 0.0f;
     int q8 = (int)roundf(` ) ( string_push_str o v ) ( string_push_str o ` * id8);
-    if (` ) ( string_push_str o ok ) ( string_push_str o `) { ST(XQ, ` ) ( string_push_str o e ) ( string_push_str o `, (unsigned int)(q8 & 255)); }
+    if (` ) ( string_push_str o ok ) ( string_push_str o `) { ST(XQ, ` ) ( string_push_str o ? sums ( string_data ( lk_g8_pos e ) ) e ) ( string_push_str o `, (unsigned int)(q8 & 255)); }
     if (` ) ( string_push_str o ok ) ( string_push_str o ` && ((` ) ( string_push_str o e ) ( string_push_str o `) & 31) == 0) { ST(XD, (` ) ( string_push_str o e ) ( string_push_str o `) >> 5, d8); }
-    }
+` )
+    // (`sums`: XS ← d·Σq of the group too, XQ in lk_g8_pos order —
+    // lk_gemm8's x, as lk_quant_g8 writes it)
+    ? sums {
+        ( string_push_str o `    int sq8 = q8;
+    for (int m8 = 16; m8 > 0; m8 >>= 1) { sq8 += SHFL_XOR(sq8, m8); }
+    if (` ) ( string_push_str o ok ) ( string_push_str o ` && ((` ) ( string_push_str o e ) ( string_push_str o `) & 31) == 0) { ST(XS, (` ) ( string_push_str o e ) ( string_push_str o `) >> 5, d8 * (float)sq8); }
+` )
+    } {}
+    ( string_push_str o `    }
 ` )
     ^ o
 }
@@ -1928,37 +2163,59 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
 // x ← x + t (the residual), then y ← RMSNorm(x)·w, in one launch (n >
 // 2048, CUDA; rows of n, contiguous) — and, `q8`, y quantised for
 // lk_matvec_x8 as lk_rmsnorm_x8 leaves it.
-@ lk_add_rmsnorm GpuKit kit GkBuf x GkBuf t GkBuf w GkBuf y i n f eps i batch b q8 GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+@ lk_add_rmsnorm GpuKit kit GkBuf x GkBuf t GkBuf w GkBuf y i n f eps i batch b q8 GkBuf xq GkBuf xd GkBuf xsm inout ( Vec GkLaunch ) plan → b {
+    : b sums & q8 ( gk_buf_ok xsm )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x ) ( gk_call_dev_in c `t` t ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
     ? q8 { ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd ) } {}
+    ? sums { ( gk_call_dev c `XS` xsm ) } {}
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
+    // (each thread's n / 1024 values stay in registers between the sum
+    // and the scaling: x is read once, not twice)
+    : i nit / + n 1023 1024
     : ~ String o ( string_from `SHARED_F(red, 32);
 long long row = bid;
 float ss = 0.0f;
-for (long long j = tid; j < n; j += 1024) { float v = LD(x, row * n + j) + LD(t, row * n + j); ST(x, row * n + j, v); ss += v * v; }
-for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+` )
+    : ~ i it 0
+    ~ < it nit {
+        ( string_push_str o `long long i` ) ( string_push_int o it ) ( string_push_str o ` = ` ) ( string_push_int o * it 1024 ) ( string_push_str o ` + tid;
+float v` ) ( string_push_int o it ) ( string_push_str o ` = i` ) ( string_push_int o it ) ( string_push_str o ` < n ? LD(x, row * n + i` ) ( string_push_int o it ) ( string_push_str o `) + LD(t, row * n + i` ) ( string_push_int o it ) ( string_push_str o `) : 0.0f;
+if (i` ) ( string_push_int o it ) ( string_push_str o ` < n) { ST(x, row * n + i` ) ( string_push_int o it ) ( string_push_str o `, v` ) ( string_push_int o it ) ( string_push_str o `); }
+ss += v` ) ( string_push_int o it ) ( string_push_str o ` * v` ) ( string_push_int o it ) ( string_push_str o `;
+` )
+        = it + it 1
+    }
+    ( string_push_str o `for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
 if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
 SYNC();
-float tot = 0.0f;
-for (int u = 0; u < 32; u++) { tot += LD(red, u); }
+float tot = LD(red, tid & 31);
+for (int m = 16; m > 0; m >>= 1) { tot += SHFL_XOR(tot, m); }
 float inv = rsqrtf(tot / n + (float)eps);
-long long nit = (n + 1023) / 1024;
-for (long long it = 0; it < nit; it++) {
-    long long i = it * 1024 + tid;
+` )
+    = it 0
+    ~ < it nit {
+        ( string_push_str o `{
+    long long i = i` ) ( string_push_int o it ) ( string_push_str o `;
     bool ok = i < n;
-    float v = ok ? LD(x, row * n + i) * inv * LD(w, i) : 0.0f;
+    float v = ok ? v` ) ( string_push_int o it ) ( string_push_str o ` * inv * LD(w, i) : 0.0f;
     if (ok) { ST(y, row * n + i, v); }
 ` )
-    ? q8 { ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` ) ) ) } {}
-    ( string_push_str o `}` )
-    ^ ( __lk_rec kit c ? q8 `nl_add_rmsnorm8` `nl_add_rmsnorm` ( string_data o ) batch 1024 plan )
+        ? q8 { ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` sums ) ) ) } {}
+        ( string_push_str o `}
+` )
+        = it + it 1
+    }
+    ^ ( _lk_rec kit c ? sums `nl_add_rmsnorm8s` ? q8 `nl_add_rmsnorm8` `nl_add_rmsnorm` ( string_data o ) batch 1024 plan )
 }
 
 // lk_rmsnorm_s's long-row form (n > 2048, CUDA) that also leaves y
 // quantised for lk_matvec_x8 (XQ / XD: position-major, cols = n).
-@ lk_rmsnorm_x8 GpuKit kit GkBuf x i xs GkBuf w GkBuf y i ys i n f eps i batch GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+@ lk_rmsnorm_x8 GpuKit kit GkBuf x i xs GkBuf w GkBuf y i ys i n f eps i batch GkBuf xq GkBuf xd GkBuf xsm inout ( Vec GkLaunch ) plan → b {
+    : b sums ( gk_buf_ok xsm )
+    ? & & ! sums <= batch 8 == % n 256 0 { ^ ( __lk_rmsnorm_x8_sl kit x xs w y ys n eps batch xq xd plan ) } {}
     : ~ GkCall c ( gk_call_new )
+    ? sums { ( gk_call_dev c `XS` xsm ) } {}
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
     ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
@@ -1970,8 +2227,8 @@ for (long long j = tid; j < n; j += 1024) { float v = LD(x, row * xs + j); ss +=
 for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
 if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
 SYNC();
-float tot = 0.0f;
-for (int u = 0; u < 32; u++) { tot += LD(red, u); }
+float tot = LD(red, tid & 31);
+for (int m = 16; m > 0; m >>= 1) { tot += SHFL_XOR(tot, m); }
 float inv = rsqrtf(tot / n + (float)eps);
 long long nit = (n + 1023) / 1024;
 for (long long it = 0; it < nit; it++) {
@@ -1980,39 +2237,80 @@ for (long long it = 0; it < nit; it++) {
     float v = ok ? LD(x, row * xs + i) * inv * LD(w, i) : 0.0f;
     if (ok) { ST(y, row * ys + i, v); }
 ` )
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` ) ) )
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` sums ) ) )
     ( string_push_str o `}` )
-    ^ ( __lk_rec kit c `nl_rmsnorm_k8` ( string_data o ) batch 1024 plan )
+    ^ ( _lk_rec kit c ? sums `nl_rmsnorm_k8s` `nl_rmsnorm_k8` ( string_data o ) batch 1024 plan )
+}
+
+// lk_rmsnorm_x8 for a few rows: a row is n / 256 blocks, each summing the
+// whole row's squares (from L2: x is not written) and scaling its own 256
+// values — one block a row ran its quantisation tail on a single SM,
+// 5.2 µs a 5120 row against 1.8.
+@ __lk_rmsnorm_x8_sl GpuKit kit GkBuf x i xs GkBuf w GkBuf y i ys i n f eps i batch GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
+    ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
+    ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys )
+    : i ns / n 256
+    : ~ String o ( string_from `SHARED_F(red, 8);
+long long ns = n / 256;
+long long row = bid / ns;
+long long i = (bid % ns) * 256 + tid;
+float ss = 0.0f;
+for (long long j = tid; j < n; j += 256) { float u = LD(x, row * xs + j); ss += u * u; }
+for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
+float xv = LD(x, row * xs + i);
+float wv = LD(w, i);
+SYNC();
+float tot = LD(red, tid & 7);
+for (int m = 4; m > 0; m >>= 1) { tot += SHFL_XOR(tot, m); }
+float inv = rsqrtf(tot / n + (float)eps);
+bool ok = true;
+float v = xv * inv * wv;
+ST(y, row * ys + i, v);
+` )
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` F ) ) )
+    ^ ( _lk_rec kit c `nl_rmsnorm_k8sl` ( string_data o ) * batch ns 256 plan )
 }
 
 // lk_silumul that also leaves g quantised for lk_matvec_x8 (g: position-
 // major rows of cols; n = batch · cols).
-@ lk_silumul_x8 GpuKit kit GkBuf g GkBuf u i n GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+// (`wg` F: the quantised x is all its reader takes — g is not written)
+@ lk_silumul_x8 GpuKit kit GkBuf g GkBuf u i n GkBuf xq GkBuf xd GkBuf xsm b wg inout ( Vec GkLaunch ) plan → b {
+    : b sums ( gk_buf_ok xsm )
     : ~ GkCall c ( gk_call_new )
+    ? sums { ( gk_call_dev c `XS` xsm ) } {}
     ( gk_call_dev c `g` g ) ( gk_call_dev_in c `u` u ) ( gk_call_i64 c `n` n )
     ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
     : ~ String o ( string_from `long long e = bid * 256 + tid;
 bool ok = e < n;
 float v0 = ok ? LD(g, e) : 0.0f;
 float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
-if (ok) { ST(g, e, v); }
 ` )
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` ) ) )
-    ^ ( __lk_rec kit c `nl_silumul8` ( string_data o ) / + n 255 256 256 plan )
+    ? wg { ( string_push_str o `if (ok) { ST(g, e, v); }
+` ) } {}
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` sums ) ) )
+    ^ ( _lk_rec kit c ? sums ? wg `nl_silumul8s` `nl_silumul8q` `nl_silumul8` ( string_data o ) / + n 255 256 256 plan )
 }
 
 // Can lk_matvec_x8 take this matvec (else lk_matvec)?
 @ lk_x8_ok GpuKit kit b warp LkW w i xoff i cols i batch GkBuf xq → b {
-    ( __lk_env )
+    ( _lk_env )
     ? | | ! warp ! ( gk_buf_ok xq ) < g_lk_x8 1 { ^ F } {}
     : i gt . w gt
-    ? | | | == gt 12 == gt 13 == gt 14 == gt 23 {} { ^ F }
+    ? | | | | == gt 12 == gt 13 == gt 14 == gt 23 == gt 8 {} { ^ F }
     ^ & & & & >= batch g_lk_x8_min <= batch g_lk_x8_max == % cols 256 0 == % xoff 4 0 <= * batch cols * 4 ( gk_buf_len xq )
 }
 
 // The integer batched matvec over x quantised beforehand (`fresh`: quantise
 // it now) — lk_x8_ok first.
 @ lk_matvec_x8 GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd b fresh inout ( Vec GkLaunch ) plan → b {
+    ^ ( __lk_matvec_x8 kit w woff x xoff y yoff rows cols batch xq xd fresh F plan )
+}
+
+@ __lk_matvec_x8 GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd b fresh b acc inout ( Vec GkLaunch ) plan → b {
     ? fresh { ? ( lk_quant_x8 kit x xoff * batch cols xq xd plan ) {} { ^ F } } {}
     : i gt . w gt
     : ~ GkCall c ( gk_call_new )
@@ -2024,12 +2322,24 @@ if (ok) { ST(g, e, v); }
     : i ngr / + batch - nbt 1 nbt
     : i btr ( __lk_bq_r nbt )
     : i wgb * / + rows - btr 1 btr ngr
-    : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` `nl_bq_iq4_xs_` )
+    // (a row of 64+ superblocks: eight warps share it — 828 -> 888 GB/s on
+    // a 27B model's 5120 × 17408 down projection)
+    : i P ? >= cols 16384 8 4
+    : i bthr * 32 P
+    : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` ? == gt 8 `nl_bq_q8_0_` `nl_bq_iq4_xs_` )
+    ? == P 8 { ( string_push_str bn `w8_` ) } {}
+    ? acc { ( string_push_str bn `a_` ) } {}
     ( string_push_int bn nbt ) ( string_push_str bn `r` ) ( string_push_int bn btr )
-    ? == gt 12 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk F nbt ) ) wgb 128 plan ) } {}
-    ? == gt 13 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk T nbt ) ) wgb 128 plan ) } {}
-    ? == gt 14 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k nbt ) ) wgb 128 plan ) } {}
-    ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs nbt ) ) wgb 128 plan )
+    ? == gt 12 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk P acc F nbt ) ) wgb bthr plan ) } {}
+    ? == gt 13 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk P acc T nbt ) ) wgb bthr plan ) } {}
+    ? == gt 14 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k P acc nbt ) ) wgb bthr plan ) } {}
+    ? == gt 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q8 P acc nbt ) ) wgb bthr plan ) } {}
+    ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs P acc nbt ) ) wgb bthr plan )
+}
+
+// y ← y + W·x (lk_matvec_x8's integer kernels, adding into y).
+@ lk_matvec_x8_acc GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd b fresh inout ( Vec GkLaunch ) plan → b {
+    ^ ( __lk_matvec_x8 kit w woff x xoff y yoff rows cols batch xq xd fresh T plan )
 }
 
 // ── tensor-core GEMM (prefill) ──────────────────────────────────────
@@ -2684,7 +2994,7 @@ if (gid < n) {
 // no device kernel (the caller then falls back — correctness first).
 // `warp` = the CUDA warp shapes; without it, the portable kernels.
 @ lk_matvec GpuKit kit b warp LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch inout ( Vec GkLaunch ) plan → b {
-    ( __lk_env )
+    ( _lk_env )
     : i gt . w gt
     ? >= gt LK_EXL3 { ^ ( __lk_exl3_matvec kit w woff x xoff y yoff rows cols batch plan ) } {}
     : ~ i which -1
@@ -2717,19 +3027,25 @@ if (gid < n) {
     // The CPU backend always takes the batch-reuse kernel: the row stays
     // in cache across the batch.
     ? & >= batch 4 | == which 0 == which 2 {
-        : b use_b | ! warp >= rows 16384
+        // (a q8_0 chunk the tensor-core GEMM takes goes there: at 512
+        // positions a 17408-row FFN weight took 64 ms here, ~3 ms there)
+        : b gemm_q8 & & & & & & == which 2 warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 T
+        // (up to 8 positions the batched warp forms read a row once for
+        // all of them: a speculative step's 4-position output projection,
+        // 248320 × 5120, took 3.2 ms here and ~1.6 there)
+        : b use_b & ! gemm_q8 | ! warp & >= rows 16384 > batch 8
         : b use_sp & warp < cols 1024
         ? use_b {
             ? == which 0 {
-                ? warp { ^ ( __lk_rec kit c `nl_mv_f32_b` ( __lk_mv_f32_b ) ( gk_grid rows 64 ) 64 plan ) } {}
-                ^ ( __lk_rec kit c `nl_mv_f32_bh` ( __lk_mv_f32_bh ) ( gk_grid rows 64 ) 64 plan )
+                ? warp { ^ ( _lk_rec kit c `nl_mv_f32_b` ( __lk_mv_f32_b ) ( gk_grid rows 64 ) 64 plan ) } {}
+                ^ ( _lk_rec kit c `nl_mv_f32_bh` ( __lk_mv_f32_bh ) ( gk_grid rows 64 ) 64 plan )
             } {}
-            ? warp { ^ ( __lk_rec kit c `nl_mv_q8_0_b` ( string_data ( __lk_mv_q8_0_b ) ) ( gk_grid rows 64 ) 64 plan ) } {}
-            ^ ( __lk_rec kit c `nl_mv_q8_0_bh` ( string_data ( __lk_mv_q8_0_bh ) ) ( gk_grid rows 64 ) 64 plan )
+            ? warp { ^ ( _lk_rec kit c `nl_mv_q8_0_b` ( string_data ( __lk_mv_q8_0_b ) ) ( gk_grid rows 64 ) 64 plan ) } {}
+            ^ ( _lk_rec kit c `nl_mv_q8_0_bh` ( string_data ( __lk_mv_q8_0_bh ) ) ( gk_grid rows 64 ) 64 plan )
         } {}
         ? use_sp {
-            ? == which 0 { ^ ( __lk_rec kit c `nl_mv` ( __lk_mv_body ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
-            ^ ( __lk_rec kit c `nl_mv_q8_0` ( string_data ( __lk_mv_q8_0 ) ) ( gk_grid * rows batch 64 ) 64 plan )
+            ? == which 0 { ^ ( _lk_rec kit c `nl_mv` ( __lk_mv_body ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
+            ^ ( _lk_rec kit c `nl_mv_q8_0` ( string_data ( __lk_mv_q8_0 ) ) ( gk_grid * rows batch 64 ) 64 plan )
         } {}
     } {}
     // a prefill chunk: the tensor-core GEMM (CUDA)
@@ -2737,25 +3053,25 @@ if (gid < n) {
     // qwen35's 48-row beta / alpha took 136 µs a chunk as one block)
     ? & & & & & warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         : i ggrid * / + rows 127 128 / + batch - g_lk_gemm_n 1 g_lk_gemm_n
-        ? == which 10 { ^ ( __lk_rec kit c `nl_gemm_iq4_nl` ( string_data ( __lk_gemm 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 2 { ^ ( __lk_rec kit c `nl_gemm_q8_0` ( string_data ( __lk_gemm 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 9 { ^ ( __lk_rec kit c `nl_gemm_q3_k` ( string_data ( __lk_gemm 110 256 ( string_data ( __lk_gemm_dq_q3k ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 3 { ^ ( __lk_rec kit c `nl_gemm_q4_k` ( string_data ( __lk_gemm 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 8 { ^ ( __lk_rec kit c `nl_gemm_q5_k` ( string_data ( __lk_gemm 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 4 { ^ ( __lk_rec kit c `nl_gemm_q6_k` ( string_data ( __lk_gemm 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) ) ggrid 256 plan ) } {}
-        ^ ( __lk_rec kit c `nl_gemm_iq4_xs` ( string_data ( __lk_gemm 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) ) ggrid 256 plan )
+        ? == which 10 { ^ ( _lk_rec kit c `nl_gemm_iq4_nl` ( string_data ( __lk_gemm 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 2 { ^ ( _lk_rec kit c `nl_gemm_q8_0` ( string_data ( __lk_gemm 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 9 { ^ ( _lk_rec kit c `nl_gemm_q3_k` ( string_data ( __lk_gemm 110 256 ( string_data ( __lk_gemm_dq_q3k ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 3 { ^ ( _lk_rec kit c `nl_gemm_q4_k` ( string_data ( __lk_gemm 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 8 { ^ ( _lk_rec kit c `nl_gemm_q5_k` ( string_data ( __lk_gemm 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) ) ggrid 256 plan ) } {}
+        ? == which 4 { ^ ( _lk_rec kit c `nl_gemm_q6_k` ( string_data ( __lk_gemm 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) ) ggrid 256 plan ) } {}
+        ^ ( _lk_rec kit c `nl_gemm_iq4_xs` ( string_data ( __lk_gemm 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) ) ggrid 256 plan )
     } {}
     // 5..8 positions: the skinny tensor-core matvecs (CUDA) — flat in the
     // batch (45 ms a 27B step at 5..8), where the batched word-wide forms
     // below grow 5 ms a position (39 ms at 4)
     ? & & & & & warp > batch 4 <= batch 8 == % xoff 4 0 == % cols 32 0 | | == which 2 == which 10 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         : i tg * / + rows 15 16 / + batch 7 8
-        ? == which 3 { ^ ( __lk_rec kit c `nl_tc_q4_k` ( string_data ( __lk_tcmv 256 144 ( string_data ( __lk_tcw_qk F ) ) ) ) tg 256 plan ) } {}
-        ? == which 8 { ^ ( __lk_rec kit c `nl_tc_q5_k` ( string_data ( __lk_tcmv 256 176 ( string_data ( __lk_tcw_qk T ) ) ) ) tg 256 plan ) } {}
-        ? == which 4 { ^ ( __lk_rec kit c `nl_tc_q6_k` ( string_data ( __lk_tcmv 256 210 ( __lk_tcw_q6k ) ) ) tg 256 plan ) } {}
-        ? == which 11 { ^ ( __lk_rec kit c `nl_tc_iq4_xs` ( string_data ( __lk_tcmv 256 136 ( string_data ( __lk_tcw_iq4xs ) ) ) ) tg 256 plan ) } {}
-        ? == which 10 { ^ ( __lk_rec kit c `nl_tc_iq4_nl` ( string_data ( __lk_tcmv 32 18 ( string_data ( __lk_tcw_iq4nl ) ) ) ) tg 256 plan ) } {}
-        ^ ( __lk_rec kit c `nl_tc_q8_0` ( string_data ( __lk_tcmv 32 34 ( __lk_tcw_q8 ) ) ) tg 256 plan )
+        ? == which 3 { ^ ( _lk_rec kit c `nl_tc_q4_k` ( string_data ( __lk_tcmv 256 144 ( string_data ( __lk_tcw_qk F ) ) ) ) tg 256 plan ) } {}
+        ? == which 8 { ^ ( _lk_rec kit c `nl_tc_q5_k` ( string_data ( __lk_tcmv 256 176 ( string_data ( __lk_tcw_qk T ) ) ) ) tg 256 plan ) } {}
+        ? == which 4 { ^ ( _lk_rec kit c `nl_tc_q6_k` ( string_data ( __lk_tcmv 256 210 ( __lk_tcw_q6k ) ) ) tg 256 plan ) } {}
+        ? == which 11 { ^ ( _lk_rec kit c `nl_tc_iq4_xs` ( string_data ( __lk_tcmv 256 136 ( string_data ( __lk_tcw_iq4xs ) ) ) ) tg 256 plan ) } {}
+        ? == which 10 { ^ ( _lk_rec kit c `nl_tc_iq4_nl` ( string_data ( __lk_tcmv 32 18 ( string_data ( __lk_tcw_iq4nl ) ) ) ) tg 256 plan ) } {}
+        ^ ( _lk_rec kit c `nl_tc_q8_0` ( string_data ( __lk_tcmv 32 34 ( __lk_tcw_q8 ) ) ) tg 256 plan )
     } {}
     // several positions: the batched word-wide forms (CUDA), up to 8
     // positions a warp
@@ -2767,62 +3083,66 @@ if (gid < n) {
         : String bn ( string_from ? == which 9 `nl_bt4_q3_k_` ? == which 3 `nl_bt4_q4_k_` ? == which 8 `nl_bt4_q5_k_` ? == which 4 `nl_bt4_q6_k_` ? == which 10 `nl_bt4_iq4_nl_` ? == which 2 `nl_bt4_q8_0_` `nl_bt4_iq4_xs_` )
         ( string_push_int bn nbt )
         ( string_push_str bn `r` ) ( string_push_int bn btr )
-        ? == which 10 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4nl nbt ) ) wgb 128 plan ) } {}
-        ? == which 9 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q3k nbt ) ) wgb 128 plan ) } {}
-        ? == which 2 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q8 nbt ) ) wgb 128 plan ) } {}
-        ? == which 3 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk F nbt ) ) wgb 128 plan ) } {}
-        ? == which 8 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk T nbt ) ) wgb 128 plan ) } {}
-        ? == which 4 { ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q6k nbt ) ) wgb 128 plan ) } {}
-        ^ ( __lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4xs nbt ) ) wgb 128 plan )
+        ? == which 10 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4nl nbt ) ) wgb 128 plan ) } {}
+        ? == which 9 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q3k nbt ) ) wgb 128 plan ) } {}
+        ? == which 2 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q8 nbt ) ) wgb 128 plan ) } {}
+        ? == which 3 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk F nbt ) ) wgb 128 plan ) } {}
+        ? == which 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk T nbt ) ) wgb 128 plan ) } {}
+        ? == which 4 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q6k nbt ) ) wgb 128 plan ) } {}
+        ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4xs nbt ) ) wgb 128 plan )
+    } {}
+    // q8_0, at most 64 rows over many positions: a warp a position (CUDA)
+    ? & & & & & warp == which 2 <= rows 64 >= batch 16 == % xoff 4 0 == % cols 4 0 {
+        ^ ( _lk_rec kit c `nl_mv_q8_0_sr` ( string_data ( __lk_mv_q8_0_sr ) ) / + * / + batch 3 4 / + rows 7 8 7 8 256 plan )
     } {}
     // q8_0, a few rows: a block a row (CUDA)
     ? & & & warp == which 2 < rows 2048 == % xoff 4 0 {
-        ^ ( __lk_rec kit c `nl_mv_q8_0_bk` ( __lk_mv_q8_0_bk ) * rows batch 256 plan )
+        ^ ( _lk_rec kit c `nl_mv_q8_0_bk` ( __lk_mv_q8_0_bk ) * rows batch 256 plan )
     } {}
     // warp-per-row variants (CUDA): every type but f16
     ? & warp != which 5 {
         // 128 threads = 4 warps per block, one row each
         : i wg ( gk_grid * * rows batch 32 128 )
-        ? == which 0 { ^ ( __lk_rec kit c `nl_mv_f32_w` ( string_data ( __lk_mv_f32_w ) ) wg 128 plan ) } {}
-        ? == which 1 { ^ ( __lk_rec kit c `nl_mv_q4_0_w` ( string_data ( __lk_mv_q4_0_w ) ) wg 128 plan ) } {}
-        ? == which 2 { ^ ( __lk_rec kit c `nl_mv_q8_0_w` ( string_data ( __lk_mv_q8_0_w ) ) wg 128 plan ) } {}
+        ? == which 0 { ^ ( _lk_rec kit c `nl_mv_f32_w` ( string_data ( __lk_mv_f32_w ) ) wg 128 plan ) } {}
+        ? == which 1 { ^ ( _lk_rec kit c `nl_mv_q4_0_w` ( string_data ( __lk_mv_q4_0_w ) ) wg 128 plan ) } {}
+        ? == which 2 { ^ ( _lk_rec kit c `nl_mv_q8_0_w` ( string_data ( __lk_mv_q8_0_w ) ) wg 128 plan ) } {}
         : b al == % xoff 4 0
         // one position: four warps a row (a block each); more: a warp a
         // (row, position)
         : b w4 == batch 1
         : i wgr ? w4 rows wg
         : i wbs ? w4 128 128
-        ? & al == which 3 { ^ ( __lk_rec kit c ? w4 `nl_mv_q4_k_w4` `nl_mv_q4_k_w3` ( string_data ( __lk_mv_qk_w2 F w4 ) ) wgr wbs plan ) } {}
-        ? & al == which 4 { ^ ( __lk_rec kit c ? w4 `nl_mv_q6_k_w4` `nl_mv_q6_k_w3` ( string_data ( __lk_mv_q6_k_w2 w4 ) ) wgr wbs plan ) } {}
-        ? == which 3 { ^ ( __lk_rec kit c `nl_mv_q4_k_w` ( string_data ( __lk_mv_qk_warp F ) ) wg 128 plan ) } {}
-        ? == which 4 { ^ ( __lk_rec kit c `nl_mv_q6_k_w` ( string_data ( __lk_mv_q6_k_w ) ) wg 128 plan ) } {}
-        ? == which 6 { ^ ( __lk_rec kit c `nl_mv_q5_0_w` ( string_data ( __lk_mv_q5_w F ) ) wg 128 plan ) } {}
-        ? == which 7 { ^ ( __lk_rec kit c `nl_mv_q5_1_w` ( string_data ( __lk_mv_q5_w T ) ) wg 128 plan ) } {}
-        ? == which 9 { ^ ( __lk_rec kit c `nl_mv_q3_k_w` ( string_data ( __lk_mv_q3_k_w ) ) wg 128 plan ) } {}
-        ? & al == which 10 { ^ ( __lk_rec kit c ? w4 `nl_mv_iq4_nl_w4` `nl_mv_iq4_nl_w2` ( string_data ( __lk_mv_iq4_nl_w2 w4 ) ) wgr wbs plan ) } {}
-        ? == which 10 { ^ ( __lk_rec kit c `nl_mv_iq4_nl_w` ( string_data ( __lk_mv_iq4_nl_w ) ) wg 128 plan ) } {}
-        ? & al == which 11 { ^ ( __lk_rec kit c ? w4 `nl_mv_iq4_xs_w4` `nl_mv_iq4_xs_w3` ( string_data ( __lk_mv_iq4_xs_w2 w4 ) ) wgr wbs plan ) } {}
-        ? == which 11 { ^ ( __lk_rec kit c `nl_mv_iq4_xs_w` ( string_data ( __lk_mv_iq4_xs_w ) ) wg 128 plan ) } {}
-        ? al { ^ ( __lk_rec kit c ? w4 `nl_mv_q5_k_w4` `nl_mv_q5_k_w3` ( string_data ( __lk_mv_qk_w2 T w4 ) ) wgr wbs plan ) } {}
-        ^ ( __lk_rec kit c `nl_mv_q5_k_w` ( string_data ( __lk_mv_qk_warp T ) ) wg 128 plan )
+        ? & al == which 3 { ^ ( _lk_rec kit c ? w4 `nl_mv_q4_k_w4` `nl_mv_q4_k_w3` ( string_data ( __lk_mv_qk_w2 F w4 ) ) wgr wbs plan ) } {}
+        ? & al == which 4 { ^ ( _lk_rec kit c ? w4 `nl_mv_q6_k_w4` `nl_mv_q6_k_w3` ( string_data ( __lk_mv_q6_k_w2 w4 ) ) wgr wbs plan ) } {}
+        ? == which 3 { ^ ( _lk_rec kit c `nl_mv_q4_k_w` ( string_data ( __lk_mv_qk_warp F ) ) wg 128 plan ) } {}
+        ? == which 4 { ^ ( _lk_rec kit c `nl_mv_q6_k_w` ( string_data ( __lk_mv_q6_k_w ) ) wg 128 plan ) } {}
+        ? == which 6 { ^ ( _lk_rec kit c `nl_mv_q5_0_w` ( string_data ( __lk_mv_q5_w F ) ) wg 128 plan ) } {}
+        ? == which 7 { ^ ( _lk_rec kit c `nl_mv_q5_1_w` ( string_data ( __lk_mv_q5_w T ) ) wg 128 plan ) } {}
+        ? == which 9 { ^ ( _lk_rec kit c `nl_mv_q3_k_w` ( string_data ( __lk_mv_q3_k_w ) ) wg 128 plan ) } {}
+        ? & al == which 10 { ^ ( _lk_rec kit c ? w4 `nl_mv_iq4_nl_w4` `nl_mv_iq4_nl_w2` ( string_data ( __lk_mv_iq4_nl_w2 w4 ) ) wgr wbs plan ) } {}
+        ? == which 10 { ^ ( _lk_rec kit c `nl_mv_iq4_nl_w` ( string_data ( __lk_mv_iq4_nl_w ) ) wg 128 plan ) } {}
+        ? & al == which 11 { ^ ( _lk_rec kit c ? w4 `nl_mv_iq4_xs_w4` `nl_mv_iq4_xs_w3` ( string_data ( __lk_mv_iq4_xs_w2 w4 ) ) wgr wbs plan ) } {}
+        ? == which 11 { ^ ( _lk_rec kit c `nl_mv_iq4_xs_w` ( string_data ( __lk_mv_iq4_xs_w ) ) wg 128 plan ) } {}
+        ? al { ^ ( _lk_rec kit c ? w4 `nl_mv_q5_k_w4` `nl_mv_q5_k_w3` ( string_data ( __lk_mv_qk_w2 T w4 ) ) wgr wbs plan ) } {}
+        ^ ( _lk_rec kit c `nl_mv_q5_k_w` ( string_data ( __lk_mv_qk_warp T ) ) wg 128 plan )
     } {}
-    ? == which 0 { ^ ( __lk_rec kit c `nl_mv_h` ( __lk_mv_h ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
+    ? == which 0 { ^ ( _lk_rec kit c `nl_mv_h` ( __lk_mv_h ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
     : i grid ( gk_grid * rows batch 64 )
-    ? == which 1 { ^ ( __lk_rec kit c `nl_mv_q4_0_h` ( __lk_mv_q4_0_h ) grid 64 plan ) } {}
+    ? == which 1 { ^ ( _lk_rec kit c `nl_mv_q4_0_h` ( __lk_mv_q4_0_h ) grid 64 plan ) } {}
     // (here only the CPU backend — a GPU took a warp kernel above — but f16)
     ? == which 5 {
-        ? warp { ^ ( __lk_rec kit c `nl_mv_f16` ( __lk_mv_f16_body ) grid 64 plan ) } {}
-        ^ ( __lk_rec kit c `nl_mv_f16_h` ( __lk_mv_f16_h ) grid 64 plan )
+        ? warp { ^ ( _lk_rec kit c `nl_mv_f16` ( __lk_mv_f16_body ) grid 64 plan ) } {}
+        ^ ( _lk_rec kit c `nl_mv_f16_h` ( __lk_mv_f16_h ) grid 64 plan )
     } {}
-    ? == which 2 { ^ ( __lk_rec kit c `nl_mv_q8_0_h` ( string_data ( __lk_mv_q8_0_h ) ) grid 64 plan ) } {}
-    ? == which 3 { ^ ( __lk_rec kit c `nl_mv_q4_k_h` ( __lk_mv_q4_k_h ) grid 64 plan ) } {}
-    ? == which 4 { ^ ( __lk_rec kit c `nl_mv_q6_k_h` ( __lk_mv_q6_k_h ) grid 64 plan ) } {}
-    ? == which 6 { ^ ( __lk_rec kit c `nl_mv_q5_0_h` ( __lk_mv_q5_0_h ) grid 64 plan ) } {}
-    ? == which 7 { ^ ( __lk_rec kit c `nl_mv_q5_1_h` ( __lk_mv_q5_1_h ) grid 64 plan ) } {}
-    ? == which 9 { ^ ( __lk_rec kit c `nl_mv_q3_k` ( string_data ( __lk_mv_blk_scalar 256 110 ( __lk_q3_k_blk ) ) ) grid 64 plan ) } {}
-    ? == which 10 { ^ ( __lk_rec kit c `nl_mv_iq4_nl` ( string_data ( __lk_mv_blk_scalar 32 18 ( __lk_iq4_nl_blk ) ) ) grid 64 plan ) } {}
-    ? == which 11 { ^ ( __lk_rec kit c `nl_mv_iq4_xs` ( string_data ( __lk_mv_blk_scalar 256 136 ( __lk_iq4_xs_blk ) ) ) grid 64 plan ) } {}
-    ^ ( __lk_rec kit c `nl_mv_q5_k_h` ( __lk_mv_q5_k_h ) grid 64 plan )
+    ? == which 2 { ^ ( _lk_rec kit c `nl_mv_q8_0_h` ( string_data ( __lk_mv_q8_0_h ) ) grid 64 plan ) } {}
+    ? == which 3 { ^ ( _lk_rec kit c `nl_mv_q4_k_h` ( __lk_mv_q4_k_h ) grid 64 plan ) } {}
+    ? == which 4 { ^ ( _lk_rec kit c `nl_mv_q6_k_h` ( __lk_mv_q6_k_h ) grid 64 plan ) } {}
+    ? == which 6 { ^ ( _lk_rec kit c `nl_mv_q5_0_h` ( __lk_mv_q5_0_h ) grid 64 plan ) } {}
+    ? == which 7 { ^ ( _lk_rec kit c `nl_mv_q5_1_h` ( __lk_mv_q5_1_h ) grid 64 plan ) } {}
+    ? == which 9 { ^ ( _lk_rec kit c `nl_mv_q3_k` ( string_data ( __lk_mv_blk_scalar 256 110 ( __lk_q3_k_blk ) ) ) grid 64 plan ) } {}
+    ? == which 10 { ^ ( _lk_rec kit c `nl_mv_iq4_nl` ( string_data ( __lk_mv_blk_scalar 32 18 ( __lk_iq4_nl_blk ) ) ) grid 64 plan ) } {}
+    ? == which 11 { ^ ( _lk_rec kit c `nl_mv_iq4_xs` ( string_data ( __lk_mv_blk_scalar 256 136 ( __lk_iq4_xs_blk ) ) ) grid 64 plan ) } {}
+    ^ ( _lk_rec kit c `nl_mv_q5_k_h` ( __lk_mv_q5_k_h ) grid 64 plan )
 }
 
 // ── the CPU backend's matvecs ───────────────────────────────────────
@@ -3567,8 +3887,8 @@ if (gid < rows) {
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `xk` xk ) ( gk_call_i64 c `n_assign` n_assign )
     ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys )
     : i grid ( gk_grid * rows n_assign 64 )
-    ? == . w gt 0 { ^ ( __lk_rec kit c `nl_mv_exp_f32` ( __lk_mv_exp_f32 ) grid 64 plan ) } {}
-    ^ ( __lk_rec kit c `nl_mv_exp_q8_0` ( string_data ( __lk_mv_exp_q8_0 ) ) grid 64 plan )
+    ? == . w gt 0 { ^ ( _lk_rec kit c `nl_mv_exp_f32` ( __lk_mv_exp_f32 ) grid 64 plan ) } {}
+    ^ ( _lk_rec kit c `nl_mv_exp_q8_0` ( string_data ( __lk_mv_exp_q8_0 ) ) grid 64 plan )
 }
 
 // On-device MoE router: one thread per position. The sigmoid gating scores,
@@ -3647,7 +3967,7 @@ if (gid < count) {
     ( gk_call_dev_in c `logits` logits ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev c `expid` expid ) ( gk_call_dev c `wts` wts )
     ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `n_group` n_group ) ( gk_call_i64 c `topk_group` topk_group )
     ( gk_call_i64 c `n_used` n_used ) ( gk_call_f64 c `scale` scale ) ( gk_call_i64 c `norm` norm ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_rec kit c `nl_moe_route` ( __lk_moe_route ) ( gk_grid count 64 ) 64 plan )
+    ^ ( _lk_rec kit c `nl_moe_route` ( __lk_moe_route ) ( gk_grid count 64 ) 64 plan )
 }
 
 // Scatter-accumulate the experts' down-projections onto the residual:
@@ -3657,7 +3977,7 @@ if (gid < count) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `down` down ) ( gk_call_dev_in c `wts` wts ) ( gk_call_dev c `out` out )
     ( gk_call_i64 c `K` K ) ( gk_call_i64 c `dim` dim ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_rec kit c `nl_moe_scatter` `if (gid < count * dim) {
+    ^ ( _lk_rec kit c `nl_moe_scatter` `if (gid < count * dim) {
     long long pos = gid / dim;
     long long d = gid % dim;
     float acc = 0.0f;
@@ -3684,7 +4004,7 @@ if (gid < count) {
         // max, the index of its first max and Σ exp(logit − max) rescaled
         // as the max grows (online softmax); warps then the block fold the
         // triples. (A warp a row, two passes: ~850 µs over a 248k vocabulary.)
-        ^ ( __lk_rec kit c `nl_argmax_conf_b` `SHARED_F(smx, 32);
+        ^ ( _lk_rec kit c `nl_argmax_conf_b` `SHARED_F(smx, 32);
 SHARED_F(ssum, 32);
 SHARED_L(sarg, 32);
 long long row = bid;
@@ -3728,7 +4048,7 @@ if (tid == 0) {
     ST(out_prob, row, 1.0f / sum);
 }` count 1024 plan )
     } {}
-    ^ ( __lk_rec kit c `nl_argmax_conf` `if (gid < count) {
+    ^ ( _lk_rec kit c `nl_argmax_conf` `if (gid < count) {
     long long lg = gid * vocab;
     float mx = -1e30f;
     long long arg = 0;
@@ -3767,7 +4087,7 @@ if (tid == 0) {
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
     ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys )
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) {
-        ^ ( __lk_rec kit c `nl_rmsnorm_r2` `LOCAL_F(pt, 256);
+        ^ ( _lk_rec kit c `nl_rmsnorm_r2` `LOCAL_F(pt, 256);
 if (gid < batch) {
     for (int t = 0; t < 256; t++) {
         float ss = 0.0f;
@@ -3784,19 +4104,19 @@ if (gid < batch) {
     // a long row (a hidden state): 1024 threads, the sum by warp shuffles
     // and one round through shared memory — two barriers, not eight
     ? > n 2048 {
-        ^ ( __lk_rec kit c `nl_rmsnorm_k` `SHARED_F(red, 32);
+        ^ ( _lk_rec kit c `nl_rmsnorm_k` `SHARED_F(red, 32);
 long long row = bid;
 float ss = 0.0f;
 for (long long j = tid; j < n; j += 1024) { float v = LD(x, row * xs + j); ss += v * v; }
 for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
 if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
 SYNC();
-float tot = 0.0f;
-for (int u = 0; u < 32; u++) { tot += LD(red, u); }
+float tot = LD(red, tid & 31);
+for (int m = 16; m > 0; m >>= 1) { tot += SHFL_XOR(tot, m); }
 float inv = rsqrtf(tot / n + (float)eps);
 for (long long i = tid; i < n; i += 1024) { ST(y, row * ys + i, LD(x, row * xs + i) * inv * LD(w, i)); }` batch 1024 plan )
     } {}
-    ^ ( __lk_rec kit c `nl_rmsnorm_b` `SHARED_F(red, 256);
+    ^ ( _lk_rec kit c `nl_rmsnorm_b` `SHARED_F(red, 256);
 long long row = bid;
 float ss = 0.0f;
 for (long long j = tid; j < n; j += 256) { float v = LD(x, row * xs + j); ss += v * v; }
@@ -3816,7 +4136,7 @@ for (long long i = tid; i < n; i += 256) { ST(y, row * ys + i, LD(x, row * xs + 
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
-    ^ ( __lk_rec kit c `nl_layernorm` `if (gid < batch) {
+    ^ ( _lk_rec kit c `nl_layernorm` `if (gid < batch) {
     WIN(xr, x, gid * n, n);
     WIN(wr, w, 0, n);
     WIN(br, bias, 0, n);
@@ -3843,7 +4163,8 @@ for (long long i = tid; i < n; i += 256) { ST(y, row * ys + i, LD(x, row * xs + 
 @ lk_rope GpuKit kit GkBuf x i nh i hd i roff i rd i pos0 f base i style i batch inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x )
-    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `rd` rd ) ( gk_call_i64 c `pos0` pos0 )
+    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `rd` rd )
+    : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_f64 c `base` base ) ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `roff` roff )
     : i total * * nh / rd 2 batch
     : s pair ? == style 1 `long long v0 = base0 + h * hd + roff + j;
@@ -3868,7 +4189,8 @@ if (gid < nh * pairs * batch) {
     ST(x, v0, a0 * cs - a1 * sn);
     ST(x, v1, a0 * sn + a1 * cs);
 }` )
-    ^ ( __lk_rec kit c ? == style 1 `nl_rope_neox` `nl_rope` ( string_data body ) ( gk_grid total 256 ) 256 plan )
+    : String pb2 ( string_concat ppos body )
+    ^ ( _lk_rec kit c ? == style 1 `nl_rope_neox` `nl_rope` ( string_data pb2 ) ( gk_grid total 256 ) 256 plan )
 }
 
 // Attention, two passes: one thread per (position, head, cache row) for the
@@ -3896,7 +4218,7 @@ if (gid < nh * pairs * batch) {
     ( gk_call_i64 c `window` window ) ( gk_call_i64 c `causal` causal ) ( gk_call_i64 c `use_sel` use_sel )
     // (the CPU backend: a thread per (position, head) walks its cache rows
     // — the same dots, without a thread and its index arithmetic per row)
-    : b sc_ok ? coop T ( __lk_rec kit c `nl_attn_sc_r` `if (gid < nh * batch) {
+    : b sc_ok ? coop T ( _lk_rec kit c `nl_attn_sc_r` `if (gid < nh * batch) {
     long long h = gid % nh;
     long long b = gid / nh;
     long long npos = causal != 0 ? npos0 + b : npos0;
@@ -3914,7 +4236,7 @@ if (gid < nh * pairs * batch) {
     }
 }` ( gk_grid * nh batch 64 ) 64 plan )
     ? sc_ok {} { ^ F }
-    : b sc2 ? coop ( __lk_rec kit c `nl_attn_sc` `long long total = nh * batch * maxpos;
+    : b sc2 ? coop ( _lk_rec kit c `nl_attn_sc` `long long total = nh * batch * maxpos;
 if (gid < total) {
     long long t = gid % maxpos;
     long long hb = gid / maxpos;
@@ -3939,7 +4261,7 @@ if (gid < total) {
     ( gk_call_i64 c2 `nh` nh ) ( gk_call_i64 c2 `nkv` nkv ) ( gk_call_i64 c2 `hd` hd ) ( gk_call_i64 c2 `npos0` npos0 )
     ( gk_call_i64 c2 `batch` batch ) ( gk_call_i64 c2 `maxpos` maxpos ) ( gk_call_i64 c2 `window` window ) ( gk_call_i64 c2 `causal` causal )
     ? coop {} {
-        ^ ( __lk_rec kit c2 `nl_attn_out_t` `if (gid < nh * batch * hd) {
+        ^ ( _lk_rec kit c2 `nl_attn_out_t` `if (gid < nh * batch * hd) {
     long long d = gid % hd;
     long long hb = gid / hd;
     long long h = hb % nh;
@@ -3968,7 +4290,7 @@ if (gid < total) {
     // by every thread in position order — the bits of one thread looping
     // over every position, without each of hd threads recomputing every
     // weight.
-    ^ ( __lk_rec kit c2 `nl_attn_out` `SHARED_F(pw, 256);
+    ^ ( _lk_rec kit c2 `nl_attn_out` `SHARED_F(pw, 256);
 SHARED_F(red, 1024);
 long long h = bid % nh;
 long long b = bid / nh;
@@ -4007,18 +4329,22 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 // 2 · elements); lk_kv_put16 writes `n` f32 values from `src` at element
 // `off` (lk_copyat's contract, so a recorded decode step moves it the same
 // way).
-@ lk_kv_put16 GpuKit kit GkBuf cache GkBuf src i off i n inout ( Vec GkLaunch ) plan → b {
+// (`offw`: off = position · offw — what PRM's position is scaled by)
+@ lk_kv_put16 GpuKit kit GkBuf cache GkBuf src i off i offw i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_bytes c `K` ( gk_bbuf_of cache 0 * 4 ( gk_buf_len cache ) ) ) ( gk_call_dev_in c `src` src )
-    ( gk_call_i64 c `off` off ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_kv_put16` `if (gid < n / 2) {
+    : String poff ( _lk_pscalar c `off` off 0 offw )
+    ( gk_call_i64 c `n` n )
+    : ~ String kb ( string_from `if (gid < n / 2) {
     unsigned int h = HPACK2(LD(src, 2 * gid), LD(src, 2 * gid + 1));
     long long bo = 2 * (off + 2 * gid);
     ST(K, bo, h & 255u);
     ST(K, bo + 1, (h >> 8) & 255u);
     ST(K, bo + 2, (h >> 16) & 255u);
     ST(K, bo + 3, h >> 24);
-}` / + n 1 2 plan )
+}` )
+    : String kb2 ( string_concat poff kb )
+    ^ ( __lk_ew kit c `nl_kv_put16` ( string_data kb2 ) / + n 1 2 plan )
 }
 
 // Bytes a cache row of `kvdim` elements takes: f16 pairs (kvt 16); or per
@@ -4037,7 +4363,8 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 @ lk_kv_putq GpuKit kit i kvt GkBuf cache GkBuf src i off i n i kvdim inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_bytes c `K` ( gk_bbuf_of cache 0 * 4 ( gk_buf_len cache ) ) ) ( gk_call_dev_in c `src` src )
-    ( gk_call_i64 c `off` off ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `kvdim` kvdim )
+    : String poff ( _lk_pscalar c `off` off 0 kvdim )
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `kvdim` kvdim )
     ( gk_call_i64 c `rowb` ( lk_kv_row_bytes kvt kvdim ) )
     : ~ String o ( string_from `if (gid < n / 32) {
     long long ng = kvdim / 32;
@@ -4077,14 +4404,15 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
     }
 }` )
     }
-    ^ ( __lk_ew kit c ? == kvt 8 `nl_kv_putq8` `nl_kv_putq4` ( string_data o ) / n 32 plan )
+    : String o2 ( string_concat poff o )
+    ^ ( __lk_ew kit c ? == kvt 8 `nl_kv_putq8` `nl_kv_putq4` ( string_data o2 ) / n 32 plan )
 }
 
 // Splits of the key range a (position, kv head) takes: enough warps to fill
 // the GPU whatever the batch — a decode step's one position spreads its
 // keys over 256 warps a kv head, a prefill chunk's 64 over 16.
 @ lk_fattn_splits i batch i nkv → i {
-    ( __lk_env )
+    ( _lk_env )
     : i w * batch nkv
     : ~ i s / g_lk_fa_work ? > w 0 w 1
     ? < s 1 { = s 1 } {}
@@ -4112,7 +4440,8 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
     ( gk_call_dev_in c `q` q )
     ( gk_call_bytes_in c `K` ( gk_bbuf_of kc 0 * 4 ( gk_buf_len kc ) ) ) ( gk_call_bytes_in c `V` ( gk_bbuf_of vc 0 * 4 ( gk_buf_len vc ) ) )
     ( gk_call_dev c `part` part )
-    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `nkv` nkv ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `npos0` npos0 )
+    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `nkv` nkv ) ( gk_call_i64 c `hd` hd )
+    : String pnp ( _lk_pscalar c `npos0` npos0 1 1 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_f64 c `qscale` qscale ) ( gk_call_i64 c `window` window )
     ( gk_call_i64 c `causal` causal ) ( gk_call_i64 c `nsplit` ns ) ( gk_call_i64 c `minspan` g_lk_fa_span )
     ( gk_call_i64 c `rowb` ( lk_kv_row_bytes kvt * nkv hd ) )
@@ -4271,14 +4600,15 @@ for (long long t = t0; t < t1; t++) {
     ( string_push_str o `}` )
     : String nm ( string_from `nl_fattn_g` )
     ( string_push_int nm g ) ( string_push_str nm `_d` ) ( string_push_int nm dpl ) ( string_push_str nm `_kv` ) ( string_push_int nm kvt )
-    ? ( __lk_rec kit c ( string_data nm ) ( string_data o ) * * batch nkv ns 32 plan ) {} { ^ F }
+    : String op ( string_concat pnp o )
+    ? ( _lk_rec kit c ( string_data nm ) ( string_data op ) * * batch nkv ns 32 plan ) {} { ^ F }
     // join the splits: a thread per (position, head, dim)
     : ~ GkCall c2 ( gk_call_new )
     ( gk_call_dev_in c2 `part` part ) ( gk_call_dev c2 `out` out )
     ( gk_call_i64 c2 `nh` nh ) ( gk_call_i64 c2 `hd` hd ) ( gk_call_i64 c2 `batch` batch ) ( gk_call_i64 c2 `nsplit` ns )
-    ( gk_call_i64 c2 `npos0` npos0 )
+    : String pnp2 ( _lk_pscalar c2 `npos0` npos0 1 1 )
     ( gk_call_i64 c2 `causal` causal ) ( gk_call_i64 c2 `window` window ) ( gk_call_i64 c2 `minspan` g_lk_fa_span )
-    ^ ( __lk_ew kit c2 `nl_fattn_join` `if (gid < batch * nh * hd) {
+    ^ ( __lk_ew kit c2 `nl_fattn_join` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
     long long d = gid % hd;
     long long bh = gid / hd;
     long long b = bh / nh;
@@ -4301,13 +4631,13 @@ for (long long t = t0; t < t1; t++) {
         acc += LD(part, ps + 2 + d) * e;
     }
     ST(out, gid, sum > 0.0f ? acc / sum : 0.0f);
-}` * * batch nh hd plan )
+}` ) ) ) * * batch nh hd plan )
 }
 
 // ── elementwise ─────────────────────────────────────────────────────
 
 @ __lk_ew GpuKit kit inout GkCall c s name s body i n inout ( Vec GkLaunch ) plan → b {
-    ^ ( __lk_rec kit c name body ( gk_grid n 256 ) 256 plan )
+    ^ ( _lk_rec kit c name body ( gk_grid n 256 ) 256 plan )
 }
 
 // y ← y + a·x — a routed expert's weighted down-projection onto the
@@ -4509,7 +4839,7 @@ for (long long t = t0; t < t1; t++) {
         }
     }
 }` batch plan ) } {}
-    ^ ( __lk_rec kit c `nl_dsa_select` `SHARED_L(red, 256);
+    ^ ( _lk_rec kit c `nl_dsa_select` `SHARED_L(red, 256);
 long long npos = npos0 + bid < maxpos ? npos0 + bid : maxpos;
 WIN(sr, isc, bid * maxpos, npos);
 WIN(out, sel, bid * maxpos, maxpos);
@@ -4613,8 +4943,8 @@ if (npos <= topk) {
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `st` st ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `C` C ) ( gk_call_i64 c `K` K ) ( gk_call_i64 c `batch` batch )
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-    ( gk_call_i64 c `sfrom` ? ( gk_buf_ok sk ) sfrom -1 )
-    ^ ( __lk_ew kit c `nl_ssm_conv` `if (gid < C) {
+    : String psf ( __lk_psfrom c sk sfrom )
+    ^ ( __lk_ew kit c `nl_ssm_conv` ( string_data ( string_concat psf ( string_from `if (gid < C) {
     long long ch = gid;
     // (sfrom >= 0: the state starts from slot sfrom, as lk_deltanet's)
     if (sfrom >= 0) {
@@ -4631,7 +4961,110 @@ if (npos <= topk) {
             for (long long j = 0; j < K - 1; j++) { ST(sk, t * (K - 1) * C + j * C + ch, LD(st, j * C + ch)); }
         }
     }
-}` C plan )
+}` ) ) ) C plan )
+}
+
+// Embedding rows dequantised on the device: R holds `count` rows of the
+// token table as the GGUF stores them (rq bytes a row: Q8_0, Q4_K, Q5_K,
+// Q6_K or F16 blocks), y[row·ne + e] gets element e — the host only copies
+// each token's raw row out of the mapping (4.2 KB for a Q6_K 5120-wide
+// row, against 20 KB of f32 it dequantised itself: 33 ms of host time
+// before a 512-position chunk could start).
+@ lk_embd_ok i gt → b { ^ | | | | == gt 8 == gt 12 == gt 13 == gt 14 == gt 1 }
+
+@ lk_embd_dequant GpuKit kit GkBuf rq_buf i gt i rq i ne i count GkBuf y inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes_in c `R` ( gk_bbuf_of rq_buf 0 * 4 ( gk_buf_len rq_buf ) ) ) ( gk_call_dev c `y` y )
+    ( gk_call_i64 c `rq` rq ) ( gk_call_i64 c `ne` ne ) ( gk_call_i64 c `n` * count ne )
+    : ~ String o ( string_from `if (gid < n) {
+    long long r = gid / ne;
+    long long e = gid % ne;
+    long long rb = r * rq;
+` )
+    ? == gt 1 { ( string_push_str o `    float v = F16(LD16(R, rb + 2 * e));
+` ) } {}
+    ? == gt 8 { ( string_push_str o `    long long bp = rb + (e >> 5) * 34;
+    float v = F16(LD16(R, bp)) * (float)(signed char)LD(R, bp + 2 + (e & 31));
+` ) } {}
+    ? | == gt 12 == gt 13 {
+        ( string_push_str o `    long long bp = rb + (e >> 8) * ` ) ( string_push_str o ? == gt 13 `176` `144` ) ( string_push_str o `;
+    int k = (int)(e & 255);
+    int j = k >> 5;
+    int l = k & 31;
+    unsigned int dm = LD32(R, bp);
+    int sc = j < 4 ? ((int)LD(R, bp + 4 + j) & 63) : (((int)LD(R, bp + 8 + j) & 15) | (((int)LD(R, bp + j) >> 6) << 4));
+    int mn = j < 4 ? ((int)LD(R, bp + 8 + j) & 63) : (((int)LD(R, bp + 8 + j) >> 4) | (((int)LD(R, bp + 4 + j) >> 6) << 4));
+    int q = ((int)LD(R, bp + ` ) ( string_push_str o ? == gt 13 `48` `16` ) ( string_push_str o ` + 32 * (j >> 1) + l) >> (4 * (j & 1))) & 15;
+` )
+        ? == gt 13 { ( string_push_str o `    q = q | ((((int)LD(R, bp + 16 + l) >> j) & 1) << 4);
+` ) } {}
+        ( string_push_str o `    float v = F16(dm & 65535u) * (float)(sc * q) - F16(dm >> 16) * (float)mn;
+` )
+    } {}
+    ? == gt 14 { ( string_push_str o `    long long bp = rb + (e >> 8) * 210;
+    int k = (int)(e & 255);
+    int hn = k >> 7;
+    int kk = k & 127;
+    int sl = kk >> 5;
+    int l = kk & 31;
+    int q = (((int)LD(R, bp + 64 * hn + 32 * (sl & 1) + l) >> (4 * (sl >> 1))) & 15) | ((((int)LD(R, bp + 128 + 32 * hn + l) >> (2 * sl)) & 3) << 4);
+    float v = F16(LD16(R, bp + 208)) * (float)(signed char)LD(R, bp + 192 + 8 * hn + (l >> 4) + 2 * sl) * (float)(q - 32);
+` ) } {}
+    ( string_push_str o `    ST(y, gid, v);
+}` )
+    : String nm ( string_from `nl_embd_` )
+    ( string_push_int nm gt )
+    ^ ( _lk_rec kit c ( string_data nm ) ( string_data o ) / + * count ne 255 256 256 plan )
+}
+
+// The gated delta rule's per-position work that does not wait for the
+// state (CUDA, dk = 128): a warp a (position, key head) L2-normalises its
+// q and k IN PLACE in x — q also scaled by 1/sqrt(dk) — and for each value
+// head h on that key head (h ≡ kh mod nk) writes sc[(t·nv + h)·4 ..] =
+// (σ(beta), exp(A·softplus(alpha + dt)), k̂·q̂). lk_deltanet with `sc`
+// then runs only the state-dependent recurrence.
+@ lk_deltanet_prep GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A GkBuf sc i nk i nv i dk i dv i batch inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `x` x ) ( gk_call_dev_in c `bt` bt ) ( gk_call_dev_in c `al` al )
+    ( gk_call_dev_in c `dt` dt ) ( gk_call_dev_in c `A` A ) ( gk_call_dev c `sc` sc )
+    ( gk_call_i64 c `nk` nk ) ( gk_call_i64 c `nv` nv ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv )
+    ( gk_call_i64 c `batch` batch )
+    ^ ( _lk_rec kit c `nl_dn_prep` `long long w = gid >> 5;
+long long lane = gid & 31;
+long long tw = w / nk;
+long long kh = w % nk;
+bool live = tw < batch;
+long long t = live ? tw : 0;
+long long C = 2 * nk * dk + nv * dv;
+long long qo = t * C + kh * dk + lane * 4;
+long long ko = qo + nk * dk;
+float q0; float q1; float q2; float q3;
+float k0; float k1; float k2; float k3;
+LD4(x, qo, q0, q1, q2, q3);
+LD4(x, ko, k0, k1, k2, k3);
+float qq = q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3;
+float kk = k0 * k0 + k1 * k1 + k2 * k2 + k3 * k3;
+float kq = k0 * q0 + k1 * q1 + k2 * q2 + k3 * q3;
+for (int m = 16; m > 0; m >>= 1) {
+    qq += SHFL_XOR(qq, m);
+    kk += SHFL_XOR(kk, m);
+    kq += SHFL_XOR(kq, m);
+}
+float qs = rsqrtf(qq + 1e-6f) * rsqrtf((float)dk);
+float ks = rsqrtf(kk + 1e-6f);
+if (live) {
+    ST(x, qo, q0 * qs); ST(x, qo + 1, q1 * qs); ST(x, qo + 2, q2 * qs); ST(x, qo + 3, q3 * qs);
+    ST(x, ko, k0 * ks); ST(x, ko + 1, k1 * ks); ST(x, ko + 2, k2 * ks); ST(x, ko + 3, k3 * ks);
+}
+long long h = kh + nk * lane;
+if (live && lane < nv / nk) {
+    float beta = 1.0f / (1.0f + expf(-LD(bt, t * nv + h)));
+    float sp = LD(al, t * nv + h) + LD(dt, h);
+    sp = sp > 20.0f ? sp : log1pf(expf(sp));
+    ST(sc, (t * nv + h) * 4, beta);
+    ST(sc, (t * nv + h) * 4 + 1, expf(LD(A, h) * sp));
+    ST(sc, (t * nv + h) * 4 + 2, kq * qs * ks);
+}` / + * * batch nk 32 127 128 128 plan )
 }
 
 // The gated delta rule over `batch` positions. `x` is the conv output, per
@@ -4662,8 +5095,378 @@ if (npos <= topk) {
 // rather than `st` — a rejected draft's state taken back without a copy.
 @ lk_deltanet_sin_ok GpuKit kit i dk → b { ^ & == dk 128 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) }
 
-@ lk_deltanet GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A GkBuf st GkBuf o i nk i nv i dk i dv i batch GkBuf sk i keep i sfrom inout ( Vec GkLaunch ) plan → b {
+// With `sc` (lk_deltanet_prep ran: q and k normalised in x, the
+// per-position scalars in sc) on CUDA, dk = 128: sixteen threads share a
+// column, each 8 rows of S in registers; a step is two 8-long dots joined
+// by four shuffle rounds and the 8-row update — the norms, gates and
+// exponentials are off the sequential path.
+@ lk_deltanet GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A GkBuf st GkBuf o i nk i nv i dk i dv i batch GkBuf sk i keep i sfrom GkBuf sc inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
+    ? & & == dk 128 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) ( gk_buf_ok sc ) {
+        ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `sc` sc ) ( gk_call_dev c `st` st ) ( gk_call_dev c `o` o )
+        ( gk_call_i64 c `nk` nk ) ( gk_call_i64 c `nv` nv ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv )
+        ( gk_call_i64 c `batch` batch )
+        ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
+        : String psf8 ( __lk_psfrom c sk sfrom )
+        // (a prefill chunk's form — lk_deltanet_prep ran, no per-position
+        // states kept: a block of 128 threads takes 32 columns of one
+        // head, eight threads a pair of columns, 16 rows each. Every
+        // column reads the whole of q and k each step, so a block stages
+        // 16 steps of them — and of v and the gates — in shared memory at
+        // a time, the next 16 fetched while these run; the slices padded
+        // to 20 floats a thread's 16 so a step's reads hit distinct banks,
+        // and a thread's two columns share them. A step is shared reads,
+        // four 16-long dots, three shuffle rounds and the update — no
+        // barrier, nothing from global memory on its path)
+        : String b16 ( string_from `SHARED_F(qk, 10240);
+SHARED_F(vs, 1024);
+SHARED_F(gs, 128);
+long long ncg = (dv + 31) / 32;
+long long h = bid / ncg;
+int cg = (int)(bid % ncg);
+int p = (int)(tid & 7);
+int jc = (int)(tid >> 3) * 2;
+int hh = (int)(h < nv ? h : nv - 1);
+int kh = hh % (int)nk;
+int C = (int)(2 * nk * dk + nv * dv);
+long long sb = sfrom >= 0 ? sfrom * nv * dk * dv : 0;
+int j0 = cg * 32 + jc + 0;
+bool live0 = h < nv && j0 < dv;
+int so0 = hh * (int)(dk * dv) + (j0 < dv ? j0 : (int)dv - 1) + p * 16 * (int)dv;
+int oo0 = hh * (int)dv + (j0 < dv ? j0 : (int)dv - 1);
+float s0_0 = sfrom >= 0 ? LD(sk, sb + so0 + 0 * dv) : LD(st, so0 + 0 * dv);
+float s0_1 = sfrom >= 0 ? LD(sk, sb + so0 + 1 * dv) : LD(st, so0 + 1 * dv);
+float s0_2 = sfrom >= 0 ? LD(sk, sb + so0 + 2 * dv) : LD(st, so0 + 2 * dv);
+float s0_3 = sfrom >= 0 ? LD(sk, sb + so0 + 3 * dv) : LD(st, so0 + 3 * dv);
+float s0_4 = sfrom >= 0 ? LD(sk, sb + so0 + 4 * dv) : LD(st, so0 + 4 * dv);
+float s0_5 = sfrom >= 0 ? LD(sk, sb + so0 + 5 * dv) : LD(st, so0 + 5 * dv);
+float s0_6 = sfrom >= 0 ? LD(sk, sb + so0 + 6 * dv) : LD(st, so0 + 6 * dv);
+float s0_7 = sfrom >= 0 ? LD(sk, sb + so0 + 7 * dv) : LD(st, so0 + 7 * dv);
+float s0_8 = sfrom >= 0 ? LD(sk, sb + so0 + 8 * dv) : LD(st, so0 + 8 * dv);
+float s0_9 = sfrom >= 0 ? LD(sk, sb + so0 + 9 * dv) : LD(st, so0 + 9 * dv);
+float s0_10 = sfrom >= 0 ? LD(sk, sb + so0 + 10 * dv) : LD(st, so0 + 10 * dv);
+float s0_11 = sfrom >= 0 ? LD(sk, sb + so0 + 11 * dv) : LD(st, so0 + 11 * dv);
+float s0_12 = sfrom >= 0 ? LD(sk, sb + so0 + 12 * dv) : LD(st, so0 + 12 * dv);
+float s0_13 = sfrom >= 0 ? LD(sk, sb + so0 + 13 * dv) : LD(st, so0 + 13 * dv);
+float s0_14 = sfrom >= 0 ? LD(sk, sb + so0 + 14 * dv) : LD(st, so0 + 14 * dv);
+float s0_15 = sfrom >= 0 ? LD(sk, sb + so0 + 15 * dv) : LD(st, so0 + 15 * dv);
+int j1 = cg * 32 + jc + 1;
+bool live1 = h < nv && j1 < dv;
+int so1 = hh * (int)(dk * dv) + (j1 < dv ? j1 : (int)dv - 1) + p * 16 * (int)dv;
+int oo1 = hh * (int)dv + (j1 < dv ? j1 : (int)dv - 1);
+float s1_0 = sfrom >= 0 ? LD(sk, sb + so1 + 0 * dv) : LD(st, so1 + 0 * dv);
+float s1_1 = sfrom >= 0 ? LD(sk, sb + so1 + 1 * dv) : LD(st, so1 + 1 * dv);
+float s1_2 = sfrom >= 0 ? LD(sk, sb + so1 + 2 * dv) : LD(st, so1 + 2 * dv);
+float s1_3 = sfrom >= 0 ? LD(sk, sb + so1 + 3 * dv) : LD(st, so1 + 3 * dv);
+float s1_4 = sfrom >= 0 ? LD(sk, sb + so1 + 4 * dv) : LD(st, so1 + 4 * dv);
+float s1_5 = sfrom >= 0 ? LD(sk, sb + so1 + 5 * dv) : LD(st, so1 + 5 * dv);
+float s1_6 = sfrom >= 0 ? LD(sk, sb + so1 + 6 * dv) : LD(st, so1 + 6 * dv);
+float s1_7 = sfrom >= 0 ? LD(sk, sb + so1 + 7 * dv) : LD(st, so1 + 7 * dv);
+float s1_8 = sfrom >= 0 ? LD(sk, sb + so1 + 8 * dv) : LD(st, so1 + 8 * dv);
+float s1_9 = sfrom >= 0 ? LD(sk, sb + so1 + 9 * dv) : LD(st, so1 + 9 * dv);
+float s1_10 = sfrom >= 0 ? LD(sk, sb + so1 + 10 * dv) : LD(st, so1 + 10 * dv);
+float s1_11 = sfrom >= 0 ? LD(sk, sb + so1 + 11 * dv) : LD(st, so1 + 11 * dv);
+float s1_12 = sfrom >= 0 ? LD(sk, sb + so1 + 12 * dv) : LD(st, so1 + 12 * dv);
+float s1_13 = sfrom >= 0 ? LD(sk, sb + so1 + 13 * dv) : LD(st, so1 + 13 * dv);
+float s1_14 = sfrom >= 0 ? LD(sk, sb + so1 + 14 * dv) : LD(st, so1 + 14 * dv);
+float s1_15 = sfrom >= 0 ? LD(sk, sb + so1 + 15 * dv) : LD(st, so1 + 15 * dv);
+int nb = (int)batch;
+int nch = (nb + 15) / 16;
+int nvd = (int)(nv * dv);
+int gq0 = 0; int sq0 = 0;
+{
+    int it = (int)tid + 0;
+    int w = it & 63;
+    gq0 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
+    sq0 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
+}
+float r0a = 0.0f; float r0b = 0.0f; float r0c = 0.0f; float r0d = 0.0f;
+int gq1 = 0; int sq1 = 0;
+{
+    int it = (int)tid + 128;
+    int w = it & 63;
+    gq1 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
+    sq1 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
+}
+float r1a = 0.0f; float r1b = 0.0f; float r1c = 0.0f; float r1d = 0.0f;
+int gq2 = 0; int sq2 = 0;
+{
+    int it = (int)tid + 256;
+    int w = it & 63;
+    gq2 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
+    sq2 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
+}
+float r2a = 0.0f; float r2b = 0.0f; float r2c = 0.0f; float r2d = 0.0f;
+int gq3 = 0; int sq3 = 0;
+{
+    int it = (int)tid + 384;
+    int w = it & 63;
+    gq3 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
+    sq3 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
+}
+float r3a = 0.0f; float r3b = 0.0f; float r3c = 0.0f; float r3d = 0.0f;
+int gq4 = 0; int sq4 = 0;
+{
+    int it = (int)tid + 512;
+    int w = it & 63;
+    gq4 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
+    sq4 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
+}
+float r4a = 0.0f; float r4b = 0.0f; float r4c = 0.0f; float r4d = 0.0f;
+int gq5 = 0; int sq5 = 0;
+{
+    int it = (int)tid + 640;
+    int w = it & 63;
+    gq5 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
+    sq5 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
+}
+float r5a = 0.0f; float r5b = 0.0f; float r5c = 0.0f; float r5d = 0.0f;
+int gq6 = 0; int sq6 = 0;
+{
+    int it = (int)tid + 768;
+    int w = it & 63;
+    gq6 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
+    sq6 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
+}
+float r6a = 0.0f; float r6b = 0.0f; float r6c = 0.0f; float r6d = 0.0f;
+int gq7 = 0; int sq7 = 0;
+{
+    int it = (int)tid + 896;
+    int w = it & 63;
+    gq7 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
+    sq7 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
+}
+float r7a = 0.0f; float r7b = 0.0f; float r7c = 0.0f; float r7d = 0.0f;
+int gv0 = (((int)tid + 0) / 32) * C + (int)(2 * nk * dk) + hh * (int)dv + cg * 32 + (((int)tid + 0) % 32);
+float rv0 = 0.0f;
+int gv1 = (((int)tid + 128) / 32) * C + (int)(2 * nk * dk) + hh * (int)dv + cg * 32 + (((int)tid + 128) % 32);
+float rv1 = 0.0f;
+int gv2 = (((int)tid + 256) / 32) * C + (int)(2 * nk * dk) + hh * (int)dv + cg * 32 + (((int)tid + 256) % 32);
+float rv2 = 0.0f;
+int gv3 = (((int)tid + 384) / 32) * C + (int)(2 * nk * dk) + hh * (int)dv + cg * 32 + (((int)tid + 384) % 32);
+float rv3 = 0.0f;
+int gg = ((int)tid / 3) * (int)nv * 4 + hh * 4 + (int)tid % 3;
+float rg = 0.0f;
+    {
+    int t0 = (0) * 16;
+    if (t0 + (((int)tid + 0) >> 6) < nb) { LD4(x, gq0 + t0 * C, r0a, r0b, r0c, r0d); }
+    if (t0 + (((int)tid + 128) >> 6) < nb) { LD4(x, gq1 + t0 * C, r1a, r1b, r1c, r1d); }
+    if (t0 + (((int)tid + 256) >> 6) < nb) { LD4(x, gq2 + t0 * C, r2a, r2b, r2c, r2d); }
+    if (t0 + (((int)tid + 384) >> 6) < nb) { LD4(x, gq3 + t0 * C, r3a, r3b, r3c, r3d); }
+    if (t0 + (((int)tid + 512) >> 6) < nb) { LD4(x, gq4 + t0 * C, r4a, r4b, r4c, r4d); }
+    if (t0 + (((int)tid + 640) >> 6) < nb) { LD4(x, gq5 + t0 * C, r5a, r5b, r5c, r5d); }
+    if (t0 + (((int)tid + 768) >> 6) < nb) { LD4(x, gq6 + t0 * C, r6a, r6b, r6c, r6d); }
+    if (t0 + (((int)tid + 896) >> 6) < nb) { LD4(x, gq7 + t0 * C, r7a, r7b, r7c, r7d); }
+    if (t0 + (((int)tid + 0) / 32) < nb) { rv0 = LD(x, gv0 + t0 * C); }
+    if (t0 + (((int)tid + 128) / 32) < nb) { rv1 = LD(x, gv1 + t0 * C); }
+    if (t0 + (((int)tid + 256) / 32) < nb) { rv2 = LD(x, gv2 + t0 * C); }
+    if (t0 + (((int)tid + 384) / 32) < nb) { rv3 = LD(x, gv3 + t0 * C); }
+    if (tid < 48 && t0 + (int)tid / 3 < nb) { rg = LD(sc, gg + t0 * (int)nv * 4); }
+    }
+    {
+    int bq = (0) * 5120;
+    int bv = (0) * 512;
+    int bg = (0) * 64;
+    ST(qk, bq + sq0, r0a); ST(qk, bq + sq0 + 1, r0b); ST(qk, bq + sq0 + 2, r0c); ST(qk, bq + sq0 + 3, r0d);
+    ST(qk, bq + sq1, r1a); ST(qk, bq + sq1 + 1, r1b); ST(qk, bq + sq1 + 2, r1c); ST(qk, bq + sq1 + 3, r1d);
+    ST(qk, bq + sq2, r2a); ST(qk, bq + sq2 + 1, r2b); ST(qk, bq + sq2 + 2, r2c); ST(qk, bq + sq2 + 3, r2d);
+    ST(qk, bq + sq3, r3a); ST(qk, bq + sq3 + 1, r3b); ST(qk, bq + sq3 + 2, r3c); ST(qk, bq + sq3 + 3, r3d);
+    ST(qk, bq + sq4, r4a); ST(qk, bq + sq4 + 1, r4b); ST(qk, bq + sq4 + 2, r4c); ST(qk, bq + sq4 + 3, r4d);
+    ST(qk, bq + sq5, r5a); ST(qk, bq + sq5 + 1, r5b); ST(qk, bq + sq5 + 2, r5c); ST(qk, bq + sq5 + 3, r5d);
+    ST(qk, bq + sq6, r6a); ST(qk, bq + sq6 + 1, r6b); ST(qk, bq + sq6 + 2, r6c); ST(qk, bq + sq6 + 3, r6d);
+    ST(qk, bq + sq7, r7a); ST(qk, bq + sq7 + 1, r7b); ST(qk, bq + sq7 + 2, r7c); ST(qk, bq + sq7 + 3, r7d);
+    ST(vs, bv + (int)tid + 0, rv0);
+    ST(vs, bv + (int)tid + 128, rv1);
+    ST(vs, bv + (int)tid + 256, rv2);
+    ST(vs, bv + (int)tid + 384, rv3);
+    if (tid < 48) { ST(gs, bg + ((int)tid / 3) * 4 + (int)tid % 3, rg); }
+    }
+    {
+    int t0 = (1) * 16;
+    if (t0 + (((int)tid + 0) >> 6) < nb) { LD4(x, gq0 + t0 * C, r0a, r0b, r0c, r0d); }
+    if (t0 + (((int)tid + 128) >> 6) < nb) { LD4(x, gq1 + t0 * C, r1a, r1b, r1c, r1d); }
+    if (t0 + (((int)tid + 256) >> 6) < nb) { LD4(x, gq2 + t0 * C, r2a, r2b, r2c, r2d); }
+    if (t0 + (((int)tid + 384) >> 6) < nb) { LD4(x, gq3 + t0 * C, r3a, r3b, r3c, r3d); }
+    if (t0 + (((int)tid + 512) >> 6) < nb) { LD4(x, gq4 + t0 * C, r4a, r4b, r4c, r4d); }
+    if (t0 + (((int)tid + 640) >> 6) < nb) { LD4(x, gq5 + t0 * C, r5a, r5b, r5c, r5d); }
+    if (t0 + (((int)tid + 768) >> 6) < nb) { LD4(x, gq6 + t0 * C, r6a, r6b, r6c, r6d); }
+    if (t0 + (((int)tid + 896) >> 6) < nb) { LD4(x, gq7 + t0 * C, r7a, r7b, r7c, r7d); }
+    if (t0 + (((int)tid + 0) / 32) < nb) { rv0 = LD(x, gv0 + t0 * C); }
+    if (t0 + (((int)tid + 128) / 32) < nb) { rv1 = LD(x, gv1 + t0 * C); }
+    if (t0 + (((int)tid + 256) / 32) < nb) { rv2 = LD(x, gv2 + t0 * C); }
+    if (t0 + (((int)tid + 384) / 32) < nb) { rv3 = LD(x, gv3 + t0 * C); }
+    if (tid < 48 && t0 + (int)tid / 3 < nb) { rg = LD(sc, gg + t0 * (int)nv * 4); }
+    }
+SYNC();
+for (int ch = 0; ch < nch; ch++) {
+    int bq = (ch & 1) * 5120;
+    int bv = (ch & 1) * 512;
+    int bg = (ch & 1) * 64;
+    for (int st8 = 0; st8 < 16; st8++) {
+        if (ch * 16 + st8 < nb) {
+            int sl = bq + st8 * 320 + p * 20;
+            float q0 = LD(qk, sl + 0);
+            float q1 = LD(qk, sl + 1);
+            float q2 = LD(qk, sl + 2);
+            float q3 = LD(qk, sl + 3);
+            float q4 = LD(qk, sl + 4);
+            float q5 = LD(qk, sl + 5);
+            float q6 = LD(qk, sl + 6);
+            float q7 = LD(qk, sl + 7);
+            float q8 = LD(qk, sl + 8);
+            float q9 = LD(qk, sl + 9);
+            float q10 = LD(qk, sl + 10);
+            float q11 = LD(qk, sl + 11);
+            float q12 = LD(qk, sl + 12);
+            float q13 = LD(qk, sl + 13);
+            float q14 = LD(qk, sl + 14);
+            float q15 = LD(qk, sl + 15);
+            float k0 = LD(qk, sl + 160 + 0);
+            float k1 = LD(qk, sl + 160 + 1);
+            float k2 = LD(qk, sl + 160 + 2);
+            float k3 = LD(qk, sl + 160 + 3);
+            float k4 = LD(qk, sl + 160 + 4);
+            float k5 = LD(qk, sl + 160 + 5);
+            float k6 = LD(qk, sl + 160 + 6);
+            float k7 = LD(qk, sl + 160 + 7);
+            float k8 = LD(qk, sl + 160 + 8);
+            float k9 = LD(qk, sl + 160 + 9);
+            float k10 = LD(qk, sl + 160 + 10);
+            float k11 = LD(qk, sl + 160 + 11);
+            float k12 = LD(qk, sl + 160 + 12);
+            float k13 = LD(qk, sl + 160 + 13);
+            float k14 = LD(qk, sl + 160 + 14);
+            float k15 = LD(qk, sl + 160 + 15);
+            float a1_0 = ((s0_0 * k0 + s0_1 * k1 + s0_2 * k2 + s0_3 * k3) + (s0_4 * k4 + s0_5 * k5 + s0_6 * k6 + s0_7 * k7)) + ((s0_8 * k8 + s0_9 * k9 + s0_10 * k10 + s0_11 * k11) + (s0_12 * k12 + s0_13 * k13 + s0_14 * k14 + s0_15 * k15));
+            float a2_0 = ((s0_0 * q0 + s0_1 * q1 + s0_2 * q2 + s0_3 * q3) + (s0_4 * q4 + s0_5 * q5 + s0_6 * q6 + s0_7 * q7)) + ((s0_8 * q8 + s0_9 * q9 + s0_10 * q10 + s0_11 * q11) + (s0_12 * q12 + s0_13 * q13 + s0_14 * q14 + s0_15 * q15));
+            float a1_1 = ((s1_0 * k0 + s1_1 * k1 + s1_2 * k2 + s1_3 * k3) + (s1_4 * k4 + s1_5 * k5 + s1_6 * k6 + s1_7 * k7)) + ((s1_8 * k8 + s1_9 * k9 + s1_10 * k10 + s1_11 * k11) + (s1_12 * k12 + s1_13 * k13 + s1_14 * k14 + s1_15 * k15));
+            float a2_1 = ((s1_0 * q0 + s1_1 * q1 + s1_2 * q2 + s1_3 * q3) + (s1_4 * q4 + s1_5 * q5 + s1_6 * q6 + s1_7 * q7)) + ((s1_8 * q8 + s1_9 * q9 + s1_10 * q10 + s1_11 * q11) + (s1_12 * q12 + s1_13 * q13 + s1_14 * q14 + s1_15 * q15));
+            for (int m = 1; m < 8; m <<= 1) {
+                a1_0 += SHFL_XOR(a1_0, m);
+                a2_0 += SHFL_XOR(a2_0, m);
+                a1_1 += SHFL_XOR(a1_1, m);
+                a2_1 += SHFL_XOR(a2_1, m);
+            }
+            float beta = LD(gs, bg + st8 * 4);
+            float decay = LD(gs, bg + st8 * 4 + 1);
+            float kq = LD(gs, bg + st8 * 4 + 2);
+            float delta0 = (LD(vs, bv + st8 * 32 + jc + 0) - decay * a1_0) * beta;
+            if (live0 && p == 0) { ST(o, oo0, decay * a2_0 + delta0 * kq); }
+            oo0 += nvd;
+            s0_0 = s0_0 * decay + k0 * delta0;
+            s0_1 = s0_1 * decay + k1 * delta0;
+            s0_2 = s0_2 * decay + k2 * delta0;
+            s0_3 = s0_3 * decay + k3 * delta0;
+            s0_4 = s0_4 * decay + k4 * delta0;
+            s0_5 = s0_5 * decay + k5 * delta0;
+            s0_6 = s0_6 * decay + k6 * delta0;
+            s0_7 = s0_7 * decay + k7 * delta0;
+            s0_8 = s0_8 * decay + k8 * delta0;
+            s0_9 = s0_9 * decay + k9 * delta0;
+            s0_10 = s0_10 * decay + k10 * delta0;
+            s0_11 = s0_11 * decay + k11 * delta0;
+            s0_12 = s0_12 * decay + k12 * delta0;
+            s0_13 = s0_13 * decay + k13 * delta0;
+            s0_14 = s0_14 * decay + k14 * delta0;
+            s0_15 = s0_15 * decay + k15 * delta0;
+            float delta1 = (LD(vs, bv + st8 * 32 + jc + 1) - decay * a1_1) * beta;
+            if (live1 && p == 0) { ST(o, oo1, decay * a2_1 + delta1 * kq); }
+            oo1 += nvd;
+            s1_0 = s1_0 * decay + k0 * delta1;
+            s1_1 = s1_1 * decay + k1 * delta1;
+            s1_2 = s1_2 * decay + k2 * delta1;
+            s1_3 = s1_3 * decay + k3 * delta1;
+            s1_4 = s1_4 * decay + k4 * delta1;
+            s1_5 = s1_5 * decay + k5 * delta1;
+            s1_6 = s1_6 * decay + k6 * delta1;
+            s1_7 = s1_7 * decay + k7 * delta1;
+            s1_8 = s1_8 * decay + k8 * delta1;
+            s1_9 = s1_9 * decay + k9 * delta1;
+            s1_10 = s1_10 * decay + k10 * delta1;
+            s1_11 = s1_11 * decay + k11 * delta1;
+            s1_12 = s1_12 * decay + k12 * delta1;
+            s1_13 = s1_13 * decay + k13 * delta1;
+            s1_14 = s1_14 * decay + k14 * delta1;
+            s1_15 = s1_15 * decay + k15 * delta1;
+        }
+    }
+    // (chunk ch + 1, fetched during this one, into the buffer chunk ch − 1
+    // used; chunk ch + 2 fetched now)
+    {
+    int bq = ((ch + 1) & 1) * 5120;
+    int bv = ((ch + 1) & 1) * 512;
+    int bg = ((ch + 1) & 1) * 64;
+    ST(qk, bq + sq0, r0a); ST(qk, bq + sq0 + 1, r0b); ST(qk, bq + sq0 + 2, r0c); ST(qk, bq + sq0 + 3, r0d);
+    ST(qk, bq + sq1, r1a); ST(qk, bq + sq1 + 1, r1b); ST(qk, bq + sq1 + 2, r1c); ST(qk, bq + sq1 + 3, r1d);
+    ST(qk, bq + sq2, r2a); ST(qk, bq + sq2 + 1, r2b); ST(qk, bq + sq2 + 2, r2c); ST(qk, bq + sq2 + 3, r2d);
+    ST(qk, bq + sq3, r3a); ST(qk, bq + sq3 + 1, r3b); ST(qk, bq + sq3 + 2, r3c); ST(qk, bq + sq3 + 3, r3d);
+    ST(qk, bq + sq4, r4a); ST(qk, bq + sq4 + 1, r4b); ST(qk, bq + sq4 + 2, r4c); ST(qk, bq + sq4 + 3, r4d);
+    ST(qk, bq + sq5, r5a); ST(qk, bq + sq5 + 1, r5b); ST(qk, bq + sq5 + 2, r5c); ST(qk, bq + sq5 + 3, r5d);
+    ST(qk, bq + sq6, r6a); ST(qk, bq + sq6 + 1, r6b); ST(qk, bq + sq6 + 2, r6c); ST(qk, bq + sq6 + 3, r6d);
+    ST(qk, bq + sq7, r7a); ST(qk, bq + sq7 + 1, r7b); ST(qk, bq + sq7 + 2, r7c); ST(qk, bq + sq7 + 3, r7d);
+    ST(vs, bv + (int)tid + 0, rv0);
+    ST(vs, bv + (int)tid + 128, rv1);
+    ST(vs, bv + (int)tid + 256, rv2);
+    ST(vs, bv + (int)tid + 384, rv3);
+    if (tid < 48) { ST(gs, bg + ((int)tid / 3) * 4 + (int)tid % 3, rg); }
+    }
+    {
+    int t0 = (ch + 2) * 16;
+    if (t0 + (((int)tid + 0) >> 6) < nb) { LD4(x, gq0 + t0 * C, r0a, r0b, r0c, r0d); }
+    if (t0 + (((int)tid + 128) >> 6) < nb) { LD4(x, gq1 + t0 * C, r1a, r1b, r1c, r1d); }
+    if (t0 + (((int)tid + 256) >> 6) < nb) { LD4(x, gq2 + t0 * C, r2a, r2b, r2c, r2d); }
+    if (t0 + (((int)tid + 384) >> 6) < nb) { LD4(x, gq3 + t0 * C, r3a, r3b, r3c, r3d); }
+    if (t0 + (((int)tid + 512) >> 6) < nb) { LD4(x, gq4 + t0 * C, r4a, r4b, r4c, r4d); }
+    if (t0 + (((int)tid + 640) >> 6) < nb) { LD4(x, gq5 + t0 * C, r5a, r5b, r5c, r5d); }
+    if (t0 + (((int)tid + 768) >> 6) < nb) { LD4(x, gq6 + t0 * C, r6a, r6b, r6c, r6d); }
+    if (t0 + (((int)tid + 896) >> 6) < nb) { LD4(x, gq7 + t0 * C, r7a, r7b, r7c, r7d); }
+    if (t0 + (((int)tid + 0) / 32) < nb) { rv0 = LD(x, gv0 + t0 * C); }
+    if (t0 + (((int)tid + 128) / 32) < nb) { rv1 = LD(x, gv1 + t0 * C); }
+    if (t0 + (((int)tid + 256) / 32) < nb) { rv2 = LD(x, gv2 + t0 * C); }
+    if (t0 + (((int)tid + 384) / 32) < nb) { rv3 = LD(x, gv3 + t0 * C); }
+    if (tid < 48 && t0 + (int)tid / 3 < nb) { rg = LD(sc, gg + t0 * (int)nv * 4); }
+    }
+    SYNC();
+}
+if (live0) {
+    ST(st, so0 + 0 * dv, s0_0);
+    ST(st, so0 + 1 * dv, s0_1);
+    ST(st, so0 + 2 * dv, s0_2);
+    ST(st, so0 + 3 * dv, s0_3);
+    ST(st, so0 + 4 * dv, s0_4);
+    ST(st, so0 + 5 * dv, s0_5);
+    ST(st, so0 + 6 * dv, s0_6);
+    ST(st, so0 + 7 * dv, s0_7);
+    ST(st, so0 + 8 * dv, s0_8);
+    ST(st, so0 + 9 * dv, s0_9);
+    ST(st, so0 + 10 * dv, s0_10);
+    ST(st, so0 + 11 * dv, s0_11);
+    ST(st, so0 + 12 * dv, s0_12);
+    ST(st, so0 + 13 * dv, s0_13);
+    ST(st, so0 + 14 * dv, s0_14);
+    ST(st, so0 + 15 * dv, s0_15);
+}
+if (live1) {
+    ST(st, so1 + 0 * dv, s1_0);
+    ST(st, so1 + 1 * dv, s1_1);
+    ST(st, so1 + 2 * dv, s1_2);
+    ST(st, so1 + 3 * dv, s1_3);
+    ST(st, so1 + 4 * dv, s1_4);
+    ST(st, so1 + 5 * dv, s1_5);
+    ST(st, so1 + 6 * dv, s1_6);
+    ST(st, so1 + 7 * dv, s1_7);
+    ST(st, so1 + 8 * dv, s1_8);
+    ST(st, so1 + 9 * dv, s1_9);
+    ST(st, so1 + 10 * dv, s1_10);
+    ST(st, so1 + 11 * dv, s1_11);
+    ST(st, so1 + 12 * dv, s1_12);
+    ST(st, so1 + 13 * dv, s1_13);
+    ST(st, so1 + 14 * dv, s1_14);
+    ST(st, so1 + 15 * dv, s1_15);
+}` )
+        : String b16p ( string_concat psf8 b16 )
+        ^ ( _lk_rec kit c `nl_deltanet8` ( string_data b16p ) * nv / + dv 31 32 128 plan )
+    } {}
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `bt` bt ) ( gk_call_dev_in c `al` al )
     ( gk_call_dev_in c `dt` dt ) ( gk_call_dev_in c `A` A ) ( gk_call_dev c `st` st ) ( gk_call_dev c `o` o )
     ( gk_call_i64 c `nk` nk ) ( gk_call_i64 c `nv` nv ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv )
@@ -4672,8 +5475,8 @@ if (npos <= topk) {
         // (`keep`: the state after each position but the last into slot t
         // of `sk`, as lk_ssm_conv does)
         ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-        ( gk_call_i64 c `sfrom` ? ( gk_buf_ok sk ) sfrom -1 )
-        ^ ( __lk_rec kit c `nl_deltanet4` `LOCAL_F(sr, 32);
+        : String psf ( __lk_psfrom c sk sfrom )
+        ^ ( _lk_rec kit c `nl_deltanet4` ( string_data ( string_concat psf ( string_from `LOCAL_F(sr, 32);
 long long col = gid >> 2;
 int p = (int)(gid & 3);
 bool live = col < nv * dv;
@@ -4730,7 +5533,7 @@ for (long long t = 0; t < batch; t++) {
 }
 if (live) {
     for (int u = 0; u < 32; u++) { ST(st, so + (long long)u * dv, LD(sr, u)); }
-}` ( gk_grid * * nv dv 4 128 ) 128 plan )
+}` ) ) ) ( gk_grid * * nv dv 4 128 ) 128 plan )
     } {}
     ^ ( __lk_ew kit c `nl_deltanet` `if (gid < nv * dv) {
     long long h = gid / dv;
@@ -4782,7 +5585,7 @@ if (live) {
     // CUDA: a warp a row, the lanes striding it, the sum by shuffles (a
     // thread a row left 48 threads to norm a decode step's heads)
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
-        ^ ( __lk_rec kit c `nl_gnorm_w` `long long warp = gid >> 5;
+        ^ ( _lk_rec kit c `nl_gnorm_w` `long long warp = gid >> 5;
 long long lane = gid & 31;
 bool live = warp < rows;
 long long row = live ? warp : 0;
@@ -4810,6 +5613,47 @@ if (live) {
         ST(yr, i, LD(xr, i) * inv * LD(wr, i) * (g / (1.0f + expf(-g))));
     }
 }` rows plan )
+}
+
+// lk_gnorm (CUDA, n a multiple of 32) that also leaves y quantised for
+// lk_matvec_x8 (rows · n contiguous: a warp's 32 lanes hold one group).
+@ lk_gnorm_x8 GpuKit kit GkBuf x GkBuf z GkBuf w GkBuf y i n f eps i rows GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `z` z ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
+    ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
+    ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `rows` rows )
+    : ~ String o ( string_from `long long warp = gid >> 5;
+long long lane = gid & 31;
+bool live = warp < rows;
+long long row = live ? warp : 0;
+float ss = 0.0f;
+for (long long i = lane; i < n; i += 32) { float u = LD(x, row * n + i); ss += u * u; }
+for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+float inv = rsqrtf(ss / n + (float)eps);
+for (long long k = 0; k < n; k += 32) {
+    long long i = k + lane;
+    float g = LD(z, row * n + i);
+    float v = live ? LD(x, row * n + i) * inv * LD(w, i) * (g / (1.0f + expf(-g))) : 0.0f;
+    if (live) { ST(y, row * n + i, v); }
+` )
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `live` F ) ) )
+    ( string_push_str o `}` )
+    ^ ( _lk_rec kit c `nl_gnorm_w8` ( string_data o ) ( gk_grid * rows 32 128 ) 128 plan )
+}
+
+// lk_sigmul (n a multiple of 32) that also leaves a quantised for
+// lk_matvec_x8.
+@ lk_sigmul_x8 GpuKit kit GkBuf a GkBuf g i n GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `a` a ) ( gk_call_dev_in c `g` g ) ( gk_call_i64 c `n` n )
+    ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
+    : ~ String o ( string_from `long long e = bid * 256 + tid;
+bool ok = e < n;
+float v = ok ? LD(a, e) / (1.0f + expf(-LD(g, e))) : 0.0f;
+if (ok) { ST(a, e, v); }
+` )
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` F ) ) )
+    ^ ( _lk_rec kit c `nl_sigmul8` ( string_data o ) / + n 255 256 256 plan )
 }
 
 // A gated attention layer's query projection holds, per position and head,
@@ -4846,7 +5690,7 @@ if (live) {
     // destinations as 2-D windows (a block a row of each) — no check per
     // byte, and no per-thread cost per 34 bytes.
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) {
-        ^ ( __lk_rec kit c `nl_q8_repack_r` `if (gid < nblk / nb) {
+        ^ ( _lk_rec kit c `nl_q8_repack_r` `if (gid < nblk / nb) {
     long long drow = gid * nb * 34;
     WIN2(sb, src, gid * nb * 34, nb, 34, 34);
     WIN2(dd, dst, drow, nb, 2, 2);
@@ -4862,7 +5706,7 @@ if (live) {
     } {}
     // (the block and its two destinations as windows: a copy with no check
     // per byte)
-    ^ ( __lk_rec kit c `nl_q8_repack` `if (gid < nblk) {
+    ^ ( _lk_rec kit c `nl_q8_repack` `if (gid < nblk) {
     long long row = gid / nb;
     long long blk = gid - row * nb;
     long long drow = row * nb * 34;
