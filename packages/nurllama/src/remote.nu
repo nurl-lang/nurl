@@ -160,8 +160,11 @@ $ `weblog.nu`
                     // (marked under its own lock: a request holding it now
                     // and saving later writes nothing back)
                     : ~ RemSess dx ( locked_take [RemSess] hd )
+                    // (only one whose rows exist has rows to delete: a
+                    // session never written may share an id with a
+                    // stored one, which must stay)
+                    ? . dx evicted {} { = drop_id . dx id }
                     = . dx evicted T
-                    = drop_id . dx id
                     ( locked_restore [RemSess] hd dx )
                 }
                 F → {}
