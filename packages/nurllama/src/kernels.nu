@@ -285,6 +285,84 @@ if (tid == 0) {
 }`
 }
 
+// q8_0 (split layout) with few rows over many positions — a DeltaNet
+// layer's alpha and beta projections (48 × 5120) on a prefill chunk: a
+// warp takes 4 positions × 8 rows, each lane a word of each row per step
+// (a row's word serves the four positions, a position's x word the eight
+// rows), the partials joined by shuffles. The block-a-row kernel took
+// 104 µs a chunk: it re-read x for every row.
+@ __lk_mv_q8_0_sr → String {
+    : ~ String o ( string_from `long long gw = bid * 8 + (tid >> 5);
+long long lane = tid & 31;
+long long ngr = (rows + 7) / 8;
+long long p0 = (gw / ngr) * 4;
+long long r0 = (gw % ngr) * 8;
+long long nb = cols / 32;
+long long rb = nb * 34;
+long long nw = cols / 4;
+` )
+    : ~ i q 0
+    ~ < q 4 {
+        ( string_push_str o `long long xp` ) ( string_push_int o q ) ( string_push_str o ` = xoff + (p0 + ` ) ( string_push_int o q ) ( string_push_str o ` < batch ? p0 + ` ) ( string_push_int o q ) ( string_push_str o ` : 0) * cols;
+` )
+        = q + q 1
+    }
+    : ~ i r 0
+    ~ < r 8 {
+        ( string_push_str o `long long wb` ) ( string_push_int o r ) ( string_push_str o ` = woff + (r0 + ` ) ( string_push_int o r ) ( string_push_str o ` < rows ? r0 + ` ) ( string_push_int o r ) ( string_push_str o ` : rows - 1) * rb;
+` )
+        = q 0
+        ~ < q 4 { ( string_push_str o `float a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o ` = 0.0f;
+` ) = q + q 1 }
+        = r + r 1
+    }
+    ( string_push_str o `for (long long w = lane; w < nw; w += 32) {
+` )
+    = q 0
+    ~ < q 4 {
+        ( string_push_str o `    float x` ) ( string_push_int o q ) ( string_push_str o `a; float x` ) ( string_push_int o q ) ( string_push_str o `b; float x` ) ( string_push_int o q ) ( string_push_str o `c; float x` ) ( string_push_int o q ) ( string_push_str o `d;
+    LD4(x, xp` ) ( string_push_int o q ) ( string_push_str o ` + 4 * w, x` ) ( string_push_int o q ) ( string_push_str o `a, x` ) ( string_push_int o q ) ( string_push_str o `b, x` ) ( string_push_int o q ) ( string_push_str o `c, x` ) ( string_push_int o q ) ( string_push_str o `d);
+` )
+        = q + q 1
+    }
+    = r 0
+    ~ < r 8 {
+        ( string_push_str o `    {
+    long long qa = wb` ) ( string_push_int o r ) ( string_push_str o ` + 2 * nb + 4 * w;
+    float d = F16(LD16(W, wb` ) ( string_push_int o r ) ( string_push_str o ` + 2 * (w >> 3)));
+    unsigned int qw = (((qa & 3) == 0) ? LD32(W, qa) : (LD16(W, qa) | (LD16(W, qa + 2) << 16)));
+    float w0 = d * (float)(signed char)(qw & 255u);
+    float w1 = d * (float)(signed char)((qw >> 8) & 255u);
+    float w2 = d * (float)(signed char)((qw >> 16) & 255u);
+    float w3 = d * (float)(signed char)(qw >> 24);
+` )
+        = q 0
+        ~ < q 4 {
+            ( string_push_str o `    a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o ` += w0 * x` )
+            ( string_push_int o q ) ( string_push_str o `a + w1 * x` ) ( string_push_int o q ) ( string_push_str o `b + w2 * x` ) ( string_push_int o q ) ( string_push_str o `c + w3 * x` ) ( string_push_int o q ) ( string_push_str o `d;
+` )
+            = q + q 1
+        }
+        ( string_push_str o `    }
+` )
+        = r + r 1
+    }
+    ( string_push_str o `}
+` )
+    = r 0
+    ~ < r 8 {
+        = q 0
+        ~ < q 4 {
+            ( string_push_str o `for (int m = 16; m > 0; m >>= 1) { a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o ` += SHFL_XOR(a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o `, m); }
+if (lane == ` ) ( string_push_int o + * r 4 q ) ( string_push_str o ` && r0 + ` ) ( string_push_int o r ) ( string_push_str o ` < rows && p0 + ` ) ( string_push_int o q ) ( string_push_str o ` < batch) { ST(y, yoff + (p0 + ` ) ( string_push_int o q ) ( string_push_str o `) * rows + r0 + ` ) ( string_push_int o r ) ( string_push_str o `, a` ) ( string_push_int o r ) ( string_push_char o 95 ) ( string_push_int o q ) ( string_push_str o `); }
+` )
+            = q + q 1
+        }
+        = r + r 1
+    }
+    ^ o
+}
+
 // The host's (CPU backend) single-position q8_0 matvec. Four blocks at a
 // time: their 128 products in one loop the host compiler vectorises (no
 // sum in it, so the products are the same floats however many it takes at
@@ -2777,6 +2855,10 @@ if (gid < n) {
         ? == which 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_qk T nbt ) ) wgb 128 plan ) } {}
         ? == which 4 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_q6k nbt ) ) wgb 128 plan ) } {}
         ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bt_iq4xs nbt ) ) wgb 128 plan )
+    } {}
+    // q8_0, at most 64 rows over many positions: a warp a position (CUDA)
+    ? & & & & & warp == which 2 <= rows 64 >= batch 16 == % xoff 4 0 == % cols 4 0 {
+        ^ ( _lk_rec kit c `nl_mv_q8_0_sr` ( string_data ( __lk_mv_q8_0_sr ) ) / + * / + batch 3 4 / + rows 7 8 7 8 256 plan )
     } {}
     // q8_0, a few rows: a block a row (CUDA)
     ? & & & warp == which 2 < rows 2048 == % xoff 4 0 {

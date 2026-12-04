@@ -349,6 +349,14 @@ unsafe @ gpu_mem_free Gpu g → i {
     ?? ( sys_mem_available ) { T n → { ^ n } F → { ^ 0 } }
 }
 
+// How many streaming multiprocessors run kernels — what a persistent
+// kernel sizes its grid by (one block per SM it can keep resident). 0 when
+// the backend has no such count (the CPU and WebGPU backends).
+unsafe @ gpu_sm_count Gpu g → i {
+    ? == __gpu_backend 0 { ^ ( cuda_device_sms . g dev ) } {}
+    ^ 0
+}
+
 unsafe @ gpu_mem_total Gpu g → i {
     ? == __gpu_backend 0 {
         : ~ i avail 0

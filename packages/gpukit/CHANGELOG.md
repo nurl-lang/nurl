@@ -18,6 +18,9 @@
   `tests/immacheck.nu` checks them against a host product. nurllama's int8
   prefill GEMM is the first user.
 
+- `gk_sm_count`: the device's streaming multiprocessors (gpu 0.17.12's
+  `gpu_sm_count`), for persistent grids.
+
 `IMMA16832` and `IMMA16816` are now reserved names.
 
 ## [0.11.15] — 2026-12-02

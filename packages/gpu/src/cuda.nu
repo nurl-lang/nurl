@@ -199,6 +199,14 @@ unsafe @ cuda_device_cc i dev → i {
     ^ + * # i major 10 # i minor
 }
 
+// The device's streaming multiprocessors (attribute 16,
+// MULTIPROCESSOR_COUNT). 0 when the query fails.
+unsafe @ cuda_device_sms i dev → i {
+    : ~ i32 n # i32 0
+    ? != # i ( cuDeviceGetAttribute n # i32 16 # i32 dev ) 0 { ^ 0 } {}
+    ^ # i n
+}
+
 // Total device memory in bytes (0 on failure).
 unsafe @ cuda_device_mem i dev → i {
     : ~ i n 0

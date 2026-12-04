@@ -400,6 +400,8 @@ $ `stdlib/core/slice.nu`
     GkBuf g8q
     GkBuf g8d
     GkBuf g8s
+    GkBuf g8p  // the int8 GEMM's split tail tiles' parts (nsm tiles)
+    i nsm  // the device's SMs (the stream-K grid; 0: plain GEMM)
     i g8_ptr
     i g8_off
     i g8_cols
@@ -472,7 +474,7 @@ $ `stdlib/core/slice.nu`
         F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
         -1 ( __lm_w_none ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F
-        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 } )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -2001,6 +2003,8 @@ $ `stdlib/core/slice.nu`
         = . m g8q ( __lm_scratch m / * LM_CHUNK g8c 4 )
         = . m g8d ( __lm_scratch m / * LM_CHUNK g8c 32 )
         = . m g8s ( __lm_scratch m / * LM_CHUNK g8c 32 )
+        = . m nsm ( gk_sm_count . m kit )
+        = . m g8p ( __lm_scratch m ? > . m nsm 0 * . m nsm 16384 1 )
     } {}
     // (a speculative step verifies up to LM_MTP_MAX drafts + 1 at once)
     : i logit_rows ? . m bidir LM_CHUNK + LM_MTP_MAX 1
@@ -2894,7 +2898,7 @@ $ `stdlib/core/slice.nu`
         // a prefill chunk on the int8 tensor cores, x quantised once for
         // the matvecs that read it in a row
         : b gsame & & & & & == . m g8_ptr . x dptr == . m g8_off xoff == . m g8_cols cols == . m g8_batch batch g8_live != . m g8_ptr 0
-        = ok ( lk_gemm8 . m kit . w w woff x xoff y 0 rows cols batch . m g8q . m g8d . m g8s ! gsame p )
+        = ok ( lk_gemm8 . m kit . w w woff x xoff y 0 rows cols batch . m g8q . m g8d . m g8s ! gsame . m g8p . m nsm p )
         = . m g8_ptr . x dptr
         = . m g8_off xoff
         = . m g8_cols cols

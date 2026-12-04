@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.17.12] — 2026-12-04
+
+### Added
+
+- `gpu_sm_count`: the device's streaming multiprocessors (CUDA attribute
+  `MULTIPROCESSOR_COUNT`; 0 on the CPU and WebGPU backends) — what a
+  persistent kernel sizes its grid by. nurllama's stream-K GEMM is the
+  first user.
+
 ## [0.17.11] — 2026-12-02
 
 ### Added
