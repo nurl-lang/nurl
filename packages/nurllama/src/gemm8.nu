@@ -361,7 +361,8 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
 ` u 0 )
 }
 
-// The weight scales: declarations, loads, stores (per type).
+// The weight scales: declarations, loads, stores (per type). (Q6_K: wsc
+// holds each 16-element scale as is, wdd each row's super-block scale.)
 @ __lk_g8_sd inout String o i gt → v {
     ? == gt 8 {
         : ~ i u 0
@@ -443,10 +444,11 @@ unsigned int pdm = 0u; unsigned int ps0 = 0u; unsigned int ps1 = 0u; unsigned in
     int r = (int)tid >> 1;
     int t = (int)tid & 1;
     float d = F16(pdm);
-    ST(wsc, r * 8 + 4 * t, d * (float)(signed char)(ps0 & 255u));
-    ST(wsc, r * 8 + 4 * t + 1, d * (float)(signed char)((ps0 >> 8) & 255u));
-    ST(wsc, r * 8 + 4 * t + 2, d * (float)(signed char)((ps0 >> 16) & 255u));
-    ST(wsc, r * 8 + 4 * t + 3, d * (float)(signed char)(ps0 >> 24));
+    ST(wsc, r * 8 + 4 * t, (float)(signed char)(ps0 & 255u));
+    ST(wsc, r * 8 + 4 * t + 1, (float)(signed char)((ps0 >> 8) & 255u));
+    ST(wsc, r * 8 + 4 * t + 2, (float)(signed char)((ps0 >> 16) & 255u));
+    ST(wsc, r * 8 + 4 * t + 3, (float)(signed char)(ps0 >> 24));
+    if (t == 0) { ST(wdd, r, d); }
     }
 ` )
         ^
@@ -551,10 +553,12 @@ float pd0%U = 0.0f; float pd1%U = 0.0f; float pm0%U = 0.0f; float pm1%U = 0.0f;
 : s G8_CW `        float wa%M = LD(wsc, (wm * 32 + %R + g) * 4 + sl);
         float wb%M = LD(wsc, (wm * 32 + %R + 8 + g) * 4 + sl);
 `
-: s G8_CW6 `        float wa%M = LD(wsc, (wm * 32 + %R + g) * 8 + 2 * sl);
-        float wb%M = LD(wsc, (wm * 32 + %R + 8 + g) * 8 + 2 * sl);
-        float wc%M = LD(wsc, (wm * 32 + %R + g) * 8 + 2 * sl + 1);
-        float we%M = LD(wsc, (wm * 32 + %R + 8 + g) * 8 + 2 * sl + 1);
+: s G8_CW6 `        int wa%M = (int)LD(wsc, (wm * 32 + %R + g) * 8 + 2 * sl);
+        int wb%M = (int)LD(wsc, (wm * 32 + %R + 8 + g) * 8 + 2 * sl);
+        int wc%M = (int)LD(wsc, (wm * 32 + %R + g) * 8 + 2 * sl + 1);
+        int we%M = (int)LD(wsc, (wm * 32 + %R + 8 + g) * 8 + 2 * sl + 1);
+        float dg%M = LD(wdd, wm * 32 + %R + g);
+        float dh%M = LD(wdd, wm * 32 + %R + 8 + g);
 `
 : s G8_CX `        {
         long long lx = LD(xq, (wn * %H + %C + g) * 20 + sl * 4 + t4);
@@ -575,14 +579,10 @@ float pd0%U = 0.0f; float pd1%U = 0.0f; float pm0%U = 0.0f; float pm1%U = 0.0f;
         int e0 = 0; int e1 = 0; int e2 = 0; int e3 = 0;
         IMMA16816(la%M & 4294967295LL, la%M >> 32, lx & 4294967295LL, c0, c1, c2, c3);
         IMMA16816(lb%M & 4294967295LL, lb%M >> 32, lx >> 32, e0, e1, e2, e3);
-        f%M_%N_0 += (float)c0 * (wa%M * d0);
-        f%M_%N_1 += (float)c1 * (wa%M * d1);
-        f%M_%N_2 += (float)c2 * (wb%M * d0);
-        f%M_%N_3 += (float)c3 * (wb%M * d1);
-        f%M_%N_0 += (float)e0 * (wc%M * d0);
-        f%M_%N_1 += (float)e1 * (wc%M * d1);
-        f%M_%N_2 += (float)e2 * (we%M * d0);
-        f%M_%N_3 += (float)e3 * (we%M * d1);
+        f%M_%N_0 += (float)(c0 * wa%M + e0 * wc%M) * (dg%M * d0);
+        f%M_%N_1 += (float)(c1 * wa%M + e1 * wc%M) * (dg%M * d1);
+        f%M_%N_2 += (float)(c2 * wb%M + e2 * we%M) * (dh%M * d0);
+        f%M_%N_3 += (float)(c3 * wb%M + e3 * we%M) * (dh%M * d1);
         }
 `
 : s G8_HA `    long long hma%M = t4 < 2 ? LD(wmh, (wm * 32 + %R + g) * 2 + t4) : 0LL;
@@ -614,6 +614,11 @@ SHARED_L(xq, ` )
 SHARED_F(wsc, ` ) ( string_push_int o ? k16 1024 512 ) ( string_push_str o `);
 SHARED_F(xsd, ` ) ( string_push_int o * bn 4 ) ( string_push_str o `);
 ` )
+    // (Q6_K: the 16-element scales are kept as integers and the super-block
+    // scale apart — a k32 step's two k16 sums are joined as integers, one
+    // conversion and one scaling for both, as llama.cpp's MMQ does)
+    ? k16 { ( string_push_str o `SHARED_F(wdd, 128);
+` ) } {}
     ? mins {
         ( string_push_str o `SHARED_L(wmh, 256);
 SHARED_L(xsh, ` ) ( string_push_int o * bn 2 ) ( string_push_str o `);
