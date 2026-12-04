@@ -750,7 +750,8 @@
     }).then(function (b) { return blobPut(id, URL.createObjectURL(b)); });
   }
   // The files' object URLs, BLOBS_KEEP at most: the oldest one no picture
-  // or video on the page shows is let go first.
+  // or video on the page shows is let go first (never the one just put:
+  // it is about to be shown).
   var blobOrder = [], BLOBS_KEEP = 48;
   function blobPut(id, u) {
     if (blobs[id]) URL.revokeObjectURL(blobs[id]); else blobOrder.push(id);
@@ -758,7 +759,7 @@
     for (var k = 0; blobOrder.length > BLOBS_KEEP && k < blobOrder.length; ) {
       var o = blobOrder[k], ou = blobs[o], shown = false;
       document.querySelectorAll("img, video, audio").forEach(function (m) { if (m.src === ou) shown = true; });
-      if (shown) { k++; continue; }
+      if (shown || o === id) { k++; continue; }
       URL.revokeObjectURL(ou); delete blobs[o]; blobOrder.splice(k, 1);
     }
     return u;

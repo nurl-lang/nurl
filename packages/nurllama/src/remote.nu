@@ -47,6 +47,8 @@ $ `stdlib/ext/uuid.nu`
 
 : i REM_KEEP 40
 : i REM_EVENTS 2000  // events kept per session (the oldest go)
+: i REM_EVENTS_BYTES 8388608  // … and their bytes
+: i REM_EVENT_MAX 262144  // an event's bytes: a longer one is kept as a note saying so
 : i REM_SEEN_MS 45000  // an agent not heard from for this long is away
 : i REM_INBOX 64  // messages waiting for an agent that stopped polling
 : i REM_INBOX_BYTES 8388608  // … and their bytes (files' text included)
@@ -84,6 +86,7 @@ $ `stdlib/ext/uuid.nu`
     String tokens  // the agent's token counts, a JSON object's text ("": none)
     i seq  // the last inbox entry's
     i answered  // the question the browser last answered
+    i ebytes  // the events' bytes
 }
 
 : RemList {
@@ -138,7 +141,7 @@ $ `stdlib/ext/uuid.nu`
     : i id . st next
     ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0
     } ) )
     ( locked_restore [RemList] g_rem st )
     : Json o ( json_obj_new )
@@ -209,7 +212,18 @@ $ `stdlib/ext/uuid.nu`
                                 ? & == ( string_len . x title ) 0 != 0 ( nurl_str_eq ( string_data ( __rem_str e `t` ) ) `user` ) {
                                     = . x title ( __rem_title ( string_data ( __rem_str e `text` ) ) )
                                 } {}
-                                ( vec_push [String] . x events ( json_stringify e ) )
+                                : ~ String et ( json_stringify e )
+                                ? > ( string_len et ) REM_EVENT_MAX {
+                                    : Json nt ( json_obj_new )
+                                    : b _t ( json_obj_set nt `t` ( json_str_lit `note` ) )
+                                    : String why ( string_from `(an event of ` )
+                                    ( string_push_int why ( string_len et ) )
+                                    ( string_push_str why ` bytes is too long to keep)` )
+                                    : b _x ( json_obj_set nt `text` ( json_str_lit ( string_data why ) ) )
+                                    = et ( json_stringify nt )
+                                } {}
+                                = . x ebytes + . x ebytes ( string_len et )
+                                ( vec_push [String] . x events et )
                             }
                             F → {}
                         }
@@ -219,7 +233,9 @@ $ `stdlib/ext/uuid.nu`
                         = . x updated now
                         = . x ever + . x ever 1
                     } {}
-                    ~ > ( vec_len [String] . x events ) REM_EVENTS { : ?String _d ( vec_remove [String] . x events 0 ) }
+                    ~ & > ( vec_len [String] . x events ) 0 | > ( vec_len [String] . x events ) REM_EVENTS > . x ebytes REM_EVENTS_BYTES {
+                        ?? ( vec_remove [String] . x events 0 ) { T d → { = . x ebytes - . x ebytes ( string_len d ) } F → {} }
+                    }
                 }
                 F → {}
             }

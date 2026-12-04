@@ -2680,41 +2680,69 @@ $ `deps/hub/src/hub.nu`
         F _ → { ^ ( __api_error_chunked c API_WEB 400 `invalid JSON body` `` ) }
         T j → {
             : String content ( __api_str j `content` `` )
-            : ~ ( Vec i ) atts ( vec_new [i] )
-            ?? ( json_obj_get j `attachments` ) {
-                T av → {
-                    : ~ i k 0
-                    ~ < k ( json_arr_len av ) {
-                        ?? ( json_arr_get av k ) { T x → { ?? ( json_num_as_i x ) { T n → { ( vec_push [i] atts n ) } F → {} } } F → {} }
-                        = k + k 1
-                    }
-                }
-                F → {}
-            }
-            // (only this client's uploads that no message has taken yet)
-            : ( Vec i ) sendable ( hist_att_unsent atts ( string_data guid ) )
-            ? & == 0 ( string_len content ) == 0 ( vec_len [i] sendable ) { ^ ( __api_error_chunked c API_WEB 400 `empty content` `` ) } {}
+            : ( Vec i ) atts ( __web_att_ids j )
             : ~ i conv -1
             ?? ( json_obj_get j `conversation_id` ) {
                 T cv → { ?? ( json_num_as_i cv ) { T n → { = conv n } F → {} } }
                 F → {}
             }
-            ? >= conv 0 {
-                : String own ( hist_conversation_owner conv )
-                ? ( nurl_str_eq ( string_data own ) ( string_data guid ) ) {} { = conv -1 }
-            } {}
             : b think ( __api_bool j `think` F )
             : i npredict ( __api_num_i j `max_tokens` 8192 )
             ( mutex_lock g_api_gen )
-            : b r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) sendable think npredict )
+            : b r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think npredict )
             ( mutex_unlock g_api_gen )
             ^ r
         }
     }
 }
 
-// The web stream's generation, under g_api_gen.
-@ __web_stream_gen TcpConn c s guid i conv0 s content ( Vec i ) atts b think i npredict → b {
+: i WEB_ATT_MAX 16  // files one message sends (the rest are left out)
+
+// The uploads a message names (`attachments`: ids): each once, in order,
+// WEB_ATT_MAX at most — whose they are is looked at by the caller.
+@ __web_att_ids Json j → ( Vec i ) {
+    : ~ ( Vec i ) out ( vec_new [i] )
+    ?? ( json_obj_get j `attachments` ) {
+        T av → {
+            : ~ i k 0
+            ~ & < k ( json_arr_len av ) < ( vec_len [i] out ) WEB_ATT_MAX {
+                ?? ( json_arr_get av k ) {
+                    T x → {
+                        ?? ( json_num_as_i x ) {
+                            T n → {
+                                : ~ b seen F
+                                : ~ i q 0
+                                ~ < q ( vec_len [i] out ) {
+                                    ? == ( vec_at [i] out q ) n { = seen T } {}
+                                    = q + q 1
+                                }
+                                ? seen {} { ( vec_push [i] out n ) }
+                            }
+                            F → {}
+                        }
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    ^ out
+}
+
+// The web stream's generation, under g_api_gen (`atts`: the uploads the
+// message names; `conv0`: the conversation it goes on, -1 a new one).
+@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think i npredict → b {
+    // (under the lock: two streams cannot both send one upload; only this
+    // client's that no message has taken yet)
+    : ( Vec i ) atts ( hist_att_unsent atts0 guid )
+    ? & == 0 ( nurl_str_len content ) == 0 ( vec_len [i] atts ) { ^ ( __api_error_chunked c API_WEB 400 `empty content` `` ) } {}
+    : ~ i conv0 conv1
+    ? >= conv0 0 {
+        : String own ( hist_conversation_owner conv0 )
+        ? ( nurl_str_eq ( string_data own ) guid ) {} { = conv0 -1 }
+    } {}
     : String model ( __api_cfg_model )
     ? == 0 ( string_len model ) {
         ^ ( __api_error_chunked c API_WEB 400 `no model is selected — pick one from the model menu` `` )
@@ -2757,9 +2785,16 @@ $ `deps/hub/src/hub.nu`
         }
         F → {}
     }
+    // (stored under g_web_conv: a conversation deleted meanwhile takes
+    // no turn, and its files are not left behind)
+    ( mutex_lock g_web_conv )
     : ~ i conv conv0
-    ? < conv 0 { = conv ( hist_new_conversation guid ( string_data model ) ( hist_now ) ) } {}
-    : i umsg ( hist_add_user_turn conv content atts guid ( hist_now ) )
+    : ~ b gone F
+    ? >= conv 0 { = gone == 0 ( string_len ( hist_conversation_owner conv ) ) } {}
+    ? & ! gone < conv 0 { = conv ( hist_new_conversation guid ( string_data model ) ( hist_now ) ) } {}
+    : i umsg ? gone -1 ( hist_add_user_turn conv content atts guid ( hist_now ) )
+    ( mutex_unlock g_web_conv )
+    ? gone { ^ ( __api_error_chunked c API_WEB 404 `this conversation was deleted` `` ) } {}
     ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
     : b open ( string_ends_with ( string_trim_end prompt ) `<think>` )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
@@ -2774,7 +2809,11 @@ $ `deps/hub/src/hub.nu`
     ? == 0 ( nurl_str_len full ) { ^ -1 } {}
     : String fs ( string_from full )
     : Parts ps ( _api_parts fs T . rq think_open )
-    ^ ( hist_add_message_id . rq conv `assistant` ( string_data ( __api_utf8 . ps answer ) ) ( hist_now ) )
+    // (not into a conversation deleted while it was written)
+    ( mutex_lock g_web_conv )
+    : i id ? == 0 ( string_len ( hist_conversation_owner . rq conv ) ) -1 ( hist_add_message_id . rq conv `assistant` ( string_data ( __api_utf8 . ps answer ) ) ( hist_now ) )
+    ( mutex_unlock g_web_conv )
+    ^ id
 }
 
 // ── attachments ─────────────────────────────────────────────────────
@@ -2945,23 +2984,28 @@ $ `deps/hub/src/hub.nu`
     ^ ( __web_json resp ( string_data txt ) )
 }
 
-// A kind a browser may show in place: pictures, video, sound, plain text,
-// PDF. Anything else (HTML, SVG — a script could ride along) downloads.
-@ __web_inline_mime s m0 → b {
-    // the media type alone, in lower case (no parameters, no spaces)
+// The type a browser may show `m0` in place as ("": it downloads): the
+// pictures, video, sound, plain text and PDF on this list, sent as the
+// list has them. Anything else (HTML, SVG — a script could ride along)
+// downloads.
+@ __web_inline_mime s m0 → String {
+    // the media type alone, in lower case (no parameters, no whitespace)
     : String mt ( string_new )
     : ( Slice u ) mv ( slice_of_str m0 )
     : ~ i k 0
     ~ & < k ( slice_len [u] mv ) != ( slice_byte mv k ) 59 {
         : i ch ( slice_byte mv k )
-        ? != ch 32 { ( string_push_char mt ? & >= ch 65 <= ch 90 + ch 32 ch ) } {}
+        ? | == ch 32 & >= ch 9 <= ch 13 {} { ( string_push_char mt ? & >= ch 65 <= ch 90 + ch 32 ch ) }
         = k + k 1
     }
     : s m ( string_data mt )
-    ? != 0 ( nurl_str_eq m `image/svg+xml` ) { ^ F } {}
-    ? | | != 0 ( nurl_str_starts m `image/` ) != 0 ( nurl_str_starts m `video/` ) != 0 ( nurl_str_starts m `audio/` ) { ^ T } {}
-    ? | != 0 ( nurl_str_starts m `text/plain` ) != 0 ( nurl_str_eq m `application/pdf` ) { ^ T } {}
-    ^ F
+    ? != 0 ( nurl_str_eq m `text/plain` ) { ^ ( string_from `text/plain; charset=utf-8` ) } {}
+    : String list ( string_from ` image/png image/jpeg image/gif image/webp image/avif image/bmp video/mp4 video/webm video/ogg audio/mpeg audio/ogg audio/wav audio/webm audio/mp4 audio/flac audio/aac application/pdf ` )
+    : String key ( string_from ` ` )
+    ( string_push_str key m )
+    ( string_push_str key ` ` )
+    ? & > ( string_len mt ) 0 ( string_contains list ( string_data key ) ) { ^ ( string_from m ) } {}
+    ^ ( string_new )
 }
 
 // GET /web/uploads/:id — the file, to the client it belongs to.
@@ -2976,8 +3020,9 @@ $ `deps/hub/src/hub.nu`
             : String fpath ( path_join ( string_data ( __web_uploads_dir ) ) ( string_data . ha file ) )
             ?? ( read_file_bytes ( string_data fpath ) ) {
                 T bs → {
-                    : b inl ( __web_inline_mime ( string_data . ha mime ) )
-                    ( response_set_header resp `Content-Type` ? inl ( string_data . ha mime ) `application/octet-stream` )
+                    : String imt ( __web_inline_mime ( string_data . ha mime ) )
+                    : b inl > ( string_len imt ) 0
+                    ( response_set_header resp `Content-Type` ? inl ( string_data imt ) `application/octet-stream` )
                     : String cd ( string_from ? inl `inline; filename*=UTF-8''` `attachment; filename*=UTF-8''` )
                     ( string_push_str cd ( string_data ( __web_pct ( string_data . ha name ) ) ) )
                     ( response_set_header resp `Content-Disposition` ( string_data cd ) )
@@ -3544,32 +3589,30 @@ $ `deps/hub/src/hub.nu`
     ?? ( __api_body_json req ) {
         T j → {
             = text ( __api_str j `text` `` )
-            ?? ( json_obj_get j `attachments` ) {
-                T av → {
-                    : ~ i k 0
-                    ~ < k ( json_arr_len av ) {
-                        : i aid ?? ( json_arr_get av k ) { T x → ?? ( json_num_as_i x ) { T n → n F → -1 } F → -1 }
-                        ?? ( hist_att_get aid ) {
-                            T ha → {
-                                ? ( nurl_str_eq ( string_data . ha guid ) ( string_data guid ) ) {
-                                    : Json f ( json_obj_new )
-                                    : b _1 ( json_obj_set f `id` ( json_int aid ) )
-                                    : b _2 ( json_obj_set f `name` ( json_str_lit ( string_data . ha name ) ) )
-                                    : b _3 ( json_obj_set f `mime` ( json_str_lit ( string_data . ha mime ) ) )
-                                    : b _4 ( json_obj_set f `size` ( json_int . ha size ) )
-                                    : b _5 ( json_arr_push files f )
-                                    : Json r ( json_obj_new )
-                                    : b _6 ( json_obj_set r `id` ( json_int aid ) )
-                                    : b _7 ( json_arr_push refs r )
-                                } {}
-                            }
-                            F → {}
+            : ( Vec i ) ids ( __web_att_ids j )
+            ? > ( vec_len [i] ids ) 0 {
+                : ~ i k 0
+                ~ < k ( vec_len [i] ids ) {
+                    : i aid ( vec_at [i] ids k )
+                    ?? ( hist_att_get aid ) {
+                        T ha → {
+                            ? ( nurl_str_eq ( string_data . ha guid ) ( string_data guid ) ) {
+                                : Json f ( json_obj_new )
+                                : b _1 ( json_obj_set f `id` ( json_int aid ) )
+                                : b _2 ( json_obj_set f `name` ( json_str_lit ( string_data . ha name ) ) )
+                                : b _3 ( json_obj_set f `mime` ( json_str_lit ( string_data . ha mime ) ) )
+                                : b _4 ( json_obj_set f `size` ( json_int . ha size ) )
+                                : b _5 ( json_arr_push files f )
+                                : Json r ( json_obj_new )
+                                : b _6 ( json_obj_set r `id` ( json_int aid ) )
+                                : b _7 ( json_arr_push refs r )
+                            } {}
                         }
-                        = k + k 1
+                        F → {}
                     }
+                    = k + k 1
                 }
-                F → {}
-            }
+            } {}
         }
         F _ → {}
     }

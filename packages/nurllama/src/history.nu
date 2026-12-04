@@ -391,6 +391,22 @@ $ `deps/nurldb/src/nurldb.nu`
                 ( __hist_push_ids l atts )
                 ( string_push_str l `)` )
                 = ok ( __hist_ok s l )
+                // every file named, or none: one another message took
+                // meanwhile fails the turn (its text would reach the
+                // model with no file to show for it)
+                ? ok {
+                    : ~ String cq ( string_from `SELECT id FROM attachments WHERE message_id = ` )
+                    ( string_push_int cq id )
+                    ?? ( __hist_exec s cq ) {
+                        T rows → {
+                            ? != ( vec_len [( Vec Value )] rows ) ( vec_len [i] atts ) {
+                                : b _rb ( __hist_ok s ( string_from `ROLLBACK` ) )
+                                = ok F
+                            } {}
+                        }
+                        F _ → { = ok F }
+                    }
+                } {}
             } {}
             // A failed statement has already rolled the transaction back.
             ? ok { = ok ( __hist_ok s ( string_from `COMMIT` ) ) } {}

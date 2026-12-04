@@ -114,6 +114,8 @@ ln=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: text/plain' --data-binary '
 printf '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' > "$WORK/x.svg"
 sid0=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: Image/SVG+XML; charset=UTF-8' --data-binary @"$WORK/x.svg" "$base/web/uploads?name=x.svg" | jget 'd["id"]')
 grep -qi '^Content-Disposition: attachment' <<<"$(curl -s -D - -o /dev/null -b "$WORK/j1" "$base/web/uploads/$sid0")" && ok "SVG with parameters downloads too" || bad "svg with parameters served inline"
+sid1=$(curl -s -b "$WORK/j1" -X POST -H "$(printf 'Content-Type: image/svg+xml\t; charset=UTF-8')" --data-binary @"$WORK/x.svg" "$base/web/uploads?name=y.svg" | jget 'd["id"]')
+grep -qi '^Content-Disposition: attachment' <<<"$(curl -s -D - -o /dev/null -b "$WORK/j1" "$base/web/uploads/$sid1")" && ok "… and with a tab before them" || bad "svg with a tab served inline"
 printf '<script>alert(1)</script>' > "$WORK/x.html"
 hid=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: text/html' --data-binary @"$WORK/x.html" "$base/web/uploads?name=x.html" | jget 'd["id"]')
 h=$(curl -s -D - -o /dev/null -b "$WORK/j1" "$base/web/uploads/$hid")
@@ -168,8 +170,13 @@ g=$(curl -s -b "$WORK/j1" "$base/web/remote/$rid")
 [ "$(echo "$g" | jget 'd["events"][0]["text"] == "hi" and d["live"] == "so far" and d["ask"]["id"] == 7 and d["busy"]')" = True ] && ok "the owner sees its events, live text and question" || bad "owner view: $g"
 [ "$(echo "$g" | jget 'd["tokens"] == {"context":900,"prompt":5000,"completion":300,"n_ctx":4096,"compressed":1}')" = True ] && ok "… and its token counts" || bad "tokens: $g"
 [ "$(curl -s -b "$WORK/j1" "$base/web/remote/$rid?v=$(echo "$g" | jget 'd["events_version"]')" | jget '"events" in d')" = False ] && ok "events are not resent unchanged" || bad "events resent"
+# (from a file: one argument may not be that long)
+{ printf '{"events":[{"t":"tool","call":"x","text":"'; head -c 300000 /dev/zero | tr '\0' a; printf '"}],"busy":true,"ask":{"id":7,"text":"run make?"}}'; } >"$WORK/big.json"
+curl -s -o /dev/null -X POST -H "X-Remote-Secret: $rsec" --data-binary @"$WORK/big.json" "$base/remote/$rid/push"
+[ "$(curl -s -b "$WORK/j1" "$base/web/remote/$rid?v=-1" | jget 'd["events"][-1]["t"] == "note" and "too long to keep" in d["events"][-1]["text"]')" = True ] \
+    && ok "an event too long to keep is kept as a note saying so" || bad "big event kept: $(curl -s -b "$WORK/j1" "$base/web/remote/$rid?v=-1" | tail -c 300)"
 u2=$(curl -s -b "$WORK/j2" -X POST -H 'Content-Type: text/plain' --data-binary 'not yours' "$base/web/uploads?name=other.txt" | jget 'd["id"]')
-curl -s -b "$WORK/j1" -X POST -d "{\"text\":\"do it\",\"attachments\":[$aid,$u2]}" "$base/web/remote/$rid/say" >/dev/null
+curl -s -b "$WORK/j1" -X POST -d "{\"text\":\"do it\",\"attachments\":[$aid,$aid,$u2,$aid]}" "$base/web/remote/$rid/say" >/dev/null
 answer() { curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -d "$1" "$base/web/remote/$rid/answer"; }
 [ "$(answer '{"id":7}')" = 400 ] && [ "$(answer '{"id":7,"yes":"true"}')" = 400 ] && ok "an answer must be true or false" || bad "yes not checked"
 [ "$(answer '{"id":6,"yes":true}')" = 409 ] && ok "an answer to a question not asked is refused" || bad "stale question answered"
@@ -179,7 +186,7 @@ push "$rsec" '{"busy":true,"ask":{"id":7,"text":"run make?"}}' >/dev/null
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST -d '{"text":"x"}' "$base/web/remote/$rid/say")" = 404 ] && ok "another browser cannot write to it" || bad "foreign say"
 p=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=2")
 [ "$(echo "$p" | jget 'd["adopted"] and [m["t"] for m in d["inbox"]] == ["say", "answer"] and d["inbox"][0]["text"] == "do it" and {k: v for k, v in d["inbox"][1].items() if k != "seq"} == {"t":"answer","id":7,"yes":True} and [m["seq"] for m in d["inbox"]] == [1, 2]')" = True ] && ok "the agent's poll gets the message and the answer" || bad "poll: $p"
-[ "$(echo "$p" | jget '[(f["id"], f["name"], f["mime"], f["size"]) for f in d["inbox"][0]["files"]] == [('"$aid"', "note.txt", "text/plain", 26)]')" = True ] && ok "… with this browser's file, not another's" || bad "files: $p"
+[ "$(echo "$p" | jget '[(f["id"], f["name"], f["mime"], f["size"]) for f in d["inbox"][0]["files"]] == [('"$aid"', "note.txt", "text/plain", 26)]')" = True ] && ok "… with this browser's file (once), not another's" || bad "files: $p"
 [ "$(echo "$p" | jget 'd["inbox"][0]["context"] == "<attachment name=\"note.txt\">\nthe password is swordfish\n</attachment>"')" = True ] && ok "… whose text is there for the model" || bad "context: $p"
 t0=$(date +%s%N); p=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1"); t1=$(date +%s%N)
 [ "$(echo "$p" | jget 'd["inbox"]')" = "[]" ] && [ $(( (t1 - t0) / 1000000 )) -ge 900 ] && ok "an empty poll waits, then answers empty" || bad "empty poll: $p"

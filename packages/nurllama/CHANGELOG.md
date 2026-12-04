@@ -51,8 +51,10 @@ All notable changes to the `nurllama` package.
   file (UTF-8, no NUL, ≤ 256 KiB) reaches the model whole, in an
   `<attachment name="…">` element after the message; any other kind is
   named to it as not readable (no image/video understanding yet). A kind
-  a browser could run (HTML, SVG, …) is only ever served as a download;
-  every file is served sandboxed and `nosniff`. A branch shares its
+  a browser could run (HTML, SVG, …) is only ever served as a download:
+  only a listed kind (common pictures, video, sound, plain text, PDF) is
+  shown in place, under its plain media type; every file is served
+  sandboxed and `nosniff`. A message takes 16 files at most (each once). A branch shares its
   parent's files; a file is deleted with the last conversation keeping it.
 - **Remote sessions** (`src/remote.nu`), for ncode's `/remote`: an agent
   opens a session (`POST /remote/open` → id, secret, pairing code),
@@ -66,7 +68,9 @@ All notable changes to the `nurllama` package.
   agent acknowledges it (`poll?ack=SEQ`, each entry has a `seq`): a reply
   lost on the way — a proxy that gave up on the long poll — loses no
   message; 64 messages (8 MiB) at most wait for an agent that stopped
-  polling (503). An answer must be to the question the agent asks
+  polling (503). A session keeps 2000 events and 8 MiB of them (the
+  oldest go); an event over 256 KiB is kept as a note saying so. An
+  answer must be to the question the agent asks
   (409 otherwise), once, and `yes` true or false (400 otherwise); a
   closed session takes no push and ends its polls.
 - Remote sessions take **files**: what the browser attaches goes with its

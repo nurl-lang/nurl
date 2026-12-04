@@ -509,7 +509,8 @@ shows how many tokens the conversation takes of the model's context.
 **⎇ Branch** under a reply starts a new conversation from it, keeping the
 turns before and dropping the ones after; branches nest under their
 parent in the sidebar. Files are attached with the paperclip, by dropping
-them on the chat, or by pasting an image. A file may be up to 64 MiB;
+them on the chat, or by pasting an image (16 files a message at most). A
+file may be up to 64 MiB;
 the model is given a file's text whole when it is valid UTF-8 with no
 NUL bytes and at most 256 KiB — any other file is attached all the same,
 and the model learns only its name, type and size. Pictures and video
