@@ -357,6 +357,50 @@ if (tid == 0) {
 }`
 }
 
+// Two q8_0 matvecs of `rows` rows each over the same x — a DeltaNet
+// layer's beta and alpha projections (48 × 5120) — in one launch of the
+// block-a-row kernel: y ← W·x, y2 ← W2·x. (CUDA, rows < 2048, few
+// positions; two launches of 2.4 µs were most of their cost.)
+@ lk_matvec2_q8 GpuKit kit LkW w i woff LkW w2 i woff2 GkBuf x i xoff GkBuf y GkBuf y2 i rows i cols i batch inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes_in c `W` . w q ) ( gk_call_bytes_in c `W2` . w2 q )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y ) ( gk_call_dev c `y2` y2 )
+    ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_i64 c `woff` woff ) ( gk_call_i64 c `woff2` woff2 ) ( gk_call_i64 c `xoff` xoff )
+    ^ ( _lk_rec kit c `nl_mv2_q8_0_bk` `SHARED_F(red, 8);
+long long nrb = rows * batch;
+bool two = bid >= nrb;
+long long rb = two ? bid - nrb : bid;
+long long b = rb / rows;
+long long r = rb % rows;
+long long x0 = xoff + b * cols;
+long long nb = cols / 32;
+long long w0 = (two ? woff2 : woff) + r * nb * 34;
+long long q0 = w0 + nb * 2;
+long long nw = cols / 4;
+float acc = 0.0f;
+for (long long w = tid; w < nw; w += 256) {
+    long long da = w0 + 2 * (w >> 3);
+    long long qa = q0 + 4 * w;
+    float d = F16(two ? LD16(W2, da) : LD16(W, da));
+    unsigned int qw = (qa & 3) == 0 ? (two ? LD32(W2, qa) : LD32(W, qa)) : (two ? (LD16(W2, qa) | (LD16(W2, qa + 2) << 16)) : (LD16(W, qa) | (LD16(W, qa + 2) << 16)));
+    float xa0;
+    float xa1;
+    float xa2;
+    float xa3;
+    LD4(x, x0 + 4 * w, xa0, xa1, xa2, xa3);
+    acc += d * ((float)(signed char)(qw & 255u) * xa0 + (float)(signed char)((qw >> 8) & 255u) * xa1 + (float)(signed char)((qw >> 16) & 255u) * xa2 + (float)(signed char)(qw >> 24) * xa3);
+}
+for (int m = 16; m > 0; m >>= 1) { acc += SHFL_XOR(acc, m); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, acc); }
+SYNC();
+if (tid == 0) {
+    float tot = 0.0f;
+    for (int u = 0; u < 8; u++) { tot += LD(red, u); }
+    if (two) { ST(y2, b * rows + r, tot); } else { ST(y, b * rows + r, tot); }
+}` * 2 * rows batch 256 plan )
+}
+
 // q8_0 (split layout) with few rows over many positions — a DeltaNet
 // layer's alpha and beta projections (48 × 5120) on a prefill chunk: a
 // warp takes 4 positions × 8 rows, each lane a word of each row per step
@@ -1815,6 +1859,9 @@ int j = (int)((lane & 3) * 4);
 // warps a block of the integer batched matvecs (4; 8 for long rows, where
 // a warp's run of blocks is long — set by lk_matvec_x8 around a build)
 : ~ i g_lk_bq_parts 4
+// (T: the matvec adds into y — y ← y + W·x, a residual stream updated by
+// its out-projection — rather than writing it)
+: ~ b g_lk_bq_acc F
 
 @ __lk_bq i nb i blk i bs s pre s xa s xb s wld s wq b mins → String {
     : i R ( __lk_bq_r nb )
@@ -1935,7 +1982,9 @@ if (tid < ` ) ( string_push_int o ns ) ( string_push_str o `) {
     : ~ i pp 1
     ~ < pp P { ( string_push_str o ` + LD(red4, ` ) ( string_push_int o * pp ns ) ( string_push_str o ` + tid)` ) = pp + pp 1 }
     ( string_push_str o `;
-    if (b0 + kq < batch && rq < rows) { ST(y, yoff + (b0 + kq) * rows + rq, tot); }
+    if (b0 + kq < batch && rq < rows) { ` )
+    ? g_lk_bq_acc { ( string_push_str o `long long yi = yoff + (b0 + kq) * rows + rq; ST(y, yi, LD(y, yi) + tot);` ) } { ( string_push_str o `ST(y, yoff + (b0 + kq) * rows + rq, tot);` ) }
+    ( string_push_str o ` }
 }` )
     ^ o
 }
@@ -2063,8 +2112,8 @@ int j = (int)((lane & 3) * 4);
 float v = e < n ? LD(x, xoff + e) : 0.0f;
 float am = fabsf(v);
 for (int off = 16; off > 0; off >>= 1) { am = fmaxf(am, SHFL_XOR(am, off)); }
-float d = am / 127.0f;
-float id = d > 0.0f ? 1.0f / d : 0.0f;
+float d = am * (1.0f / 127.0f);
+float id = am > 0.0f ? 127.0f / am : 0.0f;
 int q = (int)roundf(v * id);
 if (e < n) { ST(XQ, e, (unsigned int)(q & 255)); }
 if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
@@ -2089,8 +2138,8 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
     float am = fabsf(` )
     ( string_push_str o v ) ( string_push_str o `);
     for (int m8 = 16; m8 > 0; m8 >>= 1) { am = fmaxf(am, SHFL_XOR(am, m8)); }
-    float d8 = am / 127.0f;
-    float id8 = d8 > 0.0f ? 1.0f / d8 : 0.0f;
+    float d8 = am * (1.0f / 127.0f);
+    float id8 = am > 0.0f ? 127.0f / am : 0.0f;
     int q8 = (int)roundf(` ) ( string_push_str o v ) ( string_push_str o ` * id8);
     if (` ) ( string_push_str o ok ) ( string_push_str o `) { ST(XQ, ` ) ( string_push_str o e ) ( string_push_str o `, (unsigned int)(q8 & 255)); }
     if (` ) ( string_push_str o ok ) ( string_push_str o ` && ((` ) ( string_push_str o e ) ( string_push_str o `) & 31) == 0) { ST(XD, (` ) ( string_push_str o e ) ( string_push_str o `) >> 5, d8); }
@@ -2137,8 +2186,8 @@ ss += v` ) ( string_push_int o it ) ( string_push_str o ` * v` ) ( string_push_i
     ( string_push_str o `for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
 if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
 SYNC();
-float tot = 0.0f;
-for (int u = 0; u < 32; u++) { tot += LD(red, u); }
+float tot = LD(red, tid & 31);
+for (int m = 16; m > 0; m >>= 1) { tot += SHFL_XOR(tot, m); }
 float inv = rsqrtf(tot / n + (float)eps);
 ` )
     = it 0
@@ -2161,6 +2210,7 @@ float inv = rsqrtf(tot / n + (float)eps);
 // quantised for lk_matvec_x8 (XQ / XD: position-major, cols = n).
 @ lk_rmsnorm_x8 GpuKit kit GkBuf x i xs GkBuf w GkBuf y i ys i n f eps i batch GkBuf xq GkBuf xd GkBuf xsm inout ( Vec GkLaunch ) plan → b {
     : b sums ( gk_buf_ok xsm )
+    ? & & ! sums <= batch 8 == % n 256 0 { ^ ( __lk_rmsnorm_x8_sl kit x xs w y ys n eps batch xq xd plan ) } {}
     : ~ GkCall c ( gk_call_new )
     ? sums { ( gk_call_dev c `XS` xsm ) } {}
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
@@ -2174,8 +2224,8 @@ for (long long j = tid; j < n; j += 1024) { float v = LD(x, row * xs + j); ss +=
 for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
 if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
 SYNC();
-float tot = 0.0f;
-for (int u = 0; u < 32; u++) { tot += LD(red, u); }
+float tot = LD(red, tid & 31);
+for (int m = 16; m > 0; m >>= 1) { tot += SHFL_XOR(tot, m); }
 float inv = rsqrtf(tot / n + (float)eps);
 long long nit = (n + 1023) / 1024;
 for (long long it = 0; it < nit; it++) {
@@ -2187,6 +2237,39 @@ for (long long it = 0; it < nit; it++) {
     ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` sums ) ) )
     ( string_push_str o `}` )
     ^ ( _lk_rec kit c ? sums `nl_rmsnorm_k8s` `nl_rmsnorm_k8` ( string_data o ) batch 1024 plan )
+}
+
+// lk_rmsnorm_x8 for a few rows: a row is n / 256 blocks, each summing the
+// whole row's squares (from L2: x is not written) and scaling its own 256
+// values — one block a row ran its quantisation tail on a single SM,
+// 5.2 µs a 5120 row against 1.8.
+@ __lk_rmsnorm_x8_sl GpuKit kit GkBuf x i xs GkBuf w GkBuf y i ys i n f eps i batch GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
+    ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
+    ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys )
+    : i ns / n 256
+    : ~ String o ( string_from `SHARED_F(red, 8);
+long long ns = n / 256;
+long long row = bid / ns;
+long long i = (bid % ns) * 256 + tid;
+float ss = 0.0f;
+for (long long j = tid; j < n; j += 256) { float u = LD(x, row * xs + j); ss += u * u; }
+for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
+float xv = LD(x, row * xs + i);
+float wv = LD(w, i);
+SYNC();
+float tot = LD(red, tid & 7);
+for (int m = 4; m > 0; m >>= 1) { tot += SHFL_XOR(tot, m); }
+float inv = rsqrtf(tot / n + (float)eps);
+bool ok = true;
+float v = xv * inv * wv;
+ST(y, row * ys + i, v);
+` )
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` F ) ) )
+    ^ ( _lk_rec kit c `nl_rmsnorm_k8sl` ( string_data o ) * batch ns 256 plan )
 }
 
 // lk_silumul that also leaves g quantised for lk_matvec_x8 (g: position-
@@ -2238,12 +2321,21 @@ float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
     : i bthr * 32 g_lk_bq_parts
     : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` ? == gt 8 `nl_bq_q8_0_` `nl_bq_iq4_xs_` )
     ? == g_lk_bq_parts 8 { ( string_push_str bn `w8_` ) } {}
+    ? g_lk_bq_acc { ( string_push_str bn `a_` ) } {}
     ( string_push_int bn nbt ) ( string_push_str bn `r` ) ( string_push_int bn btr )
     ? == gt 12 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk F nbt ) ) wgb bthr plan ) } {}
     ? == gt 13 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk T nbt ) ) wgb bthr plan ) } {}
     ? == gt 14 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k nbt ) ) wgb bthr plan ) } {}
     ? == gt 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q8 nbt ) ) wgb bthr plan ) } {}
     ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs nbt ) ) wgb bthr plan )
+}
+
+// y ← y + W·x (lk_matvec_x8's integer kernels, adding into y).
+@ lk_matvec_x8_acc GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd b fresh inout ( Vec GkLaunch ) plan → b {
+    = g_lk_bq_acc T
+    : b ok ( lk_matvec_x8 kit w woff x xoff y yoff rows cols batch xq xd fresh plan )
+    = g_lk_bq_acc F
+    ^ ok
 }
 
 // ── tensor-core GEMM (prefill) ──────────────────────────────────────
@@ -4015,8 +4107,8 @@ for (long long j = tid; j < n; j += 1024) { float v = LD(x, row * xs + j); ss +=
 for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
 if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
 SYNC();
-float tot = 0.0f;
-for (int u = 0; u < 32; u++) { tot += LD(red, u); }
+float tot = LD(red, tid & 31);
+for (int m = 16; m > 0; m >>= 1) { tot += SHFL_XOR(tot, m); }
 float inv = rsqrtf(tot / n + (float)eps);
 for (long long i = tid; i < n; i += 1024) { ST(y, row * ys + i, LD(x, row * xs + i) * inv * LD(w, i)); }` batch 1024 plan )
     } {}
@@ -5516,6 +5608,47 @@ if (live) {
         ST(yr, i, LD(xr, i) * inv * LD(wr, i) * (g / (1.0f + expf(-g))));
     }
 }` rows plan )
+}
+
+// lk_gnorm (CUDA, n a multiple of 32) that also leaves y quantised for
+// lk_matvec_x8 (rows · n contiguous: a warp's 32 lanes hold one group).
+@ lk_gnorm_x8 GpuKit kit GkBuf x GkBuf z GkBuf w GkBuf y i n f eps i rows GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `z` z ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
+    ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
+    ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `rows` rows )
+    : ~ String o ( string_from `long long warp = gid >> 5;
+long long lane = gid & 31;
+bool live = warp < rows;
+long long row = live ? warp : 0;
+float ss = 0.0f;
+for (long long i = lane; i < n; i += 32) { float u = LD(x, row * n + i); ss += u * u; }
+for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+float inv = rsqrtf(ss / n + (float)eps);
+for (long long k = 0; k < n; k += 32) {
+    long long i = k + lane;
+    float g = LD(z, row * n + i);
+    float v = live ? LD(x, row * n + i) * inv * LD(w, i) * (g / (1.0f + expf(-g))) : 0.0f;
+    if (live) { ST(y, row * n + i, v); }
+` )
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `live` F ) ) )
+    ( string_push_str o `}` )
+    ^ ( _lk_rec kit c `nl_gnorm_w8` ( string_data o ) ( gk_grid * rows 32 128 ) 128 plan )
+}
+
+// lk_sigmul (n a multiple of 32) that also leaves a quantised for
+// lk_matvec_x8.
+@ lk_sigmul_x8 GpuKit kit GkBuf a GkBuf g i n GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `a` a ) ( gk_call_dev_in c `g` g ) ( gk_call_i64 c `n` n )
+    ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
+    : ~ String o ( string_from `long long e = bid * 256 + tid;
+bool ok = e < n;
+float v = ok ? LD(a, e) / (1.0f + expf(-LD(g, e))) : 0.0f;
+if (ok) { ST(a, e, v); }
+` )
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` F ) ) )
+    ^ ( _lk_rec kit c `nl_sigmul8` ( string_data o ) / + n 255 256 256 plan )
 }
 
 // A gated attention layer's query projection holds, per position and head,

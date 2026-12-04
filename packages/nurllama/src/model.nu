@@ -398,6 +398,7 @@ $ `stdlib/core/slice.nu`
     // less, twice
     GkBuf pend_res
     b pend_on
+    b mv_acc  // __lm_mv adds into y (__lm_mv_res)
     // the int8 prefill GEMM's x (lk_gemm8): int8, group scales, scale·Σ —
     // and which x they hold, valid as x8's tag is (g8_plen)
     GkBuf g8q
@@ -490,7 +491,7 @@ $ `stdlib/core/slice.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
         -1 ( __lm_w_none ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
-        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F
+        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F F
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) -1 0 ( gk_buf_none GK_F32 ) 0 0 ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 0 0 } )
 }
 
@@ -2931,6 +2932,37 @@ $ `stdlib/core/slice.nu`
     ^ ( lk_attn . m kit . m warp q kc vc . m aod . m scored . m seld 0 nh nkv hd npos0 count . m n_ctx . m attn_scale window causal p )
 }
 
+// xd ← xd + W·x over count rows (an out-projection onto the residual
+// stream): the integer matvec adds into xd itself where it takes the
+// matvec (a few positions on CUDA) — the RMSNorm that reads xd next then
+// does not write it, and spreads over n / 256 blocks (lk_rmsnorm_x8);
+// else into tmpd, T returned: the caller adds tmpd (__lm_resid).
+@ __lm_mv_res inout LlmImpl m LmW w GkBuf x i rows i cols i count inout b ok inout ( Vec GkLaunch ) p → b {
+    : i gt . . w w gt
+    : i boff . w off
+    : i woff ? == gt 0 / boff 4 ? == gt 1 / boff 2 boff
+    : b acc & & & & ( __lm_acc_on ) ! ( lk_g8_ok . m warp . w w woff rows cols count . m g8q ) ( lk_x8_ok . m kit . m warp . w w 0 cols count . m x8q ) | != gt 8 >= rows 256 <= count 8
+    ? acc {
+        = ok & ok ( __lm_res_flush m p count )
+        = . m mv_acc T
+        = ok & ok ( __lm_mv m w 0 x 0 . m xd rows cols count p )
+        = . m mv_acc F
+        ^ F
+    } {}
+    = ok & ok ( __lm_mv m w 0 x 0 . m tmpd rows cols count p )
+    ^ T
+}
+
+// xd ← xd + tmpd: deferred (__lm_resid) or now.
+@ __lm_res_tmp inout LlmImpl m b defer i count inout ( Vec GkLaunch ) p → b {
+    ? defer { ^ ( __lm_resid m . m tmpd count p ) } {}
+    ^ ( lk_addv . m kit . m xd . m tmpd * . m n_embd count p )
+}
+
+@ __lm_acc_on → b {
+    ?? ( env_get `NURLLAMA_ACC` ) { T v → { ^ ! ( string_eq_raw v `0` ) } F → { ^ T } }
+}
+
 // xd ← xd + t over count rows: deferred to the next __lm_norm of xd where
 // that can fuse it (a dense hybrid model on CUDA), else now.
 @ __lm_resid inout LlmImpl m GkBuf t i count inout ( Vec GkLaunch ) p → b {
@@ -3039,7 +3071,9 @@ $ `stdlib/core/slice.nu`
         // x quantised once for the matvecs that read it in a row (q/k/v,
         // gate/up)
         : b same & & & & & == . m x8_ptr . x dptr == . m x8_off xoff == . m x8_cols cols == . m x8_batch batch == . m x8_plen ( vec_len [GkLaunch] p ) != . m x8_ptr 0
-        = ok ( lk_matvec_x8 . m kit . w w woff x xoff y 0 rows cols batch . m x8q . m x8d ! same p )
+        ? . m mv_acc
+        { = ok ( lk_matvec_x8_acc . m kit . w w woff x xoff y 0 rows cols batch . m x8q . m x8d ! same p ) }
+        { = ok ( lk_matvec_x8 . m kit . w w woff x xoff y 0 rows cols batch . m x8q . m x8d ! same p ) }
         = . m x8_ptr . x dptr
         = . m x8_off xoff
         = . m x8_cols cols
@@ -3056,6 +3090,25 @@ $ `stdlib/core/slice.nu`
     ? | tag_live & ( lk_x8_ok . m kit . m warp . w w xoff cols batch . m x8q ) | != gt 8 >= rows 256 { = . m x8_plen ( vec_len [GkLaunch] p ) } { = . m x8_ptr 0 }
     ? == . y dptr . m g8_ptr { = . m g8_ptr 0 } {}
     ? | g8_live g8 { = . m g8_plen ( vec_len [GkLaunch] p ) } { = . m g8_ptr 0 }
+    ^ ok
+}
+
+// Two q8_0 matvecs of few rows over the same x in one launch
+// (lk_matvec2_q8): where __lm_mv would take each to the block-a-row kernel.
+@ __lm_mv2_ok LlmImpl m LmW w LmW w2 i rows i cols i batch → b {
+    ? | != . . w w gt 8 != . . w2 w gt 8 { ^ F } {}
+    ^ & & & & . m warp < rows 2048 < batch 16 == % . w off 4 0 == % . w2 off 4 0
+}
+
+@ __lm_mv2 inout LlmImpl m LmW w LmW w2 GkBuf x GkBuf y GkBuf y2 i rows i cols i batch inout ( Vec GkLaunch ) p → b {
+    : b tag_live == . m x8_plen ( vec_len [GkLaunch] p )
+    : b g8_live == . m g8_plen ( vec_len [GkLaunch] p )
+    : b ok ( lk_matvec2_q8 . m kit . w w . w off . w2 w . w2 off x 0 y y2 rows cols batch p )
+    // (the tags as __lm_mv's float path leaves them)
+    ? | == . y dptr . m x8_ptr == . y2 dptr . m x8_ptr { = . m x8_ptr 0 } {}
+    ? tag_live { = . m x8_plen ( vec_len [GkLaunch] p ) } { = . m x8_ptr 0 }
+    ? | == . y dptr . m g8_ptr == . y2 dptr . m g8_ptr { = . m g8_ptr 0 } {}
+    ? g8_live { = . m g8_plen ( vec_len [GkLaunch] p ) } { = . m g8_ptr 0 }
     ^ ok
 }
 
@@ -3090,7 +3143,8 @@ $ `stdlib/core/slice.nu`
 // x̂ is the layer's input norm of x. The rope / copy / attention launches go
 // on the same lists as a llama layer's, so a replay moves them to its
 // position; the DeltaNet ones have no position — their state carries it.
-@ __lm_q35_mix inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 i kvlen b causal → b {
+// (the layer's output is added onto xd: __lm_mv_res, `defer` as it says)
+@ __lm_q35_mix inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 i kvlen b causal b defer → b {
     : GpuKit kit . m kit
     : i ne . m n_embd
     : i hd . m head_dim
@@ -3119,8 +3173,11 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache L ) . m vd * pos0 kvdim * count kvdim p )
         ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
         = ok & ok ( __lm_attend m . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkv hd ? causal + pos0 1 kvlen count 0 ? causal 1 0 p )
-        = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p )
-        = ok & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
+        ? & ! ( __lm_g8_shape m qd_ count ) ( lk_x8_shape_ok kit . m warp qd_ count . m x8q ) {
+            = ok & ok ( lk_sigmul_x8 kit . m aod . m gated * qd_ count . m x8q . m x8d p )
+            ( __lm_x8_mark m . m aod qd_ count p )
+        } { = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p ) }
+        ? ( __lm_mv_res m ( vec_at [LmW] . m wo L ) . m aod ne qd_ count ok p ) { = ok & ok ( __lm_res_tmp m defer count p ) } {}
         ^ ok
     } {}
     : i nk . m ssm_nk
@@ -3131,8 +3188,12 @@ $ `stdlib/core/slice.nu`
     : i cdim + * * 2 nk dk vd_
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_qkv L ) 0 . m xnd 0 . m qkvd cdim ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_z L ) 0 . m xnd 0 . m zd vd_ ne count p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_beta L ) 0 . m xnd 0 . m betad nv ne count p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_alpha L ) 0 . m xnd 0 . m alphad nv ne count p )
+    ? ( __lm_mv2_ok m ( vec_at [LmW] . m ssm_beta L ) ( vec_at [LmW] . m ssm_alpha L ) nv ne count ) {
+        = ok & ok ( __lm_mv2 m ( vec_at [LmW] . m ssm_beta L ) ( vec_at [LmW] . m ssm_alpha L ) . m xnd . m betad . m alphad nv ne count p )
+    } {
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_beta L ) 0 . m xnd 0 . m betad nv ne count p )
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_alpha L ) 0 . m xnd 0 . m alphad nv ne count p )
+    }
     : i kp ? . m spec_keep 1 0
     : b sinp <= count + LM_MTP_MAX 1
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
@@ -3147,8 +3208,11 @@ $ `stdlib/core/slice.nu`
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_deltanet kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L )
     ( vec_at [GkBuf] . m rec_state L ) . m dnd nk nv dk dv count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin ? dprep . m dnsc ( gk_buf_none GK_F32 ) p )
-    = ok & ok ( lk_gnorm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_out L ) 0 . m dnn 0 . m tmpd ne vd_ count p )
+    ? & & & ! ( __lm_g8_shape m vd_ count ) ( lk_x8_shape_ok kit . m warp vd_ count . m x8q ) == % dv 32 0 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+        = ok & ok ( lk_gnorm_x8 kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv . m x8q . m x8d p )
+        ( __lm_x8_mark m . m dnn vd_ count p )
+    } { = ok & ok ( lk_gnorm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p ) }
+    ? ( __lm_mv_res m ( vec_at [LmW] . m ssm_out L ) . m dnn ne vd_ count ok p ) { = ok & ok ( __lm_res_tmp m defer count p ) } {}
     ^ ok
 }
 
@@ -3264,14 +3328,12 @@ $ `stdlib/core/slice.nu`
     : ~ b ok ( lk_rmsnorm_s kit . m xd ne . m mtp_enorm . m mtp_hcat * 2 ne ne . m eps count p )
     = ok & ok ( lk_rmsnorm_s kit . m mtp_hin ne . m mtp_hnorm ( gk_buf_view . m mtp_hcat ne * - * 2 count 1 ne ) * 2 ne ne . m eps count p )
     = ok & ok ( __lm_mv m . m mtp_eh 0 . m mtp_hcat 0 . m xd ne * 2 ne count p )
-    = ok & ok ( __lm_q35_mix m p L count pos0 0 T )
-    = ok & ok ( lk_addv kit . m xd . m tmpd * ne count p )
+    = ok & ok ( __lm_q35_mix m p L count pos0 0 T F )
     = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
     = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
-    = ok & ok ( lk_addv kit . m xd . m tmpd * ne count p )
+    ? ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p ) { = ok & ok ( __lm_res_tmp m F count p ) } {}
     = ok & ok ( lk_rmsnorm kit ( gk_buf_view . m xd * - count 1 ne ne ) . m mtp_shn . m mtp_hout ne . m eps 1 p )
     // (cut: the head over the first __lm_draft_cut token ids only — a draft
     // need not be the block's argmax, only likely; 40 % of the 248k-row
@@ -3320,9 +3382,11 @@ $ `stdlib/core/slice.nu`
         : i _pa ( __lm_prof_mark m p keep )
         ? | . m hybrid . m mla {
             ? . m hybrid
-            { = ok & ok ( __lm_q35_mix m p L count pos0 kvlen causal ) }
-            { = ok & ok ( __lm_mla_mix m p L count pos0 kvlen causal ) }
-            = ok & ok ( __lm_resid m . m tmpd count p )
+            { = ok & ok ( __lm_q35_mix m p L count pos0 kvlen causal T ) }
+            {
+                = ok & ok ( __lm_mla_mix m p L count pos0 kvlen causal )
+                = ok & ok ( __lm_resid m . m tmpd count p )
+            }
             ? . m prof_on { = . m prof_attn_ns + . m prof_attn_ns - ( __lm_prof_mark m p keep ) _pa } {}
         } {
             = ok & ok ( lk_rmsnorm kit . m xd ( vec_at [GkBuf] . m attn_norm L ) . m xnd ne . m eps count p )
@@ -3452,13 +3516,13 @@ $ `stdlib/core/slice.nu`
             ? . m ffn_gelu
             { = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p ) }
             { = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p ) }
-            = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
-            : ~ GkBuf fbuf . m tmpd
             ? ( gk_buf_ok ( vec_at [GkBuf] . m post_ffn_norm L ) ) {
+                = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
                 = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_ffn_norm L ) . m tn2d ne . m eps count p )
-                = fbuf . m tn2d
-            } {}
-            = ok & ok ( __lm_resid m fbuf count p )
+                = ok & ok ( __lm_resid m . m tn2d count p )
+            } {
+                ? ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p ) { = ok & ok ( __lm_res_tmp m T count p ) } {}
+            }
         }
         ? . m prof_on {
             ? ( __lm_is_moe m L )
