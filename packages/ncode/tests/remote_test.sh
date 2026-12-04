@@ -11,7 +11,7 @@
 #    1. /remote prints a link; opening it adopts the session, and ncode
 #       says so; another browser does not see it; the browser has the
 #       context's size from the start
-#    2. a message from the browser is ncode's next turn
+#    2. a message from the browser is ncode's next turn, and acknowledged
 #    3. a question is asked on both sides: answered in the browser
 #       (allowed, then refused) and at the terminal; the browser sees the
 #       question go
@@ -104,6 +104,7 @@ t0 = until(lambda: (web(f"/web/remote/{sid}") or {}).get("tokens"))
 ok(t0 and t0["context"] > 0 and t0["estimate"] is True, "the meter has the context from the start (an estimate)", t0)
 web(f"/web/remote/{sid}/say", {"text": "make out/a.txt"})
 ok(until(lambda: "make out/a.txt" in buf and "from the browser" in buf), "the browser's message is the next turn", buf[-300:])
+ok(until(lambda: (web(f"/web/remote/{sid}") or {}).get("pending") == 0), "ncode acknowledges what it took (the server lets it go)")
 def ask():
     d = web(f"/web/remote/{sid}")
     return d and d.get("ask")

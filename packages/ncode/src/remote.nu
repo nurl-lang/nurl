@@ -462,11 +462,17 @@ $ `stdlib/ext/json.nu`
     ( locked_restore [RemState] g_rs st )
 }
 
+// The server keeps what the browser said until a poll acknowledges it
+// (`ack`: the last `seq` taken), so a reply lost on the way is sent again
+// — and one taken already is skipped.
 @ __rem_poller i gen → v {
+    : ~ i ack 0
     ~ T {
         ? ( __rem_alive gen ) {} { ^ }
         : RemState st ( locked_take [RemState] g_rs )
-        : String url ( __rem_url . st url ( string_data ( __rem_sid . st id `/poll?wait=20` ) ) )
+        : String q ( string_from `/poll?wait=20&ack=` )
+        ( string_push_int q ack )
+        : String url ( __rem_url . st url ( string_data ( __rem_sid . st id ( string_data q ) ) ) )
         : String key ( string_clone . st key )
         : String secret ( string_clone . st secret )
         ( locked_restore [RemState] g_rs st )
@@ -483,7 +489,13 @@ $ `stdlib/ext/json.nu`
                                     : ~ i k 0
                                     ~ < k ( json_arr_len arr ) {
                                         ?? ( json_arr_get arr k ) {
-                                            T m → { ( __rem_take m ) }
+                                            T m → {
+                                                : i seq ?? ( json_obj_get m `seq` ) { T v → ( json_as_int v ) F → 0 }
+                                                ? | == seq 0 > seq ack {
+                                                    ( __rem_take m )
+                                                    ? > seq ack { = ack seq } {}
+                                                } {}
+                                            }
                                             F → {}
                                         }
                                         = k + k 1
