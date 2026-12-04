@@ -404,7 +404,9 @@ $ `deps/hub/src/hub.nu`
 }
 
 // `thinking`: the whole reasoning, on a non-streamed chat reply that had one.
-@ __api_frame_done s model s field i nprompt i neval b with_text s finish s full b has_think s thinking → String {
+// (`prompt_ms` / `gen_ms`: ollama's prompt_eval_duration / eval_duration,
+// in nanoseconds, as its clients read the speed from them)
+@ __api_frame_done s model s field i nprompt i neval b with_text s finish s full b has_think s thinking i prompt_ms i gen_ms → String {
     : Json j ( json_obj_new )
     : b _1 ( json_obj_set j `model` ( json_str_lit model ) )
     ? ( nurl_str_eq field `response` ) {
@@ -420,6 +422,9 @@ $ `deps/hub/src/hub.nu`
     : b _7 ( json_obj_set j `done_reason` ( json_str_lit finish ) )
     : b _8 ( json_obj_set j `prompt_eval_count` ( json_int nprompt ) )
     : b _9 ( json_obj_set j `eval_count` ( json_int neval ) )
+    : b _10 ( json_obj_set j `prompt_eval_duration` ( json_int * prompt_ms 1000000 ) )
+    : b _11 ( json_obj_set j `eval_duration` ( json_int * gen_ms 1000000 ) )
+    : b _12 ( json_obj_set j `total_duration` ( json_int * + prompt_ms gen_ms 1000000 ) )
     : String out ( json_stringify j )
     ( string_push_char out 10 )
     ^ out
@@ -1162,7 +1167,7 @@ $ `deps/hub/src/hub.nu`
         : b _5 ( __api_write_str c ( string_from `data: [DONE]\n\n` ) )
     } {
         : s field ? == . rq proto API_OLLAMA_GEN `response` `message`
-        : b _6 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval F finish `` F `` ) )
+        : b _6 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval F finish `` F `` . rq prompt_ms gen_ms ) )
     }
     : !v NetErr _e ( response_end_chunked c )
 }
@@ -1170,7 +1175,7 @@ $ `deps/hub/src/hub.nu`
 // Answer a non-streaming request with the whole text at once: each
 // choice's answer, its reasoning apart when it had one, its calls, and its
 // logprobs when asked for.
-@ __api_reply_once TcpConn c GenReq rq Tok t ( Vec Choice ) outs i nprompt i neval → v {
+@ __api_reply_once TcpConn c GenReq rq Tok t ( Vec Choice ) outs i nprompt i neval i gen_ms → v {
     ? ( __api_is_oai . rq proto ) {
         : b chat == . rq proto API_OAI_CHAT
         : Json j ( __oai_head rq ? chat `chat.completion` `text_completion` )
@@ -1225,7 +1230,7 @@ $ `deps/hub/src/hub.nu`
     : String thinking ( __api_utf8 . ts reasoning )
     ? ( __api_begin_ndjson c ) {} { ^ }
     : s field ? == . rq proto API_OLLAMA_GEN `response` `message`
-    : b _w2 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval T ( string_data . one finish ) ( string_data full ) . ts has ( string_data thinking ) ) )
+    : b _w2 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval T ( string_data . one finish ) ( string_data full ) . ts has ( string_data thinking ) . rq prompt_ms gen_ms ) )
     : !v NetErr _e2 ( response_end_chunked c )
 }
 
@@ -1509,7 +1514,7 @@ $ `deps/hub/src/hub.nu`
     ? . rq stream {
         ( __api_close_stream c rq ( string_data . ( vec_at [Choice] outs 0 ) finish ) prompt_new total gen_total ( llm_n_ctx m ) amsg )
     } {
-        ( __api_reply_once c rq t outs prompt_new total )
+        ( __api_reply_once c rq t outs prompt_new total gen_total )
     }
     ^ T
 }
