@@ -1740,10 +1740,15 @@ int j = (int)((lane & 3) * 4);
 // few positions that is what bounded __lk_bt (the x reads and the
 // registers holding them). `wq` declares wa, wb (unsigned) and fa, fb, mna,
 // mnb (float) for the row block at bp.
+// warps a block of the integer batched matvecs (4; 8 for long rows, where
+// a warp's run of blocks is long — set by lk_matvec_x8 around a build)
+: ~ i g_lk_bq_parts 4
+
 @ __lk_bq i nb i blk i bs s pre s xa s xb s wld s wq b mins → String {
     : i R ( __lk_bq_r nb )
     : ~ String o ( string_from `SHARED_F(red4, ` )
-    ( string_push_int o * * 4 nb R ) ( string_push_str o `);
+    : i P g_lk_bq_parts
+    ( string_push_int o * * P nb R ) ( string_push_str o `);
 long long part = tid >> 5;
 long long lane = tid & 31;
 long long ng = (batch + ` )
@@ -1774,7 +1779,7 @@ long long ngx = cols / 32;
         = k + k 1
     }
     ( string_push_str o pre )
-    ( string_push_str o `for (long long blkk = part; blkk < nblk; blkk += 4) {
+    ( string_push_str o `for (long long blkk = part; blkk < nblk; blkk += ` ) ( string_push_int o P ) ( string_push_str o `) {
     long long xa = ` ) ( string_push_str o xa ) ( string_push_str o `;
     long long xb = ` ) ( string_push_str o xb ) ( string_push_str o `;
 ` )
@@ -1854,7 +1859,10 @@ if (lane == 0) { ST(red4, part * ` ) ( string_push_int o * R nb ) ( string_push_
 if (tid < ` ) ( string_push_int o ns ) ( string_push_str o `) {
     long long kq = tid % ` ) ( string_push_int o nb ) ( string_push_str o `;
     long long rq = rb + tid / ` ) ( string_push_int o nb ) ( string_push_str o `;
-    float tot = LD(red4, tid) + LD(red4, ` ) ( string_push_int o ns ) ( string_push_str o ` + tid) + LD(red4, ` ) ( string_push_int o * 2 ns ) ( string_push_str o ` + tid) + LD(red4, ` ) ( string_push_int o * 3 ns ) ( string_push_str o ` + tid);
+    float tot = LD(red4, tid)` )
+    : ~ i pp 1
+    ~ < pp P { ( string_push_str o ` + LD(red4, ` ) ( string_push_int o * pp ns ) ( string_push_str o ` + tid)` ) = pp + pp 1 }
+    ( string_push_str o `;
     if (b0 + kq < batch && rq < rows) { ST(y, yoff + (b0 + kq) * rows + rq, tot); }
 }` )
     ^ o
@@ -2152,13 +2160,18 @@ float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
     : i ngr / + batch - nbt 1 nbt
     : i btr ( __lk_bq_r nbt )
     : i wgb * / + rows - btr 1 btr ngr
+    // (a row of 64+ superblocks: eight warps share it — 828 -> 888 GB/s on
+    // a 27B model's 5120 × 17408 down projection)
+    = g_lk_bq_parts ? >= cols 16384 8 4
+    : i bthr * 32 g_lk_bq_parts
     : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` ? == gt 8 `nl_bq_q8_0_` `nl_bq_iq4_xs_` )
+    ? == g_lk_bq_parts 8 { ( string_push_str bn `w8_` ) } {}
     ( string_push_int bn nbt ) ( string_push_str bn `r` ) ( string_push_int bn btr )
-    ? == gt 12 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk F nbt ) ) wgb 128 plan ) } {}
-    ? == gt 13 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk T nbt ) ) wgb 128 plan ) } {}
-    ? == gt 14 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k nbt ) ) wgb 128 plan ) } {}
-    ? == gt 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q8 nbt ) ) wgb 128 plan ) } {}
-    ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs nbt ) ) wgb 128 plan )
+    ? == gt 12 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk F nbt ) ) wgb bthr plan ) } {}
+    ? == gt 13 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk T nbt ) ) wgb bthr plan ) } {}
+    ? == gt 14 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k nbt ) ) wgb bthr plan ) } {}
+    ? == gt 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q8 nbt ) ) wgb bthr plan ) } {}
+    ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs nbt ) ) wgb bthr plan )
 }
 
 // ── tensor-core GEMM (prefill) ──────────────────────────────────────
