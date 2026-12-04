@@ -39,6 +39,8 @@ $ `stdlib/std/hashmap.nu`
 $ `stdlib/ext/json.nu`
 
 : i APIS_KEEP 40
+: i APIS_MSG_MAX 65536  // a message's text kept for the page (the rest is cut)
+: i APIS_MSGS_MAX 1048576  // a session's messages kept (the oldest go first)
 
 : i APIS_DONE 0
 : i APIS_LIVE 1
@@ -65,6 +67,7 @@ $ `stdlib/ext/json.nu`
     String owner  // the browser it is shown to (its nl_client)
     i ptotal  // every request's prompt tokens, summed
     i ctotal  // … and its replies'
+    i nctx  // the context of the model the last request ran on
 }
 
 : ApiSessions {
@@ -160,11 +163,114 @@ $ `stdlib/ext/json.nu`
     ^ T
 }
 
+// `t` cut to at most `max` bytes, at a character's first byte ("…" added
+// when anything went).
+@ __apis_cut s t i max → String {
+    : i n ( nurl_str_len t )
+    ? <= n max { ^ ( string_from t ) } {}
+    : String all ( string_from t )
+    : ~ i e max
+    ~ & > e 0 == 128 & ( string_get all e ) 192 { = e - e 1 }
+    : String out ( string_substr all 0 e )
+    ( string_push_str out `…` )
+    ^ out
+}
+
+// What the page shows of a request's messages, as JSON text: each one's
+// role, its text (APIS_MSG_MAX of it), its tool calls and the call it
+// answers — and, past APIS_MSGS_MAX bytes, the oldest go (a system
+// message first in place stays).
+@ __apis_kept Json messages → String {
+    : ~ ( Vec String ) parts ( vec_new [String] )
+    : ~ i k 0
+    ~ < k ( json_arr_len messages ) {
+        ?? ( json_arr_get messages k ) {
+            T m → {
+                : Json o ( json_obj_new )
+                ?? ( json_obj_get m `role` ) { T v → { ? ( json_is_str v ) { : b _1 ( json_obj_set o `role` ( json_str_lit ( json_str_data v ) ) ) } {} } F → {} }
+                ?? ( json_obj_get m `content` ) {
+                    T c → {
+                        ? ( json_is_str c ) {
+                            : b _2 ( json_obj_set o `content` ( json_str_lit ( string_data ( __apis_cut ( json_str_data c ) APIS_MSG_MAX ) ) ) )
+                        } {
+                            // parts: their text
+                            : Json arr ( json_arr_new )
+                            : ~ i p 0
+                            ~ < p ( json_arr_len c ) {
+                                ?? ( json_arr_get c p ) {
+                                    T part → {
+                                        ?? ( json_obj_get part `text` ) {
+                                            T tx → {
+                                                ? ( json_is_str tx ) {
+                                                    : Json q ( json_obj_new )
+                                                    : b _3 ( json_obj_set q `type` ( json_str_lit `text` ) )
+                                                    : b _4 ( json_obj_set q `text` ( json_str_lit ( string_data ( __apis_cut ( json_str_data tx ) APIS_MSG_MAX ) ) ) )
+                                                    : b _5 ( json_arr_push arr q )
+                                                } {}
+                                            }
+                                            F → {}
+                                        }
+                                    }
+                                    F → {}
+                                }
+                                = p + p 1
+                            }
+                            : b _6 ( json_obj_set o `content` arr )
+                        }
+                    }
+                    F → {}
+                }
+                ?? ( json_obj_get m `tool_calls` ) {
+                    T tc → {
+                        : String tt ( json_stringify tc )
+                        ? <= ( string_len tt ) APIS_MSG_MAX { : b _7 ( json_obj_set o `tool_calls` ( json_clone tc ) ) } {}
+                    }
+                    F → {}
+                }
+                ?? ( json_obj_get m `tool_call_id` ) { T v → { ? ( json_is_str v ) { : b _8 ( json_obj_set o `tool_call_id` ( json_str_lit ( string_data ( __apis_cut ( json_str_data v ) 256 ) ) ) ) } {} } F → {} }
+                ( vec_push [String] parts ( json_stringify o ) )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    // the oldest go while there are too many bytes
+    : ~ i total 0
+    = k 0
+    ~ < k ( vec_len [String] parts ) {
+        = total + total + ( string_len ( vec_at [String] parts k ) ) 1
+        = k + k 1
+    }
+    : ~ i from 0
+    : b sys & > ( vec_len [String] parts ) 0 >= ( nurl_str_find ( string_data ( vec_at [String] parts 0 ) ) `"role":"system"` ) 0
+    ? sys { = from 1 } {}
+    : ~ i first from
+    ~ & > total APIS_MSGS_MAX < + first 1 ( vec_len [String] parts ) {
+        = total - total + ( string_len ( vec_at [String] parts first ) ) 1
+        = first + first 1
+    }
+    : String out ( string_from `[` )
+    : ~ b any F
+    ? sys {
+        ( string_push_str out ( string_data ( vec_at [String] parts 0 ) ) )
+        = any T
+    } {}
+    = k first
+    ~ < k ( vec_len [String] parts ) {
+        ? any { ( string_push_str out `,` ) } {}
+        ( string_push_str out ( string_data ( vec_at [String] parts k ) ) )
+        = any T
+        = k + k 1
+    }
+    ( string_push_str out `]` )
+    ^ out
+}
+
 // A request has begun generating: the session it continues (or a new one)
 // takes its messages and goes live. Its id.
-@ apis_begin s owner s key s client s proto s model Json messages s prefill b think_open → i {
+@ apis_begin s owner s key s client s proto s model i nctx Json messages s prefill b think_open → i {
     : ( Vec i ) fps ( __apis_fps messages )
-    : String mtxt ( json_stringify messages )
+    : String mtxt ( __apis_kept messages )
     : i now ( now_ms )
     : ~ ApiSessions st ( locked_take [ApiSessions] g_apis )
     // which one it continues
@@ -193,7 +299,7 @@ $ `stdlib/ext/json.nu`
         = id . old id
         : ApiSess nx @ ApiSess {
             id ( string_clone . old key ) ( string_from client ) ( string_from proto ) ( string_from model ) ( __apis_title messages )
-            . old created now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 + . old nreq 1 + . old ver 1 ( string_from owner ) . old ptotal . old ctotal
+            . old created now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 + . old nreq 1 + . old ver 1 ( string_from owner ) . old ptotal . old ctotal nctx
         }
         : b _s ( vec_set [ApiSess] . st list best nx )
     } {
@@ -213,7 +319,7 @@ $ `stdlib/ext/json.nu`
         = id . st next
         ( vec_push [ApiSess] . st list @ ApiSess {
             id ( string_from key ) ( string_from client ) ( string_from proto ) ( string_from model ) ( __apis_title messages )
-            now now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 1 1 ( string_from owner ) 0 0
+            now now fps mtxt ( string_new ) think_open APIS_LIVE 0 0 1 1 ( string_from owner ) 0 0 nctx
         } )
     }
     = . st live id
@@ -241,7 +347,7 @@ $ `stdlib/ext/json.nu`
                 . x id ( string_clone . x key ) ( string_clone . x client ) ( string_clone . x proto ) ( string_clone . x model )
                 ( string_clone . x title ) . x created ( now_ms ) ( vec_clone [i] . x fps ) ( string_clone . x msgs )
                 ( string_from reply ) . x think_open ? > ( nurl_str_len reply ) 0 APIS_DONE APIS_NOREPLY
-                nprompt ntok . x nreq + . x ver 1 ( string_clone . x owner ) + . x ptotal nprompt + . x ctotal ntok
+                nprompt ntok . x nreq + . x ver 1 ( string_clone . x owner ) + . x ptotal nprompt + . x ctotal ntok . x nctx
             }
             : b _s ( vec_set [ApiSess] . st list k nx )
         } {}
@@ -317,7 +423,7 @@ $ `stdlib/ext/json.nu`
 // Session `id`: its head, and — unless the caller has version `ver`
 // already — its messages and last reply; while it generates, the reply so
 // far as `live`. "" when there is no such session.
-@ apis_get_json i id s owner i ver i nctx → String {
+@ apis_get_json i id s owner i ver → String {
     : ~ ApiSessions st ( locked_take [ApiSessions] g_apis )
     : ~ String out ( string_new )
     : ~ i k 0
@@ -326,7 +432,7 @@ $ `stdlib/ext/json.nu`
         ? & == . x id id != 0 ( nurl_str_eq ( string_data . x owner ) owner ) {
             : Json o ( __apis_head x )
             : b _1 ( json_obj_set o `think_open` ( json_bool . x think_open ) )
-            : b _1n ( json_obj_set o `n_ctx` ( json_int nctx ) )
+            : b _1n ( json_obj_set o `n_ctx` ( json_int . x nctx ) )
             ? != ver . x ver {
                 ?? ( json_parse ( string_data . x msgs ) ) {
                     T ms → { : b _2 ( json_obj_set o `messages` ms ) }

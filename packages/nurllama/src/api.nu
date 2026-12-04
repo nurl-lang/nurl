@@ -111,6 +111,10 @@ $ `deps/hub/src/hub.nu`
 // web UI's log, model list and download progress answer during a long
 // generation. Every path that loads or runs the model holds this.
 : Mutex g_api_gen ( mutex_new )
+// A conversation's delete (and its files') and a branch of it one at a
+// time: the history's snapshot isolation would let a branch copy the rows
+// of a conversation a delete is removing, and keep files it unlinks.
+: Mutex g_web_conv ( mutex_new )
 
 // The wizard's config, kept so a model chosen in the web UI is saved as
 // the new default (`nurllama start` sets g_api_persist; a plain `serve`
@@ -191,11 +195,22 @@ $ `deps/hub/src/hub.nu`
     }
 }
 
+// One more owner of the resident model, F when none is — taken in one
+// step, so a model switch in between cannot leave a reader without one.
+@ __api_llm_opt → ?Llm {
+    : ?Llm cur ( locked_take [? Llm] g_api_llm )
+    : ~ ? Llm out @ ?Llm { F }
+    ?? cur { T m → { = out @ ?Llm { T ( Llm_share m ) } } F → {} }
+    ( locked_restore [? Llm] g_api_llm cur )
+    ^ out
+}
+
 // The resident model's context (0: none is resident).
 @ __api_n_ctx → i {
-    ? ( __api_resident ) {} { ^ 0 }
-    : Llm m ( __api_llm )
-    ^ ( llm_n_ctx m )
+    ?? ( __api_llm_opt ) {
+        T m → { ^ ( llm_n_ctx m ) }
+        F → { ^ 0 }
+    }
 }
 
 @ __api_resident → b {
@@ -1408,11 +1423,13 @@ $ `deps/hub/src/hub.nu`
                 // a chat dialect's terminator may arrive as plain text
                 ? & ! diffusion ( chat_stop_matches g_api_style ( string_data piece ) ) { = ended T } {
                     = produced + produced 1
-                    // (an API session's watchers see the first choice as it grows)
-                    ? & >= . rq sess 0 == ci 0 { ( apis_live_push ( string_data piece ) ) } {}
                     // a stop sequence ends the answer (never the reasoning)
                     : b stopped ( _api_take full ( string_data piece ) . rq split . rq think_open . rq stops )
                     ? stopped { = ended T } {}
+                    // (an API session's watchers see the first choice as it
+                    // grows; not the token that completed a stop sequence —
+                    // the stored reply, cut at the stop, follows at the end)
+                    ? & & >= . rq sess 0 == ci 0 ! stopped { ( apis_live_push ( string_data piece ) ) } {}
                     // (the token that completed a stop sequence carries text
                     // past the cut: its record is left out)
                     ? & & want_lp ! diffusion ! stopped {
@@ -2091,7 +2108,7 @@ $ `deps/hub/src/hub.nu`
     ? & chat > ( string_len owner ) 0 {
         ?? ( json_obj_get j `messages` ) {
             T ms → {
-                = . rq sess ( apis_begin ( string_data owner ) ( string_data skey ) ( string_data ua ) ( __api_proto_name proto ) ( string_data model ) ms ( string_data . rq prefill ) . rq think_open )
+                = . rq sess ( apis_begin ( string_data owner ) ( string_data skey ) ( string_data ua ) ( __api_proto_name proto ) ( string_data model ) ( __api_n_ctx ) ms ( string_data . rq prefill ) . rq think_open )
             }
             F → {}
         }
@@ -2209,10 +2226,13 @@ $ `deps/hub/src/hub.nu`
     : b _3 ( json_obj_set o `created` ( json_int created ) )
     : b _4 ( json_obj_set o `owned_by` ( json_str_lit `nurllama` ) )
     // the context, when it is the resident model (it is decided at load)
-    : String res ( __api_cfg_name )
-    ? & != 0 ( nurl_str_eq ( string_data res ) name ) ( __api_resident ) {
-        : b _5 ( json_obj_set o `context_length` ( json_int ( __api_n_ctx ) ) )
-    } {}
+    ?? ( __api_llm_opt ) {
+        T m → {
+            : String res ( __api_cfg_name )
+            ? != 0 ( nurl_str_eq ( string_data res ) name ) { : b _5 ( json_obj_set o `context_length` ( json_int ( llm_n_ctx m ) ) ) } {}
+        }
+        F → {}
+    }
     ^ o
 }
 
@@ -2542,6 +2562,7 @@ $ `deps/hub/src/hub.nu`
         F → {}
     }
     // (its files go once no attachment — a branch's — keeps them)
+    ( mutex_lock g_web_conv )
     : ( Vec String ) files ( hist_conv_files conv )
     : b ok ( hist_delete_conversation conv ( string_data guid ) )
     ? ok {
@@ -2554,6 +2575,7 @@ $ `deps/hub/src/hub.nu`
             = k + k 1
         }
     } {}
+    ( mutex_unlock g_web_conv )
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `ok` ( json_bool ok ) )
     : String txt ( json_stringify o )
@@ -2669,7 +2691,9 @@ $ `deps/hub/src/hub.nu`
                 }
                 F → {}
             }
-            ? & == 0 ( string_len content ) == 0 ( vec_len [i] atts ) { ^ ( __api_error_chunked c API_WEB 400 `empty content` `` ) } {}
+            // (only this client's uploads that no message has taken yet)
+            : ( Vec i ) sendable ( hist_att_unsent atts ( string_data guid ) )
+            ? & == 0 ( string_len content ) == 0 ( vec_len [i] sendable ) { ^ ( __api_error_chunked c API_WEB 400 `empty content` `` ) } {}
             : ~ i conv -1
             ?? ( json_obj_get j `conversation_id` ) {
                 T cv → { ?? ( json_num_as_i cv ) { T n → { = conv n } F → {} } }
@@ -2682,7 +2706,7 @@ $ `deps/hub/src/hub.nu`
             : b think ( __api_bool j `think` F )
             : i npredict ( __api_num_i j `max_tokens` 8192 )
             ( mutex_lock g_api_gen )
-            : b r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think npredict )
+            : b r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) sendable think npredict )
             ( mutex_unlock g_api_gen )
             ^ r
         }
@@ -2697,8 +2721,6 @@ $ `deps/hub/src/hub.nu`
     } {}
     : String lerr ( __api_ensure ( string_data model ) )
     ? > ( string_len lerr ) 0 { ^ ( __api_error_chunked c API_WEB 500 ( string_data lerr ) `` ) } {}
-    : ~ i conv conv0
-    ? < conv 0 { = conv ( hist_new_conversation guid ( string_data model ) ( hist_now ) ) } {}
     // (the client's system prompt first: a failed read refuses the turn
     // before it is stored, rather than answering without the prompt)
     : ~ String sys ( string_new )
@@ -2706,14 +2728,39 @@ $ `deps/hub/src/hub.nu`
         T v → { = sys v }
         F _ → { ^ ( __api_error_chunked c API_WEB 500 `could not read your system prompt — try again` `` ) }
     }
-    : i umsg ( hist_add_message_id conv `user` content ( hist_now ) )
-    ? >= umsg 0 { : b _l ( hist_att_link atts guid conv umsg ) } {}
-    // the turns as stored — this one and its files included
-    : Json history ( hist_get_messages conv )
+    // the turns so far and this one with its files, as they will be stored:
+    // a prompt the model cannot take is refused before anything is kept
+    : Json history ? >= conv0 0 ( hist_get_messages conv0 ) ( json_arr_new )
+    : Json turn ( json_obj_new )
+    : b _r ( json_obj_set turn `role` ( json_str_lit `user` ) )
+    : b _c ( json_obj_set turn `content` ( json_str_lit content ) )
+    : Json refs ( json_arr_new )
+    : ~ i k 0
+    ~ < k ( vec_len [i] atts ) {
+        : Json ro ( json_obj_new )
+        : b _i ( json_obj_set ro `id` ( json_int ( vec_at [i] atts k ) ) )
+        : b _p ( json_arr_push refs ro )
+        = k + k 1
+    }
+    : b _a ( json_obj_set turn `attachments` refs )
+    : b _h ( json_arr_push history turn )
     : ( Vec ChatMsg ) msgs ( __web_msgs_all sys history )
     : ~ ChatOpts opts ( chat_opts_none )
     = . opts thinking ? think 1 0
     : String prompt ( chat_render_opts g_api_style msgs opts )
+    ?? ( __api_llm_opt ) {
+        T m → {
+            : Tok t ( Tok_share ( llm_tok m ) )
+            ? >= ( vec_len [i] ( tok_encode t ( string_data prompt ) T ) ) ( llm_n_ctx m ) {
+                ^ ( __api_error_chunked c API_WEB 400 `this message (with its files) does not fit in the model's context — shorten it, send fewer files, or start a new chat` `context_length_exceeded` )
+            } {}
+        }
+        F → {}
+    }
+    : ~ i conv conv0
+    ? < conv 0 { = conv ( hist_new_conversation guid ( string_data model ) ( hist_now ) ) } {}
+    : i umsg ( hist_add_user_turn conv content atts guid ( hist_now ) )
+    ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
     : b open ( string_ends_with ( string_trim_end prompt ) `<think>` )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
     : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open conv 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 }
@@ -2732,7 +2779,8 @@ $ `deps/hub/src/hub.nu`
 
 // ── attachments ─────────────────────────────────────────────────────
 
-: i WEB_UPLOAD_MAX 268435456  // 256 MiB a file (the request body cap)
+: i WEB_UPLOAD_MAX 67108864  // 64 MiB a file (the request body cap; the http package reads a
+// whole body before any route sees it, so every worker may hold one)
 : i WEB_TEXT_MAX 262144  // a text file the model reads whole: 256 KiB at most
 
 @ __web_uploads_dir → String { ^ ( path_join ( string_data ( __api_cfg_root ) ) `uploads` ) }
@@ -2756,9 +2804,13 @@ $ `deps/hub/src/hub.nu`
         ? | < ch 32 | == ch 34 == ch 127 {} { ( string_push_char out ch ) }
         = k + k 1
     }
-    // (not cut inside a character)
+    // (not cut inside a character: when the next byte goes on one, the
+    // last character's bytes go too)
     : ~ i e ( string_len out )
-    ~ & & > e 0 < e ( string_len out ) == 128 & ( string_get out e ) 192 { = e - e 1 }
+    ? & < k n == 128 & ( string_get raw k ) 192 {
+        ~ & > e 0 == 128 & ( string_get out - e 1 ) 192 { = e - e 1 }
+        ? > e 0 { = e - e 1 } {}
+    } {}
     : String trimmed ( string_trim ( string_substr out 0 e ) )
     ? == 0 ( string_len trimmed ) { ^ ( string_from `file` ) } {}
     ^ trimmed
@@ -2895,7 +2947,17 @@ $ `deps/hub/src/hub.nu`
 
 // A kind a browser may show in place: pictures, video, sound, plain text,
 // PDF. Anything else (HTML, SVG — a script could ride along) downloads.
-@ __web_inline_mime s m → b {
+@ __web_inline_mime s m0 → b {
+    // the media type alone, in lower case (no parameters, no spaces)
+    : String mt ( string_new )
+    : ( Slice u ) mv ( slice_of_str m0 )
+    : ~ i k 0
+    ~ & < k ( slice_len [u] mv ) != ( slice_byte mv k ) 59 {
+        : i ch ( slice_byte mv k )
+        ? != ch 32 { ( string_push_char mt ? & >= ch 65 <= ch 90 + ch 32 ch ) } {}
+        = k + k 1
+    }
+    : s m ( string_data mt )
     ? != 0 ( nurl_str_eq m `image/svg+xml` ) { ^ F } {}
     ? | | != 0 ( nurl_str_starts m `image/` ) != 0 ( nurl_str_starts m `video/` ) != 0 ( nurl_str_starts m `audio/` ) { ^ T } {}
     ? | != 0 ( nurl_str_starts m `text/plain` ) != 0 ( nurl_str_eq m `application/pdf` ) { ^ T } {}
@@ -2966,7 +3028,9 @@ $ `deps/hub/src/hub.nu`
     : String guid ( __web_guid req resp )
     : i conv ?? ( params_get ps `id` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
     : i mid ?? ( __api_body_json req ) { T j → ( __api_num_i j `message_id` -1 ) F _ → -1 }
+    ( mutex_lock g_web_conv )
     : i nid ( hist_branch conv mid ( string_data guid ) ( hist_now ) )
+    ( mutex_unlock g_web_conv )
     ? < nid 0 { ^ ( response_text 404 `{"error":"no such conversation or message"}\n` ) } {}
     : String bm ( string_from `branched conversation ` )
     ( string_push_int bm conv )
@@ -2991,29 +3055,38 @@ $ `deps/hub/src/hub.nu`
     : i conv ?? ( params_get ps `id` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
     : String owner ( hist_conversation_owner conv )
     ? ( nurl_str_eq ( string_data owner ) ( string_data guid ) ) {} { ^ ( response_text 404 `{"error":"not found"}\n` ) }
-    : String sys ?? ( hist_read_system ( string_data guid ) ) { T v → v F _ → ( string_new ) }
+    // (a prompt that cannot be read is no prompt to count: the turn would
+    // be refused the same way)
+    : ~ String sys ( string_new )
+    ?? ( hist_read_system ( string_data guid ) ) {
+        T v → { = sys v }
+        F _ → { ^ ( response_text 500 `{"error":"could not read your system prompt"}\n` ) }
+    }
     : Json history ( hist_get_messages conv )
     : ( Vec ChatMsg ) msgs ( __web_msgs_all sys history )
     : Json o ( json_obj_new )
-    ? ( __api_resident ) {
-        // (the tokenizer is read-only: no need to wait for a generation)
-        : Llm m ( __api_llm )
-        : Tok t ( Tok_share ( llm_tok m ) )
-        : String prompt ( chat_render g_api_style msgs )
-        : ( Vec i ) ids ( tok_encode t ( string_data prompt ) T )
-        : b _1 ( json_obj_set o `tokens` ( json_int ( vec_len [i] ids ) ) )
-        : b _2 ( json_obj_set o `n_ctx` ( json_int ( llm_n_ctx m ) ) )
-        : b _3 ( json_obj_set o `exact` ( json_bool T ) )
-    } {
-        : ~ i bytes 0
-        : ~ i k 0
-        ~ < k ( vec_len [ChatMsg] msgs ) {
-            = bytes + bytes ( string_len . ( vec_at [ChatMsg] msgs k ) content )
-            = k + k 1
+    : ?Llm res ( __api_llm_opt )
+    ?? res {
+        T m → {
+            // (the tokenizer is read-only: no need to wait for a generation)
+            : Tok t ( Tok_share ( llm_tok m ) )
+            : String prompt ( chat_render g_api_style msgs )
+            : ( Vec i ) ids ( tok_encode t ( string_data prompt ) T )
+            : b _1 ( json_obj_set o `tokens` ( json_int ( vec_len [i] ids ) ) )
+            : b _2 ( json_obj_set o `n_ctx` ( json_int ( llm_n_ctx m ) ) )
+            : b _3 ( json_obj_set o `exact` ( json_bool T ) )
         }
-        : b _4 ( json_obj_set o `tokens` ( json_int / + bytes 3 4 ) )
-        : b _5 ( json_obj_set o `n_ctx` ( json_int 0 ) )
-        : b _6 ( json_obj_set o `exact` ( json_bool F ) )
+        F → {
+            : ~ i bytes 0
+            : ~ i k 0
+            ~ < k ( vec_len [ChatMsg] msgs ) {
+                = bytes + bytes ( string_len . ( vec_at [ChatMsg] msgs k ) content )
+                = k + k 1
+            }
+            : b _4 ( json_obj_set o `tokens` ( json_int / + bytes 3 4 ) )
+            : b _5 ( json_obj_set o `n_ctx` ( json_int 0 ) )
+            : b _6 ( json_obj_set o `exact` ( json_bool F ) )
+        }
     }
     : String txt ( json_stringify o )
     ^ ( __web_json resp ( string_data txt ) )
@@ -3039,7 +3112,7 @@ $ `deps/hub/src/hub.nu`
     : i ver ?? ( string_to_int vs ) { T n → n F _ → -1 }
     : HttpResponse resp ( response_new 200 )
     : String guid ( __web_guid req resp )
-    : String txt ( apis_get_json id ( string_data guid ) ver ( __api_n_ctx ) )
+    : String txt ( apis_get_json id ( string_data guid ) ver )
     ? == 0 ( string_len txt ) { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
     ^ ( __web_json resp ( string_data txt ) )
 }
@@ -3400,14 +3473,18 @@ $ `deps/hub/src/hub.nu`
     }
 }
 
-// GET /remote/:id/poll?wait=SECONDS → {adopted, inbox: [...]}: what the
-// browser said, waiting up to SECONDS (≤ 25) for something.
+// GET /remote/:id/poll?wait=SECONDS&ack=SEQ → {adopted, inbox: [...]}:
+// what the browser said that the agent has not acknowledged (SEQ: the last
+// entry it took; without it, what it is handed is gone), waiting up to
+// SECONDS (≤ 25) for something. 503 when too many agents wait already.
 @ __remote_poll HttpRequest req Params ps → HttpResponse {
     ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
     : i w0 ?? ( string_to_int ( __web_query req `wait` ) ) { T n → n F _ → 20 }
     : i w ? < w0 0 0 ? > w0 25 25 w0
-    : String txt ( rem_poll ( __rem_id ps ) ( string_data ( __rem_secret req ) ) * w 1000 )
+    : i ack ?? ( string_to_int ( __web_query req `ack` ) ) { T n → ? < n 0 -1 n F _ → -1 }
+    : String txt ( rem_poll ( __rem_id ps ) ( string_data ( __rem_secret req ) ) ack * w 1000 )
     ? == ( string_len txt ) 0 { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ? != 0 ( nurl_str_eq ( string_data txt ) `#` ) { ^ ( response_text 503 `{"error":"too many agents are waiting — try again"}\n` ) } {}
     ? != 0 ( nurl_str_eq ( string_data txt ) `!` ) { ^ ( response_text 403 `{"error":"not this session's secret"}\n` ) } {}
     ^ ( __rem_json ( string_data txt ) )
 }
@@ -3500,7 +3577,14 @@ $ `deps/hub/src/hub.nu`
     : Json mo ( json_obj_new )
     : b _m ( json_obj_set mo `attachments` refs )
     : String context ( __web_turn_text mo )
-    ? ( rem_say ( __rem_id ps ) ( string_data guid ) ( string_data text ) files ( string_data context ) ) {} { ^ ( response_text 404 `{"error":"no such open session"}\n` ) }
+    ^ ( __web_rem_sent resp ( rem_say ( __rem_id ps ) ( string_data guid ) ( string_data text ) files ( string_data context ) ) )
+}
+
+// The answer to a browser's message or answer for the agent (REM_*).
+@ __web_rem_sent HttpResponse resp i r → HttpResponse {
+    ? == r REM_NONE { ^ ( response_text 404 `{"error":"no such open session"}\n` ) } {}
+    ? == r REM_FULL { ^ ( response_text 503 `{"error":"the agent has not taken its earlier messages yet — try again in a moment"}\n` ) } {}
+    ? == r REM_STALE { ^ ( response_text 409 `{"error":"the agent no longer waits on that question"}\n` ) } {}
     ^ ( __web_json resp `{"ok":true}` )
 }
 
@@ -3510,16 +3594,68 @@ $ `deps/hub/src/hub.nu`
     : HttpResponse resp ( response_new 200 )
     : String guid ( __web_guid req resp )
     : ~ i ask -1
-    : ~ b yes F
+    : ~ i yes -1
     ?? ( __api_body_json req ) {
         T j → {
             = ask ( __api_num_i j `id` -1 )
-            ?? ( json_obj_get j `yes` ) { T v → { = yes & ( json_is_bool v ) ( json_bool_val v ) } F → {} }
+            ?? ( json_obj_get j `yes` ) { T v → { ? ( json_is_bool v ) { = yes ? ( json_bool_val v ) 1 0 } {} } F → {} }
         }
         F _ → {}
     }
-    ? ( rem_answer ( __rem_id ps ) ( string_data guid ) ask yes ) {} { ^ ( response_text 404 `{"error":"no such open session"}\n` ) }
-    ^ ( __web_json resp `{"ok":true}` )
+    ? < yes 0 { ^ ( response_text 400 `{"error":"yes must be true or false"}\n` ) } {}
+    ^ ( __web_rem_sent resp ( rem_answer ( __rem_id ps ) ( string_data guid ) ask == yes 1 ) )
+}
+
+// Whether an Accept-Encoding takes gzip: listed (or `*`), and not with
+// q=0 (RFC 9110 §12.5.3).
+@ __web_accepts_gzip s a → b {
+    : String all ( string_from a )
+    : i n ( string_len all )
+    : ~ b got F
+    : ~ i from 0
+    ~ <= from n {
+        : ~ i to from
+        ~ & < to n != ( string_get all to ) 44 { = to + to 1 }
+        // one coding: its name, then its parameters
+        : String item ( string_trim ( string_substr all from - to from ) )
+        : i semi ( nurl_str_find ( string_data item ) `;` )
+        : String name0 ( string_trim ( string_substr item 0 ? < semi 0 ( string_len item ) semi ) )
+        : String name ( string_new )
+        : ~ i c 0
+        ~ < c ( string_len name0 ) {
+            : i ch ( string_get name0 c )
+            ( string_push_char name ? & >= ch 65 <= ch 90 + ch 32 ch )
+            = c + c 1
+        }
+        : b isgz != 0 ( nurl_str_eq ( string_data name ) `gzip` )
+        : ~ b zero F
+        ? >= semi 0 {
+            : String ps ( string_new )
+            : ~ i j + semi 1
+            ~ < j ( string_len item ) {
+                : i ch ( string_get item j )
+                ? != ch 32 { ( string_push_char ps ? & >= ch 65 <= ch 90 + ch 32 ch ) } {}
+                = j + j 1
+            }
+            // q=0, q=0., q=0.0, q=0.000
+            ? ( string_starts_with ps `q=0` ) {
+                = zero T
+                : ~ i z 3
+                ? & < z ( string_len ps ) == ( string_get ps z ) 46 { = z + z 1 } {}
+                ~ < z ( string_len ps ) {
+                    ? != ( string_get ps z ) 48 { = zero F } {}
+                    = z + z 1
+                }
+            } {}
+        } {}
+        ? | isgz != 0 ( nurl_str_eq ( string_data name ) `*` ) {
+            // (gzip by name decides; * only when gzip is not named)
+            ? isgz { ^ ! zero } {}
+            = got ! zero
+        } {}
+        = from + to 1
+    }
+    ^ got
 }
 
 // Where the page finds mermaid.js: versioned, so a browser may keep it.
@@ -3547,7 +3683,7 @@ $ `deps/hub/src/hub.nu`
     ? ok {} { ^ ( response_text 404 `no such asset\n` ) }
     : ~ b gz F
     ?? ( header_get . req headers `Accept-Encoding` ) {
-        T a → { = gz >= ( nurl_str_find ( string_data a ) `gzip` ) 0 }
+        T a → { = gz ( __web_accepts_gzip ( string_data a ) ) }
         F → {}
     }
     ?? ( asset_mermaid ( __api_cfg_root ) gz ) {
@@ -3640,7 +3776,8 @@ $ `deps/hub/src/hub.nu`
     // several workers: the log, the model list and a download's progress
     // answer while a generation streams (g_api_gen keeps the model one
     // request's at a time)
-    // remote agents long-poll (/remote/:id/poll), each holding a worker
+    // remote agents long-poll (/remote/:id/poll), each holding a worker:
+    // REM_POLLERS of them at most, the rest are the browsers' and the API's
     ( http_app_workers a 16 )
     // (an upload is one request: the body cap is the file cap)
     ( http_app_body_max a WEB_UPLOAD_MAX )

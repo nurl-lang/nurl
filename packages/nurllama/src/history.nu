@@ -306,6 +306,55 @@ $ `deps/nurldb/src/nurldb.nu`
 
 // hist_add_message, answering with the message's id (-1 on error).
 @ hist_add_message_id i conv s role s content i now → i {
+    ^ ( __hist_add_msg conv role content now ( vec_new [i] ) `` )
+}
+
+// A user's turn with the uploads `atts` of `guid`'s sent along (ids from
+// hist_att_unsent): the message and the files' links in one transaction —
+// both or neither. The message's id, -1 on error.
+@ hist_add_user_turn i conv s content ( Vec i ) atts s guid i now → i {
+    ^ ( __hist_add_msg conv `user` content now atts guid )
+}
+
+// Which of the uploads `ids` are `guid`'s and not yet sent, in order.
+@ hist_att_unsent ( Vec i ) ids s guid → ( Vec i ) {
+    : ~ ( Vec i ) out ( vec_new [i] )
+    ? == 0 ( vec_len [i] ids ) { ^ out } {}
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : ~ String q ( string_from `SELECT id FROM attachments WHERE client_guid = ` )
+            ( string_push_str q ( string_data ( __hist_lit guid ) ) )
+            ( string_push_str q ` AND message_id = 0 AND id IN (` )
+            ( __hist_push_ids q ids )
+            ( string_push_str q `) ORDER BY id` )
+            ?? ( __hist_exec s q ) {
+                T rows → {
+                    : ~ i k 0
+                    ~ < k ( vec_len [( Vec Value )] rows ) {
+                        ( vec_push [i] out ( __hist_int rows k 0 ) )
+                        = k + k 1
+                    }
+                }
+                F _ → {}
+            }
+            ( session_close s )
+        }
+        F → {}
+    }
+    ^ out
+}
+
+@ __hist_push_ids inout String q ( Vec i ) ids → v {
+    : ~ i k 0
+    ~ < k ( vec_len [i] ids ) {
+        ? > k 0 { ( string_push_str q `, ` ) } {}
+        ( string_push_int q ( vec_at [i] ids k ) )
+        = k + k 1
+    }
+}
+
+@ __hist_add_msg i conv s role s content i now ( Vec i ) atts s guid → i {
     ?? ( __hist_db ) {
         T d → {
             : i id ( __hist_next g_hist_msg_id )
@@ -330,6 +379,18 @@ $ `deps/nurldb/src/nurldb.nu`
                 ( string_push_int u conv )
                 ( string_push_str u ` AND title = ''` )
                 = ok ( __hist_ok s u )
+            } {}
+            ? & ok > ( vec_len [i] atts ) 0 {
+                : ~ String l ( string_from `UPDATE attachments SET conversation_id = ` )
+                ( string_push_int l conv )
+                ( string_push_str l `, message_id = ` )
+                ( string_push_int l id )
+                ( string_push_str l ` WHERE client_guid = ` )
+                ( string_push_str l ( string_data ( __hist_lit guid ) ) )
+                ( string_push_str l ` AND message_id = 0 AND id IN (` )
+                ( __hist_push_ids l atts )
+                ( string_push_str l `)` )
+                = ok ( __hist_ok s l )
             } {}
             // A failed statement has already rolled the transaction back.
             ? ok { = ok ( __hist_ok s ( string_from `COMMIT` ) ) } {}
@@ -535,16 +596,28 @@ $ `deps/nurldb/src/nurldb.nu`
             ( string_push_int qc conv )
             : ~ String model ( string_new )
             : ~ String title ( string_new )
+            // (a read that fails refuses the branch: never a copy short of
+            // its title or its files)
             ?? ( __hist_exec s qc ) {
                 T rows → { ? > ( vec_len [( Vec Value )] rows ) 0 { = model ( __hist_text rows 0 0 ) = title ( __hist_text rows 0 1 ) } {} }
-                F _ → {}
+                F _ → {
+                    ( session_close s )
+                    ^ -1
+                }
             }
             : String qm ( string_from `SELECT id, role, content, created_at FROM messages WHERE conversation_id = ` )
             ( string_push_int qm conv )
             ( string_push_str qm ` AND id <= ` )
             ( string_push_int qm upto )
             ( string_push_str qm ` ORDER BY id` )
-            : ( Vec ( Vec Value ) ) msgs ?? ( __hist_exec s qm ) { T r → r F _ → ( vec_new [( Vec Value )] ) }
+            : ~ ( Vec ( Vec Value ) ) msgs ( vec_new [( Vec Value )] )
+            ?? ( __hist_exec s qm ) {
+                T r → { = msgs r }
+                F _ → {
+                    ( session_close s )
+                    ^ -1
+                }
+            }
             : i nm ( vec_len [( Vec Value )] msgs )
             // (`upto` must be a message of this conversation: the last one read)
             ? | == nm 0 != ( __hist_int msgs - nm 1 0 ) upto {
@@ -556,7 +629,14 @@ $ `deps/nurldb/src/nurldb.nu`
             ( string_push_str qa ` AND message_id > 0 AND message_id <= ` )
             ( string_push_int qa upto )
             ( string_push_str qa ` ORDER BY id` )
-            : ( Vec ( Vec Value ) ) atts ?? ( __hist_exec s qa ) { T r → r F _ → ( vec_new [( Vec Value )] ) }
+            : ~ ( Vec ( Vec Value ) ) atts ( vec_new [( Vec Value )] )
+            ?? ( __hist_exec s qa ) {
+                T r → { = atts r }
+                F _ → {
+                    ( session_close s )
+                    ^ -1
+                }
+            }
             : i nid ( __hist_next g_hist_conv_id )
             : ~ b ok ( __hist_ok s ( string_from `BEGIN` ) )
             : String ic ( string_from `INSERT INTO conversations VALUES (` )

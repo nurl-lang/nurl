@@ -54,6 +54,9 @@ check('a lone star stays', '2 * 3 = 6', ['2 * 3 = 6'], ['<em>']);
 check('code span keeps its markup literal', 'x ' + BT + '**a** <b>' + BT, ['<code>**a** &lt;b&gt;</code>'], ['<strong>']);
 check('fenced code: language, copy button, escaped', F + 'py\nif a < b:\n    pass\n' + F,
   ["<span>py</span>", "class='copybtn'", 'if a &lt; b:\n    pass']);
+check('a tab in fenced code stays a tab (a Makefile copies whole)', F + 'make\nall:\n\tcc -o a a.c\n' + F, ['<code>all:\n\tcc -o a a.c</code>']);
+check('a tab that indents a list item is still indentation', '- a\n\t- b', ['<ul><li>a<ul><li>b</li></ul></li></ul>']);
+check('a heading after a table is a heading, a pipe in it or not', '| a | b |\n|---|---|\n| 1 | 2 |\n## Options A | B', ['<td>2</td></tr></tbody></table>', '<h2>Options A | B</h2>']);
 check('an unclosed fence (streaming) is code', F + 'js\nlet a = 1', ['<code>let a = 1</code>']);
 check('a mermaid block is a diagram to draw, its source kept escaped', F + 'mermaid\ngraph LR\n  A[<b>x</b>] --> B\n' + F,
   ["class='codewrap mmwrap'", "data-mm='1'", 'mmtoggle', '<code>graph LR\n  A[&lt;b&gt;x&lt;/b&gt;] --&gt; B</code>'], ['<b>x']);

@@ -30,8 +30,9 @@ All notable changes to the `nurllama` package.
   on every token. The library is not compiled in: the first page that
   needs it asks `GET /assets/mermaid-12.4.1.min.js`, and the server
   fetches it once with `packages/http-client`, checks the pinned SHA-256,
-  and keeps it (and a gzip copy) in `$NURLLAMA_HOME/assets` — served from
-  there, `immutable`, ever after (`src/assets.nu`).
+  and keeps it in `$NURLLAMA_HOME/assets` — served, `immutable`, ever
+  after from the copy checked when the server first read it, held in
+  memory with its gzip form (`src/assets.nu`).
   `NURLLAMA_MERMAID_URL` fetches it from a mirror instead; a copy put
   there by hand is used once its hash checks. A failed fetch is not
   retried for a minute. Drawn with `securityLevel: "strict"`.
@@ -43,7 +44,7 @@ All notable changes to the `nurllama` package.
   carry their `id`, and the stream's frames name the stored turns
   (`user_message_id`, `message_id`).
 - **Attachments**: the paperclip, dropping files on the chat, or pasting
-  an image. Files up to 256 MiB go to `$NURLLAMA_HOME/uploads` as the
+  an image. Files up to 64 MiB go to `$NURLLAMA_HOME/uploads` as the
   browser's own (`POST /web/uploads?name=…`, `GET /web/uploads/:id`,
   owner-checked) and show in the conversation: pictures (click to
   enlarge), video and sound players, a download for anything else. A text
@@ -60,7 +61,14 @@ All notable changes to the `nurllama` package.
   answers (`/remote/:id/poll`). The browser that opens `/?pair=CODE`
   takes the session (only it sees it) and talks back: a message, or
   *Allow* / *Deny*. `/web/remote*`. 16 HTTP workers (were 4): a polling
-  agent holds one.
+  agent holds one, 8 at most wait at once (503 past that), so the
+  browsers and the API always have workers. The inbox is kept until the
+  agent acknowledges it (`poll?ack=SEQ`, each entry has a `seq`): a reply
+  lost on the way — a proxy that gave up on the long poll — loses no
+  message; 64 messages (8 MiB) at most wait for an agent that stopped
+  polling (503). An answer must be to the question the agent asks
+  (409 otherwise), once, and `yes` true or false (400 otherwise); a
+  closed session takes no push and ends its polls.
 - Remote sessions take **files**: what the browser attaches goes with its
   message (`/web/remote/:id/say {text, attachments}` — the browser's own
   uploads only), its heads for the transcript and the text files'
@@ -92,8 +100,17 @@ All notable changes to the `nurllama` package.
 ### Changed
 
 - Depends on `http-client` ^0.3.8 (the mermaid.js fetch).
-- The request body cap is 256 MiB (it was 4 MiB) — an upload is one
-  request.
+- The request body cap is 64 MiB (it was 4 MiB) — an upload is one
+  request. (The `http` package reads a whole body before any route sees
+  it, so every one of the 16 workers may hold one: 1 GiB at worst.)
+- A web chat turn is stored with its files in one transaction, after
+  its prompt is known to fit the model's context: a turn too long is
+  refused with nothing kept, and only the client's own uploads not yet
+  sent count (an attachment-only turn of a sent file is refused). A
+  message that never reached the server is the draft again, files too.
+- An API session keeps of each message only what the page shows (role,
+  text cut at 64 KiB, tool calls), 1 MiB at most (the oldest go), and
+  the context of the model its request ran on.
 - The history database gains the tables `attachments` and
   `conversation_branches`, made on the first open; existing histories are
   kept as they are.

@@ -325,17 +325,20 @@
   </div>
 <script>
   var NL = String.fromCharCode(10), TAB = String.fromCharCode(9), BT = String.fromCharCode(96), BS = String.fromCharCode(92), FENCE = BT + BT + BT;
-  var MAXUP = 256 * 1024 * 1024;
+  var MAXUP = 64 * 1024 * 1024;
   var MERMAID_SRC = "@MERMAID_SRC@";  // filled in by the server: the mermaid.js it serves
   var cur = null, busy = false, loading = false, ctl = null, models = [], current = "", logSeq = 0, unread = 0, pullTimer = null;
   var convList = [], pending = [], blobs = {}, apiCur = null, apiVer = -1, apiTimer = null, apiList = [], apiHead = null;
-  var remList = [], remCur = null, remVer = -1, remTimer = null, remHead = null, clientId = "";
+  var remList = [], remCur = null, remVer = -1, remSeq = 0, remTimer = null, remHead = null, clientId = "";
 
   function g(id) { return document.getElementById(id); }
   function val(id) { return g(id).value.trim(); }
   function tok() { return localStorage.getItem("nl_token") || ""; }
   function hdr() { var h = { "Content-Type": "application/json" }; if (tok()) h["Authorization"] = "Bearer " + tok(); return h; }
-  function askToken() { var t = prompt("This server requires a token:"); if (t) { localStorage.setItem("nl_token", t.trim()); return true; } return false; }
+  // (a token refused and no new one given: the background polls wait
+  // until a token is given for something the user does)
+  var authPaused = false;
+  function askToken() { var t = prompt("This server requires a token:"); if (t) { localStorage.setItem("nl_token", t.trim()); authPaused = false; return true; } authPaused = true; return false; }
   async function raw(method, url, body, signal) {
     var opt = { method: method, headers: hdr(), signal: signal };
     if (body) opt.body = JSON.stringify(body);
@@ -506,7 +509,7 @@
     function cell(tag, txt, k) { return "<" + tag + (al[k] ? " style='text-align:" + al[k] + "'" : "") + ">" + inline(txt.trim()) + "</" + tag + ">"; }
     var h = "<div class='tablewrap'><table><thead><tr>" + head.map(function (c, k) { return cell("th", c, k); }).join("") + "</tr></thead><tbody>";
     i += 2;
-    while (i < lines.length && lines[i].trim() && lines[i].indexOf("|") >= 0) {
+    while (i < lines.length && lines[i].trim() && lines[i].indexOf("|") >= 0 && !isBlockStart(lines[i].trim())) {
       var row = splitRow(lines[i]), cs = "";
       for (var k = 0; k < head.length; k++) cs += cell("td", row[k] || "", k);
       h += "<tr>" + cs + "</tr>"; i++;
@@ -605,13 +608,33 @@
     flush();
     return html;
   }
-  function md(src) { return blocks(String(src).split(TAB).join("    ").split(NL)); }
+  // (a tab is four spaces where it indents, outside fenced code; inside, a
+  // tab is kept — a Makefile copied from a reply must keep its tabs)
+  function md(src) {
+    var ls = String(src).split(NL), fence = "";
+    for (var k = 0; k < ls.length; k++) {
+      var t = ls[k].trim();
+      if (fence) { if (t.startsWith(fence)) fence = ""; continue; }
+      if (isFence(t)) fence = t.slice(0, 3);
+      var m = 0; while (m < ls[k].length && (ls[k][m] === " " || ls[k][m] === TAB)) m++;
+      if (ls[k].slice(0, m).indexOf(TAB) >= 0) ls[k] = ls[k].slice(0, m).split(TAB).join("    ") + ls[k].slice(m);
+    }
+    return blocks(ls);
+  }
 
   // ── mermaid diagrams: the library is loaded on the first diagram, and
   // each source is drawn once (a streaming reply re-renders on every
   // token; a drawn diagram comes back from mmCache) ──
-  var mmCache = {}, mmLib = null, mmPending = false, mmSeq = 0;
+  var mmCache = {}, mmLib = null, mmPending = false, mmSeq = 0, mmFailedAt = 0;
+  // a library that would not load is tried again a while later (not on
+  // every token of a streaming reply), its diagrams with it
+  function mmExpire() {
+    if (!mmFailedAt || Date.now() - mmFailedAt < 30000) return;
+    mmLib = null; mmFailedAt = 0;
+    for (var k in mmCache) if (mmCache[k].lib) delete mmCache[k];
+  }
   function mermaidBlock(code) {
+    mmExpire();
     var e = mmCache[code], ready = e && (e.svg || e.err);
     if (!ready) mmLater();
     var fig = !ready ? "<div class='mmwait'>drawing the diagram…</div>" : e.svg ? e.svg : "<div class='mmerr'>" + esc(e.err) + "</div>";
@@ -628,6 +651,7 @@
         try { mmInit(); ok(); } catch (e) { no(e); }
       };
       sc.onerror = function () {
+        sc.remove(); mmFailedAt = Date.now();
         fetch(MERMAID_SRC).then(function (r) { return r.text(); }).then(function (t) { no(new Error(t.trim() || "cannot load it")); }, function () { no(new Error("cannot load it")); });
       };
       document.head.appendChild(sc);
@@ -644,7 +668,9 @@
       mmDraw();
     }, function () {});
   }
+  // the drawing of src: a promise of its cache entry
   function mmGet(src) {
+    mmExpire();
     if (!mmCache[src]) {
       var e = mmCache[src] = {}, id = "mmd" + (++mmSeq);
       e.p = mmLoad().then(function () {
@@ -652,7 +678,8 @@
           e.err = "This diagram does not parse: " + String((x && x.message) || x);
           [id, "d" + id].forEach(function (k) { var j = g(k); if (j) j.remove(); });
         });
-      }, function (x) { e.err = "Diagrams are unavailable — mermaid.js: " + String((x && x.message) || x) + " (reload the page to try again)"; });
+      }, function (x) { e.lib = true; e.err = "Diagrams are unavailable — mermaid.js: " + String((x && x.message) || x) + " (tried again in half a minute)"; })
+        .then(function () { return e; });
     }
     return mmCache[src].p;
   }
@@ -661,9 +688,12 @@
     document.querySelectorAll(".mmwrap[data-mm]").forEach(function (w) {
       var src = w.querySelector("code").textContent;
       w.removeAttribute("data-mm");
-      mmGet(src).then(function () {
-        var e = mmCache[src], d = w.querySelector(".mmd");
-        if (e.svg) d.innerHTML = e.svg; else { d.innerHTML = "<div class='mmerr'>" + esc(e.err) + "</div>"; w.classList.add("failed"); }
+      mmGet(src).then(function (e) {
+        // (drawn for a theme since replaced: the newer drawing decides)
+        if (mmCache[src] !== e) return;
+        var d = w.querySelector(".mmd");
+        if (e.svg) { d.innerHTML = e.svg; w.classList.remove("failed"); }
+        else { d.innerHTML = "<div class='mmerr'>" + esc(e.err) + "</div>"; w.classList.add("failed"); }
       });
     });
   }
@@ -717,7 +747,21 @@
     return fetch("/web/uploads/" + id, { headers: h }).then(function (r) {
       if (!r.ok) throw new Error("http " + r.status);
       return r.blob();
-    }).then(function (b) { blobs[id] = URL.createObjectURL(b); return blobs[id]; });
+    }).then(function (b) { return blobPut(id, URL.createObjectURL(b)); });
+  }
+  // The files' object URLs, BLOBS_KEEP at most: the oldest one no picture
+  // or video on the page shows is let go first.
+  var blobOrder = [], BLOBS_KEEP = 48;
+  function blobPut(id, u) {
+    if (blobs[id]) URL.revokeObjectURL(blobs[id]); else blobOrder.push(id);
+    blobs[id] = u;
+    for (var k = 0; blobOrder.length > BLOBS_KEEP && k < blobOrder.length; ) {
+      var o = blobOrder[k], ou = blobs[o], shown = false;
+      document.querySelectorAll("img, video, audio").forEach(function (m) { if (m.src === ou) shown = true; });
+      if (shown) { k++; continue; }
+      URL.revokeObjectURL(ou); delete blobs[o]; blobOrder.splice(k, 1);
+    }
+    return u;
   }
   function isImg(m) { return m.startsWith("image/") && m !== "image/svg+xml"; }
   function renderAtts(col, atts) {
@@ -748,7 +792,7 @@
   }
   function upload(f) {
     if (!f.size) { toast((f.name || "the file") + " is empty.", true); return; }
-    if (f.size > MAXUP) { toast(f.name + " is larger than 256 MiB.", true); return; }
+    if (f.size > MAXUP) { toast(f.name + " is larger than 64 MiB.", true); return; }
     var p = { name: f.name || "pasted", size: f.size, mime: f.type || "application/octet-stream", id: null, pct: 0, err: "", file: f, url: "" };
     if (isImg(p.mime)) p.url = URL.createObjectURL(f);
     pending.push(p); drawPending();
@@ -764,13 +808,20 @@
         p.err = m; drawPending(); toast("Upload failed: " + m, true); return;
       }
       var r = JSON.parse(x.responseText); p.id = r.id; p.name = r.name; p.mime = r.mime; p.pct = 100;
-      blobs[r.id] = URL.createObjectURL(f);
+      blobPut(r.id, URL.createObjectURL(f));
       drawPending();
     };
     x.onerror = function () { p.err = "network error"; drawPending(); };
     x.send(f);
   }
-  function dropPending(p) { if (p.xhr && !p.id && !p.err) p.xhr.abort(); pending = pending.filter(function (q) { return q !== p; }); drawPending(); }
+  function dropPending(p) { if (p.xhr && !p.id && !p.err) p.xhr.abort(); unpreview([p]); pending = pending.filter(function (q) { return q !== p; }); drawPending(); }
+  // chips that leave the composer let their previews go
+  function unpreview(ps) { ps.forEach(function (p) { if (p.url) { URL.revokeObjectURL(p.url); p.url = ""; } }); }
+  // … and come back with them (a message that did not go)
+  function repending(ps) {
+    ps.forEach(function (p) { if (!p.url && p.file && isImg(p.mime)) p.url = URL.createObjectURL(p.file); });
+    pending = ps.concat(pending.filter(function (q) { return ps.indexOf(q) < 0; })); drawPending();
+  }
   function drawPending() {
     var box = g("pending"); box.innerHTML = "";
     pending.forEach(function (p) {
@@ -885,7 +936,9 @@
     if (!text && !ready.length) return;
     if (!current) { toast("Pick a model first.", true); return; }
     var atts = ready.map(function (p) { return { id: p.id, name: p.name, mime: p.mime, size: p.size }; });
-    pending = []; drawPending();
+    // (the draft comes back if the server never took the turn)
+    var sentFiles = pending.slice(), started = false;
+    unpreview(sentFiles); pending = []; drawPending();
     g("inp").value = ""; grow();
     var ucol = userMsg(text, atts);
     var col = addMsg("assistant");
@@ -906,6 +959,7 @@
           var f = JSON.parse(line);
           if (f.error) throw new Error(f.error);
           if (f.t === "start") {
+            started = true;
             if (f.user_message_id > 0) ucol.parentNode.dataset.id = f.user_message_id;
             if (f.conversation_id >= 0 && cur !== f.conversation_id) { cur = f.conversation_id; loadConvs(); }
             status("busy", "prompt read (" + f.prompt_tokens + " new tokens), generating…");
@@ -929,8 +983,13 @@
       if (!answer && !reasoning) body.innerHTML = "<span class='errtxt'>(no reply)</span>";
     } catch (err) {
       body.classList.remove("cursor");
-      if (err.name === "AbortError") col.appendChild(el("div", "stats", "stopped — a stopped reply is not kept"));
-      else { var e = el("div", "errtxt", "error: " + err.message); col.appendChild(e); toast(err.message, true); }
+      if (!started) {
+        // not stored: the message and its files are the draft again
+        if (!val("inp")) { g("inp").value = text; grow(); }
+        repending(sentFiles);
+      }
+      if (err.name === "AbortError") col.appendChild(el("div", "stats", started ? "stopped — a stopped reply is not kept" : "stopped — the message was not sent"));
+      else { var e = el("div", "errtxt", "error: " + err.message + (started ? "" : " — the message was not sent; it is back in the box")); col.appendChild(e); toast(err.message, true); }
     }
     ctl = null; setBusy(false); refreshStatus(); loadConvs(); updateCtx(); g("inp").focus();
   }
@@ -955,6 +1014,7 @@
 
   // ── API sessions (read-only) ──
   async function pollApis() {
+    if (authPaused) { setTimeout(pollApis, 4000); return; }
     try { apiList = await api("GET", "/web/api-sessions"); drawApis(); } catch (ignored) {}
     setTimeout(pollApis, apiList.some(function (s) { return s.state === "live"; }) ? 1500 : 4000);
   }
@@ -1066,6 +1126,7 @@
   // ── remote sessions (ncode's /remote): followed and written to ──
   async function loadRems() { try { remList = await api("GET", "/web/remote"); drawRems(); } catch (ignored) {} }
   async function pollRems() {
+    if (authPaused) { setTimeout(pollRems, 4000); return; }
     await loadRems();
     setTimeout(pollRems, remList.some(function (s) { return s.busy; }) ? 1500 : 4000);
   }
@@ -1091,21 +1152,28 @@
     g("composer").classList.add("rem"); g("inp").placeholder = "Write to ncode…" + (coarse() ? "" : "  (Enter sends; it takes the message when it is free)");
     drawConvs(); drawRems(); setCtx(null); pollRem(); g("inp").focus();
   }
+  var remSending = false;
   async function remSay() {
+    if (remSending) return;
     var text = val("inp"), my = remCur;
     if (pending.some(function (p) { return !p.id && !p.err; })) { toast("Wait for the uploads to finish.", true); return; }
     var ready = pending.filter(function (p) { return p.id && !p.err; });
     if (!text && !ready.length) return;
+    remSending = true; g("send").disabled = true;
     try {
       await api("POST", "/web/remote/" + my + "/say", { text: text, attachments: ready.map(function (p) { return p.id; }) });
-      g("inp").value = ""; grow(); pending = []; drawPending(); pollRem();
+      // what was sent leaves the composer; what came after stays
+      unpreview(ready); pending = pending.filter(function (p) { return ready.indexOf(p) < 0; }); drawPending();
+      if (remCur === my && g("inp").value.trim() === text) { g("inp").value = ""; grow(); }
+      pollRem();
     } catch (e) { toast("Could not send: " + e.message, true); }
+    remSending = false; g("send").disabled = false;
   }
   function remTokens(t) {
     if (!t || !(t.context > 0)) { setCtx(null); return; }
     var tot = (t.prompt || 0) + (t.completion || 0);
-    setCtx({ tokens: t.context, n_ctx: t.n_ctx || 0, exact: true, total: tot,
-      title: "ncode's conversation as the model last read it" + (t.n_ctx ? ", of its " + fmt(t.n_ctx) + "-token context" : "") +
+    setCtx({ tokens: t.context, n_ctx: t.n_ctx || 0, exact: !t.estimate, total: tot,
+      title: (t.estimate ? "ncode's conversation, estimated (no reply has counted it yet)" : "ncode's conversation as the model last read it") + (t.n_ctx ? ", of its " + fmt(t.n_ctx) + "-token context" : "") +
         ". Σ: every request's tokens together — prompts " + fmt(t.prompt || 0) + ", replies " + fmt(t.completion || 0) +
         (t.compressed ? ". Compressed " + t.compressed + " time" + (t.compressed === 1 ? "" : "s") : "") });
   }
@@ -1134,14 +1202,17 @@
   async function pollRem() {
     clearTimeout(remTimer);
     if (remCur === null) return;
-    var my = remCur, d;
+    if (authPaused) { remTimer = setTimeout(pollRem, 4000); return; }
+    // (only the newest poll's answer is shown: an older one finishing
+    // late would bring back a question already answered)
+    var my = remCur, seq = ++remSeq, d;
     try { d = await api("GET", "/web/remote/" + my + "?v=" + remVer); }
     catch (e) {
-      if (my !== remCur) return;
+      if (my !== remCur || seq !== remSeq) return;
       if (e.message.indexOf("no such") >= 0) { g("chat").innerHTML = "<div id='empty'>This session is gone: the server keeps them in memory, until it restarts.</div>"; return; }
       remTimer = setTimeout(pollRem, 3000); return;
     }
-    if (my !== remCur) return;
+    if (my !== remCur || seq !== remSeq) return;
     remTokens(d.tokens);
     var c = g("chat"), stick = remVer < 0 || c.scrollHeight - c.scrollTop - c.clientHeight < 120;
     var old = g("remtail"); if (old) old.remove();

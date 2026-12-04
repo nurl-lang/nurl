@@ -21,14 +21,21 @@
 //  Agent side:
 //    ( rem_open s client s cwd s model )           → String  {id, secret, code}
 //    ( rem_push i id s secret Json body )          → i       1 adopted, 0 not yet, -1 no such, -2 not yours
-//    ( rem_poll i id s secret i wait_ms )          → String  {adopted, inbox:[…]}; "" no such, "!" not yours
+//    ( rem_poll i id s secret i ack i wait_ms )    → String  {adopted, inbox:[…]}; "" no such or
+//                                                            closed, "!" not yours, "#" too many polls
 //    ( rem_close i id s secret )                   → b
 //  Browser side:
 //    ( rem_pair s code s guid )                    → i       the session adopted (-1: no such code)
 //    ( rem_list_json s guid )                      → String
 //    ( rem_get_json i id s guid i ver )            → String  "" when not this browser's
-//    ( rem_say i id s guid s text )                → b
-//    ( rem_answer i id s guid i ask b yes )        → b
+//    ( rem_say i id s guid s text Json files s context )  → i  REM_SENT, REM_NONE, REM_FULL
+//    ( rem_answer i id s guid i ask b yes )        → i       … or REM_STALE
+//
+//  The inbox is kept until the agent acknowledges it: every entry has a
+//  `seq`, and a poll that passes `ack` (the last seq the agent took)
+//  drops what it took and gets the rest again — a reply lost on the way
+//  (a proxy that gave up on the long poll) loses no message. A poll
+//  without `ack` takes the inbox as it hands it out.
 // ============================================================
 
 $ `stdlib/core/string.nu`
@@ -41,6 +48,15 @@ $ `stdlib/ext/uuid.nu`
 : i REM_KEEP 40
 : i REM_EVENTS 2000  // events kept per session (the oldest go)
 : i REM_SEEN_MS 45000  // an agent not heard from for this long is away
+: i REM_INBOX 64  // messages waiting for an agent that stopped polling
+: i REM_INBOX_BYTES 8388608  // … and their bytes (files' text included)
+: i REM_POLLERS 8  // polls waiting at once: the rest of the workers serve the browsers
+
+// What a browser's message or answer came to.
+: i REM_SENT 1
+: i REM_NONE 0  // no such open session of this browser's
+: i REM_FULL -1  // the agent has not taken its inbox: try again later
+: i REM_STALE -2  // an answer to a question the agent no longer asks
 
 : RemSess {
     i id
@@ -66,6 +82,8 @@ $ `stdlib/ext/uuid.nu`
     b told  // the agent has heard of its current owner
     i ever  // bumped when events come (ver: by every change)
     String tokens  // the agent's token counts, a JSON object's text ("": none)
+    i seq  // the last inbox entry's
+    i answered  // the question the browser last answered
 }
 
 : RemList {
@@ -120,7 +138,7 @@ $ `stdlib/ext/uuid.nu`
     : i id . st next
     ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new )
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0
     } ) )
     ( locked_restore [RemList] g_rem st )
     : Json o ( json_obj_new )
@@ -159,6 +177,8 @@ $ `stdlib/ext/uuid.nu`
     : String t ( string_trim ( string_from text ) )
     : ~ i e 0
     ~ & < e ( string_len t ) & < e 80 != ( string_get t e ) 10 { = e + e 1 }
+    // (not inside a character: back to its first byte)
+    ~ & & > e 0 < e ( string_len t ) == 128 & ( string_get t e ) 192 { = e - e 1 }
     : String out ( string_substr t 0 e )
     ? < e ( string_len t ) { ( string_push_str out `…` ) } {}
     ^ out
@@ -172,6 +192,11 @@ $ `stdlib/ext/uuid.nu`
             ? == 0 ( nurl_str_eq ( string_data . x secret ) secret ) {
                 ( locked_restore [RemSess] h x )
                 ^ -2
+            } {}
+            // (a push that comes after the close changes nothing)
+            ? . x closed {
+                ( locked_restore [RemSess] h x )
+                ^ -1
             } {}
             : i now ( now_ms )
             = . x seen now
@@ -208,6 +233,11 @@ $ `stdlib/ext/uuid.nu`
                     ? ( json_is_obj a ) {
                         ?? ( json_obj_get a `id` ) { T v → { = . x ask_id ( json_as_int v ) } F → {} }
                         = . x ask_text ( __rem_str a `text` )
+                        // (answered already: the agent has not polled the answer yet)
+                        ? == . x ask_id . x answered {
+                            = . x ask_id 0
+                            = . x ask_text ( string_new )
+                        } {}
                     } {}
                 }
                 F → {}
@@ -223,11 +253,31 @@ $ `stdlib/ext/uuid.nu`
     }
 }
 
-// What the browser said since the last poll, waiting up to `wait_ms` for
-// something to come. "" when there is no such session, "!" when it is not
-// the caller's.
-@ rem_poll i id s secret i wait_ms → String {
+@ __rem_polls0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+: ( Locked i ) g_rem_polls ( __rem_polls0 )  // polls waiting now
+
+// What the browser said that the agent has not acknowledged (`ack`: the
+// last seq it took; -1: it takes what it is handed), waiting up to
+// `wait_ms` for something to come. "" when there is no such open session,
+// "!" when it is not the caller's, "#" when REM_POLLERS polls wait already.
+@ rem_poll i id s secret i ack i wait_ms → String {
+    : ~ b room F
+    ( locked_update [i] g_rem_polls \ inout i n → v {
+        ? < n REM_POLLERS {
+            = n + n 1
+            = room T
+        } {}
+    } )
+    ? room {} { ^ ( string_from `#` ) }
+    : String out ( __rem_poll id secret ack wait_ms )
+    ( locked_update [i] g_rem_polls \ inout i n → v { = n - n 1 } )
+    ^ out
+}
+
+@ __rem_poll i id s secret i ack i wait_ms → String {
     : i until + ( now_ms ) wait_ms
+    : ~ b first T
     ~ T {
         ?? ( __rem_find id ) {
             T h → {
@@ -236,7 +286,26 @@ $ `stdlib/ext/uuid.nu`
                     ( locked_restore [RemSess] h x )
                     ^ ( string_from `!` )
                 } {}
+                ? . x closed {
+                    ( locked_restore [RemSess] h x )
+                    ^ ( string_new )
+                } {}
                 = . x seen ( now_ms )
+                // what the agent took is gone
+                ? & first >= ack 0 {
+                    : ~ ( Vec String ) keep ( vec_new [String] )
+                    : ~ i k 0
+                    ~ < k ( vec_len [String] . x inbox ) {
+                        : String e ( vec_at [String] . x inbox k )
+                        ? > ( __rem_seq e ) ack { ( vec_push [String] keep ( string_clone e ) ) } {}
+                        = k + k 1
+                    }
+                    ? != ( vec_len [String] keep ) ( vec_len [String] . x inbox ) {
+                        = . x inbox keep
+                        = . x ver + . x ver 1
+                    } {}
+                } {}
+                = first F
                 : i n ( vec_len [String] . x inbox )
                 : b news & > ( string_len . x owner ) 0 ! . x told
                 ? | | > n 0 news >= ( now_ms ) until {
@@ -250,7 +319,10 @@ $ `stdlib/ext/uuid.nu`
                         }
                         = k + k 1
                     }
-                    = . x inbox ( vec_new [String] )
+                    ? < ack 0 {
+                        = . x inbox ( vec_new [String] )
+                        = . x ver + . x ver 1
+                    } {}
                     : Json o ( json_obj_new )
                     : b _1 ( json_obj_set o `adopted` ( json_bool > ( string_len . x owner ) 0 ) )
                     : b _2 ( json_obj_set o `inbox` arr )
@@ -264,6 +336,15 @@ $ `stdlib/ext/uuid.nu`
         ( sleep_ms 100 )
     }
     ^ ( string_new )
+}
+
+// An inbox entry's seq (0: none).
+@ __rem_seq String e → i {
+    ?? ( json_parse ( string_data e ) ) {
+        T j → { ?? ( json_obj_get j `seq` ) { T v → { ^ ( json_as_int v ) } F → {} } }
+        F _ → {}
+    }
+    ^ 0
 }
 
 @ rem_close i id s secret → b {
@@ -408,27 +489,54 @@ $ `stdlib/ext/uuid.nu`
     ^ ( json_stringify o )
 }
 
-// Queue `msg` for session `id`'s agent, if `guid` owns it and it is open.
-@ __rem_send i id s guid String msg → b {
+// Queue `msg` (a JSON object, given its `seq` here) for session `id`'s
+// agent, if `guid` owns it, it is open and its inbox has room. `ask` > 0:
+// `msg` answers that question — only while the agent asks it, and once.
+@ __rem_send i id s guid Json msg i ask → i {
     ?? ( __rem_find id ) {
         T h → {
             : ~ RemSess x ( locked_take [RemSess] h )
-            : b ok & ! . x closed != 0 ( nurl_str_eq ( string_data . x owner ) guid )
-            ? ok {
-                ( vec_push [String] . x inbox ( string_clone msg ) )
-                = . x ver + . x ver 1
+            ? | . x closed == 0 ( nurl_str_eq ( string_data . x owner ) guid ) {
+                ( locked_restore [RemSess] h x )
+                ^ REM_NONE
             } {}
+            ? & > ask 0 != ask . x ask_id {
+                ( locked_restore [RemSess] h x )
+                ^ REM_STALE
+            } {}
+            : ~ i bytes 0
+            : ~ i k 0
+            ~ < k ( vec_len [String] . x inbox ) {
+                = bytes + bytes ( string_len ( vec_at [String] . x inbox k ) )
+                = k + k 1
+            }
+            = . x seq + . x seq 1
+            : b _q ( json_obj_set msg `seq` ( json_int . x seq ) )
+            : String txt ( json_stringify msg )
+            ? | >= ( vec_len [String] . x inbox ) REM_INBOX > + bytes ( string_len txt ) REM_INBOX_BYTES {
+                = . x seq - . x seq 1
+                ( locked_restore [RemSess] h x )
+                ^ REM_FULL
+            } {}
+            ( vec_push [String] . x inbox txt )
+            // (answered: the browser shows no question until the agent asks again)
+            ? > ask 0 {
+                = . x answered ask
+                = . x ask_id 0
+                = . x ask_text ( string_new )
+            } {}
+            = . x ver + . x ver 1
             ( locked_restore [RemSess] h x )
-            ^ ok
+            ^ REM_SENT
         }
-        F → { ^ F }
+        F → { ^ REM_NONE }
     }
 }
 
 // `text` for the agent, with the files sent along: `files` their heads
 // ({id, name, mime, size}) for the transcript, `context` what the model
 // gets of them (as a web chat's turn has them).
-@ rem_say i id s guid s text Json files s context → b {
+@ rem_say i id s guid s text Json files s context → i {
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `t` ( json_str_lit `say` ) )
     : b _2 ( json_obj_set o `text` ( json_str_lit text ) )
@@ -436,13 +544,15 @@ $ `stdlib/ext/uuid.nu`
         : b _3 ( json_obj_set o `files` ( json_clone files ) )
         : b _4 ( json_obj_set o `context` ( json_str_lit context ) )
     } {}
-    ^ ( __rem_send id guid ( json_stringify o ) )
+    ^ ( __rem_send id guid o 0 )
 }
 
-@ rem_answer i id s guid i ask b yes → b {
+// The answer to question `ask`, which must be the one the agent waits on.
+@ rem_answer i id s guid i ask b yes → i {
+    ? > ask 0 {} { ^ REM_STALE }
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `t` ( json_str_lit `answer` ) )
     : b _2 ( json_obj_set o `id` ( json_int ask ) )
     : b _3 ( json_obj_set o `yes` ( json_bool yes ) )
-    ^ ( __rem_send id guid ( json_stringify o ) )
+    ^ ( __rem_send id guid o ask )
 }
