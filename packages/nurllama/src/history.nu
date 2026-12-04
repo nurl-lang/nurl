@@ -35,7 +35,7 @@
 //   ( hist_conv_files conv )                  → ( Vec String )  the files its attachments keep
 //   ( hist_file_refs file )                   → i       the attachments that keep `file`
 //   ( hist_open_p )                           → b       the database is open
-//   ( hist_rem_open id head next drop )       → b       a remote session's first row (drop: one evicted, -1 none)
+//   ( hist_rem_open id head next drops )      → b       a remote session's first row (drops: the ones evicted)
 //   ( hist_rem_head id head )                 → b       its state, replaced
 //   ( hist_rem_events id evs n0 from head full ) → b    events n0.. added (full: all of them), those before `from` gone, the state
 //   ( hist_rem_load )                         → ( Vec HistRem )  every one kept, by id, with its events
@@ -1010,12 +1010,14 @@ $ `deps/nurldb/src/nurldb.nu`
     ^ F
 }
 
-@ hist_rem_open i id s head i next i drop → b {
+@ hist_rem_open i id s head i next ( Vec i ) drops → b {
     : ~ ( Vec String ) qs ( vec_new [String] )
-    ? >= drop 0 {
-        ( vec_push [String] qs ( __hist_rem_del_q `remote_events` `session_id` drop ) )
-        ( vec_push [String] qs ( __hist_rem_del_q `remote_sessions` `id` drop ) )
-    } {}
+    : ~ i k 0
+    ~ < k ( vec_len [i] drops ) {
+        ( vec_push [String] qs ( __hist_rem_del_q `remote_events` `session_id` ( vec_at [i] drops k ) ) )
+        ( vec_push [String] qs ( __hist_rem_del_q `remote_sessions` `id` ( vec_at [i] drops k ) ) )
+        = k + k 1
+    }
     ( vec_push [String] qs ( __hist_rem_del_q `remote_sessions` `id` id ) )
     ( vec_push [String] qs ( __hist_rem_head_q id head ) )
     ( vec_push [String] qs ( string_from `DELETE FROM remote_meta WHERE id = 1` ) )

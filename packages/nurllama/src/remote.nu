@@ -108,10 +108,11 @@ $ `weblog.nu`
 : RemList {
     ( Vec ( Locked RemSess ) ) list
     i next
+    ( Vec i ) gone  // evicted, their rows not yet deleted (a write failed): the next open deletes them
 }
 
 @ __rem0 → ( Locked RemList ) {
-    ^ ( locked_new [RemList] @ RemList { ( vec_new [( Locked RemSess )] ) 0 } )
+    ^ ( locked_new [RemList] @ RemList { ( vec_new [( Locked RemSess )] ) 0 ( vec_new [i] ) } )
 }
 
 : ( Locked RemList ) g_rem ( __rem0 )
@@ -174,7 +175,10 @@ $ `weblog.nu`
     }
     // (written before it is answered: the id is never given out again)
     ? ( hist_open_p ) {
-        ? ( hist_rem_open id ( string_data ( __rem_state nx ) ) . st next drop_id ) {} { ( __rem_wfail id ) }
+        ? >= drop_id 0 { ( vec_push [i] . st gone drop_id ) } {}
+        ? ( hist_rem_open id ( string_data ( __rem_state nx ) ) . st next . st gone ) {
+            ( vec_clear [i] . st gone )
+        } { ( __rem_wfail id ) }
     } {}
     ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] nx ) )
     ( locked_restore [RemList] g_rem st )
@@ -741,6 +745,39 @@ $ `weblog.nu`
         ^ 0
     }
     : i gfloor * gen 4294967296
+    // (more than REM_KEEP kept — an eviction whose delete did not land:
+    // the ones rem_open would let go, closed first, then the least
+    // recently changed)
+    : ~ ( Vec b ) dropv ( vec_new [b] )
+    : ~ ( Vec b ) dclosed ( vec_new [b] )
+    : ~ ( Vec i ) dupd ( vec_new [i] )
+    : ~ i q 0
+    ~ < q nr {
+        ( vec_push [b] dropv F )
+        : HistRem rq ( vec_at [HistRem] rs q )
+        ?? ( json_parse ( string_data . rq head ) ) {
+            T oq → { ( vec_push [b] dclosed ( __rem_jbool oq `closed` ) ) ( vec_push [i] dupd ( __rem_jint oq `updated` ) ) }
+            F _ → { ( vec_push [b] dclosed T ) ( vec_push [i] dupd 0 ) }
+        }
+        = q + q 1
+    }
+    : ~ i t 0
+    ~ < t skip {
+        : ~ i pick -1
+        = q 0
+        ~ < q nr {
+            ? ( vec_at [b] dropv q ) {} {
+                ? < pick 0 { = pick q } {
+                    : b cq ( vec_at [b] dclosed q )
+                    : b cp ( vec_at [b] dclosed pick )
+                    ? | & cq ! cp & == cq cp < ( vec_at [i] dupd q ) ( vec_at [i] dupd pick ) { = pick q } {}
+                }
+            }
+            = q + q 1
+        }
+        ? >= pick 0 { ( vec_put [b] dropv pick T ) } {}
+        = t + t 1
+    }
     : ~ RemList st ( locked_take [RemList] g_rem )
     : ~ i maxid ( hist_rem_next )
     : ~ i loaded 0
@@ -748,7 +785,7 @@ $ `weblog.nu`
     ~ < k nr {
         : HistRem r ( vec_at [HistRem] rs k )
         ? > . r id maxid { = maxid . r id } {}
-        ? < k skip {
+        ? ( vec_at [b] dropv k ) {
             : b _d ( hist_rem_drop . r id )
         } ? ! . r ok {
             // (its events could not be read: not restored as an empty
