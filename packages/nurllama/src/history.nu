@@ -37,7 +37,7 @@
 //   ( hist_open_p )                           → b       the database is open
 //   ( hist_rem_open id head next drop )       → b       a remote session's first row (drop: one evicted, -1 none)
 //   ( hist_rem_head id head )                 → b       its state, replaced
-//   ( hist_rem_events id evs n0 from head )   → b       events n0.. added, those before `from` gone, the state
+//   ( hist_rem_events id evs n0 from head full ) → b    events n0.. added (full: all of them), those before `from` gone, the state
 //   ( hist_rem_load )                         → ( Vec HistRem )  every one kept, by id, with its events
 //   ( hist_rem_next )                         → i       the last session id ever given out
 //   ( hist_rem_drop id )                      → b       a session and its events gone
@@ -1032,9 +1032,12 @@ $ `deps/nurldb/src/nurldb.nu`
 }
 
 // Events `evs` (JSON texts) as numbers n0, n0 + 1, …; the session's events
-// numbered below `from` (trimmed) gone; its state `head`.
-@ hist_rem_events i id ( Vec String ) evs i n0 i from s head → b {
+// numbered below `from` (trimmed) gone; its state `head`. `full`: `evs`
+// are all its events — the rows it had go first (after a write that
+// failed, so no gap stays among the numbers).
+@ hist_rem_events i id ( Vec String ) evs i n0 i from s head b full → b {
     : ~ ( Vec String ) qs ( vec_new [String] )
+    ? full { ( vec_push [String] qs ( __hist_rem_del_q `remote_events` `session_id` id ) ) } {}
     : ~ i k 0
     ~ < k ( vec_len [String] evs ) {
         : String q ( string_from `INSERT INTO remote_events VALUES (` )
@@ -1065,6 +1068,7 @@ $ `deps/nurldb/src/nurldb.nu`
     i id
     String head
     i n0  // the first event's number (0: none kept)
+    i nlast  // the last one's
     ( Vec String ) events
 }
 
@@ -1082,18 +1086,20 @@ $ `deps/nurldb/src/nurldb.nu`
                         ( string_push_int q id ) ( string_push_str q ` ORDER BY n` )
                         : ~ ( Vec String ) evs ( vec_new [String] )
                         : ~ i n0 0
+                        : ~ i nlast 0
                         ?? ( __hist_exec s q ) {
                             T er → {
                                 : ~ i j 0
                                 ~ < j ( vec_len [( Vec Value )] er ) {
                                     ? == j 0 { = n0 ( __hist_int er 0 0 ) } {}
+                                    = nlast ( __hist_int er j 0 )
                                     ( vec_push [String] evs ( __hist_text er j 1 ) )
                                     = j + j 1
                                 }
                             }
                             F _ → {}
                         }
-                        ( vec_push [HistRem] out @ HistRem { id ( __hist_text rows k 1 ) n0 evs } )
+                        ( vec_push [HistRem] out @ HistRem { id ( __hist_text rows k 1 ) n0 nlast evs } )
                         = k + k 1
                     }
                 }

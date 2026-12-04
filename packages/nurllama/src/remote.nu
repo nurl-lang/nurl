@@ -101,6 +101,7 @@ $ `weblog.nu`
     i answered  // the question the browser last answered
     i ebytes  // the events' bytes
     i efirst  // events[0]'s number in the session (the ones before it trimmed)
+    b resync  // a write of its events failed: the next one writes them all
 }
 
 : RemList {
@@ -165,7 +166,7 @@ $ `weblog.nu`
     : i id . st next
     : RemSess nx @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F
     }
     // (written before it is answered: the id is never given out again)
     ? ( hist_open_p ) {
@@ -304,7 +305,13 @@ $ `weblog.nu`
                 : b kept | | | | > ( vec_len [String] added ) 0 != o_ask_id . x ask_id ! ( string_eq o_ask . x ask_text ) ! ( string_eq o_title . x title )
                 | ! ( string_eq o_tokens . x tokens ) ! ( string_eq o_model . x model )
                 ? kept {
-                    ? ( hist_rem_events id added n0 . x efirst ( string_data ( __rem_state x ) ) ) {} { ( __rem_wfail id ) }
+                    // (after a failed write, all of them: the rows stay
+                    // numbered without a gap)
+                    : b full . x resync
+                    : b wrote ? full ( hist_rem_events id . x events . x efirst . x efirst ( string_data ( __rem_state x ) ) T )
+                    ( hist_rem_events id added n0 . x efirst ( string_data ( __rem_state x ) ) F )
+                    = . x resync ! wrote
+                    ? wrote {} { ( __rem_wfail id ) }
                 } {}
             } {}
             : i adopted ? > ( string_len . x owner ) 0 1 0
@@ -749,12 +756,15 @@ $ `weblog.nu`
                         = j + j 1
                     }
                     : i ef ? > ( vec_len [String] evs ) 0 . r n0 ( __rem_jint o `efirst` )
+                    // (rows whose numbers have a gap — a write lost before a
+                    // crash: renumbered by writing them all at the next change)
+                    : b gap & > ( vec_len [String] evs ) 0 != + . r n0 ( vec_len [String] evs ) + . r nlast 1
                     // (seen now: not "away" at once; versions past any a
                     // browser holds; told again of its owner)
                     ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] @ RemSess {
                         . r id ( __rem_str o `secret` ) ( __rem_str o `code` ) ( __rem_str o `owner` ) ( __rem_str o `client` ) ( __rem_str o `cwd` ) ( __rem_str o `model` ) ( __rem_str o `title` )
                         ( __rem_jint o `created` ) ( __rem_jint o `updated` ) now evs ( string_new ) ( string_new ) F ( __rem_jint o `ask_id` ) ( __rem_str o `ask_text` ) inbox
-                        ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) ( __rem_jint o `seq` ) ( __rem_jint o `answered` ) eb ef
+                        ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) ( __rem_jint o `seq` ) ( __rem_jint o `answered` ) eb ef gap
                     } ) )
                     = loaded + loaded 1
                 }
