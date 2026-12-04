@@ -1003,7 +1003,7 @@ if (lb) { ST(out, ob + 248 + 2 * t4, o31_2 * ib); ST(out, ob + 248 + 2 * t4 + 1,
 // keeps lk_fattn)
 @ lk_fattn_tc_ok b warp i kvt i nh i nkv i hd i batch → b {
     ? ! warp { ^ F } {}
-    ?? ( env_get `NURLLAMA_FA_TC` ) { T v → { ? ( string_eq_raw v `0` ) { ^ F } {} } F → {} }
+    ?? ( env_get `NURLLAMA_FA_TC` ) { T v → { ? != 0 ( nurl_str_eq ( string_data v ) `0` ) { ^ F } {} } F → {} }
     ? | != hd 256 & != kvt 4 != kvt 16 { ^ F } {}
     ? | < batch 16 != % nh nkv 0 { ^ F } {}
     : i g / nh nkv

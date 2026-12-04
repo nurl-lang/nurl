@@ -69,14 +69,6 @@ $ `kernels.nu`
 // lk_g8_pos(e): in each 32-byte group bytes 4w .. 4w + 3 and 16 + 4w ..
 // lie together at 8w, as an IMMA's B fragment takes them — XD[e / 32] the
 // group's scale, XS[e / 32] = scale · Σ its bytes.
-// Where lk_gemm8's x holds element e (an expression over the C text e).
-@ lk_g8_pos s e → String {
-    : ~ String o ( string_from `((((` )
-    ( string_push_str o e ) ( string_push_str o `) >> 5) << 5) | ((` ) ( string_push_str o e ) ( string_push_str o `) & 3) | ((((` )
-    ( string_push_str o e ) ( string_push_str o `) >> 2) & 3) << 3) | ((((` ) ( string_push_str o e ) ( string_push_str o `) >> 4) & 1) << 2))` )
-    ^ o
-}
-
 @ lk_quant_g8 GpuKit kit GkBuf x i xoff i n GkBuf xq GkBuf xd GkBuf xs inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd ) ( gk_call_dev c `XS` xs )

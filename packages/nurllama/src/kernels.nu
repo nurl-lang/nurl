@@ -2128,6 +2128,14 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
     ^ & & & >= batch g_lk_x8_min <= batch g_lk_x8_max == % cols 256 0 <= * batch cols * 4 ( gk_buf_len xq )
 }
 
+// Where lk_gemm8's x holds element e (an expression over the C text e).
+@ lk_g8_pos s e → String {
+    : ~ String o ( string_from `((((` )
+    ( string_push_str o e ) ( string_push_str o `) >> 5) << 5) | ((` ) ( string_push_str o e ) ( string_push_str o `) & 3) | ((((` )
+    ( string_push_str o e ) ( string_push_str o `) >> 2) & 3) << 3) | ((((` ) ( string_push_str o e ) ( string_push_str o `) >> 4) & 1) << 2))` )
+    ^ o
+}
+
 // The int8 quantisation of value `v` at element `e` (of a position-major
 // [batch][cols] x), as lk_quant_x8 does it: the 32 lanes of a warp hold one
 // group (e consecutive across the warp, the group 32-aligned) — so it is
