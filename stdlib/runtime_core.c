@@ -10043,18 +10043,6 @@ int mkstemp(char *tmpl) {
  * are in scope, a mismatched definition is a compile error. The IR calls
  * `i64 @write`; a 32-bit C return lands zero-extended in RAX on x64, the
  * same contract every other narrow extern already rides. */
-/* POSIX's isatty answers 1 for a terminal. UCRT's _isatty answers 64
- * (which a caller testing `== 1` read as "not a terminal": ncode --wizard
- * refused every Windows console), and answers it for ANY character
- * device: NUL, a printer, a serial port. A terminal here is a console,
- * the one device GetConsoleMode accepts: 1 for it, else 0 with ENOTTY. */
-int isatty(int fd) {
-    DWORD mode;
-    HANDLE h = (HANDLE)_get_osfhandle(fd);
-    if (h != INVALID_HANDLE_VALUE && _isatty(fd) && GetConsoleMode(h, &mode)) return 1;
-    errno = ENOTTY;
-    return 0;
-}
 int write(int fd, const void *buf, unsigned int n) {
     return _write(fd, buf, n);
 }
@@ -10073,9 +10061,25 @@ int   closedir(void *d)                    { (void)d; errno = ENOSYS; return -1;
  * stdlib\runtime.mingw.o lacked them and anything importing std/net or
  * ext/http failed to link on Windows (reported in the field on
  * v0.27.0). One definition for both ABIs; the MSVC pragma tier keeps
- * only what mingw genuinely provides (isatty/_write forwards, mkstemp,
- * the dirent trio). */
+ * only what mingw genuinely provides (the _write forward, mkstemp, the
+ * dirent trio). */
 #  include <io.h>     /* _get_osfhandle — both ABIs spell it this way */
+
+/* POSIX's isatty answers 1 for a terminal. The C runtime's, UCRT's
+ * _isatty and the msvcrt isatty a MinGW link binds alike, answers 64
+ * (which a caller testing `== 1` read as "not a terminal": ncode --wizard
+ * refused every Windows console), and answers it for ANY character
+ * device: NUL, a printer, a serial port. A terminal here is a console,
+ * the one device GetConsoleMode accepts: 1 for it, else 0 with ENOTTY.
+ * Defined for both ABIs: this object comes before the CRT in the link,
+ * so the MinGW image takes this one over msvcrt's. */
+int isatty(int fd) {
+    DWORD mode;
+    HANDLE h = (HANDLE)_get_osfhandle(fd);
+    if (h != INVALID_HANDLE_VALUE && _isatty(fd) && GetConsoleMode(h, &mode)) return 1;
+    errno = ENOTTY;
+    return 0;
+}
 #  ifndef CLOCK_REALTIME
 #    define CLOCK_REALTIME  0
 #  endif
