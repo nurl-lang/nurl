@@ -15,8 +15,17 @@
 //  it; a browser is the session's owner by its nl_client cookie — the
 //  only notion of a user the web UI has.
 //
-//  Everything is in memory: the last REM_KEEP sessions, until the server
-//  restarts. An agent that finds its session gone opens a new one.
+//  The last REM_KEEP sessions are kept, and outlive a restart: every
+//  change to what a session holds — its events, inbox, question, title,
+//  owner, closing — is written through to the history database
+//  (src/history.nu: hist_rem_*) before the request is answered, and
+//  rem_restore loads them back before the server listens. The agent's
+//  push and poll, and the browser's view, carry on with the same id,
+//  secret and cookie. What streams (the live reply, its reasoning, busy)
+//  is not written: the agent pushes it afresh. The secret and the owner
+//  land on disk with the rest, in $NURLLAMA_HOME/history — never in a log.
+//  An agent that finds its session gone (closed and evicted) opens a new
+//  one.
 //
 //  Agent side:
 //    ( rem_open s client s cwd s model )           → String  {id, secret, code}
@@ -24,6 +33,8 @@
 //    ( rem_poll i id s secret i ack i wait_ms )    → String  {adopted, inbox:[…]}; "" no such or
 //                                                            closed, "!" not yours, "#" too many polls
 //    ( rem_close i id s secret )                   → b
+//    ( rem_reopen i id s secret )                  → String  {id, code, adopted}; "" no such, "!" not yours
+//  Server: ( rem_restore ) → i  the sessions loaded from the history
 //  Browser side:
 //    ( rem_pair s code s guid )                    → i       the session adopted (-1: no such code)
 //    ( rem_list_json s guid )                      → String
@@ -44,6 +55,8 @@ $ `stdlib/std/time.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/uuid.nu`
+$ `history.nu`
+$ `weblog.nu`
 
 : i REM_KEEP 40
 : i REM_EVENTS 2000  // events kept per session (the oldest go)
@@ -87,15 +100,20 @@ $ `stdlib/ext/uuid.nu`
     i seq  // the last inbox entry's
     i answered  // the question the browser last answered
     i ebytes  // the events' bytes
+    i efirst  // events[0]'s number in the session (the ones before it trimmed)
+    b resync  // a write of its events failed: the next one writes them all
+    b evicted  // let go by rem_open: never written again (its rows are gone)
 }
 
 : RemList {
     ( Vec ( Locked RemSess ) ) list
     i next
+    ( Vec i ) gone  // evicted, their rows not yet deleted (a write failed): the next open deletes them
+    b known  // the last id given out was read from the history (or there is none): new sessions are written
 }
 
 @ __rem0 → ( Locked RemList ) {
-    ^ ( locked_new [RemList] @ RemList { ( vec_new [( Locked RemSess )] ) 0 } )
+    ^ ( locked_new [RemList] @ RemList { ( vec_new [( Locked RemSess )] ) 0 ( vec_new [i] ) F } )
 }
 
 : ( Locked RemList ) g_rem ( __rem0 )
@@ -117,6 +135,7 @@ $ `stdlib/ext/uuid.nu`
     : String secret ( __rem_token )
     : String code ( __rem_token )
     : ~ RemList st ( locked_take [RemList] g_rem )
+    : ~ i drop_id -1
     // room for one more: the least recently active closed one goes, or
     // else the least recently active one
     ? >= ( vec_len [( Locked RemSess )] . st list ) REM_KEEP {
@@ -135,14 +154,55 @@ $ `stdlib/ext/uuid.nu`
             ( locked_restore [RemSess] hy y )
             = j + j 1
         }
-        ? >= drop 0 { : ?( Locked RemSess ) _r ( vec_remove [( Locked RemSess )] . st list drop ) } {}
+        ? >= drop 0 {
+            ?? ( vec_remove [( Locked RemSess )] . st list drop ) {
+                T hd → {
+                    // (marked under its own lock: a request holding it now
+                    // and saving later writes nothing back)
+                    : ~ RemSess dx ( locked_take [RemSess] hd )
+                    // (only one whose rows exist has rows to delete: a
+                    // session never written may share an id with a
+                    // stored one, which must stay)
+                    ? . dx evicted {} { = drop_id . dx id }
+                    = . dx evicted T
+                    ( locked_restore [RemSess] hd dx )
+                }
+                F → {}
+            }
+        } {}
     } {}
+    // (the history's last id not read yet: read now; still not — a
+    // session opened now is not written, so it can replace no row)
+    ? & ( hist_open_p ) ! . st known {
+        : i nxr ( hist_rem_next )
+        ? >= nxr 0 {
+            ? > nxr . st next { = . st next nxr } {}
+            = . st known T
+        } {}
+    } {}
+    : b persist & ( hist_open_p ) . st known
     = . st next + . st next 1
     : i id . st next
-    ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] @ RemSess {
+    : ~ RemSess nx @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0
-    } ) )
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F
+    }
+    ? persist {} { = . nx evicted T }
+    // (an evicted session with rows: queued for deletion whether or not
+    // this one is written — the next open that is written deletes it)
+    ? >= drop_id 0 { ( vec_push [i] . st gone drop_id ) } {}
+    // (written before it is answered: the id is never given out again)
+    ? persist {
+        ? ( hist_rem_open id ( string_data ( __rem_state nx ) ) . st next . st gone ) {
+            ( vec_clear [i] . st gone )
+        } {
+            // (its opening not written: it is never written later either,
+            // so the rows on disk stay the ones the evictions left)
+            = . nx evicted T
+            ( __rem_wfail id )
+        }
+    } {}
+    ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] nx ) )
     ( locked_restore [RemList] g_rem st )
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `id` ( json_int id ) )
@@ -203,6 +263,15 @@ $ `stdlib/ext/uuid.nu`
             } {}
             : i now ( now_ms )
             = . x seen now
+            // (what to write through: the events this push adds, and the
+            // state when anything kept changes — not the streaming text)
+            : i n0 + . x efirst ( vec_len [String] . x events )
+            : ~ ( Vec String ) added ( vec_new [String] )
+            : String o_title ( string_clone . x title )
+            : String o_ask ( string_clone . x ask_text )
+            : i o_ask_id . x ask_id
+            : String o_tokens ( string_clone . x tokens )
+            : String o_model ( string_clone . x model )
             ?? ( json_obj_get body `events` ) {
                 T evs → {
                     : ~ i k 0
@@ -223,6 +292,7 @@ $ `stdlib/ext/uuid.nu`
                                     = et ( json_stringify nt )
                                 } {}
                                 = . x ebytes + . x ebytes ( string_len et )
+                                ( vec_push [String] added ( string_clone et ) )
                                 ( vec_push [String] . x events et )
                             }
                             F → {}
@@ -234,7 +304,7 @@ $ `stdlib/ext/uuid.nu`
                         = . x ever + . x ever 1
                     } {}
                     ~ & > ( vec_len [String] . x events ) 0 | > ( vec_len [String] . x events ) REM_EVENTS > . x ebytes REM_EVENTS_BYTES {
-                        ?? ( vec_remove [String] . x events 0 ) { T d → { = . x ebytes - . x ebytes ( string_len d ) } F → {} }
+                        ?? ( vec_remove [String] . x events 0 ) { T d → { = . x ebytes - . x ebytes ( string_len d ) = . x efirst + . x efirst 1 } F → {} }
                     }
                 }
                 F → {}
@@ -261,6 +331,19 @@ $ `stdlib/ext/uuid.nu`
             ?? ( json_obj_get body `model` ) { T v → { ? ( json_is_str v ) { = . x model ( string_from ( json_str_data v ) ) } {} } F → {} }
             ?? ( json_obj_get body `tokens` ) { T v → { ? ( json_is_obj v ) { = . x tokens ( json_stringify v ) } {} } F → {} }
             = . x ver + . x ver 1
+            ? & ( hist_open_p ) ! . x evicted {
+                : b kept | | | | > ( vec_len [String] added ) 0 != o_ask_id . x ask_id ! ( string_eq o_ask . x ask_text ) ! ( string_eq o_title . x title )
+                | ! ( string_eq o_tokens . x tokens ) ! ( string_eq o_model . x model )
+                ? kept {
+                    // (after a failed write, all of them: the rows stay
+                    // numbered without a gap)
+                    : b full . x resync
+                    : b wrote ? full ( hist_rem_events id . x events . x efirst . x efirst ( string_data ( __rem_state x ) ) T )
+                    ( hist_rem_events id added n0 . x efirst ( string_data ( __rem_state x ) ) F )
+                    = . x resync ! wrote
+                    ? wrote {} { ( __rem_wfail id ) }
+                } {}
+            } {}
             : i adopted ? > ( string_len . x owner ) 0 1 0
             ( locked_restore [RemSess] h x )
             ^ adopted
@@ -319,6 +402,7 @@ $ `stdlib/ext/uuid.nu`
                     ? != ( vec_len [String] keep ) ( vec_len [String] . x inbox ) {
                         = . x inbox keep
                         = . x ver + . x ver 1
+                        ( __rem_save x )
                     } {}
                 } {}
                 = first F
@@ -335,9 +419,10 @@ $ `stdlib/ext/uuid.nu`
                         }
                         = k + k 1
                     }
-                    ? < ack 0 {
+                    ? & < ack 0 > n 0 {
                         = . x inbox ( vec_new [String] )
                         = . x ver + . x ver 1
+                        ( __rem_save x )
                     } {}
                     : Json o ( json_obj_new )
                     : b _1 ( json_obj_set o `adopted` ( json_bool > ( string_len . x owner ) 0 ) )
@@ -375,11 +460,41 @@ $ `stdlib/ext/uuid.nu`
                 = . x think ( string_new )
                 = . x ask_id 0
                 = . x ver + . x ver 1
+                ( __rem_save x )
             } {}
             ( locked_restore [RemSess] h x )
             ^ ok
         }
         F → { ^ F }
+    }
+}
+
+// The agent takes up its session again — a resumed ncode (--continue):
+// a closed one opens again, with its owner, events, inbox and question
+// as they were; an open one stays as it is. "" when there is no such
+// session (unknown, or evicted), "!" when the secret is not its.
+@ rem_reopen i id s secret → String {
+    ?? ( __rem_find id ) {
+        T h → {
+            : ~ RemSess x ( locked_take [RemSess] h )
+            ? == 0 ( nurl_str_eq ( string_data . x secret ) secret ) {
+                ( locked_restore [RemSess] h x )
+                ^ ( string_from `!` )
+            } {}
+            : b was . x closed
+            = . x closed F
+            = . x seen ( now_ms )
+            = . x told F
+            = . x ver + . x ver 1
+            ? was { ( __rem_save x ) } {}
+            : Json o ( json_obj_new )
+            : b _1 ( json_obj_set o `id` ( json_int . x id ) )
+            : b _2 ( json_obj_set o `code` ( json_str_lit ( string_data . x code ) ) )
+            : b _3 ( json_obj_set o `adopted` ( json_bool > ( string_len . x owner ) 0 ) )
+            ( locked_restore [RemSess] h x )
+            ^ ( json_stringify o )
+        }
+        F → { ^ ( string_new ) }
     }
 }
 
@@ -398,6 +513,7 @@ $ `stdlib/ext/uuid.nu`
             = . x told F
             = . x ver + . x ver 1
             = got . x id
+            ( __rem_save x )
         } {}
         ( locked_restore [RemSess] h x )
         = k + k 1
@@ -508,7 +624,15 @@ $ `stdlib/ext/uuid.nu`
 // Queue `msg` (a JSON object, given its `seq` here) for session `id`'s
 // agent, if `guid` owns it, it is open and its inbox has room. `ask` > 0:
 // `msg` answers that question — only while the agent asks it, and once.
+@ __rem_gfloor0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+// This run's generation floor (gen · 2^32; 0 before rem_restore): a
+// session's seqs stay below the next one's, or an ack from before a later
+// restart could drop what comes after it.
+: ( Locked i ) g_rem_gfloor ( __rem_gfloor0 )
+
 @ __rem_send i id s guid Json msg i ask → i {
+    : i gf ( locked_get [i] g_rem_gfloor )
     ?? ( __rem_find id ) {
         T h → {
             : ~ RemSess x ( locked_take [RemSess] h )
@@ -526,6 +650,12 @@ $ `stdlib/ext/uuid.nu`
                 = bytes + bytes ( string_len ( vec_at [String] . x inbox k ) )
                 = k + k 1
             }
+            // (the room this generation leaves: past it, nothing more is
+            // taken until a restart starts the next one)
+            ? >= + . x seq 1 + gf 4294967296 {
+                ( locked_restore [RemSess] h x )
+                ^ REM_FULL
+            } {}
             = . x seq + . x seq 1
             : b _q ( json_obj_set msg `seq` ( json_int . x seq ) )
             : String txt ( json_stringify msg )
@@ -542,6 +672,7 @@ $ `stdlib/ext/uuid.nu`
                 = . x ask_text ( string_new )
             } {}
             = . x ver + . x ver 1
+            ( __rem_save x )
             ( locked_restore [RemSess] h x )
             ^ REM_SENT
         }
@@ -571,4 +702,197 @@ $ `stdlib/ext/uuid.nu`
     : b _2 ( json_obj_set o `id` ( json_int ask ) )
     : b _3 ( json_obj_set o `yes` ( json_bool yes ) )
     ^ ( __rem_send id guid o ask )
+}
+
+// ── persistence ─────────────────────────────────────────────────────
+
+// What of session x outlives a restart, as one JSON object's text (its
+// events go as rows of their own: hist_rem_events).
+@ __rem_state RemSess x → String {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `secret` ( json_str_lit ( string_data . x secret ) ) )
+    : b _2 ( json_obj_set o `code` ( json_str_lit ( string_data . x code ) ) )
+    : b _3 ( json_obj_set o `owner` ( json_str_lit ( string_data . x owner ) ) )
+    : b _4 ( json_obj_set o `client` ( json_str_lit ( string_data . x client ) ) )
+    : b _5 ( json_obj_set o `cwd` ( json_str_lit ( string_data . x cwd ) ) )
+    : b _6 ( json_obj_set o `model` ( json_str_lit ( string_data . x model ) ) )
+    : b _7 ( json_obj_set o `title` ( json_str_lit ( string_data . x title ) ) )
+    : b _8 ( json_obj_set o `created` ( json_int . x created ) )
+    : b _9 ( json_obj_set o `updated` ( json_int . x updated ) )
+    : b _10 ( json_obj_set o `closed` ( json_bool . x closed ) )
+    : b _11 ( json_obj_set o `ebytes` ( json_int . x ebytes ) )
+    : b _12 ( json_obj_set o `efirst` ( json_int . x efirst ) )
+    : b _13 ( json_obj_set o `seq` ( json_int . x seq ) )
+    : b _14 ( json_obj_set o `ask_id` ( json_int . x ask_id ) )
+    : b _15 ( json_obj_set o `ask_text` ( json_str_lit ( string_data . x ask_text ) ) )
+    : b _16 ( json_obj_set o `answered` ( json_int . x answered ) )
+    : b _17 ( json_obj_set o `tokens` ( json_str_lit ( string_data . x tokens ) ) )
+    : Json ib ( json_arr_new )
+    : ~ i k 0
+    ~ < k ( vec_len [String] . x inbox ) {
+        : b _p ( json_arr_push ib ( json_str_lit ( string_data ( vec_at [String] . x inbox k ) ) ) )
+        = k + k 1
+    }
+    : b _18 ( json_obj_set o `inbox` ib )
+    ^ ( json_stringify o )
+}
+
+// A write that did not land: said in the log (never the request's failure).
+@ __rem_wfail i id → v {
+    : String m ( string_from `remote session ` )
+    ( string_push_int m id )
+    ( string_push_str m `: could not write it to the history (it may not outlive a restart)` )
+    ( weblog ( string_data m ) )
+}
+
+// Session x's state, written through (the history being open).
+@ __rem_save RemSess x → v {
+    ? & ( hist_open_p ) ! . x evicted {
+        ? ( hist_rem_head . x id ( string_data ( __rem_state x ) ) ) {} { ( __rem_wfail . x id ) }
+    } {}
+}
+
+@ __rem_jint Json o s k → i { ^ ?? ( json_obj_get o k ) { T v → ( json_as_int v ) F → 0 } }
+
+@ __rem_jbool Json o s k → b {
+    ^ ?? ( json_obj_get o k ) { T v → ? ( json_is_bool v ) ( json_bool_val v ) F F → F }
+}
+
+// The sessions the history keeps, back in memory (the last REM_KEEP of
+// them; any older ones are dropped from it too) — before the server
+// listens. A browser's `?v=` from before is older than any version now.
+@ rem_restore → i {
+    ? ( hist_open_p ) {} { ^ 0 }
+    : ( Vec HistRem ) rs ( hist_rem_load )
+    : i now ( now_ms )
+    : i nr ( vec_len [HistRem] rs )
+    : i skip ? > nr REM_KEEP - nr REM_KEEP 0
+    // (seqs from here on start past gen · 2^32, the generation a counter
+    // written before anything is restored; with no counter written, no
+    // session is restored — they stay on disk for a start that can)
+    : i gen ( hist_rem_gen )
+    ? > gen 0 {} {
+        ( weblog `remote sessions: the restart generation could not be written; none restored (they stay in the history)` )
+        // (no id they hold is given out again)
+        : ~ RemList st0 ( locked_take [RemList] g_rem )
+        : i nx ( hist_rem_next )
+        ? >= nx 0 {
+            ? > nx . st0 next { = . st0 next nx } {}
+            = . st0 known T
+        } {}
+        ( locked_restore [RemList] g_rem st0 )
+        ^ 0
+    }
+    : i gfloor * gen 4294967296
+    ( locked_set [i] g_rem_gfloor gfloor )
+    // (more than REM_KEEP kept — an eviction whose delete did not land:
+    // the ones rem_open would let go, closed first, then the least
+    // recently changed)
+    : ~ ( Vec b ) dropv ( vec_new [b] )
+    : ~ ( Vec b ) dclosed ( vec_new [b] )
+    : ~ ( Vec i ) dupd ( vec_new [i] )
+    : ~ i q 0
+    ~ < q nr {
+        ( vec_push [b] dropv F )
+        : HistRem rq ( vec_at [HistRem] rs q )
+        ?? ( json_parse ( string_data . rq head ) ) {
+            T oq → { ( vec_push [b] dclosed ( __rem_jbool oq `closed` ) ) ( vec_push [i] dupd ( __rem_jint oq `updated` ) ) }
+            F _ → { ( vec_push [b] dclosed T ) ( vec_push [i] dupd 0 ) }
+        }
+        = q + q 1
+    }
+    : ~ i t 0
+    ~ < t skip {
+        : ~ i pick -1
+        = q 0
+        ~ < q nr {
+            ? ( vec_at [b] dropv q ) {} {
+                ? < pick 0 { = pick q } {
+                    : b cq ( vec_at [b] dclosed q )
+                    : b cp ( vec_at [b] dclosed pick )
+                    ? | & cq ! cp & == cq cp < ( vec_at [i] dupd q ) ( vec_at [i] dupd pick ) { = pick q } {}
+                }
+            }
+            = q + q 1
+        }
+        ? >= pick 0 { ( vec_put [b] dropv pick T ) } {}
+        = t + t 1
+    }
+    : ~ RemList st ( locked_take [RemList] g_rem )
+    : i nxr ( hist_rem_next )
+    : ~ i maxid ? < nxr 0 0 nxr
+    : ~ i loaded 0
+    : ~ i k 0
+    ~ < k nr {
+        : HistRem r ( vec_at [HistRem] rs k )
+        ? > . r id maxid { = maxid . r id } {}
+        ? ( vec_at [b] dropv k ) {
+            : b _d ( hist_rem_drop . r id )
+        } ? ! . r ok {
+            // (its events could not be read: not restored as an empty
+            // transcript — its rows stay for a later start)
+            : String m ( string_from `remote session ` )
+            ( string_push_int m . r id )
+            ( string_push_str m `: its events could not be read from the history; not restored` )
+            ( weblog ( string_data m ) )
+        } {
+            ?? ( json_parse ( string_data . r head ) ) {
+                T o → {
+                    : ~ ( Vec String ) inbox ( vec_new [String] )
+                    ?? ( json_obj_get o `inbox` ) {
+                        T ib → {
+                            : ~ i j 0
+                            ~ < j ( json_arr_len ib ) {
+                                ?? ( json_arr_get ib j ) { T e → { ? ( json_is_str e ) { ( vec_push [String] inbox ( string_from ( json_str_data e ) ) ) } {} } F → {} }
+                                = j + j 1
+                            }
+                        }
+                        F → {}
+                    }
+                    : ~ ( Vec String ) evs ( vec_new [String] )
+                    : ~ i eb 0
+                    : ~ i j 0
+                    ~ < j ( vec_len [String] . r events ) {
+                        : String e ( vec_at [String] . r events j )
+                        = eb + eb ( string_len e )
+                        ( vec_push [String] evs ( string_clone e ) )
+                        = j + j 1
+                    }
+                    : i ef ? > ( vec_len [String] evs ) 0 . r n0 ( __rem_jint o `efirst` )
+                    // (rows whose numbers have a gap — a write lost before a
+                    // crash: renumbered by writing them all at the next change)
+                    : b gap & > ( vec_len [String] evs ) 0 != + . r n0 ( vec_len [String] evs ) + . r nlast 1
+                    // (the next message's seq: past any given out before the
+                    // restart — one whose state did not get written may
+                    // have reached the agent, whose ack must not drop what
+                    // comes now: gen · 2^32, the generation a durable
+                    // counter; and past the inbox kept)
+                    : i sq0 ( __rem_jint o `seq` )
+                    : i sq ? > gfloor sq0 gfloor sq0
+                    // (seen now: not "away" at once; versions past any a
+                    // browser holds; told again of its owner)
+                    ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] @ RemSess {
+                        . r id ( __rem_str o `secret` ) ( __rem_str o `code` ) ( __rem_str o `owner` ) ( __rem_str o `client` ) ( __rem_str o `cwd` ) ( __rem_str o `model` ) ( __rem_str o `title` )
+                        ( __rem_jint o `created` ) ( __rem_jint o `updated` ) now evs ( string_new ) ( string_new ) F ( __rem_jint o `ask_id` ) ( __rem_str o `ask_text` ) inbox
+                        ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) sq ( __rem_jint o `answered` ) eb ef gap F
+                    } ) )
+                    = loaded + loaded 1
+                }
+                F _ → { : b _d2 ( hist_rem_drop . r id ) }
+            }
+        }
+        = k + k 1
+    }
+    ? > maxid . st next { = . st next maxid } {}
+    // (the last id read: new sessions are written; not read — the next
+    // open tries again)
+    = . st known >= nxr 0
+    ( locked_restore [RemList] g_rem st )
+    ? > nr 0 {
+        : String m ( string_from `remote sessions: ` )
+        ( string_push_int m loaded )
+        ( string_push_str m ` restored from the history` )
+        ( weblog ( string_data m ) )
+    } {}
+    ^ loaded
 }

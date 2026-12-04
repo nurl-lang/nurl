@@ -34,6 +34,14 @@
 //   ( hist_att_link ids guid conv msg )       → b       the uploads become the message's
 //   ( hist_conv_files conv )                  → ( Vec String )  the files its attachments keep
 //   ( hist_file_refs file )                   → i       the attachments that keep `file`
+//   ( hist_open_p )                           → b       the database is open
+//   ( hist_rem_open id head next drops )      → b       a remote session's first row (drops: the ones evicted)
+//   ( hist_rem_head id head )                 → b       its state, replaced
+//   ( hist_rem_events id evs n0 from head full ) → b    events n0.. added (full: all of them), those before `from` gone, the state
+//   ( hist_rem_load )                         → ( Vec HistRem )  every one kept, by id, with its events
+//   ( hist_rem_next )                         → i       the last session id ever given out (-1: not read)
+//   ( hist_rem_gen )                          → i       the restart generation, bumped (-1: not written)
+//   ( hist_rem_drop id )                      → b       a session and its events gone
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -55,6 +63,8 @@ $ `deps/nurldb/src/nurldb.nu`
 : ( Locked i ) g_hist_msg_id ( __hist_ids0 )  // the last message id given out
 
 : ( Locked i ) g_hist_att_id ( __hist_ids0 )  // the last attachment id given out
+
+: ( Locked i ) g_hist_rev_id ( __hist_ids0 )  // the last remote event row's id
 
 @ hist_dir String root → String {
     ^ ( path_join ( string_data root ) `history` )
@@ -176,6 +186,22 @@ $ `deps/nurldb/src/nurldb.nu`
     ? ( __hist_has_index d `attachments` `idx_att_conv` ) {} {
         ?? ( session_exec s ( string_from `CREATE INDEX idx_att_conv ON attachments (conversation_id)` ) ) { T _ → {} F e → { = err e } }
     }
+    // (added in 0.31) remote sessions (src/remote.nu) outlive a restart:
+    // a session's state as one JSON text, its events a row each (`n`: the
+    // event's number in the session, the oldest trimmed away), and the
+    // last session id given out — never given out again
+    ? ( __hist_has_table d `remote_sessions` ) {} {
+        ?? ( session_exec s ( string_from `CREATE TABLE remote_sessions (id INT PRIMARY KEY, head TEXT NOT NULL)` ) ) { T _ → {} F e → { = err e } }
+    }
+    ? ( __hist_has_table d `remote_events` ) {} {
+        ?? ( session_exec s ( string_from `CREATE TABLE remote_events (id INT PRIMARY KEY, session_id INT NOT NULL, n INT NOT NULL, ev TEXT NOT NULL)` ) ) { T _ → {} F e → { = err e } }
+    }
+    ? ( __hist_has_index d `remote_events` `idx_rev_sess` ) {} {
+        ?? ( session_exec s ( string_from `CREATE INDEX idx_rev_sess ON remote_events (session_id)` ) ) { T _ → {} F e → { = err e } }
+    }
+    ? ( __hist_has_table d `remote_meta` ) {} {
+        ?? ( session_exec s ( string_from `CREATE TABLE remote_meta (id INT PRIMARY KEY, next INT NOT NULL)` ) ) { T _ → {} F e → { = err e } }
+    }
     ( session_close s )
     ^ err
 }
@@ -217,6 +243,7 @@ $ `deps/nurldb/src/nurldb.nu`
             ( locked_set [i] g_hist_conv_id ( __hist_max_id d `conversations` ) )
             ( locked_set [i] g_hist_msg_id ( __hist_max_id d `messages` ) )
             ( locked_set [i] g_hist_att_id ( __hist_max_id d `attachments` ) )
+            ( locked_set [i] g_hist_rev_id ( __hist_max_id d `remote_events` ) )
             ( locked_set [? Db] g_hist @ ?Db { T d } )
         }
     }
@@ -936,4 +963,202 @@ $ `deps/nurldb/src/nurldb.nu`
         F → {}
     }
     ^ F
+}
+
+// ── remote sessions (src/remote.nu) ─────────────────────────────────
+//
+// A session's state is the JSON text src/remote.nu makes of it (its
+// secret and owner among it: the database is in $NURLLAMA_HOME, beside
+// the token config). Each change is one transaction, durable when it
+// returns (the database syncs each commit).
+
+@ hist_open_p → b { ^ ?? ( __hist_db ) { T _ → T F → F } }
+
+@ __hist_rem_head_q i id s head → String {
+    : String q ( string_from `INSERT INTO remote_sessions VALUES (` )
+    ( string_push_int q id )
+    ( string_push_str q `, ` )
+    ( string_push_str q ( string_data ( __hist_lit head ) ) )
+    ( string_push_str q `)` )
+    ^ q
+}
+
+@ __hist_rem_del_q s table s col i id → String {
+    : String q ( string_from `DELETE FROM ` )
+    ( string_push_str q table ) ( string_push_str q ` WHERE ` ) ( string_push_str q col ) ( string_push_str q ` = ` )
+    ( string_push_int q id )
+    ^ q
+}
+
+// Statements `qs` in one transaction: all or none.
+@ __hist_rem_tx ( Vec String ) qs → b {
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : ~ b ok ( __hist_ok s ( string_from `BEGIN` ) )
+            : ~ i k 0
+            ~ & ok < k ( vec_len [String] qs ) {
+                = ok ( __hist_ok s ( string_clone ( vec_at [String] qs k ) ) )
+                = k + k 1
+            }
+            ? ok { = ok ( __hist_ok s ( string_from `COMMIT` ) ) } { : b _r ( __hist_ok s ( string_from `ROLLBACK` ) ) }
+            ( session_close s )
+            ^ ok
+        }
+        F → {}
+    }
+    ^ F
+}
+
+@ hist_rem_open i id s head i next ( Vec i ) drops → b {
+    : ~ ( Vec String ) qs ( vec_new [String] )
+    : ~ i k 0
+    ~ < k ( vec_len [i] drops ) {
+        ( vec_push [String] qs ( __hist_rem_del_q `remote_events` `session_id` ( vec_at [i] drops k ) ) )
+        ( vec_push [String] qs ( __hist_rem_del_q `remote_sessions` `id` ( vec_at [i] drops k ) ) )
+        = k + k 1
+    }
+    ( vec_push [String] qs ( __hist_rem_del_q `remote_sessions` `id` id ) )
+    ( vec_push [String] qs ( __hist_rem_head_q id head ) )
+    ( vec_push [String] qs ( string_from `DELETE FROM remote_meta WHERE id = 1` ) )
+    : String m ( string_from `INSERT INTO remote_meta VALUES (1, ` )
+    ( string_push_int m next ) ( string_push_str m `)` )
+    ( vec_push [String] qs m )
+    ^ ( __hist_rem_tx qs )
+}
+
+@ hist_rem_head i id s head → b {
+    : ~ ( Vec String ) qs ( vec_new [String] )
+    ( vec_push [String] qs ( __hist_rem_del_q `remote_sessions` `id` id ) )
+    ( vec_push [String] qs ( __hist_rem_head_q id head ) )
+    ^ ( __hist_rem_tx qs )
+}
+
+// Events `evs` (JSON texts) as numbers n0, n0 + 1, …; the session's events
+// numbered below `from` (trimmed) gone; its state `head`. `full`: `evs`
+// are all its events — the rows it had go first (after a write that
+// failed, so no gap stays among the numbers).
+@ hist_rem_events i id ( Vec String ) evs i n0 i from s head b full → b {
+    : ~ ( Vec String ) qs ( vec_new [String] )
+    ? full { ( vec_push [String] qs ( __hist_rem_del_q `remote_events` `session_id` id ) ) } {}
+    : ~ i k 0
+    ~ < k ( vec_len [String] evs ) {
+        : String q ( string_from `INSERT INTO remote_events VALUES (` )
+        ( string_push_int q ( __hist_next g_hist_rev_id ) ) ( string_push_str q `, ` )
+        ( string_push_int q id ) ( string_push_str q `, ` )
+        ( string_push_int q + n0 k ) ( string_push_str q `, ` )
+        ( string_push_str q ( string_data ( __hist_lit ( string_data ( vec_at [String] evs k ) ) ) ) )
+        ( string_push_str q `)` )
+        ( vec_push [String] qs q )
+        = k + k 1
+    }
+    : String dq ( string_from `DELETE FROM remote_events WHERE session_id = ` )
+    ( string_push_int dq id ) ( string_push_str dq ` AND n < ` ) ( string_push_int dq from )
+    ( vec_push [String] qs dq )
+    ( vec_push [String] qs ( __hist_rem_del_q `remote_sessions` `id` id ) )
+    ( vec_push [String] qs ( __hist_rem_head_q id head ) )
+    ^ ( __hist_rem_tx qs )
+}
+
+@ hist_rem_drop i id → b {
+    : ~ ( Vec String ) qs ( vec_new [String] )
+    ( vec_push [String] qs ( __hist_rem_del_q `remote_events` `session_id` id ) )
+    ( vec_push [String] qs ( __hist_rem_del_q `remote_sessions` `id` id ) )
+    ^ ( __hist_rem_tx qs )
+}
+
+: HistRem {
+    i id
+    String head
+    i n0  // the first event's number (0: none kept)
+    i nlast  // the last one's
+    ( Vec String ) events
+    b ok  // its events were read (F: the query failed — not to be restored)
+}
+
+@ hist_rem_load → ( Vec HistRem ) {
+    : ~ ( Vec HistRem ) out ( vec_new [HistRem] )
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            ?? ( __hist_exec s ( string_from `SELECT id, head FROM remote_sessions ORDER BY id` ) ) {
+                T rows → {
+                    : ~ i k 0
+                    ~ < k ( vec_len [( Vec Value )] rows ) {
+                        : i id ( __hist_int rows k 0 )
+                        : String q ( string_from `SELECT n, ev FROM remote_events WHERE session_id = ` )
+                        ( string_push_int q id ) ( string_push_str q ` ORDER BY n` )
+                        : ~ ( Vec String ) evs ( vec_new [String] )
+                        : ~ i n0 0
+                        : ~ i nlast 0
+                        : ~ b eok T
+                        ?? ( __hist_exec s q ) {
+                            T er → {
+                                : ~ i j 0
+                                ~ < j ( vec_len [( Vec Value )] er ) {
+                                    ? == j 0 { = n0 ( __hist_int er 0 0 ) } {}
+                                    = nlast ( __hist_int er j 0 )
+                                    ( vec_push [String] evs ( __hist_text er j 1 ) )
+                                    = j + j 1
+                                }
+                            }
+                            F _ → { = eok F }
+                        }
+                        ( vec_push [HistRem] out @ HistRem { id ( __hist_text rows k 1 ) n0 nlast evs eok } )
+                        = k + k 1
+                    }
+                }
+                F _ → {}
+            }
+            ( session_close s )
+        }
+        F → {}
+    }
+    ^ out
+}
+
+// The restart generation, bumped and written (remote_meta row 2): a
+// counter that only grows, whatever the clock does. -1 when the write
+// failed.
+@ hist_rem_gen → i {
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : ~ i g 0
+            ?? ( __hist_exec s ( string_from `SELECT next FROM remote_meta WHERE id = 2` ) ) {
+                T rows → { ? > ( vec_len [( Vec Value )] rows ) 0 { = g ( __hist_int rows 0 0 ) } {} }
+                F _ → {
+                    ( session_close s )
+                    ^ -1
+                }
+            }
+            ( session_close s )
+            = g + g 1
+            : ~ ( Vec String ) qs ( vec_new [String] )
+            ( vec_push [String] qs ( string_from `DELETE FROM remote_meta WHERE id = 2` ) )
+            : String q ( string_from `INSERT INTO remote_meta VALUES (2, ` )
+            ( string_push_int q g ) ( string_push_str q `)` )
+            ( vec_push [String] qs q )
+            ^ ? ( __hist_rem_tx qs ) g -1
+        }
+        F → {}
+    }
+    ^ -1
+}
+
+@ hist_rem_next → i {
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : ~ i n 0
+            ?? ( __hist_exec s ( string_from `SELECT next FROM remote_meta WHERE id = 1` ) ) {
+                T rows → { ? > ( vec_len [( Vec Value )] rows ) 0 { = n ( __hist_int rows 0 0 ) } {} }
+                F _ → { = n -1 }
+            }
+            ( session_close s )
+            ^ n
+        }
+        F → {}
+    }
+    ^ 0
 }

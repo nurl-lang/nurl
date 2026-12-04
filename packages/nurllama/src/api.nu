@@ -3541,6 +3541,17 @@ $ `deps/hub/src/hub.nu`
     ^ ( __rem_json `{"ok":true}` )
 }
 
+// POST /remote/:id/reopen → {id, code, adopted}: the agent (its secret)
+// takes up the session again, closed or not — a resumed ncode. 404 when
+// there is none (unknown or evicted), 403 for another secret.
+@ __remote_reopen HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String r ( rem_reopen ( __rem_id ps ) ( string_data ( __rem_secret req ) ) )
+    ? == 0 ( string_len r ) { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ? != 0 ( nurl_str_eq ( string_data r ) `!` ) { ^ ( response_text 403 `{"error":"not this session's secret"}\n` ) } {}
+    ^ ( __rem_json ( string_data r ) )
+}
+
 // POST /web/remote/pair {code} → {id}: this browser adopts the session.
 @ __web_remote_pair HttpRequest req Params ps → HttpResponse {
     ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
@@ -3814,6 +3825,8 @@ $ `deps/hub/src/hub.nu`
         ( nurl_eprintln ( string_data herr ) )
         ^ 1
     } {}
+    // the remote sessions the history keeps, back before anyone can ask
+    : i _rr ( rem_restore )
 
     : HttpApp a ( http_app_new )
     // several workers: the log, the model list and a download's progress
@@ -3846,6 +3859,7 @@ $ `deps/hub/src/hub.nu`
     ( http_app_post a `/remote/:id/push` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_push rq ps ) } )
     ( http_app_get a `/remote/:id/poll` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_poll rq ps ) } )
     ( http_app_post a `/remote/:id/close` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_close rq ps ) } )
+    ( http_app_post a `/remote/:id/reopen` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_reopen rq ps ) } )
     ( http_app_post a `/web/remote/pair` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_pair rq ps ) } )
     ( http_app_get a `/web/remote` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remotes rq ps ) } )
     ( http_app_get a `/web/remote/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote rq ps ) } )

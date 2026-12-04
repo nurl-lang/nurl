@@ -1212,7 +1212,7 @@
     try { d = await api("GET", "/web/remote/" + my + "?v=" + remVer); }
     catch (e) {
       if (my !== remCur || seq !== remSeq) return;
-      if (e.message.indexOf("no such") >= 0) { g("chat").innerHTML = "<div id='empty'>This session is gone: the server keeps them in memory, until it restarts.</div>"; return; }
+      if (e.message.indexOf("no such") >= 0) { g("chat").innerHTML = "<div id='empty'>This session is no longer available: the server keeps up to 40 sessions.</div>"; return; }
       remTimer = setTimeout(pollRem, 3000); return;
     }
     if (my !== remCur || seq !== remSeq) return;

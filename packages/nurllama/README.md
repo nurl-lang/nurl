@@ -557,8 +557,21 @@ ncode's context is and, after Σ, the tokens of all its requests. ncode pushes w
 (`GET /remote/:id/poll`), proving itself with the secret it got when it
 opened the session; the server's token is needed as for the API. What
 the browser said stays on the server until ncode acknowledges it, so a
-poll whose reply was lost on the way loses nothing. Kept in memory, the
-last 40, until the server restarts.
+poll whose reply was lost on the way loses nothing. The server keeps the
+last 40 sessions, and they outlive a restart (an update, `stop` and
+`start`, a crash): every change to what a session holds is written to the
+history database before it is answered, and the sessions are loaded back
+before the server listens, so ncode and the browser carry on with no new
+link. Two things are not kept: what is streaming (the reply being written,
+its reasoning, busy — ncode pushes it again), and a change whose write
+failed (it is logged, and the request still succeeds; after a failed
+write of its events, the session's next push that changes kept state
+writes them whole again; an id is
+not given out again once its opening was written). An agent that resumes takes up its session again, even one a clean
+exit closed, with `POST /remote/:id/reopen` (its secret). The session's
+secret and the browser it belongs to are stored with
+it in `$NURLLAMA_HOME/history`, beside the token config, and never
+logged.
 
 **API sessions.** The chats API clients have with the server
 (`/v1/chat/completions`, `/api/chat`) show, read-only, to the browser a
