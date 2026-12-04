@@ -27,6 +27,7 @@ $ `stdlib/std/term.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/regex.nu`
 $ `deps/openai/src/openai.nu`
+$ `remote.nu`
 
 // What a tool hands back to the model.
 : ToolOut {
@@ -203,6 +204,9 @@ $ `deps/openai/src/openai.nu`
 // May the tool go ahead? `what` says what it is about to do.
 @ approve ToolCtx ctx s what → b {
     ? . ctx auto_yes { ^ T } {}
+    // a /remote session asks the browser too (and once /remote has been
+    // on, the keyboard is read through its channel)
+    ? ( remote_keys ) { ^ ( remote_approve what ) } {}
     ? ! . ctx interactive { ^ F } {}
     ( nurl_eprint `\n` )
     ( nurl_eprint what )

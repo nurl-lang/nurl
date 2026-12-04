@@ -76,6 +76,10 @@ Such a key is reported and ignored. Set them in your own file, with
   "command_timeout_ms": 120000,
   "show_thinking": false,
   "auto_yes": false,
+  "context_window": 32768,
+  "auto_compress": 80,
+  "remote_url": "https://nurllama.example.com",
+  "remote_key_env": "NURLLAMA_API_TOKEN",
   "mcpServers": { }
 }
 ```
@@ -94,7 +98,11 @@ Such a key is reported and ignored. Set them in your own file, with
 
 Before `write_file`, `edit_file` or `run_command` acts, ncode shows what it is
 about to do and asks. `--yes` (`-y`), or `"auto_yes": true` in a config
-file, lets them act without asking. When ncode
+file, lets them act without asking. `--dangerously-skip-permissions`
+asks for nothing at all: what `--yes` does, and the project's MCP servers
+start without being approved (see below) — for a throwaway checkout or a
+container, not for a repository you do not trust. It is a flag only; no
+config file can set it. When ncode
 has no terminal to ask on (stdin is a pipe or a file) and no `--yes`, they are
 refused, and the model is told so.
 
@@ -146,8 +154,67 @@ without asking.
 | `/model [NAME]` | shows or changes the model |
 | `/models` | the models the server offers |
 | `/tools` | the tools the model can use |
-| `/tokens` | tokens used so far |
+| `/tokens` | how full the context is (of the model's, when it is known), the tokens of all requests, and how often the conversation was compressed |
+| `/compress [FOCUS]` | replaces the conversation with the model's summary of it; `FOCUS` says what the summary should keep most of |
+| `/remote [off]` | the session in a browser: prints a link; the browser that opens it follows the session and can write to ncode and answer its questions (see below); `off` closes it |
+| `/thinking [enable\|disable]` | shows or hides the model's reasoning for the rest of the session (with no argument, says which); `show_thinking` in a config file, or `--show-thinking`, sets where it starts |
 | `/exit` | leaves (so does Ctrl-D) |
+
+## The context
+
+A conversation that fills `auto_compress` % (default 80) of the model's
+context is compressed before the next request: the model summarizes it
+(goals, decisions, files, commands and what they showed, what is left)
+and the summary, under the system prompt, replaces it. In the middle of
+a task the model is told to carry on from there. `/compress` does it when
+you want, and when the server refuses a request as longer than its
+context, ncode compresses and asks again. How full the context is counts
+what was added since the last reply too (tool results, your next
+message), estimated at four bytes a token. A summary request that does
+not fit either is sent again smaller: the long messages cut, then less
+and less of the oldest turns; the conversation stays as it is until a
+summary comes. The summary requests' tokens count in `/tokens`.
+
+The model's context comes from `context_window` in a config file, or from
+what the server's `/models` says of the model (`context_length` — which
+nurllama gives for its loaded model — `max_model_len` or
+`context_window`). Without either, ncode compresses only when the server
+refuses. `"auto_compress": 0` turns off compressing as the context
+fills; `/compress` and a server's refusal still compress.
+
+## Remote: the session in a browser
+
+`/remote` (or starting with `--remote`) opens the session on a
+[nurllama](../nurllama) server and prints a link:
+
+```
+› /remote
+remote: open this link in your browser to follow this session there and write to it:
+  https://nurllama.example.com/?pair=3f9c…
+```
+
+The browser that opens it takes the session — it shows under *Remote
+sessions* in nurllama's web UI, for that browser only. There you follow
+the session as it happens (your turns, the replies as they stream, every
+tool call and its output) and write to ncode: what you send is its next
+turn, taken as soon as it is free. When a tool wants to write or run
+something, the question is asked at the terminal **and** in the browser;
+the first answer counts. Files attached in the browser go with the
+message (a text file's contents reach the model). The browser's meter
+shows how full the context is. You can keep typing at the terminal: a line
+half typed when the browser speaks waits for you at the next prompt.
+`/remote off` closes the session.
+
+The server is `remote_url` (config file, `NCODE_REMOTE_URL`,
+`--remote-url`); without one, the API root without its `/v1` — so a
+nurllama `base_url` needs nothing more. Its bearer token comes from the
+variable `remote_key_env` names, by default the API key. A project's
+`.ncode.json` can set neither. The link is the only key to the session:
+whoever opens it takes it. `remote_url` must be https, or plain http to
+this machine (`localhost`, `127.x`, `[::1]`): the token, the session's
+secret and the conversation do not cross a network unencrypted, and a
+redirect is not followed. When the server cannot be told the session is
+closed, `/remote off` says so and tries again the next time.
 
 ## Flags
 
@@ -163,10 +230,24 @@ without asking.
     --max-tokens N     most tokens in one reply
     --temperature X    sampling temperature
 -y, --yes              let tools write files and run commands without asking
+    --dangerously-skip-permissions
+                       ask for nothing: --yes, and the project's MCP servers start unapproved
     --show-thinking    print the model's reasoning as it streams
+    --remote           start with /remote on (see Remote, above)
+    --remote-url URL   the nurllama server /remote uses (NCODE_REMOTE_URL)
     --list-models      print the models the server offers, then exit
     --wizard           set ncode up question by question and save the answers
 ```
+
+## The transcript
+
+The model's reasoning, when shown, is printed dim above its answer; when
+hidden, a `thinking…` line stands in for it and is wiped once the answer
+starts. Each tool call is one line, `● name(what)`, with the main argument
+(the command, the path, the pattern; paths under the working directory
+relative to it), and its result one line under it: the first line of
+output and how many follow (`run_command` shows its exit code only when it
+is not 0).
 
 `NO_COLOR` turns colors off; they are off anyway when stdout is not a terminal.
 
@@ -175,8 +256,13 @@ without asking.
 `tests/agent_test.sh` runs ncode end to end against `tests/mock_server.nu`, a
 scripted OpenAI-compatible server: streamed and whole replies, every built-in
 tool, a 503 that is sent again, refused writes, the setup wizard (on a
-pseudo-terminal), a tool of an MCP server (`tests/mcp_echo.nu`), an
-unreachable server.
+pseudo-terminal), `/thinking` and real color escapes on a terminal, a tool of an MCP server (`tests/mcp_echo.nu`), an
+unreachable server, and the context compressed (when the server refuses
+a request as too long, when the model's `context_length` is nearly full,
+and by `/compress`, with `/tokens`). `tests/remote_test.sh` runs `/remote` on a
+pseudo-terminal against a nurllama relay (built from `../nurllama`, or
+`NCODE_TEST_NURLLAMA=…`) with curl as the browser: the link, a message
+from the browser, questions answered on either side, the events, closing.
 
 ## Built on
 

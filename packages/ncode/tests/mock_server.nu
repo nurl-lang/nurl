@@ -4,9 +4,19 @@
 // a fixed script of tool calls; each request's messages are appended to
 // the --log file, one JSON line per request, for the test to inspect.
 //
-//   mock_server --port N --log FILE [--plain] [--mcp] [--flaky]
+//   mock_server --port N --log FILE [--plain] [--mcp] [--flaky] [--ctx BYTES] [--sumctx BYTES] [--window N]
 //
-// GET /v1/models lists two models (for the setup wizard).
+// GET /v1/models lists two models (for the setup wizard), and with
+// --window a third, `mock`, whose context_length is N.
+//
+// The context (ncode's compressing): a request that asks for a summary
+// ("Write a summary of this conversation…") is answered, whole, with
+// "SUMMARY TOOLS=k" (usage: 50 prompt, 5 completion tokens) — unless
+// --sumctx BYTES is given and its messages are longer: it is refused as
+// too long, like any other — k the tool results seen so far, which the script
+// goes on counting from once the summary is the system prompt's. With
+// --ctx, any other request whose messages are longer than BYTES (as
+// JSON) is refused with 400 "prompt is longer than the model's context".
 //
 // Replies stream as server-sent events, each tool call's arguments split
 // across two events (as real servers send them); --plain answers whole
@@ -16,6 +26,14 @@ $ `stdlib/std/args.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/json.nu`
 $ `../../http/src/http.nu`
+$ `stdlib/std/thread.nu`
+
+@ __seen0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+// The tool results the last ordinary request carried: a summary whose
+// request left the earliest turns out still knows them (the mock's script
+// goes on from there, as a model would from its summary).
+: ( Locked i ) g_seen ( __seen0 )
 
 // A string field of `j` (`k`), or of its `function` object (`fk`), read
 // in place; "" when absent.
@@ -175,7 +193,7 @@ $ `../../http/src/http.nu`
     ^ ( json_stringify r )
 }
 
-@ h_chat HttpRequest req Params p s log b plain_reply b mcp b flaky → HttpResponse {
+@ h_chat HttpRequest req Params p s log b plain_reply b mcp b flaky i ctx i sumctx → HttpResponse {
     // --flaky: the first request gets a 503 (and the log a line saying so)
     ? & flaky ! ( file_exists log ) {
         ( append_file log `503\n` )
@@ -186,14 +204,30 @@ $ `../../http/src/http.nu`
         F _ → { ^ ( response_text 400 `{"error":{"message":"bad json"}}` ) }
     }
     : ~ i tools 0
+    : ~ b summary F
+    : ~ i size 0
     ?? ( json_obj_get body `messages` ) {
         T ms → {
-            ( append_file log ( string_data ( json_stringify ms ) ) )
+            : String all ( json_stringify ms )
+            = size ( string_len all )
+            ( append_file log ( string_data all ) )
             ( append_file log `\n` )
             : ~ i k 0
             ~ < k ( json_arr_len ms ) {
                 ?? ( json_arr_get ms k ) {
-                    T m → { ? != 0 ( nurl_str_eq ( jstr m `role` ) `tool` ) { = tools + tools 1 } {} }
+                    T m → {
+                        : s role ( jstr m `role` )
+                        : s content ( jstr m `content` )
+                        ? != 0 ( nurl_str_eq role `tool` ) { = tools + tools 1 } {}
+                        // after a compression: the count the summary carries
+                        : i at ( nurl_str_find content `SUMMARY TOOLS=` )
+                        ? & != 0 ( nurl_str_eq role `system` ) >= at 0 {
+                            : String rest ( string_from content )
+                            : String num ( string_substr rest + at 14 1 )
+                            ?? ( string_to_int num ) { T x → { = tools + tools x } F _ → {} }
+                        } {}
+                        ? & != 0 ( nurl_str_eq role `user` ) == 0 ( nurl_str_find content `Write a summary of this conversation` ) { = summary T } {}
+                    }
                     F → {}
                 }
                 = k + k 1
@@ -201,6 +235,41 @@ $ `../../http/src/http.nu`
         }
         F → {}
     }
+    ? & & summary > sumctx 0 > size sumctx {
+        ^ ( response_text 400 `{"error":{"message":"prompt is longer than the model's context","code":"context_length_exceeded"}}` )
+    } {}
+    ? summary {
+        : i seen ( locked_take [i] g_seen )
+        ( locked_restore [i] g_seen seen )
+        ? > seen tools { = tools seen } {}
+        : String txt ( string_from `SUMMARY TOOLS=` )
+        ( string_push_int txt tools )
+        : Json m ( json_obj_new )
+        ( json_obj_set m `role` ( json_str_lit `assistant` ) )
+        ( json_obj_set m `content` ( json_str_lit ( string_data txt ) ) )
+        : Json ch ( json_obj_new )
+        ( json_obj_set ch `index` ( json_int 0 ) )
+        ( json_obj_set ch `message` m )
+        ( json_obj_set ch `finish_reason` ( json_str_lit `stop` ) )
+        : Json chs ( json_arr_new )
+        ( json_arr_push chs ch )
+        : Json rr ( json_obj_new )
+        ( json_obj_set rr `choices` chs )
+        : Json su ( json_obj_new )
+        ( json_obj_set su `prompt_tokens` ( json_int 50 ) )
+        ( json_obj_set su `completion_tokens` ( json_int 5 ) )
+        ( json_obj_set rr `usage` su )
+        : HttpResponse sr ( response_new 200 )
+        ( response_set_header sr `Content-Type` `application/json` )
+        ( response_set_body_str sr ( string_data ( json_stringify rr ) ) )
+        ^ sr
+    } {}
+    // (a request refused as too long carries them too)
+    : i _s ( locked_take [i] g_seen )
+    ( locked_restore [i] g_seen tools )
+    ? & > ctx 0 > size ctx {
+        ^ ( response_text 400 `{"error":{"message":"prompt is longer than the model's context","code":"context_length_exceeded"}}` )
+    } {}
     : Json calls ( script tools mcp )
     : HttpResponse r ( response_new 200 )
     ? plain_reply {
@@ -220,6 +289,9 @@ $ `../../http/src/http.nu`
     ( args_flag ap `plain` 0 `answer whole JSON replies, not event streams` )
     ( args_flag ap `mcp` 0 `call the echo tool of tests/mcp_echo.nu instead` )
     ( args_flag ap `flaky` 0 `answer the first request with 503` )
+    ( args_opt ap `ctx` 0 `BYTES` `refuse requests whose messages are longer (the context is full)` )
+    ( args_opt ap `sumctx` 0 `BYTES` `refuse summary requests whose messages are longer` )
+    ( args_opt ap `window` 0 `N` `list a model "mock" with context_length N` )
     ? ( args_parse_argv ap ) {} { ^ 2 }
     : ~ i port 0
     ?? ( args_value ap `port` ) { T v → { ?? ( string_to_int v ) { T x → { = port x } F _ → {} } } F → {} }
@@ -227,14 +299,28 @@ $ `../../http/src/http.nu`
     : b plain_reply ( args_present ap `plain` )
     : b mcp ( args_present ap `mcp` )
     : b flaky ( args_present ap `flaky` )
+    : ~ i ctx 0
+    ?? ( args_value ap `ctx` ) { T v → { ?? ( string_to_int v ) { T x → { = ctx x } F _ → {} } } F → {} }
+    : ~ i sumctx 0
+    ?? ( args_value ap `sumctx` ) { T v → { ?? ( string_to_int v ) { T x → { = sumctx x } F _ → {} } } F → {} }
+    : ~ String models ( string_from `{"object":"list","data":[{"id":"mock-small","object":"model"},{"id":"mock-large","object":"model"}` )
+    ?? ( args_value ap `window` ) {
+        T v → {
+            ( string_push_str models `,{"id":"mock","object":"model","context_length":` )
+            ( string_push_str models ( string_data v ) )
+            ( string_push_str models `}` )
+        }
+        F → {}
+    }
+    ( string_push_str models `]}` )
     : HttpApp a ( http_app_new )
     ( http_app_quiet a )
     ( http_app_get a `/v1/models` \ HttpRequest req Params p → HttpResponse {
         : HttpResponse r ( response_new 200 )
         ( response_set_header r `Content-Type` `application/json` )
-        ( response_set_body_str r `{"object":"list","data":[{"id":"mock-small","object":"model"},{"id":"mock-large","object":"model"}]}` )
+        ( response_set_body_str r ( string_data models ) )
         ^ r
     } )
-    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp flaky ) } )
+    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp flaky ctx sumctx ) } )
     ^ ( http_app_listen a `127.0.0.1` port )
 }
