@@ -580,7 +580,7 @@ $ `stdlib/core/slice.nu`
     } {}
     // (after the weights: blocks under 8 MB share 32 MB chunks — DeltaNet's
     // 240 states of 3.1 MB were 4 MB each from the driver)
-    ? & & . m warp == . m arena_len 0 < rb 8388608 {
+    ? & & & . m warp == . m arena_len 0 < rb 8388608 >= . m chunk_len 0 {
         ? > + . m chunk_off rb . m chunk_len {
             = . m chunk ( gk_dbuf_new . m kit 8388608 GK_F32 )
             ? ( gk_buf_ok . m chunk ) { = . m chunk_len 33554432 = . m chunk_off 0 } { = . m chunk_len 0 }
@@ -1671,7 +1671,10 @@ $ `stdlib/core/slice.nu`
     // the arena: every GGUF tensor the device takes, 256-byte aligned —
     // the token table stays on the host (unless the output projection is
     // tied to it), the MTP block's layer off when NURLLAMA_MTP=0
-    ? & & . m warp ! ( __lm_has_st m ) == . m n_expert 0 {
+    : ~ i arena_mode 3
+    ?? ( env_get `NURLLAMA_ARENA` ) { T av → { ?? ( string_to_int av ) { T an → { = arena_mode an } F _ → {} } } F → {} }
+    = . m chunk_len ? == 0 & arena_mode 2 -1 0
+    ? & & & . m warp ! ( __lm_has_st m ) == . m n_expert 0 != 0 & arena_mode 1 {
         : ~ b mtp_off F
         ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = mtp_off T } {} } F → {} }
         : String mpre ( __lm_tname . m n_layer `` )
