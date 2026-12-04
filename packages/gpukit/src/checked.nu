@@ -1988,7 +1988,8 @@ static inline void __gk_mma16816(unsigned a0, unsigned a1, unsigned a2, unsigned
     __syncthreads();
 }
 // The int8 MMAs: every lane posts its fragments, then each forms its four
-// outputs from the whole tiles (A row r, k: lane 4·(r & 7) + (k & 15) / 4,
+// outputs from the whole tiles — summed as unsigned words, so an overflow
+// wraps as the device's int32 MMA does instead of being undefined (A row r, k: lane 4·(r & 7) + (k & 15) / 4,
 // register (r >= 8) + 2·(k >= 16); B column n: lane 4·n + (k & 15) / 4,
 // register k >= 16; byte k & 3).
 static inline void __gk_imma16832(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1, int* c0, int* c1, int* c2, int* c3) {
@@ -2000,13 +2001,13 @@ static inline void __gk_imma16832(unsigned a0, unsigned a1, unsigned a2, unsigne
     int* outs[4] = { c0, c1, c2, c3 };
     for (int q = 0; q < 4; q++) {
         int r = g + ((q >> 1) << 3), n = 2 * t4 + (q & 1);
-        int acc = *outs[q];
+        unsigned acc = (unsigned)*outs[q];
         for (int k = 0; k < 32; k++) {
             unsigned wa = __gk_ia[4 * (w + (r & 7) * 4 + ((k & 15) >> 2)) + (r >= 8 ? 1 : 0) + (k >= 16 ? 2 : 0)];
             unsigned wb = __gk_ib[2 * (w + n * 4 + ((k & 15) >> 2)) + (k >= 16 ? 1 : 0)];
-            acc += (int)(signed char)(wa >> (8 * (k & 3))) * (int)(signed char)(wb >> (8 * (k & 3)));
+            acc += (unsigned)((int)(signed char)(wa >> (8 * (k & 3))) * (int)(signed char)(wb >> (8 * (k & 3))));
         }
-        *outs[q] = acc;
+        *outs[q] = (int)acc;
     }
     __syncthreads();
 }
@@ -2018,13 +2019,13 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
     int* outs[4] = { c0, c1, c2, c3 };
     for (int q = 0; q < 4; q++) {
         int r = g + ((q >> 1) << 3), n = 2 * t4 + (q & 1);
-        int acc = *outs[q];
+        unsigned acc = (unsigned)*outs[q];
         for (int k = 0; k < 16; k++) {
             unsigned wa = __gk_ja[2 * (w + (r & 7) * 4 + (k >> 2)) + (r >= 8 ? 1 : 0)];
             unsigned wb = __gk_jb[w + n * 4 + (k >> 2)];
-            acc += (int)(signed char)(wa >> (8 * (k & 3))) * (int)(signed char)(wb >> (8 * (k & 3)));
+            acc += (unsigned)((int)(signed char)(wa >> (8 * (k & 3))) * (int)(signed char)(wb >> (8 * (k & 3))));
         }
-        *outs[q] = acc;
+        *outs[q] = (int)acc;
     }
     __syncthreads();
 }

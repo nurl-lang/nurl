@@ -1856,17 +1856,12 @@ int j = (int)((lane & 3) * 4);
 // few positions that is what bounded __lk_bt (the x reads and the
 // registers holding them). `wq` declares wa, wb (unsigned) and fa, fb, mna,
 // mnb (float) for the row block at bp.
-// warps a block of the integer batched matvecs (4; 8 for long rows, where
-// a warp's run of blocks is long — set by lk_matvec_x8 around a build)
-: ~ i g_lk_bq_parts 4
-// (T: the matvec adds into y — y ← y + W·x, a residual stream updated by
-// its out-projection — rather than writing it)
-: ~ b g_lk_bq_acc F
-
-@ __lk_bq i nb i blk i bs s pre s xa s xb s wld s wq b mins → String {
+// (`P`: warps a block — 4; 8 for long rows, where a warp's run of blocks
+// is long. `acc`: the matvec adds into y — y ← y + W·x, a residual stream
+// updated by its out-projection — rather than writing it.)
+@ __lk_bq i P b acc i nb i blk i bs s pre s xa s xb s wld s wq b mins → String {
     : i R ( __lk_bq_r nb )
     : ~ String o ( string_from `SHARED_F(red4, ` )
-    : i P g_lk_bq_parts
     ( string_push_int o * * P nb R ) ( string_push_str o `);
 long long part = tid >> 5;
 long long lane = tid & 31;
@@ -1983,14 +1978,14 @@ if (tid < ` ) ( string_push_int o ns ) ( string_push_str o `) {
     ~ < pp P { ( string_push_str o ` + LD(red4, ` ) ( string_push_int o * pp ns ) ( string_push_str o ` + tid)` ) = pp + pp 1 }
     ( string_push_str o `;
     if (b0 + kq < batch && rq < rows) { ` )
-    ? g_lk_bq_acc { ( string_push_str o `long long yi = yoff + (b0 + kq) * rows + rq; ST(y, yi, LD(y, yi) + tot);` ) } { ( string_push_str o `ST(y, yoff + (b0 + kq) * rows + rq, tot);` ) }
+    ? acc { ( string_push_str o `long long yi = yoff + (b0 + kq) * rows + rq; ST(y, yi, LD(y, yi) + tot);` ) } { ( string_push_str o `ST(y, yoff + (b0 + kq) * rows + rq, tot);` ) }
     ( string_push_str o ` }
 }` )
     ^ o
 }
 
 // Q4_K / Q5_K: the lane's runs are sub-blocks a and a + 1 (as __lk_bt_qk).
-@ __lk_bq_qk b five i nb → String {
+@ __lk_bq_qk i P b acc b five i nb → String {
     : ~ String ld ( string_from `    unsigned int dm# = LD32(W, bp#);
     unsigned int s0# = LD32(W, bp# + 4);
     unsigned int s1# = LD32(W, bp# + 8);
@@ -2021,7 +2016,7 @@ if (tid < ` ) ( string_push_int o ns ) ( string_push_str o `) {
     wb = wb | (((hw# >> (a + 1)) & 16843009u) << 4);
 ` )
     } {}
-    ^ ( __lk_bq nb 256 ? five 176 144 `int jg = (int)(lane >> 3);
+    ^ ( __lk_bq P acc nb 256 ? five 176 144 `int jg = (int)(lane >> 3);
 int p = (int)((lane & 7) * 4);
 int a = 2 * jg;
 int sh8 = 8 * (a & 3);
@@ -2031,8 +2026,8 @@ int sh8b = 8 * ((a + 1) & 3);
 
 // Q6_K: six-bit q − 32 as int8, per byte without borrows: (v | 0x80) − 32,
 // then the top bit flipped back.
-@ __lk_bq_q6k i nb → String {
-    ^ ( __lk_bq nb 256 210 `int hn = (int)(lane >> 4);
+@ __lk_bq_q6k i P b acc i nb → String {
+    ^ ( __lk_bq P acc nb 256 210 `int hn = (int)(lane >> 4);
 int of = (int)((lane & 15) * 4);
 int lq = of & 31;
 int up = of >> 5;
@@ -2056,8 +2051,8 @@ int is = 8 * hn + (lq >> 4) + 2 * up;
 // Q8_0 (the split row layout: the row's f16 scales, then its quants): a
 // "superblock" is 256 elements — eight blocks — so lane l takes elements
 // 4l .. 4l + 3 and 128 + 4l .. of it; its quants are int8 already.
-@ __lk_bq_q8 i nb → String {
-    ^ ( __lk_bq nb 256 272 `int qh8 = (int)(lane >> 3);
+@ __lk_bq_q8 i P b acc i nb → String {
+    ^ ( __lk_bq P acc nb 256 272 `int qh8 = (int)(lane >> 3);
 ` `blkk * 256 + 4 * lane` `blkk * 256 + 128 + 4 * lane` `    unsigned int qwa# = LD32(W, wr# + 2 * ngx + blkk * 256 + 4 * lane);
     unsigned int qwb# = LD32(W, wr# + 2 * ngx + blkk * 256 + 128 + 4 * lane);
     unsigned int dwa# = LD16(W, wr# + 2 * (blkk * 8 + qh8));
@@ -2077,7 +2072,7 @@ int is = 8 * hn + (lq >> 4) + 2 * up;
     ^ o
 }
 
-@ __lk_bq_iq4xs i nb → String {
+@ __lk_bq_iq4xs i P b acc i nb → String {
     : ~ String w ( string_from `    unsigned int qw = qw#;
     int shi = (int)(dh# >> 16);
     int ls = (int)((sl4# >> (8 * (ib >> 1) + 4 * (ib & 1))) & 15u) | (((shi >> (2 * ib)) & 3) << 4);
@@ -2094,7 +2089,7 @@ int is = 8 * hn + (lq >> 4) + 2 * up;
     ( string_push_str w ( string_data ( __lk_iq4b `qw >> 20` ) ) ) ( string_push_str w ` << 16) | (` )
     ( string_push_str w ( string_data ( __lk_iq4b `qw >> 28` ) ) ) ( string_push_str w ` << 24);
 ` )
-    ^ ( __lk_bq nb 256 136 `int ib = (int)(lane >> 2);
+    ^ ( __lk_bq P acc nb 256 136 `int ib = (int)(lane >> 2);
 int j = (int)((lane & 3) * 4);
 ` `blkk * 256 + ib * 32 + j` `blkk * 256 + ib * 32 + j + 16` `    unsigned int dh# = LD32(W, bp#);
     unsigned int sl4# = LD32(W, bp# + 4);
@@ -2312,6 +2307,10 @@ float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
 // The integer batched matvec over x quantised beforehand (`fresh`: quantise
 // it now) — lk_x8_ok first.
 @ lk_matvec_x8 GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd b fresh inout ( Vec GkLaunch ) plan → b {
+    ^ ( __lk_matvec_x8 kit w woff x xoff y yoff rows cols batch xq xd fresh F plan )
+}
+
+@ __lk_matvec_x8 GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd b fresh b acc inout ( Vec GkLaunch ) plan → b {
     ? fresh { ? ( lk_quant_x8 kit x xoff * batch cols xq xd plan ) {} { ^ F } } {}
     : i gt . w gt
     : ~ GkCall c ( gk_call_new )
@@ -2325,25 +2324,22 @@ float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
     : i wgb * / + rows - btr 1 btr ngr
     // (a row of 64+ superblocks: eight warps share it — 828 -> 888 GB/s on
     // a 27B model's 5120 × 17408 down projection)
-    = g_lk_bq_parts ? >= cols 16384 8 4
-    : i bthr * 32 g_lk_bq_parts
+    : i P ? >= cols 16384 8 4
+    : i bthr * 32 P
     : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` ? == gt 8 `nl_bq_q8_0_` `nl_bq_iq4_xs_` )
-    ? == g_lk_bq_parts 8 { ( string_push_str bn `w8_` ) } {}
-    ? g_lk_bq_acc { ( string_push_str bn `a_` ) } {}
+    ? == P 8 { ( string_push_str bn `w8_` ) } {}
+    ? acc { ( string_push_str bn `a_` ) } {}
     ( string_push_int bn nbt ) ( string_push_str bn `r` ) ( string_push_int bn btr )
-    ? == gt 12 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk F nbt ) ) wgb bthr plan ) } {}
-    ? == gt 13 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk T nbt ) ) wgb bthr plan ) } {}
-    ? == gt 14 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k nbt ) ) wgb bthr plan ) } {}
-    ? == gt 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q8 nbt ) ) wgb bthr plan ) } {}
-    ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs nbt ) ) wgb bthr plan )
+    ? == gt 12 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk P acc F nbt ) ) wgb bthr plan ) } {}
+    ? == gt 13 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk P acc T nbt ) ) wgb bthr plan ) } {}
+    ? == gt 14 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k P acc nbt ) ) wgb bthr plan ) } {}
+    ? == gt 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q8 P acc nbt ) ) wgb bthr plan ) } {}
+    ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs P acc nbt ) ) wgb bthr plan )
 }
 
 // y ← y + W·x (lk_matvec_x8's integer kernels, adding into y).
 @ lk_matvec_x8_acc GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd b fresh inout ( Vec GkLaunch ) plan → b {
-    = g_lk_bq_acc T
-    : b ok ( lk_matvec_x8 kit w woff x xoff y yoff rows cols batch xq xd fresh plan )
-    = g_lk_bq_acc F
-    ^ ok
+    ^ ( __lk_matvec_x8 kit w woff x xoff y yoff rows cols batch xq xd fresh T plan )
 }
 
 // ── tensor-core GEMM (prefill) ──────────────────────────────────────
@@ -5125,8 +5121,9 @@ if (live && lane < nv / nk) {
         : String b16 ( string_from `SHARED_F(qk, 10240);
 SHARED_F(vs, 1024);
 SHARED_F(gs, 128);
-long long h = bid / 4;
-int cg = (int)(bid % 4);
+long long ncg = (dv + 31) / 32;
+long long h = bid / ncg;
+int cg = (int)(bid % ncg);
 int p = (int)(tid & 7);
 int jc = (int)(tid >> 3) * 2;
 int hh = (int)(h < nv ? h : nv - 1);

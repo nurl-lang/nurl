@@ -99,7 +99,8 @@ $ `stdlib/core/slice.nu`
     ( Vec i ) attn
     ( Vec i ) npos
     ( Vec i ) sin
-    b gok  // recorded with PRM: replayed as a CUDA graph
+    b prm  // recorded with PRM: its replays upload PRM and patch nothing
+    b gtry  // (prm) a CUDA graph capture is still worth trying
     GpuGraph gr  // that graph, once captured
 }
 
@@ -2098,7 +2099,8 @@ $ `stdlib/core/slice.nu`
     } {}
     // the int8 GEMM's quantised x: a prefill chunk of the widest input a
     // matvec takes (CUDA)
-    ? . m warp {
+    // (NURLLAMA_G8=0: none of them — the f16 GEMM takes the float x)
+    ? & . m warp ( lk_g8_on ) {
         : ~ i g8c * 2 . m n_embd
         ? > . m n_ff g8c { = g8c . m n_ff } {}
         ? > . m q_dim g8c { = g8c . m q_dim } {}
@@ -2108,9 +2110,10 @@ $ `stdlib/core/slice.nu`
         = . m g8d ( __lm_scratch m / * LM_CHUNK g8c 32 )
         = . m g8s ( __lm_scratch m / * LM_CHUNK g8c 32 )
         = . m nsm ( gk_sm_count . m kit )
-        = . m prm ( gk_buf_view_as ( __lm_scratch m 8 ) 0 4 GK_I64 )
         = . m g8p ( __lm_scratch m ? > . m nsm 0 * . m nsm 16384 1 )
     } {}
+    // (the per-replay scalars of graph-replayed plans)
+    ? . m warp { = . m prm ( gk_buf_view_as ( __lm_scratch m 8 ) 0 4 GK_I64 ) } {}
     // (a speculative step verifies up to LM_MTP_MAX drafts + 1 at once)
     : i logit_rows ? . m bidir LM_CHUNK + LM_MTP_MAX 1
     = . m logitsd ( __lm_scratch m * logit_rows . m n_vocab )
@@ -3203,7 +3206,8 @@ $ `stdlib/core/slice.nu`
     // (a prefill chunk: a decode step's few positions keep the one-launch
     // kernel — 9 µs a layer against 16 for the pair)
     // (and no per-position states kept: the prefill form keeps none)
-    : b dprep & & & & . m warp == dk 128 ( gk_buf_ok . m dnsc ) >= count 16 == kp 0
+    // (lk_deltanet_prep: a warp a key head, a lane each of its value heads)
+    : b dprep & & & & & . m warp == dk 128 ( gk_buf_ok . m dnsc ) >= count 16 == kp 0 <= / nv nk 32
     ? dprep { = ok & ok ( lk_deltanet_prep kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L ) . m dnsc nk nv dk dv count p ) } {}
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_deltanet kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L )
@@ -3556,7 +3560,21 @@ $ `stdlib/core/slice.nu`
     ?? ( env_get `NURLLAMA_GRAPH` ) { T v → { ^ ! ( string_eq_raw v `0` ) } F → { ^ T } }
 }
 
+// One evaluation records and runs at a time in the process: a plan's
+// PRM bindings (lk_prm_on) and a graph capture (gpu_graph_begin) act on
+// process-wide state, which a second model's evaluation on another thread
+// must not see half way. (A server holds one model; this costs nothing.)
+@ __lm_gpu0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+: ( Locked i ) g_lm_gpu ( __lm_gpu0 )
+
 @ __lm_eval_core inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
+    : i tok ( locked_take [i] g_lm_gpu )
+    ( __lm_eval_core1 m ids first count pos0 kvlen causal logits_mode )
+    ( locked_restore [i] g_lm_gpu tok )
+}
+
+@ __lm_eval_core1 inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
     ? < count 1 { ^ } {}
     : i ne . m n_embd
 
@@ -3608,7 +3626,10 @@ $ `stdlib/core/slice.nu`
     // waits on the device that many times).
     : ~ ( Vec u ) rows ( vec_with_cap [u] ? >= . m embq_gt 0 0 * * count ne 4 )
     : i rb * ne 4
-    : b dev_embd & & >= . m embq_gt 0 <= count LM_CHUNK ( gk_buf_ok . m embq )
+    // (not under --weights: the rows come from the safetensors table then)
+    : ~ b st_on F
+    ?? . m st { T _sf → { = st_on T } F → {} }
+    : ~ b dev_embd & & & ! st_on >= . m embq_gt 0 <= count LM_CHUNK ( gk_buf_ok . m embq )
     ? dev_embd {
         // (the raw rows out of the mapping, dequantised on the device)
         : i rq . m embq_rb
@@ -3628,9 +3649,10 @@ $ `stdlib/core/slice.nu`
             F → {}
         }
         ~ != % ( vec_len [u] raw ) 4 0 { ( vec_push [u] raw 0 ) }
-        : b _ur ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m embq 0 / ( vec_len [u] raw ) 4 ) ( slice_from_vec [u] raw ) )
+        : b ur ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m embq 0 / ( vec_len [u] raw ) 4 ) ( slice_from_vec [u] raw ) )
         : ~ ( Vec GkLaunch ) ep ( vec_new [GkLaunch] )
-        : b _ed & ( lk_embd_dequant . m kit . m embq . m embq_gt rq ne count . m xd ep ) ( lk_run ep )
+        // (a failed upload or dequantise: the host rows below instead)
+        = dev_embd & ur & ( lk_embd_dequant . m kit . m embq . m embq_gt rq ne count . m xd ep ) ( lk_run ep )
     } {}
     ? | dev_embd != ( vec_len [i] . m embd_tag ) 0 {} {
         = . m embd_host ( vec_zeroed [u] * LM_EMB_SLOTS rb )
@@ -3679,10 +3701,13 @@ $ `stdlib/core/slice.nu`
     // replays as one CUDA graph (NURLLAMA_GRAPH=0: launch by launch)
     : b gok & & & & & . m warp . m hybrid ! . m mla . m kv16 <= count + LM_MTP_MAX 1 ( gk_buf_ok . m prm )
     : b gok2 & gok ( __lm_graph_on )
+    // (the upload completes before a graph launch reads it:
+    // gpu_graph_launch orders itself after the legacy stream's copies)
+    : ~ b prm_up T
     ? gok2 {
         : ~ ( Vec u ) pv ( vec_with_cap [u] 32 )
         ( bytes_push_u64_le pv # u64 pos0 ) ( bytes_push_u64_le pv # u64 npos0 ) ( bytes_push_u64_le pv # u64 . m spec_sin ) ( bytes_push_u64_le pv # u64 0 )
-        : b _pu ( gk_dbuf_upload_bytes . m kit . m prm ( slice_from_vec [u] pv ) )
+        = prm_up ( gk_dbuf_upload_bytes . m kit . m prm ( slice_from_vec [u] pv ) )
     } {}
     : ~ i pi -1
     : ~ i k 0
@@ -3696,18 +3721,20 @@ $ `stdlib/core/slice.nu`
     : ~ b ran T
     ? >= pi 0 {
         = ran ( vec_apply [LmPlan b] . m plans pi F \ inout LmPlan q → b {
-            ? & gok2 . q gok {
-                ? ( gpu_graph_ok . q gr ) {} {
-                    : b _gb ( gpu_graph_begin ggpu )
-                    : b _gr ( lk_run . q l )
-                    = . q gr ( gpu_graph_end ggpu )
-                    ? ( gpu_graph_ok . q gr ) {} {
-                        // (capture failed: launch by launch from now on)
-                        = . q gok F
-                        ^ ( lk_run . q l )
-                    }
-                }
-                ^ == 0 ( gpu_graph_launch ggpu . q gr )
+            // A PRM plan: its launches read the uploaded scalars — as one
+            // graph, or (no graph) launch by launch, never patched
+            ? . q prm {
+                ? prm_up {} { ^ F }
+                ? & . q gtry ! ( gpu_graph_ok . q gr ) {
+                    ? ( gpu_graph_begin ggpu ) {
+                        : b _gr ( lk_run . q l )
+                        = . q gr ( gpu_graph_end ggpu )
+                    } {}
+                    // (no capture: never tried again; the plan runs as is)
+                    ? ( gpu_graph_ok . q gr ) {} { = . q gtry F }
+                } {}
+                ? ( gpu_graph_ok . q gr ) { ^ == 0 ( gpu_graph_launch ggpu . q gr ) } {}
+                ^ ( lk_run . q l )
             } {}
             : ~ b ok T
             : ~ i j 0
@@ -3735,14 +3762,17 @@ $ `stdlib/core/slice.nu`
         ? gok2 { ( lk_prm_on . m prm ) } {}
         : b ok ( __lm_emit m p count pos0 kvlen causal logits_mode keep )
         ? gok2 { ( lk_prm_off ) } {}
-        = ran & ok ( lk_run p )
+        // (a PRM plan with a launch only patching could move — none today —
+        // is not kept: a replay could not update it)
+        ? & gok2 > ( vec_len [i] . m pl_npos ) 0 { = keep F } {}
+        = ran & & ok prm_up ( lk_run p )
         ? & ok keep {
             // the oldest shape makes room
             ? >= ( vec_len [LmPlan] . m plans ) LM_PLANS { : ?LmPlan _old ( vec_remove [LmPlan] . m plans 0 ) } {}
             ( vec_push [LmPlan] . m plans @ LmPlan { p count causal logits_mode ( mem_replace [( Vec i )] . m pl_rope ( vec_new [i] ) )
                 ( mem_replace [( Vec i )] . m pl_copy ( vec_new [i] ) ) ( mem_replace [( Vec i )] . m pl_copyw ( vec_new [i] ) )
                 ( mem_replace [( Vec i )] . m pl_attn ( vec_new [i] ) ) ( mem_replace [( Vec i )] . m pl_npos ( vec_new [i] ) )
-                ( mem_replace [( Vec i )] . m pl_sin ( vec_new [i] ) ) & gok2 == ( vec_len [i] . m pl_npos ) 0 ( gpu_graph_none ) } )
+                ( mem_replace [( Vec i )] . m pl_sin ( vec_new [i] ) ) gok2 gok2 ( gpu_graph_none ) } )
         } {}
     }
 

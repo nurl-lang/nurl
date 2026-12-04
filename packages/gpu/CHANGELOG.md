@@ -16,6 +16,10 @@
   ~0.44 ms of host time for it before. Needs a toolchain whose
   `cuda_stubs` carries `cuGraphUpload` (added alongside) to link where
   there is no CUDA driver.
+- `gpu_graph_launch` first drains the legacy stream: the graph's own
+  stream is non-blocking, so an upload the graph reads (a pageable
+  `cuMemcpyHtoD`, which may return before its DMA lands) was not ordered
+  before it.
 
 ## [0.17.11] — 2026-12-02
 

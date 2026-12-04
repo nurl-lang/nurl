@@ -83,6 +83,7 @@ parity() {
 import sys, numpy as np
 w, tol, top = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
 a = np.loadtxt(w+'/ours.logits'); b = np.loadtxt(w+'/ref.logits')
+assert a.ndim == 1 and b.ndim == 1 and a.shape == b.shape, "logits shapes %s vs %s" % (a.shape, b.shape)
 span = b.max() - b.min()
 assert a.argmax() == b.argmax(), "argmax differs"
 assert list(np.argsort(-a)[:top]) == list(np.argsort(-b)[:top]), "top-%d differ" % top
@@ -99,6 +100,7 @@ PYEOF
 import sys, numpy as np
 w, tol, top = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
 a = np.loadtxt(w+'/ours.logits'); b = np.loadtxt(w+'/ref.logits')
+assert a.ndim == 1 and b.ndim == 1 and a.shape == b.shape, "logits shapes %s vs %s" % (a.shape, b.shape)
 span = b.max() - b.min()
 assert a.argmax() == b.argmax(), "argmax differs"
 assert np.abs(a-b).max() < span*tol, "max delta %g vs span %g" % (np.abs(a-b).max(), span)

@@ -1261,7 +1261,7 @@ $ `stdlib/core/slice.nu`
                 ( nurl_println ( string_data out ) )
                 ?? ( env_get `NURLLAMA_VERBOSE` ) { T _v → {
                         : String pm ( string_from `[nurllama] device pool: ` )
-                        ( string_push_int pm / ( gk_pool_idle_bytes ) 1048576 ) ( string_push_str pm ` MiB idle in ` ) ( string_push_int pm ( gk_pool_count ) ) ( string_push_str pm ` blocks` )
+                        ( string_push_int pm / ( gk_pool_idle_bytes ) 1048576 ) ( string_push_str pm ` MiB idle; ` ) ( string_push_int pm ( gk_pool_count ) ) ( string_push_str pm ` blocks in all` )
                         ( nurl_eprintln ( string_data pm ) ) } F → {} }
                 ^ 0
             }

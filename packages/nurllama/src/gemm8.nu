@@ -45,6 +45,13 @@ $ `kernels.nu`
     ?? ( env_get `NURLLAMA_G8` ) { T gv → { ?? ( string_to_int gv ) { T gn → { = g_lk_g8 gn } F _ → {} } } F → {} }
 }
 
+// Is the int8 GEMM on (NURLLAMA_G8)? (A model allocates its x buffers
+// only then.)
+@ lk_g8_on → b {
+    ( __lk_g8_env )
+    ^ >= g_lk_g8 1
+}
+
 // Can lk_gemm8 take this product? (xq: the quantised x's buffer, viewed as
 // bytes — batch·cols of them must fit.)
 @ lk_g8_ok b warp LkW w i woff i rows i cols i batch GkBuf xq → b {

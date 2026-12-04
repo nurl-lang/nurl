@@ -19,7 +19,9 @@ now holds ~179k positions).
   Q6_K, Q8_0, IQ4_XS), K-quant mins by one f16 MMA a step, tail tiles split
   along K with a fixed-order fixup (results do not depend on timing). x
   lies in each 32-byte group as the MMA's B fragment takes it, so a tile
-  row is a plain 16-byte copy (gpukit LDQ). `NURLLAMA_G8=0`: the f16 GEMM.
+  row is a plain 16-byte copy (gpukit LDQ). `NURLLAMA_G8=0` turns the
+  int8 GEMM off (and allocates none of its buffers): the shape-based
+  dispatch it bypassed takes those products again.
 - **Tensor-core flash attention for prefill** (`src/fattn_tc.nu`): f16
   MMA, q4 / f16 KV, GQA rows a warp, online softmax in the accumulators.
   `NURLLAMA_FA_TC=0`: the warp kernel.
@@ -38,8 +40,8 @@ now holds ~179k positions).
   writes and adds as before), so the RMSNorm after them reads it only and
   spreads over n/256 blocks; the sigmoid gate and DeltaNet's gated norm
   leave their output quantised for the next matvec; beta and alpha are one
-  launch; Q8_0 and the 64+-superblock rows take the integer matvecs with
-  eight warps a row.
+  launch; Q8_0 takes the integer (DP4A) matvecs, and rows of 64+
+  superblocks (16384+ columns) share eight warps a row instead of four.
 - DeltaNet prefill: per-position norms and gates in one parallel prep
   kernel, the recurrence staging 16 steps in shared memory (496 -> 183 us
   a layer).
@@ -47,6 +49,11 @@ now holds ~179k positions).
   blocks come from 32 MB chunks: ~600 MB less than a cuMemAlloc a tensor;
   the token table is dequantised on the device from raw rows; the context
   is sized after the upload pool is released.
+- One evaluation records and runs at a time in the process (the PRM
+  bindings and a graph capture act on process-wide state); a graph launch
+  waits for the uploads before it (gpu 0.17.12). The token table's device
+  path stands aside under `--weights` and falls back to the host rows when
+  its upload or dequantise fails.
 - `tests/qwen35_test.sh` checks the exact forms (`NURLLAMA_G8=0
   NURLLAMA_X8=0 NURLLAMA_FA_TC=0`) to 1e-3 of the span with the same top-5,
   and the default int8 forms to 2e-2 with the same argmax.

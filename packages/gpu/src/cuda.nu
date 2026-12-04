@@ -479,8 +479,14 @@ unsafe @ cuda_graph_end → i {
 }
 
 // Launch the captured sequence and wait for it. 0 = ok.
+// (The graph's stream is non-blocking: nothing orders it after work on
+// the legacy stream — an upload the graph reads, whose pageable copy may
+// return before its DMA lands. So that stream is drained first; with the
+// device idle between replays this costs microseconds.)
 raw @ cuda_graph_launch i exec → i {
     : i st ( __cuda_gstream )
+    : i rc0 # i ( cuStreamSynchronize 0 )
+    ? == rc0 0 {} { ^ rc0 }
     : i rc # i ( cuGraphLaunch exec st )
     ? == rc 0 { ^ # i ( cuStreamSynchronize st ) } {}
     ^ rc

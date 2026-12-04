@@ -277,20 +277,32 @@ else
     bad "mmacheck build"; tail -4 "$WORK/mmabuild.err"
 fi
 
+# A check run on the CPU backend and on the default one, each into its own
+# log: each run must exit 0 and print `<tag>|ok` (or `<tag>|SKIP` — no
+# backend); a run that prints neither fails the check.
+two_backends() { # tag binary label
+    local tag=$1 bin=$2 label=$3 be verdicts="" fail=0
+    for be in cpu default; do
+        if [ $be = cpu ]; then NURL_GPU=cpu "$bin" > "$WORK/$tag.$be.out" 2>&1
+        else "$bin" > "$WORK/$tag.$be.out" 2>&1; fi
+        local rc=$?
+        if [ $rc -ne 0 ] || grep -q "FAIL" "$WORK/$tag.$be.out"; then
+            fail=1; echo "    ($be: exit $rc)"; sed 's/^/    /' "$WORK/$tag.$be.out"
+        elif grep -q "^$tag|ok" "$WORK/$tag.$be.out"; then
+            verdicts="$verdicts$(grep -o 'ok [a-z]*' "$WORK/$tag.$be.out" | head -1) "
+        elif grep -q "^$tag|SKIP" "$WORK/$tag.$be.out"; then
+            verdicts="${verdicts}skip($be) "
+        else
+            fail=1; echo "    ($be: no verdict)"; sed 's/^/    /' "$WORK/$tag.$be.out"
+        fi
+    done
+    if [ $fail -ne 0 ]; then bad "$label"; else ok "$label ($verdicts)"; fi
+}
+
 # IMMA16832 / IMMA16816: one warp's int8 m16n8k32 / m16n8k16 against a host
 # product, exactly — the CPU backend's emulation and the device's MMA.
 if $NURL tests/immacheck.nu "$WORK/immacheck" >/dev/null 2>"$WORK/immabuild.err"; then
-    NURL_GPU=cpu "$WORK/immacheck" > "$WORK/imma.out" 2>&1; rc_cpu=$?
-    "$WORK/immacheck" >> "$WORK/imma.out" 2>&1; rc_def=$?
-    if [ "$rc_cpu" -ne 0 ] || [ "$rc_def" -ne 0 ] || grep -q "FAIL" "$WORK/imma.out"; then
-        bad "IMMA16832 (exit cpu=$rc_cpu default=$rc_def)"; sed 's/^/    /' "$WORK/imma.out"
-    elif grep -q "^imma|SKIP" "$WORK/imma.out" && ! grep -q "^imma|ok" "$WORK/imma.out"; then
-        echo "  (imma check skipped — no backend)"
-    elif grep -q "^imma|ok" "$WORK/imma.out"; then
-        ok "IMMA16832 / IMMA16816 vs host product ($(grep -o 'ok [a-z]*' "$WORK/imma.out" | tr '\n' ' '))"
-    else
-        bad "IMMA16832: no verdict"; sed 's/^/    /' "$WORK/imma.out"
-    fi
+    two_backends imma "$WORK/immacheck" "IMMA16832 / IMMA16816 vs host product"
 else
     bad "immacheck build"; tail -4 "$WORK/immabuild.err"
 fi
@@ -298,15 +310,7 @@ fi
 # LDQ: a 16-byte group of a byte buffer, clamped past the end; an
 # unaligned view refused — the C build and the device.
 if $NURL tests/ldqcheck.nu "$WORK/ldqcheck" >/dev/null 2>"$WORK/ldqbuild.err"; then
-    NURL_GPU=cpu "$WORK/ldqcheck" > "$WORK/ldq.out" 2>&1; rc_cpu=$?
-    "$WORK/ldqcheck" >> "$WORK/ldq.out" 2>&1; rc_def=$?
-    if [ "$rc_cpu" -ne 0 ] || [ "$rc_def" -ne 0 ] || grep -q "FAIL" "$WORK/ldq.out"; then
-        bad "LDQ (exit cpu=$rc_cpu default=$rc_def)"; sed 's/^/    /' "$WORK/ldq.out"
-    elif grep -q "^ldq|ok" "$WORK/ldq.out"; then
-        ok "LDQ 16-byte loads ($(grep -o 'ok [a-z]*' "$WORK/ldq.out" | tr '\n' ' '))"
-    else
-        echo "  (ldq check skipped — no backend)"
-    fi
+    two_backends ldq "$WORK/ldqcheck" "LDQ 16-byte loads"
 else
     bad "ldqcheck build"; tail -4 "$WORK/ldqbuild.err"
 fi
