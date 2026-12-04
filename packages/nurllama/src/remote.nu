@@ -624,7 +624,15 @@ $ `weblog.nu`
 // Queue `msg` (a JSON object, given its `seq` here) for session `id`'s
 // agent, if `guid` owns it, it is open and its inbox has room. `ask` > 0:
 // `msg` answers that question — only while the agent asks it, and once.
+@ __rem_gfloor0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+// This run's generation floor (gen · 2^32; 0 before rem_restore): a
+// session's seqs stay below the next one's, or an ack from before a later
+// restart could drop what comes after it.
+: ( Locked i ) g_rem_gfloor ( __rem_gfloor0 )
+
 @ __rem_send i id s guid Json msg i ask → i {
+    : i gf ( locked_get [i] g_rem_gfloor )
     ?? ( __rem_find id ) {
         T h → {
             : ~ RemSess x ( locked_take [RemSess] h )
@@ -642,6 +650,12 @@ $ `weblog.nu`
                 = bytes + bytes ( string_len ( vec_at [String] . x inbox k ) )
                 = k + k 1
             }
+            // (the room this generation leaves: past it, nothing more is
+            // taken until a restart starts the next one)
+            ? >= + . x seq 1 + gf 4294967296 {
+                ( locked_restore [RemSess] h x )
+                ^ REM_FULL
+            } {}
             = . x seq + . x seq 1
             : b _q ( json_obj_set msg `seq` ( json_int . x seq ) )
             : String txt ( json_stringify msg )
@@ -770,6 +784,7 @@ $ `weblog.nu`
         ^ 0
     }
     : i gfloor * gen 4294967296
+    ( locked_set [i] g_rem_gfloor gfloor )
     // (more than REM_KEEP kept — an eviction whose delete did not land:
     // the ones rem_open would let go, closed first, then the least
     // recently changed)
