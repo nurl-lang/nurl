@@ -2970,10 +2970,14 @@ static OVERLAPPED nurl__ov_at(long long off) {
  * included — can rename or delete the file: a download staged in a file
  * the downloader holds (and locks) could not be moved into place when
  * done, where POSIX renames an open file without a second thought. Here
- * the file is opened with CreateFileW sharing read, write AND delete, its
- * UTF-8 path widened to UTF-16 as nurl_file_map does, and the handle
- * wrapped in a CRT descriptor (_open_osfhandle), so close(), the
- * positional I/O above and nurl_fd_try_lock work on it unchanged.
+ * the file is opened with CreateFileA sharing read, write AND delete, and
+ * the handle wrapped in a CRT descriptor (_open_osfhandle), so close(),
+ * the positional I/O above and nurl_fd_try_lock work on it unchanged.
+ * The path is read in the ANSI code page, as _open, fopen (read_file,
+ * file_open) and MoveFileExA (fs_rename) read it: one name, one file,
+ * whichever of them reaches it. A path built from getenv (a home
+ * directory) comes in that code page too, so a UTF-8 reading would
+ * refuse a user directory whose name is not ASCII.
  * O_CLOEXEC is the CRT's _O_NOINHERIT there (posix_const): the handle is
  * not inherited. Elsewhere it is open(2) itself. */
 #ifdef __wasi__
@@ -2997,17 +3001,10 @@ int nurl_fd_open(const char *path, int flags, int mode) {
     sa.bInheritHandle = (flags & _O_NOINHERIT) ? FALSE : TRUE;
     DWORD attrs = (flags & _O_CREAT) && !(mode & 0200) ? FILE_ATTRIBUTE_READONLY
                                                         : FILE_ATTRIBUTE_NORMAL;
-    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    if (wn <= 0) { errno = EINVAL; return -1; }
-    wchar_t *wpath = (wchar_t *)malloc((size_t)wn * sizeof(wchar_t));
-    if (!wpath) { errno = ENOMEM; return -1; }
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wn);
-    HANDLE h = CreateFileW(wpath, access,
+    HANDLE h = CreateFileA(path, access,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            &sa, disp, attrs, NULL);
-    DWORD open_err = GetLastError();
-    free(wpath);
-    if (h == INVALID_HANDLE_VALUE) return nurl__fs_windows_error(open_err);
+    if (h == INVALID_HANDLE_VALUE) return nurl__fs_windows_error(GetLastError());
     int fd = _open_osfhandle((intptr_t)h,
                              flags & (_O_RDONLY | _O_APPEND | _O_NOINHERIT));
     if (fd < 0) { CloseHandle(h); errno = EMFILE; return -1; }
@@ -10046,10 +10043,18 @@ int mkstemp(char *tmpl) {
  * are in scope, a mismatched definition is a compile error. The IR calls
  * `i64 @write`; a 32-bit C return lands zero-extended in RAX on x64, the
  * same contract every other narrow extern already rides. */
-/* POSIX's isatty answers 1 for a terminal; UCRT's _isatty answers any
- * nonzero value (64 on a console), which a caller testing `== 1` read as
- * "not a terminal" (ncode --wizard refused every Windows console). */
-int isatty(int fd)                         { return _isatty(fd) ? 1 : 0; }
+/* POSIX's isatty answers 1 for a terminal. UCRT's _isatty answers 64
+ * (which a caller testing `== 1` read as "not a terminal": ncode --wizard
+ * refused every Windows console), and answers it for ANY character
+ * device: NUL, a printer, a serial port. A terminal here is a console,
+ * the one device GetConsoleMode accepts: 1 for it, else 0 with ENOTTY. */
+int isatty(int fd) {
+    DWORD mode;
+    HANDLE h = (HANDLE)_get_osfhandle(fd);
+    if (h != INVALID_HANDLE_VALUE && _isatty(fd) && GetConsoleMode(h, &mode)) return 1;
+    errno = ENOTTY;
+    return 0;
+}
 int write(int fd, const void *buf, unsigned int n) {
     return _write(fd, buf, n);
 }

@@ -70,7 +70,7 @@ $ `stdlib/std/fs.nu`
 
 & `c` @ nurl_fd_try_lock i32 fd → i
 
-// open(2), and on Windows a CreateFileW that shares the file for delete
+// open(2), and on Windows a CreateFileA that shares the file for delete
 // too, so a held file can be renamed or deleted as on POSIX
 // (stdlib/runtime_core.c).
 & `c` @ nurl_fd_open in s path i32 flags i32 mode → i32

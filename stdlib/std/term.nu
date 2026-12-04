@@ -65,9 +65,9 @@ raw : TermState { i fd ( Vec u ) saved }
     ^ out
 }
 
-// isatty(3) answers nonzero for a terminal: 1 on POSIX, but UCRT's
-// _isatty (which an MSVC link can bind isatty to) answers 64 on a
-// console, so the test is != 0, never == 1.
+// isatty(3) answers nonzero for a terminal (1 on POSIX, and from the
+// runtime's Windows isatty, which answers only for a console; UCRT's own
+// _isatty answers 64), so the test is != 0, never == 1.
 @ term_is_tty i fd → b {
     ^ != # i ( isatty # i32 fd ) 0
 }
