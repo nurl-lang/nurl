@@ -67,7 +67,7 @@ $ `kernels.nu`
     ? | < batch g_lk_gemm_min < rows 16 { ^ F } {}
     ? > * batch cols * 4 ( gk_buf_len xq ) { ^ F } {}
     // (word loads: Q4_K / Q5_K / Q8_0 rows start 4-aligned; Q6_K's 210-byte
-    // blocks are read a half-word pair at a time where they are not)
+    // blocks are read as half-words)
     ? kq { ^ & == % cols 256 0 == % woff ? == gt 14 2 4 0 } {}
     ^ & == % cols 128 0 == % woff 4 0
 }
@@ -185,14 +185,6 @@ if (jt < NT && rr < rows && pp < batch) {
     ( string_append o c2 )
 }
 
-// The word at byte `e` of W, whose address may be 2 mod 4 (Q6_K blocks).
-@ __lk_g8_w32 s e → String {
-    : ~ String o ( string_from `(((` )
-    ( string_push_str o e ) ( string_push_str o `) & 3u) == 0u ? LD32(W, ` ) ( string_push_str o e )
-    ( string_push_str o `) : (LD16(W, ` ) ( string_push_str o e ) ( string_push_str o `) | (LD16(W, (` ) ( string_push_str o e ) ( string_push_str o `) + 2u) << 16)))` )
-    ^ o
-}
-
 // A weight unit's row pair (rows r and r + 8 of a 16-row tile) and its
 // byte bases — the K-quants' (four units; `%S` the items' shift to the pair).
 : s G8_WD `unsigned int wr%U = 0u; unsigned int wr8%U = 0u; int wcq%U = 0;
@@ -231,10 +223,16 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
     = t ( string_replace t `%S` ? q8 `5` `4` )
     = t ( string_replace t `%Q` ? q8 `3` `1` )
     = t ( string_replace t `%A` ? q8 `2u * nb8 + 32u * (unsigned int)wcq%U` `0u` )
+    ? == gt 14 { ( string_push_str t `unsigned int pqa%Uh = 0u; unsigned int pqb%Uh = 0u; unsigned int pha%Uh = 0u; unsigned int phb%Uh = 0u;
+` ) } {}
     ( __lk_g8_unit o ( string_data t ) u 0 )
 }
 
 // A unit's global loads (into its prefetch registers) for the tile at kq.
+// The loaded words stay raw: whatever combines or shifts them is done
+// where the next tile is stored (__lk_g8_ws), not here. Done here, it
+// waits on the load in the middle of the MMA phase, with only two warps a
+// scheduler to cover it: Q6_K's half-word joins cost its GEMM ~11%.
 @ __lk_g8_wg inout String o i u i gt → v {
     ? == gt 23 {
         ( __lk_g8_unit o `    pqa%U = LD32(W, wr%U + kb + 64u * hh);
@@ -252,11 +250,10 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
         : ~ String t ( string_from `    {
     unsigned int qo = kb + 64u * hh + 32u * (unsigned int)wcq%U;
     unsigned int ho = kb + 128u + 32u * hh;
-    pqa%U = ` )
-        ( string_append t ( __lk_g8_w32 `wr%U + qo` ) ) ( string_push_str t `;
-    pqb%U = ` ) ( string_append t ( __lk_g8_w32 `wr8%U + qo` ) ) ( string_push_str t `;
-    pha%U = ` ) ( string_append t ( __lk_g8_w32 `wr%U + ho` ) ) ( string_push_str t ` >> (2 * wcq%U);
-    phb%U = ` ) ( string_append t ( __lk_g8_w32 `wr8%U + ho` ) ) ( string_push_str t ` >> (2 * wcq%U);
+    pqa%U = LD16(W, wr%U + qo); pqa%Uh = LD16(W, wr%U + qo + 2u);
+    pqb%U = LD16(W, wr8%U + qo); pqb%Uh = LD16(W, wr8%U + qo + 2u);
+    pha%U = LD16(W, wr%U + ho); pha%Uh = LD16(W, wr%U + ho + 2u);
+    phb%U = LD16(W, wr8%U + ho); phb%Uh = LD16(W, wr8%U + ho + 2u);
     }
 ` )
         ( __lk_g8_unit o ( string_data t ) u 0 )
@@ -267,8 +264,8 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
     unsigned int c = 2u * hh + (unsigned int)wcq%U;
     pqa%U = LD32(W, wr%U + kb + 48u + 32u * c);
     pqb%U = LD32(W, wr8%U + kb + 48u + 32u * c);
-    pha%U = LD32(W, wr%U + kb + 16u) >> (2u * c);
-    phb%U = LD32(W, wr8%U + kb + 16u) >> (2u * c);
+    pha%U = LD32(W, wr%U + kb + 16u);
+    phb%U = LD32(W, wr8%U + kb + 16u);
     }
 ` `    {
     unsigned int c = 2u * hh + (unsigned int)wcq%U;
@@ -329,10 +326,14 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
         ( __lk_g8_unit o `    {
     int it = (int)tid + %O;
     int o = (it >> 4) * 36 + 8 * ((it >> 3) & 1) + (it & 7);
-    unsigned int la = ((pqa%U & 252645135u) | ((pha%U & 50529027u) << 4)) ^ 538976288u;
-    unsigned int lb = ((pqb%U & 252645135u) | ((phb%U & 50529027u) << 4)) ^ 538976288u;
-    unsigned int ua = (((pqa%U >> 4) & 252645135u) | (((pha%U >> 4) & 50529027u) << 4)) ^ 538976288u;
-    unsigned int ub = (((pqb%U >> 4) & 252645135u) | (((phb%U >> 4) & 50529027u) << 4)) ^ 538976288u;
+    unsigned int qa = pqa%U | (pqa%Uh << 16);
+    unsigned int qb = pqb%U | (pqb%Uh << 16);
+    unsigned int ha = (pha%U | (pha%Uh << 16)) >> (2 * wcq%U);
+    unsigned int hb = (phb%U | (phb%Uh << 16)) >> (2 * wcq%U);
+    unsigned int la = ((qa & 252645135u) | ((ha & 50529027u) << 4)) ^ 538976288u;
+    unsigned int lb = ((qb & 252645135u) | ((hb & 50529027u) << 4)) ^ 538976288u;
+    unsigned int ua = (((qa >> 4) & 252645135u) | (((ha >> 4) & 50529027u) << 4)) ^ 538976288u;
+    unsigned int ub = (((qb >> 4) & 252645135u) | (((hb >> 4) & 50529027u) << 4)) ^ 538976288u;
     ST(wq, o, (long long)(la | (la & 538976288u) * 6u) | ((long long)(lb | (lb & 538976288u) * 6u) << 32));
     ST(wq, o + 16, (long long)(ua | (ua & 538976288u) * 6u) | ((long long)(ub | (ub & 538976288u) * 6u) << 32));
     }
@@ -344,8 +345,11 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
     int it = (int)tid + %O;
     int sw = (it >> 3) & 1;
     int o = (it >> 4) * 36 + 16 * sw + (it & 7);
-    long long lo = (long long)((pqa%U & 252645135u) | ((pha%U & 16843009u) << 4)) | ((long long)((pqb%U & 252645135u) | ((phb%U & 16843009u) << 4)) << 32);
-    long long hi = (long long)(((pqa%U >> 4) & 252645135u) | (((pha%U >> 1) & 16843009u) << 4)) | ((long long)(((pqb%U >> 4) & 252645135u) | (((phb%U >> 1) & 16843009u) << 4)) << 32);
+    unsigned int c = 2u * (unsigned int)((kk >> 7) & 1) + (unsigned int)wcq%U;
+    unsigned int ha = pha%U >> (2u * c);
+    unsigned int hb = phb%U >> (2u * c);
+    long long lo = (long long)((pqa%U & 252645135u) | ((ha & 16843009u) << 4)) | ((long long)((pqb%U & 252645135u) | ((hb & 16843009u) << 4)) << 32);
+    long long hi = (long long)(((pqa%U >> 4) & 252645135u) | (((ha >> 1) & 16843009u) << 4)) | ((long long)(((pqb%U >> 4) & 252645135u) | (((hb >> 1) & 16843009u) << 4)) << 32);
     ST(wq, o + 8 * sw, sw == 0 ? lo : hi);
     ST(wq, o + 8 - 8 * sw, sw == 0 ? hi : lo);
     }
@@ -402,8 +406,8 @@ unsigned int pdm = 0u; unsigned int ps0 = 0u; unsigned int ps1 = 0u; unsigned in
         ^
     } {}
     ? == gt 14 {
-        ( string_push_str o `    ps0 = ` ) ( string_append o ( __lk_g8_w32 `sr + kb + 192u + 8u * hh + 4u * (unsigned int)(tid & 1)` ) )
-        ( string_push_str o `;
+        ( string_push_str o `    ps0 = LD16(W, sr + kb + 192u + 8u * hh + 4u * (unsigned int)(tid & 1));
+    ps1 = LD16(W, sr + kb + 194u + 8u * hh + 4u * (unsigned int)(tid & 1));
     pdm = LD16(W, sr + kb + 208u);
 ` )
         ^
@@ -443,10 +447,11 @@ unsigned int pdm = 0u; unsigned int ps0 = 0u; unsigned int ps1 = 0u; unsigned in
     int r = (int)tid >> 1;
     int t = (int)tid & 1;
     float d = F16(pdm);
-    ST(wsc, r * 8 + 4 * t, d * (float)(signed char)(ps0 & 255u));
-    ST(wsc, r * 8 + 4 * t + 1, d * (float)(signed char)((ps0 >> 8) & 255u));
-    ST(wsc, r * 8 + 4 * t + 2, d * (float)(signed char)((ps0 >> 16) & 255u));
-    ST(wsc, r * 8 + 4 * t + 3, d * (float)(signed char)(ps0 >> 24));
+    unsigned int s0 = ps0 | (ps1 << 16);
+    ST(wsc, r * 8 + 4 * t, d * (float)(signed char)(s0 & 255u));
+    ST(wsc, r * 8 + 4 * t + 1, d * (float)(signed char)((s0 >> 8) & 255u));
+    ST(wsc, r * 8 + 4 * t + 2, d * (float)(signed char)((s0 >> 16) & 255u));
+    ST(wsc, r * 8 + 4 * t + 3, d * (float)(signed char)(s0 >> 24));
     }
 ` )
         ^
