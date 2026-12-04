@@ -2,6 +2,132 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.30.0] — 2026-12-04
+
+### Added
+
+- **Web chat: the context it fills.** The bar shows the conversation's
+  size in tokens against the model's context (`12,345 / 32,768 tokens`,
+  amber past 80 %, red past 95 %): the system prompt, every turn and the
+  attached files through the model's own chat template and tokenizer —
+  what the next turn sends. `GET /web/conversations/:id/tokens`; with no
+  model resident it is an estimate (bytes / 4), and says so. The stream's
+  last frame carries `context_tokens` (reasoning included) and `n_ctx`.
+- **Copy buttons**: every code block has one (its language named in its
+  header), and every reply a *Copy* for its markdown.
+- **Markdown**: GFM tables (column alignment, `|` inside a code span),
+  headings h1–h6 and setext, bold, italic, both, ~~strikethrough~~,
+  links (inline, `<auto>`, bare URLs; only http(s), mailto and relative
+  ones become links), nested and ordered lists (with their start), task
+  lists, block quotes, rules. Still no regular expressions, and raw HTML
+  is shown as text. `tests/webui_md_test.sh` runs the page's own renderer
+  under node.
+- **Mermaid diagrams.** A finished ```` ```mermaid ```` block in a reply is
+  drawn (flowcharts, sequence, class, state, ER, gantt, pie, … — all of
+  mermaid.js 12.4.1), with *Source* / *SVG* / *Copy* in its header and a
+  click to enlarge; a block still streaming in stays code, a broken one
+  shows mermaid's error over its source, and a drawn one is not redrawn
+  on every token. The library is not compiled in: the first page that
+  needs it asks `GET /assets/mermaid-12.4.1.min.js`, and the server
+  fetches it once with `packages/http-client`, checks the pinned SHA-256,
+  and keeps it in `$NURLLAMA_HOME/assets` — served, `immutable`, ever
+  after from the copy checked when the server first read it, held in
+  memory with its gzip form (`src/assets.nu`).
+  `NURLLAMA_MERMAID_URL` fetches it from a mirror instead; a copy put
+  there by hand is used once its hash checks. A failed fetch is not
+  retried for a minute. Drawn with `securityLevel: "strict"`.
+- **Branches.** *⎇ Branch* under a reply makes a new conversation holding
+  the turns up to and including it (and their files) — none after; the
+  original is unchanged. Branches nest under their parent in the sidebar
+  and open with a link back to it; deleting a parent leaves its branches
+  whole. `POST /web/conversations/:id/branch {message_id}`; messages now
+  carry their `id`, and the stream's frames name the stored turns
+  (`user_message_id`, `message_id`).
+- **Attachments**: the paperclip, dropping files on the chat, or pasting
+  an image. Files up to 64 MiB go to `$NURLLAMA_HOME/uploads` as the
+  browser's own (`POST /web/uploads?name=…`, `GET /web/uploads/:id`,
+  owner-checked) and show in the conversation: pictures (click to
+  enlarge), video and sound players, a download for anything else. A text
+  file (UTF-8, no NUL, ≤ 256 KiB) reaches the model whole, in an
+  `<attachment name="…">` element after the message; any other kind is
+  named to it as not readable (no image/video understanding yet). A kind
+  a browser could run (HTML, SVG, …) is only ever served as a download:
+  only a listed kind (common pictures, video, sound, plain text, PDF) is
+  shown in place, under its plain media type; every file is served
+  sandboxed and `nosniff`. A message takes 16 files at most (each once). A branch shares its
+  parent's files; a file is deleted with the last conversation keeping it.
+- **Remote sessions** (`src/remote.nu`), for ncode's `/remote`: an agent
+  opens a session (`POST /remote/open` → id, secret, pairing code),
+  pushes its events, live reply, busy state and a pending question
+  (`/remote/:id/push`), and long-polls for the browser's messages and
+  answers (`/remote/:id/poll`). The browser that opens `/?pair=CODE`
+  takes the session (only it sees it) and talks back: a message, or
+  *Allow* / *Deny*. `/web/remote*`. 16 HTTP workers (were 4): a polling
+  agent holds one, 8 at most wait at once (503 past that), so the
+  browsers and the API always have workers. The inbox is kept until the
+  agent acknowledges it (`poll?ack=SEQ`, each entry has a `seq`): a reply
+  lost on the way — a proxy that gave up on the long poll — loses no
+  message; 64 messages (8 MiB) at most wait for an agent that stopped
+  polling (503). A session keeps 2000 events and 8 MiB of them (the
+  oldest go); an event over 256 KiB is kept as a note saying so. An
+  answer must be to the question the agent asks
+  (409 otherwise), once, and `yes` true or false (400 otherwise); a
+  closed session takes no push and ends its polls.
+- Remote sessions take **files**: what the browser attaches goes with its
+  message (`/web/remote/:id/say {text, attachments}` — the browser's own
+  uploads only), its heads for the transcript and the text files'
+  contents for the model, as a web chat sends them. The agent's **token
+  counts** (`tokens` in a push: context, prompt, completion, n_ctx,
+  compressed) show in the bar's meter, with Σ the total.
+- **Light and dark themes**: the system's by default, ◐ in the bar picks
+  one (kept in the browser); mermaid diagrams are redrawn in it.
+- **Phones**: under 760 px the sidebar is a drawer, the bar icons, the
+  log full-screen; on touch screens Enter is a new line.
+- **Moving a browser's session**: `/?nl_client=ID` sets the cookie (the
+  page cleans the address bar); the sidebar's *Open these in another
+  browser…* gives the link.
+- **API sessions, read-only.** The sidebar lists the chats API clients
+  are having (`/v1/chat/completions`, `/api/chat`) — to the browser a
+  client names with `X-Nurllama-Client`; a chat naming none is not kept.
+  One opens read-only —
+  system prompt, turns, tool calls and tool results folded, the reasoning
+  apart — and follows a reply live as it is generated. A client may name
+  its session with an `X-Nurllama-Session` header; otherwise a request
+  continues the session whose system/user/tool messages it repeats.
+  The last 40 sessions are kept in memory (`src/apisess.nu`;
+  `GET /web/api-sessions`, `GET /web/api-sessions/:id?v=VERSION`). The
+  meter shows the last request against the loaded model's context
+  (`n_ctx`) and every request's tokens together (`total_tokens`).
+- `/v1/models` gives the loaded model's `context_length` (a client can
+  size its conversation by it — ncode compresses by it).
+
+### Changed
+
+- Depends on `http-client` ^0.3.8 (the mermaid.js fetch).
+- The request body cap is 64 MiB (it was 4 MiB) — an upload is one
+  request. (The `http` package reads a whole body before any route sees
+  it, so every one of the 16 workers may hold one: 1 GiB at worst.)
+- A web chat turn is stored with its files in one transaction, after
+  its prompt is known to fit the model's context: a turn too long is
+  refused with nothing kept, and only the client's own uploads not yet
+  sent count (an attachment-only turn of a sent file is refused). A
+  message that never reached the server is the draft again, files too.
+- An API session keeps of each message only what the page shows (role,
+  text cut at 64 KiB, tool calls), 1 MiB at most (the oldest go), and
+  the context of the model its request ran on.
+- The history database gains the tables `attachments` and
+  `conversation_branches`, made on the first open; existing histories are
+  kept as they are.
+
+### Fixed
+
+- OpenAI's `usage.prompt_tokens` counted only the prompt tokens the
+  server evaluated, not those it reused from the cache — a client could
+  not tell how full the context was. It is the whole prompt now, the
+  reused part in `prompt_tokens_details.cached_tokens`.
+- `tests/api_test.sh` expected `n > 1` to be refused; it is supported
+  since 0.29.0 and is now checked to return two choices.
+
 ## [0.29.0] — 2026-12-02
 
 ### Added

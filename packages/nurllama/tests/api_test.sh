@@ -335,8 +335,9 @@ s = "".join(json.loads(e)["choices"][0]["text"] for e in ev[:-1])
 assert s == t, (s, t)
 PYEOF
 
-curl -s "$B/chat/completions" -d '{"model":"stories260K","messages":[{"role":"user","content":"x"}],"n":2}' \
-    | grep -q '"type":"invalid_request_error"' && ok "n > 1 is refused in OpenAI's error shape" || bad "n > 1"
+curl -s "$B/chat/completions" -d '{"model":"stories260K","messages":[{"role":"user","content":"x"}],"n":2,"max_tokens":4}' \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if [c["index"] for c in d["choices"]] == [0, 1] else 1)' \
+    && ok "n = 2 answers with two choices" || bad "n > 1"
 curl -s "$B/chat/completions" -d '{"model":"stories260K","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"x"}}]}]}' \
     | grep -q 'only text' && ok "an image part is refused, not dropped" || bad "image part"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$B/chat/completions" -d '{"model":"nope","messages":[]}')" = 404 ] \

@@ -27,6 +27,13 @@
 //   ( hist_delete_conversation conv guid )    → b
 //   ( hist_read_system guid )                 → !String String  the client's system prompt ("" = none)
 //   ( hist_set_system guid text )             → b       ("" clears it)
+//   ( hist_add_message_id conv role content now ) → i  the message's id, -1 on error
+//   ( hist_branch conv upto guid now )        → i       a new conversation: the messages up to `upto`
+//   ( hist_att_new guid name mime size file now ) → i  an upload not yet in a message
+//   ( hist_att_get id )                       → ?HistAtt
+//   ( hist_att_link ids guid conv msg )       → b       the uploads become the message's
+//   ( hist_conv_files conv )                  → ( Vec String )  the files its attachments keep
+//   ( hist_file_refs file )                   → i       the attachments that keep `file`
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -46,6 +53,8 @@ $ `deps/nurldb/src/nurldb.nu`
 : ( Locked i ) g_hist_conv_id ( __hist_ids0 )  // the last conversation id given out
 
 : ( Locked i ) g_hist_msg_id ( __hist_ids0 )  // the last message id given out
+
+: ( Locked i ) g_hist_att_id ( __hist_ids0 )  // the last attachment id given out
 
 @ hist_dir String root → String {
     ^ ( path_join ( string_data root ) `history` )
@@ -151,6 +160,22 @@ $ `deps/nurldb/src/nurldb.nu`
     ? ( __hist_has_table d `client_settings` ) {} {
         ?? ( session_exec s ( string_from `CREATE TABLE client_settings (guid TEXT PRIMARY KEY, system_prompt TEXT NOT NULL)` ) ) { T _ → {} F e → { = err e } }
     }
+    // (added in 0.30) a branch's parent and the message it branched after
+    ? ( __hist_has_table d `conversation_branches` ) {} {
+        ?? ( session_exec s ( string_from `CREATE TABLE conversation_branches (id INT PRIMARY KEY, parent_id INT NOT NULL,
+            from_message_id INT NOT NULL)` ) ) { T _ → {} F e → { = err e } }
+    }
+    // (added in 0.30) files sent with a message; `message_id` 0 = uploaded,
+    // not yet sent. `file` names the bytes in $NURLLAMA_HOME/uploads — a
+    // branch's copy of a message keeps the same file.
+    ? ( __hist_has_table d `attachments` ) {} {
+        ?? ( session_exec s ( string_from `CREATE TABLE attachments (id INT PRIMARY KEY, client_guid TEXT NOT NULL,
+            conversation_id INT NOT NULL, message_id INT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL,
+            size INT NOT NULL, file TEXT NOT NULL, created_at INT NOT NULL)` ) ) { T _ → {} F e → { = err e } }
+    }
+    ? ( __hist_has_index d `attachments` `idx_att_conv` ) {} {
+        ?? ( session_exec s ( string_from `CREATE INDEX idx_att_conv ON attachments (conversation_id)` ) ) { T _ → {} F e → { = err e } }
+    }
     ( session_close s )
     ^ err
 }
@@ -191,6 +216,7 @@ $ `deps/nurldb/src/nurldb.nu`
             } {}
             ( locked_set [i] g_hist_conv_id ( __hist_max_id d `conversations` ) )
             ( locked_set [i] g_hist_msg_id ( __hist_max_id d `messages` ) )
+            ( locked_set [i] g_hist_att_id ( __hist_max_id d `attachments` ) )
             ( locked_set [? Db] g_hist @ ?Db { T d } )
         }
     }
@@ -275,6 +301,60 @@ $ `deps/nurldb/src/nurldb.nu`
 // no title yet — its opening as the title, so the sidebar has a label
 // without a round trip. One transaction: both or neither.
 @ hist_add_message i conv s role s content i now → b {
+    ^ >= ( hist_add_message_id conv role content now ) 0
+}
+
+// hist_add_message, answering with the message's id (-1 on error).
+@ hist_add_message_id i conv s role s content i now → i {
+    ^ ( __hist_add_msg conv role content now ( vec_new [i] ) `` )
+}
+
+// A user's turn with the uploads `atts` of `guid`'s sent along (ids from
+// hist_att_unsent): the message and the files' links in one transaction —
+// both or neither. The message's id, -1 on error.
+@ hist_add_user_turn i conv s content ( Vec i ) atts s guid i now → i {
+    ^ ( __hist_add_msg conv `user` content now atts guid )
+}
+
+// Which of the uploads `ids` are `guid`'s and not yet sent, in order.
+@ hist_att_unsent ( Vec i ) ids s guid → ( Vec i ) {
+    : ~ ( Vec i ) out ( vec_new [i] )
+    ? == 0 ( vec_len [i] ids ) { ^ out } {}
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : ~ String q ( string_from `SELECT id FROM attachments WHERE client_guid = ` )
+            ( string_push_str q ( string_data ( __hist_lit guid ) ) )
+            ( string_push_str q ` AND message_id = 0 AND id IN (` )
+            ( __hist_push_ids q ids )
+            ( string_push_str q `) ORDER BY id` )
+            ?? ( __hist_exec s q ) {
+                T rows → {
+                    : ~ i k 0
+                    ~ < k ( vec_len [( Vec Value )] rows ) {
+                        ( vec_push [i] out ( __hist_int rows k 0 ) )
+                        = k + k 1
+                    }
+                }
+                F _ → {}
+            }
+            ( session_close s )
+        }
+        F → {}
+    }
+    ^ out
+}
+
+@ __hist_push_ids inout String q ( Vec i ) ids → v {
+    : ~ i k 0
+    ~ < k ( vec_len [i] ids ) {
+        ? > k 0 { ( string_push_str q `, ` ) } {}
+        ( string_push_int q ( vec_at [i] ids k ) )
+        = k + k 1
+    }
+}
+
+@ __hist_add_msg i conv s role s content i now ( Vec i ) atts s guid → i {
     ?? ( __hist_db ) {
         T d → {
             : i id ( __hist_next g_hist_msg_id )
@@ -300,14 +380,42 @@ $ `deps/nurldb/src/nurldb.nu`
                 ( string_push_str u ` AND title = ''` )
                 = ok ( __hist_ok s u )
             } {}
+            ? & ok > ( vec_len [i] atts ) 0 {
+                : ~ String l ( string_from `UPDATE attachments SET conversation_id = ` )
+                ( string_push_int l conv )
+                ( string_push_str l `, message_id = ` )
+                ( string_push_int l id )
+                ( string_push_str l ` WHERE client_guid = ` )
+                ( string_push_str l ( string_data ( __hist_lit guid ) ) )
+                ( string_push_str l ` AND message_id = 0 AND id IN (` )
+                ( __hist_push_ids l atts )
+                ( string_push_str l `)` )
+                = ok ( __hist_ok s l )
+                // every file named, or none: one another message took
+                // meanwhile fails the turn (its text would reach the
+                // model with no file to show for it)
+                ? ok {
+                    : ~ String cq ( string_from `SELECT id FROM attachments WHERE message_id = ` )
+                    ( string_push_int cq id )
+                    ?? ( __hist_exec s cq ) {
+                        T rows → {
+                            ? != ( vec_len [( Vec Value )] rows ) ( vec_len [i] atts ) {
+                                : b _rb ( __hist_ok s ( string_from `ROLLBACK` ) )
+                                = ok F
+                            } {}
+                        }
+                        F _ → { = ok F }
+                    }
+                } {}
+            } {}
             // A failed statement has already rolled the transaction back.
             ? ok { = ok ( __hist_ok s ( string_from `COMMIT` ) ) } {}
             ( session_close s )
-            ^ ok
+            ^ ? ok id -1
         }
         F → {}
     }
-    ^ F
+    ^ -1
 }
 
 // The GUID that owns `conv`, or "" when the conversation does not exist.
@@ -331,13 +439,30 @@ $ `deps/nurldb/src/nurldb.nu`
     ^ ( string_new )
 }
 
-// A JSON array of this client's conversations, newest first:
-//   [ { "id":N, "model":"…", "title":"…", "created_at":T }, … ]
+// A JSON array of this client's conversations, newest first; a branch
+// names the conversation it branched from (-1: none):
+//   [ { "id":N, "model":"…", "title":"…", "created_at":T, "parent_id":P }, … ]
 @ hist_list_conversations s guid → Json {
     : Json arr ( json_arr_new )
     ?? ( __hist_db ) {
         T d → {
             : ~ Session s ( session_new d )
+            // the branches among them first
+            : ~ ( Vec i ) bids ( vec_new [i] )
+            : ~ ( Vec i ) bpar ( vec_new [i] )
+            : String qb ( string_from `SELECT b.id, b.parent_id FROM conversation_branches b JOIN conversations c ON b.id = c.id WHERE c.client_guid = ` )
+            ( string_push_str qb ( string_data ( __hist_lit guid ) ) )
+            ?? ( __hist_exec s qb ) {
+                T rows → {
+                    : ~ i k 0
+                    ~ < k ( vec_len [( Vec Value )] rows ) {
+                        ( vec_push [i] bids ( __hist_int rows k 0 ) )
+                        ( vec_push [i] bpar ( __hist_int rows k 1 ) )
+                        = k + k 1
+                    }
+                }
+                F _ → {}
+            }
             : String q ( string_from `SELECT id, model, title, created_at FROM conversations WHERE client_guid = ` )
             ( string_push_str q ( string_data ( __hist_lit guid ) ) )
             ( string_push_str q ` ORDER BY id DESC` )
@@ -345,13 +470,21 @@ $ `deps/nurldb/src/nurldb.nu`
                 T rows → {
                     : ~ i k 0
                     ~ < k ( vec_len [( Vec Value )] rows ) {
+                        : i cid ( __hist_int rows k 0 )
+                        : ~ i parent -1
+                        : ~ i j 0
+                        ~ < j ( vec_len [i] bids ) {
+                            ? == ( vec_at [i] bids j ) cid { = parent ( vec_at [i] bpar j ) } {}
+                            = j + j 1
+                        }
                         : Json o ( json_obj_new )
-                        : b _1 ( json_obj_set o `id` ( json_int ( __hist_int rows k 0 ) ) )
+                        : b _1 ( json_obj_set o `id` ( json_int cid ) )
                         : String md ( __hist_text rows k 1 )
                         : b _2 ( json_obj_set o `model` ( json_str_lit ( string_data md ) ) )
                         : String tt ( __hist_text rows k 2 )
                         : b _3 ( json_obj_set o `title` ( json_str_lit ( string_data tt ) ) )
                         : b _4 ( json_obj_set o `created_at` ( json_int ( __hist_int rows k 3 ) ) )
+                        : b _6 ( json_obj_set o `parent_id` ( json_int parent ) )
                         : b _5 ( json_arr_push arr o )
                         = k + k 1
                     }
@@ -365,26 +498,53 @@ $ `deps/nurldb/src/nurldb.nu`
     ^ arr
 }
 
-// A JSON array of a conversation's messages in order:
-//   [ { "role":"user|assistant", "content":"…", "created_at":T }, … ]
+// One attachment as the page sees it: { id, name, mime, size }.
+@ __hist_att_json ( Vec ( Vec Value ) ) rows i k → Json {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `id` ( json_int ( __hist_int rows k 0 ) ) )
+    : String nm ( __hist_text rows k 2 )
+    : b _2 ( json_obj_set o `name` ( json_str_lit ( string_data nm ) ) )
+    : String mt ( __hist_text rows k 3 )
+    : b _3 ( json_obj_set o `mime` ( json_str_lit ( string_data mt ) ) )
+    : b _4 ( json_obj_set o `size` ( json_int ( __hist_int rows k 4 ) ) )
+    ^ o
+}
+
+// A JSON array of a conversation's messages in order, each with the files
+// sent with it:
+//   [ { "id":N, "role":"user|assistant", "content":"…", "created_at":T,
+//       "attachments":[ { "id", "name", "mime", "size" }, … ] }, … ]
 @ hist_get_messages i conv → Json {
     : Json arr ( json_arr_new )
     ?? ( __hist_db ) {
         T d → {
             : ~ Session s ( session_new d )
-            : String q ( string_from `SELECT role, content, created_at FROM messages WHERE conversation_id = ` )
+            : String qa ( string_from `SELECT id, message_id, name, mime, size FROM attachments WHERE conversation_id = ` )
+            ( string_push_int qa conv )
+            ( string_push_str qa ` ORDER BY id` )
+            : ( Vec ( Vec Value ) ) atts ?? ( __hist_exec s qa ) { T r → r F _ → ( vec_new [( Vec Value )] ) }
+            : String q ( string_from `SELECT id, role, content, created_at FROM messages WHERE conversation_id = ` )
             ( string_push_int q conv )
             ( string_push_str q ` ORDER BY id` )
             ?? ( __hist_exec s q ) {
                 T rows → {
                     : ~ i k 0
                     ~ < k ( vec_len [( Vec Value )] rows ) {
+                        : i mid ( __hist_int rows k 0 )
                         : Json o ( json_obj_new )
-                        : String rl ( __hist_text rows k 0 )
+                        : b _0 ( json_obj_set o `id` ( json_int mid ) )
+                        : String rl ( __hist_text rows k 1 )
                         : b _1 ( json_obj_set o `role` ( json_str_lit ( string_data rl ) ) )
-                        : String ct ( __hist_text rows k 1 )
+                        : String ct ( __hist_text rows k 2 )
                         : b _2 ( json_obj_set o `content` ( json_str_lit ( string_data ct ) ) )
-                        : b _3 ( json_obj_set o `created_at` ( json_int ( __hist_int rows k 2 ) ) )
+                        : b _3 ( json_obj_set o `created_at` ( json_int ( __hist_int rows k 3 ) ) )
+                        : Json aa ( json_arr_new )
+                        : ~ i j 0
+                        ~ < j ( vec_len [( Vec Value )] atts ) {
+                            ? == ( __hist_int atts j 1 ) mid { : b _p ( json_arr_push aa ( __hist_att_json atts j ) ) } {}
+                            = j + j 1
+                        }
+                        : b _5 ( json_obj_set o `attachments` aa )
                         : b _4 ( json_arr_push arr o )
                         = k + k 1
                     }
@@ -398,8 +558,14 @@ $ `deps/nurldb/src/nurldb.nu`
     ^ arr
 }
 
-// Delete a conversation and its messages — only when `guid` owns it. One
-// transaction: a crash leaves both or neither.
+// Delete a conversation, its messages, its attachments and its branch
+// link — only when `guid` owns it. One transaction: a crash leaves all or
+// none. (The files go separately: hist_conv_files before, hist_file_refs
+// after — a branch may share them.) A branch of it stays, as a
+// conversation of its own: its parent becomes none (-1), since the ids
+// restart from the largest one left when the store reopens — a deleted
+// conversation's id may be given out again, and the branch must not
+// then name a stranger as its parent.
 @ hist_delete_conversation i conv s guid → b {
     : String owner ( hist_conversation_owner conv )
     ? != 0 ( nurl_str_eq ( string_data owner ) guid ) {} { ^ F }
@@ -408,10 +574,19 @@ $ `deps/nurldb/src/nurldb.nu`
             : ~ Session s ( session_new d )
             : String qm ( string_from `DELETE FROM messages WHERE conversation_id = ` )
             ( string_push_int qm conv )
+            : String qa ( string_from `DELETE FROM attachments WHERE conversation_id = ` )
+            ( string_push_int qa conv )
+            : String qb ( string_from `DELETE FROM conversation_branches WHERE id = ` )
+            ( string_push_int qb conv )
+            : String qo ( string_from `UPDATE conversation_branches SET parent_id = -1 WHERE parent_id = ` )
+            ( string_push_int qo conv )
             : String qc ( string_from `DELETE FROM conversations WHERE id = ` )
             ( string_push_int qc conv )
             : ~ b ok ( __hist_ok s ( string_from `BEGIN` ) )
             ? ok { = ok ( __hist_ok s qm ) } {}
+            ? ok { = ok ( __hist_ok s qa ) } {}
+            ? ok { = ok ( __hist_ok s qb ) } {}
+            ? ok { = ok ( __hist_ok s qo ) } {}
             ? ok { = ok ( __hist_ok s qc ) } {}
             ? ok { = ok ( __hist_ok s ( string_from `COMMIT` ) ) } {}
             ( session_close s )
@@ -420,6 +595,296 @@ $ `deps/nurldb/src/nurldb.nu`
         F → {}
     }
     ^ F
+}
+
+// Branch `conv` after its message `upto`: a new conversation of `guid`'s
+// holding a copy of every message up to and including that one — and of
+// the files sent with them — linked to `conv` as its parent. Its id, or -1
+// when `guid` does not own `conv` or `upto` is not one of its messages.
+// One transaction.
+@ hist_branch i conv i upto s guid i now → i {
+    : String owner ( hist_conversation_owner conv )
+    ? != 0 ( nurl_str_eq ( string_data owner ) guid ) {} { ^ -1 }
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : String qc ( string_from `SELECT model, title FROM conversations WHERE id = ` )
+            ( string_push_int qc conv )
+            : ~ String model ( string_new )
+            : ~ String title ( string_new )
+            // (a read that fails refuses the branch: never a copy short of
+            // its title or its files)
+            ?? ( __hist_exec s qc ) {
+                T rows → { ? > ( vec_len [( Vec Value )] rows ) 0 { = model ( __hist_text rows 0 0 ) = title ( __hist_text rows 0 1 ) } {} }
+                F _ → {
+                    ( session_close s )
+                    ^ -1
+                }
+            }
+            : String qm ( string_from `SELECT id, role, content, created_at FROM messages WHERE conversation_id = ` )
+            ( string_push_int qm conv )
+            ( string_push_str qm ` AND id <= ` )
+            ( string_push_int qm upto )
+            ( string_push_str qm ` ORDER BY id` )
+            : ~ ( Vec ( Vec Value ) ) msgs ( vec_new [( Vec Value )] )
+            ?? ( __hist_exec s qm ) {
+                T r → { = msgs r }
+                F _ → {
+                    ( session_close s )
+                    ^ -1
+                }
+            }
+            : i nm ( vec_len [( Vec Value )] msgs )
+            // (`upto` must be a message of this conversation: the last one read)
+            ? | == nm 0 != ( __hist_int msgs - nm 1 0 ) upto {
+                ( session_close s )
+                ^ -1
+            } {}
+            : String qa ( string_from `SELECT message_id, name, mime, size, file, created_at FROM attachments WHERE conversation_id = ` )
+            ( string_push_int qa conv )
+            ( string_push_str qa ` AND message_id > 0 AND message_id <= ` )
+            ( string_push_int qa upto )
+            ( string_push_str qa ` ORDER BY id` )
+            : ~ ( Vec ( Vec Value ) ) atts ( vec_new [( Vec Value )] )
+            ?? ( __hist_exec s qa ) {
+                T r → { = atts r }
+                F _ → {
+                    ( session_close s )
+                    ^ -1
+                }
+            }
+            : i nid ( __hist_next g_hist_conv_id )
+            : ~ b ok ( __hist_ok s ( string_from `BEGIN` ) )
+            : String ic ( string_from `INSERT INTO conversations VALUES (` )
+            ( string_push_int ic nid )
+            ( string_push_str ic `, ` )
+            ( string_push_str ic ( string_data ( __hist_lit guid ) ) )
+            ( string_push_str ic `, ` )
+            ( string_push_str ic ( string_data ( __hist_lit ( string_data model ) ) ) )
+            ( string_push_str ic `, ` )
+            ( string_push_str ic ( string_data ( __hist_lit ( string_data title ) ) ) )
+            ( string_push_str ic `, ` )
+            ( string_push_int ic now )
+            ( string_push_str ic `)` )
+            ? ok { = ok ( __hist_ok s ic ) } {}
+            : String ib ( string_from `INSERT INTO conversation_branches VALUES (` )
+            ( string_push_int ib nid )
+            ( string_push_str ib `, ` )
+            ( string_push_int ib conv )
+            ( string_push_str ib `, ` )
+            ( string_push_int ib upto )
+            ( string_push_str ib `)` )
+            ? ok { = ok ( __hist_ok s ib ) } {}
+            // the messages, old id → new id
+            : ~ ( Vec i ) olds ( vec_new [i] )
+            : ~ ( Vec i ) news ( vec_new [i] )
+            : ~ i k 0
+            ~ & ok < k nm {
+                : i mid ( __hist_next g_hist_msg_id )
+                ( vec_push [i] olds ( __hist_int msgs k 0 ) )
+                ( vec_push [i] news mid )
+                : String im ( string_from `INSERT INTO messages VALUES (` )
+                ( string_push_int im mid )
+                ( string_push_str im `, ` )
+                ( string_push_int im nid )
+                ( string_push_str im `, ` )
+                : String rl ( __hist_text msgs k 1 )
+                ( string_push_str im ( string_data ( __hist_lit ( string_data rl ) ) ) )
+                ( string_push_str im `, ` )
+                : String ct ( __hist_text msgs k 2 )
+                ( string_push_str im ( string_data ( __hist_lit ( string_data ct ) ) ) )
+                ( string_push_str im `, ` )
+                ( string_push_int im ( __hist_int msgs k 3 ) )
+                ( string_push_str im `)` )
+                = ok ( __hist_ok s im )
+                = k + k 1
+            }
+            = k 0
+            ~ & ok < k ( vec_len [( Vec Value )] atts ) {
+                : i om ( __hist_int atts k 0 )
+                : ~ i newm -1
+                : ~ i j 0
+                ~ < j ( vec_len [i] olds ) { ? == ( vec_at [i] olds j ) om { = newm ( vec_at [i] news j ) } {} = j + j 1 }
+                ? >= newm 0 {
+                    : i aid ( __hist_next g_hist_att_id )
+                    : String ia ( string_from `INSERT INTO attachments VALUES (` )
+                    ( string_push_int ia aid )
+                    ( string_push_str ia `, ` )
+                    ( string_push_str ia ( string_data ( __hist_lit guid ) ) )
+                    ( string_push_str ia `, ` )
+                    ( string_push_int ia nid )
+                    ( string_push_str ia `, ` )
+                    ( string_push_int ia newm )
+                    ( string_push_str ia `, ` )
+                    : String an ( __hist_text atts k 1 )
+                    ( string_push_str ia ( string_data ( __hist_lit ( string_data an ) ) ) )
+                    ( string_push_str ia `, ` )
+                    : String amt ( __hist_text atts k 2 )
+                    ( string_push_str ia ( string_data ( __hist_lit ( string_data amt ) ) ) )
+                    ( string_push_str ia `, ` )
+                    ( string_push_int ia ( __hist_int atts k 3 ) )
+                    ( string_push_str ia `, ` )
+                    : String af ( __hist_text atts k 4 )
+                    ( string_push_str ia ( string_data ( __hist_lit ( string_data af ) ) ) )
+                    ( string_push_str ia `, ` )
+                    ( string_push_int ia ( __hist_int atts k 5 ) )
+                    ( string_push_str ia `)` )
+                    = ok ( __hist_ok s ia )
+                } {}
+                = k + k 1
+            }
+            ? ok { = ok ( __hist_ok s ( string_from `COMMIT` ) ) } {}
+            ( session_close s )
+            ^ ? ok nid -1
+        }
+        F → {}
+    }
+    ^ -1
+}
+
+// One attachment: whose it is, where it was sent, what it is, where its
+// bytes are.
+: HistAtt {
+    String guid
+    i conv  // 0 while not sent
+    i msg
+    String name
+    String mime
+    i size
+    String file  // the name of its bytes in $NURLLAMA_HOME/uploads
+}
+
+// A new upload of `guid`'s, not yet part of any message: its id, -1 on
+// error.
+@ hist_att_new s guid s name s mime i size s file i now → i {
+    ?? ( __hist_db ) {
+        T d → {
+            : i id ( __hist_next g_hist_att_id )
+            : ~ Session s ( session_new d )
+            : String q ( string_from `INSERT INTO attachments VALUES (` )
+            ( string_push_int q id )
+            ( string_push_str q `, ` )
+            ( string_push_str q ( string_data ( __hist_lit guid ) ) )
+            ( string_push_str q `, 0, 0, ` )
+            ( string_push_str q ( string_data ( __hist_lit name ) ) )
+            ( string_push_str q `, ` )
+            ( string_push_str q ( string_data ( __hist_lit mime ) ) )
+            ( string_push_str q `, ` )
+            ( string_push_int q size )
+            ( string_push_str q `, ` )
+            ( string_push_str q ( string_data ( __hist_lit file ) ) )
+            ( string_push_str q `, ` )
+            ( string_push_int q now )
+            ( string_push_str q `)` )
+            : b ok ( __hist_ok s q )
+            ( session_close s )
+            ^ ? ok id -1
+        }
+        F → {}
+    }
+    ^ -1
+}
+
+@ hist_att_get i id → ?HistAtt {
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : String q ( string_from `SELECT client_guid, conversation_id, message_id, name, mime, size, file FROM attachments WHERE id = ` )
+            ( string_push_int q id )
+            : ~ ? HistAtt out @ ?HistAtt { F }
+            ?? ( __hist_exec s q ) {
+                T rows → {
+                    ? > ( vec_len [( Vec Value )] rows ) 0 {
+                        = out @ ?HistAtt { T @ HistAtt {
+                                ( __hist_text rows 0 0 ) ( __hist_int rows 0 1 ) ( __hist_int rows 0 2 )
+                                ( __hist_text rows 0 3 ) ( __hist_text rows 0 4 ) ( __hist_int rows 0 5 ) ( __hist_text rows 0 6 )
+                            } }
+                    } {}
+                }
+                F _ → {}
+            }
+            ( session_close s )
+            ^ out
+        }
+        F → {}
+    }
+    ^ @ ?HistAtt { F }
+}
+
+// The uploads `ids` of `guid`'s that no message has yet become message
+// `msg`'s of conversation `conv` (someone else's, or one already sent, is
+// left as it is).
+@ hist_att_link ( Vec i ) ids s guid i conv i msg → b {
+    ? == 0 ( vec_len [i] ids ) { ^ T } {}
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : String q ( string_from `UPDATE attachments SET conversation_id = ` )
+            ( string_push_int q conv )
+            ( string_push_str q `, message_id = ` )
+            ( string_push_int q msg )
+            ( string_push_str q ` WHERE client_guid = ` )
+            ( string_push_str q ( string_data ( __hist_lit guid ) ) )
+            ( string_push_str q ` AND message_id = 0 AND id IN (` )
+            : ~ i k 0
+            ~ < k ( vec_len [i] ids ) {
+                ? > k 0 { ( string_push_str q `, ` ) } {}
+                ( string_push_int q ( vec_at [i] ids k ) )
+                = k + k 1
+            }
+            ( string_push_str q `)` )
+            : b ok ( __hist_ok s q )
+            ( session_close s )
+            ^ ok
+        }
+        F → {}
+    }
+    ^ F
+}
+
+// The files the attachments of `conv` keep.
+@ hist_conv_files i conv → ( Vec String ) {
+    : ~ ( Vec String ) out ( vec_new [String] )
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : String q ( string_from `SELECT file FROM attachments WHERE conversation_id = ` )
+            ( string_push_int q conv )
+            ?? ( __hist_exec s q ) {
+                T rows → {
+                    : ~ i k 0
+                    ~ < k ( vec_len [( Vec Value )] rows ) {
+                        ( vec_push [String] out ( __hist_text rows k 0 ) )
+                        = k + k 1
+                    }
+                }
+                F _ → {}
+            }
+            ( session_close s )
+        }
+        F → {}
+    }
+    ^ out
+}
+
+// How many attachments keep `file` (-1: could not tell — keep it).
+@ hist_file_refs s file → i {
+    ?? ( __hist_db ) {
+        T d → {
+            : ~ Session s ( session_new d )
+            : String q ( string_from `SELECT COUNT(*) FROM attachments WHERE file = ` )
+            ( string_push_str q ( string_data ( __hist_lit file ) ) )
+            : ~ i n -1
+            ?? ( __hist_exec s q ) {
+                T rows → { ? > ( vec_len [( Vec Value )] rows ) 0 { = n ( __hist_int rows 0 0 ) } {} }
+                F _ → {}
+            }
+            ( session_close s )
+            ^ n
+        }
+        F → {}
+    }
+    ^ -1
 }
 
 // The system prompt this client has set for its chats ("" = none), or why
