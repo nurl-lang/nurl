@@ -9,6 +9,14 @@
   persistent kernel sizes its grid by. nurllama's stream-K GEMM is the
   first user.
 
+### Changed
+
+- A captured graph is uploaded to the device once, when it is
+  instantiated (`cuGraphUpload`): a 1000-node graph's every launch paid
+  ~0.44 ms of host time for it before. Needs a toolchain whose
+  `cuda_stubs` carries `cuGraphUpload` (added alongside) to link where
+  there is no CUDA driver.
+
 ## [0.17.11] — 2026-12-02
 
 ### Added

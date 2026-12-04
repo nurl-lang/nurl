@@ -88,6 +88,8 @@ $ `stdlib/std/floatbits.nu`
 
 & `cuda` @ cuGraphLaunch i exec i stream → i32
 
+& `cuda` @ cuGraphUpload i exec i stream → i32
+
 & `cuda` @ cuGraphExecDestroy i exec → i32
 
 & `cuda` @ cuGraphDestroy i graph → i32
@@ -466,7 +468,13 @@ unsafe @ cuda_graph_end → i {
     : ~ i exec 0
     : i rc2 # i ( cuGraphInstantiateWithFlags exec graph 0 )
     : i _d # i ( cuGraphDestroy graph )
-    ? & == rc2 0 != exec 0 { ^ exec } {}
+    // (uploaded to the device once, now: a large graph's every launch
+    // otherwise pays for it — 0.44 ms of host time a launch for a 1000-node
+    // decode step)
+    ? & == rc2 0 != exec 0 {
+        : i _u # i ( cuGraphUpload exec ( __cuda_gstream ) )
+        ^ exec
+    } {}
     ^ 0
 }
 

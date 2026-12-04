@@ -71,6 +71,7 @@ int cuStreamEndCapture(void *s, void *g) { (void)s; if (g) *(void **)g = 0; retu
 /* ── graphs ──────────────────────────────────────────────────── */
 int cuGraphInstantiateWithFlags(void *e) { if (e) *(void **)e = 0; return CUDA_ERROR_NO_DEVICE; }
 int cuGraphLaunch()          { return CUDA_ERROR_NO_DEVICE; }
+int cuGraphUpload()          { return CUDA_ERROR_NO_DEVICE; }
 int cuGraphExecDestroy()     { return CUDA_ERROR_NO_DEVICE; }
 int cuGraphDestroy()         { return CUDA_ERROR_NO_DEVICE; }
 
