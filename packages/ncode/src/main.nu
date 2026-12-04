@@ -24,11 +24,12 @@ $ `config.nu`
 $ `wizard.nu`
 $ `trust.nu`
 $ `remote.nu`
+$ `saved.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/core/option.nu`
 
-@ VERSION → s { ^ `0.2.0` }
+@ VERSION → s { ^ `0.3.0` }
 
 // ── Output ──────────────────────────────────────────────────────────
 
@@ -238,6 +239,14 @@ $ `stdlib/core/option.nu`
     b overflow  // the last request failed: the conversation is longer than the context
     b ctx_est  // ctx_tokens is an estimate (no usage came, or compressed since)
     i ctx_msgs  // the messages ctx_tokens counts (those after it are estimated)
+    String sid  // the saved conversation's id ("": not saved)
+    String summary  // the last compression's: the system prompt carries it
+    String title  // the first request's first line
+    i created  // ms
+    b save_warned  // a save failed (said once)
+    // the saved /remote session (JSON), kept while /remote is not on: a
+    // conversation taken up that could not rejoin it, or a one-shot turn
+    String remote_keep
 }
 
 @ __os_name → s {
@@ -286,10 +295,229 @@ $ `stdlib/core/option.nu`
     ^ p
 }
 
-@ session_reset inout Session ss → v {
+// The system prompt for this directory, with the last compression's
+// summary in it when there is one.
+@ __system_now Session ss → String {
     : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
+    : String sp ( system_prompt ( string_data cwd ) )
+    ? > ( string_len . ss summary ) 0 {
+        ( string_push_str sp `\n\n## The conversation so far (compressed)\n\nThe earlier turns of this session were replaced by this summary, which you wrote:\n\n` )
+        ( string_push_str sp ( string_data . ss summary ) )
+    } {}
+    ^ sp
+}
+
+// A new conversation: its own id, when conversations are saved.
+@ session_reset inout Session ss → v {
+    = . ss summary ( string_new )
+    = . ss title ( string_new )
+    = . ss created 0
+    = . ss remote_keep ( string_new )
+    = . ss sid ? . . ss cfg save_sessions ( saved_new_id ) ( string_new )
     = . ss msgs ( vec_new [Json] )
-    ( vec_push [Json] . ss msgs ( openai_msg `system` ( string_data ( system_prompt ( string_data cwd ) ) ) ) )
+    ( vec_push [Json] . ss msgs ( openai_msg `system` ( string_data ( __system_now ss ) ) ) )
+}
+
+// The first request's first line, cut short: the conversation's title.
+@ __title_of ( Vec Json ) msgs → String {
+    : ~ i k 0
+    ~ < k ( vec_len [Json] msgs ) {
+        : Json m ( vec_at [Json] msgs k )
+        ? != 0 ( nurl_str_eq ( string_data ( saved_str m `role` ) ) `user` ) {
+            ^ ( saved_title ( string_data ( saved_str m `content` ) ) )
+        } {}
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
+// The conversation to disk (saved.nu), once there is something in it:
+// after every turn, so a crash loses at most the turn going on.
+@ session_save inout Session ss → v {
+    ? | ! . . ss cfg save_sessions == ( string_len . ss sid ) 0 { ^ } {}
+    ? & <= ( vec_len [Json] . ss msgs ) 1 == ( string_len . ss summary ) 0 { ^ } {}
+    : i now ( now_ms )
+    ? == . ss created 0 { = . ss created now } {}
+    ? == ( string_len . ss title ) 0 { = . ss title ( __title_of . ss msgs ) } {}
+    : Json conv ( json_obj_new )
+    : b _1 ( json_obj_set conv `version` ( json_int 1 ) )
+    : b _2 ( json_obj_set conv `summary` ( json_str_lit ( string_data . ss summary ) ) )
+    : b _3 ( json_obj_set conv `compressed` ( json_int . ss compressed ) )
+    : b _4 ( json_obj_set conv `prompt_tokens` ( json_int . ss prompt_tokens ) )
+    : b _5 ( json_obj_set conv `completion_tokens` ( json_int . ss completion_tokens ) )
+    : Json arr ( json_arr_new )
+    : ~ i k 1
+    ~ < k ( vec_len [Json] . ss msgs ) {
+        : b _p ( json_arr_push arr ( json_clone ( vec_at [Json] . ss msgs k ) ) )
+        = k + k 1
+    }
+    : b _6 ( json_obj_set conv `messages` arr )
+    : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
+    : Json meta ( json_obj_new )
+    : b _m1 ( json_obj_set meta `version` ( json_int 1 ) )
+    : b _m2 ( json_obj_set meta `id` ( json_str_lit ( string_data . ss sid ) ) )
+    : b _m3 ( json_obj_set meta `cwd` ( json_str_lit ( string_data cwd ) ) )
+    : b _m4 ( json_obj_set meta `model` ( json_str_lit ( string_data . . ss cfg model ) ) )
+    : b _m5 ( json_obj_set meta `title` ( json_str_lit ( string_data . ss title ) ) )
+    : b _m6 ( json_obj_set meta `created` ( json_int . ss created ) )
+    : b _m7 ( json_obj_set meta `updated` ( json_int now ) )
+    : b _m8 ( json_obj_set meta `messages` ( json_int - ( vec_len [Json] . ss msgs ) 1 ) )
+    // the session on, else the saved one kept until /remote is turned off:
+    // a server away now may have it again the next time
+    ?? ( remote_ident ) {
+        T r → { : b _m9 ( json_obj_set meta `remote` r ) }
+        F → {
+            ? > ( string_len . ss remote_keep ) 0 {
+                ?? ( json_parse ( string_data . ss remote_keep ) ) { T r → { : b _m10 ( json_obj_set meta `remote` r ) } F _ → {} }
+            } {}
+        }
+    }
+    : String why ( saved_write ( string_data . ss sid ) meta conv )
+    ? & > ( string_len why ) 0 ! . ss save_warned {
+        = . ss save_warned T
+        ( nurl_eprint `ncode: the conversation is not saved (` )
+        ( nurl_eprint ( string_data why ) )
+        ( nurl_eprint `)\n` )
+    } {}
+}
+
+// Take the saved conversation `id` up again: its meta, or F (said why).
+// The saved conversation `id`, read whole — {meta, conv} — or F, and why
+// said. ncode reads it before stdin or a server: a wrong id ends it at once.
+@ __saved_open s id → ?Json {
+    ? == ( nurl_str_len id ) 0 {
+        ( nurl_eprint `ncode: --resume takes a saved conversation's id (--sessions lists them)
+` )
+        ^ @ ?Json { F }
+    } {}
+    ? ( saved_id_ok id ) {} {
+        ( nurl_eprint `ncode: ` )
+        ( nurl_eprint id )
+        ( nurl_eprint ` is not a saved conversation's id (--sessions lists them)\n` )
+        ^ @ ?Json { F }
+    }
+    ?? ( saved_meta id ) {
+        T meta → {
+            ?? ( saved_conv id ) {
+                T conv → {
+                    : Json o ( json_obj_new )
+                    : b _1 ( json_obj_set o `meta` meta )
+                    : b _2 ( json_obj_set o `conv` conv )
+                    ^ @ ?Json { T o }
+                }
+                F → {
+                    ( nurl_eprint `ncode: the saved conversation ` )
+                    ( nurl_eprint id )
+                    ( nurl_eprint ` cannot be read\n` )
+                    ^ @ ?Json { F }
+                }
+            }
+        }
+        F → {
+            ( nurl_eprint `ncode: no saved conversation ` )
+            ( nurl_eprint id )
+            ( nurl_eprint ` (--sessions lists them)\n` )
+            ^ @ ?Json { F }
+        }
+    }
+}
+
+// The session takes up conversation `id`, as __saved_open read it: its
+// messages, summary and counts. Its meta.
+@ session_resume inout Session ss s id Json got → Json {
+    : Json meta ?? ( json_obj_get got `meta` ) { T m → ( json_clone m ) F → ( json_obj_new ) }
+    : Json conv ?? ( json_obj_get got `conv` ) { T c → ( json_clone c ) F → ( json_obj_new ) }
+    = . ss sid ( string_from id )
+    = . ss title ( saved_str meta `title` )
+    = . ss created ( saved_int meta `created` )
+    = . ss summary ( saved_str conv `summary` )
+    = . ss compressed ( saved_int conv `compressed` )
+    = . ss prompt_tokens ( saved_int conv `prompt_tokens` )
+    = . ss completion_tokens ( saved_int conv `completion_tokens` )
+    = . ss msgs ( vec_new [Json] )
+    ( vec_push [Json] . ss msgs ( openai_msg `system` ( string_data ( __system_now ss ) ) ) )
+    ?? ( json_obj_get conv `messages` ) {
+        T arr → {
+            : ~ i k 0
+            ~ < k ( json_arr_len arr ) {
+                ?? ( json_arr_get arr k ) { T m → { ( vec_push [Json] . ss msgs ( json_clone m ) ) } F → {} }
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    = . ss ctx_tokens ( __ctx_estimate . ss msgs )
+    = . ss ctx_est T
+    ( __ctx_counted ss )
+    : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
+    : String was ( saved_str meta `cwd` )
+    ? == 0 ( nurl_str_eq ( string_data was ) ( string_data cwd ) ) {
+        ( nurl_eprint `ncode: this conversation was held in ` )
+        ( nurl_eprint ( string_data was ) )
+        ( nurl_eprint `; it goes on here, in ` )
+        ( nurl_eprint ( string_data cwd ) )
+        ( nurl_eprint `\n` )
+    } {}
+    ^ meta
+}
+
+// A taken-up conversation, shown where it left off: its last request and
+// the last answer to it.
+@ __show_resumed Session ss → v {
+    : ~ i lu -1
+    : ~ i la -1
+    : ~ i k 1
+    ~ < k ( vec_len [Json] . ss msgs ) {
+        : Json m ( vec_at [Json] . ss msgs k )
+        : String role ( saved_str m `role` )
+        ? != 0 ( nurl_str_eq ( string_data role ) `user` ) { = lu k } {}
+        ? & != 0 ( nurl_str_eq ( string_data role ) `assistant` ) > ( string_len ( string_trim ( saved_str m `content` ) ) ) 0 { = la k } {}
+        = k + k 1
+    }
+    ( ui_dim . ss ui )
+    ( nurl_print `taken up again: ` )
+    ( nurl_print ( string_data . ss sid ) )
+    ( nurl_print ` · ` )
+    ( nurl_print ( nurl_str_int - ( vec_len [Json] . ss msgs ) 1 ) )
+    ( nurl_print ` messages` )
+    ? > . ss compressed 0 { ( nurl_print `, compressed before` ) } {}
+    ( nurl_print `\n` )
+    ? >= lu 0 {
+        ( nurl_print `› ` )
+        ( nurl_print ( string_data ( saved_title ( string_data ( saved_str ( vec_at [Json] . ss msgs lu ) `content` ) ) ) ) )
+        ( nurl_print `\n` )
+    } {}
+    ( ui_reset . ss ui )
+    ? > la lu {
+        ( nurl_print ( string_data ( string_trim ( saved_str ( vec_at [Json] . ss msgs la ) `content` ) ) ) )
+        ( nurl_print `\n` )
+    } {}
+    ( nurl_print `\n` )
+}
+
+// This directory's saved conversations, newest first (--sessions).
+@ __list_saved → i {
+    : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
+    : ( Vec Json ) l ( saved_list ( string_data cwd ) )
+    ? == ( vec_len [Json] l ) 0 {
+        ( nurl_print `no saved conversations in this directory\n` )
+        ^ 0
+    } {}
+    : ~ i k 0
+    ~ < k ( vec_len [Json] l ) {
+        : Json m ( vec_at [Json] l k )
+        ( nurl_print ( string_data ( saved_str m `id` ) ) )
+        ( nurl_print `  ` )
+        ( nurl_print ( string_data ( time_format ( time_local / ( saved_int m `updated` ) 1000 ) `%F %R` ) ) )
+        ( nurl_print `  ` )
+        ( nurl_print ( nurl_str_int ( saved_int m `messages` ) ) )
+        ( nurl_print ` msgs  ` )
+        ( nurl_print ( string_data ( saved_str m `title` ) ) )
+        ( nurl_print `\n` )
+        = k + k 1
+    }
+    ( nurl_print `ncode --resume ID takes one up again; ncode --continue the newest\n` )
+    ^ 0
 }
 
 // Run one tool call; its result goes into the conversation.
@@ -723,12 +951,9 @@ $ `stdlib/core/option.nu`
     ?? sum {
         T t → {
             ? == ( string_len t ) 0 {} {
-                : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
-                : String sp ( system_prompt ( string_data cwd ) )
-                ( string_push_str sp `\n\n## The conversation so far (compressed)\n\nThe earlier turns of this session were replaced by this summary, which you wrote:\n\n` )
-                ( string_push_str sp ( string_data t ) )
+                = . ss summary ( string_clone t )
                 = . ss msgs ( vec_new [Json] )
-                ( vec_push [Json] . ss msgs ( openai_msg `system` ( string_data sp ) ) )
+                ( vec_push [Json] . ss msgs ( openai_msg `system` ( string_data ( __system_now ss ) ) ) )
                 = . ss ctx_tokens ( __ctx_estimate . ss msgs )
                 = . ss ctx_est T
                 ( __ctx_counted ss )
@@ -813,6 +1038,7 @@ $ `stdlib/core/option.nu`
             ( run_call ss ( vec_at [Json] calls k ) + * turn 100 k )
             = k + k 1
         }
+        ( session_save ss )
         = turn + turn 1
     }
     ( ui_err . ss ui )
@@ -829,6 +1055,7 @@ $ `stdlib/core/option.nu`
     ? ( __should_compress ss + ( nurl_str_len text ) 32 ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
     ( vec_push [Json] . ss msgs ( openai_msg `user` text ) )
     : b ok ( run_turns ss )
+    ( session_save ss )
     ( remote_busy F )
     ^ ok
 }
@@ -837,7 +1064,7 @@ $ `stdlib/core/option.nu`
 
 @ __help → v {
     ( nurl_print `  /help          this help\n` )
-    ( nurl_print `  /clear         start a new conversation\n` )
+    ( nurl_print `  /clear         start a new conversation (the one before stays saved: ncode --sessions)\n` )
     ( nurl_print `  /model [NAME]  show or change the model\n` )
     ( nurl_print `  /models        the models the server offers\n` )
     ( nurl_print `  /tools         the tools the model can use\n` )
@@ -876,6 +1103,95 @@ $ `stdlib/core/option.nu`
     ^ b
 }
 
+// The token /remote sends: remote_key_env's variable, or the API key.
+@ __remote_key Session ss → String {
+    : ~ String key ( string_new )
+    ? > ( string_len . . ss cfg remote_key_env ) 0 { ( _env_set_str key ( string_data . . ss cfg remote_key_env ) ) } { = key ( config_api_key . ss cfg ) }
+    ^ key
+}
+
+// The call a tool result answers (`id`), as the transcript shows it,
+// found in the replies before message `at`.
+@ __call_of ( Vec Json ) msgs i at String id → String {
+    : ~ i k - at 1
+    ~ > k 0 {
+        : Json m ( vec_at [Json] msgs k )
+        ?? ( json_obj_get m `tool_calls` ) {
+            T tcs → {
+                : ~ i j 0
+                ~ < j ( json_arr_len tcs ) {
+                    ?? ( json_arr_get tcs j ) {
+                        T tc → {
+                            ? != 0 ( nurl_str_eq ( openai_call_id tc ) ( string_data id ) ) {
+                                ^ ( __call_line ( openai_call_name tc ) ( openai_call_args tc ) )
+                            } {}
+                        }
+                        F → {}
+                    }
+                    = j + j 1
+                }
+            }
+            F → {}
+        }
+        = k - k 1
+    }
+    ^ ( string_from `a tool` )
+}
+
+// The conversation so far into a new /remote session: what a browser
+// following it from the start would have seen.
+@ __remote_replay Session ss → v {
+    ? > ( string_len . ss summary ) 0 { ( remote_note `(the turns before were compressed into a summary)` ) } {}
+    : ~ i k 1
+    ~ < k ( vec_len [Json] . ss msgs ) {
+        : Json m ( vec_at [Json] . ss msgs k )
+        : String role ( saved_str m `role` )
+        : String content ( saved_str m `content` )
+        : s r ( string_data role )
+        ? != 0 ( nurl_str_eq r `user` ) { ( remote_user ( string_data content ) F `` ) } {}
+        ? != 0 ( nurl_str_eq r `assistant` ) {
+            : String said ( string_trim content )
+            ? > ( string_len said ) 0 { ( remote_reply ( string_data said ) `` ) } {}
+        } {}
+        ? != 0 ( nurl_str_eq r `tool` ) {
+            : String callln ( __call_of . ss msgs k ( saved_str m `tool_call_id` ) )
+            : b err ( string_starts_with content `Error: ` )
+            : String out ? err ( string_substr content 7 - ( string_len content ) 7 ) content
+            : String cut ? > ( string_len out ) 8000 ( string_substr out 0 8000 ) ( string_clone out )
+            ( remote_tool ( string_data callln ) ( string_data ( __result_line ( string_data out ) ) ) ( string_data cut ) err )
+        } {}
+        = k + k 1
+    }
+}
+
+// A taken-up conversation's /remote session, on again: the same one when
+// the server still has it (the browser that took it carries on), else a
+// new one with the conversation so far replayed into it.
+@ __remote_rejoin inout Session ss Json r → v {
+    : String url ( saved_str r `url` )
+    : String key ( __remote_key ss )
+    ?? ( remote_rejoin ( string_data url ) ( string_data key ) ( saved_int r `id` ) ( string_data ( saved_str r `secret` ) ) ( string_data ( saved_str r `link` ) ) ( string_data . . ss cfg model ) ( saved_int r `taken` ) ) {
+        T link → {
+            = . ss remote_keep ( string_new )
+            ( nurl_print `remote: on again, the same session: ` )
+            ( nurl_print ( string_data link ) )
+            ( nurl_print `\n` )
+            : i _w ( __ctx_window ss F )
+            ( __push_tokens ss )
+        }
+        F why → {
+            ( nurl_print `remote: the saved session cannot be taken up (` )
+            ( nurl_print ( string_data why ) )
+            ( nurl_print `); a new one, with the conversation so far:\n` )
+            ( __remote_start ss )
+            ? ( remote_on ) { ( __remote_replay ss ) } {
+                ( nurl_print `remote: the saved session stays with the conversation; /remote tries again, /remote off lets it go\n` )
+            }
+        }
+    }
+    ( session_save ss )
+}
+
 // Open a /remote session and say where to take it.
 @ __remote_start inout Session ss → v {
     ? ( remote_on ) {
@@ -885,13 +1201,13 @@ $ `stdlib/core/option.nu`
         ^
     } {}
     : String root ( __remote_root . ss cfg )
-    : ~ String key ( string_new )
-    ? > ( string_len . . ss cfg remote_key_env ) 0 { ( _env_set_str key ( string_data . . ss cfg remote_key_env ) ) } { = key ( config_api_key . ss cfg ) }
+    : String key ( __remote_key ss )
     : String client ( string_from `ncode ` )
     ( string_push_str client ( VERSION ) )
     : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
     ?? ( remote_start ( string_data root ) ( string_data key ) ( string_data client ) ( string_data cwd ) ( string_data . . ss cfg model ) ) {
         T link → {
+            = . ss remote_keep ( string_new )
             ( nurl_print `remote: open this link in your browser to follow this session there and write to it:\n  ` )
             ( nurl_print ( string_data link ) )
             ( nurl_print `\n` )
@@ -928,10 +1244,29 @@ $ `stdlib/core/option.nu`
             F → { ^ ( string_from `E` ) }
         }
     }
+    // a connection status said just now: the next one takes its line
+    // (rin_next has wiped the prompt line below it), where the terminal
+    // is edited raw — a Windows console echoes the line being typed
+    : ~ b status_above F
+    : b in_place & . . ss ui tty ! ( on_windows )
     ~ T {
         : String m ( rin_next `› ` history )
         : i k ? > ( string_len m ) 0 ( string_get m 0 ) 69
         : String rest ( string_substr m 1 - ( string_len m ) 1 )
+        ? == k 67 {
+            ? & status_above in_place {
+                ( nurl_print ( string_data ( ansi_cursor_up 1 ) ) )
+                ( nurl_print ( string_data ( ansi_clear_line ) ) )
+            } {}
+            ( ui_dim . ss ui )
+            ( nurl_print `(` )
+            ( nurl_print ( string_data rest ) )
+            ( nurl_print `)\n` )
+            ( ui_reset . ss ui )
+            = status_above T
+            continue
+        } {}
+        = status_above F
         ? == k 78 {
             ( ui_dim . ss ui )
             ( nurl_print `(` )
@@ -943,6 +1278,10 @@ $ `stdlib/core/option.nu`
         ? == k 65 { continue } {}
         ? == k 83 {
             : ( Vec String ) parts ( __rs_split rest )
+            // taken: the conversation remembers it, past a restart
+            ? > ( vec_len [String] parts ) 3 {
+                ?? ( string_to_int ( vec_at [String] parts 3 ) ) { T n → { ( remote_taken n ) } F _ → {} }
+            } {}
             ( nurl_print `› ` )
             ( nurl_print ( string_data ( vec_at [String] parts 0 ) ) )
             ( ui_dim . ss ui )
@@ -1017,7 +1356,7 @@ $ `stdlib/core/option.nu`
         : s l ( string_data line )
         ? | != 0 ( nurl_str_eq l `/exit` ) != 0 ( nurl_str_eq l `/quit` ) { ^ } {}
         ? != 0 ( nurl_str_eq l `/help` ) { ( __help ) continue } {}
-        ? != 0 ( nurl_str_eq l `/remote` ) { ( __remote_start ss ) continue } {}
+        ? != 0 ( nurl_str_eq l `/remote` ) { ( __remote_start ss ) ( session_save ss ) continue } {}
         ? != 0 ( nurl_str_eq l `/remote off` ) {
             ? | ( remote_on ) ( remote_close_due ) {
                 : String why ( remote_stop )
@@ -1027,6 +1366,8 @@ $ `stdlib/core/option.nu`
                     ( nurl_print `) — it shows the session as away; /remote off tries again\n` )
                 }
             } { ( nurl_print `remote: off\n` ) }
+            = . ss remote_keep ( string_new )
+            ( session_save ss )
             continue
         } {}
         ? != 0 ( nurl_str_eq l `/clear` ) {
@@ -1092,6 +1433,7 @@ $ `stdlib/core/option.nu`
             : String focus ( string_trim ( string_substr line 9 - ( string_len line ) 9 ) )
             ( remote_busy T )
             : b _c ( compress ss ( string_data focus ) `/compress` )
+            ( session_save ss )
             ( remote_busy F )
             continue
         } {}
@@ -1158,6 +1500,10 @@ $ `stdlib/core/option.nu`
     ( args_flag p `show-thinking` 0 `print the model's reasoning as it streams` )
     ( args_flag p `remote` 0 `start with /remote on: the session can be followed and driven from a browser` )
     ( args_opt p `remote-url` 0 `URL` `the nurllama server /remote uses (NCODE_REMOTE_URL; default: the API root without /v1)` )
+    ( args_flag p `continue` 99 `take up this directory's latest conversation again` )
+    ( args_opt p `resume` 0 `ID` `take up the saved conversation ID again (--sessions lists them)` )
+    ( args_flag p `sessions` 0 `list this directory's saved conversations, then exit` )
+    ( args_flag p `no-save` 0 `keep this conversation only in memory (config: "save_sessions": false)` )
     ( args_flag p `list-models` 0 `print the models the server offers, then exit` )
     ( args_flag p `wizard` 0 `set ncode up question by question (server, key variable, model, …) and save the answers` )
     ( args_flag p `version` 0 `print the version` )
@@ -1170,6 +1516,7 @@ $ `stdlib/core/option.nu`
     }
     ? ( args_present p `help` ) { ( nurl_print ( string_data ( args_usage p ) ) ) ^ 0 } {}
     ? ( args_present p `version` ) { ( nurl_print `ncode ` ) ( nurl_print ( VERSION ) ) ( nurl_print `\n` ) ^ 0 } {}
+    ? ( args_present p `sessions` ) { ^ ( __list_saved ) } {}
 
     // configuration: built-in defaults, the user's file, the project's
     // file and .mcp.json, NCODE_* variables, then the flags
@@ -1194,6 +1541,7 @@ $ `stdlib/core/option.nu`
     ?? ( args_value p `temperature` ) { T v → { ?? ( string_to_float v ) { T x → { = . cfg temperature x } F _ → {} } } F → {} }
     ? ( args_present p `show-thinking` ) { = . cfg show_thinking T } {}
     ? ( args_present p `no-mcp` ) { = . cfg mcp_servers ( json_obj_new ) } {}
+    ? ( args_present p `no-save` ) { = . cfg save_sessions F } {}
 
     // the wizard: when asked for, or on a terminal while no model is set
     : b tty & ( term_is_tty 0 ) ( term_is_tty 1 )
@@ -1247,6 +1595,26 @@ $ `stdlib/core/option.nu`
         ^ 2
     } {}
 
+    // a saved conversation taken up again: the latest of this directory,
+    // or the one named — read before stdin is, or a server started
+    : ~ String rid ( string_new )
+    ? ( args_present p `continue` ) {
+        : String here ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
+        : ( Vec Json ) l ( saved_list ( string_data here ) )
+        ? == ( vec_len [Json] l ) 0 {
+            ( nurl_eprint `ncode: no saved conversation in this directory to continue (--sessions lists them)\n` )
+            ^ 2
+        } {}
+        = rid ( saved_str ( vec_at [Json] l 0 ) `id` )
+    } {}
+    : ~ b want F
+    ? ( args_present p `continue` ) { = want T } {}
+    ?? ( args_value p `resume` ) { T v → { = rid v = want T } F → {} }
+    : ~ ? Json rgot @ ?Json { F }
+    ? want {
+        ?? ( __saved_open ( string_data rid ) ) { T g → { = rgot @ ?Json { T g } } F → { ^ 2 } }
+    } {}
+
     // the request: -p, the words after the flags, or stdin when it is not
     // a terminal
     : ~ String task ( string_new )
@@ -1285,8 +1653,26 @@ $ `stdlib/core/option.nu`
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )
     : Ui ui ( ui_new )
-    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T 0 }
+    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T 0 ( string_new ) ( string_new ) ( string_new ) 0 F ( string_new ) }
     ( session_reset ss )
+    : ~ ? Json rremote @ ?Json { F }
+    : ~ b resumed F
+    ?? rgot {
+        T g → {
+            : Json meta ( session_resume ss ( string_data rid ) g )
+            = resumed T
+            ?? ( json_obj_get meta `remote` ) {
+                T r → {
+                    // kept (saved again with each turn) until a session is
+                    // on, or /remote off: a one-shot turn keeps it too
+                    = . ss remote_keep ( json_stringify r )
+                    = rremote @ ?Json { T ( json_clone r ) }
+                }
+                F → {}
+            }
+        }
+        F → {}
+    }
 
     ? one_shot {
         ^ ? ( ask ss ( string_data task ) ) 0 1
@@ -1304,8 +1690,11 @@ $ `stdlib/core/option.nu`
     } {}
     ( nurl_print `\n/help for commands, Ctrl-D to leave\n` )
     ( ui_reset ui )
-    ? ( args_present p `remote` ) { ( __remote_start ss ) } {}
+    ? resumed { ( __show_resumed ss ) } {}
+    ?? rremote { T r → { ( __remote_rejoin ss r ) } F → {} }
+    ? & ( args_present p `remote` ) ! ( remote_on ) { ( __remote_start ss ) ( session_save ss ) } {}
     ( repl ss )
+    ( session_save ss )
     : String _rs ( remote_stop )
     ^ 0
 }

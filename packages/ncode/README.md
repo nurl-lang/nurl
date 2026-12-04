@@ -80,6 +80,7 @@ Such a key is reported and ignored. Set them in your own file, with
   "auto_compress": 80,
   "remote_url": "https://nurllama.example.com",
   "remote_key_env": "NURLLAMA_API_TOKEN",
+  "save_sessions": true,
   "mcpServers": { }
 }
 ```
@@ -150,7 +151,7 @@ without asking.
 | Command | Does |
 |---|---|
 | `/help` | lists these |
-| `/clear` | starts a new conversation |
+| `/clear` | starts a new conversation (the one before stays saved: `--sessions`) |
 | `/model [NAME]` | shows or changes the model |
 | `/models` | the models the server offers |
 | `/tools` | the tools the model can use |
@@ -181,6 +182,34 @@ nurllama gives for its loaded model — `max_model_len` or
 `context_window`). Without either, ncode compresses only when the server
 refuses. `"auto_compress": 0` turns off compressing as the context
 fills; `/compress` and a server's refusal still compress.
+
+## Saved conversations
+
+Each conversation is saved as it goes — after every round of tool calls
+and every reply — so one cut short (a closed terminal, a killed process)
+is not lost. `--continue` (`-c`) takes up the newest one held in this
+directory; `--resume ID` takes up any one, from wherever; `--sessions`
+lists this directory's, newest first:
+
+```
+$ ncode --sessions
+20261204-190425-e751  2026-12-04 19:05  4 msgs  make out/a.txt
+ncode --resume ID takes one up again; ncode --continue the newest
+```
+
+A conversation taken up again shows its last request and the answer, and
+the model has all of it (a compressed one, its summary). Taken up in
+another directory, ncode says where it was held: the tools work in the
+directory you are in. With `-p`, the one task is the conversation's next
+turn. `/clear` starts a new conversation; the one before stays saved.
+
+They are kept in the config directory, under `ncode/sessions/`
+(`~/.config/ncode/sessions/` on Linux and macOS, `%APPDATA%\ncode\sessions\`
+on Windows): `ID.json`, the messages, and `ID.meta.json`, the directory,
+the model, the first request as a title, and the `/remote` session if one
+was on. Both are written whole, readable by you only. `--no-save` keeps
+one conversation in memory only; `"save_sessions": false` in your config
+file saves none (a project's `.ncode.json` cannot set it).
 
 ## Remote: the session in a browser
 
@@ -216,6 +245,19 @@ secret and the conversation do not cross a network unencrypted, and a
 redirect is not followed. When the server cannot be told the session is
 closed, `/remote off` says so and tries again the next time.
 
+When the server cannot be reached, ncode says so once and keeps trying;
+it says so again when the server answers. At the prompt each such line
+takes the place of the one before, and a link that keeps dropping is
+reported at most once a minute. Nothing is lost meanwhile: what the
+browser should see is sent when the server is back. A session survives
+the server's restart (a nurllama that keeps its sessions).
+
+A saved conversation that had `/remote` on takes its session up with it
+(`--continue`, `--resume`): the same link, the same browser. After ncode
+was killed the session is still open; after it ended, ncode reopens it
+(nurllama's `POST /remote/ID/reopen`). A server that no longer has it gets
+a new session, and the conversation so far is shown in it.
+
 ## Flags
 
 ```
@@ -235,6 +277,10 @@ closed, `/remote off` says so and tries again the next time.
     --show-thinking    print the model's reasoning as it streams
     --remote           start with /remote on (see Remote, above)
     --remote-url URL   the nurllama server /remote uses (NCODE_REMOTE_URL)
+-c, --continue         take up the newest conversation saved in this directory
+    --resume ID        take up a saved conversation (see Saved conversations)
+    --sessions         list the conversations saved in this directory, then exit
+    --no-save          do not save this conversation
     --list-models      print the models the server offers, then exit
     --wizard           set ncode up question by question and save the answers
 ```
@@ -259,10 +305,14 @@ tool, a 503 that is sent again, refused writes, the setup wizard (on a
 pseudo-terminal), `/thinking` and real color escapes on a terminal, a tool of an MCP server (`tests/mcp_echo.nu`), an
 unreachable server, and the context compressed (when the server refuses
 a request as too long, when the model's `context_length` is nearly full,
-and by `/compress`, with `/tokens`). `tests/remote_test.sh` runs `/remote` on a
+and by `/compress`, with `/tokens`), and a conversation saved and taken up
+again (`--sessions`, `--continue`, `--resume`, `--no-save`).
+`tests/remote_test.sh` runs `/remote` on a
 pseudo-terminal against a nurllama relay (built from `../nurllama`, or
 `NCODE_TEST_NURLLAMA=…`) with curl as the browser: the link, a message
-from the browser, questions answered on either side, the events, closing.
+from the browser, questions answered on either side, the events, closing,
+and a conversation taken up again with its session (after ncode was
+killed, and after it ended).
 
 ## Built on
 

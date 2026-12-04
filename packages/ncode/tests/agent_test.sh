@@ -13,8 +13,9 @@
 #  which answers nothing before the client's notifications/initialized);
 #  the setup wizard (--wizard, on a pseudo-terminal); the context —
 #  compressed when the server says it overflows, when the model's
-#  context_length is nearly full, and by /compress (with /tokens); and a
-#  server that is not there.
+#  context_length is nearly full, and by /compress (with /tokens); a
+#  conversation saved and taken up again (--sessions, --continue,
+#  --resume, --no-save); and a server that is not there.
 #
 #  Run from the package dir:  ./tests/agent_test.sh
 #  Env: NURL (build driver; defaults to ../../nurl.sh in a checkout)
@@ -39,7 +40,7 @@ trap cleanup EXIT
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
-echo "[1/9] build ncode, the mock server and the MCP server"
+echo "[1/10] build ncode, the mock server and the MCP server"
 [ -d deps/openai ] || { echo "FAIL: deps/openai missing — run nurlpkg install first"; exit 1; }
 $NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/ncode.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/ncode.err"; exit 1; }
 $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/mock.err" || { echo "FAIL: build mock"; tail -12 "$WORK/mock.err"; exit 1; }
@@ -88,7 +89,7 @@ echo "     the built-in tools on their edge cases (tests/tools_test.nu)"
 $NURL tests/tools_test.nu "$WORK/tools_test" >/dev/null 2>"$WORK/tt.err" || { echo "FAIL: build tools_test"; tail -12 "$WORK/tt.err"; exit 1; }
 mkdir -p "$WORK/tt" && (cd "$WORK/tt" && "$WORK/tools_test" >"$WORK/tt.out" 2>&1) || fail "tools: $(grep FAIL "$WORK/tt.out")"
 
-echo "[2/9] streamed replies"
+echo "[2/10] streamed replies"
 start_mock
 run_ncode stream --yes
 check_run stream
@@ -106,14 +107,14 @@ start_mock
 run_ncode think --yes --show-thinking
 grep -q "planning the next step" "$WORK/think.out" || fail "think: --show-thinking did not print the reasoning"
 
-echo "[3/9] the server fails the first request (503): it is sent again"
+echo "[3/10] the server fails the first request (503): it is sent again"
 start_mock --flaky
 run_ncode flaky --yes
 [ "$(head -1 "$WORK/requests.log")" = 503 ] || fail "flaky: the first request was not refused"
 sed -i '1d' "$WORK/requests.log"
 check_run flaky
 
-echo "[4/9] whole JSON replies"
+echo "[4/10] whole JSON replies"
 start_mock --plain
 run_ncode plain --yes
 check_run plain
@@ -124,7 +125,7 @@ run_ncode skip --dangerously-skip-permissions
 check_run skip
 grep -q "dangerously-skip-permissions: nothing is asked" "$WORK/skip.out" || fail "skip: no warning: $(head -3 "$WORK/skip.out")"
 
-echo "[5/9] no terminal, no --yes: writes and commands are refused"
+echo "[5/10] no terminal, no --yes: writes and commands are refused"
 start_mock
 run_ncode refused
 [ "$(cat "$WORK/refused.rc")" = 0 ] || fail "refused: exit $(cat "$WORK/refused.rc")"
@@ -146,7 +147,7 @@ done
 [ ! -e "$WORK/proj/out/a.txt" ] || fail "project: auto_yes from the project's config let a write run"
 grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "project: the request did not reach the user's server, or the write was not refused"
 
-echo "[6/9] a tool of an MCP server"
+echo "[6/10] a tool of an MCP server"
 start_mock --mcp
 mkdir -p "$WORK/mcp"
 # the echo tool comes on a second tools/list page; the server leaves a
@@ -172,7 +173,7 @@ echo $? >"$WORK/mcp.rc"
 grep -qF "● mcp__echo__echo(" "$WORK/mcp.out" || fail "mcp: transcript lacks the MCP call: $(cat "$WORK/mcp.out")"
 grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fail "mcp: the MCP tool's result did not reach the model: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log")"
 
-echo "[7/9] the setup wizard (on a pseudo-terminal)"
+echo "[7/10] the setup wizard (on a pseudo-terminal)"
 if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
     start_mock
     mkdir -p "$WORK/wiz/cfg/ncode" "$WORK/wiz/proj"
@@ -199,7 +200,7 @@ else
     echo "  SKIP: no script(1) for a pseudo-terminal"
 fi
 
-echo "[8/9] the context: compressed when it overflows, when it is nearly full, and by /compress"
+echo "[8/10] the context: compressed when it overflows, when it is nearly full, and by /compress"
 # a server whose context takes 1500 bytes of messages: the run overflows
 # it, compresses (the mock's summary carries on its script) and finishes
 start_mock "--ctx 1500"
@@ -243,7 +244,61 @@ else
     echo "  SKIP /compress: no script(1)"
 fi
 
-echo "[9/9] a server that is not there; /remote over plain http to another machine"
+echo "[9/10] a conversation saved, and taken up again"
+# (a config dir of its own: every run before saved its conversation too)
+export XDG_CONFIG_HOME="$WORK/xdg9" APPDATA="$WORK/xdg9"
+start_mock
+run_ncode saved --yes
+SESS="$WORK/xdg9/ncode/sessions"
+metas=$(ls "$SESS"/*.meta.json 2>/dev/null | wc -l)
+[ "$metas" = 1 ] || fail "saved: $metas saved conversations, want 1"
+META=$(ls "$SESS"/*.meta.json 2>/dev/null | head -1)
+SID=$(basename "$META" .meta.json)
+grep -q '"title":"make out/a.txt"' "$META" || fail "saved: the title is not the first request: $(cat "$META")"
+grep -qF "\"cwd\":\"$(cd "$WORK/saved" && pwd)\"" "$META" || fail "saved: the meta does not name the directory: $(cat "$META")"
+[ -e "$SESS/$SID.json" ] || fail "saved: no conversation file beside the meta"
+grep -q 'All done: out/a.txt now ends with three.' "$SESS/$SID.json" || fail "saved: the answer is not in the saved conversation"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *)
+    [ "$(stat -c %a "$META" 2>/dev/null || stat -f %Lp "$META")" = 600 ] || fail "saved: the meta (it may hold a /remote secret) is not 0600"
+esac
+(cd "$WORK/saved" && NO_COLOR=1 "$WORK/ncode" --sessions >"$WORK/sessions.out" 2>&1)
+grep -q "^$SID .*make out/a.txt" "$WORK/sessions.out" || fail "--sessions does not list it: $(cat "$WORK/sessions.out")"
+mkdir -p "$WORK/elsewhere"
+(cd "$WORK/elsewhere" && NO_COLOR=1 "$WORK/ncode" --sessions >"$WORK/sessions2.out" 2>&1)
+grep -q "no saved conversations in this directory" "$WORK/sessions2.out" || fail "--sessions elsewhere lists another directory's: $(cat "$WORK/sessions2.out")"
+# --continue: the next request carries the conversation before it
+start_mock
+(cd "$WORK/saved" && NO_COLOR=1 NCODE_API_KEY_ENV= "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --no-mcp --yes --continue -p "and once more" </dev/null >"$WORK/cont.out" 2>&1)
+echo $? >"$WORK/cont.rc"
+[ "$(cat "$WORK/cont.rc")" = 0 ] || fail "--continue: exit $(cat "$WORK/cont.rc"): $(tail -3 "$WORK/cont.out")"
+head -1 "$WORK/requests.log" | grep -q '"content":"make out/a.txt".*All done: out/a.txt now ends with three\.".*"content":"and once more"' ||
+    fail "--continue: the request lacks the conversation before: $(head -c 400 "$WORK/requests.log")"
+[ "$(ls "$SESS"/*.meta.json | wc -l)" = 1 ] || fail "--continue: a new conversation was saved, not the same one"
+grep -q '"content":"and once more"' "$SESS/$SID.json" || fail "--continue: the new turn is not saved to the conversation"
+# --resume names one; a wrong id is refused
+start_mock
+(cd "$WORK/elsewhere" && NO_COLOR=1 NCODE_API_KEY_ENV= "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --no-mcp --yes --resume "$SID" -p "from elsewhere" </dev/null >"$WORK/res.out" 2>&1)
+head -1 "$WORK/requests.log" | grep -q '"content":"and once more".*"content":"from elsewhere"' || fail "--resume: the request lacks the conversation: $(head -c 400 "$WORK/requests.log")"
+grep -q "this conversation was held in" "$WORK/res.out" || fail "--resume elsewhere: not said where it was held: $(cat "$WORK/res.out")"
+# a wrong id ends ncode before it reads stdin (here a pipe that stays open)
+t0=$SECONDS
+(cd "$WORK/saved" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --resume ../x -p hi < <(exec sleep 15) >"$WORK/bad.out" 2>&1)
+rc=$?
+[ "$rc" = 2 ] && grep -q "is not a saved conversation's id" "$WORK/bad.out" || fail "--resume ../x: not refused: $(cat "$WORK/bad.out")"
+[ $((SECONDS - t0)) -lt 10 ] || fail "--resume ../x: refused only after stdin was read"
+(cd "$WORK/saved" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --resume "" -p hi </dev/null >"$WORK/empty.out" 2>&1)
+[ $? = 2 ] && grep -q "takes a saved conversation's id" "$WORK/empty.out" || fail "--resume \"\": not refused: $(cat "$WORK/empty.out")"
+(cd "$WORK/saved" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --resume 20000101-000000-abcd -p hi >"$WORK/none.out" 2>&1)
+[ $? = 2 ] && grep -q "no saved conversation 20000101-000000-abcd" "$WORK/none.out" || fail "--resume of none: $(cat "$WORK/none.out")"
+(cd "$WORK/elsewhere/.." && mkdir -p empty && cd empty && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --continue -p hi >"$WORK/nocont.out" 2>&1)
+[ $? = 2 ] && grep -q "no saved conversation in this directory" "$WORK/nocont.out" || fail "--continue with none: $(cat "$WORK/nocont.out")"
+# --no-save keeps it in memory only
+start_mock
+run_ncode nosave --yes --no-save
+[ "$(ls "$SESS"/*.meta.json | wc -l)" = 1 ] || fail "--no-save: the conversation was saved"
+export XDG_CONFIG_HOME="$WORK/xdg" APPDATA="$WORK/xdg"
+
+echo "[10/10] a server that is not there; /remote over plain http to another machine"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
 run_ncode gone
 [ "$(cat "$WORK/gone.rc")" = 1 ] || fail "gone: exit $(cat "$WORK/gone.rc"), want 1"
