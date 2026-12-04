@@ -401,6 +401,7 @@ $ `stdlib/core/slice.nu`
     GkBuf g8d
     GkBuf g8s
     GkBuf g8p  // the int8 GEMM's split tail tiles' parts (nsm tiles)
+    GkBuf dnsc  // the DeltaNet's per-position scalars (lk_deltanet_prep)
     i nsm  // the device's SMs (the stream-K grid; 0: plain GEMM)
     i g8_ptr
     i g8_off
@@ -474,7 +475,7 @@ $ `stdlib/core/slice.nu`
         F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
         -1 ( __lm_w_none ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F
-        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 } )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -1956,6 +1957,7 @@ $ `stdlib/core/slice.nu`
         = . m qgd ( __lm_scratch m * * LM_CHUNK 2 . m q_dim )
         = . m gated ( __lm_scratch m * LM_CHUNK . m q_dim )
         = . m ssm_pos 0
+        = . m dnsc ( __lm_scratch m * * LM_CHUNK . m ssm_nv 4 )
     } {}
     // Activation scratch is sized for a whole prefill chunk; decode uses
     // the first row of each.
@@ -3003,9 +3005,16 @@ $ `stdlib/core/slice.nu`
     : b sinp <= count + LM_MTP_MAX 1
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_ssm_conv kit . m qkvd ( vec_at [GkBuf] . m ssm_conv L ) ( vec_at [GkBuf] . m conv_state L ) . m convd cdim . m ssm_kconv count ( vec_at [GkBuf] . m conv_slots L ) kp . m spec_sin p )
+    // (the per-position norms and gates first, so the recurrence is only
+    // what waits for the state)
+    // (a prefill chunk: a decode step's few positions keep the one-launch
+    // kernel — 9 µs a layer against 16 for the pair)
+    // (and no per-position states kept: the prefill form keeps none)
+    : b dprep & & & & . m warp == dk 128 ( gk_buf_ok . m dnsc ) >= count 16 == kp 0
+    ? dprep { = ok & ok ( lk_deltanet_prep kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L ) . m dnsc nk nv dk dv count p ) } {}
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_deltanet kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L )
-    ( vec_at [GkBuf] . m rec_state L ) . m dnd nk nv dk dv count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin p )
+    ( vec_at [GkBuf] . m rec_state L ) . m dnd nk nv dk dv count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin ? dprep . m dnsc ( gk_buf_none GK_F32 ) p )
     = ok & ok ( lk_gnorm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_out L ) 0 . m dnn 0 . m tmpd ne vd_ count p )
     ^ ok
