@@ -102,6 +102,7 @@ $ `weblog.nu`
     i ebytes  // the events' bytes
     i efirst  // events[0]'s number in the session (the ones before it trimmed)
     b resync  // a write of its events failed: the next one writes them all
+    b evicted  // let go by rem_open: never written again (its rows are gone)
 }
 
 : RemList {
@@ -154,7 +155,10 @@ $ `weblog.nu`
         ? >= drop 0 {
             ?? ( vec_remove [( Locked RemSess )] . st list drop ) {
                 T hd → {
-                    : RemSess dx ( locked_take [RemSess] hd )
+                    // (marked under its own lock: a request holding it now
+                    // and saving later writes nothing back)
+                    : ~ RemSess dx ( locked_take [RemSess] hd )
+                    = . dx evicted T
                     = drop_id . dx id
                     ( locked_restore [RemSess] hd dx )
                 }
@@ -166,7 +170,7 @@ $ `weblog.nu`
     : i id . st next
     : RemSess nx @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F
     }
     // (written before it is answered: the id is never given out again)
     ? ( hist_open_p ) {
@@ -301,7 +305,7 @@ $ `weblog.nu`
             ?? ( json_obj_get body `model` ) { T v → { ? ( json_is_str v ) { = . x model ( string_from ( json_str_data v ) ) } {} } F → {} }
             ?? ( json_obj_get body `tokens` ) { T v → { ? ( json_is_obj v ) { = . x tokens ( json_stringify v ) } {} } F → {} }
             = . x ver + . x ver 1
-            ? ( hist_open_p ) {
+            ? & ( hist_open_p ) ! . x evicted {
                 : b kept | | | | > ( vec_len [String] added ) 0 != o_ask_id . x ask_id ! ( string_eq o_ask . x ask_text ) ! ( string_eq o_title . x title )
                 | ! ( string_eq o_tokens . x tokens ) ! ( string_eq o_model . x model )
                 ? kept {
@@ -703,7 +707,7 @@ $ `weblog.nu`
 
 // Session x's state, written through (the history being open).
 @ __rem_save RemSess x → v {
-    ? ( hist_open_p ) {
+    ? & ( hist_open_p ) ! . x evicted {
         ? ( hist_rem_head . x id ( string_data ( __rem_state x ) ) ) {} { ( __rem_wfail . x id ) }
     } {}
 }
@@ -766,12 +770,18 @@ $ `weblog.nu`
                     // (rows whose numbers have a gap — a write lost before a
                     // crash: renumbered by writing them all at the next change)
                     : b gap & > ( vec_len [String] evs ) 0 != + . r n0 ( vec_len [String] evs ) + . r nlast 1
+                    // (the next message's seq: past any given out before the
+                    // restart — one whose state did not get written may
+                    // have reached the agent, whose ack must not drop what
+                    // comes now — and past the inbox kept)
+                    : i sq0 ( __rem_jint o `seq` )
+                    : i sq ? > now sq0 now sq0
                     // (seen now: not "away" at once; versions past any a
                     // browser holds; told again of its owner)
                     ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] @ RemSess {
                         . r id ( __rem_str o `secret` ) ( __rem_str o `code` ) ( __rem_str o `owner` ) ( __rem_str o `client` ) ( __rem_str o `cwd` ) ( __rem_str o `model` ) ( __rem_str o `title` )
                         ( __rem_jint o `created` ) ( __rem_jint o `updated` ) now evs ( string_new ) ( string_new ) F ( __rem_jint o `ask_id` ) ( __rem_str o `ask_text` ) inbox
-                        ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) ( __rem_jint o `seq` ) ( __rem_jint o `answered` ) eb ef gap
+                        ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) sq ( __rem_jint o `answered` ) eb ef gap F
                     } ) )
                     = loaded + loaded 1
                 }

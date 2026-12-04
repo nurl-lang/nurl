@@ -252,6 +252,10 @@ gb=$(curl -s -b "$WORK/j1" "$base/web/remote/$r2")
 [ "$(push2 '{"busy":false}')" = 200 ] && ok "the agent pushes with the same id and secret" || bad "push after restart"
 pb=$(curl -s -H "X-Remote-Secret: $s2" "$base/remote/$r2/poll?wait=1&ack=0")
 [ "$(echo "$pb" | jget '[(m["seq"], m["text"]) for m in d["inbox"]]')" = "[($sqa, 'persist me')]" ] && ok "… and gets the message it had not acknowledged, same seq" || bad "inbox after restart: $pb"
+curl -s -b "$WORK/j1" -X POST -d '{"text":"after"}' "$base/web/remote/$r2/say" >/dev/null
+pc=$(curl -s -H "X-Remote-Secret: $s2" "$base/remote/$r2/poll?wait=1&ack=$sqa")
+[ "$(echo "$pc" | jget '[m["text"] for m in d["inbox"]] == ["after"] and d["inbox"][0]["seq"] > '"$sqa"' + 1000')" = True ] \
+    && ok "a message sent after the restart gets a seq past any given out before it" || bad "seq after restart: $pc"
 [ "$(curl -s -b "$WORK/j1" "$base/web/remote" | jget '[x["closed"] for x in d if x["id"] == '"$rid"']')" = "[True]" ] && ok "a closed session stays closed" || bad "closed after restart"
 r3=$(curl -s -X POST -d '{"client":"agent-test"}' "$base/remote/open" | jget 'd["id"]')
 [ "$r3" -gt "$r2" ] && ok "a new session gets an id never given out" || bad "id reused: $r3 <= $r2"
