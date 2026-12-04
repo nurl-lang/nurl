@@ -40,8 +40,10 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/option.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
+$ `stdlib/std/path.nu`
 $ `stdlib/std/rng.nu`
 $ `stdlib/ext/json.nu`
 $ `deps/http/src/http.nu`
@@ -55,6 +57,9 @@ $ `chat.nu`
 $ `store.nu`
 $ `config.nu`
 $ `history.nu`
+$ `apisess.nu`
+$ `remote.nu`
+$ `assets.nu`
 $ `webui.nu`
 $ `stdlib/ext/uuid.nu`
 $ `stdlib/std/thread.nu`
@@ -106,6 +111,10 @@ $ `deps/hub/src/hub.nu`
 // web UI's log, model list and download progress answer during a long
 // generation. Every path that loads or runs the model holds this.
 : Mutex g_api_gen ( mutex_new )
+// A conversation's delete (and its files') and a branch of it one at a
+// time: the history's snapshot isolation would let a branch copy the rows
+// of a conversation a delete is removing, and keep files it unlinks.
+: Mutex g_web_conv ( mutex_new )
 
 // The wizard's config, kept so a model chosen in the web UI is saved as
 // the new default (`nurllama start` sets g_api_persist; a plain `serve`
@@ -183,6 +192,24 @@ $ `deps/hub/src/hub.nu`
     ?? out {
         T m → { ^ m }
         F → { ( nurl_panic `nurllama: no model is resident` ) }
+    }
+}
+
+// One more owner of the resident model, F when none is — taken in one
+// step, so a model switch in between cannot leave a reader without one.
+@ __api_llm_opt → ?Llm {
+    : ?Llm cur ( locked_take [? Llm] g_api_llm )
+    : ~ ? Llm out @ ?Llm { F }
+    ?? cur { T m → { = out @ ?Llm { T ( Llm_share m ) } } F → {} }
+    ( locked_restore [? Llm] g_api_llm cur )
+    ^ out
+}
+
+// The resident model's context (0: none is resident).
+@ __api_n_ctx → i {
+    ?? ( __api_llm_opt ) {
+        T m → { ^ ( llm_n_ctx m ) }
+        F → { ^ 0 }
     }
 }
 
@@ -494,6 +521,10 @@ $ `deps/hub/src/hub.nu`
     i ntop  // logprobs: -1 none, else the alternatives each
     i n  // choices
     i choice  // the one being generated
+    i sess  // the API session watching it (src/apisess.nu; -1: none)
+    i umsg  // the web UI's stored user turn (API_WEB)
+    i ctx_prompt  // set by __api_generate: the whole prompt's tokens
+    i ctx_out  // … and the tokens generated
 }
 
 // An error in the asking protocol's shape — ollama's {"error": msg}, or
@@ -546,11 +577,16 @@ $ `deps/hub/src/hub.nu`
     ^ j
 }
 
-@ __oai_usage i nprompt i neval → Json {
+// OpenAI's usage: `nprompt` the whole prompt's tokens, `cached` those of
+// them the server did not evaluate again (prompt_tokens_details).
+@ __oai_usage i nprompt i neval i cached → Json {
     : Json u ( json_obj_new )
     : b _1 ( json_obj_set u `prompt_tokens` ( json_int nprompt ) )
     : b _2 ( json_obj_set u `completion_tokens` ( json_int neval ) )
     : b _3 ( json_obj_set u `total_tokens` ( json_int + nprompt neval ) )
+    : Json d ( json_obj_new )
+    : b _4 ( json_obj_set d `cached_tokens` ( json_int ? > cached 0 cached 0 ) )
+    : b _5 ( json_obj_set u `prompt_tokens_details` d )
     ^ u
 }
 
@@ -915,6 +951,7 @@ $ `deps/hub/src/hub.nu`
         : b _3 ( json_obj_set j `model` ( json_str_lit ( string_data . rq model ) ) )
         : b _4 ( json_obj_set j `prompt_tokens` ( json_int . rq nprompt ) )
         : b _5 ( json_obj_set j `think_open` ( json_bool . rq think_open ) )
+        : b _6 ( json_obj_set j `user_message_id` ( json_int . rq umsg ) )
         ^ ( __api_write_str c ( __web_frame j ) )
     } {}
     ^ T
@@ -1091,9 +1128,13 @@ $ `deps/hub/src/hub.nu`
     : b _1 ( __api_write_str c ( __oai_chunk rq `` F finish F ) )
 }
 
+// The whole prompt's tokens of a request whose `nprompt` were evaluated
+// (the rest came from the cache).
+@ __api_whole_prompt GenReq rq i nprompt → i { ^ ? > . rq ctx_prompt nprompt . rq ctx_prompt nprompt }
+
 // Close a stream: ollama's done frame, the web UI's; OpenAI's usage chunk
 // when asked for, and `data: [DONE]`.
-@ __api_close_stream TcpConn c GenReq rq s finish i nprompt i neval i gen_ms → v {
+@ __api_close_stream TcpConn c GenReq rq s finish i nprompt i neval i gen_ms i nctx i amsg → v {
     ? == . rq proto API_WEB {
         : Json j ( json_obj_new )
         : b _1 ( json_obj_set j `t` ( json_str_lit `done` ) )
@@ -1102,6 +1143,11 @@ $ `deps/hub/src/hub.nu`
         : b _4 ( json_obj_set j `tokens` ( json_int neval ) )
         : b _5 ( json_obj_set j `prompt_ms` ( json_int . rq prompt_ms ) )
         : b _6 ( json_obj_set j `gen_ms` ( json_int gen_ms ) )
+        // the conversation as the model now holds it — the whole prompt and
+        // the reply — against the context; and the reply's stored id
+        : b _8 ( json_obj_set j `context_tokens` ( json_int + . rq ctx_prompt . rq ctx_out ) )
+        : b _9 ( json_obj_set j `n_ctx` ( json_int nctx ) )
+        : b _10 ( json_obj_set j `message_id` ( json_int amsg ) )
         : b _7 ( __api_write_str c ( __web_frame j ) )
         : !v NetErr _w ( response_end_chunked c )
         ^
@@ -1110,7 +1156,7 @@ $ `deps/hub/src/hub.nu`
         ? . rq usage {
             : Json j ( __oai_head rq ? == . rq proto API_OAI_CHAT `chat.completion.chunk` `text_completion` )
             : b _2 ( json_obj_set j `choices` ( json_arr_new ) )
-            : b _3 ( json_obj_set j `usage` ( __oai_usage nprompt neval ) )
+            : b _3 ( json_obj_set j `usage` ( __oai_usage ( __api_whole_prompt rq nprompt ) neval - ( __api_whole_prompt rq nprompt ) nprompt ) )
             : b _4 ( __api_write_str c ( __oai_event j ) )
         } {}
         : b _5 ( __api_write_str c ( string_from `data: [DONE]\n\n` ) )
@@ -1161,7 +1207,7 @@ $ `deps/hub/src/hub.nu`
             = k + k 1
         }
         : b _9 ( json_obj_set j `choices` arr )
-        : b _a ( json_obj_set j `usage` ( __oai_usage nprompt neval ) )
+        : b _a ( json_obj_set j `usage` ( __oai_usage ( __api_whole_prompt rq nprompt ) neval - ( __api_whole_prompt rq nprompt ) nprompt ) )
         ? chat { : b _sf ( json_obj_set j `system_fingerprint` ( json_str_lit `nurllama` ) ) } {}
         : ( Vec Header ) hs ( vec_new [Header] )
         ( vec_push [Header] hs ( header_new `Content-Type` `application/json` ) )
@@ -1290,6 +1336,8 @@ $ `deps/hub/src/hub.nu`
     : Tok t ( Tok_share ( llm_tok m ) )
     : ( Vec i ) ids ( tok_encode t ( string_data . rq prompt ) T )
     : i nprompt ( vec_len [i] ids )
+    = . rq ctx_prompt nprompt
+    = . rq ctx_out 0
     ? >= nprompt ( llm_n_ctx m ) {
         ^ ( __api_error_chunked c . rq proto 400 `prompt is longer than the model's context` `context_length_exceeded` )
     } {}
@@ -1378,6 +1426,10 @@ $ `deps/hub/src/hub.nu`
                     // a stop sequence ends the answer (never the reasoning)
                     : b stopped ( _api_take full ( string_data piece ) . rq split . rq think_open . rq stops )
                     ? stopped { = ended T } {}
+                    // (an API session's watchers see the first choice as it
+                    // grows; not the token that completed a stop sequence —
+                    // the stored reply, cut at the stop, follows at the end)
+                    ? & & >= . rq sess 0 == ci 0 ! stopped { ( apis_live_push ( string_data piece ) ) } {}
                     // (the token that completed a stop sequence carries text
                     // past the cut: its record is left out)
                     ? & & want_lp ! diffusion ! stopped {
@@ -1448,9 +1500,14 @@ $ `deps/hub/src/hub.nu`
         = ci + ci 1
     }
     ? broken { ^ T } {}
+    = . rq ctx_out total
     ( __api_set_last ( string_data . ( vec_at [Choice] outs 0 ) full ) )
+    // the web chat keeps the answer before its stream ends, so the last
+    // frame can name the stored message (a branch starts from it)
+    : ~ i amsg -1
+    ? == . rq proto API_WEB { = amsg ( __web_store_reply rq ( string_data . ( vec_at [Choice] outs 0 ) full ) ) } {}
     ? . rq stream {
-        ( __api_close_stream c rq ( string_data . ( vec_at [Choice] outs 0 ) finish ) prompt_new total gen_total )
+        ( __api_close_stream c rq ( string_data . ( vec_at [Choice] outs 0 ) finish ) prompt_new total gen_total ( llm_n_ctx m ) amsg )
     } {
         ( __api_reply_once c rq t outs prompt_new total )
     }
@@ -1983,9 +2040,14 @@ $ `deps/hub/src/hub.nu`
     ?? pj {
         F _ → { ^ ( __api_error_chunked c proto 400 `invalid JSON body` `` ) }
         T j → {
+            // the API session it belongs to, when the client names one
+            : String skey ?? ( header_get . req headers `X-Nurllama-Session` ) { T v → v F → ( string_new ) }
+            : String ua ?? ( header_get . req headers `User-Agent` ) { T v → v F → ( string_new ) }
+            // … and the browser it is shown to (none: it is not kept)
+            : String owner ?? ( header_get . req headers `X-Nurllama-Client` ) { T v → ( string_trim v ) F → ( string_new ) }
             // one generation (and model load) at a time
             ( mutex_lock g_api_gen )
-            : b r ( __api_hook_gen c proto j )
+            : b r ( __api_hook_gen c proto j skey ua owner )
             ( mutex_unlock g_api_gen )
             ^ r
         }
@@ -1993,7 +2055,7 @@ $ `deps/hub/src/hub.nu`
 }
 
 // An API generation request, under g_api_gen.
-@ __api_hook_gen TcpConn c i proto Json j → b {
+@ __api_hook_gen TcpConn c i proto Json j String skey String ua String owner → b {
     // the request's own model, or the server's default
     : ~ String model ( __api_str j `model` `` )
     ? > ( string_len model ) 0 {} {
@@ -2006,7 +2068,7 @@ $ `deps/hub/src/hub.nu`
     : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
     ( string_push_str idp ( string_data ( uuid_v4 ) ) )
     : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 }
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 }
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     : ~ ChatOpts opts ( chat_opts_none )
     ? oai {
@@ -2042,7 +2104,21 @@ $ `deps/hub/src/hub.nu`
     // a chat prompt that ends inside <think> (GLM's) leaves the reply
     // reasoning from its first token
     = . rq think_open & chat ( string_ends_with ( string_trim_end . rq prompt ) `<think>` )
-    ^ ( __api_generate c rq )
+    // a chat goes on in its browser's list of API sessions
+    ? & chat > ( string_len owner ) 0 {
+        ?? ( json_obj_get j `messages` ) {
+            T ms → {
+                = . rq sess ( apis_begin ( string_data owner ) ( string_data skey ) ( string_data ua ) ( __api_proto_name proto ) ( string_data model ) ( __api_n_ctx ) ms ( string_data . rq prefill ) . rq think_open )
+            }
+            F → {}
+        }
+    } {}
+    : b r ( __api_generate c rq )
+    ? >= . rq sess 0 {
+        : String last ( __api_get_last )
+        ( apis_end . rq sess ( string_data last ) . rq ctx_prompt . rq ctx_out )
+    } {}
+    ^ r
 }
 
 // ── plain JSON routes ───────────────────────────────────────────────
@@ -2149,6 +2225,14 @@ $ `deps/hub/src/hub.nu`
     }
     : b _3 ( json_obj_set o `created` ( json_int created ) )
     : b _4 ( json_obj_set o `owned_by` ( json_str_lit `nurllama` ) )
+    // the context, when it is the resident model (it is decided at load)
+    ?? ( __api_llm_opt ) {
+        T m → {
+            : String res ( __api_cfg_name )
+            ? != 0 ( nurl_str_eq ( string_data res ) name ) { : b _5 ( json_obj_set o `context_length` ( json_int ( llm_n_ctx m ) ) ) } {}
+        }
+        F → {}
+    }
     ^ o
 }
 
@@ -2233,6 +2317,19 @@ $ `deps/hub/src/hub.nu`
         F → {}
     }
     ^ F
+}
+
+// A client id as the cookie carries it: 8–64 letters, digits and dashes.
+@ __web_guid_ok String g → b {
+    : i n ( string_len g )
+    ? | < n 8 > n 64 { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        : i c ( string_get g k )
+        ? | | == c 45 & >= c 48 <= c 57 | & >= c 97 <= c 122 & >= c 65 <= c 90 {} { ^ F }
+        = k + k 1
+    }
+    ^ T
 }
 
 @ __web_unauth → HttpResponse {
@@ -2464,7 +2561,21 @@ $ `deps/hub/src/hub.nu`
         }
         F → {}
     }
+    // (its files go once no attachment — a branch's — keeps them)
+    ( mutex_lock g_web_conv )
+    : ( Vec String ) files ( hist_conv_files conv )
     : b ok ( hist_delete_conversation conv ( string_data guid ) )
+    ? ok {
+        : ~ i k 0
+        ~ < k ( vec_len [String] files ) {
+            : String f ( vec_at [String] files k )
+            ? == 0 ( hist_file_refs ( string_data f ) ) {
+                : !v IoErr _x ( file_delete ( string_data ( path_join ( string_data ( __web_uploads_dir ) ) ( string_data f ) ) ) )
+            } {}
+            = k + k 1
+        }
+    } {}
+    ( mutex_unlock g_web_conv )
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `ok` ( json_bool ok ) )
     : String txt ( json_stringify o )
@@ -2555,10 +2666,11 @@ $ `deps/hub/src/hub.nu`
 
 // ── the web UI's model management, downloads and live log ────────────
 
-// POST /web/chat/stream  { conversation_id, content, think?, max_tokens? }
+// POST /web/chat/stream  { conversation_id, content, attachments?, think?, max_tokens? }
 // The chat as the page wants it: the reasoning and the answer stream as
 // they are generated (API_WEB frames), the answer is kept in the
-// conversation when the reply is over.
+// conversation when the reply is over. `attachments` are ids of the
+// client's own uploads (POST /web/uploads): they become the user turn's.
 @ __web_chat_stream TcpConn c HttpRequest req → b {
     ? ( __api_authed req ) {} { ^ ( __api_error_chunked c API_WEB 401 `unauthorized` `` ) }
     : String guid ?? ( request_cookie req `nl_client` ) { T g → g F → ( string_new ) }
@@ -2568,37 +2680,75 @@ $ `deps/hub/src/hub.nu`
         F _ → { ^ ( __api_error_chunked c API_WEB 400 `invalid JSON body` `` ) }
         T j → {
             : String content ( __api_str j `content` `` )
-            ? == 0 ( string_len content ) { ^ ( __api_error_chunked c API_WEB 400 `empty content` `` ) } {}
+            : ( Vec i ) atts ( __web_att_ids j )
             : ~ i conv -1
             ?? ( json_obj_get j `conversation_id` ) {
                 T cv → { ?? ( json_num_as_i cv ) { T n → { = conv n } F → {} } }
                 F → {}
             }
-            ? >= conv 0 {
-                : String own ( hist_conversation_owner conv )
-                ? ( nurl_str_eq ( string_data own ) ( string_data guid ) ) {} { = conv -1 }
-            } {}
             : b think ( __api_bool j `think` F )
             : i npredict ( __api_num_i j `max_tokens` 8192 )
             ( mutex_lock g_api_gen )
-            : b r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) think npredict )
+            : b r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think npredict )
             ( mutex_unlock g_api_gen )
             ^ r
         }
     }
 }
 
-// The web stream's generation, under g_api_gen.
-@ __web_stream_gen TcpConn c s guid i conv0 s content b think i npredict → b {
+: i WEB_ATT_MAX 16  // files one message sends (the rest are left out)
+
+// The uploads a message names (`attachments`: ids): each once, in order,
+// WEB_ATT_MAX at most — whose they are is looked at by the caller.
+@ __web_att_ids Json j → ( Vec i ) {
+    : ~ ( Vec i ) out ( vec_new [i] )
+    ?? ( json_obj_get j `attachments` ) {
+        T av → {
+            : ~ i k 0
+            ~ & < k ( json_arr_len av ) < ( vec_len [i] out ) WEB_ATT_MAX {
+                ?? ( json_arr_get av k ) {
+                    T x → {
+                        ?? ( json_num_as_i x ) {
+                            T n → {
+                                : ~ b seen F
+                                : ~ i q 0
+                                ~ < q ( vec_len [i] out ) {
+                                    ? == ( vec_at [i] out q ) n { = seen T } {}
+                                    = q + q 1
+                                }
+                                ? seen {} { ( vec_push [i] out n ) }
+                            }
+                            F → {}
+                        }
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    ^ out
+}
+
+// The web stream's generation, under g_api_gen (`atts`: the uploads the
+// message names; `conv0`: the conversation it goes on, -1 a new one).
+@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think i npredict → b {
+    // (under the lock: two streams cannot both send one upload; only this
+    // client's that no message has taken yet)
+    : ( Vec i ) atts ( hist_att_unsent atts0 guid )
+    ? & == 0 ( nurl_str_len content ) == 0 ( vec_len [i] atts ) { ^ ( __api_error_chunked c API_WEB 400 `empty content` `` ) } {}
+    : ~ i conv0 conv1
+    ? >= conv0 0 {
+        : String own ( hist_conversation_owner conv0 )
+        ? ( nurl_str_eq ( string_data own ) guid ) {} { = conv0 -1 }
+    } {}
     : String model ( __api_cfg_model )
     ? == 0 ( string_len model ) {
         ^ ( __api_error_chunked c API_WEB 400 `no model is selected — pick one from the model menu` `` )
     } {}
     : String lerr ( __api_ensure ( string_data model ) )
     ? > ( string_len lerr ) 0 { ^ ( __api_error_chunked c API_WEB 500 ( string_data lerr ) `` ) } {}
-    : ~ i conv conv0
-    ? < conv 0 { = conv ( hist_new_conversation guid ( string_data model ) ( hist_now ) ) } {}
-    : Json history ( hist_get_messages conv )
     // (the client's system prompt first: a failed read refuses the turn
     // before it is stored, rather than answering without the prompt)
     : ~ String sys ( string_new )
@@ -2606,21 +2756,410 @@ $ `deps/hub/src/hub.nu`
         T v → { = sys v }
         F _ → { ^ ( __api_error_chunked c API_WEB 500 `could not read your system prompt — try again` `` ) }
     }
-    : b _u ( hist_add_message conv `user` content ( hist_now ) )
-    : ( Vec ChatMsg ) msgs ( __web_msgs sys history content )
+    // the turns so far and this one with its files, as they will be stored:
+    // a prompt the model cannot take is refused before anything is kept
+    : Json history ? >= conv0 0 ( hist_get_messages conv0 ) ( json_arr_new )
+    : Json turn ( json_obj_new )
+    : b _r ( json_obj_set turn `role` ( json_str_lit `user` ) )
+    : b _c ( json_obj_set turn `content` ( json_str_lit content ) )
+    : Json refs ( json_arr_new )
+    : ~ i k 0
+    ~ < k ( vec_len [i] atts ) {
+        : Json ro ( json_obj_new )
+        : b _i ( json_obj_set ro `id` ( json_int ( vec_at [i] atts k ) ) )
+        : b _p ( json_arr_push refs ro )
+        = k + k 1
+    }
+    : b _a ( json_obj_set turn `attachments` refs )
+    : b _h ( json_arr_push history turn )
+    : ( Vec ChatMsg ) msgs ( __web_msgs_all sys history )
     : ~ ChatOpts opts ( chat_opts_none )
     = . opts thinking ? think 1 0
     : String prompt ( chat_render_opts g_api_style msgs opts )
+    ?? ( __api_llm_opt ) {
+        T m → {
+            : Tok t ( Tok_share ( llm_tok m ) )
+            ? >= ( vec_len [i] ( tok_encode t ( string_data prompt ) T ) ) ( llm_n_ctx m ) {
+                ^ ( __api_error_chunked c API_WEB 400 `this message (with its files) does not fit in the model's context — shorten it, send fewer files, or start a new chat` `context_length_exceeded` )
+            } {}
+        }
+        F → {}
+    }
+    // (stored under g_web_conv: a conversation deleted meanwhile takes
+    // no turn, and its files are not left behind)
+    ( mutex_lock g_web_conv )
+    : ~ i conv conv0
+    : ~ b gone F
+    ? >= conv 0 { = gone == 0 ( string_len ( hist_conversation_owner conv ) ) } {}
+    ? & ! gone < conv 0 { = conv ( hist_new_conversation guid ( string_data model ) ( hist_now ) ) } {}
+    : i umsg ? gone -1 ( hist_add_user_turn conv content atts guid ( hist_now ) )
+    ( mutex_unlock g_web_conv )
+    ? gone { ^ ( __api_error_chunked c API_WEB 404 `this conversation was deleted` `` ) } {}
+    ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
     : b open ( string_ends_with ( string_trim_end prompt ) `<think>` )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
-    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open conv 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 }
-    : b r ( __api_generate c rq )
-    : String full ( __api_get_last )
-    ? > ( string_len full ) 0 {
-        : Parts ps ( _api_parts full T open )
-        : b _a ( hist_add_message conv `assistant` ( string_data ( __api_utf8 . ps answer ) ) ( hist_now ) )
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open conv 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 }
+    ^ ( __api_generate c rq )
+}
+
+// The web chat's reply is over: keep its answer (a reasoning model's
+// reasoning is cut off as the APIs cut it). The stored message's id, -1
+// when there was nothing to keep.
+@ __web_store_reply GenReq rq s full → i {
+    ? == 0 ( nurl_str_len full ) { ^ -1 } {}
+    : String fs ( string_from full )
+    : Parts ps ( _api_parts fs T . rq think_open )
+    // (not into a conversation deleted while it was written)
+    ( mutex_lock g_web_conv )
+    : i id ? == 0 ( string_len ( hist_conversation_owner . rq conv ) ) -1 ( hist_add_message_id . rq conv `assistant` ( string_data ( __api_utf8 . ps answer ) ) ( hist_now ) )
+    ( mutex_unlock g_web_conv )
+    ^ id
+}
+
+// ── attachments ─────────────────────────────────────────────────────
+
+: i WEB_UPLOAD_MAX 67108864  // 64 MiB a file (the request body cap; the http package reads a
+// whole body before any route sees it, so every worker may hold one)
+: i WEB_TEXT_MAX 262144  // a text file the model reads whole: 256 KiB at most
+
+@ __web_uploads_dir → String { ^ ( path_join ( string_data ( __api_cfg_root ) ) `uploads` ) }
+
+// `raw` made safe to be a file's display name: its last path component,
+// no control characters or quotes, at most 200 bytes ("file" when nothing
+// is left).
+@ __web_file_name String raw → String {
+    : i n ( string_len raw )
+    : ~ i from 0
+    : ~ i k 0
+    ~ < k n {
+        : i ch ( string_get raw k )
+        ? | == ch 47 == ch 92 { = from + k 1 } {}
+        = k + k 1
+    }
+    : String out ( string_new )
+    = k from
+    ~ & < k n < ( string_len out ) 200 {
+        : i ch ( string_get raw k )
+        ? | < ch 32 | == ch 34 == ch 127 {} { ( string_push_char out ch ) }
+        = k + k 1
+    }
+    // (not cut inside a character: when the next byte goes on one, the
+    // last character's bytes go too)
+    : ~ i e ( string_len out )
+    ? & < k n == 128 & ( string_get raw k ) 192 {
+        ~ & > e 0 == 128 & ( string_get out - e 1 ) 192 { = e - e 1 }
+        ? > e 0 { = e - e 1 } {}
     } {}
-    ^ r
+    : String trimmed ( string_trim ( string_substr out 0 e ) )
+    ? == 0 ( string_len trimmed ) { ^ ( string_from `file` ) } {}
+    ^ trimmed
+}
+
+// The bytes as text the model can read: valid UTF-8, no NUL, not too long.
+@ __web_as_text ( Vec u ) bytes → ?String {
+    : i n ( vec_len [u] bytes )
+    ? > n WEB_TEXT_MAX { ^ @ ?String { F } } {}
+    : ~ i k 0
+    ~ < k n {
+        ? == 0 ( vec_at [u] bytes k ) { ^ @ ?String { F } } {}
+        = k + k 1
+    }
+    : String t ( bytes_to_str bytes )
+    ? ( utf8_valid ( string_data t ) ) { ^ @ ?String { T t } } {}
+    ^ @ ?String { F }
+}
+
+// A user turn's text as the model gets it: what was typed, then each file
+// sent with it — a text file's contents in an <attachment> element, any
+// other kind named (this model cannot see an image, a video or a binary).
+@ __web_turn_text Json mo → String {
+    : String out ( __api_str mo `content` `` )
+    ?? ( json_obj_get mo `attachments` ) {
+        T aa → {
+            : ~ i k 0
+            ~ < k ( json_arr_len aa ) {
+                ?? ( json_arr_get aa k ) {
+                    T ao → {
+                        : i aid ( __api_num_i ao `id` -1 )
+                        ?? ( hist_att_get aid ) {
+                            T ha → {
+                                ? > ( string_len out ) 0 { ( string_push_str out `\n\n` ) } {}
+                                : String fpath ( path_join ( string_data ( __web_uploads_dir ) ) ( string_data . ha file ) )
+                                : ~ ? String txt @ ?String { F }
+                                ? <= . ha size WEB_TEXT_MAX {
+                                    ?? ( read_file_bytes ( string_data fpath ) ) { T bs → { = txt ( __web_as_text bs ) } F _ → {} }
+                                } {}
+                                ?? txt {
+                                    T t → {
+                                        ( string_push_str out `<attachment name="` )
+                                        ( string_push_str out ( string_data . ha name ) )
+                                        ( string_push_str out `">\n` )
+                                        ( string_push_str out ( string_data t ) )
+                                        ? ( string_ends_with t `\n` ) {} { ( string_push_char out 10 ) }
+                                        ( string_push_str out `</attachment>` )
+                                    }
+                                    F → {
+                                        ( string_push_str out `[attached: ` )
+                                        ( string_push_str out ( string_data . ha name ) )
+                                        ( string_push_str out ` (` )
+                                        ( string_push_str out ( string_data . ha mime ) )
+                                        ( string_push_str out `, ` )
+                                        ( string_push_int out . ha size )
+                                        ( string_push_str out ` bytes) — not text, so its contents are not shown to you]` )
+                                    }
+                                }
+                            }
+                            F → {}
+                        }
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    ^ out
+}
+
+// A web chat's messages: the client's system prompt (when it set one) and
+// the stored turns, each user turn with its files.
+@ __web_msgs_all String sys Json history → ( Vec ChatMsg ) {
+    : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
+    ? > ( string_len sys ) 0 { ( vec_push [ChatMsg] msgs ( chat_msg `system` ( string_data sys ) ) ) } {}
+    : ~ i k 0
+    ~ < k ( json_arr_len history ) {
+        ?? ( json_arr_get history k ) {
+            T mo → {
+                : String role ( __api_str mo `role` `user` )
+                : String text ( __web_turn_text mo )
+                ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data text ) ) )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ msgs
+}
+
+// POST /web/uploads?name=FILE — the body is the file (its Content-Type its
+// kind). Kept in $NURLLAMA_HOME/uploads as the client's, sent with no
+// message yet: { id, name, mime, size }.
+@ __web_upload HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : b _e ( hist_ensure_client ( string_data guid ) ( hist_now ) )
+    : i size ( vec_len [u] . req body )
+    ? == 0 size { ^ ( response_text 400 `{"error":"empty file"}\n` ) } {}
+    : String name ( __web_file_name ( __web_query req `name` ) )
+    : ~ String mime ?? ( header_get . req headers `Content-Type` ) { T v → v F → ( string_new ) }
+    = mime ( string_trim mime )
+    ? | == 0 ( string_len mime ) > ( string_len mime ) 200 { = mime ( string_from `application/octet-stream` ) } {}
+    : String dir ( __web_uploads_dir )
+    : !v IoErr _d ( dir_create_all ( string_data dir ) )
+    : String file ( uuid_v4 )
+    : String fpath ( path_join ( string_data dir ) ( string_data file ) )
+    ?? ( write_file_bytes ( string_data fpath ) . req body ) {
+        T _ → {}
+        F _ → { ^ ( response_text 500 `{"error":"could not store the file"}\n` ) }
+    }
+    : i id ( hist_att_new ( string_data guid ) ( string_data name ) ( string_data mime ) size ( string_data file ) ( hist_now ) )
+    ? < id 0 {
+        : !v IoErr _x ( file_delete ( string_data fpath ) )
+        ^ ( response_text 500 `{"error":"could not record the file"}\n` )
+    } {}
+    : String um ( string_from `upload: ` )
+    ( string_push_str um ( string_data name ) )
+    ( string_push_str um ` (` )
+    ( string_push_int um size )
+    ( string_push_str um ` bytes)` )
+    ( weblog ( string_data um ) )
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `id` ( json_int id ) )
+    : b _2 ( json_obj_set o `name` ( json_str_lit ( string_data name ) ) )
+    : b _3 ( json_obj_set o `mime` ( json_str_lit ( string_data mime ) ) )
+    : b _4 ( json_obj_set o `size` ( json_int size ) )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// The type a browser may show `m0` in place as ("": it downloads): the
+// pictures, video, sound, plain text and PDF on this list, sent as the
+// list has them. Anything else (HTML, SVG — a script could ride along)
+// downloads.
+@ __web_inline_mime s m0 → String {
+    // the media type alone, in lower case (no parameters, no whitespace)
+    : String mt ( string_new )
+    : ( Slice u ) mv ( slice_of_str m0 )
+    : ~ i k 0
+    ~ & < k ( slice_len [u] mv ) != ( slice_byte mv k ) 59 {
+        : i ch ( slice_byte mv k )
+        ? | == ch 32 & >= ch 9 <= ch 13 {} { ( string_push_char mt ? & >= ch 65 <= ch 90 + ch 32 ch ) }
+        = k + k 1
+    }
+    : s m ( string_data mt )
+    ? != 0 ( nurl_str_eq m `text/plain` ) { ^ ( string_from `text/plain; charset=utf-8` ) } {}
+    : String list ( string_from ` image/png image/jpeg image/gif image/webp image/avif image/bmp video/mp4 video/webm video/ogg audio/mpeg audio/ogg audio/wav audio/webm audio/mp4 audio/flac audio/aac application/pdf ` )
+    : String key ( string_from ` ` )
+    ( string_push_str key m )
+    ( string_push_str key ` ` )
+    ? & > ( string_len mt ) 0 ( string_contains list ( string_data key ) ) { ^ ( string_from m ) } {}
+    ^ ( string_new )
+}
+
+// GET /web/uploads/:id — the file, to the client it belongs to.
+@ __web_upload_get HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : i id ?? ( params_get ps `id` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
+    ?? ( hist_att_get id ) {
+        T ha → {
+            ? ( nurl_str_eq ( string_data . ha guid ) ( string_data guid ) ) {} { ^ ( response_text 404 `{"error":"not found"}\n` ) }
+            : String fpath ( path_join ( string_data ( __web_uploads_dir ) ) ( string_data . ha file ) )
+            ?? ( read_file_bytes ( string_data fpath ) ) {
+                T bs → {
+                    : String imt ( __web_inline_mime ( string_data . ha mime ) )
+                    : b inl > ( string_len imt ) 0
+                    ( response_set_header resp `Content-Type` ? inl ( string_data imt ) `application/octet-stream` )
+                    : String cd ( string_from ? inl `inline; filename*=UTF-8''` `attachment; filename*=UTF-8''` )
+                    ( string_push_str cd ( string_data ( __web_pct ( string_data . ha name ) ) ) )
+                    ( response_set_header resp `Content-Disposition` ( string_data cd ) )
+                    ( response_set_header resp `X-Content-Type-Options` `nosniff` )
+                    ( response_set_header resp `Content-Security-Policy` `sandbox` )
+                    ( response_set_header resp `Cache-Control` `private, max-age=86400` )
+                    ( response_set_body_bytes resp bs )
+                    ^ resp
+                }
+                F _ → { ^ ( response_text 404 `{"error":"the file is gone"}\n` ) }
+            }
+        }
+        F → {}
+    }
+    ^ ( response_text 404 `{"error":"not found"}\n` )
+}
+
+// `t` percent-encoded for a header's filename* (RFC 5987): letters, digits
+// and -._~ as they are.
+@ __web_pct s t → String {
+    : String out ( string_new )
+    : ( Slice u ) b ( slice_of_str t )
+    : ~ i k 0
+    ~ < k ( slice_len [u] b ) {
+        : i c ( slice_byte b k )
+        ? | | | | & >= c 48 <= c 57 & >= c 65 <= c 90 & >= c 97 <= c 122 | == c 45 == c 46 | == c 95 == c 126 {
+            ( string_push_char out c )
+        } {
+            ( string_push_char out 37 )
+            : i hi >> c 4
+            : i lo & c 15
+            ( string_push_char out ? < hi 10 + 48 hi + 55 hi )
+            ( string_push_char out ? < lo 10 + 48 lo + 55 lo )
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+// ── branches, token counts, API sessions ────────────────────────────
+
+// POST /web/conversations/:id/branch { message_id } — a new conversation
+// holding this one's turns up to and including `message_id`:
+// { conversation_id }.
+@ __web_branch HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : i conv ?? ( params_get ps `id` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
+    : i mid ?? ( __api_body_json req ) { T j → ( __api_num_i j `message_id` -1 ) F _ → -1 }
+    ( mutex_lock g_web_conv )
+    : i nid ( hist_branch conv mid ( string_data guid ) ( hist_now ) )
+    ( mutex_unlock g_web_conv )
+    ? < nid 0 { ^ ( response_text 404 `{"error":"no such conversation or message"}\n` ) } {}
+    : String bm ( string_from `branched conversation ` )
+    ( string_push_int bm conv )
+    ( string_push_str bm ` after message ` )
+    ( string_push_int bm mid )
+    ( weblog ( string_data bm ) )
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `conversation_id` ( json_int nid ) )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/conversations/:id/tokens — how much of the model's context the
+// conversation fills: its turns (and the client's system prompt and the
+// files) through the chat template, tokenised by the resident model —
+// { tokens, n_ctx, exact: true }. With no model resident, an estimate
+// (a token ≈ 4 bytes): { tokens, n_ctx: 0, exact: false }.
+@ __web_tokens HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : i conv ?? ( params_get ps `id` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
+    : String owner ( hist_conversation_owner conv )
+    ? ( nurl_str_eq ( string_data owner ) ( string_data guid ) ) {} { ^ ( response_text 404 `{"error":"not found"}\n` ) }
+    // (a prompt that cannot be read is no prompt to count: the turn would
+    // be refused the same way)
+    : ~ String sys ( string_new )
+    ?? ( hist_read_system ( string_data guid ) ) {
+        T v → { = sys v }
+        F _ → { ^ ( response_text 500 `{"error":"could not read your system prompt"}\n` ) }
+    }
+    : Json history ( hist_get_messages conv )
+    : ( Vec ChatMsg ) msgs ( __web_msgs_all sys history )
+    : Json o ( json_obj_new )
+    : ?Llm res ( __api_llm_opt )
+    ?? res {
+        T m → {
+            // (the tokenizer is read-only: no need to wait for a generation)
+            : Tok t ( Tok_share ( llm_tok m ) )
+            : String prompt ( chat_render g_api_style msgs )
+            : ( Vec i ) ids ( tok_encode t ( string_data prompt ) T )
+            : b _1 ( json_obj_set o `tokens` ( json_int ( vec_len [i] ids ) ) )
+            : b _2 ( json_obj_set o `n_ctx` ( json_int ( llm_n_ctx m ) ) )
+            : b _3 ( json_obj_set o `exact` ( json_bool T ) )
+        }
+        F → {
+            : ~ i bytes 0
+            : ~ i k 0
+            ~ < k ( vec_len [ChatMsg] msgs ) {
+                = bytes + bytes ( string_len . ( vec_at [ChatMsg] msgs k ) content )
+                = k + k 1
+            }
+            : b _4 ( json_obj_set o `tokens` ( json_int / + bytes 3 4 ) )
+            : b _5 ( json_obj_set o `n_ctx` ( json_int 0 ) )
+            : b _6 ( json_obj_set o `exact` ( json_bool F ) )
+        }
+    }
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/api-sessions — the API's chat sessions (src/apisess.nu), the
+// most recently active first. Every client of the server sees them: they
+// are the server's, not a browser's.
+@ __web_api_sessions HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : String txt ( apis_list_json ( string_data guid ) )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/api-sessions/:id?v=VERSION — one session; its messages and last
+// reply only when they changed since VERSION, its reply so far while live.
+@ __web_api_session HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : i id ?? ( params_get ps `id` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
+    : String vs ( __web_query req `v` )
+    : i ver ?? ( string_to_int vs ) { T n → n F _ → -1 }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : String txt ( apis_get_json id ( string_data guid ) ver )
+    ? == 0 ( string_len txt ) { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ^ ( __web_json resp ( string_data txt ) )
 }
 
 // A model the page can pick: a value to load it by, a label, a size.
@@ -2933,6 +3472,283 @@ $ `deps/hub/src/hub.nu`
     ^ resp
 }
 
+// ── remote sessions (src/remote.nu) ─────────────────────────────────
+//
+// The agent's side (/remote/*) needs the server's bearer token, like the
+// API, and the session's secret in X-Remote-Secret; the browser's side
+// (/web/remote/*) is its nl_client's.
+
+@ __rem_id Params ps → i {
+    ^ ?? ( params_get ps `id` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
+}
+
+@ __rem_secret HttpRequest req → String {
+    ^ ?? ( header_get . req headers `X-Remote-Secret` ) { T v → ( string_trim v ) F → ( string_new ) }
+}
+
+@ __rem_json s txt → HttpResponse {
+    : HttpResponse resp ( response_new 200 )
+    ^ ( __web_json resp txt )
+}
+
+// POST /remote/open {client, cwd, model} → {id, secret, code}: the link
+// that adopts it is /?pair=CODE.
+@ __remote_open HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : Json j ?? ( __api_body_json req ) { T v → v F _ → ( json_obj_new ) }
+    : String client ( __api_str j `client` `` )
+    : String txt ( rem_open ( string_data client ) ( string_data ( __api_str j `cwd` `` ) ) ( string_data ( __api_str j `model` `` ) ) )
+    : String m ( string_from `remote session opened by ` )
+    ( string_push_str m ( string_data client ) )
+    ( weblog ( string_data m ) )
+    ^ ( __rem_json ( string_data txt ) )
+}
+
+// POST /remote/:id/push {events, live, think, busy, ask} → {adopted}
+@ __remote_push HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    ?? ( __api_body_json req ) {
+        T j → {
+            : i r ( rem_push ( __rem_id ps ) ( string_data ( __rem_secret req ) ) j )
+            ? == r -1 { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+            ? == r -2 { ^ ( response_text 403 `{"error":"not this session's secret"}\n` ) } {}
+            ^ ( __rem_json ? == r 1 `{"adopted":true}` `{"adopted":false}` )
+        }
+        F _ → { ^ ( response_text 400 `{"error":"invalid JSON body"}\n` ) }
+    }
+}
+
+// GET /remote/:id/poll?wait=SECONDS&ack=SEQ → {adopted, inbox: [...]}:
+// what the browser said that the agent has not acknowledged (SEQ: the last
+// entry it took; without it, what it is handed is gone), waiting up to
+// SECONDS (≤ 25) for something. 503 when too many agents wait already.
+@ __remote_poll HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : i w0 ?? ( string_to_int ( __web_query req `wait` ) ) { T n → n F _ → 20 }
+    : i w ? < w0 0 0 ? > w0 25 25 w0
+    : i ack ?? ( string_to_int ( __web_query req `ack` ) ) { T n → ? < n 0 -1 n F _ → -1 }
+    : String txt ( rem_poll ( __rem_id ps ) ( string_data ( __rem_secret req ) ) ack * w 1000 )
+    ? == ( string_len txt ) 0 { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ? != 0 ( nurl_str_eq ( string_data txt ) `#` ) { ^ ( response_text 503 `{"error":"too many agents are waiting — try again"}\n` ) } {}
+    ? != 0 ( nurl_str_eq ( string_data txt ) `!` ) { ^ ( response_text 403 `{"error":"not this session's secret"}\n` ) } {}
+    ^ ( __rem_json ( string_data txt ) )
+}
+
+// POST /remote/:id/close — the agent is done with it.
+@ __remote_close HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    ? ( rem_close ( __rem_id ps ) ( string_data ( __rem_secret req ) ) ) {} { ^ ( response_text 404 `{"error":"no such session"}\n` ) }
+    ^ ( __rem_json `{"ok":true}` )
+}
+
+// POST /web/remote/pair {code} → {id}: this browser adopts the session.
+@ __web_remote_pair HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : String code ?? ( __api_body_json req ) { T j → ( __api_str j `code` `` ) F _ → ( string_new ) }
+    : i id ( rem_pair ( string_data code ) ( string_data guid ) )
+    ? < id 0 { ^ ( response_text 404 `{"error":"no open session has that link (it was closed, or the server restarted)"}\n` ) } {}
+    ( weblog `a browser adopted a remote session` )
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `id` ( json_int id ) )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/remote — this browser's remote sessions.
+@ __web_remotes HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : String txt ( rem_list_json ( string_data guid ) )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/remote/:id?v=VERSION — one of them; its events only when they
+// changed since VERSION.
+@ __web_remote HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : i ver ?? ( string_to_int ( __web_query req `v` ) ) { T n → n F _ → -1 }
+    : String txt ( rem_get_json ( __rem_id ps ) ( string_data guid ) ver )
+    ? == 0 ( string_len txt ) { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// POST /web/remote/:id/say {text} — a message for the agent.
+@ __web_remote_say HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : ~ String text ( string_new )
+    // the files sent along: this browser's own uploads
+    : Json files ( json_arr_new )
+    : Json refs ( json_arr_new )
+    ?? ( __api_body_json req ) {
+        T j → {
+            = text ( __api_str j `text` `` )
+            : ( Vec i ) ids ( __web_att_ids j )
+            ? > ( vec_len [i] ids ) 0 {
+                : ~ i k 0
+                ~ < k ( vec_len [i] ids ) {
+                    : i aid ( vec_at [i] ids k )
+                    ?? ( hist_att_get aid ) {
+                        T ha → {
+                            ? ( nurl_str_eq ( string_data . ha guid ) ( string_data guid ) ) {
+                                : Json f ( json_obj_new )
+                                : b _1 ( json_obj_set f `id` ( json_int aid ) )
+                                : b _2 ( json_obj_set f `name` ( json_str_lit ( string_data . ha name ) ) )
+                                : b _3 ( json_obj_set f `mime` ( json_str_lit ( string_data . ha mime ) ) )
+                                : b _4 ( json_obj_set f `size` ( json_int . ha size ) )
+                                : b _5 ( json_arr_push files f )
+                                : Json r ( json_obj_new )
+                                : b _6 ( json_obj_set r `id` ( json_int aid ) )
+                                : b _7 ( json_arr_push refs r )
+                            } {}
+                        }
+                        F → {}
+                    }
+                    = k + k 1
+                }
+            } {}
+        }
+        F _ → {}
+    }
+    ? & == ( string_len ( string_trim text ) ) 0 == ( json_arr_len files ) 0 { ^ ( response_text 400 `{"error":"say something"}\n` ) } {}
+    : Json mo ( json_obj_new )
+    : b _m ( json_obj_set mo `attachments` refs )
+    : String context ( __web_turn_text mo )
+    ^ ( __web_rem_sent resp ( rem_say ( __rem_id ps ) ( string_data guid ) ( string_data text ) files ( string_data context ) ) )
+}
+
+// The answer to a browser's message or answer for the agent (REM_*).
+@ __web_rem_sent HttpResponse resp i r → HttpResponse {
+    ? == r REM_NONE { ^ ( response_text 404 `{"error":"no such open session"}\n` ) } {}
+    ? == r REM_FULL { ^ ( response_text 503 `{"error":"the agent has not taken its earlier messages yet — try again in a moment"}\n` ) } {}
+    ? == r REM_STALE { ^ ( response_text 409 `{"error":"the agent no longer waits on that question"}\n` ) } {}
+    ^ ( __web_json resp `{"ok":true}` )
+}
+
+// POST /web/remote/:id/answer {id, yes} — the answer to the agent's question.
+@ __web_remote_answer HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : ~ i ask -1
+    : ~ i yes -1
+    ?? ( __api_body_json req ) {
+        T j → {
+            = ask ( __api_num_i j `id` -1 )
+            ?? ( json_obj_get j `yes` ) { T v → { ? ( json_is_bool v ) { = yes ? ( json_bool_val v ) 1 0 } {} } F → {} }
+        }
+        F _ → {}
+    }
+    ? < yes 0 { ^ ( response_text 400 `{"error":"yes must be true or false"}\n` ) } {}
+    ^ ( __web_rem_sent resp ( rem_answer ( __rem_id ps ) ( string_data guid ) ask == yes 1 ) )
+}
+
+// Whether an Accept-Encoding takes gzip: listed (or `*`), and not with
+// q=0 (RFC 9110 §12.5.3).
+@ __web_accepts_gzip s a → b {
+    : String all ( string_from a )
+    : i n ( string_len all )
+    : ~ b got F
+    : ~ i from 0
+    ~ <= from n {
+        : ~ i to from
+        ~ & < to n != ( string_get all to ) 44 { = to + to 1 }
+        // one coding: its name, then its parameters
+        : String item ( string_trim ( string_substr all from - to from ) )
+        : i semi ( nurl_str_find ( string_data item ) `;` )
+        : String name0 ( string_trim ( string_substr item 0 ? < semi 0 ( string_len item ) semi ) )
+        : String name ( string_new )
+        : ~ i c 0
+        ~ < c ( string_len name0 ) {
+            : i ch ( string_get name0 c )
+            ( string_push_char name ? & >= ch 65 <= ch 90 + ch 32 ch )
+            = c + c 1
+        }
+        : b isgz != 0 ( nurl_str_eq ( string_data name ) `gzip` )
+        : ~ b zero F
+        ? >= semi 0 {
+            : String ps ( string_new )
+            : ~ i j + semi 1
+            ~ < j ( string_len item ) {
+                : i ch ( string_get item j )
+                ? != ch 32 { ( string_push_char ps ? & >= ch 65 <= ch 90 + ch 32 ch ) } {}
+                = j + j 1
+            }
+            // q=0, q=0., q=0.0, q=0.000
+            ? ( string_starts_with ps `q=0` ) {
+                = zero T
+                : ~ i z 3
+                ? & < z ( string_len ps ) == ( string_get ps z ) 46 { = z + z 1 } {}
+                ~ < z ( string_len ps ) {
+                    ? != ( string_get ps z ) 48 { = zero F } {}
+                    = z + z 1
+                }
+            } {}
+        } {}
+        ? | isgz != 0 ( nurl_str_eq ( string_data name ) `*` ) {
+            // (gzip by name decides; * only when gzip is not named)
+            ? isgz { ^ ! zero } {}
+            = got ! zero
+        } {}
+        = from + to 1
+    }
+    ^ got
+}
+
+// Where the page finds mermaid.js: versioned, so a browser may keep it.
+@ __web_mermaid_path → String {
+    : String p ( string_from `/assets/mermaid-` )
+    ( string_push_str p ( mermaid_version ) )
+    ( string_push_str p `.min.js` )
+    ^ p
+}
+
+// GET /assets/:name — mermaid.js for the page, fetched by the server the
+// first time (src/assets.nu). Open like the page itself: a <script src>
+// carries no bearer token, and the library is public.
+@ __web_asset HttpRequest req Params ps → HttpResponse {
+    : String want ( __web_mermaid_path )
+    : ~ b ok F
+    ?? ( params_get ps `name` ) {
+        T v → {
+            : String full ( string_from `/assets/` )
+            ( string_push_str full ( string_data v ) )
+            = ok != 0 ( nurl_str_eq ( string_data full ) ( string_data want ) )
+        }
+        F → {}
+    }
+    ? ok {} { ^ ( response_text 404 `no such asset\n` ) }
+    : ~ b gz F
+    ?? ( header_get . req headers `Accept-Encoding` ) {
+        T a → { = gz ( __web_accepts_gzip ( string_data a ) ) }
+        F → {}
+    }
+    ?? ( asset_mermaid ( __api_cfg_root ) gz ) {
+        T b → {
+            : HttpResponse resp ( response_new 200 )
+            ( response_set_header resp `Content-Type` `text/javascript; charset=utf-8` )
+            ( response_set_header resp `Cache-Control` `public, max-age=31536000, immutable` )
+            ( response_set_header resp `Vary` `Accept-Encoding` )
+            ( response_set_header resp `X-Content-Type-Options` `nosniff` )
+            ? gz { ( response_set_header resp `Content-Encoding` `gzip` ) } {}
+            ( response_set_body_bytes resp b )
+            ^ resp
+        }
+        F m → {
+            ( weblog ( string_data m ) )
+            : HttpResponse resp ( response_text 503 ( string_data m ) )
+            ( response_set_header resp `Cache-Control` `no-store` )
+            ^ resp
+        }
+    }
+}
+
 // GET / — the web chat app for a browser (Accept: text/html), or the
 // ollama-compatible status line for a programmatic client, so existing
 // tooling that probes `/` is undisturbed.
@@ -2946,9 +3762,21 @@ $ `deps/hub/src/hub.nu`
     }
     ? wants_html {
         : HttpResponse resp ( response_new 200 )
-        : String guid ( __web_guid req resp )
+        // `/?nl_client=ID` moves a browser's session here: the page then
+        // takes the parameter off the address bar
+        : String moved ( __web_query req `nl_client` )
+        ? ( __web_guid_ok moved ) {
+            : String sc ( string_from `nl_client=` )
+            ( string_push_str sc ( string_data moved ) )
+            ( string_push_str sc `; Path=/; Max-Age=34560000; SameSite=Lax; HttpOnly` )
+            ( response_set_header resp `Set-Cookie` ( string_data sc ) )
+            ( weblog `a browser took over a session by its link` )
+        } {
+            : String _g ( __web_guid req resp )
+        }
         ( response_set_header resp `Content-Type` `text/html; charset=utf-8` )
-        ( response_set_body_str resp ( webui_html ) )
+        : String page ( string_replace ( string_from ( webui_html ) ) `@MERMAID_SRC@` ( string_data ( __web_mermaid_path ) ) )
+        ( response_set_body_str resp ( string_data page ) )
         ^ resp
     } {}
     ^ ( response_text 200 `nurllama is running\n` )
@@ -2991,8 +3819,11 @@ $ `deps/hub/src/hub.nu`
     // several workers: the log, the model list and a download's progress
     // answer while a generation streams (g_api_gen keeps the model one
     // request's at a time)
-    ( http_app_workers a 4 )
-    ( http_app_body_max a 4194304 )
+    // remote agents long-poll (/remote/:id/poll), each holding a worker:
+    // REM_POLLERS of them at most, the rest are the browsers' and the API's
+    ( http_app_workers a 16 )
+    // (an upload is one request: the body cap is the file cap)
+    ( http_app_body_max a WEB_UPLOAD_MAX )
     ( http_app_get a `/` \ HttpRequest rq Params ps → HttpResponse { ^ ( __api_root rq ps ) } )
     ( http_app_get a `/api/tags` \ HttpRequest rq Params ps → HttpResponse { ^ ( __api_tags rq ps ) } )
     ( http_app_post a `/api/show` \ HttpRequest rq Params ps → HttpResponse { ^ ( __api_show rq ps ) } )
@@ -3004,7 +3835,23 @@ $ `deps/hub/src/hub.nu`
     ( http_app_get a `/web/conversations` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_conversations rq ps ) } )
     ( http_app_get a `/web/conversations/:id/messages` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_messages rq ps ) } )
     ( http_app_delete a `/web/conversations/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_delete rq ps ) } )
+    ( http_app_post a `/web/conversations/:id/branch` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_branch rq ps ) } )
+    ( http_app_get a `/web/conversations/:id/tokens` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_tokens rq ps ) } )
+    ( http_app_post a `/web/uploads` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_upload rq ps ) } )
+    ( http_app_get a `/web/uploads/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_upload_get rq ps ) } )
+    ( http_app_get a `/web/api-sessions` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_api_sessions rq ps ) } )
+    ( http_app_get a `/web/api-sessions/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_api_session rq ps ) } )
     ( http_app_post a `/web/chat` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_chat rq ps ) } )
+    ( http_app_post a `/remote/open` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_open rq ps ) } )
+    ( http_app_post a `/remote/:id/push` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_push rq ps ) } )
+    ( http_app_get a `/remote/:id/poll` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_poll rq ps ) } )
+    ( http_app_post a `/remote/:id/close` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_close rq ps ) } )
+    ( http_app_post a `/web/remote/pair` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_pair rq ps ) } )
+    ( http_app_get a `/web/remote` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remotes rq ps ) } )
+    ( http_app_get a `/web/remote/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote rq ps ) } )
+    ( http_app_post a `/web/remote/:id/say` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_say rq ps ) } )
+    ( http_app_post a `/web/remote/:id/answer` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_answer rq ps ) } )
+    ( http_app_get a `/assets/:name` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_asset rq ps ) } )
     ( http_app_get a `/favicon.svg` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
     ( http_app_get a `/favicon.ico` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
     ( http_app_get a `/web/models` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_models rq ps ) } )

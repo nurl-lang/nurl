@@ -485,9 +485,92 @@ remembers it).
 | `POST /web/chat` | `{conversation_id, content}` → generates against the full history, persists both turns, returns `{conversation_id, reply}` |
 | `GET /web/settings` | this client's settings: `{system_prompt}` |
 | `POST /web/settings` | `{system_prompt}` — this client's own system prompt (`""` clears it), stored in the history database and given as the system turn of every chat it starts or continues |
+| `POST /web/chat/stream` | `{conversation_id, content, attachments?, think?, max_tokens?}` → NDJSON frames: `start` (`conversation_id`, `user_message_id`), `think`/`text` pieces, `done` (token counts, `context_tokens`, `n_ctx`, the stored reply's `message_id`) |
+| `GET /web/conversations/:id/tokens` | `{tokens, n_ctx, exact}` — how much of the model's context the conversation fills |
+| `POST /web/conversations/:id/branch` | `{message_id}` → `{conversation_id}`: a new conversation with the turns up to that one |
+| `POST /web/uploads?name=FILE` | the body is the file (≤ 64 MiB) → `{id, name, mime, size}`, sent with the next message's `attachments` |
+| `GET /web/uploads/:id` | the file, to its owner (HTML, SVG and other active kinds only as a download) |
+| `GET /assets/mermaid-12.4.1.min.js` | mermaid.js, fetched once and kept; open like the page (no token) |
+| `GET /web/api-sessions` | this browser's API chat sessions (`X-Nurllama-Client`), most recently active first |
+| `GET /web/api-sessions/:id?v=N` | one session: messages and last reply (when changed since version `N`), the reply so far while `live` |
+| `POST /web/remote/pair` | `{code}` → `{id}`: this browser takes the remote session whose link carries `code` |
+| `GET /web/remote` | this browser's remote sessions |
+| `GET /web/remote/:id?v=N` | one: its state, the reply streaming, the question waiting, and its events when they changed since `events_version` `N` |
+| `POST /web/remote/:id/say` · `/answer` | `{text}` for the agent · `{id, yes}` to its question |
+| `POST /remote/open` · `/remote/:id/push` · `GET /remote/:id/poll?wait=S&ack=SEQ` · `POST /remote/:id/close` | the agent's side (token as for the API, plus `X-Remote-Secret`); a poll's messages stay until a later poll acknowledges their `seq` |
 
 The page's **System prompt…** button edits that prompt; it is per browser
 (the `nl_client` cookie), so each user of a shared server has their own.
+
+In the page: replies render as markdown — tables, headings, lists,
+emphasis, links — and every code block has a **Copy** button; a code
+block marked `mermaid` is drawn as a diagram. The bar
+shows how many tokens the conversation takes of the model's context.
+**⎇ Branch** under a reply starts a new conversation from it, keeping the
+turns before and dropping the ones after; branches nest under their
+parent in the sidebar. Files are attached with the paperclip, by dropping
+them on the chat, or by pasting an image (16 files a message at most). A
+file may be up to 64 MiB;
+the model is given a file's text whole when it is valid UTF-8 with no
+NUL bytes and at most 256 KiB — any other file is attached all the same,
+and the model learns only its name, type and size. Pictures and video
+are shown in the conversation (the model itself reads text only). A
+remote session's files reach the agent the same way.
+
+**Light and dark.** The page follows the system's theme; the ◐ button in
+the bar picks light or dark instead (☀ / ☾; a third click goes back to
+the system's), remembered per browser. Diagrams are drawn again in the
+new theme.
+
+**On a phone.** Under 760 px the sidebar is a drawer (☰), the bar's
+buttons are icons and the context meter a line of its own, the log takes
+the whole screen, and on a touch screen Enter is a new line — the Send
+button sends.
+
+**Mermaid.** The diagrams are drawn by mermaid.js 12.4.1, which is not
+in the binary: the server fetches it the first time a page needs it (from
+jsDelivr, or `NURLLAMA_MERMAID_URL`), accepts it only if its SHA-256 is
+the pinned release's, and keeps it in `$NURLLAMA_HOME/assets`. A server
+that cannot reach the CDN serves a copy put there by hand
+(`assets/mermaid-12.4.1.min.js`, the file from the npm package's
+`dist/`); without one, a diagram shows its source and why it was not
+drawn.
+
+**Who sees what.** The web UI has no accounts: a browser is its
+`nl_client` cookie, and everything it shows is that browser's. The
+sidebar's **⇄ Open these in another browser…** gives a link,
+`/?nl_client=ID`, that moves the cookie to another browser (the page
+takes the parameter off the address bar at once) — whoever has the link
+has the conversations, so it is a convenience for testing, not security.
+
+**Remote sessions** — [ncode](../ncode)'s `/remote`. ncode opens a
+session on the server (`POST /remote/open`) and prints its link,
+`/?pair=CODE`; the browser that opens it takes the session. It lists
+under *Remote sessions*, and opens as a conversation that goes both ways:
+ncode's turns, its replies as they stream, its tool calls (output folded),
+and a question it is waiting on (*Allow* / *Deny* — it is asked at
+ncode's terminal too, and the first answer counts). What you write goes
+to ncode as its next turn, with the files you attach: a text file's
+contents reach its model as a web chat's do. The bar shows how full
+ncode's context is and, after Σ, the tokens of all its requests. ncode pushes what changed
+(`POST /remote/:id/push`) and long-polls for what the browser said
+(`GET /remote/:id/poll`), proving itself with the secret it got when it
+opened the session; the server's token is needed as for the API. What
+the browser said stays on the server until ncode acknowledges it, so a
+poll whose reply was lost on the way loses nothing. Kept in memory, the
+last 40, until the server restarts.
+
+**API sessions.** The chats API clients have with the server
+(`/v1/chat/completions`, `/api/chat`) show, read-only, to the browser a
+client names with an `X-Nurllama-Client: <nl_client>` header (the id in
+the link above); a chat that names none is not kept. One opens and
+follows the client as it works, the reply appearing as it is generated;
+the bar shows the last request's size against the loaded model's context
+and, after Σ, the tokens of all the session's requests.
+A client can name its session with `X-Nurllama-Session: <id>`; without
+one, a request belongs to the session whose system, user and tool
+messages it repeats (every follow-up of a chat does). The server keeps
+the last 40 sessions in memory.
 
 ## Chat templates
 
@@ -616,6 +699,9 @@ Not by trusting itself:
 ./tests/store_test.sh && ./tests/api_test.sh
 ./tests/convert_test.sh && ./tests/llada_infer_test.sh && ./tests/bailing_tok_test.sh
 ./tests/start_test.sh    # wizard, config, cookie sessions, history store and scoping, token auth
+./tests/webui_test.sh    # uploads, mermaid.js, branches, token counts, API sessions (NURLLAMA_TEST_GGUF=… for the model parts)
+./tests/webui_md_test.sh # the page's markdown renderer, under node
+NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the conversation store: ids, attachments, branches
 ./tests/qwen35_test.sh   # QWEN35_GGUF=… (or NURL_NET_TESTS=1); QWEN35_TOKENIZER=tokenizer.json adds the split
 ```
 
