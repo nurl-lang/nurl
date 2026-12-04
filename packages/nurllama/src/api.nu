@@ -3814,6 +3814,8 @@ $ `deps/hub/src/hub.nu`
         ( nurl_eprintln ( string_data herr ) )
         ^ 1
     } {}
+    // the remote sessions the history keeps, back before anyone can ask
+    : i _rr ( rem_restore )
 
     : HttpApp a ( http_app_new )
     // several workers: the log, the model list and a download's progress

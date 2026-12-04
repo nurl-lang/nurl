@@ -34,6 +34,18 @@ now holds ~179k positions).
   less probability (default 0: off). `NURLLAMA_ARENA` (bit 1 the weights'
   arena, bit 2 the small-block chunks; default both).
 
+- **Remote sessions outlive a restart** (AGORA-1136). ncode's /remote
+  sessions — the events, the messages ncode has not acknowledged, the
+  question, the browser that took the session, its secret — are written
+  through to the history database (tables `remote_sessions`,
+  `remote_events`, `remote_meta`) on every change, and loaded back before
+  the server listens: after an update, `stop` and `start`, or a crash,
+  ncode's push and poll and the browser's view carry on with the same id,
+  secret and cookie. What streams (the live reply, busy) is not written;
+  a browser's `?v=` from before the restart gets the events again; an id
+  is never given out twice. The secret and the owner are kept in
+  `$NURLLAMA_HOME/history`, never logged.
+
 ### Changed
 
 - Decode: out-projections add into the residual stream (`NURLLAMA_ACC=0`
