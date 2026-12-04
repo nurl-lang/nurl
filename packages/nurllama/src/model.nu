@@ -2925,7 +2925,7 @@ $ `stdlib/core/slice.nu`
         = . m g8_off xoff
         = . m g8_cols cols
         = . m g8_batch batch
-    } ? ( lk_x8_ok . m kit . m warp . w w xoff cols batch . m x8q ) {
+    } ? & ( lk_x8_ok . m kit . m warp . w w xoff cols batch . m x8q ) | != gt 8 >= rows 256 {
         // x quantised once for the matvecs that read it in a row (q/k/v,
         // gate/up)
         : b same & & & & & == . m x8_ptr . x dptr == . m x8_off xoff == . m x8_cols cols == . m x8_batch batch == . m x8_plen ( vec_len [GkLaunch] p ) != . m x8_ptr 0
@@ -2941,7 +2941,9 @@ $ `stdlib/core/slice.nu`
     // matvec carries the tag on only when it was live (an x rewritten by a
     // kernel in between — a norm — must not be matched later)
     ? == . y dptr . m x8_ptr { = . m x8_ptr 0 } {}
-    ? | tag_live ( lk_x8_ok . m kit . m warp . w w xoff cols batch . m x8q ) { = . m x8_plen ( vec_len [GkLaunch] p ) } { = . m x8_ptr 0 }
+    // (a q8_0 of under 256 rows — DeltaNet's alpha / beta — keeps the
+    // block-a-row float kernel: 4.3 µs against 4.7)
+    ? | tag_live & ( lk_x8_ok . m kit . m warp . w w xoff cols batch . m x8q ) | != gt 8 >= rows 256 { = . m x8_plen ( vec_len [GkLaunch] p ) } { = . m x8_ptr 0 }
     ? == . y dptr . m g8_ptr { = . m g8_ptr 0 } {}
     ? | g8_live g8 { = . m g8_plen ( vec_len [GkLaunch] p ) } { = . m g8_ptr 0 }
     ^ ok

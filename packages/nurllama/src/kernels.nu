@@ -1924,6 +1924,22 @@ int is = 8 * hn + (lq >> 4) + 2 * up;
 ` F )
 }
 
+// Q8_0 (the split row layout: the row's f16 scales, then its quants): a
+// "superblock" is 256 elements — eight blocks — so lane l takes elements
+// 4l .. 4l + 3 and 128 + 4l .. of it; its quants are int8 already.
+@ __lk_bq_q8 i nb → String {
+    ^ ( __lk_bq nb 256 272 `int qh8 = (int)(lane >> 3);
+` `blkk * 256 + 4 * lane` `blkk * 256 + 128 + 4 * lane` `    unsigned int qwa# = LD32(W, wr# + 2 * ngx + blkk * 256 + 4 * lane);
+    unsigned int qwb# = LD32(W, wr# + 2 * ngx + blkk * 256 + 128 + 4 * lane);
+    unsigned int dwa# = LD16(W, wr# + 2 * (blkk * 8 + qh8));
+    unsigned int dwb# = LD16(W, wr# + 2 * (blkk * 8 + 4 + qh8));
+` `    float fa = F16(dwa#);
+    float fb = F16(dwb#);
+    unsigned int wa = qwa#;
+    unsigned int wb = qwb#;
+` F )
+}
+
 // IQ4_XS: the codebook's int8 values, four nibbles to a word.
 @ __lk_iq4b s e → String {
     : ~ String o ( string_from `((unsigned int)((((` )
@@ -2011,25 +2027,42 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
     ( gk_call_dev c `x` x ) ( gk_call_dev_in c `t` t ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
     ? q8 { ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd ) } {}
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
+    // (each thread's n / 1024 values stay in registers between the sum
+    // and the scaling: x is read once, not twice)
+    : i nit / + n 1023 1024
     : ~ String o ( string_from `SHARED_F(red, 32);
 long long row = bid;
 float ss = 0.0f;
-for (long long j = tid; j < n; j += 1024) { float v = LD(x, row * n + j) + LD(t, row * n + j); ST(x, row * n + j, v); ss += v * v; }
-for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+` )
+    : ~ i it 0
+    ~ < it nit {
+        ( string_push_str o `long long i` ) ( string_push_int o it ) ( string_push_str o ` = ` ) ( string_push_int o * it 1024 ) ( string_push_str o ` + tid;
+float v` ) ( string_push_int o it ) ( string_push_str o ` = i` ) ( string_push_int o it ) ( string_push_str o ` < n ? LD(x, row * n + i` ) ( string_push_int o it ) ( string_push_str o `) + LD(t, row * n + i` ) ( string_push_int o it ) ( string_push_str o `) : 0.0f;
+if (i` ) ( string_push_int o it ) ( string_push_str o ` < n) { ST(x, row * n + i` ) ( string_push_int o it ) ( string_push_str o `, v` ) ( string_push_int o it ) ( string_push_str o `); }
+ss += v` ) ( string_push_int o it ) ( string_push_str o ` * v` ) ( string_push_int o it ) ( string_push_str o `;
+` )
+        = it + it 1
+    }
+    ( string_push_str o `for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
 if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
 SYNC();
 float tot = 0.0f;
 for (int u = 0; u < 32; u++) { tot += LD(red, u); }
 float inv = rsqrtf(tot / n + (float)eps);
-long long nit = (n + 1023) / 1024;
-for (long long it = 0; it < nit; it++) {
-    long long i = it * 1024 + tid;
+` )
+    = it 0
+    ~ < it nit {
+        ( string_push_str o `{
+    long long i = i` ) ( string_push_int o it ) ( string_push_str o `;
     bool ok = i < n;
-    float v = ok ? LD(x, row * n + i) * inv * LD(w, i) : 0.0f;
+    float v = ok ? v` ) ( string_push_int o it ) ( string_push_str o ` * inv * LD(w, i) : 0.0f;
     if (ok) { ST(y, row * n + i, v); }
 ` )
-    ? q8 { ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` ) ) ) } {}
-    ( string_push_str o `}` )
+        ? q8 { ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` ) ) ) } {}
+        ( string_push_str o `}
+` )
+        = it + it 1
+    }
     ^ ( _lk_rec kit c ? q8 `nl_add_rmsnorm8` `nl_add_rmsnorm` ( string_data o ) batch 1024 plan )
 }
 
@@ -2084,7 +2117,7 @@ if (ok) { ST(g, e, v); }
     ( _lk_env )
     ? | | ! warp ! ( gk_buf_ok xq ) < g_lk_x8 1 { ^ F } {}
     : i gt . w gt
-    ? | | | == gt 12 == gt 13 == gt 14 == gt 23 {} { ^ F }
+    ? | | | | == gt 12 == gt 13 == gt 14 == gt 23 == gt 8 {} { ^ F }
     ^ & & & & >= batch g_lk_x8_min <= batch g_lk_x8_max == % cols 256 0 == % xoff 4 0 <= * batch cols * 4 ( gk_buf_len xq )
 }
 
@@ -2102,11 +2135,12 @@ if (ok) { ST(g, e, v); }
     : i ngr / + batch - nbt 1 nbt
     : i btr ( __lk_bq_r nbt )
     : i wgb * / + rows - btr 1 btr ngr
-    : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` `nl_bq_iq4_xs_` )
+    : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` ? == gt 8 `nl_bq_q8_0_` `nl_bq_iq4_xs_` )
     ( string_push_int bn nbt ) ( string_push_str bn `r` ) ( string_push_int bn btr )
     ? == gt 12 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk F nbt ) ) wgb 128 plan ) } {}
     ? == gt 13 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk T nbt ) ) wgb 128 plan ) } {}
     ? == gt 14 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q6k nbt ) ) wgb 128 plan ) } {}
+    ? == gt 8 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_q8 nbt ) ) wgb 128 plan ) } {}
     ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_iq4xs nbt ) ) wgb 128 plan )
 }
 
