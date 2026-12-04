@@ -474,14 +474,30 @@ $ `stdlib/core/slice.nu`
 
 : ( Locked i ) g_lm_gpu ( __lm_gpu0 )
 
+@ __lm_fail0 → ( Locked String ) { ^ ( locked_new [String] ( string_new ) ) }
+
+// Why the evaluation under way failed ("": it did not) — held under
+// g_lm_gpu, raised by __lm_give.
+: ( Locked String ) g_lm_fail ( __lm_fail0 )
+
+@ __lm_fail s why → v {
+    : String cur ( locked_take [String] g_lm_fail )
+    ( locked_restore [String] g_lm_fail ? > ( string_len cur ) 0 cur ( string_from why ) )
+}
+
 @ __lm_take Llm h → LlmImpl {
     : i _g ( locked_take [i] g_lm_gpu )
     ^ ( locked_take [LlmImpl] . h l )
 }
 
 @ __lm_give Llm h sink LlmImpl m → v {
+    // (an evaluation's failure is raised only once both are back: a
+    // panic recovered — the HTTP server's — must not leave them out)
+    : String f ( locked_take [String] g_lm_fail )
+    ( locked_restore [String] g_lm_fail ( string_new ) )
     ( locked_restore [LlmImpl] . h l m )
     ( locked_restore [i] g_lm_gpu 0 )
+    ? > ( string_len f ) 0 { ( nurl_panic ( string_data f ) ) } {}
 }
 
 @ __lm_blank → ( Locked LlmImpl ) {
@@ -3610,7 +3626,10 @@ $ `stdlib/core/slice.nu`
         // batch (whose launches take no `sfrom`) has it copied first
         ? == pos0 0 { = . m spec_sin -1 } {}
         ? > count + LM_MTP_MAX 1 {
-            ? ( __lm_sin_apply m ) {} { ( nurl_panic `nurllama: the device failed taking back a rejected draft's states` ) }
+            ? ( __lm_sin_apply m ) {} {
+                ( __lm_fail `nurllama: the device failed taking back a rejected draft's states` )
+                ^
+            }
         } {}
         ? == pos0 0 {
             : ~ ( Vec GkLaunch ) zp ( vec_new [GkLaunch] )
@@ -3626,7 +3645,8 @@ $ `stdlib/core/slice.nu`
             : b _z ( lk_run zp )
         } {
             ? != pos0 . m ssm_pos {
-                ( nurl_panic `nurllama: a qwen35 model's recurrent state cannot go back to an earlier position — evaluate the sequence from position 0 again` )
+                ( __lm_fail `nurllama: a qwen35 model's recurrent state cannot go back to an earlier position — evaluate the sequence from position 0 again` )
+                ^
             } {}
         }
         = . m ssm_pos + pos0 count
@@ -3708,7 +3728,7 @@ $ `stdlib/core/slice.nu`
     ? dev_embd {} { = emb_ok ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m xd 0 * count ne ) ( slice_from_vec [u] rows ) ) }
     // (a device that will not take the embeddings would hand back stale
     // logits as this step's)
-    ? emb_ok {} { ( nurl_panic `nurllama: the device would not take the token embeddings` ) }
+    ? emb_ok {} { ( __lm_fail `nurllama: the device would not take the token embeddings` ) }
 
     // The launches of this call shape were recorded by an earlier call:
     // give them this call's position and run them again. Otherwise record
@@ -3799,7 +3819,7 @@ $ `stdlib/core/slice.nu`
 
     // (a pending rollback is consumed only by an evaluation that ran: one
     // that failed half way leaves states no later step can trust)
-    ? & & eat_sin >= ssin 0 ! ran { ( nurl_panic `nurllama: the device failed in the evaluation that takes back a rejected draft's states` ) } {}
+    ? & & eat_sin >= ssin 0 ! ran { ( __lm_fail `nurllama: the device failed in the evaluation that takes back a rejected draft's states` ) } {}
     ? eat_sin { = . m spec_sin -1 } {}
 
     // what the mode asks back: the logits (one row or the window), or the
