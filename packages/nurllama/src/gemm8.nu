@@ -580,14 +580,10 @@ float pd0%U = 0.0f; float pd1%U = 0.0f; float pm0%U = 0.0f; float pm1%U = 0.0f;
         int e0 = 0; int e1 = 0; int e2 = 0; int e3 = 0;
         IMMA16816(la%M & 4294967295LL, la%M >> 32, lx & 4294967295LL, c0, c1, c2, c3);
         IMMA16816(lb%M & 4294967295LL, lb%M >> 32, lx >> 32, e0, e1, e2, e3);
-        f%M_%N_0 += (float)c0 * (wa%M * d0);
-        f%M_%N_1 += (float)c1 * (wa%M * d1);
-        f%M_%N_2 += (float)c2 * (wb%M * d0);
-        f%M_%N_3 += (float)c3 * (wb%M * d1);
-        f%M_%N_0 += (float)e0 * (wc%M * d0);
-        f%M_%N_1 += (float)e1 * (wc%M * d1);
-        f%M_%N_2 += (float)e2 * (we%M * d0);
-        f%M_%N_3 += (float)e3 * (we%M * d1);
+        f%M_%N_0 += ((float)c0 * wa%M + (float)e0 * wc%M) * d0;
+        f%M_%N_1 += ((float)c1 * wa%M + (float)e1 * wc%M) * d1;
+        f%M_%N_2 += ((float)c2 * wb%M + (float)e2 * we%M) * d0;
+        f%M_%N_3 += ((float)c3 * wb%M + (float)e3 * we%M) * d1;
         }
 `
 : s G8_HA `    long long hma%M = t4 < 2 ? LD(wmh, (wm * 32 + %R + g) * 2 + t4) : 0LL;

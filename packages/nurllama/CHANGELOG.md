@@ -6,12 +6,14 @@ All notable changes to the `nurllama` package.
 
 ### Performance
 
-- Prefill (pp512, Qwen3.8-27B UD-Q5_K_XL, RTX 4090) 2820 → 2950 tok/s.
-  The int8 GEMM no longer combines or shifts its prefetched weight words
-  as they load: Q6_K's half-word joins and the Q5_K high-bit shifts waited
-  on the load in the middle of the MMA phase, which has only two warps per
-  scheduler to cover it. Both now happen where the next tile is stored.
-  Q6_K GEMM time −11%, Q5_K −3%; results are bit-identical.
+- Prefill (pp512, Qwen3.8-27B UD-Q5_K_XL, RTX 4090) 2820 → 2960–3030
+  tok/s. The int8 GEMM no longer combines or shifts its prefetched weight
+  words as they load: Q6_K's half-word joins and the Q5_K high-bit shifts
+  waited on the load in the middle of the MMA phase, which has only two
+  warps per scheduler to cover it. Both now happen where the next tile is
+  stored (Q6_K GEMM time −11%, Q5_K −3%, bit-identical). Q6_K also scales
+  a k32 step's two k16 sums by the x scale once, not each sum apart
+  (another −4%).
 
 ## [0.31.1] — 2026-12-04
 
