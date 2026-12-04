@@ -2141,11 +2141,11 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
     float d8 = am * (1.0f / 127.0f);
     float id8 = am > 0.0f ? 127.0f / am : 0.0f;
     int q8 = (int)roundf(` ) ( string_push_str o v ) ( string_push_str o ` * id8);
-    if (` ) ( string_push_str o ok ) ( string_push_str o `) { ST(XQ, ` ) ( string_push_str o e ) ( string_push_str o `, (unsigned int)(q8 & 255)); }
+    if (` ) ( string_push_str o ok ) ( string_push_str o `) { ST(XQ, ` ) ( string_push_str o ? sums ( string_data ( lk_g8_pos e ) ) e ) ( string_push_str o `, (unsigned int)(q8 & 255)); }
     if (` ) ( string_push_str o ok ) ( string_push_str o ` && ((` ) ( string_push_str o e ) ( string_push_str o `) & 31) == 0) { ST(XD, (` ) ( string_push_str o e ) ( string_push_str o `) >> 5, d8); }
 ` )
-    // (`sums`: XS ← d·Σq of the group too — lk_gemm8's x, as lk_quant_g8
-    // writes it)
+    // (`sums`: XS ← d·Σq of the group too, XQ in lk_g8_pos order —
+    // lk_gemm8's x, as lk_quant_g8 writes it)
     ? sums {
         ( string_push_str o `    int sq8 = q8;
     for (int m8 = 16; m8 > 0; m8 >>= 1) { sq8 += SHFL_XOR(sq8, m8); }

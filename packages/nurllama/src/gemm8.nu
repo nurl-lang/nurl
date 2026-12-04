@@ -65,8 +65,18 @@ $ `kernels.nu`
     ^ & == % cols 128 0 == % woff 4 0
 }
 
-// x[xoff ..][0 .. n) quantised for lk_gemm8: XQ byte e (signed), XD[e / 32]
-// the group's scale, XS[e / 32] = scale · Σ its bytes.
+// x[xoff ..][0 .. n) quantised for lk_gemm8: XQ byte e (signed) — at
+// lk_g8_pos(e): in each 32-byte group bytes 4w .. 4w + 3 and 16 + 4w ..
+// lie together at 8w, as an IMMA's B fragment takes them — XD[e / 32] the
+// group's scale, XS[e / 32] = scale · Σ its bytes.
+// Where lk_gemm8's x holds element e (an expression over the C text e).
+@ lk_g8_pos s e → String {
+    : ~ String o ( string_from `((((` )
+    ( string_push_str o e ) ( string_push_str o `) >> 5) << 5) | ((` ) ( string_push_str o e ) ( string_push_str o `) & 3) | ((((` )
+    ( string_push_str o e ) ( string_push_str o `) >> 2) & 3) << 3) | ((((` ) ( string_push_str o e ) ( string_push_str o `) >> 4) & 1) << 2))` )
+    ^ o
+}
+
 @ lk_quant_g8 GpuKit kit GkBuf x i xoff i n GkBuf xq GkBuf xd GkBuf xs inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd ) ( gk_call_dev c `XS` xs )
@@ -80,7 +90,7 @@ float id = d > 0.0f ? 1.0f / d : 0.0f;
 int q = (int)roundf(v * id);
 int sq = q;
 for (int off = 16; off > 0; off >>= 1) { sq += SHFL_XOR(sq, off); }
-if (e < n) { ST(XQ, e, (unsigned int)(q & 255)); }
+if (e < n) { ST(XQ, ((e >> 5) << 5) | (e & 3) | (((e >> 2) & 3) << 3) | (((e >> 4) & 1) << 2), (unsigned int)(q & 255)); }
 if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); ST(XS, e >> 5, d * (float)sq); }` / + n 127 128 128 plan )
 }
 
@@ -451,21 +461,27 @@ unsigned int pdm = 0u; unsigned int ps0 = 0u; unsigned int ps1 = 0u; unsigned in
 ` )
 }
 
-// x's units: 16 items (position, sub-block, word pair) a position, then
-// the scales of (position, sub-block pair).
-: s G8_XD `unsigned int xb%U = 0u; bool xk%U = false;
+// x's units: 8 items (position, 16-byte chunk) a position — x lies in
+// each 32-byte group as the B fragments take it (lk_quant_g8: bytes 4w ..
+// 4w + 3 and 16 + 4w .. at 8w), so a tile row is a plain copy, one LDQ an
+// item — then the scales of (position, sub-block pair). (A position past
+// the batch reads position 0: only its own, unstored, outputs see it.)
+: s G8_XD `unsigned int xb%U = 0u;
 {
     int it = (int)tid + %O;
-    long long gp = pos0 + (it >> 4);
-    xk%U = gp < batch;
-    xb%U = (unsigned int)((xk%U ? gp : 0) * cols) + 32u * (unsigned int)((it >> 2) & 3) + 4u * (unsigned int)(it & 3);
+    long long gp = pos0 + (it >> 3);
+    xb%U = (unsigned int)((gp < batch ? gp : 0) * cols) + 16u * (unsigned int)(it & 7);
 }
-unsigned int pxa%U = 0u; unsigned int pxb%U = 0u;
+unsigned int pxa%U = 0u; unsigned int pxb%U = 0u; unsigned int pxc%U = 0u; unsigned int pxd%U = 0u;
 `
-: s G8_XG `    pxa%U = xk%U ? LD32(XQ, xb%U + kq) : 0u;
-    pxb%U = xk%U ? LD32(XQ, xb%U + kq + 16u) : 0u;
+: s G8_XG `    LDQ(XQ, xb%U + kq, pxa%U, pxb%U, pxc%U, pxd%U);
 `
-: s G8_XS `    ST(xq, (((int)tid + %O) >> 4) * 20 + (((int)tid + %O) & 15), (long long)pxa%U | ((long long)pxb%U << 32));
+: s G8_XS `    {
+    int it = (int)tid + %O;
+    int xo = (it >> 3) * 20 + 2 * (it & 7);
+    ST(xq, xo, (long long)pxa%U | ((long long)pxb%U << 32));
+    ST(xq, xo + 1, (long long)pxc%U | ((long long)pxd%U << 32));
+    }
 `
 : s G8_DD `unsigned int db%U = 0u; bool dk%U = false;
 {
@@ -504,7 +520,7 @@ float pd0%U = 0.0f; float pd1%U = 0.0f; float pm0%U = 0.0f; float pm1%U = 0.0f;
     ~ < u nwu { ( __lk_g8_wg o u gt ) = u + u 1 }
     ( __lk_g8_sg o gt )
     = u 0
-    ~ < u / bn 16 { ( __lk_g8_unit o G8_XG u bn ) = u + u 1 }
+    ~ < u / bn 32 { ( __lk_g8_unit o G8_XG u bn ) = u + u 1 }
     ( __lk_g8_unit o G8_DG 0 bn )
     ? mins { ( __lk_g8_unit o G8_MG 0 bn ) } {}
     ( string_push_str o `}
@@ -633,7 +649,7 @@ unsigned int rowb = nb8 * 34u;
     ~ < u nwu { ( __lk_g8_wd o u gt ) = u + u 1 }
     ( __lk_g8_sd o gt )
     = u 0
-    ~ < u nt { ( __lk_g8_unit o G8_XD u bn ) = u + u 1 }
+    ~ < u / bn 32 { ( __lk_g8_unit o G8_XD u bn ) = u + u 1 }
     ( __lk_g8_unit o G8_DD 0 bn )
     : ~ i m 0
     : ~ i n 0
@@ -655,7 +671,7 @@ unsigned int rowb = nb8 * 34u;
     ~ < u nwu { ( __lk_g8_ws o u gt ) = u + u 1 }
     ( __lk_g8_ss o gt )
     = u 0
-    ~ < u nt { ( __lk_g8_unit o G8_XS u bn ) = u + u 1 }
+    ~ < u / bn 32 { ( __lk_g8_unit o G8_XS u bn ) = u + u 1 }
     ( __lk_g8_unit o G8_DS 0 bn )
     ? mins { ( __lk_g8_unit o G8_MS 0 bn ) } {}
     ( string_push_str o `    }

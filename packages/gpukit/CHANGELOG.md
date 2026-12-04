@@ -17,6 +17,13 @@
   backend: every sum is an integer, so all three agree exactly.
   `tests/immacheck.nu` checks them against a host product. nurllama's int8
   prefill GEMM is the first user.
+- **16-byte loads of byte buffers.** `LDQ(b, i, a0, a1, a2, a3)` reads the
+  16-byte group of byte buffer `b` holding byte `i` (past the end: the last
+  whole group) as four 32-bit words — one vector load where LD32 takes
+  four. It takes a byte binding that starts 16-byte aligned and holds at
+  least 16 bytes (the alignment joins the kernel's cache key, as LD4's
+  does); anything else is refused. `tests/ldqcheck.nu`. nurllama's int8
+  GEMM reads its activation tiles with it.
 
 - `gk_sm_count`: the device's streaming multiprocessors (gpu 0.17.12's
   `gpu_sm_count`), for persistent grids.

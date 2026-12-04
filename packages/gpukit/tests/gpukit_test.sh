@@ -295,6 +295,22 @@ else
     bad "immacheck build"; tail -4 "$WORK/immabuild.err"
 fi
 
+# LDQ: a 16-byte group of a byte buffer, clamped past the end; an
+# unaligned view refused — the C build and the device.
+if $NURL tests/ldqcheck.nu "$WORK/ldqcheck" >/dev/null 2>"$WORK/ldqbuild.err"; then
+    NURL_GPU=cpu "$WORK/ldqcheck" > "$WORK/ldq.out" 2>&1; rc_cpu=$?
+    "$WORK/ldqcheck" >> "$WORK/ldq.out" 2>&1; rc_def=$?
+    if [ "$rc_cpu" -ne 0 ] || [ "$rc_def" -ne 0 ] || grep -q "FAIL" "$WORK/ldq.out"; then
+        bad "LDQ (exit cpu=$rc_cpu default=$rc_def)"; sed 's/^/    /' "$WORK/ldq.out"
+    elif grep -q "^ldq|ok" "$WORK/ldq.out"; then
+        ok "LDQ 16-byte loads ($(grep -o 'ok [a-z]*' "$WORK/ldq.out" | tr '\n' ' '))"
+    else
+        echo "  (ldq check skipped — no backend)"
+    fi
+else
+    bad "ldqcheck build"; tail -4 "$WORK/ldqbuild.err"
+fi
+
 # Checked kernels: the subset's verdicts, and one run on the CPU backend.
 if $NURL tests/checkedcheck.nu "$WORK/checkedcheck" >/dev/null 2>"$WORK/ckbuild.err"; then
     # On the CPU backend, and on CUDA when there is a device: the subset's
