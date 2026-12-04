@@ -27,7 +27,7 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 
 ### Known issues
 
-- **Windows: stop programs built before this release before starting rebuilt ones on the same locked files** (AGORA-1132). A program built before this release takes its `pfile_try_lock` on another byte than one built with it, so the two do not exclude each other. Before running a rebuilt one, let every older one that holds such a lock exit: a `nurldb` database's owner, a `recon-kit` serve on its data directory, a `hub` or `nurllama` download.
+- **Windows: stop programs built before this release before starting rebuilt ones on the same locked files** (AGORA-1132). A program built before this release takes its `pfile_try_lock` on another byte than one built with it, so the two do not exclude each other. Before running a rebuilt one, let every older one that holds such a lock exit: a `nurldb` database's owner, a `recon-kit` serve on its data directory, a `nurl-cert certify` run on its `--out` directory, a `hub` or `nurllama` download.
 
 ## [0.98.0] — 2026-12-03
 
