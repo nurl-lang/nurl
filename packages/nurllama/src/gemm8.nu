@@ -280,6 +280,9 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
 }
 
 // A unit's shared stores: its words as signed bytes, rows r | r + 8.
+// (Q4_K / Q5_K / IQ4_XS: the half-warp whose items' second sub-block
+// lands 16 longs on stores its two longs the other way round — the first
+// store of the warp then fills all 32 banks once.)
 // IQ4_XS's codebook: nibble → int8, as kernels.nu's __lk_iq4 picks it
 @ __lk_g8_iq4w s v i hi → String {
     : ~ String o ( string_from `(` )
@@ -302,12 +305,15 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
         : ~ String t ( string_from `    {
     int it = (int)tid + %O;
     int o = (it >> 4) * 36 + 8 * ((it >> 2) & 3) + (it & 3);
-    ST(wq, o, (long long)` )
+    int sw = (it >> 3) & 1;
+    long long lo = (long long)` )
         ( string_append t ( __lk_g8_iq4w `pqa%U` F ) ) ( string_push_str t ` | ((long long)` ) ( string_append t ( __lk_g8_iq4w `pqb%U` F ) )
-        ( string_push_str t ` << 32));
-    ST(wq, o + 4, (long long)` )
+        ( string_push_str t ` << 32);
+    long long hi = (long long)` )
         ( string_append t ( __lk_g8_iq4w `pqa%U` T ) ) ( string_push_str t ` | ((long long)` ) ( string_append t ( __lk_g8_iq4w `pqb%U` T ) )
-        ( string_push_str t ` << 32));
+        ( string_push_str t ` << 32);
+    ST(wq, o + 4 * sw, sw == 0 ? lo : hi);
+    ST(wq, o + 4 - 4 * sw, sw == 0 ? hi : lo);
     }
 ` )
         ( __lk_g8_unit o ( string_data t ) u 0 )
@@ -337,15 +343,21 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
     : b five == gt 13
     ( __lk_g8_unit o ? five `    {
     int it = (int)tid + %O;
-    int o = (it >> 4) * 36 + 16 * ((it >> 3) & 1) + (it & 7);
-    ST(wq, o, (long long)((pqa%U & 252645135u) | ((pha%U & 16843009u) << 4)) | ((long long)((pqb%U & 252645135u) | ((phb%U & 16843009u) << 4)) << 32));
-    ST(wq, o + 8, (long long)(((pqa%U >> 4) & 252645135u) | (((pha%U >> 1) & 16843009u) << 4)) | ((long long)(((pqb%U >> 4) & 252645135u) | (((phb%U >> 1) & 16843009u) << 4)) << 32));
+    int sw = (it >> 3) & 1;
+    int o = (it >> 4) * 36 + 16 * sw + (it & 7);
+    long long lo = (long long)((pqa%U & 252645135u) | ((pha%U & 16843009u) << 4)) | ((long long)((pqb%U & 252645135u) | ((phb%U & 16843009u) << 4)) << 32);
+    long long hi = (long long)(((pqa%U >> 4) & 252645135u) | (((pha%U >> 1) & 16843009u) << 4)) | ((long long)(((pqb%U >> 4) & 252645135u) | (((phb%U >> 1) & 16843009u) << 4)) << 32);
+    ST(wq, o + 8 * sw, sw == 0 ? lo : hi);
+    ST(wq, o + 8 - 8 * sw, sw == 0 ? hi : lo);
     }
 ` `    {
     int it = (int)tid + %O;
-    int o = (it >> 4) * 36 + 16 * ((it >> 3) & 1) + (it & 7);
-    ST(wq, o, (long long)(pqa%U & 252645135u) | ((long long)(pqb%U & 252645135u) << 32));
-    ST(wq, o + 8, (long long)((pqa%U >> 4) & 252645135u) | ((long long)((pqb%U >> 4) & 252645135u) << 32));
+    int sw = (it >> 3) & 1;
+    int o = (it >> 4) * 36 + 16 * sw + (it & 7);
+    long long lo = (long long)(pqa%U & 252645135u) | ((long long)(pqb%U & 252645135u) << 32);
+    long long hi = (long long)((pqa%U >> 4) & 252645135u) | ((long long)((pqb%U >> 4) & 252645135u) << 32);
+    ST(wq, o + 8 * sw, sw == 0 ? lo : hi);
+    ST(wq, o + 8 - 8 * sw, sw == 0 ? hi : lo);
     }
 ` u 0 )
 }
@@ -465,7 +477,9 @@ unsigned int pdm = 0u; unsigned int ps0 = 0u; unsigned int ps1 = 0u; unsigned in
 // each 32-byte group as the B fragments take it (lk_quant_g8: bytes 4w ..
 // 4w + 3 and 16 + 4w .. at 8w), so a tile row is a plain copy, one LDQ an
 // item — then the scales of (position, sub-block pair). (A position past
-// the batch reads position 0: only its own, unstored, outputs see it.)
+// the batch reads position 0: only its own, unstored, outputs see it. The
+// two halves of an item are stored in the order its parity with the
+// position's says: rows 20 longs apart then fill disjoint banks.)
 : s G8_XD `unsigned int xb%U = 0u;
 {
     int it = (int)tid + %O;
@@ -479,8 +493,11 @@ unsigned int pxa%U = 0u; unsigned int pxb%U = 0u; unsigned int pxc%U = 0u; unsig
 : s G8_XS `    {
     int it = (int)tid + %O;
     int xo = (it >> 3) * 20 + 2 * (it & 7);
-    ST(xq, xo, (long long)pxa%U | ((long long)pxb%U << 32));
-    ST(xq, xo + 1, (long long)pxc%U | ((long long)pxd%U << 32));
+    int xs = ((it >> 3) + it) & 1;
+    long long xl = (long long)pxa%U | ((long long)pxb%U << 32);
+    long long xh = (long long)pxc%U | ((long long)pxd%U << 32);
+    ST(xq, xo + xs, xs == 0 ? xl : xh);
+    ST(xq, xo + 1 - xs, xs == 0 ? xh : xl);
     }
 `
 : s G8_DD `unsigned int db%U = 0u; bool dk%U = false;
