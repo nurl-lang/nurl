@@ -38,6 +38,8 @@ $ `lproc.nu`
     i pos  // the position of `nxt`, the next to evaluate
     i nxt  // the last token handed out, not yet evaluated (-1: none yet)
     i d1  // the MTP block's first draft for the next step
+    f p1  // its probability under the MTP block
+    f pmin  // drafting stops after a draft less likely than this
     ( Vec i ) q  // the tokens of the last step not yet handed out
     i qi
     i steps
@@ -71,6 +73,17 @@ $ `lproc.nu`
     ^ 3
 }
 
+// A step drafts no further than a draft the MTP block itself gives less
+// than this probability (NURLLAMA_DRAFT_PMIN): the next one would hang on
+// it, and each costs a pass of the block and its head.
+@ dec_default_pmin → f {
+    ?? ( env_get `NURLLAMA_DRAFT_PMIN` ) {
+        T v → { ?? ( string_to_float v ) { T x → { ^ x } F → {} } }
+        F → {}
+    }
+    ^ 0.0
+}
+
 // After the prefill of `pos` tokens: the logits row 0 holds the next
 // token's distribution, the last evaluation's last h row its hidden state.
 @ dec_new Llm m i pos Rng rng f temp i topk f topp i k → Dec {
@@ -78,7 +91,7 @@ $ `lproc.nu`
     ? > kk ( llm_mtp_max ) { = kk ( llm_mtp_max ) } {}
     ? < kk 0 { = kk 0 } {}
     : i cut ( llm_draft_cut m )
-    ^ @ Dec { m rng temp topk topp kk pos -1 -1 ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET ( lproc_off ) }
+    ^ @ Dec { m rng temp topk topp kk pos -1 -1 1.0 ( dec_default_pmin ) ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET ( lproc_off ) }
 }
 
 // The request's logits adjustments, before the first dec_next.
@@ -109,6 +122,7 @@ $ `lproc.nu`
             : ( Vec i ) one ( vec_new [i] )
             ( vec_push [i] one t0 )
             = . d d1 ( llm_mtp_draft_c m one 0 1 - . d pos 1 - ( llm_last_count m ) 1 ( __dec_cut d ) )
+            = . d p1 ( llm_win_prob m 0 )
         } {}
         ( __dec_saw d t0 )
         ^ t0
@@ -141,11 +155,15 @@ $ `lproc.nu`
     ( vec_push [i] seq . d nxt )
     ( vec_push [i] seq . d d1 )
     : ~ i j 1
+    : ~ f pl . d p1
     ~ < j kk {
-        : ( Vec i ) prev ( vec_new [i] )
-        ( vec_push [i] prev ( vec_at [i] seq j ) )
-        ( vec_push [i] seq ( llm_mtp_draft_c m prev 0 1 - + . d pos j 1 -1 ( __dec_cut d ) ) )
-        = j + j 1
+        ? < pl . d pmin { = kk j } {
+            : ( Vec i ) prev ( vec_new [i] )
+            ( vec_push [i] prev ( vec_at [i] seq j ) )
+            ( vec_push [i] seq ( llm_mtp_draft_c m prev 0 1 - + . d pos j 1 -1 ( __dec_cut d ) ) )
+            = pl ( llm_win_prob m 0 )
+            = j + j 1
+        }
     }
     : b greedy ( __dec_greedy d )
     ? greedy { ( llm_eval_argmax m seq 0 + kk 1 . d pos ) } { ( llm_eval_rows m seq 0 + kk 1 . d pos ) }
@@ -169,6 +187,7 @@ $ `lproc.nu`
     ~ <= j acc { ( vec_push [i] cu ( vec_at [i] seq j ) ) = j + j 1 }
     ( vec_push [i] cu bonus )
     = . d d1 ( llm_mtp_draft_c m cu 0 + acc 1 . d pos 0 ( __dec_cut d ) )
+    = . d p1 ( llm_win_prob m 0 )
     = . d pos + + . d pos acc 1
     = . d nxt bonus
     = . d steps + . d steps 1
