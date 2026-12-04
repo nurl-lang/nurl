@@ -39,7 +39,7 @@
 //   ( hist_rem_head id head )                 → b       its state, replaced
 //   ( hist_rem_events id evs n0 from head full ) → b    events n0.. added (full: all of them), those before `from` gone, the state
 //   ( hist_rem_load )                         → ( Vec HistRem )  every one kept, by id, with its events
-//   ( hist_rem_next )                         → i       the last session id ever given out
+//   ( hist_rem_next )                         → i       the last session id ever given out (-1: not read)
 //   ( hist_rem_gen )                          → i       the restart generation, bumped (-1: not written)
 //   ( hist_rem_drop id )                      → b       a session and its events gone
 
@@ -1153,7 +1153,7 @@ $ `deps/nurldb/src/nurldb.nu`
             : ~ i n 0
             ?? ( __hist_exec s ( string_from `SELECT next FROM remote_meta WHERE id = 1` ) ) {
                 T rows → { ? > ( vec_len [( Vec Value )] rows ) 0 { = n ( __hist_int rows 0 0 ) } {} }
-                F _ → {}
+                F _ → { = n -1 }
             }
             ( session_close s )
             ^ n

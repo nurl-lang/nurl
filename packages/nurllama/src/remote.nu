@@ -109,10 +109,11 @@ $ `weblog.nu`
     ( Vec ( Locked RemSess ) ) list
     i next
     ( Vec i ) gone  // evicted, their rows not yet deleted (a write failed): the next open deletes them
+    b known  // the last id given out was read from the history (or there is none): new sessions are written
 }
 
 @ __rem0 → ( Locked RemList ) {
-    ^ ( locked_new [RemList] @ RemList { ( vec_new [( Locked RemSess )] ) 0 ( vec_new [i] ) } )
+    ^ ( locked_new [RemList] @ RemList { ( vec_new [( Locked RemSess )] ) 0 ( vec_new [i] ) F } )
 }
 
 : ( Locked RemList ) g_rem ( __rem0 )
@@ -167,14 +168,25 @@ $ `weblog.nu`
             }
         } {}
     } {}
+    // (the history's last id not read yet: read now; still not — a
+    // session opened now is not written, so it can replace no row)
+    ? & ( hist_open_p ) ! . st known {
+        : i nxr ( hist_rem_next )
+        ? >= nxr 0 {
+            ? > nxr . st next { = . st next nxr } {}
+            = . st known T
+        } {}
+    } {}
+    : b persist & ( hist_open_p ) . st known
     = . st next + . st next 1
     : i id . st next
-    : RemSess nx @ RemSess {
+    : ~ RemSess nx @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
         now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F
     }
+    ? persist {} { = . nx evicted T }
     // (written before it is answered: the id is never given out again)
-    ? ( hist_open_p ) {
+    ? persist {
         ? >= drop_id 0 { ( vec_push [i] . st gone drop_id ) } {}
         ? ( hist_rem_open id ( string_data ( __rem_state nx ) ) . st next . st gone ) {
             ( vec_clear [i] . st gone )
@@ -740,7 +752,10 @@ $ `weblog.nu`
         // (no id they hold is given out again)
         : ~ RemList st0 ( locked_take [RemList] g_rem )
         : i nx ( hist_rem_next )
-        ? > nx . st0 next { = . st0 next nx } {}
+        ? >= nx 0 {
+            ? > nx . st0 next { = . st0 next nx } {}
+            = . st0 known T
+        } {}
         ( locked_restore [RemList] g_rem st0 )
         ^ 0
     }
@@ -779,7 +794,8 @@ $ `weblog.nu`
         = t + t 1
     }
     : ~ RemList st ( locked_take [RemList] g_rem )
-    : ~ i maxid ( hist_rem_next )
+    : i nxr ( hist_rem_next )
+    : ~ i maxid ? < nxr 0 0 nxr
     : ~ i loaded 0
     : ~ i k 0
     ~ < k nr {
@@ -843,6 +859,9 @@ $ `weblog.nu`
         = k + k 1
     }
     ? > maxid . st next { = . st next maxid } {}
+    // (the last id read: new sessions are written; not read — the next
+    // open tries again)
+    = . st known >= nxr 0
     ( locked_restore [RemList] g_rem st )
     ? > nr 0 {
         : String m ( string_from `remote sessions: ` )
