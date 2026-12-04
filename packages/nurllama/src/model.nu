@@ -2948,30 +2948,57 @@ $ `stdlib/core/slice.nu`
 // RMSNorm of `count` rows of n into y, leaving y quantised for the
 // integer matvecs that read it next (lk_rmsnorm_x8) when they will.
 @ __lm_norm inout LlmImpl m GkBuf x GkBuf w GkBuf y i n i count inout ( Vec GkLaunch ) p → b {
+    // (a prefill chunk: y quantised for the int8 GEMM as it is written)
+    : b g8 ( __lm_g8_shape m n count )
     ? & & . m pend_on == . x dptr . . m xd dptr > n 2048 {
         = . m pend_on F
-        : b q8 ( lk_x8_shape_ok . m kit . m warp n count . m x8q )
-        : b ok ( lk_add_rmsnorm . m kit . m xd . m pend_res w y n . m eps count q8 . m x8q . m x8d p )
-        ? q8 { ( __lm_x8_mark m y n count p ) } {}
+        : b q8 | g8 ( lk_x8_shape_ok . m kit . m warp n count . m x8q )
+        : b ok ( lk_add_rmsnorm . m kit . m xd . m pend_res w y n . m eps count q8 ? g8 . m g8q . m x8q ? g8 . m g8d . m x8d ? g8 . m g8s ( gk_buf_none GK_F32 ) p )
+        ? g8 { ( __lm_g8_mark m y n count p ) } { ? q8 { ( __lm_x8_mark m y n count p ) } {} }
         ^ ok
     } {}
     ? . m pend_on { : b _f ( __lm_res_flush m p count ) } {}
-    ? & > n 2048 ( lk_x8_shape_ok . m kit . m warp n count . m x8q ) {
-        : b ok ( lk_rmsnorm_x8 . m kit x n w y n n . m eps count . m x8q . m x8d p )
-        ( __lm_x8_mark m y n count p )
+    ? & > n 2048 | g8 ( lk_x8_shape_ok . m kit . m warp n count . m x8q ) {
+        : b ok ( lk_rmsnorm_x8 . m kit x n w y n n . m eps count ? g8 . m g8q . m x8q ? g8 . m g8d . m x8d ? g8 . m g8s ( gk_buf_none GK_F32 ) p )
+        ? g8 { ( __lm_g8_mark m y n count p ) } { ( __lm_x8_mark m y n count p ) }
         ^ ok
     } {}
     ^ ( lk_rmsnorm . m kit x w y n . m eps count p )
 }
 
 // SwiGLU in place (g ← silu(g)·u over count rows of n), quantised alike.
-@ __lm_silumul inout LlmImpl m GkBuf g GkBuf u i n i count inout ( Vec GkLaunch ) p → b {
+// (`wd`: the matvec that reads g next — when the int8 GEMM takes it, only
+// the quantised g is written)
+@ __lm_silumul inout LlmImpl m GkBuf g GkBuf u i n i count LmW wd inout ( Vec GkLaunch ) p → b {
+    ? ( __lm_g8_shape m n count ) {
+        : i wgt . . wd w gt
+        : i wbo . wd off
+        : b eaten ( lk_g8_ok . m warp . wd w ? == wgt 0 / wbo 4 ? == wgt 1 / wbo 2 wbo . m n_embd n count . m g8q )
+        : b ok ( lk_silumul_x8 . m kit g u * n count . m g8q . m g8d . m g8s ! eaten p )
+        ( __lm_g8_mark m g n count p )
+        ^ ok
+    } {}
     ? ( lk_x8_shape_ok . m kit . m warp n count . m x8q ) {
-        : b ok ( lk_silumul_x8 . m kit g u * n count . m x8q . m x8d p )
+        : b ok ( lk_silumul_x8 . m kit g u * n count . m x8q . m x8d ( gk_buf_none GK_F32 ) T p )
         ( __lm_x8_mark m g n count p )
         ^ ok
     } {}
     ^ ( lk_silumul . m kit g u * n count p )
+}
+
+// Is a `count` × n x one the int8 GEMM's buffers hold, and a prefill
+// chunk's size (CUDA)?
+@ __lm_g8_shape LlmImpl m i n i count → b {
+    ^ & & & & . m warp ( gk_buf_ok . m g8q ) >= count 16 == % n 256 0 <= * count n * 4 ( gk_buf_len . m g8q )
+}
+
+// The int8 GEMM's quantised x now holds `count` rows of n from buf.
+@ __lm_g8_mark inout LlmImpl m GkBuf buf i n i count inout ( Vec GkLaunch ) p → v {
+    = . m g8_ptr . buf dptr
+    = . m g8_off 0
+    = . m g8_cols n
+    = . m g8_batch count
+    = . m g8_plen ( vec_len [GkLaunch] p )
 }
 
 // The quantised x now holds `count` rows of n from buf (offset 0), written
@@ -3236,7 +3263,7 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
-    = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count p )
+    = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
     = ok & ok ( lk_addv kit . m xd . m tmpd * ne count p )
     = ok & ok ( lk_rmsnorm kit ( gk_buf_view . m xd * - count 1 ne ne ) . m mtp_shn . m mtp_hout ne . m eps 1 p )
@@ -3418,7 +3445,7 @@ $ `stdlib/core/slice.nu`
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
             ? . m ffn_gelu
             { = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p ) }
-            { = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count p ) }
+            { = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p ) }
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
             : ~ GkBuf fbuf . m tmpd
             ? ( gk_buf_ok ( vec_at [GkBuf] . m post_ffn_norm L ) ) {

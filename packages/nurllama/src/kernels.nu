@@ -2004,7 +2004,7 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
 // group (e consecutive across the warp, the group 32-aligned) — so it is
 // cut into a cooperative body in block-uniform flow, `ok` masking the
 // stores of lanes past the end.
-@ __lk_q8_tail s v s e s ok → String {
+@ __lk_q8_tail s v s e s ok b sums → String {
     : ~ String o ( string_from `    {
     float am = fabsf(` )
     ( string_push_str o v ) ( string_push_str o `);
@@ -2014,7 +2014,16 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
     int q8 = (int)roundf(` ) ( string_push_str o v ) ( string_push_str o ` * id8);
     if (` ) ( string_push_str o ok ) ( string_push_str o `) { ST(XQ, ` ) ( string_push_str o e ) ( string_push_str o `, (unsigned int)(q8 & 255)); }
     if (` ) ( string_push_str o ok ) ( string_push_str o ` && ((` ) ( string_push_str o e ) ( string_push_str o `) & 31) == 0) { ST(XD, (` ) ( string_push_str o e ) ( string_push_str o `) >> 5, d8); }
-    }
+` )
+    // (`sums`: XS ← d·Σq of the group too — lk_gemm8's x, as lk_quant_g8
+    // writes it)
+    ? sums {
+        ( string_push_str o `    int sq8 = q8;
+    for (int m8 = 16; m8 > 0; m8 >>= 1) { sq8 += SHFL_XOR(sq8, m8); }
+    if (` ) ( string_push_str o ok ) ( string_push_str o ` && ((` ) ( string_push_str o e ) ( string_push_str o `) & 31) == 0) { ST(XS, (` ) ( string_push_str o e ) ( string_push_str o `) >> 5, d8 * (float)sq8); }
+` )
+    } {}
+    ( string_push_str o `    }
 ` )
     ^ o
 }
@@ -2022,10 +2031,12 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
 // x ← x + t (the residual), then y ← RMSNorm(x)·w, in one launch (n >
 // 2048, CUDA; rows of n, contiguous) — and, `q8`, y quantised for
 // lk_matvec_x8 as lk_rmsnorm_x8 leaves it.
-@ lk_add_rmsnorm GpuKit kit GkBuf x GkBuf t GkBuf w GkBuf y i n f eps i batch b q8 GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+@ lk_add_rmsnorm GpuKit kit GkBuf x GkBuf t GkBuf w GkBuf y i n f eps i batch b q8 GkBuf xq GkBuf xd GkBuf xsm inout ( Vec GkLaunch ) plan → b {
+    : b sums & q8 ( gk_buf_ok xsm )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x ) ( gk_call_dev_in c `t` t ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
     ? q8 { ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd ) } {}
+    ? sums { ( gk_call_dev c `XS` xsm ) } {}
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
     // (each thread's n / 1024 values stay in registers between the sum
     // and the scaling: x is read once, not twice)
@@ -2058,18 +2069,20 @@ float inv = rsqrtf(tot / n + (float)eps);
     float v = ok ? v` ) ( string_push_int o it ) ( string_push_str o ` * inv * LD(w, i) : 0.0f;
     if (ok) { ST(y, row * n + i, v); }
 ` )
-        ? q8 { ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` ) ) ) } {}
+        ? q8 { ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` sums ) ) ) } {}
         ( string_push_str o `}
 ` )
         = it + it 1
     }
-    ^ ( _lk_rec kit c ? q8 `nl_add_rmsnorm8` `nl_add_rmsnorm` ( string_data o ) batch 1024 plan )
+    ^ ( _lk_rec kit c ? sums `nl_add_rmsnorm8s` ? q8 `nl_add_rmsnorm8` `nl_add_rmsnorm` ( string_data o ) batch 1024 plan )
 }
 
 // lk_rmsnorm_s's long-row form (n > 2048, CUDA) that also leaves y
 // quantised for lk_matvec_x8 (XQ / XD: position-major, cols = n).
-@ lk_rmsnorm_x8 GpuKit kit GkBuf x i xs GkBuf w GkBuf y i ys i n f eps i batch GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+@ lk_rmsnorm_x8 GpuKit kit GkBuf x i xs GkBuf w GkBuf y i ys i n f eps i batch GkBuf xq GkBuf xd GkBuf xsm inout ( Vec GkLaunch ) plan → b {
+    : b sums ( gk_buf_ok xsm )
     : ~ GkCall c ( gk_call_new )
+    ? sums { ( gk_call_dev c `XS` xsm ) } {}
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
     ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
@@ -2091,25 +2104,29 @@ for (long long it = 0; it < nit; it++) {
     float v = ok ? LD(x, row * xs + i) * inv * LD(w, i) : 0.0f;
     if (ok) { ST(y, row * ys + i, v); }
 ` )
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` ) ) )
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` sums ) ) )
     ( string_push_str o `}` )
-    ^ ( _lk_rec kit c `nl_rmsnorm_k8` ( string_data o ) batch 1024 plan )
+    ^ ( _lk_rec kit c ? sums `nl_rmsnorm_k8s` `nl_rmsnorm_k8` ( string_data o ) batch 1024 plan )
 }
 
 // lk_silumul that also leaves g quantised for lk_matvec_x8 (g: position-
 // major rows of cols; n = batch · cols).
-@ lk_silumul_x8 GpuKit kit GkBuf g GkBuf u i n GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+// (`wg` F: the quantised x is all its reader takes — g is not written)
+@ lk_silumul_x8 GpuKit kit GkBuf g GkBuf u i n GkBuf xq GkBuf xd GkBuf xsm b wg inout ( Vec GkLaunch ) plan → b {
+    : b sums ( gk_buf_ok xsm )
     : ~ GkCall c ( gk_call_new )
+    ? sums { ( gk_call_dev c `XS` xsm ) } {}
     ( gk_call_dev c `g` g ) ( gk_call_dev_in c `u` u ) ( gk_call_i64 c `n` n )
     ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
     : ~ String o ( string_from `long long e = bid * 256 + tid;
 bool ok = e < n;
 float v0 = ok ? LD(g, e) : 0.0f;
 float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
-if (ok) { ST(g, e, v); }
 ` )
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` ) ) )
-    ^ ( _lk_rec kit c `nl_silumul8` ( string_data o ) / + n 255 256 256 plan )
+    ? wg { ( string_push_str o `if (ok) { ST(g, e, v); }
+` ) } {}
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` sums ) ) )
+    ^ ( _lk_rec kit c ? sums ? wg `nl_silumul8s` `nl_silumul8q` `nl_silumul8` ( string_data o ) / + n 255 256 256 plan )
 }
 
 // Can lk_matvec_x8 take this matvec (else lk_matvec)?
