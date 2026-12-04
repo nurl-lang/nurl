@@ -1409,6 +1409,15 @@ $ `stdlib/core/slice.nu`
 }
 
 @ llm_open_st s path s weights i want_ctx → !Llm String {
+    // (a load launches kernels too — the q8_0 repack, the token table: it
+    // holds the process-wide device lock, as a model's taking does)
+    : i _g ( locked_take [i] g_lm_gpu )
+    : !Llm String r ( __llm_open_st1 path weights want_ctx )
+    ( locked_restore [i] g_lm_gpu 0 )
+    ^ r
+}
+
+@ __llm_open_st1 s path s weights i want_ctx → !Llm String {
     ( __lm_lp_start )
     // a Hugging Face checkpoint directory: its metadata as a GGUF, its
     // shards as the tensor source (hfmodel.nu)
@@ -3697,6 +3706,9 @@ $ `stdlib/core/slice.nu`
     }
     : ~ b emb_ok T
     ? dev_embd {} { = emb_ok ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m xd 0 * count ne ) ( slice_from_vec [u] rows ) ) }
+    // (a device that will not take the embeddings would hand back stale
+    // logits as this step's)
+    ? emb_ok {} { ( nurl_panic `nurllama: the device would not take the token embeddings` ) }
 
     // The launches of this call shape were recorded by an earlier call:
     // give them this call's position and run them again. Otherwise record
