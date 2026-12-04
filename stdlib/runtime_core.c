@@ -622,11 +622,36 @@ static size_t nurl__utf8_seq_len(unsigned char c) {
     return 1;
 }
 
+/* How many bytes from s[at] (of s[0..end)) make up the console's first
+ * `units` UTF-16 units of them, as MultiByteToWideChar converts them: a
+ * whole well-formed sequence at a time, any other byte on its own (it
+ * converts to one U+FFFD). A sequence only partly within `units` is not
+ * counted. */
+static size_t nurl__utf8_bytes_for_units(const char *s, size_t at, size_t end, int units) {
+    size_t b = at;
+    int got = 0;
+    while (b < end) {
+        size_t seg = nurl__utf8_seq_len((unsigned char)s[b]);
+        if (b + seg > end) seg = 1;
+        for (size_t k = 1; k < seg; k++)
+            if (((unsigned char)s[b + k] & 0xC0) != 0x80) { seg = 1; break; }
+        int u = MultiByteToWideChar(CP_UTF8, 0, s + b, (int)seg, NULL, 0);
+        if (u <= 0) u = 1;
+        if (got + u > units) break;
+        got += u;
+        b += seg;
+    }
+    return b - at;
+}
+
 /* n bytes of UTF-8 to console h (slot 0 stdout, 1 stderr), as UTF-16.
- * The caller holds NURL_IO_LOCK and has flushed the C stream, so nothing
- * written through that stream earlier lands after this. A byte that is
- * not UTF-8 shows as U+FFFD, as a UTF-8 terminal shows it elsewhere. */
-static void nurl__console_write(HANDLE h, int slot, const char *p, size_t n) {
+ * The caller holds NURL_IO_LOCK and has flushed f (stdout or stderr), so
+ * nothing written through that stream earlier lands after this. A byte
+ * that is not UTF-8 shows as U+FFFD, as a UTF-8 terminal shows it
+ * elsewhere. Should the console stop taking text, what it did not take
+ * goes to f as bytes, as it went before there was this path: no byte is
+ * lost unreported, and none is written twice. */
+static void nurl__console_write(HANDLE h, FILE *f, int slot, const char *p, size_t n) {
     char *own = NULL;
     const char *s = p;
     size_t len = n;
@@ -667,6 +692,15 @@ static void nurl__console_write(HANDLE h, int slot, const char *p, size_t n) {
             if (!WriteConsoleW(h, w + off, (DWORD)(wn - off), &put, NULL) || put == 0) break;
             off += (int)put;
         }
+        if (off < wn) {
+            /* The console took the first `off` units: the rest, the bytes
+             * held back included, goes through the C stream instead. */
+            done += nurl__utf8_bytes_for_units(s, done, done + m, off);
+            g_con_carry_n[slot] = 0;
+            fwrite(s + done, 1, len - done, f);
+            fflush(f);
+            break;
+        }
         done += m;
     }
     free(own);
@@ -678,8 +712,9 @@ static void nurl__console_write(HANDLE h, int slot, const char *p, size_t n) {
 static int nurl__console_put(int fd, const char *p, size_t n) {
     HANDLE h = nurl__console_of(fd);
     if (!h) return 0;
-    fflush(fd == 1 ? stdout : stderr);
-    nurl__console_write(h, fd - 1, p, n);
+    FILE *f = fd == 1 ? stdout : stderr;
+    fflush(f);
+    nurl__console_write(h, f, fd - 1, p, n);
     return 1;
 }
 
