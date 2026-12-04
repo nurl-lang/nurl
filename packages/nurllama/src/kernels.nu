@@ -4722,6 +4722,59 @@ if (npos <= topk) {
 }` C plan )
 }
 
+// Embedding rows dequantised on the device: R holds `count` rows of the
+// token table as the GGUF stores them (rq bytes a row: Q8_0, Q4_K, Q5_K,
+// Q6_K or F16 blocks), y[row·ne + e] gets element e — the host only copies
+// each token's raw row out of the mapping (4.2 KB for a Q6_K 5120-wide
+// row, against 20 KB of f32 it dequantised itself: 33 ms of host time
+// before a 512-position chunk could start).
+@ lk_embd_ok i gt → b { ^ | | | | == gt 8 == gt 12 == gt 13 == gt 14 == gt 1 }
+
+@ lk_embd_dequant GpuKit kit GkBuf rq_buf i gt i rq i ne i count GkBuf y inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes_in c `R` ( gk_bbuf_of rq_buf 0 * 4 ( gk_buf_len rq_buf ) ) ) ( gk_call_dev c `y` y )
+    ( gk_call_i64 c `rq` rq ) ( gk_call_i64 c `ne` ne ) ( gk_call_i64 c `n` * count ne )
+    : ~ String o ( string_from `if (gid < n) {
+    long long r = gid / ne;
+    long long e = gid % ne;
+    long long rb = r * rq;
+` )
+    ? == gt 1 { ( string_push_str o `    float v = F16(LD16(R, rb + 2 * e));
+` ) } {}
+    ? == gt 8 { ( string_push_str o `    long long bp = rb + (e >> 5) * 34;
+    float v = F16(LD16(R, bp)) * (float)(signed char)LD(R, bp + 2 + (e & 31));
+` ) } {}
+    ? | == gt 12 == gt 13 {
+        ( string_push_str o `    long long bp = rb + (e >> 8) * ` ) ( string_push_str o ? == gt 13 `176` `144` ) ( string_push_str o `;
+    int k = (int)(e & 255);
+    int j = k >> 5;
+    int l = k & 31;
+    unsigned int dm = LD32(R, bp);
+    int sc = j < 4 ? ((int)LD(R, bp + 4 + j) & 63) : (((int)LD(R, bp + 8 + j) & 15) | (((int)LD(R, bp + j) >> 6) << 4));
+    int mn = j < 4 ? ((int)LD(R, bp + 8 + j) & 63) : (((int)LD(R, bp + 8 + j) >> 4) | (((int)LD(R, bp + 4 + j) >> 6) << 4));
+    int q = ((int)LD(R, bp + ` ) ( string_push_str o ? == gt 13 `48` `16` ) ( string_push_str o ` + 32 * (j >> 1) + l) >> (4 * (j & 1))) & 15;
+` )
+        ? == gt 13 { ( string_push_str o `    q = q | ((((int)LD(R, bp + 16 + l) >> j) & 1) << 4);
+` ) } {}
+        ( string_push_str o `    float v = F16(dm & 65535u) * (float)(sc * q) - F16(dm >> 16) * (float)mn;
+` )
+    } {}
+    ? == gt 14 { ( string_push_str o `    long long bp = rb + (e >> 8) * 210;
+    int k = (int)(e & 255);
+    int hn = k >> 7;
+    int kk = k & 127;
+    int sl = kk >> 5;
+    int l = kk & 31;
+    int q = (((int)LD(R, bp + 64 * hn + 32 * (sl & 1) + l) >> (4 * (sl >> 1))) & 15) | ((((int)LD(R, bp + 128 + 32 * hn + l) >> (2 * sl)) & 3) << 4);
+    float v = F16(LD16(R, bp + 208)) * (float)(signed char)LD(R, bp + 192 + 8 * hn + (l >> 4) + 2 * sl) * (float)(q - 32);
+` ) } {}
+    ( string_push_str o `    ST(y, gid, v);
+}` )
+    : String nm ( string_from `nl_embd_` )
+    ( string_push_int nm gt )
+    ^ ( _lk_rec kit c ( string_data nm ) ( string_data o ) / + * count ne 255 256 256 plan )
+}
+
 // The gated delta rule's per-position work that does not wait for the
 // state (CUDA, dk = 128): a warp a (position, key head) L2-normalises its
 // q and k IN PLACE in x — q also scaled by 1/sqrt(dk) — and for each value

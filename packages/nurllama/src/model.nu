@@ -402,6 +402,9 @@ $ `stdlib/core/slice.nu`
     GkBuf g8s
     GkBuf g8p  // the int8 GEMM's split tail tiles' parts (nsm tiles)
     GkBuf dnsc  // the DeltaNet's per-position scalars (lk_deltanet_prep)
+    GkBuf embq  // a chunk's raw token-table rows, for lk_embd_dequant
+    i embq_gt  // their GGUF type (-1: dequantised on the host)
+    i embq_rb  // bytes a raw row
     i nsm  // the device's SMs (the stream-K grid; 0: plain GEMM)
     i g8_ptr
     i g8_off
@@ -475,7 +478,7 @@ $ `stdlib/core/slice.nu`
         F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
         -1 ( __lm_w_none ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F
-        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 } )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) -1 0 0 0 0 0 0 0 } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -1994,6 +1997,23 @@ $ `stdlib/core/slice.nu`
     // the integer batched matvecs' quantised x: 8 positions of up to 32768
     = . m x8q ( __lm_scratch m * 8 8192 )
     = . m x8d ( __lm_scratch m * 8 1024 )
+    // the token table's raw rows for a chunk (CUDA, a GGUF table of a type
+    // lk_embd_dequant reads)
+    = . m embq_gt -1
+    ? & . m warp >= . m embd_idx 0 {
+        ?? ( vec_get [GgufTensor] ( gguf_tensors . m gg ) . m embd_idx ) {
+            T et → {
+                : i blk_ ( gguf_type_blck . et gtype )
+                : i bsz_ ( gguf_type_size . et gtype )
+                ? & & ( lk_embd_ok . et gtype ) > blk_ 0 == % . m n_embd blk_ 0 {
+                    = . m embq_rb * / . m n_embd blk_ bsz_
+                    = . m embq ( __lm_scratch m + / * LM_CHUNK . m embq_rb 4 1 )
+                    = . m embq_gt . et gtype
+                } {}
+            }
+            F → {}
+        }
+    } {}
     // the int8 GEMM's quantised x: a prefill chunk of the widest input a
     // matvec takes (CUDA)
     ? . m warp {
@@ -3406,14 +3426,38 @@ $ `stdlib/core/slice.nu`
     // both land here as f32.
     // The rows gather on the host and go up in one copy (a copy a row
     // waits on the device that many times).
-    : ~ ( Vec u ) rows ( vec_with_cap [u] * * count ne 4 )
+    : ~ ( Vec u ) rows ( vec_with_cap [u] ? >= . m embq_gt 0 0 * * count ne 4 )
     : i rb * ne 4
-    ? == ( vec_len [i] . m embd_tag ) 0 {
+    : b dev_embd & & >= . m embq_gt 0 <= count LM_CHUNK ( gk_buf_ok . m embq )
+    ? dev_embd {
+        // (the raw rows out of the mapping, dequantised on the device)
+        : i rq . m embq_rb
+        : ~ ( Vec u ) raw ( vec_with_cap [u] + * count rq 4 )
+        ?? ( vec_get [GgufTensor] ( gguf_tensors . m gg ) . m embd_idx ) {
+            T et → {
+                : ( Slice u ) tb ( gguf_tensor_bytes . m gg et )
+                : i nrow / ( slice_len [u] tb ) rq
+                : ~ i bi 0
+                ~ < bi count {
+                    : i tok ( _lm_geti ids + first bi )
+                    : i tk ? | < tok 0 >= tok nrow 0 tok
+                    ( bytes_extend_slice raw ( slice_window [u] tb * tk rq rq ) )
+                    = bi + bi 1
+                }
+            }
+            F → {}
+        }
+        ~ != % ( vec_len [u] raw ) 4 0 { ( vec_push [u] raw 0 ) }
+        : b _ur ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m embq 0 / ( vec_len [u] raw ) 4 ) ( slice_from_vec [u] raw ) )
+        : ~ ( Vec GkLaunch ) ep ( vec_new [GkLaunch] )
+        : b _ed & ( lk_embd_dequant . m kit . m embq . m embq_gt rq ne count . m xd ep ) ( lk_run ep )
+    } {}
+    ? | dev_embd != ( vec_len [i] . m embd_tag ) 0 {} {
         = . m embd_host ( vec_zeroed [u] * LM_EMB_SLOTS rb )
         : ~ i ti 0
         ~ < ti LM_EMB_SLOTS { ( vec_push [i] . m embd_tag -1 ) = ti + ti 1 }
     } {}
-    : ~ i bi 0
+    : ~ i bi ? dev_embd count 0
     ~ < bi count {
         : i tok ( _lm_geti ids + first bi )
         : i at ( vec_len [u] rows )
@@ -3444,7 +3488,7 @@ $ `stdlib/core/slice.nu`
         }
         = bi + bi 1
     }
-    : b _u ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m xd 0 * count ne ) ( slice_from_vec [u] rows ) )
+    ? dev_embd {} { : b _u ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m xd 0 * count ne ) ( slice_from_vec [u] rows ) ) }
 
     // The launches of this call shape were recorded by an earlier call:
     // give them this call's position and run them again. Otherwise record
