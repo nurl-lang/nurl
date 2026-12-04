@@ -732,6 +732,13 @@ $ `weblog.nu`
         ? > . r id maxid { = maxid . r id } {}
         ? < k skip {
             : b _d ( hist_rem_drop . r id )
+        } ? ! . r ok {
+            // (its events could not be read: not restored as an empty
+            // transcript — its rows stay for a later start)
+            : String m ( string_from `remote session ` )
+            ( string_push_int m . r id )
+            ( string_push_str m `: its events could not be read from the history; not restored` )
+            ( weblog ( string_data m ) )
         } {
             ?? ( json_parse ( string_data . r head ) ) {
                 T o → {

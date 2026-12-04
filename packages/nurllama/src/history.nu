@@ -1070,6 +1070,7 @@ $ `deps/nurldb/src/nurldb.nu`
     i n0  // the first event's number (0: none kept)
     i nlast  // the last one's
     ( Vec String ) events
+    b ok  // its events were read (F: the query failed — not to be restored)
 }
 
 @ hist_rem_load → ( Vec HistRem ) {
@@ -1087,6 +1088,7 @@ $ `deps/nurldb/src/nurldb.nu`
                         : ~ ( Vec String ) evs ( vec_new [String] )
                         : ~ i n0 0
                         : ~ i nlast 0
+                        : ~ b eok T
                         ?? ( __hist_exec s q ) {
                             T er → {
                                 : ~ i j 0
@@ -1097,9 +1099,9 @@ $ `deps/nurldb/src/nurldb.nu`
                                     = j + j 1
                                 }
                             }
-                            F _ → {}
+                            F _ → { = eok F }
                         }
-                        ( vec_push [HistRem] out @ HistRem { id ( __hist_text rows k 1 ) n0 nlast evs } )
+                        ( vec_push [HistRem] out @ HistRem { id ( __hist_text rows k 1 ) n0 nlast evs eok } )
                         = k + k 1
                     }
                 }
