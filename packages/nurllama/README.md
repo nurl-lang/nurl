@@ -562,7 +562,9 @@ last 40 sessions, and they outlive a restart (an update, `stop` and
 `start`, a crash): every change to what a session holds is written to the
 history database before it is answered, and the sessions are loaded back
 before the server listens, so ncode and the browser carry on with no new
-link. The session's secret and the browser it belongs to are stored with
+link. An agent that resumes takes up its session again, even one a clean
+exit closed, with `POST /remote/:id/reopen` (its secret). The session's
+secret and the browser it belongs to are stored with
 it in `$NURLLAMA_HOME/history`, beside the token config, and never
 logged.
 

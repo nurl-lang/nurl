@@ -45,6 +45,11 @@ now holds ~179k positions).
   a browser's `?v=` from before the restart gets the events again; an id
   is never given out twice. The secret and the owner are kept in
   `$NURLLAMA_HOME/history`, never logged.
+- `POST /remote/:id/reopen` (the session's secret): an agent that resumes
+  (ncode `--continue` / `--resume`) takes up its session again even after
+  a clean exit closed it — owner, events, inbox and question as they
+  were; 404 when the session is unknown or evicted, 403 for another
+  secret.
 
 ### Changed
 

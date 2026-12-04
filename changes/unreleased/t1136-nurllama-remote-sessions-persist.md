@@ -5,4 +5,5 @@
   unacknowledged messages through to its history database and loads them
   back before it listens, so after an update, `nurllama stop` and `start`
   or a crash, ncode and the browser carry on with the same session and no
-  new link.
+  new link. `POST /remote/:id/reopen` lets a resumed agent take up its
+  session again after a clean exit closed it.

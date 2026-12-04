@@ -33,7 +33,8 @@
 #       pushes nor polls; across a restart (and a kill -9) a session keeps
 #       its id, secret, owner, events and un-acknowledged inbox, a ?v=
 #       from before gets the events again, a closed one stays closed, an
-#       evicted one is not back, and no id is given out twice
+#       evicted one is not back, and no id is given out twice; the agent
+#       reopens a closed session (its secret only) with its owner and events
 #    6. /?nl_client=ID moves a browser's session (a malformed id does not)
 #  With a model (NURLLAMA_TEST_GGUF=/path/to/chat-model.gguf):
 #    4. a text attachment reaches the model: it answers from the file; a
@@ -259,6 +260,23 @@ r3=$(curl -s -X POST -d '{"client":"agent-test"}' "$base/remote/open" | jget 'd[
 kill -9 "$SRVPID"; wait "$SRVPID" 2>/dev/null
 start_srv
 [ "$(curl -s -b "$WORK/j1" "$base/web/remote/$r2" | jget 'd["events"][-1]["text"]')" = "just before the crash" ] && ok "a kill -9 loses nothing a push was answered for" || bad "lost in a crash"
+# a resumed agent takes up its closed session again (POST /remote/:id/reopen)
+o4=$(curl -s -X POST -d '{"client":"agent-test"}' "$base/remote/open")
+r4=$(echo "$o4" | jget 'd["id"]'); s4=$(echo "$o4" | jget 'd["secret"]'); c4=$(echo "$o4" | jget 'd["code"]')
+curl -s -b "$WORK/j1" -X POST -d "{\"code\":\"$c4\"}" "$base/web/remote/pair" >/dev/null
+curl -s -o /dev/null -X POST -H "X-Remote-Secret: $s4" -d '{"events":[{"t":"user","text":"kept"}]}' "$base/remote/$r4/push"
+curl -s -o /dev/null -X POST -H "X-Remote-Secret: $s4" -d '{}' "$base/remote/$r4/close"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: nope" "$base/remote/$r4/reopen")" = 403 ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $s4" "$base/remote/999999/reopen")" = 404 ] \
+    && ok "reopen: another secret is refused, an unknown session is 404" || bad "reopen refusals"
+kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
+start_srv
+ro=$(curl -s -X POST -H "X-Remote-Secret: $s4" "$base/remote/$r4/reopen")
+[ "$(echo "$ro" | jget 'd["id"] == '"$r4"' and d["code"] == "'"$c4"'" and d["adopted"]')" = True ] && ok "a closed session (across a restart) reopens: same id, code, owner" || bad "reopen: $ro"
+[ "$(curl -s -b "$WORK/j1" "$base/web/remote/$r4" | jget '[e["text"] for e in d["events"]] == ["kept"] and not d["closed"]')" = True ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $s4" -d '{"busy":false}' "$base/remote/$r4/push")" = 200 ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Remote-Secret: $s4" "$base/remote/$r4/poll?wait=0")" = 200 ] \
+    && ok "… with its events, and push and poll work again" || bad "reopened session"
 # the 40 kept: one evicted before a restart is not back after it
 # (41 then: the closed one goes first)
 push2 '{"busy":false}' >/dev/null

@@ -33,6 +33,7 @@
 //    ( rem_poll i id s secret i ack i wait_ms )    → String  {adopted, inbox:[…]}; "" no such or
 //                                                            closed, "!" not yours, "#" too many polls
 //    ( rem_close i id s secret )                   → b
+//    ( rem_reopen i id s secret )                  → String  {id, code, adopted}; "" no such, "!" not yours
 //  Server: ( rem_restore ) → i  the sessions loaded from the history
 //  Browser side:
 //    ( rem_pair s code s guid )                    → i       the session adopted (-1: no such code)
@@ -428,6 +429,35 @@ $ `weblog.nu`
             ^ ok
         }
         F → { ^ F }
+    }
+}
+
+// The agent takes up its session again — a resumed ncode (--continue):
+// a closed one opens again, with its owner, events, inbox and question
+// as they were; an open one stays as it is. "" when there is no such
+// session (unknown, or evicted), "!" when the secret is not its.
+@ rem_reopen i id s secret → String {
+    ?? ( __rem_find id ) {
+        T h → {
+            : ~ RemSess x ( locked_take [RemSess] h )
+            ? == 0 ( nurl_str_eq ( string_data . x secret ) secret ) {
+                ( locked_restore [RemSess] h x )
+                ^ ( string_from `!` )
+            } {}
+            : b was . x closed
+            = . x closed F
+            = . x seen ( now_ms )
+            = . x told F
+            = . x ver + . x ver 1
+            ? was { ( __rem_save x ) } {}
+            : Json o ( json_obj_new )
+            : b _1 ( json_obj_set o `id` ( json_int . x id ) )
+            : b _2 ( json_obj_set o `code` ( json_str_lit ( string_data . x code ) ) )
+            : b _3 ( json_obj_set o `adopted` ( json_bool > ( string_len . x owner ) 0 ) )
+            ( locked_restore [RemSess] h x )
+            ^ ( json_stringify o )
+        }
+        F → { ^ ( string_new ) }
     }
 }
 
