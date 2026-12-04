@@ -72,6 +72,7 @@ $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
 $ `kernels.nu`
 $ `gemm8.nu`
+$ `fattn_tc.nu`
 $ `experts.nu`
 $ `tokenizer.nu`
 $ `stdlib/std/arc.nu`
@@ -2921,6 +2922,7 @@ $ `stdlib/core/slice.nu`
 // cache is, lk_attn's score matrix otherwise. Two launches either way, both
 // taking `npos0`.
 @ __lm_attend inout LlmImpl m GkBuf q GkBuf kc GkBuf vc i nh i nkv i hd i npos0 i count i window i causal inout ( Vec GkLaunch ) p → b {
+    ? & . m kv16 ( lk_fattn_tc_ok . m warp . m kvt nh nkv hd count ) { ^ ( lk_fattn_tc . m kit . m kvt q kc vc . m aod nh nkv npos0 count . m attn_scale window causal p ) } {}
     ? . m kv16 { ^ ( lk_fattn . m kit . m kvt q kc vc . m aod . m fpart nh nkv hd npos0 count . m attn_scale window causal p ) } {}
     ^ ( lk_attn . m kit . m warp q kc vc . m aod . m scored . m seld 0 nh nkv hd npos0 count . m n_ctx . m attn_scale window causal p )
 }
@@ -3620,7 +3622,9 @@ $ `stdlib/core/slice.nu`
             ~ < j ( vec_len [i] . q attn ) {
                 : i at ( vec_at [i] . q attn j )
                 = ok & ok ( lk_set . q l at `npos0` npos0 )
-                = ok & ok ( lk_set . q l + at 1 `npos0` npos0 )
+                // (the split kernel's join takes it too; the tensor-core
+                // kernel is one launch, and the next has no npos0)
+                : b _j ( lk_set . q l + at 1 `npos0` npos0 )
                 = j + j 1
             }
             = j 0
