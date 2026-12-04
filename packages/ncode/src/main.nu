@@ -624,7 +624,7 @@ $ `stdlib/core/option.nu`
         ?? ( vec_remove [Json] ms 1 ) { T m → { = bytes - bytes ( string_len ( json_stringify m ) ) } F → {} }
         = dropped T
         // (results whose call went go too)
-        ~ & > ( vec_len [Json] ms ) 2 ( __is_tool_msg ( vec_at [Json] ms 1 ) ) {
+        ~ & > ( vec_len [Json] ms ) 1 ( __is_tool_msg ( vec_at [Json] ms 1 ) ) {
             ?? ( vec_remove [Json] ms 1 ) { T m → { = bytes - bytes ( string_len ( json_stringify m ) ) } F → {} }
         }
     }

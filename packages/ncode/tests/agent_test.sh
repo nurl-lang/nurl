@@ -216,8 +216,9 @@ check_ctx() {
 }
 check_ctx ctx "it no longer fits the model's context"
 # … and whose summary request does not fit either: it is sent again with
-# less of the oldest turns until it does
-start_mock "--ctx 1500 --sumctx 1500"
+# less of the oldest turns until it does (the system prompt and the ask
+# alone fit: 1700 bytes leaves room for the working directory's path)
+start_mock "--ctx 1500 --sumctx 1700"
 run_ncode sumctx --yes
 check_ctx sumctx "it no longer fits the model's context"
 grep -q "The earliest turns of this conversation are left out here" "$WORK/requests.log" || fail "sumctx: the summary request was not made smaller"
@@ -251,7 +252,7 @@ grep -q "error: transport error: cannot connect" "$WORK/gone.out" || fail "gone:
 if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
     mkdir -p "$WORK/plain"
     (sleep 1; printf '/exit\r') |
-        (cd "$WORK/plain" && NO_COLOR=1 NCODE_API_KEY_ENV= timeout 20 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:9/v1 -m mock --no-mcp --remote --remote-url http://192.0.2.1:9" /dev/null >"$WORK/plain.out" 2>&1)
+        (cd "$WORK/plain" && NO_COLOR=1 NCODE_API_KEY_ENV= timeout 20 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:9/v1 -m mock --no-mcp --remote --remote-url http://127.evil.example:9" /dev/null >"$WORK/plain.out" 2>&1)
     grep -q "plain http to another machine" "$WORK/plain.out" || fail "plain http remote not refused: $(tr -d '\r' <"$WORK/plain.out" | tail -5)"
     grep -q "cannot reach" "$WORK/plain.out" && fail "plain http remote: a request was tried"
 else

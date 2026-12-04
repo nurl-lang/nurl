@@ -183,6 +183,19 @@ $ `stdlib/ext/json.nu`
     }
 }
 
+// `h` is a numeric 127.x.y.z address (a name that starts so is not).
+@ __rem_is_127 String h → b {
+    ? ( string_starts_with h `127.` ) {} { ^ F }
+    : ~ i dots 0
+    : ~ i k 0
+    ~ < k ( string_len h ) {
+        : i c ( string_get h k )
+        ? == c 46 { = dots + dots 1 } { ? | < c 48 > c 57 { ^ F } {} }
+        = k + k 1
+    }
+    ^ & == dots 3 ! ( string_ends_with h `.` )
+}
+
 // Why `url` may not carry the session ("" it may): https, or plain http
 // to this machine only — the token, the secret and the transcript are
 // not sent in the clear over a network.
@@ -201,7 +214,7 @@ $ `stdlib/ext/json.nu`
         ?? ( string_index_of host `:` ) { T c → { = host ( string_substr host 0 c ) } F → {} }
     }
     : s hs ( string_data host )
-    ? | | != 0 ( nurl_str_eq hs `localhost` ) ( string_starts_with host `127.` ) != 0 ( nurl_str_eq hs `::1` ) { ^ ( string_new ) } {}
+    ? | | != 0 ( nurl_str_eq hs `localhost` ) ( __rem_is_127 host ) != 0 ( nurl_str_eq hs `::1` ) { ^ ( string_new ) } {}
     : String m ( string_from `remote_url is plain http to another machine (` )
     ( string_push_str m ( string_data host ) )
     ( string_push_str m `): the token, the session's secret and the conversation would cross the network unencrypted — use https (plain http only to localhost)` )
@@ -717,7 +730,7 @@ $ `stdlib/ext/json.nu`
     ?? ( string_index_of m ` ` ) {
         T sp → {
             : i g ?? ( string_to_int ( string_substr m 1 - sp 1 ) ) { T n → n F _ → -2 }
-            ? == g ( __rem_gen_now ) { ^ @ ?String { T ( string_substr m + sp 1 - ( string_len m ) + sp 1 ) } } {}
+            ? & >= g 0 == g ( __rem_gen_now ) { ^ @ ?String { T ( string_substr m + sp 1 - ( string_len m ) + sp 1 ) } } {}
         }
         F → {}
     }
@@ -833,6 +846,8 @@ $ `stdlib/ext/json.nu`
 // May the tool go ahead? Asked here and in the browser; the first answer
 // counts.
 @ remote_approve s what → b {
+    // (before the question is out: no answer to it can be set aside)
+    ( __rin_set_aside )
     : ~ RemState st ( locked_take [RemState] g_rs )
     = . st asks + . st asks 1
     : i id . st asks
@@ -843,7 +858,6 @@ $ `stdlib/ext/json.nu`
     ( nurl_print `\n` )
     ( nurl_print what )
     ( nurl_print `\n` )
-    ( __rin_set_aside )
     : ~ ( Vec String ) later ( vec_new [String] )
     : ~ b yes F
     : ( Vec String ) none ( vec_new [String] )

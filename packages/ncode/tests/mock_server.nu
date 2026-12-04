@@ -26,6 +26,14 @@ $ `stdlib/std/args.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/json.nu`
 $ `../../http/src/http.nu`
+$ `stdlib/std/thread.nu`
+
+@ __seen0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+// The tool results the last ordinary request carried: a summary whose
+// request left the earliest turns out still knows them (the mock's script
+// goes on from there, as a model would from its summary).
+: ( Locked i ) g_seen ( __seen0 )
 
 // A string field of `j` (`k`), or of its `function` object (`fk`), read
 // in place; "" when absent.
@@ -231,6 +239,9 @@ $ `../../http/src/http.nu`
         ^ ( response_text 400 `{"error":{"message":"prompt is longer than the model's context","code":"context_length_exceeded"}}` )
     } {}
     ? summary {
+        : i seen ( locked_take [i] g_seen )
+        ( locked_restore [i] g_seen seen )
+        ? > seen tools { = tools seen } {}
         : String txt ( string_from `SUMMARY TOOLS=` )
         ( string_push_int txt tools )
         : Json m ( json_obj_new )
@@ -253,6 +264,9 @@ $ `../../http/src/http.nu`
         ( response_set_body_str sr ( string_data ( json_stringify rr ) ) )
         ^ sr
     } {}
+    // (a request refused as too long carries them too)
+    : i _s ( locked_take [i] g_seen )
+    ( locked_restore [i] g_seen tools )
     ? & > ctx 0 > size ctx {
         ^ ( response_text 400 `{"error":{"message":"prompt is longer than the model's context","code":"context_length_exceeded"}}` )
     } {}
