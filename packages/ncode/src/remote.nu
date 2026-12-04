@@ -18,9 +18,10 @@
 // the model works wait there too, for the next prompt.
 //
 //   ( remote_start s url s key s client s cwd s model ) → !String String  the link, or why not
-//   ( remote_rejoin s url s key i id s secret s link s model ) → !String String  a saved session
-//                                       taken up again: its link, or why not
-//   ( remote_ident )                    → ?Json  {url, id, secret, link} of the session on now
+//   ( remote_rejoin s url s key i id s secret s link s model i taken ) → !String String  a saved
+//                                       session taken up again: its link, or why not
+//   ( remote_ident )                    → ?Json  {url, id, secret, link, taken} of the session on now
+//   ( remote_taken i seq )              the main thread took the browser's message `seq`
 //   ( remote_stop )                     → String  the session closed ("" when the server was told)
 //   ( remote_on )                       → b
 //   ( remote_link )                     → String
@@ -69,12 +70,13 @@ $ `stdlib/ext/json.nu`
     String tokens  // the token counts, a JSON object's text ("": none yet)
     b close_due  // stopped here, but the server was not told: /remote off tries again
     i down_ms  // when an outage was last said (now_ms)
+    i taken  // the last browser message (its seq) the main thread took
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0
     } )
 }
 
@@ -271,7 +273,7 @@ $ `stdlib/ext/json.nu`
                     ? | < id 0 == ( string_len code ) 0 { ^ @ !String String { F ( string_from `the server's answer is not a remote session` ) } } {}
                     : String link ( __rem_url root `/?pair=` )
                     ( string_push_str link ( string_data code ) )
-                    ^ ( __rem_attach root key id secret link model )
+                    ^ ( __rem_attach root key id secret link model 0 )
                 }
                 F _ → { ^ @ !String String { F ( string_from `the server's answer is not JSON` ) } }
             }
@@ -288,8 +290,10 @@ $ `stdlib/ext/json.nu`
 
 // Session `id` on server `root` becomes this ncode's: its state set, and
 // the threads that talk to the server started (the keyboard's once, for
-// good). The link, or why not.
-@ __rem_attach String root s key i id String secret String link s model → !String String {
+// good). `taken`: the browser's messages up to this seq were taken (by an
+// ncode before, of a saved conversation), and are not to be again. The
+// link, or why not.
+@ __rem_attach String root s key i id String secret String link s model i taken → !String String {
     : ~ RemState st ( locked_take [RemState] g_rs )
     = . st gen + . st gen 1
     : i gen . st gen
@@ -309,6 +313,7 @@ $ `stdlib/ext/json.nu`
     = . st model ( string_from model )
     = . st warned F
     = . st close_due F
+    = . st taken taken
     : b keys . st keys
     ( locked_restore [RemState] g_rs st )
     // the threads: the keyboard's (once, for good), the pusher, the poller
@@ -343,14 +348,15 @@ $ `stdlib/ext/json.nu`
 // it. It may still be open (the ncode before ended without closing it),
 // or closed and reopened by its secret (a server that keeps its sessions:
 // nurllama's POST /remote/:id/reopen). F why not: the caller opens a new
-// one.
-@ remote_rejoin s url s key i id s secret s link s model → !String String {
+// one. `taken`: the last of the browser's messages the conversation took
+// (its saved remote_ident's), so one the server sends again goes unrun.
+@ remote_rejoin s url s key i id s secret s link s model i taken → !String String {
     : String refused ( __rem_url_refused url )
     ? > ( string_len refused ) 0 { ^ @ !String String { F refused } } {}
     : String root ( string_from url )
     ?? ( __rem_http `POST` ( __rem_url root ( string_data ( __rem_sid id `/push` ) ) ) key secret `{}` 15000 ) {
         T r → {
-            ? == . r status 200 { ^ ( __rem_attach root key id ( string_from secret ) ( string_from link ) model ) } {}
+            ? == . r status 200 { ^ ( __rem_attach root key id ( string_from secret ) ( string_from link ) model taken ) } {}
         }
         F e → {
             : String m ( string_from `cannot reach ` )
@@ -376,7 +382,7 @@ $ `stdlib/ext/json.nu`
                     }
                     F _ → {}
                 }
-                ^ ( __rem_attach root key id ( string_from secret ) l2 model )
+                ^ ( __rem_attach root key id ( string_from secret ) l2 model taken )
             } {}
             : String m ( string_from `the server no longer has it (HTTP ` )
             ( string_push_int m . r status )
@@ -388,7 +394,17 @@ $ `stdlib/ext/json.nu`
 }
 
 // The session on now, as a saved conversation keeps it: {url, id,
-// secret, link}; F when /remote is off.
+// secret, link, taken}; F when /remote is off.
+
+// The main thread took the browser's message `seq` (a turn of the
+// conversation now): remote_ident tells it, so a conversation taken up
+// again does not take it twice.
+@ remote_taken i seq → v {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    ? & . st on > seq . st taken { = . st taken seq } {}
+    ( locked_restore [RemState] g_rs st )
+}
+
 @ remote_ident → ?Json {
     : RemState st ( locked_take [RemState] g_rs )
     ? . st on {} {
@@ -400,6 +416,7 @@ $ `stdlib/ext/json.nu`
     : b _2 ( json_obj_set o `id` ( json_int . st id ) )
     : b _3 ( json_obj_set o `secret` ( json_str_lit ( string_data . st secret ) ) )
     : b _4 ( json_obj_set o `link` ( json_str_lit ( string_data . st link ) ) )
+    : b _5 ( json_obj_set o `taken` ( json_int . st taken ) )
     ( locked_restore [RemState] g_rs st )
     ^ @ ?Json { T o }
 }
@@ -720,9 +737,13 @@ $ `stdlib/ext/json.nu`
 
 // The server keeps what the browser said until a poll acknowledges it
 // (`ack`: the last `seq` taken), so a reply lost on the way is sent again
-// — and one taken already is skipped.
+// — and one taken already is skipped. A session taken up again starts
+// from what its conversation took: what an ncode before took and did not
+// acknowledge is let go, not run twice.
 @ __rem_poller i gen → v {
-    : ~ i ack 0
+    : RemState s0 ( locked_take [RemState] g_rs )
+    : ~ i ack ? == . s0 gen gen . s0 taken 0
+    ( locked_restore [RemState] g_rs s0 )
     ~ T {
         ? ( __rem_alive gen ) {} { ^ }
         : RemState st ( locked_take [RemState] g_rs )
@@ -755,7 +776,7 @@ $ `stdlib/ext/json.nu`
                                             T m → {
                                                 : i seq ?? ( json_obj_get m `seq` ) { T v → ( json_as_int v ) F → 0 }
                                                 ? | == seq 0 > seq ack {
-                                                    ( __rem_take m gen )
+                                                    ( __rem_take m gen seq )
                                                     ? > seq ack { = ack seq } {}
                                                 } {}
                                             }
@@ -769,7 +790,13 @@ $ `stdlib/ext/json.nu`
                         }
                         F _ → {}
                     }
-                } { ( sleep_ms 2000 ) }
+                } {
+                    // (a 503 while idle: nothing to push tells of it)
+                    : String why ( string_from `HTTP ` )
+                    ( string_push_int why . r status )
+                    ( __rem_reached gen F ( string_data why ) )
+                    ( sleep_ms 2000 )
+                }
             }
             F e → {
                 ( __rem_reached gen F ( string_data e ) )
@@ -789,7 +816,7 @@ $ `stdlib/ext/json.nu`
 
 // One message from the browser of session `gen`, for the main thread
 // (tagged: once that session is over, it is dropped).
-@ __rem_take Json m i gen → v {
+@ __rem_take Json m i gen i seq → v {
     : s t ?? ( json_obj_get m `t` ) { T v → ( json_str_data v ) F → `` }
     ? != 0 ( nurl_str_eq t `say` ) {
         : String o ( __rem_tag gen )
@@ -799,6 +826,8 @@ $ `stdlib/ext/json.nu`
         ?? ( json_obj_get m `files` ) { T v → { ( string_push_str o ( string_data ( json_stringify v ) ) ) } F → {} }
         ( string_push_char o 30 )
         ?? ( json_obj_get m `context` ) { T v → { ( string_push_str o ( json_str_data v ) ) } F → {} }
+        ( string_push_char o 30 )
+        ( string_push_int o seq )
         : b _s ( chan_send [String] g_rin o )
         ^
     } {}

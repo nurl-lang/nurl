@@ -286,6 +286,8 @@ t0=$SECONDS
 rc=$?
 [ "$rc" = 2 ] && grep -q "is not a saved conversation's id" "$WORK/bad.out" || fail "--resume ../x: not refused: $(cat "$WORK/bad.out")"
 [ $((SECONDS - t0)) -lt 10 ] || fail "--resume ../x: refused only after stdin was read"
+(cd "$WORK/saved" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --resume "" -p hi </dev/null >"$WORK/empty.out" 2>&1)
+[ $? = 2 ] && grep -q "takes a saved conversation's id" "$WORK/empty.out" || fail "--resume \"\": not refused: $(cat "$WORK/empty.out")"
 (cd "$WORK/saved" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --resume 20000101-000000-abcd -p hi >"$WORK/none.out" 2>&1)
 [ $? = 2 ] && grep -q "no saved conversation 20000101-000000-abcd" "$WORK/none.out" || fail "--resume of none: $(cat "$WORK/none.out")"
 (cd "$WORK/elsewhere/.." && mkdir -p empty && cd empty && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --continue -p hi >"$WORK/nocont.out" 2>&1)

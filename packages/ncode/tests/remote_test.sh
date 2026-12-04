@@ -220,7 +220,17 @@ ok(wait(lambda: (s1.pump(0.1), done_turn(sid, 1))[1]), "the turn runs", s1.buf[-
 metas = wait(lambda: [f for f in glob.glob(W + "/cfg2/ncode/sessions/*.meta.json") if '"remote"' in open(f).read()])
 ok(metas, "the saved conversation keeps its /remote session")
 if metas: ok(os.stat(metas[0]).st_mode & 0o777 == 0o600, "… in a file only the user reads", oct(os.stat(metas[0]).st_mode))
+def saved_remote():
+    try: return json.load(open(metas[0])).get("remote") or {}
+    except (OSError, ValueError, IndexError): return {}
+ok(wait(lambda: saved_remote().get("taken") == 1), "… and the browser's message it took (not to be taken twice)", saved_remote())
 s1.kill()
+# a one-shot turn of it (-p) keeps the session with the conversation
+env1 = dict(os.environ, NO_COLOR="1", NCODE_API_KEY_ENV="", XDG_CONFIG_HOME=W + "/cfg2", NCODE_REMOTE_URL=R)
+p1 = subprocess.run([W + "/ncode", "--base-url", "http://127.0.0.1:" + MP + "/v1", "-m", "mock", "--no-mcp", "--yes", "--continue", "-p", "make out/a.txt"],
+    cwd=W + "/proj2", env=env1, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+ok(p1.returncode == 0, "a one-shot turn of the conversation", p1.stdout[-300:] + p1.stderr[-300:])
+ok(saved_remote().get("id") == sid, "… keeps its /remote session saved", saved_remote())
 # killed: the session is still open on the relay, and still the browser's
 s2 = Tty("--continue")
 ok(s2.until(lambda b: "on again, the same session" in b, 25), "--continue takes the same session up again", s2.buf[-400:])
@@ -245,9 +255,9 @@ elif how == "new":
     if m3:
         sid3 = (web("/web/remote/pair", {"code": m3.group(1)}) or {}).get("id")
         ok(sid3 and sid3 != sid, "the new session is another", sid3)
-        d = wait(lambda: (lambda d: d if d and sum(1 for e in d["events"] if e["t"] == "user") >= 2 else None)(web(f"/web/remote/{sid3}?v=-1")))
+        d = wait(lambda: (lambda d: d if d and sum(1 for e in d["events"] if e["t"] == "user") >= 3 else None)(web(f"/web/remote/{sid3}?v=-1")))
         users = [e["text"] for e in (d or {}).get("events", []) if e["t"] == "user"]
-        ok(users[:2] == ["make out/a.txt", "and once more"], "the conversation so far is replayed into it", users)
+        ok(users[:3] == ["make out/a.txt", "make out/a.txt", "and once more"], "the conversation so far is replayed into it (the one-shot turn too)", users)
         ok(any(e["t"] == "tool" and e.get("call", "").startswith("write_file(") for e in (d or {}).get("events", [])), "… its tool calls too")
 s3.quit()
 sys.exit(1 if fails else 0)
