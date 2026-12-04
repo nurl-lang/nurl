@@ -943,7 +943,9 @@
     g("inp").value = ""; grow();
     var ucol = userMsg(text, atts);
     var col = addMsg("assistant");
-    var think = null, tbody = null, body = el("div", "body cursor"); col.appendChild(body);
+    // (the reasoning gathers in a fold either way; the Think box decides
+    // whether the fold starts open — a click opens or shuts it any time)
+    var think = null, tbody = null, thinkEnd = false, body = el("div", "body cursor"); col.appendChild(body);
     var answer = "", reasoning = "", t0 = performance.now(), firstTok = 0;
     setBusy(true); status("busy", "generating…");
     ctl = new AbortController();
@@ -965,16 +967,16 @@
             if (f.conversation_id >= 0 && cur !== f.conversation_id) { cur = f.conversation_id; loadConvs(); }
             status("busy", "prompt read (" + f.prompt_tokens + " new tokens), generating…");
           } else if (f.t === "think") {
-            if (!think) { think = el("details", "think"); think.open = true; think.appendChild(el("summary", "", "Thinking…")); tbody = el("div", "tbody"); think.appendChild(tbody); col.insertBefore(think, body); }
+            if (!think) { think = el("details", "think"); think.open = g("think").checked; think.appendChild(el("summary", "", "Thinking…")); tbody = el("div", "tbody"); think.appendChild(tbody); col.insertBefore(think, body); }
             reasoning += f.d; tbody.textContent = reasoning; if (!firstTok) firstTok = performance.now(); scroll();
           } else if (f.t === "text") {
-            if (think && think.open && !answer) { think.open = false; think.querySelector("summary").textContent = "Thought for " + ((performance.now() - (firstTok || t0)) / 1000).toFixed(1) + " s"; }
+            if (think && !thinkEnd && !answer) { thinkEnd = true; think.open = false; think.querySelector("summary").textContent = "Thought for " + ((performance.now() - (firstTok || t0)) / 1000).toFixed(1) + " s"; }
             answer += f.d; body.innerHTML = md(answer); if (!firstTok) firstTok = performance.now(); scroll();
           } else if (f.t === "done") { done = f; }
         }
       }
       body.classList.remove("cursor");
-      if (think && think.open) { think.open = false; think.querySelector("summary").textContent = "Thoughts"; }
+      if (think && !thinkEnd) { thinkEnd = true; think.open = false; think.querySelector("summary").textContent = "Thoughts"; }
       if (done) {
         var tps = done.gen_ms > 0 ? (done.tokens * 1000 / done.gen_ms).toFixed(1) : "–";
         if (done.message_id > 0) col.parentNode.dataset.id = done.message_id;
@@ -1068,7 +1070,7 @@
     col.innerHTML = "";
     var p = splitThink(rawt, open);
     if (p.r !== null && p.r.trim()) {
-      var th = el("details", "think"); th.open = p.thinking ? true : (keep ? was : false);
+      var th = el("details", "think"); th.open = keep ? was : (p.thinking ? (live ? g("think").checked : true) : false);
       th.appendChild(el("summary", "", p.thinking ? (live ? "Thinking…" : "Thoughts (the reply ended inside them)") : "Thoughts")); th.appendChild(el("div", "tbody", p.r.trim())); col.appendChild(th);
     }
     var b = el("div", "body" + (live ? " cursor" : "")); b.innerHTML = md(p.a.trim()); col.appendChild(b);
@@ -1226,7 +1228,7 @@
     var tail = el("div"); tail.id = "remtail"; c.appendChild(tail);
     if (d.busy && (d.live || d.think)) {
       var lc = addMsg("assistant"); tail.appendChild(lc.parentNode);
-      if (d.think) { var th = el("details", "think"); th.open = !d.live; th.appendChild(el("summary", "", d.live ? "Thoughts" : "Thinking…")); th.appendChild(el("div", "tbody", d.think)); lc.appendChild(th); }
+      if (d.think) { var th = el("details", "think"); th.open = !d.live && g("think").checked; th.appendChild(el("summary", "", d.live ? "Thoughts" : "Thinking…")); th.appendChild(el("div", "tbody", d.think)); lc.appendChild(th); }
       var lb = el("div", "body cursor"); lb.innerHTML = md(d.live || ""); lc.appendChild(lb);
     } else if (d.busy) tail.appendChild(el("div", "rnote", "ncode is working…"));
     if (d.ask) {

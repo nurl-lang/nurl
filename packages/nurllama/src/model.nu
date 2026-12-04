@@ -465,6 +465,25 @@ $ `stdlib/core/slice.nu`
 // no device, no kernels, an empty tokenizer and container, empty Vecs.
 // llm_open_st fills every field before anything reads it, and an early
 // return drops the half-built engine whole.
+// One model works on the device at a time in the process: a model is
+// taken (__lm_take) under a process-wide lock first, then its own. A
+// plan's PRM bindings (lk_prm_on) and a graph capture (gpu_graph_begin)
+// act on process-wide state that a second model's launches on another
+// thread must not see half way. (A server holds one model: no cost.)
+@ __lm_gpu0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+: ( Locked i ) g_lm_gpu ( __lm_gpu0 )
+
+@ __lm_take Llm h → LlmImpl {
+    : i _g ( locked_take [i] g_lm_gpu )
+    ^ ( locked_take [LlmImpl] . h l )
+}
+
+@ __lm_give Llm h sink LlmImpl m → v {
+    ( locked_restore [LlmImpl] . h l m )
+    ( locked_restore [i] g_lm_gpu 0 )
+}
+
 @ __lm_blank → ( Locked LlmImpl ) {
     ^ ( locked_new [LlmImpl] @ LlmImpl { ( gk_none ) F ( tok_empty ) 0 0 0 0 0 0 0 0 0 0 0.0 0.0 0 0.0 0.0 F 0 0 0.0
         F 0 0 0 0 0 0 0 0 0.0 F
@@ -2224,17 +2243,17 @@ $ `stdlib/core/slice.nu`
 // are per thread): a server whose worker threads take turns with one
 // model calls this before each of them touches it.
 @ llm_bind_thread Llm h → b {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : b r ( gk_bind_thread . m kit )
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
 // Device memory the model holds, in bytes.
 @ llm_dev_bytes Llm h → i {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : i r . m dev_bytes
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
@@ -2245,9 +2264,9 @@ $ `stdlib/core/slice.nu`
 @ llm_n_ctx Llm h → i { ^ . ( arc_get [LlmInfo] . h info ) n_ctx }
 
 @ llm_logit Llm h i idx → f {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : f r ( gpu_host_get_f32 . m logits_host idx )
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
@@ -2267,9 +2286,9 @@ $ `stdlib/core/slice.nu`
 // causal window differs per position). Logits are produced for the LAST
 // position only, which is all a prefill or a decode step needs.
 @ llm_eval_n Llm h ( Vec i ) ids i first i count i pos0 → v {
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     ( __lm_eval_core m ids first count pos0 0 T 1 )
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
 }
 
 // Diffusion window evaluation (llada2): the batch is a block window at
@@ -2280,9 +2299,9 @@ $ `stdlib/core/slice.nu`
 // cache at pos0.., overwriting the previous step's; earlier (frozen)
 // blocks keep theirs, which is exactly the block-diffusion mask.
 @ llm_eval_win Llm h ( Vec i ) ids i first i count i pos0 i kvlen b want_logits → v {
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     ( __lm_eval_core m ids first count pos0 kvlen F ? want_logits 2 0 )
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
 }
 
 // MoE routing for window row `b2` of the just-downloaded router logits:
@@ -3560,21 +3579,7 @@ $ `stdlib/core/slice.nu`
     ?? ( env_get `NURLLAMA_GRAPH` ) { T v → { ^ ! ( string_eq_raw v `0` ) } F → { ^ T } }
 }
 
-// One evaluation records and runs at a time in the process: a plan's
-// PRM bindings (lk_prm_on) and a graph capture (gpu_graph_begin) act on
-// process-wide state, which a second model's evaluation on another thread
-// must not see half way. (A server holds one model; this costs nothing.)
-@ __lm_gpu0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
-
-: ( Locked i ) g_lm_gpu ( __lm_gpu0 )
-
 @ __lm_eval_core inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
-    : i tok ( locked_take [i] g_lm_gpu )
-    ( __lm_eval_core1 m ids first count pos0 kvlen causal logits_mode )
-    ( locked_restore [i] g_lm_gpu tok )
-}
-
-@ __lm_eval_core1 inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
     ? < count 1 { ^ } {}
     : i ne . m n_embd
 
@@ -3690,7 +3695,8 @@ $ `stdlib/core/slice.nu`
         }
         = bi + bi 1
     }
-    ? dev_embd {} { : b _u ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m xd 0 * count ne ) ( slice_from_vec [u] rows ) ) }
+    : ~ b emb_ok T
+    ? dev_embd {} { = emb_ok ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m xd 0 * count ne ) ( slice_from_vec [u] rows ) ) }
 
     // The launches of this call shape were recorded by an earlier call:
     // give them this call's position and run them again. Otherwise record
@@ -3718,8 +3724,9 @@ $ `stdlib/core/slice.nu`
     }
     : i ssin . m spec_sin
     : Gpu ggpu ( gk_gpu . m kit )
-    : ~ b ran T
-    ? >= pi 0 {
+    // (no embeddings on the device: nothing runs — the evaluation fails)
+    : ~ b ran emb_ok
+    ? ! emb_ok {} ? >= pi 0 {
         = ran ( vec_apply [LmPlan b] . m plans pi F \ inout LmPlan q → b {
             // A PRM plan: its launches read the uploaded scalars — as one
             // graph, or (no graph) launch by launch, never patched
@@ -3727,8 +3734,10 @@ $ `stdlib/core/slice.nu`
                 ? prm_up {} { ^ F }
                 ? & . q gtry ! ( gpu_graph_ok . q gr ) {
                     ? ( gpu_graph_begin ggpu ) {
-                        : b _gr ( lk_run . q l )
+                        : b rec ( lk_run . q l )
                         = . q gr ( gpu_graph_end ggpu )
+                        // (a recording that failed part way: no graph)
+                        ? rec {} { = . q gr ( gpu_graph_none ) }
                     } {}
                     // (no capture: never tried again; the plan runs as is)
                     ? ( gpu_graph_ok . q gr ) {} { = . q gtry F }
@@ -3801,33 +3810,33 @@ $ `stdlib/core/slice.nu`
 // After a mode-3 (greedy) window eval: the argmax token id and its
 // softmax probability for window row `row`.
 @ llm_win_id Llm h i row → i {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : i r ?? ( vec_get [i] . m amid_v row ) { T x → x F → 0 }
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
 @ llm_win_prob Llm h i row → f {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : f r ( gpu_host_get_f32 . m amprob_h row )
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
 // Greedy window eval: run the forward and reduce to (id, prob) per
 // position on the device (no full-vocab download).
 @ llm_win_greedy Llm h ( Vec i ) ids i first i count i pos0 i kvlen → v {
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     ( __lm_eval_core m ids first count pos0 kvlen F 3 )
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
 }
 
 // Logit `idx` of window row `row` after an all-positions eval
 // (llm_eval_win with logits). Row 0 = the window's first position.
 @ llm_logit_at Llm h i row i idx → f {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : f r ( gpu_host_get_f32 . m logits_host + * row . m n_vocab idx )
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
@@ -3853,7 +3862,7 @@ $ `stdlib/core/slice.nu`
 // n_vocab of them, copied out with the engine held once — a sampler that
 // reads every logit should not take the lock per logit.
 @ llm_logits_row Llm h i row → ( Vec f ) {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : i nv . m n_vocab
     : ( Vec f ) out ( vec_zeroed [f] nv )
     : ( Slice f32 ) lg ( gpu_host_f32 . m logits_host )
@@ -3861,7 +3870,7 @@ $ `stdlib/core/slice.nu`
     : ( Slice f32 ) src ( slice_window [f32] lg * row nv nv )
     : ~ i k 0
     ~ < k nv { ( slice_put [f] o k # f ( slice_at [f32] src k ) ) = k + k 1 }
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ out
 }
 
@@ -3897,26 +3906,26 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __lm_mtp_filling Llm h → b {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : b r & . m mtp_fill >= . m mtp_L 0
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
 // Keep the MTP block's KV cache filled through prefill (a decoder drafting
 // with it — src/spec.nu — needs every position's).
 @ llm_mtp_fill Llm h b on → v {
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     = . m mtp_fill on
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
 }
 
 // How many positions the last main-model evaluation took (its last h row
 // is this − 1).
 @ llm_last_count Llm h → i {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : i r . m last_count
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
@@ -3952,7 +3961,7 @@ $ `stdlib/core/slice.nu`
 // position, -1 when the model keeps no state to copy (any position can be
 // gone back to) or the copy failed.
 @ llm_snap_save Llm h → i {
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     // (a pending rollback first; a failed one publishes no snapshot)
     : b sin_ok ( __lm_sin_apply m )
     : ~ i r -1
@@ -3973,14 +3982,14 @@ $ `stdlib/core/slice.nu`
         = . m snap_pos ? ok . m ssm_pos -1
         = r . m snap_pos
     } {}
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
 // Back to the last snapshot: the states as they were, the sequence at its
 // position (returned; -1 when there is none).
 @ llm_snap_restore Llm h → i {
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     : ~ i r -1
     ? & . m hybrid >= . m snap_pos 0 {
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
@@ -4004,15 +4013,15 @@ $ `stdlib/core/slice.nu`
             = r . m snap_pos
         } {}
     } {}
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
 // Has the model a multi-token-prediction block loaded (qwen35's nextn)?
 @ llm_mtp_on Llm h → b {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : b r >= . m mtp_L 0
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
@@ -4025,7 +4034,7 @@ $ `stdlib/core/slice.nu`
 
 // The same with the head cut to the first llm_draft_cut ids (`cut`).
 @ llm_mtp_draft_c Llm h ( Vec i ) ids i first i count i pos0 i hoff b cut → i {
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     : i ne . m n_embd
     : ~ ( Vec GkLaunch ) cp ( vec_new [GkLaunch] )
     ? >= hoff 0 {
@@ -4036,7 +4045,7 @@ $ `stdlib/core/slice.nu`
     : b _r ( lk_run cp )
     ( __lm_eval_core m ids first count pos0 0 T ? cut 14 13 )
     : i r ?? ( vec_get [i] . m amid_v 0 ) { T x → x F → -1 }
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 
@@ -4045,14 +4054,14 @@ $ `stdlib/core/slice.nu`
 // after position pos0 + keep, out of the slots the step filled. (Rows of
 // the KV cache past it are just overwritten later.)
 @ llm_spec_rollback Llm h i pos0 i keep i count → b {
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     : ~ b ok T
     // (where the kernels can start from a slot, the next evaluation does —
     // no 150 MB copy)
     ? & & . m hybrid < keep - count 1 ( lk_deltanet_sin_ok . m kit . m ssm_dk ) {
         = . m spec_sin keep
         = . m ssm_pos + + pos0 keep 1
-        ( locked_restore [LlmImpl] . h l m )
+        ( __lm_give h m )
         ^ T
     } {}
     ? & . m hybrid < keep - count 1 {
@@ -4072,7 +4081,7 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( lk_run p )
         ? ok { = . m ssm_pos + + pos0 keep 1 } {}
     } {}
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ ok
 }
 
@@ -4081,9 +4090,9 @@ $ `stdlib/core/slice.nu`
 // speculative step's verification.
 @ llm_eval_rows Llm h ( Vec i ) ids i first i count i pos0 → v {
     ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_rows: 1 … llm_mtp_max + 1 positions` ) } {}
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     ( __lm_eval_core m ids first count pos0 0 T 2 )
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
 }
 
 @ llm_mtp_max → i { ^ LM_MTP_MAX }
@@ -4092,16 +4101,16 @@ $ `stdlib/core/slice.nu`
 // greedy next token (llm_win_id row) — a speculative step's verification.
 @ llm_eval_argmax Llm h ( Vec i ) ids i first i count i pos0 → v {
     ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_argmax: 1 … llm_mtp_max + 1 positions` ) } {}
-    : ~ LlmImpl m ( locked_take [LlmImpl] . h l )
+    : ~ LlmImpl m ( __lm_take h )
     ( __lm_eval_core m ids first count pos0 0 T 3 )
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
 }
 
 // Does the model keep state that only a snapshot can take back (qwen35)?
 @ llm_is_recurrent Llm h → b {
-    : LlmImpl m ( locked_take [LlmImpl] . h l )
+    : LlmImpl m ( __lm_take h )
     : b r . m hybrid
-    ( locked_restore [LlmImpl] . h l m )
+    ( __lm_give h m )
     ^ r
 }
 

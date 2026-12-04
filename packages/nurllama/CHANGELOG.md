@@ -49,11 +49,16 @@ now holds ~179k positions).
   blocks come from 32 MB chunks: ~600 MB less than a cuMemAlloc a tensor;
   the token table is dequantised on the device from raw rows; the context
   is sized after the upload pool is released.
-- One evaluation records and runs at a time in the process (the PRM
-  bindings and a graph capture act on process-wide state); a graph launch
+- One model works on the device at a time in the process (every taking
+  of a model holds a process-wide lock first: the PRM bindings and a
+  graph capture act on process-wide state); a graph launch
   waits for the uploads before it (gpu 0.17.12). The token table's device
   path stands aside under `--weights` and falls back to the host rows when
   its upload or dequantise fails.
+- Web chat: the *Think* box decides whether a reply's reasoning shows. A
+  model that reasons anyway (Qwen3.8 does with the box clear) gathers it
+  in a closed *Thinking…* fold that opens on a click; with the box ticked
+  the fold streams open as before.
 - `tests/qwen35_test.sh` checks the exact forms (`NURLLAMA_G8=0
   NURLLAMA_X8=0 NURLLAMA_FA_TC=0`) to 1e-3 of the span with the same top-5,
   and the default int8 forms to 2e-2 with the same argmax.
