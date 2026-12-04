@@ -2798,7 +2798,10 @@ if (gid < n) {
         // (a q8_0 chunk the tensor-core GEMM takes goes there: at 512
         // positions a 17408-row FFN weight took 64 ms here, ~3 ms there)
         : b gemm_q8 & & & & & & == which 2 warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 T
-        : b use_b & ! gemm_q8 | ! warp >= rows 16384
+        // (up to 8 positions the batched warp forms read a row once for
+        // all of them: a speculative step's 4-position output projection,
+        // 248320 × 5120, took 3.2 ms here and ~1.6 there)
+        : b use_b & ! gemm_q8 | ! warp & >= rows 16384 > batch 8
         : b use_sp & warp < cols 1024
         ? use_b {
             ? == which 0 {
