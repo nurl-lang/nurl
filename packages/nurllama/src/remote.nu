@@ -727,11 +727,20 @@ $ `weblog.nu`
     : i now ( now_ms )
     : i nr ( vec_len [HistRem] rs )
     : i skip ? > nr REM_KEEP - nr REM_KEEP 0
-    // (seqs from here on start past gen · 2^32; without the counter
-    // written, the clock, the best there is)
+    // (seqs from here on start past gen · 2^32, the generation a counter
+    // written before anything is restored; with no counter written, no
+    // session is restored — they stay on disk for a start that can)
     : i gen ( hist_rem_gen )
-    : i gfloor ? > gen 0 * gen 4294967296 now
-    ? > gen 0 {} { ( weblog `remote sessions: the restart generation could not be written; message numbers fall back to the clock` ) }
+    ? > gen 0 {} {
+        ( weblog `remote sessions: the restart generation could not be written; none restored (they stay in the history)` )
+        // (no id they hold is given out again)
+        : ~ RemList st0 ( locked_take [RemList] g_rem )
+        : i nx ( hist_rem_next )
+        ? > nx . st0 next { = . st0 next nx } {}
+        ( locked_restore [RemList] g_rem st0 )
+        ^ 0
+    }
+    : i gfloor * gen 4294967296
     : ~ RemList st ( locked_take [RemList] g_rem )
     : ~ i maxid ( hist_rem_next )
     : ~ i loaded 0
