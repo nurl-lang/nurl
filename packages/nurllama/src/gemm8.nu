@@ -665,7 +665,7 @@ unsigned int rowb = nb8 * 34u;
 ` )
     ( __lk_g8_load o gt bn `kk + 128` mins )
     ( string_push_str o `    }
-    for (int sl = 0; sl < 4; sl++) {
+    UNROLL for (int sl = 0; sl < 4; sl++) {
 ` )
     = m 0
     ~ < m 2 {
