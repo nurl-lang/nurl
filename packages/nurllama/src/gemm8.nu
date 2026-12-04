@@ -55,7 +55,9 @@ $ `kernels.nu`
     : b kq | | | == gt 12 == gt 13 == gt 14 == gt 23
     : b q8 == gt 8
     ? | kq q8 {} { ^ F }
-    ? | < batch g_lk_gemm_min < rows 128 { ^ F } {}
+    // (fewer rows than a tile — DeltaNet's 48-row alpha / beta — are one
+    // row tile whose K the tail split shares among the SMs)
+    ? | < batch g_lk_gemm_min < rows 16 { ^ F } {}
     ? > * batch cols * 4 ( gk_buf_len xq ) { ^ F } {}
     // (word loads: Q4_K / Q5_K / Q8_0 rows start 4-aligned; Q6_K's 210-byte
     // blocks are read a half-word pair at a time where they are not)
