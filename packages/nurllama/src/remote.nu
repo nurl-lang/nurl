@@ -727,6 +727,11 @@ $ `weblog.nu`
     : i now ( now_ms )
     : i nr ( vec_len [HistRem] rs )
     : i skip ? > nr REM_KEEP - nr REM_KEEP 0
+    // (seqs from here on start past gen · 2^32; without the counter
+    // written, the clock, the best there is)
+    : i gen ( hist_rem_gen )
+    : i gfloor ? > gen 0 * gen 4294967296 now
+    ? > gen 0 {} { ( weblog `remote sessions: the restart generation could not be written; message numbers fall back to the clock` ) }
     : ~ RemList st ( locked_take [RemList] g_rem )
     : ~ i maxid ( hist_rem_next )
     : ~ i loaded 0
@@ -773,9 +778,10 @@ $ `weblog.nu`
                     // (the next message's seq: past any given out before the
                     // restart — one whose state did not get written may
                     // have reached the agent, whose ack must not drop what
-                    // comes now — and past the inbox kept)
+                    // comes now: gen · 2^32, the generation a durable
+                    // counter; and past the inbox kept)
                     : i sq0 ( __rem_jint o `seq` )
-                    : i sq ? > now sq0 now sq0
+                    : i sq ? > gfloor sq0 gfloor sq0
                     // (seen now: not "away" at once; versions past any a
                     // browser holds; told again of its owner)
                     ( vec_push [( Locked RemSess )] . st list ( locked_new [RemSess] @ RemSess {
