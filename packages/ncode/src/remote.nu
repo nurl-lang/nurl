@@ -92,6 +92,41 @@ $ `stdlib/ext/json.nu`
 // first, in the order it came (as it came down g_rin: tagged).
 : ( Locked ( Vec String ) ) g_later ( __later0 )
 
+@ __keys0 → ( Locked ( Vec String ) ) { ^ ( locked_new [( Vec String )] ( vec_new [String] ) ) }
+
+// Keys typed before a question was asked: they are the chat's, not the
+// answer — the next chat prompt reads them first.
+: ( Locked ( Vec String ) ) g_keys ( __keys0 )
+
+// The next message for a prompt: a chat prompt's keys typed earlier first.
+@ __rin_recv b chat → String {
+    ? chat {
+        : ~ ( Vec String ) q ( locked_take [( Vec String )] g_keys )
+        : ?String head ? > ( vec_len [String] q ) 0 ( vec_remove [String] q 0 ) @ ?String { F }
+        ( locked_restore [( Vec String )] g_keys q )
+        ?? head { T m → { ^ ( string_clone m ) } F → {} }
+    } {}
+    ^ ?? ( chan_recv [String] g_rin ) { T v → v F → ( string_from `K-1` ) }
+}
+
+// Before a question: everything already waiting set aside — keys for the
+// chat, the browser's for after the question — so only what comes after
+// it answers it.
+@ __rin_set_aside → v {
+    ~ T {
+        : ?String got ( chan_try_recv [String] g_rin )
+        ?? got {
+            T m → {
+                : ( Locked ( Vec String ) ) to ? == ( string_get m 0 ) 75 g_keys g_later
+                : ~ ( Vec String ) q ( locked_take [( Vec String )] to )
+                ( vec_push [String] q ( string_clone m ) )
+                ( locked_restore [( Vec String )] to q )
+            }
+            F → { ^ }
+        }
+    }
+}
+
 @ remote_on → b {
     : RemState st ( locked_take [RemState] g_rs )
     : b on . st on
@@ -566,6 +601,12 @@ $ `stdlib/ext/json.nu`
     ~ T {
         ? ( __rem_alive gen ) {} { ^ }
         : RemState st ( locked_take [RemState] g_rs )
+        // (checked again with the address taken: another session's
+        // address must not get this one's ack)
+        ? & . st on == . st gen gen {} {
+            ( locked_restore [RemState] g_rs st )
+            ^
+        }
         : String q ( string_from `/poll?wait=20&ack=` )
         ( string_push_int q ack )
         : String url ( __rem_url . st url ( string_data ( __rem_sid . st id ( string_data q ) ) ) )
@@ -733,7 +774,7 @@ $ `stdlib/ext/json.nu`
             = . ed pos ( string_len buf )
             ( __rin_paint prompt buf . ed pos )
             ~ == . ed done 0 {
-                : String m0 ?? ( chan_recv [String] g_rin ) { T v → v F → ( string_from `K-1` ) }
+                : String m0 ( __rin_recv chat )
                 : ?String fm ( __rin_fresh m0 )
                 ? ( opt_is_some [String] fm ) {} { continue }
                 : String m ?? fm { T v → ( string_clone v ) F → ( string_new ) }
@@ -767,7 +808,7 @@ $ `stdlib/ext/json.nu`
     ( nurl_print prompt )
     ( flush )
     ~ T {
-        : String m0 ?? ( chan_recv [String] g_rin ) { T v → v F → ( string_from `K-1` ) }
+        : String m0 ( __rin_recv chat )
         : ?String fm ( __rin_fresh m0 )
         ? ( opt_is_some [String] fm ) {} { continue }
         : String m ?? fm { T v → ( string_clone v ) F → ( string_new ) }
@@ -802,6 +843,7 @@ $ `stdlib/ext/json.nu`
     ( nurl_print `\n` )
     ( nurl_print what )
     ( nurl_print `\n` )
+    ( __rin_set_aside )
     : ~ ( Vec String ) later ( vec_new [String] )
     : ~ b yes F
     : ( Vec String ) none ( vec_new [String] )

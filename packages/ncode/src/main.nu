@@ -439,6 +439,8 @@ $ `stdlib/core/option.nu`
     // how full the context is: the server's count, else an estimate
     = . ss ctx_tokens ? > + pt ct 0 + pt ct + ( __ctx_estimate . ss msgs ) / + ( string_len ( json_stringify r ) ) 3 4
     = . ss ctx_est == + pt ct 0
+    // (the count takes in the reply, which the caller keeps next)
+    = . ss ctx_msgs + ( vec_len [Json] . ss msgs ) 1
     ? & == . ss n_ctx 0 < . ss win_tries 3 { : i _w ( __ctx_window ss T ) } {}
     ( __push_tokens ss )
     ^ @ ?Json { T r }

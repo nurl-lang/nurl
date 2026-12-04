@@ -179,7 +179,8 @@ The model's context comes from `context_window` in a config file, or from
 what the server's `/models` says of the model (`context_length` — which
 nurllama gives for its loaded model — `max_model_len` or
 `context_window`). Without either, ncode compresses only when the server
-refuses. `"auto_compress": 0` leaves it to `/compress`.
+refuses. `"auto_compress": 0` turns off compressing as the context
+fills; `/compress` and a server's refusal still compress.
 
 ## Remote: the session in a browser
 
