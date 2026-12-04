@@ -2,6 +2,17 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.31.1] — 2026-12-04
+
+### Added
+
+- `/api/generate` and `/api/chat` end with ollama's timing fields,
+  `prompt_eval_duration`, `eval_duration`, `load_duration` and
+  `total_duration`, in nanoseconds. Clients that read the speed from them
+  work unchanged. `total_duration` runs from the request's start, so a
+  cold request's model load is in it. A diffusion model's generation
+  counts as `eval_duration`, not as prompt time.
+
 ## [0.31.0] — 2026-12-04
 
 Qwen3.8-27B UD-Q5_K_XL on an RTX 4090, against llama.cpp (same GGUF, -fa 1):
