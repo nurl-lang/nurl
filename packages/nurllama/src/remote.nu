@@ -188,9 +188,11 @@ $ `weblog.nu`
         now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F
     }
     ? persist {} { = . nx evicted T }
+    // (an evicted session with rows: queued for deletion whether or not
+    // this one is written — the next open that is written deletes it)
+    ? >= drop_id 0 { ( vec_push [i] . st gone drop_id ) } {}
     // (written before it is answered: the id is never given out again)
     ? persist {
-        ? >= drop_id 0 { ( vec_push [i] . st gone drop_id ) } {}
         ? ( hist_rem_open id ( string_data ( __rem_state nx ) ) . st next . st gone ) {
             ( vec_clear [i] . st gone )
         } {
