@@ -17,6 +17,11 @@
 #       question go
 #    4. the browser sees the turns and the tool calls as events
 #    5. /remote off closes it
+#    6. a saved conversation taken up again (--continue) takes its
+#       /remote session up with it: after ncode was killed, the same
+#       session, still the browser's; after it ended (the session closed),
+#       the same one reopened where the relay can, else a new one with
+#       the conversation replayed into it
 #
 #  Run from the package dir:  ./tests/remote_test.sh
 # ============================================================
@@ -34,7 +39,7 @@ PIDS=""
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$WORK"; }
 trap cleanup EXIT
 
-echo "[1/2] build ncode, the mock model and the relay"
+echo "[1/3] build ncode, the mock model and the relay"
 $NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/b.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/b.err"; exit 1; }
 $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/b.err" || { echo "FAIL: build mock"; tail -12 "$WORK/b.err"; exit 1; }
 NL="${NCODE_TEST_NURLLAMA:-}"
@@ -51,7 +56,7 @@ mkdir -p "$WORK/home"
 NURLLAMA_HOME="$WORK/home" "$NL" serve --host 127.0.0.1 --port "$RPORT" >"$WORK/relay.log" 2>&1 & PIDS="$PIDS $!"
 for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$RPORT/api/tags" && curl -s -m 1 -o /dev/null "http://127.0.0.1:$MPORT/v1/models" && break; sleep 0.1; done
 
-echo "[2/2] a session on a pseudo-terminal, a browser on the relay"
+echo "[2/3] a session on a pseudo-terminal, a browser on the relay"
 mkdir -p "$WORK/proj"
 python3 - "$WORK" "$MPORT" "$RPORT" <<'PY'
 import os, pty, sys, time, json, re, subprocess, select
@@ -135,6 +140,116 @@ os.write(fd, b"/remote off\r")
 ok(until(lambda: re.search(r"remote: closed\r?\n", buf)), "/remote off (the server told)", buf[-300:])
 ok(until(lambda: (web("/web/remote") or [{}])[0].get("closed")), "the browser sees it closed")
 os.write(fd, b"\x04"); pump(0.5)
+sys.exit(1 if fails else 0)
+PY
+rc=$?
+[ "$rc" = 0 ] || { echo "remote_test failed"; exit 1; }
+
+echo "[3/3] a saved conversation taken up again, its /remote session with it"
+mkdir -p "$WORK/proj2"
+python3 - "$WORK" "$MPORT" "$RPORT" <<'PY'
+import os, pty, sys, time, json, re, subprocess, select, signal, glob
+W, MP, RP = sys.argv[1], sys.argv[2], sys.argv[3]
+R = "http://127.0.0.1:" + RP
+fails = 0
+def ok(c, name, info=""):
+    global fails
+    print(("  PASS " if c else "  FAIL ") + name + ("" if c else "  " + str(info)[:600]))
+    if not c: fails += 1
+class Tty:
+    def __init__(self, *extra):
+        self.buf = ""
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.chdir(W + "/proj2")
+            env = dict(os.environ, NO_COLOR="1", NCODE_API_KEY_ENV="", XDG_CONFIG_HOME=W + "/cfg2", NCODE_REMOTE_URL=R)
+            os.execvpe(W + "/ncode", [W + "/ncode", "--base-url", "http://127.0.0.1:" + MP + "/v1", "-m", "mock", "--no-mcp", "--yes"] + list(extra), env)
+    def pump(self, t):
+        end = time.time() + t
+        while time.time() < end:
+            r, _, _ = select.select([self.fd], [], [], 0.05)
+            if r:
+                try: self.buf += os.read(self.fd, 65536).decode("utf-8", "replace")
+                except OSError: return
+    def until(self, f, t=20):
+        end = time.time() + t
+        while time.time() < end:
+            self.pump(0.1)
+            v = f(self.buf)
+            if v: return v
+        return None
+    def kill(self):
+        os.kill(self.pid, signal.SIGKILL); os.waitpid(self.pid, 0)
+    def quit(self):
+        os.write(self.fd, b"\x04")
+        end = time.time() + 10
+        while time.time() < end:
+            self.pump(0.1)
+            if os.waitpid(self.pid, os.WNOHANG)[0]: return True
+        self.kill(); return False
+def curl(jar, *a):
+    p = subprocess.run(["curl", "-sS", "--max-time", "5", "-b", jar, "-c", jar] + list(a), capture_output=True, text=True)
+    return p.stdout
+A = W + "/c.jar"
+def web(path, body=None):
+    out = curl(A, *(["-X", "POST", "-d", json.dumps(body)] if body is not None else []), R + path)
+    try: return json.loads(out)
+    except ValueError: return None
+def wait(f, t=30):
+    end = time.time() + t
+    while time.time() < end:
+        v = f()
+        if v: return v
+        time.sleep(0.2)
+    return None
+def done_turn(sid, users):
+    d = web(f"/web/remote/{sid}?v=-1")
+    return d and not d["busy"] and d["events"] and d["events"][-1]["t"] == "assistant" and \
+        sum(1 for e in d["events"] if e["t"] == "user") >= users
+web("/web/session")
+s1 = Tty()
+s1.until(lambda b: "/help for commands" in b)
+os.write(s1.fd, b"/remote\r")
+m = s1.until(lambda b: re.search(r"\?pair=([0-9a-f]+)", b))
+ok(m, "/remote prints a link", s1.buf[-300:])
+if not m: sys.exit(1)
+sid = (web("/web/remote/pair", {"code": m.group(1)}) or {}).get("id")
+ok(sid, "the link adopts the session")
+web(f"/web/remote/{sid}/say", {"text": "make out/a.txt"})
+ok(wait(lambda: (s1.pump(0.1), done_turn(sid, 1))[1]), "the turn runs", s1.buf[-300:])
+metas = wait(lambda: [f for f in glob.glob(W + "/cfg2/ncode/sessions/*.meta.json") if '"remote"' in open(f).read()])
+ok(metas, "the saved conversation keeps its /remote session")
+if metas: ok(os.stat(metas[0]).st_mode & 0o777 == 0o600, "… in a file only the user reads", oct(os.stat(metas[0]).st_mode))
+s1.kill()
+# killed: the session is still open on the relay, and still the browser's
+s2 = Tty("--continue")
+ok(s2.until(lambda b: "on again, the same session" in b, 25), "--continue takes the same session up again", s2.buf[-400:])
+ok(s2.until(lambda b: "taken up again: " in b), "and says where the conversation left off", s2.buf[-400:])
+d = web(f"/web/remote/{sid}")
+ok(d and not d.get("closed"), "the browser still has it, open", d)
+web(f"/web/remote/{sid}/say", {"text": "and once more"})
+ok(wait(lambda: (s2.pump(0.1), done_turn(sid, 2))[1]), "the browser's message is the taken-up session's next turn", s2.buf[-300:])
+ok(s2.quit(), "ncode ends on Ctrl-D")
+ok(wait(lambda: (web("/web/remote") or [{}])[0].get("closed")), "ending closed the session")
+# ended: the relay reopens it where it can (POST /remote/:id/reopen),
+# else a new session gets the conversation so far
+s3 = Tty("--continue")
+how = s3.until(lambda b: ("same" if "on again, the same session" in b else "new" if "a new one, with the conversation so far" in b else None), 25)
+ok(how, "--continue after an end: the session reopened or a new one", s3.buf[-400:])
+if how == "same":
+    d = web(f"/web/remote/{sid}")
+    ok(d and not d.get("closed"), "the same session, open again, still the browser's", d)
+elif how == "new":
+    m3 = s3.until(lambda b: re.search(r"a new one, with the conversation so far:.*?\?pair=([0-9a-f]+)", b, re.S))
+    ok(m3, "a new link", s3.buf[-400:])
+    if m3:
+        sid3 = (web("/web/remote/pair", {"code": m3.group(1)}) or {}).get("id")
+        ok(sid3 and sid3 != sid, "the new session is another", sid3)
+        d = wait(lambda: (lambda d: d if d and sum(1 for e in d["events"] if e["t"] == "user") >= 2 else None)(web(f"/web/remote/{sid3}?v=-1")))
+        users = [e["text"] for e in (d or {}).get("events", []) if e["t"] == "user"]
+        ok(users[:2] == ["make out/a.txt", "and once more"], "the conversation so far is replayed into it", users)
+        ok(any(e["t"] == "tool" and e.get("call", "").startswith("write_file(") for e in (d or {}).get("events", [])), "… its tool calls too")
+s3.quit()
 sys.exit(1 if fails else 0)
 PY
 rc=$?

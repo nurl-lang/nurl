@@ -2,6 +2,39 @@
 
 All notable changes to this package are documented here.
 
+## [0.3.0] — 2026-12-04
+
+### Added
+
+- **Conversations saved, and taken up again** (AGORA-1137). Each
+  conversation is saved as it goes (after every round of tool calls and
+  every reply) under the config directory's `ncode/sessions/`, readable by
+  the user only. `--continue` (`-c`) takes up the newest one held in this
+  directory, `--resume ID` any one (taken up elsewhere, ncode says where
+  it was held), `--sessions` lists this directory's. The model gets all of
+  it, a compressed conversation's summary included; the terminal shows
+  the last request and its answer. `--no-save` keeps one conversation in
+  memory only, `"save_sessions": false` saves none.
+- A conversation taken up again takes its `/remote` session with it: the
+  same session and link when the server still has it open (ncode was
+  killed), reopened when it was closed (nurllama's
+  `POST /remote/:id/reopen`), else a new session with the conversation so
+  far shown in it.
+
+### Changed
+
+- `/remote` no longer fills the screen when the server cannot be reached:
+  the outage is said once (at most once a minute for a link that keeps
+  dropping), its end once, and at the prompt each such line takes the
+  place of the one before. The poller notices an outage too, so an idle
+  session learns of it and of its end.
+
+### Fixed
+
+- Windows: a `/remote` session's keyboard reads the console as UTF-8 (the
+  runtime's console reader), so ä, ö and the like typed at the prompt
+  reach the model and the browser whole.
+
 ## [0.2.0] — 2026-12-04
 
 ### Added

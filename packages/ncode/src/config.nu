@@ -26,10 +26,11 @@ $ `stdlib/ext/json.nu`
     String remote_key_env  // the variable holding its token ("": the API key)
     i context_window  // the model's context in tokens (0: ask the server)
     i auto_compress  // compress at this % of the context (0: never by itself)
+    b save_sessions  // conversations saved, to be taken up again (saved.nu)
 }
 
 @ config_default → Config {
-    ^ @ Config { ( string_from `https://api.openai.com/v1` ) ( string_new ) ( string_new ) 0 -1.0 50 F F 120000 ( json_obj_new ) ( json_obj_new ) ( string_new ) ( string_new ) 0 80 }
+    ^ @ Config { ( string_from `https://api.openai.com/v1` ) ( string_new ) ( string_new ) 0 -1.0 50 F F 120000 ( json_obj_new ) ( json_obj_new ) ( string_new ) ( string_new ) 0 80 T }
 }
 
 // A key a project's own file may not set: where the API key is sent, where
@@ -75,6 +76,11 @@ $ `stdlib/ext/json.nu`
         T v → { = . c auto_compress ? ( json_is_bool v ) ? ( json_bool_val v ) 80 0 ( json_as_int v ) }
         F → {}
     }
+    // whether conversations are kept on disk is the user's
+    : b own_save | ! project ! ( __project_refuses j `save_sessions` )
+    ? own_save {
+        ?? ( json_obj_get j `save_sessions` ) { T v → { = . c save_sessions ( json_bool_val v ) } F → {} }
+    } {}
     ?? ( json_obj_get j `command_timeout_ms` ) { T v → { = . c cmd_timeout_ms ( json_as_int v ) } F → {} }
     ?? ( json_obj_get j `show_thinking` ) { T v → { = . c show_thinking ( json_bool_val v ) } F → {} }
     ? own_yes {

@@ -18,6 +18,9 @@
 // the model works wait there too, for the next prompt.
 //
 //   ( remote_start s url s key s client s cwd s model ) → !String String  the link, or why not
+//   ( remote_rejoin s url s key i id s secret s link s model ) → !String String  a saved session
+//                                       taken up again: its link, or why not
+//   ( remote_ident )                    → ?Json  {url, id, secret, link} of the session on now
 //   ( remote_stop )                     → String  the session closed ("" when the server was told)
 //   ( remote_on )                       → b
 //   ( remote_link )                     → String
@@ -60,17 +63,18 @@ $ `stdlib/ext/json.nu`
     b dirty
     b adopted
     String model
-    b warned  // the server could not be reached (said once)
+    b warned  // the server could not be reached (said once, until it answers again)
     i asks  // questions asked so far
     b keys  // the keyboard thread runs: every read of stdin goes through rin_next
     String tokens  // the token counts, a JSON object's text ("": none yet)
     b close_due  // stopped here, but the server was not told: /remote off tries again
+    i down_ms  // when an outage was last said (now_ms)
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0
     } )
 }
 
@@ -267,52 +271,7 @@ $ `stdlib/ext/json.nu`
                     ? | < id 0 == ( string_len code ) 0 { ^ @ !String String { F ( string_from `the server's answer is not a remote session` ) } } {}
                     : String link ( __rem_url root `/?pair=` )
                     ( string_push_str link ( string_data code ) )
-                    : ~ RemState st ( locked_take [RemState] g_rs )
-                    = . st gen + . st gen 1
-                    : i gen . st gen
-                    = . st on T
-                    = . st url ( string_clone root )
-                    = . st key ( string_from key )
-                    = . st id id
-                    = . st secret secret
-                    = . st link ( string_clone link )
-                    = . st out ( vec_new [String] )
-                    = . st live ( string_new )
-                    = . st think ( string_new )
-                    = . st busy F
-                    = . st ask_id 0
-                    = . st dirty T
-                    = . st adopted F
-                    = . st model ( string_from model )
-                    = . st warned F
-                    = . st close_due F
-                    : b keys . st keys
-                    ( locked_restore [RemState] g_rs st )
-                    // the threads: the keyboard's (once, for good), the pusher, the poller
-                    : ~ b started T
-                    ? keys {} {
-                        ?? ( thread_spawn \ → v { ( __key_reader ) } ) {
-                            T t → {
-                                ( thread_detach t )
-                                : ~ RemState sk ( locked_take [RemState] g_rs )
-                                = . sk keys T
-                                ( locked_restore [RemState] g_rs sk )
-                            }
-                            F _ → { = started F }
-                        }
-                    }
-                    ? started {
-                        ?? ( thread_spawn \ → v { ( __rem_pusher gen ) } ) { T t → { ( thread_detach t ) } F _ → { = started F } }
-                    } {}
-                    ? started {
-                        ?? ( thread_spawn \ → v { ( __rem_poller gen ) } ) { T t → { ( thread_detach t ) } F _ → { = started F } }
-                    } {}
-                    ? started {} {
-                        // (a thread that did start sees the session gone and ends)
-                        : String _s ( remote_stop )
-                        ^ @ !String String { F ( string_from `could not start the threads that talk to the server` ) }
-                    }
-                    ^ @ !String String { T link }
+                    ^ ( __rem_attach root key id secret link model )
                 }
                 F _ → { ^ @ !String String { F ( string_from `the server's answer is not JSON` ) } }
             }
@@ -325,6 +284,124 @@ $ `stdlib/ext/json.nu`
             ^ @ !String String { F m }
         }
     }
+}
+
+// Session `id` on server `root` becomes this ncode's: its state set, and
+// the threads that talk to the server started (the keyboard's once, for
+// good). The link, or why not.
+@ __rem_attach String root s key i id String secret String link s model → !String String {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    = . st gen + . st gen 1
+    : i gen . st gen
+    = . st on T
+    = . st url ( string_clone root )
+    = . st key ( string_from key )
+    = . st id id
+    = . st secret secret
+    = . st link ( string_clone link )
+    = . st out ( vec_new [String] )
+    = . st live ( string_new )
+    = . st think ( string_new )
+    = . st busy F
+    = . st ask_id 0
+    = . st dirty T
+    = . st adopted F
+    = . st model ( string_from model )
+    = . st warned F
+    = . st close_due F
+    : b keys . st keys
+    ( locked_restore [RemState] g_rs st )
+    // the threads: the keyboard's (once, for good), the pusher, the poller
+    : ~ b started T
+    ? keys {} {
+        ?? ( thread_spawn \ → v { ( __key_reader ) } ) {
+            T t → {
+                ( thread_detach t )
+                : ~ RemState sk ( locked_take [RemState] g_rs )
+                = . sk keys T
+                ( locked_restore [RemState] g_rs sk )
+            }
+            F _ → { = started F }
+        }
+    }
+    ? started {
+        ?? ( thread_spawn \ → v { ( __rem_pusher gen ) } ) { T t → { ( thread_detach t ) } F _ → { = started F } }
+    } {}
+    ? started {
+        ?? ( thread_spawn \ → v { ( __rem_poller gen ) } ) { T t → { ( thread_detach t ) } F _ → { = started F } }
+    } {}
+    ? started {} {
+        // (a thread that did start sees the session gone and ends)
+        : String _s ( remote_stop )
+        ^ @ !String String { F ( string_from `could not start the threads that talk to the server` ) }
+    }
+    ^ @ !String String { T link }
+}
+
+// Take session `id` up again, as a saved conversation that had it on is
+// taken up (--continue, --resume): T its link when the server still has
+// it. It may still be open (the ncode before ended without closing it),
+// or closed and reopened by its secret (a server that keeps its sessions:
+// nurllama's POST /remote/:id/reopen). F why not: the caller opens a new
+// one.
+@ remote_rejoin s url s key i id s secret s link s model → !String String {
+    : String refused ( __rem_url_refused url )
+    ? > ( string_len refused ) 0 { ^ @ !String String { F refused } } {}
+    : String root ( string_from url )
+    ?? ( __rem_http `POST` ( __rem_url root ( string_data ( __rem_sid id `/push` ) ) ) key secret `{}` 15000 ) {
+        T r → {
+            ? == . r status 200 { ^ ( __rem_attach root key id ( string_from secret ) ( string_from link ) model ) } {}
+        }
+        F e → {
+            : String m ( string_from `cannot reach ` )
+            ( string_push_str m url )
+            ( string_push_str m `: ` )
+            ( string_push_str m ( string_data e ) )
+            ^ @ !String String { F m }
+        }
+    }
+    ?? ( __rem_http `POST` ( __rem_url root ( string_data ( __rem_sid id `/reopen` ) ) ) key secret `{}` 15000 ) {
+        T r → {
+            ? == . r status 200 {
+                : ~ String l2 ( string_from link )
+                ?? ( json_parse ( string_data . r body ) ) {
+                    T j → {
+                        ?? ( json_obj_get j `code` ) {
+                            T c → {
+                                = l2 ( __rem_url root `/?pair=` )
+                                ( string_push_str l2 ( json_str_data c ) )
+                            }
+                            F → {}
+                        }
+                    }
+                    F _ → {}
+                }
+                ^ ( __rem_attach root key id ( string_from secret ) l2 model )
+            } {}
+            : String m ( string_from `the server no longer has it (HTTP ` )
+            ( string_push_int m . r status )
+            ( string_push_str m `)` )
+            ^ @ !String String { F m }
+        }
+        F e → { ^ @ !String String { F ( string_from ( string_data e ) ) } }
+    }
+}
+
+// The session on now, as a saved conversation keeps it: {url, id,
+// secret, link}; F when /remote is off.
+@ remote_ident → ?Json {
+    : RemState st ( locked_take [RemState] g_rs )
+    ? . st on {} {
+        ( locked_restore [RemState] g_rs st )
+        ^ @ ?Json { F }
+    }
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `url` ( json_str_lit ( string_data . st url ) ) )
+    : b _2 ( json_obj_set o `id` ( json_int . st id ) )
+    : b _3 ( json_obj_set o `secret` ( json_str_lit ( string_data . st secret ) ) )
+    : b _4 ( json_obj_set o `link` ( json_str_lit ( string_data . st link ) ) )
+    ( locked_restore [RemState] g_rs st )
+    ^ @ ?Json { T o }
 }
 
 // The session closed: what is left is sent, then the server told. ""
@@ -521,7 +598,8 @@ $ `stdlib/ext/json.nu`
     ^ ok
 }
 
-// The server lost the session (it restarted): stop, say so.
+// The server no longer has the session (closed, or let go for newer
+// ones): stop, say so.
 @ __rem_lost i gen → v {
     : ~ RemState st ( locked_take [RemState] g_rs )
     : b mine & . st on == . st gen gen
@@ -530,20 +608,50 @@ $ `stdlib/ext/json.nu`
         = . st gen + . st gen 1
     } {}
     ( locked_restore [RemState] g_rs st )
-    ? mine { ( __rem_notice `remote: the server no longer has this session (it restarted?) — /remote opens a new one` ) } {}
+    ? mine { ( __rem_notice `remote: the server no longer has this session (it was closed, or let go for newer ones) — /remote opens a new one` ) } {}
 }
 
+// A status for the main thread ("C"): the connection's. At a prompt each
+// one takes the place of the one before, on the same line.
+@ __rem_status s text → v {
+    : String m ( string_from `C` )
+    ( string_push_str m text )
+    : b _s ( chan_send [String] g_rin m )
+}
+
+: i REM_DOWN_QUIET_MS 60000  // an outage is said at most once in this long
+
+// What the pusher or the poller found when it reached for the server,
+// said only as it changes: the server gone ("trying again"), then back.
+// A link that drops and comes back every few seconds says so once a
+// minute at most: an outage that begins within REM_DOWN_QUIET_MS of the
+// last one said goes unsaid, and so does its end.
 @ __rem_reached i gen b ok s why → v {
     : ~ RemState st ( locked_take [RemState] g_rs )
-    : b say & == . st gen gen & ! ok ! . st warned
-    ? == . st gen gen { = . st warned ! ok } {}
+    : ~ i say 0  // 1: gone, 2: back
+    ? == . st gen gen {
+        ? ok {
+            ? . st warned {
+                = . st warned F
+                = say 2
+            } {}
+        } {
+            : i now ( now_ms )
+            ? & ! . st warned >= - now . st down_ms REM_DOWN_QUIET_MS {
+                = . st warned T
+                = . st down_ms now
+                = say 1
+            } {}
+        }
+    } {}
     ( locked_restore [RemState] g_rs st )
-    ? say {
+    ? == say 1 {
         : String m ( string_from `remote: cannot reach the server (` )
         ( string_push_str m why )
         ( string_push_str m `); trying again` )
-        ( __rem_notice ( string_data m ) )
+        ( __rem_status ( string_data m ) )
     } {}
+    ? == say 2 { ( __rem_status `remote: the server answers again` ) } {}
 }
 
 @ __rem_set_adopted i gen b adopted → v {
@@ -635,6 +743,7 @@ $ `stdlib/ext/json.nu`
                 ? | == . r status 404 == . r status 403 { ( __rem_lost gen ) ^ } {}
                 ? ( __rem_alive gen ) {} { ^ }
                 ? == . r status 200 {
+                    ( __rem_reached gen T `` )
                     ?? ( json_parse ( string_data . r body ) ) {
                         T j → {
                             ?? ( json_obj_get j `adopted` ) { T v → { ( __rem_set_adopted gen ( json_bool_val v ) ) } F → {} }
@@ -662,7 +771,10 @@ $ `stdlib/ext/json.nu`
                     }
                 } { ( sleep_ms 2000 ) }
             }
-            F _ → { ( sleep_ms 3000 ) }
+            F e → {
+                ( __rem_reached gen F ( string_data e ) )
+                ( sleep_ms 3000 )
+            }
         }
     }
 }
@@ -709,7 +821,14 @@ $ `stdlib/ext/json.nu`
     : b tty ( term_is_tty 0 )
     ~ T {
         : ( Vec u ) b ( vec_new [u] )
-        : i n ( posix_read_append 0 b 1 )
+        // A Windows console's text comes as UTF-8 only through the
+        // runtime's own stdin reader (ReadConsoleW), not read(2).
+        : ~ i n 0
+        ? == ( posix_const `PATH_LIST_SEPARATOR` ) 59 {
+            : ( Vec u ) got ( read_n_bytes 1 )
+            = n ( vec_len [u] got )
+            ? > n 0 { ( vec_push [u] b ( vec_at [u] got 0 ) ) } {}
+        } { = n ( posix_read_append 0 b 1 ) }
         : String m ( string_from `K` )
         ( string_push_int m ? > n 0 # i ( vec_at [u] b 0 ) -1 )
         : b _s ( chan_send [String] g_rin m )
@@ -892,7 +1011,7 @@ $ `stdlib/ext/json.nu`
             } {}
             continue
         } {}
-        ? == k 78 {
+        ? | == k 78 == k 67 {
             ( nurl_print ( string_data ( string_substr m 1 - ( string_len m ) 1 ) ) )
             ( nurl_print `\n` )
             continue
