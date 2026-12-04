@@ -7,8 +7,11 @@ All notable changes to the `nurllama` package.
 ### Added
 
 - `/api/generate` and `/api/chat` end with ollama's timing fields,
-  `prompt_eval_duration`, `eval_duration` and `total_duration`, in
-  nanoseconds. Clients that read the speed from them work unchanged.
+  `prompt_eval_duration`, `eval_duration`, `load_duration` and
+  `total_duration`, in nanoseconds. Clients that read the speed from them
+  work unchanged. `total_duration` runs from the request's start, so a
+  cold request's model load is in it. A diffusion model's generation
+  counts as `eval_duration`, not as prompt time.
 
 ## [0.31.0] — 2026-12-04
 

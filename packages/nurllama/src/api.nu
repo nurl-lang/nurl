@@ -404,9 +404,10 @@ $ `deps/hub/src/hub.nu`
 }
 
 // `thinking`: the whole reasoning, on a non-streamed chat reply that had one.
-// (`prompt_ms` / `gen_ms`: ollama's prompt_eval_duration / eval_duration,
-// in nanoseconds, as its clients read the speed from them)
-@ __api_frame_done s model s field i nprompt i neval b with_text s finish s full b has_think s thinking i prompt_ms i gen_ms → String {
+// (ollama's timings, in nanoseconds, as its clients read the speed from
+// them: `pns` the prompt's evaluation, `gns` the generation, `lns` the
+// model load the request waited for, `tns` the whole request)
+@ __api_frame_done s model s field i nprompt i neval b with_text s finish s full b has_think s thinking i pns i gns i lns i tns → String {
     : Json j ( json_obj_new )
     : b _1 ( json_obj_set j `model` ( json_str_lit model ) )
     ? ( nurl_str_eq field `response` ) {
@@ -422,9 +423,11 @@ $ `deps/hub/src/hub.nu`
     : b _7 ( json_obj_set j `done_reason` ( json_str_lit finish ) )
     : b _8 ( json_obj_set j `prompt_eval_count` ( json_int nprompt ) )
     : b _9 ( json_obj_set j `eval_count` ( json_int neval ) )
-    : b _10 ( json_obj_set j `prompt_eval_duration` ( json_int * prompt_ms 1000000 ) )
-    : b _11 ( json_obj_set j `eval_duration` ( json_int * gen_ms 1000000 ) )
-    : b _12 ( json_obj_set j `total_duration` ( json_int * + prompt_ms gen_ms 1000000 ) )
+    // (never 0: a client divides by them)
+    : b _10 ( json_obj_set j `prompt_eval_duration` ( json_int ? > pns 0 pns 1 ) )
+    : b _11 ( json_obj_set j `eval_duration` ( json_int ? > gns 0 gns 1 ) )
+    : b _12 ( json_obj_set j `load_duration` ( json_int lns ) )
+    : b _13 ( json_obj_set j `total_duration` ( json_int ? > tns 0 tns 1 ) )
     : String out ( json_stringify j )
     ( string_push_char out 10 )
     ^ out
@@ -530,6 +533,11 @@ $ `deps/hub/src/hub.nu`
     i umsg  // the web UI's stored user turn (API_WEB)
     i ctx_prompt  // set by __api_generate: the whole prompt's tokens
     i ctx_out  // … and the tokens generated
+    // ollama's timings (ns): the request's start, the model load it waited
+    // for, the prompt's evaluation (set by __api_generate)
+    i t_req
+    i load_ns
+    i prompt_ns
 }
 
 // An error in the asking protocol's shape — ollama's {"error": msg}, or
@@ -1139,7 +1147,7 @@ $ `deps/hub/src/hub.nu`
 
 // Close a stream: ollama's done frame, the web UI's; OpenAI's usage chunk
 // when asked for, and `data: [DONE]`.
-@ __api_close_stream TcpConn c GenReq rq s finish i nprompt i neval i gen_ms i nctx i amsg → v {
+@ __api_close_stream TcpConn c GenReq rq s finish i nprompt i neval i gen_ms i gen_ns i nctx i amsg → v {
     ? == . rq proto API_WEB {
         : Json j ( json_obj_new )
         : b _1 ( json_obj_set j `t` ( json_str_lit `done` ) )
@@ -1167,7 +1175,7 @@ $ `deps/hub/src/hub.nu`
         : b _5 ( __api_write_str c ( string_from `data: [DONE]\n\n` ) )
     } {
         : s field ? == . rq proto API_OLLAMA_GEN `response` `message`
-        : b _6 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval F finish `` F `` . rq prompt_ms gen_ms ) )
+        : b _6 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval F finish `` F `` . rq prompt_ns gen_ns . rq load_ns - ( monotonic_ns ) . rq t_req ) )
     }
     : !v NetErr _e ( response_end_chunked c )
 }
@@ -1175,7 +1183,7 @@ $ `deps/hub/src/hub.nu`
 // Answer a non-streaming request with the whole text at once: each
 // choice's answer, its reasoning apart when it had one, its calls, and its
 // logprobs when asked for.
-@ __api_reply_once TcpConn c GenReq rq Tok t ( Vec Choice ) outs i nprompt i neval i gen_ms → v {
+@ __api_reply_once TcpConn c GenReq rq Tok t ( Vec Choice ) outs i nprompt i neval i gen_ns → v {
     ? ( __api_is_oai . rq proto ) {
         : b chat == . rq proto API_OAI_CHAT
         : Json j ( __oai_head rq ? chat `chat.completion` `text_completion` )
@@ -1230,7 +1238,7 @@ $ `deps/hub/src/hub.nu`
     : String thinking ( __api_utf8 . ts reasoning )
     ? ( __api_begin_ndjson c ) {} { ^ }
     : s field ? == . rq proto API_OLLAMA_GEN `response` `message`
-    : b _w2 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval T ( string_data . one finish ) ( string_data full ) . ts has ( string_data thinking ) . rq prompt_ms gen_ms ) )
+    : b _w2 ( __api_write_str c ( __api_frame_done ( string_data . rq model ) field nprompt neval T ( string_data . one finish ) ( string_data full ) . ts has ( string_data thinking ) . rq prompt_ns gen_ns . rq load_ns - ( monotonic_ns ) . rq t_req ) )
     : !v NetErr _e2 ( response_end_chunked c )
 }
 
@@ -1355,6 +1363,7 @@ $ `deps/hub/src/hub.nu`
     : ~ ( Vec Choice ) outs ( vec_new [Choice] )
     : ~ i total 0
     : ~ i gen_total 0
+    : ~ i gen_ns 0
     : ~ i prompt_new nprompt
     : ~ b broken F
     : ~ b opened F
@@ -1382,9 +1391,13 @@ $ `deps/hub/src/hub.nu`
         // say how long that took
         : i t0 ( monotonic_ns )
         : ~ i reused 0
+        // (a diffusion model generates while it reads the prompt: that
+        // time is the generation's, not the prompt's)
+        : ~ i dz_ns 0
         ? diffusion {
             ( __api_prefix_clear )
             = gen ( dz_generate m ids limit 32 0.7 0.5 16 . rq temp rng )
+            = dz_ns - ( monotonic_ns ) t0
         } {
             // a chat prompt's history: everything before its last generation
             // prompt, when that is a token prefix of the whole
@@ -1405,6 +1418,7 @@ $ `deps/hub/src/hub.nu`
         }
         ? == ci 0 {
             = . rq prompt_ms ( elapsed_ms_since t0 )
+            = . rq prompt_ns - - ( monotonic_ns ) t0 dz_ns
             = . rq nprompt - nprompt reused
             = prompt_new - nprompt reused
         } {}
@@ -1463,6 +1477,7 @@ $ `deps/hub/src/hub.nu`
         }
         : i gen_ms ( elapsed_ms_since t1 )
         = gen_total + gen_total gen_ms
+        = gen_ns + + gen_ns - ( monotonic_ns ) t1 dz_ns
         ( __api_log_gen rq . rq nprompt produced gen_ms broken )
         ? > . dc accepted 0 {
             : String am ( string_from `  (MTP: ` )
@@ -1512,9 +1527,9 @@ $ `deps/hub/src/hub.nu`
     : ~ i amsg -1
     ? == . rq proto API_WEB { = amsg ( __web_store_reply rq ( string_data . ( vec_at [Choice] outs 0 ) full ) ) } {}
     ? . rq stream {
-        ( __api_close_stream c rq ( string_data . ( vec_at [Choice] outs 0 ) finish ) prompt_new total gen_total ( llm_n_ctx m ) amsg )
+        ( __api_close_stream c rq ( string_data . ( vec_at [Choice] outs 0 ) finish ) prompt_new total gen_total gen_ns ( llm_n_ctx m ) amsg )
     } {
-        ( __api_reply_once c rq t outs prompt_new total gen_total )
+        ( __api_reply_once c rq t outs prompt_new total gen_ns )
     }
     ^ T
 }
@@ -2061,6 +2076,7 @@ $ `deps/hub/src/hub.nu`
 
 // An API generation request, under g_api_gen.
 @ __api_hook_gen TcpConn c i proto Json j String skey String ua String owner → b {
+    : i t_req0 ( monotonic_ns )
     // the request's own model, or the server's default
     : ~ String model ( __api_str j `model` `` )
     ? > ( string_len model ) 0 {} {
@@ -2073,7 +2089,7 @@ $ `deps/hub/src/hub.nu`
     : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
     ( string_push_str idp ( string_data ( uuid_v4 ) ) )
     : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 }
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 }
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     : ~ ChatOpts opts ( chat_opts_none )
     ? oai {
@@ -2082,10 +2098,12 @@ $ `deps/hub/src/hub.nu`
     } {}
     // (the model loads after the request is known to be one it can
     // answer — a refused request must not swap the resident model)
+    : i tl ( monotonic_ns )
     : String lerr ( __api_ensure ( string_data model ) )
     ? > ( string_len lerr ) 0 {
         ^ ( __api_error_chunked c proto 404 ( string_data lerr ) `model_not_found` )
     } {}
+    = . rq load_ns - ( monotonic_ns ) tl
     // what the loaded model's decoder cannot honour is refused, not ignored
     : Llm lm ( __api_llm )
     : b adjusts | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0
@@ -2803,7 +2821,7 @@ $ `deps/hub/src/hub.nu`
     ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
     : b open ( string_ends_with ( string_trim_end prompt ) `<think>` )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
-    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open conv 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 }
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open conv 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 }
     ^ ( __api_generate c rq )
 }
 
