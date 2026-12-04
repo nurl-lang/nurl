@@ -565,7 +565,8 @@ before the server listens, so ncode and the browser carry on with no new
 link. Two things are not kept: what is streaming (the reply being written,
 its reasoning, busy — ncode pushes it again), and a change whose write
 failed (it is logged, and the request still succeeds; the session's next
-change writes its events whole again). An agent that resumes takes up its session again, even one a clean
+push that changes kept state writes its events whole again; an id is
+not given out again once its opening was written). An agent that resumes takes up its session again, even one a clean
 exit closed, with `POST /remote/:id/reopen` (its secret). The session's
 secret and the browser it belongs to are stored with
 it in `$NURLLAMA_HOME/history`, beside the token config, and never
