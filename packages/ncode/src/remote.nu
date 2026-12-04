@@ -111,20 +111,24 @@ $ `stdlib/ext/json.nu`
 
 // Before a question: everything already waiting set aside — keys for the
 // chat, the browser's for after the question — so only what comes after
-// it answers it.
-@ __rin_set_aside → v {
+// it answers it. T when the input had ended (the question is refused, as
+// an end of input at it would be; the chat still sees the end).
+@ __rin_set_aside → b {
+    : ~ b eof F
     ~ T {
         : ?String got ( chan_try_recv [String] g_rin )
         ?? got {
             T m → {
+                ? != 0 ( nurl_str_eq ( string_data m ) `K-1` ) { = eof T } {}
                 : ( Locked ( Vec String ) ) to ? == ( string_get m 0 ) 75 g_keys g_later
                 : ~ ( Vec String ) q ( locked_take [( Vec String )] to )
                 ( vec_push [String] q ( string_clone m ) )
                 ( locked_restore [( Vec String )] to q )
             }
-            F → { ^ }
+            F → { ^ eof }
         }
     }
+    ^ eof
 }
 
 @ remote_on → b {
@@ -847,7 +851,13 @@ $ `stdlib/ext/json.nu`
 // counts.
 @ remote_approve s what → b {
     // (before the question is out: no answer to it can be set aside)
-    ( __rin_set_aside )
+    ? ( __rin_set_aside ) {
+        ( nurl_print `\n` )
+        ( nurl_print what )
+        ( nurl_print `\n  (input ended: not allowed)\n` )
+        ( remote_note `not allowed` )
+        ^ F
+    } {}
     : ~ RemState st ( locked_take [RemState] g_rs )
     = . st asks + . st asks 1
     : i id . st asks
