@@ -42,9 +42,9 @@ now holds ~179k positions).
   the server listens: after an update, `stop` and `start`, or a crash,
   ncode's push and poll and the browser's view carry on with the same id,
   secret and cookie. What streams (the live reply, busy) is not written,
-  and a change whose write fails is logged, not refused (best effort: the
-  next push that changes kept state writes the session's events whole
-  again); a browser's `?v=` from before the restart gets the events again;
+  and a change whose write fails is logged, not refused (best effort:
+  after a failed write of its events, the session's next push that
+  changes kept state writes them whole again); a browser's `?v=` from before the restart gets the events again;
   an id whose opening was written is never given out again. The secret and the owner are kept in
   `$NURLLAMA_HOME/history`, never logged.
 - `POST /remote/:id/reopen` (the session's secret): an agent that resumes
