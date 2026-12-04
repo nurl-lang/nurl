@@ -65,8 +65,11 @@ raw : TermState { i fd ( Vec u ) saved }
     ^ out
 }
 
+// isatty(3) answers nonzero for a terminal: 1 on POSIX, but UCRT's
+// _isatty (which an MSVC link can bind isatty to) answers 64 on a
+// console, so the test is != 0, never == 1.
 @ term_is_tty i fd → b {
-    ^ == # i ( isatty # i32 fd ) 1
+    ^ != # i ( isatty # i32 fd ) 0
 }
 
 // Save the current termios for `fd`, switch it to raw (cfmakeraw:
