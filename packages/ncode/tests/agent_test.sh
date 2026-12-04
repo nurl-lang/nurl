@@ -215,6 +215,12 @@ check_ctx() {
     grep -qF "All done: out/a.txt now ends with three." "$WORK/$name.out" || fail "$name: the task did not finish"
 }
 check_ctx ctx "it no longer fits the model's context"
+# … and whose summary request does not fit either: it is sent again with
+# less of the oldest turns until it does
+start_mock "--ctx 1500 --sumctx 1500"
+run_ncode sumctx --yes
+check_ctx sumctx "it no longer fits the model's context"
+grep -q "The earliest turns of this conversation are left out here" "$WORK/requests.log" || fail "sumctx: the summary request was not made smaller"
 # a model whose context (the server's context_length) is nearly full
 start_mock "--window 130"
 run_ncode window --yes
@@ -227,7 +233,7 @@ if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2
         (cd "$WORK/cmp" && NO_COLOR=1 NCODE_API_KEY_ENV= timeout 40 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:$PORT/v1 -m mock --no-mcp --yes" /dev/null >"$WORK/cmp.out" 2>&1)
     got="$(tr -d '\r' <"$WORK/cmp.out" | grep -E '^(context |used: )' | tr '\n' '|')"
     case "$got" in
-        "context 110 of 100000 (0 %; compressed at 80 %)|used: prompt 400, completion 40|context ~"*" of 100000 (0 %; compressed at 80 %)|used: prompt 400, completion 40; compressed 1 time(s)|") ;;
+        "context 110 of 100000 (0 %; compressed at 80 %)|used: prompt 400, completion 40|context ~"*" of 100000 (0 %; compressed at 80 %)|used: prompt 450, completion 45; compressed 1 time(s)|") ;;
         *) fail "/tokens answered '$got'" ;;
     esac
     grep -qF "compressing the conversation (/compress)" "$WORK/cmp.out" || fail "/compress did not compress: $(tr -d '\r' <"$WORK/cmp.out" | tail -5)"
@@ -236,11 +242,21 @@ else
     echo "  SKIP /compress: no script(1)"
 fi
 
-echo "[9/9] a server that is not there"
+echo "[9/9] a server that is not there; /remote over plain http to another machine"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
 run_ncode gone
 [ "$(cat "$WORK/gone.rc")" = 1 ] || fail "gone: exit $(cat "$WORK/gone.rc"), want 1"
 grep -q "error: transport error: cannot connect" "$WORK/gone.out" || fail "gone: no connect error in: $(cat "$WORK/gone.out")"
+# /remote over plain http to another machine: refused before anything is sent
+if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
+    mkdir -p "$WORK/plain"
+    (sleep 1; printf '/exit\r') |
+        (cd "$WORK/plain" && NO_COLOR=1 NCODE_API_KEY_ENV= timeout 20 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:9/v1 -m mock --no-mcp --remote --remote-url http://192.0.2.1:9" /dev/null >"$WORK/plain.out" 2>&1)
+    grep -q "plain http to another machine" "$WORK/plain.out" || fail "plain http remote not refused: $(tr -d '\r' <"$WORK/plain.out" | tail -5)"
+    grep -q "cannot reach" "$WORK/plain.out" && fail "plain http remote: a request was tried"
+else
+    echo "  SKIP plain http /remote: no script(1)"
+fi
 
 if [ "$FAILS" = 0 ]; then echo "PASS"; exit 0; fi
 echo "$FAILS failure(s)"; exit 1

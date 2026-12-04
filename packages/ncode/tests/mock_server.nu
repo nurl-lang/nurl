@@ -4,14 +4,16 @@
 // a fixed script of tool calls; each request's messages are appended to
 // the --log file, one JSON line per request, for the test to inspect.
 //
-//   mock_server --port N --log FILE [--plain] [--mcp] [--flaky] [--ctx BYTES] [--window N]
+//   mock_server --port N --log FILE [--plain] [--mcp] [--flaky] [--ctx BYTES] [--sumctx BYTES] [--window N]
 //
 // GET /v1/models lists two models (for the setup wizard), and with
 // --window a third, `mock`, whose context_length is N.
 //
 // The context (ncode's compressing): a request that asks for a summary
 // ("Write a summary of this conversation…") is answered, whole, with
-// "SUMMARY TOOLS=k" — k the tool results seen so far, which the script
+// "SUMMARY TOOLS=k" (usage: 50 prompt, 5 completion tokens) — unless
+// --sumctx BYTES is given and its messages are longer: it is refused as
+// too long, like any other — k the tool results seen so far, which the script
 // goes on counting from once the summary is the system prompt's. With
 // --ctx, any other request whose messages are longer than BYTES (as
 // JSON) is refused with 400 "prompt is longer than the model's context".
@@ -183,7 +185,7 @@ $ `../../http/src/http.nu`
     ^ ( json_stringify r )
 }
 
-@ h_chat HttpRequest req Params p s log b plain_reply b mcp b flaky i ctx → HttpResponse {
+@ h_chat HttpRequest req Params p s log b plain_reply b mcp b flaky i ctx i sumctx → HttpResponse {
     // --flaky: the first request gets a 503 (and the log a line saying so)
     ? & flaky ! ( file_exists log ) {
         ( append_file log `503\n` )
@@ -225,6 +227,9 @@ $ `../../http/src/http.nu`
         }
         F → {}
     }
+    ? & & summary > sumctx 0 > size sumctx {
+        ^ ( response_text 400 `{"error":{"message":"prompt is longer than the model's context","code":"context_length_exceeded"}}` )
+    } {}
     ? summary {
         : String txt ( string_from `SUMMARY TOOLS=` )
         ( string_push_int txt tools )
@@ -239,6 +244,10 @@ $ `../../http/src/http.nu`
         ( json_arr_push chs ch )
         : Json rr ( json_obj_new )
         ( json_obj_set rr `choices` chs )
+        : Json su ( json_obj_new )
+        ( json_obj_set su `prompt_tokens` ( json_int 50 ) )
+        ( json_obj_set su `completion_tokens` ( json_int 5 ) )
+        ( json_obj_set rr `usage` su )
         : HttpResponse sr ( response_new 200 )
         ( response_set_header sr `Content-Type` `application/json` )
         ( response_set_body_str sr ( string_data ( json_stringify rr ) ) )
@@ -267,6 +276,7 @@ $ `../../http/src/http.nu`
     ( args_flag ap `mcp` 0 `call the echo tool of tests/mcp_echo.nu instead` )
     ( args_flag ap `flaky` 0 `answer the first request with 503` )
     ( args_opt ap `ctx` 0 `BYTES` `refuse requests whose messages are longer (the context is full)` )
+    ( args_opt ap `sumctx` 0 `BYTES` `refuse summary requests whose messages are longer` )
     ( args_opt ap `window` 0 `N` `list a model "mock" with context_length N` )
     ? ( args_parse_argv ap ) {} { ^ 2 }
     : ~ i port 0
@@ -277,6 +287,8 @@ $ `../../http/src/http.nu`
     : b flaky ( args_present ap `flaky` )
     : ~ i ctx 0
     ?? ( args_value ap `ctx` ) { T v → { ?? ( string_to_int v ) { T x → { = ctx x } F _ → {} } } F → {} }
+    : ~ i sumctx 0
+    ?? ( args_value ap `sumctx` ) { T v → { ?? ( string_to_int v ) { T x → { = sumctx x } F _ → {} } } F → {} }
     : ~ String models ( string_from `{"object":"list","data":[{"id":"mock-small","object":"model"},{"id":"mock-large","object":"model"}` )
     ?? ( args_value ap `window` ) {
         T v → {
@@ -295,6 +307,6 @@ $ `../../http/src/http.nu`
         ( response_set_body_str r ( string_data models ) )
         ^ r
     } )
-    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp flaky ctx ) } )
+    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp flaky ctx sumctx ) } )
     ^ ( http_app_listen a `127.0.0.1` port )
 }

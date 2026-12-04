@@ -168,7 +168,12 @@ context is compressed before the next request: the model summarizes it
 and the summary, under the system prompt, replaces it. In the middle of
 a task the model is told to carry on from there. `/compress` does it when
 you want, and when the server refuses a request as longer than its
-context, ncode compresses and asks again.
+context, ncode compresses and asks again. How full the context is counts
+what was added since the last reply too (tool results, your next
+message), estimated at four bytes a token. A summary request that does
+not fit either is sent again smaller: the long messages cut, then less
+and less of the oldest turns; the conversation stays as it is until a
+summary comes. The summary requests' tokens count in `/tokens`.
 
 The model's context comes from `context_window` in a config file, or from
 what the server's `/models` says of the model (`context_length` — which
@@ -204,7 +209,11 @@ The server is `remote_url` (config file, `NCODE_REMOTE_URL`,
 nurllama `base_url` needs nothing more. Its bearer token comes from the
 variable `remote_key_env` names, by default the API key. A project's
 `.ncode.json` can set neither. The link is the only key to the session:
-whoever opens it takes it.
+whoever opens it takes it. `remote_url` must be https, or plain http to
+this machine (`localhost`, `127.x`, `[::1]`): the token, the session's
+secret and the conversation do not cross a network unencrypted, and a
+redirect is not followed. When the server cannot be told the session is
+closed, `/remote off` says so and tries again the next time.
 
 ## Flags
 

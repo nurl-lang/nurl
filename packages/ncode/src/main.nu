@@ -237,6 +237,7 @@ $ `stdlib/core/option.nu`
     i compressed  // times the conversation was compressed
     b overflow  // the last request failed: the conversation is longer than the context
     b ctx_est  // ctx_tokens is an estimate (no usage came, or compressed since)
+    i ctx_msgs  // the messages ctx_tokens counts (those after it are estimated)
 }
 
 @ __os_name → s {
@@ -438,7 +439,7 @@ $ `stdlib/core/option.nu`
     // how full the context is: the server's count, else an estimate
     = . ss ctx_tokens ? > + pt ct 0 + pt ct + ( __ctx_estimate . ss msgs ) / + ( string_len ( json_stringify r ) ) 3 4
     = . ss ctx_est == + pt ct 0
-    ? & == . ss n_ctx 0 < . ss win_tries 3 { : i _w ( __ctx_window ss ) } {}
+    ? & == . ss n_ctx 0 < . ss win_tries 3 { : i _w ( __ctx_window ss T ) } {}
     ( __push_tokens ss )
     ^ @ ?Json { T r }
 }
@@ -457,8 +458,31 @@ $ `stdlib/core/option.nu`
 }
 
 @ __push_tokens Session ss → v {
-    ( remote_tokens . ss ctx_tokens . ss ctx_est . ss prompt_tokens . ss completion_tokens ( __ctx_known ss ) . ss compressed )
+    ( remote_tokens ( __ctx_now ss 0 ) ( __ctx_now_est ss ) . ss prompt_tokens . ss completion_tokens ( __ctx_known ss ) . ss compressed )
 }
+
+// How full the context is now: the last count, the messages added since
+// it (tool results, a user's turn) estimated, and `extra` bytes about to
+// be added.
+@ __ctx_now Session ss i extra → i {
+    : ~ i n 0
+    : ~ i k ? > . ss ctx_msgs ( vec_len [Json] . ss msgs ) ( vec_len [Json] . ss msgs ) . ss ctx_msgs
+    ? == . ss ctx_tokens 0 { = k 0 } {}
+    ~ < k ( vec_len [Json] . ss msgs ) {
+        = n + n ( string_len ( json_stringify ( vec_at [Json] . ss msgs k ) ) )
+        = k + k 1
+    }
+    ^ + . ss ctx_tokens / + + n extra 3 4
+}
+
+// … and whether that is (in part) an estimate.
+@ __ctx_now_est Session ss → b {
+    ^ | | . ss ctx_est == . ss ctx_tokens 0 < . ss ctx_msgs ( vec_len [Json] . ss msgs )
+}
+
+// The count is the conversation as it is now (after a reply is kept, or
+// it was compressed).
+@ __ctx_counted inout Session ss → v { = . ss ctx_msgs ( vec_len [Json] . ss msgs ) }
 
 // The context window, as far as it is known (0: not).
 @ __ctx_known Session ss → i {
@@ -476,11 +500,16 @@ $ `stdlib/core/option.nu`
 // The model's context window: the config's context_window, else what the
 // server's /models says of the model (context_length, max_model_len or
 // context_window — nurllama tells it once the model is loaded, so it is
-// asked again after a reply, three times at most); 0 when nobody says.
-@ __ctx_window inout Session ss → i {
+// asked again after a reply, three times at most: `after_reply` counts
+// those; a look before, by /tokens or /remote, takes none of them); 0
+// when nobody says.
+@ __ctx_window inout Session ss b after_reply → i {
     ? > . . ss cfg context_window 0 { ^ . . ss cfg context_window } {}
-    ? | > . ss n_ctx 0 >= . ss win_tries 3 { ^ . ss n_ctx } {}
-    = . ss win_tries + . ss win_tries 1
+    ? > . ss n_ctx 0 { ^ . ss n_ctx } {}
+    ? after_reply {
+        ? >= . ss win_tries 3 { ^ 0 } {}
+        = . ss win_tries + . ss win_tries 1
+    } {}
     : ~ String u ( string_clone . . ss cfg base_url )
     ? ( string_ends_with u `/` ) { = u ( string_substr u 0 - ( string_len u ) 1 ) } {}
     ( string_push_str u `/models` )
@@ -531,11 +560,12 @@ $ `stdlib/core/option.nu`
     ^ | ( string_contains m `context` ) ( string_contains m `too long` )
 }
 
-// Time to compress: auto_compress % of a known context is full.
-@ __should_compress Session ss → b {
+// Time to compress: auto_compress % of a known context is full, counting
+// what was added since the last reply and `extra` bytes about to be.
+@ __should_compress Session ss i extra → b {
     : i win ( __ctx_known ss )
     ? | | == . . ss cfg auto_compress 0 == win 0 <= ( vec_len [Json] . ss msgs ) 2 { ^ F } {}
-    ^ >= * . ss ctx_tokens 100 * win . . ss cfg auto_compress
+    ^ >= * ( __ctx_now ss extra ) 100 * win . . ss cfg auto_compress
 }
 
 @ __compress_ask → s {
@@ -571,9 +601,41 @@ $ `stdlib/core/option.nu`
     ^ out
 }
 
-// The model's summary of the conversation (each message cut to `max`).
-@ __summarize Session ss i max s focus → !String OpenAIErr {
-    : ~ ( Vec Json ) ms ( __msgs_cut . ss msgs max )
+@ __is_tool_msg Json m → b {
+    ?? ( json_obj_get m `role` ) { T v → { ^ != 0 ( nurl_str_eq ( json_str_data v ) `tool` ) } F → {} }
+    ^ F
+}
+
+// `msgs` cut (__msgs_cut) and then, while they are more than `total`
+// bytes, the oldest turns after the system prompt left out — a tool's
+// result never without the call it answers.
+@ __msgs_fit ( Vec Json ) msgs i max i total → ( Vec Json ) {
+    : ~ ( Vec Json ) ms ( __msgs_cut msgs max )
+    : ~ i bytes 0
+    : ~ i k 0
+    ~ < k ( vec_len [Json] ms ) {
+        = bytes + bytes ( string_len ( json_stringify ( vec_at [Json] ms k ) ) )
+        = k + k 1
+    }
+    : ~ b dropped F
+    ~ & > bytes total > ( vec_len [Json] ms ) 2 {
+        ?? ( vec_remove [Json] ms 1 ) { T m → { = bytes - bytes ( string_len ( json_stringify m ) ) } F → {} }
+        = dropped T
+        // (results whose call went go too)
+        ~ & > ( vec_len [Json] ms ) 2 ( __is_tool_msg ( vec_at [Json] ms 1 ) ) {
+            ?? ( vec_remove [Json] ms 1 ) { T m → { = bytes - bytes ( string_len ( json_stringify m ) ) } F → {} }
+        }
+    }
+    ? dropped {
+        : b _i ( vec_insert [Json] ms 1 ( openai_msg `user` `(The earliest turns of this conversation are left out here: they did not fit.)` ) )
+    } {}
+    ^ ms
+}
+
+// The model's summary of the conversation (each message cut to `max`
+// bytes, all of them to `total`); its request's tokens are counted.
+@ __summarize inout Session ss i max i total s focus → !String OpenAIErr {
+    : ~ ( Vec Json ) ms ( __msgs_fit . ss msgs max total )
     : String ask ( string_from ( __compress_ask ) )
     ? > ( nurl_str_len focus ) 0 {
         ( string_push_str ask `\nGive most room to: ` )
@@ -586,6 +648,8 @@ $ `stdlib/core/option.nu`
     ? > ( vec_len [Json] . ss tools ) 0 { ( json_obj_set req `tool_choice` ( json_str_lit `none` ) ) } {}
     ?? ( openai_chat . ss api req ) {
         T r → {
+            = . ss prompt_tokens + . ss prompt_tokens ( openai_prompt_tokens r )
+            = . ss completion_tokens + . ss completion_tokens ( openai_completion_tokens r )
             : ~ String t ( string_from ( openai_content r ) )
             ?? ( string_index_of t `</think>` ) {
                 T at → { = t ( string_substr t + at 8 - ( string_len t ) + at 8 ) }
@@ -607,7 +671,8 @@ $ `stdlib/core/option.nu`
     } {}
     // (the estimate counts what came after the last reply too)
     : i est ( __ctx_estimate . ss msgs )
-    : i before ? > . ss ctx_tokens est . ss ctx_tokens est
+    : i now ( __ctx_now ss 0 )
+    : i before ? > now est now est
     ( ui_dim . ss ui )
     ( nurl_print `compressing the conversation (` )
     ( nurl_print why )
@@ -617,16 +682,40 @@ $ `stdlib/core/option.nu`
     ( flush )
     : ~ ? String sum @ ?String { F }
     : ~ String err ( string_new )
-    ?? ( __summarize ss 1000000000 focus ) {
-        T t → { = sum @ ?String { T t } }
-        F e → {
-            ? ( __is_overflow e ) {
-                // too long to summarize whole: the long messages cut
-                ?? ( __summarize ss 4000 focus ) {
-                    T t → { = sum @ ?String { T t } }
-                    F e2 → { = err ( openai_err_text e2 ) }
-                }
-            } { = err ( openai_err_text e ) }
+    // whole first; too long for the model: the long messages cut, then
+    // less and less of the oldest turns (the conversation itself stays
+    // as it is until a summary comes)
+    : ~ i max 1000000000
+    : ~ i total 1000000000
+    : ~ i tries 0
+    : ~ b again T
+    ~ again {
+        = again F
+        = tries + tries 1
+        ?? ( __summarize ss max total focus ) {
+            T t → { = sum @ ?String { T t } }
+            F e → {
+                = err ( openai_err_text e )
+                ? & ( __is_overflow e ) < tries 6 {
+                    = again T
+                    ? > max 4000 {
+                        = max 4000
+                    } {
+                        // half of what was sent (a known context: half of it, in bytes)
+                        : ~ i was 0
+                        : ( Vec Json ) cur ( __msgs_fit . ss msgs max total )
+                        : ~ i k 0
+                        ~ < k ( vec_len [Json] cur ) {
+                            = was + was ( string_len ( json_stringify ( vec_at [Json] cur k ) ) )
+                            = k + k 1
+                        }
+                        = total / was 2
+                        : i win ( __ctx_known ss )
+                        ? & > win 0 < * win 2 total { = total * win 2 } {}
+                        ? < max 2000 {} { = max 2000 }
+                    }
+                } {}
+            }
         }
     }
     ?? sum {
@@ -640,6 +729,7 @@ $ `stdlib/core/option.nu`
                 ( vec_push [Json] . ss msgs ( openai_msg `system` ( string_data sp ) ) )
                 = . ss ctx_tokens ( __ctx_estimate . ss msgs )
                 = . ss ctx_est T
+                ( __ctx_counted ss )
                 = . ss compressed + . ss compressed 1
                 : String note ( string_from `(conversation compressed: ~` )
                 ( string_push_str note ( nurl_str_int before ) )
@@ -679,7 +769,7 @@ $ `stdlib/core/option.nu`
     : ~ i turn 0
     : ~ b retried F
     ~ < turn . . ss cfg max_turns {
-        ? & > turn 0 ( __should_compress ss ) {
+        ? & > turn 0 ( __should_compress ss 0 ) {
             ? ( compress ss `` `the context is nearly full` ) { ( __carry_on ss ) } {}
         } {}
         = . ss overflow F
@@ -706,6 +796,7 @@ $ `stdlib/core/option.nu`
             }
         }
         ( vec_push [Json] . ss msgs ( openai_msg_from_reply r ) )
+        ( __ctx_counted ss )
         : ( Vec Json ) calls ( openai_tool_calls r )
         ? == ( vec_len [Json] calls ) 0 {
             ? != 0 ( nurl_str_eq ( openai_finish_reason r ) `length` ) {
@@ -732,7 +823,8 @@ $ `stdlib/core/option.nu`
 
 @ ask inout Session ss s text → b {
     ( remote_busy T )
-    ? ( __should_compress ss ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
+    // (the turn to come counts: compressed before it, it is kept whole)
+    ? ( __should_compress ss + ( nurl_str_len text ) 32 ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
     ( vec_push [Json] . ss msgs ( openai_msg `user` text ) )
     : b ok ( run_turns ss )
     ( remote_busy F )
@@ -806,8 +898,9 @@ $ `stdlib/core/option.nu`
             ? == . ss ctx_tokens 0 {
                 = . ss ctx_tokens ( __ctx_estimate . ss msgs )
                 = . ss ctx_est T
+                ( __ctx_counted ss )
             } {}
-            : i _w ( __ctx_window ss )
+            : i _w ( __ctx_window ss F )
             ( __push_tokens ss )
         }
         F e → {
@@ -924,13 +1017,21 @@ $ `stdlib/core/option.nu`
         ? != 0 ( nurl_str_eq l `/help` ) { ( __help ) continue } {}
         ? != 0 ( nurl_str_eq l `/remote` ) { ( __remote_start ss ) continue } {}
         ? != 0 ( nurl_str_eq l `/remote off` ) {
-            ? ( remote_on ) { ( remote_stop ) ( nurl_print `remote: closed\n` ) } { ( nurl_print `remote: off\n` ) }
+            ? | ( remote_on ) ( remote_close_due ) {
+                : String why ( remote_stop )
+                ? == ( string_len why ) 0 { ( nurl_print `remote: closed\n` ) } {
+                    ( nurl_print `remote: closed here, but the server was not told (` )
+                    ( nurl_print ( string_data why ) )
+                    ( nurl_print `) — it shows the session as away; /remote off tries again\n` )
+                }
+            } { ( nurl_print `remote: off\n` ) }
             continue
         } {}
         ? != 0 ( nurl_str_eq l `/clear` ) {
             ( remote_note `(new conversation)` )
             ( session_reset ss )
             = . ss ctx_tokens 0
+            = . ss ctx_msgs 0
             ( __push_tokens ss )
             ( nurl_print `(new conversation)\n` )
             continue
@@ -955,10 +1056,10 @@ $ `stdlib/core/option.nu`
         } {}
         ? != 0 ( nurl_str_eq l `/tools` ) { ( __list_tools ss ) continue } {}
         ? != 0 ( nurl_str_eq l `/tokens` ) {
-            : i win ( __ctx_window ss )
-            : i cur ? > . ss ctx_tokens 0 . ss ctx_tokens ( __ctx_estimate . ss msgs )
+            : i win ( __ctx_window ss F )
+            : i cur ( __ctx_now ss 0 )
             ( nurl_print `context ` )
-            ( nurl_print ? & > . ss ctx_tokens 0 ! . ss ctx_est `` `~` )
+            ( nurl_print ? ( __ctx_now_est ss ) `~` `` )
             ( nurl_print ( nurl_str_int cur ) )
             ? > win 0 {
                 ( nurl_print ` of ` )
@@ -1182,7 +1283,7 @@ $ `stdlib/core/option.nu`
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )
     : Ui ui ( ui_new )
-    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T }
+    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T 0 }
     ( session_reset ss )
 
     ? one_shot {
@@ -1203,6 +1304,6 @@ $ `stdlib/core/option.nu`
     ( ui_reset ui )
     ? ( args_present p `remote` ) { ( __remote_start ss ) } {}
     ( repl ss )
-    ( remote_stop )
+    : String _rs ( remote_stop )
     ^ 0
 }

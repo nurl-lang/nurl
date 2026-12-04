@@ -18,7 +18,7 @@
 // the model works wait there too, for the next prompt.
 //
 //   ( remote_start s url s key s client s cwd s model ) → !String String  the link, or why not
-//   ( remote_stop )                     the session closed
+//   ( remote_stop )                     → String  the session closed ("" when the server was told)
 //   ( remote_on )                       → b
 //   ( remote_link )                     → String
 //   ( remote_user s text b web s files )   ( remote_reply s text s think )   ( remote_live s text s think )
@@ -33,6 +33,7 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/option.nu`
 $ `stdlib/core/io.nu`
 $ `stdlib/std/process.nu`
 $ `stdlib/std/time.nu`
@@ -63,12 +64,13 @@ $ `stdlib/ext/json.nu`
     i asks  // questions asked so far
     b keys  // the keyboard thread runs: every read of stdin goes through rin_next
     String tokens  // the token counts, a JSON object's text ("": none yet)
+    b close_due  // stopped here, but the server was not told: /remote off tries again
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new )
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F
     } )
 }
 
@@ -83,6 +85,12 @@ $ `stdlib/ext/json.nu`
 
 // A line half typed when the browser spoke: it is given back next time.
 : ( Locked String ) g_draft ( __draft0 )
+
+@ __later0 → ( Locked ( Vec String ) ) { ^ ( locked_new [( Vec String )] ( vec_new [String] ) ) }
+
+// What the browser said while a question waited: the next prompts take it
+// first, in the order it came (as it came down g_rin: tagged).
+: ( Locked ( Vec String ) ) g_later ( __later0 )
 
 @ remote_on → b {
     : RemState st ( locked_take [RemState] g_rs )
@@ -127,10 +135,42 @@ $ `stdlib/ext/json.nu`
         ( string_push_str h secret )
         ( string_push_str h `\r\n` )
     } {}
-    ?? ( http_request_to method ( string_data url ) body ( string_data h ) timeout_ms 10000 ) {
-        T r → { ^ @ !RHttp String { T @ RHttp { ( http_status r ) ( string_from ( http_body_str r ) ) } } }
+    // (no redirect is followed: the token and the secret go to the
+    // configured server only)
+    : HttpOptions opt @ HttpOptions { timeout_ms 10000 0 0 1 `` }
+    ?? ( http_request_with_opts method ( string_data url ) body ( string_data h ) opt ) {
+        T r → {
+            : i st ( http_status r )
+            ? & >= st 300 < st 400 { ^ @ !RHttp String { F ( string_from `the server answered with a redirect: give remote_url as the address it moved to` ) } } {}
+            ^ @ !RHttp String { T @ RHttp { st ( string_from ( http_body_str r ) ) } }
+        }
         F e → { ^ @ !RHttp String { F ( string_from ( http_err_name e ) ) } }
     }
+}
+
+// Why `url` may not carry the session ("" it may): https, or plain http
+// to this machine only — the token, the secret and the transcript are
+// not sent in the clear over a network.
+@ __rem_url_refused s url → String {
+    : String u ( string_to_lower ( string_from url ) )
+    ? ( string_starts_with u `https://` ) { ^ ( string_new ) } {}
+    ? ( string_starts_with u `http://` ) {} { ^ ( string_from `remote_url must be an http:// or https:// address` ) }
+    : String rest ( string_substr u 7 - ( string_len u ) 7 )
+    : ~ i e 0
+    ~ & < e ( string_len rest ) & != ( string_get rest e ) 47 & != ( string_get rest e ) 63 != ( string_get rest e ) 35 { = e + e 1 }
+    : ~ String host ( string_substr rest 0 e )
+    ?? ( string_index_of host `@` ) { T at → { = host ( string_substr host + at 1 - ( string_len host ) + at 1 ) } F → {} }
+    ? ( string_starts_with host `[` ) {
+        ?? ( string_index_of host `]` ) { T b → { = host ( string_substr host 1 - b 1 ) } F → {} }
+    } {
+        ?? ( string_index_of host `:` ) { T c → { = host ( string_substr host 0 c ) } F → {} }
+    }
+    : s hs ( string_data host )
+    ? | | != 0 ( nurl_str_eq hs `localhost` ) ( string_starts_with host `127.` ) != 0 ( nurl_str_eq hs `::1` ) { ^ ( string_new ) } {}
+    : String m ( string_from `remote_url is plain http to another machine (` )
+    ( string_push_str m ( string_data host ) )
+    ( string_push_str m `): the token, the session's secret and the conversation would cross the network unencrypted — use https (plain http only to localhost)` )
+    ^ m
 }
 
 @ __rem_url String root s tail → String {
@@ -150,6 +190,8 @@ $ `stdlib/ext/json.nu`
 // ── Start, stop ─────────────────────────────────────────────────────
 
 @ remote_start s url s key s client s cwd s model → !String String {
+    : String refused ( __rem_url_refused url )
+    ? > ( string_len refused ) 0 { ^ @ !String String { F refused } } {}
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `client` ( json_str_lit client ) )
     : b _2 ( json_obj_set o `cwd` ( json_str_lit cwd ) )
@@ -191,14 +233,33 @@ $ `stdlib/ext/json.nu`
                     = . st adopted F
                     = . st model ( string_from model )
                     = . st warned F
+                    = . st close_due F
                     : b keys . st keys
-                    = . st keys T
                     ( locked_restore [RemState] g_rs st )
+                    // the threads: the keyboard's (once, for good), the pusher, the poller
+                    : ~ b started T
                     ? keys {} {
-                        ?? ( thread_spawn \ → v { ( __key_reader ) } ) { T t → { ( thread_detach t ) } F _ → {} }
+                        ?? ( thread_spawn \ → v { ( __key_reader ) } ) {
+                            T t → {
+                                ( thread_detach t )
+                                : ~ RemState sk ( locked_take [RemState] g_rs )
+                                = . sk keys T
+                                ( locked_restore [RemState] g_rs sk )
+                            }
+                            F _ → { = started F }
+                        }
                     }
-                    ?? ( thread_spawn \ → v { ( __rem_pusher gen ) } ) { T t → { ( thread_detach t ) } F _ → {} }
-                    ?? ( thread_spawn \ → v { ( __rem_poller gen ) } ) { T t → { ( thread_detach t ) } F _ → {} }
+                    ? started {
+                        ?? ( thread_spawn \ → v { ( __rem_pusher gen ) } ) { T t → { ( thread_detach t ) } F _ → { = started F } }
+                    } {}
+                    ? started {
+                        ?? ( thread_spawn \ → v { ( __rem_poller gen ) } ) { T t → { ( thread_detach t ) } F _ → { = started F } }
+                    } {}
+                    ? started {} {
+                        // (a thread that did start sees the session gone and ends)
+                        : String _s ( remote_stop )
+                        ^ @ !String String { F ( string_from `could not start the threads that talk to the server` ) }
+                    }
                     ^ @ !String String { T link }
                 }
                 F _ → { ^ @ !String String { F ( string_from `the server's answer is not JSON` ) } }
@@ -214,12 +275,20 @@ $ `stdlib/ext/json.nu`
     }
 }
 
-// The session closed: what is left is sent, then the server told.
-@ remote_stop → v {
+// The session closed: what is left is sent, then the server told. ""
+// when it was; else why not — the session is closed here all the same,
+// and a later call tries to tell the server again.
+@ remote_stop → String {
     : ~ RemState st ( locked_take [RemState] g_rs )
     ? . st on {} {
+        : b due . st close_due
+        : String root ( string_clone . st url )
+        : String key ( string_clone . st key )
+        : String secret ( string_clone . st secret )
+        : i id . st id
         ( locked_restore [RemState] g_rs st )
-        ^
+        ? due { ^ ( __rem_close root key secret id ) } {}
+        ^ ( string_new )
     }
     = . st on F
     = . st gen + . st gen 1
@@ -235,7 +304,34 @@ $ `stdlib/ext/json.nu`
     : i id . st id
     ( locked_restore [RemState] g_rs st )
     : !RHttp String _p ( __rem_http `POST` ( __rem_url root ( string_data ( __rem_sid id `/push` ) ) ) ( string_data key ) ( string_data secret ) ( string_data body ) 5000 )
-    : !RHttp String _c ( __rem_http `POST` ( __rem_url root ( string_data ( __rem_sid id `/close` ) ) ) ( string_data key ) ( string_data secret ) `{}` 5000 )
+    ^ ( __rem_close root key secret id )
+}
+
+// Tell the server the session is closed: "" when it heard (or no longer
+// has it), else why not — and then it is still due.
+@ __rem_close String root String key String secret i id → String {
+    : ~ String why ( string_new )
+    ?? ( __rem_http `POST` ( __rem_url root ( string_data ( __rem_sid id `/close` ) ) ) ( string_data key ) ( string_data secret ) `{}` 5000 ) {
+        T r → {
+            ? | == . r status 200 == . r status 404 {} {
+                = why ( string_from `HTTP ` )
+                ( string_push_int why . r status )
+            }
+        }
+        F e → { = why e }
+    }
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    ? == . st id id { = . st close_due > ( string_len why ) 0 } {}
+    ( locked_restore [RemState] g_rs st )
+    ^ why
+}
+
+// The session the server was not told is closed: /remote off tries again.
+@ remote_close_due → b {
+    : RemState st ( locked_take [RemState] g_rs )
+    : b due . st close_due
+    ( locked_restore [RemState] g_rs st )
+    ^ due
 }
 
 // ── What the transcript shows ───────────────────────────────────────
@@ -388,7 +484,7 @@ $ `stdlib/ext/json.nu`
 @ __rem_reached i gen b ok s why → v {
     : ~ RemState st ( locked_take [RemState] g_rs )
     : b say & == . st gen gen & ! ok ! . st warned
-    = . st warned ! ok
+    ? == . st gen gen { = . st warned ! ok } {}
     ( locked_restore [RemState] g_rs st )
     ? say {
         : String m ( string_from `remote: cannot reach the server (` )
@@ -492,7 +588,7 @@ $ `stdlib/ext/json.nu`
                                             T m → {
                                                 : i seq ?? ( json_obj_get m `seq` ) { T v → ( json_as_int v ) F → 0 }
                                                 ? | == seq 0 > seq ack {
-                                                    ( __rem_take m )
+                                                    ( __rem_take m gen )
                                                     ? > seq ack { = ack seq } {}
                                                 } {}
                                             }
@@ -513,11 +609,21 @@ $ `stdlib/ext/json.nu`
     }
 }
 
-// One message from the browser, for the main thread.
-@ __rem_take Json m → v {
+// The tag a message of session `gen` goes down g_rin with: "@<gen> ".
+@ __rem_tag i gen → String {
+    : String o ( string_from `@` )
+    ( string_push_int o gen )
+    ( string_push_str o ` ` )
+    ^ o
+}
+
+// One message from the browser of session `gen`, for the main thread
+// (tagged: once that session is over, it is dropped).
+@ __rem_take Json m i gen → v {
     : s t ?? ( json_obj_get m `t` ) { T v → ( json_str_data v ) F → `` }
     ? != 0 ( nurl_str_eq t `say` ) {
-        : String o ( string_from `S` )
+        : String o ( __rem_tag gen )
+        ( string_push_str o `S` )
         ?? ( json_obj_get m `text` ) { T v → { ( string_push_str o ( json_str_data v ) ) } F → {} }
         ( string_push_char o 30 )
         ?? ( json_obj_get m `files` ) { T v → { ( string_push_str o ( string_data ( json_stringify v ) ) ) } F → {} }
@@ -527,7 +633,8 @@ $ `stdlib/ext/json.nu`
         ^
     } {}
     ? != 0 ( nurl_str_eq t `answer` ) {
-        : String o ( string_from `A` )
+        : String o ( __rem_tag gen )
+        ( string_push_str o `A` )
         ( string_push_int o ?? ( json_obj_get m `id` ) { T v → ( json_as_int v ) F → 0 } )
         ( string_push_str o ? ?? ( json_obj_get m `yes` ) { T v → ( json_bool_val v ) F → F } ` 1` ` 0` )
         : b _s ( chan_send [String] g_rin o )
@@ -536,16 +643,61 @@ $ `stdlib/ext/json.nu`
 
 // ── Input from both sides ───────────────────────────────────────────
 
-// The keyboard, a byte at a time, as "K<byte>" ("K-1" at the end).
+// The keyboard, a byte at a time, as "K<byte>" ("K-1" at the end). A
+// terminal's end of input (Ctrl-D on an empty line) leaves the terminal
+// there: it is read on (each end said once, 100 ms apart); a pipe's ends
+// the thread.
 @ __key_reader → v {
+    : b tty ( term_is_tty 0 )
     ~ T {
         : ( Vec u ) b ( vec_new [u] )
         : i n ( posix_read_append 0 b 1 )
         : String m ( string_from `K` )
         ( string_push_int m ? > n 0 # i ( vec_at [u] b 0 ) -1 )
         : b _s ( chan_send [String] g_rin m )
-        ? > n 0 {} { ^ }
+        ? > n 0 {} {
+            ? tty { ( sleep_ms 100 ) } { ^ }
+        }
     }
+}
+
+// The session now (its gen; -1 when there is none).
+@ __rem_gen_now → i {
+    : RemState st ( locked_take [RemState] g_rs )
+    : i g ? . st on . st gen -1
+    ( locked_restore [RemState] g_rs st )
+    ^ g
+}
+
+// `m` as the main thread is to take it: a browser's (tagged) only while
+// its session goes on, untagged; F when it is to be dropped.
+@ __rin_fresh String m → ?String {
+    ? == ( string_get m 0 ) 64 {} { ^ @ ?String { T ( string_clone m ) } }
+    ?? ( string_index_of m ` ` ) {
+        T sp → {
+            : i g ?? ( string_to_int ( string_substr m 1 - sp 1 ) ) { T n → n F _ → -2 }
+            ? == g ( __rem_gen_now ) { ^ @ ?String { T ( string_substr m + sp 1 - ( string_len m ) + sp 1 ) } } {}
+        }
+        F → {}
+    }
+    ^ @ ?String { F }
+}
+
+// The first message put off while a question waited, if any.
+@ __rin_later → ?String {
+    : ~ ( Vec String ) q ( locked_take [( Vec String )] g_later )
+    : ~ ? String out @ ?String { F }
+    ~ & ! ( opt_is_some [String] out ) > ( vec_len [String] q ) 0 {
+        : ?String head ( vec_remove [String] q 0 )
+        ?? head {
+            T m → {
+                ?? ( __rin_fresh m ) { T f → { = out @ ?String { T ( string_clone f ) } } F → {} }
+            }
+            F → {}
+        }
+    }
+    ( locked_restore [( Vec String )] g_later q )
+    ^ out
 }
 
 @ __rin_paint s prompt String buf i pos → v {
@@ -561,19 +713,30 @@ $ `stdlib/ext/json.nu`
 // The next thing to act on: a line typed at `prompt` ("L…"; "E" at the
 // end of input), or what came from the browser ("S…", "A…", "N…"). A
 // line half typed when the browser spoke is kept for the next prompt.
-@ rin_next s prompt ( Vec String ) history → String {
+@ rin_next s prompt ( Vec String ) history → String { ^ ( __rin_next prompt history T ) }
+
+// rin_next; `chat`: a chat prompt (a question's starts empty, and what is
+// half typed at it is not kept as the chat's draft).
+@ __rin_next s prompt ( Vec String ) history b chat → String {
     ( flush )
+    // what the browser said while a question waited comes first
+    ? chat { ?? ( __rin_later ) { T m → { ^ m } F → {} } } {}
     : String buf ( string_with_cap 64 )
-    : String d ( locked_take [String] g_draft )
-    ( string_push_str buf ( string_data d ) )
-    ( locked_restore [String] g_draft ( string_new ) )
+    ? chat {
+        : String d ( locked_take [String] g_draft )
+        ( string_push_str buf ( string_data d ) )
+        ( locked_restore [String] g_draft ( string_new ) )
+    } {}
     ?? ( term_raw_enable 0 ) {
         T ts → {
             : ~ _TermEd ed ( _term_ed_new history )
             = . ed pos ( string_len buf )
             ( __rin_paint prompt buf . ed pos )
             ~ == . ed done 0 {
-                : String m ?? ( chan_recv [String] g_rin ) { T v → v F → ( string_from `K-1` ) }
+                : String m0 ?? ( chan_recv [String] g_rin ) { T v → v F → ( string_from `K-1` ) }
+                : ?String fm ( __rin_fresh m0 )
+                ? ( opt_is_some [String] fm ) {} { continue }
+                : String m ?? fm { T v → ( string_clone v ) F → ( string_new ) }
                 ? == ( string_get m 0 ) 75 {
                     = ed ( _term_feed ed buf ( __rin_key m ) history )
                     ? & == . ed done 0 & == . ed utf8_need 0 == . ed esc 0 {
@@ -581,7 +744,7 @@ $ `stdlib/ext/json.nu`
                     } {}
                 } {
                     // the browser first: the line waits for later
-                    ( locked_set [String] g_draft ( string_clone buf ) )
+                    ? chat { ( locked_set [String] g_draft ( string_clone buf ) ) } {}
                     ( term_raw_disable ts )
                     ( nurl_print `\r` )
                     ( nurl_print ( string_data ( ansi_clear_line ) ) )
@@ -604,7 +767,10 @@ $ `stdlib/ext/json.nu`
     ( nurl_print prompt )
     ( flush )
     ~ T {
-        : String m ?? ( chan_recv [String] g_rin ) { T v → v F → ( string_from `K-1` ) }
+        : String m0 ?? ( chan_recv [String] g_rin ) { T v → v F → ( string_from `K-1` ) }
+        : ?String fm ( __rin_fresh m0 )
+        ? ( opt_is_some [String] fm ) {} { continue }
+        : String m ?? fm { T v → ( string_clone v ) F → ( string_new ) }
         ? == ( string_get m 0 ) 75 {
             : i c ( __rin_key m )
             ? | < c 0 == c 10 {
@@ -615,7 +781,7 @@ $ `stdlib/ext/json.nu`
             } {}
             ( string_push_char buf c )
         } {
-            ( locked_set [String] g_draft ( string_clone buf ) )
+            ? chat { ( locked_set [String] g_draft ( string_clone buf ) ) } {}
             ( nurl_print `\n` )
             ^ m
         }
@@ -640,7 +806,7 @@ $ `stdlib/ext/json.nu`
     : ~ b yes F
     : ( Vec String ) none ( vec_new [String] )
     ~ T {
-        : String m ( rin_next `  allow? [y/N] (or answer in the browser) ` none )
+        : String m ( __rin_next `  allow? [y/N] (or answer in the browser) ` none F )
         : i k ? > ( string_len m ) 0 ( string_get m 0 ) 69
         ? == k 76 {
             : String a ( string_trim ( string_substr m 1 - ( string_len m ) 1 ) )
@@ -665,7 +831,11 @@ $ `stdlib/ext/json.nu`
             ( nurl_print `\n` )
             continue
         } {}
-        ( vec_push [String] later m )
+        // (kept for after the tool, tagged as it came: a session closed
+        // meanwhile drops it)
+        : String tagged ( __rem_tag ( __rem_gen_now ) )
+        ( string_push_str tagged ( string_data m ) )
+        ( vec_push [String] later tagged )
     }
     : ~ RemState s2 ( locked_take [RemState] g_rs )
     = . s2 ask_id 0
@@ -673,11 +843,14 @@ $ `stdlib/ext/json.nu`
     = . s2 dirty T
     ( locked_restore [RemState] g_rs s2 )
     ( remote_note ? yes `allowed` `not allowed` )
-    // what the browser said meanwhile is for after the tool
+    // what the browser said meanwhile is for after the tool, before
+    // anything newer
+    : ~ ( Vec String ) q ( locked_take [( Vec String )] g_later )
     : ~ i j 0
     ~ < j ( vec_len [String] later ) {
-        : b _s ( chan_send [String] g_rin ( string_clone ( vec_at [String] later j ) ) )
+        ( vec_push [String] q ( string_clone ( vec_at [String] later j ) ) )
         = j + j 1
     }
+    ( locked_restore [( Vec String )] g_later q )
     ^ yes
 }

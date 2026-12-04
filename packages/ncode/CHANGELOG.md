@@ -17,10 +17,14 @@ All notable changes to this package are documented here.
   file, else the `context_length` (or `max_model_len`,
   `context_window`) the server's `/models` gives the model — and when the
   server refuses a request as longer than its context (then it asks
-  again; too long to summarize whole, the long messages are cut first).
+  again; too long to summarize whole, the long messages are cut first,
+  then the oldest turns left out until the request fits). How full the
+  context is counts what was added since the last reply, and the next
+  message, too.
   In the middle of a task the model is told to carry on from the summary.
 - `/tokens` says how full the context is (of how much, and where it is
-  compressed), the tokens of all requests, and how often it was
+  compressed), the tokens of all requests (the summary requests too),
+  and how often it was
   compressed; a `/remote` browser sees the same in its meter, from the
   moment it opens the session (an estimate until the first reply).
 - A `/remote` browser can attach files to its message: they are named on
@@ -41,7 +45,9 @@ All notable changes to this package are documented here.
   the session. The server is `remote_url` (config, `NCODE_REMOTE_URL`,
   `--remote-url`), by default the API root without its `/v1`; its token
   comes from the variable `remote_key_env` names, by default the API
-  key. A project's `.ncode.json` cannot set either. `tests/remote_test.sh`.
+  key. A project's `.ncode.json` cannot set either. `remote_url` must be
+  https, or plain http to this machine only; redirects are not followed.
+  `tests/remote_test.sh`.
 
 ### Fixed
 

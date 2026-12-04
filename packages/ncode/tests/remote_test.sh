@@ -84,7 +84,10 @@ def until(f, t=20):
         if v: return v
     return None
 def curl(jar, *a):
-    return subprocess.run(["curl", "-s", "-b", jar, "-c", jar] + list(a), capture_output=True, text=True).stdout
+    # (bounded: a relay that never answers fails the check, not the test run)
+    p = subprocess.run(["curl", "-sS", "--max-time", "5", "-b", jar, "-c", jar] + list(a), capture_output=True, text=True)
+    if p.returncode != 0: print("  curl " + " ".join(a[-1:]) + ": " + p.stderr.strip())
+    return p.stdout
 A, B = W + "/a.jar", W + "/b.jar"
 def web(path, body=None, jar=A):
     out = curl(jar, *(["-X", "POST", "-d", json.dumps(body)] if body is not None else []), R + path)
@@ -125,9 +128,11 @@ ev = d["events"] if d else []
 calls = [e.get("call", "") for e in ev if e["t"] == "tool"]
 ok(ev and ev[0] == {"t": "user", "text": "make out/a.txt", "via": "browser"}, "the turn is an event", ev[:1])
 ok(any(c.startswith("write_file(") for c in calls) and any(c.startswith("run_command(") for c in calls), "the tool calls are events", calls)
+ok(any(e["t"] == "tool" and e.get("call", "").startswith("run_command(") and not e.get("error") and "hello from the shell" in e.get("output", "") for e in ev),
+   "the command allowed at the terminal ran", [e for e in ev if e["t"] == "tool"])
 ok(open(W + "/proj/out/a.txt").read() == "one\ntwo\n", "the refused edit did not happen")
 os.write(fd, b"/remote off\r")
-ok(until(lambda: "remote: closed" in buf), "/remote off")
+ok(until(lambda: re.search(r"remote: closed\r?\n", buf)), "/remote off (the server told)", buf[-300:])
 ok(until(lambda: (web("/web/remote") or [{}])[0].get("closed")), "the browser sees it closed")
 os.write(fd, b"\x04"); pump(0.5)
 sys.exit(1 if fails else 0)
