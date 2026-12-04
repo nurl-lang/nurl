@@ -1016,10 +1016,13 @@ if (lb) { ST(out, ob + 248 + 2 * t4, o31_2 * ib); ST(out, ob + 248 + 2 * t4 + 1,
     ( gk_call_dev_in c `q` q )
     ( gk_call_bytes_in c `K` ( gk_bbuf_of kc 0 * 4 ( gk_buf_len kc ) ) ) ( gk_call_bytes_in c `V` ( gk_bbuf_of vc 0 * 4 ( gk_buf_len vc ) ) )
     ( gk_call_dev c `out` out )
-    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `nkv` nkv ) ( gk_call_i64 c `npos0` npos0 )
+    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `nkv` nkv )
+    : String pnp ( _lk_pscalar c `npos0` npos0 1 1 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_f64 c `qscale` qscale ) ( gk_call_i64 c `window` window )
     ( gk_call_i64 c `causal` causal ) ( gk_call_i64 c `rowb` ( lk_kv_row_bytes kvt * nkv 256 ) )
     : i grid * nkv / + batch 15 16
-    ? == kvt 4 { ^ ( _lk_rec kit c `nl_fattn_tc_q4` FA_TC_Q4 grid * 32 g plan ) } {}
-    ^ ( _lk_rec kit c `nl_fattn_tc_f16` FA_TC_F16 grid * 32 g plan )
+    : String bq4 ( string_concat pnp ( string_from FA_TC_Q4 ) )
+    : String bf16 ( string_concat pnp ( string_from FA_TC_F16 ) )
+    ? == kvt 4 { ^ ( _lk_rec kit c `nl_fattn_tc_q4` ( string_data bq4 ) grid * 32 g plan ) } {}
+    ^ ( _lk_rec kit c `nl_fattn_tc_f16` ( string_data bf16 ) grid * 32 g plan )
 }

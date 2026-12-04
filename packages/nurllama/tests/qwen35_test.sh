@@ -75,8 +75,10 @@ parity() {
     local ids ref_ids ref_txt our_txt
     ids=$("$NL" tokenize "$M" "$prompt")
     "$PY" tests/qwen35_ref.py "$M" "$ids" > "$WORK/ref.logits"
-    # the f16 tensor-core GEMM (NURLLAMA_G8=0): x and weights rounded to f16
-    NURLLAMA_G8=0 "$NL" logits "$M" "$prompt" > "$WORK/ours.logits"
+    # the exact forms: the f16 tensor-core GEMM (NURLLAMA_G8=0), float x
+    # in the few-position matvecs (NURLLAMA_X8=0), the warp attention
+    # (NURLLAMA_FA_TC=0) — x and weights rounded to f16 at most
+    NURLLAMA_G8=0 NURLLAMA_X8=0 NURLLAMA_FA_TC=0 "$NL" logits "$M" "$prompt" > "$WORK/ours.logits"
     "$PY" - "$WORK" 1e-3 5 <<'PYEOF' && ok "$label: logits match numpy (same argmax + top-5)" || bad "$label: logits parity"
 import sys, numpy as np
 w, tol, top = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
@@ -90,10 +92,10 @@ assert list(np.argsort(-a)[:top]) == list(np.argsort(-b)[:top]), "top-%d differ"
 # about 1e-2)
 assert np.abs(a-b).max() < span*tol, "max delta %g vs span %g" % (np.abs(a-b).max(), span)
 PYEOF
-    # the default int8 tensor-core GEMM (only a prompt that fills a GEMM
-    # takes it; a short one is the same matvecs as above)
+    # the default fast forms: int8 x in the GEMM and the matvecs (llama.cpp
+    # MMQ / MMVQ's q8_1 activations), f16 Q and P in the tensor-core attention
     "$NL" logits "$M" "$prompt" > "$WORK/ours.logits"
-    "$PY" - "$WORK" 2e-2 1 <<'PYEOF' && ok "$label: int8-GEMM logits match numpy (same argmax, 2e-2 of the span)" || bad "$label: int8-GEMM logits parity"
+    "$PY" - "$WORK" 2e-2 1 <<'PYEOF' && ok "$label: default (int8 x) logits match numpy (same argmax, 2e-2 of the span)" || bad "$label: default logits parity"
 import sys, numpy as np
 w, tol, top = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
 a = np.loadtxt(w+'/ours.logits'); b = np.loadtxt(w+'/ref.logits')

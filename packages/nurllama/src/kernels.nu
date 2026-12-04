@@ -58,6 +58,78 @@ $ `stdlib/ext/env.nu`
     ^ T
 }
 
+// ── per-replay scalars in device memory ─────────────────────────────
+//
+// A plan replayed as a CUDA graph cannot have its launches' arguments
+// changed; the few that change from replay to replay — the position
+// (rope, the KV row written), the attention's key count, a rollback's
+// state slot — are read instead from PRM, a small i64 device buffer the
+// host writes before each replay: PRM[0] = pos0, PRM[1] = npos0,
+// PRM[2] = sfrom. While lk_prm_on is in force, the kernels that take them
+// are built that way (their scalar bound under a spare name).
+: LkPrm { b on GkBuf buf }
+
+@ __lk_prm0 → ( Locked LkPrm ) { ^ ( locked_new [LkPrm] @ LkPrm { F ( gk_buf_none GK_I64 ) } ) }
+
+: ( Locked LkPrm ) g_lk_prm ( __lk_prm0 )
+
+@ lk_prm_on GkBuf b → v {
+    : ~ LkPrm st ( locked_take [LkPrm] g_lk_prm )
+    = . st on T
+    = . st buf ( gk_buf_view b 0 ( gk_buf_len b ) )
+    ( locked_restore [LkPrm] g_lk_prm st )
+}
+
+@ lk_prm_off → v {
+    : ~ LkPrm st ( locked_take [LkPrm] g_lk_prm )
+    = . st on F
+    = . st buf ( gk_buf_none GK_I64 )
+    ( locked_restore [LkPrm] g_lk_prm st )
+}
+
+@ lk_prm_active → b {
+    : LkPrm st ( locked_take [LkPrm] g_lk_prm )
+    : b r . st on
+    ( locked_restore [LkPrm] g_lk_prm st )
+    ^ r
+}
+
+// Scalar `name` (value v) of call c: bound as is, or — PRM on — read from
+// PRM[slot] (times mul) by a line the caller puts first in the body.
+@ _lk_pscalar inout GkCall c s name i v i slot i mul → String {
+    : ~ LkPrm st ( locked_take [LkPrm] g_lk_prm )
+    : b on . st on
+    : GkBuf pb ( gk_buf_view . st buf 0 ( gk_buf_len . st buf ) )
+    ( locked_restore [LkPrm] g_lk_prm st )
+    ? on {} {
+        ( gk_call_i64 c name v )
+        ^ ( string_new )
+    }
+    ? < ( __gkc_find_name c `PRM` ) 0 { ( gk_call_dev_in c `PRM` pb ) } {}
+    : ~ String o ( string_from `long long ` )
+    ( string_push_str o name ) ( string_push_str o ` = LD(PRM, ` ) ( string_push_int o slot ) ( string_push_str o `) * ` ) ( string_push_int o mul ) ( string_push_str o `;
+` )
+    ^ o
+}
+
+@ __gkc_find_name GkCall c s name → i {
+    : i n ( vec_len [String] . c names )
+    : ~ i k 0
+    ~ < k n {
+        ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . c names k ) ) name ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// sfrom (lk_ssm_conv / lk_deltanet): from PRM[2] while PRM is on and the
+// call has slots; -1 without them.
+@ __lk_psfrom inout GkCall c GkBuf sk i sfrom → String {
+    ? ( gk_buf_ok sk ) { ^ ( _lk_pscalar c `sfrom` sfrom 2 1 ) } {}
+    ( gk_call_i64 c `sfrom` -1 )
+    ^ ( string_new )
+}
+
 // Replay `plan`, in order. F on a device error.
 @ lk_run ( Vec GkLaunch ) plan → b {
     : ~ b r T
@@ -3995,7 +4067,8 @@ for (long long i = tid; i < n; i += 256) { ST(y, row * ys + i, LD(x, row * xs + 
 @ lk_rope GpuKit kit GkBuf x i nh i hd i roff i rd i pos0 f base i style i batch inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x )
-    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `rd` rd ) ( gk_call_i64 c `pos0` pos0 )
+    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `rd` rd )
+    : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_f64 c `base` base ) ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `roff` roff )
     : i total * * nh / rd 2 batch
     : s pair ? == style 1 `long long v0 = base0 + h * hd + roff + j;
@@ -4020,7 +4093,8 @@ if (gid < nh * pairs * batch) {
     ST(x, v0, a0 * cs - a1 * sn);
     ST(x, v1, a0 * sn + a1 * cs);
 }` )
-    ^ ( _lk_rec kit c ? == style 1 `nl_rope_neox` `nl_rope` ( string_data body ) ( gk_grid total 256 ) 256 plan )
+    : String pb2 ( string_concat ppos body )
+    ^ ( _lk_rec kit c ? == style 1 `nl_rope_neox` `nl_rope` ( string_data pb2 ) ( gk_grid total 256 ) 256 plan )
 }
 
 // Attention, two passes: one thread per (position, head, cache row) for the
@@ -4159,18 +4233,22 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 // 2 · elements); lk_kv_put16 writes `n` f32 values from `src` at element
 // `off` (lk_copyat's contract, so a recorded decode step moves it the same
 // way).
-@ lk_kv_put16 GpuKit kit GkBuf cache GkBuf src i off i n inout ( Vec GkLaunch ) plan → b {
+// (`offw`: off = position · offw — what PRM's position is scaled by)
+@ lk_kv_put16 GpuKit kit GkBuf cache GkBuf src i off i offw i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_bytes c `K` ( gk_bbuf_of cache 0 * 4 ( gk_buf_len cache ) ) ) ( gk_call_dev_in c `src` src )
-    ( gk_call_i64 c `off` off ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_kv_put16` `if (gid < n / 2) {
+    : String poff ( _lk_pscalar c `off` off 0 offw )
+    ( gk_call_i64 c `n` n )
+    : ~ String kb ( string_from `if (gid < n / 2) {
     unsigned int h = HPACK2(LD(src, 2 * gid), LD(src, 2 * gid + 1));
     long long bo = 2 * (off + 2 * gid);
     ST(K, bo, h & 255u);
     ST(K, bo + 1, (h >> 8) & 255u);
     ST(K, bo + 2, (h >> 16) & 255u);
     ST(K, bo + 3, h >> 24);
-}` / + n 1 2 plan )
+}` )
+    : String kb2 ( string_concat poff kb )
+    ^ ( __lk_ew kit c `nl_kv_put16` ( string_data kb2 ) / + n 1 2 plan )
 }
 
 // Bytes a cache row of `kvdim` elements takes: f16 pairs (kvt 16); or per
@@ -4189,7 +4267,8 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 @ lk_kv_putq GpuKit kit i kvt GkBuf cache GkBuf src i off i n i kvdim inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_bytes c `K` ( gk_bbuf_of cache 0 * 4 ( gk_buf_len cache ) ) ) ( gk_call_dev_in c `src` src )
-    ( gk_call_i64 c `off` off ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `kvdim` kvdim )
+    : String poff ( _lk_pscalar c `off` off 0 kvdim )
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `kvdim` kvdim )
     ( gk_call_i64 c `rowb` ( lk_kv_row_bytes kvt kvdim ) )
     : ~ String o ( string_from `if (gid < n / 32) {
     long long ng = kvdim / 32;
@@ -4229,7 +4308,8 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
     }
 }` )
     }
-    ^ ( __lk_ew kit c ? == kvt 8 `nl_kv_putq8` `nl_kv_putq4` ( string_data o ) / n 32 plan )
+    : String o2 ( string_concat poff o )
+    ^ ( __lk_ew kit c ? == kvt 8 `nl_kv_putq8` `nl_kv_putq4` ( string_data o2 ) / n 32 plan )
 }
 
 // Splits of the key range a (position, kv head) takes: enough warps to fill
@@ -4264,7 +4344,8 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
     ( gk_call_dev_in c `q` q )
     ( gk_call_bytes_in c `K` ( gk_bbuf_of kc 0 * 4 ( gk_buf_len kc ) ) ) ( gk_call_bytes_in c `V` ( gk_bbuf_of vc 0 * 4 ( gk_buf_len vc ) ) )
     ( gk_call_dev c `part` part )
-    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `nkv` nkv ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `npos0` npos0 )
+    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `nkv` nkv ) ( gk_call_i64 c `hd` hd )
+    : String pnp ( _lk_pscalar c `npos0` npos0 1 1 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_f64 c `qscale` qscale ) ( gk_call_i64 c `window` window )
     ( gk_call_i64 c `causal` causal ) ( gk_call_i64 c `nsplit` ns ) ( gk_call_i64 c `minspan` g_lk_fa_span )
     ( gk_call_i64 c `rowb` ( lk_kv_row_bytes kvt * nkv hd ) )
@@ -4423,14 +4504,15 @@ for (long long t = t0; t < t1; t++) {
     ( string_push_str o `}` )
     : String nm ( string_from `nl_fattn_g` )
     ( string_push_int nm g ) ( string_push_str nm `_d` ) ( string_push_int nm dpl ) ( string_push_str nm `_kv` ) ( string_push_int nm kvt )
-    ? ( _lk_rec kit c ( string_data nm ) ( string_data o ) * * batch nkv ns 32 plan ) {} { ^ F }
+    : String op ( string_concat pnp o )
+    ? ( _lk_rec kit c ( string_data nm ) ( string_data op ) * * batch nkv ns 32 plan ) {} { ^ F }
     // join the splits: a thread per (position, head, dim)
     : ~ GkCall c2 ( gk_call_new )
     ( gk_call_dev_in c2 `part` part ) ( gk_call_dev c2 `out` out )
     ( gk_call_i64 c2 `nh` nh ) ( gk_call_i64 c2 `hd` hd ) ( gk_call_i64 c2 `batch` batch ) ( gk_call_i64 c2 `nsplit` ns )
-    ( gk_call_i64 c2 `npos0` npos0 )
+    : String pnp2 ( _lk_pscalar c2 `npos0` npos0 1 1 )
     ( gk_call_i64 c2 `causal` causal ) ( gk_call_i64 c2 `window` window ) ( gk_call_i64 c2 `minspan` g_lk_fa_span )
-    ^ ( __lk_ew kit c2 `nl_fattn_join` `if (gid < batch * nh * hd) {
+    ^ ( __lk_ew kit c2 `nl_fattn_join` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
     long long d = gid % hd;
     long long bh = gid / hd;
     long long b = bh / nh;
@@ -4453,7 +4535,7 @@ for (long long t = t0; t < t1; t++) {
         acc += LD(part, ps + 2 + d) * e;
     }
     ST(out, gid, sum > 0.0f ? acc / sum : 0.0f);
-}` * * batch nh hd plan )
+}` ) ) ) * * batch nh hd plan )
 }
 
 // ── elementwise ─────────────────────────────────────────────────────
@@ -4765,8 +4847,8 @@ if (npos <= topk) {
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `st` st ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `C` C ) ( gk_call_i64 c `K` K ) ( gk_call_i64 c `batch` batch )
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-    ( gk_call_i64 c `sfrom` ? ( gk_buf_ok sk ) sfrom -1 )
-    ^ ( __lk_ew kit c `nl_ssm_conv` `if (gid < C) {
+    : String psf ( __lk_psfrom c sk sfrom )
+    ^ ( __lk_ew kit c `nl_ssm_conv` ( string_data ( string_concat psf ( string_from `if (gid < C) {
     long long ch = gid;
     // (sfrom >= 0: the state starts from slot sfrom, as lk_deltanet's)
     if (sfrom >= 0) {
@@ -4783,7 +4865,7 @@ if (npos <= topk) {
             for (long long j = 0; j < K - 1; j++) { ST(sk, t * (K - 1) * C + j * C + ch, LD(st, j * C + ch)); }
         }
     }
-}` C plan )
+}` ) ) ) C plan )
 }
 
 // Embedding rows dequantised on the device: R holds `count` rows of the
@@ -4929,7 +5011,7 @@ if (live && lane < nv / nk) {
         ( gk_call_i64 c `nk` nk ) ( gk_call_i64 c `nv` nv ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv )
         ( gk_call_i64 c `batch` batch )
         ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-        ( gk_call_i64 c `sfrom` ? ( gk_buf_ok sk ) sfrom -1 )
+        : String psf8 ( __lk_psfrom c sk sfrom )
         // (a prefill chunk's form — lk_deltanet_prep ran, no per-position
         // states kept: a block of 128 threads takes 32 columns of one
         // head, eight threads a pair of columns, 16 rows each. Every
@@ -5285,7 +5367,8 @@ if (live1) {
     ST(st, so1 + 14 * dv, s1_14);
     ST(st, so1 + 15 * dv, s1_15);
 }` )
-        ^ ( _lk_rec kit c `nl_deltanet8` ( string_data b16 ) * nv / + dv 31 32 128 plan )
+        : String b16p ( string_concat psf8 b16 )
+        ^ ( _lk_rec kit c `nl_deltanet8` ( string_data b16p ) * nv / + dv 31 32 128 plan )
     } {}
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `bt` bt ) ( gk_call_dev_in c `al` al )
     ( gk_call_dev_in c `dt` dt ) ( gk_call_dev_in c `A` A ) ( gk_call_dev c `st` st ) ( gk_call_dev c `o` o )
@@ -5295,8 +5378,8 @@ if (live1) {
         // (`keep`: the state after each position but the last into slot t
         // of `sk`, as lk_ssm_conv does)
         ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-        ( gk_call_i64 c `sfrom` ? ( gk_buf_ok sk ) sfrom -1 )
-        ^ ( _lk_rec kit c `nl_deltanet4` `LOCAL_F(sr, 32);
+        : String psf ( __lk_psfrom c sk sfrom )
+        ^ ( _lk_rec kit c `nl_deltanet4` ( string_data ( string_concat psf ( string_from `LOCAL_F(sr, 32);
 long long col = gid >> 2;
 int p = (int)(gid & 3);
 bool live = col < nv * dv;
@@ -5353,7 +5436,7 @@ for (long long t = 0; t < batch; t++) {
 }
 if (live) {
     for (int u = 0; u < 32; u++) { ST(st, so + (long long)u * dv, LD(sr, u)); }
-}` ( gk_grid * * nv dv 4 128 ) 128 plan )
+}` ) ) ) ( gk_grid * * nv dv 4 128 ) 128 plan )
     } {}
     ^ ( __lk_ew kit c `nl_deltanet` `if (gid < nv * dv) {
     long long h = gid / dv;
