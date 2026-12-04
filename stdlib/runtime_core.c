@@ -541,6 +541,249 @@ void nurl_println_int(long long n) {
  * to the capture buffer and NURL_IO_LOCK. Everything else formats with
  * `nurl_str_*` and prints with this family. */
 
+/* One print is one critical section: nurl_println writes its text and
+ * its newline under one hold, and the capture buffer (g_outbuf) is only
+ * touched under it. libc's own stream locks cover one call each, so two
+ * threads printing a line apiece could write text, text, newline,
+ * newline. Held on stdout's FILE lock — which every stdio call on stdout
+ * takes anyway, and which is recursive, so the fputs inside re-enters
+ * it — or, on the wasi-threads target, on runtime_wasm_alloc.c's lock:
+ * that libc's stdio does no locking of its own, and a torn FILE buffer
+ * is heap corruption, not just ugly output. Single-threaded wasi has
+ * nothing to serialise; nolibc has no threads, and says so. */
+#if defined(__wasi__) && defined(__wasm_atomics__)
+void nurl__io_acquire(void);
+void nurl__io_release(void);
+#  define NURL_IO_LOCK()   nurl__io_acquire()
+#  define NURL_IO_UNLOCK() nurl__io_release()
+#elif defined(__wasi__)
+#  define NURL_IO_LOCK()   ((void)0)
+#  define NURL_IO_UNLOCK() ((void)0)
+#elif defined(_WIN32)
+#  define NURL_IO_LOCK()   _lock_file(stdout)
+#  define NURL_IO_UNLOCK() _unlock_file(stdout)
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 32)) && \
+      defined(__has_include) && __has_include(<sys/single_threaded.h>)
+/* glibc says when the process has only ever had one thread, and its own
+ * stdio skips the lock then; so does this — a print loop would otherwise
+ * pay two atomics a line (+20 % on a println loop). The answer taken at
+ * the lock is the one the unlock uses: a thread started in between
+ * cannot be, since this thread is the one printing. */
+#  include <sys/single_threaded.h>
+static inline int nurl__io_lock(void) {
+    if (__libc_single_threaded) return 0;
+    flockfile(stdout);
+    return 1;
+}
+static inline void nurl__io_unlock(int held) { if (held) funlockfile(stdout); }
+#  define NURL_IO_LOCK()   int nurl__io_held = nurl__io_lock()
+#  define NURL_IO_UNLOCK() nurl__io_unlock(nurl__io_held)
+#else
+#  define NURL_IO_LOCK()   flockfile(stdout)
+#  define NURL_IO_UNLOCK() funlockfile(stdout)
+#endif
+
+#ifdef _WIN32
+/* ── A Windows console: text in and out as UTF-8 (AGORA-1134) ───────
+ *
+ * NURL text is UTF-8. A console reads the bytes a program writes in its
+ * output code page, an OEM page (437, 850) unless someone changed it, so
+ * "ä" (C3 A4) showed as "├ñ"; and it hands typed text over in its input
+ * code page, so a typed ä reached the program as one OEM byte that is no
+ * UTF-8 at all. Setting the console's code pages to UTF-8 would outlast
+ * the program in the shell that started it, and through ReadFile an
+ * older console drops non-ASCII input under a UTF-8 code page. So, as
+ * Rust, Go and Python do, text for a console goes to it in UTF-16
+ * (WriteConsoleW) and comes from it in UTF-16 (ReadConsoleW), converted
+ * here. A pipe, a file or NUL gets and gives the bytes unchanged. */
+
+/* The console behind CRT descriptor fd, or NULL for a pipe, a file, NUL
+ * or no handle. Asked on each call, not cached: a program may point a
+ * descriptor elsewhere (_dup2) while it runs. */
+static HANDLE nurl__console_of(int fd) {
+    HANDLE h = (HANDLE)_get_osfhandle(fd);
+    DWORD mode;
+    if (h == INVALID_HANDLE_VALUE || h == NULL || !GetConsoleMode(h, &mode)) return NULL;
+    return h;
+}
+
+/* The bytes of a UTF-8 sequence that the end of the last write to stdout
+ * ([0]) or stderr ([1]) cut off, held for the next write: a character
+ * written in two pieces still shows as itself. */
+static char g_con_carry[2][4];
+static size_t g_con_carry_n[2];
+
+/* How many bytes the UTF-8 sequence that lead byte c starts takes (1 for
+ * a byte that starts none: it converts to U+FFFD on its own). */
+static size_t nurl__utf8_seq_len(unsigned char c) {
+    if (c >= 0xC2 && c <= 0xDF) return 2;
+    if (c >= 0xE0 && c <= 0xEF) return 3;
+    if (c >= 0xF0 && c <= 0xF4) return 4;
+    return 1;
+}
+
+/* How many bytes from s[at] (of s[0..end)) make up the console's first
+ * `units` UTF-16 units of them, as MultiByteToWideChar converts them: a
+ * whole well-formed sequence at a time, any other byte on its own (it
+ * converts to one U+FFFD). A sequence only partly within `units` is not
+ * counted. */
+static size_t nurl__utf8_bytes_for_units(const char *s, size_t at, size_t end, int units) {
+    size_t b = at;
+    int got = 0;
+    while (b < end) {
+        size_t seg = nurl__utf8_seq_len((unsigned char)s[b]);
+        if (b + seg > end) seg = 1;
+        for (size_t k = 1; k < seg; k++)
+            if (((unsigned char)s[b + k] & 0xC0) != 0x80) { seg = 1; break; }
+        int u = MultiByteToWideChar(CP_UTF8, 0, s + b, (int)seg, NULL, 0);
+        if (u <= 0) u = 1;
+        if (got + u > units) break;
+        got += u;
+        b += seg;
+    }
+    return b - at;
+}
+
+/* n bytes of UTF-8 to console h (slot 0 stdout, 1 stderr), as UTF-16.
+ * The caller holds NURL_IO_LOCK and has flushed f (stdout or stderr), so
+ * nothing written through that stream earlier lands after this. A byte
+ * that is not UTF-8 shows as U+FFFD, as a UTF-8 terminal shows it
+ * elsewhere. Should the console stop taking text, what it did not take
+ * goes to f as bytes, as it went before there was this path: no byte is
+ * lost unreported, and none is written twice. */
+static void nurl__console_write(HANDLE h, FILE *f, int slot, const char *p, size_t n) {
+    char *own = NULL;
+    const char *s = p;
+    size_t len = n;
+    if (g_con_carry_n[slot]) {
+        size_t cn = g_con_carry_n[slot];
+        own = (char *)malloc(cn + n);
+        if (!own) nurl__oom((unsigned long long)(cn + n));
+        memcpy(own, g_con_carry[slot], cn);
+        memcpy(own + cn, p, n);
+        s = own;
+        len = cn + n;
+    }
+    /* Hold back a sequence the end cuts off: its lead byte is among the
+     * last three, and it needs more bytes than follow it. */
+    size_t cut = len;
+    for (size_t k = 1; k <= 3 && k <= len; k++) {
+        unsigned char c = (unsigned char)s[len - k];
+        if ((c & 0xC0) == 0x80) continue;
+        if (nurl__utf8_seq_len(c) > k) cut = len - k;
+        break;
+    }
+    memcpy(g_con_carry[slot], s + cut, len - cut);
+    g_con_carry_n[slot] = len - cut;
+    wchar_t w[8192];
+    size_t done = 0;
+    while (done < cut) {
+        /* At most 8192 bytes a piece, ending between two sequences: as
+         * many UTF-16 units at most, and no character split. */
+        size_t m = cut - done;
+        if (m > 8192) {
+            m = 8192;
+            while (m > 1 && ((unsigned char)s[done + m] & 0xC0) == 0x80) m--;
+        }
+        int wn = MultiByteToWideChar(CP_UTF8, 0, s + done, (int)m, w, 8192);
+        int off = 0;
+        while (off < wn) {
+            DWORD put = 0;
+            if (!WriteConsoleW(h, w + off, (DWORD)(wn - off), &put, NULL) || put == 0) break;
+            off += (int)put;
+        }
+        if (off < wn) {
+            /* The console took the first `off` units: the rest, the bytes
+             * held back included, goes through the C stream instead. */
+            done += nurl__utf8_bytes_for_units(s, done, done + m, off);
+            g_con_carry_n[slot] = 0;
+            fwrite(s + done, 1, len - done, f);
+            fflush(f);
+            break;
+        }
+        done += m;
+    }
+    free(own);
+}
+
+/* n bytes to stdout (fd 1) or stderr (fd 2) through the console, when it
+ * is one: 1. 0 when it is not, and the caller writes them as it would
+ * have. Called with NURL_IO_LOCK held. */
+static int nurl__console_put(int fd, const char *p, size_t n) {
+    HANDLE h = nurl__console_of(fd);
+    if (!h) return 0;
+    FILE *f = fd == 1 ? stdout : stderr;
+    fflush(f);
+    nurl__console_write(h, f, fd - 1, p, n);
+    return 1;
+}
+
+/* What the console was typed, as UTF-8: one ReadConsoleW's text,
+ * converted, handed out a byte at a time by nurl__con_getc. Its readers
+ * take g_con_in_lock: two threads reading stdin each get whole bytes. */
+static char  *g_con_in;
+static size_t g_con_in_len, g_con_in_pos;
+static int    g_con_in_eof;      /* an end of input waits behind the bytes */
+static wchar_t g_con_in_held;    /* a '\r' or high surrogate a read ended on */
+static SRWLOCK g_con_in_lock = SRWLOCK_INIT;
+
+/* Refills g_con_in from console h: 1, or 0 when the console has nothing
+ * more to give (the read failed or was cut short: Ctrl+C). The console
+ * hands a typed line over when Enter is pressed, ending it "\r\n"; that
+ * is "\n" here, as the C runtime's text mode makes it. Ctrl+Z (then
+ * Enter) is the end of input, as it is to the C runtime: what precedes
+ * it is read first, and the next read asks the console again. */
+static int nurl__con_fill(HANDLE h) {
+    wchar_t w[4096];
+    DWORD got = 0;
+    size_t wn = 0;
+    if (g_con_in_held) { w[wn++] = g_con_in_held; g_con_in_held = 0; }
+    int ended = !ReadConsoleW(h, w + wn, (DWORD)(4096 - wn), &got, NULL) || got == 0;
+    if (ended) {
+        if (wn == 0) return 0;
+        got = 0;     /* what was held goes through on its own */
+    }
+    wn += got;
+    for (size_t i = 0; i < wn; i++) {
+        if (w[i] == 0x1A) { wn = i; g_con_in_eof = 1; break; }
+    }
+    if (!g_con_in_eof && !ended && wn > 0) {
+        wchar_t last = w[wn - 1];
+        if (last == L'\r' || (last >= 0xD800 && last <= 0xDBFF)) { g_con_in_held = last; wn--; }
+    }
+    size_t k = 0;
+    for (size_t i = 0; i < wn; i++) {
+        if (w[i] == L'\r' && i + 1 < wn && w[i + 1] == L'\n') continue;
+        w[k++] = w[i];
+    }
+    wn = k;
+    free(g_con_in);
+    g_con_in = NULL;
+    g_con_in_len = g_con_in_pos = 0;
+    if (wn == 0) return 1;
+    int bn = WideCharToMultiByte(CP_UTF8, 0, w, (int)wn, NULL, 0, NULL, NULL);
+    if (bn <= 0) return 1;
+    g_con_in = (char *)malloc((size_t)bn);
+    if (!g_con_in) nurl__oom((unsigned long long)bn);
+    WideCharToMultiByte(CP_UTF8, 0, w, (int)wn, g_con_in, bn, NULL, NULL);
+    g_con_in_len = (size_t)bn;
+    return 1;
+}
+
+/* The next byte typed at console h, or EOF; the caller holds
+ * g_con_in_lock. */
+static int nurl__con_getc(HANDLE h) {
+    while (g_con_in_pos == g_con_in_len) {
+        if (g_con_in_eof) { g_con_in_eof = 0; return EOF; }
+        if (!nurl__con_fill(h)) return EOF;
+    }
+    return (unsigned char)g_con_in[g_con_in_pos++];
+}
+
+/* Gives back the byte nurl__con_getc just returned. */
+static void nurl__con_ungetc(void) { if (g_con_in_pos > 0) g_con_in_pos--; }
+#endif
+
 /* Read an integer from stdin, equivalent to scanf("%lld") but built from
  * getchar/ungetc so it does not pull in scanf — whose glibc >= 2.38 C23
  * redirect (__isoc23_scanf) is undefined when the LTO runtime bitcode is
@@ -548,16 +791,35 @@ void nurl_println_int(long long n) {
  * whitespace, takes an optional sign, accumulates digits, and pushes the
  * first non-digit back so the next read sees it — exactly as scanf leaves it.
  * Returns 0 when no digits are present. */
+#ifdef _WIN32
+/* A console's bytes come from nurl__con_getc (UTF-8, see above); any
+ * other stdin's from its C stream. */
+#  define NURL__IN_GETC(con)   ((con) ? nurl__con_getc(con) : getchar())
+#  define NURL__IN_UNGETC(con, c) \
+       do { if (con) nurl__con_ungetc(); else ungetc((c), stdin); } while (0)
+#  define NURL__IN_BEGIN(con) \
+       HANDLE con = nurl__console_of(0); \
+       if (con) AcquireSRWLockExclusive(&g_con_in_lock)
+#  define NURL__IN_END(con) \
+       do { if (con) ReleaseSRWLockExclusive(&g_con_in_lock); } while (0)
+#else
+#  define NURL__IN_GETC(con)      getchar()
+#  define NURL__IN_UNGETC(con, c) ungetc((c), stdin)
+#  define NURL__IN_BEGIN(con)     int con = 0
+#  define NURL__IN_END(con)       ((void)(con))
+#endif
 long long nurl_read_int(void) {
+    NURL__IN_BEGIN(con);
     int c;
-    do { c = getchar(); } while (c == ' ' || c == '\t' || c == '\n' ||
-                                 c == '\r' || c == '\f' || c == '\v');
+    do { c = NURL__IN_GETC(con); } while (c == ' ' || c == '\t' || c == '\n' ||
+                                          c == '\r' || c == '\f' || c == '\v');
     int neg = 0;
-    if (c == '+' || c == '-') { neg = (c == '-'); c = getchar(); }
+    if (c == '+' || c == '-') { neg = (c == '-'); c = NURL__IN_GETC(con); }
     long long n = 0;
     int any = 0;
-    while (c >= '0' && c <= '9') { n = n * 10 + (c - '0'); c = getchar(); any = 1; }
-    if (c != EOF) ungetc(c, stdin);
+    while (c >= '0' && c <= '9') { n = n * 10 + (c - '0'); c = NURL__IN_GETC(con); any = 1; }
+    if (c != EOF) NURL__IN_UNGETC(con, c);
+    NURL__IN_END(con);
     if (!any) return 0;
     return neg ? -n : n;
 }
@@ -571,17 +833,19 @@ const char* nurl_read_line(void) {
     if (!buf) return strdup("");
     int got_any = 0;
     int c;
-    while ((c = fgetc(stdin)) != EOF) {
+    NURL__IN_BEGIN(con);
+    while ((c = NURL__IN_GETC(con)) != EOF) {
         got_any = 1;
         if (c == '\n') break;
         if (len + 2 > cap) {
             cap *= 2;
             char *nb = (char*)realloc(buf, cap);
-            if (!nb) { free(buf); return strdup(""); }
+            if (!nb) { NURL__IN_END(con); free(buf); return strdup(""); }
             buf = nb;
         }
         buf[len++] = (char)c;
     }
+    NURL__IN_END(con);
     if (c == EOF && !got_any) {
         g_stdin_eof_flag = 1;
         free(buf);
@@ -619,6 +883,20 @@ long long nurl_stream_read(void *stream, void *buf, long long n) {
     if (n <= 0) return 0;
     if (!stream || !buf || (unsigned long long)n > SIZE_MAX) { errno = EINVAL; return -1; }
     FILE *f = (FILE *)stream;
+#ifdef _WIN32
+    /* stdin at a console: its UTF-8, from the bytes nurl_read_line left
+     * on. Up to n bytes, fewer only at the end of input, as fread. */
+    if (f == stdin) {
+        NURL__IN_BEGIN(con);
+        if (con) {
+            long long got = 0;
+            int c;
+            while (got < n && (c = nurl__con_getc(con)) != EOF) ((char *)buf)[got++] = (char)c;
+            NURL__IN_END(con);
+            return got;
+        }
+    }
+#endif
     size_t got = nurl__fread_retry(buf, (size_t)n, f);
     return ferror(f) ? -1 : (long long)got;
 }
@@ -627,8 +905,8 @@ long long nurl_stdin_read(void *buf, long long n) {
     return nurl_stream_read(stdin, buf, n);
 }
 
-/* NURL_IO_LOCK is defined further down (with nurl_print); these two are
- * declared before it, so they take the lock through the same helpers. */
+/* On wasi-threads these take the print lock through the helpers that
+ * NURL_IO_LOCK (above) expands to there. */
 #if defined(__wasi__) && defined(__wasm_atomics__)
 void nurl__io_acquire(void);
 void nurl__io_release(void);
@@ -683,7 +961,16 @@ void nurl_enable_vt(void) {}
 #    define ENABLE_ECHO_INPUT 0x0004
 #  endif
 const char* nurl_read_password(const char *prompt) {
-    if (prompt && *prompt) { fputs(prompt, stderr); fflush(stderr); }
+    if (prompt && *prompt) {
+        /* Under the print lock: the console write shares stderr's
+         * carried bytes with nurl_eprint. Let go before the read, so
+         * other threads print while this one waits for the user. */
+        NURL_IO_LOCK();
+        if (!nurl__console_put(2, prompt, strlen(prompt))) {
+            fputs(prompt, stderr); fflush(stderr);
+        }
+        NURL_IO_UNLOCK();
+    }
     HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
     DWORD mode = 0;
     int toggled = 0;
@@ -886,48 +1173,6 @@ void nurl_print_buf_unwind(void) {
  * `nurl_flush_stdout` is exported for anything else that needs it. */
 static int g_stdout_tty = -1;
 
-/* One print is one critical section: nurl_println writes its text and
- * its newline under one hold, and the capture buffer (g_outbuf) is only
- * touched under it. libc's own stream locks cover one call each, so two
- * threads printing a line apiece could write text, text, newline,
- * newline. Held on stdout's FILE lock — which every stdio call on stdout
- * takes anyway, and which is recursive, so the fputs inside re-enters
- * it — or, on the wasi-threads target, on runtime_wasm_alloc.c's lock:
- * that libc's stdio does no locking of its own, and a torn FILE buffer
- * is heap corruption, not just ugly output. Single-threaded wasi has
- * nothing to serialise; nolibc has no threads, and says so. */
-#if defined(__wasi__) && defined(__wasm_atomics__)
-void nurl__io_acquire(void);
-void nurl__io_release(void);
-#  define NURL_IO_LOCK()   nurl__io_acquire()
-#  define NURL_IO_UNLOCK() nurl__io_release()
-#elif defined(__wasi__)
-#  define NURL_IO_LOCK()   ((void)0)
-#  define NURL_IO_UNLOCK() ((void)0)
-#elif defined(_WIN32)
-#  define NURL_IO_LOCK()   _lock_file(stdout)
-#  define NURL_IO_UNLOCK() _unlock_file(stdout)
-#elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 32)) && \
-      defined(__has_include) && __has_include(<sys/single_threaded.h>)
-/* glibc says when the process has only ever had one thread, and its own
- * stdio skips the lock then; so does this — a print loop would otherwise
- * pay two atomics a line (+20 % on a println loop). The answer taken at
- * the lock is the one the unlock uses: a thread started in between
- * cannot be, since this thread is the one printing. */
-#  include <sys/single_threaded.h>
-static inline int nurl__io_lock(void) {
-    if (__libc_single_threaded) return 0;
-    flockfile(stdout);
-    return 1;
-}
-static inline void nurl__io_unlock(int held) { if (held) funlockfile(stdout); }
-#  define NURL_IO_LOCK()   int nurl__io_held = nurl__io_lock()
-#  define NURL_IO_UNLOCK() nurl__io_unlock(nurl__io_held)
-#else
-#  define NURL_IO_LOCK()   flockfile(stdout)
-#  define NURL_IO_UNLOCK() funlockfile(stdout)
-#endif
-
 /* Print without a trailing newline. */
 /* The body of nurl_print, for a caller already holding NURL_IO_LOCK: a
  * line printed in two parts (text, newline) holds the lock across both,
@@ -942,6 +1187,9 @@ static void nurl__print_locked(const char *s) {
         memcpy(g_outbuf + g_outbuf_len, s, n + 1);
         g_outbuf_len += n;
     } else {
+#ifdef _WIN32
+        if (nurl__console_put(1, s, strlen(s))) return;
+#endif
         if (g_stdout_tty < 0) g_stdout_tty = nurl_stdout_isatty() ? 1 : 0;
         fputs(s, stdout);
         if (g_stdout_tty) fflush(stdout);
@@ -969,6 +1217,9 @@ void nurl_print_bytes(const char *p, long long n) {
         g_outbuf_len += (size_t)n;
         g_outbuf[g_outbuf_len] = '\0';
     } else {
+#ifdef _WIN32
+        if (nurl__console_put(1, p, (size_t)n)) { NURL_IO_UNLOCK(); return; }
+#endif
         if (g_stdout_tty < 0) g_stdout_tty = nurl_stdout_isatty() ? 1 : 0;
         fwrite(p, 1, (size_t)n, stdout);
         if (g_stdout_tty) fflush(stdout);
@@ -1009,8 +1260,14 @@ void nurl_println(const char *s)  { NURL_IO_LOCK(); nurl__print_locked(s); nurl_
  * produced them. The extra fflush is free when nothing is pending, and
  * stderr writes are diagnostics — orders of magnitude rarer than the
  * stdout prints this buffering is here to make cheap. */
-void nurl_eprint(const char *s)   { if (!s) s = ""; NURL_IO_LOCK(); fflush(stdout); fputs(s, stderr); fflush(stderr); NURL_IO_UNLOCK(); }
-void nurl_eprintln(const char *s) { if (!s) s = ""; NURL_IO_LOCK(); fflush(stdout); fputs(s, stderr); fputc('\n', stderr); fflush(stderr); NURL_IO_UNLOCK(); }
+/* On Windows a console takes the text through nurl__console_put. */
+#ifdef _WIN32
+#  define NURL__EPUT(s, n) do { if (!nurl__console_put(2, (s), (n))) fwrite((s), 1, (n), stderr); } while (0)
+#else
+#  define NURL__EPUT(s, n) fwrite((s), 1, (n), stderr)
+#endif
+void nurl_eprint(const char *s)   { if (!s) s = ""; NURL_IO_LOCK(); fflush(stdout); NURL__EPUT(s, strlen(s)); fflush(stderr); NURL_IO_UNLOCK(); }
+void nurl_eprintln(const char *s) { if (!s) s = ""; NURL_IO_LOCK(); fflush(stdout); NURL__EPUT(s, strlen(s)); NURL__EPUT("\n", 1); fflush(stderr); NURL_IO_UNLOCK(); }
 
 /* The integer overloads on stderr. Same stack digit loop as
  * nurl_print_int — no allocation, so a diagnostic that prints a count
@@ -2066,6 +2323,27 @@ static char *nurl__read_all(FILE *f, const char *name, size_t cap) {
  * file. Its logical filename is supplied separately by the compiler caller. */
 const char* nurl_read_stdin(void) {
 #ifdef _WIN32
+    {
+        /* Typed at a console: its UTF-8, up to the end of input. */
+        NURL__IN_BEGIN(con);
+        if (con) {
+            size_t cap = 4096, len = 0;
+            char *buf = (char *)malloc(cap + 1);
+            if (!buf) nurl__oom((unsigned long long)cap + 1);
+            int c;
+            while ((c = nurl__con_getc(con)) != EOF) {
+                if (len == cap) {
+                    cap *= 2;
+                    buf = (char *)realloc(buf, cap + 1);
+                    if (!buf) nurl__oom((unsigned long long)cap + 1);
+                }
+                buf[len++] = (char)c;
+            }
+            NURL__IN_END(con);
+            buf[len] = '\0';
+            return buf;
+        }
+    }
     int old_mode = _setmode(_fileno(stdin), _O_BINARY);
     if (old_mode == -1) {
         fprintf(stderr, "nurlc: cannot read stdin in binary mode\n");
