@@ -405,6 +405,15 @@ $ `stdlib/core/slice.nu`
     GkBuf embq  // a chunk's raw token-table rows, for lk_embd_dequant
     i embq_gt  // their GGUF type (-1: dequantised on the host)
     i embq_rb  // bytes a raw row
+    // the weights' one device allocation (CUDA): each weight a view into it
+    // — a cuMemAlloc of its own rounds every tensor up to 2 MB pages, ~600
+    // MB over a 27B model's 850 tensors
+    GkBuf arena
+    i arena_off  // bytes handed out
+    i arena_len  // bytes it holds (0: no arena)
+    GkBuf chunk  // the 32 MB chunk small blocks come from after the weights
+    i chunk_off
+    i chunk_len
     i nsm  // the device's SMs (the stream-K grid; 0: plain GEMM)
     i g8_ptr
     i g8_off
@@ -478,7 +487,7 @@ $ `stdlib/core/slice.nu`
         F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
         -1 ( __lm_w_none ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F
-        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) -1 0 0 0 0 0 0 0 } )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) -1 0 ( gk_buf_none GK_F32 ) 0 0 ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 0 0 } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -561,6 +570,37 @@ $ `stdlib/core/slice.nu`
 // once surfaced as an all-zero forward pass: the model "ran" and produced
 // token 0 forever, instead of an error naming the cause.)
 @ __lm_block inout LlmImpl m i bytes → GkBuf {
+    // (from the weights' arena while it has room: 256-byte aligned views)
+    : i rb * / + bytes 255 256 256
+    ? & > . m arena_len 0 <= + . m arena_off rb . m arena_len {
+        : GkBuf av ( gk_buf_view . m arena / . m arena_off 4 / + bytes 3 4 )
+        = . m arena_off + . m arena_off rb
+        ? ( gk_buf_ok av ) { = . m dev_bytes + . m dev_bytes * 4 ( gk_buf_len av ) } { = . m alloc_failed T }
+        ^ av
+    } {}
+    // (after the weights: blocks under 8 MB share 32 MB chunks — DeltaNet's
+    // 240 states of 3.1 MB were 4 MB each from the driver)
+    ? & & . m warp == . m arena_len 0 < rb 8388608 {
+        ? > + . m chunk_off rb . m chunk_len {
+            = . m chunk ( gk_dbuf_new . m kit 8388608 GK_F32 )
+            ? ( gk_buf_ok . m chunk ) { = . m chunk_len 33554432 = . m chunk_off 0 } { = . m chunk_len 0 }
+        } {}
+        ? <= + . m chunk_off rb . m chunk_len {
+            : GkBuf cv ( gk_buf_view . m chunk / . m chunk_off 4 / + bytes 3 4 )
+            = . m chunk_off + . m chunk_off rb
+            ? ( gk_buf_ok cv ) { = . m dev_bytes + . m dev_bytes * 4 ( gk_buf_len cv ) } { = . m alloc_failed T }
+            ^ cv
+        } {}
+    } {}
+    ^ ( __lm_block_own m bytes )
+}
+
+// A block of its own (not the arena's): a temporary given back soon.
+@ __lm_has_st LlmImpl m → b {
+    ?? . m st { T _s → { ^ T } F → { ^ F } }
+}
+
+@ __lm_block_own inout LlmImpl m i bytes → GkBuf {
     : GkBuf b ( gk_dbuf_new . m kit / + bytes 3 4 GK_F32 )
     ? ( gk_buf_ok b ) { = . m dev_bytes + . m dev_bytes * 4 ( gk_buf_len b ) } { = . m alloc_failed T }
     ^ b
@@ -609,7 +649,8 @@ $ `stdlib/core/slice.nu`
         F → {}
     }
     ? & ( __lm_native gt ) > nb 0 {
-        : GkBuf bq ( __lm_block m nb )
+        // (a q8_0 tensor's interleaved copy is a temporary: not the arena's)
+        : GkBuf bq ? & == gt 8 & > ne0 0 == % ne0 32 0 ( __lm_block_own m nb ) ( __lm_block m nb )
         ? ( gk_buf_ok bq ) {} { ^ ( lk_w_none ) }
         : i _t0 ( monotonic_ns )
         // every native type is a whole number of 16-bit words: up as halves
@@ -1627,6 +1668,27 @@ $ `stdlib/core/slice.nu`
     = . m embd_idx ( gguf_find_tensor gg `token_embd.weight` )
     ? & < . m embd_idx 0 < . m st_embd 0 { = ok F } {}
 
+    // the arena: every GGUF tensor the device takes, 256-byte aligned —
+    // the token table stays on the host (unless the output projection is
+    // tied to it), the MTP block's layer off when NURLLAMA_MTP=0
+    ? & & . m warp ! ( __lm_has_st m ) == . m n_expert 0 {
+        : ~ b mtp_off F
+        ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = mtp_off T } {} } F → {} }
+        : String mpre ( __lm_tname . m n_layer `` )
+        : b tied < ( gguf_find_tensor gg `output.weight` ) 0
+        : ~ i est 0
+        : ( Vec GgufTensor ) tts ( gguf_tensors gg )
+        : ~ i ti2 0
+        ~ < ti2 ( vec_len [GgufTensor] tts ) {
+            : GgufTensor tt ( vec_at [GgufTensor] tts ti2 )
+            : b skip | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) )
+            ? | skip < . tt nbytes 0 {} { = est + est * / + . tt nbytes 255 256 256 }
+            = ti2 + ti2 1
+        }
+        = . m arena ( gk_dbuf_new . m kit / est 4 GK_F32 )
+        ? ( gk_buf_ok . m arena ) { = . m arena_len est = . m arena_off 0 } {}
+    } {}
+
     // weights
     : LkW onw ( __lm_upload m gg `output_norm.weight` )
     = . m out_norm . onw f
@@ -1806,6 +1868,14 @@ $ `stdlib/core/slice.nu`
     }
 
     ( __lm_lp `weights_upload` )
+    // (what the arena did not hand out stays unused; later blocks are
+    // their own)
+    ? & > . m arena_len 0 ( __lm_verbose ) {
+        : String am ( string_from `[nurllama] weights arena: ` )
+        ( string_push_int am / . m arena_off 1048576 ) ( string_push_str am ` of ` ) ( string_push_int am / . m arena_len 1048576 ) ( string_push_str am ` MiB used` )
+        ( nurl_eprintln ( string_data am ) )
+    } {}
+    = . m arena_len 0
     ? __lm_lprof {
         : String um ( string_from `[load]   copy=` )
         ( string_push_int um / __lm_up_ns 1000000 )
@@ -1859,13 +1929,17 @@ $ `stdlib/core/slice.nu`
         : i nlin - - . m n_layer nfull ? >= . m mtp_L 0 -1 0
         : i ssm_cd + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
         : i st_bytes ? . m hybrid * * + 8 ? >= . m mtp_L 0 * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
-        : i reserve + * 640 1048576 st_bytes
+        : i reserve + * 576 1048576 st_bytes
         : i avail - ( gk_mem_free . m kit ) reserve
         : ~ i fit ? > per_pos 0 / avail per_pos . m n_ctx
         = fit * / fit 256 256
         ? < fit 256 { = fit 256 } {}
         ? < fit . m n_ctx { = . m n_ctx fit } {}
         ? ( __lm_verbose ) {
+            : String fm ( string_from `[nurllama] free ` )
+            ( string_push_int fm / ( gk_mem_free . m kit ) 1048576 ) ( string_push_str fm ` MiB, reserve ` ) ( string_push_int fm / reserve 1048576 )
+            ( string_push_str fm ` MiB, ` ) ( string_push_int fm per_pos ) ( string_push_str fm ` B a position` )
+            ( nurl_eprintln ( string_data fm ) )
             : String cm ( string_from `[nurllama] context: ` )
             ( string_push_int cm . m n_ctx ) ( string_push_str cm ` positions (as large as the device holds)` )
             ( nurl_eprintln ( string_data cm ) )
