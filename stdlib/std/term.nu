@@ -65,8 +65,12 @@ raw : TermState { i fd ( Vec u ) saved }
     ^ out
 }
 
+// isatty(3) answers nonzero for a terminal, so the test is != 0, never
+// == 1: 1 on POSIX, and on Windows the runtime's own isatty, the same for
+// an MSVC and a MinGW image, answers 1 for a console and 0 for anything
+// else (the C runtime's answers 64, for NUL and serial ports too).
 @ term_is_tty i fd → b {
-    ^ == # i ( isatty # i32 fd ) 1
+    ^ != # i ( isatty # i32 fd ) 0
 }
 
 // Save the current termios for `fd`, switch it to raw (cfmakeraw:

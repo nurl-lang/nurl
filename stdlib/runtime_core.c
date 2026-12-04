@@ -2960,6 +2960,60 @@ static OVERLAPPED nurl__ov_at(long long off) {
 }
 #endif
 
+/* open(2) for std/pfile.nu: `flags` are the open flags posix_const
+ * answers (O_RDONLY / O_RDWR, O_CREAT, O_TRUNC, O_EXCL, O_BINARY,
+ * O_CLOEXEC), `mode` the permission bits of a file it creates. Returns
+ * the descriptor, or -1 with errno set.
+ *
+ * On Windows the CRT's _open shares the file for reading and writing but
+ * not for DELETE, so while the descriptor is open nobody — the holder
+ * included — can rename or delete the file: a download staged in a file
+ * the downloader holds (and locks) could not be moved into place when
+ * done, where POSIX renames an open file without a second thought. Here
+ * the file is opened with CreateFileA sharing read, write AND delete, and
+ * the handle wrapped in a CRT descriptor (_open_osfhandle), so close(),
+ * the positional I/O above and nurl_fd_try_lock work on it unchanged.
+ * The path is read in the ANSI code page, as _open, fopen (read_file,
+ * file_open) and MoveFileExA (fs_rename) read it: one name, one file,
+ * whichever of them reaches it. A path built from getenv (a home
+ * directory) comes in that code page too, so a UTF-8 reading would
+ * refuse a user directory whose name is not ASCII.
+ * O_CLOEXEC is the CRT's _O_NOINHERIT there (posix_const): the handle is
+ * not inherited. Elsewhere it is open(2) itself. */
+#ifdef __wasi__
+#  include <fcntl.h>
+#endif
+int nurl_fd_open(const char *path, int flags, int mode) {
+    if (!path || !*path) { errno = EINVAL; return -1; }
+#ifdef _WIN32
+    int acc = flags & (_O_RDONLY | _O_WRONLY | _O_RDWR);
+    DWORD access = acc == _O_RDWR ? GENERIC_READ | GENERIC_WRITE
+                 : acc == _O_WRONLY ? GENERIC_WRITE : GENERIC_READ;
+    DWORD disp;
+    if ((flags & _O_CREAT) && (flags & _O_EXCL)) disp = CREATE_NEW;
+    else if ((flags & _O_CREAT) && (flags & _O_TRUNC)) disp = CREATE_ALWAYS;
+    else if (flags & _O_CREAT) disp = OPEN_ALWAYS;
+    else if (flags & _O_TRUNC) disp = TRUNCATE_EXISTING;
+    else disp = OPEN_EXISTING;
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof sa);
+    sa.nLength = sizeof sa;
+    sa.bInheritHandle = (flags & _O_NOINHERIT) ? FALSE : TRUE;
+    DWORD attrs = (flags & _O_CREAT) && !(mode & 0200) ? FILE_ATTRIBUTE_READONLY
+                                                        : FILE_ATTRIBUTE_NORMAL;
+    HANDLE h = CreateFileA(path, access,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           &sa, disp, attrs, NULL);
+    if (h == INVALID_HANDLE_VALUE) return nurl__fs_windows_error(GetLastError());
+    int fd = _open_osfhandle((intptr_t)h,
+                             flags & (_O_RDONLY | _O_APPEND | _O_NOINHERIT));
+    if (fd < 0) { CloseHandle(h); errno = EMFILE; return -1; }
+    return fd;
+#else
+    return open(path, flags, (mode_t)mode);
+#endif
+}
+
 long long nurl_pread(int fd, void *buf, long long n, long long off) {
     if (!buf || n < 0 || off < 0) return -1;
 #ifdef _WIN32
@@ -3054,17 +3108,27 @@ long long nurl_fd_truncate(int fd, long long len) {
  *          its locks belong to the process, so a second open in the same
  *          process takes it too, and closing ANY descriptor of the file
  *          drops it.)
- *   Windows: LockFileEx on the file's first byte, exclusive, fail
- *          immediately. Locking past the end of a file is allowed.
+ *   Windows: LockFileEx on ONE byte at the top of the offset space
+ *          (NURL__LOCK_BYTE), exclusive, fail immediately. Windows byte-
+ *          range locks are MANDATORY: another handle's ReadFile or
+ *          WriteFile over a locked byte fails with ERROR_LOCK_VIOLATION,
+ *          so a lock on byte 0 made the locked file unreadable through
+ *          any other open (hub's sha256 pass over its own staging file
+ *          answered "cannot read"). No file reaches that offset, so this
+ *          lock only meets other locks, as flock(2)'s does. Locking past
+ *          the end of a file is allowed.
  *   WASI: no locks; 0, for the reason nurl_fd_sync gives for its 0. */
 #if !defined(_WIN32) && !defined(__wasi__)
 #include <sys/file.h>
+#endif
+#ifdef _WIN32
+#define NURL__LOCK_BYTE 0x7ffffffffffffffeLL
 #endif
 long long nurl_fd_try_lock(int fd) {
 #ifdef _WIN32
     HANDLE h = (HANDLE)_get_osfhandle(fd);
     if (h == INVALID_HANDLE_VALUE) { errno = EBADF; return -1; }
-    OVERLAPPED ov = nurl__ov_at(0);
+    OVERLAPPED ov = nurl__ov_at(NURL__LOCK_BYTE);
     if (LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) return 0;
     if (GetLastError() == ERROR_LOCK_VIOLATION) return 1;
     errno = EIO;
@@ -9979,7 +10043,6 @@ int mkstemp(char *tmpl) {
  * are in scope, a mismatched definition is a compile error. The IR calls
  * `i64 @write`; a 32-bit C return lands zero-extended in RAX on x64, the
  * same contract every other narrow extern already rides. */
-int isatty(int fd)                         { return _isatty(fd); }
 int write(int fd, const void *buf, unsigned int n) {
     return _write(fd, buf, n);
 }
@@ -9998,9 +10061,25 @@ int   closedir(void *d)                    { (void)d; errno = ENOSYS; return -1;
  * stdlib\runtime.mingw.o lacked them and anything importing std/net or
  * ext/http failed to link on Windows (reported in the field on
  * v0.27.0). One definition for both ABIs; the MSVC pragma tier keeps
- * only what mingw genuinely provides (isatty/_write forwards, mkstemp,
- * the dirent trio). */
+ * only what mingw genuinely provides (the _write forward, mkstemp, the
+ * dirent trio). */
 #  include <io.h>     /* _get_osfhandle — both ABIs spell it this way */
+
+/* POSIX's isatty answers 1 for a terminal. The C runtime's, UCRT's
+ * _isatty and the msvcrt isatty a MinGW link binds alike, answers 64
+ * (which a caller testing `== 1` read as "not a terminal": ncode --wizard
+ * refused every Windows console), and answers it for ANY character
+ * device: NUL, a printer, a serial port. A terminal here is a console,
+ * the one device GetConsoleMode accepts: 1 for it, else 0 with ENOTTY.
+ * Defined for both ABIs: this object comes before the CRT in the link,
+ * so the MinGW image takes this one over msvcrt's. */
+int isatty(int fd) {
+    DWORD mode;
+    HANDLE h = (HANDLE)_get_osfhandle(fd);
+    if (h != INVALID_HANDLE_VALUE && _isatty(fd) && GetConsoleMode(h, &mode)) return 1;
+    errno = ENOTTY;
+    return 0;
+}
 #  ifndef CLOCK_REALTIME
 #    define CLOCK_REALTIME  0
 #  endif

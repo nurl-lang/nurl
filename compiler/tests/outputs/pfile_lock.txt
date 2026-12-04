@@ -4,5 +4,8 @@ EXIT 0
 OUTPUT
 first:         held by this handle
 second:        held by another
+read_file:     locked bytes
+second reads:  locked
 another file:  held by this handle
+rename held:    ok
 second, after: held by this handle

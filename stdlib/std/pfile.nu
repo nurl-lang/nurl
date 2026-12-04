@@ -41,10 +41,12 @@
 // same file, the last one closes it, and copies may be used from any
 // number of threads at once — positional reads and writes never move a
 // shared position (on Windows they are ReadFile / WriteFile at an
-// offset, stdlib/runtime_core.c). What `pfile_read_at` fills is the
-// slice it is handed, so it is a change to that storage: handing it a
-// view a read guard or an Arc lends is a compile error (docs/MEMORY.md
-// §6.5), and `pfile_write_at` only reads its slice. There is no early
+// offset, stdlib/runtime_core.c). As on POSIX, an open file can be
+// renamed or deleted (on Windows it is opened sharing delete): a
+// download staged in a held, locked file is moved into place before the
+// handle goes. What `pfile_read_at` fills is the slice it is handed, so
+// it is a change to that storage: handing it a view a read guard or an
+// Arc lends is a compile error (docs/MEMORY.md §6.5), and `pfile_write_at` only reads its slice. There is no early
 // close: a descriptor closed while another thread still holds the handle
 // could be reused by the next open and read there.
 
@@ -67,6 +69,11 @@ $ `stdlib/std/fs.nu`
 & `c` @ nurl_fd_truncate i32 fd i len → i
 
 & `c` @ nurl_fd_try_lock i32 fd → i
+
+// open(2), and on Windows a CreateFileA that shares the file for delete
+// too, so a held file can be renamed or deleted as on POSIX
+// (stdlib/runtime_core.c).
+& `c` @ nurl_fd_open in s path i32 flags i32 mode → i32
 
 : i PFILE_READ 0
 : i PFILE_RW 1
@@ -117,7 +124,7 @@ $ `stdlib/std/fs.nu`
     // taken on it (pfile_try_lock), past the handle's owner.
     : i cx ( posix_const `O_CLOEXEC` )
     ? > cx 0 { = flags | flags cx } {}
-    : i32 fd ( open path # i32 flags # i32 420 )
+    : i32 fd ( nurl_fd_open path # i32 flags # i32 420 )
     ? < # i fd 0 { ^ @ !PFile IoErr { F ( __pfile_err ) } } {}
     ^ @ !PFile IoErr { T @ PFile { ( shared_new [PFileImpl] @ PFileImpl { # i fd } ) } }
 }
