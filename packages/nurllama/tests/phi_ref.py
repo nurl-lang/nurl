@@ -74,7 +74,7 @@ def step(tok, pos):
         k = rope_neox(k, n_kv, pos)
         Kc[L] = np.vstack([Kc[L], k])
         Vc[L] = np.vstack([Vc[L], v])
-        lo = max(0, pos - window) if window > 0 else 0
+        lo = max(0, pos - window + 1) if window > 0 else 0
         out = np.zeros(q_dim, dtype=f32)
         for h in range(n_head):
             kh = h // (n_head // n_kv)

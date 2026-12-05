@@ -33,6 +33,11 @@
 //                 template's `<|system|>Reasoning Effort: Max` (its default
 //                 effort), and an assistant turn always carries its
 //                 <think>…</think> block, empty when it has none
+//   CHAT_GEMMA4   <|turn>user\n…<turn|>\n  (gemma4: a system turn of its
+//                 own, which also carries `<|think|>` when thinking is
+//                 asked for; the model reasons in <|channel>thought\n…
+//                 <channel|>, and the generation prompt closes an empty
+//                 such channel unless thinking is on)
 //   CHAT_PLAIN    no template — the messages are concatenated; a base
 //                 (non-chat) model gets its raw prompt, which is the
 //                 honest thing to do rather than inventing turns.
@@ -65,6 +70,7 @@ $ `deps/gguf/src/gguf.nu`
 : i CHAT_CHATML_NT 7
 : i CHAT_GLM5 8
 : i CHAT_GLM53 9
+: i CHAT_GEMMA4 10
 
 : i TOOLS_JSON 1
 : i TOOLS_XML 2
@@ -119,6 +125,9 @@ $ `deps/gguf/src/gguf.nu`
 @ chat_style_of Gguf g → i {
     : s tpl ( gguf_kv_str_or g `tokenizer.chat_template` `` )
     ? > ( nurl_str_len tpl ) 0 {
+        // gemma4 before gemma: its template may still spell the older
+        // turn markers in a comment
+        ? >= ( nurl_str_find tpl `<|turn>` ) 0 { ^ CHAT_GEMMA4 } {}
         // GLM before the other `<|assistant|>` dialects: its turn tags are
         // phi3's, its format is not
         ? >= ( nurl_str_find tpl `[gMASK]<sop>` ) 0 {
@@ -312,6 +321,88 @@ $ `deps/gguf/src/gguf.nu`
         = k + k 1
     }
     ( string_push_str out `<start_of_turn>model\n` )
+    ^ out
+}
+
+// The reasoning a reply writes between `chat_think_open` and
+// `chat_think_close` (ollama's thinking, OpenAI's reasoning_content):
+// gemma4's thought channel, every other dialect's <think> block.
+@ chat_think_open i style → s { ^ ? == style CHAT_GEMMA4 `<|channel>thought\n` `<think>` }
+
+@ chat_think_close i style → s { ^ ? == style CHAT_GEMMA4 `<channel|>` `</think>` }
+
+// Whether the prompt leaves the reply inside its reasoning (GLM's end with
+// <think>): the reply reasons from its first token.
+@ chat_think_opened i style String prompt → b {
+    : String open ( string_trim_end ( string_from ( chat_think_open style ) ) )
+    ^ ( string_ends_with ( string_trim_end prompt ) ( string_data open ) )
+}
+
+// gemma4's strip_thinking: a model turn's text without its thought
+// channels (`<|channel>…<channel|>`), trimmed.
+@ __chat_g4_strip String t → String {
+    : ( Vec String ) parts ( string_split t `<channel|>` )
+    : ~ String out ( string_new )
+    : ~ i k 0
+    ~ < k ( vec_len [String] parts ) {
+        : String part ( vec_at [String] parts k )
+        : String keep ( __chat_before_first part `<|channel>` )
+        ( string_push_str out ( string_data keep ) )
+        = k + k 1
+    }
+    ^ ( string_trim out )
+}
+
+// gemma4, as its template renders text messages: a leading system (or
+// developer) message, or thinking asked for, opens a system turn of its
+// own (`<|think|>` first when thinking); the assistant is "model", and
+// consecutive assistant messages continue one model turn. An assistant
+// message after the last user one carries its reasoning in a thought
+// channel; its text loses any. The template's `bos_token` is the
+// tokenizer's (it adds BOS), so it is not written here. The generation
+// prompt opens a model turn and, unless thinking is on, closes an empty
+// thought channel so the model answers at once.
+@ __chat_gemma4 ( Vec ChatMsg ) msgs ChatOpts o → String {
+    : String out ( string_new )
+    : b think == . o thinking 1
+    : i n ( vec_len [ChatMsg] msgs )
+    : ~ b sys_first F
+    ? > n 0 {
+        : ChatMsg m0 ( vec_at [ChatMsg] msgs 0 )
+        = sys_first | ( __chat_is m0 `system` ) ( __chat_is m0 `developer` )
+    } {}
+    ? | think sys_first {
+        ( string_push_str out `<|turn>system\n` )
+        ? think { ( string_push_str out `<|think|>\n` ) } {}
+        ? sys_first { ( string_push_str out ( string_data ( string_trim . ( vec_at [ChatMsg] msgs 0 ) content ) ) ) } {}
+        ( string_push_str out `<turn|>\n` )
+    } {}
+    : i first ? sys_first 1 0
+    : i last_user ( __chat_last_user msgs )
+    : ~ b prev_asst F
+    : ~ i k first
+    ~ < k n {
+        : ChatMsg m ( vec_at [ChatMsg] msgs k )
+        : b asst ( __chat_is m `assistant` )
+        ? & asst prev_asst {} {
+            ( string_push_str out `<|turn>` )
+            ( string_push_str out ? asst `model` ( __chat_role m ) )
+            ( string_push_char out 10 )
+        }
+        ? & & asst . m has_reasoning & > k last_user > ( string_len . m reasoning ) 0 {
+            ( string_push_str out `<|channel>thought\n` )
+            ( string_push_str out ( string_data . m reasoning ) )
+            ( string_push_str out `\n<channel|>` )
+        } {}
+        ( string_push_str out ( string_data ? asst ( __chat_g4_strip . m content ) ( string_trim . m content ) ) )
+        // (an assistant message the next one continues leaves its turn open)
+        : b next_asst & < + k 1 n ( __chat_is ( vec_at [ChatMsg] msgs + k 1 ) `assistant` )
+        ? & asst next_asst {} { ( string_push_str out `<turn|>\n` ) }
+        = prev_asst asst
+        = k + k 1
+    }
+    ( string_push_str out `<|turn>model\n` )
+    ? think {} { ( string_push_str out `<|channel>thought\n<channel|>` ) }
     ^ out
 }
 
@@ -989,6 +1080,7 @@ $ `deps/gguf/src/gguf.nu`
     } {}
     ? == style CHAT_LLAMA2 { ^ ( __chat_llama2 msgs ) } {}
     ? == style CHAT_GEMMA { ^ ( __chat_gemma msgs ) } {}
+    ? == style CHAT_GEMMA4 { ^ ( __chat_gemma4 msgs o ) } {}
     ? == style CHAT_PHI3 { ^ ( __chat_phi3 msgs ) } {}
     ? == style CHAT_BAILING { ^ ( __chat_bailing msgs ) } {}
     ? == style CHAT_GLM5 { ^ ( __chat_glm msgs F o ) } {}
@@ -1006,6 +1098,7 @@ $ `deps/gguf/src/gguf.nu`
     ? | == style CHAT_CHATML == style CHAT_CHATML_NT { = mk `<|im_start|>assistant` } {}
     ? == style CHAT_LLAMA3 { = mk `<|start_header_id|>assistant` } {}
     ? == style CHAT_GEMMA { = mk `<start_of_turn>model` } {}
+    ? == style CHAT_GEMMA4 { = mk `<|turn>model` } {}
     ? | | == style CHAT_PHI3 == style CHAT_GLM5 == style CHAT_GLM53 { = mk `<|assistant|>` } {}
     ? == style CHAT_BAILING { = mk `<role>ASSISTANT</role>` } {}
     ? == 0 ( nurl_str_len mk ) { ^ -1 } {}
@@ -1028,6 +1121,7 @@ $ `deps/gguf/src/gguf.nu`
     ? == style CHAT_LLAMA3 { ^ ? >= ( nurl_str_find piece `<|eot_id|>` ) 0 T F } {}
     ? == style CHAT_LLAMA2 { ^ ? >= ( nurl_str_find piece `</s>` ) 0 T F } {}
     ? == style CHAT_GEMMA { ^ ? >= ( nurl_str_find piece `<end_of_turn>` ) 0 T F } {}
+    ? == style CHAT_GEMMA4 { ^ ? >= ( nurl_str_find piece `<turn|>` ) 0 T F } {}
     ? == style CHAT_PHI3 { ^ ? >= ( nurl_str_find piece `<|end|>` ) 0 T F } {}
     ? == style CHAT_BAILING { ^ ? >= ( nurl_str_find piece `<|role_end|>` ) 0 T F } {}
     // GLM ends its turn by opening the next one

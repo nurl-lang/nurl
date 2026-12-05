@@ -18,7 +18,9 @@
 //   ( gguf_parse_bytes data )         → !Gguf String     parse a buffer
 //                                       (the Gguf keeps `data`)
 //   ( gguf_close g )                  → v   early release (optional)
-//   ( gguf_kvs g ) ( gguf_tensors g ) → the metadata / tensor tables (borrowed)
+//   ( gguf_kvs g ) ( gguf_tensors g ) → the metadata / tensor tables (copies)
+//   ( gguf_kv_at g idx )              → ?GgufKv   one metadata entry
+//   ( gguf_kv_int_at g key at def )   → i   entry `at` of an int array KV
 //   an empty slot is a ?Gguf
 //   ( gguf_n_kv g ) ( gguf_n_tensors g )            → i
 //   ( gguf_find_kv g key )            → i   index, -1 when absent
@@ -670,7 +672,8 @@ $ `stdlib/core/slice.nu`
     ^ ( vec_len [GgufKv] . g kvs )
 }
 
-// The metadata and tensor tables (borrowed: valid while the Gguf is).
+// The metadata and tensor tables, as copies: a whole table, token arrays
+// and all, every call. To read one entry, gguf_kv_at / gguf_kv_int_at.
 @ gguf_kvs Gguf g__h → ( Vec GgufKv ) {
     : GgufImpl g ( arc_get [GgufImpl] . g__h a )
     ^ . g kvs
@@ -704,6 +707,29 @@ $ `stdlib/core/slice.nu`
         }
     }
     ^ found
+}
+
+// Metadata entry `idx` (as gguf_find_kv numbers them), none past the end:
+// a copy of that entry alone.
+@ gguf_kv_at Gguf g__h i idx → ?GgufKv {
+    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
+    ^ ( vec_get [GgufKv] . g kvs idx )
+}
+
+// Entry `at` of the integer array `key` (a per-layer value, such as
+// gemma4's head_count_kv), the integer itself when `key` is a scalar, else
+// `def` — absent, past the array's end, or not an integer.
+@ gguf_kv_int_at Gguf g__h s key i at i def → i {
+    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
+    : i idx ( gguf_find_kv g__h key )
+    ? < idx 0 { ^ def } {}
+    ?? ( vec_get [GgufKv] . g kvs idx ) {
+        T a → {
+            ? == . a vt 9 { ^ ?? ( vec_get [i] . a ai at ) { T x → x F → def } } {}
+            ^ ? ( __g_int_vt . a vt ) . a ival def
+        }
+        F → { ^ def }
+    }
 }
 
 @ gguf_kv_int_or Gguf g__h s key i def → i {

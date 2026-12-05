@@ -2,6 +2,95 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.32.0] — 2026-12-05
+
+### Added
+
+- **The gemma4 architecture**: Gemma 4's 26B-A4B mixture-of-experts shape
+  and its dense siblings, finetunes included (mradermacher's
+  Erebus-RP-Engine-26B-A4B, which would not load: `unsupported
+  architecture 'gemma4'`). Everything that sets gemma4 apart is read from
+  the model's own metadata:
+  - Sliding and full layers have their own head width (`key_length_swa` /
+    `key_length`), KV head count (`head_count_kv` is per layer), RoPE base
+    and rotary span. A full layer rotates a quarter of its head, the
+    "proportional" RoPE llama.cpp stores as `rope_freqs`. The sliding
+    pattern is the model's `sliding_window_pattern` array.
+  - A full layer without `attn_v` takes its V from its raw K. Every V goes
+    through a weightless RMS norm. The attention scale is 1.
+  - Every layer runs a dense GeGLU MLP and a softmax-routed MoE side by
+    side, each with its own pre and post norms. The router reads the
+    normed residual times its own scale vector over √n_embd, picks the top
+    k, renormalises, and weights each expert by its per-expert scale. The
+    experts' gate and up weights are one fused `ffn_gate_up_exps` stack,
+    read as two views of it with nothing split or copied. The layer's
+    output is scaled by its `layer_output_scale`, and the logits are
+    soft-capped (`final_logit_softcapping`).
+  - E2B / E4B (per-layer embeddings, KV layers shared across the stack)
+    are refused at load with that reason, instead of producing wrong text.
+- **Q2_K weights** run on the device: a CUDA warp matvec, a portable one,
+  and the batched expert matvec on the CPU backend. Each is checked
+  against the host dequant oracle in `tests/quant_mv_test.sh`, which also
+  checks the batched expert matvec over a fused gate|up stack.
+- **The gemma4 tokenizer** (tokenizer 0.6.2) and **chat dialect**.
+  `<|turn>` in the template selects it. Prompts render byte-identical to HF
+  `apply_chat_template` with Gemma 4's own template: the system turn,
+  `<|think|>` when `enable_thinking` (ollama's `think`) is on, consecutive
+  assistant messages continuing one model turn, thought channels stripped
+  from an earlier answer, and the empty thought channel the generation
+  prompt closes when thinking is off.
+- A reply's reasoning is split off in the model's own dialect. gemma4
+  reasons in `<|channel>thought … <channel|>`, which comes back as
+  `reasoning_content` (OpenAI) and `thinking` (ollama), streamed or whole,
+  as `<think>` does elsewhere. The JSON gate of `response_format` waits
+  for the same close tag. An API session's page splits a reply by the tags
+  its request ran with (`think_tags` in `/web/api-sessions/:id`).
+- **End of generation as llama.cpp reads it**: besides the eos, eot and
+  eom ids, every vocabulary token spelled as one of llama.cpp's turn ends
+  ends a generation. Examples: gemma4's `<turn|>`, phi-3's `<|end|>`,
+  `<|im_end|>`, `<end_of_turn>`, `<|eot_id|>`, `<|endoftext|>`. A finetune
+  whose eos id was left at the base model's no longer runs past its turn.
+- `tests/gemma4_test.sh`: a tiny random Gemma 4 MoE checkpoint run by HF
+  transformers in float32, converted by llama.cpp. Its final-position
+  logits are within 6e-5 of a span of 14.5 (same argmax and top 5), and
+  greedy text is identical. This holds for a prompt inside the sliding
+  window, one past it, and one past a 64-position prefill chunk, on the
+  CPU backend and on CUDA. At q8_0 the checkpoint is checked against
+  transformers running the weights exactly as the converter's q8_0 stores
+  them, on the float path. On CUDA the int8 prefill GEMM is checked
+  against transformers rounding x to int8 where the GEMM rounds it. That
+  rounding is part of the GEMM's result, and the tiny random model
+  magnifies it to a tenth of the logits' span, so the unrounded reference
+  cannot check it. The test also covers the tokenizer against HF's and 13
+  conversations against `apply_chat_template`.
+
+### Fixed
+
+- **A sliding-window layer attended one key too many.** A query saw
+  `window + 1` keys (itself and `window` before it). HF transformers and
+  llama.cpp attend exactly `window`, the query's own key among them
+  (`key > query − window`). This changes gemma3's and phi-3's output once
+  a prompt runs past the window. The numpy references
+  (`tests/gemma_ref.py`, `tests/phi_ref.py`) had the same bound and are
+  corrected with it. The CUDA flash-attention bounds and the portable
+  attention kernels move together.
+
+- **Loading copied the GGUF metadata table for each entry it read.** The
+  tokenizer's loader read four entries through `gguf_kvs`, and each read
+  copied the whole table, vocabulary and merges included. It now reads
+  the one entry with gguf's `gguf_kv_at`, and gemma4's per-layer values
+  come from `gguf_kv_int_at`. Loading Qwen3-0.6B's tokenizer drops from
+  about 145 ms to about 62 ms. Against 0.31.5, peak memory for a 128-token
+  run is 3.1 MB lower on the CPU backend (1,535.4 MB vs 1,538.5 MB) and
+  4.4 MB lower on CUDA (968.2 MB vs 972.6 MB), with the same decode speed.
+
+### Changed
+
+- `tests/glm_chat_ref.py` is now `tests/chat_ref.py`: the
+  `apply_chat_template` reference that the GLM and gemma4 tests share.
+- Needs tokenizer ^0.6.2 (`tok_id_of`, the gemma4 pre-tokenizer) and gguf
+  ^0.6.4 (Q2_K dequantisation, `gguf_kv_at`, `gguf_kv_int_at`).
+
 ## [0.31.5] — 2026-12-05
 
 ### Performance

@@ -212,7 +212,7 @@ NCHATS=$(ls "$CHATS" | wc -l)
 tpl_check() {   # <label> <template.jinja> <style>
     local same=0 i
     for i in $(seq 0 $((NCHATS - 1))); do
-        "$PY" tests/glm_chat_ref.py "$TOK" "$2" "$CHATS/$i.json" > "$WORK/ref.txt" 2>"$WORK/ref.err"
+        "$PY" tests/chat_ref.py "$TOK" "$2" "$CHATS/$i.json" > "$WORK/ref.txt" 2>"$WORK/ref.err"
         "$NL" chat-template "$3" "$CHATS/$i.json" > "$WORK/ours.txt"
         # (an empty prompt is a failure on either side, not a match)
         if [ -s "$WORK/ref.txt" ] && cmp -s "$WORK/ref.txt" "$WORK/ours.txt"; then same=$((same+1)); else

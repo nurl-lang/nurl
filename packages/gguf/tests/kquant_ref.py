@@ -148,6 +148,26 @@ def deq_q3_k(blk, n):
             shift += 2; m <<= 1
     return out.reshape(-1)
 
+def deq_q2_k(blk, n):
+    nb = n // 256
+    B = np.frombuffer(blk, dtype=np.uint8, count=nb*84).reshape(nb, 84)
+    sc = B[:, 0:16].astype(np.int32); qs = B[:, 16:80].astype(np.int32)
+    d = B[:, 80:82].copy().view('<f2').astype(np.float32)[:, 0]
+    dmin = B[:, 82:84].copy().view('<f2').astype(np.float32)[:, 0]
+    out = np.zeros((nb, 256), dtype=np.float32)
+    isc = 0; y = 0
+    # dequantize_row_q2_K: two halves of 128, four shifts, two groups of 16
+    for nn in range(2):
+        q = qs[:, nn*32:(nn+1)*32]; shift = 0
+        for j in range(4):
+            for h in range(2):
+                dl = d * (sc[:, isc] & 0xF).astype(np.float32)
+                ml = dmin * (sc[:, isc] >> 4).astype(np.float32); isc += 1
+                v = ((q[:, h*16:h*16+16] >> shift) & 3).astype(np.float32)
+                out[:, y:y+16] = dl[:, None] * v - ml[:, None]; y += 16
+            shift += 2
+    return out.reshape(-1)
+
 KV_IQ4NL = np.array([-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113],
                     dtype=np.float32)
 
@@ -176,10 +196,10 @@ def deq_iq4_xs(blk, n):
         out[:, ib*32+16:ib*32+32] = dl[:, None] * KV_IQ4NL[q >> 4]
     return out.reshape(-1)
 
-DEQ = {6: deq_q5_0, 8: deq_q8_0, 11: deq_q3_k, 12: deq_q4_k, 13: deq_q5_k, 14: deq_q6_k,
+DEQ = {6: deq_q5_0, 8: deq_q8_0, 10: deq_q2_k, 11: deq_q3_k, 12: deq_q4_k, 13: deq_q5_k, 14: deq_q6_k,
        20: deq_iq4_nl, 23: deq_iq4_xs}
-BSZ = {6: 22, 8: 34, 11: 110, 12: 144, 13: 176, 14: 210, 20: 18, 23: 136}
-BLK = {6: 32, 8: 32, 11: 256, 12: 256, 13: 256, 14: 256, 20: 32, 23: 256}
+BSZ = {6: 22, 8: 34, 10: 84, 11: 110, 12: 144, 13: 176, 14: 210, 20: 18, 23: 136}
+BLK = {6: 32, 8: 32, 10: 256, 11: 256, 12: 256, 13: 256, 14: 256, 20: 32, 23: 256}
 
 # Importable: the decoders above are reused by other references (the numpy
 # forward pass reads K-quant weights through them), so the CLI entry point

@@ -20,7 +20,8 @@
 // is from the distribution restricted to valid tokens, exactly — and after
 // LP_TRIES refusals filters the whole vocabulary once. `gate`: the reply
 // starts inside a reasoning block (the prompt left it in <think>), and
-// JSON applies from its `</think>`.
+// JSON applies from the block's close tag, `gate` itself (`</think>`,
+// gemma4's `<channel|>`; "" — not gated).
 //
 // The state follows the tokens handed out, in order: src/spec.nu calls
 // this once per token it hands out (a verified draft or the step's own
@@ -57,7 +58,7 @@ $ `jsongram.nu`
     ( Vec i ) seen_n
     b json
     JG g
-    b gate  // waiting for </think> before JSON applies
+    String gate  // the close tag waited for before JSON applies ("" = none)
     String tail  // the last bytes while gated
     ( Vec i ) eog
     i ntop  // logprobs: -1 none, else the alternatives each
@@ -65,12 +66,12 @@ $ `jsongram.nu`
 }
 
 @ lproc_off → LProc {
-    ^ @ LProc { F 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) F ( jg_new F ) F ( string_new ) ( vec_new [i] ) -1 ( vec_new [LpTok] ) }
+    ^ @ LProc { F 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) F ( jg_new F ) ( string_new ) ( string_new ) ( vec_new [i] ) -1 ( vec_new [LpTok] ) }
 }
 
-@ lproc_new f presence f frequency ( Vec i ) bias_id ( Vec f ) bias_v b json b obj_only b gate i ntop → LProc {
+@ lproc_new f presence f frequency ( Vec i ) bias_id ( Vec f ) bias_v b json b obj_only s gate i ntop → LProc {
     : b on | | | | != presence 0.0 != frequency 0.0 > ( vec_len [i] bias_id ) 0 json >= ntop 0
-    ^ @ LProc { on presence frequency bias_id bias_v ( vec_new [i] ) ( vec_new [i] ) json ( jg_new obj_only ) & json gate ( string_new ) ( vec_new [i] ) ntop ( vec_new [LpTok] ) }
+    ^ @ LProc { on presence frequency bias_id bias_v ( vec_new [i] ) ( vec_new [i] ) json ( jg_new obj_only ) ( string_from ? json gate `` ) ( string_new ) ( vec_new [i] ) ntop ( vec_new [LpTok] ) }
 }
 
 @ __lp_is_eog LProc p i id → b {
@@ -169,10 +170,10 @@ $ `jsongram.nu`
 }
 
 // Whether a token with bytes `bs` may be drawn under the JSON mask: while
-// reasoning (gated) anything may, but the bytes after a `</think>` it
+// reasoning (gated) anything may, but the bytes after the close tag it
 // completes must already be JSON.
 @ __lp_ok_bytes LProc p i id ( Vec u ) bs → b {
-    ? . p gate {
+    ? > ( string_len . p gate ) 0 {
         // (no end while reasoning: the reply owes a JSON answer)
         ? ( __lp_is_eog p id ) { ^ F } {}
         : ~ String tail ( string_clone . p tail )
@@ -183,7 +184,7 @@ $ `jsongram.nu`
             : u c ( vec_at [u] bs q )
             ? closed { ( vec_push [u] rest c ) } {
                 ( string_push_char tail # i c )
-                ? ( string_ends_with tail `</think>` ) { = closed T } {}
+                ? ( string_ends_with tail ( string_data . p gate ) ) { = closed T } {}
             }
             = q + q 1
         }
@@ -241,7 +242,7 @@ $ `jsongram.nu`
     // (a model with no end-of-generation id gets no JSON mask: the server
     // refuses response_format for it; nothing here may index an empty list)
     : b masked & . p json > ( vec_len [i] . p eog ) 0
-    ? & & masked ! . p gate ( jg_complete . p g ) {
+    ? & & masked == 0 ( string_len . p gate ) ( jg_complete . p g ) {
         // the value is whole: the turn ends now, on its likeliest end
         = pick ( vec_at [i] . p eog 0 )
         = k 1
@@ -264,7 +265,7 @@ $ `jsongram.nu`
                 : b _l ( __lp_mask_from p m t lg -1.0e29 )
             } {
                 : b exact | & > topk 0 < topk n & > topp 0.0 < topp 1.0
-                ? & exact ! . p gate {
+                ? & exact == 0 ( string_len . p gate ) {
                     : f mx ( vec_at [f] lg ( sample_argmax lg ) )
                     : f cut - mx * 30.0 ? > temp 0.0 temp 1.0
                     : b _w ( __lp_mask_from p m t lg cut )
@@ -304,15 +305,15 @@ $ `jsongram.nu`
     } {}
     ? . p json {
         : ( Vec u ) bs ( tok_piece t pick )
-        ? . p gate {
-            // reasoning: JSON starts after its </think> (what follows it in
+        ? > ( string_len . p gate ) 0 {
+            // reasoning: JSON starts after its close tag (what follows it in
             // the same token is the JSON's first bytes)
             : ~ i q 0
             ~ < q ( vec_len [u] bs ) {
                 : i c # i ( vec_at [u] bs q )
-                ? . p gate {
+                ? > ( string_len . p gate ) 0 {
                     ( string_push_char . p tail c )
-                    ? ( string_ends_with . p tail `</think>` ) { = . p gate F } {}
+                    ? ( string_ends_with . p tail ( string_data . p gate ) ) { = . p gate ( string_new ) } {}
                     ? > ( string_len . p tail ) 64 { = . p tail ( string_substr . p tail - ( string_len . p tail ) 16 16 ) } {}
                 } { : b _6 ( jg_feed . p g c ) }
                 = q + q 1

@@ -1058,17 +1058,17 @@
     var b = el("div", "toolcall"); b.appendChild(el("b", "", "tool call · " + (fn.name || "?")));
     var pre = el("pre"); pre.appendChild(el("code", "", args || "")); b.appendChild(pre); col.appendChild(b);
   }
-  function splitThink(rawt, open) {
-    var t = rawt.indexOf("<think>");
+  function splitThink(rawt, open, tags) {
+    var ot = tags ? tags[0] : "<think>", ct = tags ? tags[1] : "</think>", t = rawt.indexOf(ot);
     if (!open && !(t >= 0 && rawt.slice(0, t).trim() === "")) return { r: null, a: rawt, thinking: false };
-    var from = open ? 0 : t + 7, e = rawt.indexOf("</think>", from);
+    var from = open ? 0 : t + ot.length, e = rawt.indexOf(ct, from);
     if (e < 0) return { r: rawt.slice(from), a: "", thinking: true };
-    return { r: rawt.slice(from, e), a: rawt.slice(e + 8), thinking: false };
+    return { r: rawt.slice(from, e), a: rawt.slice(e + ct.length), thinking: false };
   }
-  function showReply(col, rawt, open, live) {
+  function showReply(col, rawt, open, live, tags) {
     var keep = col.querySelector("details.think"), was = keep ? keep.open : live;
     col.innerHTML = "";
-    var p = splitThink(rawt, open);
+    var p = splitThink(rawt, open, tags);
     if (p.r !== null && p.r.trim()) {
       var th = el("details", "think"); th.open = keep ? was : (p.thinking ? (live ? g("think").checked : true) : false);
       th.appendChild(el("summary", "", p.thinking ? (live ? "Thinking…" : "Thoughts (the reply ended inside them)") : "Thoughts")); th.appendChild(el("div", "tbody", p.r.trim())); col.appendChild(th);
@@ -1112,13 +1112,13 @@
     if (d.messages) {
       c.innerHTML = ""; apiHead = apiBanner(d); c.appendChild(apiHead);
       d.messages.forEach(apiMsg);
-      if (d.state !== "live" && d.reply) showReply(addMsg("assistant"), d.reply, d.think_open, false);
+      if (d.state !== "live" && d.reply) showReply(addMsg("assistant"), d.reply, d.think_open, false, d.think_tags);
       if (d.state === "no reply") { var nc = addMsg("assistant"); nc.appendChild(el("div", "stats", "(the last request got no reply: the client went away, or the request failed)")); }
       if (d.state === "live") { var lc = addMsg("assistant"); lc.id = "apilive"; }
       apiVer = d.version;
     } else if (apiHead) { var nb = apiBanner(d); apiHead.replaceWith(nb); apiHead = nb; }
     var lv = g("apilive");
-    if (lv && d.live !== undefined) showReply(lv, d.live, d.think_open, true);
+    if (lv && d.live !== undefined) showReply(lv, d.live, d.think_open, true, d.think_tags);
     setCtx(d.prompt_tokens + d.tokens > 0 ? { tokens: d.prompt_tokens + d.tokens, n_ctx: d.n_ctx || 0, exact: true, total: d.total_tokens,
       title: "The conversation as the last finished request had it: its prompt and the reply" + (d.n_ctx ? " (of the loaded model's " + fmt(d.n_ctx) + ")" : "") +
         ". Σ: the tokens of all " + d.requests + " request" + (d.requests === 1 ? "" : "s") + " together, prompts and replies" } : null);

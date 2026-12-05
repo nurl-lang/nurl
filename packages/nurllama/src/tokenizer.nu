@@ -36,10 +36,13 @@ $ `deps/tokenizer/src/tokenizer.nu`
     : ~ i mode -1
     ? ( nurl_str_eq model `llama` ) { = mode TOK_SPM } {}
     ? ( nurl_str_eq model `gpt2` ) { = mode TOK_BPE } {}
+    // gemma4: BPE in SentencePiece's clothes (PRE_GEMMA4 below)
+    : b g4 != 0 ( nurl_str_eq model `gemma4` )
+    ? g4 { = mode TOK_BPE } {}
     ? < mode 0 {
         : String m ( string_from `tokenizer: unsupported tokenizer.ggml.model '` )
         ( string_push_str m model )
-        ( string_push_str m `' (supported: llama, gpt2)` )
+        ( string_push_str m `' (supported: llama, gpt2, gemma4)` )
         ^ @ !Tok String { F m }
     } {}
 
@@ -47,7 +50,7 @@ $ `deps/tokenizer/src/tokenizer.nu`
     ? < tki 0 { ^ ( __nlk_err `tokenizer: model has no tokenizer.ggml.tokens vocabulary` ) } {}
 
     : ( Vec String ) pieces ( vec_new [String] )
-    ?? ( vec_get [GgufKv] ( gguf_kvs g ) tki ) {
+    ?? ( gguf_kv_at g tki ) {
         T a → {
             : i n ( vec_len [String] . a astr )
             : ~ i k 0
@@ -66,7 +69,7 @@ $ `deps/tokenizer/src/tokenizer.nu`
     : ( Vec f ) scores ( vec_new [f] )
     : i sci ( gguf_find_kv g `tokenizer.ggml.scores` )
     ? >= sci 0 {
-        ?? ( vec_get [GgufKv] ( gguf_kvs g ) sci ) {
+        ?? ( gguf_kv_at g sci ) {
             T a → {
                 : ~ i k 0
                 ~ < k nvocab {
@@ -80,7 +83,7 @@ $ `deps/tokenizer/src/tokenizer.nu`
     : ( Vec i ) types ( vec_new [i] )
     : i tyi ( gguf_find_kv g `tokenizer.ggml.token_type` )
     ? >= tyi 0 {
-        ?? ( vec_get [GgufKv] ( gguf_kvs g ) tyi ) {
+        ?? ( gguf_kv_at g tyi ) {
             T a → {
                 : ~ i k 0
                 ~ < k nvocab {
@@ -96,7 +99,7 @@ $ `deps/tokenizer/src/tokenizer.nu`
     ? == mode TOK_BPE {
         : i mgi ( gguf_find_kv g `tokenizer.ggml.merges` )
         ? >= mgi 0 {
-            ?? ( vec_get [GgufKv] ( gguf_kvs g ) mgi ) {
+            ?? ( gguf_kv_at g mgi ) {
                 T a → {
                     : i nm ( vec_len [String] . a astr )
                     : ~ i r 0
@@ -131,13 +134,15 @@ $ `deps/tokenizer/src/tokenizer.nu`
     // these names as, and what their tokenizer.json files say. (A llama3
     // GGUF was split the gpt2 way before.)
     : b pre_glm | | != 0 ( nurl_str_eq pre `glm4` ) != 0 ( nurl_str_eq pre `glm5` ) != 0 ( nurl_str_eq pre `llama-bpe` )
+    // (gemma4 always opens with <bos>: llama.cpp forces add_bos, whatever
+    // the file says — the model was trained so)
     : TokSpec spec @ TokSpec {
         mode
-        ? pre_glm PRE_LLAMA3 ? pre_q35 PRE_QWEN35 ? pre_q2 PRE_QWEN2 PRE_DEFAULT
+        ? g4 PRE_GEMMA4 ? pre_glm PRE_LLAMA3 ? pre_q35 PRE_QWEN35 ? pre_q2 PRE_QWEN2 PRE_DEFAULT
         ( gguf_kv_int_or g `tokenizer.ggml.bos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.eos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.unknown_token_id` -1 )
-        ? != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_bos_token` ? == mode TOK_SPM 1 0 ) T F
+        ? | g4 != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_bos_token` ? == mode TOK_SPM 1 0 ) T F
         ? != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_eos_token` 0 ) T F
         ? != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_space_prefix` ? == mode TOK_SPM 1 0 ) T F
     }

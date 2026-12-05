@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.1] — 2026-12-05
+
+### Fixed
+
+- **`tv` follows a field read out of a local slot by its own load** (AGORA-1141). nurlc now reads a field of a struct binding in place, `getelementptr` and a load of the field, instead of loading the whole struct and taking the field out with `extractvalue`. The pointer-root analysis knew only the whole load: a pointer read out of a parameter's spilled slot (`. h ctl` of an `Rc`) was untraced, and `rc_set`'s store through it was `unsupported`. An address that `getelementptr` / `bitcast` lead back to an alloca is now read as that slot. Its loaded value is from outside the frame exactly when every store into the slot's memory, whole or into a field, stores a value from outside.
+- **A load of a whole slot counts the stores into its fields** (AGORA-1141). It counted only the stores of the whole slot, so a pointer stored into one field of a slot that otherwise held a parameter read as the parameter's.
+- On nurlc's own IR, `tv` validates 4103 functions with 10 unsupported (4102 and 11 on the IR nurlc emitted before). nurllama's counts are the same on either IR. The selftest's `a_struct_field_put_in_a_literal_beside_a_tracked_clone` mutant takes the Pair's field from its field load.
+
 ## [0.5.0] — 2026-12-03
 
 Requires NURL 0.98.0 (`nurlc --emit-core=values` and core IR version 3).

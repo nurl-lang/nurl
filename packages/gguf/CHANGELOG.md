@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.6.4] — 2026-12-05
+
+### Added
+
+- Dequantisation of Q2_K: 84 bytes per 256 elements, with a 4-bit scale
+  and a 4-bit min per 16 elements under the block's f16 d and dmin.
+  Gemma 4 26B-A4B's Q2_K quantisations carry their expert stacks in it.
+  It is checked bit for bit against `tests/kquant_ref.py`, which gains a
+  numpy decoder written from ggml's `dequantize_row_q2_K`, on random
+  blocks in `tests/gguf_test.sh`.
+- `gguf_kv_at g idx` (one metadata entry) and `gguf_kv_int_at g key at
+  def` (entry `at` of an integer-array KV such as a per-layer head count,
+  or the integer itself when the KV is a scalar). `gguf_kvs` returns a
+  copy of the whole table, token arrays and all. Reading one entry
+  through it cost a copy of the entire vocabulary, about 38 ms on a
+  262144-piece model. `gguf-dump` reads entries through `gguf_kv_at`.
+
+### Changed
+
+- `gguf_kvs` and `gguf_tensors` are documented as returning copies, which
+  they always did. The header said "borrowed".
+
 ## [0.6.3] — 2026-12-01
 
 ### Added

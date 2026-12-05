@@ -12,7 +12,7 @@
 //   ( gguf_dequant_f64 g idx )   → !( Vec f ) String   convenience
 //
 // Supported source types: F32, F64, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1,
-// Q8_0, the K-quants Q3_K / Q4_K / Q5_K / Q6_K (the formats modern
+// Q8_0, the K-quants Q2_K / Q3_K / Q4_K / Q5_K / Q6_K (the formats modern
 // llama.cpp models actually ship in — a Q4_K_M file mixes Q4_K and
 // Q6_K tensors) and the non-linear IQ4_NL / IQ4_XS that importance-
 // matrix mixes (unsloth's UD-Q4_K_XL, for one) put beside them.
@@ -432,6 +432,47 @@ inline @ __gg_q3k_scale ( Slice u ) P i base i is → i {
                     ( __gg_put W + ob 64 * d * # f s3 # f q3 )
                     ( __gg_put W + ob 96 * d * # f s4 # f q4 )
                     = l + l 1
+                }
+                = n + n 1
+            }
+            = b + b 1
+        }
+        ^ @ !( Vec u ) String { T outv }
+    } {}
+
+    // Q2_K — 84-byte super-block of 256: 16 scale bytes (a 4-bit scale
+    // low, a 4-bit min high) + 64 bytes of 2-bit quants + f16 d + f16
+    // dmin. Each 128-element half reads its own 32 quant bytes four times
+    // (shift 0, 2, 4, 6); sixteen 16-element groups, group is under
+    // d·(scale is) and dmin·(min is): value = d·sc·q − dmin·m.
+    ? == gt 10 {
+        : i nblk / ne 256
+        : ~ i b 0
+        ~ < b nblk {
+            : ( Slice u ) B ( slice_window [u] P * b 84 84 )
+            : ( Slice u ) W ( slice_window [u] O * b 1024 1024 )
+            : f d ( __gg_ld_f16 B 80 )
+            : f dmin ( __gg_ld_f16 B 82 )
+            : ~ i n 0
+            ~ < n 2 {
+                : ~ i j 0
+                ~ < j 4 {
+                    : i sh * j 2
+                    : ~ i h 0
+                    ~ < h 2 {
+                        : i sc ( __gg_b B + + * n 8 * j 2 h )
+                        : f dl * d # f & sc 15
+                        : f ml * dmin # f >> sc 4
+                        : i ob + + * n 128 * j 32 * h 16
+                        : ~ i l 0
+                        ~ < l 16 {
+                            : i q & >> ( __gg_b B + + 16 * n 32 + * h 16 l ) sh 3
+                            ( __gg_put W + ob l - * dl # f q ml )
+                            = l + l 1
+                        }
+                        = h + h 1
+                    }
+                    = j + j 1
                 }
                 = n + n 1
             }
