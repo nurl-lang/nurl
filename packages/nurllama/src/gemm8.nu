@@ -61,7 +61,8 @@ $ `kernels.nu`
     : i gt . w gt
     : b kq | | | == gt 12 == gt 13 == gt 14 == gt 23
     : b q8 == gt 8
-    ? | kq q8 {} { ^ F }
+    : b nl == gt 20
+    ? | | kq q8 nl {} { ^ F }
     // (fewer rows than a tile — DeltaNet's 48-row alpha / beta — are one
     // row tile whose K the tail split shares among the SMs)
     ? | < batch g_lk_gemm_min < rows 16 { ^ F } {}
@@ -69,6 +70,8 @@ $ `kernels.nu`
     // (word loads: Q4_K / Q5_K / Q8_0 rows start 4-aligned; Q6_K's 210-byte
     // blocks are read as half-words)
     ? kq { ^ & == % cols 256 0 == % woff ? == gt 14 2 4 0 } {}
+    // (IQ4_NL's 18-byte blocks of 32: half-words too)
+    ? nl { ^ & == % cols 128 0 == % woff 2 0 } {}
     ^ & == % cols 128 0 == % woff 4 0
 }
 
@@ -137,7 +140,7 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); ST(XS, e >> 5, d * (float)sq); 
         ? | < sp 2 > * * * tr sp 128 bn ( gk_buf_len sk ) { = tr 0 = sp 1 } {}
     } {}
     : i ndp - ntile tr
-    : String nm ( string_from ? == gt 12 `nl_g8_q4_k_` ? == gt 13 `nl_g8_q5_k_` ? == gt 14 `nl_g8_q6_k_` ? == gt 23 `nl_g8_iq4_xs_` `nl_g8_q8_0_` )
+    : String nm ( string_from ? == gt 12 `nl_g8_q4_k_` ? == gt 13 `nl_g8_q5_k_` ? == gt 14 `nl_g8_q6_k_` ? == gt 23 `nl_g8_iq4_xs_` ? == gt 20 `nl_g8_iq4_nl_` `nl_g8_q8_0_` )
     ( string_push_int nm bn )
     ? acc { ( string_push_str nm `a` ) } {}
     ? glu { ( string_push_str nm `g` ) } {}
@@ -367,6 +370,13 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
 
 @ __lk_g8_wd inout String o i u i gt → v {
     ? == gt 23 { ( __lk_g8_unit o G8_WD4 u 0 ) ^ } {}
+    ? == gt 20 {
+        : ~ String t ( string_replace ( string_from G8_WD4 ) `+ 8u + 16u * (unsigned int)((it >> 2) & 3)` `+ 2u + 18u * (unsigned int)((it >> 2) & 3)` )
+        ( string_push_str t `unsigned int pqa%Uh = 0u; unsigned int pqb%Uh = 0u;
+` )
+        ( __lk_g8_unit o ( string_data t ) u 0 )
+        ^
+    } {}
     : b q8 == gt 8
     : ~ String t ( string_from G8_WD )
     = t ( string_replace t `%S` ? q8 `5` `4` )
@@ -386,6 +396,12 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
     ? == gt 23 {
         ( __lk_g8_unit o `    pqa%U = LD32(W, wr%U + kb + 64u * hh);
     pqb%U = LD32(W, wr8%U + kb + 64u * hh);
+` u 0 )
+        ^
+    } {}
+    ? == gt 20 {
+        ( __lk_g8_unit o `    pqa%U = LD16(W, wr%U + kb + 72u * hh); pqa%Uh = LD16(W, wr%U + kb + 72u * hh + 2u);
+    pqb%U = LD16(W, wr8%U + kb + 72u * hh); pqb%Uh = LD16(W, wr8%U + kb + 72u * hh + 2u);
 ` u 0 )
         ^
     } {}
@@ -447,14 +463,15 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
 }
 
 @ __lk_g8_ws inout String o i u i gt → v {
-    ? == gt 23 {
+    ? | == gt 23 == gt 20 {
+        : b nl == gt 20
         : ~ String t ( string_from `    {
     int it = (int)tid + %O;
     int o = (it >> 4) * 36 + 8 * ((it >> 2) & 3) + (it & 3);
     int sw = (it >> 3) & 1;
     unsigned int al = 0u; unsigned int ah = 0u; unsigned int bl = 0u; unsigned int bh = 0u;
 ` )
-        ( string_append t ( __lk_g8_iq4p `pqa%U` `al` `ah` ) ) ( string_append t ( __lk_g8_iq4p `pqb%U` `bl` `bh` ) )
+        ( string_append t ( __lk_g8_iq4p ? nl `(pqa%U | (pqa%Uh << 16))` `pqa%U` `al` `ah` ) ) ( string_append t ( __lk_g8_iq4p ? nl `(pqb%U | (pqb%Uh << 16))` `pqb%U` `bl` `bh` ) )
         ( string_push_str t `    long long lo = (long long)al | ((long long)bl << 32);
     long long hi = (long long)ah | ((long long)bh << 32);
     ST(wq, o + 4 * sw, sw == 0 ? lo : hi);
@@ -542,6 +559,13 @@ unsigned int pdm = 0u; unsigned int ps0 = 0u; unsigned int ps1 = 0u; unsigned in
 }
 
 @ __lk_g8_sg inout String o i gt → v {
+    // (IQ4_NL: blocks 2t and 2t + 1 of the tile's four, an f16 d each)
+    ? == gt 20 {
+        ( string_push_str o `    pdm = LD16(W, sr + kb + 72u * hh + 36u * (unsigned int)(tid & 1));
+    ps0 = LD16(W, sr + kb + 72u * hh + 36u * (unsigned int)(tid & 1) + 18u);
+` )
+        ^
+    } {}
     ? == gt 23 {
         ( string_push_str o `    pdm = LD32(W, sr + kb);
     ps0 = LD32(W, sr + kb + 4u);
@@ -569,6 +593,16 @@ unsigned int pdm = 0u; unsigned int ps0 = 0u; unsigned int ps1 = 0u; unsigned in
 }
 
 @ __lk_g8_ss inout String o i gt → v {
+    ? == gt 20 {
+        ( string_push_str o `    {
+    int r = (int)tid >> 1;
+    int t = (int)tid & 1;
+    ST(wsc, r * 4 + 2 * t, F16(pdm));
+    ST(wsc, r * 4 + 2 * t + 1, F16(ps0));
+    }
+` )
+        ^
+    } {}
     ? == gt 23 {
         ( string_push_str o `    {
     int r = (int)tid >> 1;
@@ -681,7 +715,7 @@ float pd0%U = 0.0f; float pd1%U = 0.0f; float pm0%U = 0.0f; float pm1%U = 0.0f;
     ( string_push_str o `{
     unsigned int kq = (unsigned int)(` ) ( string_push_str o k ) ( string_push_str o `);
     unsigned int kb = (kq >> 8) * ` )
-    ( string_push_str o ? == gt 12 `144u` ? == gt 13 `176u` ? == gt 14 `210u` ? == gt 23 `136u` `0u` )
+    ( string_push_str o ? | == gt 12 == gt 20 `144u` ? == gt 13 `176u` ? == gt 14 `210u` ? == gt 23 `136u` `0u` )
     ( string_push_str o `;
     unsigned int hh = (kq >> 7) & 1u;
 ` )
@@ -801,6 +835,9 @@ int wn = warp & 1;
     ? == gt 8 {
         ( string_push_str o `unsigned int nb8 = (unsigned int)(cols / 32);
 unsigned int rowb = nb8 * 34u;
+` )
+    } ? == gt 20 {
+        ( string_push_str o `unsigned int rowb = (unsigned int)(cols / 32) * 18u;
 ` )
     } {
         ( string_push_str o `unsigned int rowb = (unsigned int)(cols / 256) * ` )

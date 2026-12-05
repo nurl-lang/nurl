@@ -2,6 +2,17 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.31.5] — 2026-12-05
+
+### Performance
+
+- IQ4_NL weights take the int8 tensor-core prefill GEMM too (they had the
+  f16 one): its 18-byte blocks read as half-words, the nibbles decoded with
+  the same byte-selection codebook as IQ4_XS, one f16 scale per 32. The
+  IQ4_NL GEMM of a Qwen3.8-27B UD-Q5_K_XL 512 chunk 1.1 → 0.42 ms; logits
+  against the f16 path as close as before (corr 0.99974–0.99988, same
+  top-1).
+
 ## [0.31.4] — 2026-12-05
 
 ### Performance
