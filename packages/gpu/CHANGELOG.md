@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.18.0] — 2026-12-05
+
+Several devices in one process. Every call made through a handle now binds
+the context that handle lives in, so nothing relies on whichever context
+the thread last had current — with two devices, an allocation, a launch or
+a copy for one used to land on the other.
+
+### Changed (breaking)
+
+- A `GpuBuffer` and a `GpuKernel` carry their context (`ctx`). Uploads,
+  downloads and launches bind it first; allocation, compiling, sync,
+  memory queries, timers and graphs bind the `Gpu`'s; a resource let go
+  binds its own before the driver frees it.
+- `gpu_buffer_view g dptr bytes` takes the `Gpu` whose memory the view is
+  (was `gpu_buffer_view dptr bytes`).
+- `gpu_dtod dst src` copies from a `GpuBuffer` (was a raw source address).
+  `-1` when `src` holds fewer bytes than `dst`. Across two devices it is a
+  peer copy (`cuMemcpyPeer`, staged through the host where the devices
+  have no peer access), ordered after all work already submitted on either
+  device and before any submitted after it.
+- `gpu_upload_batch g items` and `gpu_upload_views g dsts srcs` take the
+  device the destinations are on; `gpu_upload_views` refuses a buffer of
+  another one.
+- Each context captures and launches its graphs on a stream of its own (a
+  stream belongs to one context). A context reset by its last release
+  forgets its stream, so one retained again gets a new one.
+- The pinned staging pair and a registered host range are `PORTABLE`:
+  pinned for every device's context.
+
+Migration: pass the device to `gpu_buffer_view` / `gpu_upload_batch` /
+`gpu_upload_views` (`gk_gpu kit` from gpukit); give `gpu_dtod` the source
+buffer (`gpu_buffer_view g dptr bytes` over a raw address). gpukit 0.12.0
+is migrated.
+
+### Fixed
+
+- A download through another device's current context answered success
+  with stale bytes (measured: `cuMemcpyDtoH` returned 0, the data wrong).
+  It cannot happen now: the transfer binds its buffer's context.
+
+### Tests
+
+- `tests/gpu_test.nu` [two devices]: compile, upload, download and launch
+  on device 1 with device 0 bound last; launch → peer copy → launch across
+  the two in order; a graph captured and replayed on device 1. SKIPs with
+  fewer than two CUDA devices.
+
 ## [0.17.12] — 2026-12-04
 
 ### Added

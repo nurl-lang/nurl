@@ -19,6 +19,15 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/floatbits.nu`
+$ `stdlib/std/thread.nu`
+
+// Each context's graph stream (see __cuda_gstream): two parallel columns,
+// context and stream, behind a lock.
+: CudaGs { ( Vec i ) ctx ( Vec i ) st }
+
+@ __cuda_gs0 → ( Locked CudaGs ) { ^ ( locked_new [CudaGs] @ CudaGs { ( vec_new [i] ) ( vec_new [i] ) } ) }
+
+: ( Locked CudaGs ) g_cuda_gs ( __cuda_gs0 )
 
 // ── CUDA Driver API ───────────────────────────────────────────────
 & `cuda` @ cuInit i32 flags → i32
@@ -44,6 +53,10 @@ $ `stdlib/std/floatbits.nu`
 
 & `cuda` @ cuCtxSetCurrent i ctx → i32
 
+& `cuda` @ cuCtxGetCurrent inout i pctx → i32
+
+& `cuda` @ cuDevicePrimaryCtxGetState i32 dev inout u32 flags inout i32 active → i32
+
 & `cuda` @ cuCtxDestroy_v2 i ctx → i32
 
 & `cuda` @ cuCtxSynchronize → i32
@@ -65,6 +78,8 @@ $ `stdlib/std/floatbits.nu`
 & `cuda` @ cuMemcpyDtoH_v2 *u dst i src i n → i32
 
 & `cuda` @ cuMemcpyDtoD_v2 i dst i src i n → i32
+
+& `cuda` @ cuMemcpyPeer i dst i dctx i src i sctx i n → i32
 
 & `cuda` @ cuMemHostAlloc inout i pp i bytes i32 flags → i32
 
@@ -239,9 +254,26 @@ unsafe @ cuda_ctx_create i dev → i {
     ^ ctx
 }
 
-// Release one retain on the device's primary context (the ctx handle is
-// not destroyed until every retain is released and the process exits).
-raw @ cuda_ctx_destroy_dev i dev → i { ^ # i ( cuDevicePrimaryCtxRelease_v2 # i32 dev ) }
+// Release one retain on device `dev`'s primary context `ctx`. The last
+// retain resets the context, and every stream made in it goes with it: its
+// graph stream is forgotten then, so a context retained again (a server that
+// unloads its model when idle and loads it later) gets a new one instead of
+// a handle the driver no longer knows.
+raw @ cuda_ctx_destroy_dev i dev i ctx → i {
+    : i r # i ( cuDevicePrimaryCtxRelease_v2 # i32 dev )
+    : ~ u32 flags # u32 0
+    : ~ i32 active # i32 1
+    ? & == # i ( cuDevicePrimaryCtxGetState # i32 dev flags active ) 0 == # i active 0 {
+        : ~ CudaGs t ( locked_take [CudaGs] g_cuda_gs )
+        : ~ i k 0
+        ~ < k ( vec_len [i] . t ctx ) {
+            ? == ( vec_at [i] . t ctx k ) ctx { ( vec_set [i] . t ctx k 0 ) ( vec_set [i] . t st k 0 ) } {}
+            = k + k 1
+        }
+        ( locked_restore [CudaGs] g_cuda_gs t )
+    } {}
+    ^ r
+}
 
 raw @ cuda_ctx_destroy i ctx → i { ^ # i ( cuCtxDestroy_v2 ctx ) }
 
@@ -354,14 +386,23 @@ raw @ cuda_htod i dptr * u host i bytes → i { ^ # i ( cuMemcpyHtoD_v2 dptr hos
 
 raw @ cuda_dtoh * u host i dptr i bytes → i { ^ # i ( cuMemcpyDtoH_v2 host dptr bytes ) }
 
-raw @ cuda_dtod i dst i src i bytes → i { ^ # i ( cuMemcpyDtoD_v2 dst src bytes ) }
+// `src` (in context sctx) → `dst` (in dctx). Within one context a plain
+// device copy; across two, cuMemcpyPeer, which the driver serialises with
+// all work pending and to come in both contexts (and stages through the
+// host when the devices have no peer access).
+raw @ cuda_dtod i dst i dctx i src i sctx i bytes → i {
+    ? == dctx sctx { ^ # i ( cuMemcpyDtoD_v2 dst src bytes ) } {}
+    ^ # i ( cuMemcpyPeer dst dctx src sctx bytes )
+}
 
 // Page-locked (pinned) host memory: DMA-able, so an HtoD from it is a
 // straight PCIe transfer with no driver-internal staging copy, and an
 // ASYNC HtoD from it actually overlaps with host work. 0 on failure.
+// PORTABLE (flag 1): pinned for every context, not only the one it was
+// allocated in — the staging pair serves every device's uploads.
 unsafe @ cuda_host_alloc i bytes → *u {
     : ~ i p 0
-    ? != # i ( cuMemHostAlloc p bytes 0 ) 0 { ^ # *u 0 } {}
+    ? != # i ( cuMemHostAlloc p bytes # i32 1 ) 0 { ^ # *u 0 } {}
     ^ # *u p
 }
 
@@ -370,8 +411,9 @@ unsafe @ cuda_host_free sink * u p → i { ^ # i ( cuMemFreeHost p ) }
 // Page-lock an EXISTING host range (e.g. an mmap'd model file) so HtoD
 // copies out of it are direct DMA instead of driver-staged. Flag 8 =
 // CU_MEMHOSTREGISTER_READ_ONLY — required for PROT_READ mappings, which
-// is exactly what a model file is. `p` must be page-aligned (mmap is).
-unsafe @ cuda_host_register * u p i bytes → i { ^ # i ( cuMemHostRegister_v2 p bytes 8 ) }
+// is exactly what a model file is — and 1 = PORTABLE, so it is direct DMA
+// for every device's context. `p` must be page-aligned (mmap is).
+unsafe @ cuda_host_register * u p i bytes → i { ^ # i ( cuMemHostRegister_v2 p bytes 9 ) }
 
 unsafe @ cuda_host_unregister * u p → i { ^ # i ( cuMemHostUnregister p ) }
 
@@ -429,20 +471,44 @@ raw @ cuda_event_free sink i ev → v { ? != ev 0 { : i32 _r ( cuEventDestroy_v2
 // overhead; a captured graph turns N launches into one cuGraphLaunch with
 // the SAME kernels, argument values and order — bit-identical results,
 // driver-level dispatch. The capture stream is created once and kept for
-// the process (like the context); capture mode is THREAD_LOCAL so other
-// threads' work cannot invalidate a capture.
-: ~ i g_cuda_gstream 0
+// the context; capture mode is THREAD_LOCAL so other threads' work cannot
+// invalidate a capture. A stream belongs to one context, so each context
+// has its own, found by the context current when it is asked for (every
+// caller has bound the one it means): two parallel columns, behind a lock.
 
 unsafe @ __cuda_gstream → i {
-    ? != g_cuda_gstream 0 { ^ g_cuda_gstream } {}
-    : ~ i st 0
-    // CU_STREAM_NON_BLOCKING: a blocking stream forms implicit dependencies
-    // with the legacy default stream, and ANY legacy-stream touch during a
-    // blocking-stream capture fails with CUDA_ERROR_STREAM_CAPTURE_IMPLICIT
-    // (906). Non-blocking has no such coupling.
-    : i rc # i ( cuStreamCreate st # i32 1 )
-    ? == rc 0 { = g_cuda_gstream st } {}
-    ^ g_cuda_gstream
+    : ~ i cur 0
+    ? | != # i ( cuCtxGetCurrent cur ) 0 == cur 0 { ^ 0 } {}
+    : ~ CudaGs t ( locked_take [CudaGs] g_cuda_gs )
+    : ~ i found 0
+    : ~ i free_at -1
+    : ~ i k 0
+    ~ & == found 0 < k ( vec_len [i] . t ctx ) {
+        : i c ( vec_at [i] . t ctx k )
+        ? == c cur { = found ( vec_at [i] . t st k ) } {}
+        ? & == c 0 < free_at 0 { = free_at k } {}
+        = k + k 1
+    }
+    ? == found 0 {
+        : ~ i st 0
+        // CU_STREAM_NON_BLOCKING: a blocking stream forms implicit
+        // dependencies with the legacy default stream, and ANY legacy-stream
+        // touch during a blocking-stream capture fails with
+        // CUDA_ERROR_STREAM_CAPTURE_IMPLICIT (906). Non-blocking has no such
+        // coupling.
+        ? == # i ( cuStreamCreate st # i32 1 ) 0 {
+            = found st
+            ? >= free_at 0 {
+                ( vec_set [i] . t ctx free_at cur )
+                ( vec_set [i] . t st free_at st )
+            } {
+                ( vec_push [i] . t ctx cur )
+                ( vec_push [i] . t st st )
+            }
+        } {}
+    } {}
+    ( locked_restore [CudaGs] g_cuda_gs t )
+    ^ found
 }
 
 // Begin capturing: every cuda_launch until cuda_graph_end records into the

@@ -120,7 +120,7 @@ $ `deps/hub/src/hub.nu`
 // the new default (`nurllama start` sets g_api_persist; a plain `serve`
 // does not write the config).
 @ __api_nlcfg0 → ( Locked NlConfig ) {
-    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) 0 ( string_from `f16` ) } )
+    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) 0 ( string_from `f16` ) ( string_new ) ( string_new ) } )
 }
 
 : ( Locked NlConfig ) g_api_nlcfg ( __api_nlcfg0 )
@@ -260,6 +260,8 @@ $ `deps/hub/src/hub.nu`
             : i wctx . ncf ctx
             : s kvs ( string_data . ncf kv )
             ( llm_set_kv_type ? ( nurl_str_eq kvs `q4` ) 4 ? ( nurl_str_eq kvs `q8` ) 8 16 )
+            // the config's devices, unless --gpus / --split were given
+            ( llm_gpus_default ( string_data . ncf gpus ) ( string_data . ncf split ) )
             : !Llm String lr ? > ( nurl_str_len ( string_data ( __api_cfg_weights ) ) ) 0
             ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) wctx )
             ( llm_open ( string_data path ) wctx )
@@ -3830,7 +3832,7 @@ $ `deps/hub/src/hub.nu`
 @ api_serve String root s host i port s model i ctx → i {
     : NlConfig cfg @ NlConfig {
         ( string_from model ) ( string_from host ) port
-        ( string_from `open` ) ( string_new ) ( string_new ) ctx ( string_from `f16` )
+        ( string_from `open` ) ( string_new ) ( string_new ) ctx ( string_from `f16` ) ( string_new ) ( string_new )
     }
     : i rc ( api_serve_cfg root cfg )
     ^ rc
@@ -3843,6 +3845,7 @@ $ `deps/hub/src/hub.nu`
     ( locked_set [NlConfig] g_api_nlcfg @ NlConfig {
         ( string_clone . cfg model ) ( string_clone . cfg host ) . cfg port
         ( string_clone . cfg auth ) ( string_clone . cfg token ) ( string_clone . cfg models_dir ) . cfg ctx ( string_clone . cfg kv )
+        ( string_clone . cfg gpus ) ( string_clone . cfg split )
     } )
     = g_api_auth ? ( nurl_str_eq ( string_data . cfg auth ) `token` ) 1 0
     ( __api_set_token ( string_data . cfg token ) )

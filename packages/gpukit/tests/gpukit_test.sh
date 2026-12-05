@@ -359,6 +359,22 @@ misuse "source cleared" '@ main → i { : ~ ( Vec f ) v ( vec_zeroed [f] 8 ) : ~
 misuse "call returned past its source" '@ mk → GkCall { : ~ ( Vec f ) v ( vec_zeroed [f] 8 ) : ~ GkCall c ( gk_call_new ) ( gk_call_view_f c `x` ( slice_from_vec [f] v ) ) ^ c }
 @ main → i { : GkCall c ( mk ) ^ ( vec_len [( Slice f )] . c fs ) }'
 
+# Two devices in one process (tests/multidev.nu): transfers through the
+# buffer's own device, a launch refusing another device's buffer, a peer
+# copy ordered between both devices' launches. SKIPs without two CUDA devices.
+if $NURL tests/multidev.nu "$WORK/multidev" >/dev/null 2>"$WORK/multidev_build.err"; then
+    "$WORK/multidev" > "$WORK/multidev.out" 2>&1; rc=$?
+    if grep -q "^SKIP" "$WORK/multidev.out"; then
+        echo "  (two-device checks skipped: $(head -1 "$WORK/multidev.out"))"
+    elif [ $rc -eq 0 ]; then
+        ok "two devices: $(grep -c '^ok' "$WORK/multidev.out") checks"
+    else
+        bad "two devices"; grep -v '^ok' "$WORK/multidev.out" | head -8
+    fi
+else
+    bad "multidev build"; tail -4 "$WORK/multidev_build.err"
+fi
+
 # AddressSanitizer over the device layer + op family.
 for t in devcheck opscheck checkedcheck; do
     if NURL_SAN=1 $NURL "tests/$t.nu" "$WORK/${t}_san" >/dev/null 2>"$WORK/${t}_san_build.err"; then

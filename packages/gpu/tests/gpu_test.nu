@@ -95,6 +95,72 @@ unsafe @ test_device → v {
     ( check == bad 0 `vadd 4096 elems == 11*i` )
 }
 
+// ── two devices in one process ───────────────────────────────────
+//
+// Every call made through a handle binds that handle's context: an upload,
+// a download, an allocation, a compile and a launch for device B are B's
+// whichever device the thread touched last. Without that, a download of a
+// device-B buffer while device A is current answers success with stale
+// bytes (measured: rc 0, wrong data). And a device-to-device copy across
+// the two goes peer to peer, ordered after both devices' earlier work.
+// CUDA with two or more devices only.
+unsafe @ test_two_devices → v {
+    ( nurl_print `[two devices]\n` )
+    ? < ( gpu_device_count ) 2 { ( nurl_print `  skip (fewer than two CUDA devices)\n` ) ^ {} } {}
+    : Gpu g0 ( gpu_open 0 )
+    : Gpu g1 ( gpu_open 1 )
+    ? & ( gpu_ok g0 ) ( gpu_ok g1 ) {} { ( check F `open devices 0 and 1` ) ^ {} }
+    ? ( gpu_is_cpu ) { ( nurl_print `  skip (CPU backend)\n` ) ^ {} } {}
+    : s src `extern "C" __global__ void axpb(float* x, float a, float b, int n){ int i=blockIdx.x*blockDim.x+threadIdx.x; if(i<n) x[i]=a*x[i]+b; }`
+    // compiled on each, alternately touching the other
+    : GpuKernel k1 ( gpu_compile g1 src `axpb` )
+    : GpuKernel k0 ( gpu_compile g0 src `axpb` )
+    ( check & ( gpu_kernel_ok k0 ) ( gpu_kernel_ok k1 ) `compile one kernel on each device` )
+    : i n 65536
+    : i bytes * n 4
+    : GpuHost h ( gpu_host_alloc bytes )
+    : ~ i j 0
+    ~ < j n { ( gpu_host_set_f32 h j # f % j 1000 ) = j + j 1 }
+    // device 1's buffer allocated and filled while device 0 was bound last
+    : GpuBuffer d0 ( gpu_alloc g0 bytes )
+    : GpuBuffer d1 ( gpu_alloc g1 bytes )
+    : i _s0 ( gpu_sync g0 )
+    ( check == ( gpu_upload d1 ( gpu_host_ptr h ) ) 0 `upload to device 1 with device 0 bound last` )
+    : i _s1 ( gpu_sync g0 )
+    : GpuHost back ( gpu_host_alloc bytes )
+    ( check == ( gpu_download ( gpu_host_ptr back ) d1 ) 0 `download from device 1 with device 0 bound last` )
+    : ~ i bad 0
+    = j 0
+    ~ < j n { ? != ( gpu_host_get_f32 back j ) # f % j 1000 { = bad + bad 1 } {} = j + j 1 }
+    ( check == bad 0 `device 1 holds exactly what was uploaded` )
+    // a launch on each: x ← 2x + 1 on device 1, then the copy to device 0,
+    // then x ← 3x on device 0 — each step ordered after the one before
+    : ( Vec i ) a1 ( vec_new [i] )
+    ( vec_push [i] a1 ( gpu_arg_buffer d1 ) ) ( vec_push [i] a1 ( gpu_arg_f32 2.0 ) ) ( vec_push [i] a1 ( gpu_arg_f32 1.0 ) ) ( vec_push [i] a1 ( gpu_arg_i32 n ) )
+    : i _s2 ( gpu_sync g0 )
+    ( check == ( gpu_launch k1 ( gpu_grid n 256 ) 256 a1 ) 0 `launch on device 1 with device 0 bound last` )
+    ( check == ( gpu_dtod d0 d1 ) 0 `peer copy device 1 → device 0` )
+    : ( Vec i ) a0 ( vec_new [i] )
+    ( vec_push [i] a0 ( gpu_arg_buffer d0 ) ) ( vec_push [i] a0 ( gpu_arg_f32 3.0 ) ) ( vec_push [i] a0 ( gpu_arg_f32 0.0 ) ) ( vec_push [i] a0 ( gpu_arg_i32 n ) )
+    ( check == ( gpu_launch k0 ( gpu_grid n 256 ) 256 a0 ) 0 `launch on device 0` )
+    ( check == ( gpu_download ( gpu_host_ptr back ) d0 ) 0 `download from device 0` )
+    = bad 0
+    = j 0
+    ~ < j n { ? != ( gpu_host_get_f32 back j ) * 3.0 + * 2.0 # f % j 1000 1.0 { = bad + bad 1 } {} = j + j 1 }
+    ( check == bad 0 `x = 3(2x + 1): device 1's launch, the peer copy and device 0's launch ran in order` )
+    // a graph captured on each device's own stream
+    ( check ( gpu_graph_begin g1 ) `begin a capture on device 1` )
+    : i _l ( gpu_launch k1 ( gpu_grid n 256 ) 256 a1 )
+    : GpuGraph gr ( gpu_graph_end g1 )
+    ( check ( gpu_graph_ok gr ) `capture a graph on device 1` )
+    ( check == ( gpu_graph_launch g1 gr ) 0 `replay it` )
+    ( check == ( gpu_download ( gpu_host_ptr back ) d1 ) 0 `download device 1` )
+    = bad 0
+    = j 0
+    ~ < j n { : f x # f % j 1000 ? != ( gpu_host_get_f32 back j ) + * 2.0 + * 2.0 x 1.0 1.0 { = bad + bad 1 } {} = j + j 1 }
+    ( check == bad 0 `the graph ran on device 1 (x = 2(2x + 1) + 1)` )
+}
+
 // ── cooperative kernels: __shared__ + __syncthreads() ────────────
 //
 // A block reduction. It is not a kernel that merely HAPPENS to use shared
@@ -243,7 +309,7 @@ unsafe @ test_batch → v {
         = t + t 1
     }
     ( check alloc_ok `allocate 7 device buffers (94 MB)` )
-    : i rc ( gpu_upload_batch items )
+    : i rc ( gpu_upload_batch g items )
     ( check == rc 0 `gpu_upload_batch returns 0` )
     : ~ i bad 0
     = t 0
@@ -251,7 +317,7 @@ unsafe @ test_batch → v {
         ?? ( vec_get [GpuCopy] items t ) {
             T c → {
                 : GpuHost back ( gpu_host_alloc . c bytes )
-                ( gpu_download ( gpu_host_ptr back ) ( gpu_buffer_view . c dptr . c bytes ) )
+                ( gpu_download ( gpu_host_ptr back ) ( gpu_buffer_view g . c dptr . c bytes ) )
                 : i nf / . c bytes 4
                 // first, middle, last — and every 1013th element in between
                 : ~ i j 0
@@ -412,6 +478,7 @@ unsafe @ test_detmath → v {
 @ main → i {
     ( test_args )
     ( test_device )
+    ( test_two_devices )
     ( test_coop )
     ( test_detmath )
     ( test_batch )
