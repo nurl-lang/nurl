@@ -120,6 +120,40 @@ $ `tv_core.nu`
     ( Vec i ) cyc_hits
 }
 
+// The local slot (an alloca) the address `p` points into, followed back
+// through `getelementptr` and `bitcast` only (`` when it reaches anything
+// else: a load, a parameter, a call, a global).
+@ __tv_local_base TvPtrInfo pi s p0 → String {
+    : ~ String p ( string_from p0 )
+    : ~ i hops 0
+    ~ < hops 32 {
+        : s ps ( string_data p )
+        ? ! ( string_starts_with p `%` ) { ^ ( string_new ) } {}
+        : i di ( ll_map_get . pi def_idx ps )
+        : String d ? >= di 0 ( string_clone ( vec_at [String] . pi def_rhs di ) ) ( string_new )
+        ? | ( ll_map_has . pi local ps ) ( string_starts_with d `alloca ` ) { ^ p } {}
+        ? < di 0 { ^ ( string_new ) } {}
+        ? ( string_starts_with d `getelementptr ` ) {
+            : ( Slice u ) dt ( slice_of_str ( string_data d ) )
+            : i dn ( slice_len [u] dt )
+            : ~ i off 14
+            ? ( ll_at dt off `inbounds ` ) { = off + off 9 } {}
+            : ( Vec String ) gops ( ll_split_top dt off dn )
+            ? < ( vec_len [String] gops ) 2 { ^ ( string_new ) } {}
+            = p ( ll_arg_value ( string_data ( vec_at [String] gops 1 ) ) )
+        } {
+            ? ( string_starts_with d `bitcast ` ) {
+                ?? ( string_index_of d ` to ` ) {
+                    T ti → { = p ( ll_last_word ( string_data ( string_substr d 0 ti ) ) ) }
+                    F → { ^ ( string_new ) }
+                }
+            } { ^ ( string_new ) }
+        }
+        = hops + hops 1
+    }
+    ^ ( string_new )
+}
+
 @ __tv_ptr_root TvPtrInfo pi s p ( Vec String ) seen → i {
     : i cached ( ll_map_get . pi root_cache p )
     ? > cached 0 { ^ cached } {}
@@ -190,7 +224,10 @@ $ `tv_core.nu`
                                 : ~ i li 0
                                 ~ < li nl {
                                     : LlStore ms ( ll_parse_store ( string_data ( vec_at [String] . pi all_lines li ) ) )
-                                    ? & == . ms status 1 ( nc_is . ms ptr addr ) {
+                                    // (a store into the slot itself or into a
+                                    // field of it: the whole slot's value is made
+                                    // of both)
+                                    ? & == . ms status 1 ( nc_is ( __tv_local_base pi ( string_data . ms ptr ) ) addr ) {
                                         = any_st T
                                         ? ( ll_is_reg ( string_data . ms val ) ) {
                                             ? != ( __tv_ptr_root pi ( string_data . ms val ) seen ) 1 { = all_other F } {}
@@ -220,7 +257,34 @@ $ `tv_core.nu`
                                     }
                                     ? all_other { = res 1 } {}
                                 } {
-                                    ? == ( __tv_ptr_root pi addr seen ) 1 { = res 1 } {}
+                                    // (a field of a local slot, `getelementptr` /
+                                    // `bitcast` from its alloca - nurlc reads a
+                                    // field of a struct binding in place: outside
+                                    // when every store into that slot's memory,
+                                    // whole or into a field, stores a value from
+                                    // outside, as a load of the whole slot is)
+                                    : String lb ( __tv_local_base pi addr )
+                                    ? > ( string_len lb ) 0 {
+                                        : ~ b any_st F
+                                        : ~ b all_other T
+                                        : i nl ( vec_len [String] . pi all_lines )
+                                        : ~ i li 0
+                                        ~ < li nl {
+                                            : LlStore ms ( ll_parse_store ( string_data ( vec_at [String] . pi all_lines li ) ) )
+                                            ? == . ms status 1 {
+                                                ? ( nc_is ( __tv_local_base pi ( string_data . ms ptr ) ) ( string_data lb ) ) {
+                                                    = any_st T
+                                                    ? ( ll_is_reg ( string_data . ms val ) ) {
+                                                        ? != ( __tv_ptr_root pi ( string_data . ms val ) seen ) 1 { = all_other F } {}
+                                                    } {}
+                                                } {}
+                                            } {}
+                                            = li + li 1
+                                        }
+                                        ? & any_st all_other { = res 1 } {}
+                                    } {
+                                        ? == ( __tv_ptr_root pi addr seen ) 1 { = res 1 } {}
+                                    }
                                 }
                             }
                         } {}

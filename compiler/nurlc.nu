@@ -2564,6 +2564,16 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_ffx_n 0  // registers the late field-owner drops (`;ffx` markers) take
 : ~ i g_ptr_own_n 0  // 1 once this function recorded a pointer's owner (the pointer-owner scope check)
 : ~ i g_member_obj 0  // 1 while gen_member reads its object (an ident there is not a whole value leaving)
+// A field read or written in place (__gen_member_body, __gen_field_store_body):
+// set just before the object is generated, taken by the gen_ident that
+// generates it. A struct binding with storage then hands back its address
+// (g_place_got) instead of loading the whole value: the field is reached by
+// one getelementptr. A load of the whole struct for every field touched is
+// what SROA splits into a load per field (and IPSCCP then tracks): on a
+// struct of hundreds of fields read hundreds of times in one function, a
+// million instructions and gigabytes of compile memory (AGORA-1141).
+: ~ i g_place_want 0
+: ~ s g_place_got ``
 : ~ i g_rawlit_pending 0  // 1 while `__lit_rawparams__` may be non-empty (gen_agg_lit parked a parameter)
 : ~ i g_rawlit_n 0  // bindings that recorded a `__rawlit` (gen_ident skips the lookup while 0)
 : ~ i g_retclo_n 0  // functions with a `retclo##` summary so far (gen_call skips the lookup while 0)
@@ -29803,7 +29813,31 @@ unsafe @ core_flush i syms → v {
     `` ) ) )
 }
 
+// Is `lt` a named struct type held by value (`%Name`, not `%Name*`)?
+@ __place_struct_ty s lt → b {
+    : i n ( nurl_str_len lt )
+    ? | < n 2 != ( nurl_str_get lt 0 ) 37 { ^ F } {}
+    ^ != ( nurl_str_get lt - n 1 ) 42
+}
+
+// 1 when `. name fname` reads (or `= . name fname v` writes) a field of a
+// struct binding with storage — its `__ptr`, a local's slot or an `inout`
+// parameter's address — which is then reached in place (g_place_want);
+// 0 for anything else, which loads the object's value as before.
+@ __place_field_ok i syms s name s fname → i {
+    ? | == 0 ( nurl_str_len fname ) == 0 ( nurl_sym_len2 syms name `__ptr` ) { ^ 0 } {}
+    : s lt ( nurl_sym_get syms name )
+    ? ! ( __place_struct_ty lt ) { ^ 0 } {}
+    : s sname ( nurl_str_slice lt 1 - ( nurl_str_len lt ) 1 )
+    ? == 0 ( nurl_sym_len2 syms sname ( nurl_str_cat3 `__` fname `__idx` ) ) { ^ 0 } {}
+    ^ 1
+}
+
 unsafe @ gen_ident i lex i syms i cg → s {
+    // (Whether the caller reads or writes one field of this binding in
+    // place: g_place_want, taken by this — the object's own — ident only.)
+    : i __place g_place_want
+    = g_place_want 0
     ? ( is_ident_tok ( nurl_lex_type lex ) )
     { : s name ( nurl_lex_val lex )
         // The identifier's own position, captured before the advance —
@@ -30010,6 +30044,12 @@ unsafe @ gen_ident i lex i syms i cg → s {
                 { ( die_pos lex __id_line __id_col ( nurl_str_cat3 `use of undefined identifier '` name `' — no binding, parameter, constant, enum variant, or function with this name is in scope` ) ) } } }
         {}
         ? != 0 g_core_live { ( core_push_name syms name lt ) } {}
+        // The object of a field read or write, a struct with storage: its
+        // address, every check above made as for a read of the value.
+        ? & & != 0 __place != 0 ( nurl_str_len ptr ) ( __place_struct_ty lt ) {
+            = g_place_got ( nurl_str_cat ptr `` )
+            ^ ( nurl_str_cat ptr `` )
+        } {}
         ^ ? != 0 ( nurl_str_len ptr )
         ( load_var cg lt ptr )
         ? != 0 ( nurl_str_len glb )
@@ -87061,8 +87101,15 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_str_cat3 `' is not visible to the caller — a struct parameter is passed by value, so the store lands in this function's own copy. Handle-typed fields are different: pushing into a ( Vec T ) field, or writing through a String / Json field, IS seen by the caller, because those share a control block — which is exactly why a scalar field beside them looks like it should be too. Declare the parameter 'inout ` obj_name `' if the caller should see the write, return the new value, or move the state into a handle-typed field.` ) ) ) }
         {} }
     {}
+    // (A field of a struct binding with storage is written through its
+    // address: the object's value is not loaded only to be dropped -
+    // g_place_want. The store below GEPs from the binding's `__ptr`.)
+    = g_place_got ``
+    ? & ! nested != 0 ( nurl_str_len obj_name ) { = g_place_want ( __place_field_ok syms obj_name ( nurl_lex_peek_val lex ) ) } {}
     : s pv ? nested ( gen_nested_lvalue_addr lex syms cg )
     ( gen_expr lex syms cg )  // pointer/aggregate value
+    = g_place_want 0
+    = g_place_got ``
     : s pt ( nurl_get_last_type )  // LLVM type, e.g. "%Node*", "i64*", "{ T*, i64 }", or "%Pair"
     ? != 0 g_core_live { ( core_store_elem syms pt lex ) } {}
     // A write through a pointer into a parameter's storage changes that
@@ -88905,7 +88952,14 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
     // the pointer reads below; a nested read in the object publishes its own).
     ? != 0 g_rprov_on { ( nurl_sym_set syms `__last_raw_prov__` `` ) } {}
     = g_msealed 0
+    // (A field of a struct binding with storage is read in place: the
+    // object hands back its address, not its whole value - g_place_want.)
+    = g_place_got ``
+    ? ( is_ident_tok __mb_tt ) { = g_place_want ( __place_field_ok syms __mb_val ( nurl_lex_peek_val lex ) ) } {}
     : s ov ( gen_operand lex syms cg )
+    = g_place_want 0
+    : s __mb_place ( nurl_str_cat g_place_got `` )
+    = g_place_got ``
     : s ot ( nurl_get_last_type )
     ? != 0 g_core_live { = g_core_mb_elem ( core_member_elem syms ot lex ) } {}
     // A field read out of a sealed representation, at any depth of the
@@ -89330,11 +89384,20 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                         ( nurl_print `, ptr ` ) ( nurl_print __mb_inner_addr ) ( nurl_print `, i32 0, i32 ` ) ( nurl_print fidx_s ) ( nurl_print `\n` )
                         ( nurl_sym_def syms `__last_field_addr__` ( nurl_str_cat3 __mb_fp ` ` ftype ) )
                     } {}
+                    : s __mb_gp ? != 0 ( nurl_str_len __mb_place ) ( nurl_cg_reg cg ) ( nurl_str_cat `` `` )
                     : s res ( nurl_cg_reg cg )
-                    ( nurl_print `  ` ) ( nurl_print res )
-                    ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ot ) )
-                    ( nurl_print ` ` ) ( nurl_print ov )
-                    ( nurl_print `, ` ) ( nurl_print ( nurl_str_int fidx ) ) ( nurl_print `\n` )
+                    ? != 0 ( nurl_str_len __mb_place ) {
+                        // (in place: `ov` is the binding's address)
+                        ( nurl_print `  ` ) ( nurl_print __mb_gp ) ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty ot ) )
+                        ( nurl_print `, ptr ` ) ( nurl_print __mb_place ) ( nurl_print `, i32 0, i32 ` ) ( nurl_print fidx_s ) ( nurl_print `\n` )
+                        ( nurl_print `  ` ) ( nurl_print res ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty ftype ) )
+                        ( nurl_print `, ptr ` ) ( nurl_print __mb_gp ) ( nurl_print `\n` )
+                    } {
+                        ( nurl_print `  ` ) ( nurl_print res )
+                        ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ot ) )
+                        ( nurl_print ` ` ) ( nurl_print ov )
+                        ( nurl_print `, ` ) ( nurl_print ( nurl_str_int fidx ) ) ( nurl_print `\n` )
+                    }
                     // A field that owns nothing read out of a call's result
                     // (`. ( mk ) n`): the rest of that temporary is dropped
                     // here, when the call handed it over (h232) — it leaked.

@@ -1263,10 +1263,10 @@ fo a_simd_tier_that_releases_twice d5.x86v3 'print; if ($0 ~ /call void @__dropi
 
 # (the review of AGORA-1067's first part) 6. an aggregate one member of
 # which the walk tracks (a clone) and one it does not (the Pair's own field,
-# read out by `extractvalue`): a hand-on of the literal handed on the clone
+# read out of its slot by a field load): a hand-on of the literal handed on the clone
 # only, and the Pair's release freed its field again. An owning element that
 # is no slot, aggregate or fresh call result is refused where it is put in
-fo a_struct_field_put_in_a_literal_beside_a_tracked_clone d8 'if ($0 ~ /= call %String @__nurl_fn.string_from\(i8\* %r[0-9]+\)/ && seen) { fresh = $1; next } if ($0 ~ /string_clone/) seen = 1; if ($0 ~ /^  %r[0-9]+ = getelementptr \[/ && seen) next; if (fresh != "" && index($0, "%String " fresh ", 1")) sub("%String " fresh ", 1", "%String " fld ", 1"); if ($0 ~ /= extractvalue %Pair %r[0-9]+, 0$/) fld = $1; print'
+fo a_struct_field_put_in_a_literal_beside_a_tracked_clone d8 'if ($0 ~ /= call %String @__nurl_fn.string_from\(i8\* %r[0-9]+\)/ && seen) { fresh = $1; next } if ($0 ~ /string_clone/) seen = 1; if ($0 ~ /^  %r[0-9]+ = getelementptr \[/ && seen) next; if (fresh != "" && index($0, "%String " fresh ", 1")) sub("%String " fresh ", 1", "%String " fld ", 1"); if ($0 ~ /^  %r[0-9]+ = load %String, ptr %r[0-9]+$/ && !seen) fld = $1; print'
 # 7. the clone a literal carries released again after the literal was handed
 # on: a fresh call result put into an aggregate is a member now, so the
 # second release is seen
