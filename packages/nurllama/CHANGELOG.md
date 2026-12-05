@@ -2,6 +2,19 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.31.4] — 2026-12-05
+
+### Performance
+
+- SwiGLU and the down projection's int8 quantisation are fused into the
+  up projection's GEMM (lk_gemm8_glu): its epilogue gates each value by the
+  gate projection's output and quantises a 32-row group per position
+  straight into a second set of the int8 GEMM's buffers — no float up
+  output and no separate SwiGLU pass (92 µs a layer). Bit-identical; about
+  −1 ms a 512 chunk (the epilogue's gate reads cannot overlap compute at
+  one block an SM, which eats most of the saving). NURLLAMA_GLU=0 turns it
+  off.
+
 ## [0.31.3] — 2026-12-05
 
 ### Performance

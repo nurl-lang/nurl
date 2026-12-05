@@ -106,6 +106,23 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); ST(XS, e >> 5, d * (float)sq); 
 // not depend on timing. (A persistent grid looping over tiles was 10–20 %
 // slower a tile: the loop cost the main loop its registers.)
 @ lk_gemm8 GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd GkBuf xs b fresh GkBuf sk i nsm b acc inout ( Vec GkLaunch ) plan → b {
+    : GkBuf no ( gk_buf_none GK_F32 )
+    ^ ( __lk_gemm8 kit w woff x xoff y yoff rows cols batch xq xd xs fresh sk nsm acc no no no no plan )
+}
+
+// SwiGLU fused into the up projection: o = silu(g)·(W·x), never written
+// as floats — quantised as it is made into oq / od / os, the int8 GEMM's
+// x for the down projection (lk_silumul_x8's numbers exactly: g is the
+// gate projection's output, position-major as y; rows a multiple of 32).
+// A tile's warp holds a 32-row group of a position in eight lanes, four
+// values each: three shuffles find its scale. Tail tiles' parts are
+// summed, gated and quantised by the fixup.
+@ lk_gemm8_glu GpuKit kit LkW w i woff GkBuf x i xoff GkBuf g i rows i cols i batch GkBuf xq GkBuf xd GkBuf xs b fresh GkBuf sk i nsm GkBuf oq GkBuf od GkBuf os inout ( Vec GkLaunch ) plan → b {
+    ^ ( __lk_gemm8 kit w woff x xoff g 0 rows cols batch xq xd xs fresh sk nsm F g oq od os plan )
+}
+
+@ __lk_gemm8 GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd GkBuf xs b fresh GkBuf sk i nsm b acc GkBuf g GkBuf oq GkBuf od GkBuf os inout ( Vec GkLaunch ) plan → b {
+    : b glu ( gk_buf_ok oq )
     ? fresh { ? ( lk_quant_g8 kit x xoff * batch cols xq xd xs plan ) {} { ^ F } } {}
     : i gt . w gt
     : i bn ? > batch 64 128 64
@@ -123,23 +140,31 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); ST(XS, e >> 5, d * (float)sq); 
     : String nm ( string_from ? == gt 12 `nl_g8_q4_k_` ? == gt 13 `nl_g8_q5_k_` ? == gt 14 `nl_g8_q6_k_` ? == gt 23 `nl_g8_iq4_xs_` `nl_g8_q8_0_` )
     ( string_push_int nm bn )
     ? acc { ( string_push_str nm `a` ) } {}
+    ? glu { ( string_push_str nm `g` ) } {}
     ? > ndp 0 {
         : ~ GkCall c ( gk_call_new )
-        ( __lk_g8_bind c w xq xd xs y woff yoff rows cols batch )
-        ? ( _lk_rec kit c ( string_data nm ) ( string_data ( __lk_g8_body gt bn F acc ) ) ndp 256 plan ) {} { ^ F }
+        ( __lk_g8_bind c w xq xd xs y woff yoff rows cols batch glu )
+        ? glu {
+            ( gk_call_dev_in c `G` g )
+            ( gk_call_bytes c `OQ` ( gk_bbuf_of oq 0 * 4 ( gk_buf_len oq ) ) ) ( gk_call_dev c `OD` od ) ( gk_call_dev c `OS` os )
+        } {}
+        ? ( _lk_rec kit c ( string_data nm ) ( string_data ( __lk_g8_body gt bn F acc glu ) ) ndp 256 plan ) {} { ^ F }
     } {}
     ? == tr 0 { ^ T } {}
     : ~ GkCall c2 ( gk_call_new )
-    ( __lk_g8_bind c2 w xq xd xs y woff yoff rows cols batch )
+    ( __lk_g8_bind c2 w xq xd xs y woff yoff rows cols batch glu )
     ( gk_call_dev c2 `P` sk ) ( gk_call_i64 c2 `T0` ndp ) ( gk_call_i64 c2 `S` sp )
     ( string_push_str nm `_t` )
-    ? ( _lk_rec kit c2 ( string_data nm ) ( string_data ( __lk_g8_body gt bn T F ) ) * tr sp 256 plan ) {} { ^ F }
+    ? ( _lk_rec kit c2 ( string_data nm ) ( string_data ( __lk_g8_body gt bn T F F ) ) * tr sp 256 plan ) {} { ^ F }
+    ? glu { ^ ( __lk_g8_fixup_glu kit sk g rows batch bn ndp tr sp oq od os plan ) } {}
     ^ ( lk_g8_fixup kit sk y yoff rows batch bn ndp tr sp acc plan )
 }
 
-@ __lk_g8_bind inout GkCall c LkW w GkBuf xq GkBuf xd GkBuf xs GkBuf y i woff i yoff i rows i cols i batch → v {
+// (`yin`: y is not written — lk_gemm8_glu, whose y is the G it reads)
+@ __lk_g8_bind inout GkCall c LkW w GkBuf xq GkBuf xd GkBuf xs GkBuf y i woff i yoff i rows i cols i batch b yin → v {
     ( gk_call_bytes_in c `W` . w q )
-    ( gk_call_bytes_in c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev_in c `XD` xd ) ( gk_call_dev_in c `XS` xs ) ( gk_call_dev c `y` y )
+    ( gk_call_bytes_in c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev_in c `XD` xd ) ( gk_call_dev_in c `XS` xs )
+    ? yin { ( gk_call_dev_in c `y` y ) } { ( gk_call_dev c `y` y ) }
     ( gk_call_i64 c `woff` woff ) ( gk_call_i64 c `yoff` yoff )
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `batch` batch )
 }
@@ -168,6 +193,124 @@ if (jt < NT && rr < rows && pp < batch) {
     : ~ String fb ( string_from G8_FIX )
     ? acc { = fb ( string_replace fb `ST(y, yoff + pp * rows + rr, s)` `ST(y, yoff + pp * rows + rr, LD(y, yoff + pp * rows + rr) + s)` ) } {}
     ^ ( _lk_rec kit c ? acc `nl_g8_fixupa` `nl_g8_fixup` ( string_data fb ) / + * * tr 128 bn 255 256 256 plan )
+}
+
+// The tail tiles' parts summed, gated by g and quantised (lk_gemm8_glu):
+// 32 consecutive threads are a 32-row group of one position, as
+// __lk_q8_tail wants them.
+@ __lk_g8_fixup_glu GpuKit kit GkBuf sk GkBuf g i rows i batch i bn i t0 i tr i sp GkBuf oq GkBuf od GkBuf os inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `P` sk ) ( gk_call_dev_in c `G` g )
+    ( gk_call_bytes c `XQ` ( gk_bbuf_of oq 0 * 4 ( gk_buf_len oq ) ) ) ( gk_call_dev c `XD` od ) ( gk_call_dev c `XS` os )
+    ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_i64 c `T0` t0 ) ( gk_call_i64 c `S` sp ) ( gk_call_i64 c `BN` bn ) ( gk_call_i64 c `NT` tr )
+    : ~ String o ( string_from `long long nbm = (rows + 127) / 128;
+long long te = 128 * BN;
+long long jt = gid / te;
+long long l = gid % te;
+long long tl = T0 + jt;
+long long rr = (tl % nbm) * 128 + l % 128;
+long long pp = (tl / nbm) * BN + l / 128;
+bool ok = jt < NT && rr < rows && pp < batch;
+float s = 0.0f;
+if (ok) { for (long long q = 0; q < S; q++) { s += LD(P, (jt * S + q) * te + l); } }
+float v0 = ok ? LD(G, pp * rows + rr) : 0.0f;
+float v = ok ? (v0 / (1.0f + expf(-v0))) * s : 0.0f;
+long long e = pp * rows + rr;
+` )
+    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` T ) ) )
+    ^ ( _lk_rec kit c `nl_g8_fixupg` ( string_data o ) / + * * tr 128 bn 255 256 256 plan )
+}
+
+// The GLU epilogue (lk_gemm8_glu): each f gated by G's value at its row and
+// position (0 outside the product), then per position column the warp's
+// 32 rows — f[0][n][c], f[0][n][c + 2], f[1][n][c], f[1][n][c + 2] in
+// lanes g = 0..7 — quantised as __lk_q8_tail does: absmax over the group,
+// d = amax / 127, round(v · 127 / amax), XS = d · Σq.
+@ __lk_g8_glu_st i bn i nt → String {
+    : ~ String o ( string_new )
+    : ~ i m 0
+    ~ < m 2 {
+        : ~ i n 0
+        ~ < n nt {
+            : ~ i q 0
+            ~ < q 4 {
+                : ~ String fv ( string_from `f` )
+                ( string_push_int fv m ) ( string_push_char fv 95 ) ( string_push_int fv n ) ( string_push_char fv 95 ) ( string_push_int fv q )
+                // (G's values all read first, then used: a use right after
+                // its read waited for it, and the reads ran one by one)
+                ( string_push_str o `float h` ) ( string_append o fv ) ( string_push_str o ` = 0.0f; bool i` ) ( string_append o fv )
+                ( string_push_str o ` = false; { long long rr = row0 + wm * 32 + ` ) ( string_push_int o + * m 16 ? >= q 2 8 0 )
+                ( string_push_str o ` + g; long long pp = pos0 + wn * ` ) ( string_push_int o / bn 2 ) ( string_push_str o ` + ` ) ( string_push_int o + * n 8 % q 2 )
+                ( string_push_str o ` + 2 * t4; i` ) ( string_append o fv ) ( string_push_str o ` = rr < rows && pp < batch; if (i` ) ( string_append o fv )
+                ( string_push_str o `) { h` ) ( string_append o fv ) ( string_push_str o ` = LD(G, pp * rows + rr); } }
+` )
+                = q + q 1
+            }
+            = n + n 1
+        }
+        = m + m 1
+    }
+    // (a lane's four bytes' places in a 32-aligned group, lk_g8_pos's
+    // order: the same in every group, so worked out once)
+    ( string_push_str o `long long o0 = ` ) ( string_append o ( lk_g8_pos `g` ) ) ( string_push_str o `;
+long long o1 = ` ) ( string_append o ( lk_g8_pos `8 + g` ) ) ( string_push_str o `;
+long long o2 = ` ) ( string_append o ( lk_g8_pos `16 + g` ) ) ( string_push_str o `;
+long long o3 = ` ) ( string_append o ( lk_g8_pos `24 + g` ) ) ( string_push_str o `;
+` )
+    = m 0
+    ~ < m 2 {
+        : ~ i n 0
+        ~ < n nt {
+            : ~ i q 0
+            ~ < q 4 {
+                : ~ String fv ( string_from `f` )
+                ( string_push_int fv m ) ( string_push_char fv 95 ) ( string_push_int fv n ) ( string_push_char fv 95 ) ( string_push_int fv q )
+                ( string_append o fv ) ( string_push_str o ` = i` ) ( string_append o fv ) ( string_push_str o ` ? (h` ) ( string_append o fv )
+                ( string_push_str o ` / (1.0f + expf(-h` ) ( string_append o fv ) ( string_push_str o `))) * ` ) ( string_append o fv ) ( string_push_str o ` : 0.0f;
+` )
+                = q + q 1
+            }
+            = n + n 1
+        }
+        = m + m 1
+    }
+    : ~ i n 0
+    ~ < n nt {
+        : ~ i c 0
+        ~ < c 2 {
+            : ~ String fa ( string_from `f0_` ) ( string_push_int fa n ) ( string_push_char fa 95 ) ( string_push_int fa c )
+            : ~ String fb ( string_from `f0_` ) ( string_push_int fb n ) ( string_push_char fb 95 ) ( string_push_int fb + c 2 )
+            : ~ String fc ( string_from `f1_` ) ( string_push_int fc n ) ( string_push_char fc 95 ) ( string_push_int fc c )
+            : ~ String fd ( string_from `f1_` ) ( string_push_int fd n ) ( string_push_char fd 95 ) ( string_push_int fd + c 2 )
+            ( string_push_str o `{ float am = fmaxf(fmaxf(fabsf(` ) ( string_append o fa ) ( string_push_str o `), fabsf(` ) ( string_append o fb )
+            ( string_push_str o `)), fmaxf(fabsf(` ) ( string_append o fc ) ( string_push_str o `), fabsf(` ) ( string_append o fd ) ( string_push_str o `)));
+    am = fmaxf(am, SHFL_XOR(am, 4)); am = fmaxf(am, SHFL_XOR(am, 8)); am = fmaxf(am, SHFL_XOR(am, 16));
+    float d8 = am * (1.0f / 127.0f);
+    float id8 = am > 0.0f ? 127.0f / am : 0.0f;
+    int q0 = (int)roundf(` ) ( string_append o fa ) ( string_push_str o ` * id8); int q1 = (int)roundf(` ) ( string_append o fb )
+            ( string_push_str o ` * id8); int q2 = (int)roundf(` ) ( string_append o fc ) ( string_push_str o ` * id8); int q3 = (int)roundf(` ) ( string_append o fd )
+            ( string_push_str o ` * id8);
+    int sq = q0 + q1 + q2 + q3;
+    sq += SHFL_XOR(sq, 4); sq += SHFL_XOR(sq, 8); sq += SHFL_XOR(sq, 16);
+    long long pp = pos0 + wn * ` ) ( string_push_int o / bn 2 ) ( string_push_str o ` + ` ) ( string_push_int o + * n 8 c )
+            ( string_push_str o ` + 2 * t4;
+    long long rb = row0 + wm * 32;
+    if (pp < batch && rb < rows) {
+        long long e0 = pp * rows + rb;
+        ST(OQ, e0 + o0, (unsigned int)(q0 & 255));
+        ST(OQ, e0 + o1, (unsigned int)(q1 & 255));
+        ST(OQ, e0 + o2, (unsigned int)(q2 & 255));
+        ST(OQ, e0 + o3, (unsigned int)(q3 & 255));
+        if (g == 0) { ST(OD, e0 >> 5, d8); ST(OS, e0 >> 5, d8 * (float)sq); }
+    }
+}
+` )
+            = c + c 1
+        }
+        = n + n 1
+    }
+    ^ o
 }
 
 // ── the kernel's source ─────────────────────────────────────────────
@@ -611,7 +754,7 @@ float pd0%U = 0.0f; float pd1%U = 0.0f; float pm0%U = 0.0f; float pm1%U = 0.0f;
     ( string_append o f2 )
 }
 
-@ __lk_g8_body i gt i bn b tail b acc → String {
+@ __lk_g8_body i gt i bn b tail b acc b glu → String {
     : b mins | == gt 12 == gt 13
     : b k16 == gt 14
     : i nt / bn 16
@@ -737,6 +880,7 @@ unsigned int rowb = nb8 * 34u;
     ( string_push_str o `    SYNC();
 }
 ` )
+    ? glu { ( string_append o ( __lk_g8_glu_st bn nt ) ) ^ o } {}
     // the stores: f[m][n][q] is row wm·32 + 16m + g (+8 for q ≥ 2),
     // position wn·BN/2 + 8n + 2·t4 (+1 for odd q) — into y, or for a tail
     // split into its part of P (lk_g8_fixup sums them). (`acc`: y's old
