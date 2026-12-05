@@ -367,7 +367,7 @@ $ `devbuf.nu`
 
 // The math a body may call.
 @ __gkc_callable s w → b {
-    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin acos pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 IMMA16832 IMMA16816 HPACK2 DP4A LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 LDQ F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES` w ) { ^ T } {}
+    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin acos pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 IMMA16832 IMMA16816 HPACK2 DP4A PERM LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 LDQ F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES` w ) { ^ T } {}
     ^ ( __gkc_type w )
 }
 
@@ -638,6 +638,7 @@ static __device__ inline int __gk_dp4a(int a, int b, int c) {
 #endif
 }
 #define DP4A(a, b, c) __gk_dp4a((int)(a), (int)(b), (int)(c))
+#define PERM(x, y, s) ((unsigned int)__byte_perm((unsigned int)(x), (unsigned int)(y), (unsigned int)(s)))
 static __device__ inline long long __gk_fkey(float x) { int b = __float_as_int(x); if (b == (int)0x80000000) { b = 0; } return b < 0 ? (long long)(b ^ 0x7fffffff) : (long long)b; }
 static __device__ inline float __gk_ldh(const unsigned short* p, long long n, long long i) { return __gk_h2f(p[(unsigned long long)i < (unsigned long long)n ? i : (n > 0 ? n - 1 : 0)]); }
 static __device__ inline float __gk_ldb(const unsigned short* p, long long n, long long i) { return __gk_b2f(p[(unsigned long long)i < (unsigned long long)n ? i : (n > 0 ? n - 1 : 0)]); }
@@ -691,6 +692,12 @@ static inline int __gk_dp4a(int a, int b, int c) {
     return c;
 }
 #define DP4A(a, b, c) __gk_dp4a((int)(a), (int)(b), (int)(c))
+static inline unsigned int __gk_perm(unsigned int x, unsigned int y, unsigned int s) {
+    unsigned long long v = ((unsigned long long)y << 32) | x; unsigned int r = 0u;
+    for (int n = 0; n < 4; n++) { r |= (unsigned int)((v >> (8u * ((s >> (4 * n)) & 7u))) & 255u) << (8 * n); }
+    return r;
+}
+#define PERM(x, y, s) __gk_perm((unsigned int)(x), (unsigned int)(y), (unsigned int)(s))
 static inline long long __gk_fkey(float x) { union { float f; int i; } c; c.f = x; int b = c.i; if (b == (int)0x80000000) { b = 0; } return b < 0 ? (long long)(b ^ 0x7fffffff) : (long long)b; }
 __attribute__((noinline, cold)) static unsigned short __gk_ldu0(const unsigned short* p, long long n) { return p[n > 0 ? n - 1 : 0]; }
 static inline float __gk_ldh(const unsigned short* p, long long n, long long i) { if (__builtin_expect((unsigned long long)i >= (unsigned long long)n, 0)) return __gk_h2f(__gk_ldu0(p, n)); return __gk_h2f(p[i]); }

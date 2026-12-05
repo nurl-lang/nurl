@@ -315,6 +315,14 @@ else
     bad "ldqcheck build"; tail -4 "$WORK/ldqbuild.err"
 fi
 
+# PERM: byte selection from two words (__byte_perm), against a host
+# recomputation — the C build and the device.
+if $NURL tests/permcheck.nu "$WORK/permcheck" >/dev/null 2>"$WORK/permbuild.err"; then
+    two_backends perm "$WORK/permcheck" "PERM byte selection"
+else
+    bad "permcheck build"; tail -4 "$WORK/permbuild.err"
+fi
+
 # Checked kernels: the subset's verdicts, and one run on the CPU backend.
 if $NURL tests/checkedcheck.nu "$WORK/checkedcheck" >/dev/null 2>"$WORK/ckbuild.err"; then
     # On the CPU backend, and on CUDA when there is a device: the subset's

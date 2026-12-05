@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.17] — 2026-12-05
+
+### Added
+
+- **Byte selection in checked kernels.** `PERM(x, y, s)` is CUDA's
+  `__byte_perm`: byte n of the result is byte `(s >> 4n) & 7` of the eight
+  bytes y:x (x bytes 0..3, y bytes 4..7). Only the low 3 bits of each of
+  s's low four nibbles count. Two PERMs pick from a 16-entry byte table by
+  4-bit indices, eight at a time — a codebook lookup in a few instructions.
+  The CPU backend emulates it exactly; `tests/permcheck.nu` checks both
+  against a host recomputation. nurllama's IQ4_XS GEMM is the first user.
+
 ## [0.11.16] — 2026-12-04
 
 ### Added

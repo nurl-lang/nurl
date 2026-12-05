@@ -285,20 +285,21 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
 // (Q4_K / Q5_K / IQ4_XS: the half-warp whose items' second sub-block
 // lands 16 longs on stores its two longs the other way round — the first
 // store of the warp then fills all 32 banks once.)
-// IQ4_XS's codebook: nibble → int8, as kernels.nu's __lk_iq4 picks it
-@ __lk_g8_iq4w s v i hi → String {
-    : ~ String o ( string_from `(` )
-    : ~ i k 0
-    ~ < k 4 {
-        : ~ String nb ( string_from `((` )
-        ( string_push_str nb v ) ( string_push_str nb ` >> ` ) ( string_push_int nb + * 8 k ? hi 4 0 ) ( string_push_str nb `) & 15u)` )
-        ( string_push_str o `(((unsigned int)(((` ) ( string_append o nb )
-        ( string_push_str o ` & 8u) ? 0x7159453526190D01ULL : 0xF6EADDCFBFAD9881ULL) >> ((` ) ( string_append o nb )
-        ( string_push_str o ` & 7u) * 8u)) & 255u) << ` ) ( string_push_int o * 8 k ) ( string_push_str o `)` )
-        ? < k 3 { ( string_push_str o ` | ` ) } {}
-        = k + k 1
-    }
-    ( string_push_str o `)` )
+// IQ4_XS's codebook (kernels.nu's __lk_iq4 table) for the eight nibbles
+// of word `v`: `lo` the low nibbles' four int8s, `hi` the high ones'. Byte
+// selection does it (llama.cpp's get_int_from_table_16): PERM picks by a
+// nibble's low 3 bits from each half of the table, again by its top bit
+// between the two, and twice more to part even nibbles from odd.
+@ __lk_g8_iq4p s v s lo s hi → String {
+    : ~ String o ( string_from `    { unsigned int v = ` )
+    ( string_push_str o v )
+    ( string_push_str o `;
+    unsigned int m0 = PERM(PERM(0xBFAD9881u, 0xF6EADDCFu, v), PERM(0x26190D01u, 0x71594535u, v), 0x3210u | ((v & 0x8888u) >> 1));
+    unsigned int m1 = PERM(PERM(0xBFAD9881u, 0xF6EADDCFu, v >> 16), PERM(0x26190D01u, 0x71594535u, v >> 16), 0x3210u | (((v >> 16) & 0x8888u) >> 1));
+    ` )
+    ( string_push_str o lo ) ( string_push_str o ` = PERM(m0, m1, 0x6420u); ` )
+    ( string_push_str o hi ) ( string_push_str o ` = PERM(m0, m1, 0x7531u); }
+` )
     ^ o
 }
 
@@ -308,12 +309,11 @@ unsigned int pqa%U = 0u; unsigned int pqb%U = 0u;
     int it = (int)tid + %O;
     int o = (it >> 4) * 36 + 8 * ((it >> 2) & 3) + (it & 3);
     int sw = (it >> 3) & 1;
-    long long lo = (long long)` )
-        ( string_append t ( __lk_g8_iq4w `pqa%U` F ) ) ( string_push_str t ` | ((long long)` ) ( string_append t ( __lk_g8_iq4w `pqb%U` F ) )
-        ( string_push_str t ` << 32);
-    long long hi = (long long)` )
-        ( string_append t ( __lk_g8_iq4w `pqa%U` T ) ) ( string_push_str t ` | ((long long)` ) ( string_append t ( __lk_g8_iq4w `pqb%U` T ) )
-        ( string_push_str t ` << 32);
+    unsigned int al = 0u; unsigned int ah = 0u; unsigned int bl = 0u; unsigned int bh = 0u;
+` )
+        ( string_append t ( __lk_g8_iq4p `pqa%U` `al` `ah` ) ) ( string_append t ( __lk_g8_iq4p `pqb%U` `bl` `bh` ) )
+        ( string_push_str t `    long long lo = (long long)al | ((long long)bl << 32);
+    long long hi = (long long)ah | ((long long)bh << 32);
     ST(wq, o + 4 * sw, sw == 0 ? lo : hi);
     ST(wq, o + 4 - 4 * sw, sw == 0 ? hi : lo);
     }

@@ -2,6 +2,15 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.31.3] — 2026-12-05
+
+### Performance
+
+- The IQ4_XS prefill GEMM looks its codebook up with byte selection
+  (gpukit 0.11.17's `PERM`, llama.cpp's get_int_from_table_16) instead of
+  a 64-bit shift per value: about ten instructions for eight values where
+  it took some sixty. IQ4_XS GEMM time −13…16%, bit-identical.
+
 ## [0.31.2] — 2026-12-05
 
 ### Performance
