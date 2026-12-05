@@ -5109,28 +5109,29 @@ if (live && lane < nv / nk) {
         ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
         : String psf8 ( __lk_psfrom c sk sfrom )
         // (a prefill chunk's form — lk_deltanet_prep ran, no per-position
-        // states kept: a block of 128 threads takes 32 columns of one
-        // head, eight threads a pair of columns, 16 rows each. Every
-        // column reads the whole of q and k each step, so a block stages
-        // 16 steps of them — and of v and the gates — in shared memory at
-        // a time, the next 16 fetched while these run; the slices padded
-        // to 20 floats a thread's 16 so a step's reads hit distinct banks,
-        // and a thread's two columns share them. A step is shared reads,
-        // four 16-long dots, three shuffle rounds and the update — no
-        // barrier, nothing from global memory on its path)
-        : String b16 ( string_from `SHARED_F(qk, 10240);
-SHARED_F(vs, 1024);
-SHARED_F(gs, 128);
-long long ncg = (dv + 31) / 32;
+        // states kept: a block of 128 threads takes 16 columns of one
+        // head, eight threads a column, 16 rows each. Every column reads
+        // the whole of q and k each step, so a block stages 8 steps of
+        // them — and of v and the gates — in shared memory at a time, the
+        // next 8 fetched while these run; the slices padded to 20 floats a
+        // thread's 16 so a step's 16-byte reads hit distinct banks. A step
+        // is shared reads, two 16-long dots, three shuffle rounds and the
+        // update — no barrier, nothing from global memory on its path.
+        // 16 columns, not 32: 384 blocks are three to every SM of 128,
+        // where 192 of 32 left half the SMs one block and half two)
+        : String b16 ( string_from `SHARED_F(qk, 5120);
+SHARED_F(vs, 256);
+SHARED_F(gs, 64);
+long long ncg = (dv + 15) / 16;
 long long h = bid / ncg;
 int cg = (int)(bid % ncg);
 int p = (int)(tid & 7);
-int jc = (int)(tid >> 3) * 2;
+int jc = (int)(tid >> 3);
 int hh = (int)(h < nv ? h : nv - 1);
 int kh = hh % (int)nk;
 int C = (int)(2 * nk * dk + nv * dv);
 long long sb = sfrom >= 0 ? sfrom * nv * dk * dv : 0;
-int j0 = cg * 32 + jc + 0;
+int j0 = cg * 16 + jc + 0;
 bool live0 = h < nv && j0 < dv;
 int so0 = hh * (int)(dk * dv) + (j0 < dv ? j0 : (int)dv - 1) + p * 16 * (int)dv;
 int oo0 = hh * (int)dv + (j0 < dv ? j0 : (int)dv - 1);
@@ -5150,28 +5151,8 @@ float s0_12 = sfrom >= 0 ? LD(sk, sb + so0 + 12 * dv) : LD(st, so0 + 12 * dv);
 float s0_13 = sfrom >= 0 ? LD(sk, sb + so0 + 13 * dv) : LD(st, so0 + 13 * dv);
 float s0_14 = sfrom >= 0 ? LD(sk, sb + so0 + 14 * dv) : LD(st, so0 + 14 * dv);
 float s0_15 = sfrom >= 0 ? LD(sk, sb + so0 + 15 * dv) : LD(st, so0 + 15 * dv);
-int j1 = cg * 32 + jc + 1;
-bool live1 = h < nv && j1 < dv;
-int so1 = hh * (int)(dk * dv) + (j1 < dv ? j1 : (int)dv - 1) + p * 16 * (int)dv;
-int oo1 = hh * (int)dv + (j1 < dv ? j1 : (int)dv - 1);
-float s1_0 = sfrom >= 0 ? LD(sk, sb + so1 + 0 * dv) : LD(st, so1 + 0 * dv);
-float s1_1 = sfrom >= 0 ? LD(sk, sb + so1 + 1 * dv) : LD(st, so1 + 1 * dv);
-float s1_2 = sfrom >= 0 ? LD(sk, sb + so1 + 2 * dv) : LD(st, so1 + 2 * dv);
-float s1_3 = sfrom >= 0 ? LD(sk, sb + so1 + 3 * dv) : LD(st, so1 + 3 * dv);
-float s1_4 = sfrom >= 0 ? LD(sk, sb + so1 + 4 * dv) : LD(st, so1 + 4 * dv);
-float s1_5 = sfrom >= 0 ? LD(sk, sb + so1 + 5 * dv) : LD(st, so1 + 5 * dv);
-float s1_6 = sfrom >= 0 ? LD(sk, sb + so1 + 6 * dv) : LD(st, so1 + 6 * dv);
-float s1_7 = sfrom >= 0 ? LD(sk, sb + so1 + 7 * dv) : LD(st, so1 + 7 * dv);
-float s1_8 = sfrom >= 0 ? LD(sk, sb + so1 + 8 * dv) : LD(st, so1 + 8 * dv);
-float s1_9 = sfrom >= 0 ? LD(sk, sb + so1 + 9 * dv) : LD(st, so1 + 9 * dv);
-float s1_10 = sfrom >= 0 ? LD(sk, sb + so1 + 10 * dv) : LD(st, so1 + 10 * dv);
-float s1_11 = sfrom >= 0 ? LD(sk, sb + so1 + 11 * dv) : LD(st, so1 + 11 * dv);
-float s1_12 = sfrom >= 0 ? LD(sk, sb + so1 + 12 * dv) : LD(st, so1 + 12 * dv);
-float s1_13 = sfrom >= 0 ? LD(sk, sb + so1 + 13 * dv) : LD(st, so1 + 13 * dv);
-float s1_14 = sfrom >= 0 ? LD(sk, sb + so1 + 14 * dv) : LD(st, so1 + 14 * dv);
-float s1_15 = sfrom >= 0 ? LD(sk, sb + so1 + 15 * dv) : LD(st, so1 + 15 * dv);
 int nb = (int)batch;
-int nch = (nb + 15) / 16;
+int nch = (nb + 7) / 8;
 int nvd = (int)(nv * dv);
 int gq0 = 0; int sq0 = 0;
 {
@@ -5205,152 +5186,67 @@ int gq3 = 0; int sq3 = 0;
     sq3 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
 }
 float r3a = 0.0f; float r3b = 0.0f; float r3c = 0.0f; float r3d = 0.0f;
-int gq4 = 0; int sq4 = 0;
-{
-    int it = (int)tid + 512;
-    int w = it & 63;
-    gq4 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
-    sq4 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
-}
-float r4a = 0.0f; float r4b = 0.0f; float r4c = 0.0f; float r4d = 0.0f;
-int gq5 = 0; int sq5 = 0;
-{
-    int it = (int)tid + 640;
-    int w = it & 63;
-    gq5 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
-    sq5 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
-}
-float r5a = 0.0f; float r5b = 0.0f; float r5c = 0.0f; float r5d = 0.0f;
-int gq6 = 0; int sq6 = 0;
-{
-    int it = (int)tid + 768;
-    int w = it & 63;
-    gq6 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
-    sq6 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
-}
-float r6a = 0.0f; float r6b = 0.0f; float r6c = 0.0f; float r6d = 0.0f;
-int gq7 = 0; int sq7 = 0;
-{
-    int it = (int)tid + 896;
-    int w = it & 63;
-    gq7 = (it >> 6) * C + (w < 32 ? kh * (int)dk + 4 * w : (int)(nk * dk) + kh * (int)dk + 4 * (w - 32));
-    sq7 = (it >> 6) * 320 + (w < 32 ? 0 : 160) + ((w & 31) >> 2) * 20 + 4 * (w & 3);
-}
-float r7a = 0.0f; float r7b = 0.0f; float r7c = 0.0f; float r7d = 0.0f;
-int gv0 = (((int)tid + 0) / 32) * C + (int)(2 * nk * dk) + hh * (int)dv + cg * 32 + (((int)tid + 0) % 32);
+int gv0 = (((int)tid + 0) / 16) * C + (int)(2 * nk * dk) + hh * (int)dv + cg * 16 + (((int)tid + 0) % 16);
 float rv0 = 0.0f;
-int gv1 = (((int)tid + 128) / 32) * C + (int)(2 * nk * dk) + hh * (int)dv + cg * 32 + (((int)tid + 128) % 32);
-float rv1 = 0.0f;
-int gv2 = (((int)tid + 256) / 32) * C + (int)(2 * nk * dk) + hh * (int)dv + cg * 32 + (((int)tid + 256) % 32);
-float rv2 = 0.0f;
-int gv3 = (((int)tid + 384) / 32) * C + (int)(2 * nk * dk) + hh * (int)dv + cg * 32 + (((int)tid + 384) % 32);
-float rv3 = 0.0f;
 int gg = ((int)tid / 3) * (int)nv * 4 + hh * 4 + (int)tid % 3;
 float rg = 0.0f;
     {
-    int t0 = (0) * 16;
+    int t0 = (0) * 8;
     if (t0 + (((int)tid + 0) >> 6) < nb) { LD4(x, gq0 + t0 * C, r0a, r0b, r0c, r0d); }
     if (t0 + (((int)tid + 128) >> 6) < nb) { LD4(x, gq1 + t0 * C, r1a, r1b, r1c, r1d); }
     if (t0 + (((int)tid + 256) >> 6) < nb) { LD4(x, gq2 + t0 * C, r2a, r2b, r2c, r2d); }
     if (t0 + (((int)tid + 384) >> 6) < nb) { LD4(x, gq3 + t0 * C, r3a, r3b, r3c, r3d); }
-    if (t0 + (((int)tid + 512) >> 6) < nb) { LD4(x, gq4 + t0 * C, r4a, r4b, r4c, r4d); }
-    if (t0 + (((int)tid + 640) >> 6) < nb) { LD4(x, gq5 + t0 * C, r5a, r5b, r5c, r5d); }
-    if (t0 + (((int)tid + 768) >> 6) < nb) { LD4(x, gq6 + t0 * C, r6a, r6b, r6c, r6d); }
-    if (t0 + (((int)tid + 896) >> 6) < nb) { LD4(x, gq7 + t0 * C, r7a, r7b, r7c, r7d); }
-    if (t0 + (((int)tid + 0) / 32) < nb) { rv0 = LD(x, gv0 + t0 * C); }
-    if (t0 + (((int)tid + 128) / 32) < nb) { rv1 = LD(x, gv1 + t0 * C); }
-    if (t0 + (((int)tid + 256) / 32) < nb) { rv2 = LD(x, gv2 + t0 * C); }
-    if (t0 + (((int)tid + 384) / 32) < nb) { rv3 = LD(x, gv3 + t0 * C); }
-    if (tid < 48 && t0 + (int)tid / 3 < nb) { rg = LD(sc, gg + t0 * (int)nv * 4); }
+    if (t0 + (((int)tid + 0) / 16) < nb) { rv0 = LD(x, gv0 + t0 * C); }
+    if (tid < 24 && t0 + (int)tid / 3 < nb) { rg = LD(sc, gg + t0 * (int)nv * 4); }
     }
     {
-    int bq = (0) * 5120;
-    int bv = (0) * 512;
-    int bg = (0) * 64;
+    int bq = (0) * 2560;
+    int bv = (0) * 128;
+    int bg = (0) * 32;
     ST(qk, bq + sq0, r0a); ST(qk, bq + sq0 + 1, r0b); ST(qk, bq + sq0 + 2, r0c); ST(qk, bq + sq0 + 3, r0d);
     ST(qk, bq + sq1, r1a); ST(qk, bq + sq1 + 1, r1b); ST(qk, bq + sq1 + 2, r1c); ST(qk, bq + sq1 + 3, r1d);
     ST(qk, bq + sq2, r2a); ST(qk, bq + sq2 + 1, r2b); ST(qk, bq + sq2 + 2, r2c); ST(qk, bq + sq2 + 3, r2d);
     ST(qk, bq + sq3, r3a); ST(qk, bq + sq3 + 1, r3b); ST(qk, bq + sq3 + 2, r3c); ST(qk, bq + sq3 + 3, r3d);
-    ST(qk, bq + sq4, r4a); ST(qk, bq + sq4 + 1, r4b); ST(qk, bq + sq4 + 2, r4c); ST(qk, bq + sq4 + 3, r4d);
-    ST(qk, bq + sq5, r5a); ST(qk, bq + sq5 + 1, r5b); ST(qk, bq + sq5 + 2, r5c); ST(qk, bq + sq5 + 3, r5d);
-    ST(qk, bq + sq6, r6a); ST(qk, bq + sq6 + 1, r6b); ST(qk, bq + sq6 + 2, r6c); ST(qk, bq + sq6 + 3, r6d);
-    ST(qk, bq + sq7, r7a); ST(qk, bq + sq7 + 1, r7b); ST(qk, bq + sq7 + 2, r7c); ST(qk, bq + sq7 + 3, r7d);
-    ST(vs, bv + (int)tid + 0, rv0);
-    ST(vs, bv + (int)tid + 128, rv1);
-    ST(vs, bv + (int)tid + 256, rv2);
-    ST(vs, bv + (int)tid + 384, rv3);
-    if (tid < 48) { ST(gs, bg + ((int)tid / 3) * 4 + (int)tid % 3, rg); }
+ST(vs, bv + (int)tid + 0, rv0);
+    if (tid < 24) { ST(gs, bg + ((int)tid / 3) * 4 + (int)tid % 3, rg); }
     }
     {
-    int t0 = (1) * 16;
+    int t0 = (1) * 8;
     if (t0 + (((int)tid + 0) >> 6) < nb) { LD4(x, gq0 + t0 * C, r0a, r0b, r0c, r0d); }
     if (t0 + (((int)tid + 128) >> 6) < nb) { LD4(x, gq1 + t0 * C, r1a, r1b, r1c, r1d); }
     if (t0 + (((int)tid + 256) >> 6) < nb) { LD4(x, gq2 + t0 * C, r2a, r2b, r2c, r2d); }
     if (t0 + (((int)tid + 384) >> 6) < nb) { LD4(x, gq3 + t0 * C, r3a, r3b, r3c, r3d); }
-    if (t0 + (((int)tid + 512) >> 6) < nb) { LD4(x, gq4 + t0 * C, r4a, r4b, r4c, r4d); }
-    if (t0 + (((int)tid + 640) >> 6) < nb) { LD4(x, gq5 + t0 * C, r5a, r5b, r5c, r5d); }
-    if (t0 + (((int)tid + 768) >> 6) < nb) { LD4(x, gq6 + t0 * C, r6a, r6b, r6c, r6d); }
-    if (t0 + (((int)tid + 896) >> 6) < nb) { LD4(x, gq7 + t0 * C, r7a, r7b, r7c, r7d); }
-    if (t0 + (((int)tid + 0) / 32) < nb) { rv0 = LD(x, gv0 + t0 * C); }
-    if (t0 + (((int)tid + 128) / 32) < nb) { rv1 = LD(x, gv1 + t0 * C); }
-    if (t0 + (((int)tid + 256) / 32) < nb) { rv2 = LD(x, gv2 + t0 * C); }
-    if (t0 + (((int)tid + 384) / 32) < nb) { rv3 = LD(x, gv3 + t0 * C); }
-    if (tid < 48 && t0 + (int)tid / 3 < nb) { rg = LD(sc, gg + t0 * (int)nv * 4); }
+    if (t0 + (((int)tid + 0) / 16) < nb) { rv0 = LD(x, gv0 + t0 * C); }
+    if (tid < 24 && t0 + (int)tid / 3 < nb) { rg = LD(sc, gg + t0 * (int)nv * 4); }
     }
 SYNC();
 for (int ch = 0; ch < nch; ch++) {
-    int bq = (ch & 1) * 5120;
-    int bv = (ch & 1) * 512;
-    int bg = (ch & 1) * 64;
-    for (int st8 = 0; st8 < 16; st8++) {
-        if (ch * 16 + st8 < nb) {
+    int bq = (ch & 1) * 2560;
+    int bv = (ch & 1) * 128;
+    int bg = (ch & 1) * 32;
+    for (int st8 = 0; st8 < 8; st8++) {
+        if (ch * 8 + st8 < nb) {
             int sl = bq + st8 * 320 + p * 20;
-            float q0 = LD(qk, sl + 0);
-            float q1 = LD(qk, sl + 1);
-            float q2 = LD(qk, sl + 2);
-            float q3 = LD(qk, sl + 3);
-            float q4 = LD(qk, sl + 4);
-            float q5 = LD(qk, sl + 5);
-            float q6 = LD(qk, sl + 6);
-            float q7 = LD(qk, sl + 7);
-            float q8 = LD(qk, sl + 8);
-            float q9 = LD(qk, sl + 9);
-            float q10 = LD(qk, sl + 10);
-            float q11 = LD(qk, sl + 11);
-            float q12 = LD(qk, sl + 12);
-            float q13 = LD(qk, sl + 13);
-            float q14 = LD(qk, sl + 14);
-            float q15 = LD(qk, sl + 15);
-            float k0 = LD(qk, sl + 160 + 0);
-            float k1 = LD(qk, sl + 160 + 1);
-            float k2 = LD(qk, sl + 160 + 2);
-            float k3 = LD(qk, sl + 160 + 3);
-            float k4 = LD(qk, sl + 160 + 4);
-            float k5 = LD(qk, sl + 160 + 5);
-            float k6 = LD(qk, sl + 160 + 6);
-            float k7 = LD(qk, sl + 160 + 7);
-            float k8 = LD(qk, sl + 160 + 8);
-            float k9 = LD(qk, sl + 160 + 9);
-            float k10 = LD(qk, sl + 160 + 10);
-            float k11 = LD(qk, sl + 160 + 11);
-            float k12 = LD(qk, sl + 160 + 12);
-            float k13 = LD(qk, sl + 160 + 13);
-            float k14 = LD(qk, sl + 160 + 14);
-            float k15 = LD(qk, sl + 160 + 15);
+            float q0, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15;
+            float k0, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15;
+            LD4(qk, sl + 0, q0, q1, q2, q3);
+            LD4(qk, sl + 4, q4, q5, q6, q7);
+            LD4(qk, sl + 8, q8, q9, q10, q11);
+            LD4(qk, sl + 12, q12, q13, q14, q15);
+            LD4(qk, sl + 160 + 0, k0, k1, k2, k3);
+            LD4(qk, sl + 160 + 4, k4, k5, k6, k7);
+            LD4(qk, sl + 160 + 8, k8, k9, k10, k11);
+            LD4(qk, sl + 160 + 12, k12, k13, k14, k15);
             float a1_0 = ((s0_0 * k0 + s0_1 * k1 + s0_2 * k2 + s0_3 * k3) + (s0_4 * k4 + s0_5 * k5 + s0_6 * k6 + s0_7 * k7)) + ((s0_8 * k8 + s0_9 * k9 + s0_10 * k10 + s0_11 * k11) + (s0_12 * k12 + s0_13 * k13 + s0_14 * k14 + s0_15 * k15));
             float a2_0 = ((s0_0 * q0 + s0_1 * q1 + s0_2 * q2 + s0_3 * q3) + (s0_4 * q4 + s0_5 * q5 + s0_6 * q6 + s0_7 * q7)) + ((s0_8 * q8 + s0_9 * q9 + s0_10 * q10 + s0_11 * q11) + (s0_12 * q12 + s0_13 * q13 + s0_14 * q14 + s0_15 * q15));
-            float a1_1 = ((s1_0 * k0 + s1_1 * k1 + s1_2 * k2 + s1_3 * k3) + (s1_4 * k4 + s1_5 * k5 + s1_6 * k6 + s1_7 * k7)) + ((s1_8 * k8 + s1_9 * k9 + s1_10 * k10 + s1_11 * k11) + (s1_12 * k12 + s1_13 * k13 + s1_14 * k14 + s1_15 * k15));
-            float a2_1 = ((s1_0 * q0 + s1_1 * q1 + s1_2 * q2 + s1_3 * q3) + (s1_4 * q4 + s1_5 * q5 + s1_6 * q6 + s1_7 * q7)) + ((s1_8 * q8 + s1_9 * q9 + s1_10 * q10 + s1_11 * q11) + (s1_12 * q12 + s1_13 * q13 + s1_14 * q14 + s1_15 * q15));
             for (int m = 1; m < 8; m <<= 1) {
                 a1_0 += SHFL_XOR(a1_0, m);
                 a2_0 += SHFL_XOR(a2_0, m);
-                a1_1 += SHFL_XOR(a1_1, m);
-                a2_1 += SHFL_XOR(a2_1, m);
             }
             float beta = LD(gs, bg + st8 * 4);
             float decay = LD(gs, bg + st8 * 4 + 1);
             float kq = LD(gs, bg + st8 * 4 + 2);
-            float delta0 = (LD(vs, bv + st8 * 32 + jc + 0) - decay * a1_0) * beta;
+            float delta0 = (LD(vs, bv + st8 * 16 + jc + 0) - decay * a1_0) * beta;
             if (live0 && p == 0) { ST(o, oo0, decay * a2_0 + delta0 * kq); }
             oo0 += nvd;
             s0_0 = s0_0 * decay + k0 * delta0;
@@ -5369,62 +5265,29 @@ for (int ch = 0; ch < nch; ch++) {
             s0_13 = s0_13 * decay + k13 * delta0;
             s0_14 = s0_14 * decay + k14 * delta0;
             s0_15 = s0_15 * decay + k15 * delta0;
-            float delta1 = (LD(vs, bv + st8 * 32 + jc + 1) - decay * a1_1) * beta;
-            if (live1 && p == 0) { ST(o, oo1, decay * a2_1 + delta1 * kq); }
-            oo1 += nvd;
-            s1_0 = s1_0 * decay + k0 * delta1;
-            s1_1 = s1_1 * decay + k1 * delta1;
-            s1_2 = s1_2 * decay + k2 * delta1;
-            s1_3 = s1_3 * decay + k3 * delta1;
-            s1_4 = s1_4 * decay + k4 * delta1;
-            s1_5 = s1_5 * decay + k5 * delta1;
-            s1_6 = s1_6 * decay + k6 * delta1;
-            s1_7 = s1_7 * decay + k7 * delta1;
-            s1_8 = s1_8 * decay + k8 * delta1;
-            s1_9 = s1_9 * decay + k9 * delta1;
-            s1_10 = s1_10 * decay + k10 * delta1;
-            s1_11 = s1_11 * decay + k11 * delta1;
-            s1_12 = s1_12 * decay + k12 * delta1;
-            s1_13 = s1_13 * decay + k13 * delta1;
-            s1_14 = s1_14 * decay + k14 * delta1;
-            s1_15 = s1_15 * decay + k15 * delta1;
         }
     }
     // (chunk ch + 1, fetched during this one, into the buffer chunk ch − 1
     // used; chunk ch + 2 fetched now)
     {
-    int bq = ((ch + 1) & 1) * 5120;
-    int bv = ((ch + 1) & 1) * 512;
-    int bg = ((ch + 1) & 1) * 64;
+    int bq = ((ch + 1) & 1) * 2560;
+    int bv = ((ch + 1) & 1) * 128;
+    int bg = ((ch + 1) & 1) * 32;
     ST(qk, bq + sq0, r0a); ST(qk, bq + sq0 + 1, r0b); ST(qk, bq + sq0 + 2, r0c); ST(qk, bq + sq0 + 3, r0d);
     ST(qk, bq + sq1, r1a); ST(qk, bq + sq1 + 1, r1b); ST(qk, bq + sq1 + 2, r1c); ST(qk, bq + sq1 + 3, r1d);
     ST(qk, bq + sq2, r2a); ST(qk, bq + sq2 + 1, r2b); ST(qk, bq + sq2 + 2, r2c); ST(qk, bq + sq2 + 3, r2d);
     ST(qk, bq + sq3, r3a); ST(qk, bq + sq3 + 1, r3b); ST(qk, bq + sq3 + 2, r3c); ST(qk, bq + sq3 + 3, r3d);
-    ST(qk, bq + sq4, r4a); ST(qk, bq + sq4 + 1, r4b); ST(qk, bq + sq4 + 2, r4c); ST(qk, bq + sq4 + 3, r4d);
-    ST(qk, bq + sq5, r5a); ST(qk, bq + sq5 + 1, r5b); ST(qk, bq + sq5 + 2, r5c); ST(qk, bq + sq5 + 3, r5d);
-    ST(qk, bq + sq6, r6a); ST(qk, bq + sq6 + 1, r6b); ST(qk, bq + sq6 + 2, r6c); ST(qk, bq + sq6 + 3, r6d);
-    ST(qk, bq + sq7, r7a); ST(qk, bq + sq7 + 1, r7b); ST(qk, bq + sq7 + 2, r7c); ST(qk, bq + sq7 + 3, r7d);
-    ST(vs, bv + (int)tid + 0, rv0);
-    ST(vs, bv + (int)tid + 128, rv1);
-    ST(vs, bv + (int)tid + 256, rv2);
-    ST(vs, bv + (int)tid + 384, rv3);
-    if (tid < 48) { ST(gs, bg + ((int)tid / 3) * 4 + (int)tid % 3, rg); }
+ST(vs, bv + (int)tid + 0, rv0);
+    if (tid < 24) { ST(gs, bg + ((int)tid / 3) * 4 + (int)tid % 3, rg); }
     }
     {
-    int t0 = (ch + 2) * 16;
+    int t0 = (ch + 2) * 8;
     if (t0 + (((int)tid + 0) >> 6) < nb) { LD4(x, gq0 + t0 * C, r0a, r0b, r0c, r0d); }
     if (t0 + (((int)tid + 128) >> 6) < nb) { LD4(x, gq1 + t0 * C, r1a, r1b, r1c, r1d); }
     if (t0 + (((int)tid + 256) >> 6) < nb) { LD4(x, gq2 + t0 * C, r2a, r2b, r2c, r2d); }
     if (t0 + (((int)tid + 384) >> 6) < nb) { LD4(x, gq3 + t0 * C, r3a, r3b, r3c, r3d); }
-    if (t0 + (((int)tid + 512) >> 6) < nb) { LD4(x, gq4 + t0 * C, r4a, r4b, r4c, r4d); }
-    if (t0 + (((int)tid + 640) >> 6) < nb) { LD4(x, gq5 + t0 * C, r5a, r5b, r5c, r5d); }
-    if (t0 + (((int)tid + 768) >> 6) < nb) { LD4(x, gq6 + t0 * C, r6a, r6b, r6c, r6d); }
-    if (t0 + (((int)tid + 896) >> 6) < nb) { LD4(x, gq7 + t0 * C, r7a, r7b, r7c, r7d); }
-    if (t0 + (((int)tid + 0) / 32) < nb) { rv0 = LD(x, gv0 + t0 * C); }
-    if (t0 + (((int)tid + 128) / 32) < nb) { rv1 = LD(x, gv1 + t0 * C); }
-    if (t0 + (((int)tid + 256) / 32) < nb) { rv2 = LD(x, gv2 + t0 * C); }
-    if (t0 + (((int)tid + 384) / 32) < nb) { rv3 = LD(x, gv3 + t0 * C); }
-    if (tid < 48 && t0 + (int)tid / 3 < nb) { rg = LD(sc, gg + t0 * (int)nv * 4); }
+    if (t0 + (((int)tid + 0) / 16) < nb) { rv0 = LD(x, gv0 + t0 * C); }
+    if (tid < 24 && t0 + (int)tid / 3 < nb) { rg = LD(sc, gg + t0 * (int)nv * 4); }
     }
     SYNC();
 }
@@ -5445,27 +5308,9 @@ if (live0) {
     ST(st, so0 + 13 * dv, s0_13);
     ST(st, so0 + 14 * dv, s0_14);
     ST(st, so0 + 15 * dv, s0_15);
-}
-if (live1) {
-    ST(st, so1 + 0 * dv, s1_0);
-    ST(st, so1 + 1 * dv, s1_1);
-    ST(st, so1 + 2 * dv, s1_2);
-    ST(st, so1 + 3 * dv, s1_3);
-    ST(st, so1 + 4 * dv, s1_4);
-    ST(st, so1 + 5 * dv, s1_5);
-    ST(st, so1 + 6 * dv, s1_6);
-    ST(st, so1 + 7 * dv, s1_7);
-    ST(st, so1 + 8 * dv, s1_8);
-    ST(st, so1 + 9 * dv, s1_9);
-    ST(st, so1 + 10 * dv, s1_10);
-    ST(st, so1 + 11 * dv, s1_11);
-    ST(st, so1 + 12 * dv, s1_12);
-    ST(st, so1 + 13 * dv, s1_13);
-    ST(st, so1 + 14 * dv, s1_14);
-    ST(st, so1 + 15 * dv, s1_15);
 }` )
         : String b16p ( string_concat psf8 b16 )
-        ^ ( _lk_rec kit c `nl_deltanet8` ( string_data b16p ) * nv / + dv 31 32 128 plan )
+        ^ ( _lk_rec kit c `nl_deltanet8` ( string_data b16p ) * nv / + dv 15 16 128 plan )
     } {}
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `bt` bt ) ( gk_call_dev_in c `al` al )
     ( gk_call_dev_in c `dt` dt ) ( gk_call_dev_in c `A` A ) ( gk_call_dev c `st` st ) ( gk_call_dev c `o` o )

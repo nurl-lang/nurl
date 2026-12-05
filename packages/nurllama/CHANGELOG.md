@@ -13,7 +13,9 @@ All notable changes to the `nurllama` package.
   warps per scheduler to cover it. Both now happen where the next tile is
   stored (Q6_K GEMM time −11%, Q5_K −3%, bit-identical). Q6_K also scales
   a k32 step's two k16 sums by the x scale once, not each sum apart
-  (another −4%).
+  (another −4%). The DeltaNet prefill recurrence runs 384 blocks of 16
+  columns (three to every SM) with 16-byte shared reads, not 192 of 32
+  (−4.5%, bit-identical).
 
 ## [0.31.1] — 2026-12-04
 
