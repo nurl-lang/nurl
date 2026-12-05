@@ -139,7 +139,8 @@ data: [DONE]
   not.
 * **A reasoning model's reasoning comes apart from its answer.** When the
   chat template leaves the reply inside `<think>` (GLM's do), or the reply
-  opens one itself, everything up to `</think>` is the reasoning:
+  opens one itself, everything up to `</think>` is the reasoning (gemma4's
+  is its `<|channel>thought … <channel|>`):
   `message.reasoning_content` / `delta.reasoning_content` (the field
   DeepSeek's API, vLLM and llama.cpp's server use) and ollama's
   `message.thinking`; the rest is `content`. A stream holds back a
@@ -211,7 +212,7 @@ opens uses these weights — serve one model when using it.
 
 ## What it runs
 
-**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `gemma3`, `phi3`, `llada2` and `glm-dsa`. Each model's own
+**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
 metadata decides the details that actually change the output — get one
 wrong and the model still runs while quietly producing nonsense, so
 nurllama reads them from the file rather than guessing:
@@ -239,6 +240,39 @@ nurllama reads them from the file rather than guessing:
   its own output before the residual add, the FFN gate is GeGLU, and five
   of every six layers attend only within a **512-token sliding window**
   — those layers using their own, smaller RoPE base.
+
+* **gemma4**: Gemma 4 26B-A4B and its finetunes. It is gemma3's frame
+  with its layers made unlike each other:
+  - **Two kinds of attention layer.** A sliding layer and a full layer
+    each have their own head width (256 / 512 on 26B-A4B), KV head count
+    (`head_count_kv` is per layer), RoPE base and rotary span. A full
+    layer rotates a quarter of its head, the "proportional" RoPE that
+    llama.cpp stores as `rope_freqs`. A full layer has no `attn_v`: its V
+    is its raw K. Every V goes through a weightless RMS norm, and the
+    attention scale is 1.
+  - **A dense MLP and a MoE side by side** in every layer, each with its
+    own norms, summed. The router reads the normed residual times its own
+    scale vector over √n_embd, picks the top k of a softmax, renormalises,
+    and weights each expert by a per-expert scale. The experts' gate and
+    up weights are one fused stack, run as two views of it. Each layer
+    scales its output by a learnt scalar, and the logits are soft-capped
+    at 30.
+  - Its tokenizer merges raw UTF-8 characters by rank, with `<0xNN>` byte
+    fallback. Its chat dialect is `<|turn>role … <turn|>`, and it reasons
+    in a thought channel, `<|channel>thought … <channel|>`. The channel
+    comes back as `reasoning_content` / `thinking` the way `<think>` does
+    elsewhere, and the generation prompt closes it empty unless thinking
+    is asked for (`enable_thinking`, ollama's `think`).
+
+  Checked against HF transformers' own `Gemma4ForCausalLM` on a tiny
+  random MoE checkpoint converted by llama.cpp (`tests/gemma4_test.sh`).
+  The logits are within 6e-5 of a span of 14.5 with the same top 5, and
+  greedy text is identical, for prompts inside the sliding window, past
+  it, and past a prefill chunk, on the CPU backend and on CUDA. At q8_0
+  it is checked against the weights as q8_0 stores them. The tokenizer
+  gives llama.cpp's and HF's ids, and 13 conversations render
+  byte-identical to `apply_chat_template`. E2B / E4B (per-layer
+  embeddings, shared KV layers) are refused at load, with that reason.
 
 * **phi3** — the llama shape, but Q/K/V arrive as **one** tensor
   (`attn_qkv`) and the FFN gate and up as one (`ffn_up`). Nothing is

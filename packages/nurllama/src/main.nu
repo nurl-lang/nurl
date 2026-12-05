@@ -431,7 +431,7 @@ $ `stdlib/core/slice.nu`
     // Writes a model file carrying tokenizer.chat_template and reads the
     // style back through the same path a downloaded model takes.
     : ~ i si 0
-    ~ < si 7 {
+    ~ < si 8 {
         : ~ s tpl ``
         : ~ i want CHAT_PLAIN
         ? == si 0 {
@@ -458,7 +458,13 @@ $ `stdlib/core/slice.nu`
             = tpl `{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>{% endfor %}{%- if enable_thinking is defined and enable_thinking is true %}<think>{% endif %}`
             = want CHAT_CHATML_NT
         } {}
-        // si == 6: no template at all → PLAIN
+        // gemma4 spells its turns <|turn>…<turn|> (and may mention
+        // <start_of_turn> too): not gemma's dialect
+        ? == si 6 {
+            = tpl `{{ bos_token }}{% for m in messages %}<|turn>{{ m.role }}\n{{ m.content }}<turn|>\n{% endfor %}{# not <start_of_turn> #}`
+            = want CHAT_GEMMA4
+        } {}
+        // si == 7: no template at all → PLAIN
         ?? ( gw_new 32 ) {
             T w → {
                 ( gw_kv_str w `general.architecture` `llama` )
@@ -662,7 +668,8 @@ $ `stdlib/core/slice.nu`
     // `think-split OPEN STOP PIECE…` (hidden, for the tests): feed the
     // pieces, as tokens' text, through the APIs' reply parser — OPEN 1 when
     // the prompt left the reply inside <think>, STOP one stop sequence (``
-    // for none) — and print, one JSON line each, what a stream sends
+    // for none); OPEN `gemma4:1` / `gemma4:0` reads gemma4's thought
+    // channel instead of <think> — and print, one JSON line each, what a stream sends
     // (["R", reasoning piece] / ["C", answer piece]) and then what one
     // non-streamed reply gives (["END", has reasoning, reasoning, answer,
     // stopped]).
@@ -708,7 +715,11 @@ $ `stdlib/core/slice.nu`
     } {}
 
     ? ( nurl_str_eq cmd `think-split` ) {
-        : b open ?? ( vec_get [String] pos 1 ) { T c → != 0 ( nurl_str_eq ( string_data c ) `1` ) F → F }
+        : String oarg ?? ( vec_get [String] pos 1 ) { T c → ( string_clone c ) F → ( string_new ) }
+        : b g4 ( string_starts_with oarg `gemma4:` )
+        : i tstyle ? g4 CHAT_GEMMA4 CHAT_CHATML
+        : String obit ? g4 ( string_substr oarg 7 - ( string_len oarg ) 7 ) oarg
+        : b open != 0 ( nurl_str_eq ( string_data obit ) `1` )
         : ( Vec String ) stops ( vec_new [String] )
         ?? ( vec_get [String] pos 2 ) { T c → { ? > ( string_len c ) 0 { ( vec_push [String] stops ( string_clone c ) ) } {} } F → {} }
         : ~ String full ( string_new )
@@ -717,16 +728,16 @@ $ `stdlib/core/slice.nu`
         : ~ b ended F
         : ~ i k 3
         ~ & ! ended < k ( vec_len [String] pos ) {
-            = ended ( _api_take full ( string_data ( vec_at [String] pos k ) ) T open stops )
-            : Ready r ( _api_ready full T open stops ended rsent csent )
+            = ended ( _api_take full ( string_data ( vec_at [String] pos k ) ) T open tstyle stops )
+            : Ready r ( _api_ready full T open tstyle stops ended rsent csent )
             ( __nl_ts_event `R` full . r rfrom . r rupto )
             ( __nl_ts_event `C` full . r cfrom . r cupto )
             = k + k 1
         }
-        : Ready r2 ( _api_ready full T open stops T rsent csent )
+        : Ready r2 ( _api_ready full T open tstyle stops T rsent csent )
         ( __nl_ts_event `R` full . r2 rfrom . r2 rupto )
         ( __nl_ts_event `C` full . r2 cfrom . r2 cupto )
-        : Parts pt ( _api_parts full T open )
+        : Parts pt ( _api_parts full T open tstyle )
         : Json e ( json_arr_new )
         : b _1 ( json_arr_push e ( json_str_lit `END` ) )
         : b _2 ( json_arr_push e ( json_bool . pt has ) )
@@ -751,6 +762,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq which `llama3` ) { = style CHAT_LLAMA3 } {}
         ? ( nurl_str_eq which `llama2` ) { = style CHAT_LLAMA2 } {}
         ? ( nurl_str_eq which `gemma` ) { = style CHAT_GEMMA } {}
+        ? ( nurl_str_eq which `gemma4` ) { = style CHAT_GEMMA4 } {}
         ? ( nurl_str_eq which `phi3` ) { = style CHAT_PHI3 } {}
         ? ( nurl_str_eq which `glm5` ) { = style CHAT_GLM5 } {}
         ? ( nurl_str_eq which `glm53` ) { = style CHAT_GLM53 } {}

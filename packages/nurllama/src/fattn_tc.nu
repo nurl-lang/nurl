@@ -141,16 +141,16 @@ float o31_0 = 0.0f; float o31_1 = 0.0f; float o31_2 = 0.0f; float o31_3 = 0.0f;
 float ma = -1e30f; float mb = -1e30f; float sa = 0.0f; float sb = 0.0f;
 // the rows' visible keys: [lo, hi) — position p sees npos0 + p (causal:
 // npos0 counts the row's own key), or all npos0 (not); a window keeps the
-// last window + 1 of them
+// last window of them (HF: key > query - window)
 long long pl = qt * 16 + 15 < batch ? qt * 16 + 15 : batch - 1;
 long long hiend = causal != 0 ? npos0 + pl : npos0;
 long long nha = causal != 0 ? npos0 + pa : npos0;
 long long nhb = causal != 0 ? npos0 + pb : npos0;
-long long loa = (window > 0 && nha - 1 - window > 0) ? nha - 1 - window : 0;
-long long lob = (window > 0 && nhb - 1 - window > 0) ? nhb - 1 - window : 0;
+long long loa = (window > 0 && nha - window > 0) ? nha - window : 0;
+long long lob = (window > 0 && nhb - window > 0) ? nhb - window : 0;
 long long qt0 = qt * 16;
 long long nh0 = causal != 0 ? npos0 + qt0 : npos0;
-long long kstart = (window > 0 && nh0 - 1 - window > 0) ? nh0 - 1 - window : 0;
+long long kstart = (window > 0 && nh0 - window > 0) ? nh0 - window : 0;
 kstart = (kstart / 32) * 32;
 for (long long kt = kstart; kt < hiend; kt += 32) {
     SYNC();
@@ -639,16 +639,16 @@ float o31_0 = 0.0f; float o31_1 = 0.0f; float o31_2 = 0.0f; float o31_3 = 0.0f;
 float ma = -1e30f; float mb = -1e30f; float sa = 0.0f; float sb = 0.0f;
 // the rows' visible keys: [lo, hi) — position p sees npos0 + p (causal:
 // npos0 counts the row's own key), or all npos0 (not); a window keeps the
-// last window + 1 of them
+// last window of them (HF: key > query - window)
 long long pl = qt * 16 + 15 < batch ? qt * 16 + 15 : batch - 1;
 long long hiend = causal != 0 ? npos0 + pl : npos0;
 long long nha = causal != 0 ? npos0 + pa : npos0;
 long long nhb = causal != 0 ? npos0 + pb : npos0;
-long long loa = (window > 0 && nha - 1 - window > 0) ? nha - 1 - window : 0;
-long long lob = (window > 0 && nhb - 1 - window > 0) ? nhb - 1 - window : 0;
+long long loa = (window > 0 && nha - window > 0) ? nha - window : 0;
+long long lob = (window > 0 && nhb - window > 0) ? nhb - window : 0;
 long long qt0 = qt * 16;
 long long nh0 = causal != 0 ? npos0 + qt0 : npos0;
-long long kstart = (window > 0 && nh0 - 1 - window > 0) ? nh0 - 1 - window : 0;
+long long kstart = (window > 0 && nh0 - window > 0) ? nh0 - window : 0;
 kstart = (kstart / 32) * 32;
 for (long long kt = kstart; kt < hiend; kt += 32) {
     SYNC();

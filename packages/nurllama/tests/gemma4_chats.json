@@ -1,0 +1,23 @@
+[
+  [{"role": "user", "content": "hi"}],
+  [{"role": "system", "content": "be brief"}, {"role": "user", "content": "What is 2+2?"}],
+  [{"role": "system", "content": "  You are helpful.  "}, {"role": "user", "content": "Hello"},
+   {"role": "assistant", "content": "Hi! How can I help?"}, {"role": "user", "content": "Tell me a joke."}],
+  [{"role": "user", "content": "Q1"}, {"role": "assistant", "content": "<|channel>thought\nLet me think.<channel|>A1."},
+   {"role": "user", "content": "Q2"}, {"role": "assistant", "content": "before<|channel>thought\nreason two<channel|>  A2  "}],
+  [{"role": "user", "content": "  spaced\n\nlines  "}, {"role": "assistant", "content": "\n\nanswer with ääkköset 中文\n"},
+   {"role": "user", "content": "emoji 🦙 and <|turn> text"}],
+  [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"},
+   {"role": "assistant", "content": "c"}, {"role": "assistant", "content": "d"}],
+  {"messages": [{"role": "user", "content": "Q1"},
+                {"role": "assistant", "content": "A1", "reasoning_content": "reasoning given apart"},
+                {"role": "user", "content": "Q2"},
+                {"role": "assistant", "content": "A2", "reasoning_content": "second"}]},
+  {"messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}],
+   "chat_template_kwargs": {"enable_thinking": true}},
+  {"messages": [{"role": "user", "content": "hi"}], "chat_template_kwargs": {"enable_thinking": true}},
+  {"messages": [{"role": "user", "content": "hi"}], "chat_template_kwargs": {"enable_thinking": false}},
+  [{"role": "developer", "content": "dev rules"}, {"role": "user", "content": "go"}],
+  [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}],
+  [{"role": "user", "content": "one"}, {"role": "system", "content": "a later system turn"}, {"role": "user", "content": "two"}]
+]

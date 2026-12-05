@@ -76,6 +76,16 @@ T4=$("$NL" chat-template plain)
 [ "$T4" = 'be brief
 
 hi' ] && ok "base model: no invented turns" || { bad "plain"; printf '%s\n' "$T4"; }
+# gemma4: a system turn of its own; the generation prompt closes an empty
+# thought channel (thinking off, the template's default)
+T5=$("$NL" chat-template gemma4)
+[ "$T5" = '<|turn>system
+be brief<turn|>
+<|turn>user
+hi<turn|>
+<|turn>model
+<|channel>thought
+<channel|>' ] && ok "gemma4 renders exactly" || { bad "gemma4"; printf '%s\n' "$T5"; }
 
 # A reasoning reply's parser (src/api.nu: _api_take, _api_ready,
 # _api_parts), fed token texts by `nurllama think-split OPEN STOP PIECE…`:
@@ -224,6 +234,12 @@ ts_case "a reasoning block that never closes is all reasoning" '["R","only "]
 ["R","reasoning "]
 ["R","</thi"]
 ["END",true,"only reasoning </thi","",false]' 1 "" "only " "reasoning </thi"
+ts_case "gemma4: the thought channel is the reasoning" '["R","I see"]
+["C","Hi."]
+["END",true,"I see","Hi.",false]' gemma4:0 "" "<|channel>" "thought
+" "I see" "<channel|>" "Hi."
+ts_case "gemma4: <think> is no reasoning of its" '["C","<think>x</think>y"]
+["END",false,"","<think>x</think>y",false]' gemma4:0 "" "<think>x</think>y"
 
 echo "[3/4] ollama HTTP API (net-gated: needs a real model)"
 if [ "${NURL_NET_TESTS:-0}" != 1 ]; then

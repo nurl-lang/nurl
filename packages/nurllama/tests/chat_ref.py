@@ -1,7 +1,7 @@
-# Reference for nurllama's GLM chat styles: HF transformers'
+# Reference for nurllama's chat styles (GLM-5.x, gemma4): HF transformers'
 # apply_chat_template with the model's own Jinja template.
 #
-# usage: glm_chat_ref.py <tokenizer-dir> <template.jinja> <messages.json>
+# usage: chat_ref.py <tokenizer-dir> <template.jinja> <messages.json>
 #   <messages.json> is a message list, or a request body
 #   {"messages": [...], "reasoning_effort": ..., "chat_template_kwargs": {...}}
 #   whose switches go to the template as its variables (as vLLM passes

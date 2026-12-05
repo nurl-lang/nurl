@@ -697,18 +697,9 @@ if (gid < rows) {
 // scale/min pairs, 128 nibble bytes. Sub-block s takes its 32 values from
 // the low (even s) or high (odd s) nibbles of bytes [s/2*32 …]. Q5_K
 // (176 bytes) adds 32 bytes carrying each value's 5th bit.
-@ __lk_mv_qk_scalar b five → String {
-    : ~ String o ( string_from `if (gid < rows * batch) {
-    long long b = gid / rows;
-    long long r = gid % rows;
-    long long x0 = xoff + b * cols;
-    long long nb = cols / 256;
-    long long w0 = woff + r * nb * ` )
-    ( string_push_str o ? five `176` `144` )
-    ( string_push_str o `;
-    float acc = 0.0f;
-    for (long long blk = 0; blk < nb; blk++) {
-        long long bp = w0 + blk * ` )
+// Q4_K (five = F) / Q5_K (five = T), one block of the row (w0, x0, blk).
+@ __lk_qk_blk b five → String {
+    : ~ String o ( string_from `        long long bp = w0 + blk * ` )
     ( string_push_str o ? five `176` `144` )
     ( string_push_str o `;
         float d = F16(LD16(W, bp));
@@ -745,12 +736,11 @@ if (gid < rows) {
     ( string_push_str o `                msum += LD(x, xs + l);
             }
             acc += d1 * sub - m1 * msum;
-        }
-    }
-    ST(y, yoff + b * rows + r, acc);
-}` )
+        }` )
     ^ o
 }
+
+@ __lk_mv_qk_scalar b five → String { ^ ( __lk_mv_blk_scalar 256 ? five 176 144 ( __lk_qk_blk five ) ) }
 
 // The warp walks the row's blocks TOGETHER and the 32 lanes split each
 // block's quants: lane l takes byte l of each 32-byte nibble group, so one
@@ -1114,9 +1104,95 @@ if (gid < rows) {
             }` )
 }
 
+// Q2_K: 84-byte super-block of 256 — 16 scale bytes (a 4-bit scale low, a
+// 4-bit min high), 64 bytes of 2-bit quants, f16 d, f16 dmin. Group g of 16
+// (g = 8·n + 2·j + h) is elements 16·g … 16·g + 15: bits 2j..2j+1 of quant
+// bytes 32·n + 16·h + l, under d·(scale g) and dmin·(min g). A group's sums
+// Σ q·x and Σ x come first, then acc += (d·sc)·s − (dmin·m)·Σx — the order
+// the CPU form (__lk_q2_k_blk_h) adds in too.
+@ __lk_q2_k_blk → s {
+    ^ `            long long bp = w0 + blk * 84;
+            float d = F16(LD16(W, bp + 80));
+            float dmin = F16(LD16(W, bp + 82));
+            long long xb = x0 + blk * 256;
+            for (int g = 0; g < 16; g++) {
+                int sc = (int)LD(W, bp + g);
+                long long qo = bp + 16 + 32 * (g >> 3) + 16 * (g & 1);
+                int sh = 2 * ((g >> 1) & 3);
+                float s = 0.0f;
+                float m = 0.0f;
+                for (int l = 0; l < 16; l++) {
+                    float xv = LD(x, xb + 16 * g + l);
+                    s += (float)(((int)LD(W, qo + l) >> sh) & 3) * xv;
+                    m += xv;
+                }
+                acc += (d * (float)(sc & 15)) * s - (dmin * (float)(sc >> 4)) * m;
+            }`
+}
+
+// The CPU backend's: the block and its 256 x values as windows (checked
+// once), every product q·x first in a loop the host compiler vectorises
+// (pr, 256 floats: LOCAL_F before the kernel's body), then each group's
+// two sums.
+@ __lk_q2_k_blk_h → s {
+    ^ `            long long bp = w0 + blk * 84;
+            float d = F16(LD16(W, bp + 80));
+            float dmin = F16(LD16(W, bp + 82));
+            WIN(kb, W, bp, 84);
+            WIN(xw, x, x0 + blk * 256, 256);
+            if (LEN(kb) == 84 && LEN(xw) == 256) {
+                for (int n = 0; n < 2; n++) {
+                    for (int j = 0; j < 4; j++) {
+                        for (int l = 0; l < 32; l++) {
+                            int q = (int)LD(kb, 16 + 32 * n + l);
+                            ST(pr, 128 * n + 32 * j + l, (float)((q >> (2 * j)) & 3) * LD(xw, 128 * n + 32 * j + l));
+                        }
+                    }
+                }
+                for (int g = 0; g < 16; g++) {
+                    float s = 0.0f;
+                    float m = 0.0f;
+                    for (int l = 0; l < 16; l++) {
+                        s += LD(pr, 16 * g + l);
+                        m += LD(xw, 16 * g + l);
+                    }
+                    int sc = (int)LD(kb, g);
+                    acc += (d * (float)(sc & 15)) * s - (dmin * (float)(sc >> 4)) * m;
+                }
+            }`
+}
+
+// Q2_K's warp form, lane k: quant bytes k and 32 + k (16·(k/16) + k%16 of
+// each half's run) — four elements from each, one per shift.
+@ __lk_mv_q2_k_w → String {
+    ^ ( __lk_warp `    long long nb = cols / 256;
+    long long w0 = woff + r * nb * 84;
+    int k = (int)lane;
+    int h = k >> 4;
+    for (long long blk = 0; blk < nb; blk++) {
+        long long bp = w0 + blk * 84;
+        float d = F16(LD16(W, bp + 80));
+        float dmin = F16(LD16(W, bp + 82));
+        long long xb = x0 + blk * 256;
+        for (int n = 0; n < 2; n++) {
+            int qb = (int)LD(W, bp + 16 + 32 * n + k);
+            for (int j = 0; j < 4; j++) {
+                int sc = (int)LD(W, bp + 8 * n + 2 * j + h);
+                float xv = LD(x, xb + 128 * n + 32 * j + k);
+                acc += (d * (float)(sc & 15)) * ((float)((qb >> (2 * j)) & 3) * xv) - (dmin * (float)(sc >> 4)) * xv;
+            }
+        }
+    }` )
+}
+
 // One thread per (position, row): the portable form, and the CPU backend's.
-@ __lk_mv_blk_scalar i blk i bsz String body → String {
-    : ~ String o ( string_from `if (gid < rows * batch) {
+@ __lk_mv_blk_scalar i blk i bsz String body → String { ^ ( __lk_mv_blk_pre `` blk bsz body ) }
+
+// The same with `pre` ahead of the kernel's body (a LOCAL_F a block body
+// writes its products to).
+@ __lk_mv_blk_pre s pre i blk i bsz String body → String {
+    : ~ String o ( string_from pre )
+    ( string_push_str o `if (gid < rows * batch) {
     long long b = gid / rows;
     long long r = gid % rows;
     long long x0 = xoff + b * cols;
@@ -3010,6 +3086,7 @@ if (gid < n) {
     ? == gt 11 { = which 9 } {}
     ? == gt 20 { = which 10 } {}
     ? == gt 23 { = which 11 } {}
+    ? == gt 10 { = which 12 } {}
     ? < which 0 { ^ F } {}
     : ~ GkCall c ( gk_call_new )
     ? == which 0 { ( gk_call_dev_in c `W` . w f ) } ? == which 5 { ( gk_call_half_in c `W` . w h ) } { ( gk_call_bytes_in c `W` . w q ) }
@@ -3119,6 +3196,7 @@ if (gid < n) {
         ? == which 6 { ^ ( _lk_rec kit c `nl_mv_q5_0_w` ( string_data ( __lk_mv_q5_w F ) ) wg 128 plan ) } {}
         ? == which 7 { ^ ( _lk_rec kit c `nl_mv_q5_1_w` ( string_data ( __lk_mv_q5_w T ) ) wg 128 plan ) } {}
         ? == which 9 { ^ ( _lk_rec kit c `nl_mv_q3_k_w` ( string_data ( __lk_mv_q3_k_w ) ) wg 128 plan ) } {}
+        ? == which 12 { ^ ( _lk_rec kit c `nl_mv_q2_k_w` ( string_data ( __lk_mv_q2_k_w ) ) wg 128 plan ) } {}
         ? & al == which 10 { ^ ( _lk_rec kit c ? w4 `nl_mv_iq4_nl_w4` `nl_mv_iq4_nl_w2` ( string_data ( __lk_mv_iq4_nl_w2 w4 ) ) wgr wbs plan ) } {}
         ? == which 10 { ^ ( _lk_rec kit c `nl_mv_iq4_nl_w` ( string_data ( __lk_mv_iq4_nl_w ) ) wg 128 plan ) } {}
         ? & al == which 11 { ^ ( _lk_rec kit c ? w4 `nl_mv_iq4_xs_w4` `nl_mv_iq4_xs_w3` ( string_data ( __lk_mv_iq4_xs_w2 w4 ) ) wgr wbs plan ) } {}
@@ -3128,7 +3206,7 @@ if (gid < n) {
     } {}
     ? == which 0 { ^ ( _lk_rec kit c `nl_mv_h` ( __lk_mv_h ) ( gk_grid * rows batch 64 ) 64 plan ) } {}
     : i grid ( gk_grid * rows batch 64 )
-    ? == which 1 { ^ ( _lk_rec kit c `nl_mv_q4_0_h` ( __lk_mv_q4_0_h ) grid 64 plan ) } {}
+    ? == which 1 { ^ ( _lk_rec kit c `nl_mv_q4_0_h` ( string_data ( __lk_mv_q4_0_h ) ) grid 64 plan ) } {}
     // (here only the CPU backend — a GPU took a warp kernel above — but f16)
     ? == which 5 {
         ? warp { ^ ( _lk_rec kit c `nl_mv_f16` ( __lk_mv_f16_body ) grid 64 plan ) } {}
@@ -3142,6 +3220,8 @@ if (gid < n) {
     ? == which 9 { ^ ( _lk_rec kit c `nl_mv_q3_k` ( string_data ( __lk_mv_blk_scalar 256 110 ( __lk_q3_k_blk ) ) ) grid 64 plan ) } {}
     ? == which 10 { ^ ( _lk_rec kit c `nl_mv_iq4_nl` ( string_data ( __lk_mv_blk_scalar 32 18 ( __lk_iq4_nl_blk ) ) ) grid 64 plan ) } {}
     ? == which 11 { ^ ( _lk_rec kit c `nl_mv_iq4_xs` ( string_data ( __lk_mv_blk_scalar 256 136 ( __lk_iq4_xs_blk ) ) ) grid 64 plan ) } {}
+    ? == which 12 { ^ ( _lk_rec kit c `nl_mv_q2_k_h` ( string_data ( __lk_mv_blk_pre `LOCAL_F(pr, 256);
+` 256 84 ( string_from ( __lk_q2_k_blk_h ) ) ) ) grid 64 plan ) } {}
     ^ ( _lk_rec kit c `nl_mv_q5_k_h` ( __lk_mv_q5_k_h ) grid 64 plan )
 }
 
@@ -3196,17 +3276,9 @@ if (gid < rows * batch) {
 }`
 }
 
-@ __lk_mv_q4_0_h → s {
-    ^ `LOCAL_F(pr, 32);
-if (gid < rows * batch) {
-    long long b = gid / rows;
-    long long r = gid % rows;
-    long long x0 = xoff + b * cols;
-    long long nb = cols / 32;
-    long long w0 = woff + r * nb * 18;
-    float acc = 0.0f;
-    for (long long blk = 0; blk < nb; blk++) {
-        long long bp = w0 + blk * 18;
+// Q4_0's CPU block body (pr: 32 floats).
+@ __lk_q4_0_blk_h → s {
+    ^ `        long long bp = w0 + blk * 18;
         float d = F16(LD16(W, bp));
         WIN(qw, W, bp + 2, 16);
         WIN(xw, x, x0 + blk * 32, 32);
@@ -3217,11 +3289,11 @@ if (gid < rows * batch) {
                 ST(pr, 2 * j + 1, d * (float)((q >> 4) - 8) * LD(xw, j + 16));
             }
         }
-        for (int k = 0; k < 32; k++) { acc += LD(pr, k); }
-    }
-    ST(y, yoff + b * rows + r, acc);
-}`
+        for (int k = 0; k < 32; k++) { acc += LD(pr, k); }`
 }
+
+@ __lk_mv_q4_0_h → String { ^ ( __lk_mv_blk_pre `LOCAL_F(pr, 32);
+` 32 18 ( string_from ( __lk_q4_0_blk_h ) ) ) }
 
 @ __lk_mv_q5_0_h → s {
     ^ `LOCAL_F(pr, 128);
@@ -3840,35 +3912,64 @@ if (gid < rows) {
 // can run its assignments in rounds, a round's experts in the streamed
 // expert cache's slots (model.nu, "routed experts streamed").
 
-@ __lk_mv_exp_f32 → s {
-    ^ `if (gid < rows * n_assign && LD(expid, gid / rows) >= 0) {
+// The row an assignment's thread computes: expert `expid[a]`'s row rr of a
+// stack whose experts are `rstride` rows apart, `woff` (elements for f32,
+// bytes otherwise) into W — a fused [gate | up] stack (gemma4) is two
+// views of one tensor, rows = ff of rstride = 2·ff, the up view `woff`
+// one ff's rows in.
+@ __lk_exp_head s pre → String {
+    : ~ String o ( string_from pre )
+    ( string_push_str o `if (gid < rows * n_assign && LD(expid, gid / rows) >= 0) {
     long long a = gid / rows;
-    long long r = gid % rows;
-    long long e = LD(expid, a);
-    long long w0 = (e * rows + r) * cols;
+    long long rr = gid % rows;
+    long long r = LD(expid, a) * rstride + rr;
     long long x0 = (a / xk) * xs;
     float acc = 0.0f;
+` )
+    ^ o
+}
+
+@ __lk_mv_exp_f32 → String {
+    ^ ( __lk_cat3 ( string_data ( __lk_exp_head `` ) ) `    long long w0 = woff + r * cols;
     for (long long c = 0; c < cols; c++) { acc += LD(W, w0 + c) * LD(x, x0 + c); }
-    ST(y, a * ys + r, acc);
-}`
+    ST(y, a * ys + rr, acc);
+}` `` )
 }
 
 @ __lk_mv_exp_q8_0 → String {
-    ^ ( __lk_cat3 `if (gid < rows * n_assign && LD(expid, gid / rows) >= 0) {
-    long long a = gid / rows;
-    long long r = ( LD(expid, gid / rows) * rows ) + gid % rows;
-    long long x0 = (a / xk) * xs;
-    long long woff = 0;
-    float acc = 0.0f;
-` ( string_data ( __lk_q8_row `0` `1` ) ) `
-    ST(y, a * ys + gid % rows, acc);
+    ^ ( __lk_cat3 ( string_data ( __lk_exp_head `` ) ) ( string_data ( __lk_q8_row `0` `1` ) ) `
+    ST(y, a * ys + rr, acc);
 }` )
 }
 
-// True when the batched-expert matvec has a kernel for weight type `gt`:
-// F32 (0) and Q8_0 (8) — the two the converter produces; other types fall
-// back to the per-position loop in model.nu.
-@ lk_experts_supported i gt → b { ^ | == gt 0 == gt 8 }
+// A block format's: its per-block body (the one its matvec walks), `pre`
+// ahead of the kernel (the CPU bodies' product buffer).
+@ __lk_mv_exp_blk s pre i blk i bsz String body → String {
+    : ~ String o ( __lk_exp_head pre )
+    ( string_push_str o `    long long nb = cols / ` ) ( string_push_int o blk )
+    ( string_push_str o `;
+    long long w0 = woff + r * nb * ` ) ( string_push_int o bsz )
+    ( string_push_str o `;
+    for (long long blk = 0; blk < nb; blk++) {
+` )
+    ( string_push_str o ( string_data body ) )
+    ( string_push_str o `
+    }
+    ST(y, a * ys + rr, acc);
+}` )
+    ^ o
+}
+
+// True when the batched-expert matvec has a kernel for weight type `gt` on
+// this backend: F32 and Q8_0 everywhere; on the CPU backend every block
+// format with a matvec body too (Q4_0, the K-quants, IQ4_NL / IQ4_XS) — a
+// GPU keeps those on the per-position loop in model.nu, whose warp
+// kernels its measurements favour.
+@ lk_experts_supported GpuKit kit i gt → b {
+    ? | == gt 0 == gt 8 { ^ T } {}
+    ? == 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) { ^ F } {}
+    ^ | | | == gt 2 == gt 10 | == gt 11 == gt 12 | | == gt 13 == gt 14 | == gt 20 == gt 23
+}
 
 // One batched matvec over all n_assign expert assignments. F when `gt` has
 // no batched kernel (caller falls back). (Two "better" shapes were measured
@@ -3880,23 +3981,44 @@ if (gid < rows) {
 // write rows of a wider per-head layout (the [nope | rope] query, the
 // [latent | rope] attention output) in place.
 @ lk_matvec_experts GpuKit kit LkW w GkBuf x i xs GkBuf y i ys GkBuf expid i rows i cols i xk i n_assign inout ( Vec GkLaunch ) plan → b {
-    ? ( lk_experts_supported . w gt ) {} { ^ F }
+    ^ ( lk_matvec_experts_r kit w 0 x xs y ys expid rows rows cols xk n_assign plan )
+}
+
+// The same over a stack whose experts are `rstride` rows apart, starting
+// `boff` bytes into W: a view of part of each expert (see __lk_exp_head).
+@ lk_matvec_experts_r GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf expid i rows i rstride i cols i xk i n_assign inout ( Vec GkLaunch ) plan → b {
+    : i gt . w gt
+    ? ( lk_experts_supported kit gt ) {} { ^ F }
     : ~ GkCall c ( gk_call_new )
-    ? == . w gt 0 { ( gk_call_dev_in c `W` . w f ) } { ( gk_call_bytes_in c `W` . w q ) }
+    ? == gt 0 { ( gk_call_dev_in c `W` . w f ) } { ( gk_call_bytes_in c `W` . w q ) }
     ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y ) ( gk_call_dev_in c `expid` expid )
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `xk` xk ) ( gk_call_i64 c `n_assign` n_assign )
     ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys )
+    ( gk_call_i64 c `rstride` rstride ) ( gk_call_i64 c `woff` ? == gt 0 / boff 4 boff )
     : i grid ( gk_grid * rows n_assign 64 )
-    ? == . w gt 0 { ^ ( _lk_rec kit c `nl_mv_exp_f32` ( __lk_mv_exp_f32 ) grid 64 plan ) } {}
-    ^ ( _lk_rec kit c `nl_mv_exp_q8_0` ( string_data ( __lk_mv_exp_q8_0 ) ) grid 64 plan )
+    ? == gt 0 { ^ ( _lk_rec kit c `nl_mv_exp_f32` ( string_data ( __lk_mv_exp_f32 ) ) grid 64 plan ) } {}
+    ? == gt 8 { ^ ( _lk_rec kit c `nl_mv_exp_q8_0` ( string_data ( __lk_mv_exp_q8_0 ) ) grid 64 plan ) } {}
+    ? == gt 2 { ^ ( _lk_rec kit c `nl_mv_exp_q4_0` ( string_data ( __lk_mv_exp_blk `LOCAL_F(pr, 32);
+` 32 18 ( string_from ( __lk_q4_0_blk_h ) ) ) ) grid 64 plan ) } {}
+    ? == gt 10 { ^ ( _lk_rec kit c `nl_mv_exp_q2_k` ( string_data ( __lk_mv_exp_blk `LOCAL_F(pr, 256);
+` 256 84 ( string_from ( __lk_q2_k_blk_h ) ) ) ) grid 64 plan ) } {}
+    ? == gt 11 { ^ ( _lk_rec kit c `nl_mv_exp_q3_k` ( string_data ( __lk_mv_exp_blk `` 256 110 ( __lk_q3_k_blk ) ) ) grid 64 plan ) } {}
+    ? == gt 12 { ^ ( _lk_rec kit c `nl_mv_exp_q4_k` ( string_data ( __lk_mv_exp_blk `` 256 144 ( __lk_qk_blk F ) ) ) grid 64 plan ) } {}
+    ? == gt 13 { ^ ( _lk_rec kit c `nl_mv_exp_q5_k` ( string_data ( __lk_mv_exp_blk `` 256 176 ( __lk_qk_blk T ) ) ) grid 64 plan ) } {}
+    ? == gt 14 { ^ ( _lk_rec kit c `nl_mv_exp_q6_k` ( string_data ( __lk_mv_exp_blk `` 256 210 ( string_from ( __lk_q6_k_blk ) ) ) ) grid 64 plan ) } {}
+    ? == gt 20 { ^ ( _lk_rec kit c `nl_mv_exp_iq4_nl` ( string_data ( __lk_mv_exp_blk `` 32 18 ( __lk_iq4_nl_blk ) ) ) grid 64 plan ) } {}
+    ^ ( _lk_rec kit c `nl_mv_exp_iq4_xs` ( string_data ( __lk_mv_exp_blk `` 256 136 ( __lk_iq4_xs_blk ) ) ) grid 64 plan )
 }
 
-// On-device MoE router: one thread per position. The sigmoid gating scores,
-// the selection-only expert bias (all layers' biases in `bias`, this
-// layer's at `boff`), the group-limited top-k (the best `topk_group` groups
-// by their top-2 biased sums, then the best `n_used` experts inside them),
-// and the assignment table — expid[pos·n_used + j] and its weight (the
-// UNBIASED score, normalised and scaled) — written straight to the device.
+// On-device MoE router: one thread per position. The gating scores —
+// sigmoid (gating 0: llada2, glm-dsa) or a softmax over the experts
+// (gating 1: gemma4) —, the selection-only expert bias (all layers' biases
+// in `bias`, this layer's at `boff`), the group-limited top-k (the best
+// `topk_group` groups by their top-2 biased sums, then the best `n_used`
+// experts inside them), and the assignment table — expid[pos·n_used + j]
+// and its weight (the UNBIASED score, normalised, scaled, and times the
+// expert's own scale: `escale` at `boff`, all ones but gemma4's) —
+// written straight to the device.
 // Per-thread arrays bound n_expert ≤ 256, n_group ≤ 64, n_used ≤ 32 (the
 // LLaDA2 shapes: 256 / 8 / 8).
 @ __lk_moe_route → s {
@@ -3908,8 +4030,14 @@ LOCAL_L(gkeep, 64);
 LOCAL_L(chosen, 32);
 if (gid < count) {
     long long lg = gid * n_expert;
+    float lmax = -1e30f;
+    float lsum = 0.0f;
+    if (gating == 1) {
+        for (long long e = 0; e < n_expert; e++) { float v = LD(logits, lg + e); if (v > lmax) { lmax = v; } }
+        for (long long e = 0; e < n_expert; e++) { lsum += expf(LD(logits, lg + e) - lmax); }
+    }
     for (long long e = 0; e < n_expert; e++) {
-        float s = 1.0f / (1.0f + expf(-LD(logits, lg + e)));
+        float s = (gating == 1) ? expf(LD(logits, lg + e) - lmax) / lsum : 1.0f / (1.0f + expf(-LD(logits, lg + e)));
         ST(sc, e, s);
         ST(bs, e, s + LD(bias, boff + e));
     }
@@ -3956,15 +4084,17 @@ if (gid < count) {
         float w = (e >= 0) ? LD(sc, e) : 0.0f;
         if (norm != 0) { w = w / (wsum + 1e-20f); }
         w *= (float)scale;
+        if (e >= 0) { w *= LD(escale, boff + e); }
         ST(expid, gid * n_used + r, (e >= 0) ? e : 0);
         ST(wts, gid * n_used + r, w);
     }
 }`
 }
 
-@ lk_moe_route GpuKit kit GkBuf logits GkBuf bias i boff GkBuf expid GkBuf wts i n_expert i n_group i topk_group i n_used f scale i norm i count inout ( Vec GkLaunch ) plan → b {
+@ lk_moe_route GpuKit kit GkBuf logits GkBuf bias GkBuf escale i boff GkBuf expid GkBuf wts i gating i n_expert i n_group i topk_group i n_used f scale i norm i count inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
-    ( gk_call_dev_in c `logits` logits ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev c `expid` expid ) ( gk_call_dev c `wts` wts )
+    ( gk_call_dev_in c `logits` logits ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev_in c `escale` escale ) ( gk_call_dev c `expid` expid ) ( gk_call_dev c `wts` wts )
+    ( gk_call_i64 c `gating` gating )
     ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `n_group` n_group ) ( gk_call_i64 c `topk_group` topk_group )
     ( gk_call_i64 c `n_used` n_used ) ( gk_call_f64 c `scale` scale ) ( gk_call_i64 c `norm` norm ) ( gk_call_i64 c `count` count )
     ^ ( _lk_rec kit c `nl_moe_route` ( __lk_moe_route ) ( gk_grid count 64 ) 64 plan )
@@ -4161,8 +4291,19 @@ for (long long i = tid; i < n; i += 256) { ST(y, row * ys + i, LD(x, row * xs + 
 // than a heuristic. `roff` is 0 everywhere but MLA, whose rotary part sits
 // after the latent in a [latent | rope] head.
 @ lk_rope GpuKit kit GkBuf x i nh i hd i roff i rd i pos0 f base i style i batch inout ( Vec GkLaunch ) plan → b {
+    ^ ( lk_rope_ff kit x nh hd roff rd pos0 base style ( gk_buf_none GK_F32 ) batch plan )
+}
+
+// The same with per-pair frequency factors `ff` (rd / 2 floats, when it is
+// a buffer): pair j turns at θ = pos·base^(−2j/rd) / ff[j] — llama3's
+// rope_freqs, and gemma4's proportional RoPE, whose full-attention layers
+// rotate only the first quarter of the pairs (the rest have a factor of
+// 1e30: θ ≈ 0, the pair passes through).
+@ lk_rope_ff GpuKit kit GkBuf x i nh i hd i roff i rd i pos0 f base i style GkBuf ff i batch inout ( Vec GkLaunch ) plan → b {
+    : b use_ff ( gk_buf_ok ff )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x )
+    ? use_ff { ( gk_call_dev_in c `ff` ff ) } {}
     ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `rd` rd )
     : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_f64 c `base` base ) ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `roff` roff )
@@ -4178,7 +4319,9 @@ if (gid < nh * pairs * batch) {
     long long pos = pos0 + b;
     long long h = p / pairs;
     long long j = p % pairs;
-    float theta = pos * powf((float)base, -2.0f * j / rd);
+    float theta = pos * powf((float)base, -2.0f * j / rd)` )
+    ? use_ff { ( string_push_str body ` / LD(ff, j)` ) } {}
+    ( string_push_str body `;
     float cs = cosf(theta);
     float sn = sinf(theta);
     ` )
@@ -4190,7 +4333,7 @@ if (gid < nh * pairs * batch) {
     ST(x, v1, a0 * sn + a1 * cs);
 }` )
     : String pb2 ( string_concat ppos body )
-    ^ ( _lk_rec kit c ? == style 1 `nl_rope_neox` `nl_rope` ( string_data pb2 ) ( gk_grid total 256 ) 256 plan )
+    ^ ( _lk_rec kit c ? use_ff ? == style 1 `nl_rope_neox_ff` `nl_rope_ff` ? == style 1 `nl_rope_neox` `nl_rope` ( string_data pb2 ) ( gk_grid total 256 ) 256 plan )
 }
 
 // Attention, two passes: one thread per (position, head, cache row) for the
@@ -4200,8 +4343,9 @@ if (gid < nh * pairs * batch) {
 // the weights through shared memory; otherwise every thread walks its own
 // row (the CPU backend runs a barrier's threads as fibers).
 // `qscale` is the query scale (1/sqrt(head_dim) for llama; gemma states its
-// own). `window` > 0 is a sliding window: a key older than `window`
-// positions is not attended to (gemma3 on five layers of six). `causal` 1:
+// own). `window` > 0 is a sliding window: a query attends its last
+// `window` keys, its own among them — HF's key > query − window (gemma3 on
+// five layers of six). `causal` 1:
 // batch element b attends its own window, npos0 + b cache rows
 // (autoregressive decode); 0: every element attends the same npos0 rows
 // (block diffusion). GQA: query head h reads kv head h/(nh/nkv). Appends two
@@ -4222,7 +4366,7 @@ if (gid < nh * pairs * batch) {
     long long h = gid % nh;
     long long b = gid / nh;
     long long npos = causal != 0 ? npos0 + b : npos0;
-    long long lo = (window > 0 && npos - 1 - window > 0) ? (npos - 1 - window) : 0;
+    long long lo = (window > 0 && npos - window > 0) ? (npos - window) : 0;
     long long hi = npos < maxpos ? npos : maxpos;
     long long kvdim = nkv * hd;
     long long kh = h / (nh / nkv);
@@ -4243,7 +4387,7 @@ if (gid < total) {
     long long h = hb % nh;
     long long b = hb / nh;
     long long npos = causal != 0 ? npos0 + b : npos0;
-    long long lo = (window > 0 && npos - 1 - window > 0) ? (npos - 1 - window) : 0;
+    long long lo = (window > 0 && npos - window > 0) ? (npos - window) : 0;
     if (t < npos && t >= lo) {
         long long kvdim = nkv * hd;
         long long kh = h / (nh / nkv);
@@ -4267,7 +4411,7 @@ if (gid < total) {
     long long h = hb % nh;
     long long b = hb / nh;
     long long npos = causal != 0 ? npos0 + b : npos0;
-    long long lo = (window > 0 && npos - 1 - window > 0) ? (npos - 1 - window) : 0;
+    long long lo = (window > 0 && npos - window > 0) ? (npos - window) : 0;
     long long kvdim = nkv * hd;
     long long kh = h / (nh / nkv);
     WIN(sr, scores, hb * maxpos + lo, npos - lo);
@@ -4295,7 +4439,7 @@ SHARED_F(red, 1024);
 long long h = bid % nh;
 long long b = bid / nh;
 long long npos = causal != 0 ? npos0 + b : npos0;
-long long lo = (window > 0 && npos - 1 - window > 0) ? (npos - 1 - window) : 0;
+long long lo = (window > 0 && npos - window > 0) ? (npos - window) : 0;
 long long kvdim = nkv * hd;
 long long kh = h / (nh / nkv);
 long long s0 = bid * maxpos;
@@ -4452,7 +4596,7 @@ long long bk = w / nsplit;
 long long kh = bk % nkv;
 long long b = bk / nkv;
 long long npos = causal != 0 ? npos0 + b : npos0;
-long long lo = (window > 0 && npos - 1 - window > 0) ? (npos - 1 - window) : 0;
+long long lo = (window > 0 && npos - window > 0) ? (npos - window) : 0;
 long long span = (npos - lo + nsplit - 1) / nsplit;
 span = span < minspan ? minspan : span;
 long long t0 = lo + s * span;
@@ -4615,7 +4759,7 @@ for (long long t = t0; t < t1; t++) {
     long long base = bh * nsplit * (hd + 2);
     // only the splits that held keys (each at least 64 of them)
     long long npos = causal != 0 ? npos0 + b : npos0;
-    long long lo = (window > 0 && npos - 1 - window > 0) ? (npos - 1 - window) : 0;
+    long long lo = (window > 0 && npos - window > 0) ? (npos - window) : 0;
     long long span = (npos - lo + nsplit - 1) / nsplit;
     span = span < minspan ? minspan : span;
     long long used = (npos - lo + span - 1) / span;
@@ -4674,6 +4818,13 @@ for (long long t = t0; t < t1; t++) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x ) ( gk_call_f64 c `s` s ) ( gk_call_i64 c `n` n )
     ^ ( __lk_ew kit c `nl_scale` `if (gid < n) { ST(x, gid, LD(x, gid) * (float)s); }` n plan )
+}
+
+// x ← cap · tanh(x / cap): gemma's final-logit soft-capping.
+@ lk_softcap GpuKit kit GkBuf x f cap i n inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `x` x ) ( gk_call_f64 c `cap` cap ) ( gk_call_i64 c `n` n )
+    ^ ( __lk_ew kit c `nl_softcap` `if (gid < n) { ST(x, gid, (float)cap * tanhf(LD(x, gid) / (float)cap)); }` n plan )
 }
 
 // Residual add, in place: a += b.

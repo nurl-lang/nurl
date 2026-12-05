@@ -1,5 +1,5 @@
 // nurllama/tests/quant_mv_test.nu — the device matvecs of the quant types
-// that have no small public model of their own (Q3_K, IQ4_NL, IQ4_XS:
+// that have no small public model of their own (Q2_K, Q3_K, IQ4_NL, IQ4_XS:
 // importance-matrix mixes such as unsloth's UD-Q4_K_XL scatter them among
 // the K-quants) against the host dequant oracle.
 //
@@ -128,6 +128,83 @@ $ `src/kernels.nu`
     ( __ok & ran & > maxy 0.0 < rel tol what det )
 }
 
+// The batched expert matvec (lk_matvec_experts_r) over a fused [gate | up]
+// expert stack, the shape gemma4 ships: the tensor's rows read as two
+// experts of 2·ff rows, `up` the view ff rows into each (`boff` bytes in),
+// three assignments routed to experts 1, 0, 1, each with its own x row.
+// Where the backend has no batched kernel for the type, nothing to check.
+@ __check_exp GpuKit kit Gguf gg i ti b up → v {
+    : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ti )
+    : i cols . t d0
+    : i rows . t d1
+    : i nb . t nbytes
+    : i gt . t gtype
+    ? ( lk_experts_supported kit gt ) {} { ^ }
+    : i ff / rows 4
+    : i rstride * ff 2
+    : i off ? up ff 0
+    : i nasn 3
+    : ( Vec u ) wd ?? ( gguf_dequant gg ti ) { T v → v F e → { ( nurl_eprintln ( string_data e ) ) ( nurl_exit 2 ) ^ } }
+    : ( Slice u ) wv ( slice_from_vec [u] wd )
+    : ( Vec u ) xh ( vec_zeroed [u] * * nasn cols 4 )
+    : ( Slice u ) xv ( slice_from_vec [u] xh )
+    : ~ i k 0
+    ~ < k * nasn cols {
+        ( slice_put_u32_le xv * k 4 ( f32_to_bits # f32 * 0.5 ( sin + * 0.29 # f k 0.3 ) ) )
+        = k + k 1
+    }
+    // the expert of each assignment, as the router writes them: i64
+    : ( Vec u ) eh ( vec_zeroed [u] * nasn 8 )
+    : ( Slice u ) ev ( slice_from_vec [u] eh )
+    ( slice_put_u32_le ev 0 1 )
+    ( slice_put_u32_le ev 16 1 )
+    : GkBuf bq ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
+    : b upw ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
+    : LkW w @ LkW { gt ( gk_bbuf_of bq 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
+    : GkBuf xb ( gk_dbuf_new kit * nasn cols GK_F32 )
+    : GkBuf yb ( gk_dbuf_new kit * nasn ff GK_F32 )
+    : GkBuf eb ( gk_dbuf_new kit nasn GK_I64 )
+    : b ux ( gk_dbuf_upload_bytes kit xb xv )
+    : b ue ( gk_dbuf_upload_bytes kit eb ev )
+    : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    // (a row is nb / rows bytes; the up view starts ff of them in)
+    : b rec ( lk_matvec_experts_r kit w * off / nb rows xb cols yb ff eb ff rstride cols 1 nasn p )
+    : b launched & & & upw ux ue & rec ( lk_run p )
+    : ( Vec u ) yg ( vec_zeroed [u] * * nasn ff 4 )
+    : b dn ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
+    : ( Slice u ) ygv ( slice_from_vec [u] yg )
+    : ~ f maxd 0.0
+    : ~ f maxy 0.0
+    : ~ i a 0
+    ~ < a nasn {
+        : i e ? == a 1 0 1
+        : ~ i r 0
+        ~ < r ff {
+            : ~ f ref 0.0
+            : ~ i c 0
+            ~ < c cols {
+                = ref + ref * ( __f32_at wv + * + + * e rstride off r cols c ) ( __f32_at xv + * a cols c )
+                = c + c 1
+            }
+            : f got ( __f32_at ygv + * a ff r )
+            : f d ( fabs - got ref )
+            ? | != got got > ( fabs got ) 1.0e30 { = maxd 1.0e30 } {}
+            ? > d maxd { = maxd d } {}
+            ? > ( fabs ref ) maxy { = maxy ( fabs ref ) } {}
+            = r + r 1
+        }
+        = a + a 1
+    }
+    : f rel ? > maxy 0.0 / maxd maxy 1.0
+    : String what ( string_from ( gguf_type_name gt ) )
+    ( string_push_str what ? up ` experts, up view of a fused stack` ` experts, gate view of a fused stack` )
+    : String det ( string_from ? & launched dn `` `(not run) ` )
+    ( string_push_str det `max |Δ| ` )
+    ( string_push_float det maxd ) ( string_push_str det ` of max |y| ` ) ( string_push_float det maxy )
+    ( string_push_str det `, relative ` ) ( string_push_float det rel )
+    ( __ok & & launched dn & > maxy 0.0 < rel 0.00001 what det )
+}
+
 @ main → i {
     : String path ?? ( env_get `QMV_FIXTURE` ) { T p → p F → { ( nurl_eprintln `quant_mv_test: set QMV_FIXTURE` ) ^ 2 } }
     : Gguf gg ?? ( gguf_open ( string_data path ) ) { T g → g F e → { ( nurl_eprintln ( string_data e ) ) ^ 2 } }
@@ -139,6 +216,8 @@ $ `src/kernels.nu`
     ~ < ti ( gguf_n_tensors gg ) {
         ( __check kit gg ti F 1 )
         ( __check kit gg ti F 5 )
+        ( __check_exp kit gg ti F )
+        ( __check_exp kit gg ti T )
         ? cuda {
             ( __check kit gg ti T 1 )
             ( __check kit gg ti T 3 )

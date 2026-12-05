@@ -16,6 +16,7 @@
 //   ( tok_decode t ids )                          → ( Vec u )
 //   ( tok_piece t id )                            → ( Vec u )
 //   ( tok_piece_str t id )                        → s        piece text (borrowed)
+//   ( tok_id_of t text )                          → i        the piece's id (-1: none)
 //   ( tok_free t )                                → v        early release (optional)
 //
 // A Tok is a handle: every copy is the same tokenizer, and the last owner
@@ -57,6 +58,12 @@ $ `stdlib/std/unicat.nu`
 // `ignore_merges`: a pre-token that is a whole vocabulary piece is that
 // piece, whatever the merges would have made of it.
 : i PRE_LLAMA3 3
+// gemma4's (llama.cpp `gemma4`): SentencePiece-shaped BPE. Every space is ▁
+// (no prefix), the text splits only into runs of newlines and runs of
+// anything else, and merges join raw UTF-8 characters — no byte remap; a
+// symbol no piece covers falls back to `<0xNN>` byte pieces, and a run of
+// newlines that is a piece is that piece. Decoded as SentencePiece is.
+: i PRE_GEMMA4 4
 
 : TokImpl {
     i mode
@@ -171,7 +178,7 @@ $ `stdlib/std/unicat.nu`
 // Everything a vocabulary needs to say about itself, whatever file it came in.
 : TokSpec {
     i mode  // TOK_SPM | TOK_BPE
-    i pre  // PRE_DEFAULT | PRE_QWEN2 | PRE_QWEN35 | PRE_LLAMA3
+    i pre  // PRE_DEFAULT | PRE_QWEN2 | PRE_QWEN35 | PRE_LLAMA3 | PRE_GEMMA4
     i bos
     i eos
     i unk
@@ -225,9 +232,11 @@ $ `stdlib/std/unicat.nu`
 
     // Built here, then shared: an Arc's payload is fixed once made, so every
     // reader below takes it through arc_get with no lock.
+    // (gemma4's BPE has no byte remap: its bytes are `<0xNN>` pieces)
+    : b spm_bytes | == mode TOK_SPM == . spec pre PRE_GEMMA4
     : ~ TokImpl t @ TokImpl {
         mode pieces scores types lookup ranks merges
-        ? == mode TOK_BPE ( _tk_build_byte_enc ) ( vec_new [String] )
+        ? spm_bytes ( vec_new [String] ) ( _tk_build_byte_enc )
         ( vec_new [i] ) . spec pre . spec bos . spec eos . spec unk
         . spec add_bos . spec add_eos . spec add_space_prefix
         ( vec_new [i] ) ( vec_new [i] )
@@ -267,7 +276,7 @@ $ `stdlib/std/unicat.nu`
         ( vec_push [i] . t byte_id -1 )
         = k + k 1
     }
-    ? == mode TOK_SPM {
+    ? spm_bytes {
         = k 0
         ~ < k nvocab {
             : i bv ( __tk_parse_byte_piece ( _tk_piece_data t k ) )
@@ -841,6 +850,132 @@ $ `stdlib/std/unicat.nu`
     }
 }
 
+// ── gemma4 BPE encode (PRE_GEMMA4) ──────────────────────────────────
+
+// Push the pair (left, right) if a merge joins their texts: its rank as a
+// negative score, so the bigram heap pops the lowest rank first, the
+// leftmost among equal ones — llama.cpp's llm_bigram_bpe order.
+@ __tk_g4_try TokImpl t ( Slice u ) e_v String key ( Vec i ) starts ( Vec i ) lens ( Vec f ) sc ( Vec i ) lf ( Vec i ) rt ( Vec i ) sz i left i right → v {
+    ? | < left 0 < right 0 { ^ v } {}
+    : i n1 ( _tk_geti lens left 0 )
+    : i n2 ( _tk_geti lens right 0 )
+    ( string_clear key )
+    ( string_push_window key e_v ( _tk_geti starts left 0 ) n1 )
+    ( string_push_char key 32 )
+    ( string_push_window key e_v ( _tk_geti starts right 0 ) n2 )
+    ?? ( __tk_get . t ranks ( string_data key ) ) {
+        T r → { ( __tk_bg_push sc lf rt sz - 0.0 # f r left right + n1 n2 ) }
+        F → {}
+    }
+}
+
+// One merged symbol's id(s): its piece, else its bytes' `<0xNN>` pieces
+// (a byte with none is dropped, as llama.cpp drops it).
+@ __tk_g4_emit TokImpl t ( Slice u ) e_v i off i len ( Vec i ) out → v {
+    : String sym ( string_new )
+    ( string_push_window sym e_v off len )
+    ?? ( __tk_get . t lookup ( string_data sym ) ) {
+        T id → { ( vec_push [i] out id ) }
+        F → {
+            : ~ i j 0
+            ~ < j len {
+                : i bid ( _tk_geti . t byte_id ( slice_byte e_v + off j ) -1 )
+                ? >= bid 0 { ( vec_push [i] out bid ) } {}
+                = j + j 1
+            }
+        }
+    }
+}
+
+// One chunk (e_v[off, off + len): a run of newlines or a run of none):
+// its characters merged by rank through the bigram heap — only the two
+// pairs a merge creates are looked up (rescanning every pair per merge is
+// quadratic, and a gemma4 chunk is a whole line).
+@ __tk_g4_chunk TokImpl t ( Slice u ) e_v i off i len String key ( Vec i ) out → v {
+    : i end + off len
+    ? == ( slice_byte e_v off ) 10 {
+        : String w ( string_new )
+        ( string_push_window w e_v off len )
+        ?? ( __tk_get . t lookup ( string_data w ) ) {
+            T id → {
+                ( vec_push [i] out id )
+                ^
+            }
+            F → {}
+        }
+    } {}
+    : ( Vec i ) starts ( vec_new [i] )
+    : ( Vec i ) lens ( vec_new [i] )
+    : ( Vec i ) nxt ( vec_new [i] )
+    : ( Vec i ) prv ( vec_new [i] )
+    : ~ i p off
+    : ~ i nsym 0
+    ~ < p end {
+        : i w ( __tk_cp_len e_v p end )
+        ( vec_push [i] starts p )
+        ( vec_push [i] lens w )
+        ( vec_push [i] nxt + nsym 1 )
+        ( vec_push [i] prv - nsym 1 )
+        = nsym + nsym 1
+        = p + p w
+    }
+    ( vec_set [i] nxt - nsym 1 -1 )
+    : ( Vec f ) hsc ( vec_new [f] )
+    : ( Vec i ) hlf ( vec_new [i] )
+    : ( Vec i ) hrt ( vec_new [i] )
+    : ( Vec i ) hsz ( vec_new [i] )
+    : ~ i j 0
+    ~ < j - nsym 1 {
+        ( __tk_g4_try t e_v key starts lens hsc hlf hrt hsz j + j 1 )
+        = j + j 1
+    }
+    ~ > ( vec_len [f] hsc ) 0 {
+        : i l ( _tk_geti hlf 0 0 )
+        : i r ( _tk_geti hrt 0 0 )
+        : i size ( _tk_geti hsz 0 0 )
+        ( __tk_bg_pop hsc hlf hrt hsz )
+        : i ll ( _tk_geti lens l 0 )
+        : i rl ( _tk_geti lens r 0 )
+        ? & & > ll 0 > rl 0 == + ll rl size {
+            ( vec_set [i] lens l + ll rl )
+            ( vec_set [i] lens r 0 )
+            : i nn ( _tk_geti nxt r -1 )
+            ( vec_set [i] nxt l nn )
+            ? >= nn 0 { ( vec_set [i] prv nn l ) } {}
+            ( __tk_g4_try t e_v key starts lens hsc hlf hrt hsz ( _tk_geti prv l -1 ) l )
+            ( __tk_g4_try t e_v key starts lens hsc hlf hrt hsz l nn )
+        } {}
+    }
+    = j 0
+    ~ >= j 0 {
+        ( __tk_g4_emit t e_v ( _tk_geti starts j 0 ) ( _tk_geti lens j 0 ) out )
+        = j ( _tk_geti nxt j -1 )
+    }
+}
+
+@ __tk_g4_encode TokImpl t s text ( Vec i ) out → v {
+    : ( Slice u ) text_v ( slice_of_str text )
+    : i tn ( slice_len [u] text_v )
+    : String esc ( string_with_cap + tn 16 )
+    : ~ i p 0
+    ~ < p tn {
+        : i b2 ( slice_byte text_v p )
+        ? == b2 32 { ( string_push_str esc `▁` ) } { ( string_push_char esc b2 ) }
+        = p + p 1
+    }
+    : ( Slice u ) e_v ( slice_of_str ( string_data esc ) )
+    : i en ( slice_len [u] e_v )
+    : String key ( string_new )
+    = p 0
+    ~ < p en {
+        : i nl ? == ( slice_byte e_v p ) 10 1 0
+        : ~ i q + p 1
+        ~ & < q en == nl ? == ( slice_byte e_v q ) 10 1 0 { = q + q 1 }
+        ( __tk_g4_chunk t e_v p - q p key out )
+        = p q
+    }
+}
+
 // ── public encode / decode ──────────────────────────────────────────
 
 // The longest special-token piece matching `text` (its bytes `tv`, n of
@@ -875,7 +1010,7 @@ $ `stdlib/std/unicat.nu`
 
 // Encode one run of ordinary text (no special tokens inside it).
 @ __tk_encode_raw TokImpl t s text ( Vec i ) out → v {
-    ? == . t mode TOK_SPM { ( __tk_spm_encode t text out ) } { ( __tk_bpe_encode t text out ) }
+    ? == . t mode TOK_SPM { ( __tk_spm_encode t text out ) } ? == . t pre PRE_GEMMA4 { ( __tk_g4_encode t text out ) } { ( __tk_bpe_encode t text out ) }
 }
 
 @ tok_encode Tok t__h s text b add_special → ( Vec i ) {
@@ -928,6 +1063,15 @@ $ `stdlib/std/unicat.nu`
 // the Tok is; "" out of range).
 @ tok_piece_str Tok t__h i id → s { ^ ( _tk_piece_data ( arc_get [TokImpl] . t__h a ) id ) }
 
+// The id of the piece whose stored text is `text` exactly, -1 when the
+// vocabulary has none.
+@ tok_id_of Tok t__h s text → i {
+    ?? ( __tk_get . ( arc_get [TokImpl] . t__h a ) lookup text ) {
+        T id → { ^ id }
+        F → { ^ -1 }
+    }
+}
+
 @ __tk_piece TokImpl t i id → ( Vec u ) {
     : ( Vec u ) out ( vec_new [u] )
     ? | < id 0 >= id ( vec_len [String] . t pieces ) { ^ out } {}
@@ -935,7 +1079,7 @@ $ `stdlib/std/unicat.nu`
     ? == ty TT_CONTROL { ^ out } {}
     : s p ( _tk_piece_data t id )
     : ( Slice u ) p_v ( slice_of_str p )
-    ? == . t mode TOK_SPM {
+    ? | == . t mode TOK_SPM == . t pre PRE_GEMMA4 {
         ? == ty TT_BYTE {
             : i bv ( __tk_parse_byte_piece p )
             ? >= bv 0 {

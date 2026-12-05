@@ -180,7 +180,7 @@ $ `write.nu`
     ( __gg_info g )
     : ~ i k 0
     ~ < k ( gguf_n_kv g ) {
-        ?? ( vec_get [GgufKv] ( gguf_kvs g ) k ) {
+        ?? ( gguf_kv_at g k ) {
             T a → { ( __gg_print_owned ( __gg_fmt_kv a ) ) }
             F → {}
         }
@@ -831,7 +831,7 @@ $ `write.nu`
             : i ai_idx ( gguf_find_kv g `selftest.arr_i32` )
             ( __st_ck cn >= ai_idx 0 `arr_i32 present` )
             ? >= ai_idx 0 {
-                ?? ( vec_get [GgufKv] ( gguf_kvs g ) ai_idx ) {
+                ?? ( gguf_kv_at g ai_idx ) {
                     T a → {
                         ( __st_ck cn == ( vec_len [i] . a ai ) 3 `arr_i32 length` )
                         : ~ i v1 0
@@ -844,7 +844,7 @@ $ `write.nu`
             : i as_idx ( gguf_find_kv g `selftest.arr_str` )
             ( __st_ck cn >= as_idx 0 `arr_str present` )
             ? >= as_idx 0 {
-                ?? ( vec_get [GgufKv] ( gguf_kvs g ) as_idx ) {
+                ?? ( gguf_kv_at g as_idx ) {
                     T a → {
                         ( __st_ck cn == ( vec_len [String] . a astr ) 3 `arr_str length` )
                         : ~ b ok F
@@ -1187,7 +1187,7 @@ $ `write.nu`
                                 ? < idx 0 {
                                     = rc ( __gg_err ( string_from `gguf: no such metadata key` ) )
                                 } {
-                                    ?? ( vec_get [GgufKv] ( gguf_kvs g ) idx ) {
+                                    ?? ( gguf_kv_at g idx ) {
                                         T a → { ( __gg_print_owned ( __gg_fmt_kv a ) ) }
                                         F → {}
                                     }

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.6.2] — 2026-12-05
+
+### Added
+
+- The gemma4 tokenizer, `PRE_GEMMA4`, as llama.cpp's
+  `LLAMA_VOCAB_TYPE_BPE` with the gemma4 pre-type reads it. A space
+  becomes `▁` with no prefix added. The text splits into newline runs and
+  the runs between them, and a newline run that is a piece of its own
+  stays whole. The rest is BPE over the raw UTF-8 characters by merge rank
+  (lowest first, leftmost on ties). An unmerged symbol falls back to its
+  `<0xNN>` byte pieces, and a byte the vocabulary has no piece for is
+  dropped. Decoding turns `▁` back into spaces and byte pieces into their
+  bytes. On Erebus-RP-Engine-26B-A4B's 262144-piece vocabulary, 25 strings
+  (CJK, Devanagari, Cyrillic, emoji, astral-plane letters, CRLF, tabs,
+  long runs, inline special tokens) tokenise exactly as `llama-tokenize`
+  does.
+- `tok_id_of t text`: the id of the piece whose stored text is exactly
+  `text`, or -1. nurllama uses it to find a vocabulary's turn-end tokens.
+
 ## [0.6.1] — 2026-11-11
 
 ### Fixed

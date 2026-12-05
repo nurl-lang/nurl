@@ -505,9 +505,11 @@ $ `deps/hub/src/hub.nu`
     String id  // OpenAI: chatcmpl-… / cmpl-…
     i created  // OpenAI: unix seconds
     // A chat reply's reasoning goes apart from its answer (__api_think_split);
-    // `think_open`: the prompt leaves the reply inside a <think> block
+    // `think_open`: the prompt leaves the reply inside a <think> block;
+    // `style` the chat dialect, whose tags the reasoning is written in
     b split
     b think_open
+    i style
     i conv  // the web UI's conversation (API_WEB)
     i nprompt  // set by __api_generate
     i prompt_ms
@@ -714,9 +716,11 @@ $ `deps/hub/src/hub.nu`
 // block, and nothing of it can be sent yet. A reply is inside a block from
 // its first byte when the prompt left it there (`open` — GLM's templates
 // end the prompt with <think>), or when it opens one itself, first thing;
-// the block closes at the first `</think>`. Without `split` — a raw
-// completion — all of it is answer. A pure function of the text: the
-// stream and the whole reply cut it the same way.
+// the block closes at the first `</think>`. The tags are the chat
+// dialect's (`style`: chat_think_open / chat_think_close — gemma4's thought
+// channel). Without `split` — a raw completion — all of it is answer. A
+// pure function of the text: the stream and the whole reply cut it the
+// same way.
 : ThinkSplit {
     i rs
     i re
@@ -725,28 +729,30 @@ $ `deps/hub/src/hub.nu`
     b undecided
 }
 
-@ __api_think_split String full b split b open → ThinkSplit {
+@ __api_think_split String full b split b open i style → ThinkSplit {
     : i n ( string_len full )
     : ThinkSplit none @ ThinkSplit { 0 0 0 F F }
     ? split {} { ^ none }
+    : s otag ( chat_think_open style )
+    : s ctag ( chat_think_close style )
     : ~ i rs 0
     ? open {} {
         : ~ i lead 0
         ~ & < lead n != ( is_space ( string_get full lead ) ) 0 { = lead + lead 1 }
         : String tail ( string_substr full lead - n lead )
-        ? != 0 ( nurl_str_starts ( string_data tail ) `<think>` ) { = rs + lead 7 } {
-            ? != 0 ( nurl_str_starts `<think>` ( string_data tail ) ) { ^ @ ThinkSplit { 0 0 -1 F T } } {}
+        ? != 0 ( nurl_str_starts ( string_data tail ) otag ) { = rs + lead ( nurl_str_len otag ) } {
+            ? != 0 ( nurl_str_starts otag ( string_data tail ) ) { ^ @ ThinkSplit { 0 0 -1 F T } } {}
             // (the answer from its first visible byte)
             ^ @ ThinkSplit { 0 0 lead F F }
         }
     }
     : String body ( string_substr full rs - n rs )
-    : i e ( nurl_str_find ( string_data body ) `</think>` )
+    : i e ( nurl_str_find ( string_data body ) ctag )
     ? < e 0 { ^ @ ThinkSplit { rs n -1 T F } } {}
     // The answer starts at its first visible byte past the block (templates
     // write `</think>\n\n` before it); while only white space has come, it
     // has not started: cs -1 with the block closed (re < n).
-    : ~ i cs + + rs e 8
+    : ~ i cs + + rs e ( nurl_str_len ctag )
     ~ & < cs n != ( is_space ( string_get full cs ) ) 0 { = cs + cs 1 }
     ^ @ ThinkSplit { rs + rs e ? < cs n cs -1 T F }
 }
@@ -823,16 +829,16 @@ $ `deps/hub/src/hub.nu`
 
 // Append one token's text to the reply `full`; T when a stop sequence in
 // the answer (never in the reasoning) has ended it — cut off at the stop.
-@ _api_take inout String full s piece b split b open ( Vec String ) stops → b {
+@ _api_take inout String full s piece b split b open i style ( Vec String ) stops → b {
     ( string_push_str full piece )
     // stops are matched from the answer's raw start — right past `</think>`,
     // white space included — never in the reasoning
-    : ThinkSplit ts ( __api_think_split full split open )
+    : ThinkSplit ts ( __api_think_split full split open style )
     ? . ts undecided { ^ F } {}
     : ~ i ans 0
     ? . ts has {
         ? == . ts re ( string_len full ) { ^ F } {}
-        = ans + . ts re 8
+        = ans + . ts re ( nurl_str_len ( chat_think_close style ) )
     } {}
     : i cut ( __api_stop_at full ans stops )
     ? < cut 0 { ^ F } {}
@@ -853,9 +859,9 @@ $ `deps/hub/src/hub.nu`
     i cupto
 }
 
-@ _api_ready String full b split b open ( Vec String ) stops b last inout i rsent inout i csent → Ready {
+@ _api_ready String full b split b open i style ( Vec String ) stops b last inout i rsent inout i csent → Ready {
     : ~ Ready r @ Ready { 0 0 0 0 }
-    : ThinkSplit ts ( __api_think_split full split open )
+    : ThinkSplit ts ( __api_think_split full split open style )
     ? & . ts undecided ! last { ^ r } {}
     : i n ( string_len full )
     ? . ts has {
@@ -863,7 +869,7 @@ $ `deps/hub/src/hub.nu`
         : ~ i rup . ts re
         ? & & < . ts cs 0 ! last == . ts re n {
             : ( Vec String ) close ( vec_new [String] )
-            ( vec_push [String] close ( string_from `</think>` ) )
+            ( vec_push [String] close ( string_from ( chat_think_close style ) ) )
             = rup - n ( __api_hold full rsent close )
         } {}
         ? > rup rsent {
@@ -900,9 +906,9 @@ $ `deps/hub/src/hub.nu`
     ? cap { ( vec_push [String] holds ( string_from `<tool_call>` ) ) } {}
     : ~ i rs2 rsent
     : ~ i cs2 csent
-    : ~ Ready r ( _api_ready full . rq split . rq think_open holds last rs2 cs2 )
+    : ~ Ready r ( _api_ready full . rq split . rq think_open . rq style holds last rs2 cs2 )
     ? cap {
-        : ThinkSplit ts ( __api_think_split full . rq split . rq think_open )
+        : ThinkSplit ts ( __api_think_split full . rq split . rq think_open . rq style )
         ? >= . ts cs 0 {
             : i tc ( nurl_str_find_from ( string_data full ) . ts cs `<tool_call>` )
             // the content ends before a call and the white space before it
@@ -933,8 +939,8 @@ $ `deps/hub/src/hub.nu`
     String answer
 }
 
-@ _api_parts String full b split b open → Parts {
-    : ThinkSplit ts ( __api_think_split full split open )
+@ _api_parts String full b split b open i style → Parts {
+    : ThinkSplit ts ( __api_think_split full split open style )
     : i n ( string_len full )
     : i cs ? . ts undecided 0 . ts cs
     ^ @ Parts {
@@ -1101,7 +1107,7 @@ $ `deps/hub/src/hub.nu`
 // content beyond the text before the first <tool_call>, which a stream has
 // already sent.
 @ __api_after_calls GenReq rq String full → String {
-    : String ans . ( _api_parts full . rq split . rq think_open ) answer
+    : String ans . ( _api_parts full . rq split . rq think_open . rq style ) answer
     : ToolParse tp ( __api_reply_tools rq ans )
     : i first ( nurl_str_find ( string_data ans ) `<tool_call>` )
     ? < first 0 { ^ ( string_new ) } {}
@@ -1114,7 +1120,7 @@ $ `deps/hub/src/hub.nu`
 // Where a reply's answer starts in `full` (the reasoning before it is not
 // the answer's; -1: not yet).
 @ __api_answer_at GenReq rq String full → i {
-    : ThinkSplit ts ( __api_think_split full . rq split . rq think_open )
+    : ThinkSplit ts ( __api_think_split full . rq split . rq think_open . rq style )
     ^ ? . ts undecided -1 . ts cs
 }
 
@@ -1191,7 +1197,7 @@ $ `deps/hub/src/hub.nu`
         : ~ i k 0
         ~ < k ( vec_len [Choice] outs ) {
             : Choice one ( vec_at [Choice] outs k )
-            : Parts ts ( _api_parts . one full . rq split . rq think_open )
+            : Parts ts ( _api_parts . one full . rq split . rq think_open . rq style )
             : ToolParse tp ( __api_reply_tools rq . ts answer )
             : b called > ( vec_len [ToolCall] . tp calls ) 0
             : String full ( __api_utf8 ? called . tp content . ts answer )
@@ -1233,7 +1239,7 @@ $ `deps/hub/src/hub.nu`
         ^
     } {}
     : Choice one ( vec_at [Choice] outs 0 )
-    : Parts ts ( _api_parts . one full . rq split . rq think_open )
+    : Parts ts ( _api_parts . one full . rq split . rq think_open . rq style )
     : String full ( __api_utf8 . ts answer )
     : String thinking ( __api_utf8 . ts reasoning )
     ? ( __api_begin_ndjson c ) {} { ^ }
@@ -1432,7 +1438,7 @@ $ `deps/hub/src/hub.nu`
         // the tokens: one a step, or (an MTP block) up to K + 1 (src/spec.nu)
         : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng . rq temp . rq topk . rq topp ( dec_default_k ) )
         ? | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0 {
-            ( dec_set_proc dc ( lproc_new . rq presence . rq frequency ( vec_clone [i] . rq bias_id ) ( vec_clone [f] . rq bias_v ) . rq json . rq obj_only . rq think_open . rq ntop ) )
+            ( dec_set_proc dc ( lproc_new . rq presence . rq frequency ( vec_clone [i] . rq bias_id ) ( vec_clone [f] . rq bias_v ) . rq json . rq obj_only ? . rq think_open ( chat_think_close . rq style ) `` . rq ntop ) )
         } {}
         ~ & & ! ended ! broken ? diffusion < produced ( vec_len [i] gen ) < produced limit {
             : ~ i nt 0
@@ -1443,7 +1449,7 @@ $ `deps/hub/src/hub.nu`
                 ? & ! diffusion ( chat_stop_matches g_api_style ( string_data piece ) ) { = ended T } {
                     = produced + produced 1
                     // a stop sequence ends the answer (never the reasoning)
-                    : b stopped ( _api_take full ( string_data piece ) . rq split . rq think_open . rq stops )
+                    : b stopped ( _api_take full ( string_data piece ) . rq split . rq think_open . rq style . rq stops )
                     ? stopped { = ended T } {}
                     // (an API session's watchers see the first choice as it
                     // grows; not the token that completed a stop sequence —
@@ -1494,7 +1500,7 @@ $ `deps/hub/src/hub.nu`
             : s finish0 ? ended `stop` ? & diffusion < produced limit `stop` `length`
             = total + total produced
             ? . rq stream {
-                : ( Vec ToolCall ) calls . ( __api_reply_tools rq . ( _api_parts full . rq split . rq think_open ) answer ) calls
+                : ( Vec ToolCall ) calls . ( __api_reply_tools rq . ( _api_parts full . rq split . rq think_open . rq style ) answer ) calls
                 : b called > ( vec_len [ToolCall] calls ) 0
                 // what was held back for a stop or a `</think>` that never
                 // came (and a <tool_call> that did not parse: its text is
@@ -2089,7 +2095,7 @@ $ `deps/hub/src/hub.nu`
     : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
     ( string_push_str idp ( string_data ( uuid_v4 ) ) )
     : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 }
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 }
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     : ~ ChatOpts opts ( chat_opts_none )
     ? oai {
@@ -2125,13 +2131,14 @@ $ `deps/hub/src/hub.nu`
         } {}
     } { ( __ollama_parse j rq ) }
     // a chat prompt that ends inside <think> (GLM's) leaves the reply
-    // reasoning from its first token
-    = . rq think_open & chat ( string_ends_with ( string_trim_end . rq prompt ) `<think>` )
+    // reasoning from its first token (the loaded model's dialect)
+    = . rq style g_api_style
+    = . rq think_open & chat ( chat_think_opened . rq style . rq prompt )
     // a chat goes on in its browser's list of API sessions
     ? & chat > ( string_len owner ) 0 {
         ?? ( json_obj_get j `messages` ) {
             T ms → {
-                = . rq sess ( apis_begin ( string_data owner ) ( string_data skey ) ( string_data ua ) ( __api_proto_name proto ) ( string_data model ) ( __api_n_ctx ) ms ( string_data . rq prefill ) . rq think_open )
+                = . rq sess ( apis_begin ( string_data owner ) ( string_data skey ) ( string_data ua ) ( __api_proto_name proto ) ( string_data model ) ( __api_n_ctx ) ms ( string_data . rq prefill ) . rq think_open ( chat_think_open . rq style ) ( chat_think_close . rq style ) )
             }
             F → {}
         }
@@ -2441,8 +2448,8 @@ $ `deps/hub/src/hub.nu`
     : String reply ( __web_gen_reply m ids 512 0.0 42 )
     // the conversation keeps the answer; a reasoning model's reasoning is
     // cut off as the APIs cut it (__api_think_split)
-    : b open ( string_ends_with ( string_trim_end prompt ) `<think>` )
-    ^ @ !String String { T . ( _api_parts reply T open ) answer }
+    : b open ( chat_think_opened g_api_style prompt )
+    ^ @ !String String { T . ( _api_parts reply T open g_api_style ) answer }
 }
 
 // GET /web/session — mint/refresh the cookie, return the client id and
@@ -2819,9 +2826,9 @@ $ `deps/hub/src/hub.nu`
     ( mutex_unlock g_web_conv )
     ? gone { ^ ( __api_error_chunked c API_WEB 404 `this conversation was deleted` `` ) } {}
     ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
-    : b open ( string_ends_with ( string_trim_end prompt ) `<think>` )
+    : b open ( chat_think_opened g_api_style prompt )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
-    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open conv 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 }
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 }
     ^ ( __api_generate c rq )
 }
 
@@ -2831,7 +2838,7 @@ $ `deps/hub/src/hub.nu`
 @ __web_store_reply GenReq rq s full → i {
     ? == 0 ( nurl_str_len full ) { ^ -1 } {}
     : String fs ( string_from full )
-    : Parts ps ( _api_parts fs T . rq think_open )
+    : Parts ps ( _api_parts fs T . rq think_open . rq style )
     // (not into a conversation deleted while it was written)
     ( mutex_lock g_web_conv )
     : i id ? == 0 ( string_len ( hist_conversation_owner . rq conv ) ) -1 ( hist_add_message_id . rq conv `assistant` ( string_data ( __api_utf8 . ps answer ) ) ( hist_now ) )
