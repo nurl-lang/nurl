@@ -437,6 +437,36 @@ hits, and the bytes and time read. `tests/expert_stream_test.sh` holds every
 form to its all-resident run at 8, 3 and 1 slots, on CUDA and on the CPU
 backend, and the EXL3 experts to transformers.
 
+### Several GPUs: one model across devices
+
+A model that does not fit on the best GPU runs across several: its layers
+divide between the devices, each holding its own layers' weights, KV cache
+and recurrent states, and the residual moves on at each boundary — a peer
+copy of `n_embd` floats a position, ordered after the earlier device's work
+and before the next one's, so a boundary costs no host sync. The first
+device keeps the token embeddings, the output and the MTP block; the
+residual comes back to it for the output projection, the largest matvec of
+a step. Every device records its own CUDA graph for a decode step.
+
+```sh
+$ nurllama run model.gguf "…"                        # auto: split only when it does not fit
+$ nurllama --gpus 0,1 run model.gguf "…"             # these devices, split by free memory
+$ nurllama --gpus 0,1 --split 3,1 run model.gguf "…" # three quarters of the layers on 0
+$ nurllama --gpus 1 run model.gguf "…"               # device 1 alone
+```
+
+`--gpus` / `--split` take the same values as `NURLLAMA_GPUS` /
+`NURLLAMA_SPLIT` and the `gpus` / `split` keys of `nurllama start`'s config;
+`NURLLAMA_VERBOSE=1` prints which layers went where. The devices may be of
+different generations — an RTX 4090 beside a GTX 970 works, the older card
+running every kernel through its pre-tensor-core forms (correct, and slow:
+Qwen3.8-27B with 8 of its 64 layers on the 970 decodes at 19 tok/s against
+42 on the 4090 alone, so a split pays when the model would not load at
+all). A device named twice splits on itself: the same arithmetic as
+unsplit, boundaries and all, which is how `tests/split_test.sh` holds a
+split to the unsplit model bit for bit. The routed experts of a split MoE
+stay whole on their layers' devices (the expert cache streams through one).
+
 ## Configuration
 
 | | |
@@ -444,6 +474,8 @@ backend, and the EXL3 experts to transformers.
 | `NURLLAMA_HOME` | store location (default `~/.nurllama`) |
 | `--ctx N` | context length (default 4096, or the model's own if smaller) |
 | `NURL_GPU=cpu` | run on the CPU backend |
+| `--gpus LIST` | the CUDA devices to use: `auto` (default), one number, or a list to split across (`NURLLAMA_GPUS`) |
+| `--split W,W` | how the layers divide across `--gpus`, one share a device (`NURLLAMA_SPLIT`; default: by free memory) |
 | `NURLLAMA_VERBOSE=1` | report device memory at load (and the expert cache) |
 | `NURLLAMA_EXPERT_CACHE=MiB` | stream a MoE's routed experts through a device cache of this size |
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
@@ -750,6 +782,7 @@ Not by trusting itself:
 ./tests/webui_md_test.sh # the page's markdown renderer, under node
 NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the conversation store: ids, attachments, branches
 ./tests/qwen35_test.sh   # QWEN35_GGUF=… (or NURL_NET_TESTS=1); QWEN35_TOKENIZER=tokenizer.json adds the split
+./tests/split_test.sh    # one model across devices: bit-identical split on one device, two devices within tolerance (CUDA)
 ```
 
 ## Built on

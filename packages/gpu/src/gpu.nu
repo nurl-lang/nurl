@@ -148,9 +148,11 @@ $ `stdlib/core/slice.nu`
 // through it — gives back the pinned staging pair (it lives in this
 // context) and releases the retain, which is what gpu_close did by hand.
 // `name` caches the device name gpu_name hands out.
-raw : GpuCtxImpl { i dev i backend String name }
+// `ctx` is the driver context: CUDA's primary context of the device, 0 on
+// the other backends.
+raw : GpuCtxImpl { i dev i backend String name i ctx }
 
-% Drop GpuCtxImpl { unsafe @ drop GpuCtxImpl x → v { ( __gpu_ctx_release . x dev . x backend ) } }
+% Drop GpuCtxImpl { unsafe @ drop GpuCtxImpl x → v { ( __gpu_ctx_release . x dev . x backend . x ctx ) } }
 
 : GpuCtx { ( Arc GpuCtxImpl ) a }
 
@@ -158,10 +160,10 @@ raw : GpuCtxImpl { i dev i backend String name }
 
 @ GpuCtx_drop sink GpuCtx h → v {}
 
-raw @ __gpu_ctx_release i dev i backend → v {
+raw @ __gpu_ctx_release i dev i backend i ctx → v {
     ? == backend 0 {
         ( gpu_staging_free )
-        : i _r ( cuda_ctx_destroy_dev dev )
+        : i _r ( cuda_ctx_destroy_dev dev ctx )
     } {}
 }
 
@@ -176,7 +178,15 @@ raw @ __gpu_ctx_release i dev i backend → v {
 
 raw : GpuResImpl { i kind i h i backend ? GpuCtx ctx ( Vec u ) host }  // host: a GPU_RES_HOST buffer's memory
 
-% Drop GpuResImpl { unsafe @ drop GpuResImpl x → v { ( __gpu_res_release . x kind . x h . x backend ) } }
+% Drop GpuResImpl {
+    unsafe @ drop GpuResImpl x → v {
+        // (the context it was made in: a resource of device B let go
+        // while device A is bound would otherwise be handed to A)
+        : ~ i ctx 0
+        ?? . x ctx { T c → { = ctx . ( arc_ptr [GpuCtxImpl] . c a ) ctx } F → {} }
+        ( __gpu_res_release . x kind . x h . x backend ctx )
+    }
+}
 
 : GpuRes { ( Arc GpuResImpl ) a }
 
@@ -184,24 +194,32 @@ raw : GpuResImpl { i kind i h i backend ? GpuCtx ctx ( Vec u ) host }  // host: 
 
 @ GpuRes_drop sink GpuRes h → v {}
 
-raw @ __gpu_res_release i kind i h i backend → v {
+raw @ __gpu_res_release i kind i h i backend i ctx → v {
     ? == kind GPU_RES_HOST { ^ } {}  // the memory is the resource's own Vec
     ? == kind GPU_RES_MEM {
         ? == backend 3 { ( wgpu_free h ) ^ } {}
         ? != backend 0 { ^ } {}  // the CPU backend's: the resource's own Vec
+        : b _b ( cuda_ctx_bind ctx )
         : i _r ( cuda_free h )
         ^
     } {}
     ? != backend 0 { ^ } {}  // modules / events / graphs are CUDA's alone
+    : b _b2 ( cuda_ctx_bind ctx )
     ? == kind GPU_RES_MODULE { : i _u ( cuda_module_unload h ) ^ } {}
     ? == kind GPU_RES_EVENT { ( cuda_event_free h ) ^ } {}
     ? == kind GPU_RES_GRAPH { ( cuda_graph_free h ) } {}
 }
 
 // ── handle types ──────────────────────────────────────────────────
+// Every handle that lives on a device carries the context it lives in
+// (`ctx`, 0 on backends without one), and every driver call made through it
+// binds that context first: nothing relies on whichever context the thread
+// last had current. With two devices that is what keeps an allocation, a
+// launch or a copy for one from landing on the other — a download through
+// the wrong current context answers success with stale bytes.
 raw : Gpu { i ordinal i dev i ctx ? GpuCtx own }  // an initialised device + context
-raw : GpuKernel { i module i func ? GpuRes own }  // a compiled, loaded __global__ fn
-raw : GpuBuffer { i dptr i bytes ? GpuRes own }  // a device-memory allocation
+raw : GpuKernel { i module i func i ctx ? GpuRes own }  // a compiled, loaded __global__ fn
+raw : GpuBuffer { i dptr i bytes i ctx ? GpuRes own }  // device memory, in context `ctx`
 
 // The owner of raw handle `h` made through `g` (none for a 0 handle: a
 // failed allocation, compile or create owns nothing).
@@ -271,7 +289,7 @@ raw @ __gpu_res Gpu g i kind i h → ?GpuRes {
 // release has nothing to give back.
 raw @ __gpu_noctx i ordinal i dev i ctx → Gpu {
     ? == ctx 0 { ^ @ Gpu { ordinal dev ctx @ ?GpuCtx { F } } } {}
-    ^ @ Gpu { ordinal dev ctx @ ?GpuCtx { T @ GpuCtx { ( arc_new [GpuCtxImpl] @ GpuCtxImpl { dev - 0 dev ( string_new ) } ) } } }
+    ^ @ Gpu { ordinal dev ctx @ ?GpuCtx { T @ GpuCtx { ( arc_new [GpuCtxImpl] @ GpuCtxImpl { dev - 0 dev ( string_new ) 0 } ) } } }
 }
 
 unsafe @ gpu_open i ordinal → Gpu {
@@ -311,7 +329,7 @@ unsafe @ gpu_open i ordinal → Gpu {
     = __gpu_backend 0
     // the name is read once, here, and lives with the context
     : String nm ( cuda_device_name dev )
-    ^ @ Gpu { ordinal dev ctx @ ?GpuCtx { T @ GpuCtx { ( arc_new [GpuCtxImpl] @ GpuCtxImpl { dev 0 nm } ) } } }
+    ^ @ Gpu { ordinal dev ctx @ ?GpuCtx { T @ GpuCtx { ( arc_new [GpuCtxImpl] @ GpuCtxImpl { dev 0 nm ctx } ) } } }
 }
 
 @ gpu_ok Gpu g → b { ^ != . g ctx 0 }
@@ -341,6 +359,7 @@ unsafe @ gpu_name Gpu g → s {
 // callers treat unknown as "do not second-guess the allocator".
 unsafe @ gpu_mem_free Gpu g → i {
     ? == __gpu_backend 0 {
+        : b _b ( cuda_ctx_bind . g ctx )
         : ~ i avail 0
         : ~ i total 0
         ? != # i ( cuMemGetInfo_v2 avail total ) 0 { ^ 0 } {}
@@ -359,6 +378,7 @@ unsafe @ gpu_mem_free Gpu g → i {
 
 unsafe @ gpu_mem_total Gpu g → i {
     ? == __gpu_backend 0 {
+        : b _b ( cuda_ctx_bind . g ctx )
         : ~ i avail 0
         : ~ i total 0
         ? != # i ( cuMemGetInfo_v2 avail total ) 0 { ^ 0 } {}
@@ -379,7 +399,11 @@ unsafe @ gpu_mem_total Gpu g → i {
 
 // Block until all submitted work on the context completes. 0 == success.
 // The CPU backend runs kernels synchronously, so there is nothing to await.
-@ gpu_sync Gpu g → i { ? != __gpu_backend 0 { ^ 0 } { ^ ( cuda_sync ) } }
+@ gpu_sync Gpu g → i {
+    ? != __gpu_backend 0 { ^ 0 } {}
+    : b _b ( gpu_bind_thread g )
+    ^ ( cuda_sync )
+}
 
 // Make this device usable from the CALLING thread. On CUDA the context
 // is thread-local, so a program that opens the device on one thread and
@@ -403,6 +427,7 @@ raw : GpuTimer { i ev ? GpuRes own }
 
 unsafe @ gpu_timer_new Gpu g → GpuTimer {
     ? != __gpu_backend 0 { ^ ( gpu_timer_none ) } {}
+    : b _b ( cuda_ctx_bind . g ctx )
     : i ev ( cuda_event_create )
     ^ @ GpuTimer { ev ( __gpu_res g GPU_RES_EVENT ev ) }
 }
@@ -414,6 +439,7 @@ unsafe @ gpu_timer_none → GpuTimer { ^ @ GpuTimer { 0 ( __gpu_nores ) } }
 
 unsafe @ gpu_timer_mark Gpu g GpuTimer t → v {
     ? | != __gpu_backend 0 == . t ev 0 { ^ } {}
+    : b _b ( cuda_ctx_bind . g ctx )
     : i _r ( cuda_event_record . t ev )
 }
 
@@ -421,6 +447,7 @@ unsafe @ gpu_timer_mark Gpu g GpuTimer t → v {
 // completed on the device, so it is a measurement point, not free.
 unsafe @ gpu_timer_ns Gpu g GpuTimer start GpuTimer end → i {
     ? | | != __gpu_backend 0 == . start ev 0 == . end ev 0 { ^ 0 } {}
+    : b _b ( cuda_ctx_bind . g ctx )
     : i _s ( cuda_event_sync . end ev )
     : i bits ( cuda_event_elapsed_bits . start ev . end ev )
     : f ms # f ( bits_to_f32 bits )
@@ -439,6 +466,7 @@ raw : GpuGraph { i exec ? GpuRes own }
 
 @ gpu_graph_begin Gpu g → b {
     ? != __gpu_backend 0 { ^ F } {}
+    ? ( gpu_bind_thread g ) {} { ^ F }
     ^ == ( cuda_graph_begin ) 0
 }
 
@@ -446,6 +474,7 @@ raw : GpuGraph { i exec ? GpuRes own }
 // instantiation failed, or on a backend without graphs.
 unsafe @ gpu_graph_end Gpu g → GpuGraph {
     ? != __gpu_backend 0 { ^ ( gpu_graph_none ) } {}
+    : b _b ( cuda_ctx_bind . g ctx )
     : i exec ( cuda_graph_end )
     ^ @ GpuGraph { exec ( __gpu_res g GPU_RES_GRAPH exec ) }
 }
@@ -457,6 +486,7 @@ unsafe @ gpu_graph_none → GpuGraph { ^ @ GpuGraph { 0 ( __gpu_nores ) } }
 
 unsafe @ gpu_graph_launch Gpu g GpuGraph x → i {
     ? | != __gpu_backend 0 == . x exec 0 { ^ 1 } {}
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ 1 }
     ^ ( cuda_graph_launch . x exec )
 }
 
@@ -567,7 +597,7 @@ raw @ gpu_compile Gpu g s src s name → GpuKernel {
             ( nurl_eprint `[gpu/webgpu] no WGSL kernel named: ` ) ( nurl_eprint name ) ( nurl_eprint `\n` )
             ^ ( gpu_kernel_none )
         } {}
-        ^ @ GpuKernel { 0 pid ( __gpu_nores ) }
+        ^ @ GpuKernel { 0 pid 0 ( __gpu_nores ) }
     } {}
     ? == __gpu_backend 2 {
         : *u f ( nurl_static_kernel name )
@@ -575,14 +605,14 @@ raw @ gpu_compile Gpu g s src s name → GpuKernel {
             ( nurl_eprint `[gpu/static] kernel not in the linked set: ` ) ( nurl_eprint name ) ( nurl_eprint `\n` )
             ^ ( gpu_kernel_none )
         } {}
-        ^ @ GpuKernel { 0 # i f ( __gpu_nores ) }
+        ^ @ GpuKernel { 0 # i f 0 ( __gpu_nores ) }
     } {}
     ? == __gpu_backend 1 {
         : *u h ( cpu_compile src name )
         ? == # i h 0 { ^ ( gpu_kernel_none ) } {}
         : i fn ( cpu_function h )
         ? == fn 0 { ( cpu_module_free h ) ^ ( gpu_kernel_none ) } {}
-        ^ @ GpuKernel { # i h fn ( __gpu_nores ) }
+        ^ @ GpuKernel { # i h fn 0 ( __gpu_nores ) }
     } {}
     // CUDA: serve the compiled module from the on-disk cache when the
     // source hash matches, so a process start costs a file read instead
@@ -592,6 +622,8 @@ raw @ gpu_compile Gpu g s src s name → GpuKernel {
     // the cache was built to remove.
     : ~ b cached F
     : ~ i mod 0
+    // (every module below loads into g's context)
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ ( gpu_kernel_none ) }
     // NURL_GPU_DUMP=<dir>: keep every kernel's CUDA source as
     // <dir>/<name>.<source hash>.cu (to read what a generator wrote, or to
     // compile it with nvcc and see its registers; two sources of one entry
@@ -667,14 +699,14 @@ raw @ gpu_compile Gpu g s src s name → GpuKernel {
     }
     ? == mod 0 { ^ ( gpu_kernel_none ) } {}
     : i fn ( cuda_function mod name )
-    ^ @ GpuKernel { mod fn ( __gpu_res g GPU_RES_MODULE mod ) }
+    ^ @ GpuKernel { mod fn . g ctx ( __gpu_res g GPU_RES_MODULE mod ) }
 }
 
 @ gpu_kernel_ok GpuKernel k → b { ^ != . k func 0 }
 
 // A kernel that is not there (gpu_kernel_ok F): what a failed compile
 // returns, and a placeholder for "not compiled yet".
-unsafe @ gpu_kernel_none → GpuKernel { ^ @ GpuKernel { 0 0 ( __gpu_nores ) } }
+unsafe @ gpu_kernel_none → GpuKernel { ^ @ GpuKernel { 0 0 0 ( __gpu_nores ) } }
 
 // Let go of `k` now rather than at the end of its owner's scope. A CPU
 // backend module is never dlclose'd (see cpu_module_free); a CUDA one is
@@ -775,9 +807,10 @@ unsafe @ gpu_upload_vec GpuBuffer dst ( Vec u ) src → i {
 
 // Many uploads as ONE batch (gpu_upload_batch: pinned staging, copy
 // threads, DMA overlapping the fill): srcs[k] into dsts[k], each a checked
-// view of exactly its buffer's bytes. -1, with nothing sent, when the
-// lengths differ or a pair does not match.
-unsafe @ gpu_upload_views ( Vec GpuBuffer ) dsts ( Vec ( Slice u ) ) srcs → i {
+// view of exactly its buffer's bytes, every buffer one of `g`'s. -1, with
+// nothing sent, when the lengths differ, a pair does not match or a buffer
+// lives on another device.
+unsafe @ gpu_upload_views Gpu g ( Vec GpuBuffer ) dsts ( Vec ( Slice u ) ) srcs → i {
     : i n ( vec_len [GpuBuffer] dsts )
     ? == n ( vec_len [( Slice u )] srcs ) {} { ^ -1 }
     : ~ ( Vec GpuCopy ) q ( vec_new [GpuCopy] )
@@ -788,7 +821,7 @@ unsafe @ gpu_upload_views ( Vec GpuBuffer ) dsts ( Vec ( Slice u ) ) srcs → i 
             T d → {
                 ?? ( vec_get [( Slice u )] srcs k ) {
                     T sv → {
-                        ? & != . d dptr 0 == ( slice_len [u] sv ) . d bytes {
+                        ? & & != . d dptr 0 == ( slice_len [u] sv ) . d bytes == . d ctx . g ctx {
                             ( vec_push [GpuCopy] q @ GpuCopy { . d dptr # i ( slice_data [u] sv ) . d bytes } )
                             = fit T
                         } {}
@@ -801,7 +834,7 @@ unsafe @ gpu_upload_views ( Vec GpuBuffer ) dsts ( Vec ( Slice u ) ) srcs → i 
         ? fit {} { ^ -1 }
         = k + k 1
     }
-    ^ ( gpu_upload_batch q )
+    ^ ( gpu_upload_batch g q )
 }
 
 // The same from a checked view of host bytes (a tensor in a mapped file):
@@ -822,26 +855,32 @@ unsafe @ gpu_download_vec GpuBuffer src → ( Vec u ) {
 // Device memory, freed with the buffer's last owner. dptr 0 = the
 // allocation failed (an empty buffer owns nothing).
 unsafe @ gpu_alloc Gpu g i bytes → GpuBuffer {
-    ? < bytes 0 { ^ @ GpuBuffer { 0 0 ( __gpu_nores ) } } {}
+    ? < bytes 0 { ^ @ GpuBuffer { 0 0 0 ( __gpu_nores ) } } {}
     // The CPU backend's device memory is host memory: a Vec the resource
     // owns, released with it.
     ? & != __gpu_backend 3 != __gpu_backend 0 {
         : ( Vec u ) buf ( vec_with_cap [u] bytes )
         : b _n ( vec_set_len [u] buf bytes )
         : i hp # i ( vec_data [u] buf )
-        ^ @ GpuBuffer { hp bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_MEM hp __gpu_backend . g own buf } ) } } }
+        ^ @ GpuBuffer { hp bytes . g ctx @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_MEM hp __gpu_backend . g own buf } ) } } }
     } {}
-    : i dptr ? == __gpu_backend 3 ( wgpu_alloc bytes ) ( cuda_malloc bytes )
-    ^ @ GpuBuffer { dptr bytes ( __gpu_res g GPU_RES_MEM dptr ) }
+    ? == __gpu_backend 3 {
+        : i wp ( wgpu_alloc bytes )
+        ^ @ GpuBuffer { wp bytes . g ctx ( __gpu_res g GPU_RES_MEM wp ) }
+    } {}
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ ( gpu_buffer_none ) }
+    : i dptr ( cuda_malloc bytes )
+    ^ @ GpuBuffer { dptr bytes . g ctx ( __gpu_res g GPU_RES_MEM dptr ) }
 }
 
-// A view of `bytes` of device memory at `dptr` that owns nothing — a
-// sub-range of a live buffer, or memory something else allocated. The
-// caller keeps the memory alive for as long as the view is used.
-raw @ gpu_buffer_view i dptr i bytes → GpuBuffer { ^ @ GpuBuffer { dptr bytes ( __gpu_nores ) } }
+// A view of `bytes` of device memory at `dptr`, on `g`'s device, that owns
+// nothing — a sub-range of a live buffer, or memory something else
+// allocated. The caller vouches that the memory is `g`'s and stays alive
+// for as long as the view is used.
+raw @ gpu_buffer_view Gpu g i dptr i bytes → GpuBuffer { ^ @ GpuBuffer { dptr bytes . g ctx ( __gpu_nores ) } }
 
 // A buffer that is not there (dptr 0): what a failed lookup returns.
-unsafe @ gpu_buffer_none → GpuBuffer { ^ @ GpuBuffer { 0 0 ( __gpu_nores ) } }
+unsafe @ gpu_buffer_none → GpuBuffer { ^ @ GpuBuffer { 0 0 0 ( __gpu_nores ) } }
 
 // `bytes` bytes of `b` from byte `off`: a view that holds b's memory (its
 // owner is shared), so it stays valid however long it lives. An empty
@@ -849,7 +888,7 @@ unsafe @ gpu_buffer_none → GpuBuffer { ^ @ GpuBuffer { 0 0 ( __gpu_nores ) } }
 unsafe @ gpu_buffer_sub GpuBuffer b i off i bytes → GpuBuffer {
     ? | | | == . b dptr 0 < off 0 < bytes 0 > bytes - . b bytes off { ^ ( gpu_buffer_none ) } {}
     : ?GpuRes own ?? . b own { T r → @ ?GpuRes { T ( GpuRes_share r ) } F → @ ?GpuRes { F } }
-    ^ @ GpuBuffer { + . b dptr off bytes own }
+    ^ @ GpuBuffer { + . b dptr off bytes . b ctx own }
 }
 
 // Let go of `b` now rather than at the end of its owner's scope.
@@ -1004,8 +1043,9 @@ raw @ __gpu_upload_staged_in i dptr * u host i bytes → i {
 // than the driver.
 //
 // `host` is an address (`# i` of the pointer) so an entry is a plain value.
-// Every dptr must be a live allocation of at least `bytes`. 0 == success;
-// on the CPU/WebGPU backends the list is uploaded one entry at a time.
+// Every dptr must be a live allocation of `g`'s of at least `bytes`.
+// 0 == success; on the CPU/WebGPU backends the list is uploaded one entry
+// at a time.
 raw : GpuCopy { i dptr i host i bytes }
 
 // Copy the parts of every segment that fall inside [lo, hi) of the chunk.
@@ -1096,12 +1136,12 @@ unsafe @ __gpu_batch_flush ( Vec i ) sb ( Vec i ) sh ( Vec i ) sn ( Vec i ) sd i
 
 // The one-at-a-time shape every other backend takes, and CUDA's fallback
 // when the pinned staging pair or the events cannot be had.
-raw @ __gpu_upload_each ( Vec GpuCopy ) items → i {
+raw @ __gpu_upload_each Gpu g ( Vec GpuCopy ) items → i {
     : ~ i rc 0
     : ~ i k 0
     ~ & == rc 0 < k ( vec_len [GpuCopy] items ) {
         ?? ( vec_get [GpuCopy] items k ) {
-            T c → { = rc ( gpu_upload ( gpu_buffer_view . c dptr . c bytes ) # *u . c host ) }
+            T c → { = rc ( gpu_upload ( gpu_buffer_view g . c dptr . c bytes ) # *u . c host ) }
             F → {}
         }
         = k + k 1
@@ -1109,27 +1149,28 @@ raw @ __gpu_upload_each ( Vec GpuCopy ) items → i {
     ^ rc
 }
 
-raw @ gpu_upload_batch ( Vec GpuCopy ) items → i {
-    ? != __gpu_backend 0 { ^ ( __gpu_upload_each items ) } {}
+raw @ gpu_upload_batch Gpu g ( Vec GpuCopy ) items → i {
+    ? != __gpu_backend 0 { ^ ( __gpu_upload_each g items ) } {}
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ -1 }
     : i t ( locked_take [i] g_gpu_stage_lk )
-    : i r ( __gpu_upload_batch_in items )
+    : i r ( __gpu_upload_batch_in g items )
     ( locked_restore [i] g_gpu_stage_lk t )
     ^ r
 }
 
-raw @ __gpu_upload_batch_in ( Vec GpuCopy ) items → i {
+raw @ __gpu_upload_batch_in Gpu g ( Vec GpuCopy ) items → i {
     ? == __gpu_stage_a 0 { = __gpu_stage_a # i ( cuda_host_alloc ( __GPU_STAGE_CHUNK ) ) } {}
     ? == __gpu_stage_b 0 { = __gpu_stage_b # i ( cuda_host_alloc ( __GPU_STAGE_CHUNK ) ) } {}
     ? | == __gpu_stage_a 0 == __gpu_stage_b 0 {
         ( __gpu_staging_free_in )
-        ^ ( __gpu_upload_each items )
+        ^ ( __gpu_upload_each g items )
     } {}
     : i eva ( cuda_event_create )
     : i evb ( cuda_event_create )
     ? | == eva 0 == evb 0 {
         ( cuda_event_free eva )
         ( cuda_event_free evb )
-        ^ ( __gpu_upload_each items )
+        ^ ( __gpu_upload_each g items )
     } {}
     : i chunk ( __GPU_STAGE_CHUNK )
     : ( Vec i ) sb ( vec_new [i] )
@@ -1234,24 +1275,31 @@ unsafe @ gpu_host_unregister * u p → v {
 unsafe @ gpu_upload GpuBuffer dst * u host → i {
     ? == __gpu_backend 3 { ^ ( wgpu_upload . dst dptr host . dst bytes ) } {}
     ? != __gpu_backend 0 { ^ ( cpu_htod . dst dptr host . dst bytes ) } {}
+    ? ( cuda_ctx_bind . dst ctx ) {} { ^ -1 }
     ? ( __gpu_in_reg # i host . dst bytes ) { ^ ( cuda_htod . dst dptr host . dst bytes ) } {}
     ? >= . dst bytes ( __GPU_STAGE_CHUNK ) { ^ ( __gpu_upload_staged . dst dptr host . dst bytes ) } {}
     ^ ( cuda_htod . dst dptr host . dst bytes )
 }
 
-// Device → device copy of dst's worth of bytes from a raw device pointer.
-// 0 == success. Both allocations live in the process's shared (primary)
-// context, so any package's buffer is a valid source.
-raw @ gpu_dtod GpuBuffer dst i src_dptr → i {
-    ? == __gpu_backend 3 { ^ ( wgpu_dtod . dst dptr src_dptr . dst bytes ) } {}
-    ? != __gpu_backend 0 { ^ ( cpu_htod . dst dptr # *u src_dptr . dst bytes ) } {}
-    ^ ( cuda_dtod . dst dptr src_dptr . dst bytes )
+// Device → device copy of dst's worth of bytes from `src` (-1, nothing
+// copied, when src holds fewer). 0 == success. The two may live on two
+// devices: the copy then goes peer to peer (through the host where the
+// devices cannot reach each other), ordered after all work already
+// submitted on either device and before any submitted after it — so a
+// model split across devices needs no host sync at a boundary.
+raw @ gpu_dtod GpuBuffer dst GpuBuffer src → i {
+    ? < . src bytes . dst bytes { ^ -1 } {}
+    ? == __gpu_backend 3 { ^ ( wgpu_dtod . dst dptr . src dptr . dst bytes ) } {}
+    ? != __gpu_backend 0 { ^ ( cpu_htod . dst dptr # *u . src dptr . dst bytes ) } {}
+    ? ( cuda_ctx_bind . dst ctx ) {} { ^ -1 }
+    ^ ( cuda_dtod . dst dptr . dst ctx . src dptr . src ctx . dst bytes )
 }
 
 // Copy the buffer's worth of bytes device → host. 0 == success.
 unsafe @ gpu_download * u host GpuBuffer src → i {
     ? == __gpu_backend 3 { ^ ( wgpu_download host . src dptr . src bytes ) } {}
     ? != __gpu_backend 0 { ^ ( cpu_dtoh host . src dptr . src bytes ) } {}
+    ? ( cuda_ctx_bind . src ctx ) {} { ^ -1 }
     ^ ( cuda_dtoh host . src dptr . src bytes )
 }
 
@@ -1302,7 +1350,11 @@ raw @ gpu_launch GpuKernel k i grid i block ( Vec i ) args → i {
     // reads them synchronously inside cpu_launch, so it too is done on return.
     : ~ i r 0
     ? == __gpu_backend 3 { = r ( wgpu_launch . k func * grid block # *u vbase n ) } {
-        ? != __gpu_backend 0 { = r ( cpu_launch . k func # i params grid block ) } { = r ( cuda_launch . k func grid block params ) } }
+        ? != __gpu_backend 0 { = r ( cpu_launch . k func # i params grid block ) } {
+            // (into the kernel's own context: its module was loaded there)
+            = r ? ( cuda_ctx_bind . k ctx ) ( cuda_launch . k func grid block params ) 201
+        }
+    }
     ^ r
 }
 

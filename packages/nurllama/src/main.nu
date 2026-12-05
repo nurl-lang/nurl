@@ -618,6 +618,8 @@ $ `stdlib/core/slice.nu`
     ( args_opt p `topp` 0 `F` `run: top-p nucleus (default 0.95; 1 = off)` )
     ( args_opt p `seed` 0 `N` `run: RNG seed (default 42)` )
     ( args_opt p `ctx` 0 `N` `run/serve/bench: context positions (default 4096; max = as large as the device holds, up to the model's own)` )
+    ( args_opt p `gpus` 0 `LIST` `run/serve/bench/chat: the CUDA devices to use — auto (default: the best one, and the others too when the model does not fit on it alone), one number, or a list (0,1) to split the model's layers across` )
+    ( args_opt p `split` 0 `W,W` `run/serve/bench/chat: how the layers divide across --gpus, one share a device (3,1); default: as many as each device's free memory holds, in order` )
     ( args_opt p `name` 0 `NAME` `pull: store under this name` )
     ( args_opt p `type` 0 `T` `convert: output tensor type — q8_0 (default), f16, bf16, f32` )
     ( args_opt p `block` 0 `N` `diffusion run: block length (default 32)` )
@@ -641,6 +643,8 @@ $ `stdlib/core/slice.nu`
         ( nurl_print `nurllama ` ) ( nurl_print ( pkg_version ) ) ( nurl_print `\n` )
         ^ 0
     } {}
+    ? ( args_present p `gpus` ) { ( llm_set_gpus ( string_data ( args_value_or p `gpus` `` ) ) ) } {}
+    ? ( args_present p `split` ) { ( llm_set_split ( string_data ( args_value_or p `split` `` ) ) ) } {}
     ? < ( args_positional_count p ) 1 {
         ( nurl_eprintln `usage: nurllama <tokenize|detok|vocab|selftest> … (nurllama --help)` )
         ^ 2

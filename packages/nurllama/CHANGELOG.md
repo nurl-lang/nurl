@@ -2,6 +2,46 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.33.0] — 2026-12-05
+
+### Added
+
+- **One model across several GPUs.** Its layers divide between the
+  devices; each holds its layers' weights (its own arena), KV cache and
+  recurrent states, plus its own activation scratch, per-replay scalars and
+  MoE tables. At each boundary the residual moves on as a peer copy,
+  ordered after the earlier device's work and before the next one's: no
+  host sync. The first device keeps the token embeddings, the output and
+  the MTP block, and the residual comes back to it for the output
+  projection. A decode step replays as one CUDA graph a device.
+  - `--gpus auto|N|N,M,…` (`NURLLAMA_GPUS`, config `gpus`): auto (the
+    default) splits only a model that does not fit on the best device
+    alone; a list splits across those devices in that order; one number is
+    that device alone.
+  - `--split W,W,…` (`NURLLAMA_SPLIT`, config `split`): the layers' shares;
+    by default each device takes as many layers as its free memory holds,
+    in order.
+  - `--ctx max` sizes the context by the tightest device.
+  - Devices of different generations mix: an RTX 4090 beside a GTX 970
+    runs, the 970's layers through the pre-tensor-core kernel forms
+    (Qwen3.8-27B with 8 of 64 layers there: 19 tok/s decode, 45 tok/s
+    prefill, against 42 / ~3070 on the 4090 alone — worth it when a model
+    would not load otherwise).
+  - A split MoE keeps its routed experts whole on their layers' devices;
+    the expert cache (EXL3 experts, `NURLLAMA_EXPERT_CACHE`) is one
+    device's, and a split asks for it is refused with that reason.
+- `tests/split_test.sh`: a split on one device (`--gpus 0,0,0`) is the
+  unsplit model bit for bit — logits, and greedy text through prefill,
+  decode and MTP speculation; across two devices the logits agree to the
+  cross-generation tolerance and the greedy tokens match; bad settings
+  are refused (llama, gemma3, qwen35).
+
+### Changed
+
+- Requires gpu 0.18.0 and gpukit 0.12.0: every kernel's buffers are
+  checked to be its kit's device's, so a wrong device is an error at
+  record time, not a fault.
+
 ## [0.32.0] — 2026-12-05
 
 ### Added

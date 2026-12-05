@@ -9,7 +9,11 @@
 //     "port":       11434,
 //     "auth":       "open" | "token",
 //     "token":      "<bearer token, when auth=token>",
-//     "models_dir": "<directory the wizard scans for *.gguf>" }
+//     "models_dir": "<directory the wizard scans for *.gguf>",
+//     "ctx":        0 | -1 | N,
+//     "kv":         "f16" | "q8" | "q4",
+//     "gpus":       "" (auto) | "0" | "0,1",
+//     "split":      "" (by free memory) | "3,1" }
 //
 //   ( cfg_path root )        → String   the config file path (owned)
 //   ( cfg_exists root )      → b
@@ -30,6 +34,8 @@ $ `stdlib/ext/json.nu`
     String models_dir
     i ctx  // context positions: 0 = the default (4096), -1 = as large as the device holds
     String kv  // the KV cache: f16 (default), q8 (about twice the context), q4 (four times)
+    String gpus  // the devices a model may use (llm_set_gpus): "" = auto
+    String split  // how its layers divide across them (llm_set_split): "" = by free memory
 }
 
 @ cfg_path String root → String {
@@ -73,6 +79,8 @@ $ `stdlib/ext/json.nu`
                             ( __cfg_str j `models_dir` `` )
                             ( __cfg_int j `ctx` 0 )
                             ( __cfg_str j `kv` `f16` )
+                            ( __cfg_str j `gpus` `` )
+                            ( __cfg_str j `split` `` )
                         } }
                 }
                 F _e → {}
@@ -96,6 +104,8 @@ $ `stdlib/ext/json.nu`
     : b _6 ( json_obj_set j `models_dir` ( json_str_lit ( string_data . c models_dir ) ) )
     : b _7 ( json_obj_set j `ctx` ( json_int . c ctx ) )
     : b _8 ( json_obj_set j `kv` ( json_str_lit ( string_data . c kv ) ) )
+    : b _9 ( json_obj_set j `gpus` ( json_str_lit ( string_data . c gpus ) ) )
+    : b _10 ( json_obj_set j `split` ( json_str_lit ( string_data . c split ) ) )
     : String txt ( json_pretty j )
     ( string_push_char txt 10 )
     : String p ( cfg_path root )
