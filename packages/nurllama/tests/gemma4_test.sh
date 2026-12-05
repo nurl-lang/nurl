@@ -22,7 +22,9 @@
 #       (64 positions)
 #    3. the same checkpoint at q8_0, against transformers running the
 #       weights as q8_0 stores them (a random MoE re-routes on any change,
-#       so the f32 model is no reference for it)
+#       so the f32 model is no reference for it); and where the backend
+#       has the int8 prefill GEMM (CUDA), that GEMM against transformers
+#       rounding x to int8 as it does
 #    4. the gemma4 tokenizer gives HF's ids, after the BOS llama.cpp's
 #       gemma4 tokenizer always adds (HF's tokenizer.json adds none)
 #    5. the chat template: conversations render byte-identical to HF's
@@ -137,20 +139,39 @@ parity "long prompt" "$LONG" 8
 
 echo "[4/7] q8_0"
 Q="$WORK/tiny-q8_0.gguf"
-for P in "$SHORT" "$LONG"; do
-    "$NL" logits "$Q" "$P" > "$WORK/q8.logits"
-    "$PY" tests/gemma4_ref.py logits "$HF" "$("$NL" tokenize "$Q" "$P")" q8_0 > "$WORK/ref.logits" 2>/dev/null
-    "$PY" - "$WORK" <<'PYEOF' && ok "q8_0 ($(ntok "$P") tokens): logits match transformers on the q8_0 weights" || bad "q8_0 parity ($(ntok "$P") tokens)"
+# logits_close <ours> <ref> <tolerance, of the span>
+logits_close() {
+    "$PY" - "$1" "$2" "$3" <<'PYEOF'
 import sys, numpy as np
-w = sys.argv[1]
-a = np.loadtxt(w+'/q8.logits'); b = np.loadtxt(w+'/ref.logits')
+a = np.loadtxt(sys.argv[1]); b = np.loadtxt(sys.argv[2]); tol = float(sys.argv[3])
 span = b.max() - b.min()
 d = np.abs(a-b).max()
 print("    max delta %.3g (span %.3g)" % (d, span))
 assert a.argmax() == b.argmax(), "argmax differs"
 assert list(np.argsort(-a)[:5]) == list(np.argsort(-b)[:5]), "top-5 differ"
-assert d < span*1e-4, "max delta %g vs span %g" % (d, span)
+assert d < span*tol, "max delta %g vs span %g" % (d, span)
 PYEOF
+}
+# The weights, on the float path (NURLLAMA_G8=0): every product reads the
+# q8_0 blocks exactly as stored, so the result is as close as f32's.
+for P in "$SHORT" "$LONG"; do
+    NURLLAMA_G8=0 "$NL" logits "$Q" "$P" > "$WORK/q8.logits"
+    "$PY" tests/gemma4_ref.py logits "$HF" "$("$NL" tokenize "$Q" "$P")" q8_0 > "$WORK/ref.logits" 2>/dev/null
+    logits_close "$WORK/q8.logits" "$WORK/ref.logits" 1e-4 && ok "q8_0 ($(ntok "$P") tokens): logits match transformers on the q8_0 weights" || bad "q8_0 parity ($(ntok "$P") tokens)"
+done
+# The int8 GEMM (CUDA's prefill): x rounded to int8 is part of its result,
+# so its reference rounds x where it does (gemma4_ref.py q8_0x8). Against
+# the unrounded weights' reference it is off by a tenth of the span here,
+# against this one by a few thousandths (rounding ties x's float error
+# tips, magnified). A backend without it computes what the float path did.
+for P in "$MID" "$LONG"; do
+    "$NL" logits "$Q" "$P" > "$WORK/q8.logits"
+    NURLLAMA_G8=0 "$NL" logits "$Q" "$P" > "$WORK/q8f.logits"
+    if cmp -s "$WORK/q8.logits" "$WORK/q8f.logits"; then
+        echo "  SKIP the int8 GEMM ($(ntok "$P") tokens): not on this backend"; continue
+    fi
+    "$PY" tests/gemma4_ref.py logits "$HF" "$("$NL" tokenize "$Q" "$P")" q8_0x8 > "$WORK/ref.logits" 2>"$WORK/ref.err" || { bad "int8 GEMM reference: $(tail -1 "$WORK/ref.err")"; continue; }
+    logits_close "$WORK/q8.logits" "$WORK/ref.logits" 5e-3 && ok "int8 GEMM ($(ntok "$P") tokens): logits match transformers rounding x as it does" || bad "int8 GEMM parity ($(ntok "$P") tokens)"
 done
 
 echo "[5/7] the gemma4 tokenizer vs HF"

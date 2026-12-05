@@ -24,10 +24,13 @@
 #                                                 write the HF checkpoint
 #                                                 (dense: no MoE block, a
 #                                                 v_proj on every layer)
-#   gemma4_ref.py logits <hfdir> "<id id …>" [q8_0]
+#   gemma4_ref.py logits <hfdir> "<id id …>" [q8_0 | q8_0x8]
 #                                                 final-position logits (with
 #                                                 q8_0: of the weights as the
-#                                                 converter's q8_0 stores them)
+#                                                 converter's q8_0 stores them;
+#                                                 q8_0x8: and x rounded to int8
+#                                                 where nurllama's int8 GEMM
+#                                                 rounds it, see int8_x)
 #   gemma4_ref.py greedy <hfdir> "<id id …>" <n>  n greedy ids (full
 #                                                 recompute per step, no cache)
 import os
@@ -106,17 +109,57 @@ def q8_0(w):
     return (q * d16).reshape(sh)
 
 
+def q8_x(x):
+    # The int8 GEMM's x (gemm8.nu, lk_quant_g8), step for step in float32:
+    # blocks of 32 along the row, d = max|x| / 127, q = roundf(x · (1/d))
+    # (half away from zero), the product read as q · d.
+    sh = x.shape
+    b = x.reshape(-1, 32)
+    d = b.abs().amax(dim=1, keepdim=True) / 127
+    inv = torch.where(d > 0, 1 / d, torch.zeros_like(d))
+    v = b * inv
+    q = torch.sign(v) * torch.floor(v.abs() + 0.5)
+    return (q * d).reshape(sh)
+
+
+def int8_x(quantised):
+    # On CUDA, nurllama runs a prefill chunk's products on the int8 tensor
+    # cores, and rounds x to int8 there (as llama.cpp's MMQ rounds it to
+    # q8_1). That rounding is part of the result, and this tiny random model
+    # magnifies it a hundredfold, so the int8 path is checked against a
+    # reference that rounds x the same way. The products it takes
+    # (lk_g8_ok): a q8_0 weight with rows of a multiple of 128 and at least
+    # 16 of them, over a chunk of 9 or more positions. The tests' prompts
+    # are all one such chunk or 64 + 40, so every position here rounds.
+    # Returns the number of products rounded.
+    linear = torch.nn.functional.linear
+    n = [0]
+
+    def lin(x, w, b=None):
+        if id(w) in quantised and w.shape[-1] % 128 == 0 and w.shape[0] >= 16 and x.numel() // x.shape[-1] >= 9:
+            n[0] += 1
+            x = q8_x(x)
+        return linear(x, w, b)
+    torch.nn.functional.linear = lin
+    return n
+
+
 def load(hfdir, quant=None):
     from transformers import Gemma4ForCausalLM
     m = Gemma4ForCausalLM.from_pretrained(hfdir, torch_dtype=torch.float32, attn_implementation="eager")
     m.eval()
-    if quant == "q8_0":
+    m.int8_products = None
+    if quant in ("q8_0", "q8_0x8"):
         # the weights the converter quantises: every projection and expert
         # stack and the embedding; norms, scales and the router stay f32
+        quantised = set()
         with torch.no_grad():
             for name, p in m.named_parameters():
                 if p.dim() >= 2 and "router" not in name and p.shape[-1] % 32 == 0:
                     p.copy_(q8_0(p))
+                    quantised.add(id(p))
+        if quant == "q8_0x8":
+            m.int8_products = int8_x(quantised)
     return m
 
 
@@ -134,7 +177,11 @@ def main():
     ids = [int(t) for t in sys.argv[3].split()]
     if cmd == "logits":
         m = load(sys.argv[2], sys.argv[4] if len(sys.argv) > 4 else None)
-        for v in final_logits(m, ids).tolist():
+        logits = final_logits(m, ids)
+        # (a q8_0x8 reference that rounded nothing would check nothing)
+        if m.int8_products is not None and m.int8_products[0] == 0:
+            sys.exit("q8_0x8: no product took the int8 rounding")
+        for v in logits.tolist():
             print("%.6f" % v)
     elif cmd == "greedy":
         m = load(sys.argv[2])

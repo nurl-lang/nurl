@@ -57,7 +57,11 @@ All notable changes to the `nurllama` package.
   window, one past it, and one past a 64-position prefill chunk, on the
   CPU backend and on CUDA. At q8_0 the checkpoint is checked against
   transformers running the weights exactly as the converter's q8_0 stores
-  them. The test also covers the tokenizer against HF's and 13
+  them, on the float path. On CUDA the int8 prefill GEMM is checked
+  against transformers rounding x to int8 where the GEMM rounds it. That
+  rounding is part of the GEMM's result, and the tiny random model
+  magnifies it to a tenth of the logits' span, so the unrounded reference
+  cannot check it. The test also covers the tokenizer against HF's and 13
   conversations against `apply_chat_template`.
 
 ### Fixed
@@ -76,9 +80,9 @@ All notable changes to the `nurllama` package.
   copied the whole table, vocabulary and merges included. It now reads
   the one entry with gguf's `gguf_kv_at`, and gemma4's per-layer values
   come from `gguf_kv_int_at`. Loading Qwen3-0.6B's tokenizer drops from
-  221 ms to 81 ms. Peak memory for a 128-token run on the CPU backend is
-  2.2 MB lower than 0.31.1 (1,492,972 KB vs 1,495,092 KB), with the same
-  decode speed.
+  about 145 ms to about 62 ms. Against 0.31.5, peak memory for a 128-token
+  run is 3.1 MB lower on the CPU backend (1,535.4 MB vs 1,538.5 MB) and
+  4.4 MB lower on CUDA (968.2 MB vs 972.6 MB), with the same decode speed.
 
 ### Changed
 
