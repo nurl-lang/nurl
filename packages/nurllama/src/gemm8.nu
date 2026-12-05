@@ -105,7 +105,7 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); ST(XS, e >> 5, d * (float)sq); 
 // lk_g8_fixup sums each tile's S parts in order into y: the result does
 // not depend on timing. (A persistent grid looping over tiles was 10–20 %
 // slower a tile: the loop cost the main loop its registers.)
-@ lk_gemm8 GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd GkBuf xs b fresh GkBuf sk i nsm inout ( Vec GkLaunch ) plan → b {
+@ lk_gemm8 GpuKit kit LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf xq GkBuf xd GkBuf xs b fresh GkBuf sk i nsm b acc inout ( Vec GkLaunch ) plan → b {
     ? fresh { ? ( lk_quant_g8 kit x xoff * batch cols xq xd xs plan ) {} { ^ F } } {}
     : i gt . w gt
     : i bn ? > batch 64 128 64
@@ -122,18 +122,19 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); ST(XS, e >> 5, d * (float)sq); 
     : i ndp - ntile tr
     : String nm ( string_from ? == gt 12 `nl_g8_q4_k_` ? == gt 13 `nl_g8_q5_k_` ? == gt 14 `nl_g8_q6_k_` ? == gt 23 `nl_g8_iq4_xs_` `nl_g8_q8_0_` )
     ( string_push_int nm bn )
+    ? acc { ( string_push_str nm `a` ) } {}
     ? > ndp 0 {
         : ~ GkCall c ( gk_call_new )
         ( __lk_g8_bind c w xq xd xs y woff yoff rows cols batch )
-        ? ( _lk_rec kit c ( string_data nm ) ( string_data ( __lk_g8_body gt bn F ) ) ndp 256 plan ) {} { ^ F }
+        ? ( _lk_rec kit c ( string_data nm ) ( string_data ( __lk_g8_body gt bn F acc ) ) ndp 256 plan ) {} { ^ F }
     } {}
     ? == tr 0 { ^ T } {}
     : ~ GkCall c2 ( gk_call_new )
     ( __lk_g8_bind c2 w xq xd xs y woff yoff rows cols batch )
     ( gk_call_dev c2 `P` sk ) ( gk_call_i64 c2 `T0` ndp ) ( gk_call_i64 c2 `S` sp )
     ( string_push_str nm `_t` )
-    ? ( _lk_rec kit c2 ( string_data nm ) ( string_data ( __lk_g8_body gt bn T ) ) * tr sp 256 plan ) {} { ^ F }
-    ^ ( lk_g8_fixup kit sk y yoff rows batch bn ndp tr sp plan )
+    ? ( _lk_rec kit c2 ( string_data nm ) ( string_data ( __lk_g8_body gt bn T F ) ) * tr sp 256 plan ) {} { ^ F }
+    ^ ( lk_g8_fixup kit sk y yoff rows batch bn ndp tr sp acc plan )
 }
 
 @ __lk_g8_bind inout GkCall c LkW w GkBuf xq GkBuf xd GkBuf xs GkBuf y i woff i yoff i rows i cols i batch → v {
@@ -143,14 +144,8 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); ST(XS, e >> 5, d * (float)sq); 
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `batch` batch )
 }
 
-// The tail tiles' parts summed into y: tile T0 + jt is parts jt·S ..
-// jt·S + S − 1 of sk (position-major, as y), added in that order.
-@ lk_g8_fixup GpuKit kit GkBuf sk GkBuf y i yoff i rows i batch i bn i t0 i tr i sp inout ( Vec GkLaunch ) plan → b {
-    : ~ GkCall c ( gk_call_new )
-    ( gk_call_dev_in c `P` sk ) ( gk_call_dev c `y` y )
-    ( gk_call_i64 c `yoff` yoff ) ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `batch` batch )
-    ( gk_call_i64 c `T0` t0 ) ( gk_call_i64 c `S` sp ) ( gk_call_i64 c `BN` bn ) ( gk_call_i64 c `NT` tr )
-    ^ ( _lk_rec kit c `nl_g8_fixup` `long long nbm = (rows + 127) / 128;
+// The fixup's body (y ← the parts' sum; lk_g8_fixup's `acc`: y + it).
+: s G8_FIX `long long nbm = (rows + 127) / 128;
 long long te = 128 * BN;
 long long jt = gid / te;
 long long l = gid % te;
@@ -161,7 +156,18 @@ if (jt < NT && rr < rows && pp < batch) {
     float s = 0.0f;
     for (long long q = 0; q < S; q++) { s += LD(P, (jt * S + q) * te + l); }
     ST(y, yoff + pp * rows + rr, s);
-}` / + * * tr 128 bn 255 256 256 plan )
+}`
+
+// The tail tiles' parts summed into y: tile T0 + jt is parts jt·S ..
+// jt·S + S − 1 of sk (position-major, as y), added in that order.
+@ lk_g8_fixup GpuKit kit GkBuf sk GkBuf y i yoff i rows i batch i bn i t0 i tr i sp b acc inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `P` sk ) ( gk_call_dev c `y` y )
+    ( gk_call_i64 c `yoff` yoff ) ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_i64 c `T0` t0 ) ( gk_call_i64 c `S` sp ) ( gk_call_i64 c `BN` bn ) ( gk_call_i64 c `NT` tr )
+    : ~ String fb ( string_from G8_FIX )
+    ? acc { = fb ( string_replace fb `ST(y, yoff + pp * rows + rr, s)` `ST(y, yoff + pp * rows + rr, LD(y, yoff + pp * rows + rr) + s)` ) } {}
+    ^ ( _lk_rec kit c ? acc `nl_g8_fixupa` `nl_g8_fixup` ( string_data fb ) / + * * tr 128 bn 255 256 256 plan )
 }
 
 // ── the kernel's source ─────────────────────────────────────────────
@@ -605,7 +611,7 @@ float pd0%U = 0.0f; float pd1%U = 0.0f; float pm0%U = 0.0f; float pm1%U = 0.0f;
     ( string_append o f2 )
 }
 
-@ __lk_g8_body i gt i bn b tail → String {
+@ __lk_g8_body i gt i bn b tail b acc → String {
     : b mins | == gt 12 == gt 13
     : b k16 == gt 14
     : i nt / bn 16
@@ -733,7 +739,29 @@ unsigned int rowb = nb8 * 34u;
 ` )
     // the stores: f[m][n][q] is row wm·32 + 16m + g (+8 for q ≥ 2),
     // position wn·BN/2 + 8n + 2·t4 (+1 for odd q) — into y, or for a tail
-    // split into its part of P (lk_g8_fixup sums them)
+    // split into its part of P (lk_g8_fixup sums them). (`acc`: y's old
+    // values are all read into f first, then stored: a read after a store
+    // to the same y waits for it, which serialised the 64 reads)
+    ? acc {
+        = m 0
+        ~ < m 2 {
+            = n 0
+            ~ < n nt {
+                : ~ i q 0
+                ~ < q 4 {
+                    ( string_push_str o `{ long long lr = wm * 32 + ` ) ( string_push_int o + * m 16 ? >= q 2 8 0 )
+                    ( string_push_str o ` + g; long long lp = wn * ` ) ( string_push_int o / bn 2 ) ( string_push_str o ` + ` ) ( string_push_int o + * n 8 % q 2 )
+                    ( string_push_str o ` + 2 * t4; long long rr = row0 + lr; long long pp = pos0 + lp; if (rr < rows && pp < batch) { f` )
+                    ( string_push_int o m ) ( string_push_char o 95 ) ( string_push_int o n ) ( string_push_char o 95 ) ( string_push_int o q )
+                    ( string_push_str o ` += LD(y, yoff + pp * rows + rr); } }
+` )
+                    = q + q 1
+                }
+                = n + n 1
+            }
+            = m + m 1
+        }
+    } {}
     = m 0
     ~ < m 2 {
         = n 0

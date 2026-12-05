@@ -15,7 +15,10 @@ All notable changes to the `nurllama` package.
   a k32 step's two k16 sums by the x scale once, not each sum apart
   (another −4%). The DeltaNet prefill recurrence runs 384 blocks of 16
   columns (three to every SM) with 16-byte shared reads, not 192 of 32
-  (−4.5%, bit-identical).
+  (−4.5%, bit-identical). The out-projections of a prefill chunk (attention
+  output, FFN down) add into the residual stream in the int8 GEMM itself,
+  as decoding's matvec already did: the RMSNorm after them no longer reads
+  and writes a separate sum (−2 ms a 512 chunk, bit-identical).
 
 ## [0.31.1] — 2026-12-04
 
