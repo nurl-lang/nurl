@@ -2980,15 +2980,18 @@ $ `stdlib/core/slice.nu`
 }
 
 // xd ← xd + W·x over count rows (an out-projection onto the residual
-// stream): the integer matvec adds into xd itself where it takes the
-// matvec (a few positions on CUDA) — the RMSNorm that reads xd next then
+// stream): the integer matvec (a few positions on CUDA) or the int8 GEMM
+// (a prefill chunk) adds into xd itself where it takes the product — the
+// RMSNorm that reads xd next then
 // does not write it, and spreads over n / 256 blocks (lk_rmsnorm_x8);
 // else into tmpd, T returned: the caller adds tmpd (__lm_resid).
 @ __lm_mv_res inout LlmImpl m LmW w GkBuf x i rows i cols i count inout b ok inout ( Vec GkLaunch ) p → b {
     : i gt . . w w gt
     : i boff . w off
     : i woff ? == gt 0 / boff 4 ? == gt 1 / boff 2 boff
-    : b acc & & & & ( __lm_acc_on ) ! ( lk_g8_ok . m warp . w w woff rows cols count . m g8q ) ( lk_x8_ok . m kit . m warp . w w 0 cols count . m x8q ) | != gt 8 >= rows 256 <= count 8
+    : b g8 ( lk_g8_ok . m warp . w w woff rows cols count . m g8q )
+    : b x8 & & & ! g8 ( lk_x8_ok . m kit . m warp . w w 0 cols count . m x8q ) | != gt 8 >= rows 256 <= count 8
+    : b acc & ( __lm_acc_on ) | g8 x8
     ? acc {
         = ok & ok ( __lm_res_flush m p count )
         = . m mv_acc T
@@ -3109,7 +3112,7 @@ $ `stdlib/core/slice.nu`
         // a prefill chunk on the int8 tensor cores, x quantised once for
         // the matvecs that read it in a row
         : b gsame & & & & & == . m g8_ptr . x dptr == . m g8_off xoff == . m g8_cols cols == . m g8_batch batch g8_live != . m g8_ptr 0
-        = ok ( lk_gemm8 . m kit . w w woff x xoff y 0 rows cols batch . m g8q . m g8d . m g8s ! gsame . m g8p . m nsm p )
+        = ok ( lk_gemm8 . m kit . w w woff x xoff y 0 rows cols batch . m g8q . m g8d . m g8s ! gsame . m g8p . m nsm . m mv_acc p )
         = . m g8_ptr . x dptr
         = . m g8_off xoff
         = . m g8_cols cols
