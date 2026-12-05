@@ -4574,6 +4574,19 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 // head dims — and writes (max, sum, unnormalised output); a second launch
 // joins the splits. Both launches take `npos0` (lk_set moves it).
 @ lk_fattn GpuKit kit i kvt GkBuf q GkBuf kc GkBuf vc GkBuf out GkBuf part i nh i nkv i hd i npos0 i batch f qscale i window i causal inout ( Vec GkLaunch ) plan → b {
+    ^ ( __lk_fattn_x kit kvt q kc vc out part nh nkv hd npos0 batch qscale window causal ( gk_buf_none GK_F32 ) 0 plan )
+}
+
+// lk_fattn over a per-position key list (Qwen4's QSA): row b of `idx`
+// (lmax + 1 floats, lk_qsa_select) holds its count and then the keys
+// position b attends — or a count of 0, and the position attends every
+// earlier one as lk_fattn does (causal: npos0 + b keys).
+@ lk_fattn_sel GpuKit kit i kvt GkBuf q GkBuf kc GkBuf vc GkBuf out GkBuf part i nh i nkv i hd i npos0 i batch f qscale GkBuf idx i lmax inout ( Vec GkLaunch ) plan → b {
+    ^ ( __lk_fattn_x kit kvt q kc vc out part nh nkv hd npos0 batch qscale 0 1 idx lmax plan )
+}
+
+@ __lk_fattn_x GpuKit kit i kvt GkBuf q GkBuf kc GkBuf vc GkBuf out GkBuf part i nh i nkv i hd i npos0 i batch f qscale i window i causal GkBuf idx i lmax inout ( Vec GkLaunch ) plan → b {
+    : b sel ( gk_buf_ok idx )
     : i g / nh nkv
     : i dpl / hd 32
     ? | | != * g nkv nh != * dpl 32 hd != % dpl 2 0 { ^ F } {}
@@ -4589,6 +4602,7 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
     ( gk_call_i64 c `batch` batch ) ( gk_call_f64 c `qscale` qscale ) ( gk_call_i64 c `window` window )
     ( gk_call_i64 c `causal` causal ) ( gk_call_i64 c `nsplit` ns ) ( gk_call_i64 c `minspan` g_lk_fa_span )
     ( gk_call_i64 c `rowb` ( lk_kv_row_bytes kvt * nkv hd ) )
+    ? sel { ( gk_call_dev_in c `IDX` idx ) ( gk_call_i64 c `lmax` lmax ) } {}
     : ~ String o ( string_from `long long w = bid;
 int lane = (int)tid;
 long long s = w % nsplit;
@@ -4744,6 +4758,22 @@ for (long long t = t0; t < t1; t++) {
     ( string_push_str o `}` )
     : String nm ( string_from `nl_fattn_g` )
     ( string_push_int nm g ) ( string_push_str nm `_d` ) ( string_push_int nm dpl ) ( string_push_str nm `_kv` ) ( string_push_int nm kvt )
+    // (the key list: the splits divide the list, and the loop reads each
+    // key's position from it)
+    ? sel {
+        = o ( string_replace o `long long span = (npos - lo + nsplit - 1) / nsplit;
+span = span < minspan ? minspan : span;
+long long t0 = lo + s * span;
+long long t1 = t0 + span < npos ? t0 + span : npos;` `long long cnt = (long long)LD(IDX, b * (lmax + 1));
+long long nk = cnt > 0 ? cnt : npos - lo;
+long long span = (nk + nsplit - 1) / nsplit;
+span = span < minspan ? minspan : span;
+long long t0 = s * span;
+long long t1 = t0 + span < nk ? t0 + span : nk;` )
+        = o ( string_replace o `for (long long t = t0; t < t1; t++) {` `for (long long u = t0; u < t1; u++) {
+    long long t = cnt > 0 ? (long long)LD(IDX, b * (lmax + 1) + 1 + u) : lo + u;` )
+        ( string_push_str nm `_sel` )
+    } {}
     : String op ( string_concat pnp o )
     ? ( _lk_rec kit c ( string_data nm ) ( string_data op ) * * batch nkv ns 32 plan ) {} { ^ F }
     // join the splits: a thread per (position, head, dim)
@@ -4752,6 +4782,34 @@ for (long long t = t0; t < t1; t++) {
     ( gk_call_i64 c2 `nh` nh ) ( gk_call_i64 c2 `hd` hd ) ( gk_call_i64 c2 `batch` batch ) ( gk_call_i64 c2 `nsplit` ns )
     : String pnp2 ( _lk_pscalar c2 `npos0` npos0 1 1 )
     ( gk_call_i64 c2 `causal` causal ) ( gk_call_i64 c2 `window` window ) ( gk_call_i64 c2 `minspan` g_lk_fa_span )
+    ? sel { ( gk_call_dev_in c2 `IDX` idx ) ( gk_call_i64 c2 `lmax` lmax ) } {}
+    ? sel {
+        ^ ( __lk_ew kit c2 `nl_fattn_join_sel` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
+    long long d = gid % hd;
+    long long bh = gid / hd;
+    long long b = bh / nh;
+    long long base = bh * nsplit * (hd + 2);
+    long long npos = causal != 0 ? npos0 + b : npos0;
+    long long lo = (window > 0 && npos - window > 0) ? (npos - window) : 0;
+    long long cnt = (long long)LD(IDX, b * (lmax + 1));
+    long long nk = cnt > 0 ? cnt : npos - lo;
+    long long span = (nk + nsplit - 1) / nsplit;
+    span = span < minspan ? minspan : span;
+    long long used = (nk + span - 1) / span;
+    used = used < 1 ? 1 : (used > nsplit ? nsplit : used);
+    float mx = -1e30f;
+    for (long long s = 0; s < used; s++) { mx = fmaxf(mx, LD(part, base + s * (hd + 2))); }
+    float sum = 0.0f;
+    float acc = 0.0f;
+    for (long long s = 0; s < used; s++) {
+        long long ps = base + s * (hd + 2);
+        float e = LD(part, ps + 1) > 0.0f ? expf(LD(part, ps) - mx) : 0.0f;
+        sum += LD(part, ps + 1) * e;
+        acc += LD(part, ps + 2 + d) * e;
+    }
+    ST(out, gid, sum > 0.0f ? acc / sum : 0.0f);
+}` ) ) ) * * batch nh hd plan )
+    } {}
     ^ ( __lk_ew kit c2 `nl_fattn_join` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
     long long d = gid % hd;
     long long bh = gid / hd;
@@ -5715,4 +5773,396 @@ if (ok) { ST(a, e, v); }
         for (int j = 0; j < 32; j++) { ST(dq, j, LD(sb, 2 + j)); }
     }
 }` ( gk_grid nblk 256 ) 256 plan )
+}
+
+// ── qwen4exp: hyper-connections, PLE, QSA ───────────────────────────
+//
+// Qwen4 keeps `hc` residual streams per position (count · hc · n rows of
+// floats, stream s of position p at row p·hc + s) in place of one, and
+// every block reads a MIX of them and writes back into all of them:
+//   x̂     = the streams, each RMS-normed with its own gains (lk_rmsnorm_g)
+//   [lo | inj] = W_down_inject · x̂ / hc            (one matvec, hc·n wide)
+//   gate  = W_up · silu(lo)                          (lk_hc_act splits them)
+//   in    = mean over s of x̂_s · sigmoid(gate_s)    (lk_hc_pre)
+//   x_s  += out · 2·sigmoid(inj_s)                   (lk_hc_post)
+
+// RMSNorm of `rows` rows of n, row r scaled by gains w[(r % g)·n …]: a
+// stream's own gains (g = hc). CUDA: a warp a row; elsewhere a thread a
+// row. `y` must not be `x`.
+@ lk_rmsnorm_g GpuKit kit GkBuf x GkBuf w GkBuf y i n i g f eps i rows inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `g` g ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `rows` rows )
+    ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+        ^ ( _lk_rec kit c `nl_rmsnorm_gw` `long long warp = gid >> 5;
+long long lane = gid & 31;
+bool live = warp < rows;
+long long row = live ? warp : 0;
+float ss = 0.0f;
+for (long long i = lane; i < n; i += 32) { float v = LD(x, row * n + i); ss += v * v; }
+for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+float inv = rsqrtf(ss / n + (float)eps);
+long long wo = (row % g) * n;
+if (live) {
+    for (long long i = lane; i < n; i += 32) { ST(y, row * n + i, LD(x, row * n + i) * inv * LD(w, wo + i)); }
+}` ( gk_grid * rows 32 128 ) 128 plan )
+    } {}
+    ^ ( __lk_ew kit c `nl_rmsnorm_g` `if (gid < rows) {
+    WIN(xr, x, gid * n, n);
+    WIN(wr, w, (gid % g) * n, n);
+    WIN(yr, y, gid * n, n);
+    float ss = 0.0f;
+    for (int j = 0; j < LEN(xr); j++) { ss += LD(xr, j) * LD(xr, j); }
+    float inv = rsqrtf(ss / n + (float)eps);
+    for (int i = 0; i < LEN(xr) && i < LEN(wr) && i < LEN(yr); i++) { ST(yr, i, LD(xr, i) * inv * LD(wr, i)); }
+}` rows plan )
+}
+
+// [lo | inj] rows of lr + ni (the down-inject projection; ni = hc, or 0 for
+// the output mixer, which injects nothing) → lo = silu(v/hc) (count · lr)
+// and inj = v/hc (count · ni).
+@ lk_hc_act GpuKit kit GkBuf li GkBuf lo GkBuf inj i lr i ni i hc i count inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `li` li ) ( gk_call_dev c `lo` lo ) ( gk_call_dev c `inj` inj )
+    ( gk_call_i64 c `lr` lr ) ( gk_call_i64 c `ni` ni ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
+    ^ ( __lk_ew kit c `nl_hc_act` `if (gid < count * (lr + ni)) {
+    long long p = gid / (lr + ni);
+    long long j = gid % (lr + ni);
+    float v = LD(li, gid) / (float)hc;
+    if (j < lr) { ST(lo, p * lr + j, v / (1.0f + expf(-v))); } else { ST(inj, p * ni + j - lr, v); }
+}` * count + lr ni plan )
+}
+
+// The block's input: out[p, c] = mean over the hc streams of
+// x̂[p, s, c] · sigmoid(gate[p, s, c]).
+@ lk_hc_pre GpuKit kit GkBuf xn GkBuf gate GkBuf out i n i hc i count inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `xn` xn ) ( gk_call_dev_in c `gate` gate ) ( gk_call_dev c `out` out )
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
+    ^ ( __lk_ew kit c `nl_hc_pre` `if (gid < count * n) {
+    long long p = gid / n;
+    long long e = gid % n;
+    float s = 0.0f;
+    for (long long k = 0; k < hc; k++) {
+        long long i = (p * hc + k) * n + e;
+        s += LD(xn, i) / (1.0f + expf(-LD(gate, i)));
+    }
+    ST(out, gid, s / (float)hc);
+}` * count n plan )
+}
+
+// Every stream takes the block's output, weighted: x[p, s, c] +=
+// out[p, c] · 2·sigmoid(inj[p, s]).
+@ lk_hc_post GpuKit kit GkBuf x GkBuf o GkBuf inj i n i hc i count inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `x` x ) ( gk_call_dev_in c `o` o ) ( gk_call_dev_in c `inj` inj )
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
+    ^ ( __lk_ew kit c `nl_hc_post` `if (gid < count * hc * n) {
+    long long ps = gid / n;
+    long long p = ps / hc;
+    float w = 2.0f / (1.0f + expf(-LD(inj, ps)));
+    ST(x, gid, LD(x, gid) + LD(o, p * n + gid % n) * w);
+}` * * count hc n plan )
+}
+
+// The streams start as hc copies of the token's embedding row.
+@ lk_hc_init GpuKit kit GkBuf e GkBuf x i n i hc i count inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `e` e ) ( gk_call_dev c `x` x )
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
+    ^ ( __lk_ew kit c `nl_hc_init` `if (gid < count * hc * n) { ST(x, gid, LD(e, (gid / (hc * n)) * n + gid % n)); }` * * count hc n plan )
+}
+
+// y[p, :] ← y[p, :] · sigmoid(s[p]): the shared expert through its gate.
+@ lk_rowsig GpuKit kit GkBuf y GkBuf s i n i count inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `y` y ) ( gk_call_dev_in c `s` s ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `count` count )
+    ^ ( __lk_ew kit c `nl_rowsig` `if (gid < count * n) { ST(y, gid, LD(y, gid) / (1.0f + expf(-LD(s, gid / n)))); }` * count n plan )
+}
+
+// A Gated DeltaNet head's output norm with a SIGMOID gate (Qwen4: the one
+// numerical difference from Qwen3.5's, whose gate is silu — lk_gnorm):
+// y = RMSNorm(x)·w · sigmoid(z), per row of n. `y` must not be `x`.
+@ lk_gnorm_sig GpuKit kit GkBuf x GkBuf z GkBuf w GkBuf y i n f eps i rows inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `z` z ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
+    ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `rows` rows )
+    ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+        ^ ( _lk_rec kit c `nl_gnorm_sw` `long long warp = gid >> 5;
+long long lane = gid & 31;
+bool live = warp < rows;
+long long row = live ? warp : 0;
+float ss = 0.0f;
+for (long long i = lane; i < n; i += 32) { float v = LD(x, row * n + i); ss += v * v; }
+for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+float inv = rsqrtf(ss / n + (float)eps);
+if (live) {
+    for (long long i = lane; i < n; i += 32) {
+        ST(y, row * n + i, LD(x, row * n + i) * inv * LD(w, i) / (1.0f + expf(-LD(z, row * n + i))));
+    }
+}` ( gk_grid * rows 32 128 ) 128 plan )
+    } {}
+    ^ ( __lk_ew kit c `nl_gnorm_s` `if (gid < rows) {
+    WIN(xr, x, gid * n, n);
+    WIN(zr, z, gid * n, n);
+    WIN(wr, w, 0, n);
+    WIN(yr, y, gid * n, n);
+    float ss = 0.0f;
+    for (int j = 0; j < LEN(xr); j++) { ss += LD(xr, j) * LD(xr, j); }
+    float inv = rsqrtf(ss / n + (float)eps);
+    for (int i = 0; i < LEN(xr) && i < LEN(zr) && i < LEN(wr) && i < LEN(yr); i++) {
+        ST(yr, i, LD(xr, i) * inv * LD(wr, i) / (1.0f + expf(-LD(zr, i))));
+    }
+}` rows plan )
+}
+
+// PLE's stream gate: for each (position, stream) the dot of the normed key
+// and the normed stream over n, scaled by 1/√n, through a signed square
+// root and a sigmoid, scales the token's value into that stream:
+//   out[p, s, :] = sigmoid(sgn(d)·√max(|d|, 1e-6)) · v[p, :]
+// CUDA: a warp a (position, stream); elsewhere a thread.
+@ lk_ple_gate GpuKit kit GkBuf kn GkBuf qn GkBuf v GkBuf out i n i hc i count inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `kn` kn ) ( gk_call_dev_in c `qn` qn ) ( gk_call_dev_in c `v` v ) ( gk_call_dev c `out` out )
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
+    ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+        ^ ( _lk_rec kit c `nl_ple_gate_w` `long long warp = gid >> 5;
+long long lane = gid & 31;
+bool live = warp < count * hc;
+long long ps = live ? warp : 0;
+long long p = ps / hc;
+float d = 0.0f;
+for (long long i = lane; i < n; i += 32) { d += LD(kn, ps * n + i) * LD(qn, ps * n + i); }
+for (int m = 16; m > 0; m >>= 1) { d += SHFL_XOR(d, m); }
+d = d / sqrtf((float)n);
+float a = sqrtf(fmaxf(fabsf(d), 1e-6f));
+float gs = d > 0.0f ? a : (d < 0.0f ? -a : 0.0f);
+float g = 1.0f / (1.0f + expf(-gs));
+if (live) {
+    for (long long i = lane; i < n; i += 32) { ST(out, ps * n + i, g * LD(v, p * n + i)); }
+}` ( gk_grid * * count hc 32 128 ) 128 plan )
+    } {}
+    ^ ( __lk_ew kit c `nl_ple_gate` `if (gid < count * hc) {
+    long long p = gid / hc;
+    float d = 0.0f;
+    for (long long i = 0; i < n; i++) { d += LD(kn, gid * n + i) * LD(qn, gid * n + i); }
+    d = d / sqrtf((float)n);
+    float a = sqrtf(fmaxf(fabsf(d), 1e-6f));
+    float gs = d > 0.0f ? a : (d < 0.0f ? -a : 0.0f);
+    float g = 1.0f / (1.0f + expf(-gs));
+    for (long long i = 0; i < n; i++) { ST(out, gid * n + i, g * LD(v, p * n + i)); }
+}` * count hc plan )
+}
+
+// PLE's causal depthwise convolution over C channels, K taps DILATED by D
+// (the n-gram size), then SiLU, added with the gated value onto the streams:
+//   x[t, c] += gv[t, c] + silu(Σ_j w[c·K + j] · in(t − (K−1−j)·D, c))
+// where in() reads xin (the normed gated value) for this batch and the
+// state `st` — the H = (K−1)·D inputs before it, oldest first (st[r·C + c])
+// — for the positions before, carried from call to call. A thread per
+// channel walks the batch in order. `keep` 1 (a verification): the state
+// after each position but the last also lands in slot t of `sk` (H rows of
+// C a slot); `sfrom` >= 0: the state starts from slot sfrom.
+@ lk_ple_conv GpuKit kit GkBuf xin GkBuf gv GkBuf w GkBuf st GkBuf x i C i K i D i batch GkBuf sk i keep i sfrom inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `xin` xin ) ( gk_call_dev_in c `gv` gv ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `st` st ) ( gk_call_dev c `x` x )
+    ( gk_call_i64 c `C` C ) ( gk_call_i64 c `K` K ) ( gk_call_i64 c `D` D ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
+    : String psf ( __lk_psfrom c sk sfrom )
+    ^ ( __lk_ew kit c `nl_ple_conv` ( string_data ( string_concat psf ( string_from `if (gid < C) {
+    long long ch = gid;
+    long long H = (K - 1) * D;
+    if (sfrom >= 0) {
+        for (long long r = 0; r < H; r++) { ST(st, r * C + ch, LD(sk, sfrom * H * C + r * C + ch)); }
+    }
+    for (long long t = 0; t < batch; t++) {
+        float xv = LD(xin, t * C + ch);
+        float acc = LD(w, ch * K + (K - 1)) * xv;
+        for (long long j = 0; j < K - 1; j++) { acc += LD(w, ch * K + j) * LD(st, (H - (K - 1 - j) * D) * C + ch); }
+        for (long long r = 0; r < H - 1; r++) { ST(st, r * C + ch, LD(st, (r + 1) * C + ch)); }
+        ST(st, (H - 1) * C + ch, xv);
+        ST(x, t * C + ch, LD(x, t * C + ch) + LD(gv, t * C + ch) + acc / (1.0f + expf(-acc)));
+        if (keep != 0 && t < batch - 1) {
+            for (long long r = 0; r < H; r++) { ST(sk, t * H * C + r * C + ch, LD(st, r * C + ch)); }
+        }
+    }
+}` ) ) ) C plan )
+}
+
+// QSA's pooled keys: every block of kp positions that this batch
+// (positions pos0 .. pos0 + batch − 1) completes gets the mean of its raw
+// indexer keys (raw: one hd-row a position), RMS-normed with gains w and
+// rotated (NEOX, the first rd dims) to the position of its first member —
+// into pool row b. A thread a block. Takes pos0 (lk_set / PRM).
+@ lk_qsa_pool GpuKit kit GkBuf raw GkBuf w GkBuf pool i hd i kp i rd f base f eps i pos0 i batch inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `raw` raw ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `pool` pool )
+    ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `rd` rd ) ( gk_call_f64 c `base` base ) ( gk_call_f64 c `eps` eps )
+    : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
+    ( gk_call_i64 c `batch` batch )
+    ^ ( __lk_ew kit c `nl_qsa_pool` ( string_data ( string_concat ppos ( string_from `if (gid < batch / kp + 1) {
+    long long b = pos0 / kp + gid;
+    long long last = b * kp + kp - 1;
+    if (last >= pos0 && last <= pos0 + batch - 1) {
+        float ss = 0.0f;
+        for (long long i = 0; i < hd; i++) {
+            float v = 0.0f;
+            for (long long j = 0; j < kp; j++) { v += LD(raw, (b * kp + j) * hd + i); }
+            v = v / (float)kp;
+            ST(pool, b * hd + i, v);
+            ss += v * v;
+        }
+        float inv = rsqrtf(ss / hd + (float)eps);
+        for (long long i = 0; i < hd; i++) { ST(pool, b * hd + i, LD(pool, b * hd + i) * inv * LD(w, i)); }
+        long long pairs = rd / 2;
+        float pos = (float)(b * kp);
+        for (long long j = 0; j < pairs; j++) {
+            float th = pos * powf((float)base, -2.0f * j / rd);
+            float cs = cosf(th);
+            float sn = sinf(th);
+            float a0 = LD(pool, b * hd + j);
+            float a1 = LD(pool, b * hd + j + pairs);
+            ST(pool, b * hd + j, a0 * cs - a1 * sn);
+            ST(pool, b * hd + j + pairs, a0 * sn + a1 * cs);
+        }
+    }
+}` ) ) ) + / batch kp 1 plan )
+}
+
+// QSA's block scores, for the positions past their budget: position b
+// (pos0 + b) sees its ncb = (pos + 1) / kp complete blocks, and while ncb
+// ≤ topkb it attends every earlier position (nothing to score); past it
+// block k < ncb scores Σ_h relu(q[b, h] · pool[k]) / √dhi over the nhi
+// indexer heads (q, pool normed and rotated). A thread a (position, block).
+@ lk_qsa_score GpuKit kit GkBuf iq GkBuf pool GkBuf isc i nhi i dhi i kp i topkb i pos0 i batch i maxblk inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `iq` iq ) ( gk_call_dev_in c `pool` pool ) ( gk_call_dev c `isc` isc )
+    ( gk_call_i64 c `nhi` nhi ) ( gk_call_i64 c `dhi` dhi ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `topkb` topkb )
+    : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
+    ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxblk` maxblk )
+    ^ ( __lk_ew kit c `nl_qsa_score` ( string_data ( string_concat ppos ( string_from `if (gid < batch * maxblk) {
+    long long b = gid / maxblk;
+    long long k = gid % maxblk;
+    long long ncb = (pos0 + b + 1) / kp;
+    if (ncb > topkb && k < ncb) {
+        WIN(kr, pool, k * dhi, dhi);
+        float s = 0.0f;
+        for (long long h = 0; h < nhi; h++) {
+            WIN(qr, iq, (b * nhi + h) * dhi, dhi);
+            float d = 0.0f;
+            for (int j = 0; j < LEN(qr) && j < LEN(kr); j++) { d += LD(qr, j) * LD(kr, j); }
+            s += d > 0.0f ? d : 0.0f;
+        }
+        ST(isc, gid, s / sqrtf((float)dhi));
+    }
+}` ) ) ) * batch maxblk plan )
+}
+
+// QSA's selection: for position b the keys it attends, as a row of
+// `lmax + 1` floats in `idx` — idx[0] the count, 0 when the position is
+// within its budget (it attends every earlier position: the dense path),
+// else the tokens of its topkb best-scoring blocks (as HF picks them: the
+// topkb largest scores; of equal ones the first by index) followed by its
+// incomplete tail ncb·kp … pos. `scr` is a row of maxblk floats a position
+// (quickselect's scratch). For the f32 cache (`mask` 1) the selection is
+// written as `sel` instead: sel[b·maxpos + t] 1 for an attended key, 0
+// not (lk_attn's use_sel). A thread a position.
+@ lk_qsa_select GpuKit kit GkBuf isc GkBuf scr GkBuf idx GkBuf sel i mask i kp i topkb i lmax i pos0 i batch i maxblk i maxpos inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `isc` isc ) ( gk_call_dev c `scr` scr ) ( gk_call_dev c `idx` idx ) ( gk_call_dev c `sel` sel )
+    ( gk_call_i64 c `mask` mask ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `topkb` topkb ) ( gk_call_i64 c `lmax` lmax )
+    : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
+    ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxblk` maxblk ) ( gk_call_i64 c `maxpos` maxpos )
+    ^ ( __lk_ew kit c `nl_qsa_select` ( string_data ( string_concat ppos ( string_from `if (gid < batch) {
+    long long pos = pos0 + gid;
+    long long ncb = (pos + 1) / kp;
+    long long ib = gid * (lmax + 1);
+    if (ncb <= topkb) {
+        if (mask != 0) {
+            for (long long t = 0; t < maxpos; t++) { ST(sel, gid * maxpos + t, t <= pos ? 1.0f : 0.0f); }
+        } else {
+            ST(idx, ib, 0.0f);
+        }
+    } else {
+        WIN(sr, isc, gid * maxblk, ncb);
+        WIN(out, scr, gid * maxblk, ncb);
+        for (int t = 0; t < LEN(sr); t++) { ST(out, t, LD(sr, t)); }
+        long long lo = 0;
+        long long hi = ncb - 1;
+        long long kk = topkb - 1;
+        float thr = 0.0f;
+        int found = 0;
+        while (found == 0) {
+            if (lo >= hi) {
+                thr = LD(out, lo);
+                found = 1;
+            } else {
+                float a = LD(out, lo);
+                float m = LD(out, lo + (hi - lo) / 2);
+                float z = LD(out, hi);
+                float p = a > m ? (m > z ? m : (a > z ? z : a)) : (a > z ? a : (m > z ? z : m));
+                long long lt = lo;
+                long long i = lo;
+                long long gt = hi;
+                while (i <= gt) {
+                    float v = LD(out, i);
+                    if (v > p) {
+                        ST(out, i, LD(out, lt));
+                        ST(out, lt, v);
+                        lt++;
+                        i++;
+                    } else if (v < p) {
+                        ST(out, i, LD(out, gt));
+                        ST(out, gt, v);
+                        gt--;
+                    } else {
+                        i++;
+                    }
+                }
+                if (kk < lt) {
+                    hi = lt - 1;
+                } else if (kk > gt) {
+                    lo = gt + 1;
+                } else {
+                    thr = p;
+                    found = 1;
+                }
+            }
+        }
+        long long more = 0;
+        for (int t = 0; t < LEN(sr); t++) { if (LD(sr, t) > thr) { more++; } }
+        long long left = topkb - more;
+        long long n = 0;
+        if (mask != 0) {
+            for (long long t = 0; t < maxpos; t++) { ST(sel, gid * maxpos + t, 0.0f); }
+        }
+        for (int k = 0; k < LEN(sr); k++) {
+            float sk = LD(sr, k);
+            int keep = 0;
+            if (sk > thr) { keep = 1; } else if (sk == thr && left > 0) { keep = 1; left--; }
+            if (keep != 0) {
+                for (long long j = 0; j < kp; j++) {
+                    long long t = (long long)k * kp + j;
+                    if (mask != 0) { ST(sel, gid * maxpos + t, 1.0f); } else { ST(idx, ib + 1 + n, (float)t); }
+                    n++;
+                }
+            }
+        }
+        for (long long t = ncb * kp; t <= pos; t++) {
+            if (mask != 0) { ST(sel, gid * maxpos + t, 1.0f); } else { ST(idx, ib + 1 + n, (float)t); }
+            n++;
+        }
+        if (mask == 0) { ST(idx, ib, (float)n); }
+    }
+}` ) ) ) batch plan )
+}
+
+// lk_copyat at element off = position · offw, the position a scalar a
+// recorded step moves — patched (`off`, as lk_copyat's) or, recorded with
+// PRM on, read from PRM (QSA's raw indexer keys into their cache).
+@ lk_copyat_pos GpuKit kit GkBuf dst GkBuf src i off i offw i n inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `dst` dst ) ( gk_call_dev_in c `src` src ) ( gk_call_i64 c `n` n )
+    : String poff ( _lk_pscalar c `off` off 0 offw )
+    ^ ( __lk_ew kit c `nl_copyat_pos` ( string_data ( string_concat poff ( string_from `if (gid < n) { ST(dst, off + gid, LD(src, gid)); }` ) ) ) n plan )
 }
