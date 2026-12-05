@@ -426,6 +426,13 @@ $ `stdlib/core/slice.nu`
     i g8_cols
     i g8_batch
     i g8_plen
+    // a second set of them: the up projection's fused SwiGLU (lk_gemm8_glu)
+    // writes the down projection's x there while it reads its own from the
+    // first; `g8_alt`: the tagged x is in this set
+    GkBuf g8q2
+    GkBuf g8d2
+    GkBuf g8s2
+    b g8_alt
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -528,7 +535,7 @@ $ `stdlib/core/slice.nu`
         F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
         -1 ( __lm_w_none ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F F
-        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) -1 0 ( gk_buf_none GK_F32 ) 0 0 ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 0 0 } )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) -1 0 ( gk_buf_none GK_F32 ) 0 0 ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 0 0 ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) F } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -2153,6 +2160,11 @@ $ `stdlib/core/slice.nu`
         = . m g8q ( __lm_scratch m / * LM_CHUNK g8c 4 )
         = . m g8d ( __lm_scratch m / * LM_CHUNK g8c 32 )
         = . m g8s ( __lm_scratch m / * LM_CHUNK g8c 32 )
+        ? & ( __lm_glu_on ) > . m n_ff 0 {
+            = . m g8q2 ( __lm_scratch m / * LM_CHUNK . m n_ff 4 )
+            = . m g8d2 ( __lm_scratch m / * LM_CHUNK . m n_ff 32 )
+            = . m g8s2 ( __lm_scratch m / * LM_CHUNK . m n_ff 32 )
+        } {}
         = . m nsm ( gk_sm_count . m kit )
         = . m g8p ( __lm_scratch m ? > . m nsm 0 * . m nsm 16384 1 )
     } {}
@@ -3087,6 +3099,41 @@ $ `stdlib/core/slice.nu`
     = . m g8_cols n
     = . m g8_batch count
     = . m g8_plen ( vec_len [GkLaunch] p )
+    = . m g8_alt F
+}
+
+@ __lm_glu_on → b {
+    ?? ( env_get `NURLLAMA_GLU` ) { T v → { ^ == 0 ( nurl_str_eq ( string_data v ) `0` ) } F → { ^ T } }
+}
+
+// u ← W_up·x and g ← silu(g)·u (g the gate projection's output, n rows),
+// ready for the down projection `wd`: on the int8 tensor cores the two are
+// one launch (lk_gemm8_glu) and only the down projection's quantised x is
+// written — into the second g8 set, x's own quantisation in the first
+// being what the up projection reads.
+@ __lm_upglu inout LlmImpl m LmW wu GkBuf x GkBuf g GkBuf u i n i ne i count LmW wd inout ( Vec GkLaunch ) p → b {
+    : i gt . . wu w gt
+    : i boff . wu off
+    : i woff ? == gt 0 / boff 4 ? == gt 1 / boff 2 boff
+    : i dgt . . wd w gt
+    : i dbo . wd off
+    : i dwoff ? == dgt 0 / dbo 4 ? == dgt 1 / dbo 2 dbo
+    : b g8_live == . m g8_plen ( vec_len [GkLaunch] p )
+    : b gsame & & & & & == . m g8_ptr . x dptr == . m g8_off 0 == . m g8_cols ne == . m g8_batch count g8_live != . m g8_ptr 0
+    : b fuse & & & & & & ( gk_buf_ok . m g8q2 ) == % n 32 0 <= * count n * 4 ( gk_buf_len . m g8q2 ) ! & gsame . m g8_alt ( __lm_g8_shape m n count ) ( lk_g8_ok . m warp . wu w woff n ne count . m g8q ) ( lk_g8_ok . m warp . wd w dwoff ne n count . m g8q )
+    ? fuse {
+        : b ok ( lk_gemm8_glu . m kit . wu w woff x 0 g n ne count . m g8q . m g8d . m g8s ! gsame . m g8p . m nsm . m g8q2 . m g8d2 . m g8s2 p )
+        = . m g8_ptr . g dptr
+        = . m g8_off 0
+        = . m g8_cols n
+        = . m g8_batch count
+        = . m g8_plen ( vec_len [GkLaunch] p )
+        = . m g8_alt T
+        ^ ok
+    } {}
+    : ~ b ok ( __lm_mv m wu 0 x 0 u n ne count p )
+    = ok & ok ( __lm_silumul m g u n count wd p )
+    ^ ok
 }
 
 // The quantised x now holds `count` rows of n from buf (offset 0), written
@@ -3112,7 +3159,9 @@ $ `stdlib/core/slice.nu`
         // a prefill chunk on the int8 tensor cores, x quantised once for
         // the matvecs that read it in a row
         : b gsame & & & & & == . m g8_ptr . x dptr == . m g8_off xoff == . m g8_cols cols == . m g8_batch batch g8_live != . m g8_ptr 0
-        = ok ( lk_gemm8 . m kit . w w woff x xoff y 0 rows cols batch . m g8q . m g8d . m g8s ! gsame . m g8p . m nsm . m mv_acc p )
+        : b alt & gsame . m g8_alt
+        = ok ( lk_gemm8 . m kit . w w woff x xoff y 0 rows cols batch ? alt . m g8q2 . m g8q ? alt . m g8d2 . m g8d ? alt . m g8s2 . m g8s ! gsame . m g8p . m nsm . m mv_acc p )
+        = . m g8_alt alt
         = . m g8_ptr . x dptr
         = . m g8_off xoff
         = . m g8_cols cols
@@ -3382,8 +3431,7 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( __lm_q35_mix m p L count pos0 0 T F )
     = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
-    = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p )
+    = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p )
     ? ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p ) { = ok & ok ( __lm_res_tmp m F count p ) } {}
     = ok & ok ( lk_rmsnorm kit ( gk_buf_view . m xd * - count 1 ne ne ) . m mtp_shn . m mtp_hout ne . m eps 1 p )
     // (cut: the head over the first __lm_draft_cut token ids only — a draft
@@ -3563,10 +3611,10 @@ $ `stdlib/core/slice.nu`
             // dense FFN (SwiGLU for llama/qwen2/llada2 layer 0, GeGLU for gemma)
             = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
-            = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
-            ? . m ffn_gelu
-            { = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p ) }
-            { = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p ) }
+            ? . m ffn_gelu {
+                = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
+                = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p )
+            } { = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p ) }
             ? ( gk_buf_ok ( vec_at [GkBuf] . m post_ffn_norm L ) ) {
                 = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
                 = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_ffn_norm L ) . m tn2d ne . m eps count p )
