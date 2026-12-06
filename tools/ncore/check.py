@@ -3020,6 +3020,9 @@ class FnCheck:
                         break
                 if hit:
                     break
+        # (views into the heap block of an element the call takes out:
+        # found before its effects end them, AGORA-869)
+        tkv = self.take_views(st, name, sm, ops, dest_vid)
         # effects
         for (k, path, eff) in sm["effects"]:
             if path and path[0] == "#T0" and k < len(ops) and ops[k][0] == "v":
@@ -3056,6 +3059,8 @@ class FnCheck:
                     # own: what it hands over counts every value it was
                     # ever given, MEMORY.md §7.6 "Call results")
                     self.var_fresh.add(ops[k][1])
+        if tkv:
+            self.take_views_on(st, tkv, dest_vid)
         for (k, path) in sm.get("gone", ()):
             if k < len(ops) and ops[k][0] == "v":
                 st.gone = st.gone | {(ops[k][1], ops[k][2] + tuple(path))}
@@ -3993,6 +3998,77 @@ class FnCheck:
                         self.add_deep(nl, (self.deep.get(l) or frozenset()) | self.cut_tails(full, PATH_MAX, None))
                     sub[l] = nl
         return sub
+
+    def take_views(self, st, name, sm, ops, dest):
+        """A declared core library call that takes one element out of a
+        container into its result (`vec_pop`, `vec_remove`: the result's
+        payload holds what the argument's elements held, and the call
+        releases the argument's old part): the live views and handle copies
+        below that element, `(loan, result path, path below the element,
+        container)` each. Its effects end them; the element's heap block
+        goes on at one of two places, the container's or the result's, so
+        such a view is held as one of each (take_views_on). Not where
+        releasing the element runs a destructor of the program's own: it
+        may run at the container's end with the view still read.
+        (nurlc's eng_take_views, AGORA-869.)"""
+        if dest is None or not self.declared(name):
+            return ()
+        k, rp = -1, None
+        for (tp, kk, ap, kind) in sm.get("rholds", ()):
+            if kind == "held" and len(tp) == 1 and tuple(ap) == ("*",):
+                k, rp = kk, tuple(tp)
+        if k < 0 or k >= len(ops) or ops[k][0] != "v":
+            return ()
+        if not any(kk == k and not tuple(p) and e == "drop" for (kk, p, e) in sm["effects"]):
+            return ()
+        cv = ops[k][1]
+        ep = tuple(ops[k][2]) + ("*",)
+        ety = self.ty_of_place((cv, ep))
+        if ety is None or self.dtor_runs(ety):
+            return ()
+        en = len(ep)
+        out = set()
+        for av in st.vals.values():
+            for l in av.loans | hloans(av.held):
+                pl, kind = self.loans.get(l, (None, None))
+                if (kind in ("view", "handle") and pl[0] == cv and l not in st.dead
+                        and tuple(pl[1])[:en] == ep):
+                    out.add((l, rp, tuple(pl[1])[en:], cv))
+        return out
+
+    def take_views_on(self, st, tkv, dest):
+        """…after the call's effects: each view found there that they ended
+        is held as two, one of the container's elements and one of the
+        result's payload, alive both; ending either ends it. Not by a `: ~`
+        cursor that names the container: its write-back is the container's
+        (nurlc's eng_take_views_on)."""
+        sub, cv = {}, None
+        for (l, rp, below, cv) in tkv:
+            if l not in st.dead:
+                continue
+            pl, kind = self.loans[l]
+            d = self.deep.get(l, frozenset())
+            l1 = self.loan(st, ("po", l, 1), pl, kind, xdt=d, exact=False)
+            full = (dest, rp + below)
+            dt2 = d | self.cut_tails(full, PATH_MAX, None)
+            l2 = self.loan(st, ("po", l, 2), (dest, full[1][:PATH_MAX]), kind, xdt=dt2, exact=False)
+            sub[l] = (l1, l2)
+        if not sub:
+            return
+        st.dead = frozenset(st.dead) - {x for pr in sub.values() for x in pr}
+        for vid, av in list(st.vals.items()):
+            if self.fn.vars[vid].mut and any(a[0] == cv for a in av.alias):
+                continue
+            if not (av.loans & sub.keys() or hloans(av.held) & sub.keys()):
+                continue
+            loans = set()
+            for l in av.loans:
+                loans |= set(sub.get(l, (l,)))
+            held = set()
+            for (hp, l) in av.held:
+                for x in sub.get(l, (l,)):
+                    held.add((hp, x))
+            st.vals[vid] = AV(av.own, loans, av.alias, held, av.call)
 
     def rehome_av(self, av, src, went, sub):
         if not (av.loans & sub.keys() or hloans(av.held) & sub.keys()):

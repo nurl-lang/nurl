@@ -791,6 +791,7 @@ $ `stdlib/core/slice.nu`
 : i TG_CA 35  // a view an unknown closure's result may hold of an argument it was handed (AGORA-877)
 : i TG_MO 36  // a moved value's own loan of a part of itself, made at the move (AGORA-869)
 : i TG_PSELF 37  // a `sink` parameter's LK_PSELF stand-in (AGORA-869)
+: i TG_PO 38  // a view into an element's own heap block across the element's take: at the container, at the result (AGORA-869)
 : ~ i g_fc_dvars -1  // a `;` block (its offset) → the variables its body names + 1 (a set), for this function
 : ~ i g_fc_dbefore -1  // an armed `;` block (its number) → the variables that had a value when it was armed + 1 (a set)
 : ~ i g_fc_dfe -1  // …→ the `~ x xs` elements whose round armed it (a set, 0 for none)
@@ -21454,6 +21455,156 @@ unsafe @ eng_byte s w i k → i {
     ^ ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) )
 }
 
+// A core library function that takes one element of a container whole into
+// its result's payload and lets the container go - `vec_pop`, `vec_remove`:
+// its declared summary holds, one step into the result (its payload), what
+// an element of argument k held (SM_RHOLDS `#T0 k * held`), and drops
+// argument k whole.
+// The take moves the element's handle, not the heap blocks it owns: a view
+// into one of them (a slice of an inner Vec, a pointer into a Box's payload)
+// or a copy of the element's handle (a vec_get lend: no library function
+// lends the element's slot) is still good - but in a `: ~` cursor that
+// names a place of the container, which writes back to the slot. The element it views may be
+// the one taken, or one still in the container: such a view goes on
+// depending on both, the container's elements and the result's payload
+// (eng_take_views_on). Here, before the call's effects end them: the live
+// views into an element of argument k, as (loan, path of the result's
+// payload, path below the element) triples; 0 where none. Not where the
+// result goes nowhere, nor an element that runs a destructor (the engine
+// runs it at the drop: what it does is done). AGORA-869.
+@ eng_take_views i st i sb i ops i n i dest → i {
+    ? | < dest 0 != ( smb sb SM_STATE ) 2 { ^ 0 } {}
+    : i rh ( smb sb SM_RHOLDS )
+    : ~ i k -1
+    : ~ i rp 0
+    : ~ i e 0
+    ~ < e ( smw_n rh ) {
+        : i t ( smw_at rh e )
+        : i tp ( tp_at t 4 0 )
+        : i ap ( tp_at t 4 2 )
+        ? & & & == ( tp_at t 4 3 ) LK_HELD == ( ep_len tp ) 1 == ( ep_len ap ) 1 == ( ep_first ap ) EE_STAR { = k ( tp_at t 4 1 ) = rp tp } {}
+        = e + e 1
+    }
+    ? | < k 0 >= k n { ^ 0 } {}
+    : i ok ( wv_at ops k )
+    ? ! ( op_is_place ok ) { ^ 0 } {}
+    : i wef ( smb sb SM_EFFECTS )
+    : ~ b drops F
+    = e 0
+    ~ < e ( smw_n wef ) {
+        : i t ( smw_at wef e )
+        ? & & == ( tp_at t 3 0 ) k == ( tp_at t 3 1 ) 0 == ( tp_at t 3 2 ) EF_DROP { = drops T } {}
+        = e + e 1
+    }
+    ? ! drops { ^ 0 } {}
+    : i cv ( pl_var ok )
+    : i ep ( ep_child ( pl_path ok ) EE_STAR )
+    : i ety ( eng_ty_of ( pl_make cv ep ) )
+    ? | == ety ET_NONE ( et_reaches_dtor ety 0 ) { ^ 0 } {}
+    : i en ( ep_len ep )
+    : i dead ( st_dead st )
+    : ~ i out 0
+    : ~ i v 0
+    ~ < v ( st_nv st ) {
+        : i av ( st_av st v )
+        ? != av 0 {
+            : i all ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
+            = e 0
+            ~ < e ( sq_len all ) {
+                : i l ( sq_at all e )
+                : i q ( el_place l )
+                ? & & & | == ( el_kind l ) LK_VIEW == ( el_kind l ) LK_HANDLE == ( pl_var q ) cv ! ( sq_has dead l ) == ( ep_take ( pl_path q ) en ) ep {
+                    = out ( sq_add out ( tp4 l rp ( ep_drop ( pl_path q ) en ) cv ) )
+                } {}
+                = e + e 1
+            }
+        } {}
+        = v + v 1
+    }
+    ^ out
+}
+
+// …after the call's effects: each view found there (`tkv`) is held as two,
+// one of the container's elements and one of the result's payload (`dest`),
+// alive both; ending either ends it.
+@ eng_take_views_on i st i tkv i dest → v {
+    // (a view or a copy of a handle: of whichever element it is. One
+    // container per call)
+    : i from ( wv_new )
+    : i to1 ( wv_new )
+    : i to2 ( wv_new )
+    : ~ i dead ( st_dead st )
+    : ~ i cv -1
+    : ~ i e 0
+    ~ < e ( sq_len tkv ) {
+        : i t ( sq_at tkv e )
+        : i l ( tp_at t 4 0 )
+        = cv ( tp_at t 4 3 )
+        ? ( sq_has dead l ) {
+            ( el_key3 TG_PO l 1 )
+            : i l1 ( __el_keyed ( el_place l ) ( el_kind l ) )
+            ( el_add_deep l1 ( el_deep l ) )
+            ( el_key3 TG_PO l 2 )
+            : i full ( pl_make dest ( ep_cat ( tp_at t 4 1 ) ( tp_at t 4 2 ) ) )
+            : i l2 ( __el_keyed ( pl_make dest ( ep_take ( pl_path full ) PATH_MAX ) ) ( el_kind l ) )
+            ( el_add_deep l2 ( sq_union ( el_deep l ) ( cut_tails full PATH_MAX ET_NONE ) ) )
+            = dead ( sq_del ( sq_del dead l1 ) l2 )
+            ( wv_push from l ) ( wv_push to1 l1 ) ( wv_push to2 l2 )
+        } {}
+        = e + e 1
+    }
+    : i nf ( wv_len from )
+    ? > nf 0 {
+        ( wv_put st ST_DEAD dead )
+        : i tmp ( wv_new )
+        : ~ i v 0
+        ~ < v ( st_nv st ) {
+            : i av ( st_av st v )
+            ? & != av 0 ! & ( fv_mut v ) ( eng_names_var av cv ) {
+                : ~ i loans ( av_loans av )
+                : ~ b hit F
+                = e 0
+                ~ < e nf {
+                    ? ( sq_has loans ( wv_at from e ) ) { = loans ( sq_add ( sq_add ( sq_del loans ( wv_at from e ) ) ( wv_at to1 e ) ) ( wv_at to2 e ) ) = hit T } {}
+                    = e + e 1
+                }
+                : ~ i held ( av_held av )
+                ? != held 0 {
+                    ( wv_trunc tmp 0 )
+                    : ~ b hh F
+                    : ~ i j 0
+                    ~ < j ( sq_len held ) {
+                        : i he ( sq_at held j )
+                        : ~ i at -1
+                        = e 0
+                        ~ < e nf { ? == ( wv_at from e ) ( he_loan he ) { = at e } {} = e + e 1 }
+                        ? >= at 0 {
+                            ( wv_push tmp ( he_make ( he_path he ) ( wv_at to1 at ) ) )
+                            ( wv_push tmp ( he_make ( he_path he ) ( wv_at to2 at ) ) )
+                            = hh T
+                        } { ( wv_push tmp he ) }
+                        = j + j 1
+                    }
+                    ? hh { = held ( sq_set_of_wv tmp ) = hit T } {}
+                } {}
+                ? hit { ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) ) } {}
+            } {}
+            = v + v 1
+        }
+        ( wv_drop tmp )
+    } {}
+    ( wv_drop from ) ( wv_drop to1 ) ( wv_drop to2 )
+}
+
+// Does `av` name a place of binding `v` (an alias: a `: ~` cursor writes
+// back to it)?
+@ eng_names_var i av i v → b {
+    : i al ( av_alias av )
+    : ~ i k 0
+    ~ < k ( sq_len al ) { ? == ( pl_var ( sq_at al k ) ) v { ^ T } {} = k + k 1 }
+    ^ F
+}
+
 @ eng_apply_call_do i st i name i sm i ops i site i line i dest → i {
     : i n ( wv_len ops )
     : i callee ( ef_find name )
@@ -22289,6 +22440,9 @@ unsafe @ eng_byte s w i k → i {
     : i ekf_was g_ek_fn
     : i eka_was g_ek_arg
     = g_ek_ctx EC_CALL = g_ek_fn name
+    // (an element taken whole into the result: the views into its own heap
+    // blocks go on, eng_take_views)
+    : i tkv ( eng_take_views st sb ops n dest )
     = e 0
     ~ < e ne {
         : i t ( smw_at wef e )
@@ -22344,6 +22498,7 @@ unsafe @ eng_byte s w i k → i {
         = e + e 1
     }
     = g_fc_wbs 0
+    ? != tkv 0 { ( eng_take_views_on st tkv dest ) } {}
     : i ng ( smw_n ( smb sb SM_GONE ) )
     = e 0
     ~ < e ng {

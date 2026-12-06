@@ -1468,6 +1468,20 @@ Outside A2:
   self bit on a `Vec` entry, so a pop re-roots the element's own
   dependencies at the taken value. What nurlc refuses of #563, a call
   that changes what such a value views, is inside A2 (rules/t563.md).
+- A view into the heap block an element of a container owns (a slice of
+  an inner `Vec`, `( slice_from_vec ( vec_at vv i ) )`), kept across the
+  element's take by `vec_pop` or `vec_remove` and read while the taken
+  value lives (the ownership engine and tools/ncore since AGORA-869,
+  rules/t869-view-across-take.md). The take moves the element's handle
+  into the result, not its block. `RhsT.pop` kills what depends on the
+  container's elements (`kill .drop t.holdsView`). So A2 ends the view,
+  and refuses the read. nurlc keeps it as two dependencies, one on the
+  container's elements and one on the result's payload, each ending it.
+  Only where releasing the element runs no destructor of the program's
+  own. The extension: a dependency set where a view may hang on several
+  paths, ended by a kill of any of them, and a pop that, instead of
+  killing a dependency on the taken element's heap block, adds one at
+  the result's payload path.
 - The same across a call: such a value handed to a `sink` parameter of a
   callee that hands it back whole and untouched, its views of its own
   parts read at the place in the result where the callee put it (the
