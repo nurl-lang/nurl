@@ -456,6 +456,15 @@ $ `tv_core.nu`
         ( vec_push [( Vec i )] succs sc )
         = bi + bi 1
     }
+    // (each branch's reach marked with its own generation `g` in two
+    // arrays made once: a block is reached when its mark is `g`, so no
+    // array is cleared or made again per branch; and only blocks past the
+    // branch's, the only ones a reach marks, are read back)
+    : ~ ( Vec i ) rt ( vec_new [i] )
+    : ~ ( Vec i ) re ( vec_new [i] )
+    : ~ i k 0
+    ~ < k nb { ( vec_push [i] rt 0 ) ( vec_push [i] re 0 ) = k + k 1 }
+    : ~ i g 0
     = bi 0
     ~ < bi nb {
         : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
@@ -467,16 +476,13 @@ $ `tv_core.nu`
                 : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
                 : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
                 // Forward reach from ti (index > bi) and ei (index > bi)
-                : ( Vec b ) rt ( vec_new [b] )
-                : ( Vec b ) re ( vec_new [b] )
-                : ~ i k 0
-                ~ < k nb { ( vec_push [b] rt F ) ( vec_push [b] re F ) = k + k 1 }
+                = g + g 1
                 : ( Vec i ) todo ( vec_new [i] )
                 ? > ti bi { ( vec_push [i] todo ti ) } {}
                 ~ > ( vec_len [i] todo ) 0 {
                     : i cur ?? ( vec_pop [i] todo ) { T x → x F → -1 }
-                    ? & > cur bi ! ( vec_at [b] rt cur ) {
-                        ( vec_set [b] rt cur T )
+                    ? & > cur bi != ( vec_at [i] rt cur ) g {
+                        ( vec_set [i] rt cur g )
                         : ( Vec i ) sc ( vec_at [( Vec i )] succs cur )
                         : i ns ( vec_len [i] sc )
                         : ~ i si 0
@@ -486,8 +492,8 @@ $ `tv_core.nu`
                 ? > ei bi { ( vec_push [i] todo ei ) } {}
                 ~ > ( vec_len [i] todo ) 0 {
                     : i cur ?? ( vec_pop [i] todo ) { T x → x F → -1 }
-                    ? & > cur bi ! ( vec_at [b] re cur ) {
-                        ( vec_set [b] re cur T )
+                    ? & > cur bi != ( vec_at [i] re cur ) g {
+                        ( vec_set [i] re cur g )
                         : ( Vec i ) sc ( vec_at [( Vec i )] succs cur )
                         : i ns ( vec_len [i] sc )
                         : ~ i si 0
@@ -496,10 +502,12 @@ $ `tv_core.nu`
                 }
                 : ( Vec i ) t_only ( vec_new [i] )
                 : ( Vec i ) e_only ( vec_new [i] )
-                = k 0
+                = k + bi 1
                 ~ < k nb {
-                    ? & ( vec_at [b] rt k ) ! ( vec_at [b] re k ) { ( vec_push [i] t_only k ) } {}
-                    ? & ( vec_at [b] re k ) ! ( vec_at [b] rt k ) { ( vec_push [i] e_only k ) } {}
+                    : b in_t == ( vec_at [i] rt k ) g
+                    : b in_e == ( vec_at [i] re k ) g
+                    ? & in_t ! in_e { ( vec_push [i] t_only k ) } {}
+                    ? & in_e ! in_t { ( vec_push [i] e_only k ) } {}
                     = k + k 1
                 }
                 ( vec_push [( Vec i )] out t_only )
@@ -5383,9 +5391,15 @@ $ `tv_core.nu`
 // another matter (nurlc moves it into the result, which then owns it and
 // has a flag), so an argument that is not a variable's answers no.
 @ __tv_lent_call_view TvCtx ctx TvPtrInfo pi ( HashMap String i ) lent_params ( HashMap String i ) load_src_idx ( Vec String ) load_src_ptr s reg → b {
+    // (no function of the module lends whole: nothing to parse)
+    ? == 0 ( map_len [String i] . ctx lend_whole ) { ^ F } {}
     : i di ( ll_map_get . pi def_idx reg )
     ? < di 0 { ^ F } {}
-    : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
+    : s rhs ( string_data ( vec_at [String] . pi def_rhs di ) )
+    // (the name after the line's first `@`, read in place: a line that
+    // names no function that lends whole is not parsed)
+    ? ! ( __tv_names_lend_whole ctx rhs ) { ^ F } {}
+    : LlCall dc ( ll_parse_call rhs )
     ? | | ! . dc is_call ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
     : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
     ? ! ( ll_map_has . ctx lend_whole ( string_data cn ) ) { ^ F } {}
@@ -5412,6 +5426,22 @@ $ `tv_core.nu`
         = k + k 1
     }
     ^ T
+}
+
+// (AGORA-1126) Does the first `@name` of LLVM text `rhs` (a call's
+// callee) name a function that lends whole? Read with no copy but the
+// name's; a `@"quoted"` name is read as it is written.
+@ __tv_names_lend_whole TvCtx ctx s rhs → b {
+    : ( Slice u ) t ( slice_of_str rhs )
+    : i n ( slice_len [u] t )
+    : ~ i a 0
+    ~ & < a n != ( slice_byte t a ) 64 { = a + a 1 }
+    ? >= a n { ^ F } {}
+    : ~ i z + a 1
+    ~ & < z n != ( slice_byte t z ) 40 { = z + z 1 }
+    : String nm ( string_new )
+    ( string_push_window nm t + a 1 - - z a 1 )
+    ^ ( ll_map_has . ctx lend_whole ( string_data nm ) )
 }
 
 // (AGORA-1126) The one argument a call whose result is a view
