@@ -14833,7 +14833,10 @@ unsafe @ eng_keep_fn → v {
     ? == f g_fc_reading {
         ? & == 0 g_fc_in_make & != field SM_MODES != field SM_NPARAM { = g_fc_selfread 1 } {}
     } {}
-    ( sm_note f )
+    // (the read noted last is noted again on almost every call - a call's
+    // application reads twenty fields of one summary: asked here, before
+    // the call)
+    ? | != f g_sm_last_f != g_fc_reading g_sm_last_r { ( sm_note f ) } {}
     ^ ( wv_at g_sm + * f SM_W field )
 }
 
