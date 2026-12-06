@@ -570,8 +570,8 @@ def shadowB (J : Bool) :
     | o :: p', o' :: q' =>
       if o = o' ∧ o.rd.all (fun s => !K.contains s) then shadowB J n (o.after K) (o.zs Z) p' q'
       else if forceB K o o' then shadowB J n K Z p' q'
-      else if goneB Z o then shadowB J n K Z p' q
       else if o'.quiet J then shadowB J n (o'.taint K) Z p q'
+      else if goneB Z o then shadowB J n K Z p' q
       else if o.quiet J then shadowB J n (o.taint K) (o.zs Z) p' q
       else match p' with
         | .jpush s f :: p'' => if o.jfree then shadowB J n K Z (.jpush s f :: o :: p'') q else none
@@ -603,11 +603,11 @@ theorem shadowB_sound {J : Bool} :
         obtain ⟨x, rfl, rfl, hx⟩ := forceB_sound hfb
         exact .force hx (shadowB_sound h)
       · split at h
-        · rename_i hg
-          obtain ⟨x, rfl, hx⟩ := goneB_sound hg
-          exact .gone hx (shadowB_sound h)
+        · rename_i hq; exact .right hq (shadowB_sound h)
         · split at h
-          · rename_i hq; exact .right hq (shadowB_sound h)
+          · rename_i hg
+            obtain ⟨x, rfl, hx⟩ := goneB_sound hg
+            exact .gone hx (shadowB_sound h)
           · split at h
             · rename_i hq; exact .left hq (shadowB_sound h)
             · split at h
@@ -972,6 +972,13 @@ example : shadowB true 8 [] [] [.jforget 1, .drop 1, .off 1] [.jforget 1, .dropF
     ideal `drop` on the flag the move cleared, no emitted `drop`. -/
 example : shadowB true 16 [] [] [.copy 0 2, .off 2, .jpush 0 0, .jforget 2, .drop 2, .off 2]
     [.copy 0 2, .off 2, .jpush 0 0, .jforget 2] = some ([2], [2, 2]) := by decide
+
+/-- A plain emitted `drop` of a slot handed on, after a quiet operation: the
+    quiet operation is skipped before the ideal `drop` is taken as `gone`, so
+    the two `drop`s still pair (`both`). -/
+example : shadowB true 8 [] [2] [.drop 2] [.off 5, .drop 2] = some ([5], [2]) := by decide
+example : shadowB true 16 [] [] [.copy 0 2, .off 2, .jforget 2, .drop 2, .off 2]
+    [.copy 0 2, .off 2, .jforget 2, .off 4, .drop 2] = some ([2, 4], [2, 2]) := by decide
 
 /-- What may not be shadowed: a sink of a register the ideal run has
     cleared, and a drop the ideal run does not make. -/
