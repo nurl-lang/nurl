@@ -204,5 +204,9 @@ public import D.Shadow
   This covers a call's sinks back to back with the registers cleared later, a panic point only
   at a call that may panic, a borrowed argument read through a register, no journal operations
   where the journal is off, and a registration ahead of the slot's `new`, each checked on the
-  shapes AGORA-1130 observed. Still to come: a scope end that runs `dropForce` only while the
-  slot still owns, the embedding of the emitted shapes, and nurl-cert emitting them. -/
+  shapes AGORA-1130 observed. A scope end that runs `dropForce` only while the slot still owns
+  is a fact of the run: `D.Tie.dropForce_step` (a slot that still owns: the ideal `drop` and the
+  emitted `dropForce` free the same block) and `D.Tie.drop_off_id` (a slot handed on: the ideal
+  `drop` changes nothing) are its steps, for the simulation to take by the slot's flag. Still to
+  come: the embedding of the emitted shapes, the simulation that takes them, and nurl-cert
+  emitting them. -/

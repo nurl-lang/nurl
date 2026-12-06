@@ -39,9 +39,11 @@ The differences this covers: a call's sinks back to back with the registers
 cleared later; a panic point only where the callee may panic; a borrowed
 argument read through a register; no journal operations where the journal is
 off (`J = false`); a registration ahead of the slot's `new`. The checks below
-run them on the shapes AGORA-1130 observed. Still to come: a scope end that
-runs `dropForce` only while the slot still owns (a fact of the run, not of the
-operations), and the embedding (`Emb`) of the emitted shapes.
+run them on the shapes AGORA-1130 observed. A scope end that runs `dropForce`
+only while the slot still owns is a fact of the run, not of the operations:
+`dropForce_step` and `drop_off_id` are its two steps, for the simulation to
+take by the slot's flag. Still to come: the embedding (`Emb`) of the emitted
+shapes, and the simulation that takes them.
 -/
 
 namespace D.Tie
@@ -320,6 +322,34 @@ theorem jswap_run {o : D.JOp} (ho : o.jfree = true) {s f : D.Slot} {p : List D.J
     · simp only [D.stepJC, ← hjr.1, hnot]; rfl
     · refine runJOps_cons_some.mpr ⟨{ a1 with jr := (s, f) :: a.jr }, hjr.2 _, ?_⟩
       rw [← hjr.1]; exact h
+
+/-! ## A scope end, by the drop flag
+
+Where a scope ends the ideal run drops the slot by its flag (`drop x`) and the
+emitted one by what the checker knows of the path: `dropForce x` while the slot
+still owns, nothing once it has been handed on. Which one runs is a fact of the
+run, the slot's flag, so these are steps for the simulation, which knows it
+(`FrameRelR`'s `ownIff`), not rules of `Shadow`. -/
+
+/-- **A slot that still owns**: the ideal `drop` and the emitted `dropForce`
+    free the same block. -/
+theorem dropForce_step {J : Bool} {K : List D.Slot} {a a' b b' : D.JState} {x : D.Slot}
+    (hx : x ∉ K) (hf : a.fr.flg x = true) (h : Ag J K a b)
+    (ha : D.stepJC a (.drop x) = some a') (hb : D.stepJC b (.dropForce x) = some b') :
+    Ag J K a' b' := by
+  have hd : D.stepJC a (.drop x) = D.stepJC a (.dropForce x) := by
+    simp only [D.stepJC, hf, ite_true]
+  rw [hd] at ha
+  have := both_step (o := .dropForce x) (fun s hs => by simp [JOp.rd] at hs; subst hs; exact hx)
+    h ha hb
+  simpa [JOp.after, JOp.made] using this
+
+/-- **A slot handed on**: the ideal `drop` of a slot whose flag is off
+    changes nothing, so the emitted run may leave it out. -/
+theorem drop_off_id {a a' : D.JState} {x : D.Slot} (hf : a.fr.flg x = false)
+    (ha : D.stepJC a (.drop x) = some a') : a' = a := by
+  simp only [D.stepJC, hf, Bool.false_eq_true, ite_false, Option.some.injEq] at ha
+  exact ha.symm
 
 /-! ## Whole runs -/
 
