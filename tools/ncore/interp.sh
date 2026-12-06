@@ -33,7 +33,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 [ -x "$NURLC" ] || { echo "interp: $NURLC not found — run ./build.sh" >&2; exit 2; }
 [ -x "$CERT" ] || { echo "interp: $CERT not found — build packages/nurl-cert" >&2; exit 2; }
 
-agree=0; disagree=0; unsup=0; noir=0; slow=0
+agree=0; disagree=0; unsup=0; noir=0; slow=0; agreed_ex=
 : > "$TMP/reasons"
 
 # Each program is a job of its own (JOBS at a time, default nproc); job I
@@ -121,7 +121,10 @@ for i in $(seq 1 "$n"); do
     [ -s "$TMP/r/$i" ] || { lost=$((lost + 1)); echo "  NO RESULT  $(sed -n "${i}p" "$TMP/jobs")"; continue; }
     read -r v why < "$TMP/r/$i"
     case "$v" in
-        agree) agree=$((agree + 1)) ;;
+        agree) agree=$((agree + 1))
+            # (an example that agrees is named: the run's own programs, not
+            # the compiler's tests, are what it covers, AGORA-1108)
+            case "$(sed -n "${i}p" "$TMP/jobs")" in examples\ *) agreed_ex="$agreed_ex $(basename "$(sed -n "${i}p" "$TMP/jobs" | cut -d' ' -f2)" .nu)" ;; esac ;;
         disagree) disagree=$((disagree + 1)); tail -n +2 "$TMP/r/$i" ;;
         unsup) unsup=$((unsup + 1)); echo "$why" >> "$TMP/reasons" ;;
         slow) slow=$((slow + 1)); tail -n +2 "$TMP/r/$i" ;;
@@ -129,7 +132,55 @@ for i in $(seq 1 "$n"); do
     esac
 done
 
+# (a construct the IR leaves implicit is refused, never guessed: an
+# instance of a generic drop hook of the program's own runs where the IR
+# does not say, AGORA-1108)
+refused=0
+cat > "$TMP/gdrop.nu" <<'NU'
+: Cell [T] { T v i n }
+
+@ Cell_drop [T] sink ( Cell T ) c → v { ( nurl_println_int . c n ) }
+
+@ main → i {
+    : ( Cell i ) c @ ( Cell i ) { 7 3 }
+    ^ . c n
+}
+NU
+if "$NURLC" --emit-core=values "$TMP/gdrop.nu" > "$TMP/gdrop.core" 2>/dev/null \
+    && "$CERT" interp "$TMP/gdrop.core" 2>&1 >/dev/null | grep -qF "interp-unsupported: a drop hook of the program's own, whose calls the IR leaves implicit: Cell_drop__"; then :
+else echo "  NOT REFUSED  an instance of a generic drop hook of the program's own"; refused=1; fi
+
+# A text that doubles each turn is refused once the run would hold more
+# than the interpreter's heap bound, before the join is made; a strcmp of
+# texts that differ is refused too (C fixes only the sign of its value,
+# the rest is the linked libc's): never a guess (AGORA-1108)
+cat > "$TMP/grow.nu" <<'NU'
+$ `stdlib/core/string.nu`
+
+@ main → i {
+    : ~ s t `ab`
+    : ~ i k 0
+    ~ < k 40 {
+        = t ( nurl_str_cat t t )
+        = k + k 1
+    }
+    ^ # i ( strlen t )
+}
+NU
+cat > "$TMP/scmp.nu" <<'NU'
+@ main → i {
+    ( nurl_println_int # i ( strcmp `a` `z` ) )
+    ^ 0
+}
+NU
+for g in "grow:a run that holds more than the interpreter's heap bound" "scmp:a strcmp of texts that differ (C fixes only the sign of its value)"; do
+    if "$NURLC" --emit-core=values "$TMP/${g%%:*}.nu" > "$TMP/${g%%:*}.core" 2>/dev/null \
+        && "$CERT" interp "$TMP/${g%%:*}.core" 2>&1 >/dev/null | grep -qxF "interp-unsupported: ${g#*:}"; then :
+    else echo "  NOT REFUSED  ${g%%:*}: ${g#*:}"; refused=1; fi
+done
+
 echo "interp: $agree agree, $disagree disagree, $unsup not run (by reason below), $noir with no IR or no binary"
+[ -z "$agreed_ex" ] || echo "  examples that agree:$agreed_ex"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
 [ "$lost" = 0 ] || echo "  $lost programs with no verdict"
-[ "$disagree" = 0 ] && [ "$slow" = 0 ] && [ "$lost" = 0 ] && [ "$xrc" = 0 ]
+[ "$disagree" = 0 ] && [ "$slow" = 0 ] && [ "$lost" = 0 ] && [ "$xrc" = 0 ] && [ "$refused" = 0 ]

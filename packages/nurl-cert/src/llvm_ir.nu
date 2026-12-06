@@ -194,9 +194,16 @@ $ `util.nu`
 }
 
 @ __ll_is_not_type s w → b {
-    ^ | | | != 0 ( nurl_str_eq w `true` ) != 0 ( nurl_str_eq w `false` )
-    | != 0 ( nurl_str_eq w `null` ) != 0 ( nurl_str_eq w `undef` )
-    | != 0 ( nurl_str_eq w `zeroinitializer` ) != 0 ( nurl_str_eq w `poison` )
+    // (told by the first byte, then one comparison: a type - `i64`, `ptr`,
+    // `%T`, `{ … }` - meets at most one, where it met six)
+    : i c ( nurl_str_get w 0 )
+    ? == c 116 { ^ != 0 ( nurl_str_eq w `true` ) } {}
+    ? == c 102 { ^ != 0 ( nurl_str_eq w `false` ) } {}
+    ? == c 110 { ^ != 0 ( nurl_str_eq w `null` ) } {}
+    ? == c 117 { ^ != 0 ( nurl_str_eq w `undef` ) } {}
+    ? == c 122 { ^ != 0 ( nurl_str_eq w `zeroinitializer` ) } {}
+    ? == c 112 { ^ != 0 ( nurl_str_eq w `poison` ) } {}
+    ^ F
 }
 
 // Read one LLVM type starting at t[i0] (spaces skipped).
