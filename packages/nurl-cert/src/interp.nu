@@ -12,14 +12,26 @@
 //
 // Numbers are kept as `i`, the 64 bits of the value, normalised to the
 // width and sign of their type (`i64`, `i32`, `u8`, `i1`, …) on every
-// store. An operator is the one docs/spec.md §6.1 defines (formal/F/Ops.lean
+// store. An aggregate (a struct, an option, a result, an enum value), a
+// `Vec` and a `String` are values of the run's heap (AGORA-1108): an
+// aggregate's items are its fields or its variant's payloads, a Vec's its
+// elements, a String's its bytes. The library is run at its API, not its
+// raw code: a call of `vec_new`, `vec_push`, `vec_at`, `vec_len`,
+// `vec_pop`, `vec_free`, `string_from`, `string_push_str`, `string_len`,
+// `string_data` and their kin (`_ix_api`) does what formal/B/Summaries.lean's
+// row for it says on the heap's Vec or String, never what its body does
+// with the runtime's allocator. A copy of an aggregate is its own: a
+// binding, an argument, an element or a field given one gets a copy (a
+// Vec or a String is moved or lent, never copied by a `use`). An operator is the one docs/spec.md §6.1 defines (formal/F/Ops.lean
 // is the same table in Lean): `+ - *` wrap; `/ %` by zero, and signed
 // `MIN / -1`, panic; a shift count outside the width panics.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
 $ `coreir.nu`
+$ `llvm_ir.nu`
 
 // What a run of statements ended with.
 : i IX_NEXT 0
@@ -43,6 +55,132 @@ $ `coreir.nu`
     // the last call's `inout` parameters: their positions and final values
     ( Vec i ) outi
     ( Vec i ) outv
+    // (AGORA-1108) the heap: each value's kind (HK_*), an aggregate's
+    // variant (`-`: a struct), its items (fields, payloads, elements) and
+    // which of them are values of the heap themselves, a String's bytes
+    ( Vec i ) hkind
+    ( Vec String ) htag
+    ( Vec ( Vec i ) ) hitems
+    ( Vec ( Vec i ) ) hrefs
+    ( Vec String ) hbytes
+    // the IR's functions by name (index into ir.fns), and the library call
+    // each runs as (`_ix_api`; 0: its body)
+    ( HashMap String i ) fidx
+    ( Vec i ) fapi
+    // `<type>\t<field>` -> the field's position; the same key -> its type
+    ( HashMap String i ) fpos
+    ( HashMap String i ) ftyp
+    ( Vec String ) ftyv
+}
+
+// (AGORA-1108) A value of the heap is IX_HB + its index: `_ix_obj` checks
+// the range, and only a value of a type `_ix_isref_ty` names is taken for
+// one, so a number is never read as a value of the heap.
+: i IX_HB 4611686018427387904
+: i HK_AGG 1
+: i HK_VEC 2
+: i HK_STR 3
+// a closure: its body's function (`htag`) and what it captured (`hitems`)
+: i HK_CLO 4
+
+// Is a value of type `ty` one of the heap's: a named aggregate, a Vec or a
+// String (`%Name`), or an inline aggregate (`{ … }`)? Not a number, a raw
+// text (`i8*`), a pointer or `void`.
+@ _ix_isref_ty s ty → b {
+    : i n ( nurl_str_len ty )
+    ? == n 0 { ^ F } {}
+    ? == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
+    : i c ( nurl_str_get ty 0 )
+    ^ | == c 37 == c 123
+}
+
+// The heap index of value `v`, or -1 when it is none.
+@ _ix_obj IState st i v → i {
+    : i h - v IX_HB
+    ? | < h 0 >= h ( vec_len [i] . st hkind ) { ^ -1 } {}
+    ^ h
+}
+
+@ _ix_kind IState st i v → i {
+    : i h ( _ix_obj st v )
+    ? < h 0 { ^ 0 } {}
+    ^ ( vec_at [i] . st hkind h )
+}
+
+@ _ix_new inout IState st i kind s tag ( Vec i ) items ( Vec i ) refs → i {
+    : i h ( vec_len [i] . st hkind )
+    ( vec_push [i] . st hkind kind )
+    ( vec_push [String] . st htag ( string_from tag ) )
+    ( vec_push [( Vec i )] . st hitems ( vec_clone [i] items ) )
+    ( vec_push [( Vec i )] . st hrefs ( vec_clone [i] refs ) )
+    ( vec_push [String] . st hbytes ( string_new ) )
+    ^ + IX_HB h
+}
+
+// A new String of the heap holding `bytes`.
+@ _ix_new_str inout IState st String bytes → i {
+    : ( Vec i ) none ( vec_new [i] )
+    : i v ( _ix_new st HK_STR `-` none none )
+    ( vec_put [String] . st hbytes - v IX_HB ( string_clone bytes ) )
+    ^ v
+}
+
+@ _ix_item IState st i h i k → i { ^ ( vec_at [i] ( vec_at [( Vec i )] . st hitems h ) k ) }
+
+@ _ix_isref IState st i h i k → b { ^ != 0 ( vec_at [i] ( vec_at [( Vec i )] . st hrefs h ) k ) }
+
+@ _ix_nitems IState st i h → i { ^ ( vec_len [i] ( vec_at [( Vec i )] . st hitems h ) ) }
+
+@ _ix_set_item inout IState st i h i k i v → v {
+    : b _u ( vec_update [( Vec i )] . st hitems h \ inout ( Vec i ) x → v { ( vec_put [i] x k v ) } )
+}
+
+// A clone of `v`, as the value's clone makes one: an aggregate, a Vec
+// and a String each a new block, the ones among their items cloned too; a
+// closure, whose environment no call changes, the same; a number itself.
+@ _ix_clone inout IState st i v → i {
+    : i h ( _ix_obj st v )
+    ? < h 0 { ^ v } {}
+    : i kd ( vec_at [i] . st hkind h )
+    ? == kd HK_STR { ^ ( _ix_new_str st ( string_clone ( vec_at [String] . st hbytes h ) ) ) } {}
+    ? & != kd HK_AGG != kd HK_VEC { ^ v } {}
+    : ~ ( Vec i ) its ( vec_clone [i] ( vec_at [( Vec i )] . st hitems h ) )
+    : ( Vec i ) rs ( vec_clone [i] ( vec_at [( Vec i )] . st hrefs h ) )
+    : String tag ( string_clone ( vec_at [String] . st htag h ) )
+    : ~ i k 0
+    ~ < k ( vec_len [i] its ) {
+        ? != 0 ( vec_at [i] rs k ) { ( vec_put [i] its k ( _ix_clone st ( vec_at [i] its k ) ) ) } {}
+        = k + k 1
+    }
+    ^ ( _ix_new st kd ( string_data tag ) its rs )
+}
+
+// A copy of `v` where it is an aggregate: its own items, the aggregates
+// among them copied too (a Vec or a String among them is the copy's by a
+// move, as the source's was). Anything else is `v`.
+@ _ix_copy inout IState st i v → i {
+    : i h ( _ix_obj st v )
+    ? < h 0 { ^ v } {}
+    ? != ( vec_at [i] . st hkind h ) HK_AGG { ^ v } {}
+    : ~ ( Vec i ) its ( vec_clone [i] ( vec_at [( Vec i )] . st hitems h ) )
+    : ( Vec i ) rs ( vec_clone [i] ( vec_at [( Vec i )] . st hrefs h ) )
+    : String tag ( string_clone ( vec_at [String] . st htag h ) )
+    : ~ i k 0
+    ~ < k ( vec_len [i] its ) {
+        ? != 0 ( vec_at [i] rs k ) { ( vec_put [i] its k ( _ix_copy st ( vec_at [i] its k ) ) ) } {}
+        = k + k 1
+    }
+    ^ ( _ix_new st HK_AGG ( string_data tag ) its rs )
+}
+
+// `v` handed to a holder of type `ty` (a binding, a field, an element, a
+// parameter, a capture): a copy if it is an aggregate; a Vec or a String
+// the holder shares - a binding or a literal of a lent one is a view of it
+// (h218), a capture holds its binding's handle, and a source that handed
+// it over is not read again (the checker's moves).
+@ _ix_give inout IState st s ty i v → i {
+    ? ( _ix_isref_ty ty ) { ^ ( _ix_copy st v ) } {}
+    ^ v
 }
 
 // The IR's blocks of one function: for each statement that opens one, the
@@ -50,6 +188,9 @@ $ `coreir.nu`
 : IBlocks {
     ( Vec i ) endof
     ( Vec i ) midof
+    // (AGORA-1108) a `match`'s first `arm`, an `arm`'s next one or the
+    // match's `end` (-1: none)
+    ( Vec i ) armnx
 }
 
 @ _ix_w CoreFn fn i k i j → s { ^ ( core_word fn k j ) }
@@ -62,8 +203,11 @@ $ `coreir.nu`
     : i n ( _ix_nst fn )
     : ( Vec i ) endof ( vec_new [i] )
     : ( Vec i ) midof ( vec_new [i] )
+    : ( Vec i ) armnx ( vec_new [i] )
+    // (each match's last arm seen so far)
+    : ( Vec i ) lasta ( vec_new [i] )
     : ~ i k 0
-    ~ < k n { ( vec_push [i] endof -1 ) ( vec_push [i] midof -1 ) = k + k 1 }
+    ~ < k n { ( vec_push [i] endof -1 ) ( vec_push [i] midof -1 ) ( vec_push [i] armnx -1 ) ( vec_push [i] lasta -1 ) = k + k 1 }
     : ( Vec i ) st ( vec_new [i] )
     = k 0
     ~ < k n {
@@ -76,15 +220,29 @@ $ `coreir.nu`
                 : i m ( vec_len [i] st )
                 ? > m 0 { ( vec_put [i] midof ( vec_at [i] st - m 1 ) k ) } {}
             } {
-                ? != 0 ( nurl_str_eq w `end` ) {
-                    : i o ?? ( vec_pop [i] st ) { T x → x F _ → -1 }
-                    ? >= o 0 { ( vec_put [i] endof o k ) } {}
-                } {}
+                ? != 0 ( nurl_str_eq w `arm` ) {
+                    : i m ( vec_len [i] st )
+                    ? > m 0 {
+                        : i o ( vec_at [i] st - m 1 )
+                        : i la ( vec_at [i] lasta o )
+                        ( vec_put [i] armnx ? < la 0 o la k )
+                        ( vec_put [i] lasta o k )
+                    } {}
+                } {
+                    ? != 0 ( nurl_str_eq w `end` ) {
+                        : i o ?? ( vec_pop [i] st ) { T x → x F _ → -1 }
+                        ? >= o 0 {
+                            ( vec_put [i] endof o k )
+                            : i la ( vec_at [i] lasta o )
+                            ? >= la 0 { ( vec_put [i] armnx la k ) } {}
+                        } {}
+                    } {}
+                }
             }
         }
         = k + k 1
     }
-    ^ @ IBlocks { endof midof }
+    ^ @ IBlocks { endof midof armnx }
 }
 
 // A decimal number, or `none`.
@@ -197,18 +355,81 @@ $ `coreir.nu`
     ^ @ ?i { F }
 }
 
+// (AGORA-1108) Where place `w` (`vN`, or `vN/<field>/…`) of `fn` ends: the
+// variable's frame position, and the aggregate (heap index; -1: the
+// variable itself) and item the path reaches, with the item's type. A path
+// through an element (`*`) or a member by number (`#n`) is not run.
+: IPlace {
+    i p
+    i h
+    i k
+    String ty
+}
+
+@ _ix_resolve CoreFn fn ( Vec i ) vals IState st s w → !IPlace String {
+    : ( Vec String ) parts ( string_split ( string_from w ) `/` )
+    : i np ( vec_len [String] parts )
+    : s w0 ( string_data ( vec_at [String] parts 0 ) )
+    : i id ?? ( _ix_num w0 1 ) { T x → x F _ → -1 }
+    : i p ( core_var_pos fn id )
+    ? | | < p 0 < ( nurl_str_len w0 ) 2 != ( nurl_str_get w0 0 ) 118 {
+        : String m ( string_from `a place of no variable of the frame: ` )
+        ( string_push_str m w )
+        ^ @ !IPlace String { F m }
+    } {}
+    : ~ String ty ( string_from ( _ix_vty fn id ) )
+    : ~ i h -1
+    : ~ i k -1
+    : ~ i j 1
+    ~ < j np {
+        : i cur ? < h 0 ( vec_at [i] vals * p 2 ) ( _ix_item st h k )
+        ? & < h 0 == 0 ( vec_at [i] vals + * p 2 1 ) {
+            : String m ( string_from `a variable read before the IR gives it a value: ` )
+            ( string_push_str m w0 )
+            ^ @ !IPlace String { F m }
+        } {}
+        : i ch ( _ix_obj st cur )
+        ? | < ch 0 != ( _ix_kind st cur ) HK_AGG {
+            : String m ( string_from `a place through a value that is no aggregate of the run: ` )
+            ( string_push_str m w )
+            ^ @ !IPlace String { F m }
+        } {}
+        : String key ( string_clone ty )
+        ( string_push_str key `\t` )
+        ( string_push_str key ( string_data ( vec_at [String] parts j ) ) )
+        : i fi ( ll_map_get . st fpos ( string_data key ) )
+        ? | < fi 0 >= fi ( _ix_nitems st ch ) {
+            : String m ( string_from `a place the interpreter does not run: ` )
+            ( string_push_str m w )
+            ^ @ !IPlace String { F m }
+        } {}
+        = ty ( string_clone ( vec_at [String] . st ftyv ( ll_map_get . st ftyp ( string_data key ) ) ) )
+        = h ch
+        = k fi
+        = j + j 1
+    }
+    ^ @ !IPlace String { T @ IPlace { p h k ty } }
+}
+
 // The value of operand `w`, the `oi`-th of statement `k`, in the frame, or
 // the reason it has none.
 @ _ix_op CoreFn fn ( Vec i ) vals inout IState st i k i oi s w → !i String {
     ? != 0 ( nurl_str_eq w `T` ) { ^ @ !i String { T 1 } } {}
     ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 118 {
+        ? ( string_contains ( string_from w ) `/` ) {
+            : IPlace pl ?? ( _ix_resolve fn vals st w ) { T x → x F e → { ^ @ !i String { F e } } }
+            ? < . pl h 0 { ^ @ !i String { T ( vec_at [i] vals * . pl p 2 ) } } {}
+            ^ @ !i String { T ( _ix_item st . pl h . pl k ) }
+        } {}
         : i id ?? ( _ix_num w 1 ) { T x → x F _ → -1 }
         : i p ( core_var_pos fn id )
         // (a frame holds two words a variable: its value, and whether the
         // run gave it one - a variable the IR reads before any statement
-        // gave it a value is not run, never read as 0)
+        // gave it a value is not run, never read as 0; a `void` one has
+        // the one value there is)
         ? >= p 0 {
             ? == 0 ( vec_at [i] vals + * p 2 1 ) {
+                ? != 0 ( nurl_str_eq ( _ix_vty fn id ) `void` ) { ^ @ !i String { T 0 } } {}
                 : String m ( string_from `a variable read before the IR gives it a value: ` )
                 ( string_push_str m w )
                 ^ @ !i String { F m }
@@ -219,6 +440,10 @@ $ `coreir.nu`
     ? != 0 ( nurl_str_eq w `c` ) {
         ?? ( _ix_cval fn st k oi ) { T x → { ^ @ !i String { T x } } F → {} }
         ^ @ !i String { F ( string_from `an operand the IR does not track (c)` ) }
+    } {}
+    // (AGORA-1120) an element read's literal index, `c<n>`
+    ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 99 {
+        ?? ( _ix_num w 1 ) { T x → { ^ @ !i String { T x } } F _ → {} }
     } {}
     : String m ( string_from `an operand that is no number of the frame: ` )
     ( string_push_str m w )
@@ -232,12 +457,28 @@ $ `coreir.nu`
     ^ ( string_data . ( vec_at [CoreVar] . fn vars r ) ty )
 }
 
-@ _ix_opty CoreFn fn s w → s {
+// The type of operand `w`: a variable's, a field's at the end of a place
+// (`<type>\t<field>`, from the `ty` lines), `i64` for a literal index
+// (`c<n>`), `i1` for anything else.
+@ _ix_opty CoreFn fn IState st s w → String {
     ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 118 {
-        : i id ?? ( _ix_num w 1 ) { T x → x F _ → -1 }
-        ^ ( _ix_vty fn id )
+        : ( Vec String ) parts ( string_split ( string_from w ) `/` )
+        : i id ?? ( _ix_num ( string_data ( vec_at [String] parts 0 ) ) 1 ) { T x → x F _ → -1 }
+        : ~ String ty ( string_from ( _ix_vty fn id ) )
+        : ~ i j 1
+        ~ < j ( vec_len [String] parts ) {
+            : String key ( string_clone ty )
+            ( string_push_str key `\t` )
+            ( string_push_str key ( string_data ( vec_at [String] parts j ) ) )
+            : i ti ( ll_map_get . st ftyp ( string_data key ) )
+            ? < ti 0 { ^ ( string_new ) } {}
+            = ty ( string_clone ( vec_at [String] . st ftyv ti ) )
+            = j + j 1
+        }
+        ^ ty
     } {}
-    ^ `i1`
+    ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 99 { ^ ( string_from `i64` ) } {}
+    ^ ( string_from `i1` )
 }
 
 @ _ix_unsup inout IState st s why → i {
@@ -266,7 +507,8 @@ $ `coreir.nu`
     } {}
     : s w1 ( _ix_w fn k w0 )
     : i a ?? ( _ix_op fn vals st k ob w1 ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
-    : s oty ( _ix_opty fn w1 )
+    : String otys ( _ix_opty fn st w1 )
+    : s oty ( string_data otys )
     : i ow ( _ix_width oty )
     : i rw ( _ix_width rty )
     ? | == ow 0 == rw 0 { ^ ( _ix_unsup2 st `a computation on a type the interpreter does not run: ` oty ) } {}
@@ -334,8 +576,51 @@ $ `coreir.nu`
     : s kind ( _ix_w fn k j )
     ? != 0 ( nurl_str_eq kind `none` ) { = . st rv 0 ^ IX_NEXT } {}
     ? != 0 ( nurl_str_eq kind `use` ) {
+        : s uw ( _ix_w fn k + j 1 )
+        : i v ?? ( _ix_op fn vals st k ob uw ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
+        : String uty ( _ix_opty fn st uw )
+        = . st rv ( _ix_give st ( string_data uty ) v )
+        ^ IX_NEXT
+    } {}
+    // (AGORA-1108) a literal: `agg <variant> <n> <op>… <type>`
+    ? != 0 ( nurl_str_eq kind `agg` ) {
+        : s tag ( _ix_w fn k + j 1 )
+        : i n ?? ( _ix_num ( _ix_w fn k + j 2 ) 0 ) { T x → x F _ → -1 }
+        ? < n 0 { ^ ( _ix_unsup st `a literal of no count` ) } {}
+        // (a slice literal, `{ T*, i64 }`, points at memory the run has no
+        // model of)
+        : ~ i q + + j 3 n
+        ~ < q ( core_nwords fn k ) {
+            ? ( string_contains ( string_from ( _ix_w fn k q ) ) `*` ) { ^ ( _ix_unsup st `a literal of a type that holds a pointer (a slice)` ) } {}
+            = q + q 1
+        }
+        : ( Vec i ) items ( vec_new [i] )
+        : ( Vec i ) refs ( vec_new [i] )
+        : ~ i a 0
+        ~ < a n {
+            : s aw ( _ix_w fn k + + j 3 a )
+            : i v ?? ( _ix_op fn vals st k + ob a aw ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
+            : String aty ( _ix_opty fn st aw )
+            ( vec_push [i] items ( _ix_give st ( string_data aty ) v ) )
+            ( vec_push [i] refs ? ( _ix_isref_ty ( string_data aty ) ) 1 0 )
+            = a + a 1
+        }
+        = . st rv ( _ix_new st HK_AGG tag items refs )
+        ^ IX_NEXT
+    } {}
+    // (AGORA-1108) `payload <op> <variant> <i>`: the matched value's
+    // payload i, of the variant the arm names
+    ? != 0 ( nurl_str_eq kind `payload` ) {
         : i v ?? ( _ix_op fn vals st k ob ( _ix_w fn k + j 1 ) ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
-        = . st rv v
+        : i h ( _ix_obj st v )
+        ? | < h 0 != ( _ix_kind st v ) HK_AGG { ^ ( _ix_unsup st `a payload of a value that is no aggregate of the run` ) } {}
+        ? == 0 ( nurl_str_eq ( string_data ( vec_at [String] . st htag h ) ) ( _ix_w fn k + j 2 ) ) {
+            ^ ( _ix_unsup st `a payload of another variant than the value's` )
+        } {}
+        : i pi ?? ( _ix_num ( _ix_w fn k + j 3 ) 0 ) { T x → x F _ → -1 }
+        ? | < pi 0 >= pi ( _ix_nitems st h ) { ^ ( _ix_unsup st `a payload the value does not have` ) } {}
+        : i pv ( _ix_item st h pi )
+        = . st rv ? ( _ix_isref st h pi ) ( _ix_copy st pv ) pv
         ^ IX_NEXT
     } {}
     ? != 0 ( nurl_str_eq kind `scalar` ) {
@@ -357,17 +642,71 @@ $ `coreir.nu`
         } {}
         ^ ( _ix_compute fn vals st k + j 2 ob n op ( core_vword fn k 1 ) )
     } {}
+    // (AGORA-1108) a closure: its body and the values it captures
+    ? != 0 ( nurl_str_eq kind `closure` ) {
+        : s body ( _ix_w fn k + j 1 )
+        : i n ?? ( _ix_num ( _ix_w fn k + j 2 ) 0 ) { T x → x F _ → -1 }
+        ? < n 0 { ^ ( _ix_unsup st `a closure of no count` ) } {}
+        : ( Vec i ) items ( vec_new [i] )
+        : ( Vec i ) refs ( vec_new [i] )
+        : ~ i a 0
+        ~ < a n {
+            : s aw ( _ix_w fn k + + j 3 a )
+            : i v ?? ( _ix_op fn vals st k + ob a aw ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
+            : String aty ( _ix_opty fn st aw )
+            ( vec_push [i] items ( _ix_give st ( string_data aty ) v ) )
+            ( vec_push [i] refs ? ( _ix_isref_ty ( string_data aty ) ) 1 0 )
+            = a + a 1
+        }
+        = . st rv ( _ix_new st HK_CLO body items refs )
+        ^ IX_NEXT
+    } {}
+    // (AGORA-1108) a call through a closure: `callind <n> <closure> <op>…`
+    ? != 0 ( nurl_str_eq kind `callind` ) {
+        : i n ?? ( _ix_num ( _ix_w fn k + j 1 ) 0 ) { T x → x F _ → -1 }
+        ? < n 1 { ^ ( _ix_unsup st `a call through no closure` ) } {}
+        : i cv ?? ( _ix_op fn vals st k ob ( _ix_w fn k + j 2 ) ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
+        : i ch ( _ix_obj st cv )
+        ? | < ch 0 != ( _ix_kind st cv ) HK_CLO { ^ ( _ix_unsup st `a call through what is no closure of the run` ) } {}
+        : String body ( string_clone ( vec_at [String] . st htag ch ) )
+        : i fi ( ll_map_get . st fidx ( string_data body ) )
+        ? < fi 0 { ^ ( _ix_unsup2 st `a closure of a body the IR does not have: ` ( string_data body ) ) } {}
+        : ( Vec i ) caps ( vec_clone [i] ( vec_at [( Vec i )] . st hitems ch ) )
+        : ( Vec i ) args ( vec_new [i] )
+        : ~ i a 1
+        ~ < a n {
+            : i v ?? ( _ix_op fn vals st k + ob a ( _ix_w fn k + + j 2 a ) ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
+            ( vec_push [i] args v )
+            = a + a 1
+        }
+        = . st outi ( vec_new [i] )
+        = . st outv ( vec_new [i] )
+        : i rc ( _ix_invoke ir fi ( string_data body ) args caps st )
+        ? != rc IX_NEXT { ^ rc } {}
+        : i rv . st rv
+        : ~ i q 0
+        ~ < q ( vec_len [i] . st outi ) {
+            : i wr ( _ix_assign fn vals st ( _ix_w fn k + + + j 2 1 ( vec_at [i] . st outi q ) ) ( vec_at [i] . st outv q ) )
+            ? != wr IX_NEXT { ^ wr } {}
+            = q + q 1
+        }
+        = . st rv rv
+        ^ IX_NEXT
+    } {}
     ? != 0 ( nurl_str_eq kind `call` ) {
         : s callee ( _ix_w fn k + j 1 )
         : i n ?? ( _ix_num ( _ix_w fn k + j 2 ) 0 ) { T x → x F _ → -1 }
         : ( Vec i ) args ( vec_new [i] )
+        : ( Vec String ) atys ( vec_new [String] )
         : ~ i a 0
         ~ < a n {
-            : i v ?? ( _ix_op fn vals st k + ob a ( _ix_w fn k + + j 3 a ) ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
+            : s aw ( _ix_w fn k + + j 3 a )
+            : i v ?? ( _ix_op fn vals st k + ob a aw ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
             ( vec_push [i] args v )
+            ( vec_push [String] atys ( _ix_opty fn st aw ) )
             = a + a 1
         }
-        : i rc ( _ix_call ir callee args st )
+        : i rc ( _ix_call ir callee args atys st )
         ? != rc IX_NEXT { ^ rc } {}
         // an `inout` argument gets the parameter's last value back: the
         // borrow rules let nothing else reach it during the call
@@ -375,9 +714,8 @@ $ `coreir.nu`
         : ~ i q 0
         ~ < q ( vec_len [i] . st outi ) {
             : i pa ( vec_at [i] . st outi q )
-            : i p ( _ix_place fn ( _ix_w fn k + + j 3 pa ) )
-            ? < p 0 { ^ ( _ix_unsup2 st `an inout argument that is no whole variable: ` callee ) } {}
-            ( _ix_store fn vals p ( vec_at [i] . st outv q ) )
+            : i wr ( _ix_assign fn vals st ( _ix_w fn k + + j 3 pa ) ( vec_at [i] . st outv q ) )
+            ? != wr IX_NEXT { ^ wr } {}
             = q + q 1
         }
         = . st rv rv
@@ -386,13 +724,24 @@ $ `coreir.nu`
     ^ ( _ix_unsup2 st `a right-hand side the interpreter does not run: ` kind )
 }
 
-// The variable a place names (a whole `vN`), or -1.
-@ _ix_place CoreFn fn s w → i {
-    ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 118 {
-        : i id ?? ( _ix_num w 1 ) { T x → x F _ → -1 }
-        ^ ( core_var_pos fn id )
-    } {}
-    ^ -1
+// (AGORA-1108) Store `v` in place `w`: a whole variable, or an aggregate's
+// field the place's path reaches, normalised to its type.
+@ _ix_assign CoreFn fn inout ( Vec i ) vals inout IState st s w i v → i {
+    : IPlace pl ?? ( _ix_resolve fn vals st w ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
+    ? < . pl h 0 { ( _ix_store fn vals . pl p v ) ^ IX_NEXT } {}
+    : i wd ( _ix_width ( string_data . pl ty ) )
+    ( _ix_set_item st . pl h . pl k ? == wd 0 v ( _ix_norm v wd ( _ix_signed ( string_data . pl ty ) ) ) )
+    ^ IX_NEXT
+}
+
+// Is place `w` (`vN`, `vN/field…`) an owner's: a field, or a variable
+// that is no temporary?
+@ _ix_owner_place CoreFn fn s w → b {
+    ? ( string_contains ( string_from w ) `/` ) { ^ T } {}
+    : i id ?? ( _ix_num w 1 ) { T x → x F _ → -1 }
+    : i p ( core_var_pos fn id )
+    ? < p 0 { ^ F } {}
+    ^ != . ( vec_at [CoreVar] . fn vars ( vec_at [i] . fn vrec p ) ) kind 2
 }
 
 // Store `v` in variable position `p`, normalised to its type.
@@ -433,11 +782,19 @@ $ `coreir.nu`
                     = k + k 1
                 } {
                     ? != 0 ( nurl_str_eq w `assign` ) {
-                        : i p ( _ix_place fn ( _ix_w fn k 1 ) )
-                        ? < p 0 { ^ ( _ix_unsup2 st `an assignment to a place the interpreter does not run: ` ( _ix_w fn k 1 ) ) } {}
                         : i r ( _ix_rv ir fn vals st k 2 1 )
                         ? != r IX_NEXT { ^ r } {}
-                        ( _ix_store fn vals p . st rv )
+                        // (an assignment into an owner - a binding, a parameter,
+                        // a field - of a Vec or a String the source only lent
+                        // copies it, #697, and one handed over the source does
+                        // not read again: a clone reads the same either way. A
+                        // join's temporary takes its arm's value as it is)
+                        : s aw ( _ix_w fn k 1 )
+                        : ~ i av . st rv
+                        : String atys ( _ix_opty fn st aw )
+                        ? & ( _ix_isref_ty ( string_data atys ) ) ( _ix_owner_place fn aw ) { = av ( _ix_clone st av ) } {}
+                        : i ar ( _ix_assign fn vals st aw av )
+                        ? != ar IX_NEXT { ^ ar } {}
                         = k + k 1
                     } {
                         ? != 0 ( nurl_str_eq w `eval` ) {
@@ -481,24 +838,334 @@ $ `coreir.nu`
                                     }
                                     = k + e 1
                                 } {
-                                    ? != 0 ( nurl_str_eq w `ret` ) {
-                                        : s o ( _ix_w fn k 1 )
-                                        ? != 0 ( nurl_str_eq o `-` ) { = . st rv 0 ^ IX_RET } {}
-                                        : i v ?? ( _ix_op fn vals st k 0 o ) { T x → x F ex → { ^ ( _ix_unsup st ( string_data ex ) ) } }
-                                        = . st rv v
-                                        ^ IX_RET
+                                    ? != 0 ( nurl_str_eq w `match` ) {
+                                        : i r ( _ix_match ir fn bl vals st k )
+                                        ? != r IX_NEXT { ^ r } {}
+                                        = k + ( vec_at [i] . bl endof k ) 1
                                     } {
-                                        ? != 0 ( nurl_str_eq w `break` ) { ^ IX_BREAK } {
-                                            ? != 0 ( nurl_str_eq w `continue` ) { ^ IX_CONTINUE } {
-                                                ^ ( _ix_unsup2 st `a statement the interpreter does not run: ` w )
-                                            } } } } } } } } } }
+                                        ? != 0 ( nurl_str_eq w `foreach` ) {
+                                            : i r ( _ix_foreach ir fn bl vals st k )
+                                            ? != r IX_NEXT { ^ r } {}
+                                            = k + ( vec_at [i] . bl endof k ) 1
+                                        } {
+                                            ? != 0 ( nurl_str_eq w `ret` ) {
+                                                : s o ( _ix_w fn k 1 )
+                                                ? != 0 ( nurl_str_eq o `-` ) { = . st rv 0 ^ IX_RET } {}
+                                                : i v ?? ( _ix_op fn vals st k 0 o ) { T x → x F ex → { ^ ( _ix_unsup st ( string_data ex ) ) } }
+                                                = . st rv v
+                                                ^ IX_RET
+                                            } {
+                                                ? != 0 ( nurl_str_eq w `break` ) { ^ IX_BREAK } {
+                                                    ? != 0 ( nurl_str_eq w `continue` ) { ^ IX_CONTINUE } {
+                                                        ^ ( _ix_unsup2 st `a statement the interpreter does not run: ` w )
+                                                    } } } } } } } } } } } }
     }
     ^ IX_NEXT
 }
 
+// (AGORA-1108) `match <op>` at statement `k`: the first arm whose pattern
+// the value has - an aggregate's variant, a number, `T` / `F` of a `b`,
+// `_` any - runs, to the next arm. A value no arm takes is not run.
+@ _ix_match CoreIR ir CoreFn fn IBlocks bl inout ( Vec i ) vals inout IState st i k → i {
+    : i e ( vec_at [i] . bl endof k )
+    ? < e 0 { ^ ( _ix_unsup st `a match with no end` ) } {}
+    : s ow ( _ix_w fn k 1 )
+    : i v ?? ( _ix_op fn vals st k 0 ow ) { T x → x F ex → { ^ ( _ix_unsup st ( string_data ex ) ) } }
+    : String oty ( _ix_opty fn st ow )
+    : b isagg ( _ix_isref_ty ( string_data oty ) )
+    ? & isagg != ( _ix_kind st v ) HK_AGG { ^ ( _ix_unsup st `a match of a value that is no aggregate of the run` ) } {}
+    : ~ i a ( vec_at [i] . bl armnx k )
+    ~ & >= a 0 < a e {
+        : i nx ( vec_at [i] . bl armnx a )
+        ? < nx 0 { ^ ( _ix_unsup st `an arm with no end` ) } {}
+        // (an or-pattern's variants each a word; `?` after a variant: the
+        // arm is taken only where a literal payload or a guard holds, which
+        // the IR does not show)
+        : i nw ( core_nwords fn a )
+        : ~ b hit F
+        : ~ b cond F
+        : ~ i j 1
+        ~ < j nw {
+            : s pat ( _ix_w fn a j )
+            ? != 0 ( nurl_str_eq pat `?` ) { = cond T } {
+                ? != 0 ( nurl_str_eq pat `_` ) { = hit T } {
+                    ? isagg {
+                        ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . st htag ( _ix_obj st v ) ) ) pat ) { = hit T } {}
+                    } {
+                        ? != 0 ( nurl_str_eq pat `T` ) { ? != v 0 { = hit T } {} } {
+                            ? != 0 ( nurl_str_eq pat `F` ) { ? == v 0 { = hit T } {} } {
+                                : i pn ?? ( _ix_num pat 0 ) { T x → x F _ → { ^ ( _ix_unsup2 st `an arm pattern the interpreter does not run: ` pat ) } }
+                                ? == pn v { = hit T } {}
+                            }
+                        }
+                    }
+                }
+            }
+            = j + j 1
+        }
+        ? & hit cond { ^ ( _ix_unsup st `an arm taken on a literal payload or a guard, which the IR does not show` ) } {}
+        ? hit { ^ ( _ix_range ir fn bl vals st + a 1 nx ) } {}
+        = a nx
+    }
+    ^ ( _ix_unsup st `a value no arm of the match takes` )
+}
+
+// (AGORA-1108) `foreach <v> <op>` at statement `k`, over a Vec: each
+// element in order bound to v, the body run for it.
+@ _ix_foreach CoreIR ir CoreFn fn IBlocks bl inout ( Vec i ) vals inout IState st i k → i {
+    : i e ( vec_at [i] . bl endof k )
+    ? < e 0 { ^ ( _ix_unsup st `a foreach with no end` ) } {}
+    : i id ?? ( _ix_num ( _ix_w fn k 1 ) 0 ) { T x → x F _ → -1 }
+    : i p ( core_var_pos fn id )
+    ? < p 0 { ^ ( _ix_unsup st `a foreach of no variable` ) } {}
+    : i v ?? ( _ix_op fn vals st k 0 ( _ix_w fn k 2 ) ) { T x → x F ex → { ^ ( _ix_unsup st ( string_data ex ) ) } }
+    ? != ( _ix_kind st v ) HK_VEC { ^ ( _ix_unsup st `a foreach over what is no Vec of the run` ) } {}
+    : i h ( _ix_obj st v )
+    : ~ i q 0
+    ~ < q ( _ix_nitems st h ) {
+        = . st steps + . st steps 1
+        ? > . st steps 50000000 { ^ ( _ix_unsup st `a run longer than the interpreter's bound` ) } {}
+        : i ev ( _ix_item st h q )
+        ( _ix_store fn vals p ? ( _ix_isref st h q ) ( _ix_copy st ev ) ev )
+        : i r ( _ix_range ir fn bl vals st + k 1 e )
+        ? == r IX_BREAK { ^ IX_NEXT } {}
+        ? & != r IX_NEXT != r IX_CONTINUE { ^ r } {}
+        = q + q 1
+    }
+    ^ IX_NEXT
+}
+
+// The bytes of raw text `si` up to its first NUL (a C string's), or none
+// when `si` is no text of the run.
+@ _ix_cstr IState st i si → ?String {
+    ? | < si 0 >= si ( vec_len [String] . st strs ) { ^ @ ?String { F } } {}
+    : String t ( vec_at [String] . st strs si )
+    : i n ( string_len t )
+    : ~ i z 0
+    ~ & < z n != 0 ( string_get t z ) { = z + z 1 }
+    ? == z n { ^ @ ?String { T ( string_clone t ) } } {}
+    ^ @ ?String { T ( string_substr t 0 z ) }
+}
+
+// A new raw text of the run.
+@ _ix_text inout IState st String t → i {
+    : i id ( vec_len [String] . st strs )
+    ( vec_push [String] . st strs t )
+    ^ id
+}
+
+// (AGORA-1108) The library calls run at their API (formal/B/Summaries.lean's
+// rows): which one function `f` of the IR is, 0 for none. Only the
+// standard library's own functions are: a program's function of the same
+// name runs its body.
+: i API_VEC_NEW 1
+: i API_VEC_WITH_CAP 2
+: i API_VEC_LEN 3
+: i API_VEC_IS_EMPTY 4
+: i API_VEC_AT 5
+: i API_VEC_GET 6
+: i API_VEC_PUSH 7
+: i API_VEC_POP 8
+: i API_VEC_FREE 9
+: i API_VEC_CLEAR 10
+: i API_VEC_SET 11
+: i API_VEC_PUT 12
+: i API_STR_NEW 20
+: i API_STR_WITH_CAP 21
+: i API_STR_FROM 22
+: i API_STR_PUSH_STR 23
+: i API_STR_LEN 24
+: i API_STR_DATA 25
+: i API_STR_FREE 26
+: i API_STR_CLONE 27
+: i API_STR_EQ 28
+: i API_STR_PUSH_CHAR 29
+: i API_RAW_CAT 40
+
+@ _ix_api CoreFn f → i {
+    : s fl ( string_data . f file )
+    : s t ? > ( string_len . f template ) 0 ( string_data . f template ) ( string_data . f name )
+    ? != 0 ( nurl_str_eq fl `stdlib/core/vec.nu` ) {
+        ? != 0 ( nurl_str_eq t `vec_new` ) { ^ API_VEC_NEW } {}
+        ? != 0 ( nurl_str_eq t `vec_with_cap` ) { ^ API_VEC_WITH_CAP } {}
+        ? != 0 ( nurl_str_eq t `vec_len` ) { ^ API_VEC_LEN } {}
+        ? != 0 ( nurl_str_eq t `vec_is_empty` ) { ^ API_VEC_IS_EMPTY } {}
+        ? | != 0 ( nurl_str_eq t `vec_at` ) != 0 ( nurl_str_eq t `vec_at_loc` ) { ^ API_VEC_AT } {}
+        ? != 0 ( nurl_str_eq t `vec_get` ) { ^ API_VEC_GET } {}
+        ? != 0 ( nurl_str_eq t `vec_push` ) { ^ API_VEC_PUSH } {}
+        ? != 0 ( nurl_str_eq t `vec_pop` ) { ^ API_VEC_POP } {}
+        ? != 0 ( nurl_str_eq t `vec_free` ) { ^ API_VEC_FREE } {}
+        ? != 0 ( nurl_str_eq t `vec_clear` ) { ^ API_VEC_CLEAR } {}
+        ? != 0 ( nurl_str_eq t `vec_set` ) { ^ API_VEC_SET } {}
+        ? | != 0 ( nurl_str_eq t `vec_put` ) != 0 ( nurl_str_eq t `vec_put_loc` ) { ^ API_VEC_PUT } {}
+        ^ 0
+    } {}
+    ? != 0 ( nurl_str_eq fl `stdlib/core/string.nu` ) {
+        ? != 0 ( nurl_str_eq t `string_new` ) { ^ API_STR_NEW } {}
+        ? != 0 ( nurl_str_eq t `string_with_cap` ) { ^ API_STR_WITH_CAP } {}
+        ? != 0 ( nurl_str_eq t `string_from` ) { ^ API_STR_FROM } {}
+        ? != 0 ( nurl_str_eq t `string_push_str` ) { ^ API_STR_PUSH_STR } {}
+        ? != 0 ( nurl_str_eq t `string_len` ) { ^ API_STR_LEN } {}
+        ? != 0 ( nurl_str_eq t `string_data` ) { ^ API_STR_DATA } {}
+        ? != 0 ( nurl_str_eq t `string_free` ) { ^ API_STR_FREE } {}
+        ? != 0 ( nurl_str_eq t `string_clone` ) { ^ API_STR_CLONE } {}
+        ? != 0 ( nurl_str_eq t `string_eq` ) { ^ API_STR_EQ } {}
+        ? != 0 ( nurl_str_eq t `string_push_char` ) { ^ API_STR_PUSH_CHAR } {}
+        ? | | != 0 ( nurl_str_eq t `nurl_str_cat` ) != 0 ( nurl_str_eq t `nurl_str_cat3` ) != 0 ( nurl_str_eq t `nurl_str_cat4` ) { ^ API_RAW_CAT } {}
+        ^ 0
+    } {}
+    ^ 0
+}
+
+// The heap index of argument `a` of a library call when it is a value of
+// kind `kind`, else -1.
+@ _ix_arg_obj IState st ( Vec i ) args i a i kind → i {
+    ? >= a ( vec_len [i] args ) { ^ -1 } {}
+    : i v ( vec_at [i] args a )
+    ? != ( _ix_kind st v ) kind { ^ -1 } {}
+    ^ ( _ix_obj st v )
+}
+
+// An option of the run: `T x` (x a value of the heap when `isref`) or `F`.
+@ _ix_some inout IState st i x b isref → i {
+    : ( Vec i ) its ( vec_new [i] )
+    : ( Vec i ) rs ( vec_new [i] )
+    ( vec_push [i] its x )
+    ( vec_push [i] rs ? isref 1 0 )
+    ^ ( _ix_new st HK_AGG `T` its rs )
+}
+
+@ _ix_nonev inout IState st → i {
+    : ( Vec i ) none ( vec_new [i] )
+    ^ ( _ix_new st HK_AGG `F` none none )
+}
+
+// Library call `api` (`_ix_api`) of `callee` on `args` (of types `atys`):
+// what its row in formal/B/Summaries.lean says it does, on the heap's Vec
+// or String. Its value in st.rv.
+@ _ix_api_call inout IState st i api s callee ( Vec i ) args ( Vec String ) atys → i {
+    : i na ( vec_len [i] args )
+    ? | == api API_VEC_NEW == api API_STR_NEW {
+        : ( Vec i ) none ( vec_new [i] )
+        = . st rv ? == api API_VEC_NEW ( _ix_new st HK_VEC `-` none none ) ( _ix_new_str st ( string_new ) )
+        ^ IX_NEXT
+    } {}
+    ? | == api API_VEC_WITH_CAP == api API_STR_WITH_CAP {
+        // (a capacity is no content; one the runtime could not allocate
+        // panics there, which the interpreter does not model)
+        ? | != na 1 > ( vec_at [i] args 0 ) 4294967296 { ^ ( _ix_unsup2 st `a capacity the interpreter does not model, of ` callee ) } {}
+        : ( Vec i ) none ( vec_new [i] )
+        = . st rv ? == api API_VEC_WITH_CAP ( _ix_new st HK_VEC `-` none none ) ( _ix_new_str st ( string_new ) )
+        ^ IX_NEXT
+    } {}
+    ? == api API_STR_FROM {
+        ? != na 1 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
+        : String t ?? ( _ix_cstr st ( vec_at [i] args 0 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
+        = . st rv ( _ix_new_str st t )
+        ^ IX_NEXT
+    } {}
+    // raw texts joined: a new text of the bytes of each, up to its NUL
+    ? == api API_RAW_CAT {
+        : String t ( string_new )
+        : ~ i a 0
+        ~ < a na {
+            : String p ?? ( _ix_cstr st ( vec_at [i] args a ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
+            ( string_push_str t ( string_data p ) )
+            = a + a 1
+        }
+        = . st rv ( _ix_text st t )
+        ^ IX_NEXT
+    } {}
+    // the rest take a Vec or a String first
+    : b isv & >= api API_VEC_NEW < api API_STR_NEW
+    : i h ( _ix_arg_obj st args 0 ? isv HK_VEC HK_STR )
+    ? < h 0 { ^ ( _ix_unsup2 st `a library call on what is no Vec or String of the run: ` callee ) } {}
+    : i n ( _ix_nitems st h )
+    ? | == api API_VEC_FREE == api API_STR_FREE { = . st rv 0 ^ IX_NEXT } {}
+    ? == api API_VEC_LEN { = . st rv n ^ IX_NEXT } {}
+    ? == api API_VEC_IS_EMPTY { = . st rv ? == n 0 1 0 ^ IX_NEXT } {}
+    ? | | | == api API_VEC_AT == api API_VEC_GET == api API_VEC_SET == api API_VEC_PUT {
+        ? < na 2 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
+        : i idx ( vec_at [i] args 1 )
+        : b inb & >= idx 0 < idx n
+        ? == api API_VEC_GET {
+            = . st rv ? inb ( _ix_some st ( _ix_copy st ( _ix_item st h idx ) ) ( _ix_isref st h idx ) ) ( _ix_nonev st )
+            ^ IX_NEXT
+        } {}
+        ? == api API_VEC_AT {
+            ? ! inb { ^ ( _ix_panic st `index out of bounds` ) } {}
+            : i ev ( _ix_item st h idx )
+            = . st rv ? ( _ix_isref st h idx ) ( _ix_copy st ev ) ev
+            ^ IX_NEXT
+        } {}
+        // vec_set (a `b`: false past the end) and vec_put (a panic there)
+        ? < na 3 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
+        ? ! inb {
+            ? == api API_VEC_PUT { ^ ( _ix_panic st `index out of bounds` ) } {}
+            = . st rv 0
+            ^ IX_NEXT
+        } {}
+        : String ety ( string_clone ( vec_at [String] atys 2 ) )
+        ( _ix_set_item st h idx ( _ix_give st ( string_data ety ) ( vec_at [i] args 2 ) ) )
+        = . st rv ? == api API_VEC_SET 1 0
+        ^ IX_NEXT
+    } {}
+    ? == api API_VEC_PUSH {
+        ? != na 2 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
+        : String ety ( string_clone ( vec_at [String] atys 1 ) )
+        : i x ( _ix_give st ( string_data ety ) ( vec_at [i] args 1 ) )
+        : i rf ? ( _ix_isref_ty ( string_data ety ) ) 1 0
+        : b _u ( vec_update [( Vec i )] . st hitems h \ inout ( Vec i ) xs → v { ( vec_push [i] xs x ) } )
+        : b _r ( vec_update [( Vec i )] . st hrefs h \ inout ( Vec i ) xs → v { ( vec_push [i] xs rf ) } )
+        = . st rv 0
+        ^ IX_NEXT
+    } {}
+    ? == api API_VEC_POP {
+        ? == n 0 { = . st rv ( _ix_nonev st ) ^ IX_NEXT } {}
+        : i ev ( _ix_item st h - n 1 )
+        : b rf ( _ix_isref st h - n 1 )
+        : b _u ( vec_update [( Vec i )] . st hitems h \ inout ( Vec i ) xs → v { : ?i _p ( vec_pop [i] xs ) } )
+        : b _r ( vec_update [( Vec i )] . st hrefs h \ inout ( Vec i ) xs → v { : ?i _p ( vec_pop [i] xs ) } )
+        = . st rv ( _ix_some st ev rf )
+        ^ IX_NEXT
+    } {}
+    ? == api API_VEC_CLEAR {
+        ( vec_put [( Vec i )] . st hitems h ( vec_new [i] ) )
+        ( vec_put [( Vec i )] . st hrefs h ( vec_new [i] ) )
+        = . st rv 0
+        ^ IX_NEXT
+    } {}
+    // a String's
+    : String b ( string_clone ( vec_at [String] . st hbytes h ) )
+    ? == api API_STR_LEN { = . st rv ( string_len b ) ^ IX_NEXT } {}
+    ? == api API_STR_DATA { = . st rv ( _ix_text st b ) ^ IX_NEXT } {}
+    ? == api API_STR_CLONE { = . st rv ( _ix_new_str st b ) ^ IX_NEXT } {}
+    ? == api API_STR_EQ {
+        : i h2 ( _ix_arg_obj st args 1 HK_STR )
+        ? < h2 0 { ^ ( _ix_unsup2 st `a library call on what is no String of the run: ` callee ) } {}
+        = . st rv ? ( string_eq b ( vec_at [String] . st hbytes h2 ) ) 1 0
+        ^ IX_NEXT
+    } {}
+    ? == api API_STR_PUSH_STR {
+        ? != na 2 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
+        : String t ?? ( _ix_cstr st ( vec_at [i] args 1 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
+        : b _u ( vec_update [String] . st hbytes h \ inout String x → v { ( string_push_str x ( string_data t ) ) } )
+        = . st rv 0
+        ^ IX_NEXT
+    } {}
+    ? == api API_STR_PUSH_CHAR {
+        ? != na 2 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
+        : i c & ( vec_at [i] args 1 ) 255
+        : b _u ( vec_update [String] . st hbytes h \ inout String x → v { ( string_push_char x c ) } )
+        = . st rv 0
+        ^ IX_NEXT
+    } {}
+    ^ ( _ix_unsup2 st `a library call the interpreter has no model of: ` callee )
+}
+
 // A call of `callee` on `args`: a function of the IR, or a runtime
 // printer of numbers. Its value in st.rv.
-@ _ix_call CoreIR ir s callee ( Vec i ) args inout IState st → i {
+@ _ix_call CoreIR ir s callee ( Vec i ) args ( Vec String ) atys inout IState st → i {
     : i na ( vec_len [i] args )
     // (this call's `inout` values only: a printer has none, and an earlier
     // call's are no one's now)
@@ -518,32 +1185,84 @@ $ `coreir.nu`
         = . st rv 0
         ^ IX_NEXT
     } {}
-    : ~ i fi -1
-    : ~ i k 0
-    ~ & < fi 0 < k ( vec_len [CoreFn] . ir fns ) {
-        ? != 0 ( nurl_str_eq ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) callee ) { = fi k } {}
-        = k + k 1
-    }
+    // (AGORA-1108) the runtime's raw-text functions, by what C says they do
+    ? & == na 1 != 0 ( nurl_str_eq callee `nurl_str_int` ) {
+        : String t ( string_new )
+        ( string_push_int t ( vec_at [i] args 0 ) )
+        = . st rv ( _ix_text st t )
+        ^ IX_NEXT
+    } {}
+    ? & == na 1 != 0 ( nurl_str_eq callee `strlen` ) {
+        : String t ?? ( _ix_cstr st ( vec_at [i] args 0 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
+        = . st rv ( string_len t )
+        ^ IX_NEXT
+    } {}
+    ? & == na 2 != 0 ( nurl_str_eq callee `strcmp` ) {
+        : String a ?? ( _ix_cstr st ( vec_at [i] args 0 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
+        : String b ?? ( _ix_cstr st ( vec_at [i] args 1 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
+        // (the sign of the first byte that differs, as unsigned; the
+        // shorter first)
+        : i la ( string_len a )
+        : i lb ( string_len b )
+        : ~ i q 0
+        : ~ i c 0
+        ~ & == c 0 & < q la < q lb {
+            : i x ( string_get a q )
+            : i y ( string_get b q )
+            ? < x y { = c -1 } { ? > x y { = c 1 } {} }
+            = q + q 1
+        }
+        ? == c 0 { = c ? < la lb -1 ? > la lb 1 0 } {}
+        = . st rv c
+        ^ IX_NEXT
+    } {}
+    : i fi ( ll_map_get . st fidx callee )
     ? < fi 0 { ^ ( _ix_unsup2 st `a call of a function the interpreter has no model of: ` callee ) } {}
+    // (AGORA-1108) a library call run at its API
+    : i api ( vec_at [i] . st fapi fi )
+    ? != api 0 { ^ ( _ix_api_call st api callee args atys ) } {}
+    : ( Vec i ) nocaps ( vec_new [i] )
+    ^ ( _ix_invoke ir fi callee args nocaps st )
+}
+
+// Run function `fi` of the IR (`callee`) on `args`, a closure body with
+// the values it captured, `caps`, in its captures (variables of kind 3, in
+// the order of their `v` lines). Its value in st.rv; its `inout`
+// parameters' last values in st.outi / st.outv.
+@ _ix_invoke CoreIR ir i fi s callee ( Vec i ) args ( Vec i ) caps inout IState st → i {
+    : i na ( vec_len [i] args )
     : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
     ? != na . fn np { ^ ( _ix_unsup2 st `a call with another number of arguments than parameters: ` callee ) } {}
     ? > . st depth 300 { ^ ( _ix_unsup st `a call deeper than the interpreter's bound` ) } {}
     = . st depth + . st depth 1
     : IBlocks bl ( _ix_blocks fn )
+    : ~ i k 0
     : ~ ( Vec i ) vals ( vec_new [i] )
     = k 0
     ~ < k ( vec_len [i] . fn vids ) { ( vec_push [i] vals 0 ) ( vec_push [i] vals 0 ) = k + k 1 }
-    // parameters: the variables of kind 0, in the order of their `v` lines
+    // parameters: the variables of kind 0, in the order of their `v` lines;
+    // captures: those of kind 3 (one the closure changes, taken by
+    // pointer, is not run)
     : ~ i pa 0
+    : ~ i ca 0
     = k 0
     ~ < k ( vec_len [CoreVar] . fn vars ) {
         : CoreVar cv ( vec_at [CoreVar] . fn vars k )
+        ? == . cv kind 3 {
+            ? | != 0 & . cv flags 8 >= ca ( vec_len [i] caps ) { = . st depth - . st depth 1 ^ ( _ix_unsup2 st `a capture the interpreter does not run, of ` callee ) } {}
+            ( _ix_store fn vals ( core_var_pos fn . cv id ) ( _ix_give st ( string_data . cv ty ) ( vec_at [i] caps ca ) ) )
+            = ca + ca 1
+        } {}
         ? & == . cv kind 0 < pa na {
-            ( _ix_store fn vals ( core_var_pos fn . cv id ) ( vec_at [i] args pa ) )
+            // (a parameter taken by value gets its own copy of an aggregate;
+            // an `inout` one is the caller's)
+            : i av ( vec_at [i] args pa )
+            ( _ix_store fn vals ( core_var_pos fn . cv id ) ? != 0 & . cv flags 2 av ( _ix_give st ( string_data . cv ty ) av ) )
             = pa + pa 1
         } {}
         = k + k 1
     }
+    ? != ca ( vec_len [i] caps ) { = . st depth - . st depth 1 ^ ( _ix_unsup2 st `a closure with other captures than its body's, of ` callee ) } {}
     : i r ( _ix_range ir fn bl vals st 0 ( _ix_nst fn ) )
     = . st depth - . st depth 1
     = . st outi ( vec_new [i] )
@@ -561,6 +1280,13 @@ $ `coreir.nu`
         } {}
         = k + k 1
     }
+    // (a closure's caller owns its result, h217: what the body only lent -
+    // a capture, a field of one, a call that lent - comes back a clone, and
+    // what it owned leaves whole, which a clone of it reads the same as: no
+    // one else holds it)
+    ? & == r IX_RET & ( string_starts_with . fn name `__closure_` ) ( _ix_isref_ty ( string_data . fn ret ) ) {
+        = . st rv ( _ix_clone st . st rv )
+    } {}
     ? == r IX_RET { ^ IX_NEXT } {}
     ? == r IX_NEXT { = . st rv 0 ^ IX_NEXT } {}
     ? | == r IX_BREAK == r IX_CONTINUE { ^ ( _ix_unsup st `a break or continue outside a loop` ) } {}
@@ -570,7 +1296,67 @@ $ `coreir.nu`
 // Run `main` of the IR: what it printed, how it ended (IX_RET with its
 // value in st.rv, IX_PANIC, IX_UNSUP), and the message.
 @ interp_main CoreIR ir → IState {
-    : ~ IState st @ IState { ( string_new ) ( string_new ) 0 0 0 0 ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) }
+    : ~ IState st @ IState {
+        ( string_new ) ( string_new ) 0 0 0 0 ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] )
+        ( map_new [String i] ) ( vec_new [i] )
+        ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] )
+    }
+    // (AGORA-1108) the functions by name, each one's library model, and
+    // every type's fields
+    : ~ i k 0
+    ~ < k ( vec_len [CoreFn] . ir fns ) {
+        : CoreFn f ( vec_at [CoreFn] . ir fns k )
+        ( ll_map_set . st fidx ( string_data . f name ) k )
+        ( vec_push [i] . st fapi ( _ix_api f ) )
+        = k + k 1
+    }
+    = k 0
+    ~ < k ( vec_len [CoreTy] . ir tys ) {
+        : CoreTy t ( vec_at [CoreTy] . ir tys k )
+        : ~ i q 0
+        ~ < q ( vec_len [String] . t fnames ) {
+            : String key ( string_clone . t name )
+            ( string_push_str key `\t` )
+            ( string_push_str key ( string_data ( vec_at [String] . t fnames q ) ) )
+            ( ll_map_set . st fpos ( string_data key ) q )
+            ( ll_map_set . st ftyp ( string_data key ) ( vec_len [String] . st ftyv ) )
+            ( vec_push [String] . st ftyv ( string_clone ( vec_at [String] . t ftys q ) ) )
+            = q + q 1
+        }
+        = k + k 1
+    }
+    // (a drop hook of the program's own, `% Drop T`'s drop__T, or a type
+    // with a copy, share, trace or crossing hook of its own (ty flag `k`):
+    // the IR leaves a scope's drops and a value's copies implicit - the
+    // decider of drops is stage S3, §7 - so where such a hook runs, and
+    // what it prints, is not the interpreter's to say)
+    = k 0
+    ~ < k ( vec_len [CoreFn] . ir fns ) {
+        : CoreFn hf ( vec_at [CoreFn] . ir fns k )
+        // (`@ T_drop sink T`, a struct's own drop hook: T a type of the IR)
+        : ~ b own_hook F
+        : i hn ( string_len . hf name )
+        ? & > hn 5 ( string_ends_with . hf name `_drop` ) {
+            : String tn ( string_from `%` )
+            ( string_push_str tn ( string_data ( string_substr . hf name 0 - hn 5 ) ) )
+            = own_hook >= ( core_ty_index ir ( string_data tn ) ) 0
+        } {}
+        ? & | own_hook ( string_starts_with . hf name `drop__` ) ! ( string_starts_with . hf file `stdlib/` ) {
+            = . st end ( _ix_unsup2 st `a drop hook of the program's own, whose calls the IR leaves implicit: ` ( string_data . hf name ) )
+            ^ st
+        } {}
+        = k + k 1
+    }
+    = k 0
+    ~ < k ( vec_len [CoreTy] . ir tys ) {
+        : CoreTy ht ( vec_at [CoreTy] . ir tys k )
+        ? & > ( string_len . ht drops ) 6 == ( string_get . ht drops 6 ) 107 {
+            = . st end ( _ix_unsup2 st `a type with a copy or share hook of its own, whose calls the IR leaves implicit: ` ( string_data . ht name ) )
+            ^ st
+        } {}
+        = k + k 1
+    }
     // (a global set at start: its initialiser runs before main, and the
     // interpreter does not run it)
     ? > ( vec_len [CoreInit] . ir inits ) 0 {
@@ -579,7 +1365,8 @@ $ `coreir.nu`
         ^ st
     } {}
     : ( Vec i ) none ( vec_new [i] )
-    : i r ( _ix_call ir `main` none st )
+    : ( Vec String ) notys ( vec_new [String] )
+    : i r ( _ix_call ir `main` none notys st )
     = . st end ? == r IX_NEXT IX_RET r
     ^ st
 }

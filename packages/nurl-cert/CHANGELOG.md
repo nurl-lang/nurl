@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.6.0] — 2026-12-06
+
+Reads the core IR of a nurlc with AGORA-1108's `ty` and `arm` lines (an unsigned type keeps its name; `arm <variant> ?`). With an older nurlc's IR, `tv` reads as before, but `interp` and `fmodel` again take a `u64` field for signed and a guarded arm for one taken on its variant.
+
+### Added
+
+- **`interp` runs aggregates, Vecs, Strings and closures** (AGORA-1108). It now runs struct, enum and option literals, payloads, `/field` places and `match`, and closures with their captures (a capture by pointer is refused). It also runs `Vec` and `String` at their library calls, modelled as `stdlib/core/vec.nu` and `string.nu` define them (B/Summaries.lean's rows): new, push, pop, get, at, set, len, clear, push_str, clone, eq and the raw-text concatenations. The values-IR harness (`tools/ncore/interp.sh`) over compiler/tests/ and examples/ went from 18 to 186 programs that agree with the binary, with 0 that disagree. Eight examples agree: collatz, digits, fizzbuzz, gcd, greetings, points, primes and recursion. The harness now names them.
+- What `interp` does not model it refuses (`interp-unsupported`), never guesses: a drop hook of the program's own (`% Drop T`, `T_drop`) or a copy or share hook, whose calls the IR leaves implicit; an arm taken on a literal payload or a guard; a slice literal.
+
+### Fixed
+
+- **A binding of a call that lends its argument back whole is a view** (AGORA-1126). `tv` took the result of `fwd` (`@ fwd String x → String { ^ x }`, tolean.nu's `__lends_whole`, with a result of an owning type) for a fresh block of the caller's own. It refused the caller that binds it with no drop flag, which is what nurlc emits: `string_lent_back_by_a_forwarder`'s `main` is now proved-path-model, and Phase D's unsupported count is back to 12. Worse, it validated a caller that released both the owner and the view, a double free. The bound result is now the lent argument's slot, with no drop flag on any path (formal/D `XInv.end_flag_down`). Releasing it is a mismatch, storing it into a slot that releases is refused, and a lending callee that hands back anything but the block it lends is refused. The selftest has five new tamper cases. Over the certify programs, compiler/tests/ and examples/, tv validates 5 functions more and refuses 5 fewer, with the same 7 mismatches. On nurlc's own IR the counts are unchanged (4104 validated, 10 unsupported).
+- **`interp` and `fmodel` read a `u64` field as unsigned**: the core IR's `ty` line now names it so (AGORA-1108).
+- **`fmodel` refuses an option's arm taken on a guard**, which it read as taken on `T` alone (AGORA-1108).
+
 ## [0.5.1] — 2026-12-05
 
 ### Fixed

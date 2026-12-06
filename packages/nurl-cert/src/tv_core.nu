@@ -80,6 +80,13 @@ $ `llvm_ir.nu`
     // bytes, `i8`)
     ( HashMap String i ) vec_elem
     ( Vec String ) vec_elems
+    // (--sums, AGORA-1126) llvm fn -> 1 where its result lends an argument
+    // on every call as a value of its own owning type: tolean.nu's
+    // __lends_whole, read off the same `sum` line (`ret_alias`, `retlend`,
+    // a `lkind` naming a parameter, no `retdyn`, a result not a view type).
+    // A2 binds such a result as a borrow (`resOwn = false`); nurlc binds it
+    // as a view, with no drop flag
+    ( HashMap String i ) lend_whole
 }
 
 @ tv_ctx_new → TvCtx {
@@ -106,6 +113,7 @@ $ `llvm_ir.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( vec_new [String] )
+        ( map_new [String i] )
     }
 }
 
@@ -264,6 +272,17 @@ $ `llvm_ir.nu`
     ^ mk
 }
 
+// A core IR type as the LLVM IR spells it: an unsigned number, which a
+// `ty` line names as nurlc's internal type (`u8`..`u64`), is the LLVM
+// integer of its width; anything else is as written.
+@ __tv_core_llty String t → String {
+    ? ( nc_is t `u8` ) { ^ ( string_from `i8` ) } {}
+    ? ( nc_is t `u16` ) { ^ ( string_from `i16` ) } {}
+    ? ( nc_is t `u32` ) { ^ ( string_from `i32` ) } {}
+    ? ( nc_is t `u64` ) { ^ ( string_from `i64` ) } {}
+    ^ ( string_clone t )
+}
+
 // D0c: load `sum` lines (sink=/keeps= indices) and `mem_forget` callers from core IR.
 @ tv_ctx_load_sums TvCtx ctx s core_text → v {
     // a line at a time: the core IR's text is not split up front
@@ -271,6 +290,12 @@ $ `llvm_ir.nu`
     : i ctn ( slice_len [u] ct )
     : ~ i ca 0
     : ~ String cur ( string_new )
+    // (AGORA-1126) each function's result type, and the functions whose
+    // summary says their result lends an argument whole: one of an owning
+    // type is a lend_whole once every `ty` line is read
+    : ~ ( HashMap String i ) fret ( map_new [String i] )
+    : ~ ( Vec String ) frets ( vec_new [String] )
+    : ~ ( Vec String ) lw_cand ( vec_new [String] )
     ~ < ca ctn {
         : ~ i cz ca
         ~ & < cz ctn != ( slice_byte ct cz ) 10 { = cz + cz 1 }
@@ -304,6 +329,10 @@ $ `llvm_ir.nu`
             : s c0 ( string_data ( vec_at [String] cols 0 ) )
             ? & != 0 ( nurl_str_eq c0 `fn` ) > nc 1 {
                 = cur ( tv_ll_name ( string_data ( vec_at [String] cols 1 ) ) )
+                ? > nc 2 {
+                    ( ll_map_set fret ( string_data cur ) ( vec_len [String] frets ) )
+                    ( vec_push [String] frets ( string_clone ( vec_at [String] cols 2 ) ) )
+                } {}
             } {}
             // `ty`, the type, its binding class, then its flags: `1` first
             // when it has something to release
@@ -320,7 +349,9 @@ $ `llvm_ir.nu`
                     } {}
                     ? & & & ( nc_is cls `Vec` ) ( nc_is ( vec_at [String] cols 5 ) `A` ) ( nc_is ( vec_at [String] cols 6 ) `1` ) > nc 7 {
                         ( ll_map_set . ctx vec_elem ( string_data ( vec_at [String] cols 1 ) ) ( vec_len [String] . ctx vec_elems ) )
-                        ( vec_push [String] . ctx vec_elems ( string_clone ( vec_at [String] cols 7 ) ) )
+                        // (an unsigned number keeps its own name on a `ty` line,
+                        // `u8`: the LLVM IR this reads beside it says `i8`)
+                        ( vec_push [String] . ctx vec_elems ( __tv_core_llty ( vec_at [String] cols 7 ) ) )
                     } {}
                 } {}
             } {}
@@ -333,6 +364,12 @@ $ `llvm_ir.nu`
                     : ~ b fresh T
                     : ~ i lmask 0
                     : ~ b rdyn F
+                    // (AGORA-1126) __lends_whole's other conditions
+                    : ~ b h_alias F
+                    : ~ b h_rlend F
+                    : ~ b h_rown F
+                    : ~ b h_runown F
+                    : ~ b h_rviews F
                     : ~ i ci 3
                     ~ < ci nc {
                         : String kv ( vec_at [String] cols ci )
@@ -344,6 +381,11 @@ $ `llvm_ir.nu`
                         // lend_back_temps), so `fresh` is not read from it
                         ? ( string_starts_with kv `lkind=` ) { = lmask ( __tv_lkind_mask kv ) } {}
                         ? ( nc_is kv `retdyn=1` ) { = rdyn T } {}
+                        ? ( string_starts_with kv `ret_alias=` ) { = h_alias T } {}
+                        ? ( string_starts_with kv `retlend=` ) { = h_rlend T } {}
+                        ? ( string_starts_with kv `ret_owned=` ) { = h_rown T } {}
+                        ? ( nc_is kv `ret_unowned=1` ) { = h_runown T } {}
+                        ? & ( string_starts_with kv `rviews=` ) & ! ( nc_is kv `rviews=:` ) ! ( nc_is kv `rviews=` ) { = h_rviews T } {}
                         : ~ String rest ( string_new )
                         : ~ b is_keep F
                         ? ( string_starts_with kv `sink=` ) {
@@ -399,6 +441,10 @@ $ `llvm_ir.nu`
                         }
                     } {}
                     : i lm ? rdyn 0 lmask
+                    // (AGORA-1126) a result not a view type (__borrowed): one
+                    // the summary owns, or one with no `ret_unowned` nor views
+                    : b r_view & ! h_rown | h_runown h_rviews
+                    ? & & > lm 0 & h_alias h_rlend ! r_view { ( vec_push [String] lw_cand ( string_clone lln ) ) } {}
                     ? > lm 0 {
                         ( ll_map_set . ctx lend_of ( string_data lln ) lm )
                         : ~ i lti 0
@@ -421,6 +467,25 @@ $ `llvm_ir.nu`
                 } {}
             } {}
         } {}
+    }
+    // (AGORA-1126) a lend_whole: a candidate whose result is of a type with
+    // something to release - a raw string or a number handed through is no
+    // block the caller's binding could own, and tv does not track it
+    : ~ i lc 0
+    ~ < lc ( vec_len [String] lw_cand ) {
+        : s lln ( string_data ( vec_at [String] lw_cand lc ) )
+        : i fi ( ll_map_get fret lln )
+        ? & >= fi 0 ( ll_map_has . ctx own_ty ( string_data ( vec_at [String] frets fi ) ) ) {
+            ( ll_map_set . ctx lend_whole lln 1 )
+            : ~ i lwi 0
+            ~ < lwi 3 {
+                : String lwn ( string_from lln )
+                ( string_push_str lwn ( tv_tier_suffix lwi ) )
+                ( ll_map_set . ctx lend_whole ( string_data lwn ) 1 )
+                = lwi + lwi 1
+            }
+        } {}
+        = lc + lc 1
     }
 }
 

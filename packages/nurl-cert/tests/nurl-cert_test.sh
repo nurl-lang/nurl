@@ -2081,7 +2081,7 @@ rm -rf "$F_M3"
 echo "== 3h. Phase D (Drops.lean, binary status, tamper, and B.bind, AGORA-1017)"
 # (a) Every accepted certify program has Program.ll and valid Phase D statuses;
 #     every one with at least one proved-path-model own function has Drops.lean
-#     and llvm-path-extractor; total own proved-path-model >= 47, unsupported <= 13
+#     and llvm-path-extractor; total own proved-path-model >= 53, unsupported <= 12
 #     (matching Python's 46 validated + 12 unsupported + 1 timeout with 0 timeouts);
 #     joins_each_freeing_a_different_vec (2^22 paths) is proved-path-model.
 if python3 - "$TMP/progs" <<'EOF3'
@@ -2129,12 +2129,15 @@ j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "j
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
 assert acc == 48, f"expected 48 accepted certify programs, got {acc}"
-assert own_proved >= 52, f"expected >= 52 proved-path-model own functions, got {own_proved}"
-# (13: string_lent_back_by_a_forwarder's main binds a lent result in a
-# slot the extractor reads as an owner with no drop flag, AGORA-1116)
-assert own_unsup <= 13, f"expected <= 13 unsupported own functions, got {own_unsup}"
+assert own_proved >= 53, f"expected >= 53 proved-path-model own functions, got {own_proved}"
+# (string_lent_back_by_a_forwarder's main binds a lent result in a view
+# slot: no drop flag, never released, AGORA-1126)
+assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
+s1126 = json.load(open(os.path.join(root, "string_lent_back_by_a_forwarder", "string_lent_back_by_a_forwarder.cert", "manifest.json"), encoding="utf-8"))
+m1126 = [f for f in s1126["coverage"]["functions"] if f["name"] == "main"]
+assert len(m1126) == 1 and m1126[0]["binary"] == "proved-path-model", f"string_lent_back_by_a_forwarder main is not proved-path-model: {m1126}"
 EOF3
-then ok "Phase D: all 48 accepted certify programs verified (>=52 own proved-path-model, <=13 unsupported, incl. joins_each_freeing_a_different_vec)"
+then ok "Phase D: all 48 accepted certify programs verified (>=53 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec and string_lent_back_by_a_forwarder main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean

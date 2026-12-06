@@ -118,6 +118,10 @@ $ `tv_core.nu`
     // 1-element handle: how many times a walk met a register already on its
     // path (a cycle); a result computed with no such meeting is exact and cached
     ( Vec i ) cyc_hits
+    // (AGORA-1126) the call results that are views of the arguments the
+    // call lends back whole (__tv_lent_call_view): never a temporary of the
+    // caller's, whatever the callee's summary says of a fresh result
+    ( HashMap String i ) lviews
 }
 
 // The local slot (an alloca) the address `p` points into, followed back
@@ -1324,6 +1328,8 @@ $ `tv_core.nu`
 // is a fresh owned value?
 @ __tv_is_fresh TvCtx ctx TvPtrInfo pi ( HashMap String i ) tmp_alias ( Vec String ) tmp_src s reg → b {
     : String root ( __tv_tmp_root tmp_alias tmp_src reg )
+    // (AGORA-1126) a view of what the call lends back is not fresh
+    ? ( ll_map_has . pi lviews ( string_data root ) ) { ^ F } {}
     : i di ( ll_map_get . pi def_idx ( string_data root ) )
     ? < di 0 { ^ F } {}
     : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
@@ -2311,7 +2317,7 @@ $ `tv_core.nu`
     : ( Vec i ) cyc_v ( vec_new [i] )
     ( vec_push [i] cyc_v 0 )
     : TvPtrInfo pinfo @ TvPtrInfo {
-        local params_map def_idx def_rhs all_lines pti_srcs pti_unk ( map_new [String i] ) fpti_v cyc_v
+        local params_map def_idx def_rhs all_lines pti_srcs pti_unk ( map_new [String i] ) fpti_v cyc_v ( map_new [String i] )
     }
 
     // D0d: check never-moved temporaries
@@ -2564,7 +2570,9 @@ $ `tv_core.nu`
             } {}
             = pi + pi 1
         }
-        // Fixpoint: owning slots without drop flag that only ever store lent params / loads from borrowed
+        // Fixpoint: owning slots without drop flag that only ever store lent
+        // params, loads from borrowed slots, or the result of a call that
+        // lends its arguments whole (AGORA-1126, __tv_lent_call_view)
         : ~ b chg T
         : i nos ( vec_len [String] own_slot_list )
         ~ chg {
@@ -2584,7 +2592,7 @@ $ `tv_core.nu`
                             ? ! ( ll_is_reg sv ) {
                                 = all_bor F
                             } {
-                                ? ! ( ll_map_has lent_params sv ) {
+                                ? & ! ( ll_map_has lent_params sv ) ! ( __tv_lent_call_view ctx pinfo lent_params load_src_idx load_src_ptr sv ) {
                                     : i lsi ( ll_map_get load_src_idx sv )
                                     ? | < lsi 0 ! ( ll_map_has borrowed ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) {
                                         = all_bor F
@@ -4088,6 +4096,13 @@ $ `tv_core.nu`
                                 ? == cm 3 { ( ll_map_set tmp_roots ( string_data sroot ) 2 ) } {}
                             } {}
                             : i vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
+                            // (AGORA-1126) a view of more than one argument a call
+                            // lends back names no value the walk follows: in a slot
+                            // that releases what it holds it would be taken for a
+                            // new block (a release of it, of an argument's block)
+                            ? & & sv_reg < vs 0 ( ll_map_has . pinfo lviews ( string_data ( __tv_tmp_root tmp_alias tmp_src sv ) ) ) {
+                                ^ ( __tv_res_unsup fname `a view of what a call lends back stored into a slot that releases it` )
+                            } {}
                             // (AGORA-1106) a clear of si's flag deferred to a load still
                             // to come in the block lands before this store: the slot is
                             // given a new value first, so that load reads the new value,
@@ -4680,6 +4695,22 @@ $ `tv_core.nu`
                         ( vec_push [TvOp] ops tput )
                         ( ll_map_del . meta reg_slot ( string_data . pc res ) )
                     } {}
+                    // (AGORA-1126) a result that is a view of the arguments the
+                    // call lends back whole (__tv_lent_call_view) is no temporary
+                    // of this function's: of one argument, it names that
+                    // argument's value (a read through it reads that value, a
+                    // release or hand-on of it is one of that value); of
+                    // several, none the walk follows (it is not stored, released
+                    // or handed on untracked: such a step is unsupported)
+                    ? > ( string_len . pc res ) 0 {
+                        : s cres ( string_data . pc res )
+                        ? ( __tv_lent_call_view ctx pinfo lent_params load_src_idx load_src_ptr cres ) {
+                            ( ll_map_set . pinfo lviews cres 1 )
+                            : String la ( __tv_lent_call_arg ctx pinfo lent_params load_src_idx load_src_ptr cres )
+                            : i lvs ? > ( string_len la ) 0 ( ll_map_get . meta reg_slot ( string_data la ) ) -1
+                            ? >= lvs 0 { ( ll_map_set . meta reg_slot cres lvs ) } { ( ll_map_del . meta reg_slot cres ) }
+                        } {}
+                    } {}
                     = handled T
                 } {}
             } {}
@@ -4788,6 +4819,10 @@ $ `tv_core.nu`
             ? & ! handled == lk 6 {
                 : LlRet mr ( ll_parse_ret ls )
                 ? . mr is_ret {
+                    // (AGORA-1126) a function whose summary lends its result
+                    // whole hands back, on every return, a block it borrows:
+                    // its callers bind the result as a view (__tv_lent_call_view)
+                    : ~ b ret_lent F
                     ? > ( string_len . mr val_reg ) 0 {
                         : s rr ( string_data . mr val_reg )
                         ? ( ll_map_has . meta reg_maybe rr ) {
@@ -4834,6 +4869,7 @@ $ `tv_core.nu`
                                             : TvOp rlop @ TvOp { OP_READ vs 0 }
                                             ( vec_push [TvOp] ops rlop )
                                             : b _rl ( tv_step_abs abs rlop )
+                                            = ret_lent T
                                         } {
                                             // the return hands the borrowed block on as the caller's
                                             // own: in the graph, it fails as a step
@@ -4874,6 +4910,9 @@ $ `tv_core.nu`
                                 }
                             }
                         }
+                    } {}
+                    ? & & > ( string_len . mr val_reg ) 0 ! ret_lent ( ll_map_has . ctx lend_whole fname ) {
+                        ^ ( __tv_res_unsup fname `returns a value other than a block its summary says the result lends` )
                     } {}
                     // Clean up dead virtual slots before `retOK`
                     : ~ i vs n_fixed
@@ -5327,6 +5366,66 @@ $ `tv_core.nu`
     : ~ i k 0
     ~ < k ( vec_len [String] raw ) { ( vec_push [String] out ( string_trim ( vec_at [String] raw k ) ) ) = k + k 1 }
     ^ out
+}
+
+// (AGORA-1126) Is `reg` the result of a call whose summary lends its result
+// whole on every call (`lend_whole`: tolean.nu's __lends_whole), each
+// argument it lends one the function only names: a parameter it borrows,
+// or a load of a slot of its own (a variable, not a temporary)? nurlc binds
+// such a result as a view of those arguments, with no drop flag, and never
+// releases it; A2 binds it as a borrow (`resOwn = false`, a slot
+// `⟨false, _⟩`), which `D.Tie.FrameRel` relates to a slot whose flag is
+// down, and whose scope end releases nothing (`D.Tie.tie_dropSlot`). A slot
+// that only ever holds such a result is a view slot: the walk takes no
+// release of it (an unconditional one is unsupported, a conditional one
+// needs a flag), and a callee whose summary lends is proved to hand back
+// only the borrowed block (the `ret` step). A temporary lent back whole is
+// another matter (nurlc moves it into the result, which then owns it and
+// has a flag), so an argument that is not a variable's answers no.
+@ __tv_lent_call_view TvCtx ctx TvPtrInfo pi ( HashMap String i ) lent_params ( HashMap String i ) load_src_idx ( Vec String ) load_src_ptr s reg → b {
+    : i di ( ll_map_get . pi def_idx reg )
+    ? < di 0 { ^ F } {}
+    : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
+    ? | | ! . dc is_call ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
+    : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
+    ? ! ( ll_map_has . ctx lend_whole ( string_data cn ) ) { ^ F } {}
+    : i mk ( ll_map_get . ctx lend_of ( string_data cn ) )
+    : i si ( ll_map_get . ctx sink_of ( string_data cn ) )
+    ? | <= mk 0 < si 0 { ^ F } {}
+    : i na ( vec_len [String] . dc arg_regs )
+    ? | != na ( vec_at [i] . ctx sink_arity si ) >= na 62 { ^ F } {}
+    // (no parameter past the call's arguments is lent)
+    ? != 0 >> mk na { ^ F } {}
+    : ( Vec i ) sk ( vec_at [( Vec i )] . ctx sink_idxs si )
+    : ~ i k 0
+    ~ < k na {
+        ? != 0 & mk << 1 k {
+            // (a lent argument the callee also takes is not lent)
+            ? ( tv_vec_has_i sk k ) { ^ F } {}
+            : s a ( string_data ( vec_at [String] . dc arg_regs k ) )
+            ? ! ( ll_map_has lent_params a ) {
+                : i lsi ( ll_map_get load_src_idx a )
+                ? < lsi 0 { ^ F } {}
+                ? ! ( ll_map_has . pi local ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) { ^ F } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// (AGORA-1126) The one argument a call whose result is a view
+// (__tv_lent_call_view) lends, `` when it lends more than one.
+@ __tv_lent_call_arg TvCtx ctx TvPtrInfo pi ( HashMap String i ) lent_params ( HashMap String i ) load_src_idx ( Vec String ) load_src_ptr s reg → String {
+    ? ! ( __tv_lent_call_view ctx pi lent_params load_src_idx load_src_ptr reg ) { ^ ( string_new ) } {}
+    : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs ( ll_map_get . pi def_idx reg ) ) ) )
+    : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
+    : i mk ( ll_map_get . ctx lend_of ( string_data cn ) )
+    // (a power of two: exactly one parameter lent)
+    ? != 0 & mk - mk 1 { ^ ( string_new ) } {}
+    : ~ i k 0
+    ~ == 0 & mk << 1 k { = k + k 1 }
+    ^ ( string_clone ( vec_at [String] . dc arg_regs k ) )
 }
 
 // (AGORA-1110) Does a call of `cn` hand back a fresh value of its own, not

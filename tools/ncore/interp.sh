@@ -33,7 +33,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 [ -x "$NURLC" ] || { echo "interp: $NURLC not found — run ./build.sh" >&2; exit 2; }
 [ -x "$CERT" ] || { echo "interp: $CERT not found — build packages/nurl-cert" >&2; exit 2; }
 
-agree=0; disagree=0; unsup=0; noir=0; slow=0
+agree=0; disagree=0; unsup=0; noir=0; slow=0; agreed_ex=
 : > "$TMP/reasons"
 
 # Each program is a job of its own (JOBS at a time, default nproc); job I
@@ -121,7 +121,10 @@ for i in $(seq 1 "$n"); do
     [ -s "$TMP/r/$i" ] || { lost=$((lost + 1)); echo "  NO RESULT  $(sed -n "${i}p" "$TMP/jobs")"; continue; }
     read -r v why < "$TMP/r/$i"
     case "$v" in
-        agree) agree=$((agree + 1)) ;;
+        agree) agree=$((agree + 1))
+            # (an example that agrees is named: the run's own programs, not
+            # the compiler's tests, are what it covers, AGORA-1108)
+            case "$(sed -n "${i}p" "$TMP/jobs")" in examples\ *) agreed_ex="$agreed_ex $(basename "$(sed -n "${i}p" "$TMP/jobs" | cut -d' ' -f2)" .nu)" ;; esac ;;
         disagree) disagree=$((disagree + 1)); tail -n +2 "$TMP/r/$i" ;;
         unsup) unsup=$((unsup + 1)); echo "$why" >> "$TMP/reasons" ;;
         slow) slow=$((slow + 1)); tail -n +2 "$TMP/r/$i" ;;
@@ -130,6 +133,7 @@ for i in $(seq 1 "$n"); do
 done
 
 echo "interp: $agree agree, $disagree disagree, $unsup not run (by reason below), $noir with no IR or no binary"
+[ -z "$agreed_ex" ] || echo "  examples that agree:$agreed_ex"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
 [ "$lost" = 0 ] || echo "  $lost programs with no verdict"
 [ "$disagree" = 0 ] && [ "$slow" = 0 ] && [ "$lost" = 0 ] && [ "$xrc" = 0 ]

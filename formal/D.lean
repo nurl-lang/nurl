@@ -144,6 +144,17 @@ public import D.Embed
   its result, so no frozen node inside a `recover` frame records a slot of the frame's caller
   (`D.Tie.catchR_frozen_io`, `D/RecoverFrame.lean`): a caught panic abandons none that holds
   one. The composition of a whole call, from these pieces, is still to come.
+- **A lent call result's binding (AGORA-1126, `D/CallRes.lean`)**: a call whose callee's
+  result is borrowed (`fn.resOwn = false`: its summary lends an argument back whole) leaves
+  its binding owning nothing (`D.Tie.XInv.end_owns`), so its drop flag is down in every related
+  frame (`D.Tie.XInv.end_flag_down`), and its scope end releases nothing
+  (`D.Tie.tie_dropSlot`'s borrowed case). nurl-cert reads the binary's slot for it as a view
+  slot: no drop flag and no slot of the graph, so no path of the graph releases it or hands it
+  on, and a release of it in the binary is refused (unsupported, or a failing step where it
+  names a value the walk follows). A view of one argument names that argument's value, so a
+  read through it is a read of that value (`D.Tie.tie_reg_read`), which fails once it is
+  released. The callee's side: a function whose summary lends its result whole is proved only
+  if each return reads a block it borrows (`D.Tie.tie_reg_read_lent`), never hands one on.
 - **D/HandOver.lean (AGORA-1100, step 2c-iv)**: a call's `sink` loads ahead of its sinks.
   `D.Tie.sinkOpsR` hands each argument over in one go; `D.Tie.loadsR` puts each argument's
   load ahead of the call and `D.Tie.sinksR` every sink at the call. A sink on a register then a

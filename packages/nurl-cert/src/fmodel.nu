@@ -787,6 +787,9 @@ $ `tolean.nu`
             : ~ i q + k 1
             ~ < q e {
                 ? ( _ix_is fn q 0 `arm` ) {
+                    // (an arm taken only where its guard holds, which the
+                    // IR does not show: `arm T ?`, AGORA-1108)
+                    ? > ( core_nwords fn q ) 2 { ^ @ !i String { F ( string_from `a match arm taken on a guard, which the IR does not show` ) } } {}
                     ? ( _ix_is fn q 1 `T` ) { = at q } { ? ( _ix_is fn q 1 `F` ) { = af q } { ^ @ !i String { F ( string_from `a match arm the model does not have` ) } } }
                 } {}
                 : i qe ( vec_at [i] . bl endof q )
