@@ -207,6 +207,10 @@ public import D.Shadow
   shapes AGORA-1130 observed. A scope end that runs `dropForce` only while the slot still owns
   is a fact of the run: `D.Tie.dropForce_step` (a slot that still owns: the ideal `drop` and the
   emitted `dropForce` free the same block) and `D.Tie.drop_off_id` (a slot handed on: the ideal
-  `drop` changes nothing) are its steps, for the simulation to take by the slot's flag. Still to
-  come: the embedding of the emitted shapes, the simulation that takes them, and nurl-cert
-  emitting them. -/
+  `drop` changes nothing) are its steps, for the simulation to take by the slot's flag.
+  `D.Tie.stepsK_emitted`: a whole run of the body (`stepsK_low`'s), from a frame related to the
+  graph's entry state, ends related to an execution of the emitted graph once its registers are
+  cleared, if the graph has an execution from its entry that shadows each lowering; that
+  execution runs by the checker's verdict (`D.Tie.runJOps_of_runJCPre`). Still to come: that
+  execution, from an embedding of the emitted shapes (the obligation `hem`), with the scope ends'
+  `dropForce`, and nurl-cert emitting the positions. -/

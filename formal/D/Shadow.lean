@@ -1,6 +1,6 @@
 module
 
-public import D.HandOver
+public import D.CallStep
 
 @[expose] public section
 
@@ -42,11 +42,19 @@ off (`J = false`); a registration ahead of the slot's `new`. The checks below
 run them on the shapes AGORA-1130 observed. A scope end that runs `dropForce`
 only while the slot still owns is a fact of the run, not of the operations:
 `dropForce_step` and `drop_off_id` are its two steps, for the simulation to
-take by the slot's flag. Still to come: the embedding (`Emb`) of the emitted
-shapes, and the simulation that takes them.
+take by the slot's flag.
+
+**`stepsK_emitted`**: the simulation of a whole run (`stepsK_low`) carried to
+the emitted graph. If the graph has an execution from its entry that shadows
+each lowering of the body, that execution runs (the checker's verdict) and
+ends related to the run's last store once its registers are cleared. Still to
+come: that execution, from an embedding (`Emb`) of the emitted shapes, with
+the scope ends' `dropForce`.
 -/
 
 namespace D.Tie
+
+open A2 A3
 
 /-! ## Two states that agree but on some slots -/
 
@@ -576,6 +584,55 @@ theorem frameRelR_shadow {J : Bool} {S R K K' : List D.Slot} {m : A2.Mem} {p q :
     (hr : FrameRelR S R m a' ownMap) : FrameRelR S R m (regsOff R b') ownMap :=
   frameRelR_ag hK' hr (hs.run h ha hb)
     (hj.imp id (fun hj => runJOps_jr_nil hj.2 hj.1 hb)) (runJOps_valsMade hvm hb)
+
+/-! ## The emitted graph's run -/
+
+/-- A run the checker accepts runs. -/
+theorem runJOps_of_runJCPre {ops : List D.JOp} :
+    ∀ {st : D.JState}, D.runJCPre ops st = true → ∃ st', runJOps ops st = some st' := by
+  induction ops with
+  | nil => intro st _; exact ⟨st, rfl⟩
+  | cons o os ih =>
+    intro st h
+    simp only [D.runJCPre] at h
+    cases hs : D.stepJC st o with
+    | none => rw [hs] at h; cases h
+    | some s1 =>
+      rw [hs] at h
+      obtain ⟨st', h'⟩ := ih h
+      exact ⟨st', runJOps_cons_some.mpr ⟨s1, hs, h'⟩⟩
+
+theorem valsMade_init : ValsMade D.JState.init := by
+  intro s b h; simp [D.JState.init, D.Fr.init] at h
+
+/-- **A whole run of the body, on the emitted graph.** A run of the body
+    (`A2.Steps`, to `skip`) from a frame related to the graph's entry state
+    has a lowering (`stepsK_low`); if the graph has an execution from its
+    entry that shadows each lowering, with the registers the slots that may
+    differ at its end, then that execution runs (the checker's verdict,
+    `D.checkCFG_prefix_sound`) and ends related to the run's last store once
+    its registers are cleared. What is left to the embedding is that
+    execution: `hem`. -/
+theorem stepsK_emitted {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
+    {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
+    (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
+      CatchOK m s.stmt)
+    (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+    (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
+    {cfg : D.CFG} (hchk : ∀ ops, D.PathPre cfg 0 ops → D.runJCPre ops D.JState.init = true)
+    {J : Bool} {m m' : Mem} {s : SK} (hrun : Steps P m s.stmt (.ok m' .skip))
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
+    {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap)
+    (hem : ∀ p, LowK P own rv s p → ∃ q K', D.PathPre cfg 0 q ∧ Shadow J [] p q K' ∧
+      (∀ x ∈ K', x ∈ R) ∧ (J = true ∨ ∀ o ∈ q, ∀ s f, o ≠ .jpush s f)) :
+    ∃ q b' ownMap', D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
+      FrameRelR S R m' (regsOff R b') ownMap' := by
+  obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
+    stepsK_low hP hrv I hI hstep hpres hrun s rfl hIs hwf hcl hS hr
+  obtain ⟨q, K', hpq, hsh, hK', hj⟩ := hem p hlow
+  obtain ⟨b', hqb⟩ := runJOps_of_runJCPre (hchk q hpq)
+  exact ⟨q, b', ow', hpq, hqb, frameRelR_shadow hsh hK' (Ag.refl J [] _) valsMade_init
+    (hj.imp id (fun h => ⟨rfl, h⟩)) hpa hqb hra⟩
 
 /-! ## The shapes AGORA-1130 observed
 
