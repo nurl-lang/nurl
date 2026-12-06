@@ -939,6 +939,22 @@ $ `tv_core.nu`
     ^ grew
 }
 
+// (AGORA-1126) Do `a` and `b` give every borrowed slot the same view
+// (bor_val, candidates included)?
+@ __tv_bor_same TvMeta a TvMeta b → b {
+    ? != ( map_len [String i] . a bor_val ) ( map_len [String i] . b bor_val ) { ^ F } {}
+    ? == 0 ( map_len [String i] . a bor_val ) { ^ T } {}
+    : ( Vec String ) ks ( map_keys [String i] . a bor_val )
+    : ~ i q 0
+    ~ < q ( vec_len [String] ks ) {
+        : s ky ( string_data ( vec_at [String] ks q ) )
+        // (by value: -1 is no entry, and ll_map_has reads a -2 as none)
+        ? != ( ll_map_get . a bor_val ky ) ( ll_map_get . b bor_val ky ) { ^ F } {}
+        = q + q 1
+    }
+    ^ T
+}
+
 // (AGORA-1126) Borrowed slot `dst` given a new value: its old one, and the
 // candidates of a -2, go.
 @ __tv_bor_clear TvMeta m s dst → v {
@@ -1030,11 +1046,13 @@ $ `tv_core.nu`
                         ? ( __tv_bor_join a ky ( __tv_bor_cands b ky ) ) { = chg T } {}
                     } {}
                 } {
+                    // (a change only where the slot becomes -2 or gains a
+                    // candidate: a loop's header already -2 converges)
+                    ? != va -2 { = chg T } {}
                     : ( Vec i ) ca ( __tv_bor_cands a ky )
                     ( ll_map_set . a bor_val ky -2 )
                     : b _c1 ( __tv_bor_join a ky ca )
-                    : b _c2 ( __tv_bor_join a ky ( __tv_bor_cands b ky ) )
-                    = chg T
+                    ? ( __tv_bor_join a ky ( __tv_bor_cands b ky ) ) { = chg T } {}
                 }
             } {}
             = k + k 1
@@ -1272,6 +1290,21 @@ $ `tv_core.nu`
     ( string_push_int ky n )
     ( ll_map_set . pi mv_slot ( string_data ky ) vs )
     ( ll_map_set . pi mv_n reg + n 1 )
+}
+
+// (AGORA-1126) Adds to view `reg` the slots argument `a` may be a view
+// of: its own slot, each slot of a view of several, or -1 (none the walk
+// knows: a read of `reg` is then refused).
+@ __tv_mv_add_of TvPtrInfo pi TvMeta meta s reg s a → v {
+    : i vs ? ( ll_is_reg a ) ( ll_map_get . meta reg_slot a ) -1
+    ? >= vs 0 { ( __tv_mv_add pi reg vs ) ^ } {}
+    : i an ( ll_map_get . pi mv_n a )
+    ? <= an 0 { ( __tv_mv_add pi reg -1 ) ^ } {}
+    : ~ i q 0
+    ~ < q an {
+        ( __tv_mv_add pi reg ( __tv_mv_slot pi a q ) )
+        = q + q 1
+    }
 }
 
 // A read of the value slot `vs` holds (__tv_use_read).
@@ -3214,6 +3247,10 @@ $ `tv_core.nu`
     : b has_forget ( ll_map_has . ctx forgets fname )
     : ( Vec i ) fail_tgt ( vec_new [i] )
     : ( Vec TvAbs ) fail_abs ( vec_new [TvAbs] )
+    // (AGORA-1126) a join that failed where the paths' borrowed slots hold
+    // views of different slots: the target's ops read the views one path
+    // gave, so a probe of the other's state through them proves nothing
+    : ~ b fail_bor F
 
     ~ > ( vec_len [i] work ) 0 {
         : i cur ?? ( vec_pop [i] work ) { T x → x F → -1 }
@@ -4874,6 +4911,15 @@ $ `tv_core.nu`
                             : String la ( __tv_lent_call_arg ctx pinfo lent_params load_src_idx load_src_ptr cres )
                             : i lvs ? > ( string_len la ) 0 ( ll_map_get . meta reg_slot ( string_data la ) ) -1
                             ? >= lvs 0 { ( ll_map_set . meta reg_slot cres lvs ) } { ( ll_map_del . meta reg_slot cres ) }
+                            // (an argument that is itself a view of several,
+                            // a load of a borrowed slot that holds either:
+                            // the result is a view of each of them too; one
+                            // of no slot the walk knows, a parameter's aside:
+                            // a view no read finds alive)
+                            ? & & < lvs 0 > ( string_len la ) 0 ! ( ll_map_has lent_params ( string_data la ) ) {
+                                ? ! ( ll_map_has . pinfo mv_n cres ) { ( ll_map_set . pinfo mv_n cres 0 ) } {}
+                                ( __tv_mv_add_of pinfo meta cres ( string_data la ) )
+                            } {}
                         } {
                             // of several (`pick a b`): a view of any one of
                             // them, each a read of it reads (mv_n; a borrowed
@@ -4886,7 +4932,7 @@ $ `tv_core.nu`
                                 : ~ i mq 0
                                 ~ < mq ( vec_len [String] mla ) {
                                     : s ma ( string_data ( vec_at [String] mla mq ) )
-                                    ( __tv_mv_add pinfo cres ? ( ll_is_reg ma ) ( ll_map_get . meta reg_slot ma ) -1 )
+                                    ( __tv_mv_add_of pinfo meta cres ma )
                                     = mq + mq 1
                                 }
                             } {}
@@ -5376,6 +5422,7 @@ $ `tv_core.nu`
                 : TvAbs post_c ( tv_abs_clone abs )
                 ( tv_abs_pad post_c total_slots )
                 : b sub ( tv_sub_abs post_c old_inv )
+                : b bsame ( __tv_bor_same ( vec_at [TvMeta] metas tgt ) meta )
                 : b mchg ( __tv_meta_join ( vec_at [TvMeta] metas tgt ) meta )
                 ? ! sub {
                     ?? ( tv_join_abs old_inv post_c ) {
@@ -5387,6 +5434,7 @@ $ `tv_core.nu`
                             // Record incompatible incoming state to probe for real mismatch once CFG ops are lowered
                             ( vec_push [i] fail_tgt tgt )
                             ( vec_push [TvAbs] fail_abs post_c )
+                            ? ! bsame { = fail_bor T } {}
                         }
                     }
                 } {
@@ -5401,6 +5449,9 @@ $ `tv_core.nu`
     // If any join failed to merge, probe the incompatible incoming state(s) forward through the
     // lowered CFG ops: if a real double-free/UAF/leak occurs, report mismatch; else unsupported.
     : i nfail ( vec_len [i] fail_tgt )
+    ? & > nfail 0 fail_bor {
+        ^ ( __tv_res_unsup fname `a join whose paths give a borrowed slot views of different blocks, with drop states the model cannot join` )
+    } {}
     ? > nfail 0 {
         : ~ i fi0 0
         ~ < fi0 nfail {

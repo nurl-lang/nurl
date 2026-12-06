@@ -838,7 +838,9 @@ rvbad a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call fwd 
 # does a read through the view after a branch (across), and a read of a
 # result that may be either of two arguments where it is made (either_read:
 # a read of both blocks; one released before it, it is refused), and a
-# binding of such a result (either: a view of both). A join of views of two
+# binding of such a result (either: a view of both), and fwd of that view
+# (either_fwd: a view of both too). A loop that gives such a slot a view
+# of one block (loop_either): refused, not a mismatch. A join of views of two
 # blocks
 # (a phi, or a store of each on its own path into one slot): refused. The
 # view released (a second release of the owner's block: caught), the owner
@@ -871,6 +873,8 @@ lv_refused() {  # lv_refused <llvm> <name> <fn> <want: mismatch, any, or an unsu
   esac
 }
 vok __nurl_fn.either "$TMP/lv.ll" --sums "$TMP/lv.core" --fn __nurl_fn.either || { echo "FAIL: a result of one of two arguments bound as a view of both does not validate"; fail=1; }
+vok __nurl_fn.either_fwd "$TMP/lv.ll" --sums "$TMP/lv.core" --fn __nurl_fn.either_fwd || { echo "FAIL: fwd of a view of two blocks does not validate"; fail=1; }
+lv_refused "$TMP/lv.ll" a_loop_giving_a_view_of_both_a_view_of_one __nurl_fn.loop_either "a join whose paths give a borrowed slot views of different blocks, with drop states the model cannot join"
 lv_refused "$TMP/lv.ll" a_join_of_views_of_two_blocks_bound_with_no_drop_flag __nurl_fn.joined any
 # (each awk program reads the file twice: FNR == NR is the first pass)
 lv_edit the_view_of_a_forwarded_owner_released_too "FNR == NR { next } /^define i64 @_nurl_main\\(/ { m = 1 } m && /^  ret i64 / { print \"  call void @__dropif_String(i1 true, ptr $lv_r)\" } { print } m && /^}/ { m = 0 }" \
@@ -921,6 +925,14 @@ lv_eq="$(awk '/^define i64 @__nurl_fn.either\(/ { m = 1 } m && /= call %String @
 lv_erel="  call void @__dropif_String(i1 true, ptr $lv_et)"
 lv_edit the_second_owner_released_before_a_read_of_a_view_of_either "FNR == NR { next } /^define i64 @__nurl_fn.either\\(/ { m = 1 } m && \$0 == \"$lv_erel\" { next } m && index(\$0, \"load %String, %String* $lv_eq\") { print \"$lv_erel\" } { print } m && /^}/ { m = 0 }" \
   && lv_refused "$TMP/lv_the_second_owner_released_before_a_read_of_a_view_of_either.ll" the_second_owner_released_before_a_read_of_a_view_of_either __nurl_fn.either "a value used after it may have been released or handed on"
+# (either_fwd's `t` released before the read through `fwd q`: fwd's result
+# is a view of whatever q may be a view of, s or t)
+lv_ft="$(awk '/^define i64 @__nurl_fn.either_fwd\(/ { m = 1 } m && /= load %String, %String\* / { a[$1] = $NF } m && /= call %String @__nurl_fn.pick\(/ { x = $0; sub(/.*, %String /, "", x); sub(/,.*/, "", x); print a[x]; exit }' "$TMP/lv.ll")"
+lv_fr="$(awk '/^define i64 @__nurl_fn.either_fwd\(/ { m = 1 } m && /= call %String @__nurl_fn.fwd\(/ { r = $1 } m && r != "" && $0 ~ ("store %String " r ", ") { sub(/.*, %String\* /, ""); print; exit }' "$TMP/lv.ll")"
+[ -n "$lv_ft" ] && [ -n "$lv_fr" ] || { echo "FAIL: either_fwd's slots not found"; fail=1; }
+lv_frel="  call void @__dropif_String(i1 true, ptr $lv_ft)"
+lv_edit the_second_owner_released_before_a_read_through_fwd_of_a_view_of_either "FNR == NR { next } /^define i64 @__nurl_fn.either_fwd\\(/ { m = 1 } m && \$0 == \"$lv_frel\" { next } m && index(\$0, \"load %String, %String* $lv_fr\") { print \"$lv_frel\" } { print } m && /^}/ { m = 0 }" \
+  && lv_refused "$TMP/lv_the_second_owner_released_before_a_read_through_fwd_of_a_view_of_either.ll" the_second_owner_released_before_a_read_through_fwd_of_a_view_of_either __nurl_fn.either_fwd "a value used after it may have been released or handed on"
 # (main's owner released and its slot given a new block before the read
 # through the view: the view is of the old block, not of the slot)
 lv_edit the_owner_released_and_given_a_new_block_before_a_read_through_its_view "FNR == NR { if (\$0 ~ /^define i64 @_nurl_main\\(/) p = 1; if (p && sf == \"\" && \$0 ~ /= call %String @__nurl_fn.string_from\\(/) { sf = \$0; sub(/^ *%[^ ]+ = /, \"\", sf) } next } /^define i64 @_nurl_main\\(/ { m = 1 } { print } m && \$0 ~ (\"^  store %String %r[0-9]+, %String\\\\* \" \"$lv_r\" \"\$\") { print \"  call void @__dropif_String(i1 true, ptr $lv_o)\"; print \"  %lvnew = \" sf; print \"  store %String %lvnew, %String* $lv_o\" } m && /^}/ { m = 0 }" \
