@@ -1441,7 +1441,11 @@ Outside A2:
 - The same for a value that views its own storage (`= . o v (
   slice_from_vec . o buf )`, Agora #563), as nurlc accepts it since
   github#2074. Moved into a struct field, a literal or a container, it
-  takes its views with it and they are read at the new place. Taken back
+  takes its views with it and they are read at the new place. A view
+  copied out of it before the move (`: s . h s`, a getter's result) is
+  not taken along: the move ends it, as A2's move ends every view of the
+  moved owner (the ownership engine, since AGORA-869:
+  rules/t869-move-own-loans.md). Taken back
   out of a container (popped, removed, matched), it views its own fields
   again (`__bck_sv_carry`, `svr_`, `__bck_sv_inherit`). A2's move ends
   the views, and A2's element dependencies are paths (`vs.*.buf`). Such a
