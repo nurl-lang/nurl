@@ -5448,12 +5448,18 @@ $ `tv_core.nu`
         // (AGORA-1126) a block that gave a register a slot it may be a view
         // of has every block lowered before lowered again: one that reads
         // the register read it through fewer, and may lie past blocks whose
-        // state does not change. A function with no view of several never
-        // grows the set and lowers each block as before
+        // state does not change. A block queued already is not queued twice,
+        // and the lowering is not counted as a visit of a loop: the slots
+        // only grow, so these lowerings are bounded on their own. A function
+        // with no view of several never grows the set and lowers each block
+        // as before
         ? != mv_before ( map_len [String i] . pinfo mv_slot ) {
             : ~ i wb 0
             ~ < wb nb {
-                ? & ( vec_at [b] visited wb ) != wb cur { ( vec_push [i] work wb ) } {}
+                ? & & ( vec_at [b] visited wb ) != wb cur ! ( tv_vec_has_i work wb ) {
+                    ( vec_set [i] visit_cnt wb - ( vec_at [i] visit_cnt wb ) 1 )
+                    ( vec_push [i] work wb )
+                } {}
                 = wb + wb 1
             }
         } {}

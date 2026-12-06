@@ -71,8 +71,34 @@ $ `stdlib/core/string.nu`
     ^ + n ( string_len r )
 }
 
+// views of both made in turn, one in each of sixteen branches: each call
+// adds a candidate, and every block lowered before is lowered again; that
+// is no loop, and validates
+@ picks_in_turn i k → i {
+    : String s ( string_from `a string long enough for the heap, one` )
+    : String t ( string_from `a string long enough for the heap, two` )
+    : ~ i n 0
+    ? > k 0 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 1 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 2 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 3 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 4 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 5 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 6 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 7 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 8 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 9 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 10 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 11 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 12 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 13 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 14 { = n + n ( string_len ( pick s t k ) ) } {}
+    ? > k 15 { = n + n ( string_len ( pick s t k ) ) } {}
+    ^ n
+}
+
 @ main → i {
     : String s ( string_from `a string long enough for the heap, one` )
     : String r ( fwd s )
-    ^ + + + + + + ( string_len r ) ( either 1 ) ( either_fwd 0 ) ( loop_either 1 ) ( joined 0 ) ( across 1 ) ( either_read 1 )
+    ^ + + + + + + + ( string_len r ) ( either 1 ) ( either_fwd 0 ) ( loop_either 1 ) ( joined 0 ) ( across 1 ) ( either_read 1 ) ( picks_in_turn 3 )
 }

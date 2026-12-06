@@ -874,6 +874,7 @@ lv_refused() {  # lv_refused <llvm> <name> <fn> <want: mismatch, any, or an unsu
 }
 vok __nurl_fn.either "$TMP/lv.ll" --sums "$TMP/lv.core" --fn __nurl_fn.either || { echo "FAIL: a result of one of two arguments bound as a view of both does not validate"; fail=1; }
 vok __nurl_fn.either_fwd "$TMP/lv.ll" --sums "$TMP/lv.core" --fn __nurl_fn.either_fwd || { echo "FAIL: fwd of a view of two blocks does not validate"; fail=1; }
+vok __nurl_fn.picks_in_turn "$TMP/lv.ll" --sums "$TMP/lv.core" --fn __nurl_fn.picks_in_turn || { echo "FAIL: views of two blocks made in turn in sixteen branches do not validate"; fail=1; }
 lv_refused "$TMP/lv.ll" a_loop_giving_a_view_of_both_a_view_of_one __nurl_fn.loop_either "a join whose paths give a borrowed slot views of different blocks, with drop states the model cannot join"
 lv_refused "$TMP/lv.ll" a_join_of_views_of_two_blocks_bound_with_no_drop_flag __nurl_fn.joined any
 # (each awk program reads the file twice: FNR == NR is the first pass)
