@@ -11,7 +11,7 @@ Reads the core IR of a nurlc with AGORA-1108's `ty` and `arm` lines (an unsigned
 
 ### Performance
 
-- **`tv` runs 0.8% fewer instructions on nurlc's own IR** than 0.5.1: 68.12 G against 68.70 G (callgrind), wall time 6.73 s against 6.76 s (the mean of eight interleaved runs each), peak heap 145.82 MB against 145.84 MB (massif). The arm regions mark each branch's reach with a generation in two arrays made once per function. Before, they made and cleared two arrays the size of the function for every `then_` / `else_` branch, and read every block back. An LLVM word is told from a constant by its first byte before any comparison, where a type met six. A call's line is parsed for a lent result only when its callee lends whole.
+- **`tv` runs 0.8% fewer instructions on nurlc's own IR** than 0.5.1: 68.14 G against 68.70 G (callgrind), wall time 6.73 s against 6.76 s (the mean of eight interleaved runs each), peak heap 145.82 MB against 145.84 MB (massif). The arm regions mark each branch's reach with a generation in two arrays made once per function. Before, they made and cleared two arrays the size of the function for every `then_` / `else_` branch, and read every block back. An LLVM word is told from a constant by its first byte before any comparison, where a type met six. A call's line is parsed for a lent result only when its callee lends whole.
 
 ### Fixed
 
