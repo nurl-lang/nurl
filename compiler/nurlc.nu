@@ -15071,7 +15071,9 @@ unsafe @ eng_byte s w i k → i {
     // (In a program's own raw function, only what the author cannot vouch
     // for: a pointer used after what it points into changed, moved or was
     // released - AGORA-877.)
-    ? & != 0 g_fe_rawonly & != grp EG_ENDED != grp EG_RELEASED { ^ } {}
+    // (the group without EG_ADVISED, which a message naming the binding
+    // adds: the ended-loan finding carries it)
+    ? & != 0 g_fe_rawonly & != % grp EG_ADVISED EG_ENDED != % grp EG_ADVISED EG_RELEASED { ^ } {}
     : ~ i k 0
     ~ < k ( wv_len g_fe_cur ) {
         ? & == ( wv_at g_fe_cur k ) line | < root 0 == ( wv_at g_fe_cur + k 3 ) root { ^ } {}
@@ -17648,6 +17650,12 @@ unsafe @ eng_byte s w i k → i {
                     = rheld ( sq_union rheld hs )
                 } {}
             } {}
+            // (…and, read through a raw pointer, what the binding the
+            // pointer was made from holds, followed back through the
+            // pointers it was made of: memory the engine's types do not
+            // see into - a RawBlock's slots behind a Box's - holds what
+            // that binding holds - AGORA-869)
+            ? thru { = rheld ( sq_union rheld ( __eng_ptr_held st a 0 ) ) } {}
             = k + k 1
         }
         ? & & thru ( et_is_view ty ) != rheld 0 {
@@ -18497,6 +18505,31 @@ unsafe @ eng_byte s w i k → i {
     ^ & & & != ( pl_path pl ) 0 >= k g_f_ncap == ( fv_kind v ) VK_PARAM == ( fp_mode k ) PM_INOUT
 }
 
+// What place `a`, reached through a raw pointer, holds: what the place
+// itself holds, or - where that is nothing and `a` is behind a pointer -
+// what the places that pointer is a second name of hold, followed back
+// at most four pointers (a pointer made of a field read through another
+// pointer: `raw_block_ptr . sc buf`, `sc` a `box_ptr` of `. d ctl`). Each
+// holds all that is held at or below it (held_sub). (AGORA-869)
+@ __eng_ptr_held i st i a i depth → i {
+    : i v ( pl_var a )
+    : i tav ( st_av st v )
+    ? == tav 0 { ^ 0 } {}
+    : i hs ? == ( av_held tav ) 0 0 ( held_sub ( av_held tav ) ( pl_path a ) )
+    ? | != hs 0 >= depth 4 { ^ hs } {}
+    : i vt ( fv_ty v )
+    ? | == vt ET_NONE != ( et_kind vt ) EK_PTR { ^ 0 } {}
+    : i al ( av_alias tav )
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len al ) {
+        : i b ( sq_at al k )
+        ? != ( pl_var b ) v { = out ( sq_union out ( __eng_ptr_held st b + depth 1 ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // Is `pl` a place behind a raw pointer, where the engine reads raw bodies?
 @ __eng_ptr_root i pl → b {
     ? | == 0 g_eng_rawwalk == ( pl_path pl ) 0 { ^ F } {}
@@ -18618,59 +18651,58 @@ unsafe @ eng_byte s w i k → i {
                             // holds - is kept: it goes there as it is, and
                             // the caller's argument moves into the call)
                             // (…as is one stored through a raw pointer,
-                            // where the engine reads raw bodies, when it has
-                            // no copy: one that has is copied there - the
-                            // copy is the slot's own, holding what the
-                            // parameter holds, and the caller keeps its value
-                            // - AGORA-877)
-                            : b io_kept & & & & & & & & & & == sown OW_P == wk WK_PLACE >= ( fv_pidx vid ) g_f_ncap == ( fp_mode ( fv_pidx vid ) ) PM_IN ! is_ret ! raw ! lend_owner != vty ET_NONE & != ( et_kind vty ) EK_CLOSURE ( et_owning vty ) ( eng_inout_root wa ) | ! ( __eng_ptr_root wa ) ! ( et_copyable vty )
-                            : b ptr_copy & & & & & & & & == sown OW_P == wk WK_PLACE >= ( fv_pidx vid ) g_f_ncap == ( fp_mode ( fv_pidx vid ) ) PM_IN ! is_ret ! raw ! lend_owner != vty ET_NONE & != ( et_kind vty ) EK_CLOSURE & ( et_copyable vty ) ( __eng_ptr_root wa )
+                            // where the engine reads raw bodies, whether or
+                            // not it has a copy: the store is bitwise, codegen
+                            // copies nothing there, and the caller hands its
+                            // value over (or a copy of a value it borrows) -
+                            // the walk's `keeps`, consume_flag - AGORA-869)
+                            : b io_kept & & & & & & & & & == sown OW_P == wk WK_PLACE >= ( fv_pidx vid ) g_f_ncap == ( fp_mode ( fv_pidx vid ) ) PM_IN ! is_ret ! raw ! lend_owner != vty ET_NONE & != ( et_kind vty ) EK_CLOSURE ( et_owning vty ) ( eng_inout_root wa )
                             ? | | | & & & & & == sown OW_P >= ( fv_pidx vid ) 0 == ( fp_mode ( fv_pidx vid ) ) PM_SINK ! is_ret ! raw ! lend_owner cap_out & & ref_out ! is_ret ! lend_owner io_kept {
                                 // a `sink` parameter is the function's own:
                                 // handed to a new holder, it moves there
                                 = av ( move_out st vid line )
                                 ( mv_into vid line wk wa dest_vid is_ret )
-                            } { ? ptr_copy { = av ( av_make OW_O 0 0 ( av_held src ) F ) } {
-                                    // (an owned slice moves its buffer to whatever
-                                    // is given it, as any owner does; a join's
-                                    // temporary given an arm's own raw string
-                                    // takes it: the arm's binding ends before the
-                                    // join does)
-                                    : b raw_view & & & raw ! is_ret != ( et_kind vty ) EK_SLICE ! & & & have_dv == ( fv_kind dest_vid ) VK_TEMP ! lend_owner > ( fv_depth vid ) ( fv_depth dest_vid )
-                                    ? | == sown OW_P & != vkind VK_TEMP | raw_view lend_owner {
-                                        // a parameter is lent to its new name (the
-                                        // caller owns it); an owned raw string is
-                                        // viewed, not moved (and one that is a view
-                                        // on some paths is that view there)
-                                        : i more ? & raw == sown OW_O ( av_loans src ) 0
-                                        ( el_key2 ktag ka )
-                                        = av ( av_make OW_L ( sq_add more ( eng_loan st op ? raw LK_VIEW LK_HANDLE ) ) ( sq_add 0 op ) ( av_held src ) F )
-                                    } {
-                                        = av ( move_out st vid line )
-                                        ( mv_into vid line wk wa dest_vid is_ret )
-                                        ? & is_ret >= g_fc_moved_vid 0 {
-                                            // (its views of its own parts leave
-                                            // with it: they are no views of this
-                                            // frame's values - and the caller's
-                                            // result holds them: selfholds)
-                                            : i own g_fc_moved_own
-                                            : i held ( av_held av )
-                                            : i tmp ( wv_new )
-                                            : ~ i k 0
-                                            ~ < k ( sq_len held ) {
-                                                : i he ( sq_at held k )
-                                                : i l ( he_loan he )
-                                                ? ( sq_has own l ) {
-                                                    = g_s_selfholds ( sq_add g_s_selfholds ( tp3 ( ep_take ( he_path he ) 3 ) ( ep_take ( pl_path ( el_place l ) ) 3 ) ( el_kind l ) ) )
-                                                } { ( wv_push tmp he ) }
-                                                = k + k 1
-                                            }
-                                            = av ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( sq_set_of_wv tmp ) ( av_call av ) )
-                                            ( wv_drop tmp )
-                                            = g_fc_moved_vid -1
-                                        } {}
-                                    }
-                                } }
+                            } {
+                                // (an owned slice moves its buffer to whatever
+                                // is given it, as any owner does; a join's
+                                // temporary given an arm's own raw string
+                                // takes it: the arm's binding ends before the
+                                // join does)
+                                : b raw_view & & & raw ! is_ret != ( et_kind vty ) EK_SLICE ! & & & have_dv == ( fv_kind dest_vid ) VK_TEMP ! lend_owner > ( fv_depth vid ) ( fv_depth dest_vid )
+                                ? | == sown OW_P & != vkind VK_TEMP | raw_view lend_owner {
+                                    // a parameter is lent to its new name (the
+                                    // caller owns it); an owned raw string is
+                                    // viewed, not moved (and one that is a view
+                                    // on some paths is that view there)
+                                    : i more ? & raw == sown OW_O ( av_loans src ) 0
+                                    ( el_key2 ktag ka )
+                                    = av ( av_make OW_L ( sq_add more ( eng_loan st op ? raw LK_VIEW LK_HANDLE ) ) ( sq_add 0 op ) ( av_held src ) F )
+                                } {
+                                    = av ( move_out st vid line )
+                                    ( mv_into vid line wk wa dest_vid is_ret )
+                                    ? & is_ret >= g_fc_moved_vid 0 {
+                                        // (its views of its own parts leave
+                                        // with it: they are no views of this
+                                        // frame's values - and the caller's
+                                        // result holds them: selfholds)
+                                        : i own g_fc_moved_own
+                                        : i held ( av_held av )
+                                        : i tmp ( wv_new )
+                                        : ~ i k 0
+                                        ~ < k ( sq_len held ) {
+                                            : i he ( sq_at held k )
+                                            : i l ( he_loan he )
+                                            ? ( sq_has own l ) {
+                                                = g_s_selfholds ( sq_add g_s_selfholds ( tp3 ( ep_take ( he_path he ) 3 ) ( ep_take ( pl_path ( el_place l ) ) 3 ) ( el_kind l ) ) )
+                                            } { ( wv_push tmp he ) }
+                                            = k + k 1
+                                        }
+                                        = av ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( sq_set_of_wv tmp ) ( av_call av ) )
+                                        ( wv_drop tmp )
+                                        = g_fc_moved_vid -1
+                                    } {}
+                                }
+                            }
                         }
                     }
                 }
