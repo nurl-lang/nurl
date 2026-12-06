@@ -1437,7 +1437,18 @@ Outside A2:
   `Stmt.withElem` takes an owner's element only.
 - A view of an owner kept across the owner's move into a struct field or
   literal, where nurlc hands the view to the field path (Agora #799); A2's
-  move ends the owner's views (`RhsT.moveOwn`).
+  move ends the owner's views (`RhsT.moveOwn`). The same across a call
+  that takes the owner by `sink` and holds it whole and untouched at one
+  place in its result on every return: a core library constructor
+  (`arc_new`, `rc_new`, `box_new`, …) by its declared summary, or a
+  program's function by its summary's `SM_RMOVES` with no release at its
+  exit (AGORA-869, rules/t869-view-follows-owner.md). Only a view alive at
+  the move follows; one that had ended before (the buffer grown, the
+  owner given a new value) stays ended. The extension that would type
+  both: a move that re-roots the moved owner's live dependencies at the
+  destination path instead of ending them, and for the call a "held whole
+  at p on every return" post-condition checked by `FnOK`, with `callPost`
+  re-rooting there.
 - The same for a value that views its own storage (`= . o v (
   slice_from_vec . o buf )`, Agora #563), as nurlc accepts it since
   github#2074. Moved into a struct field, a literal or a container, it

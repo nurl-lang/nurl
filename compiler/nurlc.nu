@@ -623,8 +623,11 @@ $ `stdlib/core/slice.nu`
 : ~ i g_fc_twice 0  // some return hands back a literal naming a parameter twice (check.py's twice, AGORA-995)
 : ~ i g_fc_moved_vid -1  // the last value moved that holds views of its own parts: the binding, and those loans (a set)
 : ~ i g_fc_moved_own 0
-: ~ i g_call_mo 0  // the call being applied: its consumed arguments that held views of their own parts, (argument, binding, those loans)
-: ~ i g_call_mo_at 0  // …and where its result holds each whole, (argument, path): eng_call_mo
+: ~ i g_mo_vid -1  // the binding the last move (move_out) moved, in this statement (eng_stmt): rehome_views
+: ~ i g_mo_pre 0  // …the loans that had ended before that move (st_dead just before it)
+: ~ i g_mo_own 0  // …and the loans the value held of its own parts at that move
+: ~ i g_call_mo 0  // the call being applied: its consumed arguments that held views of their own parts or were viewed, (argument, binding, those loans, the loans not to re-home)
+: ~ i g_call_mo_at 0  // …and where its result holds each whole, (argument, path, on every return): eng_call_mo
 : ~ i g_fc_tails -1  // a place → the shared handles it reaches through + 1 (shared_tails), for this function
 : ~ i g_fc_priv -1  // per variable of this function: 1 a handle on a payload no other handle reaches (eng_mark_private)
 : ~ i g_fc_priv_src -1  // …per variable: the temporary it was handed whole, -1 none
@@ -18098,8 +18101,10 @@ unsafe @ eng_byte s w i k → i {
     ~ < k ( sq_len all ) {
         : i l ( sq_at all k )
         // (a share of a handle is a handle of its own on the one payload:
-        // it borrows no binding)
-        ? & ( el_is_loan l ) != ( el_kind l ) LK_SHARE {
+        // it borrows no binding; nor does a `sink` parameter's stand-in,
+        // which is never a finding - el_is_loan, el_pself)
+        : i ek ( el_kind l )
+        ? & & != ek LK_CLO != ek LK_SHARE < ek LK_PSELF {
             : i v ( pl_var ( el_place l ) )
             ? & != ( fv_kind v ) VK_PARAM > ( fv_depth v ) d { = d ( fv_depth v ) } {}
         } {}
@@ -18115,66 +18120,120 @@ unsafe @ eng_byte s w i k → i {
 }
 
 // A binding moved into a container or a holder (`went`): a view of its
-// buffer kept elsewhere is a view of that buffer where it went.
-@ rehome_views i st i src i went → v {
-    : i want ( pl_make src 0 )
+// buffer - or of the buffer of a part of it - kept elsewhere is a view of
+// that buffer where it went (MEMORY.md §2.10, agora #337): the move moves
+// the handle, never the block it owns.
+@ rehome_views i st i src i went → v { ( rehome_views_h st src went 0 ) }
+
+// …and of `held`, the held set of a literal being built, which is no
+// binding's value yet: that set, the views in it re-homed alike
+@ rehome_views_h i st i src i went i held → i {
+    // (…one that was a view when the binding moved: one that had ended
+    // before - its buffer grown, or released with an old value - stays
+    // ended, and a use of it is refused, AGORA-869. The loans that had
+    // ended before the move: move_out's note of them, where it moved this
+    // binding last and nothing changed it since; else those ended now.
+    // Not the value's own views of its parts, which go with it as its own
+    // (eng_reroot), and end in every other holder at the move)
+    : b mine == g_mo_vid src
+    : i pre ? mine g_mo_pre ( st_dead st )
     : i from ( wv_new )
     : i to ( wv_new )
-    : i n ( el_n )
-    : ~ i l 0
-    ~ < l n {
-        ? & == ( el_place l ) want == ( el_kind l ) LK_VIEW {
-            // (only one some value still is or holds)
-            ( wv_push from l )
-            ( el_key3 TG_RH l went )
-            : i nl ( __el_keyed went LK_VIEW )
-            ( el_add_deep nl ( el_deep l ) )
-            ( wv_push to nl )
-        } {}
-        = l + l 1
-    }
-    : i nf ( wv_len from )
-    ? == nf 0 { ( wv_drop from ) ( wv_drop to ) ^ } {}
+    ( rehome_plan src went pre ? mine g_mo_own 0 from to )
+    ? == ( wv_len from ) 0 { ( wv_drop from ) ( wv_drop to ) ^ held } {}
     : i tmp ( wv_new )
-    : ~ i dead ( st_dead st )
     : ~ i v 0
     ~ < v ( st_nv st ) {
         : i av ( st_av st v )
         ? != av 0 {
-            : ~ i loans ( av_loans av )
-            : ~ i held ( av_held av )
-            : ~ b hit F
-            : ~ i k 0
-            ~ < k nf {
-                : i a ( wv_at from k )
-                : i b ( wv_at to k )
-                ? ( sq_has loans a ) { = loans ( sq_add ( sq_del loans a ) b ) = hit T = dead ( sq_del dead b ) } {}
-                = k + k 1
-            }
-            ? != held 0 {
-                ( wv_trunc tmp 0 )
-                : ~ b hh F
-                : ~ i j 0
-                ~ < j ( sq_len held ) {
-                    : i he ( sq_at held j )
-                    : ~ i nl ( he_loan he )
-                    = k 0
-                    ~ < k nf { ? == ( wv_at from k ) nl { = nl ( wv_at to k ) = hh T = dead ( sq_del dead nl ) } {} = k + k 1 }
-                    ( wv_push tmp ( he_make ( he_path he ) nl ) )
-                    = j + j 1
-                }
-                ? hh { = held ( sq_set_of_wv tmp ) = hit T } {}
-            } {}
-            ? hit {
-                : ~ i alias ( av_alias av )
-                ? ( sq_has alias want ) { = alias ( sq_add ( sq_del alias want ) went ) } {}
-                ( st_put st v ( av_make ( av_own av ) loans alias held ( av_call av ) ) )
-            } {}
+            : i nav ( rehome_av st av src went from to tmp )
+            ? != nav 0 { ( st_put st v nav ) } {}
         } {}
         = v + v 1
     }
-    ( wv_put st ST_DEAD dead )
+    : ~ i out held
+    ? != held 0 {
+        : i hav ( rehome_av st ( av_make OW_O 0 0 held F ) src went from to tmp )
+        ? != hav 0 { = out ( av_held hav ) } {}
+    } {}
     ( wv_drop tmp ) ( wv_drop from ) ( wv_drop to )
+    ^ out
+}
+
+// The views of `src`'s buffer or of a part's (LK_VIEW loans on its place
+// or below) that had not ended by `pre` and are none of `own`, in the
+// order they were made (`from`), each with its loan of the same place
+// where `src` went (`to`).
+@ rehome_plan i src i went i pre i own i from i to → v {
+    : i lst ( wv_new )
+    : ~ i x ( wv_at g_el_first + + src g_f_nv 1 )
+    ~ != x 0 { ( wv_push lst - x 1 ) = x ( wv_at g_el_next - x 1 ) }
+    : ~ i k ( wv_len lst )
+    ~ > k 0 {
+        = k - k 1
+        : i l ( wv_at lst k )
+        ? & & & == ( el_kind l ) LK_VIEW == ( pl_var ( el_place l ) ) src ! ( sq_has pre l ) ! ( sq_has own l ) {
+            : i p ( pl_path ( el_place l ) )
+            ( el_key3 TG_RH l went )
+            : ~ i nl 0
+            ? == p 0 {
+                = nl ( __el_keyed went LK_VIEW )
+                ( el_add_deep nl ( el_deep l ) )
+            } {
+                : i nfull ( pl_make ( pl_var went ) ( ep_cat ( pl_path went ) p ) )
+                = nl ( __el_keyed ( pl_make ( pl_var went ) ( ep_take ( pl_path nfull ) PATH_MAX ) ) LK_VIEW )
+                ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
+            }
+            ( wv_push from l ) ( wv_push to nl )
+        } {}
+    }
+    ( wv_drop lst )
+}
+
+// `av` with the loans of `from` it is or holds each `to`'s instead (alive),
+// and the places it names in `src` named where `src` went: 0 where it holds
+// none of them.
+@ rehome_av i st i av i src i went i from i to i tmp → i {
+    : i nf ( wv_len from )
+    : ~ i loans ( av_loans av )
+    : ~ i held ( av_held av )
+    : ~ b hit F
+    : ~ i dead ( st_dead st )
+    : ~ i k 0
+    ~ < k nf {
+        : i a ( wv_at from k )
+        : i b ( wv_at to k )
+        ? ( sq_has loans a ) { = loans ( sq_add ( sq_del loans a ) b ) = hit T = dead ( sq_del dead b ) } {}
+        = k + k 1
+    }
+    ? != held 0 {
+        ( wv_trunc tmp 0 )
+        : ~ b hh F
+        : ~ i j 0
+        ~ < j ( sq_len held ) {
+            : i he ( sq_at held j )
+            : ~ i nl ( he_loan he )
+            = k 0
+            ~ < k nf { ? == ( wv_at from k ) nl { = nl ( wv_at to k ) = hh T = dead ( sq_del dead nl ) } {} = k + k 1 }
+            ( wv_push tmp ( he_make ( he_path he ) nl ) )
+            = j + j 1
+        }
+        ? hh { = held ( sq_set_of_wv tmp ) = hit T } {}
+    } {}
+    ? ! hit { ^ 0 } {}
+    ( wv_put st ST_DEAD dead )
+    // (the places it names in the binding are where it went)
+    : i al ( av_alias av )
+    : ~ i alias al
+    = k 0
+    ~ < k ( sq_len al ) {
+        : i a ( sq_at al k )
+        ? == ( pl_var a ) src {
+            = alias ( sq_add ( sq_del alias a ) ( pl_make ( pl_var went ) ( ep_take ( ep_cat ( pl_path went ) ( pl_path a ) ) PATH_MAX ) ) )
+        } {}
+        = k + k 1
+    }
+    ^ ( av_make ( av_own av ) loans alias held ( av_call av ) )
 }
 
 // A temporary moved into a binding: what was lent out of the temporary
@@ -18187,10 +18246,13 @@ unsafe @ eng_byte s w i k → i {
     : i from ( wv_new )
     : i to ( wv_new )
     : i live ( all_loans st )
+    // (…one that was alive when the temporary moved: one that had ended
+    // before stays ended, as in rehome_views - AGORA-869)
+    : i pre ? == g_mo_vid src g_mo_pre ( st_dead st )
     : ~ i k 0
     ~ < k ( sq_len live ) {
         : i l ( sq_at live k )
-        ? & ( el_is_loan l ) == ( pl_var ( el_place l ) ) src {
+        ? & & ( el_is_loan l ) == ( pl_var ( el_place l ) ) src ! ( sq_has pre l ) {
             ( wv_push from l )
             ( el_key3 TG_RH l dest )
             : i nl ( __el_keyed ( pl_make dest ( pl_path ( el_place l ) ) ) ( el_kind l ) )
@@ -18325,7 +18387,17 @@ unsafe @ eng_byte s w i k → i {
                     = j + j 1
                 }
                 // (what the binding holds of its own parts goes with it:
-                // held of the field it moved into, as eng_reroot does)
+                // held of the field it moved into, as eng_reroot does. Its
+                // own - not what the literal's other fields view of it, a
+                // view another binding may hold too, re-homed below)
+                : i bheld ( av_held ( st_av st b ) )
+                : ~ i bown 0
+                = j 0
+                ~ < j ( sq_len bheld ) {
+                    : i l ( he_loan ( sq_at bheld j ) )
+                    ? & ( el_is_loan l ) == ( pl_var ( el_place l ) ) b { = bown ( sq_add bown l ) } {}
+                    = j + j 1
+                }
                 = j 0
                 ~ < j ( sq_len held0 ) {
                     : i l ( he_loan ( sq_at held0 j ) )
@@ -18339,7 +18411,9 @@ unsafe @ eng_byte s w i k → i {
                     } {}
                     = j + j 1
                 }
+                : i bpre ( st_dead st )
                 ( eng_effect st want EF_REPLACE line 0 )
+                = g_mo_vid b = g_mo_pre bpre = g_mo_own bown
                 ( st_put st b ( av_make OW_M 0 0 0 F ) )
                 ( mv_note b line MV_INTO WK_VAR vid )
                 // (a view of its buffer is a view of the field's now)
@@ -18414,6 +18488,7 @@ unsafe @ eng_byte s w i k → i {
         ( wv_drop tmp )
     } {}
     ( wv_put st ST_DEAD ( sq_union ( sq_minus ( st_dead st ) nown ) pdead ) )
+    = g_mo_vid vid = g_mo_pre dead0 = g_mo_own own
     ( st_put st vid ( av_make OW_M 0 0 0 F ) )
     ? != own 0 { = g_fc_moved_vid vid = g_fc_moved_own nown } { = g_fc_moved_vid -1 }
     // (a value that is a call's lend on some paths stays one)
@@ -20815,7 +20890,8 @@ unsafe @ eng_byte s w i k → i {
     ~ & < el 0 < k ( sq_len held ) {
         : i l ( he_loan ( sq_at held k ) )
         : i ek ( el_kind l )
-        ? & & & & ( el_is_loan l ) != ek LK_SHARE >= ( pl_var ( el_place l ) ) 0 == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM ( sq_has dead l ) { = el l } {}
+        // (a `sink` parameter's stand-in is never a finding)
+        ? & & & & & ( el_is_loan l ) ! ( el_pself l ) != ek LK_SHARE >= ( pl_var ( el_place l ) ) 0 == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM ( sq_has dead l ) { = el l } {}
         = k + k 1
     }
     ? < el 0 { ^ } {}
@@ -21207,8 +21283,10 @@ unsafe @ eng_byte s w i k → i {
 // value whole, nothing of it changed since the call (SM_RMOVES): the one
 // path in its result where the returns that hand it back hold it, every
 // other return releasing it whole at the callee's exit with nothing of it
-// in the result; -1 none.
-@ eng_rmoves i sb i k → i {
+// in the result; -1 none. (`strict`: no return releases it - the one path
+// holds it on every return: what other values view of its buffer can go on
+// there, which a release at the callee's exit would free under them.)
+@ eng_rmoves i sb i k b strict → i {
     : i w ( smb sb SM_RMOVES )
     : ~ i at -1
     : ~ i e 0
@@ -21216,7 +21294,7 @@ unsafe @ eng_byte s w i k → i {
         : i t ( smw_at w e )
         ? == ( tp_at t 2 1 ) k {
             : i c ( tp_at t 2 0 )
-            ? == c 0 { ^ -1 } {}
+            ? | == c 0 & strict == c 1 { ^ -1 } {}
             ? > c 1 {
                 ? & >= at 0 != at - c 2 { ^ -1 } {}
                 = at - c 2
@@ -21273,15 +21351,17 @@ unsafe @ eng_byte s w i k → i {
     : ~ i e 0
     ~ < e ( sq_len mo ) {
         : i t ( sq_at mo e )
-        : i ck ( tp_at t 3 0 )
-        : i ov ( tp_at t 3 1 )
-        : i own ( tp_at t 3 2 )
+        : i ck ( tp_at t 4 0 )
+        : i ov ( tp_at t 4 1 )
+        : i own ( tp_at t 4 2 )
+        : i skip ( tp_at t 4 3 )
         : ~ i np 0
         : ~ i p 0
+        : ~ b kall F
         : ~ i a 0
         ~ < a ( sq_len at ) {
             : i ta ( sq_at at a )
-            ? == ( tp_at ta 2 0 ) ck { = np + np 1 = p ( tp_at ta 2 1 ) } {}
+            ? == ( tp_at ta 3 0 ) ck { = np + np 1 = p ( tp_at ta 3 1 ) = kall ( tp_at ta 3 2 ) } {}
             = a + a 1
         }
         ? & == np 1 >= dest 0 {
@@ -21331,6 +21411,28 @@ unsafe @ eng_byte s w i k → i {
                 = a + a 1
             }
             = loans ( sq_set_of_wv tmp )
+            // (…and the views other values held of it that were views when
+            // it moved go on as views of that part of the result: re-homed
+            // there, as at a move into a binding, rehome_views)
+            ( wv_put st ST_DEAD dd )
+            : i from ( wv_new )
+            : i to ( wv_new )
+            ? kall { ( rehome_plan ov ( pl_make dest p ) skip own from to ) } {}
+            ? != ( wv_len from ) 0 {
+                : ~ i v 0
+                ~ < v ( st_nv st ) {
+                    : i sv ( st_av st v )
+                    ? != sv 0 {
+                        : i nav ( rehome_av st sv ov ( pl_make dest p ) from to tmp )
+                        ? != nav 0 { ( st_put st v nav ) } {}
+                    } {}
+                    = v + v 1
+                }
+                : i oav ( rehome_av st ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) ov ( pl_make dest p ) from to tmp )
+                ? != oav 0 { = loans ( av_loans oav ) = held ( av_held oav ) } {}
+                = dd ( st_dead st )
+            } {}
+            ( wv_drop from ) ( wv_drop to )
             ( wv_drop tmp ) ( wv_drop moved )
         } {
             : i et0 g_ek_top
@@ -21434,7 +21536,7 @@ unsafe @ eng_byte s w i k → i {
                 // own parts goes there with it - SM_RMOVES, eng_call_mo; the
                 // move is all the whole-value change is - AGORA-869)
                 ? & & & & ! back == m k == eff EF_REPLACE == ( tp_at t 3 1 ) 0 == ( smb sb SM_STATE ) 1 {
-                    ? >= ( eng_rmoves sb k ) 0 { = back T } {}
+                    ? >= ( eng_rmoves sb k F ) 0 { = back T } {}
                 } {}
                 ? ! back {
                     : i av ( wv_at avs m )
@@ -21914,10 +22016,16 @@ unsafe @ eng_byte s w i k → i {
                     // path of its result, do those views go on - re-rooted
                     // there, below; elsewhere they end with the move, as
                     // every view of a moved owner does - A2, AGORA-869)
-                    ? >= g_fc_moved_vid 0 {
-                        = g_call_mo ( sq_add g_call_mo ( tp3 ck ov g_fc_moved_own ) )
-                        = g_fc_moved_vid -1
+                    // (…and so do the views other values hold of it that
+                    // were views when it moved: re-homed at that path where
+                    // the callee holds it there on every return - copies of
+                    // its views of its own parts too, which view what goes
+                    // on there untouched)
+                    : i mown ? >= g_fc_moved_vid 0 g_fc_moved_own 0
+                    ? & == g_mo_vid ov | != mown 0 != ( wv_at g_el_first + + ov g_f_nv 1 ) 0 {
+                        = g_call_mo ( sq_add g_call_mo ( tp4 ck ov mown ( sq_union g_mo_pre mown ) ) )
                     } {}
+                    = g_fc_moved_vid -1
                     // (what the callee keeps of it is what the value holds
                     // now that it is taken)
                     : i old ( wv_at avs ck )
@@ -22814,10 +22922,13 @@ unsafe @ eng_byte s w i k → i {
         : i sst ( smb sb SM_STATE )
         = e 0
         ~ < e ( sq_len g_call_mo ) {
-            : i ck ( tp_at ( sq_at g_call_mo e ) 3 0 )
-            : i aty ( fv_ty ( tp_at ( sq_at g_call_mo e ) 3 1 ) )
-            : i kp ? == sst 1 ( eng_rmoves sb ck ) ? & == sst 2 != aty ET_NONE ( eng_keeps_whole sb ck dest aty ) -1
-            ? >= kp 0 { = g_call_mo_at ( sq_add g_call_mo_at ( tp2 ck kp ) ) } {}
+            : i ck ( tp_at ( sq_at g_call_mo e ) 4 0 )
+            : i aty ( fv_ty ( tp_at ( sq_at g_call_mo e ) 4 1 ) )
+            : i kp ? == sst 1 ( eng_rmoves sb ck F ) ? & == sst 2 != aty ET_NONE ( eng_keeps_whole sb ck dest aty ) -1
+            // (…on every return: what other values view of it goes on too. A
+            // declared summary has one way out: a constructor, arc_new)
+            : b kall | == sst 2 & == sst 1 >= ( eng_rmoves sb ck T ) 0
+            ? >= kp 0 { = g_call_mo_at ( sq_add g_call_mo_at ( tp3 ck kp kall ) ) } {}
             = e + e 1
         }
     } {}
@@ -22887,9 +22998,9 @@ unsafe @ eng_byte s w i k → i {
             // (…and, taken, it goes on whole there: its views of its own
             // parts are views of the result's - eng_call_mo)
             ? took {
-                ? | at_root == ats 0 { = g_call_mo_at ( sq_add g_call_mo_at ( tp2 wk 0 ) ) } {
+                ? | at_root == ats 0 { = g_call_mo_at ( sq_add g_call_mo_at ( tp3 wk 0 F ) ) } {
                     = q 0
-                    ~ < q ( sq_len ats ) { = g_call_mo_at ( sq_add g_call_mo_at ( tp2 wk ( sq_at ats q ) ) ) = q + q 1 }
+                    ~ < q ( sq_len ats ) { = g_call_mo_at ( sq_add g_call_mo_at ( tp3 wk ( sq_at ats q ) F ) ) = q + q 1 }
                 }
             } {}
             ? | at_root == ats 0 { = held ( sq_union held ( av_held moved ) ) } {
@@ -22920,7 +23031,7 @@ unsafe @ eng_byte s w i k → i {
                         // (…and what it views of its own parts, the result's
                         // own: eng_call_mo, AGORA-869)
                         = held ( sq_union held ( av_held av ) )
-                        ? ( sq_has cmoved lk ) { = g_call_mo_at ( sq_add g_call_mo_at ( tp2 lk 0 ) ) } {}
+                        ? ( sq_has cmoved lk ) { = g_call_mo_at ( sq_add g_call_mo_at ( tp3 lk 0 F ) ) } {}
                         = part T
                     } {
                         ? & & & & & & == lkind LK_HANDLE != lpath 0 ! ( ep_has_star lpath ) ( op_is_place ok ) == ( pl_path ok ) 0 == ( av_own av ) OW_O == ( fv_kind ( pl_var ok ) ) VK_TEMP {
@@ -24787,10 +24898,12 @@ unsafe @ eng_byte s w i k → i {
                 ? != carried 0 { ( wv_put g_fx_nocopy dest carried ) } {}
                 ? have_dest {
                     = av ( eng_reroot st av dest fp )
-                    ? & & & whole == cown OW_O == ( st_own st ov ) OW_M != ( fv_kind ov ) VK_TEMP {
+                    ? & & whole == cown OW_O == ( st_own st ov ) OW_M {
                         // (a binding moved into the literal: a view of its
-                        // buffer is a view of the field's from here on)
-                        ( rehome_views st ov ( pl_make dest fp ) )
+                        // buffer is a view of the field's from here on - and
+                        // a call's result that a view followed into it,
+                        // eng_call_mo)
+                        = held ( rehome_views_h st ov ( pl_make dest fp ) held )
                     } {}
                 } {}
                 ? == ( av_own av ) OW_L {
@@ -26678,6 +26791,10 @@ unsafe @ eng_byte s w i k → i {
     : i op ( ec at )
     : i ln ( eng_line at )
     = g_fc_line ln
+    // (a move's note of what had ended before it holds within the statement
+    // that moved: only a later statement can give the moved binding a new
+    // value - rehome_views)
+    = g_mo_vid -1
     ? == g_eng_dbg 2 { ( nurl_eprintln ( nurl_str_cat3 ( nurl_str_cat3 `estmt ` ( nurl_str_int ln ) ` op=` ) ( nurl_str_int op ) ( nurl_str_cat ` paths=` ( nurl_str_int / ( wv_len g_ep ) 3 ) ) ) ) } {}
     ? == op CO_LET {
         ( stmt_let st at ln )
@@ -27857,7 +27974,7 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_loophead ( im_new )
     = g_fc_cap_loans 0 = g_fc_walking 0 = g_fc_wb_pairs 0 = g_fc_wbs 0
     = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_twice 0
-    = g_fc_moved_vid -1 = g_fc_moved_own 0
+    = g_fc_moved_vid -1 = g_fc_moved_own 0 = g_mo_vid -1
     = g_fc_line ( ef_at f EF_LINE )
     = g_s_handkeeps 0
     = g_s_effects 0 = g_s_unw_stores 0 = g_s_unw_sclos 0 = g_f_unw_h -1 = g_s_consumes 0 = g_s_elems 0
@@ -27891,11 +28008,12 @@ unsafe @ eng_byte s w i k → i {
             // loan stands for it, and the summary hands it on by name
             ( el_key2 TG_PH vid )
             : ~ i held ( sq_add 0 ( he_make 0 ( eng_loan st ( pl_make - -1 vid 0 ) LK_HELD ) ) )
-            ? & & & == g_f_ncap 0 == ( fp_mode p ) PM_SINK & != ty ET_NONE ( et_owning ty ) ( et_view_capable ty ) {
+            ? & & & == g_f_ncap 0 == ( fp_mode p ) PM_SINK != ty ET_NONE ( et_owning ty ) {
                 // (…and what it may view of its own parts - a field viewing
                 // a sibling field - its stand-in, LK_PSELF: where the value
                 // goes whole into the result untouched, the caller's views
-                // go there with it - AGORA-869)
+                // go there with it, and so do the views other values hold
+                // of its buffer - AGORA-869)
                 ( el_key2 TG_PSELF vid )
                 : i psl ( eng_loan st ( pl_make vid 0 ) + LK_PSELF p )
                 = held ( sq_add held ( he_make 0 psl ) )
