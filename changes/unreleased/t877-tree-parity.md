@@ -8,3 +8,7 @@
   - `^ @ KK { @ K { p 0 } 1 }`: a literal nested in a returned one that names an `in` parameter with no copy, and holds no value of its own beside it, lends the parameter on, as the reference checker already said. One that holds a fresh value beside it is still refused.
   - A copy of an element handed to a safe function that writes it back into its slot on every way out (through `vec_put_back`), beside the Vec it came from. In mode B the engine also answers codegen as the default build does for such a parameter: written back, not taken over.
   - A closure's capture given, by `=`, a second name of a join over a local option holding a nested `None` and another that owns its value (`= cap e2`). Codegen gives the capture a value of its own; the engine now knows this for a type with no copy too.
+
+### Performance
+
+- **nurlc compiles 0.4% faster by default, and 1.9% faster with the engine deciding alone (mode B).** Measured in instructions compiling the compiler itself. A loop over a summary's set finds the field once rather than once a member. A raw function's list of pending borrow rows is read with a cursor; the copy-per-word walk was quadratic in it. Output is unchanged.
