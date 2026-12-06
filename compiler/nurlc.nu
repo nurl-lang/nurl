@@ -13180,21 +13180,25 @@ unsafe @ eng_keep_fn → v {
     = g_ef_count + g_ef_count 1
     : *i cs # *i # s ( __ct_addr CT_CODE )
     : ~ i w 0
-    ~ < w code_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n . cs w ) = w + w 1 }
+    ~ < + w 1 code_n { = g_ef_code_n ( pk_push2 g_ef_code g_ef_code_n . cs w . cs + w 1 ) = w + w 2 }
+    ? < w code_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n . cs w ) } {}
     // (…but the functions it calls are: a call of it may reach a panic
     // through them, eng_may_unwind)
     ? body { ( wv_push g_ef_cl -1 ) ( wv_push g_ef_cn 0 ) } {
         : i base g_ef_code_n
         : i c0 ( wv_len g_ef_calls )
         = w 0
-        ~ < w g_core_code_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n . cs w ) = w + w 1 }
+        ~ < + w 1 g_core_code_n { = g_ef_code_n ( pk_push2 g_ef_code g_ef_code_n . cs w . cs + w 1 ) = w + w 2 }
+        ? < w g_core_code_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n . cs w ) } {}
         ( __eng_calls_in base g_core_code_n g_ef_calls )
         ( pk_trunc g_ef_code base ) = g_ef_code_n base
         ( wv_push g_ef_cl c0 ) ( wv_push g_ef_cn - ( wv_len g_ef_calls ) c0 )
     }
     ? body {
         = w 0
-        ~ < w * g_core_var_n CORE_VW { = g_ef_vars_n ( pk_push g_ef_vars g_ef_vars_n . vs w ) = w + w 1 }
+        : i nvw * g_core_var_n CORE_VW
+        ~ < + w 1 nvw { = g_ef_vars_n ( pk_push2 g_ef_vars g_ef_vars_n . vs w . vs + w 1 ) = w + w 2 }
+        ? < w nvw { = g_ef_vars_n ( pk_push g_ef_vars g_ef_vars_n . vs w ) } {}
     } {
         = v 0
         ~ < v g_core_var_n {
@@ -13208,7 +13212,9 @@ unsafe @ eng_keep_fn → v {
     }
     : *i ps # *i # s ( __ct_addr CT_PL )
     = w 0
-    ~ < w * pl_n 3 { = g_ef_pl_n ( pk_push g_ef_pl g_ef_pl_n . ps w ) = w + w 1 }
+    : i npw * pl_n 3
+    ~ < + w 1 npw { = g_ef_pl_n ( pk_push2 g_ef_pl g_ef_pl_n . ps w . ps + w 1 ) = w + w 2 }
+    ? < w npw { = g_ef_pl_n ( pk_push g_ef_pl g_ef_pl_n . ps w ) } {}
     ( im_put g_ef_ix g_core_fname + f 1 )
 }
 
@@ -13222,6 +13228,14 @@ unsafe @ eng_keep_fn → v {
 @ pk_at i h i k → i {
     : i w ( wv_at h >> k 1 )
     ^ ? == 0 & k 1 >> << w 32 32 >> w 32
+}
+
+// …words `a` and `b` appended, in that order: one slot for both where
+// `n` is even (a function's words are kept two at a time, eng_keep_fn).
+@ pk_push2 i h i n i a i b → i {
+    ? | | | != 0 & n 1 < a -2147483648 > a 2147483647 | < b -2147483648 > b 2147483647 { ^ ( pk_push h ( pk_push h n a ) b ) } {}
+    ( wv_push h | & a 4294967295 << b 32 )
+    ^ + n 2
 }
 
 // …word `w` appended to such a store whose length in words is `n`; the new
@@ -13343,7 +13357,6 @@ unsafe @ eng_keep_fn → v {
     = g_ec_vb ( ef_at f EF_VARS ) = g_ec_pb ( ef_at f EF_PL )
     = g_ec ( ef_at f EF_CODE )
     = g_ec_n ( ef_at f EF_CODE_N )
-    ( eng_link )
 }
 
 // ── Ownership engine: types ──────────────────────────────────────────
@@ -14261,7 +14274,11 @@ unsafe @ eng_keep_fn → v {
 
 @ fp_mode i k → i { ^ ( wv_at g_fp_mode k ) }
 
-@ eng_fn_begin i f → v {
+// eng_fn_read readies what reading function `f`'s statements and
+// operands takes: its code, its variables' types, its parameters. (Can
+// the engine read it - eng_lowerable - asks no more; a walk readies the
+// rest, eng_fn_begin.)
+@ eng_fn_read i f → v {
     ( __ep_init )
     ? < g_fv_ty 0 {
         = g_fv_ty ( wv_new ) = g_fv_pidx ( wv_new ) = g_fp ( wv_new ) = g_fp_mode ( wv_new )
@@ -14291,6 +14308,11 @@ unsafe @ eng_keep_fn → v {
         } { ( wv_push g_fv_pidx -1 ) }
         = v + v 1
     }
+}
+
+@ eng_fn_begin i f → v {
+    ( eng_fn_read f )
+    ( eng_link )
     ( wv_trunc g_el 0 )
     ( wv_trunc g_el_idx 0 )
     ( wv_trunc g_el_rely 0 )
@@ -15421,6 +15443,11 @@ unsafe @ eng_byte s w i k → i {
     ? <= irop CORE_OP_K0 { ^ + OP_K0 - irop CORE_OP_K0 } {}
     ? < irop 0 { ^ OP_NONE } {}
     ? == irop 1 { ( eng_unsup `operand nurlc did not name` ) ^ OP_UNSUP } {}
+    // (a variable itself, most operands: no elements to read)
+    ? < ( ep - irop 2 1 ) 0 {
+        : i v0 ( ep - irop 2 0 )
+        ^ ? < v0 0 OP_CONST ( pl_make v0 0 )
+    } {}
     // the place's elements, root first
     : i chain ( wv_new )
     : ~ i p - irop 2
@@ -27957,7 +27984,7 @@ unsafe @ eng_byte s w i k → i {
 // IR did not name, a construct it did not lower, a call with the wrong
 // number of arguments: no.)
 @ eng_lowerable i f → b {
-    ( eng_fn_begin f )
+    ( eng_fn_read f )
     = g_fc_unsup 0
     : i ops ( wv_new )
     // (…and the paths of its first parameter it names, for a destructor:
