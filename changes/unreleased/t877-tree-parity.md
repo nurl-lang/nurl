@@ -11,4 +11,5 @@
 
 ### Performance
 
-- **nurlc compiles 0.4% faster by default, and 1.9% faster with the engine deciding alone (mode B).** Measured in instructions compiling the compiler itself. A loop over a summary's set finds the field once rather than once a member. A raw function's list of pending borrow rows is read with a cursor; the copy-per-word walk was quadratic in it. Output is unchanged.
+- **nurlc compiles 0.5% faster by default, and 4.7% faster with the engine deciding alone (mode B), which now runs fewer instructions than the default.** Measured in instructions compiling the compiler itself. A loop over a summary's set finds the field once rather than once a member, and a call reads its callee's summary in place after its first read. An engine state is only as long as its highest variable with a value, so the copies made at every branch are short. Whether the engine can read a function no longer readies a whole walk of it. A raw function's list of pending borrow rows is read with a cursor; the copy-per-word walk was quadratic in it. Output is unchanged.
+- **Mode B's peak memory is 2.3 MB lower on the self-compile** (182.8 MB, against 185.2 MB before and 184.6 MB for the default mode), from the shorter states.
