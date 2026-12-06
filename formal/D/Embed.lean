@@ -40,7 +40,8 @@ the journal is off, `jpush` before `new`, `dropForce` only on a slot that
 still owns), so `embB` accepts no extracted function yet; then nurl-cert
 emitting the positions, and that a binding keeps its mode through its scope.
 D/Shadow.lean relates the emitted order to this one (`Shadow.run`,
-`frameRelR_shadow`), but for the `dropForce` at a scope end.
+`frameRelR_shadow`), and D/ShadowEmb.lean places the emitted chunks in the
+graph (`EmbE`, `stepsK_emb`).
 
 A call's owned result may come through a register `v` (`rv x = some v`):
 the extractor makes its block there and copies it into the binding
