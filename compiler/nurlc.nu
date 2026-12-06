@@ -630,6 +630,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_s_unw_stores 0  // …what an `inout` parameter or a capture by pointer holds where the body may unwind: a `recover` caller reads it after the unwind, as it reads a normal exit's (SM_STORES; AGORA-1121)
 : ~ i g_unw_memo -1  // per parameter, 2 words: the value and the ended loans eng_unw_note last read it with (the same twice: nothing new to note)
 : ~ i g_unw_rt -1  // a function with no body → whether it may start a panic + 1 (__eng_unw)
+: ~ i g_av_key -1  // av_make's key: an AV's four words, put in place
 : ~ i g_f_unw_h -1  // unw_any_holder's answer for the function being walked, -1 not asked yet
 : ~ i g_s_consumes 0  // …the parameters it takes over (a set)
 : ~ i g_s_handkeeps 0  // …the parameters it keeps by hand (a set, SM_HANDKEEPS)
@@ -14507,11 +14508,12 @@ unsafe @ eng_keep_fn → v {
 @ av_make i own i loans i alias i held0 b call → i {
     : i held ? & != held0 0 > ( sq_len held0 ) HELD_WIDEN ( held_widen held0 ) held0
     ? != alias 0 { ( __av_note_alias alias ) } {}
+    // (its four words, put in place in a vector of their own; a loan's key
+    // being put together is left empty, as it always was here)
     ( wv_trunc g_el_key 0 )
-    ( wv_push g_el_key + own ? call 16 0 ) ( wv_push g_el_key loans ) ( wv_push g_el_key alias ) ( wv_push g_el_key held )
-    : i id ( sq_of_wv g_el_key 0 4 )
-    ( wv_trunc g_el_key 0 )
-    ^ id
+    ? < g_av_key 0 { = g_av_key ( wv_new ) ( wv_fill g_av_key 4 0 ) } {}
+    ( wv_put g_av_key 0 + own ? call 16 0 ) ( wv_put g_av_key 1 loans ) ( wv_put g_av_key 2 alias ) ( wv_put g_av_key 3 held )
+    ^ ( sq_of_wv g_av_key 0 4 )
 }
 
 @ av_own i av → i { ^ % ( sq_at av 0 ) 16 }
@@ -20443,7 +20445,8 @@ unsafe @ eng_byte s w i k → i {
 // caller reads it after the unwind.
 @ eng_unwind_point i st i name i sm i ops i line → v {
     : i n ? < ops 0 0 ( wv_len ops )
-    ? ( unw_any_holder ) { ( eng_unw_note_at st name ) } {}
+    : b holder ( unw_any_holder )
+    ? holder { ( eng_unw_note_at st name ) } {}
     // (`name` -1: a call through a closure value, whose body is not known
     // here - it may unwind)
     : i callee ? < name 0 -1 ( ef_find name )
@@ -20458,7 +20461,9 @@ unsafe @ eng_byte s w i k → i {
         // one: the module's panic graph is walked once per callee asked)
         ? & > ( wv_len ot ) 0 ! ( unw_mayp name ) { ( wv_trunc ot 0 ) } {}
     } {}
-    ? > ( fp_n ) 0 {
+    // (…asked of a holder only: an `inout` parameter, a capture taken by
+    // pointer - most functions have none, unw_any_holder)
+    ? holder {
         // a function of the program may unwind, and so may one that may
         // reach a panic (`( panic … )` itself): storage the caller holds
         // may not view this frame's values across the call - unless the
