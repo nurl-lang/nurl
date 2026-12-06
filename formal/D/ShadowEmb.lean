@@ -439,6 +439,89 @@ theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
     frameRelR_shRun hsh hKC valsMade_init (Ag.refl J [] _) (fun _ _ => rfl)
       (hJ.imp id (fun h => ⟨rfl, h q hpq⟩)) hpa hqb (hchk q hpq) hra⟩
 
+/-! ## One check for a function
+
+What a certificate decides for one function: the graph checker's verdict
+(`checkCFG`), the positions (`embBE`), the end (`endB`) and, where the
+journal is not compared, that no block registers anything (`noJpushB`).
+`stepsK_cert` takes these four booleans and nothing else about the graph. -/
+
+/-- A slot that may differ at the end is a register or off on the ideal side. -/
+def endB (R : List D.Slot) (KC : SZ) : Bool := KC.1.all fun x => R.contains x || KC.2.contains x
+
+theorem endB_sound {R : List D.Slot} {KC : SZ} (h : endB R KC = true) :
+    ∀ x ∈ KC.1, x ∈ R ∨ x ∈ KC.2 := by
+  intro x hx
+  have := List.all_eq_true.mp h x hx
+  simpa [Bool.or_eq_true, List.contains_iff_mem] using this
+
+/-- No block of the graph registers a slot in the journal. -/
+def noJpushB (cfg : D.CFG) : Bool :=
+  cfg.all fun b => b.ops.all fun o => match o with | .jpush _ _ => false | _ => true
+
+theorem noJpushB_sound {cfg : D.CFG} (h : noJpushB cfg = true) :
+    ∀ i ops, D.PathPre cfg i ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f := by
+  have hb : ∀ (i : Nat) (blk : D.Block), cfg[i]? = some blk → ∀ o ∈ blk.ops, ∀ s f, o ≠ D.JOp.jpush s f := by
+    intro i blk hi o ho s f he
+    subst he
+    have hm : blk ∈ cfg := List.mem_of_getElem? hi
+    have := List.all_eq_true.mp (List.all_eq_true.mp h blk hm) _ ho
+    simp at this
+  intro i ops hp
+  induction hp with
+  | stop hci hpre => exact fun o ho => hb _ _ hci o (hpre.subset ho)
+  | edge hci _ _ ih =>
+    intro o ho
+    rcases List.mem_append.mp ho with ho | ho
+    · exact hb _ _ hci o ho
+    · exact ih o ho
+
+theorem checkCFG_entry {n : Nat} {cfg : D.CFG} {invs : List D.Abs}
+    (h : D.checkCFG n cfg invs = true) : ∃ b0, cfg[0]? = some b0 := by
+  unfold D.checkCFG at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  have hl : 0 < cfg.length := h.1.1
+  exact ⟨cfg[0], List.getElem?_eq_getElem hl⟩
+
+/-- **A whole run of the body, on the emitted graph, from four booleans.**
+    `stepsK_emb` with its premises on the graph decided: the checker accepts
+    the graph, `embBE` the positions from the entry (no slot differing, none
+    promised off), `endB` the end, and the journal is compared or no block
+    registers anything. -/
+theorem stepsK_cert {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
+    {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
+    (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
+      CatchOK m s.stmt)
+    (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+    (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
+    {n k : Nat} {cfg : D.CFG} {invs : List D.Abs} (hchk : D.checkCFG n cfg invs = true)
+    {J : Bool} {s : SK} {e : EAE} {C : Nat × Nat} {KC : SZ}
+    (he : embBE J P cfg own rv k s e (0, 0) ([], []) C KC = true) (hend : endB R KC = true)
+    (hJ : (J || noJpushB cfg) = true)
+    {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
+    {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
+    ∃ q b' ownMap' Dd, D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
+      (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
+  obtain ⟨b0, hb0⟩ := checkCFG_entry hchk
+  have hJ' : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f := by
+    rcases Bool.or_eq_true _ _ ▸ hJ with h | h
+    · exact .inl h
+    · exact .inr (noJpushB_sound h 0)
+  exact stepsK_emb hP hrv I hI hstep hpres hb0 (D.checkCFG_prefix_flags n cfg invs hchk)
+    (embBE_sound he) (endB_sound hend) hJ' hrun hIs hwf hcl hS hr
+
+/-- The owning scope end below ends at `([0], [0])`: slot `0` differs and is
+    off on the ideal side. Not off there, it would have to be a register. -/
+example : endB [] ([0], [0]) = true := by decide
+example : endB [] ([0], []) = false := by decide
+example : endB [0] ([0], []) = true := by decide
+
+/-- A graph that registers a slot needs the journal compared. -/
+example : noJpushB [⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [], true⟩] = false := by
+  decide
+example : noJpushB [⟨[.new 0, .dropForce 0], [], true⟩] = true := by decide
+
 /-! ## Bodies checked against a graph
 
 `let x = new; drop x` in one block, the emitted scope end `jforget x;

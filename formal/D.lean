@@ -241,5 +241,9 @@ public import D.ShadowEmb
   (`hJ`), a whole run of the body ends related to an execution of the emitted graph once its
   registers are cleared and its dead slots wiped. `embBE` takes no register set, so `hKC` is
   checked apart from it. A scope end of a slot handed on has no emitted operation: the positions from the
-  move to the scope end promise its flag off (`Shadow.gone`). Still to come: nurl-cert emitting
-  the positions (`D.Tie.EAE`) and running `embBE` in the bundle check. -/
+  move to the scope end promise its flag off (`Shadow.gone`). `D.Tie.stepsK_cert` is
+  `stepsK_emb` with every premise on the graph a boolean a certificate decides: the checker's
+  verdict (`D.checkCFG`, which gives `hchk` by `D.checkCFG_prefix_flags` and the entry block by
+  `D.Tie.checkCFG_entry`), `embBE` from the entry, `D.Tie.endB` (`hKC`) and `J ||
+  D.Tie.noJpushB` (`hJ`). Still to come: nurl-cert emitting the positions (`D.Tie.EAE`) and
+  deciding those booleans in the bundle check. -/
