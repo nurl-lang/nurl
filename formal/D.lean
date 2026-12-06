@@ -191,8 +191,9 @@ public import D.ShadowEmb
   nurl-cert emitting the positions and the maps.
 - **D/Shadow.lean (AGORA-1130, step 2c-iv)**: the emitted order against the ideal one.
   `D.Tie.Ag J K a b`: two states agree but on the values and drop flags of the slots `K`, and
-  on the journal when `J`. `D.Tie.Shadow J K p q K'`: the emitted operations `q` shadow the
-  ideal ones `p`. An operation runs on both sides when it reads no slot of `K`, and one that
+  on the journal when `J`. `D.Tie.Shadow J K Z p q K' Z'`: the emitted operations `q` shadow
+  the ideal ones `p`, with `Z` the slots whose flag is off on the ideal side (`D.Tie.Off`,
+  followed through each operation by `D.Tie.JOp.zs`, `D.Tie.zs_step`). An operation runs on both sides when it reads no slot of `K`, and one that
   makes its slot afresh makes it agree again (`D.Tie.both_step`). A quiet operation (`copy`,
   `off`, `put`, `read`, a panic point, a journal operation when the journal is not compared)
   runs on one side only, and its slot joins `K` (`D.Tie.quiet_step`). A registration moves
@@ -202,34 +203,39 @@ public import D.ShadowEmb
   `D.Tie.shadowB` decides a shadow in one pass (`D.Tie.shadowB_sound`).
   `D.Tie.frameRelR_shadow`: an ideal run that ends in `FrameRelR` is shadowed by an emitted
   run that ends in it once its registers are cleared (`D.Tie.regsOff`, one `off` each,
-  `D.Tie.runJOps_offs`), with the journal the ideal run's, or empty where the journal is off.
+  `D.Tie.runJOps_offs`) and its dead slots wiped (`wipeSt`; a scope end's `dropForce` leaves
+  the slot's flag set where the ideal run has it off, `D.Tie.frameRelR_end`,
+  `D.Tie.frameRelR_wipe`), with the journal the ideal run's, or empty where the journal is
+  off.
   This covers a call's sinks back to back with the registers cleared later, a panic point only
   at a call that may panic, a borrowed argument read through a register, no journal operations
   where the journal is off, and a registration ahead of the slot's `new`, each checked on the
-  shapes AGORA-1130 observed. A scope end that runs `dropForce` only while the slot still owns
-  is a fact of the run: `D.Tie.dropForce_step` (a slot that still owns: the ideal `drop` and the
-  emitted `dropForce` free the same block) and `D.Tie.drop_off_id` (a slot handed on: the ideal
-  `drop` changes nothing) are its steps. The first is static after all: the checker takes
-  `dropForce` only on a slot whose abstract state is `live`, whose flag its invariant sets
-  (`D.stepAbs_dropForce_flag`), so every `dropForce` of a finite execution of an accepted graph
-  runs on a set flag (`D.runJCPreF`, `D.checkCFG_prefix_flags`, D/ForceFlag.lean), and `Shadow`'s
-  `force` pairs the ideal `drop x` with the emitted `dropForce x` (`D.Tie.Shadow.run` takes the
-  emitted run's `runJCPreF`).
+  shapes AGORA-1130 observed. A scope end runs `dropForce` while the slot still owns and nothing
+  once it has been handed on. Both are static. The checker takes `dropForce` only on a slot whose
+  abstract state is `live`, whose flag its invariant sets (`D.stepAbs_dropForce_flag`), so every
+  `dropForce` of a finite execution of an accepted graph runs on a set flag (`D.runJCPreF`,
+  `D.checkCFG_prefix_flags`, D/ForceFlag.lean); `Shadow`'s `force` pairs the ideal `drop x` with
+  the emitted `dropForce x`, which free the same block (`D.Tie.dropForce_step`;
+  `D.Tie.Shadow.run` takes the emitted run's `runJCPreF`). A slot handed on had its flag cleared
+  by the move (`off`) and nothing set it again, so it is in `Z`, where the ideal `drop` changes
+  nothing (`D.Tie.drop_off_id`) and `Shadow`'s `gone` leaves it out of the emitted run.
   `D.Tie.stepsK_emitted`: a whole run of the body (`stepsK_low`'s), from a frame related to the
   graph's entry state, ends related to an execution of the emitted graph once its registers are
-  cleared, if the graph has an execution from its entry that shadows each lowering; that
+  cleared and its dead slots wiped, if the graph has an execution from its entry that shadows each lowering; that
   execution runs by the checker's verdict (`D.Tie.runJOps_of_runJCPreF`).
 - **D/ShadowEmb.lean (AGORA-1130, step 2c-iv)**: the emitted shapes inside the extracted graph.
-  `D.Tie.ShRun` reads `Shadow` over runs; it composes (`D.Tie.ShRun.append`) and weakens at both
-  ends (`D.Tie.ShRun.weaken`). `D.Tie.EmbE` places each chunk's emitted operations along a walk
-  of the graph, shadowing its ideal chunk from the slots that may differ at the position before
-  to those after; a loop's head has one set on entry and on each return, a branch's arms one at
-  the join. `D.Tie.EmbE.sound`: every lowering of the body has a walk from where it starts to
+  `D.Tie.ShRun` reads `Shadow` over runs, between what two positions promise (`D.Tie.SZ`: the
+  slots that may differ, and those whose flag is off on the ideal side); it composes
+  (`D.Tie.ShRun.append`) and weakens at both ends (`D.Tie.ShRun.weaken`). `D.Tie.EmbE` places
+  each chunk's emitted operations along a walk of the graph, shadowing its ideal chunk from what
+  the position before promises to what the position after does; a loop's head promises the same
+  on entry and on each return, a branch's arms the same at the join. `D.Tie.EmbE.sound`: every
+  lowering of the body has a walk from where it starts to
   where it ends whose operations shadow it. `D.Tie.embBE` checks an embedding by evaluation
   (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`:
   with such an embedding from the graph's entry, a whole run of the body ends related to an
-  execution of the emitted graph once its registers are cleared, `stepsK_emitted`'s obligation
-  discharged. A scope end of a slot handed on, where the emitted graph has no operation and the
-  ideal `drop` runs on a cleared flag, does not shadow statically, so `embBE` refuses such a
-  function. Still to come: that scope end, from the run's flag, and nurl-cert emitting the
-  positions (`D.Tie.EAE`) and running `embBE` in the bundle check. -/
+  execution of the emitted graph once its registers are cleared and its dead slots wiped,
+  `stepsK_emitted`'s obligation
+  discharged. A scope end of a slot handed on has no emitted operation: the positions from the
+  move to the scope end promise its flag off (`Shadow.gone`). Still to come: nurl-cert emitting
+  the positions (`D.Tie.EAE`) and running `embBE` in the bundle check. -/
