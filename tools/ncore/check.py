@@ -389,10 +389,10 @@ def join_own(a, b):
 
 
 class State:
-    __slots__ = ("vals", "dead", "bottom", "defers", "gone", "pb", "pbd")
+    __slots__ = ("vals", "dead", "bottom", "defers", "gone", "pb", "pbd", "cop")
 
     def __init__(self, vals=None, dead=frozenset(), bottom=False, defers=(), gone=frozenset(), pb=frozenset(),
-                 pbd=frozenset()):
+                 pbd=frozenset(), cop=frozenset()):
         self.vals = dict(vals or {})
         self.dead = frozenset(dead)
         self.bottom = bottom
@@ -404,12 +404,17 @@ class State:
         # the parameters written back into their slots on this path (a
         # function's `putback` answer: on every way out)
         self.pbd = frozenset(pbd)
+        # (variable, path): a part of a `: ~` struct cursor given a value
+        # that owns memory through the cursor - it is the cursor's copy's
+        # own, released where the cursor is given a new value or its scope
+        # ends (the walk's BCK_MAYBE_OWNED)
+        self.cop = frozenset(cop)
 
     def copy(self):
-        return State(self.vals, self.dead, self.bottom, self.defers, self.gone, self.pb, self.pbd)
+        return State(self.vals, self.dead, self.bottom, self.defers, self.gone, self.pb, self.pbd, self.cop)
 
     def key(self):
-        return (self.bottom, self.dead, self.defers, self.gone, self.pb, self.pbd,
+        return (self.bottom, self.dead, self.defers, self.gone, self.pb, self.pbd, self.cop,
                 tuple(sorted(((k, v.key()) for k, v in self.vals.items()), key=repr)))
 
 
@@ -428,7 +433,8 @@ def join(a, b):
                      x.call or y.call)
     # a block armed on one path may run: it is checked as if it does
     defers = a.defers + tuple(d for d in b.defers if d not in a.defers)
-    return State(vals, a.dead | b.dead, defers=defers, gone=a.gone | b.gone, pb=a.pb | b.pb, pbd=a.pbd & b.pbd)
+    return State(vals, a.dead | b.dead, defers=defers, gone=a.gone | b.gone, pb=a.pb | b.pb, pbd=a.pbd & b.pbd,
+                 cop=a.cop | b.cop)
 
 
 VIEW_TYPES = ("s", "slice")
@@ -2254,6 +2260,10 @@ class FnCheck:
                             st.vals[ow] = AV("L", frozenset({self.loan(st, ("ho", ow, first), at, "handle")}),
                                              frozenset({at}), ov.held)
                 st.pb = frozenset(p for p in st.pb if p[0] not in back)
+            if st.cop and not self.in_defer:
+                # (a copy written back into its slot: what it was given
+                # through itself is the slot's now, not the copy's)
+                st.cop = frozenset(p for p in st.cop if p[0] not in back)
         if name in self.prog.fns or call_may_unwind(name):
             self.unwind_check(st, ops, line, name, sm)
         avs = []
@@ -5352,6 +5362,22 @@ class FnCheck:
         for _sub, pty in self.dtor_parts(ty):
             self.dtor_regions(st, pty, seen)
 
+    def cop_release(self, st, vid, line):
+        """A `: ~` struct cursor given a new value, or out of scope: the
+        parts it was given through itself (`st.cop`) are released with its
+        copy, and what views them ends - recorded where the cursor's reads
+        go, on what it is a second name of (agora field_given_through_a_
+        struct_cursor_released_at_its_repoint; the walk's BCK_MAYBE_OWNED)."""
+        parts = [p for v, p in st.cop if v == vid]
+        if not parts:
+            return
+        cur = st.vals.get(vid)
+        for p in sorted(parts):
+            for a, ap in sorted(cur.alias if cur is not None else (), key=repr):
+                self.effect(st, (a, tuple(ap) + tuple(p)), "replace", line)
+            self.effect(st, (vid, tuple(p)), "replace", line)
+        st.cop = frozenset(x for x in st.cop if x[0] != vid)
+
     def scope_end(self, st, stmts, line):
         if st.bottom:
             return st
@@ -5370,6 +5396,8 @@ class FnCheck:
             av = st.vals.get(vid)
             if av is None or vid in kept:
                 continue
+            if st.cop:
+                self.cop_release(st, vid, line)
             if av.own in ("O", "X"):
                 vty = self.fn.vars[vid].ty
                 if av.held and vty is not None and vty[0] == "named" and vty[1] in getattr(self.prog, "udrop", ()):
@@ -5650,6 +5678,8 @@ class FnCheck:
                     self.err(p[1], f"a field of {v.name}, a copy of a value its container still holds, "
                                    f"hands its old value to the binding that read it, and the copy is not written back")
                 st.pb = frozenset(x for x in st.pb if x[0] != vid)
+            if not path and st.cop:
+                self.cop_release(st, vid, ln)
             first = s is self.first_stmt and not path and vid in self.pidx
             ddepth = v.depth if v.kind != "param" else 0
             if not path:
@@ -5668,6 +5698,15 @@ class FnCheck:
                     if sav is not None and (sav.own == "L" or (sav.own == "P" and src in self.pidx and (
                             self.fn.modes[self.pidx[src]] != "sink"))):
                         repoint = True
+                # (…and a `: ~` closure binding given a closure field of any
+                # binding, the function's own local included, `= f . h cb`:
+                # nurlc neither takes the closure out of its holder nor
+                # copies its env - it releases f's old closure by its flag,
+                # and f calls h's from then on, a borrow of it)
+                if (not repoint and rv[0] == "use" and rv[1][0] == "v" and rv[1][2] and rv[1][1] != vid
+                        and ((v.kind == "local" and v.mut) or v.byref)
+                        and v.ty is not None and v.ty[0] == "closure"):
+                    repoint = True
                 # (a lend of something that ends before the target - an inner
                 # block's local, an arm's - is copied in: MEMORY.md §7.6,
                 # "hands it a value of its own")
@@ -5963,6 +6002,9 @@ class FnCheck:
                         ov is not None and ov.own == "L" and self.fn.vars[ow].kind != "temp" and ov.alias in rd
                         for ow, ov in st.vals.items() if ow != vid):
                     st.pb = st.pb | {(vid, ln, tuple(path))}
+                if new.own == "O" and fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES:
+                    # (the value stored is the copy's own: released with it)
+                    st.cop = st.cop | {(vid, tuple(path)[:PATH_MAX])}
                 st.vals[vid] = AV("L", cur.loans, cur.alias, cur.held | hroot(add, path))
                 return st
             # (…and a field's old value, `= . h x v`: its `% Drop` runs)
@@ -5987,6 +6029,8 @@ class FnCheck:
             return st
         if k == "drop":
             _, vid, ln = s
+            if st.cop:
+                self.cop_release(st, vid, ln)
             av = st.vals.get(vid)
             if av and av.own == "O":
                 self.run_dtor(st, (vid, ()), self.join_ty.get(vid, self.fn.vars[vid].ty), ln)

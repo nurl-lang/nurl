@@ -555,7 +555,8 @@ $ `stdlib/core/slice.nu`
 : i ST_DEFERS 3  // the `;` blocks armed, oldest first (a sequence of statement offsets)
 : i ST_PBD 4  // the parameters written back into their slots on this path (a set of indices; agora #870)
 : ~ i g_f_pbd 0  // 1: a path of this function recorded a write-back (ST_PBD): the joins meet the sets
-: i ST_VARS 5  // then one word a variable: its value (an AV, a sequence of 4 words) - as far as the highest variable given a value: past the state's end every variable holds none
+: i ST_COP 5  // the parts a `: ~` struct cursor was given through itself, owned by its copy (a set of places; check.py's cop)
+: i ST_VARS 6  // then one word a variable: its value (an AV, a sequence of 4 words) - as far as the highest variable given a value: past the state's end every variable holds none
 : ~ i g_av_none 0  // the AV of a value with nothing to follow, in this function's sequences
 : ~ i g_st_free -1  // state vectors to use again
 : i OP_CONST -1  // an operand that is a number, or anything else with nothing to follow
@@ -14698,6 +14699,9 @@ unsafe @ eng_keep_fn → v {
     ? ( st_bottom a ) { ( wv_copy a b ) ^ } {}
     ( wv_put a ST_DEAD ( sq_union ( st_dead a ) ( st_dead b ) ) )
     ( wv_put a ST_GONE ( sq_union ( st_gone a ) ( st_gone b ) ) )
+    : i ca ( wv_at a ST_COP )
+    : i cb ( wv_at b ST_COP )
+    ? != ca cb { ( wv_put a ST_COP ( sq_union ca cb ) ) } {}
     // (a write-back is one where every path made it)
     // (most functions write nothing back: no set to meet)
     ? != 0 g_f_pbd {
@@ -19509,6 +19513,45 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
+// A `: ~` struct cursor given a new value, or out of scope: the parts it
+// was given through itself (ST_COP) are released with its copy, and what
+// views them ends - recorded where the cursor's reads go, on what it is a
+// second name of, and on the cursor's own place (the walk's
+// BCK_MAYBE_OWNED; check.py's cop_release). What ended them is told of
+// the cursor (`ctx`, at line `eline`: "'cur' was given a new value"), not
+// of the place its reads were recorded on.
+@ eng_cop_release i st i vid i line i ctx i eline → v {
+    : i cop ( wv_at st ST_COP )
+    ? == cop 0 { ^ } {}
+    : i ek_was g_ek_ctx
+    : i ekl_was g_ek_line
+    : i ekt_was g_ek_top
+    = g_ek_ctx ctx = g_ek_line eline
+    // (depth 1: the effects are told as on the cursor, g_ek_top)
+    = g_ek_top ( pl_make vid 0 )
+    : i cur ( st_av st vid )
+    : i al ? != cur 0 ( av_alias cur ) 0
+    : ~ i rest cop
+    : ~ i k 0
+    ~ < k ( sq_len cop ) {
+        : i pl ( sq_at cop k )
+        ? == ( pl_var pl ) vid {
+            : i p ( pl_path pl )
+            : ~ i j 0
+            ~ < j ( sq_len al ) {
+                : i a ( sq_at al j )
+                ( eng_effect st ( pl_make ( pl_var a ) ( ep_cat ( pl_path a ) p ) ) EF_REPLACE line 1 )
+                = j + j 1
+            }
+            ( eng_effect st pl EF_REPLACE line 1 )
+            = rest ( sq_del rest pl )
+        } {}
+        = k + k 1
+    }
+    = g_ek_ctx ek_was = g_ek_line ekl_was = g_ek_top ekt_was
+    ( wv_put st ST_COP rest )
+}
+
 @ eng_cursor_handover i st i vid i path i cur → v {
     ? | | != ( fv_kind vid ) VK_LOCAL ( fx_has vid FX_PAYLOAD ) ( fx_has vid FX_FE ) { ^ } {}
     : i fty ( eng_ty_of ( pl_make vid path ) )
@@ -21716,12 +21759,14 @@ unsafe @ eng_byte s w i k → i {
     // not released, and what a reader took over out of that copy stays
     // the reader's)
     : ~ i wbs 0
+    : ~ i wbw 0
     = e 0
     ~ < e npb {
         : i pk ( smw_at ( smb sb SM_PUTBACK ) e )
         ? & < pk n ( op_is_place ( wv_at ops pk ) ) {
             : i wv ( pl_var ( wv_at ops pk ) )
             = wbs ( sq_add wbs wv )
+            ? == ( pl_path ( wv_at ops pk ) ) 0 { = wbw ( sq_add wbw wv ) } {}
             // (a parameter handed there whole is written back on this
             // path: this function's own write-back, where every way out
             // makes it - not inside a `;` block, which may run on some
@@ -21734,6 +21779,15 @@ unsafe @ eng_byte s w i k → i {
         = e + e 1
     }
     = g_fc_wbs wbs
+    ? & & != wbw 0 != 0 ( wv_at st ST_COP ) == g_chain_on 0 {
+        // (a copy written back into its slot: what it was given through
+        // itself is the slot's now, not the copy's)
+        : i cop ( wv_at st ST_COP )
+        : ~ i rest cop
+        : ~ i k 0
+        ~ < k ( sq_len cop ) { ? ( sq_has wbw ( pl_var ( sq_at cop k ) ) ) { = rest ( sq_del rest ( sq_at cop k ) ) } {} = k + k 1 }
+        ( wv_put st ST_COP rest )
+    } {}
     // (what they end ended by this call: eng_end_why)
     : i ek_was g_ek_ctx
     : i ekf_was g_ek_fn
@@ -24648,6 +24702,7 @@ unsafe @ eng_byte s w i k → i {
         : i vid ( wv_at declared k )
         : i av ( st_av st vid )
         ? & != av 0 ! ( sq_has kept vid ) {
+            ? != 0 ( wv_at st ST_COP ) { ( eng_cop_release st vid line EC_SCOPE tol ) } {}
             : i own ( av_own av )
             ? | == own OW_O == own OW_X {
                 : i vty ( fv_ty vid )
@@ -25008,6 +25063,8 @@ unsafe @ eng_byte s w i k → i {
     : i vty ( fv_ty vid )
     : b first & & == at g_fc_first_stmt == path 0 >= ( fv_pidx vid ) 0
     : i ddepth ? != kind VK_PARAM ( fv_depth vid ) 0
+    // (a struct cursor given a new value releases what its copy owns)
+    ? & == path 0 != 0 ( wv_at st ST_COP ) { ( eng_cop_release st vid ln EC_ASSIGN 0 ) } {}
     // (An `inout` slice parameter of elements that own values, given a
     // slice it does not own - another parameter, a view: codegen copies a
     // slice that is not the slot's own into it, and elements that own
@@ -25060,16 +25117,21 @@ unsafe @ eng_byte s w i k → i {
         // change through it was not one to the field: a payload an Arc
         // shares grown by every thread, agora #696)
         : ~ b frepoint F
-        ? & & & | & == kind VK_LOCAL ( fv_mut vid ) ( fv_byref vid ) == ( ec rv ) RV_USE != vty ET_NONE | == ( et_kind vty ) EK_VEC == ( et_kind vty ) EK_STRING {
+        : b fclo & != vty ET_NONE == ( et_kind vty ) EK_CLOSURE
+        ? & & & | & == kind VK_LOCAL ( fv_mut vid ) ( fv_byref vid ) == ( ec rv ) RV_USE != vty ET_NONE | | == ( et_kind vty ) EK_VEC == ( et_kind vty ) EK_STRING fclo {
             : i fop ( eng_op ( ec + rv 1 ) )
             // (…of a binding this function does not own: a parameter or a
             // capture - not one taken over - or a lend. A field of a local
             // the function owns is taken or copied out by nurlc, and the
             // binding owns that)
+            // (…a closure field of any binding, the function's own local
+            // included: nurlc neither takes the closure out of its holder
+            // nor copies its env - `= f . h cb` releases f's old closure by
+            // its flag, and f calls h's from then on, a borrow of it)
             ? & & ( op_is_place fop ) != ( pl_path fop ) 0 != ( pl_var fop ) vid {
                 : i fov ( pl_var fop )
                 : i fown ( st_own st fov )
-                ? | == fown OW_L & & == fown OW_P >= ( fv_pidx fov ) 0 | < ( fv_pidx fov ) g_f_ncap != ( fp_mode ( fv_pidx fov ) ) PM_SINK { = frepoint T } {}
+                ? | | fclo == fown OW_L & & == fown OW_P >= ( fv_pidx fov ) 0 | < ( fv_pidx fov ) g_f_ncap != ( fp_mode ( fv_pidx fov ) ) PM_SINK { = frepoint T } {}
             } {}
         } {}
         : b repoint | == cown OW_L frepoint
@@ -25438,6 +25500,10 @@ unsafe @ eng_byte s w i k → i {
         // the copy; the value it replaced stays the owner's - unless a
         // binding read out of the field takes it over
         ( eng_cursor_handover st vid path cur )
+        ? & & & == ( av_own new ) OW_O != fty ET_NONE ( et_owning fty ) ! ( et_is_view fty ) {
+            // (the value stored is the copy's own: released with it)
+            ( wv_put st ST_COP ( sq_add ( wv_at st ST_COP ) ( pl_make vid ( ep_take path PATH_MAX ) ) ) )
+        } {}
         ( st_put st vid ( av_make OW_L ( av_loans cur ) ( av_alias cur ) ( sq_union ( av_held cur ) ( held_root add path ) ) F ) )
         ? rehome { ( rehome_views st src ( pl_make vid ( ep_take path PATH_MAX ) ) ) } {}
         ^
@@ -26237,6 +26303,7 @@ unsafe @ eng_byte s w i k → i {
     ? == op CO_EVAL { ( eng_rvalue st + at 1 ln 99 ET_NONE WK_VALUE 0 0 -1 ) ^ ( eng_next at ) } {}
     ? == op CO_DROP {
         : i vid ( ec + at 1 )
+        ? != 0 ( wv_at st ST_COP ) { ( eng_cop_release st vid ln EC_REL 0 ) } {}
         ? == ( st_own st vid ) OW_O {
             ( eng_dtor_release st ( pl_make vid 0 ) ( fv_ty vid ) ln 0 )
             ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE ln EC_REL 0 )
@@ -34503,7 +34570,11 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         // parameter's own loans along, its handle of itself among them -
         // the view's base, nothing kept; `proto_reader`'s reader over the
         // bytes handed it)
-        ? & & & == ( tp_at t 4 1 ) k & == ( tp_at t 4 2 ) 0 == ( tp_at t 4 3 ) LK_HANDLE ! into_env ! ( __sm_rholds_view sm rp k ) { ^ T } {}
+        // (…nor the handle of an argument the result lends whole: the
+        // argument handed back in a field, `^ @ H { p 0 }` - the caller's
+        // own value, handed over at its call where the argument was a local
+        // of its own (D4c, AGORA-995), never taken by the callee)
+        ? & & & == ( tp_at t 4 1 ) k & == ( tp_at t 4 2 ) 0 == ( tp_at t 4 3 ) LK_HANDLE ! into_env ! | ( __sm_rholds_view sm rp k ) ( __sm_lends_whole sm k ) { ^ T } {}
         = e + e 1
     }
     = e 0
@@ -34513,6 +34584,19 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         // is a share of what the caller keeps - `= . a router r` into an
         // Rc's payload -, nothing handed over)
         ? & & == ( tp_at t 5 2 ) k == ( tp_at t 5 3 ) 0 == ( tp_at t 5 4 ) SK_VALUE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// Is the result lent, on every path, out of the whole argument `k` - its
+// own handle?
+@ __sm_lends_whole i sm i k → b {
+    ? | != ( sm_word sm SM_RES ) RES_LENT != 0 ( sm_word sm SM_MIXED ) { ^ F } {}
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_LENDS ) {
+        : i t ( sm_at sm SM_LENDS e )
+        ? & & == ( tp_at t 3 0 ) k == ( tp_at t 3 1 ) 0 == ( tp_at t 3 2 ) LK_HANDLE { ^ T } {}
         = e + e 1
     }
     ^ F
@@ -91647,8 +91731,15 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             = fval ( mem_emit_clone_on cg ( nurl_llty fty ) fval ? == 0 ( nurl_str_len __fsl ) ( nurl_str_cat `1` `` ) __fsl )
             // (…and a parameter's slice copied so, __fpc_cp, is the copy it
             // is to the engine: `__nurl_slice_copy`, AGORA-895.)
-            ? && && != 0 g_core_live | __fpc_cp __fpc_cpv > g_core_os_n 0 {
-                = g_core_callee ( __core_in ? __fpc_cp `__nurl_slice_copy` `__nurl_slice_copy_v` )
+            // (…and so is a call's or a join's slice copied on the runs it
+            // lent: the literal's own on every run - the fresh one taken,
+            // the lent one copied. Seen as the call's value, the engine took
+            // the literal for a view of what the call may lend, and its
+            // function's result for a lend the caller must not release.)
+            : b __fcl | == fld_first_tt TT_LPAREN & == fld_first_tt TT_QUEST != 0 ( nurl_str_len g_slice_join_own )
+            ? && && != 0 g_core_live | | __fpc_cp __fpc_cpv __fcl > g_core_os_n 0 {
+                : b __fcv ? __fcl ( __ty_holds_view_p ( __owned_slice_elem ( nurl_llty fty ) ) ) __fpc_cpv
+                = g_core_callee ( __core_in ? __fcv `__nurl_slice_copy_v` `__nurl_slice_copy` )
                 ( core_call - g_core_os_n 1 fty F )
             } {}
             // (…copied wherever the call lent, the field hands back none of
