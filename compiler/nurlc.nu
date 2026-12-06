@@ -19001,6 +19001,23 @@ unsafe @ eng_byte s w i k → i {
 // join names, a field, an element, a payload - is taken out of its owner
 // when it is consumed: the owner (or that part of it) is moved, on some
 // paths only when the value may be one of several. F: it cannot be taken.
+// Is every place value `av` is a second name of a whole `in` parameter
+// (not a capture) the function has not given up?
+@ eng_alias_whole_in_params i st i av → b {
+    : i alias ( av_alias av )
+    ? == ( sq_len alias ) 0 { ^ F } {}
+    : ~ i k 0
+    ~ < k ( sq_len alias ) {
+        : i a ( sq_at alias k )
+        : i v ( pl_var a )
+        : i pk ( fv_pidx v )
+        ? | | | != ( pl_path a ) 0 != ( fv_kind v ) VK_PARAM < pk g_f_ncap != ( fp_mode pk ) PM_IN { ^ F } {}
+        ? != ( st_own st v ) OW_P { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 @ take_payload i st i av i line b direct → b {
     : i alias ( av_alias av )
     : i n ( sq_len alias )
@@ -25381,6 +25398,15 @@ unsafe @ eng_byte s w i k → i {
         // it holds: copied in, where it has a copy, as a lend of an inner
         // scope's binding is)
         = new ( av_make OW_O 0 0 ( av_held new ) F )
+    } {}
+    ? & & & & & == ( av_own new ) OW_L != fty ET_NONE ! ( et_is_view fty ) != ( et_kind fty ) EK_CLOSURE ( et_owning fty ) ! ( av_call new ) {
+        // (a second name of a whole `in` parameter - a `: ~` cursor of it -
+        // stored into a field of a value that is not this function's own
+        // (an `inout` parameter's): codegen stores the handle as it is, so
+        // the field owns it, and the parameter is taken over through it, as
+        // `= . dst items v` takes it - the walk's __cursor_param_kept. Into
+        // a local's field it is copied, as the parameter itself is)
+        ? & != kind VK_LOCAL ( eng_alias_whole_in_params st new ) { ? ( take_payload st new ln T ) { = new ( av_make OW_O 0 0 ( av_held new ) F ) } {} } {}
     } {}
     // (a binding moved into the field: the views of its buffer kept
     // elsewhere follow it there - once the field's old value is gone, which

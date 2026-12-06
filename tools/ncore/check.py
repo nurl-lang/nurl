@@ -5912,6 +5912,21 @@ class FnCheck:
                 # may read what it holds: copied in, where it has a copy, as
                 # a lend of an inner scope's binding is. MEMORY.md §2.14)
                 new = AV("O", (), (), new.held)
+            if (new.own == "L" and v.kind != "local" and fty is not None and fty[0] not in VIEW_TYPES
+                    and fty[0] != "closure" and self.T.owning(fty) and not new.call and new.alias
+                    and all(not a[1] and a[0] in self.pidx and self.pidx[a[0]] >= self.ncap
+                            and self.fn.vars[a[0]].kind == "param"
+                            and self.fn.modes[self.pidx[a[0]]] == "in"
+                            and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "P" for a in new.alias)
+                    and self.take_payload(st, new, ln)):
+                # (a second name of a whole `in` parameter - a `: ~` cursor
+                # of it - stored into a field of a value that is not this
+                # function's own (an `inout` parameter's): codegen stores the
+                # handle as it is, so the field owns it, and the parameter is
+                # taken over through it, as `= . dst items v` takes it: the
+                # walk's __cursor_param_kept, MEMORY.md §7.6. Into a local's
+                # field it is copied, as the parameter itself is)
+                new = AV("O", (), (), new.held)
             if was == "O" and st.vals[src].own == "M" and self.fn.vars[src].kind != "temp":
                 self.rehome_views(st, src, (vid, tuple(path)[:PATH_MAX]))
             if new.own == "L" and fty is not None and fty[0] == "closure":
