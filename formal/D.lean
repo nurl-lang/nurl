@@ -230,7 +230,7 @@ public import D.ShadowEmb
   each chunk's emitted operations along a walk of the graph, shadowing its ideal chunk from what
   the position before promises to what the position after does; a loop's head makes its own
   promise, which the position it is entered from keeps and each round returns to, and a branch's
-  arms promise the same at the join. `D.Tie.EmbE.sound`: every lowering of the body has a walk
+  arms promise the same at the join, an empty arm by giving up promises (`D.Tie.EmbE.skip`). `D.Tie.EmbE.sound`: every lowering of the body has a walk
   from where it starts to where it ends whose operations shadow it (a `ShRun`, not the indexed
   `Shadow` that `stepsK_emitted`'s `hem` names). `D.Tie.embBE` checks an embedding by evaluation
   (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`

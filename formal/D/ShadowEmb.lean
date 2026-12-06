@@ -16,7 +16,8 @@ of `Shadow`) from what the position before promises to what the position
 after does. A position promises (`SZ`) the slots that may differ and the slots
 whose flag is off on the ideal side. A loop's head makes its own promise,
 which the position it is entered from keeps and each round returns to; a
-branch's arms promise the same at the join.
+branch's arms promise the same at the join, an empty one by giving up
+promises (`EmbE.skip`).
 
 `ShRun` composes (`ShRun.append`) and weakens at both ends (`ShRun.weaken`),
 so `EmbE.sound`: every lowering of the body (`LowK`, the ideal chunks in the
@@ -137,7 +138,7 @@ def callOps (rv : Var → Option Var) (fn : Fn) (x : Var) (args rs : List Var) :
     ideal chunk, from the slots `KA` that may differ at `A` to `KC` at `C`. -/
 inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var) :
     SK → Nat × Nat → SZ → Nat × Nat → SZ → Prop
-  | skip {A : Nat × Nat} {K : SZ} : EmbE J P cfg own rv .skip A K A K
+  | skip {A : Nat × Nat} {K K' : SZ} : SZ.le K K' → EmbE J P cfg own rv .skip A K A K'
   | seq {a b : SK} {A B C : Nat × Nat} {KA KB KC : SZ} :
       EmbE J P cfg own rv a A KA B KB → EmbE J P cfg own rv b B KB C KC →
       EmbE J P cfg own rv (.seq a b) A KA C KC
@@ -176,7 +177,10 @@ theorem EmbE.sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     ∀ {A C : Nat × Nat} {KA KC : SZ}, EmbE J P cfg own rv s A KA C KC →
       ∃ q, Walk cfg A q C ∧ ShRun J KA p q KC := by
   induction hl with
-  | skip => intro A C KA KC he; cases he; exact ⟨[], .refl, ShRun.nil _ _⟩
+  | skip =>
+    intro A C KA KC he
+    cases he with
+    | skip hle => exact ⟨[], .refl, (ShRun.nil _ _).weaken (SZ.le_refl _) hle⟩
   | seq _ _ iha ihb =>
     intro A C KA KC he; cases he with
     | seq h1 h2 =>
@@ -289,7 +293,7 @@ theorem chunkB_sound {J : Bool} {cfg : D.CFG} {n : Nat} {A B : Nat × Nat} {KA K
     allowed per walk and per shadow. -/
 def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
     (n : Nat) : SK → EAE → Nat × Nat → SZ → Nat × Nat → SZ → Bool
-  | .skip, .skip, A, KA, C, KC => A == C && KA == KC
+  | .skip, .skip, A, KA, C, KC => A == C && SZ.leB KA KC
   | .seq a b, .seq B KB ea eb, A, KA, C, KC =>
     embBE J P cfg own rv n a ea A KA B KB && embBE J P cfg own rv n b eb B KB C KC
   | .letNew x _ s, .bind q B KB e, A, KA, C, KC =>
@@ -321,7 +325,7 @@ theorem embBE_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       embBE J P cfg own rv n s e A KA C KC = true → EmbE J P cfg own rv s A KA C KC
   | .skip, .skip, A, C, KA, KC, h => by
     simp only [embBE, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨rfl, rfl⟩ := h; exact .skip
+    obtain ⟨rfl, hle⟩ := h; exact .skip (SZ.leB_sound hle)
   | .seq a b, .seq B KB ea eb, A, C, KA, KC, h => by
     simp only [embBE, Bool.and_eq_true] at h
     exact .seq (embBE_sound h.1) (embBE_sound h.2)
@@ -502,5 +506,31 @@ example : embBE true []
       (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
         (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip)))
     (0, 0) ([], []) (2, 0) ([0], [0]) = false := by decide
+
+/-- `if c { let x = new } else { }`: the arm that makes `0` releases it
+    (`dropForce`, its flag left set), the empty arm leaves it off, as every
+    flag starts; both reach the join promising `([0], [0])`, the empty arm
+    by giving up promises (`EmbE.skip`). -/
+example : embBE true []
+    [⟨[], [1, 2], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [3], true⟩,
+      ⟨[], [3], true⟩, ⟨[], [], true⟩]
+    (fun _ => true) (fun _ => none) 8 (.ite (.lit 1) (.letNew 0 (.vec .int) .skip) .skip)
+    (.ite (1, 0) (3, 0)
+      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
+        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
+      .skip)
+    (0, 0) ([], [0]) (3, 0) ([0], [0]) = true := by decide
+
+/-- The same branch entered with no promise that slot `0` is off is refused:
+    the empty arm cannot promise it off at the join. -/
+example : embBE true []
+    [⟨[], [1, 2], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [3], true⟩,
+      ⟨[], [3], true⟩, ⟨[], [], true⟩]
+    (fun _ => true) (fun _ => none) 8 (.ite (.lit 1) (.letNew 0 (.vec .int) .skip) .skip)
+    (.ite (1, 0) (3, 0)
+      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
+        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
+      .skip)
+    (0, 0) ([], []) (3, 0) ([0], [0]) = false := by decide
 
 end D.Tie
