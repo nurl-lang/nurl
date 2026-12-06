@@ -598,7 +598,12 @@ its call. Passing the same binding again in the same call, as another
 ```
 
 Reads of the binding inside other arguments (`( grow v ( vec_len v ) )`)
-are evaluated before the call runs and are allowed.
+are evaluated before the call runs and are allowed. So is a part of the
+binding read for the call (`( mv m . m xd )`) where the callee, by its
+summary, gives that part no new value and moves or releases nothing in it
+or above it — `mv` writing only `. m tag`: nothing the call does ends what
+the part holds. A callee that may replace `. m xd`, or all of `m`, is
+refused that call.
 
 A binding that does not own its value — a `: ~` copy of a parameter
 (`: ~ T c p`) or of another binding (a cursor, `: ~ T cur root`), a field

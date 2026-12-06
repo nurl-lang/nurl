@@ -722,6 +722,24 @@ class FnCheck:
     def ty_at(self, ty, path):
         return self.T.at(ty, path)
 
+    def store_tshared(self, ty, path, tshare):
+        """Is a value stored at `path` below a value of type `ty` where
+        another thread may take it out: a step of the path, or where it
+        ends, a handle two threads may share, or - below where the path
+        ends, or past a step it cannot type - a value that holds one?
+        nurlc's eng_store_tshared."""
+        cur = ty
+        for k in range(len(path)):
+            if cur[0] == "named" and cur[1] in tshare:
+                return True
+            nx = self.ty_at(ty, path[:k + 1])
+            if nx is None:
+                break
+            cur = nx
+        if cur[0] == "named" and cur[1] in tshare:
+            return True
+        return bool(self.T.shared_in(cur) & set(tshare))
+
     def holds_views(self, ty):
         if ty is None:
             return True
@@ -1208,7 +1226,12 @@ class FnCheck:
                         self.effect(st, (q[0], (q[1] + path[len(hp):])[:PATH_MAX]), eff, line, depth + 1, weak)
                         self.effect_deep(st, self.deep.get(l), path[len(hp):], eff, line, q)
         if vid in self.pidx and eff != "end":
-            self.s_effects.add((self.pidx[vid], path[:3], eff))
+            # (cut at three steps - and one more where that one is an
+            # element and the effect gives a part a new value or takes it:
+            # a change inside an element is no new value of its container,
+            # nurlc's eff_path_t)
+            keep = 4 if (eff in ("replace", "take") and len(path) > 3 and path[3] == "*") else 3
+            self.s_effects.add((self.pidx[vid], path[:keep], eff))
         if eff != "end":
             # an effect inside a shared payload is one on that handle type's
             # payload, whichever handle it was reached through: the callers'
@@ -1679,8 +1702,16 @@ class FnCheck:
                 cur = st.vals.get(b)
                 if cur is not None and cur.own == "O":
                     # (a binding that is a call's lend on some calls goes in as
-                    # that lend there: the field holds what it borrows, #679)
-                    ext |= {((fname,), l) for l in cur.loans}
+                    # that lend there: the field holds what it borrows, #679 -
+                    # in a literal handed back, or nested in one, which keeps
+                    # its fields as lent, and of a type that cannot be copied.
+                    # Anywhere else the literal is given a copy where the
+                    # binding lent - nurlc's gen_agg_lit, `cloneif` on the
+                    # field's lent flag - and holds only what the copy views.)
+                    if cur.loans:
+                        fty = self.ty_at(self.fn.vars[vid].ty, (fname,))
+                        if vid in self.ret_aggs or fty is None or not self.T.copyable(fty):
+                            ext |= {((fname,), l) for l in cur.loans}
                     gone |= {l for hp, l in src.held if l in self.loans and self.loans[l] == ((b, ()), "handle")}
                     # (what the binding holds of its own parts goes with it:
                     # held of the field it moved into, as `reroot` does)
@@ -2308,10 +2339,11 @@ class FnCheck:
         # object every share reaches, not to this argument: `regions`)
         # (…nor is a number written into a buffer's element: it ends nothing
         # another argument views, every holder of the buffer sees it)
-        changed = {k for (k, p, eff) in sm["effects"] if eff in ("realloc", "drop", "replace", "take")
-                   and not (k < len(ops) and ops[k][0] == "v" and self.shared_tails((ops[k][1], ops[k][2] + tuple(p))))
-                   and not (eff == "replace" and "*" in p and k < len(ops) and ops[k][0] == "v"
-                            and self.scalar_place((ops[k][1], (ops[k][2] + tuple(p))[:PATH_MAX])))}
+        ch_eff = {(k, tuple(p)) for (k, p, eff) in sm["effects"] if eff in ("realloc", "drop", "replace", "take")
+                  and not (k < len(ops) and ops[k][0] == "v" and self.shared_tails((ops[k][1], ops[k][2] + tuple(p))))
+                  and not (eff == "replace" and "*" in p and k < len(ops) and ops[k][0] == "v"
+                           and self.scalar_place((ops[k][1], (ops[k][2] + tuple(p))[:PATH_MAX])))}
+        changed = {k for k, p in ch_eff}
         for k, mode in enumerate(sm["modes"][:len(ops)]):
             # (…nor is one the callee changes without saying `inout`: the
             # buffer it moves is the other argument's too. An `inout` one it
@@ -2325,6 +2357,7 @@ class FnCheck:
                 # call: it is stored as it is - agora #870)
                 continue
             _, vid, path = ops[k]
+            kpaths = {p for j, p in ch_eff if j == k}
             by_value = {src for (j, dp, src, pth, kind) in sm["stores"] if kind == "value" and j == k}
             for m, op in enumerate(ops):
                 if m == k or (mode != "inout" and m in by_value):
@@ -2347,7 +2380,14 @@ class FnCheck:
                 # of t, grows the buffer t is - agora #589)
                 roots = {(vid, tuple(path))} | {(a[0], tuple(a[1])) for a in avs[k].alias}
                 mine = ({(op[1], tuple(op[2]))} if op[0] == "v" else set()) | {(a[0], tuple(a[1])) for a in avs[m].alias}
-                same = any(r[0] == q[0] and (prefix(q[1], r[1]) or prefix(r[1], q[1])) for r in roots for q in mine)
+                # (…where the call changes it: a part of it the call gives
+                # no new value, and moves or releases nothing in or above,
+                # read for the call beside it - `( mv m . m x )`, the callee
+                # writing only `. m tag` - is ended by nothing the call does,
+                # as the caller's own loans of that part are not: the
+                # effects, by path, MEMORY.md §2.4)
+                at = [(r[0], (tuple(r[1]) + tuple(p))[:PATH_MAX]) for r in roots for p in kpaths]
+                same = any(r[0] == q[0] and (prefix(q[1], r[1]) or prefix(r[1], q[1])) for r in at for q in mine)
                 lend = False
                 if same or lend:
                     self.err(line, f"{name}: argument {k + 1} is handed over to be changed (`inout`), "
@@ -2776,8 +2816,7 @@ class FnCheck:
             if (kind in ("value", "handle") and j < len(ops) and k < len(avs) and ops[j][0] == "v"
                     and self.closures_in(avs[k])):
                 jty = self.ty_of_place((ops[j][1], ops[j][2]))
-                if jty is not None and ((jty[0] == "named" and jty[1] in tshare)
-                                        or self.T.shared_in(jty) & set(tshare)):
+                if jty is not None and self.store_tshared(jty, tuple(dpath), tshare):
                     dets.add(k)
         for (j, dpath, k, path, kind) in sm["stores"]:
             # (a value stored into what two threads may share - `chan_send`'s,
@@ -2788,8 +2827,7 @@ class FnCheck:
             # summarises it so - CodeRabbit on github#1942)
             if kind in ("value", "held") and j < len(ops) and k < len(avs) and ops[j][0] == "v":
                 jty = self.ty_of_place((ops[j][1], ops[j][2]))
-                if jty is not None and ((jty[0] == "named" and jty[1] in tshare)
-                                        or self.T.shared_in(jty) & set(tshare)):
+                if jty is not None and self.store_tshared(jty, tuple(dpath), tshare):
                     vl = [l for l in avs[k].loans | hloans(avs[k].held)
                           if l in self.loans and self.loans[l][1] == "view"
                           and not self.fn.vars[self.loans[l][0][0]].kind == "global"]

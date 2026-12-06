@@ -1453,6 +1453,21 @@ Outside A2:
   self bit on a `Vec` entry, so a pop re-roots the element's own
   dependencies at the taken value. What nurlc refuses of #563, a call
   that changes what such a value views, is inside A2 (rules/t563.md).
+- A part of an `inout` argument read for the same call
+  (`( mv m . m xd )`, docs/MEMORY.md §2.4), where the callee's summary
+  gives that part, and every value it is a part of, no new value and moves
+  or releases nothing there. The walk has accepted it all along. The
+  ownership engine accepts it too since AGORA-877
+  (rules/t877-tree-parity.md), from the callee's effects by path. In A2 the read is
+  a binding whose dependencies are rooted at `m`, and `CallT` asks that an
+  argument the callee may change be the root of no other argument's
+  memory dependencies, whatever path the change is at: an `inout` bound
+  (`PMode.inout b`) says what kind of change the callee may make, not
+  where. The extension: an `inout` bound scoped to the paths the callee's
+  body changes (checked by `FnOK`), and `CallT`'s premise asked only of
+  the dependencies whose paths meet them, with `callPostAux`'s kill
+  already by path. A callee that may change the part, or `m` whole, is
+  refused, as A2 refuses it.
 
 ## Destructors, and a panic while a panic unwinds
 
