@@ -1,0 +1,418 @@
+module
+
+public import D.Shadow
+public import D.Embed
+
+@[expose] public section
+
+/-!
+# The emitted shapes inside the extracted graph (AGORA-1130, step 2c-iv)
+
+`Emb` (D/Embed.lean) places the ideal lowering's chunks in the graph, which the
+emitted graph does not have. `EmbE` places the emitted ones: each binding's,
+scope end's and call's operations are the emitted operations `q` along a walk
+of the graph, and they shadow the ideal chunk (`ShRun`, the run-level reading
+of `Shadow`) from the slots that may differ at the position before to those at
+the position after. Each position carries its set `K`: a loop's head the same
+on entry and on each return, a branch's arms the same at the join.
+
+`ShRun` composes (`ShRun.append`) and weakens at both ends (`ShRun.weaken`),
+so `EmbE.sound`: every lowering of the body (`LowK`, the ideal chunks in the
+run's order) has a walk of the graph from where the body starts to where it
+ends whose operations shadow it. `embBE` checks an embedding by evaluation:
+each chunk's emitted operations along a walk (`wk`) and its shadow
+(`shadowB`), with the slots at its end within the next position's
+(`embBE_sound`).
+
+`stepsK_emb`: with such an embedding from the graph's entry, with the
+registers the slots that may differ at its end, a whole run of the body ends
+related to an execution of the emitted graph once its registers are cleared:
+`stepsK_emitted`'s obligation `hem`, discharged.
+
+A scope end where the slot was handed on (the emitted graph has no
+operation, and the ideal `drop` runs on a cleared flag) does not shadow
+statically, so `embBE` refuses a function that has one; such a function stays
+`unsupported` until the simulation gives the flag.
+-/
+
+namespace D.Tie
+
+open A2 A3
+
+/-! ## The shadow of a run -/
+
+/-- `ShRun J K p q K'`: from states agreeing but on `K`, the ideal operations
+    `p` and the emitted `q`, when both run and the emitted run's every
+    `dropForce` is on a set flag, end agreeing but on `K'`. -/
+def ShRun (J : Bool) (K : List D.Slot) (p q : List D.JOp) (K' : List D.Slot) : Prop :=
+  ∀ (a b a' b' : D.JState), Ag J K a b → runJOps p a = some a' → runJOps q b = some b' →
+    D.runJCPreF q b = true → Ag J K' a' b'
+
+theorem Shadow.shRun {J : Bool} {K K' : List D.Slot} {p q : List D.JOp}
+    (h : Shadow J K p q K') : ShRun J K p q K' :=
+  fun _ _ _ _ hab hp hq hf => h.run hab hp hq hf
+
+theorem ShRun.nil (J : Bool) (K : List D.Slot) : ShRun J K [] [] K := by
+  intro a b a' b' h hp hq _
+  simp only [runJOps, Option.some.injEq] at hp hq; subst hp hq; exact h
+
+/-- More slots may differ at the start, and fewer are promised at the end. -/
+theorem ShRun.weaken {J : Bool} {K K0 K' K1 : List D.Slot} {p q : List D.JOp}
+    (h : ShRun J K p q K') (h0 : ∀ x ∈ K0, x ∈ K) (h1 : ∀ x ∈ K', x ∈ K1) :
+    ShRun J K0 p q K1 :=
+  fun _ _ _ _ hab hp hq hf => (h _ _ _ _ (hab.mono h0) hp hq hf).mono h1
+
+theorem runJCPreF_append {q1 q2 : List D.JOp} :
+    ∀ {b b1 : D.JState}, D.runJCPreF (q1 ++ q2) b = true → runJOps q1 b = some b1 →
+      D.runJCPreF q1 b = true ∧ D.runJCPreF q2 b1 = true := by
+  induction q1 with
+  | nil =>
+    intro b b1 h hq
+    simp only [runJOps, Option.some.injEq] at hq; subst hq
+    exact ⟨rfl, h⟩
+  | cons o os ih =>
+    intro b b1 h hq
+    obtain ⟨s1, hs, hq⟩ := runJOps_cons_some.mp hq
+    obtain ⟨hok, h'⟩ := runJCPreF_cons (q := os ++ q2) h hs
+    obtain ⟨h1, h2⟩ := ih h' hq
+    refine ⟨?_, h2⟩
+    simp only [D.runJCPreF, hok, hs, Bool.true_and]
+    exact h1
+
+/-- **Shadows compose** along a sequence. -/
+theorem ShRun.append {J : Bool} {K K1 K2 : List D.Slot} {p1 p2 q1 q2 : List D.JOp}
+    (h1 : ShRun J K p1 q1 K1) (h2 : ShRun J K1 p2 q2 K2) :
+    ShRun J K (p1 ++ p2) (q1 ++ q2) K2 := by
+  intro a b a' b' hab hp hq hf
+  obtain ⟨a1, hp1, hp2⟩ := runJOps_append_some.mp hp
+  obtain ⟨b1, hq1, hq2⟩ := runJOps_append_some.mp hq
+  obtain ⟨hf1, hf2⟩ := runJCPreF_append hf hq1
+  exact h2 _ _ _ _ (h1 _ _ _ _ hab hp1 hq1 hf1) hp2 hq2 hf2
+
+/-! ## The embedding of the emitted chunks -/
+
+/-- The ideal chunk of a scope end, by the slot's own bit. -/
+def endOps (own : Var → Bool) (x : Var) : List D.JOp :=
+  if own x then [.jforget x, .drop x, .off x] else [.drop x, .off x]
+
+/-- The ideal chunk of a `let` from a variable, by the slot's own bit. -/
+def varOps (own : Var → Bool) (x y : Var) : List D.JOp :=
+  if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]
+
+/-- The ideal chunk of a call: the loads, the sinks, the panic point and the
+    result's operations. -/
+def callOps (rv : Var → Option Var) (fn : Fn) (x : Var) (args rs : List Var) : List D.JOp :=
+  loadsR fn.params args rs ++ (sinksR fn.params args rs ++
+    .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))
+
+/-- `EmbE J P cfg own rv s A KA C KC`: the body `s` sits in the graph from
+    `A` to `C`, each chunk's emitted operations along a walk shadowing its
+    ideal chunk, from the slots `KA` that may differ at `A` to `KC` at `C`. -/
+inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var) :
+    SK → Nat × Nat → List D.Slot → Nat × Nat → List D.Slot → Prop
+  | skip {A : Nat × Nat} {K : List D.Slot} : EmbE J P cfg own rv .skip A K A K
+  | seq {a b : SK} {A B C : Nat × Nat} {KA KB KC : List D.Slot} :
+      EmbE J P cfg own rv a A KA B KB → EmbE J P cfg own rv b B KB C KC →
+      EmbE J P cfg own rv (.seq a b) A KA C KC
+  | letNew {x : Var} {t : Ty} {s : SK} {A B C : Nat × Nat} {KA KB KC : List D.Slot}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA [.new x, .jpush x x] q KB →
+      EmbE J P cfg own rv (.scope x s) B KB C KC → EmbE J P cfg own rv (.letNew x t s) A KA C KC
+  | letExpr {x : Var} {e : Expr} {s : SK} {A B C : Nat × Nat} {KA KB KC : List D.Slot}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA [.put x] q KB →
+      EmbE J P cfg own rv (.scope x s) B KB C KC → EmbE J P cfg own rv (.letExpr x e s) A KA C KC
+  | letVar {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : List D.Slot} {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA (varOps own x y) q KB →
+      EmbE J P cfg own rv (.scope x s) B KB C KC → EmbE J P cfg own rv (.letVar x y s) A KA C KC
+  | scope {x : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : List D.Slot} {q : List D.JOp} :
+      EmbE J P cfg own rv s A KA B KB → Walk cfg B q C → ShRun J KB (endOps own x) q KC →
+      EmbE J P cfg own rv (.scope x s) A KA C KC
+  | ite {c : Expr} {a b : SK} {A A1 A2 C : Nat × Nat} {K KC : List D.Slot} :
+      Walk cfg A [] A1 → EmbE J P cfg own rv a A1 K C KC →
+      Walk cfg A [] A2 → EmbE J P cfg own rv b A2 K C KC →
+      EmbE J P cfg own rv (.ite c a b) A K C KC
+  | while {c : Expr} {s : SK} {A B C : Nat × Nat} {K : List D.Slot} :
+      Walk cfg A [] B → EmbE J P cfg own rv s B K A K → Walk cfg A [] C →
+      EmbE J P cfg own rv (.while c s) A K C K
+  | letcall {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn} {A B C : Nat × Nat}
+      {KA KB KC : List D.Slot} {q : List D.JOp} :
+      P[f]? = some fn → Walk cfg A q B → ShRun J KA (callOps rv fn x args rs) q KB →
+      EmbE J P cfg own rv (.scope x (.seq .skip k)) B KB C KC →
+      EmbE J P cfg own rv (.letcall x f args rs k) A KA C KC
+
+/-- **The emitted embedding is sound**: every lowering of the body has a walk
+    of the graph, from where the body starts to where it ends, whose
+    operations shadow it. -/
+theorem EmbE.sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
+    {rv : Var → Option Var} {s : SK} {p : List D.JOp} (hl : LowK P own rv s p) :
+    ∀ {A C : Nat × Nat} {KA KC : List D.Slot}, EmbE J P cfg own rv s A KA C KC →
+      ∃ q, Walk cfg A q C ∧ ShRun J KA p q KC := by
+  induction hl with
+  | skip => intro A C KA KC he; cases he; exact ⟨[], .refl, ShRun.nil _ _⟩
+  | seq _ _ iha ihb =>
+    intro A C KA KC he; cases he with
+    | seq h1 h2 =>
+      obtain ⟨q1, w1, s1⟩ := iha h1
+      obtain ⟨q2, w2, s2⟩ := ihb h2
+      exact ⟨q1 ++ q2, w1.trans w2, s1.append s2⟩
+  | letNew _ ih =>
+    intro A C KA KC he; cases he with
+    | letNew hw hs h2 =>
+      obtain ⟨q2, w2, s2⟩ := ih h2
+      exact ⟨_, hw.trans w2, by simpa using hs.append s2⟩
+  | letExpr _ ih =>
+    intro A C KA KC he; cases he with
+    | letExpr hw hs h2 =>
+      obtain ⟨q2, w2, s2⟩ := ih h2
+      exact ⟨_, hw.trans w2, by simpa using hs.append s2⟩
+  | letVar ho _ ih =>
+    intro A C KA KC he; cases he with
+    | letVar hw hs h2 =>
+      obtain ⟨q2, w2, s2⟩ := ih h2
+      simp only [varOps, ho, ite_true] at hs
+      exact ⟨_, hw.trans w2, by simpa using hs.append s2⟩
+  | letVarB ho _ ih =>
+    intro A C KA KC he; cases he with
+    | letVar hw hs h2 =>
+      obtain ⟨q2, w2, s2⟩ := ih h2
+      simp only [varOps, ho, Bool.false_eq_true, ite_false] at hs
+      exact ⟨_, hw.trans w2, by simpa using hs.append s2⟩
+  | scope ho _ ih =>
+    intro A C KA KC he; cases he with
+    | scope h1 hw hs =>
+      obtain ⟨q1, w1, s1⟩ := ih h1
+      simp only [endOps, ho, ite_true] at hs
+      exact ⟨_, w1.trans hw, s1.append hs⟩
+  | scopeB ho _ ih =>
+    intro A C KA KC he; cases he with
+    | scope h1 hw hs =>
+      obtain ⟨q1, w1, s1⟩ := ih h1
+      simp only [endOps, ho, Bool.false_eq_true, ite_false] at hs
+      exact ⟨_, w1.trans hw, s1.append hs⟩
+  | iteT _ ih =>
+    intro A C KA KC he; cases he with
+    | ite w1 h1 _ _ =>
+      obtain ⟨q, w, s⟩ := ih h1
+      exact ⟨q, w1.trans w, s⟩
+  | iteF _ ih =>
+    intro A C KA KC he; cases he with
+    | ite _ _ w2 h2 =>
+      obtain ⟨q, w, s⟩ := ih h2
+      exact ⟨q, w2.trans w, s⟩
+  | whileExit =>
+    intro A C KA KC he; cases he with
+    | «while» _ _ w2 => exact ⟨[], w2, ShRun.nil _ _⟩
+  | whileRound _ _ ihs ihw =>
+    intro A C KA KC he
+    cases he with
+    | «while» w1 hs w2 =>
+      obtain ⟨q1, wq1, s1⟩ := ihs hs
+      obtain ⟨q2, wq2, s2⟩ := ihw (.while w1 hs w2)
+      exact ⟨q1 ++ q2, (w1.trans wq1).trans wq2, s1.append s2⟩
+  | letcall hf _ ih =>
+    intro A C KA KC he; cases he with
+    | letcall hf' hw hs h2 =>
+      rw [hf] at hf'; cases hf'
+      obtain ⟨q2, w2, s2⟩ := ih h2
+      refine ⟨_, hw.trans w2, ?_⟩
+      have := hs.append s2
+      simpa [callOps, List.append_assoc] using this
+  | mid _ _ => intro A C KA KC he; cases he
+  | dtor _ _ => intro A C KA KC he; cases he
+
+/-! ## The check nurl-cert's emitted positions go through -/
+
+/-- The positions of an emitted embedding, each with the slots that may differ
+    there, and each chunk's emitted operations. -/
+inductive EAE where
+  | skip
+  | seq (B : Nat × Nat) (KB : List D.Slot) (a b : EAE)
+  | bind (q : List D.JOp) (B : Nat × Nat) (KB : List D.Slot) (body : EAE)
+  | scope (B : Nat × Nat) (KB : List D.Slot) (q : List D.JOp) (body : EAE)
+  | ite (A1 A2 : Nat × Nat) (a b : EAE)
+  | while (B : Nat × Nat) (body : EAE)
+deriving DecidableEq, Repr
+
+/-- One chunk, checked: its emitted operations `q` along a walk from `A` to
+    `B`, shadowing the ideal `p` from `KA`, with the slots at its end within
+    `KB`. -/
+def chunkB (J : Bool) (cfg : D.CFG) (n : Nat) (A : Nat × Nat) (KA : List D.Slot)
+    (p q : List D.JOp) (B : Nat × Nat) (KB : List D.Slot) : Bool :=
+  wk cfg n A q B &&
+    match shadowB J n KA p q with
+    | some K' => K'.all (fun x => KB.contains x)
+    | none => false
+
+theorem chunkB_sound {J : Bool} {cfg : D.CFG} {n : Nat} {A B : Nat × Nat} {KA KB : List D.Slot}
+    {p q : List D.JOp} (h : chunkB J cfg n A KA p q B KB = true) :
+    Walk cfg A q B ∧ ShRun J KA p q KB := by
+  simp only [chunkB, Bool.and_eq_true] at h
+  obtain ⟨hw, hs⟩ := h
+  refine ⟨wk_sound hw, ?_⟩
+  split at hs
+  · rename_i K' hK'
+    exact ShRun.weaken (shadowB_sound hK').shRun (fun _ h => h)
+      (fun x hx => by simpa using List.all_eq_true.mp hs x hx)
+  · cases hs
+
+/-- The emitted embedding, checked against the positions, with `n` moves
+    allowed per walk and per shadow. -/
+def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
+    (n : Nat) : SK → EAE → Nat × Nat → List D.Slot → Nat × Nat → List D.Slot → Bool
+  | .skip, .skip, A, KA, C, KC => A == C && KA == KC
+  | .seq a b, .seq B KB ea eb, A, KA, C, KC =>
+    embBE J P cfg own rv n a ea A KA B KB && embBE J P cfg own rv n b eb B KB C KC
+  | .letNew x _ s, .bind q B KB e, A, KA, C, KC =>
+    chunkB J cfg n A KA [.new x, .jpush x x] q B KB && embBE J P cfg own rv n (.scope x s) e B KB C KC
+  | .letExpr x _ s, .bind q B KB e, A, KA, C, KC =>
+    chunkB J cfg n A KA [.put x] q B KB && embBE J P cfg own rv n (.scope x s) e B KB C KC
+  | .letVar x y s, .bind q B KB e, A, KA, C, KC =>
+    chunkB J cfg n A KA (varOps own x y) q B KB && embBE J P cfg own rv n (.scope x s) e B KB C KC
+  | .scope x s, .scope B KB q e, A, KA, C, KC =>
+    embBE J P cfg own rv n s e A KA B KB && chunkB J cfg n B KB (endOps own x) q C KC
+  | .ite _ a b, .ite A1 A2 ea eb, A, KA, C, KC =>
+    wk cfg n A [] A1 && embBE J P cfg own rv n a ea A1 KA C KC && wk cfg n A [] A2 &&
+      embBE J P cfg own rv n b eb A2 KA C KC
+  | .while _ s, .while B e, A, KA, C, KC =>
+    KA == KC && wk cfg n A [] B && embBE J P cfg own rv n s e B KA A KA && wk cfg n A [] C
+  | .letcall x f args rs k, .bind q B KB e, A, KA, C, KC =>
+    match P[f]? with
+    | some fn =>
+      chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
+        embBE J P cfg own rv n (.scope x (.seq .skip k)) e B KB C KC
+    | none => false
+  | _, _, _, _, _, _ => false
+
+/-- **The check is sound**: positions it accepts embed the body. -/
+theorem embBE_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
+    {rv : Var → Option Var} {n : Nat} :
+    ∀ {s : SK} {e : EAE} {A C : Nat × Nat} {KA KC : List D.Slot},
+      embBE J P cfg own rv n s e A KA C KC = true → EmbE J P cfg own rv s A KA C KC
+  | .skip, .skip, A, C, KA, KC, h => by
+    simp only [embBE, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, rfl⟩ := h; exact .skip
+  | .seq a b, .seq B KB ea eb, A, C, KA, KC, h => by
+    simp only [embBE, Bool.and_eq_true] at h
+    exact .seq (embBE_sound h.1) (embBE_sound h.2)
+  | .letNew x t s, .bind q B KB e, A, C, KA, KC, h => by
+    simp only [embBE, Bool.and_eq_true] at h
+    obtain ⟨hw, hs⟩ := chunkB_sound h.1
+    exact .letNew hw hs (embBE_sound h.2)
+  | .letExpr x ex s, .bind q B KB e, A, C, KA, KC, h => by
+    simp only [embBE, Bool.and_eq_true] at h
+    obtain ⟨hw, hs⟩ := chunkB_sound h.1
+    exact .letExpr hw hs (embBE_sound h.2)
+  | .letVar x y s, .bind q B KB e, A, C, KA, KC, h => by
+    simp only [embBE, Bool.and_eq_true] at h
+    obtain ⟨hw, hs⟩ := chunkB_sound h.1
+    exact .letVar hw hs (embBE_sound h.2)
+  | .scope x s, .scope B KB q e, A, C, KA, KC, h => by
+    simp only [embBE, Bool.and_eq_true] at h
+    obtain ⟨hw, hs⟩ := chunkB_sound h.2
+    exact .scope (embBE_sound h.1) hw hs
+  | .ite c a b, .ite A1 A2 ea eb, A, C, KA, KC, h => by
+    simp only [embBE, Bool.and_eq_true] at h
+    exact .ite (wk_sound h.1.1.1) (embBE_sound h.1.1.2) (wk_sound h.1.2) (embBE_sound h.2)
+  | .while c s, .while B e, A, C, KA, KC, h => by
+    simp only [embBE, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨rfl, h1⟩, h2⟩, h3⟩ := h
+    exact .while (wk_sound h1) (embBE_sound h2) (wk_sound h3)
+  | .letcall x f args rs k, .bind q B KB e, A, C, KA, KC, h => by
+    simp only [embBE] at h
+    cases hf : P[f]? with
+    | none => rw [hf] at h; cases h
+    | some fn =>
+      rw [hf] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letcall hf hw hs (embBE_sound h.2)
+  | .skip, .seq .., _, _, _, _, h | .skip, .bind .., _, _, _, _, h
+  | .skip, .scope .., _, _, _, _, h | .skip, .ite .., _, _, _, _, h
+  | .skip, .while .., _, _, _, _, h => by simp [embBE] at h
+  | .seq .., .skip, _, _, _, _, h | .seq .., .bind .., _, _, _, _, h
+  | .seq .., .scope .., _, _, _, _, h | .seq .., .ite .., _, _, _, _, h
+  | .seq .., .while .., _, _, _, _, h => by simp [embBE] at h
+  | .letNew .., .skip, _, _, _, _, h | .letNew .., .seq .., _, _, _, _, h
+  | .letNew .., .scope .., _, _, _, _, h | .letNew .., .ite .., _, _, _, _, h
+  | .letNew .., .while .., _, _, _, _, h => by simp [embBE] at h
+  | .letExpr .., .skip, _, _, _, _, h | .letExpr .., .seq .., _, _, _, _, h
+  | .letExpr .., .scope .., _, _, _, _, h | .letExpr .., .ite .., _, _, _, _, h
+  | .letExpr .., .while .., _, _, _, _, h => by simp [embBE] at h
+  | .letVar .., .skip, _, _, _, _, h | .letVar .., .seq .., _, _, _, _, h
+  | .letVar .., .scope .., _, _, _, _, h | .letVar .., .ite .., _, _, _, _, h
+  | .letVar .., .while .., _, _, _, _, h => by simp [embBE] at h
+  | .scope .., .skip, _, _, _, _, h | .scope .., .seq .., _, _, _, _, h
+  | .scope .., .bind .., _, _, _, _, h | .scope .., .ite .., _, _, _, _, h
+  | .scope .., .while .., _, _, _, _, h => by simp [embBE] at h
+  | .ite .., .skip, _, _, _, _, h | .ite .., .seq .., _, _, _, _, h
+  | .ite .., .bind .., _, _, _, _, h | .ite .., .scope .., _, _, _, _, h
+  | .ite .., .while .., _, _, _, _, h => by simp [embBE] at h
+  | .while .., .skip, _, _, _, _, h | .while .., .seq .., _, _, _, _, h
+  | .while .., .bind .., _, _, _, _, h | .while .., .scope .., _, _, _, _, h
+  | .while .., .ite .., _, _, _, _, h => by simp [embBE] at h
+  | .letcall .., .skip, _, _, _, _, h | .letcall .., .seq .., _, _, _, _, h
+  | .letcall .., .scope .., _, _, _, _, h | .letcall .., .ite .., _, _, _, _, h
+  | .letcall .., .while .., _, _, _, _, h => by simp [embBE] at h
+  | .mid .., _, _, _, _, _, h | .dtor .., _, _, _, _, _, h => by simp [embBE] at h
+
+/-! ## The whole run, from the embedding -/
+
+/-- `frameRelR_shadow`, from a run-level shadow. -/
+theorem frameRelR_shRun {J : Bool} {S R K' : List D.Slot} {m : A2.Mem} {p q : List D.JOp}
+    {a b a' b' : D.JState} {ownMap : Nat → List Nat}
+    (hs : ShRun J [] p q K') (hK' : ∀ x ∈ K', x ∈ R) (hvm : ValsMade b)
+    (h : Ag J [] a b) (hj : J = true ∨ (b.jr = [] ∧ ∀ o ∈ q, ∀ s f, o ≠ .jpush s f))
+    (ha : runJOps p a = some a') (hb : runJOps q b = some b') (hf : D.runJCPreF q b = true)
+    (hr : FrameRelR S R m a' ownMap) : FrameRelR S R m (regsOff R b') ownMap :=
+  frameRelR_ag hK' hr (hs _ _ _ _ h ha hb hf)
+    (hj.imp id (fun hj => runJOps_jr_nil hj.2 hj.1 hb)) (runJOps_valsMade hvm hb)
+
+/-- **A whole run of the body, on the emitted graph, from the embedding.** The
+    graph's entry block is `0`; the body is embedded from its start, with no
+    slot differing there, to some position where the slots that may differ
+    are registers; the journal is compared (`J`), or the emitted graph
+    registers nothing. Then a run of the body to `skip`, from a frame related
+    to the graph's entry state, ends related to an execution of the emitted
+    graph once its registers are cleared. -/
+theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
+    {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
+    (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
+      CatchOK m s.stmt)
+    (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+    (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
+    {cfg : D.CFG} {b0 : D.Block} (hb0 : cfg[0]? = some b0)
+    (hchk : ∀ ops, D.PathPre cfg 0 ops → D.runJCPreF ops D.JState.init = true)
+    {J : Bool} {s : SK} {C : Nat × Nat} {KC : List D.Slot}
+    (he : EmbE J P cfg own rv s (0, 0) [] C KC) (hKC : ∀ x ∈ KC, x ∈ R)
+    (hJ : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f)
+    {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
+    {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
+    ∃ q b' ownMap', D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
+      FrameRelR S R m' (regsOff R b') ownMap' := by
+  obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
+    stepsK_low hP hrv I hI hstep hpres hrun s rfl hIs hwf hcl hS hr
+  obtain ⟨q, hw, hsh⟩ := EmbE.sound hlow he
+  have hpq : D.PathPre cfg 0 q := hw.toPathPre hb0
+  obtain ⟨b', hqb⟩ := runJOps_of_runJCPreF (hchk q hpq)
+  exact ⟨q, b', ow', hpq, hqb, frameRelR_shRun hsh hKC valsMade_init (Ag.refl J [] _)
+    (hJ.imp id (fun h => ⟨rfl, h q hpq⟩)) hpa hqb (hchk q hpq) hra⟩
+
+/-! ## A body checked against a graph
+
+`let x = new; drop x` in one block, the emitted scope end `jforget x;
+dropForce x` (the slot still owns), and the registration ahead of `new`. -/
+
+example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [], true⟩]
+    (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip)
+    (.bind [.jpush 0 0, .new 0] (0, 2) [] (.scope (0, 2) [] [.jforget 0, .dropForce 0] .skip))
+    (0, 0) [] (0, 4) [0] = true := by decide
+
+/-- A scope end that frees nothing where the slot still owns is refused. -/
+example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0], [], true⟩]
+    (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip)
+    (.bind [.jpush 0 0, .new 0] (0, 2) [] (.scope (0, 2) [] [.jforget 0] .skip))
+    (0, 0) [] (0, 3) [0] = false := by decide
+
+end D.Tie

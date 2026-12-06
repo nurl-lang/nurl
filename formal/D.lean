@@ -23,6 +23,7 @@ public import D.HandOver
 public import D.Embed
 public import D.ForceFlag
 public import D.Shadow
+public import D.ShadowEmb
 
 @[expose] public section
 
@@ -217,7 +218,18 @@ public import D.Shadow
   `D.Tie.stepsK_emitted`: a whole run of the body (`stepsK_low`'s), from a frame related to the
   graph's entry state, ends related to an execution of the emitted graph once its registers are
   cleared, if the graph has an execution from its entry that shadows each lowering; that
-  execution runs by the checker's verdict (`D.Tie.runJOps_of_runJCPreF`). Still to come: that
-  execution, from an embedding of the emitted shapes (the obligation `hem`); a scope end of a
-  slot handed on, where the emitted graph has no operation and the ideal `drop` runs on a
-  cleared flag; and nurl-cert emitting the positions. -/
+  execution runs by the checker's verdict (`D.Tie.runJOps_of_runJCPreF`).
+- **D/ShadowEmb.lean (AGORA-1130, step 2c-iv)**: the emitted shapes inside the extracted graph.
+  `D.Tie.ShRun` reads `Shadow` over runs; it composes (`D.Tie.ShRun.append`) and weakens at both
+  ends (`D.Tie.ShRun.weaken`). `D.Tie.EmbE` places each chunk's emitted operations along a walk
+  of the graph, shadowing its ideal chunk from the slots that may differ at the position before
+  to those after; a loop's head has one set on entry and on each return, a branch's arms one at
+  the join. `D.Tie.EmbE.sound`: every lowering of the body has a walk from where it starts to
+  where it ends whose operations shadow it. `D.Tie.embBE` checks an embedding by evaluation
+  (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`:
+  with such an embedding from the graph's entry, a whole run of the body ends related to an
+  execution of the emitted graph once its registers are cleared, `stepsK_emitted`'s obligation
+  discharged. A scope end of a slot handed on, where the emitted graph has no operation and the
+  ideal `drop` runs on a cleared flag, does not shadow statically, so `embBE` refuses such a
+  function. Still to come: that scope end, from the run's flag, and nurl-cert emitting the
+  positions (`D.Tie.EAE`) and running `embBE` in the bundle check. -/
