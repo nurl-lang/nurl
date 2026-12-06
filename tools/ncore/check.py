@@ -577,6 +577,7 @@ class FnCheck:
         self.mo_pre = None
         self.moved_from = None   # the last value moved that holds views of its own parts     # the loans of the loops being walked: their containers' buffers     # a temporary -> its value is what a call made and handed over
         self.s_invokes = set()
+        self.rc_depth = 0
         self.s_catches = set()   # the closure parameters run where a panic in them is caught
         self.s_detaches = set()
         self.s_shares = set()   # parameters handed to a callee that shares them across threads
@@ -1021,6 +1022,27 @@ class FnCheck:
             else:
                 out.add((hp, l))
         return out
+
+    def part_move_reroot(self, st, av, rv, vid):
+        """`: g . o f` / `= g . o f`: a field of an owned local read into a
+        binding the local is released before moves out of it (codegen's
+        mem_udrop_field_move zeroes the field): what the field holds of its
+        own heap blocks is the binding's from here on (nurlc's
+        part_move_reroot, AGORA-869). A literal's field read off a local is a
+        copy: codegen clones it, and its views stay the local's."""
+        if av is None or not av.held or rv is None or rv[0] != "use":
+            return av
+        if self.fn.vars[vid].kind != "local":
+            return av
+        op = rv[1]
+        if not self.ret_part_moves(st, op):
+            return av
+        path = tuple(op[2])
+        if len(path) != 1 or path[0].startswith("#"):
+            return av
+        if self.fn.vars[op[1]].depth <= self.fn.vars[vid].depth:
+            return av
+        return AV(av.own, av.loans, av.alias, frozenset(self.reroot_part(st, av.held, op, vid, ())), av.call)
 
     def part_selfholds(self, st, held, part):
         """`held`, what part `part` handed back holds: its live loans of its
@@ -4474,6 +4496,7 @@ class FnCheck:
                             if cur.own == "P":
                                 self.s_consumes.add(self.pidx[place[0]])
                             st.vals[place[0]] = AV("X")
+            self.run_cap_invokes(st, fname, sm, ncap, caps, line, what, weak)
 
     def _alias_takes(self, st, vid, sub, k, sm, own_takes):
         """The `inout` parameters a consumed operand `vid`+`sub` takes a
@@ -4722,12 +4745,7 @@ class FnCheck:
                         pl[pi] = (ops[1 + src][1], ops[1 + src][2] + tuple(path))
                         self.closure_arg_effects(st, f2, pl, line)
         if not known and getattr(self.fn, "is_closure", False):
-            # inside a closure, a closure it was handed is the caller's:
-            # what this one captured the caller's may have captured too, and
-            # running it may grow or clear it (MEMORY.md §2.11)
-            for vid in self.fn.params[:getattr(self.fn, "ncap", 0)]:
-                self.effect(st, (vid, ()), "realloc", line)
-                self.effect(st, (vid, ()), "drop", line)
+            self.clo_opaque_run(st, ops, avs, line)
         if not known and self.walking:
             # (a closure nothing here says the body of may change what it is
             # handed - its caller chooses it: a container a `~` loop walks
@@ -4935,6 +4953,77 @@ class FnCheck:
                         place = self.loans[l][0]
                         out.append(((place[0], place[1] + tuple(path)), eff))
         return out
+
+    def clo_opaque_run(self, st, ops, avs, line):
+        """Inside a closure, a closure nothing here knows the body of - one
+        it was handed, or one a capture holds whose maker is the caller's -
+        may be one that captured what this one captured, and may re-enter
+        this one: running it may grow or clear each capture, so their views
+        end here (MEMORY.md §2.11). The summary says so only of a capture
+        taken by pointer, or one handed to the run: a closure that changes a
+        capture through a copy of its handle does so where it was made, and
+        the callers run it there (the summary's invokes, run_cap_invokes) -
+        the engine's clo_opaque_run, AGORA-869."""
+        for vid in self.fn.params[:getattr(self.fn, "ncap", 0)]:
+            said = getattr(self.fn.vars[vid], "byref", False)
+            for i, op in enumerate(ops[1:]):
+                if (op[0] == "v" and op[1] == vid) or (i < len(avs) and any(a[0] == vid for a in avs[i].alias)):
+                    said = True
+            se = set(self.s_effects)
+            self.effect(st, (vid, ()), "realloc", line)
+            self.effect(st, (vid, ()), "drop", line)
+            if not said:
+                self.s_effects = se
+
+    def run_cap_invokes(self, st, fname, sm, ncap, caps, line, what, weak):
+        """What a closure body runs of what its capture holds - a closure in
+        a struct, an element, one a call handed back (`: qq . s q ( qq )`:
+        the summary's invokes names the capture) - runs where the closure
+        runs, as a call of it there would: the closures the capture's place
+        holds, on what the body hands them of its captures (cloargs); or,
+        where those are a parameter's, this function's summary says it runs
+        them, and its callers run them (the engine's run_cap_invokes,
+        AGORA-869)."""
+        if self.rc_depth > 8:
+            return
+        for ik in sm.get("invokes", ()):
+            if ik >= ncap:
+                continue
+            for place in caps.get(ik, ()):
+                pv = place[0]
+                vid = -1 - pv if pv < 0 else pv
+                sav = None if pv < 0 else st.vals.get(pv)
+                h2 = hsub(sav.held, place[1]) if sav is not None else frozenset()
+                roots = set()
+                if vid in self.pidx:
+                    roots.add(self.pidx[vid])
+                if sav is not None:
+                    roots |= {self.pidx[a[0]] for a in sav.alias if a[0] in self.pidx}
+                self.s_invokes |= roots
+                inner = AV("N", held=h2)
+                if self.closures_in(inner):
+                    self.rc_depth += 1
+                    self.run_closures(st, inner, line, what, weak=weak)
+                    self.rc_depth -= 1
+                elif getattr(self.fn, "is_closure", False):
+                    # (none known here: inside a closure, it may re-enter
+                    # this one, as a closure parameter run here may)
+                    self.clo_opaque_run(st, [None], [], line)
+                # …on what the body hands it of its captures
+                for (k2, pi, src, path) in sm.get("cloargs", ()):
+                    if k2 != ik or src >= ncap:
+                        continue
+                    for sp in caps.get(src, ()):
+                        ap = (sp[0], (tuple(sp[1]) + tuple(path))[:PATH_MAX])
+                        for _, f2 in self.closures_in(inner):
+                            pl = [None] * (pi + 1)
+                            pl[pi] = ap
+                            self.closure_arg_effects(st, f2, pl, line)
+                        sv = sp[0]
+                        svid = -1 - sv if sv < 0 else sv
+                        if svid in self.pidx:
+                            for r in roots:
+                                self.s_cloargs.add((r, pi, self.pidx[svid], tuple(ap[1])[:3]))
 
     def closure_arg_effects(self, st, fname, places, line):
         """The effects of closure body `fname` on its own parameters, applied
@@ -6182,7 +6271,7 @@ class FnCheck:
                     # (a binding of a view a call handed back is a view like
                     # any other: no longer "what a call lent")
                     new = AV("L", new.loans, new.alias, new.held)
-                st.vals[vid] = self.reroot(st, new, vid)
+                st.vals[vid] = self.part_move_reroot(st, self.reroot(st, new, vid), rv, vid)
                 self.note_fresh(vid, rv, new)
                 self.closure_moved_into(st, rv, vid)
                 self.rehome(st, rv, vid)
@@ -6386,7 +6475,7 @@ class FnCheck:
                     # (moved on some paths only: on the others the old value
                     # is released here, and its `% Drop` runs)
                     self.run_dtor(st, (vid, ()), v.ty, ln)
-                new = self.reroot(st, new, vid)
+                new = self.part_move_reroot(st, self.reroot(st, new, vid), rv, vid)
                 if cur is not None and cur.own == "P" and v.ty is not None and v.ty[0] == "closure":
                     # a closure binding reached through a pointer (an
                     # `inout` parameter, a capture taken by pointer) is a

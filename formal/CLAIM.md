@@ -1461,6 +1461,10 @@ Outside A2:
   literal handed back, it takes its live views of its own heap blocks
   with it, and the caller's result holds them (the ownership engine and
   tools/ncore since AGORA-869, rules/t869-self-view-part-handed-back.md).
+  Moved out of such a field whole into a binding the local is released
+  before (`= gg . o meta`), it takes them with it the same way; read into
+  a literal instead, it is a copy, and its views end with the local
+  (rules/t869-self-view-part-moved-to-a-binding.md).
   Taken back
   out of a container (popped, removed, matched), it views its own fields
   again (`__bck_sv_carry`, `svr_`, `__bck_sv_inherit`). A2's move ends

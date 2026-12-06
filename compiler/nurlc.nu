@@ -19421,6 +19421,23 @@ unsafe @ eng_byte s w i k → i {
 // `held`, what part `part` handed back holds: its live loans of its own
 // heap blocks (and of handles below it) go to the caller's result
 // (g_s_selfholds); the rest stays.
+// `: g . o f` / `= g . o f`: a field of an owned local read into a
+// binding the local is released before moves out of it (codegen's
+// mem_udrop_field_move zeroes the field): what the field holds of its own
+// heap blocks is the binding's from here on, as for a whole binding moved
+// (eng_reroot) - AGORA-869. (A literal's field read off a local is a copy:
+// codegen clones it, and its views stay the local's.)
+@ part_move_reroot i st i av i rv i vid → i {
+    ? | | == av 0 == ( av_held av ) 0 != ( ec rv ) RV_USE { ^ av } {}
+    ? != ( fv_kind vid ) VK_LOCAL { ^ av } {}
+    : i op ( eng_op ( ec + rv 1 ) )
+    ? ! ( ret_part_moves st op ) { ^ av } {}
+    : i path ( pl_path op )
+    ? | | == path 0 != ( ep_len path ) 1 ( ee_is_pay ( ep_at path 0 ) ) { ^ av } {}
+    ? <= ( fv_depth ( pl_var op ) ) ( fv_depth vid ) { ^ av } {}
+    ^ ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( reroot_part st ( av_held av ) op vid 0 ) ( av_call av ) )
+}
+
 @ part_selfholds i st i held i part → i {
     : i pv ( pl_var part )
     : i pp ( pl_path part )
@@ -20173,6 +20190,98 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
+// What a closure body runs of what its capture holds - a closure in a
+// struct, an element, one a call handed back (`: qq . s q ( qq )`: the
+// summary's SM_INVOKES names the capture) - runs where the closure runs, as
+// a call of it there would: the closures the capture's place holds, on what
+// the body hands them of its captures (SM_CLOARGS); or, where those are a
+// parameter's, this function's summary says it runs them, and its callers
+// run them (AGORA-869).
+: ~ i g_rc_depth 0  // run_closures nested through the closures captures hold (run_cap_invokes)
+@ run_cap_invokes i st i f i caps i ncap i wk i wa i line → v {
+    ? | ! ( sm_have f ) > g_rc_depth 8 { ^ } {}
+    : i ni ( sm_n f SM_INVOKES )
+    : i cl ( wv_new )
+    : i pls ( wv_new )
+    : ~ i e 0
+    ~ < e ni {
+        : i ik ( sm_at f SM_INVOKES e )
+        : ~ i k 0
+        ~ & < ik ncap < k ( wv_len caps ) {
+            ? == ( wv_at caps k ) ik {
+                : i place ( wv_at caps + k 1 )
+                : i pv ( pl_var place )
+                : i vid ? < pv 0 - -1 pv pv
+                : i sav ? < pv 0 0 ( st_av st pv )
+                : ~ i h2 0
+                ? != sav 0 { = h2 ( held_sub ( av_held sav ) ( pl_path place ) ) } {}
+                : ~ i roots 0
+                ? >= ( fv_pidx vid ) 0 { = roots ( sq_add roots ( fv_pidx vid ) ) } {}
+                ? != sav 0 {
+                    : i al ( av_alias sav )
+                    : ~ i a 0
+                    ~ < a ( sq_len al ) {
+                        : i pk ( fv_pidx ( pl_var ( sq_at al a ) ) )
+                        ? >= pk 0 { = roots ( sq_add roots pk ) } {}
+                        = a + a 1
+                    }
+                } {}
+                = g_s_invokes ( sq_union g_s_invokes roots )
+                ? ( held_has_clo h2 ) {
+                    = g_rc_depth + g_rc_depth 1
+                    ( run_closures st h2 wk wa line )
+                    = g_rc_depth - g_rc_depth 1
+                } {
+                    // (none known here: inside a closure, it may re-enter
+                    // this one, as a closure parameter run here may)
+                    ? ( ef_is_closure g_ec_f ) { ( clo_opaque_run st 0 0 0 line ) } {}
+                }
+                // …on what the body hands it of its captures
+                : i nca ( sm_n f SM_CLOARGS )
+                : ~ i e2 0
+                ~ < e2 nca {
+                    : i t ( sm_at f SM_CLOARGS e2 )
+                    : i src ( tp_at t 4 2 )
+                    ? & == ( tp_at t 4 0 ) ik < src ncap {
+                        : i pi ( tp_at t 4 1 )
+                        : ~ i k2 0
+                        ~ < k2 ( wv_len caps ) {
+                            ? == ( wv_at caps k2 ) src {
+                                : i sp ( wv_at caps + k2 1 )
+                                : i ap ( pl_make ( pl_var sp ) ( ep_take ( ep_cat ( pl_path sp ) ( tp_at t 4 3 ) ) PATH_MAX ) )
+                                ( wv_trunc cl 0 )
+                                ( closures_in h2 cl )
+                                : ~ i c2 0
+                                ~ < c2 ( wv_len cl ) {
+                                    ( wv_trunc pls 0 )
+                                    ~ <= ( wv_len pls ) pi { ( wv_push pls -1 ) }
+                                    ( wv_put pls pi ap )
+                                    ( closure_arg_effects st ( wv_at cl + c2 1 ) pls h2 ( wv_at cl c2 ) line )
+                                    = c2 + c2 2
+                                }
+                                : i sv ( pl_var sp )
+                                : i sk ( fv_pidx ? < sv 0 - -1 sv sv )
+                                ? >= sk 0 {
+                                    : ~ i r 0
+                                    ~ < r ( sq_len roots ) {
+                                        = g_s_cloargs ( sq_add g_s_cloargs ( tp4 ( sq_at roots r ) pi sk ( ep_take ( pl_path ap ) 3 ) ) )
+                                        = r + r 1
+                                    }
+                                } {}
+                            } {}
+                            = k2 + k2 2
+                        }
+                    } {}
+                    = e2 + e2 1
+                }
+            } {}
+            = k + k 2
+        }
+        = e + e 1
+    }
+    ( wv_drop cl ) ( wv_drop pls )
+}
+
 @ run_closures i st i held i wk i wa i line → v {
     ( check_live st 0 held wk wa line )
     ? ! ( held_has_clo held ) { ^ } {}
@@ -20390,6 +20499,7 @@ unsafe @ eng_byte s w i k → i {
                 } {}
                 = e + e 1
             }
+            ( run_cap_invokes st f caps ncap wk wa line )
             ( wv_drop caps ) ( wv_drop capl )
         } {}
         = c + c 2
@@ -24091,6 +24201,41 @@ unsafe @ eng_byte s w i k → i {
     ? != rest held { ( st_put st vid ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) rest ( av_call av ) ) ) } {}
 }
 
+// Inside a closure, a closure nothing here knows the body of - one it was
+// handed, or one a capture holds whose maker is the caller's - may be one
+// that captured what this one captured, and may re-enter this one: running
+// it may grow or clear each capture, so their views end here (MEMORY.md
+// §2.11). The summary says so only of a capture taken by pointer, or one
+// handed to the run (`ops`/`avs`, `n` arguments): a closure that changes a
+// capture through a copy of its handle does so where it was made, and the
+// callers run it there (the summary's SM_INVOKES, run_cap_invokes) -
+// AGORA-869.
+@ clo_opaque_run i st i ops i avs i n i line → v {
+    : i ek_was g_ek_ctx
+    : i eka_was g_ek_arg
+    = g_ek_ctx EC_CLO = g_ek_arg 0
+    : ~ i p 0
+    ~ < p g_f_ncap {
+        : i cv ( fp_vid p )
+        : ~ b said ( fv_byref cv )
+        : ~ i i 0
+        ~ & ! said < i n {
+            : i op ( wv_at ops + i 1 )
+            ? & ( op_is_place op ) == ( pl_var op ) cv { = said T } {}
+            : i al ( av_alias ( wv_at avs i ) )
+            : ~ i a 0
+            ~ & ! said < a ( sq_len al ) { ? == ( pl_var ( sq_at al a ) ) cv { = said T } {} = a + a 1 }
+            = i + i 1
+        }
+        : i se g_s_effects
+        ( eng_effect st ( pl_make cv 0 ) EF_REALLOC line 0 )
+        ( eng_effect st ( pl_make cv 0 ) EF_DROP line 0 )
+        ? ! said { = g_s_effects se } {}
+        = p + p 1
+    }
+    = g_ek_ctx ek_was = g_ek_arg eka_was
+}
+
 @ call_closure i st i ops i site i line i dest_ty → i {
     : i n - ( wv_len ops ) 1
     : i cop ( wv_at ops 0 )
@@ -24232,21 +24377,7 @@ unsafe @ eng_byte s w i k → i {
         }
     } {}
     ? ! any {
-        ? ( ef_is_closure g_ec_f ) {
-            // inside a closure, a closure it was handed is the caller's:
-            // what this one captured the caller's may have captured too,
-            // and running it may grow or clear it
-            : ~ i p 0
-            : i ek_was g_ek_ctx
-            : i eka_was g_ek_arg
-            = g_ek_ctx EC_CLO = g_ek_arg 0
-            ~ < p g_f_ncap {
-                ( eng_effect st ( pl_make ( fp_vid p ) 0 ) EF_REALLOC line 0 )
-                ( eng_effect st ( pl_make ( fp_vid p ) 0 ) EF_DROP line 0 )
-                = p + p 1
-            }
-            = g_ek_ctx ek_was = g_ek_arg eka_was
-        } {}
+        ? ( ef_is_closure g_ec_f ) { ( clo_opaque_run st ops avs n line ) } {}
         : ~ i roots 0
         : i cal ( av_alias cav )
         : ~ i a 0
@@ -25936,7 +26067,9 @@ unsafe @ eng_byte s w i k → i {
         // no longer "what a call lent")
         = new ( av_make OW_L ( av_loans new ) ( av_alias new ) ( av_held new ) F )
     } {}
-    ( st_put st vid ( eng_reroot st new vid 0 ) )
+    : ~ i rnew ( eng_reroot st new vid 0 )
+    ? & == rk RV_USE != ( av_held rnew ) 0 { = rnew ( part_move_reroot st rnew rv vid ) } {}
+    ( st_put st vid rnew )
     ( note_fresh vid rv new )
     ? >= src 0 {
         ( closure_moved_into st src vid )
@@ -26272,6 +26405,7 @@ unsafe @ eng_byte s w i k → i {
             ( eng_effect_as st target EF_REPLACE ln EC_ASSIGN 0 )
         } {}
         = new ( eng_reroot st new vid 0 )
+        ? & == ( ec rv ) RV_USE != ( av_held new ) 0 { = new ( part_move_reroot st new rv vid ) } {}
         ? & & == cown OW_P != vty ET_NONE == ( et_kind vty ) EK_CLOSURE {
             // a closure binding reached through a pointer (an `inout`
             // parameter, a capture taken by pointer) is a place that owns
