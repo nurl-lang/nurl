@@ -2,6 +2,7 @@ module
 
 public import D.Shadow
 public import D.Embed
+public import D.Rename
 
 @[expose] public section
 
@@ -523,6 +524,100 @@ example : endB [0] ([0], []) = true := by decide
 example : noJpushB [⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [], true⟩] = false := by
   decide
 example : noJpushB [⟨[.new 0, .dropForce 0], [], true⟩] = true := by decide
+
+
+/-! ## Through the slot map nurl-cert emits
+
+nurl-cert's graph names slots as the extractor numbered them; `Drops.lean`'s
+`dropMaps` gives, per function, the A2 variable each slot stands for
+(`D.SlotMap`, checked injective by `D.Lowers`). The body's slots are its
+variables, so the embedding is checked against the graph renamed by the map,
+`cfg.ren sm.φ`. The checker's verdict on the extracted graph carries over to
+the renamed one (`runJCPreF_ren`, `checkCFG_prefix_flags_ren`), and the run
+`stepsK_lowered` finds is an execution of the extracted graph, renamed. -/
+
+theorem forceOK_ren {φ : D.Slot → D.Slot} {st st' : D.JState} (h : D.RenSt φ st st')
+    (o : D.JOp) : D.forceOK st' (o.ren φ) = D.forceOK st o := by
+  cases o <;> simp [D.forceOK, D.JOp.ren, h.flg]
+
+theorem runJCPreF_ren {φ : D.Slot → D.Slot} (hφ : D.SlotInj φ) :
+    ∀ (os : List D.JOp) {st st' : D.JState}, D.RenSt φ st st' →
+      D.runJCPreF (os.map (D.JOp.ren φ)) st' = D.runJCPreF os st
+  | [], _, _, _ => rfl
+  | o :: os, st, st', h => by
+    have hs := D.stepJC_ren hφ h o
+    simp only [List.map, D.runJCPreF, forceOK_ren h o]
+    revert hs
+    cases D.stepJC st o <;> cases D.stepJC st' (o.ren φ) <;> intro hs
+    all_goals first | rfl | (simp only [runJCPreF_ren hφ os hs]) | (simp [D.StepRen] at hs)
+
+/-- The checker's verdict on every path from the entry, for the graph
+    renamed by an injective map. -/
+theorem checkCFG_prefix_flags_ren {n : Nat} {cfg : D.CFG} {invs : List D.Abs}
+    {φ : D.Slot → D.Slot} (hφ : D.SlotInj φ) (h : D.checkCFG n cfg invs = true) :
+    ∀ ops, D.PathPre (cfg.ren φ) 0 ops → D.runJCPreF ops D.JState.init = true := by
+  intro ops hp
+  obtain ⟨o, ho, rfl⟩ := D.PathPre_ren hp
+  rw [runJCPreF_ren hφ o (D.renSt_init φ)]
+  exact D.checkCFG_prefix_flags n cfg invs h o ho
+
+theorem checkCFG_entry_ren {n : Nat} {cfg : D.CFG} {invs : List D.Abs} (φ : D.Slot → D.Slot)
+    (h : D.checkCFG n cfg invs = true) : ∃ b0, (cfg.ren φ)[0]? = some b0 := by
+  obtain ⟨b0, hb⟩ := checkCFG_entry h
+  exact ⟨b0.ren φ, by simp [D.CFG.ren, List.getElem?_map, hb]⟩
+
+/-- **A whole run of the body, on the graph nurl-cert extracts, through its
+    slot map.** `stepsK_cert` for the extracted graph `cfg` read through the
+    map `sm` (`Lowers sm`): the checker accepts `cfg`, and `embBE`, `endB`
+    and `noJpushB` hold of `cfg.ren sm.φ`, the graph in the body's
+    variables. Then a run of the body to `skip` ends related to an execution
+    of that graph, which is an execution `o` of the extracted graph with its
+    slots renamed. -/
+theorem stepsK_lowered {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
+    {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
+    (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
+      CatchOK m s.stmt)
+    (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+    (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
+    {n k : Nat} {cfg : D.CFG} {invs : List D.Abs} (hchk : D.checkCFG n cfg invs = true)
+    {sm : D.SlotMap} (hl : D.Lowers sm = true)
+    {J : Bool} {s : SK} {e : EAE} {C : Nat × Nat} {Z0 : List D.Slot} {KC : SZ}
+    (he : embBE J P (cfg.ren sm.φ) own rv k s e (0, 0) ([], Z0) C KC = true)
+    (hend : endB R KC = true) (hJ : (J || noJpushB (cfg.ren sm.φ)) = true)
+    {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
+    {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
+    ∃ o b' ownMap' Dd, D.PathPre cfg 0 o ∧
+      runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
+      (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
+  obtain ⟨b0, hb0⟩ := checkCFG_entry_ren sm.φ hchk
+  have hJ' : J = true ∨
+      ∀ ops, D.PathPre (cfg.ren sm.φ) 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f := by
+    rcases Bool.or_eq_true _ _ ▸ hJ with h | h
+    · exact .inl h
+    · exact .inr (noJpushB_sound h 0)
+  obtain ⟨q, b', ow', Dd, hq, hqb, hD, hrel⟩ :=
+    stepsK_emb hP hrv I hI hstep hpres hb0
+      (checkCFG_prefix_flags_ren (D.SlotMap.inj hl) hchk)
+      (embBE_sound he) (endB_sound hend) hJ' hrun hIs hwf hcl hS hr
+  obtain ⟨o, ho, rfl⟩ := D.PathPre_ren hq
+  exact ⟨o, b', ow', Dd, ho, hqb, hD, hrel⟩
+
+/-- The owning scope end below, on a graph whose extractor numbered the
+    variable's slot `1` (slot `0` is another): through the map, the same
+    positions are accepted; read without the map, they are not. -/
+example : D.Lowers ⟨2, [7, 0]⟩ = true := by decide
+example : embBE true []
+    (D.CFG.ren (D.SlotMap.φ ⟨2, [7, 0]⟩) [⟨[.jpush 1 1, .new 1, .jforget 1, .dropForce 1], [], true⟩])
+    (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip)
+    (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
+      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
+    (0, 0) ([], []) (0, 4) ([0], [0]) = true := by decide
+example : embBE true [] [⟨[.jpush 1 1, .new 1, .jforget 1, .dropForce 1], [], true⟩]
+    (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip)
+    (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
+      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
+    (0, 0) ([], []) (0, 4) ([0], [0]) = false := by decide
 
 /-! ## Bodies checked against a graph
 

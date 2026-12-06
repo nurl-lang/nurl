@@ -245,5 +245,9 @@ public import D.ShadowEmb
   `stepsK_emb` with every premise on the graph a boolean a certificate decides: the checker's
   verdict (`D.checkCFG`, which gives `hchk` by `D.checkCFG_prefix_flags` and the entry block by
   `D.Tie.checkCFG_entry`), `embBE` from the entry (any slots promised off there), `D.Tie.endB` (`hKC`) and `J ||
-  D.Tie.noJpushB` (`hJ`). Still to come: nurl-cert emitting the positions (`D.Tie.EAE`) and
-  deciding those booleans in the bundle check. -/
+  D.Tie.noJpushB` (`hJ`). `D.Tie.stepsK_lowered` takes it through the slot map nurl-cert
+  already emits (`D.SlotMap`, `D.Lowers`): the checker's verdict on the extracted graph carries
+  to the graph renamed into the body's variables (`D.Tie.runJCPreF_ren`,
+  `D.Tie.checkCFG_prefix_flags_ren`), the booleans are decided on that renamed graph, and the run
+  found is an execution of the extracted graph, renamed. Still to come: nurl-cert emitting the
+  positions (`D.Tie.EAE`) and deciding those booleans in the bundle check. -/
