@@ -693,6 +693,17 @@ class FnCheck:
         if self.final:
             self.errors.append((self.fn.name, line, msg))
 
+    def cg_takes(self, name, k):
+        """Does codegen hand callee `name`'s parameter `k` the caller's own
+        raw string, emptying the binding it came from? A parameter it
+        compiled as taken over: the `sink=` answer of its `sum` line (nurlc's
+        g_fn_sink, the argtransfer constant). A closure's body is called
+        through its value: no argtransfer there."""
+        if name.startswith("__closure_"):
+            return False
+        ws = getattr(self.prog, "walk_sums", {}).get(name, {})
+        return str(k) in re.findall(r"\d+", ws.get("sink", ""))
+
     def vname(self, vid):
         return self.fn.vars[vid].name
 
@@ -2410,6 +2421,17 @@ class FnCheck:
                 # cannot stand in - refused as for one the call always lends
                 # (the engine's FX_CALL_BIND rule, agora #902)
                 ty = self.ty_of_place((op[1], op[2]))
+                keeps = (any(r[1] == k for r in sm.get("rholds", ()))
+                         or any(x[2] == k for x in sm.get("stores", ())))
+                if (ty is not None and self.T.owns_handle(ty) and k < len(sm["modes"])
+                        and sm["modes"][k] == "sink" and k in sm["consumes"] and not keeps):
+                    # (handed to a `sink` that releases it, it is refused as
+                    # its owner's: on the runs the call lent, the callee would
+                    # release a copy made for it and the owner still releases
+                    # its value, AGORA-1118)
+                    self.err(line, f"{self.vname(op[1])} may be a borrow (the call it is bound to lends "
+                                   f"on some runs), handed to {name} as if it owned the value")
+                    continue
                 if (ty is not None and ty[0] not in VIEW_TYPES and self.T.owns_handle(ty)
                         and not self.T.copyable(ty)):
                     self.err(line, f"{name} takes a borrowed value that cannot be copied")
@@ -2426,10 +2448,16 @@ class FnCheck:
                     copied.add(k)
                     continue
                 if (cur and cur.own == "O" and cv.kind != "temp" and cv.ty is not None
-                        and (cv.ty[0] == "s" or cv.ty == ("opt", ("s",)))):
+                        and (cv.ty[0] == "s" or cv.ty == ("opt", ("s",)))
+                        and not (cv.ty[0] == "s" and self.cg_takes(name, k))):
                     # an owned raw string in a binding (or an option of
                     # one): a keeper copies it, the binding keeps its buffer
-                    # (MEMORY.md §7.6)
+                    # (MEMORY.md §7.6) - but a parameter codegen hands it
+                    # over to takes the binding's own buffer and empties the
+                    # binding: it moves, as any owner handed to a `sink` (an
+                    # option's raw string is a view of one something else
+                    # owns, §2.13: codegen copies the option, the binding
+                    # keeps it)
                     copied.add(k)
                     continue
                 if (cur and cur.own == "P" and op[1] in self.pidx and self.fn.modes[self.pidx[op[1]]] == "inout"
@@ -5631,10 +5659,22 @@ class FnCheck:
                 # of what the lend borrowed, whether or not a copy of its type
                 # could be made - a `??P` has none; AGORA-971)
                 cp_given = cur is not None and cur.own in ("O", "P", "L") and getattr(src_var, "cpcopy", False)
+                # (a join's temporary given an inner join's temporary whole -
+                # a `?` nested in an arm of another: what the inner one
+                # selects on some paths, the outer one selects there, for the
+                # binding it is given - MEMORY.md §2.2; AGORA-1118)
+                ijalias = frozenset()
+                if (v.kind == "temp" and vid in self.join_temps and src_var is not None and src_var.kind == "temp"
+                        and rv[1][1] in self.join_temps):
+                    isrc = st.vals.get(rv[1][1])
+                    if isrc is not None and isrc.own == "O" and isrc.alias:
+                        ijalias = isrc.alias
                 new = self.rvalue(st, rv, ln, ddepth, v.ty, v.name, copy_ok=not repoint, dest_vid=vid,
                                   named=v.kind != "temp",
                                   lend_owner=outer if v.kind == "temp" else (cursor_lends if v.mut and repoint else (lambda x: False)),
                                   keep_lend=cp_given or (not repoint and v.kind != "temp" and self.kept_lend(st, psrc)))
+                if ijalias and new.own == "O" and not new.alias:
+                    new = AV("O", new.loans, ijalias, new.held, new.call)
                 if (cur is not None and cur.own == "P" and vid in self.pidx and self.pidx[vid] < self.ncap
                         and new.own == "L" and getattr(src_var, "cpcopy", False)):
                     # a capture given what a call lends of what dies with the

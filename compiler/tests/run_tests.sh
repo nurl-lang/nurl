@@ -57,7 +57,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # directory, not only when invoked from root (as build.sh does).
 cd "$ROOT_DIR" || { echo "ERROR: cannot cd to $ROOT_DIR" >&2; exit 2; }
 
-NURLC="$ROOT_DIR/build/nurlc"
+NURLC="${NURLC_OVERRIDE:-$ROOT_DIR/build/nurlc}"
 RUNTIME="$ROOT_DIR/stdlib/runtime.o"
 OUTDIR="$SCRIPT_DIR/outputs"
 # Shared helper is loaded before allocating the compiler probe path.
