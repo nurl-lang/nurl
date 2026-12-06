@@ -37103,15 +37103,40 @@ unsafe @ nurl_set_last_type s t → v {
 }
 
 // Bytes [off, off + cnt) of `p` (cnt <= 8) as a little-endian integer.
+// Every read is of a fixed width - one load once inlined - where a counted
+// loop took a byte at a time: a window of 4 to 7 bytes is two of 4 that
+// overlap, one of 2 or 3 two of 2 (the bytes both hold agree, so the OR
+// is the window). Each stays inside [off, off + cnt).
 unsafe @ __sym_w8 s p i off i cnt → i {
     : *u q # *u p
-    : ~ i w 0
     : ~ i k 0
-    ~ < k cnt {
-        = w | w << & # i . q + off k 255 * k 8
-        = k + k 1
-    }
-    ^ w
+    ? == cnt 8 {
+        : ~ i w 0
+        ~ < k 8 { = w | w << & # i . q + off k 255 * k 8 = k + k 1 }
+        ^ w
+    } {}
+    : ~ i lo 0
+    : ~ i hi 0
+    ? >= cnt 4 {
+        : i at - + off cnt 4
+        ~ < k 4 {
+            = lo | lo << & # i . q + off k 255 * k 8
+            = hi | hi << & # i . q + at k 255 * k 8
+            = k + k 1
+        }
+        ^ | lo << hi * 8 - cnt 4
+    } {}
+    ? >= cnt 2 {
+        : i at - + off cnt 2
+        ~ < k 2 {
+            = lo | lo << & # i . q + off k 255 * k 8
+            = hi | hi << & # i . q + at k 255 * k 8
+            = k + k 1
+        }
+        ^ | lo << hi * 8 - cnt 2
+    } {}
+    ? == cnt 1 { ^ & # i . q off 255 } {}
+    ^ 0
 }
 
 // The same window over the concatenation of base[0, bl) and suffix (sl bytes).
@@ -37121,25 +37146,17 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
     // A word across the join, of a base and a suffix of 8 bytes or more:
     // the base's last word shifted down to its last k bytes, and the
     // suffix's first 8 - k bytes above them. Two loads, each inside its own
-    // string, where the loop below picks a side for every byte (a key's
-    // middle window crosses the join more often than not).
+    // string (a key's middle window crosses the join more often than not).
     ? & & == cnt 8 >= bl 8 >= sl 8 {
         : i k - bl off
         : i lo & >> ( __sym_w8 base - bl 8 8 ) * 8 - 8 k - << 1 * 8 k 1
         : i hi & ( __sym_w8 suffix 0 8 ) - << 1 * 8 - 8 k 1
         ^ | lo << hi * 8 k
     } {}
-    : *u bq # *u base
-    : *u sq # *u suffix
-    : ~ i w 0
-    : ~ i k 0
-    ~ < k cnt {
-        : i at + off k
-        : i by ? < at bl & # i . bq at 255 & # i . sq - at bl 255
-        = w | w << by * k 8
-        = k + k 1
-    }
-    ^ w
+    // (any other: the base's k bytes from `off`, the suffix's first
+    // cnt - k above them - two windows, each inside its own string)
+    : i k - bl off
+    ^ | ( __sym_w8 base off k ) << ( __sym_w8 suffix 0 - cnt k ) * 8 k
 }
 
 @ __sym_hash2 s base i bl s suffix i sl → i {
