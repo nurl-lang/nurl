@@ -961,6 +961,81 @@ class FnCheck:
             self.add_deep(l2, self.deep.get(l, frozenset()))
             self.swap_loan(st, l, l2)
 
+    def into_heap(self, pl):
+        """Whether a view of place `pl` points into a heap block its binding
+        owns: the buffer of a Vec, String or Box part or a handle's payload,
+        or an element (a `*`) of one, each `*` stepping into a block of the
+        part before it, not through a slice or a pointer (nurlc's
+        pl_into_heap)."""
+        path = tuple(pl[1])
+        for i, e in enumerate(path):
+            if e == "*" and not self.owns_block(self.ty_of_place((pl[0], path[:i]))):
+                return False
+        if path and path[-1] == "*":
+            return True
+        return self.owns_block(self.ty_of_place((pl[0], path)))
+
+    def owns_block(self, ty):
+        if ty is None:
+            return False
+        he = getattr(self.prog, "handle_elem", None)
+        return ty[0] in ("vec", "String", "box") or (ty[0] == "named" and bool(he) and ty[1] in he)
+
+    def ret_part_moves(self, st, op):
+        """Is `op` a part of a local this function owns (a field, a payload;
+        no element) of a type that owns what it holds: one a return, or a
+        literal handed back, moves out of its slot? (nurlc's ret_part_moves)"""
+        if op[0] != "v" or not op[2] or "*" in tuple(op[2]):
+            return False
+        if self.fn.vars[op[1]].kind == "param":
+            return False
+        v = st.vals.get(op[1])
+        if v is None or v.own != "O":
+            return False
+        ty = self.ty_of_place((op[1], tuple(op[2])))
+        return ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES
+
+    def part_own_loan(self, st, l, part):
+        """A live loan of part `part`'s own heap blocks (or of a handle below
+        it) (nurlc's reroot_part / part_selfholds test)."""
+        if l not in self.loans or l in PSELF or l in st.dead:
+            return False
+        (v, p), kind = self.loans[l]
+        pv, pp = part[1], tuple(part[2])
+        return v == pv and tuple(p)[:len(pp)] == pp and (kind != "view" or self.into_heap((v, p)))
+
+    def reroot_part(self, st, held, part, dest, fp):
+        """`held`, what part `part` of a binding holds, moved out whole to
+        `fp` of `dest`: its live loans of the part's own heap blocks are
+        loans of the same blocks where it went (nurlc's reroot_part)."""
+        np = len(part[2])
+        out = set()
+        for hp, l in held:
+            if self.part_own_loan(st, l, part):
+                (v, p), kind = self.loans[l]
+                full = tuple(fp) + tuple(p)[np:]
+                nl = ("rr", l, dest, tuple(fp))
+                self.loans[nl] = ((dest, full[:PATH_MAX]), kind)
+                self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((dest, full), PATH_MAX, None))
+                out.add((hp, nl))
+            else:
+                out.add((hp, l))
+        return out
+
+    def part_selfholds(self, st, held, part):
+        """`held`, what part `part` handed back holds: its live loans of its
+        own heap blocks go to the caller's result (selfholds); the rest
+        stays (nurlc's part_selfholds)."""
+        np = len(part[2])
+        out = set()
+        for hp, l in held:
+            if self.part_own_loan(st, l, part):
+                (v, p), kind = self.loans[l]
+                self.s_selfholds.add((tuple(hp)[:3], tuple(p)[np:][:3], kind))
+            else:
+                out.add((hp, l))
+        return out
+
     def jt_cands(self, dead):
         """The view and handle loans of `dead` a join may give a twin: not a
         twin itself (a loop's rounds make no chain of them)."""
@@ -2123,6 +2198,11 @@ class FnCheck:
                         continue
                 keep.add((hp, l))
             av = AV(av.own, av.loans, av.alias, keep, av.call)
+        if is_ret and av.held and self.ret_part_moves(st, op):
+            # (…a part of a local handed back moves out with the return:
+            # what it holds of its own heap blocks leaves with it, and the
+            # caller's result holds it, as for a whole binding - AGORA-869)
+            av = AV(av.own, av.loans, av.alias, self.part_selfholds(st, av.held, op), av.call)
         if av.held and self.local_depth(AV("N", held=av.held)) > dest_depth and not (copy_ok and not is_ret and not named):
             # (a binding given a value that views a shorter-lived one is
             # refused where it is USED after that one ended, or where it
@@ -3137,9 +3217,19 @@ class FnCheck:
             if kind in ("value", "held") and j < len(ops) and k < len(avs) and ops[j][0] == "v":
                 jty = self.ty_of_place((ops[j][1], ops[j][2]))
                 if jty is not None and self.store_tshared(jty, tuple(dpath), tshare):
+                    # (…a binding of its own the call moved whole takes its
+                    # views of its own heap blocks with it - nurlc's
+                    # av_view_loan_not, AGORA-869)
+                    # (the stores below move it: not an owned raw string or
+                    # a closure, which are copied)
+                    kv = self.fn.vars[ops[k][1]] if ops[k][0] == "v" else None
+                    own = (ops[k][1] if kind == "value" and kv is not None and not ops[k][2]
+                           and avs[k].own == "O" and kv.kind != "temp" and kv.ty is not None
+                           and kv.ty[0] not in ("s", "closure") else None)
                     vl = [l for l in avs[k].loans | hloans(avs[k].held)
                           if l in self.loans and self.loans[l][1] == "view"
-                          and not self.fn.vars[self.loans[l][0][0]].kind == "global"]
+                          and not self.fn.vars[self.loans[l][0][0]].kind == "global"
+                          and not (self.loans[l][0][0] == own and self.into_heap(self.loans[l][0]))]
                     if vl:
                         self.err(line, f"{name}: what another thread receives holds a view of "
                                        f"{self.pname(self.loans[vl[0]][0])}")
@@ -5347,7 +5437,9 @@ class FnCheck:
                     # h264). One whose zero value would still run a `% Drop`
                     # has no such move, and is lent (AGORA-865)
                     self.read(st, op, line, (site, i), f"field {i + 1}")
-                    held |= hroot(hsub(st.vals[op[1]].held, tuple(op[2])), fp)
+                    # (what it holds of its own heap blocks goes with it:
+                    # held of the field it moved into - AGORA-869)
+                    held |= self.reroot_part(st, hroot(hsub(st.vals[op[1]].held, tuple(op[2])), fp), op, dest_vid, fp)
                     self.effect(st, (op[1], tuple(op[2])), "take", line)
                     st.gone = st.gone | {(op[1], tuple(op[2])[:PATH_MAX])}
                     continue
@@ -5370,6 +5462,11 @@ class FnCheck:
                     self.lit_nocopy[dest_vid] = carried
                 if dest_vid is not None:
                     av = self.reroot(st, av, dest_vid, (names[i],))
+                    if op[0] == "v" and op[2] and dest_vid in self.ret_aggs and self.ret_part_moves(st, op):
+                        # (a part of a local named in a literal handed back
+                        # moves out with it: what it holds of its own heap
+                        # blocks is held of the field it went to - AGORA-869)
+                        av = AV(av.own, av.loans, av.alias, self.reroot_part(st, av.held, op, dest_vid, (names[i],)), av.call)
                     if was == "O" and st.vals[op[1]].own == "M":
                         # (a binding moved into the literal: a view of its
                         # buffer is a view of the field's from here on - and
@@ -6386,7 +6483,9 @@ class FnCheck:
             # "borrowed values are copied into owners")
             fcopy = (fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"
                      and self.T.copyable(fty) and not self.T.is_scalar(fty))
+            self.moved_from = None
             new = self.rvalue(st, rv, ln, ddepth, fty, self.pname((vid, path)), copy_ok=fcopy, named=True)
+            mf, self.moved_from = self.moved_from, None
             if (new.own == "L" and fcopy and v.kind == "local" and self.T.has_udrop(v.ty)
                     and any(l in self.loans and self.loans[l][1] in ("view", "handle")
                             and self.fn.vars[self.loans[l][0][0]].kind == "local"
@@ -6457,6 +6556,13 @@ class FnCheck:
             if not self.handover(st, (vid, path)):
                 self.run_dtor(st, (vid, tuple(path)), self.ty_of_place((vid, tuple(path))), ln)
             self.effect(st, (vid, path), "replace", ln)
+            if mf:
+                # (a binding moved into the part: what it holds of its own
+                # parts is held of the part from here on, as for a whole
+                # binding given it - once the part's old value is gone;
+                # nurlc's stmt_assign, AGORA-869)
+                self.moved_from = mf
+                add = self.reroot(st, AV("O", (), (), add), vid, tuple(path)[:PATH_MAX]).held
             self.store_into(st, (vid, path), add)
             if st.gone:
                 st.gone = frozenset(g for g in st.gone if not (g[0] == vid and prefix(path, g[1])))

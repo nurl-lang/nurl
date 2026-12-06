@@ -1456,7 +1456,12 @@ Outside A2:
   copied out of it before the move (`: s . h s`, a getter's result) is
   not taken along: the move ends it, as A2's move ends every view of the
   moved owner (the ownership engine, since AGORA-869:
-  rules/t869-move-own-loans.md). Taken back
+  rules/t869-move-own-loans.md). Held in a field of a local (or of a
+  match payload) and handed back out of it, by `^ . o f` or named in a
+  literal handed back, it takes its live views of its own heap blocks
+  with it, and the caller's result holds them (the ownership engine and
+  tools/ncore since AGORA-869, rules/t869-self-view-part-handed-back.md).
+  Taken back
   out of a container (popped, removed, matched), it views its own fields
   again (`__bck_sv_carry`, `svr_`, `__bck_sv_inherit`). A2's move ends
   the views, and A2's element dependencies are paths (`vs.*.buf`). Such a
@@ -1468,6 +1473,16 @@ Outside A2:
   self bit on a `Vec` entry, so a pop re-roots the element's own
   dependencies at the taken value. What nurlc refuses of #563, a call
   that changes what such a value views, is inside A2 (rules/t563.md).
+- Such a value moved whole into a store another thread may receive (a
+  channel by `chan_send`, a `Vec` of `Arc` handles by `vec_push`): its
+  views into its own heap blocks go with it (the ownership engine and
+  tools/ncore since AGORA-869, rules/t869-self-view-sent.md). A view of
+  another binding's storage, or of the value's own inline storage, is
+  still refused (§6.5), and a view copied out before the move ends at
+  it. A3.0's `SpawnOK` takes only types that hold no views, so A3 does
+  not type it, and `nurl --certify` answers `unsupported` for it. The
+  extension: the per-value self bit above, and `SpawnOK` admitting a
+  value whose every dependency is rooted at its own heap blocks.
 - A view into the heap block an element of a container owns (a slice of
   an inner `Vec`, `( slice_from_vec ( vec_at vv i ) )`), kept across the
   element's take by `vec_pop` or `vec_remove` and read while the taken

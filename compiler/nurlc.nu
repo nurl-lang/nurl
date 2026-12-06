@@ -863,6 +863,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_el_next -1  // per loan: the next loan on the same variable + 1
 : ~ i g_el_idx -1  // per loan: the element of a Vec or a slice it lies inside, by a constant index read (`( vec_at v 1 )`): EIX_POS * (position of the place's element step + 1) + the index; 0 any element, or none (AGORA-1120)
 : ~ i g_el_newidx 0  // the element index the loan being made gets (eng_loan_ix)
+: ~ i g_eff_scalar_pl 0  // the place a store of a value that owns nothing is made to (stmt_assign, g_eng_rawwalk): the effect from there ends no view or handle (AGORA-869)
 : ~ i g_eff_ix 0  // the element index of the place the next eng_effect is made on, where it was reached through a lend of one element (alias forwarding)
 : ~ i g_kill_ix 0  // …of the effect whose loans eng_kills is asked about
 : ~ i g_f_ix 0  // 1: this function made a loan with an element index
@@ -16798,6 +16799,10 @@ unsafe @ eng_byte s w i k → i {
     // it was made from, and nothing is released when it goes or is given
     // a new value - what was lent through it is where it was, AGORA-877)
     ? & == ( et_kind ty ) EK_PTR != 0 g_eng_rawwalk { ^ T } {}
+    // (…and an `s`, a raw address there: it has no destructor, and given
+    // a new value it releases nothing - what was read through it is where
+    // it was, AGORA-869)
+    ? & == ( et_kind ty ) EK_S != 0 g_eng_rawwalk { ^ T } {}
     ^ & == ( et_kind ty ) EK_NAMED ! ( et_flag ty ETF_DROPS )
 }
 
@@ -16895,7 +16900,7 @@ unsafe @ eng_byte s w i k → i {
 }
 
 // Does effect `eff` on place `p` end loan `l`?
-@ eng_kills i eff i p i l → b {
+@ eng_kills i eff i p i l b sc → b {
     ? ! ( el_is_loan l ) { ^ F } {}
     : i q ( el_place l )
     // (a stand-in ends as a view of the whole value would)
@@ -16906,7 +16911,7 @@ unsafe @ eng_byte s w i k → i {
     ? & & != g_kill_ix 0 != 0 ( el_idx l ) == ( pl_var q ) ( pl_var p ) {
         ? ( ix_apart g_kill_ix ( pl_path p ) ( el_idx l ) ( pl_path q ) ) { = g_kill_spared 1 ^ F } {}
     } {}
-    : b pscalar & | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE ( eng_owns_nothing p )
+    : b pscalar & | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE | sc ( eng_owns_nothing p )
     ? & == ( pl_var q ) ( pl_var p ) ( kills_paths eff ( pl_path p ) q KP_OF ( pl_path q ) k pscalar ) { ^ T } {}
     ? & & & == eff EF_TAKE ( sq_has g_fc_cap_loans l ) == ( pl_var q ) ( pl_var p ) & ( ep_prefix ( pl_path q ) ( pl_path p ) ) != k LK_REF {
         // (a closure that captured the value around the part taken may
@@ -17451,14 +17456,14 @@ unsafe @ eng_byte s w i k → i {
         ? == eix 0 {
             ~ != x 0 {
                 : i l - x 1
-                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {}
+                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l & != 0 g_eff_scalar_pl == g_ek_top g_eff_scalar_pl ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {}
                 = x ( wv_at g_el_next l )
             }
         } {
             ~ != x 0 {
                 : i l - x 1
                 = g_kill_spared 0
-                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {
+                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l & != 0 g_eff_scalar_pl == g_ek_top g_eff_scalar_pl ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {
                     ? & != 0 g_kill_spared ! ( el_rely l ) { = spared ( sq_add spared l ) } {}
                 }
                 = x ( wv_at g_el_next l )
@@ -17485,7 +17490,7 @@ unsafe @ eng_byte s w i k → i {
             : ~ i y 0
             ~ < y n {
                 : i l ( wv_at g_el_shared y )
-                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {}
+                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l & != 0 g_eff_scalar_pl == g_ek_top g_eff_scalar_pl ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {}
                 = y + y 1
             }
         } {}
@@ -17538,7 +17543,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i k 0
     ~ < k ( sq_len loans ) {
         : i l ( sq_at loans k )
-        ? & & ! ( sq_has dead l ) ! ( el_pself l ) ( eng_kills eff place l ) { ^ T } {}
+        ? & & ! ( sq_has dead l ) ! ( el_pself l ) ( eng_kills eff place l F ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -17876,22 +17881,62 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// Whether a view of place `p` points into a heap block its binding owns:
+// the buffer of a Vec, String or Box part or a handle's payload, or an
+// element (a `*`) of one, each `*` stepping into a block of the part
+// before it, not through a slice or a pointer, which own nothing.
+@ pl_into_heap i p → b {
+    : i vt ( fv_ty ( pl_var p ) )
+    : i path ( pl_path p )
+    : i n ( ep_len path )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( ep_at path k ) EE_STAR {
+            ? ! ( et_owns_block ( eng_ty_at vt ( ep_take path k ) ) ) { ^ F } {}
+        } {}
+        = k + k 1
+    }
+    ? > n 0 { ? == ( ep_at path - n 1 ) EE_STAR { ^ T } {} } {}
+    ^ ( et_owns_block ( eng_ty_at vt path ) )
+}
+
+// Does a value of type `t` own the block its `*` names?
+@ et_owns_block i t → b {
+    ? == t ET_NONE { ^ F } {}
+    : i k ( et_kind t )
+    ? | | == k EK_VEC == k EK_STRING == k EK_BOX { ^ T } {}
+    ^ & == k EK_NAMED ( et_flag t ETF_HANDLE )
+}
+
+// Whether a store by value of owned binding `sv` moves it (the stores loop
+// below copies an owned raw string or a closure instead).
+@ eng_store_moves i sv → b {
+    : i ty ( fv_ty sv )
+    ? == ty ET_NONE { ^ F } {}
+    ^ & != ( et_kind ty ) EK_S != ( et_kind ty ) EK_CLOSURE
+}
+
 // A view loan the value `av` is, or holds (a pointer into a place's
 // buffer: what releasing that place ends); -1 for none.
-@ av_view_loan i av → i {
+@ av_view_loan i av → i { ^ ( av_view_loan_not av -1 ) }
+
+// …one not into the heap of binding `own` (-1: any): a value handed over
+// whole takes its views of its own heap blocks with it (a view of its
+// inline storage stays behind with the frame).
+@ av_view_loan_not i av i own → i {
     ? == av 0 { ^ -1 } {}
     : i ls ( av_loans av )
     : ~ i k 0
     ~ < k ( sq_len ls ) {
         : i l ( sq_at ls k )
-        ? & ( el_is_loan l ) == ( el_kind l ) LK_VIEW { ^ l } {}
+        ? & & ( el_is_loan l ) == ( el_kind l ) LK_VIEW ! & == ( pl_var ( el_place l ) ) own ( pl_into_heap ( el_place l ) ) { ^ l } {}
         = k + k 1
     }
     : i held ( av_held av )
     = k 0
     ~ < k ( sq_len held ) {
         : i l ( he_loan ( sq_at held k ) )
-        ? & ( el_is_loan l ) == ( el_kind l ) LK_VIEW { ^ l } {}
+        ? & & ( el_is_loan l ) == ( el_kind l ) LK_VIEW ! & == ( pl_var ( el_place l ) ) own ( pl_into_heap ( el_place l ) ) { ^ l } {}
         = k + k 1
     }
     ^ -1
@@ -19266,6 +19311,12 @@ unsafe @ eng_byte s w i k → i {
         = av ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( sq_set_of_wv tmp ) ( av_call av ) )
         ( wv_drop tmp )
     } {}
+    ? & & & is_ret != ( av_held av ) 0 isv ( ret_part_moves st op ) {
+        // (…a part of a local handed back moves out with the return: what
+        // it holds of its own heap blocks leaves with it, and the caller's
+        // result holds it, as for a whole binding - selfholds, AGORA-869)
+        = av ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( part_selfholds st ( av_held av ) op ) ( av_call av ) )
+    } {}
     ? & & != ( av_held av ) 0 > ( local_depth 0 0 ( av_held av ) ) dest_depth ! & & copy_ok ! is_ret ! named {
         // (a binding given a value that views a shorter-lived one is refused
         // where it is USED after that one ended, or where it leaves the
@@ -19316,6 +19367,83 @@ unsafe @ eng_byte s w i k → i {
         = k + k 1
     }
     ^ T
+}
+
+// `held`, what part `part` of a binding holds, moved out whole to `fp` of
+// `dest`: its live loans of the part's own heap blocks (pl_into_heap), and
+// of handles below it, are loans of the same blocks where it went. A view
+// of its inline storage stays a view of the place it left, and one that
+// had ended stays ended.
+@ reroot_part i st i held i part i dest i fp → i {
+    : i pv ( pl_var part )
+    : i pp ( pl_path part )
+    : i np ( ep_len pp )
+    : i tmp ( wv_new )
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i l ( he_loan he )
+        : ~ b done F
+        ? & & & ( el_is_loan l ) ! ( el_pself l ) == ( pl_var ( el_place l ) ) pv ! ( sq_has ( st_dead st ) l ) {
+            : i q ( el_place l )
+            ? & ( ep_prefix pp ( pl_path q ) ) | != ( el_kind l ) LK_VIEW ( pl_into_heap q ) {
+                ( el_key4 TG_RR l dest fp )
+                : i nfull ( pl_make dest ( ep_cat fp ( ep_drop ( pl_path q ) np ) ) )
+                : i nl ( __el_keyed ( pl_make dest ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
+                ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
+                ( wv_push tmp ( he_make ( he_path he ) nl ) )
+                = done T
+            } {}
+        } {}
+        ? ! done { ( wv_push tmp he ) } {}
+        = k + k 1
+    }
+    : i out ( sq_set_of_wv tmp )
+    ( wv_drop tmp )
+    ^ out
+}
+
+// Is `op` a part of a local this function owns (a field, a payload; no
+// element) of a type that owns what it holds: one a return, or a literal
+// handed back, moves out of its slot?
+@ ret_part_moves i st i op → b {
+    ? ! ( op_is_place op ) { ^ F } {}
+    : i path ( pl_path op )
+    ? | == path 0 ( ep_has_star path ) { ^ F } {}
+    : i v ( pl_var op )
+    ? == ( fv_kind v ) VK_PARAM { ^ F } {}
+    ? != ( st_own st v ) OW_O { ^ F } {}
+    : i ty ( eng_ty_of op )
+    ? == ty ET_NONE { ^ F } {}
+    ^ & ( et_owning ty ) ! ( et_is_view ty )
+}
+
+// `held`, what part `part` handed back holds: its live loans of its own
+// heap blocks (and of handles below it) go to the caller's result
+// (g_s_selfholds); the rest stays.
+@ part_selfholds i st i held i part → i {
+    : i pv ( pl_var part )
+    : i pp ( pl_path part )
+    : i np ( ep_len pp )
+    : i tmp ( wv_new )
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i l ( he_loan he )
+        : ~ b done F
+        ? & & & ( el_is_loan l ) ! ( el_pself l ) == ( pl_var ( el_place l ) ) pv ! ( sq_has ( st_dead st ) l ) {
+            : i q ( el_place l )
+            ? & ( ep_prefix pp ( pl_path q ) ) | != ( el_kind l ) LK_VIEW ( pl_into_heap q ) {
+                = g_s_selfholds ( sq_add g_s_selfholds ( tp3 ( ep_take ( he_path he ) 3 ) ( ep_take ( ep_drop ( pl_path q ) np ) 3 ) ( el_kind l ) ) )
+                = done T
+            } {}
+        } {}
+        ? ! done { ( wv_push tmp he ) } {}
+        = k + k 1
+    }
+    : i out ( sq_set_of_wv tmp )
+    ( wv_drop tmp )
+    ^ out
 }
 
 @ take_payload i st i av i line b direct → b {
@@ -20102,7 +20230,7 @@ unsafe @ eng_byte s w i k → i {
                                 : i hp ( he_path he )
                                 : i l ( he_loan he )
                                 : i top ( ep_take hp + bl 1 )
-                                ? & & & & & & & > ( ep_len hp ) bl == ( ep_parent top ) base ( ee_is_cap ( ep_last top ) ) == 0 & ( ee_bits ( ep_last top ) ) EE_FN != ( ee_cap_no ( ep_last top ) ) pk0 ( el_is_loan l ) | == ( el_kind l ) LK_VIEW == ( el_kind l ) LK_HANDLE & ! ( sq_has ( st_dead st ) l ) ( eng_kills eff0 ch0 l ) {
+                                ? & & & & & & & > ( ep_len hp ) bl == ( ep_parent top ) base ( ee_is_cap ( ep_last top ) ) == 0 & ( ee_bits ( ep_last top ) ) EE_FN != ( ee_cap_no ( ep_last top ) ) pk0 ( el_is_loan l ) | == ( el_kind l ) LK_VIEW == ( el_kind l ) LK_HANDLE & ! ( sq_has ( st_dead st ) l ) ( eng_kills eff0 ch0 l F ) {
                                     ( eng_err_named line EG_CLOSURE ( nurl_str_cat4 ( eng_what wk wa ) `: its body changes ` ( eng_pname ch0 ) `, which another of its captures views, when it runs here` ) ( eng_pname ch0 ) `` )
                                     = self_hit T
                                 } {}
@@ -22628,15 +22756,21 @@ unsafe @ eng_byte s w i k → i {
         ? & & & | | == tkind SK_VALUE == tkind LK_HANDLE == tkind LK_HELD < tj n < tk n ( op_is_place ( wv_at ops tj ) ) {
             : i sav ( wv_at avs tk )
             : b sclo ( held_has_clo ( av_held sav ) )
+            // (…a binding of its own the store moves whole takes its views of
+            // its own heap blocks with it: they go where it goes - a mapped file
+            // viewing its own bytes in an Arc's payload, AGORA-869)
+            : i tko ( wv_at ops tk )
+            : i sown ? & & & & & == tkind SK_VALUE ( op_is_place tko ) == ( pl_path tko ) 0 == ( av_own sav ) OW_O != ( fv_kind ( pl_var tko ) ) VK_TEMP ( eng_store_moves ( pl_var tko ) ) ( pl_var tko ) -1
+            : i svl ( av_view_loan_not sav sown )
             // (…and any other value stored there may be read by the other
             // one: it holds no view - agora #812)
-            ? | sclo ( av_has_view sav ) {
+            ? | sclo >= svl 0 {
                 : i jty ( eng_ty_of ( wv_at ops tj ) )
                 ? != jty ET_NONE {
                     : b ts ( eng_store_tshared jty ( tp_at t 5 1 ) )
                     ? ts {
                         ? sclo { = dets ( sq_add dets tk ) } {
-                            : i vl ( av_view_loan sav )
+                            : i vl svl
                             ( eng_err_named line EG_THREAD ( nurl_str_cat3 ( eng_in_call name ) `what another thread may receive holds a view of ` ( eng_pname ( el_place vl ) ) ) ( eng_pname ( el_place vl ) ) ( eng_fname name ) )
                         }
                     } {}
@@ -23774,7 +23908,7 @@ unsafe @ eng_byte s w i k → i {
                                 : ~ i j 0
                                 ~ & ! hit < j ( sq_len ls ) {
                                     : i l ( sq_at ls j )
-                                    ? & & ( el_is_loan l ) ! ( sq_has ( st_dead st ) l ) ( eng_kills eff ch l ) {
+                                    ? & & ( el_is_loan l ) ! ( sq_has ( st_dead st ) l ) ( eng_kills eff ch l F ) {
                                         ( eng_err_named line EG_EXCL ( nurl_str_cat ( nurl_str_cat3 `argument ` ( nurl_str_int + a 1 ) ` is reached by this call through the closure it calls, which gives ` ) ( nurl_str_cat ( eng_pname ch ) ` a new value when it runs here` ) ) ( eng_pname ch ) `` )
                                         = hit T
                                     } {}
@@ -25077,7 +25211,12 @@ unsafe @ eng_byte s w i k → i {
                 // a handle's - gen_agg_lit, h193.)
                 ? & & & & & & ( eng_path_fields ( pl_path op ) ) == ( fv_kind rv0 ) VK_LOCAL != rav 0 == ( av_own rav ) OW_O == 0 ( sq_len ( av_loans rav ) ) != fty ET_NONE | == ( et_kind fty ) EK_CLOSURE & == ( et_kind fty ) EK_NAMED ( et_flag fty ETF_ZMOVE ) {
                     ( eng_read st op line TG_ARG + * at 256 i )
-                    = held ( sq_union held ( held_root ( held_sub ( av_held ( st_av st rv0 ) ) ( pl_path op ) ) fp ) )
+                    // (what it holds of its own heap blocks goes with it: held
+                    // of the field it moved into, as move_out's literal does
+                    // for a binding - a struct whose slice views its own Vec,
+                    // a mapped file viewing its bytes in an Arc's payload;
+                    // AGORA-869)
+                    = held ( sq_union held ( reroot_part st ( held_root ( held_sub ( av_held ( st_av st rv0 ) ) ( pl_path op ) ) fp ) op dest fp ) )
                     ( eng_effect st op EF_TAKE line 0 )
                     ( st_gone_add st ( pl_make rv0 ( ep_take ( pl_path op ) PATH_MAX ) ) )
                     = next T
@@ -25137,6 +25276,12 @@ unsafe @ eng_byte s w i k → i {
                 ? != carried 0 { ( wv_put g_fx_nocopy dest carried ) } {}
                 ? have_dest {
                     = av ( eng_reroot st av dest fp )
+                    ? & & ! whole ( fx_has dest FX_RET_AGG ) ( ret_part_moves st op ) {
+                        // (a part of a local named in a literal handed back
+                        // moves out with it: what it holds of its own heap
+                        // blocks is held of the field it went to - AGORA-869)
+                        = av ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( reroot_part st ( av_held av ) op dest fp ) ( av_call av ) )
+                    } {}
                     ? & & whole == cown OW_O == ( st_own st ov ) OW_M {
                         // (a binding moved into the literal: a view of its
                         // buffer is a view of the field's from here on - and
@@ -26229,8 +26374,12 @@ unsafe @ eng_byte s w i k → i {
     // (a lend of something that ends before the field's holder is copied
     // in, where the field's type has a copy)
     : b fcopy & & & & != fty ET_NONE ! ( et_is_view fty ) != ( et_kind fty ) EK_CLOSURE ( et_copyable fty ) ! ( et_scalar fty )
+    = g_fc_moved_vid -1
     : ~ i new ( eng_rvalue st rv ln ddepth fty WK_PLACE target | TF_NAMED ? fcopy TF_COPY_OK 0 -1 )
     ? != g_fc_unsup 0 { ^ } {}
+    : i mv0 g_fc_moved_vid
+    : i mo0 g_fc_moved_own
+    = g_fc_moved_vid -1
     ? & & & & fcopy == ( av_own new ) OW_L == kind VK_LOCAL ( et_has_udrop vty ) ( eng_lends_younger new vid ) {
         // (a lend of a binding declared after the holder - released before
         // it, newest first - stored into a holder whose drop may read what
@@ -26303,9 +26452,25 @@ unsafe @ eng_byte s w i k → i {
     // struct cursor's field store hands it over - AGORA-877)
     ? ( __eng_ptr_root target ) { ( __eng_ptr_handover st vid path ) } {}
     ( eng_handover st target at )
+    // (…where the engine reads raw bodies, a store of a value that owns
+    // nothing - a number written through a `vec_data` pointer - releases
+    // nothing wherever its place is reached through a lend: the place it
+    // is mapped to may have no type the engine reads, a `* T` cast of an
+    // `s`. Known of the place as written, for each loan the effect from
+    // it is asked of - AGORA-869)
+    ? != 0 g_eng_rawwalk { = g_eff_scalar_pl ? ( eng_owns_nothing target ) target 0 } {}
     ( eng_effect_as st target EF_REPLACE ln EC_ASSIGN 0 )
+    = g_eff_scalar_pl 0
     ? rehome { ( rehome_views st src ( pl_make vid ( ep_take path PATH_MAX ) ) ) } {}
-    ( store_into st target add 0 F 0 )
+    // (a binding moved into the part: what it holds of its own parts is
+    // held of the part from here on, as for a whole binding given it -
+    // once the part's old value is gone; AGORA-869)
+    : ~ i radd add
+    ? >= mv0 0 {
+        = g_fc_moved_vid mv0 = g_fc_moved_own mo0
+        = radd ( av_held ( eng_reroot st ( av_make OW_O 0 0 add F ) vid ( ep_take path PATH_MAX ) ) )
+    } {}
+    ( store_into st target radd 0 F 0 )
     : i gone ( st_gone st )
     ? != gone 0 {
         : ~ i left 0
