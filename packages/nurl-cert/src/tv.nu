@@ -1252,19 +1252,18 @@ $ `tv_core.nu`
 // on its virtual slot, which Lean checks too). F when it may be released.
 @ __tv_use_read inout TvAbs abs ( Vec TvOp ) ops TvMeta meta TvPtrInfo pi s reg → b {
     : i vs ( ll_map_get . meta reg_slot reg )
-    ? < vs 0 {
-        // (AGORA-1126) a view of any of several arguments: each one's block
-        // must still be there (one the walk does not follow: not known)
-        : i mn ( ll_map_get . pi mv_n reg )
-        : ~ i q 0
-        ~ < q mn {
-            : i mvs ( __tv_mv_slot pi reg q )
-            ? < mvs 0 { ^ F } {}
-            ? ! ( __tv_use_read_slot abs ops meta mvs ) { ^ F } {}
-            = q + q 1
-        }
-        ^ T
-    } {}
+    // (AGORA-1126) a view of any of several arguments: each one's block
+    // must still be there (one the walk does not follow: not known), and
+    // the slot it names directly as well, if any
+    : i mn ( ll_map_get . pi mv_n reg )
+    : ~ i q 0
+    ~ < q mn {
+        : i mvs ( __tv_mv_slot pi reg q )
+        ? < mvs 0 { ^ F } {}
+        ? & != mvs vs ! ( __tv_use_read_slot abs ops meta mvs ) { ^ F } {}
+        = q + q 1
+    }
+    ? < vs 0 { ^ T } {}
     ^ ( __tv_use_read_slot abs ops meta vs )
 }
 
@@ -1290,6 +1289,20 @@ $ `tv_core.nu`
     ( string_push_int ky n )
     ( ll_map_set . pi mv_slot ( string_data ky ) vs )
     ( ll_map_set . pi mv_n reg + n 1 )
+}
+
+// (AGORA-1126) `res`, a second name of `src` that no clone made (a
+// `__nurl_cloneif` that did not run): a view of every slot src may be
+// a view of, if any.
+@ __tv_mv_alias TvPtrInfo pi s res s src → v {
+    : i sn ( ll_map_get . pi mv_n src )
+    ? <= sn 0 { ^ } {}
+    ? ! ( ll_map_has . pi mv_n res ) { ( ll_map_set . pi mv_n res 0 ) } {}
+    : ~ i q 0
+    ~ < q sn {
+        ( __tv_mv_add pi res ( __tv_mv_slot pi src q ) )
+        = q + q 1
+    }
 }
 
 // (AGORA-1126) Adds to view `reg` the slots argument `a` may be a view
@@ -3263,6 +3276,19 @@ $ `tv_core.nu`
         : ~ TvAbs abs ( tv_abs_clone ( vec_at [TvAbs] invs cur ) )
         ( tv_abs_pad abs total_slots )
         : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas cur ) )
+        // (AGORA-1126) a register that may be a view of several blocks
+        // (mv_n, for the function) is read through every one: a direct
+        // slot a successor kept from a visit before it became one names
+        // only one of them, and goes (the join only adds slots)
+        ? > ( map_len [String i] . pinfo mv_n ) 0 {
+            : ( Vec String ) mvks ( map_keys [String i] . pinfo mv_n )
+            : ~ i mvq 0
+            ~ < mvq ( vec_len [String] mvks ) {
+                ( ll_map_del . meta reg_slot ( string_data ( vec_at [String] mvks mvq ) ) )
+                = mvq + mvq 1
+            }
+        } {}
+        : i mv_before ( map_len [String i] . pinfo mv_slot )
         : ( Vec TvOp ) ops ( vec_new [TvOp] )
         : ( Vec i ) out_succs ( vec_new [i] )
         : ~ b is_ret F
@@ -3479,6 +3505,9 @@ $ `tv_core.nu`
                             } {}
                             ? >= bv 0 {
                                 ( ll_map_set . meta reg_slot r bv )
+                                // (one already a view of several on another
+                                // visit: this slot is one more it may be of)
+                                ? ( ll_map_has . pinfo mv_n r ) { ( __tv_mv_add pinfo r bv ) } {}
                             } {}
                             = handled T
                         } {}
@@ -3563,6 +3592,7 @@ $ `tv_core.nu`
                                 ( vec_push [String] tmp_src ( string_clone . mc1 src ) )
                             } {}
                         }
+                        ( __tv_mv_alias pinfo res ( string_data . mc1 src ) )
                         ? ( ll_map_has . meta reg_maybe ( string_data . mc1 src ) ) { ( ll_map_set . meta reg_maybe res 1 ) } {}
                     } {
                         // a clone that may run reads its source: it must still be there
@@ -3613,6 +3643,7 @@ $ `tv_core.nu`
                                 ( vec_push [String] tmp_src ( string_clone . mc0 src ) )
                             } {}
                         }
+                        ( __tv_mv_alias pinfo res ( string_data . mc0 src ) )
                         ? | < fl 0 & == fl 0 ( ll_map_has . meta reg_maybe ( string_data . mc0 src ) ) {
                             ( ll_map_set . meta reg_maybe res 1 )
                         } {}
@@ -4302,7 +4333,9 @@ $ `tv_core.nu`
                             // lends back names no value the walk follows: in a slot
                             // that releases what it holds it would be taken for a
                             // new block (a release of it, of an argument's block)
-                            ? & & sv_reg < vs 0 ( ll_map_has . pinfo lviews ( string_data ( __tv_tmp_root tmp_alias tmp_src sv ) ) ) {
+                            // (and so would a load of a borrowed slot that
+                            // holds such a view, or one of either of two)
+                            ? & & sv_reg < vs 0 | ( ll_map_has . pinfo lviews ( string_data ( __tv_tmp_root tmp_alias tmp_src sv ) ) ) ( ll_map_has . pinfo mv_n ( string_data ( __tv_tmp_root tmp_alias tmp_src sv ) ) ) {
                                 ^ ( __tv_res_unsup fname `a view of what a call lends back stored into a slot that releases it` )
                             } {}
                             // (AGORA-1106) a clear of si's flag deferred to a load still
@@ -4910,7 +4943,10 @@ $ `tv_core.nu`
                             ( ll_map_set . pinfo lviews cres 1 )
                             : String la ( __tv_lent_call_arg ctx pinfo lent_params load_src_idx load_src_ptr cres )
                             : i lvs ? > ( string_len la ) 0 ( ll_map_get . meta reg_slot ( string_data la ) ) -1
-                            ? >= lvs 0 { ( ll_map_set . meta reg_slot cres lvs ) } { ( ll_map_del . meta reg_slot cres ) }
+                            ? >= lvs 0 {
+                                ( ll_map_set . meta reg_slot cres lvs )
+                                ? ( ll_map_has . pinfo mv_n cres ) { ( __tv_mv_add pinfo cres lvs ) } {}
+                            } { ( ll_map_del . meta reg_slot cres ) }
                             // (an argument that is itself a view of several,
                             // a load of a borrowed slot that holds either:
                             // the result is a view of each of them too; one
@@ -5406,7 +5442,10 @@ $ `tv_core.nu`
         ( vec_set [( Vec TvOp )] blk_ops cur ops )
         ( vec_set [b] blk_is_ret cur is_ret )
 
-        // Propagate to successors
+        // Propagate to successors (each lowered again once this block gave
+        // a register a slot it may be a view of: a successor lowered before
+        // read it through fewer)
+        : b mv_grew != mv_before ( map_len [String i] . pinfo mv_slot )
         : i ns ( vec_len [i] out_succs )
         : ~ i si 0
         ~ < si ns {
@@ -5438,7 +5477,7 @@ $ `tv_core.nu`
                         }
                     }
                 } {
-                    ? mchg { ( vec_push [i] work tgt ) } {}
+                    ? | mchg mv_grew { ( vec_push [i] work tgt ) } {}
                 }
             }
             = si + si 1

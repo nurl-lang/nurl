@@ -195,6 +195,16 @@ $ `llvm_ir.nu`
     ^ v
 }
 
+// (AGORA-1108) `v` kept by a container (vec_push, vec_set, vec_put): a
+// store keeps a copy of the element (docs/MEMORY.md), a String or a Vec
+// as well as an aggregate, so a change through the holder it came from
+// is not the container's. Of a fresh value the copy is the only name
+// left, as the binary's move. A number is never taken for a handle.
+@ _ix_keep inout IState st s ty i v → i {
+    ? ( _ix_isref_ty ty ) { ^ ( _ix_clone st v ) } {}
+    ^ v
+}
+
 // The IR's blocks of one function: for each statement that opens one, the
 // statement of its `end`, and of its `else` / `loopcond` (-1: none).
 : IBlocks {
@@ -937,7 +947,11 @@ $ `llvm_ir.nu`
                     } {
                         ? != 0 ( nurl_str_eq pat `T` ) { ? != v 0 { = hit T } {} } {
                             ? != 0 ( nurl_str_eq pat `F` ) { ? == v 0 { = hit T } {} } {
-                                : i pn ?? ( _ix_num pat 0 ) { T x → x F _ → { ^ ( _ix_unsup2 st `an arm pattern the interpreter does not run: ` pat ) } }
+                                : ~ i pn ?? ( _ix_num pat 0 ) { T x → x F _ → { ^ ( _ix_unsup2 st `an arm pattern the interpreter does not run: ` pat ) } }
+                                // (compared at the scrutinee's width, as the
+                                // binary does: 255 is an i8's -1)
+                                : i ptw ( _ix_width ( string_data oty ) )
+                                ? != ptw 0 { = pn ( _ix_norm pn ptw ( _ix_signed ( string_data oty ) ) ) } {}
                                 ? == pn v { = hit T } {}
                             }
                         }
@@ -1191,14 +1205,14 @@ $ `llvm_ir.nu`
             ^ IX_NEXT
         } {}
         : String ety ( string_clone ( vec_at [String] atys 2 ) )
-        ( _ix_set_item st h idx ( _ix_give st ( string_data ety ) ( vec_at [i] args 2 ) ) )
+        ( _ix_set_item st h idx ( _ix_keep st ( string_data ety ) ( vec_at [i] args 2 ) ) )
         = . st rv ? == api API_VEC_SET 1 0
         ^ IX_NEXT
     } {}
     ? == api API_VEC_PUSH {
         ? != na 2 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
         : String ety ( string_clone ( vec_at [String] atys 1 ) )
-        : i x ( _ix_give st ( string_data ety ) ( vec_at [i] args 1 ) )
+        : i x ( _ix_keep st ( string_data ety ) ( vec_at [i] args 1 ) )
         : i rf ? ( _ix_isref_ty ( string_data ety ) ) 1 0
         : b _u ( vec_update [( Vec i )] . st hitems h \ inout ( Vec i ) xs → v { ( vec_push [i] xs x ) } )
         : b _r ( vec_update [( Vec i )] . st hrefs h \ inout ( Vec i ) xs → v { ( vec_push [i] xs rf ) } )
