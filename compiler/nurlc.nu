@@ -16862,18 +16862,34 @@ unsafe @ eng_byte s w i k → i {
     // at the payload it would read as the payload replaced, which ends every
     // view of it; AGORA-877)
     ? & != rt ET_NONE > ( ep_len p ) keep {
+        : ~ b whole F
+        // (the step into the last shared payload on the path, and the first
+        // ordering value inside it)
+        : ~ i lastpay -1
+        : ~ i jo 0
         : ~ i j 1
         ~ < j ( ep_len p ) {
             : i jt ( eng_ty_at rt ( ep_take p j ) )
             : b ord & & != 0 g_eng_rawwalk != jt ET_NONE ( et_flag jt ETF_ORDERS )
-            : b pay & & & | >= j keep == 0 g_eng_rawwalk != jt ET_NONE == ( ep_at p j ) EE_STAR & == ( et_kind jt ) EK_NAMED ( et_flag jt ETF_SHARED )
-            ? | ord pay {
-                // (no deeper than PATH_MAX, as every place: a path through a
-                // recursive type grows by its cycle at each call it passes)
-                = keep ? > ( ep_len p ) PATH_MAX PATH_MAX ( ep_len p )
-                = j ( ep_len p )
-            } { = j + j 1 }
+            : b shp & & & != jt ET_NONE == ( ep_at p j ) EE_STAR == ( et_kind jt ) EK_NAMED ( et_flag jt ETF_SHARED )
+            : b pay & | >= j keep == 0 g_eng_rawwalk shp
+            ? | ord pay { = whole T } {}
+            ? shp { = lastpay j = jo 0 } {}
+            ? & & ord == jo 0 > j lastpay { = jo j } {}
+            = j + j 1
         }
+        // (no deeper than PATH_MAX, as every place: a path through a
+        // recursive type grows by its cycle at each call it passes -
+        // unless an ordering value inside the last shared payload on the
+        // path lies below that: cut above it, the change would read as one
+        // to that payload in place, which orders nothing (`.a[*].tm.a[*]`
+        // for a lock table's Locked at `.a[*].tm.a[*].locks`, reached
+        // through two Arcs). The path then goes one step into that value
+        // and no further, within twice PATH_MAX: a cycle that would carry
+        // it deeper still is cut at PATH_MAX, so the paths a summary holds
+        // stay finitely many - AGORA-869)
+        ? whole { = keep ? > ( ep_len p ) PATH_MAX PATH_MAX ( ep_len p ) } {}
+        ? & & != jo 0 >= jo keep < jo * 2 PATH_MAX { = keep ? > ( ep_len p ) + jo 1 + jo 1 ( ep_len p ) } {}
     } {}
     ^ ( ep_take p keep )
 }
