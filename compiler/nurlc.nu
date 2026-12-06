@@ -792,6 +792,7 @@ $ `stdlib/core/slice.nu`
 : i TG_MO 36  // a moved value's own loan of a part of itself, made at the move (AGORA-869)
 : i TG_PSELF 37  // a `sink` parameter's LK_PSELF stand-in (AGORA-869)
 : i TG_PO 38  // a view into an element's own heap block across the element's take: at the container, at the result (AGORA-869)
+: i TG_JT 39  // a loan ended on one path only, as the values of the other path hold it at a join: alive (AGORA-869)
 : ~ i g_fc_dvars -1  // a `;` block (its offset) → the variables its body names + 1 (a set), for this function
 : ~ i g_fc_dbefore -1  // an armed `;` block (its number) → the variables that had a value when it was armed + 1 (a set)
 : ~ i g_fc_dfe -1  // …→ the `~ x xs` elements whose round armed it (a set, 0 for none)
@@ -14739,11 +14740,86 @@ unsafe @ eng_keep_fn → v {
     ^ ( av_own av )
 }
 
+// Is `l` a join's twin (el_twin)?
+@ el_is_twin i l → b {
+    : i key ( wv_at g_el + * l 3 2 )
+    ^ & > ( sq_len key ) 0 == ( sq_at key 0 ) TG_JT
+}
+
+// `l`'s twin: a loan of the same place, kind, deep tails and element,
+// which every effect that ends `l` ends - but not ended where `l` was.
+@ el_twin i l → i {
+    ( el_key2 TG_JT l )
+    = g_el_newidx ( el_idx l )
+    : i l2 ( __el_keyed ( el_place l ) ( el_kind l ) )
+    = g_el_newidx 0
+    ( el_add_deep l2 ( el_deep l ) )
+    ? ( el_rely l ) { ( wv_put g_el_rely l2 1 ) } {}
+    // (…and what a closure captured, or a loop walks, as `l` is: as
+    // eng_loan_swap's)
+    ? ( sq_has g_fc_cap_loans l ) { = g_fc_cap_loans ( sq_add g_fc_cap_loans l2 ) } {}
+    ? ( sq_has g_fc_walking l ) { = g_fc_walking ( sq_add g_fc_walking l2 ) } {}
+    ^ l2
+}
+
+// May a join give loan `l` a twin (jt_av)? A view or a handle, and no
+// twin itself: a loop's rounds make no chain of them.
+@ jt_ok i l → b {
+    : i kd ( el_kind l )
+    ^ & | == kd LK_VIEW == kd LK_HANDLE ! ( el_is_twin l )
+}
+
+// `av`, a value of one path of a join, with each loan of `only` - ended on
+// the other path only - held as its twin (a view or a handle: jt_ok): on
+// this path the loan is alive, and what holds it here holds a loan alive.
+// (A value the same on both paths is not given one: on the other path it
+// holds the loan that ended.)
+@ jt_av i av i only → i {
+    ? | == av 0 == only 0 { ^ av } {}
+    : i loans ( av_loans av )
+    : i held ( av_held av )
+    : ~ b hit F
+    : ~ i k 0
+    ? ( sq_meets loans only ) {
+        ~ & ! hit < k ( sq_len loans ) { : i l ( sq_at loans k ) ? & ( sq_has only l ) ( jt_ok l ) { = hit T } {} = k + k 1 }
+    } {}
+    = k 0
+    ~ & ! hit < k ( sq_len held ) { : i l ( he_loan ( sq_at held k ) ) ? & ( sq_has only l ) ( jt_ok l ) { = hit T } {} = k + k 1 }
+    ? ! hit { ^ av } {}
+    : i tmp ( wv_new )
+    = k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ( wv_push tmp ? & ( sq_has only l ) ( jt_ok l ) ( el_twin l ) l )
+        = k + k 1
+    }
+    : i nl ( sq_set_of_wv tmp )
+    ( wv_trunc tmp 0 )
+    = k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i l ( he_loan he )
+        ( wv_push tmp ? & ( sq_has only l ) ( jt_ok l ) ( he_make ( he_path he ) ( el_twin l ) ) he )
+        = k + k 1
+    }
+    : i nh ? == held 0 0 ( sq_set_of_wv tmp )
+    ( wv_drop tmp )
+    ^ ( av_make ( av_own av ) nl ( av_alias av ) nh ( av_call av ) )
+}
+
 // `a` becomes the join of `a` and `b`: what holds on either path.
+// (A loan ended on one path only stays ended - but a value that differs
+// between the paths holds, from the path where the loan is alive, its
+// twin: A2's validity is a binding's, and a binding given a new value
+// after the loan ended does not read it - AGORA-869.)
 @ st_join_into i a i b → v {
     ? ( st_bottom b ) { ^ } {}
     ? ( st_bottom a ) { ( wv_copy a b ) ^ } {}
-    ( wv_put a ST_DEAD ( sq_union ( st_dead a ) ( st_dead b ) ) )
+    : i da0 ( st_dead a )
+    : i db0 ( st_dead b )
+    : i onlya ? == da0 db0 0 ( sq_minus da0 db0 )
+    : i onlyb ? == da0 db0 0 ( sq_minus db0 da0 )
+    ( wv_put a ST_DEAD ( sq_union da0 db0 ) )
     ( wv_put a ST_GONE ( sq_union ( st_gone a ) ( st_gone b ) ) )
     : i ca ( wv_at a ST_COP )
     : i cb ( wv_at b ST_COP )
@@ -14782,8 +14858,16 @@ unsafe @ eng_keep_fn → v {
     ~ >= at 0 {
         : i x ( wv_at a at )
         : i y ( wv_at b at )
-        ? == x 0 { ( wv_put a at y ) } {
-            ? != y 0 { ( wv_put a at ( av_join x y ) ) } {}
+        ? & == onlya 0 == onlyb 0 {
+            ? == x 0 { ( wv_put a at y ) } {
+                ? != y 0 { ( wv_put a at ( av_join x y ) ) } {}
+            }
+        } {
+            : i x2 ? == onlyb 0 x ( jt_av x onlyb )
+            : i y2 ? == onlya 0 y ( jt_av y onlya )
+            ? == x 0 { ( wv_put a at y2 ) } {
+                ? != y 0 { ( wv_put a at ( av_join x2 y2 ) ) } { ( wv_put a at x2 ) }
+            }
         }
         = at ( wv_diff a b + at 1 )
     }

@@ -435,14 +435,28 @@ class State:
                 tuple(sorted(((k, v.key()) for k, v in self.vals.items()), key=repr)))
 
 
-def join(a, b):
+def join(a, b, fc=None):
+    """`fc` (the function's checker): a loan ended on one path only stays
+    ended, but a value that differs between the paths holds, from the path
+    where the loan is alive, its twin (FnCheck.jt_av; nurlc's
+    st_join_into, AGORA-869)."""
     if a.bottom:
         return b.copy()
     if b.bottom:
         return a.copy()
+    onlya = onlyb = frozenset()
+    if fc is not None and a.dead != b.dead:
+        onlya = fc.jt_cands(a.dead - b.dead)
+        onlyb = fc.jt_cands(b.dead - a.dead)
     vals = {}
     for k in set(a.vals) | set(b.vals):
         x, y = a.vals.get(k), b.vals.get(k)
+        if x is not None and y is not None and x.key() == y.key():
+            vals[k] = x
+            continue
+        if fc is not None:
+            x = fc.jt_av(x, onlyb)
+            y = fc.jt_av(y, onlya)
         if x is None or y is None:
             vals[k] = x or y
             continue
@@ -946,6 +960,38 @@ class FnCheck:
             self.loans[l2] = self.loans[l]
             self.add_deep(l2, self.deep.get(l, frozenset()))
             self.swap_loan(st, l, l2)
+
+    def jt_cands(self, dead):
+        """The view and handle loans of `dead` a join may give a twin: not a
+        twin itself (a loop's rounds make no chain of them)."""
+        return frozenset(l for l in dead if l in self.loans and self.loans[l][1] in ("view", "handle")
+                         and not (isinstance(l, tuple) and l and l[0] == "jt"))
+
+    def twin(self, l):
+        """`l`'s twin: a loan of the same place, kind, deep tails and
+        element, that every effect ending `l` ends, alive where `l` ended
+        (nurlc's el_twin)."""
+        t = ("jt", l)
+        if t not in self.loans:
+            self.loans[t] = self.loans[l]
+            self.add_deep(t, self.deep.get(l, frozenset()))
+            if l in self.loan_ix:
+                self.loan_ix[t] = self.loan_ix[l]
+            if l in self.loan_rely:
+                self.loan_rely.add(t)
+        if l in self.cap_loans or l in self.dep_loans:
+            self.cap_loans.add(t)
+        if l in self.walking:
+            self.walking.add(t)
+        return t
+
+    def jt_av(self, av, cands):
+        """`av`, a value of one path of a join, with each loan of `cands` -
+        ended on the other path only - held as its twin (nurlc's jt_av)."""
+        if av is None or not cands or not (av.loans & cands or hloans(av.held) & cands):
+            return av
+        return AV(av.own, {self.twin(l) if l in cands else l for l in av.loans}, av.alias,
+                  {(hp, self.twin(l) if l in cands else l) for hp, l in av.held}, av.call)
 
     def swap_loan(self, st, l, l2):
         """Every value that is loan `l` or holds it is or holds `l2` instead."""
@@ -6448,7 +6494,7 @@ class FnCheck:
         if k == "if":
             _, op, a, b, ln = s
             self.read(st, op, ln, ("if", id(s)))
-            return join(self.run_arm(st.copy(), a), self.run_arm(st.copy(), b))
+            return join(self.run_arm(st.copy(), a), self.run_arm(st.copy(), b), self)
         if k == "match":
             _, op, arms, ln = s
             self.read(st, op, ln, ("m", id(s)))
@@ -6463,7 +6509,7 @@ class FnCheck:
                     st.vals[op[1]] = AV("O", cur.loans, frozenset(), cur.held)
             out = State(bottom=True)
             for vname, body in arms:
-                out = join(out, self.run_arm(st.copy(), body))
+                out = join(out, self.run_arm(st.copy(), body), self)
             return out
         if k == "while":
             _, cond, cop, body, ln = s
@@ -6678,9 +6724,9 @@ class FnCheck:
             b = self.run_arm(c.copy(), body)
             _, conts = self.loop_stack.pop()
             carry = self.end_loops.pop()[2]
-            nxt = join(head, b)
+            nxt = join(head, b, self)
             for x in conts:
-                nxt = join(nxt, x)
+                nxt = join(nxt, x, self)
             if nxt.key() == head.key():
                 break
             head = nxt
@@ -6700,7 +6746,7 @@ class FnCheck:
         # holds after it is what held at a `break`)
         out = State(bottom=True) if len(cop) > 2 and cop[2] == "always" else c
         for x in breaks:
-            out = join(out, x)
+            out = join(out, x, self)
         return out
 
     def foreach(self, st, s, vid, sop, body, ln):
@@ -6813,12 +6859,12 @@ class FnCheck:
         b = self.run_arm(cur, body)
         self.fe_walking.pop()
         breaks, conts = self.loop_stack.pop()
-        nxt = join(head, b)
+        nxt = join(head, b, self)
         for x in conts:
-            nxt = join(nxt, x)
+            nxt = join(nxt, x, self)
         out = nxt
         for x in breaks:
-            out = join(out, x)
+            out = join(out, x, self)
         return nxt, out
 
     # -- the whole function ----------------------------------------------------
