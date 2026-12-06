@@ -2675,6 +2675,9 @@ unsafe @ agg_field_count i syms s ot → i {
 // summaries where it has one (g_pending_impl `eans#<flag>`), the walk's
 // answer where it has none - stage S3's first step, AGORA-877.
 : ~ i g_eng_ans 0
+// 1: a flag on the command line chose how ownership is decided (--walk-decides,
+// --emit-core, --engine…, --walk-…, --no-borrowck). 0: mode B, the default (AGORA-877).
+: ~ i g_mode_set 0
 // The register a fresh allocation's address is in (nurl_alloc,
 // nurl_zalloc, malloc, calloc, alloc, zalloc — through a cast too): a
 // pointer bound to it reaches memory that holds no value yet, so a store
@@ -130684,9 +130687,11 @@ unsafe @ split_emit_module i n i mlen → v {
     ( nurl_print `                      the walk's ownership refusals are left to the IR's reader\n` )
     ( nurl_print `  --engine            --emit-core, and after the IR what the ownership engine\n` )
     ( nurl_print `                      says of it: 'eng err' findings and an 'eng verdict' line\n` )
-    ( nurl_print `                      (in shadow: the compile itself is still the walk's)\n` )
+    ( nurl_print `                      (nothing is compiled)\n` )
     ( nurl_print `  --engine-trace      --engine, and name each function on stderr as the engine\n` )
     ( nurl_print `                      walks it, with the summaries it made\n` )
+    ( nurl_print `  --walk-decides      ownership decided by the borrow walk alone, as before the\n` )
+    ( nurl_print `                      ownership engine became the default (docs/MEMORY.md)\n` )
     ( nurl_print `  --stdin             read source from stdin; <file.nu> keeps its logical path\n` )
     ( nurl_print `  --sanitize-address  mark every generated function for AddressSanitizer\n` )
     ( nurl_print `  --lint              run lint-only diagnostics: unused symbols and imports,\n` )
@@ -131011,25 +131016,28 @@ unsafe @ main → i {
         ? ( seq a `--stdin` ) { = stdin_source T = ai + ai 1 continue } {}
         ? ( seq a `--check` ) { = check_only T = ai + ai 1 continue } {}
         ? ( seq a `--slot-names` ) { = g_slot_names 1 = ai + ai 1 continue } {}
-        ? ( seq a `--emit-core` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = ai + ai 1 continue } {}
-        ? ( seq a `--emit-core=values` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_core_vals 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-trace` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 1 = ai + ai 1 continue } {}
+        ? ( seq a `--emit-core` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = ai + ai 1 continue } {}
+        ? ( seq a `--emit-core=values` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_core_vals 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-trace` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 1 = ai + ai 1 continue } {}
         // (the engine decides beside the walk: the walk's own refusals
         // still stop the compile where they are met, and what the engine
         // finds at the end of the module refuses it too)
         ? ( seq a `--engine-rawwalk` ) { = g_eng_rawwalk 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-decides` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_s3_on ? == 0 # i ( getenv `NURL_S3CMP` ) 0 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-decides` ) { = g_mode_set 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_s3_on ? == 0 # i ( getenv `NURL_S3CMP` ) 0 1 = ai + ai 1 continue } {}
         // (the engine alone decides: the walk's ownership refusals are
         // passed, as under --emit-core, and the program is still compiled -
         // mode B's verdict with today's walk, AGORA-877)
-        ? ( seq a `--walk-rows-off` ) { = g_bck_rec_off 1 = ai + ai 1 continue } {}
+        ? ( seq a `--walk-rows-off` ) { = g_mode_set 1 = g_bck_rec_off 1 = ai + ai 1 continue } {}
         // (…and the engine decides with it: the walk's checks in safe bodies
         // run on its rows, and nothing else would check them)
-        ? ( seq a `--walk-raw-only` ) { = g_walk_raw_only 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-answers` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-only` ) { = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_walk_owns 0 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-trace2` ) { = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 2 = ai + ai 1 continue } {}
+        // (the walk decides alone, the engine off: the default before mode B,
+        // AGORA-877)
+        ? ( seq a `--walk-decides` ) { = g_mode_set 1 = ai + ai 1 continue } {}
+        ? ( seq a `--walk-raw-only` ) { = g_mode_set 1 = g_walk_raw_only 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-answers` ) { = g_mode_set 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-only` ) { = g_mode_set 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_walk_owns 0 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-trace2` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 2 = ai + ai 1 continue } {}
         ? != 0 ( nurl_str_starts a `--coverage-link-ir=` ) {
             = g_coverage_link_ir ( nurl_str_slice a 19 - ( nurl_str_len a ) 19 )
             ? == 0 ( nurl_str_len g_coverage_link_ir ) {
@@ -131096,7 +131104,7 @@ unsafe @ main → i {
                         { ? ( seq a `--borrowck` )
                             { = g_borrowck 1 }
                             { ? ( seq a `--no-borrowck` )
-                                { = g_borrowck 0
+                                { = g_borrowck 0 = g_mode_set 1
                                     ( nurl_eprintln `warning: --no-borrowck is deprecated and will be removed: without the checker a program is not held to the ownership rules, so nothing guarantees it is memory-safe. A correct program the rules reject is worth reporting at https://github.com/nurl-lang/nurl/issues.` ) }
                                 { ? ( seq a `--no-maybe-moved` )
                                     { = g_maybe_moved 0 }
@@ -131128,6 +131136,12 @@ unsafe @ main → i {
         }
         = ai + ai 1
     }
+    // Mode B is the default: the ownership engine decides and answers
+    // codegen, and the walk records rows only in a body that may use raw
+    // memory, where the engine derives its summaries from them (AGORA-877).
+    // A flag that chooses a mode keeps its own: `--walk-decides` is the
+    // walk alone, as before.
+    ? == 0 g_mode_set { = g_walk_raw_only 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 } {}
     ? | != path_count 1 == 0 ( nurl_str_len path )
     { ( nurl_eprintln `usage: nurlc [--version] [--g] [--check] [--stdin] [--sanitize-address] [--lint] [--no-borrowck | --strict-borrowck] [--no-strict-arity] [--ffi-host-imports] [--no-cpu-dispatch | --cpu-dispatch | --target=ARCH] [--no-dce] [--keep=a,b] [--split=N --split-out=PREFIX] [--max-nesting=N | --max-nesting-fixed=N] [--] <file.nu>` ) ^ 1 }
     {}

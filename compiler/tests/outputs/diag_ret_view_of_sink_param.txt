@@ -1,6 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_ret_view_of_sink_param.nu:7:5: error: this returns a view of 'v' (an address into its storage), and 'v' is released when the function returns, so the caller would read freed memory. Return a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself), or take what the view points into as a parameter.
+compiler/tests/diag_ret_view_of_sink_param.nu:7:5: error: 'view_of' hands back a view into a 'sink' parameter, which it releases on the way out: the caller would read freed memory. Hand back a value that owns its data (a copy — slice_to_vec, string_from — or the parameter itself), or take the parameter without 'sink' so the caller keeps what is viewed.
     ^ ( slice_from_vec [i] v )
     ^
-error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: on another path the function takes the parameter over and releases it, so a lend of it handed back would view what is gone (docs/MEMORY.md §7.6)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

@@ -3,4 +3,5 @@ ERRORS
 compiler/tests/diag_view_stored_through_an_element_borrow_read_after_its_source_ended.nu:19:9: error: 'loc' holds a view of 'w' (one stored into it, or captured by it), and 'w' ended at line 18 — it went out of scope at the end of its block. Using 'loc' now would read freed memory. End 'w' only after 'loc' is done, or have 'loc' hold a copy that owns its data (string_from, slice_to_vec).
         ( nurl_println_int ( slice_at [i] ( vec_at [( Slice i )] ( vec_at [( Vec ( Slice i ) )] loc 0 ) 0 ) 0 ) )
         ^
-error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

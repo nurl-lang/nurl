@@ -1,10 +1,9 @@
-// diag_closure_read_from_vec_borrows_it.nu — a closure read out of a Vec
-// (`( vec_at [( @ u64 u64 )] fs 0 )`) is lent, not copied (spec §8.4,
-// Agora #552): the binding borrows fs, so running it after fs is cleared,
-// freed or given a new element is refused. (Before #552 every read
-// cloned the env, so these ran on a copy; the read now allocates nothing.)
-// fs is a local Vec the function owns by name: a Vec reached any other way
-// is still copied at the read.
+// closure_read_from_vec_copied_when_changed.nu — a closure read out of a
+// local Vec (`( vec_at [( @ u64 u64 )] fs 0 )`) is lent while the Vec is
+// unchanged, at no cost (agora #552). Where the Vec is cleared, freed or
+// given a new element while the binding lives, the read copies it, so the
+// call afterwards runs the copy. The borrow walk refused these; the
+// ownership engine, which decides since AGORA-877, accepts them.
 
 $ `stdlib/core/vec.nu`
 

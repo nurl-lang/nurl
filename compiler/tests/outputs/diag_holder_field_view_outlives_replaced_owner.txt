@@ -1,15 +1,19 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:27:5: error: 'y' holds a view of '. y a' (one stored into it, or captured by it), and '. y a' ended at line 26 — it was replaced. Using 'y' now would read freed memory. End '. y a' only after 'y' is done, or have 'y' hold a copy that owns its data (string_from, slice_to_vec).
+compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:27:5: error: 'y.s' holds a view of an element of 'y.a' (one stored into it, or captured by it), and an element of 'y.a' ended at line 26 — 'y.a' was given a new value. Using 'y.s' now would read freed memory. Keep an element of 'y.a' unchanged until 'y.s' is done, or have 'y.s' hold a copy that owns its data (string_from, slice_to_vec).
     ^ ( slice_at [i] . y s 0 )
     ^
-compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:37:5: error: 'y' holds a view of '. y a' (one stored into it, or captured by it), and '. y a' ended at line 36 — it was replaced. Using 'y' now would read freed memory. End '. y a' only after 'y' is done, or have 'y' hold a copy that owns its data (string_from, slice_to_vec).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:37:5: error: 'y.s' holds a view of an element of 'y.a' (one stored into it, or captured by it), and an element of 'y.a' ended at line 36 — 'y.a' was given a new value. Using 'y.s' now would read freed memory. Keep an element of 'y.a' unchanged until 'y.s' is done, or have 'y.s' hold a copy that owns its data (string_from, slice_to_vec).
     ^ ( slice_at [i] . y s 0 )
     ^
-compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:46:5: error: 'y' holds a view of '. y a' (one stored into it, or captured by it), and '. y a' ended at line 45 — it was replaced. Using 'y' now would read freed memory. End '. y a' only after 'y' is done, or have 'y' hold a copy that owns its data (string_from, slice_to_vec).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:46:5: error: 'y.s' holds a view of 'y.a' (one stored into it, or captured by it), and 'y.a' ended at line 45 — it was given a new value. Using 'y.s' now would read freed memory. Keep 'y.a' unchanged until 'y.s' is done, or have 'y.s' hold a copy that owns its data (string_from, slice_to_vec).
     ^ ( slice_at [i] . y s 0 )
     ^
-compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:57:5: error: 'y' holds a view of '. y a' (one stored into it, or captured by it), and '. y a' ended at line 56 — it was replaced. Using 'y' now would read freed memory. End '. y a' only after 'y' is done, or have 'y' hold a copy that owns its data (string_from, slice_to_vec).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_holder_field_view_outlives_replaced_owner.nu:57:5: error: 'y.s' holds a view of 'y.a' (one stored into it, or captured by it), and 'y.a' ended at line 56 — it was given a new value. Using 'y.s' now would read freed memory. Keep 'y.a' unchanged until 'y.s' is done, or have 'y.s' hold a copy that owns its data (string_from, slice_to_vec).
     ^ ( slice_at [i] . y s 0 )
     ^
-error: compilation aborted — 4 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+error: compilation aborted — 4 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

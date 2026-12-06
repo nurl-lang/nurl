@@ -191,7 +191,7 @@ The walk also builds, per function, the core IR of
 [PROPOSAL_CORE_IR.md](PROPOSAL_CORE_IR.md): variables and statements in
 evaluation order, every producer bound before its consumer
 (`g_core_*`, the `core_*` functions). `--emit-core` prints it, and the
-ownership engine reads it under `--engine` (in shadow). [CORE_IR.md](CORE_IR.md) says how it is built (an
+ownership engine reads it and decides (AGORA-877; `--walk-decides` leaves it to the walk). [CORE_IR.md](CORE_IR.md) says how it is built (an
 operand stack `gen_expr` checks where it returns) and what a new
 expression form owes it: a hook, or `compiler/tests/core_ir.sh` fails on
 the `opaque` it leaves.

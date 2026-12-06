@@ -1,10 +1,9 @@
-// borrow_closure_stored_capture_freed.nu — a closure stored into a struct
-// keeps reading what it captured. Freeing a capture and then invoking the
-// closure is caught while the closure is reachable by its name (§2.11);
-// through a struct field it was not, and ran on freed memory. The captures
-// of a closure stored into an aggregate are stored into that aggregate
-// for the borrow checker now (docs/MEMORY.md §2.12): reading them is fine,
-// releasing one while the owner may still invoke the closure is the error.
+// closure_stored_capture_copied.nu — a closure stored into a struct is
+// given its own deep copy of each capture when it is stored
+// (`nurl_closure_adopt`, docs/MEMORY.md §2.12): reading the captured value
+// afterwards, or releasing it, leaves the stored closure running on its
+// copy. The borrow walk refused both; the ownership engine, which decides
+// since AGORA-877, accepts them, and they run clean under ASan.
 
 $ `stdlib/core/vec.nu`
 

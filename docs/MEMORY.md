@@ -326,7 +326,7 @@ in one literal, say, or taken over on another path),
 the parameter is a `sink` for every caller (a function that takes a
 field of its parameter owns the rest of it, and drops it on the way out):
 
-```nurl expect-error="use of moved value 'xs'"
+```nurl expect-error="'xs' is used after it was moved"
 $ `stdlib/core/vec.nu`
 
 @ dispose ( Vec i ) xs → v { ( vec_free [i] xs ) }   // param 0 is a sink
@@ -377,10 +377,20 @@ wrap it in a `Vec`.
 
 ## 2. The ownership rules
 
-The rules below are checked on every compile. They are a static analysis
-only: they never change generated code, so an accepted program compiles
-to the same IR with or without them. A violation is an `error:` that
-stops the build, and every violation in a run is reported.
+The rules below are checked on every compile. A violation is an `error:`
+that stops the build, and every violation in a run is reported.
+
+The ownership engine checks them. It reads the program lowered to the
+core IR (docs/dev/CORE_IR.md), function by function, each call against
+its callee's summary, and it answers codegen where a value is moved,
+lent or copied (whether a call takes an argument over, whether a result
+is the caller's own, whether a closure read out of a container is copied).
+A function that may use raw memory is also walked by the borrow walk,
+whose tables give the engine that function's summary. `nurlc
+--walk-decides` lets the borrow walk decide alone, as nurlc did before
+the engine became the default (AGORA-877); the two refuse the same
+unsafe programs, word their findings differently, and the engine accepts
+a few memory-safe ones the walk refused.
 
 `--no-borrowck` is deprecated and prints a warning: a program compiled
 without the checker is not held to the rules, so nothing guarantees it is
@@ -414,7 +424,8 @@ An owned value moves out of a binding when it is:
 Reading the binding afterwards is an error:
 
 ```text
-error: use of moved value 'v' - it was consumed at line N
+error: 'v' is used after it was moved: at line N it was handed to 'f', which
+       takes it over.
 ```
 
 Rebinding the name (`:` or `=`) makes it usable again.
@@ -424,8 +435,7 @@ error too, because on the path that moved it the read touches released
 memory:
 
 ```text
-error: use of possibly-moved value 'x' — it was consumed on only some
-       paths, at line N
+error: 'x' is used after it was moved on some paths.
 ```
 
 The analysis follows the program's paths:
@@ -692,19 +702,19 @@ buffer growing, does not end `x`. A `~ cond` loop reads its condition
 again at every round: a borrow the condition reads that the body ended is
 refused there too.
 
-```nurl expect-error="'x' is the element a '~' loop is at" expect-error="this '~' loop goes on to its next element"
+```nurl expect-error="the loop's container was changed while the loop walks it" expect-error="'x' borrows from an element of 't', which ended"
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
 : ~ ( Vec String ) t ( vec_new [String] )
 ( vec_push [String] t ( string_from `a heap string` ) )
 : ~ ( Vec String ) cur t
-~ x t {                                // error: this '~' loop goes on to its
-                                       //        next element, but its element 'x'
-                                       //        is a part of 't', which ended …
+~ x t {                                // error: the loop's container was
+                                       //        changed while the loop walks it
+                                       //        (reported at its closing brace)
     ( vec_clear [String] cur )         // drops t's elements, x among them
-    ( nurl_println ( string_data x ) )  // error: 'x' is the element a '~' loop
-                                       //        is at, a part of 't', which ended …
+    ( nurl_println ( string_data x ) )  // error: 'x' borrows from an element
+                                       //        of 't', which ended at line N …
 }
 ```
 
@@ -759,14 +769,14 @@ it iterates:
   again. A field of a struct is taken, as by a `sink` (§2.1): the struct
   cannot be handed on whole until the field has a value again.
 
-```nurl expect-error="use of moved value 'xs'"
+```nurl expect-error="'xs' is used after it was moved"
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
 : ( Vec String ) xs ( vec_new [String] )
 ( vec_push [String] xs ( string_from `a heap string` ) )
 ~ x xs { ( string_free x ) }            // the loop takes xs over
-~ y xs { ( string_push_str y `more` ) }  // error: use of moved value 'xs'
+~ y xs { ( string_push_str y `more` ) }  // error: 'xs' is used after it was moved
 ```
 
 To keep the container, hand the call a copy of the element, `( mem_dup x
@@ -785,12 +795,12 @@ A loop body runs more than once. A binding that existed before the loop
 and is consumed in the body, without being rebound before the next
 iteration, is moved when the next iteration reads it:
 
-```nurl expect-error="use of moved value 'xs'"
+```nurl expect-error="'xs' is used after it was moved on some paths"
 $ `stdlib/core/vec.nu`
 
 : ( Vec i ) xs ( vec_new [i] )
 : ~ i k 0
-~ < k 3 { ( vec_free [i] xs ) = k + k 1 }   // error: use of moved value 'xs'
+~ < k 3 { ( vec_free [i] xs ) = k + k 1 }   // error: 'xs' is used after it was moved on some paths
 ```
 
 Three shapes are fresh in every iteration and are allowed: consuming the
@@ -866,13 +876,13 @@ the container's buffer. A view ends when its source is mutated in a way
 that may reallocate (`vec_push`, `vec_extend`, `vec_reserve`, …) or is
 released, moved or reassigned. Reading a view after that is an error:
 
-```nurl expect-error="'p' borrows from 't', which ended"
+```nurl expect-error="'p' uses a view of 't', which ended"
 $ `stdlib/core/string.nu`
 
 : ~ String t ( string_from `a heap string` )
 : s p ( string_data t )
 ( string_push_str t `, grown` ) // may reallocate
-( nurl_println p )              // error: 'p' borrows from 't', which ended
+( nurl_println p )              // error: 'p' uses a view of 't', which ended
                                 //        at line N — it was passed to
                                 //        'string_push_str', which may move
                                 //        or free its buffer
@@ -987,7 +997,7 @@ before it, as the same change through a `vec_at` binding does. The mark is
 one level deep: growing an element of `xs` ends a view of a String inside
 that element, as the `vec_at` spelling does.
 
-```nurl expect-error="'ws' holds a view of 't'"
+```nurl expect-error="'ws' holds a view of an element of 't'"
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
@@ -997,8 +1007,9 @@ $ `stdlib/core/vec.nu`
     ( vec_push [String] t ( string_from `a heap string` ) )
     ~ x t { ( vec_push [s] ws ( string_data x ) ) }
 }
-( nurl_println ( vec_at [s] ws 0 ) ) // error: 'ws' holds a view of 't',
-                                     //        which ended at the end of its block
+( nurl_println ( vec_at [s] ws 0 ) ) // error: 'ws' holds a view of an element
+                                     //        of 't', which went out of scope at
+                                     //        the end of its block
 ```
 
 ```nurl
@@ -1033,14 +1044,15 @@ parameter does that, and every call follows it (§2.10). Invoking a closure
 reads all of its captures, so releasing a capture through its original
 name and then invoking the closure is a use after move:
 
-```nurl expect-error="use of moved value 'v'" expect-error="closure 'f' still holds 'v'"
+```nurl expect-error="'f' holds a view of 'v'" expect-error="it was handed to 'vec_free', which takes it over"
 $ `stdlib/core/vec.nu`
 
 : ( Vec i ) v ( vec_new [i] )
 : ( @ i ) f \ → i { ^ ( vec_len [i] v ) }
 ( vec_free [i] v )
-( nurl_println_int ( f ) )     // error: use of moved value 'v' …
-                               //        The closure 'f' still holds 'v'
+( nurl_println_int ( f ) )     // error: 'f' holds a view of 'v' …, and 'v'
+                               //        ended at line N — it was handed to
+                               //        'vec_free', which takes it over
 ```
 
 This holds for a direct call, for a call through a function that invokes
@@ -1106,7 +1118,7 @@ thread after that, it is refused. Stored into an owner that copies it in,
 or handed to another thread, the closure takes its own copy then, so only
 the one kept in the frame depends on the container.
 
-```nurl expect-error="holds a copy of the handle in an element of 't'"
+```nurl expect-error="'f' holds a view of an element of 't'"
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
@@ -1117,8 +1129,8 @@ $ `stdlib/core/vec.nu`
     : String e ( vec_at [String] t 0 )
     = f \ → i { ^ ( string_len e ) }
 }
-( nurl_println_int ( f ) )   // error: 'f' holds a copy of the handle in an
-                             //        element of 't', which ended …
+( nurl_println_int ( f ) )   // error: 'f' holds a view of an element of
+                             //        't', … 't' went out of scope …
 ```
 
 The mechanized proof (`formal/A2`, [`RULES.md`](../formal/RULES.md))
@@ -2811,7 +2823,10 @@ and calling it afterwards is a compile error (h283). `( mem_dup g )` is a
 copy that owns its environment. Accessors that hand a closure back as a
 result (`vec_at`, `rc_get`) hand back such a copy — a closure result is
 always its caller's own — while a foreach element and a `vec_get` payload
-are lent, at no cost. A closure type as a generic type argument is
+are lent, at no cost. (`vec_at` of a local `Vec` the function owns by
+name lends too, while the Vec is unchanged; where it is cleared, released
+or given a new element while the binding lives, the read is a copy -
+agora #552, `closure_read_from_vec_copied_when_changed`.) A closure type as a generic type argument is
 written as a type anywhere else is (`( Vec ( @ i i ) )`,
 `( vec_new [( @ i i )] )`); in mangled names it is its slug,
 `fn1_3_i64_3_i64` (docs/spec.md §4.8).

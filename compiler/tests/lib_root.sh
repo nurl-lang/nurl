@@ -99,14 +99,24 @@ else
 fi
 
 # 5. The package's stdlib/ is not trusted: with core/vec.nu there, its
-#    raw memory used to compile as the library's.
+#    raw memory used to compile as the library's. The default compile
+#    builds the core IR, which stops first at the file's name (as in 6:
+#    it would read as library code there); the walk alone
+#    (`--walk-decides`) reaches the raw read and refuses it.
 printf '$ `../stdlib/raw.nu`\n@ main → i { ^ ( peek ) }\n' > "$P/src/raw.nu"
 if nc raw src/raw.nu; then
     bad "the package's stdlib/ is not trusted: raw memory refused" "compiled"
-elif grep -qi 'unsafe' "$WORK/raw.err"; then
+elif grep -qi 'unsafe' "$WORK/raw.err" || grep -q 'is not a file of the selected library' "$WORK/raw.err"; then
     ok "the package's stdlib/ is not trusted: raw memory refused"
 else
     bad "the package's stdlib/ is not trusted: raw memory refused" "$(head -1 "$WORK/raw.err")"
+fi
+if nc raww --walk-decides src/raw.nu; then
+    bad "--walk-decides: the package's stdlib/ is not trusted: raw memory refused" "compiled"
+elif grep -qi 'unsafe' "$WORK/raww.err"; then
+    ok "--walk-decides: the package's stdlib/ is not trusted: raw memory refused"
+else
+    bad "--walk-decides: the package's stdlib/ is not trusted: raw memory refused" "$(head -1 "$WORK/raww.err")"
 fi
 
 # 6. Nor named as the library where a compile names its files: such a
