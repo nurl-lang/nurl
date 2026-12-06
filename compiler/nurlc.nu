@@ -830,7 +830,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_s_catches 0
 : ~ i g_fc_reading -1  // the function being checked (its number), -1 none: whose reads of summaries are noted
 : ~ i g_sm_stamp -1  // per function: the last function that read its summary + 1 (so one check notes one edge once)
-: ~ i g_sm_last_f -1  // the summary sm_note noted last, and who read it (its stamp is set)
+: ~ i g_sm_last_f -1  // the summary sm_note noted last, and who read it (its stamp is set, where it notes a read: sm_note)
 : ~ i g_fc_in_make 0  // 1 while eng_make_summary merges a walk's summary into the one kept
 : ~ i g_fc_selfread 0  // 1: the walk of the function being checked read its own summary
 : ~ i g_fc_virt_used 0  // 1: …or asked for a `dyn` method's summary (eng_virt: a cached one notes no read)
@@ -14848,8 +14848,12 @@ unsafe @ eng_keep_fn → v {
 @ sm_note i f → v {
     // (the read noted last is the one most often noted again)
     ? & == f g_sm_last_f == g_fc_reading g_sm_last_r { ^ } {}
-    ? | < g_fc_reading 0 >= f ( ef_n ) { ^ } {}
+    // (…and a read that notes nothing - while no function is being read,
+    // or of a summary that is no function's, an extern's - is kept as the
+    // last too, so the reads that follow skip the call: the functions are
+    // all kept before any is read)
     = g_sm_last_f f = g_sm_last_r g_fc_reading
+    ? | < g_fc_reading 0 >= f ( ef_n ) { ^ } {}
     ? == ( wv_at g_sm_stamp f ) + g_fc_reading 1 { ^ } {}
     ( wv_put g_sm_stamp f + g_fc_reading 1 )
     : i key + * f 1048576 g_fc_reading
