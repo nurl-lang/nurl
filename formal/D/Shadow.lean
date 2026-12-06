@@ -1,6 +1,7 @@
 module
 
 public import D.CallStep
+public import D.ForceFlag
 
 @[expose] public section
 
@@ -40,16 +41,19 @@ cleared later; a panic point only where the callee may panic; a borrowed
 argument read through a register; no journal operations where the journal is
 off (`J = false`); a registration ahead of the slot's `new`. The checks below
 run them on the shapes AGORA-1130 observed. A scope end that runs `dropForce`
-only while the slot still owns is a fact of the run, not of the operations:
-`dropForce_step` and `drop_off_id` are its two steps, for the simulation to
-take by the slot's flag.
+only while the slot still owns: the checker takes `dropForce` only on a set
+flag (`D.checkCFG_prefix_flags`, D/ForceFlag.lean), so `force` pairs the ideal
+`drop x` with the emitted `dropForce x` (`dropForce_step`); `Shadow.run` takes
+the emitted run's `D.runJCPreF`. A slot handed on, where the emitted graph has
+no operation and the ideal `drop` runs on a cleared flag (`drop_off_id`), is a
+fact of the run, left to the simulation.
 
 **`stepsK_emitted`**: the simulation of a whole run (`stepsK_low`) carried to
 the emitted graph. If the graph has an execution from its entry that shadows
 each lowering of the body, that execution runs (the checker's verdict) and
 ends related to the run's last store once its registers are cleared. Still to
-come: that execution, from an embedding (`Emb`) of the emitted shapes, with
-the scope ends' `dropForce`.
+come: that execution, from an embedding (`Emb`) of the emitted shapes, and
+the scope end of a slot handed on.
 -/
 
 namespace D.Tie
@@ -374,39 +378,71 @@ inductive Shadow (J : Bool) : List D.Slot → List D.JOp → List D.JOp → List
   /-- a quiet operation of the emitted run only -/
   | right {K K' : List D.Slot} {o : D.JOp} {p q : List D.JOp} :
       o.quiet J = true → Shadow J (o.taint K) p q K' → Shadow J K p (o :: q) K'
+  /-- a scope end: the ideal run's `drop` by the flag, the emitted run's
+      `dropForce`, which the checker runs only on a set flag
+      (`D.checkCFG_prefix_flags`) -/
+  | force {K K' : List D.Slot} {x : D.Slot} {p q : List D.JOp} :
+      x ∉ K → Shadow J K p q K' → Shadow J K (.drop x :: p) (.dropForce x :: q) K'
   /-- the ideal run's registration, moved ahead of the operation before it -/
   | jswap {K K' : List D.Slot} {o : D.JOp} {s f : D.Slot} {p q : List D.JOp} :
       o.jfree = true → Shadow J K (.jpush s f :: o :: p) q K' →
       Shadow J K (o :: .jpush s f :: p) q K'
 
+theorem runJCPreF_cons {o : D.JOp} {q : List D.JOp} {b b1 : D.JState}
+    (h : D.runJCPreF (o :: q) b = true) (hs : D.stepJC b o = some b1) :
+    D.forceOK b o = true ∧ D.runJCPreF q b1 = true := by
+  simp only [D.runJCPreF, hs, Bool.and_eq_true] at h
+  exact h
+
 /-- **The emitted run shadows the ideal one**: from agreeing states, if both
-    succeed, they end agreeing but on `K'`. -/
+    succeed, and every `dropForce` of the emitted run is on a set flag (the
+    checker's, `D.checkCFG_prefix_flags`), they end agreeing but on `K'`. -/
 theorem Shadow.run {J : Bool} {K K' : List D.Slot} {p q : List D.JOp}
     (hs : Shadow J K p q K') :
     ∀ {a b a' b' : D.JState}, Ag J K a b → runJOps p a = some a' → runJOps q b = some b' →
-      Ag J K' a' b' := by
+      D.runJCPreF q b = true → Ag J K' a' b' := by
   induction hs with
   | nil =>
-    intro a b a' b' h ha hb
+    intro a b a' b' h ha hb _
     simp only [runJOps, Option.some.injEq] at ha hb; subst ha hb; exact h
   | both hrd _ ih =>
-    intro a b a' b' h ha hb
+    intro a b a' b' h ha hb hf
     obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
     obtain ⟨b1, h2, hb⟩ := runJOps_cons_some.mp hb
-    exact ih (both_step hrd h h1 h2) ha hb
+    exact ih (both_step hrd h h1 h2) ha hb (runJCPreF_cons hf h2).2
   | left hq _ ih =>
-    intro a b a' b' h ha hb
+    intro a b a' b' h ha hb hf
     obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
-    exact ih (quiet_step hq h1 h) ha hb
+    exact ih (quiet_step hq h1 h) ha hb hf
   | right hq _ ih =>
-    intro a b a' b' h ha hb
+    intro a b a' b' h ha hb hf
     obtain ⟨b1, h2, hb⟩ := runJOps_cons_some.mp hb
-    exact ih (quiet_step hq h2 h.symm).symm ha hb
+    exact ih (quiet_step hq h2 h.symm).symm ha hb (runJCPreF_cons hf h2).2
+  | force hx _ ih =>
+    intro a b a' b' h ha hb hf
+    obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
+    obtain ⟨b1, h2, hb⟩ := runJOps_cons_some.mp hb
+    obtain ⟨hok, hf'⟩ := runJCPreF_cons hf h2
+    have hfb : b.fr.flg _ = true := hok
+    exact ih (dropForce_step hx ((h.flg _ hx).trans hfb) h h1 h2) ha hb hf'
   | jswap ho _ ih =>
-    intro a b a' b' h ha hb
-    exact ih h (jswap_run ho ha) hb
+    intro a b a' b' h ha hb hf
+    exact ih h (jswap_run ho ha) hb hf
 
 /-! ## The check nurl-cert's chunks go through -/
+
+/-- The ideal run's `drop x` against the emitted run's `dropForce x`, on a
+    slot that may not differ. -/
+def forceB (K : List D.Slot) : D.JOp → D.JOp → Bool
+  | .drop x, .dropForce y => x == y && !K.contains x
+  | _, _ => false
+
+theorem forceB_sound {K : List D.Slot} {o o' : D.JOp} (h : forceB K o o' = true) :
+    ∃ x, o = .drop x ∧ o' = .dropForce x ∧ x ∉ K := by
+  cases o <;> cases o' <;> simp only [forceB, Bool.false_eq_true] at h
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not, Bool.not_true] at h
+  obtain ⟨rfl, h2⟩ := h
+  exact ⟨_, rfl, rfl, by simpa using h2⟩
 
 /-- A shadow, decided in one pass with at most `n` moves: the same operation
     on both sides where it may run there, else the emitted side's quiet
@@ -419,6 +455,7 @@ def shadowB (J : Bool) : Nat → List D.Slot → List D.JOp → List D.JOp → O
     match p, q with
     | o :: p', o' :: q' =>
       if o = o' ∧ o.rd.all (fun s => !K.contains s) then shadowB J n (o.after K) p' q'
+      else if forceB K o o' then shadowB J n K p' q'
       else if o'.quiet J then shadowB J n (o'.taint K) p q'
       else if o.quiet J then shadowB J n (o.taint K) p' q
       else match p' with
@@ -444,14 +481,18 @@ theorem shadowB_sound {J : Bool} :
       have := List.all_eq_true.mp hall s hs
       simp [hk] at this
     · split at h
-      · rename_i hq; exact .right hq (shadowB_sound h)
+      · rename_i hfb
+        obtain ⟨x, rfl, rfl, hx⟩ := forceB_sound hfb
+        exact .force hx (shadowB_sound h)
       · split at h
-        · rename_i hq; exact .left hq (shadowB_sound h)
+        · rename_i hq; exact .right hq (shadowB_sound h)
         · split at h
+          · rename_i hq; exact .left hq (shadowB_sound h)
           · split at h
-            · rename_i hj; exact .jswap hj (shadowB_sound h)
+            · split at h
+              · rename_i hj; exact .jswap hj (shadowB_sound h)
+              · cases h
             · cases h
-          · cases h
   | n + 1, K, K', [], o' :: q', h => by
     simp only [shadowB] at h
     split at h
@@ -580,27 +621,26 @@ theorem frameRelR_shadow {J : Bool} {S R K K' : List D.Slot} {m : A2.Mem} {p q :
     (hs : Shadow J K p q K') (hK' : ∀ x ∈ K', x ∈ R)
     (h : Ag J K a b) (hvm : ValsMade b)
     (hj : J = true ∨ (b.jr = [] ∧ ∀ o ∈ q, ∀ s f, o ≠ .jpush s f))
-    (ha : runJOps p a = some a') (hb : runJOps q b = some b')
+    (ha : runJOps p a = some a') (hb : runJOps q b = some b') (hf : D.runJCPreF q b = true)
     (hr : FrameRelR S R m a' ownMap) : FrameRelR S R m (regsOff R b') ownMap :=
-  frameRelR_ag hK' hr (hs.run h ha hb)
+  frameRelR_ag hK' hr (hs.run h ha hb hf)
     (hj.imp id (fun hj => runJOps_jr_nil hj.2 hj.1 hb)) (runJOps_valsMade hvm hb)
 
 /-! ## The emitted graph's run -/
 
 /-- A run the checker accepts runs. -/
-theorem runJOps_of_runJCPre {ops : List D.JOp} :
-    ∀ {st : D.JState}, D.runJCPre ops st = true → ∃ st', runJOps ops st = some st' := by
+theorem runJOps_of_runJCPreF {ops : List D.JOp} :
+    ∀ {st : D.JState}, D.runJCPreF ops st = true → ∃ st', runJOps ops st = some st' := by
   induction ops with
   | nil => intro st _; exact ⟨st, rfl⟩
   | cons o os ih =>
     intro st h
-    simp only [D.runJCPre] at h
     cases hs : D.stepJC st o with
-    | none => rw [hs] at h; cases h
+    | none => simp [D.runJCPreF, hs] at h
     | some s1 =>
-      rw [hs] at h
-      obtain ⟨st', h'⟩ := ih h
-      exact ⟨st', runJOps_cons_some.mpr ⟨s1, hs, h'⟩⟩
+      obtain ⟨-, h'⟩ := runJCPreF_cons h hs
+      obtain ⟨st', h''⟩ := ih h'
+      exact ⟨st', runJOps_cons_some.mpr ⟨s1, hs, h''⟩⟩
 
 theorem valsMade_init : ValsMade D.JState.init := by
   intro s b h; simp [D.JState.init, D.Fr.init] at h
@@ -619,7 +659,7 @@ theorem stepsK_emitted {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
       CatchOK m s.stmt)
     (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
     (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
-    {cfg : D.CFG} (hchk : ∀ ops, D.PathPre cfg 0 ops → D.runJCPre ops D.JState.init = true)
+    {cfg : D.CFG} (hchk : ∀ ops, D.PathPre cfg 0 ops → D.runJCPreF ops D.JState.init = true)
     {J : Bool} {m m' : Mem} {s : SK} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap)
@@ -630,9 +670,9 @@ theorem stepsK_emitted {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
   obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
     stepsK_low hP hrv I hI hstep hpres hrun s rfl hIs hwf hcl hS hr
   obtain ⟨q, K', hpq, hsh, hK', hj⟩ := hem p hlow
-  obtain ⟨b', hqb⟩ := runJOps_of_runJCPre (hchk q hpq)
+  obtain ⟨b', hqb⟩ := runJOps_of_runJCPreF (hchk q hpq)
   exact ⟨q, b', ow', hpq, hqb, frameRelR_shadow hsh hK' (Ag.refl J [] _) valsMade_init
-    (hj.imp id (fun h => ⟨rfl, h⟩)) hpa hqb hra⟩
+    (hj.imp id (fun h => ⟨rfl, h⟩)) hpa hqb (hchk q hpq) hra⟩
 
 /-! ## The shapes AGORA-1130 observed
 
@@ -671,6 +711,10 @@ example : shadowB true 8 [] [.new 3, .jpush 3 3] [.jpush 3 3, .new 3] = some [] 
 /-- The journal off: no registration, no forgetting, no panic point. -/
 example : shadowB false 16 [] [.new 3, .jpush 3 3, .panicPt, .jforget 3, .drop 3, .off 3]
     [.new 3, .drop 3, .off 3] = some [] := by decide
+
+/-- A scope end of a slot that still owns: `dropForce`, its flag left set. -/
+example : shadowB true 8 [] [.jforget 1, .drop 1, .off 1] [.jforget 1, .dropForce 1] =
+    some [1] := by decide
 
 /-- What may not be shadowed: a sink of a register the ideal run has
     cleared, and a drop the ideal run does not make. -/

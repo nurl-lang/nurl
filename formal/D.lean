@@ -21,6 +21,7 @@ public import D.CallRes
 public import D.CallStep
 public import D.HandOver
 public import D.Embed
+public import D.ForceFlag
 public import D.Shadow
 
 @[expose] public section
@@ -207,10 +208,16 @@ public import D.Shadow
   shapes AGORA-1130 observed. A scope end that runs `dropForce` only while the slot still owns
   is a fact of the run: `D.Tie.dropForce_step` (a slot that still owns: the ideal `drop` and the
   emitted `dropForce` free the same block) and `D.Tie.drop_off_id` (a slot handed on: the ideal
-  `drop` changes nothing) are its steps, for the simulation to take by the slot's flag.
+  `drop` changes nothing) are its steps. The first is static after all: the checker takes
+  `dropForce` only on a slot whose abstract state is `live`, whose flag its invariant sets
+  (`D.stepAbs_dropForce_flag`), so every `dropForce` of a finite execution of an accepted graph
+  runs on a set flag (`D.runJCPreF`, `D.checkCFG_prefix_flags`, D/ForceFlag.lean), and `Shadow`'s
+  `force` pairs the ideal `drop x` with the emitted `dropForce x` (`D.Tie.Shadow.run` takes the
+  emitted run's `runJCPreF`).
   `D.Tie.stepsK_emitted`: a whole run of the body (`stepsK_low`'s), from a frame related to the
   graph's entry state, ends related to an execution of the emitted graph once its registers are
   cleared, if the graph has an execution from its entry that shadows each lowering; that
-  execution runs by the checker's verdict (`D.Tie.runJOps_of_runJCPre`). Still to come: that
-  execution, from an embedding of the emitted shapes (the obligation `hem`), with the scope ends'
-  `dropForce`, and nurl-cert emitting the positions. -/
+  execution runs by the checker's verdict (`D.Tie.runJOps_of_runJCPreF`). Still to come: that
+  execution, from an embedding of the emitted shapes (the obligation `hem`); a scope end of a
+  slot handed on, where the emitted graph has no operation and the ideal `drop` runs on a
+  cleared flag; and nurl-cert emitting the positions. -/
