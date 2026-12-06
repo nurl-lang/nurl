@@ -900,6 +900,19 @@ for lv_n in 1 2; do
   lv_edit "the_owners_released_before_a_read_of_one_of_two_views_$lv_n" "FNR == NR { if (\$0 ~ /^define i64 @__nurl_fn.either_read\\(/) p = 1; if (p && h < $lv_n && \$0 ~ /call void @__dropif_String\\(i1 true, ptr /) held[h++] = \$0; if (p && /^}/) p = 0; next } /^define i64 @__nurl_fn.either_read\\(/ { m = 1 } m && /call void @__dropif_String\\(i1 true, ptr / { for (q = 0; q < h; q++) if (\$0 == held[q]) next } m && index(\$0, \"(%String $lv_er)\") && \$0 !~ /@__nurl_fn.pick\\(/ { for (q = 0; q < h; q++) print held[q] } { print } m && /^}/ { m = 0 }" \
     && lv_refused "$TMP/lv_the_owners_released_before_a_read_of_one_of_two_views_$lv_n.ll" "the_owners_released_before_a_read_of_one_of_two_views_$lv_n" __nurl_fn.either_read "a value used after it may have been released or handed on"
 done
+# (a borrowed slot two paths store views of two parameters into, read
+# after the join: compiler/tests' ppick, `? == k 1 { ^ a } {} ^ b` - a view
+# of either, which the return must lend each of; a summary that lends only
+# `a` does not validate it)
+"$NURLC" "$ROOT/compiler/tests/join_bound_copy_given_back_to_its_owner.nu" > "$TMP/jb.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/compiler/tests/join_bound_copy_given_back_to_its_owner.nu" > "$TMP/jb.core" || exit 1
+vok __nurl_fn.ppick "$TMP/jb.ll" --sums "$TMP/jb.core" --fn __nurl_fn.ppick || { echo "FAIL: a view of either of two parameters handed back does not validate"; fail=1; }
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "sum" && $2 == "ppick" { for (i = 3; i <= NF; i++) { if ($i ~ /^(ret_alias|lsrc|retlend)=0 1$/) sub(/=0 1$/, "=0", $i); if ($i ~ /^lkind=/) $i = "lkind=200" } } { print }' "$TMP/jb.core" > "$TMP/jb_a.core"
+cmp -s "$TMP/jb.core" "$TMP/jb_a.core" && { echo "FAIL: ppick's summary was not edited"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/jb.ll" --sums "$TMP/jb_a.core" --fn __nurl_fn.ppick | tail -1)" in
+  *"validated 0"*) echo "ok: a_view_of_either_parameter_returned_under_a_summary_lending_one refused" ;;
+  *) echo "FAIL: a_view_of_either_parameter_returned_under_a_summary_lending_one validated"; fail=1 ;;
+esac
 lv_edit a_lending_function_handing_back_a_clone "FNR == NR { next } /^define %String @__nurl_fn.fwd\\(/ { m = 1 } m && /^  ret %String %r[0-9]+\$/ { r = \$3; print \"  %rclone = call %String @__nurl_clone_String(%String \" r \")\"; print \"  ret %String %rclone\"; next } { print } m && /^}/ { m = 0 }" \
   && lv_refused "$TMP/lv_a_lending_function_handing_back_a_clone.ll" a_lending_function_handing_back_a_clone __nurl_fn.fwd any
 lv_edit a_lending_function_handing_back_a_constant "FNR == NR { next } /^define %String @__nurl_fn.fwd\\(/ { m = 1 } m && /^  ret %String %r[0-9]+\$/ { print \"  ret %String zeroinitializer\"; next } { print } m && /^}/ { m = 0 }" \
