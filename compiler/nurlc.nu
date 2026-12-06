@@ -18646,6 +18646,18 @@ unsafe @ eng_byte s w i k → i {
 
 // Is `place` one the value names itself (`? c a b`: the binding, not a
 // view a call made of it)?
+// Does `av` hold what a call lent out of `v` (a TG_L loan)?
+@ call_lent_of i av i v → b {
+    : i loans ( av_loans av )
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? & & ( el_is_loan l ) == ( el_tag l ) TG_L == ( pl_var ( el_place l ) ) v { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 @ named_directly i av i place → b {
     : i loans ( av_loans av )
     : ~ i k 0
@@ -19116,12 +19128,15 @@ unsafe @ eng_byte s w i k → i {
             = bk + bk 1
         }
     } {}
-    ? & & & & is_ret == ( av_own av ) OW_L ! ( av_call av ) != ( av_alias av ) 0 whole {
+    ? & & & is_ret == ( av_own av ) OW_L != ( av_alias av ) 0 whole {
         // what a `?` / `??` or a value block selected among this frame's
         // owners goes to the caller with the return: the one selected moves
         // out; a parameter it may be instead is lent, as before. (A view
         // handed back selects an owner only where the owner is itself one:
-        // an owned raw string, an owned slice.)
+        // an owned raw string, an owned slice.) A join with a call's lend on
+        // another arm selects only the owners it names itself: what the
+        // call lent out of a local is no owner it moves, nor one the call
+        // may lend out of as well (AGORA-869)
         : b viewish ( et_is_view dest_ty )
         : i alias ( av_alias av )
         : i mine ( wv_new )
@@ -19129,7 +19144,7 @@ unsafe @ eng_byte s w i k → i {
         ~ < k ( sq_len alias ) {
             : i a ( sq_at alias k )
             : i avid ( pl_var a )
-            ? & & & & == ( st_own st avid ) OW_O ! ( fx_has ovid FX_VCOPY ) != ( fv_kind avid ) VK_PARAM ! ( ep_has_star ( pl_path a ) ) | ! viewish & == ( et_kind ( eng_ty_of a ) ) ( et_kind dest_ty ) & != ( eng_ty_of a ) ET_NONE ( named_directly av a ) {
+            ? & & & & & == ( st_own st avid ) OW_O ! ( fx_has ovid FX_VCOPY ) != ( fv_kind avid ) VK_PARAM ! ( ep_has_star ( pl_path a ) ) | ! viewish & == ( et_kind ( eng_ty_of a ) ) ( et_kind dest_ty ) & != ( eng_ty_of a ) ET_NONE ( named_directly av a ) | ! ( av_call av ) & ( named_directly av a ) ! ( call_lent_of av ( pl_var a ) ) {
                 ( wv_push mine a )
             } {}
             = k + k 1
@@ -22520,19 +22535,13 @@ unsafe @ eng_byte s w i k → i {
                     // to a callee that takes it: on the runs the call lent, it
                     // is a copy of a handle its owner keeps, and a value with
                     // no copy cannot stand in - refused as for one the call
-                    // always lends (agora #902)
-                    // (handed to a `sink` that releases it, it is refused as
-                    // its owner's: on the runs the call lent, the callee
-                    // would release a copy made for it and the owner still
-                    // releases its value, AGORA-1118)
-                    ? & & & & != cty ET_NONE ( et_owns_handle cty ) == ( smb_mode sb ck ) PM_SINK ( smw_has ( smb sb SM_CONSUMES ) ck ) ! ( smb_keeps_arg sb ck ) {
-                        ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat3 ( eng_vname ov ) ` may be a borrow (the call it is bound to lends on some runs), handed to ` ( nurl_str_cat ( eng_fname name ) ` as if it owned the value` ) ) ( eng_vname ov ) ( eng_fname name ) )
-                        = done T
-                    } {
-                        ? & & & & != cty ET_NONE ! ( et_is_view cty ) ( et_owns_handle cty ) ! ( et_copyable cty ) | == ( smb_mode sb ck ) PM_SINK ( smb_keeps_arg sb ck ) {
-                            ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) )
-                        } {}
-                    }
+                    // always lends (agora #902). One with a copy is copied
+                    // there (the binding's lent bit): a `sink` releases the
+                    // copy and the owner its value, so it is handed to a
+                    // `sink` as a value it owns is (AGORA-869)
+                    ? & & & & != cty ET_NONE ! ( et_is_view cty ) ( et_owns_handle cty ) ! ( et_copyable cty ) | == ( smb_mode sb ck ) PM_SINK ( smb_keeps_arg sb ck ) {
+                        ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) )
+                    } {}
                 } {}
                 ? & ! done ownop {
                     // (a join's temporary that owns its value on some paths and

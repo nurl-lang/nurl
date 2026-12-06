@@ -2158,7 +2158,7 @@ class FnCheck:
             # the value came from (MEMORY.md §7.6, owned string slots)
             return AV("O")
         own_block = dest_vid is not None and self.refers_to_block(av, dest_vid)
-        if is_ret and av.own == "L" and not av.call and av.alias and op[0] == "v" and not op[2]:
+        if is_ret and av.own == "L" and av.alias and op[0] == "v" and not op[2]:
             # what a `?` / `??` or a value block selected among this
             # frame's owners goes to the caller with the return: the one
             # selected moves out (MEMORY.md §2.2); a parameter it may be
@@ -2171,7 +2171,14 @@ class FnCheck:
                                             and op[1] not in self.vcopy_temps
                                             and self.fn.vars[a[0]].kind != "param" and "*" not in a[1]
                                             and (not viewish or ((self.ty_of_place(a) or ("?",))[0] == dest_ty[0]
-                                                                 and self.named_directly(av, a))))]
+                                                                 and self.named_directly(av, a)))
+                                            # (with a call's lend on another arm: only an owner
+                                            # the join names itself, and no call lends out of;
+                                            # AGORA-869)
+                                            and (not av.call or (self.named_directly(av, a) and not any(
+                                                l in self.loans and isinstance(l[0], tuple) and len(l[0]) == 3
+                                                and l[0][1] == "l" and self.loans[l][0][0] == a[0]
+                                                for l in av.loans))))]
             if (mine and self.fn.vars[op[1]].kind == "temp" and any(a[1] for a in mine)
                     and dest_ty is not None and dest_ty[0] not in VIEW_TYPES and self.T.owning(dest_ty)
                     and not self.T.copyable(dest_ty)):
@@ -2901,18 +2908,10 @@ class FnCheck:
                 # copy of a handle its owner keeps, and a value with no copy
                 # cannot stand in - refused as for one the call always lends
                 # (the engine's FX_CALL_BIND rule, agora #902)
+                # (one with a copy is copied there, the binding's lent bit:
+                # a `sink` releases the copy and the owner its value, so it
+                # is handed to a `sink` as a value it owns is, AGORA-869)
                 ty = self.ty_of_place((op[1], op[2]))
-                keeps = (any(r[1] == k for r in sm.get("rholds", ()))
-                         or any(x[2] == k for x in sm.get("stores", ())))
-                if (ty is not None and self.T.owns_handle(ty) and k < len(sm["modes"])
-                        and sm["modes"][k] == "sink" and k in sm["consumes"] and not keeps):
-                    # (handed to a `sink` that releases it, it is refused as
-                    # its owner's: on the runs the call lent, the callee would
-                    # release a copy made for it and the owner still releases
-                    # its value, AGORA-1118)
-                    self.err(line, f"{self.vname(op[1])} may be a borrow (the call it is bound to lends "
-                                   f"on some runs), handed to {name} as if it owned the value")
-                    continue
                 if (ty is not None and ty[0] not in VIEW_TYPES and self.T.owns_handle(ty)
                         and not self.T.copyable(ty)):
                     self.err(line, f"{name} takes a borrowed value that cannot be copied")

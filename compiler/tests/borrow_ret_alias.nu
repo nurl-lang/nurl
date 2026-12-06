@@ -14,11 +14,19 @@
 // provenance the `?` case uses, by `^ ? c p ( fresh )`.
 //
 // Always conditional, never definite: the summary says the handle MAY
-// come back. The result and the argument are alias partners on that
-// path, so consuming one leaves the other maybe-freed — reported by
-// default, like its intraprocedural twin (borrow_phi_alias).
+// come back. A binding of such a call carries a per-call bit that says
+// whether it lent (`@slot`). Handed to a `sink` — `vec_free` here — it
+// is copied on the runs it lent, so the callee releases the copy and
+// the argument's owner its own value: no buffer is freed twice
+// (formal/rules/t457.md). Before AGORA-869 the positive case below was
+// refused as a borrow handed to a `sink`; it runs clean under ASan, so
+// the refusal was withdrawn. The always-lending twin
+// (borrow_ret_alias_forward) is still refused: the copy there is the
+// author's to take.
 //
-// One positive + two controls.
+// fixture: run
+//
+// One case that used to be refused + two controls, all accepted.
 
 $ `stdlib/core/vec.nu`
 
@@ -50,7 +58,8 @@ $ `stdlib/core/vec.nu`
     : ( Vec i ) c2 ( pick b 1 )
     ( vec_free [i] c2 )
 
-    // POSITIVE — `pick` may return `a`'s handle, and both are freed.
+    // `pick` may return `a`'s handle, and both are freed: `c3` is a copy
+    // on the run `pick` lent, so each buffer is freed once.
     : ( Vec i ) a ( vec_new [i] )
     ( vec_push [i] a 5 )
     : ( Vec i ) c3 ( pick a 1 )
