@@ -555,7 +555,7 @@ $ `stdlib/core/slice.nu`
 : i ST_DEFERS 3  // the `;` blocks armed, oldest first (a sequence of statement offsets)
 : i ST_PBD 4  // the parameters written back into their slots on this path (a set of indices; agora #870)
 : ~ i g_f_pbd 0  // 1: a path of this function recorded a write-back (ST_PBD): the joins meet the sets
-: i ST_VARS 5  // then one word a variable: its value (an AV, a sequence of 4 words)
+: i ST_VARS 5  // then one word a variable: its value (an AV, a sequence of 4 words) - as far as the highest variable given a value: past the state's end every variable holds none
 : ~ i g_av_none 0  // the AV of a value with nothing to follow, in this function's sequences
 : ~ i g_st_free -1  // state vectors to use again
 : i OP_CONST -1  // an operand that is a number, or anything else with nothing to follow
@@ -14524,11 +14524,15 @@ unsafe @ eng_keep_fn → v {
     | ( av_call a ) ( av_call b ) )
 }
 
-// A new state: nothing recorded, every path open.
+// A new state: nothing recorded, every path open. (A state is as long as
+// the highest variable given a value: variables are numbered in the order
+// the function makes them, so a state early in a large function is short,
+// and a copy of it at a branch, a join of two, a test of two for the same
+// are as short.)
 @ st_new → i {
     ? < g_st_free 0 { = g_st_free ( wv_new ) } {}
     : i st ? != 0 ( wv_len g_st_free ) ( wv_pop g_st_free ) ( wv_new )
-    ( wv_fill st + ST_VARS g_f_nv 0 )
+    ( wv_fill st ST_VARS 0 )
     ^ st
 }
 
@@ -14580,19 +14584,26 @@ unsafe @ eng_keep_fn → v {
 @ st_defers i st → i { ^ ( wv_at st ST_DEFERS ) }
 
 // The value recorded for `vid`: 0 none.
-@ st_av i st i vid → i { ? | < vid 0 >= vid g_f_nv { ^ 0 } {} ^ ( wv_at st + ST_VARS vid ) }
+@ st_av i st i vid → i { ? | < vid 0 >= + ST_VARS vid ( wv_len st ) { ^ 0 } {} ^ ( wv_at st + ST_VARS vid ) }
 
 @ st_put i st i vid i av → v {
+    : i at + ST_VARS vid
+    ? >= at ( wv_len st ) {
+        // (past the state's end the variable holds none: given none, it
+        // stays so; given a value, the state grows to it)
+        ? == av 0 { ^ } {}
+        ( wv_pad st + at 1 0 )
+    } {}
     ? != av 0 {
         : i held ( av_held av )
         ? != held 0 {
-            : i old ( wv_at st + ST_VARS vid )
+            : i old ( wv_at st at )
             ? | == old 0 != ( av_held old ) held { ? == ( fv_kind vid ) VK_PARAM { ( __note_held vid held ) } {} } {}
         } {}
-        ( wv_put st + ST_VARS vid av )
+        ( wv_put st at av )
         : i al ( av_alias av )
         ? != al 0 { ( __note_readers vid al ) } {}
-    } { ( wv_put st + ST_VARS vid av ) }
+    } { ( wv_put st at av ) }
 }
 
 // Parameter `vid` is given a value holding `held`: the statement being
@@ -14683,7 +14694,9 @@ unsafe @ eng_keep_fn → v {
         ( wv_drop tmp )
     } {}
     // (only the variables whose values differ: most are the same on both
-    // paths)
+    // paths. `a` is made as long as `b` first: past `b`'s end `b` holds
+    // nothing, which changes nothing of `a`)
+    ? < ( wv_len a ) ( wv_len b ) { ( wv_pad a ( wv_len b ) 0 ) } {}
     : ~ i at ( wv_diff a b ST_VARS )
     ~ >= at 0 {
         : i x ( wv_at a at )
@@ -14695,7 +14708,14 @@ unsafe @ eng_keep_fn → v {
     }
 }
 
-@ st_eq i a i b → b { ^ ( wv_eq a b ) }
+// (Two states of different lengths are the same where the longer holds
+// nothing past the shorter's end: the shorter is made as long, with none.)
+@ st_eq i a i b → b {
+    : i na ( wv_len a )
+    : i nb ( wv_len b )
+    ? != na nb { ? < na nb { ( wv_pad a nb 0 ) } { ( wv_pad b na 0 ) } } {}
+    ^ ( wv_eq a b )
+}
 
 // ── Ownership engine: sets of held entries ───────────────────────────
 // What a value holds at its sub-path `path`, re-rooted there: an entry
@@ -25647,10 +25667,18 @@ unsafe @ eng_byte s w i k → i {
 // is being recorded: the run that reports walks everything.
 @ loop_memo_key i st i at → i {
     ( wv_trunc g_el_key 0 )
-    ( wv_push g_el_key at ) ( wv_push g_el_key ( sq_of_wv st 0 ( wv_len st ) ) ) ( wv_push g_el_key g_fc_walking )
+    ( wv_push g_el_key at ) ( wv_push g_el_key ( sq_of_wv st 0 ( st_len st ) ) ) ( wv_push g_el_key g_fc_walking )
     : i key ( sq_of_wv g_el_key 0 3 )
     ( wv_trunc g_el_key 0 )
     ^ key
+}
+
+// The words of `st` that say something: to its last variable that holds a
+// value (two states the same but for how far they were grown are one).
+@ st_len i st → i {
+    : ~ i n ( wv_len st )
+    ~ & > n ST_VARS == 0 ( wv_at st - n 1 ) { = n - n 1 }
+    ^ n
 }
 
 // T if the loop at `at` was run from `st` before: `st` becomes what it left.
@@ -25665,7 +25693,7 @@ unsafe @ eng_byte s w i k → i {
 
 @ loop_memo_put i st i key → v {
     ? != 0 g_fc_final { ^ } {}
-    ( im_put g_fc_loopmemo key + ( sq_of_wv st 0 ( wv_len st ) ) 1 )
+    ( im_put g_fc_loopmemo key + ( sq_of_wv st 0 ( st_len st ) ) 1 )
 }
 
 // T if the rounds of the loop at `at` settled from this entry before:
@@ -26146,7 +26174,7 @@ unsafe @ eng_byte s w i k → i {
             = arm nx
         }
         ? < out 0 {
-            ( wv_fill st + ST_VARS g_f_nv 0 )
+            ( wv_trunc st ST_VARS )
             ( st_set_bottom st )
         } {
             ( wv_copy st out )
