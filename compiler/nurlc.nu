@@ -15639,6 +15639,17 @@ unsafe @ eng_byte s w i k → i {
 
 // Why loan `l` ended, in the walk's words where the engine knows as much
 // (bck_borrow_end's `why`): what was done, to what, by what.
+// Did loan `l` end by a change to its source in place (its buffer
+// moved, its elements dropped or moved between slots, a new value given
+// by an assignment, a call or a closure), not by the source ending?
+@ eng_end_inplace i l → b {
+    : i how % ( wv_at g_el_end * l 3 ) 4096
+    : i ctx % how 16
+    : i eff % / how 16 16
+    ? | | == eff EF_REALLOC == eff EF_DROP == eff EF_PERMUTE { ^ T } {}
+    ^ & == eff EF_REPLACE | | == ctx EC_ASSIGN == ctx EC_CALL == ctx EC_CLO
+}
+
 @ eng_end_why i l → s {
     : i b * l 3
     : i how % ( wv_at g_el_end b ) 4096
@@ -17285,8 +17296,11 @@ unsafe @ eng_byte s w i k → i {
     : s ended ( nurl_str_cat4 ` ended at line ` ( nurl_str_int ( el_end_line l ) ) ` — ` ( eng_end_why l ) )
     ? held {
         : s h1 ( nurl_str_cat4 what ` holds ` ( eng_held_word ( el_kind l ) ) ( nurl_str_cat3 src ` (one stored into it, or captured by it), and ` src ) )
-        : s h2 ( nurl_str_cat4 ended `. Using ` what ` now would read freed memory. Keep ` )
-        : s h3 ( nurl_str_cat4 src ` unchanged until ` what ( nurl_str_cat3 ` is done, or have ` what ` hold a copy that owns its data (string_from, slice_to_vec).` ) )
+        // (a source changed in place is kept unchanged; one that ended -
+        // its scope's end, a release, a move - ends later)
+        : b inplace ( eng_end_inplace l )
+        : s h2 ( nurl_str_cat4 ended `. Using ` what ? inplace ` now would read freed memory. Keep ` ` now would read freed memory. End ` )
+        : s h3 ( nurl_str_cat4 src ? inplace ` unchanged until ` ` only after ` what ( nurl_str_cat3 ` is done, or have ` what ` hold a copy that owns its data (string_from, slice_to_vec).` ) )
         ^ ( nurl_str_cat4 h1 h2 h3 `` )
     } {}
     : s n ? & == wk WK_VAR >= wa 0 ( nurl_str_cat ( eng_str ( ev wa 0 ) ) `` ) ( nurl_str_cat `` `` )
