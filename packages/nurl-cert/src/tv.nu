@@ -2718,7 +2718,8 @@ $ `tv_core.nu`
         }
         // Fixpoint: owning slots without drop flag that only ever store lent
         // params, loads from borrowed slots, or the result of a call that
-        // lends its arguments whole (AGORA-1126, __tv_lent_call_view)
+        // lends its arguments whole (AGORA-1126, __tv_lent_call_bind: of one
+        // argument, or of several, whose every block the slot then names)
         : ~ b chg T
         : i nos ( vec_len [String] own_slot_list )
         ~ chg {
@@ -2738,7 +2739,7 @@ $ `tv_core.nu`
                             ? ! ( ll_is_reg sv ) {
                                 = all_bor F
                             } {
-                                ? & ! ( ll_map_has lent_params sv ) ! ( __tv_lent_call_view ctx pinfo lent_params load_src_idx load_src_ptr sv ) {
+                                ? & & ! ( ll_map_has lent_params sv ) ! ( __tv_lent_call_view ctx pinfo lent_params load_src_idx load_src_ptr sv ) ! ( __tv_lent_call_bind ctx pinfo lent_params load_src_idx load_src_ptr sv T ) {
                                     : i lsi ( ll_map_get load_src_idx sv )
                                     ? | < lsi 0 ! ( ll_map_has borrowed ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) {
                                         = all_bor F
@@ -5622,6 +5623,13 @@ $ `tv_core.nu`
 // another matter (nurlc moves it into the result, which then owns it and
 // has a flag), so an argument that is not a variable's answers no.
 @ __tv_lent_call_view TvCtx ctx TvPtrInfo pi ( HashMap String i ) lent_params ( HashMap String i ) load_src_idx ( Vec String ) load_src_ptr s reg → b {
+    ^ ( __tv_lent_call_bind ctx pi lent_params load_src_idx load_src_ptr reg F )
+}
+
+// (AGORA-1126) __tv_lent_call_view's test, for a call that lends one
+// argument (`multi` F) or several (T: `pick a b`, a view of any one of
+// them, mv_n). A slot that only ever holds either is a view slot.
+@ __tv_lent_call_bind TvCtx ctx TvPtrInfo pi ( HashMap String i ) lent_params ( HashMap String i ) load_src_idx ( Vec String ) load_src_ptr s reg b multi → b {
     // (no function of the module lends whole: nothing to parse)
     ? == 0 ( map_len [String i] . ctx lend_whole ) { ^ F } {}
     : i di ( ll_map_get . pi def_idx reg )
@@ -5638,11 +5646,10 @@ $ `tv_core.nu`
     : i si ( ll_map_get . ctx sink_of ( string_data cn ) )
     ? | <= mk 0 < si 0 { ^ F } {}
     // (one argument lent: the view is of its block, which the walk follows
-    // through that argument's slot. A result that may be either of two
-    // (`pick a b`) names no one block a read must find alive, so it is no
-    // view here: the caller is read as before, and refused where it binds
-    // the result with no drop flag)
-    ? != 0 & mk - mk 1 { ^ F } {}
+    // through that argument's slot; several: of any of theirs, each of
+    // which a read must find alive - mv_n, and a borrowed slot holding it
+    // keeps each as a candidate, bor_val -2)
+    ? != multi != 0 & mk - mk 1 { ^ F } {}
     : i na ( vec_len [String] . dc arg_regs )
     ? | != na ( vec_at [i] . ctx sink_arity si ) >= na 62 { ^ F } {}
     // (no parameter past the call's arguments is lent)

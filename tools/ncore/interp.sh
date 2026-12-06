@@ -150,6 +150,35 @@ if "$NURLC" --emit-core=values "$TMP/gdrop.nu" > "$TMP/gdrop.core" 2>/dev/null \
     && "$CERT" interp "$TMP/gdrop.core" 2>&1 >/dev/null | grep -qF "interp-unsupported: a drop hook of the program's own, whose calls the IR leaves implicit: Cell_drop__"; then :
 else echo "  NOT REFUSED  an instance of a generic drop hook of the program's own"; refused=1; fi
 
+# A text that doubles each turn is refused once the run would hold more
+# than the interpreter's heap bound, before the join is made; a strcmp of
+# texts that differ is refused too (C fixes only the sign of its value,
+# the rest is the linked libc's): never a guess (AGORA-1108)
+cat > "$TMP/grow.nu" <<'NU'
+$ `stdlib/core/string.nu`
+
+@ main → i {
+    : ~ s t `ab`
+    : ~ i k 0
+    ~ < k 40 {
+        = t ( nurl_str_cat t t )
+        = k + k 1
+    }
+    ^ # i ( strlen t )
+}
+NU
+cat > "$TMP/scmp.nu" <<'NU'
+@ main → i {
+    ( nurl_println_int # i ( strcmp `a` `z` ) )
+    ^ 0
+}
+NU
+for g in "grow:a run that holds more than the interpreter's heap bound" "scmp:a strcmp of texts that differ (C fixes only the sign of its value)"; do
+    if "$NURLC" --emit-core=values "$TMP/${g%%:*}.nu" > "$TMP/${g%%:*}.core" 2>/dev/null \
+        && "$CERT" interp "$TMP/${g%%:*}.core" 2>&1 >/dev/null | grep -qxF "interp-unsupported: ${g#*:}"; then :
+    else echo "  NOT REFUSED  ${g%%:*}: ${g#*:}"; refused=1; fi
+done
+
 echo "interp: $agree agree, $disagree disagree, $unsup not run (by reason below), $noir with no IR or no binary"
 [ -z "$agreed_ex" ] || echo "  examples that agree:$agreed_ex"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'

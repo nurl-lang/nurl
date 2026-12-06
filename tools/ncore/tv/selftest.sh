@@ -837,8 +837,9 @@ rvbad a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call fwd 
 # one argument back whole (fwd) as a view of it: main validates, and so
 # does a read through the view after a branch (across), and a read of a
 # result that may be either of two arguments where it is made (either_read:
-# a read of both blocks; one released before it, it is refused). A result
-# that may be either of two arguments (pick), a join of views of two blocks
+# a read of both blocks; one released before it, it is refused), and a
+# binding of such a result (either: a view of both). A join of views of two
+# blocks
 # (a phi, or a store of each on its own path into one slot): refused. The
 # view released (a second release of the owner's block: caught), the owner
 # released before a read through the view, or fwd handing back a clone or a
@@ -869,7 +870,7 @@ lv_refused() {  # lv_refused <llvm> <name> <fn> <want: mismatch, any, or an unsu
     *) if echo "$out" | grep -qF "unsupported: $3: $4"; then echo "ok: $2 unsupported"; else echo "FAIL: $2 not unsupported ($4)"; fail=1; fi ;;
   esac
 }
-lv_refused "$TMP/lv.ll" a_result_of_one_of_two_arguments_bound_with_no_drop_flag __nurl_fn.either any
+vok __nurl_fn.either "$TMP/lv.ll" --sums "$TMP/lv.core" --fn __nurl_fn.either || { echo "FAIL: a result of one of two arguments bound as a view of both does not validate"; fail=1; }
 lv_refused "$TMP/lv.ll" a_join_of_views_of_two_blocks_bound_with_no_drop_flag __nurl_fn.joined any
 # (each awk program reads the file twice: FNR == NR is the first pass)
 lv_edit the_view_of_a_forwarded_owner_released_too "FNR == NR { next } /^define i64 @_nurl_main\\(/ { m = 1 } m && /^  ret i64 / { print \"  call void @__dropif_String(i1 true, ptr $lv_r)\" } { print } m && /^}/ { m = 0 }" \
@@ -913,6 +914,17 @@ case "$("$NURL_CERT" tv "$TMP/jb.ll" --sums "$TMP/jb_a.core" --fn __nurl_fn.ppic
   *"validated 0"*) echo "ok: a_view_of_either_parameter_returned_under_a_summary_lending_one refused" ;;
   *) echo "FAIL: a_view_of_either_parameter_returned_under_a_summary_lending_one validated"; fail=1 ;;
 esac
+# (either's `t` released before the read through `q`, a view of `s` or `t`)
+lv_et="$(awk '/^define i64 @__nurl_fn.either\(/ { m = 1 } m && /= load %String, %String\* / { a[$1] = $NF } m && /= call %String @__nurl_fn.pick\(/ { x = $0; sub(/.*, %String /, "", x); sub(/,.*/, "", x); print a[x]; exit }' "$TMP/lv.ll")"
+lv_eq="$(awk '/^define i64 @__nurl_fn.either\(/ { m = 1 } m && /= call %String @__nurl_fn.pick\(/ { r = $1 } m && r != "" && $0 ~ ("store %String " r ", ") { sub(/.*, %String\* /, ""); print; exit }' "$TMP/lv.ll")"
+[ -n "$lv_et" ] && [ -n "$lv_eq" ] || { echo "FAIL: either's slots not found"; fail=1; }
+lv_erel="  call void @__dropif_String(i1 true, ptr $lv_et)"
+lv_edit the_second_owner_released_before_a_read_of_a_view_of_either "FNR == NR { next } /^define i64 @__nurl_fn.either\\(/ { m = 1 } m && \$0 == \"$lv_erel\" { next } m && index(\$0, \"load %String, %String* $lv_eq\") { print \"$lv_erel\" } { print } m && /^}/ { m = 0 }" \
+  && lv_refused "$TMP/lv_the_second_owner_released_before_a_read_of_a_view_of_either.ll" the_second_owner_released_before_a_read_of_a_view_of_either __nurl_fn.either "a value used after it may have been released or handed on"
+# (main's owner released and its slot given a new block before the read
+# through the view: the view is of the old block, not of the slot)
+lv_edit the_owner_released_and_given_a_new_block_before_a_read_through_its_view "FNR == NR { if (\$0 ~ /^define i64 @_nurl_main\\(/) p = 1; if (p && sf == \"\" && \$0 ~ /= call %String @__nurl_fn.string_from\\(/) { sf = \$0; sub(/^ *%[^ ]+ = /, \"\", sf) } next } /^define i64 @_nurl_main\\(/ { m = 1 } { print } m && \$0 ~ (\"^  store %String %r[0-9]+, %String\\\\* \" \"$lv_r\" \"\$\") { print \"  call void @__dropif_String(i1 true, ptr $lv_o)\"; print \"  %lvnew = \" sf; print \"  store %String %lvnew, %String* $lv_o\" } m && /^}/ { m = 0 }" \
+  && lv_refused "$TMP/lv_the_owner_released_and_given_a_new_block_before_a_read_through_its_view.ll" the_owner_released_and_given_a_new_block_before_a_read_through_its_view _nurl_main "a value used after it may have been released or handed on"
 lv_edit a_lending_function_handing_back_a_clone "FNR == NR { next } /^define %String @__nurl_fn.fwd\\(/ { m = 1 } m && /^  ret %String %r[0-9]+\$/ { r = \$3; print \"  %rclone = call %String @__nurl_clone_String(%String \" r \")\"; print \"  ret %String %rclone\"; next } { print } m && /^}/ { m = 0 }" \
   && lv_refused "$TMP/lv_a_lending_function_handing_back_a_clone.ll" a_lending_function_handing_back_a_clone __nurl_fn.fwd any
 lv_edit a_lending_function_handing_back_a_constant "FNR == NR { next } /^define %String @__nurl_fn.fwd\\(/ { m = 1 } m && /^  ret %String %r[0-9]+\$/ { print \"  ret %String zeroinitializer\"; next } { print } m && /^}/ { m = 0 }" \

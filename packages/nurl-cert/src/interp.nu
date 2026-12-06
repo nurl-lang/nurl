@@ -616,10 +616,35 @@ $ `llvm_ir.nu`
         }
         : ( Vec i ) items ( vec_new [i] )
         : ( Vec i ) refs ( vec_new [i] )
+        // (each item normalised to the type its field or payload declares,
+        // as the binary stores it: 257 in a u8 field is 1; d0 is where the
+        // literal's items start in the type's ftys ++ vtys, -1 for none)
+        : i ti ( core_ty_index ir ( _ix_w fn k + + j 3 n ) )
+        : ~ i d0 -1
+        ? >= ti 0 {
+            : CoreTy dt ( vec_at [CoreTy] . ir tys ti )
+            ? != 0 ( nurl_str_eq tag `-` ) { = d0 0 } {
+                : ~ i vk 0
+                ~ < vk ( vec_len [String] . dt vnames ) {
+                    ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . dt vnames vk ) ) tag ) {
+                        = d0 + ( vec_at [i] . dt vstart vk ) ( vec_len [String] . dt ftys )
+                        = vk ( vec_len [String] . dt vnames )
+                    } { = vk + vk 1 }
+                }
+            }
+        } {}
         : ~ i a 0
         ~ < a n {
             : s aw ( _ix_w fn k + + j 3 a )
-            : i v ?? ( _ix_op fn vals st k + ob a aw ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
+            : ~ i v ?? ( _ix_op fn vals st k + ob a aw ) { T x → x F e → { ^ ( _ix_unsup st ( string_data e ) ) } }
+            ? >= d0 0 {
+                : CoreTy dt ( vec_at [CoreTy] . ir tys ti )
+                : i di + d0 a
+                : i nf ( vec_len [String] . dt ftys )
+                : i fw ? < di nf ( _ix_width ( string_data ( vec_at [String] . dt ftys di ) ) ) ? < - di nf ( vec_len [String] . dt vtys ) ( _ix_width ( string_data ( vec_at [String] . dt vtys - di nf ) ) ) 0
+                : b fs ? < di nf ( _ix_signed ( string_data ( vec_at [String] . dt ftys di ) ) ) ? < - di nf ( vec_len [String] . dt vtys ) ( _ix_signed ( string_data ( vec_at [String] . dt vtys - di nf ) ) ) F
+                ? != fw 0 { = v ( _ix_norm v fw fs ) } {}
+            } {}
             : String aty ( _ix_opty fn st aw )
             ( vec_push [i] items ( _ix_give st ( string_data aty ) v ) )
             ( vec_push [i] refs ? ( _ix_isref_ty ( string_data aty ) ) 1 0 )
@@ -967,6 +992,7 @@ $ `llvm_ir.nu`
 // A new raw text of the run.
 @ _ix_text inout IState st String t → i {
     : i id ( vec_len [String] . st strs )
+    = . st hsize + . st hsize ( string_len t )
     ( vec_push [String] . st strs t )
     ^ id
 }
@@ -998,6 +1024,8 @@ $ `llvm_ir.nu`
 : i API_STR_EQ 28
 : i API_STR_PUSH_CHAR 29
 : i API_RAW_CAT 40
+: i API_RAW_EQ 41
+: i API_RAW_CMP 42
 
 @ _ix_api CoreFn f → i {
     : s fl ( string_data . f file )
@@ -1029,6 +1057,8 @@ $ `llvm_ir.nu`
         ? != 0 ( nurl_str_eq t `string_eq` ) { ^ API_STR_EQ } {}
         ? != 0 ( nurl_str_eq t `string_push_char` ) { ^ API_STR_PUSH_CHAR } {}
         ? | | != 0 ( nurl_str_eq t `nurl_str_cat` ) != 0 ( nurl_str_eq t `nurl_str_cat3` ) != 0 ( nurl_str_eq t `nurl_str_cat4` ) { ^ API_RAW_CAT } {}
+        ? != 0 ( nurl_str_eq t `nurl_str_eq` ) { ^ API_RAW_EQ } {}
+        ? != 0 ( nurl_str_eq t `nurl_str_cmp` ) { ^ API_RAW_CMP } {}
         ^ 0
     } {}
     ^ 0
@@ -1081,13 +1111,46 @@ $ `llvm_ir.nu`
         = . st rv ( _ix_new_str st t )
         ^ IX_NEXT
     } {}
+    // raw texts compared: equal (1 or 0), or ordered (-1, 0 or 1) by the
+    // first byte that differs, as unsigned, the shorter first. These use
+    // only the sign of strcmp, which C fixes; strcmp's own value is the
+    // linked libc's, and a call of it on texts that differ is refused
+    ? | == api API_RAW_EQ == api API_RAW_CMP {
+        ? != na 2 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
+        : String a ?? ( _ix_cstr st ( vec_at [i] args 0 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
+        : String b ?? ( _ix_cstr st ( vec_at [i] args 1 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
+        : i la ( string_len a )
+        : i lb ( string_len b )
+        : ~ i q 0
+        : ~ i c 0
+        ~ & == c 0 & < q la < q lb {
+            : i x ( string_get a q )
+            : i y ( string_get b q )
+            ? < x y { = c -1 } { ? > x y { = c 1 } {} }
+            = q + q 1
+        }
+        ? == c 0 { = c ? < la lb -1 ? > la lb 1 0 } {}
+        = . st rv ? == api API_RAW_EQ ? == c 0 1 0 c
+        ^ IX_NEXT
+    } {}
     // raw texts joined: a new text of the bytes of each, up to its NUL
     ? == api API_RAW_CAT {
-        : String t ( string_new )
+        : ( Vec String ) ps ( vec_new [String] )
+        : ~ i tot 0
         : ~ i a 0
         ~ < a na {
             : String p ?? ( _ix_cstr st ( vec_at [i] args a ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
-            ( string_push_str t ( string_data p ) )
+            = tot + tot ( string_len p )
+            ( vec_push [String] ps p )
+            = a + a 1
+        }
+        // (a join that would take the run past its heap bound is refused
+        // before it is made)
+        ? > + . st hsize tot IX_HEAP_MAX { ^ ( _ix_unsup st `a run that holds more than the interpreter's heap bound` ) } {}
+        : String t ( string_new )
+        = a 0
+        ~ < a na {
+            ( string_push_str t ( string_data ( vec_at [String] ps a ) ) )
             = a + a 1
         }
         = . st rv ( _ix_text st t )
@@ -1233,20 +1296,10 @@ $ `llvm_ir.nu`
     ? & == na 2 != 0 ( nurl_str_eq callee `strcmp` ) {
         : String a ?? ( _ix_cstr st ( vec_at [i] args 0 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
         : String b ?? ( _ix_cstr st ( vec_at [i] args 1 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
-        // (the sign of the first byte that differs, as unsigned; the
-        // shorter first)
-        : i la ( string_len a )
-        : i lb ( string_len b )
-        : ~ i q 0
-        : ~ i c 0
-        ~ & == c 0 & < q la < q lb {
-            : i x ( string_get a q )
-            : i y ( string_get b q )
-            ? < x y { = c -1 } { ? > x y { = c 1 } {} }
-            = q + q 1
-        }
-        ? == c 0 { = c ? < la lb -1 ? > la lb 1 0 } {}
-        = . st rv c
+        // (0 for equal texts; for texts that differ C fixes only the
+        // sign, and the value is the linked libc's: refused, not guessed)
+        ? == 0 ( nurl_str_eq ( string_data a ) ( string_data b ) ) { ^ ( _ix_unsup st `a strcmp of texts that differ (C fixes only the sign of its value)` ) } {}
+        = . st rv 0
         ^ IX_NEXT
     } {}
     : i fi ( ll_map_get . st fidx callee )
