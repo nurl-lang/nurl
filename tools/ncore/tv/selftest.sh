@@ -834,41 +834,76 @@ rvbad a_borrowed_parameter_handed_back_by_a_function_that_lends_nothing fwd 's/\
 rvbad a_borrowed_parameter_handed_back_by_a_function_that_lends_another pick 's/\tlkind=[0-9]*/\tlkind=200/'
 rvbad a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call fwd 's/$/\tretdyn=1/'
 # 2b'. (AGORA-1126) a caller binds the result of a function that lends its
-# argument back whole as a view of it: main validates. The view released
-# (a second release of the owner's block, through fwd's view: caught; through
-# pick's, which names no one value: refused), the owner released before a
-# read through the view, or fwd handing back a clone where its summary lends:
-# none validates
+# one argument back whole (fwd) as a view of it: main validates, and so
+# does a read through the view after a branch (across), and a read of a
+# result that may be either of two arguments where it is made (either_read:
+# a read of both blocks; one released before it, it is refused). A result
+# that may be either of two arguments (pick), a join of views of two blocks
+# (a phi, or a store of each on its own path into one slot): refused. The
+# view released (a second release of the owner's block: caught), the owner
+# released before a read through the view, or fwd handing back a clone or a
+# constant where its summary lends: none validates
 "$NURLC" "$D/lent_results_bound_as_views.nu" > "$TMP/lv.ll" || exit 1
 "$NURLC" --emit-core "$D/lent_results_bound_as_views.nu" > "$TMP/lv.core" || exit 1
 vok _nurl_main "$TMP/lv.ll" --sums "$TMP/lv.core" --fn _nurl_main || { echo "FAIL: a lent result bound as a view does not validate"; fail=1; }
 vok __nurl_fn.fwd "$TMP/lv.ll" --sums "$TMP/lv.core" --fn __nurl_fn.fwd || { echo "FAIL: fwd does not validate"; fail=1; }
-# (each view's slot: the alloca a lending call's result is stored into)
-lv_slot() { awk -v f="$1" '/^define i64 @_nurl_main\(/ { m = 1 } m && $0 ~ ("= call %String @__nurl_fn." f "\\(") { r = $1 } m && r != "" && $0 ~ ("store %String " r ", ") { sub(/.*, %String\* /, ""); print; exit }' "$TMP/lv.ll"; }
-lv_r="$(lv_slot fwd)"; lv_q="$(lv_slot pick)"
-[ -n "$lv_r" ] && [ -n "$lv_q" ] || { echo "FAIL: lv's view slots not found"; fail=1; }
-lv_edit() {  # lv_edit <name> <awk program on main>: the edited LLVM, or a failure when nothing changed
-  awk "$2" "$TMP/lv.ll" > "$TMP/lv_$1.ll"
+vok __nurl_fn.across "$TMP/lv.ll" --sums "$TMP/lv.core" --fn __nurl_fn.across || { echo "FAIL: a view read after a branch does not validate"; fail=1; }
+vok __nurl_fn.either_read "$TMP/lv.ll" --sums "$TMP/lv.core" --fn __nurl_fn.either_read || { echo "FAIL: a result of one of two arguments read where it is made does not validate"; fail=1; }
+# (main's view slot: the alloca fwd's result is stored into; its owner's:
+# the alloca the argument handed to fwd is loaded from)
+lv_r="$(awk '/^define i64 @_nurl_main\(/ { m = 1 } m && /= call %String @__nurl_fn.fwd\(/ { r = $1 } m && r != "" && $0 ~ ("store %String " r ", ") { sub(/.*, %String\* /, ""); print; exit }' "$TMP/lv.ll")"
+lv_o="$(awk '/^define i64 @_nurl_main\(/ { m = 1 } m && /= load %String, %String\* / { a[$1] = $NF } m && /= call %String @__nurl_fn.fwd\(%String / { x = $NF; sub(/\)$/, "", x); print a[x]; exit }' "$TMP/lv.ll")"
+[ -n "$lv_r" ] && [ -n "$lv_o" ] || { echo "FAIL: lv's view and owner slots not found"; fail=1; }
+lv_edit() {  # lv_edit <name> <awk program>: the edited LLVM, or a failure when nothing changed
+  awk "$2" "$TMP/lv.ll" "$TMP/lv.ll" > "$TMP/lv_$1.ll"
   cmp -s "$TMP/lv.ll" "$TMP/lv_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return 1; }
   return 0
 }
-lv_refused() {  # lv_refused <name> <fn> <want: mismatch|any>
-  local out; out="$("$NURL_CERT" tv "$TMP/lv_$1.ll" --sums "$TMP/lv.core" --fn "$2" | tail -1)"
-  case "$3:$out" in
-    mismatch:*"mismatch "[1-9]*) echo "ok: $1 caught" ;;
-    any:*"mismatch "[1-9]*|any:*"unsupported "[1-9]*) echo "ok: $1 refused" ;;
-    *) echo "FAIL: $1 not refused ($out)"; fail=1 ;;
+lv_refused() {  # lv_refused <llvm> <name> <fn> <want: mismatch, any, or an unsupported reason>
+  local out last; out="$("$NURL_CERT" tv "$1" --sums "$TMP/lv.core" --fn "$3" -v)"; last="$(echo "$out" | tail -1)"
+  case "$4:$last" in
+    mismatch:*"mismatch "[1-9]*) echo "ok: $2 caught" ;;
+    mismatch:*) echo "FAIL: $2 not caught ($last)"; fail=1 ;;
+    any:*"mismatch "[1-9]*|any:*"unsupported "[1-9]*) echo "ok: $2 refused" ;;
+    any:*) echo "FAIL: $2 not refused ($last)"; fail=1 ;;
+    *) if echo "$out" | grep -qF "unsupported: $3: $4"; then echo "ok: $2 unsupported"; else echo "FAIL: $2 not unsupported ($4)"; fail=1; fi ;;
   esac
 }
-lv_edit the_view_of_a_forwarded_owner_released_too "/^define i64 @_nurl_main\\(/ { m = 1 } m && /^  ret i64 / { print \"  call void @__dropif_String(i1 true, ptr $lv_r)\" } { print } m && /^}/ { m = 0 }" \
-  && lv_refused the_view_of_a_forwarded_owner_released_too _nurl_main mismatch
-lv_edit the_view_of_one_of_two_owners_released_too "/^define i64 @_nurl_main\\(/ { m = 1 } m && /^  ret i64 / { print \"  call void @__dropif_String(i1 true, ptr $lv_q)\" } { print } m && /^}/ { m = 0 }" \
-  && lv_refused the_view_of_one_of_two_owners_released_too _nurl_main any
-# (the owner s's release moved ahead of the first read through fwd's view)
-lv_edit the_owner_released_before_a_read_through_its_view "/^define i64 @_nurl_main\\(/ { m = 1 } m && /@__dropif_String\\(i1 true, ptr %r[0-9]+\\)/ && !d { held = \$0; d = 1 } m && held != \"\" && \$0 == held { next } m && index(\$0, \"load %String, %String* $lv_r\") && !p { print held; p = 1 } { print } m && /^}/ { m = 0 }" \
-  && lv_refused the_owner_released_before_a_read_through_its_view _nurl_main any
-lv_edit a_lending_function_handing_back_a_clone "/^define %String @__nurl_fn.fwd\\(/ { m = 1 } m && /^  ret %String %r[0-9]+\$/ { r = \$3; print \"  %rclone = call %String @__nurl_clone_String(%String \" r \")\"; print \"  ret %String %rclone\"; next } { print } m && /^}/ { m = 0 }" \
-  && lv_refused a_lending_function_handing_back_a_clone __nurl_fn.fwd any
+lv_refused "$TMP/lv.ll" a_result_of_one_of_two_arguments_bound_with_no_drop_flag __nurl_fn.either any
+lv_refused "$TMP/lv.ll" a_join_of_views_of_two_blocks_bound_with_no_drop_flag __nurl_fn.joined any
+# (each awk program reads the file twice: FNR == NR is the first pass)
+lv_edit the_view_of_a_forwarded_owner_released_too "FNR == NR { next } /^define i64 @_nurl_main\\(/ { m = 1 } m && /^  ret i64 / { print \"  call void @__dropif_String(i1 true, ptr $lv_r)\" } { print } m && /^}/ { m = 0 }" \
+  && lv_refused "$TMP/lv_the_view_of_a_forwarded_owner_released_too.ll" the_view_of_a_forwarded_owner_released_too _nurl_main mismatch
+# (the owner's one release moved ahead of the read through the view: as many
+# releases as before, the read after the block is gone)
+lv_rel="  call void @__dropif_String(i1 true, ptr $lv_o)"
+lv_edit the_owner_released_before_a_read_through_its_view "FNR == NR { if (\$0 ~ /^define i64 @_nurl_main\\(/) p = 1; if (p && \$0 == \"$lv_rel\") n++; if (p && /^}/) p = 0; next } /^define i64 @_nurl_main\\(/ { m = 1 } m && n == 1 && \$0 == \"$lv_rel\" { next } m && n == 1 && index(\$0, \"load %String, %String* $lv_r\") && !d { print \"$lv_rel\"; d = 1 } { print } m && /^}/ { m = 0 }" \
+  && { [ "$(grep -c "@__dropif_String(" "$TMP/lv.ll")" = "$(grep -c "@__dropif_String(" "$TMP/lv_the_owner_released_before_a_read_through_its_view.ll")" ] || { echo "FAIL: the owner's release was not moved"; fail=1; }; } \
+  && lv_refused "$TMP/lv_the_owner_released_before_a_read_through_its_view.ll" the_owner_released_before_a_read_through_its_view _nurl_main "a value used after it may have been released or handed on"
+# (joined's phi taken apart: each path stores its own view, of a block of
+# its own, into the one slot the read after the join reads)
+lv_j="$(awk '/^define i64 @__nurl_fn.joined\(/ { m = 1 } m && /= phi %String / { p = $1 } m && p != "" && $0 ~ ("store %String " p ", ") { sub(/.*, %String\* /, ""); print; exit }' "$TMP/lv.ll")"
+[ -n "$lv_j" ] || { echo "FAIL: joined's view slot not found"; fail=1; }
+lv_edit views_of_two_blocks_stored_on_two_paths_into_one_slot "FNR == NR { next } /^define i64 @__nurl_fn.joined\\(/ { m = 1 } m && /= call %String @__nurl_fn.fwd\\(/ { print; print \"  store %String \" \$1 \", %String* $lv_j\"; next } m && /= phi %String / { ph = \$1; next } m && ph != \"\" && \$0 ~ (\"store %String \" ph \", \") { next } { print } m && /^}/ { m = 0 }" \
+  && lv_refused "$TMP/lv_views_of_two_blocks_stored_on_two_paths_into_one_slot.ll" views_of_two_blocks_stored_on_two_paths_into_one_slot __nurl_fn.joined any
+# (across's owner released on each path of the branch, before the read
+# through the view after it)
+lv_a="$(awk '/^define i64 @__nurl_fn.across\(/ { m = 1 } m && /= load %String, %String\* / { a[$1] = $NF } m && /= call %String @__nurl_fn.fwd\(%String / { x = $NF; sub(/\)$/, "", x); print a[x]; exit }' "$TMP/lv.ll")"
+lv_arel="  call void @__dropif_String(i1 true, ptr $lv_a)"
+lv_edit the_owner_released_on_both_paths_before_a_read_through_its_view "FNR == NR { next } /^define i64 @__nurl_fn.across\\(/ { m = 1 } m && \$0 == \"$lv_arel\" { next } { print } m && /^(then_1|else_2):\$/ { print \"$lv_arel\" } m && /^}/ { m = 0 }" \
+  && lv_refused "$TMP/lv_the_owner_released_on_both_paths_before_a_read_through_its_view.ll" the_owner_released_on_both_paths_before_a_read_through_its_view __nurl_fn.across "a value used after it may have been released or handed on"
+# (either_read's owners released between the call and the read of its
+# result: one of them, then both - the result may be a view of either)
+lv_er="$(awk '/^define i64 @__nurl_fn.either_read\(/ { m = 1 } m && /= call %String @__nurl_fn.pick\(/ { print $1; exit }' "$TMP/lv.ll")"
+[ -n "$lv_er" ] || { echo "FAIL: either_read's call of pick not found"; fail=1; }
+for lv_n in 1 2; do
+  lv_edit "the_owners_released_before_a_read_of_one_of_two_views_$lv_n" "FNR == NR { if (\$0 ~ /^define i64 @__nurl_fn.either_read\\(/) p = 1; if (p && h < $lv_n && \$0 ~ /call void @__dropif_String\\(i1 true, ptr /) held[h++] = \$0; if (p && /^}/) p = 0; next } /^define i64 @__nurl_fn.either_read\\(/ { m = 1 } m && /call void @__dropif_String\\(i1 true, ptr / { for (q = 0; q < h; q++) if (\$0 == held[q]) next } m && index(\$0, \"(%String $lv_er)\") && \$0 !~ /@__nurl_fn.pick\\(/ { for (q = 0; q < h; q++) print held[q] } { print } m && /^}/ { m = 0 }" \
+    && lv_refused "$TMP/lv_the_owners_released_before_a_read_of_one_of_two_views_$lv_n.ll" "the_owners_released_before_a_read_of_one_of_two_views_$lv_n" __nurl_fn.either_read "a value used after it may have been released or handed on"
+done
+lv_edit a_lending_function_handing_back_a_clone "FNR == NR { next } /^define %String @__nurl_fn.fwd\\(/ { m = 1 } m && /^  ret %String %r[0-9]+\$/ { r = \$3; print \"  %rclone = call %String @__nurl_clone_String(%String \" r \")\"; print \"  ret %String %rclone\"; next } { print } m && /^}/ { m = 0 }" \
+  && lv_refused "$TMP/lv_a_lending_function_handing_back_a_clone.ll" a_lending_function_handing_back_a_clone __nurl_fn.fwd any
+lv_edit a_lending_function_handing_back_a_constant "FNR == NR { next } /^define %String @__nurl_fn.fwd\\(/ { m = 1 } m && /^  ret %String %r[0-9]+\$/ { print \"  ret %String zeroinitializer\"; next } { print } m && /^}/ { m = 0 }" \
+  && lv_refused "$TMP/lv_a_lending_function_handing_back_a_constant.ll" a_lending_function_handing_back_a_constant __nurl_fn.fwd "returns a value other than a block its summary says the result lends"
 # 2c. (AGORA-1106) an owner given another by name, then the source given a
 # new value before a load of it the clear was deferred to: validated; with
 # the source's clear deleted, the source still owns what o owns, and its

@@ -163,7 +163,7 @@ Statements:
 | `assign <place> <rvalue>` | a store |
 | `eval <rvalue>` | evaluated for its effects; the result is a number or nothing |
 | `if <op>` … `else` … `end` | `?`, and the operand of `\|` / `&` that may not run |
-| `match <op>`, `arm <pattern>` …, `end` | `??`; a payload binding is `let <v> payload <op> <variant> <i>` in its arm. The pattern is a variant, `T` / `F`, a number or `_`; an or-pattern's variants, each a word. `arm <variant> ?`: the arm is taken only where its literal payloads (`A 7 →`) and its guard (`A n ? > n 3 →`) hold, which the IR does not show (the guard's computation is in the arm, its result an `eval`): a reader that follows values refuses it (AGORA-1108) |
+| `match <op>`, `arm <pattern>` …, `end` | `??`; a payload binding is `let <v> payload <op> <variant> <i>` in its arm. The pattern is a variant, `T` / `F`, a number or `_`; an or-pattern's variants, each a word. `arm <variant> ?`: the arm is taken only where its literal payloads (`A 7 →`) and its guard (`A n ? > n 3 →`) hold, which the IR does not show (the guard's computation is in the arm, its result an `eval`): a reader that follows values refuses it (AGORA-1108). The `?` is on the arm line only (after an or-pattern's last variant): the arm's `payload` lines name the variant alone |
 | `loop` … `loopcond <op>` … `end` | `~ cond { }`: the condition's statements, the condition, the body. `loopcond T`: the condition is a literal that is true (`~ T {`, `~ 1 {`), so the loop is left only by a `break` or a `^` |
 | `foreach <v> <op>` … `end` | `~ x xs { }` |
 | `scope` … `end` | a scope: what is bound in it is released at its `end` |

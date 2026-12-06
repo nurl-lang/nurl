@@ -132,8 +132,26 @@ for i in $(seq 1 "$n"); do
     esac
 done
 
+# (a construct the IR leaves implicit is refused, never guessed: an
+# instance of a generic drop hook of the program's own runs where the IR
+# does not say, AGORA-1108)
+refused=0
+cat > "$TMP/gdrop.nu" <<'NU'
+: Cell [T] { T v i n }
+
+@ Cell_drop [T] sink ( Cell T ) c → v { ( nurl_println_int . c n ) }
+
+@ main → i {
+    : ( Cell i ) c @ ( Cell i ) { 7 3 }
+    ^ . c n
+}
+NU
+if "$NURLC" --emit-core=values "$TMP/gdrop.nu" > "$TMP/gdrop.core" 2>/dev/null \
+    && "$CERT" interp "$TMP/gdrop.core" 2>&1 >/dev/null | grep -qF "interp-unsupported: a drop hook of the program's own, whose calls the IR leaves implicit: Cell_drop__"; then :
+else echo "  NOT REFUSED  an instance of a generic drop hook of the program's own"; refused=1; fi
+
 echo "interp: $agree agree, $disagree disagree, $unsup not run (by reason below), $noir with no IR or no binary"
 [ -z "$agreed_ex" ] || echo "  examples that agree:$agreed_ex"
 sort "$TMP/reasons" | uniq -c | sort -rn | sed 's/^/  /'
 [ "$lost" = 0 ] || echo "  $lost programs with no verdict"
-[ "$disagree" = 0 ] && [ "$slow" = 0 ] && [ "$lost" = 0 ] && [ "$xrc" = 0 ]
+[ "$disagree" = 0 ] && [ "$slow" = 0 ] && [ "$lost" = 0 ] && [ "$xrc" = 0 ] && [ "$refused" = 0 ]

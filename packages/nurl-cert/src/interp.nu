@@ -41,6 +41,11 @@ $ `llvm_ir.nu`
 : i IX_PANIC 4
 : i IX_UNSUP 5
 
+// (AGORA-1108) the interpreter's bounds: statements run, and what its heap
+// holds (`hsize`)
+: i IX_STEP_MAX 50000000
+: i IX_HEAP_MAX 16000000
+
 // The interpreter's state: what was printed, the value a `ret` gave, and
 // the panic's message or the reason a construct is not run.
 : IState {
@@ -50,6 +55,11 @@ $ `llvm_ir.nu`
     i depth
     i steps
     i end
+    // (AGORA-1108) what the heap holds: an entry per value, its items, a
+    // String's bytes (none is ever given back: a run that keeps making
+    // values is refused at IX_HEAP_MAX, as one that keeps running is at
+    // IX_STEP_MAX)
+    i hsize
     // the texts the run made: a value of type `i8*` is an index here
     ( Vec String ) strs
     // the last call's `inout` parameters: their positions and final values
@@ -114,6 +124,7 @@ $ `llvm_ir.nu`
     ( vec_push [( Vec i )] . st hitems ( vec_clone [i] items ) )
     ( vec_push [( Vec i )] . st hrefs ( vec_clone [i] refs ) )
     ( vec_push [String] . st hbytes ( string_new ) )
+    = . st hsize + + . st hsize 1 ( vec_len [i] items )
     ^ + IX_HB h
 }
 
@@ -122,6 +133,7 @@ $ `llvm_ir.nu`
     : ( Vec i ) none ( vec_new [i] )
     : i v ( _ix_new st HK_STR `-` none none )
     ( vec_put [String] . st hbytes - v IX_HB ( string_clone bytes ) )
+    = . st hsize + . st hsize ( string_len bytes )
     ^ v
 }
 
@@ -481,6 +493,14 @@ $ `llvm_ir.nu`
     ^ ( string_from `i1` )
 }
 
+// A step of the run: T, with the reason, once it is past a bound.
+@ _ix_tick inout IState st → b {
+    = . st steps + . st steps 1
+    ? > . st steps IX_STEP_MAX { = . st why ( string_from `a run longer than the interpreter's bound` ) ^ T } {}
+    ? > . st hsize IX_HEAP_MAX { = . st why ( string_from `a run that holds more than the interpreter's heap bound` ) ^ T } {}
+    ^ F
+}
+
 @ _ix_unsup inout IState st s why → i {
     = . st why ( string_from why )
     ^ IX_UNSUP
@@ -756,8 +776,7 @@ $ `llvm_ir.nu`
 @ _ix_range CoreIR ir CoreFn fn IBlocks bl inout ( Vec i ) vals inout IState st i a i z → i {
     : ~ i k a
     ~ < k z {
-        = . st steps + . st steps 1
-        ? > . st steps 50000000 { ^ ( _ix_unsup st `a run longer than the interpreter's bound` ) } {}
+        ? ( _ix_tick st ) { ^ IX_UNSUP } {}
         : s w ( _ix_w fn k 0 )
         ? | | | != 0 ( nurl_str_eq w `line` ) != 0 ( nurl_str_eq w `drop` ) != 0 ( nurl_str_eq w `nop` ) == 0 ( nurl_str_len w ) {
             = k + k 1
@@ -824,8 +843,7 @@ $ `llvm_ir.nu`
                                     : ~ b go T
                                     ~ go {
                                         // (each round counts, an empty one too)
-                                        = . st steps + . st steps 1
-                                        ? > . st steps 50000000 { ^ ( _ix_unsup st `a run longer than the interpreter's bound` ) } {}
+                                        ? ( _ix_tick st ) { ^ IX_UNSUP } {}
                                         : i rc ( _ix_range ir fn bl vals st + k 1 m )
                                         ? != rc IX_NEXT { ^ rc } {}
                                         : i c ?? ( _ix_op fn vals st m 0 ( _ix_w fn m 1 ) ) { T x → x F ex → { ^ ( _ix_unsup st ( string_data ex ) ) } }
@@ -923,8 +941,7 @@ $ `llvm_ir.nu`
     : i h ( _ix_obj st v )
     : ~ i q 0
     ~ < q ( _ix_nitems st h ) {
-        = . st steps + . st steps 1
-        ? > . st steps 50000000 { ^ ( _ix_unsup st `a run longer than the interpreter's bound` ) } {}
+        ? ( _ix_tick st ) { ^ IX_UNSUP } {}
         : i ev ( _ix_item st h q )
         ( _ix_store fn vals p ? ( _ix_isref st h q ) ( _ix_copy st ev ) ev )
         : i r ( _ix_range ir fn bl vals st + k 1 e )
@@ -1089,7 +1106,12 @@ $ `llvm_ir.nu`
         : i idx ( vec_at [i] args 1 )
         : b inb & >= idx 0 < idx n
         ? == api API_VEC_GET {
-            = . st rv ? inb ( _ix_some st ( _ix_copy st ( _ix_item st h idx ) ) ( _ix_isref st h idx ) ) ( _ix_nonev st )
+            // (an item held by value is a copy of its own: only one held
+            // by reference is copied, a number is never taken for a handle)
+            ? ! inb { = . st rv ( _ix_nonev st ) ^ IX_NEXT } {}
+            : i gv ( _ix_item st h idx )
+            : b grf ( _ix_isref st h idx )
+            = . st rv ( _ix_some st ? grf ( _ix_copy st gv ) gv grf )
             ^ IX_NEXT
         } {}
         ? == api API_VEC_AT {
@@ -1117,6 +1139,7 @@ $ `llvm_ir.nu`
         : i rf ? ( _ix_isref_ty ( string_data ety ) ) 1 0
         : b _u ( vec_update [( Vec i )] . st hitems h \ inout ( Vec i ) xs → v { ( vec_push [i] xs x ) } )
         : b _r ( vec_update [( Vec i )] . st hrefs h \ inout ( Vec i ) xs → v { ( vec_push [i] xs rf ) } )
+        = . st hsize + . st hsize 1
         = . st rv 0
         ^ IX_NEXT
     } {}
@@ -1135,21 +1158,30 @@ $ `llvm_ir.nu`
         = . st rv 0
         ^ IX_NEXT
     } {}
-    // a String's
-    : String b ( string_clone ( vec_at [String] . st hbytes h ) )
-    ? == api API_STR_LEN { = . st rv ( string_len b ) ^ IX_NEXT } {}
-    ? == api API_STR_DATA { = . st rv ( _ix_text st b ) ^ IX_NEXT } {}
-    ? == api API_STR_CLONE { = . st rv ( _ix_new_str st b ) ^ IX_NEXT } {}
+    // a String's (its bytes read in place: copied only where a model
+    // makes a new text or String of them)
+    ? == api API_STR_LEN { = . st rv ( string_len ( vec_at [String] . st hbytes h ) ) ^ IX_NEXT } {}
+    ? == api API_STR_DATA {
+        : String b ( string_clone ( vec_at [String] . st hbytes h ) )
+        = . st rv ( _ix_text st b )
+        ^ IX_NEXT
+    } {}
+    ? == api API_STR_CLONE {
+        : String b ( string_clone ( vec_at [String] . st hbytes h ) )
+        = . st rv ( _ix_new_str st b )
+        ^ IX_NEXT
+    } {}
     ? == api API_STR_EQ {
         : i h2 ( _ix_arg_obj st args 1 HK_STR )
         ? < h2 0 { ^ ( _ix_unsup2 st `a library call on what is no String of the run: ` callee ) } {}
-        = . st rv ? ( string_eq b ( vec_at [String] . st hbytes h2 ) ) 1 0
+        = . st rv ? ( string_eq ( vec_at [String] . st hbytes h ) ( vec_at [String] . st hbytes h2 ) ) 1 0
         ^ IX_NEXT
     } {}
     ? == api API_STR_PUSH_STR {
         ? != na 2 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
         : String t ?? ( _ix_cstr st ( vec_at [i] args 1 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
         : b _u ( vec_update [String] . st hbytes h \ inout String x → v { ( string_push_str x ( string_data t ) ) } )
+        = . st hsize + . st hsize ( string_len t )
         = . st rv 0
         ^ IX_NEXT
     } {}
@@ -1157,6 +1189,7 @@ $ `llvm_ir.nu`
         ? != na 2 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
         : i c & ( vec_at [i] args 1 ) 255
         : b _u ( vec_update [String] . st hbytes h \ inout String x → v { ( string_push_char x c ) } )
+        = . st hsize + . st hsize 1
         = . st rv 0
         ^ IX_NEXT
     } {}
@@ -1297,7 +1330,7 @@ $ `llvm_ir.nu`
 // value in st.rv, IX_PANIC, IX_UNSUP), and the message.
 @ interp_main CoreIR ir → IState {
     : ~ IState st @ IState {
-        ( string_new ) ( string_new ) 0 0 0 0 ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] )
+        ( string_new ) ( string_new ) 0 0 0 0 0 ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] )
         ( map_new [String i] ) ( vec_new [i] )
         ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] )
@@ -1331,18 +1364,31 @@ $ `llvm_ir.nu`
     // the IR leaves a scope's drops and a value's copies implicit - the
     // decider of drops is stage S3, §7 - so where such a hook runs, and
     // what it prints, is not the interpreter's to say)
+    // (a generic type's instances name their generic in `base`: its hook's
+    // instances name theirs in `template`)
+    : ( HashMap String i ) ty_bases ( map_new [String i] )
+    = k 0
+    ~ < k ( vec_len [CoreTy] . ir tys ) {
+        : CoreTy bt ( vec_at [CoreTy] . ir tys k )
+        ? > ( string_len . bt base ) 0 { ( ll_map_set ty_bases ( string_data . bt base ) 1 ) } {}
+        = k + k 1
+    }
     = k 0
     ~ < k ( vec_len [CoreFn] . ir fns ) {
         : CoreFn hf ( vec_at [CoreFn] . ir fns k )
-        // (`@ T_drop sink T`, a struct's own drop hook: T a type of the IR)
+        : s hname ? > ( string_len . hf template ) 0 ( string_data . hf template ) ( string_data . hf name )
+        // (`@ T_drop sink T`, a struct's own drop hook: T a type of the IR,
+        // or a generic one some type of the IR is an instance of)
         : ~ b own_hook F
-        : i hn ( string_len . hf name )
-        ? & > hn 5 ( string_ends_with . hf name `_drop` ) {
+        : String hs ( string_from hname )
+        : i hn ( string_len hs )
+        ? & > hn 5 ( string_ends_with hs `_drop` ) {
+            : String stem ( string_substr hs 0 - hn 5 )
             : String tn ( string_from `%` )
-            ( string_push_str tn ( string_data ( string_substr . hf name 0 - hn 5 ) ) )
-            = own_hook >= ( core_ty_index ir ( string_data tn ) ) 0
+            ( string_push_str tn ( string_data stem ) )
+            = own_hook | >= ( core_ty_index ir ( string_data tn ) ) 0 ( ll_map_has ty_bases ( string_data stem ) )
         } {}
-        ? & | own_hook ( string_starts_with . hf name `drop__` ) ! ( string_starts_with . hf file `stdlib/` ) {
+        ? & | own_hook ( string_starts_with hs `drop__` ) ! ( string_starts_with . hf file `stdlib/` ) {
             = . st end ( _ix_unsup2 st `a drop hook of the program's own, whose calls the IR leaves implicit: ` ( string_data . hf name ) )
             ^ st
         } {}

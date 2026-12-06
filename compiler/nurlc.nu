@@ -28626,11 +28626,14 @@ unsafe @ eng_print_types → v {
 }
 
 // An arm of the match on `op` begins: `variant` is its pattern (a
-// variant, `T` / `F`, a number, `_`; an or-pattern's names).
-@ core_match_arm s variant i op → v {
+// variant, `T` / `F`, a number, `_`; an or-pattern's names). `cond`: the
+// arm is taken only where its literal payloads and its guard hold, which
+// the IR does not show - its arm line carries ` ?` after the pattern (its
+// payload lines name the variant alone).
+@ core_match_arm s variant b cond i op → v {
     = g_core_match_op op
     = g_core_match_var ( __core_in variant )
-    ( core_w CO_ARM ) ( core_w g_core_match_var )
+    ( core_w CO_ARM ) ( core_w ? cond ( __core_in ( nurl_str_cat variant ` ?` ) ) g_core_match_var )
     ( core_scope_begin )
 }
 
@@ -47733,7 +47736,7 @@ unsafe @ gen_match i lex i syms i cg → s {
             // a reader that follows values to refuse - an `eval` of the
             // guard alone would read as an arm taken on its variant,
             // AGORA-1108)
-            ? != 0 g_core_live { ( core_match_arm ? has_or ( nurl_str_cat3 pattern_name ` ` or_names ) ? | has_lit != 0 has_guard ( nurl_str_cat pattern_name ` ?` ) pattern_name __cm_op ) } {}
+            ? != 0 g_core_live { ( core_match_arm ? has_or ( nurl_str_cat3 pattern_name ` ` or_names ) pattern_name | has_lit != 0 has_guard __cm_op ) } {}
             : i __cmt g_core_tmp_n
             : i body_pos ( nurl_lex_cur_start lex )
 

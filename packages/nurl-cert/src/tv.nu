@@ -122,6 +122,14 @@ $ `tv_core.nu`
     // call lends back whole (__tv_lent_call_view): never a temporary of the
     // caller's, whatever the callee's summary says of a fresh result
     ( HashMap String i ) lviews
+    // (AGORA-1126) a call's result that may be a view of any of several of
+    // the arguments it lends back whole (`pick a b`) -> how many slots
+    // `mv_slot` holds for it, keyed `<reg>\t<k>`: those arguments' values'
+    // (-1: one the walk does not follow). A read of it reads every one. A
+    // register names the same values on every path (SSA; a load's slot is
+    // its own, vslot_map): the slots each visit finds are added up
+    ( HashMap String i ) mv_n
+    ( HashMap String i ) mv_slot
 }
 
 // The local slot (an alloca) the address `p` points into, followed back
@@ -944,6 +952,32 @@ $ `tv_core.nu`
         } {}
         = k + k 1
     }
+    // (AGORA-1126) bor_val: a borrowed slot two paths stored values of
+    // different slots into names neither (-2, which a load of it refuses:
+    // the view it holds may be of either block, and either may be gone); a
+    // slot one path stored no tracked value into keeps the other's, whose
+    // block every load then reads - no weaker than either path
+    ? | > ( map_len [String i] . a bor_val ) 0 > ( map_len [String i] . b bor_val ) 0 {
+        : ( Vec String ) bvk ( map_keys [String i] . b bor_val )
+        : i nbv ( vec_len [String] bvk )
+        = k 0
+        ~ < k nbv {
+            : s ky ( string_data ( vec_at [String] bvk k ) )
+            : i vb ( ll_map_get . b bor_val ky )
+            // (-1: no entry; ll_map_has would read a -2 as none too)
+            : i va ( ll_map_get . a bor_val ky )
+            ? == va -1 {
+                ( ll_map_set . a bor_val ky vb )
+                = chg T
+            } {
+                ? & != va vb != va -2 {
+                    ( ll_map_set . a bor_val ky -2 )
+                    = chg T
+                } {}
+            }
+            = k + k 1
+        }
+    } {}
     // Intersect moved_to
     : ( Vec String ) mvk ? == 0 ( map_len [String i] . a moved_to ) ( vec_new [String] ) ( map_keys [String i] . a moved_to )
     : i nmv ( vec_len [String] mvk )
@@ -1136,9 +1170,50 @@ $ `tv_core.nu`
 // A use of tracked register `reg` (AGORA-1017 review): the value it holds
 // must not have been released or handed on, so the model reads it (`read`
 // on its virtual slot, which Lean checks too). F when it may be released.
-@ __tv_use_read inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → b {
+@ __tv_use_read inout TvAbs abs ( Vec TvOp ) ops TvMeta meta TvPtrInfo pi s reg → b {
     : i vs ( ll_map_get . meta reg_slot reg )
-    ? < vs 0 { ^ T } {}
+    ? < vs 0 {
+        // (AGORA-1126) a view of any of several arguments: each one's block
+        // must still be there (one the walk does not follow: not known)
+        : i mn ( ll_map_get . pi mv_n reg )
+        : ~ i q 0
+        ~ < q mn {
+            : i mvs ( __tv_mv_slot pi reg q )
+            ? < mvs 0 { ^ F } {}
+            ? ! ( __tv_use_read_slot abs ops meta mvs ) { ^ F } {}
+            = q + q 1
+        }
+        ^ T
+    } {}
+    ^ ( __tv_use_read_slot abs ops meta vs )
+}
+
+// (AGORA-1126) The k-th slot a view of several arguments may be of.
+@ __tv_mv_slot TvPtrInfo pi s reg i k → i {
+    : String ky ( string_from reg )
+    ( string_push_char ky 9 )
+    ( string_push_int ky k )
+    ^ ( ll_map_get . pi mv_slot ( string_data ky ) )
+}
+
+// (AGORA-1126) Adds slot `vs` to those view `reg` may be of.
+@ __tv_mv_add TvPtrInfo pi s reg i vs → v {
+    : i mn ( ll_map_get . pi mv_n reg )
+    : i n ? < mn 0 0 mn
+    : ~ i q 0
+    ~ < q n {
+        ? == ( __tv_mv_slot pi reg q ) vs { ^ } {}
+        = q + q 1
+    }
+    : String ky ( string_from reg )
+    ( string_push_char ky 9 )
+    ( string_push_int ky n )
+    ( ll_map_set . pi mv_slot ( string_data ky ) vs )
+    ( ll_map_set . pi mv_n reg + n 1 )
+}
+
+// A read of the value slot `vs` holds (__tv_use_read).
+@ __tv_use_read_slot inout TvAbs abs ( Vec TvOp ) ops TvMeta meta i vs → b {
     : TvOp rop @ TvOp { OP_READ vs 0 }
     ? ( tv_step_abs abs rop ) {
         ( vec_push [TvOp] ops rop )
@@ -1248,7 +1323,7 @@ $ `tv_core.nu`
     ? > depth 4096 { ^ T } {}
     ( ll_map_set seen reg 1 )
     // (a register gone dead, or stored into a tracked slot: `dead_slot`)
-    ? | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) | ( ll_map_has slot_idx reg ) ( ll_map_has dead_slot reg ) { ^ T } {}
+    ? | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) | | ( ll_map_has slot_idx reg ) ( ll_map_has dead_slot reg ) ( ll_map_has . pi mv_n reg ) { ^ T } {}
     : i di ( ll_map_get . pi def_idx reg )
     ? < di 0 { ^ F } {}
     : String d ( string_trim ( vec_at [String] . pi def_rhs di ) )
@@ -2326,6 +2401,7 @@ $ `tv_core.nu`
     ( vec_push [i] cyc_v 0 )
     : TvPtrInfo pinfo @ TvPtrInfo {
         local params_map def_idx def_rhs all_lines pti_srcs pti_unk ( map_new [String i] ) fpti_v cyc_v ( map_new [String i] )
+        ( map_new [String i] ) ( map_new [String i] )
     }
 
     // D0d: check never-moved temporaries
@@ -3293,6 +3369,9 @@ $ `tv_core.nu`
                     } {
                         ? ( ll_map_has borrowed ptr ) {
                             : i bv ( ll_map_get . meta bor_val ptr )
+                            ? == bv -2 {
+                                ^ ( __tv_res_unsup fname `reads a slot that holds views of different blocks on different paths` )
+                            } {}
                             ? >= bv 0 {
                                 ( ll_map_set . meta reg_slot r bv )
                             } {}
@@ -3382,7 +3461,7 @@ $ `tv_core.nu`
                         ? ( ll_map_has . meta reg_maybe ( string_data . mc1 src ) ) { ( ll_map_set . meta reg_maybe res 1 ) } {}
                     } {
                         // a clone that may run reads its source: it must still be there
-                        ? & ! ( __tv_use_read abs ops meta ( string_data . mc1 src ) ) == 0 ( string_len lax_mis ) {
+                        ? & ! ( __tv_use_read abs ops meta pinfo ( string_data . mc1 src ) ) == 0 ( string_len lax_mis ) {
                             ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
                         } {}
                         ? & == kv 1 == fl 1 {
@@ -3412,7 +3491,7 @@ $ `tv_core.nu`
                     ( ll_map_del . meta reg_slot res )
                     ( ll_map_del . meta reg_maybe res )
                     // a clone that may run (condition true or not known) reads its source
-                    ? & & != fl 0 ! ( __tv_use_read abs ops meta ( string_data . mc0 src ) ) == 0 ( string_len lax_mis ) {
+                    ? & & != fl 0 ! ( __tv_use_read abs ops meta pinfo ( string_data . mc0 src ) ) == 0 ( string_len lax_mis ) {
                         ^ ( __tv_res_unsup fname `a value cloned after it may have been released or handed on` )
                     } {}
                     ? == fl 1 {
@@ -4593,7 +4672,7 @@ $ `tv_core.nu`
                         ~ < uri nur {
                             : s ur ( string_data ( vec_at [String] use_regs uri ) )
                             ? ! ( tv_vec_has_s sink_regs ur ) {
-                                ? & ! ( __tv_use_read abs ops meta ur ) == 0 ( string_len lax_mis ) {
+                                ? & ! ( __tv_use_read abs ops meta pinfo ur ) == 0 ( string_len lax_mis ) {
                                     ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )
                                 } {}
                             } {}
@@ -4717,7 +4796,25 @@ $ `tv_core.nu`
                             : String la ( __tv_lent_call_arg ctx pinfo lent_params load_src_idx load_src_ptr cres )
                             : i lvs ? > ( string_len la ) 0 ( ll_map_get . meta reg_slot ( string_data la ) ) -1
                             ? >= lvs 0 { ( ll_map_set . meta reg_slot cres lvs ) } { ( ll_map_del . meta reg_slot cres ) }
-                        } {}
+                        } {
+                            // of several (`pick a b`): a view of any one of
+                            // them, each a read of it reads (mv_n); a
+                            // parameter it borrows outlives the function
+                            : ( Vec String ) mla ( __tv_lent_call_multi ctx pinfo cres )
+                            ? > ( vec_len [String] mla ) 0 {
+                                ( ll_map_set . pinfo lviews cres 1 )
+                                ( ll_map_del . meta reg_slot cres )
+                                ? ! ( ll_map_has . pinfo mv_n cres ) { ( ll_map_set . pinfo mv_n cres 0 ) } {}
+                                : ~ i mq 0
+                                ~ < mq ( vec_len [String] mla ) {
+                                    : s ma ( string_data ( vec_at [String] mla mq ) )
+                                    ? ! ( ll_map_has lent_params ma ) {
+                                        ( __tv_mv_add pinfo cres ? ( ll_is_reg ma ) ( ll_map_get . meta reg_slot ma ) -1 )
+                                    } {}
+                                    = mq + mq 1
+                                }
+                            } {}
+                        }
                     } {}
                     = handled T
                 } {}
@@ -4919,7 +5016,8 @@ $ `tv_core.nu`
                             }
                         }
                     } {}
-                    ? & & > ( string_len . mr val_reg ) 0 ! ret_lent ( ll_map_has . ctx lend_whole fname ) {
+                    // (a constant handed back, with no register: lends no block either)
+                    ? & ! ret_lent ( ll_map_has . ctx lend_whole fname ) {
                         ^ ( __tv_res_unsup fname `returns a value other than a block its summary says the result lends` )
                     } {}
                     // Clean up dead virtual slots before `retOK`
@@ -5038,11 +5136,11 @@ $ `tv_core.nu`
                     } {}
                     // A phi forwarding a tracked value: its result would be one
                     // more name of the block that the model does not follow.
-                    ? & | >= vs 0 ( ll_map_has . meta agg_of rn ) ( string_starts_with ( string_trim rhs ) `phi ` ) {
+                    ? & | | >= vs 0 ( ll_map_has . meta agg_of rn ) ( ll_map_has . pinfo mv_n rn ) ( string_starts_with ( string_trim rhs ) `phi ` ) {
                         ^ ( __tv_res_unsup fname `a tracked value forwarded through a phi` )
                     } {}
                     ? ! ( string_starts_with ( string_trim rhs ) `phi ` ) {
-                        ? & ! ( __tv_use_read abs ops meta rn ) == 0 ( string_len lax_mis ) {
+                        ? & ! ( __tv_use_read abs ops meta pinfo rn ) == 0 ( string_len lax_mis ) {
                             ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )
                         } {}
                     } {}
@@ -5093,6 +5191,35 @@ $ `tv_core.nu`
                 ? ( __tv_live pinfo live_out lob rn ) { ( vec_push [i] live_vs ( ll_map_get . meta reg_slot rn ) ) } {}
                 = ri + ri 1
             }
+            // (AGORA-1126) nor those a view of several arguments live out
+            // may be of (mv_n)
+            ? > ( map_len [String i] . pinfo mv_n ) 0 {
+                : ( Vec String ) mks ( map_keys [String i] . pinfo mv_n )
+                : ~ i mq 0
+                ~ < mq ( vec_len [String] mks ) {
+                    : s mrn ( string_data ( vec_at [String] mks mq ) )
+                    ? ( __tv_live pinfo live_out lob mrn ) {
+                        : ~ i mz 0
+                        ~ < mz ( ll_map_get . pinfo mv_n mrn ) {
+                            : i mzs ( __tv_mv_slot pinfo mrn mz )
+                            ? >= mzs 0 { ( vec_push [i] live_vs mzs ) } {}
+                            = mz + mz 1
+                        }
+                    } {}
+                    = mq + mq 1
+                }
+            } {}
+            // (AGORA-1126) nor those a borrowed slot holds a view of
+            // (bor_val): a load of the slot in a later block reads that value
+            ? > ( map_len [String i] . meta bor_val ) 0 {
+                : ( Vec String ) bks ( map_keys [String i] . meta bor_val )
+                : ~ i bi 0
+                ~ < bi ( vec_len [String] bks ) {
+                    : i bvs ( ll_map_get . meta bor_val ( string_data ( vec_at [String] bks bi ) ) )
+                    ? >= bvs 0 { ( vec_push [i] live_vs bvs ) } {}
+                    = bi + bi 1
+                }
+            } {}
             = ri 0
             ~ < ri nrk {
                 : s rn ( string_data ( vec_at [String] rks ri ) )
@@ -5406,6 +5533,12 @@ $ `tv_core.nu`
     : i mk ( ll_map_get . ctx lend_of ( string_data cn ) )
     : i si ( ll_map_get . ctx sink_of ( string_data cn ) )
     ? | <= mk 0 < si 0 { ^ F } {}
+    // (one argument lent: the view is of its block, which the walk follows
+    // through that argument's slot. A result that may be either of two
+    // (`pick a b`) names no one block a read must find alive, so it is no
+    // view here: the caller is read as before, and refused where it binds
+    // the result with no drop flag)
+    ? != 0 & mk - mk 1 { ^ F } {}
     : i na ( vec_len [String] . dc arg_regs )
     ? | != na ( vec_at [i] . ctx sink_arity si ) >= na 62 { ^ F } {}
     // (no parameter past the call's arguments is lent)
@@ -5426,6 +5559,41 @@ $ `tv_core.nu`
         = k + k 1
     }
     ^ T
+}
+
+// (AGORA-1126) The arguments a call lends back whole when it lends more
+// than one (`pick a b`): its result may be a view of any of them. None
+// when the call is no such call; `` for one the walk cannot name (past 62
+// arguments, or one the callee also takes).
+@ __tv_lent_call_multi TvCtx ctx TvPtrInfo pi s reg → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    ? == 0 ( map_len [String i] . ctx lend_whole ) { ^ out } {}
+    : i di ( ll_map_get . pi def_idx reg )
+    ? < di 0 { ^ out } {}
+    : s rhs ( string_data ( vec_at [String] . pi def_rhs di ) )
+    ? ! ( __tv_names_lend_whole ctx rhs ) { ^ out } {}
+    : LlCall dc ( ll_parse_call rhs )
+    ? | | ! . dc is_call ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ out } {}
+    : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
+    ? ! ( ll_map_has . ctx lend_whole ( string_data cn ) ) { ^ out } {}
+    : i mk ( ll_map_get . ctx lend_of ( string_data cn ) )
+    // (one lent, or none: __tv_lent_call_view's)
+    ? | <= mk 0 == 0 & mk - mk 1 { ^ out } {}
+    : i na ( vec_len [String] . dc arg_regs )
+    ? | >= na 62 != 0 >> mk na { ( vec_push [String] out ( string_new ) ) ^ out } {}
+    : i si ( ll_map_get . ctx sink_of ( string_data cn ) )
+    : ~ i k 0
+    ~ < k na {
+        ? != 0 & mk << 1 k {
+            ? & >= si 0 ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs si ) k ) {
+                ( vec_push [String] out ( string_new ) )
+            } {
+                ( vec_push [String] out ( string_clone ( vec_at [String] . dc arg_regs k ) ) )
+            }
+        } {}
+        = k + k 1
+    }
+    ^ out
 }
 
 // (AGORA-1126) Does the first `@name` of LLVM text `rhs` (a call's
