@@ -554,6 +554,7 @@ $ `stdlib/core/slice.nu`
 : i ST_GONE 2  // the places a part was taken out of (a set)
 : i ST_DEFERS 3  // the `;` blocks armed, oldest first (a sequence of statement offsets)
 : i ST_PBD 4  // the parameters written back into their slots on this path (a set of indices; agora #870)
+: ~ i g_f_pbd 0  // 1: a path of this function recorded a write-back (ST_PBD): the joins meet the sets
 : i ST_VARS 5  // then one word a variable: its value (an AV, a sequence of 4 words)
 : ~ i g_av_none 0  // the AV of a value with nothing to follow, in this function's sequences
 : ~ i g_st_free -1  // state vectors to use again
@@ -14332,6 +14333,7 @@ unsafe @ eng_keep_fn → v {
     = g_f_links ( im_new )
     // (made on their first entry: most functions have none)
     ? >= g_f_held_at 0 { ( wv_drop g_f_held_at ) = g_f_held_at -1 } {}
+    = g_f_pbd 0
     ? >= g_f_gone_at 0 { ( wv_drop g_f_gone_at ) = g_f_gone_at -1 } {}
     = g_av_none ( av_make OW_N 0 0 0 F )
 }
@@ -14655,9 +14657,12 @@ unsafe @ eng_keep_fn → v {
     ( wv_put a ST_DEAD ( sq_union ( st_dead a ) ( st_dead b ) ) )
     ( wv_put a ST_GONE ( sq_union ( st_gone a ) ( st_gone b ) ) )
     // (a write-back is one where every path made it)
-    : i pba ( wv_at a ST_PBD )
-    : i pbb ( wv_at b ST_PBD )
-    ? != pba pbb { ( wv_put a ST_PBD ( sq_isect pba pbb ) ) } {}
+    // (most functions write nothing back: no set to meet)
+    ? != 0 g_f_pbd {
+        : i pba ( wv_at a ST_PBD )
+        : i pbb ( wv_at b ST_PBD )
+        ? != pba pbb { ( wv_put a ST_PBD ( sq_isect pba pbb ) ) } {}
+    } {}
     // a block armed on one path may run: it is checked as if it does
     : i da ( st_defers a )
     : i db ( st_defers b )
@@ -14835,6 +14840,12 @@ unsafe @ eng_keep_fn → v {
 @ sm_n i f i field → i { ^ ( wv_at g_sm_w ( sm_word f field ) ) }
 
 @ sm_at i f i field i k → i { ^ ( wv_at g_sm_w + + ( sm_word f field ) 1 k ) }
+
+// A field of a summary already found (`w`, from sm_word), read in place:
+// a loop over a set finds the field once, not once a member.
+@ smw_n i w → i { ^ ( wv_at g_sm_w w ) }
+
+@ smw_at i w i k → i { ^ ( wv_at g_sm_w + + w 1 k ) }
 
 // Is `w` in that set of the summary? (The sets are in order.)
 @ sm_has i f i field i w → b {
@@ -20012,32 +20023,37 @@ unsafe @ eng_byte s w i k → i {
 
 // ── Ownership engine: a call ─────────────────────────────────────────
 @ sm_mode i sm i k → i {
-    ? >= k ( sm_n sm SM_MODES ) { ^ -1 } {}
-    ^ ( sm_at sm SM_MODES k )
+    : i w ( sm_word sm SM_MODES )
+    ? >= k ( smw_n w ) { ^ -1 } {}
+    ^ ( smw_at w k )
 }
 
 // May the callee change argument `k`: an `inout` parameter, or one it
 // changes or stores into?
 @ sm_changes_arg i sm i k → b {
     ? == ( sm_mode sm k ) PM_INOUT { ^ T } {}
+    : i we ( sm_word sm SM_EFFECTS )
     : ~ i e 0
-    ~ < e ( sm_n sm SM_EFFECTS ) { ? == ( tp_at ( sm_at sm SM_EFFECTS e ) 3 0 ) k { ^ T } {} = e + e 1 }
+    ~ < e ( smw_n we ) { ? == ( tp_at ( smw_at we e ) 3 0 ) k { ^ T } {} = e + e 1 }
+    : i ws ( sm_word sm SM_STORES )
     = e 0
-    ~ < e ( sm_n sm SM_STORES ) { ? == ( tp_at ( sm_at sm SM_STORES e ) 5 0 ) k { ^ T } {} = e + e 1 }
+    ~ < e ( smw_n ws ) { ? == ( tp_at ( smw_at ws e ) 5 0 ) k { ^ T } {} = e + e 1 }
     ^ F
 }
 
 // Does the callee keep parameter `k`, or a part of it, past the call: in
 // its result or in another argument?
 @ sm_keeps_arg i sm i k → b {
+    : i wr ( sm_word sm SM_RHOLDS )
     : ~ i e 0
-    ~ < e ( sm_n sm SM_RHOLDS ) {
-        ? == ( tp_at ( sm_at sm SM_RHOLDS e ) 4 1 ) k { ^ T } {}
+    ~ < e ( smw_n wr ) {
+        ? == ( tp_at ( smw_at wr e ) 4 1 ) k { ^ T } {}
         = e + e 1
     }
+    : i ws ( sm_word sm SM_STORES )
     = e 0
-    ~ < e ( sm_n sm SM_STORES ) {
-        ? == ( tp_at ( sm_at sm SM_STORES e ) 5 2 ) k { ^ T } {}
+    ~ < e ( smw_n ws ) {
+        ? == ( tp_at ( smw_at ws e ) 5 2 ) k { ^ T } {}
         = e + e 1
     }
     ^ F
@@ -20829,14 +20845,16 @@ unsafe @ eng_byte s w i k → i {
     // arguments are frozen for its duration). (An argument the call stores
     // by value where it replaces is read - copied, or taken out of the old
     // value - before the old value goes.)
-    : i ne ( sm_n sm SM_EFFECTS )
+    // (the effects, found once: every loop below reads them in place)
+    : i wef ( sm_word sm SM_EFFECTS )
+    : i ne ( smw_n wef )
     : i ns ( sm_n sm SM_STORES )
     // (how many parameters the callee writes back into their slots: most
     // callees, none)
     : i npb ( sm_n sm SM_PUTBACK )
     : ~ i e 0
     ~ < e ne {
-        : i t ( sm_at sm SM_EFFECTS e )
+        : i t ( smw_at wef e )
         : i k ( tp_at t 3 0 )
         : i eff ( tp_at t 3 2 )
         ? & < k n ( op_is_place ( wv_at ops k ) ) {
@@ -20993,7 +21011,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i changed 0
     = e 0
     ~ < e ne {
-        : i t ( sm_at sm SM_EFFECTS e )
+        : i t ( smw_at wef e )
         ? ( eng_eff_changes st sm ops avs n t ) { = changed ( sq_add changed ( tp_at t 3 0 ) ) } {}
         = e + e 1
     }
@@ -21066,7 +21084,7 @@ unsafe @ eng_byte s w i k → i {
                         : ~ i at 0
                         : ~ i ce 0
                         ~ < ce ne {
-                            : i tc ( sm_at sm SM_EFFECTS ce )
+                            : i tc ( smw_at wef ce )
                             ? == ( tp_at tc 3 0 ) k {
                                 ? ( eng_eff_changes st sm ops avs n tc ) {
                                     : ~ i ra 0
@@ -21567,6 +21585,7 @@ unsafe @ eng_byte s w i k → i {
             // paths only; check.py's pbd, agora #870)
             ? & & == ( pl_path ( wv_at ops pk ) ) 0 >= ( fv_pidx wv ) 0 == g_chain_on 0 {
                 ( wv_put st ST_PBD ( sq_add ( st_pbd st ) ( fv_pidx wv ) ) )
+                = g_f_pbd 1
             } {}
         } {}
         = e + e 1
@@ -21579,7 +21598,7 @@ unsafe @ eng_byte s w i k → i {
     = g_ek_ctx EC_CALL = g_ek_fn name
     = e 0
     ~ < e ne {
-        : i t ( sm_at sm SM_EFFECTS e )
+        : i t ( smw_at wef e )
         : i ek ( tp_at t 3 0 )
         : ~ i epath ( tp_at t 3 1 )
         : i eff ( tp_at t 3 2 )
@@ -64595,20 +64614,26 @@ unsafe @ bck_swap_char s str i from i to → s {
     // statement's list interned stayed in the arena for the whole compile.
     // AGORA-974)
     ? == 0 ( nurl_sym_len g_bck `ppends` ) { ^ v } {}
-    : ~ s prest ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` )
+    // (Read with a cursor: a list a raw function keeps the stores of grows
+    // long - 49 KB on the compiler's own source - and peeling a word off a
+    // copy of the rest each time was quadratic in it.)
+    : s plist ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` )
+    : i pn ( nurl_str_len plist )
+    : ~ i pp 0
     : ~ s keep ``
     ( bck_put `ppends` `` )
-    ~ != 0 ( nurl_str_len prest ) {
-        : s pnm ( str_first_word prest )
-        = prest ( str_skip_word prest )
-        : s pln ( str_first_word prest )
-        = prest ( str_skip_word prest )
-        : s pcal ( str_first_word prest )
-        = prest ( str_skip_word prest )
-        : s paix ( str_first_word prest )
-        = prest ( str_skip_word prest )
-        : s pkind ( str_first_word prest )
-        = prest ( str_skip_word prest )
+    ~ < pp pn {
+        : i pe0 ( __word_end plist pn pp )
+        : s pnm ( __span_dup plist pp pe0 )
+        : i pe1 ( __word_end plist pn + pe0 1 )
+        : s pln ( __span_dup plist + pe0 1 pe1 )
+        : i pe2 ( __word_end plist pn + pe1 1 )
+        : s pcal ( __span_dup plist + pe1 1 pe2 )
+        : i pe3 ( __word_end plist pn + pe2 1 )
+        : s paix ( __span_dup plist + pe2 1 pe3 )
+        : i pe4 ( __word_end plist pn + pe3 1 )
+        : s pkind ( __span_dup plist + pe3 1 pe4 )
+        = pp + pe4 1
         ? & calls | ( seq pkind `store` ) ( seq pkind `pendstore` ) {
             : s e ( nurl_str_cat4 ( nurl_str_cat4 pnm ` ` pln ` ` ) pcal ` ` ( nurl_str_cat3 paix ` ` pkind ) )
             = keep ? == 0 ( nurl_str_len keep ) e ( nurl_str_cat3 keep ` ` e )
