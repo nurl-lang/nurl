@@ -3227,13 +3227,9 @@ $ `tv_core.nu`
     : ( Vec ( Vec TvOp ) ) blk_ops ( vec_new [( Vec TvOp )] )
     : ( Vec ( Vec i ) ) blk_succs ( vec_new [( Vec i )] )
     : ( Vec b ) blk_is_ret ( vec_new [b] )
-    // (AGORA-1126) how many view slots (mv_slot) there were when each
-    // block was last lowered; -1 before its first lowering
-    : ( Vec i ) blk_mv ( vec_new [i] )
     = bi 0
     ~ < bi nb {
         ( vec_push [b] visited F )
-        ( vec_push [i] blk_mv -1 )
         ( vec_push [i] visit_cnt 0 )
         ( vec_push [TvAbs] invs ( tv_abs_init total_slots ) )
         ( vec_push [TvMeta] metas ( __tv_meta_init n_alloca ) )
@@ -3292,6 +3288,7 @@ $ `tv_core.nu`
                 = mvq + mvq 1
             }
         } {}
+        : i mv_before ( map_len [String i] . pinfo mv_slot )
         : ( Vec TvOp ) ops ( vec_new [TvOp] )
         : ( Vec i ) out_succs ( vec_new [i] )
         : ~ b is_ret F
@@ -5448,13 +5445,20 @@ $ `tv_core.nu`
         ( vec_set [( Vec TvOp )] blk_ops cur ops )
         ( vec_set [b] blk_is_ret cur is_ret )
 
-        : i mv_now ( map_len [String i] . pinfo mv_slot )
-        ( vec_set [i] blk_mv cur mv_now )
+        // (AGORA-1126) a block that gave a register a slot it may be a view
+        // of has every block lowered before lowered again: one that reads
+        // the register read it through fewer, and may lie past blocks whose
+        // state does not change. A function with no view of several never
+        // grows the set and lowers each block as before
+        ? != mv_before ( map_len [String i] . pinfo mv_slot ) {
+            : ~ i wb 0
+            ~ < wb nb {
+                ? & ( vec_at [b] visited wb ) != wb cur { ( vec_push [i] work wb ) } {}
+                = wb + wb 1
+            }
+        } {}
 
-        // Propagate to successors (each lowered again when it was lowered
-        // before a register got a slot it may be a view of: it read the
-        // register through fewer. Its own successors follow the same way,
-        // so every block reachable from where the set grew is lowered again)
+        // Propagate to successors
         : i ns ( vec_len [i] out_succs )
         : ~ i si 0
         ~ < si ns {
@@ -5486,8 +5490,7 @@ $ `tv_core.nu`
                         }
                     }
                 } {
-                    : i tmv ( vec_at [i] blk_mv tgt )
-                    ? | mchg & >= tmv 0 < tmv mv_now { ( vec_push [i] work tgt ) } {}
+                    ? mchg { ( vec_push [i] work tgt ) } {}
                 }
             }
             = si + si 1
