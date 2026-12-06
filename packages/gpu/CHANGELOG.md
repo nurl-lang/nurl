@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.0] — 2026-12-05
+
+### Added
+
+- `gpu_compute_cap g`: the device's compute capability as major·10 + minor
+  (89 for an RTX 4090, 52 for a GTX 970), 0 off CUDA. What a kernel family
+  keys on — the tensor cores' `m16n8k16` MMAs exist from 80.
+
 ## [0.18.0] — 2026-12-05
 
 Several devices in one process. Every call made through a handle now binds

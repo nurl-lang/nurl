@@ -135,12 +135,16 @@ $ `stdlib/core/slice.nu`
     GkBuf qscr  // …quickselect's scratch
     GkBuf qidx  // LM_CHUNK × (lmax + 1): the key lists
     GkBuf iqn  // LM_CHUNK × idx_nh × idx_hd: the indexer's normed queries
+    GkBuf xperm  // i64, LM_CHUNK × n_expert_used: a chunk's assignments by expert (lk_moe_sort)
+    GkBuf xseg  // i64, n_expert + 1: each expert's segment
+    GkBuf xtoff  // i64, n_expert + 1: the GEMM tiles before each expert's
 }
 
 @ __lm_q4s_none → LmQ4S {
     ^ @ LmQ4S { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
-        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) }
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) }
 }
 
 // One device's share of a model split across several (llm_open with more
@@ -867,7 +871,7 @@ $ `stdlib/core/slice.nu`
         }
         F → {}
     }
-    ^ | | | | | | | | | | | | == gt 0 == gt 1 == gt 2 == gt 6 == gt 7 == gt 8 == gt 10 == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
+    ^ | | | | | | | | | | | | | == gt 0 == gt 1 == gt 2 == gt 6 == gt 7 == gt 8 == gt 10 == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30
 }
 
 @ string_eq_raw String a s raw → b {
@@ -927,11 +931,7 @@ $ `stdlib/core/slice.nu`
 
 // The weight in `blk` (its first `nb` bytes): as bytes, and for f32 / f16
 // as floats / halves too.
-@ __lm_w_of GkBuf blk i gt i nb → LkW {
-    ? == gt 0 { ^ @ LkW { gt ( gk_bbuf_of blk 0 nb ) ( gk_buf_view blk 0 / nb 4 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) } } {}
-    ? == gt 1 { ^ @ LkW { gt ( gk_bbuf_of blk 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of blk 0 / nb 2 F ) ( gk_buf_none GK_F32 ) } } {}
-    ^ @ LkW { gt ( gk_bbuf_of blk 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
-}
+@ __lm_w_of GkBuf blk i gt i nb → LkW { ^ ( __lm_w_at blk 0 gt nb ) }
 
 // `raw` (host f32 bytes) onto the device, as an f32 weight.
 @ __lm_up_f32 inout LlmImpl m ( Vec u ) raw → LkW {
@@ -1891,6 +1891,20 @@ $ `stdlib/core/slice.nu`
 }
 
 // The layer a GGUF tensor belongs to (`blk.N.…`), -1 for any other.
+// Each layer's routed-expert stacks' bytes (blk.L.ffn_*_exps).
+@ __lm_xp_layer_bytes Gguf gg i nl → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_zeroed [i] nl )
+    : ( Vec GgufTensor ) tts ( gguf_tensors gg )
+    : ~ i ti 0
+    ~ < ti ( vec_len [GgufTensor] tts ) {
+        : GgufTensor tt ( vec_at [GgufTensor] tts ti )
+        : i tl ( __lm_tensor_layer . tt name )
+        ? & & & >= tl 0 < tl nl ( string_ends_with . tt name `_exps.weight` ) > . tt nbytes 0 { ( vec_set [i] v tl + ( vec_at [i] v tl ) . tt nbytes ) } {}
+        = ti + ti 1
+    }
+    ^ v
+}
+
 @ __lm_tensor_layer String name → i {
     ? ( string_starts_with name `blk.` ) {} { ^ -1 }
     : ~ i v 0
@@ -2301,7 +2315,7 @@ $ `stdlib/core/slice.nu`
     ( __lm_lp `tok` )
     = . m kit ( gk_open_best )
     // NURLLAMA_PROF=2: every kernel timed on the device, ranked at the end
-    ?? ( env_get `NURLLAMA_PROF` ) { T v → { ? ( nurl_str_eq ( string_data v ) `2` ) { ( gk_prof . m kit T ) } {} } F → {} }
+    ( __lm_prof_kit . m kit )
     ( __lm_lp `gpu_open` )
     ? ( gk_ok . m kit ) {} {
         ^ ( __lm_err `nurllama: no compute device (set NURL_GPU=cpu for the host backend)` )
@@ -2688,6 +2702,7 @@ $ `stdlib/core/slice.nu`
     // them and the context by gigabytes' worth of positions)
     ? & ctx_max . m warp {
         ( gpu_staging_free )
+        : ( Vec i ) xpl ( __lm_xp_layer_bytes . m gg . m n_layer )
         // (each device holds its own layers' rows: the context is what the
         // tightest one holds)
         : i ndc ? ( __lm_split m ) ( vec_len [LmDev] . m devs ) 1
@@ -2710,6 +2725,9 @@ $ `stdlib/core/slice.nu`
                         = nfull + nfull 1
                         : i kvd2 ( __lm_l_kvd m L2 )
                         = per_pos + per_pos * ? . m mla 1 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvd2 ) * 4 kvd2
+                        // (qwen4exp's QSA layers: the indexer's raw key a
+                        // position and pooled key a block of qkp)
+                        ? & . m q4 > . m qkp 0 { = per_pos + per_pos / * * 4 . m idx_hd + . m qkp 1 . m qkp } {}
                     } { = nlin + nlin 1 }
                 } {}
                 = L2 + L2 1
@@ -2719,11 +2737,24 @@ $ `stdlib/core/slice.nu`
             // LM_CHUNK each, and its indexer keys)
             ? . m kv16 {} { = per_pos + per_pos * * LM_CHUNK . m n_head 4 } {}
             ? . m mla { = per_pos + per_pos + * * 2 LM_CHUNK 4 * * nfull . m idx_hd 4 } {}
+            // (QSA's block scores and their selection scratch, LM_CHUNK
+            // rows of a block's — on the home device)
+            ? & & == cd 0 . m q4 > . m qkp 0 { = per_pos + per_pos / * * 2 LM_CHUNK 4 . m qkp } {}
             // (+ the DeltaNet states and their snapshot, allocated below)
             : i ssm_cd + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
             : i st_bytes ? . m hybrid * * + 8 ? >= . m mtp_L 0 * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
             : i reserve + * 576 1048576 st_bytes
-            : i avail - ( gk_mem_free . m kit ) reserve
+            // (a MoE's routed experts load after this — __lm_experts — and
+            // whole they are this device's layers' expert stacks: what the
+            // context may not take; a tenth of them more for __lm_experts'
+            // own margin)
+            : ~ i xpb 0
+            ? > . m n_expert 0 {
+                : ~ i L3 0
+                ~ < L3 . m n_layer { ? == ( __lm_ldev m L3 ) cd { = xpb + xpb ( vec_at [i] xpl L3 ) } {} = L3 + L3 1 }
+                = xpb + xpb / xpb 10
+            } {}
+            : i avail - - ( gk_mem_free . m kit ) reserve xpb
             : i fd ? > per_pos 0 / avail per_pos . m n_ctx
             ? < fd fit { = fit fd } {}
             ? == cd 0 { = free0 ( gk_mem_free . m kit ) = per0 per_pos = res0 reserve } {}
@@ -2941,7 +2972,10 @@ $ `stdlib/core/slice.nu`
             ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 ) ? has_ple ( __lm_scratch m * LM_CHUNK ne4 ) ( gk_buf_none GK_F32 )
             ? > . m qkp 0 ( __lm_scratch m * LM_CHUNK maxblk ) ( gk_buf_none GK_F32 ) ? > . m qkp 0 ( __lm_scratch m * LM_CHUNK maxblk ) ( gk_buf_none GK_F32 )
             ? > . m qkp 0 ( __lm_scratch m * LM_CHUNK + lmax 1 ) ( gk_buf_none GK_F32 )
-            ? > . m qkp 0 ( __lm_scratch m * * LM_CHUNK . m idx_nh . m idx_hd ) ( gk_buf_none GK_F32 ) }
+            ? > . m qkp 0 ( __lm_scratch m * * LM_CHUNK . m idx_nh . m idx_hd ) ( gk_buf_none GK_F32 )
+            ( gk_buf_view_as ( __lm_scratch m * * LM_CHUNK . m n_expert_used 2 ) 0 * LM_CHUNK . m n_expert_used GK_I64 )
+            ( gk_buf_view_as ( __lm_scratch m * + . m n_expert 1 2 ) 0 + . m n_expert 1 GK_I64 )
+            ( gk_buf_view_as ( __lm_scratch m * + . m n_expert 1 2 ) 0 + . m n_expert 1 GK_I64 ) }
         ? > . m qkp 0 {
             = . m iqd ( __lm_scratch m * * LM_CHUNK . m idx_nh . m idx_hd )
             = . m ikd ( __lm_scratch m * LM_CHUNK . m idx_hd )
@@ -3068,6 +3102,12 @@ $ `stdlib/core/slice.nu`
     } {}
 }
 
+// NURLLAMA_PROF=2: every kernel `kit` runs timed on its device, ranked
+// when the model goes.
+@ __lm_prof_kit GpuKit kit → v {
+    ?? ( env_get `NURLLAMA_PROF` ) { T v → { ? ( nurl_str_eq ( string_data v ) `2` ) { ( gk_prof kit T ) } {} } F → {} }
+}
+
 // The profiler's totals (NURLLAMA_PROF) are printed when the model goes:
 // its last owner drops the LlmImpl, and the compiler then drops every
 // weight buffer, the tokenizer, the mappings and the device context.
@@ -3088,7 +3128,12 @@ $ `stdlib/core/slice.nu`
             ( string_push_int pm / . m prof_out_ns 1000000 )
             ( string_push_str pm `ms` )
             ( nurl_eprintln ( string_data pm ) )
-            ? ( gk_prof_on ) { ( gk_prof_report . m kit ) } {}
+            ? ( gk_prof_on ) {
+                ( gk_prof_report . m kit )
+                // (a split's other devices: each its own kit, its own report)
+                : ~ i dv 1
+                ~ < dv ( vec_len [LmDev] . m devs ) { ( gk_prof_report . ( vec_at [LmDev] . m devs dv ) kit ) = dv + dv 1 }
+            } {}
         } {}
         : b loud | . m prof_on ( __lm_verbose )
         ? & loud . . m xc on {
@@ -3381,9 +3426,12 @@ $ `stdlib/core/slice.nu`
 
 // A weight of type gt, nb bytes at byte `off` of `blk` (as bytes, and for
 // f32 / f16 as floats / halves too).
+// The weight of type `gt` in `nb` bytes of `blk` from byte `off`: its bytes,
+// and the view its kernels read — f32 words, or halves (F16; BF16, read as
+// bfloat16 — its GEMM reads the bytes).
 @ __lm_w_at GkBuf blk i off i gt i nb → LkW {
     ? == gt 0 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_view blk / off 4 / nb 4 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) } } {}
-    ? == gt 1 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of blk off / nb 2 F ) ( gk_buf_none GK_F32 ) } } {}
+    ? | == gt 1 == gt 30 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of blk off / nb 2 == gt 30 ) ( gk_buf_none GK_F32 ) } } {}
     ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
 }
 
@@ -3913,7 +3961,7 @@ $ `stdlib/core/slice.nu`
 // cache is, lk_attn's score matrix otherwise. Two launches either way, both
 // taking `npos0`.
 @ __lm_attend inout LlmImpl m GkBuf q GkBuf kc GkBuf vc i nh i nkv i hd i npos0 i count i window i causal inout ( Vec GkLaunch ) p → b {
-    ? & . m kv16 ( lk_fattn_tc_ok . m warp . m kvt nh nkv hd count ) { ^ ( lk_fattn_tc . m kit . m kvt q kc vc . m aod nh nkv npos0 count . m attn_scale window causal p ) } {}
+    ? & . m kv16 ( lk_fattn_tc_ok . m kit . m kvt nh nkv hd count ) { ^ ( lk_fattn_tc . m kit . m kvt q kc vc . m aod nh nkv npos0 count . m attn_scale window causal p ) } {}
     ? . m kv16 { ^ ( lk_fattn . m kit . m kvt q kc vc . m aod . m fpart nh nkv hd npos0 count . m attn_scale window causal p ) } {}
     ^ ( lk_attn . m kit . m warp q kc vc . m aod . m scored . m seld 0 nh nkv hd npos0 count . m n_ctx . m attn_scale window causal p )
 }
@@ -3928,7 +3976,7 @@ $ `stdlib/core/slice.nu`
     : i gt . . w w gt
     : i boff . w off
     : i woff ? == gt 0 / boff 4 ? == gt 1 / boff 2 boff
-    : b g8 ( lk_g8_ok . m warp . w w woff rows cols count . m g8q )
+    : b g8 ( lk_g8_ok . m kit . w w woff rows cols count . m g8q )
     : b x8 & & & ! g8 ( lk_x8_ok . m kit . m warp . w w 0 cols count . m x8q ) | != gt 8 >= rows 256 <= count 8
     : b acc & ( __lm_acc_on ) | g8 x8
     ? acc {
@@ -4000,7 +4048,7 @@ $ `stdlib/core/slice.nu`
     ? ( __lm_g8_shape m n count ) {
         : i wgt . . wd w gt
         : i wbo . wd off
-        : b eaten ( lk_g8_ok . m warp . wd w ? == wgt 0 / wbo 4 ? == wgt 1 / wbo 2 wbo . m n_embd n count . m g8q )
+        : b eaten ( lk_g8_ok . m kit . wd w ? == wgt 0 / wbo 4 ? == wgt 1 / wbo 2 wbo . m n_embd n count . m g8q )
         : b ok ( lk_silumul_x8 . m kit g u * n count . m g8q . m g8d . m g8s ! eaten p )
         ( __lm_g8_mark m g n count p )
         ^ ok
@@ -4047,7 +4095,7 @@ $ `stdlib/core/slice.nu`
     : i dwoff ? == dgt 0 / dbo 4 ? == dgt 1 / dbo 2 dbo
     : b g8_live == . m g8_plen ( vec_len [GkLaunch] p )
     : b gsame & & & & & == . m g8_ptr . x dptr == . m g8_off 0 == . m g8_cols ne == . m g8_batch count g8_live != . m g8_ptr 0
-    : b fuse & & & & & & ( gk_buf_ok . m g8q2 ) == % n 32 0 <= * count n * 4 ( gk_buf_len . m g8q2 ) ! & gsame . m g8_alt ( __lm_g8_shape m n count ) ( lk_g8_ok . m warp . wu w woff n ne count . m g8q ) ( lk_g8_ok . m warp . wd w dwoff ne n count . m g8q )
+    : b fuse & & & & & & ( gk_buf_ok . m g8q2 ) == % n 32 0 <= * count n * 4 ( gk_buf_len . m g8q2 ) ! & gsame . m g8_alt ( __lm_g8_shape m n count ) ( lk_g8_ok . m kit . wu w woff n ne count . m g8q ) ( lk_g8_ok . m kit . wd w dwoff ne n count . m g8q )
     ? fuse {
         : b ok ( lk_gemm8_glu . m kit . wu w woff x 0 g n ne count . m g8q . m g8d . m g8s ! gsame . m g8p . m nsm . m g8q2 . m g8d2 . m g8s2 p )
         = . m g8_ptr . g dptr
@@ -4081,7 +4129,7 @@ $ `stdlib/core/slice.nu`
     // (the tag holds only while nothing but matvecs ran since it was set)
     : b tag_live == . m x8_plen ( vec_len [GkLaunch] p )
     : b g8_live == . m g8_plen ( vec_len [GkLaunch] p )
-    : b g8 ( lk_g8_ok . m warp . w w woff rows cols batch . m g8q )
+    : b g8 ( lk_g8_ok . m kit . w w woff rows cols batch . m g8q )
     ? g8 {
         // a prefill chunk on the int8 tensor cores, x quantised once for
         // the matvecs that read it in a row
@@ -4105,7 +4153,7 @@ $ `stdlib/core/slice.nu`
         = . m x8_cols cols
         = . m x8_batch batch
     } {
-        = ok ( lk_matvec . m kit . m warp . w w woff x xoff y 0 rows cols batch p )
+        = ok ( lk_matvec_sk . m kit . m warp . w w woff x xoff y 0 rows cols batch . m g8p . m nsm p )
     }
     // a matvec writing where the quantised x came from spoils it; a float
     // matvec carries the tag on only when it was live (an x rewritten by a
@@ -4182,6 +4230,7 @@ $ `stdlib/core/slice.nu`
         // (a list that does not start with the best device opens its own)
         = . m kit ( gk_open ( vec_at [i] ords 0 ) )
         ? ( gk_ok . m kit ) {} { ^ @ !v String { F ( string_from `nurllama: the first device of --gpus / NURLLAMA_GPUS does not open` ) } }
+        ( __lm_prof_kit . m kit )
         ( gk_async . m kit T )
     }
     ? < ( vec_len [i] ords ) 2 { ^ @ !v String { T 0 } } {}
@@ -4236,6 +4285,7 @@ $ `stdlib/core/slice.nu`
         : GpuKit kd ? == d 0 ( GpuKit_share . m kit ) ( gk_open ( vec_at [i] ords d ) )
         ? ( gk_ok kd ) {} { ^ @ !v String { F ( string_from `nurllama: a device of the split does not open` ) } }
         ( gk_async kd T )
+        ? > d 0 { ( __lm_prof_kit kd ) } {}
         : i fr ( gk_mem_free kd )
         : i xm ? > . m n_expert 0 ? > / fr 10 536870912 / fr 10 536870912 0
         ( vec_push [i] cap - - - fr reserve xm ? == d 0 rest 0 )
@@ -4905,6 +4955,20 @@ $ `stdlib/core/slice.nu`
     ? & ( lk_experts_supported kit . . wg w gt ) & ( lk_experts_supported kit . . wu w gt ) ( lk_experts_supported kit . . wdn w gt ) {
         : i nasn * count K
         = ok & ok ( __lm_route_dev m L count p )
+        // a prefill chunk (CUDA): the assignments gathered by expert, each
+        // expert's rows one GEMM over its positions
+        ? & & >= count ( lk_gemm_min ) ( gk_buf_ok . q xperm ) ( lk_moe_sort_ok nasn . m n_expert ) {
+            : i ne_ . m n_expert
+            = ok & ok ( lk_moe_sort kit . m moe_expid . q xperm . q xseg . q xtoff nasn ne_ ( lk_gemm_experts_tn kit ) p )
+            : b gg ( lk_gemm_experts kit . wg w . wg off . m xnd ne . m moe_gate . m moe_ff . q xperm . q xseg . q xtoff . m moe_ff rst ne K nasn ne_ p )
+            ? gg {
+                = ok & ok ( lk_gemm_experts kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . q xperm . q xseg . q xtoff . m moe_ff rst ne K nasn ne_ p )
+                = ok & ok ( __lm_xp_act m . m moe_gate . m moe_up * nasn . m moe_ff p )
+                : b gd ( lk_gemm_experts kit . wdn w . wdn off . m moe_gate . m moe_ff . m moe_downb ne . q xperm . q xseg . q xtoff ne ne . m moe_ff 1 nasn ne_ p )
+                ? gd {} { = ok & ok ( lk_matvec_experts kit . wdn w . m moe_gate . m moe_ff . m moe_downb ne . m moe_expid ne . m moe_ff 1 nasn p ) }
+                ^ & ok ( lk_moe_scatter kit . m moe_downb . m moe_wts . m tmpd K ne count p )
+            } {}
+        } {}
         = ok & ok ( lk_matvec_experts_r kit . wg w . wg off . m xnd ne . m moe_gate . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p )
         = ok & ok ( lk_matvec_experts_r kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p )
         = ok & ok ( __lm_xp_act m . m moe_gate . m moe_up * nasn . m moe_ff p )

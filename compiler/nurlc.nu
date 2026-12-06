@@ -103418,6 +103418,479 @@ unsafe @ emit_vabi s ir → v {
     ( emit_hoisted ( nurl_str_cat4 whdr ( __vabi_spills params rv ) ( __vabi_tail ret_ll bname vparams rv ) `}\n\n` ) )
 }
 
+// ── Large structs through memory ────────────────────────────────────
+// A struct passed by value is an LLVM first-class aggregate as nurlc
+// writes it: a parameter `%T %m`, an argument `%T %v` loaded just before
+// the call. For a large one that is ruinous to compile — the optimiser
+// rebuilds every such argument a field at a time (an `insertvalue` a
+// leaf) and instruction selection takes it apart again. nurllama's model
+// state, 300 fields, made one function of its loader 27 s of a 72 s
+// link (25 calls passing it: 22 400 insertvalues). Clang passes such a
+// struct through memory; so does this pass, over the module as it is
+// written (__dce_emit_module), as `byval` — the callee still gets its
+// own copy, made at the call, so nothing about the value semantics
+// changes:
+//   * a parameter of a large struct type is `ptr byval(%T) align A
+//     %m.bv`, A the type's own alignment (__ty_align). Its prologue's copy into a stack slot becomes that memory
+//     itself (the slot is the byval copy); a body that reads `%m` some
+//     other way loads it once at entry.
+//   * an argument of one is `ptr byval(%T) align A %p`: the memory it
+//     was loaded from just before the call (nothing written in between,
+//     the load used only there, aligned to A at least), or else a stack
+//     slot it is stored to.
+// A call to a declared function — C, whose ABI is the platform's — keeps
+// the aggregate, and so does a struct whose name does not start with a
+// capital (nurlc's structs do; the prefilter below looks for those) or
+// that holds an over-aligned vector (its ABI is __vabi's). Large: at
+// least BSV_LEAVES scalar leaves.
+: i BSV_LEAVES 64
+: ~ i g_bsv_leaf 0  // type → its leaf count (memo)
+: ~ i g_bsv_ext 0  // the module's declared functions
+: ~ i g_bsv_big 0  // the large types, name (no `%`) → `1`
+: ~ i g_bsv_nbig 0
+: ~ i g_bsv_hash 0  // the large types' name hashes (as text) → `1`
+: ~ b g_bsv_done F
+
+// Scalar leaves of the LLVM type `t` (an aggregate's, all the way down).
+@ __bsv_leaves s t i depth → i {
+    : i n ( nurl_str_len t )
+    ? | == n 0 > depth 24 { ^ 1 } {}
+    : i c0 ( nurl_str_get t 0 )
+    ? == ( nurl_str_get t - n 1 ) 42 { ^ 1 } {}
+    ? == c0 91 {
+        : i xi ( nurl_str_find t ` x ` )
+        ? < xi 0 { ^ 1 } {}
+        : i cnt ( nurl_str_to_int ( nurl_str_slice t 1 - xi 1 ) )
+        ^ * cnt ( __bsv_leaves ( nurl_str_slice t + xi 3 - - n 1 + xi 3 ) + depth 1 )
+    } {}
+    ? & != c0 37 != c0 123 { ^ 1 } {}
+    ? == c0 37 {
+        : s mk ( nurl_sym_get g_bsv_leaf t )
+        ? > ( nurl_str_len mk ) 0 { ^ ( nurl_str_to_int mk ) } {}
+    } {}
+    : s fl ( __ty_field_list t )
+    : i fln ( nurl_str_len fl )
+    : ~ i tot 0
+    ? == fln 0 { = tot 1 } {
+        : ( Slice u ) fv ( slice_of_str fl )
+        : ~ i st 0
+        : ~ i k 0
+        ~ <= k fln {
+            ? | == k fln == ( slice_byte fv k ) 59 {
+                = tot + tot ( __bsv_leaves ( __wtrim ( nurl_str_slice fl st - k st ) ) + depth 1 )
+                = st + k 1
+            } {}
+            = k + k 1
+        }
+    }
+    ? == c0 37 { ( nurl_sym_def g_bsv_leaf t ( nurl_str_int tot ) ) } {}
+    ^ tot
+}
+
+// A type name's byte hash (polynomial, mod a prime: no overflow).
+@ __bsv_hash ( Slice u ) v i a i b → i {
+    : ~ i h 7
+    : ~ i k a
+    ~ < k b {
+        = h % + * h 257 ( slice_byte v k ) 2147483647
+        = k + k 1
+    }
+    ^ h
+}
+
+// An identifier byte of an LLVM name (after the sigil).
+@ __bsv_idb i c → b {
+    ^ | | | & >= c 97 <= c 122 & >= c 65 <= c 90 & >= c 48 <= c 57 | | == c 95 == c 46 == c 36
+}
+
+// The module bytes [a, b) as a string — through the output buffer, so
+// the cost is the range's, not its offset's (nurl_str_slice measures the
+// string from its start).
+@ __bsv_text i a i b → s {
+    ( nurl_print_buf_start )
+    ( __dce_print_range a b )
+    ^ ( nurl_print_buf_stop )
+}
+
+// Whether the module bytes at `k` (a slice `v` of it) spell `w`.
+@ __bsv_at ( Slice u ) v i k s w → b {
+    : ( Slice u ) wv ( slice_of_str w )
+    : i m ( slice_len [u] wv )
+    ? > + k m ( slice_len [u] v ) { ^ F } {}
+    : ~ i j 0
+    ~ < j m { ? != ( slice_byte v + k j ) ( slice_byte wv j ) { ^ F } {} = j + j 1 }
+    ^ T
+}
+
+// The large types: every named struct defined in the module (`%Name =
+// type …` lines — __types_first puts them first) whose name starts with
+// a capital, that has BSV_LEAVES leaves and no over-aligned vector.
+@ __bsv_types s mod i n → v {
+    : ( Slice u ) v ( slice_of_str mod )
+    : ~ i k 0
+    ~ < k n {
+        // a line
+        : ~ i e k
+        ~ & < e n != ( slice_byte v e ) 10 { = e + e 1 }
+        ? & & < + k 2 e == ( slice_byte v k ) 37 & >= ( slice_byte v + k 1 ) 65 <= ( slice_byte v + k 1 ) 90 {
+            : ~ i q + k 1
+            ~ & < q e ( __bsv_idb ( slice_byte v q ) ) { = q + q 1 }
+            ? ( __bsv_at v q ` = type ` ) {
+                : s nm ( __bsv_text + k 1 q )
+                : s ty ( nurl_str_cat `%` nm )
+                ? & >= ( __bsv_leaves ty 0 ) BSV_LEAVES ! ( __ty_overaligned ty ) {
+                    ( nurl_sym_def g_bsv_big nm `1` )
+                    ( nurl_sym_def g_bsv_hash ( nurl_str_int ( __bsv_hash v + k 1 q ) ) `1` )
+                    = g_bsv_nbig + g_bsv_nbig 1
+                } {}
+            } {}
+        } {}
+        // the declared functions: `declare … @name(`
+        ? & < + k 8 e ( __bsv_at v k `declare ` ) {
+            : ~ i q + k 8
+            ~ & < q e != ( slice_byte v q ) 64 { = q + q 1 }
+            : ~ i r + q 1
+            ~ & < r e ( __bsv_idb ( slice_byte v r ) ) { = r + r 1 }
+            ? > r + q 1 { ( nurl_sym_def g_bsv_ext ( __bsv_text + q 1 r ) `1` ) } {}
+        } {}
+        = k + e 1
+    }
+}
+
+// Whether `t` (LLVM type text) is a large type.
+@ __bsv_is s t → b {
+    : i n ( nurl_str_len t )
+    ? | < n 2 != ( nurl_str_get t 0 ) 37 { ^ F } {}
+    ^ > ( nurl_str_len ( nurl_sym_get g_bsv_big ( nurl_str_slice t 1 - n 1 ) ) ) 0
+}
+
+// Whether the module bytes [a, b) — one function — name a large type.
+@ __bsv_names ( Slice u ) v i a i b → b {
+    : ~ i k a
+    ~ < k b {
+        ? & == ( slice_byte v k ) 37 & >= ( slice_byte v + k 1 ) 65 <= ( slice_byte v + k 1 ) 90 {
+            : ~ i q + k 1
+            ~ & < q b ( __bsv_idb ( slice_byte v q ) ) { = q + q 1 }
+            ? > ( nurl_str_len ( nurl_sym_get g_bsv_hash ( nurl_str_int ( __bsv_hash v + k 1 q ) ) ) ) 0 { ^ T } {}
+            = k q
+        } { = k + k 1 }
+    }
+    ^ F
+}
+
+// `s` split at its depth-0 commas (parentheses, braces, brackets, angle
+// brackets), each part trimmed, into `tab` 0…; their count.
+@ __bsv_split s s i tab → i {
+    : i n ( nurl_str_len s )
+    : ( Slice u ) v ( slice_of_str s )
+    : ~ i d 0
+    : ~ i st 0
+    : ~ i c 0
+    : ~ i k 0
+    ~ <= k n {
+        : i b ? < k n ( slice_byte v k ) 44
+        ? | | | == b 40 == b 123 == b 91 == b 60 { = d + d 1 } {}
+        ? | | | == b 41 == b 125 == b 93 == b 62 { = d - d 1 } {}
+        ? & == d 0 | == k n == b 44 {
+            : s part ( __wtrim ( nurl_str_slice s st - k st ) )
+            ? | > ( nurl_str_len part ) 0 < k n { ( nurl_sym_def tab ( nurl_str_int c ) part ) = c + c 1 } {}
+            = st + k 1
+        } {}
+        = k + k 1
+    }
+    ^ c
+}
+
+// The `)` matching the `(` at `lp` in `t`, or -1.
+@ __bsv_close s t i lp → i {
+    : i n ( nurl_str_len t )
+    : ( Slice u ) v ( slice_of_str t )
+    : ~ i d 0
+    : ~ i k lp
+    ~ < k n {
+        : i b ( slice_byte v k )
+        ? == b 40 { = d + d 1 } {}
+        ? == b 41 { = d - d 1 ? == d 0 { ^ k } {} } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// How many times the value `nm` (`%x`) is named in line `t`.
+@ __bsv_uses s t s nm → i {
+    : i n ( nurl_str_len t )
+    : i m ( nurl_str_len nm )
+    ? < n m { ^ 0 } {}
+    : ( Slice u ) v ( slice_of_str t )
+    : ( Slice u ) w ( slice_of_str nm )
+    : ~ i c 0
+    : ~ i k 0
+    ~ <= k - n m {
+        : ~ b eq T
+        : ~ i j 0
+        ~ & eq < j m { ? != ( slice_byte v + k j ) ( slice_byte w j ) { = eq F } {} = j + j 1 }
+        ? & eq | == + k m n ! ( __bsv_idb ( slice_byte v + k m ) ) {
+            ? | == k 0 ! ( __bsv_idb ( slice_byte v - k 1 ) ) { = c + c 1 } {}
+        } {}
+        = k + k 1
+    }
+    ^ c
+}
+
+// The callee of call line `t` and where its argument list opens: `@name`
+// or `%r`, `(` at the returned index; -1 when the line is no call this
+// pass reads (inline asm, an intrinsic, no list).
+@ __bsv_callee s t i ci → i {
+    : i n ( nurl_str_len t )
+    : ( Slice u ) v ( slice_of_str t )
+    : ~ i d 0
+    : ~ i k + ci 5
+    ~ < k n {
+        : i b ( slice_byte v k )
+        ? | | | == b 40 == b 123 == b 91 == b 60 { = d + d 1 } {}
+        ? | | | == b 41 == b 125 == b 93 == b 62 { = d - d 1 } {}
+        ? & & == d 0 | == b 64 == b 37 == ( slice_byte v - k 1 ) 32 {
+            : ~ i q + k 1
+            ~ & < q n ( __bsv_idb ( slice_byte v q ) ) { = q + q 1 }
+            ? & < q n == ( slice_byte v q ) 40 { ^ q } {}
+        } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// One function's IR — the module bytes [a, b) (`v` a slice of the module)
+// — with its large structs through memory, or `` when it has none to move.
+@ __bsv_fn ( Slice u ) v i a i b → s {
+    : i lines ( nurl_sym_new )
+    : ~ i nl 0
+    : ~ i st a
+    : ~ i k a
+    ~ < k b {
+        ? == ( slice_byte v k ) 10 { ( nurl_sym_def lines ( nurl_str_int nl ) ( __bsv_text st k ) ) = nl + nl 1 = st + k 1 } {}
+        = k + k 1
+    }
+    ? < st b { ( nurl_sym_def lines ( nurl_str_int nl ) ( __bsv_text st b ) ) = nl + nl 1 } {}
+    : ~ b changed F
+    // entry: the line after which this pass's slots and loads go
+    : ~ i entry -1
+    = k 0
+    ~ & < k nl < entry 0 { ? ( seq ( nurl_sym_get lines ( nurl_str_int k ) ) `entry:` ) { = entry k } {} = k + k 1 }
+    ? < entry 0 { ( nurl_sym_free lines ) ^ `` } {}
+    : ~ s atentry ``
+    // ── the parameters ──
+    : s hdr ( nurl_sym_get lines `0` )
+    : s nm ( __ir_fn_name hdr )
+    : i at ( nurl_str_find hdr ( nurl_str_cat3 `@` nm `(` ) )
+    : i lp + + at ( nurl_str_len nm ) 1
+    : i rp ? & >= at 0 > ( nurl_str_len nm ) 0 ( __bsv_close hdr lp ) -1
+    ? & & >= rp 0 ! ( seq nm `main` ) < ( nurl_str_find hdr `dllexport` ) 0 {
+        : i ps ( nurl_sym_new )
+        : i np ( __bsv_split ( nurl_str_slice hdr + lp 1 - - rp lp 1 ) ps )
+        : ~ s plist ``
+        : ~ i j 0
+        ~ < j np {
+            : s p ( nurl_sym_get ps ( nurl_str_int j ) )
+            : i sp ( __str_rfind_char p 32 )
+            : s pty ? > sp 0 ( nurl_str_slice p 0 sp ) ``
+            : s pnm ? > sp 0 ( nurl_str_slice p + sp 1 - - ( nurl_str_len p ) sp 1 ) ``
+            : ~ s np2 p
+            ? & ( __bsv_is pty ) == ( nurl_str_get pnm 0 ) 37 {
+                = changed T
+                : s bv ( nurl_str_cat pnm `.bv` )
+                = np2 ( nurl_str_cat4 `ptr byval(` pty ( nurl_str_cat3 `) align ` ( nurl_str_int ( __ty_align pty ) ) ` ` ) bv )
+                // the prologue's `store %T %m, … %rA` and `%rA = alloca %T`
+                : s spre ( nurl_str_cat4 `  store ` pty ` ` ( nurl_str_cat pnm `, ` ) )
+                : ~ i si -1
+                : ~ i q + entry 1
+                ~ & < q nl < si 0 { ? == 1 ( nurl_str_starts ( nurl_sym_get lines ( nurl_str_int q ) ) spre ) { = si q } {} = q + q 1 }
+                : ~ i ai -1
+                : ~ s slot ``
+                ? >= si 0 {
+                    : s sl ( nurl_sym_get lines ( nurl_str_int si ) )
+                    : i pc ( __str_rfind_char sl 37 )
+                    = slot ( nurl_str_slice sl pc - ( nurl_str_len sl ) pc )
+                    : s apre ( nurl_str_cat4 `  ` slot ` = alloca ` pty )
+                    = q 1
+                    ~ & < q nl < ai 0 { ? ( seq ( nurl_sym_get lines ( nurl_str_int q ) ) apre ) { = ai q } {} = q + q 1 }
+                } {}
+                // other uses of %m than that store
+                : ~ i uses 0
+                = q 1
+                ~ < q nl { ? != q si { = uses + uses ( __bsv_uses ( nurl_sym_get lines ( nurl_str_int q ) ) pnm ) } {} = q + q 1 }
+                ? & & & >= si 0 >= ai 0 == uses 0 == g_dbg_enabled 0 {
+                    ( nurl_sym_def lines ( nurl_str_int si ) `` )
+                    ( nurl_sym_def lines ( nurl_str_int ai ) ( nurl_str_cat4 `  ` slot ` = getelementptr inbounds i8, ptr ` ( nurl_str_cat bv `, i64 0` ) ) )
+                } {
+                    = atentry ( nurl_str_cat4 atentry `  ` pnm ( nurl_str_cat4 ` = load ` pty `, ptr ` ( nurl_str_cat bv `\n` ) ) )
+                }
+            } {}
+            = plist ? == j 0 np2 ( nurl_str_cat3 plist `, ` np2 )
+            = j + j 1
+        }
+        ( nurl_sym_free ps )
+        ? changed { ( nurl_sym_def lines `0` ( nurl_str_cat3 ( nurl_str_slice hdr 0 + lp 1 ) plist ( nurl_str_slice hdr rp - ( nurl_str_len hdr ) rp ) ) ) } {}
+    } {}
+    // ── the calls ──
+    : ~ i nspill 0
+    : i pre ( nurl_sym_new )  // the stores a line takes before it: index → text
+    = k + entry 1
+    ~ < k nl {
+        : s ln ( nurl_sym_get lines ( nurl_str_int k ) )
+        : i ci ( nurl_str_find ln `call ` )
+        : i ap ? & >= ci 0 < ( nurl_str_find ln ` asm ` ) 0 ( __bsv_callee ln ci ) -1
+        : i ac ? >= ap 0 ( __bsv_close ln ap ) -1
+        : s cal ? >= ap 0 ( __bsv_callee_name ln ap ) ``
+        ? & & >= ac 0 > ( nurl_str_len cal ) 0 & == 0 ( nurl_str_starts cal `@llvm.` ) == 0 ( nurl_str_len ( nurl_sym_get g_bsv_ext ( nurl_str_slice cal 1 - ( nurl_str_len cal ) 1 ) ) ) {
+            : i as ( nurl_sym_new )
+            : i na ( __bsv_split ( nurl_str_slice ln + ap 1 - - ac ap 1 ) as )
+            : ~ s alist ``
+            : ~ b lchg F
+            : ~ s stores ``
+            : ~ i j 0
+            ~ < j na {
+                : s ag ( nurl_sym_get as ( nurl_str_int j ) )
+                : i sp ( __str_rfind_char ag 32 )
+                : s aty ? > sp 0 ( nurl_str_slice ag 0 sp ) ``
+                : s av ? > sp 0 ( nurl_str_slice ag + sp 1 - - ( nurl_str_len ag ) sp 1 ) ``
+                : ~ s na2 ag
+                ? ( __bsv_is aty ) {
+                    = lchg T
+                    // loaded just before, used only here, nothing written between
+                    : ~ i di -1
+                    : s lpre ( nurl_str_cat4 `  ` av ` = load ` ( nurl_str_cat aty `, ` ) )
+                    ? == ( nurl_str_get av 0 ) 37 {
+                        : ~ i q - k 1
+                        : ~ b stop F
+                        ~ & & >= q entry < di 0 ! stop {
+                            : s lq ( nurl_sym_get lines ( nurl_str_int q ) )
+                            ? == 1 ( nurl_str_starts lq lpre ) { = di q } {
+                                ? | | | >= ( nurl_str_find lq `store ` ) 0 >= ( nurl_str_find lq `call ` ) 0 >= ( nurl_str_find lq `:` ) 0 >= ( nurl_str_find lq `atomicrmw ` ) 0 { = stop T } {}
+                            }
+                            = q - q 1
+                        }
+                    } {}
+                    : ~ i uses 0
+                    ? >= di 0 {
+                        : ~ i q 1
+                        ~ < q nl { = uses + uses ( __bsv_uses ( nurl_sym_get lines ( nurl_str_int q ) ) av ) = q + q 1 }
+                    } {}
+                    // A byval pointer promises the type's alignment: the
+                    // load's pointer stands in only when the load promises
+                    // as much (a struct inside another one may sit at 8).
+                    : i aal ( __ty_align aty )
+                    ? & & >= di 0 == uses 2 >= ( __bsv_load_align ( nurl_sym_get lines ( nurl_str_int di ) ) aal ) aal {
+                        : s ld ( nurl_sym_get lines ( nurl_str_int di ) )
+                        // `… = load %T, <ptr type> %p[, align N][, !dbg !N]`
+                        : s rest ( nurl_str_slice ld ( nurl_str_len lpre ) - ( nurl_str_len ld ) ( nurl_str_len lpre ) )
+                        : i s1 ( nurl_str_find rest ` ` )
+                        : s r2 ( nurl_str_slice rest + s1 1 - - ( nurl_str_len rest ) s1 1 )
+                        : i c1 ( nurl_str_find r2 `,` )
+                        : s pv ? >= c1 0 ( nurl_str_slice r2 0 c1 ) r2
+                        ( nurl_sym_def lines ( nurl_str_int di ) `` )
+                        = na2 ( nurl_str_cat4 `ptr byval(` aty ( nurl_str_cat3 `) align ` ( nurl_str_int aal ) ` ` ) pv )
+                    } {
+                        : s slot ( nurl_str_cat `%bsv.` ( nurl_str_int nspill ) )
+                        = nspill + nspill 1
+                        = atentry ( nurl_str_cat4 atentry `  ` slot ( nurl_str_cat3 ` = alloca ` aty `, align 16\n` ) )
+                        = stores ( nurl_str_cat4 stores `  store ` aty ( nurl_str_cat4 ` ` av `, ptr ` ( nurl_str_cat slot `, align 16\n` ) ) )
+                        = na2 ( nurl_str_cat4 `ptr byval(` aty ( nurl_str_cat3 `) align ` ( nurl_str_int aal ) ` ` ) slot )
+                    }
+                } {}
+                = alist ? == j 0 na2 ( nurl_str_cat3 alist `, ` na2 )
+                = j + j 1
+            }
+            ( nurl_sym_free as )
+            ? lchg {
+                = changed T
+                : ~ s nl2 ( nurl_str_cat3 ( nurl_str_slice ln 0 + ap 1 ) alist ( nurl_str_slice ln ac - ( nurl_str_len ln ) ac ) )
+                // (a tail call may not read the caller's stack, which a
+                // byval argument's copy does)
+                = nl2 ( __ir_subst_all ( __ir_subst_all nl2 `musttail call ` `call ` ) ` tail call ` ` call ` )
+                ( nurl_sym_def lines ( nurl_str_int k ) nl2 )
+                ? > ( nurl_str_len stores ) 0 { ( nurl_sym_def pre ( nurl_str_int k ) stores ) } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ? ! changed { ( nurl_sym_free lines ) ( nurl_sym_free pre ) ^ `` } {}
+    ( nurl_print_buf_start )
+    = k 0
+    ~ < k nl {
+        : s ln ( nurl_sym_get lines ( nurl_str_int k ) )
+        ( nurl_print ( nurl_sym_get pre ( nurl_str_int k ) ) )
+        ? > ( nurl_str_len ln ) 0 { ( nurl_print ln ) ( nurl_print `\n` ) } {}
+        ? == k entry { ( nurl_print atentry ) } {}
+        = k + k 1
+    }
+    ( nurl_sym_free lines ) ( nurl_sym_free pre )
+    ^ ( nurl_print_buf_stop )
+}
+
+// The alignment the load line `ld` states (`, align N`), or `dflt` — the
+// type's ABI alignment, which a load without one assumes.
+@ __bsv_load_align s ld i dflt → i {
+    : i ai ( nurl_str_find ld `, align ` )
+    ? < ai 0 { ^ dflt } {}
+    : s tail ( nurl_str_slice ld + ai 8 - ( nurl_str_len ld ) + ai 8 )
+    : i cm ( nurl_str_find tail `,` )
+    ^ ( nurl_str_to_int ? < cm 0 tail ( nurl_str_slice tail 0 cm ) )
+}
+
+// The callee token of a call line whose argument list opens at `ap`.
+@ __bsv_callee_name s t i ap → s {
+    : ( Slice u ) v ( slice_of_str t )
+    : ~ i q - ap 1
+    ~ & > q 0 ( __bsv_idb ( slice_byte v q ) ) { = q - q 1 }
+    ^ ( nurl_str_slice t q - ap q )
+}
+
+// The module `mod` (`n` bytes) with its large structs through memory, or
+// `` when it passes none.
+@ __bsv_module s mod i n → s {
+    = g_bsv_leaf ( nurl_sym_new )
+    = g_bsv_ext ( nurl_sym_new )
+    = g_bsv_big ( nurl_sym_new )
+    = g_bsv_hash ( nurl_sym_new )
+    = g_bsv_nbig 0
+    ( __bsv_types mod n )
+    ? == g_bsv_nbig 0 { ^ `` } {}
+    : ( Slice u ) v ( slice_of_str mod )
+    ( nurl_print_buf_start )
+    : ~ b any F
+    : ~ i done 0
+    : ~ i k 0
+    ~ < k n {
+        // a `define` line starts a function; `}` alone on a line ends it
+        : ~ i e k
+        ~ & < e n != ( slice_byte v e ) 10 { = e + e 1 }
+        ? & < + k 7 e ( __bsv_at v k `define ` ) {
+            : ~ i fe e
+            : ~ b fin F
+            ~ & < fe n ! fin {
+                : ~ i le + fe 1
+                ~ & < le n != ( slice_byte v le ) 10 { = le + le 1 }
+                ? & == le + fe 2 == ( slice_byte v + fe 1 ) 125 { = fin T } {}
+                = fe le
+            }
+            // [k, fe): the function, `}` included; the newline after it is the module's
+            ? ( __bsv_names v k fe ) {
+                : s g ( __bsv_fn v k fe )
+                ? > ( nurl_str_len g ) 0 {
+                    ( __dce_print_range done k )
+                    ( nurl_print g )
+                    = done fe
+                    = any T
+                } {}
+            } {}
+            = k fe
+        } { = k + e 1 }
+    }
+    ( __dce_print_range done n )
+    : s out ( nurl_print_buf_stop )
+    ^ ? any out ``
+}
+
 // ── A recursion through wide signatures (AGORA-1092) ────────────────
 // An ordinary function whose signature carries a wide value by value is
 // `alwaysinline` (__fn_vecsig), so no call is left between functions
@@ -129120,6 +129593,14 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     : *u g_dce_keep_p # *u g_dce_keep
     = g_dce_mod # i mod
     = g_dce_mod_len mlen
+    // Large structs go through memory first (__bsv_module), once, when the
+    // module is written: the pass that only asks which calls may panic
+    // reads it as it is.
+    ? & ! g_bsv_done ! g_dce_unw_pass {
+        = g_bsv_done T
+        : s bm ( __bsv_module mod mlen )
+        ? > ( nurl_str_len bm ) 0 { ( __dce_emit_module bm ( strlen bm ) ) ^ v } {}
+    } {}
     // A recursion through wide signatures is split first (__vabi_cycles),
     // when the module is written — the pass that only asks which calls
     // may panic reads it as it is. The split module is written instead.

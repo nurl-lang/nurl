@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.13.0] — 2026-12-05
+
+### Added
+
+- `gk_compute_cap kit` (the device's compute capability, read once when
+  the kit opens) and `gk_tensor_cores kit` (sm_80 and up). Before sm_80
+  checked.nu builds `MMA16816` / `IMMA16832` / `IMMA16816` from shuffles —
+  the same sums, many times slower than plain FMAs — so a kernel family
+  with a SIMT form picks it there.
+
 ## [0.12.0] — 2026-12-05
 
 Several devices in one process (gpu 0.18.0).
