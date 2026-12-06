@@ -540,6 +540,7 @@ $ `stdlib/core/slice.nu`
 : i LK_HELDIN 6  // what a closure parameter's captures hold
 : i LK_STALE 7  // a by-pointer capture's part, read before the body gave it a value
 : i LK_CLO 8  // no loan: the body of a closure the value may run (the place word is the function's number)
+: i LK_PSELF 64  // (64 + k) what the value of `sink` parameter k may view of its own parts, which only its caller knows: a stand-in that goes where the value goes and ends where a view of the whole value would. It is never a finding and never in a summary as a loan; where it reaches the result alive, the summary's SM_RMOVES says so (AGORA-869)
 : i OW_NONE 0  // no value recorded for the variable
 : i OW_U 1  // declared, no value yet
 : i OW_O 2  // owns its value
@@ -622,6 +623,8 @@ $ `stdlib/core/slice.nu`
 : ~ i g_fc_twice 0  // some return hands back a literal naming a parameter twice (check.py's twice, AGORA-995)
 : ~ i g_fc_moved_vid -1  // the last value moved that holds views of its own parts: the binding, and those loans (a set)
 : ~ i g_fc_moved_own 0
+: ~ i g_call_mo 0  // the call being applied: its consumed arguments that held views of their own parts, (argument, binding, those loans)
+: ~ i g_call_mo_at 0  // …and where its result holds each whole, (argument, path): eng_call_mo
 : ~ i g_fc_tails -1  // a place → the shared handles it reaches through + 1 (shared_tails), for this function
 : ~ i g_fc_priv -1  // per variable of this function: 1 a handle on a payload no other handle reaches (eng_mark_private)
 : ~ i g_fc_priv_src -1  // …per variable: the temporary it was handed whole, -1 none
@@ -644,6 +647,9 @@ $ `stdlib/core/slice.nu`
 : ~ i g_s_cloargs 0  // …(closure parameter, its parameter, the parameter handed, path): a sequence each
 : ~ i g_s_deep 0  // …(parameter, path, handle type, path below its `*`): SM_DEEP
 : ~ i g_s_regions 0  // …(shared handle type, tail, effect, parameter through + 1): a sequence each
+: ~ i g_s_rmoves 0  // …SM_RMOVES: per return, where the result holds each `sink` parameter whole (where + 2, parameter), (1, parameter) released at exit, or (0, parameter)
+: ~ i g_fc_ret_pself 0  // …the return being made: where its value holds a `sink` parameter's value whole (where, parameter)
+: ~ i g_fc_pself 0  // …the `sink` parameters given an LK_PSELF stand-in at entry, (parameter, its stand-in)
 : ~ i g_s_selfholds 0  // …(where in the result, path, kind): a sequence each
 : i WK_VALUE 0  // what a finding calls its value (eng_what): "value"
 : i WK_VAR 1  // a variable's name
@@ -724,7 +730,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_sm -1  // the summaries, SM_W words a function (by its number); each set a place in g_sm_w, 0 the empty one
 : ~ i g_sm_w -1  // …their sets: a count, then the words in order
 : ~ i g_sm_tmp -1
-: i SM_W 29
+: i SM_W 30
 : i SM_STATE 0  // 0 none yet, 1 made by the engine, 2 declared, 3 derived from the walk's tables
 : i SM_RES 1  // RES_*
 : i SM_LENDS 2  // (parameter, path, kind): the result is a handle of / a view into it
@@ -753,6 +759,7 @@ $ `stdlib/core/slice.nu`
 : i SM_PUTBACK 25  // the parameters it writes back into the slot they were read from (mem_put_back): stored as they are, nothing there released
 : i SM_TWICE 26  // 1: it hands back a literal naming a parameter twice - a lend in part, no return handover (check.py's twice, AGORA-995)
 : i SM_DEEP 28  // (parameter, path, deep tail): a loan the summary keeps on (parameter, path) may be on a place inside that payload, below the cut (cut_tails, dt_*, AGORA-1122)
+: i SM_RMOVES 29  // (where in the result + 2, `sink` parameter k): k's value is there whole, nothing of it changed since the call, so what it views of its own parts the result views of its own there; (1, k) a return where it is released whole at the function's exit, untouched, and nothing of it is in the result; (0, k) a return where neither holds. eng_rmoves, AGORA-869
 : i SM_HANDKEEPS 27  // the parameters it keeps in memory managed by hand without taking them over (the walk's keeps and handkeeps, not consumed): a caller hands such an argument over, codegen's @.__nurl_sink (AGORA-877)
 : i RES_NONE 0
 : i RES_OWN 1
@@ -780,6 +787,7 @@ $ `stdlib/core/slice.nu`
 : i TG_CV 34  // a view a closure's body hands back: what it lends of an argument, a capture
 : i TG_CA 35  // a view an unknown closure's result may hold of an argument it was handed (AGORA-877)
 : i TG_MO 36  // a moved value's own loan of a part of itself, made at the move (AGORA-869)
+: i TG_PSELF 37  // a `sink` parameter's LK_PSELF stand-in (AGORA-869)
 : ~ i g_fc_dvars -1  // a `;` block (its offset) → the variables its body names + 1 (a set), for this function
 : ~ i g_fc_dbefore -1  // an armed `;` block (its number) → the variables that had a value when it was armed + 1 (a set)
 : ~ i g_fc_dfe -1  // …→ the `~ x xs` elements whose round armed it (a set, 0 for none)
@@ -14389,6 +14397,27 @@ unsafe @ eng_keep_fn → v {
 // The first word of the key a loan was made under (TG_*).
 @ el_tag i l → i { ^ ( sq_at ( wv_at g_el + * l 3 2 ) 0 ) }
 
+// Is `l` a `sink` parameter's stand-in for what its value views of its
+// own parts (LK_PSELF)?
+@ el_pself i l → b { ^ >= ( el_kind l ) LK_PSELF }
+
+// A loan `nl` made for `l` where the value that holds `l` goes: a
+// stand-in that ended is ended there too (where a real loan that ended is
+// refused at the read that moves it).
+@ pself_carry i st i l i nl → v {
+    ? & ( el_pself l ) ( sq_has ( st_dead st ) l ) { ( wv_put st ST_DEAD ( sq_add ( st_dead st ) nl ) ) } {}
+}
+
+// The loans held in `held`, but for the `sink` parameters' stand-ins
+// (LK_PSELF).
+@ held_loans_real i held → i {
+    : i all ( held_loans held )
+    : ~ i out all
+    : ~ i k 0
+    ~ < k ( sq_len all ) { ? ( el_pself ( sq_at all k ) ) { = out ( sq_del out ( sq_at all k ) ) } {} = k + k 1 }
+    ^ out
+}
+
 // Is `l` a loan (and no marker of a closure's body)?
 @ el_is_loan i l → b { ^ != ( el_kind l ) LK_CLO }
 
@@ -14779,7 +14808,9 @@ unsafe @ eng_keep_fn → v {
         : i he ( sq_at held k )
         : i hp ( he_path he )
         ? ( ep_prefix path hp ) { ( wv_push tmp ( he_make ( ep_drop hp np ) ( he_loan he ) ) ) } {
-            ? ( ep_prefix hp path ) { ( wv_push tmp ( he_make 0 ( he_loan he ) ) ) } {}
+            // (…a stand-in for what a whole value views of itself is none
+            // of a part's)
+            ? & ( ep_prefix hp path ) ! ( el_pself ( he_loan he ) ) { ( wv_push tmp ( he_make 0 ( he_loan he ) ) ) } {}
         }
         = k + k 1
     }
@@ -16779,7 +16810,8 @@ unsafe @ eng_byte s w i k → i {
 @ eng_kills i eff i p i l → b {
     ? ! ( el_is_loan l ) { ^ F } {}
     : i q ( el_place l )
-    : i k ( el_kind l )
+    // (a stand-in ends as a view of the whole value would)
+    : i k ? ( el_pself l ) LK_VIEW ( el_kind l )
     // (AGORA-1120: an effect inside one element of a Vec or slice by its
     // index ends nothing inside another element by its index: A2's
     // `Eff.kills (.dropInAt i) false (.innerAt j)`, i ≠ j)
@@ -17418,7 +17450,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i k 0
     ~ < k ( sq_len loans ) {
         : i l ( sq_at loans k )
-        ? & ! ( sq_has dead l ) ( eng_kills eff place l ) { ^ T } {}
+        ? & & ! ( sq_has dead l ) ! ( el_pself l ) ( eng_kills eff place l ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -17520,7 +17552,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i k 0
     ~ < k ( sq_len all ) {
         : i l ( sq_at all k )
-        ? & ( sq_has dead l ) ( el_is_loan l ) {
+        ? & & ( sq_has dead l ) ( el_is_loan l ) ! ( el_pself l ) {
             ? & & == wk WK_DROP != 0 ( el_end_line l ) ! ( sq_has loans l ) {
                 // (a destructor's read of a view whose source ended: refused
                 // where the source ends, as the walk does - the drop itself
@@ -17542,14 +17574,14 @@ unsafe @ eng_byte s w i k → i {
 // A view-typed value read out of where it is held: its loans are the
 // loans held there, and it views their places.
 @ view_value i held_here → i {
-    : i loans ( held_loans held_here )
+    : i loans ( held_loans_real held_here )
     ? == loans 0 { ^ g_av_none } {}
     : i tmp ( wv_new )
     : ~ i k 0
     ~ < k ( sq_len loans ) {
         : i l ( sq_at loans k )
         : i kind ( el_kind l )
-        ? & & & != kind LK_CLO != kind LK_HELD != kind LK_HELDIN != kind LK_STALE { ( wv_push tmp ( el_place l ) ) } {}
+        ? & & & & != kind LK_CLO != kind LK_HELD != kind LK_HELDIN != kind LK_STALE < kind LK_PSELF { ( wv_push tmp ( el_place l ) ) } {}
         = k + k 1
     }
     : i alias ( sq_set_of_wv tmp )
@@ -17989,6 +18021,7 @@ unsafe @ eng_byte s w i k → i {
             ( el_key4 TG_RR l dest base )
             : i nl ( __el_keyed ( pl_make dest ( ep_cat base ( pl_path ( el_place l ) ) ) ) ( el_kind l ) )
             ( el_add_deep nl ( el_deep l ) )
+            ( pself_carry st l nl )
             ( wv_push tmp ( he_make ( he_path he ) nl ) )
         } { ( wv_push tmp he ) }
         = k + k 1
@@ -18009,7 +18042,9 @@ unsafe @ eng_byte s w i k → i {
         : i he ( sq_at held k )
         : i l ( he_loan he )
         : ~ b done F
-        ? ( el_is_loan l ) {
+        // (a `sink` parameter's stand-in stays as it is: the payload taken
+        // out is a part, no whole value the caller's views go with)
+        ? & ( el_is_loan l ) ! ( el_pself l ) {
             : i pl ( el_place l )
             : i pp ( pl_path pl )
             ? & & == ( pl_var pl ) tmp != pp 0 == ( ep_at pp 0 ) tag {
@@ -18041,8 +18076,9 @@ unsafe @ eng_byte s w i k → i {
         : i l ( he_loan he )
         : i kind ( el_kind l )
         // (what a parameter holds is held somewhere inside: it does not
-        // make the part a lend)
-        ? & & & & == ( he_path he ) 0 != kind LK_CLO != kind LK_HELD != kind LK_HELDIN != kind LK_STALE {
+        // make the part a lend, nor does a `sink` parameter's stand-in,
+        // LK_PSELF)
+        ? & & & & & == ( he_path he ) 0 != kind LK_CLO != kind LK_HELD != kind LK_HELDIN != kind LK_STALE < kind LK_PSELF {
             = own ( sq_add own l )
             = alias ( sq_add alias ( el_place l ) )
         } { ( wv_push tmp he ) }
@@ -18299,6 +18335,7 @@ unsafe @ eng_byte s w i k → i {
                         : i nl ( __el_keyed ( pl_make vid ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
                         ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
                         ( im_put moved l + nl 1 )
+                        ( pself_carry st l nl )
                     } {}
                     = j + j 1
                 }
@@ -18344,6 +18381,7 @@ unsafe @ eng_byte s w i k → i {
         ? & ( el_is_loan l ) == ( pl_var ( el_place l ) ) vid { = own ( sq_add own l ) } {}
         = k + k 1
     }
+    : i dead0 ( st_dead st )
     ( eng_effect st ( pl_make vid 0 ) EF_REPLACE line 0 )
     // (…as loans of its own, made here. The loans it held of itself are
     // held by other values too - a view copied out of a field that views
@@ -18352,6 +18390,7 @@ unsafe @ eng_byte s w i k → i {
     // and so is what the value it went to may do to its parts. Only the
     // value that goes on holds its own parts - AGORA-869)
     : ~ i nown 0
+    : ~ i pdead 0
     : ~ i nheld held
     ? != own 0 {
         : i tmp ( wv_new )
@@ -18364,6 +18403,9 @@ unsafe @ eng_byte s w i k → i {
                 : i nl ( __el_keyed ( el_place l ) ( el_kind l ) )
                 ( el_add_deep nl ( el_deep l ) )
                 = nown ( sq_add nown nl )
+                // (a `sink` parameter's stand-in that ended before the
+                // move is ended in the value that goes on, too)
+                ? & ( el_pself l ) ( sq_has dead0 l ) { = pdead ( sq_add pdead nl ) } {}
                 ( wv_push tmp ( he_make ( he_path he ) nl ) )
             } { ( wv_push tmp he ) }
             = k + k 1
@@ -18371,7 +18413,7 @@ unsafe @ eng_byte s w i k → i {
         = nheld ( sq_set_of_wv tmp )
         ( wv_drop tmp )
     } {}
-    ( wv_put st ST_DEAD ( sq_minus ( st_dead st ) nown ) )
+    ( wv_put st ST_DEAD ( sq_union ( sq_minus ( st_dead st ) nown ) pdead ) )
     ( st_put st vid ( av_make OW_M 0 0 0 F ) )
     ? != own 0 { = g_fc_moved_vid vid = g_fc_moved_own nown } { = g_fc_moved_vid -1 }
     // (a value that is a call's lend on some paths stays one)
@@ -18745,7 +18787,14 @@ unsafe @ eng_byte s w i k → i {
                                             : i he ( sq_at held k )
                                             : i l ( he_loan he )
                                             ? ( sq_has own l ) {
-                                                = g_s_selfholds ( sq_add g_s_selfholds ( tp3 ( ep_take ( he_path he ) 3 ) ( ep_take ( pl_path ( el_place l ) ) 3 ) ( el_kind l ) ) )
+                                                ? ( el_pself l ) {
+                                                    // (a `sink` parameter's value
+                                                    // whole there, untouched:
+                                                    // SM_RMOVES, eng_rmoves)
+                                                    ? ! ( sq_has ( st_dead st ) l ) { = g_fc_ret_pself ( sq_add g_fc_ret_pself ( tp2 ( pl_path ( el_place l ) ) - ( el_kind l ) LK_PSELF ) ) } {}
+                                                } {
+                                                    = g_s_selfholds ( sq_add g_s_selfholds ( tp3 ( ep_take ( he_path he ) 3 ) ( ep_take ( pl_path ( el_place l ) ) 3 ) ( el_kind l ) ) )
+                                                }
                                             } { ( wv_push tmp he ) }
                                             = k + k 1
                                         }
@@ -20591,7 +20640,11 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = k + k 1
     }
-    : i out ( eng_apply_call_do st name sm ops site line dest )
+    : i mo0 g_call_mo
+    : i at0 g_call_mo_at
+    = g_call_mo 0 = g_call_mo_at 0
+    : i out ( eng_call_mo st ( eng_apply_call_do st name sm ops site line dest ) dest line )
+    = g_call_mo mo0 = g_call_mo_at at0
     // (…and what the callee may have stored into them before it unwound:
     // its summary's stores, applied - AGORA-1121)
     ? & ! ( st_bottom st ) ( unw_any_holder ) {
@@ -21080,6 +21133,225 @@ unsafe @ eng_byte s w i k → i {
     ^ T
 }
 
+// `held` without what is held inside the part at `path`.
+@ held_outside i held i path → i {
+    : i tmp ( wv_new )
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        ? ! ( ep_prefix path ( he_path he ) ) { ( wv_push tmp he ) } {}
+        = k + k 1
+    }
+    : i out ( sq_set_of_wv tmp )
+    ( wv_drop tmp )
+    ^ out
+}
+
+// A return is made with value `av` (0: the function falls off its end):
+// for SM_RMOVES, where its value holds each `sink` parameter's value whole,
+// untouched since the call (its LK_PSELF stand-in alive there,
+// g_fc_ret_pself); or else whether the parameter still holds its value
+// untouched (its stand-in alive in it), to be released whole at the
+// function's exit, with nothing of it in the result - no stand-in of it,
+// nothing the parameter held (eng_rmoves_exit); (0, k) where neither -
+// one such return is enough for the summary to say nothing of k
+// (eng_rmoves). (Released anywhere before the exit, the callee may still
+// read a view it copied out of the value - one of the caller's views of
+// its own parts - after: that is no release this says.)
+@ eng_rmoves_ret i st i av → v {
+    : ~ i k 0
+    ~ < k ( sq_len g_fc_pself ) {
+        : i t0 ( sq_at g_fc_pself k )
+        : i p ( tp_at t0 2 0 )
+        : ~ i at -1
+        : ~ i n 0
+        : ~ i e 0
+        ~ < e ( sq_len g_fc_ret_pself ) {
+            : i t ( sq_at g_fc_ret_pself e )
+            ? == ( tp_at t 2 1 ) p { = at ( tp_at t 2 0 ) = n + n 1 } {}
+            = e + e 1
+        }
+        : ~ i code 0
+        ? & != av 0 == n 1 { = code + at 2 } {
+            ? & & != av 0 == n 0 ( eng_rmoves_exit st av p ( tp_at t0 2 1 ) ) { = code 1 } {}
+        }
+        = g_s_rmoves ( sq_add g_s_rmoves ( tp2 code p ) )
+        = k + k 1
+    }
+    = g_fc_ret_pself 0
+}
+
+// …does `sink` parameter `p` (its stand-in `psl`) still hold its value
+// untouched, and the returned value `av` nothing of it?
+@ eng_rmoves_exit i st i av i p i psl → b {
+    : i vid ( fp_vid p )
+    : i pv ( st_av st vid )
+    ? | == pv 0 ( sq_has ( st_dead st ) psl ) { ^ F } {}
+    ? ! ( sq_has ( held_loans ( av_held pv ) ) psl ) { ^ F } {}
+    : i all ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
+    : ~ i e 0
+    ~ < e ( sq_len all ) {
+        : i l ( sq_at all e )
+        ? == ( el_kind l ) + LK_PSELF p { ^ F } {}
+        : i v ( pl_var ( el_place l ) )
+        ? | == v vid == v - -1 vid { ^ F } {}
+        = e + e 1
+    }
+    : i al ( av_alias av )
+    = e 0
+    ~ < e ( sq_len al ) { ? == ( pl_var ( sq_at al e ) ) vid { ^ F } {} = e + e 1 }
+    ^ T
+}
+
+// Where the callee at summary `sb` hands back its `sink` parameter `k`'s
+// value whole, nothing of it changed since the call (SM_RMOVES): the one
+// path in its result where the returns that hand it back hold it, every
+// other return releasing it whole at the callee's exit with nothing of it
+// in the result; -1 none.
+@ eng_rmoves i sb i k → i {
+    : i w ( smb sb SM_RMOVES )
+    : ~ i at -1
+    : ~ i e 0
+    ~ < e ( smw_n w ) {
+        : i t ( smw_at w e )
+        ? == ( tp_at t 2 1 ) k {
+            : i c ( tp_at t 2 0 )
+            ? == c 0 { ^ -1 } {}
+            ? > c 1 {
+                ? & >= at 0 != at - c 2 { ^ -1 } {}
+                = at - c 2
+            } {}
+        } {}
+        = e + e 1
+    }
+    ^ at
+}
+
+// Where in its result does the callee at summary `sb` keep argument `k`
+// whole (`dest` the result, the argument of type `aty`): the one place
+// its result holds what the argument held at its root that has the
+// argument's type, where the callee changes nothing of the argument and
+// stores it nowhere else; -1 none. (A summary declared for a core
+// library function: what the engine walked may keep it elsewhere.)
+@ eng_keeps_whole i sb i k i dest i aty → i {
+    : ~ i at -1
+    : ~ i nat 0
+    : i nrh ( smw_n ( smb sb SM_RHOLDS ) )
+    : ~ i e 0
+    ~ < e nrh {
+        : i t ( smw_at ( smb sb SM_RHOLDS ) e )
+        ? & & == ( tp_at t 4 1 ) k == ( tp_at t 4 2 ) 0 == ( tp_at t 4 3 ) LK_HELD {
+            = nat + nat 1
+            ? == ( eng_ty_of ( pl_make dest ( tp_at t 4 0 ) ) ) aty { = at ( tp_at t 4 0 ) } {}
+        } {}
+        = e + e 1
+    }
+    ? | < at 0 != nat 1 { ^ -1 } {}
+    : i wef ( smb sb SM_EFFECTS )
+    = e 0
+    ~ < e ( smw_n wef ) { ? == ( tp_at ( smw_at wef e ) 3 0 ) k { ^ -1 } {} = e + e 1 }
+    : i wst ( smb sb SM_STORES )
+    = e 0
+    ~ < e ( smw_n wst ) { ? == ( tp_at ( smw_at wst e ) 5 2 ) k { ^ -1 } {} = e + e 1 }
+    ^ at
+}
+
+// The arguments the call just applied took (moved into it) that held
+// views of their own parts - a field viewing a sibling field - (g_call_mo):
+// where its result holds one whole, at one path (g_call_mo_at), those
+// views go on with it and are views of the result's parts there, of
+// `dest`; anywhere else the callee does not say where the value went, and
+// they end with the move, as every view of a moved owner does (A2), so a
+// later use of one is refused. AGORA-869.
+@ eng_call_mo i st i av i dest i line → i {
+    : i mo g_call_mo
+    ? == mo 0 { ^ av } {}
+    : i at g_call_mo_at
+    : ~ i held ( av_held av )
+    : ~ i loans ( av_loans av )
+    : ~ i dd ( st_dead st )
+    : ~ i e 0
+    ~ < e ( sq_len mo ) {
+        : i t ( sq_at mo e )
+        : i ck ( tp_at t 3 0 )
+        : i ov ( tp_at t 3 1 )
+        : i own ( tp_at t 3 2 )
+        : ~ i np 0
+        : ~ i p 0
+        : ~ i a 0
+        ~ < a ( sq_len at ) {
+            : i ta ( sq_at at a )
+            ? == ( tp_at ta 2 0 ) ck { = np + np 1 = p ( tp_at ta 2 1 ) } {}
+            = a + a 1
+        }
+        ? & == np 1 >= dest 0 {
+            : i moved ( im_new )
+            = a 0
+            ~ < a ( sq_len own ) {
+                : i l ( sq_at own a )
+                ( el_key4 TG_RR l dest p )
+                : i nfull ( pl_make dest ( ep_cat p ( pl_path ( el_place l ) ) ) )
+                : i nl ( __el_keyed ( pl_make dest ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
+                ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
+                ( im_put moved l + nl 1 )
+                // (a stand-in that ended is ended there too)
+                = dd ? & ( el_pself l ) ( sq_has dd l ) ( sq_add dd nl ) ( sq_del dd nl )
+                = a + a 1
+            }
+            // (…and what else held them - a view copied out of the value
+            // and stored elsewhere by the callee - holds them ended: only the
+            // value that went on holds its own parts, as at a move)
+            : i et1 g_ek_top
+            = g_ek_top ( pl_make ov 0 )
+            = a 0
+            ~ < a ( sq_len own ) {
+                : i l ( sq_at own a )
+                ? ! ( sq_has dd l ) {
+                    = dd ( sq_add dd l )
+                    ( el_end_note l line EF_REPLACE ( pl_make ov 0 ) 0 )
+                } {}
+                = a + a 1
+            }
+            = g_ek_top et1
+            : i tmp ( wv_new )
+            = a 0
+            ~ < a ( sq_len held ) {
+                : i he ( sq_at held a )
+                : i nl ( im_get moved ( he_loan he ) 0 )
+                ( wv_push tmp ? != nl 0 ( he_make ( he_path he ) - nl 1 ) he )
+                = a + a 1
+            }
+            = held ( sq_set_of_wv tmp )
+            ( wv_trunc tmp 0 )
+            = a 0
+            ~ < a ( sq_len loans ) {
+                : i l ( sq_at loans a )
+                : i nl ( im_get moved l 0 )
+                ( wv_push tmp ? != nl 0 - nl 1 l )
+                = a + a 1
+            }
+            = loans ( sq_set_of_wv tmp )
+            ( wv_drop tmp ) ( wv_drop moved )
+        } {
+            : i et0 g_ek_top
+            = g_ek_top ( pl_make ov 0 )
+            = a 0
+            ~ < a ( sq_len own ) {
+                : i l ( sq_at own a )
+                ? ! ( sq_has dd l ) {
+                    = dd ( sq_add dd l )
+                    ( el_end_note l line EF_REPLACE ( pl_make ov 0 ) 0 )
+                } {}
+                = a + a 1
+            }
+            = g_ek_top et0
+        }
+        = e + e 1
+    }
+    ( wv_put st ST_DEAD dd )
+    ^ ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) )
+}
+
 @ eng_apply_call_do i st i name i sm i ops i site i line i dest → i {
     : i n ( wv_len ops )
     : i callee ( ef_find name )
@@ -21157,6 +21429,13 @@ unsafe @ eng_byte s w i k → i {
                 ? & & != npb 0 ! back == eff EF_REPLACE {
                     ? ( smw_has ( smb sb SM_PUTBACK ) m ) { ? ( ep_has_star ( tp_at t 3 1 ) ) { = back T } {} } {}
                 } {}
+                // (…nor an argument the callee takes over and hands back whole
+                // in its result, nothing of it changed: what it views of its
+                // own parts goes there with it - SM_RMOVES, eng_call_mo; the
+                // move is all the whole-value change is - AGORA-869)
+                ? & & & & ! back == m k == eff EF_REPLACE == ( tp_at t 3 1 ) 0 == ( smb sb SM_STATE ) 1 {
+                    ? >= ( eng_rmoves sb k ) 0 { = back T } {}
+                } {}
                 ? ! back {
                     : i av ( wv_at avs m )
                     ? != m k {
@@ -21164,7 +21443,15 @@ unsafe @ eng_byte s w i k → i {
                             ( eng_err_named line EG_EXCL ( nurl_str_cat ( nurl_str_cat3 ( eng_in_call name ) `argument ` ( nurl_str_int + m 1 ) ) ( nurl_str_cat ` views what the call changes through argument ` ( nurl_str_int + k 1 ) ) ) ( eng_pname place ) ( eng_fname name ) )
                         } {}
                     } {
-                        ? | ( would_kill st place eff ( held_loans ( av_held av ) ) 0 ) & >= shown 0 ( would_kill st shown eff ( shown_loans ( held_loans ( av_held av ) ) shown ) 0 ) {
+                        // (…save a view held inside the part a core library
+                        // function replaces or releases, which goes with
+                        // it: its declared summary reads nothing of the old
+                        // part after - `rc_set` over a payload whose field
+                        // views a sibling field. A function the engine
+                        // walked may, under a view it copied out first: its
+                        // own check trusts the caller's here - AGORA-869)
+                        : i hl ? & == ( smb sb SM_STATE ) 2 | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE ( held_loans ( held_outside ( av_held av ) ( tp_at t 3 1 ) ) ) ( held_loans ( av_held av ) )
+                        ? | ( would_kill st place eff hl 0 ) & >= shown 0 ( would_kill st shown eff ( shown_loans hl shown ) 0 ) {
                             // an argument is frozen for the call - a part of it
                             // may not view what the call changes in another part
                             ( eng_err_named line EG_EXCL ( nurl_str_cat ( nurl_str_cat3 ( eng_in_call name ) `a part of argument ` ( nurl_str_int + k 1 ) ) ` views what the call changes in it` ) ( eng_pname place ) ( eng_fname name ) )
@@ -21493,6 +21780,9 @@ unsafe @ eng_byte s w i k → i {
     }
     // consumed arguments
     : ~ i copied 0
+    // (…and the ones moved into it here: taken out of their bindings,
+    // what they held is in `avs`)
+    : ~ i cmoved 0
     : i ncs ( smw_n ( smb sb SM_CONSUMES ) )
     = e 0
     ~ < e ncs {
@@ -21617,6 +21907,17 @@ unsafe @ eng_byte s w i k → i {
                     } {}
                     : i moved ( move_out st ov line )
                     ( mv_note ov line MV_CALL name 0 )
+                    = cmoved ( sq_add cmoved ck )
+                    // (what the value holds of its own parts goes into the
+                    // call with it: the callee's own from here. Only where
+                    // its summary says it hands the value back whole, at a
+                    // path of its result, do those views go on - re-rooted
+                    // there, below; elsewhere they end with the move, as
+                    // every view of a moved owner does - A2, AGORA-869)
+                    ? >= g_fc_moved_vid 0 {
+                        = g_call_mo ( sq_add g_call_mo ( tp3 ck ov g_fc_moved_own ) )
+                        = g_fc_moved_vid -1
+                    } {}
                     // (what the callee keeps of it is what the value holds
                     // now that it is taken)
                     : i old ( wv_at avs ck )
@@ -22502,6 +22803,24 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = e + e 1
     }
+    // (a core library function whose summary is declared, that takes an
+    // argument over and keeps it in its result, changing nothing of it and
+    // storing it nowhere else:
+    // the argument goes on whole there - the result itself, or the payload
+    // of the handle it makes, whichever has its type (arc_new) - and so do
+    // its views of its own parts, eng_call_mo, AGORA-869)
+    // (…and a function the engine walked says so itself: SM_RMOVES)
+    ? & != g_call_mo 0 have_dest {
+        : i sst ( smb sb SM_STATE )
+        = e 0
+        ~ < e ( sq_len g_call_mo ) {
+            : i ck ( tp_at ( sq_at g_call_mo e ) 3 0 )
+            : i aty ( fv_ty ( tp_at ( sq_at g_call_mo e ) 3 1 ) )
+            : i kp ? == sst 1 ( eng_rmoves sb ck ) ? & == sst 2 != aty ET_NONE ( eng_keeps_whole sb ck dest aty ) -1
+            ? >= kp 0 { = g_call_mo_at ( sq_add g_call_mo_at ( tp2 ck kp ) ) } {}
+            = e + e 1
+        }
+    } {}
     ? == res RES_OWN {
         ? have_dest {
             // what the result holds of its own parts (a field viewing a
@@ -22548,8 +22867,11 @@ unsafe @ eng_byte s w i k → i {
         = e 0
         ~ < e ( sq_len whole_set ) {
             : i wk ( sq_at whole_set e )
-            : i moved ( move_out st ( pl_var ( wv_at ops wk ) ) line )
-            ( mv_note ( pl_var ( wv_at ops wk ) ) line MV_CALL name 0 )
+            // (one the call took is moved already: what it held is in
+            // `avs`, AGORA-869)
+            : b took ( sq_has cmoved wk )
+            : i moved ? took ( wv_at avs wk ) ( move_out st ( pl_var ( wv_at ops wk ) ) line )
+            ? ! took { ( mv_note ( pl_var ( wv_at ops wk ) ) line MV_CALL name 0 ) } {}
             = loans ( sq_union loans ( av_loans moved ) )
             // (…under the field it sits in, where it is part of the result)
             : ~ b at_root F
@@ -22562,6 +22884,14 @@ unsafe @ eng_byte s w i k → i {
                 } {}
                 = q + q 1
             }
+            // (…and, taken, it goes on whole there: its views of its own
+            // parts are views of the result's - eng_call_mo)
+            ? took {
+                ? | at_root == ats 0 { = g_call_mo_at ( sq_add g_call_mo_at ( tp2 wk 0 ) ) } {
+                    = q 0
+                    ~ < q ( sq_len ats ) { = g_call_mo_at ( sq_add g_call_mo_at ( tp2 wk ( sq_at ats q ) ) ) = q + q 1 }
+                }
+            } {}
             ? | at_root == ats 0 { = held ( sq_union held ( av_held moved ) ) } {
                 = q 0
                 ~ < q ( sq_len ats ) {
@@ -22587,7 +22917,10 @@ unsafe @ eng_byte s w i k → i {
                     ? & & & == lkind LK_HANDLE == lpath 0 ( smw_has ( smb sb SM_CONSUMES ) lk ) ! ( sq_has whole_set lk ) {
                         // an argument the callee took over and hands back as it
                         // is: the caller's own again, holding what it held
+                        // (…and what it views of its own parts, the result's
+                        // own: eng_call_mo, AGORA-869)
                         = held ( sq_union held ( av_held av ) )
+                        ? ( sq_has cmoved lk ) { = g_call_mo_at ( sq_add g_call_mo_at ( tp2 lk 0 ) ) } {}
                         = part T
                     } {
                         ? & & & & & & == lkind LK_HANDLE != lpath 0 ! ( ep_has_star lpath ) ( op_is_place ok ) == ( pl_path ok ) 0 == ( av_own av ) OW_O == ( fv_kind ( pl_var ok ) ) VK_TEMP {
@@ -24020,8 +24353,9 @@ unsafe @ eng_byte s w i k → i {
             ~ < k ( sq_len held ) {
                 : i l ( he_loan ( sq_at held k ) )
                 // (live or ended: a view of a local that ended inside the
-                // function is one the caller's storage still holds)
-                ? ( el_is_loan l ) {
+                // function is one the caller's storage still holds; not a
+                // `sink` parameter's stand-in, LK_PSELF)
+                ? & ( el_is_loan l ) ! ( el_pself l ) {
                     : i v ( pl_var ( el_place l ) )
                     : i hl ( held_line vid l )
                     : i sline ? > hl 0 hl line
@@ -25921,6 +26255,7 @@ unsafe @ eng_byte s w i k → i {
     ? ! ( st_bottom st ) {
         ( check_live st ( av_loans av ) ( av_held av ) WK_RET 0 ln )
         ( params_hold_locals st ln )
+        ? != g_fc_pself 0 { ( eng_rmoves_ret st av ) } {}
         ( wv_push g_fc_rets av )
         ( wv_push g_fc_rets ( st_copy st ) )
         ( wv_push g_fc_rets_ln ln )
@@ -27442,7 +27777,7 @@ unsafe @ eng_byte s w i k → i {
 @ param_loan i l → i {
     ? ! ( el_is_loan l ) { ^ -1 } {}
     : i kind ( el_kind l )
-    ? == kind LK_STALE { ^ -1 } {}
+    ? | == kind LK_STALE >= kind LK_PSELF { ^ -1 } {}
     : i place ( el_place l )
     : i v ( pl_var place )
     ? < v 0 {
@@ -27530,6 +27865,7 @@ unsafe @ eng_byte s w i k → i {
     ( wv_fill g_unw_memo * 2 ( fp_n ) -1 )
     = g_s_invokes 0 = g_s_detaches 0 = g_s_shares 0
     = g_s_stale 0 = g_s_credits 0 = g_s_cloargs 0 = g_s_regions 0 = g_s_selfholds 0 = g_s_catches 0 = g_s_deep 0
+    = g_s_rmoves 0 = g_fc_ret_pself 0 = g_fc_pself 0
     = g_fc_weak 0
     // the value block temporaries: made empty and given the block's tail
     // in the same run of statements (a join's is given its value inside
@@ -27555,6 +27891,16 @@ unsafe @ eng_byte s w i k → i {
             // loan stands for it, and the summary hands it on by name
             ( el_key2 TG_PH vid )
             : ~ i held ( sq_add 0 ( he_make 0 ( eng_loan st ( pl_make - -1 vid 0 ) LK_HELD ) ) )
+            ? & & & == g_f_ncap 0 == ( fp_mode p ) PM_SINK & != ty ET_NONE ( et_owning ty ) ( et_view_capable ty ) {
+                // (…and what it may view of its own parts - a field viewing
+                // a sibling field - its stand-in, LK_PSELF: where the value
+                // goes whole into the result untouched, the caller's views
+                // go there with it - AGORA-869)
+                ( el_key2 TG_PSELF vid )
+                : i psl ( eng_loan st ( pl_make vid 0 ) + LK_PSELF p )
+                = held ( sq_add held ( he_make 0 psl ) )
+                = g_fc_pself ( sq_add g_fc_pself ( tp2 p psl ) )
+            } {}
             ? ( fv_byref vid ) {
                 // a capture taken by pointer holds, part by part, what the
                 // binding held when the closure runs
@@ -27582,6 +27928,9 @@ unsafe @ eng_byte s w i k → i {
         ? ! ( st_bottom st ) {
             ( params_hold_locals st ( ef_at f EF_LINE ) )
             ( sink_param_drops st ( ef_at f EF_LINE ) )
+            // (falling off the end hands back no `sink` parameter whole:
+            // SM_RMOVES says nothing of one)
+            ? != g_fc_pself 0 { ( eng_rmoves_ret st 0 ) } {}
             ( wv_push g_fc_exits ( st_copy st ) )
         } {}
     } {}
@@ -27689,7 +28038,7 @@ unsafe @ eng_byte s w i k → i {
         : i he ( sq_at held k )
         : i l ( he_loan he )
         : ~ i hit -1
-        ? ( el_is_loan l ) {
+        ? & ( el_is_loan l ) ! ( el_pself l ) {
             : i q ( el_place l )
             : ~ i a 0
             ~ & < hit 0 < a ( sq_len al ) {
@@ -28158,6 +28507,7 @@ unsafe @ eng_byte s w i k → i {
     ? ( sm_merge f SM_SHARES g_s_shares ) { = changed T } {}
     ? ( sm_merge f SM_REGIONS g_s_regions ) { = changed T } {}
     ? ( sm_merge f SM_SELFHOLDS g_s_selfholds ) { = changed T } {}
+    ? ( sm_merge f SM_RMOVES g_s_rmoves ) { = changed T } {}
     ? ( sm_merge f SM_RCLOS rclos ) { = changed T } {}
     ? ( sm_merge f SM_SCLOS ( sq_union sclos g_s_unw_sclos ) ) { = changed T } {}
     ? ( sm_merge f SM_CALLLENDS calllends ) { = changed T } {}

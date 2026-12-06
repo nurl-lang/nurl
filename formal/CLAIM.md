@@ -1457,6 +1457,23 @@ Outside A2:
   self bit on a `Vec` entry, so a pop re-roots the element's own
   dependencies at the taken value. What nurlc refuses of #563, a call
   that changes what such a value views, is inside A2 (rules/t563.md).
+- The same across a call: such a value handed to a `sink` parameter of a
+  callee that hands it back whole and untouched, its views of its own
+  parts read at the place in the result where the callee put it (the
+  ownership engine and tools/ncore since AGORA-869,
+  rules/t869-sink-self-view.md). The callee may be a core library
+  function whose declared summary keeps the argument whole
+  (`arc_new`, `rc_new`), or a function of the program whose summary's
+  `SM_RMOVES` says so. On the returns that hand the value back it is
+  whole at one place in the result; on the others it is still untouched
+  in its parameter until the exit and nothing of it is in the result.
+  `CallT.not_self_dep_sink` refuses the argument, and A2's move ends its
+  views. The extension: a per-parameter "handed back whole at path p"
+  post-condition, checked by `FnOK` against the body (no change rooted at
+  the parameter, the parameter moved only into the result at `p` or
+  released at the exit), and `callPost` re-rooting the argument's own
+  dependencies at `p` of the result. Every view of the value that another
+  binding holds still ends at the call, as A2's move ends it.
 - A part of an `inout` argument read for the same call
   (`( mv m . m xd )`, docs/MEMORY.md §2.4), where the callee's summary
   gives that part, and every value it is a part of, no new value and moves
