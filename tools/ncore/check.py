@@ -1706,7 +1706,7 @@ class FnCheck:
             ext = set()
             for fname, b in named.items():
                 cur = st.vals.get(b)
-                if cur is not None and cur.own == "O":
+                if cur is not None and (cur.own == "O" or (cur.own == "P" and b in self.pidx)):
                     # (a binding that is a call's lend on some calls goes in as
                     # that lend there: the field holds what it borrows, #679 -
                     # in a literal handed back, or nested in one, which keeps
@@ -1742,11 +1742,26 @@ class FnCheck:
         # new holder, reroot)
         own = {l for hp, l in src.held if l in self.loans and self.loans[l][0][0] == vid}
         self.effect(st, (vid, ()), "replace", line)
-        st.dead = st.dead - own
+        # (…as loans of its own, made here: the loans it held of itself are
+        # held by other values too - a view copied out of a field that views
+        # another field - and those end with the move, as every view of the
+        # moved value does. Only the value that goes on holds its own parts -
+        # AGORA-869)
+        nown, nheld = set(), set()
+        for hp, l in src.held:
+            if l in own:
+                nl = ("mo", l, vid)
+                self.loans[nl] = self.loans[l]
+                self.add_deep(nl, self.deep.get(l))
+                nown.add(nl)
+                nheld.add((hp, nl))
+            else:
+                nheld.add((hp, l))
+        st.dead = st.dead - nown
         st.vals[vid] = AV("M")
-        self.moved_from = (vid, own) if own else None
+        self.moved_from = (vid, nown) if own else None
         # (a value that is a call's lend on some paths stays one)
-        return AV("O", src.loans, frozenset(), src.held, src.call and bool(src.loans))
+        return AV("O", src.loans, frozenset(), frozenset(nheld) if own else src.held, src.call and bool(src.loans))
 
     def refers_to_block(self, av, blk):
         for lid in av.loans:
@@ -4843,8 +4858,13 @@ class FnCheck:
                                        f"and it cannot be copied")
                     held |= hroot(cur.held, fp)
                     continue
+                # (…a `sink` parameter is the function's own as a local is:
+                # codegen moves it into the literal only where the literal is
+                # taken, as it does a local - AGORA-869)
+                own_sink = (cur is not None and cur.own == "P" and self.fn.vars[op[1]].kind == "param"
+                            and op[1] in self.pidx and self.fn.modes[self.pidx[op[1]]] == "sink")
                 if (dest_vid is not None and self.fn.vars[dest_vid].kind == "temp" and cur is not None
-                        and cur.own == "O" and self.fn.vars[op[1]].kind == "local"
+                        and ((cur.own == "O" and self.fn.vars[op[1]].kind == "local") or own_sink)
                         and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"):
                     # (a closure binding is copied into the literal: below)
                     # a literal that is a statement's temporary shows its

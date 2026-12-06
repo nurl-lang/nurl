@@ -779,6 +779,7 @@ $ `stdlib/core/slice.nu`
 : i TG_RB 33  // a payload taken out of a temporary: what it holds of itself, of its new holder
 : i TG_CV 34  // a view a closure's body hands back: what it lends of an argument, a capture
 : i TG_CA 35  // a view an unknown closure's result may hold of an argument it was handed (AGORA-877)
+: i TG_MO 36  // a moved value's own loan of a part of itself, made at the move (AGORA-869)
 : ~ i g_fc_dvars -1  // a `;` block (its offset) → the variables its body names + 1 (a set), for this function
 : ~ i g_fc_dbefore -1  // an armed `;` block (its number) → the variables that had a value when it was armed + 1 (a set)
 : ~ i g_fc_dfe -1  // …→ the `~ x xs` elements whose round armed it (a set, 0 for none)
@@ -18249,7 +18250,7 @@ unsafe @ eng_byte s w i k → i {
             : i w ( sq_at named k )
             : i fname / w 4294967296
             : i b % w 4294967296
-            ? == ( st_own st b ) OW_O {
+            ? | == ( st_own st b ) OW_O & == ( st_own st b ) OW_P >= ( fv_pidx b ) 0 {
                 : ~ i bls ( av_loans ( st_av st b ) )
                 // (…in a literal handed back, or nested in one, which keeps
                 // its fields as lent, and of a type that cannot be copied.
@@ -18328,11 +18329,37 @@ unsafe @ eng_byte s w i k → i {
         = k + k 1
     }
     ( eng_effect st ( pl_make vid 0 ) EF_REPLACE line 0 )
-    ( wv_put st ST_DEAD ( sq_minus ( st_dead st ) own ) )
+    // (…as loans of its own, made here. The loans it held of itself are
+    // held by other values too - a view copied out of a field that views
+    // another field, `: s . h s` - and those end with the move, as every
+    // view of the moved value does: the binding it was read from is gone,
+    // and so is what the value it went to may do to its parts. Only the
+    // value that goes on holds its own parts - AGORA-869)
+    : ~ i nown 0
+    : ~ i nheld held
+    ? != own 0 {
+        : i tmp ( wv_new )
+        = k 0
+        ~ < k ( sq_len held ) {
+            : i he ( sq_at held k )
+            : i l ( he_loan he )
+            ? ( sq_has own l ) {
+                ( el_key3 TG_MO l vid )
+                : i nl ( __el_keyed ( el_place l ) ( el_kind l ) )
+                ( el_add_deep nl ( el_deep l ) )
+                = nown ( sq_add nown nl )
+                ( wv_push tmp ( he_make ( he_path he ) nl ) )
+            } { ( wv_push tmp he ) }
+            = k + k 1
+        }
+        = nheld ( sq_set_of_wv tmp )
+        ( wv_drop tmp )
+    } {}
+    ( wv_put st ST_DEAD ( sq_minus ( st_dead st ) nown ) )
     ( st_put st vid ( av_make OW_M 0 0 0 F ) )
-    ? != own 0 { = g_fc_moved_vid vid = g_fc_moved_own own } { = g_fc_moved_vid -1 }
+    ? != own 0 { = g_fc_moved_vid vid = g_fc_moved_own nown } { = g_fc_moved_vid -1 }
     // (a value that is a call's lend on some paths stays one)
-    ^ ( av_make OW_O ( av_loans src ) 0 ( av_held src ) & ( av_call src ) != ( av_loans src ) 0 )
+    ^ ( av_make OW_O ( av_loans src ) 0 nheld & ( av_call src ) != ( av_loans src ) 0 )
 }
 
 // Does the value borrow from a binding made in the value block whose
@@ -24317,7 +24344,11 @@ unsafe @ eng_byte s w i k → i {
                 = held ( sq_union held ( held_root ( av_held cur ) fp ) )
                 = next T
             } {}
-            ? & & & & ! next dest_temp == cown OW_O == ( fv_kind ov ) VK_LOCAL fplain {
+            // (…a `sink` parameter is the function's own as a local is:
+            // codegen moves it into the literal only where the literal is
+            // taken, as it does a local - AGORA-869)
+            : b own_sink & & & & whole == cown OW_P >= ( fv_pidx ov ) 0 == ( fv_kind ov ) VK_PARAM == ( fp_mode ( fv_pidx ov ) ) PM_SINK
+            ? & & & ! next dest_temp | & == cown OW_O == ( fv_kind ov ) VK_LOCAL own_sink fplain {
                 // a literal that is a statement's temporary shows its
                 // consumer the bindings it names: they move into it only
                 // where the literal itself is taken (stored, handed to a
