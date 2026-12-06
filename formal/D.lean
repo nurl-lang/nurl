@@ -21,6 +21,7 @@ public import D.CallRes
 public import D.CallStep
 public import D.HandOver
 public import D.Embed
+public import D.Shadow
 
 @[expose] public section
 
@@ -185,4 +186,23 @@ public import D.Embed
   shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`). Still to come
   (step 2c-iv, AGORA-1130): relating `LowK` to the graph nurl-cert emits, which differs from it
   in order and in which operations it has, so `embB` accepts no extracted function yet; then
-  nurl-cert emitting the positions and the maps. -/
+  nurl-cert emitting the positions and the maps.
+- **D/Shadow.lean (AGORA-1130, step 2c-iv)**: the emitted order against the ideal one.
+  `D.Tie.Ag J K a b`: two states agree but on the values and drop flags of the slots `K`, and
+  on the journal when `J`. `D.Tie.Shadow J K p q K'`: the emitted operations `q` shadow the
+  ideal ones `p`. An operation runs on both sides when it reads no slot of `K`, and one that
+  makes its slot afresh makes it agree again (`D.Tie.both_step`). A quiet operation (`copy`,
+  `off`, `put`, `read`, a panic point, a journal operation when the journal is not compared)
+  runs on one side only, and its slot joins `K` (`D.Tie.quiet_step`). A registration moves
+  ahead of an operation that does not touch the journal (`D.Tie.jswap_run`).
+  `D.Tie.Shadow.run`: when both runs succeed from agreeing states (the checker gives the
+  emitted run's success, `D.checkCFG_prefix_sound`), they end agreeing but on `K'`.
+  `D.Tie.shadowB` decides a shadow in one pass (`D.Tie.shadowB_sound`).
+  `D.Tie.frameRelR_shadow`: an ideal run that ends in `FrameRelR` is shadowed by an emitted
+  run that ends in it once its registers are cleared (`D.Tie.regsOff`, one `off` each,
+  `D.Tie.runJOps_offs`), with the journal the ideal run's, or empty where the journal is off.
+  This covers a call's sinks back to back with the registers cleared later, a panic point only
+  at a call that may panic, a borrowed argument read through a register, no journal operations
+  where the journal is off, and a registration ahead of the slot's `new`, each checked on the
+  shapes AGORA-1130 observed. Still to come: a scope end that runs `dropForce` only while the
+  slot still owns, the embedding of the emitted shapes, and nurl-cert emitting them. -/
