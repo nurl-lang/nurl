@@ -929,6 +929,11 @@ lv_edit the_second_owner_released_before_a_read_of_a_view_of_either "FNR == NR {
 # that does not clone: its result is a second name of the view of both)
 lv_edit the_second_owner_released_before_a_read_through_a_no_clone_of_a_view_of_either "FNR == NR { next } /^define i64 @__nurl_fn.either\\(/ { m = 1 } m && \$0 == \"$lv_erel\" { next } m && /= call i64 @__nurl_fn.string_len\\(%String / { x = \$0; sub(/.*%String /, \"\", x); sub(/\\).*/, \"\", x); print \"$lv_erel\"; print \"  %lvc = call %String @__nurl_cloneif_String(i1 false, %String \" x \")\"; sub(/\\(%String [^)]*\\)/, \"(%String %lvc)\"); print; next } { print } m && /^}/ { m = 0 }" \
   && lv_refused "$TMP/lv_the_second_owner_released_before_a_read_through_a_no_clone_of_a_view_of_either.ll" the_second_owner_released_before_a_read_through_a_no_clone_of_a_view_of_either __nurl_fn.either "a value used after it may have been released or handed on"
+# (the view of both through a `select` whose choice is known, then `t`
+# released, then the read: the select's result is the chosen operand, the
+# view of both, and its read is a read of s and of t)
+lv_edit the_second_owner_released_before_a_read_through_a_select_of_a_view_of_either "FNR == NR { next } /^define i64 @__nurl_fn.either\\(/ { m = 1 } m && \$0 == \"$lv_erel\" { next } m && /= call i64 @__nurl_fn.string_len\\(%String / { x = \$0; sub(/.*%String /, \"\", x); sub(/\\).*/, \"\", x); print \"  %lvc = select i1 true, %String \" x \", %String \" x; print \"$lv_erel\"; sub(/\\(%String [^)]*\\)/, \"(%String %lvc)\"); print; next } { print } m && /^}/ { m = 0 }" \
+  && lv_refused "$TMP/lv_the_second_owner_released_before_a_read_through_a_select_of_a_view_of_either.ll" the_second_owner_released_before_a_read_through_a_select_of_a_view_of_either __nurl_fn.either "a value used after it may have been released or handed on"
 # (either's view of both stored into `t`'s owner slot once it is released:
 # the slot's release at the end frees s's or t's block a second time)
 lv_edit a_view_of_either_stored_into_a_released_owner_slot "FNR == NR { next } /^define i64 @__nurl_fn.either\\(/ { m = 1 } { print } m && /= call i64 @__nurl_fn.string_len\\(%String / { x = \$0; sub(/.*%String /, \"\", x); sub(/\\).*/, \"\", x); print \"$lv_erel\"; print \"  store %String \" x \", %String* $lv_et\" } m && /^}/ { m = 0 }" \

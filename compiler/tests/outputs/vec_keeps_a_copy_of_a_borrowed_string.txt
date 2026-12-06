@@ -4,3 +4,4 @@ EXIT 0
 OUTPUT
 a!
 a
+a

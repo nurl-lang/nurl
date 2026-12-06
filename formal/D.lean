@@ -158,8 +158,9 @@ public import D.Embed
   argument the result is. Which one it is the binary decides at run time, so nurl-cert reads
   it as a read of every one it may be (a `tie_reg_read` of each), and refuses it once any may
   be released. That is never weaker than the one read the run makes. A borrowed slot that
-  paths give views of different blocks holds a view of each, read the same way, and a value
-  forwarded through a one-argument lender (`fwd q`) is a view of each of them too. The callee's side: a function whose summary lends its result whole is proved only
+  paths give views of different blocks holds a view of each, read the same way, where the
+  paths' drop states join; where they do not, nurl-cert refuses the function (`unsupported`).
+  A value forwarded through a one-argument lender (`fwd q`) is a view of each of them too. The callee's side: a function whose summary lends its result whole is proved only
   if each return reads a block it borrows (`D.Tie.tie_reg_read_lent`), never hands one on.
 - **D/HandOver.lean (AGORA-1100, step 2c-iv)**: a call's `sink` loads ahead of its sinks.
   `D.Tie.sinkOpsR` hands each argument over in one go; `D.Tie.loadsR` puts each argument's

@@ -3227,9 +3227,13 @@ $ `tv_core.nu`
     : ( Vec ( Vec TvOp ) ) blk_ops ( vec_new [( Vec TvOp )] )
     : ( Vec ( Vec i ) ) blk_succs ( vec_new [( Vec i )] )
     : ( Vec b ) blk_is_ret ( vec_new [b] )
+    // (AGORA-1126) how many view slots (mv_slot) there were when each
+    // block was last lowered; -1 before its first lowering
+    : ( Vec i ) blk_mv ( vec_new [i] )
     = bi 0
     ~ < bi nb {
         ( vec_push [b] visited F )
+        ( vec_push [i] blk_mv -1 )
         ( vec_push [i] visit_cnt 0 )
         ( vec_push [TvAbs] invs ( tv_abs_init total_slots ) )
         ( vec_push [TvMeta] metas ( __tv_meta_init n_alloca ) )
@@ -3288,7 +3292,6 @@ $ `tv_core.nu`
                 = mvq + mvq 1
             }
         } {}
-        : i mv_before ( map_len [String i] . pinfo mv_slot )
         : ( Vec TvOp ) ops ( vec_new [TvOp] )
         : ( Vec i ) out_succs ( vec_new [i] )
         : ~ b is_ret F
@@ -5001,6 +5004,9 @@ $ `tv_core.nu`
                                 : s pk ( string_data pick )
                                 : i pvs ( ll_map_get . meta reg_slot pk )
                                 : b plain ! | | ( ll_map_has . meta agg_of pk ) ( ll_map_has . meta reg_maybe pk ) ( ll_map_has tmp_roots pk )
+                                // (AGORA-1126) the chosen value is the same view:
+                                // a view of several blocks stays one of each
+                                ( __tv_mv_alias pinfo ( string_data sreg ) pk )
                                 ? & >= pvs 0 plain {
                                     ( ll_map_set . meta reg_slot ( string_data sreg ) pvs )
                                     = handled T
@@ -5012,7 +5018,7 @@ $ `tv_core.nu`
                                 ~ < so 3 {
                                     : String ow ( ll_last_word ( string_data ( string_trim ( vec_at [String] sops so ) ) ) )
                                     : s ows ( string_data ow )
-                                    ? | | >= ( ll_map_get . meta reg_slot ows ) 0 ( ll_map_has . meta agg_of ows ) ( ll_map_has tmp_roots ows ) {
+                                    ? | | | >= ( ll_map_get . meta reg_slot ows ) 0 ( ll_map_has . meta agg_of ows ) ( ll_map_has tmp_roots ows ) ( ll_map_has . pinfo mv_n ows ) {
                                         ^ ( __tv_res_unsup fname `a select between values the walk follows, decided at run time` )
                                     } {}
                                     = so + so 1
@@ -5442,10 +5448,13 @@ $ `tv_core.nu`
         ( vec_set [( Vec TvOp )] blk_ops cur ops )
         ( vec_set [b] blk_is_ret cur is_ret )
 
-        // Propagate to successors (each lowered again once this block gave
-        // a register a slot it may be a view of: a successor lowered before
-        // read it through fewer)
-        : b mv_grew != mv_before ( map_len [String i] . pinfo mv_slot )
+        : i mv_now ( map_len [String i] . pinfo mv_slot )
+        ( vec_set [i] blk_mv cur mv_now )
+
+        // Propagate to successors (each lowered again when it was lowered
+        // before a register got a slot it may be a view of: it read the
+        // register through fewer. Its own successors follow the same way,
+        // so every block reachable from where the set grew is lowered again)
         : i ns ( vec_len [i] out_succs )
         : ~ i si 0
         ~ < si ns {
@@ -5477,7 +5486,8 @@ $ `tv_core.nu`
                         }
                     }
                 } {
-                    ? | mchg mv_grew { ( vec_push [i] work tgt ) } {}
+                    : i tmv ( vec_at [i] blk_mv tgt )
+                    ? | mchg & >= tmv 0 < tmv mv_now { ( vec_push [i] work tgt ) } {}
                 }
             }
             = si + si 1
