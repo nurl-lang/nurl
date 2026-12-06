@@ -442,7 +442,8 @@ theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
 /-! ## One check for a function
 
 What a certificate decides for one function: the graph checker's verdict
-(`checkCFG`), the positions (`embBE`), the end (`endB`) and, where the
+(`checkCFG`), the positions (`embBE`, from the entry with no slot differing
+and any slots promised off), the end (`endB`) and, where the
 journal is not compared, that no block registers anything (`noJpushB`).
 `stepsK_cert` takes these four booleans and nothing else about the graph. -/
 
@@ -485,9 +486,10 @@ theorem checkCFG_entry {n : Nat} {cfg : D.CFG} {invs : List D.Abs}
 
 /-- **A whole run of the body, on the emitted graph, from four booleans.**
     `stepsK_emb` with its premises on the graph decided: the checker accepts
-    the graph, `embBE` the positions from the entry (no slot differing, none
-    promised off), `endB` the end, and the journal is compared or no block
-    registers anything. -/
+    the graph, `embBE` the positions from the entry (no slot differing, any
+    slots `Z0` promised off: every flag starts off, so that promise holds at
+    the entry state with nothing more to check), `endB` the end, and the
+    journal is compared or no block registers anything. -/
 theorem stepsK_cert {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
     {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
     (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
@@ -495,8 +497,8 @@ theorem stepsK_cert {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → B
     (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
     (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
     {n k : Nat} {cfg : D.CFG} {invs : List D.Abs} (hchk : D.checkCFG n cfg invs = true)
-    {J : Bool} {s : SK} {e : EAE} {C : Nat × Nat} {KC : SZ}
-    (he : embBE J P cfg own rv k s e (0, 0) ([], []) C KC = true) (hend : endB R KC = true)
+    {J : Bool} {s : SK} {e : EAE} {C : Nat × Nat} {Z0 : List D.Slot} {KC : SZ}
+    (he : embBE J P cfg own rv k s e (0, 0) ([], Z0) C KC = true) (hend : endB R KC = true)
     (hJ : (J || noJpushB cfg) = true)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)

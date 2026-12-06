@@ -244,6 +244,6 @@ public import D.ShadowEmb
   move to the scope end promise its flag off (`Shadow.gone`). `D.Tie.stepsK_cert` is
   `stepsK_emb` with every premise on the graph a boolean a certificate decides: the checker's
   verdict (`D.checkCFG`, which gives `hchk` by `D.checkCFG_prefix_flags` and the entry block by
-  `D.Tie.checkCFG_entry`), `embBE` from the entry, `D.Tie.endB` (`hKC`) and `J ||
+  `D.Tie.checkCFG_entry`), `embBE` from the entry (any slots promised off there), `D.Tie.endB` (`hKC`) and `J ||
   D.Tie.noJpushB` (`hJ`). Still to come: nurl-cert emitting the positions (`D.Tie.EAE`) and
   deciding those booleans in the bundle check. -/
