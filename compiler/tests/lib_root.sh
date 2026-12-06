@@ -203,5 +203,19 @@ if [ "$WIN" = 1 ]; then
         || bad "stdlib\\core\\string.nu (Windows): the library's" "$(head -2 "$WORK/bs.err")"
 fi
 
+# 12. The ownership engine knows the library's functions by the name the
+#     core IR gives their file (`stdlib/…`), not by opening it: from a
+#     package's root that name is no path to the library, and the engine
+#     reading raw bodies (--engine-rawwalk) took the library's own for the
+#     program's - a write guard's handle read as ended at the first push
+#     through it (AGORA-869).
+Q="$WORK/plain"
+mkdir -p "$Q/src"
+cp "$ROOT/tools/fuzz/holes/write_guard_payload_field_grown_twice_through_a_handle_runs_clean.nu" "$Q/src/wal.nu"
+(cd "$Q" && NURL_STDLIB="$LIB" "$NURLC" --engine-rawwalk src/wal.nu) > /dev/null 2> "$WORK/rw.err"
+[ $? -eq 0 ] && ! grep -q 'error' "$WORK/rw.err" \
+    && ok "--engine-rawwalk from a package's root: the library's functions are its" \
+    || bad "--engine-rawwalk from a package's root: the library's functions are its" "$(grep -m1 error "$WORK/rw.err")"
+
 if [ "$fails" -eq 0 ]; then echo "lib_root: all assertions hold"; exit 0; fi
 echo "lib_root: $fails assertion(s) FAILED"; exit 1

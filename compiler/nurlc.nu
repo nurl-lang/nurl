@@ -12309,6 +12309,15 @@ inline @ core_pop → i {
     ^ | ( seq cn `slice_from_vec` ) != 0 ( nurl_str_starts cn `slice_from_vec__` )
 }
 
+// Is function `f` the standard library's? Its file in the core IR is the
+// name the IR gives it (bck_core_file_name: `stdlib/…` for a file of the
+// library tree and for no other - a program file whose path would read so
+// stops the compile), not a path to open: asked of bck_trusted_file, a
+// name relative to the library's root is the library's only where the
+// working directory is that root, and from a package's directory the
+// library's own functions read as the program's (AGORA-869).
+@ __eng_lib_file i f → b { ^ ( __names_lib ( eng_str ( ef_at f EF_FILE ) ) ) }
+
 // Is `name` (interned) a function the standard library defines - one with
 // no body here (a runtime entry, a primitive) or one whose file is the
 // library's? Only those are the calls the three lists above name: a
@@ -12317,7 +12326,7 @@ inline @ core_pop → i {
 @ __eng_lib_callee i name → b {
     : i f ( ef_find name )
     ? < f 0 { ^ T } {}
-    ^ ( bck_trusted_file ( eng_str ( ef_at f EF_FILE ) ) )
+    ^ ( __eng_lib_file f )
 }
 
 // …and those that change what they are handed as A2's `Edit` does through
@@ -27879,7 +27888,7 @@ unsafe @ eng_byte s w i k → i {
     // the library's invariant, as arc_clone's declared summary says. The
     // result holds what that parameter holds, not a handle of it -
     // AGORA-877.)
-    : b libraw & & & != 0 g_eng_rawwalk != 0 ( wv_at g_fc_trusted f ) != 0 & ( ef_at f EF_FLAGS ) 6 ( bck_trusted_file ( eng_str ( ef_at f EF_FILE ) ) )
+    : b libraw & & & != 0 g_eng_rawwalk != 0 ( wv_at g_fc_trusted f ) != 0 & ( ef_at f EF_FLAGS ) 6 ( __eng_lib_file f )
     ? & & libraw != g_f_ret ET_NONE ! ( et_scalar g_f_ret ) {
         : ~ i nlends 0
         : ~ i k 0
@@ -27936,7 +27945,7 @@ unsafe @ eng_byte s w i k → i {
     // invariant to keep, as it was where the walk's answers stood for the
     // function, not a view the caller holds. A program's own raw
     // function vouches for nothing: its self-views stay - AGORA-877)
-    : b selfown & & & != 0 g_eng_rawwalk != 0 ( wv_at g_fc_trusted f ) != 0 & ( ef_at f EF_FLAGS ) 6 ( bck_trusted_file ( eng_str ( ef_at f EF_FILE ) ) )
+    : b selfown & & & != 0 g_eng_rawwalk != 0 ( wv_at g_fc_trusted f ) != 0 & ( ef_at f EF_FLAGS ) 6 ( __eng_lib_file f )
     : i ne ( wv_len g_fc_exits )
     : ~ i s 0
     ~ < s + nr ne {
@@ -28277,7 +28286,7 @@ unsafe @ eng_byte s w i k → i {
     ~ >= f 0 {
         // (…and, where the engine reads raw bodies, a program's own raw
         // function: what its pointers point into is checked - AGORA-877)
-        : b __rroot & != 0 g_eng_rawwalk ! ( bck_trusted_file ( eng_str ( ef_at f EF_FILE ) ) )
+        : b __rroot & != 0 g_eng_rawwalk ! ( __eng_lib_file f )
         ? | == 0 & ( ef_at f EF_FLAGS ) 1 __rroot { ( wv_push todo f ) ( wv_push by -1 ) ( wv_push leave 0 ) } {}
         = f - f 1
     }
@@ -28580,7 +28589,7 @@ unsafe @ eng_byte s w i k → i {
                 // (…and, where the engine reads raw bodies, a program's own
                 // raw function: its raw-pointer findings, g_fe_rawonly -
                 // AGORA-877)
-                : b rawrep & & != 0 g_eng_rawwalk != 0 ( wv_at g_fc_trusted f ) ! ( bck_trusted_file ( eng_str ( ef_at f EF_FILE ) ) )
+                : b rawrep & & != 0 g_eng_rawwalk != 0 ( wv_at g_fc_trusted f ) ! ( __eng_lib_file f )
                 : b reported | == 0 ( wv_at g_fc_trusted f ) rawrep
                 = g_fe_rawonly ? rawrep 1 0
                 ? reported {
@@ -28904,7 +28913,7 @@ unsafe @ eng_print_types → v {
     // (…nor for an instance of a library generic, made in the program's
     // file: its flags are the instance's, its body the library's -
     // shared_clone__RawBlock, arc_get__TableMeta)
-    ? ( bck_trusted_file ( eng_str ( ef_at f EF_FILE ) ) ) { ^ F } {}
+    ? ( __eng_lib_file f ) { ^ F } {}
     ^ == 0 & ( ef_at f EF_FLAGS ) 1
 }
 
