@@ -150,7 +150,7 @@ summarised by the same analysis, to a fixpoint over the program.
 | What was lent out of a temporary follows it into the binding it moves to | §1 Temporaries | `rehome` |
 | `= o ( f o … )`: a binding given a part of its own value keeps it | §7.6 (#475) | `own_parts` |
 | `= o ( f o other )`, the call handed the binding itself and another argument it may hand back: an option or a result owner is refused (no run-time key says which came back), a handle is told apart by its buffer | §7.6 (#412, #419) | `call_lent`, `stmt` (`assign`) |
-| A lend handed to a holder that outlives what it borrows is copied where it can be, refused where it cannot | §7.6 | `transfer` |
+| A lend handed to a holder that outlives what it borrows is copied where it can be, refused where it cannot. A `: ~` cursor re-pointed at a lend by `=` is no such holder: it borrows what it is pointed at now, and a use of it after that ended is the error (AGORA-877) | §7.6, §2.10 | `transfer`, `rvalue` |
 | A value owned on some paths and lent on others is copied on the paths that lend it, for a holder that outlives the lender | §7.6 | `transfer` (`mixed`) |
 | A borrowed value stored into an owner is copied, with the views it holds; one that cannot be copied is refused | §7.6, §2.13 | `rvalue` (`agg`), `apply_call` stores |
 | A literal around a part of a parameter is a lend of the caller's value where it is handed back as it is. Taken by anything else, it is copied there, or refused where the part has no copy | §7.6 (#200) | `rvalue` (`agg`), `lit_nocopy`, `lit_lendcopy` |

@@ -17443,6 +17443,22 @@ unsafe @ eng_byte s w i k → i {
     ^ ( nurl_str_cat4 m1 m2 ` is gone too. Read it before that line, or take a copy that lives on its own where it is bound` ( nurl_str_cat copy ( eng_defer_note l ) ) )
 }
 
+// The finding about the drop of variable `vid`, whose destructor may read
+// what it holds, after loan `l` it holds ended: said where `l` ended, in
+// the walk's words (bck_drop_view_diag). A source that ended with its
+// scope or at the return is dropped after the holder if it is declared
+// before it (values are dropped newest first).
+@ eng_drop_ended_msg i l i vid → s {
+    : s src ( eng_pname ( el_place l ) )
+    : s dn ( eng_vname vid )
+    : i ctx % % ( wv_at g_el_end * l 3 ) 4096 16
+    : b order | == ctx EC_SCOPE == ctx EC_RET
+    : s m1 ( nurl_str_cat4 src ` ends here — ` ( eng_end_why l ) ( nurl_str_cat4 ` — while ` dn ` still holds ` ( eng_held_word ( el_kind l ) ) ) )
+    : s m2 ( nurl_str_cat4 `it. ` dn ` is dropped later, and its type has a destructor (% Drop) that may read that view: a drop is a use, so it would read freed memory. Let ` dn )
+    : s m3 ? order ( nurl_str_cat3 ` end first — declare it after ` src ` (values are dropped newest first), or in a block that closes before this line — or have it hold a copy that owns its data (string_from, slice_to_vec).` ) ( nurl_str_cat ` end first — in a block that closes before this line — or have it hold a copy that owns its data (string_from, slice_to_vec).` `` )
+    ^ ( nurl_str_cat3 m1 m2 m3 )
+}
+
 // What a finding about a read adds when the read is in a `;` block that
 // stands above the line its source ended at: the block runs when the
 // function returns, after that line, so what it reads must last until
@@ -17470,12 +17486,17 @@ unsafe @ eng_byte s w i k → i {
     ~ < k ( sq_len all ) {
         : i l ( sq_at all k )
         ? & ( sq_has dead l ) ( el_is_loan l ) {
-            ? != 0 ( el_end_line l ) {
-                ( eng_err_r line + EG_ENDED EG_ADVISED ( eng_ended_msg l wk wa ! ( sq_has loans l ) ) ( pl_var ( el_place l ) ) )
-            } {
-                ( eng_err_named_r line EG_ENDED ( nurl_str_cat ( nurl_str_cat3 ( eng_what wk wa ) ` ` ( eng_kind_word ( el_kind l ) ) )
-                ( nurl_str_cat3 ` ` ( eng_pname ( el_place l ) ) `, which was changed or released` ) ) ( eng_what wk wa ) `` ( pl_var ( el_place l ) ) )
-            }
+            ? & & == wk WK_DROP != 0 ( el_end_line l ) ! ( sq_has loans l ) {
+                // (a destructor's read of a view whose source ended: refused
+                // where the source ends, as the walk does - the drop itself
+                // is often no line of the program's own, a block's end)
+                ( eng_err_r ( el_end_line l ) + EG_DROPREAD EG_ADVISED ( eng_drop_ended_msg l wa ) ( pl_var ( el_place l ) ) )
+            } { ? != 0 ( el_end_line l ) {
+                    ( eng_err_r line + EG_ENDED EG_ADVISED ( eng_ended_msg l wk wa ! ( sq_has loans l ) ) ( pl_var ( el_place l ) ) )
+                } {
+                    ( eng_err_named_r line EG_ENDED ( nurl_str_cat ( nurl_str_cat3 ( eng_what wk wa ) ` ` ( eng_kind_word ( el_kind l ) ) )
+                    ( nurl_str_cat3 ` ` ( eng_pname ( el_place l ) ) `, which was changed or released` ) ) ( eng_what wk wa ) `` ( pl_var ( el_place l ) ) )
+                } }
             ^ F
         } {}
         = k + k 1
@@ -18873,6 +18894,14 @@ unsafe @ eng_byte s w i k → i {
                 // lend: if what it borrows ends first, its use is the error
                 ^ av
             } {}
+            ? & & & & ! is_ret named != 0 & flags TF_CURSOR == ( av_own av ) OW_L >= dest_vid 0 {
+                // …and so does a `: ~` cursor re-pointed at a lend: it
+                // borrows whatever it is pointed at now, and its use after
+                // that ended is the error, as A1's `assign` then `kill`
+                // (formal/RULES.md's "a holder given a view of an inner
+                // block's local, used there")
+                ^ av
+            } {}
             : ~ b call_local F
             ? is_ret {
                 : i loans ( av_loans av )
@@ -18952,9 +18981,17 @@ unsafe @ eng_byte s w i k → i {
             = k + k 1
         }
         : b udrop & & != dest_ty ET_NONE == ( et_kind dest_ty ) EK_NAMED ( et_flag dest_ty ETF_UDROP )
-        ? | | | is_ret ! named udrop & != refs 0 > ( local_depth 0 0 refs ) dest_depth {
+        : b frame | | is_ret ! named & != refs 0 > ( local_depth 0 0 refs ) dest_depth
+        ? frame {
             ( eng_err_named_r line EG_ESCAPE ( nurl_str_cat ( eng_what wk wa ) ` holds a view of a value released before it` ) ( eng_what wk wa ) ( eng_local_name ( held_loans held ) ) ( eng_local_var ( held_loans held ) ) )
-        } {}
+        } {
+            // (only the destructor reads it: §2.14's finding, as
+            // younger_views makes it for a binding of the same block)
+            ? udrop {
+                : s hn ( eng_local_name ( held_loans held ) )
+                ( eng_err_named_r line EG_DROPREAD ( nurl_str_cat4 ( eng_what wk wa ) ` is given a view of ` hn `, which was declared after it and is released first` ) ( eng_what wk wa ) hn ( eng_local_var ( held_loans held ) ) )
+            } {}
+        }
     } {}
     ^ av
 }
@@ -24107,6 +24144,9 @@ unsafe @ eng_byte s w i k → i {
         } {}
         ? & == ( av_own av ) OW_L > ( local_depth ( av_loans av ) ( av_alias av ) 0 ) dest_depth {
             ? & & & copy_ok != dest_ty ET_NONE ( et_copyable dest_ty ) ! ( et_scalar dest_ty ) { ^ ( av_make OW_O 0 0 0 F ) } {}
+            // (a `: ~` cursor re-pointed at the lend borrows it: its use
+            // after that ended is the error - eng_transfer's rule)
+            ? & & != 0 & flags TF_CURSOR != 0 & flags TF_NAMED >= dest 0 { ^ av } {}
             ( eng_err_named_r line EG_ESCAPE ( nurl_str_cat ( eng_what wk wa ) ` views a value that is released before it leaves` ) ( eng_what wk wa ) ( eng_local_name ( av_loans av ) ) ( eng_local_var ( av_loans av ) ) )
         } {}
         ^ av

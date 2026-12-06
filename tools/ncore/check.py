@@ -1749,7 +1749,8 @@ class FnCheck:
         return any(self.fn.vars[a[0]].blk == blk for a in av.alias)
 
     def transfer(self, st, op, line, site, dest_depth, dest_ty, what, copy_ok=False, is_ret=False,
-                 lend_owner=lambda vid: False, dest_vid=None, named=False, stored=False, keep_lend=False):
+                 lend_owner=lambda vid: False, dest_vid=None, named=False, stored=False, keep_lend=False,
+                 cursor=False):
         """A value handed to a new holder (a let, `=`, a return, a field): an
         owner moves; a lend is copied with its loans, or - where it would
         outlive a local it borrows from - deep-copied (a join's value, a
@@ -1951,6 +1952,12 @@ class FnCheck:
             elif copy_ok and not is_ret and not named:
                 # a join's or block's value that cannot be copied stays a
                 # lend: if what it borrows ends first, its use is the error
+                return av
+            elif cursor and named and not is_ret and av.own == "L" and dest_vid is not None:
+                # …and so does a `: ~` cursor re-pointed at a lend: it borrows
+                # whatever it is pointed at now, and its use after that ended
+                # is the error, as A1's `assign` then `kill` (formal/RULES.md's
+                # "a holder given a view of an inner block's local, used there")
                 return av
             elif mixed and not (is_ret and any(
                     l in self.loans and isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l"
@@ -4768,11 +4775,12 @@ class FnCheck:
 
     # -- rvalues ---------------------------------------------------------------
     def rvalue(self, st, rv, line, dest_depth, dest_ty, what, copy_ok=False, lend_owner=lambda vid: False,
-               dest_vid=None, named=False, keep_lend=False):
+               dest_vid=None, named=False, keep_lend=False, cursor=False):
         k = rv[0]
         if k == "use":
             return self.transfer(st, rv[1], line, ("use", id(rv)), dest_depth, dest_ty, what, copy_ok=copy_ok,
-                                 lend_owner=lend_owner, dest_vid=dest_vid, named=named, keep_lend=keep_lend)
+                                 lend_owner=lend_owner, dest_vid=dest_vid, named=named, keep_lend=keep_lend,
+                                 cursor=cursor)
         if k == "call":
             av = self.apply_call(st, rv, line, dest_vid)
             if av.own == "L" and dest_ty is not None and dest_ty[0] == "closure":
@@ -4783,6 +4791,10 @@ class FnCheck:
             if av.own == "L" and self.local_depth(AV("L", av.loans, av.alias)) > dest_depth:
                 if copy_ok and dest_ty is not None and self.T.copyable(dest_ty) and not self.T.is_scalar(dest_ty):
                     return AV("O")
+                if cursor and named and dest_vid is not None:
+                    # (a `: ~` cursor re-pointed at the lend borrows it: its
+                    # use after that ended is the error - transfer's rule)
+                    return av
                 self.err(line, f"{what}: a view of a value released before its holder escapes")
             return av
         if k == "agg":
@@ -5710,7 +5722,8 @@ class FnCheck:
                 new = self.rvalue(st, rv, ln, ddepth, v.ty, v.name, copy_ok=not repoint, dest_vid=vid,
                                   named=v.kind != "temp",
                                   lend_owner=outer if v.kind == "temp" else (cursor_lends if v.mut and repoint else (lambda x: False)),
-                                  keep_lend=cp_given or (not repoint and v.kind != "temp" and self.kept_lend(st, psrc)))
+                                  keep_lend=cp_given or (not repoint and v.kind != "temp" and self.kept_lend(st, psrc)),
+                                  cursor=v.mut and repoint)
                 if ijalias and new.own == "O" and not new.alias:
                     new = AV("O", new.loans, ijalias, new.held, new.call)
                 if (cur is not None and cur.own == "P" and vid in self.pidx and self.pidx[vid] < self.ncap
