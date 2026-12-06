@@ -376,6 +376,15 @@ unsafe @ gpu_sm_count Gpu g → i {
     ^ 0
 }
 
+// The device's compute capability, major·10 + minor (89 for an RTX 4090's
+// sm_89, 52 for a GTX 970's): what a kernel family keys on — the tensor
+// cores' m16n8k16 needs 80, dp4a 61. 0 on a backend without one (the CPU
+// and WebGPU backends) or when the query fails.
+@ gpu_compute_cap Gpu g → i {
+    ? == __gpu_backend 0 { ^ ( cuda_device_cc . g dev ) } {}
+    ^ 0
+}
+
 unsafe @ gpu_mem_total Gpu g → i {
     ? == __gpu_backend 0 {
         : b _b ( cuda_ctx_bind . g ctx )

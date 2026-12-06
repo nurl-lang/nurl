@@ -3066,13 +3066,79 @@ if (gid < n) {
 
 @ lk_set_gemm_min i n → v { = g_lk_gemm_min n }
 
+// BF16 weights (Qwen4's hyper-connection mixers and indexer projections):
+// kept as stored, half the bytes of their f32 expansion. A prefill chunk
+// (CUDA): the tensor-core GEMM, each row's 32-element "block" its 64 bytes
+// (__lk_gemm_dq_bf16); a few positions: a warp a (row, position); the CPU
+// backend: the half matvec. The kernels read W through LD, which decodes
+// bf16 for a half binding made with `bf`.
+@ __lk_matvec_bf16 GpuKit kit b warp LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf sk i nsm inout ( Vec GkLaunch ) plan → b {
+    : b gemm & & & & warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0
+    : ~ GkCall c ( gk_call_new )
+    ? gemm { ( gk_call_bytes_in c `W` . w q ) } { ( gk_call_half_in c `W` . w h ) }
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y )
+    ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_i64 c `woff` ? gemm woff / woff 2 ) ( gk_call_i64 c `xoff` xoff ) ( gk_call_i64 c `yoff` yoff )
+    ? gemm {
+        ^ ( __lk_gemm_rec kit c `nl_gemm_bf16` ( __lk_gemm_for kit 64 32 ( string_data ( __lk_gemm_dq_bf16 ) ) ) y yoff rows cols batch 32 sk nsm plan )
+    } {}
+    // (a long row — the mixers' down-inject, 8192 wide and a few hundred
+    // rows — a block of 256 a (row, position): a warp a row left too few
+    // warps, each walking 256 steps of latency)
+    ? & warp >= cols 2048 {
+        ^ ( _lk_rec kit c `nl_mv_bf16_b` `SHARED_F(red, 8);
+long long r = bid % rows;
+long long b = bid / rows;
+long long w0 = woff + r * cols;
+long long x0 = xoff + b * cols;
+float acc = 0.0f;
+for (long long c = tid; c < cols; c += 256) { acc += LD(W, w0 + c) * LD(x, x0 + c); }
+for (int off = 16; off > 0; off >>= 1) { acc += SHFL_DOWN(acc, off); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, acc); }
+SYNC();
+if (tid == 0) {
+    float s = 0.0f;
+    for (int k = 0; k < 8; k++) { s += LD(red, k); }
+    ST(y, yoff + b * rows + r, s);
+}` * rows batch 256 plan )
+    } {}
+    ? warp { ^ ( _lk_rec kit c `nl_mv_bf16_w` ( string_data ( __lk_mv_f32_w ) ) ( gk_grid * * rows batch 32 128 ) 128 plan ) } {}
+    ^ ( _lk_rec kit c `nl_mv_bf16_h` ( __lk_mv_f16_h ) ( gk_grid * rows batch 64 ) 64 plan )
+}
+
+// The GEMM's tile of a BF16 row: elements 16·dhf … 16·dhf + 15 of the
+// 32-element block at bp, 2 bytes each.
+@ __lk_gemm_dq_bf16 → String {
+    : ~ String o ( string_from `    long long qo = bp + 32 * dhf;
+` )
+    : ~ i e 0
+    ~ < e 16 {
+        ( string_push_str o `    float v` ) ( string_push_int o e ) ( string_push_str o ` = BF16(LD16(W, qo + ` ) ( string_push_int o * e 2 ) ( string_push_str o `));
+` )
+        = e + e 1
+    }
+    ^ o
+}
+
 // The matvec dispatch: `w.gt` is the ggml type of W. F when the type has
 // no device kernel (the caller then falls back — correctness first).
 // `warp` = the CUDA warp shapes; without it, the portable kernels.
 @ lk_matvec GpuKit kit b warp LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch inout ( Vec GkLaunch ) plan → b {
+    ^ ( lk_matvec_sk kit warp w woff x xoff y yoff rows cols batch ( gk_buf_none GK_F32 ) 0 plan )
+}
+
+// lk_matvec with a scratch for a prefill GEMM's K splits: `sk` (f32, the
+// int8 GEMM's parts — the same stream, never in use at once), on a device
+// of `nsm` SMs (__lk_gemm_rec).
+@ lk_matvec_sk GpuKit kit b warp LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf sk i nsm inout ( Vec GkLaunch ) plan → b {
     ( _lk_env )
     : i gt . w gt
     ? >= gt LK_EXL3 { ^ ( __lk_exl3_matvec kit w woff x xoff y yoff rows cols batch plan ) } {}
+    ? == gt 30 { ^ ( __lk_matvec_bf16 kit warp w woff x xoff y yoff rows cols batch sk nsm plan ) } {}
+    // the skinny tensor-core matvecs only where the device has tensor
+    // cores: before sm_80 their MMAs are shuffles (a prefill chunk's GEMM
+    // has a SIMT form there: __lk_gemm_for)
+    : b tc & warp ( gk_tensor_cores kit )
     : ~ i which -1
     ? == gt 0 { = which 0 } {}
     ? == gt 1 { = which 5 } {}
@@ -3130,18 +3196,18 @@ if (gid < n) {
     // qwen35's 48-row beta / alpha took 136 µs a chunk as one block)
     ? & & & & & warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         : i ggrid * / + rows 127 128 / + batch - g_lk_gemm_n 1 g_lk_gemm_n
-        ? == which 10 { ^ ( _lk_rec kit c `nl_gemm_iq4_nl` ( string_data ( __lk_gemm 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 2 { ^ ( _lk_rec kit c `nl_gemm_q8_0` ( string_data ( __lk_gemm 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 9 { ^ ( _lk_rec kit c `nl_gemm_q3_k` ( string_data ( __lk_gemm 110 256 ( string_data ( __lk_gemm_dq_q3k ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 3 { ^ ( _lk_rec kit c `nl_gemm_q4_k` ( string_data ( __lk_gemm 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 8 { ^ ( _lk_rec kit c `nl_gemm_q5_k` ( string_data ( __lk_gemm 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) ) ggrid 256 plan ) } {}
-        ? == which 4 { ^ ( _lk_rec kit c `nl_gemm_q6_k` ( string_data ( __lk_gemm 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) ) ggrid 256 plan ) } {}
-        ^ ( _lk_rec kit c `nl_gemm_iq4_xs` ( string_data ( __lk_gemm 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) ) ggrid 256 plan )
+        ? == which 10 { ^ ( __lk_gemm_rec kit c `nl_gemm_iq4_nl` ( __lk_gemm_for kit 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) y yoff rows cols batch 32 sk nsm plan ) } {}
+        ? == which 2 { ^ ( __lk_gemm_rec kit c `nl_gemm_q8_0` ( __lk_gemm_for kit 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) y yoff rows cols batch 32 sk nsm plan ) } {}
+        ? == which 9 { ^ ( __lk_gemm_rec kit c `nl_gemm_q3_k` ( __lk_gemm_for kit 110 256 ( string_data ( __lk_gemm_dq_q3k ) ) ) y yoff rows cols batch 256 sk nsm plan ) } {}
+        ? == which 3 { ^ ( __lk_gemm_rec kit c `nl_gemm_q4_k` ( __lk_gemm_for kit 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) y yoff rows cols batch 256 sk nsm plan ) } {}
+        ? == which 8 { ^ ( __lk_gemm_rec kit c `nl_gemm_q5_k` ( __lk_gemm_for kit 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) y yoff rows cols batch 256 sk nsm plan ) } {}
+        ? == which 4 { ^ ( __lk_gemm_rec kit c `nl_gemm_q6_k` ( __lk_gemm_for kit 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) y yoff rows cols batch 256 sk nsm plan ) } {}
+        ^ ( __lk_gemm_rec kit c `nl_gemm_iq4_xs` ( __lk_gemm_for kit 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) y yoff rows cols batch 256 sk nsm plan )
     } {}
     // 5..8 positions: the skinny tensor-core matvecs (CUDA) — flat in the
     // batch (45 ms a 27B step at 5..8), where the batched word-wide forms
     // below grow 5 ms a position (39 ms at 4)
-    ? & & & & & warp > batch 4 <= batch 8 == % xoff 4 0 == % cols 32 0 | | == which 2 == which 10 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
+    ? & & & & & tc > batch 4 <= batch 8 == % xoff 4 0 == % cols 32 0 | | == which 2 == which 10 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         : i tg * / + rows 15 16 / + batch 7 8
         ? == which 3 { ^ ( _lk_rec kit c `nl_tc_q4_k` ( string_data ( __lk_tcmv 256 144 ( string_data ( __lk_tcw_qk F ) ) ) ) tg 256 plan ) } {}
         ? == which 8 { ^ ( _lk_rec kit c `nl_tc_q5_k` ( string_data ( __lk_tcmv 256 176 ( string_data ( __lk_tcw_qk T ) ) ) ) tg 256 plan ) } {}
@@ -3965,10 +4031,41 @@ if (gid < rows) {
 // format with a matvec body too (Q4_0, the K-quants, IQ4_NL / IQ4_XS) — a
 // GPU keeps those on the per-position loop in model.nu, whose warp
 // kernels its measurements favour.
+//
+// CUDA takes the K-quants and the IQ4s too (Qwen4's Q4_K / Q6_K expert
+// stacks): through the warp-per-row matvec bodies the dense matvecs use,
+// a warp a (row, assignment) (__lk_warp_exp) — the per-position loop would
+// have the host route every layer and launch a matvec a (position, expert).
 @ lk_experts_supported GpuKit kit i gt → b {
     ? | == gt 0 == gt 8 { ^ T } {}
-    ? == 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) { ^ F } {}
+    ? == 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) {
+        ^ & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
+    } {}
     ^ | | | == gt 2 == gt 10 | == gt 11 == gt 12 | | == gt 13 == gt 14 | == gt 20 == gt 23
+}
+
+// A __lk_warp matvec kernel as a batched-expert one: warp w takes row
+// w % rows of assignment w / rows — the row of its expert's matrix
+// (expid · rstride + row), the x of its position (assignment / xk) — and
+// skips an assignment of no expert (-1). The body is the dense kernel's,
+// untouched.
+@ __lk_warp_exp String kern → String {
+    : String h ( string_replace kern `long long warp = gid >> 5;
+long long lane = gid & 31;
+long long b = warp / rows;
+long long r = warp % rows;
+float acc = 0.0f;
+if (warp < rows * batch) {
+    long long x0 = xoff + b * cols;` `long long warp = gid >> 5;
+long long lane = gid & 31;
+long long asg = warp / rows;
+long long rr = warp % rows;
+long long ex = warp < rows * n_assign ? LD(expid, asg) : -1;
+long long r = (ex < 0 ? 0 : ex) * rstride + rr;
+float acc = 0.0f;
+if (ex >= 0) {
+    long long x0 = (asg / xk) * xs;` )
+    ^ ( string_replace h `if (warp < rows * batch && lane == 0) { ST(y, yoff + b * rows + r, acc); }` `if (ex >= 0 && lane == 0) { ST(y, asg * ys + rr, acc); }` )
 }
 
 // One batched matvec over all n_assign expert assignments. F when `gt` has
@@ -3996,6 +4093,15 @@ if (gid < rows) {
     ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys )
     ( gk_call_i64 c `rstride` rstride ) ( gk_call_i64 c `woff` ? == gt 0 / boff 4 boff )
     : i grid ( gk_grid * rows n_assign 64 )
+    // CUDA, a K-quant or IQ4 stack: a warp a (row, assignment)
+    ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 {
+        : i wg ( gk_grid * * rows n_assign 32 128 )
+        ? == gt 12 { ^ ( _lk_rec kit c `nl_mv_exp_q4_k_w` ( string_data ( __lk_warp_exp ( __lk_mv_qk_w2 F F ) ) ) wg 128 plan ) } {}
+        ? == gt 13 { ^ ( _lk_rec kit c `nl_mv_exp_q5_k_w` ( string_data ( __lk_warp_exp ( __lk_mv_qk_w2 T F ) ) ) wg 128 plan ) } {}
+        ? == gt 14 { ^ ( _lk_rec kit c `nl_mv_exp_q6_k_w` ( string_data ( __lk_warp_exp ( __lk_mv_q6_k_w2 F ) ) ) wg 128 plan ) } {}
+        ? == gt 20 { ^ ( _lk_rec kit c `nl_mv_exp_iq4_nl_w` ( string_data ( __lk_warp_exp ( __lk_mv_iq4_nl_w2 F ) ) ) wg 128 plan ) } {}
+        ^ ( _lk_rec kit c `nl_mv_exp_iq4_xs_w` ( string_data ( __lk_warp_exp ( __lk_mv_iq4_xs_w2 F ) ) ) wg 128 plan )
+    } {}
     ? == gt 0 { ^ ( _lk_rec kit c `nl_mv_exp_f32` ( string_data ( __lk_mv_exp_f32 ) ) grid 64 plan ) } {}
     ? == gt 8 { ^ ( _lk_rec kit c `nl_mv_exp_q8_0` ( string_data ( __lk_mv_exp_q8_0 ) ) grid 64 plan ) } {}
     ? == gt 2 { ^ ( _lk_rec kit c `nl_mv_exp_q4_0` ( string_data ( __lk_mv_exp_blk `LOCAL_F(pr, 32);
@@ -4097,6 +4203,75 @@ if (gid < count) {
     ( gk_call_i64 c `gating` gating )
     ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `n_group` n_group ) ( gk_call_i64 c `topk_group` topk_group )
     ( gk_call_i64 c `n_used` n_used ) ( gk_call_f64 c `scale` scale ) ( gk_call_i64 c `norm` norm ) ( gk_call_i64 c `count` count )
+    // CUDA, no expert groups, 256 experts at most: a block a position and a
+    // thread an expert (one thread walking 256 experts n_used times took
+    // 470 µs a layer — most of Qwen4-35B-A3B's decode step). The same
+    // choice as the serial form: the n_used best biased scores, of equal
+    // ones the lowest index; the weights normalised in the order chosen.
+    ? & & & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= n_group 1 <= n_expert 256 <= n_used 32 {
+        ^ ( _lk_rec kit c `nl_moe_route_b` `SHARED_F(sc, 256);
+SHARED_F(bs, 256);
+SHARED_F(rv, 256);
+SHARED_L(ri, 256);
+SHARED_L(taken, 256);
+SHARED_L(chosen, 32);
+long long p = bid;
+int e = (int)tid;
+bool live = e < n_expert;
+long long lg = p * n_expert;
+float v = live ? LD(logits, lg + e) : -1e30f;
+// (the softmax's max and sum: formed whatever the gating, a uniform
+// sequence of barriers; the sigmoid gating ignores them)
+ST(rv, e, v);
+SYNC();
+for (int s = 128; s > 0; s >>= 1) { if (e < s) { ST(rv, e, fmaxf(LD(rv, e), LD(rv, e + s))); } SYNC(); }
+float mx = LD(rv, 0);
+SYNC();
+ST(rv, e, live ? expf(v - mx) : 0.0f);
+SYNC();
+for (int s = 128; s > 0; s >>= 1) { if (e < s) { ST(rv, e, LD(rv, e) + LD(rv, e + s)); } SYNC(); }
+float sum = LD(rv, 0);
+SYNC();
+float sco = gating == 1 ? expf(v - mx) / sum : 1.0f / (1.0f + expf(-v));
+ST(sc, e, live ? sco : 0.0f);
+ST(bs, e, live ? sco + LD(bias, boff + e) : -1e30f);
+ST(taken, e, live ? 0 : 1);
+SYNC();
+for (long long r = 0; r < n_used; r++) {
+    ST(rv, e, LD(taken, e) == 0 ? LD(bs, e) : -3e38f);
+    ST(ri, e, e);
+    SYNC();
+    for (int s = 128; s > 0; s >>= 1) {
+        if (e < s) {
+            float a1 = LD(rv, e);
+            float a2 = LD(rv, e + s);
+            long long i1 = LD(ri, e);
+            long long i2 = LD(ri, e + s);
+            if (a2 > a1 || (a2 == a1 && i2 < i1)) { ST(rv, e, a2); ST(ri, e, i2); }
+        }
+        SYNC();
+    }
+    long long best = LD(rv, 0) > -2e38f ? LD(ri, 0) : -1;
+    if (e == 0) { ST(chosen, r, best); }
+    if (best >= 0 && e == best) { ST(taken, e, 1); }
+    SYNC();
+}
+// (q, not r: a name the whole block keeps in step stays one — the barrier
+// checker reads names, not scopes)
+if (e == 0) {
+    float wsum = 0.0f;
+    for (long long q = 0; q < n_used; q++) { if (LD(chosen, q) >= 0) { wsum += LD(sc, LD(chosen, q)); } }
+    for (long long q = 0; q < n_used; q++) {
+        long long ce = LD(chosen, q);
+        float w = (ce >= 0) ? LD(sc, ce) : 0.0f;
+        if (norm != 0) { w = w / (wsum + 1e-20f); }
+        w *= (float)scale;
+        if (ce >= 0) { w *= LD(escale, boff + ce); }
+        ST(expid, p * n_used + q, (ce >= 0) ? ce : 0);
+        ST(wts, p * n_used + q, w);
+    }
+}` count 256 plan )
+    } {}
     ^ ( _lk_rec kit c `nl_moe_route` ( __lk_moe_route ) ( gk_grid count 64 ) 64 plan )
 }
 
@@ -5793,6 +5968,22 @@ if (ok) { ST(a, e, v); }
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `n` n ) ( gk_call_i64 c `g` g ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `rows` rows )
+    // (a long row: a block of 256 a row — a warp a row left Qwen4's four
+    // streams a position four warps, latency-bound)
+    ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) >= n 1024 {
+        ^ ( _lk_rec kit c `nl_rmsnorm_gb` `SHARED_F(red, 8);
+long long row = bid;
+float ss = 0.0f;
+for (long long i = tid; i < n; i += 256) { float v = LD(x, row * n + i); ss += v * v; }
+for (int off = 16; off > 0; off >>= 1) { ss += SHFL_DOWN(ss, off); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
+SYNC();
+float tot = 0.0f;
+for (int k = 0; k < 8; k++) { tot += LD(red, k); }
+float inv = rsqrtf(tot / n + (float)eps);
+long long wo = (row % g) * n;
+for (long long i = tid; i < n; i += 256) { ST(y, row * n + i, LD(x, row * n + i) * inv * LD(w, wo + i)); }` rows 256 plan )
+    } {}
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
         ^ ( _lk_rec kit c `nl_rmsnorm_gw` `long long warp = gid >> 5;
 long long lane = gid & 31;
@@ -6165,4 +6356,286 @@ if (live) {
     ( gk_call_dev c `dst` dst ) ( gk_call_dev_in c `src` src ) ( gk_call_i64 c `n` n )
     : String poff ( _lk_pscalar c `off` off 0 offw )
     ^ ( __lk_ew kit c `nl_copyat_pos` ( string_data ( string_concat poff ( string_from `if (gid < n) { ST(dst, off + gid, LD(src, gid)); }` ) ) ) n plan )
+}
+
+// ── a MoE prefill chunk: the experts' rows as GEMMs ──────────────────
+//
+// A chunk's routed assignments (expid: count · K of them) gathered by
+// expert, so each expert's matrix is read once a tile for every position
+// routed to it rather than once a (position, expert) matvec: perm holds
+// the assignments in expert order (each expert's in assignment order),
+// seg[e] where expert e's start (seg[n_expert] the total), toff[e] the
+// GEMM tiles before expert e's (tn assignments a tile). One block: the
+// assignments copied to shared memory, then a thread an expert counts and
+// places its own — no atomics, the same order every time. At most
+// LK_MOE_SORT_MAX assignments and 256 experts (lk_moe_sort_ok).
+: i LK_MOE_SORT_MAX 4096
+
+@ lk_moe_sort_ok i nasn i n_expert → b { ^ & <= nasn LK_MOE_SORT_MAX <= n_expert 256 }
+
+@ lk_moe_sort GpuKit kit GkBuf expid GkBuf perm GkBuf seg GkBuf toff i nasn i n_expert i tn inout ( Vec GkLaunch ) plan → b {
+    ? ( lk_moe_sort_ok nasn n_expert ) {} { ^ F }
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `expid` expid ) ( gk_call_dev c `perm` perm ) ( gk_call_dev c `seg` seg ) ( gk_call_dev c `toff` toff )
+    ( gk_call_i64 c `nasn` nasn ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `tn` tn )
+    ^ ( _lk_rec kit c `nl_moe_sort` `SHARED_L(ex, 4096);
+SHARED_L(cnt, 256);
+SHARED_L(st, 257);
+SHARED_L(tt, 257);
+long long e = (long long)tid;
+for (long long a = e; a < nasn; a += 256) { ST(ex, a, LD(expid, a)); }
+SYNC();
+long long n = 0;
+for (long long a = 0; a < nasn; a++) { if (LD(ex, a) == e) { n++; } }
+ST(cnt, e, e < n_expert ? n : 0);
+SYNC();
+if (e == 0) {
+    long long s = 0;
+    long long t = 0;
+    for (long long q = 0; q < n_expert; q++) {
+        ST(st, q, s);
+        ST(tt, q, t);
+        s += LD(cnt, q);
+        t += (LD(cnt, q) + tn - 1) / tn;
+    }
+    ST(st, n_expert, s);
+    ST(tt, n_expert, t);
+}
+SYNC();
+if (e <= n_expert) { ST(seg, e, LD(st, e)); ST(toff, e, LD(tt, e)); }
+if (e == 255 && n_expert == 256) { ST(seg, 256, LD(st, 256)); ST(toff, 256, LD(tt, 256)); }
+if (e < n_expert) {
+    long long w = LD(st, e);
+    for (long long a = 0; a < nasn; a++) { if (LD(ex, a) == e) { ST(perm, w, a); w++; } }
+}` 1 256 plan )
+}
+
+// The tensor-core GEMM (__lk_gemm) over the experts' segments: block
+// (bm, tile) takes 128 rows of the expert whose segment holds that tile
+// (toff), and tn of its assignments (perm) — x row (assignment / xk) · gxs,
+// output row assignment · gys (the GEMM's own `xs` is its x tile). `gen` is a __lk_gemm kernel; its row, position
+// and store lines are rewritten, its weight decoding stays.
+@ __lk_gemm_grouped String gen → String {
+    : ~ String o ( string_replace gen `long long bn = bid / nbm;
+long long row0 = bm * 128;` `long long tg = bid / nbm;
+long long glo = 0;
+long long ghi = n_expert;
+while (ghi - glo > 1) { long long gmid = (glo + ghi) >> 1; if (LD(XTOFF, gmid) <= tg) { glo = gmid; } else { ghi = gmid; } }
+long long gex = (LD(XTOFF, glo) <= tg && tg < LD(XTOFF, glo + 1)) ? glo : -1;
+long long seg0 = gex >= 0 ? LD(XSEG, gex) : 0;
+long long segn = gex >= 0 ? LD(XSEG, gex + 1) - seg0 : 0;
+long long bn = gex >= 0 ? tg - LD(XTOFF, gex) : 0;
+long long row0 = bm * 128;` )
+    = o ( string_replace o `long long grow = row0 + drow < rows ? row0 + drow : rows - 1;` `long long grow = (gex >= 0 ? gex : 0) * rstride + (row0 + drow < rows ? row0 + drow : rows - 1);` )
+    = o ( string_replace o `bool xlive = gpos < batch;
+long long xrow = xoff + (xlive ? gpos : 0) * cols;` `bool xlive = gpos < segn;
+long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
+    ^ ( string_replace o `if (rr < rows && pp < batch) { ST(y, yoff + pp * rows + rr, ` `if (rr < rows && pp < segn) { ST(y, LD(XPERM, seg0 + pp) * gys + rr, ` )
+}
+
+// lk_matvec_experts_r for a chunk, as GEMMs over the experts' segments
+// (lk_moe_sort's perm / seg / toff). F when the type has no GEMM (the
+// caller keeps the warp form).
+@ lk_gemm_experts GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff i rows i rstride i cols i xk i n_assign i n_expert inout ( Vec GkLaunch ) plan → b {
+    ( _lk_env )
+    : i gt . w gt
+    ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) | | | | | == gt 8 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 {} { ^ F }
+    ? | == gt 8 == gt 20 { ? == 0 % cols 32 {} { ^ F } } { ? == 0 % cols 256 {} { ^ F } }
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes_in c `W` . w q )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y )
+    ( gk_call_dev_in c `XPERM` perm ) ( gk_call_dev_in c `XSEG` seg ) ( gk_call_dev_in c `XTOFF` toff )
+    ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `xk` xk ) ( gk_call_i64 c `n_expert` n_expert )
+    ( gk_call_i64 c `gxs` xs ) ( gk_call_i64 c `gys` ys ) ( gk_call_i64 c `rstride` rstride ) ( gk_call_i64 c `woff` boff )
+    : i tn ( lk_gemm_experts_tn kit )
+    : i tiles + / + n_assign - tn 1 tn n_expert
+    : i ggrid * / + rows 127 128 tiles
+    ? == gt 8 { ^ ( _lk_rec kit c `nl_gemm_exp_q8_0` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ) ggrid 256 plan ) } {}
+    ? == gt 12 { ^ ( _lk_rec kit c `nl_gemm_exp_q4_k` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) ) ) ggrid 256 plan ) } {}
+    ? == gt 13 { ^ ( _lk_rec kit c `nl_gemm_exp_q5_k` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) ) ) ggrid 256 plan ) } {}
+    ? == gt 14 { ^ ( _lk_rec kit c `nl_gemm_exp_q6_k` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) ) ) ggrid 256 plan ) } {}
+    ? == gt 20 { ^ ( _lk_rec kit c `nl_gemm_exp_iq4_nl` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ) ggrid 256 plan ) } {}
+    ^ ( _lk_rec kit c `nl_gemm_exp_iq4_xs` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) ) ) ggrid 256 plan )
+}
+
+// The batch from which a matvec becomes a GEMM (NURLLAMA_GEMM_MIN).
+@ lk_gemm_min → i {
+    ( _lk_env )
+    ^ g_lk_gemm_min
+}
+
+// ── SIMT GEMM (prefill without tensor cores) ────────────────────────
+//
+// __lk_gemm's tiling — a block of 256 threads, 128 weight rows × PN
+// positions, a step of 32 k, the same `dq` decoding row tid/2's half tid%2
+// — with plain f32 FMAs for a device whose MMAs would be shuffles (before
+// sm_80: a GTX 970). Both tiles go to shared memory as floats, 33 apart (no
+// bank conflicts); thread (ty, tx) of a 16 × 16 grid sums rows ty + 16·i
+// (i < 8) by positions tx + 16·j (j < PN/16). Its position, store and row
+// lines are __lk_gemm's, so __lk_gemm_grouped rewrites it the same way.
+@ __lk_sgemm i PN i bs i blkel s dq → String {
+    : i NJ / PN 16
+    : ~ String o ( string_from `SHARED_F(ws, 4224);
+SHARED_F(xs, ` )
+    ( string_push_int o * PN 33 ) ( string_push_str o `);
+long long nbm = (rows + 127) / 128;
+long long bm = bid % nbm;
+long long bn = bid / nbm;
+long long row0 = bm * 128;
+long long pos0 = bn * ` ) ( string_push_int o PN ) ( string_push_str o `;
+int ty = (int)(tid >> 4);
+int tx = (int)(tid & 15);
+int drow = (int)(tid >> 1);
+int dhf = (int)(tid & 1);
+long long grow = row0 + drow < rows ? row0 + drow : rows - 1;
+long long nblk = cols / ` ) ( string_push_int o blkel ) ( string_push_str o `;
+long long rbase = woff + grow * nblk * ` ) ( string_push_int o bs ) ( string_push_str o `;
+` )
+    : ~ i q 0
+    ~ < q * 8 NJ { ( string_push_str o `float c` ) ( string_push_int o q ) ( string_push_str o ` = 0.0f;
+` ) = q + q 1 }
+    ( string_push_str o `for (long long kk = 0; kk < cols; kk += 32) {
+    long long blk = kk / ` ) ( string_push_int o blkel ) ( string_push_str o `;
+    int sb = (int)((kk >> 5) & 7);
+    long long bp = rbase + blk * ` ) ( string_push_int o bs ) ( string_push_str o `;
+` )
+    ( string_push_str o dq )
+    : ~ i e 0
+    ~ < e 16 {
+        ( string_push_str o `    ST(ws, drow * 33 + 16 * dhf + ` ) ( string_push_int o e ) ( string_push_str o `, v` ) ( string_push_int o e ) ( string_push_str o `);
+` )
+        = e + e 1
+    }
+    ( string_push_str o `    for (int xq = (int)tid; xq < ` ) ( string_push_int o * PN 32 ) ( string_push_str o `; xq += 256) {
+        int xp = xq >> 5;
+        int kq = xq & 31;
+        long long gpos = pos0 + xp;
+bool xlive = gpos < batch;
+long long xrow = xoff + (xlive ? gpos : 0) * cols;
+        ST(xs, xp * 33 + kq, xlive ? LD(x, xrow + kk + kq) : 0.0f);
+    }
+    SYNC();
+    for (int k = 0; k < 32; k++) {
+` )
+    : ~ i i 0
+    ~ < i 8 {
+        ( string_push_str o `        float a` ) ( string_push_int o i ) ( string_push_str o ` = LD(ws, (ty + ` ) ( string_push_int o * 16 i ) ( string_push_str o `) * 33 + k);
+` )
+        = i + i 1
+    }
+    : ~ i j 0
+    ~ < j NJ {
+        ( string_push_str o `        float b` ) ( string_push_int o j ) ( string_push_str o ` = LD(xs, (tx + ` ) ( string_push_int o * 16 j ) ( string_push_str o `) * 33 + k);
+` )
+        = j + j 1
+    }
+    = i 0
+    ~ < i 8 {
+        = j 0
+        ~ < j NJ {
+            ( string_push_str o `        c` ) ( string_push_int o + * i NJ j ) ( string_push_str o ` += a` ) ( string_push_int o i ) ( string_push_str o ` * b` ) ( string_push_int o j ) ( string_push_str o `;
+` )
+            = j + j 1
+        }
+        = i + i 1
+    }
+    ( string_push_str o `    }
+    SYNC();
+}
+` )
+    = i 0
+    ~ < i 8 {
+        = j 0
+        ~ < j NJ {
+            ( string_push_str o `{
+    long long rr = row0 + ty + ` ) ( string_push_int o * 16 i ) ( string_push_str o `;
+    long long pp = pos0 + tx + ` ) ( string_push_int o * 16 j ) ( string_push_str o `;
+    if (rr < rows && pp < batch) { ST(y, yoff + pp * rows + rr, c` ) ( string_push_int o + * i NJ j ) ( string_push_str o `); }
+}
+` )
+            = j + j 1
+        }
+        = i + i 1
+    }
+    ^ o
+}
+
+// The prefill GEMM for this device: the tensor cores' (__lk_gemm) where it
+// has them, else the SIMT form.
+@ __lk_gemm_for GpuKit kit i bs i blkel s dq → String {
+    ? ( gk_tensor_cores kit ) { ^ ( __lk_gemm bs blkel dq ) } {}
+    ^ ( __lk_sgemm g_lk_gemm_n bs blkel dq )
+}
+
+// The positions a grouped experts' GEMM tile takes (lk_moe_sort's tn): a
+// prefill chunk routes ~count·K / n_expert positions to an expert — 16 for
+// Qwen4's 512 × 8 over 256 — and a tile's columns past its expert's share
+// are work for nothing. The tensor cores' tile is fixed (g_lk_gemm_n); the
+// SIMT form's, whose every column is FMAs, is 16.
+@ lk_gemm_experts_tn GpuKit kit → i {
+    ( _lk_env )
+    ? ( gk_tensor_cores kit ) { ^ g_lk_gemm_n } {}
+    ^ 16
+}
+
+// The grouped experts' GEMM text for this device (__lk_gemm_for, at
+// lk_gemm_experts_tn's tile).
+@ __lk_gemm_xfor GpuKit kit i bs i blkel s dq → String {
+    ? ( gk_tensor_cores kit ) { ^ ( __lk_gemm bs blkel dq ) } {}
+    ^ ( __lk_sgemm 16 bs blkel dq )
+}
+
+// Record a prefill GEMM (__lk_gemm / __lk_sgemm text `body`, K blocks of
+// `blkel`). A product of few tiles — a long K over few rows, as Qwen4's
+// 260-row, 8192-wide mixer down-projection: 12 tiles on a 128-SM device,
+// each walking 256 steps — is split along K S ways, a block a (tile,
+// split), each split's sums into its own slice of `sk`; a second kernel
+// adds the S slices in order into y, so the result does not depend on
+// timing. Without a scratch (or with tiles enough) one launch writes y.
+@ __lk_gemm_rec GpuKit kit inout GkCall c s name String body GkBuf y i yoff i rows i cols i batch i blkel GkBuf sk i nsm inout ( Vec GkLaunch ) plan → b {
+    : i PN g_lk_gemm_n
+    : i ntile * / + rows 127 128 / + batch - PN 1 PN
+    : i nkb / cols blkel
+    : ~ i S 1
+    ? & & > nsm 0 ( gk_buf_ok sk ) <= * 2 ntile nsm {
+        = S / nsm ntile
+        // (a split at least 512 k: 16 steps amortise its prologue)
+        : i minb ? > blkel 512 1 / 512 blkel
+        ? > S / nkb minb { = S / nkb minb } {}
+        ? > S 16 { = S 16 } {}
+        : i per * batch rows
+        ? > * S per ( gk_buf_len sk ) { = S / ( gk_buf_len sk ) per } {}
+    } {}
+    ? < S 2 { ^ ( _lk_rec kit c name ( string_data body ) ntile 256 plan ) } {}
+    : ~ String sb ( string_replace body `long long nbm = (rows + 127) / 128;
+long long bm = bid % nbm;
+long long bn = bid / nbm;` `long long nbm = (rows + 127) / 128;
+long long ntl = nbm * ((batch + PN_ - 1) / PN_);
+long long ks = bid / ntl;
+long long bm = (bid % ntl) % nbm;
+long long bn = (bid % ntl) / nbm;
+long long kb0 = ((cols / BLKEL_) * ks / SPL) * BLKEL_;
+long long kb1 = ((cols / BLKEL_) * (ks + 1) / SPL) * BLKEL_;` )
+    = sb ( string_replace sb `for (long long kk = 0; kk < cols; kk += 32) {` `for (long long kk = kb0; kk < kb1; kk += 32) {` )
+    = sb ( string_replace sb `if (rr < rows && pp < batch) { ST(y, yoff + pp * rows + rr, ` `if (rr < rows && pp < batch) { ST(P, (ks * batch + pp) * rows + rr, ` )
+    : ~ String pn ( string_from `` ) ( string_push_int pn PN )
+    : ~ String bl ( string_from `` ) ( string_push_int bl blkel )
+    = sb ( string_replace sb `PN_` ( string_data pn ) )
+    = sb ( string_replace sb `BLKEL_` ( string_data bl ) )
+    // (the generated text is ours: a rewrite that found nothing is a bug
+    // here — keep the one-launch form rather than run a wrong split)
+    ? | | ( string_eq sb body ) ! ( string_contains sb `kb1; kk += 32` ) ! ( string_contains sb `ST(P, (ks` ) {
+        ^ ( _lk_rec kit c name ( string_data body ) ntile 256 plan )
+    } {}
+    ( gk_call_dev c `P` sk ) ( gk_call_i64 c `SPL` S )
+    : ~ String nm ( string_from name ) ( string_push_str nm `_sk` )
+    ? ( _lk_rec kit c ( string_data nm ) ( string_data sb ) * ntile S 256 plan ) {} { ^ F }
+    : ~ GkCall cj ( gk_call_new )
+    ( gk_call_dev_in cj `P` sk ) ( gk_call_dev cj `y` y )
+    ( gk_call_i64 cj `n` * rows batch ) ( gk_call_i64 cj `yoff` yoff ) ( gk_call_i64 cj `SPL` S )
+    ^ ( _lk_rec kit cj `nl_gemm_join` `if (gid < n) {
+    float s = 0.0f;
+    for (long long k = 0; k < SPL; k++) { s += LD(P, k * n + gid); }
+    ST(y, yoff + gid, s);
+}` ( gk_grid * rows batch 256 ) 256 plan )
 }

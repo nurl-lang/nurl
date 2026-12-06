@@ -2,6 +2,64 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.34.0] — 2026-12-05
+
+### Added
+
+- **The qwen4exp architecture** — Qwen4 (Qwen4-35B-A3B and its finetunes):
+  four hyper-connected residual streams (the grouped stream norm, the
+  low-rank `silu` mix, the stream gate, `2σ` injections, the output mixer
+  as the final norm); Gated DeltaNet with a sigmoid output gate; **Qwen
+  Sparse Attention** (an indexer keeps every position's key and a pooled
+  key a block of four; past its budget a position attends its best blocks
+  and its tail, through `lk_fattn_sel`, flash attention over a key list);
+  a softmax-routed MoE with a sigmoid-gated shared expert; and per-layer
+  embeddings (an n-gram hash over a 14 GB table kept in host memory, a
+  stream gate, a dilated convolution with its history). The tokenizer
+  split is Qwen3.5's. The separate MTP file is not used yet.
+  `tests/qwen4_test.sh` holds it to HF transformers on a tiny random
+  checkpoint; the real Q4_K_M gives llama.cpp's greedy text, a
+  2980-token prompt included. On an RTX 4090 with one layer on a GTX 970:
+  ~780 tok/s prefill, ~115 tok/s decode.
+- **BF16 weights stay BF16 on the device** (they were expanded to f32):
+  a warp a row, a block a row past 2048 columns, and the prefill GEMM.
+- **A MoE prefill chunk runs its experts as GEMMs**: the chunk's
+  assignments gathered by expert (`lk_moe_sort`), each expert's rows one
+  grouped GEMM over its positions (`lk_gemm_experts`), every K-quant,
+  Q8_0 and IQ4. They were a matvec a (position, expert).
+- **K-quant experts on the batched warp kernels** (Q4_K, Q5_K, Q6_K,
+  IQ4_NL, IQ4_XS) where only Q8_0 had them; and a block-wide router
+  (`nl_moe_route_b`: softmax or sigmoid scoring, top-k, renormalising —
+  bit-identical to the serial one) for up to 256 experts.
+- **A prefill GEMM of few tiles splits along K** (`lk_matvec_sk`, the
+  int8 GEMM's parts scratch): a long K over few rows — Qwen4's 260-row
+  mixer down-projection, 8192 wide, was 12 blocks on a 128-SM device —
+  runs S ways, and a second kernel sums the splits in order: the result
+  does not depend on timing.
+- **SIMT GEMMs for a device without tensor cores** (before sm_80): f32
+  FMAs on the tensor-core GEMM's tiling and weight decoding. There the
+  int8 GEMM, the skinny tensor-core matvecs and the tensor-core flash
+  attention stand aside too — their MMAs were shuffles. A GTX 970's
+  prefill of one Qwen4 layer: 504 ms → ~270 ms.
+- `NURLLAMA_PROF=2` profiles every device of a split, a report each.
+
+### Fixed
+
+- `--ctx max` on a MoE left no room for the routed experts, which load
+  after the context is sized ("out of device memory while loading the
+  experts"): each device's context now leaves its layers' expert stacks
+  and a tenth more free.
+
+### Tests
+
+- `tests/qwen4_test.sh` (28 checks): logits inside the QSA budget, past
+  it, far past it and across a prefill chunk, on CUDA and the CPU
+  backend, f32 and q8_0 on the float and int8 paths; greedy text; the
+  tokenizer.
+- `tests/quant_mv_test.sh`: BF16 (portable, warp, block, GEMM), every
+  type's GEMM split along K and grouped expert GEMM — on every CUDA
+  device, so a pre-sm_80 card checks the SIMT forms.
+
 ## [0.33.0] — 2026-12-05
 
 ### Added

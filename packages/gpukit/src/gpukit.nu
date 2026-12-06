@@ -101,6 +101,7 @@ $ `deps/gpu/src/gpu.nu`
     Gpu gpu
     b ok
     b census  // a census kit (gk_open_census): records, never launches
+    i cc  // the device's compute capability (gpu_compute_cap), read once at open
 }
 
 // What a kit changes as it runs: the kernel cache, the profiler's counts
@@ -163,7 +164,8 @@ $ `deps/gpu/src/gpu.nu`
 }
 
 @ __gk_kit sink Gpu g b ok b census → GpuKit {
-    ^ @ GpuKit { ( locked_new [GkState] ( __gk_state ) ) ( arc_new [GkInfo] @ GkInfo { g ok census } ) }
+    : i cc ? ok ( gpu_compute_cap g ) 0
+    ^ @ GpuKit { ( locked_new [GkState] ( __gk_state ) ) ( arc_new [GkInfo] @ GkInfo { g ok census cc } ) }
 }
 
 // The kit's immutable part, lent.
@@ -277,6 +279,16 @@ $ `deps/gpu/src/gpu.nu`
 // The device's streaming multiprocessors (0 on a backend without them):
 // a persistent kernel's grid.
 @ gk_sm_count GpuKit kit → i { ^ ( gpu_sm_count . ( arc_get [GkInfo] . kit info ) gpu ) }
+
+// The device's compute capability (gpu_compute_cap): major·10 + minor, 0
+// off CUDA. A kernel family keys on it: the tensor-core MMAs exist from 80
+// (gk_tensor_cores); before that checked.nu builds them from shuffles —
+// the same sums, many times slower than plain FMAs.
+@ gk_compute_cap GpuKit kit → i { ^ . ( arc_get [GkInfo] . kit info ) cc }
+
+// Whether the kit's device runs MMA16816 / IMMA16832 / IMMA16816 on tensor
+// cores (CUDA, sm_80 and up).
+@ gk_tensor_cores GpuKit kit → b { ^ >= ( gk_compute_cap kit ) 80 }
 
 // ── Device-memory pool ────────────────────────────────────────────────
 //
