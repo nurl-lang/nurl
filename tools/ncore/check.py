@@ -965,14 +965,18 @@ class FnCheck:
     def into_heap(self, pl):
         """Whether a view of place `pl` points into a heap block its binding
         owns: the buffer of a Vec, String or Box part or a handle's payload,
-        or an element (a `*`) of one, each `*` stepping into a block of the
-        part before it, not through a slice or a pointer (nurlc's
-        pl_into_heap)."""
+        an element (a `*`) of one, or a part of such an element, each `*`
+        stepping into a block of the part before it, not through a slice or
+        a pointer (nurlc's pl_into_heap)."""
         path = tuple(pl[1])
+        star = False
         for i, e in enumerate(path):
-            if e == "*" and not self.owns_block(self.ty_of_place((pl[0], path[:i]))):
-                return False
-        if path and path[-1] == "*":
+            if e == "*":
+                if not self.owns_block(self.ty_of_place((pl[0], path[:i]))):
+                    return False
+                star = True
+        # (a part of such an element, `a[*].f`: inside the block too)
+        if star:
             return True
         return self.owns_block(self.ty_of_place((pl[0], path)))
 
@@ -1023,6 +1027,51 @@ class FnCheck:
                 out.add((hp, l))
         return out
 
+    def shared_star(self, ty, path, frm):
+        """Does `path`, past its first `frm` elements, enter the payload of a
+        shared handle reached from a value of type `ty`? (nurlc's
+        ep_shared_star)"""
+        shared = getattr(self.prog, "shared", None)
+        if not shared:
+            return False
+        path = tuple(path)
+        root = ty
+        for i, e in enumerate(path):
+            if ty is None:
+                break
+            if i >= frm and e == "*" and ty[0] == "named" and ty[1] in shared:
+                return True
+            ty = self.ty_at(root, path[:i + 1])
+        return False
+
+    def reroot_shared(self, st, held, part, dest, fp):
+        """`held`, what a copy of `part` made at `fp` of `dest` holds: a copy
+        shares the handles it copies, not their payloads, so a live view
+        into a shared handle's payload below the part is a view of the
+        payload the copy's own share reaches - the copy's from here on. A
+        view of the part's own heap blocks outside such a payload stays the
+        part's (nurlc's reroot_shared, AGORA-869)."""
+        np = len(part[2])
+        pv, pp = part[1], tuple(part[2])
+        rt = self.fn.vars[pv].ty
+        shared = getattr(self.prog, "shared", None) or ()
+        out = set()
+        for hp, l in held:
+            if l in self.loans and l not in PSELF and l not in st.dead:
+                (v, p), kind = self.loans[l]
+                p = tuple(p)
+                if v == pv and p[:np] == pp:
+                    qt = self.ty_at(rt, p) if rt is not None else None
+                    if self.shared_star(rt, p, np) or (kind == "view" and qt is not None and qt[0] == "named" and qt[1] in shared):
+                        full = tuple(fp) + p[np:]
+                        nl = ("rr", l, dest, tuple(fp))
+                        self.loans[nl] = ((dest, full[:PATH_MAX]), kind)
+                        self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((dest, full), PATH_MAX, None))
+                        out.add((hp, nl))
+                        continue
+            out.add((hp, l))
+        return out
+
     def part_move_reroot(self, st, av, rv, vid):
         """`: g . o f` / `= g . o f`: a field of an owned local read into a
         binding the local is released before moves out of it (codegen's
@@ -1053,7 +1102,7 @@ class FnCheck:
         for hp, l in held:
             if self.part_own_loan(st, l, part):
                 (v, p), kind = self.loans[l]
-                self.s_selfholds.add((tuple(hp)[:3], tuple(p)[np:][:3], kind))
+                self.s_selfholds.add((tuple(hp)[:3], tuple(p)[np:][:PATH_MAX], kind))
             else:
                 out.add((hp, l))
         return out
@@ -2082,7 +2131,7 @@ class FnCheck:
                                 self.ret_pself.add((tuple(self.loans[l][0][1]), self.pidx_of_pself(l)))
                         elif l in own:
                             # (…and the caller's result holds them: `selfholds`)
-                            self.s_selfholds.add((hp[:3], self.loans[l][0][1][:3], self.loans[l][1]))
+                            self.s_selfholds.add((hp[:3], self.loans[l][0][1][:PATH_MAX], self.loans[l][1]))
                     av = AV(av.own, av.loans, av.alias, {(hp, l) for hp, l in av.held if l not in own}, av.call)
                     self.moved_from = None
         if (is_ret and av.own == "L" and av.call and dest_ty == ("s",) and op[0] == "v" and not op[2]
@@ -3208,7 +3257,7 @@ class FnCheck:
                     # ever given, MEMORY.md §7.6 "Call results")
                     self.var_fresh.add(ops[k][1])
         if tkv:
-            self.take_views_on(st, tkv, dest_vid)
+            self.take_views_on(st, tkv, dest_vid, avs)
         for (k, path) in sm.get("gone", ()):
             if k < len(ops) and ops[k][0] == "v":
                 st.gone = st.gone | {(ops[k][1], ops[k][2] + tuple(path))}
@@ -3241,12 +3290,13 @@ class FnCheck:
                 if jty is not None and self.store_tshared(jty, tuple(dpath), tshare):
                     # (…a binding of its own the call moved whole takes its
                     # views of its own heap blocks with it - nurlc's
-                    # av_view_loan_not, AGORA-869)
+                    # av_view_loan_not, AGORA-869 - and so does a call's
+                    # result stored whole)
                     # (the stores below move it: not an owned raw string or
                     # a closure, which are copied)
                     kv = self.fn.vars[ops[k][1]] if ops[k][0] == "v" else None
                     own = (ops[k][1] if kind == "value" and kv is not None and not ops[k][2]
-                           and avs[k].own == "O" and kv.kind != "temp" and kv.ty is not None
+                           and avs[k].own == "O" and kv.ty is not None
                            and kv.ty[0] not in ("s", "closure") else None)
                     vl = [l for l in avs[k].loans | hloans(avs[k].held)
                           if l in self.loans and self.loans[l][1] == "view"
@@ -4194,7 +4244,7 @@ class FnCheck:
                     out.add((l, rp, tuple(pl[1])[en:], cv))
         return out
 
-    def take_views_on(self, st, tkv, dest):
+    def take_views_on(self, st, tkv, dest, avs=None):
         """…after the call's effects: each view found there that they ended
         is held as two, one of the container's elements and one of the
         result's payload, alive both; ending either ends it. Not by a `: ~`
@@ -4214,11 +4264,9 @@ class FnCheck:
         if not sub:
             return
         st.dead = frozenset(st.dead) - {x for pr in sub.values() for x in pr}
-        for vid, av in list(st.vals.items()):
-            if self.fn.vars[vid].mut and any(a[0] == cv for a in av.alias):
-                continue
+        def swap(av):
             if not (av.loans & sub.keys() or hloans(av.held) & sub.keys()):
-                continue
+                return av
             loans = set()
             for l in av.loans:
                 loans |= set(sub.get(l, (l,)))
@@ -4226,7 +4274,18 @@ class FnCheck:
             for (hp, l) in av.held:
                 for x in sub.get(l, (l,)):
                     held.add((hp, x))
-            st.vals[vid] = AV(av.own, loans, av.alias, held, av.call)
+            return AV(av.own, loans, av.alias, held, av.call)
+        for vid, av in list(st.vals.items()):
+            if self.fn.vars[vid].mut and any(a[0] == cv for a in av.alias):
+                continue
+            st.vals[vid] = swap(av)
+        # (…and the arguments' values as the call read them: what the result
+        # holds of an element is read from there - a value that views its
+        # own fields, popped whole, AGORA-869)
+        if avs is not None:
+            for k, av in enumerate(avs):
+                if av is not None:
+                    avs[k] = swap(av)
 
     def rehome_av(self, av, src, went, sub):
         if not (av.loans & sub.keys() or hloans(av.held) & sub.keys()):
@@ -5641,8 +5700,12 @@ class FnCheck:
                             nc_alias |= av.alias
                             self.lit_lendcopy.add(dest_vid)
                         # a lend stored into an owning field is copied: the
-                        # copy holds the views the value holds (§2.13)
-                        held |= hroot(av.held, fp)
+                        # copy holds the views the value holds (§2.13) -
+                        # those into a shared payload, of the copy's own share
+                        ch = av.held
+                        if dest_vid is not None and op[0] == "v" and av.held:
+                            ch = self.reroot_shared(st, av.held, op, dest_vid, fp)
+                        held |= hroot(ch, fp)
                         continue
                     held |= hfrom(av.loans, fp)
                 held |= hroot(self.closure_owned(av.held), fp)

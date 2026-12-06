@@ -1464,7 +1464,10 @@ Outside A2:
   Moved out of such a field whole into a binding the local is released
   before (`= gg . o meta`), it takes them with it the same way; read into
   a literal instead, it is a copy, and its views end with the local
-  (rules/t869-self-view-part-moved-to-a-binding.md).
+  (rules/t869-self-view-part-moved-to-a-binding.md), except for views
+  into the payload of a shared handle (an Arc's, an Rc's) the copy
+  shares: those are the copy's, and a change through any handle of the
+  payload's type still ends them (rules/t869-copy-keeps-shared-payload-views.md).
   Taken back
   out of a container (popped, removed, matched), it views its own fields
   again (`__bck_sv_carry`, `svr_`, `__bck_sv_inherit`). A2's move ends
