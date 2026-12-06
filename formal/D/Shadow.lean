@@ -912,17 +912,17 @@ theorem stepsK_emitted {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
     {J : Bool} {m m' : Mem} {s : SK} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap)
-    (hem : ∀ p, LowK P own rv s p → ∃ q K' Z', D.PathPre cfg 0 q ∧ Shadow J [] [] p q K' Z' ∧
+    (hem : ∀ p, LowK P own rv s p → ∃ q Z0 K' Z', D.PathPre cfg 0 q ∧ Shadow J [] Z0 p q K' Z' ∧
       (∀ x ∈ K', x ∈ R ∨ x ∈ Z') ∧ (J = true ∨ ∀ o ∈ q, ∀ s f, o ≠ .jpush s f)) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
   obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
     stepsK_low hP hrv I hI hstep hpres hrun s rfl hIs hwf hcl hS hr
-  obtain ⟨q, K', Z', hpq, hsh, hK', hj⟩ := hem p hlow
+  obtain ⟨q, Z0, K', Z', hpq, hsh, hK', hj⟩ := hem p hlow
   obtain ⟨b', hqb⟩ := runJOps_of_runJCPreF (hchk q hpq)
   exact ⟨q, b', ow', dead R K', hpq, hqb,
     fun d hd => by simpa using (List.mem_filter.mp hd).2,
-    frameRelR_shadow hsh hK' (Ag.refl J [] _) (fun _ h => nomatch h) valsMade_init
+    frameRelR_shadow hsh hK' (Ag.refl J [] _) (fun _ _ => rfl) valsMade_init
       (hj.imp id (fun h => ⟨rfl, h⟩)) hpa hqb (hchk q hpq) hra⟩
 
 /-! ## The shapes AGORA-1130 observed

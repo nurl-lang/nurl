@@ -228,14 +228,18 @@ public import D.ShadowEmb
   slots that may differ, and those whose flag is off on the ideal side); it composes
   (`D.Tie.ShRun.append`) and weakens at both ends (`D.Tie.ShRun.weaken`). `D.Tie.EmbE` places
   each chunk's emitted operations along a walk of the graph, shadowing its ideal chunk from what
-  the position before promises to what the position after does; a loop's head promises the same
-  on entry and on each return, a branch's arms the same at the join. `D.Tie.EmbE.sound`: every
-  lowering of the body has a walk from where it starts to
-  where it ends whose operations shadow it. `D.Tie.embBE` checks an embedding by evaluation
-  (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`:
-  with such an embedding from the graph's entry, a whole run of the body ends related to an
-  execution of the emitted graph once its registers are cleared and its dead slots wiped,
-  `stepsK_emitted`'s obligation
-  discharged. A scope end of a slot handed on has no emitted operation: the positions from the
+  the position before promises to what the position after does; a loop's head makes its own
+  promise, which the position it is entered from keeps and each round returns to, and a branch's
+  arms promise the same at the join. `D.Tie.EmbE.sound`: every lowering of the body has a walk
+  from where it starts to where it ends whose operations shadow it (a `ShRun`, not the indexed
+  `Shadow` that `stepsK_emitted`'s `hem` names). `D.Tie.embBE` checks an embedding by evaluation
+  (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`
+  reaches `stepsK_emitted`'s conclusion through `ShRun`: with such an embedding from the graph's
+  entry (no slot differing there, any slots promised off, as every flag starts off), the
+  checker's verdict on every path from the entry (`hchk`), every slot that may differ at the end
+  a register or off on the ideal side (`hKC`), and the journal compared or never registered
+  (`hJ`), a whole run of the body ends related to an execution of the emitted graph once its
+  registers are cleared and its dead slots wiped. `embBE` takes no register set, so `hKC` is
+  checked apart from it. A scope end of a slot handed on has no emitted operation: the positions from the
   move to the scope end promise its flag off (`Shadow.gone`). Still to come: nurl-cert emitting
   the positions (`D.Tie.EAE`) and running `embBE` in the bundle check. -/

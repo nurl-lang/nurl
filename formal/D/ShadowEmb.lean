@@ -14,8 +14,9 @@ scope end's and call's operations are the emitted operations `q` along a walk
 of the graph, and they shadow the ideal chunk (`ShRun`, the run-level reading
 of `Shadow`) from what the position before promises to what the position
 after does. A position promises (`SZ`) the slots that may differ and the slots
-whose flag is off on the ideal side: a loop's head the same on entry and on
-each return, a branch's arms the same at the join.
+whose flag is off on the ideal side. A loop's head makes its own promise,
+which the position it is entered from keeps and each round returns to; a
+branch's arms promise the same at the join.
 
 `ShRun` composes (`ShRun.append`) and weakens at both ends (`ShRun.weaken`),
 so `EmbE.sound`: every lowering of the body (`LowK`, the ideal chunks in the
@@ -25,11 +26,15 @@ each chunk's emitted operations along a walk (`wk`) and its shadow
 (`shadowB`), promising at its end at least what the next position does
 (`SZ.le`, `embBE_sound`).
 
-`stepsK_emb`: with such an embedding from the graph's entry, where a slot
-that may differ at its end is a register or has its flag off on the ideal
-side, a whole run of the body ends related to an execution of the emitted
-graph once its registers are cleared and its dead slots wiped:
-`stepsK_emitted`'s obligation `hem`, discharged.
+`stepsK_emb` reaches `stepsK_emitted`'s conclusion through `ShRun`, not
+through its obligation `hem` (an indexed `Shadow`): with such an embedding
+from the graph's entry (no slot differing there, any slots promised off, as
+every flag starts off), the checker's verdict on every path from the entry
+(`hchk`), every slot that may differ at the end a register or off on the
+ideal side (`hKC`, which `embBE` does not check: it takes no register set),
+and the journal compared or never registered (`hJ`), a whole run of the
+body ends related to an execution of the emitted graph once its registers
+are cleared and its dead slots wiped.
 
 A scope end where the slot was handed on has no emitted operation: the move
 cleared the slot's flag on the ideal side, the positions up to the scope end
@@ -50,6 +55,15 @@ abbrev SZ := List D.Slot × List D.Slot
 /-- `x` promises at least what `y` does: no more slots may differ, and no
     fewer have their flag off. -/
 def SZ.le (x y : SZ) : Prop := (∀ s ∈ x.1, s ∈ y.1) ∧ (∀ s ∈ y.2, s ∈ x.2)
+
+theorem SZ.le_refl (x : SZ) : SZ.le x x := ⟨fun _ h => h, fun _ h => h⟩
+
+/-- `SZ.le`, by evaluation. -/
+def SZ.leB (x y : SZ) : Bool := x.1.all (fun s => y.1.contains s) && y.2.all (fun s => x.2.contains s)
+
+theorem SZ.leB_sound {x y : SZ} (h : SZ.leB x y = true) : SZ.le x y := by
+  simp only [SZ.leB, Bool.and_eq_true, List.all_eq_true] at h
+  exact ⟨fun s hs => by simpa using h.1 s hs, fun s hs => by simpa using h.2 s hs⟩
 
 /-- `ShRun J A p q B`: from states agreeing but on `A.1`, with the slots of
     `A.2` off on the ideal side, the ideal operations `p` and the emitted
@@ -145,9 +159,9 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       Walk cfg A [] A1 → EmbE J P cfg own rv a A1 K C KC →
       Walk cfg A [] A2 → EmbE J P cfg own rv b A2 K C KC →
       EmbE J P cfg own rv (.ite c a b) A K C KC
-  | while {c : Expr} {s : SK} {A B C : Nat × Nat} {K : SZ} :
-      Walk cfg A [] B → EmbE J P cfg own rv s B K A K → Walk cfg A [] C →
-      EmbE J P cfg own rv (.while c s) A K C K
+  | while {c : Expr} {s : SK} {A B C : Nat × Nat} {K H : SZ} :
+      SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv s B H A H → Walk cfg A [] C →
+      EmbE J P cfg own rv (.while c s) A K C H
   | letcall {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn} {A B C : Nat × Nat}
       {KA KB KC : SZ} {q : List D.JOp} :
       P[f]? = some fn → Walk cfg A q B → ShRun J KA (callOps rv fn x args rs) q KB →
@@ -215,14 +229,15 @@ theorem EmbE.sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       exact ⟨q, w2.trans w, s⟩
   | whileExit =>
     intro A C KA KC he; cases he with
-    | «while» _ _ w2 => exact ⟨[], w2, ShRun.nil _ _⟩
+    | «while» hle _ _ w2 => exact ⟨[], w2, (ShRun.nil _ _).weaken hle (SZ.le_refl _)⟩
   | whileRound _ _ ihs ihw =>
     intro A C KA KC he
     cases he with
-    | «while» w1 hs w2 =>
+    | «while» hle w1 hs w2 =>
       obtain ⟨q1, wq1, s1⟩ := ihs hs
-      obtain ⟨q2, wq2, s2⟩ := ihw (.while w1 hs w2)
-      exact ⟨q1 ++ q2, (w1.trans wq1).trans wq2, s1.append s2⟩
+      obtain ⟨q2, wq2, s2⟩ := ihw (.while (SZ.le_refl _) w1 hs w2)
+      exact ⟨q1 ++ q2, (w1.trans wq1).trans wq2,
+        (s1.weaken hle (SZ.le_refl _)).append s2⟩
   | letcall hf _ ih =>
     intro A C KA KC he; cases he with
     | letcall hf' hw hs h2 =>
@@ -244,7 +259,7 @@ inductive EAE where
   | bind (q : List D.JOp) (B : Nat × Nat) (KB : SZ) (body : EAE)
   | scope (B : Nat × Nat) (KB : SZ) (q : List D.JOp) (body : EAE)
   | ite (A1 A2 : Nat × Nat) (a b : EAE)
-  | while (B : Nat × Nat) (body : EAE)
+  | while (B : Nat × Nat) (H : SZ) (body : EAE)
 deriving DecidableEq, Repr
 
 /-- One chunk, checked: its emitted operations `q` along a walk from `A` to
@@ -288,8 +303,9 @@ def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
   | .ite _ a b, .ite A1 A2 ea eb, A, KA, C, KC =>
     wk cfg n A [] A1 && embBE J P cfg own rv n a ea A1 KA C KC && wk cfg n A [] A2 &&
       embBE J P cfg own rv n b eb A2 KA C KC
-  | .while _ s, .while B e, A, KA, C, KC =>
-    KA == KC && wk cfg n A [] B && embBE J P cfg own rv n s e B KA A KA && wk cfg n A [] C
+  | .while _ s, .while B H e, A, KA, C, KC =>
+    SZ.leB KA H && KC == H && wk cfg n A [] B && embBE J P cfg own rv n s e B H A H &&
+      wk cfg n A [] C
   | .letcall x f args rs k, .bind q B KB e, A, KA, C, KC =>
     match P[f]? with
     | some fn =>
@@ -328,10 +344,10 @@ theorem embBE_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | .ite c a b, .ite A1 A2 ea eb, A, C, KA, KC, h => by
     simp only [embBE, Bool.and_eq_true] at h
     exact .ite (wk_sound h.1.1.1) (embBE_sound h.1.1.2) (wk_sound h.1.2) (embBE_sound h.2)
-  | .while c s, .while B e, A, C, KA, KC, h => by
+  | .while c s, .while B H e, A, C, KA, KC, h => by
     simp only [embBE, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨⟨rfl, h1⟩, h2⟩, h3⟩ := h
-    exact .while (wk_sound h1) (embBE_sound h2) (wk_sound h3)
+    obtain ⟨⟨⟨⟨hle, rfl⟩, h1⟩, h2⟩, h3⟩ := h
+    exact .while (SZ.leB_sound hle) (wk_sound h1) (embBE_sound h2) (wk_sound h3)
   | .letcall x f args rs k, .bind q B KB e, A, C, KA, KC, h => by
     simp only [embBE] at h
     cases hf : P[f]? with
@@ -373,20 +389,21 @@ theorem embBE_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
 /-! ## The whole run, from the embedding -/
 
 /-- `frameRelR_shadow`, from a run-level shadow. -/
-theorem frameRelR_shRun {J : Bool} {S R : List D.Slot} {K' : SZ} {m : A2.Mem}
+theorem frameRelR_shRun {J : Bool} {S R Z0 : List D.Slot} {K' : SZ} {m : A2.Mem}
     {p q : List D.JOp} {a b a' b' : D.JState} {ownMap : Nat → List Nat}
-    (hs : ShRun J ([], []) p q K') (hK' : ∀ x ∈ K'.1, x ∈ R ∨ x ∈ K'.2) (hvm : ValsMade b)
-    (h : Ag J [] a b) (hj : J = true ∨ (b.jr = [] ∧ ∀ o ∈ q, ∀ s f, o ≠ .jpush s f))
+    (hs : ShRun J ([], Z0) p q K') (hK' : ∀ x ∈ K'.1, x ∈ R ∨ x ∈ K'.2) (hvm : ValsMade b)
+    (h : Ag J [] a b) (hz : Off Z0 a) (hj : J = true ∨ (b.jr = [] ∧ ∀ o ∈ q, ∀ s f, o ≠ .jpush s f))
     (ha : runJOps p a = some a') (hb : runJOps q b = some b') (hf : D.runJCPreF q b = true)
     (hr : FrameRelR S R m a' ownMap) :
     FrameRelR S R m (regsOff R (wipeSt (dead R K'.1) b')) ownMap :=
-  have hab := hs _ _ _ _ h (fun _ h => nomatch h) ha hb hf
+  have hab := hs _ _ _ _ h hz ha hb hf
   frameRelR_end hK' hab.1 hab.2 (hj.imp id (fun hj => runJOps_jr_nil hj.2 hj.1 hb))
     (runJOps_valsMade hvm hb) hr
 
 /-- **A whole run of the body, on the emitted graph, from the embedding.** The
     graph's entry block is `0`; the body is embedded from its start, with no
-    slot differing there, to some position where a slot that may differ is
+    slot differing there and any slots promised off (every flag starts off),
+    to some position where a slot that may differ is
     a register or has its flag off on the ideal side; the journal is compared
     (`J`), or the emitted graph registers nothing. Then a run of the body to
     `skip`, from a frame related to the graph's entry state, ends related to
@@ -400,8 +417,8 @@ theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
     (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
     {cfg : D.CFG} {b0 : D.Block} (hb0 : cfg[0]? = some b0)
     (hchk : ∀ ops, D.PathPre cfg 0 ops → D.runJCPreF ops D.JState.init = true)
-    {J : Bool} {s : SK} {C : Nat × Nat} {KC : SZ}
-    (he : EmbE J P cfg own rv s (0, 0) ([], []) C KC) (hKC : ∀ x ∈ KC.1, x ∈ R ∨ x ∈ KC.2)
+    {J : Bool} {s : SK} {C : Nat × Nat} {Z0 : List D.Slot} {KC : SZ}
+    (he : EmbE J P cfg own rv s (0, 0) ([], Z0) C KC) (hKC : ∀ x ∈ KC.1, x ∈ R ∨ x ∈ KC.2)
     (hJ : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
@@ -415,7 +432,7 @@ theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
   obtain ⟨b', hqb⟩ := runJOps_of_runJCPreF (hchk q hpq)
   exact ⟨q, b', ow', dead R KC.1, hpq, hqb,
     fun d hd => by simpa using (List.mem_filter.mp hd).2,
-    frameRelR_shRun hsh hKC valsMade_init (Ag.refl J [] _)
+    frameRelR_shRun hsh hKC valsMade_init (Ag.refl J [] _) (fun _ _ => rfl)
       (hJ.imp id (fun h => ⟨rfl, h q hpq⟩)) hpa hqb (hchk q hpq) hra⟩
 
 /-! ## Bodies checked against a graph
@@ -461,5 +478,29 @@ example : embBE true []
         (.bind [.copy 1 2, .off 2, .jpush 1 1] (0, 5) ([], [2])
           (.scope (0, 5) ([], [2]) [.jforget 1, .dropForce 1] .skip))))
     (0, 0) ([], []) (0, 8) ([0, 1], []) = false := by decide
+
+/-- `while c { let x = new }`: the loop's head (block `0`) promises
+    `([0], [0])`, slot `0` dead after each round (`dropForce` leaves its flag
+    set, the ideal run's is off) and off before the first, as every flag
+    starts. Each round makes `0` afresh and returns to the head's promise. -/
+example : embBE true []
+    [⟨[], [1, 2], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [0], true⟩,
+      ⟨[], [], true⟩]
+    (fun _ => true) (fun _ => none) 8 (.while (.lit 1) (.letNew 0 (.vec .int) .skip))
+    (.while (1, 0) ([0], [0])
+      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
+        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip)))
+    (0, 0) ([], [0]) (2, 0) ([0], [0]) = true := by decide
+
+/-- The same loop entered with no promise that slot `0` is off is refused:
+    with no round at all, the head's promise would not hold. -/
+example : embBE true []
+    [⟨[], [1, 2], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [0], true⟩,
+      ⟨[], [], true⟩]
+    (fun _ => true) (fun _ => none) 8 (.while (.lit 1) (.letNew 0 (.vec .int) .skip))
+    (.while (1, 0) ([0], [0])
+      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
+        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip)))
+    (0, 0) ([], []) (2, 0) ([0], [0]) = false := by decide
 
 end D.Tie
