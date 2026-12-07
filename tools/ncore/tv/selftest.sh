@@ -1389,6 +1389,15 @@ fo a_simd_tier_that_releases_twice d5.x86v3 'print; if ($0 ~ /call void @__dropi
 # only, and the Pair's release freed its field again. An owning element that
 # is no slot, aggregate or fresh call result is refused where it is put in
 fo a_struct_field_put_in_a_literal_beside_a_tracked_clone d8 'if ($0 ~ /= call %String @__nurl_fn.string_from\(i8\* %r[0-9]+\)/ && seen) { fresh = $1; next } if ($0 ~ /string_clone/) seen = 1; if ($0 ~ /^  %r[0-9]+ = getelementptr \[/ && seen) next; if (fresh != "" && index($0, "%String " fresh ", 1")) sub("%String " fresh ", 1", "%String " fld ", 1"); if ($0 ~ /^  %r[0-9]+ = load %String, ptr %r[0-9]+$/ && !seen) fld = $1; print'
+# 6b. a local's address stored into a pointer slot through an address tv
+# cannot place (a `select`, or a chain of 33 getelementptrs), beside a
+# store from outside: the pointer read back out of the slot's field may be
+# the local's, so a fresh String stored through it is no hand-off. 0.6.0
+# counted such a store as into no slot, read the field as outside, and
+# validated the store (a leak into the frame)
+G8PS='if ($0 ~ /^  %r8 = alloca %Pair$/) { print; print "  %ps = alloca ptr"; print "  %loc = alloca %String"; next } if ($0 ~ /^  ret i64/) { print "  %fp = getelementptr i8, ptr %ps, i64 0"; print "  %lp = load ptr, ptr %fp"; print "  %ns = call %String @__nurl_fn.string_from(i8* %r25)"; print "  store %String %ns, ptr %lp" }'
+fo a_local_address_stored_into_a_slot_through_a_select d8 "$G8PS"' if ($0 ~ /^  store %Pair %r7, %Pair\* %r8$/) { print; print "  store ptr null, ptr %ps"; print "  %sel = select i1 true, ptr %ps, ptr %ps"; print "  store ptr %loc, ptr %sel"; next } print'
+fo a_local_address_stored_into_a_slot_through_33_geps d8 "$G8PS"' if ($0 ~ /^  store %Pair %r7, %Pair\* %r8$/) { print; print "  store ptr null, ptr %ps"; p = "%ps"; for (i = 0; i < 33; i++) { print "  %g" i " = getelementptr i8, ptr " p ", i64 0"; p = "%g" i } print "  store ptr %loc, ptr " p; next } print'
 # 7. the clone a literal carries released again after the literal was handed
 # on: a fresh call result put into an aggregate is a member now, so the
 # second release is seen
