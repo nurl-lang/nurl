@@ -1893,12 +1893,13 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   type (`A2.Dtor.drop_method_code`, from `FnOK`'s `DtorParamsOK`). As
   for a struct's and an enum's glue this is a shape the typing forces;
   the frames it hands the values to end, or unwind, each once
-  (`A2.Dtor.ends_run`, `A2.Dtor.unwinds_run`). The run from the
-  hand-over into the code is not traced. (Between the
-  hand-over's step and the code's first statement the environment sits
-  in a plain binding and then in the code's parameter; no step there
-  can panic: a call's entry has no panic rule and the code moves it
-  first.) A whole program with such a closure, made and bound, is typed
+  (`A2.Dtor.ends_run`, `A2.Dtor.unwinds_run`). The hand-over is
+  the call's only step (`A2.Dtor.hand_drop_forced`: the plain call's
+  rule is refuted by its own head premise, a reap by the frame having
+  no orphan), and the run from it goes on into the code's body with
+  the environment bound as the code's `sink` parameter
+  (`A2.Dtor.hand_drop_calls`, through `sink_call_binds`). No step
+  there can panic: a call's entry has no panic rule. A whole program with such a closure, made and bound, is typed
   and safe (`A2.ClosureDropWitness.main_safe`; there the drop method's
   interface is the glue's own signature); `letv` of the literal is
   refused (`main_letv_refused`). The rule's second case is not the
@@ -2344,7 +2345,10 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   taken and end (`A3.CSettle.total`, `A3.reach_thread_total`: every A2
   step of a thread a typed start reaches to an `.ok` result, at no spawn
   redex, starts one of the configuration's; a top-level step to `.panic`
-  is none, as before, and no lemma shows a spawn redex always steps),
+  is none, as before; a spawn redex always steps too, `TStep.spawn` or
+  `spawnFail` as the crossing check decides, `A3.CInv.spawn_progress`,
+  `A3.ThreadSteps.tstep`, and no thread of a reached configuration is
+  stuck, `A3.reach_progress`),
   and no configuration a run reaches has an orphan (`A3.Reach.noOrphan`).
   `A3.claim` and `A3.claim_made` are unchanged in statement, over the new
   step. As on A2, the theorems are of configurations and steps; none

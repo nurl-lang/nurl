@@ -415,4 +415,63 @@ theorem enum_glue_arm {P : Prog} {f : Nat} {a b : Ty} (h : EnumGlueOK P f (.sum 
   · rw [hb]; exact isl_arm hp hno
   · rw [hb]; exact isr_arm hp hno
 
+/-! ### A closure's drop method: from the hand-over into the code
+
+A call through a closure package whose code takes its first argument as a
+sink (a drop method) hands the environment over (`Step.callcD`). The two
+lemmas below show that this step is the only one the redex has, and trace the
+run on from it into the code's body. -/
+
+/-- A drop-method call through a package steps only by the hand-over:
+`callcE` is refuted by its own head premise, `reap` by `¬ Orphan m`. -/
+theorem hand_drop_forced {P : Prog} {m : Mem} {x c : Var} {j : Nat} {zs : List Var} {k : Stmt}
+    {fs : List Nat} {te : Ty} {ms : List Nat} {env : Val} {f : Nat} {fn : Fn} {pt : Ty}
+    (hc : m.st c = some ⟨true, some (.pkg fs te ms env [])⟩) (hj : fs[j]? = some f)
+    (hfn : P[f]? = some fn) (hx : m.st x = none) (hp : fn.params.head? = some (.sink, pt))
+    (hno : ¬ Orphan m) :
+    ∀ r, Step P m (.callcE x c j zs k) r ↔
+      r = .ok (handMem m c x env fn.resOwn) (handStmtD x f zs m.nv k) := by
+  intro r
+  constructor
+  · intro h
+    cases h with
+    | reap _ hb _ => exact (hno ⟨_, _, _, _, _, hb⟩).elim
+    | callcE hc' hj' hf' _ hns =>
+      rw [hc] at hc'; cases hc'
+      rw [hj] at hj'; cases hj'
+      rw [hfn] at hf'; cases hf'
+      exact (hns pt hp).elim
+    | callcD hc' hj' hf' _ _ =>
+      rw [hc] at hc'; cases hc'
+      rw [hj] at hj'; cases hj'
+      rw [hfn] at hf'; cases hf'
+      rfl
+    | waitPanic hw => exact hw.elim
+  · rintro rfl
+    exact Step.callcD hc hj hfn hx hp
+
+/-- The run from a drop-method call through the hand-over, into the scope of
+the fresh environment slot and on into the code's body, with the environment
+bound as the code's sink parameter (`sink_call_binds`). -/
+theorem hand_drop_calls {P : Prog} {m : Mem} {x c : Var} {j : Nat} {k : Stmt}
+    {fs : List Nat} {te : Ty} {ms : List Nat} {env : Val} {f : Nat} {fn : Fn} {pt : Ty}
+    (hc : m.st c = some ⟨true, some (.pkg fs te ms env [])⟩) (hj : fs[j]? = some f)
+    (hfn : P[f]? = some fn) (hx : m.st x = none) (hxn : x ≠ m.nv)
+    (hps : fn.params = [(.sink, pt)])
+    (hr : (handMem m c x env fn.resOwn).st (m.nv + 1) = none)
+    (hno1 : ¬ Orphan (handMem m c x env fn.resOwn).sweepD)
+    (hno2 : ¬ Orphan (sinkCallMem (handMem m c x env fn.resOwn).sweepD fn m.nv (m.nv + 1) env).sweepD) :
+    Steps P m (.callcE x c j [] k)
+      (.ok (sinkCallMem (handMem m c x env fn.resOwn).sweepD fn m.nv (m.nv + 1) env).sweepD
+        (.scope x (.seq (.scope m.nv (callStmt fn [m.nv] (m.nv + 2) (m.nv + 1)
+          (.assign x (.var (m.nv + 1))))) k))) := by
+  have hhead : fn.params.head? = some (.sink, pt) := by rw [hps]; rfl
+  have hy : (handMem m c x env fn.resOwn).sweepD.st m.nv = some ⟨true, some env⟩ := by
+    simp only [Mem.sweepD_st, handMem, Mem.set, upd, Ne.symm hxn, ↓reduceIte]
+  have h2 := (sink_call_binds (P := P) (s := .assign x (.var (m.nv + 1))) hfn hps
+    (m := (handMem m c x env fn.resOwn).sweepD) (x := m.nv) (r := m.nv + 1) (v := env) hy
+    (by simpa using hr) hno1 _).2 rfl
+  exact .step (Step.callcD hc hj hfn hx hhead) (.done hno1)
+    (.step (Step.scopeIn (Step.seqL (Step.scopeIn h2))) (.done hno2) .refl)
+
 end A2.Dtor
