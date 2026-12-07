@@ -245,6 +245,37 @@ $ `stdlib/ext/json.nu`
     ^ t
 }
 
+// A file the browser sent with a message (its upload id `fid`), fetched
+// from the server with the session's secret: its bytes, or why not.
+@ remote_file i fid → !( Vec u ) String {
+    : RemState st ( locked_take [RemState] g_rs )
+    : String url ( __rem_url . st url ( string_data ( __rem_sid . st id `/files/` ) ) )
+    : String key ( string_clone . st key )
+    : String secret ( string_clone . st secret )
+    ( locked_restore [RemState] g_rs st )
+    ( string_push_int url fid )
+    : String h ( string_with_cap 160 )
+    ? > ( string_len key ) 0 {
+        ( string_push_str h `Authorization: Bearer ` )
+        ( string_push_str h ( string_data key ) )
+        ( string_push_str h `\r\n` )
+    } {}
+    ( string_push_str h `X-Remote-Secret: ` )
+    ( string_push_str h ( string_data secret ) )
+    ( string_push_str h `\r\n` )
+    : HttpOptions opt @ HttpOptions { 60000 10000 0 0 1 `` }
+    ?? ( http_request_with_opts `GET` ( string_data url ) `` ( string_data h ) opt ) {
+        T r → {
+            : i code ( http_status r )
+            ? == code 200 { ^ @ !( Vec u ) String { T ( http_body_bytes r ) } } {}
+            : String m ( string_from `HTTP ` )
+            ( string_push_int m code )
+            ^ @ !( Vec u ) String { F m }
+        }
+        F e → { ^ @ !( Vec u ) String { F ( string_from ( http_err_name e ) ) } }
+    }
+}
+
 // ── Start, stop ─────────────────────────────────────────────────────
 
 @ remote_start s url s key s client s cwd s model → !String String {
@@ -825,7 +856,12 @@ $ `stdlib/ext/json.nu`
         ( string_push_char o 30 )
         ?? ( json_obj_get m `files` ) { T v → { ( string_push_str o ( string_data ( json_stringify v ) ) ) } F → {} }
         ( string_push_char o 30 )
-        ?? ( json_obj_get m `context` ) { T v → { ( string_push_str o ( json_str_data v ) ) } F → {} }
+        // (the context without the images when the server sent one: they
+        // are fetched and sent to the model as images, main.nu: __img_remote)
+        ?? ( json_obj_get m `context_images` ) {
+            T v → { ( string_push_str o ( json_str_data v ) ) }
+            F → { ?? ( json_obj_get m `context` ) { T v → { ( string_push_str o ( json_str_data v ) ) } F → {} } }
+        }
         ( string_push_char o 30 )
         ( string_push_int o seq )
         : b _s ( chan_send [String] g_rin o )
