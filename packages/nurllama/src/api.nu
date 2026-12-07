@@ -3533,7 +3533,8 @@ $ `deps/hub/src/hub.nu`
 // A PNG or JPEG file's bytes (what the vision tower reads)?
 @ __web_is_image ( Vec u ) b → b {
     : i n ( vec_len [u] b )
-    ? & >= n 8 & == ( vec_at [u] b 0 ) 137 & == ( vec_at [u] b 1 ) 80 & == ( vec_at [u] b 2 ) 78 == ( vec_at [u] b 3 ) 71 { ^ T } {}
+    // (PNG's whole signature: 89 'PNG' CR LF 1A LF)
+    ? & >= n 8 & & & == ( vec_at [u] b 0 ) 137 == ( vec_at [u] b 1 ) 80 & == ( vec_at [u] b 2 ) 78 == ( vec_at [u] b 3 ) 71 & & == ( vec_at [u] b 4 ) 13 == ( vec_at [u] b 5 ) 10 & == ( vec_at [u] b 6 ) 26 == ( vec_at [u] b 7 ) 10 { ^ T } {}
     ? & >= n 3 & == ( vec_at [u] b 0 ) 255 & == ( vec_at [u] b 1 ) 216 == ( vec_at [u] b 2 ) 255 { ^ T } {}
     ^ F
 }
