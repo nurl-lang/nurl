@@ -3,7 +3,7 @@
 // large_struct_byval.nu — a struct of 64 scalar leaves and a String,
 // passed by value, copied (its clone helper) and handed to a function kept
 // for C (--keep): large_struct_byval_ir.sh checks how each one crosses.
-// Prints 63, 68, 1 and 5.
+// Prints 63, 68, 1, 5 and 2.
 
 $ `stdlib/core/string.nu`
 
@@ -15,6 +15,10 @@ $ `stdlib/core/string.nu`
 // the platform's, so it keeps the aggregate
 @ kept_total Big b → i { ^ . b a1 }
 
+// called through a closure: the closure's body is a function whose
+// address is taken, so it keeps the aggregate too
+@ apply ( @ i Big ) f Big b → i { ^ ( f b ) }
+
 @ main → i {
     : Big b @ Big { 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 ( string_from `hello` ) }
     : Big c ( mem_dup b )
@@ -22,5 +26,6 @@ $ `stdlib/core/string.nu`
     ( nurl_println ( nurl_str_int ( total c ) ) )
     ( nurl_println ( nurl_str_int ( kept_total b ) ) )
     ( nurl_println ( nurl_str_int ( string_len . b s ) ) )
+    ( nurl_println ( nurl_str_int ( apply \ Big x → i { ^ . x a2 } ( mem_dup b ) ) ) )
     ^ 0
 }

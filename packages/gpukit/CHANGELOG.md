@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.13.1] — 2026-12-07
+
+### Fixed
+
+- `gk_dbuf_upload` / `gk_dbuf_download` of an f32 buffer of 4096 or more
+  elements stage and convert it on the buffer's own device, through its
+  block's kit, whatever kit they are asked through. Through another
+  device's kit the staging buffer was that device's, the checked cast
+  launch refused the buffer, and the transfer fell back to the per-element
+  host loop.
+
+### Tests
+
+- `tests/multidev.nu` finishes the pending work on both devices before a
+  peer copy.
+
 ## [0.13.0] — 2026-12-05
 
 ### Added

@@ -511,17 +511,27 @@ unsafe @ __cuda_gstream → i {
     ^ found
 }
 
+// Held across a begin's check, the driver's begin and the publish of its
+// stream, and across an end's close: one capture slot, taken as one step.
+: Mutex g_cuda_cap ( mutex_new )
+
 // Begin capturing: every cuda_launch until cuda_graph_end records into the
 // graph instead of executing. 0 = ok. One capture at a time per process:
 // g_cuda_stream names the one stream launches ride, so a second begin while
 // a capture is open (another device, or a nested begin) is refused rather
-// than overwriting it and stranding the first capture.
+// than overwriting it and stranding the first capture. The check, the
+// driver's begin and the publish happen under one lock, so two threads on
+// two devices cannot both pass the check and both open a capture; a begin
+// the driver refuses publishes nothing.
 unsafe @ cuda_graph_begin → i {
-    ? != g_cuda_stream 0 { ^ 1 } {}
-    : i st ( __cuda_gstream )
-    ? != st 0 {} { ^ 1 }
-    : i rc # i ( cuStreamBeginCapture_v2 st # i32 1 )
-    ? == rc 0 { = g_cuda_stream st } {}
+    ( mutex_lock g_cuda_cap )
+    : ~ i rc 1
+    ? == g_cuda_stream 0 {
+        : i st ( __cuda_gstream )
+        ? != st 0 { = rc # i ( cuStreamBeginCapture_v2 st # i32 1 ) } {}
+        ? == rc 0 { = g_cuda_stream st } {}
+    } {}
+    ( mutex_unlock g_cuda_cap )
     ^ rc
 }
 
@@ -529,11 +539,15 @@ unsafe @ cuda_graph_begin → i {
 // handle (0 on failure). The interior CUgraph is destroyed after
 // instantiation — the exec carries everything needed to launch.
 unsafe @ cuda_graph_end → i {
+    ( mutex_lock g_cuda_cap )
     : i st g_cuda_stream
-    = g_cuda_stream 0
-    ? != st 0 {} { ^ 0 }
     : ~ i graph 0
-    : i rc # i ( cuStreamEndCapture st graph )
+    : ~ i rc 1
+    // (closed, failed or not, before the slot is free again)
+    ? != st 0 { = rc # i ( cuStreamEndCapture st graph ) } {}
+    = g_cuda_stream 0
+    ( mutex_unlock g_cuda_cap )
+    ? != st 0 {} { ^ 0 }
     ? & == rc 0 != graph 0 {} { ^ 0 }
     : ~ i exec 0
     : i rc2 # i ( cuGraphInstantiateWithFlags exec graph 0 )

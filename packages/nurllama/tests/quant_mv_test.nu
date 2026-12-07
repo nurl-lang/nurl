@@ -134,8 +134,9 @@ $ `src/gemm8.nu`
     // the tensor-core GEMM rounds weights and x to f16 (11-bit mantissas):
     // its error is f16's, not f32's
     : i gt . t gtype
-    // (as lk_matvec picks it: 9+ positions, 128+ rows)
-    : b gemm & & & & warp >= g_lk_tc 1 >= batch 9 >= rows 128 | | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30
+    // (as lk_matvec picks it: lk_gemm_min+ positions — NURLLAMA_GEMM_MIN,
+    // 9 by default — 128+ rows)
+    : b gemm & & & & warp >= g_lk_tc 1 >= batch ( lk_gemm_min ) >= rows 128 | | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30
     // so does the skinny one at 5..8 positions (not Q3_K), where the device
     // has tensor cores
     : b skinny & & & & & warp ( gk_tensor_cores kit ) >= g_lk_tc 1 > batch 4 <= batch 8 | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
@@ -162,9 +163,13 @@ $ `src/gemm8.nu`
 // The batched expert matvec (lk_matvec_experts_r) over a fused [gate | up]
 // expert stack, the shape gemma4 ships: the tensor's rows read as two
 // experts of 2·ff rows, `up` the view ff rows into each (`boff` bytes in),
-// three assignments routed to experts 1, 0, 1, each with its own x row.
+// three assignments routed to experts 1, 0, 1, `xk` a position (x row
+// assignment / xk: 1, each its own row, the down projection's shape; 2,
+// assignments sharing a row, as gate and up read x), the rows `pad` floats
+// wider than cols (xs = cols + pad: an xs off a multiple of 4 puts x rows
+// off the float4 the word-wide forms load).
 // Where the backend has no batched kernel for the type, nothing to check.
-@ __check_exp GpuKit kit Gguf gg i ti b up → v {
+@ __check_exp GpuKit kit Gguf gg i ti b up i pad i xk → v {
     : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ti )
     : i cols . t d0
     : i rows . t d1
@@ -175,12 +180,14 @@ $ `src/gemm8.nu`
     : i rstride * ff 2
     : i off ? up ff 0
     : i nasn 3
+    : i xs + cols pad
+    : i nx / + nasn - xk 1 xk
     : ( Vec u ) wd ?? ( gguf_dequant gg ti ) { T v → v F e → { ( nurl_eprintln ( string_data e ) ) ( nurl_exit 2 ) ^ } }
     : ( Slice u ) wv ( slice_from_vec [u] wd )
-    : ( Vec u ) xh ( vec_zeroed [u] * * nasn cols 4 )
+    : ( Vec u ) xh ( vec_zeroed [u] * * nx xs 4 )
     : ( Slice u ) xv ( slice_from_vec [u] xh )
     : ~ i k 0
-    ~ < k * nasn cols {
+    ~ < k * nx xs {
         ( slice_put_u32_le xv * k 4 ( f32_to_bits # f32 * 0.5 ( sin + * 0.29 # f k 0.3 ) ) )
         = k + k 1
     }
@@ -192,14 +199,14 @@ $ `src/gemm8.nu`
     : GkBuf bq ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
     : b upw ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
     : LkW w @ LkW { gt ( gk_bbuf_of bq 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
-    : GkBuf xb ( gk_dbuf_new kit * nasn cols GK_F32 )
+    : GkBuf xb ( gk_dbuf_new kit * nx xs GK_F32 )
     : GkBuf yb ( gk_dbuf_new kit * nasn ff GK_F32 )
     : GkBuf eb ( gk_dbuf_new kit nasn GK_I64 )
     : b ux ( gk_dbuf_upload_bytes kit xb xv )
     : b ue ( gk_dbuf_upload_bytes kit eb ev )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
     // (a row is nb / rows bytes; the up view starts ff of them in)
-    : b rec ( lk_matvec_experts_r kit w * off / nb rows xb cols yb ff eb ff rstride cols 1 nasn p )
+    : b rec ( lk_matvec_experts_r kit w * off / nb rows xb xs yb ff eb ff rstride cols xk nasn p )
     : b launched & & & upw ux ue & rec ( lk_run p )
     : ( Vec u ) yg ( vec_zeroed [u] * * nasn ff 4 )
     : b dn ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
@@ -214,7 +221,7 @@ $ `src/gemm8.nu`
             : ~ f ref 0.0
             : ~ i c 0
             ~ < c cols {
-                = ref + ref * ( __f32_at wv + * + + * e rstride off r cols c ) ( __f32_at xv + * a cols c )
+                = ref + ref * ( __f32_at wv + * + + * e rstride off r cols c ) ( __f32_at xv + * / a xk xs c )
                 = c + c 1
             }
             : f got ( __f32_at ygv + * a ff r )
@@ -229,6 +236,8 @@ $ `src/gemm8.nu`
     : f rel ? > maxy 0.0 / maxd maxy 1.0
     : String what ( string_from ( gguf_type_name gt ) )
     ( string_push_str what ? up ` experts, up view of a fused stack` ` experts, gate view of a fused stack` )
+    ? != pad 0 { ( string_push_str what `, x rows ` ) ( string_push_int what xs ) ( string_push_str what ` apart` ) } {}
+    ? > xk 1 { ( string_push_str what `, ` ) ( string_push_int what xk ) ( string_push_str what ` assignments a position` ) } {}
     : String det ( string_from ? & launched dn `` `(not run) ` )
     ( string_push_str det `max |Δ| ` )
     ( string_push_float det maxd ) ( string_push_str det ` of max |y| ` ) ( string_push_float det maxy )
@@ -362,7 +371,9 @@ $ `src/gemm8.nu`
     ^ == 0 % cols ? | == gt 8 == gt 20 32 256
 }
 
-@ __check_gexp GpuKit kit Gguf gg i ti b up → v {
+// `xk` assignments a position, as __check_exp: 1 each its own x row, 2
+// pairs sharing one (gate / up's shape).
+@ __check_gexp GpuKit kit Gguf gg i ti b up i xk → v {
     : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ti )
     : i cols . t d0
     : i rows . t d1
@@ -373,13 +384,14 @@ $ `src/gemm8.nu`
     : i rstride * ff 2
     : i off ? up ff 0
     : i nasn 37
+    : i nx / + nasn - xk 1 xk
     ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) ( __gexp_takes gt cols ) {} { ^ }
     : ( Vec u ) wd ?? ( gguf_dequant gg ti ) { T v → v F e → { ( nurl_eprintln ( string_data e ) ) ( nurl_exit 2 ) ^ } }
     : ( Slice u ) wv ( slice_from_vec [u] wd )
-    : ( Vec u ) xh ( vec_zeroed [u] * * nasn cols 4 )
+    : ( Vec u ) xh ( vec_zeroed [u] * * nx cols 4 )
     : ( Slice u ) xv ( slice_from_vec [u] xh )
     : ~ i k 0
-    ~ < k * nasn cols {
+    ~ < k * nx cols {
         ( slice_put_u32_le xv * k 4 ( f32_to_bits # f32 * 0.5 ( sin + * 0.23 # f k 0.7 ) ) )
         = k + k 1
     }
@@ -388,9 +400,19 @@ $ `src/gemm8.nu`
     = k 0
     ~ < k nasn { ( slice_put_u32_le ev * k 8 ? == % k 3 0 0 1 ) = k + k 1 }
     : GkBuf bq ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
-    : b upw ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
+    // (Q8_0 goes up as model.nu loads it — its split per-row layout, what
+    // the grouped GEMM's decoding reads — as __check_g8 does; a split row
+    // is as long as a block row, so the experts' views are where they were)
+    : ~ b upw F
+    ? == gt 8 {
+        : GkBuf stg ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
+        : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
+        : b us ( gk_hbuf_upload_bytes kit ( gk_hbuf_of stg 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
+        : b rr ( lk_q8_repack kit ( gk_bbuf_of stg 0 nb ) ( gk_bbuf_of bq 0 nb ) / cols 32 / nb 34 rp )
+        = upw & & us rr ( lk_run rp )
+    } { = upw ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) }
     : LkW w @ LkW { gt ( gk_bbuf_of bq 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
-    : GkBuf xb ( gk_dbuf_new kit * nasn cols GK_F32 )
+    : GkBuf xb ( gk_dbuf_new kit * nx cols GK_F32 )
     : GkBuf yb ( gk_dbuf_new kit * nasn ff GK_F32 )
     : GkBuf eb ( gk_dbuf_new kit nasn GK_I64 )
     : GkBuf perm ( gk_dbuf_new kit nasn GK_I64 )
@@ -400,7 +422,7 @@ $ `src/gemm8.nu`
     : b ue ( gk_dbuf_upload_bytes kit eb ev )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
     : b sorted ( lk_moe_sort kit eb perm seg toff nasn ne ( lk_gemm_experts_tn kit ) p )
-    : b rec ( lk_gemm_experts kit w * off / nb rows xb cols yb ff perm seg toff ff rstride cols 1 nasn ne p )
+    : b rec ( lk_gemm_experts kit w * off / nb rows xb cols yb ff perm seg toff ff rstride cols xk nasn ne p )
     : b launched & & & & & upw ux ue sorted rec ( lk_run p )
     : ( Vec u ) yg ( vec_zeroed [u] * * nasn ff 4 )
     : b dn ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
@@ -415,7 +437,7 @@ $ `src/gemm8.nu`
             : ~ f ref 0.0
             : ~ i c 0
             ~ < c cols {
-                = ref + ref * ( __f32_at wv + * + + * e rstride off r cols c ) ( __f32_at xv + * a cols c )
+                = ref + ref * ( __f32_at wv + * + + * e rstride off r cols c ) ( __f32_at xv + * / a xk cols c )
                 = c + c 1
             }
             : f got ( __f32_at ygv + * a ff r )
@@ -430,6 +452,7 @@ $ `src/gemm8.nu`
     : f rel ? > maxy 0.0 / maxd maxy 1.0
     : String what ( string_from ( gguf_type_name gt ) )
     ( string_push_str what ? up ` grouped expert GEMM, up view` ` grouped expert GEMM, gate view` )
+    ? > xk 1 { ( string_push_str what `, ` ) ( string_push_int what xk ) ( string_push_str what ` assignments a position` ) } {}
     ( string_push_str what ? ( gk_tensor_cores kit ) ` [tensor cores, f16 tolerance]` ` [SIMT]` )
     : String det ( string_from ? sorted ? rec ? & launched dn `` `(not run) ` `(the GEMM record failed) ` `(the sort record failed) ` )
     ( string_push_str det `max |Δ| ` )
@@ -440,7 +463,10 @@ $ `src/gemm8.nu`
 
 @ main → i {
     // (QMV_COUNT_DEVICES: print the CUDA devices this process can open —
-    // CUDA_VISIBLE_DEVICES honoured — for the script's per-device loop)
+    // CUDA_VISIBLE_DEVICES honoured — for the script's per-device loop.
+    // gpu_device_count is 0 for a driver that failed to initialise as for
+    // no device, and the driver's status is the gpu package's (unsafe)
+    // cuda_init: the script tells the two apart against nvidia-smi's list)
     ?? ( env_get `QMV_COUNT_DEVICES` ) {
         T _ → {
             : String nd ( string_from `` )
@@ -467,13 +493,16 @@ $ `src/gemm8.nu`
             ( __check_g8 kit gg ti 70 )
             ( __check_g8 kit gg ti 200 )
         } {}
-        // (the Q8_0 tensor is here for the int8 GEMM: its matvecs read
-        // the repacked layout, and the q8_0 model tests hold them)
+        // (the Q8_0 tensor is here for the int8 GEMM and the grouped one:
+        // its matvecs read the repacked layout, and the q8_0 model tests
+        // hold them)
         ? != gt 8 {
             ( __check kit gg ti F 1 )
             ( __check kit gg ti F 5 )
-            ( __check_exp kit gg ti F )
-            ( __check_exp kit gg ti T )
+            ( __check_exp kit gg ti F 0 1 )
+            ( __check_exp kit gg ti T 0 1 )
+            ( __check_exp kit gg ti T 1 1 )
+            ( __check_exp kit gg ti F 0 2 )
             ? cuda {
                 ( __check kit gg ti T 1 )
                 ( __check kit gg ti T 3 )
@@ -484,9 +513,13 @@ $ `src/gemm8.nu`
                 ( __check kit gg ti T 70 )
                 ( __check3 kit gg ti T 13 F T )
                 ( __check3 kit gg ti T 70 F T )
-                ( __check_gexp kit gg ti F )
-                ( __check_gexp kit gg ti T )
             } {}
+        } {}
+        // (Q8_0 too: __check_gexp repacks it as model.nu does)
+        ? cuda {
+            ( __check_gexp kit gg ti F 1 )
+            ( __check_gexp kit gg ti T 1 )
+            ( __check_gexp kit gg ti F 2 )
         } {}
         = ti + ti 1
     }

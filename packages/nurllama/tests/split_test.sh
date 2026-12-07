@@ -36,6 +36,12 @@ PASS=0; FAIL=0
 ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 
+# (a fresh checkout has no deps/ links: made as the other tests make them,
+# an existing one kept)
+for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb http-client; do
+    [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
+done
+
 echo "[1/3] build nurllama"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
