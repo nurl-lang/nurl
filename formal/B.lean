@@ -21,6 +21,7 @@ public import B.Layout
 public import B.Box
 public import B.Cell
 public import B.Deque
+public import B.SymTab
 
 @[expose] public section
 
@@ -49,4 +50,7 @@ through a held handle lands inside its own live block, and the bytes are freed
 once, at the last handle's drop (`B/Cell.lean`). B15: `Deque`, the ring
 buffer: every push, pop, read, growth and clone on a represented deque
 succeeds and represents the list it means, and a push never writes over a
-live element (`B/Deque.lean`). -/
+live element (`B/Deque.lean`). B16: the symbol table, hash chains threaded
+through parallel arrays: a lookup answers exactly the entry with its key, a
+definition replaces or appends through any growth and rehash, and the free
+hands every entry out once (`B/SymTab.lean`). -/

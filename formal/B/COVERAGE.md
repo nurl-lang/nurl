@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 15; with none: 16.
-- **Functions in those files**: 1361; named in `formal/B/`: 163.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 16; with none: 15.
+- **Functions in those files**: 1361; named in `formal/B/`: 173.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -27,7 +27,7 @@ function has no model at all.
 | `stdlib/core/rcbox.nu` | yes | 16 | 7 | 9 |
 | `stdlib/core/slice.nu` | no | 32 | 3 | 29 |
 | `stdlib/core/string.nu` | yes | 76 | 19 | 57 |
-| `stdlib/core/symtab.nu` | yes | 11 | 0 | 11 |
+| `stdlib/core/symtab.nu` | yes | 11 | 10 | 1 |
 | `stdlib/core/vec.nu` | yes | 81 | 34 | 47 |
 | `stdlib/std/aes_gcm.nu` | yes | 96 | 0 | 96 |
 | `stdlib/std/arc.nu` | yes | 19 | 10 | 9 |
@@ -96,9 +96,9 @@ Not named: `nurl_memcmp_lex`, `nurl_str_to_float`, `nurl_str_find_from`, `nurl_m
 
 ## `stdlib/core/symtab.nu`
 
-Named: none.
+Named: `nurl_sym_new`, `nurl_sym_free`, `__sym_grow`, `__sym_rehash`, `__sym_find`, `nurl_sym_def`, `nurl_sym_get`, `symtab_new`, `symtab_def`, `symtab_get`.
 
-Not named: `__sym_hash_n`, `nurl_sym_new`, `nurl_sym_free`, `__sym_grow`, `__sym_rehash`, `__sym_find`, `nurl_sym_def`, `nurl_sym_get`, `symtab_new`, `symtab_def`, `symtab_get`.
+Not named: `__sym_hash_n`.
 
 ## `stdlib/core/vec.nu`
 
