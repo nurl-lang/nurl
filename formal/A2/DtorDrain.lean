@@ -515,6 +515,75 @@ theorem struct_end_unpairs {P : Prog} {f : Nat} {t : Ty} (h : GlueOK P f t) :
   rw [hb] at h1
   exact Steps.trans h1 (.step (Step.scopeIn (glueIn_step h2)) (.done hno3) .refl)
 
+/-! ## A glue's tail: each hand-over to a `letd` is forced
+
+A glue's tail (`Stmt.pureGlue`) is `letd`s of a binding (`var`), of an
+enum's payload (`takel` / `taker`) and `unpair`s, ending in an `assign`
+of an expression or `skip`. From a store with no orphan each of its
+hand-overs has one step, into the `letd`'s destructor frame; `unpair`'s
+is `unpair_forced`. -/
+
+/-- A `letd` of an owned binding moves its value into the frame, and
+    nothing else. -/
+theorem letd_var_forced {P : Prog} {m : Mem} {x y : Var} {f : Nat} {s : Stmt} {v : Val}
+    (hy : m.st y = some ⟨true, some v⟩) (hx : m.st x = none) (hno : ¬ Orphan m) :
+    ∀ r, Step P m (.letd x f (.var y) s) r ↔
+      r = .ok ((m.set y ⟨true, none⟩).set x ⟨true, some v⟩) (.scopeD x f s) := by
+  intro r
+  constructor
+  · intro h
+    cases h with
+    | reap _ hb _ => exact (hno ⟨_, _, _, _, _, hb⟩).elim
+    | letd _ he =>
+      cases he with
+      | moveOwn hy' => rw [hy] at hy'; cases hy'; rfl
+      | copy hy' => rw [hy] at hy'; cases hy'
+    | letdP he => cases he
+    | waitPanic hw => exact hw.elim
+  · rintro rfl
+    exact Step.letd hx (EvalR.moveOwn hy)
+
+/-- A `letd` of a left payload moves it into the frame, and nothing else
+    (the panic of the other variant is refuted by the value there). -/
+theorem letd_takel_forced {P : Prog} {m : Mem} {x y : Var} {f : Nat} {s : Stmt} {v : Val}
+    (hy : m.st y = some ⟨true, some (.inl v)⟩) (hx : m.st x = none) (hno : ¬ Orphan m) :
+    ∀ r, Step P m (.letd x f (.takel y) s) r ↔
+      r = .ok ((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩) (.scopeD x f s) := by
+  intro r
+  constructor
+  · intro h
+    cases h with
+    | reap _ hb _ => exact (hno ⟨_, _, _, _, _, hb⟩).elim
+    | letd _ he =>
+      cases he with
+      | takel hy' => rw [hy] at hy'; cases hy'; rfl
+    | letdP he =>
+      cases he with
+      | takelP hy' => rw [hy] at hy'; cases hy'
+    | waitPanic hw => exact hw.elim
+  · rintro rfl
+    exact Step.letd hx (EvalR.takel hy)
+
+/-- …and of a right payload. -/
+theorem letd_taker_forced {P : Prog} {m : Mem} {x y : Var} {f : Nat} {s : Stmt} {v : Val}
+    (hy : m.st y = some ⟨true, some (.inr v)⟩) (hx : m.st x = none) (hno : ¬ Orphan m) :
+    ∀ r, Step P m (.letd x f (.taker y) s) r ↔
+      r = .ok ((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩) (.scopeD x f s) := by
+  intro r
+  constructor
+  · intro h
+    cases h with
+    | reap _ hb _ => exact (hno ⟨_, _, _, _, _, hb⟩).elim
+    | letd _ he =>
+      cases he with
+      | taker hy' => rw [hy] at hy'; cases hy'; rfl
+    | letdP he =>
+      cases he with
+      | takerP hy' => rw [hy] at hy'; cases hy'
+    | waitPanic hw => exact hw.elim
+  · rintro rfl
+    exact Step.letd hx (EvalR.taker hy)
+
 /-! ### A closure's drop method: from the hand-over into the code
 
 A call through a closure package whose code takes its first argument as a

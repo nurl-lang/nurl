@@ -2410,7 +2410,9 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   steps. The runs into them are theorems (`A2.Dtor.struct_end_unpairs`
   from a struct's frame's end to its fields bound, `enum_glue_arm`,
   `hand_drop_calls`), and the fields' frames' runs are `ends_run` /
-  `unwinds_run`; their composition over a whole glue body is not one
+  `unwinds_run`; each hand-over in a glue's tail is a forced step
+  (`A2.Dtor.letd_var_forced`, `letd_takel_forced`, `letd_taker_forced`,
+  `unpair_forced`). Their composition over a whole glue body is not one
   theorem.
   See Agora #542–#544, #609, #611, #616, #632.
 
