@@ -32,6 +32,7 @@ public import B.Gcm
 public import B.Mlkem
 public import B.RsaMont
 public import B.Tls
+public import B.RawHand
 
 @[expose] public section
 
@@ -104,4 +105,9 @@ digit only once no later column reads it (`B/RsaMont.lean`). B26: TLS's socket
 hand-offs, against any kernel that answers at most the count asked: the
 record writes, over one buffer or a head and a body, hand it only ranges of
 their buffers and stop, and the kTLS read commits and copies only cells
-the receive wrote (`B/Tls.lean`). -/
+the receive wrote (`B/Tls.lean`). B27: a raw-pointer field handed over
+by a constant store (AGORA-1153): with a destructor that frees through
+that field alone, storing a null or no live block's address into it leaves
+the block read out of it allocated past the struct's release; storing it
+back, one arm only, another field aliasing it, or a free between the read
+and the store each leave it freed (`B/RawHand.lean`). -/
