@@ -17619,7 +17619,9 @@ unsafe @ eng_byte s w i k → i {
             // holds a view of its own (AGORA-1156).)
             ? & ! keep | == eff EF_DROP ( ep_has_star path ) {
                 : i dl ( he_loan he )
-                = keep ! & & ( el_is_loan dl ) == ( pl_var ( el_place dl ) ) vid < ( im_get g_el_sib dl 0 ) 1
+                // (…a hand-over's mark is the one element's it was read
+                // from, released with its slot as before: wb_released)
+                = keep ! | & & ( el_is_loan dl ) == ( pl_var ( el_place dl ) ) vid < ( im_get g_el_sib dl 0 ) 1 ( wb_pair_loan dl )
             } {}
             ? keep { ( wv_push tmp he ) } { ? != g_fc_wb_pairs 0 { ( wb_released ( he_loan he ) place line ) } {} }
             = k + k 1
@@ -20559,6 +20561,14 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = r + r 1
     }
+}
+
+// Is loan `l` the mark of a hand-over through a struct cursor
+// (eng_cursor_handover's g_fc_wb_pairs)?
+@ wb_pair_loan i l → b {
+    : ~ i k 0
+    ~ < k ( sq_len g_fc_wb_pairs ) { ? == ( tp_at ( sq_at g_fc_wb_pairs k ) 2 0 ) l { ^ T } {} = k + k 1 }
+    ^ F
 }
 
 // `place` lets go of loan `l`, which it held of a reader's value: an
