@@ -824,11 +824,14 @@ if (( RUN_TESTS == 1 )); then
     # says `align 16` — the alignment NURL's storage has — in function
     # bodies and every glue thunk, and no word access claims it
     # (AGORA-1066; that half needs python3).
+    # flag_fold_ir: the module writer folds every ownership flag it reads,
+    # the first one written after a body too (phase D validates the drop
+    # flags it leaves; a flag left a load is "a computed value" there).
     # engine_end_line: the line a use of an ended loan names as where it
     # ended is on a path that reaches the use, in the engine and in
     # tools/ncore/check.py (that half needs python3).
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + core IR + engine end lines + unsafe report + import roots + library root + nesting limit" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir core_ir engine_end_line unsafe_report import_roots lib_root nesting_limit
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + nesting limit" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots lib_root nesting_limit
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

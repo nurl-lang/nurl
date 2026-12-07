@@ -130338,9 +130338,13 @@ unsafe @ __jrnl_elide i n b lib → v {
 unsafe @ __fold_scan_flags i from i to → v {
     : ~ i pos from
     ~ < pos to {
-        : i rel ( __fold_find pos to `\n@.__nurl_` 10 1 )
+        // A gap opens just past a body's `\n}\n` (__dce_index), on the
+        // first byte of its first line: the search starts one byte back,
+        // on that newline, or the gap's first flag is never read.
+        : i base ? > pos 0 - pos 1 pos
+        : i rel ( __fold_find base to `\n@.__nurl_` 10 1 )
         ? < rel 0 { = pos to } {
-            : i ns + + pos rel 1
+            : i ns + + base rel 1
             : i lend ( __fold_next ns to 10 )
             : i eq ( nurl_memmem_range # s + g_dce_mod ns - lend ns ` = private constant i1 ` 23 )
             ? >= eq 0 {
