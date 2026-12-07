@@ -603,10 +603,12 @@ $ `stdlib/std/unicat.nu`
         ? > cl 0 { ^ cl } {}
     } {}
 
-    // 2 — the lead char must not be a letter, a digit or a newline
+    // 2 — the lead char must not be a letter, a digit or a newline; the
+    // letters start after the whole of it (a CJK comma `，` is 3 bytes)
     ? & ! ( __tk_letter_at text_v p n ) & ! ( __tk_digit_at text_v p n ) & != b0 10 != b0 13 {
-        ? & < + p 1 n ( __tk_word_at text_v + p 1 n marks ) {
-            : ~ i r + p 1
+        : i lc ( __tk_cp_len text_v p n )
+        ? & < + p lc n ( __tk_word_at text_v + p lc n marks ) {
+            : ~ i r + p lc
             ~ & < r n ( __tk_word_at text_v r n marks ) { = r + r 1 }
             ^ - r p
         } {}
