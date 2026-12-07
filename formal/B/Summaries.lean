@@ -11,6 +11,7 @@ public import B.Size
 public import B.StrRt
 public import B.StrCmp
 public import B.RtOut
+public import B.StrToInt
 
 @[expose] public section
 
@@ -2806,6 +2807,37 @@ theorem nurl_str_int_refines : Refines (fun a => .letv a.x (.new .int) a.rest) i
   show b < r.1.nid
   have := hs.2 b hb; omega
 
+/-! ### `nurl_str_to_int` (AGORA-1170)
+
+`stdlib/core/string.nu`'s `nurl_str_to_int`, NURL code since AGORA-1170 (it
+was libc's `atoll`), against A2's step. The model is `B/StrToInt.lean`'s, its
+code read for read. The A2 form is the translation's: the text's read comes
+first, as a statement of its own, and the call binds a number A2 does not
+track (`.any`). -/
+
+/-- `nurl_str_to_int`'s state: the heap and the text it reads. -/
+structure ToIntSt where
+  h : Heap Nat
+  q : Src
+
+def toIntPre (a : Operands) (m : A2.Mem) (s : ToIntSt) : Prop :=
+  m.st a.x = none ∧ TextAt s.h s.q.1.1 s.q.1.2 s.q.2
+
+/-- `nurl_str_to_int`: white space, a sign, the digits, saturated. -/
+def nurlStrToIntOp (_ : Operands) (s : ToIntSt) : Option Int := strToIntM s.h s.q.1.1 s.q.1.2
+
+def toIntPost (a : Operands) (m : A2.Mem) (_ : ToIntSt) (_ : Int) (res : A2.Res) : Prop :=
+  anyBound a m res
+
+/-- `nurl_str_to_int`, against A2's step (AGORA-1170): it does not go wrong,
+    every read inside the text's block, at or before its NUL; memory
+    unchanged. -/
+theorem nurl_str_to_int_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) toIntPre
+    nurlStrToIntOp toIntPost := by
+  refine ⟨fun P a m s ⟨hx, ht⟩ => ?_⟩
+  obtain ⟨r, hr⟩ := strToIntM_ok ht
+  exact ⟨r, _, hr, anyBound_run P a m hx 0, 0, rfl⟩
+
 /-! ### Machine-readable library summary table (AGORA-1014) -/
 
 inductive SummaryStatus where
@@ -2915,7 +2947,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/std/channel.nu: non-blocking receive, pops front or .nothing", .proved (.of chan_try_recv_refines)⟩,
   ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .proved,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values", .proved (.of chan_close_refines)⟩,
-  -- Runtime & OS primitives (5 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169)
+  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_to_int proved, AGORA-1170)
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,
     "C runtime / OS thread spawn (stdlib/runtime.c)", .assumed⟩,
   ⟨"thread_join", false, "(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))", "—", .assumed,
@@ -2954,8 +2986,8 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu over libc strlen/memcmp: 1 exactly when the second text ends the first, every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_ends_refines)⟩,
   ⟨"nurl_str_find", false, "(.letv x (.expr .any) rest)", "B.nurl_str_find_refines", .proved,
     "stdlib/core/string.nu over libc strstr: the first offset at which the needle starts the haystack, or -1, every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_find_refines)⟩,
-  ⟨"nurl_str_to_int", false, "(.letv x (.expr .any) rest) [reads its arg]", "—", .assumed,
-    "stdlib/core/string.nu over libc atoll: read-only integer parse; premise: the target's atoll returns for every NUL-terminated text (ISO C leaves a value out of range undefined; glibc, musl and the Windows CRT saturate, the unikernel's nolibc wraps)", .assumed⟩,
+  ⟨"nurl_str_to_int", false, "(.letv x (.expr .any) rest)", "B.nurl_str_to_int_refines", .proved,
+    "stdlib/core/string.nu (NURL since AGORA-1170, was libc atoll): white space, a sign, the digits, saturated to i64; every read inside the text's block, at or before its NUL, heap unchanged (its argument is read by a statement before this one)", .proved (.of nurl_str_to_int_refines)⟩,
   ⟨"nurl_str_int", false, "(.letv x (.new .int) rest)", "B.nurl_str_int_refines", .proved,
     "C runtime (stdlib/runtime_core.c): one fresh block of the number's decimal text and its NUL, every other block as it was (its number is read by a statement before this one)", .proved (.of nurl_str_int_refines)⟩,
   ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat3_refines", .proved,

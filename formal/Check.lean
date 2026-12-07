@@ -101,7 +101,7 @@ run_cmd liftTermElabM do
     ("nurl_eprint", ``B.nurlEprintOp), ("nurl_eprintln", ``B.nurlEprintlnOp),
     ("nurl_print_int", ``B.nurlPrintIntOp), ("nurl_println_int", ``B.nurlPrintlnIntOp),
     ("nurl_eprint_int", ``B.nurlEprintIntOp), ("nurl_eprintln_int", ``B.nurlEprintlnIntOp),
-    ("nurl_str_int", ``B.nurlStrIntOp)]
+    ("nurl_str_int", ``B.nurlStrIntOp), ("nurl_str_to_int", ``B.nurlStrToIntOp)]
   let mut l ← whnf (mkConst ``B.summaryTable)
   let mut proved : Nat := 0
   let mut model : Nat := 0

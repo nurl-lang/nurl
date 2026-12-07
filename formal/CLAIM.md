@@ -2936,9 +2936,11 @@ Even when every phase is done, these remain trusted rather than proven
   `B.nurl_print_refines`, …); the four `_int` printers write the number's decimal text from a
   buffer on the C stack and read nothing of the heap; `nurl_str_int` answers one fresh block of
   the number's decimal text and its NUL, every other block as it was (`B.intStrM_ok`,
-  `B.nurl_str_int_refines`). 5 runtime primitives are `assumed`: `thread_spawn_owned`,
-  `thread_join`, the allocation counters, and `nurl_str_to_int` over libc's `atoll` (ISO C leaves
-  a value out of range undefined, and the targets differ). A `model` or `assumed` row appears in the ledger and
+  `B.nurl_str_int_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
+  is NURL code now, not libc's `atoll` (whose answer ISO C leaves undefined out of range), and
+  every read of its scans is inside the text's block, at or before its NUL (`B.strToIntM_ok`,
+  `B.nurl_str_to_int_refines`). 4 runtime primitives are `assumed`: `thread_spawn_owned`,
+  `thread_join` and the allocation counters. A `model` or `assumed` row appears in the ledger and
   the premises of `M.safe`, `M.leak` and (for a threaded program) `M.race` in every certificate that
   uses it.
   `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic of

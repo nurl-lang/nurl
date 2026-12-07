@@ -7,7 +7,7 @@ and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every 
 of `C.Elab` (the runtime's read-only calls among them) has a row in `B.summaryTable`, and
 that every row names one.
 
-- **Rows**: 48 total — **43 `proved`**, **0 `model`**, **5 `assumed`**.
+- **Rows**: 48 total — **44 `proved`**, **0 `model`**, **4 `assumed`**.
 - **`proved`**: the row holds a refinement (`B.Refines`; the table does not typecheck without one): from related states, the Phase B model's run of the library code does not go wrong, the A2 form the row shows runs (`A2.Step`), and the two results are related. What is related, before and after, is each theorem's own to say (its `Pre` and `Post`). A row that changes which blocks are live (the `Vec` and `String` operations that allocate, free or move a buffer; the channel's block) relates the model's heap and A2's allocation map by a map from A2's addresses to the model's blocks (`B.Sim`), and where that relation holds A2's leak freedom is the model's (`B.Sim.no_leak`); a row that only reads (`vec_len__`, `vec_at__`, `slice_len__`, `string_len`) or works on the channel's state under its lock asks no such relation. A refinement is of one call: nothing composes it with the program's own steps, and that the row's form is the one the translation writes is the translator's, trusted. A2 does not hold a `String`'s bytes, so the number `string_len` binds in A2 and the length of `string_data`'s view there are A2's own, not the model's (`enc-numbers`). `formal/Check.lean` checks that the theorem named is the proof the row holds and that the form shown is the form refined. In a form, `seqS a rest` is the translation's sequence (`B.seqS`, equal to `C.Elab.seqS`): the statement `a` alone when nothing follows the call, `.seq a rest` otherwise.
 - **`model`**: a Phase B model of the function's code exists and its refinement to the row's A2/A3 form is not stated (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `premises` chain of `M.safe` and `M.leak`, and of `M.race` for a threaded program. No row is `model` today.
 - **`assumed`**: a C runtime, libc or OS primitive (or the library's thin wrapper over one) without a Phase B model; recorded in the ledger and the premises the same way.
@@ -25,7 +25,7 @@ that every row names one.
 | `nurl_str_len` | `(.letv x (.expr i) rest)` | `B.nurl_str_len_refines` | `proved` | 8 | 13 |
 | `string_push_char` | `(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)` | `B.string_push_char_refines` | `proved` | 5 | 16 |
 | `nurl_println_int` | `(.letv x (.expr i) rest)` | `B.nurl_println_int_refines` | `proved` | 7 | 12 |
-| `nurl_str_to_int` | `(.letv x (.expr .any) rest) [reads its arg]` | — | `assumed` | 1 | 17 |
+| `nurl_str_to_int` | `(.letv x (.expr .any) rest)` | `B.nurl_str_to_int_refines` | `proved` | 1 | 17 |
 | `nurl_println` | `(.letv x (.expr i) rest)` | `B.nurl_println_refines` | `proved` | 14 | 3 |
 | `string_push_str` | `(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)` | `B.string_push_str_refines` | `proved` | 3 | 13 |
 | `nurl_str_eq` | `(.letv x (.expr .any) rest)` | `B.nurl_str_eq_refines` | `proved` | 2 | 14 |

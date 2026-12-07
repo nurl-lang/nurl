@@ -33,10 +33,8 @@ What each answers (`textOutM_ok`, `intStrM_ok`): for a text in a live block
 one block holding the number's text and its NUL, and nothing else changes
 but that block's coming to life.
 
-(`nurl_str_to_int`, libc's `atoll`, is not here: ISO C leaves a value out of
-range undefined and the targets differ — glibc, musl and the Windows CRT
-saturate, the unikernel's nolibc wraps — so its summary row stays `assumed`
-on that premise.)
+(`nurl_str_to_int` is `B/StrToInt.lean`'s: NURL code since AGORA-1170, no
+longer libc's `atoll`.)
 -/
 
 namespace B
