@@ -124,14 +124,14 @@ backend (ROCm/HIP, OpenCL, a CPU fallback) slots in behind the same names.
 | `gpu_upload_host GpuBuffer GpuHost → i` / `gpu_download_host GpuHost GpuBuffer → i` | whole-buffer copies, safe: a host side of the wrong size is refused (-1) |
 | `gpu_upload_vec GpuBuffer (Vec u) → i` / `gpu_download_vec GpuBuffer → (Vec u)` | the same for a byte Vec |
 | `gpu_upload GpuBuffer *u host → i` | host → device from a raw address (the caller vouches it holds the buffer's size) |
-| `gpu_upload_batch ( Vec GpuCopy ) items → i` | many host spans → many device buffers in ONE streamed pass through the pinned staging pair (a model's thousand tensors: PCIe-bound, not driver-bound); `GpuCopy { i dptr i host i bytes }`, `host` is the pointer as `# i` (`raw`) |
+| `gpu_upload_batch Gpu g ( Vec GpuCopy ) items → i` | many host spans → many device buffers of `g` in ONE streamed pass through the pinned staging pair (a model's thousand tensors: PCIe-bound, not driver-bound); `GpuCopy { i dptr i host i bytes }`, `host` is the pointer as `# i` (`raw`) |
 | `gpu_download *u host GpuBuffer → i` | device → host |
 | `gpu_arg_buffer/_i32/_i64/_f32 → i` | encode one kernel argument |
 | `gpu_launch GpuKernel i grid i block (Vec i) args → i` | 1-D launch (`raw`) |
 | `gpu_grid i n i block → i` | ceil-div grid size |
 | `gpu_sync Gpu → i` | block until work completes |
 | `gpu_bind_thread Gpu → b` | make the device current on THIS thread (CUDA contexts are thread-local; no-op T elsewhere) |
-| `gpu_buffer_view i dptr i bytes → GpuBuffer` | an unowned view of device memory something else keeps alive (`raw`) |
+| `gpu_buffer_view Gpu g i dptr i bytes → GpuBuffer` | an unowned view of `g`'s device memory something else keeps alive (`raw`) |
 | `gpu_timer_new` / `gpu_graph_end` → `GpuTimer` / `GpuGraph` | CUDA events / executable graphs |
 | `gpu_free` / `gpu_kernel_free` / `gpu_host_free` / `gpu_timer_free` / `gpu_graph_free` / `gpu_close` | early release (optional) |
 

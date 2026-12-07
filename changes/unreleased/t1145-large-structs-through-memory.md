@@ -7,8 +7,8 @@
   loader function took 27 s of a 72 s link. A struct of 64 or more scalar
   leaves is now passed `ptr byval(%T)`, as clang passes one. The callee still
   gets its own copy, made at the call, so the value semantics do not change.
-  Only the program's own functions (`@__nurl_fn.<name>`), called directly,
-  are rewritten. A struct holding an over-aligned vector (a `v256` field)
+  Only the program's own functions (`@__nurl_fn.<name>`) and the helpers
+  the module defines for itself (below), called directly, are rewritten. A struct holding an over-aligned vector (a `v256` field)
   keeps its vector ABI. Everything that can be reached from outside the
   module keeps the platform's aggregate ABI: calls to C (declared)
   functions, exported (`&`, `--keep`) and `dllexport` functions, the memory

@@ -12,7 +12,12 @@
 
 - `gpu_graph_begin` refuses (F) while another capture is open: a second
   begin, on another device, replaced the stream launches ride and the
-  first capture was never ended. One capture at a time per process.
+  first capture was never ended. One capture at a time per process. The
+  check, the driver's begin and the publish of its stream are one step
+  under a lock, so two threads on two devices cannot both pass the
+  check and both open a capture.
+- README: `gpu_upload_batch` and `gpu_buffer_view` are listed with the
+  `Gpu` they take since 0.18.0.
 
 ## [0.18.0] — 2026-12-05
 

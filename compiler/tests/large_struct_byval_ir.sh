@@ -21,6 +21,9 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
+# A relative override names a path from where the script was started: resolve
+# it before the compile runs from the repository root.
+case "$NURLC" in /*) ;; */*) NURLC="$PWD/$NURLC" ;; esac
 CLANG="${CLANG:-clang}"
 SRC="$SCRIPT_DIR/large_struct_byval.nu"
 
