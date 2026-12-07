@@ -22,6 +22,7 @@ public import B.Box
 public import B.Cell
 public import B.Deque
 public import B.SymTab
+public import B.Mmap
 
 @[expose] public section
 
@@ -53,4 +54,7 @@ succeeds and represents the list it means, and a push never writes over a
 live element (`B/Deque.lean`). B16: the symbol table, hash chains threaded
 through parallel arrays: a lookup answers exactly the entry with its key, a
 definition replaces or appends through any growth and rehash, and the free
-hands every entry out once (`B/SymTab.lean`). -/
+hands every entry out once (`B/SymTab.lean`). B17: `MappedFile`, a file's
+bytes over `Arc`: every read through a held handle lands inside a live block
+of the bytes, and the last drop releases them once, unmapped or freed with the
+`Vec` they were read into but never both (`B/Mmap.lean`). -/
