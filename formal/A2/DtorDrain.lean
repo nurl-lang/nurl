@@ -32,6 +32,10 @@ proves what those steps add up to over a whole run.
   step after the drain step is forced. It binds the `Vec`'s first element,
   in a destructor frame of its own, and leaves the rest in the `Vec` in
   their order.
+* `ends_run`, `unwinds_run`: nested destructor frames (`nestD`, a struct's
+  fields in its glue, say) end innermost first on the normal path. On a
+  panic each frame that owns its value catches it (`scopeD_catches`),
+  runs its end once and raises it again for the next frame out.
 -/
 
 namespace A2.Dtor
@@ -189,5 +193,95 @@ theorem drain_binds_next {P : Prog} {x y : Var} {f : Nat} {m : Mem} {t : Ty} {c 
     | waitPanic hw => exact hw.elim
   · rintro rfl
     exact Step.letd hy (EvalR.remove (n := 0) (by simp) hx hc hd Eval.lit)
+
+/-! ## Nested destructor frames: each runs once, innermost first
+
+A binding's fields in their glue, the bindings of a block, the drain's
+element under its `Vec`'s frame: destructor frames nest. `nestD fs s` is
+`s` under the frames `fs`, innermost first. On the normal path, the
+frames end innermost first, each running its destructor
+(`ends_run`). On the panic path, the panic stops at the innermost frame,
+which runs its end and raises it again, and so on outwards
+(`unwinds_run`). No frame is skipped, and none runs twice: once its end
+is taken the frame is gone. Each frame's own end is `scopeD_end_runs_dtor`
+/ `scopeD_panic_runs_dtor` (a value) or `drain_runs` (a `Vec`). -/
+
+/-- `s` under the destructor frames `fs`, the innermost first. -/
+def nestD : List (Var × Nat) → Stmt → Stmt
+  | [], s => s
+  | (x, f) :: fs, s => nestD fs (.scopeD x f s)
+
+/-- A step lifts through the frames. -/
+theorem nestD_step {P : Prog} {m m' : Mem} :
+    ∀ (fs : List (Var × Nat)) {s s' : Stmt}, Step P m s (.ok m' s') →
+      Step P m (nestD fs s) (.ok m' (nestD fs s'))
+  | [], _, _, h => h
+  | (_, _) :: fs, _, _, h => nestD_step fs (Step.scopeDIn h)
+
+/-- **A frame catches a panic out of its body** while its binding owns a
+    value (a struct, an enum, or a `Vec` to drain). It is left at its end,
+    and the panic is raised again after it. -/
+theorem scopeD_catches {P : Prog} {x : Var} {f : Nat} {m m1 : Mem} {s : Stmt} {v : Val}
+    (hs : Step P m s (.panic m1)) (hx : m1.st x = some ⟨true, some v⟩) :
+    Step P m (.scopeD x f s) (.ok m1 (.seq (.scopeD x f .skip) .panic)) := by
+  cases v with
+  | node t c d es => exact Step.scopeDPDrain hs hx
+  | _ => exact Step.scopeDP hs hx rfl
+
+/-- The normal path: the frames' ends, innermost first, each a run of the
+    frame `scopeD x f skip` to its end (its destructor's call, or its
+    drain, and its binding's scope's end). -/
+inductive EndRun (P : Prog) : List (Var × Nat) → Mem → Mem → Prop
+  | nil {m : Mem} : EndRun P [] m m
+  | cons {x : Var} {f : Nat} {fs : List (Var × Nat)} {m m1 m2 : Mem} :
+      Steps P m (.scopeD x f .skip) (.ok m1 .skip) → EndRun P fs m1 m2 →
+      EndRun P ((x, f) :: fs) m m2
+
+/-- **The normal path through nested frames**: with the body done, the run
+    is the frames' ends, innermost first, each once. -/
+theorem ends_run {P : Prog} {fs : List (Var × Nat)} {m m' : Mem} (h : EndRun P fs m m') :
+    Steps P m (nestD fs .skip) (.ok m' .skip) := by
+  induction h with
+  | nil => exact .refl
+  | @cons x f fs _ _ _ hrun _ ih => exact Steps.trans (Steps.liftK (nestD_step fs) hrun) ih
+
+/-- The panic path: a panic out of `s` under the frames, the innermost
+    first. A frame whose binding owns a value catches it (`scopeD_catches`):
+    after the sweep and the reaps (`Settle`), the frame's end runs (its
+    destructor, or its drain), up to the panic raised again, which the next
+    frame out catches in turn. A frame whose binding was moved out runs
+    nothing and passes the panic on (`Step.scopeDPMoved`). The run stops
+    at the statement left once every frame is passed (`s'`, the panic going
+    on). -/
+inductive UnwindRun (P : Prog) : List (Var × Nat) → Mem → Stmt → Mem → Stmt → Prop
+  | nil {m : Mem} {s : Stmt} : UnwindRun P [] m s m s
+  | dtor {x : Var} {f : Nat} {fs : List (Var × Nat)} {m m1 m2 m3 m4 : Mem} {s s2 s4 : Stmt} {v : Val} :
+      Step P m s (.panic m1) → m1.st x = some ⟨true, some v⟩ →
+      Settle P m1.sweepD (.seq (.scopeD x f .skip) .panic) m2 s2 →
+      Steps P m2 s2 (.ok m3 .panic) →
+      UnwindRun P fs m3 .panic m4 s4 → UnwindRun P ((x, f) :: fs) m s m4 s4
+  | moved {x : Var} {f : Nat} {fs : List (Var × Nat)} {m m1 m2 : Mem} {s s2 : Stmt} :
+      Step P m s (.panic m1) → m1.st x = some ⟨true, none⟩ →
+      UnwindRun P fs m (.scopeD x f s) m2 s2 → UnwindRun P ((x, f) :: fs) m s m2 s2
+
+/-- **The panic path through nested frames**: a panic out of the body is
+    caught by each frame that still owns its binding's value, innermost
+    first, and each runs its end once before the panic reaches the next
+    frame out. -/
+theorem unwinds_run {P : Prog} {fs : List (Var × Nat)} {m m' : Mem} {s s' : Stmt}
+    (h : UnwindRun P fs m s m' s') : Steps P m (nestD fs s) (.ok m' s') := by
+  induction h with
+  | nil => exact .refl
+  | @dtor x f fs _ _ _ _ _ _ _ _ _ hs hx hse hrun _ ih =>
+    exact .step (nestD_step fs (scopeD_catches hs hx)) (Settle.liftK (nestD_step fs) hse)
+      (Steps.trans (Steps.liftK (nestD_step fs) hrun) ih)
+  | moved _ _ _ ih => exact ih
+
+/-- …and a frame whose binding was moved out passes the panic on at once,
+    its binding gone (`UnwindRun.moved`'s step). -/
+theorem scopeD_moved_passes {P : Prog} {x : Var} {f : Nat} {m m1 : Mem} {s : Stmt}
+    (hs : Step P m s (.panic m1)) (hx : m1.st x = some ⟨true, none⟩) :
+    Step P m (.scopeD x f s) (.panic (m1.remove x)) :=
+  Step.scopeDPMoved hs hx
 
 end A2.Dtor

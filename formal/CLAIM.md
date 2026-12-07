@@ -1716,8 +1716,14 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   lent destructor: the callee's parameter mode decides);
   `A2.DtorWitness.main7_safe` is a typed program with such a struct, its
   glue a function of the program checked by `FnOK`. That the fields'
-  destructors run, each once, is read off these steps and theorems; it is
-  no single theorem about a run. Taking such a struct apart anywhere else
+  destructors run, each once, follows from these steps and the
+  run theorems over nested frames (AGORA-1171): with the glue's body
+  done, the fields' frames end innermost first, each running its
+  destructor (`A2.Dtor.ends_run`). On a panic out of the body, each frame
+  that still owns its field catches it in turn, innermost first, runs
+  its end once, and raises it again (`A2.Dtor.unwinds_run`, over
+  `A2.Dtor.nestD` and `A2.Dtor.scopeD_catches`). Each frame's own end, and the glue's
+  code between the frames, are the program's. Taking such a struct apart anywhere else
   (`unpair`) is typed too, and is what its drop does: the fields go to
   their `letd`s. Such a struct may hold views (Agora #633): its `letd`
   arms it with what it views, of older bindings. At its frame's end it
