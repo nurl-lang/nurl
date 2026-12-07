@@ -386,7 +386,7 @@ raw @ gk_dbuf_upload_raw GpuKit kit GkBuf b * u src → b {
 // `release` gives the staging pair (128 MB of page-locked host memory)
 // back afterwards — for a one-off load; a caller sending batch after
 // batch keeps it.
-unsafe @ gk_dbuf_upload_batch GpuKit kit ( Vec GkBuf ) dsts ( Vec ( Slice u ) ) srcs b release → b {
+@ gk_dbuf_upload_batch GpuKit kit ( Vec GkBuf ) dsts ( Vec ( Slice u ) ) srcs b release → b {
     ^ ( gk_upload_batch kit dsts srcs ( vec_new [GkHBuf] ) ( vec_new [( Slice u )] ) release )
 }
 
@@ -676,7 +676,7 @@ raw @ gk_run_dev GpuKit h s src s name i grid i block ( Vec i ) args → b {
 // The cache slot of kernel `name` (compiled from `src` on first use), -1
 // when it does not compile. A kit's cache only grows, so the slot stays
 // this kernel's for as long as the kit lives.
-unsafe @ _gk_slot_of GpuKit h s src s name → i {
+@ _gk_slot_of GpuKit h s src s name → i {
     ? ( _gk_ok h ) {} { ^ -1 }
     : GkInfo inf ( arc_get [GkInfo] . h info )
     : ~ GkState kit ( locked_take [GkState] . h st )

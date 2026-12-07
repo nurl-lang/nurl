@@ -21,6 +21,9 @@ public import D.CallRes
 public import D.CallStep
 public import D.HandOver
 public import D.Embed
+public import D.ForceFlag
+public import D.Shadow
+public import D.ShadowEmb
 
 @[expose] public section
 
@@ -144,6 +147,24 @@ public import D.Embed
   its result, so no frozen node inside a `recover` frame records a slot of the frame's caller
   (`D.Tie.catchR_frozen_io`, `D/RecoverFrame.lean`): a caught panic abandons none that holds
   one. The composition of a whole call, from these pieces, is still to come.
+- **A lent call result's binding (AGORA-1126, `D/CallRes.lean`)**: a call whose callee's
+  result is borrowed (`fn.resOwn = false`: its summary lends an argument back whole) leaves
+  its binding owning nothing (`D.Tie.XInv.end_owns`), so its drop flag is down in every related
+  frame (`D.Tie.XInv.end_flag_down`), and its scope end releases nothing
+  (`D.Tie.tie_dropSlot`'s borrowed case). nurl-cert reads the binary's slot for it as a view
+  slot: no drop flag and no slot of the graph, so no path of the graph releases it or hands it
+  on, and a release of it in the binary is refused (unsupported, or a failing step where it
+  names a value the walk follows). A view of one argument names that argument's value, so a
+  read through it is a read of that value (`D.Tie.tie_reg_read`), which fails once it is
+  released. A view of several (a summary that lends more than one argument whole, `pick a
+  b`) is the same view slot: `end_flag_down` needs only `fn.resOwn = false`, not which
+  argument the result is. Which one it is the binary decides at run time, so nurl-cert reads
+  it as a read of every one it may be (a `tie_reg_read` of each), and refuses it once any may
+  be released. That is never weaker than the one read the run makes. A borrowed slot that
+  paths give views of different blocks holds a view of each, read the same way, where the
+  paths' drop states join; where they do not, nurl-cert refuses the function (`unsupported`).
+  A value forwarded through a one-argument lender (`fwd q`) is a view of each of them too. The callee's side: a function whose summary lends its result whole is proved only
+  if each return reads a block it borrows (`D.Tie.tie_reg_read_lent`), never hands one on.
 - **D/HandOver.lean (AGORA-1100, step 2c-iv)**: a call's `sink` loads ahead of its sinks.
   `D.Tie.sinkOpsR` hands each argument over in one go; `D.Tie.loadsR` puts each argument's
   load ahead of the call and `D.Tie.sinksR` every sink at the call. A sink on a register then a
@@ -167,4 +188,66 @@ public import D.Embed
   shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`). Still to come
   (step 2c-iv, AGORA-1130): relating `LowK` to the graph nurl-cert emits, which differs from it
   in order and in which operations it has, so `embB` accepts no extracted function yet; then
-  nurl-cert emitting the positions and the maps. -/
+  nurl-cert emitting the positions and the maps.
+- **D/Shadow.lean (AGORA-1130, step 2c-iv)**: the emitted order against the ideal one.
+  `D.Tie.Ag J K a b`: two states agree but on the values and drop flags of the slots `K`, and
+  on the journal when `J`. `D.Tie.Shadow J K Z p q K' Z'`: the emitted operations `q` shadow
+  the ideal ones `p`, with `Z` the slots whose flag is off on the ideal side (`D.Tie.Off`,
+  followed through each operation by `D.Tie.JOp.zs`, `D.Tie.zs_step`). An operation runs on both sides when it reads no slot of `K`, and one that
+  makes its slot afresh makes it agree again (`D.Tie.both_step`). A quiet operation (`copy`,
+  `off`, `put`, `read`, a panic point, a journal operation when the journal is not compared)
+  runs on one side only, and its slot joins `K` (`D.Tie.quiet_step`). A registration moves
+  ahead of an operation that does not touch the journal (`D.Tie.jswap_run`).
+  `D.Tie.Shadow.run`: when both runs succeed from agreeing states (the checker gives the
+  emitted run's success, `D.checkCFG_prefix_sound`), they end agreeing but on `K'`.
+  `D.Tie.shadowB` decides a shadow in one pass (`D.Tie.shadowB_sound`).
+  `D.Tie.frameRelR_shadow`: an ideal run that ends in `FrameRelR` is shadowed by an emitted
+  run that ends in it once its registers are cleared (`D.Tie.regsOff`, one `off` each,
+  `D.Tie.runJOps_offs`) and its dead slots wiped (`wipeSt`; a scope end's `dropForce` leaves
+  the slot's flag set where the ideal run has it off, `D.Tie.frameRelR_end`,
+  `D.Tie.frameRelR_wipe`), with the journal the ideal run's, or empty where the journal is
+  off.
+  This covers a call's sinks back to back with the registers cleared later, a panic point only
+  at a call that may panic, a borrowed argument read through a register, no journal operations
+  where the journal is off, and a registration ahead of the slot's `new`, each checked on the
+  shapes AGORA-1130 observed. A scope end runs `dropForce` while the slot still owns and nothing
+  once it has been handed on. Both are static. The checker takes `dropForce` only on a slot whose
+  abstract state is `live`, whose flag its invariant sets (`D.stepAbs_dropForce_flag`), so every
+  `dropForce` of a finite execution of an accepted graph runs on a set flag (`D.runJCPreF`,
+  `D.checkCFG_prefix_flags`, D/ForceFlag.lean); `Shadow`'s `force` pairs the ideal `drop x` with
+  the emitted `dropForce x`, which free the same block (`D.Tie.dropForce_step`;
+  `D.Tie.Shadow.run` takes the emitted run's `runJCPreF`). A slot handed on had its flag cleared
+  by the move (`off`) and nothing set it again, so it is in `Z`, where the ideal `drop` changes
+  nothing (`D.Tie.drop_off_id`) and `Shadow`'s `gone` leaves it out of the emitted run.
+  `D.Tie.stepsK_emitted`: a whole run of the body (`stepsK_low`'s), from a frame related to the
+  graph's entry state, ends related to an execution of the emitted graph once its registers are
+  cleared and its dead slots wiped, if the graph has an execution from its entry that shadows each lowering; that
+  execution runs by the checker's verdict (`D.Tie.runJOps_of_runJCPreF`).
+- **D/ShadowEmb.lean (AGORA-1130, step 2c-iv)**: the emitted shapes inside the extracted graph.
+  `D.Tie.ShRun` reads `Shadow` over runs, between what two positions promise (`D.Tie.SZ`: the
+  slots that may differ, and those whose flag is off on the ideal side); it composes
+  (`D.Tie.ShRun.append`) and weakens at both ends (`D.Tie.ShRun.weaken`). `D.Tie.EmbE` places
+  each chunk's emitted operations along a walk of the graph, shadowing its ideal chunk from what
+  the position before promises to what the position after does; a loop's head makes its own
+  promise, which the position it is entered from keeps and each round returns to, and a branch's
+  arms promise the same at the join, an empty arm by giving up promises (`D.Tie.EmbE.skip`). `D.Tie.EmbE.sound`: every lowering of the body has a walk
+  from where it starts to where it ends whose operations shadow it (a `ShRun`, not the indexed
+  `Shadow` that `stepsK_emitted`'s `hem` names). `D.Tie.embBE` checks an embedding by evaluation
+  (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`
+  reaches `stepsK_emitted`'s conclusion through `ShRun`: with such an embedding from the graph's
+  entry (no slot differing there, any slots promised off, as every flag starts off), the
+  checker's verdict on every path from the entry (`hchk`), every slot that may differ at the end
+  a register or off on the ideal side (`hKC`), and the journal compared or never registered
+  (`hJ`), a whole run of the body ends related to an execution of the emitted graph once its
+  registers are cleared and its dead slots wiped. `embBE` takes no register set, so `hKC` is
+  checked apart from it. A scope end of a slot handed on has no emitted operation: the positions from the
+  move to the scope end promise its flag off (`Shadow.gone`). `D.Tie.stepsK_cert` is
+  `stepsK_emb` with every premise on the graph a boolean a certificate decides: the checker's
+  verdict (`D.checkCFG`, which gives `hchk` by `D.checkCFG_prefix_flags` and the entry block by
+  `D.Tie.checkCFG_entry`), `embBE` from the entry (any slots promised off there), `D.Tie.endB` (`hKC`) and `J ||
+  D.Tie.noJpushB` (`hJ`). `D.Tie.stepsK_lowered` takes it through the slot map nurl-cert
+  already emits (`D.SlotMap`, `D.Lowers`): the checker's verdict on the extracted graph carries
+  to the graph renamed into the body's variables (`D.Tie.runJCPreF_ren`,
+  `D.Tie.checkCFG_prefix_flags_ren`), the booleans are decided on that renamed graph, and the run
+  found is an execution of the extracted graph, renamed. Still to come: nurl-cert emitting the
+  positions (`D.Tie.EAE`) and deciding those booleans in the bundle check. -/

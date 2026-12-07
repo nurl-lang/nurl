@@ -213,6 +213,26 @@ theorem XInv.end_owns {M : Mem} {x : Var} {fn : Fn} {m : Mem} (h : XInv M x fn m
       exact ⟨fun _ => h1.1, fun _ => ⟨T', h2⟩⟩
   · simp [Pend] at h
 
+/-- **A lent result's binding is a view slot (AGORA-1126).**  A call whose
+    callee's result is borrowed (`fn.resOwn = false`: a summary that lends
+    an argument back whole, tolean.nu's `__lends_whole`) leaves its binding
+    owning nothing once it ends (`XInv.end_owns`), so in a D frame related
+    to the store (`FrameRel`) its drop flag is down.  The extractor reads
+    the binary's slot for it as one with no drop flag, never a slot of the
+    graph (nurl-cert `__tv_lent_call_view`); at the binding's scope end A2
+    releases nothing for it (`tie_dropSlot`, its `borrowed` case), so no
+    path of the graph has a release or a hand-on of it. -/
+theorem XInv.end_flag_down {M : Mem} {x : Var} {fn : Fn} {m : Mem}
+    {S : List Var} {fr : D.Fr} {live : List Nat} {ownMap : Nat → List Nat}
+    (h : XInv M x fn m .skip) (hres : fn.resOwn = false)
+    (hr : FrameRel S m fr live ownMap) (hxS : x ∈ S) : fr.flg x = false := by
+  have hno : ¬ Owns m x := fun ho => by
+    have := (h.end_owns).mp ho; rw [hres] at this; cases this
+  have hi := hr.ownIff x hxS
+  split at hi
+  · rename_i v hv; exact absurd ⟨v, hv⟩ hno
+  · exact hi
+
 /-- What the callee's run holds outside its record is fresh. -/
 theorem nmx_frozen_callIn {fn : Fn} {args : List Var} {base : Nat} {v : Var}
     (h : v ∈ (Stmt.frozen ((List.range base).filter

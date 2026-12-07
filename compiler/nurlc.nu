@@ -31188,11 +31188,14 @@ unsafe @ eng_print_types → v {
 }
 
 // An arm of the match on `op` begins: `variant` is its pattern (a
-// variant, `T` / `F`, a number, `_`; an or-pattern's names).
-@ core_match_arm s variant i op → v {
+// variant, `T` / `F`, a number, `_`; an or-pattern's names). `cond`: the
+// arm is taken only where its literal payloads and its guard hold, which
+// the IR does not show - its arm line carries ` ?` after the pattern (its
+// payload lines name the variant alone).
+@ core_match_arm s variant b cond i op → v {
     = g_core_match_op op
     = g_core_match_var ( __core_in variant )
-    ( core_w CO_ARM ) ( core_w g_core_match_var )
+    ( core_w CO_ARM ) ( core_w ? cond ( __core_in ( nurl_str_cat variant ` ?` ) ) g_core_match_var )
     ( core_scope_begin )
 }
 
@@ -31393,6 +31396,16 @@ unsafe @ eng_print_types → v {
     ^ | | | ( __core_own_op sn `clone` ) ( __core_own_op sn `share` ) ( __core_own_op sn `trace` ) ( __core_own_op sn `sendck` )
 }
 
+// A type argument's, a field's or a payload's type on a `ty` line: its
+// LLVM type, but an unsigned number keeps its internal name (`u8`..`u64`,
+// A1), as a `v` line's type does - the IR's readers take a field's
+// signedness from it (a division, a comparison or a widening of a `u64`
+// field is unsigned; the LLVM type `i64` would say signed, AGORA-1108).
+@ __core_sty s t → s {
+    ? ( ty_is_unsigned t ) { ^ t } {}
+    ^ ( nurl_llty t )
+}
+
 // Every type the module's IR mentioned, and the types those hold, one a
 // line: `ty`, the type, its binding class (bck_bind_class), whether it has
 // something to release (`1`), whether a copy of it can be made (`c`) and
@@ -31444,7 +31457,7 @@ unsafe @ eng_print_types → v {
         ( __core_o `\tA\t` ) ( __core_oi ac )
         : ~ i ai 0
         ~ < ai ac {
-            : s at ( nurl_llty ( __inst_targ ty ai ) )
+            : s at ( __core_sty ( __inst_targ ty ai ) )
             ( __core_o `\t` ) ( __core_o at )
             ( core_note_ty at )
             = ai + ai 1
@@ -31458,7 +31471,7 @@ unsafe @ eng_print_types → v {
         : ~ i fi 0
         ~ < fi nf {
             : s fname ? >= fc 0 ( nurl_sym_get syms ( nurl_str_cat3 ln `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__name` ) ) ) ? ptr `*` ``
-            : s ft ? >= fc 0 ( nurl_llty ( nurl_sym_get syms ( nurl_str_cat3 ln `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) ) ? >= afc 0 ( compound_field_type ty fi ) ( nurl_str_slice ty 0 - n 1 )
+            : s ft ? >= fc 0 ( __core_sty ( nurl_sym_get syms ( nurl_str_cat3 ln `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) ) ? >= afc 0 ( compound_field_type ty fi ) ( nurl_str_slice ty 0 - n 1 )
             ( __core_o `\t` ) ( __core_o fname ) ( __core_o `\t` ) ( __core_o ft )
             ( core_note_ty ft )
             = fi + fi 1
@@ -31474,7 +31487,7 @@ unsafe @ eng_print_types → v {
             ( __core_o `\t` ) ( __core_o vname ) ( __core_o `\t` ) ( __core_oi ? < pn 0 0 pn )
             : ~ i pi 0
             ~ < pi pn {
-                : s pt ( nurl_llty ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int pi ) ) ) )
+                : s pt ( __core_sty ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int pi ) ) ) )
                 ( __core_o `\t` ) ( __core_o pt )
                 ( core_note_ty pt )
                 = pi + pi 1
@@ -50404,7 +50417,12 @@ unsafe @ gen_match i lex i syms i cg → s {
             } {}
 
             ( expect lex TT_ARROW )  // expect '→'
-            ? != 0 g_core_live { ( core_match_arm ? has_or ( nurl_str_cat3 pattern_name ` ` or_names ) pattern_name __cm_op ) } {}
+            // (an arm taken only where its literal payloads and its guard
+            // hold, which the IR does not show: `?` after its variant, for
+            // a reader that follows values to refuse - an `eval` of the
+            // guard alone would read as an arm taken on its variant,
+            // AGORA-1108)
+            ? != 0 g_core_live { ( core_match_arm ? has_or ( nurl_str_cat3 pattern_name ` ` or_names ) pattern_name | has_lit != 0 has_guard __cm_op ) } {}
             : i __cmt g_core_tmp_n
             : i body_pos ( nurl_lex_cur_start lex )
 

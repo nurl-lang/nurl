@@ -116,7 +116,10 @@ version 2
   `ctl`, a `Cell`'s `ptr` into its sibling block - are the library's to
   manage, where a raw string field of a struct of the program's own is a
   view of text, MEMORY.md §2.13; AGORA-1101), and its layout. The flags
-  are eight letters, each its own or `-`.
+  are eight letters, each its own or `-`. A type argument, a field and a
+  payload are LLVM types, but an unsigned number keeps nurlc's own name,
+  `u8`..`u64`, as a `v` line's type does: a division, a comparison or a
+  widening of a `u64` field is unsigned (AGORA-1108).
 - `virt` lists, for each `dyn` method the IR calls (`m__dyn__Trait`), the
   impl functions the call may run.
 - `init` lists, in the order they run, the module globals set at start by
@@ -161,7 +164,7 @@ Statements:
 | `assign <place> <rvalue>` | a store |
 | `eval <rvalue>` | evaluated for its effects; the result is a number or nothing |
 | `if <op>` … `else` … `end` | `?`, and the operand of `\|` / `&` that may not run |
-| `match <op>`, `arm <pattern>` …, `end` | `??`; a payload binding is `let <v> payload <op> <variant> <i>` in its arm |
+| `match <op>`, `arm <pattern>` …, `end` | `??`; a payload binding is `let <v> payload <op> <variant> <i>` in its arm. The pattern is a variant, `T` / `F`, a number or `_`; an or-pattern's variants, each a word. `arm <variant> ?`: the arm is taken only where its literal payloads (`A 7 →`) and its guard (`A n ? > n 3 →`) hold, which the IR does not show (the guard's computation is in the arm, its result an `eval`): a reader that follows values refuses it (AGORA-1108). The `?` is on the arm line only (after an or-pattern's last variant): the arm's `payload` lines name the variant alone |
 | `loop` … `loopcond <op>` … `end` | `~ cond { }`: the condition's statements, the condition, the body. `loopcond T`: the condition is a literal that is true (`~ T {`, `~ 1 {`), so the loop is left only by a `break` or a `^` |
 | `foreach <v> <op>` … `end` | `~ x xs { }` |
 | `scope` … `end` | a scope: what is bound in it is released at its `end` |
@@ -464,11 +467,19 @@ test device, untrusted. `tools/ncore/interp.sh` runs it over the programs
 of `compiler/tests/` the suite runs (their goldens are the binary's
 output) and `examples/` (built and run), and compares: every program it
 runs must agree with the binary, stdout and status; the rest are counted
-by reason. A mismatch is an IR gap or a compiler bug. Today it runs
-integer programs with calls (`inout` parameters written back), joins,
-loops, `break` / `continue`, constants of strings and the runtime's
-printers; structs and options (`agg`) and the library's buffers (`Vec`,
-`String`, through `nurl_zalloc` and the C runtime) are the next cuts. A
+by reason. A mismatch is an IR gap or a compiler bug. It runs integer
+programs with calls (`inout` parameters written back), joins, loops,
+`break` / `continue`, constants of strings and the runtime's printers;
+structs, options, results and enums (`agg`, `payload`, places with
+`/<field>`, `match` / `arm`), `foreach` over a Vec, and closures that
+capture by value (`closure`, `callind`) (AGORA-1108). The library runs at
+its API, not its raw code: `vec_new`, `vec_push`, `vec_at`, `vec_len`,
+`vec_pop`, `vec_free` and their kin, `string_from`, `string_push_str`,
+`string_len`, `string_data` and theirs, act on the interpreter's own Vec
+or String as their rows in `formal/B/Summaries.lean` say, never through
+`nurl_zalloc` (`_ix_api`); the runtime's raw-text functions (`strlen`,
+`strcmp`, `nurl_str_int`) do what C says. A copy of an aggregate is its
+own; a Vec or a String is moved or lent, never copied by a `use`. A
 variable read before any statement gave it a value is not run (never read
 as 0): the frame keeps, for each variable, whether it has one.
 

@@ -164,6 +164,8 @@ done
 # the unrounded weights' reference it is off by a tenth of the span here,
 # against this one by a few thousandths (rounding ties x's float error
 # tips, magnified). A backend without it computes what the float path did.
+# (The kernel itself is held to f32 precision against the same rounding,
+# product by product, in quant_mv_test.)
 for P in "$MID" "$LONG"; do
     "$NL" logits "$Q" "$P" > "$WORK/q8.logits"
     NURLLAMA_G8=0 "$NL" logits "$Q" "$P" > "$WORK/q8f.logits"
