@@ -4331,6 +4331,15 @@ unsafe @ note_unsafe_item s pos s what → v {
 // 1 while the body of an `unsafe` function (or of a closure inside one) is
 // being compiled.
 : ~ i g_in_unsafe 0
+// 1 while a standard-library function whose body uses no raw memory is
+// being compiled (__lib_body_raw): it is safe code, held to every rule a
+// program's function is (AGORA-1114). The library's trusted base is its
+// raw code (docs/MEMORY.md §6.4), not every function its files hold.
+: ~ i g_lib_safe 0
+// The field names of the structs the standard library declares: field →
+// the structs that have one so named (__lib_body_raw asks whether one of
+// them is sealed: reading or writing such a field is raw memory).
+: ~ i g_lib_fields 0
 // Raw provenance is followed in this body (__rprov_note): it is raw code,
 // an `unsafe` function or the trusted standard library. Decided once per
 // function, where g_in_unsafe is.
@@ -61033,11 +61042,196 @@ unsafe @ bck_core_file_name s path → s {
 
 @ bck_unsafe_ctx → b {
     ? != 0 g_in_unsafe { ^ T } {}
+    // (A library function with no raw memory in it is safe code: AGORA-1114.)
+    ? != 0 g_lib_safe { ^ F } {}
     // (Asked per binding and per argument: answered once per source file.)
     ? == g_ut_gen g_vis_file_gen { ^ g_ut_res } {}
     = g_ut_res ( bck_trusted_file ( vis_current_src_file ) )
     = g_ut_gen g_vis_file_gen
     ^ g_ut_res
+}
+
+// Does the function whose header the lexer is at use raw memory — in its
+// signature or its body? A standard-library file may (docs/MEMORY.md
+// §6.4), but only a function that does is trusted for it: one that does
+// not is safe code, checked as a program's function is (AGORA-1114: a
+// library function with no raw code in it handed back a view of a value
+// it released, and nothing refused it). Read off the tokens before the
+// body compiles, since what the body compiles to depends on the answer
+// (a raw string is the program's to release in safe code, the author's in
+// raw code). Any token that is raw memory in safe code answers yes: a
+// pointer type (any `*` of the signature; a binding's, or one written
+// against its type, in the body), a field one of the library's sealed
+// structs has (g_lib_fields), a global that owns what it holds, a cast
+// to anything but a number or a bool, an `unsafe` word, a literal of a
+// sealed representation (__ty_sealed), and a call to anything safe code may
+// not call (__bck_raw_call_rules: a raw or foreign function, a raw-memory
+// primitive, a library internal `__…`) or to a runtime primitive
+// (`nurl_…`).
+// The scan errs towards yes: a body taken as raw is trusted, as every
+// library function was before; one taken as safe that is not is refused
+// where it touches raw memory, never silently compiled as safe.
+// A generic struct the standard library declares: its field names, read
+// off the template's text (`{ * A data i len }`: a lower-case word outside
+// parentheses that is no type parameter or keyword), go in g_lib_fields
+// as `[Name` — taken as sealed, as most of them are handles.
+@ __lib_gen_fields s sname s tparams s body → v {
+    ? == g_lib_fields 0 { = g_lib_fields ( nurl_sym_new ) } {}
+    : s tag ( nurl_str_cat `[` sname )
+    : ( Slice u ) bv ( slice_of_str body )
+    : i n ( slice_len [u] bv )
+    : ~ i k 0
+    : ~ i par 0
+    ~ < k n {
+        : i c ( slice_byte bv k )
+        ? == c 40 { = par + par 1 } {}
+        ? == c 41 { = par - par 1 } {}
+        ? & == par 0 | & >= c 97 <= c 122 == c 95 {
+            : ~ i e k
+            ~ & < e n ( __ident_byte ( slice_byte bv e ) ) { = e + e 1 }
+            : s w ( nurl_str_slice body k - e k )
+            ? ! | ( str_contains_word tparams w ) ( str_contains_word `i i8 i16 i32 i64 u u8 u16 u32 u64 f f32 f64 b s v` w ) {
+                ( nurl_sym_append_word g_lib_fields w tag )
+            } {}
+            = k e
+        } {
+            = k + k 1
+        }
+    }
+}
+
+// A byte of an identifier: a letter, a digit or `_`.
+@ __ident_byte i c → b {
+    ^ | | | & >= c 97 <= c 122 & >= c 65 <= c 90 & >= c 48 <= c 57 == c 95
+}
+
+@ __lib_body_raw i lex i syms → b {
+    : i here ( nurl_lex_cur_start lex )
+    : i probe0 g_raw_probe
+    : ~ b raw F
+    : ~ i depth 0
+    : ~ b inbody F
+    : ~ i prev TT_EOF
+    // (Paren depth, and the field names still to read after an object:
+    // `. x f` reads one after `x`; `. . ( g x ) f h` two after the paren
+    // closes — `pend` holds `depth:count` words for such parens.)
+    : ~ i pd 0
+    : ~ i nf 0
+    : ~ s pend ``
+    ~ & ! raw != ( nurl_lex_type lex ) TT_EOF {
+        : i tt ( nurl_lex_type lex )
+        ? == tt TT_UNSAFE { = raw T } {}
+        ? == tt TT_LBRACE { = depth + depth 1 = inbody T } {}
+        ? == tt TT_RBRACE { = depth - depth 1 } {}
+        ? & inbody <= depth 0 { break } {}
+        // (A global that owns what it holds is reached only from raw code:
+        // __ownglobal_gate.)
+        ? & == tt TT_IDENT != 0 ( nurl_sym_len2 syms ( nurl_lex_val lex ) `__ownglobal` ) { = raw T } {}
+        ? > nf 0 {
+            ? == tt TT_IDENT {
+                : ~ s ss ( nurl_sym_get g_lib_fields ( nurl_lex_val lex ) )
+                ~ & ! raw != 0 ( nurl_str_len ss ) {
+                    : s sn ( str_first_word ss ) = ss ( str_skip_word ss )
+                    ? | == ( nurl_str_get sn 0 ) 91 ( __ty_sealed ( nurl_str_cat `%` sn ) ) { = raw T } {}
+                }
+                = nf - nf 1
+                = prev tt
+                ( nurl_lex_advance lex )
+                continue
+            } {}
+            = nf 0
+        } {}
+        ? == tt TT_LPAREN { = pd + pd 1 } {}
+        ? == tt TT_RPAREN {
+            = pd - pd 1
+            ? != 0 ( nurl_str_len pend ) {
+                : s top ( str_first_word pend )
+                : i c ( nurl_str_find top `:` )
+                ? == ( nurl_str_to_int ( nurl_str_slice top 0 c ) ) pd {
+                    = pend ( str_skip_word pend )
+                    = prev tt
+                    ( nurl_lex_advance lex )
+                    = nf ( nurl_str_to_int ( nurl_str_slice top + c 1 - - ( nurl_str_len top ) c 1 ) )
+                    continue
+                } {}
+            } {}
+        } {}
+        ? == tt TT_STAR {
+            // (In the signature a `*` is a pointer type. In the body `* a b`
+            // multiplies; a binding's type, `: * u p`, and one written
+            // against its type, `*u`, are pointers.)
+            : i sp ( nurl_lex_cur_start lex )
+            ? | | | ! inbody == prev TT_COLON == prev TT_TILDE == prev TT_LBRACK { = raw T } {}
+            ( nurl_lex_advance lex )
+            : i nt ( nurl_lex_type lex )
+            ? & == ( nurl_lex_cur_start lex ) + sp 1 | | | == nt TT_TYPE_KW == nt TT_IDENT == nt TT_LPAREN == nt TT_STAR { = raw T } {}
+            = prev tt
+            continue
+        } {}
+        ? & & == tt TT_DOT inbody != 0 g_lib_fields {
+            // (`. x f`, `. . x f g`: a field one of the library's sealed
+            // structs has — the object's type is not known here, so any
+            // struct's that has one.)
+            : ~ i nd 0
+            ~ == ( nurl_lex_type lex ) TT_DOT { = nd + nd 1 ( nurl_lex_advance lex ) }
+            ? ( is_ident_tok ( nurl_lex_type lex ) ) {
+                ( nurl_lex_advance lex )
+                = nf nd
+            } {
+                ? == ( nurl_lex_type lex ) TT_LPAREN {
+                    : s w ( nurl_str_cat3 ( nurl_str_int pd ) `:` ( nurl_str_int nd ) )
+                    = pend ? == 0 ( nurl_str_len pend ) w ( nurl_str_cat3 w ` ` pend )
+                } {}
+            }
+            = prev TT_DOT
+            continue
+        } {}
+        ? == tt TT_HASH {
+            ( nurl_lex_advance lex )
+            ? | != ( nurl_lex_type lex ) TT_TYPE_KW ! ( str_contains_word `i i8 i16 i32 i64 u8 u16 u32 u64 f f32 f64 b` ( nurl_lex_val lex ) ) { = raw T } {}
+            = prev tt
+            continue
+        } {}
+        ? == tt TT_AT {
+            // (A literal of a sealed representation — a library handle, the
+            // state behind one, a raw struct — is raw memory: `@ String { … }`,
+            // `@ ( Vec u ) { … }`. A generic one the library declares is
+            // taken as one.)
+            ( nurl_lex_advance lex )
+            ? == ( nurl_lex_type lex ) TT_IDENT {
+                ? ( __ty_sealed ( nurl_str_cat `%` ( nurl_lex_val lex ) ) ) { = raw T } {}
+            } {
+                ? & == ( nurl_lex_type lex ) TT_LPAREN == ( nurl_lex_peek_type lex ) TT_IDENT {
+                    ? ( bck_trusted_file ( nurl_sym_get2 g_generic_struct_syms ( nurl_lex_peek_val lex ) `__sfile` ) ) { = raw T } {}
+                } {}
+            }
+            = prev tt
+            continue
+        } {}
+        ? & == tt TT_LPAREN == ( nurl_lex_peek_type lex ) TT_IDENT {
+            : s cn ( nurl_lex_peek_val lex )
+            // (A library internal, `__…`, is file-private: its spelling here
+            // is not yet the name the call resolves to.)
+            ? | != 0 ( nurl_str_starts cn `nurl_` ) != 0 ( nurl_str_starts cn `__` ) { = raw T } {
+                = g_raw_probe 1
+                ( __bck_raw_call_rules lex syms cn )
+                ? == g_raw_probe 2 { = raw T } {}
+                = g_raw_probe probe0
+                // (…and a generic one whose signature holds a pointer: its
+                // instance, which says so, is not made yet.)
+                : s gs ( nurl_sym_get2 g_generic_syms cn `__gsrc` )
+                ? != 0 ( nurl_str_len gs ) {
+                    : i lb ( nurl_str_find gs `{` )
+                    ? >= ( nurl_str_find ? < lb 0 gs ( nurl_str_slice gs 0 lb ) `*` ) 0 { = raw T } {}
+                } {}
+            }
+        } {}
+        = prev tt
+        ( nurl_lex_advance lex )
+    }
+    = g_raw_probe probe0
+    ( nurl_lex_set_pos lex here )
+    ^ raw
 }
 
 // Where a null `s` reads as the empty string at a C string primitive
@@ -104733,6 +104927,11 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // Raw memory is allowed in this body when the function — or the generic
     // it is an instance of — is declared `unsafe` (bck_unsafe_ctx).
     = g_in_unsafe ? == g_unsafe_fns 0 0 ? | != 0 ( nurl_sym_len g_unsafe_fns fname ) & != 0 ( nurl_str_len g_inst_tmpl ) != 0 ( nurl_sym_len g_unsafe_fns g_inst_tmpl ) 1 0
+    // (…and a standard-library function is safe code unless it uses raw
+    // memory: AGORA-1114.)
+    : i __lsf_saved g_lib_safe
+    = g_lib_safe 0
+    ? & == 0 g_in_unsafe ( bck_unsafe_ctx ) { = g_lib_safe ? ( __lib_body_raw lex syms ) 0 1 } {}
     = g_rprov_on ? & != 0 g_borrowck ( bck_unsafe_ctx ) 1 0
     = g_rpg_on g_rprov_on
     // Fresh per-function deferred arm-local drop list (see
@@ -105811,6 +106010,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_epl_n __epl_saved
     = g_rcfresh_on __rcf_saved
     = g_bck_rec_off __rro_saved
+    = g_lib_safe __lsf_saved
 }
 
 // Is `fname` a library handle's drop hook — `X_drop` (or an instance of a
@@ -107166,6 +107366,10 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
             ( nurl_sym_def syms
             ( nurl_str_cat sname ( nurl_str_cat `__` ( nurl_str_cat fname `__idx` ) ) )
             ( nurl_str_int fidx ) )
+            ? ( bck_trusted_file ( vis_current_src_file ) ) {
+                ? == g_lib_fields 0 { = g_lib_fields ( nurl_sym_new ) } {}
+                ( nurl_sym_append_word g_lib_fields fname sname )
+            } {}
             ( nurl_sym_def syms
             ( nurl_str_cat sname ( nurl_str_cat `__` ( nurl_str_cat fname `__type` ) ) )
             flt )
@@ -124412,6 +124616,7 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
     } {}
     ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__stparams` ) tparams )
     ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sbody` ) body )
+    ? & ! prescan ( bck_trusted_file ( nurl_lex_filename lex ) ) { ( __lib_gen_fields sname tparams body ) } {}
     // …and where it is declared: a library handle of the standard library
     // is a sealed representation (__ty_sealed).
     ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sfile` ) ( nurl_lex_filename lex ) )

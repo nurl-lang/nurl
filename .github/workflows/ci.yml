@@ -763,6 +763,15 @@ jobs:
           ./tools/check_doc_examples.sh
           python3 tools/tests/test_doc_examples.py
 
+      - name: every stdlib function compiles (--no-dce)
+        # A library function with no raw memory in it is safe code,
+        # checked as a program's function is (AGORA-1114). A program
+        # compiles only the library functions it reaches, and so does the
+        # corpus: this compiles every function of every library file, so
+        # a library function the tests never call that breaks a rule is
+        # refused here, not in the first program that calls it.
+        run: ./tools/stdlib_eager.sh
+
       - name: stdlib symbol-collision gate
         # NURL's flat namespace makes two stdlib modules that define the
         # same top-level @ name collide when a program imports both (link
