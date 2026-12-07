@@ -1,0 +1,91 @@
+# A view kept across its owner's move into a literal (AGORA-1173)
+
+The shape is Agora #799 and the first entry of CLAIM.md's "Outside A2":
+
+```
+: ( Vec i ) a ( vec_new [i] )  ( vec_push [i] a 5 )
+: ( Slice i ) s ( slice_from_vec [i] a )
+: W w @ W { a 1 }          -- a moves into field 0 of w
+^ - ( slice_at [i] s 0 ) 5 -- s is read: nurlc accepts it, the program runs clean
+```
+
+Probe: `tools/fuzz/holes/view_of_a_vec_kept_across_its_move_into_a_literal_runs_clean.nu`.
+
+A move into a plain binding (`: ( Vec i ) b a`, then `s` read) is refused
+by nurlc as well ("'s' uses a view of 'a', which ended … it was moved into
+'b'"). A2 and nurlc agree on that one. The gap is the literal's field only.
+AGORA-869 extends the same shape to a `sink` callee that hands the value
+back whole. That case comes after this one.
+
+## Why A2 refuses it
+
+The literal is `letv w (pair a one)`. `RhsT.pair` moves `a` through
+`PushArg.move`, which kills `.replace` at `a`. That ends every entry with a
+dependency rooted at `a`, so `s` is dead when it is read.
+
+## Why keeping the view is sound
+
+A view's validity is `ViewAt m dep d o l t`. Its `Landed` case asks for
+`RootNode m dep.root n0` and `Lands dep.kind n n0`. For an owned root,
+`RootNode` is `m.st r = some ⟨true, some T⟩ ∧ Top n0 T`, and `Top`
+descends through `pair`, `inl`, `inr` and `pkg`. After
+`letv w (pair a b)`, `m'.st w = some ⟨true, some (.pair Ta Tb)⟩` and `a`'s
+slot is empty. So every `n0` that `a` reached (`Top n0 Ta`) is reached by
+`w` (`Top.fst`), with the same `Lands` kind. The share case
+(`ArcLanded`: `RootMem` and `ShReach`) carries over the same way:
+`ShReach.node` starts from a `RootNode`. The blocks themselves are
+untouched: a move moves the handle, not the buffer.
+
+So the rule is to re-root, not kill. Every live entry's dependencies
+rooted at the moved `a` (and at `b`, if it is moved too) become rooted at
+`w`, with their kind unchanged. The re-root is `Dep.moveTo a w`, the same
+map S2a (AGORA-1077) uses for the moved owner's own dependencies
+(`Rhs.bindE`, `MInv.rootTo`).
+
+No new `Kind` is needed for soundness. A field step (`fieldAt i`) would
+only make later kills more precise: a store into `w`'s other field would
+not end the view. With the kind unchanged, any change of `w` that kills
+`.replace`, `.drop` or `.realloc` ends the re-rooted views, which errs on
+the safe side. Precision by field can come later.
+
+## Where it goes in the typing
+
+`RhsT` does not know the binding `w`, and its post-condition (`RhsPost`)
+asks `MInv m1 Γ1` of the store after the right-hand side, with `a`
+already emptied. Dependencies left rooted at `a` would fail `ViewsOK`
+there (`ViewAt.of_empty`). So the re-root has to happen where `w` is
+bound, in the same step:
+
+1. `PushArg.keep`: like `PushArg.move`, but no `kill .replace` at `y`.
+   `y`'s entry goes dead as before. It is allowed only for an owner
+   (`ownSlot`) of a type that holds no destructor and no views (first
+   cut), with `y ∉ F` and `NoPin`.
+2. `RhsT.pairKeep`: `pair y z`, each argument by `PushArg.keep` or
+   `PushArg`.
+3. `Rhs.bindCtx r w Γ1 E`: for `pairKeep`, `setE (moveCtx y w (moveCtx z w Γ1)) w E`,
+   where `moveCtx y w Γ` maps `Entry.rootTo y w` over every entry (path
+   and held). Otherwise it is `setE Γ1 w (r.bindE w E)` as today. `StmtT.letv`'s
+   `hb` reads `Rhs.bindCtx`.
+4. Preservation, the `letv` case. The step is `EvalR.pair` then
+   `set w`. A new lemma, `MInv.moveKeep`, proves the invariant of the
+   whole context after the re-root from the invariant before the step.
+   It goes entry by entry, as `MInv.rootTo` does for one entry. Each
+   re-rooted `ViewAt` is carried by `Top.fst` / `Top.snd` (above).
+   `CtxWF.live` (every root of a live entry is bound) holds because `w`
+   is bound. `NoSelf` holds: `w` holds nothing rooted at itself unless
+   `a` did, and `a` held nothing rooted at `a` (`NoSelfDep`).
+5. `EndOK Δ w` at `w`'s scope end already asks that no live entry
+   depends on `w`, or kills them. The re-rooted views end with `w`, as
+   nurlc ends them (rules/t799.md).
+
+Every `cases` on `RhsT` and `PushArg` gains a case. The theorems keep
+their statements: the rule only adds programs.
+
+## Then
+
+- `letd w g (pair …)`, a struct of destructor values: its `DtorSafe`
+  and `EndOK` premises.
+- The `sink` callee that hands the value back whole: a "held whole at
+  `p` on every return" post-condition on `FnOK`, and `callPost`
+  re-rooting there.
+- A field step in `Kind`, if per-field precision is wanted.
