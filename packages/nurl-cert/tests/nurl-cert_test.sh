@@ -171,8 +171,8 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     struct_raw_text_field_viewing_a_string struct_raw_text_field_handed_to_a_reader \
     struct_raw_text_field_given_owned_text \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 48 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 48 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 49 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 49 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -1052,10 +1052,10 @@ cat > "$KP/keeper.nu" <<'EOF3'
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
-: ~ i g_n 0
-
 @ keep ( Vec s ) h s x → v {
-    = g_n + g_n 1
+    : s a `hi`
+    : ~ s y `yo`
+    = y a
     ( vec_push [s] h x )
 }
 
@@ -2129,7 +2129,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 48, f"expected 48 accepted certify programs, got {acc}"
+assert acc == 49, f"expected 49 accepted certify programs, got {acc}"
 assert own_proved >= 53, f"expected >= 53 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126)
@@ -2138,7 +2138,7 @@ s1126 = json.load(open(os.path.join(root, "string_lent_back_by_a_forwarder", "st
 m1126 = [f for f in s1126["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1126) == 1 and m1126[0]["binary"] == "proved-path-model", f"string_lent_back_by_a_forwarder main is not proved-path-model: {m1126}"
 EOF3
-then ok "Phase D: all 48 accepted certify programs verified (>=53 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec and string_lent_back_by_a_forwarder main)"
+then ok "Phase D: all 49 accepted certify programs verified (>=53 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec and string_lent_back_by_a_forwarder main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
