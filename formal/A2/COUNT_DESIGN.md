@@ -297,4 +297,24 @@ closed:
   memory dependency. The checker decides it with the same `thruVB`. It
   needs no new predicate and no new ceremony for the author.
 
-(B) is next, then S0 and S3.
+(B) is done too, in `A2/ShareKept.lean`. `SLoc m n` says that `n` lies in an
+owned tree, or in what holders read of an `SReached` block, or of a
+`static` block, which holds no share. `RootSK m r` says that every node
+root `r` reaches has its shares `SReached`, and that every node inside it
+is `SLoc`. `MInv.rootSK` proves `RootSK` of every root of the context:
+
+* An owned root's node lies in its own tree.
+* A borrowed parameter's top is a handle, a view or a share. It lands
+  through the parameter's dependencies, which are earlier bindings
+  (`rootbLt`), so they are kept by induction.
+* A handle's or a view's node is unique at its address (`nodeAt_unique`,
+  `dataAt_unique`), so it is the node the dependency lands.
+
+`ValOK.leaf` gives each leaf's landing inside a borrowed value. From it,
+`MInv.borrow_sreached` proves that every share a live borrow holds is
+`SReached`, and `RootSK.shReach`, `Landed.sloc`, `ArcLanded.sreached` and
+`CellLanded.sreached` place what lands.
+
+Next is S0: the sweep roots at owned slots, pins and `static` blocks, and
+follows shares only. Its keep-lemmas take `SLoc` and `SReached` in place of
+`Kept`. Then S3.
