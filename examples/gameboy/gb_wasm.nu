@@ -10,14 +10,8 @@
 
 $ `examples/gameboy/core.nu`
 
-// ── Canvas FFI (module "canvas") — same shape as the native SDL API ──
-& `canvas` @ canvas_open i w i h → *i
-
-& `canvas` @ canvas_present → v
-
-& `canvas` @ canvas_sleep i ms → v
-
-& `canvas` @ canvas_should_close → i
+// ── The canvas (stdlib/ext/canvas.nu) — same API as the native SDL one ──
+$ `stdlib/ext/canvas.nu`
 
 // ── Host imports wired up by gameboydemo.html ──
 & `canvas` @ host_rom_size → i  // ROM length in bytes
@@ -38,11 +32,11 @@ $ `examples/gameboy/core.nu`
 
 // Copy the 160×144 GB framebuffer into the canvas surface (one i64 per
 // pixel; the low 32 bits carry the ARGB value).
-unsafe @ blit * i fb → v {
+unsafe @ blit ( Vec i ) fb → v {
     : *u gb # *u g_fb
     : ~ i i 0
     ~ < i 23040 {
-        = . fb i ( shade_argb & # i . gb i 255 )
+        ( vec_put [i] fb i ( shade_argb & # i . gb i 255 ) )
         = i + i 1
     }
 }
@@ -57,17 +51,17 @@ unsafe @ main → i {
     ~ < i n { ( vec_push [u] rom # u ( host_rom_byte i ) ) = i + i 1 }
     ( cart_load ( vec_data [u] rom ) n )
 
-    : *i fb ( canvas_open 160 144 )
+    : ( Vec i ) fb ( canvas_open 160 144 )
     : ~ i running 1
     ~ != running 0 {
         = g_joyp ( host_joypad )
         ( run_one_frame )
         ( blit fb )
-        ( canvas_present )
+        ( canvas_present fb )
         ( host_audio # i g_audio g_audio_len )  // hand this frame's samples to Web Audio
         = g_audio_len 0
         ( canvas_sleep 16 )
-        ? != 0 ( canvas_should_close ) { = running 0 } {}
+        ? ( canvas_should_close ) { = running 0 } {}
     }
     ^ 0
 }
