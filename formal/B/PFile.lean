@@ -40,7 +40,17 @@ outside a live block is in B1. Proven, for every such kernel:
   bytes that were there, then the bytes the kernel wrote. No cell that
   was never written becomes an element;
 * `wrLoop_ok`: the write loop hands the kernel only ranges inside the
-  slice, and stops.
+  slice, and stops;
+* `once_ok`: the same for the reads that call the kernel once, into a
+  `Vec`'s room, then commit `base + r` with `vec_set_len`:
+  `file_read_chunk` (`stdlib/std/fs.nu`, `nurl_stream_read` into a
+  `vec_with_cap` of `n`), `tcp_read_chunk` and `tcp_read_into`
+  (`stdlib/std/net.nu`, `nurl_tcp_read` into a `vec_with_cap` of `max`, or
+  after `vec_reserve`'s room at `len`), and `udp_recv`, `udp_recv_from` and
+  `__udp_recv_into_raw` (`stdlib/std/udp.nu`, into a `vec_with_cap` of
+  `max`, or the whole capacity). The kernel stores only inside the room,
+  and the committed length is within the capacity with every cell below
+  it a byte.
 
 The descriptor's lifetime is B3's: a `PFile` is a `Shared PFileImpl`, and
 the last owner's drop closes the descriptor once (`B.rcRelease_ok`).
@@ -191,5 +201,36 @@ theorem wrLoop_ok {cap base n : Nat} {ans : Nat → Nat → Int} (hcap : base + 
   · rw [dite_eq_right h]; exact ⟨true, rfl⟩
 termination_by n - put
 decreasing_by omega
+
+/-- One kernel read of at most `n` bytes at `base`, then `vec_set_len` of
+    `base + r`: an answer below 0 is the error and commits nothing. -/
+def once (cap base : Nat) (r : Int) (dat : Nat → Nat) (b : Buf) : Option (Option (Nat × Buf)) :=
+  if r < 0 then some none else (put cap b base r.toNat dat).map fun b' => some (base + r.toNat, b')
+
+/-- **A one-shot read.** With room for `n` at `base` (`base + n ≤ cap`),
+    every cell below `base` a byte, and a kernel answer `r ≤ n`: the store
+    stays inside the buffer, and the length committed is within the
+    capacity with every cell below it a byte, the ones below `base`
+    unchanged. -/
+theorem once_ok {cap base n : Nat} {r : Int} (dat : Nat → Nat) (b : Buf) (hr : r ≤ (n : Int))
+    (hroom : base + n ≤ cap) (hel : ∀ i, i < base → ∃ x, b i = some x) :
+    ∃ x, once cap base r dat b = some x ∧ ∀ g b', x = some (g, b') →
+      g ≤ base + n ∧ g ≤ cap ∧ (∀ i, i < g → ∃ y, b' i = some y) ∧ (∀ i, i < base → b' i = b i) := by
+  unfold once
+  by_cases hn : r < 0
+  · rw [ite_eq_left hn]; exact ⟨none, rfl, fun g b' e => by cases e⟩
+  · rw [ite_eq_right hn]
+    have hput : put cap b base r.toNat dat =
+        some (fun i => if base ≤ i ∧ i < base + r.toNat then some (dat (i - base)) else b i) := by
+      simp only [put]; rw [ite_eq_left (by omega)]
+    rw [hput]
+    refine ⟨some (base + r.toNat, _), rfl, fun g b' e => ?_⟩
+    simp only [Option.some.injEq, Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    refine ⟨by omega, by omega, fun i hi => ?_, fun i hi => by dsimp only; rw [ite_eq_right (by omega)]⟩
+    dsimp only
+    by_cases hb : i < base
+    · rw [ite_eq_right (by omega)]; exact hel i hb
+    · rw [ite_eq_left ⟨by omega, hi⟩]; exact ⟨_, rfl⟩
 
 end B.PF

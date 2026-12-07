@@ -66,4 +66,5 @@ held, and the lock is destroyed once, unheld, after everything that could
 touch it is gone (`B/RwLock.lean`). B19: `PFile`'s positional I/O loops,
 against any kernel that answers at most the count asked: a read stores only
 inside its buffer and commits only bytes it wrote, and a write hands the
-kernel only ranges of its slice (`B/PFile.lean`). -/
+kernel only ranges of its slice; so do the one-shot reads of `fs`, `net` and
+`udp` (`B/PFile.lean`). -/
