@@ -871,6 +871,8 @@
 
   async function loadConvs() { convList = await api("GET", "/web/conversations"); drawConvs(); }
   function drawConvs() {
+    // (a Delete that had the keyboard's focus gets it back after a redraw)
+    var fa = document.activeElement, fdel = fa && fa.dataset ? fa.dataset.convdel : undefined;
     var box = g("convs"); box.innerHTML = "";
     var byId = {}, kids = {}, roots = [];
     convList.forEach(function (c) { byId[c.id] = c; });
@@ -880,7 +882,7 @@
       d.style.paddingLeft = (16 + Math.min(depth, 4) * 14) + "px";
       if (c.parent_id >= 0) { var ic = el("i", "", "⎇"); ic.title = "A branch"; d.appendChild(ic); }
       d.appendChild(el("span", "", c.title || "New chat"));
-      var x = el("button", "del", "×"); x.type = "button"; x.title = "Delete";
+      var x = el("button", "del", "×"); x.type = "button"; x.title = "Delete"; x.dataset.convdel = String(c.id);
       x.onclick = async function (ev) {
         ev.stopPropagation(); if (busy) return;
         if (!confirm("Delete this conversation?" + (kids[c.id] ? " Its branches stay." : ""))) return;
@@ -889,6 +891,7 @@
       d.appendChild(x);
       d.onclick = function () { if (!busy) openConv(c.id); };
       box.appendChild(d);
+      if (fdel === String(c.id)) x.focus({ preventScroll: true });
       (kids[c.id] || []).forEach(function (k) { row(k, depth + 1); });
     }
     roots.forEach(function (c) { row(c, 0); });
@@ -928,7 +931,8 @@
   function onKey(e) { if (e.key === "Enter" && !e.shiftKey && !coarse()) { e.preventDefault(); sendOrStop(); } }
   function grow() { var t = g("inp"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + "px"; }
   function setBusy(b) { busy = b; var s = g("send"); s.textContent = b ? "Stop" : "Send"; s.className = b ? "stop" : ""; g("modelsel").disabled = b; document.querySelectorAll(".usebtn").forEach(function (u) { u.disabled = b; }); }
-  function sendOrStop() { if (busy) { if (ctl) ctl.abort(); return; } if (loading) return; send(); }
+  var sendWait = false;  // (a send checking the model: a second Enter waits)
+  function sendOrStop() { if (busy) { if (ctl) ctl.abort(); return; } if (loading || sendWait) return; send(); }
 
   async function send() {
     if (remCur !== null) { remSay(); return; }
@@ -938,6 +942,12 @@
     var ready = pending.filter(function (p) { return p.id && !p.err; });
     if (!text && !ready.length) return;
     if (!current) { toast("Pick a model first.", true); return; }
+    // (an effort picked for the model another browser has since replaced
+    // is not sent: the menu is the new model's, and the message waits)
+    if (efforts.length && g("think").checked) {
+      var mv = null; sendWait = true; try { mv = await modelsMoved(); } catch (ignored) {} sendWait = false;
+      if (mv === "moved") { toast("The model was changed to " + base(current) + " — check Effort, then send again.", true); return; }
+    }
     var atts = ready.map(function (p) { return { id: p.id, name: p.name, mime: p.mime, size: p.size }; });
     // (the draft comes back if the server never took the turn)
     var sentFiles = pending.slice(), started = false;
@@ -1281,8 +1291,13 @@
   }
 
   // ── models ──
+  // (each /web/models answer applies only if no later request was made:
+  // an older one must not bring back the model a pick replaced)
+  var modelsSeq = 0;
   async function loadModels() {
+    var my = ++modelsSeq;
     var m = await api("GET", "/web/models");
+    if (my !== modelsSeq) return;
     models = m.models; current = m.current;
     drawEfforts(m.efforts || []);
     var sel = g("modelsel"); sel.innerHTML = "";
@@ -1310,9 +1325,20 @@
     g("effortl").style.display = list.length ? "" : "none";
     sel.disabled = !g("think").checked;
   }
+  // Whether the server's model or its efforts differ from the menu's (another
+  // browser switched it): the menu is then loaded again and "moved" is the
+  // answer; else the resident model's name ("" none); null when a later
+  // request has overtaken this one.
+  async function modelsMoved() {
+    var my = ++modelsSeq;
+    var m = await api("GET", "/web/models");
+    if (my !== modelsSeq) return null;
+    if (m.current !== current || JSON.stringify(m.efforts || []) !== JSON.stringify(efforts)) { await loadModels(); return "moved"; }
+    return m.resident || "";
+  }
   function refreshStatus(resident) {
     // (another browser may have changed the model: its menu and efforts then)
-    if (resident === undefined) { api("GET", "/web/models").then(function (m) { if (m.current !== current || JSON.stringify(m.efforts || []) !== JSON.stringify(efforts)) loadModels(); else refreshStatus(m.resident); }).catch(function () {}); return; }
+    if (resident === undefined) { modelsMoved().then(function (r) { if (r !== null && r !== "moved") refreshStatus(r); }).catch(function () {}); return; }
     if (!current) status("err", "no model selected");
     else if (resident === current) status("ok", "ready · " + base(current));
     else status("", base(current) + " · loads on the first message");
@@ -1498,7 +1524,7 @@
   function saveEffort() { if (efforts.length) localStorage.setItem("nl_effort", g("effort").value); }
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") { closeDl(); closeSys(); g("lightbox").classList.remove("show"); sideOpen(false); }
-    if ((e.key === "l" || e.key === "L") && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT" && !e.ctrlKey && !e.metaKey) toggleLog();
+    if ((e.key === "l" || e.key === "L") && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "SELECT" && !e.ctrlKey && !e.metaKey) toggleLog();
   });
 
   async function init() {
