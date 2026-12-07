@@ -36,6 +36,7 @@
 //   /tmp/find_clone --regex 'log_[a-z]+f[0-9]' stdlib/std/log.nu
 
 $ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/regex.nu`
 
@@ -46,15 +47,17 @@ $ `stdlib/ext/regex.nu`
 // from the closure — the i-return is purely for "any-match" testing
 // in main's exit-code decision).
 
-unsafe @ scan_lines s path s text ( @ b s ) test → i {
-    : i n ( nurl_str_len text )
-    : *u p # *u text
+@ scan_lines s path s text ( @ b s ) test → i {
+    // The text's bytes, measured once: O(1) reads against a length that
+    // cannot lie.
+    : ( Slice u ) bytes ( slice_of_str text )
+    : i n ( slice_len [u] bytes )
     : ~ i hits 0
     : ~ i lineno 1
     : ~ i start 0
     : ~ i k 0
     ~ < k n {
-        : i c & # i . p k 255
+        : i c ( slice_byte bytes k )
         ? == c 10 {
             : i ll - k start
             : s line ( nurl_str_slice text start ll )
@@ -120,7 +123,7 @@ unsafe @ scan_lines s path s text ( @ b s ) test → i {
 // inaccessible), returns -1 so the caller can fall back to the file
 // path.
 
-unsafe @ walk_dir s path ( @ b s ) test → i {
+@ walk_dir s path ( @ b s ) test → i {
     : !( Vec String ) IoErr r ( dir_list path )
     ?? r {
         T entries → {
@@ -133,7 +136,7 @@ unsafe @ walk_dir s path ( @ b s ) test → i {
                     T se → {
                         : s name ( string_data se )
                         // Skip "." / ".." and dotfiles
-                        ? == 46 & # i . # *u name 0 255 {} {
+                        ? == 46 ( nurl_str_get name 0 ) {} {
                             : String sub ( string_from path )
                             ( string_push_str sub `/` )
                             ( string_push_str sub name )

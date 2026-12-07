@@ -451,7 +451,9 @@ prog.cert/
   text, `String`s and `Vec`s of numbers; views: slices of `Vec`s of
   numbers, raw text viewed by `string_data`, `Vec`s of raw strings; and
   `foreach` and the changes of a `Vec` through a borrow, `vec_clear`,
-  `vec_truncate`, `vec_reserve`, `string_push_str`; closures over numbers
+  `vec_truncate`, `vec_reserve`, `string_push_str`, and a number stored
+  at an index, `vec_set` and `vec_put`; stores to scalar globals;
+  closures over numbers
   and buffers of numbers, their literals and calls through them; options
   and structs of those types, their literals, a struct's fields read
   through its pairs, an option's match; and structs with a `% Drop` of

@@ -7,6 +7,7 @@
 // history + cursor movement.
 //
 //   ( term_is_tty i fd )            → b
+//   ( term_enable_vt )              → v             ANSI escapes on (Windows)
 //   ( term_raw_enable i fd )        → ? TermState   None: not a tty / failed
 //   ( term_raw_disable TermState )  → v             restore + free
 //
@@ -41,6 +42,9 @@ $ `stdlib/core/io.nu`  // read_line / flush: the line read where there is no raw
 
 & `c` @ isatty i32 fd → i32
 
+// The runtime's console switch (stdlib/runtime_core.c): handed no memory.
+& `c` @ nurl_enable_vt → v
+
 & `c` @ tcgetattr i32 fd *u buf → i32
 
 & `c` @ tcsetattr i32 fd i32 act in *u buf → i32
@@ -72,6 +76,11 @@ raw : TermState { i fd ( Vec u ) saved }
 @ term_is_tty i fd → b {
     ^ != # i ( isatty # i32 fd ) 0
 }
+
+// Turn on ANSI escape-sequence processing for standard output: on a
+// Windows 10+ console it sets the console mode, elsewhere it does nothing
+// (a POSIX terminal reads them already). Call it once before colouring.
+@ term_enable_vt → v { ( nurl_enable_vt ) }
 
 // Save the current termios for `fd`, switch it to raw (cfmakeraw:
 // no echo, no canonical buffering, no signal chars). None when fd is

@@ -462,7 +462,7 @@ $ `words.nu`
 //         .lockNew .lockClone .chanSend .chanRecv .chanClose (step 9, `intrP`)
 //         .getl (step 10, a result's error)
 //   Expr  .any .lit .var .add .lt .len .slen .isl
-//   Edit  .push .trunc
+//   Edit  .push .trunc .set (AGORA-1102, a number stored at an index)
 //   PMode .inp .sink .inout
 //   Eff   .replace .drop .realloc .dropIn
 //   Ty    .int .vec .slice .prod .sum .fn .dtor .lk
@@ -482,7 +482,7 @@ $ `words.nu`
 // Of those, the ones elabIR builds for closures alone (step 6; step 7's
 // structs build `.prod .pair .fst .snd` too).
 : s ELAB_CLO_CTORS `callc pack callcE`
-: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr any lit add lt len slen isl trunc inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone chanSend chanRecv chanClose lk getl send taker take callcE self`
+: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr any lit add lt len slen isl trunc set inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone chanSend chanRecv chanClose lk getl send taker take callcE self`
 
 // Can Program.lean's term be `elabIR`'s at all? F when it holds a
 // constructor outside ELAB_CTORS: `elabIs` compares the two terms
