@@ -18,6 +18,17 @@ public import B.PFile
   `off < hn` it hands `nurl_tcp_write2` the rest of `head`, `[off, hn)`,
   and all of `body`, `[0, bn)`. After that it hands `nurl_tcp_write` the
   rest of `body`, `[off - hn, bn)`;
+* `__tcp_write_pair_sync` (`stdlib/std/net.nu`) is the same pair loop,
+  over `p1`'s `n1` bytes then `p2`'s `n2`: while `sent < n1` it hands
+  `nurl_tcp_write2` `[sent, n1)` of `p1` and all of `p2`, then `[sent -
+  n1, n2)` of `p2` alone, and fails on an answer of 0 or less. Its
+  callers pass a buffer and its length: `tcp_write_all` (`vec_data`,
+  `vec_len`, with an empty second), `tcp_write_all2` (`head` and `body`)
+  and `tcp_write_str` (the text and `nurl_str_len`).
+  `__tcp_write_pair_async`, behind `tcp_write_all_async` and the fiber
+  path of the two above, hands the same ranges; on an answer that says
+  the socket would block it waits on the reactor and hands the same
+  ranges again, and its stopping is the reactor's timeout, not modelled;
 * `_tls_ktls_read_into` makes room for `max` bytes past `dst`'s `len` and
   lets `nurl_ktls_recv` store at most `max` there. For application data
   it commits `len + got` with `vec_set_len`. For a control record it
@@ -30,7 +41,10 @@ count asked (B19's assumption). Proven:
 * `sockWrite_ok`: both one-buffer loops hand the kernel only ranges of
   their buffer, and stop;
 * `wr2Step_ok`, `wr2_ok`: every range `_tls_sock_write2` hands the kernel
-  lies inside `head` or inside `body`, and the loop stops;
+  lies inside `head` or inside `body`, and the loop stops. The same holds
+  of `__tcp_write_pair_sync` with `hn = n1`, `bn = n2`; of
+  `__tcp_write_pair_async`, `wr2Step_ok` gives every range of every
+  send, the waits' repeats included;
 * `ktlsRead_ok`: the receive stays inside the room `vec_reserve` made. The
   committed length covers only written cells, the cells below `len` are
   unchanged, and the control-record copy reads only the `got` cells the

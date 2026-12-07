@@ -1,0 +1,3 @@
+### Added
+
+- **formal: the write loops of `std/fs` and `std/net` are cited by phase B.** `__fd_write_all` (behind `fd_write_all`) is B19's write loop over a whole `Vec` (`B.PF.fdWriteAll_ok`): every range it hands `write` lies inside the elements, and it stops. `__tcp_write_pair_sync` (behind `tcp_write_all`, `tcp_write_all2` and `tcp_write_str`) is B26's pair loop: the rest of the first buffer together with all of the second, then the rest of the second, every range inside its buffer, and it stops (`B.TLS.wr2_ok`). `__tcp_write_pair_async` hands the same ranges, including a repeat after a wait (`B.TLS.wr2Step_ok`); its stopping depends on the reactor's timeout, which is not modelled. No axiom beyond Lean's standard three.

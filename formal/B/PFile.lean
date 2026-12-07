@@ -40,7 +40,10 @@ outside a live block is in B1. Proven, for every such kernel:
   bytes that were there, then the bytes the kernel wrote. No cell that
   was never written becomes an element;
 * `wrLoop_ok`: the write loop hands the kernel only ranges inside the
-  slice, and stops;
+  slice, and stops. `__fd_write_all` (`stdlib/std/fs.nu`, behind
+  `fd_write_all`) is the same loop over a whole `Vec`: it hands `write`
+  `[off, n)` of the `n = vec_len` bytes at `vec_data` and fails on an
+  answer of 0 or less (`fdWriteAll_ok`, the loop at base 0);
 * `once_ok`: the same for the reads that call the kernel once, into a
   `Vec`'s room, then commit `base + r` with `vec_set_len`:
   `file_read_chunk` (`stdlib/std/fs.nu`, `nurl_stream_read` into a
@@ -201,6 +204,14 @@ theorem wrLoop_ok {cap base n : Nat} {ans : Nat → Nat → Int} (hcap : base + 
   · rw [dite_eq_right h]; exact ⟨true, rfl⟩
 termination_by n - put
 decreasing_by omega
+
+/-- **`__fd_write_all`** (`stdlib/std/fs.nu`). Over a `Vec` of `n` bytes in a
+    block of `cap ≥ n` cells, the loop at base 0: every range handed to
+    `write` is inside the elements, and the loop stops, by an error or with
+    all `n` written. -/
+theorem fdWriteAll_ok {cap n : Nat} {ans : Nat → Nat → Int} (hcap : n ≤ cap) :
+    ∃ ok, wrLoop cap 0 n ans 0 = some ok :=
+  wrLoop_ok (by omega) 0
 
 /-- One kernel read of at most `n` bytes at `base`, then `vec_set_len` of
     `base + r`: an answer below 0 is the error and commits nothing. -/
