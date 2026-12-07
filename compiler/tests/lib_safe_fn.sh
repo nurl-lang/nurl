@@ -84,6 +84,22 @@ $ `stdlib/core/vec.nu`
 }
 EOF
 
+# Raw reads the scan must see (CodeRabbit on github#2632): a pointer field
+# named with a capital, read through a chain and out of a
+# block; each function compiles only if it is taken for raw (trusted).
+cat > "$L/stdlib/ext/zz_lib_raw_reads.nu" <<'EOF'
+: ZZBox [A] { * A Ptr i n }
+
+@ zz_box_first ( ZZBox i ) b → i { ^ . . b Ptr 0 }
+@ zz_block_first ( ZZBox i ) b → i { ^ . . { b } Ptr 0 }
+EOF
+
+# A narrowing cast to `u` (and `u8`) is no raw construct: safe code.
+cat > "$L/stdlib/ext/zz_lib_casts.nu" <<'EOF'
+@ zz_low_u i x → u { ^ # u & x 255 }
+@ zz_low_u8 i x → u8 { ^ # u8 & x 255 }
+EOF
+
 cat > "$WORK/bad.nu" <<'EOF'
 $ `stdlib/ext/zz_lib_safe_fn.nu`
 @ main → i {
@@ -129,6 +145,22 @@ if (cd "$L" && NURL_STDLIB="$L" "$NURLC" --no-dce stdlib/ext/zz_lib_raw_fn.nu) >
     ok "$T"
 else
     bad "$T" "refused: $(head -c 400 "$WORK/lib.err")"
+fi
+
+T="raw reads behind a capital field name and out of a block"
+if (cd "$L" && NURL_STDLIB="$L" "$NURLC" --no-dce stdlib/ext/zz_lib_raw_reads.nu) > /dev/null 2> "$WORK/reads.err"; then
+    ok "$T"
+else
+    bad "$T" "refused: $(head -c 400 "$WORK/reads.err")"
+fi
+
+# (core IR `fn` header: field 7 the flags, bit 0 the body's raw memory)
+T="a cast to u or u8 leaves a library function safe (flag bit 0 clear)"
+if (cd "$L" && NURL_STDLIB="$L" "$NURLC" --no-dce --emit-core stdlib/ext/zz_lib_casts.nu) > "$WORK/casts.core" 2> "$WORK/casts.err" \
+    && [ "$(awk -F'\t' '$1 == "fn" && ($2 == "zz_low_u" || $2 == "zz_low_u8") && $7 % 2 == 0' "$WORK/casts.core" | wc -l)" -eq 2 ]; then
+    ok "$T"
+else
+    bad "$T" "$(grep '^fn.zz_low' "$WORK/casts.core" | tr '\n' ' ') $(head -c 300 "$WORK/casts.err")"
 fi
 
 if [ $fails -ne 0 ]; then

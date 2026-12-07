@@ -17,7 +17,7 @@
 #  Usage: tools/stdlib_eager.sh [-j N]     (NURLC overrides build/nurlc)
 #  Exit 0 iff every file compiles.
 # ============================================================
-set -u
+set -u -o pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
@@ -33,6 +33,10 @@ find stdlib -name '*.nu' | sort | xargs -P "$JOBS" -I{} sh -c '
     out="$WORK/$(echo "{}" | tr / _).err"
     if ! "$NURLC" --no-dce "{}" > /dev/null 2> "$out"; then echo "{}" >> "$WORK/failed.$$"; else rm -f "$out"; fi
 '
+# (A refusal is a failed.* marker; anything else that stops the pipeline —
+# xargs given a bad -j, a worker that could not start — fails it too.)
+st=$?
+[ $st -eq 0 ] || { echo "stdlib_eager: the compile pipeline failed (exit $st)" >&2; exit 2; }
 if ls "$WORK"/failed.* > /dev/null 2>&1; then
     n=$(cat "$WORK"/failed.* | wc -l)
     echo "stdlib_eager: $n library file(s) do not compile with every function:"

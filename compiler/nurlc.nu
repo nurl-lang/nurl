@@ -61078,9 +61078,12 @@ unsafe @ bck_core_file_name s path → s {
 // library function was before; one taken as safe that is not is refused
 // where it touches raw memory, never silently compiled as safe.
 // A generic struct the standard library declares: its field names, read
-// off the template's text (`{ * A data i len }`: a lower-case word outside
-// parentheses that is no type parameter or keyword), go in g_lib_fields
-// as `[Name` — taken as sealed, as most of them are handles.
+// off the template's text (`{ * A data i len }`: a word outside
+// parentheses that is no type parameter or keyword, read whole, in any
+// case — `{ * A Ptr }` names `Ptr`), go in g_lib_fields as `[Name` — taken
+// as sealed, as most of them are handles. (A type's name outside
+// parentheses, `{ String value }`, goes in too: no read selects it, and
+// one more name only takes more for raw.)
 @ __lib_gen_fields s sname s tparams s body → v {
     ? == g_lib_fields 0 { = g_lib_fields ( nurl_sym_new ) } {}
     : s tag ( nurl_str_cat `[` sname )
@@ -61092,11 +61095,11 @@ unsafe @ bck_core_file_name s path → s {
         : i c ( slice_byte bv k )
         ? == c 40 { = par + par 1 } {}
         ? == c 41 { = par - par 1 } {}
-        ? & == par 0 | & >= c 97 <= c 122 == c 95 {
+        ? | | & >= c 97 <= c 122 & >= c 65 <= c 90 == c 95 {
             : ~ i e k
             ~ & < e n ( __ident_byte ( slice_byte bv e ) ) { = e + e 1 }
             : s w ( nurl_str_slice body k - e k )
-            ? ! | ( str_contains_word tparams w ) ( str_contains_word `i i8 i16 i32 i64 u u8 u16 u32 u64 f f32 f64 b s v` w ) {
+            ? & == par 0 ! | ( str_contains_word tparams w ) ( str_contains_word `i i8 i16 i32 i64 u u8 u16 u32 u64 f f32 f64 b s v` w ) {
                 ( nurl_sym_append_word g_lib_fields w tag )
             } {}
             = k e
@@ -61124,12 +61127,25 @@ unsafe @ bck_core_file_name s path → s {
     : ~ i pd 0
     : ~ i nf 0
     : ~ s pend ``
+    // (…and for a block, `. { x } f`: `depth:count` words for the braces.)
+    : ~ s pendb ``
     ~ & ! raw != ( nurl_lex_type lex ) TT_EOF {
         : i tt ( nurl_lex_type lex )
         ? == tt TT_UNSAFE { = raw T } {}
         ? == tt TT_LBRACE { = depth + depth 1 = inbody T } {}
         ? == tt TT_RBRACE { = depth - depth 1 } {}
         ? & inbody <= depth 0 { break } {}
+        ? & == tt TT_RBRACE != 0 ( nurl_str_len pendb ) {
+            : s top ( str_first_word pendb )
+            : i c ( nurl_str_find top `:` )
+            ? == ( nurl_str_to_int ( nurl_str_slice top 0 c ) ) depth {
+                = pendb ( str_skip_word pendb )
+                = prev tt
+                ( nurl_lex_advance lex )
+                = nf ( nurl_str_to_int ( nurl_str_slice top + c 1 - - ( nurl_str_len top ) c 1 ) )
+                continue
+            } {}
+        } {}
         // (A global that owns what it holds is reached only from raw code:
         // __ownglobal_gate.)
         ? & == tt TT_IDENT != 0 ( nurl_sym_len2 syms ( nurl_lex_val lex ) `__ownglobal` ) { = raw T } {}
@@ -61140,6 +61156,14 @@ unsafe @ bck_core_file_name s path → s {
                     : s sn ( str_first_word ss ) = ss ( str_skip_word ss )
                     ? | == ( nurl_str_get sn 0 ) 91 ( __ty_sealed ( nurl_str_cat `%` sn ) ) { = raw T } {}
                 }
+                = nf - nf 1
+                = prev tt
+                ( nurl_lex_advance lex )
+                continue
+            } {}
+            // (…a positional one, `. . x 1 f`, is one of them too: what
+            // follows it is still read.)
+            ? == tt TT_INT {
                 = nf - nf 1
                 = prev tt
                 ( nurl_lex_advance lex )
@@ -61181,6 +61205,9 @@ unsafe @ bck_core_file_name s path → s {
             : ~ i nd 0
             ~ == ( nurl_lex_type lex ) TT_DOT { = nd + nd 1 ( nurl_lex_advance lex ) }
             ? ( is_ident_tok ( nurl_lex_type lex ) ) {
+                // (The object itself may be a global that owns what it
+                // holds, as anywhere else.)
+                ? & == ( nurl_lex_type lex ) TT_IDENT != 0 ( nurl_sym_len2 syms ( nurl_lex_val lex ) `__ownglobal` ) { = raw T } {}
                 ( nurl_lex_advance lex )
                 = nf nd
             } {
@@ -61188,13 +61215,18 @@ unsafe @ bck_core_file_name s path → s {
                     : s w ( nurl_str_cat3 ( nurl_str_int pd ) `:` ( nurl_str_int nd ) )
                     = pend ? == 0 ( nurl_str_len pend ) w ( nurl_str_cat3 w ` ` pend )
                 } {}
+                // (A block, `. { x } f`: read once its brace closes.)
+                ? == ( nurl_lex_type lex ) TT_LBRACE {
+                    : s w ( nurl_str_cat3 ( nurl_str_int depth ) `:` ( nurl_str_int nd ) )
+                    = pendb ? == 0 ( nurl_str_len pendb ) w ( nurl_str_cat3 w ` ` pendb )
+                } {}
             }
             = prev TT_DOT
             continue
         } {}
         ? == tt TT_HASH {
             ( nurl_lex_advance lex )
-            ? | != ( nurl_lex_type lex ) TT_TYPE_KW ! ( str_contains_word `i i8 i16 i32 i64 u8 u16 u32 u64 f f32 f64 b` ( nurl_lex_val lex ) ) { = raw T } {}
+            ? | != ( nurl_lex_type lex ) TT_TYPE_KW ! ( str_contains_word `i i8 i16 i32 i64 u u8 u16 u32 u64 f f32 f64 b` ( nurl_lex_val lex ) ) { = raw T } {}
             = prev tt
             continue
         } {}
