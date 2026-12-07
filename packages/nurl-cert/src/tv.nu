@@ -133,37 +133,55 @@ $ `tv_core.nu`
 }
 
 // The local slot (an alloca) the address `p` points into, followed back
-// through `getelementptr` and `bitcast` only (`` when it reaches anything
-// else: a load, a parameter, a call, a global).
+// through `getelementptr` and `bitcast`. `` when it reaches what is no
+// local slot's address: a global or constant, a parameter, a load, a field
+// of an aggregate value (`extractvalue`), a call (the analysis's standing
+// premise, as for a whole slot: a slot's address is not stored or handed
+// to a call that hands it back). `?` when it
+// cannot tell: a `phi` or `select` (either way may be into a slot), any
+// other definition, a line it cannot read, or a chain longer than the
+// function's definitions (no SSA chain is). A caller must take `?` as
+// "may be into any slot", never as "into none".
 @ __tv_local_base TvPtrInfo pi s p0 → String {
     : ~ String p ( string_from p0 )
+    : i ndef ( vec_len [String] . pi def_rhs )
     : ~ i hops 0
-    ~ < hops 32 {
+    ~ <= hops ndef {
         : s ps ( string_data p )
         ? ! ( string_starts_with p `%` ) { ^ ( string_new ) } {}
         : i di ( ll_map_get . pi def_idx ps )
         : String d ? >= di 0 ( string_clone ( vec_at [String] . pi def_rhs di ) ) ( string_new )
         ? | ( ll_map_has . pi local ps ) ( string_starts_with d `alloca ` ) { ^ p } {}
-        ? < di 0 { ^ ( string_new ) } {}
+        ? < di 0 { ^ ? ( ll_map_has . pi params ps ) ( string_new ) ( string_from `?` ) } {}
+        ? | | ( string_starts_with d `load ` ) ( string_starts_with d `extractvalue ` ) ( __tv_is_call_rhs d ) { ^ ( string_new ) } {}
         ? ( string_starts_with d `getelementptr ` ) {
             : ( Slice u ) dt ( slice_of_str ( string_data d ) )
             : i dn ( slice_len [u] dt )
             : ~ i off 14
             ? ( ll_at dt off `inbounds ` ) { = off + off 9 } {}
             : ( Vec String ) gops ( ll_split_top dt off dn )
-            ? < ( vec_len [String] gops ) 2 { ^ ( string_new ) } {}
+            ? < ( vec_len [String] gops ) 2 { ^ ( string_from `?` ) } {}
             = p ( ll_arg_value ( string_data ( vec_at [String] gops 1 ) ) )
         } {
             ? ( string_starts_with d `bitcast ` ) {
                 ?? ( string_index_of d ` to ` ) {
                     T ti → { = p ( ll_last_word ( string_data ( string_substr d 0 ti ) ) ) }
-                    F → { ^ ( string_new ) }
+                    F → { ^ ( string_from `?` ) }
                 }
-            } { ^ ( string_new ) }
+            } { ^ ( string_from `?` ) }
         }
         = hops + hops 1
     }
-    ^ ( string_new )
+    ^ ( string_from `?` )
+}
+
+// Is a definition's right-hand side a call (`call …`, `tail call …`,
+// `notail call …`, `musttail call …`)?
+@ __tv_is_call_rhs String d → b {
+    ? ( string_starts_with d `call ` ) { ^ T } {}
+    ? ( string_starts_with d `tail call ` ) { ^ T } {}
+    ? ( string_starts_with d `notail call ` ) { ^ T } {}
+    ^ ( string_starts_with d `musttail call ` )
 }
 
 @ __tv_ptr_root TvPtrInfo pi s p ( Vec String ) seen → i {
@@ -239,10 +257,15 @@ $ `tv_core.nu`
                                     // (a store into the slot itself or into a
                                     // field of it: the whole slot's value is made
                                     // of both)
-                                    ? & == . ms status 1 ( nc_is ( __tv_local_base pi ( string_data . ms ptr ) ) addr ) {
-                                        = any_st T
-                                        ? ( ll_is_reg ( string_data . ms val ) ) {
-                                            ? != ( __tv_ptr_root pi ( string_data . ms val ) seen ) 1 { = all_other F } {}
+                                    ? == . ms status 1 {
+                                        : String sb ( __tv_local_base pi ( string_data . ms ptr ) )
+                                        // (a store it cannot place may be into this slot)
+                                        ? ( nc_is sb `?` ) { = any_st T = all_other F } {}
+                                        ? ( nc_is sb addr ) {
+                                            = any_st T
+                                            ? ( ll_is_reg ( string_data . ms val ) ) {
+                                                ? != ( __tv_ptr_root pi ( string_data . ms val ) seen ) 1 { = all_other F } {}
+                                            } {}
                                         } {}
                                     } {}
                                     = li + li 1
@@ -275,8 +298,10 @@ $ `tv_core.nu`
                                     // when every store into that slot's memory,
                                     // whole or into a field, stores a value from
                                     // outside, as a load of the whole slot is)
+                                    // (`?`: no slot it can name - the address's own
+                                    // root below decides, as for any pointer)
                                     : String lb ( __tv_local_base pi addr )
-                                    ? > ( string_len lb ) 0 {
+                                    ? & > ( string_len lb ) 0 ! ( nc_is lb `?` ) {
                                         : ~ b any_st F
                                         : ~ b all_other T
                                         : i nl ( vec_len [String] . pi all_lines )
@@ -284,7 +309,10 @@ $ `tv_core.nu`
                                         ~ < li nl {
                                             : LlStore ms ( ll_parse_store ( string_data ( vec_at [String] . pi all_lines li ) ) )
                                             ? == . ms status 1 {
-                                                ? ( nc_is ( __tv_local_base pi ( string_data . ms ptr ) ) ( string_data lb ) ) {
+                                                : String sb ( __tv_local_base pi ( string_data . ms ptr ) )
+                                                // (a store it cannot place may be into this slot)
+                                                ? ( nc_is sb `?` ) { = any_st T = all_other F } {}
+                                                ? ( nc_is sb ( string_data lb ) ) {
                                                     = any_st T
                                                     ? ( ll_is_reg ( string_data . ms val ) ) {
                                                         ? != ( __tv_ptr_root pi ( string_data . ms val ) seen ) 1 { = all_other F } {}

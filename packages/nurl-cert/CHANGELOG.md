@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.1] — 2026-12-07
+
+### Fixed
+
+- **A store `tv` cannot place no longer counts as a store into no slot** (AGORA-1141). 0.5.1 made a load out of a field of a local slot read as that slot's value: outside the frame when every store into the slot's memory, whole or into a field, stores a value from outside. It found those stores by following each store's address back through `getelementptr` and `bitcast`, for at most 32 steps. An address it could not follow, past those steps or through a `phi` or `select`, counted as an address outside every slot, so a store of a local pointer into the field went unseen. The load then read as outside the frame, and an owning store through it validated as a hand-off (CodeRabbit on github#2615). An address is now followed as far as the function's definitions reach, and one that ends in a `phi`, a `select`, a definition of any other kind or a line it cannot read may be into any slot: a slot with such a store is not outside. A global, a parameter, a load, an `extractvalue` and a call's result are still no slot's address, the premise the whole-slot rule always had.
+
 ## [0.6.0] — 2026-12-06
 
 Reads the core IR of a nurlc with AGORA-1108's `ty` and `arm` lines (an unsigned type keeps its name; `arm <variant> ?`). With an older nurlc's IR, `tv` reads as before, but `interp` and `fmodel` again take a `u64` field for signed and a guarded arm for one taken on its variant.
