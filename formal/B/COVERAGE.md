@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 14; with none: 17.
-- **Functions in those files**: 1361; named in `formal/B/`: 145.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 15; with none: 16.
+- **Functions in those files**: 1361; named in `formal/B/`: 163.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -35,7 +35,7 @@ function has no model at all.
 | `stdlib/std/btree.nu` | no | 47 | 8 | 39 |
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 0 | 67 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
-| `stdlib/std/deque.nu` | yes | 23 | 0 | 23 |
+| `stdlib/std/deque.nu` | yes | 23 | 18 | 5 |
 | `stdlib/std/fs.nu` | yes | 93 | 0 | 93 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 0 | 40 |
 | `stdlib/std/hashmap.nu` | no | 35 | 8 | 27 |
@@ -144,9 +144,9 @@ Not named: `chan_len`, `chan_is_closed`, `Channel_drop`, `chan_free`, `select_wa
 
 ## `stdlib/std/deque.nu`
 
-Named: none.
+Named: `__dq_ensure`, `deque_new`, `deque_push_back`, `deque_push_front`, `deque_pop_front`, `deque_pop_back`, `deque_get`, `deque_front`, `deque_back`, `__dq_release`, `deque_clear`, `__dq_release_moved`, `Deque_drop`, `Deque_trace`, `Deque_sendck`, `Deque_clone`, `deque_free`, `deque_free_with`.
 
-Not named: `__dq_ensure`, `deque_new`, `deque_len`, `deque_is_empty`, `deque_push_back`, `deque_push_front`, `deque_pop_front`, `deque_pop_back`, `deque_get`, `deque_front`, `deque_back`, `__dq_release`, `DqRelease_drop`, `__dq_drop_elems`, `deque_clear`, `__dq_release_moved`, `__dq_len_at`, `Deque_drop`, `Deque_trace`, `Deque_sendck`, `Deque_clone`, `deque_free`, `deque_free_with`.
+Not named: `deque_len`, `deque_is_empty`, `DqRelease_drop`, `__dq_drop_elems`, `__dq_len_at`.
 
 ## `stdlib/std/fs.nu`
 

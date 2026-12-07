@@ -20,6 +20,7 @@ public import B.BTree
 public import B.Layout
 public import B.Box
 public import B.Cell
+public import B.Deque
 
 @[expose] public section
 
@@ -45,4 +46,7 @@ payload sits in its block and the alignment its accesses claim, on the
 owned one-value block: one owner, the value handed out once, no access after its
 release (`B/Box.lean`). B14: `Cell`, the shared byte block: every access
 through a held handle lands inside its own live block, and the bytes are freed
-once, at the last handle's drop (`B/Cell.lean`). -/
+once, at the last handle's drop (`B/Cell.lean`). B15: `Deque`, the ring
+buffer: every push, pop, read, growth and clone on a represented deque
+succeeds and represents the list it means, and a push never writes over a
+live element (`B/Deque.lean`). -/
