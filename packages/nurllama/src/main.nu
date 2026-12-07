@@ -79,6 +79,7 @@ $ `spec.nu`
 $ `store.nu`
 $ `pull.nu`
 $ `chat.nu`
+$ `vision.nu`
 $ `api.nu`
 $ `convert.nu`
 $ `finetune.nu`
@@ -294,6 +295,8 @@ $ `stdlib/core/slice.nu`
             ( string_push_str gh `hello` )
             ( vec_push [String] toks gh )
             ( vec_push [String] toks ( string_from `<|end|>` ) )
+            // a control token that is a reasoning tag (Qwen4's)
+            ( vec_push [String] toks ( string_from `</think>` ) )
             ( gw_kv_arr_str w `tokenizer.ggml.tokens` toks )
             : ( Vec i ) ty ( vec_new [i] )
             : ~ i k 0
@@ -301,6 +304,7 @@ $ `stdlib/core/slice.nu`
                 ( vec_push [i] ty 1 )
                 = k + k 1
             }
+            ( vec_push [i] ty 3 )
             ( vec_push [i] ty 3 )
             ( gw_kv_arr_i32 w `tokenizer.ggml.token_type` ty )
             : ( Vec String ) mg ( vec_new [String] )
@@ -396,7 +400,7 @@ $ `stdlib/core/slice.nu`
         T g → {
             ?? ( tok_new g ) {
                 T t → {
-                    ( __nl_ck cn == ( tok_n_vocab t ) 11 `BPE: vocab size` )
+                    ( __nl_ck cn == ( tok_n_vocab t ) 12 `BPE: vocab size` )
 
                     // "hello hello" → [hello, Ġhello]; gpt2 adds no BOS
                     : ( Vec i ) e1 ( tok_encode t `hello hello` T )
@@ -416,6 +420,15 @@ $ `stdlib/core/slice.nu`
                     : ( Vec i ) e4 ( tok_encode t `hello hello` T )
                     : ( Vec u ) d4 ( tok_decode t e4 )
                     ( __nl_ck cn ( __nl_bytes_is d4 `hello hello` ) `BPE: decode inverts the byte remap` )
+
+                    // a control token decodes to nothing, but a reasoning or
+                    // call tag stays text for the reasoning split and the
+                    // call parser
+                    : ( Vec i ) e5 ( tok_encode t `hello</think><|end|>` T )
+                    : x5 [i | 8 11 10]
+                    ( __nl_ck cn ( __nl_ids_eq e5 x5 3 ) `BPE: control tokens encode as one token each` )
+                    : ( Vec u ) d5 ( tok_decode t e5 )
+                    ( __nl_ck cn ( __nl_bytes_is d5 `hello</think>` ) `BPE: a control </think> decodes as its text, <|end|> as nothing` )
                 }
                 F e → {
                     ( __nl_ck cn F `BPE: tok_new` )
@@ -431,7 +444,7 @@ $ `stdlib/core/slice.nu`
     // Writes a model file carrying tokenizer.chat_template and reads the
     // style back through the same path a downloaded model takes.
     : ~ i si 0
-    ~ < si 8 {
+    ~ < si 9 {
         : ~ s tpl ``
         : ~ i want CHAT_PLAIN
         ? == si 0 {
@@ -463,6 +476,11 @@ $ `stdlib/core/slice.nu`
         ? == si 6 {
             = tpl `{{ bos_token }}{% for m in messages %}<|turn>{{ m.role }}\n{{ m.content }}<turn|>\n{% endfor %}{# not <start_of_turn> #}`
             = want CHAT_GEMMA4
+        } {}
+        // Qwen4: ChatML whose system turn states the reasoning effort
+        ? == si 8 {
+            = tpl `{{- '<|im_start|>system\n' + 'Reasoning effort is set to ' + effort + '.' -}}{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>{% endfor %}`
+            = want CHAT_QWEN4
         } {}
         // si == 7: no template at all → PLAIN
         ?? ( gw_new 32 ) {
@@ -752,6 +770,40 @@ $ `stdlib/core/slice.nu`
         ^ 0
     } {}
 
+    // `vision-embed MMPROJ IMAGE OUT`: an image through a vision tower alone
+    // — its token rows (f32) into OUT, the token grid on stdout (the tower
+    // checked against a reference: tests/vision_test.sh)
+    ? ( nurl_str_eq cmd `vision-embed` ) {
+        ? < ( vec_len [String] pos ) 4 { ( nurl_eprintln `usage: nurllama vision-embed <mmproj.gguf> <image> <out.f32>` ) ^ 2 } {}
+        : GpuKit kit ( gk_open_best )
+        : b warp ( nurl_str_eq ( gk_backend kit ) `cuda` )
+        ?? ( vis_open kit warp ( string_data ( vec_at [String] pos 1 ) ) ) {
+            T v → {
+                ?? ( image_load ( string_data ( vec_at [String] pos 2 ) ) ) {
+                    T im → {
+                        : i t0 ( monotonic_ns )
+                        ?? ( vis_encode v im ) {
+                            T o → {
+                                : i ms / - ( monotonic_ns ) t0 1000000
+                                : !v IoErr wr ( write_file_bytes ( string_data ( vec_at [String] pos 3 ) ) . o rows )
+                                ?? wr { T _x → {} F _e → { ( nurl_eprintln `cannot write the output file` ) ^ 1 } }
+                                : String m ( string_from `` )
+                                ( string_push_int m . o nx ) ( string_push_str m ` ` ) ( string_push_int m . o ny )
+                                ( string_push_str m ` ` ) ( string_push_int m ms ) ( string_push_str m ` ms, ` )
+                                ( string_push_int m / . v dev_bytes 1048576 ) ( string_push_str m ` MiB of weights` )
+                                ( nurl_println ( string_data m ) )
+                                ^ 0
+                            }
+                            F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }
+                        }
+                    }
+                    F → { ( nurl_eprint `cannot read the image: ` ) ( nurl_eprintln ( image_error ) ) ^ 1 }
+                }
+            }
+            F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }
+        }
+    } {}
+
     ? ( nurl_str_eq cmd `chat-template` ) {
         : ~ s which `plain`
         ?? ( vec_get [String] pos 1 ) {
@@ -770,6 +822,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq which `phi3` ) { = style CHAT_PHI3 } {}
         ? ( nurl_str_eq which `glm5` ) { = style CHAT_GLM5 } {}
         ? ( nurl_str_eq which `glm53` ) { = style CHAT_GLM53 } {}
+        ? ( nurl_str_eq which `qwen4` ) { = style CHAT_QWEN4 = tfmt TOOLS_XML } {}
         // a model (a GGUF file or a checkpoint directory): the style its
         // own template selects
         ? | != 0 ( nurl_str_ends which `.gguf` ) ( hf_is_checkpoint which ) {
@@ -874,12 +927,21 @@ $ `stdlib/core/slice.nu`
                 T pth → {
                     // keep the user's own name when the store can resolve it
                     // (so the UI and /api echo `qwen3-4b`, not a blob path);
-                    // a hub ref needs the fetched path
+                    // a hub ref too once hub has it — its repository and
+                    // revision find the model's vision projector in hub's
+                    // cache; anything else needs the fetched path
                     ?? ( nl_resolve root ( string_data marg ) ) {
                         T sp → {
                             = mdef ( string_from ( string_data marg ) )
                         }
-                        F → { = mdef pth }
+                        F → {
+                            : ~ b keep F
+                            ?? ( hub_path ( string_data marg ) ) {
+                                T hp → { = keep != 0 ( nurl_str_eq ( string_data hp ) ( string_data pth ) ) }
+                                F → {}
+                            }
+                            = mdef ? keep ( string_from ( string_data marg ) ) pth
+                        }
                     }
                 }
                 F → {

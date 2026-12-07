@@ -94,6 +94,22 @@ $ `deps/tokenizer/src/tokenizer.nu`
             F → {}
         }
     } {}
+    // A control token decodes to nothing — but Qwen4's reasoning and call
+    // tags are control tokens (`special` in its tokenizer.json), and a
+    // reply's </think> and <tool_call> must reach the text the reasoning
+    // split and the call parser read (llama.cpp's server keeps them as its
+    // template's preserved tokens). Typed user-defined instead, each still
+    // encodes as its one token and decodes as its text.
+    : ~ i pk 0
+    ~ < pk ( vec_len [i] types ) {
+        ? == ( vec_at [i] types pk ) TT_CONTROL {
+            : s pt ( string_data ( vec_at [String] pieces pk ) )
+            ? | | | ( nurl_str_eq pt `<think>` ) ( nurl_str_eq pt `</think>` ) ( nurl_str_eq pt `<tool_call>` ) ( nurl_str_eq pt `</tool_call>` ) {
+                : b _ok ( vec_set [i] types pk TT_USER )
+            } {}
+        } {}
+        = pk + pk 1
+    }
 
     : ( Vec String ) merges ( vec_new [String] )
     ? == mode TOK_BPE {

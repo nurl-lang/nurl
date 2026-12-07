@@ -45,7 +45,7 @@ $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/b.err" || { echo "FA
 NL="${NCODE_TEST_NURLLAMA:-}"
 if [ -z "$NL" ]; then
     [ -d ../nurllama/src ] || { echo "  SKIP (no ../nurllama to build the relay from; set NCODE_TEST_NURLLAMA)"; exit 0; }
-    (cd ../nurllama && for d in gguf safetensor gpu tokenizer http http-client grad nn gpukit tensor hub nurldb; do
+    (cd ../nurllama && for d in gguf safetensor gpu tokenizer http http-client grad nn gpukit tensor hub nurldb image; do
         [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }; done
      $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/b.err") || { echo "FAIL: build nurllama"; tail -12 "$WORK/b.err"; exit 1; }
     NL="$WORK/nurllama"

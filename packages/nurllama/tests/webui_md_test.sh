@@ -31,11 +31,11 @@ js = s[a + 8:s.index("</script>", a)]
 head = js[:js.index("function g(id)")]
 esc = js[js.index("function esc(s)"):js.index("function human(n)")]
 md = js[js.index("// ── markdown"):js.index("// ── clipboard")]
-open(sys.argv[2], "w", encoding="utf-8").write(head + esc + md + "\nmodule.exports = { md: md };\n")
+open(sys.argv[2], "w", encoding="utf-8").write(head + esc + md + "\nmodule.exports = { md: md, mergeDraft: mergeDraft };\n")
 PY
 
 cat > "$WORK/run.js" <<'JS'
-const { md } = require(process.argv[2]);
+const { md, mergeDraft } = require(process.argv[2]);
 const BT = String.fromCharCode(96), F = BT + BT + BT;
 let pass = 0, fail = 0;
 function check(name, src, wants, nots) {
@@ -74,6 +74,15 @@ check('javascript: link is text only', '[x](javascript:alert(1))', ['x'], ['<a',
 check('raw HTML is escaped', '<img src=x onerror=alert(1)> <script>', ['&lt;img src=x onerror=alert(1)&gt;'], ['<img', '<script']);
 check('a quote cannot leave the href', '[x](https://a.example/"onmouseover=alert(1))', ['&quot;onmouseover'], ['"onmouseover']);
 check('tool call block', '<tool_call>\n{"name":"f"}\n</tool_call>\nafter', ["class='toolcall'", '<p>after</p>']);
+// a refused message back in the composer beside what was typed meanwhile
+function draft(name, refused, typed, want) {
+  const got = mergeDraft(refused, typed);
+  if (got === want) { pass++; console.log('  PASS ' + name); } else { fail++; console.log('  FAIL ' + name + '\n    got: ' + JSON.stringify(got)); }
+}
+draft('refused draft into an empty composer', 'hello', '', 'hello');
+draft('refused draft kept beside text typed while it was out', 'hello', 'and more', 'hello\n\nand more');
+draft('a composer that already holds the refused draft is left as it is', 'hello', 'hello there', 'hello there');
+draft('an empty refused draft leaves the typed text', '', 'typed', 'typed');
 console.log('webui_md_test: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
 JS

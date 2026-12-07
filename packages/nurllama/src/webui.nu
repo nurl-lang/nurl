@@ -87,8 +87,9 @@
   .conv span { flex:1; overflow:hidden; text-overflow:ellipsis; }
   .conv i { font-style:normal; color:var(--muted); flex:none; font-size:13px; }
   .conv small { color:var(--muted); flex:none; font-size:11px; max-width:70px; overflow:hidden; text-overflow:ellipsis; }
-  .conv .del { visibility:hidden; border:none; background:none; color:var(--muted); cursor:pointer; padding:0 4px; }
-  .conv:hover .del { visibility:visible; }
+  .conv .del { opacity:0; border:none; background:none; color:var(--muted); cursor:pointer; padding:0 4px; }
+  .conv:hover .del, .conv .del:focus-visible { opacity:1; }
+  .linkbtn { border:none; background:none; padding:0; font:inherit; color:var(--accent); text-decoration:underline; cursor:pointer; }
   .conv:hover { background:var(--hover); } .conv.active { background:var(--active); color:var(--strong); }
   .conv span.live { flex:none; }
   .live { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); flex:none; }
@@ -224,7 +225,7 @@
   /* ── small screens: the sidebar slides in, the bar is icons ── */
   #menubtn, #scrim { display:none; }
   .ico { display:none; }
-  @media (hover:none) { .conv .del { visibility:visible; } .actions { opacity:1; } }
+  @media (hover:none) { .conv .del { opacity:1; } .actions { opacity:1; } }
   @media (max-width: 760px) {
     body { height:100dvh; }
     #side { position:fixed; left:0; top:0; bottom:0; width:min(84vw,300px); z-index:35; transform:translateX(-100%); transition:transform .22s ease; box-shadow:0 0 30px var(--shadow); }
@@ -285,6 +286,7 @@
       </div>
       <div class="opts">
         <label><input type="checkbox" id="think" onchange="saveOpts()"> Think (stream the model's reasoning)</label>
+        <label id="effortl" style="display:none" title="How long the model reasons before it answers (while Think is on)">Effort <select id="effort" onchange="saveEffort()"></select></label>
         <label>Max tokens <select id="maxtok" onchange="saveOpts()"><option>1024</option><option>4096</option><option selected>8192</option><option>32768</option></select></label>
       </div>
       <div id="rono">Read-only: an API client drives this session. It updates here as the client works.</div>
@@ -358,6 +360,13 @@
   function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; }
   function esc(s) { return String(s).split("&").join("&amp;").split("<").join("&lt;").split(">").join("&gt;"); }
   function escA(s) { return esc(s).split('"').join("&quot;").split("'").join("&#39;"); }
+  // A refused message back in the composer, beside what was typed while it
+  // was out: neither is lost (the refused one first, as it was written first).
+  function mergeDraft(refused, typed) {
+    if (!String(typed).trim()) return refused;
+    if (!String(refused).trim() || typed.indexOf(refused) === 0) return typed;
+    return refused + "\n\n" + typed;
+  }
   function human(n) { if (!n) return ""; var u = ["B","KB","MB","GB","TB"], i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; }
   function fmt(n) { return Number(n).toLocaleString("en-US"); }
   function base(p) { var a = p.split("/"); return a[a.length - 1]; }
@@ -869,6 +878,8 @@
 
   async function loadConvs() { convList = await api("GET", "/web/conversations"); drawConvs(); }
   function drawConvs() {
+    // (a Delete that had the keyboard's focus gets it back after a redraw)
+    var fa = document.activeElement, fdel = fa && fa.dataset ? fa.dataset.convdel : undefined;
     var box = g("convs"); box.innerHTML = "";
     var byId = {}, kids = {}, roots = [];
     convList.forEach(function (c) { byId[c.id] = c; });
@@ -878,7 +889,7 @@
       d.style.paddingLeft = (16 + Math.min(depth, 4) * 14) + "px";
       if (c.parent_id >= 0) { var ic = el("i", "", "⎇"); ic.title = "A branch"; d.appendChild(ic); }
       d.appendChild(el("span", "", c.title || "New chat"));
-      var x = el("button", "del", "×"); x.title = "Delete";
+      var x = el("button", "del", "×"); x.type = "button"; x.title = "Delete"; x.dataset.convdel = String(c.id);
       x.onclick = async function (ev) {
         ev.stopPropagation(); if (busy) return;
         if (!confirm("Delete this conversation?" + (kids[c.id] ? " Its branches stay." : ""))) return;
@@ -887,6 +898,7 @@
       d.appendChild(x);
       d.onclick = function () { if (!busy) openConv(c.id); };
       box.appendChild(d);
+      if (fdel === String(c.id)) x.focus({ preventScroll: true });
       (kids[c.id] || []).forEach(function (k) { row(k, depth + 1); });
     }
     roots.forEach(function (c) { row(c, 0); });
@@ -950,7 +962,7 @@
     setBusy(true); status("busy", "generating…");
     ctl = new AbortController();
     try {
-      var r = await raw("POST", "/web/chat/stream", { conversation_id: cur, content: text, attachments: atts.map(function (a) { return a.id; }), think: g("think").checked, max_tokens: +g("maxtok").value }, ctl.signal);
+      var r = await raw("POST", "/web/chat/stream", { conversation_id: cur, content: text, attachments: atts.map(function (a) { return a.id; }), think: g("think").checked, effort: efforts.length ? g("effort").value : "", model: current, max_tokens: +g("maxtok").value }, ctl.signal);
       var rd = r.body.getReader(), dec = new TextDecoder(), buf = "", done = null;
       for (;;) {
         var x = await rd.read(); if (x.done) break;
@@ -988,7 +1000,7 @@
       body.classList.remove("cursor");
       if (!started) {
         // not stored: the message and its files are the draft again
-        if (!val("inp")) { g("inp").value = text; grow(); }
+        g("inp").value = mergeDraft(text, g("inp").value); grow();
         repending(sentFiles);
       }
       if (err.name === "AbortError") col.appendChild(el("div", "stats", started ? "stopped — a stopped reply is not kept" : "stopped — the message was not sent"));
@@ -1136,6 +1148,9 @@
   function remState(s) { return s.closed ? "closed" : !s.connected ? "away" : s.busy ? "working" : "connected"; }
   function remName(s) { return s.title || ("ncode · " + base(s.cwd || "") ); }
   function drawRems() {
+    // (the list is drawn anew every few seconds: a Delete that had the
+    // keyboard's focus gets it back)
+    var fa = document.activeElement, fdel = fa && fa.dataset ? fa.dataset.remdel : undefined;
     var box = g("rems"); box.innerHTML = "";
     g("remhead").className = "sechead" + (remList.length ? "" : " none");
     remList.forEach(function (s) {
@@ -1144,8 +1159,12 @@
       d.appendChild(el("span", "", remName(s)));
       d.appendChild(el("small", "", st === "working" ? "working" : st === "closed" ? "closed" : ago(s.updated)));
       d.title = (s.client || "ncode") + " · " + s.cwd + " · " + s.model + " · " + st;
+      var x = el("button", "del", "×"); x.type = "button"; x.title = "Delete"; x.dataset.remdel = String(s.id);
+      x.onclick = function (ev) { ev.stopPropagation(); remDelete(s.id); };
+      d.appendChild(x);
       d.onclick = function () { if (!busy) openRem(s.id); };
       box.appendChild(d);
+      if (fdel === String(s.id)) x.focus();
     });
   }
   function openRem(id) {
@@ -1180,6 +1199,20 @@
         ". Σ: every request's tokens together — prompts " + fmt(t.prompt || 0) + ", replies " + fmt(t.completion || 0) +
         (t.compressed ? ". Compressed " + t.compressed + " time" + (t.compressed === 1 ? "" : "s") : "") });
   }
+  async function remDelete(id) {
+    if (!confirm("Delete this remote session? ncode is disconnected, and what it said here is gone.")) return;
+    try {
+      await api("DELETE", "/web/remote/" + id);
+      if (remCur === id) newChat();
+      loadRems();
+    } catch (e) { toast("Could not delete: " + e.message, true); }
+  }
+  async function remClose() {
+    var my = remCur;
+    if (my === null || !confirm("Disconnect ncode from this session? It stops mirroring here; the transcript stays.")) return;
+    try { await api("POST", "/web/remote/" + my + "/close"); loadRems(); pollRem(); }
+    catch (e) { toast("Could not disconnect: " + e.message, true); }
+  }
   async function remAnswer(id, yes) {
     try { await api("POST", "/web/remote/" + remCur + "/answer", { id: id, yes: yes }); pollRem(); }
     catch (e) { toast("Could not answer: " + e.message, true); }
@@ -1187,7 +1220,12 @@
   function remBanner(d) {
     var b = el("div", "banner"), st = remState(d);
     b.textContent = (d.client || "ncode") + " · " + d.cwd + " · " + d.model + " · " +
-      (st === "closed" ? "closed: ncode left this session" : st === "away" ? "ncode is not answering (away?)" : st === "working" ? "working" : "connected — write below");
+      (st === "closed" ? "closed: ncode left this session, or was disconnected" : st === "away" ? "ncode is not answering (away?)" : st === "working" ? "working" : "connected — write below");
+    if (st !== "closed") {
+      b.appendChild(document.createTextNode(" · "));
+      var a = el("button", "linkbtn", "Disconnect"); a.type = "button"; a.id = "remdisc"; a.title = "Close the session: ncode stops mirroring it here"; a.onclick = remClose;
+      b.appendChild(a);
+    }
     return b;
   }
   function remEv(e) {
@@ -1219,12 +1257,16 @@
     remTokens(d.tokens);
     var c = g("chat"), stick = remVer < 0 || c.scrollHeight - c.scrollTop - c.clientHeight < 120;
     var old = g("remtail"); if (old) old.remove();
+    // (the banner is drawn anew with each poll: a Disconnect that had the
+    // keyboard's focus gets it back)
+    var discF = document.activeElement && document.activeElement.id === "remdisc";
     if (d.events) {
       c.innerHTML = ""; remHead = remBanner(d); c.appendChild(remHead);
       d.events.forEach(remEv);
       if (!d.events.length) c.appendChild(el("div", "rnote", "Nothing yet: what ncode and you say shows here."));
       remVer = d.events_version;
     } else if (remHead) { var nb = remBanner(d); remHead.replaceWith(nb); remHead = nb; }
+    if (discF && g("remdisc")) g("remdisc").focus({ preventScroll: true });
     var tail = el("div"); tail.id = "remtail"; c.appendChild(tail);
     if (d.busy && (d.live || d.think)) {
       var lc = addMsg("assistant"); tail.appendChild(lc.parentNode);
@@ -1249,9 +1291,15 @@
   }
 
   // ── models ──
+  // (each /web/models answer applies only if no later request was made:
+  // an older one must not bring back the model a pick replaced)
+  var modelsSeq = 0;
   async function loadModels() {
+    var my = ++modelsSeq;
     var m = await api("GET", "/web/models");
+    if (my !== modelsSeq) return;
     models = m.models; current = m.current;
+    drawEfforts(m.efforts || []);
     var sel = g("modelsel"); sel.innerHTML = "";
     if (!current) { var o0 = el("option", "", "— pick a model —"); o0.value = ""; sel.appendChild(o0); }
     var groups = { file: "Models directory", hub: "Hugging Face cache", pulled: "nurllama pull store" }, seen = false;
@@ -1266,8 +1314,27 @@
     sel.title = current;
     refreshStatus(m.resident);
   }
+  // the reasoning efforts the model's template takes (none: Think is on/off only)
+  var efforts = [];
+  function drawEfforts(list) {
+    efforts = list;
+    var sel = g("effort"), want = localStorage.getItem("nl_effort") || "high";
+    sel.innerHTML = "";
+    list.forEach(function (e) { var o = el("option", "", e); o.value = e; sel.appendChild(o); });
+    sel.value = list.indexOf(want) >= 0 ? want : (list.indexOf("high") >= 0 ? "high" : list[0] || "");
+    g("effortl").style.display = list.length ? "" : "none";
+    sel.disabled = !g("think").checked;
+  }
   function refreshStatus(resident) {
-    if (resident === undefined) { api("GET", "/web/models").then(function (m) { refreshStatus(m.resident); }).catch(function () {}); return; }
+    // (another browser may have changed the model: its menu and efforts then)
+    if (resident === undefined) {
+      var my = ++modelsSeq;
+      api("GET", "/web/models").then(function (m) {
+        if (my !== modelsSeq) return;
+        if (m.current !== current || JSON.stringify(m.efforts || []) !== JSON.stringify(efforts)) loadModels(); else refreshStatus(m.resident);
+      }).catch(function () {});
+      return;
+    }
     if (!current) status("err", "no model selected");
     else if (resident === current) status("ok", "ready · " + base(current));
     else status("", base(current) + " · loads on the first message");
@@ -1444,10 +1511,16 @@
       updateCtx();
     } catch (e) { toast("could not save: " + e.message, true); if (my === sysSeq) sysLock(false); }
   }
-  function saveOpts() { localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value); }
+  function saveOpts() {
+    localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value);
+    g("effort").disabled = !g("think").checked;
+  }
+  // (the effort only when it is picked: a model without the saved one shows
+  // another without forgetting it)
+  function saveEffort() { if (efforts.length) localStorage.setItem("nl_effort", g("effort").value); }
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") { closeDl(); closeSys(); g("lightbox").classList.remove("show"); sideOpen(false); }
-    if ((e.key === "l" || e.key === "L") && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT" && !e.ctrlKey && !e.metaKey) toggleLog();
+    if ((e.key === "l" || e.key === "L") && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "SELECT" && !e.ctrlKey && !e.metaKey) toggleLog();
   });
 
   async function init() {
