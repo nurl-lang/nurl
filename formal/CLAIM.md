@@ -1708,7 +1708,9 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   that holds a destructor value is handed to a `letd` first thing and
   assigned nothing (`A2.Dtor.glue_takes_apart`, from `unpair_typed`); its
   first step, from a store with no orphan, is that `unpair` and nothing
-  else (`A2.Dtor.struct_glue_unpairs`, `unpair_forced`); the
+  else (`A2.Dtor.struct_glue_unpairs`, `unpair_forced`), and the run
+  from the struct's frame's end through the glue's call to its fields
+  bound is one theorem (`A2.Dtor.struct_end_unpairs`); the
   hand-overs come before anything that can panic, so each such field is
   in a destructor frame of its own, whose end runs its destructor and
   whose unwind runs it too (`scopeD_end_runs_dtor`,
@@ -2405,7 +2407,11 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   destructors INSIDE a value are shown for a struct's fields (Agora #616),
   an enum's payload (Agora #632) and a closure's environment (Agora
   #609), above, as shapes of the glue the typing forces plus the frames'
-  steps; not as one theorem about a run.
+  steps. The runs into them are theorems (`A2.Dtor.struct_end_unpairs`
+  from a struct's frame's end to its fields bound, `enum_glue_arm`,
+  `hand_drop_calls`), and the fields' frames' runs are `ends_run` /
+  `unwinds_run`; their composition over a whole glue body is not one
+  theorem.
   See Agora #542–#544, #609, #611, #616, #632.
 
 The rules are stricter than nurlc's in these places:

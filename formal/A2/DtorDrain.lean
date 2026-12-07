@@ -456,6 +456,65 @@ theorem struct_glue_unpairs {P : Prog} {f : Nat} {t : Ty} (h : GlueOK P f t) :
   rw [hb]
   exact unpair_forced hy hx hz hxz hno
 
+/-- The inside of a call of a glue (one `sink` parameter, an integer
+    result not owned) on a frame's end, its result slot `n`, around the
+    glue's body `s` renamed to its frame (`callStmt`, `callIn`). -/
+def glueIn (n : Var) (s : Stmt) : Stmt :=
+  .scope n (.seq (.scope (n + 2) (.seq (.frozen (List.range (n + 1)) []
+    (.scope (n + 1) s)) (.assign n (.var (n + 2))))) .skip)
+
+/-- A step lifts through the call's frames. -/
+theorem glueIn_step {P : Prog} {m m' : Mem} {n : Var} {s s' : Stmt}
+    (h : Step P m s (.ok m' s')) : Step P m (glueIn n s) (.ok m' (glueIn n s')) :=
+  Step.scopeIn (Step.seqL (Step.scopeIn (Step.seqL (Step.frozenIn (Step.scopeIn h)))))
+
+/-- A glue's call on a frame's end is `glueIn` of its body, its variables
+    placed from the frame's base. -/
+theorem callStmt_glue {fn : Fn} {T : Ty} (hps : fn.params = [(.sink, T)]) (hres : fn.resOwn = false)
+    (x n : Var) :
+    callStmt fn [x] (n + 1) n .skip = glueIn n (fn.body.rename (fun v => n + 1 + v)) := by
+  simp [callStmt, callIn, resFrame, glueIn, hres, hps, inoutArgs, wrapParams]
+  congr 1; funext v; unfold callRen
+  rcases v with _ | v <;> simp
+
+/-- The store a glue's body starts from, after a frame's end called it on
+    `x`'s value `v` (`glue_end_calls`). -/
+noncomputable def glueMem (m : Mem) (fn : Fn) (x : Var) (v : Val) : Mem :=
+  (sinkCallMem { m with nv := m.nv + 1 }.sweepD fn x m.nv v).sweepD
+
+/-- **A struct's destructor, from its frame's end to its fields bound**
+    (AGORA-1172). The end of a destructor frame whose binding owns a struct
+    calls the struct's glue, which binds it to its `sink` parameter and
+    takes it apart, each field to a binding of its own: a run of three
+    steps, each with its marking sweep (`glue_end_calls`,
+    `struct_glue_unpairs`). From there the fields' `letd` frames in the
+    glue's tail run (`ends_run`, `unwinds_run`). Where no orphan waits at
+    any step. -/
+theorem struct_end_unpairs {P : Prog} {f : Nat} {t : Ty} (h : GlueOK P f t) :
+    ∃ fn y z s, P[f]? = some fn ∧ fn.body = .unpair 0 y z s ∧ s.pureGlue = true ∧
+      ∀ (m : Mem) (x : Var) (a b : Val),
+        m.st x = some ⟨true, some (.pair a b)⟩ → m.st m.nv = none →
+        (glueMem m fn x (.pair a b)).st (m.nv + 1 + y) = none →
+        (glueMem m fn x (.pair a b)).st (m.nv + 1 + z) = none → y ≠ z →
+        ¬ Orphan { m with nv := m.nv + 1 }.sweepD → ¬ Orphan (glueMem m fn x (.pair a b)) →
+        ¬ Orphan ((((glueMem m fn x (.pair a b)).set (m.nv + 1) ⟨true, none⟩).set (m.nv + 1 + y)
+            ⟨a.owns, some a⟩).set (m.nv + 1 + z) ⟨b.owns, some b⟩).sweepD →
+        Steps P m (.scopeD x f .skip)
+          (.ok ((((glueMem m fn x (.pair a b)).set (m.nv + 1) ⟨true, none⟩).set (m.nv + 1 + y)
+              ⟨a.owns, some a⟩).set (m.nv + 1 + z) ⟨b.owns, some b⟩).sweepD
+            (.scope x (glueIn m.nv (.scope (m.nv + 1 + y) (.scope (m.nv + 1 + z)
+              (s.rename (fun v => m.nv + 1 + v))))))) := by
+  obtain ⟨fn, a0, b0, hfn, ht, hps, _, hres, _, _, _, _, y, z, s, hb, hg⟩ := h
+  refine ⟨fn, y, z, s, hfn, hb, hg, fun m x a b hx hr hy hz hyz hno1 hno2 hno3 => ?_⟩
+  have h1 := glue_end_calls (P := P) hfn hps hx rfl hr hno1 hno2
+  rw [callStmt_glue hps hres] at h1
+  have hp : (glueMem m fn x (.pair a b)).st (m.nv + 1 + 0) = some ⟨true, some (.pair a b)⟩ := by
+    simp [glueMem, sinkCallMem, Mem.set, upd]
+  have h2 := (unpair_forced (P := P) (s := s.rename (fun v => m.nv + 1 + v)) hp hy hz
+    (fun h => hyz (Nat.add_left_cancel h)) hno2 _).2 rfl
+  rw [hb] at h1
+  exact Steps.trans h1 (.step (Step.scopeIn (glueIn_step h2)) (.done hno3) .refl)
+
 /-! ### A closure's drop method: from the hand-over into the code
 
 A call through a closure package whose code takes its first argument as a

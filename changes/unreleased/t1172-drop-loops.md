@@ -11,3 +11,4 @@
   - The same lemmas hold for elements that hold views of older bindings (Agora #782): each element moved out is bound armed with those views (`A2.Dtor.endOK_bind_views`). The `…DN_typed` lemmas ask for no element type free of views.
   - `A2.Dtor.hand_drop_calls`: a closure's drop method runs from the hand-over of the environment into the code's body, the environment bound as the code's `sink` parameter. The hand-over is the call's only step (`A2.Dtor.hand_drop_forced`). `formal/CLAIM.md` said this run was not traced.
   - `A2.Dtor.struct_glue_unpairs`: a struct's glue takes its value apart first thing, each field to a binding of its own, and that step is forced (`unpair_forced`).
+  - `A2.Dtor.struct_end_unpairs`: a struct's destructor is one run, from its frame's end through the glue's call to its fields bound.
