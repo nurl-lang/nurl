@@ -8,6 +8,12 @@
   (89 for an RTX 4090, 52 for a GTX 970), 0 off CUDA. What a kernel family
   keys on — the tensor cores' `m16n8k16` MMAs exist from 80.
 
+### Fixed
+
+- `gpu_graph_begin` refuses (F) while another capture is open: a second
+  begin, on another device, replaced the stream launches ride and the
+  first capture was never ended. One capture at a time per process.
+
 ## [0.18.0] — 2026-12-05
 
 Several devices in one process. Every call made through a handle now binds
