@@ -45357,6 +45357,15 @@ unsafe @ __ty_no_address s ty0 i depth → b {
     ? | | | > ( int_width ty ) 0 ( seq ty `double` ) ( seq ty `float` ) ( __is_vec_num_ty ty ) { ^ T } {}
     ? ( seq ty `%String` ) { ^ T } {}
     ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( __ty_no_address ( __vec_elem_llvm ty ) depth ) } {}
+    // A Box owns its slot as a Vec owns its buffer: what an owned one
+    // holds is its payload, so it holds an address iff the payload can.
+    // (Its `{ s ptr }` read as a struct with a pointer field said yes, and
+    // a value-bearing arm whose value is a Box kept its own Box locals past
+    // its exit: they leaked, AGORA-1166. A lent Box is the value's
+    // ownership bit's to answer, as a lent Vec's is.)
+    ? & != 0 ( nurl_str_starts ty `%Box__` ) ( __ty_std_named ty `Box` ) {
+        ^ ( __ty_no_address ( nurl_llty ( __inst_targ ty 0 ) ) depth )
+    } {}
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
         : s a ( __wrap_part ty 0 )
         : s b ( __wrap_part ty 1 )
