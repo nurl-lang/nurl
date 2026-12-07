@@ -19,6 +19,7 @@ public import B.Callback
 public import B.BTree
 public import B.Layout
 public import B.Box
+public import B.Cell
 
 @[expose] public section
 
@@ -42,4 +43,6 @@ call the container holds each of its elements once (`B/Callback.lean`:
 payload sits in its block and the alignment its accesses claim, on the
 16-aligned blocks every storage place has (`B/Layout.lean`). B13: `Box`, the
 owned one-value block: one owner, the value handed out once, no access after its
-release (`B/Box.lean`). -/
+release (`B/Box.lean`). B14: `Cell`, the shared byte block: every access
+through a held handle lands inside its own live block, and the bytes are freed
+once, at the last handle's drop (`B/Cell.lean`). -/

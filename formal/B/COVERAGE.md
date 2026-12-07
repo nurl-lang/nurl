@@ -15,16 +15,16 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 13; with none: 18.
-- **Functions in those files**: 1361; named in `formal/B/`: 126.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 14; with none: 17.
+- **Functions in those files**: 1361; named in `formal/B/`: 145.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
 | `stdlib/core/box.nu` | yes | 17 | 12 | 5 |
 | `stdlib/core/builtins.nu` | yes | 0 | 0 | 0 |
-| `stdlib/core/cell.nu` | yes | 15 | 0 | 15 |
-| `stdlib/core/mem.nu` | yes | 7 | 3 | 4 |
-| `stdlib/core/rcbox.nu` | yes | 16 | 4 | 12 |
+| `stdlib/core/cell.nu` | yes | 15 | 15 | 0 |
+| `stdlib/core/mem.nu` | yes | 7 | 4 | 3 |
+| `stdlib/core/rcbox.nu` | yes | 16 | 7 | 9 |
 | `stdlib/core/slice.nu` | no | 32 | 3 | 29 |
 | `stdlib/core/string.nu` | yes | 76 | 19 | 57 |
 | `stdlib/core/symtab.nu` | yes | 11 | 0 | 11 |
@@ -66,21 +66,21 @@ Not named: none.
 
 ## `stdlib/core/cell.nu`
 
-Named: none.
+Named: `__cell_make`, `cell_new`, `cell_zero`, `cell_for_native`, `Cell_share`, `Cell_drop`, `cell_size`, `cell_ptr`, `cell_ptr_as`, `cell_is_null`, `cell_read_u8`, `cell_write_u8`, `cell_zero_fill`, `cell_clone`, `cell_free`.
 
-Not named: `__cell_make`, `cell_new`, `cell_zero`, `cell_for_native`, `Cell_share`, `Cell_drop`, `cell_size`, `cell_ptr`, `cell_ptr_as`, `cell_is_null`, `cell_read_u8`, `cell_write_u8`, `cell_zero_fill`, `cell_clone`, `cell_free`.
+Not named: none.
 
 ## `stdlib/core/mem.nu`
 
-Named: `alloc`, `mem_replace`, `raw_block_zero`.
+Named: `alloc`, `mem_replace`, `raw_block`, `raw_block_zero`.
 
-Not named: `zalloc`, `raw_block`, `raw_block_ptr`, `mem_release_rest`.
+Not named: `zalloc`, `raw_block_ptr`, `mem_release_rest`.
 
 ## `stdlib/core/rcbox.nu`
 
-Named: `rcbox_new`, `rcbox_ptr`, `rcbox_share`, `rcbox_release`.
+Named: `rcbox_new`, `rcbox_ptr`, `rcbox_share`, `rcbox_release`, `shared_new`, `shared_clone`, `Shared_drop`.
 
-Not named: `rcbox_zero`, `shared_new`, `shared_zero`, `shared_null`, `shared_ptr`, `shared_addr`, `shared_clone`, `Shared_share`, `Shared_drop`, `shared_into_word`, `shared_from_word`, `shared_publish_once`.
+Not named: `rcbox_zero`, `shared_zero`, `shared_null`, `shared_ptr`, `shared_addr`, `Shared_share`, `shared_into_word`, `shared_from_word`, `shared_publish_once`.
 
 ## `stdlib/core/slice.nu`
 
