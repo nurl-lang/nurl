@@ -249,3 +249,37 @@ other half of the gap stays:
 
 Step 1 (the sweep roots at owned slots and follows shares only) is
 therefore needed whatever step 3 becomes.
+
+## S2a: where a dependency through a share lands (AGORA-1158)
+
+A shares-only sweep keeps a block only when an owned slot, a pin or a
+static literal reaches it through shares. So `Landed`'s and `ArcLanded`'s
+share case has to say more than "the root reaches memory" (`RootMem`). It
+splits in two:
+
+* **(A) Root-local.** The value lies in the payload of a block that the
+  dependency's own root reaches through shares: a share in the root's node
+  (its owned tree, or the top of its borrowed value), then through the
+  payloads of blocks so reached. The kill discipline keeps this. `Eff.kills`
+  ends a `.share` dependency on every effect that may drop a share
+  (`drop`, `dropIn`, `dropInAt`, `replace`), and only `realloc` keeps one,
+  which moves a share without dropping it. A move re-roots the dependency
+  at the new owner, which holds the share (`Entry.rootTo`).
+* **(B) Store-wide, as `MInv.rootb_cell`.** A live binding whose borrowed
+  slot holds a share of `k` has `k` reached through counted shares from an
+  owned slot (`SReached`). The proof is by induction back along its
+  dependencies, which `rootbLt` makes well-founded. This is
+  `MInv.cell_step`'s pattern, with a share's payload chain in place of a
+  cell's owner.
+
+S0's "the sweep keeps it" lemma then needs only `SReached`, and S3's premise
+is (B) for every block of the store.
+
+Open spots for (A):
+
+* `takeB_viewsOK`: an element taken out of `o` leaves a borrow's
+  `⟨o, share⟩` dependency. The borrow now holds the element, so the
+  dependency is re-rooted at the borrow, or killed.
+* The armed owner, which may be dead: an edit that drops a share its
+  destructor's view is through. This is step 3's (a)/(b)/(c) for armed
+  bindings only.
