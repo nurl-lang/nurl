@@ -2501,14 +2501,14 @@ unsafe @ gk_record_dev GpuKit kit inout GkCall c s kname s body i nblocks i bloc
 // record has no such scalar. Any value is safe: a scalar is never an
 // address, and every index the kernel forms from it is still checked
 // against the buffers the record holds.
-unsafe @ gk_launch_set_i64 inout GkLaunch l s name i x → b {
+@ gk_launch_set_i64 inout GkLaunch l s name i x → b {
     : i k ( __gkc_launch_scalar l name )
     ? < k 0 { ^ F } {}
     ( vec_put [i] . l args k ( gpu_arg_i64 x ) )
     ^ T
 }
 
-unsafe @ gk_launch_set_f64 inout GkLaunch l s name f x → b {
+@ gk_launch_set_f64 inout GkLaunch l s name f x → b {
     : i k ( __gkc_launch_scalar l name )
     ? < k 0 { ^ F } {}
     ( vec_put [i] . l args k ( f64_to_bits x ) )
