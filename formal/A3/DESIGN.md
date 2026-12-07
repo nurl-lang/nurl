@@ -1796,13 +1796,11 @@ no live entry anywhere lands in the payload. Instead:
   `Step.waitPanic` lets it panic.
 - *A second read by the same holder is counted*, not taken again: each
   `rw_read` makes its own view, and the writer waits for all of them.
-- *When the read ends.* The runtime unlocks at the guard's drop; the model's
-  view lives until no slot reaches it, which may be later, when a dead
-  borrow's slot still holds a handle into the payload. The two agree on
-  every live binding: no live borrow of the payload outlives the guard
-  (`rguard_get_path`, `exitScope`). This is A3.1's phase-D obligation for
-  `Arc`, unchanged, and it is not proven here. Until it is, a writer the
-  runtime lets in may wait in the model.
+- *When the read ends.* The runtime unlocks at the guard's drop. Since
+  AGORA-1158 the model's view block leaves the store exactly when its
+  counted shares, the guard's, are gone (`A3.reach_count_iff`). A handle
+  a dead borrow's slot still holds keeps nothing, so a writer the runtime
+  lets in is let in by the model too.
 - `% NotSend` on guards is not modeled: a model guard may cross a spawn
   (more programs, all safe). `% Frozen` is the share dependency. (Closed
   by `% NotSend` guards, below: the crossing check refuses a value that
@@ -1920,9 +1918,9 @@ writer bit are the runtime's rwlock, trusted base).
 
 **Not proven here.**
 - deadlock freedom, and that a waiting reader or writer is ever let in;
-- A3.1's phase-D obligation, which here is that the runtime's unlock at the
-  guard's drop agrees with the model's sweep of the view on every live
-  binding;
+- that the runtime's unlock is the guard's drop (phase D; the model's side,
+  that the view block leaves with its last counted share, is
+  `A3.reach_count_iff`, AGORA-1158);
 - payloads that hold shares, views or closures, and library handles in a
   payload (A3.5);
 - that `rw_try_write`'s check-out after a `some` never waits (the model's
@@ -5039,9 +5037,10 @@ cloned there by `arc_clone`; nurlc has no `RGuard` clone, and since #837
 `arc_clone` takes `arc` shares only. And #837 refuses a guard in a lock's
 or an `Arc`'s payload, where this check, panicking on a guard kept on its
 thread, was stricter than nurlc's at run time.) The phase-D
-note on a guard crossing a spawn (A3.3, `CLAIM.md`) is closed; the one on
+note on a guard crossing a spawn (A3.3, `CLAIM.md`) is closed. The one on
 the view's sweep (a view lives until no slot reaches it, after the guard's
-drop) stays.
+drop) is closed by AGORA-1158: the view block leaves with the guard
+(`A3.reach_count_iff`).
 
 ### (C) Shares in a slice's elements
 

@@ -1010,10 +1010,14 @@ the LLVM / C11 memory model rather than redefining it.
       `main_safe`, `main_no_leak`, `main_no_leak_panic`;
       `A3.rwDtor_claim`: `A3.claim` over it; `guard_drop_reaps`: the
       guard's drop reaps the `Vec` on the dropping thread).
-    - **Not proven here (phase D):** a view lives until no slot reaches
-      it, which may be after the guard's drop, where the runtime unlocks.
-      As for `Arc`'s refcount, phase D must show that no live binding
-      reaches the payload through the guard once it is dropped.
+    - **The guard's end** (AGORA-1158). A view of the guard's block
+      keeps nothing; only a counted share does. So the guard's block
+      leaves the store exactly when the guard, its counted share, is
+      dropped (`A3.reach_count_iff`). A writer waits only while that
+      block lives, as the runtime unlocks at the guard's drop. A live
+      view of the payload still lands in a block that counted shares
+      reach (`A2.MInv.rootSK`). What stays for phase D is that the
+      runtime's unlock is that drop.
   - **A3.5** *(proven)* — a library handle whose copies are
     one state (`PNCounter`, a `TcpConn`, a `Cell`): Send, not Sync.
     - **The calculus.** A handle is a cell share (`Val.cell k`, type
