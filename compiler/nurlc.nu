@@ -819,6 +819,10 @@ $ `stdlib/core/slice.nu`
 : ~ i g_ec_line -1  // per word of the function being read: the line in effect there (eng_link)
 : ~ i g_fc_first_stmt -1  // the offset of the body's first statement
 : ~ i g_sx_ix -1  // a function's name (interned) → its summary record + 1, for the ones the engine does not walk (declared, derived)
+: ~ i g_sx_pend -1  // a declared summary's name (interned) → which eng_prim call in eng_prims declares it (1 the first), until it is read (__sx_lookup)
+: ~ i g_sx_mode 0  // eng_prim: 0 reads its summary, 1 only notes the name (g_sx_pend), 2 reads only call g_sx_pick
+: ~ i g_sx_cnt 0  // eng_prim calls so far in this pass over eng_prims
+: ~ i g_sx_pick 0
 : ~ i g_sx_next 0  // the next record past the module's functions
 : ~ i g_sx_tmp -1  // __sx_set's vectors: the set's entries, and the words of one
 : ~ i g_sx_one -1
@@ -12837,8 +12841,9 @@ unsafe @ eng_sq_reset → v {
     ? == 0 g_sq_cap {
         = g_sq ( __eng_grown 0 0 1024 )
         = g_sq_cap 1024
-        = g_sq_memo ( __eng_grown 0 0 * ENG_SQ_MEMO 4 )
-        ( nurl_memset # s g_sq_memo 0 * * ENG_SQ_MEMO 4 8 )
+        // (zeroed by the allocator: fresh pages, none written or touched
+        // until a memo entry is)
+        = g_sq_memo # i ( nurl_zalloc * * ENG_SQ_MEMO 4 8 )
     } {}
     : *i st # *i # s g_sq
     = . st 0 0
@@ -15167,7 +15172,7 @@ unsafe @ eng_keep_fn → v {
     ? == tmpl 0 { ^ -1 } {}
     ? == 0 ( nurl_str_len ( eng_str tmpl ) ) { ^ -1 } {}
     ? < g_sx_ix 0 { ^ -1 } {}
-    ^ - ( im_get g_sx_ix tmpl 0 ) 1
+    ^ ( __sx_lookup tmpl )
 }
 
 // Is `w` one or more digits?
@@ -27779,6 +27784,12 @@ unsafe @ eng_byte s w i k → i {
         ( nurl_print `\t` ) ( nurl_print shares ) ( nurl_print `\t` ) ( nurl_print catches ) ( nurl_print `\n` )
         ^ v
     } {}
+    // (A summary is read when the engine first asks for it, not before:
+    // a module calls a few of these, and reading every one cost a small
+    // module's compile 1.5% - __sx_lookup.)
+    = g_sx_cnt + g_sx_cnt 1
+    ? == g_sx_mode 1 { ( im_put g_sx_pend ( __core_in name ) g_sx_cnt ) ^ v } {}
+    ? & == g_sx_mode 2 != g_sx_cnt g_sx_pick { ^ v } {}
     : i r ( sx_new )
     ( im_put g_sx_ix ( __core_in name ) + r 1 )
     ( sm_put r SM_STATE 2 )
@@ -27813,6 +27824,21 @@ unsafe @ eng_byte s w i k → i {
 // The declared summary of `name` (interned), -1 none.
 @ sx_declared i name → i {
     ? < g_sx_ix 0 { ^ -1 } {}
+    ^ ( __sx_lookup name )
+}
+
+// The summary record of `name` (interned), -1 none: one read already, or
+// a declared one read now, from the one eng_prim call that declares it.
+@ __sx_lookup i name → i {
+    : i have ( im_get g_sx_ix name 0 )
+    ? != have 0 { ^ - have 1 } {}
+    ? < g_sx_pend 0 { ^ -1 } {}
+    : i k ( im_get g_sx_pend name 0 )
+    ? == k 0 { ^ -1 } {}
+    ( im_put g_sx_pend name 0 )
+    = g_sx_mode 2 = g_sx_pick k = g_sx_cnt 0
+    ( eng_prims )
+    = g_sx_mode 0
     ^ - ( im_get g_sx_ix name 0 ) 1
 }
 
@@ -29945,7 +29971,10 @@ unsafe @ eng_print_types → v {
     ? >= g_sx_ix 0 { ^ } {}
     ( sx_new )
     = g_sx_next - g_sx_next 1
+    = g_sx_pend ( im_new )
+    = g_sx_mode 1 = g_sx_cnt 0
     ( eng_prims )
+    = g_sx_mode 0
 }
 
 // The engine, on the module the walk just compiled: what it says goes
