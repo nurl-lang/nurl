@@ -360,6 +360,13 @@
   function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; }
   function esc(s) { return String(s).split("&").join("&amp;").split("<").join("&lt;").split(">").join("&gt;"); }
   function escA(s) { return esc(s).split('"').join("&quot;").split("'").join("&#39;"); }
+  // A refused message back in the composer, beside what was typed while it
+  // was out: neither is lost (the refused one first, as it was written first).
+  function mergeDraft(refused, typed) {
+    if (!String(typed).trim()) return refused;
+    if (!String(refused).trim() || typed.indexOf(refused) === 0) return typed;
+    return refused + "\n\n" + typed;
+  }
   function human(n) { if (!n) return ""; var u = ["B","KB","MB","GB","TB"], i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; }
   function fmt(n) { return Number(n).toLocaleString("en-US"); }
   function base(p) { var a = p.split("/"); return a[a.length - 1]; }
@@ -993,7 +1000,7 @@
       body.classList.remove("cursor");
       if (!started) {
         // not stored: the message and its files are the draft again
-        if (!val("inp")) { g("inp").value = text; grow(); }
+        g("inp").value = mergeDraft(text, g("inp").value); grow();
         repending(sentFiles);
       }
       if (err.name === "AbortError") col.appendChild(el("div", "stats", started ? "stopped — a stopped reply is not kept" : "stopped — the message was not sent"));
