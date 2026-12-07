@@ -89,10 +89,13 @@ scene(640, 480).save(f"{w}/photo.jpg", quality=92)
 PY
 
 BUDGET=1024
-# (no CUDA device: a skip, not four failures — any other error fails below)
-if ! NURLLAMA_IMAGE_TOKENS=$BUDGET "$WORK/nurllama" vision-embed "$MM" "$WORK/tiny.png" "$WORK/probe.f32" >/dev/null 2>"$WORK/probe.err" &&
-   grep -q "needs a CUDA device" "$WORK/probe.err"; then
-    echo "  SKIP (no CUDA device: $(tail -1 "$WORK/probe.err"))"; exit 0
+# (no CUDA device: a skip, not four failures; any other error of the
+# probe is a failure of its own)
+if ! NURLLAMA_IMAGE_TOKENS=$BUDGET "$WORK/nurllama" vision-embed "$MM" "$WORK/tiny.png" "$WORK/probe.f32" >/dev/null 2>"$WORK/probe.err"; then
+    if grep -q "needs a CUDA device" "$WORK/probe.err"; then
+        echo "  SKIP (no CUDA device: $(tail -1 "$WORK/probe.err"))"; exit 0
+    fi
+    bad "probe embed: $(tail -1 "$WORK/probe.err")"
 fi
 
 echo "[2/2] vision-embed against transformers"

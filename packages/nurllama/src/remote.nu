@@ -713,7 +713,9 @@ $ `weblog.nu`
 // mirroring — and with `drop` it is gone too, from the history and then
 // from the list. REM_NONE when it is not this browser's; REM_FAIL when the
 // history could not delete it — it stays, closed, for its owner to delete
-// again (a restart brings it back closed, never deleted in part).
+// again. A restart brings it back as its state was last written: closed,
+// unless that write failed too (persistence is best effort: __rem_save
+// logs a failure) — never deleted in part.
 @ rem_end i id s guid b drop → i {
     : ~ RemList st ( locked_take [RemList] g_rem )
     : ~ i at -1
