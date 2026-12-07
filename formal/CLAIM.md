@@ -1706,7 +1706,9 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   it could only free the fields with no code. In a typed program the
   glue's body is an `unpair` of its parameter whose every field of a type
   that holds a destructor value is handed to a `letd` first thing and
-  assigned nothing (`A2.Dtor.glue_takes_apart`, from `unpair_typed`); the
+  assigned nothing (`A2.Dtor.glue_takes_apart`, from `unpair_typed`); its
+  first step, from a store with no orphan, is that `unpair` and nothing
+  else (`A2.Dtor.struct_glue_unpairs`, `unpair_forced`); the
   hand-overs come before anything that can panic, so each such field is
   in a destructor frame of its own, whose end runs its destructor and
   whose unwind runs it too (`scopeD_end_runs_dtor`,

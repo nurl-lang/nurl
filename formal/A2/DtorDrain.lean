@@ -415,6 +415,47 @@ theorem enum_glue_arm {P : Prog} {f : Nat} {a b : Ty} (h : EnumGlueOK P f (.sum 
   · rw [hb]; exact isl_arm hp hno
   · rw [hb]; exact isr_arm hp hno
 
+/-! ## A struct's glue: its fields, each a binding of its own -/
+
+/-- **Taking a struct apart is forced.** From a store with no orphan, where
+    `y` owns a pair and the two fresh slots are free and distinct, the step
+    of `unpair y x z s` moves the fields into `x` and `z`, `y` left moved,
+    and nothing else. -/
+theorem unpair_forced {P : Prog} {m : Mem} {y x z : Var} {s : Stmt} {v w : Val}
+    (hy : m.st y = some ⟨true, some (.pair v w)⟩) (hx : m.st x = none) (hz : m.st z = none)
+    (hxz : x ≠ z) (hno : ¬ Orphan m) :
+    ∀ r, Step P m (.unpair y x z s) r ↔
+      r = .ok (((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).set z ⟨w.owns, some w⟩)
+        (.scope x (.scope z s)) := by
+  intro r
+  constructor
+  · intro h
+    cases h with
+    | reap _ hb _ => exact (hno ⟨_, _, _, _, _, hb⟩).elim
+    | unpair hy' _ _ _ => rw [hy] at hy'; cases hy'; rfl
+    | waitPanic hw => exact hw.elim
+  · rintro rfl
+    exact Step.unpair hy hx hz hxz
+
+/-- **A struct's glue takes its value apart first thing** (AGORA-1172). The
+    glue's body is `unpair 0 x z s` (`GlueOK`). Under any renaming a call
+    applies, from a store with no orphan where the parameter owns the
+    struct, its first step binds each field to a binding of its own, and
+    nothing else: the fields' `letd` frames in `s` run from there
+    (`ends_run`, `unwinds_run`). -/
+theorem struct_glue_unpairs {P : Prog} {f : Nat} {t : Ty} (h : GlueOK P f t) :
+    ∃ fn x z s, P[f]? = some fn ∧ fn.body = .unpair 0 x z s ∧ s.pureGlue = true ∧
+      ∀ (ρ : Var → Var) (m : Mem) (v w : Val), ¬ Orphan m →
+        m.st (ρ 0) = some ⟨true, some (.pair v w)⟩ → m.st (ρ x) = none → m.st (ρ z) = none →
+        ρ x ≠ ρ z →
+        ∀ r, Step P m (fn.body.rename ρ) r ↔
+          r = .ok (((m.set (ρ 0) ⟨true, none⟩).set (ρ x) ⟨v.owns, some v⟩).set (ρ z) ⟨w.owns, some w⟩)
+            (.scope (ρ x) (.scope (ρ z) (s.rename ρ))) := by
+  obtain ⟨fn, _, _, hfn, _, _, _, _, _, _, _, _, x, z, s, hb, hg⟩ := h
+  refine ⟨fn, x, z, s, hfn, hb, hg, fun ρ m v w hno hy hx hz hxz => ?_⟩
+  rw [hb]
+  exact unpair_forced hy hx hz hxz hno
+
 /-! ### A closure's drop method: from the hand-over into the code
 
 A call through a closure package whose code takes its first argument as a
