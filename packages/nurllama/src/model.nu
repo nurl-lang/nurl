@@ -768,10 +768,18 @@ $ `stdlib/core/slice.nu`
 // panic in `f` gives them back too — the engine as `f` left it, every
 // store into it whole — before it goes on to the `recover` that catches
 // it (the HTTP server's: api.nu __api_gen_locked), so the next request
-// finds the model, and the device, free.
+// finds the model, and the device, free. A panic part way leaves no PRM
+// binding in force (a later plan's kernels must not read this one's
+// PRM) and a hybrid model's recurrent states at no position (they may
+// have gone on part way: its sequence, and any snapshot saved from it,
+// starts again at 0), as a recorded device failure does.
 @ __lm_with Llm h ( @ v inout LlmImpl ) f → v {
     : ~ LlmImpl m ( __lm_take h )
     : !v PanicInfo pr ( recover \ → v { ( f m ) } )
+    ?? pr { T _ → {} F _ → {
+            ( lk_prm_off )
+            = . m ssm_pos -1
+        } }
     ( __lm_give h m )
     ?? pr { T _ → {} F pi → { ( nurl_panic ( string_data . pi msg ) ) } }
 }
@@ -2534,7 +2542,14 @@ $ `stdlib/core/slice.nu`
     = . m chunk_len ? == 0 & arena_mode 2 -1 0
     : ~ b mtp_off F
     ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = mtp_off T } {} } F → {} }
-    : b tied < ( gguf_find_tensor gg `output.weight` ) 0
+    // tied: the output projection is the token table — neither source
+    // carries one of its own (a checkpoint directory's GGUF holds metadata
+    // alone: its lm_head, plain or an EXL3 trellis, is the safetensors')
+    : ~ b tied < ( gguf_find_tensor gg `output.weight` ) 0
+    ?? . m st {
+        T ss → { ? | >= ( stset_find ss `lm_head.weight` ) 0 >= ( stset_find ss `lm_head.trellis` ) 0 { = tied F } {} }
+        F → {}
+    }
     // the devices, and across several each layer's (after the chunk mode:
     // every device's set starts with it)
     ?? ( __lm_devplan m gg mtp_off tied ? ctx_max ? < model_ctx 4096 model_ctx 4096 . m n_ctx gords ) {
@@ -6212,6 +6227,9 @@ $ `stdlib/core/slice.nu`
     : b sin_ok ( __lm_sin_apply m )
     : ~ i r -1
     ? & sin_ok . m hybrid {
+        // (no snapshot while it is being written: one that fails or
+        // panics part way leaves none, not the last one half replaced)
+        = . m snap_pos -1
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
         : ~ b ok T
         : ~ i L 0

@@ -80,8 +80,22 @@ for f in "sqlite3 -lsqlite3" "pq -lpq"; do
     [ -f "$ROOT/stdlib/runtime.$1" ] || continue
     "$CLANG" "$WORK/probe.c" "$2" -o "$WORK/probe" > /dev/null 2>&1 && FEATURE_LIBS="$FEATURE_LIBS $2"
 done
+# runtime.o is bitcode from the compiler that built the toolchain (its
+# runtime.cc), and bitcode reads forward only: a CLANG that is another
+# compiler links a runtime of its own — the same source and feature
+# defines (runtime.cflags), its LLVM — as nurl.sh's does.
+RUNTIME_O="$ROOT/stdlib/runtime.o"
+if [ -f "$ROOT/stdlib/runtime.cc" ] && [ -f "$ROOT/stdlib/runtime.cflags" ] \
+        && [ "$("$CLANG" --version 2>/dev/null | head -1)" != "$(cat "$ROOT/stdlib/runtime.cc")" ]; then
+    RUNTIME_O="$WORK/runtime.o"
+    # shellcheck disable=SC2046  # (runtime.cflags: a flag list)
+    "$CLANG" -O2 -flto $(cat "$ROOT/stdlib/runtime.cflags") -c "$ROOT/stdlib/runtime.c" \
+        -o "$RUNTIME_O" > "$WORK/runtime.log" 2>&1 \
+        || { bad "a runtime for $CLANG builds" "$(tail -3 "$WORK/runtime.log")"; RUNTIME_O=""; }
+fi
 # shellcheck disable=SC2086  # (flag lists, split on purpose)
-if "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" "$ROOT/stdlib/runtime.o" \
+if [ -z "$RUNTIME_O" ]; then :
+elif "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" "$RUNTIME_O" \
         -lm -lpthread ${DL_LIB--ldl} $FEATURE_LIBS -o "$WORK/prog" > "$WORK/build.log" 2>&1; then
     "$WORK/prog" > "$WORK/out.txt" 2>&1
     rc=$?

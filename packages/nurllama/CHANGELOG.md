@@ -6,6 +6,14 @@ All notable changes to the `nurllama` package.
 
 ### Fixed
 
+- A panic in a model call, recovered (the HTTP server's), leaves no PRM
+  binding in force for a later plan and a hybrid model's recurrent
+  states at no position, as a device failure does: the next evaluation
+  starts the sequence at 0. A snapshot being saved is none until it is
+  whole, so one that fails part way is never restored.
+- A checkpoint directory whose safetensors carry `lm_head.weight` (or an
+  EXL3 `lm_head`) is untied: the split planner no longer counts its
+  host-side token table as device memory, and the arena leaves it out.
 - A recurrent snapshot also saves and restores the token history the
   n-gram embeddings read; a failed restore, or a failed reset of the
   recurrent and PLE state, restarts the sequence.
