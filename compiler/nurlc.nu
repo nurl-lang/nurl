@@ -499,6 +499,13 @@ $ `stdlib/core/slice.nu`
 : i VK_TEMP 2
 : ~ i g_el -1  // the function's loans, 3 words each: place, kind, the key it was made under (a sequence)
 : ~ i g_el_ix -1  // a key → the loan's number + 1
+: ~ i g_el_rawf -1  // a loan → the raw-pointer field whose read made it (rawf_handover, g_eng_rawwalk), -1 for one two fields' reads made
+: ~ i g_el_hand -1  // a stand-in → the loan it stands in for (rawf_handover, g_eng_rawwalk)
+: ~ i g_eff_const 0  // 1 while a store of a constant is applied: it puts no pointer anywhere (rawf_handover)
+: ~ i g_rf_seq 0  // a count of the walk's field reads and hand-offs, in walk order (rawf_touch, g_eng_rawwalk)
+: ~ i g_rf_born -1  // a loan a raw-pointer field's read made → when it was last made (g_rf_seq)
+: ~ i g_rf_lt -1  // such a loan → when a holder of it was last handed to code that may free what it points to
+: ~ i g_rf_vt -1  // a variable → when it, or a pointer read out of its fields, was last handed so
 : ~ i g_el_key -1  // a key being put together
 : ~ i g_el_end -1  // where and why each loan ended, 3 words a loan: the line * 4096 + how (0: none recorded; how: EC_* + the effect * 16 + EN_* * 256), the place the effect was on (for a call, the argument handed over), the callee
 : ~ i g_el_undo -1  // each write to g_el_end, 4 words: the record's first word, its 3 words before - an arm no path leaves undoes its own (el_arm_end)
@@ -729,6 +736,7 @@ $ `stdlib/core/slice.nu`
 : i TG_STALE 9001
 : i TG_IXSHIFT 9002  // a loan inside one element by its index, after that element's index may have changed: the same loan at any element (AGORA-1120)
 : i TG_IXRELY 9003  // …and one an effect inside another element left by its index
+: i TG_HAND 9004  // a stand-in for a loan a raw-pointer field's read made, once a constant is stored there (rawf_handover, AGORA-1153)
 : ~ i g_pp -1  // tuples kept for the module: pairs, 2 words each (a tuple of n is a pair of a tuple of n-1 and its last)
 : ~ i g_pp_ix -1  // (first * 2^32 + second) → the pair + 1
 : ~ i g_sm -1  // the summaries, SM_W words a function (by its number); each set a place in g_sm_w, 0 the empty one
@@ -14374,7 +14382,7 @@ unsafe @ eng_keep_fn → v {
     ( __ep_init )
     ? < g_fv_ty 0 {
         = g_fv_ty ( wv_new ) = g_fv_pidx ( wv_new ) = g_fp ( wv_new ) = g_fp_mode ( wv_new )
-        = g_el ( wv_new ) = g_el_ix ( im_new ) = g_el_key ( wv_new ) = g_el_idx ( wv_new ) = g_el_rely ( wv_new )
+        = g_el ( wv_new ) = g_el_ix ( im_new ) = g_el_key ( wv_new ) = g_el_idx ( wv_new ) = g_el_rely ( wv_new ) = g_el_rawf ( im_new ) = g_el_hand ( im_new ) = g_rf_born ( im_new ) = g_rf_lt ( im_new ) = g_rf_vt ( im_new )
     } {}
     ( eng_open f )
     ( eng_sq_reset )
@@ -14411,6 +14419,10 @@ unsafe @ eng_keep_fn → v {
     = g_f_ix 0 = g_eff_ix 0 = g_kill_ix 0
     ( wv_drop g_el_ix )
     = g_el_ix ( im_new )
+    ? != 0 g_eng_rawwalk {
+        ( wv_drop g_el_rawf ) ( wv_drop g_el_hand ) ( wv_drop g_rf_born ) ( wv_drop g_rf_lt ) ( wv_drop g_rf_vt )
+        = g_el_rawf ( im_new ) = g_el_hand ( im_new ) = g_rf_born ( im_new ) = g_rf_lt ( im_new ) = g_rf_vt ( im_new )
+    } {}
     // (the records and their log are made anew for each function: the
     // largest function's would otherwise stay allocated to the end)
     ? < g_el_end 0 { = g_el_loops ( wv_new ) } { ( wv_drop g_el_end ) ( wv_drop g_el_undo ) }
@@ -16974,6 +16986,14 @@ unsafe @ eng_byte s w i k → i {
 @ eng_kills i eff i p i l b sc → b {
     ? ! ( el_is_loan l ) { ^ F } {}
     : i q ( el_place l )
+    // (a loan handed over by a constant stored into the raw-pointer field
+    // it was read out of: the struct's release, or another constant stored
+    // into it, leaves what the pointer points at; any other change to the
+    // struct may store the pointer back, and ends it - rawf_handover,
+    // AGORA-1153)
+    ? & != 0 g_eng_rawwalk & == ( pl_var q ) ( pl_var p ) | ( ep_prefix ( pl_path q ) ( pl_path p ) ) ( ep_prefix ( pl_path p ) ( pl_path q ) ) {
+        ? >= ( im_get g_el_hand l -1 ) 0 { ^ & & & == g_eff_const 0 != g_ek_ctx EC_SCOPE != g_ek_ctx EC_RET != g_ek_ctx EC_REL } {}
+    } {}
     // (a stand-in ends as a view of the whole value would)
     : i k ? ( el_pself l ) LK_VIEW ( el_kind l )
     // (AGORA-1120: an effect inside one element of a Vec or slice by its
@@ -17830,6 +17850,156 @@ unsafe @ eng_byte s w i k → i {
     ^ cont
 }
 
+// Can a store of a constant into raw-pointer field `target` of a sealed
+// representation hand over what the field held? Only where nothing the
+// struct does at its release reaches memory but through that field: its
+// destructor's body names no path of it outside the field and its summary
+// changes nothing outside it, and no other field owns anything (a pointer
+// read out of the field may point into one). Then a pointer read out of
+// the field before views nothing the struct still keeps (AGORA-1153).
+@ rawf_handover_ok i target → b {
+    : i path ( pl_path target )
+    : i n ( ep_len path )
+    ? == n 0 { ^ F } {}
+    : i cont ( pl_make ( pl_var target ) ( ep_take path - n 1 ) )
+    : i t ( eng_ty_of cont )
+    ? ! ( eng_raw_rep t ) { ^ F } {}
+    // (…inside no payload a handle reaches: a store through another handle
+    // would be a store into it the stand-in does not see)
+    ? | ( ep_has_star ( pl_path cont ) ) != 0 ( sq_len ( shared_tails cont ) ) { ^ F } {}
+    : i fe ( ep_last path )
+    : i fr ( ep_child 0 fe )
+    : ~ i k 0
+    ~ < k ( et_at t ET_F_N ) {
+        : i ft ( et_field_ty t k )
+        ? != ( ee_of ( et_field_name t k ) ) fe {
+            ? ( et_reaches_dtor ft 0 ) { ^ F } {}
+            ? & & ( et_owning ft ) != ( et_kind ft ) EK_PTR != ( et_kind ft ) EK_S { ^ F } {}
+        } {}
+        = k + k 1
+    }
+    // (its destructor, walked or not: a body the engine has not read
+    // could free anything through the struct)
+    : s ty ( eng_str ( et_at t ET_NAME ) )
+    ? ( __is_libh ty ) { ^ F } {}
+    ? ! ( __has_user_drop ty ) { ^ T } {}
+    : i f ( ef_find ( eng_intern ( nurl_str_cat `drop__` ( nurl_sym_get2 g_impl_name_syms `drop##` ty ) ) ) )
+    ? | < f 0 >= f ( wv_len g_rd_at ) { ^ F } {}
+    : i at - ( wv_at g_rd_at f ) 1
+    ? < at 0 { ^ F } {}
+    : ~ i r 0
+    ~ < r ( wv_at g_rd_w at ) {
+        ? ! ( ep_prefix fr ( wv_at g_rd_w + + at 1 r ) ) { ^ F } {}
+        = r + r 1
+    }
+    : i sm ( eng_summary_of ( ef_at f EF_NAME ) )
+    ? < sm 0 { ^ F } {}
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_EFFECTS ) {
+        : i te ( sm_at sm SM_EFFECTS e )
+        ? & == ( tp_at te 3 0 ) 0 ! ( ep_prefix fr ( tp_at te 3 1 ) ) { ^ F } {}
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n sm SM_REGIONS ) {
+        ? <= - ( tp_at ( sm_at sm SM_REGIONS e ) 4 3 ) 1 0 { ^ F } {}
+        = e + e 1
+    }
+    ^ T
+}
+
+// A constant stored into raw-pointer field `target` (rawf_handover_ok):
+// the live loans a read of the field made on its struct (g_el_rawf) are
+// handed over on this path. Whatever holds one holds a stand-in for it
+// instead (g_el_hand), which the struct's release does not end: the
+// pointer it keeps is no longer the struct's. Any other change to the
+// struct ends it as it would the loan: it may store the pointer back
+// (eng_kills). A loan that ended stays ended. A loan reads of two fields
+// made, or a loop's later round made again (a stale stand-in), is kept
+// (AGORA-1153).
+@ rawf_handover i st i target → v {
+    ? ! ( rawf_handover_ok target ) { ^ } {}
+    : ~ i v 0
+    ~ < v ( st_nv st ) {
+        : i av ( st_av st v )
+        ? != av 0 {
+            : ~ i loans ( av_loans av )
+            : ~ b chg F
+            : ~ i k 0
+            ~ < k ( sq_len ( av_loans av ) ) {
+                : i l ( sq_at ( av_loans av ) k )
+                ? ( rawf_can_hand st l target ) { = loans ( sq_add ( sq_del loans l ) ( rawf_stand_in st l ) ) = chg T } {}
+                = k + k 1
+            }
+            : ~ i held ( av_held av )
+            ? != held 0 {
+                : i tmp ( wv_new )
+                : ~ b hchg F
+                = k 0
+                ~ < k ( sq_len held ) {
+                    : i he ( sq_at held k )
+                    : i l ( he_loan he )
+                    ? ( rawf_can_hand st l target ) { ( wv_push tmp ( he_make ( he_path he ) ( rawf_stand_in st l ) ) ) = hchg T } { ( wv_push tmp he ) }
+                    = k + k 1
+                }
+                ? hchg { = held ( sq_set_of_wv tmp ) = chg T } {}
+                ( wv_drop tmp )
+            } {}
+            ? chg { ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) ) } {}
+        } {}
+        = v + v 1
+    }
+}
+
+// Is loan `l` one rawf_handover hands over at a constant stored into
+// `target`: made by a read of that field, still live, and since that read
+// neither it nor its struct was handed to code that may free what the
+// pointer points to (rawf_touch)? The engine sees no raw free: such code
+// may have freed the block through the field already, and the struct's
+// release, which the loan would have waited for, is then no longer what
+// frees it.
+@ rawf_can_hand i st i l i target → b {
+    ? != ( im_get g_el_rawf l -2 ) target { ^ F } {}
+    ? ( sq_has ( st_dead st ) l ) { ^ F } {}
+    : i born ( im_get g_rf_born l 0 )
+    ^ & > born ( im_get g_rf_lt l 0 ) > born ( im_get g_rf_vt ( pl_var target ) 0 )
+}
+
+// Operand `op`, of value `av`, handed to code that may free what a raw
+// pointer in it points to - a call, a closure made or run, a literal, a
+// part of another value it is stored into: the loans of raw-pointer field
+// reads it holds, and the variables they were read out of, and `op`'s own
+// variable, are marked (rawf_can_hand).
+@ rawf_touch i op i av → v {
+    = g_rf_seq + g_rf_seq 1
+    ? ( op_is_place op ) { ( im_put g_rf_vt ( pl_var op ) g_rf_seq ) } {}
+    ? == av 0 { ^ } {}
+    ( rawf_touch_ls ( av_loans av ) )
+    ( rawf_touch_ls ( held_loans ( av_held av ) ) )
+}
+
+@ rawf_touch_ls i ls → v {
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        : i f ( im_get g_el_rawf l -2 )
+        ? != f -2 {
+            ( im_put g_rf_lt l g_rf_seq )
+            ? >= f 0 { ( im_put g_rf_vt ( pl_var f ) g_rf_seq ) } {}
+        } {}
+        = k + k 1
+    }
+}
+
+// The stand-in for loan `l` (rawf_handover): a loan on the same place,
+// made under its own key.
+@ rawf_stand_in i st i l → i {
+    ( el_key2 TG_HAND l )
+    : i h ( eng_loan st ( el_place l ) ( el_kind l ) )
+    ( im_put g_el_hand h l )
+    ^ h
+}
+
 // The value of operand `op`, read. The key for a loan the read makes is
 // (`ktag`, `ka`): the caller's, so each read in a statement makes its own.
 @ eng_read i st i op i line i ktag i ka → i {
@@ -17913,6 +18083,13 @@ unsafe @ eng_byte s w i k → i {
             ? >= cont 0 {
                 ( el_key2 ktag ka )
                 : i cl ( eng_loan st cont LK_VIEW )
+                // (the field it was read out of: a constant stored there hands
+                // the pointer over, rawf_handover; -1 for a loan two fields'
+                // reads make)
+                : i was ( im_get g_el_rawf cl -2 )
+                ? == was -2 { ( im_put g_el_rawf cl op ) } { ? != was op { ( im_put g_el_rawf cl -1 ) } {} }
+                = g_rf_seq + g_rf_seq 1
+                ( im_put g_rf_born cl g_rf_seq )
                 // (its loan, not an alias: what is done through the
                 // pointer is done to memory the struct owns, not to it)
                 ^ ( av_make OW_L ( sq_add ( av_loans v ) cl ) ( av_alias v ) ( av_held v ) ( av_call v ) )
@@ -22206,6 +22383,7 @@ unsafe @ eng_byte s w i k → i {
         = g_rd_given_new & & & ( op_is_place aop ) == ( pl_path aop ) 0 & == ( smb_mode sb i ) PM_INOUT ( smw_has ( smb sb SM_CREDITS ) i ) ! ( et_has_udrop ( eng_ty_of aop ) )
         : i av ( eng_read st aop line TG_ARG + * site 256 i )
         = g_rd_given_new F
+        ? != 0 g_eng_rawwalk { ( rawf_touch aop av ) } {}
         ? & ( smw_has ( smb sb SM_ELEMS ) i ) != ( av_own av ) OW_N {
             ( check_live st ( av_loans av ) ( av_held av ) WK_VALUE 0 line )
             : i al ( av_alias av )
@@ -23935,6 +24113,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i i 0
     ~ < i n {
         : i op ( wv_at ops i )
+        ? & != 0 g_eng_rawwalk ( op_is_place op ) { ( rawf_touch op ( st_av st ( pl_var op ) ) ) } {}
         : i fp ( ep_child 0 ( ee_cap i ) )
         : b byref & walked != 0 & ( efp_flags f i ) 8
         ? & byref ( op_is_place op ) {
@@ -24497,6 +24676,11 @@ unsafe @ eng_byte s w i k → i {
     : i avs ( wv_new )
     : ~ i i 0
     ~ < i n { ( wv_push avs ( eng_read st ( wv_at ops + i 1 ) line TG_ARG + + * site 256 i 1 ) ) = i + i 1 }
+    ? != 0 g_eng_rawwalk {
+        ( rawf_touch cop cav )
+        = i 0
+        ~ < i n { ( rawf_touch ( wv_at ops + i 1 ) ( wv_at avs i ) ) = i + i 1 }
+    } {}
     ( clo_args_frozen st cav ops avs line )
     ( run_closures st ( av_held cav ) WK_CLO_CALLED 0 line )
     ? & ( op_is_place cop ) == ( pl_path cop ) 0 { ( clo_gave_away st ( pl_var cop ) ) } {}
@@ -25515,6 +25699,14 @@ unsafe @ eng_byte s w i k → i {
         : i ty ? == tn 0 ET_NONE ( et_of tn )
         : i variant ( ec + at 2 )
         : i n ( ec + at 3 )
+        ? != 0 g_eng_rawwalk {
+            : ~ i ti 0
+            ~ < ti n {
+                : i top ( eng_op ( ec + + at 4 ti ) )
+                ? ( op_is_place top ) { ( rawf_touch top ( st_av st ( pl_var top ) ) ) } {}
+                = ti + ti 1
+            }
+        } {}
         : b have_dest >= dest 0
         : b dest_temp & have_dest == ( fv_kind dest ) VK_TEMP
         ? have_dest {
@@ -26856,8 +27048,14 @@ unsafe @ eng_byte s w i k → i {
     // `s`. Known of the place as written, for each loan the effect from
     // it is asked of - AGORA-869)
     ? != 0 g_eng_rawwalk { = g_eff_scalar_pl ? ( eng_owns_nothing target ) target 0 } {}
+    // (…a constant stored into a sealed representation's raw-pointer
+    // field: a pointer read out of it before is handed over, AGORA-1153)
+    : b konst & & != 0 g_eng_rawwalk == ( ec rv ) RV_USE ! ( op_is_place ( eng_op ( ec + rv 1 ) ) )
+    = g_eff_const ? konst 1 0
+    ? & & != 0 g_eng_rawwalk ! konst != path 0 { ( rawf_touch -1 new ) } {}
     ( eng_effect_as st target EF_REPLACE ln EC_ASSIGN 0 )
-    = g_eff_scalar_pl 0
+    = g_eff_scalar_pl 0 = g_eff_const 0
+    ? konst { ( rawf_handover st target ) } {}
     ? rehome { ( rehome_views st src ( pl_make vid ( ep_take path PATH_MAX ) ) ) } {}
     // (a binding moved into the part: what it holds of its own parts is
     // held of the part from here on, as for a whole binding given it -
