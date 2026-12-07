@@ -53,36 +53,46 @@ the safe side. Precision by field can come later.
 `RhsT` does not know the binding `w`, and its post-condition (`RhsPost`)
 asks `MInv m1 Γ1` of the store after the right-hand side, with `a`
 already emptied. Dependencies left rooted at `a` would fail `ViewsOK`
-there (`ViewAt.of_empty`). So the re-root has to happen where `w` is
-bound, in the same step:
+there (`ViewAt.of_empty`). So the re-root happens where `w` is bound, in
+one statement rule, `StmtT.letk` (A2/Invariant.lean), beside `letv`:
 
-1. `PushArg.keep`: like `PushArg.move`, but no `kill .replace` at `y`.
-   `y`'s entry goes dead as before. It is allowed only for an owner
-   (`ownSlot`) of a type that holds no destructor and no views (first
-   cut), with `y ∉ F` and `NoPin`.
-2. `RhsT.pairKeep`: `pair y z`, each argument by `PushArg.keep` or
-   `PushArg`.
-3. `Rhs.bindCtx r w Γ1 E`: for `pairKeep`, `setE (moveCtx y w (moveCtx z w Γ1)) w E`,
-   where `moveCtx y w Γ` maps `Entry.rootTo y w` over every entry (path
-   and held). Otherwise it is `setE Γ1 w (r.bindE w E)` as today. `StmtT.letv`'s
-   `hb` reads `Rhs.bindCtx`.
-4. Preservation, the `letv` case. The step is `EvalR.pair` then
-   `set w`. A new lemma, `MInv.moveKeep`, proves the invariant of the
-   whole context after the re-root from the invariant before the step.
-   It goes entry by entry, as `MInv.rootTo` does for one entry. Each
-   re-rooted `ViewAt` is carried by `Top.fst` / `Top.snd` (above).
-   `CtxWF.live` (every root of a live entry is bound) holds because `w`
-   is bound. `NoSelf` holds: `w` holds nothing rooted at itself unless
-   `a` did, and `a` held nothing rooted at `a` (`NoSelfDep`).
+1. It types `letv w (pair a z) s` for `a` an owner (`own`, of an owning
+   type that holds no destructor) and `z` an integer, with `EndOK Γ a`
+   (no borrowed parameter pins `a`, no destructor binding views it) and
+   no live binding naming `a`.
+2. The body is typed in `keepCtx a w Γ Ea .int`: every entry with its
+   dependencies rooted at `a` rooted at `w` (`moveCtx`, `Entry.moveAll`,
+   path and held), `a` dead, and `w` bound to `keepE`, the literal that
+   holds what `a` held.
+3. Preservation: the step is `EvalR.pair`, then `set w`.
+   `MInv.keepStep` (A2/MoveKeep.lean) proves the invariant in `keepCtx`
+   from the invariant before the step, entry by entry. Each re-rooted
+   `ViewAt` is carried by `Top.fst` (`MovedInto.viewsOK`). The rest of the
+   invariant is the move-and-kill typing's (`RhsT.keepPair`,
+   `pres_letv_core`), moved over by `SameShape`: the two contexts agree on
+   modes, types, borrowed parameters and destructor bindings.
+4. Every induction over `StmtT` takes the case: `CtxWF.keep`,
+   `NoSelf.keep`, `NoSelfDep.keep`, `NameWF.keep`, `FreshOK.keep`,
+   `DKeep.keepPre`, `CtxRel.keepPre` (a borrowed parameter depends on no
+   moved owner: `RootbAnchRS.noRoot`), and the renaming lemma
+   (`StmtT.ren`). There the re-root commutes with the lift
+   (`RSetup.liftE_moveAll`, `RSetup.subE_moveAll`), and the frame holds
+   nothing rooted at a moved owner. A frame binding that is no integer
+   and live says so already (`Φsat`, `Φdb`, `Φrbρ`). An integer or dead
+   one holds nothing once the call cleans it (`Entry.clean`): the new
+   field `RSetup.OK.Φclean` states it (`RSetup.canon_keep_pw`).
 5. `EndOK Δ w` at `w`'s scope end already asks that no live entry
    depends on `w`, or kills them. The re-rooted views end with `w`, as
    nurlc ends them (rules/t799.md).
 
-Every `cases` on `RhsT` and `PushArg` gains a case. The theorems keep
-their statements: the rule only adds programs.
+The theorems keep their statements: the rule only adds programs.
+`A2/MoveKeepWitness.lean` types the probe and runs it safe and leak-free
+by `memory_safe` and `no_leak_end`.
 
 ## Then
 
+- A literal whose other field is no integer (two owners, a view), by
+  the same re-root at each moved field.
 - `letd w g (pair …)`, a struct of destructor values: its `DtorSafe`
   and `EndOK` premises.
 - The `sink` callee that hands the value back whole: a "held whole at

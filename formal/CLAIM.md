@@ -1459,8 +1459,16 @@ Outside A2:
   reaches is frozen, so A2 has no change rooted at one, and
   `Stmt.withElem` takes an owner's element only.
 - A view of an owner kept across the owner's move into a struct field or
-  literal, where nurlc hands the view to the field path (Agora #799); A2's
-  move ends the owner's views (`RhsT.moveOwn`). The same across a call
+  literal, where nurlc hands the view to the field path (Agora #799).
+  Since AGORA-1173 A2 types the literal of an owner whose type holds no
+  destructor and an integer, `@ W { a 1 }`: `StmtT.letk` roots the
+  owner's views at the literal's binding instead of ending them
+  (`keepCtx`), and the probe
+  `view_of_a_vec_kept_across_its_move_into_a_literal_runs_clean` is typed,
+  safe and leak-free (`A2.MoveKeepWitness.main_safe`,
+  `A2.MoveKeepWitness.main_no_leak`). A literal of other fields and a
+  struct of destructor values (`letd`) stay outside: there A2's move ends
+  the owner's views (`RhsT.moveOwn`, `PushArg.move`). The same across a call
   that takes the owner by `sink` and holds it whole and untouched at one
   place in its result on every return: a core library constructor
   (`arc_new`, `rc_new`, `box_new`, …) by its declared summary, or a
@@ -1468,10 +1476,8 @@ Outside A2:
   exit (AGORA-869, rules/t869-view-follows-owner.md). Only a view alive at
   the move follows; one that had ended before (the buffer grown, the
   owner given a new value) stays ended. The extension that would type
-  both: a move that re-roots the moved owner's live dependencies at the
-  destination path instead of ending them, and for the call a "held whole
-  at p on every return" post-condition checked by `FnOK`, with `callPost`
-  re-rooting there.
+  the call: a "held whole at p on every return" post-condition checked
+  by `FnOK`, with `callPost` re-rooting there as `letk` does.
 - The same for a value that views its own storage (`= . o v (
   slice_from_vec . o buf )`, Agora #563), as nurlc accepts it since
   github#2074. Moved into a struct field, a literal or a container, it

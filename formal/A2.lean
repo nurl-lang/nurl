@@ -80,6 +80,7 @@ public import A2.ElemIdxWitness
 public import A2.RegionChangeWitness
 public import A2.SubDcKill
 public import A2.SliceCopyViewWitness
+public import A2.MoveKeepWitness
 public import A2.ThruLiftKinds
 public import A2.Region
 public import A2.FreshClosureWitness
