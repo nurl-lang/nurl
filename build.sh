@@ -811,6 +811,8 @@ if (( RUN_TESTS == 1 )); then
     # untrusted source from reading files outside its roots.
     # lib_root: a `stdlib/` the package keeps at its root is neither read
     # for a library import nor trusted as the library (AGORA-1050).
+    # lib_safe_fn: a library function with no raw memory in it is safe
+    # code, checked as a program's is (AGORA-1114).
     # nesting_limit: `--max-nesting` / NURL_MAX_NESTING / a fixed limit
     # stop a deeply nested program with a diagnostic, not a stack overflow.
     # agg_no_phi_ir: a struct / enum / option / result crosses a join or a
@@ -827,8 +829,8 @@ if (( RUN_TESTS == 1 )); then
     # engine_end_line: the line a use of an ended loan names as where it
     # ended is on a path that reaches the use, in the engine and in
     # tools/ncore/check.py (that half needs python3).
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + core IR + engine end lines + unsafe report + import roots + library root + nesting limit" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir core_ir engine_end_line unsafe_report import_roots lib_root nesting_limit
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + nesting limit" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn nesting_limit
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

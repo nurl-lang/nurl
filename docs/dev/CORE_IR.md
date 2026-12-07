@@ -83,8 +83,10 @@ version 2
   flag (h236), so the body takes the value over only where it moves it
   out, the frame releases it otherwise, and releasing the closure releases
   nothing of it.
-- `fn` flags: bit 0 the body may use raw memory (`unsafe`, or a file of the
-  standard library); bit 1 it crosses the raw boundary itself (a read or a
+- `fn` flags: bit 0 the body may use raw memory (`unsafe`, or a function
+  of the standard library whose signature or body holds a raw construct,
+  `__lib_body_raw`: a library function with none is safe code, AGORA-1114);
+  bit 1 it crosses the raw boundary itself (a read or a
   store through a pointer, a cast that makes an address, a call only
   `unsafe` code may make: `bck_check_raw_call`'s rules, asked of every
   call); bit 2 it calls a foreign function; bit 3 it may start a panic

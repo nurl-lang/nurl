@@ -443,13 +443,10 @@ s host i port
     : !TcpListener NetErr lr ( tcp_listen host port )
     ?? lr {
         T listener → {
-            // Wrap dispatch in an explicit closure rather than passing
-            // the parameter through directly. The bare @-fn ↔ closure
-            // coercion in argument position currently fails the
-            // type-checker (the compiler diagnoses it — wrap as
-            // `\ args → R { ( fn args ) }`) even when the source value
-            // is itself a closure-typed parameter.
-            : ( @ HttpResponse HttpRequest ) handler ( mcp_http_handler \ Json r → ?Json { ^ ( dispatch r ) } )
+            // `dispatch` goes to the handler as is: a closure literal
+            // capturing it would be a view of this function's parameter
+            // held past the call, which the borrow checker refuses.
+            : ( @ HttpResponse HttpRequest ) handler ( mcp_http_handler dispatch )
             : HttpServer srv ( server_new listener handler )
             : !v NetErr rr ( server_run srv )
             ( server_stop srv )

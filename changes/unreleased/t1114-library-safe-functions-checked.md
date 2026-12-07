@@ -1,0 +1,7 @@
+### Security
+
+- **A standard-library function with no raw memory in it is checked as safe code** (AGORA-1114). The library's trusted base is its raw code (docs/MEMORY.md §6.4), but every function of a library file was trusted: a safe one that handed back a view of a value it released compiled clean, and its caller read freed memory. nurlc now decides per function, from its signature and body, whether it uses raw memory (a pointer type, a cast to anything but a number or a bool, a sealed representation's field or literal, a raw, foreign or internal callee, a global that owns what it holds). Only one that does is trusted; any other gets every check a program's function gets, with the same diagnostics. CI compiles every library function (`tools/stdlib_eager.sh`), and compiler/tests/lib_safe_fn.sh holds the repro.
+
+### Changed
+
+- **`http2_serve` owns the connection it serves; `mcp_server_run_http` hands its dispatch closure to `mcp_http_handler` as it is** (AGORA-1114). Both were refused once checked. `http2_serve` handed `h2_conn_serve` (which may give what it is handed `inout` a new value) a `: ~` binding that shares the match's payload, which the payload still holds and drops; the connection is now bound out of the match as a value of its own. `mcp_server_run_http` wrapped its dispatch parameter in a closure literal that the server's threads would hold as a view of the parameter; `mcp_http_handler` takes the parameter itself, as a program would write it. No signature changes; no caller changes.

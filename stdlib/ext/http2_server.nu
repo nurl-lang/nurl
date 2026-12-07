@@ -34,14 +34,11 @@ $ `stdlib/ext/http2_conn.nu`
 // protocol or I/O failure. Caller still owns the TcpConn — close it
 // after this returns.
 @ http2_serve TcpConn conn ( @ HttpResponse HttpRequest ) handler → !v H2ConnErr {
-    : !H2Connection H2ConnErr cr ( h2_conn_new conn )
-    ?? cr {
-        T h2c → {
-            : ~ H2Connection active h2c
-            : !v H2ConnErr sr ( h2_conn_serve active handler )
-            ( h2_conn_finish active )
-            ^ sr
-        }
+    : ~ H2Connection active ?? ( h2_conn_new conn ) {
+        T h2c → h2c
         F e → { ^ @ !v H2ConnErr { F e } }
     }
+    : !v H2ConnErr sr ( h2_conn_serve active handler )
+    ( h2_conn_finish active )
+    ^ sr
 }

@@ -1571,6 +1571,13 @@ all are closed, each a probe CI now holds:
 - a source whose path merely contains `/stdlib/`, which was compiled as
   the trusted standard library: only a file inside the real standard
   library tree (where `stdlib/` imports resolve) is trusted.
+- a standard-library function with no raw memory in it, which was
+  trusted with the rest of its file: one that handed back a view of a
+  value it released compiled clean and its caller read freed memory.
+  Only a library function that uses raw memory is trusted now; one that
+  does not is checked as a program's function is, and
+  `tools/stdlib_eager.sh` compiles every library function in CI
+  (AGORA-1114).
 - a package's own `stdlib/` directory, built from the package's root.
   `stdlib/` imports resolved there first, replacing library functions
   for the package and its dependencies, and with a `core/vec.nu` in it
@@ -2144,7 +2151,13 @@ The guarantee rests on a surface that is trusted rather than checked:
   a reviewer of that program has to trust.
 - **The standard library and the runtime.** Their raw code, the `Rc`
   cycle collector and the panic journal included, is the base every safe
-  program stands on. A library function that trusts its caller's
+  program stands on. Raw code is what the base holds, not every function
+  of a library file: a library function whose signature and body use no
+  raw memory (no pointer type, no cast to anything but a number or a
+  bool, no field or literal of a sealed representation, no call to a raw
+  primitive, a foreign function or a library internal, no global that
+  owns what it holds) is safe code, held to every rule a program's
+  function is (AGORA-1114). A library function that trusts its caller's
   pointer or length (`slice_from_raw`, `vec_borrow_raw`, `vec_set_len`,
   `nurl_str_at`, …) is `unsafe` to call (§6.2). Its storage — an
   allocator block, a collection's buffer, the runtime's scratch — is
