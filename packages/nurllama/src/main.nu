@@ -79,6 +79,7 @@ $ `spec.nu`
 $ `store.nu`
 $ `pull.nu`
 $ `chat.nu`
+$ `vision.nu`
 $ `api.nu`
 $ `convert.nu`
 $ `finetune.nu`
@@ -767,6 +768,40 @@ $ `stdlib/core/slice.nu`
         : b _5 ( json_arr_push e ( json_bool ended ) )
         ( nurl_println ( string_data ( json_stringify e ) ) )
         ^ 0
+    } {}
+
+    // `vision-embed MMPROJ IMAGE OUT`: an image through a vision tower alone
+    // — its token rows (f32) into OUT, the token grid on stdout (the tower
+    // checked against a reference: tests/vision_test.sh)
+    ? ( nurl_str_eq cmd `vision-embed` ) {
+        ? < ( vec_len [String] pos ) 4 { ( nurl_eprintln `usage: nurllama vision-embed <mmproj.gguf> <image> <out.f32>` ) ^ 2 } {}
+        : GpuKit kit ( gk_open_best )
+        : b warp ( nurl_str_eq ( gk_backend kit ) `cuda` )
+        ?? ( vis_open kit warp ( string_data ( vec_at [String] pos 1 ) ) ) {
+            T v → {
+                ?? ( image_load ( string_data ( vec_at [String] pos 2 ) ) ) {
+                    T im → {
+                        : i t0 ( monotonic_ns )
+                        ?? ( vis_encode v im ) {
+                            T o → {
+                                : i ms / - ( monotonic_ns ) t0 1000000
+                                : !v IoErr wr ( write_file_bytes ( string_data ( vec_at [String] pos 3 ) ) . o rows )
+                                ?? wr { T _x → {} F _e → { ( nurl_eprintln `cannot write the output file` ) ^ 1 } }
+                                : String m ( string_from `` )
+                                ( string_push_int m . o nx ) ( string_push_str m ` ` ) ( string_push_int m . o ny )
+                                ( string_push_str m ` ` ) ( string_push_int m ms ) ( string_push_str m ` ms, ` )
+                                ( string_push_int m / . v dev_bytes 1048576 ) ( string_push_str m ` MiB of weights` )
+                                ( nurl_println ( string_data m ) )
+                                ^ 0
+                            }
+                            F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }
+                        }
+                    }
+                    F → { ( nurl_eprint `cannot read the image: ` ) ( nurl_eprintln ( image_error ) ) ^ 1 }
+                }
+            }
+            F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }
+        }
     } {}
 
     ? ( nurl_str_eq cmd `chat-template` ) {

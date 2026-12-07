@@ -19,3 +19,4 @@ tensor = { path = "../tensor", version = "^0.6.8" }
 hub = { path = "../hub", version = "^0.3.1" }
 nurldb = { path = "../nurldb", version = "^0.3" }
 http-client = { path = "../http-client", version = "^0.3.8" }
+image = { path = "../image", version = "^0.7.9" }

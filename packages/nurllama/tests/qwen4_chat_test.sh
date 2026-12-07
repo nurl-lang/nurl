@@ -38,7 +38,7 @@ PASS=0; FAIL=0
 ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 
-for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb http-client; do
+for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb http-client image; do
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 

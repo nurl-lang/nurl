@@ -4538,6 +4538,45 @@ if (gid < nh * pairs * batch) {
     ^ ( _lk_rec kit c ? use_ff ? == style 1 `nl_rope_neox_ff` `nl_rope_ff` ? == style 1 `nl_rope_neox` `nl_rope` ( string_data pb2 ) ( gk_grid total 256 ) 256 plan )
 }
 
+// M-RoPE (Qwen-VL's interleaved form), NEOX pairs: batch element b is
+// cache row pos0 + b, whose three rotary positions (time, row, column) are
+// rt[3·(pos0 + b) …]; pair j turns with the row's when j % 3 is 1 and
+// j < 3·s1, the column's when j % 3 is 2 and j < 3·s2, else the time's —
+// ggml's IMROPE sectors (s0 + s1 + s2 = rd / 2). For text the three are
+// one number and this is lk_rope's NEOX rotation, float for float.
+@ lk_rope_mt GpuKit kit GkBuf x i nh i hd i rd i pos0 f base GkBuf rt i s0 i s1 i s2 i batch inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `x` x ) ( gk_call_dev_in c `rt` rt )
+    ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `rd` rd )
+    : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
+    ( gk_call_f64 c `base` base ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_i64 c `s0` s0 ) ( gk_call_i64 c `s1` s1 ) ( gk_call_i64 c `s2` s2 )
+    : i total * * nh / rd 2 batch
+    : String body ( string_from `long long pairs = rd / 2;
+if (gid < nh * pairs * batch) {
+    long long b = gid / (nh * pairs);
+    long long p = gid % (nh * pairs);
+    long long h = p / pairs;
+    long long j = p % pairs;
+    long long sector = j % (s0 + s1 + s2);
+    long long sec = 0;
+    if (sector % 3 == 1 && sector < 3 * s1) { sec = 1; }
+    if (sector % 3 == 2 && sector < 3 * s2) { sec = 2; }
+    float pos = LD(rt, (pos0 + b) * 3 + sec);
+    float theta = pos * powf((float)base, -2.0f * j / rd);
+    float cs = cosf(theta);
+    float sn = sinf(theta);
+    long long v0 = b * nh * hd + h * hd + j;
+    long long v1 = v0 + pairs;
+    float a0 = LD(x, v0);
+    float a1 = LD(x, v1);
+    ST(x, v0, a0 * cs - a1 * sn);
+    ST(x, v1, a0 * sn + a1 * cs);
+}` )
+    : String pb2 ( string_concat ppos body )
+    ^ ( _lk_rec kit c `nl_rope_mt` ( string_data pb2 ) ( gk_grid total 256 ) 256 plan )
+}
+
 // Attention, two passes: one thread per (position, head, cache row) for the
 // raw score, then the softmax over the row's scores and the value-weighted
 // sum, a thread per (position, head, head-dim). `coop` (a backend whose
@@ -6226,13 +6265,23 @@ if (live) {
 // indexer keys (raw: one hd-row a position), RMS-normed with gains w and
 // rotated (NEOX, the first rd dims) to the position of its first member —
 // into pool row b. A thread a block. Takes pos0 (lk_set / PRM).
-@ lk_qsa_pool GpuKit kit GkBuf raw GkBuf w GkBuf pool i hd i kp i rd f base f eps i pos0 i batch inout ( Vec GkLaunch ) plan → b {
+// `rt` (a buffer: M-RoPE, lk_rope_mt's table and sectors s0 s1 s2) turns
+// a pooled key by its block's first row's three positions, as llama.cpp
+// does; otherwise by that row's index.
+@ lk_qsa_pool GpuKit kit GkBuf raw GkBuf w GkBuf pool i hd i kp i rd f base f eps i pos0 GkBuf rt i s0 i s1 i s2 i batch inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
+    : b mt ( gk_buf_ok rt )
     ( gk_call_dev_in c `raw` raw ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `pool` pool )
+    ? mt { ( gk_call_dev_in c `rt` rt ) ( gk_call_i64 c `s0` s0 ) ( gk_call_i64 c `s1` s1 ) ( gk_call_i64 c `s2` s2 ) } {}
     ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `rd` rd ) ( gk_call_f64 c `base` base ) ( gk_call_f64 c `eps` eps )
     : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_i64 c `batch` batch )
-    ^ ( __lk_ew kit c `nl_qsa_pool` ( string_data ( string_concat ppos ( string_from `if (gid < batch / kp + 1) {
+    : s posl ? mt `long long sector = j % (s0 + s1 + s2);
+            long long sec = 0;
+            if (sector % 3 == 1 && sector < 3 * s1) { sec = 1; }
+            if (sector % 3 == 2 && sector < 3 * s2) { sec = 2; }
+            float pos = LD(rt, b * kp * 3 + sec);` `float pos = (float)(b * kp);`
+    : ~ String body ( string_from `if (gid < batch / kp + 1) {
     long long b = pos0 / kp + gid;
     long long last = b * kp + kp - 1;
     if (last >= pos0 && last <= pos0 + batch - 1) {
@@ -6247,8 +6296,10 @@ if (live) {
         float inv = rsqrtf(ss / hd + (float)eps);
         for (long long i = 0; i < hd; i++) { ST(pool, b * hd + i, LD(pool, b * hd + i) * inv * LD(w, i)); }
         long long pairs = rd / 2;
-        float pos = (float)(b * kp);
         for (long long j = 0; j < pairs; j++) {
+            ` )
+    ( string_push_str body posl )
+    ( string_push_str body `
             float th = pos * powf((float)base, -2.0f * j / rd);
             float cs = cosf(th);
             float sn = sinf(th);
@@ -6258,7 +6309,8 @@ if (live) {
             ST(pool, b * hd + j + pairs, a0 * sn + a1 * cs);
         }
     }
-}` ) ) ) + / batch kp 1 plan )
+}` )
+    ^ ( _lk_rec kit c ? mt `nl_qsa_pool_mt` `nl_qsa_pool` ( string_data ( string_concat ppos body ) ) ( gk_grid + / batch kp 1 256 ) 256 plan )
 }
 
 // QSA's block scores, for the positions past their budget: position b

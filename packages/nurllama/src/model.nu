@@ -225,6 +225,7 @@ $ `stdlib/core/slice.nu`
     GkBuf exl3_aux
     GkBuf rff
     LmQ4S q4s
+    GkBuf rtab
 }
 
 : i LM_EMB_SLOTS 1024
@@ -665,6 +666,23 @@ $ `stdlib/core/slice.nu`
     ( Vec i ) snap_tok  // seq_tok as it was at snap_pos (llm_snap_save)
     LmQ4S q4s
     b q4sp  // this evaluation has a position past QSA's budget (its plan selects keys)
+    // ── images (llm_set_media) ──────────────────────────────────────────
+    // A Qwen-VL language model rotates each position by three positions —
+    // time, row, column — interleaved over its rotary pairs (M-RoPE,
+    // `rope.dimension_sections` [t, h, w]: pair j turns with h when j % 3 is
+    // 1 and j < 3h, with w when j % 3 is 2 and j < 3w, else with t). Text
+    // has all three the same, the cache row plus the images' shift; an image
+    // token has t at its image's start and h, w that start plus its row and
+    // column. rtab holds the three of every cache row (f32, n_ctx × 3), on
+    // every device: each evaluation writes its rows, the rotations read
+    // them (lk_rope_mt), and so does QSA's pooled key — at its block's first
+    // row. msp: the sequence's images, four numbers each (first cache row,
+    // tokens, tokens across, tokens down); mrows their rows (f32, n_embd
+    // each), read in place of the image tokens' embeddings.
+    GkBuf rtab
+    ( Vec i ) msec
+    ( Vec i ) msp
+    ( Vec u ) mrows
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -820,7 +838,8 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) ( vec_new [LmW] ) 0 ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] )
         ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 0 0 0 0 -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) -1 ( __lm_w_none ) ( __lm_w_none )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
-        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F } )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
+        ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] ) } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -1933,6 +1952,13 @@ $ `stdlib/core/slice.nu`
 // 8 (q8) or 4 (q4 — a quarter of f16's memory: the longest contexts).
 : ~ i g_lm_kvt 16
 
+// Device bytes the next llm_open leaves free on its first device beyond
+// what it measures for itself — a vision tower's (vision.nu: vis_reserve),
+// loaded after the model, when the context is sized to the device.
+: ~ i g_lm_reserve 0
+
+@ llm_set_reserve i bytes → v { = g_lm_reserve ? > bytes 0 bytes 0 }
+
 @ llm_set_kv_type i kvt → v { = g_lm_kvt ? | | == kvt 16 == kvt 8 == kvt 4 kvt 16 }
 
 // ── several devices ─────────────────────────────────────────────────────
@@ -1958,6 +1984,32 @@ $ `stdlib/core/slice.nu`
 : ( Locked ? String ) g_lm_split ( __lm_str0 )
 
 @ llm_set_gpus s v → v { ( locked_set [? String] g_lm_gpus @ ?String { T ( string_from v ) } ) }
+
+// A CUDA device the next llm_open does not put the model on first, with
+// `bytes` free — where a vision tower goes rather than taking the model's
+// context (opened, current on this thread). gk_none when there is none:
+// one device, or every device named in --gpus / NURLLAMA_GPUS.
+@ llm_spare_kit i bytes → GpuKit {
+    : i ndev ( gpu_device_count )
+    ? < ndev 2 { ^ ( gk_none ) } {}
+    : String gs ( __lm_setting g_lm_gpus `NURLLAMA_GPUS` )
+    : ~ ( Vec i ) used ( vec_new [i] )
+    ? | == 0 ( string_len gs ) ( string_eq_raw gs `auto` ) { ( vec_push [i] used ( gpu_best_device ) ) } {
+        ?? ( __lm_ord_list gs ) { T l → { = used l } F → { ^ ( gk_none ) } }
+    }
+    : ~ i o 0
+    ~ < o ndev {
+        : ~ b taken F
+        : ~ i k 0
+        ~ < k ( vec_len [i] used ) { ? == ( vec_at [i] used k ) o { = taken T } {} = k + k 1 }
+        ? taken {} {
+            : GpuKit kit ( gk_open o )
+            ? & ( gk_ok kit ) >= ( gk_mem_free kit ) bytes { ^ kit } {}
+        }
+        = o + o 1
+    }
+    ^ ( gk_none )
+}
 
 @ llm_set_split s v → v { ( locked_set [? String] g_lm_split @ ?String { T ( string_from v ) } ) }
 
@@ -2218,6 +2270,22 @@ $ `stdlib/core/slice.nu`
     // (64) covers only half of head_dim (128), the rest passes through —
     // the rope kernel already takes rope_dim separately.
     = . m rope_style ? | | | | | | | != 0 ( nurl_str_eq arch `qwen2` ) is_qwen3 is_gemma3 is_phi3 is_llada2 is_q35 is_gemma4 is_q4 1 0
+    // (qwen35, qwen4exp: M-RoPE's sections — the same rotation as NEOX for
+    // text, but an image's tokens turn by their row and column)
+    ? | is_q35 is_q4 {
+        : String sk ( __lm_key arch `rope.dimension_sections` )
+        : i ski ( gguf_find_kv gg ( string_data sk ) )
+        ? >= ski 0 {
+            ?? ( gguf_kv_at gg ski ) {
+                T a → {
+                    ? >= ( vec_len [i] . a ai ) 3 {
+                        ( vec_push [i] . m msec ( vec_at [i] . a ai 0 ) ) ( vec_push [i] . m msec ( vec_at [i] . a ai 1 ) ) ( vec_push [i] . m msec ( vec_at [i] . a ai 2 ) )
+                    } {}
+                }
+                F → {}
+            }
+        } {}
+    } {}
 
     // ── the qwen35 shape ────────────────────────────────────────────────
     // A hybrid: of every `full_attention_interval` layers, the last is full
@@ -2933,6 +3001,8 @@ $ `stdlib/core/slice.nu`
             // LM_CHUNK × n_head of them; MLA's index scores and selection,
             // LM_CHUNK each, and its indexer keys)
             ? . m kv16 {} { = per_pos + per_pos * * LM_CHUNK . m n_head 4 } {}
+            // (M-RoPE's rotary positions, three floats a row)
+            ? > ( vec_len [i] . m msec ) 0 { = per_pos + per_pos 12 } {}
             ? . m mla { = per_pos + per_pos + * * 2 LM_CHUNK 4 * * nfull . m idx_hd 4 } {}
             // (QSA's block scores and their selection scratch, LM_CHUNK
             // rows of a block's, and the f32 cache's selection mask, LM_CHUNK
@@ -2945,7 +3015,7 @@ $ `stdlib/core/slice.nu`
             // (+ the DeltaNet states and their snapshot, allocated below)
             : i ssm_cd + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
             : i st_bytes ? . m hybrid * * + 8 ? >= . m mtp_L 0 * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
-            : i reserve + * 576 1048576 st_bytes
+            : i reserve + + * 576 1048576 st_bytes ? == cd 0 g_lm_reserve 0
             // (a MoE's routed experts load after this — __lm_experts — and
             // whole they are this device's layers' expert stacks: what the
             // context may not take; a tenth of them more for __lm_experts'
@@ -3175,6 +3245,8 @@ $ `stdlib/core/slice.nu`
 // quantised x and the batched MoE's tables — into the current device's set.
 @ __lm_dev_scratch inout LlmImpl m b is_gemma4 i hd_swa i kvdim → v {
     : i ssm_cdim + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
+    // (M-RoPE: every cache row's three rotary positions)
+    ? > ( vec_len [i] . m msec ) 0 { = . m rtab ( __lm_scratch m * 3 . m n_ctx ) } {}
     ? . m mla {
         : i nh_ . m n_head
         = . m qad ( __lm_scratch m * LM_CHUNK . m q_lora )
@@ -3434,6 +3506,59 @@ $ `stdlib/core/slice.nu`
     : ~ i r 0
     ( __lm_with h \ inout LlmImpl m → v { = r . m dev_bytes } )
     ^ r
+}
+
+// Does the model read images (a Qwen-VL language model: M-RoPE's sections)?
+@ llm_media_ok Llm h → b {
+    : LlmImpl m ( __lm_take h )
+    : b r > ( vec_len [i] . m msec ) 0
+    ( __lm_give h m )
+    ^ r
+}
+
+@ llm_n_embd Llm h → i {
+    : LlmImpl m ( __lm_take h )
+    : i r . m n_embd
+    ( __lm_give h m )
+    ^ r
+}
+
+// The model's (first) device, and whether it runs the CUDA kernel shapes —
+// where its vision tower runs (vision.nu).
+@ llm_kit Llm h → GpuKit {
+    : LlmImpl m ( __lm_take h )
+    : GpuKit r ( GpuKit_share . m kit )
+    ( __lm_give h m )
+    ^ r
+}
+
+@ llm_warp Llm h → b {
+    : LlmImpl m ( __lm_take h )
+    : b r . m warp
+    ( __lm_give h m )
+    ^ r
+}
+
+// The images of the sequence evaluated from here on: `spans` four numbers
+// an image — its first cache row, its tokens, its tokens across and down —
+// in order, and `rows` their tokens' rows (f32, n_embd each, in the same
+// order), read in place of the image tokens' embeddings. Every later
+// evaluation rotates its rows by the positions they make (M-RoPE). No spans:
+// a text-only sequence. F (and nothing set) when the model reads no images
+// or the rows are not the spans'.
+@ llm_set_media Llm h ( Vec i ) spans ( Vec u ) rows → b {
+    : ~ LlmImpl m ( __lm_take h )
+    : i ns / ( vec_len [i] spans ) 4
+    : ~ i nt 0
+    : ~ i k 0
+    ~ < k ns { = nt + nt ( vec_at [i] spans + * k 4 1 ) = k + k 1 }
+    : b ok & & == % ( vec_len [i] spans ) 4 0 == ( vec_len [u] rows ) * * nt . m n_embd 4 | == ns 0 > ( vec_len [i] . m msec ) 0
+    ? ok {
+        = . m msp ( vec_clone [i] spans )
+        = . m mrows ( vec_clone [u] rows )
+    } {}
+    ( __lm_give h m )
+    ^ ok
 }
 
 @ llm_tok Llm h → Tok { ^ ( Tok_share . ( arc_get [LlmInfo] . h info ) tok ) }
@@ -4782,7 +4907,7 @@ $ `stdlib/core/slice.nu`
         . m qad . m qrd . m iqd . m ikd . m ikn . m iwd . m iscd . m seld . m headid
         . m x8q . m x8d . m g8q . m g8d . m g8s . m g8q2 . m g8d2 . m g8s2 . m g8p
         . m rlogitsd . m router_host . m moe_outd . m moe_expid . m moe_wts . m moe_gate . m moe_up . m moe_downb . m bias_all . m escale_all . m moe_y
-        . m exl3_on . m exl3 . m exl3_aux . m rff . m q4s }
+        . m exl3_on . m exl3 . m exl3_aux . m rff . m q4s . m rtab }
 }
 
 // Device d's set into the fields.
@@ -4856,6 +4981,7 @@ $ `stdlib/core/slice.nu`
     = . m exl3_aux . d exl3_aux
     = . m rff . d rff
     = . m q4s . d q4s
+    = . m rtab . d rtab
 }
 
 // Make device d's set the current one (the current one saved first). The
@@ -5002,9 +5128,9 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( lk_rmsnorm kit . m qd ( vec_at [GkBuf] . m q_norm L ) . m qn2d hd . m eps * nh count p )
         = ok & ok ( lk_rmsnorm kit . m kd ( vec_at [GkBuf] . m k_norm L ) . m kn2d hd . m eps * nkv count p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_rope kit . m qn2d nh hd 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
+        = ok & ok ( __lm_rope_m m kit . m qn2d nh hd count pos0 p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_rope kit . m kn2d nkv hd 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
+        = ok & ok ( __lm_rope_m m kit . m kn2d nkv hd count pos0 p )
         ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
         ( vec_push [i] . m pl_copyw kvdim )
         = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) . m kn2d * pos0 kvdim * count kvdim kvdim p )
@@ -5231,6 +5357,19 @@ $ `stdlib/core/slice.nu`
 // the keys the indexer picks (q4sp: this evaluation's plan has such a
 // position). The indexer keeps every position's raw key and every complete
 // block's pooled key whatever the regime, so a later position can pick.
+// M-RoPE's section k (0 without sections).
+@ __lm_sec LlmImpl m i k → i { ^ ?? ( vec_get [i] . m msec k ) { T v → v F → 0 } }
+
+// The rotary turn of a qwen35 / qwen4exp attention's heads: by every row's
+// three positions (rtab) when the model has M-RoPE's sections, by the row
+// index otherwise.
+@ __lm_rope_m inout LlmImpl m GpuKit kit GkBuf x i nh i hd i count i pos0 inout ( Vec GkLaunch ) p → b {
+    ? ( gk_buf_ok . m rtab ) {
+        ^ ( lk_rope_mt kit x nh hd . m rope_dim pos0 . m rope_base . m rtab ( __lm_sec m 0 ) ( __lm_sec m 1 ) ( __lm_sec m 2 ) count p )
+    } {}
+    ^ ( lk_rope kit x nh hd 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
+}
+
 @ __lm_q4_attn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 i kvlen b causal → b {
     : GpuKit kit . m kit
     : i ne . m n_embd
@@ -5246,9 +5385,9 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( lk_rmsnorm kit . m qd ( vec_at [GkBuf] . m q_norm L ) . m qn2d hd . m eps * nh count p )
     = ok & ok ( lk_rmsnorm kit . m kd ( vec_at [GkBuf] . m k_norm L ) . m kn2d hd . m eps * nkv count p )
     ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-    = ok & ok ( lk_rope kit . m qn2d nh hd 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
+    = ok & ok ( __lm_rope_m m kit . m qn2d nh hd count pos0 p )
     ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-    = ok & ok ( lk_rope kit . m kn2d nkv hd 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
+    = ok & ok ( __lm_rope_m m kit . m kn2d nkv hd count pos0 p )
     ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
     ( vec_push [i] . m pl_copyw kvdim )
     = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) . m kn2d * pos0 kvdim * count kvdim kvdim p )
@@ -5268,7 +5407,7 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( lk_copyat_pos kit ( vec_at [GkBuf] . m qraw L ) . m ikd * pos0 dhi dhi * count dhi p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
         = ok & ok ( lk_qsa_pool kit ( vec_at [GkBuf] . m qraw L ) ( vec_at [GkBuf] . m qidx_kn L ) ( vec_at [GkBuf] . m qpool L )
-        dhi kp . m rope_dim . m rope_base . m eps pos0 count p )
+        dhi kp . m rope_dim . m rope_base . m eps pos0 . m rtab ( __lm_sec m 0 ) ( __lm_sec m 1 ) ( __lm_sec m 2 ) count p )
     } {}
     ? & qsa . m q4sp {
         // past the budget: the indexer's queries score the pooled blocks,
@@ -5280,7 +5419,7 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( __lm_mv m ( vec_at [LmW] . m qidx_q L ) 0 . m xnd 0 . m iqd * nhi dhi ne count p )
         = ok & ok ( lk_rmsnorm kit . m iqd ( vec_at [GkBuf] . m qidx_qn L ) . q iqn dhi . m eps * nhi count p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_rope kit . q iqn nhi dhi 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
+        = ok & ok ( __lm_rope_m m kit . q iqn nhi dhi count pos0 p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
         = ok & ok ( lk_qsa_score kit . q iqn ( vec_at [GkBuf] . m qpool L ) . q qisc nhi dhi kp topkb pos0 count maxblk p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
@@ -5785,6 +5924,85 @@ $ `stdlib/core/slice.nu`
     ^ ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m ple_emb 0 * * count nph hd ) ( slice_from_vec [u] rows ) )
 }
 
+// The image rows of cache rows pos0 … pos0 + count − 1 over their tokens'
+// embeddings (the rows __lm_embt holds for this call). `sync`: the
+// embeddings were dequantised by a kernel still in flight.
+@ __lm_media_rows inout LlmImpl m i pos0 i count b sync → b {
+    : i ns / ( vec_len [i] . m msp ) 4
+    : i ne . m n_embd
+    : ~ i roff 0
+    : ~ b ok T
+    : ~ b synced ! sync
+    : ~ i k 0
+    ~ < k ns {
+        : i st ( vec_at [i] . m msp * k 4 )
+        : i nt ( vec_at [i] . m msp + * k 4 1 )
+        : i lo ? > st pos0 st pos0
+        : i hi ? < + st nt + pos0 count + st nt + pos0 count
+        ? < lo hi {
+            ? synced {} { : b _s ( gk_sync . m kit ) = synced T }
+            : ( Slice u ) src ( slice_window [u] ( slice_from_vec [u] . m mrows ) * * + roff - lo st ne 4 * * - hi lo ne 4 )
+            = ok & ok ( gk_dbuf_upload_bytes . m kit ( gk_buf_view ( __lm_embt m ) * - lo pos0 ne * - hi lo ne ) src )
+        } {}
+        = roff + roff nt
+        = k + k 1
+    }
+    ^ ok
+}
+
+// Cache rows pos0 … pos0 + count − 1's three rotary positions into rtab, on
+// every device. A text row's are its index plus the shift of the images
+// before it (each moves the positions on by its larger side, not by its
+// token count); an image token's are its image's first position, plus its
+// row and its column for the second and third.
+@ __lm_rtab_put inout LlmImpl m i pos0 i count → b {
+    : ~ ( Vec u ) by ( vec_with_cap [u] * count 12 )
+    : i ns / ( vec_len [i] . m msp ) 4
+    : ~ i r 0
+    ~ < r count {
+        : i c + pos0 r
+        : ~ i shift 0
+        : ~ i t 0
+        : ~ i hh -1
+        : ~ i ww -1
+        : ~ b done F
+        : ~ i k 0
+        ~ & ! done < k ns {
+            : i st ( vec_at [i] . m msp * k 4 )
+            : i nt ( vec_at [i] . m msp + * k 4 1 )
+            : i nx ( vec_at [i] . m msp + * k 4 2 )
+            : i ny ( vec_at [i] . m msp + * k 4 3 )
+            ? < c st { = done T } {
+                ? < c + st nt {
+                    : i t0 + st shift
+                    : i ii - c st
+                    = t t0
+                    = hh + t0 / ii nx
+                    = ww + t0 % ii nx
+                    = done T
+                } { = shift + shift - ? > nx ny nx ny nt }
+            }
+            = k + k 1
+        }
+        ? < hh 0 { = t + c shift = hh t = ww t } {}
+        ( bytes_push_f32_le by # f32 # f t ) ( bytes_push_f32_le by # f32 # f hh ) ( bytes_push_f32_le by # f32 # f ww )
+        = r + r 1
+    }
+    : ~ b ok T
+    ? ( __lm_split m ) {
+        : ~ i dp 0
+        ~ < dp ( vec_len [LmDev] . m devs ) {
+            // (the current device's set is the live fields, not its entry)
+            : LmDev dd ( vec_at [LmDev] . m devs dp )
+            : b here == dp . m cur_dev
+            : GkBuf rt ? here . m rtab . dd rtab
+            = ok & ok ( gk_dbuf_upload_bytes ? here . m kit . dd kit ( gk_buf_view rt * pos0 3 * count 3 ) ( slice_from_vec [u] by ) )
+            = dp + dp 1
+        }
+    } { = ok ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m rtab * pos0 3 * count 3 ) ( slice_from_vec [u] by ) ) }
+    ^ ok
+}
+
 @ __lm_eval_core inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
     ? < count 1 { ^ } {}
     : i ne . m n_embd
@@ -5918,6 +6136,15 @@ $ `stdlib/core/slice.nu`
     // qwen4exp: PLE's n-gram rows for these tokens (the MTP block reads none)
     ? & & emb_ok . m q4 < logits_mode 13 {
         ? ( __lm_ple_rows m ids first count pos0 ) {} { = emb_ok F }
+    } {}
+    // images: their rows in place of their tokens' embeddings (the main
+    // model's evaluations — the MTP block drafts from the placeholder's),
+    // and every row's three rotary positions
+    ? & & emb_ok < logits_mode 13 > ( vec_len [i] . m msp ) 0 {
+        ? ( __lm_media_rows m pos0 count dev_embd ) {} { = emb_ok F }
+    } {}
+    ? & emb_ok ( gk_buf_ok . m rtab ) {
+        ? ( __lm_rtab_put m pos0 count ) {} { = emb_ok F }
     } {}
     // (a device that will not take the embeddings would hand back stale
     // logits as this step's)

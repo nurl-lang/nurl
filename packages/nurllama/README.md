@@ -60,7 +60,7 @@ resident at a time.
 | `serve [model] [--host] [--port] [--weights F]` | ollama- and OpenAI-compatible APIs + web chat UI on 11434; `model` is the default the web UI and the APIs use |
 | `list` · `rm <name>` · `verify <name>` | the local store |
 | `convert <hf-dir> <out.gguf> [--type T]` | HF checkpoint → GGUF (`q8_0` default, `f16`, `bf16`, `f32`) |
-| `tokenize` · `detok` · `vocab` · `logits` | inspection taps |
+| `tokenize` · `detok` · `vocab` · `logits` · `vision-embed` | inspection taps |
 
 `<model>` is one of three things, tried in this order:
 
@@ -180,8 +180,13 @@ data: [DONE]
   `frequency_penalty` (−2…2) and `logit_bias` (token id → −100…100).
   These run under speculative decoding too: the drafts are verified
   against the adjusted distribution.
+* **Images**, for a model with a vision projector (see *Images* below):
+  an `image_url` content part whose URL is a `data:image/…;base64,` URL
+  (OpenAI), and a message's `images` array of base64 strings (ollama).
+  An `http(s)://` image URL is refused rather than fetched.
 * What the server cannot do is refused with OpenAI's error shape rather
-  than ignored: `best_of` other than `n`, image or audio content.
+  than ignored: `best_of` other than `n`, audio content, an image for a
+  model without a vision projector.
 * `stop` (as `options.stop`) and `finish_reason` (as `done_reason`) work
   on ollama's routes too: both protocols run one generation loop.
 
@@ -495,6 +500,31 @@ unsplit, boundaries and all, which is how `tests/split_test.sh` holds a
 split to the unsplit model bit for bit. The routed experts of a split MoE
 stay whole on their layers' devices (the expert cache streams through one).
 
+### Images: a vision projector beside the model
+
+Qwen3.5 and Qwen4 read images through a vision tower that ships as a
+separate GGUF, the model's `mmproj-*.gguf` (a Qwen3-VL merger tower:
+`clip.projector_type` `qwen3vl_merger`). The server loads it with the
+model when it finds one: `NURLLAMA_MMPROJ` (a file, or `off`), else an
+`mmproj*.gguf` beside a local model file, else one cached by hub from the
+same repository and revision as the model (`hub file
+org/repo/mmproj-….gguf` fetches it). Of several, BF16 is taken first,
+then F16, F32 and the rest. The log names the projector and the device
+it went to.
+
+The tower runs on a CUDA device that the model does not use when one has
+room, and it is loaded before the model there. A model that spreads
+across devices then sees what is left. Otherwise the tower runs on the
+model's own device, and its memory comes off the context sized to the
+device. An image is resized as Qwen-VL's own processor resizes it, to at
+most 1024 tokens (`NURLLAMA_IMAGE_TOKENS`, 8 to 16384) and at least 8.
+Its tokens take M-RoPE positions in the language model as llama.cpp
+gives them. The last 16 images read are kept, so a conversation that
+sends its earlier images again with every turn does not run them
+through the tower again, and its cached prefix stays valid across them.
+`nurllama vision-embed MMPROJ IMAGE OUT.f32` writes an image's token rows,
+which is what `tests/vision_test.sh` compares with HF transformers.
+
 ## Configuration
 
 | | |
@@ -508,6 +538,8 @@ stay whole on their layers' devices (the expert cache streams through one).
 | `NURLLAMA_EXPERT_CACHE=MiB` | stream a MoE's routed experts through a device cache of this size |
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
 | `NURLLAMA_DEQUANT=host` | force the f32 reference path (debugging) |
+| `NURLLAMA_MMPROJ=FILE` | the vision projector to load with the model (`off`: none; default: found beside the model or in hub's cache) |
+| `NURLLAMA_IMAGE_TOKENS=N` | the most tokens an image takes (default 1024) |
 | `NURL_GPU_CACHE=off` | disable the compiled-kernel cache |
 
 The store is content-addressed — `blobs/sha256-<hex>` plus one manifest
@@ -607,9 +639,10 @@ them on the chat, or by pasting an image (16 files a message at most). A
 file may be up to 64 MiB;
 the model is given a file's text whole when it is valid UTF-8 with no
 NUL bytes and at most 256 KiB — any other file is attached all the same,
-and the model learns only its name, type and size. Pictures and video
-are shown in the conversation (the model itself reads text only). A
-remote session's files reach the agent the same way.
+and the model learns only its name, type and size. A PNG or JPEG goes to
+a model that has a vision projector as an image it sees (see *Images*);
+any other model learns only its name. Pictures and video are shown in the
+conversation. A remote session's files reach the agent the same way.
 
 **Light and dark.** The page follows the system's theme; the ◐ button in
 the bar picks light or dark instead (☀ / ☾; a third click goes back to
@@ -826,6 +859,7 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…,
                          # QWEN4_TOKENIZER_DIR=… holding Qwen4's tokenizer.json + tokenizer_config.json, or NURL_NET_TESTS=1 with curl to fetch them)
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
+./tests/vision_test.sh   # the vision tower against HF transformers (NURLLAMA_TEST_MMPROJ=…, PYTHON=… with torch + transformers, GGUF_PY=…)
 ```
 
 ## Built on

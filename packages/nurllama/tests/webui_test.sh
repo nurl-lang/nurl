@@ -83,7 +83,7 @@ ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 jget() { python3 -c 'import json,sys; d=json.load(sys.stdin); exec("print(" + sys.argv[1] + ")")' "$@"; }
 
-for d in gguf safetensor gpu tokenizer http http-client grad nn gpukit tensor hub nurldb; do
+for d in gguf safetensor gpu tokenizer http http-client grad nn gpukit tensor hub nurldb image; do
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 
