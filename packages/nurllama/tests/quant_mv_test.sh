@@ -74,8 +74,8 @@ fi
 
 echo "[cpu]"
 # (the dispatch thresholds the labels and tolerances assume, whatever the
-# environment holds)
-export NURLLAMA_GEMM_MIN=9
+# environment holds; the int8 GEMM on, so that __check_g8 runs it)
+export NURLLAMA_GEMM_MIN=9 NURLLAMA_G8=1
 unset NURLLAMA_X8 NURLLAMA_X8_MIN NURLLAMA_X8_MAX NURLLAMA_BT_ROWS NURLLAMA_GEMM_N
 NURL_GPU=cpu QMV_FIXTURE="$WORK/q.gguf" "$WORK/qmv" || FAIL=1
 if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
