@@ -18,7 +18,7 @@
 //   - Multi-pattern matching: literal substrings OR regex, with the
 //     match span (column + length) reported and highlighted
 //   - Case-insensitive matching by default (literal mode)
-//   - TTY-aware ANSI colour (stdlib/std/term.nu term_is_tty + enable_vt)
+//   - TTY-aware ANSI colour (stdlib/std/term.nu term_is_tty + term_enable_vt)
 //
 // Usage:
 //   find [OPTIONS] TERM [TERM ...]
@@ -68,14 +68,6 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/ext/regex.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/term.nu`
-
-// Windows only (a no-op elsewhere): turn on ANSI escape processing in
-// the console. A runtime helper the standard library has no safe wrapper
-// for yet, so this one call is vouched for here: it is handed no memory
-// and changes only the console mode.
-& `c` @ nurl_enable_vt → v
-
-unsafe @ enable_vt → v { ( nurl_enable_vt ) }
 
 // ── ANSI colour ─────────────────────────────────────────────────────
 //
@@ -403,7 +395,7 @@ unsafe @ enable_vt → v { ( nurl_enable_vt ) }
     ? == color_mode 1 { = use_color T } {
         ? == color_mode 2 { = use_color F } {
             = use_color ( term_is_tty 1 ) } }
-    ? use_color { ( enable_vt ) } {}
+    ? use_color { ( term_enable_vt ) } {}
 
     : ( Vec i ) flag ( vec_new [i] ) ( vec_push [i] flag 0 )
     : i nterms ( vec_len [String] terms )
