@@ -7984,11 +7984,64 @@ unsafe @ __arg_lend_root i syms → s {
     // caller made before the call is reloaded after it — paid by every
     // vec_data in the standard library.
     : s self ( nurl_sym_get syms `__fn_self_name__` )
-    ? & & == g_bck_closure_depth 0 == 0 ( nurl_str_starts self `__closure_` ) ( __fn_raw_ret syms self ) { ^ } {}
+    : b named & == g_bck_closure_depth 0 == 0 ( nurl_str_starts self `__closure_` )
+    ? & named ( __fn_raw_ret syms self ) { ^ } {}
     : s proof ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print proof ) ( nurl_print ` = load i64, i64* ` )
     ( nurl_print ( nurl_sym_get syms `__ret_proof_slot__` ) ) ( nurl_print `\n` )
+    // A named function's proof is read only by a caller that asks per call
+    // (mem_emit_fwd_own_guard) and by a `dyn` caller through the thunk
+    // that calls it (emit_dyn_method_thunk): every other caller has the
+    // callee's static answer. Which functions are asked is known once the
+    // module is compiled, so the store goes through `@.__nurl_rosneed.N`
+    // (ros_flag), false for one no caller asks: the optimiser then drops
+    // the store - a TLS write behind an `asm volatile` memory clobber, made
+    // by every `→ s` function on every return - and the reload of every
+    // value the caller held in memory across the call.
+    ? named {
+        : s need ( nurl_cg_reg cg )
+        ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_rosneed.` ( nurl_str_int ( ros_flag self ) ) ) need )
+        ( nurl_print `  call void @__nurl_ret_owned_pub(i1 ` ) ( nurl_print need ) ( nurl_print `, i64 ` ) ( nurl_print proof ) ( nurl_print `)\n` )
+        ^ v
+    } {}
     ( nurl_print `  call void @nurl_ret_owned_set(i64 ` ) ( nurl_print proof ) ( nurl_print `)\n` )
+}
+
+// `@.__nurl_rosneed.N` of the function `fn` (mem_publish_return_proof):
+// does some caller ask it, per call, whether its result is the caller's?
+// Resolved in mem_emit_arg_flags once every body is compiled, from the
+// names ros_mark_read recorded.
+@ ros_flag s fn → i {
+    ? != 0 ( nurl_sym_len2 g_pending_impl `rosneed##` fn )
+    { ^ ( nurl_str_to_int ( nurl_sym_get2 g_pending_impl `rosneed##` fn ) ) } {}
+    : i next ( nurl_str_to_int ( nurl_sym_get g_pending_impl `ros_count` ) )
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `rosneed##` fn ) ( nurl_str_int next ) )
+    ( nurl_sym_def g_pending_impl `ros_count` ( nurl_str_int + next 1 ) )
+    : s tmpl ? == 0 ( nurl_str_len g_inst_tmpl ) `-` g_inst_tmpl
+    ( __park_append g_pending_impl `rosflags` ( nurl_str_cat4 ( nurl_str_int next ) ` ` fn ( nurl_str_cat ` ` tmpl ) ) )
+    ^ next
+}
+
+// A caller asks the function `fn` whether its result is the caller's,
+// per call: `fn` publishes its proof (ros_flag).
+@ ros_mark_read s fn → v {
+    ? | == 0 ( nurl_str_len fn ) != 0 ( nurl_sym_len2 g_pending_impl `rosread##` fn ) { ^ } {}
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `rosread##` fn ) `1` )
+}
+
+// `@.__nurl_rosask.N` of a direct call of `fn` (mem_emit_fwd_own_guard):
+// may `fn`'s result be the caller's on some path? False once the module
+// is compiled for a body that answers "not owned" on every path
+// (`__ret_unowned`); then no caller reading through it needs `fn` to
+// publish (mem_emit_arg_flags).
+@ ros_ask_flag s fn → i {
+    ? != 0 ( nurl_sym_len2 g_pending_impl `rosask##` fn )
+    { ^ ( nurl_str_to_int ( nurl_sym_get2 g_pending_impl `rosask##` fn ) ) } {}
+    : i next ( nurl_str_to_int ( nurl_sym_get g_pending_impl `rosask_count` ) )
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `rosask##` fn ) ( nurl_str_int next ) )
+    ( nurl_sym_def g_pending_impl `rosask_count` ( nurl_str_int + next 1 ) )
+    ( __park_append g_pending_impl `rosasks` ( nurl_str_cat3 ( nurl_str_int next ) ` ` fn ) )
+    ^ next
 }
 
 // Where an exit of the function goes: the defer chain's top, `` when no
@@ -35902,6 +35955,33 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
 @ mem_emit_arg_flags i syms → v {
     = g_summaries_final 1
     ( __dump_summary syms )
+    // `@.__nurl_rosneed.N` (ros_flag): a function some caller asks, or any
+    // function of a module without `main` - linked into a program whose
+    // callers this compile does not see.
+    : s rosflags ( nurl_sym_get g_pending_impl `rosflags` )
+    : i rosflags_n ( nurl_str_len rosflags )
+    : ~ i rosflags_p 0
+    : b ros_all == 0 ( nurl_sym_len g_fn_link_sources `main` )
+    ~ < rosflags_p rosflags_n {
+        : i rosflags_e0 ( __word_end rosflags rosflags_n rosflags_p ) : s number ( __span_dup rosflags rosflags_p rosflags_e0 ) = rosflags_p + rosflags_e0 1
+        : i rosflags_e1 ( __word_end rosflags rosflags_n rosflags_p ) : s fn ( __span_dup rosflags rosflags_p rosflags_e1 ) = rosflags_p + rosflags_e1 1
+        : i rosflags_e2 ( __word_end rosflags rosflags_n rosflags_p ) : s tmpl ( __span_dup rosflags rosflags_p rosflags_e2 ) = rosflags_p + rosflags_e2 1
+        // (…a direct caller asks through `@.__nurl_rosask.M`, which is
+        // false for a body that answers "not owned" on every path)
+        : b asked & != 0 ( nurl_sym_len2 g_pending_impl `rosask##` fn ) == 0 ( nurl_sym_len2 syms fn `__ret_unowned` )
+        : b read | | | ros_all asked != 0 ( nurl_sym_len2 g_pending_impl `rosread##` fn ) != 0 ( nurl_sym_len2 g_pending_impl `rosread##` tmpl )
+        ( nurl_print `@.__nurl_rosneed.` ) ( nurl_print number )
+        ( nurl_print ` = private constant i1 ` ) ( nurl_print ? read `true` `false` ) ( nurl_print `\n` )
+    }
+    : s rosasks ( nurl_sym_get g_pending_impl `rosasks` )
+    : i rosasks_n ( nurl_str_len rosasks )
+    : ~ i rosasks_p 0
+    ~ < rosasks_p rosasks_n {
+        : i rosasks_e0 ( __word_end rosasks rosasks_n rosasks_p ) : s number ( __span_dup rosasks rosasks_p rosasks_e0 ) = rosasks_p + rosasks_e0 1
+        : i rosasks_e1 ( __word_end rosasks rosasks_n rosasks_p ) : s fn ( __span_dup rosasks rosasks_p rosasks_e1 ) = rosasks_p + rosasks_e1 1
+        ( nurl_print `@.__nurl_rosask.` ) ( nurl_print number )
+        ( nurl_print ` = private constant i1 ` ) ( nurl_print ? != 0 ( nurl_sym_len2 syms fn `__ret_unowned` ) `false` `true` ) ( nurl_print `\n` )
+    }
     // (Cursor walks: a first/skip_word step copied the whole rest of
     // the list, quadratic in its length — agora #237.)
     : s retownflags ( nurl_sym_get g_pending_impl `retownflags` )
@@ -36405,7 +36485,21 @@ unsafe @ origin_guard_retained i root → b {
     { ^ ( nurl_str_cat `` `` ) } {}
     ? != 0 ( nurl_str_len ( __ret_owned_of syms cn ) ) { ^ ( nurl_str_cat `` `` ) } {}
     ? ( __ret_never_owned syms cn ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( mem_capture_return_guard cg res rlt )
+    // (…asked here: the callee publishes, ros_flag.) An instance of a
+    // generic function is named only once it is compiled: always asked.
+    ? != 0 ( nurl_sym_len2 syms gn `__garity` ) {
+        ( ros_mark_read cn ) ( ros_mark_read gn )
+        ^ ( mem_capture_return_guard cg res rlt )
+    } {}
+    // A body compiled after this call may still answer "not owned" on
+    // every path (`__ret_unowned`): the ask goes through
+    // `@.__nurl_rosask.N` (ros_ask_flag), false for such a callee once
+    // the module is compiled. The read then folds to "not owned", as a
+    // call compiled after the body has it, and the callee need not
+    // publish for this caller.
+    : s ask ( nurl_cg_reg cg )
+    ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_rosask.` ( nurl_str_int ( ros_ask_flag cn ) ) ) ask )
+    ^ ( mem_ask_return_guard cg res rlt ask )
 }
 
 // A result no path hands over: every path answers "not owned"
@@ -36486,6 +36580,11 @@ unsafe @ origin_guard_retained i root → b {
 
 // Closure and dyn calls obey the same result protocol without a static name.
 @ mem_capture_return_guard i cg s res s rlt → s {
+    ^ ( mem_ask_return_guard cg res rlt `` )
+}
+
+// …read only where the `i1` register `ask` holds (`` reads always).
+@ mem_ask_return_guard i cg s res s rlt s ask → s {
     ? | == 0 g_auto_drop_strings ! ( seq ( nurl_llty rlt ) `i8*` )
     { ^ ( nurl_str_cat `` `` ) } {}
     : s slot ( nurl_cg_reg cg )
@@ -36494,7 +36593,8 @@ unsafe @ origin_guard_retained i root → b {
     : s g ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print slot ) ( nurl_print ` = alloca i8*\n` )
     ( nurl_print `  ` ) ( nurl_print fl )
-    ( nurl_print ` = call i64 @nurl_ret_owned_get()\n` )
+    ? == 0 ( nurl_str_len ask ) { ( nurl_print ` = call i64 @nurl_ret_owned_get()\n` ) }
+    { ( nurl_print ` = call i64 @__nurl_ret_owned_ask(i1 ` ) ( nurl_print ask ) ( nurl_print `)\n` ) }
     ( nurl_print `  ` ) ( nurl_print c )
     ( nurl_print ` = icmp ne i64 ` ) ( nurl_print fl ) ( nurl_print `, 0\n` )
     ( nurl_print `  ` ) ( nurl_print g )
@@ -37198,6 +37298,7 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
 : ~ i g_in_chunk 0  // the arena chunk being filled; its word 0 links the one before, word 1 is its end
 : ~ i g_in_pos 0
 : ~ i g_in_end 0
+: ~ i g_in_empty 0  // the entry of the empty string, once one is asked for
 
 // Room in the arena for a string of `n` bytes: its length in the four
 // bytes before it (what a probe compares first), the bytes, a NUL. Each
@@ -37266,7 +37367,20 @@ unsafe @ __in_grow → v {
 // (nurl_sym_def hashes the name for its bucket: interning it hashed the
 // same bytes a second time), masked to 31 bits as the index wants, or -1.
 unsafe @ nurl_intern_n s p i n i h → s {
-    ? == n 0 { ^ `` } {}
+    // The empty string too is an entry with its length before it, so a
+    // symbol table's lookup can read any name's length (__in_len) where
+    // it measured each candidate with strlen.
+    ? == n 0 {
+        ? == g_in_empty 0 {
+            : s e ( __in_room 0 )
+            : *i32 ep # *i32 # s - # i e 4
+            = . ep 0 # i32 0
+            : *u eu # *u e
+            = . eu 0 # u 0
+            = g_in_empty # i e
+        } {}
+        ^ # s g_in_empty
+    } {}
     // The stored length is four bytes; a longer string could match an
     // entry whose length was cut to 32 bits.
     ? > n 2147483647 { ( nurl_eprintln `nurlc: a name or type of 2 GiB or more cannot be interned` ) ( nurl_exit 1 ) } {}
@@ -37309,6 +37423,7 @@ unsafe @ nurl_intern_free → v {
     = g_in_n 0
     = g_in_chunk 0
     = g_in_pos 0
+    = g_in_empty 0
     = g_in_end 0
 }
 
@@ -37671,7 +37786,7 @@ unsafe @ nurl_sym_get2 i h s base s suffix → s {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
             : s cand . names idx
-            ? && && == # i32 hn . hashes idx == ( nurl_str_len cand ) + bl sl
+            ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
             && == 0 # i ( memcmp cand base bl )
             == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
             { ^ ( __sym_view t idx ) }
@@ -37933,7 +38048,7 @@ unsafe @ nurl_sym_len2 i h s base s suffix → i {
         : i idx - cur 1
         ? >= idx count { ^ 0 } {}
         : s cand . names idx
-        ? && && == # i32 hn . hashes idx == ( nurl_str_len cand ) + bl sl
+        ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
         && == 0 # i ( memcmp cand base bl )
         == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
         { ^ ( __sym_vlen t types idx ) }
@@ -37984,7 +38099,7 @@ unsafe @ nurl_sym_int2 i h s base s suffix → i {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
         : s cand . names idx
-        ? && && == # i32 hn . hashes idx == ( nurl_str_len cand ) + bl sl
+        ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
         && == 0 # i ( memcmp cand base bl )
         == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
         { ^ ( __sym_vint . types idx ) }
@@ -38102,7 +38217,7 @@ unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
         : i idx - cur 1
         ? >= idx count { ^ F } {}
         : s cand . names idx
-        ? && && == # i32 hn . hashes idx == ( nurl_str_len cand ) + bl sl
+        ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
         && == 0 # i ( memcmp cand base bl )
         == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
         { ^ >= ( __str_word_at . types idx word ) 0 }
@@ -123478,6 +123593,12 @@ unsafe @ __ir_calls_level s ir i set → i {
     // module, and the paths without LTO (zig, wasm, the portable release
     // link) never inline a runtime function at all.
     ( emit `declare void @nurl_free_nonnull(i8*)` )
+    // A named function's publish of its proof, made only where a caller
+    // asks it (`%need`, its `@.__nurl_rosneed.N`; mem_publish_return_proof).
+    // A direct call, inlined, so the panic graph (__mp_callee) still sees
+    // the one runtime call it may make.
+    ( emit `define linkonce_odr void @__nurl_ret_owned_pub(i1 %need, i64 %p) alwaysinline {\nentry:\n  br i1 %need, label %pub, label %done\npub:\n  call void @nurl_ret_owned_set(i64 %p)\n  br label %done\ndone:\n  ret void\n}` )
+    ( emit `define linkonce_odr i64 @__nurl_ret_owned_ask(i1 %ask) alwaysinline {\nentry:\n  br i1 %ask, label %get, label %done\nget:\n  %p = call i64 @nurl_ret_owned_get()\n  br label %done\ndone:\n  %r = phi i64 [ 0, %entry ], [ %p, %get ]\n  ret i64 %r\n}` )
     ( __emit_rt_decl_as syms `declare void @nurl_free(i8*) "nurl.raw"="1"`
     `define linkonce_odr void @nurl_free(i8* %p) alwaysinline {\nentry:\n  %fr.n = icmp eq i8* %p, null\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* %p)\n  br label %fr.done\nfr.done:\n  ret void\n}` )
     // CPU dispatch for the `simd` prefix (grammar v2.6). Cached in the
@@ -125887,6 +126008,9 @@ unsafe @ dyn_method_decltrait s tname s m → s {
         = self_arg ( nurl_str_cat3 recv_llvm ` ` `%rv` ) }
     { = self_arg ( nurl_str_cat recv_llvm `* %p` ) }
     : s callee ( nurl_str_cat `@` ( llvm_source_fn ( nurl_str_cat m ( nurl_str_cat `__` impl_mangle ) ) ) )
+    // (a `dyn` caller asks the impl's result through this thunk: the impl
+    // publishes, ros_flag)
+    ( ros_mark_read ( nurl_str_cat m ( nurl_str_cat `__` impl_mangle ) ) )
     : s inner_args ( nurl_str_cat self_arg inner_tail )
     ? ( seq ret `void` )
     { ( nurl_print `  call void ` ) ( nurl_print callee ) ( nurl_print `(` ) ( nurl_print inner_args ) ( nurl_print `)\n  ret void\n}\n` ) }
