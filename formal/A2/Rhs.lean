@@ -170,14 +170,14 @@ theorem ValOK.grow {m m' : Mem} (hst : m'.st = m.st) (hb : BlkLe m.blk m'.blk) {
   induction h with
   | arc h hw hv hl =>
     obtain ⟨dep, hd, hla⟩ := hl
-    exact .arc (ArcBlk.grow hb h) hw hv ⟨dep, hd, hla.keep (RootKeep.of_st hst hb)⟩
+    exact .arc (ArcBlk.grow hb h) hw hv ⟨dep, hd, hla.keep (RootKeep.of_st hst hb) hb⟩
   | rguard h hw hv hl =>
     obtain ⟨dep, hd, hla⟩ := hl
-    exact .rguard (ArcBlk.grow hb h) hw hv ⟨dep, hd, hla.keep (RootKeep.of_st hst hb)⟩
+    exact .rguard (ArcBlk.grow hb h) hw hv ⟨dep, hd, hla.keep (RootKeep.of_st hst hb) hb⟩
   | lk h hl =>
     obtain ⟨o, ho⟩ := h
     obtain ⟨dep, hd, hla⟩ := hl
-    exact .lk (hb.lock ho) ⟨dep, hd, hla.keep (RootKeep.of_st hst hb)⟩
+    exact .lk (hb.lock ho) ⟨dep, hd, hla.keep (RootKeep.of_st hst hb) hb⟩
   | cell h hl =>
     obtain ⟨o, ho⟩ := h
     obtain ⟨dep, hd, hla⟩ := hl
@@ -2267,15 +2267,17 @@ theorem MInv.share_lands {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : En
     (hv : m.st a = some ⟨o, some (.arc k p)⟩) (hk : ∃ bl, m.blk k = some bl ∧ bl.rd = p) {n : Val}
     (hs : Sub n p) :
     ∃ dep ∈ derive a E .share, Landed m dep n := by
-  have hin : InPay m n := by obtain ⟨bl, hbl, hrd⟩ := hk; exact ⟨k, bl, hbl, hrd ▸ hs⟩
+  obtain ⟨bl, hbl, hrd⟩ := hk
   unfold derive
   cases hr : E.mode.isRoot with
   | true =>
     simp only [↓reduceIte, List.mem_singleton, exists_eq_left]
-    refine Or.inr ⟨by rcases hty with hty | ⟨_, hty, _⟩ <;> rw [hty] <;> rfl, ?_, hin⟩
-    cases o with
-    | true => exact RootMem.own hv
-    | false => exact Or.inr ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, k, p, hv, Top.refl _, rfl⟩)))⟩
+    have hn0 : RootNode m a (.arc k p) := by
+      cases o with
+      | true => exact Or.inl ⟨_, hv, Top.refl _⟩
+      | false => exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, k, some p, hv, Top.refl _, rfl⟩)))
+    refine Or.inr ⟨by rcases hty with hty | ⟨_, hty, _⟩ <;> rw [hty] <;> rfl, Or.inr ⟨_, hn0⟩,
+      k, bl, hbl, hrd ▸ hs, _, hn0, .here (Or.inl ⟨some p, Sub.refl _⟩)⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte, List.mem_map]
     have hm : E.mode = .bor := by cases hm : E.mode <;> simp_all [Mode.isRoot]
@@ -2288,7 +2290,7 @@ theorem MInv.share_lands {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : En
       · cases hok with
         | rguard _ _ _ hla => exact hla
     obtain ⟨dep, hd, hl'⟩ := hla
-    refine ⟨_, ⟨dep, hd, rfl⟩, Or.inr ⟨?_, hl'.rootMem, hin⟩⟩
+    refine ⟨_, ⟨dep, hd, rfl⟩, Or.inr ⟨?_, hl'.rootMem, ArcLanded.payRooted (dep := dep) hl' (Or.inl ⟨some p, Sub.refl _⟩) hbl (hrd ▸ hs)⟩⟩
     show comp dep.kind .share = .share
     have := hl'.notName
     cases hk : dep.kind <;> simp_all [comp, Kind.isName]

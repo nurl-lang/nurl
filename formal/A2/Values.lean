@@ -176,6 +176,22 @@ theorem PayRooted.sub {m : Mem} {r : Var} {n n' : Val} (h : PayRooted m r n) (hs
   obtain ⟨k, bl, hk, hn, hrs⟩ := h
   exact ⟨k, bl, hk, hs.trans hn, hrs⟩
 
+/-- AGORA-1077: a share that lands through `dep` is one its root reaches
+    through shares: below the node the root reaches, or inside a payload it
+    reaches so. -/
+theorem ArcLanded.rootShares {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) {k : Nat}
+    (hn : ShareIn k n) : RootShares m dep.root k := by
+  rcases h with ⟨n0, hr, hl⟩ | ⟨_, _, k', bl, hk', hs, hrs⟩
+  · exact ⟨n0, hr, .here (hn.sub hl.sub)⟩
+  · obtain ⟨n0, hr, ht⟩ := hrs
+    exact ⟨n0, hr, .pay ht hk' (hn.sub hs)⟩
+
+/-- …so what lies in its block's payload is held through `dep`'s root. -/
+theorem ArcLanded.payRooted {m : Mem} {dep : Dep} {N : Val} (h : ArcLanded m dep N) {k : Nat}
+    (hN : ShareIn k N) {bl : Blk} (hk : m.blk k = some bl) {n : Val} (hs : Sub n bl.rd) :
+    PayRooted m dep.root n :=
+  ⟨k, bl, hk, hs, h.rootShares hN⟩
+
 /-- What is reached inside a payload stays inside it. -/
 theorem comp_share_lands {k : Kind} {N n0 : Val} (hk : Lands k N n0) : comp .share k = .share := by
   rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl

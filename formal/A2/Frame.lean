@@ -28,6 +28,7 @@ theorem ViewsOK.keep_except {m m' : Mem} {x : Var} {τ : Ty} {T U : Val}
     (hsub : ∀ s v, ViewIn τ' U s v → ViewIn τ T s v)
     (hk : ∀ dep ∈ H, dep.root ≠ x → VKeep m m' dep) (hv : ViewsOK m τ T H)
     (hx' : ∃ o, m'.st x = some ⟨true, o⟩)
+    (hrs : ∀ k, RootShares m x k → RootShares m' x k)
     (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h) :
     ViewsOK m' τ' U H := by
   intro s v hin
@@ -39,7 +40,7 @@ theorem ViewsOK.keep_except {m m' : Mem} {x : Var} {τ : Ty} {T U : Val}
       by_cases hks : k = .share
       · subst hks
         obtain ⟨o', ho'⟩ := hx'
-        exact vkeep_share hb (RootMem.own ho') d o l s ha
+        exact vkeep_share hb (RootMem.own ho') hrs d o l s ha
       · exact (viewAt_not_self hT hsf (hsub s _ hin) hks ha).elim
     · exact hk ⟨r, k⟩ hd hrx d o l s ha
   · exact ⟨d, o, l, rfl, .inr (hsv.blkLe hb)⟩
