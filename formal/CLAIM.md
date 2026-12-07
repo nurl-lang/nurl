@@ -1771,7 +1771,9 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   nothing and the enum is freed where the glue's parameter ends. The
   witnesses' options (`main3_safe`, `main4_safe`) are dropped by such
   glue, functions of the program checked by `FnOK`. As for a struct, that
-  the payload's destructor runs is read off these steps and theorems.
+  the payload's destructor runs once, at its frame's end or when a panic
+  out of the arm stops there, is the run over that one frame
+  (`A2.Dtor.ends_run`, `A2.Dtor.unwinds_run`).
   Which arm runs is the tag's test at run time: the typing does not tie
   the arm to the variant (an `ite` on `isl`), so "the arm that takes is
   the arm of the variant that is there" is the step's, not a theorem.
@@ -1885,8 +1887,10 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   environment holds a destructor value it hands it on first thing (to a
   `letd`, or taken apart) or is itself the glue of the environment's
   type (`A2.Dtor.drop_method_code`, from `FnOK`'s `DtorParamsOK`). As
-  for a struct's and an enum's glue this is a shape the typing forces
-  plus the frames' steps, not a theorem about a run. (Between the
+  for a struct's and an enum's glue this is a shape the typing forces;
+  the frames it hands the values to end, or unwind, each once
+  (`A2.Dtor.ends_run`, `A2.Dtor.unwinds_run`). The run from the
+  hand-over into the code is not traced. (Between the
   hand-over's step and the code's first statement the environment sits
   in a plain binding and then in the code's parameter; no step there
   can panic: a call's entry has no panic rule and the code moves it
