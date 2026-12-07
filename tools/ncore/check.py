@@ -760,24 +760,30 @@ class FnCheck:
             lid = lid + (("ix",) + tuple(ix),)
             self.loan_ix[lid] = tuple(ix)
         self.add_deep(lid, dt)
-        if lid in st.dead:
-            # made again at the same site in a later round of a loop: whatever
-            # still holds the old one keeps a dead loan; the new one is live
-            stale = ("stale", lid)
-            sw = lambda l: stale if l == lid else l
-            for vid, av in list(st.vals.items()):
-                if lid in av.loans or lid in hloans(av.held):
-                    st.vals[vid] = AV(av.own, {sw(l) for l in av.loans}, av.alias,
-                                      {(p, sw(l)) for p, l in av.held})
-            st.dead = (st.dead - {lid}) | {stale}
-            self.loans[stale] = (place, kind)
-            self.add_deep(stale, self.deep.get(lid, frozenset()))
-            if ix is not None:
-                self.loan_ix[stale] = tuple(ix)
-            # (with no record, the stand-in's earlier one is cleared)
-            self.end_set(stale, self.ended.get(lid))
         self.loans[lid] = (place, kind)
+        if lid in st.dead:
+            # made again at the same site in a later round of a loop
+            self.revive(st, lid)
         return lid
+
+    def revive(self, st, lid):
+        """Loan `lid`, ended, live again: made anew in a later round of a
+        loop, or taken over by a loan's holders (swap_loan). Whatever still
+        holds the old one holds a dead stand-in instead, ended where `lid`
+        did. A holder never takes an ended loan as a live one."""
+        stale = ("stale", lid)
+        sw = lambda l: stale if l == lid else l
+        for vid, av in list(st.vals.items()):
+            if lid in av.loans or lid in hloans(av.held):
+                st.vals[vid] = AV(av.own, {sw(l) for l in av.loans}, av.alias,
+                                  {(p, sw(l)) for p, l in av.held})
+        st.dead = (st.dead - {lid}) | {stale}
+        self.loans[stale] = self.loans[lid]
+        self.add_deep(stale, self.deep.get(lid, frozenset()))
+        if lid in self.loan_ix:
+            self.loan_ix[stale] = self.loan_ix[lid]
+        # (with no record, the stand-in's earlier one is cleared)
+        self.end_set(stale, self.ended.get(lid))
 
     def end_set(self, l, rec):
         """Loan `l` ended where and why `rec` says (None: no record), the
@@ -884,7 +890,11 @@ class FnCheck:
             self.swap_loan(st, l, l2)
 
     def swap_loan(self, st, l, l2):
-        """Every value that is loan `l` or holds it is or holds `l2` instead."""
+        """Every value that is loan `l` or holds it is or holds `l2` instead,
+        `l2` live: one that ended - made under the same key in an earlier
+        round of a loop, and ended there - is made live again first."""
+        if l2 in st.dead:
+            self.revive(st, l2)
         sw = lambda x: l2 if x == l else x
         for v, av in list(st.vals.items()):
             if l in av.loans or l in hloans(av.held):
