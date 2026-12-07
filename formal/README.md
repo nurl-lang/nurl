@@ -483,12 +483,12 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 1159 | 237 | 21 | 901 | 0 |
+| 1160 | 237 | 21 | 902 | 0 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (8731) | 154 (1.8 %) | 0 (0.0 %) | 719 (8.2 %) | 58 (0.7 %) | 1540 (17.6 %) | 6259 (71.7 %) | 1 (0.0 %) |
-| by lines (103599) | 1291 (1.2 %) | 0 (0.0 %) | 6146 (5.9 %) | 467 (0.5 %) | 9102 (8.8 %) | 86567 (83.6 %) | 26 (0.0 %) |
+| by count (8734) | 154 (1.8 %) | 0 (0.0 %) | 719 (8.2 %) | 58 (0.7 %) | 1541 (17.6 %) | 6261 (71.7 %) | 1 (0.0 %) |
+| by lines (103614) | 1291 (1.2 %) | 0 (0.0 %) | 6146 (5.9 %) | 467 (0.5 %) | 9106 (8.8 %) | 86578 (83.6 %) | 26 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -517,9 +517,9 @@ hand.
 | 50 | 374 | `a result copying a view an argument holds` | `assign_owned_rhs_shapes.cert pick` |
 | 47 | 790 | `type %` | `block_local_value_ok.cert main` |
 | 46 | 480 | `type %{ i64*, i64 }` | `alias_field_names.cert fl__len` |
-| 3383 | 45358 | 784 other reasons | |
+| 3385 | 45369 | 786 other reasons | |
 
-3 of the 1162 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
+3 of the 1163 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
 
 ### packages
 
