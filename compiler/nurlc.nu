@@ -225,6 +225,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_vstr 0  // the last string literal compiled, interned (gen_str_lit; read under g_core_vals)
 : ~ i g_core_cast_sty 0  // the type the last cast converted from, interned (gen_cast; read under g_core_vals)
 : ~ i g_core_vals 0  // 1: the IR carries values: constants, operators, scalar results bound (--emit-core=values, AGORA-1021)
+: ~ i g_core_bin_aty -1  // the type the last binary operator computed at, interned; 0 on floats, -1 none (binop codegen; read under g_core_vals)
 : ~ i g_prim_print 0  // 1 while core_print_prims prints the declared summaries (eng_prim)
 : ~ i g_core_live 0  // 1 while a function's IR is being built
 // The builder's tables, words each: one `( Vec i )` per CT_* number
@@ -11924,6 +11925,10 @@ inline @ core_pop → i {
 // numbers reads them (`scalar`), anything else is `opaque`.
 @ core_expr_exit i h0 i tt i acks0 s v → v {
     : i n - g_core_os_n h0
+    // (the binary operator this expression ran, if it is one: recorded by
+    // its codegen after its operands' own exits)
+    : i bin_aty g_core_bin_aty
+    = g_core_bin_aty -1
     // (A closure literal, a try and a slice literal are lowered by their
     // own hooks or not at all: one operand left is not their value.)
     : b own_hook | == tt TT_BACKSLASH == tt TT_LBRACK
@@ -11989,8 +11994,11 @@ inline @ core_pop → i {
             ( core_push ( core_op_var at ) )
             ^
         } {}
-        // (values: the computation is bound, its operator said)
-        ? & != 0 g_core_vals != 0 ( nurl_str_len ( __core_val_op tt ) ) {
+        // (values: the computation is bound, its operator said - but not
+        // a float computation's, which keeps the plain form, docs/dev/
+        // CORE_IR.md §8.3: its operands are floats, whatever its result)
+        ? & & != 0 g_core_vals != 0 ( nurl_str_len ( __core_val_op tt ) ) != bin_aty 0 {
+            ? > bin_aty 0 { ( __core_val_coerce h0 ( __core_str bin_aty ) ) } {}
             ( __core_val_bind ty h0 ( nurl_str_cat3 ( __core_val_op tt ) ` ` ty ) )
             ^
         } {}
@@ -12109,8 +12117,47 @@ inline @ core_pop → i {
     ? | ! ( core_ty_scalar ty ) | ( seq ty `void` ) == 0 ( nurl_str_len ty ) { ^ F } {}
     : s oty ? == tt TT_HASH ( __core_str g_core_cast_sty ) ty
     ? | ! ( core_ty_scalar oty ) | ( seq oty `void` ) == 0 ( nurl_str_len oty ) { ^ F } {}
+    // (a float computation - a cast to a float - keeps the plain form:
+    // read, its value not said, docs/dev/CORE_IR.md §8.3. A cast of a
+    // float to an integer is said, `conv <int>`: it is a check codegen
+    // writes, out of range, which `nurl-cert panics` lists by it)
+    ? ( __core_ty_float ty ) {
+        ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( __core_w_ops h0 )
+        ( core_push 0 )
+        ^ T
+    } {}
     ( __core_val_bind ty h0 ( nurl_str_cat3 ( __core_val_op tt ) ` ` ty ) )
     ^ T
+}
+
+@ __core_ty_float s ty → b { ^ | ( seq ty `double` ) ( seq ty `float` ) }
+
+// The operands above `h0` of a binary operator that computes at integer
+// type `aty`: one that is a whole variable of another integer type - an
+// integer constant codegen reads at the other operand's width, a `b`
+// codegen widens - is bound through a conv to `aty` first, so the
+// operator's operands are of the type it computes at (a shift's limit is
+// its first operand's width: `<< 1 count` on an i8 count shifts an i8).
+@ __core_val_coerce i h0 s aty → v {
+    ? == 0 ( int_width aty ) { ^ } {}
+    : ~ i k h0
+    ~ < k g_core_os_n {
+        : i op ( __ct_get CT_OS k )
+        ? >= op 2 {
+            : i ab * - op 2 3
+            : i vid ( __ct_get CT_PL ab )
+            ? & & == ( __ct_get CT_PL + ab 1 ) -1 >= vid 0 < vid g_core_var_n {
+                : s vty ( __core_str ( __ct_get CT_VARS + * vid CORE_VW 1 ) )
+                ? & > ( int_width vty ) 0 ! ( seq vty aty ) {
+                    : i t ( core_temp aty )
+                    ( core_w CO_LET ) ( core_w t ) ( core_w RV_SCALAR ) ( core_w 1 ) ( core_w op )
+                    ( core_w CO_VAL ) ( core_w ( __core_in ( nurl_str_cat `conv ` aty ) ) )
+                    ( __ct_set CT_OS k ( core_op_var t ) )
+                } {}
+            } {}
+        } {}
+        = k + k 1
+    }
 }
 
 // The operands above `h0` are a computation of type `ty` whose values
@@ -15554,8 +15601,23 @@ unsafe @ eng_byte s w i k → i {
     : i l ( __el_keyed pl kind )
     ( el_add_deep l dt )
     ? ! ( sq_has ( st_dead st ) l ) { ^ l } {}
+    ( wv_put st ST_DEAD ( eng_loan_revive st ( st_dead st ) l ) )
+    ^ l
+}
+
+// Loan `l`, ended (in `dead`, the dead loans of `st` as the caller has
+// them), live again: made anew in a later round of a loop, or taken over
+// by a loan's holders (eng_loan_swap). Whatever still holds the old one
+// holds a dead stand-in instead, ended where `l` did; the dead loans are
+// returned, with the stand-in for `l`. A holder never takes an ended loan
+// as a live one.
+@ eng_loan_revive i st i dead i l → i {
     ( el_key2 TG_STALE l )
-    : i stale ( __el_keyed pl kind )
+    // (the stand-in lies where `l` does, inside the same element)
+    : i sx g_el_newidx
+    = g_el_newidx ( el_idx l )
+    : i stale ( __el_keyed ( el_place l ) ( el_kind l ) )
+    = g_el_newidx sx
     ( el_add_deep stale ( el_deep l ) )
     // (the stand-in ended where the old one did)
     ( el_end_copy l stale )
@@ -15580,14 +15642,14 @@ unsafe @ eng_byte s w i k → i {
                     = held ( sq_set_of_wv tmp )
                     ( wv_drop tmp )
                 } {}
-                // (the reference makes this value without its `call` mark)
-                ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held F ) )
+                // (a loan swapped for its stand-in: how the value is owned,
+                // its `call` mark too, stays)
+                ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) )
             } {}
         } {}
         = v + v 1
     }
-    ( wv_put st ST_DEAD ( sq_add ( sq_del ( st_dead st ) l ) stale ) )
-    ^ l
+    ^ ( sq_add ( sq_del dead l ) stale )
 }
 
 // AGORA-1120: a loan on `place` inside element `n` of the Vec or slice
@@ -15668,7 +15730,7 @@ unsafe @ eng_byte s w i k → i {
                     ( el_key2 TG_IXSHIFT l )
                     : i l2 ( __el_keyed ( el_place l ) ( el_kind l ) )
                     ( el_add_deep l2 ( el_deep l ) )
-                    ( eng_loan_swap st l l2 )
+                    = dead ( eng_loan_swap st dead l l2 )
                 }
             } {}
         } {}
@@ -15677,7 +15739,12 @@ unsafe @ eng_byte s w i k → i {
 }
 
 // Every value of `st` that is loan `l` or holds it is or holds `l2` instead.
-@ eng_loan_swap i st i l i l2 → v {
+// `dead`: the dead loans of `st` as the caller has them, returned with
+// `l2` live: an `l2` that ended - made under the same key in an earlier
+// round of a loop, and ended there - is made live again first
+// (eng_loan_revive), so that no holder takes an ended loan as its live one.
+@ eng_loan_swap i st i dead i l i l2 → i {
+    : i out ? ( sq_has dead l2 ) ( eng_loan_revive st dead l2 ) dead
     : ~ i v 0
     ~ < v g_f_nv {
         : i av ( st_av st v )
@@ -15706,6 +15773,7 @@ unsafe @ eng_byte s w i k → i {
     }
     ? ( sq_has g_fc_cap_loans l ) { = g_fc_cap_loans ( sq_add g_fc_cap_loans l2 ) } {}
     ? ( sq_has g_fc_walking l ) { = g_fc_walking ( sq_add g_fc_walking l2 ) } {}
+    ^ out
 }
 
 // ── Ownership engine: what an effect ends ────────────────────────────
@@ -16959,7 +17027,7 @@ unsafe @ eng_byte s w i k → i {
             = g_el_newidx 0
             ( el_add_deep l2 ( el_deep l ) )
             ( wv_put g_el_rely l2 1 )
-            ( eng_loan_swap st l l2 )
+            = dead ( eng_loan_swap st dead l l2 )
             = r + r 1
         }
         ? != 0 ( sq_len ( shared_tails place ) ) {
@@ -30656,6 +30724,10 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
             ( emit_numeric_guard syms cg overflow ? == tt TT_SLASH `division overflow` `remainder overflow` )
         } {}
     } {}
+    // (values: the type the operator computes at, after the coercions
+    // above - an operand of another integer type is bound through a conv
+    // to it, core_expr_exit; a float computation's value is not said)
+    ? != 0 g_core_vals { = g_core_bin_aty ? isf 0 ( __core_in ? isu ( ty_to_unsigned cmp_ty ) cmp_ty ) } {}
     ( nurl_print `  ` ) ( nurl_print res ) ( nurl_print ` = ` )
     ( nurl_print ins ) ( nurl_print ` ` )
     ( nurl_print ( nurl_llty cmp_ty ) ) ( nurl_print ` ` )
@@ -30770,6 +30842,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : s res ( nurl_cg_reg cg )
     : b isf | ( seq lt `double` ) ( seq lt `float` )
     : s ins ( binop_instr tt isf F )
+    ? != 0 g_core_vals { = g_core_bin_aty ? isf 0 ( __core_in lt ) } {}
     ( nurl_print `  ` ) ( nurl_print res ) ( nurl_print ` = ` )
     ( nurl_print ins ) ( nurl_print ` ` )
     ( nurl_print ( nurl_llty lt ) ) ( nurl_print ` ` )

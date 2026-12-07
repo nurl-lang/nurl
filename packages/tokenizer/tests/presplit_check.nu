@@ -1,0 +1,56 @@
+// tests/presplit_check.nu — the byte-level BPE pre-split of each line of a
+// file, three lines out per line in: the pre-tokens joined by `|`, by
+// qwen2's split, llama3's (digits in threes) and qwen35's (marks in the
+// word class). tests/presplit_test.sh holds it against the
+// same regexes run by Python's `regex` module.
+//   presplit_check <lines.txt>
+$ `stdlib/core/io.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/fs.nu`
+$ `stdlib/ext/env.nu`
+$ `stdlib/core/slice.nu`
+$ `src/tokenizer.nu`
+
+@ split String out ( Slice u ) d_v i ls i le b marks i maxdig → v {
+    : ~ i p ls
+    ~ < p le {
+        : i k ( __tk_pretoken_len_qwen2 d_v p le marks maxdig )
+        ? > p ls { ( string_push_str out `|` ) } {}
+        ( string_push_window out d_v p k )
+        = p + p k
+    }
+}
+
+@ main → i {
+    : ( Vec String ) av ( env_args_list )
+    ? >= ( vec_len [String] av ) 2 {} { ( nurl_print `usage: presplit_check <lines.txt>\n` ) ^ 2 }
+    : String fp ?? ( vec_get [String] av 1 ) { T x → x F → ( string_new ) }
+    ?? ( read_file ( string_data fp ) ) {
+        T text → {
+            : ( Slice u ) d_v ( slice_of_str ( string_data text ) )
+            : i n ( string_len text )
+            : ~ i p 0
+            : ~ i ls 0
+            ~ <= p n {
+                ? | == p n == ( slice_byte d_v p ) 10 {
+                    ? > p ls {
+                        : String a ( string_new )
+                        ( split a d_v ls p F 1 )
+                        ( nurl_println ( string_data a ) )
+                        : String b ( string_new )
+                        ( split b d_v ls p F 3 )
+                        ( nurl_println ( string_data b ) )
+                        : String c ( string_new )
+                        ( split c d_v ls p T 1 )
+                        ( nurl_println ( string_data c ) )
+                    } {}
+                    = ls + p 1
+                } {}
+                = p + p 1
+            }
+        }
+        F _ → { ( nurl_eprintln `presplit_check: cannot read the file` ) ^ 2 }
+    }
+    ^ 0
+}

@@ -67,7 +67,16 @@ echo "[2/2] qwen3 vs the independent numpy reference"
 PROMPT="The capital of France is"
 IDS=$("$NL" tokenize "$M" "$PROMPT")
 
-"$NL" logits "$M" "$PROMPT" > "$WORK/ours.logits"
+# The device computing in f32 throughout, as the numpy reference does:
+# no int8 x (NURLLAMA_X8=0, NURLLAMA_G8=0), no f16 tensor-core products
+# (NURLLAMA_TC=0) and an f32 KV cache. By default a q8_0 matvec of 1-8
+# positions rounds x to int8 as llama.cpp's q8_1 does, 5-8 positions
+# multiply on the tensor cores in f16, and K and V are kept in f16: the
+# logits are then up to 1% of the span off a float reference by design, and
+# the greedy text may part from it at a near tie. tests/quant_mv_test.sh
+# holds each of those kernels to the rounding it does.
+nl_f32() { NURLLAMA_X8=0 NURLLAMA_G8=0 NURLLAMA_TC=0 NURLLAMA_KV=f32 "$NL" "$@"; }
+nl_f32 logits "$M" "$PROMPT" > "$WORK/ours.logits"
 python3 tests/qwen3_ref.py "$M" "$IDS" > "$WORK/ref.logits"
 python3 - "$WORK" <<'PYEOF' && ok "logits match numpy (same argmax + top-5)" || bad "logits parity"
 import sys, numpy as np
@@ -81,7 +90,7 @@ PYEOF
 
 REF_IDS=$(python3 tests/qwen3_ref.py "$M" "$IDS" greedy 20)
 REF_TXT=$("$NL" detok "$M" $REF_IDS)
-OUR_TXT=$("$NL" run "$M" "$PROMPT" -n 20 --temp 0 --ctx 512)
+OUR_TXT=$(nl_f32 run "$M" "$PROMPT" -n 20 --temp 0 --ctx 512)
 if [ "$OUR_TXT" = "$REF_TXT" ]; then ok "20-token greedy text == numpy greedy"; else
     bad "greedy parity"; echo "    ours: $OUR_TXT"; echo "    ref : $REF_TXT"; fi
 

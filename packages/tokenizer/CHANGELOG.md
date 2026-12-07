@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.3] — 2026-12-07
+
+### Fixed
+
+- The byte-level BPE pre-split of qwen2, llama3 (and GLM-4.x / 5.x) and
+  qwen35 attaches a lead character of any width to the letters after
+  it. Their regex, `[^\r\n\p{L}\p{N}]?\p{L}+`, lets a run of letters
+  open with one character that is no letter, digit or newline. The
+  split looked for the letters one byte after that character's start,
+  so a lead of two or more bytes in UTF-8 never qualified, and the
+  character became a pre-token of its own: a CJK comma or exclamation
+  mark (`，世界` came out as `，` and `世界`), French quotes (`«Bonjour`)
+  and a combining accent before letters. Different pre-tokens merge into
+  different ids. On LLaDA2.1-mini's vocabulary, `你好，世界！今天天气真好。`
+  gave 8 ids where Hugging Face's tokenizers gives 6. The split now looks
+  for the letters after the whole lead character.
+  `tests/presplit_test.sh` holds the three splits against the same
+  regexes run by Python's `regex` module, on ten lines that need no
+  download. Before this fix 19 of its 30 splits matched; now all 30 do.
+
 ## [0.6.2] — 2026-12-05
 
 ### Added

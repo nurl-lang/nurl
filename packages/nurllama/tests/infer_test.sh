@@ -41,6 +41,12 @@ if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
 NL="$WORK/nurllama"
+# The device computing in f32 throughout, what a float oracle checks: no
+# int8 x (NURLLAMA_X8=0: lk_matvec_x8, NURLLAMA_G8=0: lk_gemm8), no f16
+# tensor-core products (NURLLAMA_TC=0) and an f32 KV cache. By default each
+# of them rounds, by design and as llama.cpp does; tests/quant_mv_test.sh
+# holds each such kernel to the rounding it does.
+nl_f32() { NURLLAMA_X8=0 NURLLAMA_G8=0 NURLLAMA_TC=0 NURLLAMA_KV=f32 "$NL" "$@"; }
 
 echo "[2/2] inference vs independent references"
 if [ "${NURL_NET_TESTS:-0}" != 1 ] || ! command -v curl >/dev/null 2>&1 \
@@ -95,8 +101,11 @@ fi
 MQ2="$WORK/q4km.gguf"
 if curl -sL --max-time 240 -f -o "$MQ2" \
     https://huggingface.co/QuantFactory/SmolLM-135M-GGUF/resolve/main/SmolLM-135M.Q4_K_M.gguf; then
-    "$NL" logits "$MQ2" "Once upon a time" > "$WORK/dev.logits"
-    NURLLAMA_DEQUANT=host "$NL" logits "$MQ2" "Once upon a time" > "$WORK/host.logits"
+    # (both in f32, so they differ only in where the weights are decoded:
+    # by default the int8-x matvecs put the logits 1-2% of the span off a
+    # float oracle; the greedy texts below run the default)
+    nl_f32 logits "$MQ2" "Once upon a time" > "$WORK/dev.logits"
+    NURLLAMA_DEQUANT=host nl_f32 logits "$MQ2" "Once upon a time" > "$WORK/host.logits"
     python3 - "$WORK" <<'PYEOF3' && ok "device quant kernels == host dequant oracle (Q4_K/Q6_K/Q5_0/Q8_0)" || bad "quant kernel equivalence"
 import sys, numpy as np
 w = sys.argv[1]
@@ -125,8 +134,8 @@ fi
 MQ3="$WORK/q5km.gguf"
 if curl -sL --max-time 240 -f -o "$MQ3" \
     https://huggingface.co/QuantFactory/SmolLM-135M-GGUF/resolve/main/SmolLM-135M.Q5_K_M.gguf; then
-    "$NL" logits "$MQ3" "Once upon a time" > "$WORK/dev5.logits"
-    NURLLAMA_DEQUANT=host "$NL" logits "$MQ3" "Once upon a time" > "$WORK/host5.logits"
+    nl_f32 logits "$MQ3" "Once upon a time" > "$WORK/dev5.logits"
+    NURLLAMA_DEQUANT=host nl_f32 logits "$MQ3" "Once upon a time" > "$WORK/host5.logits"
     python3 - "$WORK" <<'PYEOF5' && ok "device quant kernels == host dequant oracle (Q5_K/Q6_K)" || bad "Q5_K kernel equivalence"
 import sys, numpy as np
 w = sys.argv[1]
@@ -304,7 +313,7 @@ STRINGS
     [ "$QF" = 0 ] && ok "qwen2 tokenizer: $QP strings match the independent BPE reference" || bad "qwen2 tokenizer ($QF mismatches)"
 
     QIDS=$("$NL" tokenize "$QW" "The capital of France is" --no-special)
-    "$NL" logits "$QW" "The capital of France is" > "$WORK/q_ours.logits"
+    nl_f32 logits "$QW" "The capital of France is" > "$WORK/q_ours.logits"
     python3 tests/llama_ref.py "$QW" "$QIDS" > "$WORK/q_ref.logits"
     python3 - "$WORK" <<'PYEOF2' && ok "qwen2 logits match the independent numpy forward pass" || bad "qwen2 logits"
 import sys, numpy as np

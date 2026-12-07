@@ -90,6 +90,9 @@ $ `src/gemm8.nu`
     // (both transfers count: a buffer a failed copy touched is not compared)
     : b ran & & launched _u dn
     : ( Slice u ) ygv ( slice_from_vec [u] yg )
+    // (x8: x as lk_quant_x8 rounds it, so what is left is f32's
+    // accumulation and the weights' own f16 products)
+    : ( Vec f ) xr ? x8 ( __x_rounded xv * batch cols F ) ( vec_new [f] )
     : ~ f maxd 0.0
     : ~ f maxy 0.0
     : ~ i bi 0
@@ -99,7 +102,8 @@ $ `src/gemm8.nu`
             : ~ f ref 0.0
             : ~ i c 0
             ~ < c cols {
-                = ref + ref * ( __f32_at wv + * r cols c ) ( __f32_at xv + * bi cols c )
+                : f xc ? x8 ( vec_at [f] xr + * bi cols c ) ( __f32_at xv + * bi cols c )
+                = ref + ref * ( __f32_at wv + * r cols c ) xc
                 = c + c 1
             }
             : f got ( __f32_at ygv + * bi rows r )
@@ -128,12 +132,13 @@ $ `src/gemm8.nu`
     // its error is f16's, not f32's
     : i gt . t gtype
     // (as lk_matvec picks it: 9+ positions, 128+ rows)
-    : b gemm & & & warp >= batch 9 >= rows 128 | | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30
+    : b gemm & & & & warp >= g_lk_tc 1 >= batch 9 >= rows 128 | | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30
     // so does the skinny one at 5..8 positions (not Q3_K), where the device
     // has tensor cores
-    : b skinny & & & & warp ( gk_tensor_cores kit ) > batch 4 <= batch 8 | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
-    // int8 x: 1/254 of each group's largest, a random walk over the row
-    : f tol ? x8 0.01 ? | gemm skinny 0.002 0.00001
+    : b skinny & & & & & warp ( gk_tensor_cores kit ) >= g_lk_tc 1 > batch 4 <= batch 8 | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
+    // int8 x: against x rounded as lk_quant_x8 rounds it, f32's own error
+    // (measured on an RTX A2000: 0.9e-7 to 3e-7, Q4_K and Q5_K included)
+    : f tol ? x8 0.000001 ? | gemm skinny 0.002 0.00001
     ? & gemm ! x8 { ( string_push_str what ? ( gk_tensor_cores kit ) ` [tensor-core GEMM, f16 tolerance]` ` [SIMT GEMM]` ) } {}
     ? & skinny ! x8 { ( string_push_str what ` [skinny tensor-core matvec, f16 tolerance]` ) } {}
     ( __ok & ran & > maxy 0.0 < rel tol what det )
@@ -216,6 +221,34 @@ $ `src/gemm8.nu`
     ( __ok & & launched dn & > maxy 0.0 < rel 0.00001 what det )
 }
 
+// x (n f32 values, n a multiple of 32: no group spans two positions) as
+// the device rounds it to int8 - per 32 values, a scale d from their
+// largest |x| and q = roundf(x / d), in f32 - and back: q·d. `g8`: as
+// lk_quant_g8 does it (d = max / 127, 1 / d its inverse); else as
+// lk_quant_x8 does (d = max · (1 / 127), 127 / max its inverse).
+@ __x_rounded ( Slice u ) xv i n b g8 → ( Vec f ) {
+    : ~ ( Vec f ) xr ( vec_new [f] )
+    : ~ i g 0
+    ~ < g / n 32 {
+        : ~ f am 0.0
+        : ~ i j 0
+        ~ < j 32 {
+            : f a ( fabs ( __f32_at xv + * g 32 j ) )
+            ? > a am { = am a } {}
+            = j + j 1
+        }
+        : f d ? g8 # f # f32 / am 127.0 # f # f32 * am # f # f32 / 1.0 127.0
+        : f id ? g8 ? > d 0.0 # f # f32 / 1.0 d 0.0 ? > am 0.0 # f # f32 / 127.0 am 0.0
+        = j 0
+        ~ < j 32 {
+            ( vec_push [f] xr * d ( round # f # f32 * ( __f32_at xv + * g 32 j ) id ) )
+            = j + j 1
+        }
+        = g + g 1
+    }
+    ^ xr
+}
+
 // Does the int8 GEMM take this type (lk_g8_ok's list)?
 @ __g8_type i gt → b { ^ | | | | | == gt 8 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 }
 
@@ -271,27 +304,7 @@ $ `src/gemm8.nu`
     : b dn ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
     : b ran & launched dn
     : ( Slice u ) ygv ( slice_from_vec [u] yg )
-    // x as the kernel rounds it (cols is a multiple of 32: no group spans
-    // two positions)
-    : ~ ( Vec f ) xr ( vec_new [f] )
-    : ~ i g 0
-    ~ < g / * batch cols 32 {
-        : ~ f am 0.0
-        : ~ i j 0
-        ~ < j 32 {
-            : f a ( fabs ( __f32_at xv + * g 32 j ) )
-            ? > a am { = am a } {}
-            = j + j 1
-        }
-        : f d # f # f32 / am 127.0
-        : f id ? > d 0.0 # f # f32 / 1.0 d 0.0
-        = j 0
-        ~ < j 32 {
-            ( vec_push [f] xr * d ( round # f # f32 * ( __f32_at xv + * g 32 j ) id ) )
-            = j + j 1
-        }
-        = g + g 1
-    }
+    : ( Vec f ) xr ( __x_rounded xv * batch cols T )
     : ~ f maxd 0.0
     : ~ f maxy 0.0
     : ~ i bi 0

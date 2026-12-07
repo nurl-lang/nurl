@@ -374,7 +374,16 @@ the line's operands, counted from 0 in the order they are printed.
 not bnot conv` (`__core_val_op`, from the operator's token). The operands'
 types are their variables' (`v` lines): every operand of a computation is
 a variable in this IR, so its type is known; signedness follows the type
-(`u8`…`u64` unsigned, `i1` a `b`). A join of numbers (`? c a b`, `?? … {}`)
+(`u8`…`u64` unsigned, `i1` a `b`). A binary operator's operands are of the
+type it computes at: codegen reads an integer constant at the other
+operand's width and widens a `b` it adds to a number, so an operand whose
+variable is another integer type is bound first through `conv` to that
+type (`__core_val_coerce`). `<< 1 count` on an `i8` count is `let t1 … ::
+const i64 1`, `let t2 scalar 1 t1 :: conv i8`, then `shl i8` of `t2`, so
+its limit is 8 on both paths. A float computation, including a comparison
+of floats and a cast to a float, keeps the plain form (§8.3). A cast of a
+float to an integer is `conv` to the integer type: codegen checks it
+(out of range), and `nurl-cert panics` lists it by that statement. A join of numbers (`? c a b`, `?? … {}`)
 is the temporary its arms assign, not `c`; so is a short-circuit `&` / `|`
 of flags (`core_sc_begin`: `b`'s value in the arm `b` runs in, the
 deciding constant in the other). A cast of a number, `!` and `~`
