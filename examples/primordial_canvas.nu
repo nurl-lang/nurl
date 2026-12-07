@@ -24,6 +24,7 @@
 // frees itself (nothing is freed by hand). The window is
 // stdlib/ext/canvas.nu.
 
+$ `stdlib/core/vec.nu`
 $ `stdlib/ext/canvas.nu`
 
 // ── Config ────────────────────────────────────────────────────

@@ -149,7 +149,7 @@ The emulator also runs in the browser, wired into the playground at
 
 * **`c64.nu`** — the native CLI above.
 * **`c64_wasm.nu`** — a `wasm32-wasi` build that renders the 384×272
-  framebuffer to a `<canvas>` via the playground's canvas FFI, pulls the
+  framebuffer to a `<canvas>` through `stdlib/ext/canvas.nu`, pulls the
   three ROM banks + the live 8×8 keyboard matrix from the host, and runs
   one `run_one_frame` per displayed frame.
 

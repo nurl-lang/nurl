@@ -5,6 +5,7 @@
 // vec_put): rajat tarkistetaan, ei raakoja osoittimia, ja muisti
 // vapautuu itsestään. Ikkuna tulee moduulista stdlib/ext/canvas.nu.
 
+$ `stdlib/core/vec.nu`
 $ `stdlib/ext/canvas.nu`
 
 // Suurempi resoluutio ja 60 FPS

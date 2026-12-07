@@ -21,6 +21,7 @@
 // written with vec_put: bounds-checked, no raw pointers, and every buffer
 // frees itself (nothing is freed by hand).
 
+$ `stdlib/core/vec.nu`
 $ `stdlib/ext/canvas.nu`
 $ `stdlib/ext/audio.nu`
 

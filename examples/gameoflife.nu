@@ -4,6 +4,7 @@
 // with vec_put: bounds-checked, no raw pointers, and every buffer frees
 // itself (nothing is freed by hand). The window is stdlib/ext/canvas.nu.
 
+$ `stdlib/core/vec.nu`
 $ `stdlib/ext/canvas.nu`
 
 : i CELL 8  // pixels per cell side

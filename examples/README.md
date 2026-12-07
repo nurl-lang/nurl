@@ -120,9 +120,13 @@ See that package for a `psql`-style client and a reusable library.
 
 ### Canvas / graphics (SDL2)
 
-These open a window via the SDL2 canvas FFI in `stdlib/canvas.c`. The
-playground has no display surface; build locally with SDL2 dev libs
-installed. All eight cap out at 60 fps and exit on window close.
+These open a window through `stdlib/ext/canvas.nu` (SDL2 natively, via
+`stdlib/canvas.c`; build locally with SDL2 dev libs installed). The
+framebuffer `canvas_open` hands back is an ordinary `( Vec i )` the
+program writes with `vec_put`, and the examples keep their own buffers in
+Vecs too: none of them is `unsafe`. All eight cap out at 60 fps and exit
+on window close. The two audio ones read the microphone through
+`stdlib/ext/audio.nu`, which only the WebAssembly playground provides.
 
 | File | What it does | Tag |
 |---|---|---|

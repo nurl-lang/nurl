@@ -16,6 +16,7 @@
 //     canvas_should_close— T when the user closes the window
 //     canvas_close       — teardown
 
+$ `stdlib/core/vec.nu`
 $ `stdlib/ext/canvas.nu`
 
 : i W 160

@@ -4,6 +4,7 @@
 // tarkistetaan, ei raakoja osoittimia, ja muisti vapautuu itsestään.
 // Ikkuna ja hiiri tulevat moduulista stdlib/ext/canvas.nu.
 
+$ `stdlib/core/vec.nu`
 $ `stdlib/ext/canvas.nu`
 
 : i W 320
