@@ -699,11 +699,19 @@ the LLVM / C11 memory model rather than redefining it.
     - **Slices of shares.** A slice's elements may hold shares (`Ty.ok (slice t)` asks no view): a slice holds a view, so it never crosses a thread (`slice_not_send`).
     - **In Lean.** `A2.memory_safe`, `A2.no_leak_end`, `A2.no_leak_panic`
       and `A3.claim` hold with all of this, on the standard axioms only.
-    - **Not proven here (phase D):** the runtime frees an `Arc` at
-      refcount 0, which may be earlier than the sweep. Phase D must show
-      that refcount 0 means no live binding reaches the block. That
-      follows from typing, since every borrow of a payload depends on a
-      share. An `Arc` of a value that holds views is not typed. An `Arc`
+    - **The count** (AGORA-1077, AGORA-1158). The sweep roots at owned
+      slots, the views borrowed slots hold and the module globals, and it
+      follows shares only. So a block is in the swept store exactly when
+      the store's count of its shares is above zero, or it is `dead` or a
+      literal's `static` text (`A2.MInv.sweep_count_iff`,
+      `A2.MInv.sweepD_count_iff`). In every configuration a run reaches,
+      every block is held by a share in a thread's owned slot, a global
+      or a payload (`A3.reach_counted`). The sweep still keeps every block
+      a live binding names (`A2.MInv.sweep`): a live borrow of a payload
+      lands in a block its owner's shares reach (`A2.MInv.rootSK`).
+    - **Not proven here (phase D):** that the runtime's reference count
+      is the model's count of shares. An `Arc` of a value that holds
+      views is not typed. An `Arc`
       of a closure is A3.5b's (a `sync` one, below), and the typing refuses
       an `Arc` of a library handle (`RhsT.arcNew` asks `t.hasCell = false`:
       a cell share is not Sync, A3.5).
@@ -771,7 +779,9 @@ the LLVM / C11 memory model rather than redefining it.
       a lock that captures a share of it): types are finite otherwise.
       nurlc refuses such stores (docs/MEMORY.md §7.7) and the model does
       not, so `no_leak` agrees with the runtime for the programs nurlc
-      accepts: a phase C obligation, stated.
+      accepts: a phase C obligation, stated. Outside cycles the sweep and
+      the counts agree exactly: a block stays exactly while a counted
+      share holds it (`A2.MInv.sweepD_count_iff`, `A3.reach_counted`).
     - **The rest of the operations, as derived forms.** Each is a
       statement of A2's rules, typed whole by a lemma of its own, so the
       theorems cover it with no new case:
@@ -2261,12 +2271,9 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   docs/MEMORY.md §7.7, so no program it accepts forms one), and the blocks reached only
   from their payloads, are freed with no code, where the runtime leaks
   them, running no destructor either; several orphans one step leaves
-  are reaped in the order `Step.reap` picks, not nurlc's drop order; a
-  slot that still holds a handle into the payload after its borrow is
-  dead in the context keeps the block reached, so the destructor runs
-  later than the runtime's count would (A3's *Phase D obligation* on
-  handles that outlive their share, `A3/DESIGN.md`; on A3's threads such
-  a slot may be another thread's, which then runs the destructor, below).
+  are reaped in the order `Step.reap` picks, not nurlc's drop order. (A
+  handle a dead borrow's slot still holds keeps nothing since AGORA-1158,
+  so the destructor runs when the runtime's count drops to zero.)
 - Agora #755 item 1: **on A3's threads too, the thread that drops the last
   share runs the destructor.** A thread's step (`A3.TStep.thread`) ends
   with the configuration's marking sweep (`A3.Cfg.sweepD`: A2's

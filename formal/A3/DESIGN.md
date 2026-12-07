@@ -376,10 +376,15 @@ value, or the payload of a live block, holds a share of it or a handle
 href is then valid by its own existence, because its slot keeps its block.
 The runtime frees at refcount 0, which can be earlier than this sweep: a
 dead borrow's slot may still hold a handle into the block. **Phase D
-obligation (not proven here):** the two agree on every live binding. That
-is, refcount 0 implies that no *live* binding reaches the block. It
-follows from the typing, because `arc_get`'s borrow depends on its share
-binding and dies with it.
+obligation:** the two agree on every live binding. That is, refcount 0
+implies that no *live* binding reaches the block. It follows from the
+typing, because `arc_get`'s borrow depends on its share binding and dies
+with it. (AGORA-1158 proves it: the sweep now roots at owned slots, the
+views borrowed slots hold and the globals, and follows shares only, so a
+handle keeps nothing. A live binding's target still stays
+(`A2.MInv.sweep`, `A3.href_seen`, `A3.view_seen`). A block stays exactly
+while a counted share holds it (`A2.MInv.sweepD_count_iff`,
+`A3.reach_counted`).)
 
 Proven so far:
 - `Refers`, `Reached` (a least fixpoint, so no removal order is needed),
@@ -628,14 +633,13 @@ allocated once every thread has ended. `A2.memory_safe`, `A2.soundness`,
 **Not proven here.**
 - *Phase D*: the runtime frees a block at refcount 0, the model by
   reachability at the step's end. They must agree on every live binding:
-  refcount 0 implies that no *live* binding reaches the block (a dead
-  borrow's slot may still hold a handle into it, which the model's sweep
-  counts and the runtime's count does not). This follows from the typing,
-  since `arc_get`'s borrow depends on its share binding and dies with it;
-  it is stated above, as the conservative sweep's obligation, and not
-  mechanized.
-- The count itself stays ghost: no stored `rc`, no theorem that it equals
-  the number of shares (the sweep makes it unnecessary for the claim).
+  refcount 0 implies that no *live* binding reaches the block. (Since
+  AGORA-1158 this is mechanized: see the conservative sweep above. What
+  stays for phase D is that the runtime's counter is the model's
+  `Mem.count`.)
+- The count itself stays ghost: no stored `rc`. (AGORA-1077 defines the
+  number of shares, `A2.Mem.count`, and proves that the swept store holds
+  exactly the blocks it counts, `A2.MInv.sweepD_count_iff`.)
 - A view-holding or closure-holding payload; the probes (step 4 below:
   h211 h212 h213 h288 h289 h338).
 
@@ -1315,11 +1319,9 @@ every thread's slots and the globals) freed an orphaned `Arc<D>`'s,
   drops its share, and stays outside, as the semantics has it. Instances at the three witnesses' programs:
   `A3.arcDtor_reaps`, `arcVecDtor_reaps`, `lockDtor_reaps`. As on A2, no
   theorem traces a witness's run.
-- *Exactness.* As on A2, a dead borrow's slot that still holds a handle
-  into the payload keeps the block reached (the Phase D obligation above);
-  on A3 that slot may be another thread's, and the destructor then runs on
-  the thread whose later step leaves the block unreached, or never, if that
-  thread never ends the slot (its scope does not end). Several orphans one
+- *Exactness.* Since AGORA-1158 a dead borrow's slot that still holds a
+  handle into the payload keeps nothing: the block is marked when its last
+  counted share goes, as the runtime's count has it. Several orphans one
   step leaves are reaped in the order `Step.reap` picks; a cycle of orphans
   (through a lock; since Agora #803 two `Locked D` payloads can form one
   directly, each holding a share of the other's lock in a closure's
