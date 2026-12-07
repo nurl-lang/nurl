@@ -14,6 +14,9 @@
   functions, exported (`&`, `--keep`) and `dllexport` functions, the memory
   model's copy and drop helpers, any function whose address is taken, and
   every function of a module without `main` (a library linked on its own).
+  A helper the module defines for itself (`linkonce_odr`, such as a struct's
+  clone) is rewritten under its own name, `NAME.bv`, so another module's
+  copy of it never meets the rewritten one at link time.
   Measured on nurllama with `clang -O2`: 61.6 s / 3.14 GB → 50.8 s /
   1.79 GB. nurlc's own front end pays about 37 MB of peak RSS while it writes
   the rewritten module (202 → 239 MB on nurllama). The module it was made

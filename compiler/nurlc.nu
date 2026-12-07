@@ -103517,9 +103517,12 @@ unsafe @ emit_vabi s ir → v {
 // memory model's copy and drop helpers (the late flag fold rewrites their
 // calls by text, after this pass: __bsv_types), keeps the aggregate, and
 // so does such a function's own header. So does every function outside
-// the program's own namespace (`@__nurl_fn.…`, llvm_source_fn): an export
-// (`&`, `--keep`) another module or C calls with the aggregate, and a
-// `linkonce_odr` helper another module may define with it too. A module
+// the program's own namespace (`@__nurl_fn.…`, llvm_source_fn) that
+// another module may call: an export (`&`, `--keep`), which another module
+// or C calls with the aggregate. A helper the module defines for itself
+// (`linkonce_odr`, `internal`, `private`) is rewritten under a name of its
+// own, `NAME.bv` (__bsv_rn): another module's copy of it keeps the plain
+// name and the aggregate, and the linker never merges the two. A module
 // with no `main` is a library, all of whose functions are exports: the
 // pass leaves it as it is. A struct whose name does not
 // start with a capital (nurlc's structs do; the prefilter below looks for
@@ -103650,8 +103653,8 @@ unsafe @ emit_vabi s ir → v {
 // `__dropif…`, whose calls the late flag fold rewrites when the module is
 // printed, after this pass — a copy that is not made becomes its operand,
 // which must still be the value; every other one outside the program's
-// namespace (`@__nurl_fn.…`), an export or a `linkonce_odr` helper; and a
-// function of the program's whose address is taken.
+// namespace (`@__nurl_fn.…`) but a helper this module defines for itself;
+// and any function whose address is taken.
 @ __bsv_keeps ( Slice u ) v i n → v {
     : ~ i k 0
     ~ < k n {
@@ -103665,19 +103668,25 @@ unsafe @ emit_vabi s ir → v {
             ~ & < r e ( __bsv_idb ( slice_byte v r ) ) { = r + r 1 }
             ? > r + q 1 {
                 : s fnm ( __bsv_text + q 1 r )
-                // (an export, a helper, `dllexport`, `__nurl_cloneif…`,
-                // `__dropif…`: all outside the program's namespace)
-                ? | dcl == 0 ( nurl_str_starts fnm `__nurl_fn.` ) {
+                : s lnk ( __bsv_text k q )
+                // (outside the program's namespace, only a helper this
+                // module defines for itself — `linkonce_odr`, `internal`,
+                // `private` — is rewritten, under a name of its own
+                // (__bsv_rn); an export, `dllexport`, and `__nurl_cloneif…`
+                // / `__dropif…` keep the aggregate)
+                : b own | | >= ( nurl_str_find lnk ` linkonce_odr ` ) 0 >= ( nurl_str_find lnk ` internal ` ) 0 >= ( nurl_str_find lnk ` private ` ) 0
+                : b nsp != 0 ( nurl_str_starts fnm `__nurl_fn.` )
+                ? | | | | dcl & ! nsp ! own >= ( nurl_str_find lnk `dllexport` ) 0 != 0 ( nurl_str_starts fnm `__nurl_cloneif` ) != 0 ( nurl_str_starts fnm `__dropif` ) {
                     ( nurl_sym_def g_bsv_ext fnm `1` )
                 } {}
             } {}
         } {
-            // a function of the program's named other than as a direct
-            // call's callee: its address taken, an indirect call (which
-            // keeps the aggregate) may reach it
+            // a function named other than as a direct call's callee: its
+            // address taken, an indirect call (which keeps the aggregate)
+            // may reach it (a global's name marked too: never a function)
             : ~ i j k
             ~ < j e {
-                ? & == ( slice_byte v j ) 64 & < + j 11 e ( __bsv_at v + j 1 `__nurl_fn.` ) {
+                ? & == ( slice_byte v j ) 64 & < + j 1 e ( __bsv_idb ( slice_byte v + j 1 ) ) {
                     : ~ i r + j 1
                     ~ & < r e ( __bsv_idb ( slice_byte v r ) ) { = r + r 1 }
                     ? | >= r e != ( slice_byte v r ) 40 { ( nurl_sym_def g_bsv_ext ( __bsv_text + j 1 r ) `1` ) } {}
@@ -103861,7 +103870,7 @@ unsafe @ emit_vabi s ir → v {
             = j + j 1
         }
         ( nurl_sym_free ps )
-        ? changed { ( nurl_sym_def lines `0` ( nurl_str_cat3 ( nurl_str_slice hdr 0 + lp 1 ) plist ( nurl_str_slice hdr rp - ( nurl_str_len hdr ) rp ) ) ) } {}
+        ? changed { ( nurl_sym_def lines `0` ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_slice hdr 0 + at 1 ) ( __bsv_rn nm ) `(` `` ) plist ( nurl_str_slice hdr rp - ( nurl_str_len hdr ) rp ) ) ) } {}
     } {}
     // ── the calls ──
     : ~ i nspill 0
@@ -103936,7 +103945,8 @@ unsafe @ emit_vabi s ir → v {
             ( nurl_sym_free as )
             ? lchg {
                 = changed T
-                : ~ s nl2 ( nurl_str_cat3 ( nurl_str_slice ln 0 + ap 1 ) alist ( nurl_str_slice ln ac - ( nurl_str_len ln ) ac ) )
+                : i cs - ap ( nurl_str_len cal )
+                : ~ s nl2 ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_slice ln 0 + cs 1 ) ( __bsv_rn ( nurl_str_slice cal 1 - ( nurl_str_len cal ) 1 ) ) `(` `` ) alist ( nurl_str_slice ln ac - ( nurl_str_len ln ) ac ) )
                 // (a tail call may not read the caller's stack, which a
                 // byval argument's copy does)
                 = nl2 ( __ir_subst_all ( __ir_subst_all nl2 `musttail call ` `call ` ) ` tail call ` ` call ` )
@@ -103971,6 +103981,16 @@ unsafe @ emit_vabi s ir → v {
 }
 
 // The callee token of a call line whose argument list opens at `ap`.
+// The name a rewritten function `nm` is defined and called under: a
+// program function keeps its own (no other module has it); a helper this
+// module defines for itself (`linkonce_odr` …) takes `.bv` — another
+// module's copy of it, with the aggregate, keeps the plain name, and the
+// linker never merges the two (a dot is no NURL identifier's).
+@ __bsv_rn s nm → s {
+    ? != 0 ( nurl_str_starts nm `__nurl_fn.` ) { ^ ( nurl_str_cat nm `` ) } {}
+    ^ ( nurl_str_cat nm `.bv` )
+}
+
 @ __bsv_callee_name s t i ap → s {
     : ( Slice u ) v ( slice_of_str t )
     : ~ i q - ap 1
