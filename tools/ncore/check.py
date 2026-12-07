@@ -776,7 +776,7 @@ class FnCheck:
         for vid, av in list(st.vals.items()):
             if lid in av.loans or lid in hloans(av.held):
                 st.vals[vid] = AV(av.own, {sw(l) for l in av.loans}, av.alias,
-                                  {(p, sw(l)) for p, l in av.held})
+                                  {(p, sw(l)) for p, l in av.held}, call=av.call)
         st.dead = (st.dead - {lid}) | {stale}
         self.loans[stale] = self.loans[lid]
         self.add_deep(stale, self.deep.get(lid, frozenset()))

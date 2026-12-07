@@ -12108,9 +12108,11 @@ inline @ core_pop → i {
     ? | ! ( core_ty_scalar ty ) | ( seq ty `void` ) == 0 ( nurl_str_len ty ) { ^ F } {}
     : s oty ? == tt TT_HASH ( __core_str g_core_cast_sty ) ty
     ? | ! ( core_ty_scalar oty ) | ( seq oty `void` ) == 0 ( nurl_str_len oty ) { ^ F } {}
-    // (a float computation - a cast to or from a float - keeps the plain
-    // form: read, its value not said, docs/dev/CORE_IR.md §8.3)
-    ? | ( __core_ty_float ty ) ( __core_ty_float oty ) {
+    // (a float computation - a cast to a float - keeps the plain form:
+    // read, its value not said, docs/dev/CORE_IR.md §8.3. A cast of a
+    // float to an integer is said, `conv <int>`: it is a check codegen
+    // writes, out of range, which `nurl-cert panics` lists by it)
+    ? ( __core_ty_float ty ) {
         ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( __core_w_ops h0 )
         ( core_push 0 )
         ^ T
@@ -15631,8 +15633,9 @@ unsafe @ eng_byte s w i k → i {
                     = held ( sq_set_of_wv tmp )
                     ( wv_drop tmp )
                 } {}
-                // (the reference makes this value without its `call` mark)
-                ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held F ) )
+                // (a loan swapped for its stand-in: how the value is owned,
+                // its `call` mark too, stays)
+                ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) )
             } {}
         } {}
         = v + v 1

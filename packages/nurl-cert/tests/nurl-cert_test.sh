@@ -2921,6 +2921,20 @@ if [ "$shw_rc" != x ] && awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q '
     && ! awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q '::'; then
     ok "a float addition keeps the plain scalar form, with no annotation"
 else bad "a float addition keeps the plain scalar form"; awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | sed 's/^/        /'; fi
+# (a float cast to an integer beside a listed division (CodeRabbit on
+# github#2636): the cast is a `conv i64` statement of its own and is
+# listed by it, not only by the function's fallback, which the division's
+# listing turns off)
+cat > "$PP/fc.nu" <<'EOF'
+@ f f x i n → i { ^ + / 10 n # i x }
+
+@ main → i { ^ ( f 2.5 3 ) }
+EOF
+if pp_list "$PP/fc.nu" && grep -q ':: conv i64$' "$PP/fc.core" \
+    && grep -q ': a conversion of a float to an integer, out of range, in main → f$' "$PP/fc.pp" \
+    && grep -q ': a division by zero, or of the least value by -1, in main → f$' "$PP/fc.pp"; then
+    ok "a float cast to an integer is listed beside a listed division"
+else bad "a float cast to an integer is listed beside a listed division"; sed 's/^/        /' "$PP/fc.pp"; fi
 # (a struct cast stored into a field, `assign v6/n use v3`, with a listed
 # division beside it: the cast's inline check is listed, not lost under it)
 cat > "$PP/fd.nu" <<'EOF'
