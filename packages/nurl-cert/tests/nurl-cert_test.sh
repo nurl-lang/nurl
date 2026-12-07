@@ -2886,6 +2886,55 @@ else bad "a vec_at: its index check is listed"; sed 's/^/        /' "$PP/at.pp";
 if pp_list "$PP/sh.nu" && [ "$(grep -c '^panic point' "$PP/sh.pp")" = 1 ] && grep -q ': a shift by the width or more, in main → f$' "$PP/sh.pp"; then
     ok "a shift by a constant below the width is not listed; one by a variable is"
 else bad "a shift by a constant below the width is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh.pp"; fi
+# (an `i8` shift: its constant count is an `i64` literal bound through a
+# `conv i8`, as codegen narrows it (AGORA-1152), and is still seen as one)
+cat > "$PP/sh8.nu" <<'EOF'
+@ g i8 a i8 b → i8 { ^ + << a 3 >> a b }
+
+@ main → i { ^ # i ( g # i8 1 # i8 2 ) }
+EOF
+if pp_list "$PP/sh8.nu" && grep -q ':: conv i8$' "$PP/sh8.core" && [ "$(grep -c '^panic point' "$PP/sh8.pp")" = 1 ] \
+    && grep -q ': a shift by the width or more, in main → g$' "$PP/sh8.pp"; then
+    ok "an i8 shift by a constant converted to i8 is not listed; one by a variable is"
+else bad "an i8 shift by a constant converted to i8 is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh8.pp"; fi
+# (the values IR computes as the binary does (AGORA-1152): an operand
+# of another width is converted to the operator's type first, so the
+# interpreter's `i8` shift of the literal 1 stops at a count of 8 as the
+# binary does; a float computation keeps the plain form)
+cat > "$PP/shw.nu" <<'EOF'
+@ shift i8 count → i8 { ^ << 1 count }
+@ fadd f a f b → f { ^ + a b }
+
+@ main → i {
+    ( nurl_println_int # i ( shift # i8 1 ) )
+    ( nurl_println_int # i ( shift # i8 8 ) )
+    ^ 0
+}
+EOF
+if NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$PP/shw.nu" > "$PP/shw.core" 2> /dev/null; then
+    "$C" interp "$PP/shw.core" > "$PP/shw.out" 2> "$PP/shw.err"; shw_rc=$?
+else shw_rc=x; fi
+if [ "$shw_rc" != 0 ] && [ "$shw_rc" != x ] && [ "$(cat "$PP/shw.out")" = 2 ] && grep -q 'shift amount out of range' "$PP/shw.err"; then
+    ok "the interpreter's i8 shift of the literal 1: 2 at count 1, a panic at count 8, as the binary"
+else bad "the interpreter's i8 shift of the literal 1 (exit $shw_rc)"; sed 's/^/        /' "$PP/shw.out" "$PP/shw.err"; fi
+if [ "$shw_rc" != x ] && awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q ' scalar 2 ' \
+    && ! awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q '::'; then
+    ok "a float addition keeps the plain scalar form, with no annotation"
+else bad "a float addition keeps the plain scalar form"; awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | sed 's/^/        /'; fi
+# (a float cast to an integer beside a listed division (CodeRabbit on
+# github#2636): the cast is a `conv i64` statement of its own and is
+# listed by it, not only by the function's fallback, which the division's
+# listing turns off)
+cat > "$PP/fc.nu" <<'EOF'
+@ f f x i n → i { ^ + / 10 n # i x }
+
+@ main → i { ^ ( f 2.5 3 ) }
+EOF
+if pp_list "$PP/fc.nu" && grep -q ':: conv i64$' "$PP/fc.core" \
+    && grep -q ': a conversion of a float to an integer, out of range, in main → f$' "$PP/fc.pp" \
+    && grep -q ': a division by zero, or of the least value by -1, in main → f$' "$PP/fc.pp"; then
+    ok "a float cast to an integer is listed beside a listed division"
+else bad "a float cast to an integer is listed beside a listed division"; sed 's/^/        /' "$PP/fc.pp"; fi
 # (a struct cast stored into a field, `assign v6/n use v3`, with a listed
 # division beside it: the cast's inline check is listed, not lost under it)
 cat > "$PP/fd.nu" <<'EOF'
