@@ -294,6 +294,8 @@ $ `stdlib/core/slice.nu`
             ( string_push_str gh `hello` )
             ( vec_push [String] toks gh )
             ( vec_push [String] toks ( string_from `<|end|>` ) )
+            // a control token that is a reasoning tag (Qwen4's)
+            ( vec_push [String] toks ( string_from `</think>` ) )
             ( gw_kv_arr_str w `tokenizer.ggml.tokens` toks )
             : ( Vec i ) ty ( vec_new [i] )
             : ~ i k 0
@@ -301,6 +303,7 @@ $ `stdlib/core/slice.nu`
                 ( vec_push [i] ty 1 )
                 = k + k 1
             }
+            ( vec_push [i] ty 3 )
             ( vec_push [i] ty 3 )
             ( gw_kv_arr_i32 w `tokenizer.ggml.token_type` ty )
             : ( Vec String ) mg ( vec_new [String] )
@@ -396,7 +399,7 @@ $ `stdlib/core/slice.nu`
         T g → {
             ?? ( tok_new g ) {
                 T t → {
-                    ( __nl_ck cn == ( tok_n_vocab t ) 11 `BPE: vocab size` )
+                    ( __nl_ck cn == ( tok_n_vocab t ) 12 `BPE: vocab size` )
 
                     // "hello hello" → [hello, Ġhello]; gpt2 adds no BOS
                     : ( Vec i ) e1 ( tok_encode t `hello hello` T )
@@ -416,6 +419,15 @@ $ `stdlib/core/slice.nu`
                     : ( Vec i ) e4 ( tok_encode t `hello hello` T )
                     : ( Vec u ) d4 ( tok_decode t e4 )
                     ( __nl_ck cn ( __nl_bytes_is d4 `hello hello` ) `BPE: decode inverts the byte remap` )
+
+                    // a control token decodes to nothing, but a reasoning or
+                    // call tag stays text for the reasoning split and the
+                    // call parser
+                    : ( Vec i ) e5 ( tok_encode t `hello</think><|end|>` T )
+                    : x5 [i | 8 11 10]
+                    ( __nl_ck cn ( __nl_ids_eq e5 x5 3 ) `BPE: control tokens encode as one token each` )
+                    : ( Vec u ) d5 ( tok_decode t e5 )
+                    ( __nl_ck cn ( __nl_bytes_is d5 `hello</think>` ) `BPE: a control </think> decodes as its text, <|end|> as nothing` )
                 }
                 F e → {
                     ( __nl_ck cn F `BPE: tok_new` )

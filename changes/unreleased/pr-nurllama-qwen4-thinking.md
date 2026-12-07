@@ -20,3 +20,12 @@
   The web chat's thinking switch turns the effort off or sets it to high.
   `tests/qwen4_chat_test.sh` renders 13 conversations byte-identical to HF
   transformers' `apply_chat_template` with Qwen4's own template.
+
+  Qwen4's `<think>`, `</think>`, `<tool_call>` and `</tool_call>` are control
+  tokens, and control tokens decoded to nothing. So the reply's `</think>`
+  never reached the reasoning split, and its function calls never reached
+  the call parser. These four tags now decode as their text, as llama.cpp's
+  server keeps them as preserved tokens, and each still encodes as one
+  token. With the fix, Qwen4-35B-A3B returns its reasoning in
+  `reasoning_content`, its answer in `content` and its calls in
+  `tool_calls`.
