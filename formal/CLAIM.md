@@ -1686,16 +1686,18 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   `scopeD_panic_drains`); on the normal path the result has moved to the
   caller's binding by the frame's end, which runs nothing
   (`Step.scopeDMoved`). The runtime does this since Agora #612 (below,
-  with the one difference, the order). And, for the drain, the run
-  the steps above compose to: each element's frame runs its destructor at
-  its end (`scopeD_end_runs_dtor`, of a value that is no node) before the
+  with the one difference, the order). The drain is no longer among
+  them (AGORA-1171): the run the steps above compose to is a theorem.
+  Each element's frame runs its destructor at its end (`scopeD_end_runs_dtor`, of a value that is no node) before the
   `Vec`'s frame is at its end again, so the elements go in index order,
   each destructor once; a panic in an element's destructor frees that
   element (its frame is a plain `scope` by then) and comes back to the
   `Vec`'s frame through `scopeD_panic_drains`, so the elements after it
   still run theirs, and then the panic goes on. `memory_safe` and the
-  leak theorems cover every such run; that it is this run is read off the
-  steps, not a theorem of its own.
+  leak theorems cover every such run; that it is this run is
+  `A2.Dtor.drain_runs` (the frame's run is its elements' runs in index
+  order, each once, a panic in one pending after the frame), with
+  `scopeD_waits` and `drain_binds_next` (above).
 - A struct holding a destructor value is itself of a destructor type, and
   its destructor is its drop glue (Agora #616): a function of the program
   that takes the struct OWNED (`sink`) and takes it apart first thing, so
@@ -2216,8 +2218,9 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   (`s = Ty.nest n (.dtor f u)`; `dfn` at the witness), whose frame's end,
   under any renaming the call applies and the queue non-empty, is one drain
   step and nothing else, element 0 to a frame of `f` of its own. Index
-  order is that step taken again on the shorter queue; no theorem iterates
-  it. Read off the steps, not proved:
+  order is that step taken again on the shorter queue, which
+  `A2.Dtor.drain_runs` iterates for any such frame. Read off the steps,
+  not proved:
   the run from the reap's call of the glue into its body (the parameter's
   binding, `BindParams`); no theorem traces the run. Agora #805: a receive
   of a destructor value has a witness, `A3.ChanDtorWitness.mainR` (sent,
