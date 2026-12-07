@@ -27,6 +27,7 @@ public import B.RwLock
 public import B.PFile
 public import B.Term
 public import B.Sha256
+public import B.ChaCha
 
 @[expose] public section
 
@@ -78,4 +79,9 @@ block reached by pointer arithmetic: the regions fit and none overlaps;
 `__sha256_absorb`, `__sha256_absorb_byte` and the padding of
 `__sha256_finish_to` (on the block and on a snapshot's) store only inside
 their regions and keep `blen < 64`; and `hmac_sha256_mac_in` stores the MAC
-only inside `out` (`B/Sha256.lean`). -/
+only inside `out` (`B/Sha256.lean`). B22: ChaCha20-Poly1305's raw ranges: the
+range tests are exact, the XOR passes touch only `[0, n)`, the in-place
+seal and open keep their 1728-byte workspace inside the room `vec_reserve`
+made and apart from the AAD, the data and the tag, the tag's append
+cannot move the buffer under its source, and the block counter never wraps
+(`B/ChaCha.lean`). -/

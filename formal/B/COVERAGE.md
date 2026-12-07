@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 24; with none: 7.
-- **Functions in those files**: 1361; named in `formal/B/`: 228.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 25; with none: 6.
+- **Functions in those files**: 1361; named in `formal/B/`: 239.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -33,7 +33,7 @@ function has no model at all.
 | `stdlib/std/arc.nu` | yes | 19 | 10 | 9 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
 | `stdlib/std/btree.nu` | no | 47 | 8 | 39 |
-| `stdlib/std/chacha20poly1305.nu` | yes | 67 | 0 | 67 |
+| `stdlib/std/chacha20poly1305.nu` | yes | 67 | 11 | 56 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | yes | 23 | 18 | 5 |
 | `stdlib/std/fs.nu` | yes | 93 | 1 | 92 |
@@ -132,9 +132,9 @@ Not named: `__bt_node_new`, `__bt_nkeys`, `__bt_leaf`, `__bt_size`, `__bt_kid`, 
 
 ## `stdlib/std/chacha20poly1305.nu`
 
-Named: none.
+Named: `__xor_out`, `__xor_scratch_at`, `chacha20_xor_range`, `__chacha20_xor_ptr`, `__poly_wide_key`, `__pv_put_set`, `__pv_mulset`, `__ccp_scratch`, `chacha20poly1305_seal_in`, `chacha20poly1305_open_in`, `bytes_extend_raw_cc`.
 
-Not named: `__cc_bget`, `__push_le32`, `__ld32`, `__le_words`, `__xor_out`, `__xor_scratch_at`, `__zeros`, `chacha20_block`, `chacha20_xor`, `__chacha20_block_v128`, `__chacha20_block2_v128`, `__cc_half4`, `__cc_xor4`, `__chacha20_xor4_v128`, `__cc_half8`, `__cc_tr8`, `__cc_x32`, `__chacha20_xor8_v256`, `__cc_half16`, `__cc_tr16`, `__cc_x64`, `__cc_out4`, `__chacha20_xor16_v512`, `chacha20poly1305_cpu_tier`, `chacha20_xor_range`, `__chacha20_xor_ptr`, `_chacha20_xor_range_scalar`, `__ld64`, `__poly_block`, `__poly_feed16`, `__poly_finish`, `__pv_limbs`, `__pv_msg`, `__pv_carry`, `__pv_prod`, `__pv_norm`, `__poly_wide_key`, `__pv_put_set`, `__pv_mulset`, `__pv_step`, `__pv_out`, `__pz_carry`, `__pz_norm`, `__pz_prod`, `__pz_step`, `__pz_set`, `__pz_lda`, `__pz_ldb`, `__poly_wide8`, `__poly_wide_ok`, `poly1305_mac`, `__poly_key`, `__pad16`, `__push_le64`, `__mac_data`, `aead_encrypt`, `__tag_ok`, `aead_decrypt`, `__ccp_scratch`, `__ccp_mac`, `__ccp_setup`, `__ccp_nonce_vec`, `chacha20poly1305_seal_in`, `chacha20poly1305_open_in`, `__ld32le_p`, `bytes_extend_raw_cc`, `bytes_range_cc`.
+Not named: `__cc_bget`, `__push_le32`, `__ld32`, `__le_words`, `__zeros`, `chacha20_block`, `chacha20_xor`, `__chacha20_block_v128`, `__chacha20_block2_v128`, `__cc_half4`, `__cc_xor4`, `__chacha20_xor4_v128`, `__cc_half8`, `__cc_tr8`, `__cc_x32`, `__chacha20_xor8_v256`, `__cc_half16`, `__cc_tr16`, `__cc_x64`, `__cc_out4`, `__chacha20_xor16_v512`, `chacha20poly1305_cpu_tier`, `_chacha20_xor_range_scalar`, `__ld64`, `__poly_block`, `__poly_feed16`, `__poly_finish`, `__pv_limbs`, `__pv_msg`, `__pv_carry`, `__pv_prod`, `__pv_norm`, `__pv_step`, `__pv_out`, `__pz_carry`, `__pz_norm`, `__pz_prod`, `__pz_step`, `__pz_set`, `__pz_lda`, `__pz_ldb`, `__poly_wide8`, `__poly_wide_ok`, `poly1305_mac`, `__poly_key`, `__pad16`, `__push_le64`, `__mac_data`, `aead_encrypt`, `__tag_ok`, `aead_decrypt`, `__ccp_mac`, `__ccp_setup`, `__ccp_nonce_vec`, `__ld32le_p`, `bytes_range_cc`.
 
 ## `stdlib/std/channel.nu`
 
