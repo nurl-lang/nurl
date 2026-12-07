@@ -65,10 +65,10 @@ $ `stdlib/core/slice.nu`
 : JiraConfig { String url String headers }
 
 // Riisu trailing slash base-URL:sta.
-unsafe @ __jira_trim_slash s raw → String {
+@ __jira_trim_slash s raw → String {
     : i n ( nurl_str_len raw )
     ? & > n 0 == ( nurl_str_get raw - n 1 ) 47
-    { ^ ( string_from_bytes # *u raw - n 1 ) }
+    { ^ ( string_adopt ( nurl_str_slice raw 0 - n 1 ) ) }
     { ^ ( string_from raw ) }
 }
 

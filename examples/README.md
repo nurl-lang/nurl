@@ -148,7 +148,7 @@ installed. All eight cap out at 60 fps and exit on window close.
 | Pattern match (`??`) | `calculator.nu` |
 | Option type (`?T`) | `calculator.nu` |
 | Result + try-propagate (`!T E` + `\`) | `calculator.nu` |
-| Pointers (`*T`) | `calculator.nu` |
+| Heap allocation + recursive enums (`( Box T )`) | `calculator.nu` |
 | File I/O | `wordcount.nu` |
 | CLI args | `wordcount.nu` |
 | Slice literal + foreach borrow | `slice_test.nu` |

@@ -1160,7 +1160,7 @@ $ `coreir.nu`
         ~ & < i nw ! ( __eq ( __wd m q l i ) `call` ) { = i + i 1 }
         ? & < i nw > nw + i 3 {
             : s f ( __wd m q l + i 1 )
-            ? | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) {
+            ? | | | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) ( __sw f `vec_set__` ) ( __sw f `vec_put__` ) {
                 ? ( __is_v ( __wd m q l + i 3 ) k ) { ^ T } {}
             } {
                 ? | | ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push_str` ) ( __sw f `string_push_char` ) {
@@ -2331,7 +2331,7 @@ $ `coreir.nu`
 // Is the call at line l one that changes its first operand's buffer (a
 // push, a clear, a cut, a reserve, a shrink, a String grown)?
 @ __changer s f → b {
-    ^ | | | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push` )
+    ^ | | | | | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push` ) ( __sw f `vec_set__` ) ( __sw f `vec_put__` )
 }
 
 // Does program function `fi` (`f`) change what its parameter `j` is
@@ -3373,6 +3373,26 @@ $ `coreir.nu`
             : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
             ^ ( __ok ( __f3 `(.letv % (.view %) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
         } {}
+    } {}
+    ? & & | ( __sw f `vec_set__` ) ( __sw f `vec_put__` ) == n 3 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
+        // (AGORA-1102) a number stored at an index through the borrow the
+        // callee is handed, the element it replaces dropped (A2's `edit`,
+        // `set`, B.vec_set_refines); `vec_put`'s length check panics first,
+        // before anything changes (B.vec_put_refines), and gives no value
+        : b put ( __sw f `vec_put__` )
+        : String el \ ( __vec_elem m t f ? put `vec_put__` `vec_set__` )
+        ? | ! ( __eq ( string_data el ) `.int` ) & put != x ( __nil ) {
+            ^ @ !String String { F ( __u m p ( string_data ( __f1 `% of a non-scalar element` ? put `vec_put` `vec_set` ) ) ) }
+        } {}
+        : Pre pre ( __pre_new )
+        : String i \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
+        : i e \ ( __argvar m t ( __opw m t r off 3 n 2 ) )
+        : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
+        : ~ String st ( __edit_through t y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns e ) ) ) ) )
+        ? put { = st ( __f1 `(.ite .any % .panic)` ( string_data st ) ) } {}
+        : ~ String rs ( string_from rest )
+        ? != x ( __nil ) { = rs ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) } {}
+        ^ ( __ok ( __wrap pre ( string_data ( __seq ( string_data st ) ( string_data rs ) ) ) ) )
     } {}
     ? & | & ( __sw f `vec_clear__` ) == n 1 & ( __sw f `vec_truncate__` ) == n 2 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         // the callee changes the Vec through the borrow it is handed: its
@@ -4488,6 +4508,17 @@ $ `coreir.nu`
         ( __rcall r li + a 1 b ti )
         ^ @ !b String { T T }
     } {}
+    ? & ( __eq w `assign` ) ( __eq h1 `c` ) {
+        // (AGORA-1102) a store to a scalar global (`assign c rhs`): an int,
+        // float or bool module global, a relaxed atomic (MEMORY.md) that A2
+        // never tracks: a read of one is a `c` operand, any value (CLAIM.md
+        // A3.6). The store keeps only the right-hand side's own effects:
+        // evaluated and dropped, as `eval` does, from word 2 (h + 3)
+        ( __need m p r0 3 )
+        ( vec_push [i] . r fr r0 ) ( vec_push [i] . r fr ? ( __eq h2 `call` ) 3 ? ( __eq h2 `callind` ) 4 5 ) ( vec_push [i] . r fr 15 )
+        ( __rcall r li + a 1 b ti )
+        ^ @ !b String { T T }
+    } {}
     ? ( __eq w `assign` ) {
         ( __need m p r0 2 )
         ? ! ( __vref h1 ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `store to %` h1 ) ) ) } } {}
@@ -4839,22 +4870,25 @@ $ `coreir.nu`
         ( __rval r ( __wrap pre ( string_data ( __guarded ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) ) ) )
         ^ @ !b String { T T }
     } {}
-    // EVAL r0 h
-    ( __need m p r0 2 )
-    ? == f1 0 {
-        : String rest2 \ ( __we_refill m t r0 1 ( string_data rest ) )
-        : String cl \ ( __call m t r0 1 ( string_data rest2 ) ( __nil ) )
+    // EVAL r0 h: h 0..2 an `eval`, its value from word 1; h 3..5 a store to
+    // a scalar global (`assign c`), its value from word 2
+    : i eo ? >= f1 3 2 1
+    : i eh % f1 3
+    ( __need m p r0 + eo 1 )
+    ? == eh 0 {
+        : String rest2 \ ( __we_refill m t r0 eo ( string_data rest ) )
+        : String cl \ ( __call m t r0 eo ( string_data rest2 ) ( __nil ) )
         ( __rval r cl )
         ^ @ !b String { T T }
     } {}
-    ? == f1 1 {
-        : String cl \ ( __callind m t r0 1 ( string_data rest ) ( __nil ) )
+    ? == eh 1 {
+        : String cl \ ( __callind m t r0 eo ( string_data rest ) ( __nil ) )
         ( __rval r cl )
         ^ @ !b String { T T }
     } {}
     : i xe ( __fresh t )
     : Pre pre ( __pre_new )
-    : String rv \ ( __rhs m t r0 1 ( __nil ) T pre F )
+    : String rv \ ( __rhs m t r0 eo ( __nil ) T pre F )
     ( __rval r ( __wrap pre ( string_data ( __guarded ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns xe ) ) ( string_data rv ) ( string_data rest ) ) ) ) ) ) )
     ^ @ !b String { T T }
 }
@@ -6054,8 +6088,9 @@ $ `coreir.nu`
 // Is `f` a known non-own intrinsic that changes elements through a borrow
 // (`.edit true` in `__intrinsic_`)?
 @ __stub_is_thru_intr s f → b {
-    ^ | | | | | ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` )
+    ^ | | | | | | | ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` )
     ( __sw f `vec_shrink_to_fit__` ) ( __eq f `string_push_str` ) ( __eq f `string_push_char` )
+    ( __sw f `vec_set__` ) ( __sw f `vec_put__` )
 }
 
 // Is `f` a known non-own intrinsic or pure/IO runtime call that never
