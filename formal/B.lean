@@ -30,6 +30,7 @@ public import B.Sha256
 public import B.ChaCha
 public import B.Gcm
 public import B.Mlkem
+public import B.RsaMont
 
 @[expose] public section
 
@@ -94,4 +95,8 @@ never wraps to `J0` under GCM's cap (`B/Gcm.lean`). B24: ML-KEM's raw indexing: 
 table's stores and zeta reads, the samplers' and the byte codec's
 accesses stay inside their 256 coefficients and `64 η` or `32 d` bytes, the
 encoder writes every byte its length commits, and a `d` it refuses leaves
-the output as it was (`B/Mlkem.lean`). -/
+the output as it was (`B/Mlkem.lean`). B25: RSA's Montgomery rows: the row
+kernels zero only part of their `2 n + 1`-limb scratch, and every row reads
+only limbs written before it, stores its carry where no earlier row's sum
+lies, and leaves `[0, 2 n)` written; the generic multiply overwrites a q
+digit only once no later column reads it (`B/RsaMont.lean`). -/

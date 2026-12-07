@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 27; with none: 4.
-- **Functions in those files**: 1361; named in `formal/B/`: 253.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 28; with none: 3.
+- **Functions in those files**: 1361; named in `formal/B/`: 259.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -44,7 +44,7 @@ function has no model at all.
 | `stdlib/std/net.nu` | yes | 136 | 2 | 134 |
 | `stdlib/std/pfile.nu` | yes | 16 | 4 | 12 |
 | `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
-| `stdlib/std/rsa_mont.nu` | yes | 56 | 0 | 56 |
+| `stdlib/std/rsa_mont.nu` | yes | 56 | 6 | 50 |
 | `stdlib/std/rwlock.nu` | yes | 18 | 17 | 1 |
 | `stdlib/std/sort.nu` | no | 15 | 4 | 11 |
 | `stdlib/std/term.nu` | yes | 41 | 5 | 36 |
@@ -198,9 +198,9 @@ Not named: `__rc_collected_panic`, `__rc_taken_panic`, `__rc_not_taken_panic`, `
 
 ## `stdlib/std/rsa_mont.nu`
 
-Named: none.
+Named: `_rm_mul_d`, `__rm_mul_rows`, `__rm_sqr_rows`, `__rm_redc`, `__rm_mul_gen`, `_rm_sqr_d`.
 
-Not named: `_rm_tmp`, `__rm_get`, `__rm_zeros`, `__rm_copy_d`, `__rm_from_be`, `__rm_to_be`, `__rm_sig_bytes`, `__rm_limbs_for`, `__rm_acc`, `__rm_add3`, `__rm_acc2`, `__rm_qdigit`, `__rm_final`, `_rm_mul_d`, `__rm_mul_rows`, `__rm_sqr_rows`, `__rm_redc`, `__rm_mul_gen`, `_rm_sqr_d`, `__rm_sqr_gen`, `__rm_mul16`, `__rm_sqr16`, `__rm_add_d`, `__rm_sub_d`, `__rm_dbl_d`, `_rm_ctx`, `_rm_enter`, `_rm_leave`, `__rm_sel32`, `__rm_bits5`, `__rm_limb`, `_rm_pow_ct`, `_rm_pow_pub`, `__rm_eq`, `rsa_cpu_tier`, `__rm_to52`, `__rm_from52`, `__rm_a52lo`, `__rm_a52hi`, `__rm_a52_out`, `__rm_amm52x2`, `__rm_sel52`, `__rm_pow2_52`, `_rm_pow2_ct`, `__rm_reduce_once`, `__rm_ctx_none`, `__rm_ctx_ok`, `__rm_key_ok`, `__rm_copy_bytes`, `_rsa_key_plain`, `__rm_odd_modulus`, `_rsa_key_crt`, `__rm_blind_exp`, `__rsa_crt`, `_rsa_sign_raw`, `_rsa_public`.
+Not named: `_rm_tmp`, `__rm_get`, `__rm_zeros`, `__rm_copy_d`, `__rm_from_be`, `__rm_to_be`, `__rm_sig_bytes`, `__rm_limbs_for`, `__rm_acc`, `__rm_add3`, `__rm_acc2`, `__rm_qdigit`, `__rm_final`, `__rm_sqr_gen`, `__rm_mul16`, `__rm_sqr16`, `__rm_add_d`, `__rm_sub_d`, `__rm_dbl_d`, `_rm_ctx`, `_rm_enter`, `_rm_leave`, `__rm_sel32`, `__rm_bits5`, `__rm_limb`, `_rm_pow_ct`, `_rm_pow_pub`, `__rm_eq`, `rsa_cpu_tier`, `__rm_to52`, `__rm_from52`, `__rm_a52lo`, `__rm_a52hi`, `__rm_a52_out`, `__rm_amm52x2`, `__rm_sel52`, `__rm_pow2_52`, `_rm_pow2_ct`, `__rm_reduce_once`, `__rm_ctx_none`, `__rm_ctx_ok`, `__rm_key_ok`, `__rm_copy_bytes`, `_rsa_key_plain`, `__rm_odd_modulus`, `_rsa_key_crt`, `__rm_blind_exp`, `__rsa_crt`, `_rsa_sign_raw`, `_rsa_public`.
 
 ## `stdlib/std/rwlock.nu`
 
