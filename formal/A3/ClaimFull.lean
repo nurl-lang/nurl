@@ -1,6 +1,7 @@
 module
 
 public import A3.LockRoot
+public import A2.Count
 
 @[expose] public section
 
@@ -78,5 +79,42 @@ theorem claim_made_full (P : Prog) (spawn : Nat → Bool) (D : List Decl) (s : S
   obtain ⟨hG, hGa⟩ := made_globsAt hP hPc hSp hD h
   obtain ⟨h1, h2, h3, h4⟩ := claim_full P spawn G s Δ nv hP hPc hSp hG ht hs hsc hv
   exact ⟨h1, h2, h3, h4, fun C hr => Reach.glob_typed hPG hsg hGa hr⟩
+
+/-! ### AGORA-1158 (S3): what is left is what the counts hold -/
+
+/-- A share the runtime counts holds block `k`: one in a thread's owned
+    slot, in a module global, or in a block's payload. -/
+def Cfg.Counted (C : Cfg) (k : Nat) : Prop :=
+  (∃ (j : Nat) (t : Thread) (x : Var) (T : Val), C.ths[j]? = some t ∧ t.st x = some ⟨true, some T⟩ ∧ ShareIn k T) ∨
+    (∃ g v, C.gl g = some v ∧ ShareIn k v) ∨
+    ∃ k' bl p, C.blk k' = some bl ∧ bl.pay = some p ∧ ShareIn k p
+
+/-- **AGORA-1158 (S3): every block of a configuration that keeps the
+    invariant is held by a share the runtime counts, or is a literal's**:
+    the invariant has every block reached from the configuration's roots,
+    and the sweep's last edge into a block is a counted share or a view of
+    a literal's text (`A2.Reached.held`).  So the model frees a block when
+    the runtime's count of it drops to zero, and keeps no other. -/
+theorem CInv.counted {P : Prog} {C : Cfg} (h : CInv P C) {k : Nat} {bl : Blk} (hk : C.blk k = some bl) :
+    C.Counted k ∨ bl.kind = .static := by
+  obtain ⟨_, _, hr⟩ := h
+  rcases (hr k bl hk).held with ⟨v, hv, hs⟩ | h | ⟨bl', hk', hst⟩
+  · rcases hv with ⟨j, t, hj, x, sl, hx, hro⟩ | ⟨g, hg⟩
+    · rcases hro with rfl | ⟨w, d, o, l, rfl, rfl, _⟩
+      · exact .inl (.inl ⟨j, t, x, v, hj, hx, hs⟩)
+      · exact absurd hs ShareIn.not_view
+    · exact .inl (.inr (.inl ⟨g, v, hg, hs⟩))
+  · exact .inl (.inr (.inr h))
+  · rw [hk] at hk'; cases hk'; exact .inr hst
+
+/-- **AGORA-1158 (S3), on every interleaving**: in every configuration a
+    typed start reaches, every block is held by a share the runtime counts,
+    or is a `static` literal's. -/
+theorem reach_counted {P : Prog} {spawn : Nat → Bool} {G : Globs} {s : Stmt} {Δ : Ctx} {nv : Nat}
+    (hP : ProgOK P) (hPc : ProgCodes P) (hSp : SpawnOK P spawn) (hG : GlobsOK P G)
+    (ht : StmtT P .none (fun _ => none) [] s Δ) (hs : s.src = true) (hsc : s.codesOK P)
+    (hv : ∀ v ∈ s.vars, v < nv) {C : Cfg} (hr : Reach P spawn (Cfg.start G s nv) C) {k : Nat} {bl : Blk}
+    (hk : C.blk k = some bl) : C.Counted k ∨ bl.kind = .static :=
+  (reach_inv hP hPc hSp hG ht hs hsc hv hr).1.counted hk
 
 end A3

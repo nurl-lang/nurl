@@ -84,8 +84,10 @@ binding, so it cannot end one stored view of a tree that stays live.
      `static`, a block is in the store exactly when its count is above zero
      or it is one of those.
 
-   What remains is that premise of the swept store, steps 1–3. Once they
-   hold, a block in the swept store is reached through shares from an owned
+   Steps 1–3 are done (AGORA-1159, AGORA-1158), and the premise-free
+   statements are proven (S3, below): `MInv.sweep_count_iff` and
+   `MInv.sweepD_count_iff` of the swept stores, `A3.reach_counted` of every
+   configuration a typed start reaches. In the swept store, a block in the swept store is reached through shares from an owned
    root or a pin. So it has a counted share in an owned tree or in a kept
    payload, which makes the count positive; or it is pinned, `dead`, or
    `static`. The other direction is `MInv.count_blk`. No premise on cycles
@@ -365,4 +367,29 @@ What the proof needed beyond that:
 S3's premise has to say "kept by the sweep". `SReached` cannot carry it
 any more, because the sweep also follows a lock's payload (`Blk.keeps`).
 
-Then S3: the unconditional `count_iff`.
+## S3: the count, with no premise
+
+S3 needs no new invariant. The sweep's edges are now a share or a view of
+a literal's text. Its roots are owned slots' values, borrowed slots' views,
+and the payloads of `dead` and orphaned blocks, which the marking sweep
+keeps. So the last edge of any chain into a kept block is one of two
+things (`Reached.held`):
+
+* a share in an owned tree, or in a payload the swept store still has,
+  which the count counts (`MInv.count_pos_of`);
+* a view of a `static` block, which is a literal's text.
+
+A borrowed slot's view holds no share (`ShareIn.not_view`). Together:
+
+* `MInv.sweep_count_iff`: a block is in A2's swept store exactly when its
+  count is above zero or it is `static`;
+* `MInv.sweepD_count_iff`: the same for the marking sweep, or the block is
+  `dead`;
+* `A3.CInv.counted`: in a configuration, every block is held by a share
+  in a thread's owned slot, a module global or a block's payload, or is
+  `static`. The configuration invariant already asks that every block be
+  reached from the roots (`Cfg.sweepD_reached`). `A3.reach_counted`
+  carries this to every configuration a typed start reaches.
+
+The other direction, that a counted share names a block, is
+`MInv.count_blk`. `MInv.count_iff` stays, for a store not just swept.

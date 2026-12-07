@@ -32,45 +32,6 @@ theorem Cfg.orphan_view {C : Cfg} {t : Thread} : A2.Orphan (C.view t) ↔ C.Orph
 
 /-! ### Chains through the marked blocks -/
 
-/-- What a value refers to among the marking sweep's blocks, it referred to
-    before: a kept block is as it was, and a marked one is read by no one. -/
-theorem Refers.of_sweepBlkD {R : Val → Prop} {B : Nat → Option Blk} {v : Val} {k : Nat}
-    (h : Refers (sweepBlkD R B) v k) : Refers B v k := by
-  rcases h with h | ⟨bl, hk, h⟩
-  · exact .inl h
-  · rcases sweepBlkD_some hk with ⟨hk0, _⟩ | ⟨bl0, _, _, _, rfl⟩
-    · exact .inr ⟨bl, hk0, h⟩
-    · rw [Blk.mark_rd] at h
-      rcases h with ⟨c, _, hc⟩ | ⟨d, o, l, _, hc⟩ <;> simp [Val.ids] at hc
-
-/-- ... so what a set of roots reaches among them, it reached before. -/
-theorem Reached.of_sweepBlkD {R' R : Val → Prop} {B : Nat → Option Blk} {k : Nat}
-    (h : Reached R' (sweepBlkD R B) k) : Reached R' B k := by
-  induction h with
-  | root hv hr => exact .root hv (Refers.of_sweepBlkD hr)
-  | pay _ hk hr ih =>
-    rcases sweepBlkD_some hk with ⟨hk0, _⟩ | ⟨bl0, hk0, _, _, rfl⟩
-    · exact .pay ih hk0 (Refers.of_sweepBlkD hr)
-    · exact .pay ih hk0 (by simpa [Blk.keeps] using Refers.of_sweepBlkD hr)
-
-/-- What roots among the marking sweep's reach, they reach among its blocks:
-    the chains run through blocks it keeps as they were. -/
-theorem Reached.sweepBlkD {R' R : Val → Prop} {B : Nat → Option Blk} (hR : ∀ v, R' v → RootsD R B v)
-    {k : Nat} (h : Reached R' B k) : Reached R' (sweepBlkD R B) k := by
-  induction h with
-  | root hv hr =>
-    rename_i v k
-    refine .root hv ?_
-    rcases hr with h | ⟨bl, hk, h⟩
-    · exact Or.inl h
-    · exact Or.inr ⟨bl, sweepBlkD_reached hk (.root (hR _ hv) (Or.inr ⟨bl, hk, h⟩)), h⟩
-  | pay hr' hk hr ih =>
-    rename_i k k' bl
-    refine .pay ih (sweepBlkD_reached hk (hr'.roots hR)) ?_
-    rcases hr with h | ⟨bl', hk', h⟩
-    · exact Or.inl h
-    · exact Or.inr ⟨bl', sweepBlkD_reached hk' (.pay (hr'.roots hR) hk (Or.inr ⟨bl', hk', h⟩)), h⟩
-
 /-- **When the marking sweep leaves no orphan, every block it leaves is
     reached from the roots**: one reached from the marking sweep's roots was
     reached from the configuration's (an orphan's payload as a root would

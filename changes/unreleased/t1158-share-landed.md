@@ -15,6 +15,12 @@
 
   `formal/A2/COUNT_DESIGN.md` records the design, and `formal/rules/t1158.md` adds the rules row.
 
+- **formal A2/A3: the model frees a block exactly when the runtime's count of it drops to zero** (AGORA-1158, step S3; `formal/A2/Count.lean`, `formal/A3/ClaimFull.lean`). These theorems need no premise:
+  - `MInv.sweep_count_iff` and `MInv.sweepD_count_iff`: a block is in a swept store exactly when its count is above zero, or it is a `static` literal's, or (marking sweep) `dead`, awaiting its destructor;
+  - `A3.reach_counted`: in every configuration a typed start reaches, every block is held by a share in a thread's owned slot, a module global or a block's payload, or is `static`.
+
+  The last edge of a sweep's chain into a kept block is a counted share or a view of a literal's text (`Reached.held`). The `sweepBlkD` chain lemmas (`Refers.of_sweepBlkD`, `Reached.of_sweepBlkD`, `Reached.sweepBlkD`) moved from A3 to `formal/A2/SweepD.lean`.
+
 ### Changed
 
 - **formal A2/A3: the model's sweep keeps what the runtime's counts keep** (AGORA-1158, step S0 of the shares-only sweep; `formal/A2/Semantics.lean`, `formal/A2/Sweep.lean`, `formal/A3/Touch.lean`). This breaks the model's collection semantics: it now frees every block the runtime frees. Before, the sweep rooted at every slot's value and followed handles and views into payloads, which the runtime does not count. Now:
