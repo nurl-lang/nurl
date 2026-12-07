@@ -3372,6 +3372,23 @@ $ `deps/hub/src/hub.nu`
     } {}
     : String lerr ( __api_ensure ( string_data model ) )
     ? > ( string_len lerr ) 0 { ^ ( __api_error_chunked c API_WEB 500 ( string_data lerr ) `` ) } {}
+    // (an effort the model does not take — a menu of the model before:
+    // another browser switched it — is refused, not mapped to another)
+    ? & think > ( nurl_str_len effort ) 0 {
+        : Json ef ( __api_efforts ( string_data model ) )
+        : ~ b known F
+        : ~ i ek 0
+        ~ < ek ( json_arr_len ef ) {
+            ?? ( json_arr_get ef ek ) { T ev → { ? ( nurl_str_eq ( json_str_data ev ) effort ) { = known T } {} } F → {} }
+            = ek + ek 1
+        }
+        ? known {} {
+            : String em ( string_from `this model takes no reasoning effort '` )
+            ( string_push_str em effort )
+            ( string_push_str em `' (the model was changed meanwhile?) — pick the effort again` )
+            ^ ( __api_error_chunked c API_WEB 409 ( string_data em ) `` )
+        }
+    } {}
     // (the client's system prompt first: a failed read refuses the turn
     // before it is stored, rather than answering without the prompt)
     : ~ String sys ( string_new )

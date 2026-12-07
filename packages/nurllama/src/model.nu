@@ -2004,7 +2004,7 @@ $ `stdlib/core/slice.nu`
         ~ < k ( vec_len [i] used ) { ? == ( vec_at [i] used k ) o { = taken T } {} = k + k 1 }
         ? taken {} {
             : GpuKit kit ( gk_open o )
-            ? & ( gk_ok kit ) >= ( gk_mem_free kit ) bytes { ^ kit } {}
+            ? & & ( gk_ok kit ) != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) >= ( gk_mem_free kit ) bytes { ^ kit } {}
         }
         = o + o 1
     }
@@ -3981,7 +3981,10 @@ $ `stdlib/core/slice.nu`
     : i all * nmoe ne
     : i free ( gk_mem_free . m kit )
     : i margin ? > / free 10 536870912 / free 10 536870912
-    : ~ i budget - free margin
+    // (less a vision tower's reserve, llm_set_reserve: it goes on this
+    // device after the model)
+    : ~ i budget - - free margin g_lm_reserve
+    ? < budget 0 { = budget 0 } {}
     // 0 is a backend that cannot say how much it has (gpu_mem_free: wasm's
     // CPU backend): not "no room" but "do not second-guess the allocator",
     // so every expert goes up whole, as with any other weight.
@@ -4764,7 +4767,8 @@ $ `stdlib/core/slice.nu`
     // every device: __lm_dev_scratch)
     : i reserve + * 640 1048576 ? kv32 * * * LM_CHUNK . m n_head pctx 4 0
     : i xmargin0 ? > . m n_expert 0 ? > / ( gk_mem_free . m kit ) 10 536870912 / ( gk_mem_free . m kit ) 10 536870912 0
-    : ~ i total + + rest reserve xmargin0
+    // (+ a vision tower's reserve on the first device: llm_set_reserve)
+    : ~ i total + + + rest reserve xmargin0 g_lm_reserve
     = L 0
     ~ < L nl { = total + total ( vec_at [i] lb L ) = L + L 1 }
     ? & auto <= total ( gk_mem_free . m kit ) { ^ @ !v String { T 0 } } {}
@@ -4799,7 +4803,7 @@ $ `stdlib/core/slice.nu`
         : ~ i shared 0
         : ~ i d2 0
         ~ < d2 d { ? == ( vec_at [i] phys d2 ) ph { = shared + shared ( vec_at [i] ovh d2 ) } {} = d2 + d2 1 }
-        ( vec_push [i] ovh + + reserve xm ? == d 0 rest 0 )
+        ( vec_push [i] ovh + + reserve xm ? == d 0 + rest g_lm_reserve 0 )
         ( vec_push [i] cap - - fr ( vec_at [i] ovh d ) shared )
         ( vec_push [i] phys ph )
         ( vec_push [GpuKit] kits kd )

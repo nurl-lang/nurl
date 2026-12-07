@@ -286,7 +286,7 @@
       </div>
       <div class="opts">
         <label><input type="checkbox" id="think" onchange="saveOpts()"> Think (stream the model's reasoning)</label>
-        <label id="effortl" style="display:none" title="How long the model reasons before it answers (while Think is on)">Effort <select id="effort" onchange="saveOpts()"></select></label>
+        <label id="effortl" style="display:none" title="How long the model reasons before it answers (while Think is on)">Effort <select id="effort" onchange="saveEffort()"></select></label>
         <label>Max tokens <select id="maxtok" onchange="saveOpts()"><option>1024</option><option>4096</option><option selected>8192</option><option>32768</option></select></label>
       </div>
       <div id="rono">Read-only: an API client drives this session. It updates here as the client works.</div>
@@ -1138,6 +1138,9 @@
   function remState(s) { return s.closed ? "closed" : !s.connected ? "away" : s.busy ? "working" : "connected"; }
   function remName(s) { return s.title || ("ncode · " + base(s.cwd || "") ); }
   function drawRems() {
+    // (the list is drawn anew every few seconds: a Delete that had the
+    // keyboard's focus gets it back)
+    var fa = document.activeElement, fdel = fa && fa.dataset ? fa.dataset.remdel : undefined;
     var box = g("rems"); box.innerHTML = "";
     g("remhead").className = "sechead" + (remList.length ? "" : " none");
     remList.forEach(function (s) {
@@ -1146,11 +1149,12 @@
       d.appendChild(el("span", "", remName(s)));
       d.appendChild(el("small", "", st === "working" ? "working" : st === "closed" ? "closed" : ago(s.updated)));
       d.title = (s.client || "ncode") + " · " + s.cwd + " · " + s.model + " · " + st;
-      var x = el("button", "del", "×"); x.type = "button"; x.title = "Delete";
+      var x = el("button", "del", "×"); x.type = "button"; x.title = "Delete"; x.dataset.remdel = String(s.id);
       x.onclick = function (ev) { ev.stopPropagation(); remDelete(s.id); };
       d.appendChild(x);
       d.onclick = function () { if (!busy) openRem(s.id); };
       box.appendChild(d);
+      if (fdel === String(s.id)) x.focus();
     });
   }
   function openRem(id) {
@@ -1209,7 +1213,7 @@
       (st === "closed" ? "closed: ncode left this session, or was disconnected" : st === "away" ? "ncode is not answering (away?)" : st === "working" ? "working" : "connected — write below");
     if (st !== "closed") {
       b.appendChild(document.createTextNode(" · "));
-      var a = el("button", "linkbtn", "Disconnect"); a.type = "button"; a.title = "Close the session: ncode stops mirroring it here"; a.onclick = remClose;
+      var a = el("button", "linkbtn", "Disconnect"); a.type = "button"; a.id = "remdisc"; a.title = "Close the session: ncode stops mirroring it here"; a.onclick = remClose;
       b.appendChild(a);
     }
     return b;
@@ -1243,12 +1247,16 @@
     remTokens(d.tokens);
     var c = g("chat"), stick = remVer < 0 || c.scrollHeight - c.scrollTop - c.clientHeight < 120;
     var old = g("remtail"); if (old) old.remove();
+    // (the banner is drawn anew with each poll: a Disconnect that had the
+    // keyboard's focus gets it back)
+    var discF = document.activeElement && document.activeElement.id === "remdisc";
     if (d.events) {
       c.innerHTML = ""; remHead = remBanner(d); c.appendChild(remHead);
       d.events.forEach(remEv);
       if (!d.events.length) c.appendChild(el("div", "rnote", "Nothing yet: what ncode and you say shows here."));
       remVer = d.events_version;
     } else if (remHead) { var nb = remBanner(d); remHead.replaceWith(nb); remHead = nb; }
+    if (discF && g("remdisc")) g("remdisc").focus({ preventScroll: true });
     var tail = el("div"); tail.id = "remtail"; c.appendChild(tail);
     if (d.busy && (d.live || d.think)) {
       var lc = addMsg("assistant"); tail.appendChild(lc.parentNode);
@@ -1303,7 +1311,8 @@
     sel.disabled = !g("think").checked;
   }
   function refreshStatus(resident) {
-    if (resident === undefined) { api("GET", "/web/models").then(function (m) { refreshStatus(m.resident); }).catch(function () {}); return; }
+    // (another browser may have changed the model: its menu and efforts then)
+    if (resident === undefined) { api("GET", "/web/models").then(function (m) { if (m.current !== current || JSON.stringify(m.efforts || []) !== JSON.stringify(efforts)) loadModels(); else refreshStatus(m.resident); }).catch(function () {}); return; }
     if (!current) status("err", "no model selected");
     else if (resident === current) status("ok", "ready · " + base(current));
     else status("", base(current) + " · loads on the first message");
@@ -1482,9 +1491,11 @@
   }
   function saveOpts() {
     localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value);
-    if (efforts.length) localStorage.setItem("nl_effort", g("effort").value);
     g("effort").disabled = !g("think").checked;
   }
+  // (the effort only when it is picked: a model without the saved one shows
+  // another without forgetting it)
+  function saveEffort() { if (efforts.length) localStorage.setItem("nl_effort", g("effort").value); }
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") { closeDl(); closeSys(); g("lightbox").classList.remove("show"); sideOpen(false); }
     if ((e.key === "l" || e.key === "L") && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT" && !e.ctrlKey && !e.metaKey) toggleLog();
