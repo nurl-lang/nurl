@@ -17991,6 +17991,29 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
+// Does a call of `name` free the block its pointer argument points to?
+@ rawf_is_free i name → b {
+    : s w ( eng_str name )
+    ^ | ( seq w `nurl_free` ) ( seq w `free` )
+}
+
+// A raw free of a pointer of value `av`: for each loan it holds that a
+// read of a raw-pointer field made (g_el_rawf), what that field points to
+// is released - an effect inside the struct, which ends what viewed it, and
+// which a summary carries to the caller where the struct is a parameter.
+// The engine would otherwise see no free at all: a pointer read out of the
+// field before would stay good past a callee that frees it (AGORA-1154).
+@ rawf_free i st i av i line → v {
+    ? == av 0 { ^ } {}
+    : i ls ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i f ( im_get g_el_rawf ( sq_at ls k ) -2 )
+        ? >= f 0 { ( eng_effect st ( pl_make ( pl_var f ) ( ep_child ( pl_path f ) EE_STAR ) ) EF_DROP line 0 ) } {}
+        = k + k 1
+    }
+}
+
 // The stand-in for loan `l` (rawf_handover): a loan on the same place,
 // made under its own key.
 @ rawf_stand_in i st i l → i {
@@ -23248,6 +23271,11 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = e + e 1
     }
+    // (…where the engine reads raw bodies, a raw free - `nurl_free`, libc's
+    // `free` - of a pointer read out of a sealed representation's
+    // raw-pointer field releases what the field points to: rawf_free,
+    // AGORA-1154)
+    ? & & != 0 g_eng_rawwalk > n 0 ( rawf_is_free name ) { ( rawf_free st ( wv_at avs 0 ) line ) } {}
     = g_fc_wbs 0
     ? != tkv 0 { ( eng_take_views_on st tkv dest avs ) } {}
     : i ng ( smw_n ( smb sb SM_GONE ) )
