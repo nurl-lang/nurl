@@ -945,7 +945,11 @@
     // (an effort picked for the model another browser has since replaced
     // is not sent: the menu is the new model's, and the message waits)
     if (efforts.length && g("think").checked) {
-      var mv = null; sendWait = true; try { mv = await modelsMoved(); } catch (ignored) {} sendWait = false;
+      // (null: a later model check overtook this one — asked again; the
+      // server's 409 still covers a check that never gets an answer)
+      var mv = null; sendWait = true;
+      for (var tries = 0; mv === null && tries < 3; tries++) { try { mv = await modelsMoved(); } catch (ignored) { break; } }
+      sendWait = false;
       if (mv === "moved") { toast("The model was changed to " + base(current) + " — check Effort, then send again.", true); return; }
     }
     var atts = ready.map(function (p) { return { id: p.id, name: p.name, mime: p.mime, size: p.size }; });
