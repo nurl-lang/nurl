@@ -35,12 +35,7 @@ $ `stdlib/dist/job.nu`
     ( string_from `one two three` )
 }
 
-unsafe @ str_bytes String s → ( Vec u ) {
-    : ( Vec u ) v ( vec_new [u] )
-    : s cs ( string_data s ) : i n ( string_len s ) : *u sp # *u cs
-    : ~ i k 0 ~ < k n { ( vec_push [u] v # u . sp k ) = k + k 1 }
-    ^ v
-}
+@ str_bytes String s → ( Vec u ) { ^ ( slice_to_vec [u] ( string_bytes s ) ) }
 
 // word-count handler: payload = text bytes → result = 4-byte BE word count
 @ wordcount_handler → ( @ ( Vec u ) ( Vec u ) ) {

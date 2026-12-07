@@ -10,21 +10,32 @@
 // (bit pattern 00011110₂ = 30 over the 8 possible LCR triples.)
 //
 // NURL features on display:
-//   - Heap memory that releases itself: a `RawBlock` + pointer cast `# *i`
-//   - Pointer subscripting `. ptr idx`
+//   - Vec-backed rows read with vec_at and written with vec_put:
+//     bounds-checked, no raw pointers, and every row frees itself
+//     (nothing is freed by hand)
 //   - Bitwise `&` / `|` on i64 (dispatched by operand type)
 //   - Inline ternary `? cond then else` inside expressions
 //   - Nested prefix arithmetic without parens
 
-$ `stdlib/core/mem.nu`
+$ `stdlib/core/vec.nu`
 
 // a XOR b  =  (a | b) - (a & b)   when a,b ∈ {0,1}
 @ xor i a i b → i { ^ - | a b & a b }
 
-unsafe @ render * i row i w → v {
+// A Vec of `n` zeros.
+@ zeros i n → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_reserve [i] v n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v 0 ) = k + k 1 }
+    ^ v
+}
+
+@ render ( Vec i ) row → v {
+    : i w ( vec_len [i] row )
     : ~ i x 0
     ~ < x w {
-        ? == . row x 1
+        ? == ( vec_at [i] row x ) 1
         ( nurl_print `█` )
         ( nurl_print ` ` )
         = x + x 1
@@ -32,51 +43,44 @@ unsafe @ render * i row i w → v {
     ( nurl_print `\n` )
 }
 
-unsafe @ step * i cur * i nxt i w → v {
+@ step ( Vec i ) cur ( Vec i ) nxt → v {
+    : i w ( vec_len [i] cur )
     : ~ i j 0
     ~ < j w {
         // Toroidal edges: index -1 wraps to w-1, index w wraps to 0.
-        : i L . cur ? > j 0 - j 1 - w 1
-        : i C . cur j
-        : i R . cur ? < j - w 1 + j 1 0
-        = . nxt j ( xor L | C R )
+        : i L ( vec_at [i] cur ? > j 0 - j 1 - w 1 )
+        : i C ( vec_at [i] cur j )
+        : i R ( vec_at [i] cur ? < j - w 1 + j 1 0 )
+        ( vec_put [i] nxt j ( xor L | C R ) )
         = j + j 1
     }
 }
 
-unsafe @ copy * i src * i dst i w → v {
+@ copy ( Vec i ) src ( Vec i ) dst → v {
+    : i w ( vec_len [i] src )
     : ~ i k 0
     ~ < k w {
-        = . dst k . src k
+        ( vec_put [i] dst k ( vec_at [i] src k ) )
         = k + k 1
     }
 }
 
-unsafe @ main → i {
+@ main → i {
     : i width 79
     : i gens 40
 
-    : RawBlock cur__blk ( raw_block * width 8 )
-    : *i cur # *i ( raw_block_ptr cur__blk )
-    : RawBlock nxt__blk ( raw_block * width 8 )
-    : *i nxt # *i ( raw_block_ptr nxt__blk )
-
-    // Zero both buffers, then plant a single live cell in the centre.
-    : ~ i i 0
-    ~ < i width {
-        = . cur i 0
-        = . nxt i 0
-        = i + i 1
-    }
-    = . cur / width 2 1
+    // Both rows start as zeros; plant a single live cell in the centre.
+    : ( Vec i ) cur ( zeros width )
+    : ( Vec i ) nxt ( zeros width )
+    ( vec_put [i] cur / width 2 1 )
 
     ( nurl_print `\nRule 30 — Wolfram's chaotic cellular automaton\n\n` )
 
     : ~ i g 0
     ~ < g gens {
-        ( render cur width )
-        ( step cur nxt width )
-        ( copy nxt cur width )
+        ( render cur )
+        ( step cur nxt )
+        ( copy nxt cur )
         = g + g 1
     }
 

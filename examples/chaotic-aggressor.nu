@@ -13,7 +13,7 @@
 // One program exercises, simultaneously:
 //
 //   (1) GENERICS + monomorphisation — a generic `Stack [T]` whose element
-//       allocation forwards the type variable into `alloc [T]`, mutated
+//       store forwards the type variable into `vec_with_cap [T]`, mutated
 //       through `inout` exclusive borrows that are themselves forwarded
 //       inout→inout across call frames.
 //   (2) TRAIT dispatch — a `% Show` trait monomorphised by first-argument
@@ -27,18 +27,17 @@
 //       captures two other closures (escape + double capture).
 //   (6) DENSE PREFIX FLOAT ARITHMETIC with no grouping tokens — a degree-3
 //       Horner evaluation written as one nested prefix chain.
-//   (7) Compile-time CONST FOLDING, LIFO `defer`, nested member-path
-//       assignment, variable-index pointer stores, and nested ternaries.
+//   (7) Compile-time CONST FOLDING, LIFO `defer`, member-path access
+//       into a generic struct, and nested ternaries.
 //
-// RAW POINTERS HERE ARE A DELIBERATE EXCEPTION, NOT HOW NURL CODE IS WRITTEN.
-// Ordinary NURL holds String, Vec, HashMap, Rc and structs of them, which
-// drop themselves when their owner goes out of scope. This file stresses
-// the raw `*T` path on purpose — the stack's elements are stored through a
-// `*T` — and even so nothing is freed by hand: the memory is a `RawBlock`
-// the stack holds, released with it.
+// NO RAW POINTERS, EVEN HERE: hostile as it is, the stack keeps its
+// elements in a `Vec T` it holds — bounds-checked, an underflow is a panic
+// that names it, and the memory is released with the stack (nothing is
+// freed by hand).
 // ============================================================
 
-$ `stdlib/core/mem.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/option.nu`
 $ `stdlib/std/float.nu`
 
 // Compile-time const fold: 1 << 6 == 64. Folded by const_eval_int, never
@@ -46,33 +45,29 @@ $ `stdlib/std/float.nu`
 : i STACK_CAP << 1 6
 
 // ── (1) A generic typed stack ───────────────────────────────────────
-// The element store is `*T` into a raw block sized `cap * Z T`, which the
-// stack owns (`mem`, released with the stack); `stack_new` forwards the
-// type variable T into that size. Every mutator takes the stack by `inout`
-// (exclusive mutable borrow) so writes hit the caller's binding in place.
+// The element store is a `Vec T` the stack owns (released with the stack);
+// `stack_new` forwards the type variable T into its allocation. Every
+// mutator takes the stack by `inout` (exclusive mutable borrow) so writes
+// hit the caller's binding in place.
 
-: Stack [T] { RawBlock mem * T data i len i cap }
+: Stack [T] { ( Vec T ) items }
 
-unsafe @ stack_new [T] i cap → ( Stack T ) {
-    : RawBlock mem ( raw_block * cap Z T )
-    : *T data # *T ( raw_block_ptr mem )
-    ^ @ ( Stack T ) { mem data 0 cap }
+@ stack_new [T] i cap → ( Stack T ) {
+    ^ @ ( Stack T ) { ( vec_with_cap [T] cap ) }
 }
 
-unsafe @ stack_push [T] inout ( Stack T ) s T v → v {
-    // nested member-path assignment + variable-index pointer store:
-    // s.data[s.len] = v
-    = . . s data . s len v
-    = . s len + . s len 1
+@ stack_len [T] inout ( Stack T ) s → i { ^ ( vec_len [T] . s items ) }
+
+@ stack_push [T] inout ( Stack T ) s T v → v {
+    ( vec_push [T] . s items v )
 }
 
-unsafe @ stack_pop [T] inout ( Stack T ) s → T {
-    = . s len - . s len 1
-    ^ . . s data . s len
+@ stack_pop [T] inout ( Stack T ) s → T {
+    ^ ( opt_expect [T] ( vec_pop [T] . s items ) `stack underflow` )
 }
 
-unsafe @ stack_peek [T] inout ( Stack T ) s → T {
-    ^ . . s data - . s len 1
+@ stack_peek [T] inout ( Stack T ) s → T {
+    ^ ( vec_at [T] . s items - ( stack_len [T] s ) 1 )
 }
 
 // ── (2) A trait dispatched by concrete first-arg type ───────────────
@@ -105,7 +100,7 @@ unsafe @ stack_peek [T] inout ( Stack T ) s → T {
 
 @ vm_run inout ( Stack f ) s [Op prog [( @ f f f ) ops → f {
     // LIFO defer: registered first, runs last.
-    ; { ( nurl_print `[trace] vm halted, depth=` ) ( nurl_print ( nurl_str_int . s len ) ) ( nurl_print `\n` ) }
+    ; { ( nurl_print `[trace] vm halted, depth=` ) ( nurl_print ( nurl_str_int ( stack_len [f] s ) ) ) ( nurl_print `\n` ) }
     ; { ( nurl_print `[trace] vm starting\n` ) }
 
     ~ op prog {

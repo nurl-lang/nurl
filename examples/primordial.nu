@@ -30,8 +30,9 @@
 //   - Mutable globals (: ~ i NAME value) — the RNG state
 //   - Bitwise & / | on i64
 //   - Nested prefix arithmetic and chained ternaries
-//   - Vec-backed arrays read and written through raw `*i` data
-//     pointers; every buffer frees itself (nothing is freed by hand)
+//   - Vec-backed arrays read with vec_at and written with vec_put:
+//     bounds-checked, no raw pointers, and every buffer frees itself
+//     (nothing is freed by hand)
 //   - Toroidal wrap-around via modular arithmetic
 
 $ `stdlib/core/vec.nu`
@@ -119,10 +120,20 @@ $ `stdlib/core/vec.nu`
 
 // ─── Slot helpers ─────────────────────────────────────────────
 
-unsafe @ find_free * i bs i N → i {
+// A Vec of `n` zeros.
+@ zeros i n → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_reserve [i] v n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v 0 ) = k + k 1 }
+    ^ v
+}
+
+@ find_free ( Vec i ) bs → i {
+    : i N ( vec_len [i] bs )
     : ~ i k 0
     ~ < k N {
-        ? == . bs k 0 { ^ k } {}
+        ? == ( vec_at [i] bs k ) 0 { ^ k } {}
         = k + k 1
     }
     ^ - 0 1
@@ -130,12 +141,13 @@ unsafe @ find_free * i bs i N → i {
 
 // ─── Simulation tick ──────────────────────────────────────────
 
-unsafe @ tick * i xs * i ys * i bs i N → v {
+@ tick ( Vec i ) xs ( Vec i ) ys ( Vec i ) bs → v {
+    : i N ( vec_len [i] bs )
 
     // 1) Move each live particle
     : ~ i k 0
     ~ < k N {
-        : i b . bs k
+        : i b ( vec_at [i] bs k )
         ? != 0 b {
             : ~ i vx ( vel_x b )
             : ~ i vy ( vel_y b )
@@ -144,8 +156,8 @@ unsafe @ tick * i xs * i ys * i bs i N → v {
                 = vx + vx - ( rand_range 3 ) 1
                 = vy + vy - ( rand_range 3 ) 1
             } {}
-            = . xs k ( wrap + . xs k vx W )
-            = . ys k ( wrap + . ys k vy H )
+            ( vec_put [i] xs k ( wrap + ( vec_at [i] xs k ) vx W ) )
+            ( vec_put [i] ys k ( wrap + ( vec_at [i] ys k ) vy H ) )
         } {}
         = k + k 1
     }
@@ -153,36 +165,37 @@ unsafe @ tick * i xs * i ys * i bs i N → v {
     // 2) Resolve same-cell collisions (pairwise)
     : ~ i i_ 0
     ~ < i_ N {
-        ? != 0 . bs i_ {
+        ? != 0 ( vec_at [i] bs i_ ) {
+            // i_'s cell, read once: a merge or a scatter moves no particle
+            : i xm ( vec_at [i] xs i_ )
+            : i ym ( vec_at [i] ys i_ )
             : ~ i j_ + i_ 1
             ~ < j_ N {
-                ? & != 0 . bs j_ & == . xs i_ . xs j_ == . ys i_ . ys j_ {
-                    : i merged | . bs i_ . bs j_
-                    : i xm . xs i_
-                    : i ym . ys i_
+                ? & != 0 ( vec_at [i] bs j_ ) & == xm ( vec_at [i] xs j_ ) == ym ( vec_at [i] ys j_ ) {
+                    : i merged | ( vec_at [i] bs i_ ) ( vec_at [i] bs j_ )
                     ? != 0 & merged BIT_X {
                         // SCATTER: i_ keeps only X, j_ dies, and each
                         // non-X bit of merged spawns a new particle
                         // displaced by ±1 so it doesn't instantly
                         // re-collide with the catalyst.
-                        = . bs i_ BIT_X
-                        = . bs j_ 0
+                        ( vec_put [i] bs i_ BIT_X )
+                        ( vec_put [i] bs j_ 0 )
                         : ~ i bit 1
                         ~ <= bit 8 {
                             ? != 0 & merged bit {
-                                : i free ( find_free bs N )
+                                : i free ( find_free bs )
                                 ? >= free 0 {
-                                    = . bs free bit
-                                    = . xs free ( wrap + xm - ( rand_range 3 ) 1 W )
-                                    = . ys free ( wrap + ym - ( rand_range 3 ) 1 H )
+                                    ( vec_put [i] bs free bit )
+                                    ( vec_put [i] xs free ( wrap + xm - ( rand_range 3 ) 1 W ) )
+                                    ( vec_put [i] ys free ( wrap + ym - ( rand_range 3 ) 1 H ) )
                                 } {}
                             } {}
                             = bit * bit 2
                         }
                     } {
                         // Plain merge: i_ absorbs j_
-                        = . bs i_ merged
-                        = . bs j_ 0
+                        ( vec_put [i] bs i_ merged )
+                        ( vec_put [i] bs j_ 0 )
                     }
                 } {}
                 = j_ + j_ 1
@@ -194,17 +207,17 @@ unsafe @ tick * i xs * i ys * i bs i N → v {
 
 // ─── Rendering ────────────────────────────────────────────────
 
-unsafe @ render i tick_no * i xs * i ys * i bs i N → v {
+@ render i tick_no ( Vec i ) xs ( Vec i ) ys ( Vec i ) bs → v {
+    : i N ( vec_len [i] bs )
     // Cell bitmask buffer: a zeroed Vec, freed automatically on return
-    : ( Vec i ) cells ( vec_zeroed [i] * W H )
-    : *i grid ( vec_data [i] cells )
+    : ( Vec i ) grid ( zeros * W H )
 
     : ~ i k 0
     ~ < k N {
-        : i b . bs k
+        : i b ( vec_at [i] bs k )
         ? != 0 b {
-            : i idx + * . ys k W . xs k
-            = . grid idx | . grid idx b
+            : i idx + * ( vec_at [i] ys k ) W ( vec_at [i] xs k )
+            ( vec_put [i] grid idx | ( vec_at [i] grid idx ) b )
         } {}
         = k + k 1
     }
@@ -227,7 +240,7 @@ unsafe @ render i tick_no * i xs * i ys * i bs i N → v {
         ( nurl_print `│` )
         : ~ i x 0
         ~ < x W {
-            ( nurl_print ( glyph . grid + * y W x ) )
+            ( nurl_print ( glyph ( vec_at [i] grid + * y W x ) ) )
             = x + x 1
         }
         ( nurl_print `│\n` )
@@ -242,32 +255,21 @@ unsafe @ render i tick_no * i xs * i ys * i bs i N → v {
 
 // ─── Init + main loop ─────────────────────────────────────────
 
-unsafe @ main → i {
-    // The particle arrays are Vecs: they free themselves when main returns.
-    // The simulation reads and writes them through their data pointers.
-    : ( Vec i ) xv ( vec_zeroed [i] SLOTS )
-    : ( Vec i ) yv ( vec_zeroed [i] SLOTS )
-    : ( Vec i ) bv ( vec_zeroed [i] SLOTS )
-    : *i xs ( vec_data [i] xv )
-    : *i ys ( vec_data [i] yv )
-    : *i bs ( vec_data [i] bv )
-
-    : ~ i k 0
-    ~ < k SLOTS {
-        = . xs k 0
-        = . ys k 0
-        = . bs k 0
-        = k + k 1
-    }
+@ main → i {
+    // The particle arrays are Vecs of zeros: they free themselves when
+    // main returns.
+    : ( Vec i ) xs ( zeros SLOTS )
+    : ( Vec i ) ys ( zeros SLOTS )
+    : ( Vec i ) bs ( zeros SLOTS )
 
     // Seed with PARTICLES random single-bit movers
     : ~ i p 0
     ~ < p PARTICLES {
         : i w ( rand_range 4 )
         : i bit ? == w 0 BIT_A ? == w 1 BIT_B ? == w 2 BIT_C BIT_D
-        = . bs p bit
-        = . xs p ( rand_range W )
-        = . ys p ( rand_range H )
+        ( vec_put [i] bs p bit )
+        ( vec_put [i] xs p ( rand_range W ) )
+        ( vec_put [i] ys p ( rand_range H ) )
         = p + p 1
     }
 
@@ -275,9 +277,9 @@ unsafe @ main → i {
     : ~ i c 0
     ~ < c CATALYSTS {
         : i slot + PARTICLES c
-        = . bs slot BIT_X
-        = . xs slot ( rand_range W )
-        = . ys slot ( rand_range H )
+        ( vec_put [i] bs slot BIT_X )
+        ( vec_put [i] xs slot ( rand_range W ) )
+        ( vec_put [i] ys slot ( rand_range H ) )
         = c + c 1
     }
 
@@ -287,12 +289,12 @@ unsafe @ main → i {
     ( nurl_print `║    compounds: AB ─ , CD │ , AC ↘ , AD ↗ , BC ↙ , BD ↖ , ABCD ●  ║\n` )
     ( nurl_print `╚═════════════════════════════════════════════════════════════════╝\n` )
 
-    ( render 0 xs ys bs SLOTS )
+    ( render 0 xs ys bs )
 
     : ~ i t 1
     ~ <= t TICKS {
-        ( tick xs ys bs SLOTS )
-        ? == 0 % t FRAME_EVERY { ( render t xs ys bs SLOTS ) } {}
+        ( tick xs ys bs )
+        ? == 0 % t FRAME_EVERY { ( render t xs ys bs ) } {}
         = t + t 1
     }
 

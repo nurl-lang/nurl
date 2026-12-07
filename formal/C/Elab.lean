@@ -1054,6 +1054,8 @@ def sliceByteB : List Nat := [115, 108, 105, 99, 101, 95, 98, 121, 116, 101]
 def vecClearB : List Nat := [118, 101, 99, 95, 99, 108, 101, 97, 114, 95, 95]
 def vecTruncB : List Nat := [118, 101, 99, 95, 116, 114, 117, 110, 99, 97, 116, 101, 95, 95]
 def vecReserveB : List Nat := [118, 101, 99, 95, 114, 101, 115, 101, 114, 118, 101, 95, 95]
+def vecSetB : List Nat := [118, 101, 99, 95, 115, 101, 116, 95, 95]
+def vecPutB : List Nat := [118, 101, 99, 95, 112, 117, 116, 95, 95]
 def vecShrinkB : List Nat :=
   [118, 101, 99, 95, 115, 104, 114, 105, 110, 107, 95, 116, 111, 95, 102, 105, 116, 95, 95]
 /-- `vec_at__str` (exact): its result is raw text held in the Vec, a view
@@ -1130,7 +1132,7 @@ every name). -/
 
 def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
   (0x5f636576, [], [vecPushB, vecLenB, vecAtB, vecNewB, vecFreeB, vecClearB, vecTruncB,
-    vecReserveB, vecShrinkB]),
+    vecReserveB, vecShrinkB, vecSetB, vecPutB]),
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
     strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB], []),
@@ -1163,7 +1165,8 @@ example : intrinsicExact = [
   decide +kernel
 example : intrinsicPrefix = [
     "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
-    "vec_truncate__", "vec_reserve__", "vec_shrink_to_fit__", "slice_from_vec__", "slice_len__",
+    "vec_truncate__", "vec_reserve__", "vec_shrink_to_fit__", "vec_set__", "vec_put__",
+    "slice_from_vec__", "slice_len__",
     "chan_send__", "chan_recv__", "chan_new__", "chan_try_recv__", "chan_close__",
     "Channel_share__"].map bytesOf := by decide +kernel
 
@@ -3261,6 +3264,24 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
           | some x => .letv x (.expr .any) rest
         pure (fp, wrapPre pre (seqS st rs))
     | none => M.fail
+  else if prefixN vecSetB fb || prefixN vecPutB fb then
+    -- (AGORA-1102) a number stored at an index through a borrow, the
+    -- element it replaces dropped (`.edit … (.set i e)`,
+    -- `B.vec_set_refines`); `vec_put`'s length check panics first, before
+    -- anything changes (`B.vec_put_refines`), and gives no value
+    let put := prefixN vecPutB fb
+    match ops with
+    | [o0, o1, o2] =>
+      if o0 == kC || !intTyB (fb.drop 9) || (put && x0.isSome) then M.fail else do
+        let (pre, i) ← operandP c o1
+        let e ← argvarS c o2
+        let (fp, y) ← rdF c o0
+        let st ← editS c o0 y (.set i e)
+        let rs := match x0 with
+          | none => rest
+          | some x => .letv x (.expr .any) rest
+        pure (fp, wrapPre pre (seqS (if put then .ite .any st .panic else st) rs))
+    | _ => M.fail
   else if prefixN vecReserveB fb || prefixN vecShrinkB fb then
     -- the buffer may move, its length unchanged: a push and a cut back to
     -- the length it had, through a borrow; of a Vec of numbers
@@ -3730,9 +3751,10 @@ def CloTab.sp (cl : CloTab) (q : CoreFn) : Bool := cl.thr && cl.spawned.contains
 
 /-- The calls that change the buffer they are handed first (`__changes`):
     `vec_push__…`, `vec_clear__…`, `vec_truncate__…`, `vec_reserve__…`,
-    `vec_shrink_to_fit__…`, `string_push_str…` (prefixes). -/
+    `vec_shrink_to_fit__…`, `string_push_str…`, `vec_set__…`, `vec_put__…`
+    (prefixes). -/
 def changerB : List (List Nat) := [vecPushB, vecClearB, vecTruncB, vecReserveB, vecShrinkB, stringPushStrB,
-  stringPushCharB]
+  stringPushCharB, vecSetB, vecPutB]
 
 /-- Does closure code `q`'s body change its capture `k` in place
     (`__changes`): a line whose first word `call` is followed by a changer
@@ -4111,6 +4133,21 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
             -- (a closure is given no other value: the translator's check,
             -- before a store to a `void` is passed over)
             if (match more with | kUse :: m => cloCopied c m true | _ => false) then M.fail
+            -- (AGORA-1102) a store to a scalar global (`assign c rhs`), a
+            -- relaxed atomic A2 never tracks (CLAIM.md A3.6): the right-hand
+            -- side evaluated and dropped, as `eval`
+            if h1 == kC then
+              match more with
+              | h2 :: more2 =>
+                let r ← go c f false rest tail
+                if h2 == kCall then callAny c more2 none r
+                else if h2 == kCallind then callindS c more2 none r
+                else do
+                  let x ← M.fresh
+                  let (pre, rv) ← rhsS c (h2 :: more2) none false
+                  pure (wrapPre pre (.letv x rv r))
+              | [] => M.fail
+            else
             let y ← M.lift (vref h1)
             if (lastVar c.rvars y).map (·.2.2.2) == some kVoid then go c f false rest tail
             -- (step 8) a destructor binding is given no other value
@@ -4458,7 +4495,7 @@ def kRetnx : W := 0x1786e746572
 def stubThruB (f : W) : Bool :=
   let cs := wordOf f
   cs == stringPushStrB || cs == stringPushCharB || prefixN vecClearB cs || prefixN vecTruncB cs ||
-    prefixN vecReserveB cs || prefixN vecShrinkB cs
+    prefixN vecReserveB cs || prefixN vecShrinkB cs || prefixN vecSetB cs || prefixN vecPutB cs
 
 /-- A global's place (`g:<name>`). -/
 def globalB : List Nat := [103, 58]

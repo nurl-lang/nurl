@@ -13,14 +13,15 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/websocket.nu`
 
-unsafe @ print_payload s tag ( Vec u ) payload → v {
-    : *u p ( vec_data [u] payload )
+@ print_payload s tag ( Vec u ) payload → v {
     : i n ( vec_len [u] payload )
-    : String s ( string_from_bytes p n )
+    : String s ( string_with_cap n )
+    ( string_push_window s ( slice_from_vec [u] payload ) 0 n )
     ( nurl_print tag ) ( nurl_print ( string_data s ) ) ( nurl_print `\n` )
 }
 
