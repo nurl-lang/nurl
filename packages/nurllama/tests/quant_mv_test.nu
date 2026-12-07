@@ -9,7 +9,9 @@
 // doubles: the portable kernel always, the CUDA warp form too when the
 // device is a GPU — at batch 13 and 70 too: from 9 positions the K-quant and
 // IQ4_XS weights take the tensor-core GEMM (64 positions a block, so 70 is
-// two blocks, the second one short).
+// two blocks, the second one short). On CUDA the int8 GEMM (lk_gemm8) is
+// checked on its own as well, Q8_0 included, against x rounded as it
+// rounds it (__check_g8).
 //
 // Run from the package root (tests/quant_mv_test.sh does):
 //   NURL_STDLIB=<repo> ../../nurl.sh tests/quant_mv_test.nu /tmp/qmv && QMV_FIXTURE=f.gguf /tmp/qmv
@@ -28,6 +30,7 @@ $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
 $ `src/kernels.nu`
+$ `src/gemm8.nu`
 
 : ~ i g_fail 0
 
@@ -205,6 +208,113 @@ $ `src/kernels.nu`
     ( __ok & & launched dn & > maxy 0.0 < rel 0.00001 what det )
 }
 
+// Does the int8 GEMM take this type (lk_g8_ok's list)?
+@ __g8_type i gt → b { ^ | | | | | == gt 8 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 }
+
+// The int8 tensor-core GEMM (lk_gemm8, CUDA's prefill) on its own: x is
+// quantised on the device (lk_quant_g8), and the oracle rounds x as that
+// kernel does — per 32 values of a position, d = max|x| / 127 and q =
+// roundf(x · (1 / d)), in f32 — then multiplies out in doubles. Every
+// integer dot is exact, so what is left is f32's accumulation and, for
+// Q4_K / Q5_K, the mins' f16 product. Q8_0 goes up as model.nu loads it:
+// repacked into its split per-row layout. Batch 13 is one short 64-wide
+// tile, 70 one short 128-wide tile, 200 two, with the tail tiles split
+// along K across the device's SMs (lk_g8_fixup).
+@ __check_g8 GpuKit kit Gguf gg i ti i batch → v {
+    : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ti )
+    : i cols . t d0
+    : i rows . t d1
+    : i nb . t nbytes
+    : i gt . t gtype
+    : ( Vec u ) wd ?? ( gguf_dequant gg ti ) { T v → v F e → { ( nurl_eprintln ( string_data e ) ) ( nurl_exit 2 ) ^ } }
+    : ( Slice u ) wv ( slice_from_vec [u] wd )
+    : ( Vec u ) xh ( vec_zeroed [u] * * batch cols 4 )
+    : ( Slice u ) xv ( slice_from_vec [u] xh )
+    : ~ i k 0
+    ~ < k * batch cols {
+        ( slice_put_u32_le xv * k 4 ( f32_to_bits # f32 * 0.5 ( sin + * 0.37 # f k 0.1 ) ) )
+        = k + k 1
+    }
+    : GkBuf bq ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
+    : ~ b up F
+    ? == gt 8 {
+        : GkBuf stg ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
+        : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
+        : b us ( gk_hbuf_upload_bytes kit ( gk_hbuf_of stg 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
+        : b rr ( lk_q8_repack kit ( gk_bbuf_of stg 0 nb ) ( gk_bbuf_of bq 0 nb ) / cols 32 / nb 34 rp )
+        = up & & us rr ( lk_run rp )
+    } { = up ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) }
+    : LkW w @ LkW { gt ( gk_bbuf_of bq 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
+    : GkBuf xb ( gk_dbuf_new kit * batch cols GK_F32 )
+    : GkBuf yb ( gk_dbuf_new kit * batch rows GK_F32 )
+    : b ux ( gk_dbuf_upload_bytes kit xb xv )
+    : GkBuf xq ( gk_dbuf_new kit + / * batch cols 4 1 GK_F32 )
+    : GkBuf xd ( gk_dbuf_new kit + / * batch cols 32 1 GK_F32 )
+    : GkBuf xs ( gk_dbuf_new kit + / * batch cols 32 1 GK_F32 )
+    : i nsm ( gk_sm_count kit )
+    : GkBuf sk ( gk_dbuf_new kit ? > nsm 0 * nsm 16384 1 GK_F32 )
+    : String what ( string_from ( gguf_type_name gt ) )
+    ( string_push_str what ` int8 GEMM batch ` ) ( string_push_int what batch )
+    ? ( lk_g8_ok T w 0 rows cols batch xq ) {} { ( __ok F what ( string_from `lk_g8_ok refused it` ) ) ^ }
+    : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    : b rec ( lk_gemm8 kit w 0 xb 0 yb 0 rows cols batch xq xd xs T sk nsm F p )
+    : b launched & & up ux & rec ( lk_run p )
+    : ( Vec u ) yg ( vec_zeroed [u] * * batch rows 4 )
+    : b dn ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
+    : b ran & launched dn
+    : ( Slice u ) ygv ( slice_from_vec [u] yg )
+    // x as the kernel rounds it (cols is a multiple of 32: no group spans
+    // two positions)
+    : ~ ( Vec f ) xr ( vec_new [f] )
+    : ~ i g 0
+    ~ < g / * batch cols 32 {
+        : ~ f am 0.0
+        : ~ i j 0
+        ~ < j 32 {
+            : f a ( fabs ( __f32_at xv + * g 32 j ) )
+            ? > a am { = am a } {}
+            = j + j 1
+        }
+        : f d # f # f32 / am 127.0
+        : f id ? > d 0.0 # f # f32 / 1.0 d 0.0
+        = j 0
+        ~ < j 32 {
+            ( vec_push [f] xr * d ( round # f # f32 * ( __f32_at xv + * g 32 j ) id ) )
+            = j + j 1
+        }
+        = g + g 1
+    }
+    : ~ f maxd 0.0
+    : ~ f maxy 0.0
+    : ~ i bi 0
+    ~ < bi batch {
+        : ~ i r 0
+        ~ < r rows {
+            : ~ f ref 0.0
+            : ~ i c 0
+            ~ < c cols {
+                = ref + ref * ( __f32_at wv + * r cols c ) ( vec_at [f] xr + * bi cols c )
+                = c + c 1
+            }
+            : f got ( __f32_at ygv + * bi rows r )
+            : f dd ( fabs - got ref )
+            ? | != got got > ( fabs got ) 1.0e30 { = maxd 1.0e30 } {}
+            ? > dd maxd { = maxd dd } {}
+            ? > ( fabs ref ) maxy { = maxy ( fabs ref ) } {}
+            = r + r 1
+        }
+        = bi + bi 1
+    }
+    : f rel ? > maxy 0.0 / maxd maxy 1.0
+    : String det ( string_from `max |Δ| ` )
+    ( string_push_float det maxd ) ( string_push_str det ` of max |y| ` ) ( string_push_float det maxy )
+    ( string_push_str det `, relative ` ) ( string_push_float det rel )
+    // (measured on an RTX A2000: 1.2e-7 to 1.5e-7, f32's own; Q4_K / Q5_K
+    // 1.3e-5 to 3.2e-5, the mins' f16)
+    : f tol ? | == gt 12 == gt 13 0.0002 0.000001
+    ( __ok & ran & > maxy 0.0 < rel tol what det )
+}
+
 @ main → i {
     : String path ?? ( env_get `QMV_FIXTURE` ) { T p → p F → { ( nurl_eprintln `quant_mv_test: set QMV_FIXTURE` ) ^ 2 } }
     : Gguf gg ?? ( gguf_open ( string_data path ) ) { T g → g F e → { ( nurl_eprintln ( string_data e ) ) ^ 2 } }
@@ -214,18 +324,28 @@ $ `src/kernels.nu`
     ( nurl_print `backend ` ) ( nurl_println ( gk_backend kit ) )
     : ~ i ti 0
     ~ < ti ( gguf_n_tensors gg ) {
-        ( __check kit gg ti F 1 )
-        ( __check kit gg ti F 5 )
-        ( __check_exp kit gg ti F )
-        ( __check_exp kit gg ti T )
-        ? cuda {
-            ( __check kit gg ti T 1 )
-            ( __check kit gg ti T 3 )
-            ( __check2 kit gg ti T 3 T )
-            ( __check2 kit gg ti T 8 T )
-            ( __check kit gg ti T 5 )
-            ( __check kit gg ti T 13 )
-            ( __check kit gg ti T 70 )
+        : i gt . ( vec_at [GgufTensor] ( gguf_tensors gg ) ti ) gtype
+        ? & cuda ( __g8_type gt ) {
+            ( __check_g8 kit gg ti 13 )
+            ( __check_g8 kit gg ti 70 )
+            ( __check_g8 kit gg ti 200 )
+        } {}
+        // (the Q8_0 tensor is here for the int8 GEMM: its matvecs read
+        // the repacked layout, and the q8_0 model tests hold them)
+        ? != gt 8 {
+            ( __check kit gg ti F 1 )
+            ( __check kit gg ti F 5 )
+            ( __check_exp kit gg ti F )
+            ( __check_exp kit gg ti T )
+            ? cuda {
+                ( __check kit gg ti T 1 )
+                ( __check kit gg ti T 3 )
+                ( __check2 kit gg ti T 3 T )
+                ( __check2 kit gg ti T 8 T )
+                ( __check kit gg ti T 5 )
+                ( __check kit gg ti T 13 )
+                ( __check kit gg ti T 70 )
+            } {}
         } {}
         = ti + ti 1
     }

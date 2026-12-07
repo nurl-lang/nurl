@@ -11,6 +11,9 @@
 #  kept finite); tests/quant_mv_test.nu runs every tensor through
 #  lk_matvec at batch 1 and 5, on the portable kernels and — on a GPU —
 #  the CUDA warp forms, on the CPU backend and, when there is one, the GPU.
+#  On CUDA the int8 GEMM (lk_gemm8) runs on its own too, on every type it
+#  takes (a Q8_0 tensor is written for it alone), against x rounded to
+#  int8 as lk_quant_g8 rounds it.
 #
 #  Run from the package dir:  ./tests/quant_mv_test.sh
 # ============================================================
@@ -47,7 +50,8 @@ specs = [('q2_k', 10, 84, 256, [80, 82], 768, 139),
          ('iq4_xs', 23, 136, 256, [0], 512, 133),
          ('q4_k', 12, 144, 256, [0, 2], 1280, 135),
          ('q5_k', 13, 176, 256, [0, 2], 768, 129),
-         ('q6_k', 14, 210, 256, [208], 1280, 131)]
+         ('q6_k', 14, 210, 256, [208], 1280, 131),
+         ('q8_0', 8, 34, 32, [0], 512, 143)]
 rng = np.random.default_rng(7)
 def s(x):
     b = x.encode(); return struct.pack('<Q', len(b)) + b
