@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 17; with none: 14.
-- **Functions in those files**: 1361; named in `formal/B/`: 185.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 18; with none: 13.
+- **Functions in those files**: 1361; named in `formal/B/`: 202.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -45,7 +45,7 @@ function has no model at all.
 | `stdlib/std/pfile.nu` | yes | 16 | 0 | 16 |
 | `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
 | `stdlib/std/rsa_mont.nu` | yes | 56 | 0 | 56 |
-| `stdlib/std/rwlock.nu` | yes | 18 | 0 | 18 |
+| `stdlib/std/rwlock.nu` | yes | 18 | 17 | 1 |
 | `stdlib/std/sort.nu` | no | 15 | 4 | 11 |
 | `stdlib/std/term.nu` | yes | 41 | 0 | 41 |
 | `stdlib/std/thread.nu` | yes | 55 | 2 | 53 |
@@ -204,9 +204,9 @@ Not named: `_rm_tmp`, `__rm_get`, `__rm_zeros`, `__rm_copy_d`, `__rm_from_be`, `
 
 ## `stdlib/std/rwlock.nu`
 
-Named: none.
+Named: `RwLocked_share`, `RwLocked_drop`, `RGuard_drop`, `WGuard_drop`, `rw_new`, `rw_read`, `rw_write`, `rw_try_read`, `rw_try_write`, `rguard_get`, `wguard_get`, `wguard_update`, `wguard_apply`, `rw_update`, `rw_apply`, `rw_get`, `rw_set`.
 
-Not named: `RwLocked_share`, `RwLocked_drop`, `__rw_lock`, `RGuard_drop`, `WGuard_drop`, `rw_new`, `rw_read`, `rw_write`, `rw_try_read`, `rw_try_write`, `rguard_get`, `wguard_get`, `wguard_update`, `wguard_apply`, `rw_update`, `rw_apply`, `rw_get`, `rw_set`.
+Not named: `__rw_lock`.
 
 ## `stdlib/std/sort.nu`
 

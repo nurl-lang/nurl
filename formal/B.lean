@@ -23,6 +23,7 @@ public import B.Cell
 public import B.Deque
 public import B.SymTab
 public import B.Mmap
+public import B.RwLock
 
 @[expose] public section
 
@@ -57,4 +58,8 @@ definition replaces or appends through any growth and rehash, and the free
 hands every entry out once (`B/SymTab.lean`). B17: `MappedFile`, a file's
 bytes over `Arc`: every read through a held handle lands inside a live block
 of the bytes, and the last drop releases them once, unmapped or freed with the
-`Vec` they were read into but never both (`B/Mmap.lean`). -/
+`Vec` they were read into but never both (`B/Mmap.lean`). B18: `RwLocked`,
+the reader-writer lock, its steps interleaved across threads: a write guard
+is the only guard, readers share with no writer, every unlock gives up a lock
+held, and the lock is destroyed once, unheld, after everything that could
+touch it is gone (`B/RwLock.lean`). -/
