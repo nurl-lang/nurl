@@ -271,7 +271,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_out_cap 0
 : ~ i g_core_unlowered 0  // constructs the walk compiled without saying what they are (core_expr_exit)
 : ~ i g_core_callee 0  // the callee of the call being compiled, interned (core_call)
-: ~ i g_core_serial 0  // the function being built, numbered: a binding's `__cv` mark is serial * CORE_VS + variable
+: ~ i g_core_serial 0  // the function being built, numbered (a value block's tail is matched to its function by it)
 : ~ i g_core_serial_next 0
 : ~ i g_core_nparam 0  // its parameters: variables 0 … n-1
 : ~ i g_core_ffile 0  // the file it is in, interned
@@ -341,7 +341,8 @@ $ `stdlib/core/slice.nu`
 : ~ i g_eng_decide 0  // 1: what the engine finds refuses the program, printed as diagnostics; no IR text is made (`--engine-decides`)
 : ~ i g_eng_nref 0  // …how many findings it reported
 : ~ i g_core_flushed 0  // 1 once core_flush has run
-: ~ i g_ef -1  // the functions kept for it, EF_W words each (eng_keep_fn); -1 none yet
+: ~ i g_ef -1  // the functions kept for it, EF_W words each, two to a slot (pk_push, eng_keep_fn); -1 none yet
+: ~ i g_ef_n 0  // …its length in words
 : ~ i g_ef_code -1  // …their statements, end to end
 : ~ i g_cs_tab -1  // the IR's strings by id - 1: their interned copies' addresses (__core_in)
 : ~ i g_cs_ix -1  // …and an address's id
@@ -12243,9 +12244,17 @@ inline @ core_pop → i {
     }
 }
 
-// `name` is bound to variable `vid` in the scope `syms` is in.
+// `name` is bound to variable `vid` in the scope `syms` is in. The mark
+// says which builder made it by its nesting (g_core_saved: 0 a function,
+// 1 a closure or an instance compiled inside it, …), not by the function's
+// serial: a function's bindings are in the scope it pushed, gone when it
+// ends, so the only other builders' marks it can see are those of the
+// builders it is nested in, each at a level of its own. Its own are told
+// from theirs as surely, and the marks are a few hundred numbers the whole
+// compile shares, where a serial made one more interned string, held the
+// compile through, for every binding (AGORA-1150).
 @ __core_bind i syms s name i vid → v {
-    ( nurl_sym_def syms ( nurl_str_cat name `__cv` ) ( nurl_str_int + * g_core_serial CORE_VS vid ) )
+    ( nurl_sym_def syms ( nurl_str_cat name `__cv` ) ( nurl_str_int + * g_core_saved CORE_VS vid ) )
 }
 
 // A parameter: `mode` 0 by value, 2 `inout`, 4 `sink`.
@@ -12281,7 +12290,7 @@ inline @ core_pop → i {
 @ core_name_op i syms s name s lt → i {
     : i cv ( nurl_sym_int2 syms name `__cv` )
     ? >= cv 0 {
-        ? == / cv CORE_VS g_core_serial { ^ ( core_op_var % cv CORE_VS ) } {}
+        ? == / cv CORE_VS g_core_saved { ^ ( core_op_var % cv CORE_VS ) } {}
         ^ ( core_op_var ( __core_capture name lt ) )
     } {}
     : s glb ( nurl_sym_get2 syms name `__global` )
@@ -12699,12 +12708,15 @@ unsafe @ wv_put i h i k i w → v {
     = . p k w
 }
 
+// (Twice the room for a push; for a larger request - a fill, a copy, a
+// map's slots - twice the room or what it asks, whichever is more: the
+// next power of two past it was slack, a map's whole second half.)
 unsafe @ __wv_room i h i need → v {
     : *i r # *i # s g_wv
     : i cap . r + * h 3 2
     ? <= need cap { ^ } {}
     : ~ i nc ? == cap 0 8 * cap 2
-    ~ < nc need { = nc * nc 2 }
+    ? < nc need { = nc need } {}
     = . r * h 3 ( __eng_grown . r * h 3 . r + * h 3 1 nc )
     = . r + * h 3 2 nc
 }
@@ -13223,7 +13235,7 @@ unsafe @ eng_keep_fn → v {
         = g_ef_ix ( im_new )
         = g_ef_calls ( wv_new ) = g_ef_cl ( wv_new ) = g_ef_cn ( wv_new )
     } {}
-    : i f / ( wv_len g_ef ) EF_W
+    : i f g_ef_count
     // (a trusted function whose body crosses the raw boundary is never
     // read: the walk's answers stand for it, eng_select. Only what its
     // summary is read with is kept - its parameters - not its statements.
@@ -13249,21 +13261,14 @@ unsafe @ eng_keep_fn → v {
     // (…and of a body not kept, only they of its variables: they are what
     // the efp_ questions read, in their order)
     : i var_n ? body g_core_var_n np
-    ( wv_push g_ef g_core_fname )
-    ( wv_push g_ef g_core_ffile )
-    ( wv_push g_ef g_core_fline )
-    ( wv_push g_ef g_core_fret )
-    ( wv_push g_ef g_core_fflags )
-    ( wv_push g_ef g_core_ftmpl )
-    ( wv_push g_ef g_core_nparam )
-    ( wv_push g_ef g_ef_code_n )
-    ( wv_push g_ef code_n )
-    ( wv_push g_ef g_ef_vars_n )
-    ( wv_push g_ef var_n )
-    ( wv_push g_ef g_ef_pl_n )
-    ( wv_push g_ef pl_n )
-    ( wv_push g_ef np )
-    ( wv_push g_ef ncap )
+    = g_ef_n ( pk_push2 g_ef g_ef_n g_core_fname g_core_ffile )
+    = g_ef_n ( pk_push2 g_ef g_ef_n g_core_fline g_core_fret )
+    = g_ef_n ( pk_push2 g_ef g_ef_n g_core_fflags g_core_ftmpl )
+    = g_ef_n ( pk_push2 g_ef g_ef_n g_core_nparam g_ef_code_n )
+    = g_ef_n ( pk_push2 g_ef g_ef_n code_n g_ef_vars_n )
+    = g_ef_n ( pk_push2 g_ef g_ef_n var_n g_ef_pl_n )
+    = g_ef_n ( pk_push2 g_ef g_ef_n pl_n np )
+    = g_ef_n ( pk_push g_ef g_ef_n ncap )
     = g_ef_count + g_ef_count 1
     : *i cs # *i # s ( __ct_addr CT_CODE )
     : ~ i w 0
@@ -13307,7 +13312,7 @@ unsafe @ eng_keep_fn → v {
 
 @ ef_n → i { ^ g_ef_count }
 
-@ ef_at i f i field → i { ^ ( wv_at g_ef + * f EF_W field ) }
+@ ef_at i f i field → i { ^ ( pk_at g_ef + * f EF_W field ) }
 
 // Word `k` of a store of two words a slot (g_ef_code, g_ef_vars, g_ef_pl):
 // the slot's low half for an even `k`, its high half for an odd one, each
@@ -31140,7 +31145,7 @@ unsafe @ eng_print_types → v {
 // of a closure the other still owns. Flag CORE_VF_SECOND.
 @ core_second_name i syms s name → v {
     : i cv ( nurl_sym_int2 syms name `__cv` )
-    ? | < cv 0 != / cv CORE_VS g_core_serial { ^ } {}
+    ? | < cv 0 != / cv CORE_VS g_core_saved { ^ } {}
     ( core_var_or_flag % cv CORE_VS CORE_VF_SECOND )
 }
 
@@ -31151,7 +31156,7 @@ unsafe @ eng_print_types → v {
 @ core_mark_unlinked i syms s name s ptr → v {
     ? != 0 ( nurl_sym_len2 syms ptr `__alias` ) { ^ v } {}
     : i cv ( nurl_sym_int2 syms name `__cv` )
-    ? | < cv 0 != / cv CORE_VS g_core_serial { ^ v } {}
+    ? | < cv 0 != / cv CORE_VS g_core_saved { ^ v } {}
     ( core_var_or_flag % cv CORE_VS CORE_VF_UNLINKED )
 }
 
@@ -37327,8 +37332,11 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
 // accumulated list) keeps a buffer of its own (slot 13 of the table says
 // which, and how many bytes it has room for), and a lookup of it interns
 // what it holds right then.
-: ~ i g_in_tab 0  // one word a slot: the string's address (0 = empty)
+: ~ i g_in_tab 0  // four bytes a slot: the string's place, its chunk and where in it (__in_slot; 0 = empty)
 : ~ i g_in_cap 0
+: ~ i g_in_bases 0  // the chunks' addresses in the order they were made: a slot names its chunk by its place here
+: ~ i g_in_nb 0
+: ~ i g_in_nbcap 0
 : ~ i g_in_n 0
 : ~ i g_in_chunk 0  // the arena chunk being filled; its word 0 links the one before, word 1 is its end
 : ~ i g_in_pos 0
@@ -37342,6 +37350,9 @@ unsafe @ __in_room i n → s {
     : i need + n 5
     = g_in_pos & + g_in_pos 3 -4
     ? > + g_in_pos need g_in_end {
+        // (a slot has 13 bits for its chunk: 8192 chunks, 8 GiB of text
+        // at the least)
+        ? >= g_in_nb 8192 { ( nurl_eprintln `nurlc: the compile interned more than 8 GiB of names and types` ) ( nurl_exit 1 ) } {}
         : i sz ? > + need 16 1048576 + need 16 1048576
         : s c # s ( nurl_alloc sz )
         ( nurl_poke c 0 g_in_chunk )
@@ -37349,6 +37360,15 @@ unsafe @ __in_room i n → s {
         = g_in_chunk # i c
         = g_in_pos + # i c 16
         = g_in_end + # i c sz
+        ? >= g_in_nb g_in_nbcap {
+            : i nc ? == g_in_nbcap 0 64 * g_in_nbcap 2
+            : s nb ( nurl_alloc * nc 8 )
+            ? != g_in_nb 0 { ( memcpy nb # s g_in_bases * g_in_nb 8 ) ( nurl_free # s g_in_bases ) } {}
+            = g_in_bases # i nb
+            = g_in_nbcap nc
+        } {}
+        ( nurl_poke # s g_in_bases g_in_nb # i c )
+        = g_in_nb + g_in_nb 1
     } {}
     : i at + g_in_pos 4
     = g_in_pos + at + n 1
@@ -37367,27 +37387,35 @@ unsafe inline @ __in_len i a → i {
     ^ # i . lp 0
 }
 
-// The table's hash of an interned string, from its own bytes. Only a grow
-// asks for it: a probe tells entries apart by length, then bytes, so the
-// arena keeps the length (which the compare needs) and not the hash.
-unsafe inline @ __in_hash i a → i {
-    ^ & ( __sym_hash_n # s a ( __in_len a ) ) 2147483647
+// The string a slot names. A slot is four bytes, not an address's eight:
+// the chunk's place in g_in_bases (13 bits) and the string's offset in it
+// in four-byte steps (18 bits: an entry starts within a chunk's first MiB,
+// a long string's own chunk too). The index is the interner's largest part
+// at a compile's peak - every page of it touched, the slots hashed all
+// over it - and is half that so (AGORA-1150).
+unsafe inline @ __in_slot i id → i {
+    : *i bs # *i # s g_in_bases
+    ^ + . bs >> id 18 << & id 262143 2
 }
 
 // Twice the slots, every string re-placed (open addressing, linear probe).
-// The table is kept under three quarters full.
+// The table is kept under three quarters full. A string's hash is taken
+// again from its own bytes: a probe tells entries apart by length, then
+// bytes, so the arena keeps the length (which the compare needs) and not
+// the hash.
 unsafe @ __in_grow → v {
     : i ncap ? == g_in_cap 0 65536 * g_in_cap 2
-    : *i nt # *i ( nurl_zalloc * ncap 8 )
+    : *i32 nt # *i32 ( nurl_zalloc * ncap 4 )
     : ~ i k 0
     ? != g_in_tab 0 {
-        : *i ot # *i # s g_in_tab
+        : *i32 ot # *i32 # s g_in_tab
         ~ < k g_in_cap {
-            : i a . ot k
-            ? != a 0 {
-                : ~ i j & ( __in_hash a ) - ncap 1
-                ~ != . nt j 0 { = j & + j 1 - ncap 1 }
-                = . nt j a
+            : i id # i . ot k
+            ? != id 0 {
+                : i a ( __in_slot id )
+                : ~ i j & & ( __sym_hash_n # s a ( __in_len a ) ) 2147483647 - ncap 1
+                ~ != # i . nt j 0 { = j & + j 1 - ncap 1 }
+                = . nt j # i32 id
             } {}
             = k + k 1
         }
@@ -37421,11 +37449,11 @@ unsafe @ nurl_intern_n s p i n i h → s {
     ? > n 2147483647 { ( nurl_eprintln `nurlc: a name or type of 2 GiB or more cannot be interned` ) ( nurl_exit 1 ) } {}
     ? >= * 4 + g_in_n 1 * 3 g_in_cap { ( __in_grow ) } {}
     : i hh ? < h 0 & ( __sym_hash_n p n ) 2147483647 h
-    : *i tb # *i # s g_in_tab
+    : *i32 tb # *i32 # s g_in_tab
     : i mask - g_in_cap 1
     : ~ i j & hh mask
-    ~ != . tb j 0 {
-        : i a . tb j
+    ~ != # i . tb j 0 {
+        : i a ( __in_slot # i . tb j )
         ? == ( __in_len a ) n {
             // (the entry itself: no bytes to compare)
             ? == a # i p { ^ # s a } {}
@@ -37439,7 +37467,8 @@ unsafe @ nurl_intern_n s p i n i h → s {
     ( memcpy cp p n )
     : *u cu # *u cp
     = . cu n # u 0
-    = . tb j # i cp
+    // (its slot: the chunk being filled, the last one made)
+    = . tb j # i32 | << - g_in_nb 1 18 >> - # i cp g_in_chunk 2
     = g_in_n + g_in_n 1
     ^ cp
 }
@@ -37453,9 +37482,13 @@ unsafe @ nurl_intern_free → v {
         = c nx
     }
     ? != g_in_tab 0 { ( nurl_free # s g_in_tab ) } {}
+    ? != g_in_bases 0 { ( nurl_free # s g_in_bases ) } {}
     = g_in_tab 0
     = g_in_cap 0
     = g_in_n 0
+    = g_in_bases 0
+    = g_in_nb 0
+    = g_in_nbcap 0
     = g_in_chunk 0
     = g_in_pos 0
     = g_in_empty 0
@@ -37638,7 +37671,7 @@ unsafe @ nurl_sym_new → i {
 // exit sweep reached the pins first, then their owner released them again
 // (agora #715).
 unsafe @ __sym_alloc → i {
-    : i nb 4096
+    : i nb 256
     : s t # s ( nurl_zalloc 120 )
     ( nurl_poke t 2 64 )
     ( nurl_poke t 3 # i # s ( nurl_alloc * 64 8 ) )
@@ -63713,7 +63746,7 @@ unsafe @ __rp_apply i syms s cal i line → v {
 // Calls in safe code add mutation edges of their own (__mut_edge_note):
 // parameter k of f is passed to c as argument j.
 
-: ~ i g_rpg_rec 0  // i64[6 * g_rpg_nrec]
+: ~ i g_rpg_rec 0  // i32[6 * g_rpg_nrec]: every word of a record is a kind, a number (function, slot) or an index
 : ~ i g_rpg_nrec 0
 : ~ i g_rpg_rcap 0
 : ~ i g_rpg_v 0  // i64[g_rpg_nslot]: what a slot reaches strictly (a lend may name it)
@@ -63874,16 +63907,22 @@ unsafe @ __rpg_push_fn i f i kind i x i a i c i j → v {
     ? & == kind 11 == 0 g_rpg_e { = g_rpg_e # i ( nurl_zalloc * g_rpg_scap 8 ) } {}
     ? >= g_rpg_nrec g_rpg_rcap {
         = g_rpg_rcap ? == g_rpg_rcap 0 1024 * g_rpg_rcap 2
-        = g_rpg_rec # i ( nurl_realloc # s g_rpg_rec * g_rpg_rcap 48 )
+        = g_rpg_rec # i ( nurl_realloc # s g_rpg_rec * g_rpg_rcap 24 )
+    } {}
+    // (Four bytes a word: a record's words are numbered things, far below
+    // 2^31, and the records of a large program were megabytes kept to the
+    // module's end at eight.)
+    ? | | | | | ( __rpg_wide kind ) ( __rpg_wide f ) ( __rpg_wide x ) ( __rpg_wide a ) ( __rpg_wide c ) ( __rpg_wide j ) {
+        ( nurl_eprintln `nurlc: internal error: a raw-provenance record word wider than 32 bits` ) ( nurl_exit 70 )
     } {}
     : i b * g_rpg_nrec 6
-    : s r # s g_rpg_rec
-    ( nurl_poke r b kind )
-    ( nurl_poke r + b 1 f )
-    ( nurl_poke r + b 2 x )
-    ( nurl_poke r + b 3 a )
-    ( nurl_poke r + b 4 c )
-    ( nurl_poke r + b 5 j )
+    : *i32 r # *i32 # s g_rpg_rec
+    = . r b # i32 kind
+    = . r + b 1 # i32 f
+    = . r + b 2 # i32 x
+    = . r + b 3 # i32 a
+    = . r + b 4 # i32 c
+    = . r + b 5 # i32 j
     = g_rpg_nrec + g_rpg_nrec 1
     ( __rpg_fset f 1 1 )
 }
@@ -63891,7 +63930,12 @@ unsafe @ __rpg_push_fn i f i kind i x i a i c i j → v {
 // …of the function recording now.
 unsafe @ __rpg_push i kind i x i a i c i j → v { ( __rpg_push_fn g_rpg_cur_id kind x a c j ) }
 
-unsafe @ __rpg_rget i r i k → i { ^ ( nurl_peek # s g_rpg_rec + * r 6 k ) }
+unsafe @ __rpg_rget i r i k → i {
+    : *i32 p # *i32 # s g_rpg_rec
+    ^ # i . p + * r 6 k
+}
+
+inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 
 // A parameter whose value can hold storage a pointer reaches: a pointer,
 // a handle or a struct. Named once per function (`__fn_storage_params__`,
@@ -132338,6 +132382,78 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
     ^ 0
 }
 
+// The walk's own state that nothing after it reads: the address-origin
+// graph and the tables only the walk of a function body asks. The module's
+// end - the engine over every kept function (core_flush), the panic graph
+// (dce_unw_resolve), the reachable part written out (dce_emit_module) - is
+// where a compile holds the most at once, the whole module's IR in the
+// buffer; what the walk no longer needs is released before it, and what
+// the end allocates reuses it (AGORA-1150). A table is released once and
+// its handle zeroed, as a table not made yet; the exit sweep
+// (g_live_symtables) no longer lists it.
+@ walk_release → v {
+    ( origin_free )
+    ? != 0 g_bck_rcix { ( nurl_sym_free g_bck_rcix ) = g_bck_rcix 0 } {}
+    ? != 0 g_call_cp { ( nurl_sym_free g_call_cp ) = g_call_cp 0 } {}
+    ? != 0 g_cap_outer { ( nurl_sym_free g_cap_outer ) = g_cap_outer 0 } {}
+    ? != 0 g_cedges { ( nurl_sym_free g_cedges ) = g_cedges 0 } {}
+    ? != 0 g_clo_nodes { ( nurl_sym_free g_clo_nodes ) = g_clo_nodes 0 } {}
+    ? != 0 g_core_callee_seen { ( nurl_sym_free g_core_callee_seen ) = g_core_callee_seen 0 } {}
+    ? != 0 g_core_virt_seen { ( nurl_sym_free g_core_virt_seen ) = g_core_virt_seen 0 } {}
+    ? != 0 g_dbg_file_syms { ( nurl_sym_free g_dbg_file_syms ) = g_dbg_file_syms 0 } {}
+    ? != 0 g_deferred_bck { ( nurl_sym_free g_deferred_bck ) = g_deferred_bck 0 } {}
+    ? != 0 g_fn_compiled { ( nurl_sym_free g_fn_compiled ) = g_fn_compiled 0 } {}
+    ? != 0 g_fn_empties { ( nurl_sym_free g_fn_empties ) = g_fn_empties 0 } {}
+    ? != 0 g_fn_eparams { ( nurl_sym_free g_fn_eparams ) = g_fn_eparams 0 } {}
+    ? != 0 g_fn_ifreallocs { ( nurl_sym_free g_fn_ifreallocs ) = g_fn_ifreallocs 0 } {}
+    ? != 0 g_fn_noreturn { ( nurl_sym_free g_fn_noreturn ) = g_fn_noreturn 0 } {}
+    ? != 0 g_fn_strp { ( nurl_sym_free g_fn_strp ) = g_fn_strp 0 } {}
+    ? != 0 g_frz_memo { ( nurl_sym_free g_frz_memo ) = g_frz_memo 0 } {}
+    ? != 0 g_hfb_memo { ( nurl_sym_free g_hfb_memo ) = g_hfb_memo 0 } {}
+    ? != 0 g_hv_memo { ( nurl_sym_free g_hv_memo ) = g_hv_memo 0 } {}
+    ? != 0 g_ic_idx { ( nurl_sym_free g_ic_idx ) = g_ic_idx 0 } {}
+    ? != 0 g_ifr_edges { ( nurl_sym_free g_ifr_edges ) = g_ifr_edges 0 } {}
+    ? != 0 g_impl_ret_syms { ( nurl_sym_free g_impl_ret_syms ) = g_impl_ret_syms 0 } {}
+    ? != 0 g_iter_byname { ( nurl_sym_free g_iter_byname ) = g_iter_byname 0 } {}
+    ? != 0 g_iter_cur_pend { ( nurl_sym_free g_iter_cur_pend ) = g_iter_cur_pend 0 } {}
+    ? != 0 g_iter_refused { ( nurl_sym_free g_iter_refused ) = g_iter_refused 0 } {}
+    ? != 0 g_lazy { ( nurl_sym_free g_lazy ) = g_lazy 0 } {}
+    ? != 0 g_lazy_edges { ( nurl_sym_free g_lazy_edges ) = g_lazy_edges 0 } {}
+    ? != 0 g_lazy_live { ( nurl_sym_free g_lazy_live ) = g_lazy_live 0 } {}
+    ? != 0 g_lint_fpend { ( nurl_sym_free g_lint_fpend ) = g_lint_fpend 0 } {}
+    ? != 0 g_lint_reads { ( nurl_sym_free g_lint_reads ) = g_lint_reads 0 } {}
+    ? != 0 g_lm_pend { ( nurl_sym_free g_lm_pend ) = g_lm_pend 0 } {}
+    ? != 0 g_loop_args { ( nurl_sym_free g_loop_args ) = g_loop_args 0 } {}
+    ? != 0 g_loop_break_used { ( nurl_sym_free g_loop_break_used ) = g_loop_break_used 0 } {}
+    ? != 0 g_lsrc_imemo { ( nurl_sym_free g_lsrc_imemo ) = g_lsrc_imemo 0 } {}
+    ? != 0 g_nroots_memo { ( nurl_sym_free g_nroots_memo ) = g_nroots_memo 0 } {}
+    ? != 0 g_origin_functions { ( nurl_sym_free g_origin_functions ) = g_origin_functions 0 } {}
+    ? != 0 g_origin_returns { ( nurl_sym_free g_origin_returns ) = g_origin_returns 0 } {}
+    ? != 0 g_ost { ( nurl_sym_free g_ost ) = g_ost 0 } {}
+    ? != 0 g_pay_memo { ( nurl_sym_free g_pay_memo ) = g_pay_memo 0 } {}
+    ? != 0 g_pay_seen { ( nurl_sym_free g_pay_seen ) = g_pay_seen 0 } {}
+    ? != 0 g_pd_ek { ( nurl_sym_free g_pd_ek ) = g_pd_ek 0 } {}
+    ? != 0 g_pending_escape { ( nurl_sym_free g_pending_escape ) = g_pending_escape 0 } {}
+    ? != 0 g_priv_file_ids { ( nurl_sym_free g_priv_file_ids ) = g_priv_file_ids 0 } {}
+    ? != 0 g_priv_owner_files { ( nurl_sym_free g_priv_owner_files ) = g_priv_owner_files 0 } {}
+    ? != 0 g_priv_owner_ids { ( nurl_sym_free g_priv_owner_ids ) = g_priv_owner_ids 0 } {}
+    ? != 0 g_priv_warned { ( nurl_sym_free g_priv_warned ) = g_priv_warned 0 } {}
+    ? != 0 g_rawl_memo { ( nurl_sym_free g_rawl_memo ) = g_rawl_memo 0 } {}
+    ? != 0 g_rawret_memo { ( nurl_sym_free g_rawret_memo ) = g_rawret_memo 0 } {}
+    ? != 0 g_rbv_memo { ( nurl_sym_free g_rbv_memo ) = g_rbv_memo 0 } {}
+    ? != 0 g_rc_direct_memo { ( nurl_sym_free g_rc_direct_memo ) = g_rc_direct_memo 0 } {}
+    ? != 0 g_rc_idset { ( nurl_sym_free g_rc_idset ) = g_rc_idset 0 } {}
+    ? != 0 g_rc_reach_memo { ( nurl_sym_free g_rc_reach_memo ) = g_rc_reach_memo 0 } {}
+    ? != 0 g_rc_setid { ( nurl_sym_free g_rc_setid ) = g_rc_setid 0 } {}
+    ? != 0 g_rce_noclo { ( nurl_sym_free g_rce_noclo ) = g_rce_noclo 0 } {}
+    ? != 0 g_rpg_names { ( nurl_sym_free g_rpg_names ) = g_rpg_names 0 } {}
+    ? != 0 g_sh_pend { ( nurl_sym_free g_sh_pend ) = g_sh_pend 0 } {}
+    ? != 0 g_str_syms { ( nurl_sym_free g_str_syms ) = g_str_syms 0 } {}
+    ? != 0 g_sxe_rvtab { ( nurl_sym_free g_sxe_rvtab ) = g_sxe_rvtab 0 } {}
+    ? != 0 g_udfn_memo { ( nurl_sym_free g_udfn_memo ) = g_udfn_memo 0 } {}
+    ? != 0 g_unsafe_seen { ( nurl_sym_free g_unsafe_seen ) = g_unsafe_seen 0 } {}
+}
+
 unsafe @ main → i {
     : ~ i compile_error 0
     // CLI: `nurlc [--g] [--no-borrowck] <file.nu>`. Optional flags in
@@ -132721,6 +132837,7 @@ unsafe @ main → i {
         ? ( seq panic_message `__nurlc_ice__` ) {} { ( __ice_report path panic_message ) }
         = compile_error 3
     } {}
+    ( walk_release )
     // The ownership engine's verdict on the whole module (`--engine-decides`):
     // a program the walk let through is refused here when the engine
     // finds a use of what was changed, moved or released.
