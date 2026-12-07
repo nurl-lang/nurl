@@ -502,6 +502,12 @@ class FnCheck:
         # by its index leaves it (kills), one that may move the elements
         # between slots makes it a loan at any element (ix_shift)
         self.loan_ix = {}
+        # AGORA-1156: loans of a Vec's elements an element of that same Vec
+        # holds (nurlc's g_el_sib), and the loans a move made in the
+        # current statement, of a moved value's own parts where it went
+        # (g_rr_now)
+        self.el_sib = set()
+        self.rr_now = set()
         self.eff_ix = None       # the element index of the place the next effect is made on (alias forwarding)
         self.kill_ix = None      # ...of the effect `kills` is asked about
         self.kill_spared = False  # `kills` left a loan by its element index
@@ -1022,6 +1028,7 @@ class FnCheck:
                 nl = ("rr", l, dest, tuple(fp))
                 self.loans[nl] = ((dest, full[:PATH_MAX]), kind)
                 self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((dest, full), PATH_MAX, None))
+                self.rr_now.add(nl)
                 out.add((hp, nl))
             else:
                 out.add((hp, l))
@@ -1067,6 +1074,7 @@ class FnCheck:
                         nl = ("rr", l, dest, tuple(fp))
                         self.loans[nl] = ((dest, full[:PATH_MAX]), kind)
                         self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((dest, full), PATH_MAX, None))
+                        self.rr_now.add(nl)
                         out.add((hp, nl))
                         continue
             out.add((hp, l))
@@ -1511,9 +1519,18 @@ class FnCheck:
         if eff in ("drop", "replace", "take") and av.held and not weak:
             keep = set()
             for hp, l in av.held:
-                if eff in ("replace", "take") and prefix(path, hp):
-                    continue
-                if eff == "drop" and prefix(path, hp) and len(hp) > len(path):
+                gone = (eff in ("replace", "take") and prefix(path, hp)) or \
+                    (eff == "drop" and prefix(path, hp) and len(hp) > len(path))
+                # (…but a drop, and a new value or a take through `*`, are of
+                # some elements and may leave the others (vec_remove,
+                # vec_pop, vec_truncate, vec_set): what an element left holds
+                # of another value it still holds, and so does a view of a
+                # sibling's parts (el_sib), ended. Only an element's view of
+                # its own parts goes - AGORA-1156)
+                if gone and (eff == "drop" or "*" in tuple(path)):
+                    q = self.loans.get(l) if l not in PSELF else None
+                    gone = q is not None and q[0][0] == vid and l not in self.el_sib
+                if gone:
                     continue
                 keep.add((hp, l))
             st.vals[vid] = AV(av.own, av.loans, av.alias, keep)
@@ -1881,6 +1898,7 @@ class FnCheck:
                 self.loans[nl] = ((dest, base + place[1]), kind)
                 self.add_deep(nl, self.deep.get(l))
                 self.pself_carry(st, l, nl)
+                self.rr_now.add(nl)
                 held.add((hp, nl))
             else:
                 held.add((hp, l))
@@ -1897,6 +1915,7 @@ class FnCheck:
                 nl = ("rb", l, dest)
                 self.loans[nl] = ((dest, self.loans[l][0][1][1:][:PATH_MAX]), self.loans[l][1])
                 self.add_deep(nl, self.deep.get(l))
+                self.rr_now.add(nl)
                 out.add((hp, nl))
             else:
                 out.add((hp, l))
@@ -3934,6 +3953,34 @@ class FnCheck:
                 st.gone = st.gone | {(vid, path)}
         return True
 
+    def store_sibling_view(self, st, vid, add):
+        """What `add` holds, stored into `vid`, that views inside the
+        elements of a Vec of vid's and sits inside the elements of that same
+        Vec: a view of one element held by another (which ones, one loan
+        does not say). Such a loan is marked: an effect that may leave some
+        elements keeps it held, ended, so a later read is refused (`effect`;
+        nurlc's store_sibling_view, AGORA-1156). One a move made in this
+        statement, of the moved value's own parts where it went, is the
+        element's own."""
+        ty = self.fn.vars[vid].ty if vid in self.fn.vars else None
+        if ty is None:
+            return
+        for hp, l in add:
+            if l in PSELF or l in st.dead or l in self.rr_now or l not in self.loans:
+                continue
+            (v, qp), kind = self.loans[l]
+            if v != vid or kind not in ("handle", "view", "ref"):
+                continue
+            qp, hp = tuple(qp), tuple(hp)
+            for j in range(min(len(qp), len(hp))):
+                if qp[j] != hp[j]:
+                    break
+                if qp[j] == "*":
+                    ct = self.ty_at(ty, qp[:j])
+                    if ct is not None and ct[0] == "vec":
+                        self.el_sib.add(l)
+                        break
+
     def store_into(self, st, place, add, depth=0, already_rooted=False, base=()):
         """Record loans now held inside the value at place.  `add` entries are
         rooted at the value's root var when already_rooted (paths include the
@@ -3952,6 +3999,7 @@ class FnCheck:
                 self.store_into(st, (a[0], a[1]), frozenset((hp, l) for hp, l in add), depth + 1, True, a[1])
             return
         self.younger_views(vid, add)
+        self.store_sibling_view(st, vid, add)
         st.vals[vid] = AV(av.own, av.loans, av.alias, av.held | frozenset(add))
         # what goes into a shared handle's payload is held by the one
         # object every share of it reaches: a binding that may be another
@@ -6119,6 +6167,7 @@ class FnCheck:
         # statement that moved: only a later statement can give the moved
         # binding a new value - rehome_views)
         self.mo_pre = None
+        self.rr_now = set()
         at = self.order.get(id(s))
         if at is not None:
             self.cur_at = at

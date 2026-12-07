@@ -501,6 +501,8 @@ $ `stdlib/core/slice.nu`
 : ~ i g_el_ix -1  // a key → the loan's number + 1
 : ~ i g_el_rawf -1  // a loan → the raw-pointer field whose read made it (rawf_handover, g_eng_rawwalk), -1 for one two fields' reads made
 : ~ i g_el_hand -1  // a stand-in → the loan it stands in for (rawf_handover, g_eng_rawwalk)
+: ~ i g_rr_now 0  // the loans a move made in this statement, of a moved value's own parts where it went (eng_reroot and its kin; store_sibling_view)
+: ~ i g_el_sib -1  // a loan of a Vec's elements an element of that same Vec holds → 1 (store_sibling_view, AGORA-1156)
 : ~ i g_eff_const 0  // 1 while a store of a constant is applied: it puts no pointer anywhere (rawf_handover)
 : ~ i g_rf_seq 0  // a count of the walk's field reads and hand-offs, in walk order (rawf_touch, g_eng_rawwalk)
 : ~ i g_rf_born -1  // a loan a raw-pointer field's read made → when it was last made (g_rf_seq)
@@ -14382,7 +14384,7 @@ unsafe @ eng_keep_fn → v {
     ( __ep_init )
     ? < g_fv_ty 0 {
         = g_fv_ty ( wv_new ) = g_fv_pidx ( wv_new ) = g_fp ( wv_new ) = g_fp_mode ( wv_new )
-        = g_el ( wv_new ) = g_el_ix ( im_new ) = g_el_key ( wv_new ) = g_el_idx ( wv_new ) = g_el_rely ( wv_new ) = g_el_rawf ( im_new ) = g_el_hand ( im_new ) = g_rf_born ( im_new ) = g_rf_lt ( im_new ) = g_rf_vt ( im_new )
+        = g_el ( wv_new ) = g_el_ix ( im_new ) = g_el_key ( wv_new ) = g_el_idx ( wv_new ) = g_el_rely ( wv_new ) = g_el_rawf ( im_new ) = g_el_hand ( im_new ) = g_rf_born ( im_new ) = g_rf_lt ( im_new ) = g_rf_vt ( im_new ) = g_el_sib ( im_new )
     } {}
     ( eng_open f )
     ( eng_sq_reset )
@@ -14419,6 +14421,8 @@ unsafe @ eng_keep_fn → v {
     = g_f_ix 0 = g_eff_ix 0 = g_kill_ix 0
     ( wv_drop g_el_ix )
     = g_el_ix ( im_new )
+    ( wv_drop g_el_sib )
+    = g_el_sib ( im_new )
     ? != 0 g_eng_rawwalk {
         ( wv_drop g_el_rawf ) ( wv_drop g_el_hand ) ( wv_drop g_rf_born ) ( wv_drop g_rf_lt ) ( wv_drop g_rf_vt )
         = g_el_rawf ( im_new ) = g_el_hand ( im_new ) = g_rf_born ( im_new ) = g_rf_lt ( im_new ) = g_rf_vt ( im_new )
@@ -17605,7 +17609,18 @@ unsafe @ eng_byte s w i k → i {
             : i hp ( he_path he )
             : ~ b keep T
             ? & | == eff EF_REPLACE == eff EF_TAKE ( ep_prefix path hp ) { = keep F } {}
-            ? & & == eff EF_DROP ( ep_prefix path hp ) > ( ep_len hp ) ( ep_len path ) { = keep F } {}
+            ? & == eff EF_DROP ( ep_prefix path hp ) { = keep ! > ( ep_len hp ) ( ep_len path ) } {}
+            // (…but a drop, and a new value or a take through `*`, are of
+            // some elements, and may leave the others - vec_remove,
+            // vec_pop, vec_truncate, vec_set: what an element left holds of
+            // another value it still holds, and so does a view it holds of
+            // a sibling's parts (g_el_sib), ended. Only an element's view of
+            // its own parts goes: the element may be gone, and the one left
+            // holds a view of its own (AGORA-1156).)
+            ? & ! keep | == eff EF_DROP ( ep_has_star path ) {
+                : i dl ( he_loan he )
+                = keep ! & & ( el_is_loan dl ) == ( pl_var ( el_place dl ) ) vid < ( im_get g_el_sib dl 0 ) 1
+            } {}
             ? keep { ( wv_push tmp he ) } { ? != g_fc_wb_pairs 0 { ( wb_released ( he_loan he ) place line ) } {} }
             = k + k 1
         }
@@ -18519,6 +18534,7 @@ unsafe @ eng_byte s w i k → i {
             : i nl ( __el_keyed ( pl_make dest ( ep_cat base ( pl_path ( el_place l ) ) ) ) ( el_kind l ) )
             ( el_add_deep nl ( el_deep l ) )
             ( pself_carry st l nl )
+            ( rr_mark nl )
             ( wv_push tmp ( he_make ( he_path he ) nl ) )
         } { ( wv_push tmp he ) }
         = k + k 1
@@ -18548,6 +18564,7 @@ unsafe @ eng_byte s w i k → i {
                 ( el_key3 TG_RB l dest )
                 : i nl ( __el_keyed ( pl_make dest ( ep_take ( ep_drop pp 1 ) PATH_MAX ) ) ( el_kind l ) )
                 ( el_add_deep nl ( el_deep l ) )
+                ( rr_mark nl )
                 ( wv_push tmp_w ( he_make ( he_path he ) nl ) )
                 = done T
             } {}
@@ -19770,6 +19787,7 @@ unsafe @ eng_byte s w i k → i {
                 : i nfull ( pl_make dest ( ep_cat fp ( ep_drop ( pl_path q ) np ) ) )
                 : i nl ( __el_keyed ( pl_make dest ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
                 ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
+                ( rr_mark nl )
                 ( wv_push tmp ( he_make ( he_path he ) nl ) )
                 = done T
             } {}
@@ -19829,6 +19847,7 @@ unsafe @ eng_byte s w i k → i {
                 : i nfull ( pl_make dest ( ep_cat fp ( ep_drop qp np ) ) )
                 : i nl ( __el_keyed ( pl_make dest ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
                 ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
+                ( rr_mark nl )
                 ( wv_push tmp ( he_make ( he_path he ) nl ) )
                 = done T
             } {}
@@ -20077,6 +20096,7 @@ unsafe @ eng_byte s w i k → i {
         ^
     } {}
     ( younger_views vid add2 )
+    ( store_sibling_view st vid add2 )
     // (the reference makes this value without its `call` mark)
     ( st_put st vid ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( sq_union ( av_held av ) add2 ) F ) )
     // what goes into a shared handle's payload is held by the one object
@@ -20102,6 +20122,64 @@ unsafe @ eng_byte s w i k → i {
         }
     } {}
 }
+
+// What `add` holds, stored into binding `vid`, that views inside the
+// elements of a Vec of vid's and is held inside the elements of that same
+// Vec: a view of one element held by another - which ones, the engine does
+// not know (one loan stands for every element). Taking one element out or
+// giving it a new value (vec_remove, vec_pop, vec_truncate, vec_set)
+// releases what that element owns - its buffer, or the payload whose last
+// share it held - while the element that views it may stay. Such a loan is
+// marked (g_el_sib): an effect that may leave some elements keeps it held
+// where it is, ended, so a later read of the Vec's elements is refused
+// (eng_effect, AGORA-1156); an element's views of its own parts go with it
+// as before. A view of an element's parts made where the element was a
+// value of its own, and re-rooted where it went as it moved in with it in
+// this statement (g_rr_now), is the element's own: not this.
+@ store_sibling_view i st i vid i add → v {
+    ? == add 0 { ^ } {}
+    : i ty ( fv_ty vid )
+    ? == ty ET_NONE { ^ } {}
+    : i dead ( st_dead st )
+    : ~ i k 0
+    ~ < k ( sq_len add ) {
+        : i he ( sq_at add k )
+        : i l ( he_loan he )
+        ? & & & & ( el_is_loan l ) == ( pl_var ( el_place l ) ) vid ! ( sq_has dead l ) ( kind_views ( el_kind l ) ) ! ( rr_has l ) {
+            : i qp ( pl_path ( el_place l ) )
+            : i hp ( he_path he )
+            : i n ? < ( ep_len qp ) ( ep_len hp ) ( ep_len qp ) ( ep_len hp )
+            : ~ i j 0
+            : ~ b same T
+            ~ & same < j n {
+                : i e ( ep_at qp j )
+                ? != e ( ep_at hp j ) { = same F } {
+                    ? == e EE_STAR {
+                        : i ct ( eng_ty_at ty ( ep_take qp j ) )
+                        ? & != ct ET_NONE == ( et_kind ct ) EK_VEC { ( im_put g_el_sib l 1 ) = same F } {}
+                    } {}
+                }
+                = j + j 1
+            }
+        } {}
+        = k + k 1
+    }
+}
+
+// A loan a move made in this statement: a view of the moved value's own
+// parts, where it went (g_rr_now).
+@ rr_mark i l → v { ? != g_rr_now 0 { ( wv_push g_rr_now l ) } {} }
+
+@ rr_has i l → b {
+    ? == g_rr_now 0 { ^ F } {}
+    : ~ i k 0
+    ~ < k ( wv_len g_rr_now ) { ? == ( wv_at g_rr_now k ) l { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// Does a loan of kind `k` view or point into its place (not a marker, nor a
+// counted share)?
+@ kind_views i k → b { ^ & & & & & & != k LK_CLO != k LK_HELD != k LK_HELDIN != k LK_STALE != k LK_SHARE < k LK_PSELF >= k 0 }
 
 // A store replacing a place whose old value a binding reads - the place
 // itself, or the payload of an option or a result that is the place -
@@ -27818,6 +27896,7 @@ unsafe @ eng_byte s w i k → i {
     : i op ( ec at )
     : i ln ( eng_line at )
     = g_fc_line ln
+    ? == g_rr_now 0 { = g_rr_now ( wv_new ) } { ( wv_trunc g_rr_now 0 ) }
     // (a move's note of what had ended before it holds within the statement
     // that moved: only a later statement can give the moved binding a new
     // value - rehome_views)

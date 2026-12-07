@@ -1226,7 +1226,13 @@ is in: `( vec_clone [s] ( vec_at [( Vec s )] vv 0 ) )` outlives `vv` as
 long as the strings it views live — unless the value views its own
 storage (an element viewing a sibling's String, a field viewing another
 field): then a copy of a part of it holds views of it, and outlives it
-no longer. A view copied whole is the same view:
+no longer. An element viewing a sibling's buffer, or the payload of a
+sibling's `Rc`, ends with that sibling: after `vec_remove`, `vec_pop`,
+`vec_truncate` or `vec_set` on the Vec, which may take that sibling out,
+a read of the Vec's elements is refused, since which element went is not
+known. An element's view of its own parts goes with the element, and the
+elements left keep what they view of other bindings (AGORA-1156). A view
+copied whole is the same view:
 `( mem_dup @ Tok { Word ( string_data line ) } )` points into `line`. A function that copies a view of its parameter's views into a
 string global, or hands one to another thread, is refused as it is for
 a view parameter itself (§1, §6.5): those views point into storage its
