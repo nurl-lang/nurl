@@ -897,7 +897,9 @@
     roots.forEach(function (c) { row(c, 0); });
   }
   function readOnly(on) { g("composer").classList.toggle("ro", on); }
+  var navGen = 0;  // (bumped by every move to another conversation or session)
   function leaveApi() {
+    navGen++;
     apiCur = null; apiVer = -1; clearTimeout(apiTimer); readOnly(false); drawApis();
     remCur = null; remVer = -1; clearTimeout(remTimer); g("composer").classList.remove("rem"); g("inp").placeholder = "Message the model…" + enterHint(); drawRems();
   }
@@ -940,14 +942,18 @@
     // (an effort picked for the model another browser has since replaced
     // is not sent: the menu is the new model's, and the message waits.
     // Checked before the draft is read — edits made meanwhile go with it —
-    // and a send whose conversation was left meanwhile does not go)
+    // and a send whose conversation was left meanwhile does not go; an
+    // empty composer is not waited for)
+    if (!val("inp") && !pending.some(function (p) { return p.id || !p.err; })) return;
     if (efforts.length && g("think").checked && current) {
-      var from = cur, mv = null; sendWait = true;
+      var from = navGen, mv = null; sendWait = true;
       // (null: a later model check overtook this one — asked again; the
       // server's 409 still covers a check that never gets an answer)
       for (var tries = 0; mv === null && tries < 3; tries++) { try { mv = await modelsMoved(); } catch (ignored) { break; } }
       sendWait = false;
-      if (cur !== from || remCur !== null || apiCur !== null) return;
+      // (moved elsewhere meanwhile — even back again — or a conversation
+      // loading: this send does not go; the draft stays)
+      if (navGen !== from || remCur !== null || apiCur !== null || loading) return;
       if (mv === "moved") { toast("The model was changed to " + base(current) + " — check Effort, then send again.", true); return; }
     }
     var text = val("inp");
