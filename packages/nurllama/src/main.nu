@@ -431,7 +431,7 @@ $ `stdlib/core/slice.nu`
     // Writes a model file carrying tokenizer.chat_template and reads the
     // style back through the same path a downloaded model takes.
     : ~ i si 0
-    ~ < si 8 {
+    ~ < si 9 {
         : ~ s tpl ``
         : ~ i want CHAT_PLAIN
         ? == si 0 {
@@ -463,6 +463,11 @@ $ `stdlib/core/slice.nu`
         ? == si 6 {
             = tpl `{{ bos_token }}{% for m in messages %}<|turn>{{ m.role }}\n{{ m.content }}<turn|>\n{% endfor %}{# not <start_of_turn> #}`
             = want CHAT_GEMMA4
+        } {}
+        // Qwen4: ChatML whose system turn states the reasoning effort
+        ? == si 8 {
+            = tpl `{{- '<|im_start|>system\n' + 'Reasoning effort is set to ' + effort + '.' -}}{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>{% endfor %}`
+            = want CHAT_QWEN4
         } {}
         // si == 7: no template at all → PLAIN
         ?? ( gw_new 32 ) {
@@ -770,6 +775,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq which `phi3` ) { = style CHAT_PHI3 } {}
         ? ( nurl_str_eq which `glm5` ) { = style CHAT_GLM5 } {}
         ? ( nurl_str_eq which `glm53` ) { = style CHAT_GLM53 } {}
+        ? ( nurl_str_eq which `qwen4` ) { = style CHAT_QWEN4 = tfmt TOOLS_XML } {}
         // a model (a GGUF file or a checkpoint directory): the style its
         // own template selects
         ? | != 0 ( nurl_str_ends which `.gguf` ) ( hf_is_checkpoint which ) {

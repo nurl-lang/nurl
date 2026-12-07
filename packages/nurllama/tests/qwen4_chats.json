@@ -1,0 +1,15 @@
+[
+  [{"role": "user", "content": "hi"}],
+  [{"role": "system", "content": "be brief"}, {"role": "user", "content": "What is 2+2?"}],
+  [{"role": "system", "content": "  You are helpful.  "}, {"role": "user", "content": "Hello"}, {"role": "assistant", "content": "  Hi! How can I help?\n"}, {"role": "user", "content": "Tell me a joke."}],
+  {"messages": [{"role": "user", "content": "Q1"}, {"role": "assistant", "content": "A1", "reasoning_content": "  reasoning given apart\n"}, {"role": "user", "content": "Q2"}]},
+  {"messages": [{"role": "user", "content": "hi"}], "chat_template_kwargs": {"enable_thinking": false}},
+  {"messages": [{"role": "user", "content": "hi"}], "chat_template_kwargs": {"enable_thinking": true}},
+  {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "low"},
+  {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "xhigh"},
+  {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "off"},
+  {"messages": [{"role": "developer", "content": "dev rules"}, {"role": "user", "content": "ääkköset 中文 🦙"}]},
+  {"messages": [{"role": "user", "content": "weather in Oulu?"}, {"role": "assistant", "content": "Let me check.", "reasoning_content": "need tool", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Oulu\", \"days\": 2}"}}, {"id": "c2", "type": "function", "function": {"name": "get_time", "arguments": "{\"tz\": \"Europe/Helsinki\"}"}}]}, {"role": "tool", "tool_call_id": "c1", "content": "-5 C"}, {"role": "tool", "tool_call_id": "c2", "content": "12:00"}, {"role": "user", "content": "thanks"}], "tools": [{"type": "function", "function": {"name": "get_weather", "description": "Weather by city", "parameters": {"type": "object", "properties": {"city": {"type": "string"}, "days": {"type": "integer"}}, "required": ["city"]}}}, {"type": "function", "function": {"name": "get_time", "description": "Time", "parameters": {"type": "object", "properties": {"tz": {"type": "string"}}}}}]},
+  {"messages": [{"role": "user", "content": "Q1"}, {"role": "assistant", "content": "A1"}, {"role": "user", "content": "Q2"}], "chat_template_kwargs": {"enable_thinking": false}},
+  {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "low", "chat_template_kwargs": {"enable_thinking": true}}
+]
