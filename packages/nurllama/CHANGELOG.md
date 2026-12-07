@@ -14,6 +14,11 @@ All notable changes to the `nurllama` package.
 - A checkpoint directory whose safetensors carry `lm_head.weight` (or an
   EXL3 `lm_head`) is untied: the split planner no longer counts its
   host-side token table as device memory, and the arena leaves it out.
+- The split planner takes a routed experts' stack as the safetensors
+  source's only when the load does: every expert's tensor, or (with no
+  expert 0) the fused one. A source with expert 0 but a later expert
+  missing loads the GGUF's stack, and the planner now counts it
+  (`tests/st_supplies_test.sh`).
 - A recurrent snapshot also saves and restores the token history the
   n-gram embeddings read; a failed restore, or a failed reset of the
   recurrent and PLE state, restarts the sequence.

@@ -1310,9 +1310,27 @@ $ `stdlib/core/slice.nu`
             ( string_push_str e0 proj )
             ? | >= ( _exl3_part ss ( string_data e0 ) -1 `trellis` ) 0 >= ( _exl3_part ss ( string_data e0 ) 0 `trellis` ) 0 { ^ T } {}
             ( string_push_str e0 `.weight` )
+            // as __lm_st_experts reads the stack: every expert's own tensor,
+            // or, with no expert 0, the fused one. An expert 0 with a later
+            // expert missing is not the source's stack: the load takes the
+            // GGUF's (__lm_upload), and the planner counts it.
+            ? >= ( stset_find ss ( string_data e0 ) ) 0 {
+                : ~ i e 1
+                ~ < e . m n_expert {
+                    : String en ( string_clone pre )
+                    ( string_push_str en `mlp.experts.` )
+                    ( string_push_int en e )
+                    ( string_push_char en 46 )
+                    ( string_push_str en proj )
+                    ( string_push_str en `.weight` )
+                    ? < ( stset_find ss ( string_data en ) ) 0 { ^ F } {}
+                    = e + e 1
+                }
+                ^ T
+            } {}
             : String fz ( string_clone pre )
             ( string_push_str fz ? ( nurl_str_eq proj `down_proj` ) `mlp.experts.down_proj` `mlp.experts.gate_up_proj` )
-            ^ | >= ( stset_find ss ( string_data e0 ) ) 0 >= ( stset_find ss ( string_data fz ) ) 0
+            ^ >= ( stset_find ss ( string_data fz ) ) 0
         } {}
         ? | ( nurl_str_eq suf `attn_k_b.weight` ) ( nurl_str_eq suf `attn_v_b.weight` ) {
             : String kvn ( string_clone pre )
