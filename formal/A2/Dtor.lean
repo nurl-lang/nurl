@@ -33,7 +33,9 @@ witness program, AGORA-1013):
   destructor value pushed into it, bound by `letd` (`main5`: that the
   binder's premises are satisfiable; the drain's steps are theorems about
   any frame, `A2.Dtor.scopeD_frame_value`, `scopeD_end_drains`,
-  `scopeD_drain_binds`, `scopeD_end_empty`, `scopeD_panic_drains`).
+  `scopeD_drain_binds`, `scopeD_end_empty`, `scopeD_panic_drains`; the
+  run they add up to, each element's destructor once in index order, is
+  `A2.Dtor.drain_runs`, in `A2/DtorDrain.lean`).
   A call's owned destructor result has a destructor frame from the start
   (`result_frame_is_scopeD`, Agora #611).
   Agora #616: a struct holding a destructor value has glue for its

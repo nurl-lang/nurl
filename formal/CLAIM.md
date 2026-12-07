@@ -1636,7 +1636,18 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
     frame's only step frees the empty `Vec` (`A2.Dtor.scopeD_end_empty`). A
     panic out of the frame's body with `x` owning a `Vec` stops at the
     frame and leaves it at its end again, followed by the panic
-    (`A2.Dtor.scopeD_panic_drains`);
+    (`A2.Dtor.scopeD_panic_drains`). Over a whole run (`A2/DtorDrain.lean`):
+    while the frame's body is not done, every step of the frame is one of
+    its body or the frame catching a panic out of it
+    (`A2.Dtor.scopeD_waits`). The step after a drain step binds the
+    `Vec`'s first element and nothing else (`A2.Dtor.drain_binds_next`).
+    The frame's run is its elements' runs in index order, each element's
+    once; a panic out of one is caught by the frame, the drain goes on
+    with the elements after it, and the panic is raised again after the
+    frame (`A2.Dtor.drain_runs`, over `A2.Dtor.DrainRun`: the real runs,
+    with the marking sweep and the reaps between steps). What it takes as
+    given is each element's own run: that the destructor's code ends, and
+    where it leaves the `Vec`'s slot, is that code's, not the drain's;
   - what drops a `Vec`'s elements with no code takes no `Vec` of
     destructor values: in the context it is typed in, the `Vec` of a typed
     `vec_free` (`A2.Dtor.free_dtor_free`), of a typed change that drops
@@ -2267,9 +2278,10 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   the slot still holds a non-empty `Vec` and no orphan awaits, is the
   drain step and nothing else; `A3.arcVecDtor_claim`: `A3.claim` over it).
   As for `main`, no theorem traces this program's run: that the drain
-  runs `dfn` once per element is read off the steps
-  (`A2.Dtor.scopeD_end_drains`, `scopeD_end_runs_dtor`), as for a
-  binding's drained `Vec`. Left, each
+  runs `dfn` once per element, in index order, is `A2.Dtor.drain_runs`
+  of any such frame (with `scopeD_waits`, `drain_binds_next`,
+  `scopeD_end_drains`, `scopeD_end_runs_dtor`), as for a binding's
+  drained `Vec`. Left, each
   named in the stricter-than-nurlc list below or here: a panic no frame
   catches ends with the sweep that frees an orphaned payload with no code
   (`Steps.panic`: no frame is left to run it); orphans that reach each
@@ -2421,8 +2433,8 @@ The rules are stricter than nurlc's in these places:
   or an enum's payload, drained by the `letd` the glue hands it to (above),
   or (Agora #607) as another such `Vec`'s element, at any depth (`Vec (Vec
   D)`, `Ty.nest`): the drain moves each inner `Vec` out to a `letd` of the
-  same destructor, whose frame drains it in turn (read off the steps; the
-  witness `A2.DtorWitness.main11_safe` / `main11_no_leak` types such a
+  same destructor, whose frame drains it in turn (`A2.Dtor.drain_runs`,
+  of each frame; the witness `A2.DtorWitness.main11_safe` / `main11_no_leak` types such a
   program and applies `memory_safe` and `no_leak_end`, it does not trace
   the run). nurlc types the
   rest too, and drops a `Vec`'s elements wherever the `Vec` is dropped, in
@@ -2467,8 +2479,8 @@ The rules are stricter than nurlc's in these places:
     it; each destructor runs once in both. The body names neither the
     `Vec` nor what the index reads, as `StmtT.withElem` asks, so the
     element goes back where nurlc's never left. That each element's destructor
-    runs is read off the steps of `letd`'s frame, as for the drain; it is
-    no theorem about these forms. Two differences from nurlc's run: nurlc
+    runs is read off the steps of `letd`'s frame; unlike the drain's
+    (`A2.Dtor.drain_runs`), it is no theorem about these forms. Two differences from nurlc's run: nurlc
     cuts the length before it drops, so a destructor that reached the
     `Vec` would see it short (none does here: the `Vec` is not lent while
     it drops); and a panic in an element's destructor leaves the loop with

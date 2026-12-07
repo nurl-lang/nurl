@@ -52,6 +52,7 @@ public import A2.GiveWitness
 public import A2.Layout
 public import A2.Dtor
 public import A2.DtorWitness
+public import A2.DtorDrain
 public import A2.DropCode
 public import A2.ClosureDropWitness
 public import A2.ThruClosureWitness
