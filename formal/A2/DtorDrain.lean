@@ -284,4 +284,79 @@ theorem scopeD_moved_passes {P : Prog} {x : Var} {f : Nat} {m m1 : Mem} {s : Stm
     Step P m (.scopeD x f s) (.panic (m1.remove x)) :=
   Step.scopeDPMoved hs hx
 
+/-! ## From a frame's end into its destructor's body -/
+
+/-- The store after a call of a one-`sink`-parameter function `fn` takes
+    `x`'s value `v` into its parameter (slot `m.nv`) and readies the
+    result slot `r`. -/
+def sinkCallMem (m : Mem) (fn : Fn) (x r : Var) (v : Val) : Mem :=
+  { ((((m.set x ⟨true, none⟩).set (m.nv + 0) ⟨true, some v⟩)).set r ⟨fn.resOwn, none⟩).set
+      (m.nv + 1) ⟨fn.resOwn, none⟩ with nv := m.nv + fn.nvars }
+
+/-- **A call of a function with one `sink` parameter is forced.** From a
+    store with no orphan, `x` owning `v` and the result slot free, the
+    call's step moves `v` from `x` into the parameter's slot, the first of
+    the callee's (`m.nv`), and starts the callee's body
+    (`callStmt`, the parameter in a `scope` of its own: `wrapParams`). -/
+theorem sink_call_binds {P : Prog} {f : Nat} {fn : Fn} {T : Ty} (hfn : P[f]? = some fn)
+    (hps : fn.params = [(.sink, T)]) {m : Mem} {x r : Var} {v : Val} {s : Stmt}
+    (hx : m.st x = some ⟨true, some v⟩) (hr : m.st r = none) (hno : ¬ Orphan m) :
+    ∀ res, Step P m (.letcall r f [x] s) res ↔
+      res = .ok (sinkCallMem m fn x r v) (callStmt fn [x] m.nv r s) := by
+  intro res
+  constructor
+  · intro h
+    cases h with
+    | reap _ hb _ => exact (hno ⟨_, _, _, _, _, hb⟩).elim
+    | letcall hf _ hb =>
+      rw [hfn] at hf; cases hf
+      rw [hps] at hb
+      cases hb with
+      | sink hx' hb' =>
+        rw [hx] at hx'; cases hx'
+        cases hb'
+        simp [sinkCallMem, hps]
+    | waitPanic hw => exact hw.elim
+  · rintro rfl
+    have hb : BindParams m fn.params [x] m.nv 0
+        ((m.set x ⟨true, none⟩).set (m.nv + 0) ⟨true, some v⟩) := by
+      rw [hps]; exact .sink hx .nil
+    have := Step.letcall (P := P) (s := s) hfn hr hb
+    simpa [sinkCallMem, hps] using this
+
+/-- **A2-drop: from a frame's end into its destructor's body.** The end of
+    a destructor frame whose binding owns a value that is no `Vec`
+    (`Step.scopeDEnd`) calls the destructor with the value, and that call
+    binds it to the destructor's one `sink` parameter, `x` left moved: a
+    run of two steps, each with its marking sweep, from the frame's end to
+    the destructor's body. (Where no orphan waits at either step.) -/
+theorem glue_end_calls {P : Prog} {f : Nat} {fn : Fn} {T : Ty} (hfn : P[f]? = some fn)
+    (hps : fn.params = [(.sink, T)]) {m : Mem} {x : Var} {v : Val}
+    (hx : m.st x = some ⟨true, some v⟩) (hv : v.isNode = false) (hr : m.st m.nv = none)
+    (hno1 : ¬ Orphan { m with nv := m.nv + 1 }.sweepD)
+    (hno2 : ¬ Orphan (sinkCallMem { m with nv := m.nv + 1 }.sweepD fn x m.nv v).sweepD) :
+    Steps P m (.scopeD x f .skip)
+      (.ok (sinkCallMem { m with nv := m.nv + 1 }.sweepD fn x m.nv v).sweepD
+        (.scope x (callStmt fn [x] (m.nv + 1) m.nv .skip))) := by
+  have h2 := (sink_call_binds (P := P) (s := .skip) hfn hps (m := { m with nv := m.nv + 1 }.sweepD)
+    (x := x) (r := m.nv) (v := v) (by simpa using hx) (by simpa using hr) hno1 _).2 rfl
+  exact .step (Step.scopeDEnd hx hv) (.done hno1)
+    (.step (Step.scopeIn h2) (.done hno2) .refl)
+
+/-- Every glue (a struct's, an enum's, a closure environment's, an
+    `impl Drop`'s) takes its value as its one `sink` parameter, so
+    `glue_end_calls` is the run from its frame's end into its body. -/
+theorem glue_kinds_end_calls {P : Prog} {f : Nat} {t : Ty}
+    (hg : GlueOK P f t ∨ (∃ h i, ImplGlueOK P f t h i) ∨ EnumGlueOK P f t ∨ ClosureGlueOK P f t)
+    {m : Mem} {x : Var} {v : Val}
+    (hx : m.st x = some ⟨true, some v⟩) (hv : v.isNode = false) (hr : m.st m.nv = none) :
+    ∃ fn, P[f]? = some fn ∧ fn.params = [(.sink, .dtor f t)] ∧
+      (¬ Orphan { m with nv := m.nv + 1 }.sweepD →
+       ¬ Orphan (sinkCallMem { m with nv := m.nv + 1 }.sweepD fn x m.nv v).sweepD →
+       Steps P m (.scopeD x f .skip)
+        (.ok (sinkCallMem { m with nv := m.nv + 1 }.sweepD fn x m.nv v).sweepD
+          (.scope x (callStmt fn [x] (m.nv + 1) m.nv .skip)))) := by
+  obtain ⟨fn, hfn, hps, _, _⟩ := sinkOf hg
+  exact ⟨fn, hfn, hps, fun h1 h2 => glue_end_calls hfn hps hx hv hr h1 h2⟩
+
 end A2.Dtor

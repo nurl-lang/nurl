@@ -1727,7 +1727,9 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   (`unpair`) is typed too, and is what its drop does: the fields go to
   their `letd`s. Such a struct may hold views (Agora #633): its `letd`
   arms it with what it views, of older bindings. At its frame's end it
-  moves into the glue as any `sink` argument does, holding them; the
+  moves into the glue as any `sink` argument does, holding them (the two
+  steps from the frame's end into the glue's body:
+  `A2.Dtor.glue_kinds_end_calls`); the
   call's rule asks that it reach nothing of itself, which holds because
   a `letd` binding views nothing of its own (`DSelf`: its scope's end asks
   it, its frame keeps it, `StmtT.scopeD`; `A2.glueCall_typed`). The glue
@@ -2229,10 +2231,13 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   under any renaming the call applies and the queue non-empty, is one drain
   step and nothing else, element 0 to a frame of `f` of its own. Index
   order is that step taken again on the shorter queue, which
-  `A2.Dtor.drain_runs` iterates for any such frame. Read off the steps,
-  not proved:
-  the run from the reap's call of the glue into its body (the parameter's
-  binding, `BindParams`); no theorem traces the run. Agora #805: a receive
+  `A2.Dtor.drain_runs` iterates for any such frame. The run from the reap's
+  frame's end into the glue's body is a theorem too (AGORA-1172,
+  `A2.Dtor.glue_kinds_end_calls`, any glue: `A2.Dtor.glue_end_calls` and
+  `A2.Dtor.sink_call_binds`, the call's step forced): the frame's end calls
+  the glue, and the call binds the payload to its one `sink` parameter
+  (`BindParams`), the frame's binding left moved, where no orphan waits at
+  either step. Agora #805: a receive
   of a destructor value has a witness, `A3.ChanDtorWitness.mainR` (sent,
   then received and bound by `letd` under the option's glue `ofnR`, an
   `EnumGlueOK` glue of `sum int DT`: `mainR_typed`, `mainR_safe`,

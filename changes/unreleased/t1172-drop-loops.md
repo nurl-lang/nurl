@@ -5,3 +5,4 @@
   - `A2.Dtor.trunc_runs`: the truncation's loop runs its elements' frames one after the other, element `k` of the `Vec` as it is each time. A frame whose run panics ends the loop, with the elements not reached still in the `Vec`. `vec_clear` is the truncation to 0.
   - `A2.Dtor.remove_binds_next`: where the index has one value, the binding step moves that element and nothing else.
   - `A2.Dtor.set_runs`: `vec_set`'s old element's frame runs to its end before the new value is inserted.
+  - `A2.Dtor.glue_kinds_end_calls`: a destructor frame's end runs into its glue's body in two steps, for every glue kind. The frame's end calls the glue, and the call binds the value to the glue's `sink` parameter, the binding left moved (`A2.Dtor.sink_call_binds`: that step is forced).
