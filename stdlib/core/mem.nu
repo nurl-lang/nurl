@@ -64,20 +64,18 @@ unsafe @ mem_replace [T] inout T place sink T x → T {
 & `c` @ nurl_oom i bytes → v
 
 unsafe inline @ raw_block i n → RawBlock {
-    : i m ? > n 0 n 1
-    : RawBlock b @ RawBlock { ( malloc m ) n }
-    ? == 0 # i . b ptr { ( nurl_oom m ) } {}
-    ^ b
+    : s p ( malloc ? > n 0 n 1 )
+    ? == 0 # i p { ( nurl_oom n ) } {}
+    ^ @ RawBlock { p n }
 }
 
 & `c` @ calloc i count i size → s
 
 // …zeroed, as calloc gives them.
 unsafe inline @ raw_block_zero i n → RawBlock {
-    : i m ? > n 0 n 1
-    : RawBlock b @ RawBlock { ( calloc 1 m ) n }
-    ? == 0 # i . b ptr { ( nurl_oom m ) } {}
-    ^ b
+    : s p ( calloc 1 ? > n 0 n 1 )
+    ? == 0 # i p { ( nurl_oom n ) } {}
+    ^ @ RawBlock { p n }
 }
 
 unsafe inline @ raw_block_ptr RawBlock b → *u { ^ # *u . b ptr }
