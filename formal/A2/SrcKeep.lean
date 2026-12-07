@@ -271,6 +271,43 @@ theorem CallT.ctxRelS {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : Lis
   obtain ⟨fn, _, ha, _, rfl⟩ := hc.toA hn hanch
   exact CtxRel.ofDomTy hdt (fun p Ep hp hrb => ha.post_rootb hp hrb) hdk
 
+/-- AGORA-1173: a borrowed parameter depends on no owner the statement moves
+    out of a slot outside the frame: what it may change by name is not the
+    owner (`NoPin`), and what it views is anchored elsewhere (`RootbAnchRS`). -/
+theorem RootbAnchRS.noRoot {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) {y : Var} {Ey : Entry}
+    (hy : Γ y = some Ey) (hyr : Ey.mode ≠ .region) (hyF : y ∉ F) (hyV : y ∈ V) (hpin : NoPin Γ y)
+    {p : Var} {Ep : Entry} (hp : Γ p = some Ep) (hm : Ep.mode = .rootb) : ∀ d ∈ Ep.vdeps, d.root ≠ y := by
+  intro d hd hr
+  by_cases hb : d.kind.bound = .none
+  · rcases hanch p Ep hp hm d hd hb with h | ⟨_, Er, hEr, hrg⟩ | ⟨_, hV, _⟩
+    · exact hyF (hr ▸ h)
+    · rw [hr, hy] at hEr; cases hEr; exact hyr hrg
+    · exact hV (hr ▸ hyV)
+  · exact hpin p Ep hp hm d hd hb hr
+
+/-- AGORA-1173: the move into a literal, before the literal is bound, keeps
+    every binding's mode and type and every borrowed parameter's entry. -/
+theorem CtxRel.keepPre {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) {y x : Var} {Ey : Entry}
+    (hy : Γ y = some Ey) (hym : Ey.mode = .own) (hyF : y ∉ F) (hyV : y ∈ V) (hend : EndOK Γ y) :
+    CtxRel Γ (keepPre y x Γ Ey) where
+  dom v := by
+    by_cases hvy : v = y
+    · subst hvy; simp [A2.keepPre, A2.setE, hy]
+    · simp [A2.keepPre, A2.setE, upd_ne _ _ hvy, A2.moveCtx]
+  mode v E1 h := by
+    rcases keepPre_get h with ⟨rfl, rfl⟩ | ⟨_, E0, h0, rfl⟩
+    · exact ⟨Ey, hy, rfl, rfl⟩
+    · exact ⟨E0, h0, rfl, rfl⟩
+  rootb p Ep hp hm := by
+    have hpy : p ≠ y := fun e => by rw [e, hy] at hp; cases hp; rw [hym] at hm; cases hm
+    have hno := hanch.noRoot hy (by rw [hym]; simp) hyF hyV hend.1 hp hm
+    have hos : Ep.mode.ownSlot = false := by rw [hm]; rfl
+    simp only [A2.keepPre, A2.setE, upd_ne _ _ hpy, A2.moveCtx, hp, Option.map_some, Option.some.injEq]
+    unfold Entry.moveAll
+    rw [rootTo_of_not fun d hd => hno d (by unfold Entry.vdeps; rw [hos]; exact List.mem_append_left _ hd),
+      rootTo_of_not fun d hd => hno d (by unfold Entry.vdeps; exact List.mem_append_right _ hd)]
+  dkeep := DKeep.keepPre hy hend.2.2
+
 /-- **Source typing keeps the borrowed parameters**: every binding stays with
     its mode and type, nothing new is bound, and a borrowed parameter keeps
     its entry where what it borrows from is lent out, a region, or (AGORA-937
@@ -284,6 +321,14 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     simp only [Stmt.src, Bool.and_eq_true] at hs
     have h1 := iha hs.1 (hanch.anti (fun v hv => by simp [Stmt.killVars, hv])) hn
     exact h1.trans (ihb hs.2 ((h1.anchRS hanch).anti (fun v hv => by simp [Stmt.killVars, hv])) (StmtT.names hP ha hs.1 hn))
+  | @letk _ Γ Δ F x y z k Ey Ez hks hx hxF hy hyl hym hyo hyF hyend hyn _ _ _ _ _ he _ ih =>
+    intro _ hanch hn
+    have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
+    have hyt : Ey.ty ≠ .int := fun e => by rw [e] at hyo; cases hyo
+    have hnk := hn.keep (tz := .int) hyx hy hx hyl hym hyt hyn
+    exact CtxRel.bindS (E := keepE Ey .int) hanch (by simp [Stmt.killVars]) hx hxF
+      (CtxRel.keepPre hanch hy hym hyF (by simp [Stmt.killVars, Rhs.vars]) hyend) (by simp [keepE])
+      (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
   | @letv _ Γ Γ1 Δ F x r k E hks hx hxF hr _ hpin _ ih =>
     intro _ hanch hn
     obtain ⟨hn1, hE, _⟩ := hr.names hn

@@ -210,48 +210,16 @@ theorem MovedInto.valOK {m m' : Mem} {y w : Var} {T T' : Val} (h : MovedInto m m
 
 /-! ### The context after the move, and the invariant (AGORA-1173, step 2) -/
 
-/-- AGORA-1173: an entry with its memory dependencies rooted at `y` rooted
-    at `x` instead, in its path and in what it holds. -/
-def Entry.moveAll (y x : Var) (E : Entry) : Entry :=
-  { E with path := A2.rootTo y x E.path, held := A2.rootTo y x E.held }
-
-@[simp] theorem Entry.moveAll_ty (y x : Var) (E : Entry) : (E.moveAll y x).ty = E.ty := rfl
-@[simp] theorem Entry.moveAll_mode (y x : Var) (E : Entry) : (E.moveAll y x).mode = E.mode := rfl
-@[simp] theorem Entry.moveAll_live (y x : Var) (E : Entry) : (E.moveAll y x).live = E.live := rfl
-@[simp] theorem Entry.moveAll_path (y x : Var) (E : Entry) : (E.moveAll y x).path = A2.rootTo y x E.path := rfl
-@[simp] theorem Entry.moveAll_held (y x : Var) (E : Entry) : (E.moveAll y x).held = A2.rootTo y x E.held := rfl
-@[simp] theorem Entry.moveAll_dtor (y x : Var) (E : Entry) : (E.moveAll y x).dtor = E.dtor := rfl
-@[simp] theorem Entry.moveAll_dbind (y x : Var) (E : Entry) : (E.moveAll y x).dbind = E.dbind := rfl
-@[simp] theorem Entry.moveAll_fresh (y x : Var) (E : Entry) : (E.moveAll y x).fresh = E.fresh := rfl
-
-theorem Entry.moveAll_vdeps (y x : Var) (E : Entry) : (E.moveAll y x).vdeps = A2.rootTo y x E.vdeps := by
-  unfold Entry.vdeps; simp only [moveAll_mode, moveAll_path, moveAll_held, rootTo_append]
-  by_cases h : E.mode.ownSlot = true <;> simp [h, A2.rootTo]
-
-/-- AGORA-1173: every entry's memory dependencies rooted at `y`, rooted at `x`. -/
-def moveCtx (y x : Var) (Γ : Ctx) : Ctx := fun v => (Γ v).map (Entry.moveAll y x)
-
-/-- AGORA-1173: the binding a literal `pair y z` binds to `x`, the owned `y`
-    moved into its first field and the integer `z` copied into its second. -/
-def keepE (Ey : Entry) (tz : Ty) : Entry :=
-  ⟨.prod Ey.ty tz, .own, true, [], Ey.held, false, false, false, false⟩
-
-/-- AGORA-1173: the context after `letv x (pair y z)` keeps what viewed `y`:
-    `y` is dead, `x` is bound, and every dependency rooted at `y` is rooted
-    at `x`, which now owns `y`'s value as its first field. -/
-def keepCtx (y x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) : Ctx :=
-  setE (setE (moveCtx y x Γ) y { Ey with live := false, dtor := false }) x (keepE Ey tz)
-
 section
 variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
 
-theorem keepCtx_x : keepCtx y x Γ Ey tz x = some (keepE Ey tz) := by simp [keepCtx, setE]
+theorem keepCtx_x : keepCtx y x Γ Ey tz x = some (keepE Ey tz) := by simp [keepCtx, keepPre, setE]
 
 theorem keepCtx_y (hyx : y ≠ x) : keepCtx y x Γ Ey tz y = some { Ey with live := false, dtor := false } := by
-  simp [keepCtx, setE, upd_ne _ _ hyx]
+  simp [keepCtx, keepPre, setE, upd_ne _ _ hyx]
 
 theorem keepCtx_ne {v : Var} (hvx : v ≠ x) (hvy : v ≠ y) : keepCtx y x Γ Ey tz v = (Γ v).map (Entry.moveAll y x) := by
-  simp [keepCtx, setE, upd_ne _ _ hvx, upd_ne _ _ hvy, moveCtx]
+  simp [keepCtx, keepPre, setE, upd_ne _ _ hvx, upd_ne _ _ hvy, moveCtx]
 
 /-- What `keepCtx` binds: `x`, `y`, or another binding moved. -/
 theorem keepCtx_get (hyx : y ≠ x) {v : Var} {E : Entry} (h : keepCtx y x Γ Ey tz v = some E) :
@@ -385,6 +353,24 @@ theorem NoSelf.keep (hns : NoSelf Γ) (hwf : CtxWF Γ) (hyx : y ≠ x) (hy : Γ 
   · have h := Reaches.ofKeep hwf hyx hy hx hyl hyt hr (Or.inr ⟨E0, h0, hl, hn⟩) hvx
     rw [ite_eq_right hvx] at h
     exact hns v E0 h0 hl hn h
+
+/-- AGORA-1173: no live binding holds a memory dependency rooted at itself
+    after the move: `x` holds `y`'s, bound before `x` was; a re-rooted one is
+    rooted at `x`, which is not the binding that holds it. -/
+theorem NoSelfDep.keep (hns : NoSelfDep Γ) (hwf : CtxWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey)
+    (hx : Γ x = none) (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyt : Ey.ty ≠ .int) :
+    NoSelfDep (keepCtx y x Γ Ey tz) := by
+  intro v E hv hl hn d hd hnm
+  rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hvx, _, E0, h0, rfl⟩
+  · rw [keepE_vdeps] at hd
+    obtain ⟨Er, h1, _⟩ := hwf.live y Ey hy hyl (Or.inl hyt) d.root
+      (by rw [own_vdeps hym]; exact List.mem_map_of_mem hd)
+    intro e; rw [e, hx] at h1; cases h1
+  · simp at hl
+  · rw [Entry.moveAll_vdeps] at hd
+    rcases rootTo_mem_cases hd with ⟨hd, _⟩ | ⟨hr, _, _⟩
+    · exact hns v E0 h0 hl hn d hd hnm
+    · rw [hr]; exact Ne.symm hvx
 
 end
 
@@ -799,5 +785,40 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
       cases hs with
       | fst h => exact hf fs te ms ev cs h
       | snd h => cases Sub.of_int h
+
+
+section
+variable {Γ : Ctx} {y x : Var} {Ey : Entry}
+
+theorem keepPre_get {v : Var} {E : Entry} (h : keepPre y x Γ Ey v = some E) :
+    (v = y ∧ E = { Ey with live := false, dtor := false }) ∨
+      (v ≠ y ∧ ∃ E0, Γ v = some E0 ∧ E = E0.moveAll y x) := by
+  by_cases hvy : v = y
+  · subst hvy; simp only [keepPre, setE, upd_same, Option.some.injEq] at h; exact Or.inl ⟨rfl, h.symm⟩
+  · simp only [keepPre, setE, upd_ne _ _ hvy, moveCtx] at h
+    obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact Or.inr ⟨hvy, E0, h0, rfl⟩
+
+/-- AGORA-1173: the move gives no `letd` binding a new view: none views `y`
+    in memory (`DbindSafe`), so none is re-rooted. -/
+theorem DKeep.keepPre (hy : Γ y = some Ey) (hds : DbindSafe Γ y) : DKeep Γ (keepPre y x Γ Ey) [] := by
+  intro v E' hv hdb hos hn _
+  rcases keepPre_get hv with ⟨rfl, rfl⟩ | ⟨_, E0, h0, rfl⟩
+  · exact ⟨Ey, hy, hdb, hos, hn, fun d hd _ => by simpa [Entry.vdeps] using hd⟩
+  · refine ⟨E0, h0, hdb, hos, hn, fun d hd hnm => ?_⟩
+    rw [Entry.moveAll_vdeps] at hd
+    rcases rootTo_mem_cases hd with ⟨hd, _⟩ | ⟨_, hnm', hdy⟩
+    · exact hd
+    · exact absurd rfl (hds v E0 h0 hdb hos hn _ hdy hnm')
+
+/-- ... and keeps every one. -/
+theorem DStay.keepPre (hy : Γ y = some Ey) : DStay Γ (keepPre y x Γ Ey) [] := by
+  intro v E hv hd hos _
+  by_cases hvy : v = y
+  · subst hvy; rw [hy] at hv; cases hv
+    exact ⟨{ Ey with live := false, dtor := false }, by simp [A2.keepPre, A2.setE], hd, hos⟩
+  · exact ⟨E.moveAll y x, by simp [A2.keepPre, A2.setE, upd_ne _ _ hvy, moveCtx, hv], hd, hos⟩
+
+end
 
 end A2

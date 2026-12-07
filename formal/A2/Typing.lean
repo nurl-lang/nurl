@@ -1953,6 +1953,42 @@ theorem roots_rootTo {y x r : Var} {ds : List Dep} (h : r ∈ roots (rootTo y x 
 @[simp] theorem Entry.rootTo_fresh (y x : Var) (E : Entry) : (E.rootTo y x).fresh = E.fresh := rfl
 @[simp] theorem Entry.rootTo_heldFresh (y x : Var) (E : Entry) : (E.rootTo y x).heldFresh = E.heldFresh := rfl
 
+/-- AGORA-1173: an entry with its memory dependencies rooted at `y` rooted
+    at `x` instead, in its path and in what it holds. -/
+def Entry.moveAll (y x : Var) (E : Entry) : Entry :=
+  { E with path := A2.rootTo y x E.path, held := A2.rootTo y x E.held }
+
+@[simp] theorem Entry.moveAll_ty (y x : Var) (E : Entry) : (E.moveAll y x).ty = E.ty := rfl
+@[simp] theorem Entry.moveAll_mode (y x : Var) (E : Entry) : (E.moveAll y x).mode = E.mode := rfl
+@[simp] theorem Entry.moveAll_live (y x : Var) (E : Entry) : (E.moveAll y x).live = E.live := rfl
+@[simp] theorem Entry.moveAll_path (y x : Var) (E : Entry) : (E.moveAll y x).path = A2.rootTo y x E.path := rfl
+@[simp] theorem Entry.moveAll_held (y x : Var) (E : Entry) : (E.moveAll y x).held = A2.rootTo y x E.held := rfl
+@[simp] theorem Entry.moveAll_dtor (y x : Var) (E : Entry) : (E.moveAll y x).dtor = E.dtor := rfl
+@[simp] theorem Entry.moveAll_dbind (y x : Var) (E : Entry) : (E.moveAll y x).dbind = E.dbind := rfl
+@[simp] theorem Entry.moveAll_fresh (y x : Var) (E : Entry) : (E.moveAll y x).fresh = E.fresh := rfl
+
+theorem Entry.moveAll_vdeps (y x : Var) (E : Entry) : (E.moveAll y x).vdeps = A2.rootTo y x E.vdeps := by
+  unfold Entry.vdeps; simp only [moveAll_mode, moveAll_path, moveAll_held, rootTo_append]
+  by_cases h : E.mode.ownSlot = true <;> simp [h, A2.rootTo]
+
+/-- AGORA-1173: every entry's memory dependencies rooted at `y`, rooted at `x`. -/
+def moveCtx (y x : Var) (Γ : Ctx) : Ctx := fun v => (Γ v).map (Entry.moveAll y x)
+
+/-- AGORA-1173: the binding a literal `pair y z` binds to `x`, the owned `y`
+    moved into its first field and the integer `z` copied into its second. -/
+def keepE (Ey : Entry) (tz : Ty) : Entry :=
+  ⟨.prod Ey.ty tz, .own, true, [], Ey.held, false, false, false, false⟩
+
+/-- AGORA-1173: the context after `letv x (pair y z)` keeps what viewed `y`:
+    `y` is dead, `x` is bound, and every dependency rooted at `y` is rooted
+    at `x`, which now owns `y`'s value as its first field. -/
+def keepPre (y x : Var) (Γ : Ctx) (Ey : Entry) : Ctx :=
+  setE (moveCtx y x Γ) y { Ey with live := false, dtor := false }
+
+/-- ... `x` bound to the literal (`keepPre` is the context before it is). -/
+def keepCtx (y x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) : Ctx :=
+  setE (keepPre y x Γ Ey) x (keepE Ey tz)
+
 /-- An owner's dependencies are what it holds. -/
 theorem Entry.rootTo_vdeps {y x : Var} {E : Entry} (h : E.mode.ownSlot = true) :
     (E.rootTo y x).vdeps = A2.rootTo y x E.vdeps := by

@@ -39,6 +39,12 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
   | seq _ _ _ iha ihb =>
     intro hs; simp only [Stmt.src, Bool.and_eq_true] at hs; exact (iha hs.1).trans (ihb hs.2)
   | letv hks hx _ hr _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hr.domTy (ih hks)
+  | @letk _ Γ Δ F x y z k Ey Ez hks hx _ hy _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+    intro _
+    have hm : DomTy Γ (A2.moveCtx y x Γ) := ⟨fun v => by simp [A2.moveCtx], fun v E hv => by
+      obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hv; exact ⟨E0, h0, rfl, rfl⟩⟩
+    exact DomTy.exitScope_fresh hx (hm.setE (E := { Ey with live := false, dtor := false }) ⟨Ey, hy, rfl, rfl⟩)
+      (ih hks)
   | withLock hks hx _ _ _ _ _ _ _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx (DomTy.refl _) (ih hks)
   | withElem hks hx _ _ _ _ _ _ hr _ _ _ _ _ _ ihs ihp =>
     exact fun _ => DomTy.exitScope_fresh hx (((DomTy.refl _).kill _ _ _).trans hr.domTy)
@@ -1872,6 +1878,13 @@ theorem sOK (h : CallH P Γ F x fn args base) : (callS Γ F fn args base x).OK w
           exact h.noio y E0 b h0 (hm ▸ hio)
       unfold Entry.clean; rw [ite_eq_left ⟨hnf, Or.inr hl⟩]
       unfold Entry.vdeps; simp [hdb]
+  Φclean y E hy hnf hc hnd := by
+    obtain ⟨_, E1, _, rfl⟩ := h.frame_some hy
+    have hnf1 : ¬ E1.fixed := fun hf => hnf (by rw [clean_fixed hf]; exact hf)
+    rw [clean_ty, clean_live] at hc
+    rw [Entry.clean_dbind, clean_mode, clean_ty] at hnd
+    unfold Entry.clean; rw [ite_eq_left ⟨hnf1, hc⟩]
+    unfold Entry.vdeps; rw [ite_eq_right hnd]; split <;> rfl
   Φdb y E hy hd hos hg d hdd hnm := by
     obtain ⟨_, E1, h1, rfl⟩ := h.frame_some hy
     rw [Entry.clean_dbind] at hd

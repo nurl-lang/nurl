@@ -131,6 +131,7 @@ theorem _root_.A2.StmtT.letv_src {x : Var} {r : Rhs} {s : Stmt} (ht : StmtT P ξ
   generalize hs : Stmt.letv x r s = s0 at ht
   induction ht with
   | letv h1 => cases hs; exact h1
+  | letk h1 => cases hs; exact h1
   | sub _ _ _ ih => exact ih hs
   | _ => cases hs
 
