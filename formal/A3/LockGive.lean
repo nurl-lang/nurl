@@ -63,15 +63,14 @@ theorem _root_.A2.WFv.leaf_noArc {τ : Ty} {v : Val} (hw : WFv τ v) (h : τ.has
   | dtor _ _ ih => exact ih h hs
 
 /-- **A tree of a type that holds no share and no view refers to no block**:
-    no share, no handle into a payload, no view (`Refers`). -/
+    no share, no view (`Refers`). -/
 theorem _root_.A2.WFv.noRefers {τ : Ty} {v : Val} (hw : WFv τ v) (h : τ.hasArc = false) (hvf : τ.holdsView = false)
     (B : Nat → Option Blk) (k : Nat) : ¬ Refers B v k := by
-  rintro (⟨⟨p, hs⟩ | hs⟩ | ⟨bl, _, ⟨c, hs, _⟩ | ⟨d, o, l, hs, _⟩⟩)
+  rintro (⟨⟨p, hs⟩ | hs⟩ | ⟨bl, _, _, d, o, l, hs, _⟩)
   · cases p with
     | none => exact (hw.leaf_noArc h hs).2.1 k rfl
     | some p => exact (hw.leaf_noArc h hs).1 k p rfl
   · exact (hw.leaf_noArc h hs).2.2.1 k rfl
-  · exact (hw.leaf_noArc h hs).2.2.2 c rfl
   · obtain ⟨s, hin⟩ := hw.sub_view hs
     have := hin.holdsView; rw [hvf] at this; cases this
 
@@ -158,7 +157,7 @@ theorem _root_.A2.WFv.not_href {τ : Ty} {v : Val} (hw : WFv τ v) {c : Nat} : �
 theorem _root_.A2.WFv.refers_noView {B : Nat → Option Blk} {σ : Ty} {v : Val} (hw : WFv σ v)
     (hsh : SharesIn B σ v) (hg : σ.hasGuard = false) (hvf : σ.holdsView = false) {k : Nat}
     (hr : Refers B v k) {bl : Blk} (hk : B k = some bl) : bl.kind ≠ .view := by
-  rcases hr with hs | ⟨bl', _, ⟨c, hs, _⟩ | ⟨d, o, l, hs, _⟩⟩
+  rcases hr with hs | ⟨bl', _, _, d, o, l, hs, _⟩
   · obtain ⟨u, p, ha⟩ : ∃ u p, ArcIn σ v u k p := by
       rcases hs with ⟨p, hs⟩ | hs
       · exact hw.sub_share (Or.inl ⟨p, rfl⟩) hs
@@ -171,7 +170,6 @@ theorem _root_.A2.WFv.refers_noView {B : Nat → Option Blk} {σ : Ty} {v : Val}
       rcases hf with ⟨_, h⟩ | ⟨w, _, _, rfl, _, _⟩
       · cases h; simp
       · rw [ha.guard_hasGuard hw rfl] at hg; cases hg
-  · exact absurd hs hw.not_href
   · obtain ⟨s, hin⟩ := hw.sub_view hs
     have := hin.holdsView; rw [hvf] at this; cases this
 

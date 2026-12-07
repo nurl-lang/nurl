@@ -321,12 +321,20 @@ theorem MInv.regrow {m m' : Mem} {Γ : Ctx} (hi : MInv m Γ) (h : m'.st = m.st) 
     | view => rfl
   have hR : ∀ v, mb.vals v → mb.vals v := fun _ h => h
   have hslot : ∀ x sl, m.st x = some sl → mb.st x = some sl := fun _ _ h => h
+  have hu : StaticUniq mb.blk := hi.heap.staticUniq.rdBlk
+  -- AGORA-1158: what is kept by counted shares in `m` is in `mb`
+  have hsk : ∀ {r : Var} {Er : Entry}, Γ r = some Er → Er.mode.isRoot = true → RootSK mb r :=
+    fun hr hro => (hi.rootSK _ hr hro).to_rdBlk (m := m) (m' := mb) rfl rfl
   exact {
     dom := fun v => by rw [h]; exact hi.dom v
     slot := fun v E hv => by
       obtain ⟨sl, hsl, hok, hs⟩ := hi.slot v E hv
-      exact ⟨sl, by rw [h]; exact hsl, hok,
-        ((hs.grow (m := m) (m' := mb) rfl hb1).sweep hR (Kept.of_slot hR (hslot v sl hsl))).grow hst2 hb2⟩
+      have hs2 := (hs.grow (m := m) (m' := mb) rfl hb1).sweep hR hu (hslot v sl hsl)
+        (fun hl hn dep hd => by
+          obtain ⟨Ed, hEd, hrd⟩ := hi.wf.live v E hv hl (Or.inl hn) dep.root (List.mem_map_of_mem hd)
+          exact hsk hEd hrd)
+        fun hl w hw k hk => (hi.borrow_sreached hv hl (hw ▸ hsl) hk).to_rdBlk (m := m) (m' := mb) rfl rfl
+      exact ⟨sl, by rw [h]; exact hsl, hok, hs2.grow hst2 hb2⟩
     heap := hh
     nvSt := fun v hv => by rw [h] at hv; exact Nat.lt_of_lt_of_le (hi.nvSt v hv) hnv
     noInout := hi.noInout
@@ -344,12 +352,19 @@ theorem MInv.regrow {m m' : Mem} {Γ : Ctx} (hi : MInv m Γ) (h : m'.st = m.st) 
       have hsl0 : m.st v = some sl := by rw [h] at hsl; exact hsl
       have h1 : ArmOK mb E sl := (hi.armed v E sl hE hsl0).keep (hb := hb1) fun _ _ _ dep _ =>
         (RootKeep.of_st (m := m) (m' := mb) (r := dep.root) rfl hb1).vkeep hb1
-      exact (h1.sweep hR (Kept.of_slot hR (hslot v sl hsl0))).keep (hb := hb2) fun _ _ _ dep _ =>
+      obtain ⟨sl', hsl', _, hs⟩ := hi.slot v E hE
+      rw [hsl0] at hsl'; cases hsl'
+      have h2 := h1.sweep hR hu (hslot v sl hsl0) hs.1 fun hdb hos hn dep hd hnm => by
+        obtain ⟨Er, hEr, hro⟩ := hi.wf.dtor v E hE hdb hos (Or.inl hn) dep hd hnm
+        exact hsk hEr hro
+      exact h2.keep (hb := hb2) fun _ _ _ dep _ =>
         (RootKeep.of_st (r := dep.root) hst2 hb2).vkeep hb2
     shares := fun v E sl T hE hsl hown hT => by
       have hsl0 : m.st v = some sl := by rw [h] at hsl; exact hsl
+      have hx : mb.st v = some ⟨true, some T⟩ := by
+        obtain ⟨o, val⟩ := sl; simp only at hT hown; subst hT hown; exact hsl0
       exact (((hi.shares v E sl T hE hsl0 hown hT).grow (m' := mb) hb1).sweep
-        (Kept.of_slot hR (hslot v sl hsl0) T hT)).grow hb2
+        (Kept.slot hR hx)).grow hb2
     blocks := hB
     pkgFree x Ex o v hx hl hs i hn := (hi.pkgFree x Ex o v hx hl (by rw [← h]; exact hs) i (hn.ofSt h)).of_st h }
 

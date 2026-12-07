@@ -224,7 +224,7 @@ theorem CParts.sweepD {P : Prog} {C : Cfg} {ps : List (Nat → Bool)} (hc : CPar
         · exact .inl hai
         · exact .inr (hstay i hp hu)
     rw [heq]
-    exact ⟨hto.sweepDR fun v ⟨x, o, hx⟩ => .inl ⟨j, t, ht, x, o, hx⟩, hbo.of_st rfl⟩
+    exact ⟨hto.sweepDR fun v ⟨x, o, hx, hro⟩ => .inl ⟨j, t, ht, x, o, hx, hro⟩, hbo.of_st rfl⟩
 
 /-- A3.5's second cut: the marking sweep keeps a lock block holding its
     payload only as it was (a marked one is `dead`). -/
@@ -391,17 +391,17 @@ theorem LiveThru.reap {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) (hR : Restr
       upd Z.blk kr (some ⟨Ty.nest n (.dtor f u), .dead, none⟩) k := fun _ => rfl
   refine ⟨hc.thread_of hP hPc hR hq hst, fun v hv => ?_, fun d ⟨n', f', u', p', hd⟩ hr => ?_, h.live, ?_⟩
   · -- every root stays: another thread's slots and the globals as they were, `q`'s and a new one
-    rcases h.roots v hv with ⟨j, tj, hj, x, o, hx⟩ | hg
+    rcases h.roots v hv with ⟨j, tj, hj, x, o, hx, hro⟩ | hg
     · by_cases hjq : j = q
       · rw [hjq, hq] at hj; cases hj
         have hxn : x ≠ t.nv := fun he => by
           have := hnv x (by rw [hx]; rfl)
           rw [he] at this; exact Nat.lt_irrefl _ this
-        refine .inl ⟨q, ⟨upd t.st t.nv (some ⟨true, some p⟩), t.nv + 1, s1⟩, ?_, x, o, ?_⟩
+        refine .inl ⟨q, ⟨upd t.st t.nv (some ⟨true, some p⟩), t.nv + 1, s1⟩, ?_, x, o, ?_, hro⟩
         · simp [Cfg.put, hlt, Cfg.view, Mem.set]
         · show upd t.st t.nv _ x = _
           rw [upd_ne _ _ hxn]; exact hx
-      · exact .inl ⟨j, tj, by simp only [Cfg.put]; rw [List.getElem?_set_ne (Ne.symm hjq)]; exact hj, x, o, hx⟩
+      · exact .inl ⟨j, tj, by simp only [Cfg.put]; rw [List.getElem?_set_ne (Ne.symm hjq)]; exact hj, x, o, hx, hro⟩
     · exact .inr hg
   · -- an orphan after the reap was one before
     rw [hblk] at hd
@@ -495,12 +495,12 @@ theorem CInv.raceFree {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) (hR : Restr
     rcases hc.ctouch hP hPc hR hno hj haj htj with h2 | ⟨k', bl', hk', hak', ⟨_, hr'⟩ | hnr'⟩
     · exact hc.pay j aj haj a h2 ⟨k, bl, hk, hak⟩
     · have := hc.uniq k k' bl bl' a hk hk' hak hak'; subst this
-      exact hnr (hr'.roots (fun v ⟨x, o, hx⟩ => .inl ⟨j, tj, Ne.symm hij, hj, x, o, hx⟩))
+      exact hnr (hr'.roots (fun v ⟨x, o, hx, hro⟩ => .inl ⟨j, tj, Ne.symm hij, hj, x, o, hx, hro⟩))
     · have := hc.uniq k k' bl bl' a hk hk' hak hak'; subst this
       have hr0 : Reached (fun v => (C.view ti).vals v ∨ C.rootsBut i v) C.blk k :=
         (hreach k bl hk).roots (fun v hv => Cfg.roots_split hi hv)
       rcases Reached.or hr0 with h3 | h3
-      · exact hnr' (h3.roots (fun v ⟨x, o, hx⟩ => .inl ⟨i, ti, hij, hi, x, o, hx⟩))
+      · exact hnr' (h3.roots (fun v ⟨x, o, hx, hro⟩ => .inl ⟨i, ti, hij, hi, x, o, hx, hro⟩))
       · exact hnr h3
 
 /-! ### The reaps can always be taken, and end

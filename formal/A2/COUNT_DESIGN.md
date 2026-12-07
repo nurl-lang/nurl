@@ -315,6 +315,54 @@ is `SLoc`. `MInv.rootSK` proves `RootSK` of every root of the context:
 `SReached`, and `RootSK.shReach`, `Landed.sloc`, `ArcLanded.sreached` and
 `CellLanded.sreached` place what lands.
 
-Next is S0: the sweep roots at owned slots, pins and `static` blocks, and
-follows shares only. Its keep-lemmas take `SLoc` and `SReached` in place of
-`Kept`. Then S3.
+## S0: the sweep's roots and edges
+
+A literal's `static` block holds no count and is often viewed only through
+a borrowed slot (`: s "abc"` binds a view). It must still be swept once
+nothing views it, because `no_leak_end` asks that every block be gone at
+the end. So S0 does not root the sweep at every `static` block. Instead:
+
+* **Edges** (`Refers B v k`): `v` holds a share of `k` (`ShareIn`), or a
+  view into the payload of a `static` block `k`. Handles, and views into
+  any other block, are no edge.
+* **Roots** (`Mem.vals`, and A3's `Cfg.vals`): an owned slot's value, and
+  every view inside a borrowed slot's value. A borrowed slot's shares are
+  no root: (B) shows that a live borrow's are `SReached` anyway. A dead
+  borrow's keep nothing, which is the point.
+
+Then a block survives the sweep when it is `SReached`, pinned, or a
+`static` block a held view reads. This is the premise of S3.
+
+The keep-lemmas change as follows:
+
+* `Kept` (every block `v` refers to is reached) holds of owned values as
+  before. It holds of a live borrow's value by (B) and `SReached → Reached`.
+* `KeptAddr` and `NodeAt.sweep` change, since a handle no longer keeps its
+  block. A node that lands is `SLoc` (`Landed.sloc`): it is in an owned
+  tree, which the sweep does not touch, or in the payload of an `SReached`
+  or `static` block, which the sweep keeps.
+* `MInv.sweepR` takes `MInv.rootSK` for the dependencies of every slot's
+  value, in place of `Kept.of_slot` for every slot.
+
+What the proof needed beyond that:
+
+* `SReached` follows what holders read (`ShareIn k bl.rd`), not the raw
+  payload. A lock's payload may change under a held lock share, so no
+  borrow lands through it. The reason this matters: a `recover` frame
+  keeps only the blocks reached through `rdBlk` (`CatchOK`), and
+  `MInv.regrow` sweeps that store. What is `SReached` in a store is
+  `SReached` in its `rdBlk` (`SReached.to_rdBlk`, `RootSK.to_rdBlk`).
+  `count_pos` reads the payload through `ShareIn.rd_pay`.
+* A view's node that lies in a literal's text is that literal's own node
+  (`static_rd_unique`, from `BlkOwn`). So `DataAtM.sweep` takes
+  `StaticUniq` of the blocks, which `rdBlk` keeps (`StaticUniq.rdBlk`),
+  in place of `HeapOK`, which `rdBlk` breaks.
+* `OutVals` (a `recover` frame's roots) reads `Slot.Root` as `Mem.vals`
+  does. `Res.holds` keeps its form: a leaf a step takes out of a lock's
+  payload lands in an owned slot, or is a view (`Slot.Root.of_leaf`).
+  `Val.leaf` drops `href`, since a handle refers to no block now.
+
+S3's premise has to say "kept by the sweep". `SReached` cannot carry it
+any more, because the sweep also follows a lock's payload (`Blk.keeps`).
+
+Then S3: the unconditional `count_iff`.

@@ -449,21 +449,16 @@ theorem refers_rep {k : Nat} {q : Val} {B : Nat → Option Blk} (hq : KeepsIds k
   unfold Refers
   rw [shareIn_rep]
   constructor
-  · rintro (h | ⟨bl', hb, h⟩)
+  · rintro (h | ⟨bl', hb, hst, d, o, l, hv, hi⟩)
     · exact .inl h
     · obtain ⟨bl, hb0, rfl⟩ := blkMap_inv hb
-      rw [rd_ids_rep hq hb0] at h
-      refine .inr ⟨bl, hb0, ?_⟩
-      rcases h with ⟨c, hc, hi⟩ | ⟨d, o, l, hv, hi⟩
-      · exact .inl ⟨c, sub_href_rep.mp hc, hi⟩
-      · exact .inr ⟨d, o, l, sub_view_rep.mp hv, hi⟩
-  · rintro (h | ⟨bl, hb, h⟩)
+      rw [rd_ids_rep hq hb0] at hi
+      rw [blkRep_kind] at hst
+      exact .inr ⟨bl, hb0, hst, d, o, l, sub_view_rep.mp hv, hi⟩
+  · rintro (h | ⟨bl, hb, hst, d, o, l, hv, hi⟩)
     · exact .inl h
-    · refine .inr ⟨_, blkMap_some hb, ?_⟩
-      rw [rd_ids_rep hq hb]
-      rcases h with ⟨c, hc, hi⟩ | ⟨d, o, l, hv, hi⟩
-      · exact .inl ⟨c, sub_href_rep.mpr hc, hi⟩
-      · exact .inr ⟨d, o, l, sub_view_rep.mpr hv, hi⟩
+    · refine .inr ⟨_, blkMap_some hb, by rw [blkRep_kind]; exact hst, d, o, l, sub_view_rep.mpr hv, ?_⟩
+      rw [rd_ids_rep hq hb]; exact hi
 
 /-- **What the roots reach is what the changed roots reach**, when they do
     not reach the changed block. -/

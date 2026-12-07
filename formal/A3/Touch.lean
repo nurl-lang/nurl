@@ -34,30 +34,97 @@ def PaySeen (m : Mem) (i : Nat) : Prop :=
     its values reach. -/
 def Seen (m : Mem) (i : Nat) : Prop := OwnedId m i ∨ PaySeen m i
 
-/-- A node found through a handle that a slot holds: in an owned tree, or in a
-    payload the handle reaches into. -/
-theorem nodeAt_seen {m : Mem} {y : Var} {o : Bool} {c : Nat} (hy : m.st y = some ⟨o, some (.href c)⟩)
-    {n : Val} (h : NodeAt m c n) : ∀ i ∈ n.ids, Seen m i := by
-  rcases h with ⟨x, t, hx, hs, _⟩ | ⟨k, bl, hk, hs, ty, d, es, rfl⟩
-  · exact fun i hi => .inl ⟨x, t, hx, Sub.ids hs i hi⟩
-  · exact fun i hi => .inr ⟨k, bl, hk, Sub.ids hs i hi,
-      .root ⟨y, o, hy⟩ (Or.inr ⟨bl, hk, Or.inl ⟨c, Sub.refl _, Sub.ids hs c (by simp)⟩⟩)⟩
+theorem Seen.of_st {m m1 : Mem} {i : Nat} (h : Seen m1 i) (hst : m1.st = m.st) (hb : m1.blk = m.blk) :
+    Seen m i := by
+  have hv : m1.vals = m.vals := by funext v; simp only [Mem.vals, hst]
+  rcases h with h | ⟨k, bl, hk, hi, hr⟩
+  · exact .inl (h.st_eq hst.symm)
+  · rw [hv, hb] at hr; rw [hb] at hk; exact .inr ⟨k, bl, hk, hi, hr⟩
 
-theorem vecOf_seen {m : Mem} {x : Var} {t : Ty} {c d : Nat} {es : List Val}
+theorem nodeAt_of_st {m m1 : Mem} {c : Nat} {n : Val} (h : NodeAt m c n) (hst : m1.st = m.st)
+    (hb : m1.blk = m.blk) : NodeAt m1 c n := by
+  unfold NodeAt; rw [hst, hb]; exact h
+
+/-- AGORA-1158: what lies where counted shares keep it, the thread may read:
+    the sweep keeps it from its values. -/
+theorem seen_of_sloc {m : Mem} {n : Val} (h : SLoc m n) : ∀ i ∈ n.ids, Seen m i := by
+  rcases SLoc.keptAt (R := m.vals) (fun _ h => h) h with ⟨x, T, hx, hs⟩ | ⟨k, bl, hk, hs, hr⟩
+  · exact fun i hi => .inl ⟨x, T, hx, hs.ids i hi⟩
+  · exact fun i hi => .inr ⟨k, bl, hk, hs.ids i hi, hr⟩
+
+/-- AGORA-1158: a live borrowed binding's value is valid through roots
+    counted shares keep. -/
+theorem bor_live {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) {w : Val} (hv : m.st y = some ⟨false, some w⟩) :
+    ValOK m E.ty w E.path E.held ∧ (E.ty ≠ .int → ∀ dep ∈ E.path ++ E.held, RootSK m dep.root) := by
+  obtain ⟨sl, hsl, _, hso, _, hb⟩ := hi.slot y E hy
+  rw [hv] at hsl; cases hsl
+  have hos : E.mode.ownSlot = false := by simpa using hso.symm
+  obtain ⟨w', hw', hok⟩ := hb hos hl
+  cases hw'
+  refine ⟨hok, fun hnint dep hd => ?_⟩
+  have hdv : dep.root ∈ roots E.vdeps := by
+    simp only [roots, Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte, List.mem_map]
+    exact ⟨dep, hd, rfl⟩
+  obtain ⟨Ed, hEd, hrd⟩ := hi.wf.live y E hy hl (Or.inl hnint) dep.root hdv
+  exact hi.rootSK dep.root hEd hrd
+
+/-- A node found through a live borrowed handle lies where counted shares
+    keep it: where its dependency lands. -/
+theorem href_seen {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) {c : Nat} (hv : m.st y = some ⟨false, some (.href c)⟩) {n : Val}
+    (hn : NodeAt m c n) : ∀ i ∈ n.ids, Seen m i := by
+  obtain ⟨hok, hdeps⟩ := bor_live hi hy hl hv
+  have hnint : E.ty ≠ .int := fun h => by
+    rw [h] at hok; obtain ⟨_, h⟩ := valOK_int.mp hok; cases h
+  obtain ⟨dep, hd, t, H, d', es', hla, _⟩ := (hok.leaf (Sub.refl _)).1 c rfl
+  have heq := nodeAt_unique hi.heap hn (hla.inMem.nodeAt rfl)
+  subst heq
+  exact seen_of_sloc (hla.sloc (hdeps hnint dep hd))
+
+/-- A live borrowed view's buffer is one the thread may read: where its
+    dependency lands, or (AGORA-980) a static literal's text, which the
+    view itself reaches. -/
+theorem view_seen {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) {d o l : Nat} (hv : m.st y = some ⟨false, some (.view d o l)⟩) : Seen m d := by
+  obtain ⟨hok, hdeps⟩ := bor_live hi hy hl hv
+  have hnint : E.ty ≠ .int := fun h => by
+    rw [h] at hok; obtain ⟨_, h⟩ := valOK_int.mp hok; cases h
+  rcases (hok.leaf (Sub.refl _)).2.1 d o l rfl with ⟨dep, hd, t, c, es, _, hla, _⟩ |
+      ⟨t, _, k, bl, c, es, hk, hst, hs, _⟩
+  · exact seen_of_sloc (hla.sloc (hdeps hnint dep hd)) d (by simp [Val.ids])
+  · exact .inr ⟨k, bl, hk, hs.ids d (by simp [Val.ids]),
+      .root ⟨y, _, hv, Slot.Root.view _ _ _ _⟩ (Or.inr ⟨bl, hk, hst, d, o, l, Sub.refl _, hs.ids d (by simp [Val.ids])⟩)⟩
+
+/-- A live share's block is reached. -/
+theorem arc_reached {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : Entry} (ha : Γ a = some E)
+    (hl : E.live = true) {o : Bool} {k : Nat} {p : Val} (hv : m.st a = some ⟨o, some (.arc k p)⟩) :
+    Reached m.vals m.blk k := by
+  have hs : ShareIn k (.arc k p) := Or.inl ⟨some p, Sub.refl _⟩
+  cases o
+  · exact (hi.borrow_sreached ha hl hv hs).reached (fun _ h => h)
+  · exact (SReached.root hv hs).reached (fun _ h => h)
+
+/-- What a step reads through a binding its typing holds live, it may read
+    (`m1`, where the typing holds, has `m`'s bindings and blocks). -/
+theorem vecOf_seen {m m1 : Mem} {Γ : Ctx} (hst : m1.st = m.st) (hb : m1.blk = m.blk) (hi : MInv m1 Γ)
+    {x : Var} {E : Entry} (hx : Γ x = some E) (hl : E.live = true) {t : Ty} {c d : Nat} {es : List Val}
     (h : VecOf m x t c d es) : Seen m c ∧ Seen m d := by
-  obtain ⟨_, _, h | ⟨hx, hn⟩⟩ := h
+  obtain ⟨_, _, h | ⟨hx', hn⟩⟩ := h
   · exact ⟨.inl ⟨x, _, h, by simp [Val.ids]⟩, .inl ⟨x, _, h, by simp [Val.ids]⟩⟩
-  · exact ⟨nodeAt_seen hx hn c (by simp [Val.ids]), nodeAt_seen hx hn d (by simp [Val.ids])⟩
+  · have hs := href_seen hi hx hl (by rw [hst]; exact hx') (nodeAt_of_st hn hst hb)
+    exact ⟨(hs c (by simp [Val.ids])).of_st hst hb, (hs d (by simp [Val.ids])).of_st hst hb⟩
 
-theorem eReads_seen {m : Mem} {e : Expr} {i : Nat} (h : EReads m e i) : Seen m i := by
+theorem eReads_seen {m m1 : Mem} {Γ : Ctx} (hst : m1.st = m.st) (hb : m1.blk = m.blk) (hi : MInv m1 Γ)
+    {e : Expr} (he : ExprT Γ e) {i : Nat} (h : EReads m e i) : Seen m i := by
   induction h with
-  | len hv => exact (vecOf_seen hv).1
-  | lenD hv => exact (vecOf_seen hv).2
-  | addL _ ih => exact ih
-  | addR _ ih => exact ih
-  | ltL _ ih => exact ih
-  | ltR _ ih => exact ih
-  | dec _ ih => exact ih
+  | len hv => cases he with | len hx hl _ => exact (vecOf_seen hst hb hi hx hl hv).1
+  | lenD hv => cases he with | len hx hl _ => exact (vecOf_seen hst hb hi hx hl hv).2
+  | addL _ ih => cases he with | add ha _ => exact ih ha
+  | addR _ ih => cases he with | add _ hb' => exact ih hb'
+  | ltL _ ih => cases he with | lt ha _ => exact ih ha
+  | ltR _ ih => cases he with | lt _ hb' => exact ih hb'
+  | dec _ ih => cases he with | dec ha => exact ih ha
 
 /-- A panicking step only unbinds: every slot it leaves was there before. -/
 theorem Step.panic_st {P : Prog} {m m1 : Mem} {s : Stmt} (h : Step P m s (.panic m1)) :
@@ -191,96 +258,156 @@ theorem TypedAt.give {P : Prog} {m : Mem} {v x : Var} {n : Nat} {s : Stmt}
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
-/-- What a typed right-hand side's `sat` reads: a live slice binding. -/
-def SatLive (m : Mem) (r : Rhs) : Prop :=
-  ∀ y i, r = .sat y i → ∃ Γ E t, MInv m Γ ∧ Γ y = some E ∧ E.live = true ∧ E.ty = .slice t
+/-- What a typed right-hand side reads through is live: the binding it
+    reads (a `Vec`, a view, a share) and its index expressions. -/
+def RLive (Γ : Ctx) : Rhs → Prop
+  | .expr e => ExprT Γ e
+  | .at y i => (∃ E, Γ y = some E ∧ E.live = true) ∧ ExprT Γ i
+  | .view y => ∃ E, Γ y = some E ∧ E.live = true
+  | .sat y i => (∃ E, Γ y = some E ∧ E.live = true) ∧ ExprT Γ i
+  | .remove _ i => ExprT Γ i
+  | .atomic _ _ e1 e2 => ExprT Γ e1 ∧ ExprT Γ e2
+  | .arcGet a => ∃ E, Γ a = some E ∧ E.live = true
+  | _ => True
 
-theorem rhsT_satLive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {F : List Var} {r : Rhs} {E : Entry} {Γ1 : Ctx}
-    (h : RhsT Γ F r E Γ1) : SatLive m r := by
-  intro y i hr
-  subst hr
+theorem rhsT_rLive {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry} {Γ1 : Ctx} (h : RhsT Γ F r E Γ1) :
+    RLive Γ r := by
   cases h with
-  | sat hy hl ht _ => exact ⟨Γ, _, _, hi, hy, hl, ht⟩
+  | expr he => exact he
+  | «at» hy hl _ hi _ => exact ⟨⟨_, hy, hl⟩, hi⟩
+  | atIdx hy hl _ _ => exact ⟨⟨_, hy, hl⟩, .lit⟩
+  | view hy hl _ _ _ _ => exact ⟨_, hy, hl⟩
+  | sat hy hl _ hi _ => exact ⟨⟨_, hy, hl⟩, hi⟩
+  | remove _ _ _ _ _ _ hi => exact hi
+  | atomic _ _ _ h1 h2 => exact ⟨h1, h2⟩
+  | arcGet hy hl _ _ _ => exact ⟨_, hy, hl⟩
+  | _ => exact True.intro
 
-theorem TypedAt.letv_sat {P : Prog} {m : Mem} {x : Var} {r : Rhs} {s : Stmt}
-    (h : TypedAt P m (.letv x r s)) : SatLive m r := by
+/-- A right-hand side typed in a context the store agrees with. -/
+def RTyped (m : Mem) (r : Rhs) : Prop := ∃ Γ, MInv m Γ ∧ RLive Γ r
+
+/-- An expression typed in a context the store agrees with. -/
+def ETyped (m : Mem) (e : Expr) : Prop := ∃ Γ, MInv m Γ ∧ ExprT Γ e
+
+theorem TypedAt.letv_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} {s : Stmt}
+    (h : TypedAt P m (.letv x r s)) : RTyped m r := by
   obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
   generalize hs : Stmt.letv x r s = s0 at ht
   induction ht with
-  | letv _ _ _ hr _ _ _ => cases hs; exact rhsT_satLive hi hr
+  | letv _ _ _ hr _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
-theorem TypedAt.letd_sat {P : Prog} {m : Mem} {x : Var} {f : Nat} {r : Rhs} {s : Stmt}
-    (h : TypedAt P m (.letd x f r s)) : SatLive m r := by
+theorem TypedAt.letd_rhs {P : Prog} {m : Mem} {x : Var} {f : Nat} {r : Rhs} {s : Stmt}
+    (h : TypedAt P m (.letd x f r s)) : RTyped m r := by
   obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
   generalize hs : Stmt.letd x f r s = s0 at ht
   induction ht with
-  | letd _ _ _ hr _ _ _ _ _ _ _ => cases hs; exact rhsT_satLive hi hr
+  | letd _ _ _ hr _ _ _ _ _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
-theorem TypedAt.assign_sat {P : Prog} {m : Mem} {x : Var} {r : Rhs} (h : TypedAt P m (.assign x r)) :
-    SatLive m r := by
+theorem TypedAt.assign_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} (h : TypedAt P m (.assign x r)) :
+    RTyped m r := by
   obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
   generalize hs : Stmt.assign x r = s0 at ht
   induction ht with
-  | assign _ _ _ hr _ _ _ _ => cases hs; exact rhsT_satLive hi hr
+  | assign _ _ _ hr _ _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
-/-- A live slice binding's view is into a buffer of the thread's own trees,
-    or (A3.1) into a payload, which the view itself reaches. -/
-theorem sat_seen {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {t : Ty}
-    (hy : Γ y = some E) (hl : E.live = true) (ht : E.ty = .slice t) {d o l : Nat}
-    (hv : m.st y = some ⟨false, some (.view d o l)⟩) : Seen m d := by
-  obtain ⟨sl, hsl, _, hok⟩ := hi.slot y E hy
-  rw [hv] at hsl
-  cases hsl
-  obtain ⟨hown, _, hbor⟩ := hok
-  obtain ⟨v, hv', hval⟩ := hbor hown.symm hl
-  cases hv'
-  rw [ht] at hval
-  obtain ⟨d', o', l', he, ⟨dep, _, hva⟩ | hsv⟩ := valOK_slice.mp hval
-  rotate_left
-  · -- AGORA-980: a static literal's text, a payload the view reaches
-    cases he
-    obtain ⟨_, k, bl, c, es, hk, _, hs, _, _⟩ := hsv
-    have hd : d ∈ bl.rd.ids := hs.ids d (by simp [Val.ids])
-    exact .inr ⟨k, bl, hk, hd, .root ⟨y, false, hv⟩ (Or.inr ⟨bl, hk, Or.inr ⟨d, o, l, Sub.refl _, hd⟩⟩)⟩
-  cases he
-  rcases hva.owned_rd with ⟨x, T, hT, hd⟩ | ⟨k, bl, hk, hd⟩
-  · exact .inl ⟨x, T, hT, hd⟩
-  · exact .inr ⟨k, bl, hk, hd, .root ⟨y, false, hv⟩ (Or.inr ⟨bl, hk, Or.inr ⟨d, o, l, Sub.refl _, hd⟩⟩)⟩
+theorem TypedAt.ite_c {P : Prog} {m : Mem} {c : Expr} {a b : Stmt} (h : TypedAt P m (.ite c a b)) :
+    ETyped m c := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
+  generalize hs : Stmt.ite c a b = s0 at ht
+  induction ht with
+  | ite _ _ hc _ _ => cases hs; exact ⟨_, hi, hc⟩
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
 
-theorem Seen.of_st {m m1 : Mem} {i : Nat} (h : Seen m1 i) (hst : m1.st = m.st) (hb : m1.blk = m.blk) :
-    Seen m i := by
-  have hv : m1.vals = m.vals := by funext v; simp only [Mem.vals, hst]
-  rcases h with h | ⟨k, bl, hk, hi, hr⟩
-  · exact .inl (h.st_eq hst.symm)
-  · rw [hv, hb] at hr; rw [hb] at hk; exact .inr ⟨k, bl, hk, hi, hr⟩
+theorem TypedAt.insert_i {P : Prog} {m : Mem} {x y : Var} {i : Expr} (h : TypedAt P m (.insert x i y)) :
+    ETyped m i := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
+  generalize hs : Stmt.insert x i y = s0 at ht
+  induction ht with
+  | insert he _ _ _ => cases hs; exact ⟨_, hi, he⟩
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
+
+theorem TypedAt.withElem_i {P : Prog} {m : Mem} {v x : Var} {i : Expr} {s : Stmt}
+    (h : TypedAt P m (.withElem v i x s)) : ETyped m i := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
+  generalize hs : Stmt.withElem v i x s = s0 at ht
+  induction ht with
+  | withElem _ _ _ _ _ he => cases hs; exact ⟨_, hi, he⟩
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
+
+theorem TypedAt.takeB_i {P : Prog} {m : Mem} {x y : Var} {i : Expr} {s : Stmt}
+    (h : TypedAt P m (.takeB x i y s)) : ETyped m i := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
+  generalize hs : Stmt.takeB x i y s = s0 at ht
+  induction ht with
+  | takeB _ _ _ _ _ _ _ _ _ he => cases hs; exact ⟨_, hi, he⟩
+  | takeBV _ _ _ _ _ _ _ _ _ he => cases hs; exact ⟨_, hi, he⟩
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
+
+/-- The index an edit reads is typed. -/
+def editIdx : Edit → Option Expr
+  | .trunc i => some i
+  | .set i _ => some i
+  | _ => none
+
+theorem editArg_idx {Γ : Ctx} {F : List Var} {op : Edit} {t : Ty} {D : List Dep} {Γ1 : Ctx}
+    (h : EditArg Γ F op t D Γ1) {i : Expr} (hi : editIdx op = some i) : ExprT Γ i := by
+  cases h with
+  | push => cases hi
+  | trunc he => cases hi; exact he
+  | set he => cases hi; exact he
+
+theorem TypedAt.edit_i {P : Prog} {m : Mem} {b : Bool} {x : Var} {op : Edit} {i : Expr}
+    (h : TypedAt P m (.edit b x op)) (hop : editIdx op = some i) : ETyped m i := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
+  generalize hs : Stmt.edit b x op = s0 at ht
+  induction ht with
+  | editB _ _ _ _ _ _ ha => cases hs; exact ⟨_, hi, editArg_idx ha hop⟩
+  | editBV _ _ _ _ _ _ _ ha => cases hs; exact ⟨_, hi, editArg_idx ha hop⟩
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
+
+theorem ETyped.seen {m m1 : Mem} {e : Expr} (h : ETyped m1 e) (hst : m1.st = m.st) (hb : m1.blk = m.blk)
+    {i : Nat} (hr : EReads m e i) : Seen m i := by
+  obtain ⟨Γ, hi, he⟩ := h
+  exact eReads_seen hst hb hi he hr
 
 theorem rTouch_seen {m m1 : Mem} {r : Rhs} {i : Nat} {w : Bool} (h : RTouch m r i w)
-    (hst : m1.st = m.st) (hb : m1.blk = m.blk) (hsat : SatLive m1 r) : OwnedId m i ∨ (w = false ∧ Seen m i) := by
+    (hst : m1.st = m.st) (hb : m1.blk = m.blk) (hr : RTyped m1 r) : OwnedId m i ∨ (w = false ∧ Seen m i) := by
+  obtain ⟨Γ, hi, hl⟩ := hr
   cases h with
-  | expr he => exact .inr ⟨rfl, eReads_seen he⟩
-  | atC hv => exact .inr ⟨rfl, (vecOf_seen hv).1⟩
-  | atD hv => exact .inr ⟨rfl, (vecOf_seen hv).2⟩
-  | atI he => exact .inr ⟨rfl, eReads_seen he⟩
-  | view hv => exact .inr ⟨rfl, (vecOf_seen hv).1⟩
-  | viewD hv => exact .inr ⟨rfl, (vecOf_seen hv).2⟩
-  | atomicL he => exact .inr ⟨rfl, eReads_seen he⟩
-  | atomicR he => exact .inr ⟨rfl, eReads_seen he⟩
+  | expr he => exact .inr ⟨rfl, eReads_seen hst hb hi hl he⟩
+  | atC hv => obtain ⟨⟨_, hy, hy'⟩, _⟩ := hl; exact .inr ⟨rfl, (vecOf_seen hst hb hi hy hy' hv).1⟩
+  | atD hv => obtain ⟨⟨_, hy, hy'⟩, _⟩ := hl; exact .inr ⟨rfl, (vecOf_seen hst hb hi hy hy' hv).2⟩
+  | atI he => exact .inr ⟨rfl, eReads_seen hst hb hi hl.2 he⟩
+  | view hv => obtain ⟨_, hy, hy'⟩ := hl; exact .inr ⟨rfl, (vecOf_seen hst hb hi hy hy' hv).1⟩
+  | viewD hv => obtain ⟨_, hy, hy'⟩ := hl; exact .inr ⟨rfl, (vecOf_seen hst hb hi hy hy' hv).2⟩
+  | atomicL he => exact .inr ⟨rfl, eReads_seen hst hb hi hl.1 he⟩
+  | atomicR he => exact .inr ⟨rfl, eReads_seen hst hb hi hl.2 he⟩
   | sat hv =>
-    obtain ⟨Γ, E, t, hi, hy, hl, ht⟩ := hsat _ _ rfl
-    exact .inr ⟨rfl, (sat_seen hi hy hl ht (by rw [hst]; exact hv)).of_st hst hb⟩
-  | satI he => exact .inr ⟨rfl, eReads_seen he⟩
+    obtain ⟨⟨_, hy, hy'⟩, _⟩ := hl
+    exact .inr ⟨rfl, (view_seen hi hy hy' (by rw [hst]; exact hv)).of_st hst hb⟩
+  | satI he => exact .inr ⟨rfl, eReads_seen hst hb hi hl.2 he⟩
   | popC hy => exact .inl ⟨_, _, hy, by simp [Val.ids]⟩
   | popD hy => exact .inl ⟨_, _, hy, by simp [Val.ids]⟩
   | removeC hy => exact .inl ⟨_, _, hy, by simp [Val.ids]⟩
   | removeD hy => exact .inl ⟨_, _, hy, by simp [Val.ids]⟩
-  | removeI he => exact .inr ⟨rfl, eReads_seen he⟩
-  | arcGet ha hk hi => exact .inr ⟨rfl, .inr ⟨_, _, hk, hi, .root ⟨_, _, ha⟩ (Or.inl (Or.inl ⟨some _, Sub.refl _⟩))⟩⟩
+  | removeI he => exact .inr ⟨rfl, eReads_seen hst hb hi hl he⟩
+  | arcGet ha hk hi' =>
+    obtain ⟨_, hy, hy'⟩ := hl
+    have hr := arc_reached hi hy hy' (by rw [hst]; exact ha)
+    have hv : m1.vals = m.vals := by funext v; simp only [Mem.vals, hst]
+    rw [hv, hb] at hr
+    exact .inr ⟨rfl, .inr ⟨_, _, hk, hi', hr⟩⟩
   | chanSend hy hi => exact .inl ⟨_, _, hy, hi⟩
 
 /-- **What a thread's next step touches is its own**: an address in one of
@@ -293,36 +420,36 @@ theorem touch_seen {P : Prog} {m m1 : Mem} {s : Stmt} {i : Nat} {w : Bool}
     (hbf : BorFree m) : OwnedId m i ∨ (w = false ∧ Seen m i) := by
   induction h with
   | seq _ ih => exact ih hty.seq
-  | letv hr => exact rTouch_seen hr hst hb hty.letv_sat
-  | letd hr => exact rTouch_seen hr hst hb hty.letd_sat
+  | letv hr => exact rTouch_seen hr hst hb hty.letv_rhs
+  | letd hr => exact rTouch_seen hr hst hb hty.letd_rhs
   | scopeD _ ih => exact ih hty.scopeD
-  | assign hr => exact rTouch_seen hr hst hb hty.assign_sat
+  | assign hr => exact rTouch_seen hr hst hb hty.assign_rhs
   | assignDrop hx hi => exact .inl ⟨_, _, hx, hi⟩
   | assignDropped he hx hi hlt =>
     -- what the evaluated right-hand side left the binding was owned before, or is fresh
     rcases (EvalR.ownedId he hbf).2 _ (OwnedId.of_slot hx hi) with h | h
     · exact .inl h
     · omega
-  | ite he => exact .inr ⟨rfl, eReads_seen he⟩
+  | ite he => exact .inr ⟨rfl, hty.ite_c.seen hst hb he⟩
   | pushC hx => exact .inl ⟨_, _, hx, by simp [Val.ids]⟩
   | pushD hx => exact .inl ⟨_, _, hx, by simp [Val.ids]⟩
   | insertC hx => exact .inl ⟨_, _, hx, by simp [Val.ids]⟩
   | insertD hx => exact .inl ⟨_, _, hx, by simp [Val.ids]⟩
-  | insertI he => exact .inr ⟨rfl, eReads_seen he⟩
+  | insertI he => exact .inr ⟨rfl, hty.insert_i.seen hst hb he⟩
   | withElemC hv => exact .inl ⟨_, _, hv, by simp [Val.ids]⟩
   | withElemD hv => exact .inl ⟨_, _, hv, by simp [Val.ids]⟩
-  | withElemI he => exact .inr ⟨rfl, eReads_seen he⟩
+  | withElemI he => exact .inr ⟨rfl, hty.withElem_i.seen hst hb he⟩
   | takeBC hn => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (by simp [Val.ids])⟩
   | takeBD hn => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (by simp [Val.ids])⟩
-  | takeBI he => exact .inr ⟨rfl, eReads_seen he⟩
+  | takeBI he => exact .inr ⟨rfl, hty.takeB_i.seen hst hb he⟩
   | free hx hi => exact .inl ⟨_, _, hx, hi⟩
   | editC hn => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (by simp [Val.ids])⟩
   | editD hn => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (by simp [Val.ids])⟩
   | editFree hn _ ha => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (ids_drop_sub ha)⟩
-  | editI he => exact .inr ⟨rfl, eReads_seen he⟩
+  | editI he => exact .inr ⟨rfl, (hty.edit_i rfl).seen hst hb he⟩
   | editSetFree hlt hn _ ha => exact .inl ⟨_, _, hn.2.2.1, hn.sub.ids _ (ids_get_sub hlt ha)⟩
   | editSetDrop _ _ _ hy ha => exact .inl ⟨_, _, hy, ha⟩
-  | editSetI he => exact .inr ⟨rfl, eReads_seen he⟩
+  | editSetI he => exact .inr ⟨rfl, (hty.edit_i rfl).seen hst hb he⟩
   | scope _ ih => exact ih hty.scope
   | block _ ih => exact ih hty.block
   | give _ ih => exact ih hty.give

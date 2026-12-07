@@ -14,3 +14,24 @@
 - **formal A2: what the memory invariant names is reached through counted shares** (AGORA-1158, store-wide part (B); `formal/A2/ShareKept.lean`). `MInv.rootSK` proves, of every root of the context, that every node it reaches has its shares reached through counted shares (`SReached`). Every node inside such a node lies in an owned tree, in what holders read of an `SReached` block, or in a `static` literal's block (`SLoc`). The proof is by induction back along a borrowed parameter's dependencies, which are earlier bindings. `MInv.borrow_sreached` follows: every share a live borrow holds is `SReached`. This is what the shares-only sweep (S0) needs to keep every block the invariant names.
 
   `formal/A2/COUNT_DESIGN.md` records the design, and `formal/rules/t1158.md` adds the rules row.
+
+### Changed
+
+- **formal A2/A3: the model's sweep keeps what the runtime's counts keep** (AGORA-1158, step S0 of the shares-only sweep; `formal/A2/Semantics.lean`, `formal/A2/Sweep.lean`, `formal/A3/Touch.lean`). This breaks the model's collection semantics: it now frees every block the runtime frees. Before, the sweep rooted at every slot's value and followed handles and views into payloads, which the runtime does not count. Now:
+  - it roots at owned slots' values, and at the views borrowed slots hold (`Slot.Root`, `Mem.vals`);
+  - it follows shares only. A handle, or a view of any block but a `static` literal's, keeps nothing (`Refers`);
+  - `SReached` follows what a reached block's holders read (`Blk.rd`), as a `recover` frame keeps it.
+
+  The proof shows the invariant needs nothing more:
+  - every block it names is kept (`MInv.sweep`, `MInv.regrow`);
+  - a thread reads a payload only through a live binding, whose target the sweep keeps (`A3.href_seen`, `A3.view_seen`, `A3.arc_reached`, `A3.lkFrame_sreached`).
+
+  `StaticUniq` (`static_rd_unique`) replaces `HeapOK` where the sweep's lemmas need a literal's block told apart, because `regrow`'s store is not `HeapOK`.
+
+  Migration, in-repo only (every theorem statement of the safety proof is unchanged):
+  - `Val.leaf` no longer counts a handle;
+  - `Mem.sweepD_keeps` asks for an owned slot;
+  - `A3.RootInv.sweepD` takes the configuration's parts;
+  - `A3.rTouch_seen` takes the right-hand side's typing (`A3.RTyped`) in place of `SatLive`.
+
+  nurlc is unchanged.

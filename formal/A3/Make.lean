@@ -407,15 +407,19 @@ theorem make_ok {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hPc : ProgCod
     · exact .inr hp
   · -- every block is reached from a global: the result's, or an earlier one
     refine (hreach k bl hk).roots fun w hw => ?_
-    rcases hw with ⟨j, t, hj, x, o', hx⟩ | ⟨g, hg⟩
+    rcases hw with ⟨j, t, hj, x, sl, hx, hro⟩ | ⟨g, hg⟩
     · rw [hths] at hj
       cases j with
       | succ j => simp at hj
       | zero =>
         simp at hj; subst hj
-        change st x = some ⟨o', some w⟩ at hx
+        change st x = some sl at hx
         by_cases hx0 : x = 0
-        · subst hx0; rw [hst] at hx; cases hx; exact ⟨i, by simp [upd]⟩
+        · -- the result slot owns its value
+          subst hx0; rw [hst] at hx; cases hx
+          rcases hro with h | ⟨_, _, _, _, h, _, _⟩
+          · cases h; exact ⟨i, by simp [upd]⟩
+          · cases h
         · rw [honly x hx0] at hx; cases hx
     · have hgi : g ≠ i := fun e => by subst e; rw [hgl, hGi] at hg; cases hg
       exact ⟨g, by simp [upd, hgi, hg]⟩

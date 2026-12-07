@@ -5543,8 +5543,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           spineDom := hi'.spineDom
           catchOK := by
             refine ⟨fun v hv hvx => ?_, hxs', Nat.le_trans hnv0 hnv, fun k bl hk hr =>
-              (hb0 k bl hk (hr.of_roots fun w ⟨y, o, hy, hyx, h0⟩ _ _ => ⟨y, o, (fun hys => by
-                rw [hlo y hyx (hs.spine_F y hys)] at h0; cases h0), hyx, h0⟩)).elim fun bl' ⟨h1', h2'⟩ =>
+              (hb0 k bl hk (hr.of_roots fun w ⟨y, sl, hy, hyx, h0, hro⟩ _ _ => ⟨y, sl, (fun hys => by
+                rw [hlo y hyx (hs.spine_F y hys)] at h0; cases h0), hyx, h0, hro⟩)).elim fun bl' ⟨h1', h2'⟩ =>
                 (Step.blk hst' k bl' h1').elim fun bl'' ⟨h3', h4'⟩ => ⟨bl'', h3', h2'.trans h4'⟩, hi'.catchOK⟩
             by_cases hvs : v ∈ s.spine
             · rw [step_gone hst' hck v hvs hv, hlo v hvx (hs.spine_F v hvs)]
@@ -5591,19 +5591,18 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           obtain ⟨bl', h1, h2⟩ := h
           obtain ⟨bl'', h3, h4⟩ := hblk1.1 k bl' h1
           exact ⟨bl'', h3, h2.trans h4⟩
-        refine hb0 k bl hk0 (hr.of_roots fun w ⟨y, o, hy⟩ k' hrf => ?_)
+        refine hb0 k bl hk0 (hr.of_roots fun w ⟨y, sl, hy, hro⟩ k' hrf => ?_)
         by_cases hyx : y = x
-        · subst hyx; simp at hy; obtain ⟨_, rfl⟩ := hy
-          rcases hrf with (⟨p, hp⟩ | hp) | ⟨_, _, ⟨c, hc, _⟩ | ⟨d, o', l, hd, _⟩⟩
-          · cases p <;> cases hp
-          · cases hp
-          · cases hc
-          · cases hd
+        · -- the result `x` holds an integer: no root
+          subst hyx; simp at hy; subst hy
+          rcases hro with h | ⟨w', d, o', l, h, rfl, hs⟩
+          · cases h
+          · cases h; cases hs.int_eq
         · simp only [Mem.set_st, upd_ne _ _ hyx] at hy
           have hd := hM.dom y
           simp only [Mem.set_st, upd_ne _ _ hyx, hy, Option.isSome_some] at hd
           obtain ⟨Ey, hEy⟩ := Option.isSome_iff_exists.mp hd
-          exact ⟨y, o, (hKO.2 y Ey hEy).1, hyx, hy⟩
+          exact ⟨y, sl, (hKO.2 y Ey hEy).1, hyx, hy, hro⟩
       have hM' : MInv (m1.set x ⟨false, some (.int 1)⟩) Δ :=
         hM.regrow hsteq (hh1.set_bor x _) (by simp [hnv1, hnv0]) hbl
           (hi.toMInv.blocks_back (m' := m1.set x ⟨false, some (.int 1)⟩) hblk1)
@@ -5624,8 +5623,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hcatch : CatchOK (m1.set x ⟨false, some (.int 1)⟩) (.catchR x m0 .skip) := by
         refine ⟨fun v _ hvx => ?_, by simp [Stmt.spine], by simp [hnv1, hnv0], fun k bl hk hr => ?_, trivial⟩
         · have := congrFun hsteq v; simpa [Mem.set_st, upd_ne _ _ hvx] using this
-        · obtain ⟨bl', h1', h2'⟩ := hb0 k bl hk (hr.of_roots fun w ⟨y, o, _, hyx, h0⟩ _ _ =>
-            ⟨y, o, (fun hys => by rw [hlo y hyx (hs.spine_F y hys)] at h0; cases h0), hyx, h0⟩)
+        · obtain ⟨bl', h1', h2'⟩ := hb0 k bl hk (hr.of_roots fun w ⟨y, sl, _, hyx, h0, hro⟩ _ _ =>
+            ⟨y, sl, (fun hys => by rw [hlo y hyx (hs.spine_F y hys)] at h0; cases h0), hyx, h0, hro⟩)
           obtain ⟨bl'', h3', h4'⟩ := hblk1.1 k bl' h1'
           exact ⟨bl'', h3', h2'.trans h4'⟩
       have hKOd : KeepOut Δ Δ (Stmt.skip).spine :=

@@ -1,6 +1,6 @@
 module
 
-public import A2.Heap
+public import A2.ShareKept
 
 @[expose] public section
 
@@ -75,10 +75,35 @@ theorem Mem.sweep_alloc {m : Mem} {i : Nat} :
 /-- What a block refers to through more blocks, it still refers to. -/
 theorem Refers.grow {B B' : Nat → Option Blk} (hb : BlkLe B B') {v : Val} {k : Nat} (h : Refers B v k) :
     Refers B' v k := by
-  rcases h with h | ⟨bl, hk, h⟩
+  rcases h with h | ⟨bl, hk, hst, h⟩
   · exact Or.inl h
-  · obtain ⟨bl', hk', hrd⟩ := hb.rd hk
-    exact Or.inr ⟨bl', hk', hrd ▸ h⟩
+  · obtain ⟨bl', hk', hkp⟩ := hb k bl hk
+    exact Or.inr ⟨bl', hk', hkp.2.1 ▸ hst, hkp.rd ▸ h⟩
+
+/-- What a part of a value refers to, the value refers to. -/
+theorem Refers.sub {B : Nat → Option Blk} {v w : Val} {k : Nat} (h : Refers B w k) (hs : Sub w v) :
+    Refers B v k := by
+  rcases h with (⟨p, hp⟩ | hp) | ⟨bl, hk, hst, d, o, l, hd, hdi⟩
+  · exact Or.inl (Or.inl ⟨p, hp.trans hs⟩)
+  · exact Or.inl (Or.inr (hp.trans hs))
+  · exact Or.inr ⟨bl, hk, hst, d, o, l, hd.trans hs, hdi⟩
+
+/-- What a slot roots the sweep at is part of its value. -/
+theorem Slot.Root.sub {sl : Slot} {v : Val} (h : sl.Root v) : ∃ w, sl.val = some w ∧ Sub v w := by
+  rcases h with rfl | ⟨w, d, o, l, rfl, rfl, hs⟩
+  · exact ⟨v, rfl, Sub.refl _⟩
+  · exact ⟨w, rfl, hs⟩
+
+/-- A view a slot holds is a root, owned or not. -/
+theorem Slot.Root.view (o : Bool) (d a l : Nat) : Slot.Root ⟨o, some (.view d a l)⟩ (.view d a l) := by
+  cases o
+  · exact Or.inr ⟨_, d, a, l, rfl, rfl, Sub.refl _⟩
+  · exact Or.inl rfl
+
+theorem Slot.Root.refers {B : Nat → Option Blk} {sl : Slot} {v : Val} {k : Nat} (h : sl.Root v)
+    (hr : Refers B v k) : ∃ w, sl.val = some w ∧ Refers B w k := by
+  obtain ⟨w, hw, hs⟩ := h.sub
+  exact ⟨w, hw, hr.sub hs⟩
 
 /-- Reachability from more values, through more blocks, each kept as it was
     (A3.2's second cut: a lock block's payload, which may change, keeps
@@ -96,10 +121,9 @@ theorem Reached.roots {R R' : Val → Prop} {B : Nat → Option Blk} (hR : ∀ v
 
 /-- Nothing (`.int 0`) refers to no block. -/
 theorem Refers.not_int {B : Nat → Option Blk} {n k : Nat} : ¬ Refers B (.int n) k := by
-  rintro ((⟨p, hp⟩ | hp) | ⟨bl, _, ⟨c, hc, _⟩ | ⟨d, o, l, hd, _⟩⟩)
+  rintro ((⟨p, hp⟩ | hp) | ⟨bl, _, _, d, o, l, hd, _⟩)
   · cases p <;> cases hp
   · cases hp
-  · cases hc
   · cases hd
 
 /-- What a block's holders read it keeps alive (`Blk.rd_keeps`). -/
@@ -115,13 +139,14 @@ theorem Refers.rdBlk_iff {B : Nat → Option Blk} {v : Val} {k : Nat} :
     Refers (rdBlk B) v k ↔ Refers B v k := by
   unfold Refers
   constructor
-  · rintro (h | ⟨bl, hk, h⟩)
+  · rintro (h | ⟨bl, hk, hst, h⟩)
     · exact Or.inl h
     · obtain ⟨bl0, hk0, rfl⟩ := rdBlk_some.mp hk
-      exact Or.inr ⟨bl0, hk0, by rw [Blk.rdOnly_rd] at h; exact h⟩
-  · rintro (h | ⟨bl, hk, h⟩)
+      exact Or.inr ⟨bl0, hk0, by rw [Blk.rdOnly_kind] at hst; exact hst, by rw [Blk.rdOnly_rd] at h; exact h⟩
+  · rintro (h | ⟨bl, hk, hst, h⟩)
     · exact Or.inl h
-    · exact Or.inr ⟨bl.rdOnly, rdBlk_some.mpr ⟨bl, hk, rfl⟩, by rw [Blk.rdOnly_rd]; exact h⟩
+    · exact Or.inr ⟨bl.rdOnly, rdBlk_some.mpr ⟨bl, hk, rfl⟩, by rw [Blk.rdOnly_kind]; exact hst,
+        by rw [Blk.rdOnly_rd]; exact h⟩
 
 /-- What is reached through payloads that are read is reached. -/
 theorem Reached.of_rdBlk {R : Val → Prop} {B : Nat → Option Blk} {k : Nat} (h : Reached R (rdBlk B) k) :
@@ -157,9 +182,9 @@ theorem BlkLe.rdBlk (B : Nat → Option Blk) : BlkLe B (rdBlk B) := by
   | view => rfl
 
 /-- A block a slot's value refers to is reached. -/
-theorem Reached.of_slot {m : Mem} {x : Var} {o : Bool} {v : Val} (hx : m.st x = some ⟨o, some v⟩)
+theorem Reached.of_slot {m : Mem} {x : Var} {v : Val} (hx : m.st x = some ⟨true, some v⟩)
     {k : Nat} (h : Refers m.blk v k) : Reached m.vals m.blk k :=
-  .root ⟨x, o, hx⟩ h
+  .root ⟨x, _, hx, Or.inl rfl⟩ h
 
 /-- Reachability through the swept blocks: the chains run through reached
     blocks only, which the sweep keeps. -/
@@ -169,15 +194,15 @@ theorem Reached.sweepBlk {R : Val → Prop} {B : Nat → Option Blk} {k : Nat} (
   | root hv hr =>
     rename_i v k
     refine .root hv ?_
-    rcases hr with h | ⟨bl, hk, h⟩
+    rcases hr with h | ⟨bl, hk, hst, h⟩
     · exact Or.inl h
-    · exact Or.inr ⟨bl, sweepBlk_some.mpr ⟨hk, .root hv (Or.inr ⟨bl, hk, h⟩)⟩, h⟩
+    · exact Or.inr ⟨bl, sweepBlk_some.mpr ⟨hk, .root hv (Or.inr ⟨bl, hk, hst, h⟩)⟩, hst, h⟩
   | pay hr' hk hr ih =>
     rename_i k k' bl
     refine .pay ih (sweepBlk_some.mpr ⟨hk, hr'⟩) ?_
-    rcases hr with h | ⟨bl', hk', h⟩
+    rcases hr with h | ⟨bl', hk', hst, h⟩
     · exact Or.inl h
-    · exact Or.inr ⟨bl', sweepBlk_some.mpr ⟨hk', .pay hr' hk (Or.inr ⟨bl', hk', h⟩)⟩, h⟩
+    · exact Or.inr ⟨bl', sweepBlk_some.mpr ⟨hk', .pay hr' hk (Or.inr ⟨bl', hk', hst, h⟩)⟩, hst, h⟩
 
 /-- Reachability in the swept store. -/
 theorem Reached.sweep {m : Mem} {k : Nat} (h : Reached m.vals m.blk k) :
@@ -225,12 +250,15 @@ theorem ArcBlk.sweepR {R : Val → Prop} {m : Mem} {k : Nat} {u : Ty} {p : Val} 
 
 /-! ### A3.1: the sweep keeps every borrow valid
 
-A slot's value, and the payload of a reached block, refer only to reached
-blocks (`Kept`). A node a borrow lands in holds the address of the handle
-that reaches it, so if it lies in a payload, the handle's value refers to
-that block, and the sweep keeps it. A share carries its block, which its
-holder refers to. So everything the invariant says of a slot holds over
-the swept store (`MInv.sweep`), and so does `Covers` (`Covers.sweep`). -/
+AGORA-1158: the sweep roots at the owned slots' values and at the views the
+borrowed slots hold, and follows shares (and a view of a literal's text)
+only.  What an owned value refers to is reached from it (`Kept`).  Every
+node, share or view the memory invariant holds valid lands, through a
+dependency, at a root every node of which is kept by counted shares
+(`MInv.rootSK`, `A2/ShareKept.lean`): in an owned tree, or in the payload
+of a block reached through counted shares (`SLoc`), which the sweep keeps
+(`SLoc.keptAt`).  So everything the invariant says of a slot holds over the
+swept store (`MInv.sweep`), and so does `Covers` (`Covers.sweep`). -/
 
 section
 variable {R : Val → Prop} {m : Mem}
@@ -238,22 +266,32 @@ variable {R : Val → Prop} {m : Mem}
 /-- Every block `v` refers to is reached from `R`: the sweep keeps it. -/
 def Kept (R : Val → Prop) (m : Mem) (v : Val) : Prop := ∀ k, Refers m.blk v k → Reached R m.blk k
 
-/-- An address that, if a payload owns it, lies in a block `R` reaches. -/
-def KeptAddr (R : Val → Prop) (m : Mem) (i : Nat) : Prop :=
-  ∀ k bl, m.blk k = some bl → i ∈ bl.rd.ids → Reached R m.blk k
+/-- AGORA-1158: `n` lies where the sweep keeps it: in an owned slot's tree,
+    or in what holders read of a block `R` reaches. -/
+def KeptAt (R : Val → Prop) (m : Mem) (n : Val) : Prop :=
+  (∃ x T, m.st x = some ⟨true, some T⟩ ∧ Sub n T) ∨ ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd ∧ Reached R m.blk k
 
 theorem Kept.sub {v w : Val} (h : Kept R m v) (hs : Sub w v) : Kept R m w := by
   intro k hr
   apply h k
-  rcases hr with (⟨p, hp⟩ | hp) | ⟨bl, hk, ⟨c, hc, hci⟩ | ⟨d, o, l, hd, hdi⟩⟩
+  rcases hr with (⟨p, hp⟩ | hp) | ⟨bl, hk, hst, d, o, l, hd, hdi⟩
   · exact Or.inl (Or.inl ⟨p, hp.trans hs⟩)
   · exact Or.inl (Or.inr (hp.trans hs))
-  · exact Or.inr ⟨bl, hk, Or.inl ⟨c, hc.trans hs, hci⟩⟩
-  · exact Or.inr ⟨bl, hk, Or.inr ⟨d, o, l, hd.trans hs, hdi⟩⟩
+  · exact Or.inr ⟨bl, hk, hst, d, o, l, hd.trans hs, hdi⟩
 
-theorem Kept.slot (hR : ∀ v, m.vals v → R v) {x : Var} {o : Bool} {v : Val}
-    (hx : m.st x = some ⟨o, some v⟩) : Kept R m v :=
-  fun _ h => .root (hR _ ⟨x, o, hx⟩) h
+/-- An owned slot's value is a root. -/
+theorem Kept.slot (hR : ∀ v, m.vals v → R v) {x : Var} {v : Val}
+    (hx : m.st x = some ⟨true, some v⟩) : Kept R m v :=
+  fun _ h => .root (hR _ ⟨x, _, hx, Or.inl rfl⟩) h
+
+/-- A borrowed slot's value is kept when its shares are reached: the views
+    it holds are roots. -/
+theorem Kept.borrowed (hR : ∀ v, m.vals v → R v) {x : Var} {w : Val}
+    (hx : m.st x = some ⟨false, some w⟩) (hsh : ∀ k, ShareIn k w → Reached R m.blk k) : Kept R m w := by
+  intro k hr
+  rcases hr with hs | ⟨bl, hk, hst, d, o, l, hd, hdi⟩
+  · exact hsh k hs
+  · exact .root (hR _ ⟨x, _, hx, Or.inr ⟨w, d, o, l, rfl, rfl, hd⟩⟩) (Or.inr ⟨bl, hk, hst, d, o, l, Sub.refl _, hdi⟩)
 
 theorem Kept.pay {k : Nat} {bl : Blk} (hr : Reached R m.blk k) (hk : m.blk k = some bl) :
     Kept R m bl.keeps := fun _ h => .pay hr hk h
@@ -265,12 +303,10 @@ theorem Kept.int (n : Nat) : Kept R m (.int n) := fun _ hr => absurd hr Refers.n
 theorem Kept.rd {k : Nat} {bl : Blk} (hr : Reached R m.blk k) (hk : m.blk k = some bl) :
     Kept R m bl.rd := fun _ h => Kept.pay hr hk _ h.rd_keeps
 
-theorem Kept.href {v : Val} (h : Kept R m v) {c : Nat} (hs : Sub (.href c) v) : KeptAddr R m c :=
-  fun k bl hk hc => h k (Or.inr ⟨bl, hk, Or.inl ⟨c, hs, hc⟩⟩)
-
-theorem Kept.view {v : Val} (h : Kept R m v) {d o l : Nat} (hs : Sub (.view d o l) v) :
-    KeptAddr R m d :=
-  fun k bl hk hd => h k (Or.inr ⟨bl, hk, Or.inr ⟨d, o, l, hs, hd⟩⟩)
+/-- AGORA-980: a literal's text a kept value views is reached. -/
+theorem Kept.sview {v : Val} (h : Kept R m v) {d o l : Nat} (hs : Sub (.view d o l) v) {k : Nat} {bl : Blk}
+    (hk : m.blk k = some bl) (hst : bl.kind = .static) (hd : d ∈ bl.rd.ids) : Reached R m.blk k :=
+  h k (Or.inr ⟨bl, hk, hst, d, o, l, hs, hd⟩)
 
 theorem Kept.share {v : Val} (h : Kept R m v) {k : Nat} {p : Option Val} (hs : Sub (Val.share k p) v) :
     Reached R m.blk k :=
@@ -287,10 +323,42 @@ theorem Kept.arc {v : Val} (h : Kept R m v) {k : Nat} {p : Val} (hs : Sub (.arc 
 theorem Kept.lk {v : Val} (h : Kept R m v) {k : Nat} (hs : Sub (.lk k) v) : Reached R m.blk k :=
   h k (Or.inl (Or.inl ⟨none, hs⟩))
 
-/-- A node holding a kept address lies in a kept place. -/
-theorem KeptAddr.node {i : Nat} (h : KeptAddr R m i) {n : Val} (hi : i ∈ n.ids) :
-    ∀ k bl, m.blk k = some bl → Sub n bl.rd → Reached R m.blk k :=
-  fun k bl hk hs => h k bl hk (hs.ids i hi)
+theorem KeptAt.sub {n w : Val} (h : KeptAt R m n) (hs : Sub w n) : KeptAt R m w := by
+  rcases h with ⟨x, T, hx, h⟩ | ⟨k, bl, hk, h, hr⟩
+  · exact .inl ⟨x, T, hx, hs.trans h⟩
+  · exact .inr ⟨k, bl, hk, hs.trans h, hr⟩
+
+/-- What lies where the sweep keeps it refers to reached blocks only. -/
+theorem KeptAt.kept (hR : ∀ v, m.vals v → R v) {n : Val} (h : KeptAt R m n) : Kept R m n := by
+  rcases h with ⟨x, T, hx, h⟩ | ⟨k, bl, hk, h, hr⟩
+  · exact (Kept.slot hR hx).sub h
+  · exact (Kept.rd hr hk).sub h
+
+/-- AGORA-1158: a block reached through counted shares is reached from any
+    roots that include the owned slots. -/
+theorem SReached.reached (hR : ∀ v, m.vals v → R v) {k : Nat} (h : SReached m k) : Reached R m.blk k := by
+  induction h with
+  | root hx hs => exact .root (hR _ ⟨_, _, hx, Or.inl rfl⟩) (Or.inl hs)
+  | pay _ hk hs ih => exact .pay ih hk (Refers.rd_keeps (Or.inl hs))
+
+/-- AGORA-1158: what lies where counted shares keep it, the sweep keeps:
+    a literal's text, through the view a slot holds of it. -/
+theorem SLoc.keptAt (hR : ∀ v, m.vals v → R v) {n : Val} (h : SLoc m n) : KeptAt R m n := by
+  rcases h with ⟨x, T, hx, h⟩ | ⟨k, bl, hk, h, hr | ⟨hst, _, x, sl, w, d, o, l, hx, hw, hs, hd⟩⟩
+  · exact .inl ⟨x, T, hx, h⟩
+  · exact .inr ⟨k, bl, hk, h, hr.reached hR⟩
+  · refine .inr ⟨k, bl, hk, h, ?_⟩
+    obtain ⟨ow, val⟩ := sl
+    simp only at hw; subst hw
+    cases ow with
+    | true => exact Kept.sview (Kept.slot hR hx) hs hk hst hd
+    | false =>
+      exact .root (hR _ ⟨x, _, hx, Or.inr ⟨w, d, o, l, rfl, rfl, hs⟩⟩)
+        (Or.inr ⟨bl, hk, hst, d, o, l, Sub.refl _, hd⟩)
+
+/-- What a root kept by counted shares reaches, the sweep keeps. -/
+theorem RootSK.reached (hR : ∀ v, m.vals v → R v) {r : Var} (h : RootSK m r) {k : Nat} (hr : ShReach m r k) :
+    Reached R m.blk k := (h.shReach hr).reached hR
 
 end
 
@@ -311,115 +379,141 @@ theorem ArcIn.sub {τ : Ty} {T : Val} {u : Ty} {k : Nat} {p : Option Val} (h : A
   | pkg _ _ ih => exact ih.imp (fun ⟨p, h⟩ => ⟨p, Sub.pkg h⟩) Sub.pkg
   | dtor _ ih => exact ih
 
-/-- A share a tree holds refers to its block. -/
 theorem Kept.shareIn {R : Val → Prop} {m : Mem} {v : Val} (h : Kept R m v) {k : Nat} (hs : ShareIn k v) :
-    Reached R m.blk k :=
-  h k (Or.inl hs)
+    Reached R m.blk k := h k (Or.inl hs)
+
+/-- AGORA-1158: a part with a head address of a literal's text is read
+    through that literal's block only (`static_rd_unique`). -/
+def StaticUniq (B : Nat → Option Blk) : Prop :=
+  ∀ k k0 bl bl0, B k = some bl → bl.kind = .static → B k0 = some bl0 →
+    ∀ n, Sub n bl.rd → Sub n bl0.rd → ∀ i ∈ n.head, k0 = k
+
+theorem HeapOK.staticUniq {m : Mem} (hh : HeapOK m) : StaticUniq m.blk :=
+  fun _ _ _ _ hk hst hk0 _ hs hs0 _ hi => static_rd_unique hh hk hst hk0 hs hs0 hi
+
+/-- ... and so through the blocks as their holders see them. -/
+theorem StaticUniq.rdBlk {B : Nat → Option Blk} (h : StaticUniq B) : StaticUniq (rdBlk B) := by
+  intro k k0 bl bl0 hk hst hk0 n hs hs0 i hi
+  obtain ⟨c, hc, rfl⟩ := rdBlk_some.mp hk
+  obtain ⟨c0, hc0, rfl⟩ := rdBlk_some.mp hk0
+  rw [Blk.rdOnly_kind] at hst; rw [Blk.rdOnly_rd] at hs hs0
+  exact h k k0 c c0 hc hst hc0 n hs hs0 i hi
 
 section
 variable {R : Val → Prop} {m : Mem} (hR : ∀ v, m.vals v → R v)
 include hR
 
 omit hR in
-theorem NodeAt.sweep {c : Nat} {n : Val} (h : NodeAt m c n) (hc : KeptAddr R m c) :
+theorem NodeAt.sweep {c : Nat} {n : Val} (h : NodeAt m c n) (hk : KeptAt R m n) :
     NodeAt (m.sweepR R) c n := by
-  rcases h with ⟨x, T, hT, hs, hn⟩ | ⟨k, bl, hk, hs, ty, d, es, rfl⟩
-  · exact Or.inl ⟨x, T, hT, hs, hn⟩
-  · exact Or.inr ⟨k, bl, Mem.sweepR_blk.mpr ⟨hk, hc k bl hk (hs.ids c (by simp))⟩, hs, ty, d, es, rfl⟩
+  obtain ⟨ty, d, es, rfl⟩ := h.eq
+  rcases hk with ⟨x, T, hT, hs⟩ | ⟨k, bl, hk, hs, hr⟩
+  · exact Or.inl ⟨x, T, hT, hs, ty, d, es, rfl⟩
+  · exact Or.inr ⟨k, bl, Mem.sweepR_blk.mpr ⟨hk, hr⟩, hs, ty, d, es, rfl⟩
 
 omit hR in
-theorem DataAt.sweep {d : Nat} {n : Val} (h : DataAt m d n) (hd : KeptAddr R m d) :
-    DataAt (m.sweepR R) d n := by
-  rcases h with ⟨x, T, hT, hs, hn⟩ | ⟨k, bl, hk, hs, ty, c, es, rfl⟩
-  · exact Or.inl ⟨x, T, hT, hs, hn⟩
-  · exact Or.inr ⟨k, bl, Mem.sweepR_blk.mpr ⟨hk, hd k bl hk (hs.ids d (by simp))⟩, hs, ty, c, es, rfl⟩
-
-omit hR in
-theorem DataAtM.sweep {d : Nat} {n : Val} (h : DataAtM m d n) (hd : KeptAddr R m d) :
+/-- A node a view reads lies where the sweep keeps it: a place that is a
+    literal's text is the literal's own block (`static_rd_unique`). -/
+theorem DataAtM.sweep (hu : StaticUniq m.blk) {d : Nat} {n : Val} (h : DataAtM m d n) (hk : KeptAt R m n) :
     DataAtM (m.sweepR R) d n := by
-  rcases h with ⟨x, T, hT, hs, hn⟩ | ⟨k, bl, hk, hs, ty, c, es, rfl, hks⟩
+  rcases h with ⟨x, T, hT, hs, hn⟩ | ⟨k0, bl0, hk0, hs0, ty, c, es, rfl, hks⟩
   · exact Or.inl ⟨x, T, hT, hs, hn⟩
-  · exact Or.inr ⟨k, bl, Mem.sweepR_blk.mpr ⟨hk, hd k bl hk (hs.ids d (by simp))⟩, hs, ty, c, es, rfl, hks⟩
+  · rcases hk with ⟨x, T, hT, hs⟩ | ⟨k, bl, hk, hs, hr⟩
+    · exact Or.inl ⟨x, T, hT, hs, ty, c, es, rfl⟩
+    · by_cases hst : bl.kind = .static
+      · have he := hu k k0 bl bl0 hk hst hk0 _ hs hs0 d (by simp [Val.head])
+        subst he
+        exact Or.inr ⟨k0, bl0, Mem.sweepR_blk.mpr ⟨hk0, hr⟩, hs0, ty, c, es, rfl, hks⟩
+      · exact Or.inr ⟨k, bl, Mem.sweepR_blk.mpr ⟨hk, hr⟩, hs, ty, c, es, rfl, .inl hst⟩
+
+omit hR in
+theorem DataAt.sweep {d : Nat} {n : Val} (h : DataAt m d n) (hk : KeptAt R m n) :
+    DataAt (m.sweepR R) d n := by
+  obtain ⟨ty, c, es, rfl⟩ := h.eq
+  rcases hk with ⟨x, T, hT, hs⟩ | ⟨k, bl, hk, hs, hr⟩
+  · exact Or.inl ⟨x, T, hT, hs, ty, c, es, rfl⟩
+  · exact Or.inr ⟨k, bl, Mem.sweepR_blk.mpr ⟨hk, hr⟩, hs, ty, c, es, rfl⟩
 
 omit hR in
 /-- AGORA-980: a static literal's view keeps its block, which the sweep keeps. -/
-theorem SViewAt.sweep {d o l : Nat} {s : Ty} (h : SViewAt m d o l s) (hd : KeptAddr R m d) :
+theorem SViewAt.sweep {d o l : Nat} {s : Ty} (h : SViewAt m d o l s)
+    (hd : ∀ k bl, m.blk k = some bl → bl.kind = .static → d ∈ bl.rd.ids → Reached R m.blk k) :
     SViewAt (m.sweepR R) d o l s := by
   obtain ⟨ht, k, bl, c, es, hk, hks, hs, hl, hw⟩ := h
-  exact ⟨ht, k, bl, c, es, Mem.sweepR_blk.mpr ⟨hk, hd k bl hk (hs.ids d (by simp))⟩, hks, hs, hl, hw⟩
+  exact ⟨ht, k, bl, c, es, Mem.sweepR_blk.mpr ⟨hk, hd k bl hk hks (hs.ids d (by simp [Val.ids]))⟩, hks, hs, hl, hw⟩
 
-/-- What a root reaches, it reaches in the swept store: a handle it holds
-    refers to the block it reaches into. -/
-theorem RootNode.sweep {r : Var} {n : Val} (h : RootNode m r n) : RootNode (m.sweepR R) r n := by
+/-- What a root kept by counted shares reaches, it reaches in the swept
+    store: every node inside it lies where the sweep keeps it. -/
+theorem RootNode.sweep (hu : StaticUniq m.blk) {r : Var} (hr : RootSK m r) {n : Val} (h : RootNode m r n) :
+    RootNode (m.sweepR R) r n := by
+  have hloc := (hr n h).2
   rcases h with ⟨T, hT, ht⟩ | ⟨v, c, hv, ht, hn⟩ | ⟨v, d, o, l, hv, ht, hn⟩ | h
   · exact Or.inl ⟨T, hT, ht⟩
-  · exact Or.inr (Or.inl ⟨v, c, hv, ht, hn.sweep ((Kept.slot hR hv).href ht.sub)⟩)
-  · exact Or.inr (Or.inr (Or.inl ⟨v, d, o, l, hv, ht, hn.sweep ((Kept.slot hR hv).view ht.sub)⟩))
+  · obtain ⟨ty, d, es, rfl⟩ := hn.eq
+    exact Or.inr (Or.inl ⟨v, c, hv, ht, hn.sweep ((hloc ty c d es (Sub.refl _)).keptAt hR)⟩)
+  · obtain ⟨ty, c, es, rfl⟩ := hn.dataAt.eq
+    exact Or.inr (Or.inr (Or.inl ⟨v, d, o, l, hv, ht, hn.sweep hu ((hloc ty c d es (Sub.refl _)).keptAt hR)⟩))
   · exact Or.inr (Or.inr (Or.inr h))
 
-theorem RootMem.sweep {r : Var} (h : RootMem m r) : RootMem (m.sweepR R) r := by
+theorem RootMem.sweep (hu : StaticUniq m.blk) {r : Var} (hr : RootSK m r) (h : RootMem m r) :
+    RootMem (m.sweepR R) r := by
   rcases h with h | ⟨n0, hn⟩
   · exact Or.inl h
-  · exact Or.inr ⟨n0, hn.sweep hR⟩
+  · exact Or.inr ⟨n0, hn.sweep hR hu hr⟩
 
-/-- What a root's node refers to is reached: the node lies in a slot's
-    value, or in a payload a handle the root holds reaches into. -/
-theorem RootNode.kept {r : Var} {n : Val} (h : RootNode m r n) : Kept R m n := by
-  rcases h with ⟨T, hT, ht⟩ | ⟨v, c, hv, ht, hn⟩ | ⟨v, d, o, l, hv, ht, hn⟩ | ⟨v, k, q, hv, ht, rfl⟩ |
-    ⟨v, k, hv, ht, rfl⟩
-  · exact (Kept.slot hR hT).sub ht.sub
-  · rcases hn with ⟨x, T, hT, hs, _⟩ | ⟨kb, bl, hk, hs, ty, d, es, rfl⟩
-    · exact (Kept.slot hR hT).sub hs
-    · exact (Kept.rd (((Kept.slot hR hv).href ht.sub).node (by simp [Val.ids]) kb bl hk hs) hk).sub hs
-  · rcases hn with ⟨x, T, hT, hs, _⟩ | ⟨kb, bl, hk, hs, ty, c, es, rfl, _⟩
-    · exact (Kept.slot hR hT).sub hs
-    · exact (Kept.rd (((Kept.slot hR hv).view ht.sub).node (by simp [Val.ids]) kb bl hk hs) hk).sub hs
-  · exact (Kept.slot hR hv).sub ht.sub
-  · exact (Kept.slot hR hv).sub ht.sub
-
-/-- AGORA-1158: what a root reaches through shares the sweep reaches. -/
-theorem ShReach.reached {r : Var} {k : Nat} (h : ShReach m r k) : Reached R m.blk k := by
+/-- AGORA-1158: what a kept root reaches through shares, it reaches so in
+    the swept store. -/
+theorem ShReach.sweep (hu : StaticUniq m.blk) {r : Var} (hr : RootSK m r) {k : Nat} (h : ShReach m r k) :
+    ShReach (m.sweepR R) r k := by
   induction h with
-  | node h0 hs => exact (h0.kept hR).shareIn hs
-  | pay _ hk hs ih => exact (Kept.rd ih hk).shareIn hs
+  | node h0 hs => exact .node (h0.sweep hR hu hr) hs
+  | pay hp hk hs ih => exact .pay ih (Mem.sweepR_blk.mpr ⟨hk, hr.reached hR hp⟩) hs
 
-/-- AGORA-1158: ... so it reaches it in the swept store too. -/
-theorem ShReach.sweep {r : Var} {k : Nat} (h : ShReach m r k) : ShReach (m.sweepR R) r k := by
-  induction h with
-  | node h0 hs => exact .node (h0.sweep hR) hs
-  | pay hp hk hs ih => exact .pay ih (Mem.sweepR_blk.mpr ⟨hk, hp.reached hR⟩) hs
+theorem InPayOf.sweep (hu : StaticUniq m.blk) {r : Var} (hr : RootSK m r) {n : Val} (h : InPayOf m r n) :
+    InPayOf (m.sweepR R) r n := by
+  obtain ⟨k, bl, hk, hs, hsr⟩ := h
+  exact ⟨k, bl, Mem.sweepR_blk.mpr ⟨hk, hr.reached hR hsr⟩, hs, hsr.sweep hR hu hr⟩
 
-theorem Landed.sweep {dep : Dep} {n : Val} (h : Landed m dep n)
-    (hk : ∀ k bl, m.blk k = some bl → Sub n bl.rd → Reached R m.blk k) : Landed (m.sweepR R) dep n := by
-  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, k, bl, hkb, hsub, hsr⟩
-  · exact Or.inl ⟨n0, hr.sweep hR, hl⟩
-  · exact Or.inr ⟨hs, hro.sweep hR, k, bl, Mem.sweepR_blk.mpr ⟨hkb, hk k bl hkb hsub⟩, hsub, hsr.sweep hR⟩
+theorem Landed.sweep (hu : StaticUniq m.blk) {dep : Dep} (hr : RootSK m dep.root) {n : Val} (h : Landed m dep n) :
+    Landed (m.sweepR R) dep n := by
+  rcases h with ⟨n0, h0, hl⟩ | ⟨hs, hro, hp⟩
+  · exact Or.inl ⟨n0, h0.sweep hR hu hr, hl⟩
+  · exact Or.inr ⟨hs, hro.sweep hR hu hr, hp.sweep hR hu hr⟩
 
-theorem ArcLanded.sweep {dep : Dep} {n : Val} (h : ArcLanded m dep n) : ArcLanded (m.sweepR R) dep n := by
-  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hsr⟩
-  · exact Or.inl ⟨n0, hr.sweep hR, hl⟩
-  · exact Or.inr ⟨hs, hro.sweep hR, fun k h => (hsr k h).sweep hR⟩
+theorem ArcLanded.sweep (hu : StaticUniq m.blk) {dep : Dep} (hr : RootSK m dep.root) {n : Val}
+    (h : ArcLanded m dep n) : ArcLanded (m.sweepR R) dep n := by
+  rcases h with ⟨n0, h0, hl⟩ | ⟨hs, hro, hsr⟩
+  · exact Or.inl ⟨n0, h0.sweep hR hu hr, hl⟩
+  · exact Or.inr ⟨hs, hro.sweep hR hu hr, fun k h => (hsr k h).sweep hR hu hr⟩
 
-/-- A landed node lies in an owned tree or in a payload; in a kept place if
-    it holds a kept address. -/
-theorem Landed.kept {dep : Dep} {t : Ty} {c d : Nat} {es : List Val}
-    (h : Landed m dep (.node t c d es)) {i : Nat} (hi : i ∈ (Val.node t c d es).ids) (hk : KeptAddr R m i) :
-    Kept R m (.node t c d es) := by
-  rcases h.inMem with ⟨o, T, hT, hs⟩ | ⟨k, bl, hkb, hs⟩
-  · exact (Kept.slot hR hT).sub hs
-  · exact (Kept.rd (hk.node hi k bl hkb hs) hkb).sub hs
+/-- A landed node is kept: it lies where counted shares keep it. -/
+theorem Landed.kept {dep : Dep} (hr : RootSK m dep.root) {t : Ty} {c d : Nat} {es : List Val}
+    (h : Landed m dep (.node t c d es)) : Kept R m (.node t c d es) :=
+  ((h.sloc hr).keptAt hR).kept hR
 
-theorem ViewAt.sweep {dep : Dep} {d o l : Nat} {s : Ty} (h : ViewAt m dep d o l s)
-    (hd : KeptAddr R m d) : ViewAt (m.sweepR R) dep d o l s := by
+theorem ViewAt.sweep (hu : StaticUniq m.blk) {dep : Dep} (hr : RootSK m dep.root) {d o l : Nat} {s : Ty}
+    (h : ViewAt m dep d o l s) : ViewAt (m.sweepR R) dep d o l s := by
   obtain ⟨c, es, hk, hla, hl, hw⟩ := h
-  exact ⟨c, es, hk, hla.sweep hR (hd.node (by simp)), hl, hw⟩
+  exact ⟨c, es, hk, hla.sweep hR hu hr, hl, hw⟩
 
-theorem ViewsOK.sweep {τ : Ty} {T : Val} {H : List Dep} (h : ViewsOK m τ T H) (hT : Kept R m T) :
+omit hR in
+/-- No dependency by name lands. -/
+theorem Landed.not_name {dep : Dep} {n : Val} (h : Landed m dep n) : dep.kind.isName = false := by
+  rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  · rw [hk]; rfl
+
+/-- The views a kept tree holds stay valid, given that the roots of what it
+    holds are kept by counted shares (a value of type `int` holds none). -/
+theorem ViewsOK.sweep (hu : StaticUniq m.blk) {τ : Ty} {T : Val} {H : List Dep} (h : ViewsOK m τ T H)
+    (hT : Kept R m T) (hH : τ ≠ .int → ∀ dep ∈ H, dep.kind.isName = false → RootSK m dep.root) :
     ViewsOK (m.sweepR R) τ T H := by
   intro s v hin
+  have hτ : τ ≠ .int := by rintro rfl; cases hin
   obtain ⟨d, o, l, rfl, ⟨dep, hd, ha⟩ | hsv⟩ := h s v hin
-  · exact ⟨d, o, l, rfl, .inl ⟨dep, hd, ha.sweep hR (hT.view hin.sub)⟩⟩
-  · exact ⟨d, o, l, rfl, .inr (hsv.sweep (hT.view hin.sub))⟩
+  · have hnm : dep.kind.isName = false := by obtain ⟨_, _, _, hla, _⟩ := ha; exact hla.not_name
+    exact ⟨d, o, l, rfl, .inl ⟨dep, hd, ha.sweep hR hu (hH hτ dep hd hnm)⟩⟩
+  · exact ⟨d, o, l, rfl, .inr (hsv.sweep fun k bl hk hks hdi => hT.sview hin.sub hk hks hdi)⟩
 
 omit hR in
 theorem SharesOK.sweep {τ : Ty} {T : Val} (h : SharesOK m τ T) (hT : Kept R m T) :
@@ -430,72 +524,107 @@ theorem SharesOK.sweep {τ : Ty} {T : Val} (h : SharesOK m τ T) (hT : Kept R m 
     obtain ⟨o, ho⟩ := h u k none ha
     exact ⟨o, Mem.sweepR_blk.mpr ⟨ho, hT.shareIn ha.sub⟩⟩
 
-theorem HrefAt.sweep {dep : Dep} {c : Nat} {t : Ty} {H : List Dep} (h : HrefAt m dep c t H)
-    (hc : KeptAddr R m c) : HrefAt (m.sweepR R) dep c t H := by
+theorem HrefAt.sweep (hu : StaticUniq m.blk) {dep : Dep} (hr : RootSK m dep.root) {c : Nat} {t : Ty} {H : List Dep}
+    (hH : ∀ dep ∈ H, RootSK m dep.root) (h : HrefAt m dep c t H) : HrefAt (m.sweepR R) dep c t H := by
   obtain ⟨d, es, hla, hw, hv, hn, hsh⟩ := h
-  have hkn := hla.kept hR (i := c) (by simp) hc
-  exact ⟨d, es, hla.sweep hR (hc.node (by simp)), hw, hv.sweep hR hkn, hn, hsh.sweep hkn⟩
+  have hkn := hla.kept hR hr
+  exact ⟨d, es, hla.sweep hR hu hr, hw, hv.sweep hR hu hkn fun _ dep hd _ => hH dep hd, hn, hsh.sweep hkn⟩
 
-theorem ValOK.sweep {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H) (hv : Kept R m v) :
-    ValOK (m.sweepR R) τ v P H := by
+/-- A borrowed value stays valid: what it depends on and holds is kept by
+    counted shares, and the blocks it refers to are reached. -/
+theorem ValOK.sweep (hu : StaticUniq m.blk) {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H)
+    (hv : Kept R m v) (hd : ∀ dep ∈ P ++ H, RootSK m dep.root) : ValOK (m.sweepR R) τ v P H := by
   induction h with
   | int => exact .int
   | href h =>
-    obtain ⟨dep, hd, ha⟩ := h
-    exact .href ⟨dep, hd, ha.sweep hR (hv.href (Sub.refl _))⟩
+    obtain ⟨dep, hdp, ha⟩ := h
+    exact .href ⟨dep, hdp, ha.sweep hR hu (hd dep (List.mem_append_left _ hdp))
+      fun dep h => hd dep (List.mem_append_right _ h)⟩
   | view h =>
-    obtain ⟨dep, hd, ha⟩ := h
-    exact .view ⟨dep, hd, ha.sweep hR (hv.view (Sub.refl _))⟩
-  | sview h => exact .sview (h.sweep (hv.view (Sub.refl _)))
-  | pair _ _ ihx ihy => exact .pair (ihx (hv.sub (Sub.fst (Sub.refl _)))) (ihy (hv.sub (Sub.snd (Sub.refl _))))
-  | inl _ ih => exact .inl (ih (hv.sub (Sub.inl (Sub.refl _))))
-  | inr _ ih => exact .inr (ih (hv.sub (Sub.inr (Sub.refl _))))
-  | pkg _ hq ih => exact .pkg (ih (hv.sub (Sub.pkg (Sub.refl _)))) hq
+    obtain ⟨dep, hdp, ha⟩ := h
+    exact .view ⟨dep, hdp, ha.sweep hR hu (hd dep (List.mem_append_left _ hdp))⟩
+  | sview h => exact .sview (h.sweep fun k bl hk hks hdi => hv.sview (Sub.refl _) hk hks hdi)
+  | pair _ _ ihx ihy =>
+    exact .pair (ihx (hv.sub (Sub.fst (Sub.refl _))) fun dep h => hd dep (app_app_sub h))
+      (ihy (hv.sub (Sub.snd (Sub.refl _))) fun dep h => hd dep (app_app_sub h))
+  | inl _ ih => exact .inl (ih (hv.sub (Sub.inl (Sub.refl _))) fun dep h => hd dep (app_app_sub h))
+  | inr _ ih => exact .inr (ih (hv.sub (Sub.inr (Sub.refl _))) fun dep h => hd dep (app_app_sub h))
+  | pkg _ hq ih => exact .pkg (ih (hv.sub (Sub.pkg (Sub.refl _))) fun dep h => hd dep (append_envDeps_sub h)) hq
   | arc hk hw hvf hl =>
-    obtain ⟨dep, hd, hla⟩ := hl
-    exact .arc (ArcBlk.sweepR hk (hv.arc (Sub.refl _))) hw hvf ⟨dep, hd, hla.sweep hR⟩
+    obtain ⟨dep, hdp, hla⟩ := hl
+    exact .arc (ArcBlk.sweepR hk (hv.arc (Sub.refl _))) hw hvf
+      ⟨dep, hdp, hla.sweep hR hu (hd dep (List.mem_append_left _ hdp))⟩
   | rguard hk hw hvf hl =>
-    obtain ⟨dep, hd, hla⟩ := hl
-    exact .rguard (ArcBlk.sweepR hk (hv.arc (Sub.refl _))) hw hvf ⟨dep, hd, hla.sweep hR⟩
+    obtain ⟨dep, hdp, hla⟩ := hl
+    exact .rguard (ArcBlk.sweepR hk (hv.arc (Sub.refl _))) hw hvf
+      ⟨dep, hdp, hla.sweep hR hu (hd dep (List.mem_append_left _ hdp))⟩
   | lk h hl =>
     obtain ⟨o, ho⟩ := h
-    obtain ⟨dep, hd, hla⟩ := hl
-    exact .lk ⟨o, Mem.sweepR_blk.mpr ⟨ho, hv.lk (Sub.refl _)⟩⟩ ⟨dep, hd, hla.sweep hR⟩
+    obtain ⟨dep, hdp, hla⟩ := hl
+    exact .lk ⟨o, Mem.sweepR_blk.mpr ⟨ho, hv.lk (Sub.refl _)⟩⟩
+      ⟨dep, hdp, hla.sweep hR hu (hd dep (List.mem_append_left _ hdp))⟩
   | cell h hl =>
     obtain ⟨o, ho⟩ := h
-    obtain ⟨dep, hd, n0, hr, hlk⟩ := hl
-    exact .cell ⟨o, Mem.sweepR_blk.mpr ⟨ho, hv.cell (Sub.refl _)⟩⟩ ⟨dep, hd, n0, hr.sweep hR, hlk⟩
-  | dtor _ ih => exact .dtor (ih hv)
+    obtain ⟨dep, hdp, n0, hr, hlk⟩ := hl
+    exact .cell ⟨o, Mem.sweepR_blk.mpr ⟨ho, hv.cell (Sub.refl _)⟩⟩
+      ⟨dep, hdp, n0, hr.sweep hR hu (hd dep (List.mem_append_left _ hdp)), hlk⟩
+  | dtor _ ih => exact .dtor (ih hv hd)
 
-theorem SlotOK.sweep {E : Entry} {sl : Slot} (h : SlotOK m E sl)
-    (hk : ∀ v, sl.val = some v → Kept R m v) : SlotOK (m.sweepR R) E sl := by
+/-- A slot's facts hold over the swept store, given that the roots of what
+    a live slot depends on and holds are kept by counted shares, and so are
+    a live borrowed slot's shares. -/
+theorem SlotOK.sweep (hu : StaticUniq m.blk) {v : Var} {E : Entry} {sl : Slot} (hsl : m.st v = some sl)
+    (h : SlotOK m E sl) (hroot : E.live = true → E.ty ≠ .int → ∀ dep ∈ E.vdeps, RootSK m dep.root)
+    (hsr : E.live = true → ∀ w, sl = ⟨false, some w⟩ → ∀ k, ShareIn k w → SReached m k) :
+    SlotOK (m.sweepR R) E sl := by
   obtain ⟨h1, h2, h3⟩ := h
   refine ⟨h1, fun ho => ?_, fun ho hl => ?_⟩
   · obtain ⟨a, b, c⟩ := h2 ho
-    exact ⟨a, b, fun hl => by obtain ⟨T, hT, hv⟩ := c hl; exact ⟨T, hT, hv.sweep hR (hk T hT)⟩⟩
-  · obtain ⟨v, hv, hok⟩ := h3 ho hl
-    exact ⟨v, hv, hok.sweep hR (hk v hv)⟩
+    refine ⟨a, b, fun hl => ?_⟩
+    obtain ⟨T, hT, hvs⟩ := c hl
+    have hx : m.st v = some ⟨true, some T⟩ := by
+      obtain ⟨o, val⟩ := sl; simp only at hT h1; subst hT; rw [h1, ho] at hsl; exact hsl
+    refine ⟨T, hT, hvs.sweep hR hu (Kept.slot hR hx) fun hn dep hd _ => hroot hl hn dep ?_⟩
+    simp only [Entry.vdeps, ho, ↓reduceIte, List.nil_append]; exact hd
+  · obtain ⟨w, hw, hvk⟩ := h3 ho hl
+    refine ⟨w, hw, ?_⟩
+    have hsw : sl = ⟨false, some w⟩ := by
+      obtain ⟨o, val⟩ := sl; simp only at hw h1; subst hw; rw [h1, ho]
+    have hx : m.st v = some ⟨false, some w⟩ := hsw ▸ hsl
+    by_cases hnint : E.ty = .int
+    · rw [hnint] at hvk ⊢
+      obtain ⟨n, rfl⟩ := valOK_int.mp hvk
+      exact .int
+    refine hvk.sweep hR hu (Kept.borrowed hR hx fun k hs => (hsr hl w hsw k hs).reached hR) fun dep hd => ?_
+    refine hroot hl hnint dep ?_
+    simp only [Entry.vdeps, ho, Bool.false_eq_true, ↓reduceIte]; exact hd
 
-theorem ArmOK.sweep {E : Entry} {sl : Slot} (h : ArmOK m E sl)
-    (hk : ∀ v, sl.val = some v → Kept R m v) : ArmOK (m.sweepR R) E sl := by
-  intro hd hos T hT
-  obtain ⟨h1, h2⟩ := h hd hos T hT
-  exact ⟨h1, h2.sweep hR (hk T hT)⟩
+/-- An armed slot's views stay valid, given that the roots of what it holds
+    are kept by counted shares. -/
+theorem ArmOK.sweep (hu : StaticUniq m.blk) {v : Var} {E : Entry} {sl : Slot} (hsl : m.st v = some sl)
+    (hown : sl.own = E.mode.ownSlot) (h : ArmOK m E sl)
+    (hroot : E.dbind = true → E.mode.ownSlot = true → E.ty ≠ .int →
+      ∀ dep ∈ E.vdeps, dep.kind.isName = false → RootSK m dep.root) :
+    ArmOK (m.sweepR R) E sl := by
+  intro hdb hos T hT
+  obtain ⟨h1, h2⟩ := h hdb hos T hT
+  have hx : m.st v = some ⟨true, some T⟩ := by
+    obtain ⟨o, val⟩ := sl; simp only at hT hown; subst hT; rw [hown, hos] at hsl; exact hsl
+  refine ⟨h1, h2.sweep hR hu (Kept.slot hR hx) fun hn dep hd hnm => hroot hdb hos hn dep ?_ hnm⟩
+  simp only [Entry.vdeps, hos, ↓reduceIte, List.nil_append]; exact hd
 
-theorem Kept.of_slot {x : Var} {sl : Slot} (hsl : m.st x = some sl) :
-    ∀ v, sl.val = some v → Kept R m v := by
-  intro v hv
-  obtain ⟨o, val⟩ := sl
-  simp only at hv; subst hv
-  exact Kept.slot hR hsl
-
-/-- **The sweep keeps the memory invariant**: every slot's value refers to
-    reached blocks only, which the sweep keeps. -/
+/-- **The sweep keeps the memory invariant**: an owned slot's value is a
+    root; a live borrowed one's shares are reached through counted shares
+    and its views are roots; and every dependency the invariant holds valid
+    is rooted where counted shares keep what it reaches (`MInv.rootSK`). -/
 theorem MInv.sweepR {Γ : Ctx} (hi : MInv m Γ) : MInv (m.sweepR R) Γ where
   dom := hi.dom
   slot v E hv := by
     obtain ⟨sl, hsl, hok, hs⟩ := hi.slot v E hv
-    exact ⟨sl, hsl, hok, hs.sweep hR (Kept.of_slot hR hsl)⟩
+    refine ⟨sl, hsl, hok, hs.sweep hR hi.heap.staticUniq hsl (fun hl hn dep hd => ?_)
+      fun hl w hw k hk => hi.borrow_sreached hv hl (hw ▸ hsl) hk⟩
+    obtain ⟨Ed, hEd, hrd⟩ := hi.wf.live v E hv hl (Or.inl hn) dep.root (List.mem_map_of_mem hd)
+    exact hi.rootSK dep.root hEd hrd
   heap := hi.heap.sweepR
   nvSt := hi.nvSt
   noInout := hi.noInout
@@ -509,8 +638,17 @@ theorem MInv.sweepR {Γ : Ctx} (hi : MInv m Γ) : MInv (m.sweepR R) Γ where
   held := hi.held
   pkgs := hi.pkgs
   noPkg := hi.noPkg
-  armed v E sl hE hsl := (hi.armed v E sl hE hsl).sweep hR (Kept.of_slot hR hsl)
-  shares v E sl T hE hsl hown hT := (hi.shares v E sl T hE hsl hown hT).sweep (Kept.of_slot hR hsl T hT)
+  armed v E sl hE hsl := by
+    have hsl : m.st v = some sl := hsl
+    obtain ⟨sl', hsl', _, hs⟩ := hi.slot v E hE
+    rw [hsl] at hsl'; cases hsl'
+    refine (hi.armed v E sl hE hsl).sweep hR hi.heap.staticUniq hsl hs.1 fun hdb hos hn dep hd hnm => ?_
+    obtain ⟨Er, hEr, hro⟩ := hi.wf.dtor v E hE hdb hos (Or.inl hn) dep hd hnm
+    exact hi.rootSK dep.root hEr hro
+  shares v E sl T hE hsl hown hT := by
+    have hx : m.st v = some ⟨true, some T⟩ := by
+      obtain ⟨o, val⟩ := sl; simp only at hT hown; subst hT hown; exact hsl
+    exact (hi.shares v E sl T hE hsl hown hT).sweep (Kept.slot hR hx)
   blocks k bl hk := by
     obtain ⟨hk0, hr⟩ := Mem.sweepR_blk.mp hk
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk0
@@ -525,6 +663,62 @@ theorem MInv.sweepR {Γ : Ctx} (hi : MInv m Γ) : MInv (m.sweepR R) Γ where
 end
 
 theorem MInv.sweep {m : Mem} {Γ : Ctx} (hi : MInv m Γ) : MInv m.sweep Γ := hi.sweepR fun _ h => h
+
+/-! ### A3.2's second cut: the same over the blocks as their holders see them
+
+A store whose blocks are another's as their holders see them (`rdBlk`: a
+lock's payload left out) has the same roots, nodes and counted-share
+reach, so what is kept by counted shares in one is in the other. -/
+
+section
+variable {m m' : Mem} (hst : m'.st = m.st) (hb : m'.blk = rdBlk m.blk)
+include hst hb
+
+theorem RootNode.of_rdBlk {r : Var} {n : Val} (h : RootNode m' r n) : RootNode m r n := by
+  have back : ∀ {k bl}, m'.blk k = some bl → ∃ bl0, m.blk k = some bl0 ∧ bl.kind = bl0.kind ∧ bl.rd = bl0.rd :=
+    fun hk => by
+      rw [hb] at hk
+      obtain ⟨bl0, hk0, rfl⟩ := rdBlk_some.mp hk
+      exact ⟨bl0, hk0, Blk.rdOnly_kind bl0, Blk.rdOnly_rd bl0⟩
+  rcases h with ⟨T, hT, ht⟩ | ⟨v, c, hv, ht, hn⟩ | ⟨v, d, o, l, hv, ht, hn⟩ | ⟨v, k, q, hv, ht, he⟩ |
+    ⟨v, k, hv, ht, he⟩
+  · exact Or.inl ⟨T, hst ▸ hT, ht⟩
+  · refine Or.inr (Or.inl ⟨v, c, hst ▸ hv, ht, ?_⟩)
+    rcases hn with ⟨x, T, hT, hs, hn⟩ | ⟨k, bl, hk, hs, hn⟩
+    · exact Or.inl ⟨x, T, hst ▸ hT, hs, hn⟩
+    · obtain ⟨bl0, hk0, _, hrd⟩ := back hk
+      exact Or.inr ⟨k, bl0, hk0, hrd ▸ hs, hn⟩
+  · refine Or.inr (Or.inr (Or.inl ⟨v, d, o, l, hst ▸ hv, ht, ?_⟩))
+    rcases hn with ⟨x, T, hT, hs, hn⟩ | ⟨k, bl, hk, hs, ty, c, es, he, hks⟩
+    · exact Or.inl ⟨x, T, hst ▸ hT, hs, hn⟩
+    · obtain ⟨bl0, hk0, hkd, hrd⟩ := back hk
+      exact Or.inr ⟨k, bl0, hk0, hrd ▸ hs, ty, c, es, he, hkd ▸ hks⟩
+  · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨v, k, q, hst ▸ hv, ht, he⟩)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨v, k, hst ▸ hv, ht, he⟩)))
+
+theorem SReached.to_rdBlk {k : Nat} (h : SReached m k) : SReached m' k := by
+  induction h with
+  | root hx hs => exact .root (hst ▸ hx) hs
+  | @pay _ _ bl _ hk hs ih =>
+    refine .pay ih (bl := bl.rdOnly) (by rw [hb]; exact rdBlk_some.mpr ⟨bl, hk, rfl⟩) ?_
+    rw [Blk.rdOnly_rd]; exact hs
+
+theorem SLoc.to_rdBlk {n : Val} (h : SLoc m n) : SLoc m' n := by
+  rcases h with ⟨x, T, hx, h⟩ | ⟨k, bl, hk, h, hr | ⟨hks, hns, x, sl, w, d, o, l, hx, hw, hs, hd⟩⟩
+  · exact .inl ⟨x, T, hst ▸ hx, h⟩
+  · exact .inr ⟨k, bl.rdOnly, by rw [hb]; exact rdBlk_some.mpr ⟨bl, hk, rfl⟩, by rw [Blk.rdOnly_rd]; exact h,
+      .inl (hr.to_rdBlk hst hb)⟩
+  · refine .inr ⟨k, bl.rdOnly, by rw [hb]; exact rdBlk_some.mpr ⟨bl, hk, rfl⟩, by rw [Blk.rdOnly_rd]; exact h,
+      .inr ⟨by rw [Blk.rdOnly_kind]; exact hks, hns, x, sl, w, d, o, l, hst ▸ hx, hw, hs, ?_⟩⟩
+    rw [Blk.rdOnly_rd]; exact hd
+
+theorem RootSK.to_rdBlk {r : Var} (h : RootSK m r) : RootSK m' r := fun n0 h0 => by
+  obtain ⟨h1, h2⟩ := h n0 (h0.of_rdBlk hst hb)
+  exact ⟨fun k hs => (h1 k hs).to_rdBlk hst hb, fun t c d es hs => (h2 t c d es hs).to_rdBlk hst hb⟩
+
+end
+
+
 
 /-- **The sweep keeps `Covers`**: it frees exactly the unreached payloads,
     and keeps the reached ones. -/
@@ -545,7 +739,11 @@ theorem Mem.sweep_empty {m : Mem} (h : ∀ x o v, m.st x ≠ some ⟨o, some v�
   have hnr : ∀ k, ¬ Reached m.vals m.blk k := by
     intro k hr
     induction hr with
-    | root hv _ => obtain ⟨x, o, hx⟩ := hv; exact h x o _ hx
+    | root hv _ =>
+      obtain ⟨x, sl, hx, hro⟩ := hv
+      rcases hro with rfl | ⟨w, _, _, _, rfl, _, _⟩
+      · exact h x _ _ hx
+      · exact h x _ _ hx
     | pay _ _ _ ih => exact ih
   cases hk : m.sweep.blk k with
   | none => rfl
@@ -559,6 +757,14 @@ theorem Reached.of_roots {R R' : Val → Prop} {B : Nat → Option Blk} {k : Nat
   | root hv hr => exact .root (hR _ hv _ hr) hr
   | pay _ hk hr ih => exact .pay ih hk hr
 
+/-- AGORA-1158: ... or when every root that refers to a block is part of
+    one of them. -/
+theorem Reached.of_rootsSub {R R' : Val → Prop} {B : Nat → Option Blk} {k : Nat} (h : Reached R B k)
+    (hR : ∀ v, R v → ∃ v', R' v' ∧ Sub v v') : Reached R' B k := by
+  induction h with
+  | root hv hr => obtain ⟨v', h', hs⟩ := hR _ hv; exact .root h' (hr.sub hs)
+  | pay _ hk hr ih => exact .pay ih hk hr
+
 /-- What a `recover` frame's store reached outside the frame, the store
     reaches: its slots there are the frame's store's, and every block on the
     way is kept (`CatchOK`). -/
@@ -570,14 +776,14 @@ theorem Reached.catch {m m0 : Mem} {x : Var} {sp : List Var}
   have hrefers : ∀ {v k}, Reached (OutVals m0 x sp) (rdBlk m0.blk) k → Refers (rdBlk m0.blk) v k →
       Refers (rdBlk m.blk) v k := by
     intro v k hk hr
-    rcases Refers.rdBlk_iff.mp hr with h | ⟨bl, hbl, h⟩
+    rcases Refers.rdBlk_iff.mp hr with h | ⟨bl, hbl, hs, h⟩
     · exact Or.inl h
     · obtain ⟨bl', h1, h2⟩ := hb k bl hbl hk
-      exact Refers.rdBlk_iff.mpr (Or.inr ⟨bl', h1, by rw [h2.rd]; exact h⟩)
+      exact Refers.rdBlk_iff.mpr (Or.inr ⟨bl', h1, h2.2.1.trans hs, by rw [h2.rd]; exact h⟩)
   induction h with
   | root hv hr =>
-    obtain ⟨y, o, hy, hyx, h0⟩ := hv
-    exact .root ⟨y, o, by rw [hst y hy hyx]; exact h0⟩ (hrefers (.root ⟨y, o, hy, hyx, h0⟩ hr) hr)
+    obtain ⟨y, sl, hy, hyx, h0, hro⟩ := hv
+    exact .root ⟨y, sl, by rw [hst y hy hyx]; exact h0, hro⟩ (hrefers (.root ⟨y, sl, hy, hyx, h0, hro⟩ hr) hr)
   | pay hr' hk hr ih =>
     obtain ⟨bl0, hk0, rfl⟩ := rdBlk_some.mp hk
     obtain ⟨bl', h1, h2⟩ := hb _ _ hk0 hr'

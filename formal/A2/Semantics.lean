@@ -137,8 +137,12 @@ end
 
 /-! ### A3.1: blocks are collected by reachability
 
-A block lives while some slot's value, or the payload of a block that lives,
-holds a share of it or a handle into its payload.  A payload holds only
+A block lives while an owned slot's value, or the payload of a block that
+lives, holds a share of it (AGORA-1158: the runtime counts these, and no
+other).  A literal's `static` block, which holds no count, lives while a
+view a slot holds reads it.  A handle or a view into any other block keeps
+nothing: the memory invariant shows that every one it holds valid lands in
+a block that lives by its shares (`A2/ShareKept.lean`).  A payload holds only
 shares of older blocks (its value was made before the block), so nothing
 cycles, and the blocks nothing reaches are exactly those the runtime's
 count would have freed, one after the other, newest first; the model frees
@@ -160,11 +164,12 @@ macro "scases " h:term : tactic =>
     (A3.5) a cell share. -/
 def ShareIn (k : Nat) (v : Val) : Prop := (∃ p, Sub (Val.share k p) v) ∨ Sub (.cell k) v
 
-/-- `v` refers to block `k` of `B`: it holds a share of it, or a handle whose
-    address lies in its payload. -/
+/-- `v` refers to block `k` of `B`: it holds a share of it, or (AGORA-980) a
+    view of a literal's text, the payload of a `static` block.  AGORA-1158:
+    a handle, or a view of any other block, refers to nothing: the runtime
+    counts no such reference. -/
 def Refers (B : Nat → Option Blk) (v : Val) (k : Nat) : Prop :=
-  ShareIn k v ∨ ∃ bl, B k = some bl ∧
-    ((∃ c, Sub (.href c) v ∧ c ∈ bl.rd.ids) ∨ ∃ d o l, Sub (.view d o l) v ∧ d ∈ bl.rd.ids)
+  ShareIn k v ∨ ∃ bl, B k = some bl ∧ bl.kind = .static ∧ ∃ d o l, Sub (.view d o l) v ∧ d ∈ bl.rd.ids
 
 /-- A3.2's second cut: what a block's payload keeps alive, whatever its kind:
     the payload it holds — an `arc` block's and a view's (what their holders
@@ -192,8 +197,14 @@ def Blk.rdOnly (bl : Blk) : Blk :=
 
 def rdBlk (B : Nat → Option Blk) : Nat → Option Blk := fun k => (B k).map Blk.rdOnly
 
-/-- What a store's slots hold. -/
-def Mem.vals (m : Mem) (v : Val) : Prop := ∃ x o, m.st x = some ⟨o, some v⟩
+/-- AGORA-1158: what a slot roots the sweep at: an owned slot's value, and
+    every view a borrowed slot's value holds (a literal's text lives while
+    a view of it does; a borrowed slot's shares are counted by no one). -/
+def Slot.Root (sl : Slot) (v : Val) : Prop :=
+  sl = ⟨true, some v⟩ ∨ ∃ w d o l, sl = ⟨false, some w⟩ ∧ v = .view d o l ∧ Sub v w
+
+/-- The sweep's roots in a store: what its slots root it at. -/
+def Mem.vals (m : Mem) (v : Val) : Prop := ∃ x sl, m.st x = some sl ∧ sl.Root v
 
 /-- An address the payload of a block nothing reaches owns: the sweep frees it. -/
 def Unreached (R : Val → Prop) (B : Nat → Option Blk) (i : Nat) : Prop :=

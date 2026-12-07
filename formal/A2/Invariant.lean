@@ -1043,10 +1043,11 @@ def Covered (m : Mem) (i : Nat) : Prop := (∃ x t, OwnedAt m x t ∧ i ∈ t.id
 /-- Nothing leaks: every live address is covered. -/
 def Covers (m : Mem) : Prop := ∀ i, m.alloc i = true → Covered m i
 
-/-- A3.1: the values a `recover` frame's store `m0` holds outside the scopes
-    `sp` the frame has opened, and its result `x`. -/
+/-- A3.1: the roots (`Slot.Root`, AGORA-1158) a `recover` frame's store
+    `m0` holds outside the scopes `sp` the frame has opened, and its result
+    `x`. -/
 def OutVals (m0 : Mem) (x : Var) (sp : List Var) (v : Val) : Prop :=
-  ∃ y o, y ∉ sp ∧ y ≠ x ∧ m0.st y = some ⟨o, some v⟩
+  ∃ y sl, y ∉ sp ∧ y ≠ x ∧ m0.st y = some sl ∧ sl.Root v
 
 /-- A `recover` frame returns to its caller's store: every binding outside
     the frames it has opened (and its result `x`) is as the caller left it,

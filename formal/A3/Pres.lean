@@ -242,7 +242,7 @@ theorem CParts.thread_of {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) (hR : Re
 /-- The roots no step of the `i`-th thread changes: the values the other
     threads hold, and (A3.6) the module globals'. -/
 def Cfg.rootsBut (C : Cfg) (i : Nat) (v : Val) : Prop :=
-  (∃ (j : Nat) (t : Thread), j ≠ i ∧ C.ths[j]? = some t ∧ ∃ x o, t.st x = some ⟨o, some v⟩) ∨
+  (∃ (j : Nat) (t : Thread), j ≠ i ∧ C.ths[j]? = some t ∧ ∃ x sl, t.st x = some sl ∧ sl.Root v) ∨
     C.globVals v
 
 /-- What is reached from two sets of roots is reached from one of them: a
@@ -261,27 +261,27 @@ theorem Reached.or {R1 R2 : Val → Prop} {B : Nat → Option Blk} {k : Nat}
 
 theorem Cfg.roots_split {C : Cfg} {i : Nat} {t : Thread} (hi : C.ths[i]? = some t) {v : Val}
     (h : C.roots v) : (C.view t).vals v ∨ C.rootsBut i v := by
-  rcases h with ⟨j, tj, hj, x, o, hx⟩ | h
+  rcases h with ⟨j, tj, hj, x, sl, hx, hro⟩ | h
   · by_cases hji : j = i
-    · subst hji; rw [hi] at hj; cases hj; exact .inl ⟨x, o, hx⟩
-    · exact .inr (.inl ⟨j, tj, hji, hj, x, o, hx⟩)
+    · subst hji; rw [hi] at hj; cases hj; exact .inl ⟨x, sl, hx, hro⟩
+    · exact .inr (.inl ⟨j, tj, hji, hj, x, sl, hx, hro⟩)
   · exact .inr (.inr h)
 
 /-- Thread `i`'s step leaves the other threads' slots as they were, and
     (A3.6) writes no global (`Step.gl`). -/
 theorem Cfg.rootsBut_put {C : Cfg} {i : Nat} {m' : Mem} {s' : Stmt} (hgl : m'.gl = C.gl) {v : Val}
     (h : C.rootsBut i v) : (C.put i m' s').roots v := by
-  rcases h with ⟨j, tj, hji, hj, x, o, hx⟩ | ⟨g, hg⟩
-  · exact .inl ⟨j, tj, by simp only [Cfg.put]; rw [List.getElem?_set_ne (Ne.symm hji)]; exact hj, x, o, hx⟩
+  rcases h with ⟨j, tj, hji, hj, x, sl, hx, hro⟩ | ⟨g, hg⟩
+  · exact .inl ⟨j, tj, by simp only [Cfg.put]; rw [List.getElem?_set_ne (Ne.symm hji)]; exact hj, x, sl, hx, hro⟩
   · exact .inr ⟨g, by show m'.gl g = some v; rw [hgl]; exact hg⟩
 
 /-- What the stepping thread's slots hold after its step is a root of the
     configuration it writes back. -/
 theorem Cfg.put_vals {C : Cfg} {i : Nat} {t : Thread} (hi : C.ths[i]? = some t) {m' : Mem} {s' : Stmt}
     {v : Val} (h : m'.vals v) : (C.put i m' s').roots v := by
-  obtain ⟨x, o, hx⟩ := h
+  obtain ⟨x, sl, hx, hro⟩ := h
   have hlt : i < C.ths.length := (List.getElem?_eq_some_iff.mp hi).1
-  exact .inl ⟨i, ⟨m'.st, m'.nv, s'⟩, by simp [Cfg.put, hlt], x, o, hx⟩
+  exact .inl ⟨i, ⟨m'.st, m'.nv, s'⟩, by simp [Cfg.put, hlt], x, sl, hx, hro⟩
 
 /-- A3.2's second cut: **what other roots reach before a thread's step, the
     roots after it reach**: every block is kept (`Step.blk`), a payload that

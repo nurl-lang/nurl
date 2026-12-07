@@ -55,9 +55,10 @@ def Cfg.put (C : Cfg) (i : Nat) (m : Mem) (s : Stmt) : Cfg :=
   { alloc := m.alloc, nid := m.nid, blk := m.blk, gl := m.gl, ths := C.ths.set i ⟨m.st, m.nv, s⟩,
     taken := m.taken }
 
-/-- A3.1: the values the threads' slots hold. -/
+/-- A3.1: the roots the threads' slots hold (`Slot.Root`, AGORA-1158: an
+    owned slot's value, and every view a borrowed one holds). -/
 def Cfg.vals (C : Cfg) (v : Val) : Prop :=
-  ∃ (j : Nat) (t : Thread), C.ths[j]? = some t ∧ ∃ x o, t.st x = some ⟨o, some v⟩
+  ∃ (j : Nat) (t : Thread), C.ths[j]? = some t ∧ ∃ x sl, t.st x = some sl ∧ sl.Root v
 
 /-- A3.6: the values the module globals hold. -/
 def Cfg.globVals (C : Cfg) (v : Val) : Prop := ∃ g, C.gl g = some v

@@ -343,8 +343,8 @@ theorem Mem.sweepD_empty (h : ∀ x o v, m.st x ≠ some ⟨o, some v⟩) (hn : 
     m.sweepD.blk k = none := by
   -- a root of the marking sweep is a pinned block's payload, and that block is left an orphan
   have hroot : ∀ v, RootsD m.vals m.blk v → False := by
-    rintro v ((⟨x, o, hx⟩ | ⟨k0, n, f, u, hk0⟩) | ⟨k0, n, f, u, kd, htop, hk0⟩)
-    · exact h x o v hx
+    rintro v ((⟨x, sl, hx, hro⟩ | ⟨k0, n, f, u, hk0⟩) | ⟨k0, n, f, u, kd, htop, hk0⟩)
+    · rcases hro with rfl | ⟨w, _, _, _, rfl, _, _⟩ <;> exact h x _ _ hx
     · have hp : Pinned m.vals m.blk k0 := Or.inr ⟨n, f, u, v, hk0⟩
       by_cases hr : Reached (RootsD m.vals m.blk) m.blk k0
       · exact hn ⟨k0, n, f, u, v, sweepBlkD_reached hk0 hr⟩
@@ -379,9 +379,9 @@ theorem Reached.none_refers {R : Val → Prop} {B : Nat → Option Blk} {k : Nat
 
 /-- **A share a slot holds keeps its block as it was** (the witness's first
     drop: the clone's scope ends, the other share is still in a slot). -/
-theorem Mem.sweepD_keeps {k : Nat} {bl : Blk} (hk : m.blk k = some bl) {x : Var} {o : Bool} {v : Val}
-    (hx : m.st x = some ⟨o, some v⟩) (hr : Refers m.blk v k) : m.sweepD.blk k = some bl :=
-  sweepBlkD_reached hk (.root (Or.inl (Or.inl ⟨x, o, hx⟩)) hr)
+theorem Mem.sweepD_keeps {k : Nat} {bl : Blk} (hk : m.blk k = some bl) {x : Var} {v : Val}
+    (hx : m.st x = some ⟨true, some v⟩) (hr : Refers m.blk v k) : m.sweepD.blk k = some bl :=
+  sweepBlkD_reached hk (.root (Or.inl (Or.inl ⟨x, _, hx, Or.inl rfl⟩)) hr)
 
 /-- Agora #831: a block whose payload the marking sweep reads as a root of
     its top-orphan test when no root reaches it: an `arc` or a lock block of
@@ -462,7 +462,10 @@ theorem Mem.sweepD_marks {k n f : Nat} {u : Ty} {p : Val} {kd : BKind} (hkd : kd
     (hv : ∀ x o v, m.st x = some ⟨o, some v⟩ → ¬ Refers m.blk v k)
     (hb : ∀ k' bl', m.blk k' = some bl' → ¬ Refers m.blk bl'.keeps k) :
     m.sweepD.blk k = some ⟨Ty.nest n (.dtor f u), .dead, some p⟩ :=
-  sweepBlkD_marks (CutOff.one (fun _ ⟨x, o, hx⟩ => hv x o _ hx) hb) hkd hk rfl
+  sweepBlkD_marks (CutOff.one (fun _ ⟨x, sl, hx, hro⟩ hr => by
+    obtain ⟨w, hw, hrw⟩ := hro.refers hr
+    obtain ⟨o, val⟩ := sl; simp only at hw; subst hw
+    exact hv x o w hx hrw) hb) hkd hk rfl
 
 /-- **Agora #831: ... and so is one cut off from the slots together with
     blocks that still refer to it** (`CutOff`): a lock block whose last

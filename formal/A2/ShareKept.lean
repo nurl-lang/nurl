@@ -1,6 +1,6 @@
 module
 
-public import A2.Count
+public import A2.Heap
 
 @[expose] public section
 
@@ -28,13 +28,28 @@ or (a view of a literal's text) in a `static` block:
 
 namespace A2
 
+/-- **Reached through counted shares**: a block an owned slot's tree holds a
+    share of, or one what holders read of a block so reached does (`Blk.rd`:
+    a lock's payload, which no one reads, may change while a lock share is
+    held, so what it reaches is no place a borrow lands). -/
+inductive SReached (m : Mem) : Nat → Prop
+  | root {x : Var} {T : Val} {k : Nat} : m.st x = some ⟨true, some T⟩ → ShareIn k T → SReached m k
+  | pay {k k' : Nat} {bl : Blk} :
+      SReached m k' → m.blk k' = some bl → ShareIn k bl.rd → SReached m k
+
+/-- A block whose payload a view some slot holds reads (the sweep roots at
+    every view a slot holds: a literal's text lives while one reads it). -/
+def SViewed (m : Mem) (bl : Blk) : Prop :=
+  ∃ x sl w d o l, m.st x = some sl ∧ sl.val = some w ∧ Sub (.view d o l) w ∧ d ∈ bl.rd.ids
+
 /-- AGORA-1158 (B): `n` lies where counted shares keep it: in an owned
     slot's tree, or in what holders read of a block reached through
     counted shares, or of a `static` literal's block (when it holds no
     share: a literal's text holds integers). -/
 def SLoc (m : Mem) (n : Val) : Prop :=
   (∃ x T, m.st x = some ⟨true, some T⟩ ∧ Sub n T) ∨
-    ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd ∧ (SReached m k ∨ (bl.kind = .static ∧ ∀ k', ¬ ShareIn k' n))
+    ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd ∧
+      (SReached m k ∨ (bl.kind = .static ∧ (∀ k', ¬ ShareIn k' n) ∧ SViewed m bl))
 
 theorem ShareIn.not_int {k j : Nat} : ¬ ShareIn k (.int j) := fun h => by
   rcases h with ⟨p, hp⟩ | hp
@@ -72,17 +87,16 @@ section
 variable {m : Mem}
 
 theorem SLoc.sub {n w : Val} (h : SLoc m n) (hs : Sub w n) : SLoc m w := by
-  rcases h with ⟨x, T, hx, h⟩ | ⟨k, bl, hk, h, hr | ⟨hst, hns⟩⟩
+  rcases h with ⟨x, T, hx, h⟩ | ⟨k, bl, hk, h, hr | ⟨hst, hns, hvw⟩⟩
   · exact .inl ⟨x, T, hx, hs.trans h⟩
   · exact .inr ⟨k, bl, hk, hs.trans h, .inl hr⟩
-  · exact .inr ⟨k, bl, hk, hs.trans h, .inr ⟨hst, fun k' h' => hns k' (h'.sub hs)⟩⟩
+  · exact .inr ⟨k, bl, hk, hs.trans h, .inr ⟨hst, fun k' h' => hns k' (h'.sub hs), hvw⟩⟩
 
 /-- The shares of what lies where counted shares keep it are so reached. -/
 theorem SLoc.share {n : Val} (h : SLoc m n) {k : Nat} (hs : ShareIn k n) : SReached m k := by
-  rcases h with ⟨x, T, hx, h⟩ | ⟨kb, bl, hk, h, hr | ⟨_, hns⟩⟩
+  rcases h with ⟨x, T, hx, h⟩ | ⟨kb, bl, hk, h, hr | ⟨_, hns, _⟩⟩
   · exact .root hx (hs.sub h)
-  · obtain ⟨p, hp, hsp⟩ := ShareIn.rd_pay (hs.sub h)
-    exact .pay hr hk hp hsp
+  · exact .pay hr hk (hs.sub h)
   · exact absurd hs (hns k)
 
 /-- AGORA-1158 (B): what root `r` reaches is kept by counted shares: each
@@ -97,9 +111,7 @@ def RootSK (m : Mem) (r : Var) : Prop :=
 theorem RootSK.shReach {r : Var} (h : RootSK m r) {k : Nat} (hr : ShReach m r k) : SReached m k := by
   induction hr with
   | node h0 hs => exact (h _ h0).1 _ hs
-  | pay _ hk hs ih =>
-    obtain ⟨p, hp, hsp⟩ := ShareIn.rd_pay hs
-    exact .pay ih hk hp hsp
+  | pay _ hk hs ih => exact .pay ih hk hs
 
 theorem Landed.sloc {dep : Dep} {t : Ty} {c d : Nat} {es : List Val} (h : Landed m dep (.node t c d es))
     (hr : RootSK m dep.root) : SLoc m (.node t c d es) := by
@@ -275,7 +287,8 @@ theorem MInv.rootSK {m : Mem} {Γ : Ctx} (hi : MInv m Γ) :
     · have heq := dataAt_unique hi.heap hn.dataAt (Or.inr ⟨kb, bl, hkb, hs, .int, c', es', rfl⟩)
       subst heq
       have hloc : SLoc m (.node .int c' d es') :=
-        .inr ⟨kb, bl, hkb, hs, .inr ⟨hst, fun k' => ShareIn.not_intVec hw⟩⟩
+        .inr ⟨kb, bl, hkb, hs, .inr ⟨hst, fun k' => ShareIn.not_intVec hw,
+          r, _, v, d, o, l, hv, rfl, ht.sub, hs.ids d (by simp [Val.ids])⟩⟩
       exact ⟨fun k hs => hloc.share hs, fun t c d es hs => hloc.sub hs⟩
   · -- a share at the top: it lands through a dependency
     obtain ⟨hok, hdeps⟩ := hbor v hv

@@ -4323,15 +4323,14 @@ theorem Step.blk {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) : 
 A lock block's payload may hold shares, and keeps their blocks alive
 (`Reached`).  A step changes a lock's payload only by taking a part of it
 out to the stepping thread (a check-out, a received element), adding to it,
-or changing what owns no address; so a share (or any handle: `Val.leaf`) a
-payload held is still in it afterwards, or in one of the thread's slots
+or changing what owns no address; so a share (or a view: `Val.leaf`) a
+payload held is still in it afterwards, or at a root of the thread's slots
 (`Step.leafKeep`).  A3 reads this to show that what another thread reached
 through a lock it still reaches, or the stepping thread does. -/
 
-/-- A value `Sub` does not look into and that is no tree: a handle or a
-    share, what `Refers` looks for. -/
+/-- A value `Sub` does not look into and that is no tree: a share or a
+    view, what `Refers` looks for (AGORA-1158: a handle refers to none). -/
 def Val.leaf : Val → Prop
-  | .href _ => True
   | .view _ _ _ => True
   | .arc _ _ => True
   | .lk _ => True
@@ -4368,18 +4367,31 @@ theorem Sub.leaf_node {w : Val} (hw : w.leaf) {t : Ty} {c d : Nat} {es : List Va
 /-- What refers to a block does so through one handle or share it holds. -/
 theorem Refers.leaf {B : Nat → Option Blk} {v : Val} {k : Nat} (h : Refers B v k) :
     ∃ w, w.leaf ∧ Sub w v ∧ ∀ v', Sub w v' → Refers B v' k := by
-  rcases h with (⟨p, hp⟩ | hp) | ⟨bl, hk, ⟨c, hc, hci⟩ | ⟨d, o, l, hd, hdi⟩⟩
+  rcases h with (⟨p, hp⟩ | hp) | ⟨bl, hk, hst, d, o, l, hd, hdi⟩
   · refine ⟨Val.share k p, by cases p <;> trivial, hp, fun v' h => Or.inl (Or.inl ⟨p, h⟩)⟩
   · exact ⟨.cell k, trivial, hp, fun v' h => Or.inl (Or.inr h)⟩
-  · exact ⟨.href c, trivial, hc, fun v' h => Or.inr ⟨bl, hk, Or.inl ⟨c, h, hci⟩⟩⟩
-  · exact ⟨.view d o l, trivial, hd, fun v' h => Or.inr ⟨bl, hk, Or.inr ⟨d, o, l, h, hdi⟩⟩⟩
+  · exact ⟨.view d o l, trivial, hd, fun v' h => Or.inr ⟨bl, hk, hst, d, o, l, h, hdi⟩⟩
+
+/-- AGORA-1158: a leaf of what a slot holds lies at a root of it: the slot
+    owns its value, or the value owns nothing, so is a view. -/
+theorem Slot.Root.of_leaf {o : Bool} {v w : Val} (hw : w.leaf) (hs : Sub w v) (ho : o = true ∨ v.owns = false) :
+    ∃ v', Slot.Root ⟨o, some v⟩ v' ∧ Sub w v' := by
+  cases o with
+  | true => exact ⟨v, Or.inl rfl, hs⟩
+  | false =>
+    have hv : v.owns = false := by simpa using ho
+    cases v with
+    | int n => rw [hs.int_eq] at hw; exact absurd hw id
+    | href c => cases hs; exact absurd hw id
+    | view d o l => cases hs; exact ⟨.view d o l, Or.inr ⟨_, d, o, l, rfl, rfl, Sub.refl _⟩, Sub.refl _⟩
+    | _ => simp [Val.owns] at hv
 
 /-- A3.2's second cut: **a right-hand side keeps what a payload holds**: in
     the block's payload, or in the value it hands back (a received element,
     a taken payload). -/
 theorem EvalR.leafKeep {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.ok v o m'))
     {k : Nat} {bl : Blk} (hk : m.blk k = some bl) {w : Val} (hw : w.leaf) (hs : Sub w bl.keeps) :
-    (∃ bl', m'.blk k = some bl' ∧ Sub w bl'.keeps) ∨ Sub w v := by
+    (∃ bl', m'.blk k = some bl' ∧ Sub w bl'.keeps) ∨ (Sub w v ∧ (o = true ∨ v.owns = false)) := by
   have same : ∀ {m1 : Mem}, m1.blk = m.blk → ∃ bl', m1.blk k = some bl' ∧ Sub w bl'.keeps :=
     fun he => ⟨bl, by rw [he]; exact hk, hs⟩
   -- a new block at a fresh key keeps the others
@@ -4427,7 +4439,7 @@ theorem EvalR.leafKeep {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m 
       rcases Sub.leaf_pair hw hs with hs1 | hs1
       · obtain ⟨e, he, hs2⟩ := Sub.leaf_node hw hs1
         rcases List.mem_cons.mp he with he1 | he1
-        · subst he1; exact .inr (Sub.inr hs2)
+        · subst he1; exact .inr ⟨Sub.inr hs2, .inl rfl⟩
         · refine .inl ⟨⟨t, .lock, some (.pair (.node u c d es) (.int f))⟩, by simp [upd], ?_⟩
           simp only [Blk.keeps_mk, Option.getD_some]
           exact Sub.fst (Sub.child he1 hs2)
@@ -4444,7 +4456,7 @@ theorem EvalR.leafKeep {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m 
     · exact .inl (other _ he)
   | @lockTake a o k0 t v1 _ hk0 _ =>
     by_cases he : k = k0
-    · subst he; rw [hk0] at hk; cases hk; exact .inr (by simpa using hs)
+    · subst he; rw [hk0] at hk; cases hk; exact .inr ⟨by simpa using hs, (Bool.eq_false_or_eq_true _)⟩
     · exact .inl (other _ he)
   | @lockRestore a y o k0 t v1 m1 _ h1 hk0 =>
     have hk1 : m1.blk k = some bl := by rw [TakeVal.blk h1]; exact hk
@@ -4497,29 +4509,33 @@ theorem Step.leafKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     intro k bl hk w hw hs
     rcases he.leafKeep hk hw hs with h | h
     · exact .inl h
-    · exact .inr ⟨v, ⟨x, o, by simp [Mem.set, upd]⟩, h⟩
+    · obtain ⟨v', hro, hs'⟩ := Slot.Root.of_leaf hw h.1 h.2
+      exact .inr ⟨v', ⟨x, _, by simp [Mem.set, upd], hro⟩, hs'⟩
   | @letd m' x f r s v o _ he =>
     intro k bl hk w hw hs
     rcases he.leafKeep hk hw hs with h | h
     · exact .inl h
-    · exact .inr ⟨v, ⟨x, o, by simp [Mem.set, upd]⟩, h⟩
+    · obtain ⟨v', hro, hs'⟩ := Slot.Root.of_leaf hw h.1 h.2
+      exact .inr ⟨v', ⟨x, _, by simp [Mem.set, upd], hro⟩, hs'⟩
   | @assign m1 x r v o sl a' _ he _ _ =>
     intro k bl hk w hw hs
     rcases he.leafKeep hk hw hs with h | h
     · exact .inl h
-    · exact .inr ⟨v, ⟨x, o, by simp [Mem.set, upd]⟩, h⟩
+    · obtain ⟨v', hro, hs'⟩ := Slot.Root.of_leaf hw h.1 h.2
+      exact .inr ⟨v', ⟨x, _, by simp [Mem.set, upd], hro⟩, hs'⟩
   | @withLock a x s0 k0 t v _ hk0 _ _ =>
     intro k bl hk w hw hs
     by_cases he : k = k0
     · subst he; rw [hk0] at hk; cases hk
-      exact .inr ⟨v, ⟨x, v.owns, by simp [Mem.set, upd]⟩, by simpa using hs⟩
+      obtain ⟨v', hro, hs'⟩ := Slot.Root.of_leaf (o := v.owns) hw (by simpa using hs) (Bool.eq_false_or_eq_true _)
+      exact .inr ⟨v', ⟨x, _, by simp [Mem.set, upd], hro⟩, hs'⟩
     · exact .inl ⟨bl, by show upd m.blk k0 _ k = some bl; rw [upd_ne _ _ he]; exact hk, hs⟩
   | @reap r0 k0 n f u p _ hk0 _ =>
     -- Agora #610: the reaped payload is in the fresh binding
     intro k bl hk w hw hs
     by_cases he : k = k0
     · subst he; rw [hk0] at hk; cases hk
-      exact .inr ⟨p, ⟨m.nv, true, by simp [Mem.set, upd]⟩, by simpa using hs⟩
+      exact .inr ⟨p, ⟨m.nv, _, by simp [Mem.set, upd], Or.inl rfl⟩, by simpa using hs⟩
     · exact .inl ⟨bl, by show upd m.blk k0 _ k = some bl; rw [upd_ne _ _ he]; exact hk, hs⟩
   | letcall _ _ hb =>
     intro k bl hk w hw hs

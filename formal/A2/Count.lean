@@ -1,6 +1,7 @@
 module
 
 public import A2.Rhs
+public import A2.ShareKept
 
 @[expose] public section
 
@@ -209,12 +210,6 @@ theorem sum_pos_of_mem : ∀ {l : List Nat} {a : Nat}, a ∈ l → 0 < a → 0 <
   | _ :: _, _, .head _, h => by simp only [List.sum_cons]; omega
   | _ :: _, _, .tail _ hm, h => by simp only [List.sum_cons]; have := sum_pos_of_mem hm h; omega
 
-/-- **Reached through counted shares**: a block an owned slot's tree holds a
-    share of, or one the payload of a block so reached does. -/
-inductive SReached (m : Mem) : Nat → Prop
-  | root {x : Var} {T : Val} {k : Nat} : m.st x = some ⟨true, some T⟩ → ShareIn k T → SReached m k
-  | pay {k k' : Nat} {bl : Blk} {p : Val} :
-      SReached m k' → m.blk k' = some bl → bl.pay = some p → ShareIn k p → SReached m k
 
 /-- **A block reached through counted shares has a count above zero**: the
     last share on the way is in an owned slot's tree or in a block's
@@ -228,7 +223,8 @@ theorem MInv.count_pos {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} (h : SRea
       sum_pos_of_mem (List.mem_map.mpr ⟨x, List.mem_range.mpr hlt, rfl⟩)
         (by rw [hx]; exact Val.nshare_pos hs)
     omega
-  | @pay _ k' bl p _ hk hp hs =>
+  | @pay _ k' bl _ hk hrd =>
+    obtain ⟨p, hp, hs⟩ := ShareIn.rd_pay hrd
     have hlt : k' < m.nid := hi.heap.bkey k' bl hk
     have : 0 < ((List.range m.nid).map fun j => Blk.nshare k (m.blk j)).sum :=
       sum_pos_of_mem (List.mem_map.mpr ⟨k', List.mem_range.mpr hlt, rfl⟩)
