@@ -216,6 +216,19 @@ theorem Weaker.kill {Γ Γ' : Ctx} (hw : Weaker Γ Γ') (e : Eff) (hv : Bool) (x
         rw [hE] at h1; rw [hE'] at h2; cases h1; cases h2
         exact killE_weaker ((hw.1 v).2 E0 E0' hE hE')
 
+/-- AGORA-1077: a kill ends entries only: what the weaker context held
+    beyond the other it still holds, reaching less. -/
+theorem NewNoReach.kill {Γ Γ' : Ctx} (h : NewNoReach Γ Γ') (e : Eff) (hv : Bool) (x : Var) :
+    NewNoReach (kill e hv x Γ) (kill e hv x Γ') := by
+  intro v E' hv' hl hn d hd hnm
+  simp only [A2.kill] at hv'
+  obtain ⟨E1, h1, rfl⟩ := Option.map_eq_some_iff.mp hv'
+  rw [killE_vdeps] at hd
+  have hl1 := (killE_live_dep hl (by rwa [killE_ty, killE_mode] at hn)).1
+  rcases h v E1 h1 hl1 (by rwa [killE_ty, killE_mode] at hn) d hd hnm with ⟨E, hE, hdE⟩ | hX
+  · exact Or.inl ⟨killE e hv x E, by simp [A2.kill, hE], by rw [killE_vdeps]; exact hdE⟩
+  · exact Or.inr (hX.le (ReachLe.kill e hv x Γ'))
+
 /-- At the end of `x`'s scope, what held `x` by name has ended. -/
 theorem NameWF.exitScope {Γ : Ctx} (h : NameWF Γ) (x : Var) : NameWF (exitScope x Γ) := by
   intro v E' hv' hl hn

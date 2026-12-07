@@ -146,16 +146,61 @@ frozen binding (`push`, `assign`, `editB` and calls ask `x ∉ F`). The
 exceptions are held anchors (`HeldAnch`) at roots whose type holds no
 views, which therefore gain no view.
 
-So the invariant to prove is:
+So the invariant to prove is that no live binding reaches itself through
+its memory dependencies and the borrowed parameters among them. It lives
+in `MInv`, not `CtxWF`, because the frozen-list fact that keeps it at
+`exitRoot` is the run's, not the typing's: `StmtT.wf` cannot preserve it.
 
-* no live binding reaches itself through its memory dependencies and the
-  borrowed parameters among them;
-* with the frozen-list fact that makes `exitRoot` keep it;
-* stated in `CtxWF` (or `Weaker`), so that call frames (`exitsP`,
-  `A2/Call.lean`) and closure frames (`A2/Closure.lean`) carry it too.
+## The third attempt: `NoSelf` in `MInv`, and what `Weaker` must carry
 
-`keep_except`'s self-share case is then vacuous. The other half of the
-gap stays:
+Proven, in `A2/Typing.lean`, `A2/Steps.lean` and `A2/TypingFacts.lean`:
+
+* `Reaches Γ v r`: `v` reaches `r` through a memory dependency, or through
+  a live borrowed parameter that reaches `r`. `NoSelf Γ`: no live binding
+  reaches itself. `ReachLe` (fewer dependencies) and `NoReachX` (a
+  dependency that reaches nothing back) with their laws.
+* `Reaches.first`: a reach takes its first step through the start's own
+  dependency; every later step is through borrowed parameters
+  (`Reaches.of_rootb`), whose entries a weakening keeps.
+* `NoSelf.exitRoot`: the end of a live borrowed parameter's scope keeps
+  `NoSelf`. This is the step the second attempt could not take.
+* `NoSelf.kill`, `exitScope`, `rootTo`, `bindE`, `bindEM`, `pushE`,
+  `noSelf_upd` and `noSelf_add`, for the steps' new contexts.
+
+A working copy carried the field `MInv.noSelf` through `A2/Frame.lean`,
+`A2/Rhs.lean`, `A2/Steps.lean`, `A2/EditB.lean`, `A2/EditBV.lean` and
+`A2/Preservation.lean`; each step proves `NoSelf` of its new context. It
+stops at `MInv.weaker`. A weaker context may hold more dependencies, so
+`NoSelf` of the stronger does not give it. `Weaker` therefore needs a
+fourth part, and its form is constrained:
+
+* `NoSelf Γ'` outright fails. `Weaker.refl` is used at typing level, for
+  example in `StmtT.weakenOut`, `A2/Unfresh.lean` and `A2/Rename.lean`,
+  where no `NoSelf` is known.
+* `NoSelf Γ → NoSelf Γ'` fails too. It is not kept by `Weaker.kill` and
+  `Weaker.exitScope`, which `Exits.under_up` uses at typing level.
+* `NewNoReach Γ Γ'` works for these. Every memory dependency `Γ'` holds
+  beyond `Γ` reaches nothing back. Refl, trans, kill, exitScope, unfresh
+  and a join of two paths keep it. With the borrowed parameters kept, it
+  gives `NoSelf Γ'` from `NoSelf Γ` (`NoSelf.of_new`). At `exitRoot` it
+  comes from `NoSelf.newNoReach` of `NoSelf.exitRoot`.
+
+What remains is `NewNoReach` across a call's lift. `A2/Rename.lean`
+builds about twenty weakenings of a lifted callee context:
+
+* `canon_weaker_sub`;
+* the `PW.setE` sites, whose lifted entries hold more than the callee's
+  (`liftE` adds what the arguments hold, `S.A`, to a borrow that is not
+  fresh).
+
+Each needs a reach argument through `canon`. A frame entry may depend on an
+`inout` argument (`RSetup.OK.Φsat`), so the frame does not separate from
+the callee's bindings for free. `A2/Call.lean`, `A2/Closure.lean` and the
+witnesses follow. The call-entry invariant (`A2/CallInv.lean`) needs
+`NoSelf` of the lifted context in either design.
+
+Once `MInv` has `NoSelf`, `keep_except`'s self-share case is vacuous. The
+other half of the gap stays:
 
 * a dead borrow's slot keeps its value until its scope ends;
 * `Mem.sweepD` roots at every slot;

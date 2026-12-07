@@ -3938,6 +3938,47 @@ theorem CleanDeps.of_reroot {Γ Γ' : Ctx} (hle : CleanLe Γ' Γ) {p : Var} {Ep 
   · obtain ⟨h1, h2⟩ := hc d (List.mem_filter.mpr ⟨mem_reroot_of_ne hdX hdp, hdn⟩)
     exact ⟨h1.mono hle, hle.clean _ h2⟩
 
+theorem comp_isName_false {a k : Kind} (h : (comp a k).isName = false) :
+    a.isName = false ∧ k.isName = false := by
+  cases a <;> cases k <;> simp_all [comp, Kind.isName]
+
+/-- AGORA-1077: what a binding reaches once a borrowed parameter's scope
+    ends it reached before: what depended on the parameter depends on what
+    the parameter depended on, which the parameter reached. -/
+theorem Reaches.exitRoot {Γ' : Ctx} {p : Var} {D : List Dep}
+    (hR : ∀ d ∈ D, d.kind.isName = false →
+      ∃ Ep, Γ' p = some Ep ∧ Ep.mode = .rootb ∧ Ep.live = true ∧ Reaches Γ' p d.root)
+    {v r : Var} (h : Reaches (A2.exitRoot p D Γ') v r) : Reaches Γ' v r := by
+  induction h with
+  | @dir w E d hw hd hnm =>
+    have hwp : w ≠ p := fun h => by subst h; simp [A2.exitRoot] at hw
+    simp only [A2.exitRoot, upd_ne _ _ hwp] at hw
+    obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hw
+    rw [vdeps_reroot] at hd
+    rcases mem_reroot hd with ⟨hd0, _⟩ | ⟨k, d', hpk, hd', rfl⟩
+    · exact .dir h0 hd0 hnm
+    · obtain ⟨hk', hk⟩ := comp_isName_false hnm
+      obtain ⟨Ep, hp, hm, hl, hr⟩ := hR d' hd' hk'
+      exact .thru (.dir h0 hpk hk) hp hm hl hr
+  | @thru w q r' Eq _ hq hm hl _ ih1 ih2 =>
+    have hqp : q ≠ p := fun h => by subst h; simp [A2.exitRoot] at hq
+    simp only [A2.exitRoot, upd_ne _ _ hqp] at hq
+    obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hq
+    exact .thru ih1 h0 hm hl ih2
+
+/-- AGORA-1077: the end of a live borrowed parameter `p`'s scope reaches no
+    binding from itself where the context reached none: what depended on `p`
+    depends on what `p` held, which the context reached through `p`. -/
+theorem NoSelf.exitRoot {Γ : Ctx} (h : NoSelf Γ) {p : Var} {Ep : Entry} (hp : Γ p = some Ep)
+    (hm : Ep.mode = .rootb) (hl : Ep.live = true) : NoSelf (A2.exitRoot p (Ep.path ++ Ep.held) Γ) := by
+  have hos : Ep.mode.ownSlot = false := by rw [hm]; rfl
+  intro v E' hv' hl' hn hr
+  have hvp : v ≠ p := fun e => by subst e; simp [A2.exitRoot] at hv'
+  simp only [A2.exitRoot, upd_ne _ _ hvp] at hv'
+  obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hv'
+  refine h v E hE hl' hn (Reaches.exitRoot (fun d hd hnm => ?_) hr)
+  exact ⟨Ep, hp, hm, hl, .dir hp (by simpa [Entry.vdeps, hos] using hd) hnm⟩
+
 /-- The end of a borrowed parameter's scope. -/
 theorem step_rbindExit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hanch : RootbAnch Γ F)
