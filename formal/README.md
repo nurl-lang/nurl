@@ -443,16 +443,16 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 71 | 15 | 0 | 56 | 0 |
+| 71 | 14 | 0 | 57 | 0 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (450) | 34 (7.6 %) | 0 (0.0 %) | 11 (2.4 %) | 0 (0.0 %) | 81 (18.0 %) | 324 (72.0 %) | 0 (0.0 %) |
-| by lines (7925) | 506 (6.4 %) | 0 (0.0 %) | 44 (0.6 %) | 0 (0.0 %) | 596 (7.5 %) | 6779 (85.5 %) | 0 (0.0 %) |
+| by count (449) | 23 (5.1 %) | 0 (0.0 %) | 11 (2.4 %) | 0 (0.0 %) | 87 (19.4 %) | 328 (73.1 %) | 0 (0.0 %) |
+| by lines (7924) | 261 (3.3 %) | 0 (0.0 %) | 44 (0.6 %) | 0 (0.0 %) | 657 (8.3 %) | 6962 (87.9 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
-| 67 | 1750 | `an unsafe function, vouched for by the program and not proved` | `audio_sparcles2.cert fade_frame` |
+| 71 | 1933 | `an unsafe function, vouched for by the program and not proved` | `audio_sparcles2.cert fade_frame` |
 | 58 | 1579 | `type %Json` | `claude_agent.cert one_string_schema` |
 | 32 | 348 | `type %HttpApp, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `h3_server.cert HttpApp_share` |
 | 15 | 399 | `type %Shared__TcpConnImpl: a raw string held in a field of the standard library's type` | `distributed_map.cert run_worker` |
