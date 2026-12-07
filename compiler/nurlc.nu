@@ -34491,11 +34491,13 @@ unsafe @ origin_guard_retained i root → b {
             ( bck_put `deferred` `1` )
             ( bck_add_word_once `rvcallees` cn )
         } {}
-        // (…and what the value it hands back is read through, g_fn_rcp, once
-        // an Rc's payload has been read in the module: a parked walk asks it
-        // of the callees its rows' source expressions name, so it waits for
-        // the parked ones among them too — `z`, __bck_walk_deferred.)
-        ? != 0 g_rcp_on { ( bck_add_word_once `rcpcallees` cn ) } {}
+        // (…and what the value it hands back is read through, g_fn_rcp: a
+        // parked walk asks it of the callees its rows' source expressions
+        // name, so it waits for the parked ones among them too — `z`,
+        // __bck_walk_deferred. Recorded whether or not an Rc's payload has
+        // been read yet, g_rcp_on: a caller compiled before the module's
+        // first rc_get can still walk after it, and then it needs the order.)
+        ( bck_add_word_once `rcpcallees` cn )
     } {}
     ( nurl_sym_def syms `__last_call_res_t_llvm__` ( nurl_sym_get2 syms cn `__res_t_llvm` ) )
     ( nurl_sym_def syms `__last_call_res_e_llvm__` ( nurl_sym_get2 syms cn `__res_e_llvm` ) )

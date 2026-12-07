@@ -2,8 +2,8 @@
 # Copyright (c) 2026 The NURL Project Developers
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # ============================================================
-#  tools/stdlib_eager.sh — every function of the standard library
-#  compiles (AGORA-1114).
+#  tools/stdlib_eager.sh — every non-generic function of the standard
+#  library compiles (AGORA-1114).
 #
 #  A program compiles only the library functions it reaches, so the
 #  corpus compiles only those the tests reach. A library function with no
@@ -13,6 +13,13 @@
 #  first program that calls it would be told. This compiles each library
 #  file with --no-dce, every function of it and of what it imports, and
 #  fails on any refusal.
+#
+#  A generic function is not covered: nurlc keeps its body as a template
+#  and compiles and checks it only once it is instantiated, here only at
+#  the type arguments the library itself instantiates it with. Each
+#  instantiation a program makes is checked when that program compiles,
+#  so nothing unchecked is run; this check just does not report those
+#  bodies ahead of the first program that uses them.
 #
 #  Usage: tools/stdlib_eager.sh [-j N]     (NURLC overrides build/nurlc)
 #  Exit 0 iff every file compiles.
