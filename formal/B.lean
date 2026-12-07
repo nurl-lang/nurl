@@ -28,6 +28,7 @@ public import B.PFile
 public import B.Term
 public import B.Sha256
 public import B.ChaCha
+public import B.Gcm
 
 @[expose] public section
 
@@ -84,4 +85,8 @@ range tests are exact, the XOR passes touch only `[0, n)`, the in-place
 seal and open keep their 1728-byte workspace inside the room `vec_reserve`
 made and apart from the AAD, the data and the tag, the tag's append
 cannot move the buffer under its source, and the block counter never wraps
-(`B/ChaCha.lean`). -/
+(`B/ChaCha.lean`). B23: AES-GCM's raw ranges, the same over its 368-byte
+scratch: the software and the hardware path's regions each fit without
+overlap and spare the nonce, the CTR pass touches only `[0, n)`, the tag's
+appends cannot move the buffer under their source, and the 32-bit counter
+never wraps to `J0` under GCM's cap (`B/Gcm.lean`). -/
