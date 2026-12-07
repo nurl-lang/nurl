@@ -1387,9 +1387,13 @@ one of two kinds:
   refuses it).
 
 Classified by claude-formal after v0.85.0 and github#1549 (2026-11-03).
-The A2 rule that refuses each shape is named. The holes opened since
-then (#464 and later, listed in `docs/LIMITATIONS.md`) are not classified
-here yet.
+The A2 rule that refuses each shape is named. The lists below are that
+classification as of that date. Every hole opened since then (#464 and
+later) has been closed, and none is open now (`tools/fuzz/holes/open/`
+holds no `t<N>.md`; `docs/LIMITATIONS.md`: "No soundness hole is known
+open"). The default build is the ownership engine (AGORA-877). The old
+borrow walk, still selectable with `--walk-decides`, accepts the two
+sibling-view probes of AGORA-1156, a use after free (AGORA-1157).
 
 Inside A2 (nurlc bugs):
 - A change in place that ends a borrow, missed: #349, #350, #360,
