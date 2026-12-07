@@ -17,7 +17,7 @@
 
 - **formal A2/A3: the model frees a block exactly when the runtime's count of it drops to zero** (AGORA-1158, step S3; `formal/A2/Count.lean`, `formal/A3/ClaimFull.lean`). These theorems need no premise:
   - `MInv.sweep_count_iff` and `MInv.sweepD_count_iff`: a block is in a swept store exactly when its count is above zero, or it is a `static` literal's, or (marking sweep) `dead`, awaiting its destructor;
-  - `A3.reach_counted`: in every configuration a typed start reaches, every block is held by a share in a thread's owned slot, a module global or a block's payload, or is `static`.
+  - `A3.reach_count_iff`: in every configuration a typed start reaches, a block is in the store exactly when a share in a thread's owned slot, a module global or a block's payload holds it, or it is `static` (`A3.reach_counted`, `A3.CInv.counted_blk`).
 
   The last edge of a sweep's chain into a kept block is a counted share or a view of a literal's text (`Reached.held`). The `sweepBlkD` chain lemmas (`Refers.of_sweepBlkD`, `Reached.of_sweepBlkD`, `Reached.sweepBlkD`) moved from A3 to `formal/A2/SweepD.lean`.
 

@@ -705,8 +705,9 @@ the LLVM / C11 memory model rather than redefining it.
       the store's count of its shares is above zero, or it is `dead` or a
       literal's `static` text (`A2.MInv.sweep_count_iff`,
       `A2.MInv.sweepD_count_iff`). In every configuration a run reaches,
-      every block is held by a share in a thread's owned slot, a global
-      or a payload (`A3.reach_counted`). The sweep still keeps every block
+      a block is in the store exactly when a share in a thread's owned
+      slot, a global or a payload holds it, or it is `static`
+      (`A3.reach_count_iff`). The sweep still keeps every block
       a live binding names (`A2.MInv.sweep`): a live borrow of a payload
       lands in a block its owner's shares reach (`A2.MInv.rootSK`).
     - **Not proven here (phase D):** that the runtime's reference count
@@ -781,7 +782,7 @@ the LLVM / C11 memory model rather than redefining it.
       not, so `no_leak` agrees with the runtime for the programs nurlc
       accepts: a phase C obligation, stated. Outside cycles the sweep and
       the counts agree exactly: a block stays exactly while a counted
-      share holds it (`A2.MInv.sweepD_count_iff`, `A3.reach_counted`).
+      share holds it (`A2.MInv.sweepD_count_iff`, `A3.reach_count_iff`).
     - **The rest of the operations, as derived forms.** Each is a
       statement of A2's rules, typed whole by a lemma of its own, so the
       theorems cover it with no new case:

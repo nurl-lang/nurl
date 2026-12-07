@@ -390,6 +390,10 @@ A borrowed slot's view holds no share (`ShareIn.not_view`). Together:
   `static`. The configuration invariant already asks that every block be
   reached from the roots (`Cfg.sweepD_reached`). `A3.reach_counted`
   carries this to every configuration a typed start reaches.
+* `A3.reach_count_iff`: with `A3.CInv.counted_blk` (every counted share
+  names a block: a thread's invariant, a global's fit), a block is in a
+  reachable configuration exactly when a counted share holds it, or it is
+  `static`.
 
 The other direction, that a counted share names a block, is
 `MInv.count_blk`. `MInv.count_iff` stays, for a store not just swept.
