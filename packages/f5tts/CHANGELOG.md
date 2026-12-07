@@ -3,6 +3,13 @@
 All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.2] — 2026-12-07
+
+### Changed
+
+- Requires gpu 0.19 and gpukit 0.13 (a CUDA graph capture no longer
+  nests inside an open stream capture). No code changed in this package.
+
 ## [0.5.1] — 2026-10-27
 
 ### Fixed

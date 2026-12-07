@@ -21,6 +21,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
+CLANG="${CLANG:-clang}"
 SRC="$SCRIPT_DIR/large_struct_byval.nu"
 
 [ -x "$NURLC" ] || { echo "large_struct_byval_ir: $NURLC not found — run ./build.sh" >&2; exit 2; }
@@ -50,10 +51,16 @@ sed '/^@ main/,$d' "$SRC" > "$WORK/lib.nu"
 has   "$WORK/lib.ll" '@total(%Big '                                "a module with no main keeps the aggregate"
 hasnt "$WORK/lib.ll" 'byval(%Big)'                                 "and passes nothing byval"
 
-# the program runs, and every crossing carried the value
-if (cd "$ROOT" && NURL_STDLIB="$ROOT" ./nurl.sh --keep=kept_total "$SRC" "$WORK/prog") > "$WORK/build.log" 2>&1; then
-    out="$("$WORK/prog" 2>&1 | tr '\n' ' ')"
-    if [ "$out" = "63 68 1 5 " ]; then note "the program prints 63 68 1 5" ok; else bad "the program's output" "$out"; fi
+# the program runs, and every crossing carried the value — built from the
+# very module checked above (the same compiler: nurl.sh picks its own)
+if "$CLANG" -O2 -flto -Wno-override-module "$WORK/a.ll" "$ROOT/stdlib/runtime.o" -lm -lpthread -ldl -lsqlite3 \
+        -o "$WORK/prog" > "$WORK/build.log" 2>&1; then
+    "$WORK/prog" > "$WORK/out.txt" 2>&1
+    rc=$?
+    out="$(tr '\n' ' ' < "$WORK/out.txt")"
+    if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
+    elif [ "$out" = "63 68 1 5 " ]; then note "the program exits 0 and prints 63 68 1 5" ok
+    else bad "the program's output" "$out"; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi

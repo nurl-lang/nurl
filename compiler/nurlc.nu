@@ -103802,6 +103802,30 @@ unsafe @ emit_vabi s ir → v {
 
 // One function's IR — the module bytes [a, b) (`v` a slice of the module)
 // — with its large structs through memory, or `` when it has none to move.
+// How many times each `%name` stands in the module bytes [a, b) — one
+// function's body, its header excluded: name → count. Read once, so a
+// function with many large arguments is not read again for each one
+// (each read was a copy of every line).
+@ __bsv_counts ( Slice u ) v i a i b → i {
+    : i t ( nurl_sym_new )
+    : ~ i k a
+    ~ < k b {
+        ? & == ( slice_byte v k ) 37 | == k a ! ( __bsv_idb ( slice_byte v - k 1 ) ) {
+            : ~ i e + k 1
+            ~ & < e b ( __bsv_idb ( slice_byte v e ) ) { = e + e 1 }
+            ? > e + k 1 {
+                : s nm ( __bsv_text k e )
+                ( nurl_sym_def t nm ( nurl_str_int + ( nurl_str_to_int ( nurl_sym_get t nm ) ) 1 ) )
+            } {}
+            = k e
+        } { = k + k 1 }
+    }
+    ^ t
+}
+
+// The count of `nm` in a table of __bsv_counts.
+@ __bsv_count i t s nm → i { ^ ( nurl_str_to_int ( nurl_sym_get t nm ) ) }
+
 @ __bsv_fn ( Slice u ) v i a i b → s {
     : i lines ( nurl_sym_new )
     : ~ i nl 0
@@ -103818,6 +103842,10 @@ unsafe @ emit_vabi s ir → v {
     = k 0
     ~ & < k nl < entry 0 { ? ( seq ( nurl_sym_get lines ( nurl_str_int k ) ) `entry:` ) { = entry k } {} = k + k 1 }
     ? < entry 0 { ( nurl_sym_free lines ) ^ `` } {}
+    // the uses of every register, counted once over the body
+    : ~ i hb a
+    ~ & < hb b != ( slice_byte v hb ) 10 { = hb + hb 1 }
+    : i cnt ( __bsv_counts v + hb 1 b )
     : ~ s atentry ``
     // ── the parameters ──
     : s hdr ( nurl_sym_get lines `0` )
@@ -103856,9 +103884,7 @@ unsafe @ emit_vabi s ir → v {
                     ~ & < q nl < ai 0 { ? ( seq ( nurl_sym_get lines ( nurl_str_int q ) ) apre ) { = ai q } {} = q + q 1 }
                 } {}
                 // other uses of %m than that store
-                : ~ i uses 0
-                = q 1
-                ~ < q nl { ? != q si { = uses + uses ( __bsv_uses ( nurl_sym_get lines ( nurl_str_int q ) ) pnm ) } {} = q + q 1 }
+                : i uses - ( __bsv_count cnt pnm ) ? >= si 0 ( __bsv_uses ( nurl_sym_get lines ( nurl_str_int si ) ) pnm ) 0
                 ? & & & >= si 0 >= ai 0 == uses 0 == g_dbg_enabled 0 {
                     ( nurl_sym_def lines ( nurl_str_int si ) `` )
                     ( nurl_sym_def lines ( nurl_str_int ai ) ( nurl_str_cat4 `  ` slot ` = getelementptr inbounds i8, ptr ` ( nurl_str_cat bv `, i64 0` ) ) )
@@ -103912,11 +103938,10 @@ unsafe @ emit_vabi s ir → v {
                             = q - q 1
                         }
                     } {}
-                    : ~ i uses 0
-                    ? >= di 0 {
-                        : ~ i q 1
-                        ~ < q nl { = uses + uses ( __bsv_uses ( nurl_sym_get lines ( nurl_str_int q ) ) av ) = q + q 1 }
-                    } {}
+                    // (the counts are the function as written: a line an
+                    // earlier call's rewrite changed lies between that call's
+                    // load and it, so di < 0 there and the count is not read)
+                    : i uses ? >= di 0 ( __bsv_count cnt av ) 0
                     // A byval pointer promises the type's alignment: the
                     // load's pointer stands in only when the load promises
                     // as much (a struct inside another one may sit at 8).
@@ -103956,7 +103981,7 @@ unsafe @ emit_vabi s ir → v {
         } {}
         = k + k 1
     }
-    ? ! changed { ( nurl_sym_free lines ) ( nurl_sym_free pre ) ^ `` } {}
+    ? ! changed { ( nurl_sym_free lines ) ( nurl_sym_free pre ) ( nurl_sym_free cnt ) ^ `` } {}
     ( nurl_print_buf_start )
     = k 0
     ~ < k nl {
@@ -103966,7 +103991,7 @@ unsafe @ emit_vabi s ir → v {
         ? == k entry { ( nurl_print atentry ) } {}
         = k + k 1
     }
-    ( nurl_sym_free lines ) ( nurl_sym_free pre )
+    ( nurl_sym_free lines ) ( nurl_sym_free pre ) ( nurl_sym_free cnt )
     ^ ( nurl_print_buf_stop )
 }
 

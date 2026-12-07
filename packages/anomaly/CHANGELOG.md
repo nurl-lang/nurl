@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.36.10] — 2026-12-07
+
+### Changed
+
+- Requires gpu 0.19 and gpukit 0.13 (a CUDA graph capture no longer
+  nests inside an open stream capture). No code changed in this package.
+- Requires arima 0.6.5, the release on the same gpu and gpukit.
+
 ## [0.36.9] — 2026-12-02
 
 ### Fixed

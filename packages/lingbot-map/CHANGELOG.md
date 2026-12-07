@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1] — 2026-12-07
+
+### Changed
+
+- Requires gpu 0.19 and gpukit 0.13 (a CUDA graph capture no longer
+  nests inside an open stream capture). No code changed in this package.
+
 ## [0.13.0] — 2026-11-23
 
 ### Fixed

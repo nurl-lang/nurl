@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.8] — 2026-12-07
+
+### Changed
+
+- Requires gpu 0.19 and gpukit 0.13 (a CUDA graph capture no longer
+  nests inside an open stream capture). No code changed in this package.
+- Requires onnx 0.13.1, the release on the same gpu and gpukit.
+
 ## [0.4.7] — 2026-11-11
 
 ### Changed
