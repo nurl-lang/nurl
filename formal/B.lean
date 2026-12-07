@@ -5,6 +5,7 @@ public import B.String
 public import B.Rc
 public import B.Map
 public import B.Arc
+public import B.ArcCount
 public import B.ArcSteps
 public import B.Channel
 public import B.Cycle
@@ -40,7 +41,7 @@ public import B.RawHand
 the rules give it. B1: `Vec`'s raw core (`B/Vec.lean`). B2: `String`'s NUL
 discipline over it (`B/String.lean`). B3: `rcbox`, the counted block behind
 library handles and `Shared` (`B/Rc.lean`). B4: `HashMap`'s slot code
-(`B/Map.lean`). B5: `Arc` and `ArcWeak` (`B/Arc.lean`), and the counts of `Arc` and `rcbox` one
+(`B/Map.lean`). B5: `Arc` and `ArcWeak` (`B/Arc.lean`); their counter word over A2's count of shares (`B/ArcCount.lean`, AGORA-1077); and the counts of `Arc` and `rcbox` one
 atomic instruction at a time under any interleaving (`B/ArcSteps.lean`). B6: `Channel`'s queue
 (`B/Channel.lean`). B7: the `Rc` cycle collector's criterion (`B/Cycle.lean`), and, on an
 abstract machine of the mutator and the root buffer, that with no release in progress every

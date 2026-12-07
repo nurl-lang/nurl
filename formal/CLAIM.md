@@ -711,8 +711,12 @@ the LLVM / C11 memory model rather than redefining it.
       a live binding names (`A2.MInv.sweep`): a live borrow of a payload
       lands in a block its owner's shares reach (`A2.MInv.rootSK`).
     - **Not proven here (phase D):** that the runtime's reference count
-      is the model's count of shares. An `Arc` of a value that holds
-      views is not typed. An `Arc`
+      is the model's count of shares. B's `Arc` and `rcbox` counters are
+      that count wherever their handles are the store's counted shares
+      (`B.arcInv_count`, `B.rcInv_count`, `B.last_release_iff`,
+      `B.sweepD_arc_counter`). What stays is that the runtime's handles
+      are those shares. An `Arc` of a value that holds views is not
+      typed. An `Arc`
       of a closure is A3.5b's (a `sync` one, below), and the typing refuses
       an `Arc` of a library handle (`RhsT.arcNew` asks `t.hasCell = false`:
       a cell share is not Sync, A3.5).

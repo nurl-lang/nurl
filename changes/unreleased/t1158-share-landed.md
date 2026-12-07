@@ -19,6 +19,8 @@
   - `MInv.sweep_count_iff` and `MInv.sweepD_count_iff`: a block is in a swept store exactly when its count is above zero, or it is a `static` literal's, or (marking sweep) `dead`, awaiting its destructor;
   - `A3.reach_count_iff`: in every configuration a typed start reaches, a block is in the store exactly when a share in a thread's owned slot, a module global or a block's payload holds it, or it is `static` (`A3.reach_counted`, `A3.CInv.counted_blk`).
 
+  - `B.arcInv_count` and `B.rcInv_count` (`formal/B/ArcCount.lean`): where B's `Arc` / `rcbox` handles are the store's counted shares (`B.memKeys`), the counter word of a block is A2's count. `B.last_release_iff`: the release B's models name as the last is the one at which A2's count goes from one to zero.
+
   The last edge of a sweep's chain into a kept block is a counted share or a view of a literal's text (`Reached.held`). The `sweepBlkD` chain lemmas (`Refers.of_sweepBlkD`, `Reached.of_sweepBlkD`, `Reached.sweepBlkD`) moved from A3 to `formal/A2/SweepD.lean`.
 
 ### Changed
