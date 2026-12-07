@@ -169,6 +169,10 @@ theorem InPay.sub {m : Mem} {n n' : Val} (h : InPay m n) (hs : Sub n' n) : InPay
   obtain ⟨k, bl, hk, h⟩ := h
   exact ⟨k, bl, hk, hs.trans h⟩
 
+theorem InPayOf.sub {m : Mem} {r : Var} {n n' : Val} (h : InPayOf m r n) (hs : Sub n' n) : InPayOf m r n' := by
+  obtain ⟨k, bl, hk, h, hr⟩ := h
+  exact ⟨k, bl, hk, hs.trans h, hr⟩
+
 /-- What is reached inside a payload stays inside it. -/
 theorem comp_share_lands {k : Kind} {N n0 : Val} (hk : Lands k N n0) : comp .share k = .share := by
   rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl
@@ -185,9 +189,9 @@ theorem Landed.comp {m : Mem} {dep : Dep} {N N' : Val} {k : Kind} (h : Landed m 
 
 theorem ArcLanded.comp {m : Mem} {dep : Dep} {N N' : Val} {k : Kind} (h : ArcLanded m dep N)
     (hk : Lands k N' N) : ArcLanded m ⟨dep.root, comp dep.kind k⟩ N' := by
-  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro⟩
+  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hsr⟩
   · exact Or.inl ⟨n0, hr, lands_comp' hl hk⟩
-  · refine Or.inr ⟨?_, hro⟩
+  · refine Or.inr ⟨?_, hro, fun k' h' => hsr k' (h'.sub hk.sub)⟩
     show A2.comp dep.kind k = .share
     rw [hs]; exact comp_share_lands hk
 
@@ -307,7 +311,7 @@ theorem Landed.home {m : Mem} {dep : Dep} {t : Ty} {c d : Nat} {es : List Val}
     · rcases hs.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact Or.inr hp
+  · exact Or.inr hp.inPay
 
 /-- A handle a borrowed value is lands through one of its dependencies. -/
 theorem ValOK.href_at {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H) :
@@ -1229,7 +1233,7 @@ theorem MInv.root_namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (ha
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact (hi.heap.notPay hT hc0T (hp.payAddr hi.heap c0 (by simp [Val.ids]))).elim
+  · exact (hi.heap.notPay hT hc0T (hp.inPay.payAddr hi.heap c0 (by simp [Val.ids]))).elim
 
 
 /-- AGORA-937 (3d, route F): `MInv.root_namer` where `x` may be frozen, no borrowed
@@ -1309,7 +1313,7 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact (hi.heap.notPay hT hc0T (hp.payAddr hi.heap c0 (by simp [Val.ids]))).elim
+  · exact (hi.heap.notPay hT hc0T (hp.inPay.payAddr hi.heap c0 (by simp [Val.ids]))).elim
 
 /-- **Who names a node of an owner's tree**: a live borrow whose handle names
     a node of an owner's tree, not frozen, depends on that owner in memory, as
@@ -1377,7 +1381,7 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact (hi.heap.notPay hT hcT (hp.payAddr hi.heap c (by simp [Val.ids]))).elim
+  · exact (hi.heap.notPay hT hcT (hp.inPay.payAddr hi.heap c (by simp [Val.ids]))).elim
 
 
 /-- AGORA-937 (3d, route F): `MInv.namer` where `x` may be frozen, no borrowed
@@ -1447,6 +1451,6 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact (hi.heap.notPay hT hcT (hp.payAddr hi.heap c (by simp [Val.ids]))).elim
+  · exact (hi.heap.notPay hT hcT (hp.inPay.payAddr hi.heap c (by simp [Val.ids]))).elim
 
 end A2

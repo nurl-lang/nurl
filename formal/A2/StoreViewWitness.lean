@@ -120,7 +120,7 @@ theorem edit_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ) (h3 : Γ 3 = some Eloc) 
     simp only [Ee, memDeps, Kind.isName, Bool.not_false, List.filter_cons_of_pos, List.filter_nil,
       List.mem_singleton] at hd
     subst hd
-    exact ⟨hc.dtor _ _ _, by simp [argE, h3, Eloc], by simp [roots, memDeps, derive, Ev, Mode.isRoot, comp,
+    exact ⟨hc.dtor _ _ _, by simp [argE, h3, Eloc], by simp [roots, memDeps, derive, Ev, Ee, Mode.isRoot, comp,
       Kind.isName]⟩
   · -- Agora #916: the stored view is the frame's own, in path and in what it holds
     -- (its right disjunct; the left one holds too, `e` is not held-fresh)

@@ -1986,7 +1986,8 @@ def editBVB (T : CtxT Entry) (F : List Var) (b : Bool) (x : Var) (op : Edit) :
           match liveE2 T1.get x with
           | some Ex1 =>
             if !(memDeps Ex1.path).isEmpty && thruOKB T1 F op Ex.ty Ex1.path &&
-                thruVB T1 op Ex.ty Ex1.path (memDeps Ds) && (!t.hasFn || closureHeldB T1.get Ex1 Ds) then
+                thruVB T1 op Ex.ty Ex1.path (memDeps Ds ++ memDeps Ex1.held) &&
+                (!t.hasFn || closureHeldB T1.get Ex1 Ds) then
               some ((holdOnT (roots (memDeps Ex1.path)) (memDeps Ds)
                   (killHvT (thruKills op T1.get Ex.ty Ex1.path) T1)).set x
                 (some { Ex1 with held := Ex1.held ++ memDeps Ds }))

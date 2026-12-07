@@ -1081,7 +1081,7 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
     rw [harg.at_ne hyx hx hx1 hl1, hmx] at hos; cases hos
   | @editBV _ Γ Γ1 F x op Ex Ex1 t D _ hx hmx _ _ _ _ _ harg hyx hx1 hl1 _ _ hV =>
     intro _ _
-    refine (harg.dkeep.thruV hV).setE fun _ hos _ _ => ?_
+    refine (harg.dkeep.thruV (hV.mono (List.subset_append_left _ _))).setE fun _ hos _ _ => ?_
     have hm : Ex1.mode = .bor := by rw [harg.at_ne hyx hx hx1 hl1, hmx]
     exact absurd hos (by show ¬ (Ex1.mode.ownSlot = true); rw [hm]; decide)
   | takeB hs _ _ _ hmx _ _ _ _ _ _ _ _ _ ih =>

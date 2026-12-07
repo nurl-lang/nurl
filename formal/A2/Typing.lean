@@ -249,6 +249,21 @@ theorem DtorSafe.root_ne {Γ : Ctx} {hv : Bool} {x : Var} (h : DtorSafe Γ .repl
   rw [hrx, hnm] at this
   cases hk : d.kind <;> simp_all [Eff.kills]
 
+/-- AGORA-1158: what an effect that may drop a share asks: no owner that
+    may run a destructor views memory through a share of `x`. -/
+theorem DtorSafe.no_share {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSafe Γ e hv x)
+    (hk : e.kills hv .share = true) {v : Var} {E : Entry} (hE : Γ v = some E) (hd : E.dtor = true)
+    (hos : E.mode.ownSlot = true) (hn : E.ty ≠ .int ∨ E.mode = .rootb) :
+    (⟨x, .share⟩ : Dep) ∉ E.vdeps := by
+  intro hm
+  have h1 := h v E hE hd hos
+  unfold hitsMem at h1
+  have hg : (E.ty != .int || E.mode == .rootb) = true := by
+    rcases hn with h | h <;> simp [h]
+  rw [hg, Bool.true_and, List.any_eq_false] at h1
+  have := h1 _ hm
+  simp [Kind.isName, hk] at this
+
 /-- A memory view of `r` that `hitsMem` does not hit is one `e` spares. -/
 theorem hitsMem_kills {e : Eff} {hv : Bool} {r : Var} {E : Entry} (h : hitsMem e hv r E = false)
     (hg : E.ty ≠ .int ∨ E.mode = .rootb) {d : Dep} (hd : d ∈ E.vdeps) (hr : d.root = r)
@@ -3198,11 +3213,21 @@ theorem holdOn_isSome (rs : List Var) (D : List Dep) (Γ : Ctx) (v : Var) :
     holding views if its type does, ends no view a destructor will read
     (`killThruV`); it was not made by `letd` (a destructor binding gains no
     view, as `StmtT.push` asks); and what is stored depends on no root of
-    the path (no tree views itself). -/
+    the path (no tree views itself).  AGORA-1158: the rules pass, with what
+    is stored, what the borrow itself holds in memory: no view of its node
+    is through a root the change may drop a share of. -/
 def ThruV (Γ1 : Ctx) (op : Edit) (tx : Ty) (P D : List Dep) : Prop :=
   ∀ d ∈ memDeps P,
     DtorSafe Γ1 (op.effAt d.kind (decide ((argE Γ1 d.root).ty = tx)) (argE Γ1 d.root).rvec) (argE Γ1 d.root).ty.holdsView d.root ∧
     (argE Γ1 d.root).dbind = false ∧ d.root ∉ roots D
+
+/-- ... asked of more, it holds of less. -/
+theorem ThruV.mono {Γ1 : Ctx} {op : Edit} {tx : Ty} {P D D' : List Dep} (h : ThruV Γ1 op tx P D')
+    (hs : D ⊆ D') : ThruV Γ1 op tx P D := fun d hd => by
+  obtain ⟨h1, h2, h3⟩ := h d hd
+  refine ⟨h1, h2, fun hm => h3 ?_⟩
+  obtain ⟨e, he, hr⟩ := List.mem_map.mp hm
+  exact List.mem_map.mpr ⟨e, hs he, hr⟩
 
 /-- A memory root of a change through a borrow owns its slot and is not lent
     out. -/

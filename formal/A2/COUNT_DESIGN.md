@@ -275,11 +275,26 @@ splits in two:
 S0's "the sweep keeps it" lemma then needs only `SReached`, and S3's premise
 is (B) for every block of the store.
 
-Open spots for (A):
+(A) is done. `ShReach m r k` says that root `r` reaches block `k` through
+shares; `InPayOf m r n` says that `n` lies in the payload of such a block.
+`Landed`'s share case is `InPayOf`, and `ArcLanded`'s share case is every
+share in the value being `ShReach`ed from the root. How the open spots
+closed:
 
-* `takeB_viewsOK`: an element taken out of `o` leaves a borrow's
-  `⟨o, share⟩` dependency. The borrow now holds the element, so the
-  dependency is re-rooted at the borrow, or killed.
-* The armed owner, which may be dead: an edit that drops a share its
-  destructor's view is through. This is step 3's (a)/(b)/(c) for armed
-  bindings only.
+* **A move** (`ViewsOK.rootTo`). The emptied slot reaches nothing, so no
+  view through it remains (`ViewAt.of_empty`). The dependency re-rooted at
+  the new owner lands through its shares.
+* **The armed owner.** Every dropping edit kills `.share`, so `DtorSafe`
+  already keeps an armed owner from holding `⟨o, share⟩`
+  (`DtorSafe.no_share`). `keep_except`'s self-share case is then
+  vacuous for it.
+* **A borrow's node** (`editBV_fin`, `takeB_viewsOK`). A borrow `x` of
+  `o`'s tree could hold `⟨o, share⟩`. Its stored views, or the element
+  taken out, would then be through a share that `o` no longer reaches
+  after the edit. `ThruV` now takes, beside what is stored, what `x`
+  holds in memory: `D ++ memDeps Ex.held` in `editBV`, and
+  `memDeps Ex.held` in `takeBV`. So no path root is a root of a held
+  memory dependency. The checker decides it with the same `thruVB`. It
+  needs no new predicate and no new ceremony for the author.
+
+(B) is next, then S0 and S3.

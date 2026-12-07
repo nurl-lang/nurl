@@ -489,7 +489,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
       (fun y hy hyF hr => hanch.noHeld (Edit.stored_vars hy) hyF hr)
   | editBV hx hmx _ _ _ _ _ harg hyx hx1 hl1 _ hthru hV =>
     intro _ hanch _
-    exact CtxRel.editBVH hanch.toRH hx hmx harg hyx hx1 hl1 hthru hV
+    exact CtxRel.editBVH hanch.toRH hx hmx harg hyx hx1 hl1 hthru (hV.mono (List.subset_append_left _ _))
       (fun y hy hyF hr => hanch.noHeld (Edit.stored_vars hy) hyF hr)
       (NoHeldV.of_anchRS ((harg.ctxRelH hanch.toRH
         (fun y hy hyF hr => hanch.noHeld (Edit.stored_vars hy) hyF hr)).anchRS hanch) hthru)
@@ -504,7 +504,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     intro _ hanch hn
     have hnrb : (compE Ex t).mode ≠ .rootb := by cases t <;> simp [compE, intE]
     exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hy hyF
-      (CtxRel.editBV_truncH (t := t) hanch.toRH hx hmx hl hie hthru hV (NoHeldV.of_anchRS hanch hthru))
+      (CtxRel.editBV_truncH (t := t) hanch.toRH hx hmx hl hie hthru (hV.mono (List.nil_subset _)) (NoHeldV.of_anchRS hanch hthru))
       hnrb (compE_mode_ne_region Ex t) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) (takeBV_nameWF hn hy hx hmx hl hty)) hend.1
   | @free _ Γ F x E t hx _ hmo _ hxF hpin =>
     exact fun _ hanch _ => CtxRel.movedH hanch.toRH hx (by rw [hmo]; simp) hxF hpin.1 (by rw [hmo]; simp)

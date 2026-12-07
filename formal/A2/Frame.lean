@@ -22,12 +22,15 @@ theorem viewAt_not_self {m : Mem} {x : Var} {T : Val} (hT : m.st x = some ⟨tru
 /-- The views stored in an owned tree stay valid when only that tree's owner
     changes, staying an owner, if the others they depend on keep their
     memory. (One valid through a share of the owner stays valid: the block
-    lives, and the owner's slot is there, `RootMem`.) -/
+    lives, the owner's slot is there, `RootMem`, and, AGORA-1158, the
+    change keeps what the owner reaches through shares, or no view is
+    through a share of it.) -/
 theorem ViewsOK.keep_except {m m' : Mem} {x : Var} {τ : Ty} {T U : Val}
     (hT : m.st x = some ⟨true, some T⟩) (hsf : SelfFree T) {τ' : Ty} {H : List Dep}
     (hsub : ∀ s v, ViewIn τ' U s v → ViewIn τ T s v)
     (hk : ∀ dep ∈ H, dep.root ≠ x → VKeep m m' dep) (hv : ViewsOK m τ T H)
     (hx' : ∃ o, m'.st x = some ⟨true, o⟩)
+    (hsr : (⟨x, .share⟩ : Dep) ∈ H → ∀ k, ShReach m x k → ShReach m' x k)
     (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h) :
     ViewsOK m' τ' U H := by
   intro s v hin
@@ -39,7 +42,7 @@ theorem ViewsOK.keep_except {m m' : Mem} {x : Var} {τ : Ty} {T U : Val}
       by_cases hks : k = .share
       · subst hks
         obtain ⟨o', ho'⟩ := hx'
-        exact vkeep_share hb (RootMem.own ho') d o l s ha
+        exact vkeep_share hb (RootMem.own ho') (hsr hd) d o l s ha
       · exact (viewAt_not_self hT hsf (hsub s _ hin) hks ha).elim
     · exact hk ⟨r, k⟩ hd hrx d o l s ha
   · exact ⟨d, o, l, rfl, .inr (hsv.blkLe hb)⟩

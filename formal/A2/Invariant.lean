@@ -565,6 +565,40 @@ theorem InPay.grow {m m' : Mem} (hb : BlkLe m.blk m'.blk) {n : Val} (h : InPay m
   obtain ⟨bl', hk', hrd⟩ := hb.rd hk
   exact ⟨k, bl', hk', hrd ▸ hs⟩
 
+/-- AGORA-1158 (S2a): the blocks the root `r` reaches through shares: one a
+    node it reaches holds a share of, and one the payload of a block so
+    reached holds a share of, as its holders read it (`Blk.rd`).  Shares
+    only, which the runtime counts: a handle or a view into a payload is no
+    reach of its block. -/
+inductive ShReach (m : Mem) (r : Var) : Nat → Prop
+  | node {n0 : Val} {k : Nat} : RootNode m r n0 → ShareIn k n0 → ShReach m r k
+  | pay {k k' : Nat} {bl : Blk} : ShReach m r k' → m.blk k' = some bl → ShareIn k bl.rd → ShReach m r k
+
+/-- AGORA-1158 (S2a): a value inside the payload of a block `r` reaches
+    through shares. -/
+def InPayOf (m : Mem) (r : Var) (n : Val) : Prop :=
+  ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd ∧ ShReach m r k
+
+theorem InPayOf.inPay {m : Mem} {r : Var} {n : Val} (h : InPayOf m r n) : InPay m n := by
+  obtain ⟨k, bl, hk, hs, _⟩ := h
+  exact ⟨k, bl, hk, hs⟩
+
+theorem ShareIn.sub {k : Nat} {n v : Val} (h : ShareIn k n) (hs : Sub n v) : ShareIn k v := by
+  induction hs with
+  | refl => exact h
+  | child he _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .child he hp⟩) (fun hc => Or.inr (.child he hc))
+  | fst _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .fst hp⟩) (fun hc => Or.inr (.fst hc))
+  | snd _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .snd hp⟩) (fun hc => Or.inr (.snd hc))
+  | inl _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .inl hp⟩) (fun hc => Or.inr (.inl hc))
+  | inr _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .inr hp⟩) (fun hc => Or.inr (.inr hc))
+  | pkg _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .pkg hp⟩) (fun hc => Or.inr (.pkg hc))
+
+/-- A share inside a value in a reached payload is of a reached block. -/
+theorem InPayOf.share {m : Mem} {r : Var} {n : Val} (h : InPayOf m r n) {k : Nat} (hs : ShareIn k n) :
+    ShReach m r k := by
+  obtain ⟨kb, bl, hk, hsub, hr⟩ := h
+  exact .pay hr hk (hs.sub hsub)
+
 /-- Where a value reached through `dep` lies: where the node its root
     reaches puts it (`Lands`), or (A3.1), through a share, anywhere in a
     live block's payload, which nothing writes: valid while the block
@@ -574,7 +608,7 @@ theorem InPay.grow {m m' : Mem} (hb : BlkLe m.blk m'.blk) {n : Val} (h : InPay m
     pass on to when its scope ends. -/
 def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
   (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
-    (dep.kind = .share ∧ RootMem m dep.root ∧ InPay m n)
+    (dep.kind = .share ∧ RootMem m dep.root ∧ InPayOf m dep.root n)
 
 /-- A3.1: where a share reached through `dep` lies: where the node its root
     reaches puts it, or, through a share, anywhere, as long as the root
@@ -583,7 +617,8 @@ def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
     lies does not matter: only the dependency does, which a borrowed
     parameter's end passes on (`reroot`). -/
 def ArcLanded (m : Mem) (dep : Dep) (n : Val) : Prop :=
-  (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨ (dep.kind = .share ∧ RootMem m dep.root)
+  (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
+    (dep.kind = .share ∧ RootMem m dep.root ∧ ∀ k, ShareIn k n → ShReach m dep.root k)
 
 /-- A3.5's third cut: where a cell share reached through `dep` lies: where
     the node its root reaches puts it, never in a payload (no payload its
@@ -610,12 +645,12 @@ theorem CellLanded.of_landed {m : Mem} {dep : Dep} {k : Nat} (h : Landed m dep (
     (hp : ¬ InPay m (.cell k)) : CellLanded m dep k := by
   rcases h with h | ⟨_, _, hin⟩
   · exact h
-  · exact absurd hin hp
+  · exact absurd hin.inPay hp
 
 theorem Landed.arc {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : ArcLanded m dep n := by
-  rcases h with h | ⟨hk, hro, _⟩
+  rcases h with h | ⟨hk, hro, hin⟩
   · exact Or.inl h
-  · exact Or.inr ⟨hk, hro⟩
+  · exact Or.inr ⟨hk, hro, fun _ hs => hin.share hs⟩
 
 /-- The view `(d, o, l)` of element type `t` is valid through `dep` (a
     dependency on a whole handle is no view's: a `push` moves the buffer
@@ -2920,7 +2955,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       borrows of its whole handle, which do not hold what was stored), and
       must allow it as for `editB` (`ThruOK`), end no view a destructor
       will read by it, not be made by `letd` (a destructor binding gains no
-      view), and not be a root of what is stored (`ThruV`). -/
+      view), and not be a root of what is stored, nor (AGORA-1158) of what
+      `x` holds in memory (`ThruV`): a view in the node through a share of
+      the root would no longer land in a block the root reaches. -/
   | editBV {Γ Γ1 : Ctx} {F : List Var} {x : Var} {op : Edit} {Ex Ex1 : Entry} {t : Ty}
       {D : List Dep} {b : Bool} :
       Γ x = some Ex → Ex.mode = .bor → Ex.live = true → Ex.ty = .vec t → t.holdsView = true →
@@ -2931,7 +2968,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
           d ∈ (argE Γ1 r).held) →
       x ∉ F → EditArg Γ F op t D Γ1 → (∀ y, op.stored = some y → y ≠ x) →
       Γ1 x = some Ex1 → Ex1.live = true → memDeps Ex1.path ≠ [] →
-      ThruOK Γ1 F op Ex.ty Ex1.path → ThruV Γ1 op Ex.ty Ex1.path (memDeps D) →
+      ThruOK Γ1 F op Ex.ty Ex1.path → ThruV Γ1 op Ex.ty Ex1.path (memDeps D ++ memDeps Ex1.held) →
       (op.drops = true → t.dtorFree = true) →
       -- Agora #916: an `edit false` is one through a fresh borrow, as for
       -- `editB`, of a value the frame's own in path and in what it holds
@@ -2973,7 +3010,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
   /-- AGORA-897: the same move-out through a borrow `x`, of an element type
       that holds views (AGORA-898: closures among them too): `: [s y
       ( vec_pop x )` where `x` borrows a `Vec` of slices.  The owner's change is `editBV`'s
-      truncation (`ThruOK`, and `ThruV` with nothing stored): each memory
+      truncation (`ThruOK`, and `ThruV` with nothing stored but what `x`
+      holds in memory, AGORA-1158: the element's views through a share of
+      the owner would no longer land in a block it reaches): each memory
       root `x` reaches ends what a truncation there ends, with the views
       among its elements if its type holds views (`killThruV`), and `x`
       stays live.  The element moves out to `y`, which owns it and holds
@@ -2985,7 +3024,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       s.src = true → Γ y = none → y ∉ F →
       Γ x = some Ex → Ex.mode = .bor → Ex.live = true → Ex.ty = .vec t → t.holdsView = true →
       x ∉ F → ExprT Γ i → memDeps Ex.path ≠ [] →
-      ThruOK Γ F (.trunc i) Ex.ty Ex.path → ThruV Γ (.trunc i) Ex.ty Ex.path [] →
+      ThruOK Γ F (.trunc i) Ex.ty Ex.path → ThruV Γ (.trunc i) Ex.ty Ex.path (memDeps Ex.held) →
       (t.holdsDtor = true → y ∈ s.movedFirst ∧ y ∉ s.assigns) →
       StmtT P (ξ.under y) (setE (setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) F s Δ →
       EndOK Δ y →

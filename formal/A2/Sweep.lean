@@ -362,16 +362,43 @@ theorem RootMem.sweep {r : Var} (h : RootMem m r) : RootMem (m.sweepR R) r := by
   · exact Or.inl h
   · exact Or.inr ⟨n0, hn.sweep hR⟩
 
+/-- What a root's node refers to is reached: the node lies in a slot's
+    value, or in a payload a handle the root holds reaches into. -/
+theorem RootNode.kept {r : Var} {n : Val} (h : RootNode m r n) : Kept R m n := by
+  rcases h with ⟨T, hT, ht⟩ | ⟨v, c, hv, ht, hn⟩ | ⟨v, d, o, l, hv, ht, hn⟩ | ⟨v, k, q, hv, ht, rfl⟩ |
+    ⟨v, k, hv, ht, rfl⟩
+  · exact (Kept.slot hR hT).sub ht.sub
+  · rcases hn with ⟨x, T, hT, hs, _⟩ | ⟨kb, bl, hk, hs, ty, d, es, rfl⟩
+    · exact (Kept.slot hR hT).sub hs
+    · exact (Kept.rd (((Kept.slot hR hv).href ht.sub).node (by simp [Val.ids]) kb bl hk hs) hk).sub hs
+  · rcases hn with ⟨x, T, hT, hs, _⟩ | ⟨kb, bl, hk, hs, ty, c, es, rfl, _⟩
+    · exact (Kept.slot hR hT).sub hs
+    · exact (Kept.rd (((Kept.slot hR hv).view ht.sub).node (by simp [Val.ids]) kb bl hk hs) hk).sub hs
+  · exact (Kept.slot hR hv).sub ht.sub
+  · exact (Kept.slot hR hv).sub ht.sub
+
+/-- AGORA-1158: what a root reaches through shares the sweep reaches. -/
+theorem ShReach.reached {r : Var} {k : Nat} (h : ShReach m r k) : Reached R m.blk k := by
+  induction h with
+  | node h0 hs => exact (h0.kept hR).shareIn hs
+  | pay _ hk hs ih => exact (Kept.rd ih hk).shareIn hs
+
+/-- AGORA-1158: ... so it reaches it in the swept store too. -/
+theorem ShReach.sweep {r : Var} {k : Nat} (h : ShReach m r k) : ShReach (m.sweepR R) r k := by
+  induction h with
+  | node h0 hs => exact .node (h0.sweep hR) hs
+  | pay hp hk hs ih => exact .pay ih (Mem.sweepR_blk.mpr ⟨hk, hp.reached hR⟩) hs
+
 theorem Landed.sweep {dep : Dep} {n : Val} (h : Landed m dep n)
     (hk : ∀ k bl, m.blk k = some bl → Sub n bl.rd → Reached R m.blk k) : Landed (m.sweepR R) dep n := by
-  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, k, bl, hkb, hsub⟩
+  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, k, bl, hkb, hsub, hsr⟩
   · exact Or.inl ⟨n0, hr.sweep hR, hl⟩
-  · exact Or.inr ⟨hs, hro.sweep hR, k, bl, Mem.sweepR_blk.mpr ⟨hkb, hk k bl hkb hsub⟩, hsub⟩
+  · exact Or.inr ⟨hs, hro.sweep hR, k, bl, Mem.sweepR_blk.mpr ⟨hkb, hk k bl hkb hsub⟩, hsub, hsr.sweep hR⟩
 
 theorem ArcLanded.sweep {dep : Dep} {n : Val} (h : ArcLanded m dep n) : ArcLanded (m.sweepR R) dep n := by
-  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro⟩
+  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hsr⟩
   · exact Or.inl ⟨n0, hr.sweep hR, hl⟩
-  · exact Or.inr ⟨hs, hro.sweep hR⟩
+  · exact Or.inr ⟨hs, hro.sweep hR, fun k h => (hsr k h).sweep hR⟩
 
 /-- A landed node lies in an owned tree or in a payload; in a kept place if
     it holds a kept address. -/

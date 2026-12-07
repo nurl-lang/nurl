@@ -337,30 +337,33 @@ theorem MInv.add {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x = no
       exact ⟨fun h1 => hfr (h1 ▸ hsT.ids c (by simp [Val.ids])), fun h2 => hfr (h2 ▸ hsT.ids d (by simp [Val.ids]))⟩
     · rw [hst r hrx] at hT; exact hf0 r T hT fs te ms ev cs hP t c d es hN
 
-/-- S2a (AGORA-1077): **a view valid through `y`, once `y`'s owned slot is
-    empty, is valid through a share, and so through the same share of `x`**,
-    a root that reaches memory: an empty owned slot reaches no node
-    (`RootNode`), so the view landed by `Landed`'s second case, which reads
-    only that the root reaches memory (`RootMem`) and that the view's node
-    lies in a block's payload (`InPay`), whoever holds the share. -/
-theorem ViewAt.moveTo {m : Mem} {y x : Var} {k : Kind} {d o l : Nat} {t : Ty}
-    (h : ViewAt m ⟨y, k⟩ d o l t) (hy : m.st y = some ⟨true, Option.none⟩) (hx : RootMem m x) :
-    k = .share ∧ ViewAt m ⟨x, .share⟩ d o l t := by
-  obtain ⟨c, es, _, hl, hlen, hw⟩ := h
-  rcases hl with ⟨n0, hn0, _⟩ | ⟨hks, _, hin⟩
-  · exfalso
-    rcases hn0 with ⟨T, hT, _⟩ | ⟨v, c', hc, _⟩ | ⟨v, d', o', l', hc, _⟩ | ⟨v, k', q, hc, _⟩ | ⟨v, k', hc, _⟩
-    · rw [hy] at hT; simp at hT
-    · rw [hy] at hc; simp at hc
-    · rw [hy] at hc; simp at hc
-    · rw [hy] at hc; simp at hc
-    · rw [hy] at hc; simp at hc
-  · exact ⟨hks, c, es, by simp, Or.inr ⟨rfl, hx, hin⟩, hlen, hw⟩
+/-- AGORA-1158: an empty owned slot reaches no node ... -/
+theorem RootNode.of_empty {m : Mem} {y : Var} (hy : m.st y = some ⟨true, Option.none⟩) {n : Val}
+    (h : RootNode m y n) : False := by
+  rcases h with ⟨T, hT, _⟩ | ⟨v, c', hc, _⟩ | ⟨v, d', o', l', hc, _⟩ | ⟨v, k', q, hc, _⟩ | ⟨v, k', hc, _⟩ <;>
+    rw [hy] at * <;> simp at *
 
-/-- S2a: ... so the views a moved value stores stay valid through what it
-    holds, its dependencies on `y` rooted at `x` (`rootTo`). -/
+/-- ... so no block through shares. -/
+theorem ShReach.of_empty {m : Mem} {y : Var} (hy : m.st y = some ⟨true, Option.none⟩) {k : Nat}
+    (h : ShReach m y k) : False := by
+  induction h with
+  | node hn0 _ => exact hn0.of_empty hy
+  | pay _ _ _ ih => exact ih
+
+/-- S2a (AGORA-1077, AGORA-1158): **no view is valid through `y` once `y`'s
+    owned slot is empty**: an empty owned slot reaches no node
+    (`RootNode`), and no payload through shares (`ShReach`). -/
+theorem ViewAt.of_empty {m : Mem} {y : Var} {k : Kind} {d o l : Nat} {t : Ty}
+    (h : ViewAt m ⟨y, k⟩ d o l t) (hy : m.st y = some ⟨true, Option.none⟩) : False := by
+  obtain ⟨c, es, _, hl, _, _⟩ := h
+  rcases hl with ⟨n0, hn0, _⟩ | ⟨_, _, _, _, _, _, hr⟩
+  · exact hn0.of_empty hy
+  · exact ShReach.of_empty hy hr
+
+/-- S2a: ... so the views a moved value stores stay valid, its dependencies
+    on `y` rooted at `x` (`rootTo`): none of them is through `y`. -/
 theorem ViewsOK.rootTo {m : Mem} {τ : Ty} {T : Val} {H : List Dep} {y x : Var} (h : ViewsOK m τ T H)
-    (hy : m.st y = some ⟨true, Option.none⟩) (hx : RootMem m x) : ViewsOK m τ T (A2.rootTo y x H) := by
+    (hy : m.st y = some ⟨true, Option.none⟩) : ViewsOK m τ T (A2.rootTo y x H) := by
   intro s w hv
   obtain ⟨d, o, l, rfl, hvo⟩ := h s w hv
   refine ⟨d, o, l, rfl, ?_⟩
@@ -370,9 +373,7 @@ theorem ViewsOK.rootTo {m : Mem} {τ : Ty} {T : Val} {H : List Dep} {y x : Var} 
     · exact ⟨dep, he ▸ mem_rootTo_of hdep, hva⟩
     · obtain ⟨r, k⟩ := dep
       simp only at hr; subst hr
-      obtain ⟨hk, hva'⟩ := hva.moveTo hy hx
-      subst hk
-      exact ⟨⟨x, .share⟩, by have := mem_rootTo_of (y := r) (x := x) hdep; rwa [he] at this, hva'⟩
+      exact (hva.of_empty hy).elim
   · exact Or.inr hs
 
 /-- S2a: **the invariant holds of an owner `x` holding what it holds rooted at
@@ -402,7 +403,7 @@ theorem MInv.rootTo {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {E : Entry
     · subst hvx; simp only [setE, upd_same, Option.some.injEq] at hv; exact Or.inl ⟨rfl, hv.symm⟩
     · simp only [setE, upd_ne _ _ hvx] at hv; exact Or.inr ⟨hvx, hv⟩
   have hviews : ∀ T, ViewsOK m E.ty T E.held → ViewsOK m E.ty T (E.rootTo y x).held :=
-    fun T hv => hv.rootTo hy hxm
+    fun T hv => hv.rootTo hy
   -- what an entry names is named through roots as clean, in the context before
   have hcle : CleanLe (setE Γ x (E.rootTo y x)) Γ := CleanLe.of_entries fun v Ev hv => by
     rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
@@ -3299,7 +3300,7 @@ theorem viewAt_not_in {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     {d o l : Nat} {s : Ty} (ha : ViewAt m dep d o l s) : ∀ u c es, ¬ Sub (.node u c d es) T := by
   intro u c es hsub
   obtain ⟨c', es', _, hla, _, _⟩ := ha
-  rcases hla with ⟨n0, hrn, hk⟩ | ⟨_, _, k, bl, hk, hsP⟩
+  rcases hla with ⟨n0, hrn, hk⟩ | ⟨_, _, k, bl, hk, hsP, _⟩
   case inr =>
     exact owned_pay_head hi.heap hT hk hsub hsP (i := d) (by simp [Val.head]) (by simp [Val.head])
   have hN : Sub (.node s c' d es') n0 := hk.sub
@@ -3708,29 +3709,34 @@ theorem reroot_landed (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩)
     obtain ⟨d', hd', hla1⟩ := rootb_lands hh hp hok hr hn0
     exact ⟨d', hd', hla1.notName, hla1.comp hl⟩
   · simp only at hk; subst hk
-    rcases hro with ⟨o, ho⟩ | ⟨n0, hr⟩
-    · simp only at ho; rw [hp] at ho; cases ho
+    -- AGORA-1158: the payload is reached through a share in a node `p`
+    -- reaches, which lands through one of `p`'s dependencies
+    obtain ⟨kb, bl, hkb, hsub, hsr⟩ := hin
+    obtain ⟨n0, k1, hr, hs1, f⟩ := hsr.first
     obtain ⟨d', hd', hla1⟩ := bor_arcLanded hh hp hok hr
-    refine ⟨d', hd', hla1.notName, Or.inr ⟨?_, hla1.rootMem, hin⟩⟩
+    refine ⟨d', hd', hla1.notName, Or.inr ⟨?_, hla1.rootMem, kb, bl, hkb, hsub, f _ (hla1.shReach hs1)⟩⟩
     show comp d'.kind .share = .share
     have := hla1.notName
     cases hk : d'.kind <;> simp_all [comp, Kind.isName]
 
 /-- ... and so does a share (`ArcLanded`). -/
 theorem reroot_arcLanded (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩)
-    (hok : ValOK m Ep.ty w Ep.path Ep.held) {k : Kind} {n : Val} (hla : ArcLanded m ⟨p, k⟩ n) :
-    ∃ d' ∈ Ep.path ++ Ep.held, d'.kind.isName = false ∧ ArcLanded m ⟨d'.root, comp d'.kind k⟩ n := by
-  rcases hla with ⟨n0, hr, hl⟩ | ⟨hk, hro⟩
+    (hok : ValOK m Ep.ty w Ep.path Ep.held) {k : Kind} {k0 : Nat} {q : Option Val}
+    (hla : ArcLanded m ⟨p, k⟩ (Val.share k0 q)) :
+    ∃ d' ∈ Ep.path ++ Ep.held, d'.kind.isName = false ∧ ArcLanded m ⟨d'.root, comp d'.kind k⟩ (Val.share k0 q) := by
+  rcases hla with ⟨n0, hr, hl⟩ | ⟨hk, _, hsr⟩
   · obtain ⟨d', hd', hla1⟩ := bor_arcLanded hh hp hok hr
     exact ⟨d', hd', hla1.notName, hla1.comp hl⟩
   · simp only at hk; subst hk
-    rcases hro with ⟨o, ho⟩ | ⟨n0, hr⟩
-    · simp only at ho; rw [hp] at ho; cases ho
+    -- AGORA-1158: the share's block is reached through a share in a node
+    -- `p` reaches, which lands through one of `p`'s dependencies
+    obtain ⟨n0, k1, hr, hs1, f⟩ := (hsr k0 (Or.inl ⟨q, Sub.refl _⟩)).first
     obtain ⟨d', hd', hla1⟩ := bor_arcLanded hh hp hok hr
-    refine ⟨d', hd', hla1.notName, Or.inr ⟨?_, hla1.rootMem⟩⟩
-    show comp d'.kind .share = .share
-    have := hla1.notName
-    cases hk : d'.kind <;> simp_all [comp, Kind.isName]
+    refine ⟨d', hd', hla1.notName, Or.inr ⟨?_, hla1.rootMem, fun k' hs' => ?_⟩⟩
+    · show comp d'.kind .share = .share
+      have := hla1.notName
+      cases hk : d'.kind <;> simp_all [comp, Kind.isName]
+    rw [hs'.share_eq]; exact f _ (hla1.shReach hs1)
 
 /-- ... and so does a cell share (A3.5's third cut): off a payload, which holds
     none, it lands where `p`'s value puts it, a handle's node or a cell share
@@ -3809,30 +3815,30 @@ theorem reroot_valOK_gen (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩
     by_cases hrp : dep.root = p
     · obtain ⟨r, k⟩ := dep
       simp only at hrp; subst hrp
-      obtain ⟨d', hd', hnm, hla1⟩ := reroot_arcLanded hh hp hok hla
+      obtain ⟨d', hd', hnm, hla1⟩ := reroot_arcLanded hh hp hok (q := some _) hla
       have hdD := hDm d' hd' hnm
-      exact .arc h hw hv ⟨_, mem_reroot_of_eq hd hdD, hla1.keep (rootKeep_rmbor hp (hlt d' hdD))⟩
-    · exact .arc h hw hv ⟨dep, mem_reroot_of_ne hd hrp, hla.keep (rootKeep_rmbor hp hrp)⟩
+      exact .arc h hw hv ⟨_, mem_reroot_of_eq hd hdD, hla1.keep (rootKeep_rmbor hp (hlt d' hdD)) (BlkLe.of_le fun _ _ h => h)⟩
+    · exact .arc h hw hv ⟨dep, mem_reroot_of_ne hd hrp, hla.keep (rootKeep_rmbor hp hrp) (BlkLe.of_le fun _ _ h => h)⟩
   | rguard h hw hv hl =>
     intro D hDs hDm hlt _
     obtain ⟨dep, hd, hla⟩ := hl
     by_cases hrp : dep.root = p
     · obtain ⟨r, k⟩ := dep
       simp only at hrp; subst hrp
-      obtain ⟨d', hd', hnm, hla1⟩ := reroot_arcLanded hh hp hok hla
+      obtain ⟨d', hd', hnm, hla1⟩ := reroot_arcLanded hh hp hok (q := some _) hla
       have hdD := hDm d' hd' hnm
-      exact .rguard h hw hv ⟨_, mem_reroot_of_eq hd hdD, hla1.keep (rootKeep_rmbor hp (hlt d' hdD))⟩
-    · exact .rguard h hw hv ⟨dep, mem_reroot_of_ne hd hrp, hla.keep (rootKeep_rmbor hp hrp)⟩
+      exact .rguard h hw hv ⟨_, mem_reroot_of_eq hd hdD, hla1.keep (rootKeep_rmbor hp (hlt d' hdD)) (BlkLe.of_le fun _ _ h => h)⟩
+    · exact .rguard h hw hv ⟨dep, mem_reroot_of_ne hd hrp, hla.keep (rootKeep_rmbor hp hrp) (BlkLe.of_le fun _ _ h => h)⟩
   | lk h hl =>
     intro D hDs hDm hlt _
     obtain ⟨dep, hd, hla⟩ := hl
     by_cases hrp : dep.root = p
     · obtain ⟨r, k⟩ := dep
       simp only at hrp; subst hrp
-      obtain ⟨d', hd', hnm, hla1⟩ := reroot_arcLanded hh hp hok hla
+      obtain ⟨d', hd', hnm, hla1⟩ := reroot_arcLanded hh hp hok (q := none) hla
       have hdD := hDm d' hd' hnm
-      exact .lk h ⟨_, mem_reroot_of_eq hd hdD, hla1.keep (rootKeep_rmbor hp (hlt d' hdD))⟩
-    · exact .lk h ⟨dep, mem_reroot_of_ne hd hrp, hla.keep (rootKeep_rmbor hp hrp)⟩
+      exact .lk h ⟨_, mem_reroot_of_eq hd hdD, hla1.keep (rootKeep_rmbor hp (hlt d' hdD)) (BlkLe.of_le fun _ _ h => h)⟩
+    · exact .lk h ⟨dep, mem_reroot_of_ne hd hrp, hla.keep (rootKeep_rmbor hp hrp) (BlkLe.of_le fun _ _ h => h)⟩
   | sview h => intro _ _ _ _ _; exact .sview (h.of_blk rfl)
   | cell h hl =>
     intro D hDs hDm hlt _

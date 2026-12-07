@@ -127,12 +127,12 @@ theorem thru_ok {Γ : Ctx} (hn : NoRootb Γ) {i : Expr} (h3 : Γ 3 = some Evv1) 
 /-- ... ends no view a destructor reads, `vv` is no `letd`'s, and nothing is
     stored. -/
 theorem thru_v {Γ : Ctx} (hn : NoRootb Γ) {i : Expr} (h3 : Γ 3 = some Evv1) :
-    ThruV Γ (.trunc i) vs [⟨3, .inner⟩] [] := by
+    ThruV Γ (.trunc i) vs [⟨3, .inner⟩] (memDeps Eb.held) := by
   intro d hd
   simp only [memDeps, Kind.isName, Bool.not_false, List.filter_cons_of_pos, List.filter_nil,
     List.mem_singleton] at hd
   subst hd
-  exact ⟨nrDtor hn _ _ _, by simp [argE, h3, Evv1], by simp [roots]⟩
+  exact ⟨nrDtor hn _ _ _, by simp [argE, h3, Evv1], by simp [roots, Eb, D0, memDeps, Kind.isName]⟩
 
 /-- `: [i y ( vec_remove b i )` through the borrow `b`. -/
 theorem take_typed {ξ : Exits} {Γ Δ : Ctx} (hn : NoRootb Γ) {y : Var} {i : Expr} {s : Stmt}
@@ -320,12 +320,12 @@ theorem thru_okF {Γ : Ctx} (hn : NoRootb Γ) {i : Expr} (h4 : Γ 4 = some EvvF1
   simp [Edit.stored] at hy
 
 theorem thru_vF {Γ : Ctx} (hn : NoRootb Γ) {i : Expr} (h4 : Γ 4 = some EvvF1) :
-    ThruV Γ (.trunc i) vF [⟨4, .inner⟩] [] := by
+    ThruV Γ (.trunc i) vF [⟨4, .inner⟩] (memDeps EbF.held) := by
   intro d hd
   simp only [memDeps, Kind.isName, Bool.not_false, List.filter_cons_of_pos, List.filter_nil,
     List.mem_singleton] at hd
   subst hd
-  exact ⟨nrDtor hn _ _ _, by simp [argE, h4, EvvF1], by simp [roots]⟩
+  exact ⟨nrDtor hn _ _ _, by simp [argE, h4, EvvF1], by simp [roots, EbF, D0, memDeps, Kind.isName]⟩
 
 theorem main2_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main2 Δ := by
   apply Exists.intro

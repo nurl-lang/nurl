@@ -447,7 +447,7 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
     have hk : NoSelfDep (holdThru (memDeps D) Ex1.path (killThruV op Ex.ty Ex1.path Γ1)) :=
       (h1.killHv _).holdOn fun r hr d hd _ he => by
         obtain ⟨dp, hdp, rfl⟩ := List.mem_map.mp hr
-        exact (hV dp hdp).2.2 (he ▸ List.mem_map_of_mem hd)
+        exact (hV dp hdp).2.2 (he ▸ List.mem_map_of_mem (List.mem_append_left _ hd))
     refine hk.setE fun _ _ d hd hnm => ?_
     simp only [Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte] at hd
     rcases List.mem_append.mp hd with hd | hd

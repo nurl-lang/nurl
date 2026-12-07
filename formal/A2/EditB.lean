@@ -1803,7 +1803,8 @@ theorem NewSlot.edit {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi : MI
     (hT : m1.st o = some ⟨true, some T⟩) (hT' : m'.st o = some ⟨true, some T'⟩)
     (hst : ∀ v, v ≠ o → m'.st v = m1.st v) (hhv : t.holdsView = false)
     (hr : Repl (.node t c d es) (.node t c d' es') T T') (hw' : WFv (.vec t) (.node t c d' es'))
-    (hblk : m'.blk = m1.blk) (hsh' : SharesOK m' (.vec t) (.node t c d' es')) :
+    (hblk : m'.blk = m1.blk) (hsh' : SharesOK m' (.vec t) (.node t c d' es'))
+    (hnsh : Eo.dtor = true → Eo.ty ≠ .int → (⟨o, .share⟩ : Dep) ∉ Eo.vdeps) :
     NewSlot m' (A2.kill e false o Γ1) o Eo (some (killE e false o Eo)) := by
   have hos : Eo.mode.ownSlot = true := by rw [hmo]; rfl
   obtain ⟨sl0, hsl0, hok0, hs0⟩ := hi.slot o Eo ho
@@ -1835,10 +1836,12 @@ theorem NewSlot.edit {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi : MI
     | innerAt _ => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | view => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | share => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
-  -- ... and none is valid through `o` (`SelfFree`, `ViewsOK.keep_except`)
-  have hviews : ViewsOK m1 Eo.ty T Eo.held → (∀ dep ∈ Eo.held, dep.kind.isName = false →
+  -- ... and none is valid through `o` (`SelfFree`, `ViewsOK.keep_except`; AGORA-1158:
+  -- an armed owner views nothing through a share of `o`, which the edit may drop)
+  have hviews : Eo.dtor = true → ViewsOK m1 Eo.ty T Eo.held → (∀ dep ∈ Eo.held, dep.kind.isName = false →
       ∃ Er, Γ1 dep.root = some Er ∧ Er.mode.isRoot = true) → ViewsOK m' Eo.ty T' Eo.held :=
-    fun hv h => ViewsOK.keep_except hT hsf hvin (hkeep h) hv ⟨_, hT'⟩ (BlkLe.of_eq hblk)
+    fun hdt hv h => ViewsOK.keep_except hT hsf hvin (hkeep h) hv ⟨_, hT'⟩
+      (fun hm => absurd (hvd ▸ hm) (hnsh hdt hnint)) (BlkLe.of_eq hblk)
   have hlive : (killE e false o Eo).live = true → Eo.live = true := fun h => by
     rw [killE_live] at h; simp only [Bool.and_eq_true] at h; exact h.1
   refine ⟨⟨true, some T'⟩, hT', by rw [killE_ty]; exact hok0,
@@ -1926,7 +1929,7 @@ theorem NewSlot.edit {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi : MI
     obtain ⟨hdt, hv⟩ := hi.armed o Eo ⟨true, some T⟩ ho hT hdb hos T rfl
     refine ⟨by rw [killE_dtor]; exact hdt, ?_⟩
     rw [killE_ty, killE_held]
-    exact hviews hv fun dep hd hnm =>
+    exact hviews hdt hv fun dep hd hnm =>
       hi.wf.dtor o Eo ho hdb hos (Or.inl hnint) dep (by rw [hvd]; exact hd) hnm
   · -- A3.1: its shares are the old tree's or the new node's, and the blocks are as they were
     intro _ U hU
@@ -1945,7 +1948,8 @@ theorem NewSlot.edit_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
     (hT : m1.st o = some ⟨true, some T⟩) (hT' : m'.st o = some ⟨true, some T'⟩)
     (hst : ∀ v, v ≠ o → m'.st v = m1.st v) (hhv : t.holdsView = false)
     (hr : Repl (.node t c d es) (.node t c d' es') T T') (hw' : WFv (.vec t) (.node t c d' es'))
-    (hblk : m'.blk = m1.blk) (hsh' : SharesOK m' (.vec t) (.node t c d' es')) :
+    (hblk : m'.blk = m1.blk) (hsh' : SharesOK m' (.vec t) (.node t c d' es'))
+    (hnsh : Eo.dtor = true → Eo.ty ≠ .int → (⟨o, .share⟩ : Dep) ∉ Eo.vdeps) :
     NewSlot m' (A2.kill e false o Γ1) o Eo (some (killE e false o Eo)) := by
   have hos : Eo.mode.ownSlot = true := by rw [hmo]; rfl
   obtain ⟨sl0, hsl0, hok0, hs0⟩ := hi.slot o Eo ho
@@ -1977,10 +1981,12 @@ theorem NewSlot.edit_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
     | innerAt _ => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | view => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | share => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
-  -- ... and none is valid through `o` (`SelfFree`, `ViewsOK.keep_except`)
-  have hviews : ViewsOK m1 Eo.ty T Eo.held → (∀ dep ∈ Eo.held, dep.kind.isName = false →
+  -- ... and none is valid through `o` (`SelfFree`, `ViewsOK.keep_except`; AGORA-1158:
+  -- an armed owner views nothing through a share of `o`, which the edit may drop)
+  have hviews : Eo.dtor = true → ViewsOK m1 Eo.ty T Eo.held → (∀ dep ∈ Eo.held, dep.kind.isName = false →
       ∃ Er, Γ1 dep.root = some Er ∧ Er.mode.isRoot = true) → ViewsOK m' Eo.ty T' Eo.held :=
-    fun hv h => ViewsOK.keep_except hT hsf hvin (hkeep h) hv ⟨_, hT'⟩ (BlkLe.of_eq hblk)
+    fun hdt hv h => ViewsOK.keep_except hT hsf hvin (hkeep h) hv ⟨_, hT'⟩
+      (fun hm => absurd (hvd ▸ hm) (hnsh hdt hnint)) (BlkLe.of_eq hblk)
   have hlive : (killE e false o Eo).live = true → Eo.live = true := fun h => by
     rw [killE_live] at h; simp only [Bool.and_eq_true] at h; exact h.1
   refine ⟨⟨true, some T'⟩, hT', by rw [killE_ty]; exact hok0,
@@ -2068,7 +2074,7 @@ theorem NewSlot.edit_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
     obtain ⟨hdt, hv⟩ := hi.armed o Eo ⟨true, some T⟩ ho hT hdb hos T rfl
     refine ⟨by rw [killE_dtor]; exact hdt, ?_⟩
     rw [killE_ty, killE_held]
-    exact hviews hv fun dep hd hnm =>
+    exact hviews hdt hv fun dep hd hnm =>
       hi.wf.dtor o Eo ho hdb hos (Or.inl hnint) dep (by rw [hvd]; exact hd) hnm
   · -- A3.1: its shares are the old tree's or the new node's, and the blocks are as they were
     intro _ U hU
@@ -2477,7 +2483,9 @@ theorem MInv.edit_dropE {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
     rw [killE_nil (root_vdeps (by rw [hmo]; rfl) hh0)]; exact ⟨hl0, hh0⟩
   have hne : e ≠ .replace := by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp
   have h := hi.change hanch ho hoF (hmn_of_ne_replace false hne o) hhs (by rw [hmo]; simp) hst hheap
-    hnv (fun k hk _ => hkeep k hk) (NewSlot.edit hi hanch ho hoF hmo hT hT' hst hhv hr hw' hblk hsh') hds (fun h => by cases h)
+    hnv (fun k hk _ => hkeep k hk) (NewSlot.edit hi hanch ho hoF hmo hT hT' hst hhv hr hw' hblk hsh'
+      (fun hdt hn => hds.no_share (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl) ho hdt
+        (by rw [hmo]; rfl) (Or.inl hn))) hds (fun h => by cases h)
     (fun h => by cases h) hnew
     (PkgKeep.of_repl hi hanch ho hoF hT hT' hst hr hfree hes
       (Or.inl fun i o l hv => hw'.noView (by simpa [Ty.holdsView] using hhv) hv)
@@ -2564,7 +2572,9 @@ theorem MInv.edit_dropE_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (h
     rw [killE_nil (root_vdeps (by rw [hmo]; rfl) hh0)]; exact ⟨hl0, hh0⟩
   have hne : e ≠ .replace := by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp
   have h := hi.change_ne hanch ho hxa hnr (by rw [hmo]; simp) hst hheap
-    hnv (fun k hk _ => hkeep k hk) (NewSlot.edit_ne hi hanch ho hxa hmo hT hT' hst hhv hr hw' hblk hsh') hds (fun h => by cases h)
+    hnv (fun k hk _ => hkeep k hk) (NewSlot.edit_ne hi hanch ho hxa hmo hT hT' hst hhv hr hw' hblk hsh'
+      (fun hdt hn => hds.no_share (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl) ho hdt
+        (by rw [hmo]; rfl) (Or.inl hn))) hds (fun h => by cases h)
     (fun h => by cases h) hnew
     (PkgKeep.of_repl_ne hi hanch ho hxa hT hT' hst hr hfree hes
       (Or.inl fun i o l hv => hw'.noView (by simpa [Ty.holdsView] using hhv) hv)

@@ -2177,6 +2177,24 @@ theorem liftE_held {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) :
     (S.liftE v E).held = rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E) := by
   simp [liftE, hrb]
 
+/-- AGORA-1158: what a lifted, substituted entry that is no parameter holds
+    in memory comes from what it held in memory, renamed, or what the call's
+    arguments hold. -/
+theorem memDeps_subE_liftE_held {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) :
+    memDeps (S.subE (S.liftE v E)).held ⊆ (rds S.ρ (memDeps E.held) ++ S.A).flatMap S.subD := fun e he => by
+  rw [subE_held, liftE_held hrb] at he
+  obtain ⟨d, hd, hed⟩ := List.mem_flatMap.mp (S.memDeps_flatMap_subD _ he)
+  obtain ⟨hd, hk⟩ := List.mem_filter.mp hd
+  refine List.mem_flatMap.mpr ⟨d, ?_, hed⟩
+  rcases List.mem_append.mp hd with hd | hd
+  · obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
+    exact List.mem_append_left _ (List.mem_map_of_mem (List.mem_filter.mpr ⟨hd0, by simpa [Dep.ren] using hk⟩))
+  · refine List.mem_append_right _ (S.heldA_sub E ?_)
+    unfold ownHeld at hd
+    split at hd
+    · cases hd
+    · exact hd
+
 /-- ... all the arguments hold, of an entry whose lift is not precise. -/
 theorem liftE_held_A {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) (hp : ¬ HeldP E) :
     (S.liftE v E).held = rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty S.A := by
@@ -8358,7 +8376,7 @@ theorem editBV_ren (h : S.OK) (hab : S.AbsOK Γa) {b : Bool} (hloc : b = true �
         d ∈ (argE Γa1 r).held) (hxF : x ∉ Fa)
     (harg : EditArg Γa Fa op t D Γa1) (hyx : ∀ y, op.stored = some y → y ≠ x) (hx1 : Γa1 x = some Ex1)
     (hl1 : Ex1.live = true) (hne : memDeps Ex1.path ≠ []) (hthru : ThruOK Γa1 Fa op Ex.ty Ex1.path)
-    (hV : ThruV Γa1 op Ex.ty Ex1.path (memDeps D)) (hdf : op.drops = true → t.dtorFree = true)
+    (hV : ThruV Γa1 op Ex.ty Ex1.path (memDeps D ++ memDeps Ex1.held)) (hdf : op.drops = true → t.dtorFree = true)
     (hbf : b = false → Ex.fresh = true)
     (hbs : b = false → Ex.heldFresh = false ∨ ∀ y, op.stored = some y → FreshSrc Γa y ∧ HeldSrc Γa y)
     (hvs : ∀ v ∈ op.vars, S.isPi v = false) :
@@ -8518,7 +8536,10 @@ theorem editBV_ren (h : S.OK) (hab : S.AbsOK Γa) {b : Bool} (hloc : b = true �
     rw [Edit.stored_rename] at hy
     obtain ⟨y0, hy0, rfl⟩ := Option.map_eq_some_iff.mp hy
     exact fun e => hyx y0 hy0 (h.inj _ _ e)
-  have hV' := hVg0 (memDeps D') hDw
+  have hV' := hVg0 (memDeps D' ++ memDeps (S.subE (S.liftE x Ex1)).held) (List.append_subset.mpr
+    ⟨hDw.trans (S.flatMap_subD_mono (append_sub (rds_subset (List.subset_append_left _ _)) (List.Subset.refl _))),
+     (S.memDeps_subE_liftE_held hrb).trans
+       (S.flatMap_subD_mono (append_sub (rds_subset (List.subset_append_right _ _)) (List.Subset.refl _)))⟩)
   have hT := StmtT.editBV (P := P) (ξ := ξ) (x := S.ρ x) (Ex := S.subE (S.liftE x Ex1))
     (Ex1 := S.subE (S.liftE x Ex1))
     (canon_some h hx hnpx) (by rw [subE_mode, liftE_mode x hrb, hmx]; rfl)
@@ -9871,7 +9892,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       (by rw [subE_live, liftE_live]; exact hl)
       hty1 hhv (h.Fcout x) (exprT_ren h hab hie (fun v hv => (hab.notPi_of_notReg (hvs v (by simp [Stmt.vars, hv])))))
       (by rw [hpfix]; exact hne') (by rw [subE_ty, hpfix]; exact hthru')
-      (by rw [subE_ty, hpfix]; exact hVg [] (fun _ h' => by cases h'))
+      (by rw [subE_ty, hpfix]; exact hVg _ (S.memDeps_subE_liftE_held hrb))
       (fun hd => dtorHead_rename h.inj (hnd hd))
       (StmtT.weakenIn ⟨PW.setE (PW.refl _) (by rw [compE_subE]; exact S.subE_weaker (compE_liftE_weakerV hmx hhv)),
         hwc, hnc, hN ((((FrameSup.canon (S := S) Γ).killHv _).setE x _).setE y _)⟩ tk)
