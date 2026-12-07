@@ -362,16 +362,51 @@ theorem RootMem.sweep {r : Var} (h : RootMem m r) : RootMem (m.sweepR R) r := by
   · exact Or.inl h
   · exact Or.inr ⟨n0, hn.sweep hR⟩
 
+/-- AGORA-1077: what a root reaches is kept. -/
+theorem RootNode.kept {r : Var} {n : Val} (h : RootNode m r n) : Kept R m n := by
+  rcases h with ⟨T, hT, ht⟩ | ⟨v, c, hv, ht, hn⟩ | ⟨v, d, o, l, hv, ht, hn⟩ | ⟨v, k, q, hv, ht, rfl⟩ |
+    ⟨v, k, hv, ht, rfl⟩
+  · exact (Kept.slot hR hT).sub ht.sub
+  · rcases hn with ⟨x, T, hT, hs, _⟩ | ⟨k, bl, hk, hs, ty, d, es, rfl⟩
+    · exact (Kept.slot hR hT).sub hs
+    · exact (Kept.rd (((Kept.slot hR hv).href ht.sub) k bl hk (hs.ids c (by simp))) hk).sub hs
+  · rcases hn with ⟨x, T, hT, hs, _⟩ | ⟨k, bl, hk, hs, ty, c, es, rfl, _⟩
+    · exact (Kept.slot hR hT).sub hs
+    · exact (Kept.rd (((Kept.slot hR hv).view ht.sub) k bl hk (hs.ids d (by simp))) hk).sub hs
+  · exact (Kept.slot hR hv).sub ht.sub
+  · exact (Kept.slot hR hv).sub ht.sub
+
+omit hR in
+/-- AGORA-1077: a chain of shares from a kept value is kept, block by
+    block. -/
+theorem ShareTo.sweep {n0 : Val} (hn : Kept R m n0) {k : Nat} (h : ShareTo m.blk n0 k) :
+    ShareTo (m.sweepR R).blk n0 k ∧ Reached R m.blk k := by
+  induction h with
+  | here hs => exact ⟨.here hs, hn.shareIn hs⟩
+  | pay _ hk hs ih =>
+    exact ⟨.pay ih.1 (Mem.sweepR_blk.mpr ⟨hk, ih.2⟩) hs, (Kept.rd ih.2 hk).shareIn hs⟩
+
+theorem RootShares.sweep {r : Var} {k : Nat} (h : RootShares m r k) :
+    RootShares (m.sweepR R) r k ∧ Reached R m.blk k := by
+  obtain ⟨n0, hr, hs⟩ := h
+  have := hs.sweep (hr.kept hR)
+  exact ⟨⟨n0, hr.sweep hR, this.1⟩, this.2⟩
+
+theorem PayRooted.sweep {r : Var} {n : Val} (h : PayRooted m r n) : PayRooted (m.sweepR R) r n := by
+  obtain ⟨k, bl, hkb, hsub, hrs⟩ := h
+  have := hrs.sweep hR
+  exact ⟨k, bl, Mem.sweepR_blk.mpr ⟨hkb, this.2⟩, hsub, this.1⟩
+
 theorem Landed.sweep {dep : Dep} {n : Val} (h : Landed m dep n)
-    (hk : ∀ k bl, m.blk k = some bl → Sub n bl.rd → Reached R m.blk k) : Landed (m.sweepR R) dep n := by
-  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, k, bl, hkb, hsub⟩
+    (_hk : ∀ k bl, m.blk k = some bl → Sub n bl.rd → Reached R m.blk k) : Landed (m.sweepR R) dep n := by
+  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hpr⟩
   · exact Or.inl ⟨n0, hr.sweep hR, hl⟩
-  · exact Or.inr ⟨hs, hro.sweep hR, k, bl, Mem.sweepR_blk.mpr ⟨hkb, hk k bl hkb hsub⟩, hsub⟩
+  · exact Or.inr ⟨hs, hro.sweep hR, hpr.sweep hR⟩
 
 theorem ArcLanded.sweep {dep : Dep} {n : Val} (h : ArcLanded m dep n) : ArcLanded (m.sweepR R) dep n := by
-  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro⟩
+  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hpr⟩
   · exact Or.inl ⟨n0, hr.sweep hR, hl⟩
-  · exact Or.inr ⟨hs, hro.sweep hR⟩
+  · exact Or.inr ⟨hs, hro.sweep hR, hpr.sweep hR⟩
 
 /-- A landed node lies in an owned tree or in a payload; in a kept place if
     it holds a kept address. -/

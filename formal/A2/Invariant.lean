@@ -549,6 +549,26 @@ def RootNode (m : Mem) (r : Var) (n : Val) : Prop :=
 def RootMem (m : Mem) (r : Var) : Prop :=
   (∃ o, m.st r = some ⟨true, o⟩) ∨ ∃ n0, RootNode m r n0
 
+/-- AGORA-1077, item 1: block `k` is reached from `n0` through shares: `n0`
+    holds a share of it, or a share of a block whose payload, as its holders
+    read it (`Blk.rd`, which no step changes while the block lives), holds
+    one.  The runtime's count keeps each block of the chain while the one
+    before it does. -/
+inductive ShareTo (B : Nat → Option Blk) (n0 : Val) : Nat → Prop
+  | here {k : Nat} : ShareIn k n0 → ShareTo B n0 k
+  | pay {k k' : Nat} {bl : Blk} : ShareTo B n0 k' → B k' = some bl → ShareIn k bl.rd → ShareTo B n0 k
+
+/-- AGORA-1077, item 1: a node root `r` reaches holds, through shares, block
+    `k`. -/
+def RootShares (m : Mem) (r : Var) (k : Nat) : Prop :=
+  ∃ n0, RootNode m r n0 ∧ ShareTo m.blk n0 k
+
+/-- AGORA-1077, item 1: `n` lies in the payload of a block root `r` holds
+    through shares: what a dependency through a share reaches inside a
+    payload has, behind it, a share its root holds of the payload's block. -/
+def PayRooted (m : Mem) (r : Var) (n : Val) : Prop :=
+  ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd ∧ RootShares m r k
+
 /-- Where a value reached through a dependency of a given kind lies: the
     root's node itself, or strictly inside it. -/
 def Lands (k : Kind) (n n0 : Val) : Prop :=
@@ -565,6 +585,11 @@ theorem InPay.grow {m m' : Mem} (hb : BlkLe m.blk m'.blk) {n : Val} (h : InPay m
   obtain ⟨bl', hk', hrd⟩ := hb.rd hk
   exact ⟨k, bl', hk', hrd ▸ hs⟩
 
+/-- What lies in a payload a root holds through shares lies in a payload. -/
+theorem PayRooted.inPay {m : Mem} {r : Var} {n : Val} (h : PayRooted m r n) : InPay m n := by
+  obtain ⟨k, bl, hk, hs, _⟩ := h
+  exact ⟨k, bl, hk, hs⟩
+
 /-- Where a value reached through `dep` lies: where the node its root
     reaches puts it (`Lands`), or (A3.1), through a share, anywhere in a
     live block's payload, which nothing writes: valid while the block
@@ -574,7 +599,7 @@ theorem InPay.grow {m m' : Mem} (hb : BlkLe m.blk m'.blk) {n : Val} (h : InPay m
     pass on to when its scope ends. -/
 def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
   (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
-    (dep.kind = .share ∧ RootMem m dep.root ∧ InPay m n)
+    (dep.kind = .share ∧ RootMem m dep.root ∧ PayRooted m dep.root n)
 
 /-- A3.1: where a share reached through `dep` lies: where the node its root
     reaches puts it, or, through a share, anywhere, as long as the root
@@ -583,7 +608,8 @@ def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
     lies does not matter: only the dependency does, which a borrowed
     parameter's end passes on (`reroot`). -/
 def ArcLanded (m : Mem) (dep : Dep) (n : Val) : Prop :=
-  (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨ (dep.kind = .share ∧ RootMem m dep.root)
+  (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
+    (dep.kind = .share ∧ RootMem m dep.root ∧ PayRooted m dep.root n)
 
 /-- A3.5's third cut: where a cell share reached through `dep` lies: where
     the node its root reaches puts it, never in a payload (no payload its
@@ -610,12 +636,9 @@ theorem CellLanded.of_landed {m : Mem} {dep : Dep} {k : Nat} (h : Landed m dep (
     (hp : ¬ InPay m (.cell k)) : CellLanded m dep k := by
   rcases h with h | ⟨_, _, hin⟩
   · exact h
-  · exact absurd hin hp
+  · exact absurd hin.inPay hp
 
-theorem Landed.arc {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : ArcLanded m dep n := by
-  rcases h with h | ⟨hk, hro, _⟩
-  · exact Or.inl h
-  · exact Or.inr ⟨hk, hro⟩
+theorem Landed.arc {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : ArcLanded m dep n := h
 
 /-- The view `(d, o, l)` of element type `t` is valid through `dep` (a
     dependency on a whole handle is no view's: a `push` moves the buffer

@@ -29,6 +29,27 @@ theorem RootKeep.rootMem {m m' : Mem} {r : Var} (h : RootKeep m m' r) (hr : Root
   · exact Or.inl (h.2 o ho)
   · exact Or.inr ⟨n0, h.1 n0 hn⟩
 
+/-- AGORA-1077: a chain of shares stays while the blocks are kept: what their
+    holders read does not change. -/
+theorem ShareTo.grow {B B' : Nat → Option Blk} (hb : BlkLe B B') {n0 : Val} {k : Nat}
+    (h : ShareTo B n0 k) : ShareTo B' n0 k := by
+  induction h with
+  | here hs => exact .here hs
+  | pay _ hk hs ih =>
+    obtain ⟨bl', hk', hrd⟩ := hb.rd hk
+    exact .pay ih hk' (hrd ▸ hs)
+
+theorem RootShares.keep {m m' : Mem} {r : Var} {k : Nat} (hr : RootKeep m m' r)
+    (hb : BlkLe m.blk m'.blk) (h : RootShares m r k) : RootShares m' r k := by
+  obtain ⟨n0, h0, hs⟩ := h
+  exact ⟨n0, hr.1 n0 h0, hs.grow hb⟩
+
+theorem PayRooted.keep {m m' : Mem} {r : Var} {n : Val} (hr : RootKeep m m' r)
+    (hb : BlkLe m.blk m'.blk) (h : PayRooted m r n) : PayRooted m' r n := by
+  obtain ⟨k, bl, hk, hs, hrs⟩ := h
+  obtain ⟨bl', hk', hrd⟩ := hb.rd hk
+  exact ⟨k, bl', hk', hrd ▸ hs, hrs.keep hr hb⟩
+
 def VKeep (m m' : Mem) (dep : Dep) : Prop :=
   ∀ d o l s, ViewAt m dep d o l s → ViewAt m' dep d o l s
 
@@ -52,9 +73,9 @@ theorem hkeep_name (m m' : Mem) (r : Var) (b : Eff) (t : Ty) : HKeep m m' ⟨r, 
     blocks only growing, still lands there. -/
 theorem Landed.keep {m m' : Mem} {dep : Dep} {n : Val} (hr : RootKeep m m' dep.root)
     (hb : BlkLe m.blk m'.blk) (h : Landed m dep n) : Landed m' dep n := by
-  rcases h with ⟨n0, h0, hl⟩ | ⟨hk, hro, k, bl, hkb, hs⟩
+  rcases h with ⟨n0, h0, hl⟩ | ⟨hk, hro, hpr⟩
   · exact Or.inl ⟨n0, hr.1 n0 h0, hl⟩
-  · exact Or.inr ⟨hk, hr.rootMem hro, InPay.grow hb ⟨k, bl, hkb, hs⟩⟩
+  · exact Or.inr ⟨hk, hr.rootMem hro, hpr.keep hr hb⟩
 
 theorem CellLanded.keep {m m' : Mem} {dep : Dep} {k : Nat} (hr : RootKeep m m' dep.root)
     (h : CellLanded m dep k) : CellLanded m' dep k := by
@@ -62,18 +83,10 @@ theorem CellLanded.keep {m m' : Mem} {dep : Dep} {k : Nat} (hr : RootKeep m m' d
   exact ⟨n0, hr.1 n0 h0, hl⟩
 
 theorem ArcLanded.keep {m m' : Mem} {dep : Dep} {n : Val} (hr : RootKeep m m' dep.root)
-    (h : ArcLanded m dep n) : ArcLanded m' dep n := by
-  rcases h with ⟨n0, h0, hl⟩ | ⟨hk, hro⟩
+    (hb : BlkLe m.blk m'.blk) (h : ArcLanded m dep n) : ArcLanded m' dep n := by
+  rcases h with ⟨n0, h0, hl⟩ | ⟨hk, hro, hpr⟩
   · exact Or.inl ⟨n0, hr.1 n0 h0, hl⟩
-  · exact Or.inr ⟨hk, hr.rootMem hro⟩
-
-/-- A3.1: what lands in a payload stays while its block does and its root
-    still reaches memory. -/
-theorem Landed.pay {m m' : Mem} {dep : Dep} {n : Val} (hb : BlkLe m.blk m'.blk)
-    (hk : dep.kind = .share) (hro : RootMem m' dep.root) (h : Landed m dep n) : Landed m' dep n := by
-  rcases h with ⟨n0, _, hl⟩ | ⟨hk, _, k, bl, hkb, hs⟩
-  · rcases hl with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [hk] at h <;> cases h
-  · exact Or.inr ⟨hk, hro, InPay.grow hb ⟨k, bl, hkb, hs⟩⟩
+  · exact Or.inr ⟨hk, hr.rootMem hro, hpr.keep hr hb⟩
 
 theorem RootKeep.vkeep {m m' : Mem} {dep : Dep} (h : RootKeep m m' dep.root)
     (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h) : VKeep m m' dep := by
@@ -83,10 +96,14 @@ theorem RootKeep.vkeep {m m' : Mem} {dep : Dep} (h : RootKeep m m' dep.root)
 /-- A3.1: a dependency through a share keeps what it lands while the blocks
     only grow and its root still reaches memory (an owner whose slot stays
     owned). -/
-theorem vkeep_share {m m' : Mem} (hb : BlkLe m.blk m'.blk) {r : Var} (hro : RootMem m' r) :
-    VKeep m m' ⟨r, .share⟩ := by
+theorem vkeep_share {m m' : Mem} (hb : BlkLe m.blk m'.blk) {r : Var} (hro : RootMem m' r)
+    (hrs : ∀ k, RootShares m r k → RootShares m' r k) : VKeep m m' ⟨r, .share⟩ := by
   intro d o l s ⟨c, es, hks, hla, hl, hw⟩
-  exact ⟨c, es, hks, hla.pay hb rfl hro, hl, hw⟩
+  refine ⟨c, es, hks, ?_, hl, hw⟩
+  rcases hla with ⟨n0, _, hl⟩ | ⟨hk, _, k, bl, hkb, hs, hrk⟩
+  · rcases hl with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ <;> cases h
+  · obtain ⟨bl', hk', hrd⟩ := hb.rd hkb
+    exact Or.inr ⟨hk, hro, k, bl', hk', hrd ▸ hs, hrs k hrk⟩
 
 theorem ViewsOK.keep {m m' : Mem} {τ : Ty} {T : Val} {H : List Dep} (hk : ∀ h ∈ H, VKeep m m' h)
     (hv : ViewsOK m τ T H) (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h) :
@@ -106,7 +123,7 @@ theorem ArmOK.keep {m m' : Mem} {E : Entry} {sl : Slot}
   exact ⟨h1, (h2.memDeps.keep (hk h1 hd hos) hb).mono (fun d hd => (List.mem_filter.mp hd).1)⟩
 
 theorem RootKeep.hkeep {m m' : Mem} {dep : Dep} (h : RootKeep m m' dep.root) : HKeep m m' dep := by
-  refine ⟨fun c t H hH hb ⟨d, es, hla, hw, hv, hn, hsh⟩ => ?_, fun k p _ hla => hla.keep h,
+  refine ⟨fun c t H hH hb ⟨d, es, hla, hw, hv, hn, hsh⟩ => ?_, fun k p hb hla => hla.keep h (BlkLe.of_eq hb),
     fun k hla => hla.keep h⟩
   exact ⟨d, es, hla.keep h (BlkLe.of_eq hb), hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
 
@@ -351,6 +368,19 @@ theorem Lands.sub {k : Kind} {n n0 : Val} (h : Lands k n n0) : Sub n n0 := by
   · exact hb.sub
   · exact hb.below.sub
 
+theorem ShareIn.sub {k : Nat} {a b : Val} (h : ShareIn k a) (hs : Sub a b) : ShareIn k b := by
+  rcases h with ⟨p, hp⟩ | hc
+  · exact Or.inl ⟨p, hp.trans hs⟩
+  · exact Or.inr (hc.trans hs)
+
+/-- AGORA-1077: a chain of shares from a value whose shares another holds is
+    one from that other value. -/
+theorem ShareTo.mono {B : Nat → Option Blk} {a b : Val} (hab : ∀ k, ShareIn k a → ShareIn k b)
+    {k : Nat} (h : ShareTo B a k) : ShareTo B b k := by
+  induction h with
+  | here hs => exact .here (hab _ hs)
+  | pay _ hk hs ih => exact .pay ih hk hs
+
 theorem Top.sub {n v : Val} (h : Top n v) : Sub n v := by
   induction h with
   | refl => exact Sub.refl _
@@ -385,6 +415,24 @@ theorem RootNode.owned {m : Mem} {r : Var} {n : Val} (h : RootNode m r n) :
   · exact Or.inl hn.inMem
   · exact Or.inr (Or.inl ⟨k, q, rfl⟩)
   · exact Or.inr (Or.inr ⟨k, rfl⟩)
+
+/-- AGORA-1077: an owned slot's chains of shares start in its tree. -/
+theorem RootShares.owned_iff {m : Mem} {r : Var} {T : Val} (hT : m.st r = some ⟨true, some T⟩)
+    {k : Nat} : RootShares m r k ↔ ShareTo m.blk T k := by
+  constructor
+  · rintro ⟨n0, h0, hs⟩
+    rcases h0 with ⟨T0, h, ht⟩ | ⟨_, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, h, _⟩ <;>
+      rw [hT] at h <;> cases h
+    exact hs.mono fun _ hi => hi.sub ht.sub
+  · intro hs
+    exact ⟨T, Or.inl ⟨T, hT, .refl T⟩, hs⟩
+
+/-- AGORA-1077: an owned slot whose new tree holds every share its old one
+    did keeps its chains of shares while the blocks are kept. -/
+theorem RootShares.owned {m m' : Mem} {r : Var} {T T' : Val} (hT : m.st r = some ⟨true, some T⟩)
+    (hT' : m'.st r = some ⟨true, some T'⟩) (hsub : ∀ k, ShareIn k T → ShareIn k T')
+    (hb : BlkLe m.blk m'.blk) {k : Nat} (h : RootShares m r k) : RootShares m' r k :=
+  (RootShares.owned_iff hT').2 ((((RootShares.owned_iff hT).1 h).mono hsub).grow hb)
 
 /-- Nothing lies below a share: a payload is the block's, not the share's. -/
 theorem lands_arc {kd : Kind} {n : Val} {k : Nat} {q : Val} (h : Lands kd n (.arc k q)) : n = .arc k q := by
@@ -425,7 +473,7 @@ theorem lands_cell {kd : Kind} {n : Val} {k : Nat} (h : Lands kd n (.cell k)) : 
     or is a share (A3.5's third cut: or a cell share) a borrowed root holds. -/
 theorem Landed.inMem' {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) :
     InMem m n ∨ (∃ k q, n = Val.share k q) ∨ ∃ k, n = .cell k := by
-  rcases h with ⟨n0, hr, hl⟩ | ⟨_, _, k, bl, hk, hs⟩
+  rcases h with ⟨n0, hr, hl⟩ | ⟨_, _, k, bl, hk, hs, _⟩
   · rcases hr.owned with h | ⟨k, q, rfl⟩ | ⟨k, rfl⟩
     · exact Or.inl (h.sub hl.sub)
     · exact Or.inr (Or.inl ⟨k, q, lands_share hl⟩)
@@ -448,7 +496,7 @@ theorem Landed.rootMem {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : Ro
   · exact hro
 
 theorem ArcLanded.rootMem {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) : RootMem m dep.root := by
-  rcases h with ⟨n0, hr, _⟩ | ⟨_, hro⟩
+  rcases h with ⟨n0, hr, _⟩ | ⟨_, hro, _⟩
   · exact Or.inr ⟨n0, hr⟩
   · exact hro
 
@@ -818,7 +866,7 @@ theorem rootb_anchor {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   rw [hsl'] at hsl
   obtain ⟨dep, hd, hla, hna⟩ := bor_lands_anch hi.heap hsl hok hrn hnn
   rcases hla with ⟨n0, hr, hl⟩ | ⟨_, _, k, bl, hk, hs⟩
-  case inr => exact Or.inr ⟨k, bl, hk, hs⟩
+  case inr => exact Or.inr ⟨k, bl, hk, hs.1⟩
   have hdv : dep.root ∈ roots E.vdeps := by
     simp only [roots, Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte, List.mem_map]
     exact ⟨dep, hd, rfl⟩
@@ -941,7 +989,7 @@ theorem rootb_anchor_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       · exact (hxr p E hp hm).1 dep hd h (lands_bound' hla)
       · exact (hxr p E hp hm).2 (fun t ht => hvt ⟨t, ht⟩) dep hd h (lands_bound' hla)
   rcases hla with ⟨n0, hr, hl⟩ | ⟨_, _, k, bl, hk, hs⟩
-  case inr => exact Or.inr ⟨k, bl, hk, hs⟩
+  case inr => exact Or.inr ⟨k, bl, hk, hs.1⟩
   have hdv : dep.root ∈ roots E.vdeps := by
     simp only [roots, Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte, List.mem_map]
     exact ⟨dep, hd, rfl⟩
@@ -1050,7 +1098,7 @@ theorem rootb_anchor_sp {m : Mem} {Γ : Ctx} {F sp : List Var} (hi : MInv m Γ)
   rw [hsl'] at hsl
   obtain ⟨dep, hd, hla, hna⟩ := bor_lands_anch hi.heap hsl hok hrn hnn
   rcases hla with ⟨n0, hr, hl⟩ | ⟨_, _, k, bl, hk, hs⟩
-  case inr => exact Or.inr ⟨k, bl, hk, hs⟩
+  case inr => exact Or.inr ⟨k, bl, hk, hs.1⟩
   have hdv : dep.root ∈ roots E.vdeps := by
     simp only [roots, Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte, List.mem_map]
     exact ⟨dep, hd, rfl⟩
@@ -1333,6 +1381,21 @@ theorem pfx_mem {es es' : List Val} (h : ∀ (i : Nat) (e : Val), es[i]? = some 
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp he
   exact List.mem_iff_getElem?.mpr ⟨i, h i e hi⟩
 
+/-- AGORA-1077: a node whose elements stay among the new node's keeps its
+    shares. -/
+theorem shareIn_node_mono {k : Nat} {t : Ty} {c d d' : Nat} {es es' : List Val}
+    (h : ∀ e ∈ es, e ∈ es') (h0 : ShareIn k (.node t c d es)) : ShareIn k (.node t c d' es') := by
+  rcases h0 with ⟨p, hp⟩ | hc
+  · refine Or.inl ⟨p, ?_⟩
+    cases p <;> cases hp with | child he hs => exact Sub.child (h _ he) hs
+  · cases hc with | child he hs => exact Or.inr (Sub.child (h _ he) hs)
+
+/-- AGORA-1077: growing keeps the root's chains of shares. -/
+theorem Evolve.rootShares {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es' : List Val}
+    (hev : Evolve m m' x t c d d' es es') (hpfx : ∀ (i : Nat) (e : Val), es[i]? = some e → es'[i]? = some e)
+    {k : Nat} (h : RootShares m x k) : RootShares m' x k :=
+  RootShares.owned hev.before hev.after (fun _ => shareIn_node_mono (pfx_mem hpfx)) (BlkLe.of_eq hev.blk) h
+
 /-- Growing (`vec_push`): what is below the root stays below it, and what
     is inside element `i` stays inside element `i` (AGORA-374). -/
 theorem Evolve.grow_vkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es' : List Val}
@@ -1340,7 +1403,7 @@ theorem Evolve.grow_vkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
     (hk : k ≠ .view) : VKeep m m' ⟨x, k⟩ := by
   have hpre := pfx_mem hpfx
   intro dd o l s ⟨c', es2, hks, hla, hl, hw⟩
-  rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
+  rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs, hrs⟩
   · have := rootNode_node hev.before hr
     subst this
     rcases hkk with ⟨hv, _⟩ | ⟨hv, _⟩ | ⟨hki, hb⟩ | hb
@@ -1355,7 +1418,8 @@ theorem Evolve.grow_vkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
       cases heq
       exact ⟨c', es2, hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
         Or.inr (Or.inr (Or.inr ⟨i, hki, _, _, _, _, e, rfl, hpfx i e hei, hs⟩))⟩, hl, hw⟩
-  · exact ⟨c', es2, hks, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hev.blk]; exact hk0, hs⟩, hl, hw⟩
+  · exact ⟨c', es2, hks, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hev.blk]; exact hk0, hs,
+      hev.rootShares hpfx hrs⟩, hl, hw⟩
 
 theorem Evolve.grow_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es' : List Val}
     (hev : Evolve m m' x t c d d' es es') (hpfx : ∀ (i : Nat) (e : Val), es[i]? = some e → es'[i]? = some e) {k : Kind}
@@ -1365,7 +1429,7 @@ theorem Evolve.grow_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
   refine ⟨fun c2 t2 H hH hb ⟨d2, es2, hla, hw, hv, hn, hsh⟩ => ?_, fun k2 p2 hb hla => ?_,
     fun k2 hla => ?_⟩
   rotate_left
-  · rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _⟩
+  · rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs, hrs⟩
     · have := rootNode_node hev.before hr
       subst this
       rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hin, hbl⟩
@@ -1378,7 +1442,7 @@ theorem Evolve.grow_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
       · obtain ⟨ty, c0, d0, es0, e, heq, hei, hs⟩ := hbl
         cases heq
         exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inr ⟨i, hin, _, _, _, _, e, rfl, hpfx i e hei, hs⟩))⟩
-    · exact Or.inr ⟨hsk, RootMem.own hev.after⟩
+    · exact Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hb]; exact hk0, hs, hev.rootShares hpfx hrs⟩
   · -- A3.5's third cut: a cell share in an element stays in the element
     obtain ⟨n0, hr, hkk⟩ := hla
     have := rootNode_node hev.before hr
@@ -1393,7 +1457,7 @@ theorem Evolve.grow_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
     · obtain ⟨ty, c0, d0, es0, e, heq, hei, hs⟩ := hbl
       cases heq
       exact ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inr ⟨i, hin, _, _, _, _, e, rfl, hpfx i e hei, hs⟩))⟩
-  rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
+  rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs, hrs⟩
   · have := rootNode_node hev.before hr
     subst this
     rcases hkk with ⟨hs, heq⟩ | ⟨hvw, _⟩ | ⟨hin, hbl⟩ | ⟨i, hin, hbl⟩
@@ -1410,7 +1474,7 @@ theorem Evolve.grow_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
       cases heq
       exact ⟨d2, es2, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
         Or.inr (Or.inr (Or.inr ⟨i, hin, _, _, _, _, e, rfl, hpfx i e hei, hs⟩))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
-  · exact ⟨d2, es2, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hb]; exact hk0, hs⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn,
+  · exact ⟨d2, es2, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hb]; exact hk0, hs, hev.rootShares hpfx hrs⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn,
       hsh.of_blk hb⟩
 
 /-! ### AGORA-1037: what lies inside element `i` stays when element `i` does
