@@ -16947,6 +16947,14 @@ unsafe @ eng_byte s w i k → i {
         // may be the one it views, agora #411)
         ? & == k LK_VIEW | | == eff EF_REALLOC == eff EF_REPLACE == eff EF_DROP {
             : i qt ( kp_ty q qty )
+            // (…save the elements behind a sealed representation's own
+            // pointer given new values through a view of it - a foreign
+            // call's write through the pointer its read hands out
+            // (rep_ptr_container): raw memory it owns, written in place,
+            // where no buffer moves or goes; AGORA-1151)
+            ? != 0 g_eng_rawwalk {
+                ? & & & == eff EF_REPLACE == pp ( ep_child qp EE_STAR ) != qty KP_ANY ( eng_raw_rep qt ) { ^ F } {}
+            } {}
             ? | == qty KP_ANY & != qt ET_NONE | | == ( et_kind qt ) EK_NAMED == ( et_kind qt ) EK_OPT == ( et_kind qt ) EK_RES { ^ T } {}
         } {}
         ? & == k LK_HANDLE == eff EF_REPLACE {
@@ -17745,6 +17753,83 @@ unsafe @ eng_byte s w i k → i {
     ^ ( av_make OW_L loans alias 0 F )
 }
 
+// `held`, what a literal `dest` of a sealed representation `ty` holds
+// (eng_raw_rep), less the loans a raw-pointer field of it holds on another
+// of its own fields: `MappedFileImpl { p n F v }`, `p` made from `v`'s
+// buffer. Safe code cannot write those fields or move them out (a write to
+// a field of a sealed representation is raw memory), so nothing it does
+// can change what the pointer points to short of the struct's own drop:
+// the pointer stays good while the struct does, which is what a read of it
+// keeps (rep_ptr_container). Kept as a loan, it would end where a copy of
+// a handle over the struct is made and the original goes (an `Arc`'s
+// share), though the payload lives on (AGORA-1151).
+@ rep_own_ptr_loans i st i held i dest i ty i wholes → i {
+    : i tmp ( wv_new )
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i hp ( he_path he )
+        : i l ( he_loan he )
+        : ~ b own F
+        ? & ( el_is_loan l ) == ( ep_len hp ) 1 {
+            : i ft ( eng_ty_at ty hp )
+            : i q ( el_place l )
+            : i qp ( pl_path q )
+            ? & != ft ET_NONE | == ( et_kind ft ) EK_PTR == ( et_kind ft ) EK_S {
+                ? & & == ( pl_var q ) dest >= ( ep_len qp ) 1 != ( ep_first qp ) ( ep_first hp ) { = own T } {}
+                // (…or on a binding moved whole into another of its fields:
+                // the loan is on what that field now owns)
+                : ~ i w 0
+                ~ & ! own < w ( sq_len wholes ) {
+                    : i e ( sq_at wholes w )
+                    ? & & == ( he_loan e ) ( pl_var q ) != ( he_path e ) ( ep_first hp ) == ( st_own st ( pl_var q ) ) OW_M { = own T } {}
+                    = w + w 1
+                }
+                // (…or lent to it whole, the literal a statement's
+                // temporary: that field's handle on the binding keeps the
+                // literal within the binding's life, and the binding moves
+                // in where the literal is taken)
+                : ~ i h 0
+                ~ & ! own < h ( sq_len held ) {
+                    : i e ( sq_at held h )
+                    : i l2 ( he_loan e )
+                    ? & & & & == ( ep_len ( he_path e ) ) 1 != ( he_path e ) ( ep_first hp ) ( el_is_loan l2 ) == ( el_kind l2 ) LK_HANDLE & == ( pl_var ( el_place l2 ) ) ( pl_var q ) == ( pl_path ( el_place l2 ) ) 0 { = own T } {}
+                    = h + h 1
+                }
+            } {}
+        } {}
+        ? ! own { ( wv_push tmp he ) } {}
+        = k + k 1
+    }
+    : i out ( sq_set_of_wv tmp )
+    ( wv_drop tmp )
+    ^ out
+}
+
+// Is `t` a sealed representation (a `raw` struct, or one with a raw-pointer
+// field: __ty_sealed) - one whose fields safe code can neither write nor
+// move out of, where the engine reads raw bodies? A raw pointer it keeps
+// into one of its own fields is then its own: nothing but its drop, or
+// unsafe code, can change what it points to (AGORA-1151).
+@ eng_raw_rep i t → b {
+    ? | | == 0 g_eng_rawwalk == t ET_NONE != ( et_kind t ) EK_NAMED { ^ F } {}
+    ? ! ( et_flag t ETF_STRUCT ) { ^ F } {}
+    ^ ( __ty_sealed ( eng_str ( et_at t ET_NAME ) ) )
+}
+
+// A raw pointer read out of a field of such a struct is a view of the
+// struct it was read out of: the loan a literal of it does not keep
+// (rep_own_ptr_loans) is that, its reader's (AGORA-1151).
+@ rep_ptr_container i op i ty → i {
+    ? | | == 0 g_eng_rawwalk == ty ET_NONE & != ( et_kind ty ) EK_PTR != ( et_kind ty ) EK_S { ^ -1 } {}
+    : i path ( pl_path op )
+    : i n ( ep_len path )
+    ? == n 0 { ^ -1 } {}
+    : i cont ( pl_make ( pl_var op ) ( ep_take path - n 1 ) )
+    ? ! ( eng_raw_rep ( eng_ty_of cont ) ) { ^ -1 } {}
+    ^ cont
+}
+
 // The value of operand `op`, read. The key for a loan the read makes is
 // (`ktag`, `ka`): the caller's, so each read in a statement makes its own.
 @ eng_read i st i op i line i ktag i ka → i {
@@ -17819,6 +17904,19 @@ unsafe @ eng_byte s w i k → i {
             } {}
             : i v ( view_value sub )
             ( check_live st ( av_loans v ) 0 WK_PLACE op line )
+            // (a raw pointer a sealed representation keeps that views
+            // nothing of the frame - one into its own fields, whose loan
+            // its literal dropped, or one into memory its drop releases: a
+            // view of the struct, rep_ptr_container)
+            : ~ i cont -1
+            ? != 0 g_eng_rawwalk { = cont ( rep_ptr_container op ty ) } {}
+            ? >= cont 0 {
+                ( el_key2 ktag ka )
+                : i cl ( eng_loan st cont LK_VIEW )
+                // (its loan, not an alias: what is done through the
+                // pointer is done to memory the struct owns, not to it)
+                ^ ( av_make OW_L ( sq_add ( av_loans v ) cl ) ( av_alias v ) ( av_held v ) ( av_call v ) )
+            } {}
             ^ v
         } {}
         ( el_key2 ktag ka )
@@ -25428,6 +25526,11 @@ unsafe @ eng_byte s w i k → i {
         : ~ i nc_alias 0
         : ~ b uncopy_lent F
         : ~ b owned_fresh F
+        // (the bindings named whole, as (field path, var), in a sealed
+        // representation: rep_own_ptr_loans)
+        : ~ b rawrep F
+        ? & != 0 g_eng_rawwalk have_dest { = rawrep ( eng_raw_rep ty ) } {}
+        : ~ i wholes 0
         : b wrapper & != ty ET_NONE | == ( et_kind ty ) EK_OPT == ( et_kind ty ) EK_RES
         // (a returned literal codegen built without copying a field it was
         // given lent - CORE_VF_AGGLEND: the literal is a lend of what that
@@ -25441,6 +25544,7 @@ unsafe @ eng_byte s w i k → i {
             : i fp ( ep_child 0 el )
             : b whole & ( op_is_place op ) == ( pl_path op ) 0
             : i ov ? whole ( pl_var op ) -1
+            ? & rawrep >= ov 0 { = wholes ( sq_add wholes ( he_make fp ov ) ) } {}
             : i cur ? whole ( st_av st ov ) 0
             : i cown ? != cur 0 ( av_own cur ) OW_NONE
             : b fplain & & != fty ET_NONE ! ( et_is_view fty ) != ( et_kind fty ) EK_CLOSURE
@@ -25672,6 +25776,9 @@ unsafe @ eng_byte s w i k → i {
             // released by no one; owned whole, the borrowed one twice
             ( eng_err_named line EG_NOCOPY `a literal holds a value of its own beside a part of a parameter it only borrows, which cannot be copied` `` `` )
         } {}
+        // (a sealed representation's raw pointer into one of its own other
+        // fields is its own, not a loan: rep_own_ptr_loans)
+        ? & rawrep != held 0 { = held ( rep_own_ptr_loans st held dest ty wholes ) } {}
         ? != nc_loans 0 { ^ ( av_make OW_L nc_loans nc_alias held F ) } {}
         // (…a slice made from a pointer and a length, where the engine
         // reads raw bodies - `@ ( Slice u ) { # *u text n }`, not a literal
@@ -29938,6 +30045,12 @@ unsafe @ eng_print_types → v {
             ~ < k ( sm_n f SM_RHOLDS ) {
                 : i t ( sm_at f SM_RHOLDS k )
                 ( nurl_eprintln ( nurl_str_cat ( nurl_str_cat4 `   rholds (` ( __eng_path_str ( tp_at t 4 0 ) ) `) ` ( nurl_str_int ( tp_at t 4 1 ) ) ) ( nurl_str_cat4 ` (` ( __eng_path_str ( tp_at t 4 2 ) ) `) ` ( nurl_str_int ( tp_at t 4 3 ) ) ) ) )
+                = k + k 1
+            }
+            = k 0
+            ~ < k ( sm_n f SM_SELFHOLDS ) {
+                : i t ( sm_at f SM_SELFHOLDS k )
+                ( nurl_eprintln ( nurl_str_cat ( nurl_str_cat3 `   selfholds (` ( __eng_path_str ( tp_at t 3 0 ) ) `) (` ) ( nurl_str_cat3 ( __eng_path_str ( tp_at t 3 1 ) ) `) ` ( nurl_str_int ( tp_at t 3 2 ) ) ) ) )
                 = k + k 1
             }
             = k 0
