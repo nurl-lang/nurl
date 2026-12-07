@@ -29,6 +29,7 @@ public import B.Term
 public import B.Sha256
 public import B.ChaCha
 public import B.Gcm
+public import B.Mlkem
 
 @[expose] public section
 
@@ -89,4 +90,8 @@ cannot move the buffer under its source, and the block counter never wraps
 scratch: the software and the hardware path's regions each fit without
 overlap and spare the nonce, the CTR pass touches only `[0, n)`, the tag's
 appends cannot move the buffer under their source, and the 32-bit counter
-never wraps to `J0` under GCM's cap (`B/Gcm.lean`). -/
+never wraps to `J0` under GCM's cap (`B/Gcm.lean`). B24: ML-KEM's raw indexing: the transform
+table's stores and zeta reads, the samplers' and the byte codec's
+accesses stay inside their 256 coefficients and `64 η` or `32 d` bytes, the
+encoder writes every byte its length commits, and a `d` it refuses leaves
+the output as it was (`B/Mlkem.lean`). -/

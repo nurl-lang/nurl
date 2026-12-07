@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 26; with none: 5.
-- **Functions in those files**: 1361; named in `formal/B/`: 247.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 27; with none: 4.
+- **Functions in those files**: 1361; named in `formal/B/`: 253.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -39,7 +39,7 @@ function has no model at all.
 | `stdlib/std/fs.nu` | yes | 93 | 1 | 92 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 35 | 8 | 27 |
-| `stdlib/std/mlkem.nu` | yes | 61 | 0 | 61 |
+| `stdlib/std/mlkem.nu` | yes | 61 | 6 | 55 |
 | `stdlib/std/mmap.nu` | yes | 10 | 10 | 0 |
 | `stdlib/std/net.nu` | yes | 136 | 2 | 134 |
 | `stdlib/std/pfile.nu` | yes | 16 | 4 | 12 |
@@ -168,9 +168,9 @@ Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_frag`, `__ma
 
 ## `stdlib/std/mlkem.nu`
 
-Named: none.
+Named: `__mlkem_ztab`, `__rej_uniform`, `__cbd`, `__enc_poly`, `__dec_poly`, `__byte_encode`.
 
-Not named: `__mlkem_params`, `mlkem_ek_len`, `mlkem_dk_len`, `mlkem_ct_len`, `__mont`, `__barrett`, `__csubq_add`, `__mlkem_zetas`, `__mlkem_ztab`, `__fqmul_v`, `__barrett_v`, `__nl_gather`, `__nl_scatter`, `mlkem_cpu_tier`, `__ntt`, `__invntt`, `__poly_basemul`, `__poly_zero`, `__poly_add`, `__poly_sub`, `__poly_reduce`, `__poly_tomont`, `__polyvec_basemul_acc`, `__rej_uniform`, `__sample_ntt`, `__mat_idx`, `__sample_ntt_x4`, `__mlkem_prf_x4`, `__cbd_batch`, `__cbd_prf_block`, `__cbd`, `__enc8`, `__dec8`, `__enc_poly`, `__dec_poly`, `__byte_encode`, `__byte_decode`, `__poly_canon`, `__poly_compress`, `__poly_decompress`, `__gen_matrix`, `__kpke_keygen`, `__kpke_encrypt`, `__kpke_decrypt`, `MlkemKeys_share`, `MlkemKeys_drop`, `__MlkemKeys_ptr`, `MlkemEncap_share`, `MlkemEncap_drop`, `__MlkemEncap_ptr`, `mlkem_ek`, `mlkem_dk`, `mlkem_ct`, `mlkem_ss`, `mlkem_keys_free`, `mlkem_encap_free`, `mlkem_keygen_derand`, `mlkem_keygen`, `mlkem_encaps_derand`, `mlkem_encaps`, `mlkem_decaps`.
+Not named: `__mlkem_params`, `mlkem_ek_len`, `mlkem_dk_len`, `mlkem_ct_len`, `__mont`, `__barrett`, `__csubq_add`, `__mlkem_zetas`, `__fqmul_v`, `__barrett_v`, `__nl_gather`, `__nl_scatter`, `mlkem_cpu_tier`, `__ntt`, `__invntt`, `__poly_basemul`, `__poly_zero`, `__poly_add`, `__poly_sub`, `__poly_reduce`, `__poly_tomont`, `__polyvec_basemul_acc`, `__sample_ntt`, `__mat_idx`, `__sample_ntt_x4`, `__mlkem_prf_x4`, `__cbd_batch`, `__cbd_prf_block`, `__enc8`, `__dec8`, `__byte_decode`, `__poly_canon`, `__poly_compress`, `__poly_decompress`, `__gen_matrix`, `__kpke_keygen`, `__kpke_encrypt`, `__kpke_decrypt`, `MlkemKeys_share`, `MlkemKeys_drop`, `__MlkemKeys_ptr`, `MlkemEncap_share`, `MlkemEncap_drop`, `__MlkemEncap_ptr`, `mlkem_ek`, `mlkem_dk`, `mlkem_ct`, `mlkem_ss`, `mlkem_keys_free`, `mlkem_encap_free`, `mlkem_keygen_derand`, `mlkem_keygen`, `mlkem_encaps_derand`, `mlkem_encaps`, `mlkem_decaps`.
 
 ## `stdlib/std/mmap.nu`
 
