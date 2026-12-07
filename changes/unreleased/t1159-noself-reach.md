@@ -10,9 +10,10 @@
   - `Weaker` has a fourth part, `NewNoReach`: whatever the weaker context holds beyond the stronger reaches nothing back.
   - The typing carries `NoSelfDep`, the one-step form of the property, through calls, panics, exits, loops and scope ends, and across a call's lift (`formal/A2/Rename.lean`).
   - The checker in `formal/C/` decides the new premises.
+  - A change to a live owner's own tree no longer relies on a view in that tree staying valid through a share of the owner (`ViewsOK.keep_noSelf`). That case cannot arise for a live owner.
 
   Two changes make the model refuse more; nurlc is unchanged:
-  - A callee's summary may no longer store an `inout` parameter's view into that same parameter. `FnOK` checks `o.2.1 ≠ o.1` for every `outHolds` entry.
+  - A callee's summary may no longer store an `inout` parameter's view into that same parameter. `FnOK` checks `o.2.1 ≠ o.1` for every `outHolds` entry. A2 roots a view at a whole binding, so such a view is a dependency of the parameter on itself. nurlc tracks it field by field (the `callee_leaving_its_inout_struct_viewing_its_own_field_then_the_field_grown_is_refused` probe), and such a callee is outside A2.
   - The checker accepts a weakening only when it can show that the extra dependency is rooted elsewhere than its binding.
 
   `formal/A2/COUNT_DESIGN.md` records the design, and `formal/rules/t1159.md` adds the rules row.

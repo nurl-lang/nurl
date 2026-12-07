@@ -3448,8 +3448,8 @@ theorem push_growN {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
         by_cases hne : r = x
         · subst hne
           by_cases hks : k = .share
-          · subst hks
-            exact vkeep_share (m := m1) (m' := m') (BlkLe.refl _) (RootMem.own (o := some (.node t' c d' (es ++ [v]))) (by simp [m'])) d0 o0 l0 s ha
+          · -- (AGORA-1159: none of its views is through `x`, `MInv.noSelf`)
+            subst hks; exact absurd rfl (hi.held_ne hx hl hnint _ hd rfl)
           · exact (viewAt_not_self hT hsfT (ViewIn.child h hin) hks ha).elim
         exact (keep_notx hi hanch hxF hst (hrootH _ hd) hne).1 d0 o0 l0 s ha
       · simp at h; subst h

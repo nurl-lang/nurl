@@ -226,14 +226,20 @@ The checker in `C/` decides the new premises, conservatively:
 With `MInv.noSelf`, `keep_except`'s self-share case is vacuous for a live
 owner. `ViewsOK.keep_noSelf` is `keep_except` without that case. It asks
 that no non-name dependency of the owner be rooted at the owner itself
-(`MInv.held_ne`), and nothing of the owner's slot. `editB` uses it for a live
-owner. The other sites still use `keep_except`:
+(`MInv.held_ne`), and nothing of the owner's slot. Every change to a live
+owner's own tree uses it:
 
-* the armed owner, which may be dead;
-* the `Rhs` moves and takes;
-* the `vkeep_share` uses in `EditBV`, `Steps` and `TakeB`.
+* `editB`;
+* a move out (`rhs_move'`);
+* a pop (`rhs_pop`), whatever the popped element;
+* a permutation (`MInv.perm_gen`);
+* a push (`push_growN`).
 
-They move over next. The
+`keep_except` stays for an armed owner, which may be dead. Its dependencies
+may be rooted at itself: its destructor reads them, and `CtxWF`'s `dtor`
+part allows a root at the binding. The `vkeep_share` uses in `keepV`
+(`A2/EditBV.lean`) and `takeB_viewsOK` (`A2/TakeB.lean`) are other bindings'
+views through a share of the owner, not the owner's own tree. The
 other half of the gap stays:
 
 * a dead borrow's slot keeps its value until its scope ends;

@@ -2747,7 +2747,7 @@ theorem rhs_move' {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           show E.mode.isRoot = true; revert hos; cases E.mode <;> simp [Mode.isRoot, Mode.ownSlot]⟩
       · exact ⟨killE .replace false y Er, by simp [setE, upd_ne _ _ hry, kill, hEr],
           by rw [killE_mode]; exact hroot⟩
-    · refine hvsT.keep_except hT (hi.heap.self y v hT) (fun s w h => h) (fun dep hd hne => ?_) ⟨none, by simp⟩
+    · refine hvsT.keep_noSelf (fun s w h => h) (hi.held_ne (E := E) hy hl hnint') (fun dep hd hne => ?_)
       obtain ⟨Er, hEr, hroot⟩ := wf_held hi hy hl hnint' dep.root (List.mem_map_of_mem hd)
       exact (rootKeep_frame hi hanch (fun o ho => hst o (fun h => hyF (h ▸ ho))) hEr hroot
         (hst _ hne)).vkeep
@@ -3126,8 +3126,9 @@ theorem MInv.perm_gen {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
       fun hl hn d hd hnm => (noSelf_old hi.noSelf hx hl (Or.inl hn) hd hnm).le (ReachLe.kill _ _ _ _)⟩
     · obtain ⟨T, hT0, hvs⟩ := hlv hl
       cases hT0; rw [hty] at hvs ⊢
-      exact hviews _ rfl (fun dep hd hne => hkeepR dep hd hne fun _ =>
-        wf_held hi hx hl hnint dep.root (List.mem_map_of_mem hd)) hvs
+      -- (AGORA-1159: none of its views is through `x`, `MInv.noSelf`)
+      exact hvs.keep_noSelf (fun s w h => h.perm hp) (hi.held_ne hx hl hnint) (fun dep hd hne =>
+        hkeepR dep hd hne fun _ => wf_held hi hx hl hnint dep.root (List.mem_map_of_mem hd))
     · obtain ⟨Er, hEr, hroot⟩ := hi.wf x Ex hx hl (Or.inl hn) r hr
       by_cases hrx : r = x
       · exact Or.inl ⟨hrx, by rw [hrx, hx] at hEr; cases hEr; exact hroot⟩
@@ -3308,9 +3309,10 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun U hU => by cases hU; rw [killE_ty, hty]; exact hwS,
           fun _ => ⟨_, rfl, by
             rw [killE_ty, killE_held, hty]
-            exact hvsT.keep_except hT hsfT (fun s w h => by
+            exact hvsT.keep_noSelf (fun s w h => by
               cases h with
-              | child hm' hin => exact ViewIn.child (List.mem_append_left _ hm') hin) hkeepF ⟨_, hm1y⟩⟩⟩,
+              | child hm' hin => exact ViewIn.child (List.mem_append_left _ hm') hin)
+              (hi.held_ne (E := E) hy hl (by rw [hty]; simp)) hkeepF⟩⟩,
           fun h => by rw [killE_mode, hm] at h; cases h⟩,
         by rw [killE_mode], fun hl' hn r hr => ?_, killE_ty ..,
         (fun _ _ => by
@@ -3411,7 +3413,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           by_cases hry : r = y
           · subst hry
             by_cases hks : k = .share
-            · subst hks; exact .view ⟨_, hd, vkeep_share (m := m) (m' := m1) (BlkLe.refl _) (RootMem.own hm1y) _ _ _ s ha⟩
+            · subst hks; exact absurd rfl (hi.held_ne hy hl hnint _ hd rfl)
             · exact (viewAt_not_self hT hsfT (ViewIn.child hemem ViewIn.here) hks ha).elim
           exact .view ⟨_, hd, hkeepF _ hd hry _ _ _ s ha⟩
     | vec s =>
@@ -3425,7 +3427,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun i hi' => hi.heap.notPay hT (hsube.subset hi')⟩, (fun h => by cases h),
           fun _ => hNk _ (hHeld _ (List.Subset.refl _)), hNi, hPk, fun _ => (hshT.elem hemem).of_blk rfl, hpf _ (Or.inl rfl) rfl⟩
         · exact hwfH r (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)
-        · exact hvsT.keep_except hT hsfT (fun s' w h => ViewIn.child hemem h) hkeepF ⟨_, hm1y⟩
+        · exact hvsT.keep_noSelf (fun s' w h => ViewIn.child hemem h) (hi.held_ne (E := E) hy hl hnint) hkeepF
         · exact hnT.sublist hsube
         · exact fun i hi' => hi.heap.alloc y _ hT i (hsube.subset hi')
         · intro x U hU i hi' hiU
@@ -3442,7 +3444,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun i hi' => hi.heap.notPay hT (hsube.subset hi')⟩, (fun h => by cases h),
           fun _ => hNk _ (hHeld _ (List.Subset.refl _)), hNi, hPk, fun _ => (hshT.elem hemem).of_blk rfl, hpf _ (Or.inl rfl) rfl⟩
         · exact hwfH r (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)
-        · exact hvsT.keep_except hT hsfT (fun s' w h => ViewIn.child hemem h) hkeepF ⟨_, hm1y⟩
+        · exact hvsT.keep_noSelf (fun s' w h => ViewIn.child hemem h) (hi.held_ne (E := E) hy hl hnint) hkeepF
         · exact hnT.sublist hsube
         · exact fun i hi' => hi.heap.alloc y _ hT i (hsube.subset hi')
         · intro x U hU i hi' hiU
@@ -3460,7 +3462,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun i hi' => hi.heap.notPay hT (hsube.subset hi')⟩, (fun h => by cases h),
           fun _ => hNk _ (hHeld _ (List.Subset.refl _)), hNi, hPk, fun _ => (hshT.elem hemem).of_blk rfl, hpf _ (Or.inl rfl) rfl⟩
         · exact hwfH r (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)
-        · exact hvsT.keep_except hT hsfT (fun s' w h => ViewIn.child hemem h) hkeepF ⟨_, hm1y⟩
+        · exact hvsT.keep_noSelf (fun s' w h => ViewIn.child hemem h) (hi.held_ne (E := E) hy hl hnint) hkeepF
         · exact hnT.sublist hsube
         · exact fun i hi' => hi.heap.alloc y _ hT i (hsube.subset hi')
         · intro x U hU i hi' hiU
@@ -3478,7 +3480,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun i hi' => hi.heap.notPay hT (hsube.subset hi')⟩, (fun h => by cases h),
           fun _ => hNk _ (hHeld _ (List.Subset.refl _)), hNi, hPk, fun _ => (hshT.elem hemem).of_blk rfl, hpf _ (Or.inl rfl) rfl⟩
         · exact hwfH r (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)
-        · exact hvsT.keep_except hT hsfT (fun s' w h => ViewIn.child hemem h) hkeepF ⟨_, hm1y⟩
+        · exact hvsT.keep_noSelf (fun s' w h => ViewIn.child hemem h) (hi.held_ne (E := E) hy hl hnint) hkeepF
         · exact hnT.sublist hsube
         · exact fun i hi' => hi.heap.alloc y _ hT i (hsube.subset hi')
         · intro x U hU i hi' hiU
@@ -3496,7 +3498,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun i hi' => hi.heap.notPay hT (hsube.subset hi')⟩, (fun h => by cases h),
           fun _ => hNk _ (hHeld _ (List.Subset.refl _)), hNi, hPk, fun _ => (hshT.elem hemem).of_blk rfl, hpf _ (Or.inl rfl) rfl⟩
         · exact hwfH r (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)
-        · exact hvsT.keep_except hT hsfT (fun s' w h => ViewIn.child hemem h) hkeepF ⟨_, hm1y⟩
+        · exact hvsT.keep_noSelf (fun s' w h => ViewIn.child hemem h) (hi.held_ne (E := E) hy hl hnint) hkeepF
         · exact List.nodup_nil
         · intro i hi'; nomatch hi'
         · intro x U hU i hi'; nomatch hi'
@@ -3511,7 +3513,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun i hi' => hi.heap.notPay hT (hsube.subset hi')⟩, (fun h => by cases h),
           fun _ => hNk _ (hHeld _ (List.Subset.refl _)), hNi, hPk, fun _ => (hshT.elem hemem).of_blk rfl, hpf _ (Or.inl rfl) rfl⟩
         · exact hwfH r (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)
-        · exact hvsT.keep_except hT hsfT (fun s' w h => ViewIn.child hemem h) hkeepF ⟨_, hm1y⟩
+        · exact hvsT.keep_noSelf (fun s' w h => ViewIn.child hemem h) (hi.held_ne (E := E) hy hl hnint) hkeepF
         · exact List.nodup_nil
         · intro i hi'; nomatch hi'
         · intro x U hU i hi'; nomatch hi'
@@ -3526,7 +3528,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun i hi' => hi.heap.notPay hT (hsube.subset hi')⟩, (fun h => by cases h),
           fun _ => hNk _ (hHeld _ (List.Subset.refl _)), hNi, hPk, fun _ => (hshT.elem hemem).of_blk rfl, hpf _ (Or.inl rfl) rfl⟩
         · exact hwfH r (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)
-        · exact hvsT.keep_except hT hsfT (fun s' w h => ViewIn.child hemem h) hkeepF ⟨_, hm1y⟩
+        · exact hvsT.keep_noSelf (fun s' w h => ViewIn.child hemem h) (hi.held_ne (E := E) hy hl hnint) hkeepF
         · exact List.nodup_nil
         · intro i hi'; nomatch hi'
         · intro x U hU i hi'; nomatch hi'
@@ -3541,7 +3543,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun i hi' => hi.heap.notPay hT (hsube.subset hi')⟩, (fun h => by cases h),
           fun _ => hNk _ (hHeld _ (List.Subset.refl _)), hNi, hPk, fun _ => (hshT.elem hemem).of_blk rfl, hpf _ (Or.inl rfl) rfl⟩
         · exact hwfH r (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)
-        · exact hvsT.keep_except hT hsfT (fun s' w h => ViewIn.child hemem h) hkeepF ⟨_, hm1y⟩
+        · exact hvsT.keep_noSelf (fun s' w h => ViewIn.child hemem h) (hi.held_ne (E := E) hy hl hnint) hkeepF
         · exact List.nodup_nil
         · intro i hi'; nomatch hi'
         · intro x U hU i hi'; nomatch hi'
@@ -3556,7 +3558,7 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           fun i hi' => hi.heap.notPay hT (hsube.subset hi')⟩, (fun h => by cases h),
           fun _ => hNk _ (hHeld _ (List.Subset.refl _)), hNi, hPk, fun _ => (hshT.elem hemem).of_blk rfl, hpf _ (Or.inl rfl) rfl⟩
         · exact hwfH r (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)
-        · exact hvsT.keep_except hT hsfT (fun s' w h => ViewIn.child hemem h) hkeepF ⟨_, hm1y⟩
+        · exact hvsT.keep_noSelf (fun s' w h => ViewIn.child hemem h) (hi.held_ne (E := E) hy hl hnint) hkeepF
         · exact hnT.sublist hsube
         · exact fun i hi' => hi.heap.alloc y _ hT i (hsube.subset hi')
         · intro x U hU i hi' hiU
