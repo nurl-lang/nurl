@@ -43,29 +43,24 @@ $ `stdlib/core/vec.nu`
 
 // ── Expression AST as a tagged enum ──────────────────────────
 // Ast ::= Num(i)
-//       | Neg(*Ast)
-//       | Bin(i op, *Ast lhs, *Ast rhs)      // op: 0=+ 1=- 2=* 3=/
+//       | Neg(Box Ast)
+//       | Bin(i op, Box Ast lhs, Box Ast rhs)      // op: 0=+ 1=- 2=* 3=/
 : | Ast {
     Num i
-    Neg * Ast
-    Bin i * Ast * Ast
+    Neg ( Box Ast )
+    Bin i ( Box Ast ) ( Box Ast )
 }
 
 // ── Heap-allocate an Ast node (tiny helper) ──────────────────
-// Each node is a Box in the arena `nodes`, which owns it: the trees (which
-// share subtrees) go with the arena, and nothing is freed by hand.
-unsafe @ box_ast inout ( Vec ( Box Ast ) ) nodes Ast node → *Ast {
-    : ( Box Ast ) b ( box_new [Ast] node )
-    : *Ast p # *Ast ( box_ptr [Ast] b )
-    ( vec_push [( Box Ast )] nodes b )
-    ^ p
-}
+// Each node owns its children through their Boxes, so a tree goes with
+// its root, and nothing is freed by hand.
+@ box_ast Ast node → ( Box Ast ) { ^ ( box_new [Ast] node ) }
 
 // ── Evaluator returning an Option (division-by-zero → None) ──
-unsafe @ eval * Ast e → ?i {
+@ eval ( Box Ast ) e → ?i {
     = eval_count + eval_count 1
 
-    ?? . e 0 {
+    ?? ( box_get [Ast] e ) {
         Num n → @ ?i { T n }
         Neg inner → {
             : vv \ ( eval inner )
@@ -109,22 +104,21 @@ unsafe @ eval * Ast e → ?i {
 @ bump i x → i { + x 100 }
 
 // ── A demo that wires everything together ───────────────────
-unsafe @ run_demo → v {
+@ run_demo → v {
     ( puts GREETING )
 
     // defer: runs on function exit, LIFO
     ; { ( puts `bye from run_demo\n` ) }
 
     // Build:  (3 + 4) * -(10 / 2)    → 7 * -5 = -35
-    : ~ ( Vec ( Box Ast ) ) nodes ( vec_new [( Box Ast )] )
-    : *Ast three ( box_ast nodes @ Ast { Num 3 } )
-    : *Ast four ( box_ast nodes @ Ast { Num 4 } )
-    : *Ast ten ( box_ast nodes @ Ast { Num 10 } )
-    : *Ast two ( box_ast nodes @ Ast { Num 2 } )
-    : *Ast sum ( box_ast nodes @ Ast { Bin 0 three four } )
-    : *Ast div ( box_ast nodes @ Ast { Bin 3 ten two } )
-    : *Ast neg ( box_ast nodes @ Ast { Neg div } )
-    : *Ast root ( box_ast nodes @ Ast { Bin 2 sum neg } )
+    : ( Box Ast ) three ( box_ast @ Ast { Num 3 } )
+    : ( Box Ast ) four ( box_ast @ Ast { Num 4 } )
+    : ( Box Ast ) ten ( box_ast @ Ast { Num 10 } )
+    : ( Box Ast ) two ( box_ast @ Ast { Num 2 } )
+    : ( Box Ast ) sum ( box_ast @ Ast { Bin 0 three four } )
+    : ( Box Ast ) div ( box_ast @ Ast { Bin 3 ten two } )
+    : ( Box Ast ) neg ( box_ast @ Ast { Neg div } )
+    : ( Box Ast ) root ( box_ast @ Ast { Bin 2 sum neg } )
 
     : ?i result ( eval root )
 
@@ -148,8 +142,11 @@ unsafe @ run_demo → v {
     ( puts . p key )
 
     // Division by zero → None propagates via \
-    : *Ast zero ( box_ast nodes @ Ast { Num 0 } )
-    : *Ast bad ( box_ast nodes @ Ast { Bin 3 three zero } )
+    // (`three` now belongs to `sum`: a Box has one owner, so this tree
+    // gets a node of its own)
+    : ( Box Ast ) three2 ( box_ast @ Ast { Num 3 } )
+    : ( Box Ast ) zero ( box_ast @ Ast { Num 0 } )
+    : ( Box Ast ) bad ( box_ast @ Ast { Bin 3 three2 zero } )
     : ?i r2 ( eval bad )
     ?? r2 {
         _ → ( puts `(got None as expected)\n` )

@@ -13,7 +13,7 @@ $ `stdlib/core/box.nu`
 
 : | N {
     A i i
-    B * N
+    B ( Box N )
     C i
 }
 
@@ -32,10 +32,10 @@ $ `stdlib/core/box.nu`
     }
 }
 
-unsafe @ sys::b N n → ( Box N ) { ^ ( box_new [N] n ) }
+@ sys::b N n → ( Box N ) { ^ ( box_new [N] n ) }
 
-unsafe @ sys::e * N n i a → !i i {
-    ^ ?? . n 0 {
+@ sys::e ( Box N ) n i a → !i i {
+    ^ ?? ( box_get [N] n ) {
         A 0 y → @ !i i { F y }
         A x y → @ !i i { T + * x y a }
         B p → {
@@ -59,7 +59,7 @@ unsafe @ sys::e * N n i a → !i i {
     ^ o
 }
 
-unsafe @ main → i {
+@ main → i {
     : ~ i q 0
     : [i s [i | 2 3 5 7 11]
 
@@ -71,16 +71,13 @@ unsafe @ main → i {
     // parse bug — implicit dispatch via the receiver's type works.
     : i tx ( x p 3 )
 
-    // Allocate recursive enum nodes on the heap
+    // Allocate recursive enum nodes on the heap (b2 owns b1)
     : ( Box N ) b1 ( sys::b @ N { A 7 3 } )
-    : *N n1 # *N ( box_ptr [N] b1 )
-    : ( Box N ) b2 ( sys::b @ N { B n1 } )
-    : *N n2 # *N ( box_ptr [N] b2 )
+    : ( Box N ) b2 ( sys::b @ N { B b1 } )
     : ( Box N ) b3 ( sys::b @ N { C 9 } )
-    : *N n3 # *N ( box_ptr [N] b3 )
 
-    : !i i r1 ( sys::e n2 2 )
-    : !i i r2 ( sys::e n3 5 )
+    : !i i r1 ( sys::e b2 2 )
+    : !i i r2 ( sys::e b3 5 )
 
     // Unpack results with literal match fallthrough
     = q ?? r1 {
