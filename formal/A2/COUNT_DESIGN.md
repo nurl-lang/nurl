@@ -102,3 +102,65 @@ reason above.
 
 That `RootReach` also let a node's own views and handles count as reach,
 which is circular for the iff. The reach has to be through shares (step 1).
+
+## Where a self-share view comes from, and the invariant that excludes it
+
+No rule gives a binding a memory dependency on itself directly:
+
+* `StmtT.push` asks `x ∉ roots D`;
+* `RhsT.pair` asks `z ∉ roots Dy`;
+* `StmtT.editBV` asks that the root is no root of what is stored;
+* `StmtT.assign` asks `x ∉ roots E.vdeps`;
+* `letv` re-roots only what the moved value held rooted at the binding it
+  left (`Rhs.bindE`), and that binding held nothing rooted at itself.
+
+So step 3 starts as an invariant, not a new restriction: no live binding
+depends in memory on itself. A second attempt added it as a field of
+`CtxWF`:
+
+```
+noSelf : ∀ v E, Γ v = some E → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
+  ∀ d ∈ E.vdeps, d.kind.isName = false → d.root ≠ v
+```
+
+Several parts were carried through:
+
+* `A2/Typing.lean`: `CtxWF.rootTo`, `bindE` and `pushE` take what the
+  moved value held as rooted at nothing of `y`. A lemma on `RhsT` proves
+  that from `noSelf` of `y`.
+* `A2/Frame.lean`: `NewSlot` gains the fact for the changed binding.
+* `A2/Rhs.lean` and `A2/Steps.lean`: `MInv.add`, `push_growN`, the
+  assignment and the moves.
+
+It stopped at the end of a borrowed parameter's scope (`StmtT.rbind`,
+`exitRoot`). That exit re-roots every dependency on the parameter `p` at
+what `p` borrowed (`reroot`). Suppose a binding `v` holds a view through
+`p`, and `p` borrowed from `v` itself. After the exit, `v` depends on
+itself.
+
+The direct statement is therefore not preserved. What holds is a
+transitive one: `v` reaches itself through no chain of borrowed
+parameters. The reason is anchoring. `p`'s memory dependencies are rooted
+in the frozen list `F` (`AnchoredS`), and no rule adds a dependency to a
+frozen binding (`push`, `assign`, `editB` and calls ask `x ∉ F`). The
+exceptions are held anchors (`HeldAnch`) at roots whose type holds no
+views, which therefore gain no view.
+
+So the invariant to prove is:
+
+* no live binding reaches itself through its memory dependencies and the
+  borrowed parameters among them;
+* with the frozen-list fact that makes `exitRoot` keep it;
+* stated in `CtxWF` (or `Weaker`), so that call frames (`exitsP`,
+  `A2/Call.lean`) and closure frames (`A2/Closure.lean`) carry it too.
+
+`keep_except`'s self-share case is then vacuous. The other half of the
+gap stays:
+
+* a dead borrow's slot keeps its value until its scope ends;
+* `Mem.sweepD` roots at every slot;
+* so a block that only a dead borrow names stays in A2's store with a
+  count of zero.
+
+Step 1 (the sweep roots at owned slots and follows shares only) is
+therefore needed whatever step 3 becomes.
