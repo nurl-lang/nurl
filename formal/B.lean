@@ -17,6 +17,7 @@ public import B.StdRcSteps
 public import B.StdRcBuf
 public import B.StrRt
 public import B.StrCmp
+public import B.RtOut
 public import B.Summaries
 public import B.Callback
 public import B.BTree

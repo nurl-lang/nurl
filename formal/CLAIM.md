@@ -2930,8 +2930,15 @@ Even when every phase is done, these remain trusted rather than proven
   `nurl_str_cmp` their lexicographic order, `nurl_str_starts` / `nurl_str_ends` 1 exactly for a
   prefix / suffix, `nurl_str_find` the first offset of the needle or -1, every read inside the
   texts' blocks and memory unchanged (`B.strcmpM_ok`, `B.strncmpM_prefix`, `B.strEndsM_ok`,
-  `B.strstrM_ok`, `B.nurl_str_eq_refines`, …). 14 C-runtime, libc and OS primitives are
-  `assumed`. A `model` or `assumed` row appears in the ledger and
+  `B.strstrM_ok`, `B.nurl_str_eq_refines`, …). The printers are `proved` (AGORA-1169,
+  `B/RtOut.lean`): `nurl_print`, `nurl_println`, `nurl_eprint` and `nurl_eprintln` write exactly
+  the text's bytes (and the newline), every read inside its block (`B.textOutM_ok`,
+  `B.nurl_print_refines`, …); the four `_int` printers write the number's decimal text from a
+  buffer on the C stack and read nothing of the heap; `nurl_str_int` answers one fresh block of
+  the number's decimal text and its NUL, every other block as it was (`B.intStrM_ok`,
+  `B.nurl_str_int_refines`). 5 runtime primitives are `assumed`: `thread_spawn_owned`,
+  `thread_join`, the allocation counters, and `nurl_str_to_int` over libc's `atoll` (ISO C leaves
+  a value out of range undefined, and the targets differ). A `model` or `assumed` row appears in the ledger and
   the premises of `M.safe`, `M.leak` and (for a threaded program) `M.race` in every certificate that
   uses it.
   `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic of

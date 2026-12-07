@@ -2055,6 +2055,22 @@ sys.exit(0 if ok else 1)
 EOF3
 then ok "lib-summary: the proved nurl_str_len summary in the ledger with its theorem, not in M.safe's premises"
 else bad "lib-summary: the proved nurl_str_len summary in the ledger with its theorem, not in M.safe's premises"; fi
+# (b2) a runtime printer proved (AGORA-1169; clo_returned_with_a_number_capture calls
+#     nurl_println_int and nothing else of the runtime): [proved] with its theorem, and M.safe,
+#     M.leak and M.race have no lib-summary premise left.
+if python3 - "$TMP/progs/clo_returned_with_a_number_capture/clo_returned_with_a_number_capture.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+r = lrows.get("lib-summary:nurl_println_int")
+ok = r is not None and "[proved]" in r["what"] and "B.nurl_println_int_refines" in r["vouches"]
+for c in m["claims"]:
+    if c["id"] in ("M.safe", "M.leak", "M.race"):
+        ok = ok and not any(p.startswith("lib-summary:") for p in c["premises"])
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: the proved nurl_println_int summary in the ledger with its theorem, no lib-summary premise left"
+else bad "lib-summary: the proved nurl_println_int summary in the ledger with its theorem, no lib-summary premise left"; fi
 # (c) tampering: dropping a lib-summary:* row from the ledger is refused by verify.
 rm -rf "$TMP/ls_tamper.cert"; cp -r "$PK/main.cert" "$TMP/ls_tamper.cert"
 python3 - "$TMP/ls_tamper.cert/manifest.json" <<'EOF3'
