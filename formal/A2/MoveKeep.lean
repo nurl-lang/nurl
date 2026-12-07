@@ -211,19 +211,19 @@ theorem MovedInto.valOK {m m' : Mem} {y w : Var} {T T' : Val} (h : MovedInto m m
 /-! ### The context after the move, and the invariant (AGORA-1173, step 2) -/
 
 section
-variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
+variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
 
-theorem keepCtx_x : keepCtx y x Γ Ey tz x = some (keepE Ey tz) := by simp [keepCtx, keepPre, setE]
+theorem keepCtx_x : keepCtx y x Γ Ey tz H x = some (keepE Ey tz H) := by simp [keepCtx, keepPre, setE]
 
-theorem keepCtx_y (hyx : y ≠ x) : keepCtx y x Γ Ey tz y = some { Ey with live := false, dtor := false } := by
+theorem keepCtx_y (hyx : y ≠ x) : keepCtx y x Γ Ey tz H y = some { Ey with live := false, dtor := false } := by
   simp [keepCtx, keepPre, setE, upd_ne _ _ hyx]
 
-theorem keepCtx_ne {v : Var} (hvx : v ≠ x) (hvy : v ≠ y) : keepCtx y x Γ Ey tz v = (Γ v).map (Entry.moveAll y x) := by
+theorem keepCtx_ne {v : Var} (hvx : v ≠ x) (hvy : v ≠ y) : keepCtx y x Γ Ey tz H v = (Γ v).map (Entry.moveAll y x) := by
   simp [keepCtx, keepPre, setE, upd_ne _ _ hvx, upd_ne _ _ hvy, moveCtx]
 
 /-- What `keepCtx` binds: `x`, `y`, or another binding moved. -/
-theorem keepCtx_get (hyx : y ≠ x) {v : Var} {E : Entry} (h : keepCtx y x Γ Ey tz v = some E) :
-    (v = x ∧ E = keepE Ey tz) ∨ (v = y ∧ E = { Ey with live := false, dtor := false }) ∨
+theorem keepCtx_get (hyx : y ≠ x) {v : Var} {E : Entry} (h : keepCtx y x Γ Ey tz H v = some E) :
+    (v = x ∧ E = keepE Ey tz H) ∨ (v = y ∧ E = { Ey with live := false, dtor := false }) ∨
       (v ≠ x ∧ v ≠ y ∧ ∃ E0, Γ v = some E0 ∧ E = E0.moveAll y x) := by
   by_cases hvx : v = x
   · subst hvx; rw [keepCtx_x] at h; cases h; exact Or.inl ⟨rfl, rfl⟩
@@ -235,7 +235,7 @@ theorem keepCtx_get (hyx : y ≠ x) {v : Var} {E : Entry} (h : keepCtx y x Γ Ey
 
 /-- A root bound in `Γ` is bound in `keepCtx` in the same mode. -/
 theorem keepCtx_root (hyx : y ≠ x) (hy : Γ y = some Ey) (hx : Γ x = none) {r : Var} {Er : Entry}
-    (hr : Γ r = some Er) : ∃ Er', keepCtx y x Γ Ey tz r = some Er' ∧ Er'.mode = Er.mode := by
+    (hr : Γ r = some Er) : ∃ Er', keepCtx y x Γ Ey tz H r = some Er' ∧ Er'.mode = Er.mode := by
   have hrx : r ≠ x := fun h => by rw [h, hx] at hr; cases hr
   by_cases hry : r = y
   · subst hry; rw [hy] at hr; cases hr; exact ⟨_, keepCtx_y hyx, rfl⟩
@@ -244,31 +244,37 @@ theorem keepCtx_root (hyx : y ≠ x) (hy : Γ y = some Ey) (hx : Γ x = none) {r
 end
 
 section
-variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
+variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
 
-theorem keepE_vdeps (Ey : Entry) (tz : Ty) : (keepE Ey tz).vdeps = Ey.held := by
+theorem keepE_vdeps (Ey : Entry) (tz : Ty) : (keepE Ey tz H).vdeps = Ey.held ++ H := by
   simp [keepE, Entry.vdeps, Mode.ownSlot]
 
 theorem own_vdeps {E : Entry} (h : E.mode = .own) : E.vdeps = E.held := by
   simp [Entry.vdeps, h, Mode.ownSlot]
 
+
 /-- AGORA-1173: the context after the move is well formed: every root is
     bound as before, a root at `y` now at `x`. -/
 theorem CtxWF.keep (hwf : CtxWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (hx : Γ x = none)
-    (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyt : Ey.ty ≠ .int) :
-    CtxWF (keepCtx y x Γ Ey tz) := by
+    (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyt : Ey.ty ≠ .int) (hH : KeepH Γ y H) :
+    CtxWF (keepCtx y x Γ Ey tz H) := by
   have hroot : ∀ r Er, Γ r = some Er → Er.mode.isRoot = true →
-      ∃ Er', keepCtx y x Γ Ey tz r = some Er' ∧ Er'.mode.isRoot = true := fun r Er hr hm => by
+      ∃ Er', keepCtx y x Γ Ey tz H r = some Er' ∧ Er'.mode.isRoot = true := fun r Er hr hm => by
     obtain ⟨Er', h1, h2⟩ := keepCtx_root (tz := tz) hyx hy hx hr
     exact ⟨Er', h1, by rw [h2]; exact hm⟩
-  have hxr : ∃ Er', keepCtx y x Γ Ey tz x = some Er' ∧ Er'.mode.isRoot = true :=
+  have hxr : ∃ Er', keepCtx y x Γ Ey tz H x = some Er' ∧ Er'.mode.isRoot = true :=
     ⟨_, keepCtx_x, rfl⟩
   refine ⟨fun v E hv hl hn r hr => ?_, fun v E hv hdb hos hn d hd hnm => ?_, fun v E hv hd => ?_,
     fun v E hv hdb => ?_⟩
   · rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
     · rw [keepE_vdeps] at hr
-      obtain ⟨Er, h1, h2⟩ := hwf.live y Ey hy hyl (Or.inl hyt) r (by rw [own_vdeps hym]; exact hr)
-      exact hroot r Er h1 h2
+      unfold roots at hr; rw [List.map_append, List.mem_append] at hr
+      rcases hr with hr | hr
+      · obtain ⟨Er, h1, h2⟩ := hwf.live y Ey hy hyl (Or.inl hyt) r (by rw [own_vdeps hym]; exact hr)
+        exact hroot r Er h1 h2
+      · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
+        obtain ⟨_, Er, h1, h2⟩ := hH.2 d hd
+        exact hroot _ Er h1 h2
     · simp at hl
     · rw [Entry.moveAll_vdeps] at hr
       rcases roots_rootTo hr with hr | rfl
@@ -296,13 +302,13 @@ theorem CtxWF.keep (hwf : CtxWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (hx : 
 end
 
 section
-variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
+variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
 
 /-- AGORA-1173: a reach in the moved context from anything but `x` is one
     in `Γ`, ending at `y` where it ends at `x`. -/
 theorem Reaches.ofKeep (hwf : CtxWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (hx : Γ x = none)
     (hyl : Ey.live = true) (hyt : Ey.ty ≠ .int) {a b : Var}
-    (h : Reaches (keepCtx y x Γ Ey tz) a b)
+    (h : Reaches (keepCtx y x Γ Ey tz H) a b)
     (ha : a = y ∨ ∃ Ea, Γ a = some Ea ∧ Ea.live = true ∧ (Ea.ty ≠ .int ∨ Ea.mode = .rootb))
     (hax : a ≠ x) : Reaches Γ a (if b = x then y else b) := by
   induction h with
@@ -330,25 +336,44 @@ theorem Reaches.ofKeep (hwf : CtxWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (h
       rw [ite_eq_right hpx] at i1
       exact .thru i1 h0 hm hl (ih2 (Or.inr ⟨E0, h0, hl, Or.inr hm⟩) hpx)
 
-/-- ... and `x` reaches only what `y`, dead in it, reaches. -/
-theorem Reaches.keepX (hyx : y ≠ x) {a b : Var} (h : Reaches (keepCtx y x Γ Ey tz) a b) (ha : a = x) :
-    Reaches (keepCtx y x Γ Ey tz) y b := by
+/-- ... and `x` reaches only what `y`, dead in it, reaches, or (AGORA-1174)
+    a root of the view the literal holds, or what that root reaches. -/
+theorem Reaches.keepX (hyx : y ≠ x) {a b : Var} (h : Reaches (keepCtx y x Γ Ey tz H) a b) (ha : a = x) :
+    Reaches (keepCtx y x Γ Ey tz H) y b ∨
+      ∃ d ∈ H, d.root = b ∨ ∃ Ep, keepCtx y x Γ Ey tz H d.root = some Ep ∧ Ep.mode = .rootb ∧
+        Ep.live = true ∧ Reaches (keepCtx y x Γ Ey tz H) d.root b := by
   induction h with
   | @dir a E d hv hd hnm =>
     subst ha; rw [keepCtx_x] at hv; cases hv
-    rw [keepE_vdeps] at hd
-    exact .dir (keepCtx_y hyx) (by simp [Entry.vdeps, hd]) hnm
-  | thru h1 hp hm hl h2 ih1 _ => exact .thru (ih1 ha) hp hm hl h2
+    rw [keepE_vdeps, List.mem_append] at hd
+    rcases hd with hd | hd
+    · exact .inl (.dir (keepCtx_y hyx) (by simp [Entry.vdeps, hd]) hnm)
+    · exact .inr ⟨d, hd, .inl rfl⟩
+  | thru h1 hp hm hl h2 ih1 _ =>
+    rcases ih1 ha with i | ⟨d, hd, rfl | ⟨Eq, hq, hqm, hql, i⟩⟩
+    · exact .inl (.thru i hp hm hl h2)
+    · exact .inr ⟨d, hd, .inr ⟨_, hp, hm, hl, h2⟩⟩
+    · exact .inr ⟨d, hd, .inr ⟨Eq, hq, hqm, hql, .thru i hp hm hl h2⟩⟩
 
 /-- AGORA-1173: no live binding reaches itself after the move: a reach
     from `x` is `y`'s, and any other is one in `Γ`. -/
 theorem NoSelf.keep (hns : NoSelf Γ) (hwf : CtxWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (hx : Γ x = none)
-    (hyl : Ey.live = true) (hyt : Ey.ty ≠ .int) : NoSelf (keepCtx y x Γ Ey tz) := by
+    (hyl : Ey.live = true) (hyt : Ey.ty ≠ .int) (hH : KeepH Γ y H) : NoSelf (keepCtx y x Γ Ey tz H) := by
   intro v E hv hl hn hr
   rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hvx, _, E0, h0, rfl⟩
-  · have h := Reaches.ofKeep hwf hyx hy hx hyl hyt (Reaches.keepX hyx hr rfl) (Or.inl rfl) hyx
-    rw [ite_eq_left rfl] at h
-    exact hns _ Ey hy hyl (Or.inl hyt) h
+  · rcases Reaches.keepX hyx hr rfl with hr | ⟨d, hd, hr | hr⟩
+    · have h := Reaches.ofKeep hwf hyx hy hx hyl hyt hr (Or.inl rfl) hyx
+      rw [ite_eq_left rfl] at h
+      exact hns _ Ey hy hyl (Or.inl hyt) h
+    · obtain ⟨_, Er, h1, _⟩ := hH.2 d hd
+      rw [hr, hx] at h1; cases h1
+    · obtain ⟨Ep, hp, hpm, hpl, hr⟩ := hr
+      obtain ⟨⟨hdy, hny⟩, Er, h1, _⟩ := hH.2 d hd
+      have hdx : d.root ≠ v := fun e => by rw [e, hx] at h1; cases h1
+      rw [keepCtx_ne hdx hdy, h1] at hp; cases hp
+      have h := Reaches.ofKeep hwf hyx hy hx hyl hyt hr (Or.inr ⟨Er, h1, hpl, Or.inr hpm⟩) hdx
+      rw [ite_eq_left rfl] at h
+      exact hny Er h1 hpm hpl h
   · simp at hl
   · have h := Reaches.ofKeep hwf hyx hy hx hyl hyt hr (Or.inr ⟨E0, h0, hl, hn⟩) hvx
     rw [ite_eq_right hvx] at h
@@ -358,14 +383,17 @@ theorem NoSelf.keep (hns : NoSelf Γ) (hwf : CtxWF Γ) (hyx : y ≠ x) (hy : Γ 
     after the move: `x` holds `y`'s, bound before `x` was; a re-rooted one is
     rooted at `x`, which is not the binding that holds it. -/
 theorem NoSelfDep.keep (hns : NoSelfDep Γ) (hwf : CtxWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey)
-    (hx : Γ x = none) (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyt : Ey.ty ≠ .int) :
-    NoSelfDep (keepCtx y x Γ Ey tz) := by
+    (hx : Γ x = none) (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyt : Ey.ty ≠ .int) (hH : KeepH Γ y H) :
+    NoSelfDep (keepCtx y x Γ Ey tz H) := by
   intro v E hv hl hn d hd hnm
   rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hvx, _, E0, h0, rfl⟩
-  · rw [keepE_vdeps] at hd
-    obtain ⟨Er, h1, _⟩ := hwf.live y Ey hy hyl (Or.inl hyt) d.root
-      (by rw [own_vdeps hym]; exact List.mem_map_of_mem hd)
-    intro e; rw [e, hx] at h1; cases h1
+  · rw [keepE_vdeps, List.mem_append] at hd
+    rcases hd with hd | hd
+    · obtain ⟨Er, h1, _⟩ := hwf.live y Ey hy hyl (Or.inl hyt) d.root
+        (by rw [own_vdeps hym]; exact List.mem_map_of_mem hd)
+      intro e; rw [e, hx] at h1; cases h1
+    · obtain ⟨_, Er, h1, _⟩ := hH.2 d hd
+      intro e; rw [e, hx] at h1; cases h1
   · simp at hl
   · rw [Entry.moveAll_vdeps] at hd
     rcases rootTo_mem_cases hd with ⟨hd, _⟩ | ⟨hr, _, _⟩
@@ -375,17 +403,17 @@ theorem NoSelfDep.keep (hns : NoSelfDep Γ) (hwf : CtxWF Γ) (hyx : y ≠ x) (hy
 end
 
 section
-variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
+variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
 
 /-- AGORA-1173: what a live binding names it names after the move, where no
     live binding names the moved `y` (the moved value's closures name none). -/
 theorem NameWF.keep (hnw : NameWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (hx : Γ x = none)
     (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyt : Ey.ty ≠ .int)
-    (hyn : ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ y) :
-    NameWF (keepCtx y x Γ Ey tz) := by
+    (hyn : ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ y)
+    (hH : KeepH Γ y H) : NameWF (keepCtx y x Γ Ey tz H) := by
   have hget : ∀ v E0 d, Γ v = some E0 → E0.live = true → (E0.ty ≠ .int ∨ E0.mode = .rootb) →
       d ∈ E0.vdeps → ∀ b t, d.kind = .name b t →
-      ∃ Er, keepCtx y x Γ Ey tz d.root = some Er ∧ Er.live = true ∧ Er.held = [] ∧ Er.ty = t ∧
+      ∃ Er, keepCtx y x Γ Ey tz H d.root = some Er ∧ Er.live = true ∧ Er.held = [] ∧ Er.ty = t ∧
         Er.mode.ownSlot = true ∧ (b = .none ∨ canDo Er.mode b) ∧ t.holdsView = false := by
     intro v E0 d h0 hl hn hd b t hk
     obtain ⟨Er, hr, h1, h2, h3, h4, h5, h6⟩ := hnw v E0 h0 hl hn d hd b t hk
@@ -395,8 +423,14 @@ theorem NameWF.keep (hnw : NameWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (hx 
       h3, h4, h5, h6⟩
   intro v E hv hl hn d hd b t hk
   rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
-  · rw [keepE_vdeps] at hd
-    exact hget _ Ey d hy hyl (Or.inl hyt) (by rw [own_vdeps hym]; exact hd) b t hk
+  · rw [keepE_vdeps, List.mem_append] at hd
+    rcases hd with hd | hd
+    · exact hget _ Ey d hy hyl (Or.inl hyt) (by rw [own_vdeps hym]; exact hd) b t hk
+    · obtain ⟨Er, hr, h1, h2, h3, h4, h5, h6⟩ := hH.1 d hd b t hk
+      obtain ⟨⟨hry, _⟩, _⟩ := hH.2 d hd
+      have hrx : d.root ≠ v := fun h => by rw [h, hx] at hr; cases hr
+      exact ⟨Er.moveAll y v, by rw [keepCtx_ne hrx hry, hr, Option.map_some], h1, by simp [h2, A2.rootTo],
+        h3, h4, h5, h6⟩
   · simp at hl
   · rw [Entry.moveAll_vdeps, rootTo_name_iff (by rw [hk]; rfl)] at hd
     exact hget v E0 d h0 hl hn hd b t hk
@@ -404,7 +438,7 @@ theorem NameWF.keep (hnw : NameWF Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (hx 
 /-- AGORA-1173: a fresh borrow stays fresh: what was rooted at `y`, the
     frame's own owner, is rooted at `x`, the frame's own owner too. -/
 theorem FreshOK.keep (hfr : FreshOK Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (hx : Γ x = none) :
-    FreshOK (keepCtx y x Γ Ey tz) := by
+    FreshOK (keepCtx y x Γ Ey tz H) := by
   intro v E hv hl hnt hbor hf
   rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
   · simp [keepE] at hbor
@@ -421,7 +455,7 @@ theorem FreshOK.keep (hfr : FreshOK Γ) (hyx : y ≠ x) (hy : Γ y = some Ey) (h
 end
 
 section
-variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
+variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
 
 /-- An entry a `.replace` of `y` leaves live depends on nothing rooted at `y`. -/
 theorem killE_replace_live {E : Entry} (h : (killE .replace false y E).live = true)
@@ -478,13 +512,13 @@ theorem PkgNames.unroot {m1 m2 : Mem} {Γ1 Γ2 : Ctx} {E : Entry} {v : Val} {i :
 end
 
 section
-variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
+variable {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
 
 /-- A hollow root after the move is hollow before: a borrowed parameter's
     entry is as it was. -/
 theorem Hollow.ofKeep (hyx : y ≠ x) (hym : Ey.mode = .own)
     (hrb : ∀ v E0, Γ v = some E0 → E0.mode = .rootb → E0.moveAll y x = E0) {r : Var}
-    (h : Hollow (keepCtx y x Γ Ey tz) r) : Hollow Γ r := by
+    (h : Hollow (keepCtx y x Γ Ey tz H) r) : Hollow Γ r := by
   induction h with
   | @rootb p Ep hp hm _ ih =>
     rcases keepCtx_get hyx hp with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
@@ -498,7 +532,7 @@ theorem Hollow.ofKeep (hyx : y ≠ x) (hym : Ey.mode = .own)
 theorem Clean.ofKeep (hwf : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
     (hyx : y ≠ x) (hy : Γ y = some Ey) (hx : Γ x = none) (hym : Ey.mode = .own)
     (hrb : ∀ v E0, Γ v = some E0 → E0.mode = .rootb → E0.moveAll y x = E0) {r : Var}
-    (h : Clean (keepCtx y x Γ Ey tz) r) (hrx : r ≠ x) : Clean Γ r := by
+    (h : Clean (keepCtx y x Γ Ey tz H) r) (hrx : r ≠ x) : Clean Γ r := by
   induction h with
   | @own r Er hr ho =>
     rcases keepCtx_get hyx hr with ⟨h, _⟩ | ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
@@ -527,22 +561,23 @@ end
 theorem MInv.moveKeep {m m' : Mem} {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty} {T T' : Val}
     (hi : MInv m Γ)
     (hk : MInv m' (setE (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false })
-      x (keepE Ey tz)))
+      x (keepE Ey tz H)))
     (hmv : MovedInto m m' y x T T')
     (hsubT : ∀ t c d es, Sub (.node t c d es) T' → Sub (.node t c d es) T)
     (hpkgT : ∀ i, PkgFreeIn T i → PkgFreeIn T' i)
     (hy : Γ y = some Ey) (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyt : Ey.ty ≠ .int)
-    (hyn : ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ y) :
-    MInv m' (keepCtx y x Γ Ey tz) := by
+    (hyn : ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ y)
+    (hH : KeepH Γ y H) :
+    MInv m' (keepCtx y x Γ Ey tz H) := by
   have hyx := hmv.yne
   have hx : Γ x = none := by
     have := hi.dom x; rw [hmv.wnone] at this; cases h : Γ x <;> simp_all
   have hkx : (setE (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) x
-      (keepE Ey tz)) x = some (keepE Ey tz) := by simp [setE]
+      (keepE Ey tz H)) x = some (keepE Ey tz H) := by simp [setE]
   have hky : (setE (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) x
-      (keepE Ey tz)) y = some { Ey with live := false, dtor := false } := by simp [setE, upd_ne _ _ hyx]
+      (keepE Ey tz H)) y = some { Ey with live := false, dtor := false } := by simp [setE, upd_ne _ _ hyx]
   have hkne : ∀ v, v ≠ x → v ≠ y → (setE (setE (kill .replace false y Γ) y
-      { Ey with live := false, dtor := false }) x (keepE Ey tz)) v = (Γ v).map (killE .replace false y) :=
+      { Ey with live := false, dtor := false }) x (keepE Ey tz H)) v = (Γ v).map (killE .replace false y) :=
     fun v h1 h2 => by simp [setE, upd_ne _ _ h1, upd_ne _ _ h2, A2.kill]
   have hst : ∀ v, v ≠ x → v ≠ y → m'.st v = m.st v := fun v h1 h2 => hmv.other v h2 h1
   have hkE : ∀ E0 : Entry, (killE .replace false y E0).ty = E0.ty ∧ (killE .replace false y E0).mode = E0.mode ∧
@@ -565,8 +600,8 @@ theorem MInv.moveKeep {m m' : Mem} {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
     by_cases hry : r = y
     · subst hry; rw [hmv.yempty] at hr; cases hr
     · rw [hst r hrx hry] at hr; exact hf r T0 hr
-  have hcle : CleanLe (keepCtx y x Γ Ey tz) (setE (setE (kill .replace false y Γ) y
-      { Ey with live := false, dtor := false }) x (keepE Ey tz)) :=
+  have hcle : CleanLe (keepCtx y x Γ Ey tz H) (setE (setE (kill .replace false y Γ) y
+      { Ey with live := false, dtor := false }) x (keepE Ey tz H)) :=
     CleanLe.of_entries fun v E' hv => by
       rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
       · exact ⟨_, hkx, rfl, fun _ => ⟨rfl, rfl⟩⟩
@@ -581,11 +616,11 @@ theorem MInv.moveKeep {m m' : Mem} {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
       nvSt := hk.nvSt
       noInout := fun v E b hv => ?_
       noRegion := fun v E hv => ?_
-      wf := hi.wf.keep hyx hy hx hyl hym hyt
-      noSelf := hi.noSelf.keep hi.wf hyx hy hx hyl hyt
+      wf := hi.wf.keep hyx hy hx hyl hym hyt hH
+      noSelf := hi.noSelf.keep hi.wf hyx hy hx hyl hyt hH
       rootbLive := fun p E hp hm => ?_
       rootbLt := fun p E hp hm => ?_
-      names := hi.names.keep hyx hy hx hyl hym hyt hyn
+      names := hi.names.keep hyx hy hx hyl hym hyt hyn hH
       fresh := hi.fresh.keep hyx hy hx
       held := fun v E sl T0 hv hl hsl hT => ?_
       pkgs := hk.pkgs
@@ -669,7 +704,7 @@ theorem MInv.moveKeep {m m' : Mem} {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
           · rfl
           · exact absurd (Or.inl h) hal
         have hnt := killE_replace_dead hl0 hkl
-        have hD : ∀ D, D ⊆ E0.vdeps → CleanDeps (keepCtx y x Γ Ey tz) (A2.rootTo y x D) → CleanDeps Γ D := by
+        have hD : ∀ D, D ⊆ E0.vdeps → CleanDeps (keepCtx y x Γ Ey tz H) (A2.rootTo y x D) → CleanDeps Γ D := by
           intro D hsub hc d hd
           obtain ⟨hd1, hd2⟩ := List.mem_filter.mp hd
           rcases Dep.moveTo_cases y x d with ⟨he, hne⟩ | ⟨he, hr, hnm⟩
@@ -705,37 +740,147 @@ theorem MInv.moveKeep {m m' : Mem} {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty}
             es, hb, h1, h2, hvn⟩))
         · exact Or.inr (Or.inr (Or.inr ⟨hm, hD _ (fun d h => by simp [Entry.vdeps, h]) hc, hv⟩))
 
+/-- AGORA-1174: the second field is borrowed (an integer or a view). -/
+theorem KeepZ.mode {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) :
+    Ez.mode = .bor ∨ Ez.mode = .rootb := by
+  cases h with
+  | int _ hm => exact .inl hm
+  | slice _ hm _ => exact hm
+
+theorem KeepZ.ownSlot {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) :
+    Ez.mode.ownSlot = false := by
+  rcases h.mode with hm | hm <;> rw [hm] <;> rfl
+
+/-- The kept component is not the moved owner. -/
+theorem KeepZ.ne {Γ : Ctx} {y z : Var} {Ey Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H)
+    (hy : Γ y = some Ey) (hym : Ey.mode = .own) (hz : Γ z = some Ez) : z ≠ y := fun e => by
+  rw [e, hy] at hz; cases hz; rcases h.mode with hm | hm <;> rw [hym] at hm <;> cases hm
+
+/-- The kept component is an integer or a slice. -/
+theorem KeepZ.ty {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) :
+    Ez.ty = .int ∨ ∃ s, Ez.ty = .slice s := by
+  cases h with
+  | int ht _ => exact .inl ht
+  | slice ht _ _ => exact .inr ⟨_, ht⟩
+
+/-- ... and a `.replace` of `y` leaves it as it is. -/
+theorem KeepZ.noHit {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) :
+    hits .replace false y Ez = false := by
+  cases h with
+  | int ht hm => simp [hits, ht, hm]
+  | slice _ _ hn =>
+    unfold hits
+    have : Ez.vdeps.any (fun d => d.root == y && Eff.replace.kills false d.kind) = false := by
+      rw [List.any_eq_false]; intro d hd; simp [hn d hd]
+    rw [this, Bool.and_false]
+
+/-- ... its value holds no node and no package. -/
+theorem KeepZ.flat {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) {m : Mem} {T : Val}
+    {P D : List Dep} (hv : ValOK m Ez.ty T P D) :
+    (∀ t c d es, ¬ Sub (.node t c d es) T) ∧ (∀ fs te ms ev cs, ¬ Sub (.pkg fs te ms ev cs) T) := by
+  cases h with
+  | int ht _ => rw [ht] at hv; cases hv; exact ⟨fun _ _ _ _ h => (by cases h), fun _ _ _ _ _ h => (by cases h)⟩
+  | slice ht _ _ =>
+    rw [ht] at hv
+    cases hv <;> exact ⟨fun _ _ _ _ h => (by cases h), fun _ _ _ _ _ h => (by cases h)⟩
+
+/-- ... each of what it adds to the literal is rooted at a root of `Γ` that
+    one of the view's own dependencies names, or at the view itself, a
+    borrowed parameter. -/
+theorem KeepZ.cases_mem {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) {d : Dep} (hd : d ∈ H) :
+    Ez.ty ≠ .int ∧ ((d.root = z ∧ Ez.mode = .rootb) ∨ ∃ e ∈ Ez.vdeps, e.root = d.root) := by
+  cases h with
+  | int => cases hd
+  | slice ht hm _ =>
+    refine ⟨by rw [ht]; simp, ?_⟩
+    rcases List.mem_append.mp hd with hd | hd
+    · unfold derive at hd
+      split at hd
+      · rename_i hr
+        rw [List.mem_singleton] at hd; subst hd
+        rcases hm with hm | hm
+        · rw [hm] at hr; cases hr
+        · exact .inl ⟨rfl, hm⟩
+      · rename_i hr
+        obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
+        have hos : Ez.mode.ownSlot = false := by rcases hm with hm | hm <;> rw [hm] <;> rfl
+        exact .inr ⟨e, by simp [Entry.vdeps, hos, he], rfl⟩
+    · exact .inr ⟨d, List.mem_append_right _ hd, rfl⟩
+
+/-- ... so each is rooted at a root of `Γ`, ... -/
+theorem KeepZ.roots {Γ : Ctx} {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) (hwf : CtxWF Γ)
+    (hz : Γ z = some Ez) (hzl : Ez.live = true) :
+    ∀ d ∈ H, ∃ Er, Γ d.root = some Er ∧ Er.mode.isRoot = true := fun d hd => by
+  obtain ⟨ht, ⟨hr, hm⟩ | ⟨e, he, hr⟩⟩ := h.cases_mem hd
+  · exact ⟨Ez, by rw [hr]; exact hz, by rw [hm]; rfl⟩
+  · rw [← hr]; exact hwf.live z Ez hz hzl (Or.inl ht) e.root (List.mem_map_of_mem he)
+
+/-- ... not at `y`, ... -/
+theorem KeepZ.root_ne {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) (hzy : z ≠ y) :
+    ∀ d ∈ H, d.root ≠ y := fun d hd => by
+  have hn : ∀ e ∈ Ez.vdeps, e.root ≠ y := by
+    cases h with
+    | int => cases hd
+    | slice _ _ hn => exact hn
+  obtain ⟨_, ⟨hr, _⟩ | ⟨e, he, hr⟩⟩ := h.cases_mem hd
+  · rw [hr]; exact hzy
+  · rw [← hr]; exact hn e he
+
+/-- ... and named as the view names them. -/
+theorem KeepZ.named {Γ : Ctx} {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) (hn : NameWF Γ)
+    (hz : Γ z = some Ez) (hzl : Ez.live = true) : DepsNamed Γ H := by
+  cases h with
+  | int => exact DepsNamed.nil _
+  | slice ht _ _ =>
+    have hN := hn z Ez hz hzl (Or.inl (by rw [ht]; simp))
+    exact (derive_named hN rfl).append hN.held
+
+/-- So what the view adds is fit for the literal where no live borrowed
+    parameter it is rooted at reaches `y`. -/
+theorem KeepZ.keepH {Γ : Ctx} {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez H) (hwf : CtxWF Γ)
+    (hn : NameWF Γ) (hz : Γ z = some Ez) (hzl : Ez.live = true)
+    (hnr : ∀ d ∈ H, ∀ Ep, Γ d.root = some Ep → Ep.mode = .rootb → Ep.live = true → ¬ Reaches Γ d.root y)
+    (hzy : z ≠ y) : KeepH Γ y H :=
+  ⟨h.named hn hz hzl, fun d hd => ⟨⟨h.root_ne hzy d hd, hnr d hd⟩, h.roots hwf hz hzl d hd⟩⟩
+
 /-- AGORA-1173: what `pair y z` types as when `y`, an owner of a type that
-    holds memory, is moved in and the integer `z` copied (`RhsT.pair`). -/
-theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry}
+    holds memory, is moved in and `z` copied: an integer, or (AGORA-1174) a
+    view (`RhsT.pair`). -/
+theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H : List Dep}
     (hy : Γ y = some Ey) (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyo : Ey.ty.owning = true)
     (hyF : y ∉ F) (hpin : NoPin Γ y) (hds : DtorSafe Γ .replace false y)
-    (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzt : Ez.ty = .int) (hzm : Ez.mode = .bor) (hzy : z ≠ y) :
-    RhsT Γ F (.pair y z) (keepE Ey .int)
+    (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H) (hzy : z ≠ y) :
+    RhsT Γ F (.pair y z) (keepE Ey Ez.ty H)
       (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) := by
   have hz1 : (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) z = some Ez := by
-    have hh : hits .replace false y Ez = false := by simp [hits, hzt, hzm]
-    simp [setE, upd_ne _ _ hzy, A2.kill, hz, killE, hh]
-  have h := RhsT.pair (F := F) hy hyl (PushArg.move hyo hym hyF hpin hds) hz1 hzl
-    (by rw [hzt]; exact PushArg.int) (fun h => by rw [hzm] at h; cases h)
-  simpa [keepE, hzt] using h
+    simp [setE, upd_ne _ _ hzy, A2.kill, hz, killE, hzk.noHit]
+  have hpa : PushArg (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) F z Ez
+      Ez.ty H (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) := by
+    cases hzk with
+    | int ht _ => rw [ht]; exact PushArg.int
+    | slice ht hm _ => rw [ht]; exact PushArg.slice hm
+  have h := RhsT.pair (F := F) hy hyl (PushArg.move hyo hym hyF hpin hds) hz1 hzl hpa
+    (fun h => by rw [hzk.ownSlot] at h; cases h)
+  simpa [keepE] using h
 
 theorem Sub.of_int {n : Nat} {v : Val} (h : Sub v (.int n)) : v = .int n := by
   cases h; rfl
 
 /-- AGORA-1173: **the step of `letv x (pair y z)` keeps the invariant with
-    every view of `y` kept, rooted at `x`** (`MInv.moveKeep`). -/
-theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey Ez : Entry} {v : Val} {o : Bool}
+    every view of `y` kept, rooted at `x`** (`MInv.moveKeep`); AGORA-1174:
+    with `z` an integer or a view. -/
+theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey Ez : Entry} {H : List Dep}
+    {v : Val} {o : Bool}
     (hi : MInv m Γ) (hanch : RootbAnch Γ F) (hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w)
     (hy : Γ y = some Ey) (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyo : Ey.ty.owning = true)
     (hyF : y ∉ F) (hpin : NoPin Γ y) (hds : DtorSafe Γ .replace false y)
     (hyn : ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ y)
-    (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzt : Ez.ty = .int) (hzm : Ez.mode = .bor)
+    (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H) (hH : KeepH Γ y H)
     (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (.pair y z) (.ok v o m1)) :
-    MInv (m1.set x ⟨o, some v⟩) (keepCtx y x Γ Ey .int) := by
-  have hzy : z ≠ y := fun h => by rw [h, hy] at hz; cases hz; rw [hzt] at hyo; cases hyo
+    MInv (m1.set x ⟨o, some v⟩) (keepCtx y x Γ Ey Ez.ty H) := by
+  have hzy : z ≠ y := hzk.ne hy hym hz
   have hyx : y ≠ x := fun h => by rw [h, hx] at hy; cases hy
-  have hr := RhsT.keepPair (F := F) hy hyl hym hyo hyF hpin hds hz hzl hzt hzm hzy
+  have hr := RhsT.keepPair (F := F) hy hyl hym hyo hyF hpin hds hz hzl hzk hzy
   obtain ⟨post, out⟩ := rhs_pres hi hanch hr he hno
   have hx1 : (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) x = none := by
     simp [setE, upd_ne _ _ hyx.symm, A2.kill, hx]
@@ -746,11 +891,9 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
   obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
   obtain ⟨slz, hslz, _, hsoz⟩ := hi.slot z Ez hz
   have hyown : sly.own = true := by rw [hsoy.1, hym]; rfl
-  have hzown : slz.own = false := by rw [hsoz.1, hzm]; rfl
-  obtain ⟨Tz, hTz, hvz⟩ := hsoz.2.2 (by rw [hzm]; rfl) hzl
-  rw [hzt] at hvz
-  cases hvz
-  rename_i nz
+  have hzown : slz.own = false := by rw [hsoz.1, hzk.ownSlot]
+  obtain ⟨Tz, hTz, hvz⟩ := hsoz.2.2 hzk.ownSlot hzl
+  obtain ⟨hnn, hnp⟩ := hzk.flat hvz
   cases he with
   | pair htk1 htk2 =>
     rename_i Ty Tz' m2
@@ -766,8 +909,8 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
     simp only [Option.some.injEq] at hTz; subst hTz
     have hmx : m.st x = none := by
       have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
-    have hmv : MovedInto m (((m.set y ⟨true, none⟩)).set x ⟨true, some (.pair Ty (.int nz))⟩) y x Ty
-        (.pair Ty (.int nz)) :=
+    have hmv : MovedInto m (((m.set y ⟨true, none⟩)).set x ⟨true, some (.pair Ty Tz')⟩) y x Ty
+        (.pair Ty Tz') :=
       { blk := by simp
         other := fun r h1 h2 => by simp [upd_ne _ _ h1, upd_ne _ _ h2]
         yne := hyx
@@ -777,15 +920,14 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
         wval := by simp
         top := fun n h => .fst h }
     refine MInv.moveKeep hi hk hmv (fun t c d es h => ?_) (fun i hf => ?_) hy hyl hym
-      (fun h => by rw [h] at hyo; cases hyo) hyn
+      (fun h => by rw [h] at hyo; cases hyo) hyn hH
     · cases h with
       | fst h => exact h
-      | snd h => cases Sub.of_int h
+      | snd h => exact absurd h (hnn _ _ _ _)
     · intro fs te ms ev cs hs
       cases hs with
       | fst h => exact hf fs te ms ev cs h
-      | snd h => cases Sub.of_int h
-
+      | snd h => exact absurd h (hnp _ _ _ _ _)
 
 section
 variable {Γ : Ctx} {y x : Var} {Ey : Entry}

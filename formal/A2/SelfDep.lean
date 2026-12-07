@@ -313,11 +313,11 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
   | scopeL => intro hs; simp [Stmt.src] at hs
   | rbind => intro hs; simp [Stmt.src] at hs
   | frozen => intro hs; simp [Stmt.src] at hs
-  | @letk _ Γ Δ F x y z k Ey Ez hks hx _ hy hyl hym hyo _ _ _ _ _ _ _ _ _ _ ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H hks hx _ hy hyl hym hyo _ _ _ _ _ _ hH _ _ _ ih =>
     intro _ hw h
     have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
     have hyt : Ey.ty ≠ .int := fun e => by rw [e] at hyo; cases hyo
-    exact (ih hks (hw.keep hyx hy hx hyl hym hyt) (h.keep hw hyx hy hx hyl hym hyt)).exitScope x
+    exact (ih hks (hw.keep hyx hy hx hyl hym hyt hH) (h.keep hw hyx hy hx hyl hym hyt hH)).exitScope x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>
     intro _ hw h
     obtain ⟨hw1, hdom, _, hEr⟩ := hr.wf hw

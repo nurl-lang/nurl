@@ -1466,8 +1466,13 @@ Outside A2:
   (`keepCtx`), and the probe
   `view_of_a_vec_kept_across_its_move_into_a_literal_runs_clean` is typed,
   safe and leak-free (`A2.MoveKeepWitness.main_safe`,
-  `A2.MoveKeepWitness.main_no_leak`). A literal of other fields and a
-  struct of destructor values (`letd`) stay outside: there A2's move ends
+  `A2.MoveKeepWitness.main_no_leak`). Since AGORA-1174 the second field
+  may also be a view of something other than the owner, `@ W { a t }`
+  (`KeepZ`, `KeepH`). The probe
+  `view_kept_in_a_literal_beside_its_moved_owner_and_a_second_view_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepViewWitness.main_safe`,
+  `A2.MoveKeepViewWitness.main_no_leak`). A literal of two moved owners
+  and a struct of destructor values (`letd`) stay outside: there A2's move ends
   the owner's views (`RhsT.moveOwn`, `PushArg.move`). The same across a call
   that takes the owner by `sink` and holds it whole and untouched at one
   place in its result on every return: a core library constructor

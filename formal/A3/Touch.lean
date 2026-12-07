@@ -295,11 +295,10 @@ theorem TypedAt.letv_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} {s : Stmt}
   generalize hs : Stmt.letv x r s = s0 at ht
   induction ht with
   | letv _ _ _ hr _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
-  | @letk _ Γ Δ F x y z k Ey Ez _ _ _ hy hyl hym hyo hyF hyend _ hz hzl hzt hzm _ _ _ =>
+  | @letk _ Γ Δ F x y z k Ey Ez H _ _ _ hy hyl hym hyo hyF hyend _ hz hzl hzk _ _ _ _ =>
     cases hs
-    have hzy : z ≠ y := fun e => by
-      subst e; rw [hy] at hz; injection hz with hz; subst hz; rw [hzt] at hyo; cases hyo
-    exact ⟨_, hi, rhsT_rLive (RhsT.keepPair (F := F) hy hyl hym hyo hyF hyend.1 hyend.2.1 hz hzl hzt hzm hzy)⟩
+    have hzy : z ≠ y := hzk.ne hy hym hz
+    exact ⟨_, hi, rhsT_rLive (RhsT.keepPair (F := F) hy hyl hym hyo hyF hyend.1 hyend.2.1 hz hzl hzk hzy)⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 

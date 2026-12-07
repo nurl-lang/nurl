@@ -49,7 +49,7 @@ def K2 : Ctx := setE K1 1 intE
 def K4 : Ctx := setE K2 2 Es
 def K5 : Ctx := setE K4 3 intE
 /-- After the literal, as `StmtT.letk` has it. -/
-def K6 : Ctx := keepCtx 0 4 K5 Ea .int
+def K6 : Ctx := keepCtx 0 4 K5 Ea .int []
 
 theorem Es_path : Es.path = [⟨0, .view⟩] := derive_own_vec (E := Ea) (t := .int) rfl rfl _
 
@@ -72,7 +72,7 @@ theorem s_kept_by_letk : K6 2 = some (Es.moveAll 0 4) ∧ (Es.moveAll 0 4).live 
 /-- A context with no borrowed parameter and no destructor binding keeps
     being one after the move. -/
 theorem noRootb_keep {Γ : Ctx} (h : NoRootb Γ) {y x : Var} {Ey : Entry} (hyx : y ≠ x) (hy : Γ y = some Ey)
-    (tz : Ty) : NoRootb (keepCtx y x Γ Ey tz) := by
+    (tz : Ty) (H : List Dep) : NoRootb (keepCtx y x Γ Ey tz H) := by
   intro v E hv
   rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
   · simp [keepE]
@@ -86,7 +86,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
   have hK4 : NoRootb K4 := hK2.setE (by simp [Es])
   have hK5 : NoRootb K5 := hK4.setE (by simp [intE])
   have hy0 : K5 0 = some Ea := by simp [K5, K4, K2, K1, setE, upd]
-  have hK6 : NoRootb K6 := noRootb_keep hK5 (by decide) hy0 .int
+  have hK6 : NoRootb K6 := noRootb_keep hK5 (by decide) hy0 .int []
   -- the read `slice_at s 0`
   have hsat : RhsT K6 [] (.sat 2 (.lit 0)) intE K6 :=
     RhsT.sat (f := false) s_kept_by_letk.1 rfl rfl ExprT.lit (fun h => by cases h)
@@ -107,9 +107,9 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     split at hv
     · cases hv; simp [Ea, Entry.vdeps, Mode.ownSlot] at hd
     · cases hv
-  have hk := StmtT.letk (P := P) (ξ := .none) (F := []) (x := 4) (y := 0) (z := 3) (Ey := Ea) (Ez := intE)
+  have hk := StmtT.letk (P := P) (ξ := .none) (F := []) (x := 4) (y := 0) (z := 3) (Ey := Ea) (Ez := intE) (H := [])
     (Γ := K5) rfl (by simp [K5, K4, K2, K1, setE, upd]) (by simp) hy0 rfl rfl rfl (by simp)
-    (hK5.endOK 0) hyn (by simp [K5, setE, upd]) rfl rfl rfl h5.ofNone
+    (hK5.endOK 0) hyn (by simp [K5, setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _) h5.ofNone
     ((hK7.exitScope 5).endOK _) rfl
   -- `: i one 1`
   have h3 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 3) (r := .expr (.lit 1)) (Γ := K4) (Γ1 := K4) rfl

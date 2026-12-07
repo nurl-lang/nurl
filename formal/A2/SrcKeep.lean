@@ -321,12 +321,12 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     simp only [Stmt.src, Bool.and_eq_true] at hs
     have h1 := iha hs.1 (hanch.anti (fun v hv => by simp [Stmt.killVars, hv])) hn
     exact h1.trans (ihb hs.2 ((h1.anchRS hanch).anti (fun v hv => by simp [Stmt.killVars, hv])) (StmtT.names hP ha hs.1 hn))
-  | @letk _ Γ Δ F x y z k Ey Ez hks hx hxF hy hyl hym hyo hyF hyend hyn _ _ _ _ _ he _ ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H hks hx hxF hy hyl hym hyo hyF hyend hyn _ _ _ hH _ he _ ih =>
     intro _ hanch hn
     have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
     have hyt : Ey.ty ≠ .int := fun e => by rw [e] at hyo; cases hyo
-    have hnk := hn.keep (tz := .int) hyx hy hx hyl hym hyt hyn
-    exact CtxRel.bindS (E := keepE Ey .int) hanch (by simp [Stmt.killVars]) hx hxF
+    have hnk := hn.keep (tz := Ez.ty) (H := H) hyx hy hx hyl hym hyt hyn hH
+    exact CtxRel.bindS (E := keepE Ey Ez.ty H) hanch (by simp [Stmt.killVars]) hx hxF
       (CtxRel.keepPre hanch hy hym hyF (by simp [Stmt.killVars, Rhs.vars]) hyend) (by simp [keepE])
       (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
   | @letv _ Γ Γ1 Δ F x r k E hks hx hxF hr _ hpin _ ih =>

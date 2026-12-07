@@ -89,10 +89,45 @@ The theorems keep their statements: the rule only adds programs.
 `A2/MoveKeepWitness.lean` types the probe and runs it safe and leak-free
 by `memory_safe` and `no_leak_end`.
 
+## A view as the second field (AGORA-1174)
+
+`@ W { a t }`, `t` a view of another `Vec`, is `letv w (pair a t)`, and
+`letk` types it too. Its premise on the second field is `KeepZ a t Et H`
+(A2/Typing.lean). Either `t` is an integer and `H` is empty, or `t` is a
+slice (borrowed, or a borrowed parameter) that depends on nothing rooted
+at `a`. Then `H = derive t Et .self ++ Et.held` is what the literal holds
+of it, as `PushArg.slice` has it. The literal is `keepE Ea Et.ty H`: of
+type `prod Ea.ty Et.ty`, holding what `a` held and `H`.
+
+`KeepH Γ a H` says what `H` may hold:
+
+- it is named as a capture may be named (`DepsNamed`);
+- each dependency is rooted at a root of `Γ` other than `a`;
+- no such root is a live borrowed parameter that reaches `a` (`NoReachX`).
+
+The re-root sends everything that reached `a` to `w`. If `w` held a
+borrowed parameter that reached `a`, `w` would then reach itself.
+A reach goes on only through borrowed parameters (`Reaches.thru`), so an
+owner root that held `a` is no cycle (`Reaches.keepX`). `KeepZ.keepH`
+derives `KeepH` from `KeepZ`, `CtxWF`, `NameWF` and that one reach
+condition. Where a call places the body:
+
+- the view keeps its form (`RSetup.KeepZ.ren`, `RSetup.canon_noRoot`);
+- nothing reaches a callee binding back (`RSetup.noReachX_canon`);
+- the lifted literal holds all the canonical one does
+  (`RSetup.keepE_weaker`).
+
+At run time the second field's value is a view of `b`'s buffer and holds
+no node or package (`KeepZ.flat`). `TakeVal.bor` copies it. Nothing moves
+or kills it: a `.replace` of `a` does not hit it (`KeepZ.noHit`).
+`A2/MoveKeepViewWitness.lean` types the probe
+`view_kept_in_a_literal_beside_its_moved_owner_and_a_second_view_runs_clean`
+and runs it safe and leak-free.
+
 ## Then
 
-- A literal whose other field is no integer (two owners, a view), by
-  the same re-root at each moved field.
+- A literal whose second field is another moved owner, by the same
+  re-root at each moved field.
 - `letd w g (pair …)`, a struct of destructor values: its `DtorSafe`
   and `EndOK` premises.
 - The `sink` callee that hands the value back whole: a "held whole at

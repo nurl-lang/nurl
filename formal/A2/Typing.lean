@@ -1387,6 +1387,13 @@ inductive PushArg (Γ : Ctx) (F : List Var) (y : Var) (E : Entry) : Ty → List 
       (E.mode = .bor ∨ E.mode = .rootb) →
       PushArg Γ F y E (.slice s) (derive y E .self ++ E.held) Γ
 
+/-- What a view pushed as an argument adds: its own dependencies. -/
+theorem PushArg.slice_inv {Γ Γ1 : Ctx} {F : List Var} {y : Var} {E : Entry} {s : Ty} {D : List Dep}
+    (h : PushArg Γ F y E (.slice s) D Γ1) : D = derive y E .self ++ E.held ∧ (E.mode = .bor ∨ E.mode = .rootb) := by
+  cases h with
+  | move ho => cases ho
+  | slice hm => exact ⟨rfl, hm⟩
+
 def argE (Γ : Ctx) (a : Var) : Entry := (Γ a).getD intE
 
 /-- What a closure literal's captures by name add to what it holds: each
@@ -1975,9 +1982,10 @@ theorem Entry.moveAll_vdeps (y x : Var) (E : Entry) : (E.moveAll y x).vdeps = A2
 def moveCtx (y x : Var) (Γ : Ctx) : Ctx := fun v => (Γ v).map (Entry.moveAll y x)
 
 /-- AGORA-1173: the binding a literal `pair y z` binds to `x`, the owned `y`
-    moved into its first field and the integer `z` copied into its second. -/
-def keepE (Ey : Entry) (tz : Ty) : Entry :=
-  ⟨.prod Ey.ty tz, .own, true, [], Ey.held, false, false, false, false⟩
+    moved into its first field and `z` copied into its second: an integer,
+    or (AGORA-1174) a view, whose dependencies `H` the literal holds too. -/
+def keepE (Ey : Entry) (tz : Ty) (H : List Dep) : Entry :=
+  ⟨.prod Ey.ty tz, .own, true, [], Ey.held ++ H, false, false, false, false⟩
 
 /-- AGORA-1173: the context after `letv x (pair y z)` keeps what viewed `y`:
     `y` is dead, `x` is bound, and every dependency rooted at `y` is rooted
@@ -1986,8 +1994,28 @@ def keepPre (y x : Var) (Γ : Ctx) (Ey : Entry) : Ctx :=
   setE (moveCtx y x Γ) y { Ey with live := false, dtor := false }
 
 /-- ... `x` bound to the literal (`keepPre` is the context before it is). -/
-def keepCtx (y x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) : Ctx :=
-  setE (keepPre y x Γ Ey) x (keepE Ey tz)
+def keepCtx (y x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) : Ctx :=
+  setE (keepPre y x Γ Ey) x (keepE Ey tz H)
+
+/-- AGORA-1174: the literal's second field `z`, beside the moved owner `y`:
+    an integer, copied, or a view (a slice, borrowed or a borrowed
+    parameter) of nothing rooted at `y`, copied as `RhsT.pair` copies one
+    (`PushArg.slice`), whose dependencies `H` the literal holds. -/
+inductive KeepZ (y z : Var) (Ez : Entry) : List Dep → Prop
+  | int : Ez.ty = .int → Ez.mode = .bor → KeepZ y z Ez []
+  | slice {s : Ty} : Ez.ty = .slice s → (Ez.mode = .bor ∨ Ez.mode = .rootb) →
+      (∀ d ∈ Ez.vdeps, d.root ≠ y) → KeepZ y z Ez (derive z Ez .self ++ Ez.held)
+
+/-- AGORA-1174: what the literal's second field, a view, adds to what the
+    literal holds: dependencies in memory, each named as a closure's capture
+    may be named (`DepsNamed`), rooted at a root of `Γ` other than the moved
+    `y`, and not at a live borrowed parameter that reaches `y` (`NoReachX`):
+    `y`'s dependents follow it into the literal, which must not then reach
+    itself. -/
+def KeepH (Γ : Ctx) (y : Var) (H : List Dep) : Prop :=
+  DepsNamed Γ H ∧ ∀ d ∈ H, NoReachX Γ y d ∧ ∃ Er, Γ d.root = some Er ∧ Er.mode.isRoot = true
+
+theorem KeepH.nil (Γ : Ctx) (y : Var) : KeepH Γ y [] := ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
 
 /-- An owner's dependencies are what it holds. -/
 theorem Entry.rootTo_vdeps {y x : Var} {E : Entry} (h : E.mode.ownSlot = true) :

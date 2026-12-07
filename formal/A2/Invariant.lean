@@ -2569,17 +2569,18 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (hnd : E.mode = .own → E.ty.holdsDtor = false := by no_dtor) :
       StmtT P ξ Γ F (.letv x r s) (exitScope x Δ)
   /-- AGORA-1173 (Agora #799): a literal of an owner `y`, moved into its
-      first field, and an integer `z` keeps what viewed `y`: it views it in
+      first field, and an integer or (AGORA-1174) a view `z` (`KeepZ`, whose
+      dependencies `H` the literal holds, `KeepH`) keeps what viewed `y`: it views it in
       `x`, which owns `y`'s value now (`keepCtx`), as nurlc keeps it. The
       move asks what `RhsT.pair` asks of `y` (`PushArg.move`), and that no
       `letd` binding views it (`EndOK`) and no live binding names it. -/
-  | letk {Γ Δ : Ctx} {F : List Var} {x y z : Var} {s : Stmt} {Ey Ez : Entry}
+  | letk {Γ Δ : Ctx} {F : List Var} {x y z : Var} {s : Stmt} {Ey Ez : Entry} {H : List Dep}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
       (hy : Γ y = some Ey) (hyl : Ey.live = true) (hym : Ey.mode = .own) (hyo : Ey.ty.owning = true)
       (hyF : y ∉ F) (hyend : EndOK Γ y)
       (hyn : ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ y)
-      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzt : Ez.ty = .int) (hzm : Ez.mode = .bor)
-      (hb : StmtT P (ξ.under x) (keepCtx y x Γ Ey .int) F s Δ) (he : EndOK Δ x)
+      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H) (hH : KeepH Γ y H)
+      (hb : StmtT P (ξ.under x) (keepCtx y x Γ Ey Ez.ty H) F s Δ) (he : EndOK Δ x)
       (hnd : Ey.ty.holdsDtor = false) :
       StmtT P ξ Γ F (.letv x (.pair y z) s) (exitScope x Δ)
   | letcall {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {s : Stmt}

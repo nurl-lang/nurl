@@ -39,7 +39,7 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
   | seq _ _ _ iha ihb =>
     intro hs; simp only [Stmt.src, Bool.and_eq_true] at hs; exact (iha hs.1).trans (ihb hs.2)
   | letv hks hx _ hr _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hr.domTy (ih hks)
-  | @letk _ Γ Δ F x y z k Ey Ez hks hx _ hy _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H hks hx _ hy _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
     intro _
     have hm : DomTy Γ (A2.moveCtx y x Γ) := ⟨fun v => by simp [A2.moveCtx], fun v E hv => by
       obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hv; exact ⟨E0, h0, rfl, rfl⟩⟩

@@ -3238,12 +3238,12 @@ theorem Keep.reshape {Γ0 Γ Γ' : Ctx} {s s' : Stmt} (hk : Keep Γ0 Γ s s') (h
 /-- AGORA-1173: the context `letk` binds has the shape of the one the
     move-and-kill typing would (`RhsT.pair`): the kill changes no borrowed
     parameter (`hrb`), and no `letd` owner views `y` in memory (`DbindSafe`). -/
-theorem SameShape.keep {Γ : Ctx} {y x : Var} {Ey : Entry} (hy : Γ y = some Ey) (hyx : y ≠ x)
+theorem SameShape.keep {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty} {H : List Dep} (hy : Γ y = some Ey) (hyx : y ≠ x)
     (hds : DbindSafe Γ y) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
     (hrb : ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb →
       (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) p = some Ep) :
     SameShape (setE (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) x
-      (keepE Ey .int)) (keepCtx y x Γ Ey .int) := by
+      (keepE Ey tz H)) (keepCtx y x Γ Ey tz H) := by
   have hkE : ∀ E0 : Entry, (killE .replace false y E0).ty = E0.ty ∧ (killE .replace false y E0).mode = E0.mode ∧
       (killE .replace false y E0).path = E0.path ∧ (killE .replace false y E0).held = E0.held ∧
       (killE .replace false y E0).dbind = E0.dbind := by
@@ -3435,24 +3435,24 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       obtain ⟨hnrb, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       exact ⟨_, StmtT.scope ⟨r.bindE x E, by simp [setE], hnrb⟩ hxF hs hpx, hinv, hnv, hkeep, hfz, Z, hZ,
         ZKeep.refl _ _⟩
-  | @letk ξ Γ Δ F x y z k Ey Ez hsrc hx hxF hy hyl hym hyo hyF hyend hyn hzz hzl hzt hzm hs hpx _ =>
+  | @letk ξ Γ Δ F x y z k Ey Ez H hsrc hx hxF hy hyl hym hyo hyF hyend hyn hzz hzl hzk hH hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
     | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
     | letv hmx he =>
-      have hzy : z ≠ y := fun h => by rw [h, hy] at hzz; cases hzz; rw [hzt] at hyo; cases hyo
+      have hzy : z ≠ y := hzk.ne hy hym hzz
       have hyx : y ≠ x := fun h => by rw [h, hx] at hy; cases hy
-      have hr := RhsT.keepPair (F := F) hy hyl hym hyo hyF hyend.1 hyend.2.1 hzz hzl hzt hzm hzy
+      have hr := RhsT.keepPair (F := F) hy hyl hym hyo hyF hyend.1 hyend.2.1 hzz hzl hzk hzy
       obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
       have hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w :=
         fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
-      have hmk := MInv.keepStep hi.toMInv hanch hno hy hyl hym hyo hyF hyend.1 hyend.2.1 hyn hzz hzl hzt hzm hx
+      have hmk := MInv.keepStep hi.toMInv hanch hno hy hyl hym hyo hyF hyend.1 hyend.2.1 hyn hzz hzl hzk hH hx
         (hi.nvS x (by simp [Stmt.vars])) he
       obtain ⟨post, _⟩ := rhs_pres hi.toMInv hanch hr he hno
-      have hsh := SameShape.keep hy hyx hyend.2.2 hi.rootbLive post.rel.rootb
-      exact ⟨keepCtx y x Γ Ey .int, StmtT.scope ⟨keepE Ey .int, keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
+      have hsh := SameShape.keep (tz := Ez.ty) (H := H) hy hyx hyend.2.2 hi.rootbLive post.rel.rootb
+      exact ⟨keepCtx y x Γ Ey Ez.ty H, StmtT.scope ⟨keepE Ey Ez.ty H, keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
         hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
   | @withLock ξ Γ Δ F a x k Ea t hsrc hx hxF ha hla hta hs hpx _ _ hlive _ =>
     intro m m' s' hcd hi hst Z hz
