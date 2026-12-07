@@ -1529,6 +1529,13 @@ if (gid < rows) {
 // batched matvecs). A variable so a test can run the GEMM at any batch.
 : ~ i g_lk_gemm_min 9
 
+// The tensor-core matmuls (CUDA): the f16 prefill GEMM, the skinny
+// matvecs of 5..8 positions, the flash attention of fattn_tc.nu (f16
+// products) and the int8 prefill GEMM of gemm8.nu. NURLLAMA_TC=0: none of
+// them. With NURLLAMA_X8=0 and NURLLAMA_KV=f32 too, every product is in
+// f32, what a float reference checks (tests/qwen3_test.sh, infer_test.sh).
+: ~ i g_lk_tc 1
+
 // The NURLLAMA_* tuning knobs, read once (before the first kernel is built
 // — a plan records what they chose).
 : ~ i g_lk_env_done 0
@@ -1538,6 +1545,7 @@ if (gid < rows) {
     = g_lk_env_done 1
     ?? ( env_get `NURLLAMA_BFLY` ) { T xv → { ?? ( string_to_int xv ) { T xn → { = g_lk_bfly xn } F _ → {} } } F → {} }
     ?? ( env_get `NURLLAMA_X8` ) { T xv → { ?? ( string_to_int xv ) { T xn → { = g_lk_x8 xn } F _ → {} } } F → {} }
+    ?? ( env_get `NURLLAMA_TC` ) { T tv → { ?? ( string_to_int tv ) { T tn → { = g_lk_tc tn } F _ → {} } } F → {} }
     ?? ( env_get `NURLLAMA_X8_MIN` ) { T xv → { ?? ( string_to_int xv ) { T xn → { = g_lk_x8_min xn } F _ → {} } } F → {} }
     ?? ( env_get `NURLLAMA_X8_MAX` ) { T xv → { ?? ( string_to_int xv ) { T xn → { = g_lk_x8_max xn } F _ → {} } } F → {} }
     ?? ( env_get `NURLLAMA_FA_WORK` ) { T fv → { ?? ( string_to_int fv ) { T fn → { = g_lk_fa_work fn } F _ → {} } } F → {} }
@@ -3105,8 +3113,9 @@ if (gid < n) {
     // in cache across the batch.
     ? & >= batch 4 | == which 0 == which 2 {
         // (a q8_0 chunk the tensor-core GEMM takes goes there: at 512
-        // positions a 17408-row FFN weight took 64 ms here, ~3 ms there)
-        : b gemm_q8 & & & & & & == which 2 warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 T
+        // positions a 17408-row FFN weight took 64 ms here, ~3 ms there;
+        // the same test as that GEMM's, below)
+        : b gemm_q8 & & & & & & == which 2 warp >= g_lk_tc 1 >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0
         // (up to 8 positions the batched warp forms read a row once for
         // all of them: a speculative step's 4-position output projection,
         // 248320 × 5120, took 3.2 ms here and ~1.6 there)
@@ -3128,7 +3137,7 @@ if (gid < n) {
     // a prefill chunk: the tensor-core GEMM (CUDA)
     // (from 128 rows: below one tile, a few blocks on a long K run alone —
     // qwen35's 48-row beta / alpha took 136 µs a chunk as one block)
-    ? & & & & & warp >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
+    ? & & & & & & warp >= g_lk_tc 1 >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         : i ggrid * / + rows 127 128 / + batch - g_lk_gemm_n 1 g_lk_gemm_n
         ? == which 10 { ^ ( _lk_rec kit c `nl_gemm_iq4_nl` ( string_data ( __lk_gemm 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ggrid 256 plan ) } {}
         ? == which 2 { ^ ( _lk_rec kit c `nl_gemm_q8_0` ( string_data ( __lk_gemm 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ggrid 256 plan ) } {}
@@ -3141,7 +3150,7 @@ if (gid < n) {
     // 5..8 positions: the skinny tensor-core matvecs (CUDA) — flat in the
     // batch (45 ms a 27B step at 5..8), where the batched word-wide forms
     // below grow 5 ms a position (39 ms at 4)
-    ? & & & & & warp > batch 4 <= batch 8 == % xoff 4 0 == % cols 32 0 | | == which 2 == which 10 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
+    ? & & & & & & warp >= g_lk_tc 1 > batch 4 <= batch 8 == % xoff 4 0 == % cols 32 0 | | == which 2 == which 10 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         : i tg * / + rows 15 16 / + batch 7 8
         ? == which 3 { ^ ( _lk_rec kit c `nl_tc_q4_k` ( string_data ( __lk_tcmv 256 144 ( string_data ( __lk_tcw_qk F ) ) ) ) tg 256 plan ) } {}
         ? == which 8 { ^ ( _lk_rec kit c `nl_tc_q5_k` ( string_data ( __lk_tcmv 256 176 ( string_data ( __lk_tcw_qk T ) ) ) ) tg 256 plan ) } {}
