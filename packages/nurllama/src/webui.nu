@@ -897,9 +897,7 @@
     roots.forEach(function (c) { row(c, 0); });
   }
   function readOnly(on) { g("composer").classList.toggle("ro", on); }
-  var navGen = 0;  // (bumped by every move to another conversation or session)
   function leaveApi() {
-    navGen++;
     apiCur = null; apiVer = -1; clearTimeout(apiTimer); readOnly(false); drawApis();
     remCur = null; remVer = -1; clearTimeout(remTimer); g("composer").classList.remove("rem"); g("inp").placeholder = "Message the model…" + enterHint(); drawRems();
   }
@@ -933,29 +931,11 @@
   function onKey(e) { if (e.key === "Enter" && !e.shiftKey && !coarse()) { e.preventDefault(); sendOrStop(); } }
   function grow() { var t = g("inp"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + "px"; }
   function setBusy(b) { busy = b; var s = g("send"); s.textContent = b ? "Stop" : "Send"; s.className = b ? "stop" : ""; g("modelsel").disabled = b; document.querySelectorAll(".usebtn").forEach(function (u) { u.disabled = b; }); }
-  var sendWait = false;  // (a send checking the model: a second Enter waits)
-  function sendOrStop() { if (busy) { if (ctl) ctl.abort(); return; } if (loading || sendWait) return; send(); }
+  function sendOrStop() { if (busy) { if (ctl) ctl.abort(); return; } if (loading) return; send(); }
 
   async function send() {
     if (remCur !== null) { remSay(); return; }
     if (apiCur !== null) return;
-    // (an effort picked for the model another browser has since replaced
-    // is not sent: the menu is the new model's, and the message waits.
-    // Checked before the draft is read — edits made meanwhile go with it —
-    // and a send whose conversation was left meanwhile does not go; an
-    // empty composer is not waited for)
-    if (!val("inp") && !pending.some(function (p) { return p.id || !p.err; })) return;
-    if (efforts.length && g("think").checked && current) {
-      var from = navGen, mv = null; sendWait = true;
-      // (null: a later model check overtook this one — asked again; the
-      // server's 409 still covers a check that never gets an answer)
-      for (var tries = 0; mv === null && tries < 3; tries++) { try { mv = await modelsMoved(); } catch (ignored) { break; } }
-      sendWait = false;
-      // (moved elsewhere meanwhile — even back again — or a conversation
-      // loading: this send does not go; the draft stays)
-      if (navGen !== from || remCur !== null || apiCur !== null || loading) return;
-      if (mv === "moved") { toast("The model was changed to " + base(current) + " — check Effort, then send again.", true); return; }
-    }
     var text = val("inp");
     if (pending.some(function (p) { return !p.id && !p.err; })) { toast("Wait for the uploads to finish.", true); return; }
     var ready = pending.filter(function (p) { return p.id && !p.err; });
@@ -975,7 +955,7 @@
     setBusy(true); status("busy", "generating…");
     ctl = new AbortController();
     try {
-      var r = await raw("POST", "/web/chat/stream", { conversation_id: cur, content: text, attachments: atts.map(function (a) { return a.id; }), think: g("think").checked, effort: efforts.length ? g("effort").value : "", max_tokens: +g("maxtok").value }, ctl.signal);
+      var r = await raw("POST", "/web/chat/stream", { conversation_id: cur, content: text, attachments: atts.map(function (a) { return a.id; }), think: g("think").checked, effort: efforts.length ? g("effort").value : "", model: current, max_tokens: +g("maxtok").value }, ctl.signal);
       var rd = r.body.getReader(), dec = new TextDecoder(), buf = "", done = null;
       for (;;) {
         var x = await rd.read(); if (x.done) break;
@@ -1338,20 +1318,16 @@
     g("effortl").style.display = list.length ? "" : "none";
     sel.disabled = !g("think").checked;
   }
-  // Whether the server's model or its efforts differ from the menu's (another
-  // browser switched it): the menu is then loaded again and "moved" is the
-  // answer; else the resident model's name ("" none); null when a later
-  // request has overtaken this one.
-  async function modelsMoved() {
-    var my = ++modelsSeq;
-    var m = await api("GET", "/web/models");
-    if (my !== modelsSeq) return null;
-    if (m.current !== current || JSON.stringify(m.efforts || []) !== JSON.stringify(efforts)) { await loadModels(); return "moved"; }
-    return m.resident || "";
-  }
   function refreshStatus(resident) {
     // (another browser may have changed the model: its menu and efforts then)
-    if (resident === undefined) { modelsMoved().then(function (r) { if (r !== null && r !== "moved") refreshStatus(r); }).catch(function () {}); return; }
+    if (resident === undefined) {
+      var my = ++modelsSeq;
+      api("GET", "/web/models").then(function (m) {
+        if (my !== modelsSeq) return;
+        if (m.current !== current || JSON.stringify(m.efforts || []) !== JSON.stringify(efforts)) loadModels(); else refreshStatus(m.resident);
+      }).catch(function () {});
+      return;
+    }
     if (!current) status("err", "no model selected");
     else if (resident === current) status("ok", "ready · " + base(current));
     else status("", base(current) + " · loads on the first message");

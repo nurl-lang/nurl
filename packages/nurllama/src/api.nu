@@ -3282,9 +3282,10 @@ $ `deps/hub/src/hub.nu`
 
 // ── the web UI's model management, downloads and live log ────────────
 
-// POST /web/chat/stream  { conversation_id, content, attachments?, think?, effort?, max_tokens? }
+// POST /web/chat/stream  { conversation_id, content, attachments?, think?, effort?, model?, max_tokens? }
 // (`effort`: the reasoning effort while thinking, one of the model's
-// /web/models `efforts`; "" its template's default)
+// /web/models `efforts`; "" its template's default. `model`: the model the
+// page's menus are for — another one is refused with 409)
 // The chat as the page wants it: the reasoning and the answer stream as
 // they are generated (API_WEB frames), the answer is kept in the
 // conversation when the reply is over. `attachments` are ids of the
@@ -3306,10 +3307,11 @@ $ `deps/hub/src/hub.nu`
             }
             : b think ( __api_bool j `think` F )
             : String effort ( __api_str j `effort` `` )
+            : String want ( __api_str j `model` `` )
             : i npredict ( __api_num_i j `max_tokens` 8192 )
             // (a failed generation as the API routes': __api_stream_hook)
             : ~ b r T
-            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think ( string_data effort ) npredict ) } )
+            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think ( string_data effort ) ( string_data want ) npredict ) } )
             ?? . ge why {
                 T why → { ? . ge opened {} { = r ( __api_error_chunked c API_WEB 500 ( string_data why ) `` ) } }
                 F → {}
@@ -3356,7 +3358,7 @@ $ `deps/hub/src/hub.nu`
 
 // The web stream's generation, under g_api_gen (`atts`: the uploads the
 // message names; `conv0`: the conversation it goes on, -1 a new one).
-@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think s effort i npredict → b {
+@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think s effort s want i npredict → b {
     // (under the lock: two streams cannot both send one upload; only this
     // client's that no message has taken yet)
     : ( Vec i ) atts ( hist_att_unsent atts0 guid )
@@ -3369,6 +3371,15 @@ $ `deps/hub/src/hub.nu`
     : String model ( __api_cfg_model )
     ? == 0 ( string_len model ) {
         ^ ( __api_error_chunked c API_WEB 400 `no model is selected — pick one from the model menu` `` )
+    } {}
+    // (the page says which model its menus are for: another browser
+    // switched it meanwhile — refused, under the lock, before anything is
+    // stored, so the page takes the new model's menus and the message waits)
+    ? & > ( nurl_str_len want ) 0 == 0 ( nurl_str_eq want ( string_data model ) ) {
+        : String wm ( string_from `the model was changed to ` )
+        ( string_push_str wm ( string_data ( __api_disp ( string_data model ) ) ) )
+        ( string_push_str wm ` by another browser — check Think and Effort, then send again` )
+        ^ ( __api_error_chunked c API_WEB 409 ( string_data wm ) `` )
     } {}
     : String lerr ( __api_ensure ( string_data model ) )
     ? > ( string_len lerr ) 0 { ^ ( __api_error_chunked c API_WEB 500 ( string_data lerr ) `` ) } {}
